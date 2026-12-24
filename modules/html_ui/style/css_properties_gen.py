@@ -45,6 +45,7 @@ SHORTHAND_KINDS = [
     "offset",
     "textemphasis",
     "containintrinsic",
+    "godoteffect",
 ]
 ANIM_KINDS = [
     "none",
@@ -63,6 +64,7 @@ ANIM_KINDS = [
     "filter",
     "clip-path",
     "motion",
+    "godot-outline",
 ]
 
 

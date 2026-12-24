@@ -455,7 +455,7 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 	r_list.push_back(add("zoom_out", TTR("Zoom Preview Out"), "View", ctrl_alt(Key::MINUS), SCREEN, 0, [](HtmlUIEditor *e, int) { e->_cmd_step_zoom(-1); }, page_needed));
 
 	// ---- Panels: the tabs on the right ----
-	const char *const PANELS[10][2] = {
+	const char *const PANELS[11][2] = {
 		{ "show_styles", "Show Styles Panel" },
 		{ "show_computed", "Show Computed Panel" },
 		{ "show_layout", "Show Layout Panel" },
@@ -466,9 +466,10 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 		{ "show_animations", "Show Animations Panel" },
 		{ "show_design", "Show Design Panel" },
 		{ "show_accessibility", "Show Accessibility Panel" },
+		{ "show_tokens", "Show Tokens Panel" },
 	};
-	const Key PANEL_KEYS[10] = { Key::KEY_1, Key::KEY_2, Key::KEY_3, Key::KEY_4, Key::KEY_5, Key::KEY_6, Key::KEY_7, Key::KEY_8, Key::KEY_9, Key::NONE };
-	for (int i = 0; i < 10; i++) {
+	const Key PANEL_KEYS[11] = { Key::KEY_1, Key::KEY_2, Key::KEY_3, Key::KEY_4, Key::KEY_5, Key::KEY_6, Key::KEY_7, Key::KEY_8, Key::KEY_9, Key::NONE, Key::NONE };
+	for (int i = 0; i < 11; i++) {
 		r_list.push_back(add(PANELS[i][0], TTR(PANELS[i][1]), "Panels", PANEL_KEYS[i] == Key::NONE ? 0 : ctrl_alt(PANEL_KEYS[i]), SCREEN, 0, [](HtmlUIEditor *e, int p_arg) { e->_cmd_show_tab(p_arg); }, page_needed, i));
 	}
 	r_list.push_back(add("check_accessibility", TTR("Check Accessibility"), "Panels", 0, SCREEN, 0, [](HtmlUIEditor *e, int) { e->_cmd_audit(); }, page_needed));
@@ -492,6 +493,12 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 			return why;
 		}
 		return e->selection.size() > 1 ? TTR("Select one element to wrap.") : String(); }));
+	r_list.push_back(add("extract_component", TTR("Extract Component..."), "Element", 0, SCREEN, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_cmd_extract_component(); }, [](const HtmlUIEditor *e, int) {
+		const String why = _why_no_element(e);
+		if (!why.is_empty()) {
+			return why;
+		}
+		return e->selection.size() > 1 ? TTR("Select one element to make a component of. To take several, wrap them in a box first.") : String(); }));
 	r_list.push_back(add("select_parent", TTR("Select Parent Element"), "Element", int(KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::UP), SCREEN, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_cmd_select_parent(); }, element_needed));
 	r_list.push_back(add("add_class", TTR("Add Class..."), "Edit", ctrl_alt(Key::C), SCREEN, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_cmd_add_class(); }, element_needed));
 	r_list.push_back(add("connect_click", TTR("Connect a Click Event"), "Edit", 0, SCREEN, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_connect_event("click"); }, element_needed));
@@ -572,6 +579,17 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 							return why;
 						}
 						return p_arg >= 6 && e->selection.size() < 3 ? TTR("Select three or more elements to spread them.") : String(); }, i));
+		}
+		{
+			// Layout presets (task 649): like Control's anchor presets, one per place, and the containers. Palette and menu entries; no keys.
+			for (int i = 0; i < HtmlUI::LP_COUNT; i++) {
+				const String name = HtmlUI::DesignerGeometry::layout_preset_name(i);
+				r_list.push_back(add(vformat("layout_preset_%d", i), vformat(TTR("Pin to %s"), TTR(name)), "Design", 0, SCREEN, 0, [](HtmlUIEditor *e, int p_arg) { e->designer->layout_preset(p_arg); }, [](const HtmlUIEditor *e, int) { return _why_no_element(e); }, i));
+			}
+			const char *const CONTAINERS[6] = { "Make It a Row", "Make It a Column", "Make It a Centred Box", "Make It a Grid of 2 Columns", "Make It a Grid of 3 Columns", "Make It a Grid of 4 Columns" };
+			for (int i = 0; i < 6; i++) {
+				r_list.push_back(add(vformat("container_preset_%d", i), TTR(CONTAINERS[i]), "Design", 0, SCREEN, 0, [](HtmlUIEditor *e, int p_arg) { e->designer->container_preset(p_arg < 3 ? p_arg : 3, p_arg < 3 ? 0 : p_arg - 1); }, [](const HtmlUIEditor *e, int) { return _why_no_element(e); }, i));
+			}
 		}
 	}
 

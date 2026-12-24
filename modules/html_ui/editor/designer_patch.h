@@ -123,6 +123,12 @@ public:
 	// page's own text under p_page.html_file.
 	static DesignerPlan plan(const DesignerPage &p_page, const Vector<DesignerEdit> &p_edits, const StyleTextSource &p_text);
 
+	// Like plan, but an element with no id and no class whose properties would land in its style attribute is given a class first, and the
+	// rule goes into the page's sheet: a layout preset is a few properties, and a pile of inline styles is what people avoid writing. The class
+	// is "<tag>-<n>", the lowest n no class of the page or its sheets uses. r_classes gets (ordinal, class) for each one added. The class
+	// attributes are part of the page's write. When the page has no sheet nothing is named and the style attribute is used, as plan does.
+	static DesignerPlan plan_named(const DesignerPage &p_page, const Vector<DesignerEdit> &p_edits, const StyleTextSource &p_text, Vector<String> *r_classes = nullptr);
+
 	// Where one property of one element would go, without writing anything: the Design tab shows it before a drag ends.
 	static DesignerPlacement preview_placement(const DesignerPage &p_page, const DesignerElement &p_element, const String &p_property, const StyleTextSource &p_text);
 

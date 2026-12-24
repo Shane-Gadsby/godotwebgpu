@@ -2950,7 +2950,10 @@ void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 		return; // a screen under another one, or a view the page made inert: no events at all
 	}
 	if (!device_players.is_empty() && _player_of_event(p_event) != 0) {
-		return; // a pad that belongs to another player: input() has taken it for that player
+		return; // a pad that belongs to another player: input() has taken it for that player (and told a recorder of it)
+	}
+	if (input_tap) {
+		input_tap(this, p_event);
 	}
 	if (rare.is_made() && rare->touch_selection.swallows_mouse(*this, p_event)) { // the mouse events Godot made of a touch the selection took
 		accept_event();

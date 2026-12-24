@@ -4,6 +4,7 @@
 #   tests/run.sh --pictures       also the golden pictures (a hidden display, Vulkan, sound to the silent sink)
 #   tests/run.sh --update-goldens writes tests/golden/<style>/<name>.png from what the window shows: look at them, then commit
 #   tests/run.sh --only=remap,fits   only the tests whose names contain one of these
+#   modules/html_ui/tests/gallery/run.sh   every page of the kit in every state, as pictures (the gallery tier, task 656)
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../../../.." && pwd)"

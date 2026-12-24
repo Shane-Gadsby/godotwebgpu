@@ -51,6 +51,8 @@ func _run() -> void:
 			await _mode_y()
 		"ebench789":
 			await _mode_ebench789()
+		"ebench620":
+			await _mode_ebench620()
 	quit()
 
 
@@ -701,3 +703,41 @@ func _mode_ebench789() -> void:
 		view.queue_free()
 		await _frames(2)
 	print("BENCH_RESULT ", JSON.stringify({"e789": res}))
+
+
+# Task 620: the paint rows, before and after the incremental paint bail-out reasons and the split of try_incremental_build() and
+# _build_specs_chunks(): the display list and paint stages of a hover on a 1,200 cell page, a scroll step of a 800 row list, one row of
+# it changed, and every row repainted (a class on the list that changes each row's background). `list_paint_us` of each is what decides.
+func _mode_ebench620() -> void:
+	var res := {}
+	# hover: the highlight moves from one cell to the next
+	var view := _make_view(_tip_page(1200))
+	var prev := [-1]
+	var hover := func(p_i: int) -> void:
+		if prev[0] >= 0:
+			view.get_element_by_id("c%d" % prev[0]).remove_class("hot")
+		prev[0] = (p_i * 7) % 1200
+		view.get_element_by_id("c%d" % prev[0]).add_class("hot")
+	var r := _series("ebench620.hover", view, hover, {})
+	res["hover_us"] = r.list_us + r.paint_us
+	res["hover_list_us"] = r.list_us
+	view.queue_free()
+	await _frames(2)
+	# a list in a scroller: a scroll step, one row changed, every row repainted
+	view = _make_view(_list_page(800))
+	var list := view.get_element_by_id("list")
+	var scroll := func(p_i: int) -> void:
+		list.scroll_to(Vector2(0, 40.0 * (p_i % 60)), 1)
+	r = _series("ebench620.scroll", view, scroll, {})
+	res["scroll_us"] = r.list_us + r.paint_us
+	var one_row := func(p_i: int) -> void:
+		view.get_element_by_id("r400").set_style("background", "#%02x2030" % (40 + p_i % 100))
+	r = _series("ebench620.one_row", view, one_row, {})
+	res["one_row_us"] = r.list_us + r.paint_us
+	var all_rows := func(p_i: int) -> void:
+		list.set_style("color", "#%02xe8f0" % (160 + p_i % 90))
+	r = _series("ebench620.all_rows", view, all_rows, {})
+	res["all_rows_us"] = r.list_us + r.paint_us
+	view.queue_free()
+	await _frames(2)
+	print("BENCH_RESULT ", JSON.stringify({"e620": res}))

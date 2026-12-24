@@ -1190,6 +1190,17 @@ struct NavTargets { // nav-up, nav-down, nav-left, nav-right (index: HtmlView::D
 	bool operator==(const NavTargets &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1] && v[2] == p_other.v[2] && v[3] == p_other.v[3]; }
 };
 
+// -godot-outline (task 661): a ring of `width` px round the glyphs of the text and the raster pictures (<img>) of the element and what is
+// inside it (inherited, as -webkit-text-stroke is). Width 0 is none.
+struct GodotOutline {
+	float width = 0.0f;
+	Color color = Color(0, 0, 0, 1);
+	bool current = true; // the colour is currentcolor (the default): the element's own `color`, whatever it is now
+	bool operator==(const GodotOutline &p_other) const { return width == p_other.width && current == p_other.current && (current || color == p_other.color); }
+	bool is_none() const { return !(width > 0.0f); }
+	Color resolved(const Color &p_text_color) const { return current ? p_text_color : color; }
+};
+
 enum StretchSize : uint8_t {
 	STRETCH_WIDTH = 1,
 	STRETCH_HEIGHT = 2,
@@ -1226,6 +1237,7 @@ enum WillChangeFlags : uint8_t {
 };
 
 struct RareStyle {
+	GodotOutline godot_outline; // inherited
 	// width, height, min-/max-width/height written `stretch` (or -webkit-fill-available): the bits of StretchSize. The Length itself keeps auto/none;
 	// css_style_finalize() turns it into the size that fills the containing block (the box's margin, and an absolute box's insets, taken off).
 	uint8_t stretch_sizes = 0;
@@ -1267,6 +1279,9 @@ inline bool rare_value_initial(const ClipPath &p_value, const ClipPath &) {
 }
 inline bool rare_value_initial(const BoxReflect &p_value, const BoxReflect &) {
 	return p_value.none;
+}
+inline bool rare_value_initial(const GodotOutline &p_value, const GodotOutline &) {
+	return p_value.is_none();
 }
 template <typename T>
 inline bool rare_value_initial(const T &p_value, const T &p_default) {

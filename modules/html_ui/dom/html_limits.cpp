@@ -33,6 +33,7 @@
 #include "html_image_header.h"
 
 #include "core/config/project_settings.h"
+#include "core/io/dir_access.h"
 #include "core/os/mutex.h"
 #include "core/os/os.h"
 
@@ -160,7 +161,151 @@ static bool _has_parent_segment(const String &p_path) {
 	return false;
 }
 
-bool ResourceGate::allows_path(const String &p_path) const {
+// Splits an absolute file system path into its drive (or "/") and its parts; false for a relative one.
+static bool _split_absolute(const String &p_path, String &r_prefix, Vector<String> &r_parts) {
+	const String path = p_path.replace("\\", "/");
+	String rest;
+	if (path.length() > 1 && path[1] == ':') {
+		r_prefix = path.substr(0, 2) + "/";
+		rest = path.substr(2);
+	} else if (path.begins_with("/")) {
+		r_prefix = "/";
+		rest = path;
+	} else {
+		return false;
+	}
+	r_parts.clear();
+	for (const String &part : rest.split("/")) {
+		if (!part.is_empty() && part != ".") {
+			r_parts.push_back(part);
+		}
+	}
+	return true;
+}
+
+static String _join_parts(const String &p_prefix, const Vector<String> &p_parts, int p_count) {
+	String out = p_prefix;
+	for (int i = 0; i < p_count; i++) {
+		out += (i > 0 ? "/" : "") + p_parts[i];
+	}
+	return out;
+}
+
+String ResourceGate::real_path(const String &p_path) {
+	String prefix;
+	Vector<String> todo; // what is left to walk, the next part last
+	{
+		Vector<String> parts;
+		if (!_split_absolute(p_path, prefix, parts)) {
+			return String();
+		}
+		for (int i = parts.size() - 1; i >= 0; i--) {
+			todo.push_back(parts[i]);
+		}
+	}
+	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+	ERR_FAIL_COND_V(da.is_null(), String());
+	Vector<String> done;
+	int hops = 0;
+	while (!todo.is_empty()) {
+		const String part = todo[todo.size() - 1];
+		todo.resize(todo.size() - 1);
+		if (part == "..") {
+			if (!done.is_empty()) {
+				done.resize(done.size() - 1);
+			}
+			continue;
+		}
+		done.push_back(part);
+		const String here = _join_parts(prefix, done, done.size());
+		if (!da->is_link(here)) {
+			continue;
+		}
+		if (++hops > 40) {
+			return String(); // a loop of links
+		}
+		const String target = da->read_link(here).replace("\\", "/");
+		if (target.is_empty()) {
+			return String();
+		}
+		done.resize(done.size() - 1); // the link is replaced by what it names
+		String target_prefix;
+		Vector<String> target_parts;
+		if (_split_absolute(target, target_prefix, target_parts)) {
+			prefix = target_prefix;
+			done.clear();
+		} else {
+			target_parts.clear();
+			for (const String &t : target.split("/")) {
+				if (!t.is_empty() && t != ".") {
+					target_parts.push_back(t);
+				}
+			}
+		}
+		for (int i = target_parts.size() - 1; i >= 0; i--) {
+			todo.push_back(target_parts[i]);
+		}
+	}
+	return _join_parts(prefix, done, done.size());
+}
+
+static String _folded(const String &p_path) {
+#ifdef WINDOWS_ENABLED
+	return p_path.to_lower(); // the file system does not tell A from a, and a final path may spell the drive differently
+#else
+	return p_path;
+#endif
+}
+
+bool ResourceGate::links_stay_inside(const String &p_path, const String &p_root) const {
+	if (!limits || !limits->sandbox) {
+		return true; // the game's own pages read through its folders as they are
+	}
+	const String root = normalise_root(p_root);
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	const String base = ps->globalize_path(root.ends_with("/") && !root.ends_with("://") && root.length() > 1 ? root.left(-1) : root);
+	if (!base.is_absolute_path() || base.contains("://")) {
+		return true; // not a place on disk (a packed res://): there is no link to follow
+	}
+	const String below = p_path.length() > root.length() ? p_path.substr(root.length()) : String();
+	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+	if (da.is_null()) {
+		return false;
+	}
+	String here = base;
+	bool linked = false;
+	for (const String &part : below.split("/")) {
+		if (part.is_empty()) {
+			continue;
+		}
+		here = here.path_join(part);
+		if (da->is_link(here)) {
+			linked = true;
+			break;
+		}
+	}
+	if (!linked) {
+		return true;
+	}
+	// Something on the way is a link: it may point anywhere in the roots, and nowhere else.
+	const String real = _folded(real_path(base.path_join(below)));
+	if (real.is_empty()) {
+		return false;
+	}
+	for (const String &r : limits->allowed_roots) {
+		String root_dir = ps->globalize_path(normalise_root(r));
+		if (root_dir.length() > 1 && root_dir.ends_with("/")) {
+			root_dir = root_dir.left(-1);
+		}
+		const String real_root = _folded(real_path(root_dir));
+		if (!real_root.is_empty() && path_in_root(real, real_root)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool ResourceGate::allows_impl(const String &p_path, bool p_file_system) const {
 	if (p_path.is_empty()) {
 		return false;
 	}
@@ -176,17 +321,31 @@ bool ResourceGate::allows_path(const String &p_path) const {
 	}
 	const bool absolute = scheme >= 0 || p.begins_with("/") || (p.length() > 1 && p[1] == ':');
 	if (!absolute) {
-		return !(limits && limits->sandbox); // A relative path with no base: the process's own folder.
+		return !p_file_system && !(limits && limits->sandbox); // A relative path with no base: the process's own folder.
 	}
 	if (!limits || limits->allowed_roots.is_empty()) {
-		return !(limits && limits->sandbox) && p.begins_with("res://");
+		return !p_file_system && !(limits && limits->sandbox) && p.begins_with("res://");
 	}
 	for (const String &root : limits->allowed_roots) {
-		if (path_in_root(p, root)) {
+		if (!p_file_system && path_in_root(p, root) && links_stay_inside(p, root)) {
 			return true;
+		}
+		if (p_file_system && scheme < 0) {
+			const String disk_root = ProjectSettings::get_singleton()->globalize_path(root);
+			if (path_in_root(p, disk_root) && links_stay_inside(p, disk_root)) {
+				return true;
+			}
 		}
 	}
 	return false;
+}
+
+bool ResourceGate::allows_path(const String &p_path) const {
+	return allows_impl(p_path, false);
+}
+
+bool ResourceGate::allows_picked_path(const String &p_path) const {
+	return allows_impl(p_path, false) || allows_impl(p_path, true);
 }
 
 // "HtmlView: '<file>' is outside ..." becomes "HtmlView: res://ui/a.html: '<file>' is outside ...": the page is always named.

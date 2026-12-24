@@ -452,6 +452,33 @@ An+B numbers clamped to +-INT32_MAX and matched in 64 bits (`selectors.cpp`). Fu
 `tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
 API is marked `experimental=""` in the class reference; the deprecation policy is in the wiki.
 
+**Recording (task 664).** `HtmlUIRecorder` (`view/html_ui_recorder.{h,cpp}`, in the build only with `html_ui_tester`) writes a play session as an
+`HtmlUITester` script. It listens through `HtmlView::input_tap`, a function pointer that `HtmlView::gui_input()` (after the inert test) and
+`HtmlScreenStack::input()` call first with the node and the event; null, so one test per event, while nothing records. A view that is a screen of
+a stack records the stack. Events become steps: a mouse press is held until its release (a click, a double click by upgrading the click before it,
+a drag when the pointer moved 8 px and ended over another element, a wheel turn merged with the turns before it within 700 ms), characters typed into a
+focused text field are one `type_text`, other keys `press_key`, and a pad button or an `InputEventAction` the first `ui_*` action
+`HtmlInputDevice::actions_for_event()` gives. The same event reaching the stack and then a screen is told apart by event id and source. Elements are named
+by `HtmlUIRecorder::selector_for()`: `#id` or `[data-test]` (unique, and not with a run of four digits), the accessibility tree's role and name as a
+`{role, name}` Dictionary (`HtmlUITester::_find_by_role()`), tag and class, then a path (marked fragile). `target_node()` climbs from the element under the
+pointer to the nearest button, link, field, role or test-attribute element within five levels. A wait step comes first when the target was not in the set of
+visible elements taken when the step before began (`_snapshot()`), `:not(:disabled)` when it was disabled in it, and `wait_for_screen` when the top screen
+of a stack changed between steps. `HtmlUITester::create_for_stack()` follows the top screen (`_sync_stack()`) and `press_action()` feeds the stack
+`InputEventAction`s so a recording of it is also recorded. The editor's HTML UI debugger tab starts and stops it with the `record_start` and `record_stop`
+messages (`view/html_debugger.cpp`); the reply `recorded [script, steps, name, warnings]` is written to `res://tests/recordings/`. Tests:
+`tests/test_html_ui_recorder.h` (`[HtmlUI][Recorder]`).
+
+**Model history (task 664).** `ModelHistory` (`view/html_model_history.{h,cpp}`) is made by `ViewBindings::get_history(true)` and read through
+`HtmlView.get_model_history()`. While it is on, `notify_changed`, `notify_list_changed`, `object_changed` and `object_property_changed` begin an entry (the
+model's members are copied, the difference from the last known state is the entry's `changes`), `_mark()` credits each binding it marks to the entry, `_process()`
+and `_process_interpolation()` file a `Run` (kind, element, expression, `file:line`, value before and after, whether the DOM was written) with the entry that
+marked it, and `flush()` closes the open entries and ends the writes of a step. A step (`step_to()`) sets `restoring` first, so the model's own setters and the
+bindings it marks add no entries, writes the members that differ back, then announces everything. Off, the cost is a pointer test in `_mark()`,
+the four notifiers and `_process()`. The DevTools `ModelHistory` domain (`editor/cdp/cdp_model_history.{h,cpp}`: `enable`, `disable`, `getEntries`,
+`getState`, `stepBack`, `stepForward`, `stepTo`, `clear`) is one registration line in `CdpServer::_build_methods()`, so a game's pages have it too.
+Not done: a model set on an element of its own, an `Object` member's own fields, and an event pushed to the client when an entry is made (it polls with `since`).
+Tests: `tests/test_html_ui_model_history.h` (`[HtmlUI][ModelHistory]`).
+
 The sandbox (tasks 611, 612 and 668) has two gates, each with an allow list the game owns, and `sandbox` itself is false by default
 (a test asserts it). Files: a sandboxed view asks `ResourceGate::allows_file_kind(kind, path)` as well
 as `allows_path()` (the extension list `Limits::sandbox_file_types`, default `Limits::default_sandbox_file_types()`, one list for
@@ -1212,6 +1239,8 @@ On the web a file input opens the browser's chooser through `library_godot_html_
 
 `paint/css_shader.*` loads a `.gdshader` once per path (gate-checked, `ShaderLanguage`-validated, uniforms reflected, TIME and `html_pointer`/`html_hover` detected) and builds `MaterialSpec::params` from `shader()` arguments, `-godot-shader-params` and `--shader-*` custom properties. A `shader()` background is `PAINT_SHADER_IMAGE` ops (one per tile, under a clip group when the area is rounded or cut), drawn by a leaf `Node::SHADER` whose uniforms are updated in place (`MaterialSpec::params_hash` is the spec's `extra`). A shader filter is the existing `-godot-material` layer, and must be the only function in its `filter` list. `DisplayList::uses_pointer`, `uses_time` and `shaders` feed `HtmlView` (pointer rebuilds, shader `changed` repaints) and `HtmlView3D` (TIME redraw). `css_diff_styles` reports a `--shader-*` custom-property change as paint. Unregistered `--shader-*` properties animate typed (`implicit_shader_syntax`: number list, length list, percentage list, then colour). `-godot-material` and `filter: url()` now compile-validate the shader and skip it on failure, and params that name no uniform are dropped. Not accepted in `mask-image`, `border-image-source`, `list-style-image` or `backdrop-filter`.
 
+**`-godot-outline` and `-godot-effect` (task 661).** `-godot-outline: <width> <colour>` is `RareStyle::godot_outline` (inherited, anim kind `godot-outline`: width and colour blend, none grows from a ring of no width in the other side's colour at alpha 0; the colour is a currentcolor flag until paint). The display list builder turns it into a text stroke of twice the width under the fill (`stroke_first`) for glyphs and, in `emit_fitted_image()`, into silhouette ops (the task 548 ones) at points on a ring round a raster picture, which is why it needs no group and none of `plan_img_shadows()`'s conditions. `-godot-effect` is a shorthand (`expand_godoteffect()` in `style/style_shorthand.cpp`) for `-godot-material: url(html-effect:<name>)`, the uniforms as `-godot-shader-params` and the room as `-godot-material-margin`; `css_value_parse.cpp` leaves an `html-effect:` url unresolved and `html_ui_load_css_shader()` builds the shader from `paint/css_effects.cpp` (not a file, so a sandboxed page may use it; listed for the web export's shader bake by `html_ui_effect_shader_codes()`). Everything after that is the `-godot-material` layer: the uniforms animate as `-godot-shader-params` do.
+
 ## The code editor (task 274)
 
 `editor/html_code_editor.*` is the one editor behaviour of `.html` and `.css` text: `HtmlCodeEditor` (a Node child of the `CodeEdit`) and `HtmlCodeHighlighter` (an `EditorSyntaxHighlighter` that paints `LangDocument` tokens through a colour table read from `text_editor/theme/highlighting/*`, six new `html/*` colours with fallbacks). The script editor gets it through the highlighter registered for `html`, `htm` and `css`; the UI screen's Source view calls `HtmlCodeEditor::attach`. The editor keeps `get_document()` (the last analysis, made on a worker thread after every change and shifted by a line map while stale) and `get_current_document()` (exactly the text, analysed on the spot when stale); completion, hover and problems (275, 280, 278) read these and listen for `document_changed` rather than analyse again. `language/lang_editing.*` is the pure part: `lang_find_match`, `lang_fold_ranges`, `lang_toggle_comment`, `lang_type_char`, `lang_enter`. `CodeEdit` has an unbound `set_custom_fold_regions` (tagged `// HTML UI`): fold regions from the owner replace the indentation rule. `TextEdit::get_rect_at_line_column()` answers one glyph early past the first column; the overlay checks for that at run time.
@@ -1736,6 +1765,50 @@ with the switch off; wheel events pass on to the scroll container) and shows the
 Each gesture is one `EditorUndoRedoManager` action; the status line and the tab name where it wrote. Tests: `[Designer]` unit tests in `tests/test_html_ui_designer.h`; the windowed
 `tests/html_ui_designer/run.sh` drives real drags (select, marquee, resize, Shift and Alt, move, snap guide, padding and margin grips, gap bar, align, container grid, reorder, copy,
 palette insert) and checks the bytes on disk after each and after undo.
+
+## Designer: layout presets, extract a component, the token editor (task 649)
+
+**Layout presets.** The Design tab's "Pin to..." menu and the commands `html_ui/layout_preset_0..15` ("Pin to Top Left" ... "Fill Parent") are Control's 16
+anchor presets for a page: a corner, an edge, the centre, a band along an edge or the whole parent (`DesignerGeometry::layout_preset(index, context)`, index =
+vertical * 4 + horizontal, each axis start, centre, end or stretch). What an element gets depends on where it sits: an **absolute or fixed element** (or a
+block child, which is made `position: absolute`, and its parent `position: relative` when that is `static`, so it pins to the parent and not the page)
+gets the sides it is pinned to (`top`/`right`/`bottom`/`left`, the others taken away; `inset` when the preset fills the parent or the element already
+declares `inset`); **centring** on an axis is both of its sides at 0 with `margin: auto` on that axis and `width`/`height: fit-content` for a size the author left
+auto (an explicit size stays), never `left: 50%` with a `translate`, which caps a shrink-to-fit element at half its parent; a stretch takes `width` or `height` away,
+and a pin that is not centring takes away the auto margins and the `fit-content` an earlier centring wrote; a **flex item** gets `align-self` across and auto
+margins along the main axis (`flex-grow: 1` to stretch); a **grid item** gets `justify-self` and `align-self`. The "Make it a..." menu (commands
+`html_ui/container_preset_0..5`) turns the selected element into a row, a column, a centred box or a grid of 2, 3 or 4 columns
+(`DesignerGeometry::container_preset`). Both write through `DesignerPatch::plan_named()`: the same placement as every designer edit (the rule that wins the
+cascade, else a rule for the element's id or class in the page's sheet), and an element with **no id and no class**, which `plan()` would give a style attribute,
+is first given a class `<tag>-<n>` (the lowest not used in the page or its sheets) and the rule goes in the sheet; with no sheet to write to it keeps the style
+attribute. One undo step ("Layout: Top Right (align-self and auto margins)"), selection kept.
+
+**Extract component.** `html_ui/extract_component` (Element menus, the page's and the tree's right-click menus; no key) asks for a name and makes a
+component of the selected element: `ComponentExtract::make()` (pure, `editor/component_extract.*`) returns `<tag>.html` (a `<link>` to `<tag>.css`, then the
+selection's markup as written), `<tag>.css` (the rules of the sheets the page links that only the selection uses), `<tag>.gd` (`extends HtmlComponent`,
+`_ready`, an empty method for each `on:` handler the markup names) and the page with the element replaced by `<tag></tag>`. A rule is the selection's when
+each of its selectors names a class or id (outside any `:not()`) and none of the names is on an element outside the selection (`bind:class.x` counts as a
+use); a tag-only rule, one inside an at-rule or with nested rules stays. A sheet that **another page also links** is not changed: its rules are *copied*
+into the component's sheet (`ComponentSheet::shared`, found by `HtmlUIEditor`'s scan of the project's pages), so that page loses nothing; from a sheet only
+this page links they are *moved*. The files go to the project's component folder (`html_ui/components/folder`, default `res://components/`, so the registry's
+own scan finds the tag; `HtmlView.rescan_components()` runs after the write). `HtmlUIEditor::_commit_step()` takes the new files as a fourth argument, so the page,
+the sheets and the files are one undo step and undo takes the files away. The name needs a hyphen and lower case (`ComponentExtract::check_tag`), and a file
+in the folder that is there is never overwritten. Bindings in the markup still read the page's model; the status says how many. One element at a time (wrap
+several in a box first).
+
+**Token editor.** The Tokens tab of the Styles dock (`HtmlUITokensPane`, `editor/html_ui_tokens_pane.*`, reading `editor/design_tokens.*`) lists the custom
+properties that `:root`, `html`, `body` and theme variants (`[data-theme=...]`, `.dark`, `.light`, `.theme-*`) of the sheets the page links declare, grouped as
+Colours, Sizes and numbers, Fonts and Other, each with a colour picker, a number field with its unit, or a text field. An edit is
+`DesignTokens::set_value()`, a patch of that declaration's value (`!important` and spacing kept), committed as one undo step ("Set --ink"), so the page redraws
+at once. A `var(--other)` value is shown under the kind of what it names and edited as text, so an alias stays an alias. Rules inside an at-rule (a media query's
+`:root`) are not listed.
+
+**Token editor.** The Tokens tab of the Styles dock (`HtmlUITokensPane`, `editor/html_ui_tokens_pane.*`, reading `editor/design_tokens.*`) lists the custom
+properties that `:root`, `html`, `body` and theme variants (`[data-theme=...]`, `.dark`, `.light`, `.theme-*`) of the sheets the page links declare, grouped as
+Colours, Sizes and numbers, Fonts and Other, each with a colour picker, a number field with its unit, or a text field. An edit is
+`DesignTokens::set_value()`, a patch of that declaration's value (`!important` and spacing kept), committed as one undo step ("Set --ink"), so the page redraws
+at once. A `var(--other)` value is shown under the kind of what it names and edited as text, so an alias stays an alias. Rules inside an at-rule (a media query's
+`:root`) are not listed.
 
 ## Designer leftovers: group resize, arrow keys in the flow, Alt-copy of offset elements (task 384)
 

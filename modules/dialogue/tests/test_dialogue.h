@@ -530,6 +530,312 @@ TEST_CASE("[Dialogue] highlighting marks the parts of a line") {
 	CHECK(spans[1].kind == HK_NAME);
 }
 
+// A comment after code (task 797).
+
+static Stmt *first_of(const Tree &p_tree, StmtType p_type) {
+	Vector<Stmt *> found = p_tree.find_all(p_type);
+	REQUIRE(found.size() > 0);
+	return found[0];
+}
+
+TEST_CASE("[Dialogue] a comment after code is kept on every kind of line, and writes back where it was") {
+	const String source =
+			"use cast \"res://dialogue/lighthouse.cast\" // the shared crew\n"
+			"speaker marra \"Marra\" portrait:res://art/marra.png // a path with // in it\n"
+			"\n"
+			"node start  when a == 1 { // the guard\n"
+			"    set a += 1 // count it\n"
+			"    do Lighthouse.dim_lamp() // dim it\n"
+			"    cue camera close_up marra // the shot\n"
+			"    call other // runs it\n"
+			"    if a == 2 { // two\n"
+			"        marra: Hello  #id:mar-0001 // after a tag\n"
+			"    } else if a == 3 { // three\n"
+			"        marra: Hi  [once]  #id:mar-0002 // after a modifier\n"
+			"    }\n"
+			"    - Yes  [once]  #id:mar-0003 // a choice\n"
+			"    - Maybe  [if a > 1] { // a choice with a body\n"
+			"        -> start // loop\n"
+			"    }\n"
+			"    -> END // done\n"
+			"}\n"
+			"\n"
+			"pool barks { // a pool\n"
+			"    marra: Oi  #id:mar-0004 // a bark\n"
+			"}\n"
+			"\n"
+			"node other {\n"
+			"    -> END\n"
+			"}\n";
+	Tree t;
+	Vector<Diagnostic> d;
+	t.parse(source, d);
+	for (const Diagnostic &x : d) {
+		INFO(x.message);
+		CHECK_FALSE(x.severity == Diagnostic::SEV_ERROR);
+	}
+	CHECK(first_of(t, ST_USE_CAST)->comment == " the shared crew");
+	CHECK(first_of(t, ST_USE_CAST)->name == "res://dialogue/lighthouse.cast");
+	CHECK(first_of(t, ST_SPEAKER)->comment == " a path with // in it");
+	CHECK(first_of(t, ST_SPEAKER)->get_prop("portrait") == "res://art/marra.png");
+	CHECK(first_of(t, ST_NODE)->comment == " the guard");
+	CHECK(first_of(t, ST_NODE)->expr == "a == 1");
+	CHECK(first_of(t, ST_SET)->comment == " count it");
+	CHECK(first_of(t, ST_SET)->expr == "1");
+	CHECK(first_of(t, ST_DO)->comment == " dim it");
+	CHECK(first_of(t, ST_DO)->expr == "Lighthouse.dim_lamp()");
+	CHECK(first_of(t, ST_CUE)->comment == " the shot");
+	CHECK(first_of(t, ST_CUE)->args == Vector<String>({ "close_up", "marra" }));
+	CHECK(first_of(t, ST_CALL)->comment == " runs it");
+	CHECK(first_of(t, ST_CALL)->target == "other");
+	CHECK(first_of(t, ST_IF)->comment == " two");
+	CHECK(first_of(t, ST_IF)->expr == "a == 2");
+	CHECK(first_of(t, ST_POOL)->comment == " a pool");
+	Vector<Stmt *> lines = t.find_all(ST_LINE);
+	REQUIRE(lines.size() == 3);
+	CHECK(lines[0]->comment == " after a tag");
+	CHECK(lines[0]->text == "Hello");
+	CHECK(lines[1]->comment == " after a modifier");
+	CHECK(lines[1]->once);
+	Vector<Stmt *> choices = t.find_all(ST_CHOICE);
+	REQUIRE(choices.size() == 2);
+	CHECK(choices[0]->comment == " a choice");
+	CHECK(choices[0]->once);
+	CHECK(choices[1]->comment == " a choice with a body");
+	CHECK(choices[1]->braced);
+	CHECK(choices[1]->cond == "a > 1");
+	Vector<Stmt *> jumps = t.find_all(ST_JUMP);
+	REQUIRE(jumps.size() == 3);
+	CHECK(jumps[0]->comment == " loop");
+	CHECK(jumps[0]->target == "start");
+	CHECK(jumps[1]->comment == " done");
+	// The `else if` has its own.
+	Vector<Stmt *> ifs = t.find_all(ST_IF);
+	REQUIRE(ifs.size() == 2);
+	CHECK(ifs[1]->elif);
+	CHECK(ifs[1]->comment == " three");
+	CHECK(ifs[1]->expr == "a == 3");
+
+	CHECK(t.write() == source);
+	Tree again;
+	Vector<Diagnostic> d2;
+	again.parse(t.write(), d2);
+	CHECK(t.equals(again));
+	CHECK(d2.size() == d.size());
+}
+
+TEST_CASE("[Dialogue] a `//` inside quotes or a path is not a comment, and a bare `//` with no space before it is not either") {
+	Tree t;
+	Vector<Diagnostic> d;
+	t.parse(
+			"node n {\n"
+			"    set url = \"http://a.b // c\" // the real comment\n"
+			"    do Game.open('http://x //y') // another\n"
+			"    cue open http://x.y // after a url\n"
+			"    set path = \"res://a\"\n"
+			"    cue open http://x.y//z\n"
+			"}\n",
+			d);
+	CHECK(d.size() == 0);
+	Vector<Stmt *> sets = t.find_all(ST_SET);
+	REQUIRE(sets.size() == 2);
+	CHECK(sets[0]->expr == "\"http://a.b // c\"");
+	CHECK(sets[0]->comment == " the real comment");
+	CHECK(sets[1]->comment == "");
+	CHECK(first_of(t, ST_DO)->expr == "Game.open('http://x //y')");
+	CHECK(first_of(t, ST_DO)->comment == " another");
+	Vector<Stmt *> cues = t.find_all(ST_CUE);
+	REQUIRE(cues.size() == 2);
+	CHECK(cues[0]->args == Vector<String>({ "http://x.y" }));
+	CHECK(cues[0]->comment == " after a url");
+	CHECK(cues[1]->args == Vector<String>({ "http://x.y//z" }));
+	CHECK(cues[1]->comment == "");
+	Tree again;
+	Vector<Diagnostic> d2;
+	again.parse(t.write(), d2);
+	CHECK(t.equals(again));
+}
+
+TEST_CASE("[Dialogue] speech keeps a `//`: a comment follows only a modifier, a tag or the `{` of a choice") {
+	Tree t;
+	Vector<Diagnostic> d;
+	t.parse(
+			"node n {\n"
+			"    a: Read http://example.com/a // not a comment\n"
+			"    a: Wait // what  [once]\n"
+			"    a: Wait // what  #id:a-1 // a comment\n"
+			"    a: Look #cool \\// that  #id:a-2\n"
+			"    - Go // on\n"
+			"    - Go // on  [once] // a comment\n"
+			"    - Go // on { // a comment\n"
+			"    }\n"
+			"}\n",
+			d);
+	CHECK(d.size() == 0);
+	Vector<Stmt *> lines = t.find_all(ST_LINE);
+	REQUIRE(lines.size() == 4);
+	CHECK(lines[0]->text == "Read http://example.com/a // not a comment");
+	CHECK(lines[0]->comment == "");
+	CHECK(lines[1]->text == "Wait // what");
+	CHECK(lines[1]->once);
+	CHECK(lines[1]->comment == "");
+	CHECK(lines[2]->text == "Wait // what");
+	CHECK(lines[2]->comment == " a comment");
+	CHECK(lines[3]->text == "Look #cool // that");
+	Vector<Stmt *> choices = t.find_all(ST_CHOICE);
+	REQUIRE(choices.size() == 3);
+	CHECK(choices[0]->text == "Go // on");
+	CHECK(choices[0]->comment == "");
+	CHECK(choices[1]->text == "Go // on");
+	CHECK(choices[1]->once);
+	CHECK(choices[1]->comment == " a comment");
+	CHECK(choices[2]->text == "Go // on");
+	CHECK(choices[2]->braced);
+	CHECK(choices[2]->comment == " a comment");
+	Tree again;
+	Vector<Diagnostic> d2;
+	again.parse(t.write(), d2);
+	CHECK(t.equals(again));
+}
+
+TEST_CASE("[Dialogue] speech that a comment would swallow is escaped by the writer and reads back the same") {
+	Ref<DialogueResource> r;
+	r.instantiate();
+	const int n = r->add_node("n");
+	const Vector<String> texts = { "Look #cool // that", "Say [once] // now", "a // b", "x \\// y", "x \\\\// y", "// start", "\\// start", "tricky #a // b #c // d", "{ // brace" };
+	for (const String &text : texts) {
+		r->add_line(n, "a", text);
+		r->add_choice(n, text);
+		const int line = r->add_line(n, "a", text);
+		r->update_statement(line, Dictionary({ { "comment", " kept" } }));
+		const int choice = r->add_choice(n, text);
+		r->update_statement(choice, Dictionary({ { "comment", " kept too" } }));
+	}
+	const String written = r->write();
+	Ref<DialogueResource> back = from_text(written);
+	CHECK(count_problems(back, "error") == 0);
+	const Tree &a = r->get_tree();
+	const Tree &b = back->get_tree();
+	Vector<Stmt *> la = a.find_all(ST_LINE);
+	Vector<Stmt *> lb = b.find_all(ST_LINE);
+	REQUIRE(la.size() == lb.size());
+	for (int i = 0; i < la.size(); i++) {
+		INFO(la[i]->text);
+		CHECK(lb[i]->text == la[i]->text);
+	}
+	Vector<Stmt *> ca = a.find_all(ST_CHOICE);
+	Vector<Stmt *> cb = b.find_all(ST_CHOICE);
+	REQUIRE(ca.size() == cb.size());
+	for (int i = 0; i < ca.size(); i++) {
+		INFO(ca[i]->text);
+		CHECK(cb[i]->text == ca[i]->text);
+	}
+	CHECK(back->write() == written);
+	// "a // b" and "Wait" are plain speech: nothing is escaped that need not be.
+	CHECK(written.contains("a: a // b"));
+}
+
+TEST_CASE("[Dialogue] a comment given to a line that has nothing for it to follow is written above the line, not into its text") {
+	Ref<DialogueResource> r;
+	r.instantiate();
+	const int n = r->add_node("n");
+	const int line = r->add_line(n, "a", "Hello there");
+	r->update_statement(line, Dictionary({ { "comment", " check this" } }));
+	const String written = r->write();
+	CHECK(written.contains("    // check this\n    a: Hello there\n"));
+	Ref<DialogueResource> back = from_text(written);
+	const Dictionary l = back->get_statement(back->get_children_ids(back->find_node_id("n"))[1]);
+	CHECK(l["text"] == "Hello there");
+	// With an ID it can sit after it.
+	r->assign_line_ids("a");
+	CHECK(r->write().contains("a: Hello there  #id:a-0001 // check this\n"));
+}
+
+TEST_CASE("[Dialogue] the edit API keeps a comment after code, and a comment can be set and cleared") {
+	Ref<DialogueResource> r = from_text(
+			"node n {\n"
+			"    set a = 1 // first\n"
+			"    call m // second\n"
+			"    -> END // third\n"
+			"}\n"
+			"node m {\n"
+			"    -> END\n"
+			"}\n");
+	const int n = r->find_node_id("n");
+	const PackedInt32Array kids = r->get_children_ids(n);
+	REQUIRE(kids.size() == 3);
+	CHECK(Dictionary(r->get_statement(kids[0]))["comment"] == " first");
+	// What the graph editor does: change one field, move a row, rename the node.
+	r->update_statement(kids[0], Dictionary({ { "expr", "2" } }));
+	r->move_statement(kids[2], n, 0, 0);
+	r->rename_node("n", "q");
+	String out = r->write();
+	CHECK(out.contains("set a = 2 // first\n"));
+	CHECK(out.contains("call m // second\n"));
+	CHECK(out.contains("-> END // third\n"));
+	CHECK(out.find("-> END // third") < out.find("set a = 2"));
+	r->update_statement(kids[1], Dictionary({ { "comment", "" } }));
+	CHECK(r->write().contains("call m\n"));
+	r->update_statement(kids[1], Dictionary({ { "comment", " again" } }));
+	CHECK(r->write().contains("call m // again\n"));
+	// Copying the tree keeps it too.
+	Tree copy;
+	copy.copy_from(r->get_tree());
+	CHECK(copy.equals(r->get_tree()));
+	CHECK(copy.write().contains("set a = 2 // first\n"));
+}
+
+TEST_CASE("[Dialogue] a `}` line cannot take a comment, and says so") {
+	Tree t;
+	Vector<Diagnostic> d;
+	t.parse("node n {\n    if a {\n        -> END\n    } // end if\n}\n", d);
+	bool found = false;
+	for (const Diagnostic &x : d) {
+		found = found || (x.code == "parse.close" && x.line == 4);
+	}
+	CHECK(found);
+}
+
+TEST_CASE("[Dialogue] highlighting marks a comment after code, and not a `//` in a path or speech") {
+	auto kind_at = [](const Vector<HighlightSpan> &p_spans, int p_at) {
+		for (const HighlightSpan &s : p_spans) {
+			if (p_at >= s.start && p_at < s.end) {
+				return s.kind;
+			}
+		}
+		return HK_TEXT;
+	};
+	Vector<HighlightSpan> spans;
+	String line = "    set a = 1 // count it";
+	highlight_line(line, spans);
+	CHECK(kind_at(spans, line.find("set")) == HK_KEYWORD);
+	CHECK(kind_at(spans, line.find("// count")) == HK_COMMENT);
+	CHECK(kind_at(spans, line.find("count it")) == HK_COMMENT);
+	spans.clear();
+	line = "    speaker marra \"Marra\" portrait:res://art/marra.png // her";
+	highlight_line(line, spans);
+	CHECK(kind_at(spans, line.find("res://")) != HK_COMMENT);
+	CHECK(kind_at(spans, line.find("// her")) == HK_COMMENT);
+	spans.clear();
+	line = "    marra: Read http://x.y // here  [once]  #id:a-1 // a comment";
+	highlight_line(line, spans);
+	CHECK(kind_at(spans, line.find("http")) == HK_TEXT);
+	CHECK(kind_at(spans, line.find("// here")) == HK_TEXT);
+	CHECK(kind_at(spans, line.find("[once]")) == HK_MODIFIER);
+	CHECK(kind_at(spans, line.find("#id")) == HK_ID);
+	CHECK(kind_at(spans, line.find("// a comment")) == HK_COMMENT);
+	spans.clear();
+	line = "    - Go on { // then";
+	highlight_line(line, spans);
+	CHECK(kind_at(spans, line.find("{")) == HK_PUNCT);
+	CHECK(kind_at(spans, line.find("// then")) == HK_COMMENT);
+	spans.clear();
+	line = "    -> END // done";
+	highlight_line(line, spans);
+	CHECK(kind_at(spans, line.find("END")) == HK_NAME);
+	CHECK(kind_at(spans, line.find("// done")) == HK_COMMENT);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------
 // The runner
 
@@ -603,6 +909,33 @@ TEST_CASE("[Dialogue][Runner] a `[once]` choice goes after it is taken, a loop `
 	CHECK(rig.player->values["coins"] == Variant(0));
 	CHECK(rig.lighthouse->values["oil"] == Variant(1));
 	CHECK(run->get_plain() == "That will last the night. Perhaps two.");
+}
+
+TEST_CASE("[Dialogue][Runner] a conversation with a comment after its code plays as it would without them") {
+	Rig rig;
+	DialogueRunner *run = rig.runner;
+	Ref<DialogueResource> r = from_text(
+			"speaker a \"A\" // who\n"
+			"node start { // go\n"
+			"    set Player.coins += 2 // pay\n"
+			"    if Player.coins == 2 { // paid\n"
+			"        a: Paid.  #id:a-0001 // said once\n"
+			"    } else { \n"
+			"        a: Not paid.  #id:a-0002\n"
+			"    }\n"
+			"    cue shake hard // the shake\n"
+			"    - Go on // no comment, this is speech  #id:a-0003 // but this is\n"
+			"    - Leave  [once]  #id:a-0004 { // leaves\n"
+			"        -> END // bye\n"
+			"    }\n"
+			"}\n");
+	CHECK(count_problems(r, "error") == 0);
+	run->start(r, "start", rig.context);
+	CHECK(run->get_plain() == "Paid.");
+	CHECK(rig.player->values["coins"] == Variant(2));
+	rig.next();
+	CHECK(rig.sink->cues == Vector<String>({ "shake hard" }));
+	CHECK(choice_texts(run) == Vector<String>({ "Go on // no comment, this is speech", "Leave" }));
 }
 
 TEST_CASE("[Dialogue][Runner] a `[fallback]` choice shows only when nothing else can be chosen") {

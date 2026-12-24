@@ -311,6 +311,20 @@ bool HtmlView::_player_input(int p_player, const Ref<InputEvent> &p_event) {
 	return _handle_nav_action(p_event);
 }
 
+bool HtmlView::press_action_for_player(const StringName &p_action, bool p_pressed, int p_player) {
+	ERR_FAIL_INDEX_V(p_player, MAX_PLAYERS, false);
+	Ref<InputEventAction> ev;
+	ev.instantiate();
+	ev->set_action(p_action);
+	ev->set_pressed(p_pressed);
+	ev->set_strength(p_pressed ? 1.0f : 0.0f);
+	if (p_player == 0) {
+		gui_input(ev);
+		return true;
+	}
+	return _player_input(p_player, ev);
+}
+
 // A held direction repeats and a hold-to-confirm runs for the players that have one.
 void HtmlView::_players_tick(double p_delta) {
 	if (player_focus.is_empty()) {

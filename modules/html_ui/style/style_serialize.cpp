@@ -1279,6 +1279,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		}
 		case CSS_PROP__GODOT_TEXT_EFFECT:
 			return css_serialize_text_effects(s.text_effect);
+		case CSS_PROP__GODOT_OUTLINE:
+			return s.rare().godot_outline.is_none() ? String("none") : px(s.rare().godot_outline.width) + " " + css_serialize_color(s.rare().godot_outline.resolved(s.color));
 		case CSS_PROP__GODOT_TYPEWRITER: {
 			if (s.typewriter_interval <= 0.0f) {
 				return "none";

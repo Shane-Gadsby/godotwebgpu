@@ -1,0 +1,18 @@
+<!doctype html><html><head><style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+body{margin:0;background:#8fa3b8;font:700 44px/1 Look,sans-serif}
+.t{position:absolute;white-space:nowrap}
+img{position:absolute;width:32px;height:32px}
+.c{position:absolute;width:32px;height:32px}
+.m{position:absolute;left:0;top:0;width:32px;height:32px;-webkit-mask:url(../art/food32.png) 0 0 / 32px 32px no-repeat;mask:url(../art/food32.png) 0 0 / 32px 32px no-repeat}
+.ch{display:none}
+@supports (-godot-outline: 1px red) {.t0{-godot-outline:2px #263238}.t1{-godot-outline:1px #263238}.t2{-godot-outline:3px #fff}}
+@supports not (-godot-outline: 1px red) {.t0{-webkit-text-stroke:4px #263238;paint-order:stroke fill}.t1{-webkit-text-stroke:2px #263238;paint-order:stroke fill}.t2{-webkit-text-stroke:6px #fff;paint-order:stroke fill}.g{display:none}.ch{display:block}}
+</style></head><body>
+<!-- godot_outline (task 661): -godot-outline round text and pictures. Godot draws the property. Chrome has none, so @supports not gives it the equivalent: a text stroke of twice the width under the fill, and the picture again as masked copies at the ring's points (the ones emit_fitted_image() draws). -->
+<div class="t t0" style="left:10px;top:4px;font-size:44px;color:#fff">Outline</div>
+<div class="t t1" style="left:10px;top:58px;font-size:44px;color:#fdd835">Thin</div>
+<div class="t t2" style="left:200px;top:58px;font-size:44px;color:#e53935">Big</div>
+<div class="ch">
+</div>
+</body></html>

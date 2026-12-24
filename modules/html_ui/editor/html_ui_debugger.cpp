@@ -37,11 +37,19 @@
 #include "style_model.h"
 #include "style_patch.h"
 
+#include "core/config/project_settings.h"
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/object/script_language.h"
 #include "core/os/os.h"
+#include "core/os/time.h"
+#include "editor/editor_interface.h"
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
+#include "editor/file_system/editor_file_system.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/button.h"
 #include "scene/gui/check_box.h"
@@ -233,6 +241,12 @@ void HtmlUIDebuggerTab::_build_ui() {
 	pick_button->set_tooltip_text(TTR("Click an element in the running game to select it here. Esc or a right click cancels."));
 	pick_button->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIDebuggerTab::_pick_toggled));
 	bar->add_child(pick_button);
+	record_button = memnew(Button);
+	record_button->set_toggle_mode(true);
+	record_button->set_text(TTR("Record"));
+	record_button->set_tooltip_text(TTR("Records what you do to the selected view in the running game (clicks, typing, keys, pad actions, screens) and, when you stop, writes it as an HtmlUITester script to res://tests/recordings/ and opens it."));
+	record_button->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIDebuggerTab::_record_toggled));
+	bar->add_child(record_button);
 	Label *draw_label = memnew(Label);
 	draw_label->set_text(TTR("Draw"));
 	bar->add_child(draw_label);
@@ -467,6 +481,7 @@ void HtmlUIDebuggerTab::stopped() {
 	updating_ui = true;
 	profile_toggle->set_pressed(false);
 	pick_button->set_pressed(false);
+	record_button->set_pressed(false);
 	updating_ui = false;
 	time_graph->clear_samples();
 	count_graph->clear_samples();
@@ -527,6 +542,18 @@ void HtmlUIDebuggerTab::handle_message(const String &p_message, const Array &p_d
 		updating_ui = false;
 		pick_active = false;
 		_set_status(TTR("Picking cancelled."));
+	} else if (p_message == "recording") {
+		const bool on = p_data.size() > 0 && bool(p_data[0]);
+		updating_ui = true;
+		record_button->set_pressed(on);
+		updating_ui = false;
+		if (on) {
+			_set_status(TTR("Recording. Play the game, then press Record again to stop."));
+		} else if (p_data.size() > 1) {
+			_set_status(TTR("The game could not start a recording: it has no such view."), true);
+		}
+	} else if (p_message == "recorded") {
+		_recorded(p_data);
 	} else if (p_message == "stats" && p_data.size() > 0) {
 		_stats(p_data[0]);
 	} else if (p_message == "edit_result") {
@@ -736,6 +763,66 @@ void HtmlUIDebuggerTab::_pick_toggled(bool p_on) {
 	a.push_back(p_on);
 	_send("pick_mode", a);
 	_set_status(p_on ? TTR("Click an element in the game. Esc or a right click cancels.") : TTR("Picking cancelled."));
+}
+
+void HtmlUIDebuggerTab::_record_toggled(bool p_on) {
+	if (updating_ui) {
+		return;
+	}
+	Array a;
+	if (p_on) {
+		a.push_back(view_id);
+	}
+	_send(p_on ? "record_start" : "record_stop", a);
+}
+
+String HtmlUIDebuggerTab::recording_path(const String &p_view_name) {
+	String name = p_view_name.validate_filename().replace(" ", "_");
+	if (name.is_empty()) {
+		name = "view";
+	}
+	const String stamp = Time::get_singleton()->get_datetime_string_from_system().replace("-", "").replace(":", "").replace("T", "_");
+	return "res://tests/recordings/" + name + "_" + stamp + ".gd";
+}
+
+// The game stopped recording: [script, step count, view name, warnings].
+void HtmlUIDebuggerTab::_recorded(const Array &p_args) {
+	updating_ui = true;
+	record_button->set_pressed(false);
+	updating_ui = false;
+	if (p_args.size() < 3) {
+		return;
+	}
+	const String script = p_args[0];
+	const int steps = p_args[1];
+	if (steps == 0) {
+		_set_status(TTR("Nothing was recorded: no clicks, keys or actions reached the view."));
+		return;
+	}
+	const String path = recording_path(p_args[2]);
+	DirAccess::make_dir_recursive_absolute(ProjectSettings::get_singleton()->globalize_path(path.get_base_dir()));
+	Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+	if (f.is_null()) {
+		_set_status(vformat(TTR("Cannot write %s."), path), true);
+		return;
+	}
+	f->store_string(script);
+	f.unref();
+	String warning;
+	if (p_args.size() > 3 && Array(p_args[3]).size() > 0) {
+		warning = vformat(TTR(" %d line(s) pick an element by its place in the page: give it an id or a data-test attribute."), Array(p_args[3]).size());
+	}
+	_set_status(vformat(TTR("Recorded %d step(s) to %s."), steps, path) + warning);
+	if (EditorInterface::get_singleton()) {
+		EditorFileSystem *fs = EditorInterface::get_singleton()->get_resource_filesystem();
+		if (fs) {
+			fs->update_file(path);
+		}
+		Ref<Script> loaded = ResourceLoader::load(path, "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+		if (loaded.is_valid()) {
+			EditorInterface::get_singleton()->edit_script(loaded);
+		}
+	}
 }
 
 void HtmlUIDebuggerTab::_draw_selected(int p_index) {

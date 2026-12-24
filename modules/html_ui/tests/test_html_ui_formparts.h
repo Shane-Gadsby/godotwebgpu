@@ -1359,6 +1359,97 @@ TEST_CASE("[HtmlUI][FormParts] the colour picker: area, hue, palette, keys") {
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][FormParts][ColorAlpha] a colour input with alpha has an opacity slider and a #rrggbbaa value (task 644)") {
+	HtmlView *view = make_view("<style>body{margin:0}</style><input id='c' type='color' alpha value='#ff000080'><input id='n' type='color' value='#ff000080'><input id='d' type='color' alpha><input id='h' type='color' alpha value='#00ff00'>", Size2(500, 400));
+	Counter_ log;
+	Ref<HtmlElement> c = el(view, "c");
+	c->add_event_listener("change", callable_mp(&log, &Counter_::on).bind("change"));
+	c->add_event_listener("input", callable_mp(&log, &Counter_::on).bind("input"));
+	// The value: eight digits with `alpha` (a plain colour gets ff), seven without it, where eight digits are no colour.
+	CHECK(c->get_value() == "#ff000080");
+	CHECK(el(view, "n")->get_value() == "#000000");
+	CHECK(el(view, "d")->get_value() == "#000000ff");
+	CHECK(el(view, "h")->get_value() == "#00ff00ff");
+	c->focus();
+	press(view, Key::SPACE);
+	view->update_now();
+	view->update_now();
+	REQUIRE(c->matches(":open"));
+	const NodeId bar_node = part_of(view, "c", "color-alpha");
+	REQUIRE(bar_node != INVALID_NODE);
+	const Rect2 bar = rect_of(view, bar_node);
+	REQUIRE(bar.size.x > 100.0f);
+	CHECK(part_of(view, "c", "color-alpha-handle") != INVALID_NODE);
+	// The bar's two ends are see-through and opaque; the pointer sets the opacity and the value follows, input while it moves and change at the end.
+	view->gui_input(mouse_button(bar.position + Vector2(bar.size.x - 0.5f, 6), true));
+	view->gui_input(mouse_button(bar.position + Vector2(bar.size.x - 0.5f, 6), false));
+	view->update_now();
+	CHECK(c->get_value().length() == 9);
+	CHECK(Color::html(c->get_value()).a > 0.98f);
+	CHECK(c->get_value().substr(0, 7) == "#ff0000");
+	view->update_now();
+	const Rect2 bar2 = rect_of(view, part_of(view, "c", "color-alpha"));
+	view->gui_input(mouse_button(bar2.position + Vector2(0.5f, 6), true));
+	view->gui_input(mouse_button(bar2.position + Vector2(0.5f, 6), false));
+	view->update_now();
+	CHECK(Color::html(c->get_value()).a < 0.02f);
+	CHECK(log.count("change") == 2);
+	// Keys: End makes it less see-through by a twentieth, Home more; the palette keeps the opacity.
+	for (int i = 0; i < 20; i++) {
+		press(view, Key::HOME);
+	}
+	CHECK(c->get_value() == "#ff000000");
+	for (int i = 0; i < 10; i++) {
+		press(view, Key::END);
+	}
+	CHECK(Math::abs(Color::html(c->get_value()).a - 0.5f) < 0.01f);
+	const String half = c->get_value().substr(7);
+	view->update_now();
+	click_at(view, rect_of(view, cell_of(view, "c", "color:#22bb33")).get_center());
+	view->update_now();
+	CHECK(c->get_value() == "#22bb33" + half);
+	// The preview over the chequerboard says the same as the value.
+	{
+		const Dom &dom = view->get_dom();
+		const NodeId hex = part_of(view, "c", "color-hex");
+		REQUIRE(dom.get(hex).first_child != INVALID_NODE);
+		CHECK(dom.get(dom.get(hex).first_child).text == "#22bb33" + half);
+	}
+	press(view, Key::ESCAPE);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts][ColorAlpha] a colour input with no alpha has no opacity slider and an unchanged value") {
+	HtmlView *view = make_view("<style>body{margin:0}</style><input id='c' type='color' value='#ff0000'>", Size2(500, 400));
+	Ref<HtmlElement> c = el(view, "c");
+	c->focus();
+	press(view, Key::SPACE);
+	view->update_now();
+	view->update_now();
+	REQUIRE(c->matches(":open"));
+	CHECK(part_of(view, "c", "color-alpha") == INVALID_NODE);
+	press(view, Key::END); // does nothing without alpha
+	CHECK(c->get_value() == "#ff0000");
+	press(view, Key::ESCAPE);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FormParts][ColorAlpha] colorspace display-p3 writes the value as color(display-p3 ...)") {
+	HtmlView *view = make_view("<style>body{margin:0}</style><input id='p' type='color' alpha colorspace='display-p3' value='color(display-p3 1 0.5 0 / 0.25)'><input id='q' type='color' colorspace='display-p3'><input id='r' type='color' alpha colorspace='limited-srgb' value='#00000040'>", Size2(500, 400));
+	CHECK(el(view, "p")->get_value() == "color(display-p3 1 0.5 0 / 0.25)");
+	CHECK(el(view, "q")->get_value() == "color(display-p3 0 0 0)");
+	CHECK(el(view, "r")->get_value() == "#00000040");
+	Ref<HtmlElement> p = el(view, "p");
+	p->focus();
+	press(view, Key::SPACE);
+	view->update_now();
+	view->update_now();
+	press(view, Key::END);
+	CHECK(p->get_value() == "color(display-p3 1 0.5 0 / 0.3)");
+	press(view, Key::ESCAPE);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][FormParts] a file input shows what was chosen and the pseudo-elements reach its parts") {
 	HtmlView *view = make_view("<style>input::file-selector-button{padding-left:9px} input::-webkit-file-upload-button{margin-left:3px}</style><input id='f' type='file' required>");
 	Ref<HtmlElement> f = el(view, "f");

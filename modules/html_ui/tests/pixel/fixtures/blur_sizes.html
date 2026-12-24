@@ -1,0 +1,12 @@
+<!doctype html><html><head><style>
+/* A bar blurred by 4, 8 and 16 px, and a rounded two-colour card blurred by 8 px, over white (task 749): the large blurs of a filter
+   group on Compatibility came out too sharp (a blur of 8 px or more read mip levels that were cut short and had a two-bit alpha). */
+body{margin:0;background:#fff}
+.r{position:absolute;left:40px;width:320px;height:36px;background:#000}
+.c{position:absolute;left:100px;top:196px;width:200px;height:90px;border-radius:30px;background:linear-gradient(#1e88e5 30px,#e53935 30px);filter:blur(8px)}
+</style></head><body>
+<div class=r style="top:14px;filter:blur(4px)"></div>
+<div class=r style="top:74px;filter:blur(8px)"></div>
+<div class=r style="top:134px;filter:blur(16px)"></div>
+<div class=c></div>
+</body></html>

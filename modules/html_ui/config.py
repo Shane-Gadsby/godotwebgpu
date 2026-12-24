@@ -88,6 +88,8 @@ def get_doc_classes():
         "HtmlScreenStack",
         "HtmlSoundTheme",
         "HtmlTextEffect",
+        "HtmlUIGallery",
+        "HtmlUIRecorder",
         "HtmlUITester",
         "HtmlView",
         "HtmlView3D",

@@ -42,7 +42,10 @@
 	--ui-btn-clip: none;                /* a clip-path: scifi.css cuts corners with it */
 	--ui-panel-clip: none;
 	--ui-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
-	--ui-focus-ring: 0 0 0 3px rgba(79, 140, 255, 0.45);
+	--ui-focus-ring: 0 0 0 3px rgba(79, 140, 255, 0.45);      /* what the keyboard or the pad is on wears: a box-shadow, or none to hide it */
+	--ui-focus-ring-inset: inset 0 0 0 3px rgba(79, 140, 255, 0.45);  /* the same inside the edge, for what a window clips (a scroll region, a tree row) */
+	--ui-focus-ring-danger: 0 0 0 3px color-mix(in srgb, var(--ui-danger) 45%, transparent);  /* a danger button */
+	--ui-selected-ring: 0 0 0 3px rgba(79, 140, 255, 0.45);   /* what marks the selected slot of a hotbar or an inventory: not a focus look, so hiding the focus ring leaves it */
 	--ui-panel-background: var(--ui-surface);
 	--ui-button-background: var(--ui-surface-raised);
 	--ui-title-ornament: "";            /* drawn before a screen title, with its own trailing space */

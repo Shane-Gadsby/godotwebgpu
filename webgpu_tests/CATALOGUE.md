@@ -88,6 +88,18 @@ tests/stylesheet_links/run.sh && tests/stylesheet_colors/run.sh
 # ranges (record.sh re-records through the Rider plugin ../godot-html-rider):
 webgpu_tests/html_rider_format/run.sh
 
+# The gallery of the UI screen (task 656): every page of the UI kit (screens and components with their sample page) in rest, hover, focus,
+# pressed, disabled and pad focus, in each style, in dark and at 1.5 times the text, each cell held against its golden picture
+# (kits/game_ui/tests/gallery/golden/<page>/<cell>.png). The first line builds every cell with no window (headless, seconds: the state holds,
+# the look applies, the engine logs nothing); the second draws them on a hidden display (Vulkan, ~1 min) and compares; a golden with no cell
+# fails. After a change to a kit page, style sheet or anything that paints, look at the diffs in user://gallery_output, then
+# `--update-goldens` and commit the pictures. The editor's HTML Gallery dock shows the same cells; [HtmlUI][Gallery] holds the unit tests:
+modules/html_ui/tests/gallery/run.sh
+modules/html_ui/tests/gallery/run.sh --pictures
+# The HTML Gallery dock in a windowed editor (Xvfb, Vulkan, ~1 min): it opens, scans a scratch copy of the kit's project, draws the pause menu's six
+# cells, marks them against goldens, writes goldens and finds none different on a second draw:
+modules/html_ui/tests/gallery/editor_dock/run.sh
+
 # A page a script changes every frame looks like the same page made in its last state, pixel for pixel, on Vulkan Forward+ and OpenGL
 # (windowed under Xvfb, ~1 min; after any change to html_ui's painter, incremental layout or inline styles):
 modules/html_ui/tests/live_pixels/run.sh
@@ -238,6 +250,13 @@ modules/html_ui/tests/bench_vs_control/run.sh --only dialogue,deep_nesting --che
 # html_ui_tester, html_ui_3d, html_ui_video_controls, html_ui_hyphenation or lottie off exports a page that uses every part, draws it in real-GPU
 # Chrome, and says once in the console for each part that is missing (and nothing for those that are there). --left-out names what the template lacks:
 xvfb-run -a -s "-screen 0 1280x720x24" node modules/html_ui/tests/slim_web/run.mjs --template <godot.web.template_release.wasm32.nothreads.dlink.zip> --left-out tester,3d,video,hyphenation,lottie
+
+# The docs site's HTML and CSS playground (task 662, modules/html_ui/playground/ and godotwebgpu-docs tutorials/ui/html_ui/playground.rst): serves a
+# built docs site (`./godot-webgpu-site.sh build` there; the export is in _static/playground/engine/), opens the page in real-GPU Chrome, types CSS and HTML
+# and reads a pixel of each pane (Godot's WebGL 2 export and the browser's sandboxed iframe), reopens the link from the address, sends 20,000
+# elements (over the view's limit) and checks the engine still answers, and opens a manual example through its "Open in the playground" link.
+# modules/html_ui/playground/export.sh makes the engine files from a WebGL 2 template (its header has the scons line):
+xvfb-run -a -s "-screen 0 1600x1000x24" node modules/html_ui/tests/playground/run.mjs --site <godotwebgpu-docs/_build/html>
 
 # Atmosphere phase 2 (webgpu_notes/TASKS.md 2.77): the sun's disc and its setting, shadowed shafts, a moon, stars, the atmosphere
 # without a Sky, absorption presets and the time of day helper, as checks on windowed Vulkan renders under Xvfb (~5 min);

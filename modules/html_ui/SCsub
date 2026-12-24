@@ -176,7 +176,7 @@ if env["html_ui_size_opt"] and env["platform"] == "web" and env["target"] == "te
 # of their own, in a clone of the environment, so that flipping an option recompiles those files and not the whole module.
 slim_options = {
     # option: (define the files that name the part see, the files the part owns)
-    "html_ui_tester": ("HTML_UI_TESTER_DISABLED", ["view/html_ui_tester.cpp"]),
+    "html_ui_tester": ("HTML_UI_TESTER_DISABLED", ["view/html_ui_tester.cpp", "view/html_ui_recorder.cpp"]),
     "html_ui_3d": (
         "HTML_UI_3D_DISABLED",
         ["view/html_view_3d.cpp", "view/html_view_3d_drag.cpp", "view/html_pointer_3d.cpp"],
@@ -197,7 +197,7 @@ for option, (define, owned) in slim_options.items():
     slim_files.update(os.path.join(Dir(".").srcnode().abspath, f) for f in owned)
 
 # The files that name a part are compiled with the defines of the parts left out.
-slim_named = ["register_types.cpp", "view/video_controls.cpp", "layout/hyphenation.cpp"]
+slim_named = ["register_types.cpp", "view/video_controls.cpp", "layout/hyphenation.cpp", "view/html_debugger.cpp"]
 env_html_ui_named = env_html_ui.Clone()
 if slim_defines:
     env_html_ui_named.Append(CPPDEFINES=slim_defines)
