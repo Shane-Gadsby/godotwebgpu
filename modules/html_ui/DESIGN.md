@@ -268,6 +268,22 @@ pass, so moved rows keep identity, focus, form state and running transitions; te
 document. A hidden `bind:if` element is detached behind a comment placeholder with its bindings suspended. Hooks elsewhere
 are tagged `// binding`. Tests: `[HtmlUI][Binding]`.
 
+Self-notifying models (task 654, `view/html_model.{h,cpp}`, `GDScriptParser::make_observable`). `HtmlModel` (a RefCounted) has
+`notify_property(name)`, which emits `property_changed(name)`. `@observable` (a variable, or the script or inner class, before `extends`) makes
+the GDScript parser build an inline setter for each plain member variable, as if the author had written
+`set(v): name = v; notify_property(&"name")` (the AST is made by hand in `make_observable`, so `.gd` and `.gdb` share it; it is not made for static
+variables, ones with their own getter or setter, or `_`-names, and an explicit `@observable` on one of those is an error). `ViewBindings` watches an
+Object by its `changed` and `property_changed` signals as before, but `Observed` now files each watching binding by the member it reads of that
+object (`by_member`), which `_resolve_chain` knows (the next segment of the path); `bound_property_changed(name, oid)` marks `by_member[name]`
+and `any`. A binding is in `any` (so every announcement marks it) when it reads the object whole, calls a method on it (`Program::wide`), or reads
+a member with no `@<name>_setter` (`member_announces_by_name`: a getter's derived value may read any member; a plain variable the script
+announces by hand is as before). A `property_changed` whose first argument is not a name marks everything, as `changed` does. Counts: 500
+bindings, 2 reading `gold`: one write is 2 evaluations (500 for a model that only emits `property_changed` from a plain variable, as before).
+The debug-build detector (`ViewBindings::_sample_unnotified`, `DEBUG_ENABLED`): `tick()` evaluates up to 8 bindings per frame (round-robin, not
+dirty, not two-way, not in poll mode) with observation off and compares `Variant::hash()` of the value with the one its last evaluation made
+(`Binding::sample_hash`); a difference is `_report`ed once, naming the first dependency paths (`items[3].count`, the row's live index in place of
+the `*`). It is not in `Stats::evaluations`. `html_ui/debug/warn_unnotified_changes` turns it off. Tests: `[HtmlUI][SelfNotify]`.
+
 Cost of a list (task 724): the dependencies of a binding in a row that read the row's own item (`r.name`, `index`) are filed under
 the row's scope (`Scope::row_bindings`), not in `by_root`, so a change to `rows[5].name` looks at the six bindings of row 5, not every
 binding of every row; `lists_by_root` finds the `for` bindings whose list a path runs through. Bindings of the same expression text share

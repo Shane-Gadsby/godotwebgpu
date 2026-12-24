@@ -50,6 +50,7 @@
 #include "view/html_element.h"
 #include "view/html_event.h"
 #include "view/html_input_glyphs.h"
+#include "view/html_model.h"
 #include "view/html_motion.h"
 #if !defined(_3D_DISABLED) && !defined(HTML_UI_3D_DISABLED) // html_ui_3d=no leaves the world panel out of an export template (task 626)
 #include "view/html_pointer_3d.h"
@@ -149,6 +150,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_ABSTRACT_CLASS(HtmlAnimation);
 	GDREGISTER_ABSTRACT_CLASS(HtmlCss);
 	GDREGISTER_CLASS(HtmlEvent);
+	GDREGISTER_CLASS(HtmlModel);
 	GDREGISTER_CLASS(HtmlDataTransfer);
 	GDREGISTER_ABSTRACT_CLASS(HtmlViewTransition);
 	GDREGISTER_INTERNAL_CLASS(HtmlShaderPicture); // A shader() drawn as an image (paint/shader_picture.h).
@@ -188,6 +190,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
 	GLOBAL_DEF("html_ui/debug/warn_unsupported_css", true);
+	GLOBAL_DEF("html_ui/debug/warn_unnotified_changes", true);
 #ifdef TOOLS_ENABLED
 	// The Web-Types file Rider and WebStorm read about the dialect (editor/editor_html_ide_files.h).
 	GLOBAL_DEF("html_ui/editor/web_types/update_automatically", false);
