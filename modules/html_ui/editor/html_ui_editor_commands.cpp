@@ -39,6 +39,7 @@
 #include "html_ui_designer.h"
 #include "html_ui_editor_plugin.h"
 #include "html_ui_tools.h"
+#include "tokens_import_dialog.h"
 
 #include "core/input/input_event.h"
 #include "core/object/callable_mp.h"
@@ -472,6 +473,7 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 	for (int i = 0; i < 11; i++) {
 		r_list.push_back(add(PANELS[i][0], TTR(PANELS[i][1]), "Panels", PANEL_KEYS[i] == Key::NONE ? 0 : ctrl_alt(PANEL_KEYS[i]), SCREEN, 0, [](HtmlUIEditor *e, int p_arg) { e->_cmd_show_tab(p_arg); }, page_needed, i));
 	}
+	r_list.push_back(add("import_design_tokens", TTR("Import Design Tokens (Figma, .tokens.json)..."), "Panels", 0, SCREEN, 0, [](HtmlUIEditor *, int) { HtmlUITokensImportDialog::show_dialog(); }, nullptr));
 	r_list.push_back(add("check_accessibility", TTR("Check Accessibility"), "Panels", 0, SCREEN, 0, [](HtmlUIEditor *e, int) { e->_cmd_audit(); }, page_needed));
 
 	// ---- Elements: the element tree (the HTML dock), the page and their right-click menus ----

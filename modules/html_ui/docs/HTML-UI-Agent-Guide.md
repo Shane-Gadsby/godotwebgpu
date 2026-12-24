@@ -655,7 +655,7 @@ a player typed first, or build the line with `create_element()` and `text_conten
 - Hold to confirm: `-godot-hold-duration: 0.8s`, `on:holdcomplete`, and `var(--hold-progress)` from 0 to 1.
 - `text-decoration` also draws on the text of the elements inside, but not on floats, absolutely positioned boxes or inline-blocks. `text-decoration: none` on a child does not remove it.
 - Check boxes and radio buttons are drawn as Chrome draws them: the mark is a share of the box and grows with `width` and `height`, and a box that is not square gets a square of its shorter side, centred. A `<button>` whose height comes from `min-height` centres its text in it. `outline: none` and `outline: 0` draw no focus ring (an unstyled control keeps the default one).
-- Text: `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf` for text scaled by a transform, `-godot-outline: 1px #000` for a ring round the glyphs and the raster pictures (section 6, rule 9).
+- Text: `all: unset`, `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf` for text scaled by a transform, `-godot-outline: 1px #000` for a ring round the glyphs and the raster pictures (section 6, rule 9).
   A running typewriter or text effect, a find, a touch selection and `mix-blend-mode` repaint only the boxes whose picture changed, so they cost what they cost on a small page. Text an effect moves is never culled on a long page (it can move further than the margin).
   A `-godot-text-effect` declaration is read into one program that every element with the same text shares (not if it uses `em`, `rem`, viewport units or a colour that is not `#hex`, which read the element's own style), so fifty labels with `wave` cost one parse, and an expression's constants are folded and its repeated parts worked out once. An `offset-path` is read and flattened once and kept (the 24 last used): animating `offset-distance` along a `path()`, `polygon()`, `inset()` or an ellipse is a bisection a frame, a `circle()` is a formula, and no outline is made again until the path, its box or the element's place changes.
 - `on_draw`: `queue_draw()` repaints that element's chunk only (nothing else of the page), and costs the callback plus recording its draw calls (every call is a canvas command, so draw only what shows). It makes the chunk a stylebox chunk, which the incremental paths that skip a moving element (a transform-only patch) do not take.
@@ -721,7 +721,7 @@ option it shows. `width`, `max-width` and padding apply as they do to any box; t
 Does not, and is dropped with a warning:
 
 <!-- check:unsupported -->
-`zoom: 2`, `all: unset`, `overlay: auto`, `text-box-trim: both`,
+`zoom: 2`, `overlay: auto`, `text-box-trim: both`,
 `corner-shape: squircle`, `shape-outside: circle(50%)`, `initial-letter: 2`, `shape-margin: 4px`, `width: if(style(--a: 1): 1px; else: 2px)`,
 `width: random(1px, 2px)`
 
@@ -760,6 +760,14 @@ comes later (a page's `<style>` or `<link>` after the kit's; `add_stylesheet_str
 preset the kit adds with `add_stylesheet_string()`: set them on `body`, or in the token file. A rule heavier than the state (`button.danger:focus`, a theme variation) needs
 the game's selector to be as heavy. The kit's test `test_a_game_sheet_restyles_every_focus_ring_by_tokens_and_by_plain_selectors` shows the checks (computed `box-shadow`, `outline-style`
 and `outline-offset` under a forced focus).
+
+**Exports from Figma** (Dev Mode CSS, Anima, Builder.io, Locofy, FigmaToCode) load as written, apart from what is above and these: nothing on a
+web address is fetched, so Google Fonts links and CDN images draw nothing (save them into the project; `get_css_warnings()` reports a web
+`<link>` or `@import` as `remote-file`); Tailwind class output needs a built stylesheet; `leading-trim`, `text-edge` and
+`text-decoration-skip-ink` are dropped. **Design tokens** (`.tokens.json`: Figma variables, Tokens Studio, W3C Design Tokens) come in with
+**Project > Tools > Import Design Tokens...** (also on the Tokens tab and in the command palette): `color.accent` becomes `--color-accent`, or
+sets `--ui-accent` when the sheet has that and keeps `--color-accent` as its alias; Figma's plain numbers get `px`. Edit the values in the
+token source and import again rather than in the sheet, or the next import puts them back. Code: `editor/tokens_import.h`.
 
 ## 6. Performance: the rules that matter
 
