@@ -19,6 +19,7 @@ const prof = fs.mkdtempSync(path.join(B, 'chrome-prof-'));
 const args = ['--mute-audio', '--window-size=500,300'];
 if (!isWebGPU) args.push('--use-angle=vulkan');
 if (process.env.CHROME_EXTRA) args.push(...process.env.CHROME_EXTRA.split(' '));
+if (process.env.CHROME_EXTRA_JSON) args.push(...JSON.parse(process.env.CHROME_EXTRA_JSON)); // an argument with spaces in it, e.g. ["--js-flags=--a --b"]
 let c = null;
 try {
 	c = await launchChrome({pw: {chromium}, mode: 'real', webglOnGpu: !isWebGPU, userDataDir: prof, args, launchOptions: {env: childEnv, viewport: {width: 300, height: 181}}});

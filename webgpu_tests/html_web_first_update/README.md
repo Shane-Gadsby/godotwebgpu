@@ -40,3 +40,7 @@ a frame of B2..B12. `rounds.sh` times the frames after `_ready` only. For the sp
   compiled functions (needs `wasmsizes.py` output). `frames.py res <tag>` gives the unprofiled medians of A, B1 and B2..B12 from `rounds.sh` results.
 - Names kept: `KEEP_NAMES=1` leaves out `-Wl,-s` (SConstruct) and `linkflags="--profiling-funcs"` keeps the name section; the template stays LTO and
   its frames equal the production template's (Tuckr 143.1 and 142.8 ms for the first 12 frames).
+- Compilation hints spike (board task 792): `compile_hints.py list <min runs> <trace logs>` names the functions V8 compiled after `_ready`, `compile_hints.py inject
+  <in.wasm> <list.json> <out.wasm>` writes them into a `metadata.code.compilation_priority` section before the code section. Chrome 159 reads it only with
+  `--js-flags=--wasm-compilation-hints`; pass flags that hold spaces as `CHROME_EXTRA_JSON='["--js-flags=--a --b"]'` (`CHROME_EXTRA` splits on spaces, so a second V8 flag
+  in it is silently dropped).
