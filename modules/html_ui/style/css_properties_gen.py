@@ -47,6 +47,7 @@ SHORTHAND_KINDS = [
     "textemphasis",
     "containintrinsic",
     "godoteffect",
+    "all",
 ]
 ANIM_KINDS = [
     "none",
@@ -85,6 +86,12 @@ def generate_properties(json_path, out_path):
     aliases = [p for p in data if "alias" in p]
     ordered = longhands + shorthands
     ids = {p["name"]: i for i, p in enumerate(ordered)}
+    # `all` resets every longhand but the two that say which way the text runs (CSS Cascade, "Resetting all properties").
+    for p in shorthands:
+        if p["shorthand"] == "*":
+            p["shorthand"] = [
+                longhand["name"] for longhand in longhands if longhand["name"] not in ("direction", "unicode-bidi")
+            ]
     for p in shorthands:
         for longhand in p["shorthand"]:
             if longhand not in ids or ids[longhand] >= len(longhands):
@@ -115,7 +122,7 @@ def generate_properties(json_path, out_path):
     w("};\n\n")
     w("struct CssPropertyInfo {\n\tconst char *name;\n\tconst char *initial;\n\tuint8_t anim;\n\tbool inherited;\n")
     w(
-        "\tuint8_t shorthand_kind;\n\tuint8_t longhand_count;\n\tuint16_t longhand_start; // Index into css_shorthand_longhands.\n};\n\n"
+        "\tuint8_t shorthand_kind;\n\tuint16_t longhand_count;\n\tuint16_t longhand_start; // Index into css_shorthand_longhands.\n};\n\n"
     )
 
     flat = []
