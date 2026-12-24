@@ -164,6 +164,7 @@
 {"name": "mix-blend-mode", "inherited": 0, "initial": "normal", "anim": "discrete"},
 {"name": "isolation", "inherited": 0, "initial": "auto", "anim": "discrete"},
 {"name": "clip-path", "inherited": 0, "initial": "none", "anim": "clip-path"},
+{"name": "clip", "inherited": 0, "initial": "auto", "anim": "none"},
 {"name": "mask-image", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "mask-position", "inherited": 0, "initial": "0% 0%", "anim": "list"},
 {"name": "mask-size", "inherited": 0, "initial": "auto", "anim": "discrete"},

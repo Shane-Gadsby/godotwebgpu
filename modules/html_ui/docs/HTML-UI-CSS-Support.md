@@ -420,7 +420,7 @@ A declaration, rule or selector with one of these is dropped, `get_css_warnings(
 | `text-box-trim`, `text-box-edge`, `initial-letter`, `text-autospace`, `hanging-punctuation`, `text-justify`, `font-synthesis`, `font-optical-sizing`, `font-size-adjust`, `font-palette` | Use another font or adjust the line height. |
 | `corner-shape` | Use `border-radius` or `clip-path`. |
 | `shape-outside`, `shape-margin` | Text does not wrap around a shape. |
-| `text-rendering`, `clip`, `empty-cells`, `image-orientation`, `font-variant-alternates`, `font-variant-emoji`, `print-color-adjust`, `scroll-initial-target`, `overlay`, `text-size-adjust`, `-webkit-font-smoothing`, `-webkit-tap-highlight-color`, `-webkit-overflow-scrolling` | Nothing: the engine decides, or the property is for a browser feature this engine does not have. |
+| `text-rendering` (silently, like `-webkit-font-smoothing`), `empty-cells`, `image-orientation`, `font-variant-alternates`, `font-variant-emoji`, `print-color-adjust`, `scroll-initial-target`, `overlay`, `text-size-adjust`, `-webkit-font-smoothing`, `-webkit-tap-highlight-color`, `-webkit-overflow-scrolling` | Nothing: the engine decides, or the property is for a browser feature this engine does not have. |
 | SVG-only properties (`flood-color`, `lighting-color`, `stop-color`, `dominant-baseline`, `text-anchor`, ...) | They are not CSS properties of an HTML page. An inline `<svg>` is drawn with its own attributes. |
 | `height: stretch`, `width: stretch` | Use a flex or grid layout. |
 | `if()`, `random()` | Pass the value as a custom property. |

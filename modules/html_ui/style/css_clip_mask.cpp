@@ -755,6 +755,46 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 			s.set_rare(&RareStyle::clip_path, v);
 			return 1;
 		}
+		case CSS_PROP_CLIP: {
+			// auto | rect(<top>, <right>, <bottom>, <left>), each a length or auto (commas optional). Lengths only: Chrome refuses a percentage.
+			ClipRect v;
+			if (r.accept_ident("auto")) {
+				if (!r.at_end()) {
+					return 0;
+				}
+				s.set_rare(&RareStyle::clip_rect, v);
+				return 1;
+			}
+			const CssToken *k = r.peek();
+			if (!k || k->type != CSS_TOKEN_FUNCTION || !css_ascii_eq(k->value, "rect")) {
+				return 0;
+			}
+			TokenReader in;
+			r.enter_block(in);
+			if (!r.at_end()) {
+				return 0;
+			}
+			for (int i = 0; i < 4; i++) {
+				if (i > 0) {
+					in.accept(CSS_TOKEN_COMMA);
+				}
+				if (in.accept_ident("auto")) {
+					continue;
+				}
+				float px = 0.0f;
+				if (!css_parse_length(in, ctx, px)) {
+					return 0;
+				}
+				v.auto_edge[i] = false;
+				v.px[i] = px;
+			}
+			if (!in.at_end()) {
+				return 0;
+			}
+			v.set = true;
+			s.set_rare(&RareStyle::clip_rect, v);
+			return 1;
+		}
 		case CSS_PROP__WEBKIT_BOX_REFLECT: {
 			BoxReflect v = s.rare().box_reflect;
 			if (!css_parse_box_reflect(r, ctx, v)) {
@@ -1029,6 +1069,9 @@ bool css_copy_masking_property(CssProp p, const ComputedStyle &from, ComputedSty
 		case CSS_PROP_CLIP_PATH:
 			to.set_rare(&RareStyle::clip_path, from.rare().clip_path);
 			return true;
+		case CSS_PROP_CLIP:
+			to.set_rare(&RareStyle::clip_rect, from.rare().clip_rect);
+			return true;
 		case CSS_PROP__WEBKIT_BOX_REFLECT:
 			to.set_rare(&RareStyle::box_reflect, from.rare().box_reflect);
 			return true;
@@ -1136,7 +1179,7 @@ bool css_masking_styles_differ(const ComputedStyle &a, const ComputedStyle &b) {
 		}
 		return true;
 	};
-	return (a.rare_box != b.rare_box && (!(a.rare().clip_path == b.rare().clip_path) || !(a.rare().box_reflect == b.rare().box_reflect))) || !same_layers(a.mask_image, b.mask_image) || !same(a.mask_position, b.mask_position) || !same(a.mask_size, b.mask_size) || !same(a.mask_repeat, b.mask_repeat) || !same(a.mask_origin, b.mask_origin) || !same(a.mask_clip, b.mask_clip) || !same(a.mask_composite, b.mask_composite) || !same(a.mask_mode, b.mask_mode) || a.mask_type != b.mask_type || (a.rare_box != b.rare_box && (a.rare().mask_border_mode != b.rare().mask_border_mode || !(a.rare().mask_border == b.rare().mask_border) || !same_layer(a.rare().mask_border_source, b.rare().mask_border_source))) || a.text_stroke_width != b.text_stroke_width || a.text_stroke_color != b.text_stroke_color || a.text_fill_color != b.text_fill_color || a.text_stroke_current != b.text_stroke_current || a.text_fill_current != b.text_fill_current || a.paint_order != b.paint_order;
+	return (a.rare_box != b.rare_box && (!(a.rare().clip_rect == b.rare().clip_rect) || !(a.rare().clip_path == b.rare().clip_path) || !(a.rare().box_reflect == b.rare().box_reflect))) || !same_layers(a.mask_image, b.mask_image) || !same(a.mask_position, b.mask_position) || !same(a.mask_size, b.mask_size) || !same(a.mask_repeat, b.mask_repeat) || !same(a.mask_origin, b.mask_origin) || !same(a.mask_clip, b.mask_clip) || !same(a.mask_composite, b.mask_composite) || !same(a.mask_mode, b.mask_mode) || a.mask_type != b.mask_type || (a.rare_box != b.rare_box && (a.rare().mask_border_mode != b.rare().mask_border_mode || !(a.rare().mask_border == b.rare().mask_border) || !same_layer(a.rare().mask_border_source, b.rare().mask_border_source))) || a.text_stroke_width != b.text_stroke_width || a.text_stroke_color != b.text_stroke_color || a.text_fill_color != b.text_fill_color || a.text_stroke_current != b.text_stroke_current || a.text_fill_current != b.text_fill_current || a.paint_order != b.paint_order;
 }
 
 // getComputedStyle for them. False when p is not one.
@@ -1155,8 +1198,21 @@ bool css_serialize_masking_property(CssProp p, const ComputedStyle &s, String &r
 	Vector<String> parts;
 	switch (p) {
 		case CSS_PROP_CLIP_PATH:
-			r_out = css_serialize_clip_path(s.rare().clip_path);
+			r_out = s.rare().clip_path_synthetic ? String("none") : css_serialize_clip_path(s.rare().clip_path);
 			return true;
+		case CSS_PROP_CLIP: {
+			const ClipRect &c = s.rare().clip_rect;
+			if (!c.set) {
+				r_out = "auto";
+				return true;
+			}
+			r_out = "rect(";
+			for (int i = 0; i < 4; i++) {
+				r_out += (i ? ", " : "") + (c.auto_edge[i] ? String("auto") : css_serialize_length(Length::make_px(c.px[i])));
+			}
+			r_out += ")";
+			return true;
+		}
 		case CSS_PROP__WEBKIT_BOX_REFLECT:
 			r_out = css_serialize_box_reflect(s.rare().box_reflect, p_reflect_image);
 			return true;
