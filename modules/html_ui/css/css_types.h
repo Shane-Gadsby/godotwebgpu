@@ -522,6 +522,8 @@ enum CascadeOrigin : uint8_t {
 
 // ---- Parsing entry points (css/css_parser.cpp) ----
 
+// Fills the 128 one-character Strings of the ASCII delimiters. Index 0 is U+FFFD (a NUL is that in CSS); String::chr(0) would print "Unexpected NUL character".
+void css_build_delimiter_strings(String r_chars[128]);
 void css_tokenize(const String &p_source, CssTokenList &r_tokens); // Never fails; follows CSS Syntax 3 error recovery.
 struct Limits;
 // p_limits: the caps to parse under (dom/html_limits.h); null reads them from the project settings.
