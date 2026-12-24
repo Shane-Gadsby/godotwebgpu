@@ -768,7 +768,7 @@
 			<param index="0" name="paths" type="PackedStringArray" />
 			<param index="1" name="emit_events" type="bool" default="true" />
 			<description>
-				Chooses [param paths] in an [code]input type="file"[/code], as if the player had picked them: the field shows the file name (or the count), and [code]input[/code] and [code]change[/code] are dispatched when [param emit_events] is [code]true[/code]. This is how a page's own chooser answers [signal HtmlView.file_dialog_requested]; dropping files on the field does the same.
+				Chooses [param paths] in an [code]input type="file"[/code], as if the player had picked them: the field shows the file name (or the count), and [code]input[/code] and [code]change[/code] are dispatched when [param emit_events] is [code]true[/code]. This is how a page's own chooser answers [signal HtmlView.file_dialog_requested]; dropping files on the field does the same. For a field with [code skip-lint]file-mode="save"[/code] or [code skip-lint]file-mode="folder"[/code] ([code skip-lint]webkitdirectory[/code]) the one path is the file to write or the folder. A path outside [member HtmlView.allowed_roots] is refused (and left out of [param paths]) when the view is [member HtmlView.sandbox]ed; if none is left the field is unchanged.
 			</description>
 		</method>
 		<method name="set_fullscreen">
