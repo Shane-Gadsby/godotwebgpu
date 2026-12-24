@@ -1,6 +1,6 @@
 {
  "channel": 48,
  "off": 0.02,
- "mean": 2.7,
- "why": "Forward+ blur now draws the radius to 1% to 2% (the painter's mip table was measured again, task 749), and the reference here is headless Chrome (software raster, chrome_shot.mjs), whose blur is a Gaussian of 94% to 95% of the radius at 8 px and over and 103% to 106% at 2 to 4 px; Chrome with the GPU, which the user compares with, draws exactly the radius (tests/blur_table/profile.py), and so do all three renderers since task 749's table fix (within 3%), so the pixels now differ from the software shots a little more: the mean is 2.5 where it was 1.4"
+ "mean": 2.2,
+ "why": "backdrop-filter blur() over a picture: mean 2.08 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees; against the headless software shot it was 2.52, which task 749 had to loosen this to 2.7 for (it was 2.0 before that)"
 }

@@ -1,4 +1,4 @@
 {
- "mean": 2.0,
- "why": "a bar and a card blurred by 4, 8 and 16 px; the reference here is headless Chrome (software raster, chrome_shot.mjs), whose blur is a Gaussian of 94% to 95% of the radius at 8 px and over and 103% to 106% at 2 to 4 px; Chrome with the GPU, which the user compares with, draws exactly the radius (tests/blur_table/profile.py), and so do all three renderers since task 749's table fix (within 3%), so the pixels now differ from the software shots a little more: the mean is 1.85 where it was 1.3"
+ "mean": 1.2,
+ "why": "a bar and a card blurred by 4, 8 and 16 px: mean 1.06 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees (1.85 against the headless software shot, which task 749 had to allow 2.0 for)"
 }

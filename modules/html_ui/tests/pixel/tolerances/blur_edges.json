@@ -1,4 +1,4 @@
 {
  "mean": 1.7,
- "why": "bars blurred by 1.5 to 20 px; the reference here is headless Chrome (software raster, chrome_shot.mjs), whose blur is a Gaussian of 94% to 95% of the radius at 8 px and over and 103% to 106% at 2 to 4 px; Chrome with the GPU, which the user compares with, draws exactly the radius (tests/blur_table/profile.py), and so do all three renderers since task 749's table fix (within 3%), so the pixels now differ from the software shots a little more: the mean is 1.52 where it was 1.2"
+ "why": "bars blurred by 1.5 to 20 px, one under the other so the wide tails overlap: mean 1.55 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees. Chrome's blur loses ink at 12 px and over (a 20 px blur of a 30 px bar keeps 28.5 of its 30 px of ink, 5% short: measured on a lone bar, the engine keeps all 30), so the difference grows with the radius (0.0 at 1.5 px, 3.3 at 20 px) and is Chrome's, not the engine's; the tolerance stays where task 749 put it"
 }
