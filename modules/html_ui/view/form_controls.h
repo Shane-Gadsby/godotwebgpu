@@ -417,6 +417,8 @@ private:
 	void _color_pointer(HtmlView &p_view, NodeId p_node, int p_part, const Vector2 &p_pos); // p_part: 0 area, 1 hue, 2 opacity
 	void _color_commit(HtmlView &p_view, NodeId p_node, bool p_change);
 	void _open_file_dialog(HtmlView &p_view, NodeId p_node);
+	static bool _sandbox_path_ok(HtmlView &p_view, const String &p_path);
+	static String _sandbox_start_dir(HtmlView &p_view);
 	NodeId color_drag_node = INVALID_NODE;
 	// textarea resize: the drag in progress (view/form_parts.cpp).
 	NodeId resize_node = INVALID_NODE;
@@ -597,10 +599,10 @@ public:
 	bool popup_nav(HtmlView &p_view, const Ref<InputEvent> &p_event);
 	// The files a file input holds, for the script (the paths) and tests.
 	Vector<String> get_files(NodeId p_node) const;
-	// The file dialog answered (a callback of the display server).
-	// Files dropped with the pointer over p_node: they go to the file input there, and true says one took them.
 	// The value of a colour input as the page reads it: the attribute made valid for its `alpha` and `colorspace` (view/form_pickers.cpp).
 	static String color_value(const Dom &p_dom, NodeId p_node);
+	// The file dialog answered (a callback of the display server).
+	// Files dropped with the pointer over p_node: they go to the file input there, and true says one took them.
 	bool drop_files(HtmlView &p_view, NodeId p_node, const Vector<String> &p_paths);
 	void files_chosen(ObjectID p_view, NodeId p_node, uint32_t p_generation, const Vector<String> &p_paths);
 	void set_files(HtmlView &p_view, NodeId p_node, const Vector<String> &p_paths, bool p_fire);

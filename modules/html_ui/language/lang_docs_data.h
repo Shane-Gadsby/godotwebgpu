@@ -1560,6 +1560,7 @@ static const NameRow attribute_rows[] = {
 	{ "multiple", "", "Lets a control take more than one value.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "alpha", "", "On `<input type=color>`: the picker has an opacity slider and the value is `#rrggbbaa`.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "colorspace", "", "On `<input type=color>`: `limited-srgb` (the default, a hex value) or `display-p3` (the value is `color(display-p3 r g b)`).", LANG_SUPPORT_SUPPORTED, "" },
+	{ "webkitdirectory", "", "On `<input type=file>`: the field chooses a folder, and holds the folder's path (a browser holds every file in it).", LANG_SUPPORT_PARTIAL, "The field holds the folder's own path, not the files inside it." },
 	{ "min", "", "The smallest allowed value of a number, range or date field.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "max", "", "The largest allowed value of a number, range or date field.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "step", "", "The size of a step of a number or range field.", LANG_SUPPORT_SUPPORTED, "" },

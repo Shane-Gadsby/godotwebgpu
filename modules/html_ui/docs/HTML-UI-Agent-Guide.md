@@ -963,11 +963,20 @@ game closes the popups. An ancestor `Control` that clips (a `ScrollContainer`) s
 (an `HtmlView3D`'s too) has that for its viewport. The accessibility tree holds the popup as before, with bounds past the view's edge. Moving the view or resizing the viewport
 while a popup is open lays the popup out again, a full layout of the page: leave the view still while it is open when the page is big.
 
-**Colour with opacity.** `<input type="color" alpha value="#ff000080">` adds an opacity slider (a chequerboard under it) to the colour
+**Colour with opacity, a save path, a folder.** `<input type="color" alpha value="#ff000080">` adds an opacity slider (a chequerboard under it) to the colour
 picker, and its value is `#rrggbbaa` (a plain `<input type="color">` stays `#rrggbb`, and a value of the wrong length is black). Home and End step the opacity by a
 twentieth while the picker is open. `colorspace="display-p3"` writes the value as `color(display-p3 r g b)` (with ` / a` when `alpha` is there) and paints the
 swatch in that space; the picker's area and hue bar are still drawn in sRGB. The picker has no eyedropper: the engine has no screen read cheap enough to ask a
-page for one.
+page for one. `<input type="file" file-mode="save">` opens the system's save dialog (a path that need not exist, handed to the page as `files[0]`, the field's
+button reads "Save As"), `file-mode="folder"` or the browsers' `webkitdirectory` opens a folder dialog and the field holds **the folder's path** (a browser holds the
+files inside it: here the game lists them). `file-mode="open"` is the default; `accept` filters a save dialog too. A page that connects
+`HtmlView.file_dialog_requested` gets all three and reads `element.get_attribute("file-mode")` to tell them apart; on the web only that handler can answer a save
+or a folder (a browser has no such chooser to open). **A sandboxed page** (`sandbox = true`) is given a path from a file input only inside its `allowed_roots`: the
+dialog starts in the first root, and a path picked outside them, dropped on the field or named in the page's own `set_files()` call is refused with a console line
+(a game script's `set_files()` on a sandboxed view is checked the same way; the roots may be `res://`, `user://` or file system folders, and a path with `..` or a
+longer name that merely starts like a root is outside). Not built, and what to do instead: a code editor (line numbers, highlighting, search) and a graph editor are a
+`<godot-slot>` hosting a `CodeEdit` or a `GraphEdit` Control (section 4); `contenteditable` only gives an element focus and the `textbox` role, with no caret or typing
+(rich text editing is an editing engine, `DESIGN.md` "contenteditable (not built)"), so use a `<textarea>` or a slotted `TextEdit`.
 
 **Tabs, split panes and menus: write the roles, write no script.** The engine gives them the keyboard, pad and pointer rules of the ARIA authoring
 practices and keeps the attributes in step; a page restyles them with the attribute selectors it already has (`[aria-selected=true]`,

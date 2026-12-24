@@ -956,6 +956,20 @@ void FormControls::_sync_color(HtmlView &p_view, NodeId p_node) {
 	set_picker_open(dom, ids[2], open);
 }
 
+// What a file input asks for (task 644): "open" (a file or files, the default), "save" (a path to write, it need not exist) or
+// "folder" (a folder, as `webkitdirectory` asks). The attribute is `file-mode`; `webkitdirectory` is the browsers' own word for folder.
+static String file_mode_of(const Dom &p_dom, NodeId p_node) {
+	const String *m = p_dom.get_attribute(p_node, SNAME("file-mode"));
+	if (m) {
+		const String v = m->strip_edges().to_lower();
+		if (v == "save" || v == "folder") {
+			return v;
+		}
+		return "open";
+	}
+	return p_dom.has_attribute(p_node, SNAME("webkitdirectory")) ? String("folder") : String("open");
+}
+
 void FormControls::_sync_file(HtmlView &p_view, NodeId p_node) {
 	Dom &dom = p_view.dom;
 	static const PartSpec specs[] = { { "file-selector-button", -1 }, { "file-label", -1 } };
@@ -978,10 +992,17 @@ void FormControls::_sync_file(HtmlView &p_view, NodeId p_node) {
 	};
 	const Vector<String> files = get_files(p_node);
 	const bool multiple = dom.has_attribute(p_node, SNAME("multiple"));
-	set_text(ids[0], us_english() ? (multiple ? "Choose Files" : "Choose File") : (multiple ? "Choose files" : "Choose file")); // Chrome 159's words
-	String label = "No file chosen";
+	const String mode = file_mode_of(dom, p_node);
+	if (mode == "folder") {
+		set_text(ids[0], us_english() ? "Choose Folder" : "Choose folder");
+	} else if (mode == "save") {
+		set_text(ids[0], us_english() ? "Save As" : "Save as");
+	} else {
+		set_text(ids[0], us_english() ? (multiple ? "Choose Files" : "Choose File") : (multiple ? "Choose files" : "Choose file")); // Chrome 159's words
+	}
+	String label = mode == "folder" ? "No folder chosen" : "No file chosen";
 	if (files.size() == 1) {
-		label = files[0].get_file();
+		label = files[0].rstrip("/\\").get_file();
 	} else if (files.size() > 1) {
 		label = itos(files.size()) + " files";
 	}
@@ -1282,6 +1303,16 @@ void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 		dom.set_attribute(hue_handle, SNAME("style"), vformat("left:%s%%", String::num(st.col_h * 100.0f, 2)));
 		Color cur;
 		cur.set_hsv(st.col_h, st.col_s, st.col_v);
+		const bool alpha = color_has_alpha(dom, p_node);
+		cur.a = alpha ? st.col_a : 1.0f;
+		if (alpha) {
+			// From see-through to the colour, over the chequerboard.
+			const String opaque = "#" + cur.to_html(false);
+			const NodeId alpha_bar = make(picker, "color-alpha", String(), "alpha");
+			dom.set_attribute(alpha_bar, SNAME("style"), "background-image:linear-gradient(to right," + opaque + "00," + opaque + "),repeating-conic-gradient(#cccccc 0% 25%,#ffffff 0% 50%);background-size:100% 100%,8px 8px");
+			const NodeId alpha_handle = make(alpha_bar, "color-alpha-handle");
+			dom.set_attribute(alpha_handle, SNAME("style"), vformat("left:%s%%", String::num(st.col_a * 100.0f, 2)));
+		}
 		const NodeId row = make(picker, "color-row");
 		const NodeId preview = make(row, "color-preview");
 		dom.set_attribute(preview, SNAME("style"), color_paint_style(dom, p_node, cur));
@@ -1303,16 +1334,6 @@ void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 		const int i = field_index(fields, k);
 		return i >= 0 && i < st.dt_fields.size() ? st.dt_fields[i] : -1;
 	};
-		const bool alpha = color_has_alpha(dom, p_node);
-		cur.a = alpha ? st.col_a : 1.0f;
-		if (alpha) {
-			// From see-through to the colour, over the chequerboard.
-			const String opaque = "#" + cur.to_html(false);
-			const NodeId alpha_bar = make(picker, "color-alpha", String(), "alpha");
-			dom.set_attribute(alpha_bar, SNAME("style"), "background-image:linear-gradient(to right," + opaque + "00," + opaque + "),repeating-conic-gradient(#cccccc 0% 25%,#ffffff 0% 50%);background-size:100% 100%,8px 8px");
-			const NodeId alpha_handle = make(alpha_bar, "color-alpha-handle");
-			dom.set_attribute(alpha_handle, SNAME("style"), vformat("left:%s%%", String::num(st.col_a * 100.0f, 2)));
-		}
 	if (type == "month" || (has_date && st.pk_months)) {
 		// The year's twelve months: a month input's own picker, and what the date picker's month drop-down opens.
 		const bool pick_for_date = type != "month";
@@ -1578,6 +1599,14 @@ bool FormControls::_picker_key(HtmlView &p_view, NodeId p_node, const Ref<InputE
 			return true;
 		case Key::HOME:
 		case Key::END:
+			if (kind == KIND_COLOR) {
+				// Home makes the colour more see-through and End less (an element with `alpha`).
+				if (color_has_alpha(dom, p_node)) {
+					st.col_a = CLAMP(st.col_a + (kc == Key::END ? 0.05f : -0.05f), 0.0f, 1.0f);
+					_color_commit(p_view, p_node, false);
+				}
+				return true;
+			}
 			if (kind == KIND_DATETIME && type != "time" && type != "month") {
 				st.pk_day = kc == Key::HOME ? 1 : days_in(st.pk_year, st.pk_month);
 				_rebuild_picker(p_view, p_node);
@@ -1599,14 +1628,6 @@ bool FormControls::_color_key(HtmlView &p_view, NodeId p_node, const Ref<InputEv
 	}
 	return false;
 }
-			if (kind == KIND_COLOR) {
-				// Home makes the colour more see-through and End less (an element with `alpha`).
-				if (color_has_alpha(dom, p_node)) {
-					st.col_a = CLAMP(st.col_a + (kc == Key::END ? 0.05f : -0.05f), 0.0f, 1.0f);
-					_color_commit(p_view, p_node, false);
-				}
-				return true;
-			}
 
 // A press on the field, the indicator or something in the open picker.
 bool FormControls::_picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, const Vector2 &p_pos) {
@@ -1863,6 +1884,8 @@ void FormControls::_color_pointer(HtmlView &p_view, NodeId p_node, int p_part, c
 	const float y = CLAMP((p_pos.y - r.position.y) / r.size.y, 0.0f, 1.0f);
 	if (p_part == 1) {
 		st.col_h = x;
+	} else if (p_part == 2) {
+		st.col_a = x;
 	} else {
 		st.col_s = x;
 		st.col_v = 1.0f - y;
@@ -1877,16 +1900,61 @@ Vector<String> FormControls::get_files(NodeId p_node) const {
 	const State *st = states.getptr(p_node);
 	return st ? st->files : Vector<String>();
 }
-	} else if (p_part == 2) {
-		st.col_a = x;
+
+// Whether a sandboxed page may be given p_path: inside one of its allowed roots, either as written (res://, user://) or as the file
+// system names it (what a file dialog answers with), with no ".." in it.
+bool FormControls::_sandbox_path_ok(HtmlView &p_view, const String &p_path) {
+	if (p_view.gate.allows_path(p_path)) {
+		return true;
+	}
+	String p = p_path.replace("\\", "/");
+	if (p.is_empty() || p.contains("://") || !(p.begins_with("/") || (p.length() > 1 && p[1] == ':'))) {
+		return false;
+	}
+	p = p.simplify_path();
+	for (const String &part : p.split("/")) {
+		if (part == "..") {
+			return false;
+		}
+	}
+	for (const String &root : p_view.limits.allowed_roots) {
+		if (ResourceGate::path_in_root(p, ProjectSettings::get_singleton()->globalize_path(root))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Where a dialog of a sandboxed page opens: the first of its allowed roots, as a file system folder. Empty for any other page.
+String FormControls::_sandbox_start_dir(HtmlView &p_view) {
+	if (!p_view.limits.sandbox || p_view.limits.allowed_roots.is_empty()) {
+		return String();
+	}
+	return ProjectSettings::get_singleton()->globalize_path(p_view.limits.allowed_roots[0]);
+}
 
 void FormControls::set_files(HtmlView &p_view, NodeId p_node, const Vector<String> &p_paths, bool p_fire) {
 	Dom &dom = p_view.dom;
 	if (!dom.is_alive(p_node)) {
 		return;
 	}
+	Vector<String> paths = p_paths;
+	if (p_view.limits.sandbox) {
+		// A sandboxed page gets no path outside the folders the game allows, whoever names it: the dialog, a drop or the page's own call.
+		paths.clear();
+		for (const String &path : p_paths) {
+			if (_sandbox_path_ok(p_view, path)) {
+				paths.push_back(path);
+			} else {
+				p_view.sandbox_blocked("file-input:" + path, vformat("a file input may not take '%s': it is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+			}
+		}
+		if (paths.is_empty() && !p_paths.is_empty()) {
+			return;
+		}
+	}
 	State &st = _state(dom, p_node);
-	st.files = p_paths;
+	st.files = paths;
 	_sync_file(p_view, p_node);
 	_touch(p_view, p_node);
 	// Forces the validity and labels to follow.
@@ -2022,6 +2090,7 @@ public:
 		generation = p_generation;
 		dialog = p_dialog;
 		dialog->connect("file_selected", callable_mp(this, &SceneFileDialogGlue::_file));
+		dialog->connect("dir_selected", callable_mp(this, &SceneFileDialogGlue::_file)); // a folder dialog's answer
 		dialog->connect("files_selected", callable_mp(this, &SceneFileDialogGlue::_files));
 		dialog->connect("canceled", callable_mp(this, &SceneFileDialogGlue::_done));
 	}
@@ -2033,7 +2102,8 @@ void FormControls::_open_file_dialog(HtmlView &p_view, NodeId p_node) {
 	if ((dom.get(p_node).state & STATE_DISABLED) || dom.has_attribute(p_node, SNAME("disabled"))) {
 		return;
 	}
-	const bool multiple = dom.has_attribute(p_node, SNAME("multiple"));
+	const String mode = file_mode_of(dom, p_node);
+	const bool multiple = mode == "open" && dom.has_attribute(p_node, SNAME("multiple"));
 	const String accept = dom_text(dom, p_node, "accept");
 	// A page that has its own chooser takes the request, and answers with HtmlElement.set_files().
 	if (p_view.has_connections(SNAME("file_dialog_requested"))) {
@@ -2044,6 +2114,9 @@ void FormControls::_open_file_dialog(HtmlView &p_view, NodeId p_node) {
 		return;
 	}
 #ifdef WEB_ENABLED
+	if (mode != "open") {
+		return; // A browser has no save or folder chooser for a page to open: only the page's own file_dialog_requested handler can answer.
+	}
 	{
 		// The browser's own chooser; its `accept` is the attribute as it is.
 		WebPick *pick = memnew(WebPick);
@@ -2075,11 +2148,14 @@ void FormControls::_open_file_dialog(HtmlView &p_view, NodeId p_node) {
 			filters.push_back(exts + ";Accepted files");
 		}
 	}
+	const String title = mode == "folder" ? "Choose a folder" : (mode == "save" ? "Save as" : (multiple ? "Choose files" : "Choose a file"));
+	const String start_dir = _sandbox_start_dir(p_view);
 	DisplayServer *ds = DisplayServer::get_singleton();
 	if (ds && ds->has_feature(DisplayServerEnums::FEATURE_NATIVE_DIALOG_FILE)) {
 		FileDialogGlue *glue = memnew(FileDialogGlue);
 		glue->setup(this, p_view.get_instance_id(), p_node, dom.get(p_node).generation);
-		const Error err = ds->file_dialog_show(multiple ? "Choose files" : "Choose a file", String(), String(), false, multiple ? DisplayServerEnums::FILE_DIALOG_MODE_OPEN_FILES : DisplayServerEnums::FILE_DIALOG_MODE_OPEN_FILE, filters, glue->callback());
+		const DisplayServerEnums::FileDialogMode native_mode = mode == "folder" ? DisplayServerEnums::FILE_DIALOG_MODE_OPEN_DIR : (mode == "save" ? DisplayServerEnums::FILE_DIALOG_MODE_SAVE_FILE : (multiple ? DisplayServerEnums::FILE_DIALOG_MODE_OPEN_FILES : DisplayServerEnums::FILE_DIALOG_MODE_OPEN_FILE));
+		const Error err = ds->file_dialog_show(title, start_dir, String(), false, native_mode, filters, glue->callback());
 		if (err != OK) {
 			memdelete(glue);
 		}
@@ -2092,9 +2168,12 @@ void FormControls::_open_file_dialog(HtmlView &p_view, NodeId p_node) {
 	}
 	FileDialog *dialog = memnew(FileDialog);
 	dialog->set_access(FileDialog::ACCESS_FILESYSTEM);
-	dialog->set_file_mode(multiple ? FileDialog::FILE_MODE_OPEN_FILES : FileDialog::FILE_MODE_OPEN_FILE);
+	dialog->set_file_mode(mode == "folder" ? FileDialog::FILE_MODE_OPEN_DIR : (mode == "save" ? FileDialog::FILE_MODE_SAVE_FILE : (multiple ? FileDialog::FILE_MODE_OPEN_FILES : FileDialog::FILE_MODE_OPEN_FILE)));
 	dialog->set_use_native_dialog(false);
-	dialog->set_title(multiple ? "Choose files" : "Choose a file");
+	dialog->set_title(title);
+	if (!start_dir.is_empty()) {
+		dialog->set_current_dir(start_dir);
+	}
 	if (!exts.is_empty()) {
 		dialog->add_filter(exts, "Accepted files");
 	}
