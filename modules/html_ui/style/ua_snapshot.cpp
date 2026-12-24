@@ -428,10 +428,46 @@ void ser_simple(Ar<W> &ar, SimpleSelector &s) {
 
 template <bool W>
 void ser_selector(Ar<W> &ar, Selector &s) {
-	vec(ar, s.compounds, [&](CompoundSelector &c) {
-		ar.en(c.combinator);
-		vec(ar, c.simple, [&](SimpleSelector &ss) { ser_simple(ar, ss); });
-	});
+	// The compounds of a selector are flat in memory (task 775); the bytes are as they were: the number of compounds, then for each its
+	// combinator and its simple selectors.
+	uint32_t n = W ? (uint32_t)s.compounds.size() : 0;
+	ar.uvar(n);
+	if constexpr (W) {
+		int start = 0;
+		for (uint32_t i = 0; i < n && ar.ok; i++) {
+			const CompoundSelector c = s.compounds.at_start(start);
+			ar.en(c.combinator);
+			uint32_t len = (uint32_t)c.simple.size();
+			ar.uvar(len);
+			for (int k = 0; k < c.simple.size() && ar.ok; k++) {
+				ser_simple(ar, const_cast<SimpleSelector &>(c.simple[k]));
+			}
+			start = s.compounds.next_start(start);
+		}
+	} else {
+		if (!ar.ok || n > ar.remaining()) {
+			ar.ok = false;
+			return;
+		}
+		s.compounds.clear();
+		for (uint32_t i = 0; i < n && ar.ok; i++) {
+			CompoundBuild c;
+			ar.en(c.combinator);
+			uint32_t len = 0;
+			ar.uvar(len);
+			if (!ar.ok || len > ar.remaining()) {
+				ar.ok = false;
+				return;
+			}
+			c.simple.resize(len);
+			for (uint32_t k = 0; k < len && ar.ok; k++) {
+				ser_simple(ar, c.simple[k]);
+			}
+			if (ar.ok && !s.compounds.take(c)) {
+				ar.ok = false;
+			}
+		}
+	}
 	ar.u32(s.specificity);
 	ar.en(s.pseudo_element);
 }
