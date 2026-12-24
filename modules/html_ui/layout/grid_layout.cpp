@@ -1518,7 +1518,7 @@ float GridLayout::tracks_total(int p_ax) const {
 // Clamps a content-box size of the container in an axis by its min/max size (rows only: the width is decided before).
 float GridLayout::clamp_content(int p_ax, float p_value) {
 	if (p_ax == 1 && !intrinsic) {
-		return e.clamp_height(id, p_value + cs.pbv, -1.0f) - cs.pbv;
+		return e.clamp_height(id, p_value + cs.pbv, cs.cb_h) - cs.pbv;
 	}
 	return p_value;
 }

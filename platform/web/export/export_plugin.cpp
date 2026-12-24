@@ -893,6 +893,43 @@ Ref<Texture2D> EditorExportPlatformWeb::get_logo() const {
 	return logo;
 }
 
+// WebGPU fork: the baker shells out to wgsl_convert_cli, which it looks for beside the editor executable. Without it the
+// export still works, but nothing is baked and the game converts every shader in the browser (237 stages: 3.9 s to the
+// first frame against 1.4 s baked, board task 791). The one WARNING line the baker printed was lost in a long log, so
+// the dialog and the export log say it too.
+String EditorExportPlatformWeb::get_wgsl_converter_problem(const String &p_search_dir) {
+#ifdef WEBGPU_SHADER_BAKER_ENABLED
+	// The same place and name as _find_wgsl_convert_cli() in drivers/webgpu/wgsl_bake_subprocess.cpp. That file is an input of
+	// the shader toolchain id, so this check lives here and a change to it does not split editors from templates.
+#ifdef WINDOWS_ENABLED
+	const String looked_for = p_search_dir.path_join("wgsl_convert_cli.exe");
+#else
+	const String looked_for = p_search_dir.path_join("wgsl_convert_cli");
+#endif
+	if (FileAccess::exists(looked_for)) {
+		return String();
+	}
+	return vformat(TTR("The shader baker's tool \"wgsl_convert_cli\" was not found. It looked for \"%s\" (the folder of the editor executable is the only place it looks). Without it no shaders are baked, and the exported game converts every shader in the browser when it starts, several seconds slower. Get the tool from the release archive of this editor, or build it with drivers/webgpu/wgsl_cli/build.sh, put it in that folder and restart the editor. To export without baking on purpose, turn \"shader_baker/enabled\" off."), looked_for);
+#else
+	return String();
+#endif
+}
+
+String EditorExportPlatformWeb::get_wgsl_converter_problem() {
+#ifdef WEBGPU_SHADER_BAKER_ENABLED
+	return get_wgsl_converter_problem(OS::get_singleton()->get_executable_path().get_base_dir());
+#else
+	return String();
+#endif
+}
+
+String EditorExportPlatformWeb::get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const {
+	if (p_name == "shader_baker/enabled" && bool(p_preset->get("shader_baker/enabled")) && WebRenderer::get_plan(p_preset->get("variant/renderer")).webgpu_shader_files) {
+		return get_wgsl_converter_problem();
+	}
+	return String();
+}
+
 bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error, bool &r_missing_templates, bool p_debug) const {
 #ifdef MODULE_MONO_ENABLED
 	// Don't check for additional errors, as this particular error cannot be resolved.
@@ -1031,6 +1068,12 @@ bool EditorExportPlatformWeb::has_valid_project_configuration(const Ref<EditorEx
 			// shaders with no error at all (see webgpu_notes/TASKS.md's shader baking
 			// task for how easy this was to hit and how confusing the silent failure was).
 			err += TTR("\"Shader Baker\" is enabled, but the editor is not currently running with a RenderingDevice-based renderer (Vulkan/Metal/D3D12). Baking will silently produce zero baked shaders. Restart the editor with --rendering-driver vulkan (or switch Advanced Settings > Rendering > Renderer to Forward+/Mobile) before exporting.") + "\n";
+		}
+		if (p_preset->get("shader_baker/enabled").operator bool() && renderer_plan.webgpu_shader_files) {
+			const String converter_problem = get_wgsl_converter_problem();
+			if (!converter_problem.is_empty()) {
+				err += converter_problem + "\n";
+			}
 		}
 	}
 
@@ -1643,6 +1686,18 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 	// silence it).
 	if (renderer_plan.webgpu_shader_files && bool(p_preset->get("shader_baker/enabled")) && (RendererSceneRenderRD::get_singleton() == nullptr || RendererRD::MaterialStorage::get_singleton() == nullptr)) {
 		add_message(EXPORT_MESSAGE_WARNING, TTR("Shader Baker"), TTR("shader_baker/enabled is on, but this editor has no RenderingDevice renderer (it was started with --headless, or runs Compatibility), so NO shaders are baked: there will be no .shaders.pck, and the exported game translates every shader at load, a start-up several seconds slower. Export from a window, or under xvfb-run with --rendering-driver vulkan (a software Vulkan device such as lavapipe is enough). To export without baking on purpose, turn \"shader_baker/enabled\" off."));
+	}
+
+	// WebGPU fork: no wgsl_convert_cli beside the editor means nothing is baked (see get_wgsl_converter_problem()). The
+	// export does not fail: an export without the tool works, only slower to start. The dialog's log gets a warning
+	// (an error message there would show the finished export as failed), and the console and a command-line export an
+	// error-severity line.
+	if (renderer_plan.webgpu_shader_files && bool(p_preset->get("shader_baker/enabled"))) {
+		const String converter_problem = get_wgsl_converter_problem();
+		if (!converter_problem.is_empty()) {
+			add_message(EXPORT_MESSAGE_WARNING, TTR("Shader Baker"), converter_problem);
+			ERR_PRINT("Shader Baker: wgsl_convert_cli is missing, so this export bakes no shaders. The exported game will convert every shader in the browser and start slower.");
+		}
 	}
 
 	// WebGPU fork: the same check as has_valid_export_configuration(), in the export log too, which is all a
