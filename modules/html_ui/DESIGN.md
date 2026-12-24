@@ -452,6 +452,33 @@ An+B numbers clamped to +-INT32_MAX and matched in 64 bits (`selectors.cpp`). Fu
 `tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
 API is marked `experimental=""` in the class reference; the deprecation policy is in the wiki.
 
+**Recording (task 664).** `HtmlUIRecorder` (`view/html_ui_recorder.{h,cpp}`, in the build only with `html_ui_tester`) writes a play session as an
+`HtmlUITester` script. It listens through `HtmlView::input_tap`, a function pointer that `HtmlView::gui_input()` (after the inert test) and
+`HtmlScreenStack::input()` call first with the node and the event; null, so one test per event, while nothing records. A view that is a screen of
+a stack records the stack. Events become steps: a mouse press is held until its release (a click, a double click by upgrading the click before it,
+a drag when the pointer moved 8 px and ended over another element, a wheel turn merged with the turns before it within 700 ms), characters typed into a
+focused text field are one `type_text`, other keys `press_key`, and a pad button or an `InputEventAction` the first `ui_*` action
+`HtmlInputDevice::actions_for_event()` gives. The same event reaching the stack and then a screen is told apart by event id and source. Elements are named
+by `HtmlUIRecorder::selector_for()`: `#id` or `[data-test]` (unique, and not with a run of four digits), the accessibility tree's role and name as a
+`{role, name}` Dictionary (`HtmlUITester::_find_by_role()`), tag and class, then a path (marked fragile). `target_node()` climbs from the element under the
+pointer to the nearest button, link, field, role or test-attribute element within five levels. A wait step comes first when the target was not in the set of
+visible elements taken when the step before began (`_snapshot()`), `:not(:disabled)` when it was disabled in it, and `wait_for_screen` when the top screen
+of a stack changed between steps. `HtmlUITester::create_for_stack()` follows the top screen (`_sync_stack()`) and `press_action()` feeds the stack
+`InputEventAction`s so a recording of it is also recorded. The editor's HTML UI debugger tab starts and stops it with the `record_start` and `record_stop`
+messages (`view/html_debugger.cpp`); the reply `recorded [script, steps, name, warnings]` is written to `res://tests/recordings/`. Tests:
+`tests/test_html_ui_recorder.h` (`[HtmlUI][Recorder]`).
+
+**Model history (task 664).** `ModelHistory` (`view/html_model_history.{h,cpp}`) is made by `ViewBindings::get_history(true)` and read through
+`HtmlView.get_model_history()`. While it is on, `notify_changed`, `notify_list_changed`, `object_changed` and `object_property_changed` begin an entry (the
+model's members are copied, the difference from the last known state is the entry's `changes`), `_mark()` credits each binding it marks to the entry, `_process()`
+and `_process_interpolation()` file a `Run` (kind, element, expression, `file:line`, value before and after, whether the DOM was written) with the entry that
+marked it, and `flush()` closes the open entries and ends the writes of a step. A step (`step_to()`) sets `restoring` first, so the model's own setters and the
+bindings it marks add no entries, writes the members that differ back, then announces everything. Off, the cost is a pointer test in `_mark()`,
+the four notifiers and `_process()`. The DevTools `ModelHistory` domain (`editor/cdp/cdp_model_history.{h,cpp}`: `enable`, `disable`, `getEntries`,
+`getState`, `stepBack`, `stepForward`, `stepTo`, `clear`) is one registration line in `CdpServer::_build_methods()`, so a game's pages have it too.
+Not done: a model set on an element of its own, an `Object` member's own fields, and an event pushed to the client when an entry is made (it polls with `since`).
+Tests: `tests/test_html_ui_model_history.h` (`[HtmlUI][ModelHistory]`).
+
 The sandbox (tasks 611, 612 and 668) has two gates, each with an allow list the game owns, and `sandbox` itself is false by default
 (a test asserts it). Files: a sandboxed view asks `ResourceGate::allows_file_kind(kind, path)` as well
 as `allows_path()` (the extension list `Limits::sandbox_file_types`, default `Limits::default_sandbox_file_types()`, one list for

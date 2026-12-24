@@ -79,6 +79,12 @@
 				Forgets every dictionary registered with [method set_hyphenation_dictionary] and read from the project setting; the built-in English ones stay.
 			</description>
 		</method>
+		<method name="clear_model_history">
+			<return type="void" />
+			<description>
+				Forgets the entries of the model history and takes the model's present state as its start. See [method set_model_history].
+			</description>
+		</method>
 		<method name="clear_players" experimental="">
 			<return type="void" />
 			<description>
@@ -405,6 +411,25 @@
 				A declaration the cascade drops (an unknown property, a value that does not parse for it) is listed too, after the working ones, with [code]invalid[/code] [code]true[/code] and [code]invalid_reason[/code] ("Unknown property name." or "Invalid property value."), so a tool can show it struck out with a warning.
 			</description>
 		</method>
+		<method name="get_model_history" qualifiers="const">
+			<return type="Array" />
+			<param index="0" name="since" type="int" default="0" />
+			<description>
+				The entries of the model history with a [code]seq[/code] above [param since], oldest first. Each is a [Dictionary]: [code]seq[/code] (counts up for the life of the view), [code]kind[/code] (the name of the call: [code]"notify_changed"[/code], [code]"notify_list_changed"[/code], [code]"changed"[/code] or [code]"property_changed"[/code]), [code]detail[/code] (the path, or the property's name), [code]time_ms[/code] since the history was turned on, [code]frame[/code], [code]current[/code] (the model was last put in this entry's state by a step), [code]changes[/code] (the members of the model that differ from before: [code]name[/code], [code]before[/code], [code]after[/code] as text) and [code]bindings[/code] (what the change ran: [code]kind[/code], [code]element[/code] as [code]tag#id.class[/code], [code]expression[/code], [code]where[/code] as [code]file:line[/code], [code]before[/code], [code]after[/code], and [code]wrote[/code], whether the page changed). Empty while the history is off. See [method set_model_history].
+			</description>
+		</method>
+		<method name="get_model_history_cap" qualifiers="const">
+			<return type="int" />
+			<description>
+				How many entries the model history keeps (500 unless [method set_model_history_cap] says another number).
+			</description>
+		</method>
+		<method name="get_model_history_state" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				[code]enabled[/code], [code]count[/code], [code]cap[/code], [code]live[/code] (the model is as the last change left it: no step back is in force), [code]cursor[/code] (the [code]seq[/code] of the entry whose state the model was last put in; 0 is the start) and [code]first[/code] and [code]last[/code] ([code]seq[/code] of the oldest and the newest entry).
+			</description>
+		</method>
 		<method name="get_paint_stats" qualifiers="const" experimental="">
 			<return type="Dictionary" />
 			<description>
@@ -569,6 +594,12 @@
 				Whether [method set_manual_clock] is on.
 			</description>
 		</method>
+		<method name="is_model_history" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the model history is on. See [method set_model_history].
+			</description>
+		</method>
 		<method name="is_sound_reduced" qualifiers="const" experimental="">
 			<return type="bool" />
 			<description>
@@ -595,6 +626,20 @@
 				Loads HTML text. Relative [code]&lt;link href&gt;[/code] and [code]url()[/code] values resolve against [param base_path] (a [code]res://[/code] path). A [code]#fragment[/code] on the end of [param base_path] is not part of the path: the view navigates to it (see [method scroll_to_fragment]) once the document is laid out.
 				When the page being left and the page coming both have [code]@view-transition { navigation: auto }[/code], the change is a view transition: the old page stays on screen until the new one is laid out, then they animate as with [method start_view_transition]. [signal view_transition_started] gives the transition. Loading the same source again (a reload), and a page change made by hot reload, are not navigations.
 				A page change dispatches [code]pageswap[/code] on the document element of the page being left, before it goes (the old state is captured after it, so a handler can give the element that leaves a [code]view-transition-name[/code]), and [code]pagereveal[/code] on the page that comes, after its first update. Both are [HtmlEvent]s that do not bubble; [member HtmlEvent.view_transition] is the transition, or [code]null[/code] when a page did not opt in. Add listeners on [method get_document_element] (for [code]pagereveal[/code], after this call and before the first update), or connect to [signal html_event]. The transition's types are those of [code]@view-transition { navigation: auto; types: slide forwards }[/code] on the page the event is for, and handlers can change them with [member HtmlViewTransition.types]. The first page loaded gets a [code]pagereveal[/code] too, without a transition.
+			</description>
+		</method>
+		<method name="model_history_step">
+			<return type="bool" />
+			<param index="0" name="delta" type="int" />
+			<description>
+				Puts the model in the state [param delta] entries from where it was last put (from the newest entry when no step is in force), and makes the page show it. [code]-1[/code] goes back one change, [code]1[/code] forward. The writes this makes are not history. [code]false[/code] at either end, or when the history is off. See [method model_history_step_to].
+			</description>
+		</method>
+		<method name="model_history_step_to">
+			<return type="bool" />
+			<param index="0" name="seq" type="int" />
+			<description>
+				Puts the model in the state it was in after the entry [param seq] of [method get_model_history] ([code]0[/code]: when the history was turned on), and makes the page show it, so a bug can be looked at as it was after a particular change. It writes the members that differ back into the model (a script variable by [method Object.set], so an [code]@observable[/code] setter runs, a key of a [Dictionary] model), none of it recorded. Only members the model has as plain data come back: an [Array] or [Dictionary] member is copied deeply, an [Object] member is the same object, and a value computed by a getter is not written. [code]false[/code] when there is no such entry.
 			</description>
 		</method>
 		<method name="move_focus" experimental="">
@@ -851,6 +896,20 @@
 			<param index="0" name="enabled" type="bool" />
 			<description>
 				With [param enabled], the view stops running its own frames (animations, transitions, the caret, long presses, drags): it moves only when [method process_frame_for_test] says so, which makes a run repeatable. [HtmlUITester] turns this on.
+			</description>
+		</method>
+		<method name="set_model_history">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				Turns the model history on or off. While it is on, each [method notify_changed], [method notify_list_changed] and [code]changed[/code] or [code]property_changed(name)[/code] of a model the page reads becomes an entry of [method get_model_history] with the bindings it ran, the members of the model before and after, and the page line of each binding, and [method model_history_step] can put the model back in an earlier state. Turning it on makes the model's present state its start; turning it off forgets the entries. Off by default, and a view with it off pays one test of a pointer on a change. The DevTools [code]ModelHistory[/code] domain and the editor's DevTools for a running game use it. The model's members are those of its script variables whose name does not start with an underscore, or the keys of a [Dictionary] model; a model set on an element of its own is not followed.
+			</description>
+		</method>
+		<method name="set_model_history_cap">
+			<return type="void" />
+			<param index="0" name="cap" type="int" />
+			<description>
+				How many entries the model history keeps; the oldest are dropped and the state before the oldest left becomes the start.
 			</description>
 		</method>
 		<method name="set_player_device" experimental="">

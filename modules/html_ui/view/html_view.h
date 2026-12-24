@@ -1244,6 +1244,17 @@ public:
 	void notify_changed(const String &p_path = String());
 	void notify_list_changed(const String &p_path);
 	Dictionary get_binding_stats() const;
+	// The model history (task 664, view/html_model_history.h): while it is on, each announcement of a change is an entry with the bindings
+	// it ran and the model's members before and after, and the model can be stepped back and forward.
+	void set_model_history(bool p_enabled);
+	bool is_model_history() const;
+	void set_model_history_cap(int p_cap);
+	int get_model_history_cap() const;
+	Array get_model_history(int64_t p_since = 0) const;
+	Dictionary get_model_history_state() const;
+	bool model_history_step_to(int64_t p_seq);
+	bool model_history_step(int p_delta);
+	void clear_model_history();
 	HtmlUI::ViewBindings &get_bindings() { return bindings; }
 	void bound_object_changed(uint64_t p_object); // The `changed` signal of an Object a binding reads.
 	void bound_property_changed(const Variant &p_name, uint64_t p_object); // Its `property_changed(name)` signal (task 654).
@@ -1377,6 +1388,10 @@ public:
 	void set_inert(bool p_inert);
 	bool is_inert() const { return view_inert; }
 	void set_external_action_routing(bool p_enabled) { external_action_routing = p_enabled; }
+	// What the input recorder (HtmlUIRecorder, view/html_ui_recorder.cpp) listens with: told first of every event that reaches a view that
+	// takes input, or an HtmlScreenStack (p_source), before the page sees it. Null, and so one test per event, while nothing records.
+	typedef void (*InputTap)(::Node *p_source, const Ref<InputEvent> &p_event);
+	static InputTap input_tap;
 	void set_haptics_enabled(bool p_enabled) { haptics_enabled = p_enabled; }
 	bool get_haptics_enabled() const { return haptics_enabled; }
 	// UI sounds: HtmlSoundTheme, the bus and play_ui_sound (view/html_view_sound.cpp).
@@ -1443,6 +1458,10 @@ public:
 	void set_player_focus(int p_player, const Ref<HtmlElement> &p_element);
 	bool move_focus_for_player(Direction p_direction, int p_player = 0);
 	bool focus_next_for_player(bool p_backward, int p_player = 0);
+	// The player a pad event belongs to (0 for the keyboard, the mouse and a pad nobody holds); the recorder writes it with the step.
+	int get_event_player(const Ref<InputEvent> &p_event) const { return _player_of_event(p_event); }
+	// An action pressed or released as that player's pad does it: the action events, then the navigation (HtmlUITester::press_action).
+	bool press_action_for_player(const StringName &p_action, bool p_pressed, int p_player);
 	int get_active_player() const { return active_player; }
 	bool has_players() const { return !player_focus.is_empty(); }
 	// Escape / ui_cancel / the back button: the top modal dialog gets `cancel` and closes unless that is prevented; with none,

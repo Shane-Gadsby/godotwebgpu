@@ -42,6 +42,7 @@
 #include "../style/css_values.h"
 #include "../theme/stylesheet_links.h"
 #include "html_locale_format.h"
+#include "html_model_history.h"
 #include "html_parser_decl.h"
 #include "html_system_env.h"
 
@@ -74,6 +75,8 @@ static const StringName &tag_slot() {
 	static const StringName s("godot-slot");
 	return s;
 }
+
+HtmlView::InputTap HtmlView::input_tap = nullptr;
 
 HtmlView::HtmlView() {
 	if (ProjectSettings::get_singleton()) {
@@ -3207,6 +3210,63 @@ void HtmlView::bound_property_changed(const Variant &p_name, uint64_t p_object) 
 	bindings.object_property_changed(*this, ObjectID(p_object), p_name);
 }
 
+void HtmlView::set_model_history(bool p_enabled) {
+	bindings.get_history(true)->set_enabled(p_enabled, bindings.get_model());
+}
+
+bool HtmlView::is_model_history() const {
+	return bindings.is_history_on();
+}
+
+void HtmlView::set_model_history_cap(int p_cap) {
+	bindings.get_history(true)->set_cap(p_cap);
+}
+
+int HtmlView::get_model_history_cap() const {
+	const ModelHistory *h = const_cast<ViewBindings &>(bindings).get_history();
+	return h ? h->get_cap() : 500;
+}
+
+Array HtmlView::get_model_history(int64_t p_since) const {
+	const ModelHistory *h = const_cast<ViewBindings &>(bindings).get_history();
+	return h ? h->to_array(MAX(p_since, 0)) : Array();
+}
+
+Dictionary HtmlView::get_model_history_state() const {
+	const ModelHistory *h = const_cast<ViewBindings &>(bindings).get_history();
+	if (!h) {
+		Dictionary d;
+		d["enabled"] = false;
+		d["count"] = 0;
+		return d;
+	}
+	return h->get_state();
+}
+
+bool HtmlView::model_history_step_to(int64_t p_seq) {
+	ModelHistory *h = bindings.get_history();
+	if (!h || !h->step_to(MAX(p_seq, 0), bindings.get_model())) {
+		return false;
+	}
+	bindings.notify_changed(*this, String(), INVALID_NODE, true); // the page shows what the model holds now (the writes made no entries)
+	return true;
+}
+
+bool HtmlView::model_history_step(int p_delta) {
+	ModelHistory *h = bindings.get_history();
+	if (!h || !h->step(p_delta, bindings.get_model())) {
+		return false;
+	}
+	bindings.notify_changed(*this, String(), INVALID_NODE, true);
+	return true;
+}
+
+void HtmlView::clear_model_history() {
+	if (ModelHistory *h = bindings.get_history()) {
+		h->clear(bindings.get_model());
+	}
+}
+
 Dictionary HtmlView::get_binding_stats() const {
 	const ViewBindings::Stats &s = bindings.get_stats();
 	Dictionary d;
@@ -3388,6 +3448,15 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("notify_changed", "path"), &HtmlView::notify_changed, DEFVAL(""));
 	ClassDB::bind_method(D_METHOD("notify_list_changed", "path"), &HtmlView::notify_list_changed);
 	ClassDB::bind_method(D_METHOD("get_binding_stats"), &HtmlView::get_binding_stats);
+	ClassDB::bind_method(D_METHOD("set_model_history", "enabled"), &HtmlView::set_model_history);
+	ClassDB::bind_method(D_METHOD("is_model_history"), &HtmlView::is_model_history);
+	ClassDB::bind_method(D_METHOD("set_model_history_cap", "cap"), &HtmlView::set_model_history_cap);
+	ClassDB::bind_method(D_METHOD("get_model_history_cap"), &HtmlView::get_model_history_cap);
+	ClassDB::bind_method(D_METHOD("get_model_history", "since"), &HtmlView::get_model_history, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("get_model_history_state"), &HtmlView::get_model_history_state);
+	ClassDB::bind_method(D_METHOD("model_history_step_to", "seq"), &HtmlView::model_history_step_to);
+	ClassDB::bind_method(D_METHOD("model_history_step", "delta"), &HtmlView::model_history_step);
+	ClassDB::bind_method(D_METHOD("clear_model_history"), &HtmlView::clear_model_history);
 	ADD_PROPERTY(PropertyInfo(Variant::NIL, "model", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE | PROPERTY_USAGE_NIL_IS_VARIANT), "set_model", "get_model");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bind_poll"), "set_bind_poll", "get_bind_poll");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bind_preview"), "set_bind_preview", "get_bind_preview");

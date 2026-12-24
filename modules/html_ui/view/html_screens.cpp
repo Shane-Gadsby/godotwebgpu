@@ -639,6 +639,9 @@ void HtmlScreenStack::input(const Ref<InputEvent> &p_event) {
 	if (p_event.is_null()) {
 		return;
 	}
+	if (HtmlView::input_tap) {
+		HtmlView::input_tap(this, p_event);
+	}
 	_prune(true);
 	InputMap *map = InputMap::get_singleton();
 	const bool relevant = p_event->is_class("InputEventKey") || p_event->is_class("InputEventJoypadButton") || p_event->is_class("InputEventJoypadMotion") || p_event->is_class("InputEventMouseButton") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventAction");

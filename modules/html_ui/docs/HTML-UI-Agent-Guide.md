@@ -1380,6 +1380,30 @@ func _run() -> void:
   compares each with its golden (`compare_cell()`); `inspect_cell()` builds one with no window. A state is held on the page's `autofocus` element, else its first
   button, link or input (`data-gallery-target` picks another). `modules/html_ui/tests/gallery/run.sh` runs it for the kit (`--pictures` draws, `--update-goldens`
   writes them; look at them first). A component with no `<tag>.sample.html` is a problem, not a page.
+- A target is a selector, an `HtmlElement` or `{"role": "button", "name": "Buy"}` (the accessibility tree's role and name: it survives a change of markup). A game with a stack of screens tests with `HtmlUITester.create_for_stack(stack)`: it drives whichever screen is on top, `wait_for_screen("res://ui/options.html")` waits for the next one, and `press_action("ui_cancel")` goes through the stack as a pad button does.
+
+### Recording a session into a test
+
+Play once, get the test. `HtmlUIRecorder` listens to the input that reaches a view or a stack and writes an `HtmlUITester` script that names elements by what a test would (`#id`, `[data-test="x"]`, role and name, tag and class, and only last their place in the page, marked `# fragile` and listed in `get_warnings()`), never by coordinates:
+
+```gdscript
+var rec := HtmlUIRecorder.create(shop)  # an HtmlView or an HtmlScreenStack
+rec.start()
+# ... play, or let a script drive the view ...
+rec.stop()
+rec.save("res://tests/recordings/shop_flow.gd")
+# In a test (the script is `static func run(t: HtmlUITester) -> bool`; false means a step failed, t.get_failures() says which):
+var ok: bool = load("res://tests/recordings/shop_flow.gd").run(HtmlUITester.create(shop))
+```
+
+- Steps: `click` (also `double_click`, button 2 and 3), `drag`, `scroll`, `type_text` (one step for a run of typed text), `press_key`, `press_action` (a pad of another player, see `set_player_device`, is written as `press_action(&"ui_accept", 0.0, 1)` and moves that player's focus when played). A click lands on the element's center when played back, so a slider is not clicked where the player chose.
+- Waits come with it: `wait_for(target)` before a step aimed at something that was not on the page when the step before began (a dialog, a filled list), `wait_for("#go:not(:disabled)")` for something that was disabled then, and for a stack `wait_for_screen(...)` before a step on another screen and at the end. Give the elements an `id` or `data-test` first, or the script is built from fragile paths.
+- A screen of a stack is recorded with its stack, and the script plays with `create_for_stack`. In the editor the HTML UI tab of the debugger has a Record button for the running game: stop writes `res://tests/recordings/<view>_<date>_<time>.gd` and opens it (`<view>` is the view's node name, or its page's file name when the view is named `@HtmlView@2` because a script made it). `tests/record_harness/run.sh` drives the button end to end in a windowed editor.
+- Check the written script into the repository and run it in CI: when the page changes so a step cannot find its element, `run()` returns false with the selector in `get_failures()`. Not in an export template built with `html_ui_tester=no`.
+
+### The model history
+
+To find which change made a binding run, or to look at the page as it was after an earlier change, turn the model history on with `view.set_model_history(true)`. Each `notify_changed()`, `notify_list_changed()` and `changed` or `property_changed(name)` of the model is then an entry in `view.get_model_history()`: its `kind` and `detail` (the path or name), `changes` (the members of the model that differ, `before` and `after` as text) and `bindings` (what it ran: `kind`, `element`, `expression`, `where` as `file:line`, `before`, `after`, `wrote`). `model_history_step(-1)` and `model_history_step(1)` put the model in the state of the entry before or after and the page shows it; `model_history_step_to(seq)` goes to one (`0` is the start); the writes of a step are not entries. DevTools has the same in the `ModelHistory` domain (`enable`, `getEntries`, `stepBack`, `stepForward`, `stepTo`, `clear`, `disable`). Off by default; members are the script variables not starting with `_` (or the keys of a Dictionary model), an `Array` or `Dictionary` member is copied, an `Object` member is the same object, and a model set on an element of its own is not followed.
 
 ## 9. API index
 
@@ -1389,7 +1413,7 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 <!-- check:api -->
 - `HtmlView` content: `document` `stylesheets` `load_html_string` `add_stylesheet_string` `clear_stylesheet_strings` `register_component` `register_component_source` `rescan_components` `register_property` `set_env_variable`
 - `HtmlView` elements: `get_element_by_id` `query_selector` `query_selector_all` `create_element` `get_body` `get_document_element` `get_focused_element` `get_element_at_point` (`get_element_at` is its old name) `scroll_to` `scroll_to_fragment` `find_text`
-- `HtmlView` data: `model` `notify_changed` `bind_preview` `bind_poll` `get_binding_stats` `format_number` `format_currency` `format_date` `format_percent` `format_relative_time`
+- `HtmlView` data: `model` `notify_changed` `bind_preview` `bind_poll` `get_binding_stats` `set_model_history` `get_model_history` `get_model_history_state` `model_history_step` `model_history_step_to` `clear_model_history` `format_number` `format_currency` `format_date` `format_percent` `format_relative_time`
 - `HtmlView` debugging: `update_now` `get_css_warnings` `get_update_stats` `get_update_timings` `get_paint_stats` `get_matched_declarations` `get_computed_styles` `dump_layout` `find_text_overflows` `audit_accessibility` `get_accessibility_tree_text` `set_debug_draw` `highlight_element` `set_forced_state` `is_update_suspended`
 - `HtmlView` input and feel: `route_action` `focus_next_element` `move_focus` `set_player_device` `get_player_device` `get_device_player` `get_players` `clear_players` `get_player_focused_element` `set_player_focus` `input_device_changed` `get_input_device` `set_input_device` `virtual_cursor_enabled` `play_ui_sound` `haptic` `announce` `start_view_transition` `html_event` `from_pool` `release_to_pool` `get_pool_refusal` `link_clicked` `painted`
 - `HtmlView` options: `content_minimum_size` `mouse_passthrough_empty` `mouse_text_selection` `touch_text_selection` `text_scale` `theme_variant` `color_scheme` `reduced_motion` `text_rendering` `title_tooltips` `tooltip_delay` `popups_leave_view` `sandbox` `allowed_roots` `sandbox_file_types` `sandbox_allowed_calls` `update_budget_ms` `inert`
@@ -1400,7 +1424,8 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 - `HtmlEvent`: `type` `target` `current_target` `related_target` `position` `button` `key` `code` `keycode` `shift_key` `ctrl_key` `delta` `data_transfer` `action` `progress` `direction` `prevent_default` `stop_propagation` `create`
 - `HtmlAnimation`: `finished` `play` `pause` `reverse` `finish` `cancel` `commit_styles` `playback_rate` `play_state`
 - `HtmlScreenStack`: `push` `pop` `replace` `back` `clear` `get_top` `get_depth` `stylesheets` `transition_timeout` `allow_pop_root` `screen_pushed` `screen_popped` `screen_removed` `back_requested`
-- `HtmlUITester`: `create` `from_html` `click` `hover` `focus` `type_text` `press_key` `press_action` `drag` `scroll` `step` `advance` `settle` `wait_for` `wait_until_gone` `wait_for_text` `assert_exists` `assert_missing` `assert_text` `assert_shown_text` `assert_visible` `assert_style` `assert_attribute` `assert_value` `assert_focused` `assert_rect` `get_outline` `get_failures` `get_last_error` `capture` `compare_golden`
+- `HtmlUIRecorder`: `create` `start` `stop` `save` `get_steps` `get_warnings` `get_gdscript` `steps_to_script` `step_recorded`
+- `HtmlUITester`: `create` `create_for_stack` `from_html` `click` `hover` `focus` `type_text` `press_key` `press_action` `drag` `scroll` `step` `advance` `settle` `wait_for` `wait_until_gone` `wait_for_text` `wait_for_screen` `assert_screen` `assert_exists` `assert_missing` `assert_text` `assert_shown_text` `assert_visible` `assert_style` `assert_attribute` `assert_value` `assert_focused` `assert_rect` `get_outline` `get_failures` `get_last_error` `capture` `compare_golden`
 - `HtmlUIGallery` (editor builds): `scan` `make_cells` `make_standard_cells` `apply_cell` `inspect_cell` `queue_cells` `compare_cell` `get_golden_path` `get_entries`
 - `HtmlView3D`: `document` `size` `resolution` `shape` `redraw_mode` `get_view` `request_redraw` `mouse_input`
 - `HtmlDataTransfer`: `set_data` `get_data` `has_data` `types` `effect_allowed` `drop_effect`

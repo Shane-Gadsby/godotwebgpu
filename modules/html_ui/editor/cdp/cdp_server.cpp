@@ -31,6 +31,7 @@
 #include "cdp_server.h"
 
 #include "cdp_domains.h"
+#include "cdp_model_history.h"
 #include "cdp_page.h"
 #include "cdp_session.h"
 
@@ -148,6 +149,7 @@ void CdpServer::_build_methods() {
 	cdp_register_performance(methods);
 	cdp_register_screencast(methods);
 	cdp_register_input(methods);
+	cdp_register_model_history(methods);
 }
 
 Error CdpServer::start(int p_port, CdpPage *p_page) {
