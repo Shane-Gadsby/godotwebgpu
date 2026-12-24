@@ -334,11 +334,43 @@ class RenderingDeviceDriverWebGPU : public RenderingDeviceDriver {
 	HashMap<uint64_t, SamplerInfo> sampler_infos;
 	WGPUSampler _nonfiltering_sampler_for(WGPUSampler p_sampler);
 
-	// Every live WGUniformSet, so shader_free() can purge the rebind caches
-	// that are keyed on the dying shader's bind group layouts. See
-	// _purge_rebind_caches_for_shader().
+	// Bind group layouts and pipeline layouts, made once per distinct content (task 795). A shader stage's layouts are the same for most
+	// variants of a ShaderRD group (the engine's start-up made 766 bind group layouts and 285 pipeline layouts, nearly all repeats), and
+	// every createBindGroupLayout / createPipelineLayout is a JS API call. The key is every field WebGPU compares (see
+	// _bind_group_layout_key()); two layouts with equal keys are compatible by the specification, so sharing one never breaks the
+	// check of a bind group against a pipeline's layout, and the pointer compares in _get_compatible_bind_group() and
+	// _reconcile_bind_groups() simply see more equal layouts (fewer rebuilt bind groups).
+	//
+	// Each cache holds one reference to every layout it made, and _bind_group_layout_create_cached() / _pipeline_layout_create_cached()
+	// give the caller one more: callers release theirs as they always did (shader_free(), the failed-create cleanup), and a layout
+	// another shader still uses is therefore never freed. The caches release theirs in the destructor, pipeline layouts first. Because
+	// a cached layout lives as long as the driver, its address is never recycled, which is what the purge of the rebind caches
+	// (removed with this cache) guarded against.
+	struct WGLayoutKey {
+		LocalVector<uint32_t> words;
+		uint32_t hash = 0;
+	};
+	struct WGLayoutKeyHasher {
+		static _FORCE_INLINE_ uint32_t hash(const WGLayoutKey &p_key) { return p_key.hash; }
+	};
+	struct WGLayoutKeyComparator {
+		static bool compare(const WGLayoutKey &p_a, const WGLayoutKey &p_b) {
+			return p_a.hash == p_b.hash && p_a.words.size() == p_b.words.size() &&
+					memcmp(p_a.words.ptr(), p_b.words.ptr(), p_a.words.size() * sizeof(uint32_t)) == 0;
+		}
+	};
+	HashMap<WGLayoutKey, WGPUBindGroupLayout, WGLayoutKeyHasher, WGLayoutKeyComparator> bind_group_layout_cache;
+	HashMap<WGLayoutKey, WGPUPipelineLayout, WGLayoutKeyHasher, WGLayoutKeyComparator> pipeline_layout_cache;
+	uint32_t bind_group_layout_requests = 0;
+	uint32_t pipeline_layout_requests = 0;
+	WGPUBindGroupLayout _bind_group_layout_create_cached(const WGPUBindGroupLayoutDescriptor &p_desc);
+	WGPUPipelineLayout _pipeline_layout_create_cached(const WGPUPipelineLayoutDescriptor &p_desc);
+	// Every shader gets its own layout hash for RenderingDevice (it decides when to resend uniform sets after a pipeline change), even
+	// when two shaders share their pipeline layout.
+	uint32_t shader_layout_serial = 0;
+
+	// Every live WGUniformSet.
 	HashSet<WGUniformSet *> live_uniform_sets;
-	void _purge_rebind_caches_for_shader(WGShader *p_shader);
 
 	// --- BGL Rebinding Helper ---
 	// r_layout, when given, receives the layout the returned bind group was

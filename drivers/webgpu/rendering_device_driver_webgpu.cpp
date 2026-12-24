@@ -904,6 +904,16 @@ RenderingDeviceDriverWebGPU::~RenderingDeviceDriverWebGPU() {
 		wgpuBindGroupLayoutRelease(empty_bind_group_layout);
 		empty_bind_group_layout = nullptr;
 	}
+	// The layout caches' own references (see bind_group_layout_cache), pipeline layouts first.
+	print_verbose(vformat("WebGPU: %d bind group layouts asked for, %d made; %d pipeline layouts asked for, %d made.", (int)bind_group_layout_requests, (int)bind_group_layout_cache.size(), (int)pipeline_layout_requests, (int)pipeline_layout_cache.size()));
+	for (KeyValue<WGLayoutKey, WGPUPipelineLayout> &kv : pipeline_layout_cache) {
+		wgpuPipelineLayoutRelease(kv.value);
+	}
+	pipeline_layout_cache.clear();
+	for (KeyValue<WGLayoutKey, WGPUBindGroupLayout> &kv : bind_group_layout_cache) {
+		wgpuBindGroupLayoutRelease(kv.value);
+	}
+	bind_group_layout_cache.clear();
 
 	// Release fallback textures and views.
 	if (fallback_float_array_view) {
@@ -1051,7 +1061,7 @@ Error RenderingDeviceDriverWebGPU::initialize(uint32_t p_device_index, uint32_t 
 		WGPUBindGroupLayoutDescriptor layout_desc = {};
 		layout_desc.entryCount = 1;
 		layout_desc.entries = &pc_entry;
-		push_constant_bind_group_layout = wgpuDeviceCreateBindGroupLayout(device, &layout_desc);
+		push_constant_bind_group_layout = _bind_group_layout_create_cached(layout_desc);
 		ERR_FAIL_COND_V(push_constant_bind_group_layout == nullptr, ERR_CANT_CREATE);
 
 		// Create the bind group (backed by the ring buffer).
@@ -1076,7 +1086,7 @@ Error RenderingDeviceDriverWebGPU::initialize(uint32_t p_device_index, uint32_t 
 	{
 		WGPUBindGroupLayoutDescriptor empty_desc = {};
 		empty_desc.entryCount = 0;
-		empty_bind_group_layout = wgpuDeviceCreateBindGroupLayout(device, &empty_desc);
+		empty_bind_group_layout = _bind_group_layout_create_cached(empty_desc);
 		ERR_FAIL_COND_V(empty_bind_group_layout == nullptr, ERR_CANT_CREATE);
 
 		WGPUBindGroupDescriptor bg_desc = {};
@@ -4769,6 +4779,7 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 	shader->push_constant_bind_group = wg_container->get_push_constant_bind_group();
 	shader->push_constant_binding = wg_container->get_push_constant_binding();
 	shader->push_constant_size = shader_refl.push_constant_size;
+	shader->layout_serial = ++shader_layout_serial;
 
 	print_verbose(vformat("WebGPU: shader_create_from_container '%s' (%d stages, push_const_size=%d)", shader->name, (int)p_shader_container->shaders.size(), (int)shader_refl.push_constant_size));
 
@@ -5704,7 +5715,7 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 			CharString _bgl_label_cs = _bgl_label.utf8();
 			layout_desc.label = { _bgl_label_cs.get_data(), WGPU_STRLEN };
 
-			shader->bind_group_layouts[set] = wgpuDeviceCreateBindGroupLayout(device, &layout_desc);
+			shader->bind_group_layouts[set] = _bind_group_layout_create_cached(layout_desc);
 			if (shader->bind_group_layouts[set] == nullptr) {
 				error_text = "WebGPU: wgpuDeviceCreateBindGroupLayout failed.";
 				goto cleanup;
@@ -5825,7 +5836,7 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 					WGPUBindGroupLayoutDescriptor merged_desc = {};
 					merged_desc.entryCount = merged_entries.size();
 					merged_desc.entries = merged_entries.ptr();
-					shader->merged_pc_group_layout = wgpuDeviceCreateBindGroupLayout(device, &merged_desc);
+					shader->merged_pc_group_layout = _bind_group_layout_create_cached(merged_desc);
 					if (!shader->merged_pc_group_layout) {
 						error_text = "WebGPU: failed to create merged PC+material bind group layout.";
 						goto cleanup;
@@ -5867,7 +5878,7 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 		CharString _pl_label_cs = _pl_label.utf8();
 		pl_desc.label = { _pl_label_cs.get_data(), WGPU_STRLEN };
 
-		shader->pipeline_layout = wgpuDeviceCreatePipelineLayout(device, &pl_desc);
+		shader->pipeline_layout = _pipeline_layout_create_cached(pl_desc);
 		if (shader->pipeline_layout == nullptr) {
 			error_text = "WebGPU: wgpuDeviceCreatePipelineLayout failed.";
 			goto cleanup;
@@ -5899,21 +5910,102 @@ cleanup:
 	ERR_FAIL_V_MSG(ShaderID(), error_text);
 }
 
+// The key of a bind group layout is every field of every entry, in the order given (a different order is simply a different key and
+// a second layout, never a wrong share). A descriptor with a chained struct (none is made today) is not cached.
+static bool _bind_group_layout_key(const WGPUBindGroupLayoutDescriptor &p_desc, LocalVector<uint32_t> &r_words) {
+	if (p_desc.nextInChain != nullptr) {
+		return false;
+	}
+	auto add64 = [&r_words](uint64_t p_value) {
+		r_words.push_back((uint32_t)(p_value & 0xFFFFFFFFu));
+		r_words.push_back((uint32_t)(p_value >> 32));
+	};
+	r_words.reserve(1 + p_desc.entryCount * 18);
+	r_words.push_back((uint32_t)p_desc.entryCount);
+	for (size_t i = 0; i < p_desc.entryCount; i++) {
+		const WGPUBindGroupLayoutEntry &e = p_desc.entries[i];
+		if (e.nextInChain != nullptr || e.buffer.nextInChain != nullptr || e.sampler.nextInChain != nullptr || e.texture.nextInChain != nullptr || e.storageTexture.nextInChain != nullptr) {
+			return false;
+		}
+		r_words.push_back(e.binding);
+		add64((uint64_t)e.visibility);
+		r_words.push_back(e.bindingArraySize);
+		r_words.push_back((uint32_t)e.buffer.type);
+		r_words.push_back((uint32_t)(e.buffer.hasDynamicOffset ? 1 : 0));
+		add64(e.buffer.minBindingSize);
+		r_words.push_back((uint32_t)e.sampler.type);
+		r_words.push_back((uint32_t)e.texture.sampleType);
+		r_words.push_back((uint32_t)e.texture.viewDimension);
+		r_words.push_back((uint32_t)(e.texture.multisampled ? 1 : 0));
+		r_words.push_back((uint32_t)e.storageTexture.access);
+		r_words.push_back((uint32_t)e.storageTexture.format);
+		r_words.push_back((uint32_t)e.storageTexture.viewDimension);
+	}
+	return true;
+}
+
+// The caller owns one reference to the result (release it as for an uncached layout); the cache keeps another.
+WGPUBindGroupLayout RenderingDeviceDriverWebGPU::_bind_group_layout_create_cached(const WGPUBindGroupLayoutDescriptor &p_desc) {
+	bind_group_layout_requests++;
+	WGLayoutKey key;
+	if (!_bind_group_layout_key(p_desc, key.words)) {
+		return wgpuDeviceCreateBindGroupLayout(device, &p_desc);
+	}
+	key.hash = hash_murmur3_buffer(key.words.ptr(), key.words.size() * sizeof(uint32_t));
+	if (const WGPUBindGroupLayout *found = bind_group_layout_cache.getptr(key)) {
+		wgpuBindGroupLayoutAddRef(*found);
+		return *found;
+	}
+	WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(device, &p_desc);
+	if (layout) {
+		wgpuBindGroupLayoutAddRef(layout); // The cache's reference.
+		bind_group_layout_cache.insert(key, layout);
+	}
+	return layout;
+}
+
+// The key is the list of bind group layouts. Those come from _bind_group_layout_create_cached() and are never freed while the driver
+// lives, so equal content gives equal pointers and a pointer cannot be recycled for another layout.
+WGPUPipelineLayout RenderingDeviceDriverWebGPU::_pipeline_layout_create_cached(const WGPUPipelineLayoutDescriptor &p_desc) {
+	pipeline_layout_requests++;
+	if (p_desc.nextInChain != nullptr) {
+		return wgpuDeviceCreatePipelineLayout(device, &p_desc);
+	}
+	WGLayoutKey key;
+	key.words.reserve(2 + p_desc.bindGroupLayoutCount * 2);
+	key.words.push_back((uint32_t)p_desc.bindGroupLayoutCount);
+	key.words.push_back(p_desc.immediateSize);
+	for (size_t i = 0; i < p_desc.bindGroupLayoutCount; i++) {
+		const uint64_t ptr = (uint64_t)(uintptr_t)p_desc.bindGroupLayouts[i];
+		key.words.push_back((uint32_t)(ptr & 0xFFFFFFFFu));
+		key.words.push_back((uint32_t)(ptr >> 32));
+	}
+	key.hash = hash_murmur3_buffer(key.words.ptr(), key.words.size() * sizeof(uint32_t));
+	if (const WGPUPipelineLayout *found = pipeline_layout_cache.getptr(key)) {
+		wgpuPipelineLayoutAddRef(*found);
+		return *found;
+	}
+	WGPUPipelineLayout layout = wgpuDeviceCreatePipelineLayout(device, &p_desc);
+	if (layout) {
+		wgpuPipelineLayoutAddRef(layout);
+		pipeline_layout_cache.insert(key, layout);
+	}
+	return layout;
+}
+
 uint32_t RenderingDeviceDriverWebGPU::shader_get_layout_hash(ShaderID p_shader) {
 	WGShader *shader = (WGShader *)(p_shader.id);
 	if (!shader) {
 		return 0;
 	}
-	// Use the pipeline layout pointer as a cheap hash identifier.
-	return (uint32_t)(uint64_t)(void *)(shader->pipeline_layout);
+	// Unique per shader, though shaders with equal layouts now share one pipeline layout (see _pipeline_layout_create_cached()):
+	// RenderingDevice resends uniform sets when this changes, as it did when every shader had its own layout.
+	return shader->layout_serial;
 }
 
 void RenderingDeviceDriverWebGPU::shader_free(ShaderID p_shader) {
 	WGShader *shader = (WGShader *)(p_shader.id);
 	ERR_FAIL_NULL(shader);
-	// Before the bind group layouts go: no other uniform set may keep a cache
-	// entry keyed on one of them. See _purge_rebind_caches_for_shader().
-	_purge_rebind_caches_for_shader(shader);
 	for (int i = 0; i < 6; i++) {
 		if (shader->stage_modules[i]) {
 			wgpuShaderModuleRelease(shader->stage_modules[i]);
@@ -7100,37 +7192,10 @@ WGPUBindGroup RenderingDeviceDriverWebGPU::_get_compatible_bind_group(WGUniformS
 //
 // So no cache entry may outlive its key. Purge them here, while the layouts
 // are still alive.
-void RenderingDeviceDriverWebGPU::_purge_rebind_caches_for_shader(WGShader *p_shader) {
-	if (p_shader->bind_group_layouts.is_empty() && p_shader->merged_pc_group_layout == nullptr) {
-		return;
-	}
-	for (WGUniformSet *us : live_uniform_sets) {
-		if (us->rebind_cache.is_empty()) {
-			continue;
-		}
-		for (WGPUBindGroupLayout layout : p_shader->bind_group_layouts) {
-			if (layout == nullptr) {
-				continue;
-			}
-			if (WGPUBindGroup *cached = us->rebind_cache.getptr(layout)) {
-				if (*cached) {
-					wgpuBindGroupRelease(*cached);
-				}
-				us->rebind_cache.erase(layout);
-				us->rebind_recent_forget(layout);
-			}
-		}
-		if (p_shader->merged_pc_group_layout) {
-			if (WGPUBindGroup *cached = us->rebind_cache.getptr(p_shader->merged_pc_group_layout)) {
-				if (*cached) {
-					wgpuBindGroupRelease(*cached);
-				}
-				us->rebind_cache.erase(p_shader->merged_pc_group_layout);
-				us->rebind_recent_forget(p_shader->merged_pc_group_layout);
-			}
-		}
-	}
-}
+//
+// Since task 795 the cache is keyed on layouts that the layout caches (bind_group_layout_cache) keep alive until the driver is
+// destroyed, so no key can outlive its layout, no address is recycled, and an entry keyed on a layout that other shaders share stays
+// valid when one of them is freed. shader_free() therefore needs no purge any more.
 
 void RenderingDeviceDriverWebGPU::uniform_set_free(UniformSetID p_uniform_set) {
 	WGUniformSet *us = (WGUniformSet *)(p_uniform_set.id);
