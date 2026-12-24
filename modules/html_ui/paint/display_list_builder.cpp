@@ -2820,7 +2820,7 @@ class Builder {
 				return false;
 			}
 			for (const TextFragment &f : cb.text_fragments) {
-				if (f.flow != FRAME_H || f.ellipsis || f.clamped || f.style || !f.shaped.is_valid()) {
+				if (f.flow != FRAME_H || f.ellipsis || f.clamped || f.style() || !f.shaped.is_valid()) {
 					return false;
 				}
 				any = true;
@@ -3221,7 +3221,7 @@ class Builder {
 		}
 		if (b.marker_shape != 0) {
 			for (int i = 0; i < b.text_fragments.size(); i++) {
-				emit_marker_shape(p_id, b, b.text_fragments[i], b.text_fragments[i].style ? *b.text_fragments[i].style : *st);
+				emit_marker_shape(p_id, b, b.text_fragments[i], b.text_fragments[i].style() ? *b.text_fragments[i].style() : *st);
 			}
 			return;
 		}
@@ -3273,7 +3273,7 @@ class Builder {
 			if (b.text_fragments[i].clamped) {
 				continue; // past -webkit-line-clamp
 			}
-			const ComputedStyle *fs = b.text_fragments[i].style ? b.text_fragments[i].style : st; // a first line's own style
+			const ComputedStyle *fs = b.text_fragments[i].style() ? b.text_fragments[i].style() : st; // a first line's own style
 			PaintOp op;
 			op.type = PAINT_TEXT;
 			op.box = p_id;

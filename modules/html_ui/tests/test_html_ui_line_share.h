@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/os/memory.h"
 #include "core/string/print_string.h"
 #include "tests/test_macros.h"
 
@@ -199,6 +200,70 @@ TEST_CASE("[HtmlUI][TextWork][Lines] twenty counters that change every frame mak
 	CHECK(in_place >= 500);
 	const String d = against_scratch(page);
 	CHECK_MESSAGE(d.is_empty(), d);
+}
+
+// TXT-19. Before: 88 bytes a fragment, 24 of them fields that only ruby, vertical text, text-combine-upright, text-overflow and ::first-line set.
+TEST_CASE("[HtmlUI][TextWork][Fragment] a text fragment is at most 56 bytes, and its rare fields follow a copy and a move") {
+	MESSAGE("TXT-19: sizeof(TextFragment) = ", (int)sizeof(TextFragment), " (88 before)");
+	CHECK(sizeof(TextFragment) <= 56);
+	TextFragment plain;
+	CHECK(plain.inset() == 0.0f);
+	CHECK(plain.alpha_baseline() == 0.0f);
+	CHECK(plain.unclipped_width() == 0.0f);
+	CHECK(plain.combine_scale() == 1.0f);
+	CHECK(plain.style() == nullptr);
+	CHECK(plain.line_min == -1.0f);
+	CHECK(!plain.ellipsis);
+	// Giving a field its default value allocates nothing.
+	const uint64_t before = Memory::get_mem_usage();
+	plain.set_inset(0.0f);
+	plain.set_alpha_baseline(0.0f);
+	plain.set_combine_scale(1.0f);
+	plain.set_unclipped_width(0.0f);
+	plain.set_style(nullptr);
+	plain.shift_alpha_baseline(5.0f); // nothing to move
+	CHECK(Memory::get_mem_usage() == before);
+	CHECK(plain.alpha_baseline() == 0.0f);
+
+	TextFragment f;
+	f.ellipsis = true;
+	f.central = true;
+	f.flow = 2;
+	f.baseline = 7.0f;
+	f.set_inset(3.0f);
+	f.set_alpha_baseline(11.0f);
+	f.set_combine_scale(0.5f);
+	f.set_unclipped_width(40.0f);
+	f.shift_alpha_baseline(1.0f);
+	CHECK(f.alpha_baseline() == 12.0f);
+	Vector<TextFragment> list;
+	list.push_back(f);
+	list.push_back(plain);
+	TextFragment copy = list[0];
+	CHECK(copy.inset() == 3.0f);
+	CHECK(copy.alpha_baseline() == 12.0f);
+	CHECK(copy.combine_scale() == 0.5f);
+	CHECK(copy.unclipped_width() == 40.0f);
+	CHECK(copy.ellipsis);
+	CHECK(copy.central);
+	CHECK(!copy.combined);
+	CHECK(copy.flow == 2);
+	copy.set_inset(9.0f); // the copy is its own
+	CHECK(f.inset() == 3.0f);
+	TextFragment moved = std::move(copy);
+	CHECK(moved.inset() == 9.0f);
+	// A copy of a fragment with none, over one that has them, has none.
+	moved = plain;
+	CHECK(moved.inset() == 0.0f);
+	CHECK(moved.alpha_baseline() == 0.0f);
+	CHECK(!moved.central);
+	// Vector growth moves the fragments: the fields must still be there.
+	for (int i = 0; i < 100; i++) {
+		list.push_back(f);
+	}
+	CHECK(list[0].unclipped_width() == 40.0f);
+	CHECK(list[1].unclipped_width() == 0.0f);
+	CHECK(list[100].alpha_baseline() == 12.0f);
 }
 
 } // namespace TestHtmlUILineShare
