@@ -426,6 +426,19 @@
 				Returns the [VideoStreamPlayer] behind a [code]&lt;video&gt;[/code], for what the element does not offer (the audio bus, the stream itself). The page draws its texture; do not move or free it. Null when the audio server is not running.
 			</description>
 		</method>
+		<method name="get_virtual_range" qualifiers="const">
+			<return type="Vector2i" />
+			<description>
+				For the scroll container of a list made with [code]bind:virtual[/code]: the items that have rows built now, as the first index and one past the last. A window of 20 rows at the top of a list of 100,000 is [code](0, 20)[/code]. It is [code](0, 0)[/code] for an element that is not the container of a virtual list.
+			</description>
+		</method>
+		<method name="get_virtual_row" qualifiers="const">
+			<return type="HtmlElement" />
+			<param index="0" name="index" type="int" />
+			<description>
+				For the scroll container of a list made with [code]bind:virtual[/code]: the element of the row for item [param index], or [code]null[/code] when that item has no row built (it is out of the window) or this is not a virtual list's container. A row is rebound to another item as the list scrolls, so do not keep the element: ask again after a scroll.
+			</description>
+		</method>
 		<method name="get_volume" qualifiers="const">
 			<return type="float" />
 			<description>
@@ -563,6 +576,13 @@
 				Returns [code]true[/code] if the element matches the CSS selector [param selector]. Prints an error and returns [code]false[/code] if [param selector] is not a valid selector.
 			</description>
 		</method>
+		<method name="notify_bound_changed">
+			<return type="void" />
+			<param index="0" name="attribute" type="String" default="&quot;&quot;" />
+			<description>
+				Announces that this element's own script changed, in place, data that the page handed it with [code]bind:attr.name[/code] (or [code]name="{{ }}"[/code]) on this element: a [Dictionary] or [Array] the component edits in place. What that binding reads is marked changed, so the other bindings of the page that read the same data update (and a debug build does not warn about a change that was not announced). [param attribute] is the attribute's name; empty means every attribute binding on this element. Unlike [method notify_changed], which is about this element's own model, this is about the data it was given by the page around it. The [code]ui-tree[/code] component of the game UI kit calls it after it expands a node, checks a node or edits a cell, so a game that binds [code]nodes[/code] to its own list has nothing to do.
+			</description>
+		</method>
 		<method name="notify_changed">
 			<return type="void" />
 			<param index="0" name="path" type="String" default="&quot;&quot;" />
@@ -575,6 +595,13 @@
 			<param index="0" name="path" type="String" />
 			<description>
 				Like [method HtmlView.notify_list_changed] for the bindings that read this element's model: the object set with [member model], or the script object of a component element. [param path] is relative to that model.
+			</description>
+		</method>
+		<method name="on_draw" experimental="">
+			<return type="void" />
+			<param index="0" name="callback" type="Callable" />
+			<description>
+				Draws inside this element: [param callback] is called with one argument, an [HtmlDrawContext] that has [CanvasItem]'s [code]draw_*[/code] calls, and what it draws is part of the page: over the element's background, under its border, text and children, in the page's stacking order, under the clips of the elements around it and in their layers. The origin is the top left of the element's border box. The callback is called when the page paints this element (the first time, after [method queue_draw], and again when the element moves, resizes or restyles). It draws what the state of the script is then, as [code]_draw()[/code] does, and does not change the page. Pass an empty [Callable] to take the drawing away. A view that has an element with a callback cannot be reused with [method HtmlView.release_to_pool]. A [code]&lt;godot-slot&gt;[/code] is the way to put a whole Control in the page; this is for drawing that must sit in the page's own order and clips.
 			</description>
 		</method>
 		<method name="pause">
@@ -620,6 +647,12 @@
 			<param index="0" name="selectors" type="String" />
 			<description>
 				Returns every descendant element that matches the CSS selector [param selectors], in document order, as an [Array] of [HtmlElement]. The array is empty if none match. Prints an error and returns an empty array if [param selectors] is not a valid selector.
+			</description>
+		</method>
+		<method name="queue_draw" experimental="">
+			<return type="void" />
+			<description>
+				Asks for the callback of [method on_draw] to be called again at the next update, for a changed state, as [method CanvasItem.queue_redraw] does. Only this element's part of the page is built again, but the painter records it together with the elements next to it that it keeps in one group, so a callback may also be called when a neighbour asked, and must draw the same picture for the same state. Does nothing when the element has no callback.
 			</description>
 		</method>
 		<method name="release_pointer_capture">
@@ -684,31 +717,10 @@
 				Scrolls by [param delta] from where the container is going, so two smooth calls add up.
 			</description>
 		</method>
-		<method name="get_virtual_range" qualifiers="const">
-			<return type="Vector2i" />
-			<description>
-				For the scroll container of a list made with [code]bind:virtual[/code]: the items that have rows built now, as the first index and one past the last. A window of 20 rows at the top of a list of 100,000 is [code](0, 20)[/code]. It is [code](0, 0)[/code] for an element that is not the container of a virtual list.
-			</description>
-		</method>
-		<method name="get_virtual_row" qualifiers="const">
-			<return type="HtmlElement" />
-			<param index="0" name="index" type="int" />
-			<description>
-				For the scroll container of a list made with [code]bind:virtual[/code]: the element of the row for item [param index], or [code]null[/code] when that item has no row built (it is out of the window) or this is not a virtual list's container. A row is rebound to another item as the list scrolls, so do not keep the element: ask again after a scroll.
-			</description>
-		</method>
 		<method name="scroll_into_view">
 			<return type="void" />
 			<description>
 				Scrolls the containers around the element until it is visible.
-			</description>
-		</method>
-		<method name="scroll_to_index">
-			<return type="bool" />
-			<param index="0" name="index" type="int" />
-			<param index="1" name="align" type="String" default="&quot;start&quot;" />
-			<description>
-				For the scroll container of a list made with [code]bind:virtual[/code]: scrolls so that item [param index] is in view, and builds the rows around it before returning. [param align] is [code]"start"[/code] (the item at the top), [code]"center"[/code], [code]"end"[/code] or [code]"nearest"[/code] (the least scroll that shows it). Returns [code]false[/code] when this is not the container of a virtual list or [param index] is outside the list. A plain [method scroll_to] works too, but it needs the row height; this one knows it. Pair it with [method get_virtual_row] to focus the row afterwards.
 			</description>
 		</method>
 		<method name="scroll_to" experimental="">
@@ -717,6 +729,14 @@
 			<param index="1" name="behavior" type="int" default="0" />
 			<description>
 				Scrolls this scroll container to [param position] (the document, for [code]html[/code] and [code]body[/code]), instantly or with an animation (see [enum HtmlView.ScrollBehavior]). A container with [code]scroll-snap-type[/code] ends on a snap position. [code]scroll[/code] fires as it moves and [code]scrollend[/code] when it is over.
+			</description>
+		</method>
+		<method name="scroll_to_index">
+			<return type="bool" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="align" type="String" default="&quot;start&quot;" />
+			<description>
+				For the scroll container of a list made with [code]bind:virtual[/code]: scrolls so that item [param index] is in view, and builds the rows around it before returning. [param align] is [code]"start"[/code] (the item at the top), [code]"center"[/code], [code]"end"[/code] or [code]"nearest"[/code] (the least scroll that shows it). Returns [code]false[/code] when this is not the container of a virtual list or [param index] is outside the list. A plain [method scroll_to] works too, but it needs the row height; this one knows it. Pair it with [method get_virtual_row] to focus the row afterwards.
 			</description>
 		</method>
 		<method name="set_attribute">

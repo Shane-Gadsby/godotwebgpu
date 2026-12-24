@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>grid_item_percent_min_max_height</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+.g{float:left;width:180px;margin:6px 8px;box-sizing:border-box;border:2px solid #000;display:grid}
+.d{height:100px}
+.f{height:100px;grid-template-rows:60px}
+.fr{height:100px;grid-template-rows:1fr}
+.i{margin:3px 7px 5px 11px;padding:4px 6px;border:2px solid #000}
+</style>
+</head>
+<body>
+<div class="g d" id="g1"><div class="i" id="i1" style="min-height:50%">x</div></div>
+<div class="g d" id="g2"><div class="i" id="i2" style="max-height:30%;height:80px">x</div></div>
+<div class="g f" id="g3"><div class="i" id="i3" style="min-height:50%">x</div></div>
+<div class="g f" id="g4"><div class="i" id="i4" style="max-height:50%;height:80px">x</div></div>
+<div class="g fr" id="g5"><div class="i" id="i5" style="min-height:50%">x</div></div>
+<div class="g fr" id="g6"><div class="i" id="i6" style="height:50%">x</div></div>
+<div class="g" id="g7"><div class="i" id="i7" style="min-height:50%">x</div></div>
+<div class="g" id="g8"><div class="i" id="i8" style="max-height:50%;height:80px">x</div></div>
+<div class="g" id="g9"><div class="i" id="i9" style="height:50%">x</div></div>
+<div class="g d" id="g10"><div class="i" id="i10" style="height:50%">x</div></div>
+<div class="g f" id="g11"><div class="i" id="i11" style="height:50%">x</div></div>
+<div class="g d" id="g14" style="grid-template-columns:1fr 1fr"><div class="i" id="i14" style="min-height:50%">x</div><div class="i" id="i15" style="max-height:20%;height:60px">y</div></div>
+<div class="g" id="g16" style="height:100px;grid-template-rows:minmax(30px,auto)"><div class="i" id="i16" style="height:70%">x</div></div>
+</body>
+</html>

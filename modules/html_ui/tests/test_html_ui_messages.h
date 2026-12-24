@@ -153,10 +153,8 @@ TEST_CASE("[HtmlUI][Messages] an @import of a file that does not exist names the
 }
 
 TEST_CASE("[HtmlUI][Messages] a selector dropped for its size says so, and a typo says what to check") {
-	HtmlView *view = make_view("<html><head><style>\n"
-							   "d:nonsense { color: red }\n"
-							   "div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div div { color: blue }\n"
-							   "</style></head><body><p>x</p></body></html>");
+	// 300 simple selectors: past the default limit of 256 (task 784 raised it from 64)
+	HtmlView *view = make_view(String("<html><head><style>\nd:nonsense { color: red }\n") + String("div ").repeat(300) + "{ color: blue }\n</style></head><body><p>x</p></body></html>");
 	bool typo = false, big = false;
 	for (const Variant &v : view->get_css_warnings()) {
 		const Dictionary w = v;

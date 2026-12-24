@@ -632,6 +632,7 @@ static bool env_equal(const MediaEnvironment &a, const MediaEnvironment &b) {
 }
 
 void HtmlView::queue_update() {
+	queued_by_dom_only = false;
 	update_queued = true; // (what is under the pointer is where the last update left it until the next one: the hit memo stays)
 }
 
@@ -655,7 +656,16 @@ void HtmlView::note_node_changed(NodeId p_node) {
 			}
 		}
 	}
-	queue_update();
+	queue_update_for_dom();
+}
+
+// A write to the DOM asks for an update that nothing else is needed for: when it is all that asked, the writes a pass makes in its step 0
+// (the view's own: glyph labels, data-theme, the device's state) are taken by that pass and queue nothing for the next frame.
+void HtmlView::queue_update_for_dom() {
+	if (!update_queued) {
+		update_queued = true;
+		queued_by_dom_only = true;
+	}
 }
 
 // The text that uses one of these families (lower case) is measured and drawn again: its elements are marked for layout and paint,
@@ -888,7 +898,15 @@ void HtmlView::_update(bool p_force, bool p_measure_only) {
 // waiting (pictures, fonts, an update that gave up, the size, an animation a script changed). A script that reads a rectangle or a
 // computed style every frame (a marker that follows an element) asks for one each time; it is the same page, so it costs nothing.
 bool HtmlView::_is_settled(bool p_measure_only) const {
-	return !p_measure_only && update_serial != 0 && !update_suspended && !anim_dirty && image_waits.is_empty() && !font_display.is_loading() && laid_out_size == _layout_size();
+	return !p_measure_only && update_serial != 0 && !update_suspended && !anim_dirty && image_waits.is_empty() && !font_display.is_loading() && laid_out_size == _layout_size() && !_sync_inputs_moved();
+}
+
+// Whether something the step-0 writers read has moved without telling the view: the input device (or a pad's family), a remapped action or
+// another glyph set under a prompt, the theme variant a Theme above the page carries (a Control's theme change reaches the page at the end of
+// the frame). A frame notices these itself (_frame() queues an update); a forced update has to look, now that a style change no longer keeps
+// the next frame's pass alive (task 786).
+bool HtmlView::_sync_inputs_moved() const {
+	return HtmlInputDevice::get_serial() != device_serial_seen || _prompts_stale() || _get_effective_theme_variant() != seen_theme_variant;
 }
 
 void HtmlView::_update_once(bool p_force, bool p_measure_only) {
@@ -914,6 +932,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	}
 	updating = true;
 	update_queued = false;
+	queued_by_dom_only = false;
 	_use_font_faces();
 	// A frame's update does not wait for pictures; a forced one (update_now()) is the synchronous update and decodes them in place.
 	HtmlUI::ImageDecodeScope image_scope(async_image_decode && !p_force, &image_waits);
@@ -933,6 +952,13 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	_sync_device();
 	_sync_prompts();
 	_sync_cursor_element();
+	// What these wrote to the DOM (a glyph label, data-theme, the device's state) queued an update, as every write does; the style pass below
+	// reads it all, so this pass is the one it asked for and the next frame has nothing to do for it. Anything else that asked (a handler of
+	// a toggle event changing a model), and every write from here on (a placed popup, a handler of an event the layout fires), still queues
+	// the next frame's pass (task 786).
+	if (queued_by_dom_only) {
+		update_queued = false;
+	}
 	// A scroll moves what anchored boxes are positioned against, and may flip them to another side: tell their @container anchored()
 	// conditions before style runs. (A layout run reports it again at its end, below.)
 	if (layout_tree.has_anchored && style_engine.has_container_queries()) {
@@ -995,7 +1021,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 			cull_cache.invalidate(); // at once: an update that gives up before painting must not leave the next one a stale answer
 		}
 		style_full = false;
-		if (changed || style_engine.has_active_animations()) {
+		if (style_engine.has_active_animations()) {
 			animating = true; // transitions may have started (a new one shows its old value, so it changes nothing yet)
 		}
 		// The sheets were handed over again, but the @font-face rules say what they did (src, descriptors, the file they are relative to)
@@ -1033,7 +1059,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 			if (!font_display.is_loading() && _restyle_font_readers(Vector<String>(), true)) {
 				changed = style_engine.update(dom, style_result, false) || changed;
 				cull_cache.invalidate();
-				animating = animating || changed;
+				animating = animating || style_engine.has_active_animations();
 			}
 		}
 	}
@@ -1101,7 +1127,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 					break;
 				}
 				if (style_engine.update(dom, style_result, false)) {
-					animating = true;
+					animating = animating || style_engine.has_active_animations();
 				}
 				_layout_main(size);
 			}
@@ -1119,7 +1145,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 				break;
 			}
 			if (style_engine.update(dom, style_result, false)) {
-				animating = true;
+				animating = animating || style_engine.has_active_animations();
 			}
 			_layout_main(size);
 		}
@@ -1134,7 +1160,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 					break;
 				}
 				if (style_engine.update(dom, style_result, false)) {
-					animating = true;
+					animating = animating || style_engine.has_active_animations();
 				}
 				_layout_main(size);
 				_apply_scroll_offsets();
@@ -1204,11 +1230,15 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		}
 		ctx.font_size_animating = &font_size_animating;
 		ctx.script_shader_params = &script_shader_params;
+		ctx.element_draws = &element_draws;
 		ctx.gate = &gate;
 		ctx.styles = &style_result;
 		ctx.media = &media;
 		ctx.raster_scale = raster_scale;
-		ctx.parent_viewport = get_viewport() ? get_viewport()->get_viewport_rid() : RID();
+		ctx.parent_viewport = painter.get_page_viewport(); // a picture the page draws is rendered before the page: before the view's own viewport, or the page's with a material
+		if (!ctx.parent_viewport.is_valid() && get_viewport()) {
+			ctx.parent_viewport = get_viewport()->get_viewport_rid();
+		}
 		ctx.picture_slot = (uint64_t)get_instance_id();
 		ctx.pointer_valid = pointer_inside;
 		ctx.pointer = last_mouse_pos;
@@ -1252,6 +1282,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		scrolled_boxes.clear();
 		painter.set_environment(get_viewport() ? get_viewport()->get_viewport_rid() : RID(), Math::abs(get_global_transform_with_canvas().get_scale().x));
 		painter.set_world(get_global_transform(), view_transitions.paint_parent(get_canvas_item()) == get_canvas_item());
+		_sync_canvas_item_state();
 		painter.replay(layout_tree, display_list, view_transitions.paint_parent(get_canvas_item()), repaint_all);
 		paint_forced = false;
 		paint_soft = false;
@@ -1448,6 +1479,7 @@ void HtmlView::_frame(double p_delta) {
 		rare->drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
 	}
 	_nav_repeat_tick(p_delta); // a pad's D-pad or stick held down: the step repeats
+	_players_tick(p_delta); // the same for the pads of the other players
 	if (HtmlInputDevice::get_serial() != device_serial_seen || _prompts_stale()) {
 		queue_update(); // another view saw the player switch device, or an action a prompt shows was remapped
 	}
@@ -1981,6 +2013,29 @@ void HtmlView::_update_self_texture_filter(RSE::CanvasItemTextureFilter p_textur
 	painter.set_texture_filter((int)p_texture_filter);
 }
 
+// The page is drawn into canvas items below the view's own, and the canvas renderer inherits only the visibility layer (an item that is
+// not drawn hides everything below it) and the modulate. The light mask and the material are an item's own, so the painter is told
+// the view's. They have no notification, so this is asked every frame and before the page is painted: two comparisons when nothing moved.
+void HtmlView::_sync_canvas_item_state() {
+	painter.set_light_mask(get_light_mask());
+	painter.set_page_size(get_size());
+	RID material_rid;
+	const CanvasItem *owner = this;
+	while (owner) {
+		if (!owner->get_use_parent_material()) {
+			if (owner->get_material().is_valid()) {
+				material_rid = owner->get_material()->get_rid();
+			}
+			break;
+		}
+		owner = owner->get_parent_item(); // like the renderer: a parent with no material of its own and no parent to ask gives none
+	}
+	if (painter.set_page_material(material_rid)) {
+		paint_forced = true;
+		queue_update();
+	}
+}
+
 void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
@@ -2108,6 +2163,7 @@ void HtmlView::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_INTERNAL_PROCESS: {
+			_sync_canvas_item_state();
 			media.poll();
 			// The display's answers have no notification for some settings (high contrast): the first view to tick asks, every
 			// view sees the serial move when an answer did.
@@ -3131,6 +3187,10 @@ void HtmlView::bound_object_changed(uint64_t p_object) {
 	bindings.object_changed(*this, ObjectID(p_object));
 }
 
+void HtmlView::bound_property_changed(const Variant &p_name, uint64_t p_object) {
+	bindings.object_property_changed(*this, ObjectID(p_object), p_name);
+}
+
 Dictionary HtmlView::get_binding_stats() const {
 	const ViewBindings::Stats &s = bindings.get_stats();
 	Dictionary d;
@@ -3158,6 +3218,9 @@ void HtmlView::drop_interaction(NodeId p_root) {
 		return;
 	}
 	for (NodeId n = p_root; n != INVALID_NODE; n = dom.next_in_tree_order(n, p_root)) {
+		if (!player_focus.is_empty()) {
+			_players_node_removed(n);
+		}
 		if (_alive(focused) && focused.id == n) {
 			_set_focus(INVALID_NODE, false);
 		}
@@ -3382,8 +3445,15 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_find_match_rects", "index"), &HtmlView::_get_find_match_rects);
 	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlView::scroll_to, DEFVAL(SCROLL_BEHAVIOR_AUTO));
 	ClassDB::bind_method(D_METHOD("scroll_by", "delta", "behavior"), &HtmlView::scroll_by, DEFVAL(SCROLL_BEHAVIOR_AUTO));
-	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
-	ClassDB::bind_method(D_METHOD("move_focus", "direction"), &HtmlView::navigate_spatial);
+	ClassDB::bind_method(D_METHOD("focus_next_element", "backward", "player"), &HtmlView::focus_next_for_player, DEFVAL(false), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("move_focus", "direction", "player"), &HtmlView::move_focus_for_player, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("set_player_device", "player", "device"), &HtmlView::set_player_device);
+	ClassDB::bind_method(D_METHOD("get_player_device", "player"), &HtmlView::get_player_device);
+	ClassDB::bind_method(D_METHOD("get_device_player", "device"), &HtmlView::get_device_player);
+	ClassDB::bind_method(D_METHOD("get_players"), &HtmlView::get_players);
+	ClassDB::bind_method(D_METHOD("clear_players"), &HtmlView::clear_players);
+	ClassDB::bind_method(D_METHOD("get_player_focused_element", "player"), &HtmlView::get_player_focused_element);
+	ClassDB::bind_method(D_METHOD("set_player_focus", "player", "element"), &HtmlView::set_player_focus);
 
 	_bind_accessibility_methods();
 	_bind_sound_methods();
@@ -3405,7 +3475,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_virtual_cursor_speed"), &HtmlView::get_virtual_cursor_speed);
 	ClassDB::bind_method(D_METHOD("set_virtual_cursor_position", "position"), &HtmlView::set_virtual_cursor_position);
 	ClassDB::bind_method(D_METHOD("get_virtual_cursor_position"), &HtmlView::get_virtual_cursor_position);
-	ClassDB::bind_method(D_METHOD("route_action", "action", "pressed", "strength", "echo"), &HtmlView::route_action, DEFVAL(true), DEFVAL(1.0f), DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("route_action", "action", "pressed", "strength", "echo", "player"), &HtmlView::route_action, DEFVAL(true), DEFVAL(1.0f), DEFVAL(false), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("request_cancel"), &HtmlView::request_cancel);
 	ClassDB::bind_method(D_METHOD("haptic", "preset", "device"), &HtmlView::haptic, DEFVAL(-1));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("ensure_input_actions"), &HtmlView::ensure_input_actions);

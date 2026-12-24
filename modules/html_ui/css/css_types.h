@@ -33,6 +33,7 @@
 #include "../dom/html_dom.h"
 
 #include "core/object/ref_counted.h"
+#include "core/templates/local_vector.h"
 #include "core/templates/vector.h"
 
 // CSS syntax (CSS Syntax Level 3) tokens, the stylesheet AST and parsed selectors.
@@ -177,6 +178,8 @@ enum PseudoClass : uint8_t {
 	PSEUDO_SELECTED, // :-godot-selected (the chosen day of a calendar, the selected option of a list box)
 	PSEUDO_TODAY, // :-godot-today
 	PSEUDO_OUTSIDE, // :-godot-outside (a day of the neighbouring month)
+	PSEUDO_AUTOFILL, // :autofill and :-webkit-autofill: the engine fills no field in, so it never matches
+	PSEUDO_HOST, // :host and :host(<selector>): valid in a document, where nothing is a shadow host, so it never matches (a component's :host is rewritten before this)
 	// The states of a scrollbar part (::-webkit-scrollbar and friends); they match only in a compound with such a pseudo-element,
 	// against the state the view asks for (css_set_scrollbar_match_state()).
 	PSEUDO_SB_HORIZONTAL,
@@ -203,6 +206,7 @@ enum PseudoElement : uint8_t {
 	PSEUDO_ELEMENT_FIRST_LETTER, // ::first-letter: the first typographic letter unit; a float makes a drop cap
 	PSEUDO_ELEMENT_SEARCH_TEXT, // ::search-text: a find in page match (background-color and color)
 	PSEUDO_ELEMENT_SEARCH_TEXT_CURRENT, // ::search-text:current: the match find in page is on
+	PSEUDO_ELEMENT_DETAILS_CONTENT, // ::details-content of a <details>: a box around everything but its first <summary> (an empty one when it is closed)
 	PSEUDO_ELEMENT_BACKDROP, // ::backdrop of an element in the top layer
 	PSEUDO_ELEMENT_PART, // Only inside the selector parser: a part of a form control (see Node::internal); becomes a type selector.
 	PSEUDO_ELEMENT_SCROLLBAR, // ::-webkit-scrollbar: the bar itself (its width and height are the bar's thickness)
@@ -230,20 +234,6 @@ void css_set_scrollbar_match_state(uint32_t p_state);
 
 struct SelectorList;
 
-struct SimpleSelector {
-	SimpleSelectorType type = SEL_UNIVERSAL;
-	AttributeOp attr_op = ATTR_EXISTS;
-	bool case_insensitive = false;
-	PseudoClass pseudo = PSEUDO_NONE;
-	PseudoElement pseudo_element = PSEUDO_ELEMENT_NONE;
-	StringName name;
-	String value;
-	int32_t nth_a = 0; // An+B for nth-*.
-	int32_t nth_b = 0;
-	Ref<RefCounted> argument_holder; // Owns `argument` (a SelectorList) for :not()/:is()/:where()/nth-child(of S).
-	const SelectorList *argument = nullptr;
-};
-
 enum Combinator : uint8_t {
 	COMBINATOR_NONE, // First compound (leftmost).
 	COMBINATOR_DESCENDANT,
@@ -252,13 +242,280 @@ enum Combinator : uint8_t {
 	COMBINATOR_SUBSEQUENT_SIBLING, // ~
 };
 
+// What few simple selectors carry (task 783): the An+B of an :nth-*() and the selector list of :not()/:is()/:where()/:has()/nth-child(of S). A
+// simple selector keeps one reference to it, not the fields, so the common ones (a type, a class, an id) stay at 24 bytes. Counted, so a copy of
+// a simple selector shares it; it is never changed once a selector is parsed. CssSelectorListHolder (selectors.cpp) is the one that owns a list.
+class SelectorExtra : public RefCounted {
+public:
+	const SelectorList *list_ptr = nullptr; // null: an :nth-*() without "of S"
+	int32_t nth_a = 0; // An+B for nth-*.
+	int32_t nth_b = 0;
+};
+
+struct SimpleSelector {
+	SimpleSelectorType type = SEL_UNIVERSAL;
+	AttributeOp attr_op = ATTR_EXISTS;
+	bool case_insensitive : 1; // (bits, so that has_extra fits in the eight bytes of these fields; both start false, see the constructors)
+	bool has_extra : 1; // which of the two the slot below holds: a pseudo-class with a selector list or An+B holds `extra_`, an attribute
+	// selector or a pseudo-class with a text (:lang(), :dir(), :-godot-device()) holds `value_`, none of the others hold either
+	PseudoClass pseudo = PSEUDO_NONE;
+	PseudoElement pseudo_element = PSEUDO_ELEMENT_NONE;
+	// Where this simple selector sits in its compound (task 775; set by CompoundArray, never by hand). A selector keeps all its simple
+	// selectors in one array; a compound is a run of it, the first of the run carries the combinator to the compound before it.
+	Combinator combinator = COMBINATOR_NONE; // the first of a compound
+	uint16_t compound_pos = 0; // the first of a compound: COMPOUND_START | how many simple selectors it has; any other: how far back the first is
+	StringName name;
+
+private:
+	union {
+		String value_; // the attribute's value or the pseudo-class's text; empty if has_extra
+		Ref<RefCounted> extra_; // a SelectorExtra, if has_extra
+	};
+
+	void _copy_payload(const SimpleSelector &p_other) {
+		has_extra = p_other.has_extra;
+		if (has_extra) {
+			::new (&extra_) Ref<RefCounted>(p_other.extra_);
+		} else {
+			::new (&value_) String(p_other.value_);
+		}
+	}
+	void _destroy_payload() {
+		if (has_extra) {
+			extra_.~Ref<RefCounted>();
+		} else {
+			value_.~String();
+		}
+	}
+
+public:
+	SimpleSelector() :
+			case_insensitive(false), has_extra(false), value_() {}
+	SimpleSelector(const SimpleSelector &p_other) :
+			type(p_other.type), attr_op(p_other.attr_op), case_insensitive(p_other.case_insensitive), has_extra(false), pseudo(p_other.pseudo), pseudo_element(p_other.pseudo_element), combinator(p_other.combinator), compound_pos(p_other.compound_pos), name(p_other.name) {
+		_copy_payload(p_other);
+	}
+	SimpleSelector(SimpleSelector &&p_other) :
+			type(p_other.type), attr_op(p_other.attr_op), case_insensitive(p_other.case_insensitive), has_extra(false), pseudo(p_other.pseudo), pseudo_element(p_other.pseudo_element), combinator(p_other.combinator), compound_pos(p_other.compound_pos), name(std::move(p_other.name)) {
+		has_extra = p_other.has_extra;
+		if (has_extra) {
+			::new (&extra_) Ref<RefCounted>(std::move(p_other.extra_));
+		} else {
+			::new (&value_) String(std::move(p_other.value_));
+		}
+	}
+	SimpleSelector &operator=(const SimpleSelector &p_other) {
+		if (this != &p_other) {
+			_destroy_payload();
+			type = p_other.type;
+			attr_op = p_other.attr_op;
+			case_insensitive = p_other.case_insensitive;
+			pseudo = p_other.pseudo;
+			pseudo_element = p_other.pseudo_element;
+			combinator = p_other.combinator;
+			compound_pos = p_other.compound_pos;
+			name = p_other.name;
+			_copy_payload(p_other);
+		}
+		return *this;
+	}
+	SimpleSelector &operator=(SimpleSelector &&p_other) {
+		if (this != &p_other) {
+			SimpleSelector copy(std::move(p_other));
+			_destroy_payload();
+			type = copy.type;
+			attr_op = copy.attr_op;
+			case_insensitive = copy.case_insensitive;
+			pseudo = copy.pseudo;
+			pseudo_element = copy.pseudo_element;
+			combinator = copy.combinator;
+			compound_pos = copy.compound_pos;
+			name = std::move(copy.name);
+			has_extra = copy.has_extra;
+			if (has_extra) {
+				::new (&extra_) Ref<RefCounted>(std::move(copy.extra_));
+			} else {
+				::new (&value_) String(std::move(copy.value_));
+			}
+		}
+		return *this;
+	}
+	~SimpleSelector() { _destroy_payload(); }
+
+	// The attribute's value or the pseudo-class's text ("" for any other).
+	const String &value() const {
+		static const String empty;
+		return has_extra ? empty : value_;
+	}
+	void set_value(const String &p_value) {
+		_destroy_payload();
+		has_extra = false;
+		::new (&value_) String(p_value);
+	}
+	// An+B of :nth-*(), 0 for any other.
+	int32_t nth_a() const { return has_extra ? static_cast<const SelectorExtra *>(extra_.ptr())->nth_a : 0; }
+	int32_t nth_b() const { return has_extra ? static_cast<const SelectorExtra *>(extra_.ptr())->nth_b : 0; }
+	// The selector list of :not(), :is(), :where(), :has() and nth-child(of S); null for any other.
+	const SelectorList *argument() const { return has_extra ? static_cast<const SelectorExtra *>(extra_.ptr())->list_ptr : nullptr; }
+	// Parser and snapshot only, on a simple selector no one else holds yet: a holder whose list is `argument()`, or the An+B.
+	void set_extra(const Ref<RefCounted> &p_extra) {
+		_destroy_payload();
+		has_extra = true;
+		::new (&extra_) Ref<RefCounted>(p_extra);
+	}
+	void set_nth(int32_t p_a, int32_t p_b) {
+		if (p_a == 0 && p_b == 0) {
+			return;
+		}
+		if (!has_extra) {
+			Ref<SelectorExtra> extra;
+			extra.instantiate();
+			set_extra(extra);
+		}
+		SelectorExtra *extra = static_cast<SelectorExtra *>(extra_.ptr());
+		extra->nth_a = p_a;
+		extra->nth_b = p_b;
+	}
+
+	static constexpr uint16_t COMPOUND_START = 0x8000;
+	static constexpr int MAX_COMPOUND_SIZE = 0x7fff;
+};
+
+// A run of simple selectors, as CompoundArray hands them out: iterates and indexes like a Vector<SimpleSelector>.
+struct SimpleSpan {
+	const SimpleSelector *data = nullptr;
+	int count = 0;
+	int size() const { return count; }
+	bool is_empty() const { return count == 0; }
+	const SimpleSelector &operator[](int p_index) const { return data[p_index]; }
+	const SimpleSelector *begin() const { return data; }
+	const SimpleSelector *end() const { return data + count; }
+};
+
+// One compound of a selector, a value that reads the selector's array (it is not stored anywhere: keep what it points into, not it).
 struct CompoundSelector {
 	Combinator combinator = COMBINATOR_NONE; // How this compound relates to the one before it (to its left).
-	Vector<SimpleSelector> simple;
+	SimpleSpan simple;
+};
+
+// A compound while the parser or a loader builds it; CompoundArray::push_back() and take() flatten it. The parser keeps its own on a stack of
+// these that is never freed (selectors.cpp), so a selector parsed makes no block of its own for a compound.
+struct CompoundBuild {
+	Combinator combinator = COMBINATOR_NONE;
+	LocalVector<SimpleSelector> simple;
+};
+
+// The compounds of a selector, left to right (the last is the subject), kept flat in one Vector<SimpleSelector> (task 775): one block for
+// a selector where a Vector of Vectors made one for it and one for every compound, and a match walks one run of memory. A compound is
+// named by `start`, the index of its first simple selector; walking left from the subject costs the previous compound's first index
+// (prev_start()), right from the first its next one (next_start()).
+struct CompoundArray {
+	Vector<SimpleSelector> parts;
+
+	// How many compounds: a walk of the runs (a selector has a few), so the struct carries no count.
+	int size() const {
+		int n = 0;
+		for (int start = 0; start < parts.size(); start = next_start(start)) {
+			n++;
+		}
+		return n;
+	}
+	bool is_empty() const { return parts.is_empty(); }
+	// The compound whose first simple selector is parts[p_start].
+	CompoundSelector at_start(int p_start) const {
+		const SimpleSelector *p = parts.ptr();
+		CompoundSelector c;
+		c.combinator = p[p_start].combinator;
+		c.simple.data = p + p_start;
+		c.simple.count = p[p_start].compound_pos & ~SimpleSelector::COMPOUND_START;
+		return c;
+	}
+	int subject_start() const {
+		const int last = parts.size() - 1;
+		const uint16_t pos = parts.ptr()[last].compound_pos;
+		return (pos & SimpleSelector::COMPOUND_START) ? last : last - pos;
+	}
+	// The first index of the compound before the one starting at p_start; -1 for the first compound.
+	int prev_start(int p_start) const {
+		if (p_start == 0) {
+			return -1;
+		}
+		const uint16_t pos = parts.ptr()[p_start - 1].compound_pos;
+		return (pos & SimpleSelector::COMPOUND_START) ? p_start - 1 : p_start - 1 - pos;
+	}
+	// The first index of the compound after the one starting at p_start; parts.size() for the subject.
+	int next_start(int p_start) const { return p_start + (parts.ptr()[p_start].compound_pos & ~SimpleSelector::COMPOUND_START); }
+
+	// The subject.
+	CompoundSelector back() const { return at_start(subject_start()); }
+
+	// By position: a walk from the first (the matcher and the :has() walk use starts instead).
+	CompoundSelector operator[](int p_index) const {
+		int start = 0;
+		for (int i = 0; i < p_index; i++) {
+			start = next_start(start);
+		}
+		return at_start(start);
+	}
+
+	// Makes room for p_total simple selectors in one block, so the compounds added after it make no other (what a parser does when it knows the
+	// whole selector).
+	void reserve_parts(int p_total) { parts.reserve_exact(p_total); }
+	// Adds a compound at the end; false when it has no simple selector or more than a run can number.
+	bool push_back(const CompoundBuild &p_compound) {
+		const int n = p_compound.simple.size();
+		if (n == 0 || n > SimpleSelector::MAX_COMPOUND_SIZE) {
+			return false;
+		}
+		if (parts.is_empty()) {
+			parts.reserve_exact(n);
+		}
+		for (int i = 0; i < n; i++) {
+			add_part(SimpleSelector(p_compound.simple[i]), i, n, p_compound.combinator);
+		}
+		return true;
+	}
+	// The same, moving the simple selectors out of p_compound (it is left empty): what the parser and the snapshot loader have no more use for.
+	bool take(CompoundBuild &p_compound) {
+		const int n = p_compound.simple.size();
+		if (n == 0 || n > SimpleSelector::MAX_COMPOUND_SIZE) {
+			return false;
+		}
+		if (parts.is_empty()) {
+			parts.reserve_exact(n);
+		}
+		for (int i = 0; i < n; i++) {
+			add_part(std::move(p_compound.simple[i]), i, n, p_compound.combinator);
+		}
+		p_compound.simple.clear();
+		return true;
+	}
+	void clear() {
+		parts.clear();
+	}
+
+	void add_part(SimpleSelector &&p_simple, int p_index, int p_count, Combinator p_combinator) {
+		p_simple.combinator = p_index == 0 ? p_combinator : COMBINATOR_NONE;
+		p_simple.compound_pos = p_index == 0 ? (uint16_t)(SimpleSelector::COMPOUND_START | p_count) : (uint16_t)p_index;
+		parts.push_back(std::move(p_simple));
+	}
+
+	struct Iterator {
+		const CompoundArray *array;
+		int start;
+		CompoundSelector operator*() const { return array->at_start(start); }
+		Iterator &operator++() {
+			start = array->next_start(start);
+			return *this;
+		}
+		bool operator!=(const Iterator &p_other) const { return start != p_other.start; }
+	};
+	Iterator begin() const { return { this, 0 }; }
+	Iterator end() const { return { this, (int)parts.size() }; }
 };
 
 struct Selector {
-	Vector<CompoundSelector> compounds; // Left to right; the last is the subject.
+	CompoundArray compounds;
 	uint32_t specificity = 0; // (a << 20) | (b << 10) | c, each clamped to 1023.
 	PseudoElement pseudo_element = PSEUDO_ELEMENT_NONE;
 };
@@ -384,6 +641,8 @@ enum CascadeOrigin : uint8_t {
 
 // ---- Parsing entry points (css/css_parser.cpp) ----
 
+// Fills the 128 one-character Strings of the ASCII delimiters. Index 0 is U+FFFD (a NUL is that in CSS); String::chr(0) would print "Unexpected NUL character".
+void css_build_delimiter_strings(String r_chars[128]);
 void css_tokenize(const String &p_source, CssTokenList &r_tokens); // Never fails; follows CSS Syntax 3 error recovery.
 struct Limits;
 // p_limits: the caps to parse under (dom/html_limits.h); null reads them from the project settings.

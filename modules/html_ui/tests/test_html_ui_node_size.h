@@ -384,8 +384,8 @@ TEST_CASE("[HtmlUI][LoadWork][NodeSize] nodes made by script have no spans, and 
 	CHECK(node_size_text(page, dom.get_span(first)).begins_with("<span title"));
 }
 
-// What flat selector storage (a selector's simple selectors in one block, DOM-13) would save on the built-in sheet, counted off the sheet: the blocks a
-// selector is made of now (its compounds, and the simple selectors of each) and the one block it would be. Not a check of the code, a number for the board.
+// What flat selector storage (a selector's simple selectors in one block, task 775) holds on the built-in sheet, counted off the sheet: the selectors, their
+// compounds and simple selectors, and the blocks they are made of (one array for each selector, not one for it and one for each compound).
 static void node_size_count_selectors(const SelectorList &p_list, int64_t &r_selectors, int64_t &r_compounds, int64_t &r_simples) {
 	for (const Selector &sel : p_list.selectors) {
 		r_selectors++;
@@ -393,8 +393,8 @@ static void node_size_count_selectors(const SelectorList &p_list, int64_t &r_sel
 		for (const CompoundSelector &c : sel.compounds) {
 			r_simples += c.simple.size();
 			for (const SimpleSelector &ss : c.simple) {
-				if (ss.argument) {
-					node_size_count_selectors(*ss.argument, r_selectors, r_compounds, r_simples);
+				if (ss.argument()) {
+					node_size_count_selectors(*ss.argument(), r_selectors, r_compounds, r_simples);
 				}
 			}
 		}
@@ -409,11 +409,8 @@ TEST_CASE("[HtmlUI][LoadWork][NodeSize] selector storage of the built-in sheet")
 	for (const CssRule &r : sheet->rules) {
 		node_size_count_selectors(r.selectors, selectors, compounds, simples);
 	}
-	// Now: the Selector (24) in its list, a block for its compounds (16 + 24 each) and a block for each compound's simple selectors (16 + 48 each).
-	// Flat: the Selector (24) and one block (16 + 48 for each simple selector).
-	const int64_t now = selectors * 24 + selectors * 16 + compounds * 24 + compounds * 16 + simples * 48;
-	const int64_t flat = selectors * 24 + selectors * 16 + simples * 48;
-	print_line(vformat("NODESIZE built-in sheet: %d selectors, %d compounds, %d simple selectors: about %d bytes in %d blocks now, %d bytes in %d blocks flat", selectors, compounds, simples, now, selectors + compounds, flat, selectors));
+	// Before the change (task 775) a selector was a block for its compounds and one for each compound's simple selectors: selectors + compounds blocks.
+	print_line(vformat("NODESIZE built-in sheet: %d selectors, %d compounds, %d simple selectors, %d blocks for them (it was %d)", selectors, compounds, simples, selectors, selectors + compounds));
 	CHECK(selectors > 100);
 	StyleEngine::release_shared_sheets();
 }

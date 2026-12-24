@@ -1615,7 +1615,8 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	{
 		Box &bx = p_ctx.b(id);
 		bx.inline_level = inline_level;
-		bx.establishes_bfc = p_is_root || box_establishes_bfc(*p_style, d, p_parent_flex_or_grid);
+		// A <fieldset> is a block formatting context root (HTML 15.3.15): the margin of its last child stays inside it.
+		bx.establishes_bfc = p_is_root || box_establishes_bfc(*p_style, d, p_parent_flex_or_grid) || (p_node != INVALID_NODE && p_ctx.dom.get(p_node).tag == SNAME("fieldset"));
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
 	p_ctx.b(id).top_layer = (dom.get(p_node).state & STATE_TOP_LAYER) != 0;
@@ -1704,7 +1705,8 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	return id;
 }
 
-void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid);
+// p_details_pass: 0 everything; for a <details> that has a ::details-content box (it always has): 1 builds only its first <summary>, 2 builds the rest (the content), into the box.
+void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid, int p_details_pass = 0);
 
 // ---- White space that gets no box (task 697) ----
 // The builder used to make a box for every text node and let fix_up_container() drop the ones that are only collapsible white space in a
@@ -1781,8 +1783,69 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 	}
 }
 
-void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid) {
+// The box of a details element's ::details-content (CSS Pseudo 4): a block (or what its display says) after the summary that holds the rest of the children.
+// INVALID_BOX when its display is none (the content is not shown) or contents (the caller builds the content into the details box itself).
+BoxId build_details_content_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, const ComputedStyle *p_style, bool p_parent_flex_or_grid) {
+	const Display d = effective_display(*p_style, p_parent_flex_or_grid, false);
+	if (d == DISPLAY_NONE || d == DISPLAY_CONTENTS) {
+		return INVALID_BOX;
+	}
+	BoxType type = BOX_BLOCK_CONTAINER;
+	bool inline_level = false;
+	switch (d) {
+		case DISPLAY_INLINE:
+			type = BOX_INLINE;
+			inline_level = true;
+			break;
+		case DISPLAY_INLINE_BLOCK:
+			inline_level = true;
+			break;
+		case DISPLAY_FLEX:
+			type = BOX_FLEX;
+			break;
+		case DISPLAY_INLINE_FLEX:
+			type = BOX_FLEX;
+			inline_level = true;
+			break;
+		case DISPLAY_GRID:
+			type = BOX_GRID;
+			break;
+		case DISPLAY_INLINE_GRID:
+			type = BOX_GRID;
+			inline_level = true;
+			break;
+		case DISPLAY_INLINE_TABLE:
+			inline_level = true;
+			break;
+		default:
+			break;
+	}
+	BoxId id = add_box(p_ctx, type, p_element, p_style, PSEUDO_ELEMENT_DETAILS_CONTENT, false);
+	p_ctx.b(id).inline_level = inline_level;
+	p_ctx.b(id).establishes_bfc = !(d == DISPLAY_INLINE || d == DISPLAY_BLOCK || d == DISPLAY_LIST_ITEM) || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_x == OVERFLOW_CLIP || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_CLIP;
+	append_child_box(p_ctx, p_parent, id);
+	return id;
+}
+
+void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid, int p_details_pass) {
 	const Dom &dom = p_ctx.dom;
+	if (p_details_pass == 0 && dom.get(p_element).tag == SNAME("details") && !dom.get(p_element).internal) {
+		const ComputedStyle *content_style = p_ctx.styles.get_pseudo(p_element, PSEUDO_ELEMENT_DETAILS_CONTENT);
+		if (content_style) {
+			// The summary, then the box of ::details-content with everything else in it (a closed one is empty: its content is skipped, its padding and border are not).
+			build_children_in_scope(p_ctx, p_parent_in, p_element, p_parent_flex_or_grid, 1);
+			const BoxId wrap = build_details_content_box(p_ctx, split_tail_of(p_ctx, p_parent_in), p_element, content_style, p_parent_flex_or_grid);
+			if (wrap != INVALID_BOX) {
+				if (dom.has_attribute(p_element, SNAME("open"))) {
+					const BoxType wt = p_ctx.b(wrap).type;
+					build_children_in_scope(p_ctx, wrap, p_element, wt == BOX_FLEX || wt == BOX_GRID, 2);
+				}
+			} else if (effective_display(*content_style, p_parent_flex_or_grid, false) == DISPLAY_CONTENTS && dom.has_attribute(p_element, SNAME("open"))) {
+				build_children_in_scope(p_ctx, p_parent_in, p_element, p_parent_flex_or_grid, 2);
+			}
+			return;
+		}
+	}
 	BoxId p_parent = p_parent_in;
 	BoxId open_run = INVALID_BOX; // flex/grid: the anonymous item collecting the current run of text
 	// Which children become boxes. A select shows its own parts, or (a list box, or its picker, which is a part of its own)
@@ -1808,6 +1871,15 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 	}
 	// A closed <details> shows its first <summary> and nothing else (HTML 15.4.3).
 	NodeId only_child = INVALID_NODE;
+	NodeId first_summary = INVALID_NODE; // p_details_pass: which child is the summary
+	if (p_details_pass != 0) {
+		for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == SNAME("summary")) {
+				first_summary = c;
+				break;
+			}
+		}
+	}
 	bool closed_details = false;
 	if (dom.get(p_element).tag == SNAME("details") && !dom.has_attribute(p_element, SNAME("open"))) {
 		closed_details = true;
@@ -1819,7 +1891,7 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 		}
 	}
 	// A <details> with no <summary> shows the one its shadow tree supplies: a disclosure marker and "Details" (Chrome 159, one line high).
-	if (dom.get(p_element).tag == SNAME("details") && !dom.get(p_element).internal) {
+	if (p_details_pass != 2 && dom.get(p_element).tag == SNAME("details") && !dom.get(p_element).internal) {
 		bool has_summary = false;
 		for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE && !has_summary; c = dom.get(c).next_sibling) {
 			has_summary = dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == SNAME("summary");
@@ -1862,6 +1934,9 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 		const NodeId c = shown_children[si];
 		p_parent = split_tail_of(p_ctx, p_parent_in); // a block-level descendant may have split the inline since
 		if (closed_details && c != only_child) {
+			continue;
+		}
+		if ((p_details_pass == 1 && c != first_summary) || (p_details_pass == 2 && c == first_summary)) {
 			continue;
 		}
 		const Node &cn = dom.get(c);
@@ -2494,9 +2569,26 @@ void apply_first_letter(FlowCtx &p_ctx, BoxId p_root) {
 
 // ---- The counters at every element, for a rebuild of one subtree (task 745) ----
 
+bool FlowCtx::counters_listed(NodeId p_node) {
+	// A page with no counters of its own: its lists, and what is directly in them, are all there is to know the counters of.
+	if (is_list_container(dom.get(p_node).tag)) {
+		return true;
+	}
+	const NodeId parent = dom.get(p_node).parent;
+	return parent != INVALID_NODE && dom.get(parent).type == NODE_ELEMENT && is_list_container(dom.get(parent).tag);
+}
+
+bool FlowCtx::counters_kept_for(NodeId p_node) {
+	CounterStates *cs = tree.counter_states;
+	if (!record_counters || !cs || !cs->complete) {
+		return false;
+	}
+	return tree.counters_author || (cs->lists_only && counters_listed(p_node));
+}
+
 void FlowCtx::counters_record(NodeId p_node, bool p_exit) {
 	CounterStates *cs = tree.counter_states;
-	if (!cs || !cs->complete) {
+	if (!cs || !cs->complete || (cs->lists_only && !counters_listed(p_node))) {
 		return;
 	}
 	CounterStates::Pair &pair = cs->nodes[p_node];
@@ -2504,6 +2596,9 @@ void FlowCtx::counters_record(NodeId p_node, bool p_exit) {
 	cs->instances -= into.size();
 	into = counters.get_instances();
 	cs->instances += into.size();
+	for (const CounterScope::Instance &inst : into) {
+		cs->reversed = cs->reversed || inst.reversed;
+	}
 	if (cs->instances > CounterStates::MAX_INSTANCES) {
 		cs->complete = false;
 		counters_failed = true; // (a full build drops the states, and the layout after it goes on without them)
@@ -2549,7 +2644,27 @@ bool FlowCtx::counters_seed(NodeId p_node, bool p_inserted) {
 		counters.set_instances(pair->exit);
 		return true;
 	}
-	return false;
+	// The first element in its parent: where the parent's own counter properties, and its ::before, left the document.
+	const NodeId parent = dom.get(p_node).parent;
+	const CounterStates::Pair *parent_pair = parent != INVALID_NODE && dom.get(parent).type == NODE_ELEMENT ? cs->nodes.getptr(parent) : nullptr;
+	const NodeBoxMap::ConstIterator parent_box = parent_pair ? tree.node_to_box.find(parent) : NodeBoxMap::ConstIterator();
+	if (!parent_box || !b(parent_box->value).style || b(parent_box->value).anonymous || b(parent_box->value).pseudo != PSEUDO_ELEMENT_NONE) {
+		return false;
+	}
+	const Box &pb = b(parent_box->value);
+	const bool grand_flex_or_grid = pb.parent != INVALID_BOX && (b(pb.parent).type == BOX_FLEX || b(pb.parent).type == BOX_GRID);
+	const Display pd = effective_display(*pb.style, grand_flex_or_grid, pb.parent == 0);
+	counters.set_instances(parent_pair->entry);
+	counters_enter(*this, parent, *pb.style, pd);
+	const ComputedStyle *before = styles.get_pseudo(parent, PSEUDO_ELEMENT_BEFORE);
+	if (before && !before->content_none) {
+		const bool parent_flex_or_grid = pb.type == BOX_FLEX || pb.type == BOX_GRID;
+		const Display bd = effective_display(*before, parent_flex_or_grid, false);
+		if (bd != DISPLAY_NONE && bd != DISPLAY_CONTENTS) {
+			counters_apply(*this, parent, *before, bd, parent, false);
+		}
+	}
+	return true;
 }
 
 // Whether an element, or its ::before, ::after or marker, reads or changes a counter of the name (a list item reads list-item).
@@ -2583,12 +2698,54 @@ static bool counters_reads(const StyleResult &p_styles, const Dom &p_dom, NodeId
 	return style_reads(p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_AFTER));
 }
 
-void FlowCtx::counters_settle(NodeId p_root, const LocalVector<CounterScope::Instance> &p_old_exit, const LocalVector<CounterScope::Instance> &p_new_exit) {
+// How an element in the scope of a counter that changed takes part in it, for what follows a change (counters_settle()).
+enum CounterTouch : uint8_t {
+	COUNTER_TOUCH_NONE,
+	COUNTER_TOUCH_READ, // its text shows the counter (content, a list item's marker): the box that holds it is built again
+	COUNTER_TOUCH_BARRIER, // it resets or sets the counter, or isolates its scope: what follows it does not move with the change, and the page is laid out in full
+};
+
+// An element, or its ::before, ::after or marker, that resets or sets the counter (a list is one for list-item, and so is an item with a value), or
+// has style containment, is a barrier. One that reads it, in its content or by being a list item that shows a number, is a reader. One that only
+// increments it follows the change on its own (its states move by what the rest moved by).
+static CounterTouch counters_touch(const StyleResult &p_styles, const Dom &p_dom, NodeId p_node, const StringName &p_name) {
+	const ComputedStyle *own = p_styles.get(p_dom, p_node);
+	bool reads = false;
+	const ComputedStyle *list[4] = { own, p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_BEFORE), p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_MARKER), p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_AFTER) };
+	for (const ComputedStyle *style : list) {
+		if (!style) {
+			continue;
+		}
+		if (counter_ops_name(style->counter_reset, p_name) || counter_ops_name(style->counter_set, p_name) || counters_contained(*style)) {
+			return COUNTER_TOUCH_BARRIER;
+		}
+		for (const ContentItem &item : style->content_items) {
+			if ((item.kind == ContentItem::COUNTER || item.kind == ContentItem::COUNTERS) && item.name == p_name) {
+				reads = true;
+			}
+		}
+	}
+	if (p_name == SNAME("list-item")) {
+		const Node &n = p_dom.get(p_node);
+		if (is_list_container(n.tag)) {
+			return COUNTER_TOUCH_BARRIER; // (it resets list-item)
+		}
+		if (own && own->display == DISPLAY_LIST_ITEM) {
+			if (n.tag == SNAME("li") && p_dom.has_attribute(p_node, SNAME("value"))) {
+				return COUNTER_TOUCH_BARRIER; // (it sets list-item)
+			}
+			reads = true;
+		}
+	}
+	return reads ? COUNTER_TOUCH_READ : COUNTER_TOUCH_NONE;
+}
+
+void FlowCtx::counters_settle(NodeId p_parent, NodeId p_prev, const LocalVector<CounterScope::Instance> &p_old_exit, const LocalVector<CounterScope::Instance> &p_new_exit) {
 	if (counters_failed) {
 		return;
 	}
 	CounterStates *cs = tree.counter_states;
-	if (!cs || p_old_exit.size() != p_new_exit.size()) {
+	if (!cs || p_old_exit.size() != p_new_exit.size() || p_parent == INVALID_NODE || !dom.is_alive(p_parent)) {
 		counters_failed = true;
 		return;
 	}
@@ -2611,12 +2768,12 @@ void FlowCtx::counters_settle(NodeId p_root, const LocalVector<CounterScope::Ins
 		const int delta = p_new_exit[i].value - p_old_exit[i].value;
 		// A counter lives from the element that made it to the end of its parent: what it changed is seen by the elements after the
 		// subtree, up to there, and by the ::after of every element around the subtree up to there.
-		if (creator == INVALID_NODE || !dom.is_alive(creator) || creator == p_root || !dom.is_inclusive_ancestor(creator, p_root)) {
+		if (creator == INVALID_NODE || !dom.is_alive(creator) || !dom.is_inclusive_ancestor(creator, p_parent)) {
 			counters_failed = true;
 			return;
 		}
 		LocalVector<NodeId> around;
-		for (NodeId a = dom.get(p_root).parent; a != INVALID_NODE; a = dom.get(a).parent) {
+		for (NodeId a = p_parent; a != INVALID_NODE; a = dom.get(a).parent) {
 			if (counters_reads(styles, dom, a, name, true)) {
 				counters_failed = true;
 				return;
@@ -2626,13 +2783,48 @@ void FlowCtx::counters_settle(NodeId p_root, const LocalVector<CounterScope::Ins
 			}
 			around.push_back(a);
 		}
-		for (NodeId n = dom.next_skipping_children(p_root, creator); n != INVALID_NODE; n = dom.next_in_tree_order(n, creator)) {
-			if (dom.get(n).type == NODE_ELEMENT && counters_reads(styles, dom, n, name, false)) {
+		// What follows the changed run (p_prev is the element it follows, or its own element: the walk starts after it and its subtree).
+		NodeId first = INVALID_NODE;
+		if (p_prev != INVALID_NODE) {
+			first = dom.next_skipping_children(p_prev, creator);
+		} else if (dom.get(p_parent).first_child != INVALID_NODE) {
+			first = dom.get(p_parent).first_child;
+		} else {
+			first = dom.next_skipping_children(p_parent, creator);
+		}
+		LocalVector<NodeId> readers;
+		for (NodeId n = first; n != INVALID_NODE;) {
+			if (dom.get(n).type != NODE_ELEMENT) {
+				n = dom.next_in_tree_order(n, creator);
+				continue;
+			}
+			const ComputedStyle *ns = styles.get(dom, n);
+			if (ns && ns->display == DISPLAY_NONE) {
+				n = dom.next_skipping_children(n, creator); // (not built: it does nothing to the counters, and nothing in it shows one)
+				continue;
+			}
+			const CounterTouch touch = counters_touch(styles, dom, n, name);
+			if (touch == COUNTER_TOUCH_BARRIER) {
 				counters_failed = true;
 				return;
 			}
+			if (touch == COUNTER_TOUCH_READ) {
+				// It is rebuilt with the child of the parent that holds it: a reader anywhere else is not something this layout reaches.
+				NodeId top = n;
+				while (top != INVALID_NODE && dom.get(top).parent != p_parent) {
+					top = dom.get(top).parent;
+				}
+				if (top == INVALID_NODE) {
+					counters_failed = true;
+					return;
+				}
+				if (readers.is_empty() || readers[readers.size() - 1] != top) { // (in the document's order: the ones that show it are together)
+					readers.push_back(top);
+				}
+			}
+			n = dom.next_in_tree_order(n, creator);
 		}
-		// Nothing reads it: the states of the elements that see it follow.
+		// The states of the elements that see it follow, and the readers are to be built again.
 		auto follow = [&](LocalVector<CounterScope::Instance> &r_list) {
 			for (CounterScope::Instance &inst : r_list) {
 				if (inst.name == name && inst.creator_parent == creator) {
@@ -2645,16 +2837,35 @@ void FlowCtx::counters_settle(NodeId p_root, const LocalVector<CounterScope::Ins
 				follow(pair->exit);
 			}
 		}
-		for (NodeId n = dom.next_skipping_children(p_root, creator); n != INVALID_NODE; n = dom.next_in_tree_order(n, creator)) {
+		for (NodeId n = first; n != INVALID_NODE; n = dom.next_in_tree_order(n, creator)) {
 			if (CounterStates::Pair *pair = cs->nodes.getptr(n)) {
 				follow(pair->entry);
 				follow(pair->exit);
+			}
+		}
+		for (const NodeId r : readers) {
+			if (!counters_followers_seen.has(r)) {
+				counters_followers_seen.insert(r);
+				counters_followers.push_back(r);
 			}
 		}
 	}
 }
 
 void FlowCtx::counters_removed(NodeId p_node) {
+	CounterStates *cs = tree.counter_states;
+	CounterStates::Pair *pair = cs ? cs->nodes.getptr(p_node) : nullptr;
+	if (!pair || !dom.is_alive(p_node)) {
+		counters_failed = true;
+		return;
+	}
+	const LocalVector<CounterScope::Instance> was(pair->exit);
+	const LocalVector<CounterScope::Instance> now(pair->entry);
+	pair->exit = pair->entry;
+	counters_settle(dom.get(p_node).parent, p_node, was, now);
+}
+
+void FlowCtx::counters_gone(NodeId p_node, NodeId p_parent, NodeId p_prev) {
 	CounterStates *cs = tree.counter_states;
 	CounterStates::Pair *pair = cs ? cs->nodes.getptr(p_node) : nullptr;
 	if (!pair) {
@@ -2664,7 +2875,7 @@ void FlowCtx::counters_removed(NodeId p_node) {
 	const LocalVector<CounterScope::Instance> was(pair->exit);
 	const LocalVector<CounterScope::Instance> now(pair->entry);
 	pair->exit = pair->entry;
-	counters_settle(p_node, was, now);
+	counters_settle(p_parent, p_prev, was, now);
 }
 
 bool FlowCtx::is_outside_marker(BoxId p_box) {
@@ -2743,12 +2954,14 @@ void FlowCtx::build() {
 	tree.positioned_children.clear();
 	// The counters at every element are kept for a page whose styles have counters (task 745): the first layout that finds author counters
 	// is thereby made of the same build.
-	record_counters = styles.may_have_counters && dom.get_top_layer().is_empty();
+	record_counters = (styles.may_have_counters || styles.may_have_numbered_lists) && dom.get_top_layer().is_empty();
 	if (record_counters) {
 		if (!tree.counter_states) {
 			tree.counter_states = memnew(CounterStates);
 		}
 		tree.counter_states->clear();
+		// (A page whose styles have no counters of their own keeps the counters of its lists alone, task 789.)
+		tree.counter_states->lists_only = !styles.may_have_counters;
 	} else if (tree.counter_states) {
 		memdelete(tree.counter_states);
 		tree.counter_states = nullptr;
@@ -2775,7 +2988,9 @@ void FlowCtx::build() {
 		d = DISPLAY_BLOCK;
 	}
 	build_element_box(*this, icb, root, rs, d, false, true);
-	if (tree.counter_states && (!tree.counters_author || !tree.counter_states->complete)) {
+	// (Kept for a page with counters of its own, at every element, or for one with only lists, at them: a page that turned out to have counters its styles
+	// did not say has the states of its lists only, which would not do.)
+	if (tree.counter_states && (!tree.counter_states->complete || tree.counter_states->lists_only == tree.counters_author)) {
 		memdelete(tree.counter_states); // (nothing to start a rebuild from, or nothing that needs it)
 		tree.counter_states = nullptr;
 	}
@@ -2876,7 +3091,7 @@ void FlowCtx::rebuild_children(BoxId p_box) {
 	// item needs is its list's counter.
 	// A page with counters of its own starts where the document stood at the element (task 745), and what it leaves for the rest of the page
 	// is compared with what it left.
-	const bool kept_states = tree.counters_author && tree.counter_states_usable();
+	const bool kept_states = counters_kept_for(node);
 	LocalVector<CounterScope::Instance> old_exit;
 	bool seeded = false;
 	if (kept_states) {
@@ -2907,7 +3122,7 @@ void FlowCtx::rebuild_children(BoxId p_box) {
 		counters_rebuilt.insert(node);
 		counters_record(node, true);
 		if (!counters_failed) {
-			counters_settle(node, old_exit, counters.get_instances());
+			counters_settle(dom.get(node).parent, node, old_exit, counters.get_instances());
 		}
 	}
 	fix_up_container(*this, p_box);
@@ -3000,6 +3215,12 @@ void FlowCtx::find_gone_children(BoxId p_owner, LocalVector<BoxId> &r_gone) {
 	}
 }
 
+bool FlowCtx::counters_known_at(NodeId p_owner) {
+	// Not where a counter counts down: the start value of a reversed one counts what is in its list, which a child that comes or goes changes
+	// (an <ol reversed>, reversed()). A page with no counters of its own knows them at its lists and what is in them.
+	return record_counters && tree.counters_tracked() && !tree.counter_states->reversed && list_item_step(dom, p_owner) > 0 && (tree.counters_author || is_list_container(dom.get(p_owner).tag));
+}
+
 FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index, const LocalVector<BoxId> *p_gone, bool p_batch) {
 	r_index = -1;
 	const Box &ob = b(p_owner);
@@ -3018,6 +3239,11 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 		return CHILD_REBUILD_NO;
 	}
 	const Display d = effective_display(*cs, parent_flex_or_grid, false);
+	// A page whose counters are known at every element (task 745) takes a child that applies counter properties of its own (a row that
+	// increments, a list item) like any other: it is built from the counters before it, and counters_settle() checks what it leaves against
+	// what it left (task 630). Not where a counter counts down: the start value of a reversed one counts what is in its list, which this
+	// child is one of (an <ol reversed>, reversed()).
+	const bool counters_known = counters_known_at(ob.node);
 	// An absolutely positioned child is only ever replaced by one (its box is placed by its containing block, which the caller finds
 	// again once it replaced it: LayoutEngine::layout_incremental() assigns the containing blocks when a positioned box came or went).
 	// One that appears, goes away or stops being positioned changes what its siblings are: all of them are rebuilt.
@@ -3032,7 +3258,7 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 		if (tag == SNAME("br") || tag == SNAME("wbr") || tag == SNAME("select") || tag == SNAME("details") || tag == SNAME("summary")) {
 			return CHILD_REBUILD_NO;
 		}
-		if (!cs->counter_reset.is_empty() || !cs->counter_increment.is_empty() || !cs->counter_set.is_empty() || !cs->content_items.is_empty()) {
+		if ((!counters_known && (!cs->counter_reset.is_empty() || !cs->counter_increment.is_empty() || !cs->counter_set.is_empty())) || !cs->content_items.is_empty()) {
 			return CHILD_REBUILD_NO;
 		}
 	} else {
@@ -3041,7 +3267,7 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 	if (is_table_display(ob.style->display)) {
 		return CHILD_REBUILD_NO; // a table part wraps its children that are not parts of the next kind down in anonymous ones
 	}
-	if (is_list_container(dom.get(ob.node).tag)) {
+	if (!counters_known && is_list_container(dom.get(ob.node).tag) && !can_keep_boxes(p_child)) { // (an item whose geometry alone changed keeps its boxes, and so its number: task 630)
 		// The items of a list number each other: a child that is not an item, among children that are not, changes no number.
 		if (d == DISPLAY_LIST_ITEM) {
 			return CHILD_REBUILD_NO;
@@ -3109,7 +3335,7 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 	get_child_boxes(p_owner, kids);
 	if (has_gone) {
 		for (BoxId g : *p_gone) {
-			if (!is_plain_gone_block(b(g)) || (b(g).style && b(g).style->display == DISPLAY_LIST_ITEM && is_list_container(dom.get(ob.node).tag))) {
+			if (!is_plain_gone_block(b(g)) || (!counters_known && b(g).style && b(g).style->display == DISPLAY_LIST_ITEM && is_list_container(dom.get(ob.node).tag))) {
 				return CHILD_REBUILD_NO;
 			}
 			kids.erase(g);
@@ -3173,12 +3399,13 @@ FlowCtx::ChildRebuild FlowCtx::plan_children_gone(BoxId p_owner, const LocalVect
 	if (is_table_display(ob.style->display)) {
 		return CHILD_REBUILD_NO;
 	}
-	const bool list = is_list_container(dom.get(ob.node).tag);
+	// (The items of a list number each other: but where the counters are known at every element, what follows a list item that went is built again.)
+	const bool list = is_list_container(dom.get(ob.node).tag) && !counters_known_at(ob.node);
 	LocalVector<BoxId> kids;
 	get_child_boxes(p_owner, kids);
 	for (BoxId g : p_gone) {
 		if (!is_plain_gone_block(b(g)) || (list && b(g).style && b(g).style->display == DISPLAY_LIST_ITEM)) {
-			return CHILD_REBUILD_NO; // (the items of a list number each other)
+			return CHILD_REBUILD_NO;
 		}
 		kids.erase(g);
 	}
@@ -3225,7 +3452,7 @@ FlowCtx::ChildRebuild FlowCtx::plan_children_gone(BoxId p_owner, const LocalVect
 // come put in their places. The walk is the one plan_child_rebuild() makes for a single child, over all of them.
 bool FlowCtx::batch_shape_ok(BoxId p_owner, const LocalVector<NodeId> &p_children, const LocalVector<ChildRebuild> &p_kinds, const LocalVector<BoxId> &p_gone) {
 	const Box &ob = b(p_owner);
-	const bool list = is_list_container(dom.get(ob.node).tag);
+	const bool list = is_list_container(dom.get(ob.node).tag) && !counters_known_at(ob.node);
 	LocalVector<BoxId> kids;
 	get_child_boxes(p_owner, kids);
 	for (BoxId g : p_gone) {
@@ -3405,7 +3632,7 @@ BoxId FlowCtx::rebuild_child(BoxId p_owner, NodeId p_child, bool p_inserted) {
 	const BoxId saved_last = ob.last_child;
 	// What the counters are in the owner's scope is not known here: the document has no counters of its own (layout_incremental()
 	// checks) and the owner is not a list, so a list item here is one outside a list, which is only built if it is not numbered.
-	const bool kept_states = tree.counters_author && tree.counter_states_usable();
+	const bool kept_states = counters_kept_for(p_child);
 	LocalVector<CounterScope::Instance> old_exit;
 	bool seeded = false;
 	if (kept_states) {
@@ -3432,7 +3659,7 @@ BoxId FlowCtx::rebuild_child(BoxId p_owner, NodeId p_child, bool p_inserted) {
 			if (nb == INVALID_BOX) {
 				counters_failed = true; // (it left no states)
 			} else if (const CounterStates::Pair *pair = tree.counter_states->nodes.getptr(p_child)) {
-				counters_settle(p_child, old_exit, pair->exit);
+				counters_settle(dom.get(p_child).parent, p_child, old_exit, pair->exit);
 			} else {
 				counters_failed = true;
 			}

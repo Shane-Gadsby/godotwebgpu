@@ -1073,9 +1073,9 @@ void ViewComponents::_assign_export(HtmlView &p_view, NodeId p_node, const Compo
 	bool ok = true;
 	bool reset = false;
 	if (p_text) {
-		ok = ComponentProps::from_text(p_export, *p_text, value, what, fix);
+		ok = ComponentProps::from_text(p_export, *p_text, value, what, fix, p_view.get_sandbox());
 	} else if (p_value && !(p_value->get_type() == Variant::NIL && p_export.type != Variant::OBJECT && !p_export.is_variant)) {
-		ok = ComponentProps::from_value(p_export, *p_value, value, what, fix);
+		ok = ComponentProps::from_value(p_export, *p_value, value, what, fix, p_view.get_sandbox());
 	} else {
 		reset = true; // The attribute is gone (or a binding gave null to a variable that is not an object): the default comes back.
 		HashMap<StringName, Variant>::Iterator d = it->value.defaults.find(p_export.name);

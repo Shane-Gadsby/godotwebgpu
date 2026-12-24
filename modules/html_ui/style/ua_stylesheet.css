@@ -71,6 +71,14 @@ a[href] { color: -webkit-link; text-decoration: underline; cursor: pointer }
 a[href]:active { color: -webkit-activelink }
 :focus-visible { outline: 2px solid light-dark(#101010, #eeeeee); outline-offset: -1px }
 a[href]:focus-visible { outline-offset: 0 }
+/* Per-player focus (HtmlView.set_player_device()): the view writes data-focus-player on what a player has focused. Player 0 keeps the ring above, even on an element it shares. */
+[data-focus-player~="1"]:not([data-focus-player~="0"]):focus-visible { outline-color: #ff8a1f }
+[data-focus-player~="2"]:not([data-focus-player~="0"]):focus-visible { outline-color: #2fbf71 }
+[data-focus-player~="3"]:not([data-focus-player~="0"]):focus-visible { outline-color: #3d8bff }
+[data-focus-player~="4"]:not([data-focus-player~="0"]):focus-visible { outline-color: #d94bd0 }
+[data-focus-player~="5"]:not([data-focus-player~="0"]):focus-visible { outline-color: #f0c020 }
+[data-focus-player~="6"]:not([data-focus-player~="0"]):focus-visible { outline-color: #20c9d9 }
+[data-focus-player~="7"]:not([data-focus-player~="0"]):focus-visible { outline-color: #ff5a5a }
 
 img { overflow: clip }
 svg:not(:root) { overflow: hidden }
@@ -127,6 +135,7 @@ godot-virtual-cursor { display: block; position: fixed; left: 0; top: 0; width: 
 
 details > summary:first-of-type { display: list-item; list-style: disclosure-closed inside }
 details[open] > summary:first-of-type { list-style-type: disclosure-open }
+details::details-content { display: block }
 table { display: table; box-sizing: border-box; border-collapse: separate; border-spacing: 2px; text-indent: 0 }
 thead { display: table-header-group; vertical-align: middle }
 tbody { display: table-row-group; vertical-align: middle }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DialogueCodeProblems" inherits="Node" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Marks the lines of a [code].talk[/code] file that have a problem in the editor's text views. Editor only, internal.
+	</brief_description>
+	<description>
+		A helper node the editor adds to the text view of a [code].talk[/code] or [code].cast[/code] file. About half a second after typing stops it runs the checker (the same one as [method DialogueResource.get_problems]) and puts an icon in the gutter of each line that has a problem. The script editor's error and warning counts and the first error beside them come from the same check. It is created by the editor and has nothing to configure.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

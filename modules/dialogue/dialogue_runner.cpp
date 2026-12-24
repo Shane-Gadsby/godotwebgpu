@@ -1406,7 +1406,11 @@ Error DialogueRunner::set_save_state(const Dictionary &p_state, const Ref<Dialog
 	if (!bool(p_state.get("active", false))) {
 		return OK;
 	}
-	main_res = _resource_for_key(String(p_state.get("main", "")), p_resource);
+	// A save is only good for the file it was made from: a file passed with a different path is not it, even if the saved numbers happen to fit.
+	const String saved_main = p_state.get("main", "");
+	ERR_FAIL_COND_V_MSG(p_resource.is_valid() && !saved_main.is_empty() && p_resource->get_path() != saved_main, ERR_INVALID_DATA,
+			vformat("DialogueRunner.set_save_state(): the save was made from '%s', not from the file passed ('%s').", saved_main, p_resource->get_path()));
+	main_res = _resource_for_key(saved_main, p_resource);
 	ERR_FAIL_COND_V_MSG(main_res.is_null(), ERR_FILE_NOT_FOUND, "DialogueRunner.set_save_state(): the conversation's file could not be found. Pass the resource it was started with.");
 	const Array fr = p_state.get("frames", Array());
 	for (int i = 0; i < fr.size(); i++) {

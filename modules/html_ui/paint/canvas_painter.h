@@ -168,6 +168,7 @@ private:
 		RID viewport; // VIEWPORT: the offscreen viewport, the canvas it draws and the item (under that canvas) its children attach to
 		RID canvas;
 		RID anchor;
+		int light_mask = 1; // the light mask its items were last given (set_light_mask())
 		bool shared_user = false; // VIEWPORT, a piece of a cut plane that draws another piece's picture (ViewportSpec::share_user): it has no viewport
 		uint64_t share_id = 0; // VIEWPORT, a piece of a cut plane (ViewportSpec::share_id)
 		RID applied_picture; // a shared_user's: the texture its material samples now
@@ -448,10 +449,21 @@ private:
 	bool track_repaints = false;
 	float brightness = 1.0f;
 	int default_filter = 0; // set_texture_filter()
+	int light_mask = 1; // set_light_mask()
+	RID page_material; // set_page_material()
+	bool root_group = false; // the page is the picture of a viewport of its own, drawn through page_material (_setup_page_viewport())
+	Size2 page_size; // set_page_size()
+	Size2 page_applied_size;
+	float page_applied_scale = 0.0f;
 	uint64_t cur_digest = 0;
 
 	RID _new_item(RID p_parent);
 	void _apply_filter(Node *p_node);
+	void _apply_light_mask(Node *p_node);
+	int _count_stale_light_masks(const Node *p_node) const;
+	void _setup_page_viewport(RID p_parent);
+	void _apply_page_viewport();
+	RID _viewport_parent() const;
 	RID _run();
 	RID _full_material();
 	float *_alloc_rows(int p_count, int &r_row);
@@ -607,6 +619,24 @@ public:
 	// the painter makes carries it; 0 (DEFAULT) is the project's. A run of `image-rendering: pixelated` images stays Nearest.
 	void set_texture_filter(int p_filter);
 	int get_texture_filter() const { return default_filter; }
+	// The light mask (CanvasItem.light_mask) of the view: every item of the page carries it, because the canvas renderer does not inherit
+	// a light mask from item to item. 1 is the default. The pieces drawn into a viewport of their own (mix-blend-mode, isolation, a
+	// filter's offscreen pass) are in a canvas that the scene's 2D lights do not reach, with any mask.
+	void set_light_mask(int p_mask);
+	int get_light_mask() const { return light_mask; }
+	// The size of the view, which the page's own viewport has (times the scale of set_environment()) while the view has a material.
+	void set_page_size(const Size2 &p_size);
+	// The material of the view (CanvasItem.material, or the one it inherits with use_parent_material), or an invalid RID for none. With
+	// one, the page is drawn into a viewport of its own and its picture through a canvas group that has the material, as CanvasGroup
+	// draws: the material's shader reads the picture as a hint_screen_texture sampler, and a CanvasItemMaterial's blend mode blends the page
+	// as a whole. Without a material the page costs no offscreen pass. Returns true when the page became (or stopped being) a picture:
+	// the tree was dropped and the view must paint it again.
+	bool set_page_material(RID p_material);
+	RID get_page_material() const { return page_material; }
+	RID get_page_viewport() const { return root ? root->viewport : RID(); } // the viewport of the page while the view has a material
+	// For tests: the number of nodes of the retained tree (and the ones with an item) not given the current light mask, and whether the page is the picture of a viewport of its own.
+	int count_stale_light_masks() const;
+	bool is_root_group() const { return root_group; }
 	// Number of canvas items recorded by the last replay (the cost of a repaint), for tests and tuning.
 	int get_item_count() const { return stats.created; }
 	// Tooling (paint flashing): keep the bounds of what each replay records again in Stats::repainted.

@@ -35,6 +35,7 @@
 #include "../paint/canvas_painter.h"
 #include "../paint/display_list.h"
 #include "../paint/display_list_builder.h"
+#include "../paint/element_draw.h"
 #include "../paint/image_decode.h"
 #include "../paint/paint_debug.h"
 #include "../style/style_engine.h"
@@ -292,6 +293,8 @@ private:
 	bool handlers_due = false; // the on:* handlers are looked for at the end of the next update (task 637): a page loaded, a model or a scene owner that came
 	void _limits_changed();
 	bool _sandbox_call_listed(Object *p_object, const StringName &p_method) const;
+	bool _sandbox_object_listed(Object *p_object) const;
+	bool _sandbox_object_arg_ok(const Variant &p_value, int p_depth, String &r_what) const;
 	void _suspend_update(const char *p_stage);
 	bool _update_blocked(bool p_force);
 	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack, const Vector<const HtmlUI::CssRule *> &p_import_rules = Vector<const HtmlUI::CssRule *>());
@@ -363,7 +366,10 @@ private:
 	bool _find_reveal(int p_index); // opens what hides the match's text (beforematch, <details>, content-visibility: auto); true when something changed
 	// HtmlElement.set_shader_parameter: uniforms of an element's -godot-material set from script; they win over the CSS ones.
 	HashMap<HtmlUI::NodeId, HashMap<StringName, Variant>> script_shader_params;
+	// HtmlElement.on_draw: what a script draws inside an element (paint/element_draw.h), by element. An entry whose element is gone is not drawn.
+	HashMap<HtmlUI::NodeId, Ref<HtmlElementDraw>> element_draws;
 	bool update_queued = false;
+	bool queued_by_dom_only = false; // everything that queued the pending update was a write to the DOM (note_node_changed())
 	bool updating = false;
 	struct UpdateTimings {
 		uint64_t sheets = 0, style = 0, layout = 0, display_list = 0, paint = 0; // Microseconds, of the last _update().
@@ -563,6 +569,7 @@ private:
 	void _refresh_accessibility_settings();
 	void _apply_accessibility_environment(HtmlUI::MediaEnvironment &r_env) const;
 	void _update_color_vision();
+	void _sync_canvas_item_state(); // the view's light mask and material (its own, or its parent's with use_parent_material) reach the painter's items
 	void _a11y_frame();
 	void _a11y_notification_update();
 	static void _bind_accessibility_methods();
@@ -643,6 +650,46 @@ private:
 	Hold hold;
 	bool mouse_hold_press = false; // the pressed button went down on a hold-to-confirm element: its release is not a click
 	HashMap<StringName, bool> actions_down;
+	// ---- Per-player focus (view/html_view_players.cpp, task 658) ----
+	// Player 0 is the view's own members above (`focused`, `hold`, `actions_down`, `nav_*`): the keyboard, the mouse and every pad
+	// nobody else holds. Each player from 1 up that was given a pad (set_player_device()) has its own focused element, held
+	// directions and hold, kept here and swapped in with the members while that player's input is handled (PlayerScope), so the
+	// whole of the focus, navigation and action code runs unchanged for it.
+	struct PlayerFocus {
+		int device = -1; // the joypad this player holds, -1 for none
+		NodeRef focused;
+		NodeRef remembered_focus;
+		String focus_value;
+		HashMap<StringName, bool> actions_down;
+		Hold hold;
+		uint8_t nav_held = 0;
+		int nav_repeat_dir = -1;
+		double nav_repeat_wait = 0.0;
+		Ref<InputEvent> nav_repeat_event;
+		bool keyboard_modality = true; // (the keyboard rules do not apply to a pad: a swapped-in player always shows its ring)
+		bool virtual_cursor_enabled = false; // (and the virtual cursor is the first player's)
+	};
+	HashMap<int, PlayerFocus> player_focus; // by player (1 and up)
+	HashMap<int, int> device_players; // joypad device -> player
+	int active_player = 0; // the player whose context is swapped into the members just now
+	// Swaps player p_player in for the length of the scope (and back after).
+	struct PlayerScope {
+		HtmlView &view;
+		int player;
+		int previous;
+		PlayerScope(HtmlView &p_view, int p_player);
+		~PlayerScope();
+	};
+	void _player_swap(int p_player);
+	const NodeRef &_player_focus_ref(int p_player) const;
+	int _player_of_event(const Ref<InputEvent> &p_event) const;
+	bool _player_input(int p_player, const Ref<InputEvent> &p_event);
+	void _players_tick(double p_delta);
+	void _players_sync_scopes();
+	void _players_node_removed(HtmlUI::NodeId p_node);
+	bool _other_players_focus_inside(HtmlUI::NodeId p_node, bool p_exact = false) const;
+	void _mark_player_focus(HtmlUI::NodeId p_node);
+	bool _player_allows(HtmlUI::NodeId p_node, int p_player) const;
 	const InputEvent *cancel_handled_event = nullptr;
 	bool external_action_routing = false; // an HtmlScreenStack routes the actions, gui_input() leaves them alone
 	uint32_t device_serial_seen = 0;
@@ -1012,6 +1059,7 @@ private:
 	void _wheel(const Ref<InputEventMouseButton> &p_event);
 	void _update_if_pending();
 	bool _is_settled(bool p_measure_only) const;
+	bool _sync_inputs_moved() const;
 	void _key_event(const Ref<InputEventKey> &p_event);
 	void _touch_event(const Ref<InputEvent> &p_event);
 	bool _handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key = false);
@@ -1198,6 +1246,7 @@ public:
 	Dictionary get_binding_stats() const;
 	HtmlUI::ViewBindings &get_bindings() { return bindings; }
 	void bound_object_changed(uint64_t p_object); // The `changed` signal of an Object a binding reads.
+	void bound_property_changed(const Variant &p_name, uint64_t p_object); // Its `property_changed(name)` signal (task 654).
 	// Clears focus, hover and the active chain when they sit in the subtree that is about to be detached (not destroyed).
 	void drop_interaction(HtmlUI::NodeId p_root);
 
@@ -1381,7 +1430,21 @@ public:
 	// Routes an action as if the player pressed or released it: the `action` / `actionup` event reaches the focused element (or
 	// the top modal dialog) and bubbles; what nothing handles runs the built-in behaviour (hold to confirm, dialog cancel,
 	// the virtual cursor's click). True when something handled it.
-	bool route_action(const StringName &p_action, bool p_pressed = true, float p_strength = 1.0f, bool p_echo = false);
+	bool route_action(const StringName &p_action, bool p_pressed = true, float p_strength = 1.0f, bool p_echo = false, int p_player = 0);
+	// Per-player focus for local co-op (view/html_view_players.cpp): player 0 is the keyboard, the mouse and every pad nobody holds.
+	// A player from 1 to 7 given a pad has a focused element of its own, driven by that pad only.
+	enum { MAX_PLAYERS = 8 };
+	void set_player_device(int p_player, int p_device);
+	int get_player_device(int p_player) const;
+	int get_device_player(int p_device) const;
+	PackedInt32Array get_players() const;
+	void clear_players();
+	Ref<HtmlElement> get_player_focused_element(int p_player);
+	void set_player_focus(int p_player, const Ref<HtmlElement> &p_element);
+	bool move_focus_for_player(Direction p_direction, int p_player = 0);
+	bool focus_next_for_player(bool p_backward, int p_player = 0);
+	int get_active_player() const { return active_player; }
+	bool has_players() const { return !player_focus.is_empty(); }
 	// Escape / ui_cancel / the back button: the top modal dialog gets `cancel` and closes unless that is prevented; with none,
 	// the document element gets `cancel`. True when something handled it.
 	bool request_cancel();
@@ -1478,7 +1541,15 @@ public:
 	// name is looked up on, or the view or its scene owner), anything on the page's own HtmlEvent and HtmlElement objects, and the methods
 	// of plain values (a String, an Array); never a method of another object (an engine singleton, an autoload, a node), and never
 	// with a Callable or Signal as argument, or on one. Always true when the view is not sandboxed.
+	// An Object an element or event is given as an argument (also inside an Array or Dictionary) must be an HtmlElement or HtmlEvent, an
+	// object with a script (the game's own: the model, a component, an item of the model), or a singleton the game lists in
+	// sandbox_allowed_calls; an engine singleton or a bare engine object is refused, so `set_model(...)` and `call('set_model', ...)`
+	// cannot aim a binding at one (task 777).
 	bool sandbox_allows_call(const Variant &p_receiver, const StringName &p_method, const Variant **p_args, int p_argc, Object *p_instance, String &r_reason) const;
+	// The same check for the global utility functions an expression can call (instance_from_id(), str_to_var(), ...): the ones that
+	// make or find an object are refused in a sandboxed page, and so are the ones that change state shared with the game (seed(),
+	// randomize()). Always true when the view is not sandboxed.
+	bool sandbox_allows_function(const StringName &p_function, String &r_reason) const;
 	// Tells the console, once per key, what a sandboxed page asked for that was refused and why.
 	void sandbox_blocked(const String &p_key, const String &p_text);
 	void set_allowed_roots(const PackedStringArray &p_roots);
@@ -1572,6 +1643,7 @@ public:
 	HtmlUI::Pointers &get_pointers() { return pointers; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
+	void sync_canvas_item_state_for_test() { _sync_canvas_item_state(); } // what the view does every frame outside a tree
 	Size2 measure_min_size_for_test() {
 		_update_min_size(false);
 		return min_size_cache;
@@ -1655,6 +1727,7 @@ public:
 	// Marks a style/link element change: the sheets are collected again before the next update.
 	void note_node_changed(HtmlUI::NodeId p_node);
 	void queue_update();
+	void queue_update_for_dom(); // queue_update() for a write to the DOM (the update that follows has nothing more to find than that)
 	// Whether a mutation made through the API changed anything the sheets depend on.
 	void invalidate_sheets() {
 		sheets_dirty = true;

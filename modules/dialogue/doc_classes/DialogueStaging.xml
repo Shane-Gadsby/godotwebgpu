@@ -4,7 +4,7 @@
 		Default staging for a conversation: actors that face each other, a camera that goes to the speaker, a simple shot list, all driven by [code]cue[/code] lines.
 	</brief_description>
 	<description>
-		Add a [DialogueStaging] to the scene, set [member runner] to a [DialogueRunner] and the cues below do something. Nothing here is on until the node is added, and every part is replaceable: set [member builtin_cues] to [code]false[/code] to take every cue yourself, set a handler for one cue with [method set_cue_handler], or override [method _handle_cue] in a script.
+		Add a [DialogueStaging] to the scene, set [member runner] to a [DialogueRunner] and the cues below do something. Nothing here is on until the node is in the scene tree: it connects to the runner (found from [member runner], a path read from the node) when it enters the tree, and lets go when it leaves, so a [DialogueStaging] that is made in code and not yet added with [method Node.add_child] answers no cue, finds no camera and moves nothing. Every part is replaceable: set [member builtin_cues] to [code]false[/code] to take every cue yourself, set a handler for one cue with [method set_cue_handler], or override [method _handle_cue] in a script.
 		[b]Cues.[/b] A [code].talk[/code] file asks with an ordinary [code]cue[/code] line, in text and in the graph editor alike; the names of actors are [member DialogueActor.speaker_id]s, and [code]speaker[/code] and [code]listener[/code] stand for the person talking now and the person they talk to.
 		[codeblock lang=text]
 		cue face_each_other marra hero        # both turn to the other; with more names, everyone turns to the first
@@ -20,6 +20,21 @@
 		[b]Automatic staging.[/b] [member auto_face] turns everyone who has spoken in the conversation toward whoever speaks. [member auto_camera] moves the camera to [member auto_framing] on the speaker at every line. An explicit [code]cue camera[/code] or [code]cue shot[/code] takes the camera over until [code]cue camera auto[/code], so a file can mix both.
 		[b]Shots.[/b] [member shots] maps a name to a list of steps, each a [Dictionary] of [code]preset[/code], [code]actor[/code], [code]other[/code], [code]time[/code] (or [code]cut[/code]: [code]true[/code]) and [code]hold[/code] (seconds to stay, 2 by default). [code]cue shot name[/code] plays them one after another. An actor or camera that is missing skips the step with a warning, never an error.
 		Facing uses [method DialogueActor.face_toward], so a 3D actor turns around the Y axis at its [member DialogueActor.face_speed], and a 2D game hears [signal DialogueActor.facing_changed].
+		Putting staging in a scene from code (usually it is a node you add in the editor):
+		[codeblocks]
+		[gdscript]
+		var staging := DialogueStaging.new()
+		add_child(staging)
+		staging.runner = runner.get_path()
+		staging.camera_3d = camera.get_path()
+		staging.auto_face = true                          # everyone who has spoken turns to whoever speaks
+		staging.auto_camera = true                        # and the camera goes to the speaker
+		staging.shots = {"goodbye": [
+			{"preset": "wide", "actor": "marra", "other": "hero", "time": 0.8, "hold": 2.5},
+			{"preset": "close_up", "actor": "hero", "other": "marra", "cut": true, "hold": 1.5}]}
+		print(staging.get_framing_names())                # wide, medium, close_up, over_shoulder, two_shot
+		[/gdscript]
+		[/codeblocks]
 	</description>
 	<tutorials>
 	</tutorials>
@@ -193,7 +208,7 @@
 			If [code]true[/code], everyone who has spoken in the conversation turns toward whoever speaks now, and the speaker toward the person they talk to.
 		</member>
 		<member name="auto_framing" type="String" setter="set_auto_framing" getter="get_auto_framing" default="&quot;medium&quot;">
-			The framing [member auto_camera] uses.
+			The framing [member auto_camera] puts the camera in at every line, one of [method get_framing_names] ([code]"medium"[/code] by default; [code]wide[/code], [code]close_up[/code], [code]over_shoulder[/code] and [code]two_shot[/code] are the others, plus any you add in [member framings]).
 		</member>
 		<member name="builtin_cues" type="bool" setter="set_builtin_cues" getter="get_builtin_cues_enabled" default="true">
 			If [code]false[/code], the built-in cues and the automatic staging do nothing, and every cue is left to your handlers and [method _handle_cue].
@@ -250,7 +265,7 @@
 		<signal name="shot_started">
 			<param index="0" name="name" type="String" />
 			<description>
-				Emitted when a shot starts.
+				Emitted when a shot (a list of camera steps in [member shots]) starts, with its name. [signal shot_finished] is emitted when its last step has been held.
 			</description>
 		</signal>
 	</signals>

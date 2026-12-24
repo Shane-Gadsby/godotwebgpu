@@ -85,6 +85,7 @@ public:
 	Ref<InputEvent> input_event;
 	String action; // `action` and `actionup`: the InputMap action
 	float strength = 0.0f; // `action`: how far the input is pressed (0..1)
+	int player = 0; // the player whose input it is (HtmlView.set_player_device()); 0 in a view with one player
 	float progress = 0.0f; // `holdstart`, `holdprogress`, `holdcomplete`, `holdcancel`: 0..1
 	String return_value; // `close`: the dialog's return value
 	String old_state; // `beforetoggle`, `toggle`: "closed" or "open"
@@ -183,6 +184,7 @@ public:
 	int get_touch_count() const { return touch_count; }
 	String get_action() const { return action; }
 	float get_strength() const { return strength; }
+	int get_player() const { return player; }
 	float get_progress() const { return progress; }
 	String get_return_value() const { return return_value; }
 	String get_old_state() const { return old_state; }

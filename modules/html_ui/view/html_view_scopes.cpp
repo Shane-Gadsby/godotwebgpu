@@ -42,6 +42,7 @@
 #include "core/string/translation_server.h"
 #include "core/templates/hashfuncs.h"
 #include "scene/main/node.h"
+#include "scene/main/viewport.h"
 
 using namespace HtmlUI;
 
@@ -51,7 +52,7 @@ struct ScopeNames {
 	AttrName action{ "action" }, device{ "device" }, godot_input{ "godot-input" }, cursor_tag{ "godot-virtual-cursor" }, hidden{ "hidden" };
 	AttrName class_attr{ "class" }, src{ "src" }, alt{ "alt" }, span{ "span" }, img{ "img" };
 	AttrName glyph_kind{ "data-glyph-kind" }, glyph_family{ "data-glyph-family" }, glyph_token{ "data-glyph-token" }, glyph_label{ "data-glyph-label" };
-	AttrName family{ "family" }, bindings{ "bindings" }, aria_hidden{ "aria-hidden" }, aria_label{ "aria-label" }, role{ "role" };
+	AttrName family{ "family" }, bindings{ "bindings" }, aria_hidden{ "aria-hidden" }, aria_label{ "aria-label" }, role{ "role" }, player{ "player" };
 };
 const ScopeNames &sn() {
 	static ScopeNames n;
@@ -251,6 +252,7 @@ void HtmlView::_sync_scopes() {
 	if (_alive(focused) && _is_inert(focused.id)) {
 		_set_focus(INVALID_NODE, false);
 	}
+	_players_sync_scopes();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -647,9 +649,23 @@ void HtmlView::note_input_event(const Ref<InputEvent> &p_event) {
 }
 
 void HtmlView::input(const Ref<InputEvent> &p_event) {
-	note_input_event(p_event);
+	// (another player's pad does not change the device the first player's prompts and focus rings follow)
+	if (device_players.is_empty() || _player_of_event(p_event) == 0) {
+		note_input_event(p_event);
+	}
 	if (layout_tree.layer_active) {
 		_popup_layer_outside_press(p_event);
+	}
+	// A pad that was given to a player (set_player_device()) drives that player's focus whether or not the view has Godot's focus, and
+	// is not heard by anything else: its events are the player's.
+	if (!device_players.is_empty() && !view_inert && (!is_inside_tree() || is_visible_in_tree())) {
+		const int player = _player_of_event(p_event);
+		if (player != 0) {
+			_player_input(player, p_event);
+			if (is_inside_tree()) {
+				get_viewport()->set_input_as_handled();
+			}
+		}
 	}
 }
 
@@ -696,7 +712,9 @@ void HtmlView::_focus_on_entry() {
 	focus_first(tabbed || HtmlInputDevice::get_device() != HtmlInputDevice::DEVICE_KEYBOARD);
 }
 
-bool HtmlView::route_action(const StringName &p_action, bool p_pressed, float p_strength, bool p_echo) {
+bool HtmlView::route_action(const StringName &p_action, bool p_pressed, float p_strength, bool p_echo, int p_player) {
+	ERR_FAIL_INDEX_V(p_player, MAX_PLAYERS, false);
+	PlayerScope scope(*this, p_player);
 	actions_down[p_action] = p_pressed;
 	return _on_action(p_action, p_pressed, p_echo, p_strength, Ref<InputEvent>());
 }
@@ -1238,8 +1256,20 @@ void HtmlView::_sync_prompts() {
 		const String *forced = dom.get_attribute(n, sn().device);
 		const String *forced_family = dom.get_attribute(n, sn().family);
 		const String *which = dom.get_attribute(n, sn().bindings);
-		const String dev = forced && !forced->strip_edges().is_empty() ? forced->strip_edges().to_lower() : device;
-		const String fam = forced_family && !forced_family->strip_edges().is_empty() ? forced_family->strip_edges().to_lower() : family;
+		// `player="2"` shows the glyphs of the pad that player holds (set_player_device()), as `device` and `family` would pin them.
+		const String *player_attr = player_focus.is_empty() ? nullptr : dom.get_attribute(n, sn().player);
+		const PlayerFocus *prompt_player = player_attr && player_attr->strip_edges().is_valid_int() ? player_focus.getptr((int)player_attr->strip_edges().to_int()) : nullptr;
+		const bool pad_player = prompt_player && prompt_player->device >= 0;
+		String dev = forced && !forced->strip_edges().is_empty() ? forced->strip_edges().to_lower() : device;
+		String fam = forced_family && !forced_family->strip_edges().is_empty() ? forced_family->strip_edges().to_lower() : family;
+		if (pad_player) {
+			if (!forced || forced->strip_edges().is_empty()) {
+				dev = "gamepad";
+			}
+			if (!forced_family || forced_family->strip_edges().is_empty()) {
+				fam = HtmlInputDevice::family_name(HtmlInputDevice::family_for_joypad(prompt_player->device));
+			}
+		}
 		const bool all = which && which->strip_edges().to_lower() == "all";
 		// Any change to the page (a HUD counting down) brings every prompt here; one whose inputs are the same as when it was last
 		// built is left as it is, rather than asked for its glyphs again (each of a key's lookups goes to the display server).

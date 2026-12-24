@@ -96,6 +96,7 @@ bool add_changed_rule(const CssStyleSheetData &p_sheet, int p_index, LocalVector
 			case PSEUDO_ELEMENT_MARKER:
 			case PSEUDO_ELEMENT_FIRST_LINE:
 			case PSEUDO_ELEMENT_FIRST_LETTER:
+			case PSEUDO_ELEMENT_DETAILS_CONTENT:
 				break;
 			default:
 				return false;

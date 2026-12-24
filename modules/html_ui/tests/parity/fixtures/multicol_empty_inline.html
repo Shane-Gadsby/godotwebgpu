@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_empty_inline</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.mc{columns:3;column-gap:20px;width:600px;background:#eee;margin-bottom:10px;padding:5px}
+.mc i,.mc u,.mc b,.mc s{background:#fcc}
+</style>
+</head>
+<body>
+<div class="mc" id="a"><i id="a1"></i></div>
+<div class="mc" id="b" style="column-count:2"><i id="b1" style="column-count:inherit"></i><u id="b2" style="column-count:initial"></u><b id="b3" style="column-count:unset"></b><s id="b4"></s></div>
+<div class="mc" id="c" style="column-width:150px"><i id="c1" style="column-width:inherit"><u id="c2"></u></i></div>
+<div class="mc" id="d"><i id="d1"></i>text in the columns <b id="d2"></b>after an empty one</div>
+<div class="mc" id="e" style="padding-top:20px;height:80px;column-fill:auto"><i id="e1"></i></div>
+</body>
+</html>

@@ -1518,7 +1518,7 @@ float GridLayout::tracks_total(int p_ax) const {
 // Clamps a content-box size of the container in an axis by its min/max size (rows only: the width is decided before).
 float GridLayout::clamp_content(int p_ax, float p_value) {
 	if (p_ax == 1 && !intrinsic) {
-		return e.clamp_height(id, p_value + cs.pbv, -1.0f) - cs.pbv;
+		return e.clamp_height(id, p_value + cs.pbv, cs.cb_h) - cs.pbv;
 	}
 	return p_value;
 }
@@ -1888,6 +1888,8 @@ void GridLayout::size_axis(int p_ax, float p_avail, bool p_max_content) {
 		float fr = 0.0f;
 		if (p_avail >= 0.0f) {
 			fr = find_fr(p_ax, 0, n, p_avail);
+		} else if (intrinsic && !p_max_content) {
+			fr = 0.0f; // 11.7.1: under a min-content constraint the used flex fraction is zero, so `1fr 1fr` is as wide as the two items' own minimums, not twice the widest
 		} else {
 			fr = 0.0f;
 			for (const Track &t : T) {

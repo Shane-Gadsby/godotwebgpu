@@ -5,20 +5,46 @@
 	</brief_description>
 	<description>
 		A [DialogueRunner] plays a [code].talk[/code] file. [method start] begins a node; the runner then stops at each line ([signal line_started]) until [method advance] is called, stops at each set of choices ([signal choices_presented]) until [method choose] is called, and carries out everything between them: [code]set[/code], [code]do[/code] (waited for), [code skip-lint]cue[/code] ([signal cue]), [code]if[/code], jumps and calls. It ends with [signal finished].
-		[b]Conditions and commands are Godot [Expression]s[/b] read against, in order: the runner's [member variables], the [member context] given to [method start] (an [Object], a [Dictionary] or an [Array] of them), the project's autoloads, and the engine singletons. A name that none of them has is [code]null[/code], so an optional thing is simply falsy. [code]seen("node")[/code] is how many times a node was entered ([method get_visit_count]).
+		[b]Conditions and commands are Godot [Expression]s[/b] read against, in order: the runner's [member variables], the [member context] given to [method start] (an [Object], a [Dictionary] or an [Array] of them), the project's autoloads, and the engine singletons. A name that none of them has is [code]null[/code], so an optional thing is simply falsy. That is a name that nothing has: a name that is there but has no such member is an error (reported, and the conversation goes on), so a [Dictionary] context must hold every key the file reads. [code]seen("node")[/code] is how many times a node was entered ([method get_visit_count]).
 		[b]Memory.[/b] The runner remembers what was seen: node visits, [code][once][/code] lines and choices, what a pool said last and when. [method get_save_state] and [method set_save_state] carry the runner (where it is, the variables, the memory) through a save file as plain data.
 		[b]Showing a conversation with no script.[/b] The properties below ([member speaker], [member html], [member portrait], [member choices], [member has_choices], [member can_advance]...) are read-only and the runner emits [signal changed] whenever they change, so it can be the [member HtmlView.model] of an [HtmlView]:
-		[codeblock]
+		[codeblocks]
+		[gdscript]
 		var box := HtmlView.new()
 		box.document = preload("res://ui/talk.html")
 		var talk := DialogueRunner.new()
 		add_child(talk)
 		box.model = talk
 		talk.start(preload("res://dialogue/marra.talk"), "start", {"Quest": quest})
-		[/codeblock]
+		[/gdscript]
+		[/codeblocks]
 		The page then says [code]bind:html="html"[/code], [code]bind:for="c in choices"[/code], [code]on:click="advance()"[/code] and so on. The kit's [code]talk[/code] screen is such a page.
 		[b]Translations, voice-over and layout tests.[/b] A line or choice that has an [code]#id[/code] is looked up in the project's translations by that ID (a CSV key, or a PO [code]msgctxt[/code], see [DialogueLocalisation]) before its text is shown; with no translation the text in the file shows, so a missing translation is never an empty box. [member voice_bank] finds a recording by the same ID and the locale and plays it ([signal voice_started]); a line with no recording only emits [signal voice_missing]. [member pseudo_localisation] shows every line accented and/or lengthened to test how a box copes with other languages.
 		[b]Errors[/b] (an expression that fails, a jump that has no target) are sent to [signal error_raised] when something is connected to it, and printed otherwise. The conversation goes on past an error where it can.
+		Playing a conversation from code:
+		[codeblocks]
+		[gdscript]
+		var runner := DialogueRunner.new()
+		add_child(runner)
+		runner.line_started.connect(func(line): print(line["speaker_name"], ": ", line["plain"]))
+		runner.choices_presented.connect(func(choices): print(choices.size(), " choices"))
+		runner.cue.connect(func(name, args): print("cue ", name, " ", args))
+		runner.finished.connect(func(reason): print("finished: ", reason))
+
+		# `Quest`, `Player` and `Lighthouse` are the names the file reads and sets.
+		var context := {"Quest": {"lantern": "", "met_keeper": false}, "Player": {"coins": 5}, "Lighthouse": lighthouse}
+		var err := runner.start(preload("res://dialogue/marra.talk"), "start", context)
+		if err != OK:
+			push_error("Could not start: %s" % error_string(err))
+
+		# A line waits for advance(), a set of choices for choose(); a game does this from its input.
+		while runner.active:
+			if runner.has_choices:
+				runner.choose(0)
+			else:
+				runner.advance()
+		[/gdscript]
+		[/codeblocks]
 	</description>
 	<tutorials>
 	</tutorials>
@@ -51,7 +77,7 @@
 		<method name="get_line" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				Returns everything about the current line as a [Dictionary]: [code skip-lint]speaker[/code], [code]speaker_name[/code], [code skip-lint]mood[/code], [code skip-lint]text[/code], [code skip-lint]html[/code], [code skip-lint]plain[/code], [code skip-lint]id[/code], [code skip-lint]tags[/code], [code skip-lint]portrait[/code], [code skip-lint]color[/code], [code skip-lint]voice[/code], [code]translated[/code] ([code]true[/code] when a translation was found) and the speaker's other properties.
+				Returns everything about the current line as a [Dictionary]: [code skip-lint]speaker[/code], [code]speaker_name[/code], [code skip-lint]mood[/code], [code skip-lint]text[/code], [code skip-lint]html[/code], [code skip-lint]plain[/code], [code skip-lint]id[/code], [code skip-lint]tags[/code], [code skip-lint]portrait[/code], [code skip-lint]color[/code], [code skip-lint]voice[/code], [code]translated[/code] ([code]true[/code] when a translation was found), [code]notes[/code] (the translator notes written above the line, an array of strings), [code]file[/code] (the path of the file the line is in), [code]line[/code] (its line number in that file) and [code]node[/code] (the node it is in), and then the speaker's other properties ([code]side[/code], [code]sprite[/code], [code]portrait_afraid[/code] and the like) under their own names, except that a property named like one of the keys above does not replace it. [code skip-lint]speaker[/code] is the speaker's id and [code]speaker_name[/code] the name to show: the one in the [code skip-lint]speaker[/code] declaration or the cast file, or, when the speaker has none (or is not declared at all), the id made readable by [method String.capitalize] ([code]old_man[/code] gives [code]Old Man[/code]), and an empty string for a line with no speaker. [code skip-lint]tags[/code] is a [Dictionary] of the line's [code]#key:value[/code] tags (a tag with no value has [code]""[/code]); a tag value is one word, see [DialogueResource]. [code]id[/code] is [code]""[/code] for a line with no [code]#id:[/code].
 			</description>
 		</method>
 		<method name="get_save_state" qualifiers="const">
@@ -107,7 +133,7 @@
 			<param index="1" name="resource" type="DialogueResource" default="null" />
 			<param index="2" name="context" type="Variant" default="null" />
 			<description>
-				Puts the runner back where [method get_save_state] found it and shows the line or choices it was at again (without counting them a second time). [param resource] is the file the conversation started in, found from the state's path when [code]null[/code]; [param context] is what [method start] was given. Returns [constant ERR_INVALID_DATA] when the state does not fit the file any longer, and [constant ERR_FILE_NOT_FOUND] when a file it names cannot be found.
+				Puts the runner back where [method get_save_state] found it and shows the line or choices it was at again (without counting them a second time). [param resource] is the file the conversation started in, found from the state's path when [code]null[/code]; [param context] is what [method start] was given. A save is only good for the file it was made from: when [param resource] is given and its path is not the one the state was made from (the state's [code]main[/code]), nothing is restored and [constant ERR_INVALID_DATA] is returned, even if the saved place would happen to fit. [constant ERR_INVALID_DATA] is also returned when the state does not fit the file any longer (the saved place is not in it: the file changed after the save), and [constant ERR_FILE_NOT_FOUND] when a file the state names cannot be found. A state that was saved while no conversation was running only restores the variables and the memory, and returns [constant OK]. Keep the file's path with the save to pass the right [param resource] later.
 			</description>
 		</method>
 		<method name="set_seed">
@@ -155,89 +181,89 @@
 		</method>
 	</methods>
 	<members>
-		<member name="active" type="bool" setter="" getter="is_active">
+		<member name="active" type="bool" setter="" getter="is_active" default="false">
 			[code]true[/code] while a conversation is running or waiting (anything but [constant STATE_IDLE]).
-		</member>
-		<member name="mouth_class" type="String" setter="" getter="get_mouth_class">
-			The CSS class for the mouth of whoever is speaking, [code]mouth-a[/code] to [code]mouth-h[/code] and [code]mouth-x[/code] (rest). Read-only; a portrait in a box page binds it with [code]bind:class="mouth_class"[/code]. Set by a [DialogueLipSync] whose [member DialogueLipSync.runner] is this runner.
-		</member>
-		<member name="mouth_open" type="float" setter="" getter="get_mouth_open">
-			How open the mouth is, [code]0.0[/code] to [code]1.0[/code]. Read-only.
-		</member>
-		<member name="mouth_shape" type="String" setter="" getter="get_mouth_shape">
-			The mouth shape: [code]"A"[/code] to [code]"H"[/code], or [code]"X"[/code] for rest. Read-only.
-		</member>
-		<member name="state" type="int" setter="" getter="get_state_id">
-			What the runner is doing, a [enum State].
-		</member>
-		<member name="speaker" type="String" setter="" getter="get_speaker">
-			The display name of whoever says the current line (from the [code skip-lint]speaker[/code] declaration or a cast file), or the speaker's id when it has no name.
-		</member>
-		<member name="speaker_id" type="String" setter="" getter="get_speaker_id">
-			The id of whoever says the current line, as written in the file.
-		</member>
-		<member name="text" type="String" setter="" getter="get_text">
-			The current line's text as written, with [code]{expression}[/code] already replaced and the BBCode still in it.
-		</member>
-		<member name="html" type="String" setter="" getter="get_html">
-			The current line as HTML for an [HtmlView]: BBCode turned into [code]&lt;b&gt;[/code], [code]&lt;i&gt;[/code], [code]&lt;span style&gt;[/code] and so on. A pause marker [code][pause=500][/code] becomes a span with [code]data-pause[/code] that a typewriter waits at.
-		</member>
-		<member name="plain" type="String" setter="" getter="get_plain">
-			The current line with no markup at all, for a log or a screen reader.
-		</member>
-		<member name="mood" type="String" setter="" getter="get_mood">
-			The mood written in brackets after the speaker, or an empty string.
-		</member>
-		<member name="portrait" type="String" setter="" getter="get_portrait">
-			The speaker's [code skip-lint]portrait[/code] property, or an empty string.
-		</member>
-		<member name="color" type="String" setter="" getter="get_color">
-			The speaker's [code skip-lint]color[/code] property, or an empty string.
-		</member>
-		<member name="voice" type="String" setter="" getter="get_voice">
-			The speaker's [code skip-lint]voice[/code] property, or an empty string.
-		</member>
-		<member name="line_id" type="String" setter="" getter="get_line_id">
-			The [code]#id[/code] of the current line, or an empty string.
-		</member>
-		<member name="tags" type="Dictionary" setter="" getter="get_tags">
-			The [code]#tag[/code] and [code]#key:value[/code] marks of the current line, as a [Dictionary] (a bare tag has the value [code]true[/code]).
-		</member>
-		<member name="choices" type="Array" setter="" getter="get_choices">
-			The choices on offer, each a [Dictionary] with [code skip-lint]index[/code], [code]id[/code], [code skip-lint]text[/code], [code skip-lint]plain[/code], [code skip-lint]html[/code], [code]enabled[/code], [code]locked[/code], [code]reason[/code], [code]fallback[/code], [code skip-lint]tags[/code] and [code]line[/code]. A choice whose [code][if][/code] fails is left out, unless it is [code][locked][/code]: then it is in the list with [code]enabled[/code] [code]false[/code] and its reason.
-		</member>
-		<member name="has_choices" type="bool" setter="" getter="get_has_choices">
-			[code]true[/code] while the runner waits for [method choose].
-		</member>
-		<member name="can_advance" type="bool" setter="" getter="get_can_advance">
-			[code]true[/code] while the runner shows a line and waits for [method advance].
-		</member>
-		<member name="node_name" type="String" setter="" getter="get_node_name">
-			The name of the node being played.
-		</member>
-		<member name="finish_reason" type="String" setter="" getter="get_finish_reason">
-			Why the last conversation ended: [code]end[/code], [code]stopped[/code], [code]error[/code], [code]unavailable[/code] (no node could start) or [code]no_line[/code] (a pool had nothing to say).
-		</member>
-		<member name="context" type="Variant" setter="set_context" getter="get_context">
-			What a conversation may read and set by name: an [Object], a [Dictionary], or an [Array] of them. [method start] sets it.
-		</member>
-		<member name="memory" type="Dictionary" setter="set_memory" getter="get_memory" default="{}">
-			What the runner remembers (visits, [code][once][/code], pools), keyed by file, node and line. It is part of the save state, and can be stored on its own to keep visits between several conversations.
-		</member>
-		<member name="resources" type="Dictionary" setter="set_resources" getter="get_resources" default="{}">
-			Files the conversation can name, as a [Dictionary] of name to [DialogueResource]. [code]-&gt; keeper_hall:arrive[/code] looks for [code]"keeper_hall"[/code] here before it looks at the file system. A game that preloads its dialogue, and the tests, use it.
-		</member>
-		<member name="variables" type="Dictionary" setter="set_variables" getter="get_variables" default="{}">
-			The conversation's own variables: bare names in an expression, and the target of [code]set name = ...[/code] when [code]name[/code] has no dot.
 		</member>
 		<member name="analytics_variables" type="PackedStringArray" setter="set_analytics_variables" getter="get_analytics_variables" default="PackedStringArray()">
 			The variables copied into the [code skip-lint]variables[/code] entry of a [signal choice_analytics] event, each as the name a conversation would write ([code]Quest.met_keeper[/code], [code]coins[/code]). Empty means none: a game shares nothing about its state unless it names it here. A new runner starts with the project setting [member ProjectSettings.dialogue/analytics/variables]. Objects are left out, so a snapshot is plain data.
 		</member>
+		<member name="can_advance" type="bool" setter="" getter="get_can_advance" default="false">
+			[code]true[/code] while the runner shows a line and waits for [method advance].
+		</member>
+		<member name="choices" type="Array" setter="" getter="get_choices" default="[]">
+			The choices on offer, each a [Dictionary] with [code skip-lint]index[/code] (the number to give [method choose]), [code]id[/code] ([code]""[/code] with no [code]#id:[/code]), [code skip-lint]text[/code], [code skip-lint]plain[/code], [code skip-lint]html[/code], [code]enabled[/code] and [code]available[/code] (both [code]true[/code] when the player can pick it; the same value), [code]locked[/code] (the opposite: [code]true[/code] for a choice shown greyed out), [code]reason[/code] (the [code][locked "..."][/code] text, translated when there is a translation; [code]""[/code] when the choice is enabled or has no reason), [code]translated[/code] ([code]true[/code] when a translation was found), [code]fallback[/code] ([code]true[/code] for a [code][fallback][/code] choice), [code skip-lint]tags[/code] (a [Dictionary], as in [method get_line]) and [code]line[/code] (its line number in the file). [code]index[/code] counts the choices on offer, so a choice that was left out does not take a number. A choice whose [code][if][/code] fails is left out, unless it is [code][locked][/code]: then it is in the list with [code]enabled[/code] [code]false[/code] and its reason.
+		</member>
+		<member name="color" type="String" setter="" getter="get_color" default="&quot;&quot;">
+			The speaker's [code skip-lint]color[/code] property, or an empty string.
+		</member>
+		<member name="context" type="Variant" setter="set_context" getter="get_context">
+			What a conversation may read and set by name: an [Object], a [Dictionary], or an [Array] of them. [method start] sets it.
+		</member>
+		<member name="finish_reason" type="String" setter="" getter="get_finish_reason" default="&quot;&quot;">
+			Why the last conversation ended: [code]end[/code], [code]stopped[/code], [code]error[/code], [code]unavailable[/code] (no node could start) or [code]no_line[/code] (a pool had nothing to say).
+		</member>
+		<member name="has_choices" type="bool" setter="" getter="get_has_choices" default="false">
+			[code]true[/code] while the runner waits for [method choose].
+		</member>
+		<member name="html" type="String" setter="" getter="get_html" default="&quot;&quot;">
+			The current line as HTML for an [HtmlView]: BBCode turned into [code]&lt;b&gt;[/code], [code]&lt;i&gt;[/code], [code]&lt;span style&gt;[/code] and so on. A pause marker [code][pause=500][/code] becomes a span with [code]data-pause[/code] that a typewriter waits at.
+		</member>
+		<member name="line_id" type="String" setter="" getter="get_line_id" default="&quot;&quot;">
+			The [code]#id[/code] of the current line, or an empty string.
+		</member>
+		<member name="memory" type="Dictionary" setter="set_memory" getter="get_memory">
+			What the runner remembers (visits, [code][once][/code], pools), keyed by file, node and line. It is part of the save state, and can be stored on its own to keep visits between several conversations.
+		</member>
+		<member name="mood" type="String" setter="" getter="get_mood" default="&quot;&quot;">
+			The mood written in brackets after the speaker, or an empty string.
+		</member>
+		<member name="mouth_class" type="String" setter="" getter="get_mouth_class" default="&quot;mouth-x&quot;">
+			The CSS class for the mouth of whoever is speaking, [code]mouth-a[/code] to [code]mouth-h[/code] and [code]mouth-x[/code] (rest). Read-only; a portrait in a box page binds it with [code]bind:class="mouth_class"[/code]. Set by a [DialogueLipSync] whose [member DialogueLipSync.runner] is this runner.
+		</member>
+		<member name="mouth_open" type="float" setter="" getter="get_mouth_open" default="0.0">
+			How open the mouth is, [code]0.0[/code] to [code]1.0[/code]. Read-only.
+		</member>
+		<member name="mouth_shape" type="String" setter="" getter="get_mouth_shape" default="&quot;X&quot;">
+			The mouth shape: [code]"A"[/code] to [code]"H"[/code], or [code]"X"[/code] for rest. Read-only.
+		</member>
+		<member name="node_name" type="String" setter="" getter="get_node_name" default="&quot;&quot;">
+			The name of the node being played now. It changes when the conversation jumps or calls into another node.
+		</member>
+		<member name="plain" type="String" setter="" getter="get_plain" default="&quot;&quot;">
+			The current line with no markup at all, for a log or a screen reader.
+		</member>
+		<member name="portrait" type="String" setter="" getter="get_portrait" default="&quot;&quot;">
+			The speaker's [code skip-lint]portrait[/code] property, or an empty string.
+		</member>
 		<member name="pseudo_localisation" type="int" setter="set_pseudo_localisation" getter="get_pseudo_localisation" default="0">
 			Shows every line and choice through [method DialogueLocalisation.pseudo_localise] ([enum DialogueLocalisation.PseudoMode]): accented letters, longer words, or both, with the BBCode tags and [code]{expression}[/code] markers left alone. It is for testing how a box copes with other languages, and applies from the next line.
 		</member>
+		<member name="resources" type="Dictionary" setter="set_resources" getter="get_resources">
+			Files the conversation can name, as a [Dictionary] of name to [DialogueResource]. [code]-&gt; keeper_hall:arrive[/code] looks for [code]"keeper_hall"[/code] here before it looks at the file system. A game that preloads its dialogue, and the tests, use it.
+		</member>
+		<member name="speaker" type="String" setter="" getter="get_speaker" default="&quot;&quot;">
+			The display name of whoever says the current line (from the [code skip-lint]speaker[/code] declaration or a cast file), or, when it has none, the speaker's id made readable ([method String.capitalize]: [code]old_man[/code] gives [code]Old Man[/code]). It is the line's [code]speaker_name[/code]; the id is the [code skip-lint]speaker[/code] key of [method get_line].
+		</member>
+		<member name="speaker_id" type="String" setter="" getter="get_speaker_id" default="&quot;&quot;">
+			The id of whoever says the current line, as written in the file.
+		</member>
+		<member name="state" type="int" setter="" getter="get_state_id" default="0">
+			What the runner is doing, a [enum State].
+		</member>
+		<member name="tags" type="Dictionary" setter="" getter="get_tags" default="{}">
+			The [code]#tag[/code] and [code]#key:value[/code] marks of the current line, as a [Dictionary] (a bare tag has the value of an empty string).
+		</member>
+		<member name="text" type="String" setter="" getter="get_text" default="&quot;&quot;">
+			The current line's text as written, with [code]{expression}[/code] already replaced and the BBCode still in it.
+		</member>
 		<member name="use_translations" type="bool" setter="set_use_translations" getter="is_using_translations" default="true">
 			When [code]true[/code], a line, choice, locked reason and speaker name is looked up in the project's translations first (by line ID, then by text with the ID as context, in the game's locale and then the fallback locale). The text in the file is used when there is none. The line's [code]translated[/code] entry in [method get_line] says whether one was found.
+		</member>
+		<member name="variables" type="Dictionary" setter="set_variables" getter="get_variables">
+			The conversation's own variables: bare names in an expression, and the target of [code]set name = ...[/code] when [code]name[/code] has no dot.
+		</member>
+		<member name="voice" type="String" setter="" getter="get_voice" default="&quot;&quot;">
+			The speaker's [code skip-lint]voice[/code] property, or an empty string.
 		</member>
 		<member name="voice_auto_play" type="bool" setter="set_voice_auto_play" getter="is_voice_auto_play" default="true">
 			When [code]true[/code] and the runner is in the scene tree, the runner plays a line's recording on its own [AudioStreamPlayer] (on [member voice_bus]). Turn it off to play [signal voice_started]'s stream yourself, on a positional player for example.
@@ -264,12 +290,6 @@
 				Emitted when anything a bound page reads changed. An [HtmlView] whose model is the runner listens to it.
 			</description>
 		</signal>
-		<signal name="choice_made">
-			<param index="0" name="choice" type="Dictionary" />
-			<description>
-				Emitted when a choice was taken. [param choice] is its entry of [member choices].
-			</description>
-		</signal>
 		<signal name="choice_analytics">
 			<param index="0" name="event" type="Dictionary" />
 			<description>
@@ -292,6 +312,12 @@
 				variables       Dictionary  the values of [member analytics_variables], by name
 				[/codeblock]
 				A choice that is [code]locked[/code] cannot be chosen, so it appears in [code]options[/code] and never as the choice made.
+			</description>
+		</signal>
+		<signal name="choice_made">
+			<param index="0" name="choice" type="Dictionary" />
+			<description>
+				Emitted when a choice was taken. [param choice] is its entry of [member choices].
 			</description>
 		</signal>
 		<signal name="choices_presented">
@@ -356,7 +382,7 @@
 	</signals>
 	<constants>
 		<constant name="STATE_IDLE" value="0" enum="State">
-			No conversation.
+			No conversation is running: [member active] is [code]false[/code]. This is the state before [method start] and after [signal finished].
 		</constant>
 		<constant name="STATE_RUNNING" value="1" enum="State">
 			Between lines: commands are being carried out.

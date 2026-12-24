@@ -49,6 +49,10 @@ struct WGBuffer {
 	uint8_t *shadow_map = nullptr; // For CPU-side mapping emulation.
 	bool map_dirty = false;
 	bool is_readback = false; // True for staging buffers that need GPU→CPU readback.
+	// True for a CPU upload staging buffer: created for BUFFER_USAGE_TRANSFER_FROM_BIT alone, so the only thing that ever reads
+	// it on the GPU is a copy command (command_copy_buffer*), and every copy command queues exactly the bytes it reads out of
+	// the shadow itself (pending_lo/pending_hi). Nothing else needs the shadow zero-filled or flushed on unmap (task 793).
+	bool upload_staging = false;
 	bool map_complete = false; // Set by async map callback.
 	bool map_pending = false; // True while wgpuBufferMapAsync callback is in flight.
 	bool map_failed = false; // The last async map completed with an error; the shadow is not this buffer's data.
@@ -157,7 +161,8 @@ struct WGShader {
 	// Per-stage raw SPIR-V bytes. Stored for deferred specialization constant patching.
 	PackedByteArray stage_spirv[6];
 
-	WGPUPipelineLayout pipeline_layout = nullptr;
+	WGPUPipelineLayout pipeline_layout = nullptr; // Shared with every shader of the same layouts (task 795); this shader holds one reference.
+	uint32_t layout_serial = 0; // Unique per shader: what shader_get_layout_hash() returns.
 	LocalVector<WGPUBindGroupLayout> bind_group_layouts; // One per descriptor set.
 
 	// Push constant emulation.
@@ -361,8 +366,8 @@ struct WGUniformSet {
 	// one: a material's set is bound once per pass and each pass (shadow, depth
 	// pre-pass, colour) binds it against a different variant's layout, so a single
 	// most-recent slot never hit. Entries mirror rebind_cache (a null group is a
-	// cached failure) and are cleared with it in _purge_rebind_caches_for_shader(),
-	// so none can outlive its key.
+	// cached failure) and are cleared with it; the layouts that key them live as long as the
+	// driver (see RenderingDeviceDriverWebGPU::bind_group_layout_cache), so none can outlive its key.
 	static constexpr uint32_t REBIND_RECENT_COUNT = 4;
 	WGPUBindGroupLayout rebind_recent_layout[REBIND_RECENT_COUNT] = {};
 	WGPUBindGroup rebind_recent_group[REBIND_RECENT_COUNT] = {};

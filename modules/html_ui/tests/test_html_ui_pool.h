@@ -69,6 +69,7 @@ struct Probe : public Object {
 	bool taken = true;
 	void on_event(const Ref<HtmlEvent> &p_event) {}
 	void nothing() {}
+	void on_draw(const Ref<HtmlDrawContext> &p_context) {}
 	bool release() {
 		taken = view->release_to_pool();
 		return taken;
@@ -555,6 +556,7 @@ static Vector<Refusal> refusals() {
 					 e->add_event_listener("click", callable_mp(probe_ptr, &Probe::on_event));
 				 } });
 	r.push_back({ "SHEETS", [](HtmlView *v) { v->add_stylesheet_string(".x { color: red; }"); } });
+	r.push_back({ "SHEETS", [](HtmlView *v) { v->query_selector(".title")->on_draw(callable_mp(probe_ptr, &Probe::on_draw)); } });
 	r.push_back({ "FOCUS", [](HtmlView *v) { v->query_selector(".btn")->focus(); } });
 	r.push_back({ "SCROLL", [](HtmlView *v) {
 					 v->query_selector(".scroller")->scroll_to(Vector2(0, 10));
@@ -673,7 +675,10 @@ TEST_CASE("[SceneTree][HtmlUI][Pool][Refusals] a view in the middle of an update
 		runner->set_model(m2);
 		runner->set_size(Size2(100, 100));
 		tree_root()->add_child(runner);
+		// This binding has a side effect, which the debug build's detector of unnotified changes (task 654) would run again after the update.
+		ProjectSettings::get_singleton()->set_setting("html_ui/debug/warn_unnotified_changes", false);
 		runner->process_frame_for_test(0.0);
+		ProjectSettings::get_singleton()->set_setting("html_ui/debug/warn_unnotified_changes", true);
 		CHECK_FALSE_MESSAGE(probe_ptr->taken, "a view asked to be taken inside its own update was");
 		CHECK_MESSAGE(runner->get_pool_refusal().is_empty(), "idle again after the update: ", runner->get_pool_refusal());
 		discard(runner);

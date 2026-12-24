@@ -28,3 +28,28 @@ Function names: a release template is stripped. Link a non-LTO template with `li
 everything with `-g`), export from it, and use that export for the traces.
 - `compile_kb.py <prof folder> <tag>` sums the bytes the browser compiled in the longest frame after `_ready`, from `profrun.mjs` logs (its `__boot`
   writes a `BOOTED <Date.now()>` line).
+
+Where the first update really is (board task 790): a scene that builds its views in `_ready` updates them in the rest of that very frame (A in
+`split_frames.py`), not in the first frame after it (B1, which holds the engine's first draw); a game that builds them later (Tuckr) has the update in
+a frame of B2..B12. `rounds.sh` times the frames after `_ready` only. For the split by function:
+
+- `trace_full.sh <export> <name>` (a names-kept template, `KEEP_NAMES=1 scons ... linkflags="--profiling-funcs"`, see below) writes `prof/<name>.json`
+  and `.log`: `profrun_full.mjs` starts the V8 profiler at page start and names every animation frame `__frameN`.
+- `split_frames.py prof/<name>-*.json` prints the median split by category (glyph raster, font load, text shaping, HTML and CSS parse, style, layout,
+  display list, painter, canvas render, shader load, WebGPU, glue), and the V8 lazy compile of each window. `compile_names.py` names the
+  compiled functions (needs `wasmsizes.py` output). `frames.py res <tag>` gives the unprofiled medians of A, B1 and B2..B12 from `rounds.sh` results.
+- Names kept: `KEEP_NAMES=1` leaves out `-Wl,-s` (SConstruct) and `linkflags="--profiling-funcs"` keeps the name section; the template stays LTO and
+  its frames equal the production template's (Tuckr 143.1 and 142.8 ms for the first 12 frames).
+- Compilation hints spike (board task 792): `compile_hints.py list <min runs> <trace logs>` names the functions V8 compiled after `_ready`, `compile_hints.py inject
+  <in.wasm> <list.json> <out.wasm>` writes them into a `metadata.code.compilation_priority` section before the code section. Chrome 159 reads it only with
+  `--js-flags=--wasm-compilation-hints`; pass flags that hold spaces as `CHROME_EXTRA_JSON='["--js-flags=--a --b"]'` (`CHROME_EXTRA` splits on spaces, so a second V8 flag
+  in it is silently dropped).
+
+What the WebGPU frames after `_ready` ask of the browser (board task 793), counts only, no quiet machine needed:
+
+- `webcalls.mjs <export dir> <result.json>` (under `xvfb-run -a`, any export; a names-kept one gives readable wasm stacks) wraps every
+  `queue.writeBuffer`, `writeTexture`, `createBuffer`, `createTexture`, `createShaderModule`, pipeline, bind group and `submit` after `__boot()` and
+  records size, frame (0 = rest of `_ready`, 1 = the first draw), time and call stack. `ALL=1` records from page start (engine start-up too) and
+  heap growth (`memory.grow`) is listed as well.
+- `calls_summary.py <result.json>... [--budget-kb N]` sums them per frame and kind; `--budget-kb 900` exits 1 when the first draw writes more
+  than 900 KB through `queue.writeBuffer`. The Control scene (a ColorRect and a Label) wrote 1,350 KB before task 793 and 838 KB after.

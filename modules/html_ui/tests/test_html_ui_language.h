@@ -698,7 +698,7 @@ TEST_CASE("[HtmlUI][Language] diagnostics: CSS in a <style> element and a style 
 	CHECK(doc->get_diagnostics().size() == 3);
 }
 
-TEST_CASE("[HtmlUI][Language] diagnostics: :host in a component's template is not an invalid selector, in a page it is") {
+TEST_CASE("[HtmlUI][Language] diagnostics: :host and :host() are valid selectors in a component and in a page (they match nothing in a page); :host-context() is still reported") {
 	const String html = "<style>:host { display: block; } :host(:hover), :host(.on) { color: red; } :host-context(.x) { color: blue; } .a:host { color: green; }</style><div></div>";
 	const Ref<LangDocument> component = analyse("res://components/ui-bar.html", html);
 	int in_component = 0;
@@ -706,11 +706,11 @@ TEST_CASE("[HtmlUI][Language] diagnostics: :host in a component's template is no
 		if (d.code == "css.invalid-selector") {
 			in_component++;
 			const String text = ranged(component, d.range);
-			const bool expected = text.begins_with(":host-context") || text.begins_with(".a:host");
+			const bool expected = text.begins_with(":host-context");
 			CHECK_MESSAGE(expected, text);
 		}
 	}
-	CHECK_EQ(in_component, 2); // :host-context() and `.a:host` are still reported
+	CHECK_EQ(in_component, 1); // :host-context() is still reported (a rule on `.a:host` is valid, as in Chrome, and matches nothing)
 	int in_page = 0;
 	const Ref<LangDocument> page = analyse("res://page.html", html);
 	for (const LangDiagnostic &d : page->get_diagnostics()) {
@@ -718,7 +718,7 @@ TEST_CASE("[HtmlUI][Language] diagnostics: :host in a component's template is no
 			in_page++;
 		}
 	}
-	CHECK_EQ(in_page, 4);
+	CHECK_EQ(in_page, 1); // a page's `:host { }` is valid too (Tailwind 4 and Pico write `:root, :host`); only :host-context() is not understood
 }
 
 TEST_CASE("[HtmlUI][Language] diagnostics: markup problems") {

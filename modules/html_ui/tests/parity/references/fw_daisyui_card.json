@@ -1,0 +1,174 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 370,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 370,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 370,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 24,
+   "y": 24,
+   "w": 320,
+   "h": 322,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>figure:nth-child(1)",
+   "id": "",
+   "tag": "figure",
+   "x": 24,
+   "y": 24,
+   "w": 320,
+   "h": 128,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>figure:nth-child(1)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 24,
+   "y": 24,
+   "w": 320,
+   "h": 128,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)",
+   "id": "",
+   "tag": "div",
+   "x": 24,
+   "y": 152,
+   "w": 320,
+   "h": 194,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)>h2:nth-child(1)",
+   "id": "",
+   "tag": "h2",
+   "x": 48,
+   "y": 176,
+   "w": 272,
+   "h": 27,
+   "text": [
+    [
+     48,
+     179,
+     79.984,
+     21
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)>h2:nth-child(1)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 135.984,
+   "y": 177.5,
+   "w": 57.703,
+   "h": 24,
+   "text": [
+    [
+     147.984,
+     181,
+     33.703,
+     17
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)>p:nth-child(2)",
+   "id": "",
+   "tag": "p",
+   "x": 48,
+   "y": 211,
+   "w": 272,
+   "h": 63,
+   "text": [
+    [
+     48,
+     213,
+     239.906,
+     17
+    ],
+    [
+     48,
+     234,
+     243.359,
+     17
+    ],
+    [
+     48,
+     255,
+     36.906,
+     17
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)>div:nth-child(3)",
+   "id": "",
+   "tag": "div",
+   "x": 48,
+   "y": 282,
+   "w": 272,
+   "h": 40,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)>div:nth-child(3)>button:nth-child(1)",
+   "id": "",
+   "tag": "button",
+   "x": 251.547,
+   "y": 282,
+   "w": 68.453,
+   "h": 40,
+   "text": [
+    [
+     268.547,
+     293.5,
+     34.453,
+     17
+    ]
+   ]
+  }
+ ],
+ "fixture": "fw_daisyui_card",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.112"
+ }
+}

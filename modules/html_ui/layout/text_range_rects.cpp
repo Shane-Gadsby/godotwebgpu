@@ -50,7 +50,7 @@ void html_ui_text_range_rects(const Box &p_box, int32_t p_start, int32_t p_end, 
 			r_rects.push_back(f.rect); // the whole piece (and what a vertical, combined or ruby piece is cut to)
 			continue;
 		}
-		if (!ts || !f.shaped.is_valid() || f.flow != 0 || f.combined || f.inset != 0.0f) {
+		if (!ts || !f.shaped.is_valid() || f.flow != 0 || f.combined || f.inset() != 0.0f) {
 			r_rects.push_back(f.rect);
 			continue;
 		}

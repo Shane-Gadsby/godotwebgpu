@@ -2958,9 +2958,11 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 			TextFragment &f = box.text_fragments.write[i];
 			const float alpha_frame = f.baseline;
 			f.rect = st.to_page.rect(f.rect);
-			st.to_page.baseline(alpha_frame, false, f.baseline, f.baseline_x);
+			bool now_x = f.baseline_x;
+			st.to_page.baseline(alpha_frame, false, f.baseline, now_x);
+			f.baseline_x = now_x;
 			f.flow = st.flow;
-			f.alpha_baseline = f.baseline;
+			f.set_alpha_baseline(f.baseline);
 			f.central = false;
 			f.orientation = TEXT_ORIENTATION_SIDEWAYS;
 			if (upright_ok) {

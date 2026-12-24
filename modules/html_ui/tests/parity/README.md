@@ -81,3 +81,21 @@ take room (15 px in Chrome on Linux, 10 px with `scrollbar-width: thin`, `scroll
 own bar): `chrome_dump.mjs` takes them with the flag removed (`ignoreDefaultArgs`), and `godot_dump.gd` sets
 `HtmlView.scrollbar_style` to classic for them. Overlay scrollbars, the default of `HtmlView`, take no room, which is what the
 other fixtures compare.
+
+## Framework compatibility (`fw_*`, task 660)
+
+Does the CSS people already know run unmodified? `fixtures/frameworks/` holds the built CSS of Tailwind 4, Open Props, Pico and daisyUI
+(versions, licences and how each was built: its `README.md`). Two things use it:
+
+- **Components against Chrome.** `fixtures/fw_<framework>_<component>.html` (button, card, form, navbar, alert, grid; 24 fixtures) load a
+  framework's CSS with `<link>` and are compared with Chrome like any other fixture (`run.sh fw_tailwind_card`). The font is forced to the
+  parity face on every element (`*{font-family:Parity !important}`) because the frameworks name system fonts. Rebuild a framework's CSS
+  after changing the classes a fixture uses (the build commands are in the folder's README), then `node chrome_dump.mjs <name>`.
+- **What is dropped.** `frameworks_report.gd` loads each set (the fixtures' build of each framework, a wide Tailwind build with about 1400
+  utility rules, and daisyUI in full) into a view and writes `get_css_warnings()` to `results/frameworks/<set>.json`;
+  `frameworks_report.mjs` groups and counts it as Markdown tables:
+
+```bash
+godot --headless --path modules/html_ui/tests/parity -s res://frameworks_report.gd
+node modules/html_ui/tests/parity/frameworks_report.mjs            # every set; or name sets; --json for a machine-readable list
+```

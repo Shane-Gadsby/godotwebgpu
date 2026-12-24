@@ -279,6 +279,12 @@ public:
 		uint64_t keyframe_builds = 0; // Keyframe styles built (anim_build_keyframe()).
 		uint64_t segment_builds = 0; // Per-property keyframe segment lists built.
 		uint64_t entries_ticked = 0; // Entries of the animation map animate() took a tick of.
+		// Task 686, the second round (VAL-4, VAL-9): the cost of an animated custom property.
+		uint64_t custom_lerp_builds = 0; // Pairs of values of a custom property matched against their syntax (CssSyntaxLerp made).
+		uint64_t custom_lerp_ticks = 0; // Values of a custom property mixed from a pair matched before.
+		uint64_t custom_serialisations = 0; // Custom values written out as text to be compared.
+		uint64_t custom_restyles = 0; // Ticks that sent an element to the style pass because a custom property moved.
+		uint64_t custom_paint_only = 0; // Ticks that wrote the moved custom properties into the style and asked for a repaint, nothing more.
 	};
 	AnimationTickStats get_animation_tick_stats() const;
 	void reset_animation_tick_stats();
@@ -564,6 +570,10 @@ public:
 
 // The list of supported properties (generated from style/properties.json by style/css_properties_gen.py).
 bool css_is_supported_property(const StringName &p_name);
+// A property of Chrome (or a vendor prefix of it) that is a hint with nothing for this engine to change: `-webkit-font-smoothing`, `text-size-adjust`,
+// `-webkit-tap-highlight-color`, `print-color-adjust` and the like. It is not supported (css_is_supported_property() is false and the declaration has no
+// effect), but a style sheet that writes it, as every CSS reset and framework does, is not told it was ignored.
+bool css_is_ignored_hint_property(const StringName &p_name);
 Vector<StringName> css_get_supported_properties();
 // The simple pseudo-classes the selector parser accepts (without the colon, in its table's order: `hover`, `-godot-gamepad`, ...), and
 // the values :-godot-device() takes. Tools that list the dialect read these, so a new entry in the parser's table shows up there.
