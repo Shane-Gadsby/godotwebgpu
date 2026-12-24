@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlMod" inherits="RefCounted" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A mod for [HtmlView] pages: a folder with a manifest, read by [HtmlMods].
+	</brief_description>
+	<description>
+		Made by [method HtmlMods.scan] and [method HtmlMods.load_mod]. The folder holds a [code]mod.json[/code]:
+		[codeblock lang=text]
+		{
+		  "id": "dark-shop",
+		  "name": "Dark shop",
+		  "version": "1.2.0",
+		  "api": 1,
+		  "scripts": "full",
+		  "pages": { "shop": { "html": "pages/shop.html", "script": "pages/shop.gd" } },
+		  "sheets": ["theme.css"],
+		  "components": { "card": { "html": "components/card.html", "script": "components/card.gd" } }
+		}
+		[/codeblock]
+		[code]id[/code] is lower case letters, digits, [code]-[/code] and [code]_[/code], starting with a letter. [code]api[/code] is the mod format the mod was written for ([constant HtmlMods.MOD_API_VERSION]). [code]scripts[/code] is what the mod [i]asks[/i] for, [code]"none"[/code] (the default), [code]"sandboxed"[/code] or [code]"full"[/code]; it is never what the mod gets, which is the developer's policy ([method HtmlMods.get_script_policy]). A mod that ships scripts and does not ask for them has them left out. A page or a component is a file name, or an object with [code]"html"[/code] and an optional [code]"script"[/code] ([code].gd[/code] or [code].gdb[/code]). Every path is inside the mod's folder; one that is not is left out and told in [method get_messages].
+		A page's script becomes the page's model, so [code]on:click="buy(3)"[/code] calls it. A component is registered under the tag [code]id-name[/code] ([code]dark-shop-card[/code]), so a mod cannot shadow a tag of the game or of another mod, and a view that shows a mod expands only that mod's components and the game's. A mod cannot contain scenes or resources, which can carry scripts.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_component_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The names of the components the manifest lists, sorted.
+			</description>
+		</method>
+		<method name="get_component_tag" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="name" type="String" />
+			<description>
+				The tag a page of the mod writes for the component [param name] ([code]id-name[/code]), or an empty String.
+			</description>
+		</method>
+		<method name="get_configured_policy" qualifiers="const">
+			<return type="int" enum="HtmlMods.ScriptPolicy" />
+			<description>
+				What the developer set for this mod (see [method HtmlMods.get_script_policy]).
+			</description>
+		</method>
+		<method name="get_folder" qualifiers="const">
+			<return type="String" />
+			<description>
+				The mod's folder.
+			</description>
+		</method>
+		<method name="get_id" qualifiers="const">
+			<return type="String" />
+			<description>
+				The manifest's [code]id[/code], empty when the manifest is not valid.
+			</description>
+		</method>
+		<method name="get_manifest" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				The manifest as it was read.
+			</description>
+		</method>
+		<method name="get_messages" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				What is wrong with the mod or was left out of it: a bad manifest, a path outside the folder, scripts the policy refuses. A page of the mod shows the same in its console.
+			</description>
+		</method>
+		<method name="get_name" qualifiers="const">
+			<return type="String" />
+			<description>
+				The manifest's [code]name[/code], or the id.
+			</description>
+		</method>
+		<method name="get_page_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The names of the pages the manifest lists, sorted.
+			</description>
+		</method>
+		<method name="get_policy" qualifiers="const">
+			<return type="int" enum="HtmlMods.ScriptPolicy" />
+			<description>
+				What the mod's scripts really get: the configured policy after the platform's limits ([constant HtmlMods.SCRIPTS_SANDBOXED] gives [constant HtmlMods.SCRIPTS_NONE] until confined scripts are built, and [constant HtmlMods.SCRIPTS_FULL] on a web export needs [code]html_ui/mods/allow_full_on_web[/code]). Scripts load only when this is not [constant HtmlMods.SCRIPTS_NONE] and the mod asked for scripts.
+			</description>
+		</method>
+		<method name="get_requested_policy" qualifiers="const">
+			<return type="int" enum="HtmlMods.ScriptPolicy" />
+			<description>
+				What the manifest asks for in [code]scripts[/code]. A request only: it never raises what the mod gets.
+			</description>
+		</method>
+		<method name="get_version" qualifiers="const">
+			<return type="String" />
+			<description>
+				The manifest's [code]version[/code].
+			</description>
+		</method>
+		<method name="is_valid" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the manifest has a usable [code]id[/code] and [code]api[/code]. A mod that is not valid registers nothing and has no pages.
+			</description>
+		</method>
+		<method name="load_page">
+			<return type="int" enum="Error" />
+			<param index="0" name="view" type="HtmlView" />
+			<param index="1" name="page" type="String" />
+			<description>
+				Shows the page [param page] in [param view]: the view becomes sandboxed with the mod's folder as its only root, it expands only this mod's components and the game's, the mod's style sheets are added, and the page's script, when the policy lets scripts load, is the view's [member HtmlView.model] (otherwise the model is cleared). What the mod lost to the policy is told in the view's console. Call it once per view and mod: the style sheets are added each time.
+			</description>
+		</method>
+		<method name="unload">
+			<return type="void" />
+			<description>
+				Unregisters the mod's components. Views that show them keep what they have until they load another page.
+			</description>
+		</method>
+	</methods>
+</class>

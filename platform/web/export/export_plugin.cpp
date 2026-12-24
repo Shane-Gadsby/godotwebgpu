@@ -274,7 +274,7 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
 	if (!p_texture_packs.is_empty()) {
 		config["texturePacks"] = p_texture_packs;
 	}
-	// Present only when _save_shader_extras() wrote one; fetched after start.
+	// Present only when _save_shader_extras() wrote one; fetched when a shader in it is first used.
 	if (p_file_sizes.has(p_name + ".shaders_extra.bin")) {
 		config["shaderExtras"] = p_name + ".shaders_extra.bin";
 	}
@@ -1090,7 +1090,7 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
 	return list;
 }
 
-Error EditorExportPlatformWeb::_save_shader_pack(const Ref<EditorExportPreset> &p_preset, const String &p_path, bool &r_written) {
+Error EditorExportPlatformWeb::_save_shader_pack(const Ref<EditorExportPreset> &p_preset, const String &p_path, const ShaderExtrasEntries &p_extras, bool &r_written) {
 	r_written = false;
 
 	// The shader baker is one export plugin among the registered ones; when the
@@ -1103,8 +1103,17 @@ Error EditorExportPlatformWeb::_save_shader_pack(const Ref<EditorExportPreset> &
 			files.append_array(baker->take_separate_pack_files());
 		}
 	}
-	if (files.is_empty()) {
+	if (files.is_empty() && p_extras.is_empty()) {
 		return OK;
+	}
+
+	// What the deferred extras hold, so the engine can tell a shader in them from one that is nowhere
+	// without downloading them (ShaderRD::_open_from_extras()). Written beside the cache files it lists.
+	if (!p_extras.is_empty()) {
+		ShaderBakerExportPlugin::SeparatePackFile listing;
+		listing.path = ShaderRD::get_shader_cache_user_dir().path_join(ShaderRD::get_shader_cache_extras_index_name());
+		listing.data = ShaderRD::build_shader_cache_extras(p_extras, true);
+		files.push_back(listing);
 	}
 
 	// Sorted by path so the pack's bytes depend only on its contents: a deploy
@@ -1217,9 +1226,7 @@ Error EditorExportPlatformWeb::_save_texture_packs(const String &p_base_path, Di
 	return OK;
 }
 
-Error EditorExportPlatformWeb::_save_shader_extras(const String &p_path, bool &r_written) {
-	r_written = false;
-
+EditorExportPlatformWeb::ShaderExtrasEntries EditorExportPlatformWeb::_take_shader_extras() {
 	Vector<ShaderBakerExportPlugin::SeparatePackFile> files;
 	for (const Ref<EditorExportPlugin> &plugin : EditorExport::get_singleton()->get_export_plugins()) {
 		ShaderBakerExportPlugin *baker = Object::cast_to<ShaderBakerExportPlugin>(plugin.ptr());
@@ -1227,14 +1234,11 @@ Error EditorExportPlatformWeb::_save_shader_extras(const String &p_path, bool &r
 			files.append_array(baker->take_extras_pack_files());
 		}
 	}
-	if (files.is_empty()) {
-		return OK;
-	}
 
 	// Keyed by the path relative to the shader cache, which is what the runtime
 	// looks up (ShaderRD::_open_from_extras()); sorted for stable bytes.
 	const String cache_prefix = ShaderRD::get_shader_cache_user_dir() + "/";
-	Vector<Pair<String, Vector<uint8_t>>> entries;
+	ShaderExtrasEntries entries;
 	for (const ShaderBakerExportPlugin::SeparatePackFile &file : files) {
 		ERR_CONTINUE_MSG(!file.path.begins_with(cache_prefix), vformat("Shader extras file '%s' is outside the shader cache.", file.path));
 		entries.push_back(Pair<String, Vector<uint8_t>>(file.path.trim_prefix(cache_prefix), file.data));
@@ -1245,6 +1249,15 @@ Error EditorExportPlatformWeb::_save_shader_extras(const String &p_path, bool &r
 		}
 	};
 	entries.sort_custom<ByPath>();
+	return entries;
+}
+
+Error EditorExportPlatformWeb::_save_shader_extras(const String &p_path, const ShaderExtrasEntries &p_extras, bool &r_written) {
+	r_written = false;
+	if (p_extras.is_empty()) {
+		return OK;
+	}
+	const ShaderExtrasEntries &entries = p_extras;
 
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
 	if (f.is_null()) {
@@ -1628,19 +1641,20 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 		DirAccess::remove_absolute(shader_pack_path);
 	}
 	bool shader_pack_written = false;
-	error = _save_shader_pack(p_preset, shader_pack_path, shader_pack_written);
+	const ShaderExtrasEntries shader_extras = _take_shader_extras();
+	error = _save_shader_pack(p_preset, shader_pack_path, shader_extras, shader_pack_written);
 	if (error != OK) {
 		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), vformat(TTR("Could not write file: \"%s\"."), shader_pack_path));
 		return error;
 	}
 
-	// The shader groups the baker deferred, fetched by the shell after start.
+	// The shader groups the baker deferred, fetched by the shell the first time one of them is used.
 	const String shader_extras_path = base_path + ".shaders_extra.bin";
 	if (FileAccess::exists(shader_extras_path)) {
 		DirAccess::remove_absolute(shader_extras_path);
 	}
 	bool shader_extras_written = false;
-	error = _save_shader_extras(shader_extras_path, shader_extras_written);
+	error = _save_shader_extras(shader_extras_path, shader_extras, shader_extras_written);
 	if (error != OK) {
 		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), vformat(TTR("Could not write file: \"%s\"."), shader_extras_path));
 		return error;

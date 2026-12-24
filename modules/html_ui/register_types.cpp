@@ -47,11 +47,13 @@
 #include "view/html_component.h"
 #include "view/html_data_transfer.h"
 #include "view/html_debugger.h"
+#include "view/html_devtools_link.h"
 #include "view/html_document.h"
 #include "view/html_element.h"
 #include "view/html_event.h"
 #include "view/html_input_glyphs.h"
 #include "view/html_model.h"
+#include "view/html_mods.h"
 #include "view/html_motion.h"
 #if !defined(_3D_DISABLED) && !defined(HTML_UI_3D_DISABLED) // html_ui_3d=no leaves the world panel out of an export template (task 626)
 #include "view/html_pointer_3d.h"
@@ -167,6 +169,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlPointer3D);
 #endif
 	GDREGISTER_CLASS(HtmlComponent);
+	GDREGISTER_ABSTRACT_CLASS(HtmlMods); // Mods: the loader, the manifest and the script policy (task 798).
+	GDREGISTER_ABSTRACT_CLASS(HtmlMod);
 	GDREGISTER_CLASS(HtmlInputGlyphs);
 	GDREGISTER_CLASS(HtmlSoundTheme);
 	GDREGISTER_CLASS(HtmlGlyphFx);
@@ -181,6 +185,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlUIGallery); // every page in every state, as pictures: a core class of an editor build, so a test script (-s) can make one (editor/html_ui_gallery.h)
 #endif
 	HtmlUI::html_debugger_initialize();
+	HtmlUI::devtools_link_initialize();
 	HtmlUI::ThemeStylesheet::install();
 	ThemeDB::page_variants_collector = &HtmlView::collect_page_theme_variants;
 	HtmlUI::StylesheetLinks::install();
@@ -199,6 +204,11 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF("html_ui/audio/bus", "UI");
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/audio/sound_theme", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
+	// Mods (view/html_mods.cpp): where HtmlMods.scan() looks, what a mod's scripts may do unless the game says otherwise (0 None, 1 Sandboxed,
+	// 2 Full), and whether a web export may run full scripts (they reach JavaScriptBridge.eval).
+	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/mods/folder", PROPERTY_HINT_DIR), "user://mods");
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/mods/default_script_policy", PROPERTY_HINT_ENUM, "None,Sandboxed,Full"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/mods/allow_full_on_web"), false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
 	GLOBAL_DEF("html_ui/debug/warn_unsupported_css", true);
 	GLOBAL_DEF("html_ui/debug/warn_unnotified_changes", true);
@@ -323,6 +333,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlUI::StylesheetLinks::uninstall();
 	HtmlUI::ThemeStylesheet::uninstall();
 	ThemeDB::page_variants_collector = nullptr;
+	HtmlUI::devtools_link_deinitialize();
 	HtmlUI::html_debugger_deinitialize();
 	HtmlUI::FontResolver::release_all();
 	HtmlUI::StyleEngine::release_shared_sheets();

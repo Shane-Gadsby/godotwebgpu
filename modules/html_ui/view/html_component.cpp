@@ -105,6 +105,18 @@ void ComponentRegistry::register_path(const String &p_tag, const String &p_html_
 	entries()[StringName(tag)] = e;
 }
 
+void ComponentRegistry::register_mod(const String &p_tag, const String &p_html_path, const String &p_script_path, const String &p_owner) {
+	const String tag = p_tag.to_lower();
+	ERR_FAIL_COND_MSG(!is_valid_tag(tag), vformat("'%s' is not a valid component tag: it needs a hyphen and lower-case letters, digits, '-', '_' or '.'.", p_tag));
+	RegistryEntry e;
+	e.def.html_path = p_html_path;
+	e.def.script_path = p_script_path;
+	e.def.no_script = p_script_path.is_empty();
+	e.def.owner_mod = p_owner;
+	e.def.version = next_version++;
+	entries()[StringName(tag)] = e;
+}
+
 void ComponentRegistry::register_source(const String &p_tag, const String &p_html, const Ref<Script> &p_script) {
 	const String tag = p_tag.to_lower();
 	ERR_FAIL_COND_MSG(!is_valid_tag(tag), vformat("'%s' is not a valid component tag: it needs a hyphen and lower-case letters, digits, '-', '_' or '.'.", p_tag));
@@ -211,6 +223,9 @@ Ref<Script> ComponentRegistry::load_script(const StringName &p_tag) {
 	}
 	if (def->script.is_valid()) {
 		return def->script;
+	}
+	if (def->no_script) {
+		return Ref<Script>();
 	}
 	Vector<String> candidates;
 	if (!def->script_path.is_empty()) {
@@ -637,7 +652,7 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 
 	// The script: given directly, or named, or a .gd/.gdb of the same base name beside the .html.
 	r_template.script = p_def.script;
-	if (r_template.script.is_null()) {
+	if (r_template.script.is_null() && !p_def.no_script) {
 		Vector<String> candidates;
 		if (!p_def.script_path.is_empty()) {
 			candidates.push_back(p_def.script_path);
@@ -913,6 +928,10 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 		const StringName tag = dom.get(n).tag;
 		const ComponentDefinition *def = ComponentRegistry::find(tag);
 		if (!def) {
+			continue;
+		}
+		// A page of a mod (HtmlMod::load_page) uses the components of its own mod and the game's, never another mod's (task 798).
+		if (!def->owner_mod.is_empty() && !p_view.get_component_scope().is_empty() && def->owner_mod != p_view.get_component_scope()) {
 			continue;
 		}
 		// A component in a bind:for template (on it or on an element around it) is not expanded: it is a pattern the rows are cloned from, and

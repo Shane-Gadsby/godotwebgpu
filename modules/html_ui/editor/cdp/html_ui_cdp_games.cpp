@@ -36,6 +36,7 @@
 #include "cdp_debugger.h"
 #include "game_devtools.h"
 #include "html_ui_cdp.h"
+#include "html_ui_cdp_link.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/json.h"
@@ -130,6 +131,7 @@ HtmlUICdp::HtmlUICdp(HtmlUIEditor *p_editor) {
 }
 
 HtmlUICdp::~HtmlUICdp() {
+	stop_device_link(); // Its game's sessions end here, while the page can still hear of them.
 	server.stop(); // While the page can still hear of the sessions that end.
 	if (game_sources) {
 		memdelete(game_sources);
@@ -143,6 +145,12 @@ HtmlUICdp::~HtmlUICdp() {
 void HtmlUICdp::_game_send(int p_session, const String &p_message, const Array &p_args) {
 	if (game_sink) {
 		game_sink(game_sink_user, p_session, p_message, p_args);
+		return;
+	}
+	if (CdpDeviceLink::is_link_session(p_session)) {
+		if (device_link) {
+			device_link->send(p_session, p_message, p_args);
+		}
 		return;
 	}
 	if (HtmlUIEditorDebugger *debugger = ObjectDB::get_instance<HtmlUIEditorDebugger>(game_debugger)) {
@@ -159,6 +167,22 @@ String HtmlUICdp::_game_target_id(int p_session, const String &p_path) const {
 bool HtmlUICdp::is_game_paired(int p_session) const {
 	const GameTrust *trust = game_trust.getptr(p_session);
 	return trust && trust->state == GameTrust::PAIRED;
+}
+
+bool HtmlUICdp::is_game_refused(int p_session) const {
+	const GameTrust *trust = game_trust.getptr(p_session);
+	return trust && trust->state == GameTrust::REFUSED;
+}
+
+// A game of the device link has no sign of life to wait for: the editor asks it to pair as soon as it is there.
+void HtmlUICdp::link_opened(int p_session) {
+	print_verbose(vformat("HtmlUI DevTools: a release export connected (session %d).", p_session));
+	game_trust[p_session] = GameTrust();
+	_game_send(p_session, "cdp_hello", Array());
+}
+
+void HtmlUICdp::link_closed(int p_session, const String &p_why) {
+	print_verbose(vformat("HtmlUI DevTools: the release export of session %d is gone: %s.", p_session, p_why));
 }
 
 void HtmlUICdp::_game_refused(int p_session, const String &p_reason, bool p_warn) {

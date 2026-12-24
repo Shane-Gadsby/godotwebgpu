@@ -25,6 +25,17 @@ if env.get("html_ui_fuzz", False):
 device_devtools = env["html_ui_device_devtools"] and not env.editor_build and env["target"] == "template_debug"
 if device_devtools:
     env_html_ui.Append(CPPDEFINES=["HTML_UI_DEVICE_DEVTOOLS"])
+# The same for a release export template (the second half of board task 655): a release template has no remote debugger, so the game's half
+# connects out to the editor over one WebSocket of the module's own (view/html_devtools_link.h), and only when the export was made with
+# html_ui/devtools/enable_in_release. Needs modules/websocket.
+release_devtools = (
+    env["html_ui_release_devtools"]
+    and not env.editor_build
+    and env["target"] == "template_release"
+    and env.get("module_websocket_enabled", False)
+)
+if release_devtools:
+    env_html_ui.Append(CPPDEFINES=["HTML_UI_RELEASE_DEVTOOLS"])
 
 # <lottie> plays through modules/svg's LottieRenderer (ThorVG), built unless `lottie=no` (or no svg module).
 if env["lottie"] and env.get("module_svg_enabled", False):
@@ -222,7 +233,7 @@ if not env.editor_build:
     # The view's own error messages ("Did you mean ...?") and the script API's event names call two small parts of the language service, which an
     # export template does not otherwise have: without them a template (debug or release, web or native) does not link.
     env_html_ui.add_source_files(module_obj, ["language/lang_catalog.cpp", "language/lang_suggest.cpp"])
-if device_devtools:
+if device_devtools or release_devtools:
     # Only what a game needs of editor/: the pages and the protocol (the listener and the editor's side of the relay, html_ui_cdp*.cpp and
     # cdp_debugger.cpp, are not), and the text patching behind a style sheet edit. Nothing here includes an editor class.
     device_files = [

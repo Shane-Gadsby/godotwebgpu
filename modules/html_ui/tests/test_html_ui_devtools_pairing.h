@@ -34,6 +34,7 @@
 
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/json.h"
 #include "core/io/resource.h"
 #include "core/object/message_queue.h"
 #include "core/os/os.h"
@@ -43,9 +44,15 @@
 
 #include "modules/html_ui/editor/cdp/game_devtools.h"
 #include "modules/html_ui/editor/cdp/html_ui_cdp.h"
+#include "modules/html_ui/editor/cdp/html_ui_cdp_link.h"
 #include "modules/html_ui/editor/html_ui_editor_plugin.h"
 #include "modules/html_ui/tests/test_html_ui_user_dir.h"
+#include "modules/html_ui/view/html_devtools_codec.h"
 #include "modules/html_ui/view/html_devtools_pairing.h"
+#include "modules/modules_enabled.gen.h"
+#ifdef MODULE_WEBSOCKET_ENABLED
+#include "modules/websocket/websocket_peer.h"
+#endif
 
 // DevTools on a game that is not run by the editor in the same breath (board task 655): an export on a phone connects out to the editor's
 // remote debugger, and the editor lists its pages and writes its files only once the game has proved it holds a token this editor knows.
@@ -142,12 +149,31 @@ TEST_CASE("[HtmlUI][DevTools][Pairing] a debug export carries a token by default
 	CHECK(message.is_empty());
 
 	// A release export with its own toggle: a token, a loud message, and a file the game takes only because it says it opted in.
-	const String release_config = DevToolsPairing::export_config(false, true, false, token, message);
+	const String release_config = DevToolsPairing::export_config(false, true, false, token, message, "192.168.1.5:9334");
 	REQUIRE_FALSE(release_config.is_empty());
 	CHECK(token.length() == 32);
 	CHECK(message.contains("RELEASE EXPORT CARRIES A DEVTOOLS TOKEN"));
+	CHECK(message.contains("192.168.1.5:9334"));
 	problem = String();
 	CHECK(DevToolsPairing::parse_config(release_config, problem) == token);
+	// The game's device link takes the address from the same file, and only a release export's file has one.
+	String address;
+	CHECK(DevToolsPairing::parse_config(release_config, problem, &address) == token);
+	CHECK(address == "192.168.1.5:9334");
+	CHECK(DevToolsPairing::parse_config(config, problem, &address) == DevToolsPairing::parse_config(config, problem));
+	CHECK(address.is_empty());
+	// Without an address of the editor a release export has nothing to connect to, so it carries nothing, and says so.
+	CHECK(DevToolsPairing::export_config(false, true, false, token, message).is_empty());
+	CHECK(token.is_empty());
+	CHECK(message.contains("not an address"));
+	CHECK(DevToolsPairing::export_config(false, true, false, token, message, "ws://evil.example/x").is_empty());
+	// A release file that says it opted in but names no usable address is not used by a game.
+	const Dictionary no_address = JSON::parse_string(release_config);
+	Dictionary stripped = no_address;
+	stripped.erase("address");
+	problem = String();
+	CHECK(DevToolsPairing::parse_config(JSON::stringify(stripped), problem, &address).is_empty());
+	CHECK(problem.contains("address"));
 	// The toggle of a release export does nothing for a debug one.
 	CHECK(DevToolsPairing::export_config(false, true, true, token, message).is_empty());
 }
@@ -175,6 +201,85 @@ TEST_CASE("[HtmlUI][DevTools][Pairing] a configuration that is not for a debug e
 	CHECK(DevToolsPairing::parse_config("not json", problem).is_empty());
 	ERR_PRINT_ON;
 	CHECK_FALSE(problem.is_empty());
+}
+
+TEST_CASE("[HtmlUI][DevTools][Pairing] what the release export's device link may be told to connect to") {
+	CHECK(DevToolsPairing::is_valid_address("127.0.0.1:9334"));
+	CHECK(DevToolsPairing::is_valid_address("my-pc.local:1"));
+	CHECK(DevToolsPairing::is_valid_address("192.168.0.20:65535"));
+	CHECK_FALSE(DevToolsPairing::is_valid_address(""));
+	CHECK_FALSE(DevToolsPairing::is_valid_address("127.0.0.1"));
+	CHECK_FALSE(DevToolsPairing::is_valid_address(":9334"));
+	CHECK_FALSE(DevToolsPairing::is_valid_address("127.0.0.1:0"));
+	CHECK_FALSE(DevToolsPairing::is_valid_address("127.0.0.1:65536"));
+	CHECK_FALSE(DevToolsPairing::is_valid_address("127.0.0.1:93x4"));
+	CHECK_FALSE(DevToolsPairing::is_valid_address("ws://127.0.0.1:9334"));
+	CHECK_FALSE(DevToolsPairing::is_valid_address("user@host:9334"));
+	CHECK_FALSE(DevToolsPairing::is_valid_address("host/path:9334"));
+	CHECK_FALSE(DevToolsPairing::is_valid_address("[::1]:9334"));
+	CHECK_FALSE(DevToolsPairing::is_valid_address("a b:9334"));
+}
+
+TEST_CASE("[HtmlUI][DevTools][Pairing] the device link carries the pairing's and DevTools' messages and nothing else") {
+	Array args;
+	args.push_back((int64_t)4);
+	args.push_back("{\"id\":1}");
+	Array piece;
+	piece.push_back((int64_t)4);
+	piece.push_back("text with \"quotes\", a newline\n and \u00e9");
+	piece.push_back((int64_t)1);
+	Array pieces;
+	pieces.push_back(piece);
+	args.push_back(pieces);
+	args.push_back(true);
+	const String text = DevToolsCodec::encode("cdp_out", args);
+	String message;
+	Array back;
+	REQUIRE(DevToolsCodec::decode(text, message, back));
+	CHECK(message == "cdp_out");
+	REQUIRE(back.size() == 4);
+	// A number crosses as an integer again: the receivers take their connection numbers and flags as integers.
+	CHECK(back[0].get_type() == Variant::INT);
+	CHECK(int64_t(back[0]) == 4);
+	const Array p = Array(back[2])[0];
+	CHECK(p[0].get_type() == Variant::INT);
+	CHECK(String(p[1]) == String(piece[1]));
+	CHECK(bool(back[3]));
+
+	// The names that may travel, from either end.
+	CHECK(DevToolsCodec::is_allowed("cdp_hello"));
+	CHECK(DevToolsCodec::is_allowed("views"));
+	CHECK_FALSE(DevToolsCodec::is_allowed("scene:request_scene_tree"));
+	CHECK_FALSE(DevToolsCodec::is_allowed("profile"));
+	CHECK_FALSE(DevToolsCodec::is_allowed(""));
+	CHECK_FALSE(DevToolsCodec::is_allowed("cdp_" + String("x").repeat(40)));
+
+	// What is not a message of the link is not one: no other key, not JSON, not an object, a name that is not allowed, a value that is not data.
+	ERR_PRINT_OFF; // The JSON parser reports what it cannot read.
+	CHECK_FALSE(DevToolsCodec::decode("not json", message, back));
+	ERR_PRINT_ON;
+	CHECK(message.is_empty());
+	CHECK(back.is_empty());
+	CHECK_FALSE(DevToolsCodec::decode("[1, 2]", message, back));
+	CHECK_FALSE(DevToolsCodec::decode("{\"m\": \"cdp_in\"}", message, back));
+	CHECK_FALSE(DevToolsCodec::decode("{\"m\": \"cdp_in\", \"a\": [], \"x\": 1}", message, back));
+	CHECK_FALSE(DevToolsCodec::decode("{\"m\": \"quit\", \"a\": []}", message, back));
+	CHECK_FALSE(DevToolsCodec::decode("{\"m\": 5, \"a\": []}", message, back));
+	CHECK_FALSE(DevToolsCodec::decode("{\"m\": \"cdp_in\", \"a\": {}}", message, back));
+	String deep = "{\"m\": \"cdp_in\", \"a\": ";
+	for (int i = 0; i < 20; i++) {
+		deep += "[";
+	}
+	for (int i = 0; i < 20; i++) {
+		deep += "]";
+	}
+	CHECK_FALSE(DevToolsCodec::decode(deep + "}", message, back));
+	String many = "{\"m\": \"cdp_in\", \"a\": [";
+	for (int i = 0; i < DevToolsCodec::MAX_ARGUMENTS + 1; i++) {
+		many += i == 0 ? "1" : ", 1";
+	}
+	CHECK_FALSE(DevToolsCodec::decode(many + "]}", message, back));
+	CHECK(DevToolsCodec::decode("{\"m\": \"cdp_close\", \"a\": [3]}", message, back));
 }
 
 // ---- The stand-in for the device ----
@@ -403,6 +508,234 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][DevTools][Pairing] an unpaired game'
 		memdelete(node);
 	}
 }
+
+#ifdef MODULE_WEBSOCKET_ENABLED
+
+// ---- The device link, over real sockets ----
+//
+// A release export is the other end of a WebSocket to the editor's listener. Here the game's end is a WebSocketPeer of the test that plays what
+// view/html_devtools_link.cpp plays (the real DevToolsPairing on its side), and the editor's end is the real CdpDeviceLink of a real HtmlUICdp.
+
+struct LinkFixture : DeviceFixture {
+	int port = 0;
+	LinkFixture() {
+		w.cdp->set_game_sink(nullptr, nullptr); // The messages go over the link.
+		for (int p = 31400; p < 31440 && port == 0; p++) {
+			if (w.cdp->start_device_link("127.0.0.1", p) == OK) {
+				port = p;
+			}
+		}
+	}
+	~LinkFixture() {
+		w.cdp->stop_device_link();
+	}
+
+	Ref<WebSocketPeer> connect_client() {
+		Ref<WebSocketPeer> c = Ref<WebSocketPeer>(WebSocketPeer::create());
+		c->set_inbound_buffer_size(1 << 20);
+		c->set_outbound_buffer_size(1 << 20);
+		REQUIRE(c->connect_to_url(vformat("ws://127.0.0.1:%d", port)) == OK);
+		return c;
+	}
+	// Both ends, until p_done says so or a few seconds pass.
+	template <typename F>
+	bool pump(const Vector<Ref<WebSocketPeer>> &p_clients, F p_done, int p_msec = 4000) {
+		const uint64_t end = OS::get_singleton()->get_ticks_msec() + p_msec;
+		while (OS::get_singleton()->get_ticks_msec() < end) {
+			w.cdp->get_device_link()->poll();
+			for (const Ref<WebSocketPeer> &c : p_clients) {
+				c->poll();
+			}
+			if (p_done()) {
+				return true;
+			}
+			OS::get_singleton()->delay_usec(1000);
+		}
+		return false;
+	}
+	static bool next(const Ref<WebSocketPeer> &p_client, String &r_message, Array &r_args) {
+		p_client->poll();
+		if (p_client->get_ready_state() != WebSocketPeer::STATE_OPEN || p_client->get_available_packet_count() == 0) {
+			return false;
+		}
+		const uint8_t *data = nullptr;
+		int size = 0;
+		REQUIRE(p_client->get_packet(&data, size) == OK);
+		REQUIRE(DevToolsCodec::decode(String::utf8((const char *)data, size), r_message, r_args));
+		return true;
+	}
+	static void say(const Ref<WebSocketPeer> &p_client, const String &p_message, const Array &p_args) {
+		p_client->send_text(DevToolsCodec::encode(p_message, p_args));
+	}
+};
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][DevTools][Pairing][Link] a release export that proves it holds the token over the device link is paired and listed, one at a time") {
+	if (!ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	LinkFixture f;
+	REQUIRE(f.port != 0);
+	const String token = DevToolsPairing::new_token();
+	HtmlUICdp::remember_device_token(token);
+	DevToolsPairing game; // The pairing of the export, which is the real one of the game on the other end.
+	game.set_token(token, DevToolsPairing::SOURCE_PACK);
+
+	Ref<WebSocketPeer> client = f.connect_client();
+	Ref<WebSocketPeer> second = f.connect_client();
+	String message;
+	Array args;
+	// The editor asks the first to pair as soon as it is there; the second is turned away, with the first undisturbed.
+	CHECK(f.pump({ client, second }, [&]() { return LinkFixture::next(client, message, args); }));
+	CHECK(message == "cdp_hello");
+	CHECK(f.pump({ client, second }, [&]() { return second->get_ready_state() == WebSocketPeer::STATE_CLOSED; }));
+	CHECK(second->get_close_code() == 1008);
+	CHECK(client->get_ready_state() == WebSocketPeer::STATE_OPEN);
+	const int session = f.w.cdp->get_device_link()->get_session();
+	CHECK(CdpDeviceLink::is_link_session(session));
+	CHECK_FALSE(f.w.cdp->is_game_paired(session));
+
+	// A game that has not proved itself is not listed, though it says it has pages.
+	Array view_list = views_of_game();
+	Array views_args;
+	views_args.push_back(view_list);
+	LinkFixture::say(client, "views", views_args);
+	f.pump({ client }, []() { return false; }, 100);
+	Vector<CdpRelay::Target> targets;
+	f.w.cdp->get_relay_targets(targets);
+	CHECK(targets.is_empty());
+
+	// The challenge, the editor's proof, the game's proof.
+	Array challenge;
+	challenge.push_back(game.get_key_id());
+	const String nonce = game.begin_challenge();
+	challenge.push_back(nonce);
+	LinkFixture::say(client, "cdp_challenge", challenge);
+	REQUIRE(f.pump({ client }, [&]() { return LinkFixture::next(client, message, args); }));
+	CHECK(message == "cdp_pair");
+	REQUIRE(args.size() == 1);
+	CHECK(game.answer(args[0]) == DevToolsPairing::RESULT_PAIRED);
+	Array paired;
+	paired.push_back(true);
+	paired.push_back(game.get_game_proof());
+	LinkFixture::say(client, "cdp_paired", paired);
+	CHECK(f.pump({ client }, [&]() { return f.w.cdp->is_game_paired(session); }));
+	LinkFixture::say(client, "views", views_args);
+	CHECK(f.pump({ client }, [&]() {
+		targets.clear();
+		f.w.cdp->get_relay_targets(targets);
+		return targets.size() == 1;
+	}));
+
+	// The game goes: its page is not listed any more, and the next game is taken.
+	client->close(1000, "bye");
+	CHECK(f.pump({ client }, [&]() {
+		targets.clear();
+		f.w.cdp->get_relay_targets(targets);
+		return targets.is_empty() && !f.w.cdp->get_device_link()->has_game();
+	}));
+	Ref<WebSocketPeer> next = f.connect_client();
+	CHECK(f.pump({ next }, [&]() { return LinkFixture::next(next, message, args) && message == "cdp_hello"; }));
+	CHECK(f.w.cdp->get_device_link()->get_session() != session);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][DevTools][Pairing][Link] a game with a token the editor does not hold, or a wrong proof, is closed and never listed") {
+	if (!ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	LinkFixture f;
+	REQUIRE(f.port != 0);
+	const String known = DevToolsPairing::new_token();
+	HtmlUICdp::remember_device_token(known);
+	String message;
+	Array args;
+	Vector<CdpRelay::Target> targets;
+	{
+		// A token this editor never made an export with.
+		DevToolsPairing stranger;
+		stranger.set_token(DevToolsPairing::new_token(), DevToolsPairing::SOURCE_PACK);
+		Ref<WebSocketPeer> client = f.connect_client();
+		REQUIRE(f.pump({ client }, [&]() { return LinkFixture::next(client, message, args); }));
+		CHECK(message == "cdp_hello");
+		Array challenge;
+		challenge.push_back(stranger.get_key_id());
+		challenge.push_back(stranger.begin_challenge());
+		LinkFixture::say(client, "cdp_challenge", challenge);
+		ERR_PRINT_OFF; // The editor warns that it does not know the token.
+		CHECK(f.pump({ client }, [&]() { return client->get_ready_state() == WebSocketPeer::STATE_CLOSED; }));
+		ERR_PRINT_ON;
+		CHECK(client->get_close_code() == 1008);
+		f.w.cdp->get_relay_targets(targets);
+		CHECK(targets.is_empty());
+		CHECK_FALSE(f.w.cdp->get_device_link()->has_game());
+	}
+	{
+		// The right token, and a proof of it that is wrong: a game that only claims to hold it.
+		DevToolsPairing liar;
+		liar.set_token(known, DevToolsPairing::SOURCE_PACK);
+		Ref<WebSocketPeer> client = f.connect_client();
+		REQUIRE(f.pump({ client }, [&]() { return LinkFixture::next(client, message, args) && message == "cdp_hello"; }));
+		Array challenge;
+		challenge.push_back(liar.get_key_id());
+		challenge.push_back(liar.begin_challenge());
+		LinkFixture::say(client, "cdp_challenge", challenge);
+		REQUIRE(f.pump({ client }, [&]() { return LinkFixture::next(client, message, args); }));
+		CHECK(message == "cdp_pair");
+		Array paired;
+		paired.push_back(true);
+		paired.push_back(DevToolsPairing::proof(DevToolsPairing::new_token(), "x", true));
+		LinkFixture::say(client, "cdp_paired", paired);
+		ERR_PRINT_OFF;
+		CHECK(f.pump({ client }, [&]() { return client->get_ready_state() == WebSocketPeer::STATE_CLOSED; }));
+		ERR_PRINT_ON;
+		CHECK(client->get_close_code() == 1008);
+		targets.clear();
+		f.w.cdp->get_relay_targets(targets);
+		CHECK(targets.is_empty());
+	}
+	{
+		// A game that never answers: dropped when its time to prove itself is up is checked by the end-to-end test (it takes ten seconds). One that
+		// sends what is not a message of the link is dropped after a few.
+		Ref<WebSocketPeer> client = f.connect_client();
+		REQUIRE(f.pump({ client }, [&]() { return LinkFixture::next(client, message, args) && message == "cdp_hello"; }));
+		for (int i = 0; i < CdpDeviceLink::MAX_BAD_MESSAGES + 2; i++) {
+			client->send_text("{\"m\": \"quit\", \"a\": []}");
+		}
+		CHECK(f.pump({ client }, [&]() { return client->get_ready_state() == WebSocketPeer::STATE_CLOSED; }));
+		CHECK_FALSE(f.w.cdp->get_device_link()->has_game());
+	}
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][DevTools][Pairing][Link] a connection that never finishes the WebSocket handshake does not hold the place of the game") {
+	if (!ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	LinkFixture f;
+	REQUIRE(f.port != 0);
+	// A bare TCP connection that sends nothing, and one that sends something that is not a handshake.
+	Ref<StreamPeerTCP> idle;
+	idle.instantiate();
+	REQUIRE(idle->connect_to_host(IPAddress("127.0.0.1"), f.port) == OK);
+	Ref<StreamPeerTCP> junk;
+	junk.instantiate();
+	REQUIRE(junk->connect_to_host(IPAddress("127.0.0.1"), f.port) == OK);
+	f.pump({}, [&]() {
+		idle->poll();
+		junk->poll();
+		return false; }, 200);
+	const uint8_t garbage[] = { 'N', 'O', 'P', 'E', '\r', '\n', '\r', '\n' };
+	junk->put_data(garbage, sizeof(garbage));
+	Ref<WebSocketPeer> client = f.connect_client();
+	String message;
+	Array args;
+	ERR_PRINT_OFF; // The WebSocket module reports a handshake that is not one.
+	CHECK(f.pump({ client }, [&]() { return LinkFixture::next(client, message, args) && message == "cdp_hello"; }));
+	ERR_PRINT_ON;
+	CHECK(f.w.cdp->get_device_link()->has_game());
+	idle->disconnect_from_host();
+	junk->disconnect_from_host();
+}
+
+#endif // MODULE_WEBSOCKET_ENABLED
 
 } // namespace TestHtmlUIDevtoolsPairing
 
