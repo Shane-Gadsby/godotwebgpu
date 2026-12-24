@@ -55,6 +55,10 @@ constexpr int64_t MAX_DIR_BYTES = 64ll * 1024 * 1024;
 constexpr const char *EXTENSION = "msdfcache";
 constexpr double WRITE_DELAY_SEC = 1.5; // after the first drawn glyphs: new glyphs usually come in a burst
 constexpr double IDLE_DELAY_SEC = 10.0; // when the last check found nothing new
+// Task 806. A write is spread over frames, as compressing one page of glyphs costs a few ms in a browser: the pages are
+// packed a chunk at a time (each a zstd frame of its own, which read back as one), for about this long a frame.
+constexpr uint64_t STEP_BUDGET_USEC = 1000;
+constexpr int64_t CHUNK_BYTES = 128 * 1024;
 
 struct Entry {
 	ObjectID font;
@@ -65,7 +69,23 @@ struct Entry {
 	bool writable = true;
 };
 
+// The file being written: the glyphs as they were when it was started, packed so far.
+struct Write {
+	bool active = false;
+	ObjectID font;
+	String path;
+	String key;
+	int64_t glyphs = 0;
+	PackedByteArray payload;
+	int64_t taken = 0; // payload bytes packed
+	Vector<uint8_t> file;
+};
+
 struct State {
+	Write write;
+	uint32_t cursor = 0; // the next entry this round of writes looks at
+	bool stepping = false; // connected to the tree's process_frame
+	bool wrote = false;
 	HashMap<ObjectID, int> seen; // font -> how many of its caches have been looked at
 	LocalVector<Entry> entries;
 	bool timer_armed = false;
@@ -101,7 +121,7 @@ void arm_timer(double p_delay) {
 	}
 	s.timer_armed = true;
 	Ref<SceneTreeTimer> timer = tree->create_timer(p_delay);
-	timer->connect("timeout", callable_mp_static(&GlyphCache::flush), Object::CONNECT_ONE_SHOT);
+	timer->connect("timeout", callable_mp_static(&GlyphCache::write_in_pieces), Object::CONNECT_ONE_SHOT);
 }
 
 // Files of other builds (the prefix is part of the name), and the folder's size.
@@ -172,23 +192,113 @@ bool read_file(const String &p_path, const String &p_key, PackedByteArray &r_pay
 	return Compression::decompress(r_payload.ptrw(), raw, src.ptr(), packed, Compression::MODE_ZSTD) == (int)raw;
 }
 
-// The bytes of a file (see read_file()), or an empty array if they could not be packed.
-Vector<uint8_t> pack_file(const String &p_key, const PackedByteArray &p_payload) {
+// The start of a file (see read_file()); the packed chunks follow it.
+Vector<uint8_t> file_header(const String &p_key, int64_t p_raw_size) {
 	const CharString key = p_key.utf8();
-	const int64_t head = 12 + (int64_t)key.length();
 	Vector<uint8_t> out;
-	out.resize(head + Compression::get_max_compressed_buffer_size(p_payload.size(), Compression::MODE_ZSTD));
+	out.resize(12 + (int64_t)key.length());
 	uint8_t *w = out.ptrw();
 	encode_uint32(FILE_MAGIC, w);
-	encode_uint32((uint32_t)p_payload.size(), w + 4);
+	encode_uint32((uint32_t)p_raw_size, w + 4);
 	encode_uint32((uint32_t)key.length(), w + 8);
 	memcpy(w + 12, key.get_data(), key.length());
-	const int n = Compression::compress(w + head, p_payload.ptr(), p_payload.size(), Compression::MODE_ZSTD);
-	if (n <= 0) {
-		return Vector<uint8_t>();
-	}
-	out.resize(head + n);
 	return out;
+}
+
+// Appends the next chunk of the write's payload, packed. False if it could not be packed.
+bool pack_chunk(Write &r_write) {
+	const int64_t n = MIN(CHUNK_BYTES, r_write.payload.size() - r_write.taken);
+	const int64_t at = r_write.file.size();
+	r_write.file.resize(at + Compression::get_max_compressed_buffer_size(n, Compression::MODE_ZSTD));
+	const int64_t packed = Compression::compress(r_write.file.ptrw() + at, r_write.payload.ptr() + r_write.taken, n, Compression::MODE_ZSTD);
+	if (packed <= 0) {
+		return false;
+	}
+	r_write.file.resize(at + packed);
+	r_write.taken += n;
+	return true;
+}
+
+// The entry whose glyphs the next file is made of, taken as they are now. False when nothing is left to write.
+bool start_write() {
+	State &s = state();
+	TextServer *ts = text_server();
+	const String dir = GlyphCache::get_dir();
+	if (!ts || dir.is_empty()) {
+		return false;
+	}
+	while (s.cursor < s.entries.size()) {
+		Entry &e = s.entries[s.cursor];
+		Ref<FontFile> font = Object::cast_to<FontFile>(ObjectDB::get_instance(e.font));
+		if (font.is_null()) {
+			s.entries.remove_at_unordered(s.cursor);
+			continue;
+		}
+		s.cursor++;
+		const TypedArray<RID> rids = font->get_rids();
+		if (!e.writable || e.cache >= rids.size()) {
+			continue;
+		}
+		const RID rid = rids[e.cache];
+		const int64_t n = ts->call(SNAME("msdf_cache_glyph_count"), rid);
+		if (n <= e.known_glyphs) {
+			continue;
+		}
+		const PackedByteArray payload = ts->call(SNAME("msdf_cache_export"), rid);
+		if (payload.is_empty()) {
+			continue;
+		}
+		if (!s.pruned) {
+			s.pruned = true;
+			DirAccess::make_dir_recursive_absolute(dir);
+			s.dir_bytes = prune_other_builds(dir);
+		}
+		s.write.active = true;
+		s.write.font = e.font;
+		s.write.path = e.path;
+		s.write.key = e.key;
+		s.write.glyphs = n;
+		s.write.payload = payload;
+		s.write.taken = 0;
+		s.write.file = file_header(e.key, payload.size());
+		return true;
+	}
+	s.cursor = 0; // the round is over
+	return false;
+}
+
+// Puts the packed file in the folder.
+void finish_write(bool p_packed) {
+	State &s = state();
+	const Write write = s.write;
+	s.write = Write();
+	int64_t old_bytes = 0;
+	if (FileAccess::exists(write.path)) {
+		Ref<FileAccess> old = FileAccess::open(write.path, FileAccess::READ);
+		old_bytes = old.is_valid() ? (int64_t)old->get_length() : 0;
+	}
+	bool stored = false;
+	// A file that would not fit leaves the folder as it is, and nothing more is added for this face.
+	if (p_packed && s.dir_bytes - old_bytes + write.file.size() <= s.max_dir_bytes) {
+		Ref<FileAccess> fa = FileAccess::open(write.path, FileAccess::WRITE);
+		stored = fa.is_valid() && fa->store_buffer(write.file.ptr(), write.file.size());
+	}
+	for (Entry &e : s.entries) {
+		if (e.font == write.font && e.path == write.path) {
+			if (stored) {
+				e.known_glyphs = write.glyphs;
+			} else {
+				e.writable = false; // (a full folder, a read-only res:// of an export, a browser without storage: stop trying)
+			}
+		}
+	}
+	if (stored) {
+		s.dir_bytes += write.file.size() - old_bytes;
+		s.stats.files_written++;
+		s.stats.bytes_written += write.file.size();
+		s.wrote = true;
+		print_verbose(vformat("html_ui: %d MSDF glyphs kept in %s (%d bytes).", write.glyphs, write.path, write.file.size()));
+	}
 }
 
 } // namespace
@@ -214,6 +324,9 @@ void GlyphCache::set_dir_override(const String &p_dir, bool p_use) {
 	State &s = state();
 	s.dir_override = p_dir;
 	s.use_override = p_use;
+	stop_stepping();
+	s.write = Write();
+	s.cursor = 0;
 	// A folder of another test or run: what was attached belongs to the one before.
 	s.seen.clear();
 	s.entries.clear();
@@ -290,74 +403,81 @@ void GlyphCache::attach(const Ref<FontFile> &p_font) {
 
 void GlyphCache::note_drawn() {
 	State &s = state();
-	if (s.timer_armed || s.entries.is_empty()) {
+	if (s.timer_armed || s.stepping || s.entries.is_empty()) {
 		return;
 	}
 	arm_timer(WRITE_DELAY_SEC);
 }
 
-void GlyphCache::flush() {
+bool GlyphCache::step(uint64_t p_budget_usec) {
 	State &s = state();
-	s.timer_armed = false;
-	TextServer *ts = text_server();
-	const String dir = get_dir();
-	if (!ts || dir.is_empty()) {
+	const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+	bool more = true;
+	if (!s.write.active) {
+		// Taking a face's glyphs out of the text server is a step of its own: they must all be of one moment.
+		more = start_write();
+	} else {
+		bool packed = true;
+		do {
+			packed = pack_chunk(s.write);
+		} while (packed && s.write.taken < s.write.payload.size() && OS::get_singleton()->get_ticks_usec() - t0 < p_budget_usec);
+		if (!packed || s.write.taken == s.write.payload.size()) {
+			finish_write(packed);
+		}
+	}
+	s.stats.steps++;
+	s.stats.save_usec += OS::get_singleton()->get_ticks_usec() - t0;
+	return more;
+}
+
+void GlyphCache::stop_stepping() {
+	State &s = state();
+	SceneTree *tree = SceneTree::get_singleton();
+	if (s.stepping && tree) {
+		tree->disconnect(SNAME("process_frame"), callable_mp_static(&GlyphCache::next_step));
+	}
+	s.stepping = false;
+}
+
+void GlyphCache::next_step() {
+	State &s = state();
+	if (step(STEP_BUDGET_USEC)) {
 		return;
 	}
-	const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
-	bool wrote = false;
-	for (uint32_t i = 0; i < s.entries.size();) {
-		Entry &e = s.entries[i];
-		Ref<FontFile> font = Object::cast_to<FontFile>(ObjectDB::get_instance(e.font));
-		if (font.is_null()) {
-			s.entries.remove_at_unordered(i);
-			continue;
-		}
-		i++;
-		const TypedArray<RID> rids = font->get_rids();
-		if (!e.writable || e.cache >= rids.size()) {
-			continue;
-		}
-		const RID rid = rids[e.cache];
-		const int64_t n = ts->call(SNAME("msdf_cache_glyph_count"), rid);
-		if (n <= e.known_glyphs) {
-			continue;
-		}
-		const PackedByteArray payload = ts->call(SNAME("msdf_cache_export"), rid);
-		if (payload.is_empty()) {
-			continue;
-		}
-		if (!s.pruned) {
-			s.pruned = true;
-			DirAccess::make_dir_recursive_absolute(dir);
-			s.dir_bytes = prune_other_builds(dir);
-		}
-		const Vector<uint8_t> file = pack_file(e.key, payload);
-		int64_t old_bytes = 0;
-		if (FileAccess::exists(e.path)) {
-			Ref<FileAccess> old = FileAccess::open(e.path, FileAccess::READ);
-			old_bytes = old.is_valid() ? (int64_t)old->get_length() : 0;
-		}
-		if (file.is_empty() || s.dir_bytes - old_bytes + file.size() > s.max_dir_bytes) {
-			e.writable = false; // The folder is full: what it holds stays, nothing more is added for this face.
-			continue;
-		}
-		Ref<FileAccess> fa = FileAccess::open(e.path, FileAccess::WRITE);
-		if (fa.is_valid() && fa->store_buffer(file.ptr(), file.size())) {
-			e.known_glyphs = n;
-			s.dir_bytes += file.size() - old_bytes;
-			s.stats.files_written++;
-			s.stats.bytes_written += file.size();
-			wrote = true;
-			print_verbose(vformat("html_ui: %d MSDF glyphs kept in %s (%d bytes).", n, e.path, file.size()));
-		} else {
-			e.writable = false; // The folder cannot be written (a read-only res:// of an export, a browser without storage): stop trying.
-		}
-	}
-	s.stats.save_usec += OS::get_singleton()->get_ticks_usec() - t0;
+	stop_stepping();
 	// Looked at again for as long as there are fonts to keep, less often when nothing was new.
 	if (!s.entries.is_empty()) {
-		arm_timer(wrote ? WRITE_DELAY_SEC : IDLE_DELAY_SEC);
+		arm_timer(s.wrote ? WRITE_DELAY_SEC : IDLE_DELAY_SEC);
+	}
+}
+
+void GlyphCache::write_in_pieces() {
+	State &s = state();
+	s.timer_armed = false;
+	SceneTree *tree = SceneTree::get_singleton();
+	if (s.stepping || !tree) {
+		return;
+	}
+	s.cursor = 0;
+	s.wrote = false;
+	s.stepping = true;
+	tree->connect(SNAME("process_frame"), callable_mp_static(&GlyphCache::next_step));
+	next_step();
+}
+
+void GlyphCache::flush() {
+	State &s = state();
+	stop_stepping();
+	// What is half written first, then every face from the start.
+	s.wrote = false;
+	while (s.write.active) {
+		step(UINT64_MAX);
+	}
+	s.cursor = 0;
+	while (step(UINT64_MAX)) {
+	}
+	if (!s.entries.is_empty()) {
+		arm_timer(s.wrote ? WRITE_DELAY_SEC : IDLE_DELAY_SEC);
 	}
 }
 

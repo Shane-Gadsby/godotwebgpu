@@ -33,6 +33,7 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/os/os.h"
+#include "scene/main/scene_tree.h"
 #include "scene/resources/font.h"
 #include "servers/text/text_server.h"
 #include "tests/test_macros.h"
@@ -320,6 +321,84 @@ TEST_CASE("[HtmlUI][GlyphCache] a full folder takes no more files") {
 	CHECK(GlyphCache::get_stats().files_written == 1);
 
 	GlyphCache::set_max_dir_bytes_override(-1);
+	FontResolver::clear_font_faces(true);
+	GlyphCache::set_dir_override(String(), false);
+	Ref<DirAccess> da = DirAccess::open(dir);
+	if (da.is_valid()) {
+		da->erase_contents_recursive();
+	}
+	DirAccess::remove_absolute(dir);
+}
+
+static int64_t files_in(const String &p_dir) {
+	Ref<DirAccess> da = DirAccess::open(p_dir);
+	return da.is_valid() ? da->get_files().size() : 0;
+}
+
+// Task 806: what the timer starts is done a frame at a time, and reads back the same.
+TEST_CASE("[SceneTree][HtmlUI][GlyphCache] a write is spread over frames, and the file reads back as the same bytes") {
+	TextServer *ts = msdf_server();
+	if (!ts) {
+		return;
+	}
+	const String dir = fresh_dir();
+	GlyphCache::set_dir_override(dir, true);
+	GlyphCache::reset_stats();
+	FontResolver::clear_font_faces(true);
+
+	Ref<Font> face = load_face("Inter_Regular.woff2");
+	RID rid = twin_rid_of(face, "Sliced");
+	make_glyphs(ts, rid, 'A', 'Z');
+	PackedByteArray fresh = ts->call("msdf_cache_export", rid);
+	const int64_t chunk = 128 * 1024;
+	const int64_t chunks = (fresh.size() + chunk - 1) / chunk;
+	REQUIRE(chunks >= 4);
+
+	// With no time to spare a step is one thing: the glyphs taken out, then a chunk each, the file in the folder after the last.
+	REQUIRE(GlyphCache::step(0));
+	CHECK(files_in(dir) == 0);
+	for (int64_t i = 0; i < chunks; i++) {
+		CHECK(GlyphCache::get_stats().files_written == 0);
+		REQUIRE(GlyphCache::step(0));
+	}
+	CHECK(GlyphCache::get_stats().files_written == 1);
+	CHECK(files_in(dir) == 1);
+	CHECK_FALSE(GlyphCache::step(0));
+
+	FontResolver::clear_font_faces(true);
+	Ref<Font> face2 = load_face("Inter_Regular.woff2");
+	RID rid2 = twin_rid_of(face2, "Sliced");
+	CHECK(GlyphCache::get_stats().caches_restored == 1);
+	CHECK(same_bytes(ts->call("msdf_cache_export", rid2), fresh));
+
+	// Glyphs made while a file is being written are not in it, and are written after it.
+	GlyphCache::reset_stats();
+	make_glyphs(ts, rid2, 'a', 'f');
+	REQUIRE(GlyphCache::step(0)); // the cursor is past the only face: a new round
+	REQUIRE(GlyphCache::get_stats().files_written == 0);
+	make_glyphs(ts, rid2, 'g', 'k');
+	fresh = ts->call("msdf_cache_export", rid2);
+	GlyphCache::flush();
+	CHECK(GlyphCache::get_stats().files_written == 2);
+
+	FontResolver::clear_font_faces(true);
+	Ref<Font> face3 = load_face("Inter_Regular.woff2");
+	RID rid3 = twin_rid_of(face3, "Sliced");
+	CHECK(same_bytes(ts->call("msdf_cache_export", rid3), fresh));
+
+	// What the timer calls: nothing is written in the frame it starts in, and the file is there some frames later.
+	GlyphCache::reset_stats();
+	make_glyphs(ts, rid3, '0', '9');
+	GlyphCache::write_in_pieces();
+	int frames = 0;
+	while (GlyphCache::get_stats().files_written == 0 && frames < 200) {
+		SceneTree::get_singleton()->process(0.016);
+		frames++;
+	}
+	CHECK(frames >= 1);
+	CHECK(GlyphCache::get_stats().files_written == 1);
+	CHECK(GlyphCache::get_stats().steps >= 2);
+
 	FontResolver::clear_font_faces(true);
 	GlyphCache::set_dir_override(String(), false);
 	Ref<DirAccess> da = DirAccess::open(dir);
