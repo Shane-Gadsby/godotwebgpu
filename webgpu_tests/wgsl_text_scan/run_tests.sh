@@ -18,7 +18,11 @@ run="${1:?usage: run_tests.sh <converter_smoke run dir>}"
 bin="$(mktemp -d)/scan_dump"
 c++ -std=c++17 -O1 -Wall -Wextra -I"$repo/drivers/webgpu" "$here/scan_dump.cpp" "$repo/drivers/webgpu/wgsl_text_scan.cpp" -o "$bin"
 
+# The one-walk needle scan the stage loop uses (drivers/webgpu/wgsl_needles.h) against the strstr searches it replaced.
+needles="$(mktemp -d)/needles_test"
+c++ -std=c++17 -O1 -Wall -Wextra -I"$repo/drivers/webgpu" "$here/needles_test.cpp" -o "$needles"
 fail=0
+"$needles" || fail=1
 facts="$(mktemp)"
 total=0
 for mode in "" "--keep-rw"; do
