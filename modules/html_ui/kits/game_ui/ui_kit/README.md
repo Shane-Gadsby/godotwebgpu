@@ -37,6 +37,10 @@ Theme: `theme.tres` reads `ui.css`, which imports `tokens.css` and `kit.css`, so
 `tokens.css` to make it yours, or switch at run time with `kit.set_style("scifi")` (or `"neutral"`) (`""` goes back to `tokens.css`). A game that ships one
 look hides the picker with `kit.allow_style_choice = false`.
 
+A rule of your own for a variation (`button.primary`, `button.danger`) is written for an enabled button, `button.mine:where(:not(:disabled)) { ... }`: the
+`:where()` adds no specificity, so `button:disabled` still wins on it. Without the guard a disabled button keeps the variation's colours, because
+`button.mine` is as specific as `button:disabled` and `button.mine:hover` more so. `tests/gallery/run.sh --pictures` prints a `NOTE` for a state that draws the same as rest.
+
 Fonts are Inter and JetBrains Mono (SIL Open Font License, licences in `fonts/`). Name your own in `--ui-font`.
 
 ## Pages link their own sheets

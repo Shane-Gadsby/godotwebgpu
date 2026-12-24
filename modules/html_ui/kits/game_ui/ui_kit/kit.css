@@ -165,15 +165,17 @@ button:disabled {
 :is(.ui-screen, .ui-hud, .ui-dialogue, dialog) button:focus { outline: none; }
 :is(.ui-screen, .ui-hud, .ui-dialogue, dialog) button:active { transform: translateY(1px); }
 
-button.primary {
+/* A variation does not outrank a state: each is written for an enabled button, with :where(:not(:disabled)) to add no specificity, so
+   button:disabled above wins on a primary or a danger button as it does on a plain one. */
+button.primary:where(:not(:disabled)) {
 	background: var(--ui-accent);
 	border-color: var(--ui-accent-hover);
 	color: var(--ui-text-on-accent);
 }
-button.primary:hover,
-button.primary:focus { background: var(--ui-accent-hover); }
+button.primary:where(:not(:disabled)):hover,
+button.primary:where(:not(:disabled)):focus { background: var(--ui-accent-hover); }
 
-button.danger { border-color: var(--ui-danger); }
+button.danger:where(:not(:disabled)) { border-color: var(--ui-danger); }
 button.danger:focus { border-color: var(--ui-danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-danger) 45%, transparent); }
 
 button.ghost { background: transparent; border-color: transparent; }
@@ -282,8 +284,11 @@ input[type=range] { accent-color: var(--ui-accent); height: 1.6rem; }
 	list-style: none;
 	flex-wrap: wrap; /* a long language wraps to a second row instead of scrolling out of reach */
 }
-.ui-tabs button { background: transparent; border-color: transparent; white-space: nowrap; }
-.ui-tabs button[aria-selected=true] { background: var(--ui-surface-raised); border-color: var(--ui-accent); color: var(--ui-accent); }
+.ui-tabs button { white-space: nowrap; }
+/* A tab at rest has no box; under the pointer it gets the button's own, and a disabled tab keeps none (its muted text says it). */
+.ui-tabs button:where(:not(:hover)) { background: transparent; border-color: transparent; }
+/* The tab that is open stays as it is under the pointer: it already is the strongest thing in the row. A disabled one is not open. */
+.ui-tabs button[aria-selected=true]:where(:not(:disabled)) { background: var(--ui-surface-raised); border-color: var(--ui-accent); color: var(--ui-accent); }
 
 .ui-tabpanel[hidden] { display: none; }
 

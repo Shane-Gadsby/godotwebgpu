@@ -650,6 +650,11 @@ the largest int.
 Cascade order, weakest first: the engine's defaults, `HtmlView.stylesheets`, the page's `<link>` and `<style>`, `add_stylesheet_string()`. So
 shared sheets in `stylesheets` lose to the page at equal specificity.
 
+A variation class (`button.primary`) has the specificity of a state (`button:disabled`), so whichever comes later wins, and a hover rule of the
+variation (`button.primary:hover`) beats the state outright: a disabled primary button then keeps its accent. Write the variation for the enabled
+button with a zero-specificity guard, `button.primary:where(:not(:disabled)) { ... }`, as `kits/game_ui/ui_kit/kit.css` does, and the state wins
+whatever the order. A gallery run says `NOTE ... draws the same as rest` for a state a page does not style.
+
 ## 6. Performance: the rules that matter
 
 Measured on a 1,000-cell grid by `modules/html_ui/tests/edit_costs.gd` (desktop, headless, CPU time of the whole update). Read the ratios,

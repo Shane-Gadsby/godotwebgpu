@@ -208,6 +208,30 @@ func test_every_screen_loads_with_no_warnings_in_every_style() -> void:
 	_kit.set_style("")
 
 
+## A variation (`.primary`, `.danger`) must not outrank a state: a disabled primary or danger button draws as a disabled plain one, in every style.
+func test_a_disabled_button_looks_disabled_whatever_its_variation_in_every_style() -> void:
+	for style in STYLES:
+		_kit.set_style(style)
+		var view := await _open("pause_menu")
+		var ui := _tester(view)
+		var plain := view.query_selector("#settings")
+		var primary := view.query_selector("#resume")
+		var danger := view.query_selector("#menu")
+		var enabled_primary := view.get_computed_style(primary, "background-color")
+		_check(enabled_primary != view.get_computed_style(plain, "background-color"), "%s: an enabled primary button has no accent of its own" % style)
+		for e in [plain, primary, danger]:
+			e.set_attribute("disabled", "")
+		ui.settle()
+		for property in ["background-color", "border-top-color", "color", "box-shadow"]:
+			var expected: String = view.get_computed_style(plain, property)
+			_eq(view.get_computed_style(primary, property), expected, "%s: a disabled primary button's %s is a disabled button's" % [style, property])
+			_eq(view.get_computed_style(danger, property), expected, "%s: a disabled danger button's %s is a disabled button's" % [style, property])
+		_drain(ui)
+		_runner.host.remove_child(view)
+		view.queue_free()
+	_kit.set_style("")
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Settings
 

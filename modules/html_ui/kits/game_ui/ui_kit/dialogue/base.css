@@ -150,9 +150,14 @@
 .dlg-n { min-width: 1.2rem; color: var(--dlg-accent, var(--ui-accent)); font-weight: var(--ui-weight-bold); }
 .dlg-choice-text { flex: 1 1 auto; }
 .dlg-reason { flex: 1 0 100%; margin-left: 1.9rem; color: var(--dlg-muted, var(--ui-text-muted)); font-size: 0.85em; }
-/* A locked reply stays focusable (aria-disabled, not disabled) so a pad or a screen reader can reach it and read why it is locked. */
-.dlg .dlg-choice.locked { opacity: var(--dlg-locked-opacity, 0.55); cursor: not-allowed; }
-.dlg .dlg-choice.locked:hover { background: var(--dlg-choice-bg, var(--ui-button-background)); border-color: var(--dlg-choice-border, var(--ui-border)); }
+/* A locked reply stays focusable (aria-disabled, not disabled) so a pad or a screen reader can reach it and read why it is locked. A button
+   with the real disabled attribute (the advance prompt, a tool, a reply a game switches off itself) is dimmed the same way. */
+.dlg .dlg-choice.locked,
+.dlg .dlg-choice:disabled,
+.dlg .dlg-advance:disabled,
+.dlg .dlg-tool:disabled { opacity: var(--dlg-locked-opacity, 0.55); cursor: not-allowed; }
+.dlg .dlg-choice.locked:hover,
+.dlg .dlg-choice:disabled:hover { background: var(--dlg-choice-bg, var(--ui-button-background)); border-color: var(--dlg-choice-border, var(--ui-border)); }
 
 /* ---- The time left to answer (a template with a timed choice shows it: the script sets data-timed on the root) ---- */
 .dlg-timer { display: none; height: 0.3rem; margin-top: 0.5rem; overflow: hidden; border-radius: 0.15rem; background: color-mix(in srgb, var(--dlg-muted, var(--ui-text-muted)) 35%, transparent); }
