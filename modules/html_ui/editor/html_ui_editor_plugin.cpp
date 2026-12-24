@@ -753,6 +753,10 @@ void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_file_text", "path", "text"), &HtmlUIEditor::set_file_text);
 	ClassDB::bind_method(D_METHOD("set_files_text", "texts"), &HtmlUIEditor::set_files_text);
 	ClassDB::bind_method(D_METHOD("apply_step", "targets", "bases"), &HtmlUIEditor::apply_step);
+	ClassDB::bind_method(D_METHOD("create_files", "files"), &HtmlUIEditor::create_files);
+	ClassDB::bind_method(D_METHOD("delete_files", "paths"), &HtmlUIEditor::delete_files);
+	ClassDB::bind_method(D_METHOD("extract_component", "tag"), &HtmlUIEditor::extract_component);
+	ClassDB::bind_method(D_METHOD("get_extract_suggestion"), &HtmlUIEditor::get_extract_suggestion);
 	ClassDB::bind_method(D_METHOD("has_unsaved_source"), &HtmlUIEditor::has_unsaved_source);
 	ClassDB::bind_method(D_METHOD("has_external_clash"), &HtmlUIEditor::has_external_clash);
 	ClassDB::bind_method(D_METHOD("resolve_external_clash", "keep_mine"), &HtmlUIEditor::resolve_external_clash);
@@ -2024,22 +2028,33 @@ void HtmlUIEditor::_commit_files_text(const String &p_action, const Vector<HtmlU
 	_commit_step(p_action, now, old);
 }
 
-void HtmlUIEditor::_commit_step(const String &p_action, const Dictionary &p_now, const Dictionary &p_old) {
+void HtmlUIEditor::_commit_step(const String &p_action, const Dictionary &p_now, const Dictionary &p_old, const Dictionary &p_new_files) {
 	Dictionary merged;
 	String clash;
 	if (!_merge_step(p_now, p_old, merged, clash)) {
 		_show_status(vformat(TTR("%s was not done: %s changed in the same place since the editor read it. Reload it, or save the Source view, and try again."), p_action, clash.get_file()), true);
 		return;
 	}
+	PackedStringArray new_paths;
+	for (const KeyValue<Variant, Variant> &kv : p_new_files) {
+		new_paths.push_back(kv.key);
+	}
 	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 	if (!ur) {
+		create_files(p_new_files);
 		apply_step(p_now, p_old); // No undo history (unit tests): the text is written.
 		return;
 	}
 	// The history keeps the step's own texts, not whole files as they are now: undo and redo merge them into what the file holds then.
 	ur->create_action(p_action, UndoRedo::MERGE_DISABLE, this, false, false);
+	if (!p_new_files.is_empty()) {
+		ur->add_do_method(this, "create_files", p_new_files);
+	}
 	ur->add_do_method(this, "apply_step", p_now, p_old);
 	ur->add_undo_method(this, "apply_step", p_old, p_now);
+	if (!p_new_files.is_empty()) {
+		ur->add_undo_method(this, "delete_files", new_paths);
+	}
 	ur->commit_action();
 }
 

@@ -353,11 +353,15 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   editor a `.html` dropped on the viewport makes an `HtmlView` showing it (`CanvasItemEditorViewport::_create_html_node`, guarded by `ClassDB::class_exists("HtmlView")`). **Copy, Cut, Paste** (Ctrl+C, X and V in the page and the
   tree, commands `copy_element`, `cut_element`, `paste_element`) keep the elements' text as written (`DesignerPatch::extract`, `paste`: a text patch, never a re-serialisation), here and on the system clipboard; Paste goes into the
   selected element when it can hold children, else after it, and after (not into) an element that is itself what is pasted. Tests: `tests/test_html_ui_first_hour.h`.
-- The designer's layout presets (task 649; `DESIGN.md` "Designer: layout presets"). The Design tab's "Pin to..." menu and `html_ui/layout_preset_0..15` pin the selection like Control's
-  anchor presets (`DesignerGeometry::layout_preset`): position and insets (and a `translate` to centre) for an absolute or block-child element (the parent is made `position: relative`),
-  `align-self` and auto margins for a flex item, `justify-self`/`align-self` for a grid item. "Make it a..." and `html_ui/container_preset_0..5` make the selection a row, column, centred box
-  or grid. They write through `DesignerPatch::plan_named()`: the element's rule, else a rule for its id or class, and an element with neither is given a class `<tag>-<n>` and a rule in the
-  page's sheet, never a pile of style attributes (no sheet: the style attribute). Tests: `tests/test_html_ui_designer.h` and the steps of `tests/editor_commands`.
+- The designer's presets and components (task 649; `DESIGN.md` "Designer: layout presets and extract a component"). **Layout presets**: the Design
+  tab's "Pin to..." menu and `html_ui/layout_preset_0..15` pin the selection like Control's anchor presets (`DesignerGeometry::layout_preset`): position and insets (and a `translate` to centre)
+  for an absolute or block-child element (the parent is made `position: relative`), `align-self` and auto margins for a flex item, `justify-self`/`align-self` for a grid item. "Make it a..." and
+  `html_ui/container_preset_0..5` make the selection a row, column, centred box or grid. They write through `DesignerPatch::plan_named()`: the element's rule, else a rule for its id or class, and
+  an element with neither is given a class `<tag>-<n>` and a rule in the page's sheet, never a pile of style attributes (no sheet: the style attribute). **Extract component**: `html_ui/extract_component`
+  (`ComponentExtract::make`, `HtmlUIEditor::extract_component(tag)`) writes `<tag>.html` (a `<link>` to the sheet, then the markup as written), `<tag>.css` (rules only the selection uses: moved out of
+  a sheet only this page links, copied from one other pages link), `<tag>.gd` (a stub with a method for each `on:` handler) into the component folder (`html_ui/components/folder`), replaces the element
+  with `<tag></tag>`, all as one undo step that undo reverses, files included (`_commit_step`'s `p_new_files`).
+  Tests: `tests/test_html_ui_designer.h`, `test_html_ui_component_extract.h` and the steps of `tests/editor_commands`.
 - The element tree is not on the UI screen: it is in the **HTML dock**, an `EditorDock` (`editor/html_ui_elements_dock.h`) in the lower left slot, below Scene, with FileSystem
   that holds the filter, the tree, its Delete, Duplicate, Up and Down buttons and the Elements list. The screen builds what is inside it
   (`HtmlUIEditor::dom_tree`, `get_dom_tree()`), so selection, drag and drop, the right-click menu and the TREE keys are the screen's; Godot's

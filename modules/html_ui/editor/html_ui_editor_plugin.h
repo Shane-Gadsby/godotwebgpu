@@ -529,7 +529,16 @@ private:
 	void _write_other_file(const String &p_path, const String &p_text);
 	void _write_file(const String &p_file, const String &p_text);
 	// The step the undo history makes of p_now (file -> text it leaves), p_old (file -> text it started from).
-	void _commit_step(const String &p_action, const Dictionary &p_now, const Dictionary &p_old);
+	// p_new_files (path -> text) are files the step makes: written before the step's texts, and taken away again by undo.
+	void _commit_step(const String &p_action, const Dictionary &p_now, const Dictionary &p_old, const Dictionary &p_new_files = Dictionary());
+	ConfirmationDialog *extract_dialog = nullptr;
+	LineEdit *extract_name = nullptr;
+	Label *extract_info = nullptr;
+	void _cmd_extract_component();
+	void _extract_name_changed(const String &p_text);
+	void _extract_confirmed();
+	// "" when p_tag can be the component's name here, else why not (the syntax, or a file in the component folder that is there).
+	String _extract_problem(const String &p_tag) const;
 	// What a file holds now, as far as the editor can tell: the Source view's text when it shows the file, merged with a change made
 	// outside the editor since the file was last read or written. False when the two changed the same lines.
 	bool _current_text(const String &p_file, String &r_text) const;
@@ -599,6 +608,14 @@ public:
 	// Makes p_path (an .html file) and a style sheet beside it, with a starter page that links the sheet, and opens the page. When p_view is
 	// an HtmlView it shows the page from then on (one undo step). An existing page is never overwritten. The Create button calls this.
 	Error create_page(::Node *p_view, const String &p_path);
+	// Makes a component of the selected element (task 649): <tag>.html with its markup, <tag>.css with the rules only it uses, a script
+	// stub, all in the project's component folder, and the element in the page becomes <tag></tag>; the page, the sheets the rules left and
+	// the three files are one undo step. OK, or why not (also shown in the status line).
+	Error extract_component(const String &p_tag);
+	// What undo and redo of a step that made files do (bound for the undo history): write the files (path -> text), or take them away.
+	void create_files(const Dictionary &p_files);
+	void delete_files(const PackedStringArray &p_paths);
+	String get_extract_suggestion() const;
 	bool is_create_button_visible() const;
 	// The page the Create button suggests for a view: beside the scene, named after the node, one that is not there yet.
 	String get_default_page_path(const ::Node *p_view) const { return _default_page_path(p_view); }

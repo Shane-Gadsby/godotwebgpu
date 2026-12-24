@@ -492,6 +492,12 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 			return why;
 		}
 		return e->selection.size() > 1 ? TTR("Select one element to wrap.") : String(); }));
+	r_list.push_back(add("extract_component", TTR("Extract Component..."), "Element", 0, SCREEN, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_cmd_extract_component(); }, [](const HtmlUIEditor *e, int) {
+		const String why = _why_no_element(e);
+		if (!why.is_empty()) {
+			return why;
+		}
+		return e->selection.size() > 1 ? TTR("Select one element to make a component of. To take several, wrap them in a box first.") : String(); }));
 	r_list.push_back(add("select_parent", TTR("Select Parent Element"), "Element", int(KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::UP), SCREEN, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_cmd_select_parent(); }, element_needed));
 	r_list.push_back(add("add_class", TTR("Add Class..."), "Edit", ctrl_alt(Key::C), SCREEN, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_cmd_add_class(); }, element_needed));
 	r_list.push_back(add("connect_click", TTR("Connect a Click Event"), "Edit", 0, SCREEN, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_connect_event("click"); }, element_needed));

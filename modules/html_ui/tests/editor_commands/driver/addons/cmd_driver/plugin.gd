@@ -1173,6 +1173,43 @@ func run_layout_presets(u: Control) -> void:
 		await frames(8)
 	check("the page and the sheets are as they were at the end", all_css.call() == css0 and page_source() == page0)
 
+# Extract a component from the selection (task 649): files, page, sheets and the registry as one undo step.
+func run_extract_component(u: Control) -> void:
+	var ur = EditorInterface.get_editor_undo_redo()
+	var hist = ur.get_history_undo_redo(ur.get_object_history_id(u))
+	var theme0: String = the_file_text("res://css/theme.css")
+	var options0: String = the_file_text("res://screens/options.css")
+	var page0: String = page_source()
+	var v0: int = hist.get_version()
+	var head: TreeItem = await select_item("header.screen-head")
+	check("an element is picked to extract", head != null)
+	if head == null:
+		return
+	check("the name suggested is made from its class", u.get_extract_suggestion() == "my-screen-head", u.get_extract_suggestion())
+	check("two words of a name, no hyphen: refused with a reason", u.extract_component("screenhead") != OK and not FileAccess.file_exists("res://components/screenhead.html"))
+	var err: int = u.extract_component("my-screen-head")
+	await frames(12)
+	check("Extract Component runs", err == OK, str(err))
+	check("it writes the template, the sheet and the script into the component folder", FileAccess.file_exists("res://components/my-screen-head.html") and FileAccess.file_exists("res://components/my-screen-head.css") and FileAccess.file_exists("res://components/my-screen-head.gd"))
+	var template: String = the_file_text("res://components/my-screen-head.html")
+	check("the template links its sheet and holds the markup as written", template.begins_with("<link rel=\"stylesheet\" href=\"my-screen-head.css\">") and template.contains("<header class=\"screen-head\">") and template.contains("_on_back"), template.substr(0, 120))
+	check("the sheet has the rules only the element uses", the_file_text("res://components/my-screen-head.css").contains(".screen-head"))
+	check("the stub is a component script with the handler", the_file_text("res://components/my-screen-head.gd").begins_with("extends HtmlComponent") and the_file_text("res://components/my-screen-head.gd").contains("func _on_back("))
+	check("the page has the tag where the element was", page_source().contains("<my-screen-head></my-screen-head>") and not page_source().contains("<header class=\"screen-head\">"))
+	check("the theme sheet other pages link is left as it was", the_file_text("res://css/theme.css") == theme0)
+	check("it is one undo step", hist.get_version() == v0 + 1 and hist.get_current_action_name() == "Extract Component", "%d -> %d '%s'" % [v0, hist.get_version(), hist.get_current_action_name()])
+	check("the tag is a registered component and the page draws it", HtmlView.get_registered_components().has("my-screen-head"))
+	await shot("extract_component")
+	hist.undo()
+	await frames(10)
+	check("undo puts the page and the sheets back and takes the files away", page_source() == page0 and the_file_text("res://screens/options.css") == options0 and not FileAccess.file_exists("res://components/my-screen-head.html") and not FileAccess.file_exists("res://components/my-screen-head.css") and not FileAccess.file_exists("res://components/my-screen-head.gd"))
+	hist.redo()
+	await frames(10)
+	check("redo makes them again", page_source().contains("<my-screen-head></my-screen-head>") and FileAccess.file_exists("res://components/my-screen-head.html"))
+	hist.undo()
+	await frames(10)
+	check("and undo again leaves the project as it was", page_source() == page0 and not FileAccess.file_exists("res://components/my-screen-head.gd"))
+
 func _run() -> void:
 	await get_tree().create_timer(4.0).timeout
 	var page: String = OS.get_environment("CMD_PAGE")
@@ -1190,6 +1227,7 @@ func _run() -> void:
 	await run_menu_checks(u)
 	await run_first_hour_edit(u)
 	await run_layout_presets(u)
+	await run_extract_component(u)
 	await run_first_hour_2d()
 	await run_palette_and_settings()
 	log_("SUMMARY %d passed, %d failed" % [passes, failures])
