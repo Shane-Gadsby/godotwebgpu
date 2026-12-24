@@ -32,6 +32,8 @@
 
 #include "core/os/memory.h"
 #include "core/string/print_string.h"
+#include "scene/resources/font.h"
+#include "servers/text/text_server.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/layout/paragraph_cache.h"
@@ -264,6 +266,57 @@ TEST_CASE("[HtmlUI][TextWork][Fragment] a text fragment is at most 56 bytes, and
 	CHECK(list[0].unclipped_width() == 40.0f);
 	CHECK(list[1].unclipped_width() == 0.0f);
 	CHECK(list[100].alpha_baseline() == 12.0f);
+}
+
+// A line cut from a paragraph does not shape: it holds no HarfBuzz buffer and no script iterator until something needs them.
+TEST_CASE("[HtmlUI][TextWork][Lines] a line cut from a paragraph is small, and can still be trimmed, spaced and cut again") {
+	TextServer *ts = TextServerManager::get_singleton()->get_primary_interface().ptr();
+	Ref<FontFile> font;
+	font.instantiate();
+	REQUIRE(font->load_dynamic_font("thirdparty/fonts/Inter_Regular.woff2") == OK);
+	String text;
+	for (int i = 0; i < 40; i++) {
+		text += "The quick brown fox jumps over the lazy dog. ";
+	}
+	const RID para = ts->create_shaped_text();
+	ts->shaped_text_add_string(para, text, font->get_rids(), 16);
+	const PackedInt32Array breaks = ts->shaped_text_get_line_breaks(para, 400.0);
+	REQUIRE(breaks.size() >= 8);
+	const int lines = breaks.size() / 2;
+	LocalVector<RID> cut;
+	const uint64_t m0 = Memory::get_mem_usage();
+	int glyphs = 0;
+	for (int i = 0; i < lines; i++) {
+		const RID line = ts->shaped_text_substr(para, breaks[i * 2], breaks[i * 2 + 1] - breaks[i * 2]);
+		REQUIRE(line.is_valid());
+		glyphs += (int)ts->shaped_text_get_glyph_count(line);
+		cut.push_back(line);
+	}
+	const uint64_t held = Memory::get_mem_usage() - m0;
+	// What the glyphs themselves take (48 bytes each) is the floor; the rest is what the object and its text copies take.
+	const int64_t over = (int64_t)held - (int64_t)glyphs * 48;
+	MESSAGE("TXT-1: ", lines, " lines, ", glyphs, " glyphs: ", (int)held, " bytes held, ", (int)(over / lines), " a line over its glyphs");
+	// 964 with the script iterator each line used to make (measured with the engine before the change), 892 without it.
+	CHECK_MESSAGE(over / lines <= 930, "bytes a line over its glyphs: ", over / lines);
+	// Everything the line may be asked.
+	const RID line = cut[1];
+	const double natural = ts->shaped_text_get_size(line).x;
+	ts->shaped_text_set_spacing(line, TextServer::SPACING_GLYPH, 2); // shapes it again from its paragraph
+	CHECK(ts->shaped_text_get_size(line).x > natural);
+	ts->shaped_text_set_spacing(line, TextServer::SPACING_GLYPH, 0);
+	CHECK(ts->shaped_text_get_size(line).x == doctest::Approx(natural));
+	const RID again = ts->shaped_text_substr(line, breaks[2], 4); // a line of a line is cut from the paragraph
+	CHECK(ts->shaped_text_get_glyph_count(again) == 4);
+	const double trimmed = ts->shaped_text_fit_to_width(line, natural * 1.2, TextServer::JUSTIFICATION_WORD_BOUND);
+	CHECK(trimmed >= natural);
+	ts->shaped_text_overrun_trim_to_width(line, natural * 0.5, TextServer::OVERRUN_TRIM | TextServer::OVERRUN_ADD_ELLIPSIS);
+	CHECK(ts->shaped_text_get_size(line).x <= natural * 0.5 + 1.0);
+	CHECK(ts->shaped_text_is_ready(line));
+	ts->free_rid(again);
+	for (const RID &r : cut) {
+		ts->free_rid(r);
+	}
+	ts->free_rid(para);
 }
 
 } // namespace TestHtmlUILineShare
