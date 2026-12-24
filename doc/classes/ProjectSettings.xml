@@ -1735,6 +1735,11 @@
 		<member name="html_ui/text/fallback_fonts_by_language" type="Dictionary" setter="" getter="" default="{}">
 			The fonts tried for a character the font of the page does not have, for a given language. The keys are language tags, such as [code]"ja"[/code], and the values are arrays of font paths.
 		</member>
+		<member name="html_ui/text/glyph_cache_dir" type="String" setter="" getter="" default="&quot;&quot;">
+			A folder where [HtmlView] keeps the MSDF glyphs it makes (text from [member html_ui/text/msdf_min_size] up, or scaled by a transform) between runs. The next run puts them back before the first draw instead of making them again, which saves the time the glyphs cost: about 60 ms of the first frames on a web page with a large heading and menu. The glyphs and the atlas pages are the bytes the text server made, so the text looks exactly as it does without the cache. A glyph that is not in the folder is made as always and added to it a second or two later. Empty (the default) keeps nothing.
+			A [code]user://[/code] folder is the browser's IndexedDB on the web, so a returning visitor gets the glyphs. A folder in [code]res://[/code] that an editor run has filled can be exported (add [code]*.msdfcache[/code] to the export preset's filters for non-resource files) to give a first visit the glyphs too; nothing can be written there while the game runs, so a glyph it lacks is made as always.
+			A file is named from the engine build and a hash of everything the glyph depends on (the font's bytes, face, variation axes, hinting, the MSDF size and range), so a changed font or a new build never reads an old file; files of other builds are removed when a new one is written. The folder stops growing past 64 MB.
+		</member>
 		<member name="html_ui/text/hyphenation_dictionaries" type="Dictionary" setter="" getter="" default="{}">
 			The hyphenation dictionaries for [code]hyphens: auto[/code]. The keys are language tags, such as [code]"fr"[/code], and the values are paths to the pattern files. A dictionary listed here is used before a built-in one. A path that does not exist prints a warning.
 		</member>

@@ -1,0 +1,371 @@
+/**************************************************************************/
+/*  glyph_cache.cpp                                                       */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "glyph_cache.h"
+
+#include "core/config/engine.h"
+#include "core/config/project_settings.h"
+#include "core/io/compression.h"
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/marshalls.h"
+#include "core/object/callable_mp.h"
+#include "core/object/object.h"
+#include "core/os/os.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/local_vector.h"
+#include "scene/main/scene_tree.h"
+#include "scene/resources/font.h"
+#include "servers/text/text_server.h"
+
+namespace HtmlUI {
+
+namespace {
+
+constexpr uint32_t FILE_MAGIC = 0x31434748; // "HGC1"
+constexpr uint32_t MAX_RAW_BYTES = 64u * 1024u * 1024u;
+constexpr int64_t MAX_DIR_BYTES = 64ll * 1024 * 1024;
+constexpr const char *EXTENSION = "msdfcache";
+constexpr double WRITE_DELAY_SEC = 1.5; // after the first drawn glyphs: new glyphs usually come in a burst
+constexpr double IDLE_DELAY_SEC = 10.0; // when the last check found nothing new
+
+struct Entry {
+	ObjectID font;
+	int cache = 0;
+	String path;
+	String key;
+	int64_t known_glyphs = 0; // what the file (or the last write) holds
+	bool writable = true;
+};
+
+struct State {
+	HashMap<ObjectID, int> seen; // font -> how many of its caches have been looked at
+	LocalVector<Entry> entries;
+	bool timer_armed = false;
+	bool pruned = false;
+	int64_t dir_bytes = 0; // what the folder holds, counted at the first write and kept up to date by the later ones
+	int64_t max_dir_bytes = MAX_DIR_BYTES;
+	bool use_override = false;
+	String dir_override;
+	GlyphCache::Stats stats;
+};
+
+State &state() {
+	static State s;
+	return s;
+}
+
+TextServer *text_server() {
+	TextServerManager *m = TextServerManager::get_singleton();
+	TextServer *ts = m ? m->get_primary_interface().ptr() : nullptr;
+	return ts && ts->has_method(SNAME("msdf_cache_key")) ? ts : nullptr;
+}
+
+String engine_prefix() {
+	const String hash = String(Engine::get_singleton()->get_version_info().get("hash", String()));
+	return (hash.is_empty() ? String("dev") : hash.substr(0, 10));
+}
+
+void arm_timer(double p_delay) {
+	State &s = state();
+	SceneTree *tree = SceneTree::get_singleton();
+	if (s.timer_armed || !tree) {
+		return;
+	}
+	s.timer_armed = true;
+	Ref<SceneTreeTimer> timer = tree->create_timer(p_delay);
+	timer->connect("timeout", callable_mp_static(&GlyphCache::flush), Object::CONNECT_ONE_SHOT);
+}
+
+// Files of other builds (the prefix is part of the name), and the folder's size.
+int64_t prune_other_builds(const String &p_dir) {
+	Ref<DirAccess> da = DirAccess::open(p_dir);
+	if (da.is_null()) {
+		return 0;
+	}
+	const String keep = engine_prefix() + "-";
+	int64_t total = 0;
+	LocalVector<String> doomed;
+	da->list_dir_begin();
+	for (String f = da->get_next(); !f.is_empty(); f = da->get_next()) {
+		if (da->current_is_dir() || f.get_extension() != EXTENSION) {
+			continue;
+		}
+		if (!f.begins_with(keep)) {
+			doomed.push_back(f);
+		} else {
+			Ref<FileAccess> fa = FileAccess::open(p_dir.path_join(f), FileAccess::READ);
+			total += fa.is_valid() ? (int64_t)fa->get_length() : 0;
+		}
+	}
+	da->list_dir_end();
+	for (const String &f : doomed) {
+		da->remove(f);
+	}
+	return total;
+}
+
+// File: magic, size of the payload when unpacked, the key (to catch a name that two keys share), the payload packed with zstd.
+bool read_file(const String &p_path, const String &p_key, PackedByteArray &r_payload, int64_t &r_file_bytes) {
+	Ref<FileAccess> fa = FileAccess::open(p_path, FileAccess::READ);
+	if (fa.is_null()) {
+		return false;
+	}
+	r_file_bytes = (int64_t)fa->get_length();
+	if (r_file_bytes < 16 || r_file_bytes > MAX_RAW_BYTES) {
+		return false;
+	}
+	if (fa->get_32() != FILE_MAGIC) {
+		return false;
+	}
+	const uint32_t raw = fa->get_32();
+	const uint32_t key_len = fa->get_32();
+	if (raw == 0 || raw > MAX_RAW_BYTES || key_len > 4096) {
+		return false;
+	}
+	CharString key;
+	key.resize_uninitialized(key_len + 1);
+	if (fa->get_buffer((uint8_t *)key.ptrw(), key_len) != key_len) {
+		return false;
+	}
+	key[key_len] = 0;
+	if (String::utf8(key.get_data()) != p_key) {
+		return false;
+	}
+	const int64_t packed = r_file_bytes - 12 - (int64_t)key_len;
+	if (packed <= 0) {
+		return false;
+	}
+	Vector<uint8_t> src;
+	src.resize(packed);
+	if (fa->get_buffer(src.ptrw(), packed) != (uint64_t)packed) {
+		return false;
+	}
+	r_payload.resize(raw);
+	return Compression::decompress(r_payload.ptrw(), raw, src.ptr(), packed, Compression::MODE_ZSTD) == (int)raw;
+}
+
+// The bytes of a file (see read_file()), or an empty array if they could not be packed.
+Vector<uint8_t> pack_file(const String &p_key, const PackedByteArray &p_payload) {
+	const CharString key = p_key.utf8();
+	const int64_t head = 12 + (int64_t)key.length();
+	Vector<uint8_t> out;
+	out.resize(head + Compression::get_max_compressed_buffer_size(p_payload.size(), Compression::MODE_ZSTD));
+	uint8_t *w = out.ptrw();
+	encode_uint32(FILE_MAGIC, w);
+	encode_uint32((uint32_t)p_payload.size(), w + 4);
+	encode_uint32((uint32_t)key.length(), w + 8);
+	memcpy(w + 12, key.get_data(), key.length());
+	const int n = Compression::compress(w + head, p_payload.ptr(), p_payload.size(), Compression::MODE_ZSTD);
+	if (n <= 0) {
+		return Vector<uint8_t>();
+	}
+	out.resize(head + n);
+	return out;
+}
+
+} // namespace
+
+String GlyphCache::get_dir() {
+	const State &s = state();
+	if (s.use_override) {
+		return s.dir_override;
+	}
+	return String(GLOBAL_GET("html_ui/text/glyph_cache_dir")).strip_edges();
+}
+
+bool GlyphCache::is_enabled() {
+	const State &s = state();
+	return s.use_override ? !s.dir_override.is_empty() : !String(GLOBAL_GET("html_ui/text/glyph_cache_dir")).is_empty();
+}
+
+void GlyphCache::set_max_dir_bytes_override(int64_t p_bytes) {
+	state().max_dir_bytes = p_bytes < 0 ? MAX_DIR_BYTES : p_bytes;
+}
+
+void GlyphCache::set_dir_override(const String &p_dir, bool p_use) {
+	State &s = state();
+	s.dir_override = p_dir;
+	s.use_override = p_use;
+	// A folder of another test or run: what was attached belongs to the one before.
+	s.seen.clear();
+	s.entries.clear();
+	s.pruned = false;
+}
+
+GlyphCache::Stats GlyphCache::get_stats() {
+	return state().stats;
+}
+
+void GlyphCache::reset_stats() {
+	state().stats = Stats();
+}
+
+void GlyphCache::attach(const Ref<FontFile> &p_font) {
+	if (p_font.is_null()) {
+		return;
+	}
+	State &s = state();
+	const int count = p_font->get_cache_count();
+	int &seen = s.seen[p_font->get_instance_id()];
+	if (seen >= count) {
+		return;
+	}
+	const int from = seen;
+	seen = count;
+	if (!p_font->is_multichannel_signed_distance_field()) {
+		return;
+	}
+	const String dir = get_dir();
+	TextServer *ts = dir.is_empty() ? nullptr : text_server();
+	if (!ts) {
+		return;
+	}
+	const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+	const TypedArray<RID> rids = p_font->get_rids();
+	for (int i = from; i < count && i < rids.size(); i++) {
+		const RID rid = rids[i];
+		const String key = ts->call(SNAME("msdf_cache_key"), rid);
+		if (key.is_empty()) {
+			continue;
+		}
+		Entry e;
+		e.font = p_font->get_instance_id();
+		e.cache = i;
+		e.key = key;
+		e.path = dir.path_join(engine_prefix() + "-" + key.md5_text() + "." + EXTENSION);
+		if (FileAccess::exists(e.path)) {
+			PackedByteArray payload;
+			int64_t file_bytes = 0;
+			bool restored = false;
+			if (ts->call(SNAME("msdf_cache_glyph_count"), rid).operator int64_t() == 0 && read_file(e.path, key, payload, file_bytes)) {
+				const int64_t n = ts->call(SNAME("msdf_cache_import"), rid, payload);
+				if (n > 0) {
+					e.known_glyphs = n;
+					s.stats.caches_restored++;
+					s.stats.glyphs_restored += n;
+					s.stats.bytes_read += file_bytes;
+					restored = true;
+					print_verbose(vformat("html_ui: %d MSDF glyphs put back from %s (%d bytes).", n, e.path, file_bytes));
+				}
+			}
+			if (!restored) {
+				// A file we could not use (damaged, made for another key) is made again from what this run draws, unless this font
+				// has glyphs of its own already, when the file may be a good one that it cannot take.
+				s.stats.files_rejected++;
+				e.writable = ts->call(SNAME("msdf_cache_glyph_count"), rid).operator int64_t() == 0;
+			}
+		}
+		s.entries.push_back(e);
+	}
+	s.stats.restore_usec += OS::get_singleton()->get_ticks_usec() - t0;
+}
+
+void GlyphCache::note_drawn() {
+	State &s = state();
+	if (s.timer_armed || s.entries.is_empty()) {
+		return;
+	}
+	arm_timer(WRITE_DELAY_SEC);
+}
+
+void GlyphCache::flush() {
+	State &s = state();
+	s.timer_armed = false;
+	TextServer *ts = text_server();
+	const String dir = get_dir();
+	if (!ts || dir.is_empty()) {
+		return;
+	}
+	const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+	bool wrote = false;
+	for (uint32_t i = 0; i < s.entries.size();) {
+		Entry &e = s.entries[i];
+		Ref<FontFile> font = Object::cast_to<FontFile>(ObjectDB::get_instance(e.font));
+		if (font.is_null()) {
+			s.entries.remove_at_unordered(i);
+			continue;
+		}
+		i++;
+		const TypedArray<RID> rids = font->get_rids();
+		if (!e.writable || e.cache >= rids.size()) {
+			continue;
+		}
+		const RID rid = rids[e.cache];
+		const int64_t n = ts->call(SNAME("msdf_cache_glyph_count"), rid);
+		if (n <= e.known_glyphs) {
+			continue;
+		}
+		const PackedByteArray payload = ts->call(SNAME("msdf_cache_export"), rid);
+		if (payload.is_empty()) {
+			continue;
+		}
+		if (!s.pruned) {
+			s.pruned = true;
+			DirAccess::make_dir_recursive_absolute(dir);
+			s.dir_bytes = prune_other_builds(dir);
+		}
+		const Vector<uint8_t> file = pack_file(e.key, payload);
+		int64_t old_bytes = 0;
+		if (FileAccess::exists(e.path)) {
+			Ref<FileAccess> old = FileAccess::open(e.path, FileAccess::READ);
+			old_bytes = old.is_valid() ? (int64_t)old->get_length() : 0;
+		}
+		if (file.is_empty() || s.dir_bytes - old_bytes + file.size() > s.max_dir_bytes) {
+			e.writable = false; // The folder is full: what it holds stays, nothing more is added for this face.
+			continue;
+		}
+		Ref<FileAccess> fa = FileAccess::open(e.path, FileAccess::WRITE);
+		if (fa.is_valid() && fa->store_buffer(file.ptr(), file.size())) {
+			e.known_glyphs = n;
+			s.dir_bytes += file.size() - old_bytes;
+			s.stats.files_written++;
+			s.stats.bytes_written += file.size();
+			wrote = true;
+			print_verbose(vformat("html_ui: %d MSDF glyphs kept in %s (%d bytes).", n, e.path, file.size()));
+		} else {
+			e.writable = false; // The folder cannot be written (a read-only res:// of an export, a browser without storage): stop trying.
+		}
+	}
+	s.stats.save_usec += OS::get_singleton()->get_ticks_usec() - t0;
+	// Looked at again for as long as there are fonts to keep, less often when nothing was new.
+	if (!s.entries.is_empty()) {
+		arm_timer(wrote ? WRITE_DELAY_SEC : IDLE_DELAY_SEC);
+	}
+}
+
+void GlyphCache::release_all() {
+	flush();
+	State &s = state();
+	s.seen.clear();
+	s.entries.clear();
+}
+
+} // namespace HtmlUI
