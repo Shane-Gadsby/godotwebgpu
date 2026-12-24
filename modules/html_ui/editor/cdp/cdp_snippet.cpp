@@ -476,21 +476,23 @@ static bool _validate(const String &p_source, int p_header, int p_lines, CdpSnip
 	if (!editor) {
 		return true;
 	}
-	List<EditorLanguage::ScriptError> errors;
-	if (editor->validate(p_source, String(), &errors, nullptr, nullptr, nullptr)) {
+	LocalVector<EditorLanguage::Diagnostic> diagnostics;
+	if (editor->validate(p_source, String(), &diagnostics, nullptr, nullptr)) {
 		return true;
 	}
 	r_result.state = SNIPPET_COMPILE_ERROR;
-	if (errors.is_empty()) {
-		r_result.message = "The input does not compile.";
-		return false;
-	}
-	const EditorLanguage::ScriptError &e = errors.front()->get();
-	r_result.message = e.message;
-	const int line = e.start_line - p_header;
-	if (line >= 1 && line <= p_lines) {
-		r_result.line = line;
-		r_result.column = MAX(0, e.start_column - 1 - 1); // The tab the line was given.
+	r_result.message = "The input does not compile.";
+	for (const EditorLanguage::Diagnostic &diagnostic : diagnostics) {
+		if (diagnostic.severity != EditorLanguage::DiagnosticSeverity::ERROR || diagnostic.tags.group) {
+			continue;
+		}
+		r_result.message = diagnostic.message;
+		const int line = int(diagnostic.range.start_line) + 1 - p_header; // Ranges are zero based.
+		if (line >= 1 && line <= p_lines) {
+			r_result.line = line;
+			r_result.column = MAX(0, int(diagnostic.range.start_column) - 1); // The tab the line was given.
+		}
+		break;
 	}
 	return false;
 #endif

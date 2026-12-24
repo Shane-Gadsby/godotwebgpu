@@ -52,7 +52,8 @@ class DialogueBarks : public Object {
 		double remaining = 0.0;
 	};
 
-	DialogueRunner *runner = nullptr;
+	// Made on first use: a DialogueRunner is a Node, so one made with the singleton was a stray node in every project (task 811).
+	mutable DialogueRunner *runner = nullptr;
 	Vector<Ref<DialogueResource>> resources;
 	Variant default_context;
 	bool enabled = true;
@@ -69,6 +70,7 @@ class DialogueBarks : public Object {
 
 	void _on_runner_error(const String &p_message, const String &p_file, int p_line);
 	void _ensure_host();
+	DialogueRunner *_get_runner() const;
 	Dictionary _run(const String &p_concept, DialogueActor *p_actor, const Variant &p_context);
 	Dictionary _finish_trace(Dictionary &r_trace, const String &p_reason, const String &p_message);
 	static Variant _position_of(const Variant &p_thing);
@@ -125,7 +127,9 @@ public:
 	void set_host_enabled(bool p_enabled) { host_wanted = p_enabled; }
 
 	void _bark_ended_for_orphans(const Dictionary &p_line);
-	DialogueRunner *get_runner() const { return runner; }
+	DialogueRunner *get_runner() const { return _get_runner(); }
+	// Frees the private runner and what it remembers. The next use makes another. For tests, which share one process.
+	void release_runner();
 
 	DialogueBarks();
 	~DialogueBarks();

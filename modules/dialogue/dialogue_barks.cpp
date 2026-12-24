@@ -47,8 +47,21 @@ DialogueBarks *DialogueBarks::singleton = nullptr;
 
 DialogueBarks::DialogueBarks() {
 	singleton = this;
-	runner = memnew(DialogueRunner);
-	runner->connect("error_raised", callable_mp(this, &DialogueBarks::_on_runner_error));
+}
+
+DialogueRunner *DialogueBarks::_get_runner() const {
+	if (!runner) {
+		runner = memnew(DialogueRunner);
+		runner->connect("error_raised", callable_mp(const_cast<DialogueBarks *>(this), &DialogueBarks::_on_runner_error));
+	}
+	return runner;
+}
+
+void DialogueBarks::release_runner() {
+	if (runner) {
+		memdelete(runner);
+		runner = nullptr;
+	}
 }
 
 DialogueBarks::~DialogueBarks() {
@@ -59,7 +72,7 @@ DialogueBarks::~DialogueBarks() {
 		}
 		memdelete(h);
 	}
-	memdelete(runner);
+	release_runner();
 	if (singleton == this) {
 		singleton = nullptr;
 	}
@@ -343,7 +356,7 @@ Dictionary DialogueBarks::_run(const String &p_concept, DialogueActor *p_actor, 
 			break;
 		}
 	}
-	runner->set_context(ctx);
+	_get_runner()->set_context(ctx);
 
 	// Who could say it: the actor that was asked, or every speaker the pools have a line for (each with the actor nearest the listener).
 	Vector<String> speakers;
@@ -379,11 +392,11 @@ Dictionary DialogueBarks::_run(const String &p_concept, DialogueActor *p_actor, 
 		if (a && listener_at.get_type() != Variant::NIL) {
 			vars["distance"] = a->get_voice_position().distance_to(listener_at);
 		}
-		runner->set_variables(vars);
+		_get_runner()->set_variables(vars);
 		for (const Entry &e : entries) {
 			DialogueRunner::PoolStatus st;
 			const uint32_t before = cands.size();
-			runner->weigh_pool(e.res, e.pool, sp, key, st, cands);
+			_get_runner()->weigh_pool(e.res, e.pool, sp, key, st, cands);
 			Dictionary pd;
 			pd["file"] = e.res->get_path();
 			pd["pool"] = e.pool->name;
@@ -413,7 +426,7 @@ Dictionary DialogueBarks::_run(const String &p_concept, DialogueActor *p_actor, 
 	String blocked_kind;
 	String blocked_detail;
 	while (true) {
-		const int at = runner->select_candidate(cands);
+		const int at = _get_runner()->select_candidate(cands);
 		if (at < 0) {
 			break;
 		}
@@ -459,11 +472,11 @@ Dictionary DialogueBarks::_run(const String &p_concept, DialogueActor *p_actor, 
 
 	DialogueActor *actor = Object::cast_to<DialogueActor>(ObjectDB::get_instance(cand_actor[chosen]));
 	const DialogueRunner::BarkCandidate pick = cands[chosen];
-	Dictionary line = runner->say_candidate(pick, cand_key[chosen]);
+	Dictionary line = _get_runner()->say_candidate(pick, cand_key[chosen]);
 	line["concept"] = p_concept;
 	line["actor"] = cand_key[chosen];
-	runner->set_variables(Dictionary());
-	runner->set_context(Variant());
+	_get_runner()->set_variables(Dictionary());
+	_get_runner()->set_context(Variant());
 	trace["line"] = line;
 	trace["actor"] = actor ? Variant(actor) : Variant();
 	trace["played"] = true;
@@ -499,7 +512,7 @@ void DialogueBarks::stop_actor(DialogueActor *p_actor) {
 
 void DialogueBarks::tick(double p_delta) {
 	clock += p_delta;
-	runner->tick(p_delta);
+	_get_runner()->tick(p_delta);
 	// A copy: a bark that ends can start another from its signal.
 	LocalVector<ObjectID> ids;
 	for (const ObjectID &id : actors) {
@@ -524,24 +537,26 @@ void DialogueBarks::tick(double p_delta) {
 }
 
 void DialogueBarks::set_seed(int64_t p_seed) {
-	runner->set_seed(p_seed);
+	_get_runner()->set_seed(p_seed);
 }
 
 void DialogueBarks::reset() {
-	runner->reset_memory();
+	if (runner) {
+		runner->reset_memory();
+	}
 	history.clear();
 	last_by_concept.clear();
 }
 
 Dictionary DialogueBarks::get_save_state() const {
-	Dictionary d = runner->get_save_state();
+	Dictionary d = _get_runner()->get_save_state();
 	d.erase("variables");
 	return d;
 }
 
 Error DialogueBarks::set_save_state(const Dictionary &p_state) {
-	const Error err = runner->set_save_state(p_state);
-	clock = runner->get_clock();
+	const Error err = _get_runner()->set_save_state(p_state);
+	clock = _get_runner()->get_clock();
 	return err;
 }
 
