@@ -481,5 +481,8 @@
 {"alias": "-webkit-mask-clip", "of": "mask-clip"},
 {"alias": "-webkit-mask-composite", "of": "mask-composite"},
 {"alias": "-webkit-transition", "of": "transition"},
-{"alias": "-webkit-animation", "of": "animation"}
+{"alias": "-webkit-animation", "of": "animation"},
+{"alias": "-webkit-text-decoration", "of": "text-decoration"},
+{"alias": "-webkit-background-clip", "of": "background-clip"},
+{"alias": "-webkit-hyphens", "of": "hyphens"}
 ]}

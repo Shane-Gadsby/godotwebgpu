@@ -564,6 +564,10 @@ public:
 
 // The list of supported properties (generated from style/properties.json by style/css_properties_gen.py).
 bool css_is_supported_property(const StringName &p_name);
+// A property of Chrome (or a vendor prefix of it) that is a hint with nothing for this engine to change: `-webkit-font-smoothing`, `text-size-adjust`,
+// `-webkit-tap-highlight-color`, `print-color-adjust` and the like. It is not supported (css_is_supported_property() is false and the declaration has no
+// effect), but a style sheet that writes it, as every CSS reset and framework does, is not told it was ignored.
+bool css_is_ignored_hint_property(const StringName &p_name);
 Vector<StringName> css_get_supported_properties();
 // The simple pseudo-classes the selector parser accepts (without the colon, in its table's order: `hover`, `-godot-gamepad`, ...), and
 // the values :-godot-device() takes. Tools that list the dialect read these, so a new entry in the parser's table shows up there.
