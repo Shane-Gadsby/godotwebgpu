@@ -691,4 +691,36 @@ TEST_CASE("[Object] RequiredResult") {
 	CHECK_EQ(ref, var);
 }
 
+static void _deep_chain_target() {}
+
+TEST_CASE("[Object] Freeing a long chain of RefCounted objects and callables does not overflow the stack") {
+	const int object_count = ObjectDB::get_object_count();
+	{
+		Variant meta_chain;
+		for (int i = 0; i < 300000; i++) {
+			Ref<RefCounted> link = memnew(RefCounted);
+			link->set_meta("next", meta_chain);
+			meta_chain = link;
+		}
+
+		// Objects, containers and callables holding each other in turn.
+		Variant mixed_chain;
+		for (int i = 0; i < 100000; i++) {
+			Ref<RefCounted> link = memnew(RefCounted);
+			Array held = { callable_mp_static(&_deep_chain_target).bind(mixed_chain) };
+			link->set_meta("next", held);
+			mixed_chain = link;
+		}
+
+		Callable callable_chain = callable_mp_static(&_deep_chain_target);
+		for (int i = 0; i < 300000; i++) {
+			callable_chain = callable_mp_static(&_deep_chain_target).bind(callable_chain);
+		}
+
+		// Release through assignment as well as destruction.
+		callable_chain = Callable();
+	}
+	CHECK_MESSAGE(ObjectDB::get_object_count() == object_count, "Every object in the chains is freed.");
+}
+
 } // namespace TestObject
