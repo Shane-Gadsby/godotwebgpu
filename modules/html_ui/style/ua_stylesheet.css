@@ -353,6 +353,8 @@ input[type=color]::-webkit-color-swatch { display: block; flex: 1 1 auto; min-in
 ::-godot-color-area-handle { display: block; position: absolute; box-sizing: border-box; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 0 2px #000000 }
 ::-godot-color-hue { display: block; position: relative; width: 220px; height: 12px; margin-top: 8px; border-radius: 6px; background-image: linear-gradient(to right, #ff0000, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000); cursor: pointer }
 ::-godot-color-hue-handle { display: block; position: absolute; box-sizing: border-box; top: -2px; width: 16px; height: 16px; margin-left: -8px; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 0 2px #000000 }
+::-godot-color-alpha { display: block; position: relative; width: 220px; height: 12px; margin-top: 8px; border-radius: 6px; cursor: pointer }
+::-godot-color-alpha-handle { display: block; position: absolute; box-sizing: border-box; top: -2px; width: 16px; height: 16px; margin-left: -8px; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 0 2px #000000 }
 ::-godot-color-row { display: flex; align-items: center; margin-top: 8px }
 ::-godot-color-preview { display: block; width: 28px; height: 28px; margin-right: 8px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25) }
 ::-godot-color-hex { display: block; font-family: monospace }

@@ -184,6 +184,7 @@ const Vector<LangElementInfo> &LangCatalog::get_elements() {
 const Vector<LangNameDoc> &LangCatalog::get_global_attributes() {
 	static Vector<LangNameDoc> attributes;
 	if (attributes.is_empty()) {
+		attributes.push_back(doc("file-mode", "On `<input type=file>`: `open` (the default), `save` (a path to write to, which need not exist) or `folder` (a folder, as `webkitdirectory` asks).", get_docs_url("HTML-CSS-UI-Class-HtmlView")));
 		attributes.push_back(doc("hold-duration", "Makes the element hold to confirm, as `-godot-hold-duration` does: it takes the time to hold (`0.8s`).", get_docs_url("HTML-CSS-UI-Class-HtmlView")));
 	}
 	return attributes;
