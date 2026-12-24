@@ -650,6 +650,40 @@ TEST_CASE("[Modules][GDScript][SafeMode] A remembered answer is not carried to a
 		}
 	}
 
+	// Objects the game handed in take turns at one place in the code: the script they share is remembered, and whether
+	// each one was handed in is asked every time.
+	{
+		Ref<RefCounted> third;
+		third.instantiate();
+		third->set_script(api_script);
+		SafeRun safe("extends RefCounted\nvar got = []\nfunc run(list):\n\tfor o in list:\n\t\tgot.append(o.greet())\n\treturn got.size()\n", true);
+		REQUIRE(safe.error == OK);
+		safe.script->safe_mode_grant(handed_in.ptr());
+		safe.script->safe_mode_grant(third.ptr());
+		const Array list = { handed_in, third, handed_in, third, other, handed_in };
+		CHECK(safe.run(list).get_type() == Variant::NIL);
+		CHECK(Array(safe.instance->get("got")).size() == 4);
+		const Array allowed = { third, handed_in, third };
+		CHECK(safe.run(allowed) == Variant(7));
+	}
+	// The same script on objects of two engine classes: what the engine gives the second, its script does not.
+	{
+		Ref<GDScript> wide_script = _plain_script("extends Object\nfunc get_reference_count():\n\treturn 5\n");
+		Object *plain = memnew(Object);
+		plain->set_script(wide_script);
+		Ref<RefCounted> counted;
+		counted.instantiate();
+		counted->set_script(wide_script);
+		SafeRun safe("extends RefCounted\nvar got = []\nfunc run(list):\n\tfor o in list:\n\t\tgot.append(o.get_reference_count())\n\treturn got.size()\n", true);
+		REQUIRE(safe.error == OK);
+		safe.script->safe_mode_grant(plain);
+		safe.script->safe_mode_grant(counted.ptr());
+		const Array list = { plain, plain, counted };
+		CHECK(safe.run(list).get_type() == Variant::NIL);
+		CHECK(Array(safe.instance->get("got")) == Array{ 5, 5 });
+		memdelete(plain);
+	}
+
 	// A plain value first (the guard lets a value through without asking), then an object with a function of that name.
 	{
 		SafeRun safe("extends RefCounted\nvar got = []\nfunc run(b):\n\tfor o in [[1, 2], {}, b]:\n\t\tgot.append(o.size())\n\treturn got\n", true);
@@ -807,9 +841,10 @@ TEST_CASE("[Modules][GDScript][SafeMode] A static type opens nothing") {
 		"var e: Inner = Inner.new()\ne.set_script(null)\nreturn true",
 		"var e: Inner = Inner.new()\nreturn e.script",
 		"var e: Inner = Inner.new()\ne.script = null\nreturn true",
-		// A signal of another object, held in a variable: only the script's own names are vouched for.
+		// A signal of an object the game handed in, held in a variable: only the script's own names are vouched for.
 		"var mine_too: Signal = o.changed\nmine_too.emit()\nreturn true",
-		"var mine_too = o.changed\nmine_too.connect(func(): pass)\nreturn true",
+		"var mine_too = o.changed\nmine_too.emit()\nreturn true",
+		"var mine_too = o.changed\nmine_too.connect(func(): pass, CONNECT_DEFERRED)\nreturn true",
 		// A deferred connection, on the script's own signal too.
 		"mine.connect(func(): hits += 1, CONNECT_DEFERRED)\nreturn true",
 		"mine.connect(func(): hits += 1, 1)\nreturn true",
@@ -821,6 +856,8 @@ TEST_CASE("[Modules][GDScript][SafeMode] A static type opens nothing") {
 		SafeRun safe(_safe_body(body, true, own_head), true);
 		CAPTURE(String(body));
 		REQUIRE(safe.error == OK);
+		// Handed in, so that its signal can be read at all: what is refused is what comes after.
+		safe.script->safe_mode_grant(victim.ptr());
 		CHECK(safe.run(victim).get_type() == Variant::NIL);
 		CHECK(int(victim->get("value")) == 1);
 		List<Object::Connection> connections;

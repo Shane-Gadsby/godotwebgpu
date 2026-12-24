@@ -402,7 +402,7 @@ private:
 	Vector<GDScriptUtilityFunctions::FunctionPtr> gds_utilities;
 	Vector<const MethodBind *> methods;
 	Vector<GDScriptFunction *> lambdas;
-	Vector<uint64_t> safe_guard_caches; // Two words for each guard: the class and the object it last let through.
+	Vector<uint64_t> safe_guard_caches; // Three words for each guard: what it last let through (see `_safe_guard_remembers()`).
 
 	int _code_size = 0;
 	int _default_arg_count = 0;
@@ -474,7 +474,7 @@ private:
 	} profile;
 
 	String _get_call_error(const String &p_where, const Variant **p_argptrs, int p_argcount, const Variant &p_ret, const Callable::CallError &p_err) const;
-	static bool _safe_guard_remembers(const Variant *p_base, const uint64_t *p_cache);
+	static bool _safe_guard_remembers(const GDScript *p_script, const Variant *p_base, const uint64_t *p_cache);
 	String _get_callable_call_error(const String &p_where, const Callable &p_callable, const Variant **p_argptrs, int p_argcount, const Variant &p_ret, const Callable::CallError &p_err) const;
 #endif
 

@@ -660,8 +660,9 @@ void (*type_init_function_table[])(Variant *) = {
 #define METHOD_CALL_ON_FREED_INSTANCE_ERROR(method_pointer) "Cannot call method '" + (method_pointer)->get_name() + "' on a previously freed instance."
 
 // Safe mode: whether a guard already let this object through (`GDScriptSafeMode::check_guard()` filled `p_cache`).
-// Word 0 is the id of a class of the safe script's own file, any instance of which may; word 1 the id of one object.
-_FORCE_INLINE_ bool GDScriptFunction::_safe_guard_remembers(const Variant *p_base, const uint64_t *p_cache) {
+// Word 0 is the id of a class of the safe script's own file, any instance of which may; word 1 the id of one object;
+// word 2 the id of a script of the game's, whose objects may if the game handed them in, which is asked each time.
+_FORCE_INLINE_ bool GDScriptFunction::_safe_guard_remembers(const GDScript *p_script, const Variant *p_base, const uint64_t *p_cache) {
 	const ObjectID id = VariantInternal::get_object_id(p_base);
 	// A reference keeps its object alive; anything else may have been freed since.
 	Object *object = id.is_ref_counted() ? const_cast<Object *>(*VariantInternal::get_object(p_base)) : ObjectDB::get_instance(id);
@@ -675,7 +676,13 @@ _FORCE_INLINE_ bool GDScriptFunction::_safe_guard_remembers(const Variant *p_bas
 	if (instance == nullptr || instance->is_placeholder() || instance->get_language() != GDScriptLanguage::get_singleton()) {
 		return false;
 	}
-	return uint64_t(static_cast<GDScriptInstance *>(instance)->script->get_instance_id()) == p_cache[0];
+	const GDScript *script = static_cast<GDScriptInstance *>(instance)->script.ptr();
+	const uint64_t script_id = uint64_t(script->get_instance_id());
+	if (script_id == p_cache[0]) {
+		return true;
+	}
+	// What the script of a handed in object gives was worked out for an object of the script's own engine class.
+	return script_id == p_cache[2] && script->native.is_valid() && object->get_class_name() == script->native->get_name() && p_script->safe_mode_is_granted(object);
 }
 
 Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state) {
@@ -4365,7 +4372,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				bool safe_known = false;
 				switch (safe_base->get_type()) {
 					case Variant::OBJECT:
-						safe_known = _safe_guard_remembers(safe_base, safe_cache);
+						safe_known = _safe_guard_remembers(_script, safe_base, safe_cache);
 						break;
 					case Variant::CALLABLE:
 						safe_known = (safe_flags & GDScriptSafeMode::GUARD_CALLABLE) != 0;
