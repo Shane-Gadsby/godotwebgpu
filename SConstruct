@@ -903,7 +903,9 @@ else:
             env.AppendUnique(LINKFLAGS=["-Wl,-S", "-Wl,-x", "-Wl,-dead_strip"])
         elif methods.using_emcc(env):
             # Emscripten can use separate -s for build options, so pass the alias directly to the linker.
-            env.AppendUnique(LINKFLAGS=["-Wl,-s"])
+            # KEEP_NAMES=1 keeps the name section (with linkflags="--profiling-funcs") for function-level profiles of a web template.
+            if not os.environ.get("KEEP_NAMES"):
+                env.AppendUnique(LINKFLAGS=["-Wl,-s"])
         else:
             env.AppendUnique(LINKFLAGS=["-s"])
 
