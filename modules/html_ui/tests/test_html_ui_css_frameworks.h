@@ -193,4 +193,48 @@ TEST_CASE("[HtmlUI][Frameworks] will-change is taken, and naming a property that
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Frameworks] clip: rect() clips an absolutely positioned box, its drawing and where it can be hit (Pico's visually-hidden rule)") {
+	HtmlView *view = make_view("<style>body { margin: 0; } .p { position: absolute; left: 0; top: 0; width: 90px; height: 90px; }"
+							   "#a { clip: rect(0, 40px, 30px, 10px); z-index: 2; } #b { left: 100px; clip: rect(0, 0, 0, 0); z-index: 2; } #c { left: 200px; clip: auto; z-index: 2; } #d { left: 300px; clip: rect(auto, 50px, auto, auto); z-index: 2; } #e { position: static; clip: rect(0, 0, 0, 0); width: 20px; height: 20px; margin-top: 150px; }</style>"
+							   "<div class=p id=a></div><div class=p id=b></div><div class=p id=c></div><div class=p id=d></div><div id=e></div>");
+	CHECK_EQ(count_kind(view, "unknown_property"), 0);
+	CHECK_EQ(count_kind(view, "invalid_value"), 0);
+	CHECK_EQ(style_of(view, "a", "clip"), "rect(0px, 40px, 30px, 10px)");
+	CHECK_EQ(style_of(view, "c", "clip"), "auto");
+	CHECK_EQ(style_of(view, "d", "clip"), "rect(auto, 50px, auto, auto)");
+	CHECK_EQ(style_of(view, "e", "clip"), "rect(0px, 0px, 0px, 0px)"); // kept as written for a box it does not apply to
+	CHECK_EQ(style_of(view, "a", "clip-path"), "none"); // what clips is not the author's clip-path
+	auto hit = [&](float p_x, float p_y) {
+		Ref<HtmlElement> el = view->get_element_at_point(Vector2(p_x, p_y));
+		return el.is_valid() ? el->get_id() : String("<none>");
+	};
+	CHECK_EQ(hit(20, 10), "a"); // inside rect(0, 40px, 30px, 10px)
+	CHECK_NE(hit(5, 10), "a"); // left of it
+	CHECK_NE(hit(50, 10), "a"); // right of it
+	CHECK_NE(hit(20, 50), "a"); // below it
+	CHECK_NE(hit(110, 10), "b"); // rect(0, 0, 0, 0): nothing of it
+	CHECK_EQ(hit(210, 10), "c");
+	CHECK_EQ(hit(310, 80), "d"); // auto top, bottom and left: the whole box up to 50px
+	CHECK_NE(hit(360, 80), "d");
+	CHECK_EQ(hit(10, 160), "e"); // clip does not apply to a box that is not positioned
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Frameworks] stretch and -webkit-fill-available sizes fill the containing block (daisyUI's max-block-size: stretch)") {
+	HtmlView *view = make_view("<style>body { margin: 0; } .cb { float: left; width: 200px; height: 100px; position: relative; clear: left; } .i { margin: 3px 7px 5px 11px; padding: 4px 6px; border: 2px solid; }"
+							   "#a { display: inline-block; width: stretch; } #b { height: stretch; } #c { max-height: -webkit-fill-available; height: 500px; } #d { position: absolute; left: 10px; right: 20px; width: stretch; height: 10px; }"
+							   "#e { width: stretch; box-sizing: border-box; display: inline-block; } #f { min-height: stretch; height: 5px; }</style>"
+							   "<div class=cb><div class=i id=a>x</div></div><div class=cb><div class=i id=b>x</div></div><div class=cb><div class=i id=c>x</div></div>"
+							   "<div class=cb><div class=i id=d>x</div></div><div class=cb><div class=i id=e>x</div></div><div class=cb><div class=i id=f>x</div></div>");
+	CHECK_EQ(count_kind(view, "invalid_value"), 0);
+	auto size = [&](const String &p_id) { return view->get_element_by_id(p_id)->get_bounding_rect().size; };
+	CHECK_EQ(size("a"), Size2(182, size("a").height)); // 200 less the margins 11 and 7
+	CHECK_EQ(size("b").height, 92); // 100 less 3 and 5: the parent is a float, so none of the margins collapse
+	CHECK_EQ(size("c").height, 92);
+	CHECK_EQ(size("d").width, 152); // 200 less the insets 10 and 20 and the margins 11 and 7
+	CHECK_EQ(size("e").width, 182);
+	CHECK_EQ(size("f").height, 92);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUICssFrameworks

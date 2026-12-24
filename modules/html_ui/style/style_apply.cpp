@@ -724,6 +724,12 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 	case prop: \
 		to.field = from.field; \
 		return;
+// A size that may be `stretch`: the Length and the bit that says it was written so (RareStyle::stretch_sizes).
+#define CPS(prop, field, bit) \
+	case prop: \
+		to.field = from.field; \
+		to.set_rare(&RareStyle::stretch_sizes, (uint8_t)((to.rare().stretch_sizes & ~(bit)) | (from.rare().stretch_sizes & (bit)))); \
+		return;
 // The members that are in RareStyle: a style with no record that is given the initial value stays without one.
 #define RP(prop, field) \
 	case prop: \
@@ -738,12 +744,12 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_FLOW_TOLERANCE, flow_tolerance)
 			CP(CSS_PROP_POSITION, position)
 			CP(CSS_PROP_BOX_SIZING, box_sizing)
-			CP(CSS_PROP_WIDTH, width)
-			CP(CSS_PROP_HEIGHT, height)
-			CP(CSS_PROP_MIN_WIDTH, min_width)
-			CP(CSS_PROP_MIN_HEIGHT, min_height)
-			CP(CSS_PROP_MAX_WIDTH, max_width)
-			CP(CSS_PROP_MAX_HEIGHT, max_height)
+			CPS(CSS_PROP_WIDTH, width, STRETCH_WIDTH)
+			CPS(CSS_PROP_HEIGHT, height, STRETCH_HEIGHT)
+			CPS(CSS_PROP_MIN_WIDTH, min_width, STRETCH_MIN_WIDTH)
+			CPS(CSS_PROP_MIN_HEIGHT, min_height, STRETCH_MIN_HEIGHT)
+			CPS(CSS_PROP_MAX_WIDTH, max_width, STRETCH_MAX_WIDTH)
+			CPS(CSS_PROP_MAX_HEIGHT, max_height, STRETCH_MAX_HEIGHT)
 		case CSS_PROP_ASPECT_RATIO:
 			to.aspect_ratio = from.aspect_ratio;
 			to.aspect_ratio_auto = from.aspect_ratio_auto;
@@ -2261,6 +2267,28 @@ namespace {
 // properties; a property it leaves out is still found by css_apply_longhand_search(), only slower and with every group compiled, so a new
 // `case` goes into any group function and its label into the dispatcher in the impl.
 
+// width, height, min-* and max-*: a length, or `stretch` (also -webkit-fill-available and -moz-available), which fills the containing block. It is kept as a bit
+// and the Length stays at auto (none for max-*): css_style_finalize() works the size out once the margins and insets are known (style_stretch_sizes()).
+static bool parse_size_or_stretch(TokenReader &r, const StyleContext &ctx, ComputedStyle &s, Length &r_out, int p_flags, uint8_t p_bit) {
+	const CssToken *k = r.peek();
+	if (k && k->type == CSS_TOKEN_IDENT && (css_ascii_eq(k->value, "stretch") || css_ascii_eq(k->value, "-webkit-fill-available") || css_ascii_eq(k->value, "-moz-available"))) {
+		r.next();
+		if (!r.at_end()) {
+			return false;
+		}
+		r_out = Length::make((p_flags & LP_NONE) ? Length::NONE : Length::AUTO);
+		s.set_rare(&RareStyle::stretch_sizes, (uint8_t)(s.rare().stretch_sizes | p_bit));
+		return true;
+	}
+	if (!css_parse_length_percentage(r, ctx, r_out, p_flags) || !r.at_end()) {
+		return false;
+	}
+	if (s.rare().stretch_sizes & p_bit) {
+		s.set_rare(&RareStyle::stretch_sizes, (uint8_t)(s.rare().stretch_sizes & ~p_bit));
+	}
+	return true;
+}
+
 _NO_INLINE_ int css_apply_longhand_group0(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
 	int v = 0;
 	switch (p) {
@@ -2279,17 +2307,17 @@ _NO_INLINE_ int css_apply_longhand_group0(CssProp p, TokenReader &r, const Style
 			s.box_sizing = (BoxSizing)v;
 			return true;
 		case CSS_PROP_WIDTH:
-			return css_parse_length_percentage(r, ctx, s.width, LP_AUTO | LP_CONTENT_KEYWORDS | LP_FIT_CONTENT_FUNCTION | LP_NON_NEGATIVE) && r.at_end();
+			return parse_size_or_stretch(r, ctx, s, s.width, LP_AUTO | LP_CONTENT_KEYWORDS | LP_FIT_CONTENT_FUNCTION | LP_NON_NEGATIVE, STRETCH_WIDTH);
 		case CSS_PROP_HEIGHT:
-			return css_parse_length_percentage(r, ctx, s.height, LP_AUTO | LP_CONTENT_KEYWORDS | LP_FIT_CONTENT_FUNCTION | LP_NON_NEGATIVE) && r.at_end();
+			return parse_size_or_stretch(r, ctx, s, s.height, LP_AUTO | LP_CONTENT_KEYWORDS | LP_FIT_CONTENT_FUNCTION | LP_NON_NEGATIVE, STRETCH_HEIGHT);
 		case CSS_PROP_MIN_WIDTH:
-			return css_parse_length_percentage(r, ctx, s.min_width, LP_AUTO | LP_CONTENT_KEYWORDS | LP_FIT_CONTENT_FUNCTION | LP_NON_NEGATIVE) && r.at_end();
+			return parse_size_or_stretch(r, ctx, s, s.min_width, LP_AUTO | LP_CONTENT_KEYWORDS | LP_FIT_CONTENT_FUNCTION | LP_NON_NEGATIVE, STRETCH_MIN_WIDTH);
 		case CSS_PROP_MIN_HEIGHT:
-			return css_parse_length_percentage(r, ctx, s.min_height, LP_AUTO | LP_CONTENT_KEYWORDS | LP_FIT_CONTENT_FUNCTION | LP_NON_NEGATIVE) && r.at_end();
+			return parse_size_or_stretch(r, ctx, s, s.min_height, LP_AUTO | LP_CONTENT_KEYWORDS | LP_FIT_CONTENT_FUNCTION | LP_NON_NEGATIVE, STRETCH_MIN_HEIGHT);
 		case CSS_PROP_MAX_WIDTH:
-			return css_parse_length_percentage(r, ctx, s.max_width, LP_NONE | LP_CONTENT_KEYWORDS | LP_FIT_CONTENT_FUNCTION | LP_NON_NEGATIVE) && r.at_end();
+			return parse_size_or_stretch(r, ctx, s, s.max_width, LP_NONE | LP_CONTENT_KEYWORDS | LP_FIT_CONTENT_FUNCTION | LP_NON_NEGATIVE, STRETCH_MAX_WIDTH);
 		case CSS_PROP_MAX_HEIGHT:
-			return css_parse_length_percentage(r, ctx, s.max_height, LP_NONE | LP_CONTENT_KEYWORDS | LP_FIT_CONTENT_FUNCTION | LP_NON_NEGATIVE) && r.at_end();
+			return parse_size_or_stretch(r, ctx, s, s.max_height, LP_NONE | LP_CONTENT_KEYWORDS | LP_FIT_CONTENT_FUNCTION | LP_NON_NEGATIVE, STRETCH_MAX_HEIGHT);
 		case CSS_PROP_ASPECT_RATIO: {
 			bool has_auto = r.accept_ident("auto");
 			if (r.at_end()) {
@@ -5687,7 +5715,95 @@ void css_apply_font_size_keyword(ComputedStyle &s, int p_keyword, float p_scale)
 	s.font_size = (is_mono ? mono[p_keyword] : FONT_SIZE_TABLE[p_keyword]) * p_scale;
 }
 
+// The sizes written `stretch`: what Chrome 159 measures is that the margin box fills the containing block, less the insets of an absolutely positioned box, and that a
+// block-level box in normal flow counts a vertical margin only where it cannot collapse with its parent's (the parent makes a formatting context, or has a padding or border on
+// that side; the bottom margin of the last child never collapses into a parent that has a height, yet Chrome still leaves it out then). That is a percentage and an offset, so it becomes one: the
+// size the box would have written as calc(100% - margins - insets), less its padding and border for box-sizing: content-box. A percentage margin or padding counts on the
+// width axis only (on the height axis it would be a percentage of the width).
+static void style_stretch_sizes(ComputedStyle &s, const ComputedStyle *p_parent) {
+	const uint8_t bits = s.rare().stretch_sizes;
+	const bool out_of_flow = s.position == POSITION_ABSOLUTE || s.position == POSITION_FIXED;
+	const bool item = p_parent && (p_parent->display == DISPLAY_FLEX || p_parent->display == DISPLAY_INLINE_FLEX || p_parent->display == DISPLAY_GRID || p_parent->display == DISPLAY_INLINE_GRID);
+	const bool in_flow_block = !out_of_flow && !item && s.float_side == 0 && (s.display == DISPLAY_BLOCK || s.display == DISPLAY_LIST_ITEM || s.display == DISPLAY_FLOW_ROOT || s.display == DISPLAY_TABLE);
+	const bool content_box = s.box_sizing == BOX_SIZING_CONTENT_BOX;
+	for (int axis = 0; axis < 2; axis++) {
+		// axis 0: width (margin and inset 3 left, 1 right), axis 1: height (0 top, 2 bottom)
+		const int a = axis == 0 ? 3 : 0;
+		const int b = axis == 0 ? 1 : 2;
+		float px = 0.0f;
+		float percent = 100.0f;
+		auto take = [&](const Length &l) {
+			if (l.kind != Length::FIXED) {
+				return; // auto counts as 0
+			}
+			px -= l.calc.is_valid() ? l.resolve(0.0f) : l.px;
+			if (axis == 0 && l.calc.is_null()) {
+				percent -= l.percent;
+			}
+		};
+		if (axis == 0 || !in_flow_block) {
+			take(s.margin[a]);
+			take(s.margin[b]);
+		} else if (p_parent) {
+			// a block in normal flow: top is `a` (0), bottom is `b` (2)
+			const ComputedStyle &pp = *p_parent;
+			const bool parent_root = pp.position == POSITION_ABSOLUTE || pp.position == POSITION_FIXED || pp.float_side != 0 || pp.display == DISPLAY_INLINE_BLOCK || pp.display == DISPLAY_FLOW_ROOT || pp.display == DISPLAY_TABLE_CELL || pp.display == DISPLAY_TABLE_CAPTION ||
+					(pp.overflow_x != OVERFLOW_VISIBLE && pp.overflow_x != OVERFLOW_CLIP) || (pp.overflow_y != OVERFLOW_VISIBLE && pp.overflow_y != OVERFLOW_CLIP) || (pp.used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) != 0;
+			const bool top_blocked = parent_root || pp.border_width[0] > 0.0f || (pp.padding[0].kind == Length::FIXED && (pp.padding[0].px > 0.0f || pp.padding[0].percent > 0.0f));
+			const bool bottom_blocked = parent_root || pp.border_width[2] > 0.0f || (pp.padding[2].kind == Length::FIXED && (pp.padding[2].px > 0.0f || pp.padding[2].percent > 0.0f));
+			if (top_blocked) {
+				take(s.margin[a]);
+			}
+			if (bottom_blocked) {
+				take(s.margin[b]);
+			}
+		}
+		if (out_of_flow) {
+			take(s.inset[a]);
+			take(s.inset[b]);
+		}
+		if (content_box) {
+			take(s.padding[a]);
+			take(s.padding[b]);
+			px -= s.border_width[a] + s.border_width[b];
+		}
+		Length size;
+		size.px = px;
+		size.percent = percent;
+		const uint8_t kinds[3] = { axis == 0 ? (uint8_t)STRETCH_WIDTH : (uint8_t)STRETCH_HEIGHT, axis == 0 ? (uint8_t)STRETCH_MIN_WIDTH : (uint8_t)STRETCH_MIN_HEIGHT, axis == 0 ? (uint8_t)STRETCH_MAX_WIDTH : (uint8_t)STRETCH_MAX_HEIGHT };
+		Length *fields[3] = { axis == 0 ? &s.width : &s.height, axis == 0 ? &s.min_width : &s.min_height, axis == 0 ? &s.max_width : &s.max_height };
+		for (int i = 0; i < 3; i++) {
+			if (bits & kinds[i]) {
+				*fields[i] = size;
+			}
+		}
+	}
+}
+
 void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_is_root) {
+	if (s.rare_box.is_valid() && s.rare().stretch_sizes) {
+		style_stretch_sizes(s, p_parent);
+	}
+	if (s.rare_box.is_valid() && s.rare().clip_rect.set && (s.position == POSITION_ABSOLUTE || s.position == POSITION_FIXED) && (s.rare().clip_path.kind == ClipPath::NONE || s.rare().clip_path_synthetic)) {
+		// `clip: rect()` clips an absolutely positioned box and what is in it, at offsets from its border box: the same as the clip-path inset() with the right and bottom
+		// offsets taken from the far edges. (An author's own clip-path wins: both apply in Chrome, and the pair is rare.)
+		const ClipRect &c = s.rare().clip_rect;
+		ClipPath cp;
+		cp.kind = ClipPath::SHAPE;
+		cp.shape.kind = BasicShape::INSET;
+		cp.shape.edge[0] = c.auto_edge[0] ? Length::make_px(0) : Length::make_px(c.px[0]);
+		cp.shape.edge[3] = c.auto_edge[3] ? Length::make_px(0) : Length::make_px(c.px[3]);
+		for (int i = 1; i <= 2; i++) {
+			Length far_edge = Length::make_percent(0);
+			if (!c.auto_edge[i]) {
+				far_edge.px = -c.px[i];
+				far_edge.percent = 100.0f;
+			}
+			cp.shape.edge[i] = far_edge;
+		}
+		s.set_rare(&RareStyle::clip_path, cp);
+		s.set_rare(&RareStyle::clip_path_synthetic, true);
+	}
 	for (int i = 0; i < 4; i++) {
 		if (s.border_style[i] == BORDER_NONE || s.border_style[i] == BORDER_HIDDEN) {
 			s.border_width[i] = 0.0f;

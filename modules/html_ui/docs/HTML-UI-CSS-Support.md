@@ -108,6 +108,12 @@ does not have are listed under [Not supported](#not-supported).
 `object-position`, `contain`, `content-visibility` (`auto` skips the layout and paint of what is off screen), and
 `contain-intrinsic-size`.
 
+`width`, `height`, `min-*` and `max-*` (and the logical `inline-size` and `block-size` forms) take `stretch`, and its old spelling `-webkit-fill-available`, which makes the
+margin box fill the containing block: `max-block-size: stretch` caps a panel at the height of its container. For an absolutely positioned box the insets come off too,
+and a block in normal flow counts a top or bottom margin only where it cannot collapse with its parent's, as Chrome does. Where the container has no definite height, `stretch`
+on `height` is `auto` and on `max-height` is `none`. `clip: rect(top, right, bottom, left)` clips an absolutely positioned box and its content to the rectangle (each edge a
+length or `auto`, measured from the border box's corner), which is how a "visually hidden" utility hides text that a screen reader still reads. On any other box it has no effect.
+
 Percentages, `auto` margins (centring), negative margins and margin collapsing work as in Chrome. Sticky boxes stick to
 their nearest scroll container, or to the view.
 
