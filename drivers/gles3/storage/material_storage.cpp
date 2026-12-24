@@ -2807,8 +2807,8 @@ static void bind_uniforms_generic(const Vector<RID> &p_textures, const Vector<Sh
 			}
 
 			// GL keeps filter and repeat on the texture object, so a canvas batch's own texture read through a uniform as well has
-			// only one pair: the batch's, which is bound after this. Setting the uniform's too changed them twice every batch, and
-			// each change holds up the GPU (board task 825); the next batch of the same texture also kept the uniform's.
+			// only one pair: the batch's, which is bound after this. With the uniform's set here, a next batch of the same texture
+			// (not rebound) drew with them.
 			if (p_base_texture.is_null() || textures[ti] != p_base_texture) {
 				texture->gl_set_filter(filter_mapping[int(texture_uniform.filter)]);
 				texture->gl_set_repeat(repeat_mapping[int(texture_uniform.repeat)]);
