@@ -118,7 +118,7 @@ def generate_properties(json_path, out_path):
     )
 
     flat = []
-    w("static const CssPropertyInfo css_property_table[CSS_PROP_COUNT] = {\n")
+    w("inline const CssPropertyInfo css_property_table[CSS_PROP_COUNT] = {\n")
     for p in ordered:
         if "shorthand" in p:
             start = len(flat)

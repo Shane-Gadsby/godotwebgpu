@@ -33,6 +33,7 @@
 		[/gdscript]
 		[/codeblocks]
 		From the command line: [code]godot --headless --dialogue-check --fuzz 300[/code]. The Dialogue editor has a Coverage tab, and tints the graph.
+		[b]Note:[/b] Only in the editor build: an export template does not have this class, to keep it out of a web game's download, and a script that names it does not run in an exported game.
 	</description>
 	<tutorials>
 	</tutorials>
