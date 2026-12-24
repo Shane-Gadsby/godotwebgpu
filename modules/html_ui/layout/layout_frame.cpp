@@ -431,9 +431,13 @@ void FlowCtx::map_frame_subtree(BoxId p_root, const FrameXf &p_xf) {
 			const bool was_x = f.baseline_x;
 			if (f.central) {
 				bool unused = false;
-				p_xf.baseline(f.alpha_baseline, was_x, f.alpha_baseline, unused);
+				float alpha = f.alpha_baseline();
+				p_xf.baseline(alpha, was_x, alpha, unused);
+				f.set_alpha_baseline(alpha);
 			}
-			p_xf.baseline(f.baseline, was_x, f.baseline, f.baseline_x);
+			bool now_x = f.baseline_x;
+			p_xf.baseline(f.baseline, was_x, f.baseline, now_x);
+			f.baseline_x = now_x;
 		}
 		for (int i = 0; i < bx.hidden_text.size(); i++) {
 			bx.hidden_text.write[i].rect = p_xf.rect(bx.hidden_text[i].rect);

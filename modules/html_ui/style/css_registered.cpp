@@ -739,31 +739,67 @@ bool css_value_has_font_relative_units(const CssTokenList &p_value) {
 	return false;
 }
 
-void css_syntax_interpolate(const CssSyntax &p_syntax, const CssTokenList &p_from, const CssTokenList &p_to, double p_t, const Color &p_current, CssTokenList &r_out) {
-	auto discrete = [&]() {
-		r_out = p_t < 0.5 ? p_from : p_to;
-	};
+struct CssSyntaxLerp::Data {
+	bool discrete = true; // the pair does not mix: the first of the two before the halfway, the second after
+	CssTokenList from;
+	CssTokenList to;
+	RegValue a;
+	RegValue b;
+	bool transform = false; // the matched alternative is a transform function or list: its raw items mix through the transform lists
+};
+
+static SafeNumeric<uint64_t> syntax_lerp_sets;
+
+uint64_t css_syntax_lerp_set_count() {
+	return syntax_lerp_sets.get();
+}
+
+CssSyntaxLerp::CssSyntaxLerp() {
+	data = memnew(Data);
+}
+
+CssSyntaxLerp::~CssSyntaxLerp() {
+	memdelete(data);
+}
+
+void CssSyntaxLerp::set(const CssSyntax &p_syntax, const CssTokenList &p_from, const CssTokenList &p_to) {
+	data->from = p_from;
+	data->to = p_to;
+	data->discrete = true;
 	if (p_syntax.universal) {
-		discrete();
 		return;
 	}
+	syntax_lerp_sets.increment();
 	ComputedStyle scratch;
-	scratch.color = p_current;
 	StyleContext ctx = scratch_context(scratch);
 	RegValue a, b;
 	if (!match_syntax(p_syntax, p_from, ctx, a) || !match_syntax(p_syntax, p_to, ctx, b) || a.component != b.component || a.items.size() != b.items.size()) {
+		return;
+	}
+	const CssSyntaxComponent::Type type = p_syntax.components[a.component].type;
+	data->transform = type == CssSyntaxComponent::TRANSFORM_FUNCTION || type == CssSyntaxComponent::TRANSFORM_LIST;
+	data->a = a;
+	data->b = b;
+	data->discrete = false;
+}
+
+void CssSyntaxLerp::at(double p_t, const Color &p_current, CssTokenList &r_out) const {
+	const Data &d = *data;
+	auto discrete = [&]() {
+		r_out = p_t < 0.5 ? d.from : d.to;
+	};
+	if (d.discrete) {
 		discrete();
 		return;
 	}
 	RegValue out;
-	out.component = a.component;
-	out.multiplier = a.multiplier;
-	for (int i = 0; i < a.items.size(); i++) {
-		if (a.items[i].kind == RegItem::RAW) {
-			const CssSyntaxComponent::Type type = p_syntax.components[a.component].type;
-			if (type == CssSyntaxComponent::TRANSFORM_FUNCTION || type == CssSyntaxComponent::TRANSFORM_LIST) {
+	out.component = d.a.component;
+	out.multiplier = d.a.multiplier;
+	for (int i = 0; i < d.a.items.size(); i++) {
+		if (d.a.items[i].kind == RegItem::RAW) {
+			if (d.transform) {
 				String text;
-				if (!lerp_transform_raw(a.items[i].raw, b.items[i].raw, p_t, text)) {
+				if (!lerp_transform_raw(d.a.items[i].raw, d.b.items[i].raw, p_t, text)) {
 					discrete();
 					return;
 				}
@@ -777,13 +813,20 @@ void css_syntax_interpolate(const CssSyntax &p_syntax, const CssTokenList &p_fro
 			return;
 		}
 		bool ok = true;
-		out.items.push_back(lerp_item(a.items[i], b.items[i], p_t, p_current, ok));
+		out.items.push_back(lerp_item(d.a.items[i], d.b.items[i], p_t, p_current, ok));
 		if (!ok) {
 			discrete();
 			return;
 		}
 	}
 	tokens_from_text(value_text(out, true), r_out);
+}
+
+void css_syntax_interpolate(const CssSyntax &p_syntax, const CssTokenList &p_from, const CssTokenList &p_to, double p_t, const Color &p_current, CssTokenList &r_out) {
+	Ref<CssSyntaxLerp> lerp;
+	lerp.instantiate();
+	lerp->set(p_syntax, p_from, p_to);
+	lerp->at(p_t, p_current, r_out);
 }
 
 } // namespace HtmlUI

@@ -760,6 +760,17 @@ not the numbers.
    `rem`, `calc()`, `var()`, `currentcolor` or `inherit`) is not built again when something else about its element restyles it, and an
    animation that has ended (`forwards`) or is paused is not ticked until something touches it. `element.animate()` on opacity, colours,
    lengths, `transform`, `translate`, `rotate`, `scale`, filters, shadows and radii is ticked in place, like a CSS animation of them..
+   An animated custom property is as cheap. The keyframes of an animated `--name` are kept across restyles when their values are plain (numbers,
+   px, `%`, hex colours, no `var()` or `em`). How a pair of values mixes (the syntax of a registered `@property`, or for a `--shader-*` uniform with
+   no `@property` the first of number, length, percentage and colour that both values fit) is worked out once for the pair, not on every frame, and
+   a tick compares the new values with the last as tokens, not as text. A `--shader-*` uniform that animates on an element with no element inside
+   it and no `::before` or `::after`, and that none of the element's own declarations reads through `var()`, is written into the element's style
+   and the element repaints: no style pass (10 elements, 10 restyled a frame, now 0; 840 heap allocations a frame, from 2,370, with another
+   custom property beside it that keeps the pass). A uniform on an element with children, a `var()` of it, or an animated custom property
+   that is not a uniform beside it still restyles the element every frame. The lists of an animated `transform`, `filter`, `box-shadow` and
+   `text-shadow` are made in one block each tick (10 animated elements: 51 heap allocations a frame, now 41). A scroll-driven animation
+   (`animation-timeline: scroll()`, `view()`, a named timeline) finds its scroller once, until the tree, a style or the layout changes
+   (200 rows with a `view()` timeline: 400 ancestors walked each scrolled frame, now 0).
 4. Notify the narrowest path: `"items[500].n"` took 0.05 ms, `"items"` or `""` 0.35 ms.
 5. Style by class, or give equal elements the same `style` text: equal elements share one computed style. 1,000 cells held 0.05 MB of styles
    either way, but 11.8 MB and three times the first layout when each `style` differed (`--i: 1`, `--i: 2`...). An element a script writes to
@@ -883,7 +894,11 @@ not the numbers.
     had keeps them: its lines and fragments are moved, not made again (`ParagraphKeep`, `keep_paragraph()`), and the arrays a paragraph and its
     lines fill are kept by the layout engine and cleared, not allocated each time. `HtmlUI::text_work()` counts the shapings, cut
     lines, in-place digit writes, locale lookups and the paragraphs broken and kept, for a test that must show a page does none of them.
-    (Tasks 706, 707 and 710.)
+    A `TextFragment` is 56 bytes (88 before): the fields only ruby, vertical text, `text-combine-upright`, `text-overflow` and `::first-line`
+    set (`combine_scale`, `alpha_baseline`, `inset`, `unclipped_width`, `style`) sit in a record a fragment points to when it has one, and are
+    read and set through accessors (`f.inset()`, `f.set_inset()`); a `static_assert` holds the size, so a new field that most fragments leave at
+    its default goes in `TextFragmentRare`. A line cut from a paragraph no longer gets a HarfBuzz buffer or a script iterator (both are made
+    when something shapes it). (Tasks 706, 707 and 710.)
 
 15. Events (task 721): the view builds a DOM event only when something could see it: a listener of that type on any element, an `on:<type>`
     attribute anywhere in the page, or a connection to `HtmlView.html_event`. Before, only the mouse path asked; `scroll`, `scrollend`,

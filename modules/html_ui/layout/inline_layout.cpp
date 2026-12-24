@@ -2544,7 +2544,7 @@ bool keep_paragraph(FlowCtx &p_ctx, BoxId p_root, const Ifc &p_ifc, float p_widt
 				TextFragment &f = bx.text_fragments.write[i];
 				f.rect.position += delta;
 				f.baseline += f.baseline_x ? delta.x : delta.y;
-				f.alpha_baseline += f.baseline_x ? delta.x : delta.y;
+				f.shift_alpha_baseline(f.baseline_x ? delta.x : delta.y);
 			}
 			for (int i = 0; i < bx.hidden_text.size(); i++) {
 				bx.hidden_text.write[i].rect.position += delta;
@@ -2722,11 +2722,11 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 	auto set_vertical_fields = [&](TextFragment &r_frag, float p_baseline, const ComputedStyle &p_style) {
 		r_frag.flow = ifc.frame;
 		r_frag.orientation = p_style.text_orientation;
-		r_frag.alpha_baseline = p_baseline;
+		r_frag.set_alpha_baseline(p_baseline);
 		if (ifc.central) {
 			const FontMetricsPx fm = font_metrics(p_style);
 			r_frag.central = true;
-			r_frag.alpha_baseline = p_baseline + (ifc.frame == FRAME_LR ? -1.0f : 1.0f) * (fm.ascent - fm.descent) / 2.0f;
+			r_frag.set_alpha_baseline(p_baseline + (ifc.frame == FRAME_LR ? -1.0f : 1.0f) * (fm.ascent - fm.descent) / 2.0f);
 		}
 	};
 
@@ -4529,15 +4529,15 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						set_vertical_fields(f, by, it.style ? *it.style : st(p.box));
 						f.text_start = p_lo - it.start + it.box_offset;
 						f.text_end = p_hi - it.start + it.box_offset;
-						f.style = it.style;
+						f.set_style(it.style);
 						f.ellipsis = p_ellipsis;
 						f.ellipsis_leading = p_ellipsis && p.ell_leading;
 						if (it.combine) {
 							f.combined = true;
-							f.combine_scale = combine_scale_of(it);
+							f.set_combine_scale(combine_scale_of(it));
 						}
 						f.clamped = clamp_lines > 0 && li >= clamp_lines;
-						f.unclipped_width = p_ellipsis && p.full_w > 0.0f ? MAX(p.full_w, ceil_lu(p_w)) : 0.0f; // only a cut line has a clipped part to report (a clamped line that fits its ellipsis is cut by nothing)
+						f.set_unclipped_width(p_ellipsis && p.full_w > 0.0f ? MAX(p.full_w, ceil_lu(p_w)) : 0.0f); // only a cut line has a clipped part to report (a clamped line that fits its ellipsis is cut by nothing)
 						tb.text_fragments.push_back(f);
 						Rect2 *u = text_union.getptr(p.box);
 						if (u) {
@@ -4602,7 +4602,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							set_vertical_fields(hf, by, it.style ? *it.style : st(p.box));
 							hf.text_start = main_hi - it.start + it.box_offset;
 							hf.text_end = main_hi - it.start + it.box_offset;
-							hf.style = it.style;
+							hf.set_style(it.style);
 							hf.clamped = clamp_lines > 0 && li >= clamp_lines;
 							tb.text_fragments.push_back(hf);
 							Rect2 *hu = text_union.getptr(p.box);

@@ -279,6 +279,12 @@ public:
 		uint64_t keyframe_builds = 0; // Keyframe styles built (anim_build_keyframe()).
 		uint64_t segment_builds = 0; // Per-property keyframe segment lists built.
 		uint64_t entries_ticked = 0; // Entries of the animation map animate() took a tick of.
+		// Task 686, the second round (VAL-4, VAL-9): the cost of an animated custom property.
+		uint64_t custom_lerp_builds = 0; // Pairs of values of a custom property matched against their syntax (CssSyntaxLerp made).
+		uint64_t custom_lerp_ticks = 0; // Values of a custom property mixed from a pair matched before.
+		uint64_t custom_serialisations = 0; // Custom values written out as text to be compared.
+		uint64_t custom_restyles = 0; // Ticks that sent an element to the style pass because a custom property moved.
+		uint64_t custom_paint_only = 0; // Ticks that wrote the moved custom properties into the style and asked for a repaint, nothing more.
 	};
 	AnimationTickStats get_animation_tick_stats() const;
 	void reset_animation_tick_stats();
