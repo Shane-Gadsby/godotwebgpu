@@ -557,6 +557,10 @@ const Engine = (function () {
 				}).catch(function (err) {
 					// eslint-disable-next-line no-console
 					console.warn(`Godot: the shader extras could not be loaded (${err}); the shaders they hold will compile when first used.`);
+					// An empty archive, so the engine stops waiting for them (ShaderRD::enable_group_when_available()).
+					if (me.rtenv) {
+						me.rtenv['copyToFS']('/godot_shader_cache_extras.bin', new Uint8Array([71, 68, 83, 88, 1, 0, 0, 0, 0, 0, 0, 0]).buffer);
+					}
 				});
 				return me.shaderExtrasLoad;
 			},

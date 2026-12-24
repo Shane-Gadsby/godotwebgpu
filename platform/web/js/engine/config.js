@@ -70,8 +70,9 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		 * Baked shaders the export deferred out of the startup set (``<name>.shaders_extra.bin``):
 		 * shader groups nothing in the project was found to use. Never fetched at start: the engine
 		 * asks for the file (at low priority) the first time a shader in it is needed, so a game that
-		 * never draws one does not download it. Shaders asked for before it arrives compile from
-		 * source as in an unbaked export; later ones are read from it.
+		 * never draws one does not download it. A 3D view that needs Forward+'s advanced group waits
+		 * for the file (undrawn, at most 30 seconds); other shaders asked for before it arrives compile
+		 * from source as in an unbaked export. Later ones are read from it.
 		 *
 		 * @memberof EngineConfig
 		 * @default

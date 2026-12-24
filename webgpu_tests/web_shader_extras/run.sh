@@ -8,8 +8,11 @@
 # advanced group to the extras, and writes the extras' listing into the startup shader pack (extras_index.bin). Then in
 # real-GPU Chrome under Xvfb it loads the page twice:
 #   none     the game draws nothing in 3D: index.shaders_extra.bin must NOT be fetched;
-#   scene3d  the game builds the scene (page address #3d): the extras must be fetched, the picture must show the red box
-#            and the blue sphere, and the console must have no error.
+#   scene3d  the game builds the scene (page address #3d) and the server sends the extras 3 s late: the extras must be
+#            fetched, the 3D view must wait for them instead of compiling (at most 80 stages translated, task 803), the
+#            picture must show the red box and the blue sphere, and the console must have no error;
+#   failed   the same, but the extras are a 404: the game must give up waiting, compile and draw the same picture.
+# Playwright is the forward_plus tier's (npm install in ../forward_plus).
 # Environment: EDITOR_BIN, TEMPLATE (a WebGPU nothreads web template whose shader toolchain id is the editor's; default this
 # tree's bin/godot.web.template_release.wasm32.nothreads.dlink.zip), KEEP=1 keeps the scratch folder, MUTATE=1 makes the page fetch the extras at start (the check must then fail). Takes about 1 minute.
 # Exit: 0 pass, 1 fail, 2 skip (no xvfb-run).
@@ -75,7 +78,7 @@ from PIL import Image
 
 out = sys.argv[1]
 fail = []
-runs = {m: json.load(open(f"{out}/{m}.json")) for m in ("none", "scene3d")}
+runs = {m: json.load(open(f"{out}/{m}.json")) for m in ("none", "scene3d", "failed")}
 for m, r in runs.items():
     files = [s["file"] for s in r["served"]]
     if "index.shaders.pck" not in files:
@@ -90,19 +93,26 @@ if none_fetched:
     fail.append("none: the page fetched the deferred shader extras although the game never drew a shader in them")
 if not scene_fetched:
     fail.append("scene3d: the page never fetched the deferred shader extras although the game turned TAA on")
-img = Image.open(f"{out}/scene3d.png").convert("RGB")
-px = img.load()
-red = blue = 0
-for y in range(img.height):
-    for x in range(img.width):
-        r, g, b = px[x, y]
-        if r > 120 and g < 70 and b < 70:
-            red += 1
-        elif b > 120 and r < 70 and g < 160:
-            blue += 1
-if red < 500 or blue < 500:
-    fail.append(f"scene3d: the picture does not show the box and sphere (red {red}, blue {blue} pixels)")
-print(f"none: extras fetched {none_fetched}; scene3d: extras fetched {scene_fetched}, red {red} blue {blue} pixels")
+# The 3D view waits for the extras instead of compiling them: the burst of translations (about 200 when it compiles) is
+# gone. The engine's own shaders that no export bakes are still translated.
+translated = {m: runs[m]["bench"][-1]["sh"]["translated"] if runs[m]["bench"] else -1 for m in runs}
+if not 0 <= translated["scene3d"] <= 80:
+    fail.append(f"scene3d: {translated['scene3d']} shader stages were translated in the browser, expected at most 80 (waiting for the extras)")
+for m in ("scene3d", "failed"):
+    img = Image.open(f"{out}/{m}.png").convert("RGB")
+    px = img.load()
+    red = blue = 0
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b = px[x, y]
+            if r > 120 and g < 70 and b < 70:
+                red += 1
+            elif b > 120 and r < 70 and g < 160:
+                blue += 1
+    if red < 500 or blue < 500:
+        fail.append(f"{m}: the picture does not show the box and sphere (red {red}, blue {blue} pixels)")
+    print(f"{m}: translated {translated[m]}, red {red} blue {blue} pixels")
+print(f"none: extras fetched {none_fetched}; scene3d: extras fetched {scene_fetched}")
 if fail:
     print("FAIL -- " + "; ".join(fail))
     sys.exit(1)

@@ -1157,6 +1157,14 @@ void SceneShaderForwardClustered::enable_advanced_shader_group(bool p_needs_mult
 	shader.enable_group(SHADER_GROUP_ADVANCED);
 }
 
+bool SceneShaderForwardClustered::enable_advanced_shader_group_when_available(bool p_needs_multiview) {
+	bool ready = true;
+	if (p_needs_multiview || RendererCompositorRD::get_singleton()->is_xr_enabled()) {
+		ready = shader.enable_group_when_available(SHADER_GROUP_ADVANCED_MULTIVIEW);
+	}
+	return shader.enable_group_when_available(SHADER_GROUP_ADVANCED) && ready;
+}
+
 void SceneShaderForwardClustered::enable_raytracing_guides_shader_group() {
 	shader.enable_group(SHADER_GROUP_RAYTRACING_GUIDES);
 }
