@@ -1907,6 +1907,9 @@ struct StyleResult {
 	// Some style of this result has counter-reset, counter-increment or counter-set, or a counter() or counters() in its content: FlowCtx
 	// keeps the counters at every element while it builds the boxes (LayoutTree::counter_states), so that an edit can be laid out in part.
 	bool may_have_counters = true;
+	// Some style of this result is a list item that shows a number (an <ol>'s): FlowCtx keeps the counters at the lists and their items, so that an item
+	// that comes, goes or changes can be laid out in part (task 789).
+	bool may_have_numbered_lists = true;
 	void note_style(const ComputedStyle &p_style) {
 		if (p_style.content_visibility != CONTENT_VISIBILITY_VISIBLE || p_style.contain_intrinsic[0].is_auto || p_style.contain_intrinsic[1].is_auto) {
 			may_have_content_visibility = true;
@@ -1928,6 +1931,9 @@ struct StyleResult {
 		}
 		if (p_style.position == POSITION_ABSOLUTE || p_style.position == POSITION_FIXED) {
 			may_have_abspos = true;
+		}
+		if (!may_have_numbered_lists && p_style.display == DISPLAY_LIST_ITEM && (p_style.list_style_type == 3 || (p_style.list_style_type >= 5 && p_style.list_style_type <= 12) || p_style.list_style_type >= 15)) {
+			may_have_numbered_lists = true;
 		}
 		if (!may_have_counters && (!p_style.counter_reset.is_empty() || !p_style.counter_increment.is_empty() || !p_style.counter_set.is_empty() || !p_style.content_items.is_empty())) {
 			for (const ContentItem &item : p_style.content_items) {

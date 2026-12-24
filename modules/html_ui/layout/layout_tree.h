@@ -669,6 +669,7 @@ struct CounterStates {
 	uint32_t instances = 0; // counters held, over every entry and exit
 	bool complete = true;
 	bool reversed = false; // some element built since the last full build holds a counter that counts down (reversed()): its start value counts what is in its scope
+	bool lists_only = false; // the page has no counters of its own: only the lists and the children of lists are in `nodes` (their list-item counter is all there is)
 	// What it may hold: a page that nests deep with many counters would make the snapshots outgrow the page. Past this a page is laid out in full.
 	static constexpr uint32_t MAX_INSTANCES = 1u << 19;
 
@@ -677,6 +678,7 @@ struct CounterStates {
 		instances = 0;
 		complete = true;
 		reversed = false;
+		lists_only = false;
 	}
 };
 
@@ -935,6 +937,8 @@ public:
 	bool counters_exotic = false;
 	CounterStates *counter_states = nullptr;
 	bool counter_states_usable() const { return counter_states && counter_states->complete; }
+	// The counters are known at every element (counters of the page's own), or at the lists and their items (a page with no counters of its own).
+	bool counters_tracked() const { return counter_states_usable() && (counters_author || counter_states->lists_only); }
 
 	BoxId root() const { return boxes.size() > 1 ? 1 : INVALID_BOX; }
 	// Re-points the boxes of the elements whose style moved to another slot since the last call (StyleResult::moves): a box holds its
