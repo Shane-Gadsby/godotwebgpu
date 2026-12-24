@@ -35,7 +35,7 @@ from code, show one in an `HtmlView`, or build an editor or tool that edits dial
 
 ```text
 // res://dialogue/marra.talk
-// A comment is a line of its own: a `//` after something else on the line is part of that line.
+// A comment is a line of its own, or follows code on a line: `call open_door // the north door`.
 // Speakers declared in another file:
 use cast "res://dialogue/lighthouse.cast"
 speaker marra "Marra" portrait:res://art/marra.png color:#e6b450 voice:marra_low
@@ -90,7 +90,7 @@ pool marra_greeting  [cooldown 20s] {
   instead, `[once]` removes it after it is taken, `[fallback]` shows only when nothing else can be chosen.
 - **Commands:** `set path = expr` (also `+= -= *= /=`), `do expr` (awaited when it returns a `Signal` or a coroutine), `cue name args...`,
   `if / else if / else`, `-> node`, `-> file:node`, `-> END`, `call node` (runs it and returns).
-- **Comments:** `//` on a line of its own is a comment (after anything else on a line it is part of that line, so `set x = 1 // note` is an error); `//:` is a note for the translator, attached to the next line or choice. Two footer lines are kept
+- **Comments:** `//` on a line of its own is a comment, and a `//` after code is a comment too: `set x = 1 // note`, `-> start // again`, `if a { // why`, `speaker ... // who`. It needs white space before it and sits outside quotes (`res://a.png` and `"http://x"` hold none). Speech keeps its `//` (a web address, a pause mark): after a line or choice a comment starts only after a modifier, a tag or the `{` of a choice, as in `marra: Hi  #id:mar-0001 // check`; write `\//` for a `//` in speech that would otherwise start one. A `}` line cannot take a comment. `//:` is a note for the translator, attached to the next line or choice. Two footer lines are kept
   by the tools: `//@layout name x y` (a graph's node positions) and `//@next-id N`. A writer can leave them alone.
 - **Files:** `file:node` names `file.talk` beside this file or in `res://dialogue/`. `use cast` loads speakers from a `.cast` file,
   which holds only `speaker` lines.
@@ -249,7 +249,7 @@ A speaker's own properties reach the page: `speaker marra "Marra" side:left spri
   `use cast` file cannot be read (the speaker might be in it).
 - Edit methods take statement numbers (`int`; `0` is the top level). `get_statement(id)` returns a `Dictionary`; `add_statement(parent, block, index, spec)`
   takes the same keys with a `"type"`: `comment`, `use_cast`, `speaker`, `node`, `pool`, `line`, `choices`, `choice`, `if`, `set`, `do`, `cue`,
-  `jump`, `call`. `index = -1` is the end. An `if` has its "then" in block 0 and its "else" in block 1. The keys each type uses: `comment` `text`;
+  `jump`, `call`. `index = -1` is the end. An `if` has its "then" in block 0 and its "else" in block 1. The keys each type uses: `comment` `text`; every type also takes `comment`, the `//` comment after it on its line (without the `//`);
   `use_cast` `name` (the path); `speaker` `name` (the id), `display` (the name shown), `props`; `node` and `pool` `name`, `expr` (the `when` guard); `line` `speaker`,
   `mood`, `text`, `cond`, `once`, `tags`; `choice` `text`, `cond`, `once`, `fallback`, `locked`, `locked_reason`; `if` `expr` (the condition), `elif`; `set` `name`
   (what is set), `op` (`=`, `+=`, `-=`, `*=`, `/=`), `expr` (the value); `do` `expr`; `cue` `name`, `args`; `jump` and `call` `target`. **`if` takes its condition from
@@ -281,7 +281,7 @@ A speaker's own properties reach the page: `speaker marra "Marra" side:left spri
   through `error_raised` (or prints it) and the conversation goes on.
 - **A `Dictionary` context must hold every key the file reads.** `Quest` missing from the context is `null` and falsy, but `Quest` present as a Dictionary with no `met_keeper` key is
   an error (`Invalid named index`, sent to `error_raised`): give every key a value, `false` and `0` included.
-- **A `//` after code is not a comment.** `set x = 1 // note` is a bad expression and `-> start // again` a jump to a node called `start // again`. Comments go on lines of their own.
+- **A `//` after speech is text, not a comment.** `marra: Hi // note` says "Hi // note". A comment follows code (`set x = 1 // note`) or a line's modifier, tag or ID (`marra: Hi  #id:mar-0001 // note`), and a `}` line cannot take one. The edit API's `comment` key holds it; the writer puts the comment of a line it cannot place after a tail on a line above.
 - **`RichTextLabel` BBCode:** `[b] [i] [u] [s] [color] [font_size]` and the like become HTML; `[pause=500]` becomes a typewriter pause, `[wait]` a pause until accept; `[speed=..]` is dropped. Use `plain` for a log or a screen reader.
 - **A template is a screen, not a node you place.** It needs the kit's tokens and `kit.css` (its own sheets are linked by the page); a project that does not use the kit
   copies a page and `ui_kit/dialogue/base.css` and styles them itself.

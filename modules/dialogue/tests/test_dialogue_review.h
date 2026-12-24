@@ -270,6 +270,25 @@ static Ref<DialogueFuzzer> fuzz_text(const String &p_text, const String &p_path,
 	return fuzzer;
 }
 
+TEST_CASE("[Dialogue][Fuzzer] comments after code change no finding, and its lines and columns stay where the statements are") {
+	const String plain = String(FLAWED_TALK);
+	String commented = plain.replace("-> gated\n", "-> gated // a comment\n").replace("if Quest.done and not Quest.done {", "if Quest.done and not Quest.done { // never");
+	CHECK(commented != plain);
+	const Ref<DialogueFuzzer> a = fuzz_text(plain, "res://dialogue/flawed.talk");
+	const Ref<DialogueFuzzer> b = fuzz_text(commented, "res://dialogue/flawed.talk");
+	REQUIRE(a->get_finding_list().size() > 0);
+	REQUIRE(a->get_finding_list().size() == b->get_finding_list().size());
+	for (int i = 0; i < a->get_finding_list().size(); i++) {
+		const DialogueFuzzer::Finding &x = a->get_finding_list()[i];
+		const DialogueFuzzer::Finding &y = b->get_finding_list()[i];
+		CHECK(x.code == y.code);
+		CHECK(x.line == y.line);
+		CHECK(x.column == y.column);
+		CHECK(x.count == y.count);
+	}
+	CHECK(find_code(b, "condition.never_true", line_of(commented, "if Quest.done and not Quest.done {")) != nullptr);
+}
+
 TEST_CASE("[Dialogue][Fuzzer] it finds the unreachable line and choice, the condition that is never true, a dead end and a runtime error, each where it is") {
 	const String text = String(FLAWED_TALK);
 	const Ref<DialogueFuzzer> f = fuzz_text(text, "res://dialogue/flawed.talk");
