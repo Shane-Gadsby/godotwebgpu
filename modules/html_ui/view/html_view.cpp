@@ -481,6 +481,10 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	components.clear(*this, true); // components
 	_clear_interaction_state();
 	epoch++;
+	mod_page = mod_page_next;
+	mod_page_confined = mod_page_next_confined;
+	mod_page_next = String();
+	mod_page_next_confined = false;
 	image_waits.clear(); // the pictures the old page was waiting for are nothing to this one
 	gate.reset();
 	if (!suppress_navigation_transition && rare.is_made()) {

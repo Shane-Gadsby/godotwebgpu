@@ -75,6 +75,18 @@ bool is_available() {
 	return true;
 }
 
+bool is_running_mod_code() {
+	return GDScriptSafeMode::is_running();
+}
+
+HostCall::HostCall() {
+	previous = GDScriptSafeMode::enter_host();
+}
+
+HostCall::~HostCall() {
+	GDScriptSafeMode::leave_host(previous);
+}
+
 void register_classes() {
 	// Allow lists: a method the class gains later is not a script's until it is added here. None of them leaves the element it
 	// is called on (no parent, closest or siblings), reaches the game (no model, component, view), or takes a file, a resource
@@ -198,6 +210,11 @@ namespace ModSandbox {
 bool is_available() {
 	return false;
 }
+bool is_running_mod_code() {
+	return false;
+}
+HostCall::HostCall() {}
+HostCall::~HostCall() {}
 void register_classes() {}
 void unregister_classes() {}
 Ref<RefCounted> make_guard(const String &p_mod_id) {

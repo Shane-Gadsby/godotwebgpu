@@ -1893,6 +1893,7 @@ NodeId ViewBindings::_wrap_for_element(HtmlView &p_view, NodeId p_node) {
 	const String key_text = key ? *key : String();
 	const bool has_key = key != nullptr;
 	const NodeId tmpl = dom.create_element(tag_template());
+	dom.get_mut(tmpl).inert = dom.get(p_node).inert;
 	dom.set_attribute(tmpl, SNAME("bind:for"), for_text);
 	if (has_key) {
 		dom.set_attribute(tmpl, SNAME("bind:key"), key_text);
@@ -1976,7 +1977,10 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 	LocalVector<NodeId> found_text;
 	for (NodeId n = p_node; n != INVALID_NODE;) {
 		bool skip_children = false;
-		if (dom.get(n).type == NODE_ELEMENT) {
+		if (dom.get(n).inert) {
+			// A mod's markup away from its page: nothing in it is bound. The page's own content in its slots is.
+			skip_children = dom.get(n).type == NODE_ELEMENT && dom.get(n).tag == tag_template();
+		} else if (dom.get(n).type == NODE_ELEMENT) {
 			bool has_bind = false;
 			bool has_for = false;
 			bool has_html = false;
@@ -2087,7 +2091,7 @@ void ViewBindings::attribute_changed(HtmlView &p_view, NodeId p_node, const Stri
 			}
 		}
 	}
-	if (const String *value = dom.get_attribute(p_node, p_name)) {
+	if (const String *value = dom.get(p_node).inert ? nullptr : dom.get_attribute(p_node, p_name)) {
 		// A row's own bindings keep their scope: find it through the row the element sits in.
 		Scope *scope = nullptr;
 		for (NodeId n = p_node; n != INVALID_NODE && !scope; n = dom.get(n).parent) {
@@ -3345,6 +3349,7 @@ NodeId ViewBindings::_clone_by_calls(HtmlView &p_view, NodeId p_source, NodeId p
 	const NodeType type = dom.get(p_source).type;
 	if (type == NODE_TEXT) {
 		const NodeId text = dom.create_text(dom.get(p_source).text);
+		dom.get_mut(text).inert = dom.get(p_source).inert;
 		dom.set_span(text, dom.get_span(p_source)); // `{{ }}` in it and the line of an error in it
 		return text;
 	}
@@ -3353,6 +3358,7 @@ NodeId ViewBindings::_clone_by_calls(HtmlView &p_view, NodeId p_source, NodeId p
 	}
 	const StringName tag = dom.get(p_source).tag;
 	const NodeId clone = dom.create_element(tag);
+	dom.get_mut(clone).inert = dom.get(p_source).inert;
 	dom.materialize_style_text(p_source);
 	for (uint32_t i = 0; i < dom.get(p_source).attributes.size(); i++) {
 		const Attribute a = dom.get(p_source).attributes[i];

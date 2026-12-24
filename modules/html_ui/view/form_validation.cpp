@@ -1035,7 +1035,7 @@ bool FormControls::report_validity(HtmlView &p_view, NodeId p_node) {
 
 bool FormControls::request_submit(HtmlView &p_view, NodeId p_form, NodeId p_submitter) {
 	Dom &dom = p_view.dom;
-	if (!dom.is_alive(p_form)) {
+	if (!dom.is_alive(p_form) || (p_submitter != INVALID_NODE && dom.is_alive(p_submitter) && dom.reaches_out(p_submitter, p_form))) {
 		return false;
 	}
 	const bool skip = dom.has_attribute(p_form, SNAME("novalidate")) || (p_submitter != INVALID_NODE && dom.is_alive(p_submitter) && dom.has_attribute(p_submitter, SNAME("formnovalidate")));

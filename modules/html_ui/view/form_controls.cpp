@@ -917,7 +917,7 @@ void FormControls::_submit_implicitly(HtmlView &p_view, NodeId p_node) {
 	// form has only one field that blocks implicit submission.
 	Dom &dom = p_view.dom;
 	const NodeId form = find_form(dom, p_node);
-	if (form == INVALID_NODE) {
+	if (form == INVALID_NODE || dom.reaches_out(p_node, form)) {
 		return;
 	}
 	NodeId submit = INVALID_NODE;
@@ -2396,7 +2396,7 @@ void FormControls::activate_label(HtmlView &p_view, NodeId p_label, NodeId p_cli
 			}
 		}
 	}
-	if (control == INVALID_NODE || control == p_clicked || is_disabled(dom, control)) {
+	if (control == INVALID_NODE || control == p_clicked || is_disabled(dom, control) || dom.reaches_out(p_label, control)) {
 		return;
 	}
 	switch (kind_of(dom, control)) {

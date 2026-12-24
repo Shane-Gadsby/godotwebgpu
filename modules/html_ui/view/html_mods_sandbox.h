@@ -49,6 +49,17 @@ Ref<RefCounted> make_guard(const String &p_mod_id);
 bool is_disabled(const Ref<RefCounted> &p_guard);
 String get_disabled_reason(const Ref<RefCounted> &p_guard);
 
+// Whether the code running now is a mod's sandboxed script (not the game's own code it called into).
+bool is_running_mod_code();
+
+// Held while the engine calls a script (a listener, a component method): what a normal script does in there is not the mod's,
+// even when a mod's call (`focus()`, `set_attribute()`) led to it.
+struct HostCall {
+	int previous = 0;
+	HostCall();
+	~HostCall();
+};
+
 // Compiles p_path in safe mode. Null, with r_problem set, when it must not or cannot be loaded.
 Ref<Script> load_script(const String &p_path, const Ref<RefCounted> &p_guard, String &r_problem);
 

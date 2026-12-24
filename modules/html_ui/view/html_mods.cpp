@@ -291,6 +291,11 @@ void HtmlMod::_read_entry(const Variant &p_value, const String &p_name, const ch
 	r_order.push_back(p_name);
 }
 
+bool HtmlMod::_allow_full_on_web() {
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	return ps && ps->has_setting("html_ui/mods/allow_full_on_web") && bool(ps->get_setting("html_ui/mods/allow_full_on_web"));
+}
+
 void HtmlMod::_read_manifest() {
 	const String text = FileAccess::get_file_as_string(folder.path_join("mod.json"));
 	Ref<JSON> json;
@@ -360,10 +365,8 @@ void HtmlMod::_read_manifest() {
 
 	// What the developer allows: the mod's id, its source folder, the default; then what the platform allows.
 	configured = HtmlMods::get_script_policy(id, folder);
-	ProjectSettings *ps = ProjectSettings::get_singleton();
-	const bool allow_full_on_web = ps && ps->has_setting("html_ui/mods/allow_full_on_web") && bool(ps->get_setting("html_ui/mods/allow_full_on_web"));
 	String note;
-	policy = HtmlMods::effective_policy(configured, OS::get_singleton()->has_feature("web"), allow_full_on_web, &note);
+	policy = HtmlMods::effective_policy(configured, OS::get_singleton()->has_feature("web"), _allow_full_on_web(), &note);
 	scripts_ok = false;
 	if (declares_scripts) {
 		if (requested == HtmlMods::SCRIPTS_NONE) {
@@ -393,7 +396,13 @@ Ref<HtmlMod> HtmlMod::read(const String &p_folder) {
 	return mod;
 }
 
+bool HtmlMod::_is_trusted() const {
+	// The developer gives the mod the FULL policy, the platform allows it, and it is not written for the sandbox.
+	return HtmlMods::effective_policy(configured, OS::get_singleton()->has_feature("web"), _allow_full_on_web()) == HtmlMods::SCRIPTS_FULL && requested != HtmlMods::SCRIPTS_SANDBOXED;
+}
+
 void HtmlMod::_register_components() {
+	const bool markup_confined = !_is_trusted();
 	for (const String &n : component_order) {
 		const Entry &e = components[n];
 		const String tag = id + "-" + n;
@@ -427,7 +436,7 @@ void HtmlMod::_register_components() {
 				messages.push_back(vformat("component '%s': its script '%s' does not exist; the component has no behaviour.", n, e.script));
 			}
 		}
-		HtmlUI::ComponentRegistry::register_mod(tag, e.html, script, id);
+		HtmlUI::ComponentRegistry::register_mod(tag, e.html, script, id, markup_confined);
 		tags.push_back(StringName(tag));
 	}
 }
@@ -546,6 +555,7 @@ Error HtmlMod::load_page(HtmlView *p_view, const String &p_page) {
 		}
 	}
 	p_view->set_model(model);
+	p_view->set_next_mod_page(id, !_is_trusted());
 	p_view->load_html_string(FileAccess::get_file_as_string(page->value.html), page->value.html);
 	for (const String &s : sheets) {
 		if (FileAccess::exists(s)) {

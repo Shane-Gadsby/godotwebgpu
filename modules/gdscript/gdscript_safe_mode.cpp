@@ -557,6 +557,7 @@ namespace {
 struct Budget {
 	int64_t steps = 0;
 	int depth = 0;
+	int host_depth = 0; // The depth at the latest call back into the engine's own code (HostScope).
 	bool reported = false;
 	// Of the outermost entry, for its guard.
 	GDScriptSafeGuard *guard = nullptr;
@@ -613,6 +614,20 @@ bool GDScriptSafeMode::Entry::enter(const GDScript *p_script) {
 	budget.depth++;
 	entered = true;
 	return true;
+}
+
+bool GDScriptSafeMode::is_running() {
+	return budget.depth > budget.host_depth;
+}
+
+int GDScriptSafeMode::enter_host() {
+	const int previous = budget.host_depth;
+	budget.host_depth = budget.depth;
+	return previous;
+}
+
+void GDScriptSafeMode::leave_host(int p_previous) {
+	budget.host_depth = p_previous;
 }
 
 void GDScriptSafeMode::Entry::_leave() {

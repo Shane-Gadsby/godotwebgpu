@@ -116,6 +116,8 @@ class HtmlMod : public RefCounted {
 	Ref<Script> _confined_script(const String &p_path, String &r_problem);
 	Variant _instantiate_page_script(const String &p_path, String &r_problem);
 
+	static bool _allow_full_on_web();
+	bool _is_trusted() const; // Its markup may be the game's own (FULL): anything else is confined (task 823).
 	void _read_manifest();
 	String _safe_path(const String &p_relative, const char *p_what, const Vector<String> &p_extensions);
 	void _read_entry(const Variant &p_value, const String &p_name, const char *p_what, const Vector<String> &p_html_extensions, bool p_component, HashMap<String, Entry> &r_into, Vector<String> &r_order);

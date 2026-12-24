@@ -36,6 +36,7 @@
 #include "html_api_check.h"
 #include "html_css.h"
 #include "html_event.h"
+#include "html_mods_sandbox.h"
 #include "html_parser_decl.h"
 #include "html_view.h"
 
@@ -129,9 +130,29 @@ String HtmlElement::get_attribute(const String &p_name) const {
 	return v ? *v : String();
 }
 
+// What a mod's sandboxed script writes as HTML is inert outside the mod's own page, like its templates (Node::inert).
+static void mark_mod_markup(HtmlView &p_view, const Vector<NodeId> &p_roots) {
+	if (!p_view.get_mod_page().is_empty() || !ModSandbox::is_running_mod_code()) {
+		return;
+	}
+	Dom &dom = p_view.get_dom();
+	for (const NodeId root : p_roots) {
+		for (NodeId n = root; n != INVALID_NODE; n = dom.next_in_tree_order(n, root)) {
+			dom.get_mut(n).inert = true;
+		}
+	}
+}
+
 void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
 	ELEMENT_VIEW_QUIET();
 	const StringName name(normalize_attribute_name(p_name));
+	// A mod's sandboxed script writes no handler, binding or cross-reference on the page's own elements (task 823): the page
+	// would run it as its own markup. add_event_listener() is how a script listens.
+	if (view->get_mod_page().is_empty() && !view->dom.get(node).inert && ModSandbox::is_running_mod_code()) {
+		const String n = name;
+		ERR_FAIL_COND_MSG(n.begins_with("on:") || n.begins_with("bind:") || n == "for" || n == "form" || n == "popovertarget" || n == "href",
+				vformat("A sandboxed mod's script may not set '%s' on an element of the game's page.", n));
+	}
 	const String *old_ptr = view->dom.get_attribute(node, name); // components: attribute_changed needs the old value
 	const String old = old_ptr ? *old_ptr : String();
 	const bool had = old_ptr != nullptr;
@@ -264,6 +285,7 @@ void HtmlElement::set_inner_html(const String &p_html) {
 	Vector<NodeId> fresh;
 	const Error err = html_parse_fragment(p_html, view->dom, node, fresh);
 	ERR_FAIL_COND_MSG(err != OK, "Could not parse the HTML fragment.");
+	mark_mod_markup(*view, fresh);
 	NodeId c = view->dom.public_first_child(node);
 	while (c != INVALID_NODE) {
 		const NodeId next = view->dom.public_next_sibling(c);
@@ -304,6 +326,7 @@ void HtmlElement::insert_adjacent_html(const String &p_position, const String &p
 	}
 	Vector<NodeId> fresh;
 	const Error err = html_parse_fragment(p_html, dom, parent, fresh);
+	mark_mod_markup(*view, fresh);
 	ERR_FAIL_COND_MSG(err != OK, "Could not parse the HTML fragment.");
 	for (const NodeId n : fresh) {
 		if (reference == INVALID_NODE) {

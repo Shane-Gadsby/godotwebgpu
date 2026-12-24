@@ -689,6 +689,7 @@ NodeId Dom::clone_subtree(NodeId p_source, LocalVector<NodeId> &r_pairs) {
 			const String text = nodes[source].text; // (before the arena can grow)
 			copy = create_text(text);
 			set_span(copy, get_span(source));
+			nodes[copy].inert = nodes[source].inert;
 		} else if (type == NODE_ELEMENT) {
 			const StringName tag = nodes[source].tag;
 			copy = create_element(tag);
@@ -697,6 +698,7 @@ NodeId Dom::clone_subtree(NodeId p_source, LocalVector<NodeId> &r_pairs) {
 			to.attributes = from.attributes;
 			to.id = from.id;
 			to.classes = from.classes;
+			to.inert = from.inert;
 			for (Attribute &a : to.attributes) {
 				if (a.name == src_name) {
 					_note_src(copy, a.value);

@@ -265,6 +265,9 @@ struct Node {
 	// A text node a component's template made: markup the author wrote, so a `{{ }}` in it is an interpolation (binding scans text
 	// nodes that were parsed, which have a source span, or came from a row or a template).
 	bool from_template = false;
+	// Markup a mod wrote that is not on the mod's own page (task 823): it is never bound (`bind:`, `{{ }}`), its `on:` attributes
+	// never run, and it cannot act on the rest of the page (a label's `for`, `popovertarget`, a form). A copy of it is inert too.
+	bool inert = false;
 	bool special_paint = false; // The tag is one the display list paints in its own way (a form control, a picture, a video, a label): set with the tag, so the cull test is one bit and not 19 name compares
 
 	// Everything of four bytes, together after the flags (the order of this struct is its size: task 693).
@@ -560,6 +563,8 @@ public:
 	// of each value, id and classes; text keeps its text and span; comments are left out; nodes stop coming when the page is full. r_pairs gets
 	// (source, copy) for each element, in document order. The copy is marked dirty by whoever puts it in a tree, as any new subtree is.
 	NodeId clone_subtree(NodeId p_source, LocalVector<NodeId> &r_pairs);
+	// Inert markup (Node::inert) may act only on other inert markup: true when p_to is not.
+	bool reaches_out(NodeId p_from, NodeId p_to) const { return p_from != INVALID_NODE && p_to != INVALID_NODE && get(p_from).inert && !get(p_to).inert; }
 	NodeId create_text(const String &p_text);
 	NodeId create_comment(const String &p_text);
 	// Makes a part of p_host (see Node::internal) and appends it after the host's children.

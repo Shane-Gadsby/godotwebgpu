@@ -229,6 +229,12 @@ private:
 	Ref<HtmlDocument> document;
 	Vector<Ref<CssStyleSheet>> stylesheets;
 	String component_scope; // see set_component_scope
+	// The document is a mod's own page (HtmlMod::load_page), and whether that mod is confined. Any other load clears them: the
+	// "next" pair is what the load under way takes.
+	String mod_page;
+	String mod_page_next;
+	bool mod_page_confined = false;
+	bool mod_page_next_confined = false;
 	bool user_agent_stylesheet = true;
 	bool focus_on_click = true;
 	bool script_handlers_enabled = true;
@@ -1560,6 +1566,13 @@ public:
 	// game's own, not another mod's (task 798). Not bound: the loader sets it.
 	void set_component_scope(const String &p_mod) { component_scope = p_mod; }
 	const String &get_component_scope() const { return component_scope; }
+	// Says that the next load_html_string() loads a page of the mod p_mod (view/html_mods.cpp).
+	void set_next_mod_page(const String &p_mod, bool p_confined) {
+		mod_page_next = p_mod;
+		mod_page_next_confined = p_confined;
+	}
+	// The mod whose page the document is, empty for any other page: its components' markup is live only there (task 823).
+	const String &get_mod_page() const { return mod_page; }
 	// The sandbox's call check (DESIGN.md "Limits and sandbox"): whether a page expression or an on:* handler may call p_method on
 	// p_receiver. A sandboxed page may call methods its own view, component or model scripts define (on p_instance, the object a bare
 	// name is looked up on, or the view or its scene owner), anything on the page's own HtmlEvent and HtmlElement objects, and the methods

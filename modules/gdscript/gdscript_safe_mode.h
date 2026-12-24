@@ -98,6 +98,12 @@ public:
 		}
 	};
 
+	// Whether safe code is what is running on this thread: true inside a safe function, false again in what the engine calls back
+	// while one waits (a HostScope), so a normal script's writes there are its own.
+	static bool is_running();
+	static int enter_host(); // Returns what leave_host() takes back.
+	static void leave_host(int p_previous);
+
 	static bool check_syntax(const GDScriptParser &p_parser, List<Pair<int, String>> &r_errors);
 
 	// `p_code` points at the instruction, `p_opcode` is its opcode without the safe offset.

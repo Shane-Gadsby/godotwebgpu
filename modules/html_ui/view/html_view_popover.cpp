@@ -324,7 +324,7 @@ bool HtmlView::_popover_invoker_activate(NodeId p_invoker) {
 		}
 	}
 	const NodeId target = dom.get_element_by_id(StringName(target_id->strip_edges()));
-	if (target == INVALID_NODE || _popover_type(target) == POPOVER_NONE) {
+	if (target == INVALID_NODE || _popover_type(target) == POPOVER_NONE || dom.reaches_out(p_invoker, target)) {
 		return false;
 	}
 	String action = "toggle";

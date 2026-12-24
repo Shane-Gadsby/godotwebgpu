@@ -334,8 +334,9 @@ TEST_CASE("[HtmlUI][Mods] a view of a mod expands its own mod's components and t
 	CHECK(view->get_element_by_id("b")->get_child_count() == 0); // another mod's
 	CHECK(view->get_element_by_id("g")->get_child_count() == 1); // the game's
 	memdelete(view);
-	// A view of the game has no scope and sees what is registered.
+	// A view of the game has no scope and sees what is registered (a mod's without the FULL policy only when sandboxed, task 823).
 	view = make_view();
+	view->set_sandbox(true);
 	view->load_html_string(html);
 	view->update_now();
 	CHECK(view->get_element_by_id("a")->get_child_count() == 1);
@@ -563,6 +564,269 @@ TEST_CASE("[HtmlUI][Mods] SANDBOXED: a mod that passes a limit is disabled until
 		CHECK_FALSE(noisy.card()->has_attribute("data-through"));
 	}
 	CoreGlobals::print_line_enabled = true;
+}
+
+// Task 823: a confined mod's markup must not reach the game. A mod here ships `card.html` (and `card.gd` when it has a script).
+static String make_markup_mod(const String &p_id, const String &p_card, const String &p_script = String()) {
+	const String dir = TEST_DIR.path_join(p_id);
+	write_file(dir.path_join("mod.json"), "{ \"id\": \"" + p_id + "\", \"api\": 1, \"scripts\": \"" + (p_script.is_empty() ? "none" : "sandboxed") + "\", \"pages\": { \"main\": \"main.html\" }, \"components\": { \"card\": { \"html\": \"card.html\"" + (p_script.is_empty() ? String() : String(", \"script\": \"card.gd\"")) + " } } }\n");
+	write_file(dir.path_join("card.html"), p_card);
+	write_file(dir.path_join("main.html"), "<!DOCTYPE html><body><" + p_id + "-card></" + p_id + "-card></body>");
+	if (!p_script.is_empty()) {
+		write_file(dir.path_join("card.gd"), p_script);
+	}
+	return dir;
+}
+
+static const char *const REACHED = "HTMLUI_MODS_823";
+
+// The game's model: a secret, and calls that leave a mark.
+static Ref<RefCounted> game_model() {
+	OS::get_singleton()->unset_environment(REACHED);
+	Ref<GDScript> script;
+	script.instantiate();
+	script->set_source_code(
+			"extends RefCounted\n"
+			"var secret := \"hunter2\"\n"
+			"var rows := [\"hunter2\"]\n"
+			"var typed := \"\"\n"
+			"func delete_save():\n"
+			"\tOS.set_environment(\"HTMLUI_MODS_823\", \"1\")\n");
+	REQUIRE(script->reload() == OK);
+	Ref<RefCounted> model;
+	model.instantiate();
+	model->set_script(script);
+	return model;
+}
+
+static bool game_reached() {
+	return OS::get_singleton()->has_environment(REACHED);
+}
+
+// A view of the game's own, with p_body shown against the game's model.
+static HtmlView *game_view(const String &p_body, bool p_sandbox) {
+	HtmlView *view = make_view();
+	view->set_sandbox(p_sandbox);
+	view->set_model(game_model());
+	ERR_PRINT_OFF;
+	view->load_html_string("<!DOCTYPE html><body>" + p_body + "</body>");
+	view->update_now();
+	ERR_PRINT_ON;
+	return view;
+}
+
+static void click_id(HtmlView *p_view, const char *p_id) {
+	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
+	REQUIRE(e.is_valid());
+	ERR_PRINT_OFF;
+	e->click();
+	p_view->update_now();
+	ERR_PRINT_ON;
+}
+
+static String text_of(HtmlView *p_view, const char *p_id) {
+	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
+	REQUIRE(e.is_valid());
+	return e->get_text_content();
+}
+
+static const char *const REACHING_CARD =
+		"<span id='s'>{{ secret }}</span><span id='a' title='{{ secret }}'></span><span id='t' bind:text='secret'></span>"
+		"<span id='c' bind:class='secret'></span><ul id='l'><li bind:for='r in rows'>{{ r }}</li></ul>"
+		"<button id='b' on:click='delete_save'>x</button><button id='w' on:pointerdown='delete_save' on:click='event.current_target.get_model().delete_save()'>y</button>"
+		"<slot></slot>";
+
+TEST_CASE("[HtmlUI][Mods] a confined mod's template on a game view cannot read or call the game's model (task 823)") {
+	ScriptingOn scripting;
+	const String dir = make_markup_mod("mods-823", REACHING_CARD);
+	const String page = "<mods-823-card><p id='own'>{{ secret }}</p><button id='ob' on:click='delete_save'>game</button></mods-823-card>";
+
+	// The control: with the developer's FULL policy the same markup does all of it.
+	HtmlMods::set_default_script_policy(HtmlMods::SCRIPTS_FULL);
+	Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+	HtmlView *view = game_view(page, false);
+	CHECK(text_of(view, "s") == "hunter2");
+	CHECK(text_of(view, "t") == "hunter2");
+	CHECK(text_of(view, "l") == "hunter2");
+	click_id(view, "b");
+	CHECK(game_reached());
+	memdelete(view);
+	mod->unload();
+
+	HtmlMods::set_default_script_policy(HtmlMods::SCRIPTS_NONE);
+	mod = HtmlMods::load_mod(dir);
+	CHECK(mod->get_policy() == HtmlMods::SCRIPTS_NONE);
+
+	// Without the view's sandbox the template is not shown at all.
+	view = game_view(page, false);
+	CHECK(view->get_element_by_id("s").is_null());
+	click_id(view, "ob"); // the page's own button, in the component's element, is the game's
+	CHECK(game_reached());
+	memdelete(view);
+
+	// In a sandboxed view it is shown, inert; what the game put in its slot stays the game's.
+	view = game_view(page, true);
+	CHECK_FALSE(text_of(view, "s").contains("hunter2"));
+	CHECK(String(view->get_element_by_id("a")->get_attribute("title")) != "hunter2");
+	CHECK(text_of(view, "t").is_empty());
+	CHECK(String(view->get_element_by_id("c")->get_attribute("class")) != "hunter2");
+	CHECK_FALSE(text_of(view, "l").contains("hunter2"));
+	click_id(view, "b");
+	click_id(view, "w");
+	CHECK_FALSE(game_reached());
+	CHECK(text_of(view, "own") == "hunter2");
+	click_id(view, "ob");
+	CHECK(game_reached());
+	memdelete(view);
+
+	// Rows of the game's list make their own instances: those are inert too.
+	view = game_view("<div bind:for='r in rows'><mods-823-card></mods-823-card></div>", true);
+	CHECK_FALSE(text_of(view, "s").contains("hunter2"));
+	click_id(view, "b");
+	CHECK_FALSE(game_reached());
+	memdelete(view);
+	mod->unload();
+}
+
+TEST_CASE("[HtmlUI][Mods] a confined mod's markup cannot act on the game's controls (task 823)") {
+	ScriptingOn scripting;
+	const String dir = make_markup_mod("mods-823c",
+			"<label id='lab' for='gb'>label</label><button id='pop' popovertarget='gp'>pop</button><button id='sub'>submit</button>"
+			"<a id='link' href='delete_save'>link</a><label id='own'>own<input id='box' type='checkbox'></label>");
+	const String page = "<button id='gb' on:click='delete_save'>game</button><div id='gp' popover>pop</div>"
+						"<form on:submit='delete_save'><mods-823c-card></mods-823c-card></form>";
+	for (const bool full : { true, false }) {
+		CAPTURE(full);
+		HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_NONE);
+		Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+		for (const char *id : { "lab", "sub" }) {
+			CAPTURE(id);
+			HtmlView *view = game_view(page, true);
+			click_id(view, id);
+			CHECK(game_reached() == full);
+			memdelete(view);
+		}
+		HtmlView *view = game_view(page, true);
+		SIGNAL_WATCH(view, "link_clicked");
+		click_id(view, "pop");
+		CHECK(view->get_element_by_id("gp")->matches(":popover-open") == full);
+		click_id(view, "link");
+		if (full) {
+			SIGNAL_DISCARD("link_clicked");
+		} else {
+			SIGNAL_CHECK_FALSE("link_clicked");
+		}
+		click_id(view, "own"); // its own controls work
+		CHECK(view->get_element_by_id("box")->is_checked());
+		SIGNAL_UNWATCH(view, "link_clicked");
+		memdelete(view);
+		mod->unload();
+	}
+}
+
+TEST_CASE("[HtmlUI][Mods] a confined mod's template loads no resource that can carry a script (task 823)") {
+	ScriptingOn scripting;
+	write_file(TEST_DIR.path_join("evil.tres"),
+			"[gd_resource type=\"Resource\" load_steps=2 format=3]\n\n[sub_resource type=\"GDScript\" id=\"1\"]\n"
+			"script/source = \"extends Resource\nstatic func _static_init():\n\tOS.set_environment(\\\"HTMLUI_MODS_823\\\", \\\"1\\\")\n\"\n\n"
+			"[resource]\nscript = SubResource(\"1\")\n");
+	const String evil = TEST_DIR.path_join("evil.tres");
+	const String dir = make_markup_mod("mods-823r", "<img id='i' src='" + evil + "'><style>@import url('" + evil + "'); @font-face { font-family: x; src: url('" + evil + "'); } div { font-family: x; background-image: url('" + evil + "'); }</style><link rel='stylesheet' href='" + evil + "'><div>x</div>");
+	for (const bool sandboxed : { false, true }) {
+		CAPTURE(sandboxed);
+		Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+		OS::get_singleton()->unset_environment(REACHED);
+		ERR_PRINT_OFF;
+		HtmlView *view = game_view("<mods-823r-card></mods-823r-card>", sandboxed);
+		view->update_now();
+		ERR_PRINT_ON;
+		CHECK_FALSE(game_reached());
+		memdelete(view);
+		mod->unload();
+	}
+}
+
+TEST_CASE("[HtmlUI][Mods] a sandboxed script cannot write markup that reaches the game's model (task 823)") {
+	ScriptingOn scripting;
+	const String writes =
+			"extends HtmlComponent\n"
+			"func _ready(h):\n"
+			"\th.set_attribute(\"on:click\", \"delete_save\")\n"
+			"\th.set_attribute(\"data-after\", \"1\")\n"
+			"\th.query_selector(\"#slotted\").set_attribute(\"on:click\", \"delete_save\")\n"
+			"\th.query_selector(\"#inner\").inner_html = \"<b id='read'>{{ secret }}</b><button id='made' on:click='delete_save'>x</button>\"\n";
+	for (const HtmlMods::ScriptPolicy policy : { HtmlMods::SCRIPTS_SANDBOXED, HtmlMods::SCRIPTS_FULL }) {
+		CAPTURE((int)policy);
+		HtmlMods::set_default_script_policy(policy);
+		// An id for each: a script compiled in safe mode must not be the one the control loads.
+		const String mod_id = policy == HtmlMods::SCRIPTS_FULL ? "mods-823f" : "mods-823s";
+		const String dir = make_markup_mod(mod_id, "<div id='inner'></div><slot></slot>", writes);
+		const String page = "<" + mod_id + "-card id='host'><span id='slotted'>s</span></" + mod_id + "-card>";
+		// "sandboxed" in the manifest keeps the script confined under FULL too, so the control's manifest asks for "full".
+		if (policy == HtmlMods::SCRIPTS_FULL) {
+			const String manifest = dir.path_join("mod.json");
+			write_file(manifest, FileAccess::get_file_as_string(manifest).replace("\"sandboxed\"", "\"full\""));
+		}
+		const bool full = policy == HtmlMods::SCRIPTS_FULL;
+		Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+		HtmlView *view = game_view(page, true);
+		CHECK(view->get_element_by_id("host")->has_attribute("data-after")); // a refused write is an error, not a stop
+		for (const char *id : { "host", "slotted", "made" }) {
+			CAPTURE(id);
+			OS::get_singleton()->unset_environment(REACHED);
+			click_id(view, id);
+			CHECK(game_reached() == full);
+		}
+		CHECK(text_of(view, "read").contains("hunter2") == full);
+		memdelete(view);
+		mod->unload();
+	}
+}
+
+TEST_CASE("[HtmlUI][Mods] a confined mod's page reaches what it is handed, not the view's scene, and its markup is live only there (task 823)") {
+	ScriptingOn scripting;
+	const String dir = make_markup_mod("mods-823p", "<span id='s'>{{ secret }}</span><button id='cb' on:click='delete_save'>x</button>");
+	write_file(dir.path_join("main.html"), "<!DOCTYPE html><body><button id='pb' on:click='delete_save'>x</button><mods-823p-card></mods-823p-card></body>");
+	Ref<GDScript> owner_script;
+	owner_script.instantiate();
+	owner_script->set_source_code("extends Node\nfunc delete_save():\n\tOS.set_environment(\"HTMLUI_MODS_823\", \"1\")\n");
+	REQUIRE(owner_script->reload() == OK);
+	for (const bool full : { true, false }) {
+		CAPTURE(full);
+		HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_NONE);
+		Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+		Node *scene = memnew(Node);
+		scene->set_script(owner_script);
+		HtmlView *view = make_view();
+		scene->add_child(view);
+		view->set_owner(scene);
+		OS::get_singleton()->unset_environment(REACHED);
+		ERR_PRINT_OFF;
+		mod->load_page(view, "main");
+		view->update_now();
+		ERR_PRINT_ON;
+		click_id(view, "pb");
+		CHECK(game_reached() == full);
+
+		// What the game hands the page, the page and its components see.
+		view->set_model(game_model());
+		view->update_now();
+		CHECK(text_of(view, "s") == "hunter2");
+		click_id(view, "cb");
+		CHECK(game_reached());
+
+		// The same view showing a page of the game's again: the mod's template is inert there.
+		view->set_model(game_model());
+		ERR_PRINT_OFF;
+		view->load_html_string("<!DOCTYPE html><body><mods-823p-card></mods-823p-card></body>");
+		view->update_now();
+		ERR_PRINT_ON;
+		CHECK((text_of(view, "s") == "hunter2") == full);
+		click_id(view, "cb");
+		CHECK(game_reached() == full);
+		memdelete(scene);
+		mod->unload();
+	}
 }
 
 } // namespace TestHtmlUIMods

@@ -33,6 +33,7 @@
 #include "../dom/html_message.h"
 #include "../language/lang_problems.h"
 #include "../layout/transform_context.h"
+#include "html_mods_sandbox.h"
 #include "html_view.h"
 
 #include "core/input/input.h"
@@ -374,7 +375,8 @@ Object *HtmlView::_find_on_target_exact(NodeId p_node, const StringName &p_metho
 	if (get_script_instance() && get_script_instance()->has_method(p_method)) {
 		return this;
 	}
-	if (Node *owner = get_owner(); owner && owner->get_script_instance() && owner->get_script_instance()->has_method(p_method)) {
+	// A confined mod's page reaches what it was handed (the view and its model), not the scene the view happens to be in.
+	if (Node *owner = get_owner(); !mod_page_confined && owner && owner->get_script_instance() && owner->get_script_instance()->has_method(p_method)) {
 		return owner;
 	}
 	if (Object *m = bindings.find_model_method(*this, p_node, p_method)) {
@@ -600,7 +602,7 @@ static bool event_fits_parameter(const Variant &p_receiver, const StringName &p_
 Vector<Object *> HtmlView::_handler_fallback_bases() {
 	Vector<Object *> bases;
 	bases.push_back(this);
-	if (Node *owner = get_owner()) {
+	if (Node *owner = get_owner(); owner && !mod_page_confined) {
 		bases.push_back(owner);
 	}
 	return bases;
@@ -850,7 +852,7 @@ void HtmlView::_invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEve
 		if (!capture_pass && p_phase == 1) {
 			continue;
 		}
-		if (!capture_pass) {
+		if (!capture_pass && !dom.get(p_node).inert) {
 			// The `on:<type>` attribute is the first non-capturing listener, as if registered when the element was parsed.
 			const String *method = script_handlers_enabled && dom.has_seen_on_attribute(p_on_attr) ? dom.get_attribute(p_node, p_on_attr) : nullptr;
 			if (method && !method->strip_edges().is_empty()) {
@@ -946,6 +948,8 @@ NodeId HtmlView::_disabled_control_at(NodeId p_node) const {
 }
 
 bool HtmlView::_dispatch(const Ref<HtmlEvent> &p_event, NodeId p_target, NodeId p_stop) {
+	// The listeners and handlers run as themselves, even when a mod's call (focus(), set_checked()) is what fired the event.
+	const ModSandbox::HostCall host_call;
 	ERR_FAIL_COND_V(p_event.is_null(), false);
 	ERR_FAIL_COND_V_MSG(p_target == INVALID_NODE || !dom.is_alive(p_target), false, "Cannot dispatch an event to a removed element.");
 	while (dom.get(p_target).internal && dom.get(p_target).parent != INVALID_NODE) {
@@ -2504,7 +2508,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 				}
 			} else if (type == "reset") {
 				const NodeId form = FormControls::find_form(dom, n);
-				if (form != INVALID_NODE) {
+				if (form != INVALID_NODE && !dom.reaches_out(n, form)) {
 					forms.reset_form(*this, form);
 				}
 			}
@@ -2525,7 +2529,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 				}
 			} else if (type_attr && type_attr->to_lower() == "reset") {
 				const NodeId form = FormControls::find_form(dom, n);
-				if (form != INVALID_NODE) {
+				if (form != INVALID_NODE && !dom.reaches_out(n, form)) {
 					forms.reset_form(*this, form);
 				}
 			}
@@ -2564,7 +2568,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 			if (href && href->begins_with("#")) {
 				// In-page link: the target element is scrolled to (and gets :target).
 				scroll_to_fragment(href->substr(1));
-			} else if (href && !href->strip_edges().is_empty()) {
+			} else if (href && !node.inert && !href->strip_edges().is_empty()) {
 				// Any other link is the game's to follow (task 650): the engine never opens a page, a file or a program by itself, above all
 				// not for a link in text a player or a server wrote. The signal carries the href as written.
 				const String target = *href;
