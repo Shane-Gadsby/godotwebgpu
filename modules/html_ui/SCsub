@@ -210,9 +210,9 @@ if env.editor_build:
     env_html_ui.add_source_files(module_obj, "editor/cdp/*.cpp")
     # The HTML/CSS language service (DESIGN.md, "Language service"): editor tooling, so it is not in a game's export template.
     env_html_ui.add_source_files(module_obj, "language/*.cpp")
-if not env.editor_build and env["target"] == "template_debug":
-    # The view's own error messages in a debug build ("Did you mean ...?", DEBUG_ENABLED) call two small parts of the language service, which an
-    # export template does not have: without them a template_debug does not link.
+if not env.editor_build:
+    # The view's own error messages ("Did you mean ...?") and the script API's event names call two small parts of the language service, which an
+    # export template does not otherwise have: without them a template (debug or release, web or native) does not link.
     env_html_ui.add_source_files(module_obj, ["language/lang_catalog.cpp", "language/lang_suggest.cpp"])
 if device_devtools:
     # Only what a game needs of editor/: the pages and the protocol (the listener and the editor's side of the relay, html_ui_cdp*.cpp and
