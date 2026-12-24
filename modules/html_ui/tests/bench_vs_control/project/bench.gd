@@ -55,6 +55,11 @@ func _args() -> Dictionary:
 
 func _ready() -> void:
 	var a := _args()
+	if a.get("mode", "") == "views": # many HtmlViews in one scene: views.gd
+		var views: Control = load("res://views.gd").new()
+		views.setup(a)
+		add_child(views)
+		return
 	for k in ["frames", "warmup", "rounds", "clicks"]:
 		if a.has(k):
 			cfg[k] = int(a[k])

@@ -16,6 +16,15 @@ by side in one process. `project/bench.gd` is the harness, `run.py` (through `ru
 | `dialogue` | a dialogue box on a HUD of 300 static chips: a typewriter line that types itself (a new line every 240 frames), four choices numbered by CSS counters, an input prompt and a glow that blends: `-godot-typewriter`, `counter()`, `<godot-input>` and `mix-blend-mode: screen` against a Label's `visible_characters`, written numbers, a Label and an additive `CanvasItemMaterial` (task 627: the page features the first seven screens leave out) |
 | `deep_nesting` | 40 panels one inside the other and a six-level row, card, row menu; the innermost value changes every frame with its width, so the change climbs out of the nest (task 627) |
 
+## Many views at once
+
+`-- --mode=views --impl=html|control` (web: `?mode=views&impl=html`) runs `project/views.gd` instead of the screens: 0, 1,
+10, 50 and 200 copies of one small card, each an `HtmlView` of its own or a `Control` tree, idle, with one card rewritten
+per frame and with all of them rewritten. It reports the update time of each count, and `per_view` (the largest count
+less the empty scene, divided by the count). One process measures one implementation, so a `bq` job takes `control` and
+`html` as its two variants. `--counts=`, `--frames=` and `--warmup=` change the run; `rss_kb` and `malloc_kb` are only meaningful with one
+count besides 0 in the process.
+
 ## Running it
 
 ```bash
