@@ -49,6 +49,10 @@ struct WGBuffer {
 	uint8_t *shadow_map = nullptr; // For CPU-side mapping emulation.
 	bool map_dirty = false;
 	bool is_readback = false; // True for staging buffers that need GPU→CPU readback.
+	// True for a CPU upload staging buffer: created for BUFFER_USAGE_TRANSFER_FROM_BIT alone, so the only thing that ever reads
+	// it on the GPU is a copy command (command_copy_buffer*), and every copy command queues exactly the bytes it reads out of
+	// the shadow itself (pending_lo/pending_hi). Nothing else needs the shadow zero-filled or flushed on unmap (task 793).
+	bool upload_staging = false;
 	bool map_complete = false; // Set by async map callback.
 	bool map_pending = false; // True while wgpuBufferMapAsync callback is in flight.
 	bool map_failed = false; // The last async map completed with an error; the shadow is not this buffer's data.

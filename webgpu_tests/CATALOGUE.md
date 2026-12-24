@@ -212,7 +212,8 @@ bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*UaSnapshot*"
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[NewView]*"
 
 # HtmlView's first update in a baked web export in real-GPU Chrome, against the Control port: compile trace, CPU profile, rounds
-# (README.md there; TASKS.md 4.156):
+# (README.md there; TASKS.md 4.156). Counts of the WebGPU calls of the first draw (task 793: the bytes it writes through queue.writeBuffer; any
+# export, needs Chrome and playwright-core, no quiet machine): xvfb-run -a node webcalls.mjs <export> r.json && calls_summary.py r.json --budget-kb 900
 webgpu_tests/html_web_first_update/
 
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*CanvasLighting2D*"

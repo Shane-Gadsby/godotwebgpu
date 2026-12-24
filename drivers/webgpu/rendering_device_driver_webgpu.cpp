@@ -1521,6 +1521,9 @@ RDD::BufferID RenderingDeviceDriverWebGPU::buffer_create(uint64_t p_size, BitFie
 	buf->usage = _buffer_usage_to_wgpu(p_usage);
 	buf->usage |= WGPUBufferUsage_CopyDst; // Always allow writes.
 	buf->size = aligned_size;
+	// The upload staging blocks and the transfer workers' staging buffers (RenderingDevice) are the CPU buffers made for
+	// TRANSFER_FROM alone; see WGBuffer::upload_staging.
+	buf->upload_staging = (p_allocation_type == MEMORY_ALLOCATION_TYPE_CPU && p_usage == BitField<BufferUsageBits>(BUFFER_USAGE_TRANSFER_FROM_BIT));
 
 	// Don't add MapRead to generic CPU buffers — it conflicts with CopySrc.
 	// Compute readback uses buffer_get_data_direct() which creates its own
@@ -1799,7 +1802,11 @@ uint8_t *RenderingDeviceDriverWebGPU::buffer_map(BufferID p_buffer) {
 	// Mark dirty so buffer_unmap() will flush to GPU.
 	if (!buf->shadow_map) {
 		buf->shadow_map = (uint8_t *)memalloc(buf->size);
-		memset(buf->shadow_map, 0, buf->size);
+		// An upload staging block is written before it is copied from, so zero-filling it only touches (and page-faults) its
+		// whole size for nothing: 256 KB to 32 MB a block, 2.1 ms of the kit menu's first frames (task 793).
+		if (!buf->upload_staging) {
+			memset(buf->shadow_map, 0, buf->size);
+		}
 	}
 	buf->map_dirty = true;
 	return buf->shadow_map;
@@ -1808,6 +1815,16 @@ uint8_t *RenderingDeviceDriverWebGPU::buffer_map(BufferID p_buffer) {
 void RenderingDeviceDriverWebGPU::buffer_unmap(BufferID p_buffer) {
 	WGBuffer *buf = (WGBuffer *)(p_buffer.id);
 	ERR_FAIL_NULL(buf);
+	if (buf->upload_staging) {
+		// Nothing to write now: the only reader is a copy command, which queues the bytes it reads out of the shadow for
+		// _flush_pending_staging() before the submit. RenderingDevice::_end_frame() unmaps every block before the draw
+		// graph records those copies, so flushing the whole block here wrote every staged byte twice (the block, then the
+		// region): 2.6 MB of the kit menu's first frame, all the staging a Label's glyph atlas takes in a Control scene.
+		buf->map_dirty = false;
+		buf->dirty_offset = 0;
+		buf->dirty_end = 0;
+		return;
+	}
 	if (buf->shadow_map && buf->map_dirty) {
 		// Flush only the dirty range if one was set, otherwise fall back to the
 		// full buffer. command_copy_buffer_to_texture and command_copy_buffer
@@ -1831,7 +1848,9 @@ uint8_t *RenderingDeviceDriverWebGPU::buffer_persistent_map_advance(BufferID p_b
 	ERR_FAIL_NULL_V(buf, nullptr);
 	if (!buf->shadow_map) {
 		buf->shadow_map = (uint8_t *)memalloc(buf->size);
-		memset(buf->shadow_map, 0, buf->size);
+		// Not zero-filled: the mapping of a persistent buffer promises no contents (a Vulkan one is not zeroed either), and
+		// the writers upload only what they wrote (buffer_flush_range). Zeroing touched every page of it, 4 MB for the
+		// canvas instance buffer, which was the dearest function of the first frame (task 793).
 	}
 	// Task 7.5: For dynamic persistent buffers, rotate to the next slice and
 	// return a pointer into that slice. Godot writes one frame's worth of data

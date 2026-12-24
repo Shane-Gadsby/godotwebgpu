@@ -40,3 +40,12 @@ a frame of B2..B12. `rounds.sh` times the frames after `_ready` only. For the sp
   compiled functions (needs `wasmsizes.py` output). `frames.py res <tag>` gives the unprofiled medians of A, B1 and B2..B12 from `rounds.sh` results.
 - Names kept: `KEEP_NAMES=1` leaves out `-Wl,-s` (SConstruct) and `linkflags="--profiling-funcs"` keeps the name section; the template stays LTO and
   its frames equal the production template's (Tuckr 143.1 and 142.8 ms for the first 12 frames).
+
+What the WebGPU frames after `_ready` ask of the browser (board task 793), counts only, no quiet machine needed:
+
+- `webcalls.mjs <export dir> <result.json>` (under `xvfb-run -a`, any export; a names-kept one gives readable wasm stacks) wraps every
+  `queue.writeBuffer`, `writeTexture`, `createBuffer`, `createTexture`, `createShaderModule`, pipeline, bind group and `submit` after `__boot()` and
+  records size, frame (0 = rest of `_ready`, 1 = the first draw), time and call stack. `ALL=1` records from page start (engine start-up too) and
+  heap growth (`memory.grow`) is listed as well.
+- `calls_summary.py <result.json>... [--budget-kb N]` sums them per frame and kind; `--budget-kb 900` exits 1 when the first draw writes more
+  than 900 KB through `queue.writeBuffer`. The Control scene (a ColorRect and a Label) wrote 1,350 KB before task 793 and 838 KB after.
