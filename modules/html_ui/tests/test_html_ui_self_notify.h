@@ -491,6 +491,75 @@ TEST_CASE("[HtmlUI][SelfNotify] debug builds: the detector's evaluations are not
 	CHECK(text_of(view, "a") == "2");
 	memdelete(view);
 }
+// A component that edits, in place, the data its host's `bind:attr.nodes` was given (the kit's <ui-tree>): HtmlElement.notify_bound_changed().
+static HtmlView *make_handed_data_view(const Array &p_items) {
+	Dictionary model;
+	model["items"] = p_items;
+	return make_view("<body><div id='host' bind:attr.data-nodes='items'></div><i id='second' bind:text='items[1].name'></i><template bind:for='item in items' bind:key='item.id'><i class='r' bind:text='item.name'></i></template></body>", model);
+}
+
+static Array make_handed_items() {
+	Array items;
+	for (int i = 0; i < 2; i++) {
+		Dictionary d;
+		d["id"] = i;
+		d["name"] = String("n") + itos(i);
+		items.push_back(d);
+	}
+	return items;
+}
+
+TEST_CASE("[HtmlUI][SelfNotify] a component's in-place edit of the data it was handed is announced with notify_bound_changed()") {
+	// Control: the same edit with no announcement is the bug the detector finds.
+	{
+		Array items = make_handed_items();
+		HtmlView *view = make_handed_data_view(items);
+		for (int i = 0; i < 3; i++) {
+			view->process_frame_for_test(0.016);
+		}
+		Messages messages;
+		Dictionary second = items[1];
+		second["name"] = "changed";
+		for (int i = 0; i < 8; i++) {
+			view->process_frame_for_test(0.016);
+		}
+		CHECK(messages.warnings > 0);
+		CHECK(text_of(view, "second") == "n1");
+		memdelete(view);
+	}
+	Array items = make_handed_items();
+	HtmlView *view = make_handed_data_view(items);
+	for (int i = 0; i < 3; i++) {
+		view->process_frame_for_test(0.016);
+	}
+	Ref<HtmlElement> host = view->get_element_by_id("host");
+	REQUIRE(host.is_valid());
+	Messages messages;
+	Dictionary second = items[1];
+	second["name"] = "changed";
+	host->notify_bound_changed("some-other-attribute"); // not the attribute the data came in on: nothing is announced
+	view->update_now(); // (no frame yet: the detector looks at the frames)
+	CHECK(text_of(view, "second") == "n1");
+	host->notify_bound_changed("data-nodes");
+	for (int i = 0; i < 8; i++) {
+		view->process_frame_for_test(0.016);
+	}
+	CHECK(text_of(view, "second") == "changed"); // another binding that reads the data
+	TypedArray<HtmlElement> rows = view->query_selector_all(".r");
+	REQUIRE(rows.size() == 2);
+	Ref<HtmlElement> row = rows[1];
+	CHECK(row->get_text_content() == "changed"); // and the row's
+	// An edit that is announced is not warned about, and the next one needs announcing again (nothing is turned off).
+	CHECK(messages.warnings == 0);
+	second["name"] = "again";
+	host->notify_bound_changed(); // every attribute binding on the element
+	for (int i = 0; i < 8; i++) {
+		view->process_frame_for_test(0.016);
+	}
+	CHECK(text_of(view, "second") == "again");
+	CHECK(messages.warnings == 0);
+	memdelete(view);
+}
 #endif // DEBUG_ENABLED
 
 } // namespace TestHtmlUISelfNotify

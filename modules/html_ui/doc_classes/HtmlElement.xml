@@ -563,6 +563,13 @@
 				Returns [code]true[/code] if the element matches the CSS selector [param selector]. Prints an error and returns [code]false[/code] if [param selector] is not a valid selector.
 			</description>
 		</method>
+		<method name="notify_bound_changed">
+			<return type="void" />
+			<param index="0" name="attribute" type="String" default="&quot;&quot;" />
+			<description>
+				Announces that this element's own script changed, in place, data that the page handed it with [code]bind:attr.[i]name[/i][/code] (or [code]name="{{ }}"[/code]) on this element: a [code]Dictionary[/code] or [code]Array[/code] the component edits in place. What that binding reads is marked changed, so the other bindings of the page that read the same data update (and a debug build does not warn about a change that was not announced). [param attribute] is the attribute's name; empty means every attribute binding on this element. Unlike [method notify_changed], which is about this element's own model, this is about the data it was given by the page around it. The [code]ui-tree[/code] component of the game UI kit calls it after it expands a node, checks a node or edits a cell, so a game that binds [code]nodes[/code] to its own list has nothing to do.
+			</description>
+		</method>
 		<method name="notify_changed">
 			<return type="void" />
 			<param index="0" name="path" type="String" default="&quot;&quot;" />

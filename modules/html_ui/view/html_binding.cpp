@@ -4745,6 +4745,45 @@ void ViewBindings::notify_list_changed(HtmlView &p_view, const String &p_path, N
 	p_view.queue_update();
 }
 
+void ViewBindings::notify_bound_changed(HtmlView &p_view, NodeId p_node, const String &p_attribute) {
+	HashMap<NodeId, LocalVector<uint32_t>>::Iterator it = by_node.find(p_node);
+	if (!it) {
+		return;
+	}
+	const StringName target = p_attribute.strip_edges().is_empty() ? StringName() : StringName(p_attribute.strip_edges());
+	// _mark and _mark_path only queue, so the node's list is read in place.
+	for (const uint32_t id : it->value) {
+		Binding *b = id < slots.size() ? slots[id] : nullptr;
+		if (!b || (b->kind != K_ATTR && b->kind != K_INTERP_ATTR) || (target != StringName() && b->target != target)) {
+			continue;
+		}
+		_mark(*b); // it reads the value again, so the debug build's check compares with what is there now
+		bool any_path = false;
+		for (const BindDep &d : b->deps) {
+			if (d.path.is_empty()) {
+				continue;
+			}
+			any_path = true;
+			Vector<StringName> path = d.path;
+			int wild_at = 0;
+			for (int i = 0; i < path.size(); i++) {
+				if (path[i] == wildcard()) {
+					const int64_t *index = wild_at < d.wild.size() ? d.wild[wild_at] : nullptr;
+					wild_at++;
+					if (index) {
+						path.write[i] = StringName(itos(*index));
+					}
+				}
+			}
+			_mark_path(path, b->root_node, false, UINT32_MAX);
+		}
+		if (!any_path) {
+			_mark_path(Vector<StringName>(), b->root_node, false, UINT32_MAX); // it reads the model as a whole (a call, `self`)
+		}
+	}
+	p_view.queue_update();
+}
+
 void ViewBindings::tick(HtmlView &p_view) {
 	if (poll && live_count > 0) {
 		_mark_all(true);

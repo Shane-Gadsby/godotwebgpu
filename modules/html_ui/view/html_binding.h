@@ -385,6 +385,9 @@ public:
 	// The entries of the list at p_path were added, removed or moved and none changed in place (task 724): the list is reconciled and what
 	// reads the list as a whole (its size) is evaluated, but not the bindings inside the rows.
 	void notify_list_changed(HtmlView &p_view, const String &p_path, NodeId p_root);
+	// A component (or any script) changed in place the data a `bind:attr.<name>` on p_node handed it (p_attribute empty: every attribute binding on the node):
+	// what that binding reads is announced as changed, so the other bindings on it update and the debug build's check stays quiet.
+	void notify_bound_changed(HtmlView &p_view, NodeId p_node, const String &p_attribute);
 	void object_changed(HtmlView &p_view, ObjectID p_object);
 	void object_property_changed(HtmlView &p_view, ObjectID p_object, const Variant &p_name);
 

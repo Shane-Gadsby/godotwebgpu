@@ -177,6 +177,7 @@ public:
 	Variant get_model() const;
 	void notify_changed(const String &p_path = String());
 	void notify_list_changed(const String &p_path);
+	void notify_bound_changed(const String &p_attribute = String());
 	Variant get_binding_variable(const String &p_name) const;
 
 	void add_event_listener(const String &p_type, const Callable &p_callback, bool p_capture = false);
