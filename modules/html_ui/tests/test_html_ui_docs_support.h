@@ -72,7 +72,9 @@ static void check_row(const String &p_kind, const String &p_name, LangSupport p_
 	const bool ignored = engine_ignores(p_css);
 	INFO(p_kind, " ", p_name, ": ", p_css);
 	if (p_support == LANG_SUPPORT_UNSUPPORTED) {
-		CHECK_MESSAGE(ignored, "the row says the engine ignores it, but the engine takes it");
+		// A hint property (`-webkit-font-smoothing`, `text-size-adjust`) is ignored too, but without a lint finding: a reset that writes it is no finding (task 660).
+		const bool hint = p_kind == "property" && css_is_ignored_hint_property(StringName(p_name));
+		CHECK_MESSAGE((ignored || hint), "the row says the engine ignores it, but the engine takes it");
 	} else {
 		CHECK_MESSAGE(!ignored, "the row says the engine takes it, but the engine ignores it");
 	}

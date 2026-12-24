@@ -110,6 +110,30 @@ bool css_is_supported_property(const StringName &p_name) {
 	return css_property_from_name(p_name) != CSS_PROP_INVALID;
 }
 
+bool css_is_ignored_hint_property(const StringName &p_name) {
+	static const char *const hints[] = {
+		"-webkit-font-smoothing",
+		"-moz-osx-font-smoothing",
+		"-webkit-text-size-adjust",
+		"-moz-text-size-adjust",
+		"-ms-text-size-adjust",
+		"text-size-adjust",
+		"-webkit-tap-highlight-color",
+		"-webkit-touch-callout",
+		"-webkit-overflow-scrolling",
+		"print-color-adjust",
+		"-webkit-print-color-adjust",
+		"color-adjust",
+	};
+	const String name = String(p_name).to_lower();
+	for (const char *hint : hints) {
+		if (name == hint) {
+			return true;
+		}
+	}
+	return false;
+}
+
 Vector<StringName> css_get_supported_properties() {
 	Vector<StringName> out;
 	for (int i = 0; i < css_property_names_count; i++) {

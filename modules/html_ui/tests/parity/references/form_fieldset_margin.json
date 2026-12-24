@@ -1,0 +1,237 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 298,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 278,
+   "text": []
+  },
+  {
+   "path": "html>body>fieldset:nth-child(1)",
+   "id": "f1",
+   "tag": "fieldset",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 79,
+   "text": []
+  },
+  {
+   "path": "html>body>fieldset:nth-child(1)>legend:nth-child(1)",
+   "id": "",
+   "tag": "legend",
+   "x": 0,
+   "y": 0,
+   "w": 9.047,
+   "h": 20,
+   "text": [
+    [
+     0,
+     0,
+     9.047,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>fieldset:nth-child(1)>label:nth-child(2)",
+   "id": "",
+   "tag": "label",
+   "x": 0,
+   "y": 25,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     0,
+     25,
+     8.984,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>fieldset:nth-child(1)>label:nth-child(3)",
+   "id": "",
+   "tag": "label",
+   "x": 0,
+   "y": 52,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     0,
+     52,
+     9.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>fieldset:nth-child(2)",
+   "id": "f2",
+   "tag": "fieldset",
+   "x": 0,
+   "y": 89,
+   "w": 800,
+   "h": 54,
+   "text": []
+  },
+  {
+   "path": "html>body>fieldset:nth-child(2)>label:nth-child(1)",
+   "id": "",
+   "tag": "label",
+   "x": 0,
+   "y": 89,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     0,
+     89,
+     8.984,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>fieldset:nth-child(2)>label:nth-child(2)",
+   "id": "",
+   "tag": "label",
+   "x": 0,
+   "y": 116,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     0,
+     116,
+     9.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>fieldset:nth-child(3)",
+   "id": "f3",
+   "tag": "fieldset",
+   "x": 0,
+   "y": 153,
+   "w": 800,
+   "h": 56,
+   "text": []
+  },
+  {
+   "path": "html>body>fieldset:nth-child(3)>label:nth-child(1)",
+   "id": "",
+   "tag": "label",
+   "x": 4,
+   "y": 154,
+   "w": 792,
+   "h": 20,
+   "text": [
+    [
+     4,
+     154,
+     8.984,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>fieldset:nth-child(3)>label:nth-child(2)",
+   "id": "",
+   "tag": "label",
+   "x": 4,
+   "y": 181,
+   "w": 792,
+   "h": 20,
+   "text": [
+    [
+     4,
+     181,
+     9.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>fieldset:nth-child(4)",
+   "id": "f4",
+   "tag": "fieldset",
+   "x": 0,
+   "y": 219,
+   "w": 800,
+   "h": 29,
+   "text": []
+  },
+  {
+   "path": "html>body>fieldset:nth-child(4)>div:nth-child(1)",
+   "id": "d4",
+   "tag": "div",
+   "x": 0,
+   "y": 228,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     0,
+     228,
+     8.734,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(5)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 258,
+   "w": 800,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)>label:nth-child(1)",
+   "id": "",
+   "tag": "label",
+   "x": 0,
+   "y": 258,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     0,
+     258,
+     9.141,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "form_fieldset_margin",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.112"
+ }
+}

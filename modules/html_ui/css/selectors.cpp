@@ -152,6 +152,7 @@ class SelectorParser {
 	bool relative = false; // Parsing a :has() argument: each selector may start with a combinator, relative to the anchor.
 	bool in_has = false; // Inside a :has() argument (at any depth): :has() cannot nest.
 	int argument_depth = 0; // :is(:is(:is(...))): how many parsers deep this one is.
+	bool in_argument = false; // Parsing the argument of :is(), :where(), :not() and the like: its selectors are not relative to the parent rule (only an explicit '&' is).
 	static constexpr int MAX_ARGUMENT_DEPTH = 16;
 	bool user_action_only = false; // The compound being parsed holds a `::-webkit-*` part: Chrome accepts only the user action pseudo-classes after it.
 
@@ -367,6 +368,7 @@ class SelectorParser {
 		}
 		SelectorParser sub(T, p_begin, p_end, parent);
 		sub.in_has = in_has;
+		sub.in_argument = true;
 		sub.argument_depth = argument_depth + 1;
 		Ref<CssSelectorListHolder> holder;
 		holder.instantiate();
@@ -550,6 +552,10 @@ class SelectorParser {
 			{ "checkmark", "checkmark" },
 			{ "track", "switch-track" },
 			{ "thumb", "switch-thumb" },
+			// Parts of Chrome's own look that have no element here (no search decoration is drawn, a date shows its fields): a rule for them is valid, as in
+			// Chrome (Tailwind's preflight and Pico write them), and matches nothing.
+			{ "-webkit-search-decoration", "search-decoration" },
+			{ "-webkit-date-and-time-value", "date-and-time-value" },
 			{ "-webkit-datetime-edit", "datetime-edit" },
 			{ "-webkit-datetime-edit-fields-wrapper", "datetime-edit-fields" },
 			{ "-webkit-datetime-edit-text", "datetime-edit-text" },
@@ -560,6 +566,8 @@ class SelectorParser {
 			{ "-webkit-datetime-edit-minute-field", "datetime-edit-minute" },
 			{ "-webkit-datetime-edit-second-field", "datetime-edit-second" },
 			{ "-webkit-datetime-edit-ampm-field", "datetime-edit-ampm" },
+			{ "-webkit-datetime-edit-meridiem-field", "datetime-edit-ampm" },
+			{ "-webkit-datetime-edit-millisecond-field", "datetime-edit-millisecond" },
 			{ "-webkit-datetime-edit-week-field", "datetime-edit-week" },
 		};
 		for (const Entry &e : table) {
@@ -655,6 +663,9 @@ class SelectorParser {
 			{ "-godot-selected", PSEUDO_SELECTED },
 			{ "-godot-today", PSEUDO_TODAY },
 			{ "-godot-outside", PSEUDO_OUTSIDE },
+			{ "host", PSEUDO_HOST },
+			{ "autofill", PSEUDO_AUTOFILL },
+			{ "-webkit-autofill", PSEUDO_AUTOFILL },
 		};
 		if (p_all_names) {
 			for (const Entry &e : table) {
@@ -894,6 +905,12 @@ private:
 			if (user_action_only && !is_user_action_list(simple.argument)) {
 				return false;
 			}
+		} else if (name == "host") {
+			// `:host(<compound>)`: valid anywhere, as in Chrome (Tailwind 4 and Pico write `:root, :host`), and it matches nothing outside a shadow tree.
+			simple.pseudo = PSEUDO_HOST;
+			if (!parse_selector_argument(j + 1, close, false, simple)) {
+				return false;
+			}
 		} else if (name == "has") {
 			simple.pseudo = PSEUDO_HAS;
 			if (!parse_has_argument(j + 1, close, simple)) {
@@ -1111,7 +1128,7 @@ private:
 		const int nesting_before = nesting_count;
 		skip_ws();
 		Combinator leading = COMBINATOR_NONE;
-		if ((parent || relative) && !at_end()) {
+		if ((relative || (parent && !in_argument)) && !at_end()) {
 			if (is_delim(i, '>')) {
 				leading = COMBINATOR_CHILD;
 			} else if (is_delim(i, '+')) {
@@ -1191,7 +1208,7 @@ private:
 		if (relative) {
 			// A :has() argument: the first compound relates to the anchor through the leading combinator (descendant by default).
 			pool.items[base]->combinator = leading != COMBINATOR_NONE ? leading : COMBINATOR_DESCENDANT;
-		} else if (parent) {
+		} else if (parent && !in_argument) {
 			bool saw_nesting = nesting_count > nesting_before;
 			if (!saw_nesting && parent->scope_root) {
 				// In @scope a selector that names :scope already says where it starts.
@@ -1927,6 +1944,8 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_LINK:
 			return (node.tag == "a" || node.tag == "area" || node.tag == "link") && p_dom.has_attribute(p_element, SEL_ATTR("href"));
 		case PSEUDO_VISITED:
+		case PSEUDO_HOST:
+		case PSEUDO_AUTOFILL:
 			return false;
 		case PSEUDO_PLACEHOLDER_SHOWN: {
 			if (node.tag != "input" && node.tag != "textarea") {
