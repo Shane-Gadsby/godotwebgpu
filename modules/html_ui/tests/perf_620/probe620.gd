@@ -78,7 +78,7 @@ func _make_view(p_html: String, p_size: Vector2) -> HtmlView:
 
 func _layout_us(p_view: HtmlView) -> float:
 	p_view.update_now()
-	var t: Dictionary = p_view.get_update_timings()
+	var t: Dictionary = p_view.get_update_stats()
 	return float(t.layout)
 
 

@@ -31,7 +31,7 @@ func _run() -> void:
 		root.add_child(label)
 		y += label.get_minimum_size().y
 	var view: Control = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	root.add_child(view)
 	view.position = Vector2(400, 0)
 	view.size = Vector2(400, 330)

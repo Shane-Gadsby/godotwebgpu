@@ -126,7 +126,7 @@ custom_minimum_size = Vector2(440, 280)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 0
-content_minimum_size = false
+fit_content = false
 document = ExtResource("2")
 
 [node name="Right" type="VBoxContainer" parent="Margin/Row"]

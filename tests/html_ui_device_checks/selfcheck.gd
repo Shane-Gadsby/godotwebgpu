@@ -228,7 +228,7 @@ func _check_pinch() -> void:
 	var frame := page.get_element_by_id("pinchframe")
 	frame.scroll_into_view()
 	await _frames(60) # the scroll is smooth
-	var c := frame.get_bounding_rect().get_center() - page.get_element_by_id("checks").get_scroll_position()
+	var c := frame.get_bounding_rect().get_center() - page.get_element_by_id("checks").get_scroll_offset()
 	kit._set_pinch(1.0)
 	await _touch(0, c + Vector2(-30, 0), true)
 	await _touch(1, c + Vector2(30, 0), true)

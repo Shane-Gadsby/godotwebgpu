@@ -899,7 +899,7 @@ func _sync_scroll() -> void:
 	if body == null:
 		return
 	if head:
-		head.set_style("transform", "translateX(%dpx)" % -roundi(body.get_scroll_position().x))
+		head.set_style("transform", "translateX(%dpx)" % -roundi(body.get_scroll_offset().x))
 		var bar := body.get_bounding_rect().size.x - body.get_client_size().x
 		head.set_style("padding-right", "%dpx" % roundi(maxf(bar, 0.0)))
 	var range := body.get_virtual_range()

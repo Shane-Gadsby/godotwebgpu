@@ -154,7 +154,7 @@ func _row_html(entry: Dictionary) -> String:
 
 func _near_bottom(log: HtmlElement) -> bool:
 	var size := log.get_scroll_size().y
-	return log.get_scroll_position().y + log.get_bounding_rect().size.y >= size - 12.0
+	return log.get_scroll_offset().y + log.get_bounding_rect().size.y >= size - 12.0
 
 
 func _scroll_after_update(stick: bool) -> void:

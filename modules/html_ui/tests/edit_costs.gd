@@ -46,7 +46,7 @@ func _measure(p_state: String, p_edit: String) -> void:
 		"one anchored box":
 			after = "<div style='anchor-name: --a'>a</div><div style='position: absolute; position-anchor: --a; position-area: bottom'>b</div>"
 	var view := HtmlView.new()
-	view.content_minimum_size = false
+	view.fit_content = false
 	var page_height := ceili(cells / 25.0) * 22
 	var taller := {"page 200 px taller than the view": 200, "page 300 px taller than the view": 300}
 	view.size = Vector2(1280, page_height - taller[p_state] if p_state in taller else page_height + 100)

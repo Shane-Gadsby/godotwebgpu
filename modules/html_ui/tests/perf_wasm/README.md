@@ -12,11 +12,11 @@ with `Time.get_ticks_usec()` around `HtmlView.update_now()`, many repetitions (6
 | `cold` | a freshly loaded document and its stylesheet: rule index, style, layout, display list, canvas items |
 | `viewport_change` | the view resized: everything is restyled and laid out again |
 | `edit <id> <class>` | one class toggled on one element (a localised edit) |
-| `cold, no min size`, `edit .., no min size` | the same with `content_minimum_size` off |
+| `cold, no min size`, `edit .., no min size` | the same with `fit_content` off |
 
-The columns come from `HtmlView.get_update_timings()` (stylesheets, style, layout, display list, canvas items); `other` is what
+The columns come from `HtmlView.get_update_stats()` (stylesheets, style, layout, display list, canvas items); `other` is what
 the update did after painting, which is the second layout that measures the control's minimum size (a control in a container,
-or one whose `size` is set, asks for it). Switch it off with `content_minimum_size = false` when the view does not size a container.
+or one whose `size` is set, asks for it). Switch it off with `fit_content = false` when the view does not size a container.
 
 ## Running it
 

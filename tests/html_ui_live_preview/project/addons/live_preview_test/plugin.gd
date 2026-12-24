@@ -282,7 +282,7 @@ func _test_stylesheet() -> void:
 	for i in 40:
 		await _seconds(0.1)
 		var h3 = view.query_selector("#sword h3")
-		if h3 != null and view.get_computed_style(h3, "color").contains("31, 111, 63"):
+		if h3 != null and h3.get_computed_style("color").contains("31, 111, 63"):
 			follows = true
 			break
 	_check("style sheet: typing a colour restyles the page", follows)

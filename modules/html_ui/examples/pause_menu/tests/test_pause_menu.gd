@@ -73,7 +73,7 @@ func test_settings_opens_on_top_and_back_closes_it() -> void:
 	# A checkbox toggles with a click, and its state is the element's.
 	_check(ui.assert_attribute(".row:nth-child(1) input", "checked", ""))
 	_check(ui.click(".row:nth-child(1) input"))
-	_check(not ui.query(".row:nth-child(1) input").checked)
+	_check(not ui.query_selector(".row:nth-child(1) input").checked)
 	_stack.pop()
 	_check(_stack.get_depth() == 1)
 

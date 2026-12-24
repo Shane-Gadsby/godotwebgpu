@@ -10,7 +10,7 @@ func _near(a: Color, b: Color, tol := 0.06) -> bool:
 
 func _ready() -> void:
 	var view: Control = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	add_child(view)
 	view.position = Vector2.ZERO
 	view.size = Vector2(SIZE)

@@ -1,7 +1,7 @@
 # A clip of the prompts following the player: keyboard to pad (and pad families), a nudged mouse and a drifting stick that change
 # nothing, the mouse moving for real, and the Input Map remapped while the prompts are on screen. Devices are simulated with
 # Input.parse_input_event, as a real one would arrive; a pad's family comes from the pad's name, which no simulated event has, so the
-# families are set with HtmlView.set_input_device (the call a game makes when it knows better).
+# families are set with HtmlUI.set_input_device (the call a game makes when it knows better).
 #
 #   silent-audio.sh xvfb-run -a -s "-screen 0 1280x720x24" godot --path modules/html_ui/tests/input_prompts --rendering-driver vulkan \
 #       --resolution 960x540 --fixed-fps 30 --write-movie clip.avi -s res://video.gd
@@ -68,7 +68,7 @@ func _add(action: String, events: Array) -> void:
 		InputMap.action_add_event(action, e)
 
 func _initialize() -> void:
-	HtmlView.ensure_input_actions()
+	HtmlUI.ensure_input_actions()
 	_add("jump", [_key(KEY_SPACE), _button(JOY_BUTTON_A)])
 	_add("interact", [_key(KEY_E), _key(KEY_ENTER), _button(JOY_BUTTON_X)])
 	_add("move_up", [_key(KEY_W), _axis(JOY_AXIS_LEFT_Y, -1.0)])
@@ -77,19 +77,19 @@ func _initialize() -> void:
 	_add("move_right", [_key(KEY_D), _axis(JOY_AXIS_LEFT_X, 1.0)])
 	_add("pause", [_key(KEY_ESCAPE), _button(JOY_BUTTON_START)])
 	view = HtmlView.new()
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	root.add_child(view)
 	view.position = Vector2.ZERO
 	view.size = Vector2(960, 540)
 	view.call("load_html_string", PAGE)
-	view.connect("input_device_changed", _on_device)
-	_on_device(HtmlView.get_input_device(), HtmlView.get_gamepad_family())
+	HtmlUI.input_device_changed.connect(_on_device)
+	_on_device(HtmlUI.get_input_device(), HtmlUI.get_gamepad_family())
 	_run.call_deferred()
 
-func _on_device(device: String, family: String) -> void:
-	var text := "Device in use: <b>%s</b>" % device
-	if device == "gamepad":
-		text += " (%s)" % family
+func _on_device(device: HtmlUI.InputDevice, family: HtmlUI.GamepadFamily) -> void:
+	var text := "Device in use: <b>%s</b>" % ["keyboard", "gamepad", "touch"][device]
+	if device == HtmlUI.INPUT_DEVICE_GAMEPAD:
+		text += " (%s)" % ["generic", "xbox", "playstation", "switch"][family]
 	view.call("get_element_by_id", "device").set_inner_html(text)
 
 func _caption(text: String) -> void:
@@ -112,10 +112,10 @@ func _run() -> void:
 	Input.parse_input_event(_button(JOY_BUTTON_B))
 	await _wait(3.0)
 	_caption("The pad is a <em>PlayStation</em> one")
-	HtmlView.set_input_device("gamepad", "playstation")
+	HtmlUI.set_input_device(HtmlUI.INPUT_DEVICE_GAMEPAD, HtmlUI.GAMEPAD_FAMILY_PLAYSTATION)
 	await _wait(2.5)
 	_caption("...a <em>Switch</em> one: the bottom button is B")
-	HtmlView.set_input_device("gamepad", "switch")
+	HtmlUI.set_input_device(HtmlUI.INPUT_DEVICE_GAMEPAD, HtmlUI.GAMEPAD_FAMILY_SWITCH)
 	await _wait(2.5)
 	_caption("The mouse twitches (3 px, three times): <em>nothing changes</em>")
 	for i in 3:
@@ -136,7 +136,7 @@ func _run() -> void:
 	await _wait(3.0)
 	_caption("...and on the pad, <em>Jump</em> moves to the top button")
 	Input.parse_input_event(_button(JOY_BUTTON_START))
-	HtmlView.set_input_device("gamepad", "xbox")
+	HtmlUI.set_input_device(HtmlUI.INPUT_DEVICE_GAMEPAD, HtmlUI.GAMEPAD_FAMILY_XBOX)
 	await _wait(1.5)
 	InputMap.action_erase_events("jump")
 	_add("jump", [_key(KEY_F), _button(JOY_BUTTON_Y)])

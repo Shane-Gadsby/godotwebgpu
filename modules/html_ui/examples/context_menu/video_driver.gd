@@ -44,7 +44,7 @@ func _ready() -> void:
 	layer.layer = 100
 	layer.add_child(_dot)
 	add_child(layer)
-	HtmlView.set_input_device("gamepad", "xbox")
+	HtmlUI.set_input_device(HtmlUI.INPUT_DEVICE_GAMEPAD, HtmlUI.GAMEPAD_FAMILY_XBOX)
 
 
 func _process(delta: float) -> void:
@@ -66,7 +66,7 @@ func mouse(pos: Vector2) -> void:
 
 
 func right_click(pos: Vector2) -> void:
-	HtmlView.set_input_device("keyboard")
+	HtmlUI.set_input_device(HtmlUI.INPUT_DEVICE_KEYBOARD)
 	for pressed in [true, false]:
 		var e := InputEventMouseButton.new()
 		e.position = pos
@@ -75,7 +75,7 @@ func right_click(pos: Vector2) -> void:
 		e.pressed = pressed
 		Input.parse_input_event(e)
 	await get_tree().create_timer(0.3).timeout
-	HtmlView.set_input_device("gamepad", "xbox")
+	HtmlUI.set_input_device(HtmlUI.INPUT_DEVICE_GAMEPAD, HtmlUI.GAMEPAD_FAMILY_XBOX)
 
 
 func pad(button: JoyButton, pressed: bool) -> void:
