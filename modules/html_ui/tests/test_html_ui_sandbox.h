@@ -32,6 +32,7 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/core_bind.h"
 #include "core/error/error_macros.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
@@ -522,6 +523,126 @@ TEST_CASE("[HtmlUI][Sandbox] sandbox_file_types: a type the game narrows is refu
 	}
 	html_ui_clear_image_cache();
 	OS::get_singleton()->unset_environment("HTMLUI_SBX_WIDE");
+}
+
+// What makes or finds an object (tasks 777): a sandboxed page reached any live object by instance_from_id() or str_to_var(), and
+// pointed a binding at it with set_model(), which then wrote the object's properties (it set Engine.time_scale).
+struct TimeScaleRestored {
+	double was = Engine::get_singleton()->get_time_scale();
+	~TimeScaleRestored() { Engine::get_singleton()->set_time_scale(was); }
+};
+
+TEST_CASE("[HtmlUI][Sandbox] a sandboxed page cannot find or make objects with global functions (task 777)") {
+	const String html = String("<p id='find'>{{ typeof(instance_from_id(%ID%)) }}</p>") +
+			"<p id='text'>{{ typeof(str_to_var('Object(RefCounted,\"script\":null)')) }}</p>" +
+			"<p id='bytes'>{{ typeof(var_to_bytes_with_objects(1)) }}</p>" +
+			"<p id='seed'>{{ seed(5) }}</p>" +
+			"<p id='rand'>{{ randomize() }}</p>" +
+			"<p id='ok'>{{ max(3, 9) }} {{ str(7) }} {{ typeof(var_to_bytes(1)) }} {{ typeof(bytes_to_var(var_to_bytes(1))) }} {{ abs(-4) }}</p>";
+	const String page = html.replace("%ID%", itos(int64_t(CoreBind::Engine::get_singleton()->get_instance_id())));
+	for (const bool sandbox : { false, true }) {
+		HtmlView *view = make_view(page, sandbox);
+		const auto text = [&](const char *p_id) { return view->get_element_by_id(p_id)->get_text_content(); };
+		CHECK(text("ok") == "9 7 29 2 4"); // what reaches nothing outside the page works in both
+		if (sandbox) {
+			CHECK(text("find") != "24"); // a refused call gives the page no value
+			CHECK(text("text") != "24");
+			CHECK(text("bytes") != "29");
+			CHECK(console_count(view, "instance_from_id()") >= 1);
+			CHECK(console_count(view, "str_to_var()") >= 1);
+			CHECK(console_count(view, "var_to_bytes_with_objects()") >= 1);
+			CHECK(console_count(view, "seed()") >= 1);
+			CHECK(console_count(view, "randomize()") >= 1);
+		} else {
+			// The control: not sandboxed, the same page finds the Engine singleton and makes an object (TYPE_OBJECT is 24).
+			CHECK(text("find") == "24");
+			CHECK(text("text") == "24");
+			CHECK(text("bytes") == "29");
+			CHECK(console_count(view, "may not call") == 0);
+		}
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][Sandbox] a sandboxed page cannot aim set_model at an engine object, and so cannot write Engine.time_scale (task 777)") {
+	ScriptingOn scripting;
+	TimeScaleRestored restore;
+	Engine::get_singleton()->set_time_scale(1.0);
+	// The page names the Engine singleton the way it did before the fix: instance_from_id(). The model carries it too, so each way
+	// to hand it to set_model() (the method, call(), callv(), set()) is tried without the first one.
+	const String engine_id = itos(int64_t(CoreBind::Engine::get_singleton()->get_instance_id()));
+	const String target = "$event.get_current_target().get_parent()";
+	const String html = "<div id='d'>"
+						"<button id='a' on:click=\"" +
+			target + ".set_model(instance_from_id(" + engine_id + "))\">x</button>"
+																  "<button id='b' on:click=\"" +
+			target + ".set_model(eng)\">x</button>"
+					 "<button id='c' on:click=\"" +
+			target + ".call('set_model', eng)\">x</button>"
+					 "<button id='e' on:click=\"" +
+			target + ".callv('set_model', [eng])\">x</button>"
+					 "<button id='f' on:click=\"" +
+			target + ".set('model', eng)\">x</button>"
+					 "<input id='i' type='number' bind:value='time_scale'>"
+					 "</div>";
+	for (const bool sandbox : { false, true }) {
+		for (const char *button : { "a", "b", "c", "e", "f" }) {
+			Dictionary model;
+			model["eng"] = Variant(CoreBind::Engine::get_singleton());
+			HtmlView *view = make_view(html, sandbox, model);
+			view->get_element_by_id(button)->click();
+			view->update_now();
+			Ref<HtmlElement> input = view->get_element_by_id("i");
+			input->set_value("0.25");
+			input->dispatch_event(HtmlEvent::create("input", true));
+			view->update_now();
+			if (sandbox) {
+				CHECK_MESSAGE(Engine::get_singleton()->get_time_scale() == 1.0, "button " << button << " reached the Engine singleton");
+				CHECK_MESSAGE(view->get_element_by_id("d")->get_model().get_type() == Variant::NIL, "button " << button << " set a model");
+				CHECK_MESSAGE(console_count(view, "may not") >= 1, "button " << button << " is told");
+			} else {
+				// The control: not sandboxed, the page does it (and the check above can fail).
+				CHECK_MESSAGE(Engine::get_singleton()->get_time_scale() == 0.25, "button " << button << " (control)");
+			}
+			memdelete(view);
+			Engine::get_singleton()->set_time_scale(1.0);
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][Sandbox] set_model still takes the game's own objects and plain values in a sandboxed page (task 777)") {
+	ScriptingOn scripting;
+	Variant item = make_object("extends RefCounted\nvar label = 'from item'\n");
+	Dictionary model;
+	model["item"] = item;
+	const String target = "$event.get_current_target().get_parent()";
+	HtmlView *view = make_view("<div id='d'><button id='a' on:click=\"" + target + ".set_model(item)\">x</button><button id='b' on:click=\"" + target + ".set_model({'label': 'plain'})\">x</button><p id='p'>{{ label }}</p></div>", true, model);
+	view->get_element_by_id("a")->click();
+	view->update_now();
+	CHECK(view->get_element_by_id("p")->get_text_content() == "from item");
+	view->get_element_by_id("b")->click();
+	view->update_now();
+	CHECK(view->get_element_by_id("p")->get_text_content() == "plain");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Sandbox] set_model takes a singleton the game lists in sandbox_allowed_calls (task 777)") {
+	TimeScaleRestored restore;
+	Engine::get_singleton()->set_time_scale(1.0);
+	Dictionary model;
+	model["eng"] = Variant(CoreBind::Engine::get_singleton());
+	for (const bool listed : { false, true }) {
+		HtmlView *view = make_view("", true, model);
+		if (listed) {
+			view->set_sandbox_allowed_calls(PackedStringArray({ "Engine" }));
+		}
+		view->load_html_string("<div id='d'><button id='b' on:click=\"$event.get_current_target().get_parent().set_model(eng)\">x</button></div>", String());
+		view->update_now();
+		view->get_element_by_id("b")->click();
+		view->update_now();
+		CHECK((view->get_element_by_id("d")->get_model().get_type() == Variant::OBJECT) == listed);
+		memdelete(view);
+	}
 }
 
 } // namespace TestHtmlUISandbox

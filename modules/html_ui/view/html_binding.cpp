@@ -136,6 +136,11 @@ static bool binding_call_filter(void *p_view, const Variant &p_receiver, const S
 	return view->sandbox_allows_call(p_receiver, p_method, p_args, p_argc, p_base, r_reason);
 }
 
+// The same for the global utility functions (instance_from_id(), str_to_var(), ...), which Expression runs without the call filter.
+static bool binding_utility_filter(void *p_view, const StringName &p_function, const Variant **p_args, int p_argc, String &r_reason) {
+	return static_cast<const HtmlView *>(p_view)->sandbox_allows_function(p_function, r_reason);
+}
+
 } // namespace HtmlUI
 
 struct ViewBindings::Scope {
@@ -2441,7 +2446,7 @@ ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, No
 			inputs[fixed + i] = v;
 		}
 		if (resolved && !unavailable) {
-			p_program.expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view);
+			p_program.expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view, p_view.get_sandbox() ? &binding_utility_filter : nullptr);
 			r_value = p_program.expr->execute(inputs, base, false, p_const_calls);
 		}
 		const bool failed = resolved && !unavailable && p_program.expr->has_execute_failed();
@@ -2470,7 +2475,7 @@ ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, No
 		return ST_UNAVAILABLE; // an autoload the expression reads is not there (the editor's preview)
 	}
 	// A binding only reads: it may call const methods. A handler's argument is an action, which may call any.
-	expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view);
+	expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view, p_view.get_sandbox() ? &binding_utility_filter : nullptr);
 	r_value = expr->execute(inputs, base, false, p_const_calls);
 	if (expr->has_execute_failed()) {
 		r_error = expr->get_error_text();
@@ -5081,7 +5086,7 @@ bool ViewBindings::evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_
 			if (!base) {
 				continue;
 			}
-			program.expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view);
+			program.expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view, p_view.get_sandbox() ? &binding_utility_filter : nullptr);
 			const Variant v = program.expr->execute(inputs, base, false, false);
 			if (!program.expr->has_execute_failed()) {
 				r_value = v;

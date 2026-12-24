@@ -1472,6 +1472,14 @@ bool Expression::_execute(const Array &p_inputs, Object *p_instance, Expression:
 				argp.write[i] = &arr[i];
 			}
 
+			if (utility_filter) {
+				String reason;
+				if (!utility_filter(call_filter_user, bifunc->func, (const Variant **)argp.ptr(), argp.size(), reason)) {
+					r_error_str = vformat(RTR("On call to '%s': %s"), String(bifunc->func), reason);
+					return true;
+				}
+			}
+
 			r_ret = Variant(); //may not return anything
 			Callable::CallError ce;
 			Variant::call_utility_function(bifunc->func, &r_ret, (const Variant **)argp.ptr(), argp.size(), ce);
