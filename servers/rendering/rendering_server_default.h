@@ -1317,6 +1317,7 @@ public:
 	FUNC2(canvas_light_set_shadow_color, RID, const Color &)
 	FUNC2(canvas_light_set_shadow_smooth, RID, float)
 	FUNC3(canvas_light_set_shadow_source, RID, float, float)
+	FUNC2(canvas_light_set_gi_contribute, RID, bool)
 
 	FUNC2(canvas_light_set_interpolated, RID, bool)
 	FUNC1(canvas_light_reset_physics_interpolation, RID)
@@ -1327,6 +1328,7 @@ public:
 	FUNC2(canvas_light_occluder_set_enabled, RID, bool)
 	FUNC2(canvas_light_occluder_set_polygon, RID, RID)
 	FUNC2(canvas_light_occluder_set_as_sdf_collision, RID, bool)
+	FUNC2(canvas_light_occluder_set_gi_color, RID, const Color &)
 	FUNC2(canvas_light_occluder_set_transform, RID, const Transform2D &)
 	FUNC2(canvas_light_occluder_set_light_mask, RID, int)
 

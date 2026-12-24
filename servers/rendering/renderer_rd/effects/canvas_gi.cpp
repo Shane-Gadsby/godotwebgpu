@@ -51,6 +51,13 @@ CanvasGI::CanvasGI() {
 		cascade_shader.initialize(modes);
 		cascade_shader_version = cascade_shader.version_create();
 	}
+	{
+		Vector<String> modes;
+		modes.push_back("");
+		modes.push_back("#define MODE_SEGMENT\n");
+		occluder_shader.initialize(modes);
+		occluder_shader_version = occluder_shader.version_create();
+	}
 }
 
 CanvasGI::~CanvasGI() {
@@ -60,6 +67,10 @@ CanvasGI::~CanvasGI() {
 	targets.clear();
 	jfa_shader.version_free(jfa_shader_version);
 	cascade_shader.version_free(cascade_shader_version);
+	for (int i = 0; i < 2; i++) {
+		occluder_pipelines[i].clear();
+	}
+	occluder_shader.version_free(occluder_shader_version);
 }
 
 void CanvasGI::_ensure_pipelines() {
@@ -135,6 +146,87 @@ bool CanvasGI::prepare(RID p_render_target, const Size2i &p_viewport_size, const
 	r_capture.render_target = t.capture_render_target;
 	r_capture.scale = 1.0f / float(p_settings.divisor());
 	return true;
+}
+
+void CanvasGI::draw_occluders(RID p_render_target, const LocalVector<Occluder> &p_occluders, RD::VertexFormatID p_vertex_format) {
+	Targets *t = targets.getptr(p_render_target);
+	ERR_FAIL_NULL(t);
+	if (p_occluders.is_empty()) {
+		return;
+	}
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	RID fb = texture_storage->render_target_get_rd_framebuffer(t->capture_render_target);
+	ERR_FAIL_COND(fb.is_null());
+	const RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(fb);
+
+	if (!occluder_pipelines_ready) {
+		for (int i = 0; i < 2; i++) {
+			RD::PipelineColorBlendState blend;
+			RD::PipelineColorBlendState::Attachment attachment;
+			attachment.enable_blend = true;
+			attachment.src_color_blend_factor = RD::BLEND_FACTOR_ONE;
+			attachment.dst_color_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+			attachment.src_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+			attachment.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+			blend.attachments.push_back(attachment);
+			occluder_pipelines[i].setup(occluder_shader.version_get_shader(occluder_shader_version, i), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), blend, 0);
+		}
+		occluder_pipelines_ready = true;
+	}
+
+	// The capture is empty until something is drawn into it: the first draw of the frame clears it.
+	const bool clear = texture_storage->render_target_is_clear_requested(t->capture_render_target);
+	Vector<Color> clear_colors;
+	clear_colors.push_back(Color(0, 0, 0, 0));
+	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(fb, clear ? RD::DRAW_CLEAR_COLOR_0 : RD::DRAW_DEFAULT_ALL, clear_colors);
+	texture_storage->render_target_disable_clear_request(t->capture_render_target);
+
+	// Viewport pixels to clip space of the capture (which maps the padded GI size times the divisor, as the items' capture does).
+	const Vector2 size = Vector2(t->layout.size) * float(t->settings.divisor());
+	Transform2D to_clip;
+	to_clip.columns[0] = Vector2(2.0f / size.x, 0);
+	to_clip.columns[1] = Vector2(0, 2.0f / size.y);
+	to_clip.columns[2] = Vector2(-1, -1);
+
+	for (const Occluder &occluder : p_occluders) {
+		const Transform2D xform = to_clip * occluder.transform;
+		OccluderPushConstant pc;
+		memset(&pc, 0, sizeof(OccluderPushConstant));
+		pc.modelview[0] = xform.columns[0][0];
+		pc.modelview[1] = xform.columns[1][0];
+		pc.modelview[3] = xform.columns[2][0];
+		pc.modelview[4] = xform.columns[0][1];
+		pc.modelview[5] = xform.columns[1][1];
+		pc.modelview[7] = xform.columns[2][1];
+		pc.color[0] = occluder.color.r;
+		pc.color[1] = occluder.color.g;
+		pc.color[2] = occluder.color.b;
+		pc.color[3] = occluder.color.a;
+		// Half a quad's width is one GI pixel: two clip units cover size / divisor GI pixels.
+		pc.width[0] = 2.0f / t->layout.size.x;
+		pc.width[1] = 2.0f / t->layout.size.y;
+
+		if (occluder.segments && !occluder.segments->is_empty()) {
+			RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, occluder_pipelines[1].get_render_pipeline(RD::INVALID_ID, fb_format));
+			for (int i = 0; i + 1 < occluder.segments->size(); i += 2) {
+				const Vector2 a = xform.xform((*occluder.segments)[i]);
+				const Vector2 b = xform.xform((*occluder.segments)[i + 1]);
+				pc.segment[0] = a.x;
+				pc.segment[1] = a.y;
+				pc.segment[2] = b.x;
+				pc.segment[3] = b.y;
+				RD::get_singleton()->draw_list_set_push_constant(draw_list, &pc, sizeof(OccluderPushConstant));
+				RD::get_singleton()->draw_list_draw(draw_list, false, 1, 6);
+			}
+		} else if (occluder.vertex_array.is_valid() && occluder.index_array.is_valid()) {
+			RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, occluder_pipelines[0].get_render_pipeline(p_vertex_format, fb_format));
+			RD::get_singleton()->draw_list_bind_vertex_array(draw_list, occluder.vertex_array);
+			RD::get_singleton()->draw_list_bind_index_array(draw_list, occluder.index_array);
+			RD::get_singleton()->draw_list_set_push_constant(draw_list, &pc, sizeof(OccluderPushConstant));
+			RD::get_singleton()->draw_list_draw(draw_list, true);
+		}
+	}
+	RD::get_singleton()->draw_list_end();
 }
 
 void CanvasGI::trace(RID p_render_target, uint64_t p_frame) {
