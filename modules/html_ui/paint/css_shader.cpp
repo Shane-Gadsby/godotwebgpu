@@ -32,6 +32,7 @@
 
 #include "../dom/html_limits.h"
 #include "../style/css_values.h"
+#include "css_effects.h"
 #include "display_list_builder.h"
 
 #include "core/io/resource_loader.h"
@@ -223,7 +224,37 @@ void html_ui_clear_shader_cache() {
 	resource_cache().clear();
 }
 
+// `url(html-effect:glow)`, what `-godot-effect` writes: a shader of the engine's own (paint/css_effects.cpp). It is no file and no resource
+// of the page, so the gate has nothing to refuse.
+static const CssShader *load_effect_shader(const String &p_name, const ResourceGate *p_gate) {
+	const String key = "html-effect:" + p_name;
+	Entry &entry = path_cache()[key];
+	if (entry.shader.material.is_null()) {
+		if (entry.unloadable) {
+			return nullptr;
+		}
+		const String code = html_ui_effect_shader_code(p_name);
+		if (code.is_empty()) {
+			entry.unloadable = true;
+			warn(p_gate, key, vformat("HtmlView: there is no effect called '%s' (glow, dissolve, shine, colorize and crt). The element is drawn without it.", p_name));
+			return nullptr;
+		}
+		Ref<Shader> shader;
+		shader.instantiate();
+		shader->set_code(code);
+		Ref<ShaderMaterial> mat;
+		mat.instantiate();
+		mat->set_shader(shader);
+		entry.shader.material = mat;
+		entry.shader.path = key;
+	}
+	return from_shader(entry, entry.shader.material->get_shader(), p_gate, key);
+}
+
 const CssShader *html_ui_load_css_shader(const String &p_url, const String &p_base_path, const ResourceGate *p_gate) {
+	if (p_url.begins_with("html-effect:")) {
+		return load_effect_shader(p_url.substr(12).strip_edges().to_lower(), p_gate);
+	}
 	const String path = resolve(p_url, p_base_path);
 	if (path.is_empty() || !allowed(path, p_gate)) {
 		return nullptr;

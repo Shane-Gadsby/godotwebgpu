@@ -1084,7 +1084,7 @@ class Builder {
 		if (st->has_transform_family() || st->perspective > 0.0f || !st->filter.is_empty() || !st->backdrop_filter.is_empty() || st->has_mask() || st->rare().clip_path.kind != ClipPath::NONE || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || !st->godot_material.is_empty() || !st->rare().box_reflect.none || st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || st->position == POSITION_FIXED || st->position == POSITION_STICKY || st->is_multicol() || st->text_stroke_width > 0.0f || st->rare().border_image_source.image_kind != BackgroundLayer::IMAGE_NONE) {
 			return false;
 		}
-		if (st->outline_width + MAX(0.0f, st->outline_offset) > CULL_MAX_INK) {
+		if (st->outline_width + MAX(0.0f, st->outline_offset) > CULL_MAX_INK || st->rare().godot_outline.width > CULL_MAX_INK) {
 			return false;
 		}
 		for (const Shadow &sh : st->box_shadow) {
@@ -2747,6 +2747,37 @@ class Builder {
 				}
 			}
 		}
+		// -godot-outline (task 661): the picture again in the outline's colour, moved to points on a ring round its place, under the picture.
+		// No group and no shader: the copies batch with the picture's own draw, whatever the scale, the blur, the opacity or the colours
+		// the drop-shadow chain's special case (plan_img_shadows()) needs to hold.
+		const GodotOutline &outline = p_style.rare().godot_outline;
+		const Color outline_color = outline.resolved(p_style.color);
+		if (!outline.is_none() && outline_color.a > 0.0f) {
+			const float w = outline.width;
+			// Rings: the outer one at the outline's width, and for a wide outline an inner one at half of it, so that a thin line does not
+			// leave a hollow of nothing between the copies. The taps are a multiple of four, so the four axis points are exact.
+			const int outer = CLAMP(((int)Math::ceil(w * 6.0f) + 3) / 4 * 4, 8, 24);
+			for (int ring = 0; ring < (w > 2.0f ? 2 : 1); ring++) {
+				const int taps = ring == 0 ? outer : outer / 2;
+				const float radius = ring == 0 ? w : w * 0.5f;
+				for (int i = 0; i < taps; i++) {
+					const float angle = (float)i / (float)taps * (float)Math::TAU;
+					const Vector2 shift(Math::cos(angle) * radius, Math::sin(angle) * radius);
+					RoundedRect moved = p_content;
+					moved.rect.position += shift;
+					if (clipped) {
+						push_clip(moved, p_id);
+					}
+					img_silhouette_on = true;
+					img_silhouette_color = outline_color;
+					emit_image(p_img, Rect2(dest.position + shift, dest.size), Rect2(Vector2(), p_img.size), p_style.image_rendering >= 3, nullptr, p_id);
+					img_silhouette_on = false;
+					if (clipped) {
+						emit_simple(PAINT_POP_CLIP);
+					}
+				}
+			}
+		}
 		if (clipped) {
 			push_clip(p_content, p_id);
 		}
@@ -2816,7 +2847,7 @@ class Builder {
 			if (cb.type != BOX_TEXT || !cs || cb.marker_shape != 0 || cb.pseudo != PSEUDO_ELEMENT_NONE) {
 				return false;
 			}
-			if (cs->visibility != VISIBILITY_VISIBLE || (cs->fill_color().a < 1.0f && img_shadow_mode() != 2) || !cs->text_shadow.is_empty() || cs->text_decoration_line != 0 || cs->decorations_above.is_valid() || cs->text_stroke_width > 0.0f || cs->text_emphasis_shape != 0 || !cs->text_emphasis_string.is_empty() || FontResolver::is_first_family_blocked(*cs)) {
+			if (cs->visibility != VISIBILITY_VISIBLE || (cs->fill_color().a < 1.0f && img_shadow_mode() != 2) || !cs->text_shadow.is_empty() || cs->text_decoration_line != 0 || cs->decorations_above.is_valid() || cs->text_stroke_width > 0.0f || !cs->rare().godot_outline.is_none() || cs->text_emphasis_shape != 0 || !cs->text_emphasis_string.is_empty() || FontResolver::is_first_family_blocked(*cs)) {
 				return false;
 			}
 			for (const TextFragment &f : cb.text_fragments) {
@@ -3283,6 +3314,11 @@ class Builder {
 				op.xw().stroke_width = fs->text_stroke_width;
 				op.xw().stroke_color = fs->stroke_color();
 				op.stroke_first = fs->paints_stroke_first();
+			} else if (!fs->rare().godot_outline.is_none() && fs->rare().godot_outline.resolved(fs->color).a > 0.0f) {
+				// -godot-outline: the text stroke, as wide as twice the ring (a stroke is centred on the glyph's edge), under the fill.
+				op.xw().stroke_width = fs->rare().godot_outline.width * 2.0f;
+				op.xw().stroke_color = fs->rare().godot_outline.resolved(fs->color);
+				op.stroke_first = true;
 			}
 			TextRenderingFacts facts;
 			facts.element_mode = fs->text_rendering;
