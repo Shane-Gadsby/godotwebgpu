@@ -47,10 +47,11 @@
 
 namespace HtmlUI {
 
-// Owns the SelectorList a SimpleSelector::argument points to.
-class CssSelectorListHolder : public RefCounted {
+// Owns the SelectorList a SimpleSelector::argument() points to.
+class CssSelectorListHolder : public SelectorExtra {
 public:
 	SelectorList list;
+	CssSelectorListHolder() { list_ptr = &list; }
 };
 
 namespace {
@@ -98,8 +99,8 @@ static int32_t _selector_complexity(const SelectorList &p_list, int32_t p_cap, i
 		for (const CompoundSelector &c : sel.compounds) {
 			for (const SimpleSelector &s : c.simple) {
 				total++;
-				if (s.argument && p_depth < 32) {
-					total += _selector_complexity(*s.argument, p_cap - total, p_depth + 1);
+				if (s.argument() && p_depth < 32) {
+					total += _selector_complexity(*s.argument(), p_cap - total, p_depth + 1);
 				}
 				if (total > p_cap) {
 					return total;
@@ -216,8 +217,7 @@ class SelectorParser {
 		if (parent) {
 			Ref<CssSelectorListHolder> holder = get_parent_holder();
 			simple.pseudo = PSEUDO_IS;
-			simple.argument_holder = holder;
-			simple.argument = &holder->list;
+			simple.set_extra(holder);
 			nesting_count++;
 		} else {
 			simple.pseudo = PSEUDO_SCOPE;
@@ -378,8 +378,7 @@ class SelectorParser {
 		if (!p_forgiving && holder->list.selectors.is_empty()) {
 			return false;
 		}
-		r_simple.argument = &holder->list;
-		r_simple.argument_holder = holder;
+		r_simple.set_extra(holder);
 		nesting_count += sub.nesting_count;
 		return true;
 	}
@@ -402,8 +401,7 @@ class SelectorParser {
 				return false;
 			}
 		}
-		r_simple.argument = &holder->list;
-		r_simple.argument_holder = holder;
+		r_simple.set_extra(holder);
 		nesting_count += sub.nesting_count;
 		return true;
 	}
@@ -460,7 +458,7 @@ class SelectorParser {
 		if (j >= limit || (T[j].type != CSS_TOKEN_IDENT && T[j].type != CSS_TOKEN_STRING)) {
 			return false;
 		}
-		simple.value = T[j].value;
+		simple.set_value(T[j].value);
 		j++;
 		skip();
 		if (j < limit && T[j].type == CSS_TOKEN_IDENT) {
@@ -719,7 +717,7 @@ private:
 						case PSEUDO_NOT:
 						case PSEUDO_IS:
 						case PSEUDO_WHERE:
-							if (!is_user_action_list(ss.argument)) {
+							if (!is_user_action_list(ss.argument())) {
 								return false;
 							}
 							break;
@@ -813,7 +811,7 @@ private:
 						attribute.type = SEL_ATTRIBUTE;
 						attribute.name = StringName("data-vt-name");
 						attribute.attr_op = ATTR_EQUALS;
-						attribute.value = argument;
+						attribute.set_value(argument);
 						r_compound.simple.push_back(attribute);
 					}
 					next = close + 1;
@@ -902,7 +900,7 @@ private:
 			if (!parse_selector_argument(j + 1, close, name != "not", simple)) {
 				return false;
 			}
-			if (user_action_only && !is_user_action_list(simple.argument)) {
+			if (user_action_only && !is_user_action_list(simple.argument())) {
 				return false;
 			}
 		} else if (name == "host") {
@@ -929,12 +927,15 @@ private:
 					}
 				}
 			}
-			if (!parse_anb(j + 1, anb_end, simple.nth_a, simple.nth_b)) {
+			int32_t nth_a = 0;
+			int32_t nth_b = 0;
+			if (!parse_anb(j + 1, anb_end, nth_a, nth_b)) {
 				return false;
 			}
 			if (of_selectors >= 0 && !parse_selector_argument(of_selectors, close, false, simple)) {
 				return false;
 			}
+			simple.set_nth(nth_a, nth_b); // after the list: it is the same holder
 		} else if (name == "lang") {
 			simple.pseudo = PSEUDO_LANG;
 			String languages;
@@ -951,7 +952,7 @@ private:
 			if (languages.is_empty()) {
 				return false;
 			}
-			simple.value = languages;
+			simple.set_value(languages);
 		} else if (name == "-godot-device") {
 			simple.pseudo = PSEUDO_DEVICE;
 			int k = j + 1;
@@ -961,10 +962,10 @@ private:
 			if (k >= close || T[k].type != CSS_TOKEN_IDENT) {
 				return false;
 			}
-			simple.value = T[k].value.to_lower();
+			simple.set_value(T[k].value.to_lower());
 			bool known_device = false;
 			for (const char *const *d = get_device_names(); *d; d++) {
-				known_device = known_device || simple.value == *d;
+				known_device = known_device || simple.value() == *d;
 			}
 			if (!known_device) {
 				return false;
@@ -982,7 +983,7 @@ private:
 			if (types.is_empty()) {
 				return false;
 			}
-			simple.value = types;
+			simple.set_value(types);
 		} else if (name == "dir") {
 			simple.pseudo = PSEUDO_DIR;
 			int k = j + 1;
@@ -996,7 +997,7 @@ private:
 			if (direction != "ltr" && direction != "rtl") {
 				return false;
 			}
-			simple.value = direction;
+			simple.set_value(direction);
 		} else {
 			return false;
 		}
@@ -1100,15 +1101,15 @@ private:
 							case PSEUDO_IS:
 							case PSEUDO_NOT:
 							case PSEUDO_HAS:
-								arg = _max_specificity(s.argument);
+								arg = _max_specificity(s.argument());
 								a += arg >> 20;
 								b += (arg >> 10) & 1023;
 								c += arg & 1023;
 								break;
 							default:
 								b++;
-								if (_is_nth_pseudo(s.pseudo) && s.argument) {
-									arg = _max_specificity(s.argument);
+								if (_is_nth_pseudo(s.pseudo) && s.argument()) {
+									arg = _max_specificity(s.argument());
 									a += arg >> 20;
 									b += (arg >> 10) & 1023;
 									c += arg & 1023;
@@ -1769,24 +1770,24 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_NTH_LAST_CHILD:
 		case PSEUDO_NTH_OF_TYPE:
 		case PSEUDO_NTH_LAST_OF_TYPE: {
-			if (!p_simple.argument && node.type == NODE_ELEMENT && (p_simple.pseudo == PSEUDO_NTH_CHILD || p_simple.pseudo == PSEUDO_NTH_LAST_CHILD)) {
+			if (!p_simple.argument() && node.type == NODE_ELEMENT && (p_simple.pseudo == PSEUDO_NTH_CHILD || p_simple.pseudo == PSEUDO_NTH_LAST_CHILD)) {
 				// The position among the siblings, from a cache the Dom keeps for the whole pass (a walk is quadratic on a long list).
 				int32_t from_start = 0, from_end = 0;
 				p_dom.get_element_sibling_position(p_element, from_start, from_end);
-				return _anb_matches(p_simple.nth_a, p_simple.nth_b, p_simple.pseudo == PSEUDO_NTH_CHILD ? from_start : from_end);
+				return _anb_matches(p_simple.nth_a(), p_simple.nth_b(), p_simple.pseudo == PSEUDO_NTH_CHILD ? from_start : from_end);
 			}
 			const bool from_end = p_simple.pseudo == PSEUDO_NTH_LAST_CHILD || p_simple.pseudo == PSEUDO_NTH_LAST_OF_TYPE;
 			const bool of_type = p_simple.pseudo == PSEUDO_NTH_OF_TYPE || p_simple.pseudo == PSEUDO_NTH_LAST_OF_TYPE;
-			if (of_type && !p_simple.argument) {
+			if (of_type && !p_simple.argument()) {
 				int32_t type_start = 0, type_end = 0;
 				if (p_dom.get_element_type_position(p_element, type_start, type_end)) {
-					return _anb_matches(p_simple.nth_a, p_simple.nth_b, from_end ? type_end : type_start);
+					return _anb_matches(p_simple.nth_a(), p_simple.nth_b(), from_end ? type_end : type_start);
 				}
 			}
-			if (p_simple.argument && !css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope)) {
+			if (p_simple.argument() && !css_selector_list_matches(*p_simple.argument(), p_dom, p_element, p_scope)) {
 				return false;
 			}
-			if (p_simple.argument && !of_type && node.type == NODE_ELEMENT && !node.internal && node.parent != INVALID_NODE && _pass_active(p_dom)) {
+			if (p_simple.argument() && !of_type && node.type == NODE_ELEMENT && !node.internal && node.parent != INVALID_NODE && _pass_active(p_dom)) {
 				NthOfKey key;
 				key.simple = &p_simple;
 				key.parent = node.parent;
@@ -1800,7 +1801,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 							continue;
 						}
 						p_dom.note_sibling_scan(1);
-						if (css_selector_list_matches(*p_simple.argument, p_dom, n, p_scope)) {
+						if (css_selector_list_matches(*p_simple.argument(), p_dom, n, p_scope)) {
 							places.start.insert(n, ++places.total);
 						}
 					}
@@ -1811,7 +1812,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 				if (it) {
 					const int32_t *start = it->value.start.getptr(p_element);
 					if (start) {
-						return _anb_matches(p_simple.nth_a, p_simple.nth_b, from_end ? it->value.total - *start + 1 : *start);
+						return _anb_matches(p_simple.nth_a(), p_simple.nth_b(), from_end ? it->value.total - *start + 1 : *start);
 					}
 				}
 			}
@@ -1821,12 +1822,12 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 				if (of_type && p_dom.get(n).tag != node.tag) {
 					continue;
 				}
-				if (p_simple.argument && !css_selector_list_matches(*p_simple.argument, p_dom, n, p_scope)) {
+				if (p_simple.argument() && !css_selector_list_matches(*p_simple.argument(), p_dom, n, p_scope)) {
 					continue;
 				}
 				position++;
 			}
-			return _anb_matches(p_simple.nth_a, p_simple.nth_b, position);
+			return _anb_matches(p_simple.nth_a(), p_simple.nth_b(), position);
 		}
 		case PSEUDO_HOVER:
 			return node.state & STATE_HOVER;
@@ -1914,25 +1915,25 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			}
 			const uint32_t state = p_dom.get(root).state;
 			const uint32_t families = STATE_FAMILY_XBOX | STATE_FAMILY_PLAYSTATION | STATE_FAMILY_SWITCH;
-			return ((p_simple.value == "keyboard" || p_simple.value == "mouse") && (state & STATE_DEVICE_KEYBOARD)) || (p_simple.value == "gamepad" && (state & STATE_DEVICE_GAMEPAD)) || (p_simple.value == "touch" && (state & STATE_DEVICE_TOUCH)) || (p_simple.value == "xbox" && (state & STATE_FAMILY_XBOX)) || (p_simple.value == "playstation" && (state & STATE_FAMILY_PLAYSTATION)) || (p_simple.value == "switch" && (state & STATE_FAMILY_SWITCH)) || (p_simple.value == "generic" && (state & STATE_DEVICE_GAMEPAD) && !(state & families));
+			return ((p_simple.value() == "keyboard" || p_simple.value() == "mouse") && (state & STATE_DEVICE_KEYBOARD)) || (p_simple.value() == "gamepad" && (state & STATE_DEVICE_GAMEPAD)) || (p_simple.value() == "touch" && (state & STATE_DEVICE_TOUCH)) || (p_simple.value() == "xbox" && (state & STATE_FAMILY_XBOX)) || (p_simple.value() == "playstation" && (state & STATE_FAMILY_PLAYSTATION)) || (p_simple.value() == "switch" && (state & STATE_FAMILY_SWITCH)) || (p_simple.value() == "generic" && (state & STATE_DEVICE_GAMEPAD) && !(state & families));
 		}
 		case PSEUDO_DISABLED:
 			return (node.state & STATE_DISABLED) || (_is_form_control(node.tag) && p_dom.has_attribute(p_element, SEL_ATTR("disabled")));
 		case PSEUDO_ENABLED:
 			return _is_form_control(node.tag) && !(node.state & STATE_DISABLED) && !p_dom.has_attribute(p_element, SEL_ATTR("disabled"));
 		case PSEUDO_NOT:
-			return !p_simple.argument || !css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope);
+			return !p_simple.argument() || !css_selector_list_matches(*p_simple.argument(), p_dom, p_element, p_scope);
 		case PSEUDO_IS:
 		case PSEUDO_WHERE:
-			return p_simple.argument && css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope);
+			return p_simple.argument() && css_selector_list_matches(*p_simple.argument(), p_dom, p_element, p_scope);
 		case PSEUDO_HAS: {
 			g_has_evaluations++;
-			if (!p_simple.argument) {
+			if (!p_simple.argument()) {
 				return false;
 			}
 			bool found = false;
 			g_has_depth++;
-			for (const Selector &relative : p_simple.argument->selectors) {
+			for (const Selector &relative : p_simple.argument()->selectors) {
 				if (!relative.compounds.is_empty() && _has_match_from(relative, 0, p_dom, p_element, p_scope)) {
 					found = true;
 					break;
@@ -1971,7 +1972,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 					continue;
 				}
 				const String actual = lang->to_lower();
-				const Vector<String> wanted = p_simple.value.to_lower().split(",");
+				const Vector<String> wanted = p_simple.value().to_lower().split(",");
 				for (const String &w : wanted) {
 					if (actual == w || (!w.is_empty() && actual.begins_with(w + "-"))) {
 						return true;
@@ -1995,7 +1996,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			if (p_simple.pseudo == PSEUDO_ACTIVE_VT) {
 				return true;
 			}
-			for (const String &wanted : p_simple.value.split(",")) {
+			for (const String &wanted : p_simple.value().split(",")) {
 				for (const String &type : p_dom.get_view_transition_types()) {
 					if (type == wanted) {
 						return true;
@@ -2005,7 +2006,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			return false;
 		}
 		case PSEUDO_DIR: {
-			return (_resolved_direction_is_rtl(p_dom, p_element) ? String("rtl") : String("ltr")) == p_simple.value;
+			return (_resolved_direction_is_rtl(p_dom, p_element) ? String("rtl") : String("ltr")) == p_simple.value();
 		}
 		case PSEUDO_SB_HORIZONTAL:
 		case PSEUDO_SB_VERTICAL:
@@ -2033,7 +2034,7 @@ static bool _match_attribute(const SimpleSelector &p_simple, const Dom &p_dom, N
 		return true;
 	}
 	const String a = p_simple.case_insensitive ? actual->to_lower() : *actual;
-	const String v = p_simple.case_insensitive ? p_simple.value.to_lower() : p_simple.value;
+	const String v = p_simple.case_insensitive ? p_simple.value().to_lower() : p_simple.value();
 	switch (p_simple.attr_op) {
 		case ATTR_EQUALS:
 			return a == v;
@@ -2311,8 +2312,7 @@ void css_make_nesting_selector(const SelectorList &p_parent, SelectorList &r_lis
 	SimpleSelector simple;
 	simple.type = SEL_PSEUDO_CLASS;
 	simple.pseudo = PSEUDO_IS;
-	simple.argument_holder = holder;
-	simple.argument = &holder->list;
+	simple.set_extra(holder);
 
 	Selector selector;
 	CompoundBuild compound;

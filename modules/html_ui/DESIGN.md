@@ -467,6 +467,13 @@ not to be kept; keep the array or `&simple[0]`). The matcher and the `:has()` wa
 (`at_start()`, `prev_start()`, `next_start()`, `subject_start()`). The parser builds `CompoundBuild`s on a per thread stack and `assign()` moves them into
 the one exactly sized block; a compound of more than 32,767 simple selectors is an invalid selector. The snapshot bytes are as they were.
 
+A `SimpleSelector` is 24 bytes (task 783): the small fields (type, operator, pseudo, combinator, run position, `has_extra`), `name`, and one slot that is
+either a `String` (an attribute's value, the text of `:lang()`, `:dir()`, `:-godot-device()`) or a counted reference to a `SelectorExtra` (the An+B of
+`:nth-*()` and the `SelectorList` of `:not()`, `:is()`, `:where()`, `:has()` and `nth-child(of S)`), told apart by `has_extra`. Read them through
+`value()`, `nth_a()`, `nth_b()` and `argument()`; the parser and the snapshot loader write them with `set_value()`, `set_extra()` and `set_nth()`
+(on a simple selector no one else holds yet: an extra is shared by copies and never changed after the parse). A selector with neither has no second
+block. The snapshot bytes are as they were.
+
 `:has()`: a relative `SelectorList` (`compounds[0].combinator` relates the first compound to the anchor), matched forward by
 `_has_match_from`, a leaf of the style-sharing fingerprint, and spending the selector matcher's 50000-step budget. Invalidation is
 `StyleEngine::Impl::has_entries`: each `HasEntry` lists per compound the classes, ids, attributes and state bits it reads; a change
