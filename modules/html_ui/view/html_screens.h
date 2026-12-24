@@ -78,7 +78,7 @@ private:
 	Vector<Screen> leaving;
 	HashMap<StringName, bool> actions_down;
 	Vector<Ref<CssStyleSheet>> stylesheets;
-	float transition_timeout = 1.0f;
+	double transition_timeout = 1.0; // seconds
 	bool allow_pop_root = false;
 	bool handle_back = true;
 
@@ -120,8 +120,10 @@ public:
 	TypedArray<HtmlView> get_screens() const;
 	State get_screen_state(HtmlView *p_view) const;
 
-	void set_transition_timeout(float p_seconds) { transition_timeout = MAX(0.0f, p_seconds); }
-	float get_transition_timeout() const { return transition_timeout; }
+	void set_transition_timeout(double p_seconds) { transition_timeout = MAX(0.0, p_seconds); }
+	double get_transition_timeout() const { return transition_timeout; }
+	void set_transition_timeout_msec(double p_msec) { set_transition_timeout(p_msec / 1000.0); }
+	double get_transition_timeout_msec() const { return transition_timeout * 1000.0; }
 	void set_allow_pop_root(bool p_allow) { allow_pop_root = p_allow; }
 	bool get_allow_pop_root() const { return allow_pop_root; }
 	void set_handle_back(bool p_handle) { handle_back = p_handle; }

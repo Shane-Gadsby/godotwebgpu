@@ -201,8 +201,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/axis_engage", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/axis_release", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.25);
 	// A D-pad direction or a stick held over moves the focus (or changes a focused range) once, then repeats after the delay at the interval.
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/pad_repeat_delay", PROPERTY_HINT_RANGE, "0.05,2,0.05,suffix:s"), 0.4f);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/pad_repeat_interval", PROPERTY_HINT_RANGE, "0.02,1,0.01,suffix:s"), 0.14f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/pad_repeat_delay", PROPERTY_HINT_RANGE, "50,2000,1,suffix:ms"), 400.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/pad_repeat_interval", PROPERTY_HINT_RANGE, "20,1000,1,suffix:ms"), 140.0f);
 	// UI sounds (view/html_view_sound.cpp): the bus every HtmlView plays them on ("UI" when the project has such a bus, else Master)
 	// and the HtmlSoundTheme that names them.
 	GLOBAL_DEF("html_ui/audio/bus", "UI");
@@ -240,9 +240,9 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	// draws is never dropped). 0 keeps nothing a view is not drawing. A picture whose file changed is loaded again whatever this says.
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/images/cache_megabytes", PROPERTY_HINT_RANGE, "0,4096,1,or_greater,suffix:MB"), 64);
 	// Seconds every picture takes to arrive, to see the pending state on a machine whose files load at once.
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/image_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), 0.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/image_load_delay", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 0.0);
 	// Seconds every @font-face font takes to arrive, so font-display's block, swap and fallback periods can be seen (view/html_font_display.h).
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), 0.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/font_load_delay", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 0.0);
 	// Which .svg files an export holds as source (editor/html_ui_export_plugin.h): the ones the exported documents name, all, none.
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/export/svg_files", PROPERTY_HINT_ENUM, "Referenced by Documents,All,None"), 0);
 	// Whether an export's shader bake includes the shaders HtmlView builds from code (editor/html_ui_export_plugin.h): when the project uses the
@@ -270,21 +270,29 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/threshold", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), 5.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/autoscroll_edge", PROPERTY_HINT_RANGE, "0,256,1,suffix:px"), 48.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/autoscroll_speed", PROPERTY_HINT_RANGE, "0,4000,10,suffix:px/s"), 700.0f);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/pad_repeat_delay", PROPERTY_HINT_RANGE, "0.05,2,0.05,suffix:s"), 0.4f);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/pad_repeat_interval", PROPERTY_HINT_RANGE, "0.05,1,0.01,suffix:s"), 0.18f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/pad_repeat_delay", PROPERTY_HINT_RANGE, "50,2000,1,suffix:ms"), 400.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/pad_repeat_interval", PROPERTY_HINT_RANGE, "50,1000,1,suffix:ms"), 180.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/scrolling/trackpad_momentum"), OS::get_singleton()->get_name() != "macOS");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/scrollbars/style", PROPERTY_HINT_ENUM, "Overlay,Classic"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/touch_slop", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), 8.0f);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/long_press_time", PROPERTY_HINT_RANGE, "0.05,5,0.05,suffix:s"), 0.5f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/long_press_time", PROPERTY_HINT_RANGE, "50,5000,1,suffix:ms"), 500.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/gestures/touch_text_selection"), false);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/gestures/mouse_text_selection"), false);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/double_tap_time", PROPERTY_HINT_RANGE, "0.05,2,0.05,suffix:s"), 0.3f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/double_tap_time", PROPERTY_HINT_RANGE, "50,2000,1,suffix:ms"), 300.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/double_tap_distance", PROPERTY_HINT_RANGE, "0,256,1,suffix:px"), 32.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/swipe_distance", PROPERTY_HINT_RANGE, "0,1024,1,suffix:px"), 48.0f);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/swipe_time", PROPERTY_HINT_RANGE, "0.05,5,0.05,suffix:s"), 0.6f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/swipe_time", PROPERTY_HINT_RANGE, "50,5000,1,suffix:ms"), 600.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/swipe_velocity", PROPERTY_HINT_RANGE, "0,5000,10,suffix:px/s"), 250.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/pinch_threshold", PROPERTY_HINT_RANGE, "0,1,0.005"), 0.04f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/rotate_threshold", PROPERTY_HINT_RANGE, "0,90,0.5,suffix:deg"), 6.0f);
+	// The HTML UI's time settings are in milliseconds (they were seconds before 1.0): a value under 10 is a project written for seconds.
+	for (const char *name : { "html_ui/input/pad_repeat_delay", "html_ui/input/pad_repeat_interval", "html_ui/debug/image_load_delay", "html_ui/debug/font_load_delay",
+				 "html_ui/drag/pad_repeat_delay", "html_ui/drag/pad_repeat_interval", "html_ui/gestures/long_press_time", "html_ui/gestures/double_tap_time", "html_ui/gestures/swipe_time" }) {
+		const double value = GLOBAL_GET(name);
+		if (value > 0.0 && value < 10.0) {
+			WARN_PRINT(vformat("Project setting '%s' is %s ms. HTML UI times are in milliseconds, not seconds: multiply the old value by 1000.", name, String::num(value)));
+		}
+	}
 
 	// Limits and sandbox for user and mod content (dom/html_limits.h): every HtmlView starts with these; the same names are
 	// properties of HtmlView. 0 turns a limit off.

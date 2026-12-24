@@ -1535,10 +1535,10 @@
 			The folder that holds the components of the project, the [code].html[/code] files that become custom elements. [HtmlView] and the editor look for the component of a custom tag in this folder.
 		</member>
 		<member name="html_ui/debug/font_load_delay" type="float" setter="" getter="" default="0.0">
-			The number of seconds every [code]@font-face[/code] font takes to arrive. Use it on a machine whose files load at once to see the block, swap, and fallback periods of [code]font-display[/code]. [code]0[/code] means no delay.
+			The number of milliseconds every [code]@font-face[/code] font takes to arrive. Use it on a machine whose files load at once to see the block, swap, and fallback periods of [code]font-display[/code]. [code]0[/code] means no delay.
 		</member>
 		<member name="html_ui/debug/image_load_delay" type="float" setter="" getter="" default="0.0">
-			The number of seconds every image takes to arrive. Use it on a machine whose files load at once to see how a page looks while images are pending. [code]0[/code] means no delay.
+			The number of milliseconds every image takes to arrive. Use it on a machine whose files load at once to see how a page looks while images are pending. [code]0[/code] means no delay.
 		</member>
 		<member name="html_ui/debug/warn_unnotified_changes" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], a debug build checks a few bindings of every [HtmlView] each frame, and prints a warning naming the page, the line and the model path when the value one of them reads has changed without [method HtmlView.notify_changed] (or a model that announces its own changes, see [HtmlModel]) telling the page. The check evaluates the binding expressions again, so turn it off for a page whose bound expressions are costly or have side effects. Release builds never check.
@@ -1552,11 +1552,11 @@
 		<member name="html_ui/drag/autoscroll_speed" type="float" setter="" getter="" default="700.0">
 			The speed in pixels per second at which a scrollable container scrolls while an element is dragged near its edge. [code]0[/code] turns auto-scrolling during a drag off.
 		</member>
-		<member name="html_ui/drag/pad_repeat_delay" type="float" setter="" getter="" default="0.4">
-			The time in seconds a gamepad direction must be held while an element is dragged before it starts to repeat, moving the dragged element on one step at a time.
+		<member name="html_ui/drag/pad_repeat_delay" type="float" setter="" getter="" default="400.0">
+			The time in milliseconds a gamepad direction must be held while an element is dragged before it starts to repeat, moving the dragged element on one step at a time.
 		</member>
-		<member name="html_ui/drag/pad_repeat_interval" type="float" setter="" getter="" default="0.18">
-			The time in seconds between repeated steps while a gamepad direction is held during a drag, after [member html_ui/drag/pad_repeat_delay].
+		<member name="html_ui/drag/pad_repeat_interval" type="float" setter="" getter="" default="180.0">
+			The time in milliseconds between repeated steps while a gamepad direction is held during a drag, after [member html_ui/drag/pad_repeat_delay].
 		</member>
 		<member name="html_ui/drag/threshold" type="float" setter="" getter="" default="5.0">
 			The distance in pixels the pointer must move with the button held before a press on a draggable element becomes a drag.
@@ -1594,11 +1594,11 @@
 		<member name="html_ui/gestures/double_tap_distance" type="float" setter="" getter="" default="32.0">
 			The farthest distance in pixels between two taps for them to count as a double tap.
 		</member>
-		<member name="html_ui/gestures/double_tap_time" type="float" setter="" getter="" default="0.3">
-			The longest time in seconds between two taps for them to count as a double tap.
+		<member name="html_ui/gestures/double_tap_time" type="float" setter="" getter="" default="300.0">
+			The longest time in milliseconds between two taps for them to count as a double tap.
 		</member>
-		<member name="html_ui/gestures/long_press_time" type="float" setter="" getter="" default="0.5">
-			The time in seconds a touch must be held, without moving past [member html_ui/gestures/touch_slop], to count as a long press.
+		<member name="html_ui/gestures/long_press_time" type="float" setter="" getter="" default="500.0">
+			The time in milliseconds a touch must be held, without moving past [member html_ui/gestures/touch_slop], to count as a long press.
 		</member>
 		<member name="html_ui/gestures/mouse_text_selection" type="bool" setter="" getter="" default="false">
 			The default of [member HtmlView.mouse_text_selection] for every [HtmlView]: dragging the mouse over page text selects it, a double click selects a word, a triple click a block, and Ctrl+C copies.
@@ -1612,8 +1612,8 @@
 		<member name="html_ui/gestures/swipe_distance" type="float" setter="" getter="" default="48.0">
 			The shortest distance in pixels a touch must travel to count as a swipe.
 		</member>
-		<member name="html_ui/gestures/swipe_time" type="float" setter="" getter="" default="0.6">
-			The longest time in seconds a touch can take to count as a swipe.
+		<member name="html_ui/gestures/swipe_time" type="float" setter="" getter="" default="600.0">
+			The longest time in milliseconds a touch can take to count as a swipe.
 		</member>
 		<member name="html_ui/gestures/swipe_velocity" type="float" setter="" getter="" default="250.0">
 			The lowest speed in pixels per second a touch must have to count as a swipe.
@@ -1654,11 +1654,11 @@
 		<member name="html_ui/input/glyphs" type="String" setter="" getter="" default="&quot;&quot;">
 			The path to the [HtmlInputGlyphs] resource that [code]&lt;godot-input&gt;[/code] uses to draw the prompts for keys and buttons. Empty uses the built-in glyphs.
 		</member>
-		<member name="html_ui/input/pad_repeat_delay" type="float" setter="" getter="" default="0.4">
-			The time in seconds a gamepad direction (a D-pad button or a stick pushed past its dead zone) must be held before an [HtmlView] repeats the step it made when the direction was first pressed: the focus moving on, or a focused [code]&lt;input type="range"&gt;[/code] or [code]&lt;select&gt;[/code] changing its value. A held stick moves the focus once, not once for every motion event it sends.
+		<member name="html_ui/input/pad_repeat_delay" type="float" setter="" getter="" default="400.0">
+			The time in milliseconds a gamepad direction (a D-pad button or a stick pushed past its dead zone) must be held before an [HtmlView] repeats the step it made when the direction was first pressed: the focus moving on, or a focused [code]&lt;input type="range"&gt;[/code] or [code]&lt;select&gt;[/code] changing its value. A held stick moves the focus once, not once for every motion event it sends.
 		</member>
-		<member name="html_ui/input/pad_repeat_interval" type="float" setter="" getter="" default="0.14">
-			The time in seconds between repeated steps while a gamepad direction is held, after [member html_ui/input/pad_repeat_delay].
+		<member name="html_ui/input/pad_repeat_interval" type="float" setter="" getter="" default="140.0">
+			The time in milliseconds between repeated steps while a gamepad direction is held, after [member html_ui/input/pad_repeat_delay].
 		</member>
 		<member name="html_ui/limits/max_animations" type="int" setter="" getter="" default="2048">
 			How many elements may run transitions or keyframe animations at once. A new one past the limit jumps to its end state. [code]0[/code] is no limit. See [member HtmlView.max_animations].

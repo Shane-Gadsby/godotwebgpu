@@ -569,7 +569,7 @@ void TouchSelection::_drag_to(HtmlView &p_view, const Vector2 &p_finger) {
 // Touches
 
 bool TouchSelection::_tap_to_clear_ok(HtmlView &p_view, const Vector2 &p_pos, double p_time) const {
-	return p_pos.distance_to(pending_pos) <= interaction_setting("html_ui/gestures/touch_slop", 8.0f) && p_time - pending_time < interaction_setting("html_ui/gestures/long_press_time", 0.5f);
+	return p_pos.distance_to(pending_pos) <= interaction_setting("html_ui/gestures/touch_slop", 8.0f) && p_time - pending_time < interaction_setting("html_ui/gestures/long_press_time", 500.0f) / 1000.0;
 }
 
 void TouchSelection::_perform_bar(HtmlView &p_view, int p_button) {

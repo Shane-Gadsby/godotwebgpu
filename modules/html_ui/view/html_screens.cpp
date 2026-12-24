@@ -52,15 +52,15 @@ void HtmlScreenStack::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_depth"), &HtmlScreenStack::get_depth);
 	ClassDB::bind_method(D_METHOD("get_screens"), &HtmlScreenStack::get_screens);
 	ClassDB::bind_method(D_METHOD("get_screen_state", "screen"), &HtmlScreenStack::get_screen_state);
-	ClassDB::bind_method(D_METHOD("set_transition_timeout", "seconds"), &HtmlScreenStack::set_transition_timeout);
-	ClassDB::bind_method(D_METHOD("get_transition_timeout"), &HtmlScreenStack::get_transition_timeout);
+	ClassDB::bind_method(D_METHOD("set_transition_timeout", "msec"), &HtmlScreenStack::set_transition_timeout_msec);
+	ClassDB::bind_method(D_METHOD("get_transition_timeout"), &HtmlScreenStack::get_transition_timeout_msec);
 	ClassDB::bind_method(D_METHOD("set_allow_pop_root", "allow"), &HtmlScreenStack::set_allow_pop_root);
 	ClassDB::bind_method(D_METHOD("get_allow_pop_root"), &HtmlScreenStack::get_allow_pop_root);
 	ClassDB::bind_method(D_METHOD("set_handle_back", "handle"), &HtmlScreenStack::set_handle_back);
 	ClassDB::bind_method(D_METHOD("get_handle_back"), &HtmlScreenStack::get_handle_back);
 	ClassDB::bind_method(D_METHOD("set_stylesheets", "stylesheets"), &HtmlScreenStack::set_stylesheets);
 	ClassDB::bind_method(D_METHOD("get_stylesheets"), &HtmlScreenStack::get_stylesheets);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "transition_timeout", PROPERTY_HINT_RANGE, "0,10,0.05,or_greater,suffix:s"), "set_transition_timeout", "get_transition_timeout");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "transition_timeout", PROPERTY_HINT_RANGE, "0,10000,1,or_greater,suffix:ms"), "set_transition_timeout", "get_transition_timeout");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "allow_pop_root"), "set_allow_pop_root", "get_allow_pop_root");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "handle_back"), "set_handle_back", "get_handle_back");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "stylesheets", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("CssStyleSheet")), "set_stylesheets", "get_stylesheets");

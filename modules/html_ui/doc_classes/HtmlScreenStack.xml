@@ -96,7 +96,7 @@
 			Style sheets added to every screen the stack creates, for the look the screens share (and the screen transitions).
 		</member>
 		<member name="transition_timeout" type="float" setter="set_transition_timeout" getter="get_transition_timeout" default="1.0">
-			The longest a popped screen is kept for its leave transition, in seconds.
+			The longest a popped screen is kept for its leave transition, in milliseconds.
 		</member>
 	</members>
 	<signals>

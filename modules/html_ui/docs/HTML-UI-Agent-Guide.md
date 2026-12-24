@@ -637,7 +637,7 @@ a player typed first, or build the line with `create_element()` and `text_conten
 - Focus entry: when focus comes to the view from a Control (Tab into it, or `grab_focus()`), the element that had it last takes it, else the
   `autofocus` element, else the first of the tab order. A click picks its own element. Tab past the last (Shift+Tab before the first) goes on to
   the next Control.
-- A held D-pad direction or stick steps once, then repeats after 0.4 s every 0.14 s (project settings `html_ui/input/pad_repeat_delay` and
+- A held D-pad direction or stick steps once, then repeats after 400 ms every 140 ms (project settings `html_ui/input/pad_repeat_delay` and
   `pad_repeat_interval`) until it is let go; a stick's stream of motion events is one push. A focused `<input type="range">` takes left and right
   from the pad (up and down on a vertical one) and changes its value, and a closed `<select>` takes left and right and changes its option, both
   repeating while held; the other directions still move the focus off them. A list box (`multiple` or `size` above 1) keeps the focus moving.
@@ -1259,7 +1259,7 @@ To drop onto something in the 2D world, put a `DropZone2D` node there with a `sh
 `func(data): return data is HtmlDataTransfer and data.has_data("item")` and connect `dropped(data, position)`. Its `highlight` node shows
 by itself while something that fits is dragged. It follows the camera, works by gamepad and blocks no clicks: no Control needed.
 
-How the picture feels, all off by default: `view.drag_glide = 0.15` (glides back when refused, into the slot when taken), `view.drag_weight = 0.5`
+How the picture feels, all off by default: `view.drag_glide = 150` (milliseconds) (glides back when refused, into the slot when taken), `view.drag_weight = 0.5`
 (trails the pointer and leans), `view.drag_pull = 0.5` (leans to a slot that would take it). For one drag: `event.data_transfer.glide`, `weight`, `pull`.
 
 **Settings menu.** Do not write volumes, full screen or saving yourself: the `PlayerSettings` singleton applies, saves and loads them. Bind
@@ -1282,8 +1282,8 @@ counter.burst("sparkle") # also confetti, puff, coins, or a PackedScene of parti
 tag.follow(player, {"offset": Vector2(0, -40)}) # position: absolute; left: 0; top: 0 in the CSS
 ```
 
-All but `follow()` are on every `Node2D` and `Control` too. The first two return a handle: `await coin.translate_to(...).finished`. Times are in **seconds** here
-(or `"500ms"`), unlike `animate()`. `count`, `stagger`, `spread` and `on_land` send several. `follow()` sets `data-follow="shown|edge|hidden"`
+All but `follow()` are on every `Node2D` and `Control` too. The first two return a handle: `await coin.translate_to(...).finished`. Times are in **milliseconds** (`{"duration": 500}`, or a string
+such as `"0.5s"`), as in `animate()`; on a `Node2D` or `Control` the same calls take seconds. `count`, `stagger`, `spread` and `on_land` send several. `follow()` sets `data-follow="shown|edge|hidden"`
 and `--follow-angle` for the CSS, and fires `followend` when the node is freed.
 
 **Game feel outside the page.** Also one call each: `FloatingText.pop("+$5", element_or_node)`, `get_tree().transition_to_scene(path, {"effect": "circle"})`
@@ -1419,7 +1419,7 @@ func _run() -> void:
 ```
 
 - Every call returns true or false, records failures and steps frames itself. `click()` fails if something covers the target, which is a find.
-- The tester owns the clock: time moves by `step()`, `advance(seconds)`, `settle()`, `wait_for(condition, timeout)`.
+- The tester owns the clock: time moves by `step()`, `advance(msec)` (every time in the HTML UI is milliseconds, `wait_for`'s timeout too), `settle()`, `wait_for(condition, timeout)`.
 - A selector that matches nothing prints an outline of the page. `get_outline()` is the cheapest way to see what is on it.
 - `HtmlUITester.from_html(html, size, base_path)` tests a fragment with no scene. `compare_golden()` needs a window and project fonts.
 - **Every page, every state, as pictures**: `HtmlUIGallery` (editor builds) turns a folder into cells (`scan(folder)`, `make_standard_cells()`; a cell is

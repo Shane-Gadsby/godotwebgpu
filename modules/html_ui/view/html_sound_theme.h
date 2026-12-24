@@ -42,7 +42,7 @@ class HtmlSoundTheme : public Resource {
 	Dictionary sounds; // name (String) -> AudioStream, or a path to one (String)
 	StringName bus;
 	float volume_db = 0.0f;
-	float min_interval = 0.08f;
+	double min_interval = 0.08; // seconds
 	int max_polyphony = 2;
 
 protected:
@@ -61,8 +61,10 @@ public:
 	StringName get_bus() const { return bus; }
 	void set_volume_db(float p_db);
 	float get_volume_db() const { return volume_db; }
-	void set_min_interval(float p_seconds);
-	float get_min_interval() const { return min_interval; }
+	void set_min_interval(double p_seconds);
+	double get_min_interval() const { return min_interval; }
+	void set_min_interval_msec(double p_msec) { set_min_interval(p_msec / 1000.0); }
+	double get_min_interval_msec() const { return min_interval * 1000.0; }
 	void set_max_polyphony(int p_count);
 	int get_max_polyphony() const { return max_polyphony; }
 

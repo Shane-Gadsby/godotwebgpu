@@ -1462,9 +1462,9 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_fullscreen"), &HtmlElement::is_fullscreen);
 	ClassDB::bind_method(D_METHOD("is_paused"), &HtmlElement::is_paused);
 	ClassDB::bind_method(D_METHOD("has_ended"), &HtmlElement::has_ended);
-	ClassDB::bind_method(D_METHOD("get_current_time"), &HtmlElement::get_current_time);
-	ClassDB::bind_method(D_METHOD("set_current_time", "seconds"), &HtmlElement::set_current_time);
-	ClassDB::bind_method(D_METHOD("get_duration"), &HtmlElement::get_duration);
+	ClassDB::bind_method(D_METHOD("get_current_time"), &HtmlElement::get_current_time_msec);
+	ClassDB::bind_method(D_METHOD("set_current_time", "msec"), &HtmlElement::set_current_time_msec);
+	ClassDB::bind_method(D_METHOD("get_duration"), &HtmlElement::get_duration_msec);
 	ClassDB::bind_method(D_METHOD("set_preserves_pitch", "preserves"), &HtmlElement::set_preserves_pitch);
 	ClassDB::bind_method(D_METHOD("get_preserves_pitch"), &HtmlElement::get_preserves_pitch);
 	ClassDB::bind_method(D_METHOD("set_muted", "muted"), &HtmlElement::set_muted);

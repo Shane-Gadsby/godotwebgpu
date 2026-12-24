@@ -74,7 +74,7 @@ func _initialize() -> void:
 		t.start_state_machine()
 		if steps[i][1] != "":
 			t.fire_state_machine_event(steps[i][1])
-		t.advance(0.05)
+		t.advance(50)
 		_panel(t, Vector2(10 + i * 150, 412), Vector2(120, 120))
 		_label(steps[i][0], Vector2(10 + i * 150, 518), 12)
 

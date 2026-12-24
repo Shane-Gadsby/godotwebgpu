@@ -23,9 +23,9 @@
 	<methods>
 		<method name="advance">
 			<return type="void" />
-			<param index="0" name="seconds" type="float" />
+			<param index="0" name="msec" type="float" />
 			<description>
-				Runs frames until [param seconds] have passed. A transition of one second is at its end after [code]advance(1.0)[/code], whatever the machine's speed.
+				Runs frames until [param msec] milliseconds have passed. A transition of one second is at its end after [code]advance(1000)[/code], whatever the machine's speed.
 			</description>
 		</method>
 		<method name="assert_attribute">
@@ -337,7 +337,7 @@
 		<method name="get_time" qualifiers="const">
 			<return type="float" />
 			<description>
-				Seconds the tester has advanced the view by since it started.
+				Milliseconds the tester has advanced the view by since it started.
 			</description>
 		</method>
 		<method name="get_update_goldens" qualifiers="const">
@@ -375,10 +375,10 @@
 		<method name="press_action">
 			<return type="bool" />
 			<param index="0" name="action" type="StringName" />
-			<param index="1" name="hold_seconds" type="float" default="0.0" />
+			<param index="1" name="hold_msec" type="float" default="0.0" />
 			<param index="2" name="player" type="int" default="0" />
 			<description>
-				Presses the action as the player does ([InputEventAction] through the view's input), runs [param hold_seconds] of frames, and releases it: [code skip-lint]action[/code] events, the focused element's activation ([code]ui_accept[/code] clicks it, or starts its hold-to-confirm) and a modal dialog's cancel all happen. For hold-to-confirm, pass the hold time. With a [param player] from 1 to 7 the press is that player's pad ([method HtmlView.set_player_device]): its own focus moves and its own [code skip-lint]action[/code] events run, and the first player's focus does not. [HtmlUIRecorder] writes the player of a pad that belongs to one.
+				Presses the action as the player does ([InputEventAction] through the view's input), runs [param hold_msec] milliseconds of frames, and releases it: [code skip-lint]action[/code] events, the focused element's activation ([code]ui_accept[/code] clicks it, or starts its hold-to-confirm) and a modal dialog's cancel all happen. For hold-to-confirm, pass the hold time. With a [param player] from 1 to 7 the press is that player's pad ([method HtmlView.set_player_device]): its own focus moves and its own [code skip-lint]action[/code] events run, and the first player's focus does not. [HtmlUIRecorder] writes the player of a pad that belongs to one.
 			</description>
 		</method>
 		<method name="press_key">
@@ -442,9 +442,9 @@
 		</method>
 		<method name="set_frame_time">
 			<return type="void" />
-			<param index="0" name="seconds" type="float" />
+			<param index="0" name="msec" type="float" />
 			<description>
-				The length of one frame the clock steps by. The default is 1/60 s.
+				The length of one frame the clock steps by. In milliseconds; the default is 1/60 s ([code]16.667[/code]).
 			</description>
 		</method>
 		<method name="set_output_dir">
@@ -484,16 +484,16 @@
 		</method>
 		<method name="settle">
 			<return type="bool" />
-			<param index="0" name="max_seconds" type="float" default="10.0" />
+			<param index="0" name="max_msec" type="float" default="10000.0" />
 			<description>
-				Runs frames until nothing animates any more, or [param max_seconds] have passed. [code]false[/code] when something still runs (an infinite animation): a golden of such a page is then taken at a fixed time, which is still repeatable.
+				Runs frames until nothing animates any more, or [param max_msec] milliseconds have passed. [code]false[/code] when something still runs (an infinite animation): a golden of such a page is then taken at a fixed time, which is still repeatable.
 			</description>
 		</method>
 		<method name="step">
 			<return type="void" />
 			<param index="0" name="delta" type="float" default="-1.0" />
 			<description>
-				Runs one frame of [param delta] seconds (a negative value is the frame time): transitions, animations, held presses, drags, the update.
+				Runs one frame of [param delta] milliseconds (a negative value is the frame time): transitions, animations, held presses, drags, the update.
 			</description>
 		</method>
 		<method name="type_text">
@@ -507,24 +507,24 @@
 		<method name="wait_for">
 			<return type="bool" />
 			<param index="0" name="condition" type="Variant" />
-			<param index="1" name="timeout" type="float" default="5.0" />
+			<param index="1" name="timeout" type="float" default="5000.0" />
 			<description>
-				Runs frames until [param condition] holds, up to [param timeout] seconds of the tester's clock. A selector or a [code]{"role", "name"}[/code] [Dictionary] holds when it matches a visible element; a [Callable] holds when it returns [code]true[/code]. [code]false[/code] on a timeout, with what was waited for in [method get_last_error]. The clock is virtual, so a three second wait takes no real time.
+				Runs frames until [param condition] holds, up to [param timeout] milliseconds of the tester's clock. A selector or a [code]{"role", "name"}[/code] [Dictionary] holds when it matches a visible element; a [Callable] holds when it returns [code]true[/code]. [code]false[/code] on a timeout, with what was waited for in [method get_last_error]. The clock is virtual, so a three second wait takes no real time.
 			</description>
 		</method>
 		<method name="wait_for_screen">
 			<return type="bool" />
 			<param index="0" name="document" type="String" />
-			<param index="1" name="timeout" type="float" default="5.0" />
+			<param index="1" name="timeout" type="float" default="5000.0" />
 			<description>
-				Runs frames until the top screen of the stack ([method create_for_stack]) is [param document] (the end of its document path, or its node name when it has none) and has finished entering, up to [param timeout] seconds of the tester's clock. [code]false[/code] on a timeout, with the screen that was on top in [method get_last_error]. Fails at once on a tester that was not made for a stack.
+				Runs frames until the top screen of the stack ([method create_for_stack]) is [param document] (the end of its document path, or its node name when it has none) and has finished entering, up to [param timeout] milliseconds of the tester's clock. [code]false[/code] on a timeout, with the screen that was on top in [method get_last_error]. Fails at once on a tester that was not made for a stack.
 			</description>
 		</method>
 		<method name="wait_for_text">
 			<return type="bool" />
 			<param index="0" name="selector" type="String" />
 			<param index="1" name="text" type="String" />
-			<param index="2" name="timeout" type="float" default="5.0" />
+			<param index="2" name="timeout" type="float" default="5000.0" />
 			<description>
 				Runs frames until the first element matching [param selector] holds [param text].
 			</description>
@@ -532,7 +532,7 @@
 		<method name="wait_until_gone">
 			<return type="bool" />
 			<param index="0" name="selector" type="String" />
-			<param index="1" name="timeout" type="float" default="5.0" />
+			<param index="1" name="timeout" type="float" default="5000.0" />
 			<description>
 				Runs frames until nothing visible matches [param selector].
 			</description>

@@ -130,9 +130,9 @@ void Pointers::_touch_released_gestures(HtmlView &p_view, const Touch &p_touch, 
 	const bool alone = touches.size() <= 1 && !pinch_started;
 
 	// A tap: short, and it did not travel. Two of them close together are a double tap.
-	const bool is_tap = !p_touch.moved && !p_touch.long_press_done && delta.length() <= slop && duration <= interaction_setting("html_ui/gestures/long_press_time", 0.5f) && alone;
+	const bool is_tap = !p_touch.moved && !p_touch.long_press_done && delta.length() <= slop && duration <= interaction_setting("html_ui/gestures/long_press_time", 500.0f) / 1000.0 && alone;
 	if (is_tap) {
-		if (tap_valid && t - tap_time <= interaction_setting("html_ui/gestures/double_tap_time", 0.3f) && (p_pos - tap_pos).length() <= interaction_setting("html_ui/gestures/double_tap_distance", 32.0f)) {
+		if (tap_valid && t - tap_time <= interaction_setting("html_ui/gestures/double_tap_time", 300.0f) / 1000.0 && (p_pos - tap_pos).length() <= interaction_setting("html_ui/gestures/double_tap_distance", 32.0f)) {
 			tap_valid = false;
 			const NodeId target = _element_at(p_view, p_pos);
 			Ref<HtmlEvent> ev = _fire_gesture(p_view, "-godot-doubletap", target, p_pos, 1);
@@ -147,7 +147,7 @@ void Pointers::_touch_released_gestures(HtmlView &p_view, const Touch &p_touch, 
 	}
 
 	// A swipe: far enough, fast enough, in a short enough time, from one finger.
-	if (alone && !p_touch.long_press_done && delta.length() >= interaction_setting("html_ui/gestures/swipe_distance", 48.0f) && duration <= interaction_setting("html_ui/gestures/swipe_time", 0.6f)) {
+	if (alone && !p_touch.long_press_done && delta.length() >= interaction_setting("html_ui/gestures/swipe_distance", 48.0f) && duration <= interaction_setting("html_ui/gestures/swipe_time", 600.0f) / 1000.0) {
 		const Vector2 velocity = delta / (float)MAX(duration, 0.016);
 		if (velocity.length() >= interaction_setting("html_ui/gestures/swipe_velocity", 250.0f)) {
 			const NodeId target = ref_alive(p_view.dom, p_touch.down) ? p_touch.down.id : _element_at(p_view, p_touch.start);

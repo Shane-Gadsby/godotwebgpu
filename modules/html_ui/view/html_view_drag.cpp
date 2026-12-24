@@ -851,7 +851,7 @@ void DragDrop::_pad_repeat(HtmlView &p_view, double p_delta) {
 	}
 	pad_repeat_wait -= p_delta;
 	if (pad_repeat_wait <= 0.0) {
-		pad_repeat_wait += interaction_setting("html_ui/drag/pad_repeat_interval", 0.18f);
+		pad_repeat_wait += interaction_setting("html_ui/drag/pad_repeat_interval", 180.0f) / 1000.0;
 		_kbd_navigate(p_view, directions[pad_repeat_dir]);
 	}
 }
@@ -1348,7 +1348,7 @@ bool DragDrop::nav_input(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 				// A key repeats by itself (echo events); a pad's button or stick does not, so it is repeated here while it is held.
 				if (!p_event->is_echo() && (p_event->is_class("InputEventJoypadButton") || p_event->is_class("InputEventJoypadMotion"))) {
 					pad_repeat_dir = i;
-					pad_repeat_wait = interaction_setting("html_ui/drag/pad_repeat_delay", 0.4f);
+					pad_repeat_wait = interaction_setting("html_ui/drag/pad_repeat_delay", 400.0f) / 1000.0;
 				}
 				return true;
 			}

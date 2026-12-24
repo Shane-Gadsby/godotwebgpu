@@ -263,7 +263,7 @@ private:
 	HtmlUI::ViewScrollbars scrollbar_support; // the room and the look of scrollbars: view/html_view_scroll.cpp
 	HtmlUI::ScrollController scroller; // smooth scrolling, snapping, scrollend, scrollbar dragging: view/html_view_scroll.cpp
 	float drag_ghost_opacity = 0.7f;
-	float drag_glide = 0.0f; // seconds
+	double drag_glide = 0.0; // seconds
 	float drag_weight = 0.0f;
 	float drag_pull = 0.0f;
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
@@ -274,7 +274,7 @@ private:
 	bool clip_released_for_layer = false; // the view's own clip is off because the page is clipped by the paint while such a popup is open
 	bool touch_text_selection = false; // a long press on page text selects it (project setting html_ui/gestures/touch_text_selection)
 	bool mouse_text_selection = false; // dragging the mouse over page text selects it (project setting html_ui/gestures/mouse_text_selection)
-	float tooltip_delay = 0.5f; // seconds the pointer rests on an element with a title before it shows
+	double tooltip_delay = 0.5; // seconds the pointer rests on an element with a title before it shows
 	HtmlUI::ViewTransitions view_transitions; // view/html_view_transition.cpp
 	bool report_text_overflow = false;
 	uint64_t overflow_version = UINT64_MAX;
@@ -1165,8 +1165,10 @@ public:
 	// Pictures this view is still waiting for (tests).
 	int get_pending_image_count() const { return image_waits.size(); }
 	void reload_image(const String &p_url);
-	void set_font_load_delay(float p_seconds);
-	float get_font_load_delay() const { return font_display.get_load_delay(); }
+	void set_font_load_delay(double p_seconds);
+	double get_font_load_delay() const { return font_display.get_load_delay(); }
+	void set_font_load_delay_msec(double p_msec) { set_font_load_delay(p_msec / 1000.0); }
+	double get_font_load_delay_msec() const { return get_font_load_delay() * 1000.0; }
 	uint32_t get_font_faces_held_for_test() const { return font_display.get_held_count(); }
 	// Whether the overflow menu of a <video controls> offers Picture-in-picture (off: the view has no window to put one in).
 	void set_picture_in_picture_enabled(bool p_enabled) { picture_in_picture_enabled = p_enabled; }
@@ -1230,8 +1232,10 @@ public:
 	Rect2 _popup_area(HtmlUI::NodeId p_part) const; // where a popup part is placed: the viewport layer's rectangle, or the view's
 	void _popup_layer_outside_press(const Ref<InputEvent> &p_event);
 	bool get_title_tooltips() const { return title_tooltips; }
-	void set_tooltip_delay(float p_seconds) { tooltip_delay = MAX(0.0f, p_seconds); }
-	float get_tooltip_delay() const { return tooltip_delay; }
+	void set_tooltip_delay(double p_seconds) { tooltip_delay = MAX(0.0, p_seconds); }
+	double get_tooltip_delay() const { return tooltip_delay; }
+	void set_tooltip_delay_msec(double p_msec) { set_tooltip_delay(p_msec / 1000.0); }
+	double get_tooltip_delay_msec() const { return tooltip_delay * 1000.0; }
 	void set_touch_text_selection(bool p_enabled);
 	bool get_touch_text_selection() const { return touch_text_selection; }
 	void set_mouse_text_selection(bool p_enabled);
@@ -1379,8 +1383,10 @@ public:
 	bool put_down();
 	void set_drag_ghost_opacity(float p_opacity) { drag_ghost_opacity = CLAMP(p_opacity, 0.0f, 1.0f); }
 	float get_drag_ghost_opacity() const { return drag_ghost_opacity; }
-	void set_drag_glide(float p_seconds) { drag_glide = MAX(p_seconds, 0.0f); }
-	float get_drag_glide() const { return drag_glide; }
+	void set_drag_glide(double p_seconds) { drag_glide = MAX(p_seconds, 0.0); }
+	double get_drag_glide() const { return drag_glide; }
+	void set_drag_glide_msec(double p_msec) { set_drag_glide(p_msec / 1000.0); }
+	double get_drag_glide_msec() const { return drag_glide * 1000.0; }
 	void set_drag_weight(float p_weight) { drag_weight = CLAMP(p_weight, 0.0f, 1.0f); }
 	float get_drag_weight() const { return drag_weight; }
 	void set_drag_pull(float p_pull) { drag_pull = CLAMP(p_pull, 0.0f, 1.0f); }

@@ -648,14 +648,14 @@ void LottieTexture::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("play"), &LottieTexture::play);
 	ClassDB::bind_method(D_METHOD("pause"), &LottieTexture::pause);
 	ClassDB::bind_method(D_METHOD("stop"), &LottieTexture::stop);
-	ClassDB::bind_method(D_METHOD("advance", "delta"), &LottieTexture::advance);
+	ClassDB::bind_method(D_METHOD("advance", "delta"), &LottieTexture::advance_msec);
 	ClassDB::bind_method(D_METHOD("seek_frame", "frame"), &LottieTexture::seek_frame);
 	ClassDB::bind_method(D_METHOD("seek_progress", "progress"), &LottieTexture::seek_progress);
 	ClassDB::bind_method(D_METHOD("get_frame"), &LottieTexture::get_frame);
 	ClassDB::bind_method(D_METHOD("get_progress"), &LottieTexture::get_progress);
 	ClassDB::bind_method(D_METHOD("get_frame_count"), &LottieTexture::get_frame_count);
 	ClassDB::bind_method(D_METHOD("get_frame_rate"), &LottieTexture::get_frame_rate);
-	ClassDB::bind_method(D_METHOD("get_duration"), &LottieTexture::get_duration);
+	ClassDB::bind_method(D_METHOD("get_duration"), &LottieTexture::get_duration_msec);
 	ClassDB::bind_method(D_METHOD("set_marker", "name"), &LottieTexture::set_marker);
 	ClassDB::bind_method(D_METHOD("set_segment", "begin", "end"), &LottieTexture::set_segment);
 	ClassDB::bind_method(D_METHOD("clear_segment"), &LottieTexture::clear_segment);

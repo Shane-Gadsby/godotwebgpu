@@ -61,7 +61,7 @@
 			How many copies of one sound may play at the same time; a request past that is dropped.
 		</member>
 		<member name="min_interval" type="float" setter="set_min_interval" getter="get_min_interval" default="0.08">
-			The shortest time, in seconds, between two plays of the same sound. A request sooner than that is dropped.
+			The shortest time, in milliseconds, between two plays of the same sound. A request sooner than that is dropped.
 		</member>
 		<member name="sounds" type="Dictionary" setter="set_sounds" getter="get_sounds" default="{}">
 			Sound names to [AudioStream]s (or to paths of them).

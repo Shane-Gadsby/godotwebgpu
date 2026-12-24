@@ -12,7 +12,7 @@ func _ready() -> void:
 	view.load_html_string("<body style='margin:0;background:#fff'><lottie id=a src='res://circle.json' autoplay loop style='width:200px;margin:20px'></lottie></body>")
 	var a: HtmlElement = view.get_element_by_id("a")
 	a.add_event_listener("loop", func(_e): loops += 1)
-	print("LOTTIEWEB loaded frames=%d rate=%.1f duration=%.2f" % [a.get_frame_count(), a.get_frame_rate(), a.get_duration()])
+	print("LOTTIEWEB loaded frames=%d rate=%.1f duration=%.2f" % [a.get_frame_count(), a.get_frame_rate(), a.get_duration() / 1000.0])
 	await get_tree().create_timer(0.7).timeout
 	var f1 := a.get_current_frame()
 	await get_tree().create_timer(0.7).timeout

@@ -116,6 +116,9 @@ public:
 	float get_frame_count() const { return player.get_frame_count(); }
 	float get_frame_rate() const { return player.get_frame_rate(); }
 	double get_duration() const { return player.get_duration(); }
+	// Script times are milliseconds.
+	void advance_msec(double p_msec) { advance(p_msec / 1000.0); }
+	double get_duration_msec() const { return player.get_duration() * 1000.0; }
 	bool set_marker(const String &p_name);
 	void set_segment(float p_begin, float p_end);
 	void clear_segment();

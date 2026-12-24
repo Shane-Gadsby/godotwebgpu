@@ -460,7 +460,7 @@ void decode_job(Job *p_job) {
 }
 
 float debug_delay() {
-	return ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("html_ui/debug/image_load_delay") ? (float)(double)GLOBAL_GET("html_ui/debug/image_load_delay") : 0.0f;
+	return ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("html_ui/debug/image_load_delay") ? (float)((double)GLOBAL_GET("html_ui/debug/image_load_delay") / 1000.0) : 0.0f;
 }
 
 void release(State &s, Job *p_job) {

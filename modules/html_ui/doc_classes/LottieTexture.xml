@@ -21,7 +21,7 @@
 			<return type="void" />
 			<param index="0" name="delta" type="float" />
 			<description>
-				Moves the clock by [param delta] seconds (the [member speed] applies) and draws the frame it lands on. This is what the main loop does every frame while the animation plays; call it yourself to drive a paused or manual animation. Emits [signal looped] and [signal finished].
+				Moves the clock by [param delta] milliseconds (the [member speed] applies) and draws the frame it lands on. This is what the main loop does every frame while the animation plays; call it yourself to drive a paused or manual animation. Emits [signal looped] and [signal finished].
 			</description>
 		</method>
 		<method name="clear_segment">
@@ -40,7 +40,7 @@
 		<method name="get_duration" qualifiers="const">
 			<return type="float" />
 			<description>
-				How long the animation (or its segment) runs at speed 1, in seconds.
+				How long the animation (or its segment) runs at speed 1, in milliseconds.
 			</description>
 		</method>
 		<method name="get_frame" qualifiers="const">

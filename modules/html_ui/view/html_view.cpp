@@ -3167,8 +3167,8 @@ void HtmlView::reload_image(const String &p_url) {
 	}
 }
 
-void HtmlView::set_font_load_delay(float p_seconds) {
-	font_display.set_load_delay(MAX(0.0f, p_seconds));
+void HtmlView::set_font_load_delay(double p_seconds) {
+	font_display.set_load_delay(MAX(0.0, p_seconds));
 	fonts_dirty = true;
 	queue_update();
 }
@@ -3376,8 +3376,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("reload_image", "url"), &HtmlView::reload_image);
 	ClassDB::bind_method(D_METHOD("set_async_image_decode", "enabled"), &HtmlView::set_async_image_decode);
 	ClassDB::bind_method(D_METHOD("get_async_image_decode"), &HtmlView::get_async_image_decode);
-	ClassDB::bind_method(D_METHOD("set_font_load_delay", "seconds"), &HtmlView::set_font_load_delay);
-	ClassDB::bind_method(D_METHOD("get_font_load_delay"), &HtmlView::get_font_load_delay);
+	ClassDB::bind_method(D_METHOD("set_font_load_delay", "msec"), &HtmlView::set_font_load_delay_msec);
+	ClassDB::bind_method(D_METHOD("get_font_load_delay"), &HtmlView::get_font_load_delay_msec);
 	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
 	ClassDB::bind_method(D_METHOD("get_inherited_declarations", "element"), &HtmlView::get_inherited_declarations);
 	ClassDB::bind_method(D_METHOD("get_computed_styles", "element"), &HtmlView::get_computed_styles);
@@ -3399,8 +3399,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("retranslate"), &HtmlView::retranslate);
 	ClassDB::bind_method(D_METHOD("set_title_tooltips", "enabled"), &HtmlView::set_title_tooltips);
 	ClassDB::bind_method(D_METHOD("get_title_tooltips"), &HtmlView::get_title_tooltips);
-	ClassDB::bind_method(D_METHOD("set_tooltip_delay", "seconds"), &HtmlView::set_tooltip_delay);
-	ClassDB::bind_method(D_METHOD("get_tooltip_delay"), &HtmlView::get_tooltip_delay);
+	ClassDB::bind_method(D_METHOD("set_tooltip_delay", "msec"), &HtmlView::set_tooltip_delay_msec);
+	ClassDB::bind_method(D_METHOD("get_tooltip_delay"), &HtmlView::get_tooltip_delay_msec);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "title_tooltips"), "set_title_tooltips", "get_title_tooltips");
 	ClassDB::bind_method(D_METHOD("set_popups_leave_view", "enabled"), &HtmlView::set_popups_leave_view);
 	ClassDB::bind_method(D_METHOD("get_popups_leave_view"), &HtmlView::get_popups_leave_view);
@@ -3414,7 +3414,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("select_all_text"), &HtmlView::select_all_text);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "touch_text_selection"), "set_touch_text_selection", "get_touch_text_selection");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_text_selection"), "set_mouse_text_selection", "get_mouse_text_selection");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tooltip_delay", PROPERTY_HINT_RANGE, "0,5,0.05,or_greater,suffix:s"), "set_tooltip_delay", "get_tooltip_delay");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tooltip_delay", PROPERTY_HINT_RANGE, "0,5000,1,or_greater,suffix:ms"), "set_tooltip_delay", "get_tooltip_delay");
 	ClassDB::bind_method(D_METHOD("set_report_text_overflow", "enabled"), &HtmlView::set_report_text_overflow);
 	ClassDB::bind_method(D_METHOD("get_report_text_overflow"), &HtmlView::get_report_text_overflow);
 	ClassDB::bind_method(D_METHOD("find_text_overflows"), &HtmlView::find_text_overflows);
@@ -3437,7 +3437,7 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), "set_msdf_min_size", "get_msdf_min_size");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "picture_in_picture_enabled"), "set_picture_in_picture_enabled", "is_picture_in_picture_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "async_image_decode"), "set_async_image_decode", "get_async_image_decode");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), "set_font_load_delay", "get_font_load_delay");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "font_load_delay", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), "set_font_load_delay", "get_font_load_delay");
 
 	ClassDB::bind_method(D_METHOD("set_model", "model"), &HtmlView::set_model);
 	ClassDB::bind_method(D_METHOD("get_model"), &HtmlView::get_model);
@@ -3505,9 +3505,9 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_drag_ghost_opacity", "opacity"), &HtmlView::set_drag_ghost_opacity);
 	ClassDB::bind_method(D_METHOD("get_drag_ghost_opacity"), &HtmlView::get_drag_ghost_opacity);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_ghost_opacity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_ghost_opacity", "get_drag_ghost_opacity");
-	ClassDB::bind_method(D_METHOD("set_drag_glide", "seconds"), &HtmlView::set_drag_glide);
-	ClassDB::bind_method(D_METHOD("get_drag_glide"), &HtmlView::get_drag_glide);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_glide", PROPERTY_HINT_RANGE, "0,1,0.01,or_greater,suffix:s"), "set_drag_glide", "get_drag_glide");
+	ClassDB::bind_method(D_METHOD("set_drag_glide", "msec"), &HtmlView::set_drag_glide_msec);
+	ClassDB::bind_method(D_METHOD("get_drag_glide"), &HtmlView::get_drag_glide_msec);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_glide", PROPERTY_HINT_RANGE, "0,1000,1,or_greater,suffix:ms"), "set_drag_glide", "get_drag_glide");
 	ClassDB::bind_method(D_METHOD("set_drag_weight", "weight"), &HtmlView::set_drag_weight);
 	ClassDB::bind_method(D_METHOD("get_drag_weight"), &HtmlView::get_drag_weight);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_weight", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_weight", "get_drag_weight");

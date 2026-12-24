@@ -212,6 +212,10 @@ public:
 	double get_current_time() const;
 	void set_current_time(double p_seconds);
 	double get_duration() const;
+	// Script times are milliseconds (the calls above stay in seconds, for C++).
+	double get_current_time_msec() const { return get_current_time() * 1000.0; }
+	void set_current_time_msec(double p_msec) { set_current_time(p_msec / 1000.0); }
+	double get_duration_msec() const { return get_duration() * 1000.0; }
 	void set_preserves_pitch(bool p_preserves);
 	bool get_preserves_pitch() const;
 	void set_muted(bool p_muted);

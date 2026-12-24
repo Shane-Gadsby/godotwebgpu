@@ -71,7 +71,7 @@ func _measure(p_state: String, p_edit: String) -> void:
 		"title tooltip":
 			var ui := HtmlUITester.create(view)
 			ui.hover(".c")
-			ui.advance(2.0)
+			ui.advance(2000)
 	var all := view.query_selector_all(".c")
 	var cell: HtmlElement = all[cells / 2]
 	var label: HtmlElement = cell.get_first_child()
