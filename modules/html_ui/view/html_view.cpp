@@ -32,6 +32,7 @@
 
 #include "../dom/html_message.h"
 #include "../layout/hyphenation.h"
+#include "../layout/image_source.h"
 #include "../layout/layout_used_values.h"
 #include "../layout/layout_work_stats.h"
 #include "../layout/transform_context.h"
@@ -3080,7 +3081,7 @@ void HtmlView::_register_font_faces() {
 				}
 			}
 		}
-		if (family.is_empty() || url.is_empty() || url.begins_with("data:") || url.begins_with("http") || bad_range) {
+		if (family.is_empty() || url.is_empty() || url.begins_with("data:") || HtmlUI::is_web_address(url) || bad_range) {
 			continue;
 		}
 		// Relative to the stylesheet that holds the rule (or the document for a <style> block).

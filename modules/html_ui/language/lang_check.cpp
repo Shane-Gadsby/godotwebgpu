@@ -127,7 +127,9 @@ struct Collector {
 			}
 			const bool same_place = p.column == p_page.column;
 			const bool missing_file_twice = p.code.ends_with(".missing-file") && p_page.code == "page.console";
-			if (same_place || missing_file_twice) {
+			// A web address the static pass named and the drawn page reports again: one line.
+			const bool remote_file_twice = p.code.ends_with(".remote-file") && p_page.message.begins_with("remote-file:");
+			if (same_place || missing_file_twice || remote_file_twice) {
 				if (p_page.severity == "error" && p.severity != "error") {
 					p.severity = "error";
 				}
