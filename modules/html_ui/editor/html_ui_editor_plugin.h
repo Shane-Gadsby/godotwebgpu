@@ -610,6 +610,10 @@ public:
 	// status line, and a right-click menu at a screen position (p_menu is an HtmlUI::EditorCommand::Menu).
 	static void build_commands(Vector<HtmlUI::EditorCommand> &r_list);
 	static HtmlUIEditor *get_active() { return active_editor; }
+	// A style sheet the way the screen has it (the Source view's unsaved typing included), and a new text for it as one undo step: what
+	// Import Design Tokens reads and writes (task 659).
+	String get_sheet_text(const String &p_file) const;
+	void write_sheet_text(const String &p_action, const String &p_file, const String &p_text);
 	void show_message(const String &p_message, bool p_error = false) { _show_status(p_message, p_error); }
 	void open_context_menu(int p_menu, const Point2 &p_screen_position);
 	// A right click on the page at p_point (in the page's coordinates, as seen by p_from): the element under it is selected, then the menu opens.

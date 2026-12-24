@@ -424,7 +424,6 @@ A declaration, rule or selector with one of these is dropped, `get_css_warnings(
 | Missing | Instead |
 | --- | --- |
 | `zoom` | Scale with `transform`. |
-| `all: unset` | Reset properties by name. |
 | `text-box-trim`, `text-box-edge`, `initial-letter`, `text-autospace`, `hanging-punctuation`, `text-justify`, `font-synthesis`, `font-optical-sizing`, `font-size-adjust`, `font-palette` | Use another font or adjust the line height. |
 | `corner-shape` | Use `border-radius` or `clip-path`. |
 | `shape-outside`, `shape-margin` | Text does not wrap around a shape. |

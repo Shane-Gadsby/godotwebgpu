@@ -1,0 +1,162 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 416.781,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 416.781,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 416.781,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>header:nth-child(1)",
+   "id": "",
+   "tag": "header",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 48,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>header:nth-child(1)>img:nth-child(1)",
+   "id": "",
+   "tag": "img",
+   "x": 80,
+   "y": 14.5,
+   "w": 72,
+   "h": 18,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>header:nth-child(1)>nav:nth-child(2)",
+   "id": "",
+   "tag": "nav",
+   "x": 591.953,
+   "y": 0,
+   "w": 128.047,
+   "h": 47,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>header:nth-child(1)>nav:nth-child(2)>a:nth-child(1)",
+   "id": "",
+   "tag": "a",
+   "x": 591.953,
+   "y": 0,
+   "w": 59.813,
+   "h": 47,
+   "text": [
+    [
+     591.953,
+     3,
+     59.813,
+     17
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>header:nth-child(1)>nav:nth-child(2)>a:nth-child(2)",
+   "id": "",
+   "tag": "a",
+   "x": 671.766,
+   "y": 0,
+   "w": 48.234,
+   "h": 47,
+   "text": [
+    [
+     671.766,
+     3,
+     48.234,
+     17
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>main:nth-child(2)",
+   "id": "",
+   "tag": "main",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 368.781,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>main:nth-child(2)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 80,
+   "y": 96,
+   "w": 640,
+   "h": 176.781,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>main:nth-child(2)>div:nth-child(1)>h1:nth-child(1)",
+   "id": "",
+   "tag": "h1",
+   "x": 297.766,
+   "y": 145.391,
+   "w": 204.453,
+   "h": 28,
+   "text": [
+    [
+     297.766,
+     147.391,
+     204.453,
+     24
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>main:nth-child(2)>div:nth-child(1)>p:nth-child(2)",
+   "id": "",
+   "tag": "p",
+   "x": 275.656,
+   "y": 202.781,
+   "w": 248.672,
+   "h": 20,
+   "text": [
+    [
+     275.656,
+     203.781,
+     248.672,
+     17
+    ]
+   ]
+  }
+ ],
+ "fixture": "figma_builder",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.112"
+ }
+}

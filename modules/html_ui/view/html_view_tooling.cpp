@@ -146,6 +146,20 @@ static void add_warning_dict(Array &r_out, const CssWarning &p_w, const Dictiona
 	r_out.push_back(d);
 }
 
+static bool is_web_address(const String &p_href) {
+	return p_href.begins_with("http:") || p_href.begins_with("https:") || p_href.begins_with("//");
+}
+
+static Dictionary web_address_warning(Dictionary p_location, const String &p_url, const String &p_selector) {
+	p_location["kind"] = String("remote-file");
+	p_location["message"] = vformat("'%s' is not fetched: HtmlView loads files from the project only, so the page is drawn without it. Save the file into the project and point to it there (for a web font, download the font files and declare them with @font-face).", p_url);
+	p_location["property"] = String();
+	p_location["value"] = p_url;
+	p_location["selector"] = p_selector;
+	p_location["severity"] = String("warning");
+	return p_location;
+}
+
 Array HtmlView::get_css_warnings() {
 	Array result;
 	if (sheets_dirty) {
@@ -157,6 +171,12 @@ Array HtmlView::get_css_warnings() {
 			continue;
 		}
 		seen.insert(e.sheet);
+		for (const int index : e.sheet->top_level) {
+			const CssRule &rule = e.sheet->rules[index];
+			if (rule.type == CSS_RULE_IMPORT && is_web_address(rule.at().name)) {
+				result.push_back(web_address_warning(_locate(e.sheet, MAX(0, rule.span.begin)), rule.at().name, "@import"));
+			}
+		}
 		Vector<CssWarning> warnings;
 		css_lint_sheet(*e.sheet, warnings);
 		for (const CssWarning &w : warnings) {
@@ -179,7 +199,14 @@ Array HtmlView::get_css_warnings() {
 			}
 			const String *rel = dom.get_attribute(n, rel_attr);
 			const String *href = dom.get_attribute(n, href_attr);
-			if (!rel || !href || !(" " + rel->to_lower() + " ").contains(" stylesheet ") || href->begins_with("http:") || href->begins_with("https:") || href->begins_with("data:") || href->begins_with("//")) {
+			if (!rel || !href || !(" " + rel->to_lower() + " ").contains(" stylesheet ") || href->begins_with("data:")) {
+				continue;
+			}
+			// A web font or a framework from a CDN, as design tools write it: nothing is fetched, so say so.
+			if (is_web_address(*href)) {
+				int line = 0, column = 0;
+				source_place(n, href_attr, line, column);
+				result.push_back(web_address_warning(make_location(base_path, line, column), *href, "link"));
 				continue;
 			}
 			String path = *href;

@@ -58,6 +58,7 @@
 #include "stylesheet_link_editor.h"
 #include "text_merge.h"
 #include "theme_variant_preview.h"
+#include "tokens_import_dialog.h"
 #include "ui_kit_installer.h"
 
 #include "core/io/file_access.h"
@@ -1226,6 +1227,7 @@ void HtmlUIEditor::_build_ui() {
 
 	tokens_pane = memnew(HtmlUITokensPane);
 	tokens_pane->connect("token_edited", callable_mp(this, &HtmlUIEditor::_token_edited));
+	tokens_pane->connect("import_requested", callable_mp_static(&HtmlUITokensImportDialog::show_dialog));
 	tabs->add_child(tokens_pane);
 
 	_wrap_tab_pages();
@@ -2175,6 +2177,21 @@ void HtmlUIEditor::_commit_file_text(const String &p_action, const String &p_fil
 	now[p_file] = p_new_text;
 	old[p_file] = p_old_text;
 	_commit_step(p_action, now, old);
+}
+
+String HtmlUIEditor::get_sheet_text(const String &p_file) const {
+	String text;
+	return FileAccess::exists(p_file) && _current_text(p_file, text) ? text : String();
+}
+
+void HtmlUIEditor::write_sheet_text(const String &p_action, const String &p_file, const String &p_text) {
+	if (FileAccess::exists(p_file)) {
+		_commit_file_text(p_action, p_file, get_sheet_text(p_file), p_text);
+		return;
+	}
+	Dictionary created;
+	created[p_file] = p_text;
+	_commit_step(p_action, Dictionary(), Dictionary(), created);
 }
 
 void HtmlUIEditor::_commit_files_text(const String &p_action, const Vector<HtmlUI::DesignerWrite> &p_writes) {
@@ -3924,6 +3941,7 @@ HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
 	callable_mp_static(&EditorHtmlLanguage::create).call_deferred();
 	// Project > Tools > Add UI Kit...
 	EditorNode::get_singleton()->add_tool_menu_item(TTR("Add UI Kit..."), callable_mp_static(&HtmlUI::UiKitInstaller::show_dialog));
+	EditorNode::get_singleton()->add_tool_menu_item(TTR("Import Design Tokens..."), callable_mp_static(&HtmlUITokensImportDialog::show_dialog));
 	// Project > Tools > Preview Theme Variant: the project as dark, high-contrast or at a larger rem, in the editor only.
 	HtmlUI::ThemeVariantPreview::install();
 	// The outline, size handles and pointer reach of an HtmlView3D panel in the 3D viewport.
@@ -3949,6 +3967,7 @@ HtmlUIEditorPlugin::~HtmlUIEditorPlugin() {
 	StylesheetLinkEditor::uninstall();
 	HtmlUI::ThemeVariantPreview::uninstall();
 	EditorNode::get_singleton()->remove_tool_menu_item(TTR("Add UI Kit..."));
+	EditorNode::get_singleton()->remove_tool_menu_item(TTR("Import Design Tokens..."));
 	EditorStylesheetColors::destroy();
 	EditorHtmlLanguage::destroy();
 }

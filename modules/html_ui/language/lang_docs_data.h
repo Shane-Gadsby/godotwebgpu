@@ -491,7 +491,7 @@ static const PropertyRow property_rows[] = {
 	{ "-godot-sound-drop", "none | <sound-name> | url()", "", 7, LANG_SUPPORT_EXTENSION, "" },
 	{ "-godot-sound-error", "none | <sound-name> | url()", "", 7, LANG_SUPPORT_EXTENSION, "" },
 	{ "-godot-sound-type", "none | <sound-name> | url()", "", 7, LANG_SUPPORT_EXTENSION, "" },
-	{ "all", "initial | inherit | unset | revert | revert-layer", "A shorthand that resets every property except `direction` and `unicode-bidi` to one global keyword.", 6, LANG_SUPPORT_UNSUPPORTED, "Not supported: the declaration is ignored." },
+	{ "all", "initial | inherit | unset | revert | revert-layer", "A shorthand that resets every property except `direction` and `unicode-bidi` to one global keyword.", 6, LANG_SUPPORT_SUPPORTED, "" },
 	{ "will-change", "auto | <animateable-feature>#", "A hint of which properties are about to change so the engine can prepare.", 6, LANG_SUPPORT_PARTIAL, "Only what Chrome does visibly: naming `opacity`, `transform`, `filter`, `mask`, `clip-path`, `mix-blend-mode` or `isolation` makes the element a stacking context, and naming `transform`, `filter`, `perspective`, `contain` or `position` also makes it the containing block of absolute and fixed descendants. There is no layer to prepare." },
 	{ "contain-intrinsic-size", "[ auto? [ none | <length> ] ]{1,2}", "The size an element with `content-visibility` hiding its contents (or `container-type: size`) pretends to have: width, then height. `auto` uses the size the element last had while its contents were shown.", 6, LANG_SUPPORT_SUPPORTED, "" },
 	{ "contain-intrinsic-width", "auto? [ none | <length> ]", "The width an element with size containment pretends to have, in place of its contents' width.", 6, LANG_SUPPORT_SUPPORTED, "" },
