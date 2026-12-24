@@ -246,14 +246,25 @@ public:
 	bool counters_failed = false;
 	HashSet<NodeId> counters_rebuilt; // the elements built again by this pass (their states are the new ones)
 	void counters_record(NodeId p_node, bool p_exit);
+	// Whether the counters at p_node are among the ones that are kept (a page with no counters of its own keeps its lists' and what is in them).
+	bool counters_listed(NodeId p_node);
+	// Whether a rebuild of p_node starts from the counters kept at it (task 745): it is built where the document stood at it.
+	bool counters_kept_for(NodeId p_node);
 	// Puts the scope where the document stood at p_node, before it applied its own counter properties: what the build left for it, or for
 	// an element that has no box yet (p_inserted) what the element before it left. False: not known.
 	bool counters_seed(NodeId p_node, bool p_inserted);
 	// A subtree that was built again leaves the counters as p_new_exit, where it left p_old_exit: if that is not what the rest of the page
 	// saw, the states of the elements that see it are brought along, or (when one of them would read what changed) the layout fails.
-	void counters_settle(NodeId p_root, const LocalVector<CounterScope::Instance> &p_old_exit, const LocalVector<CounterScope::Instance> &p_new_exit);
+	// The run of siblings that changed sits among the children of p_parent, after p_prev (INVALID_NODE: first), whose subtree is not part of it.
+	// (Task 789: the readers of the counter after it are collected in counters_followers, to be built again; a change that something else
+	// reads, or that a reset or a set stops, fails.)
+	void counters_settle(NodeId p_parent, NodeId p_prev, const LocalVector<CounterScope::Instance> &p_old_exit, const LocalVector<CounterScope::Instance> &p_new_exit);
+	LocalVector<NodeId> counters_followers; // the children of the changed run's parent that hold something that shows a counter that changed
+	HashSet<NodeId> counters_followers_seen;
 	// An element that goes (display: none) takes what it did to the counters with it.
 	void counters_removed(NodeId p_node);
+	// An element the DOM took away from p_parent (it followed p_prev, INVALID_NODE: it was first) takes what it did with it.
+	void counters_gone(NodeId p_node, NodeId p_parent, NodeId p_prev);
 	const ComputedStyle *shared_anonymous_parent = nullptr; // shared_anonymous_style()'s last parent style and display, and what it made
 	Display shared_anonymous_display = DISPLAY_NONE;
 	const ComputedStyle *shared_anonymous = nullptr;
@@ -296,6 +307,9 @@ public:
 	ChildRebuild plan_children_gone(BoxId p_owner, const LocalVector<BoxId> &p_gone, int &r_index);
 	void find_gone_children(BoxId p_owner, LocalVector<BoxId> &r_gone);
 	bool can_keep_boxes(NodeId p_node); // see plan_child_rebuild(): CHILD_REBUILD_KEEP
+	// Whether the counters are known at every element of the page and nothing in them counts down: a child of p_owner that comes, goes or changes
+	// is built from the counters before it, and what follows it that shows them is built again (counters_settle()).
+	bool counters_known_at(NodeId p_owner);
 	bool renew_empty_child(BoxId p_owner, NodeId p_child, BoxId p_box);
 	BoxId rebuild_child(BoxId p_owner, NodeId p_child, bool p_inserted = false);
 	void get_child_boxes(BoxId p_owner, LocalVector<BoxId> &r_out);

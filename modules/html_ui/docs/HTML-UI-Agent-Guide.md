@@ -892,7 +892,8 @@ not the numbers.
     next layout by an estimated size (2 MiB, or twice what the views held at the most), not by count: a counter that changes every frame
     used to leave 4,096 shaped texts behind, 12 MB. Several fonts that name the same system font share its bytes.
     Lines cut from a paragraph are kept with it (a layout at another width that breaks in the same places, and every row with the same
-    text, cuts none), a counter whose digits change writes them into its own shaped text instead of making a copy, and a text next to an
+    text, cuts none), a counter whose digits change writes them into its own shaped text instead of making a copy, a text that is new only in its digits (a row that took another
+number) is shown by the glyphs of one shaped before instead of being shaped, and a text next to an
     icon or other atomic inline is shaped once for every row, whatever the icon's size. A paragraph of text and inline boxes (no float,
     atomic inline, ruby, bidi text, `::first-line`, justified or balanced lines) that is laid out at another width and breaks into the lines it
     had keeps them: its lines and fragments are moved, not made again (`ParagraphKeep`, `keep_paragraph()`), and the arrays a paragraph and its

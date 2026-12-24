@@ -1008,72 +1008,109 @@ struct InlineBuilder {
 
 	void shape() {
 		// A paragraph shaped from the same runs before is reused (paragraph_cache.h); the signature lists what shaping reads.
-		uint64_t signature = ifc.plaintext ? 3 : (ifc.rtl ? 1 : 2);
-		if (ifc.upright_ok) {
-			signature = mix64(signature, 0x55 + ifc.frame); // the characters that stand upright are shaped apart, with the vertical forms
-		}
-		for (const Item &it : ifc.items) {
-			if (it.kind == ITEM_TEXT) {
-				if (it.end == it.start) {
-					continue;
-				}
-				const ComputedStyle &s = istyle(it);
-				FontMetricsPx fm = ctx.font_metrics(s);
-				if (fm.font.is_null()) {
-					continue;
-				}
-				ctx.tree.keep_font(fm.font); // the shaped text only holds RIDs
-				signature = mix64(signature, 0x54);
-				signature = mix64(signature, paragraph_font_key(fm.font));
-				signature = mix64(signature, (uint64_t)fm.size);
-				signature = mix64(signature, s.font_kerning ? 1 : 0);
-				if (ifc.upright_ok) {
-					signature = mix64(signature, 0x6F + s.text_orientation);
-				}
-				if (s.lang != StringName()) {
-					signature = mix64(signature, (uint64_t)s.lang.hash()); // the language picks glyph forms (locl) and fallback faces
-				}
-				signature = mix64(signature, FontResolver::unicode_range_key(s)); // which faces draw which characters (0: no unicode-range family)
-				if (!s.font_variant.is_default()) {
-					signature = mix64(signature, (uint64_t)s.font_variant.caps | ((uint64_t)s.font_variant.position << 8) | ((uint64_t)s.font_variant.ligatures << 16) | ((uint64_t)s.font_variant.numeric << 32) | ((uint64_t)s.font_variant.east_asian << 48));
-				}
-				if (!s.font_feature_settings.is_empty()) {
-					signature = mix64(signature, s.font_feature_settings.hash64());
-				}
-				// (the run is hashed where it stands: a copy of every run of every build, to be hashed, was a String made for nothing)
-				const String &box_text = ctx.b(it.box).text;
-				const int run_from = MIN(it.box_offset, box_text.length());
-				const int run_length = MIN(it.end - it.start, box_text.length() - run_from);
-				const char32_t *run_chars = box_text.ptr() + run_from;
-				signature = mix64(signature, ((uint64_t)hash_murmur3_buffer(run_chars, run_length * (int)sizeof(char32_t), 0x9E3779B9u) << 32) | hash_murmur3_buffer(run_chars, run_length * (int)sizeof(char32_t), 0x85EBCA6Bu));
-				signature = mix64(signature, (uint64_t)run_length);
-			} else if (it.kind == ITEM_ATOMIC) {
-				// An atomic inline is a place in the text, whatever its box or size: layout gives its character its own width afterwards
-				// (ifc.adv), so the text beside an icon is shaped once for every icon, and for every row that has the same label.
-				signature = mix64(signature, 0x41);
-			} else if (it.kind == ITEM_BIDI) {
-				const ComputedStyle &s = ctx.st(it.box);
-				FontMetricsPx fm = ctx.font_metrics(s);
-				if (fm.font.is_valid()) {
-					ctx.tree.keep_font(fm.font);
-					signature = mix64(signature, 0x49);
-					signature = mix64(signature, (uint64_t)ifc.text[it.start]);
+		// What the shaping reads, as a 64-bit key. p_mask_digits: the same with every digit of the text the same one, which tells where another text
+		// that differs from this one in digits alone was shaped (a counter's, a score's).
+		LocalVector<char32_t> masked;
+		auto compute_signature = [&](bool p_mask_digits) {
+			uint64_t signature = ifc.plaintext ? 3 : (ifc.rtl ? 1 : 2);
+			if (ifc.upright_ok) {
+				signature = mix64(signature, 0x55 + ifc.frame); // the characters that stand upright are shaped apart, with the vertical forms
+			}
+			for (const Item &it : ifc.items) {
+				if (it.kind == ITEM_TEXT) {
+					if (it.end == it.start) {
+						continue;
+					}
+					const ComputedStyle &s = istyle(it);
+					FontMetricsPx fm = ctx.font_metrics(s);
+					if (fm.font.is_null()) {
+						continue;
+					}
+					ctx.tree.keep_font(fm.font); // the shaped text only holds RIDs
+					signature = mix64(signature, 0x54);
 					signature = mix64(signature, paragraph_font_key(fm.font));
 					signature = mix64(signature, (uint64_t)fm.size);
+					signature = mix64(signature, s.font_kerning ? 1 : 0);
+					if (ifc.upright_ok) {
+						signature = mix64(signature, 0x6F + s.text_orientation);
+					}
+					if (s.lang != StringName()) {
+						signature = mix64(signature, (uint64_t)s.lang.hash()); // the language picks glyph forms (locl) and fallback faces
+					}
+					signature = mix64(signature, FontResolver::unicode_range_key(s)); // which faces draw which characters (0: no unicode-range family)
+					if (!s.font_variant.is_default()) {
+						signature = mix64(signature, (uint64_t)s.font_variant.caps | ((uint64_t)s.font_variant.position << 8) | ((uint64_t)s.font_variant.ligatures << 16) | ((uint64_t)s.font_variant.numeric << 32) | ((uint64_t)s.font_variant.east_asian << 48));
+					}
+					if (!s.font_feature_settings.is_empty()) {
+						signature = mix64(signature, s.font_feature_settings.hash64());
+					}
+					// (the run is hashed where it stands: a copy of every run of every build, to be hashed, was a String made for nothing)
+					const String &box_text = ctx.b(it.box).text;
+					const int run_from = MIN(it.box_offset, box_text.length());
+					const int run_length = MIN(it.end - it.start, box_text.length() - run_from);
+					const char32_t *run_chars = box_text.ptr() + run_from;
+					if (p_mask_digits) {
+						// The text with every digit the same one (a twin, see paragraph_cache_twin()).
+						masked.resize(run_length);
+						for (int c = 0; c < run_length; c++) {
+							masked[c] = run_chars[c] >= U'0' && run_chars[c] <= U'9' ? U'0' : run_chars[c];
+						}
+						run_chars = masked.ptr();
+					}
+					signature = mix64(signature, ((uint64_t)hash_murmur3_buffer(run_chars, run_length * (int)sizeof(char32_t), 0x9E3779B9u) << 32) | hash_murmur3_buffer(run_chars, run_length * (int)sizeof(char32_t), 0x85EBCA6Bu));
+					signature = mix64(signature, (uint64_t)run_length);
+				} else if (it.kind == ITEM_ATOMIC) {
+					// An atomic inline is a place in the text, whatever its box or size: layout gives its character its own width afterwards
+					// (ifc.adv), so the text beside an icon is shaped once for every icon, and for every row that has the same label.
+					signature = mix64(signature, 0x41);
+				} else if (it.kind == ITEM_BIDI) {
+					const ComputedStyle &s = ctx.st(it.box);
+					FontMetricsPx fm = ctx.font_metrics(s);
+					if (fm.font.is_valid()) {
+						ctx.tree.keep_font(fm.font);
+						signature = mix64(signature, 0x49);
+						signature = mix64(signature, (uint64_t)ifc.text[it.start]);
+						signature = mix64(signature, paragraph_font_key(fm.font));
+						signature = mix64(signature, (uint64_t)fm.size);
+					}
+				} else if (it.kind == ITEM_BREAK) {
+					const ComputedStyle &s = ctx.st(it.box);
+					FontMetricsPx fm = ctx.font_metrics(s);
+					if (fm.font.is_valid()) {
+						ctx.tree.keep_font(fm.font);
+						signature = mix64(signature, 0x42);
+						signature = mix64(signature, paragraph_font_key(fm.font));
+						signature = mix64(signature, (uint64_t)fm.size);
+					}
 				}
-			} else if (it.kind == ITEM_BREAK) {
-				const ComputedStyle &s = ctx.st(it.box);
-				FontMetricsPx fm = ctx.font_metrics(s);
-				if (fm.font.is_valid()) {
-					ctx.tree.keep_font(fm.font);
-					signature = mix64(signature, 0x42);
-					signature = mix64(signature, paragraph_font_key(fm.font));
-					signature = mix64(signature, (uint64_t)fm.size);
+			}
+			return signature;
+		};
+		const uint64_t signature = compute_signature(false);
+		ifc.para = paragraph_cache_acquire(signature);
+		bool fresh = !ifc.para.is_valid();
+		// Not shaped before, but a text that differs in digits alone may have been (a counter that moved on, a score): when the font draws the digits
+		// alike, that paragraph shows this text by other glyphs, and nothing is shaped (task 789).
+		bool twinned = false;
+		uint64_t twin_key = 0;
+		if (fresh && !ifc.plaintext && !ifc.upright_ok) {
+			bool only_text = true;
+			for (const Item &it : ifc.items) {
+				only_text = only_text && (it.kind == ITEM_TEXT || it.kind == ITEM_OPEN || it.kind == ITEM_CLOSE); // (the edges of inline boxes add nothing to the text)
+			}
+			bool has_digit = false;
+			for (int i = 0; i < ifc.text.length() && only_text && !has_digit; i++) {
+				has_digit = ifc.text[i] >= U'0' && ifc.text[i] <= U'9';
+			}
+			if (only_text && has_digit) {
+				twin_key = compute_signature(true);
+				ifc.para = paragraph_cache_twin(twin_key, ifc.text, signature);
+				if (ifc.para.is_valid()) {
+					fresh = false;
+					twinned = true;
 				}
 			}
 		}
-		ifc.para = paragraph_cache_acquire(signature);
-		const bool fresh = !ifc.para.is_valid();
 		Vector<Ref<Font>> shaped_with; // what the cache keeps alive for the paragraph's glyphs
 		int objects = 0; // the atomic inlines added so far: each is told apart by its place in the paragraph
 		if (fresh) {
@@ -1120,7 +1157,7 @@ struct InlineBuilder {
 					}
 				}
 			}
-			paragraph_cache_register(ifc.para, signature, shaped_with);
+			paragraph_cache_register(ifc.para, signature, shaped_with, twin_key);
 		}
 		if (ifc.plaintext && ifc.para.is_valid()) {
 			// unicode-bidi: plaintext: the paragraph's direction is its first strong character's, or the direction property's.
@@ -1159,7 +1196,7 @@ struct InlineBuilder {
 					}
 				}
 			}
-		} else if (fresh) {
+		} else if (fresh || twinned) {
 			ts->shaped_text_update_breaks(ifc.para);
 		}
 		if (spaced) {

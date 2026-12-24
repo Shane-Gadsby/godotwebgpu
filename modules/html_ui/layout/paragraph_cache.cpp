@@ -228,6 +228,7 @@ struct Entry {
 	Vector<FontSnapshot> fonts;
 	bool reused = false; // handed out by signature again after it was made: the same text is laid out more than once
 	bool digit_copy = false; // made by paragraph_cache_with_digits(): its box may write other digits into it
+	uint64_t twin_key = 0; // where a text that differs from it in digits alone finds it (Cache::by_twin), or 0
 	bool is_line = false; // cut from another entry (paragraph_cache_line()): the entry it was cut from holds it
 	// The lines cut from it, by (start, length): each is an entry of its own that this one holds once, and gives back when it is freed.
 	HashMap<uint64_t, RID> lines;
@@ -240,6 +241,7 @@ struct Entry {
 struct Cache {
 	HashMap<uint64_t, Entry> by_paragraph; // RID id -> entry: every paragraph the cache knows, held or not
 	HashMap<uint64_t, uint64_t> by_signature; // signature -> RID id: the ones that may be handed out
+	HashMap<uint64_t, uint64_t> by_twin; // the signature of a text with its digits all alike -> RID id: the newest paragraph shaped from such a text
 	int64_t available = 0; // the cost of the entries with no holder
 	Entry *oldest = nullptr; // of those
 	Entry *newest = nullptr;
@@ -309,6 +311,12 @@ void free_entry(uint64_t p_rid_id) {
 	HashMap<uint64_t, uint64_t>::Iterator sig = it->value.is_line ? c.by_signature.end() : c.by_signature.find(it->value.signature);
 	if (sig && sig->value == p_rid_id) {
 		c.by_signature.remove(sig);
+	}
+	if (it->value.twin_key != 0) {
+		HashMap<uint64_t, uint64_t>::Iterator twin = c.by_twin.find(it->value.twin_key);
+		if (twin && twin->value == p_rid_id) {
+			c.by_twin.remove(twin);
+		}
 	}
 	LocalVector<RID> lines; // given back below: a line that something still holds goes on until it lets go
 	for (const KeyValue<uint64_t, RID> &kv : it->value.lines) {
@@ -417,7 +425,7 @@ RID paragraph_cache_acquire(uint64_t p_signature) {
 	return e->rid;
 }
 
-void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vector<Ref<Font>> &p_fonts) {
+void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vector<Ref<Font>> &p_fonts, uint64_t p_twin_key) {
 	Cache &c = cache();
 	if (!c.enabled) {
 		return; // not tracked: paragraph_cache_release() frees it
@@ -453,6 +461,10 @@ void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vecto
 		}
 	}
 	c.by_signature[p_signature] = p_paragraph.get_id();
+	if (p_twin_key != 0) {
+		e.twin_key = p_twin_key;
+		c.by_twin[p_twin_key] = p_paragraph.get_id();
+	}
 	c.by_paragraph[p_paragraph.get_id()] = e;
 	c.held += e.cost;
 	c.held_peak = MAX(c.held_peak, c.held);
@@ -480,6 +492,47 @@ RID paragraph_cache_with_digits(RID p_paragraph, const String &p_text) {
 	e.digit_copy = true;
 	e.cost = entry_cost(made);
 	c.by_paragraph[made.get_id()] = e; // (in no signature's name: it is freed when its last holder lets go)
+	c.held += e.cost;
+	c.held_peak = MAX(c.held_peak, c.held);
+	c.stats.digit_copies++;
+	text_work().digit_objects_made++;
+	return made;
+}
+
+RID paragraph_cache_twin(uint64_t p_twin_key, const String &p_text, uint64_t p_signature) {
+	Cache &c = cache();
+	TextServer *ts = text_server();
+	HashMap<uint64_t, uint64_t>::Iterator twin = c.by_twin.find(p_twin_key);
+	if (!c.enabled || !ts || !twin) {
+		return RID();
+	}
+	const Entry *from = c.by_paragraph.getptr(twin->value);
+	if (!from || from->digit_copy || from->is_line || !snapshot_current(*from)) {
+		return RID();
+	}
+	const RID made = ts->shaped_text_duplicate_with_digits(from->rid, p_text);
+	if (!made.is_valid()) {
+		return RID();
+	}
+	Entry e;
+	e.rid = made;
+	e.holders = 1;
+	e.fonts = from->fonts;
+	e.signature = p_signature;
+	e.twin_key = p_twin_key;
+	e.cost = entry_cost(made);
+	// Another paragraph under this signature (kept by its holders) stops being handed out: the newest wins (as in paragraph_cache_register()).
+	if (HashMap<uint64_t, uint64_t>::Iterator old = c.by_signature.find(p_signature)) {
+		const uint64_t old_id = old->value;
+		c.by_signature.remove(old);
+		if (Entry *o = c.by_paragraph.getptr(old_id); o && o->holders == 0) {
+			c.take(*o);
+			free_entry(old_id);
+		}
+	}
+	c.by_signature[p_signature] = made.get_id();
+	c.by_twin[p_twin_key] = made.get_id();
+	c.by_paragraph[made.get_id()] = e;
 	c.held += e.cost;
 	c.held_peak = MAX(c.held_peak, c.held);
 	c.stats.digit_copies++;
