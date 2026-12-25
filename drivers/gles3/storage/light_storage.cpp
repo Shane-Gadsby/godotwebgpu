@@ -1852,7 +1852,7 @@ void LightStorage::directional_shadow_begin_view(uint64_t p_view) {
 	directional_shadow.draw_count++;
 }
 
-bool LightStorage::light_instance_keep_directional_split(RID p_light_instance, int p_split, int p_split_count, const Transform3D &p_camera, real_t p_margin) {
+bool LightStorage::light_instance_keep_directional_split(RID p_light_instance, int p_split, int p_split_count, const Transform3D &p_camera, real_t p_margin, uint64_t p_casters) {
 	LightInstance *li = light_instance_owner.get_or_null(p_light_instance);
 	ERR_FAIL_NULL_V(li, false);
 	ERR_FAIL_INDEX_V(p_split, 4, false);
@@ -1864,7 +1864,7 @@ bool LightStorage::light_instance_keep_directional_split(RID p_light_instance, i
 
 	const LightInstance::SplitCache &cache = li->split_cache[p_split];
 	if (due || cache.epoch != directional_shadow.epoch || directional_shadow.draw_count - cache.drawn_at >= 4 ||
-			cache.light_version != light_get_version(li->light) || cache.rect != li->directional_rect) {
+			cache.light_version != light_get_version(li->light) || cache.rect != li->directional_rect || cache.restless || !cache.wide || cache.casters[1] != p_casters) {
 		return false;
 	}
 
@@ -1899,7 +1899,7 @@ bool LightStorage::light_instance_keep_directional_split(RID p_light_instance, i
 	return true;
 }
 
-void LightStorage::light_instance_directional_split_drawn(RID p_light_instance, int p_split, const Transform3D &p_camera) {
+void LightStorage::light_instance_directional_split_drawn(RID p_light_instance, int p_split, const Transform3D &p_camera, uint64_t p_casters, bool p_casters_keepable) {
 	LightInstance *li = light_instance_owner.get_or_null(p_light_instance);
 	ERR_FAIL_NULL(li);
 	ERR_FAIL_INDEX(p_split, 4);
@@ -1911,6 +1911,17 @@ void LightStorage::light_instance_directional_split_drawn(RID p_light_instance, 
 	cache.light_version = light_get_version(li->light);
 	cache.epoch = directional_shadow.epoch;
 	cache.drawn_at = directional_shadow.draw_count;
+	cache.wide = !cache.restless; // As shadow_split_reuse_margin() answered when this was culled.
+	// Casters change the signature against the last draw culled the same way, as the two culls hold different ones.
+	cache.restless = !p_casters_keepable || cache.casters[cache.wide] != p_casters;
+	cache.casters[cache.wide] = p_casters;
+}
+
+bool LightStorage::light_instance_is_directional_split_restless(RID p_light_instance, int p_split) const {
+	const LightInstance *li = light_instance_owner.get_or_null(p_light_instance);
+	ERR_FAIL_NULL_V(li, false);
+	ERR_FAIL_INDEX_V(p_split, 4, false);
+	return li->split_cache[p_split].restless;
 }
 
 static Rect2i _get_directional_shadow_rect(int p_size, int p_shadow_count, int p_shadow_index) {

@@ -321,6 +321,11 @@ private:
 		//used during rendering
 		bool store_transform_cache = true;
 
+		// For a sun's kept far splits, which must be drawn again when a caster in them changes.
+		uint64_t shadow_change = 0; // Unique to the last change.
+		bool shadow_changed_since_made = false;
+		bool shadow_animated = false; // Its shadow can change without the instance being told.
+
 		// Used for generating motion vectors.
 		Transform3D prev_transform;
 		bool is_prev_transform_stored = false;
@@ -379,6 +384,7 @@ private:
 				dirty_list_element(this) {}
 
 		virtual void _mark_dirty() override;
+		virtual void set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) override;
 		virtual void set_use_lightmap(RID p_lightmap_instance, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice_index) override;
 		virtual void set_lightmap_capture(const Color *p_sh9) override;
 
@@ -1091,8 +1097,13 @@ public:
 
 	void voxel_gi_set_quality(RSE::VoxelGIQuality) override;
 
-	real_t shadow_split_reuse_margin() const override;
+	real_t shadow_split_reuse_margin(RID p_light_instance = RID(), int p_split = 0) const override;
 
+private:
+	uint64_t shadow_change_count = 0;
+	bool _shadow_casters_signature(const PagedArray<RenderGeometryInstance *> &p_instances, uint64_t &r_signature) const;
+
+public:
 	void render_scene(const Ref<RenderSceneBuffers> &p_render_buffers, const CameraData *p_camera_data, const CameraData *p_prev_camera_data, const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const PagedArray<RID> &p_reflection_probes, const PagedArray<RID> &p_voxel_gi_instances, const PagedArray<RID> &p_decals, const PagedArray<RID> &p_lightmaps, const PagedArray<RID> &p_fog_volumes, RID p_environment, RID p_camera_attributes, RID p_compositor, RID p_shadow_atlas, RID p_occluder_debug_tex, RID p_reflection_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, const RenderShadowData *p_render_shadows, int p_render_shadow_count, const RenderSDFGIData *p_render_sdfgi_regions, int p_render_sdfgi_region_count, float p_window_output_max_value, const RenderSDFGIUpdateData *p_sdfgi_update_data = nullptr, RenderingServerTypes::RenderInfo *r_render_info = nullptr) override;
 	void render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) override;
 	void render_particle_collider_heightfield(RID p_collider, const Transform3D &p_transform, const PagedArray<RenderGeometryInstance *> &p_instances) override;

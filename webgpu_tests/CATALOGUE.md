@@ -463,7 +463,8 @@ webgpu_tests/shadow_pass_cap/run.sh
 webgpu_tests/shadow_pass_cap/run.sh --web bin/godot.web.template_release.wasm32.nothreads.webgl.zip
 
 # Compatibility renderer, which shadow passes are redrawn (task 864): a sun's far splits every second or fourth frame, and only the cube
-# faces of an omni light that something changed in; shadow triangle counts, and pictures against a full redraw. A few seconds, after a
+# faces of an omni light that something changed in; shadow triangle counts, and pictures against a full redraw, also frame by frame while
+# casters move under a turning camera (a kept split must not flicker). A few seconds, after a
 # change to the shadow scheduling in drivers/gles3 or renderer_scene_cull.cpp's omni and directional shadow culling:
 webgpu_tests/shadow_redraw/run.sh
 

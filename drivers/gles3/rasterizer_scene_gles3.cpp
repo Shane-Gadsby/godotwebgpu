@@ -180,7 +180,44 @@ void RasterizerSceneGLES3::geometry_instance_free(RenderGeometryInstance *p_geom
 	geometry_instance_alloc.free(ginstance);
 }
 
+void RasterizerSceneGLES3::GeometryInstanceGLES3::set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) {
+	RenderGeometryInstanceBase::set_transform(p_transform, p_aabb, p_transformed_aabb);
+	// Also how moved bones, blend shapes and multimesh bounds arrive. The first call only places the instance.
+	shadow_changed_since_made = shadow_change != 0;
+	shadow_change = ++RasterizerSceneGLES3::get_singleton()->shadow_change_count;
+}
+
+// A number that differs when the casters of a split that have ever changed are others, or changed again: moved, hidden, freed or
+// gone from the split. Casters that never changed are left out, as a turning camera brings them in and out of the cull. False
+// when a caster animates on its own, and the split has to be drawn every frame.
+bool RasterizerSceneGLES3::_shadow_casters_signature(const PagedArray<RenderGeometryInstance *> &p_instances, uint64_t &r_signature) const {
+	GLES3::MeshStorage *mesh_storage = GLES3::MeshStorage::get_singleton();
+	r_signature = 0;
+	for (uint64_t i = 0; i < p_instances.size(); i++) {
+		const GeometryInstanceGLES3 *inst = static_cast<const GeometryInstanceGLES3 *>(p_instances[i]);
+		if (inst->shadow_animated) {
+			return false;
+		}
+		if (inst->shadow_changed_since_made) {
+			r_signature += hash_one_uint64(inst->shadow_change);
+		}
+		if (inst->data->base_type == RSE::INSTANCE_MULTIMESH) {
+			// With custom bounds, new instance data reaches no instance.
+			const uint64_t version = mesh_storage->multimesh_get_data_version(inst->data->base);
+			if (version > 1) {
+				r_signature += hash_one_uint64(inst->data->base.get_id() ^ (version << 40));
+			}
+		}
+	}
+	return true;
+}
+
 void RasterizerSceneGLES3::GeometryInstanceGLES3::_mark_dirty() {
+	// A new mesh or material on an instance that was placed.
+	if (shadow_change != 0) {
+		shadow_changed_since_made = true;
+		shadow_change = ++RasterizerSceneGLES3::get_singleton()->shadow_change_count;
+	}
 	if (dirty_list_element.in_list()) {
 		return;
 	}
@@ -544,6 +581,14 @@ void RasterizerSceneGLES3::_geometry_instance_update(RenderGeometryInstance *p_g
 	}
 
 	ginstance->store_transform_cache = store_transform;
+
+	// GPU particles move on the card, and a vertex shader or TIME can move or cut out a shadow by itself.
+	ginstance->shadow_animated = ginstance->data->base_type == RSE::INSTANCE_PARTICLES;
+	for (GeometryInstanceSurface *surf = ginstance->surface_caches; surf; surf = surf->next) {
+		if (surf->shader_shadow && (surf->shader_shadow->uses_vertex || surf->shader_shadow->is_animated())) {
+			ginstance->shadow_animated = true;
+		}
+	}
 
 	if (ginstance->data->dirty_dependencies) {
 		ginstance->data->dependency_tracker.update_end();
@@ -2302,8 +2347,12 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 
 // Render shadows
 // Not in the editor: low processor mode draws only on change, so a kept split could stay on screen.
-real_t RasterizerSceneGLES3::shadow_split_reuse_margin() const {
+real_t RasterizerSceneGLES3::shadow_split_reuse_margin(RID p_light_instance, int p_split) const {
 	if (!GLOBAL_GET_CACHED(bool, "rendering/gl_compatibility/stagger_far_shadow_splits") || OS::get_singleton()->is_in_low_processor_usage_mode()) {
+		return 0.0;
+	}
+	// A split whose casters keep changing is drawn every frame, so it has no use for casters beyond the view.
+	if (p_light_instance.is_valid() && GLES3::LightStorage::get_singleton()->light_instance_is_directional_split_restless(p_light_instance, p_split)) {
 		return 0.0;
 	}
 	return Math::deg_to_rad(real_t(6.0));
@@ -2365,16 +2414,19 @@ void RasterizerSceneGLES3::_render_shadows(const RenderDataGLES3 *p_render_data,
 		// Render directional shadows.
 		for (uint32_t i = 0; i < directional_shadows.size(); i++) {
 			const RenderShadowData &shadow = p_render_data->render_shadows[directional_shadows[i]];
+			uint64_t casters = 0;
+			bool casters_keepable = false;
 			if (stagger) {
 				const RSE::LightDirectionalShadowMode mode = light_storage->light_directional_get_shadow_mode(light_storage->light_instance_get_base_light(shadow.light));
 				const int splits = mode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS ? 4 : (mode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS ? 2 : 1);
-				if (light_storage->light_instance_keep_directional_split(shadow.light, shadow.pass, splits, p_render_data->cam_transform, reuse_margin)) {
+				casters_keepable = _shadow_casters_signature(shadow.instances, casters);
+				if (casters_keepable && light_storage->light_instance_keep_directional_split(shadow.light, shadow.pass, splits, p_render_data->cam_transform, reuse_margin, casters)) {
 					continue;
 				}
 			}
 			_render_shadow_pass(shadow.light, p_render_data->shadow_atlas, shadow.pass, shadow.instances, lod_distance_multiplier, p_render_data->screen_mesh_lod_threshold, p_render_data->render_info, p_viewport_size, p_render_data->cam_transform, stagger);
 			if (stagger) {
-				light_storage->light_instance_directional_split_drawn(shadow.light, shadow.pass, p_render_data->cam_transform);
+				light_storage->light_instance_directional_split_drawn(shadow.light, shadow.pass, p_render_data->cam_transform, casters, casters_keepable);
 			}
 		}
 		// Render positional shadows (Spotlight, Arealight, and Omnilight with dual-paraboloid).
