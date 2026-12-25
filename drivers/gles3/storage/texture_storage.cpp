@@ -2178,16 +2178,36 @@ void TextureStorage::_texture_set_3d_data(RID p_texture, const Vector<Ref<Image>
 	ERR_FAIL_COND(texture->target != GL_TEXTURE_3D);
 	ERR_FAIL_COND(p_data.is_empty());
 
-	GLenum type;
-	GLenum format;
-	GLenum internal_format;
+	// WebGL 2 takes no compressed format for a 3D texture (and ES 3.0 no ETC2 one), so compressed slices are decompressed here; every slice goes
+	// through _get_gl_image_and_format(), which also converts a format the device cannot take.
+	Vector<Ref<Image>> images;
+	Vector<Ref<Image>> uploads;
+	images.resize(p_data.size());
+	uploads.resize(p_data.size());
+	GLenum type = 0;
+	GLenum format = 0;
+	GLenum internal_format = 0;
 	bool compressed = false;
+	Image::Format real_format = texture->format;
+	for (int i = 0; i < p_data.size(); i++) {
+		Ref<Image> image = p_data[i];
+		if (image->get_format() != texture->format) {
+			image = image->duplicate();
+			image->convert(texture->format);
+		}
+		images.write[i] = image;
 
-	Image::Format real_format;
-	Ref<Image> img = _get_gl_image_and_format(p_data[0], p_data[0]->get_format(), real_format, format, internal_format, type, compressed, texture->resize_to_po2);
-	ERR_FAIL_COND(img.is_null());
-
-	ERR_FAIL_COND_MSG(compressed, "Compressed 3D textures are not supported in the Compatibility renderer.");
+		// A copy, as the conversion of an uncompressed format is done in place.
+		Ref<Image> upload = image->duplicate();
+		if (upload->is_compressed()) {
+			upload->decompress();
+			ERR_FAIL_COND(upload->is_compressed());
+		}
+		uploads.write[i] = _get_gl_image_and_format(upload, upload->get_format(), real_format, format, internal_format, type, compressed, false);
+		ERR_FAIL_COND(uploads[i].is_null());
+	}
+	texture->real_format = real_format;
+	texture->compressed = false;
 
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(texture->target, texture->tex_id);
@@ -2202,26 +2222,15 @@ void TextureStorage::_texture_set_3d_data(RID p_texture, const Vector<Ref<Image>
 
 	texture->gl_set_repeat(RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
 
-	Vector<Ref<Image>> images;
-	images.resize(p_data.size());
-	for (int i = 0; i < p_data.size(); i++) {
-		Ref<Image> image = p_data[i];
-		if (image->get_format() != texture->format) {
-			image = image->duplicate();
-			image->convert(texture->format);
-		}
-		images.write[i] = image;
-	}
-
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
 	int all_data_size = 0;
 	int mipmap_level = 0;
 	int layer = 0;
 	int depth = texture->depth;
-	Size2i prev_size(images[0]->get_width(), images[0]->get_height());
-	for (int i = 0; i < images.size(); i++) {
-		Ref<Image> image = images[i];
+	Size2i prev_size(uploads[0]->get_width(), uploads[0]->get_height());
+	for (int i = 0; i < uploads.size(); i++) {
+		Ref<Image> image = uploads[i];
 		Size2i img_size(image->get_width(), image->get_height());
 
 		if (img_size != prev_size) {
