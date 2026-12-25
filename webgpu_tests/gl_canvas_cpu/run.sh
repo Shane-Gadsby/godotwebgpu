@@ -36,7 +36,9 @@ check() { # <name> <limit>
 	fi
 }
 check texture_resolves 80
-check light_tests 4000
+check light_tests 1000
+check material_binds 4
+check map_binds 30
 if [[ -s "$W/runs.png" ]] && cmp -s "$W/runs.png" "$W/split.png"; then
 	echo "PASS the same picture with a texture change at every command"
 else

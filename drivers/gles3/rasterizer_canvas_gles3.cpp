@@ -918,6 +918,9 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 	Color last_blend_color;
 
 	state.current_tex = RID();
+	state.default_maps_bound = 0;
+	// The material whose uniform block and textures are bound: batches of one material in a row bind them once.
+	const GLES3::CanvasMaterialData *bound_material = nullptr;
 
 	uint64_t base_specialization = GLES3::Config::get_singleton()->float_texture_supported ? 0 : (uint64_t)CanvasShaderGLES3::USE_RGBA_SHADOWS;
 	if (is_ambient_occlusion_active()) {
@@ -953,7 +956,12 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 		if (material_data) {
 			if (material_data->shader_data->version.is_valid() && material_data->shader_data->valid) {
 				// Bind uniform buffer and textures
-				material_data->bind_uniforms();
+				if (material_data != bound_material) {
+					material_data->bind_uniforms();
+					bound_material = material_data;
+					state.default_maps_bound = 0; // A material with many textures may reach the maps' units.
+					state.stats.material_binds++;
+				}
 				shader_version = material_data->shader_data->version;
 			}
 		}
@@ -2557,10 +2565,17 @@ void RasterizerCanvasGLES3::_bind_canvas_texture(RID p_texture, RSE::CanvasItemT
 	GLES3::Texture *normal_map = texture_storage->get_texture(ct->normal_map);
 
 	if (!normal_map) {
-		glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 6);
-		GLES3::Texture *tex = texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_NORMAL));
-		glBindTexture(GL_TEXTURE_2D, tex->tex_id);
+		// The unit keeps the default from the texture before.
+		if (!(state.default_maps_bound & State::DEFAULT_NORMAL_BOUND)) {
+			glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 6);
+			GLES3::Texture *tex = texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_NORMAL));
+			glBindTexture(GL_TEXTURE_2D, tex->tex_id);
+			state.default_maps_bound |= State::DEFAULT_NORMAL_BOUND;
+			state.stats.map_binds++;
+		}
 	} else {
+		state.default_maps_bound &= ~State::DEFAULT_NORMAL_BOUND;
+		state.stats.map_binds++;
 		glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 6);
 		normal_map->gl_bind(GL_TEXTURE_2D, filter, repeat);
 		if (normal_map->render_target) {
@@ -2571,10 +2586,17 @@ void RasterizerCanvasGLES3::_bind_canvas_texture(RID p_texture, RSE::CanvasItemT
 	GLES3::Texture *specular_map = texture_storage->get_texture(ct->specular);
 
 	if (!specular_map) {
-		glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 7);
-		GLES3::Texture *tex = texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_WHITE));
-		glBindTexture(GL_TEXTURE_2D, tex->tex_id);
+		// The unit keeps the default from the texture before.
+		if (!(state.default_maps_bound & State::DEFAULT_SPECULAR_BOUND)) {
+			glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 7);
+			GLES3::Texture *tex = texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_WHITE));
+			glBindTexture(GL_TEXTURE_2D, tex->tex_id);
+			state.default_maps_bound |= State::DEFAULT_SPECULAR_BOUND;
+			state.stats.map_binds++;
+		}
 	} else {
+		state.default_maps_bound &= ~State::DEFAULT_SPECULAR_BOUND;
+		state.stats.map_binds++;
 		glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 7);
 		specular_map->gl_bind(GL_TEXTURE_2D, filter, repeat);
 		if (specular_map->render_target) {
@@ -2585,10 +2607,17 @@ void RasterizerCanvasGLES3::_bind_canvas_texture(RID p_texture, RSE::CanvasItemT
 	GLES3::Texture *emission_map = texture_storage->get_texture(ct->emission_map);
 
 	if (!emission_map) {
-		glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 9);
-		GLES3::Texture *tex = texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_BLACK));
-		glBindTexture(GL_TEXTURE_2D, tex->tex_id);
+		// The unit keeps the default from the texture before.
+		if (!(state.default_maps_bound & State::DEFAULT_EMISSION_BOUND)) {
+			glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 9);
+			GLES3::Texture *tex = texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_BLACK));
+			glBindTexture(GL_TEXTURE_2D, tex->tex_id);
+			state.default_maps_bound |= State::DEFAULT_EMISSION_BOUND;
+			state.stats.map_binds++;
+		}
 	} else {
+		state.default_maps_bound &= ~State::DEFAULT_EMISSION_BOUND;
+		state.stats.map_binds++;
 		glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 9);
 		emission_map->gl_bind(GL_TEXTURE_2D, filter, repeat);
 		if (emission_map->render_target) {
@@ -2690,7 +2719,7 @@ void RasterizerCanvasGLES3::_print_stats() {
 	if (stats_printed >= 32 || state.stats.texture_resolves == 0) {
 		return;
 	}
-	const String line = vformat("Canvas (GLES3) stats: texture_resolves=%d light_tests=%d", state.stats.texture_resolves, state.light_grid.tests);
+	const String line = vformat("Canvas (GLES3) stats: texture_resolves=%d light_tests=%d material_binds=%d map_binds=%d", state.stats.texture_resolves, state.light_grid.tests, state.stats.material_binds, state.stats.map_binds);
 	if (line != last_stats) {
 		last_stats = line;
 		stats_printed++;
@@ -2938,102 +2967,6 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 		glBindBuffer(GL_ARRAY_BUFFER, 0); //unbind
 	}
 
-	{
-		//particle quad buffers
-
-		glGenBuffers(1, &data.particle_quad_vertices);
-		glBindBuffer(GL_ARRAY_BUFFER, data.particle_quad_vertices);
-		{
-			//quad of size 1, with pivot on the center for particles, then regular UVS. Color is general plus fetched from particle
-			const float qv[16] = {
-				-0.5, -0.5,
-				0.0, 0.0,
-				-0.5, 0.5,
-				0.0, 1.0,
-				0.5, 0.5,
-				1.0, 1.0,
-				0.5, -0.5,
-				1.0, 0.0
-			};
-
-			glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 16, qv, GL_STATIC_DRAW);
-		}
-
-		glBindBuffer(GL_ARRAY_BUFFER, 0); //unbind
-
-		glGenVertexArrays(1, &data.particle_quad_array);
-		glBindVertexArray(data.particle_quad_array);
-		glBindBuffer(GL_ARRAY_BUFFER, data.particle_quad_vertices);
-		glEnableVertexAttribArray(RSE::ARRAY_VERTEX);
-		glVertexAttribPointer(RSE::ARRAY_VERTEX, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, nullptr);
-		glEnableVertexAttribArray(RSE::ARRAY_TEX_UV);
-		glVertexAttribPointer(RSE::ARRAY_TEX_UV, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, CAST_INT_TO_UCHAR_PTR(8));
-		glBindVertexArray(0);
-		glBindBuffer(GL_ARRAY_BUFFER, 0); //unbind
-	}
-
-	// ninepatch buffers
-	{
-		// array buffer
-		glGenBuffers(1, &data.ninepatch_vertices);
-		glBindBuffer(GL_ARRAY_BUFFER, data.ninepatch_vertices);
-
-		glBufferData(GL_ARRAY_BUFFER, sizeof(float) * (16 + 16) * 2, nullptr, GL_DYNAMIC_DRAW);
-
-		glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-		// element buffer
-		glGenBuffers(1, &data.ninepatch_elements);
-		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, data.ninepatch_elements);
-
-#define _EIDX(y, x) (y * 4 + x)
-		uint8_t elems[3 * 2 * 9] = {
-			// first row
-
-			_EIDX(0, 0), _EIDX(0, 1), _EIDX(1, 1),
-			_EIDX(1, 1), _EIDX(1, 0), _EIDX(0, 0),
-
-			_EIDX(0, 1), _EIDX(0, 2), _EIDX(1, 2),
-			_EIDX(1, 2), _EIDX(1, 1), _EIDX(0, 1),
-
-			_EIDX(0, 2), _EIDX(0, 3), _EIDX(1, 3),
-			_EIDX(1, 3), _EIDX(1, 2), _EIDX(0, 2),
-
-			// second row
-
-			_EIDX(1, 0), _EIDX(1, 1), _EIDX(2, 1),
-			_EIDX(2, 1), _EIDX(2, 0), _EIDX(1, 0),
-
-			// the center one would be here, but we'll put it at the end
-			// so it's easier to disable the center and be able to use
-			// one draw call for both
-
-			_EIDX(1, 2), _EIDX(1, 3), _EIDX(2, 3),
-			_EIDX(2, 3), _EIDX(2, 2), _EIDX(1, 2),
-
-			// third row
-
-			_EIDX(2, 0), _EIDX(2, 1), _EIDX(3, 1),
-			_EIDX(3, 1), _EIDX(3, 0), _EIDX(2, 0),
-
-			_EIDX(2, 1), _EIDX(2, 2), _EIDX(3, 2),
-			_EIDX(3, 2), _EIDX(3, 1), _EIDX(2, 1),
-
-			_EIDX(2, 2), _EIDX(2, 3), _EIDX(3, 3),
-			_EIDX(3, 3), _EIDX(3, 2), _EIDX(2, 2),
-
-			// center field
-
-			_EIDX(1, 1), _EIDX(1, 2), _EIDX(2, 2),
-			_EIDX(2, 2), _EIDX(2, 1), _EIDX(1, 1)
-		};
-#undef _EIDX
-
-		glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(elems), elems, GL_STATIC_DRAW);
-
-		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-	}
-
 	if (config->max_uniform_buffer_size < 65536) {
 		data.max_lights_per_render = 64;
 	} else {
@@ -3168,9 +3101,8 @@ RasterizerCanvasGLES3::~RasterizerCanvasGLES3() {
 
 	glDeleteBuffers(1, &data.canvas_quad_vertices);
 	glDeleteVertexArrays(1, &data.canvas_quad_array);
-
-	glDeleteBuffers(1, &data.canvas_quad_vertices);
-	glDeleteVertexArrays(1, &data.canvas_quad_array);
+	glDeleteBuffers(1, &data.indexed_quad_buffer);
+	glDeleteVertexArrays(1, &data.indexed_quad_array);
 
 	GLES3::TextureStorage::get_singleton()->canvas_texture_free(default_canvas_texture);
 	memdelete_arr(state.instance_data_array);

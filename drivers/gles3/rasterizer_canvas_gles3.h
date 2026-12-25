@@ -238,12 +238,6 @@ public:
 		GLuint indexed_quad_buffer;
 		GLuint indexed_quad_array;
 
-		GLuint particle_quad_vertices;
-		GLuint particle_quad_array;
-
-		GLuint ninepatch_vertices;
-		GLuint ninepatch_elements;
-
 		RID canvas_shader_default_version;
 
 		uint32_t max_lights_per_render = 256;
@@ -329,7 +323,17 @@ public:
 		// Work counted over one `canvas_render_items()`, printed with `--verbose` (webgpu_tests/gl_canvas_cpu).
 		struct Stats {
 			uint32_t texture_resolves = 0; // canvas textures looked up to record commands
+			uint32_t material_binds = 0;
+			uint32_t map_binds = 0; // normal, specular and emission units bound
 		} stats;
+
+		// Which of the three map units hold the default texture.
+		enum {
+			DEFAULT_NORMAL_BOUND = 1 << 0,
+			DEFAULT_SPECULAR_BOUND = 1 << 1,
+			DEFAULT_EMISSION_BOUND = 1 << 2,
+		};
+		uint32_t default_maps_bound = 0;
 
 		RID current_tex;
 		RSE::CanvasItemTextureFilter current_filter_mode = RSE::CANVAS_ITEM_TEXTURE_FILTER_MAX;
