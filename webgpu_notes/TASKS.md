@@ -362,6 +362,7 @@ results were measured on). Playwright cannot drive the user's own Firefox build.
 - **HTML UI rules for new code:** every new `HtmlView` member goes in `view/html_view_pool_members.inc`, few-view fields in `HtmlView::Rare`, rare `ComputedStyle` members in an `HTML_STYLE_RECORDS` record, rare box fields in `Box::rare()` (size and heap bounds are tested by `[HtmlUI][LoadWork]`); `LayoutTree::node_to_box` is a `NodeBoxMap`; a new CSS property goes through `style/properties.json`; author-facing messages go through `HtmlView::report_problem()`; a new screen action of the editor is one `add(...)` line in `HtmlUIEditor::build_commands()`; a new per-frame job is added to `_needs_frame()` (tasks 620, 625, 683, 692 to 706, 729, 742, 922).
 - **HTML UI behaviour:** every script-facing time in `HtmlView`, the engine motion calls and `html_ui/*` settings is in milliseconds (`Timer`, `Tween`, `create_timer()` stay in seconds); deprecated aliases live until 2.0; an opaque covering screen in `HtmlScreenStack` hides those below unless `hide_below: false`; the editor's element tree, Source and Styles are docks and the main screen is only the page; DevTools is on in debug exports only unless `html_ui/devtools/enable_in_release` (tasks 652, 655, 722, 730 to 733).
 - **New settings and build options:** `html_ui/images/web_decode` (on), `html_ui/images/cache_megabytes` 64, `html_ui/limits/max_selector_complexity` 256, SCons `html_ui_tester`, `html_ui_3d`, `html_ui_video_controls`, `html_ui_hyphenation` (all on). 2D occluders block 2D GI by default (tasks 592, 626, 741, 784).
+- **GDScript safe mode (sandboxed mods):** no `RID`, source only (no `.gdc`), compile caps (`GDScriptSafeMode::MAX_*`); container walks are counted by `Variant::walk_left`, so a new recursive walk in `core/variant` counts too (tasks 805, 926; §4.416).
 - **New module `modules/dialogue/`** (own `CLAUDE.md`, guide `docs/agents/Dialogue-Agent-Guide.md`, `--test-case="*[Dialogue]*"`, CLI `--dialogue-check`, `--dialogue-import`); text and graph editing must both stay complete (tasks 757 to 766).
 - **Tests and CI:** run `webgpu_tests/release_preflight.sh` before a pull request to `main` (its variant table copies `linux_builds.yml`); new tiers under `modules/html_ui/tests/` include `gallery`, `pixel_web`, `blur_table`, `component_exit`, `view3d_pixels`, `editor_commands`; a doctest case that makes a Control is tagged `[SceneTree]`; `TEST_CASE_TIMING` for time budgets (tasks 619, 656, 666, 729, 734, 785).
 
@@ -8489,14 +8490,14 @@ One line each; the detail is in the §4 entry of the task named.
 
 **Performance and memory**
 
-- **Board task 923:** A small `HtmlView` takes 231 KB of heap against 106 KB for Control (from task 629)
+- `sizeof(HtmlView)` is 12.4 KB, the largest fixed cost left in an empty view (27.7 KB); a card view is 140 KB against the Control tree's 107 KB, mostly computed styles, canvas items, layout boxes and the data texture (from task 923, §4.417)
+- **Board task 934:** ASan run over 923's shared sheet lifetimes (`Parsed`, `retired`, the shared index of a text) (from task 923)
 - **Board task 533:** Tuckr behind its Control port in update CPU, worst on the web and in flying food and hovering (from task 629)
 - Settings form update and idle main menu on the web still behind Control (from task 629)
 - Phones not measured in the HtmlView against Control comparison (from task 629)
 - `bench_vs_control/baseline.json` has no entry for `dialogue` and `deep_nesting`, so `--check` ignores them (from task 627)
 - **Board task 533:** Tuckr's HtmlView first 12 web frames are about 2.1x the Control port; V8 compile hints wait on Chrome (task 792) (from task 816)
-- **Board task 932:** Win back the +2.1% Forward+ update time of the style records (from task 683).
-- **Board task 923:** HtmlView creation is +37 to +55%: string and `<style>` sheets are parsed and indexed per view (from task 922)
+- 932's timing on the media server: jobs 2112, 2113 and 2121 pending; fill in §4.418 and `performance-overview` (from task 932)
 - **Board task 933:** Per-view render CPU and draw calls: scissor items for every `overflow: hidden` (from task 922)
 - Subtrees with percentage heights below a stretched card lay out twice per level; grid's measure-then-place not measured (from task 621)
 - Incremental layout uses linear lists where many nodes change; `:has(.x)` and `:nth-child(n of S)` still walk (from task 624)
@@ -8506,7 +8507,6 @@ One line each; the detail is in the §4 entry of the task named.
 - A whole-sheet job (new `<style>`, `add_stylesheet_string()`, `@media` edit) restyles and lays out everything; Theme `Resolver::run` still builds an engine and index per variable change (from task 688).
 - `html_motion.cpp` `follow()` and element bodies still write text styles: needs a decision on an exact typed mode; `FormControls` part writes too (from task 690).
 - Flat selector storage (DOM-13), span side table, `CssRule` split, comment-node drop (from task 693).
-- **Board task 923:** First update of a one-element page still costs about 100 KB of heap, mostly 6 KB `ComputedStyle`s (from tasks 692, 694).
 - `HtmlDom::append_parsed()` and other DOM-11 leftovers, for a page that is mostly parse; agent guide "Making an `HtmlView` during play" figures need re-measuring after 692/694 (from tasks 692, 694).
 - LAY-13: dirty marks cleared at the end of an update, so a second layout in one update rebuilds the same boxes (from task 696).
 - Region layout still walks all children of the panel (about 2 us a row) (from task 698).
@@ -8780,7 +8780,7 @@ owner wants them (they are project-wide now); the web export of the importance p
 
 **GDScript safe mode and mods**
 
-- **Board task 926:** Safe mode: `RID(object)` calls `get_rid` unchecked, no bytecode verifier, one engine operation cannot be interrupted, compile time unlimited, runtime errors not rate limited; remove the unused third guard-cache word (from tasks 805, 930)
+- Two stand-ins taking turns at one place in the code miss the one object word every time and take the full check (the `two_apis` workload) (from task 926)
 - **Board task 929:** Safe mode in release templates is slower than normal scripts (from task 805)
 - Record safe-mode timing jobs 2033 to 2036 in `performance-overview` (from task 805)
 - Safe mode's VM path without computed goto (MSVC) and the web build of it were never noted as compiled (from task 805)
@@ -8798,6 +8798,7 @@ owner wants them (they are project-wide now); the web export of the importance p
 - Glyph cache: not timed on a phone; read job 1974 and job 2079; `msdf_cache_import` refuses over 64 pages but the export does not stop (from tasks 806, 822, 927)
 - **Board task 931:** Any other large `user://` file is still stored in IndexedDB in one task (from task 927)
 - `DialogueLocalisation`'s export tooling (about 50 KB of code) is still in export templates (from task 818)
+- **Board task 935:** A release template with `tests=yes` does not link: `test_main.cpp` compiles the dialogue tests that call `DialogueCheck`, which task 818 keeps out of templates (found by task 926)
 
 **Build, CI and core**
 
@@ -10418,6 +10419,10 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 294. **A new per-frame job of `HtmlView` must be added to `_needs_frame()`** (with its `needs_tick()`), or it silently does not run in an otherwise idle view. *(December 2026, task 922)*
 295. **Emscripten's IDBFS sync puts every changed file whole, all in one browser task.** Splitting the write over frames does not help; split into several files and wait for each sync (`OS::is_userfs_sync_pending()`). *(December 2026, task 927)*
 296. **A check script that prints only `tail -1` of a command hides a crash.** The last line can look like a normal summary, or be empty, while the process died above it. Check the exit status as well, and keep the full output in a log. *(December 2026, batch of December 2026)*
+
+297. **A header accessor that returns a function-local static is not inlined away.** Each read of a style with no record was a call plus a guard check, and the box predicates make several reads per box: one such function was 6% of a bench screen's update samples. Use an `inline` variable and test the record pointer first. *(December 2026, task 932)*
+298. **Containers that hold each other make one engine operation exponential.** `a = [a, a]` thirty times is 2^30 elements in 30 small arrays, and `==`, `hash`, `str` or `duplicate(true)` on it cannot be stopped by any instruction budget. Count the elements a walk visits (`Variant::walk_left`). *(December 2026, task 926)*
+299. **One rule in the built-in style sheet can cost every view memory.** The media menus' `@starting-style` rules made each view's first styled element build and keep an 18 KB cascade. When a per-view figure looks too big, trace the live allocations by stack (LD_PRELOAD, unstripped relink) instead of guessing. *(December 2026, task 923)*
 
 ## 4. Archive: completed work
 
@@ -17628,6 +17633,27 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 - Older use-after-free: `_scroll_keep_arm()` read `style` pointers of the last layout's boxes after a full restyle freed the `StylePool` (also lost anchoring). `HtmlView::_scroll_box_style()` asks by node when `LayoutTree::retained_epoch` is stale.
 - Test `[HtmlUI][ScrollKeep] a sheet added to a scrolled page restyles in full ...`.
+
+### 4.416 926: What safe mode still left open (December 2026) *(board task 926)*
+
+- `RID(object)`, `convert(o, TYPE_RID)` and typed RID containers ran `get_rid` unchecked: a safe script now has no RIDs. Binary tokens (`.gdc`) are refused; GDScript has no serialised byte code, so no verifier was written.
+- Containers holding each other made one operation endless: `Variant::walk_left` (core, thread local) caps a walk at 4 Mi elements between two looks at the clock, and over a whole compile.
+- Deep nesting and long chains crashed the compiler (stack overflow): safe scripts are capped at 1 Mi characters, 128 levels of parser recursion, a tree 512 deep, 256 inner classes and initialiser depths adding to 4096.
+- The size caps had made the containers workload about 30% slower in safe mode (job 2033): `append`, `push_back`, `push_front` and `insert` on typed containers are back on the normal call behind `OPCODE_SAFE_ROOM` (1 Mi elements). The guard's third cache word could never be set and is gone.
+- Includes task 814's nested `<` with the walk counter inside `Array::recursive_compare`: on a conflict in `core/variant/array.cpp` keep this side. Tests: new `[SafeMode]` cases.
+
+### 4.417 923: The heap a small `HtmlView` takes (December 2026) *(board task 923)*
+
+- Every view kept an 18 KB `@starting-style` cascade (§3 trap 299), parsed and indexed identical `<style>` and string sheets for itself (about 56 KB for the card), started a 64 row data texture and held its own selector stamps.
+- `CssStyleSheet` shares one parse per text and caps (`Parsed`, weak cache; an edit takes its own and the old one is `retired`); the shared rule index takes those texts, keyed also by page path; the cascade is leased from the thread's pool; the texture starts at 32 rows.
+- Heap per card view, 200 views, native release, Forward+: 218.4 to 140.3 KB (-36%), RSS added 46.7 to 31.4 MB. Job 2071 (media server, 10 pairs): time to ready -21.5% geometric mean over 1 to 200 views; update unclear (+1.3%).
+- `*[HtmlUI]*` 3193/3193, parity 719/719, 720 Forward+ pictures byte for byte the same. No sanitiser run over the new lifetimes (task 934).
+
+### 4.418 932: The rare style records read without a call (December 2026) *(board task 932)*
+
+- 683's record accessors read a function static the compiler did not inline (§3 trap 297). `style_record_initial_value<R>` is an inline variable, the accessors are `_FORCE_INLINE_` and the box predicates test the record pointer first; only `style/computed_style.h`, no size change. A record's initialisers must need no run-time set-up.
+- `*[HtmlUI]*` 3220/3220, parity 719/719, 288 Forward+ pictures unchanged. CHI (busy, indicative only): `list_cv` updates -17%, `tooltips` and `settings` -9%.
+- Media server timing: timing jobs 2112, 2113 and 2121 pending.
 
 ## 5. References: retired docs
 
