@@ -243,6 +243,8 @@ uint32_t programs_compiled = 0;
 uint32_t programs_failed = 0;
 uint32_t programs_present = 0;
 uint32_t versions_adopted = 0;
+uint32_t peak_in_flight = 0; // Most programs handed to the driver at once: 1 without a way to compile in parallel.
+uint64_t longest_step_usec = 0; // The longest the main thread was held by one step().
 uint64_t miss_count = 0;
 uint64_t miss_usec = 0;
 bool summary_printed = false;
@@ -575,6 +577,8 @@ bool ShaderWarmupGLES3::start(const PackedByteArray &p_list) {
 	programs_failed = 0;
 	programs_present = 0;
 	versions_adopted = 0;
+	peak_in_flight = 0;
+	longest_step_usec = 0;
 	summary_printed = false;
 	started_usec = OS::get_singleton()->get_ticks_usec();
 	finished_usec = 0;
@@ -634,6 +638,7 @@ bool ShaderWarmupGLES3::step(double p_budget_ms) {
 		f.job = index;
 		sh->_compile_begin(f.spec, job.variant, version, job.specialization);
 		in_flight.push_back(f);
+		peak_in_flight = MAX(peak_in_flight, in_flight.size());
 		if (sh->_compile_is_complete(f.spec)) {
 			// Nothing to overlap with (or it was quick): read it now.
 			InFlight &back = in_flight[in_flight.size() - 1];
@@ -642,6 +647,8 @@ bool ShaderWarmupGLES3::step(double p_budget_ms) {
 			in_flight.remove_at(in_flight.size() - 1);
 		}
 	}
+
+	longest_step_usec = MAX(longest_step_usec, OS::get_singleton()->get_ticks_usec() - begin);
 
 	const bool done = next_job >= jobs.size() && in_flight.is_empty();
 	if (done && finished_usec == 0) {
@@ -679,6 +686,7 @@ void ShaderWarmupGLES3::print_summary() {
 	summary_printed = true;
 	if (started_usec != 0 && finished_usec != 0) {
 		print_line(vformat("[ShaderWarmup] Compiled %d shader programs in %.0f ms before the game started (%d already there, %d failed).", programs_compiled, (finished_usec - started_usec) / 1000.0, programs_present, programs_failed));
+		print_line(vformat("[ShaderWarmup] At most %d programs compiling at once; longest hold of the main thread %.1f ms.", peak_in_flight, longest_step_usec / 1000.0));
 	}
 	if (started_usec != 0 || recording) {
 		print_line(vformat("[ShaderWarmup] Programs compiled on the spot while the game ran: %d, %.0f ms in all. Versions that took ahead-of-time programs over: %d, still waiting for their game's shader: %d.", miss_count, miss_usec / 1000.0, versions_adopted, hidden.size()));

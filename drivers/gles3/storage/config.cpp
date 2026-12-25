@@ -157,18 +157,17 @@ Config::Config() {
 	multiview_supported = extensions.has("OCULUS_multiview") || extensions.has("GL_OVR_multiview2") || extensions.has("GL_OVR_multiview");
 #endif
 
+#ifdef WEB_ENABLED
+	// The browser lists what it supports, but a WebGL extension only works once the context has asked for it.
+	parallel_shader_compile_supported = extensions.has("GL_KHR_parallel_shader_compile") && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "KHR_parallel_shader_compile");
+#endif
+
 #ifdef ANDROID_ENABLED
 	// These are GLES only
 	rt_msaa_supported = extensions.has("GL_EXT_multisampled_render_to_texture");
 	rt_msaa_multiview_supported = extensions.has("GL_OVR_multiview_multisampled_render_to_texture");
 	external_texture_supported = extensions.has("GL_OES_EGL_image_external_essl3");
 	parallel_shader_compile_supported = extensions.has("GL_KHR_parallel_shader_compile") || extensions.has("KHR_parallel_shader_compile");
-#ifdef WEB_ENABLED
-	// The browser lists what it supports, but a WebGL extension only works once the context has asked for it.
-	if (parallel_shader_compile_supported) {
-		parallel_shader_compile_supported = emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "KHR_parallel_shader_compile");
-	}
-#endif
 
 	if (multiview_supported) {
 		eglFramebufferTextureMultiviewOVR = (PFNGLFRAMEBUFFERTEXTUREMULTIVIEWOVRPROC)eglGetProcAddress("glFramebufferTextureMultiviewOVR");

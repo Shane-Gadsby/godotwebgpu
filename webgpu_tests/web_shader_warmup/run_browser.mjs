@@ -4,8 +4,12 @@
 //
 // Usage (own display: xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs ...):
 //   --dir <exports folder>  --variants off,on,...  [--browser chrome|firefox]  [--runs 3]  [--uncapped]
+//   [--angle gl|vulkan]     Chrome's WebGL backend (default gl, what desktop Chrome on Linux uses; ANGLE's Vulkan backend
+//                           has no KHR_parallel_shader_compile)
 //   [--video <file.mp4>]    one run with an ffmpeg capture of the display (needs --variants with one name)
 //   [--out <json>]          the numbers
+//   [--expect-parallel]     fail (exit 1) when a warm-up variant (on, on_extra) had only one program compiling at a time
+//                           in a browser that has KHR_parallel_shader_compile (board task 851); SKIP where it has not
 import { execFileSync, spawn } from 'node:child_process';
 import { createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -24,6 +28,13 @@ const RUNS = parseInt(arg('runs', '3'), 10);
 const UNCAPPED = args.includes('--uncapped');
 const VIDEO = arg('video', '');
 const OUT = arg('out', '');
+const ANGLE = arg('angle', 'gl');
+// ANGLE's OpenGL backend on Xvfb is llvmpipe unless GLX is sent to the NVIDIA card.
+if (BROWSER === 'chrome' && ANGLE === 'gl' && existsSync('/proc/driver/nvidia')) {
+	process.env.__GLX_VENDOR_LIBRARY_NAME = 'nvidia';
+	process.env.__NV_PRIME_RENDER_OFFLOAD = '1';
+}
+const EXPECT_PARALLEL = args.includes('--expect-parallel');
 const TIMEOUT_MS = 180000;
 // Firefox's WebGL on Xvfb is Mesa's llvmpipe unless these find the card (they do not on every machine).
 const FF_PREFS = { 'webgl.enable-debug-renderer-info': true, ...(process.env.FF_GPU ? { 'gfx.x11-egl.force-enabled': true, 'webgl.force-enabled': true, 'gfx.webrender.all': true, 'webgl.enable-webgl2': true } : {}) };
@@ -100,7 +111,7 @@ async function runOnce(variant, record) {
 	const opts = { headless: false, uncapped: UNCAPPED };
 	const browser = BROWSER === 'firefox'
 		? await launchFirefox({ webgpu: false, headless: false, prefs: FF_PREFS, launchOptions: { env: { ...process.env, ...FF_ENV } } })
-		: await launchChrome({ mode: 'real', headless: false, webglOnGpu: true, uncapped: UNCAPPED, args: ['--window-position=0,0', '--window-size=1000,700'] });
+		: await launchChrome({ mode: 'real', headless: false, webglOnGpu: ANGLE === 'vulkan', uncapped: UNCAPPED, args: ['--window-position=0,0', '--window-size=1000,700'] });
 	const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
 	const lines = [];
 	const marks = { warmup: [] };
@@ -145,9 +156,11 @@ async function runOnce(variant, record) {
 	}
 	const first = lines.find((l) => l.startsWith('FIRSTFRAME'));
 	let renderer = '';
+	let parallelExtension = false;
 	try {
 		const probe = await browser.newPage();
 		await probe.goto('about:blank');
+		parallelExtension = await probe.evaluate(() => !!document.createElement('canvas').getContext('webgl2')?.getExtension('KHR_parallel_shader_compile'));
 		renderer = await probe.evaluate(() => {
 			const gl = document.createElement('canvas').getContext('webgl2');
 			const ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
@@ -157,7 +170,16 @@ async function runOnce(variant, record) {
 
 	const result = lines.find((l) => l.startsWith('RESULT '));
 	await browser.close();
-	const out = { variant, browser: BROWSER, gl_renderer: renderer, wall_s: (Date.now() - t0) / 1000, mem_mib: mem, gpu_mib_delta: gpuAfter - gpuBefore, js_heap_mib: jsHeap };
+	const out = { variant, browser: BROWSER, gl_renderer: renderer, wall_s: (Date.now() - t0) / 1000, mem_mib: mem, gpu_mib_delta: gpuAfter - gpuBefore, js_heap_mib: jsHeap, parallel_extension: parallelExtension };
+	const warmed = lines.map((l) => l.match(/\[ShaderWarmup\] Compiled \d+ shader programs in (\d+) ms/)).find(Boolean);
+	const overlap = lines.map((l) => l.match(/\[ShaderWarmup\] At most (\d+) programs compiling at once; longest hold of the main thread ([\d.]+) ms/)).find(Boolean);
+	if (warmed) {
+		out.warmup_ms = +warmed[1];
+	}
+	if (overlap) {
+		out.peak_in_flight = +overlap[1];
+		out.longest_hold_ms = +overlap[2];
+	}
 	if (first) {
 		out.first_frame_ms = parseFloat(first.match(/page_ms=([\d.]+)/)?.[1]);
 	}
@@ -195,3 +217,16 @@ if (OUT) {
 	writeFileSync(OUT, JSON.stringify(all, null, 1));
 }
 server.close();
+if (EXPECT_PARALLEL) {
+	const warm = all.filter((o) => o.variant.startsWith('on'));
+	if (!warm.length || warm.some((o) => o.peak_in_flight === undefined)) {
+		console.log('FAIL parallel compile: no warm-up run reported how many programs compiled at once');
+		process.exitCode = 1;
+	} else if (!warm.some((o) => o.parallel_extension)) {
+		console.log('SKIP parallel compile: this browser has no KHR_parallel_shader_compile');
+	} else {
+		const low = warm.filter((o) => o.peak_in_flight <= 1);
+		console.log(`${low.length ? 'FAIL' : 'PASS'} parallel compile: at most ${warm.map((o) => o.peak_in_flight).join(', ')} programs at once`);
+		process.exitCode = low.length ? 1 : 0;
+	}
+}
