@@ -222,6 +222,10 @@ void Camera3D::_notification(int p_what) {
 			ERR_FAIL_NULL(viewport);
 			af_initialized = false;
 
+			if (compositor.is_valid()) {
+				compositor->warn_if_unsupported(this);
+			}
+
 			bool first_camera = viewport->_camera_3d_add(this);
 			if (current || first_camera) {
 				viewport->_camera_3d_set(this);
@@ -771,13 +775,36 @@ void Camera3D::_attributes_changed() {
 }
 
 void Camera3D::set_compositor(const Ref<Compositor> &p_compositor) {
+	if (compositor.is_valid()) {
+		compositor->disconnect_changed(callable_mp(this, &Camera3D::_compositor_changed));
+	}
 	compositor = p_compositor;
 	if (compositor.is_valid()) {
+		compositor->connect_changed(callable_mp(this, &Camera3D::_compositor_changed));
 		RS::get_singleton()->camera_set_compositor(camera, compositor->get_rid());
 	} else {
 		RS::get_singleton()->camera_set_compositor(camera, RID());
 	}
+	_compositor_changed();
 	_update_camera_mode();
+}
+
+void Camera3D::_compositor_changed() {
+	if (compositor.is_valid() && is_inside_tree()) {
+		compositor->warn_if_unsupported(this);
+	}
+	update_configuration_warnings();
+}
+
+PackedStringArray Camera3D::get_configuration_warnings() const {
+	PackedStringArray warnings = Node3D::get_configuration_warnings();
+	if (compositor.is_valid()) {
+		const String warning = compositor->get_renderer_warning();
+		if (!warning.is_empty()) {
+			warnings.push_back(warning);
+		}
+	}
+	return warnings;
 }
 
 Ref<Compositor> Camera3D::get_compositor() const {

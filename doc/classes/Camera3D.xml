@@ -281,6 +281,7 @@
 		</member>
 		<member name="compositor" type="Compositor" setter="set_compositor" getter="get_compositor">
 			The [Compositor] to use for this camera.
+			[b]Note:[/b] Not supported in the Compatibility renderer, see [CompositorEffect].
 		</member>
 		<member name="cull_mask" type="int" setter="set_cull_mask" getter="get_cull_mask" default="1048575">
 			The culling mask that describes which [member VisualInstance3D.layers] are rendered by this camera. By default, all 20 user-visible layers are rendered.

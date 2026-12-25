@@ -84,7 +84,8 @@ webgpu_tests/gdscript_rider_format/run.sh
 webgpu_tests/doc_xml/run.sh
 
 # Settings the Compatibility renderer ignores warn once and stay quiet at their defaults; is_dof_blur_supported() and
-# is_ssr_supported() (board task 885). Native GL on a hidden display, ~15 s with the editor built:
+# is_ssr_supported() (board task 885); CompositorEffects warn once, naming the node (898). Native GL on a hidden display, ~20 s
+# with the editor built:
 webgpu_tests/compat_ignored_settings/run.sh
 
 # Glow follows its settings in the Compatibility renderer (levels, strength, blend modes, mix, glow map; board task 894).
