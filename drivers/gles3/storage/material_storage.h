@@ -104,6 +104,10 @@ protected:
 	GLuint uniform_buffer = GLuint(0);
 	Vector<RID> texture_cache;
 
+public:
+	// The units after the first that `bind_uniforms()` may take.
+	int get_texture_unit_count() const { return texture_cache.size(); }
+
 private:
 	// The parameters to write over the block already uploaded; null to rebuild all of it.
 	const LocalVector<StringName> *changed_params = nullptr;

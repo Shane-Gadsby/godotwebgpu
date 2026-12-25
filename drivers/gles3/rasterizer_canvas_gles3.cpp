@@ -959,7 +959,11 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 				if (material_data != bound_material) {
 					material_data->bind_uniforms();
 					bound_material = material_data;
-					state.default_maps_bound = 0; // A material with many textures may reach the maps' units.
+					// The material's textures take units 1 and up, so the maps' units (the lowest is max - 9) keep what
+					// they had unless it has enough of them to reach there.
+					if (material_data->get_texture_unit_count() >= int(GLES3::Config::get_singleton()->max_texture_image_units) - 9) {
+						state.default_maps_bound = 0;
+					}
 					state.stats.material_binds++;
 				}
 				shader_version = material_data->shader_data->version;

@@ -6,7 +6,11 @@
 #   cases [split]              rects, nine-patches, primitives, meshes, multimeshes, polygons and text, lit, clipped and with
 #                              materials. With `split` neighbouring rects use two copies of the same texture, so each is a batch
 #                              of its own: the two pictures must be identical.
-# `shot=<path>` saves the picture and quits (native).
+#   mats=<N> [big]             N sprites, each its own batch, with 4 materials in turn (two have a texture of their own). The
+#                              shaders read the normal and specular maps, so a map's unit holding anything else shows. With
+#                              `big` every eighth sprite has a material with enough textures to reach those units.
+# `shot=<path>` saves the picture and quits (native). `measure` (web) times 600 frames and leaves them in
+# `window.BENCH_RESULT`.
 extends Node2D
 
 var frames := 0
@@ -14,6 +18,10 @@ var split := false
 var textures: Array[ImageTexture] = []
 var keep: Array[Resource] = []
 var shot := ""
+var measure := false
+var cpu_ms: Array[float] = []
+var gpu_ms: Array[float] = []
+var frame_usec := 0
 
 
 func _ready() -> void:
@@ -26,11 +34,17 @@ func _ready() -> void:
 		query[kv[0]] = kv[1] if kv.size() > 1 else "1"
 	shot = query.get("shot", "")
 
+	measure = query.has("measure")
+	if measure:
+		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+
 	for i in 4:
 		textures.push_back(_make_texture(Color.from_hsv(i * 0.23, 0.7, 0.9), Color.from_hsv(i * 0.23 + 0.5, 0.6, 0.7)))
 	if query.has("cases"):
 		split = query.has("split")
 		_build_cases()
+	elif query.has("mats"):
+		_build_mats(int(query["mats"]), query.has("big"))
 	elif query.has("text"):
 		_build_text()
 	elif query.has("panels"):
@@ -53,7 +67,47 @@ func _build_sprites(n: int, group: int) -> void:
 	for i in n:
 		var sprite := Sprite2D.new()
 		sprite.texture = textures[(i / group) % 4]
-		sprite.position = Vector2(10 + (i % 40) * 15, 10 + (i / 40) * 13)
+		sprite.position = Vector2(10 + (i % 40) * 15, 10 + (i / 40 % 27) * 13)
+		add_child(sprite)
+
+
+func _build_mats(n: int, big: bool) -> void:
+	var materials: Array[ShaderMaterial] = []
+	for m in 4:
+		var shader := Shader.new()
+		var extra := "uniform sampler2D extra : filter_nearest;\n" if m % 2 == 1 else ""
+		var tint := "texture(extra, UV).rgb" if m % 2 == 1 else "vec3(0.%d)" % (9 - m)
+		shader.code = "shader_type canvas_item;\n" + extra + "void fragment() {\n\tvec4 base = texture(TEXTURE, UV);\n\tCOLOR = vec4(base.rgb * 0.4 + " + tint + " * 0.2 + texture(NORMAL_TEXTURE, UV).rgb * 0.2 + texture(SPECULAR_SHININESS_TEXTURE, UV).rgb * 0.2, 1.0);\n}\n"
+		var material := ShaderMaterial.new()
+		material.shader = shader
+		if m % 2 == 1:
+			material.set_shader_parameter("extra", textures[m])
+		materials.push_back(material)
+	if big:
+		# 25 textures: units 1 to 25, past the specular map's unit where a device has 32.
+		var shader := Shader.new()
+		var code := "shader_type canvas_item;\n"
+		var sum := "vec3(0.0)"
+		for t in 25:
+			code += "uniform sampler2D t%d : filter_nearest;\n" % t
+			sum += " + texture(t%d, UV).rgb" % t
+		shader.code = code + "void fragment() {\n\tCOLOR = vec4((" + sum + ") / 25.0, 1.0);\n}\n"
+		var material := ShaderMaterial.new()
+		material.shader = shader
+		for t in 25:
+			material.set_shader_parameter("t%d" % t, textures[t % 4])
+		materials.push_back(material)
+	var lit := CanvasTexture.new()
+	lit.diffuse_texture = textures[0]
+	lit.normal_texture = textures[1]
+	lit.specular_texture = textures[2]
+	keep.push_back(lit)
+	for i in n:
+		var sprite := Sprite2D.new()
+		# A texture with maps of its own now and then.
+		sprite.texture = lit if i % 7 == 5 else textures[i % 4]
+		sprite.material = materials[4] if big and i % 8 == 3 else materials[i % 4]
+		sprite.position = Vector2(10 + (i % 40) * 15, 10 + (i / 40 % 27) * 13)
 		add_child(sprite)
 
 
@@ -231,9 +285,26 @@ func _white(i: int) -> Texture2D:
 
 func _process(_delta: float) -> void:
 	frames += 1
+	if measure and frames > 120:
+		var rid := get_viewport().get_viewport_rid()
+		if frames == 121:
+			frame_usec = Time.get_ticks_usec()
+		else:
+			cpu_ms.push_back(RenderingServer.viewport_get_measured_render_time_cpu(rid))
+			gpu_ms.push_back(RenderingServer.viewport_get_measured_render_time_gpu(rid))
+		if frames == 721:
+			var frame := (Time.get_ticks_usec() - frame_usec) / 600.0 / 1000.0
+			JavaScriptBridge.eval("window.BENCH_RESULT = JSON.stringify({method: 'gl_compatibility', cpu_ms: %f, gpu_ms: %f, frame_ms: %f}); window.BENCH_DONE = true" % [_mean(cpu_ms), _mean(gpu_ms), frame], true)
 	if frames == 30:
 		print("[GLRECTS] ready")
 		if shot != "":
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_png(shot)
 			get_tree().quit()
+
+
+# The mean of the middle 80%, so that a stall does not move it.
+func _mean(values: Array[float]) -> float:
+	values.sort()
+	var middle := values.slice(values.size() / 10, values.size() * 9 / 10)
+	return middle.reduce(func(sum, v): return sum + v, 0.0) / maxi(middle.size(), 1)
