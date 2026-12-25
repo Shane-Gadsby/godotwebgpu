@@ -814,8 +814,11 @@ const Engine = (function () {
 			}
 			result['renderer'] = renderer;
 			result['software'] = caveat || /swiftshader|llvmpipe|softpipe|swrast|software|basic render/i.test(renderer);
-			result['bc'] = !!gl.getExtension('WEBGL_compressed_texture_s3tc');
-			result['mobile'] = !!(gl.getExtension('WEBGL_compressed_texture_etc') || gl.getExtension('WEBGL_compressed_texture_astc'));
+			// The families the engine will find on its own context (drivers/gles3 config.cpp).
+			result['s3tc'] = !!gl.getExtension('WEBGL_compressed_texture_s3tc');
+			result['bptc'] = !!gl.getExtension('EXT_texture_compression_bptc');
+			result['etc2'] = !!gl.getExtension('WEBGL_compressed_texture_etc');
+			result['astc'] = !!gl.getExtension('WEBGL_compressed_texture_astc');
 			const lose = /** @type {?WEBGL_lose_context} */ (gl.getExtension('WEBGL_lose_context'));
 			if (lose) {
 				lose.loseContext();
@@ -943,14 +946,18 @@ const Engine = (function () {
 	 * Choose which of an export's per-family texture packs this device should load.
 	 *
 	 * Mirrors the engine's own choice (ResourceFormatImporter picks the first
-	 * variant the device supports, and the importer lists BC before ETC2/ASTC),
-	 * so BC wins when the device samples both. A device that samples neither gets
-	 * BC, which the engine decompresses on the CPU.
+	 * variant the device supports, and the importer lists BC before ETC2/ASTC).
+	 *
+	 * The pack that leaves the engine the fewest bytes to decompress on the CPU wins, counted from
+	 * what the export says each pack holds of each family (``texturePacks.bytes``): a device with
+	 * S3TC but no BPTC gets the ETC2/ASTC pack when it can sample that one and the game's textures
+	 * are mostly high quality. BC wins a tie, and a device that samples no family at all gets BC.
+	 * Without ``bytes``, BC wins unless the device has no S3TC and samples ETC2 or ASTC.
 	 *
 	 * Before the engine starts, pass the ``GPUAdapter`` instead: the device the engine creates
 	 * enables every compression family its adapter has, so the choice is the same.
 	 *
-	 * @param {?Object} texturePacks ``{bc, etc2_astc}`` file names, from the export (:js:attr:`texturePacks`).
+	 * @param {?Object} texturePacks ``{bc, etc2_astc, bytes}``, from the export (:js:attr:`texturePacks`).
 	 * @param {?(!GPUDevice|!GPUAdapter)} device The WebGPU device or adapter, or null under WebGL.
 	 * @param {string=} powerPreference See :js:attr:`powerPreference` (which GPU is asked under WebGL).
 	 * @return {?string} The pack to fetch, or null when the export has none.
@@ -961,18 +968,31 @@ const Engine = (function () {
 		if (!texturePacks) {
 			return null;
 		}
-		let bc = false;
-		let mobile = false;
+		const has = {};
 		if (device) {
-			bc = device.features.has('texture-compression-bc');
-			mobile = device.features.has('texture-compression-etc2') || device.features.has('texture-compression-astc');
+			const bc = device.features.has('texture-compression-bc');
+			has['s3tc'] = bc;
+			has['bptc'] = bc;
+			has['etc2'] = device.features.has('texture-compression-etc2');
+			has['astc'] = device.features.has('texture-compression-astc');
 		} else {
 			// WebGL (Compatibility renderer): the probe's context answered.
 			const probe = Engine.probeWebGL2(powerPreference);
-			bc = probe['bc'];
-			mobile = probe['mobile'];
+			['s3tc', 'bptc', 'etc2', 'astc'].forEach(function (family) {
+				has[family] = probe[family];
+			});
 		}
-		if (!bc && mobile && texturePacks['etc2_astc']) {
+		const bytes = texturePacks['bytes'];
+		let mobile = !has['s3tc'] && (has['etc2'] || has['astc']);
+		if (bytes && (has['s3tc'] || has['bptc'] || has['etc2'] || has['astc'])) {
+			const missing = function (families) {
+				return families.reduce(function (sum, family) {
+					return sum + (has[family] ? 0 : (bytes[family] || 0));
+				}, 0);
+			};
+			mobile = missing(['etc2', 'astc']) < missing(['s3tc', 'bptc']);
+		}
+		if (mobile && texturePacks['etc2_astc']) {
 			return texturePacks['etc2_astc'];
 		}
 		return texturePacks['bc'] || texturePacks['etc2_astc'] || null;

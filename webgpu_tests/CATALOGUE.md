@@ -278,6 +278,12 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node webgpu_tests/gl_readback/run_web.mj
 # GLES3::Texture's filter state. --bench times update() every frame (media-bench only):
 xvfb-run -a -s "-screen 0 1920x1080x24" node webgpu_tests/gl_texture_update/run.mjs [--template <zip>]
 
+# Compatibility compressed textures on the web (task 882): a WebGL 2 export with a pack per texture family, loaded in software
+# Chrome with extensions hidden to play other devices: which pack is fetched, what stays compressed, the texture memory monitor
+# against the GL allocations, and the pixels. After a change to Engine.pickTexturePack(), the web exporter's texture packs or
+# the GLES3 compressed format choice. --gpu adds the real card:
+xvfb-run -a -s "-screen 0 1920x1080x24" node webgpu_tests/gl_compressed_textures/run.mjs [--template <webgl zip>] [--gpu]
+
 # Compatibility material and global shader parameters (task 858): each kind of parameter changed one at a time and read back as pixels, the global
 # storage grown past its first 1,024 slots, and no memory cost for an unused larger buffer_size. After a change to the GLES3 material storage.
 # The web run counts the uniform bytes uploaded a frame (4 a changed float) and the global texture's size:

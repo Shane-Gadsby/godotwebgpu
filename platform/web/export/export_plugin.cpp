@@ -273,9 +273,10 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
 		config["shaderPack"] = p_name + ".shaders.pck";
 	}
 	// Present only when _save_texture_packs() wrote them: one pack per VRAM
-	// compression family, keyed by family. The shell fetches the one the device
-	// samples (or "bc" when it samples none, which the engine then decompresses)
-	// as <main pack>.textures.pck, which the engine mounts beside the main pack.
+	// compression family, keyed by family, plus "bytes" of each format they hold.
+	// The shell fetches the one that leaves the device the least to decompress
+	// (Engine.pickTexturePack) as <main pack>.textures.pck, which the engine
+	// mounts beside the main pack.
 	if (!p_texture_packs.is_empty()) {
 		config["texturePacks"] = p_texture_packs;
 	}
@@ -1160,6 +1161,8 @@ Error EditorExportPlatformWeb::_save_shader_pack(const Ref<EditorExportPreset> &
 struct WebTexturePackFiles {
 	Vector<ShaderBakerExportPlugin::SeparatePackFile> bc;
 	Vector<ShaderBakerExportPlugin::SeparatePackFile> etc2_astc;
+	// What the packs hold of each family, for the page to pick the pack that leaves the least to decompress.
+	HashMap<String, int64_t> family_bytes;
 };
 static WebTexturePackFiles *web_texture_pack_files = nullptr;
 
@@ -1187,6 +1190,7 @@ Error EditorExportPlatformWeb::_save_pack_file_split_textures(const Ref<EditorEx
 				file.path = path;
 				file.data = p_data;
 				target->push_back(file);
+				web_texture_pack_files->family_bytes[family] += p_data.size();
 				return OK;
 			}
 		}
@@ -1231,6 +1235,13 @@ Error EditorExportPlatformWeb::_save_texture_packs(const String &p_base_path, Di
 		}
 		r_texture_packs[family.key] = pack_path.get_file();
 		print_verbose(vformat("Web export: wrote %d imported textures to '%s'.", family.files->size(), pack_path));
+	}
+	if (!r_texture_packs.is_empty()) {
+		Dictionary bytes;
+		for (const KeyValue<String, int64_t> &E : web_texture_pack_files->family_bytes) {
+			bytes[E.key] = E.value;
+		}
+		r_texture_packs["bytes"] = bytes;
 	}
 	return OK;
 }
@@ -1786,6 +1797,9 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 		}
 	}
 	for (const Variant &texture_pack : texture_packs.values()) {
+		if (texture_pack.get_type() != Variant::STRING) {
+			continue; // The "bytes" per family, not a file.
+		}
 		f = FileAccess::open(base_dir.path_join(texture_pack), FileAccess::READ);
 		if (f.is_valid()) {
 			file_sizes[texture_pack] = (uint64_t)f->get_length();

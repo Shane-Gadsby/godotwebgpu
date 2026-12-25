@@ -2300,6 +2300,8 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 	} else {
 		texture->total_data_size = tsize;
 	}
+	// The allocation was counted in the image's own format, which is not the one uploaded when it had to be decompressed or converted.
+	GLES3::Utilities::get_singleton()->texture_resize_data(texture->tex_id, texture->total_data_size);
 
 	texture->stored_cube_sides |= (1 << p_layer);
 
@@ -2391,6 +2393,7 @@ void TextureStorage::_texture_set_3d_data(RID p_texture, const Vector<Ref<Image>
 	}
 
 	texture->total_data_size = all_data_size;
+	GLES3::Utilities::get_singleton()->texture_resize_data(texture->tex_id, texture->total_data_size);
 	texture->mipmaps = mipmap_level + 1;
 
 #ifdef TOOLS_ENABLED

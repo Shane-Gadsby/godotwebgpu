@@ -80,9 +80,10 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		 */
 		shaderExtras: null,
 		/**
-		 * The export's per-family texture packs, ``{bc: '<name>.textures_bc.pck', etc2_astc: '...'}``,
-		 * when it shipped each VRAM compression family on its own. Only the one the device samples is
-		 * fetched, and written as ``<main pack>.textures.pck``, which the engine mounts.
+		 * The export's per-family texture packs, ``{bc: '<name>.textures_bc.pck', etc2_astc: '...',
+		 * bytes: {s3tc: 1, bptc: 1, etc2: 1, astc: 1}}``, when it shipped each VRAM compression family
+		 * on its own. Only one is fetched (see :js:meth:`Engine.pickTexturePack`), and written as
+		 * ``<main pack>.textures.pck``, which the engine mounts.
 		 *
 		 * @memberof EngineConfig
 		 * @default
