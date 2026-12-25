@@ -107,10 +107,7 @@ void RasterizerGLES3::begin_frame(double frame_step) {
 	frame++;
 	delta = frame_step;
 
-	time_total += frame_step;
-
-	double time_roll_over = GLOBAL_GET_CACHED(double, "rendering/limits/time/time_rollover_secs");
-	time_total = Math::fmod(time_total, time_roll_over);
+	advance_time(frame_step);
 
 	canvas->set_time(time_total);
 	scene->set_time(time_total, frame_step);
@@ -119,6 +116,13 @@ void RasterizerGLES3::begin_frame(double frame_step) {
 	utils->_capture_timestamps_begin();
 
 	//scene->iteration();
+}
+
+void RasterizerGLES3::advance_time(double p_frame_step) {
+	time_total += p_frame_step;
+
+	double time_roll_over = GLOBAL_GET_CACHED(double, "rendering/limits/time/time_rollover_secs");
+	time_total = Math::fmod(time_total, time_roll_over);
 }
 
 void RasterizerGLES3::end_frame(bool p_swap_buffers) {

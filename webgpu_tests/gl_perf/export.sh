@@ -6,6 +6,7 @@
 # PROJECT_DIR=<godot project> exports another project (default the load ramp), its web renderer forced to gl_compatibility.
 # Usage: export.sh <webgl template zip> <out dir> [editor binary]
 # With OFFICIAL=1 the preset is the one an official Godot editor reads (no fork options): the stock WebGL template as a
+# RESIZE_POLICY sets html/canvas_resize_policy (default 1).
 # baseline, e.g. export.sh ~/.local/share/godot/export_templates/4.8.stable/web_nothreads_release.zip <out> <official editor>.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -51,7 +52,7 @@ variant/thread_support=false
 vram_texture_compression/for_desktop=true
 vram_texture_compression/for_mobile=false
 html/export_icon=false
-html/canvas_resize_policy=1
+html/canvas_resize_policy=${RESIZE_POLICY:-1}
 html/focus_canvas_on_start=true
 progressive_web_app/enabled=false
 PRESET
