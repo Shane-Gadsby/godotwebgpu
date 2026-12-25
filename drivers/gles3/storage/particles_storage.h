@@ -35,6 +35,7 @@
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "drivers/gles3/shaders/particles_copy.glsl.gen.h"
+#include "drivers/gles3/shaders/particles_sort_keys.glsl.gen.h"
 #include "servers/rendering/storage/particles_storage.h"
 #include "servers/rendering/storage/utilities.h"
 
@@ -59,16 +60,12 @@ private:
 		float custom[2];
 	};
 
-	struct ParticleInstanceData2D {
-		float xform[8];
-		float color[2]; // Color and custom are packed together into one vec4;
-		float custom[2];
-	};
-
-	struct ParticlesViewSort {
-		Vector3 z_dir;
-		bool operator()(const ParticleInstanceData3D &p_a, const ParticleInstanceData3D &p_b) const {
-			return z_dir.dot(Vector3(p_a.xform[3], p_a.xform[7], p_a.xform[11])) < z_dir.dot(Vector3(p_b.xform[3], p_b.xform[7], p_b.xform[11]));
+	// A particle's depth along the view axis. Sorting these leaves the particles themselves where they are.
+	struct ParticleSortKey {
+		float depth;
+		uint32_t index;
+		bool operator<(const ParticleSortKey &p_other) const {
+			return depth == p_other.depth ? index < p_other.index : depth < p_other.depth;
 		}
 	};
 
@@ -145,7 +142,24 @@ private:
 	static_assert(sizeof(ParticlesFrameParams) % 16 == 0, "ParticlesFrameParams size must be a multiple of 16 bytes");
 	static_assert(sizeof(ParticlesFrameParams) < 16384, "ParticlesFrameParams must be 16384 bytes or smaller");
 
+	// The positions of every view depth sorted system, one buffer a frame, so that reading them is one call. It is read a
+	// frame or more later, when the GPU is done with it.
+	struct PositionReadback {
+		struct Entry {
+			RID particles;
+			uint32_t offset = 0; // In particles.
+			uint32_t amount = 0;
+		};
+		GLuint buffer = 0;
+		uint32_t capacity = 0; // In particles.
+		uint32_t used = 0;
+		GLsync fence = nullptr; // Set while the positions are on their way.
+		LocalVector<Entry> entries;
+	};
+	static constexpr int POSITION_READBACKS = 2;
+
 	struct Particles {
+		RID self;
 		RSE::ParticlesMode mode = RSE::PARTICLES_MODE_3D;
 		bool inactive = true;
 		double inactive_time = 0.0;
@@ -181,39 +195,39 @@ private:
 
 		GLuint frame_params_ubo = 0;
 
-		// We may process particles multiple times each frame (if they have a fixed FPS higher than the game FPS).
-		// Unfortunately, this means we can't just use a round-robin system of 3 buffers.
-		// To ensure the sort buffer is accurate, we copy the last frame instance buffer just before processing.
-
-		// Transform Feedback buffer and VAO for rendering.
+		// Transform Feedback buffer and VAO for processing.
 		// Each frame we render to this one.
 		GLuint front_vertex_array = 0; // Binds process buffer. Used for processing.
 		GLuint front_process_buffer = 0; // Transform + color + custom data + userdata + velocity + flags. Only needed for processing.
-		GLuint front_instance_buffer = 0; // Transform + color + custom data. In packed format needed for rendering.
 
 		// VAO for transform feedback, contains last frame's data.
-		// Read from this one for particles process and then copy to last frame buffer.
+		// Read from this one for particles process.
 		GLuint back_vertex_array = 0; // Binds process buffer. Used for processing.
 		GLuint back_process_buffer = 0; // Transform + color + custom data + userdata + velocity + flags. Only needed for processing.
-		GLuint back_instance_buffer = 0; // Transform + color + custom data. In packed format needed for rendering.
 
-		uint64_t last_change = 0;
+		// Transform + color + custom data, in the packed format and in the order they are drawn. Written and then drawn.
+		GLuint instance_buffer = 0;
+		// The frame before's, for motion vectors: only made once a motion vector pass asks for it.
+		GLuint prev_instance_buffer = 0;
+
+		uint64_t last_change = 0; // The frame the instance buffer was last written in.
 
 		uint32_t instance_buffer_size_cache = 0;
 		uint32_t instance_buffer_stride_cache = 0;
 		uint32_t num_attrib_arrays_cache = 0;
 		uint32_t process_buffer_stride_cache = 0;
 
-		// Only ever copied to, holds last frame's instance data, then swaps with sort_buffer.
-		GLuint last_frame_buffer = 0;
-		bool last_frame_buffer_filled = false;
-		float last_frame_phase = 0.0;
+		// Reverse lifetime and view depth order: a copy of the process buffer the copy shader can pick particles from.
+		GLuint source_texture = 0;
+		uint32_t source_per_row = 0;
+		bool source_stale = true; // The process buffer has moved on since it was copied.
 
-		// The frame-before-last's instance buffer.
-		// Use this to copy data back for sorting or computing AABB.
-		GLuint sort_buffer = 0;
-		bool sort_buffer_filled = false;
-		float sort_buffer_phase = 0.0;
+		// View depth order. The positions come back a frame or more later, see `PositionReadback`.
+		LocalVector<float> sort_positions; // The newest that arrived, three a particle.
+		uint64_t sort_positions_version = 0;
+		GLuint sort_index_buffer = 0; // The order to draw in, from `sort_positions` and `sorted_axis`.
+		uint64_t sorted_version = 0;
+		Vector3 sorted_axis;
 
 		uint32_t userdata_count = 0;
 
@@ -254,8 +268,12 @@ private:
 	void _particles_process(Particles *p_particles, double p_delta);
 	void _particles_free_data(Particles *particles);
 	void _particles_update_buffers(Particles *particles);
-	void _particles_allocate_history_buffers(Particles *particles);
 	void _particles_update_instance_buffer(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
+	bool _particles_need_camera(const Particles *particles) const;
+	void _particles_copy_to_source_texture(Particles *particles);
+	void _particles_request_positions();
+	void _particles_poll_positions();
+	void _particles_sort_by_depth(Particles *particles, const Vector3 &p_axis);
 
 	template <typename T>
 	void _particles_reverse_lifetime_sort(Particles *particles);
@@ -267,9 +285,20 @@ private:
 
 		ParticlesCopyShaderGLES3 copy_shader;
 		RID copy_shader_version;
+		ParticlesSortKeysShaderGLES3 sort_keys_shader;
+		RID sort_keys_shader_version;
+		GLuint fetch_vertex_array = 0; // For the copy that fetches its particles: only the sort order, if any.
+		LocalVector<ParticleSortKey> sort_keys; // Scratch.
+		LocalVector<uint32_t> sort_order; // Scratch.
 	} particles_shader;
 
 	SelfList<Particles>::List particle_update_list;
+
+	PositionReadback position_readbacks[POSITION_READBACKS];
+	int readback_first = 0; // The oldest on its way.
+	int readback_pending = 0;
+	LocalVector<Particles *> position_requests; // This frame's view depth sorted systems.
+	LocalVector<float> position_scratch;
 
 	mutable RID_Owner<Particles, true> particles_owner;
 
@@ -395,18 +424,10 @@ public:
 	_FORCE_INLINE_ GLuint particles_get_gl_buffer(RID p_particles) {
 		Particles *particles = particles_owner.get_or_null(p_particles);
 
-		if ((particles->draw_order == RSE::PARTICLES_DRAW_ORDER_VIEW_DEPTH || particles->draw_order == RSE::PARTICLES_DRAW_ORDER_REVERSE_LIFETIME) && particles->sort_buffer_filled) {
-			return particles->sort_buffer;
-		}
-		return particles->back_instance_buffer;
+		return particles->instance_buffer;
 	}
 
-	_FORCE_INLINE_ GLuint particles_get_prev_gl_buffer(RID p_particles) {
-		Particles *particles = particles_owner.get_or_null(p_particles);
-		ERR_FAIL_NULL_V(particles, 0);
-
-		return particles->front_instance_buffer;
-	}
+	GLuint particles_get_prev_gl_buffer(RID p_particles);
 
 	_FORCE_INLINE_ uint64_t particles_get_last_change(RID p_particles) {
 		Particles *particles = particles_owner.get_or_null(p_particles);
