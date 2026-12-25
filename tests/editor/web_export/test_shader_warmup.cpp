@@ -35,6 +35,9 @@ TEST_FORCE_LINK(test_shader_warmup)
 #if defined(TOOLS_ENABLED) && defined(GLES3_ENABLED)
 
 #include "drivers/gles3/shader_warmup_gles3.h"
+#include "drivers/gles3/shaders/canvas.glsl.gen.h"
+#include "drivers/gles3/shaders/scene.glsl.gen.h"
+#include "servers/rendering/rendering_server_enums.h"
 
 #include "platform/web/export/web_renderer.h"
 
@@ -106,6 +109,56 @@ TEST_CASE("[WebExport][ShaderWarmup] Merging lists joins what a recording of the
 	CHECK(String(Dictionary(read[0])["shader"]) == "SceneShaderGLES3");
 	CHECK(PackedInt64Array(Dictionary(read[0])["programs"]).size() == 4);
 	CHECK(String(Dictionary(read[1])["shader"]) == "SkyShaderGLES3");
+}
+
+TEST_CASE("[WebExport][ShaderWarmup] A mark of the first frames survives a merge, and \"wait for all\" marks everything") {
+	Array scenes;
+	Dictionary first = version("SceneShaderGLES3", "aaa", { 0, 95, 0, 7 });
+	first["start"] = PackedByteArray({ 0, 1 });
+	scenes.push_back(first);
+	Array played;
+	Dictionary second = version("SceneShaderGLES3", "aaa", { 0, 95 });
+	second["start"] = PackedByteArray({ 1 });
+	played.push_back(second);
+	played.push_back(version("SkyShaderGLES3", "ccc", { 0, 2 })); // No marks: a list made before there were any.
+
+	Vector<PackedByteArray> lists;
+	lists.push_back(ShaderWarmupGLES3::make_list(scenes));
+	lists.push_back(ShaderWarmupGLES3::make_list(played));
+	const PackedByteArray merged = ShaderWarmupGLES3::merge_lists(lists);
+	CHECK(ShaderWarmupGLES3::count_programs(merged) == 3);
+	CHECK(ShaderWarmupGLES3::count_start_programs(merged) == 2);
+	CHECK(ShaderWarmupGLES3::count_start_programs(ShaderWarmupGLES3::merge_lists(lists, true)) == 3);
+}
+
+TEST_CASE("[WebExport][ShaderWarmup] A listed program is adjusted to the device that replays it") {
+	ShaderWarmupGLES3::DeviceTraits phone;
+	phone.depth_prepass = false;
+	phone.float_textures = false;
+	phone.positional_shadow_quality = RSE::SHADOW_QUALITY_HARD;
+	phone.directional_shadow_quality = RSE::SHADOW_QUALITY_SOFT_HIGH;
+
+	uint64_t canvas = CanvasShaderGLES3::DISABLE_LIGHTING;
+	CHECK(ShaderWarmupGLES3::filter_program("CanvasShaderGLES3", CanvasShaderGLES3::MODE_DEFAULT, canvas, phone));
+	CHECK(canvas == (CanvasShaderGLES3::DISABLE_LIGHTING | CanvasShaderGLES3::USE_RGBA_SHADOWS));
+	CHECK(ShaderWarmupGLES3::filter_program("CanvasShaderGLES3", CanvasShaderGLES3::MODE_DEFAULT, canvas, ShaderWarmupGLES3::DeviceTraits()));
+	CHECK(canvas == CanvasShaderGLES3::DISABLE_LIGHTING);
+
+	// The depth pre-pass goes where there is none; shadow casting stays.
+	uint64_t depth = SceneShaderGLES3::DISABLE_FOG;
+	CHECK_FALSE(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_DEPTH, depth, phone));
+	CHECK_FALSE(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_DEPTH_INSTANCING, depth, phone));
+	CHECK(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_DEPTH, depth, ShaderWarmupGLES3::DeviceTraits()));
+	uint64_t shadow = SceneShaderGLES3::RENDER_SHADOWS;
+	CHECK(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_DEPTH, shadow, phone));
+
+	// The shadow filter is this device's: omni and spot by the positional setting, the sun by the directional one.
+	uint64_t omni = SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::ADDITIVE_OMNI | SceneShaderGLES3::SHADOW_MODE_PCF_5;
+	CHECK(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_COLOR, omni, phone));
+	CHECK(omni == (SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::ADDITIVE_OMNI));
+	uint64_t sun = SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::SHADOW_MODE_PCF_5;
+	CHECK(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_COLOR, sun, phone));
+	CHECK(sun == (SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::SHADOW_MODE_PCF_13));
 }
 
 TEST_CASE("[WebExport][ShaderWarmup] Bytes that are not a list hold no programs") {

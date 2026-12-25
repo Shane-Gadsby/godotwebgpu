@@ -47,7 +47,7 @@ CFG
 		printf '[preset.0]\nname="web"\nplatform="Web"\nrunnable=true\nexport_filter="all_resources"\nexport_path=""\ninclude_filter=""\nexclude_filter=""\n\n'
 		printf '[preset.0.options]\ncustom_template/debug="%s"\ncustom_template/release="%s"\n' "$ZIP" "$ZIP"
 		printf 'custom_template/webgl_debug="%s"\ncustom_template/webgl_release="%s"\n' "$ZIP" "$ZIP"
-		printf 'variant/renderer=1\nvariant/extensions_support=false\nvariant/thread_support=false\nhtml/export_icon=false\n'
+		printf 'variant/renderer=1\nshader_warmup/compile_shaders_while_loading=false\nvariant/extensions_support=false\nvariant/thread_support=false\nhtml/export_icon=false\n'
 	} > "$P/export_presets.cfg"
 	run_editor "$OUT/import_$variant.log" "$P" --import || true
 	run_editor "$OUT/export_$variant.log" "$P" --export-release web "$OUT/$variant/index.html"

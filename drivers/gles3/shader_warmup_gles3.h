@@ -63,16 +63,34 @@ public:
 	static PackedByteArray get_record();
 	static Error save_record(const String &p_path);
 
+	// A list also says which programs the game's first frames bind: the export waits for those and compiles the rest
+	// behind the game. A recording marks what it binds in its first `START_FRAMES` drawn frames (the export's recorder
+	// plays the main scene first), and merging lists keeps a mark that any of them has.
+	static constexpr uint64_t START_FRAMES = 4;
+
+	// What differs between the machine a list was recorded on and the one that replays it.
+	struct DeviceTraits {
+		bool depth_prepass = true;
+		bool float_textures = true;
+		int positional_shadow_quality = 0;
+		int directional_shadow_quality = 0;
+	};
+	// Rewrites a listed program into the one this device will draw. False when the device never draws it.
+	static bool filter_program(const String &p_shader, uint32_t p_variant, uint64_t &r_specialization, const DeviceTraits &p_device);
+
 	// Lists. A file is a magic, a format version, the size and a Zstandard-compressed Variant; `merge_lists()` joins
 	// several (the union of their programs, in order), and `count_programs()` says how many programs a list holds
 	// (0 for bytes that are not a list).
-	static PackedByteArray merge_lists(const Vector<PackedByteArray> &p_lists);
+	// With `p_all_at_start`, every program is marked as one the game waits for.
+	static PackedByteArray merge_lists(const Vector<PackedByteArray> &p_lists, bool p_all_at_start = false);
 	// A list from its parts, for tests: an Array of Dictionaries with "shader" (the ShaderGLES3's name), "key", "payload" (a
-	// Dictionary of the version's code) and "programs" (a PackedInt64Array of variant, specialization pairs).
+	// Dictionary of the version's code), "programs" (a PackedInt64Array of variant, specialization pairs) and optionally
+	// "start" (a PackedByteArray, one for each pair: 1 for a program of the first frames).
 	static PackedByteArray make_list(const Array &p_versions);
 	// The same, read back.
 	static Array read_list(const PackedByteArray &p_list);
 	static int count_programs(const PackedByteArray &p_list);
+	static int count_start_programs(const PackedByteArray &p_list);
 
 	// Replaying.
 	static bool is_tracking() { return tracking; }
@@ -85,8 +103,16 @@ public:
 	// (`--gl-shader-warmup-inflight`, `--gl-shader-warmup-budget`, for measuring).
 	static inline uint32_t max_in_flight = 16;
 	static inline double frame_budget_ms = 6.0;
-	// Compiles for about `p_budget_ms`, then returns whether everything is done.
+	// Compiles for about `p_budget_ms`, then returns whether the game may start: the programs of its first frames are
+	// done. Further calls compile the others, a few at a time (`MAX_BEHIND_IN_FLIGHT`), until `is_complete()`.
 	static bool step(double p_budget_ms);
+	static constexpr uint32_t MAX_BEHIND_IN_FLIGHT = 2;
+	static bool is_behind() { return behind; }
+	static bool is_complete() { return !behind && !holding; }
+	// Gives up what has not been started (without a way to compile in parallel, each would stall a frame of the game, and
+	// is as well compiled when something first needs it).
+	static void drop_behind();
+	// The programs the game waits for, and how many of them are done.
 	static int get_total();
 	static int get_done();
 	// Frees what the recording and the replay hold (at shutdown: nothing here may outlive the engine's own allocators).
@@ -103,8 +129,14 @@ public:
 	static void miss_end(ShaderGLES3 *p_shader, uint32_t p_variant, uint64_t p_specialization, uint64_t p_begin);
 
 private:
+	static AHashMap<uint64_t, ShaderGLES3::Version::Specialization> &_programs_of(ShaderGLES3 *p_shader, ShaderGLES3::Version *p_version, uint32_t p_variant);
+	static void _start_job(uint32_t p_job);
+	static bool _finish_job(uint32_t p_job);
+
 	static inline bool recording = false;
 	static inline bool tracking = false;
+	static inline bool holding = false; // Programs the game waits for are left.
+	static inline bool behind = false; // It has started, and programs are left.
 };
 
 #endif // GLES3_ENABLED

@@ -28,7 +28,7 @@ if grep -q '^renderer/rendering_method.web=' "$P/project.godot"; then
 else
 	sed -i 's|^\[rendering\]|[rendering]\nrenderer/rendering_method.web="gl_compatibility"|' "$P/project.godot"
 fi
-FORK_OPTS='variant/renderer=1'
+FORK_OPTS=$'variant/renderer=1\nshader_warmup/compile_shaders_while_loading=false'
 [[ "${OFFICIAL:-0}" == 1 ]] && FORK_OPTS=''
 cat >"$P/export_presets.cfg" <<PRESET
 [preset.0]

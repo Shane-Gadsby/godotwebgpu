@@ -86,6 +86,8 @@ Options that matter, by what they do:
 | `vram_texture_compression/separate_packs` | `true` | each family in its own `<name>.textures_*.pck`; the page downloads the one the device can sample. No effect on an encrypted export |
 | `shader_baker/enabled` | `true` | convert shaders to WGSL at export time (WebGPU builds only) |
 | `shader_baker/separate_pack` | `true` | write them to `<name>.shaders.pck`. Off automatically with an encrypted pck |
+| `shader_warmup/compile_shaders_while_loading` | `true` | WebGL 2 builds: list the shaders the game uses and compile them as it loads. The export plays the scenes in a small window to make the list (needs a display; a headless export warns and goes on). Only the main scene's first frames are waited for |
+| `shader_warmup/wait_for_all_shaders` | `false` | with the above: do not start the game until every listed shader is compiled |
 | `rendering/occlusion_culling` | `true` | per-export switch; turn off to drop its CPU cost when little is hidden |
 | `html/canvas_resize_policy` | `2` Adaptive | Adaptive matches device pixels and lets stretch settings decide; Project scales the canvas to fit and blurs pixel art |
 | `html/fullscreen_on_first_tap` | `true` | touchscreens only |

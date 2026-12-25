@@ -30,6 +30,7 @@ export_path=""
 custom_template/release="${template}"
 variant/thread_support=false
 variant/renderer=1
+shader_warmup/compile_shaders_while_loading=false
 `);
 const site = path.join(out, "site");
 fs.rmSync(site, {recursive: true, force: true});

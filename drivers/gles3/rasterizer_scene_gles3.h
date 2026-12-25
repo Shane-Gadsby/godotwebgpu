@@ -829,7 +829,6 @@ private:
 	int32_t _get_light_pass_count(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data) const;
 	bool _can_draw_both_passes(const GeometryInstanceSurface *p_surf, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data) const;
 
-
 	// Size of the DrawDataBlock array in scene.glsl: 16000 bytes, within the 16384 every driver gives a uniform block.
 	static constexpr uint32_t MULTI_DRAW_MAX_DRAWS = 200;
 	static constexpr GLuint MULTI_DRAW_UNIFORM_LOCATION = 17;

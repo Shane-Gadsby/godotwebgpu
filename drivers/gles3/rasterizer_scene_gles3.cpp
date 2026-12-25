@@ -2451,6 +2451,10 @@ void RasterizerSceneGLES3::_render_shadow_multi_draws(uint64_t p_spec_constants,
 			continue;
 		}
 		if (!bound) {
+			// Still compiling: the casters are drawn one by one meanwhile (or wait there, as any draw does).
+			if (ShaderGLES3::hold_draws && !material_storage->shaders.scene_shader.version_is_ready(shader->version, variant, spec_constants)) {
+				break;
+			}
 			if (!material_storage->shaders.scene_shader.version_bind_shader(shader->version, variant, spec_constants)) {
 				GLES3::Config::get_singleton()->multi_draw_supported = false;
 				break;

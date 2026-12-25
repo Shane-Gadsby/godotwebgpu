@@ -52,7 +52,11 @@ const EXPECT_CHEAP = args.includes('--expect-cheap-builds');
 const EXPECT_BOUND = args.includes('--expect-only-bound');
 const EXPECT_NO_WAIT = args.includes('--expect-no-wait');
 const EXPECT_AHEAD = args.includes('--expect-compile-ahead');
-const COUNT_GL = EXPECT_CHEAP || EXPECT_BOUND || EXPECT_NO_WAIT || EXPECT_AHEAD || args.includes('--count-gl');
+const EXPECT_FIRST_SCENE = args.includes('--expect-first-scene');
+const EXPECT_DEVICE = args.includes('--expect-device-filter');
+// A browser without float colour buffers (many phones): the extension is hidden from the engine.
+const NO_FLOAT = EXPECT_DEVICE || args.includes('--no-float');
+const COUNT_GL = EXPECT_DEVICE || EXPECT_CHEAP || EXPECT_BOUND || EXPECT_NO_WAIT || EXPECT_AHEAD || args.includes('--count-gl');
 const TIMEOUT_MS = 180000;
 const KEPT_RESULT = /MODE_CUBEMAP|MODE_FILTER_RADIANCE|MODE_CUBE_TO|MODE_GAUSSIAN/;
 // Firefox's WebGL on Xvfb is Mesa's llvmpipe unless these find the card (they do not on every machine).
@@ -135,6 +139,20 @@ async function runOnce(variant, record) {
 	if (COUNT_GL) {
 		await page.addInitScript({ path: new URL('./gl_counters.js', import.meta.url).pathname });
 	}
+	if (NO_FLOAT) {
+		await page.addInitScript(() => {
+			const p = WebGL2RenderingContext.prototype;
+			const hidden = /color_buffer_(half_)?float|texture_float_linear|float_blend/;
+			const list = p.getSupportedExtensions;
+			p.getSupportedExtensions = function () {
+				return list.call(this).filter((name) => !hidden.test(name));
+			};
+			const get = p.getExtension;
+			p.getExtension = function (name) {
+				return hidden.test(name) ? null : get.call(this, name);
+			};
+		});
+	}
 	const lines = [];
 	const marks = { warmup: [] };
 	const t0 = Date.now();
@@ -172,6 +190,7 @@ async function runOnce(variant, record) {
 	const mem = processMemory(roots);
 	const glCounts = COUNT_GL ? await page.evaluate(() => window.__glCounts()) : null;
 	const neverDrawn = COUNT_GL ? await page.evaluate(() => window.__glNeverDrawn()) : null;
+	const linkedNames = COUNT_GL ? await page.evaluate(() => window.__glLinked()) : null;
 	const glWaits = COUNT_GL ? await page.evaluate(() => window.__glWaits()) : null;
 	const glLate = COUNT_GL ? await page.evaluate(() => window.__glLate()) : null;
 	const gpuAfter = gpuMemoryMiB();
@@ -200,6 +219,7 @@ async function runOnce(variant, record) {
 	if (glCounts) {
 		out.gl = glCounts;
 		out.never_drawn = neverDrawn;
+		out.linked = linkedNames;
 		out.waits = glWaits.waits;
 		out.late = glLate;
 	}
@@ -207,6 +227,16 @@ async function runOnce(variant, record) {
 	const overlap = lines.map((l) => l.match(/\[ShaderWarmup\] At most (\d+) programs compiling at once; longest hold of the main thread ([\d.]+) ms/)).find(Boolean);
 	if (warmed) {
 		out.warmup_ms = +warmed[1];
+	}
+	const counts = lines.map((l) => l.match(/\[ShaderWarmup\] Compiled (\d+) shader programs in \d+ ms before the game started \((\d+) already there, \d+ failed\), (\d+) left/)).find(Boolean);
+	const behind = lines.map((l) => l.match(/\[ShaderWarmup\] Compiled (\d+) more behind the game in (\d+) ms/)).find(Boolean);
+	if (counts) {
+		out.before_start = +counts[1];
+		out.left_behind = +counts[3];
+	}
+	if (behind) {
+		out.behind = +behind[1];
+		out.behind_ms = +behind[2];
 	}
 	if (overlap) {
 		out.peak_in_flight = +overlap[1];
@@ -337,13 +367,49 @@ if (EXPECT_BOUND) {
 			bad.push('no programs counted');
 		} else {
 			bad.push(...o.bind_errors);
-			const warmed = o.variant.startsWith('on');
+			const warmed = o.variant.startsWith('on') || o.variant === 'default';
 			if (!warmed && o.never_drawn.length) {
 				bad.push(`${o.never_drawn.length} of ${o.gl.linkProgram} programs linked and never drawn with`);
 			}
 		}
 		console.log(`${bad.length ? 'FAIL' : 'PASS'} only bound programs (${o.variant}): ${bad.join('; ') || `${o.gl.linkProgram} linked, ${o.never_drawn.length} not drawn`}`);
 		if (bad.length) {
+			process.exitCode = 1;
+		}
+	}
+}
+if (EXPECT_FIRST_SCENE) {
+	// Board task 854: the option is on for a preset that does not name it, the game starts with programs still to compile,
+	// and they are all compiled behind it.
+	for (const o of all) {
+		if (o.variant === 'off' || o.variant === 'base') {
+			continue;
+		}
+		let bad = '';
+		if (o.before_start === undefined) {
+			bad = 'no warm-up, or it did not say what it left for behind the game';
+		} else if (!o.parallel_extension) {
+			console.log(`SKIP first scene (${o.variant}): this browser has no KHR_parallel_shader_compile`);
+			continue;
+		} else if (!o.left_behind) {
+			bad = 'the game waited for every listed program';
+		} else if (o.behind === undefined) {
+			bad = `${o.left_behind} programs left behind the game never finished`;
+		}
+		console.log(`${bad ? 'FAIL' : 'PASS'} first scene (${o.variant}): ${bad || `${o.before_start} before the game, ${o.behind} of ${o.left_behind} behind it in ${o.behind_ms} ms`}`);
+		if (bad) {
+			process.exitCode = 1;
+		}
+	}
+}
+if (EXPECT_DEVICE) {
+	// Board task 854: a list recorded with float colour buffers, replayed without them, builds the RGBA 2D shadow programs.
+	for (const o of all) {
+		const canvas = (o.linked || []).filter((name) => name.includes('CanvasData'));
+		const bad = canvas.filter((name) => !name.includes('USE_RGBA_SHADOWS'));
+		const ok = canvas.length && !bad.length && !o.error;
+		console.log(`${ok ? 'PASS' : 'FAIL'} device filter (${o.variant}): ${bad.length} of ${canvas.length} canvas programs built for float colour buffers`);
+		if (!ok) {
 			process.exitCode = 1;
 		}
 	}
