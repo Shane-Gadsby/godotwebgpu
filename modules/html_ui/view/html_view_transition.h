@@ -240,6 +240,7 @@ public:
 	// A transition's types changed: the selectors that read them restyle.
 	void types_changed(HtmlView &p_view, HtmlViewTransition *p_transition);
 	// After each update: places the snapshots, ends the transition when its pseudo-elements stopped animating.
+	bool needs_tick() const { return active || queued || reveal_due || !orphans.is_empty(); }
 	void tick(HtmlView &p_view);
 	// A page is about to replace the one the view shows (HtmlView.load_html_string()). When both opt in with `@view-transition { navigation: auto }`
 	// the old page is captured now and held on screen; navigation_commit(), after the new page's first update, captures it and animates.

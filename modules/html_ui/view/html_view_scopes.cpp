@@ -34,6 +34,7 @@
 #include "../dom/html_message.h"
 #include "../dom/html_parser.h"
 #include "../paint/display_list_builder.h"
+#include "html_deprecation.h"
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
@@ -537,9 +538,9 @@ bool HtmlView::_spatial_impl(Direction p_direction, bool &r_trapped) {
 	// nav-up, nav-down, nav-left, nav-right: the author's answer for this element and direction replaces the guess. A target that is
 	// missing, hidden, disabled or inert (a modal is open) is no answer: the direction goes on by position.
 	if (const ComputedStyle *fs = _style_of(f)) {
-		const StringName &to = fs->rare().nav_target.v[p_direction];
+		const StringName &to = fs->scroll_anchor().nav_target.v[p_direction];
 		if (to != StringName()) {
-			const NodeId target = dom.get_element_by_id(to);
+			const NodeId target = dom.get_referenced_element(f, to);
 			if (target != INVALID_NODE && target != f && candidates.find(target) >= 0) {
 				const NodeId entered = _entry_redirect(f, target);
 				_set_focus(entered, true);
@@ -950,8 +951,8 @@ float HtmlView::_hold_duration_of(NodeId p_node) const {
 		return 0.0f;
 	}
 	const ComputedStyle *st = _style_of(p_node);
-	if (st && st->hold_duration > 0.0f) {
-		return st->hold_duration;
+	if (st && st->game().hold_duration > 0.0f) {
+		return st->game().hold_duration;
 	}
 	const String *attr = dom.get_attribute(p_node, sn().hold_duration);
 	if (attr) {
@@ -1160,7 +1161,8 @@ void HtmlView::_sync_device() {
 		const bool first = emitted_device < 0;
 		emitted_device = (int)device;
 		emitted_family = (int)HtmlInputDevice::get_family();
-		if (!first) {
+		if (!first && has_connections(SNAME("input_device_changed"))) {
+			HtmlUI::warn_deprecated("HtmlView.input_device_changed", "the HtmlUI.input_device_changed signal");
 			emit_signal(SNAME("input_device_changed"), HtmlInputDevice::device_name(device), HtmlInputDevice::family_name(HtmlInputDevice::get_family()));
 		}
 	}

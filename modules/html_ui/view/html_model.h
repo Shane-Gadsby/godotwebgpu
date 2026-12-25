@@ -33,6 +33,8 @@
 #include "core/object/ref_counted.h"
 #include "core/string/string_name.h"
 
+#include "modules/html_ui/view/html_deprecation.h"
+
 // A model that tells the page when one of its properties changes (task 654). A script that extends it marks its variables
 // `@observable` (or the whole script, `@observable` before `extends`): the compiler then gives each of them a setter that calls
 // notify_property(), so `gold += 10` updates the bindings that read `gold` and nothing else, with no notify_changed().
@@ -45,4 +47,11 @@ protected:
 public:
 	// Tells every page that reads this model that p_name changed: the bindings that read it are evaluated again.
 	void notify_property(const StringName &p_name);
+
+public:
+	// Deprecated names (html_deprecation.h).
+	void _deprecated_notify_property(const StringName &p_name) {
+		HtmlUI::warn_deprecated("HtmlModel.notify_property()", "notify_changed()");
+		notify_property(p_name);
+	}
 };

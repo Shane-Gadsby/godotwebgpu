@@ -217,15 +217,15 @@ func test_a_disabled_button_looks_disabled_whatever_its_variation_in_every_style
 		var plain := view.query_selector("#settings")
 		var primary := view.query_selector("#resume")
 		var danger := view.query_selector("#menu")
-		var enabled_primary := view.get_computed_style(primary, "background-color")
-		_check(enabled_primary != view.get_computed_style(plain, "background-color"), "%s: an enabled primary button has no accent of its own" % style)
+		var enabled_primary := primary.get_computed_style("background-color")
+		_check(enabled_primary != plain.get_computed_style("background-color"), "%s: an enabled primary button has no accent of its own" % style)
 		for e in [plain, primary, danger]:
 			e.set_attribute("disabled", "")
 		ui.settle()
 		for property in ["background-color", "border-top-color", "color", "box-shadow"]:
-			var expected: String = view.get_computed_style(plain, property)
-			_eq(view.get_computed_style(primary, property), expected, "%s: a disabled primary button's %s is a disabled button's" % [style, property])
-			_eq(view.get_computed_style(danger, property), expected, "%s: a disabled danger button's %s is a disabled button's" % [style, property])
+			var expected: String = plain.get_computed_style(property)
+			_eq(primary.get_computed_style(property), expected, "%s: a disabled primary button's %s is a disabled button's" % [style, property])
+			_eq(danger.get_computed_style(property), expected, "%s: a disabled danger button's %s is a disabled button's" % [style, property])
 		_drain(ui)
 		_runner.host.remove_child(view)
 		view.queue_free()
@@ -259,8 +259,8 @@ func test_a_focusable_scroll_region_shows_a_focus_ring_in_every_style() -> void:
 		# With a row active the row has the ring, as before.
 		_tree_focus_first_row(tree_ui)
 		var rows := tree_view.query_selector_all(".ui-tree-row")
-		var ring: String = tree_view.get_computed_style(rows[0], "box-shadow")
-		_check(ring != "none" and ring != tree_view.get_computed_style(rows[1], "box-shadow"), "%s: the active row has no focus ring ('%s')" % [style, ring])
+		var ring: String = rows[0].get_computed_style("box-shadow")
+		_check(ring != "none" and ring != rows[1].get_computed_style("box-shadow"), "%s: the active row has no focus ring ('%s')" % [style, ring])
 	_kit.set_style("")
 
 
@@ -268,10 +268,10 @@ func test_a_focusable_scroll_region_shows_a_focus_ring_in_every_style() -> void:
 func _assert_focus_ring(view: HtmlView, ui: HtmlUITester, element: HtmlElement, what: String) -> void:
 	view.set_forced_state(element, false, false, false)
 	ui.settle()
-	var rest: String = view.get_computed_style(element, "box-shadow")
+	var rest: String = element.get_computed_style("box-shadow")
 	view.set_forced_state(element, false, false, true)
 	ui.settle()
-	var focused: String = view.get_computed_style(element, "box-shadow")
+	var focused: String = element.get_computed_style("box-shadow")
 	view.set_forced_state(element, false, false, false)
 	_check(focused != rest and focused != "none" and not focused.is_empty(), "%s: no focus ring (box-shadow at rest '%s', focused '%s')" % [what, rest, focused])
 
@@ -316,8 +316,8 @@ func _ring_of(target: Dictionary) -> Dictionary:
 	view.set_forced_state(element, false, false, true)
 	ui.settle()
 	var ring := {
-		"shadow": String(view.get_computed_style(element, "box-shadow")), "style": String(view.get_computed_style(element, "outline-style")),
-		"offset": String(view.get_computed_style(element, "outline-offset")), "radius": String(view.get_computed_style(element, "border-top-left-radius")),
+		"shadow": String(element.get_computed_style("box-shadow")), "style": String(element.get_computed_style("outline-style")),
+		"offset": String(element.get_computed_style("outline-offset")), "radius": String(element.get_computed_style("border-top-left-radius")),
 	}
 	view.set_forced_state(element, false, false, false)
 	return ring
@@ -414,13 +414,13 @@ func test_a_game_sheet_after_the_kits_under_a_preset_restyles_a_ring() -> void:
 		var body := _tree_body(ui)
 		view.set_forced_state(body, false, false, true)
 		ui.settle()
-		var shadow := String(view.get_computed_style(body, "box-shadow"))
+		var shadow := String(body.get_computed_style("box-shadow"))
 		_check(shadow.contains("255, 0, 0") and shadow.contains("5px"), "%s: a token set on body restyles the tree's ring ('%s')" % [style, shadow])
 		view.set_forced_state(body, false, false, false)
 		var hcell := view.query_selector(".ui-tree-hcell")
 		view.set_forced_state(hcell, false, false, true)
 		ui.settle()
-		_eq(String(view.get_computed_style(hcell, "box-shadow")), "none", "%s: a rule after the kit's hides the header cell's ring" % style)
+		_eq(String(hcell.get_computed_style("box-shadow")), "none", "%s: a rule after the kit's hides the header cell's ring" % style)
 		view.set_forced_state(hcell, false, false, false)
 		_drain(ui)
 
@@ -648,7 +648,7 @@ func _bind_button(ui: HtmlUITester, action: String, slot: String) -> String:
 
 
 func _binding_text(ui: HtmlUITester, action: String, slot: String) -> String:
-	return ui.query(_bind_button(ui, action, slot)).text_content
+	return ui.query_selector(_bind_button(ui, action, slot)).text_content
 
 
 func test_remap_keyboard_through_the_screen() -> void:
@@ -748,7 +748,7 @@ func test_remap_conflict_swap_replace_and_cancel() -> void:
 	ui.click("#conflict-replace")
 	_eq(_binding_text(ui, "interact", "keyboard"), "E", "Interact after Replace")
 	_eq(_binding_text(ui, "jump", "keyboard"), "Unbound", "Jump after Replace")
-	_check(ui.query("ui-rebind[action=jump] button[data-slot=keyboard]").has_class("-unbound"), "the unbound button has no class")
+	_check(ui.query_selector("ui-rebind[action=jump] button[data-slot=keyboard]").has_class("-unbound"), "the unbound button has no class")
 	_drain(ui)
 	# Actions of another context do not clash: a menu action may share a key with a game one.
 	_kit.input.configure([{"action": "jump", "label": "Jump"}, {"action": "interact", "label": "Interact", "context": "menu"}])
@@ -1077,23 +1077,23 @@ func test_accessibility_settings_change_what_the_screens_draw() -> void:
 	var view := await _open("main_menu")
 	var ui := _tester(view)
 	var title := view.query_selector("#game-title")
-	var size_before := float(view.get_computed_style(title, "font-size").trim_suffix("px"))
+	var size_before := float(title.get_computed_style("font-size").trim_suffix("px"))
 	var height_before := ui.get_rect("#continue").size.y
 	_kit.settings.set_value("access/text_scale", 1.5)
 	ui.settle()
-	var size_after := float(view.get_computed_style(title, "font-size").trim_suffix("px"))
+	var size_after := float(title.get_computed_style("font-size").trim_suffix("px"))
 	_check(absf(size_after / size_before - 1.5) < 0.02, "the title grew %.2f times for a text scale of 1.5 (%f -> %f)" % [size_after / size_before, size_before, size_after])
 	_check(ui.get_rect("#continue").size.y > height_before, "the buttons did not grow with the text")
 	# Reduced motion turns the screen transitions off.
 	var moving := view.query_selector(".ui-screen > *")
-	_check(not view.get_computed_style(moving, "transition-duration").begins_with("0s"), "the screen's content has no transition to turn off: " + view.get_computed_style(moving, "transition-duration"))
+	_check(not moving.get_computed_style("transition-duration").begins_with("0s"), "the screen's content has no transition to turn off: " + moving.get_computed_style("transition-duration"))
 	_kit.settings.set_value("access/text_scale", 1.0)
 	_kit.settings.set_value("access/reduced_motion", 2)
 	ui.settle()
-	_check(view.get_computed_style(moving, "transition-duration").begins_with("0"), "reduced motion left the content's transition on: " + view.get_computed_style(moving, "transition-duration"))
+	_check(moving.get_computed_style("transition-duration").begins_with("0"), "reduced motion left the content's transition on: " + moving.get_computed_style("transition-duration"))
 	_kit.settings.set_value("access/reduced_motion", 1)
 	ui.settle()
-	_check(not view.get_computed_style(moving, "transition-duration").begins_with("0s"), "motion did not come back")
+	_check(not moving.get_computed_style("transition-duration").begins_with("0s"), "motion did not come back")
 	_drain(ui)
 
 
@@ -1128,14 +1128,14 @@ func test_hud_shows_what_the_game_tells_it_and_never_takes_input() -> void:
 	_check(view.mouse_filter == Control.MOUSE_FILTER_IGNORE, "the HUD takes the mouse")
 	view.set_meter("health", 20, 100)
 	ui.settle()
-	_eq(ui.query("#health .ui-meter-numbers").text_content, "20 / 100", "the meter's numbers")
-	_check(ui.query("#health").has_class("-low"), "a meter under a quarter is not marked low")
+	_eq(ui.query_selector("#health .ui-meter-numbers").text_content, "20 / 100", "the meter's numbers")
+	_check(ui.query_selector("#health").has_class("-low"), "a meter under a quarter is not marked low")
 	var fill := ui.get_rect("#health .ui-meter-fill").size.x
 	var track := ui.get_rect("#health .ui-meter-track").size.x
 	_check(absf(fill / (track - 2.0) - 0.2) < 0.05, "the fill is %f of the track, expected 0.2" % (fill / track))
 	view.set_meter("health", 100, 100)
 	ui.settle()
-	_check(not ui.query("#health").has_class("-low"), "a full meter is marked low")
+	_check(not ui.query_selector("#health").has_class("-low"), "a full meter is marked low")
 	view.set_objective("Reach the lighthouse")
 	_check(ui.assert_shown_text("#objective", "Reach the lighthouse"), "objective")
 	view.set_ammo(7, 42)
@@ -1147,17 +1147,17 @@ func test_hud_shows_what_the_game_tells_it_and_never_takes_input() -> void:
 	_check(ui.assert_visible("#interact", false), "the interact prompt did not hide")
 	view.set_hotbar([{"icon": "S", "name": "Sword"}, {"icon": "P", "count": 3}], 1)
 	ui.settle()
-	_eq(ui.query_all("#hotbar li").size(), 2, "hotbar slots")
-	_check(ui.query("#hotbar li:nth-of-type(2)").has_class("-selected"), "the selected slot")
+	_eq(ui.query_selector_all("#hotbar li").size(), 2, "hotbar slots")
+	_check(ui.query_selector("#hotbar li:nth-of-type(2)").has_class("-selected"), "the selected slot")
 	# An icon that is a path is an image (and its name is only what the game gives), a letter stays text.
 	view.set_hotbar([{"icon": "res://tests/art/icon.svg", "name": "Axe"}, {"icon": "S"}, {"icon": "res://tests/art/icon.svg"}], 0)
 	ui.settle()
-	_eq(ui.query_all("#hotbar li img").size(), 2, "hotbar images")
-	_eq(ui.query("#hotbar li:nth-of-type(1)").get_attribute("aria-label"), "Axe", "the image slot's name")
-	_eq(ui.query("#hotbar li:nth-of-type(2)").get_attribute("aria-label"), "S", "a text icon names itself")
-	_eq(ui.query("#hotbar li:nth-of-type(3)").get_attribute("aria-label"), "", "an image with no name has none")
+	_eq(ui.query_selector_all("#hotbar li img").size(), 2, "hotbar images")
+	_eq(ui.query_selector("#hotbar li:nth-of-type(1)").get_attribute("aria-label"), "Axe", "the image slot's name")
+	_eq(ui.query_selector("#hotbar li:nth-of-type(2)").get_attribute("aria-label"), "S", "a text icon names itself")
+	_eq(ui.query_selector("#hotbar li:nth-of-type(3)").get_attribute("aria-label"), "", "an image with no name has none")
 	ui.settle()
-	_check(ui.query("#hotbar li:nth-of-type(1) img").get_bounding_rect().size.x > 10.0, "the hotbar image has no size: it did not load")
+	_check(ui.query_selector("#hotbar li:nth-of-type(1) img").get_bounding_rect().size.x > 10.0, "the hotbar image has no size: it did not load")
 	# Notifications expire and the oldest goes when there are too many.
 	for i in 6:
 		view.notify("Line %d" % i)
@@ -1165,7 +1165,7 @@ func test_hud_shows_what_the_game_tells_it_and_never_takes_input() -> void:
 	view._process(view.NOTIFICATION_SECONDS + 1.0)
 	ui.settle()
 	_eq(view.get_notification_count(), 0, "notifications after they expire")
-	_eq(ui.query_all("#feed li").size(), 0, "feed items after they expire")
+	_eq(ui.query_selector_all("#feed li").size(), 0, "feed items after they expire")
 	_drain(ui)
 
 
@@ -1185,22 +1185,22 @@ func test_inventory_selects_by_focus_and_acts_on_the_selection() -> void:
 		{"id": "pelt", "name": "Wolf pelt", "category": "material", "count": 2, "droppable": false, "icon": "res://tests/art/icon.svg"},
 	])
 	ui.settle()
-	_eq(ui.query_all(".ui-slot .icon img").size(), 1, "an item whose icon is a path shows an image")
+	_eq(ui.query_selector_all(".ui-slot .icon img").size(), 1, "an item whose icon is a path shows an image")
 	_check(ui.assert_text("#gold", "250"), "gold")
-	_eq(ui.query_all(".ui-slot[data-id]").size(), 3, "item slots")
-	_check(ui.query_all(".ui-slot.-empty").size() >= 20, "empty slots fill the grid")
+	_eq(ui.query_selector_all(".ui-slot[data-id]").size(), 3, "item slots")
+	_check(ui.query_selector_all(".ui-slot.-empty").size() >= 20, "empty slots fill the grid")
 	_check(ui.assert_shown_text("#item-name", "Iron sword"), "the first item is selected")
 	_check(ui.assert_shown_text("#item-stats li", "Damage12"), "stats")
-	_check(not ui.query("#equip").has_attribute("disabled"), "Equip is disabled for a weapon")
-	_check(ui.query("#use").has_attribute("disabled"), "Use is enabled for a sword")
+	_check(not ui.query_selector("#equip").has_attribute("disabled"), "Equip is disabled for a weapon")
+	_check(ui.query_selector("#use").has_attribute("disabled"), "Use is enabled for a sword")
 	# Moving the focus to a slot selects it, so a gamepad browses the details.
 	ui.focus(".ui-slot[data-id=potion]")
 	_check(ui.assert_shown_text("#item-name", "Potion"), "focus did not select the potion")
-	_check(not ui.query("#use").has_attribute("disabled") and ui.query("#equip").has_attribute("disabled"), "buttons for a consumable")
+	_check(not ui.query_selector("#use").has_attribute("disabled") and ui.query_selector("#equip").has_attribute("disabled"), "buttons for a consumable")
 	_check(ui.click("#use"), "click Use")
 	_eq(used, ["potion"], "item_used")
 	ui.focus(".ui-slot[data-id=pelt]")
-	_check(ui.query("#drop").has_attribute("disabled"), "a quest item can be dropped")
+	_check(ui.query_selector("#drop").has_attribute("disabled"), "a quest item can be dropped")
 	ui.focus(".ui-slot[data-id=sword]")
 	ui.click("#equip")
 	ui.click("#drop")
@@ -1208,8 +1208,8 @@ func test_inventory_selects_by_focus_and_acts_on_the_selection() -> void:
 	_eq(dropped, ["sword"], "item_dropped")
 	# Categories filter the grid, and the shoulder buttons step through them.
 	_check(ui.click("[data-category=consumable]"), "click a category")
-	_eq(ui.query_all(".ui-slot[data-id]").size(), 1, "slots in a category")
-	_check(ui.query("[data-category=consumable]").get_attribute("aria-selected") == "true", "the tab is not marked selected")
+	_eq(ui.query_selector_all(".ui-slot[data-id]").size(), 1, "slots in a category")
+	_check(ui.query_selector("[data-category=consumable]").get_attribute("aria-selected") == "true", "the tab is not marked selected")
 	_push(InputEventAction.new())
 	var next := InputEventJoypadButton.new()
 	next.button_index = JOY_BUTTON_RIGHT_SHOULDER
@@ -1220,7 +1220,7 @@ func test_inventory_selects_by_focus_and_acts_on_the_selection() -> void:
 	view.set_items([])
 	ui.settle()
 	_check(ui.assert_visible("#empty"), "an empty category shows no message")
-	_check(ui.query("#use").has_attribute("disabled") and ui.query("#drop").has_attribute("disabled"), "buttons with nothing selected")
+	_check(ui.query_selector("#use").has_attribute("disabled") and ui.query_selector("#drop").has_attribute("disabled"), "buttons with nothing selected")
 	_drain(ui)
 
 
@@ -1250,7 +1250,7 @@ func test_dialogue_types_out_asks_and_finishes() -> void:
 	view.advance()
 	view.advance()
 	_check(ui.assert_shown_text("#text", "Will you carry it?"), "second line")
-	_eq(ui.query_all("[data-choice]").size(), 2, "replies")
+	_eq(ui.query_selector_all("[data-choice]").size(), 2, "replies")
 	_check(ui.assert_visible("#advance", false), "the continue prompt shows while replies wait")
 	_check(ui.assert_focused("[data-choice=\"0\"]"), "the first reply has no focus")
 	# A reply can be chosen by its number.
@@ -1311,15 +1311,15 @@ func test_talk_box_plays_a_talk_file() -> void:
 	_check(ui.assert_visible(".ui-talk"), "the box does not show while a line is said")
 	_check(ui.assert_shown_text("#speaker", "Marra"), "speaker")
 	_check(ui.assert_shown_text("#text", "Will you carry it?"), "the line")
-	_eq(ui.query(".ui-talk").get_attribute("data-mood"), "hopeful", "the mood is an attribute of the page")
+	_eq(ui.query_selector(".ui-talk").get_attribute("data-mood"), "hopeful", "the mood is an attribute of the page")
 	_check(ui.exists("#portrait img"), "the speaker's portrait")
 	_check(ui.assert_visible("#advance"), "the continue prompt shows on a line")
 	view.advance()
 	ui.settle()
-	_eq(ui.query_all(".dlg-choice").size(), 2, "choices")
+	_eq(ui.query_selector_all(".dlg-choice").size(), 2, "choices")
 	_check(ui.assert_visible("#advance", false), "the continue prompt shows while choices wait")
-	_check(ui.query_all(".dlg-choice")[1].get_attribute("aria-disabled") == "true", "a locked choice says it is disabled, and stays focusable to be read")
-	_check(ui.query(".dlg-reason").get_text_content() == "Costs 3 coins", "its reason shows")
+	_check(ui.query_selector_all(".dlg-choice")[1].get_attribute("aria-disabled") == "true", "a locked choice says it is disabled, and stays focusable to be read")
+	_check(ui.query_selector(".dlg-reason").get_text_content() == "Costs 3 coins", "its reason shows")
 	await _runner.process_frame
 	ui.settle()
 	_check(ui.assert_focused(".dlg-choice"), "the first choice has the focus")
@@ -1327,8 +1327,8 @@ func test_talk_box_plays_a_talk_file() -> void:
 	ui.settle()
 	_eq(quest["lantern"], "carried", "set reached what the game passed in")
 	_check(ui.assert_shown_text("#text", "Then take it, and mind the wick."), "the answer's line")
-	_check(ui.query("#text b") != null, "[b] became bold markup")
-	_eq(ui.query_all(".dlg-choice").size(), 0, "no choices once one is taken")
+	_check(ui.query_selector("#text b") != null, "[b] became bold markup")
+	_eq(ui.query_selector_all(".dlg-choice").size(), 0, "no choices once one is taken")
 	view.advance()
 	ui.settle()
 	_eq(ended[0], "end", "finished")
@@ -1366,7 +1366,7 @@ func test_talk_box_copes_with_long_pseudo_localised_text() -> void:
 	_check(text_rect.end.y <= viewport.y + 0.5 and text_rect.end.x <= r.end.x + 0.5, "the text stays inside the box: %s in %s" % [str(text_rect), str(r)])
 	view.advance()
 	ui.settle()
-	_eq(ui.query_all(".dlg-choice").size(), 1, "the choice shows")
+	_eq(ui.query_selector_all(".dlg-choice").size(), 1, "the choice shows")
 	var choice_rect := ui.get_rect(".dlg-choice")
 	_check(choice_rect.end.x <= viewport.x + 0.5 and choice_rect.end.y <= viewport.y + 0.5, "the long choice stays on the screen: %s" % str(choice_rect))
 	view.pseudo_localisation = DialogueLocalisation.PSEUDO_OFF
@@ -1432,12 +1432,12 @@ func test_every_talk_template_plays_a_conversation_by_itself() -> void:
 		ui.settle()
 		_check(ui.assert_visible(".dlg"), "%s: shows while a line is said" % screen)
 		_check(ui.assert_shown_text("#text", "The lantern is failing."), "%s: the line" % screen)
-		_eq(ui.query(".dlg").get_attribute("data-speaker"), "marra", "%s: the speaker is an attribute of the page" % screen)
-		_eq(ui.query(".dlg").get_attribute("data-mood"), "tired", "%s: so is the mood" % screen)
+		_eq(ui.query_selector(".dlg").get_attribute("data-speaker"), "marra", "%s: the speaker is an attribute of the page" % screen)
+		_eq(ui.query_selector(".dlg").get_attribute("data-mood"), "tired", "%s: so is the mood" % screen)
 		view.advance()
 		view.advance()
 		ui.settle()
-		var choices := ui.query_all(".dlg-choice")
+		var choices := ui.query_selector_all(".dlg-choice")
 		_eq(choices.size(), 3, "%s: the replies that can show (the keeper is hidden)" % screen)
 		if choices.size() == 3:
 			_check(not choices[0].has_attribute("aria-disabled"), "%s: an open reply is not marked disabled" % screen)
@@ -1450,11 +1450,11 @@ func test_every_talk_template_plays_a_conversation_by_itself() -> void:
 		_check(ui.assert_focused(".dlg-choice"), "%s: the first reply has the focus" % screen)
 		_push(_key_event(KEY_3))
 		ui.settle()
-		_check(ui.query_all(".dlg-choice").size() == 3, "%s: a locked reply cannot be taken by its number" % screen)
+		_check(ui.query_selector_all(".dlg-choice").size() == 3, "%s: a locked reply cannot be taken by its number" % screen)
 		_push(_key_event(KEY_2))
 		ui.settle()
 		_check(ui.assert_shown_text("#text", "Then it goes dark with me."), "%s: the reply took the conversation on" % screen)
-		_eq(ui.query_all(".dlg-choice").size(), 0, "%s: no replies once one is taken" % screen)
+		_eq(ui.query_selector_all(".dlg-choice").size(), 0, "%s: no replies once one is taken" % screen)
 		view.stop()
 		ui.settle()
 		_check(ui.assert_visible(".dlg", false), "%s: gone when the conversation ends" % screen)
@@ -1486,7 +1486,7 @@ func test_talk_page_needs_no_script_with_a_bare_runner_as_its_model() -> void:
 		_check(ui.assert_shown_text("#text", "Will you carry it?"), "%s: a click on the line goes on" % page)
 		runner.advance()
 		ui.settle()
-		_eq(ui.query_all(".dlg-choice").size(), 3, "%s: replies" % page)
+		_eq(ui.query_selector_all(".dlg-choice").size(), 3, "%s: replies" % page)
 		ui.click(".dlg-choice")
 		ui.settle()
 		_eq(context["Quest"]["lantern"], "carried", "%s: a click on a reply took it, and set reached the game" % page)
@@ -1567,20 +1567,20 @@ func test_talk_novel_puts_speakers_on_a_stage_with_moods_auto_skip_and_a_backlog
 	])
 	_eq(view.play(talk, "start"), OK, "play")
 	ui.settle()
-	_eq(ui.query_all(".dlg-sprite").size(), 1, "one on stage")
-	_check(ui.query(".dlg-sprite").has_class("speaking") and ui.query(".dlg-sprite").get_attribute("data-side") == "left", "the speaker is on their side, bright")
+	_eq(ui.query_selector_all(".dlg-sprite").size(), 1, "one on stage")
+	_check(ui.query_selector(".dlg-sprite").has_class("speaking") and ui.query_selector(".dlg-sprite").get_attribute("data-side") == "left", "the speaker is on their side, bright")
 	view.advance()
 	ui.settle()
-	_eq(ui.query_all(".dlg-sprite").size(), 2, "two on stage")
-	_check(ui.query('.dlg-sprite[data-side="right"]').has_class("speaking") and not ui.query('.dlg-sprite[data-side="left"]').has_class("speaking"), "the one who speaks is bright, the other dims")
+	_eq(ui.query_selector_all(".dlg-sprite").size(), 2, "two on stage")
+	_check(ui.query_selector('.dlg-sprite[data-side="right"]').has_class("speaking") and not ui.query_selector('.dlg-sprite[data-side="left"]').has_class("speaking"), "the one who speaks is bright, the other dims")
 	view.advance()
 	ui.settle()
-	_eq(ui.query('.dlg-sprite[data-side="left"]').get_attribute("data-mood"), "afraid", "the sprite follows the mood")
+	_eq(ui.query_selector('.dlg-sprite[data-side="left"]').get_attribute("data-mood"), "afraid", "the sprite follows the mood")
 	_eq(view.history.size(), 3, "the history keeps what was said")
-	_eq(ui.query_all("#log .dlg-msg").size(), 3, "the backlog lists it")
+	_eq(ui.query_selector_all("#log .dlg-msg").size(), 3, "the backlog lists it")
 	view.advance()
 	ui.settle()
-	_eq(ui.query_all(".dlg-sprite").size(), 1, "cue stage exit takes Sven off")
+	_eq(ui.query_selector_all(".dlg-sprite").size(), 1, "cue stage exit takes Sven off")
 	_check(ui.assert_visible(".dlg-choice"), "the reply shows")
 	ui.click("#log-button")
 	ui.settle()
@@ -1614,10 +1614,10 @@ func test_talk_wheel_places_replies_round_a_hub_and_follows_the_stick() -> void:
 	view.advance()
 	view.advance()
 	ui.settle()
-	var items := ui.query_all(".dlg-choices > li")
+	var items := ui.query_selector_all(".dlg-choices > li")
 	_eq(items.size(), 4, "four replies")
-	_eq(ui.query(".dlg-choices").get_attribute("data-n"), "4", "the list says how many")
-	var hub := ui.query(".dlg-hub").get_transformed_bounding_rect().get_center()
+	_eq(ui.query_selector(".dlg-choices").get_attribute("data-n"), "4", "the list says how many")
+	var hub := ui.query_selector(".dlg-hub").get_transformed_bounding_rect().get_center()
 	var centres: Array[Vector2] = []
 	for i in items.size():
 		centres.append(items[i].get_transformed_bounding_rect().get_center())
@@ -1659,7 +1659,7 @@ func test_talk_subtitles_go_on_by_themselves_and_a_timed_reply_takes_the_fallbac
 	_eq(view.play(talk, "shout_from_boat", {"Harbour": {"noise": 0}}), OK, "a bark node")
 	ui.settle()
 	_eq(view.dialogue.speaker_id, "skipper", "the first line")
-	_check(ui.query("#speaker").get_text_content() == "Skipper", "the cast file's name is shown: %s" % ui.query("#speaker").get_text_content())
+	_check(ui.query_selector("#speaker").get_text_content() == "Skipper", "the cast file's name is shown: %s" % ui.query_selector("#speaker").get_text_content())
 	view._process(0.3)
 	_eq(view.dialogue.speaker_id, "skipper", "a line is read before it goes")
 	for i in 40:
@@ -1716,8 +1716,8 @@ func test_talk_chat_types_then_delivers_follows_the_newest_and_waits_when_read_b
 	_eq(view.history.size(), 2, "the second arrived")
 	_check(view.el("typing").has_attribute("hidden"), "no dots while it is the player's turn")
 	_check(view.dialogue.has_choices, "the replies wait")
-	_eq(ui.query_all("#log .dlg-msg").size(), 2, "both are rows of the log")
-	_eq(ui.query_all("#log .dlg-msg")[0].get_attribute("data-side"), "left", "the other side is on the left")
+	_eq(ui.query_selector_all("#log .dlg-msg").size(), 2, "both are rows of the log")
+	_eq(ui.query_selector_all("#log .dlg-msg")[0].get_attribute("data-side"), "left", "the other side is on the left")
 	_push(_key_event(KEY_1))
 	ui.settle()
 	_eq(view.history.size(), 3, "a reply becomes a message")
@@ -1733,19 +1733,19 @@ func test_talk_chat_types_then_delivers_follows_the_newest_and_waits_when_read_b
 	var log: HtmlElement = view.el("log")
 	var bottom := log.get_scroll_size().y - log.get_bounding_rect().size.y
 	_check(bottom > 100.0, "the log is longer than its window (%f)" % bottom)
-	_check(log.get_scroll_position().y >= bottom - 14.0, "it stayed at the newest: %s of %f" % [str(log.get_scroll_position().y), bottom])
+	_check(log.get_scroll_offset().y >= bottom - 14.0, "it stayed at the newest: %s of %f" % [str(log.get_scroll_offset().y), bottom])
 	log.scroll_to(Vector2.ZERO, 0)
 	ui.settle()
 	view._add_history({"kind": "line", "speaker": "Marra", "speaker_id": "marra", "plain": "Late", "html": "Late", "color": "", "mood": "", "portrait": "", "side": "left"})
 	await _runner.process_frame
 	await _runner.process_frame
 	ui.settle()
-	_check(log.get_scroll_position().y < 20.0, "a reader who scrolled up is not pulled down")
+	_check(log.get_scroll_offset().y < 20.0, "a reader who scrolled up is not pulled down")
 	_check(not view.el("more").has_attribute("hidden"), "the New messages button waits for them")
 	ui.click("#more")
 	await _runner.process_frame
 	ui.settle()
-	_check(log.get_scroll_position().y >= bottom - 14.0, "and takes them to the newest")
+	_check(log.get_scroll_offset().y >= bottom - 14.0, "and takes them to the newest")
 	_kit.settings.set_value("access/reduced_motion", 0)
 	_drain(ui)
 
@@ -1831,7 +1831,7 @@ func test_talk_starter_is_a_working_page_and_the_customising_page_lists_every_va
 	view.advance()
 	view.advance()
 	ui.settle()
-	_eq(ui.query_all(".dlg-choice").size(), 3, "and the replies")
+	_eq(ui.query_selector_all(".dlg-choice").size(), 3, "and the replies")
 	_drain(ui)
 	# Every --dlg-* variable that a sheet, a page or a script names is on the customising page, and every one on it is used.
 	var dir := "res://ui_kit/dialogue/"
@@ -1871,7 +1871,7 @@ func test_shop_buys_sells_and_refuses_what_cannot_be_afforded() -> void:
 		"inventory": [{"id": "pelt", "name": "Pelt", "price": 10, "count": 4}]})
 	ui.settle()
 	_check(ui.assert_text("#gold", "100"), "gold")
-	_check(ui.query("[data-id=gem]").has_class("-unaffordable"), "a ware that costs too much is not marked")
+	_check(ui.query_selector("[data-id=gem]").has_class("-unaffordable"), "a ware that costs too much is not marked")
 	# What cannot be afforded asks for nothing.
 	ui.click("[data-id=gem]")
 	_check(ui.assert_visible("#confirm", false), "a deal opened for something unaffordable")
@@ -1919,8 +1919,8 @@ func test_loading_shows_progress_rotates_tips_and_finishes() -> void:
 	_check(ui.assert_text("#tip", "First tip"), "the first tip")
 	var track := ui.get_rect(".ui-progress").size.x - 2.0
 	_check(absf(ui.get_rect(".ui-progress .fill").size.x / track - 0.4) < 0.03, "the bar is not 40%% full: %s" % str(ui.get_rect(".ui-progress .fill")))
-	_eq(ui.query(".ui-progress").get_attribute("aria-valuenow"), "40", "the bar's value for a screen reader")
-	_eq(ui.query("main").get_attribute("aria-busy"), "true", "the page says it is busy")
+	_eq(ui.query_selector(".ui-progress").get_attribute("aria-valuenow"), "40", "the bar's value for a screen reader")
+	_eq(ui.query_selector("main").get_attribute("aria-busy"), "true", "the page says it is busy")
 	_check(ui.assert_visible("#continue", false), "Continue shows before the end")
 	# A tip changes every few seconds, and not at all under reduced motion.
 	view._process(view.TIP_SECONDS + 0.1)
@@ -1937,7 +1937,7 @@ func test_loading_shows_progress_rotates_tips_and_finishes() -> void:
 	_eq(done[0], 1, "finished at 100%")
 	view.set_progress(1.0)
 	_eq(done[0], 1, "finished more than once")
-	_eq(ui.query("main").get_attribute("aria-busy"), "false", "the page is still busy")
+	_eq(ui.query_selector("main").get_attribute("aria-busy"), "false", "the page is still busy")
 	_drain(ui)
 	_runner.host.remove_child(view)
 	view.queue_free()
@@ -1976,17 +1976,17 @@ func test_save_slots_load_save_overwrite_and_delete() -> void:
 	view.delete_requested.connect(func(id): deleted.append(id))
 	view.open("load", _saves(), 4)
 	ui.settle()
-	_eq(ui.query_all(".ui-save").size(), 4, "slots drawn")
+	_eq(ui.query_selector_all(".ui-save").size(), 4, "slots drawn")
 	_check(ui.assert_text("h1", "Load game"), "the load heading")
-	_check(ui.query("[data-id=slot3]").has_attribute("disabled"), "an empty slot can be loaded")
+	_check(ui.query_selector("[data-id=slot3]").has_attribute("disabled"), "an empty slot can be loaded")
 	_check(ui.assert_focused("[data-id=auto]"), "the first save has no focus: " + str(ui.get_focused()))
-	_check(ui.query("[data-id=s1] .name").text_content == "Before the bridge <b>", "a name with markup in it is not shown as typed")
-	_eq(ui.query_all("[data-id=s1] b").size(), 1, "a save name became markup")  # the <b> that holds the name itself, and no more
-	_eq(ui.query_all("[data-id=s1] img").size(), 1, "the thumbnail is not an image")
+	_check(ui.query_selector("[data-id=s1] .name").text_content == "Before the bridge <b>", "a name with markup in it is not shown as typed")
+	_eq(ui.query_selector_all("[data-id=s1] b").size(), 1, "a save name became markup")  # the <b> that holds the name itself, and no more
+	_eq(ui.query_selector_all("[data-id=s1] img").size(), 1, "the thumbnail is not an image")
 	ui.click("[data-id=s1]")
 	_eq(loaded, ["s1"], "load_requested")
 	# Delete asks first; the row goes and the signal follows the answer.
-	var delete_buttons := ui.query_all(".ui-save-delete")
+	var delete_buttons := ui.query_selector_all(".ui-save-delete")
 	_eq(delete_buttons.size(), 2, "delete buttons (one for each save)")
 	ui.click("#slots li:nth-of-type(2) .ui-save-delete")
 	_check(ui.assert_visible("#confirm"), "no confirmation to delete")
@@ -1997,7 +1997,7 @@ func test_save_slots_load_save_overwrite_and_delete() -> void:
 	_eq(deleted, ["s1"], "delete_requested")
 	ui.settle()
 	_check(not ui.exists("[data-id=s1]"), "the deleted save is still listed")
-	_eq(ui.query_all(".ui-save").size(), 4, "the list went short: an empty slot fills in")
+	_eq(ui.query_selector_all(".ui-save").size(), 4, "the list went short: an empty slot fills in")
 	_drain(ui)
 	_runner.host.remove_child(view)
 	view.queue_free()
@@ -2008,7 +2008,7 @@ func test_save_slots_load_save_overwrite_and_delete() -> void:
 	view2.open("save", _saves(), 4)
 	ui2.settle()
 	_check(ui2.assert_text("h1", "Save game"), "the save heading")
-	_check(ui2.query("[data-id=auto]").has_attribute("disabled"), "the autosave can be saved over")
+	_check(ui2.query_selector("[data-id=auto]").has_attribute("disabled"), "the autosave can be saved over")
 	ui2.click("[data-id=slot3]")
 	_eq(saved, ["slot3"], "an empty slot did not save")
 	ui2.click("[data-id=s1]")
@@ -2038,29 +2038,29 @@ func test_credits_roll_pause_and_hand_links_to_the_game() -> void:
 	view.finished.connect(func(): ended[0] += 1)
 	view.set_sections(_credits())
 	ui.settle()
-	var scroller := ui.query("#scroller")
+	var scroller := ui.query_selector("#scroller")
 	_check(scroller.get_scroll_size().y > scroller.get_client_size().y * 2.0, "the credits do not need scrolling: the test has nothing to roll")
 	# It rolls by itself.
 	for i in 30:
 		view._process(0.1)
-	var rolled := scroller.get_scroll_position().y
+	var rolled := scroller.get_scroll_offset().y
 	_check(rolled > 100.0, "the credits did not roll (at %f)" % rolled)
 	# Accept pauses it, and accept again lets it go on.
 	ui.press_action("ui_accept")
 	_check(view.is_paused(), "accept did not pause")
 	for i in 30:
 		view._process(0.1)
-	_eq(scroller.get_scroll_position().y, rolled, "the roll moved while paused")
+	_eq(scroller.get_scroll_offset().y, rolled, "the roll moved while paused")
 	ui.press_action("ui_accept")
 	_check(not view.is_paused(), "accept again did not go on")
 	# Reduced motion rolls nothing: the player reads at their own pace.
 	_kit.settings.set_value("access/reduced_motion", 2)
 	for i in 30:
 		view._process(0.1)
-	_eq(scroller.get_scroll_position().y, rolled, "the roll moved under reduced motion")
+	_eq(scroller.get_scroll_offset().y, rolled, "the roll moved under reduced motion")
 	_kit.settings.set_value("access/reduced_motion", 0)
 	# A link passes on a web address and nothing else, and the engine opens nothing itself.
-	_eq(ui.query_all("a").size(), 1, "links drawn (the file: address is plain text)")
+	_eq(ui.query_selector_all("a").size(), 1, "links drawn (the file: address is plain text)")
 	ui.click("a")
 	_eq(links, ["https://rsms.me/inter/"], "link_requested")
 	_check(ui.assert_text("#scroller section:nth-of-type(2) li:nth-of-type(3) .name", "A plain name"), "a person given as a string")
@@ -2083,9 +2083,9 @@ func test_game_over_offers_what_can_be_done_and_says_what_was_chosen() -> void:
 	ui.settle()
 	_check(ui.assert_text("h1", "You fell"), "the heading")
 	_check(ui.assert_text("#reason", "The light went out."), "the reason")
-	_eq(ui.query_all("#stats li").size(), 2, "stats")
+	_eq(ui.query_selector_all("#stats li").size(), 2, "stats")
 	_check(ui.assert_shown_text("#stats li", "Distance4.2 km"), "a stat")
-	_check(ui.query("main").has_class("defeat"), "a defeat is not marked")
+	_check(ui.query_selector("main").has_class("defeat"), "a defeat is not marked")
 	_check(ui.assert_focused("#retry"), "Try again has no focus")
 	_check(ui.assert_visible("#load"), "Load a save is hidden although the game can load")
 	ui.click("#retry")
@@ -2095,13 +2095,13 @@ func test_game_over_offers_what_can_be_done_and_says_what_was_chosen() -> void:
 	# A win is marked as one, a game that cannot load or retry hides those, and the focus goes to the first button left.
 	view.show_result({"kind": "victory", "heading": "The lighthouse is lit", "can_retry": false})
 	ui.settle()
-	_check(ui.query("main").has_class("victory") and not ui.query("main").has_class("defeat"), "a victory is not marked")
+	_check(ui.query_selector("main").has_class("victory") and not ui.query_selector("main").has_class("defeat"), "a victory is not marked")
 	_check(ui.assert_visible("#retry", false) and ui.assert_visible("#load", false), "hidden choices show")
 	_check(ui.assert_focused("#menu"), "the focus did not go to the first choice left")
 	# What the game says is text, never markup.
 	view.show_result({"heading": "<b>bold</b>", "reason": "<img src=x>", "stats": [{"name": "<i>a</i>", "value": "<u>b</u>"}]})
 	ui.settle()
-	_eq(ui.query_all("h1 b, #reason img, #stats i, #stats u").size(), 0, "the game's text became markup")
+	_eq(ui.query_selector_all("h1 b, #reason img, #stats i, #stats u").size(), 0, "the game's text became markup")
 	_drain(ui)
 
 
@@ -2122,16 +2122,16 @@ func test_leaderboard_builds_only_the_rows_in_view_finds_the_player_and_changes_
 	ui.settle()
 	_eq(view.get_state(), "loading", "state")
 	_check(ui.assert_shown_text("#board-note", "Loading scores..."), "the loading note")
-	_check(ui.query("#jump").has_attribute("disabled"), "Find me is on with no scores")
+	_check(ui.query_selector("#jump").has_attribute("disabled"), "Find me is on with no scores")
 	view.set_entries(_scores(20000))
 	ui.settle()
-	var board := ui.query("#board")
+	var board := ui.query_selector("#board")
 	var range := board.get_virtual_range()
 	_check(range.y - range.x > 5 and range.y - range.x < 40, "a list of 20,000 built %d rows" % (range.y - range.x))
-	_check(ui.query_all(".ui-board-row").size() < 40, "rows in the page: %d" % ui.query_all(".ui-board-row").size())
+	_check(ui.query_selector_all(".ui-board-row").size() < 40, "rows in the page: %d" % ui.query_selector_all(".ui-board-row").size())
 	_check(ui.assert_shown_text("#board .ui-board-row", "1Player 0100,000"), "the first row is written with the number format")
 	_check(ui.assert_visible("#board-note", false), "the note shows with scores")
-	_check(not ui.query("#jump").has_attribute("disabled"), "Find me is off though the player is on the list")
+	_check(not ui.query_selector("#jump").has_attribute("disabled"), "Find me is off though the player is on the list")
 	# Find me scrolls to the player's row and marks it.
 	ui.click("#jump")
 	ui.settle()
@@ -2139,12 +2139,12 @@ func test_leaderboard_builds_only_the_rows_in_view_finds_the_player_and_changes_
 	_check(mine != null and mine.has_class("-me"), "the player's row is not built after Find me")
 	_check(mine != null and mine.get_bounding_rect().intersects(board.get_bounding_rect()), "the player's row is not in view")
 	# A tab asks for other scores.
-	_eq(ui.query_all("[role=tab]").size(), 2, "scope tabs")
-	_eq(ui.query("[data-scope=world]").get_attribute("aria-selected"), "true", "the first scope is not the selected tab")
+	_eq(ui.query_selector_all("[role=tab]").size(), 2, "scope tabs")
+	_eq(ui.query_selector("[data-scope=world]").get_attribute("aria-selected"), "true", "the first scope is not the selected tab")
 	ui.click("[data-scope=friends]")
 	_eq(scopes, ["friends"], "scope_changed")
-	_eq(ui.query("[data-scope=friends]").get_attribute("aria-selected"), "true", "the chosen scope's tab is not selected")
-	_eq(ui.query("[data-scope=world]").get_attribute("aria-selected"), "false", "the old scope's tab is still selected")
+	_eq(ui.query_selector("[data-scope=friends]").get_attribute("aria-selected"), "true", "the chosen scope's tab is not selected")
+	_eq(ui.query_selector("[data-scope=world]").get_attribute("aria-selected"), "false", "the old scope's tab is still selected")
 	# Nothing, and an error, say so in words.
 	view.set_entries([])
 	ui.settle()
@@ -2155,7 +2155,7 @@ func test_leaderboard_builds_only_the_rows_in_view_finds_the_player_and_changes_
 	# A name is text.
 	view.set_entries([{"name": "<img src=x>", "score": 1}])
 	ui.settle()
-	_eq(ui.query_all(".ui-board-row img").size(), 0, "a player name became markup")
+	_eq(ui.query_selector_all(".ui-board-row img").size(), 0, "a player name became markup")
 	_drain(ui)
 
 
@@ -2183,7 +2183,7 @@ func test_main_menu_and_pause_menu_signals() -> void:
 	# No save: Continue is disabled and the focus is on New game.
 	menu.has_save = false
 	ui.settle()
-	_check(ui.query("#continue").has_attribute("disabled"), "Continue is enabled with no save")
+	_check(ui.query_selector("#continue").has_attribute("disabled"), "Continue is enabled with no save")
 	_drain(ui)
 	var pause := await _open("pause_menu")
 	var ui2 := _tester(pause)
@@ -2273,7 +2273,7 @@ func test_a_4k_window_with_the_stretch_settings_lays_out_as_720p() -> void:
 		var ui := _tester(view)
 		_eq(view.size, Vector2(1280, 720), "%s: the view's size in a 4K window" % screen)
 		_check(is_equal_approx(view.get_viewport().get_final_transform().get_scale().x, 3.0), "the window is not drawn at three times: %s" % str(view.get_viewport().get_final_transform()))
-		dumps[screen] = view.dump_layout()
+		dumps[screen] = view._dump_layout()
 		_drain(ui)
 		_runner.host.remove_child(view)
 		view.queue_free()
@@ -2286,7 +2286,7 @@ func test_a_4k_window_with_the_stretch_settings_lays_out_as_720p() -> void:
 		await _runner.process_frame
 		await _runner.process_frame
 		_tester(view)
-		var base: Dictionary = view.dump_layout()
+		var base: Dictionary = view._dump_layout()
 		var big: Dictionary = dumps[screen]
 		_eq(big["boxes"].size(), base["boxes"].size(), "%s: boxes at 4K and 720p" % screen)
 		var worst := 0.0
@@ -2334,7 +2334,7 @@ func test_every_screen_lays_out_quickly_and_a_change_costs_little() -> void:
 			samples.append((Time.get_ticks_usec() - t1) / 1000.0)
 		samples.sort()
 		var median: float = samples[samples.size() / 2]
-		report[screen] = {"first_layout_ms": snappedf(first, 0.1), "update_ms": snappedf(median, 0.01), "boxes": view.dump_layout()["boxes"].size()}
+		report[screen] = {"first_layout_ms": snappedf(first, 0.1), "update_ms": snappedf(median, 0.01), "boxes": view._dump_layout()["boxes"].size()}
 		_check(first < 400.0, "%s: the first layout took %.1f ms" % [screen, first])
 		_check(median < 8.0, "%s: a small change costs %.2f ms to update" % [screen, median])
 		_drain(ui)
@@ -2414,8 +2414,8 @@ func test_changing_the_style_restyles_open_screens_and_native_controls() -> void
 	var button := view.query_selector("#continue")
 	ui.focus("#settings")  # the primary button shows its focus colour while it has the focus
 	ui.settle()  # and a transition between the two
-	var accent_clean := _css_color(view.get_computed_style(button, "background-color"))
-	_check(_same_color(accent_clean, Color.html("#4f8cff")), "clean: the primary button is not the accent: " + view.get_computed_style(button, "background-color"))
+	var accent_clean := _css_color(button.get_computed_style("background-color"))
+	_check(_same_color(accent_clean, Color.html("#4f8cff")), "clean: the primary button is not the accent: " + button.get_computed_style("background-color"))
 	var native: Button = Button.new()
 	native.theme = _kit.make_theme()
 	_runner.host.add_child(native)
@@ -2427,7 +2427,7 @@ func test_changing_the_style_restyles_open_screens_and_native_controls() -> void
 		_kit.set_style(style)
 		ui.settle()
 		var accent := Color.html({"fantasy": "#e0b050", "scifi": "#19e3ff", "neutral": "#d6d6d9"}[style])
-		var shown := _css_color(view.get_computed_style(button, "background-color"))
+		var shown := _css_color(button.get_computed_style("background-color"))
 		_check(_same_color(shown, accent), "%s: the open screen's primary button is %s, expected %s" % [style, str(shown), str(accent)])
 		var theme: Theme = _kit.make_theme()
 		native.theme = theme
@@ -2437,7 +2437,7 @@ func test_changing_the_style_restyles_open_screens_and_native_controls() -> void
 		_check(theme.get_stylesheet_warnings().is_empty(), "%s: the Theme sheet warns: %s" % [style, str(theme.get_stylesheet_warnings())])
 	_kit.set_style("")
 	ui.settle()
-	_check(_same_color(_css_color(view.get_computed_style(button, "background-color")), accent_clean), "going back to the project tokens did not restore the look")
+	_check(_same_color(_css_color(button.get_computed_style("background-color")), accent_clean), "going back to the project tokens did not restore the look")
 	_drain(ui)
 
 
@@ -2452,15 +2452,15 @@ func test_editing_a_token_changes_pages_and_the_project_theme() -> void:
 	var button := view.query_selector("#resume")
 	ui.focus("#settings")
 	ui.settle()
-	_check(_same_color(_css_color(view.get_computed_style(button, "background-color")), Color.html("#4f8cff")), "before: the accent")
+	_check(_same_color(_css_color(button.get_computed_style("background-color")), Color.html("#4f8cff")), "before: the accent")
 	tokens.source = original.replace("--ui-accent: #4f8cff;", "--ui-accent: #ff3366;")
 	ui.settle()
-	_check(_same_color(_css_color(view.get_computed_style(button, "background-color")), Color.html("#ff3366")), "the page did not follow the edit: " + view.get_computed_style(button, "background-color"))
+	_check(_same_color(_css_color(button.get_computed_style("background-color")), Color.html("#ff3366")), "the page did not follow the edit: " + button.get_computed_style("background-color"))
 	if theme:
 		_check(_same_color(theme.get_stylesheet_variable("--ui-accent"), Color.html("#ff3366")), "the project Theme did not follow the edit: " + str(theme.get_stylesheet_variable("--ui-accent")))
 	tokens.source = original
 	ui.settle()
-	_check(_same_color(_css_color(view.get_computed_style(button, "background-color")), Color.html("#4f8cff")), "the page did not come back")
+	_check(_same_color(_css_color(button.get_computed_style("background-color")), Color.html("#4f8cff")), "the page did not come back")
 	_drain(ui)
 
 
@@ -2724,12 +2724,12 @@ func _backdrop_coverage(stack: HtmlScreenStack) -> float:
 		var panel := view.query_selector(".ui-screen")
 		if panel == null:
 			continue
-		var alpha := _css_color(view.get_computed_style(panel, "background-color")).a
-		if view.get_computed_style(panel, "background-image") != "none":
+		var alpha := _css_color(panel.get_computed_style("background-color")).a
+		if panel.get_computed_style("background-image") != "none":
 			alpha = 1.0
 		var opacity := 1.0
 		for element in [view.get_document_element(), view.get_body(), panel]:
-			opacity *= float(view.get_computed_style(element, "opacity"))
+			opacity *= float(element.get_computed_style("opacity"))
 		clear *= 1.0 - alpha * opacity
 	return 1.0 - clear
 

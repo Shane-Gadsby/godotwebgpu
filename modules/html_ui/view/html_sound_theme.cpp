@@ -46,16 +46,18 @@ void HtmlSoundTheme::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_bus"), &HtmlSoundTheme::get_bus);
 	ClassDB::bind_method(D_METHOD("set_volume_db", "volume_db"), &HtmlSoundTheme::set_volume_db);
 	ClassDB::bind_method(D_METHOD("get_volume_db"), &HtmlSoundTheme::get_volume_db);
-	ClassDB::bind_method(D_METHOD("set_min_interval", "seconds"), &HtmlSoundTheme::set_min_interval);
-	ClassDB::bind_method(D_METHOD("get_min_interval"), &HtmlSoundTheme::get_min_interval);
+	ClassDB::bind_method(D_METHOD("set_min_interval", "msec"), &HtmlSoundTheme::set_min_interval_msec);
+	ClassDB::bind_method(D_METHOD("get_min_interval"), &HtmlSoundTheme::get_min_interval_msec);
 	ClassDB::bind_method(D_METHOD("set_max_polyphony", "count"), &HtmlSoundTheme::set_max_polyphony);
 	ClassDB::bind_method(D_METHOD("get_max_polyphony"), &HtmlSoundTheme::get_max_polyphony);
-	ClassDB::bind_static_method("HtmlSoundTheme", D_METHOD("get_default"), &HtmlSoundTheme::get_default);
+	ClassDB::bind_static_method("HtmlSoundTheme", D_METHOD("get_active"), &HtmlSoundTheme::get_default);
+	// Deprecated name (html_deprecation.h).
+	ClassDB::bind_static_method("HtmlSoundTheme", D_METHOD("get_default"), &HtmlSoundTheme::_deprecated_get_default);
 
 	ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "sounds"), "set_sounds", "get_sounds");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "bus"), "set_bus", "get_bus");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volume_db", PROPERTY_HINT_RANGE, "-80,24,0.1,suffix:dB"), "set_volume_db", "get_volume_db");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "min_interval", PROPERTY_HINT_RANGE, "0,2,0.005,or_greater,suffix:s"), "set_min_interval", "get_min_interval");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "min_interval", PROPERTY_HINT_RANGE, "0,2000,1,or_greater,suffix:ms"), "set_min_interval", "get_min_interval");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_polyphony", PROPERTY_HINT_RANGE, "1,16,1"), "set_max_polyphony", "get_max_polyphony");
 }
 
@@ -112,8 +114,8 @@ void HtmlSoundTheme::set_volume_db(float p_db) {
 	emit_changed();
 }
 
-void HtmlSoundTheme::set_min_interval(float p_seconds) {
-	min_interval = MAX(0.0f, p_seconds);
+void HtmlSoundTheme::set_min_interval(double p_seconds) {
+	min_interval = MAX(0.0, p_seconds);
 	emit_changed();
 }
 

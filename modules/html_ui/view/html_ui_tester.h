@@ -36,6 +36,8 @@
 #include "core/io/image.h"
 #include "core/object/ref_counted.h"
 
+#include "modules/html_ui/view/html_deprecation.h"
+
 class HtmlScreenStack;
 
 // Drives an HtmlView the way a player does, for the game's own tests (GUT, GdUnit, a plain script): finds elements by CSS
@@ -135,6 +137,18 @@ public:
 	bool wait_for_text(const String &p_selector, const String &p_text, double p_timeout = 5.0);
 	// A stack's top screen is p_document (the end of its document path, or its node name when it has no document) and has finished entering.
 	bool wait_for_screen(const String &p_document, double p_timeout = 5.0);
+	// Script times are milliseconds (the calls above stay in seconds, for C++).
+	bool press_action_msec(const StringName &p_action, double p_hold_msec, int p_player) { return press_action(p_action, p_hold_msec / 1000.0, p_player); }
+	void set_frame_time_msec(double p_msec) { set_frame_time(p_msec / 1000.0); }
+	double get_frame_time_msec() const { return get_frame_time() * 1000.0; }
+	double get_time_msec() const { return get_time() * 1000.0; }
+	void step_msec(double p_delta_msec) { step(p_delta_msec / 1000.0); }
+	void advance_msec(double p_msec) { advance(p_msec / 1000.0); }
+	bool settle_msec(double p_max_msec) { return settle(p_max_msec / 1000.0); }
+	bool wait_for_msec(const Variant &p_condition, double p_timeout_msec) { return wait_for(p_condition, p_timeout_msec / 1000.0); }
+	bool wait_until_gone_msec(const String &p_selector, double p_timeout_msec) { return wait_until_gone(p_selector, p_timeout_msec / 1000.0); }
+	bool wait_for_text_msec(const String &p_selector, const String &p_text, double p_timeout_msec) { return wait_for_text(p_selector, p_text, p_timeout_msec / 1000.0); }
+	bool wait_for_screen_msec(const String &p_document, double p_timeout_msec) { return wait_for_screen(p_document, p_timeout_msec / 1000.0); }
 	// What a screen is called to wait_for_screen(): its document path, or its node name when it has none.
 	static String screen_name_of(HtmlView *p_view);
 	String get_screen() const; // the document path (or name) of the top screen of a stack tester, else of the view
@@ -190,4 +204,19 @@ public:
 
 	HtmlUITester() {}
 	~HtmlUITester();
+
+public:
+	// Deprecated names (html_deprecation.h).
+	bool click_button(const Variant &p_target, MouseButton p_button) { return click(p_target, (int)p_button); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	Ref<HtmlElement> _deprecated_query(const String &p_selector) {
+		HtmlUI::warn_deprecated("HtmlUITester.query()", "query_selector()");
+		return query(p_selector);
+	}
+	TypedArray<HtmlElement> _deprecated_query_all(const String &p_selector) {
+		HtmlUI::warn_deprecated("HtmlUITester.query_all()", "query_selector_all()");
+		return query_all(p_selector);
+	}
 };

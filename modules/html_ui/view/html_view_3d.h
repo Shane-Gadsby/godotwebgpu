@@ -44,6 +44,8 @@
 #include "scene/resources/material.h"
 #include "scene/resources/mesh.h"
 
+#include "modules/html_ui/view/html_deprecation.h"
+
 // A page on a surface in the 3D world: a flat panel, a curved screen, or any mesh with UVs. HtmlView3D owns a SubViewport with
 // an HtmlView in it and a mesh that shows the viewport's texture, and turns a ray (a mouse through a Camera3D, an XR controller,
 // anything that has an origin and a direction) into the same mouse events the page would get on a 2D screen, through the
@@ -399,6 +401,21 @@ public:
 
 	HtmlView3D();
 	~HtmlView3D();
+
+public:
+	// Deprecated names (html_deprecation.h).
+	bool _deprecated_has_mipmaps() const {
+		HtmlUI::warn_deprecated("HtmlView3D.has_mipmaps()", "is_mipmaps()");
+		return has_mipmaps();
+	}
+	bool _deprecated_has_mouse_input() const {
+		HtmlUI::warn_deprecated("HtmlView3D.has_mouse_input()", "is_mouse_input()");
+		return has_mouse_input();
+	}
+	bool _deprecated_has_gamepad_input() const {
+		HtmlUI::warn_deprecated("HtmlView3D.has_gamepad_input()", "is_gamepad_input()");
+		return has_gamepad_input();
+	}
 };
 
 VARIANT_ENUM_CAST(HtmlView3D::Shape);

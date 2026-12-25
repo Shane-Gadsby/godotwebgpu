@@ -31,6 +31,7 @@
 #include "html_mods.h"
 
 #include "html_component.h"
+#include "html_mods_sandbox.h"
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
@@ -128,6 +129,29 @@ HtmlMods::ScriptPolicy HtmlMods::get_script_policy(const String &p_id, const Str
 	return get_default_script_policy();
 }
 
+static HashSet<String> &confined_folders() {
+	static HashSet<String> folders;
+	return folders;
+}
+
+void HtmlMods::note_confined_folder(const String &p_folder) {
+	confined_folders().insert(normalise_folder(p_folder));
+}
+
+void HtmlMods::forget_confined_folder(const String &p_folder) {
+	confined_folders().erase(normalise_folder(p_folder));
+}
+
+bool HtmlMods::is_confined_path(const String &p_path) {
+	const String path = p_path.simplify_path();
+	for (const String &folder : confined_folders()) {
+		if (path.begins_with(folder_prefix(folder))) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void HtmlMods::clear_policies() {
 	_sources().clear();
 	_mods().clear();
@@ -135,9 +159,9 @@ void HtmlMods::clear_policies() {
 }
 
 HtmlMods::ScriptPolicy HtmlMods::effective_policy(ScriptPolicy p_configured, bool p_web, bool p_allow_full_on_web, String *r_note) {
-	if (p_configured == SCRIPTS_SANDBOXED) {
+	if (p_configured == SCRIPTS_SANDBOXED && !HtmlUI::ModSandbox::is_available()) {
 		if (r_note) {
-			*r_note = "the policy is SANDBOXED, and confined scripts are not available yet: its scripts are not loaded.";
+			*r_note = "the policy is SANDBOXED, and this build has no gdscript module to confine scripts with: its scripts are not loaded.";
 		}
 		return SCRIPTS_NONE;
 	}
@@ -193,8 +217,11 @@ Ref<HtmlMod> HtmlMods::load_mod(const String &p_folder) {
 void HtmlMods::_bind_methods() {
 	ClassDB::bind_static_method("HtmlMods", D_METHOD("set_default_script_policy", "policy"), &HtmlMods::set_default_script_policy);
 	ClassDB::bind_static_method("HtmlMods", D_METHOD("get_default_script_policy"), &HtmlMods::get_default_script_policy);
-	ClassDB::bind_static_method("HtmlMods", D_METHOD("set_source_policy", "folder", "policy"), &HtmlMods::set_source_policy);
-	ClassDB::bind_static_method("HtmlMods", D_METHOD("set_mod_policy", "id", "policy"), &HtmlMods::set_mod_policy);
+	ClassDB::bind_static_method("HtmlMods", D_METHOD("set_source_script_policy", "folder", "policy"), &HtmlMods::set_source_policy);
+	ClassDB::bind_static_method("HtmlMods", D_METHOD("set_mod_script_policy", "id", "policy"), &HtmlMods::set_mod_policy);
+	// Deprecated names (html_deprecation.h).
+	ClassDB::bind_static_method("HtmlMods", D_METHOD("set_source_policy", "folder", "policy"), &HtmlMods::_deprecated_set_source_policy);
+	ClassDB::bind_static_method("HtmlMods", D_METHOD("set_mod_policy", "id", "policy"), &HtmlMods::_deprecated_set_mod_policy);
 	ClassDB::bind_static_method("HtmlMods", D_METHOD("get_script_policy", "id", "folder"), &HtmlMods::get_script_policy, DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlMods", D_METHOD("clear_policies"), &HtmlMods::clear_policies);
 	ClassDB::bind_static_method("HtmlMods", D_METHOD("get_mods_folder"), &HtmlMods::get_mods_folder);
@@ -290,6 +317,11 @@ void HtmlMod::_read_entry(const Variant &p_value, const String &p_name, const ch
 	r_order.push_back(p_name);
 }
 
+bool HtmlMod::_allow_full_on_web() {
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	return ps && ps->has_setting("html_ui/mods/allow_full_on_web") && bool(ps->get_setting("html_ui/mods/allow_full_on_web"));
+}
+
 void HtmlMod::_read_manifest() {
 	const String text = FileAccess::get_file_as_string(folder.path_join("mod.json"));
 	Ref<JSON> json;
@@ -359,10 +391,8 @@ void HtmlMod::_read_manifest() {
 
 	// What the developer allows: the mod's id, its source folder, the default; then what the platform allows.
 	configured = HtmlMods::get_script_policy(id, folder);
-	ProjectSettings *ps = ProjectSettings::get_singleton();
-	const bool allow_full_on_web = ps && ps->has_setting("html_ui/mods/allow_full_on_web") && bool(ps->get_setting("html_ui/mods/allow_full_on_web"));
 	String note;
-	policy = HtmlMods::effective_policy(configured, OS::get_singleton()->has_feature("web"), allow_full_on_web, &note);
+	policy = HtmlMods::effective_policy(configured, OS::get_singleton()->has_feature("web"), _allow_full_on_web(), &note);
 	scripts_ok = false;
 	if (declares_scripts) {
 		if (requested == HtmlMods::SCRIPTS_NONE) {
@@ -371,6 +401,8 @@ void HtmlMod::_read_manifest() {
 			messages.push_back(note.is_empty() ? String("the policy for this mod is NONE: its scripts are not loaded.") : "its scripts are not loaded: " + note);
 		} else {
 			scripts_ok = policy >= requested;
+			// A mod written for the sandbox is run in it, even where the developer would allow more.
+			confined = MIN(policy, requested) == HtmlMods::SCRIPTS_SANDBOXED;
 			if (!scripts_ok) {
 				messages.push_back("it asks for scripts above what the policy allows: its scripts are not loaded.");
 			}
@@ -390,7 +422,13 @@ Ref<HtmlMod> HtmlMod::read(const String &p_folder) {
 	return mod;
 }
 
+bool HtmlMod::_is_trusted() const {
+	// The developer gives the mod the FULL policy, the platform allows it, and it is not written for the sandbox.
+	return HtmlMods::effective_policy(configured, OS::get_singleton()->has_feature("web"), _allow_full_on_web()) == HtmlMods::SCRIPTS_FULL && requested != HtmlMods::SCRIPTS_SANDBOXED;
+}
+
 void HtmlMod::_register_components() {
+	const bool markup_confined = !_is_trusted();
 	for (const String &n : component_order) {
 		const Entry &e = components[n];
 		const String tag = id + "-" + n;
@@ -403,6 +441,22 @@ void HtmlMod::_register_components() {
 			messages.push_back(vformat("component '%s': the tag <%s> is already taken by the game or another mod; it is not registered.", n, tag));
 			continue;
 		}
+		if (confined) {
+			Ref<Script> confined_script;
+			if (scripts_ok && !e.script.is_empty()) {
+				String problem;
+				confined_script = _confined_script(e.script, problem);
+				if (confined_script.is_null()) {
+					messages.push_back(vformat("component '%s': %s The component has no behaviour.", n, problem));
+				}
+			}
+			if (grants.is_null()) {
+				grants = HtmlUI::ModSandbox::make_grants();
+			}
+			HtmlUI::ComponentRegistry::register_sandboxed_mod(tag, e.html, confined_script, id, grants);
+			tags.push_back(StringName(tag));
+			continue;
+		}
 		String script;
 		if (scripts_ok && !e.script.is_empty()) {
 			if (FileAccess::exists(e.script)) {
@@ -411,7 +465,7 @@ void HtmlMod::_register_components() {
 				messages.push_back(vformat("component '%s': its script '%s' does not exist; the component has no behaviour.", n, e.script));
 			}
 		}
-		HtmlUI::ComponentRegistry::register_mod(tag, e.html, script, id);
+		HtmlUI::ComponentRegistry::register_mod(tag, e.html, script, id, markup_confined);
 		tags.push_back(StringName(tag));
 	}
 }
@@ -420,11 +474,77 @@ void HtmlMod::load() {
 	if (!valid) {
 		return;
 	}
-	unload();
+	_unregister_components();
+	// A fresh guard: loading a mod again is how the game gives a disabled one another go.
+	guard = confined ? HtmlUI::ModSandbox::make_guard(id) : Ref<RefCounted>();
+	confined_scripts.clear();
 	_register_components();
+	if (_is_trusted()) {
+		HtmlMods::forget_confined_folder(folder);
+	} else {
+		HtmlMods::note_confined_folder(folder);
+	}
 }
 
 void HtmlMod::unload() {
+	_unregister_components();
+	HtmlUI::ModSandbox::revoke_all(grants);
+	HtmlUI::ComponentRegistry::revoke_all_from_mod(id);
+	HtmlMods::forget_confined_folder(folder);
+}
+
+Error HtmlMod::grant(const StringName &p_name, Object *p_object) {
+	ERR_FAIL_COND_V_MSG(!HtmlUI::ModSandbox::is_available(), ERR_UNAVAILABLE, "HtmlMod.grant(): sandboxed scripts need the gdscript module.");
+	if (grants.is_null()) {
+		grants = HtmlUI::ModSandbox::make_grants();
+	}
+	return HtmlUI::ModSandbox::grant(grants, p_name, p_object);
+}
+
+void HtmlMod::revoke(const StringName &p_name) {
+	HtmlUI::ModSandbox::revoke(grants, p_name);
+}
+
+PackedStringArray HtmlMod::get_grant_names() const {
+	return HtmlUI::ModSandbox::get_grant_names(grants);
+}
+
+void HtmlMod::grant_component(const String &p_tag) {
+	ERR_FAIL_COND_MSG(!valid, "HtmlMod.grant_component(): the mod is not valid.");
+	ERR_FAIL_COND_MSG(!HtmlUI::ComponentRegistry::is_valid_tag(p_tag), vformat("HtmlMod.grant_component(): '%s' is not a component tag.", p_tag));
+	HtmlUI::ComponentRegistry::grant_to_mod(id, StringName(p_tag.to_lower()));
+}
+
+void HtmlMod::revoke_component(const String &p_tag) {
+	HtmlUI::ComponentRegistry::revoke_from_mod(id, StringName(p_tag.to_lower()));
+}
+
+PackedStringArray HtmlMod::get_granted_components() const {
+	PackedStringArray result;
+	for (const StringName &tag : HtmlUI::ComponentRegistry::get_granted_to_mod(id)) {
+		result.push_back(tag);
+	}
+	result.sort();
+	return result;
+}
+
+Error HtmlMod::add_style_sheets(HtmlView *p_view) {
+	ERR_FAIL_NULL_V(p_view, ERR_INVALID_PARAMETER);
+	ERR_FAIL_COND_V_MSG(!valid, ERR_INVALID_DATA, "HtmlMod.add_style_sheets(): the mod is not valid.");
+	const bool confined_sheets = !_is_trusted();
+	ERR_FAIL_COND_V_MSG(confined_sheets && !p_view->get_sandbox(), ERR_UNAUTHORIZED,
+			vformat("HtmlMod.add_style_sheets(): the mod '%s' does not have the FULL policy, so its style sheets go only into a view with sandbox on (a url() in them could otherwise load a resource that carries a script).", id));
+	for (const String &s : sheets) {
+		if (FileAccess::exists(s)) {
+			p_view->add_mod_stylesheet(FileAccess::get_file_as_string(s), s, confined_sheets, false);
+		} else {
+			p_view->console_page_entry(HtmlUI::HtmlConsole::LEVEL_WARNING, vformat("mod '%s': style sheet '%s' does not exist.", id, s), s);
+		}
+	}
+	return OK;
+}
+
+void HtmlMod::_unregister_components() {
 	for (const StringName &t : tags) {
 		const HtmlUI::ComponentDefinition *def = HtmlUI::ComponentRegistry::find(t);
 		if (def && def->owner_mod == id) {
@@ -454,11 +574,39 @@ String HtmlMod::get_component_tag(const String &p_name) const {
 	return components.has(p_name) ? id + "-" + p_name : String();
 }
 
+Ref<Script> HtmlMod::_confined_script(const String &p_path, String &r_problem) {
+	HashMap<String, Ref<Script>>::Iterator found = confined_scripts.find(p_path);
+	if (found) {
+		return found->value;
+	}
+	if (guard.is_null()) {
+		guard = HtmlUI::ModSandbox::make_guard(id);
+	}
+	if (grants.is_null()) {
+		grants = HtmlUI::ModSandbox::make_grants();
+	}
+	Ref<Script> script = HtmlUI::ModSandbox::load_script(p_path, guard, grants, r_problem);
+	if (script.is_valid()) {
+		confined_scripts[p_path] = script;
+	}
+	return script;
+}
+
+bool HtmlMod::is_disabled() const {
+	return HtmlUI::ModSandbox::is_disabled(guard);
+}
+
+String HtmlMod::get_disabled_reason() const {
+	return HtmlUI::ModSandbox::get_disabled_reason(guard);
+}
+
 // A script of a mod made into the object a page's handlers resolve to. Null with r_problem set when it cannot be.
-static Variant instantiate_page_script(const String &p_path, String &r_problem) {
-	Ref<Script> script = ResourceLoader::load(p_path);
+Variant HtmlMod::_instantiate_page_script(const String &p_path, String &r_problem) {
+	Ref<Script> script = confined ? _confined_script(p_path, r_problem) : Ref<Script>(ResourceLoader::load(p_path));
 	if (script.is_null()) {
-		r_problem = vformat("its script '%s' could not be loaded.", p_path);
+		if (r_problem.is_empty()) {
+			r_problem = vformat("its script '%s' could not be loaded.", p_path);
+		}
 		return Variant();
 	}
 	if (!script->can_instantiate()) {
@@ -496,16 +644,18 @@ Error HtmlMod::load_page(HtmlView *p_view, const String &p_page) {
 	Variant model;
 	if (scripts_ok && !page->value.script.is_empty()) {
 		String problem;
-		model = instantiate_page_script(page->value.script, problem);
+		model = _instantiate_page_script(page->value.script, problem);
 		if (!problem.is_empty()) {
 			problems.push_back(problem);
 		}
 	}
 	p_view->set_model(model);
+	p_view->set_next_mod_page(id, !_is_trusted());
 	p_view->load_html_string(FileAccess::get_file_as_string(page->value.html), page->value.html);
 	for (const String &s : sheets) {
 		if (FileAccess::exists(s)) {
-			p_view->add_stylesheet_string(FileAccess::get_file_as_string(s));
+			// The page's sheets: they go when the view loads something else. Relative url()s resolve against the page, as before.
+			p_view->add_mod_stylesheet(FileAccess::get_file_as_string(s), String(), !_is_trusted(), true);
 		} else {
 			problems.push_back(vformat("style sheet '%s' does not exist.", s));
 		}
@@ -532,4 +682,13 @@ void HtmlMod::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_component_tag", "name"), &HtmlMod::get_component_tag);
 	ClassDB::bind_method(D_METHOD("load_page", "view", "page"), &HtmlMod::load_page);
 	ClassDB::bind_method(D_METHOD("unload"), &HtmlMod::unload);
+	ClassDB::bind_method(D_METHOD("grant", "name", "object"), &HtmlMod::grant);
+	ClassDB::bind_method(D_METHOD("revoke", "name"), &HtmlMod::revoke);
+	ClassDB::bind_method(D_METHOD("get_grant_names"), &HtmlMod::get_grant_names);
+	ClassDB::bind_method(D_METHOD("grant_component", "tag"), &HtmlMod::grant_component);
+	ClassDB::bind_method(D_METHOD("revoke_component", "tag"), &HtmlMod::revoke_component);
+	ClassDB::bind_method(D_METHOD("get_granted_components"), &HtmlMod::get_granted_components);
+	ClassDB::bind_method(D_METHOD("add_style_sheets", "view"), &HtmlMod::add_style_sheets);
+	ClassDB::bind_method(D_METHOD("is_disabled"), &HtmlMod::is_disabled);
+	ClassDB::bind_method(D_METHOD("get_disabled_reason"), &HtmlMod::get_disabled_reason);
 }

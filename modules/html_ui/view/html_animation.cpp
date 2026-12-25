@@ -33,6 +33,7 @@
 #include "../css/css_stats.h"
 #include "../css/css_types.h"
 #include "../style/css_values.h"
+#include "html_deprecation.h"
 #include "html_element.h"
 #include "html_view.h"
 
@@ -756,6 +757,9 @@ Dictionary HtmlAnimation::get_timing() const {
 	}
 	d["direction"] = info.timing.direction;
 	d["easing"] = info.timing.easing;
+	// The keys as scripts spell them; the web spellings above stay (deprecated: a key cannot warn).
+	d["end_delay"] = d["endDelay"];
+	d["iteration_start"] = d["iterationStart"];
 	return d;
 }
 
@@ -799,6 +803,10 @@ Dictionary HtmlAnimation::get_computed_timing() const {
 	if (info.timing.fill == "auto") {
 		d["fill"] = "none";
 	}
+	d["active_duration"] = d["activeDuration"];
+	d["local_time"] = d["localTime"];
+	d["current_iteration"] = d["currentIteration"];
+	d["end_time"] = d["endTime"];
 	return d;
 }
 
@@ -885,6 +893,8 @@ void HtmlAnimation::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "play_state", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "", "get_play_state");
 
 	ADD_SIGNAL(MethodInfo("finished", PropertyInfo(Variant::OBJECT, "animation", PROPERTY_HINT_RESOURCE_TYPE, "HtmlAnimation")));
+	ADD_SIGNAL(MethodInfo("canceled", PropertyInfo(Variant::OBJECT, "animation", PROPERTY_HINT_RESOURCE_TYPE, "HtmlAnimation")));
+	// Deprecated name (html_deprecation.h).
 	ADD_SIGNAL(MethodInfo("cancelled", PropertyInfo(Variant::OBJECT, "animation", PROPERTY_HINT_RESOURCE_TYPE, "HtmlAnimation")));
 	ADD_SIGNAL(MethodInfo("removed", PropertyInfo(Variant::OBJECT, "animation", PROPERTY_HINT_RESOURCE_TYPE, "HtmlAnimation")));
 }
@@ -893,6 +903,7 @@ void HtmlAnimation::_bind_methods() {
 
 Ref<HtmlAnimation> HtmlElement::animate(const Variant &p_keyframes, const Variant &p_options) {
 	ELEMENT_VIEW(Ref<HtmlAnimation>());
+	ERR_FAIL_COND_V_MSG(_mod_on_game_element(*view, node), Ref<HtmlAnimation>(), "A sandboxed mod's script may not animate an element of the game's page.");
 	Vector<AnimationKeyframeSpec> keyframes;
 	String err = html_parse_keyframes(p_keyframes, keyframes);
 	ERR_FAIL_COND_V_MSG(!err.is_empty(), Ref<HtmlAnimation>(), "HtmlElement.animate(): " + err);
@@ -964,7 +975,11 @@ void HtmlView::_deliver_animation_event(const StyleEvent &p_event) {
 		a->emit_signal(SNAME("finished"), a);
 	} else if (p_event.type == SNAME("cancel")) {
 		a->cancelled_seen = true;
-		a->emit_signal(SNAME("cancelled"), a);
+		a->emit_signal(SNAME("canceled"), a);
+		if (a->has_connections(SNAME("cancelled"))) {
+			HtmlUI::warn_deprecated("HtmlAnimation.cancelled", "the canceled signal");
+			a->emit_signal(SNAME("cancelled"), a);
+		}
 	} else if (p_event.type == SNAME("remove")) {
 		a->removed_seen = true;
 		a->emit_signal(SNAME("removed"), a);

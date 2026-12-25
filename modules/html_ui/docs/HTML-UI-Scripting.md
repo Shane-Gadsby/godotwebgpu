@@ -30,13 +30,13 @@ units, defaults and what happens on failure.
 | `query_selector(selectors)` | The first match, or `null` |
 | `query_selector_all(selectors)` | All matches, as `Array[HtmlElement]` |
 | `create_element(tag)` | A new element, not yet in the page. Add it with `append_child()` |
-| `get_computed_style(element, property)` | The resolved value as a string, as `getComputedStyle` gives it |
+| `element.get_computed_style(property)` | The resolved value as a string, as `getComputedStyle` gives it |
 | `get_css_warnings()` | Every declaration, rule or selector the engine dropped, with file, line and reason. Look at it after each edit |
 | `update_now()` | Run style and layout now instead of at the end of the frame |
 | `focus_next_element(backward = false)` | Move focus like Tab (Shift+Tab with `true`) |
 | `move_focus(direction)` | Move focus spatially: the nearest focusable element up, down, left or right (`HtmlView.DIR_UP`, ...) |
-| `get_update_timings()` | Where the last update spent its time, in microseconds: `{sheets, style, layout, display_list, paint}` |
-| `dump_layout()` | A `Dictionary` of every box, for tests |
+| `get_update_stats()` | Where the last update spent its time, in microseconds: `{sheets, style, layout, display_list, paint}` |
+| `_dump_layout()` | A `Dictionary` of every box, for tests |
 | signal `html_event(event)` | Every dispatched event, after it has gone through the page, unless it was stopped |
 
 Style and layout run lazily: they happen once per frame, if something changed. Changing the page from script is cheap,

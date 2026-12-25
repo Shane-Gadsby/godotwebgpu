@@ -247,6 +247,7 @@ TEST_CASE("[HtmlUI][Input][ClickEvents] a connection to html_event, an on: attri
 	view->get_element_by_id("o")->add_event_listener("pointerup", callable_mp(&seen, &Clicked::on));
 	CHECK(click_events(view, pos) == 2); // pointerup (listened to on another element), and mouseup: the page has had an on:mouseup, which is not forgotten
 	view->get_element_by_id("o")->remove();
+	view->free_detached_elements(); // the next frame: nothing holds it
 	view->update_now();
 	CHECK(click_events(view, pos) == 1); // the listener went with its element; only the on:mouseup the page once had is left
 	memdelete(view);

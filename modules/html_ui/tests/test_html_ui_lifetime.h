@@ -235,9 +235,10 @@ TEST_CASE("[HtmlUI][Lifetime] a click that removes its row and makes new element
 	view->get_element_by_id("row")->add_event_listener("click", callable_mp(&h, &PageHandler::note).bind("row"));
 	view->get_element_by_id("list")->add_event_listener("click", callable_mp(&h, &PageHandler::note).bind("list"));
 	view->get_element_by_id("go")->click();
-	// The row was taken out while the event was on its button: the row (gone) hears nothing more, the list (still there) does, and
+	// The row was taken out while the event was on its button: as in a browser the event's path was fixed when it was dispatched, so
+	// the row (detached, not destroyed) and the list still hear it, and
 	// no element made in the handler is in the event's path, though it has the slot of one that was.
-	CHECK(String(",").join(h.log) == "rebuild,list");
+	CHECK(String(",").join(h.log) == "rebuild,row,list");
 	memdelete(view);
 }
 

@@ -54,6 +54,7 @@
 #include "view/html_input_glyphs.h"
 #include "view/html_model.h"
 #include "view/html_mods.h"
+#include "view/html_mods_sandbox.h"
 #include "view/html_motion.h"
 #if !defined(_3D_DISABLED) && !defined(HTML_UI_3D_DISABLED) // html_ui_3d=no leaves the world panel out of an export template (task 626)
 #include "view/html_pointer_3d.h"
@@ -66,6 +67,8 @@
 #include "view/html_ui_recorder.h"
 #include "view/html_ui_tester.h"
 #endif
+#include "view/html_deprecation.h"
+#include "view/html_ui_singleton.h"
 #include "view/html_view.h"
 #if !defined(_3D_DISABLED) && !defined(HTML_UI_3D_DISABLED)
 #include "view/html_view_3d.h"
@@ -124,23 +127,25 @@ static void html_ui_editor_init() {
 }
 #endif
 
+static HtmlUIBind::HtmlUI *html_ui_singleton = nullptr;
+
 void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 #ifdef TOOLS_ENABLED
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
-		GDREGISTER_ABSTRACT_CLASS(EditorHtmlLanguage); // Its index_changed signal.
-		GDREGISTER_ABSTRACT_CLASS(HtmlCodeEditor); // Its document_changed signal.
-		GDREGISTER_ABSTRACT_CLASS(HtmlCodeProblems); // Its problems_changed signal and the scripted looks.
-		GDREGISTER_ABSTRACT_CLASS(HtmlCodeColors); // Its colors_changed signal and the scripted looks.
-		GDREGISTER_ABSTRACT_CLASS(HtmlCodeHover); // The hover documentation.
-		GDREGISTER_ABSTRACT_CLASS(HtmlCodeNavigation); // The scripted drives of task 281.
-		GDREGISTER_ABSTRACT_CLASS(HtmlUsagesPanel);
-		GDREGISTER_ABSTRACT_CLASS(HtmlRenameDialog);
-		GDREGISTER_ABSTRACT_CLASS(HtmlOutlineProvider);
-		GDREGISTER_ABSTRACT_CLASS(HtmlBreadcrumbs);
-		GDREGISTER_ABSTRACT_CLASS(HtmlBreadcrumbBar);
-		GDREGISTER_ABSTRACT_CLASS(HtmlGoToDialog);
-		GDREGISTER_CLASS(HtmlCodeHighlighter);
-		GDREGISTER_ABSTRACT_CLASS(HtmlUI::ThemeVariantPreview); // Project > Tools > Preview Theme Variant.
+		GDREGISTER_INTERNAL_CLASS(EditorHtmlLanguage); // Its index_changed signal.
+		GDREGISTER_INTERNAL_CLASS(HtmlCodeEditor); // Its document_changed signal.
+		GDREGISTER_INTERNAL_CLASS(HtmlCodeProblems); // Its problems_changed signal and the scripted looks.
+		GDREGISTER_INTERNAL_CLASS(HtmlCodeColors); // Its colors_changed signal and the scripted looks.
+		GDREGISTER_INTERNAL_CLASS(HtmlCodeHover); // The hover documentation.
+		GDREGISTER_INTERNAL_CLASS(HtmlCodeNavigation); // The scripted drives of task 281.
+		GDREGISTER_INTERNAL_CLASS(HtmlUsagesPanel);
+		GDREGISTER_INTERNAL_CLASS(HtmlRenameDialog);
+		GDREGISTER_INTERNAL_CLASS(HtmlOutlineProvider);
+		GDREGISTER_INTERNAL_CLASS(HtmlBreadcrumbs);
+		GDREGISTER_INTERNAL_CLASS(HtmlBreadcrumbBar);
+		GDREGISTER_INTERNAL_CLASS(HtmlGoToDialog);
+		GDREGISTER_INTERNAL_CLASS(HtmlCodeHighlighter);
+		GDREGISTER_INTERNAL_CLASS(HtmlUI::ThemeVariantPreview); // Project > Tools > Preview Theme Variant.
 		GDREGISTER_ABSTRACT_CLASS(HtmlSceneConverter); // Scenes to pages (editor/scene_to_html.h).
 		EditorNode::add_init_callback(html_ui_editor_init);
 		EditorPlugins::add_by_type<HtmlUIEditorPlugin>();
@@ -168,6 +173,9 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_INTERNAL_CLASS(HtmlElementDraw); // What on_draw() holds (paint/element_draw.h).
 	GDREGISTER_INTERNAL_CLASS(HtmlShaderPicture); // A shader() drawn as an image (paint/shader_picture.h).
 	GDREGISTER_CLASS(HtmlView);
+	GDREGISTER_ABSTRACT_CLASS(HtmlUIBind::HtmlUI);
+	html_ui_singleton = memnew(HtmlUIBind::HtmlUI);
+	Engine::get_singleton()->add_singleton(Engine::Singleton("HtmlUI", html_ui_singleton));
 #if !defined(_3D_DISABLED) && !defined(HTML_UI_3D_DISABLED)
 	GDREGISTER_CLASS(HtmlView3D);
 	GDREGISTER_CLASS(HtmlPointer3D);
@@ -175,6 +183,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlComponent);
 	GDREGISTER_ABSTRACT_CLASS(HtmlMods); // Mods: the loader, the manifest and the script policy (task 798).
 	GDREGISTER_ABSTRACT_CLASS(HtmlMod);
+	HtmlUI::ModSandbox::register_classes(); // What a SANDBOXED mod's scripts may use of the classes above.
 	GDREGISTER_CLASS(HtmlInputGlyphs);
 	GDREGISTER_CLASS(HtmlSoundTheme);
 	GDREGISTER_CLASS(HtmlGlyphFx);
@@ -201,8 +210,11 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/axis_engage", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/axis_release", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.25);
 	// A D-pad direction or a stick held over moves the focus (or changes a focused range) once, then repeats after the delay at the interval.
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/pad_repeat_delay", PROPERTY_HINT_RANGE, "0.05,2,0.05,suffix:s"), 0.4f);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/pad_repeat_interval", PROPERTY_HINT_RANGE, "0.02,1,0.01,suffix:s"), 0.14f);
+	// Before the GLOBAL_DEFs of the new names: which old names the project sets (html_deprecation.h).
+	const uint32_t renamed_settings = HtmlUI::find_renamed_settings();
+
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/gamepad_repeat_delay", PROPERTY_HINT_RANGE, "50,2000,1,suffix:ms"), 400.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/gamepad_repeat_interval", PROPERTY_HINT_RANGE, "20,1000,1,suffix:ms"), 140.0f);
 	// UI sounds (view/html_view_sound.cpp): the bus every HtmlView plays them on ("UI" when the project has such a bus, else Master)
 	// and the HtmlSoundTheme that names them.
 	GLOBAL_DEF("html_ui/audio/bus", "UI");
@@ -213,6 +225,13 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/mods/folder", PROPERTY_HINT_DIR), "user://mods");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/mods/default_script_policy", PROPERTY_HINT_ENUM, "None,Sandboxed,Full"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/mods/allow_full_on_web"), false);
+	// The limits on the scripts of a sandboxed mod (view/html_mods_sandbox.cpp): what it takes to have them disabled.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/mods/sandbox/max_script_size_kb", PROPERTY_HINT_RANGE, "1,1024,1,or_greater,suffix:KiB"), 128);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/mods/sandbox/instruction_budget", PROPERTY_HINT_RANGE, "1000,100000000,1000,or_greater"), 4000000);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/mods/sandbox/frame_budget_msec", PROPERTY_HINT_RANGE, "0.5,100,0.5,or_greater,suffix:ms"), 8.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/mods/sandbox/frame_spike_msec", PROPERTY_HINT_RANGE, "1,1000,1,or_greater,suffix:ms"), 100.0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/mods/sandbox/memory_limit_mb", PROPERTY_HINT_RANGE, "1,1024,1,or_greater,suffix:MiB"), 64);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/mods/sandbox/log_lines_per_second", PROPERTY_HINT_RANGE, "1,1000,1,or_greater"), 50);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
 	GLOBAL_DEF("html_ui/debug/warn_unsupported_css", true);
 	GLOBAL_DEF("html_ui/debug/warn_unnotified_changes", true);
@@ -240,9 +259,9 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	// draws is never dropped). 0 keeps nothing a view is not drawing. A picture whose file changed is loaded again whatever this says.
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/images/cache_megabytes", PROPERTY_HINT_RANGE, "0,4096,1,or_greater,suffix:MB"), 64);
 	// Seconds every picture takes to arrive, to see the pending state on a machine whose files load at once.
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/image_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), 0.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/image_load_delay", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 0.0);
 	// Seconds every @font-face font takes to arrive, so font-display's block, swap and fallback periods can be seen (view/html_font_display.h).
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), 0.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/font_load_delay", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 0.0);
 	// Which .svg files an export holds as source (editor/html_ui_export_plugin.h): the ones the exported documents name, all, none.
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/export/svg_files", PROPERTY_HINT_ENUM, "Referenced by Documents,All,None"), 0);
 	// Whether an export's shader bake includes the shaders HtmlView builds from code (editor/html_ui_export_plugin.h): when the project uses the
@@ -265,26 +284,36 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF("html_ui/text/system_fonts", true);
 	GLOBAL_DEF(PropertyInfo(Variant::DICTIONARY, "html_ui/text/hyphenation_dictionaries"), Dictionary());
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/text/msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), 64.0f);
-	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/text/glyph_cache_dir"), String());
+	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/text/glyph_cache_folder"), String());
 	// Drag and drop and gestures (view/html_view_drag.cpp, view/html_view_gestures.cpp).
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/threshold", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), 5.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/autoscroll_edge", PROPERTY_HINT_RANGE, "0,256,1,suffix:px"), 48.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/autoscroll_speed", PROPERTY_HINT_RANGE, "0,4000,10,suffix:px/s"), 700.0f);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/pad_repeat_delay", PROPERTY_HINT_RANGE, "0.05,2,0.05,suffix:s"), 0.4f);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/pad_repeat_interval", PROPERTY_HINT_RANGE, "0.05,1,0.01,suffix:s"), 0.18f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/gamepad_repeat_delay", PROPERTY_HINT_RANGE, "50,2000,1,suffix:ms"), 400.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/gamepad_repeat_interval", PROPERTY_HINT_RANGE, "50,1000,1,suffix:ms"), 180.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/scrolling/trackpad_momentum"), OS::get_singleton()->get_name() != "macOS");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/scrollbars/style", PROPERTY_HINT_ENUM, "Overlay,Classic"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/touch_slop", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), 8.0f);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/long_press_time", PROPERTY_HINT_RANGE, "0.05,5,0.05,suffix:s"), 0.5f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/long_press_time", PROPERTY_HINT_RANGE, "50,5000,1,suffix:ms"), 500.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/gestures/touch_text_selection"), false);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/gestures/mouse_text_selection"), false);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/double_tap_time", PROPERTY_HINT_RANGE, "0.05,2,0.05,suffix:s"), 0.3f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/double_tap_time", PROPERTY_HINT_RANGE, "50,2000,1,suffix:ms"), 300.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/double_tap_distance", PROPERTY_HINT_RANGE, "0,256,1,suffix:px"), 32.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/swipe_distance", PROPERTY_HINT_RANGE, "0,1024,1,suffix:px"), 48.0f);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/swipe_time", PROPERTY_HINT_RANGE, "0.05,5,0.05,suffix:s"), 0.6f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/swipe_time", PROPERTY_HINT_RANGE, "50,5000,1,suffix:ms"), 600.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/swipe_velocity", PROPERTY_HINT_RANGE, "0,5000,10,suffix:px/s"), 250.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/pinch_threshold", PROPERTY_HINT_RANGE, "0,1,0.005"), 0.04f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/rotate_threshold", PROPERTY_HINT_RANGE, "0,90,0.5,suffix:deg"), 6.0f);
+	HtmlUI::apply_renamed_settings(renamed_settings);
+
+	// The HTML UI's time settings are in milliseconds (they were seconds before 1.0): a value under 10 is a project written for seconds.
+	for (const char *name : { "html_ui/input/gamepad_repeat_delay", "html_ui/input/gamepad_repeat_interval", "html_ui/debug/image_load_delay", "html_ui/debug/font_load_delay",
+				 "html_ui/drag/gamepad_repeat_delay", "html_ui/drag/gamepad_repeat_interval", "html_ui/gestures/long_press_time", "html_ui/gestures/double_tap_time", "html_ui/gestures/swipe_time" }) {
+		const double value = GLOBAL_GET(name);
+		if (value > 0.0 && value < 10.0) {
+			WARN_PRINT(vformat("Project setting '%s' is %s ms. HTML UI times are in milliseconds, not seconds: multiply the old value by 1000.", name, String::num(value)));
+		}
+	}
 
 	// Limits and sandbox for user and mod content (dom/html_limits.h): every HtmlView starts with these; the same names are
 	// properties of HtmlView. 0 turns a limit off.
@@ -320,9 +349,15 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
+	if (html_ui_singleton) {
+		Engine::get_singleton()->remove_singleton("HtmlUI");
+		memdelete(html_ui_singleton);
+		html_ui_singleton = nullptr;
+	}
 	HtmlView::clear_pool(); // the views kept for pages (task 625)
 	HtmlUI::ElementMotions::finalize();
 	HtmlUI::ComponentRegistry::clear();
+	HtmlUI::ModSandbox::unregister_classes();
 #ifdef TOOLS_ENABLED
 	HtmlUI::HtmlUICommands::free_list();
 #endif

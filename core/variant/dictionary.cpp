@@ -293,7 +293,11 @@ bool Dictionary::recursive_equal(const Dictionary &p_dictionary, int p_recursion
 	// Heavy O(n) check
 	if (p_recursion_count > MAX_RECURSION) {
 		ERR_PRINT("Max recursion reached");
+		Variant::walk(1 << 16);
 		return true;
+	}
+	if (unlikely(!Variant::walk(_p->variant_map.size() + 1))) {
+		return false;
 	}
 	p_recursion_count++;
 	for (const KeyValue<Variant, Variant> &this_E : _p->variant_map) {
@@ -390,6 +394,10 @@ uint32_t Dictionary::hash() const {
 uint32_t Dictionary::recursive_hash(int p_recursion_count) const {
 	if (p_recursion_count > MAX_RECURSION) {
 		ERR_PRINT("Max recursion reached");
+		Variant::walk(1 << 16);
+		return 0;
+	}
+	if (unlikely(!Variant::walk(_p->variant_map.size() + 1))) {
 		return 0;
 	}
 
@@ -635,6 +643,10 @@ Dictionary Dictionary::recursive_duplicate(bool p_deep, ResourceDeepDuplicateMod
 
 	if (p_recursion_count > MAX_RECURSION) {
 		ERR_PRINT("Max recursion reached");
+		Variant::walk(1 << 16);
+		return n;
+	}
+	if (unlikely(!Variant::walk(size() + 1))) {
 		return n;
 	}
 

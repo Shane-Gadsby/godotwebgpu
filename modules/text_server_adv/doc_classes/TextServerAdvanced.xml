@@ -10,10 +10,10 @@
 	</tutorials>
 	<methods>
 		<method name="msdf_cache_export" qualifiers="const">
-			<return type="PackedByteArray" />
+			<return type="PackedByteArray[]" />
 			<param index="0" name="font_rid" type="RID" />
 			<description>
-				Returns the MSDF glyphs the font has made, and the atlas pages that hold them, as bytes for [method msdf_cache_import]. Returns an empty array if the font is not an MSDF font or has made no glyphs. Used by [HtmlView] to keep glyphs between runs (the project setting [member ProjectSettings.html_ui/text/glyph_cache_dir]).
+				Returns the MSDF glyphs the font has made, and the atlas pages that hold them, as parts which, joined in order, are the bytes [method msdf_cache_import] reads. The pixels of each page are a part of their own, shared with the page and not copied (a glyph drawn into the page later does not change what was returned), so a caller can work through them a little at a time. Returns an empty array if the font is not an MSDF font or has made no glyphs. Used by [HtmlView] to keep glyphs between runs (the project setting [member ProjectSettings.html_ui/text/glyph_cache_folder]).
 			</description>
 		</method>
 		<method name="msdf_cache_glyph_count" qualifiers="const">
@@ -28,7 +28,7 @@
 			<param index="0" name="font_rid" type="RID" />
 			<param index="1" name="data" type="PackedByteArray" />
 			<description>
-				Puts MSDF glyphs from [method msdf_cache_export] into a font that has made none, and returns how many it took. Returns [code]-1[/code], and leaves the font as it was, if the font is not an MSDF font, has glyphs of its own, or the bytes are damaged. The glyphs and pages are the ones the text server made, so text drawn from them is exactly the text drawn from freshly made glyphs. The caller must make sure the bytes come from the same font and settings (see [method msdf_cache_key]).
+				Puts MSDF glyphs from [method msdf_cache_export] (its parts joined) into a font that has made none, and returns how many it took. Returns [code]-1[/code], and leaves the font as it was, if the font is not an MSDF font, has glyphs of its own, or the bytes are damaged. The glyphs and pages are the ones the text server made, so text drawn from them is exactly the text drawn from freshly made glyphs. The caller must make sure the bytes come from the same font and settings (see [method msdf_cache_key]).
 			</description>
 		</method>
 		<method name="msdf_cache_key" qualifiers="const">

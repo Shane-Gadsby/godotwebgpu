@@ -1,5 +1,5 @@
 # A look at HtmlElement.on_draw() (task 641): a dashboard card with a sparkline, a radial meter and a minimap, each drawn in its element with
-# CanvasItem's calls, in the page's own order and clips. Two pictures, before and after the data changed and queue_draw() was called.
+# CanvasItem's calls, in the page's own order and clips. Two pictures, before and after the data changed and queue_redraw() was called.
 #   xvfb-run -a godot --path modules/html_ui/tests/pixel --rendering-driver vulkan -s res://look_on_draw.gd -- <out dir>
 extends SceneTree
 
@@ -36,7 +36,7 @@ func _run() -> void:
 	for k in 12:
 		await process_frame
 	var view: Control = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	root.add_child(view)
 	view.size = Vector2(SIZE)
 	view.call("load_html_string", HTML, "res://fixtures/look_on_draw.html")
@@ -73,6 +73,6 @@ func _run() -> void:
 	player = Vector2(120, 30)
 	el.call("pct").set("text_content", "88%")
 	for id in ["spark", "meter", "map"]:
-		el.call(id).call("queue_draw")
+		el.call(id).call("queue_redraw")
 	await _shot(out + "/look_on_draw_2.png")
 	quit()

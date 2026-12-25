@@ -102,7 +102,7 @@ func _process(delta: float) -> void:
 	if _hold > 0.0:
 		_hold -= delta
 		if _hold <= 0.0:
-			_offset = scroller.get_scroll_position().y  # go on from where the player left it
+			_offset = scroller.get_scroll_offset().y  # go on from where the player left it
 		return
 	var room := scroller.get_scroll_size().y - scroller.get_client_size().y
 	if room <= 0.0:

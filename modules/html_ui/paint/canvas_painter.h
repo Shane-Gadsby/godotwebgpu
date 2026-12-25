@@ -314,6 +314,7 @@ private:
 	void _note_lone_change(ChunkBucket &r_bucket, const DisplayList &p_list, bool p_text_still);
 
 	RID ops_texture;
+	RID ops_quad_texture; // Compatibility: ops_texture as the quads draw it, else invalid
 	RID material; // the full shader's, made on first use: _full_material()
 	RID simple_material; // the same data texture, the simple variant of the shader (made with the first run that takes it)
 	RID mask_material; // rounded clips only: see mask_shader_code()

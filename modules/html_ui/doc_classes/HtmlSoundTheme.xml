@@ -11,10 +11,16 @@
 	<tutorials>
 	</tutorials>
 	<methods>
-		<method name="get_default" qualifiers="static">
+		<method name="get_active" qualifiers="static">
 			<return type="HtmlSoundTheme" />
 			<description>
 				The theme the project setting [code]html_ui/audio/sound_theme[/code] names, or [code]null[/code].
+			</description>
+		</method>
+		<method name="get_default" qualifiers="static" deprecated="Use [method get_active] instead.">
+			<return type="HtmlSoundTheme" />
+			<description>
+				Old name of [method get_active].
 			</description>
 		</method>
 		<method name="get_sound" qualifiers="const">
@@ -60,8 +66,8 @@
 		<member name="max_polyphony" type="int" setter="set_max_polyphony" getter="get_max_polyphony" default="2">
 			How many copies of one sound may play at the same time; a request past that is dropped.
 		</member>
-		<member name="min_interval" type="float" setter="set_min_interval" getter="get_min_interval" default="0.08">
-			The shortest time, in seconds, between two plays of the same sound. A request sooner than that is dropped.
+		<member name="min_interval" type="float" setter="set_min_interval" getter="get_min_interval" default="80.0">
+			The shortest time, in milliseconds, between two plays of the same sound. A request sooner than that is dropped.
 		</member>
 		<member name="sounds" type="Dictionary" setter="set_sounds" getter="get_sounds" default="{}">
 			Sound names to [AudioStream]s (or to paths of them).

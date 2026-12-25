@@ -47,8 +47,8 @@ func _run() -> void:
 		var path := "res://fixtures/%s.html" % name
 		var source := FileAccess.get_file_as_string(path)
 		var view: Control = ClassDB.instantiate("HtmlView")
-		view.set("content_minimum_size", false)
-		view.call("set_manual_clock", true)
+		view.set("fit_content", false)
+		view.call("_set_manual_clock", true)
 		if _meta(source, "textfx-reduced") != "<none>":
 			view.set("reduced_motion", 2)
 		root.add_child(view)
@@ -61,10 +61,10 @@ func _run() -> void:
 		for s in shots:
 			var at := float(s)
 			while elapsed + STEP * 0.5 < at:
-				view.call("process_frame_for_test", STEP)
+				view.call("_process_frame_for_test", STEP * 1000.0)
 				elapsed += STEP
 			if at > 0.0:
-				view.call("process_frame_for_test", 0.0) # the picture at time 0 is the page as it loaded: no frame has run
+				view.call("_process_frame_for_test", 0.0) # the picture at time 0 is the page as it loaded: no frame has run
 			for k in 3:
 				await process_frame
 			await RenderingServer.frame_post_draw

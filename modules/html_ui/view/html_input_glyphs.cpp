@@ -30,6 +30,8 @@
 
 #include "html_input_glyphs.h"
 
+#include "html_deprecation.h"
+
 #ifdef HTML_UI_INPUT_GLYPHS
 #include "input_glyphs/input_glyph_data.gen.h"
 #endif
@@ -61,6 +63,7 @@ HtmlInputDevice::Family g_family = HtmlInputDevice::FAMILY_GENERIC;
 int g_joypad = -1;
 uint32_t g_serial = 1;
 bool g_locked = false;
+void (*g_changed_callback)() = nullptr;
 // Motion that is not yet a switch (see note_event()).
 float g_mouse_accum = 0.0f;
 uint64_t g_mouse_last_msec = 0;
@@ -189,7 +192,14 @@ void HtmlInputDevice::set_device(Device p_device, Family p_family, int p_joypad)
 			g_joypad = p_joypad;
 		}
 		g_serial++;
+		if (g_changed_callback) {
+			g_changed_callback();
+		}
 	}
+}
+
+void HtmlInputDevice::set_changed_callback(void (*p_callback)()) {
+	g_changed_callback = p_callback;
 }
 
 static bool action_has_gamepad_event(const StringName &p_action) {
@@ -519,8 +529,8 @@ void HtmlInputGlyphs::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_texture", "family", "token"), &HtmlInputGlyphs::get_texture);
 	ClassDB::bind_method(D_METHOD("set_label", "family", "token", "label"), &HtmlInputGlyphs::set_label);
 	ClassDB::bind_method(D_METHOD("get_label", "family", "token"), &HtmlInputGlyphs::get_label);
-	ClassDB::bind_method(D_METHOD("describe_action", "action", "device", "family"), &HtmlInputGlyphs::describe_action);
-	ClassDB::bind_method(D_METHOD("describe_bindings", "action", "device", "family", "all"), &HtmlInputGlyphs::describe_bindings, DEFVAL(true));
+	ClassDB::bind_method(D_METHOD("describe_action", "action", "device", "family"), &HtmlInputGlyphs::_describe_action_bind);
+	ClassDB::bind_method(D_METHOD("describe_bindings", "action", "device", "family", "all"), &HtmlInputGlyphs::_describe_bindings_bind, DEFVAL(true));
 	ClassDB::bind_static_method("HtmlInputGlyphs", D_METHOD("get_default"), &HtmlInputGlyphs::get_default);
 	ClassDB::bind_static_method("HtmlInputGlyphs", D_METHOD("get_active"), &HtmlInputGlyphs::get_active);
 	ClassDB::bind_static_method("HtmlInputGlyphs", D_METHOD("token_for_event", "event"), &HtmlInputGlyphs::token_for_event);
@@ -1010,6 +1020,39 @@ Dictionary HtmlInputGlyphs::describe_action(const String &p_action, const String
 	none["family"] = String();
 	none["modifiers"] = Array();
 	return none;
+}
+
+// The name of an HtmlUI.InputDevice (p_family false) or HtmlUI.GamepadFamily value. A String is the old form: it warns and passes
+// as written, so a family only a game's own glyph set knows still works.
+static bool glyph_argument(const Variant &p_value, bool p_family, const char *p_method, String &r_name) {
+	if (p_value.get_type() == Variant::STRING || p_value.get_type() == Variant::STRING_NAME) {
+		HtmlUI::warn_deprecated(vformat("HtmlInputGlyphs.%s() with a String device or family", p_method).utf8().get_data(), "the HtmlUI.INPUT_DEVICE_* and HtmlUI.GAMEPAD_FAMILY_* values");
+		r_name = p_value;
+		return true;
+	}
+	ERR_FAIL_COND_V_MSG(p_value.get_type() != Variant::INT, false, vformat("%s(): the device and family are HtmlUI.INPUT_DEVICE_* and HtmlUI.GAMEPAD_FAMILY_* values.", p_method));
+	const int value = p_value;
+	ERR_FAIL_INDEX_V(value, p_family ? HtmlInputDevice::FAMILY_SWITCH + 1 : HtmlInputDevice::DEVICE_TOUCH + 1, false);
+	r_name = p_family ? HtmlInputDevice::family_name((HtmlInputDevice::Family)value) : HtmlInputDevice::device_name((HtmlInputDevice::Device)value);
+	return true;
+}
+
+Dictionary HtmlInputGlyphs::_describe_action_bind(const String &p_action, const Variant &p_device, const Variant &p_family) const {
+	String device;
+	String family;
+	if (!glyph_argument(p_device, false, "describe_action", device) || !glyph_argument(p_family, true, "describe_action", family)) {
+		return Dictionary();
+	}
+	return describe_action(p_action, device, family);
+}
+
+Array HtmlInputGlyphs::_describe_bindings_bind(const String &p_action, const Variant &p_device, const Variant &p_family, bool p_all) const {
+	String device;
+	String family;
+	if (!glyph_argument(p_device, false, "describe_bindings", device) || !glyph_argument(p_family, true, "describe_bindings", family)) {
+		return Array();
+	}
+	return describe_bindings(p_action, device, family, p_all);
 }
 
 uint32_t HtmlInputGlyphs::bindings_signature(const StringName &p_action) {

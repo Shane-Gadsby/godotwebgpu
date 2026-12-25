@@ -878,7 +878,7 @@ struct MulticolState {
 		const float next_start = (uint32_t)(p_k + 1) < st.size() ? st[p_k + 1] : INFINITY;
 		for (BoxId a = ctx.b(p_box).parent; a != INVALID_BOX && a != box; a = ctx.b(a).parent) {
 			const Box &ab = ctx.b(a);
-			if (!ab.style || ab.style->box_decoration_break != 1) {
+			if (!ab.style || ab.style->effects().box_decoration_break != 1) {
 				continue;
 			}
 			const float a_top = ab.border_rect.position.y;
@@ -940,19 +940,19 @@ struct MulticolState {
 	// Decides the columns of one set of content (p_cands, from p_y0 to p_end) and how tall the set is: fills the columns, balances
 	// them, and with a column-height cuts them into rows. Fills r_fill, points `starts` at it, and returns the set's height.
 	float arrange(const ComputedStyle &p_style, const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, float p_trailing, float p_avail, bool p_final, McFill &r_fill) {
-		const bool balance = p_style.column_fill == 0;
+		const bool balance = p_style.grid().column_fill == 0;
 		wrap_n = 0;
 		row_pitch = 0.0f;
 		last_row_first = 0;
 		float height = -1.0f;
-		if (p_style.column_height.kind == Length::FIXED) {
-			height = MAX(0.0f, p_style.column_height.px);
+		if (p_style.grid().column_height.kind == Length::FIXED) {
+			height = MAX(0.0f, p_style.grid().column_height.px);
 			if (p_avail != INFINITY) {
 				height = MIN(height, p_avail);
 			}
 		}
-		const bool wrap = p_style.column_wrap == 2 || (p_style.column_wrap == 0 && height >= 0.0f);
-		if (height < 0.0f && p_style.column_wrap == 2 && p_avail != INFINITY) {
+		const bool wrap = p_style.grid().column_wrap == 2 || (p_style.grid().column_wrap == 0 && height >= 0.0f);
+		if (height < 0.0f && p_style.grid().column_wrap == 2 && p_avail != INFINITY) {
 			height = p_avail;
 		}
 		starts = &r_fill.starts;
@@ -1027,7 +1027,7 @@ struct MulticolState {
 	// balanced within its height (Chrome: a fragmented multicol container fills the fragmentainer it is in, and balances what is left
 	// in the last). Returns the height of all the rows.
 	float arrange_in_rows(const ComputedStyle &p_style, const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, float p_trailing, McFill &r_fill) {
-		const bool balance = p_style.column_fill == 0;
+		const bool balance = p_style.grid().column_fill == 0;
 		const LocalVector<float> &rows = *plan_rows;
 		mc_fill(p_cands, p_y0, p_end, 0.0f, r_fill, 0.0f, &rows, count, &bands);
 		const int m = (int)r_fill.starts.size();
@@ -1121,10 +1121,10 @@ struct MulticolState {
 			return false;
 		}
 		const ComputedStyle &s = *bx.style;
-		if (!s.is_multicol() || s.float_side != 0 || s.is_scroll_container() || (ctx.eng.size_axes(p_id) & CONTAINER_AXIS_BLOCK) || is_avoid(s.break_inside)) {
+		if (!s.is_multicol() || s.float_side != 0 || s.is_scroll_container() || (ctx.eng.size_axes(p_id) & CONTAINER_AXIS_BLOCK) || is_avoid(s.grid().break_inside)) {
 			return false;
 		}
-		if (s.height.kind != Length::AUTO || s.column_height.kind == Length::FIXED || (s.min_height.kind == Length::FIXED && s.min_height.px > 0.0f) || s.max_height.kind == Length::FIXED) {
+		if (s.height.kind != Length::AUTO || s.grid().column_height.kind == Length::FIXED || (s.min_height.kind == Length::FIXED && s.min_height.px > 0.0f) || s.max_height.kind == Length::FIXED) {
 			return false;
 		}
 		const McNested *info = ctx.tree.mc_nested.getptr(p_id);
@@ -1260,7 +1260,7 @@ struct MulticolState {
 			if (!bx.style) {
 				break;
 			}
-			const uint8_t v = p_before ? bx.style->break_before : bx.style->break_after;
+			const uint8_t v = p_before ? bx.style->grid().break_before : bx.style->grid().break_after;
 			r = MAX(r, is_forced(v) ? 2 : (is_avoid(v) ? 1 : 0));
 			if (monolithic(p_id) || bx.has_inline_children) {
 				break;
@@ -1581,7 +1581,7 @@ struct MulticolState {
 		}
 		Box &bx = ctx.b(p_id);
 		const ComputedStyle &s = *bx.style;
-		const bool avoid = p_avoid || (!p_root && is_avoid(s.break_inside));
+		const bool avoid = p_avoid || (!p_root && is_avoid(s.grid().break_inside));
 		const uint32_t first_cand = r_out.size();
 		float lo = 0.0f;
 		bool have_lo = false;
@@ -1595,8 +1595,8 @@ struct MulticolState {
 				c.kind = avoid ? MC_AVOID : MC_PERFECT;
 				c.lines = &bx.lines;
 				c.line_idx = i;
-				c.orphans = s.orphans;
-				c.widows = s.widows;
+				c.orphans = s.inherited_text().orphans;
+				c.widows = s.inherited_text().widows;
 				r_out.push_back(c);
 			}
 			if (n > 0) {
@@ -1676,7 +1676,7 @@ struct MulticolState {
 			}
 		}
 		const bool in_row_or_band = !p_root && bx.parent != INVALID_BOX && ctx.b(bx.parent).style && (ctx.b(bx.parent).type == BOX_FLEX || ctx.b(bx.parent).type == BOX_GRID || ctx.b(bx.parent).style->display == DISPLAY_TABLE_ROW);
-		if (!p_root && have_lo && !in_row_or_band && bx.type == BOX_BLOCK_CONTAINER && s.display != DISPLAY_TABLE_CELL && s.box_decoration_break != 1 && bx.border.bottom + bx.padding.bottom > MC_EPS) {
+		if (!p_root && have_lo && !in_row_or_band && bx.type == BOX_BLOCK_CONTAINER && s.display != DISPLAY_TABLE_CELL && s.effects().box_decoration_break != 1 && bx.border.bottom + bx.padding.bottom > MC_EPS) {
 			// The block-end border and padding go in the next column when the content ends flush with this one (Chrome gives them a fragment
 			// of their own there), rather than a line or a child being moved to make room for them.
 			const BoxId lc = bx.has_inline_children ? INVALID_BOX : last_in_flow(p_id);
@@ -1688,7 +1688,7 @@ struct MulticolState {
 			k.trail = true;
 			r_out.push_back(k);
 		}
-		if (!p_root && s.box_decoration_break == 1) {
+		if (!p_root && s.effects().box_decoration_break == 1) {
 			// A cut inside a block that clones its edges repeats them: the block-end edges under the content that stays in the column
 			// and the block-start edges above what goes on in the next.
 			const float top_edge = bx.border.top + bx.padding.top;
@@ -1721,7 +1721,7 @@ struct MulticolState {
 
 	bool is_spanner(BoxId p_id) {
 		const Box &bx = ctx.b(p_id);
-		return bx.style && bx.style->column_span == 1 && !bx.inline_level && !ctx.is_out_of_flow(p_id) && !ctx.is_float(p_id) && !ctx.is_outside_marker(p_id) && bx.type != BOX_TEXT;
+		return bx.style && bx.style->grid().column_span == 1 && !bx.inline_level && !ctx.is_out_of_flow(p_id) && !ctx.is_float(p_id) && !ctx.is_outside_marker(p_id) && bx.type != BOX_TEXT;
 	}
 
 	// A box a spanner inside it splits: a plain block that holds blocks (no inline content of its own, no new formatting context, no
@@ -2522,13 +2522,13 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 	float gap = s.column_gap.kind == Length::FIXED ? MAX(0.0f, s.column_gap.resolve(W)) : s.font_size;
 	int n = 0;
 	float cw = 0.0f;
-	if (s.column_width.kind == Length::AUTO) {
-		n = MAX(1, s.column_count);
+	if (s.grid().column_width.kind == Length::AUTO) {
+		n = MAX(1, s.grid().column_count);
 		cw = MAX(0.0f, (W - gap * (float)(n - 1)) / (float)n);
 	} else {
-		const float want = MAX(1.0f / 64.0f, s.column_width.px);
+		const float want = MAX(1.0f / 64.0f, s.grid().column_width.px);
 		int fit = MAX(1, (int)Math::floor((W + gap) / (want + gap)));
-		n = s.column_count > 0 ? MIN(s.column_count, fit) : fit;
+		n = s.grid().column_count > 0 ? MIN(s.grid().column_count, fit) : fit;
 		cw = MAX(0.0f, (W - gap * (float)(n - 1)) / (float)n);
 	}
 	mc.width = W;
@@ -2972,7 +2972,7 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 				// column-rule-break: none: the rule of a column gap carries on through the gap between the rows of columns (the other
 				// values, and normal, break it there, as Chrome 159 paints them).
 				bool joined = false;
-				if (s.column_rule_break == 0 && so.wrap_n > 0) {
+				if (s.grid().column_rule_break == 0 && so.wrap_n > 0) {
 					for (int q = xb.column_rules.size() - 1; q >= 0 && !joined; q--) {
 						Rect2 &prev = xb.column_rules.write[q];
 						const float gap_between = rule.position.y - (prev.position.y + prev.size.y);

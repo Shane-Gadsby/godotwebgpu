@@ -60,7 +60,8 @@ static HtmlView *make_view(const String &p_html, const Vector2 &p_position = Vec
 	return view;
 }
 
-static Dictionary linear(double p_duration = 1) {
+// Times are milliseconds, on elements and on CanvasItems alike.
+static Dictionary linear(double p_duration = 1000) {
 	Dictionary d;
 	d["duration"] = p_duration;
 	d["easing"] = "linear";

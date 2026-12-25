@@ -550,8 +550,8 @@ void HtmlView::_bind_accessibility_methods() {
 	ClassDB::bind_method(D_METHOD("set_color_vision", "mode"), &HtmlView::set_color_vision);
 	ClassDB::bind_method(D_METHOD("get_color_vision"), &HtmlView::get_color_vision);
 	ClassDB::bind_method(D_METHOD("set_color_vision_correction", "correct"), &HtmlView::set_color_vision_correction);
-	ClassDB::bind_method(D_METHOD("get_color_vision_correction"), &HtmlView::get_color_vision_correction);
-	ClassDB::bind_method(D_METHOD("audit_accessibility"), &HtmlView::audit_accessibility);
+	ClassDB::bind_method(D_METHOD("is_color_vision_correction"), &HtmlView::get_color_vision_correction);
+	ClassDB::bind_method(D_METHOD("audit_accessibility"), &HtmlView::_audit_accessibility_typed);
 	ClassDB::bind_method(D_METHOD("get_accessibility_tree"), &HtmlView::get_accessibility_tree);
 	ClassDB::bind_method(D_METHOD("get_accessibility_tree_text"), &HtmlView::get_accessibility_tree_text);
 	ClassDB::bind_method(D_METHOD("announce", "text", "assertive"), &HtmlView::announce, DEFVAL(false));
@@ -565,7 +565,7 @@ void HtmlView::_bind_accessibility_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "text_scale", PROPERTY_HINT_RANGE, "0.25,4,0.05"), "set_text_scale", "get_text_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "min_font_size", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), "set_min_font_size", "get_min_font_size");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "color_vision", PROPERTY_HINT_ENUM, "None,Protanopia,Deuteranopia,Tritanopia,Achromatopsia"), "set_color_vision", "get_color_vision");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "color_vision_correction"), "set_color_vision_correction", "get_color_vision_correction");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "color_vision_correction"), "set_color_vision_correction", "is_color_vision_correction");
 
 	ADD_SIGNAL(MethodInfo("accessibility_announced", PropertyInfo(Variant::STRING, "text"), PropertyInfo(Variant::BOOL, "assertive")));
 

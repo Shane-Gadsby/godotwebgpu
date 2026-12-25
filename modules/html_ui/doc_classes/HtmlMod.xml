@@ -18,11 +18,23 @@
 		}
 		[/codeblock]
 		[code]id[/code] is lower case letters, digits, [code]-[/code] and [code]_[/code], starting with a letter. [code]api[/code] is the mod format the mod was written for ([constant HtmlMods.MOD_API_VERSION]). [code]scripts[/code] is what the mod [i]asks[/i] for, [code]"none"[/code] (the default), [code]"sandboxed"[/code] or [code]"full"[/code]; it is never what the mod gets, which is the developer's policy ([method HtmlMods.get_script_policy]). A mod that ships scripts and does not ask for them has them left out. A page or a component is a file name, or an object with [code]"html"[/code] and an optional [code]"script"[/code] ([code].gd[/code] or [code].gdb[/code]). Every path is inside the mod's folder; one that is not is left out and told in [method get_messages].
-		A page's script becomes the page's model, so [code]on:click="buy(3)"[/code] calls it. A component is registered under the tag [code]id-name[/code] ([code]dark-shop-card[/code]), so a mod cannot shadow a tag of the game or of another mod, and a view that shows a mod expands only that mod's components and the game's. A mod cannot contain scenes or resources, which can carry scripts.
+		A page's script becomes the page's model, so [code]on:click="buy(3)"[/code] calls it. A component is registered under the tag [code]id-name[/code] ([code]dark-shop-card[/code]), so a mod cannot shadow a tag of the game or of another mod, and a view that shows a mod expands only that mod's components and the game's (for a mod without the [constant HtmlMods.SCRIPTS_FULL] policy, only those [method grant_component] names). A mod cannot contain scenes or resources, which can carry scripts.
+		A mod that does not get [constant HtmlMods.SCRIPTS_FULL] is confined, whether it ships scripts or not. Its components are shown only in views with [member HtmlView.sandbox] on. Anywhere but the mod's own pages ([method load_page]) the markup of its templates, and what its sandboxed scripts write as HTML, is inert: nothing in it is bound, its [code]on:[/code] attributes never run, its links are not reported, and its [code]for[/code], [code]popovertarget[/code] and submit buttons act only on its own elements. Its scripts listen with [method HtmlElement.add_event_listener]. What the game puts in a component's [code]slot[/code] stays the game's own. A confined mod's page cannot call the script of the scene its view is in.
+		What else a confined mod's markup is kept from: it places the game's components only after [method grant_component]; events from it reach the game's handlers only when they are the player's input (pointer, mouse, touch, key, wheel, focus and gesture events), with the mod's component as their target, while [code]change[/code], [code]input[/code], [code]submit[/code] and the rest stop there; its controls are no part of a form of the game's; its style sheets go only into sandboxed views ([method add_style_sheets]); and what the game binds ([code]bind:attr.name[/code]) into a sandboxed component of its own reaches the script as copies, with objects, [Callable]s and [Signal]s [code]null[/code].
+		On a page of the game's a confined mod's component also stays inside its own box. The component element is given paint and layout containment ([code]contain: layout style paint[/code]), so nothing in it paints or is clicked outside it, [code]position: fixed[/code] is fixed to the component and [code]z-index[/code] counts inside it; an inline component is laid out as [code]inline-block[/code] and a table as a block. The component's own style sheets apply inside it only, may set on the component element what changes its size and contents but not what moves it, stacks it or paints outside it ([code]min-*[/code], [code]max-*[/code], [code]vertical-align[/code], [code]position[/code], [code]margin[/code], [code]z-index[/code], [code]transform[/code], [code]box-shadow[/code], [code]outline[/code], [code]filter[/code], [code]animation[/code] and the like), register no [code]@property[/code], and keep their [code]@layer[/code] names to themselves. Its markup opens no popover over the page. Its sandboxed scripts set no [code]id[/code], [code]name[/code], [code]class[/code] or style on an element the game wrote, the component element included, and do not animate one. The game's queries ([method HtmlView.get_element_by_id], [method HtmlView.query_selector]) do not find its elements.
+		To cap a confined component's size, give the component element [code]max-width[/code] and [code]max-height[/code] in your own CSS, in pixels or viewport units: they limit its whole border box, the mod cannot override them, and its padding and borders are cut to fit inside. Without them the component is as large as it asks. The picker of a [code]&lt;select&gt;[/code] the mod wrote opens over your page, so it and its options are styled by the user agent's and your sheets only, and inherit from where the component sits. Your sheets also style what is inside the component: a mod that uses your class names gets your rules.
+		None of this applies to the sheets the game adds with [method add_style_sheets], which style the whole view.
 	</description>
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="add_style_sheets">
+			<return type="int" enum="Error" />
+			<param index="0" name="view" type="HtmlView" />
+			<description>
+				Adds the style sheets of the manifest's [code]sheets[/code] to [param view], a view of the game's. A mod without the [constant HtmlMods.SCRIPTS_FULL] policy needs [member HtmlView.sandbox] on, and [constant ERR_UNAUTHORIZED] is returned otherwise: a [code]url()[/code] in them could load a resource that carries a script. Its sheets are dropped again if the sandbox is turned off. A style sheet can restyle, cover or hide anything in the view: add them only where the mod may change how your page looks. Use this method, never [method HtmlView.add_stylesheet_string] with the file's text, which the view would take as the game's own.
+			</description>
+		</method>
 		<method name="get_component_names" qualifiers="const">
 			<return type="PackedStringArray" />
 			<description>
@@ -42,10 +54,28 @@
 				What the developer set for this mod (see [method HtmlMods.get_script_policy]).
 			</description>
 		</method>
+		<method name="get_disabled_reason" qualifiers="const">
+			<return type="String" />
+			<description>
+				Why the sandboxed scripts of this mod were switched off, or an empty string.
+			</description>
+		</method>
 		<method name="get_folder" qualifiers="const">
 			<return type="String" />
 			<description>
 				The mod's folder.
+			</description>
+		</method>
+		<method name="get_grant_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The names [method grant] was called with and that have not been taken back.
+			</description>
+		</method>
+		<method name="get_granted_components" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The tags [method grant_component] was called with and that have not been taken back.
 			</description>
 		</method>
 		<method name="get_id" qualifiers="const">
@@ -81,7 +111,7 @@
 		<method name="get_policy" qualifiers="const">
 			<return type="int" enum="HtmlMods.ScriptPolicy" />
 			<description>
-				What the mod's scripts really get: the configured policy after the platform's limits ([constant HtmlMods.SCRIPTS_SANDBOXED] gives [constant HtmlMods.SCRIPTS_NONE] until confined scripts are built, and [constant HtmlMods.SCRIPTS_FULL] on a web export needs [code]html_ui/mods/allow_full_on_web[/code]). Scripts load only when this is not [constant HtmlMods.SCRIPTS_NONE] and the mod asked for scripts.
+				What the developer's policy allows the mod's scripts after the platform's limits ([constant HtmlMods.SCRIPTS_FULL] is refused on a web export unless the project allows it, and [constant HtmlMods.SCRIPTS_SANDBOXED] needs the GDScript module). A mod that asks for sandboxed scripts runs them sandboxed whatever this says.
 			</description>
 		</method>
 		<method name="get_requested_policy" qualifiers="const">
@@ -94,6 +124,46 @@
 			<return type="String" />
 			<description>
 				The manifest's [code]version[/code].
+			</description>
+		</method>
+		<method name="grant">
+			<return type="int" enum="Error" />
+			<param index="0" name="name" type="StringName" />
+			<param index="1" name="object" type="Object" />
+			<description>
+				Hands this mod's sandboxed scripts an object of the game's, as its API. A script that declares a member variable called [param name] ([code]var api[/code], without a type, or typed [RefCounted] or [Object]) finds it there: in instances already made and in new ones before [code]_init()[/code] runs. Fails with [constant ERR_INVALID_PARAMETER] when [param object] has no script, or [param name] is not an identifier or starts with [code]_[/code].
+				[codeblocks]
+				[gdscript]
+				# The game. ModApi is a script of the game's; only what it declares is usable.
+				var mod := HtmlMods.load_mod("user://mods/dark-shop")
+				mod.grant("api", ModApi.new())
+				mod.load_page(view, "shop")
+
+				# The mod's script.
+				var api
+				func buy(id):
+				    api.buy(id)
+				[/gdscript]
+				[/codeblocks]
+				The script does not get the object but a stand-in with:
+				- the methods and signals the object's own script declares, none starting with [code]_[/code]. No properties, and nothing of the engine class it extends.
+				- values that cross copied: arrays, dictionaries and packed arrays the script changes are its own copy, and arrays it passes in are copies too.
+				- no way to the rest of the game: an object returned or sent with a signal is [code]null[/code] unless it was granted to this mod too (then it is that grant's stand-in), and a [Callable], [Signal] or [RID] of the game's is [code]null[/code]. A method that [code]await[/code]s returns [code]null[/code]: report its result with a signal.
+				A [Callable] the script passes in (a callback) is wrapped, so that what the game calls it with is filtered the same way. An object of the mod's own passed in arrives as itself, and comes back as [code]null[/code].
+				A grant gives the mod everything those methods can do with any argument, so write them as for a player who is trying to cheat: check types and ranges, and never take a path, a method name or an expression from the mod. The method runs as the game's code: markup it writes with [member HtmlElement.inner_html], handlers, bindings and game components included, is trusted like any other the game writes, so never put a string from the mod into markup (use [member HtmlElement.text_content]). A callback of the mod's that the method calls still writes as the mod. A grant is to this [HtmlMod] only, and does nothing for a mod whose scripts are not sandboxed ([method get_policy]).
+			</description>
+		</method>
+		<method name="grant_component">
+			<return type="void" />
+			<param index="0" name="tag" type="String" />
+			<description>
+				Lets the markup of a mod without the [constant HtmlMods.SCRIPTS_FULL] policy place the component [param tag], one of the game's or another mod's. Without this such a mod places only its own components. The component does what you wrote it to do with whatever attributes the mod gives it. Call it before the mod's page or component is shown.
+			</description>
+		</method>
+		<method name="is_disabled" qualifiers="const">
+			<return type="bool" />
+			<description>
+				True when the mod's sandboxed scripts passed a limit and no longer run. See the project settings [code]html_ui/mods/sandbox/*[/code]. [method HtmlMods.load_mod] on the folder again gives them another go.
 			</description>
 		</method>
 		<method name="is_valid" qualifiers="const">
@@ -110,10 +180,24 @@
 				Shows the page [param page] in [param view]: the view becomes sandboxed with the mod's folder as its only root, it expands only this mod's components and the game's, the mod's style sheets are added, and the page's script, when the policy lets scripts load, is the view's [member HtmlView.model] (otherwise the model is cleared). What the mod lost to the policy is told in the view's console. Call it once per view and mod: the style sheets are added each time.
 			</description>
 		</method>
+		<method name="revoke">
+			<return type="void" />
+			<param index="0" name="name" type="StringName" />
+			<description>
+				Takes back what [method grant] gave as [param name]. The mod's variables are set to [code]null[/code], and what its scripts kept (the stand-in, a method taken from it, a signal connection) does nothing from then on. An object that is freed leaves its grant just as useless.
+			</description>
+		</method>
+		<method name="revoke_component">
+			<return type="void" />
+			<param index="0" name="tag" type="String" />
+			<description>
+				Takes back what [method grant_component] granted. Components already shown stay.
+			</description>
+		</method>
 		<method name="unload">
 			<return type="void" />
 			<description>
-				Unregisters the mod's components. Views that show them keep what they have until they load another page.
+				Unregisters the mod's components. Views that show them keep what they have until they load another page. Every grant is taken back (see [method grant]).
 			</description>
 		</method>
 	</methods>

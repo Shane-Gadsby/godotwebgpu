@@ -35,7 +35,7 @@
 				burst(preload("res://steam.tscn"))
 				[/codeblock]
 				[param look] is [code]"sparkle"[/code], [code]"confetti"[/code], [code]"puff"[/code] or [code]"coins"[/code], or a [PackedScene] with [CPUParticles2D] or [GPUParticles2D] nodes, each of which plays once.
-				For the built-in looks, [param options] can have [code]count[/code] (by default more for a larger area), [code]colors[/code] (a [PackedColorArray]), [code]texture[/code], [code]duration[/code] (seconds or [code]"800ms"[/code]), [code]strength[/code] and [code]size[/code] (factors), [code]direction[/code] and [code]spread[/code] (degrees).
+				For the built-in looks, [param options] can have [code]count[/code] (by default more for a larger area), [code]colors[/code] (a [PackedColorArray]), [code]texture[/code], [code]duration[/code] (milliseconds, or a string such as [code]"0.8s"[/code]), [code]strength[/code] and [code]size[/code] (factors), [code]direction[/code] and [code]spread[/code] (degrees).
 				Returns the node, which stays where it started, or [code]null[/code] if the user has asked their system for less motion.
 			</description>
 		</method>
@@ -652,7 +652,7 @@
 			<param index="1" name="options" type="Dictionary" default="{}" />
 			<description>
 				Plays a short effect on this item: [code]"bounce"[/code], [code]"pop"[/code], [code]"shake"[/code], [code]"pulse"[/code], [code]"flash"[/code], or one added with [method CanvasItemMotion.register_effect].
-				[param options] can have [code]duration[/code] and [code]delay[/code] in seconds, [code]strength[/code] (default [code]1.0[/code]), [code]direction[/code] (a [Vector2] for bounce and shake) and [code]repeat[/code] (how many times, [code]0[/code] until cancelled).
+				[param options] can have [code]duration[/code] and [code]delay[/code] in milliseconds (or as strings such as [code]"0.5s"[/code]), [code]strength[/code] (default [code]1.0[/code]), [code]direction[/code] (a [Vector2] for bounce and shake) and [code]repeat[/code] (how many times, [code]0[/code] until cancelled).
 				Only the way the item is drawn changes, none of its properties. So it can move, rotate or play the effect again meanwhile, and is never left displaced.
 				Playing the same effect again starts it over, and the first one ends with [signal CanvasItemMotion.finished] [code]false[/code]. Different effects add up.
 				If the player asked the system for less motion, only [code]"flash"[/code] plays.
@@ -717,14 +717,14 @@
 				$HUD/Bag.play_effect("bounce")
 				[/codeblock]
 				[param options] can have:
-				- [code]duration[/code]: in seconds ([code]0.5[/code]), or as a string such as [code]"500ms"[/code]. The default is [code]0.5[/code].
-				- [code]delay[/code]: the time before it starts.
+				- [code]duration[/code]: in milliseconds, or as a string such as [code]"0.5s"[/code]. The default is [code]500[/code].
+				- [code]delay[/code]: the time before it starts, in milliseconds or as a string.
 				- [code]easing[/code]: a CSS easing ([code]"linear"[/code], [code]"ease-in"[/code], [code]"cubic-bezier(0.2, 0, 0, 1)"[/code]), a [Tween] transition such as [code]"ease-out-back"[/code] or [code]"ease-in-quad"[/code], a [Curve], or a [Callable] from [code]0.0[/code]-[code]1.0[/code] to a position on the way. The default is [code]"ease-in-out"[/code].
 				- [code]arc[/code]: how far the path bends, in pixels. Positive bends up.
 				- [code]scale[/code], [code]rotation[/code] (radians) and [code]opacity[/code]: what it has changed to when it arrives, relative to how it is now.
 				- [code]from[/code]: a position or a thing to start from instead.
 				- [code]clone[/code]: [code]true[/code] moves a picture of it, above everything else in the window, and leaves the original alone. The picture takes no input and goes away when it arrives. It goes on even if the original is freed.
-				- [code]count[/code]: several pictures (up to 256), [code]stagger[/code] seconds apart, each straying up to [code]spread[/code] pixels from the path.
+				- [code]count[/code]: several pictures (up to 256), [code]stagger[/code] milliseconds apart, each straying up to [code]spread[/code] pixels from the path.
 				- [code]on_land[/code]: a [Callable] called as each arrives, with its number.
 				A [Control] in a [Container] moves by its offset transform, so it keeps its place in the container.
 				If the player asked the system for less motion, it arrives in the next frame, without flying.

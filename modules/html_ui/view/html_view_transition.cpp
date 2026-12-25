@@ -220,9 +220,9 @@ bool ViewTransitions::_collect_named(HtmlView &p_view, LocalVector<Named> &r_out
 		const BoxId id = stack[stack.size() - 1];
 		stack.resize(stack.size() - 1);
 		const Box &bx = tree.boxes[id];
-		if (bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.type != BOX_TEXT && bx.type != BOX_LINE_BREAK && bx.split_primary == INVALID_BOX && bx.style && bx.style->view_transition_name != StringName() && dom.is_alive(bx.node) && dom.get(bx.node).type == NODE_ELEMENT && !is_transition_tag(dom.get(bx.node).tag)) {
+		if (bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.type != BOX_TEXT && bx.type != BOX_LINE_BREAK && bx.split_primary == INVALID_BOX && bx.style && bx.style->scroll_anchor().view_transition_name != StringName() && dom.is_alive(bx.node) && dom.get(bx.node).type == NODE_ELEMENT && !is_transition_tag(dom.get(bx.node).tag)) {
 			Named n;
-			n.name = String(bx.style->view_transition_name);
+			n.name = String(bx.style->scroll_anchor().view_transition_name);
 			n.box = id;
 			n.node = bx.node;
 			n.rect = bx.border_rect;

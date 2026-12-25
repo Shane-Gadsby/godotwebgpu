@@ -14,7 +14,7 @@ func _ready() -> void:
 	back_to = &"menu"
 	for i in Game.leaderboard.size():
 		var entry := Game.leaderboard[i]
-		var score := HtmlView.format_number(float(entry["score"]))
+		var score := HtmlUI.format_number(float(entry["score"]))
 		rows.append({
 			"rank": i + 1, "name": entry["name"], "score": score, "me": entry["me"],
 			"label": "Rank %d, %s, %s" % [i + 1, entry["name"], score],

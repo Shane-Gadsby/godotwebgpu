@@ -46,29 +46,29 @@ void HtmlScreenStack::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("replace", "screen", "options"), &HtmlScreenStack::replace, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("pop", "result"), &HtmlScreenStack::pop, DEFVAL(Variant()));
 	ClassDB::bind_method(D_METHOD("back"), &HtmlScreenStack::back);
-	ClassDB::bind_method(D_METHOD("route_action", "action", "pressed", "strength"), &HtmlScreenStack::route_action, DEFVAL(true), DEFVAL(1.0f));
+	ClassDB::bind_method(D_METHOD("route_action", "action", "pressed", "strength", "echo", "player"), &HtmlScreenStack::route_action, DEFVAL(true), DEFVAL(1.0f), DEFVAL(false), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("clear"), &HtmlScreenStack::clear);
 	ClassDB::bind_method(D_METHOD("get_top"), &HtmlScreenStack::get_top);
 	ClassDB::bind_method(D_METHOD("get_depth"), &HtmlScreenStack::get_depth);
 	ClassDB::bind_method(D_METHOD("get_screens"), &HtmlScreenStack::get_screens);
 	ClassDB::bind_method(D_METHOD("get_screen_state", "screen"), &HtmlScreenStack::get_screen_state);
-	ClassDB::bind_method(D_METHOD("set_transition_timeout", "seconds"), &HtmlScreenStack::set_transition_timeout);
-	ClassDB::bind_method(D_METHOD("get_transition_timeout"), &HtmlScreenStack::get_transition_timeout);
+	ClassDB::bind_method(D_METHOD("set_transition_timeout", "msec"), &HtmlScreenStack::set_transition_timeout_msec);
+	ClassDB::bind_method(D_METHOD("get_transition_timeout"), &HtmlScreenStack::get_transition_timeout_msec);
 	ClassDB::bind_method(D_METHOD("set_allow_pop_root", "allow"), &HtmlScreenStack::set_allow_pop_root);
 	ClassDB::bind_method(D_METHOD("get_allow_pop_root"), &HtmlScreenStack::get_allow_pop_root);
 	ClassDB::bind_method(D_METHOD("set_handle_back", "handle"), &HtmlScreenStack::set_handle_back);
 	ClassDB::bind_method(D_METHOD("get_handle_back"), &HtmlScreenStack::get_handle_back);
 	ClassDB::bind_method(D_METHOD("set_stylesheets", "stylesheets"), &HtmlScreenStack::set_stylesheets);
 	ClassDB::bind_method(D_METHOD("get_stylesheets"), &HtmlScreenStack::get_stylesheets);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "transition_timeout", PROPERTY_HINT_RANGE, "0,10,0.05,or_greater,suffix:s"), "set_transition_timeout", "get_transition_timeout");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "transition_timeout", PROPERTY_HINT_RANGE, "0,10000,1,or_greater,suffix:ms"), "set_transition_timeout", "get_transition_timeout");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "allow_pop_root"), "set_allow_pop_root", "get_allow_pop_root");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "handle_back"), "set_handle_back", "get_handle_back");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "stylesheets", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("CssStyleSheet")), "set_stylesheets", "get_stylesheets");
 
-	ADD_SIGNAL(MethodInfo("screen_pushed", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView")));
-	ADD_SIGNAL(MethodInfo("screen_popped", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView"), PropertyInfo(Variant::NIL, "result", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NIL_IS_VARIANT)));
-	ADD_SIGNAL(MethodInfo("screen_removed", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView")));
-	ADD_SIGNAL(MethodInfo("back_requested", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView")));
+	ADD_SIGNAL(MethodInfo("screen_pushed", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView", PROPERTY_USAGE_DEFAULT, "HtmlView")));
+	ADD_SIGNAL(MethodInfo("screen_popped", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView", PROPERTY_USAGE_DEFAULT, "HtmlView"), PropertyInfo(Variant::NIL, "result", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NIL_IS_VARIANT)));
+	ADD_SIGNAL(MethodInfo("screen_removed", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView", PROPERTY_USAGE_DEFAULT, "HtmlView")));
+	ADD_SIGNAL(MethodInfo("back_requested", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView", PROPERTY_USAGE_DEFAULT, "HtmlView")));
 
 	BIND_ENUM_CONSTANT(STATE_ENTERING);
 	BIND_ENUM_CONSTANT(STATE_ACTIVE);
@@ -454,9 +454,9 @@ bool HtmlScreenStack::back() {
 	return true;
 }
 
-bool HtmlScreenStack::route_action(const StringName &p_action, bool p_pressed, float p_strength) {
+bool HtmlScreenStack::route_action(const StringName &p_action, bool p_pressed, float p_strength, bool p_echo, int p_player) {
 	actions_down[p_action] = p_pressed;
-	return _route(p_action, p_pressed, false, p_strength, Ref<InputEvent>());
+	return _route(p_action, p_pressed, p_echo, p_strength, Ref<InputEvent>(), p_player);
 }
 
 // A screen is cleared from the handler of one of its own buttons (the click that starts the game), so it must not be freed under that
@@ -611,7 +611,7 @@ void HtmlScreenStack::process_for_test(double p_delta) {
 // the ones below inert), until a handler stops one. What nobody took and is ui_cancel goes back. A handler may change the stack (a
 // click that starts the game clears it): the screens are the ones there were when the action came, and one that has left the stack
 // since is not asked.
-bool HtmlScreenStack::_route(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event) {
+bool HtmlScreenStack::_route(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event, int p_player) {
 	_prune(true);
 	Vector<ObjectID> order;
 	for (int i = screens.size() - 1; i >= 0; i--) {
@@ -625,7 +625,7 @@ bool HtmlScreenStack::_route(const StringName &p_action, bool p_pressed, bool p_
 		if (view->is_inert()) {
 			break;
 		}
-		if (view->dispatch_action(p_action, p_pressed, p_echo, p_strength, p_event)) {
+		if (p_player == 0 ? view->dispatch_action(p_action, p_pressed, p_echo, p_strength, p_event) : view->route_action(p_action, p_pressed, p_strength, p_echo, p_player)) {
 			return true;
 		}
 	}

@@ -35,6 +35,7 @@
 #include "core/io/resource.h"
 #include "core/math/math_funcs.h"
 #include "core/object/gdtype.h"
+#include "core/variant/object_release.h"
 #include "core/variant/variant_parser.h"
 #include "core/variant/variant_pools.h"
 
@@ -1148,7 +1149,7 @@ void Variant::ObjData::unref() {
 		RefCounted *reference = static_cast<RefCounted *>(obj);
 		// Assuming reference is not null because id.is_ref_counted() was true.
 		if (reference->unreference()) {
-			memdelete(reference);
+			ObjectRelease::release(reference);
 		}
 	}
 	*this = ObjData();
@@ -1610,6 +1611,9 @@ String stringify_variant_clean(const Variant &p_variant, int p_recursion_count) 
 
 template <typename T>
 String stringify_vector(const T &p_vec, int p_recursion_count) {
+	if (unlikely(!Variant::walk(p_vec.size() >> 2))) {
+		return "[...]";
+	}
 	String str("[");
 	for (int i = 0; i < p_vec.size(); i++) {
 		if (i > 0) {
@@ -1633,6 +1637,9 @@ String Variant::stringify(int p_recursion_count) const {
 		case FLOAT:
 			return String::num_real(_data._float, true);
 		case STRING:
+			if (unlikely(p_recursion_count) && !walk(reinterpret_cast<const String *>(_data._mem)->length() >> 4)) {
+				return String();
+			}
 			return *reinterpret_cast<const String *>(_data._mem);
 		case VECTOR2:
 			return String(operator Vector2());
@@ -1671,7 +1678,13 @@ String Variant::stringify(int p_recursion_count) const {
 		case COLOR:
 			return String(operator Color());
 		case DICTIONARY: {
-			ERR_FAIL_COND_V_MSG(p_recursion_count > MAX_RECURSION, "{ ... }", "Maximum dictionary recursion reached!");
+			if (unlikely(p_recursion_count > MAX_RECURSION)) {
+				walk(1 << 16);
+				ERR_FAIL_V_MSG("{ ... }", "Maximum dictionary recursion reached!");
+			}
+			if (unlikely(!walk(reinterpret_cast<const Dictionary *>(_data._mem)->size() + 1))) {
+				return "{ ... }";
+			}
 			p_recursion_count++;
 
 			const Dictionary &d = *reinterpret_cast<const Dictionary *>(_data._mem);
@@ -1732,7 +1745,13 @@ String Variant::stringify(int p_recursion_count) const {
 			return stringify_vector(operator PackedFloat64Array(), p_recursion_count);
 		}
 		case ARRAY: {
-			ERR_FAIL_COND_V_MSG(p_recursion_count > MAX_RECURSION, "[...]", "Maximum array recursion reached!");
+			if (unlikely(p_recursion_count > MAX_RECURSION)) {
+				walk(1 << 16);
+				ERR_FAIL_V_MSG("[...]", "Maximum array recursion reached!");
+			}
+			if (unlikely(!walk(reinterpret_cast<const Array *>(_data._mem)->size() + 1))) {
+				return "[...]";
+			}
 			p_recursion_count++;
 
 			return stringify_vector(operator Array(), p_recursion_count);
@@ -2840,6 +2859,9 @@ uint32_t Variant::hash() const {
 }
 
 uint32_t Variant::recursive_hash(int p_recursion_count) const {
+	if (unlikely(p_recursion_count) && unlikely(type >= PACKED_BYTE_ARRAY) && !walk(get_indexed_size() >> 2)) {
+		return 0;
+	}
 	switch (type) {
 		case NIL: {
 			return 0;
@@ -2854,6 +2876,9 @@ uint32_t Variant::recursive_hash(int p_recursion_count) const {
 			return hash_murmur3_one_double(_data._float);
 		} break;
 		case STRING: {
+			if (unlikely(p_recursion_count) && !walk(reinterpret_cast<const String *>(_data._mem)->length() >> 4)) {
+				return 0;
+			}
 			return reinterpret_cast<const String *>(_data._mem)->hash();
 		} break;
 
@@ -3210,6 +3235,9 @@ bool Variant::hash_compare(const Variant &p_variant, int p_recursion_count, bool
 	if (type != p_variant.type) {
 		return false;
 	}
+	if (unlikely(p_recursion_count) && unlikely(type >= PACKED_BYTE_ARRAY) && !walk(get_indexed_size() >> 2)) {
+		return false;
+	}
 
 	switch (type) {
 		case INT: {
@@ -3221,6 +3249,9 @@ bool Variant::hash_compare(const Variant &p_variant, int p_recursion_count, bool
 		} break;
 
 		case STRING: {
+			if (unlikely(p_recursion_count) && !walk(reinterpret_cast<const String *>(_data._mem)->length() >> 4)) {
+				return false;
+			}
 			return *reinterpret_cast<const String *>(_data._mem) == *reinterpret_cast<const String *>(p_variant._data._mem);
 		} break;
 

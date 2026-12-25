@@ -10,6 +10,9 @@
 		<link title="2D lights and shadows">$DOCS_URL/tutorials/2d/2d_lights_and_shadows.html</link>
 	</tutorials>
 	<members>
+		<member name="gi_color" type="Color" setter="set_gi_color" getter="get_gi_color" default="Color(0.25, 0.25, 0.25, 1)">
+			The color of the occluder's surface in 2D global illumination (see [member LightingEnvironment2D.gi_enabled]): the occluder blocks the indirect light by the color's alpha and sends back the share [member ProjectSettings.rendering/2d/gi/occluder_bounce] of its color. An alpha of [code]0.0[/code] leaves the occluder out of global illumination while it still casts shadows. An occluder with no [member occluder_light_mask] bit takes no part either. The polygon's cull mode does not apply here. Walls thinner than one pixel of the global illumination (see [member ProjectSettings.rendering/2d/gi/resolution]) can leak light. Forward+ and Mobile only, as global illumination is.
+		</member>
 		<member name="occluder" type="OccluderPolygon2D" setter="set_occluder_polygon" getter="get_occluder_polygon">
 			The [OccluderPolygon2D] used to compute the shadow.
 		</member>

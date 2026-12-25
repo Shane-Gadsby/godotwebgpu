@@ -41,7 +41,7 @@
 #include "modules/html_ui/layout/glyph_cache.h"
 #include "modules/html_ui/layout/layout_tree.h"
 
-// Task 799: the MSDF glyphs of a face are kept in a folder between runs (`html_ui/text/glyph_cache_dir`) and put back before the first
+// Task 799: the MSDF glyphs of a face are kept in a folder between runs (`html_ui/text/glyph_cache_folder`) and put back before the first
 // draw. The cases check that what comes back is the bytes the text server made (the atlas pages and the glyph table), that a file of
 // another font or a damaged one is never used, and that nothing is written while the setting is empty.
 
@@ -80,6 +80,16 @@ static bool same_bytes(const PackedByteArray &p_a, const PackedByteArray &p_b) {
 	return p_a.size() == p_b.size() && memcmp(p_a.ptr(), p_b.ptr(), p_a.size()) == 0;
 }
 
+// The export's parts joined: the bytes a file holds unpacked, and what msdf_cache_import() reads.
+static PackedByteArray export_bytes(TextServer *p_ts, const RID &p_rid) {
+	const Array parts = p_ts->call("msdf_cache_export", p_rid);
+	PackedByteArray all;
+	for (const Variant &part : parts) {
+		all.append_array(part);
+	}
+	return all;
+}
+
 static void make_glyphs(TextServer *p_ts, const RID &p_rid, int64_t p_from, int64_t p_to) {
 	p_ts->font_render_range(p_rid, Vector2i(FontResolver::MSDF_SOURCE_SIZE, 0), p_from, p_to);
 }
@@ -101,7 +111,7 @@ TEST_CASE("[HtmlUI][GlyphCache] kept glyphs come back as the bytes the text serv
 	make_glyphs(ts, rid, 'A', 'Z');
 	const int64_t made = ts->call("msdf_cache_glyph_count", rid);
 	CHECK(made > 20);
-	const PackedByteArray fresh = ts->call("msdf_cache_export", rid);
+	const PackedByteArray fresh = export_bytes(ts, rid);
 	REQUIRE(fresh.size() > 0);
 	GlyphCache::flush();
 	CHECK(GlyphCache::get_stats().files_written == 1);
@@ -116,14 +126,14 @@ TEST_CASE("[HtmlUI][GlyphCache] kept glyphs come back as the bytes the text serv
 	CHECK(GlyphCache::get_stats().caches_restored == 1);
 	CHECK(GlyphCache::get_stats().glyphs_restored == made);
 	CHECK((int64_t)ts->call("msdf_cache_glyph_count", rid2) == made);
-	const PackedByteArray restored = ts->call("msdf_cache_export", rid2);
+	const PackedByteArray restored = export_bytes(ts, rid2);
 	CHECK(same_bytes(restored, fresh));
 
 	// The same glyphs asked for again are not made again: they stay what they were (made again they would equal this too, so the
 	// next case changes a byte of the kept file and shows the change survive).
 	make_glyphs(ts, rid2, 'A', 'Z');
 	CHECK((int64_t)ts->call("msdf_cache_glyph_count", rid2) == made);
-	CHECK(same_bytes(ts->call("msdf_cache_export", rid2), fresh));
+	CHECK(same_bytes(export_bytes(ts, rid2), fresh));
 
 	// A glyph the file lacks is made as ever and joins the others; the earlier ones are untouched.
 	make_glyphs(ts, rid2, 'a', 'f');
@@ -137,7 +147,7 @@ TEST_CASE("[HtmlUI][GlyphCache] kept glyphs come back as the bytes the text serv
 	Ref<Font> face3 = load_face("Inter_Regular.woff2");
 	RID rid3 = twin_rid_of(face3, "KeptA");
 	make_glyphs(ts, rid3, 'A', 'Z');
-	CHECK(same_bytes(ts->call("msdf_cache_export", rid3), fresh));
+	CHECK(same_bytes(export_bytes(ts, rid3), fresh));
 
 	FontResolver::clear_font_faces(true);
 	GlyphCache::set_dir_override(String(), false);
@@ -158,7 +168,7 @@ TEST_CASE("[HtmlUI][GlyphCache] the glyphs of a kept file are the ones the file 
 	Ref<Font> face = load_face("Inter_Regular.woff2");
 	RID rid = twin_rid_of(face, "Tamper");
 	make_glyphs(ts, rid, 'A', 'F');
-	PackedByteArray bytes = ts->call("msdf_cache_export", rid);
+	PackedByteArray bytes = export_bytes(ts, rid);
 	const PackedByteArray original = bytes;
 	REQUIRE(bytes.size() > 100);
 	// A pixel in the middle of the first glyph, in the first page (the page's bytes start at 28; its width is the first int of the page):
@@ -179,7 +189,7 @@ TEST_CASE("[HtmlUI][GlyphCache] the glyphs of a kept file are the ones the file 
 	RID rid2 = twin_rid_of(face2, "Tamper");
 	CHECK((int64_t)ts->call("msdf_cache_import", rid2, bytes) > 0);
 	make_glyphs(ts, rid2, 'A', 'F');
-	const PackedByteArray after = ts->call("msdf_cache_export", rid2);
+	const PackedByteArray after = export_bytes(ts, rid2);
 	CHECK(same_bytes(after, bytes)); // the changed byte is still there: the page was taken, not made again
 	CHECK_FALSE(same_bytes(after, original));
 
@@ -330,9 +340,16 @@ TEST_CASE("[HtmlUI][GlyphCache] a full folder takes no more files") {
 	DirAccess::remove_absolute(dir);
 }
 
+// The files that would be read: a write under way has a temporary name, which is not one.
 static int64_t files_in(const String &p_dir) {
 	Ref<DirAccess> da = DirAccess::open(p_dir);
-	return da.is_valid() ? da->get_files().size() : 0;
+	int64_t n = 0;
+	if (da.is_valid()) {
+		for (const String &f : da->get_files()) {
+			n += f.get_extension() == "msdfcache" ? 1 : 0;
+		}
+	}
+	return n;
 }
 
 // Task 806: what the timer starts is done a frame at a time, and reads back the same.
@@ -349,8 +366,8 @@ TEST_CASE("[SceneTree][HtmlUI][GlyphCache] a write is spread over frames, and th
 	Ref<Font> face = load_face("Inter_Regular.woff2");
 	RID rid = twin_rid_of(face, "Sliced");
 	make_glyphs(ts, rid, 'A', 'Z');
-	PackedByteArray fresh = ts->call("msdf_cache_export", rid);
-	const int64_t chunk = 128 * 1024;
+	PackedByteArray fresh = export_bytes(ts, rid);
+	const int64_t chunk = GlyphCache::CHUNK_BYTES;
 	const int64_t chunks = (fresh.size() + chunk - 1) / chunk;
 	REQUIRE(chunks >= 4);
 
@@ -369,7 +386,7 @@ TEST_CASE("[SceneTree][HtmlUI][GlyphCache] a write is spread over frames, and th
 	Ref<Font> face2 = load_face("Inter_Regular.woff2");
 	RID rid2 = twin_rid_of(face2, "Sliced");
 	CHECK(GlyphCache::get_stats().caches_restored == 1);
-	CHECK(same_bytes(ts->call("msdf_cache_export", rid2), fresh));
+	CHECK(same_bytes(export_bytes(ts, rid2), fresh));
 
 	// Glyphs made while a file is being written are not in it, and are written after it.
 	GlyphCache::reset_stats();
@@ -377,14 +394,14 @@ TEST_CASE("[SceneTree][HtmlUI][GlyphCache] a write is spread over frames, and th
 	REQUIRE(GlyphCache::step(0)); // the cursor is past the only face: a new round
 	REQUIRE(GlyphCache::get_stats().files_written == 0);
 	make_glyphs(ts, rid2, 'g', 'k');
-	fresh = ts->call("msdf_cache_export", rid2);
+	fresh = export_bytes(ts, rid2);
 	GlyphCache::flush();
 	CHECK(GlyphCache::get_stats().files_written == 2);
 
 	FontResolver::clear_font_faces(true);
 	Ref<Font> face3 = load_face("Inter_Regular.woff2");
 	RID rid3 = twin_rid_of(face3, "Sliced");
-	CHECK(same_bytes(ts->call("msdf_cache_export", rid3), fresh));
+	CHECK(same_bytes(export_bytes(ts, rid3), fresh));
 
 	// What the timer calls: nothing is written in the frame it starts in, and the file is there some frames later.
 	GlyphCache::reset_stats();
@@ -406,6 +423,266 @@ TEST_CASE("[SceneTree][HtmlUI][GlyphCache] a write is spread over frames, and th
 		da->erase_contents_recursive();
 	}
 	DirAccess::remove_absolute(dir);
+}
+
+// Task 822: a face with several atlas pages. The export hands the pages over as they are, so taking the glyphs costs no copy
+// of them and no step of a write works through more than a chunk of one.
+TEST_CASE("[HtmlUI][GlyphCache] with several atlas pages no step of a write takes or packs a whole page") {
+	TextServer *ts = msdf_server();
+	if (!ts) {
+		return;
+	}
+	const String dir = fresh_dir();
+	GlyphCache::set_dir_override(dir, true);
+	GlyphCache::reset_stats();
+	FontResolver::clear_font_faces(true);
+
+	const Vector2i size(FontResolver::MSDF_SOURCE_SIZE, 0);
+	Ref<Font> face = load_face("DroidSansFallback.woff2");
+	RID rid = twin_rid_of(face, "Pages");
+	make_glyphs(ts, rid, 0x4E00, 0x4F30);
+	const int64_t pages = ts->font_get_texture_count(rid, size);
+	REQUIRE(pages >= 4);
+
+	// The export's pages are the images' own bytes.
+	const Array parts = ts->call("msdf_cache_export", rid);
+	REQUIRE(parts.size() == pages * 2 + 1);
+	for (int i = 0; i < pages; i++) {
+		const Ref<Image> image = ts->font_get_texture_image(rid, size, i);
+		REQUIRE(image.is_valid());
+		CHECK(PackedByteArray(parts[i * 2 + 1]).ptr() == image->ptr());
+		CHECK(image->get_data_size() > GlyphCache::CHUNK_BYTES);
+	}
+
+	const PackedByteArray fresh = export_bytes(ts, rid);
+	const int64_t chunks = (fresh.size() + GlyphCache::CHUNK_BYTES - 1) / GlyphCache::CHUNK_BYTES;
+	REQUIRE(GlyphCache::step(0));
+	CHECK(GlyphCache::get_stats().raw_bytes_packed == 0); // taking the glyphs packs nothing
+	int64_t steps = 0;
+	while (GlyphCache::get_stats().files_written == 0 && steps <= chunks) {
+		const int64_t before = GlyphCache::get_stats().raw_bytes_packed;
+		REQUIRE(GlyphCache::step(0));
+		CHECK(GlyphCache::get_stats().raw_bytes_packed - before <= GlyphCache::CHUNK_BYTES);
+		if (++steps == 2) {
+			// Glyphs drawn into a page while it is being written: the file holds the glyphs as they were taken.
+			make_glyphs(ts, rid, 0x5000, 0x5010);
+		}
+	}
+	CHECK(steps == chunks);
+	CHECK(GlyphCache::get_stats().raw_bytes_packed == fresh.size());
+	CHECK(files_in(dir) == 1);
+	CHECK(Ref<DirAccess>(DirAccess::open(dir))->get_files().size() == 1); // the temporary name is gone
+	CHECK_FALSE(same_bytes(export_bytes(ts, rid), fresh));
+
+	GlyphCache::set_dir_override(dir, true); // (forgets what is attached, so the later glyphs are not written over the file)
+	FontResolver::clear_font_faces(true);
+	Ref<Font> again = load_face("DroidSansFallback.woff2");
+	RID again_rid = twin_rid_of(again, "Pages");
+	CHECK(same_bytes(export_bytes(ts, again_rid), fresh));
+
+	FontResolver::clear_font_faces(true);
+	GlyphCache::set_dir_override(String(), false);
+	Ref<DirAccess> da = DirAccess::open(dir);
+	if (da.is_valid()) {
+		da->erase_contents_recursive();
+	}
+	DirAccess::remove_absolute(dir);
+}
+
+// Task 927: the split layout the web writes. Here a test asks for it, with parts of a few kilobytes.
+static Vector<String> cache_files(const String &p_dir) {
+	Ref<DirAccess> da = DirAccess::open(p_dir);
+	Vector<String> files;
+	if (da.is_valid()) {
+		files = da->get_files();
+	}
+	files.sort();
+	return files;
+}
+
+// The part files (their names have a second extension), then the files that name a whole cache.
+static Vector<String> files_of_kind(const String &p_dir, bool p_parts) {
+	Vector<String> out;
+	for (const String &f : cache_files(p_dir)) {
+		if (f.get_extension() == "msdfcache" && f.get_basename().get_extension().is_empty() != p_parts) {
+			out.push_back(f);
+		}
+	}
+	return out;
+}
+
+static void remove_dir(const String &p_dir) {
+	Ref<DirAccess> da = DirAccess::open(p_dir);
+	if (da.is_valid()) {
+		da->erase_contents_recursive();
+	}
+	DirAccess::remove_absolute(p_dir);
+}
+
+struct SplitCache {
+	static constexpr int64_t PART = 4096;
+	String dir = fresh_dir();
+	SplitCache() {
+		GlyphCache::set_dir_override(dir, true);
+		GlyphCache::set_part_bytes_override(PART);
+		GlyphCache::set_sync_pending_override(0);
+		GlyphCache::reset_stats();
+		FontResolver::clear_font_faces(true);
+	}
+	~SplitCache() {
+		FontResolver::clear_font_faces(true);
+		GlyphCache::set_dir_override(String(), false);
+		GlyphCache::set_part_bytes_override(-1);
+		GlyphCache::set_sync_pending_override(-1);
+		remove_dir(dir);
+	}
+};
+
+// A new face object of the same font, as the next run has it: what the folder gives back.
+static RID next_run(const String &p_family) {
+	FontResolver::clear_font_faces(true);
+	GlyphCache::reset_stats();
+	return twin_rid_of(load_face("Inter_Regular.woff2"), p_family);
+}
+
+TEST_CASE("[HtmlUI][GlyphCache] a split file has small parts, comes back byte for byte and replaces the one before whole") {
+	TextServer *ts = msdf_server();
+	if (!ts) {
+		return;
+	}
+	SplitCache split;
+	RID rid = twin_rid_of(load_face("Inter_Regular.woff2"), "Split");
+	make_glyphs(ts, rid, 'A', 'z');
+	const PackedByteArray fresh = export_bytes(ts, rid);
+	const int64_t made = ts->call("msdf_cache_glyph_count", rid);
+	GlyphCache::flush();
+	CHECK(GlyphCache::get_stats().files_written == 1);
+	const Vector<String> parts = files_of_kind(split.dir, true);
+	REQUIRE(parts.size() >= 3);
+	REQUIRE(files_of_kind(split.dir, false).size() == 1);
+	for (const String &f : cache_files(split.dir)) {
+		Ref<FileAccess> fa = FileAccess::open(split.dir.path_join(f), FileAccess::READ);
+		REQUIRE(fa.is_valid());
+		// A part is closed once it holds PART bytes, so it holds less than one packed chunk more.
+		CHECK((int64_t)fa->get_length() < SplitCache::PART + GlyphCache::CHUNK_BYTES);
+	}
+
+	RID again = next_run("Split");
+	CHECK(GlyphCache::get_stats().glyphs_restored == made);
+	CHECK(same_bytes(export_bytes(ts, again), fresh));
+
+	// More glyphs: the new set replaces the old, none of which stays.
+	make_glyphs(ts, again, '0', '9');
+	const PackedByteArray more = export_bytes(ts, again);
+	GlyphCache::flush();
+	for (const String &old : parts) {
+		CHECK_FALSE(FileAccess::exists(split.dir.path_join(old)));
+	}
+	RID third = next_run("Split");
+	CHECK(same_bytes(export_bytes(ts, third), more));
+}
+
+TEST_CASE("[HtmlUI][GlyphCache] a split file with a part missing or short, or no list of parts, is not used and is made again") {
+	TextServer *ts = msdf_server();
+	if (!ts) {
+		return;
+	}
+	SplitCache split;
+	RID rid = twin_rid_of(load_face("Inter_Regular.woff2"), "Torn");
+	make_glyphs(ts, rid, 'A', 'z');
+	const PackedByteArray fresh = export_bytes(ts, rid);
+	GlyphCache::flush();
+	REQUIRE(files_of_kind(split.dir, true).size() >= 3);
+
+	for (int damage = 0; damage < 3; damage++) {
+		CAPTURE(damage);
+		const Vector<String> parts = files_of_kind(split.dir, true);
+		const Vector<String> whole = files_of_kind(split.dir, false);
+		REQUIRE(whole.size() == 1);
+		const String part = split.dir.path_join(parts[parts.size() / 2]);
+		if (damage == 0) {
+			REQUIRE(DirAccess::remove_absolute(part) == OK);
+		} else if (damage == 1) {
+			const PackedByteArray held = FileAccess::get_file_as_bytes(part);
+			Ref<FileAccess> fa = FileAccess::open(part, FileAccess::WRITE);
+			REQUIRE(fa.is_valid());
+			fa->store_buffer(held.ptr(), held.size() / 2);
+		} else {
+			// The tab closed before the list was stored: the parts are there, nothing names them.
+			REQUIRE(DirAccess::remove_absolute(split.dir.path_join(whole[0])) == OK);
+		}
+		GlyphCache::set_dir_override(split.dir, true); // (as a new run: the folder is pruned again at the next write)
+		RID bad = next_run("Torn");
+		CHECK(GlyphCache::get_stats().caches_restored == 0);
+		CHECK((int64_t)ts->call("msdf_cache_glyph_count", bad) == 0);
+		CHECK(GlyphCache::get_stats().files_rejected == (damage == 2 ? 0 : 1));
+		make_glyphs(ts, bad, 'A', 'z');
+		GlyphCache::flush();
+		CHECK(GlyphCache::get_stats().files_written == 1);
+		// Nothing of the damaged set is left beside the new one.
+		for (const String &old : parts) {
+			CHECK_FALSE(FileAccess::exists(split.dir.path_join(old)));
+		}
+		CHECK(same_bytes(export_bytes(ts, next_run("Torn")), fresh));
+		CHECK(GlyphCache::get_stats().caches_restored == 1);
+	}
+}
+
+TEST_CASE("[HtmlUI][GlyphCache] a split file writes one part in a step and none while the storage sync is under way") {
+	TextServer *ts = msdf_server();
+	if (!ts) {
+		return;
+	}
+	SplitCache split;
+	RID rid = twin_rid_of(load_face("Inter_Regular.woff2"), "Waits");
+	make_glyphs(ts, rid, 'A', 'z');
+	const PackedByteArray fresh = export_bytes(ts, rid);
+	CHECK(GlyphCache::step(UINT64_MAX - 1)); // takes the glyphs
+	CHECK(GlyphCache::step(UINT64_MAX - 1));
+	CHECK(files_of_kind(split.dir, true).size() == 1); // one part a step, however long the step may take
+	GlyphCache::set_sync_pending_override(1);
+	for (int i = 0; i < 20; i++) {
+		GlyphCache::step(UINT64_MAX - 1);
+	}
+	CHECK(files_of_kind(split.dir, true).size() == 1);
+	GlyphCache::set_sync_pending_override(0);
+	int parts = 1;
+	for (int i = 0; i < 1000 && files_of_kind(split.dir, false).is_empty(); i++) {
+		GlyphCache::step(0);
+		const int now = files_of_kind(split.dir, true).size();
+		CHECK(now - parts <= 2); // (the last step stores the part that filled and what was left)
+		parts = now;
+	}
+	REQUIRE(files_of_kind(split.dir, false).size() == 1);
+	CHECK(same_bytes(export_bytes(ts, next_run("Waits")), fresh));
+
+	// The write on exit does not wait.
+	GlyphCache::set_sync_pending_override(1);
+	RID more = next_run("Waits");
+	make_glyphs(ts, more, '0', '9');
+	GlyphCache::flush();
+	CHECK(GlyphCache::get_stats().files_written == 1);
+}
+
+TEST_CASE("[HtmlUI][GlyphCache] a cache that fits in one part is one file, which the whole-file reader takes") {
+	TextServer *ts = msdf_server();
+	if (!ts) {
+		return;
+	}
+	SplitCache split;
+	GlyphCache::set_part_bytes_override(GlyphCache::PART_BYTES);
+	RID rid = twin_rid_of(load_face("Inter_Regular.woff2"), "Small");
+	make_glyphs(ts, rid, 'A', 'F');
+	const PackedByteArray fresh = export_bytes(ts, rid);
+	GlyphCache::flush();
+	CHECK(files_of_kind(split.dir, true).is_empty());
+	REQUIRE(files_of_kind(split.dir, false).size() == 1);
+	Ref<FileAccess> fa = FileAccess::open(split.dir.path_join(files_of_kind(split.dir, false)[0]), FileAccess::READ);
+	CHECK(fa->get_32() == 0x31434748u); // "HGC1", what builds before the split wrote
+	fa.unref();
+	// And it is read with the split layout off, as an export reads a `res://` cache an editor made.
+	GlyphCache::set_part_bytes_override(0);
+	CHECK(same_bytes(export_bytes(ts, next_run("Small")), fresh));
 }
 
 } // namespace TestHtmlUIGlyphCache

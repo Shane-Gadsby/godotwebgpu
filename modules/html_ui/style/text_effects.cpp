@@ -838,7 +838,9 @@ bool parse_effect_item(TokenReader &r, const StyleContext &p_ctx, const TextFxEx
 				if (!parse_expr_arg(part, p_ctx, e, nullptr, 0) || e.uses_elapsed) {
 					return false;
 				}
-				fx.args.push_back(e.eval(TextFxEnv()));
+				// A time (0.5s, 500ms) reaches the script in milliseconds, as every HTML UI time does; a bare number is as written.
+				const double v = e.eval(TextFxEnv());
+				fx.args.push_back(e.kind() == TFK_TIME ? v * 1000.0 : v);
 			}
 		}
 		if (fx.args.size() > 16) {

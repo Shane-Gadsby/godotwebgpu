@@ -48,7 +48,7 @@ func _initialize() -> void:
 
 	# 3. The element: <lottie theme=...> in an HtmlView.
 	var view: Control = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	root.add_child(view)
 	view.position = Vector2(20, 270)
 	view.size = Vector2(500, 240)

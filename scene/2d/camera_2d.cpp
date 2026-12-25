@@ -34,6 +34,7 @@
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "scene/animation/canvas_item_motion.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
 
@@ -685,6 +686,12 @@ void Camera2D::shake(real_t p_strength, double p_duration) {
 	knocks.add(p_strength, p_duration);
 }
 
+void Camera2D::shake_msec(real_t p_strength, const Variant &p_duration) {
+	double seconds = 0.0;
+	ERR_FAIL_COND_MSG(!CanvasItemMotion::read_time(p_duration, "Camera2D.shake()", "duration", seconds), "A shake's duration takes milliseconds (400) or a string (\"0.4s\").");
+	shake(p_strength, seconds);
+}
+
 void Camera2D::stop_shake() {
 	ERR_THREAD_GUARD;
 	knocks.stop();
@@ -976,7 +983,7 @@ void Camera2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_rotation_smoothing_speed", "speed"), &Camera2D::set_rotation_smoothing_speed);
 	ClassDB::bind_method(D_METHOD("get_rotation_smoothing_speed"), &Camera2D::get_rotation_smoothing_speed);
 
-	ClassDB::bind_method(D_METHOD("shake", "strength", "duration"), &Camera2D::shake, DEFVAL(8.0), DEFVAL(0.4));
+	ClassDB::bind_method(D_METHOD("shake", "strength", "duration"), &Camera2D::shake_msec, DEFVAL(8.0), DEFVAL(400));
 	ClassDB::bind_method(D_METHOD("stop_shake"), &Camera2D::stop_shake);
 	ClassDB::bind_method(D_METHOD("is_shaking"), &Camera2D::is_shaking);
 	ClassDB::bind_method(D_METHOD("force_update_scroll"), &Camera2D::force_update_scroll);

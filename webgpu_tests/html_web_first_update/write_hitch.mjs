@@ -10,6 +10,7 @@ import path from 'path';
 const B = process.env.BENCH_BASE || process.cwd();
 const {chromium} = createRequire(B + '/package.json')('playwright-core');
 const [,, root0, out] = process.argv;
+const END_MS = Number(process.env.HITCH_MS || 3500); // how long after start the page is watched (a long write needs more)
 const root = root0.replace(/\/$/, '') + '/web/';
 if (!process.env.DISPLAY || process.env.DISPLAY === ':0') throw new Error('need an isolated Xvfb DISPLAY');
 const childEnv = {...process.env, PULSE_SINK: 'claude_silent'};
@@ -30,13 +31,14 @@ try {
 	const logs = []; const errs = [];
 	p.on('console', m => { const t = m.text(); if (t.startsWith('HGC806') || t.includes('MSDF glyphs')) logs.push(t); else if (m.type() === 'error') errs.push(t.slice(0, 200)); });
 	p.on('pageerror', e => errs.push(e.message));
+	await p.addInitScript(ms => { window.__end = ms; }, END_MS);
 	await p.addInitScript(() => {
 		const raf = []; const gaps = []; const puts = [];
 		window.__r = {raf, gaps, puts, boot: null, bootRaf: null, written: null, writtenRaf: null};
 		window.__boot = () => {
 			const R = window.__r; R.boot = performance.now(); R.bootRaf = raf.length - 1;
 			const ch = new MessageChannel(); let last = 0;
-			ch.port1.onmessage = () => { const n = performance.now(); if (last && n - last >= 2) gaps.push([last - R.boot, n - last]); last = n; if (n - R.boot < 3500) ch.port2.postMessage(0); else R.done = true; };
+			ch.port1.onmessage = () => { const n = performance.now(); if (last && n - last >= 2) gaps.push([last - R.boot, n - last]); last = n; if (n - R.boot < window.__end) ch.port2.postMessage(0); else R.done = true; };
 			setTimeout(() => ch.port2.postMessage(0), 800);
 		};
 		window.__written = () => { window.__r.written = performance.now() - window.__r.boot; window.__r.writtenRaf = raf.length - 1; };
@@ -50,5 +52,29 @@ try {
 	await p.goto('http://127.0.0.1:' + srv.address().port + '/');
 	try { await p.waitForFunction(() => window.__r.done, null, {timeout: 120000, polling: 500}); } catch (e) { errs.push('TIMEOUT'); }
 	const d = await p.evaluate(() => window.__r);
+	if (process.env.HITCH_DUMP) {
+		// The cache files the browser holds, and what a second visit stores (nothing, when every glyph came back).
+		fs.mkdirSync(process.env.HITCH_DUMP, {recursive: true});
+		const files = await p.evaluate(async () => {
+			const ask = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+			const db = await ask(indexedDB.open('/userfs'));
+			const store = () => db.transaction('FILE_DATA').objectStore('FILE_DATA');
+			const out = [];
+			for (const k of await ask(store().getAllKeys())) {
+				if (!String(k).includes('msdfcache')) continue;
+				const e = await ask(store().get(k));
+				const bytes = new Uint8Array(e.contents.buffer, e.contents.byteOffset, e.contents.byteLength); // (MEMFS may hand a signed view)
+				let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+				out.push([String(k).split('/').pop(), btoa(s)]);
+			}
+			db.close();
+			return out;
+		});
+		for (const [name, b64] of files) fs.writeFileSync(path.join(process.env.HITCH_DUMP, name), Buffer.from(b64, 'base64'));
+		await p.reload();
+		await p.waitForFunction(() => window.__r.done, null, {timeout: 120000, polling: 500});
+		const again = await p.evaluate(() => window.__r);
+		d.revisit = {puts: again.puts, written: again.written};
+	}
 	fs.writeFileSync(out, JSON.stringify({...d, logs, errs: errs.slice(0, 5)}));
 } finally { if (c) await c.close().catch(() => {}); srv.close(); fs.rmSync(prof, {recursive: true, force: true}); }

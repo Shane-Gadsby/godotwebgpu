@@ -102,7 +102,7 @@ blurred on one side only.
 `<meta name="vt-change" content="selector|attribute|value">` (what the update callback does), `vt-times` (milliseconds to shoot at) and
 `vt-navigate` (instead of a change: leave for that page, both having `@view-transition { navigation: auto }`). `vt_chrome.mjs` starts the
 transition in Chrome, pauses every animation and sets them all to each time; `vt_shot.gd` does the same in a window with the view's clock
-driven by hand (`set_manual_clock`, `process_frame_for_test`). Results are `<page>_t<ms>.png` in `results/chrome` and `results/godot`, compared
+driven by hand (`_set_manual_clock`, `process_frame_for_test`). Results are `<page>_t<ms>.png` in `results/chrome` and `results/godot`, compared
 by `compare.py` with the default tolerance. `--size WxH --fps N` (both halves, `--out <dir>`) shoots every frame at that rate instead, for a video.
 
 | page | what it covers | off pixels |

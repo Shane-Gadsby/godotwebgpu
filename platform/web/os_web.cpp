@@ -364,6 +364,10 @@ Error OS_Web::move_to_trash(const String &p_path) {
 	return DirAccess::remove_absolute(p_path);
 }
 
+bool OS_Web::is_userfs_sync_pending() const {
+	return idb_available && (idb_needs_sync || idb_is_syncing);
+}
+
 bool OS_Web::is_userfs_persistent() const {
 	return idb_available;
 }

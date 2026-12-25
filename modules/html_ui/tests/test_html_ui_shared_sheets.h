@@ -35,6 +35,8 @@
 #include "modules/html_ui/dom/html_parser.h"
 #include "modules/html_ui/style/style_engine.h"
 #include "modules/html_ui/view/css_style_sheet.h"
+#include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_view.h"
 
 #include <functional>
 
@@ -403,6 +405,127 @@ TEST_CASE("[HtmlUI][SharedSheets] a style from the shared index is the style fro
 	// The same page restyled in full gives the same answer as the incremental one.
 	shared.update(true);
 	CHECK(describe(shared) == describe(own));
+}
+
+// Task 923: the sheets views make from text (<style>, add_stylesheet_string()) are parsed once for every view with the same text,
+// and indexed once. An edit gives the edited sheet a parse of its own.
+
+struct Card {
+	Control *holder = nullptr;
+	HtmlView *view = nullptr;
+
+	Card(const String &p_css, const String &p_string_css) {
+		holder = memnew(Control);
+		SceneTree::get_singleton()->get_root()->add_child(holder);
+		view = memnew(HtmlView);
+		view->set_content_minimum_size(false);
+		view->set_size(Size2(200, 120));
+		holder->add_child(view);
+		view->add_stylesheet_string(p_string_css);
+		view->load_html_string("<html><head>" + p_css + "</head><body><div class='card' id='card'><div class='name'>Unit</div></div></body></html>");
+		view->update_now();
+	}
+	~Card() {
+		memdelete(holder);
+	}
+	String snapshot() {
+		view->update_now();
+		String out = JSON::stringify(view->dump_layout(), "", true);
+		TypedArray<HtmlElement> all = view->query_selector_all("*");
+		for (int i = 0; i < all.size(); i++) {
+			out += "\n" + JSON::stringify(view->get_computed_styles(all[i]), "", true);
+		}
+		return out;
+	}
+	void set_style_text(const String &p_css) {
+		Ref<HtmlElement> e = view->query_selector("style");
+		REQUIRE(e.is_valid());
+		e->set_text_content(p_css);
+		view->update_now();
+	}
+};
+
+static const char *CARD_CSS = ".card { width: 90px; padding: 4px; background: #246 } .name { color: #eee }";
+static const char *CARD_STRING_CSS = ".card { border: 2px solid #fff }";
+
+TEST_CASE("[HtmlUI][SharedSheets][SceneTree] views with the same style text parse and index it once, and an edit stays in its view") {
+	const String style = String("<style>") + CARD_CSS + "</style>";
+	const uint64_t parses_before = CssStyleSheet::get_parse_count_for_test();
+	Card *first = memnew(Card(style, CARD_STRING_CSS));
+	const uint64_t parses_first = CssStyleSheet::get_parse_count_for_test() - parses_before;
+	const uint64_t builds = StyleEngine::get_shared_index_builds_for_test();
+	const uint64_t hits = StyleEngine::get_shared_index_hits_for_test();
+	const uint64_t parses_after_first = CssStyleSheet::get_parse_count_for_test();
+	Card *second = memnew(Card(style, CARD_STRING_CSS));
+	CHECK(parses_first >= 2);
+	CHECK_MESSAGE(CssStyleSheet::get_parse_count_for_test() == parses_after_first, "the second view parses nothing");
+	CHECK_MESSAGE(StyleEngine::get_shared_index_hits_for_test() == hits + 1, "and reads the first one's index");
+	CHECK(StyleEngine::get_shared_index_builds_for_test() == builds);
+	const String original = first->snapshot();
+	CHECK(second->snapshot() == original);
+
+	const uint32_t edits = first->view->get_update_stats()["sheet_edits"];
+	first->set_style_text(".card { width: 150px; padding: 4px; background: #246 } .name { color: #f00 }");
+	const String edited = first->snapshot();
+	CHECK(edited != original);
+	CHECK_MESSAGE(uint32_t(first->view->get_update_stats()["sheet_edits"]) == edits + 1, "the edit restyles what it reaches, as for a sheet of one view's own");
+	// The other view restyles everything and is still what it was.
+	second->view->add_stylesheet_string(".nothing { color: red }");
+	CHECK(second->snapshot() == original);
+
+	// A view made with the edited text is the edited view, and the one that lent the first parse may go.
+	memdelete(first);
+	second->set_style_text(".card { width: 150px; padding: 4px; background: #246 } .name { color: #f00 }");
+	Card third(style, CARD_STRING_CSS);
+	CHECK(third.snapshot() == original);
+	memdelete(second);
+	third.view->add_stylesheet_string(".nothing { color: red }");
+	CHECK(third.snapshot() == original);
+}
+
+TEST_CASE("[HtmlUI][SharedSheets][SceneTree] two equal style elements of one view are two sheets") {
+	const String style = "<style>.card { width: 90px }</style>";
+	Card card(style + style, String());
+	const Array sheets = card.view->get_sheet_list();
+	Vector<int> style_indices;
+	for (int i = 0; i < sheets.size(); i++) {
+		const Dictionary d = sheets[i];
+		if (String(d["kind"]) == "style" && int(d["style_index"]) >= 0) {
+			style_indices.push_back(d["style_index"]);
+		}
+	}
+	CHECK(style_indices == Vector<int>({ 0, 1 }));
+	TypedArray<HtmlElement> styles = card.view->query_selector_all("style");
+	REQUIRE(styles.size() == 2);
+	Ref<HtmlElement> second_style = styles[1];
+	second_style->set_text_content(".card { width: 120px }");
+	card.view->update_now();
+	Ref<HtmlElement> box = card.view->get_element_by_id("card");
+	CHECK(String(card.view->get_computed_styles(box)["width"]) == "120px");
+}
+
+TEST_CASE("[HtmlUI][SharedSheets] a shared text resolves its url() against each page") {
+	Ref<CssStyleSheet> sheet;
+	sheet.instantiate();
+	sheet->set_limits(Limits::from_project_settings());
+	sheet->set_source("#d { background-image: url(a.png) }");
+	String seen[2];
+	LocalVector<View *> views;
+	const char *pages[2] = { "res://one/page.html", "res://two/page.html" };
+	for (int i = 0; i < 2; i++) {
+		View *v = memnew(View(sheet->get_data(), Vector2(100, 100)));
+		v->engine.set_document_base_path(pages[i]);
+		v->update();
+		seen[i] = v->engine.get_computed_value_text(v->dom, v->result, v->dom.get_element_by_id("d"), "background-image");
+		views.push_back(v);
+	}
+	CHECK(seen[0].contains("res://one/a.png"));
+	CHECK(seen[1].contains("res://two/a.png"));
+	// The first goes: the second's index keeps nothing of it.
+	memdelete(views[0]);
+	views[1]->update(true);
+	CHECK(views[1]->engine.get_computed_value_text(views[1]->dom, views[1]->result, views[1]->dom.get_element_by_id("d"), "background-image").contains("res://two/a.png"));
+	memdelete(views[1]);
 }
 
 } // namespace TestHtmlUISharedSheets

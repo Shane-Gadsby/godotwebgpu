@@ -25,7 +25,7 @@ func _show(args: Array) -> void:
 		printerr("PIXELWEB no such fixture ", fixture)
 		return
 	var view: Control = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	add_child(view)
 	view.position = Vector2.ZERO
 	view.size = SIZE

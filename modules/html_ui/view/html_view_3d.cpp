@@ -1576,7 +1576,7 @@ void HtmlView3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_texture_parameter", "name"), &HtmlView3D::set_texture_parameter);
 	ClassDB::bind_method(D_METHOD("get_texture_parameter"), &HtmlView3D::get_texture_parameter);
 	ClassDB::bind_method(D_METHOD("set_mipmaps", "enabled"), &HtmlView3D::set_mipmaps);
-	ClassDB::bind_method(D_METHOD("has_mipmaps"), &HtmlView3D::has_mipmaps);
+	ClassDB::bind_method(D_METHOD("is_mipmaps"), &HtmlView3D::has_mipmaps);
 	ClassDB::bind_method(D_METHOD("set_anisotropy", "level"), &HtmlView3D::set_anisotropy);
 	ClassDB::bind_method(D_METHOD("get_anisotropy"), &HtmlView3D::get_anisotropy);
 	ClassDB::bind_method(D_METHOD("set_lod_bias", "bias"), &HtmlView3D::set_lod_bias);
@@ -1594,7 +1594,7 @@ void HtmlView3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_blit_count"), &HtmlView3D::get_blit_count);
 
 	ClassDB::bind_method(D_METHOD("set_mouse_input", "enabled"), &HtmlView3D::set_mouse_input);
-	ClassDB::bind_method(D_METHOD("has_mouse_input"), &HtmlView3D::has_mouse_input);
+	ClassDB::bind_method(D_METHOD("is_mouse_input"), &HtmlView3D::has_mouse_input);
 	ClassDB::bind_method(D_METHOD("set_camera_path", "path"), &HtmlView3D::set_camera_path);
 	ClassDB::bind_method(D_METHOD("get_camera_path"), &HtmlView3D::get_camera_path);
 	ClassDB::bind_method(D_METHOD("set_occlusion_mask", "mask"), &HtmlView3D::set_occlusion_mask);
@@ -1606,7 +1606,7 @@ void HtmlView3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_focus_on_click", "enabled"), &HtmlView3D::set_focus_on_click);
 	ClassDB::bind_method(D_METHOD("get_focus_on_click"), &HtmlView3D::get_focus_on_click);
 	ClassDB::bind_method(D_METHOD("set_gamepad_input", "enabled"), &HtmlView3D::set_gamepad_input);
-	ClassDB::bind_method(D_METHOD("has_gamepad_input"), &HtmlView3D::has_gamepad_input);
+	ClassDB::bind_method(D_METHOD("is_gamepad_input"), &HtmlView3D::has_gamepad_input);
 
 	ClassDB::bind_method(D_METHOD("raycast", "origin", "direction", "max_distance"), &HtmlView3D::raycast, DEFVAL(0.0f));
 	ClassDB::bind_method(D_METHOD("page_to_world", "page_position"), &HtmlView3D::page_to_world);
@@ -1642,7 +1642,7 @@ void HtmlView3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "custom_material", PROPERTY_HINT_RESOURCE_TYPE, "ShaderMaterial"), "set_custom_material", "get_custom_material");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "texture_parameter"), "set_texture_parameter", "get_texture_parameter");
 	ADD_GROUP("Filtering", "");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mipmaps"), "set_mipmaps", "has_mipmaps");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mipmaps"), "set_mipmaps", "is_mipmaps");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "anisotropy", PROPERTY_HINT_ENUM, "Default,2x,4x,8x,16x"), "set_anisotropy", "get_anisotropy");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lod_bias", PROPERTY_HINT_RANGE, "-4,4,0.05"), "set_lod_bias", "get_lod_bias");
 	ADD_GROUP("Redraw", "");
@@ -1650,13 +1650,13 @@ void HtmlView3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "redraw_when_offscreen"), "set_redraw_when_offscreen", "get_redraw_when_offscreen");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "max_redraw_rate", PROPERTY_HINT_RANGE, "0,240,1,or_greater,suffix:Hz"), "set_max_redraw_rate", "get_max_redraw_rate");
 	ADD_GROUP("Input", "");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_input"), "set_mouse_input", "has_mouse_input");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_input"), "set_mouse_input", "is_mouse_input");
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "camera_path", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Camera3D"), "set_camera_path", "get_camera_path");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "occlusion_mask", PROPERTY_HINT_LAYERS_3D_PHYSICS), "set_occlusion_mask", "get_occlusion_mask");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "max_pointer_distance", PROPERTY_HINT_RANGE, "0,1000,0.1,or_greater,suffix:m"), "set_max_pointer_distance", "get_max_pointer_distance");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "consume_input"), "set_consume_input", "get_consume_input");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "focus_on_click"), "set_focus_on_click", "get_focus_on_click");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "gamepad_input"), "set_gamepad_input", "has_gamepad_input");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "gamepad_input"), "set_gamepad_input", "is_gamepad_input");
 
 	ADD_SIGNAL(MethodInfo("pointer_entered", PropertyInfo(Variant::INT, "pointer_id")));
 	ADD_SIGNAL(MethodInfo("pointer_exited", PropertyInfo(Variant::INT, "pointer_id")));
@@ -1674,6 +1674,11 @@ void HtmlView3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(ANISOTROPY_4X);
 	BIND_ENUM_CONSTANT(ANISOTROPY_8X);
 	BIND_ENUM_CONSTANT(ANISOTROPY_16X);
+
+	// Deprecated names (html_deprecation.h).
+	ClassDB::bind_method(D_METHOD("has_mipmaps"), &HtmlView3D::_deprecated_has_mipmaps);
+	ClassDB::bind_method(D_METHOD("has_mouse_input"), &HtmlView3D::_deprecated_has_mouse_input);
+	ClassDB::bind_method(D_METHOD("has_gamepad_input"), &HtmlView3D::_deprecated_has_gamepad_input);
 }
 
 #endif // _3D_DISABLED

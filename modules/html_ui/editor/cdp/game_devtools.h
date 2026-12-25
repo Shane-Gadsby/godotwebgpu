@@ -137,7 +137,9 @@ private:
 	Vector<ClientOverlays> overlays;
 	ObjectID overlay_layer;
 	ObjectID overlay_control;
-	uint64_t next_overlay_usec = 0;
+#ifdef TOOLS_ENABLED
+	uint64_t next_overlay_usec = 0; // Overlays are drawn only in tool builds (_update_overlays).
+#endif
 	ClientOverlays &_client_overlays(uint32_t p_connection);
 	void _update_overlays(bool p_force);
 

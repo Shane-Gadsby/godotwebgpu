@@ -33,6 +33,7 @@
 // picking an element at a point. The debugger side (view/html_inspector.cpp) and the editor's panels are built on these.
 
 #include "../dom/html_message.h"
+#include "../layout/image_source.h"
 #include "../paint/paint_debug.h"
 #include "../style/css_lint.h"
 #include "../style/css_values.h"
@@ -72,7 +73,7 @@ void HtmlView::_tooling_exit_tree() {
 
 const HtmlView::SheetOrigin *HtmlView::_find_sheet_origin(const CssStyleSheetData *p_data) const {
 	for (const SheetOrigin &o : sheet_origins) {
-		if (o.data == p_data) {
+		if (o.sheet.is_valid() && &o.sheet->get_data() == p_data) {
 			return &o;
 		}
 	}
@@ -146,10 +147,6 @@ static void add_warning_dict(Array &r_out, const CssWarning &p_w, const Dictiona
 	r_out.push_back(d);
 }
 
-static bool is_web_address(const String &p_href) {
-	return p_href.begins_with("http:") || p_href.begins_with("https:") || p_href.begins_with("//");
-}
-
 static Dictionary web_address_warning(Dictionary p_location, const String &p_url, const String &p_selector) {
 	p_location["kind"] = String("remote-file");
 	p_location["message"] = vformat("'%s' is not fetched: HtmlView loads files from the project only, so the page is drawn without it. Save the file into the project and point to it there (for a web font, download the font files and declare them with @font-face).", p_url);
@@ -160,12 +157,35 @@ static Dictionary web_address_warning(Dictionary p_location, const String &p_url
 	return p_location;
 }
 
+// The addresses of the url() values of a declaration, each with its token's offset in the text the declaration was parsed from.
+static void find_web_urls(const CssDeclaration &p_decl, LocalVector<Pair<String, int>> &r_urls) {
+	bool in_url = false;
+	for (int i = 0; i < p_decl.value.size(); i++) {
+		const CssToken &t = p_decl.value[i];
+		if (t.type == CSS_TOKEN_FUNCTION) {
+			in_url = css_ascii_eq(t.value, "url") || css_ascii_eq(t.value, "src");
+		} else if (t.type == CSS_TOKEN_CLOSE_PAREN) {
+			in_url = false;
+		} else if ((t.type == CSS_TOKEN_URL || (t.type == CSS_TOKEN_STRING && in_url)) && HtmlUI::is_web_address(t.value)) {
+			r_urls.push_back(Pair<String, int>(t.value, t.span.is_valid() ? t.span.begin : MAX(0, p_decl.value_span.begin)));
+		}
+	}
+}
+
 Array HtmlView::get_css_warnings() {
 	Array result;
 	if (sheets_dirty) {
 		update_now(); // The sheets the document links or embeds are collected there.
 	}
 	HashSet<const CssStyleSheetData *> seen;
+	// One remote-file entry for an address, at the first place found.
+	HashSet<String> web_urls;
+	const auto add_web = [&](const Dictionary &p_location, const String &p_url, const String &p_selector) {
+		if (!web_urls.has(p_url)) {
+			web_urls.insert(p_url);
+			result.push_back(web_address_warning(p_location, p_url, p_selector));
+		}
+	};
 	for (const StyleSheetEntry &e : sheet_entries) {
 		if (!e.sheet || seen.has(e.sheet)) {
 			continue;
@@ -173,8 +193,29 @@ Array HtmlView::get_css_warnings() {
 		seen.insert(e.sheet);
 		for (const int index : e.sheet->top_level) {
 			const CssRule &rule = e.sheet->rules[index];
-			if (rule.type == CSS_RULE_IMPORT && is_web_address(rule.at().name)) {
-				result.push_back(web_address_warning(_locate(e.sheet, MAX(0, rule.span.begin)), rule.at().name, "@import"));
+			if (rule.type == CSS_RULE_IMPORT && HtmlUI::is_web_address(rule.at().name)) {
+				add_web(_locate(e.sheet, MAX(0, rule.span.begin)), rule.at().name, "@import");
+			}
+		}
+		// Pictures, cursors, sounds and fonts named by url(): every rule, those inside @media and @keyframes too.
+		for (const CssRule &rule : e.sheet->rules) {
+			LocalVector<Pair<String, int>> found;
+			String selector;
+			if (rule.type == CSS_RULE_STYLE || rule.type == CSS_RULE_FONT_FACE) {
+				for (const CssDeclaration &d : rule.declarations) {
+					find_web_urls(d, found);
+				}
+				selector = rule.type == CSS_RULE_FONT_FACE ? String("@font-face") : (rule.prelude_span.is_valid() ? e.sheet->source.substr(rule.prelude_span.begin, rule.prelude_span.end - rule.prelude_span.begin) : String());
+			} else if (rule.type == CSS_RULE_KEYFRAMES) {
+				for (const CssKeyframe &k : rule.at().keyframes) {
+					for (const CssDeclaration &d : k.declarations) {
+						find_web_urls(d, found);
+					}
+				}
+				selector = "@keyframes " + rule.at().name;
+			}
+			for (const Pair<String, int> &u : found) {
+				add_web(_locate(e.sheet, u.second), u.first, selector);
 			}
 		}
 		Vector<CssWarning> warnings;
@@ -203,10 +244,10 @@ Array HtmlView::get_css_warnings() {
 				continue;
 			}
 			// A web font or a framework from a CDN, as design tools write it: nothing is fetched, so say so.
-			if (is_web_address(*href)) {
+			if (HtmlUI::is_web_address(*href)) {
 				int line = 0, column = 0;
 				source_place(n, href_attr, line, column);
-				result.push_back(web_address_warning(make_location(base_path, line, column), *href, "link"));
+				add_web(make_location(base_path, line, column), *href, "link");
 				continue;
 			}
 			String path = *href;
@@ -228,6 +269,26 @@ Array HtmlView::get_css_warnings() {
 			result.push_back(d);
 		}
 	}
+	// Pictures and video a page's elements name by a web address: nothing draws them.
+	{
+		static const StringName type_attr("type");
+		for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+			const HtmlUI::Node &node = dom.get(n);
+			if (node.type != NODE_ELEMENT) {
+				continue;
+			}
+			const String *type = dom.get_attribute(n, type_attr);
+			for (const Attribute &a : node.attributes) {
+				Vector<String> urls;
+				HtmlUI::get_web_resource_urls(String(node.tag), String(a.name), a.value, type ? *type : String(), urls);
+				for (const String &url : urls) {
+					int line = 0, column = 0;
+					source_place(n, a.name, line, column);
+					add_web(make_location(base_path, line, column), url, String(node.tag));
+				}
+			}
+		}
+	}
 	// style="" attributes.
 	static const StringName style_attr("style");
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
@@ -245,6 +306,15 @@ Array HtmlView::get_css_warnings() {
 			for (CssWarning &w : warnings) {
 				w.selector = String(node.tag);
 				add_warning_dict(result, w, _locate_inline(n, w.offset));
+			}
+			Vector<CssDeclaration> declarations;
+			css_parse_declaration_list(a.value, declarations);
+			LocalVector<Pair<String, int>> found;
+			for (const CssDeclaration &d : declarations) {
+				find_web_urls(d, found);
+			}
+			for (const Pair<String, int> &u : found) {
+				add_web(_locate_inline(n, u.second), u.first, String(node.tag));
 			}
 		}
 	}
