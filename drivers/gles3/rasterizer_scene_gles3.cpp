@@ -2214,7 +2214,7 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 	// What the per object light lists are made from: which positional lights are in the buffers, in what order, and which
 	// shadow each has. The lists are rebuilt when this differs from the last view's.
 	scene_state.light_list_signature_next.clear();
-	const InstanceSort<GLES3::LightInstance> *sorted_lights[3] = { scene_state.omni_light_sort, scene_state.spot_light_sort, scene_state.area_light_sort };
+	const InstanceSort<GLES3::LightInstance> *sorted_lights[3] = { scene_state.omni_light_sort.ptr(), scene_state.spot_light_sort.ptr(), scene_state.area_light_sort.ptr() };
 	const uint32_t sorted_counts[3] = { r_omni_light_count, r_spot_light_count, r_area_light_count };
 	for (int type = 0; type < 3; type++) {
 		for (uint32_t i = 0; i < sorted_counts[type]; i++) {
