@@ -462,6 +462,11 @@ webgpu_tests/release_preflight.sh --task <board id>
 webgpu_tests/shadow_pass_cap/run.sh
 webgpu_tests/shadow_pass_cap/run.sh --web bin/godot.web.template_release.wasm32.nothreads.webgl.zip
 
+# Compatibility renderer, which shadow passes are redrawn (task 864): a sun's far splits every second or fourth frame, and only the cube
+# faces of an omni light that something changed in; shadow triangle counts, and pictures against a full redraw. A few seconds, after a
+# change to the shadow scheduling in drivers/gles3 or renderer_scene_cull.cpp's omni and directional shadow culling:
+webgpu_tests/shadow_redraw/run.sh
+
 # OmniLight3D dual paraboloid shadows in the Compatibility renderer, which draws them as cube shadows (task 867): the shadow is there, no
 # error, and the shadowed pixels match native Vulkan's (Forward+ reference; Mobile and Compatibility within 1% of the picture). --web adds
 # the WebGL 2 export in headed Chrome. Under Xvfb on the real card, ~1 min:

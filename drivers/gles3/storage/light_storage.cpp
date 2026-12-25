@@ -1590,6 +1590,9 @@ bool LightStorage::shadow_atlas_update_light(RID p_atlas, RID p_light_instance, 
 
 		sh->owner = p_light_instance;
 		sh->owner_is_omni = is_omni;
+		for (uint64_t &face : sh->drawn_faces) {
+			face = 0;
+		}
 		sh->alloc_tick = tick;
 		sh->version = p_light_version;
 
@@ -1607,6 +1610,36 @@ bool LightStorage::shadow_atlas_update_light(RID p_atlas, RID p_light_instance, 
 	}
 
 	return should_redraw;
+}
+
+uint8_t LightStorage::shadow_atlas_get_stale_faces(RID p_atlas, RID p_light_instance, const uint64_t *p_face_versions, uint8_t &r_only_culled) {
+	r_only_culled = 0;
+	ShadowAtlas *shadow_atlas = shadow_atlas_owner.get_or_null(p_atlas);
+	ERR_FAIL_NULL_V(shadow_atlas, 0x3f);
+	const uint32_t *key = shadow_atlas->shadow_owners.getptr(p_light_instance);
+	ERR_FAIL_NULL_V(key, 0x3f);
+
+	const ShadowAtlas::Quadrant::Shadow &shadow = shadow_atlas->quadrants[(*key >> QUADRANT_SHIFT) & 0x3].shadows[*key & SHADOW_INDEX_MASK];
+	uint8_t stale = 0;
+	for (int i = 0; i < 6; i++) {
+		if (shadow.drawn_faces[i] != p_face_versions[i]) {
+			stale |= 1 << i;
+		}
+		if (shadow.drawn_faces[i] == (p_face_versions[i] | SHADOW_FACE_CULLED)) {
+			r_only_culled |= 1 << i;
+		}
+	}
+	return stale;
+}
+
+void LightStorage::shadow_atlas_set_drawn_face(RID p_atlas, RID p_light_instance, int p_face, uint64_t p_version) {
+	ShadowAtlas *shadow_atlas = shadow_atlas_owner.get_or_null(p_atlas);
+	ERR_FAIL_NULL(shadow_atlas);
+	ERR_FAIL_INDEX(p_face, 6);
+	const uint32_t *key = shadow_atlas->shadow_owners.getptr(p_light_instance);
+	ERR_FAIL_NULL(key);
+
+	shadow_atlas->quadrants[(*key >> QUADRANT_SHIFT) & 0x3].shadows.write[*key & SHADOW_INDEX_MASK].drawn_faces[p_face] = p_version;
 }
 
 bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_in_quadrants, int p_quadrant_count, int p_current_subdiv, uint64_t p_tick, bool is_omni, int &r_quadrant, int &r_shadow) {
@@ -1653,6 +1686,7 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 				glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_COMPARE_FUNC, GL_GREATER);
 
 				glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_CUBE_MAP_POSITIVE_X, texture_id, 0);
+				glDrawBuffers(0, nullptr);
 
 #ifdef DEBUG_ENABLED
 				GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
@@ -1675,6 +1709,7 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_GREATER);
 
 				glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, texture_id, 0);
+				glDrawBuffers(0, nullptr);
 
 				glBindTexture(GL_TEXTURE_2D, 0);
 			}
@@ -1746,8 +1781,8 @@ void LightStorage::shadow_atlas_update(RID p_atlas) {
 
 /* DIRECTIONAL SHADOW */
 
-// Create if necessary and clear.
-void LightStorage::update_directional_shadow_atlas() {
+// Create if necessary and, when every split is drawn this frame, clear.
+void LightStorage::update_directional_shadow_atlas(bool p_clear) {
 	if (directional_shadow.depth == 0 && directional_shadow.size > 0) {
 		glGenFramebuffers(1, &directional_shadow.fbo);
 		glBindFramebuffer(GL_FRAMEBUFFER, directional_shadow.fbo);
@@ -1770,12 +1805,16 @@ void LightStorage::update_directional_shadow_atlas() {
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_GREATER);
 
 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, directional_shadow.depth, 0);
+		glDrawBuffers(0, nullptr);
+		directional_shadow.epoch++;
 	}
 	ShaderGLES3::use_program(0);
 	glDepthMask(GL_TRUE);
 	glBindFramebuffer(GL_FRAMEBUFFER, directional_shadow.fbo);
-	RasterizerUtilGLES3::clear_depth(0.0);
-	glClear(GL_DEPTH_BUFFER_BIT);
+	if (p_clear) {
+		RasterizerUtilGLES3::clear_depth(0.0);
+		glClear(GL_DEPTH_BUFFER_BIT);
+	}
 
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
@@ -1802,6 +1841,75 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 void LightStorage::set_directional_shadow_count(int p_count) {
 	directional_shadow.light_count = p_count;
 	directional_shadow.current_light = 0;
+}
+
+void LightStorage::directional_shadow_begin_view(uint64_t p_view) {
+	if (p_view == 0 || directional_shadow.view != p_view) {
+		directional_shadow.epoch++;
+	}
+	directional_shadow.view = p_view;
+	directional_shadow.draw_count++;
+}
+
+bool LightStorage::light_instance_keep_directional_split(RID p_light_instance, int p_split, int p_split_count, const Transform3D &p_camera, real_t p_margin) {
+	LightInstance *li = light_instance_owner.get_or_null(p_light_instance);
+	ERR_FAIL_NULL_V(li, false);
+	ERR_FAIL_INDEX_V(p_split, 4, false);
+
+	// The nearest split is drawn every frame. Of four, the second is drawn every second frame and the last two every fourth,
+	// never more than two of the four in one frame. Of two, the far one is drawn every second frame.
+	const uint32_t phase = directional_shadow.draw_count % 4;
+	const bool due = p_split == 0 || (p_split == 1 ? !(phase & 1) : phase == (p_split == 2 ? 1u : 3u)) || p_split >= p_split_count;
+
+	const LightInstance::SplitCache &cache = li->split_cache[p_split];
+	if (due || cache.epoch != directional_shadow.epoch || directional_shadow.draw_count - cache.drawn_at >= 4 ||
+			cache.light_version != light_get_version(li->light) || cache.rect != li->directional_rect) {
+		return false;
+	}
+
+	// Draw it now if the light turned, or the camera moved or changed far enough that the old map would not cover what it sees.
+	const LightInstance::ShadowTransform &now = li->shadow_transform[p_split];
+	const LightInstance::ShadowTransform &then = cache.drawn;
+	const real_t scale = then.camera.columns[0][0];
+	if (!Math::is_equal_approx(now.split, then.split) || Math::abs(now.camera.columns[0][0] - scale) > Math::abs(scale) * 0.01) {
+		return false;
+	}
+	const Vector3 right = then.transform.basis.get_column(0).normalized();
+	const Vector3 up = then.transform.basis.get_column(1).normalized();
+	const real_t turned = 0.99996; // Half a degree.
+	if (now.transform.basis.get_column(0).normalized().dot(right) < turned || now.transform.basis.get_column(1).normalized().dot(up) < turned) {
+		return false;
+	}
+	const Vector3 moved = now.transform.origin - then.transform.origin;
+	const real_t slack = 0.125 / Math::abs(scale); // An eighth of the map's half width.
+	if (Math::abs(moved.dot(right)) > slack || Math::abs(moved.dot(up)) > slack) {
+		return false;
+	}
+
+	// The casters were culled for the view at the time, widened by the margin. A step sideways counts as a turn by its angle at
+	// the near end of the split.
+	const real_t nearest = MAX(real_t(0.1), li->shadow_transform[p_split - 1].split);
+	const real_t turn = (cache.camera.basis.orthonormalized().inverse() * p_camera.basis.orthonormalized()).get_rotation_quaternion().get_angle();
+	if (turn + cache.camera.origin.distance_to(p_camera.origin) / nearest > p_margin) {
+		return false;
+	}
+
+	li->shadow_transform[p_split] = then;
+	return true;
+}
+
+void LightStorage::light_instance_directional_split_drawn(RID p_light_instance, int p_split, const Transform3D &p_camera) {
+	LightInstance *li = light_instance_owner.get_or_null(p_light_instance);
+	ERR_FAIL_NULL(li);
+	ERR_FAIL_INDEX(p_split, 4);
+
+	LightInstance::SplitCache &cache = li->split_cache[p_split];
+	cache.drawn = li->shadow_transform[p_split];
+	cache.rect = li->directional_rect;
+	cache.camera = p_camera;
+	cache.light_version = light_get_version(li->light);
+	cache.epoch = directional_shadow.epoch;
+	cache.drawn_at = directional_shadow.draw_count;
 }
 
 static Rect2i _get_directional_shadow_rect(int p_size, int p_shadow_count, int p_shadow_index) {

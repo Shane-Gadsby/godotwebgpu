@@ -94,6 +94,17 @@ struct LightInstance {
 	};
 
 	ShadowTransform shadow_transform[6];
+
+	// A directional light's split as it was last drawn, for the frames that keep it instead of drawing it again.
+	struct SplitCache {
+		ShadowTransform drawn;
+		Rect2 rect;
+		Transform3D camera; // The view it was culled for.
+		uint64_t light_version = 0;
+		uint64_t epoch = 0;
+		uint64_t drawn_at = 0;
+	};
+	SplitCache split_cache[4];
 	RSE::LightType light_type = RSE::LIGHT_DIRECTIONAL;
 
 	AABB aabb;
@@ -269,6 +280,7 @@ private:
 				bool owner_is_omni = false;
 				uint64_t version = 0;
 				uint64_t alloc_tick = 0;
+				uint64_t drawn_faces[6] = {}; // Omni: the light's face versions this slot holds.
 
 				Shadow() {}
 			};
@@ -309,6 +321,10 @@ private:
 		int size = 0;
 		bool use_16_bits = true;
 		int current_light = 0;
+
+		uint64_t view = 0; // The view that drew into the atlas last.
+		uint64_t epoch = 1; // Changes when the atlas holds something else than what the splits' records say.
+		uint64_t draw_count = 0;
 	} directional_shadow;
 
 public:
@@ -811,6 +827,8 @@ public:
 	virtual void shadow_atlas_set_size(RID p_atlas, int p_size, bool p_16_bits = true) override;
 	virtual void shadow_atlas_set_quadrant_subdivision(RID p_atlas, int p_quadrant, int p_subdivision) override;
 	virtual bool shadow_atlas_update_light(RID p_atlas, RID p_light_instance, float p_coverage, uint64_t p_light_version) override;
+	virtual uint8_t shadow_atlas_get_stale_faces(RID p_atlas, RID p_light_instance, const uint64_t *p_face_versions, uint8_t &r_only_culled) override;
+	virtual void shadow_atlas_set_drawn_face(RID p_atlas, RID p_light_instance, int p_face, uint64_t p_version) override;
 
 	_FORCE_INLINE_ bool shadow_atlas_owns_light_instance(RID p_atlas, RID p_light_instance) {
 		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
@@ -940,7 +958,13 @@ public:
 	virtual void set_directional_shadow_count(int p_count) override;
 
 	Rect2i get_directional_shadow_rect();
-	void update_directional_shadow_atlas();
+	void update_directional_shadow_atlas(bool p_clear);
+	// Far splits are drawn every second or fourth frame (rendering/gl_compatibility/stagger_far_shadow_splits). p_view is 0
+	// when this view draws them all.
+	void directional_shadow_begin_view(uint64_t p_view);
+	// p_margin: how far (radians) the camera may turn before the casters culled for a split no longer cover its view.
+	bool light_instance_keep_directional_split(RID p_light_instance, int p_split, int p_split_count, const Transform3D &p_camera, real_t p_margin);
+	void light_instance_directional_split_drawn(RID p_light_instance, int p_split, const Transform3D &p_camera);
 
 	_FORCE_INLINE_ GLuint directional_shadow_get_texture() {
 		return directional_shadow.depth;

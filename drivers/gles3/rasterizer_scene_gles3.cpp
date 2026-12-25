@@ -33,6 +33,7 @@
 #ifdef GLES3_ENABLED
 
 #include "core/config/project_settings.h"
+#include "core/os/os.h"
 #include "core/templates/sort_array.h"
 #include "drivers/gles3/effects/copy_effects.h"
 #include "drivers/gles3/effects/cubemap_filter.h"
@@ -2272,6 +2273,14 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 }
 
 // Render shadows
+// Not in the editor: low processor mode draws only on change, so a kept split could stay on screen.
+real_t RasterizerSceneGLES3::shadow_split_reuse_margin() const {
+	if (!GLOBAL_GET_CACHED(bool, "rendering/gl_compatibility/stagger_far_shadow_splits") || OS::get_singleton()->is_in_low_processor_usage_mode()) {
+		return 0.0;
+	}
+	return Math::deg_to_rad(real_t(6.0));
+}
+
 void RasterizerSceneGLES3::_render_shadows(const RenderDataGLES3 *p_render_data, const Size2i &p_viewport_size) {
 	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
 
@@ -2299,9 +2308,15 @@ void RasterizerSceneGLES3::_render_shadows(const RenderDataGLES3 *p_render_data,
 				shadows.push_back(i);
 			}
 		}
-		if (directional_shadows.size()) {
-			light_storage->update_directional_shadow_atlas();
-		}
+	}
+
+	// Far splits of a sun are not drawn every frame, except for a reflection probe, an orthogonal camera or a stereo view.
+	const real_t reuse_margin = shadow_split_reuse_margin();
+	const bool stagger = !directional_shadows.is_empty() && reuse_margin > 0.0 && p_render_data->reflection_probe.is_null() &&
+			p_render_data->render_buffers.is_valid() && !p_render_data->cam_orthogonal && p_render_data->view_count == 1;
+	if (!directional_shadows.is_empty()) {
+		light_storage->update_directional_shadow_atlas(!stagger);
+		light_storage->directional_shadow_begin_view(stagger ? uint64_t(p_render_data->render_buffers->get_instance_id()) : 0);
 	}
 
 	bool render_shadows = directional_shadows.size() || shadows.size() || cube_shadows.size();
@@ -2309,18 +2324,42 @@ void RasterizerSceneGLES3::_render_shadows(const RenderDataGLES3 *p_render_data,
 	if (render_shadows) {
 		RENDER_TIMESTAMP("Render Shadows");
 
+		// What every shadow pass needs, set once for all of them.
+		_bind_global_shader_parameters();
+		scene_state.reset_gl_state();
+		glColorMask(0, 0, 0, 0);
+		RasterizerUtilGLES3::clear_depth(0.0);
+
 		// Render cubemap shadows.
 		for (const int &index : cube_shadows) {
 			_render_shadow_pass(p_render_data->render_shadows[index].light, p_render_data->shadow_atlas, p_render_data->render_shadows[index].pass, p_render_data->render_shadows[index].instances, lod_distance_multiplier, p_render_data->screen_mesh_lod_threshold, p_render_data->render_info, p_viewport_size, p_render_data->cam_transform);
 		}
 		// Render directional shadows.
 		for (uint32_t i = 0; i < directional_shadows.size(); i++) {
-			_render_shadow_pass(p_render_data->render_shadows[directional_shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[directional_shadows[i]].pass, p_render_data->render_shadows[directional_shadows[i]].instances, lod_distance_multiplier, p_render_data->screen_mesh_lod_threshold, p_render_data->render_info, p_viewport_size, p_render_data->cam_transform);
+			const RenderShadowData &shadow = p_render_data->render_shadows[directional_shadows[i]];
+			if (stagger) {
+				const RSE::LightDirectionalShadowMode mode = light_storage->light_directional_get_shadow_mode(light_storage->light_instance_get_base_light(shadow.light));
+				const int splits = mode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS ? 4 : (mode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS ? 2 : 1);
+				if (light_storage->light_instance_keep_directional_split(shadow.light, shadow.pass, splits, p_render_data->cam_transform, reuse_margin)) {
+					continue;
+				}
+			}
+			_render_shadow_pass(shadow.light, p_render_data->shadow_atlas, shadow.pass, shadow.instances, lod_distance_multiplier, p_render_data->screen_mesh_lod_threshold, p_render_data->render_info, p_viewport_size, p_render_data->cam_transform, stagger);
+			if (stagger) {
+				light_storage->light_instance_directional_split_drawn(shadow.light, shadow.pass, p_render_data->cam_transform);
+			}
 		}
 		// Render positional shadows (Spotlight, Arealight, and Omnilight with dual-paraboloid).
 		for (uint32_t i = 0; i < shadows.size(); i++) {
 			_render_shadow_pass(p_render_data->render_shadows[shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[shadows[i]].pass, p_render_data->render_shadows[shadows[i]].instances, lod_distance_multiplier, p_render_data->screen_mesh_lod_threshold, p_render_data->render_info, p_viewport_size, p_render_data->cam_transform);
 		}
+
+		glColorMask(1, 1, 1, 1);
+		scene_state.enable_gl_depth_test(false);
+		scene_state.enable_gl_depth_draw(true);
+		glDisable(GL_CULL_FACE);
+		scene_state.cull_mode = RSE::CULL_MODE_DISABLED;
+		glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 	}
 }
 
@@ -2476,7 +2515,7 @@ void RasterizerSceneGLES3::_render_shadow_multi_draws(uint64_t p_spec_constants,
 	}
 }
 
-void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform) {
+void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform, bool p_clear_split) {
 	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
 
 	ERR_FAIL_COND(!light_storage->owns_light_instance(p_light));
@@ -2631,17 +2670,20 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 	glBindFramebuffer(GL_FRAMEBUFFER, shadow_fb);
 	glViewport(atlas_rect.position.x, atlas_rect.position.y, atlas_rect.size.x, atlas_rect.size.y);
 
-	_bind_global_shader_parameters();
-
-	scene_state.reset_gl_state();
+	// Whatever the last pass's materials changed (the rest was set by _render_shadows()).
+	scene_state.enable_gl_blend(false);
+	scene_state.set_gl_cull_mode(RSE::CULL_MODE_BACK);
 	scene_state.enable_gl_depth_test(true);
 	scene_state.enable_gl_depth_draw(true);
 	scene_state.set_gl_depth_func(GL_GREATER);
 
-	glColorMask(0, 0, 0, 0);
-	glDrawBuffers(0, nullptr);
-	RasterizerUtilGLES3::clear_depth(0.0);
-	if (needs_clear) {
+	if (p_clear_split) {
+		// The other splits of the atlas are kept, so only this one's rectangle is cleared.
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(atlas_rect.position.x, atlas_rect.position.y, atlas_rect.size.x, atlas_rect.size.y);
+		glClear(GL_DEPTH_BUFFER_BIT);
+		glDisable(GL_SCISSOR_TEST);
+	} else if (needs_clear) {
 		glClear(GL_DEPTH_BUFFER_BIT);
 	}
 
@@ -2666,13 +2708,6 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 	RenderListParameters render_list_params(render_list[RENDER_LIST_SECONDARY].elements.ptr(), render_list[RENDER_LIST_SECONDARY].elements.size(), reverse_cull, spec_constant_base_flags, false);
 
 	_render_list_template<PASS_MODE_SHADOW>(&render_list_params, &render_data, 0, render_list[RENDER_LIST_SECONDARY].elements.size());
-
-	glColorMask(1, 1, 1, 1);
-	scene_state.enable_gl_depth_test(false);
-	scene_state.enable_gl_depth_draw(true);
-	glDisable(GL_CULL_FACE);
-	scene_state.cull_mode = RSE::CULL_MODE_DISABLED;
-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 }
 
 // The GL texture of the camera attributes' LUT, or 0 when there is none or it is not a 3D texture.
