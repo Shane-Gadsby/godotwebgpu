@@ -540,6 +540,23 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		 * @type {?function(string, string):(boolean|undefined)}
 		 */
 		onWebGPUDeviceLost: null,
+		/**
+		 * A callback function for being notified when the WebGL 2 context is lost (a GPU reset, or a phone taking the GPU from a
+		 * background tab). The engine stops drawing, the game keeps running, and the page reloads once when the browser restores
+		 * the context, so unsaved state is lost. It does not reload by itself a second time within a minute.
+		 *
+		 * The argument is ``true`` when the page will reload once restored, and ``false`` when it will not (so offer a reload
+		 * button). Return ``false`` to keep the page. A game can do the same by cancelling the cancelable
+		 * ``godot-webgl-context-lost`` event on ``window``, which is also the moment to save.
+		 *
+		 * @callback EngineConfig.onWebGLContextLost
+		 * @param {boolean} willReload Whether the page reloads when the context is restored.
+		 */
+		/**
+		 * @ignore
+		 * @type {?function(boolean)}
+		 */
+		onWebGLContextLost: null,
 	};
 
 	/**
@@ -611,6 +628,7 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		this.onTerminatePID = parse('onTerminatePID', this.onTerminatePID);
 		this.onExit = parse('onExit', this.onExit);
 		this.onWebGPUDeviceLost = parse('onWebGPUDeviceLost', this.onWebGPUDeviceLost);
+		this.onWebGLContextLost = parse('onWebGLContextLost', this.onWebGLContextLost);
 	};
 
 	/**
@@ -727,6 +745,7 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 			},
 			'onStartupProgress': this.onStartupProgress,
 			'onPrintWarning': this.onPrintWarning,
+			'onWebGLContextLost': this.onWebGLContextLost,
 		};
 	};
 	return new Config(initConfig);
