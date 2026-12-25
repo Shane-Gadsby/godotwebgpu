@@ -243,7 +243,7 @@ void RasterizerSceneGLES3::_geometry_instance_add_surface_with_material(Geometry
 	GLES3::MeshStorage *mesh_storage = GLES3::MeshStorage::get_singleton();
 
 	bool has_read_screen_alpha = p_material->shader_data->uses_screen_texture || p_material->shader_data->uses_depth_texture || p_material->shader_data->uses_normal_texture;
-	bool has_base_alpha = ((p_material->shader_data->uses_alpha && !p_material->shader_data->uses_alpha_clip) || has_read_screen_alpha);
+	bool has_base_alpha = ((p_material->shader_data->uses_alpha && (!p_material->shader_data->uses_alpha_clip || p_material->shader_data->uses_alpha_antialiasing)) || has_read_screen_alpha);
 	bool has_blend_alpha = p_material->shader_data->uses_blend_alpha;
 	bool has_alpha = has_base_alpha || has_blend_alpha;
 
@@ -272,7 +272,7 @@ void RasterizerSceneGLES3::_geometry_instance_add_surface_with_material(Geometry
 	if (has_alpha || has_read_screen_alpha || p_material->shader_data->depth_draw == GLES3::SceneShaderData::DEPTH_DRAW_DISABLED || p_material->shader_data->depth_test != GLES3::SceneShaderData::DEPTH_TEST_ENABLED) {
 		//material is only meant for alpha pass
 		flags |= GeometryInstanceSurface::FLAG_PASS_ALPHA;
-		if (p_material->shader_data->uses_depth_prepass_alpha && !(p_material->shader_data->depth_draw == GLES3::SceneShaderData::DEPTH_DRAW_DISABLED || p_material->shader_data->depth_test != GLES3::SceneShaderData::DEPTH_TEST_ENABLED)) {
+		if ((p_material->shader_data->uses_depth_prepass_alpha || p_material->shader_data->uses_alpha_antialiasing) && !(p_material->shader_data->depth_draw == GLES3::SceneShaderData::DEPTH_DRAW_DISABLED || p_material->shader_data->depth_test != GLES3::SceneShaderData::DEPTH_TEST_ENABLED)) {
 			flags |= GeometryInstanceSurface::FLAG_PASS_DEPTH;
 			flags |= GeometryInstanceSurface::FLAG_PASS_SHADOW;
 		}
@@ -295,7 +295,7 @@ void RasterizerSceneGLES3::_geometry_instance_add_surface_with_material(Geometry
 
 	GLES3::SceneMaterialData *material_shadow = nullptr;
 	void *surface_shadow = nullptr;
-	if (!p_material->shader_data->uses_particle_trails && !p_material->shader_data->writes_modelview_or_projection && !p_material->shader_data->uses_vertex && !p_material->shader_data->uses_discard && !p_material->shader_data->uses_depth_prepass_alpha && !p_material->shader_data->uses_alpha_clip && !p_material->shader_data->uses_world_coordinates && !p_material->shader_data->wireframe) {
+	if (!p_material->shader_data->uses_particle_trails && !p_material->shader_data->writes_modelview_or_projection && !p_material->shader_data->uses_vertex && !p_material->shader_data->uses_discard && !p_material->shader_data->uses_depth_prepass_alpha && !p_material->shader_data->uses_alpha_clip && !p_material->shader_data->uses_alpha_antialiasing && !p_material->shader_data->uses_world_coordinates && !p_material->shader_data->wireframe) {
 		flags |= GeometryInstanceSurface::FLAG_USES_SHARED_SHADOW_MATERIAL;
 		material_shadow = static_cast<GLES3::SceneMaterialData *>(GLES3::MaterialStorage::get_singleton()->material_get_data(scene_globals.default_material, RSE::SHADER_SPATIAL));
 
@@ -1721,14 +1721,18 @@ void RasterizerSceneGLES3::_setup_environment(const RenderDataGLES3 *p_render_da
 
 	/* Roughness levels (task 889) */
 	const Sky *sky = is_environment(p_render_data->environment) ? sky_owner.get_or_null(environment_get_sky(p_render_data->environment)) : nullptr;
-	scene_state.data.sky_roughness_max_lod = sky ? GLES3::CubemapFilter::get_singleton()->get_roughness_levels(_sky_get_mipmap_count(sky->radiance_size)) - 1 : 0;
-	scene_state.data.probe_roughness_max_lod = GLES3::LightStorage::get_singleton()->reflection_atlas_get_roughness_max_lod(p_render_data->reflection_atlas);
+	const uint32_t sky_max_lod = sky ? GLES3::CubemapFilter::get_singleton()->get_roughness_levels(_sky_get_mipmap_count(sky->radiance_size)) - 1 : 0;
+	const uint32_t probe_max_lod = GLES3::LightStorage::get_singleton()->reflection_atlas_get_roughness_max_lod(p_render_data->reflection_atlas);
+	scene_state.data.roughness_max_lods = sky_max_lod | (probe_max_lod << 16);
 
 	/* Micro shadows */
 	scene_state.data.micro_shadow_opacity = 0.0f;
 	if (is_environment(p_render_data->environment) && environment_get_micro_shadows_enabled(p_render_data->environment)) {
 		scene_state.data.micro_shadow_opacity = CLAMP(environment_get_micro_shadows_opacity(p_render_data->environment), 0.0f, 1.0f);
 	}
+
+	scene_state.data.roughness_limiter_amount = screen_space_roughness_limiter ? screen_space_roughness_limiter_amount : 0.0f;
+	scene_state.data.roughness_limiter_limit = screen_space_roughness_limiter_limit;
 
 	//time global variables
 	scene_state.data.time = time;
@@ -2490,6 +2494,10 @@ void RasterizerSceneGLES3::_render_shadow_multi_draws(uint64_t p_spec_constants,
 			continue;
 		}
 		if (!bound) {
+			// Still compiling: the casters are drawn one by one meanwhile (or wait there, as any draw does).
+			if (ShaderGLES3::hold_draws && !material_storage->shaders.scene_shader.version_is_ready(shader->version, variant, spec_constants)) {
+				break;
+			}
 			if (!material_storage->shaders.scene_shader.version_bind_shader(shader->version, variant, spec_constants)) {
 				GLES3::Config::get_singleton()->multi_draw_supported = false;
 				break;
@@ -4413,7 +4421,9 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 		if constexpr (p_pass_mode != PASS_MODE_SHADOW) {
 			if (shader->depth_draw == GLES3::SceneShaderData::DEPTH_DRAW_OPAQUE) {
-				scene_state.enable_gl_depth_draw((p_pass_mode == PASS_MODE_COLOR && !config->use_depth_prepass) || p_pass_mode == PASS_MODE_DEPTH || p_pass_mode == PASS_MODE_MOTION_VECTORS);
+				// Alpha antialiased surfaces are drawn blended but still hide what is behind them, as in Forward+ and Mobile.
+				const bool antialiased = p_pass_mode == PASS_MODE_COLOR_TRANSPARENT && shader->alpha_antialiasing_mode != GLES3::SceneShaderData::ALPHA_ANTIALIASING_OFF;
+				scene_state.enable_gl_depth_draw((p_pass_mode == PASS_MODE_COLOR && !config->use_depth_prepass) || p_pass_mode == PASS_MODE_DEPTH || p_pass_mode == PASS_MODE_MOTION_VECTORS || antialiased);
 			} else {
 				scene_state.enable_gl_depth_draw(shader->depth_draw == GLES3::SceneShaderData::DEPTH_DRAW_ALWAYS);
 			}
@@ -4571,11 +4581,16 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 							glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
 						} break;
-						case GLES3::SceneShaderData::BLEND_MODE_ALPHA_TO_COVERAGE: {
-							// Do nothing for now.
-						} break;
 					}
 					scene_state.current_blend_mode = desired_blend_mode;
+				}
+
+				// Coverage from alpha only does anything with MSAA.
+				scene_state.enable_gl_alpha_to_coverage(shader->alpha_antialiasing_mode != GLES3::SceneShaderData::ALPHA_ANTIALIASING_OFF);
+				if constexpr (p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
+					// WebGL 2 has no alpha to one. With MSAA, drawing the covered samples unblended gives the same colour.
+					const bool alpha_to_one = shader->alpha_antialiasing_mode == GLES3::SceneShaderData::ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE_AND_TO_ONE && p_render_data->render_buffers.is_valid() && p_render_data->render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
+					scene_state.enable_gl_blend(!(alpha_to_one && pass == 0));
 				}
 			}
 
@@ -5070,6 +5085,10 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 		}
 	}
 
+	if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
+		scene_state.enable_gl_alpha_to_coverage(false);
+	}
+
 	// Make the actual redraw request
 	if (should_request_redraw) {
 		RenderingServerDefault::redraw_request();
@@ -5361,7 +5380,10 @@ void RasterizerSceneGLES3::_render_buffers_debug_draw(Ref<RenderSceneBuffersGLES
 void RasterizerSceneGLES3::gi_set_use_half_resolution(bool p_enable) {
 }
 
-void RasterizerSceneGLES3::screen_space_roughness_limiter_set_active(bool p_enable, float p_amount, float p_curve) {
+void RasterizerSceneGLES3::screen_space_roughness_limiter_set_active(bool p_enable, float p_amount, float p_limit) {
+	screen_space_roughness_limiter = p_enable;
+	screen_space_roughness_limiter_amount = p_amount;
+	screen_space_roughness_limiter_limit = p_limit;
 }
 
 void RasterizerSceneGLES3::camera_monitoring_free(RID p_camera) {
@@ -5376,7 +5398,7 @@ void RasterizerSceneGLES3::camera_monitoring_clean_texture_free(RID p_camera) {
 }
 
 bool RasterizerSceneGLES3::screen_space_roughness_limiter_is_active() const {
-	return false;
+	return screen_space_roughness_limiter;
 }
 
 void RasterizerSceneGLES3::sub_surface_scattering_set_quality(RSE::SubSurfaceScatteringQuality p_quality) {
@@ -5597,6 +5619,7 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
 	positional_soft_shadow_filter_set_quality((RSE::ShadowQuality)(int)RenderingServer::get_shadow_setting("rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality", RSE::SHADOW_QUALITY_HARD));
 	directional_soft_shadow_filter_set_quality((RSE::ShadowQuality)(int)RenderingServer::get_shadow_setting("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality", RSE::SHADOW_QUALITY_HARD));
 	lightmaps_set_bicubic_filter(GLOBAL_GET("rendering/lightmapping/lightmap_gi/use_bicubic_filter"));
+	screen_space_roughness_limiter_set_active(GLOBAL_GET("rendering/anti_aliasing/screen_space_roughness_limiter/enabled"), GLOBAL_GET("rendering/anti_aliasing/screen_space_roughness_limiter/amount"), GLOBAL_GET("rendering/anti_aliasing/screen_space_roughness_limiter/limit"));
 	environment_set_light_shafts_quality(RSE::EnvironmentLightShaftsQuality(int(GLOBAL_GET("rendering/environment/light_shafts/quality"))));
 
 	{ //decals

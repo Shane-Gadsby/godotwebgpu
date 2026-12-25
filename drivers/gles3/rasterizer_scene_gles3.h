@@ -480,10 +480,12 @@ private:
 
 			// Micro shadows (Environment.micro_shadows_*): opacity, 0 when off.
 			float micro_shadow_opacity;
-			// The mipmap holding the roughest reflections, of the sky's radiance and of the reflection probes' (task 889).
-			float sky_roughness_max_lod;
-			float probe_roughness_max_lod;
-			uint32_t micro_shadow_pad;
+			// Screen-space roughness limiter; the amount is 0 when it is off.
+			float roughness_limiter_amount;
+			float roughness_limiter_limit;
+			// The mipmap holding the roughest reflections (task 889): of the sky's radiance in the low 16 bits, of the
+			// reflection probes' in the high 16 bits. One word, as the block has no other to spare.
+			uint32_t roughness_max_lods;
 
 			// The sky's ambient light as spherical harmonics. Zero here: copied in on the GPU from the sky's buffer.
 			float sky_ambient_sh[GLES3::CubemapFilter::IRRADIANCE_SH_COUNT][4] = {};
@@ -551,6 +553,7 @@ private:
 		GLenum current_depth_function = GL_GEQUAL;
 
 		bool current_blend_enabled = false;
+		bool current_alpha_to_coverage_enabled = false;
 		bool current_depth_draw_enabled = false;
 		bool current_depth_test_enabled = false;
 		bool current_scissor_test_enabled = false;
@@ -558,6 +561,9 @@ private:
 		void reset_gl_state() {
 			glDisable(GL_BLEND);
 			current_blend_enabled = false;
+
+			glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+			current_alpha_to_coverage_enabled = false;
 
 			glDisable(GL_SCISSOR_TEST);
 			current_scissor_test_enabled = false;
@@ -607,6 +613,17 @@ private:
 					glDisable(GL_BLEND);
 				}
 				current_blend_enabled = p_enabled;
+			}
+		}
+
+		void enable_gl_alpha_to_coverage(bool p_enabled) {
+			if (current_alpha_to_coverage_enabled != p_enabled) {
+				if (p_enabled) {
+					glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+				} else {
+					glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+				}
+				current_alpha_to_coverage_enabled = p_enabled;
 			}
 		}
 
