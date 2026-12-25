@@ -421,6 +421,7 @@ struct RenderTarget {
 
 	GLuint sdf_texture_write = 0;
 	GLuint sdf_texture_write_fb = 0;
+	GLuint sdf_process_fb = 0;
 	GLuint sdf_texture_process[2] = { 0, 0 };
 	GLuint sdf_texture_read = 0;
 	RSE::ViewportSDFOversize sdf_oversize = RSE::VIEWPORT_SDF_OVERSIZE_120_PERCENT;

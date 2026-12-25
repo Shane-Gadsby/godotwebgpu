@@ -4363,6 +4363,8 @@ void TextureStorage::_render_target_clear_sdf(RenderTarget *rt) {
 		GLES3::Utilities::get_singleton()->texture_free_data(rt->sdf_texture_process[1]);
 
 		glDeleteFramebuffers(1, &rt->sdf_texture_write_fb);
+		glDeleteFramebuffers(1, &rt->sdf_process_fb); // 0, never used, is ignored.
+		rt->sdf_process_fb = 0;
 		rt->sdf_texture_read = 0;
 		rt->sdf_texture_write = 0;
 		rt->sdf_texture_process[0] = 0;
@@ -4412,9 +4414,11 @@ void TextureStorage::render_target_sdf_process(RID p_render_target) {
 		};
 	}
 
-	GLuint temp_fb;
-	glGenFramebuffers(1, &temp_fb);
-	glBindFramebuffer(GL_FRAMEBUFFER, temp_fb);
+	// Kept with the textures it draws to, and freed with them.
+	if (rt->sdf_process_fb == 0) {
+		glGenFramebuffers(1, &rt->sdf_process_fb);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->sdf_process_fb);
 
 	// Load
 	CanvasSdfShaderGLES3::ShaderVariant variant = shrink ? CanvasSdfShaderGLES3::MODE_LOAD_SHRINK : CanvasSdfShaderGLES3::MODE_LOAD;
@@ -4489,7 +4493,6 @@ void TextureStorage::render_target_sdf_process(RID p_render_target) {
 
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
-	glDeleteFramebuffers(1, &temp_fb);
 	glDisable(GL_SCISSOR_TEST);
 }
 
