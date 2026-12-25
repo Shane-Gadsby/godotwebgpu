@@ -176,6 +176,8 @@ Config::Config() {
 	// The browser lists what it supports, but a WebGL extension only works once the context has asked for it.
 	parallel_shader_compile_supported = extensions.has("GL_KHR_parallel_shader_compile") && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "KHR_parallel_shader_compile");
 	multi_draw_supported = extensions.has("WEBGL_multi_draw") && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "WEBGL_multi_draw");
+	gpu_timer_supported = extensions.has("GL_EXT_disjoint_timer_query_webgl2") && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "EXT_disjoint_timer_query_webgl2");
+	print_verbose(vformat("WebGL: GPU timestamps %s.", gpu_timer_supported ? "enabled (EXT_disjoint_timer_query_webgl2)" : "unavailable (no EXT_disjoint_timer_query_webgl2), GPU times read 0"));
 #endif
 
 #ifdef ANDROID_ENABLED

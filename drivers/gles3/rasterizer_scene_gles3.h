@@ -182,10 +182,14 @@ private:
 		RID default_shader;
 		RID overdraw_material;
 		RID overdraw_shader;
+		// Made the first time the "PSSM splits" debug view is used.
+		RID shadow_splits_material;
+		RID shadow_splits_shader;
 	} scene_globals;
 
 	GLES3::SceneMaterialData *default_material_data_ptr = nullptr;
 	GLES3::SceneMaterialData *overdraw_material_data_ptr = nullptr;
+	GLES3::SceneMaterialData *shadow_splits_material_data_ptr = nullptr;
 
 	struct LTC {
 		RID lut1_texture;
@@ -1073,7 +1077,10 @@ public:
 	/* PIPELINES */
 
 	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) override {}
-	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override { return 0; }
+	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override {
+		// The canvas renderer answers for canvas programs.
+		return p_source == RSE::PIPELINE_SOURCE_CANVAS ? 0 : ShaderGLES3::compilations[p_source];
+	}
 
 	/* SDFGI UPDATE */
 

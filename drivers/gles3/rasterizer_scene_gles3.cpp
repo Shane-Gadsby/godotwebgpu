@@ -4006,6 +4006,9 @@ void RasterizerSceneGLES3::_get_surface_pass_data(const GeometryInstanceSurface 
 		} else if (unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_LIGHTING)) {
 			r_material_data = default_material_data_ptr;
 			r_shader = r_material_data->shader_data;
+		} else if (unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_PSSM_SPLITS)) {
+			r_material_data = shadow_splits_material_data_ptr;
+			r_shader = r_material_data->shader_data;
 		} else {
 			r_shader = p_surf->shader;
 			r_material_data = p_surf->material;
@@ -5375,6 +5378,27 @@ void RasterizerSceneGLES3::set_time(double p_time, double p_step) {
 
 void RasterizerSceneGLES3::set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) {
 	debug_draw = p_debug_draw;
+
+	if (p_debug_draw == RSE::VIEWPORT_DEBUG_DRAW_PSSM_SPLITS && !shadow_splits_material_data_ptr) {
+		GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
+		scene_globals.shadow_splits_shader = material_storage->shader_allocate();
+		material_storage->shader_initialize(scene_globals.shadow_splits_shader);
+		material_storage->shader_set_code(scene_globals.shadow_splits_shader, R"(
+// 3D debug shadow splits mode shader (Compatibility).
+
+shader_type spatial;
+
+render_mode debug_shadow_splits, fog_disabled;
+
+void fragment() {
+	ALBEDO = vec3(1.0, 1.0, 1.0);
+}
+)");
+		scene_globals.shadow_splits_material = material_storage->material_allocate();
+		material_storage->material_initialize(scene_globals.shadow_splits_material);
+		material_storage->material_set_shader(scene_globals.shadow_splits_material, scene_globals.shadow_splits_shader);
+		shadow_splits_material_data_ptr = static_cast<GLES3::SceneMaterialData *>(material_storage->material_get_data(scene_globals.shadow_splits_material, RSE::SHADER_SPATIAL));
+	}
 }
 
 Ref<RenderSceneBuffers> RasterizerSceneGLES3::render_buffers_create() {
@@ -5394,6 +5418,21 @@ void RasterizerSceneGLES3::_render_buffers_debug_draw(Ref<RenderSceneBuffersGLES
 	GLES3::RenderTarget *rt = texture_storage->get_render_target(render_target);
 	ERR_FAIL_NULL(rt);
 
+	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_DECAL_ATLAS) {
+		const GLuint decal_atlas = texture_storage->decal_atlas_get_texture();
+		if (decal_atlas != 0) {
+			glBindFramebuffer(GL_FRAMEBUFFER, p_fbo);
+			const Size2i size = p_render_buffers->get_internal_size();
+			glViewport(0, 0, size.width, size.height);
+			glActiveTexture(GL_TEXTURE0);
+			glBindTexture(GL_TEXTURE_2D, decal_atlas);
+			scene_state.enable_gl_depth_test(false);
+			scene_state.enable_gl_depth_draw(false);
+			copy_effects->copy_to_rect(Rect2(Vector2(), Vector2(0.5, 0.5)));
+			glBindTexture(GL_TEXTURE_2D, 0);
+			glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+		}
+	}
 	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_SHADOW_ATLAS) {
 		if (p_shadow_atlas.is_valid()) {
 			// Get or create debug textures to display shadow maps as an atlas.
@@ -5999,6 +6038,10 @@ RasterizerSceneGLES3::~RasterizerSceneGLES3() {
 	// Overdraw Shader
 	RSG::material_storage->material_free(scene_globals.overdraw_material);
 	RSG::material_storage->shader_free(scene_globals.overdraw_shader);
+	if (scene_globals.shadow_splits_material.is_valid()) {
+		RSG::material_storage->material_free(scene_globals.shadow_splits_material);
+		RSG::material_storage->shader_free(scene_globals.shadow_splits_shader);
+	}
 
 	// Sky Shader
 	GLES3::MaterialStorage::get_singleton()->shaders.sky_shader.version_free(sky_globals.shader_default_version);

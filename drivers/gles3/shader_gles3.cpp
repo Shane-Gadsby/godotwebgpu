@@ -941,6 +941,7 @@ bool ShaderGLES3::_poll_program(Version *p_version, uint32_t p_variant, uint64_t
 	if (!spec) {
 		Version::Specialization started;
 		_compile_begin(started, p_variant, p_version, p_specialization);
+		count_compilation(RSE::PIPELINE_SOURCE_SPECIALIZATION);
 		// Not asked about before the next frame: the browser only answers once this one is over.
 		started.unready_frame = hold_frame;
 		variant.insert(p_specialization, started);
@@ -1044,6 +1045,7 @@ void ShaderGLES3::version_begin_compile(RID p_version, int p_variant, uint64_t p
 	// it compiles in the browser's GPU process while the engine goes on with its start-up.
 	Version::Specialization spec;
 	_compile_begin(spec, p_variant, version, p_specialization);
+	count_compilation(RSE::PIPELINE_SOURCE_SPECIALIZATION);
 	variant.insert(p_specialization, spec);
 #endif
 }
@@ -1061,6 +1063,7 @@ void ShaderGLES3::version_initialize(RID p_version, int p_variant, uint64_t p_sp
 		// Built here rather than by the bind, which would count it as a program the warm-up missed.
 		Version::Specialization spec;
 		_compile_specialization(spec, p_variant, version, p_specialization);
+		count_compilation(RSE::PIPELINE_SOURCE_SURFACE);
 		variant.insert(p_specialization, spec);
 		if (shader_cache_dir_valid) {
 			_mark_cache_dirty(version);

@@ -446,13 +446,25 @@ public:
 	void set_time(double p_time);
 
 	virtual void set_debug_redraw(bool p_enabled, double p_time, const Color &p_color) override {
-		if (p_enabled) {
-			WARN_PRINT_ONCE("Debug CanvasItem Redraw is not available yet when using the Compatibility renderer.");
-		}
+		debug_redraw = p_enabled;
+		debug_redraw_time = p_time;
+		debug_redraw_color = p_color;
 	}
 
-	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override { return 0; }
+	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override {
+		return p_source == RSE::PIPELINE_SOURCE_CANVAS ? ShaderGLES3::compilations[p_source] : 0;
+	}
 
+private:
+	// The "draw redraws" debug option: a tint over the items whose commands changed lately (debug builds).
+	bool debug_redraw = false;
+	double debug_redraw_time = 1.0;
+	Color debug_redraw_color;
+#ifdef DEBUG_ENABLED
+	void _record_redraw_overlay(const Item *p_item, const Transform2D &p_transform, uint32_t &r_index, bool &r_batch_broken);
+#endif
+
+public:
 	static RasterizerCanvasGLES3 *get_singleton();
 	RasterizerCanvasGLES3();
 	~RasterizerCanvasGLES3();
