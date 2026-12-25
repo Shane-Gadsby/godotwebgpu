@@ -272,6 +272,12 @@ xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_bugs/run_web.mjs [--
 # change to GLES3 texture readback or to draw_if_changed. --bench times 1920x1080 reads every frame (media-bench only):
 xvfb-run -a -s "-screen 0 1920x1080x24" node webgpu_tests/gl_readback/run_web.mjs [--template <zip>]
 
+# Texture updates in the Compatibility renderer (task 883): every kind of texture (RGBA8 up to 2048, RGB8, L8, LA8, RGBAH, RGB565, DXT1,
+# mipmaps, cube map, array, 3D, a server update to another size) draws what was last uploaded, and in WebGL 2 updating an ImageTexture every
+# frame makes one texSubImage2D per mip level, no texImage2D and no texParameter call. After a change to GLES3 texture uploads or to
+# GLES3::Texture's filter state. --bench times update() every frame (media-bench only):
+xvfb-run -a -s "-screen 0 1920x1080x24" node webgpu_tests/gl_texture_update/run.mjs [--template <zip>]
+
 # Compatibility material and global shader parameters (task 858): each kind of parameter changed one at a time and read back as pixels, the global
 # storage grown past its first 1,024 slots, and no memory cost for an unused larger buffer_size. After a change to the GLES3 material storage.
 # The web run counts the uniform bytes uploaded a frame (4 a changed float) and the global texture's size:
