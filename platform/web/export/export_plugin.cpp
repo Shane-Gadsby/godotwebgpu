@@ -58,7 +58,7 @@
 #include "modules/modules_enabled.gen.h" // IWYU pragma: keep. For mono.
 #include "modules/svg/image_loader_svg.h"
 
-Error EditorExportPlatformWeb::_extract_template(const String &p_template, const String &p_dir, const String &p_name, bool pwa, bool p_webgl_half) {
+Error EditorExportPlatformWeb::_extract_template(const String &p_template, const String &p_dir, const String &p_name, bool pwa, bool p_webgl_half, bool p_keep_glue) {
 	Ref<FileAccess> io_fa;
 	zlib_filefunc_def io = zipio_create_io(&io_fa);
 	unzFile pkg = unzOpen2(p_template.utf8().get_data(), &io);
@@ -104,7 +104,10 @@ Error EditorExportPlatformWeb::_extract_template(const String &p_template, const
 				continue;
 			}
 		} else if (file == "godot.glue.js") {
-			continue; // Only a fallback export loads it.
+			if (!p_keep_glue) {
+				continue; // Only a fallback export loads it on its own.
+			}
+			dst_file = WebRenderer::get_webgpu_glue(p_name);
 		}
 		Vector<uint8_t> data;
 		data.resize(info.uncompressed_size);
@@ -127,6 +130,28 @@ Error EditorExportPlatformWeb::_extract_template(const String &p_template, const
 	} while (unzGoToNextFile(pkg) == UNZ_OK);
 	unzClose(pkg);
 	return OK;
+}
+
+// A fallback export's <name>.js as its template has it is the WebGPU build's glue followed by the Engine class. Leaves only
+// the Engine class in it, so a start downloads the glue of the build it runs and no other. A template without the glue
+// alone (an older custom one) leaves <name>.js whole, and the shell then loads nothing beside it.
+Error EditorExportPlatformWeb::_split_webgpu_glue(const String &p_dir, const String &p_name) {
+	const String glue_path = p_dir.path_join(WebRenderer::get_webgpu_glue(p_name));
+	if (!FileAccess::exists(glue_path)) {
+		return OK;
+	}
+	const String js_path = p_dir.path_join(p_name + ".js");
+	const Vector<uint8_t> glue = FileAccess::get_file_as_bytes(glue_path);
+	const Vector<uint8_t> js = FileAccess::get_file_as_bytes(js_path);
+	if (glue.is_empty() || js.size() <= glue.size() || memcmp(js.ptr(), glue.ptr(), glue.size()) != 0) {
+		DirAccess::remove_absolute(glue_path);
+		return OK;
+	}
+	int from = glue.size();
+	while (from < js.size() && (js[from] == '\r' || js[from] == '\n')) {
+		from++;
+	}
+	return _write_or_error(js.ptr() + from, js.size() - from, js_path);
 }
 
 Error EditorExportPlatformWeb::_write_or_error(const uint8_t *p_content, int p_size, String p_path) {
@@ -246,6 +271,8 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
 		args.push_back(flags[i]);
 	}
 	config["canvasResizePolicy"] = p_preset->get("html/canvas_resize_policy");
+	config["canvasMaxPixelRatio"] = p_preset->get("html/canvas_max_pixel_ratio");
+	config["canvasMaxPixels"] = p_preset->get("html/canvas_max_pixels");
 	config["experimentalVK"] = p_preset->get("html/experimental_virtual_keyboard");
 	config["focusCanvas"] = p_preset->get("html/focus_canvas_on_start");
 	// In the order of the option's enum hint.
@@ -280,6 +307,11 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
 	// Present only when _save_shader_extras() wrote one; fetched when a shader in it is first used.
 	if (p_file_sizes.has(p_name + ".shaders_extra.bin")) {
 		config["shaderExtras"] = p_name + ".shaders_extra.bin";
+	}
+	// Present only when _split_webgpu_glue() left <name>.js as the Engine class alone.
+	if (p_file_sizes.has(WebRenderer::get_webgpu_glue(p_name)) && config.has("webglFallback")) {
+		Dictionary fallback = config["webglFallback"];
+		fallback["webgpuGlue"] = WebRenderer::get_webgpu_glue(p_name);
 	}
 	config["ensureCrossOriginIsolationHeaders"] = (bool)p_preset->get("progressive_web_app/ensure_cross_origin_isolation_headers");
 
@@ -492,6 +524,9 @@ Error EditorExportPlatformWeb::_build_pwa(const Ref<EditorExportPreset> &p_prese
 	}
 	if (WebRenderer::get_plan(p_preset->get("variant/renderer")).has_fallback) {
 		// The WebGL 2 build of a fallback export, fetched only by a browser without WebGPU.
+		if (FileAccess::exists(dir.path_join(WebRenderer::get_webgpu_glue(name)))) {
+			opt_cache_files.push_back(WebRenderer::get_webgpu_glue(name));
+		}
 		opt_cache_files.push_back(name + ".webgl.js");
 		opt_cache_files.push_back(name + ".webgl.wasm");
 		if (extensions) {
@@ -639,6 +674,9 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) 
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "html/custom_html_shell", PROPERTY_HINT_FILE, "*.html"), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "html/head_include", PROPERTY_HINT_MULTILINE_TEXT, "monospace,no_wrap"), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "html/canvas_resize_policy", PROPERTY_HINT_ENUM, "None,Project,Adaptive"), 2));
+	// -1 is automatic: the ceilings of the renderer the browser ends up running (none for WebGPU).
+	r_options->push_back(ExportOption(PropertyInfo(Variant::FLOAT, "html/canvas_max_pixel_ratio", PROPERTY_HINT_RANGE, "-1,4,0.01,or_greater"), -1.0));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "html/canvas_max_pixels", PROPERTY_HINT_RANGE, "-1,8294400,1,or_greater,suffix:px"), -1));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "html/focus_canvas_on_start"), true));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "html/power_preference", PROPERTY_HINT_ENUM, "High Performance,Low Power,Default"), 0));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "html/fullscreen_on_first_tap"), true));
@@ -1677,13 +1715,21 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 	}
 
 	// Extract templates.
-	error = _extract_template(template_path, base_dir, base_name, pwa);
+	const String webgpu_glue_path = base_dir.path_join(WebRenderer::get_webgpu_glue(base_name));
+	if (FileAccess::exists(webgpu_glue_path)) {
+		DirAccess::remove_absolute(webgpu_glue_path);
+	}
+	error = _extract_template(template_path, base_dir, base_name, pwa, false, renderer_plan.has_fallback);
 	if (error) {
 		// Message is supplied by the subroutine method.
 		return error;
 	}
 	if (renderer_plan.has_fallback) {
 		error = _extract_template(webgl_template_path, base_dir, base_name, pwa, true);
+		if (error) {
+			return error;
+		}
+		error = _split_webgpu_glue(base_dir, base_name);
 		if (error) {
 			return error;
 		}
@@ -1794,6 +1840,9 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 		f = FileAccess::open(base_path + ".webgl.wasm", FileAccess::READ);
 		if (f.is_valid()) {
 			file_sizes[base_name + ".webgl.wasm"] = (uint64_t)f->get_length();
+		}
+		if (FileAccess::exists(base_dir.path_join(WebRenderer::get_webgpu_glue(base_name)))) {
+			file_sizes[WebRenderer::get_webgpu_glue(base_name)] = (uint64_t)FileAccess::get_size(base_dir.path_join(WebRenderer::get_webgpu_glue(base_name)));
 		}
 	}
 
@@ -2093,6 +2142,7 @@ Error EditorExportPlatformWeb::_export_project(const Ref<EditorExportPreset> &p_
 		DirAccess::remove_file_or_error(basepath + ".html");
 		DirAccess::remove_file_or_error(basepath + ".offline.html");
 		DirAccess::remove_file_or_error(basepath + ".js");
+		DirAccess::remove_file_or_error(basepath + ".webgpu.js");
 		DirAccess::remove_file_or_error(basepath + ".audio.worklet.js");
 		DirAccess::remove_file_or_error(basepath + ".service.worker.js");
 		DirAccess::remove_file_or_error(basepath + ".pck");

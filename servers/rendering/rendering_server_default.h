@@ -79,6 +79,7 @@ class RenderingServerDefault : public RenderingServer {
 	};
 	LocalVector<TextureReadback> texture_readbacks;
 	void _texture_2d_get_async(RID p_texture, const Callable &p_callback);
+	void _process_texture_readbacks();
 
 	static void _changes_changed() {}
 

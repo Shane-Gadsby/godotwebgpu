@@ -371,14 +371,12 @@ public:
 
 	bool version_is_valid(RID p_version);
 
-	// Hands every variant of a version to the driver now, for a program the game is sure to need. On the web the results are
-	// not read here: each program is read when it is first bound (`_version_bind_shader()`), so the browser compiles them in
-	// parallel while the engine goes on with its start-up. Elsewhere it compiles and reads them all, then binds `p_variant`,
-	// as a plain `version_bind_shader()` does.
-	void version_initialize(RID p_version, int p_variant = 0, uint64_t p_specialization = 0);
-	// Starts the compiles of a version the game will probably use, early, so a browser compiles them while the engine
-	// starts up. Nothing is read, and nothing happens off the web (where a version compiles at its first bind).
-	void version_begin_compile(RID p_version);
+	// Builds one program of a version now, for one a pass is sure to bind. On the web its result is not read here: it is
+	// read when the program is first bound (`_version_bind_shader()`), so the browser compiles it while the engine goes on
+	// with its start-up. Elsewhere it is compiled, read and bound, as a plain `version_bind_shader()` does.
+	void version_initialize(RID p_version, int p_variant, uint64_t p_specialization = 0);
+	// The same compile, started early on the web only (off the web a program is built at its first bind).
+	void version_begin_compile(RID p_version, int p_variant, uint64_t p_specialization);
 
 	bool version_free(RID p_version);
 

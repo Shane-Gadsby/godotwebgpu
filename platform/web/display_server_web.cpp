@@ -45,6 +45,7 @@
 #include "servers/display/native_menu.h"
 #include "servers/rendering/dummy/rasterizer_dummy.h"
 #include "servers/rendering/rendering_device.h"
+#include "servers/rendering/rendering_server.h"
 
 #ifdef PROXY_TO_PTHREAD_ENABLED
 #include "core/object/callable_mp.h"
@@ -98,7 +99,13 @@ void DisplayServerWeb::_canvas_size_changed() {
 		Size2i window_size = window_get_size();
 		Variant size = Rect2i(Point2i(), window_size); // TODO use window_get_position if implemented.
 		rect_changed_callback.call(size);
-		emscripten_set_canvas_element_size(canvas_id, window_size.x, window_size.y);
+		// Setting a canvas's size, even to the size it has, throws its drawing buffer away and makes a new one. The JS
+		// side has already sized an ordinary canvas, so only one that was transferred elsewhere is still to be resized.
+		int canvas_width = 0;
+		int canvas_height = 0;
+		if (emscripten_get_canvas_element_size(canvas_id, &canvas_width, &canvas_height) != EMSCRIPTEN_RESULT_SUCCESS || canvas_width != window_size.x || canvas_height != window_size.y) {
+			emscripten_set_canvas_element_size(canvas_id, window_size.x, window_size.y);
+		}
 #ifdef WEBGPU_ENABLED
 		// Also update the rendering context surface so the swap chain resizes correctly.
 #ifdef THREADS_ENABLED
@@ -902,6 +909,23 @@ int DisplayServerWeb::virtual_keyboard_get_height() const {
 	return godot_js_display_vk_height();
 }
 
+void DisplayServerWeb::context_lost_callback() {
+#ifdef PROXY_TO_PTHREAD_ENABLED
+	if (!Thread::is_main_thread()) {
+		callable_mp_static(DisplayServerWeb::_context_lost_callback).call_deferred();
+		return;
+	}
+#endif
+
+	_context_lost_callback();
+}
+
+// Nothing the renderer made survives a lost context, so drawing stops until the page reloads. The game keeps running.
+void DisplayServerWeb::_context_lost_callback() {
+	get_singleton()->context_lost = true;
+	RenderingServer::get_singleton()->set_render_loop_enabled(false);
+}
+
 void DisplayServerWeb::window_blur_callback() {
 #ifdef PROXY_TO_PTHREAD_ENABLED
 	if (!Thread::is_main_thread()) {
@@ -1206,8 +1230,8 @@ DisplayServerWeb::DisplayServerWeb(const String &p_rendering_driver, DisplayServ
 	// Ensure the canvas ID.
 	godot_js_config_canvas_id_get(canvas_id, 256);
 
-	// Handle contextmenu, webglcontextlost
-	godot_js_display_setup_canvas(p_resolution.x, p_resolution.y, (p_window_mode == DisplayServerEnums::WINDOW_MODE_FULLSCREEN || p_window_mode == DisplayServerEnums::WINDOW_MODE_EXCLUSIVE_FULLSCREEN), OS::get_singleton()->is_hidpi_allowed() ? 1 : 0);
+	// Handle contextmenu
+	godot_js_display_setup_canvas(p_resolution.x, p_resolution.y, (p_window_mode == DisplayServerEnums::WINDOW_MODE_FULLSCREEN || p_window_mode == DisplayServerEnums::WINDOW_MODE_EXCLUSIVE_FULLSCREEN), OS::get_singleton()->is_hidpi_allowed() ? 1 : 0, p_rendering_driver == "webgpu" ? 1 : 0);
 
 	// Check if it's windows.
 	swap_cancel_ok = godot_js_display_is_swap_ok_cancel() == 1;
@@ -1241,24 +1265,23 @@ DisplayServerWeb::DisplayServerWeb(const String &p_rendering_driver, DisplayServ
 	{
 #ifdef GLES3_ENABLED
 		bool webgl2_inited = false;
-		if (godot_js_display_has_webgl(2)) {
-			EmscriptenWebGLContextAttributes attributes;
-			emscripten_webgl_init_context_attributes(&attributes);
-			attributes.alpha = OS::get_singleton()->is_layered_allowed();
-			attributes.antialias = false;
-			attributes.majorVersion = 2;
+		// No probe context first: a browser without WebGL 2 fails this creation.
+		EmscriptenWebGLContextAttributes attributes;
+		emscripten_webgl_init_context_attributes(&attributes);
+		attributes.alpha = OS::get_singleton()->is_layered_allowed();
+		attributes.antialias = false;
+		attributes.majorVersion = 2;
 #ifdef THREADS_ENABLED
-			// Frames are presented by swap_buffers(), which Emscripten does with a framebuffer of its own.
-			attributes.explicitSwapControl = true;
+		// Frames are presented by swap_buffers(), which Emscripten does with a framebuffer of its own.
+		attributes.explicitSwapControl = true;
 #else
-			// The browser presents an ordinary canvas itself. Only the finished picture is drawn into it, so it needs no depth.
-			attributes.depth = false;
+		// The browser presents an ordinary canvas itself. Only the finished picture is drawn into it, so it needs no depth.
+		attributes.depth = false;
 #endif
-			attributes.powerPreference = godot_js_display_power_preference();
+		attributes.powerPreference = godot_js_display_power_preference();
 
-			webgl_ctx = emscripten_webgl_create_context(canvas_id, &attributes);
-			webgl2_inited = webgl_ctx && emscripten_webgl_make_context_current(webgl_ctx) == EMSCRIPTEN_RESULT_SUCCESS;
-		}
+		webgl_ctx = emscripten_webgl_create_context(canvas_id, &attributes);
+		webgl2_inited = webgl_ctx && emscripten_webgl_make_context_current(webgl_ctx) == EMSCRIPTEN_RESULT_SUCCESS;
 		if (webgl2_inited) {
 			if (!emscripten_webgl_enable_extension(webgl_ctx, "OVR_multiview2")) {
 				print_verbose("Failed to enable WebXR extension.");
@@ -1289,6 +1312,7 @@ DisplayServerWeb::DisplayServerWeb(const String &p_rendering_driver, DisplayServ
 	godot_js_set_ime_cb(&DisplayServerWeb::ime_callback, &DisplayServerWeb::key_callback, key_event.code, key_event.key);
 
 	// JS Display interface (js/libs/library_godot_display.js)
+	godot_js_display_context_lost_cb(&DisplayServerWeb::context_lost_callback);
 	godot_js_display_fullscreen_cb(&DisplayServerWeb::fullscreen_change_callback);
 	godot_js_display_window_blur_cb(&DisplayServerWeb::window_blur_callback);
 	godot_js_display_notification_cb(&DisplayServerWeb::send_window_event_callback,

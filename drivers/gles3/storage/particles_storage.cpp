@@ -150,6 +150,7 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 	if (particles->front_process_buffer != 0) {
 		glDeleteVertexArrays(1, &particles->front_vertex_array);
 		GLES3::Utilities::get_singleton()->buffer_free_data(particles->front_process_buffer);
+		GLES3::MeshStorage::get_singleton()->instance_buffer_freed(particles->front_instance_buffer);
 		GLES3::Utilities::get_singleton()->buffer_free_data(particles->front_instance_buffer);
 		particles->front_vertex_array = 0;
 		particles->front_process_buffer = 0;
@@ -157,6 +158,7 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 
 		glDeleteVertexArrays(1, &particles->back_vertex_array);
 		GLES3::Utilities::get_singleton()->buffer_free_data(particles->back_process_buffer);
+		GLES3::MeshStorage::get_singleton()->instance_buffer_freed(particles->back_instance_buffer);
 		GLES3::Utilities::get_singleton()->buffer_free_data(particles->back_instance_buffer);
 		particles->back_vertex_array = 0;
 		particles->back_process_buffer = 0;
@@ -164,7 +166,9 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 	}
 
 	if (particles->sort_buffer != 0) {
+		GLES3::MeshStorage::get_singleton()->instance_buffer_freed(particles->last_frame_buffer);
 		GLES3::Utilities::get_singleton()->buffer_free_data(particles->last_frame_buffer);
+		GLES3::MeshStorage::get_singleton()->instance_buffer_freed(particles->sort_buffer);
 		GLES3::Utilities::get_singleton()->buffer_free_data(particles->sort_buffer);
 		particles->last_frame_buffer = 0;
 		particles->sort_buffer = 0;

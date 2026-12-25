@@ -88,7 +88,7 @@ public:
 
 	// Buffers for our glow implementation
 	struct GLOW {
-		GLES3::Glow::Level levels[4];
+		GLES3::Glow::Level levels[GLES3::Glow::BUFFER_COUNT];
 	} glow;
 
 	// Scratch buffers of the effects this viewport runs, null while they are off.

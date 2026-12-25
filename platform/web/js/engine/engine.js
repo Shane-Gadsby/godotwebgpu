@@ -21,8 +21,6 @@ const Engine = (function () {
 	let rendererChoice = null;
 	// Why the previous load of this page asked for WebGL 2 (WebGPU was lost), once read.
 	let lostReason = null;
-	// Engine.probeWebGL2()'s answers, by power preference.
-	const webglProbes = {};
 	// The sessionStorage name under which a lost WebGPU device asks the next load for WebGL 2.
 	const lostKey = () => `godot-webgpu-lost:${window.location.pathname}`;
 
@@ -119,8 +117,8 @@ const Engine = (function () {
 					// This caused a regression with the Mono build (which uses an older emscripten version).
 					// Make sure to test that when refactoring.
 					return new Promise(function (resolve, reject) {
-						// The WebGL 2 build of a fallback export brings its own glue, which replaces `Godot`.
-						Promise.all([promise, Engine.loadGlue(me.config.glueScript)]).then(function (results) {
+						// Each build of a fallback export brings its own glue, which defines `Godot`.
+						Promise.all([promise, Engine.loadGlue(Engine.glueFor(me.config))]).then(function (results) {
 							const response = results[0];
 							const cloned = new Response(response.clone().body, { 'headers': [['content-type', 'application/wasm']] });
 							if (me.config.renderingDriver !== 'webgpu') {
@@ -329,8 +327,9 @@ const Engine = (function () {
 						}), wasm),
 						settle(preloader.fetchFile(pack, sizes[pack]), pack),
 					];
-					if (config.glueScript) {
-						pending.push(settle(Engine.loadGlue(config.glueScript), config.glueScript));
+					const glue = Engine.glueFor(config);
+					if (glue) {
+						pending.push(settle(Engine.loadGlue(glue), glue));
 					}
 					if (config.shaderPack) {
 						pending.push(settle(preloader.fetchFile(config.shaderPack, sizes[config.shaderPack]), config.shaderPack));
@@ -488,7 +487,7 @@ const Engine = (function () {
 
 				// A fallback export settles WebGPU or WebGL 2 first (see chooseRenderer).
 				return me.chooseRenderer().then(function () {
-					if (me.config.webglFallback && me.config.renderingDriver !== 'webgpu' && !Features.isWebGLAvailable(2)) {
+					if (me.config.webglFallback && me.config.renderingDriver !== 'webgpu' && !Features.probeWebGL2(me.config.powerPreference)['available']) {
 						return Promise.reject(new Error('Neither WebGPU nor WebGL 2 can run in this browser.\nTry a recent version of Chrome, Edge or Firefox, with hardware acceleration on.'));
 					}
 					// If WebGPU rendering is requested, pre-initialize a GPUDevice
@@ -769,63 +768,7 @@ const Engine = (function () {
 		return /** @type {!GPURequestAdapterOptions} */ ({ powerPreference: powerPreference || 'high-performance' });
 	};
 
-	/**
-	 * What a WebGL 2 context here is: asked once per page on a context that is then released.
-	 * ``software`` is true when the browser would draw it on the CPU: it refuses a context that
-	 * asks for no major performance caveat, or the renderer it names is a software rasteriser.
-	 *
-	 * @ignore
-	 * @param {string=} powerPreference See :js:attr:`powerPreference`.
-	 * @return {!Object} ``{software: boolean, renderer: string, bc: boolean, mobile: boolean}``.
-	 */
-	Engine.probeWebGL2 = function (powerPreference) {
-		const preference = powerPreference || 'high-performance';
-		if (webglProbes[preference]) {
-			return webglProbes[preference];
-		}
-		const result = { 'software': false, 'renderer': '', 'bc': false, 'mobile': false };
-		if (typeof document === 'undefined') {
-			return result;
-		}
-		const create = function (strict) {
-			const canvas = /** @type {!HTMLCanvasElement} */ (document.createElement('canvas'));
-			return /** @type {?WebGL2RenderingContext} */ (canvas.getContext('webgl2', {
-				'powerPreference': preference,
-				'failIfMajorPerformanceCaveat': strict,
-			}));
-		};
-		try {
-			let gl = create(true);
-			let caveat = false;
-			if (!gl) {
-				gl = create(false);
-				caveat = !!gl;
-			}
-			if (!gl) {
-				return result;
-			}
-			// Firefox names the rasteriser in RENDERER; Chrome only in the debug extension.
-			let renderer = String(gl.getParameter(gl.RENDERER) || '');
-			if (renderer === 'WebKit WebGL') {
-				const debug = gl.getExtension('WEBGL_debug_renderer_info');
-				if (debug) {
-					renderer = String(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) || renderer);
-				}
-			}
-			result['renderer'] = renderer;
-			result['software'] = caveat || /swiftshader|llvmpipe|softpipe|swrast|software|basic render/i.test(renderer);
-			result['bc'] = !!gl.getExtension('WEBGL_compressed_texture_s3tc');
-			result['mobile'] = !!(gl.getExtension('WEBGL_compressed_texture_etc') || gl.getExtension('WEBGL_compressed_texture_astc'));
-			const lose = /** @type {?WEBGL_lose_context} */ (gl.getExtension('WEBGL_lose_context'));
-			if (lose) {
-				lose.loseContext();
-			}
-			webglProbes[preference] = result;
-		} catch (e) {
-			// No answer: not software, BC textures.
-		}
-		return result;
-	};
+	Engine.probeWebGL2 = Features.probeWebGL2;
 
 	/**
 	 * Reload the page once into the WebGL 2 build, after a fallback export lost its WebGPU device.
@@ -937,6 +880,21 @@ const Engine = (function () {
 			document.head.appendChild(script);
 		});
 		return gluePromise;
+	};
+
+	/**
+	 * The script that defines `Godot` for the build this configuration runs, when `<executable>.js` does not.
+	 *
+	 * @ignore
+	 * @param {!InternalConfig} config
+	 * @return {?string}
+	 */
+	Engine.glueFor = function (config) {
+		if (config.glueScript) {
+			return config.glueScript;
+		}
+		const fallback = config.webglFallback;
+		return (fallback && config.renderingDriver === 'webgpu' && fallback['webgpuGlue']) || null;
 	};
 
 	/**

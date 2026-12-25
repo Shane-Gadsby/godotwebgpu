@@ -1036,6 +1036,17 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 		}
 		canvas_draw_list.sort();
 
+		int shadow_rows = 0;
+		for (RendererCanvasRender::Light *light = lights_with_shadow; light; light = light->shadows_next_ptr) {
+			shadow_rows++;
+		}
+		for (RendererCanvasRender::Light *light = directional_lights_with_shadow; light; light = light->shadows_next_ptr) {
+			shadow_rows++;
+		}
+		if (shadow_rows > 0) {
+			RSG::canvas_render->light_shadow_reserve(shadow_rows);
+		}
+
 		if (lights_with_shadow) {
 			//update shadows if any
 
@@ -1072,7 +1083,17 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			while (light) {
 				RENDER_TIMESTAMP("Render PointLight2D Shadow");
 
-				RSG::canvas_render->light_update_shadow(light->light_internal, shadow_count++, light->xform_cache.affine_inverse(), light->item_shadow_mask, light->radius_cache / 1000.0, light->radius_cache * 1.1, occluders, light->rect_cache);
+				// How far from a pixel, in shadow map texels, this light's filter reads: the contact-hardening search has no short bound.
+				float filter_reach = -1.0;
+				if (light->shadow_filter == RSE::CANVAS_LIGHT_FILTER_NONE) {
+					filter_reach = 1.0;
+				} else if (light->shadow_filter == RSE::CANVAS_LIGHT_FILTER_PCF5) {
+					filter_reach = 2.0 * Math::abs(1.0 + light->shadow_smooth) + 1.0;
+				} else if (light->shadow_filter == RSE::CANVAS_LIGHT_FILTER_PCF13) {
+					filter_reach = 6.0 * Math::abs(1.0 + light->shadow_smooth) + 1.0;
+				}
+
+				RSG::canvas_render->light_update_shadow(light->light_internal, shadow_count++, light->xform_cache.affine_inverse(), light->item_shadow_mask, light->radius_cache / 1000.0, light->radius_cache * 1.1, occluders, light->rect_cache, filter_reach);
 				light = light->shadows_next_ptr;
 			}
 

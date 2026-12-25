@@ -9,6 +9,21 @@
 	const sources = new WeakMap(); // shader -> source
 	const attached = new WeakMap(); // program -> sources
 	const seen = new Set();
+	// Which programs a draw ever used (board task 852): everything linked, the current one, and those drawn with.
+	const linked = new Map(); // program -> label
+	const current = new WeakMap(); // context -> program
+	const drawn = new Set();
+	const label = (list) => {
+		// The `#define`s that pick the shader, the variant and the specialisation.
+		const names = new Set();
+		for (const source of list) {
+			for (const m of source.matchAll(/^#define (MODE_\w+|USE_\w+|DISABLE_\w+|BASE_PASS|APPLY_\w+|ADDITIVE_\w+|RENDER_\w+|SHADOW_\w+|LIGHT_USE_\w+|CUBE_TO_\w+)/gm)) {
+				names.add(m[1]);
+			}
+		}
+		const blocks = (list.join('').match(/uniform (\w+Data|FrameData|SceneDataBlock)\b/g) || []).slice(0, 2).map((m) => m.slice(8));
+		return `${blocks.join('+')} ${[...names].sort().join(',')}`;
+	};
 	const wrap = (proto, name, before) => {
 		const real = proto[name];
 		proto[name] = function (...args) {
@@ -38,6 +53,7 @@
 	});
 	wrap(p, 'linkProgram', (program) => {
 		c.linkProgram++;
+		linked.set(program, label(attached.get(program) || []));
 		// The same pair of sources linked twice is a program built twice.
 		const key = (attached.get(program) || []).slice().sort().join('\u0000');
 		if (seen.has(key)) {
@@ -56,5 +72,39 @@
 	});
 	wrap(p, 'getUniformLocation', () => c.getUniformLocation++);
 	wrap(p, 'getUniformBlockIndex', () => c.getUniformBlockIndex++);
+	const use = p.useProgram;
+	p.useProgram = function (program) {
+		current.set(this, program);
+		return use.call(this, program);
+	};
+	for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) {
+		const real = p[name];
+		p[name] = function (...args) {
+			const program = current.get(this);
+			if (program) {
+				drawn.add(program);
+			}
+			return real.apply(this, args);
+		};
+	}
+	// Multi-draw calls are on the extension object, not the context (board task 839).
+	const getExtension = p.getExtension;
+	p.getExtension = function (name) {
+		const extension = getExtension.call(this, name);
+		if (name === 'WEBGL_multi_draw' && extension && !extension.__counted) {
+			const gl = this;
+			const real = extension.multiDrawElementsWEBGL;
+			extension.multiDrawElementsWEBGL = function (...args) {
+				const program = current.get(gl);
+				if (program) {
+					drawn.add(program);
+				}
+				return real.apply(this, args);
+			};
+			extension.__counted = true;
+		}
+		return extension;
+	};
+	window.__glNeverDrawn = () => [...linked].filter(([program]) => !drawn.has(program)).map(([, name]) => name);
 	window.__glCounts = () => ({ ...c, liveShaders: c.createShader - c.deleteShader });
 })();

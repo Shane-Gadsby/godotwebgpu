@@ -47,7 +47,6 @@ PostEffects::PostEffects() {
 
 	post.shader.initialize();
 	post.shader_version = post.shader.version_create();
-	post.shader.version_initialize(post.shader_version, PostShaderGLES3::MODE_DEFAULT);
 
 	{ // Screen Triangle.
 		glGenBuffers(1, &screen_triangle);
@@ -90,7 +89,7 @@ void PostEffects::_draw_screen_triangle() {
 
 void PostEffects::post_copy(
 		GLuint p_dest_framebuffer, Size2i p_dest_size, GLuint p_source_color,
-		Size2i p_source_size, float p_luminance_multiplier, const Glow::Level *p_glow_buffers, float p_glow_intensity,
+		Size2i p_source_size, float p_luminance_multiplier, const GlowSettings *p_glow,
 		float p_srgb_white, uint32_t p_view, bool p_use_multiview, uint64_t p_spec_constants, bool p_bilinear_filtering) {
 	glDisable(GL_DEPTH_TEST);
 	glDepthMask(GL_FALSE);
@@ -104,8 +103,27 @@ void PostEffects::post_copy(
 	if (p_use_multiview) {
 		flags |= PostShaderGLES3::USE_MULTIVIEW;
 	}
-	if (p_glow_buffers != nullptr) {
+	if (p_glow != nullptr) {
 		flags |= PostShaderGLES3::USE_GLOW;
+		switch (p_glow->blend_mode) {
+			case RSE::ENV_GLOW_BLEND_MODE_ADDITIVE:
+				flags |= PostShaderGLES3::USE_GLOW_ADD;
+				break;
+			case RSE::ENV_GLOW_BLEND_MODE_SOFTLIGHT:
+				flags |= PostShaderGLES3::USE_GLOW_SOFTLIGHT;
+				break;
+			case RSE::ENV_GLOW_BLEND_MODE_REPLACE:
+				flags |= PostShaderGLES3::USE_GLOW_REPLACE;
+				break;
+			case RSE::ENV_GLOW_BLEND_MODE_MIX:
+				flags |= PostShaderGLES3::USE_GLOW_MIX;
+				break;
+			case RSE::ENV_GLOW_BLEND_MODE_SCREEN:
+				break;
+		}
+		if (p_glow->map != 0) {
+			flags |= PostShaderGLES3::USE_GLOW_MAP;
+		}
 	}
 	if (p_luminance_multiplier != 1.0) {
 		flags |= PostShaderGLES3::USE_LUMINANCE_MULTIPLIER;
@@ -126,12 +144,17 @@ void PostEffects::post_copy(
 	glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, p_bilinear_filtering ? GL_LINEAR : GL_NEAREST);
 	glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, p_bilinear_filtering ? GL_LINEAR : GL_NEAREST);
 
-	if (p_glow_buffers != nullptr) {
+	if (p_glow != nullptr) {
 		glActiveTexture(GL_TEXTURE1);
-		glBindTexture(GL_TEXTURE_2D, p_glow_buffers[0].color);
+		glBindTexture(GL_TEXTURE_2D, p_glow->glow.color);
+		if (p_glow->map != 0) {
+			glActiveTexture(GL_TEXTURE7);
+			glBindTexture(GL_TEXTURE_2D, p_glow->map);
+			post.shader.version_set_uniform(PostShaderGLES3::GLOW_MAP_STRENGTH, p_glow->map_strength, post.shader_version, mode, flags);
+		}
 
-		post.shader.version_set_uniform(PostShaderGLES3::PIXEL_SIZE, 1.0 / p_source_size.x, 1.0 / p_source_size.y, post.shader_version, mode, flags);
-		post.shader.version_set_uniform(PostShaderGLES3::GLOW_INTENSITY, p_glow_intensity, post.shader_version, mode, flags);
+		post.shader.version_set_uniform(PostShaderGLES3::GLOW_SCALE, p_glow->glow.scale, post.shader_version, mode, flags);
+		post.shader.version_set_uniform(PostShaderGLES3::GLOW_INTENSITY, p_glow->intensity, post.shader_version, mode, flags);
 		post.shader.version_set_uniform(PostShaderGLES3::SRGB_WHITE, p_srgb_white, post.shader_version, mode, flags);
 	}
 
@@ -147,9 +170,13 @@ void PostEffects::post_copy(
 	_draw_screen_triangle();
 
 	// Reset state
-	if (p_glow_buffers != nullptr) {
+	if (p_glow != nullptr) {
 		glActiveTexture(GL_TEXTURE1);
 		glBindTexture(GL_TEXTURE_2D, 0);
+		if (p_glow->map != 0) {
+			glActiveTexture(GL_TEXTURE7);
+			glBindTexture(GL_TEXTURE_2D, 0);
+		}
 	}
 
 	if (flags & PostShaderGLES3::USE_LIGHT_SHAFTS) {
