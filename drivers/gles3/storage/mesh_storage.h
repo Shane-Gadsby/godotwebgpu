@@ -79,9 +79,8 @@ struct Mesh {
 			uint32_t current_vertex_buffer = 0;
 			uint32_t prev_vertex_buffer = 0;
 			GLuint vertex_array = 0;
-
-			Attrib attribs[RSE::ARRAY_MAX];
 		};
+		static_assert(sizeof(Version) <= 32, "A vertex array record is per surface and input mask: keep it small.");
 
 		SpinLock version_lock; //needed to access versions
 		Version *versions = nullptr; //allocated on demand
@@ -183,12 +182,10 @@ struct MeshInstance {
 	List<MeshInstance *>::Element *I = nullptr; //used to erase itself
 	uint64_t skeleton_version = 0;
 	bool dirty = false;
-	bool weights_dirty = false;
-	SelfList<MeshInstance> weight_update_list;
 	SelfList<MeshInstance> array_update_list;
 	Transform2D canvas_item_transform_2d;
 	MeshInstance() :
-			weight_update_list(this), array_update_list(this) {}
+			array_update_list(this) {}
 };
 
 /* MultiMesh */
@@ -292,7 +289,6 @@ private:
 	void _bind_blend_weight_texture();
 	void _mesh_surface_create_blend_shape_texture(Mesh::Surface *p_surface, const Vector<uint8_t> &p_data, uint32_t p_shape_count);
 	Vector<uint8_t> _mesh_surface_get_blend_shape_data(const Mesh::Surface &p_surface, uint32_t p_shape_count) const;
-	SelfList<MeshInstance>::List dirty_mesh_instance_weights;
 	SelfList<MeshInstance>::List dirty_mesh_instance_arrays;
 
 	/* MultiMesh */

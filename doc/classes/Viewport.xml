@@ -165,7 +165,7 @@
 				[/csharp]
 				[/codeblocks]
 				[b]Note:[/b] When [member use_hdr_2d] is [code]true[/code] the returned texture will be an HDR image using linear encoding.
-				[b]Note:[/b] On the web, [method Texture2D.get_image] cannot wait for the GPU, and returns [code]null[/code] on its first call. [method Texture2D.get_image_async] (or its awaitable form, [code]await texture.get_image_awaitable()[/code]) behaves the same on every platform, and, called from [method Node._ready] or any other point of a frame, calls back with what that frame rendered, with no need to await [signal RenderingServer.frame_post_draw].
+				[b]Note:[/b] On the web with the WebGPU renderer, [method Texture2D.get_image] cannot wait for the GPU, and returns [code]null[/code] on its first call. [method Texture2D.get_image_async] (or its awaitable form, [code]await texture.get_image_awaitable()[/code]) behaves the same on every platform, and, called from [method Node._ready] or any other point of a frame, calls back with what that frame rendered, with no need to await [signal RenderingServer.frame_post_draw].
 			</description>
 		</method>
 		<method name="get_viewport_rid" qualifiers="const">
@@ -1017,11 +1017,10 @@
 		<constant name="DEBUG_DRAW_PSSM_SPLITS" value="14" enum="DebugDraw">
 			Colors each PSSM split for the [DirectionalLight3D]s in the scene a different color so you can see where the splits are. In order (from closest to furthest from the camera), they are colored red, green, blue, and yellow.
 			[b]Note:[/b] When using this debug draw mode, custom shaders are ignored since all materials in the scene temporarily use a debug material. This means the result from custom shader functions (such as vertex displacement) won't be visible anymore when using this debug draw mode.
-			[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering methods.
+			[b]Note:[/b] With the Compatibility rendering method, only the lights which cast shadows are colored.
 		</constant>
 		<constant name="DEBUG_DRAW_DECAL_ATLAS" value="15" enum="DebugDraw">
 			Draws the decal atlas used by [Decal]s and light projector textures in the upper left quadrant of the [Viewport].
-			[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering methods.
 		</constant>
 		<constant name="DEBUG_DRAW_SDFGI" value="16" enum="DebugDraw">
 			Draws the cascades used to render signed distance field global illumination (SDFGI).

@@ -42,16 +42,7 @@ layout(location = 0) out vec4 frag_color;
 
 #define M_PI 3.14159265359
 
-// Don't include tonemap_inc.glsl because all we want is these functions, we don't want the uniforms
-// This approximation expects non-negative input; negative input is undefined behavior.
-vec3 linear_to_srgb(vec3 color) {
-	return max(vec3(1.055) * pow(color, vec3(0.416666667)) - vec3(0.055), vec3(0.0));
-}
-
-// This approximation expects non-negative input; negative input behaves poorly.
-vec3 srgb_to_linear(vec3 color) {
-	return color * (color * (color * 0.305306011 + 0.682171111) + 0.012522878);
-}
+#include "../radiance_inc.glsl"
 
 vec3 texelCoordToVec(vec2 uv, int faceID) {
 	mat3 faceUvVectors[6];
@@ -111,14 +102,11 @@ void main() {
 		vec4 sample_direction_mip = sample_directions_mip[sample_num];
 		vec3 L = T * sample_direction_mip.xyz;
 		vec3 val = textureLod(source_cube, L, sample_direction_mip.w).rgb;
-		// Mix using linear
-		val = srgb_to_linear(val);
-		sum.rgb += val * sample_direction_mip.z;
+		sum.rgb += radiance_decode(val) * sample_direction_mip.z;
 	}
 
 	sum /= weight;
 
-	sum.rgb = linear_to_srgb(sum.rgb);
-	frag_color = vec4(sum.rgb, 1.0);
+	frag_color = vec4(radiance_encode(sum.rgb), 1.0);
 #endif
 }

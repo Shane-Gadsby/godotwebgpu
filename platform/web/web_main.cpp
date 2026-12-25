@@ -94,7 +94,9 @@ void main_loop_callback() {
 
 	bool force_draw = DisplayServerWeb::get_singleton()->check_size_force_redraw();
 	if (force_draw) {
-		Main::force_redraw();
+		if (!DisplayServerWeb::get_singleton()->is_context_lost()) {
+			Main::force_redraw();
+		}
 #ifndef PROXY_TO_PTHREAD_ENABLED
 	} else if (current_ticks < target_ticks) {
 		return; // Skip frame.

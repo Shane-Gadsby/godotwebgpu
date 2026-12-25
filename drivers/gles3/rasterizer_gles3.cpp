@@ -105,6 +105,7 @@ void RasterizerGLES3::begin_frame(double frame_step) {
 	GLStateCache::invalidate(); // Whatever ran since the last frame (Emscripten's blit, a WebXR session) may have rebound things.
 #endif
 	frame++;
+	ShaderGLES3::hold_frame = frame;
 	delta = frame_step;
 
 	advance_time(frame_step);
@@ -125,6 +126,11 @@ void RasterizerGLES3::advance_time(double p_frame_step) {
 
 	double time_roll_over = GLOBAL_GET_CACHED(double, "rendering/limits/time/time_rollover_secs");
 	time_total = Math::fmod(time_total, time_roll_over);
+}
+
+void RasterizerGLES3::set_draws_repeat(bool p_repeat) {
+	// Not in the game's first frame, which is drawn behind the loading screen: it may as well be complete.
+	ShaderGLES3::hold_draws = p_repeat && ShaderGLES3::compile_ahead && Engine::get_singleton()->get_frames_drawn() > 0;
 }
 
 void RasterizerGLES3::end_frame(bool p_swap_buffers) {
@@ -386,6 +392,9 @@ RasterizerGLES3::RasterizerGLES3() {
 
 	// OpenGL needs to be initialized before initializing the Rasterizers
 	config = memnew(GLES3::Config);
+#ifdef WEB_ENABLED
+	ShaderGLES3::compile_ahead = config->parallel_shader_compile_supported && !bool(GLOBAL_GET("rendering/gl_compatibility/wait_for_shaders"));
+#endif
 	utilities = memnew(GLES3::Utilities);
 	texture_storage = memnew(GLES3::TextureStorage);
 	material_storage = memnew(GLES3::MaterialStorage);

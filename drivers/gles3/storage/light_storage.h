@@ -748,6 +748,10 @@ public:
 	/* REFLECTION ATLAS */
 
 	bool owns_reflection_atlas(RID p_rid) { return reflection_atlas_owner.owns(p_rid); }
+	// The mipmaps of the atlas's cubemaps, known from its size alone.
+	static int reflection_atlas_get_mipmap_count(int p_size);
+	// The mipmap holding the roughest reflections of the atlas's probes (0 without an atlas).
+	float reflection_atlas_get_roughness_max_lod(RID p_ref_atlas) const;
 
 	virtual RID reflection_atlas_create() override;
 	virtual void reflection_atlas_free(RID p_ref_atlas) override;
@@ -852,6 +856,8 @@ public:
 	virtual bool shadow_atlas_update_light(RID p_atlas, RID p_light_instance, float p_coverage, uint64_t p_light_version) override;
 	virtual uint8_t shadow_atlas_get_stale_faces(RID p_atlas, RID p_light_instance, const uint64_t *p_face_versions, uint8_t &r_only_culled) override;
 	virtual void shadow_atlas_set_drawn_face(RID p_atlas, RID p_light_instance, int p_face, uint64_t p_version) override;
+	// Has the next `shadow_atlas_update_light()` ask for this light's shadow again.
+	void shadow_atlas_redraw_light(RID p_atlas, RID p_light_instance);
 
 	_FORCE_INLINE_ bool shadow_atlas_owns_light_instance(RID p_atlas, RID p_light_instance) {
 		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);

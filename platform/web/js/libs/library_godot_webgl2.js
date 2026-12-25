@@ -34,6 +34,15 @@ const GodotWebGL2 = {
 
 	// This is implemented as "glGetBufferSubData" in new emscripten versions.
 	// Since we have to support older (pre 2.0.17) emscripten versions, we add this wrapper function instead.
+	godot_webgl2_astc_hdr_supported__proxy: 'sync',
+	godot_webgl2_astc_hdr_supported__sig: 'i',
+	godot_webgl2_astc_hdr_supported__deps: ['$GL'],
+	godot_webgl2_astc_hdr_supported: function () {
+		// WebGL has no extension name for HDR ASTC: the one ASTC extension says which profiles it decodes.
+		const ext = GL.currentContext.GLctx.getExtension('WEBGL_compressed_texture_astc');
+		return ext && ext['getSupportedProfiles'] && ext['getSupportedProfiles']().includes('hdr') ? 1 : 0;
+	},
+
 	godot_webgl2_glGetBufferSubData__proxy: 'sync',
 	godot_webgl2_glGetBufferSubData__sig: 'vippp',
 	godot_webgl2_glGetBufferSubData__deps: ['$GL', 'emscripten_webgl_get_current_context'],
