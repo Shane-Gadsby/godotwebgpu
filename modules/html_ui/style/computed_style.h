@@ -1505,11 +1505,15 @@ public:
 	R record;
 };
 
-// The values a style with no record of R reads: the initial ones.
+// The values a style with no record of R reads: the initial ones. An inline variable and not a function's static: a read is a pointer
+// select, where a static costs a call and a guard check in every accessor (task 932). So a record's member initialisers must not need
+// anything set up at run time (no StringName or String literal), and nothing may read a record during static initialisation.
 template <typename R>
-const R &style_record_initial() {
-	static const R initial;
-	return initial;
+inline const R style_record_initial_value{};
+
+template <typename R>
+_FORCE_INLINE_ const R &style_record_initial() {
+	return style_record_initial_value<R>;
 }
 
 // Whether a value is the one a style with no record reads: writing it into such a style makes no record. A layer or a shape with
@@ -1702,7 +1706,7 @@ struct ComputedStyle : ComputedStyleTypes {
 	// of its own (copied when copies of this style still share it), or through set_rare().
 #define HTML_STYLE_RECORD_MEMBER(m_type, m_name) \
 	Ref<StyleRecordBox<m_type>> m_name##_box; \
-	const m_type &m_name() const { \
+	_FORCE_INLINE_ const m_type &m_name() const { \
 		return m_name##_box.is_valid() ? m_name##_box->record : style_record_initial<m_type>(); \
 	} \
 	m_type &m_name##_mut() { \
@@ -1750,23 +1754,32 @@ struct ComputedStyle : ComputedStyleTypes {
 		(_record_mut(box).*p_member)[p_index] = p_value;
 	}
 	bool has_motion_path() const { return motion_box.is_valid() && motion_box->style.path != MotionStyle::PATH_NONE; }
-	bool has_transform() const { return !transform.is_empty() || transform3d().translate_property.set || transform3d().rotate_property.set || transform3d().scale_property.set || has_motion_path(); }
+	// The predicates below are asked of every box in layout, hit testing and paint: each looks for the record before reading it, so a
+	// style without one (nearly all) pays one pointer test a record (task 932).
+	bool has_individual_transform() const { return transform3d_box.is_valid() && (transform3d_box->record.translate_property.set || transform3d_box->record.rotate_property.set || transform3d_box->record.scale_property.set); }
+	bool has_transform() const { return !transform.is_empty() || has_individual_transform() || has_motion_path(); }
+	bool has_perspective() const { return transform3d_box.is_valid() && transform3d_box->record.perspective > 0.0f; }
+	bool has_preserve_3d() const { return transform3d_box.is_valid() && transform3d_box->record.transform_style_preserve_3d; }
+	bool has_filters() const { return effects_box.is_valid() && (!effects_box->record.filter.is_empty() || !effects_box->record.backdrop_filter.is_empty()); }
 	// The used value of transform-style: preserve-3d is flat for anything that has to be drawn as one picture (CSS Transforms 2,
 	// "grouping property values"): opacity, a filter or backdrop filter, a blend mode, isolation, an overflow that clips, a material.
 	bool used_preserve_3d() const {
-		return transform3d().transform_style_preserve_3d && opacity >= 1.0f && effects().filter.is_empty() && effects().backdrop_filter.is_empty() && mix_blend_mode == BLEND_NORMAL && !isolation_isolate && overflow_x != OVERFLOW_HIDDEN && overflow_x != OVERFLOW_SCROLL && overflow_x != OVERFLOW_AUTO && overflow_y != OVERFLOW_HIDDEN && overflow_y != OVERFLOW_SCROLL && overflow_y != OVERFLOW_AUTO && content_visibility == CONTENT_VISIBILITY_VISIBLE && game().godot_material.is_empty() && clip().clip_path.kind == ClipPath::NONE && mask().box_reflect.none && !has_mask();
+		return has_preserve_3d() && opacity >= 1.0f && !has_filters() && mix_blend_mode == BLEND_NORMAL && !isolation_isolate && overflow_x != OVERFLOW_HIDDEN && overflow_x != OVERFLOW_SCROLL && overflow_x != OVERFLOW_AUTO && overflow_y != OVERFLOW_HIDDEN && overflow_y != OVERFLOW_SCROLL && overflow_y != OVERFLOW_AUTO && content_visibility == CONTENT_VISIBILITY_VISIBLE && (game_box.is_null() || game_box->record.godot_material.is_empty()) && (clip_box.is_null() || clip_box->record.clip_path.kind == ClipPath::NONE) && (mask_box.is_null() || (mask_box->record.box_reflect.none && !has_mask()));
 	}
 	// A transform (also translate, rotate and scale), a perspective, a filter, a backdrop-filter or preserve-3d makes the element the
 	// containing block of its absolute and fixed descendants (and a stacking context).
-	bool makes_containing_block() const { return has_transform() || transform3d().perspective > 0.0f || transform3d().transform_style_preserve_3d || !effects().filter.is_empty() || !effects().backdrop_filter.is_empty() || (used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) != 0 || (misc().will_change_flags & WILL_CHANGE_CONTAINING_BLOCK); }
+	bool makes_containing_block() const { return has_transform() || has_perspective() || has_preserve_3d() || has_filters() || (used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) != 0 || (misc_box.is_valid() && (misc_box->record.will_change_flags & WILL_CHANGE_CONTAINING_BLOCK)); }
 	// will-change names a property that would make the element a stacking context.
-	bool will_change_stacking() const { return (misc().will_change_flags & (WILL_CHANGE_STACKING | WILL_CHANGE_CONTAINING_BLOCK)) != 0; }
+	bool will_change_stacking() const { return misc_box.is_valid() && (misc_box->record.will_change_flags & (WILL_CHANGE_STACKING | WILL_CHANGE_CONTAINING_BLOCK)) != 0; }
 	// The part of that which is the transform family: what makes the element's own matrix (or the one it gives its children).
-	bool has_transform_family() const { return has_transform() || transform3d().perspective > 0.0f || transform3d().transform_style_preserve_3d; }
+	bool has_transform_family() const { return has_transform() || has_perspective() || has_preserve_3d(); }
 	// What hit testing's pruning reads of a box (LayoutTree::hit_test): where it can be hit differs from where its ink is. The style engine moves
 	// its hit stamp when a style gains or loses this (StyleEngine::get_hit_stamp()), so a change here must be one of the three it looks at.
-	bool hit_special() const { return has_transform_family() || transform3d().backface_hidden || position == POSITION_FIXED || position == POSITION_STICKY; }
+	bool hit_special() const { return has_transform_family() || (transform3d_box.is_valid() && transform3d_box->record.backface_hidden) || position == POSITION_FIXED || position == POSITION_STICKY; }
 	bool has_mask() const {
+		if (mask_box.is_null()) {
+			return false;
+		}
 		if (mask().mask_border_source.image_kind != BackgroundLayer::IMAGE_NONE) {
 			return true;
 		}
