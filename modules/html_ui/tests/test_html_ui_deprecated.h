@@ -33,12 +33,16 @@
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/input/input_map.h"
+#include "core/io/file_access.h"
+#include "core/io/resource_loader.h"
 #include "core/object/message_queue.h"
 #include "scene/2d/node_2d.h"
 #include "scene/animation/canvas_item_motion.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#include "scene/resources/packed_scene.h"
 #include "tests/test_macros.h"
+#include "tests/test_utils.h"
 
 #include "modules/html_ui/tests/test_html_ui_api_sharp_edges.h"
 #include "modules/html_ui/view/html_deprecation.h"
@@ -257,7 +261,8 @@ TEST_CASE("[HtmlUI][Deprecated] script times are milliseconds") {
 	memdelete(view);
 }
 
-TEST_CASE("[HtmlUI][Deprecated] old property names still set the value, as a scene saved with them does") {
+#ifndef DISABLE_DEPRECATED
+TEST_CASE("[HtmlUI][Deprecated] old property names still set the value, as a script using them does") {
 	HtmlView *view = make_view("<p>x</p>");
 	reset_deprecation_warnings();
 	Printed printed;
@@ -278,8 +283,47 @@ TEST_CASE("[HtmlUI][Deprecated] old property names still set the value, as a sce
 	CHECK(valid);
 	CHECK(float(lottie->get("playback_rate")) == 3.0f);
 	CHECK(printed.count("LottieTexture.set_speed() is deprecated") == 1);
+	CHECK(float(lottie->get("speed")) == 3.0f);
+	CHECK_FALSE(bool(view->get("content_minimum_size")));
+	// Not properties, so nothing saves them again (and doctool keeps their methods).
+	List<PropertyInfo> properties;
+	view->get_property_list(&properties);
+	lottie->get_property_list(&properties);
+	for (const PropertyInfo &property : properties) {
+		CHECK(property.name != "content_minimum_size");
+		CHECK(property.name != "speed");
+	}
 	memdelete(view);
 }
+
+TEST_CASE("[HtmlUI][Deprecated] a scene saved with the old property names loads") {
+	const String path = TestUtils::get_temp_path(itos(OS::get_singleton()->get_process_id()) + "_html_old_names.tscn");
+	{
+		Ref<FileAccess> file = FileAccess::open(path, FileAccess::WRITE);
+		REQUIRE(file.is_valid());
+		file->store_string("[gd_scene format=3]\n\n"
+						   "[sub_resource type=\"LottieTexture\" id=\"lottie\"]\n"
+						   "speed = 3.0\n\n"
+						   "[node name=\"View\" type=\"HtmlView\"]\n"
+						   "content_minimum_size = false\n"
+						   "metadata/lottie = SubResource(\"lottie\")\n");
+	}
+	reset_deprecation_warnings();
+	Printed printed;
+	Ref<PackedScene> scene = ResourceLoader::load(path, "PackedScene", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	REQUIRE(scene.is_valid());
+	::Node *node = scene->instantiate();
+	HtmlView *view = Object::cast_to<HtmlView>(node);
+	REQUIRE(view != nullptr);
+	CHECK_FALSE(bool(view->get("fit_content")));
+	Ref<LottieTexture> lottie = view->get_meta("lottie");
+	REQUIRE(lottie.is_valid());
+	CHECK(float(lottie->get("playback_rate")) == 3.0f);
+	CHECK(printed.count("HtmlView.set_content_minimum_size() is deprecated") == 1);
+	CHECK(printed.count("LottieTexture.set_speed() is deprecated") == 1);
+	memdelete(node);
+}
+#endif // DISABLE_DEPRECATED
 
 TEST_CASE("[HtmlUI][Deprecated] a bind:for row that script removes: the list can still change") {
 	HtmlView *view = make_view("<ul id=l><template bind:for=\"item in items\"><li bind:text=\"item\"></li></template></ul>");
