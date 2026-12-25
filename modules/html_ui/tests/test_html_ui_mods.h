@@ -1506,4 +1506,90 @@ TEST_CASE("[HtmlUI][Mods] a sandboxed script puts no class on a game element, so
 	}
 }
 
+TEST_CASE("[HtmlUI][Mods] what the game writes inside a granted method is the game's, and what the mod's code writes when called back is the mod's (task 930)") {
+	ScriptingOn scripting;
+	HtmlUI::ComponentRegistry::register_source("game-930", "<b>admin</b>", Ref<Script>());
+	Ref<GDScript> api_script;
+	api_script.instantiate();
+	api_script->set_source_code(
+			"extends RefCounted\n"
+			"signal bought\n"
+			"var shop\n"
+			"var calls := 0\n"
+			"func buy(callback):\n"
+			"\tcalls += 1\n"
+			"\tshop.inner_html = \"<button id='pay' on:click='wipe'>Pay</button><game-930 id='made'></game-930><div id='more'></div>\"\n"
+			"\tcallback.call()\n"
+			"\tbought.emit()\n"
+			"\tshop.get_children()[0].set_attribute(\"data-done\", \"1\")\n"
+			"\tvar more = shop.get_children()[2]\n"
+			"\tmore.inner_html = \"<game-930 id='after'></game-930>\"\n"
+			"func run(callback):\n"
+			"\tcallback.call(\"<game-930 id='native'></game-930>\")\n");
+	REQUIRE(api_script->reload() == OK);
+	const String card =
+			"extends HtmlComponent\n"
+			"var api\n"
+			"var box\n"
+			"func _ready(h):\n"
+			"\tbox = h\n"
+			"\tapi.bought.connect(_on_bought)\n"
+			"\th.query_selector(\"#go\").add_event_listener(\"click\", _on_go)\n"
+			"\th.query_selector(\"#value\").add_event_listener(\"click\", _on_value)\n"
+			"func _write(id):\n"
+			"\tbox.query_selector(\"#\" + id).inner_html = \"<game-930 id='\" + id + \"-g'></game-930><button id='\" + id + \"-b' on:click='wipe'>x</button>\"\n"
+			"func _on_go(e):\n"
+			"\tapi.buy(func(): _write(\"called\"))\n"
+			"func _on_bought():\n"
+			"\t_write(\"heard\")\n"
+			"func _on_value(e):\n"
+			"\tapi.run(box.query_selector(\"#native-box\").set_inner_html)\n";
+	const String dir = make_markup_mod("mods-930",
+			"<i id='go'>go</i><i id='value'>v</i><div id='called'></div><div id='heard'></div><div id='native-box'></div>", card);
+	HtmlMods::set_default_script_policy(HtmlMods::SCRIPTS_SANDBOXED);
+
+	Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+
+	Ref<RefCounted> api;
+	api.instantiate();
+	api->set_script(api_script);
+	REQUIRE(mod->grant("api", api.ptr()) == OK);
+
+	Ref<RefCounted> model = recording_model();
+	HtmlView *view = recording_view(model, "<mods-930-card></mods-930-card><div id='shop'></div>");
+	api->set("shop", view->get_element_by_id("shop"));
+
+	any_id(view, "go")->click();
+	view->update_now();
+
+	REQUIRE(int(api->get("calls")) == 1);
+	// The game's markup: its component is placed and its handler runs, before and after the mod's code was called.
+	CHECK(placed(view, "made"));
+	CHECK(placed(view, "after"));
+	Ref<HtmlElement> pay = view->get_element_by_id("pay");
+	REQUIRE(pay.is_valid());
+	CHECK(pay->get_attribute("data-done") == "1");
+	pay->click();
+	CHECK(Array(model->get("log")) == Array{ "wiped" });
+	// The mod's, written by its callback and its signal handler while the game's method ran.
+	for (const char *id : { "called", "heard" }) {
+		CAPTURE(id);
+		REQUIRE(any_id(view, (String(id) + "-b").utf8().get_data()).is_valid());
+		CHECK_FALSE(placed(view, (String(id) + "-g").utf8().get_data()));
+		any_id(view, (String(id) + "-b").utf8().get_data())->click();
+		CHECK(Array(model->get("log")) == Array{ "wiped" });
+	}
+	// An engine method is no callback a mod can hand the game, which would run it as its own.
+
+	any_id(view, "value")->click();
+	view->update_now();
+
+	CHECK_FALSE(placed(view, "native"));
+	CHECK(any_id(view, "native-box")->get_inner_html().is_empty());
+
+	memdelete(view);
+	mod->unload();
+	HtmlUI::ComponentRegistry::unregister("game-930");
+}
+
 } // namespace TestHtmlUIMods
