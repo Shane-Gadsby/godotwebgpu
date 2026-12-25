@@ -88,6 +88,11 @@ webgpu_tests/compat_ignored_settings/run.sh
 # draws the same ones with Vulkan to compare:
 webgpu_tests/gl_glow/run.sh
 
+# Fog follows its settings in the Compatibility renderer as in Forward+: aerial perspective, sun scatter, sky affect,
+# height and depth fog, a plain color behind fog (board task 872). Draws Forward+ first, so it needs a Vulkan card;
+# native, on a hidden display, ~40 s with the editor built. OUT=<dir> keeps the pictures, MOBILE=1 adds Mobile's:
+webgpu_tests/gl_fog/run.sh
+
 # The HTML/CSS language server (--html-language-server) over stdio by a scripted LSP client: every method, bad input, the
 # lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:
 webgpu_tests/html_language_server/run.sh bin/godot.linuxbsd.editor.x86_64

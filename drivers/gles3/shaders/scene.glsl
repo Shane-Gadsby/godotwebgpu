@@ -17,6 +17,7 @@ DISABLE_REFLECTION_PROBE = true
 DISABLE_FOG = false
 USE_DEPTH_FOG = false
 USE_SUN_SCATTER = false
+USE_FOG_AERIAL_PERSPECTIVE = false
 USE_RADIANCE_MAP = true
 USE_LIGHTMAP = false
 USE_SH_LIGHTMAP = false
@@ -2051,51 +2052,20 @@ void light_process_spot(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 #endif // !defined(DISABLE_LIGHT_DIRECTIONAL) || !defined(DISABLE_LIGHT_OMNI) || !defined(DISABLE_LIGHT_SPOT)
 #endif // !USE_VERTEX_LIGHTING || USE_SH_LIGHTMAP
 
-vec4 fog_process(vec3 vertex) {
-	vec3 fog_color = scene_data_block.data.fog_light_color;
-
-#ifdef USE_RADIANCE_MAP
-/*
-		if (scene_data_block.data.fog_aerial_perspective > 0.0) {
-		vec3 sky_fog_color = vec3(0.0);
-		vec3 cube_view = scene_data_block.data.radiance_inverse_xform * vertex;
-		// mip_level always reads from the second mipmap and higher so the fog is always slightly blurred
-		float mip_level = mix(1.0 / MAX_ROUGHNESS_LOD, 1.0, 1.0 - (abs(vertex.z) - scene_data_block.data.z_near) / (scene_data_block.data.z_far - scene_data_block.data.z_near));
-
-		sky_fog_color = textureLod(radiance_map, cube_view, mip_level * RADIANCE_MAX_LOD).rgb;
-
-		fog_color = mix(fog_color, sky_fog_color, scene_data_block.data.fog_aerial_perspective);
-	}
-	*/
-#endif
-
-#ifdef USE_SUN_SCATTER
-	vec4 sun_scatter = vec4(0.0);
-	float sun_total = 0.0;
-	vec3 view = normalize(vertex);
-	for (uint i = uint(0); i < scene_data_block.data.directional_light_count; i++) {
-		vec3 light_color = directional_lights[i].color * directional_lights[i].energy;
-		float light_amount = pow(max(dot(view, directional_lights[i].direction), 0.0), 8.0);
-		fog_color += light_color * light_amount * scene_data_block.data.fog_sun_scatter;
-	}
-	for (uint i = uint(MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS) - uint(scene_data_block.data.directional_shadow_count); i < uint(MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS); i++) {
-		vec3 light_color = directional_lights[i].color * directional_lights[i].energy;
-		float light_amount = pow(max(dot(view, directional_lights[i].direction), 0.0), 8.0);
-		fog_color += light_color * light_amount * scene_data_block.data.fog_sun_scatter;
-	}
-#endif // USE_SUN_SCATTER
-
+// How much of the pixel the fog hides. p_distance is length(vertex).
+float fog_amount_process(vec3 vertex, float p_distance) {
 	float fog_amount = 0.0;
 
 #ifdef USE_DEPTH_FOG
-	float fog_z = smoothstep(scene_data_block.data.fog_depth_begin, scene_data_block.data.fog_depth_end, length(vertex));
+	float fog_z = smoothstep(scene_data_block.data.fog_depth_begin, scene_data_block.data.fog_depth_end, p_distance);
 	fog_amount = pow(fog_z, scene_data_block.data.fog_depth_curve) * scene_data_block.data.fog_density;
 #else
-	fog_amount = 1.0 - exp(min(0.0, -length(vertex) * scene_data_block.data.fog_density));
+	fog_amount = 1.0 - exp(min(0.0, -p_distance * scene_data_block.data.fog_density));
 #endif // USE_DEPTH_FOG
 
 	if (abs(scene_data_block.data.fog_height_density) >= 0.0001) {
-		float y = (scene_data_block.data.inv_view_matrix * vec4(vertex, 1.0)).y;
+		// Only the world Y of the pixel is needed: one row of the inverse view matrix.
+		float y = dot(vec3(scene_data_block.data.inv_view_matrix[0][1], scene_data_block.data.inv_view_matrix[1][1], scene_data_block.data.inv_view_matrix[2][1]), vertex) + scene_data_block.data.inv_view_matrix[3][1];
 
 		float y_dist = y - scene_data_block.data.fog_height;
 
@@ -2104,7 +2074,46 @@ vec4 fog_process(vec3 vertex) {
 		fog_amount = max(vfog_amount, fog_amount);
 	}
 
-	return vec4(fog_color, fog_amount);
+	return fog_amount;
+}
+
+#ifdef USE_SUN_SCATTER
+vec3 fog_sun_scatter_process(vec3 p_view, uint p_light) {
+	vec3 light_color = directional_lights[p_light].color * directional_lights[p_light].energy;
+	float light_amount = max(dot(p_view, directional_lights[p_light].direction), 0.0);
+	light_amount *= light_amount; // ^2
+	light_amount *= light_amount; // ^4
+	light_amount *= light_amount; // ^8
+	return light_color * light_amount * scene_data_block.data.fog_sun_scatter;
+}
+#endif // USE_SUN_SCATTER
+
+// The fog's color (rgb) and amount (a).
+vec4 fog_process(vec3 vertex) {
+	vec3 fog_color = scene_data_block.data.fog_light_color;
+	float fog_distance = length(vertex);
+
+#if defined(USE_RADIANCE_MAP) && defined(USE_FOG_AERIAL_PERSPECTIVE)
+	{
+		vec3 cube_view = mat3(scene_data_block.data.radiance_inverse_xform) * vertex;
+		// mip_level always reads from the second mipmap and higher so the fog is always slightly blurred
+		float mip_level = mix(1.0 / MAX_ROUGHNESS_LOD, 1.0, 1.0 - (abs(vertex.z) - scene_data_block.data.z_near) / (scene_data_block.data.z_far - scene_data_block.data.z_near));
+		vec3 sky_fog_color = srgb_to_linear(textureLod(radiance_map, cube_view, mip_level * RADIANCE_MAX_LOD).rgb);
+		fog_color = mix(fog_color, sky_fog_color, scene_data_block.data.fog_aerial_perspective);
+	}
+#endif // USE_RADIANCE_MAP && USE_FOG_AERIAL_PERSPECTIVE
+
+#ifdef USE_SUN_SCATTER
+	vec3 view = vertex / fog_distance;
+	for (uint i = uint(0); i < scene_data_block.data.directional_light_count; i++) {
+		fog_color += fog_sun_scatter_process(view, i);
+	}
+	for (uint i = uint(MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS) - uint(scene_data_block.data.directional_shadow_count); i < uint(MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS); i++) {
+		fog_color += fog_sun_scatter_process(view, i);
+	}
+#endif // USE_SUN_SCATTER
+
+	return vec4(fog_color, fog_amount_process(vertex, fog_distance));
 }
 
 #ifndef DISABLE_REFLECTION_PROBE
@@ -2470,22 +2479,6 @@ void main() {
 #endif
 
 #ifndef MODE_RENDER_DEPTH
-
-#ifndef FOG_DISABLED
-#ifndef CUSTOM_FOG_USED
-#ifndef DISABLE_FOG
-	// fog must be processed as early as possible and then packed.
-	// to maximize VGPR usage
-
-	if (scene_data_block.data.fog_enabled) {
-		fog = fog_process(vertex);
-	}
-#endif // !DISABLE_FOG
-#endif // !CUSTOM_FOG_USED
-
-	uint fog_rg = packHalf2x16(fog.rg);
-	uint fog_ba = packHalf2x16(fog.ba);
-#endif // !FOG_DISABLED
 
 	// Convert colors to linear
 	albedo = srgb_to_linear(albedo);
@@ -3022,8 +3015,11 @@ void main() {
 #endif //!MODE_UNSHADED
 
 #ifndef FOG_DISABLED
-	fog.xy = unpackHalf2x16(fog_rg);
-	fog.zw = unpackHalf2x16(fog_ba);
+#if !defined(CUSTOM_FOG_USED) && !defined(DISABLE_FOG)
+	if (scene_data_block.data.fog_enabled) {
+		fog = fog_process(vertex);
+	}
+#endif // !CUSTOM_FOG_USED && !DISABLE_FOG
 
 	frag_color.rgb = mix(frag_color.rgb, fog.rgb, fog.a);
 #endif // !FOG_DISABLED
@@ -3302,8 +3298,12 @@ void main() {
 	vec3 additive_light_color = diffuse_light + specular_light;
 
 #ifndef FOG_DISABLED
-	fog.xy = unpackHalf2x16(fog_rg);
-	fog.zw = unpackHalf2x16(fog_ba);
+	// An added light only fades with the fog: the fog's color is already in the base pass.
+#if !defined(CUSTOM_FOG_USED) && !defined(DISABLE_FOG)
+	if (scene_data_block.data.fog_enabled) {
+		fog.a = fog_amount_process(vertex, length(vertex));
+	}
+#endif // !CUSTOM_FOG_USED && !DISABLE_FOG
 
 	additive_light_color *= (1.0 - fog.a);
 #endif // !FOG_DISABLED
