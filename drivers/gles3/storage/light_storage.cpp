@@ -1512,6 +1512,15 @@ void LightStorage::shadow_atlas_set_quadrant_subdivision(RID p_atlas, int p_quad
 	} while (swaps > 0);
 }
 
+void LightStorage::shadow_atlas_redraw_light(RID p_atlas, RID p_light_instance) {
+	ShadowAtlas *shadow_atlas = shadow_atlas_owner.get_or_null(p_atlas);
+	ERR_FAIL_NULL(shadow_atlas);
+	const uint32_t *key = shadow_atlas->shadow_owners.getptr(p_light_instance);
+	if (key) {
+		shadow_atlas->quadrants[(*key >> QUADRANT_SHIFT) & 0x3].shadows.write[*key & SHADOW_INDEX_MASK].version = UINT64_MAX;
+	}
+}
+
 bool LightStorage::shadow_atlas_update_light(RID p_atlas, RID p_light_instance, float p_coverage, uint64_t p_light_version) {
 	ShadowAtlas *shadow_atlas = shadow_atlas_owner.get_or_null(p_atlas);
 	ERR_FAIL_NULL_V(shadow_atlas, false);

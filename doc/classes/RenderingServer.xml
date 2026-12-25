@@ -4940,7 +4940,7 @@
 				var texture = ImageTexture.create_from_image(RenderingServer.texture_2d_get(texture_rid))
 				$Sprite2D.texture = texture
 				[/codeblock]
-				[b]Note:[/b] On the web, a read from the GPU cannot wait for the data: the first call for a texture returns [code]null[/code], and a later call returns what the previous call copied. Use [method texture_2d_get_async] or [method texture_2d_get_awaitable], which behave the same on every platform. In a debug build, the first [code]null[/code] for each texture prints a warning saying so.
+				[b]Note:[/b] On the web with the WebGPU renderer, a read from the GPU cannot wait for the data: the first call for a texture returns [code]null[/code], and a later call returns what the previous call copied. In a debug build, the first [code]null[/code] for each texture prints a warning saying so. With the Compatibility renderer (WebGL 2) the call returns the pixels, but stops the main thread until the GPU has caught up. Use [method texture_2d_get_async] or [method texture_2d_get_awaitable], which behave the same on every platform and do not stop it.
 			</description>
 		</method>
 		<method name="texture_2d_get_async">
