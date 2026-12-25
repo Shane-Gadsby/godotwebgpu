@@ -131,6 +131,16 @@ void CopyEffects::copy_to_rect(const Rect2 &p_rect, bool p_linear_to_srgb) {
 	draw_screen_quad();
 }
 
+void CopyEffects::copy_panorama_to_dp(const Rect2 &p_rect) {
+	bool success = copy.shader.version_bind_shader(copy.shader_version, CopyShaderGLES3::MODE_PANORAMA_TO_DP);
+	if (!success) {
+		return;
+	}
+
+	copy.shader.version_set_uniform(CopyShaderGLES3::COPY_SECTION, p_rect.position.x, p_rect.position.y, p_rect.size.x, p_rect.size.y, copy.shader_version, CopyShaderGLES3::MODE_PANORAMA_TO_DP);
+	draw_screen_quad();
+}
+
 void CopyEffects::copy_to_rect_3d(const Rect2 &p_rect, float p_layer, int p_type, float p_lod, bool p_linear_to_srgb) {
 	ERR_FAIL_COND(p_type != Texture::TYPE_LAYERED && p_type != Texture::TYPE_3D);
 

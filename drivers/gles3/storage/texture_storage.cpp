@@ -3061,7 +3061,11 @@ void TextureStorage::update_decal_atlas() {
 			Texture *src_tex = get_texture(E.key);
 			glActiveTexture(GL_TEXTURE0);
 			glBindTexture(GL_TEXTURE_2D, src_tex->tex_id);
-			copy_effects->copy_to_rect(t->uv_rect);
+			if (t->panorama_to_dp_users > 0) {
+				copy_effects->copy_panorama_to_dp(t->uv_rect);
+			} else {
+				copy_effects->copy_to_rect(t->uv_rect);
+			}
 		}
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
@@ -3152,15 +3156,18 @@ GLuint TextureStorage::decal_atlas_get_texture() const {
 }
 
 void TextureStorage::texture_add_to_decal_atlas(RID p_texture, bool p_panorama_to_dp) {
-	// TODO: p_panorama_to_dp is used for light projectors, possibly add support for it at some point?
 	if (!decal_atlas.textures.has(p_texture)) {
 		DecalAtlas::Texture t;
 		t.users = 1;
+		t.panorama_to_dp_users = p_panorama_to_dp ? 1 : 0;
 		decal_atlas.textures[p_texture] = t;
 		decal_atlas.dirty = true;
 	} else {
 		DecalAtlas::Texture *t = decal_atlas.textures.getptr(p_texture);
 		t->users++;
+		if (p_panorama_to_dp && t->panorama_to_dp_users++ == 0) {
+			decal_atlas.dirty = true;
+		}
 	}
 }
 
@@ -3168,6 +3175,9 @@ void TextureStorage::texture_remove_from_decal_atlas(RID p_texture, bool p_panor
 	DecalAtlas::Texture *t = decal_atlas.textures.getptr(p_texture);
 	ERR_FAIL_NULL(t);
 	t->users--;
+	if (p_panorama_to_dp && --t->panorama_to_dp_users == 0 && t->users > 0) {
+		decal_atlas.dirty = true;
+	}
 	if (t->users == 0) {
 		decal_atlas.textures.erase(p_texture);
 		// Do not mark it dirty, there is no need to since it remains working.

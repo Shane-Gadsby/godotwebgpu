@@ -213,10 +213,12 @@ private:
 		float specular_amount;
 		float shadow_opacity;
 
-		float pad[3];
+		float flicker[3]; // Omni and spot only, for a rolling shutter: swing, phase, phase across the frame.
 		uint32_t bake_mode;
 
-		float area_width[4]; // 4th is padding
+		// Area lights: the sides (4th is padding). Omni and spot lights: the projector's rect in the decal atlas, then
+		// the light's right axis in view space and its specular size.
+		float area_width[4];
 		float area_height[4];
 	};
 	static_assert(sizeof(LightData) % 16 == 0, "LightData size must be a multiple of 16 bytes");
@@ -552,6 +554,12 @@ private:
 		// What this frame's depth pre-pass and base colour passes are specialised with before anything of an instance.
 		uint64_t depth_pass_specialization = 0;
 		uint64_t color_pass_specialization = 0;
+		// Set by _setup_lights() for the view: an omni or spot light in it has a projector texture, and one has a specular
+		// size or a flicker seen by a rolling shutter.
+		bool using_light_projectors = false;
+		bool using_light_extras = false;
+		// The decal atlas holds the projectors too: with decals in the view their filter is used, else the projectors'.
+		RSE::DecalFilter atlas_filter = RSE::DECAL_FILTER_LINEAR_MIPMAPS;
 
 		// Environment.ssao_light_affect and ssao_ao_channel_affect, for the USE_SSAO programs of this frame.
 		float ssao_light_affect = 0.0f;
@@ -835,6 +843,7 @@ private:
 	RenderList render_list[RENDER_LIST_MAX];
 
 	RSE::DecalFilter decals_filter = RSE::DECAL_FILTER_LINEAR_MIPMAPS;
+	RSE::LightProjectorFilter light_projector_filter = RSE::LIGHT_PROJECTOR_FILTER_LINEAR_MIPMAPS;
 
 	void _update_scene_ubo(GLuint &p_ubo_buffer, GLuint p_index, uint32_t p_size, const void *p_source_data, String p_name = "");
 

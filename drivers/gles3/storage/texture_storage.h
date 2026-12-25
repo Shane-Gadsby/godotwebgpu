@@ -556,6 +556,8 @@ private:
 		struct Texture {
 			int users;
 			Rect2 uv_rect;
+			// Omni light projectors among the users: the atlas then holds the panorama as a dual paraboloid.
+			int panorama_to_dp_users = 0;
 		};
 
 		struct SortItem {

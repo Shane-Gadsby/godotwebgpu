@@ -1865,6 +1865,10 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 	// Flickering lights are averaged over this frame's exposure, from the engine clock.
 	const double flicker_time = RSG::rasterizer->get_total_time();
 	const double flicker_exposure = RSG::camera_attributes->camera_attributes_get_exposure_time(p_render_data->camera_attributes, RSG::rasterizer->get_frame_delta_time());
+	// With a rolling shutter each row is exposed at its own time, so omni and spot lights flicker per pixel.
+	const double flicker_readout = RSG::camera_attributes->camera_attributes_get_rolling_shutter_readout(p_render_data->camera_attributes);
+	scene_state.using_light_projectors = false;
+	scene_state.using_light_extras = false;
 	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
 	GLES3::Config *config = GLES3::Config::get_singleton();
 
@@ -2149,7 +2153,15 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 			}
 		}
 
-		float energy = sign * light_storage->light_get_param(base, RSE::LIGHT_PARAM_ENERGY) * fade * light_storage->light_get_flicker_factor(base, flicker_time, flicker_exposure);
+		const bool row_flicker = flicker_readout > 0.0 && type != RSE::LIGHT_AREA && light->flicker_frequency > 0.0f && light->flicker_depth > 0.0f;
+		float energy = sign * light_storage->light_get_param(base, RSE::LIGHT_PARAM_ENERGY) * fade;
+		if (!row_flicker) {
+			energy *= light_storage->light_get_flicker_factor(base, flicker_time, flicker_exposure);
+		}
+		if (light->flicker_frequency > 0.0f && light->flicker_depth > 0.0f) {
+			// The brightness changes with nothing else changing: rendering/gl_compatibility/skip_unchanged_frames must draw.
+			RenderingServerDefault::redraw_request();
+		}
 
 		if (is_using_physical_light_units()) {
 			energy *= light_storage->light_get_param(base, RSE::LIGHT_PARAM_INTENSITY);
@@ -2204,6 +2216,53 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 				light_data.color[0] /= surface_area;
 				light_data.color[1] /= surface_area;
 				light_data.color[2] /= surface_area;
+			}
+		}
+
+		if (type != RSE::LIGHT_AREA) {
+			// What an area light keeps its sides in holds the projector rect, the right axis and the specular size here.
+			const Vector3 right = inverse_transform.basis.xform(light_transform.basis.get_column(0)).normalized();
+			const float specular_size = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SPECULAR_SIZE);
+
+			Rect2 rect;
+			if (light->projector.is_valid()) {
+				rect = GLES3::TextureStorage::get_singleton()->decal_atlas_get_texture_rect(light->projector);
+			}
+			if (rect.size.x != 0.0f) {
+				if (type == RSE::LIGHT_SPOT) {
+					// The top of the texture is the top of the light.
+					rect.position.y += rect.size.y;
+					rect.size.y = -rect.size.y;
+				} else {
+					rect.size.y *= 0.5f; // The two halves of the dual paraboloid.
+				}
+				scene_state.using_light_projectors = true;
+			}
+
+			light_data.area_width[0] = rect.position.x;
+			light_data.area_width[1] = rect.position.y;
+			light_data.area_width[2] = rect.size.x;
+			light_data.area_width[3] = rect.size.y;
+			light_data.area_height[0] = right.x;
+			light_data.area_height[1] = right.y;
+			light_data.area_height[2] = right.z;
+			light_data.area_height[3] = specular_size;
+
+			light_data.flicker[0] = 0.0f;
+			light_data.flicker[1] = 0.0f;
+			light_data.flicker[2] = 0.0f;
+			if (row_flicker) {
+				// 1 + depth * cos(omega t + phase) averaged over the exposure is one cosine, so the shader needs no more.
+				const double omega = Math::TAU * 2.0 * light->flicker_frequency;
+				const double half_swept = omega * flicker_exposure * 0.5;
+				const double average = half_swept < 1e-4 ? 1.0 : Math::sin(half_swept) / half_swept;
+				light_data.flicker[0] = float(light->flicker_depth * average);
+				light_data.flicker[1] = float(Math::fmod(omega * flicker_time + Math::deg_to_rad((double)light->flicker_phase) + half_swept, Math::TAU));
+				// The sensor reads from the top of the frame, where SCREEN_UV's y is 0.
+				light_data.flicker[2] = float(omega * flicker_readout);
+			}
+			if (specular_size > 0.0f || row_flicker) {
+				scene_state.using_light_extras = true;
 			}
 		}
 
@@ -3037,6 +3096,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	_render_shadows(&render_data, screen_size);
 
 	texture_storage->update_decal_buffer(p_decals, render_data.cam_transform);
+	scene_state.atlas_filter = p_decals.size() > 0 ? decals_filter : RSE::DecalFilter(int(light_projector_filter));
 
 	_setup_lights(&render_data, true, render_data.directional_light_count, render_data.omni_light_count, render_data.spot_light_count, render_data.area_light_count, render_data.directional_shadow_count);
 	_setup_environment(&render_data, is_reflection_probe, screen_size, flip_y, clear_color, false);
@@ -3266,6 +3326,13 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 
 			if (is_reflection_probe) {
 				spec_constant_base_flags |= SceneShaderGLES3::OUTPUT_LINEAR;
+			}
+
+			if (scene_state.using_light_projectors) {
+				spec_constant_base_flags |= SceneShaderGLES3::USE_LIGHT_PROJECTOR;
+			}
+			if (scene_state.using_light_extras) {
+				spec_constant_base_flags |= SceneShaderGLES3::USE_LIGHT_EXTRAS;
 			}
 		}
 
@@ -4326,6 +4393,12 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 		}
 	}
 
+	// A program that lights with no omni or spot light reads neither the projectors nor the extras.
+	const uint64_t no_omni_spot = SceneShaderGLES3::DISABLE_LIGHT_OMNI | SceneShaderGLES3::DISABLE_LIGHT_SPOT;
+	if (!(spec_constants & (SceneShaderGLES3::ADDITIVE_OMNI | SceneShaderGLES3::ADDITIVE_SPOT)) && (spec_constants & no_omni_spot) == no_omni_spot) {
+		spec_constants &= ~uint64_t(SceneShaderGLES3::USE_LIGHT_PROJECTOR | SceneShaderGLES3::USE_LIGHT_EXTRAS);
+	}
+
 	return spec_constants;
 }
 
@@ -4424,6 +4497,13 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				base_spec_constants |= SceneShaderGLES3::USE_RADIANCE_MAP;
 			}
 			glBindTexture(GL_TEXTURE_CUBE_MAP, texture_to_bind);
+		}
+
+		if (scene_state.using_light_projectors) {
+			// The projectors are in the decal atlas, on the decals' unit.
+			glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 12);
+			glBindTexture(GL_TEXTURE_2D, texture_storage->decal_atlas_get_texture());
+			texture_storage->decal_atlas_set_filter(scene_state.atlas_filter);
 		}
 
 		// Area Light Lookup Tables
@@ -5085,7 +5165,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 					}
 					glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 12);
 					glBindTexture(GL_TEXTURE_2D, decal_atlas);
-					texture_storage->decal_atlas_set_filter(decals_filter);
+					texture_storage->decal_atlas_set_filter(scene_state.atlas_filter);
 
 					// Shouldn't this already be set up above??
 					spec_constants |= SceneShaderGLES3::USE_DECALS;
@@ -5753,6 +5833,7 @@ void RasterizerSceneGLES3::decals_set_filter(RSE::DecalFilter p_filter) {
 }
 
 void RasterizerSceneGLES3::light_projectors_set_filter(RSE::LightProjectorFilter p_filter) {
+	light_projector_filter = p_filter;
 }
 
 void RasterizerSceneGLES3::lightmaps_set_bicubic_filter(bool p_enable) {
@@ -5778,6 +5859,8 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
 	positional_soft_shadow_filter_set_quality((RSE::ShadowQuality)(int)RenderingServer::get_shadow_setting("rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality", RSE::SHADOW_QUALITY_HARD));
 	directional_soft_shadow_filter_set_quality((RSE::ShadowQuality)(int)RenderingServer::get_shadow_setting("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality", RSE::SHADOW_QUALITY_HARD));
 	lightmaps_set_bicubic_filter(GLOBAL_GET("rendering/lightmapping/lightmap_gi/use_bicubic_filter"));
+	decals_set_filter(RSE::DecalFilter(int(GLOBAL_GET("rendering/textures/decals/filter"))));
+	light_projectors_set_filter(RSE::LightProjectorFilter(int(GLOBAL_GET("rendering/textures/light_projectors/filter"))));
 	screen_space_roughness_limiter_set_active(GLOBAL_GET("rendering/anti_aliasing/screen_space_roughness_limiter/enabled"), GLOBAL_GET("rendering/anti_aliasing/screen_space_roughness_limiter/amount"), GLOBAL_GET("rendering/anti_aliasing/screen_space_roughness_limiter/limit"));
 	environment_set_light_shafts_quality(RSE::EnvironmentLightShaftsQuality(int(GLOBAL_GET("rendering/environment/light_shafts/quality"))));
 
