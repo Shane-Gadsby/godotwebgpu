@@ -281,6 +281,11 @@ public:
 		uint32_t specular_shininess = 0.0;
 		float emission_energy = 1.0;
 
+		// `_prepare_canvas_texture()` has filled the fields above (and `texpixel_size`) from `prepared_tex`.
+		bool texture_prepared = false;
+		RID prepared_tex;
+		Size2 texpixel_size;
+
 		bool lights_disabled = false;
 	};
 
@@ -319,6 +324,11 @@ public:
 		bool using_contact_shadows = false; // A point light of this frame uses the contact-hardening shadow filter.
 		CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
 		bool gi_warned = false; // the Compatibility renderer has no 2D global illumination (task 545): warned once
+
+		// Work counted over one `canvas_render_items()`, printed with `--verbose` (webgpu_tests/gl_canvas_cpu).
+		struct Stats {
+			uint32_t texture_resolves = 0; // canvas textures looked up to record commands
+		} stats;
 
 		RID current_tex;
 		RSE::CanvasItemTextureFilter current_filter_mode = RSE::CANVAS_ITEM_TEXTURE_FILTER_MAX;
@@ -366,6 +376,10 @@ public:
 
 	void _bind_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat);
 	void _prepare_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat, uint32_t &r_index, Size2 &r_texpixel_size);
+	void _resolve_canvas_texture(RID p_texture, Batch &r_batch);
+	void _print_stats();
+	String last_stats;
+	uint32_t stats_printed = 0;
 
 	void canvas_render_items(RID p_to_render_target, Item *p_item_list, const Color &p_modulate, Light *p_light_list, Light *p_directional_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel, bool &r_sdf_used, RenderingServerTypes::RenderInfo *r_render_info = nullptr) override;
 	// Canvas groups that share their passes (see _plan_canvas_group_run()).

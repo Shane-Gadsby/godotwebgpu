@@ -1,0 +1,19 @@
+; Engine configuration file.
+; Fixture for webgpu_tests/gl_canvas_cpu/run.sh: the work the Compatibility renderer's 2D canvas does per command (task 904).
+config_version=5
+
+[application]
+
+config/name="GL canvas CPU"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.6", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=640
+window/size/viewport_height=360
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.1, 0.1, 0.1, 1)
