@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Settings the Compatibility renderer accepts and ignores must say so once (board task 885), and must say nothing while they
+# are left at their defaults or at the level the project setting gave. Opens a window on a hidden display; about 15 seconds.
+#
+#   run.sh [path to the editor binary]        default: the editor binary in bin/ of this tree
+# An editor built before the warnings fails the "set" run, which is how the check was seen to fail.
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+godot="${1:-$root/bin/godot.linuxbsd.editor.x86_64}"
+[ -x "$godot" ] || { echo "no editor binary: build one or pass its path"; exit 2; }
+godot="$(realpath "$godot")"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/project" "$work/config" "$work/data" "$work/cache"
+export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache"
+# 16x, not the 4x a Viewport defaults to, so the control run proves the project's own level is not warned about.
+printf '[rendering]\ntextures/default_filters/anisotropic_filtering_level=4\n' > "$work/project/project.godot"
+cp "$here/settings.gd" "$work/project/"
+
+run() {
+	timeout 120 xvfb-run -a -s "-screen 0 640x480x24" "$godot" --path "$work/project" --audio-driver Dummy \
+		--rendering-method gl_compatibility --rendering-driver opengl3 --script res://settings.gd -- "$1" > "$work/$1.log" 2>&1
+	grep -q "^done $1 gl_compatibility$" "$work/$1.log" || { echo "FAIL: the '$1' run did not finish"; tail -20 "$work/$1.log"; exit 1; }
+}
+run set
+run defaults
+
+fail=0
+for text in "FSR sharpness has no effect" "Texture mipmap bias has no effect" "does not support a per-viewport or run-time anisotropic" \
+	"Debanding has no effect" "Variable rate shading has no effect"; do
+	n="$(grep -c "$text" "$work/set.log")"
+	[ "$n" = 1 ] || { echo "FAIL: set: '$text' printed $n times, expected once"; fail=1; }
+	grep -q "$text" "$work/defaults.log" && { echo "FAIL: defaults: '$text' printed"; fail=1; }
+done
+for log in set defaults; do
+	grep -q "^dof false ssr false$" "$work/$log.log" || { echo "FAIL: $log: is_dof_blur_supported()/is_ssr_supported() not false"; fail=1; }
+done
+[ $fail = 0 ] && echo "OK: ignored settings warn once, defaults are quiet, the support queries answer false"
+exit $fail

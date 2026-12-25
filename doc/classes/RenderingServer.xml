@@ -2892,6 +2892,12 @@
 				Returns [code]true[/code] if NVIDIA DLSS Super Resolution can run: this engine build includes it (compiled with [code]dlss=yes[/code]), the Forward+ renderer is on the Vulkan driver, NVIDIA's DLSS library was found next to the executable (or in the folder named by the [code]GODOT_DLSS_PATH[/code] environment variable), and the GPU and driver offer it. Use it to hide the DLSS option in a graphics menu. When it returns [code]false[/code], [constant VIEWPORT_SCALING_3D_MODE_DLSS] renders with FSR 2 in Forward+, and with bilinear scaling in Mobile and Compatibility.
 			</description>
 		</method>
+		<method name="is_dof_blur_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the renderer in use draws depth of field ([CameraAttributes]): Forward+ or Mobile. When it returns [code]false[/code] (Compatibility), the depth of field settings do nothing.
+			</description>
+		</method>
 		<method name="is_fsr3_frame_generation_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -2950,6 +2956,12 @@
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] when cached shadow clipmaps can run: the Forward+ renderer, and on the web only when the exported project uses the clipmaps ([member ProjectSettings.rendering/webgpu/scene_feature_textures]; the web export sets it). See [member Viewport.shadow_clipmap_quality].
+			</description>
+		</method>
+		<method name="is_ssr_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the renderer in use draws screen-space reflections ([member Environment.ssr_enabled]): Forward+ only. When it returns [code]false[/code] (Mobile, Compatibility), the setting does nothing; use a [ReflectionProbe] instead.
 			</description>
 		</method>
 		<method name="is_terrain_supported" qualifiers="const">
