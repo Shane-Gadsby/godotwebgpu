@@ -48,6 +48,8 @@ preset() { # <index> <name> <variant/renderer> <main template> <webgl template>
 	# SHADER_WARMUP=1 turns "Compile shaders while loading" on in every preset (board task 382): the WebGL 2 half of the fallback
 	# export compiles its list before the first frame, and the WebGPU modes ignore the option.
 	[[ "${SHADER_WARMUP:-0}" == 1 ]] && printf 'shader_warmup/compile_shaders_while_loading=true\nshader_warmup/record_scenes=true\n'
+	# Only the WebGL 2 export asks for the low-power GPU (html/power_preference), so run_modes.mjs sees the option arrive.
+	[[ "$2" == webgl ]] && printf 'html/power_preference=1\n'
 	printf 'html/start_button/enabled=%s\nhtml/start_button/preload=true\n\n' "${6:-false}"
 }
 {

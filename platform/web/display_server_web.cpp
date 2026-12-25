@@ -1248,6 +1248,7 @@ DisplayServerWeb::DisplayServerWeb(const String &p_rendering_driver, DisplayServ
 			attributes.antialias = false;
 			attributes.majorVersion = 2;
 			attributes.explicitSwapControl = true;
+			attributes.powerPreference = godot_js_display_power_preference();
 
 			webgl_ctx = emscripten_webgl_create_context(canvas_id, &attributes);
 			webgl2_inited = webgl_ctx && emscripten_webgl_make_context_current(webgl_ctx) == EMSCRIPTEN_RESULT_SUCCESS;

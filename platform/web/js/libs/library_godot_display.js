@@ -903,6 +903,15 @@ const GodotDisplay = {
 		GodotRuntime.setHeapValue(p_height, size[1], 'i32');
 	},
 
+	// EM_WEBGL_POWER_PREFERENCE_* for the engine's WebGL context (html/power_preference).
+	godot_js_display_power_preference__proxy: 'sync',
+	godot_js_display_power_preference__sig: 'i',
+	godot_js_display_power_preference: function () {
+		const values = { 'default': 0, 'low-power': 1, 'high-performance': 2 };
+		const value = values[Module['godotPowerPreference']];
+		return value === undefined ? values['high-performance'] : value;
+	},
+
 	godot_js_display_has_webgl__proxy: 'sync',
 	godot_js_display_has_webgl__sig: 'ii',
 	godot_js_display_has_webgl: function (p_version) {

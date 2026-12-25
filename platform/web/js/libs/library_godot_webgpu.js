@@ -96,7 +96,8 @@ const GodotWebGPU = {
 			}
 		}
 		Module['canvas'] = GodotConfig.canvas;
-		return GodotRuntime.allocString(JSON.stringify({ 'features': d ? Array.from(d.features) : [], 'limits': limits }));
+		const power = Module['godotPowerPreference'] || 'high-performance';
+		return GodotRuntime.allocString(JSON.stringify({ 'features': d ? Array.from(d.features) : [], 'limits': limits, 'power': power }));
 	},
 
 	// On the render thread: creates its device from godot_webgpu_render_thread_prestart()'s
@@ -107,7 +108,7 @@ const GodotWebGPU = {
 		const desc = JSON.parse(GodotRuntime.parseString(p_desc));
 		const ready = GodotRuntime.get_func(p_ready);
 		(async () => {
-			const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+			const adapter = await navigator.gpu.requestAdapter(desc['power'] === 'default' ? {} : { powerPreference: desc['power'] });
 			const features = desc['features'].filter((f) => adapter.features.has(f));
 			const limits = {};
 			for (const k in desc['limits']) {

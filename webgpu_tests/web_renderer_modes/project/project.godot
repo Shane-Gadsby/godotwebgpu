@@ -17,3 +17,5 @@ window/size/viewport_height=360
 renderer/rendering_method="forward_plus"
 textures/vram_compression/import_s3tc_bptc=true
 textures/vram_compression/import_etc2_astc=true
+; What a game would do for a browser that draws WebGL on the CPU (board task 836).
+scaling_3d/scale.web_software_gl=0.5

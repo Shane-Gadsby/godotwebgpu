@@ -40,7 +40,8 @@ webgpu_tests/async_readback/run_native.sh && cd webgpu_tests/async_readback && n
 
 # The Web export's renderer option (WebGPU, WebGL 2, fallback) end to end: exports a fixture in each mode from this tree's
 # editor and templates and runs them in real-GPU Chrome on Xvfb (WebGPU unavailable via navigator.gpu deleted, a null adapter,
-# a failing device, a software adapter, forced either way); --browser firefox too; the doctest is --test-case="*WebExport*"
+# a failing device, a software adapter, forced either way, onChooseRenderer, a GPU-process crash that reloads into WebGL 2,
+# software WebGL and the web_software_gl tag, the power preference of each context); --browser firefox too; the doctest is --test-case="*WebExport*"
 # (TASKS.md 4.133, ~10 min with the shader bake):
 OUT=<scratch folder> webgpu_tests/web_renderer_modes/run.sh [--skip-export] [--only <scenario ids>]
 

@@ -303,6 +303,36 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		 */
 		webgpuWorkerCapable: false,
 		/**
+		 * Set by the engine at start (Engine.probeWebGL2): WebGL 2 is drawn on the CPU here.
+		 * @ignore
+		 * @type {boolean}
+		 */
+		softwareWebGL: false,
+		/**
+		 * Which GPU to ask the browser for, under both WebGPU and WebGL 2, on a machine with two:
+		 * ``'high-performance'``, ``'low-power'`` or ``'default'`` (the browser picks). A hint the
+		 * browser may ignore. Set by Godot export (``html/power_preference``).
+		 *
+		 * @memberof EngineConfig
+		 * @default
+		 * @type {string}
+		 */
+		powerPreference: 'high-performance',
+		/**
+		 * Asked by a fallback export when WebGPU could run here, so a project can still send a
+		 * machine to WebGL 2. It is given ``{vendor, architecture, device, description, features,
+		 * limits}`` of the adapter; returning ``'webgl'`` (or a Promise of it) picks the WebGL 2
+		 * build, anything else keeps WebGPU. Not asked when ``?godot_renderer=`` forces a renderer.
+		 *
+		 * @callback EngineConfig.onChooseRenderer
+		 * @param {Object} adapter The WebGPU adapter's description.
+		 */
+		/**
+		 * @ignore
+		 * @type {?function(Object)}
+		 */
+		onChooseRenderer: null,
+		/**
 		 * @ignore
 		 * @export
 		 * @type {!Object<string, number>}
@@ -547,6 +577,8 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		this.webglFallback = parse('webglFallback', this.webglFallback);
 		this.preinitializedWebGPUDevice = parse('preinitializedWebGPUDevice', this.preinitializedWebGPUDevice);
 		this.webgpuWorkerCapable = parse('webgpuWorkerCapable', this.webgpuWorkerCapable);
+		this.powerPreference = parse('powerPreference', this.powerPreference);
+		this.onChooseRenderer = parse('onChooseRenderer', this.onChooseRenderer);
 		this.fileSizes = parse('fileSizes', this.fileSizes);
 		this.emscriptenPoolSize = parse('emscriptenPoolSize', this.emscriptenPoolSize);
 		this.godotPoolSize = parse('godotPoolSize', this.godotPoolSize);
@@ -581,6 +613,9 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 			// WebGPU: pass pre-initialized device if provided (for emscripten_webgpu_get_device()).
 			...(this.preinitializedWebGPUDevice ? { 'preinitializedWebGPUDevice': this.preinitializedWebGPUDevice } : {}),
 			'webgpuWorkerCapable': this.webgpuWorkerCapable,
+			// Read by the glue: the WebGL context's attributes and the "web_software_gl" feature tag.
+			'godotPowerPreference': this.powerPreference,
+			'godotSoftwareWebGL': this.softwareWebGL,
 			'instantiateWasm': function (imports, onSuccess) {
 				function done(result) {
 					onSuccess(result['instance'], result['module']);
