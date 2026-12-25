@@ -58,7 +58,7 @@ static bool anchor_ok(const Box &p_box) {
 	if (!p_box.style || p_box.position_hidden || p_box.top_layer) {
 		return false;
 	}
-	if (p_box.style->overflow_anchor != 0) {
+	if (p_box.style->scroll_anchor().overflow_anchor != 0) {
 		return false;
 	}
 	const Position position = p_box.style->position;
@@ -160,7 +160,7 @@ void HtmlView::_scroll_keep_arm() {
 		return;
 	}
 	const ComputedStyle *viewport_st = style_result.viewport_style(dom);
-	if (!viewport_st || viewport_st->overflow_anchor == 0) {
+	if (!viewport_st || viewport_st->scroll_anchor().overflow_anchor == 0) {
 		_scroll_keep_arm_one(0, dom.get_document(), document_scroll);
 	} else {
 		scroll_anchors.erase(dom.get_document());
@@ -170,7 +170,7 @@ void HtmlView::_scroll_keep_arm() {
 			continue;
 		}
 		const Box &b = layout_tree.boxes[i];
-		if (b.node == INVALID_NODE || !b.style || !b.style->is_scroll_container() || b.style->overflow_anchor != 0) {
+		if (b.node == INVALID_NODE || !b.style || !b.style->is_scroll_container() || b.style->scroll_anchor().overflow_anchor != 0) {
 			continue;
 		}
 		if (rare.is_made() && rare->virtual_lists.has(b.node)) {
@@ -180,7 +180,7 @@ void HtmlView::_scroll_keep_arm() {
 		if (!it) {
 			continue; // never scrolled: at its start
 		}
-		if (rare.is_made() && b.style->scroll_follow != 0) {
+		if (rare.is_made() && b.style->scroll_anchor().scroll_follow != 0) {
 			HashMap<NodeId, ScrollFollowState>::Iterator fs = rare->scroll_follow.find(b.node);
 			if (fs && fs->value.pinned) {
 				continue; // it follows its end: that is where it stays

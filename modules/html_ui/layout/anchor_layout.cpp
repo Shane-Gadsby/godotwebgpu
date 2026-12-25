@@ -173,10 +173,10 @@ AnchorSession::AnchorSession(FlowCtx &p_ctx, BoxId p_box, const Rect2 &p_cb, boo
 	}
 	anchor_box = default_anchor_box();
 	anchor_valid = anchor_box != INVALID_BOX && ctx.anchored_ready(anchor_box);
-	fn_anchor_valid = anchor_valid && (style->position_anchor_auto || !style->position_anchor.is_empty() || ctx.b(box).pseudo != PSEUDO_ELEMENT_NONE);
-	if (style->position_area.is_set && anchor_valid) {
+	fn_anchor_valid = anchor_valid && (style->scroll_anchor().position_anchor_auto || !style->scroll_anchor().position_anchor.is_empty() || ctx.b(box).pseudo != PSEUDO_ELEMENT_NONE);
+	if (style->scroll_anchor().position_area.is_set && anchor_valid) {
 		const Rect2 ar = visual_rect(anchor_box);
-		const PositionArea &pa = style->position_area;
+		const PositionArea &pa = style->scroll_anchor().position_area;
 		// The 3x3 grid the containing block and the anchor make: the anchor's edges, kept inside the containing block.
 		const float x0 = cb.position.x, x3 = cb.position.x + cb.size.x;
 		const float x1 = CLAMP(ar.position.x, x0, x3), x2 = CLAMP(ar.position.x + ar.size.x, x1, x3);
@@ -211,11 +211,11 @@ BoxId AnchorSession::find_anchor(const StringName &p_name) const {
 }
 
 BoxId AnchorSession::default_anchor_box() const {
-	if (style->position_anchor_none) {
+	if (style->scroll_anchor().position_anchor_none) {
 		return INVALID_BOX;
 	}
-	if (!style->position_anchor.is_empty()) {
-		return find_anchor(style->position_anchor);
+	if (!style->scroll_anchor().position_anchor.is_empty()) {
+		return find_anchor(style->scroll_anchor().position_anchor);
 	}
 	const Box &bx = ctx.b(box);
 	if (bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE) {
@@ -231,9 +231,9 @@ BoxId AnchorSession::default_anchor_box() const {
 	// originating box's, so a tooltip's tail can aim at the item with anchor(center), whichever fallback placed the tooltip.
 	if (bx.pseudo != PSEUDO_ELEMENT_NONE && bx.parent != INVALID_BOX) {
 		const Box &origin = ctx.b(bx.parent);
-		if (origin.style && !origin.style->position_anchor_none) {
-			if (!origin.style->position_anchor.is_empty()) {
-				return ctx.lookup_anchor(bx.parent, origin.style->position_anchor); // as the originating box sees it: the tail itself sits inside it
+		if (origin.style && !origin.style->scroll_anchor().position_anchor_none) {
+			if (!origin.style->scroll_anchor().position_anchor.is_empty()) {
+				return ctx.lookup_anchor(bx.parent, origin.style->scroll_anchor().position_anchor); // as the originating box sees it: the tail itself sits inside it
 			}
 			if (origin.node != INVALID_NODE && origin.pseudo == PSEUDO_ELEMENT_NONE) {
 				const NodeId implicit = ctx.dom.get_implicit_anchor(origin.node);
@@ -611,7 +611,7 @@ float AnchorSession::place(bool p_x, Align p_align, float p_size, float p_margin
 BoxId FlowCtx::anchor_scope_of(BoxId p_box, const StringName &p_name) {
 	for (BoxId a = p_box; a != INVALID_BOX; a = b(a).parent) {
 		const ComputedStyle *as = b(a).style;
-		if (as && (as->anchor_scope_all || !as->anchor_scope_names.is_empty()) && as->scopes_anchor_name(p_name)) {
+		if (as && (as->scroll_anchor().anchor_scope_all || !as->scroll_anchor().anchor_scope_names.is_empty()) && as->scopes_anchor_name(p_name)) {
 			return a;
 		}
 	}
@@ -907,10 +907,10 @@ void flip_style(ComputedStyle &s, int p_tactic, const WritingDir &p_cb, const Wr
 	FlipCtx fc;
 	fc.tactic = p_tactic;
 	uint8_t cells[4] = {};
-	if (old.position_area.is_set) {
-		AnchorSession::resolve_area(old.position_area, p_cb, p_self, cells);
+	if (old.scroll_anchor().position_area.is_set) {
+		AnchorSession::resolve_area(old.scroll_anchor().position_area, p_cb, p_self, cells);
 	}
-	const bool self_area = old.position_area.is_set && old.position_area.kind == PositionArea::SELF_BLOCK_INLINE;
+	const bool self_area = old.scroll_anchor().position_area.is_set && old.scroll_anchor().position_area.kind == PositionArea::SELF_BLOCK_INLINE;
 	if (p_tactic == PositionTryOption::FLIP_BLOCK || p_tactic == PositionTryOption::FLIP_INLINE) {
 		// The block axis is the vertical one in a horizontal writing mode, the horizontal one in a vertical mode.
 		const bool block = p_tactic == PositionTryOption::FLIP_BLOCK;
@@ -924,7 +924,7 @@ void flip_style(ComputedStyle &s, int p_tactic, const WritingDir &p_cb, const Wr
 		s.margin[lo] = old.margin[hi];
 		s.margin[hi] = old.margin[lo];
 		// The insets of the other axis stay as they are, their anchor() sides too.
-		if (old.position_area.is_set) {
+		if (old.scroll_anchor().position_area.is_set) {
 			uint8_t *c = (self_area ? fc.prop_mirror_vertical : fc.mirror_vertical) ? cells + 2 : cells;
 			const uint8_t c_lo = c[0];
 			c[0] = 2 - c[1];
@@ -951,7 +951,7 @@ void flip_style(ComputedStyle &s, int p_tactic, const WritingDir &p_cb, const Wr
 		s.min_height = flip_length(old.min_width, fc, false);
 		s.max_width = flip_length(old.max_height, fc, true);
 		s.max_height = flip_length(old.max_width, fc, false);
-		if (old.position_area.is_set) {
+		if (old.scroll_anchor().position_area.is_set) {
 			PositionArea logical;
 			AnchorSession::to_logical(cells, self_area ? p_self : p_cb, logical);
 			logical.kind = self_area ? PositionArea::SELF_BLOCK_INLINE : PositionArea::BLOCK_INLINE;
@@ -965,13 +965,13 @@ void flip_style(ComputedStyle &s, int p_tactic, const WritingDir &p_cb, const Wr
 		s.align_self = old.justify_self;
 		s.justify_self = old.align_self;
 	}
-	if (old.position_area.is_set) {
-		s.position_area.kind = PositionArea::PHYSICAL;
-		s.position_area.x_start_based = s.position_area.y_start_based = false;
-		s.position_area.x_lo = cells[0];
-		s.position_area.x_hi = cells[1];
-		s.position_area.y_lo = cells[2];
-		s.position_area.y_hi = cells[3];
+	if (old.scroll_anchor().position_area.is_set) {
+		s.scroll_anchor_mut().position_area.kind = PositionArea::PHYSICAL;
+		s.scroll_anchor_mut().position_area.x_start_based = s.scroll_anchor_mut().position_area.y_start_based = false;
+		s.scroll_anchor_mut().position_area.x_lo = cells[0];
+		s.scroll_anchor_mut().position_area.x_hi = cells[1];
+		s.scroll_anchor_mut().position_area.y_lo = cells[2];
+		s.scroll_anchor_mut().position_area.y_hi = cells[3];
 	}
 }
 
@@ -1049,7 +1049,7 @@ bool allowed_in_position_try(CssProp p_prop) {
 bool make_option_style(const StyleResult &p_styles, const ComputedStyle &p_base, const PositionTryOption &p_option, const Vector2 &p_viewport, const WritingDir &p_cb_writing, ComputedStyle &r_out) {
 	r_out = p_base;
 	if (p_option.area.is_set) {
-		r_out.position_area = p_option.area;
+		r_out.set_rare(&scroll_anchor_record::position_area, p_option.area);
 		return true;
 	}
 	if (!p_option.name.is_empty()) {
@@ -1318,7 +1318,7 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 	TrialResult result = trial(base);
 	const ComputedStyle *chosen = base;
 	const PositionTryOption *chosen_source = nullptr;
-	if (!result.fits && !base->position_try_fallbacks.is_empty()) {
+	if (!result.fits && !base->scroll_anchor().position_try_fallbacks.is_empty()) {
 		// The options, as styles; position-try-order may rank them by the room they leave.
 		LocalVector<const ComputedStyle *> options;
 		LocalVector<const PositionTryOption *> sources; // the fallback each option is made from (null: the base)
@@ -1326,7 +1326,7 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 		options.push_back(base);
 		sources.push_back(nullptr);
 		results.push_back(result);
-		const bool ranked = base->position_try_order != 0;
+		const bool ranked = base->scroll_anchor().position_try_order != 0;
 		// A box that is placed again keeps its options' styles (made once for a layout, written in place when a layout asks again), so
 		// nothing is made or kept for each placement. With the reuse off, every placement makes them and keeps the one it picks.
 		LayoutTree::AnchorOptions *cache = nullptr;
@@ -1348,7 +1348,7 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 			}
 		}
 		uint32_t tried = 0;
-		for (const PositionTryOption &opt : base->position_try_fallbacks) {
+		for (const PositionTryOption &opt : base->scroll_anchor().position_try_fallbacks) {
 			ComputedStyle *s = nullptr;
 			if (cache && tried < cache->by_fallback.size()) {
 				s = cache->by_fallback[tried]; // made before, for this layout (null: it could not be)
@@ -1397,7 +1397,7 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 		if (ranked) {
 			auto room = [&](int p_i) {
 				const Rect2 &a = results[p_i].avail;
-				switch (base->position_try_order) {
+				switch (base->scroll_anchor().position_try_order) {
 					case 1:
 						return a.size.x;
 					case 2:
@@ -1450,7 +1450,7 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 	// position-visibility.
 	Box &fb = b(p_box);
 	bool hidden = false;
-	const uint8_t vis = chosen->position_visibility;
+	const uint8_t vis = chosen->scroll_anchor().position_visibility;
 	if (vis & ComputedStyle::POSITION_VISIBILITY_NO_OVERFLOW) {
 		hidden = hidden || !result.fits;
 	}
@@ -1598,10 +1598,10 @@ void FlowCtx::layout_anchored() {
 		tree.ar().lookups.clear();
 		for (uint32_t i = 1; i < tree.boxes.size(); i++) {
 			const Box &bx = tree.boxes[i];
-			if (!bx.style || bx.type == BOX_TEXT || bx.style->anchor_names.is_empty()) {
+			if (!bx.style || bx.type == BOX_TEXT || bx.style->scroll_anchor().anchor_names.is_empty()) {
 				continue;
 			}
-			for (const StringName &n : bx.style->anchor_names) {
+			for (const StringName &n : bx.style->scroll_anchor().anchor_names) {
 				tree.anchor_index[n].push_back(i);
 			}
 		}

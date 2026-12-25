@@ -919,13 +919,13 @@ bool StyleEngine::Impl::note_container(NodeId p_node, const ComputedStyle &p_sty
 	if (!ci) {
 		ci = &containers[p_node];
 		ci->axes = axes;
-		ci->names = p_style.container_names;
+		ci->names = p_style.misc().container_names;
 		ci->font_size = p_style.font_size;
 		return true;
 	}
-	const bool changed = ci->axes != axes || !(ci->names == p_style.container_names) || ci->font_size != p_style.font_size;
+	const bool changed = ci->axes != axes || !(ci->names == p_style.misc().container_names) || ci->font_size != p_style.font_size;
 	ci->axes = axes;
-	ci->names = p_style.container_names;
+	ci->names = p_style.misc().container_names;
 	ci->font_size = p_style.font_size;
 	return changed;
 }
@@ -3181,16 +3181,16 @@ bool StyleEngine::Impl::inherit_props_differ(const ComputedStyle &p_old, const C
 			return true;
 		}
 	}
-	if ((inherit_known & INHERIT_TEXT_OVERFLOW) && p_old.text_overflow != p_new.text_overflow) {
+	if ((inherit_known & INHERIT_TEXT_OVERFLOW) && p_old.misc().text_overflow != p_new.misc().text_overflow) {
 		return true;
 	}
 	if ((inherit_known & INHERIT_OVERFLOW) && (p_old.overflow_x != p_new.overflow_x || p_old.overflow_y != p_new.overflow_y || p_old.overflow_propagated != p_new.overflow_propagated)) {
 		return true;
 	}
-	if ((inherit_known & INHERIT_SCROLLBAR_WIDTH) && p_old.scrollbar_width != p_new.scrollbar_width) {
+	if ((inherit_known & INHERIT_SCROLLBAR_WIDTH) && p_old.scroll_anchor().scrollbar_width != p_new.scroll_anchor().scrollbar_width) {
 		return true;
 	}
-	if ((inherit_known & INHERIT_SCROLLBAR_COLOR) && (p_old.scrollbar_color_auto != p_new.scrollbar_color_auto || p_old.scrollbar_thumb_color != p_new.scrollbar_thumb_color || p_old.scrollbar_track_color != p_new.scrollbar_track_color)) {
+	if ((inherit_known & INHERIT_SCROLLBAR_COLOR) && (p_old.inherited_ui().scrollbar_color_auto != p_new.inherited_ui().scrollbar_color_auto || p_old.inherited_ui().scrollbar_thumb_color != p_new.inherited_ui().scrollbar_thumb_color || p_old.inherited_ui().scrollbar_track_color != p_new.inherited_ui().scrollbar_track_color)) {
 		return true;
 	}
 	return false;

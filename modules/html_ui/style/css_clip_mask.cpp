@@ -748,11 +748,11 @@ bool mask_read_kw(TokenReader &r, const CssKeyword *p_table, int p_count, int &r
 int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
 	switch (p) {
 		case CSS_PROP_CLIP_PATH: {
-			ClipPath v = s.rare().clip_path;
+			ClipPath v = s.clip().clip_path;
 			if (!css_parse_clip_path(r, ctx, v)) {
 				return 0;
 			}
-			s.set_rare(&RareStyle::clip_path, v);
+			s.set_rare(&clip_record::clip_path, v);
 			return 1;
 		}
 		case CSS_PROP_CLIP: {
@@ -762,7 +762,7 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 				if (!r.at_end()) {
 					return 0;
 				}
-				s.set_rare(&RareStyle::clip_rect, v);
+				s.set_rare(&clip_record::clip_rect, v);
 				return 1;
 			}
 			const CssToken *k = r.peek();
@@ -792,15 +792,15 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 				return 0;
 			}
 			v.set = true;
-			s.set_rare(&RareStyle::clip_rect, v);
+			s.set_rare(&clip_record::clip_rect, v);
 			return 1;
 		}
 		case CSS_PROP__WEBKIT_BOX_REFLECT: {
-			BoxReflect v = s.rare().box_reflect;
+			BoxReflect v = s.mask().box_reflect;
 			if (!css_parse_box_reflect(r, ctx, v)) {
 				return 0;
 			}
-			s.set_rare(&RareStyle::box_reflect, v);
+			s.set_rare(&MaskStyle::box_reflect, v);
 			return 1;
 		}
 		case CSS_PROP_MASK_IMAGE: {
@@ -808,7 +808,7 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 			if (!parse_comma_list(r, items, [&](TokenReader &part, BackgroundLayer &l) { return css_parse_image(part, ctx, l, true); })) {
 				return 0;
 			}
-			s.mask_image = items;
+			s.set_rare(&mask_record::mask_image, items);
 			return 1;
 		}
 		case CSS_PROP_MASK_POSITION: {
@@ -816,7 +816,7 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 			if (!parse_comma_list(r, items, [&](TokenReader &part, MaskPosition &m) { return css_parse_position(part, ctx, m.v); })) {
 				return 0;
 			}
-			s.mask_position = items;
+			s.set_rare(&mask_record::mask_position, items);
 			return 1;
 		}
 		case CSS_PROP_MASK_SIZE: {
@@ -840,7 +840,7 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 				})) {
 				return 0;
 			}
-			s.mask_size = items;
+			s.set_rare(&mask_record::mask_size, items);
 			return 1;
 		}
 		case CSS_PROP_MASK_REPEAT: {
@@ -870,7 +870,7 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 				})) {
 				return 0;
 			}
-			s.mask_repeat = items;
+			s.set_rare(&mask_record::mask_repeat, items);
 			return 1;
 		}
 		case CSS_PROP_MASK_ORIGIN:
@@ -886,7 +886,7 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 				})) {
 				return 0;
 			}
-			(clip ? s.mask_clip : s.mask_origin) = items;
+			s.set_rare(clip ? &mask_record::mask_clip : &mask_record::mask_origin, items);
 			return 1;
 		}
 		case CSS_PROP_MASK_COMPOSITE:
@@ -903,7 +903,7 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 				})) {
 				return 0;
 			}
-			(composite ? s.mask_composite : s.mask_mode) = items;
+			s.set_rare(composite ? &mask_record::mask_composite : &mask_record::mask_mode, items);
 			return 1;
 		}
 		case CSS_PROP_MASK_BORDER_SOURCE: {
@@ -911,39 +911,39 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 			if (!css_parse_image(r, ctx, l) || !r.at_end()) {
 				return 0;
 			}
-			s.set_rare(&RareStyle::mask_border_source, l);
+			s.set_rare(&MaskStyle::mask_border_source, l);
 			return 1;
 		}
 		case CSS_PROP_MASK_BORDER_SLICE: {
-			BorderImageGeometry g = s.rare().mask_border;
+			BorderImageGeometry g = s.mask().mask_border;
 			if (!(box_image_slice(r, g.slice) && r.at_end())) {
 				return 0;
 			}
-			s.set_rare(&RareStyle::mask_border, g);
+			s.set_rare(&MaskStyle::mask_border, g);
 			return 1;
 		}
 		case CSS_PROP_MASK_BORDER_WIDTH: {
-			BorderImageGeometry g = s.rare().mask_border;
+			BorderImageGeometry g = s.mask().mask_border;
 			if (!(box_image_edges(r, ctx, true, g.width) && r.at_end())) {
 				return 0;
 			}
-			s.set_rare(&RareStyle::mask_border, g);
+			s.set_rare(&MaskStyle::mask_border, g);
 			return 1;
 		}
 		case CSS_PROP_MASK_BORDER_OUTSET: {
-			BorderImageGeometry g = s.rare().mask_border;
+			BorderImageGeometry g = s.mask().mask_border;
 			if (!(box_image_edges(r, ctx, false, g.outset) && r.at_end())) {
 				return 0;
 			}
-			s.set_rare(&RareStyle::mask_border, g);
+			s.set_rare(&MaskStyle::mask_border, g);
 			return 1;
 		}
 		case CSS_PROP_MASK_BORDER_REPEAT: {
-			BorderImageGeometry g = s.rare().mask_border;
+			BorderImageGeometry g = s.mask().mask_border;
 			if (!(box_image_repeat(r, g.repeat_x, g.repeat_y) && r.at_end())) {
 				return 0;
 			}
-			s.set_rare(&RareStyle::mask_border, g);
+			s.set_rare(&MaskStyle::mask_border, g);
 			return 1;
 		}
 		case CSS_PROP_MASK_BORDER_MODE: {
@@ -955,14 +955,14 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 			} else {
 				return 0;
 			}
-			s.set_rare(&RareStyle::mask_border_mode, mode);
+			s.set_rare(&MaskStyle::mask_border_mode, mode);
 			return r.at_end() ? 1 : 0;
 		}
 		case CSS_PROP_MASK_TYPE: {
 			if (r.accept_ident("luminance")) {
-				s.mask_type = 0;
+				s.set_rare(&mask_record::mask_type, 0);
 			} else if (r.accept_ident("alpha")) {
-				s.mask_type = 1;
+				s.set_rare(&mask_record::mask_type, 1);
 			} else {
 				return 0;
 			}
@@ -1043,8 +1043,8 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 
 // One part of the mask border (0 slice, 1 width, 2 outset, 3 repeat), copied; a style with no record that gets the initial one stays so.
 static void rare_copy_mask_border(const ComputedStyle &from, ComputedStyle &to, int p_part) {
-	BorderImageGeometry g = to.rare().mask_border;
-	const BorderImageGeometry &f = from.rare().mask_border;
+	BorderImageGeometry g = to.mask().mask_border;
+	const BorderImageGeometry &f = from.mask().mask_border;
 	switch (p_part) {
 		case 0:
 			g.slice = f.slice;
@@ -1060,50 +1060,50 @@ static void rare_copy_mask_border(const ComputedStyle &from, ComputedStyle &to, 
 			g.repeat_y = f.repeat_y;
 			break;
 	}
-	to.set_rare(&RareStyle::mask_border, g);
+	to.set_rare(&MaskStyle::mask_border, g);
 }
 
 // Copies one of the longhands above (inherit, initial, unset, animation). False when p is not one.
 bool css_copy_masking_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) {
 	switch (p) {
 		case CSS_PROP_CLIP_PATH:
-			to.set_rare(&RareStyle::clip_path, from.rare().clip_path);
+			to.set_rare(&clip_record::clip_path, from.clip().clip_path);
 			return true;
 		case CSS_PROP_CLIP:
-			to.set_rare(&RareStyle::clip_rect, from.rare().clip_rect);
+			to.set_rare(&clip_record::clip_rect, from.clip().clip_rect);
 			return true;
 		case CSS_PROP__WEBKIT_BOX_REFLECT:
-			to.set_rare(&RareStyle::box_reflect, from.rare().box_reflect);
+			to.set_rare(&MaskStyle::box_reflect, from.mask().box_reflect);
 			return true;
 		case CSS_PROP_MASK_IMAGE:
-			to.mask_image = from.mask_image;
+			to.set_rare(&mask_record::mask_image, from.mask().mask_image);
 			return true;
 		case CSS_PROP_MASK_POSITION:
-			to.mask_position = from.mask_position;
+			to.set_rare(&mask_record::mask_position, from.mask().mask_position);
 			return true;
 		case CSS_PROP_MASK_SIZE:
-			to.mask_size = from.mask_size;
+			to.set_rare(&mask_record::mask_size, from.mask().mask_size);
 			return true;
 		case CSS_PROP_MASK_REPEAT:
-			to.mask_repeat = from.mask_repeat;
+			to.set_rare(&mask_record::mask_repeat, from.mask().mask_repeat);
 			return true;
 		case CSS_PROP_MASK_ORIGIN:
-			to.mask_origin = from.mask_origin;
+			to.set_rare(&mask_record::mask_origin, from.mask().mask_origin);
 			return true;
 		case CSS_PROP_MASK_CLIP:
-			to.mask_clip = from.mask_clip;
+			to.set_rare(&mask_record::mask_clip, from.mask().mask_clip);
 			return true;
 		case CSS_PROP_MASK_COMPOSITE:
-			to.mask_composite = from.mask_composite;
+			to.set_rare(&mask_record::mask_composite, from.mask().mask_composite);
 			return true;
 		case CSS_PROP_MASK_MODE:
-			to.mask_mode = from.mask_mode;
+			to.set_rare(&mask_record::mask_mode, from.mask().mask_mode);
 			return true;
 		case CSS_PROP_MASK_TYPE:
-			to.mask_type = from.mask_type;
+			to.set_rare(&mask_record::mask_type, from.mask().mask_type);
 			return true;
 		case CSS_PROP_MASK_BORDER_SOURCE:
-			to.set_rare(&RareStyle::mask_border_source, from.rare().mask_border_source);
+			to.set_rare(&MaskStyle::mask_border_source, from.mask().mask_border_source);
 			return true;
 		case CSS_PROP_MASK_BORDER_SLICE:
 			rare_copy_mask_border(from, to, 0);
@@ -1118,7 +1118,7 @@ bool css_copy_masking_property(CssProp p, const ComputedStyle &from, ComputedSty
 			rare_copy_mask_border(from, to, 3);
 			return true;
 		case CSS_PROP_MASK_BORDER_MODE:
-			to.set_rare(&RareStyle::mask_border_mode, from.rare().mask_border_mode);
+			to.set_rare(&MaskStyle::mask_border_mode, from.mask().mask_border_mode);
 			return true;
 		case CSS_PROP__WEBKIT_TEXT_STROKE_WIDTH:
 			to.text_stroke_width = from.text_stroke_width;
@@ -1179,7 +1179,7 @@ bool css_masking_styles_differ(const ComputedStyle &a, const ComputedStyle &b) {
 		}
 		return true;
 	};
-	return (a.rare_box != b.rare_box && (!(a.rare().clip_rect == b.rare().clip_rect) || !(a.rare().clip_path == b.rare().clip_path) || !(a.rare().box_reflect == b.rare().box_reflect))) || !same_layers(a.mask_image, b.mask_image) || !same(a.mask_position, b.mask_position) || !same(a.mask_size, b.mask_size) || !same(a.mask_repeat, b.mask_repeat) || !same(a.mask_origin, b.mask_origin) || !same(a.mask_clip, b.mask_clip) || !same(a.mask_composite, b.mask_composite) || !same(a.mask_mode, b.mask_mode) || a.mask_type != b.mask_type || (a.rare_box != b.rare_box && (a.rare().mask_border_mode != b.rare().mask_border_mode || !(a.rare().mask_border == b.rare().mask_border) || !same_layer(a.rare().mask_border_source, b.rare().mask_border_source))) || a.text_stroke_width != b.text_stroke_width || a.text_stroke_color != b.text_stroke_color || a.text_fill_color != b.text_fill_color || a.text_stroke_current != b.text_stroke_current || a.text_fill_current != b.text_fill_current || a.paint_order != b.paint_order;
+	return ((a.clip_box != b.clip_box || a.mask_box != b.mask_box) && (!(a.clip().clip_rect == b.clip().clip_rect) || !(a.clip().clip_path == b.clip().clip_path) || !(a.mask().box_reflect == b.mask().box_reflect))) || !same_layers(a.mask().mask_image, b.mask().mask_image) || !same(a.mask().mask_position, b.mask().mask_position) || !same(a.mask().mask_size, b.mask().mask_size) || !same(a.mask().mask_repeat, b.mask().mask_repeat) || !same(a.mask().mask_origin, b.mask().mask_origin) || !same(a.mask().mask_clip, b.mask().mask_clip) || !same(a.mask().mask_composite, b.mask().mask_composite) || !same(a.mask().mask_mode, b.mask().mask_mode) || a.mask().mask_type != b.mask().mask_type || (a.mask_box != b.mask_box && (a.mask().mask_border_mode != b.mask().mask_border_mode || !(a.mask().mask_border == b.mask().mask_border) || !same_layer(a.mask().mask_border_source, b.mask().mask_border_source))) || a.text_stroke_width != b.text_stroke_width || a.text_stroke_color != b.text_stroke_color || a.text_fill_color != b.text_fill_color || a.text_stroke_current != b.text_stroke_current || a.text_fill_current != b.text_fill_current || a.paint_order != b.paint_order;
 }
 
 // getComputedStyle for them. False when p is not one.
@@ -1198,10 +1198,10 @@ bool css_serialize_masking_property(CssProp p, const ComputedStyle &s, String &r
 	Vector<String> parts;
 	switch (p) {
 		case CSS_PROP_CLIP_PATH:
-			r_out = s.rare().clip_path_synthetic ? String("none") : css_serialize_clip_path(s.rare().clip_path);
+			r_out = s.clip().clip_path_synthetic ? String("none") : css_serialize_clip_path(s.clip().clip_path);
 			return true;
 		case CSS_PROP_CLIP: {
-			const ClipRect &c = s.rare().clip_rect;
+			const ClipRect &c = s.clip().clip_rect;
 			if (!c.set) {
 				r_out = "auto";
 				return true;
@@ -1214,13 +1214,13 @@ bool css_serialize_masking_property(CssProp p, const ComputedStyle &s, String &r
 			return true;
 		}
 		case CSS_PROP__WEBKIT_BOX_REFLECT:
-			r_out = css_serialize_box_reflect(s.rare().box_reflect, p_reflect_image);
+			r_out = css_serialize_box_reflect(s.mask().box_reflect, p_reflect_image);
 			return true;
 		case CSS_PROP_MASK_IMAGE:
 			r_out = join(p_mask_images, "none");
 			return true;
 		case CSS_PROP_MASK_POSITION:
-			for (const MaskPosition &m : s.mask_position) {
+			for (const MaskPosition &m : s.mask().mask_position) {
 				// A zero is the initial 0%: the two spellings parse to the same Length.
 				auto text = [](const Length &l) { return (l.kind == Length::FIXED && l.px == 0.0f && l.percent == 0.0f && l.calc.is_null()) ? String("0%") : css_serialize_length(l); };
 				parts.push_back(text(m.v[0]) + " " + text(m.v[1]));
@@ -1228,39 +1228,39 @@ bool css_serialize_masking_property(CssProp p, const ComputedStyle &s, String &r
 			r_out = join(parts, "0% 0%");
 			return true;
 		case CSS_PROP_MASK_SIZE:
-			for (const MaskSize &m : s.mask_size) {
+			for (const MaskSize &m : s.mask().mask_size) {
 				parts.push_back(m.keyword == 1 ? String("cover") : (m.keyword == 2 ? String("contain") : css_serialize_length(m.v[0]) + (m.v[1].kind == Length::AUTO ? String() : " " + css_serialize_length(m.v[1]))));
 			}
 			r_out = join(parts, "auto");
 			return true;
 		case CSS_PROP_MASK_REPEAT:
-			for (const MaskRepeat &m : s.mask_repeat) {
+			for (const MaskRepeat &m : s.mask().mask_repeat) {
 				static const char *names[] = { "repeat", "no-repeat", "space", "round" };
 				parts.push_back(m.x == m.y ? String(names[m.x & 3]) : String(names[m.x & 3]) + " " + names[m.y & 3]);
 			}
 			r_out = join(parts, "repeat");
 			return true;
 		case CSS_PROP_MASK_ORIGIN:
-			for (uint8_t b : s.mask_origin) {
+			for (uint8_t b : s.mask().mask_origin) {
 				parts.push_back(boxes[b % 5]);
 			}
 			r_out = join(parts, "border-box");
 			return true;
 		case CSS_PROP_MASK_CLIP:
-			for (uint8_t b : s.mask_clip) {
+			for (uint8_t b : s.mask().mask_clip) {
 				parts.push_back(boxes[b % 5]);
 			}
 			r_out = join(parts, "border-box");
 			return true;
 		case CSS_PROP_MASK_COMPOSITE:
-			for (uint8_t b : s.mask_composite) {
+			for (uint8_t b : s.mask().mask_composite) {
 				static const char *names[] = { "add", "subtract", "intersect", "exclude" };
 				parts.push_back(names[b & 3]);
 			}
 			r_out = join(parts, "add");
 			return true;
 		case CSS_PROP_MASK_MODE:
-			for (uint8_t b : s.mask_mode) {
+			for (uint8_t b : s.mask().mask_mode) {
 				static const char *names[] = { "match-source", "alpha", "luminance" };
 				parts.push_back(names[b % 3]);
 			}
@@ -1270,22 +1270,22 @@ bool css_serialize_masking_property(CssProp p, const ComputedStyle &s, String &r
 			r_out = p_mask_border_source.is_empty() ? String("none") : p_mask_border_source;
 			return true;
 		case CSS_PROP_MASK_BORDER_SLICE:
-			r_out = box_image_slice_text(s.rare().mask_border.slice);
+			r_out = box_image_slice_text(s.mask().mask_border.slice);
 			return true;
 		case CSS_PROP_MASK_BORDER_WIDTH:
-			r_out = box_image_edges_text(s.rare().mask_border.width);
+			r_out = box_image_edges_text(s.mask().mask_border.width);
 			return true;
 		case CSS_PROP_MASK_BORDER_OUTSET:
-			r_out = box_image_edges_text(s.rare().mask_border.outset);
+			r_out = box_image_edges_text(s.mask().mask_border.outset);
 			return true;
 		case CSS_PROP_MASK_BORDER_REPEAT:
-			r_out = box_image_repeat_text(s.rare().mask_border);
+			r_out = box_image_repeat_text(s.mask().mask_border);
 			return true;
 		case CSS_PROP_MASK_BORDER_MODE:
-			r_out = s.rare().mask_border_mode == 1 ? "luminance" : "alpha";
+			r_out = s.mask().mask_border_mode == 1 ? "luminance" : "alpha";
 			return true;
 		case CSS_PROP_MASK_TYPE:
-			r_out = s.mask_type == 1 ? "alpha" : "luminance";
+			r_out = s.mask().mask_type == 1 ? "alpha" : "luminance";
 			return true;
 		case CSS_PROP__WEBKIT_TEXT_STROKE_WIDTH:
 			r_out = css_serialize_length(Length::make_px(s.text_stroke_width));
@@ -1306,7 +1306,7 @@ bool css_serialize_masking_property(CssProp p, const ComputedStyle &s, String &r
 
 // mask-position between two styles with the same number of layers: each layer's position blends.
 bool css_lerp_mask_position(const ComputedStyle &p_a, const ComputedStyle &p_b, double p_t, ComputedStyle &r_out) {
-	Vector<MaskPosition> a = p_a.mask_position, b = p_b.mask_position;
+	Vector<MaskPosition> a = p_a.mask().mask_position, b = p_b.mask().mask_position;
 	if (a.is_empty()) {
 		a.push_back(MaskPosition()); // the initial value, 0% 0%
 	}
@@ -1316,12 +1316,12 @@ bool css_lerp_mask_position(const ComputedStyle &p_a, const ComputedStyle &p_b, 
 	if (a.size() != b.size()) {
 		return false;
 	}
-	r_out.mask_position.clear();
+	r_out.set_rare(&mask_record::mask_position, Vector<MaskPosition>());
 	for (int i = 0; i < a.size(); i++) {
 		MaskPosition m;
 		m.v[0] = css_lerp_length(a[i].v[0], b[i].v[0], p_t);
 		m.v[1] = css_lerp_length(a[i].v[1], b[i].v[1], p_t);
-		r_out.mask_position.push_back(m);
+		r_out.mask_mut().mask_position.push_back(m);
 	}
 	return true;
 }

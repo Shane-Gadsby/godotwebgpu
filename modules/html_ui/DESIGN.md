@@ -170,10 +170,10 @@ not committed), and the rest is a hand-written case that the row points at with 
 build with a message that names it, so there is no parallel `switch` to forget.
 
 - `fields`: the `ComputedStyle` members the property writes, as C++ expressions (`"position"`, `"inset[0]"`, `"sound[ComputedStyle::SOUND_HOVER]"`).
-  `"rare": true` says they are `RareStyle` members (read through `rare()`, written with `set_rare()`).
+  `"rare": "<accessor>"` says they are members of one of the style records (`"grid"`: read through `grid()`, written with `set_rare()`).
 - `copy`: `css_copy_property()`, what `inherit`, `initial`, `unset` and an animation do. `"plain"` is `to.f = from.f` for every field;
   `"stretch:STRETCH_WIDTH"` is a plain copy of a size that may be `stretch` and the bit that says so; `"custom"` is a case in the switch of
-  `css_copy_property()` (a colour that is `currentColor` when copied from the initial style, a property of the bit-packed `RareStyle` arrays).
+  `css_copy_property()` (a colour that is `currentColor` when copied from the initial style, a property of the bit-packed arrays of a record).
 - `diff`: what a change to the fields is for `css_diff_styles()`: `layout`, `geometry` (a layout change that moves a size and nothing the
   boxes are made from; also what `css_property_is_geometry()` says), `paint`, `moved` (a transform's) or `other`. `"custom"` is a line
   or a block in `css_diff_styles()`, which also holds the fields no single property owns (`lang`, `decorations_above`, the overflow
@@ -889,13 +889,18 @@ views. `MediaProvider` gained `is_lottie`, `get_lottie_texture(node, px)` and `m
 `fit_object` size times `raster_scale`, capped at 8 M px. Cost: +127 KB wasm (55 KB in the zip). Not done: offscreen culling (a
 playing animation redraws while its box exists), dotLottie zips, expressions, text layers.
 
-## The rare record of a computed style (task 682)
+## The records of a computed style (tasks 682 and 683)
 
-`ComputedStyle::rare_box` is a `Ref<RareStyleBox>` holding what almost no element sets: `clip-path`, the mask border, `-webkit-box-reflect`,
-`border-image-*`, `list-style-image` (inherited) and the marker box's `generated_gradient`. It is null while all of them are initial,
-copy-on-write through `rare_mut()`, read through `rare()` (a static default when null), written by `set_rare(&RareStyle::member, value)`
-(an initial value into a style with no record writes nothing, so `border:` and `list-style:` make none). `sizeof(ComputedStyle)` 6,168 to 3,216.
-`css_diff_styles()` skips the record when two styles hold the same one.
+The members few elements set are kept out of `ComputedStyle` in records of the ones that are set together (`HTML_STYLE_RECORDS` in
+`style/computed_style.h`): `inherited_ui`, `inherited_text`, `svg` (these three inherit, so a child takes its parent's box), `grid` (with
+multi-column), `transform3d`, `game`, `scroll_anchor`, `clip`, `mask`, `effects` and `misc`; `motion_box` (below) follows the same
+pattern. A record's box is null while all its members are initial. It is read through `<accessor>()` (a static default when null) and
+written through `set_rare()` or `set_rare_at()` (an initial value into a style with no record writes nothing, so `border:` and
+`list-style:` make none) or through `<accessor>_mut()`, which copies a shared record first. `css_diff_styles()` skips a record that two
+styles share. An element that sets one member pays for its record only. `sizeof(ComputedStyle)` 3,080 to 1,688 on 64-bit.
+
+Kept inline although few set them: what every box reads (`max_width`, `max_height`), one and two byte members, the transition, animation
+and background layers, and the column rule (the initial style sets it and `finalize` writes it on every style).
 
 ## Motion path and binding leftovers (tasks 250, 251)
 
@@ -1242,7 +1247,7 @@ On the web a file input opens the browser's chooser through `library_godot_html_
 
 `paint/css_shader.*` loads a `.gdshader` once per path (gate-checked, `ShaderLanguage`-validated, uniforms reflected, TIME and `html_pointer`/`html_hover` detected) and builds `MaterialSpec::params` from `shader()` arguments, `-godot-shader-params` and `--shader-*` custom properties. A `shader()` background is `PAINT_SHADER_IMAGE` ops (one per tile, under a clip group when the area is rounded or cut), drawn by a leaf `Node::SHADER` whose uniforms are updated in place (`MaterialSpec::params_hash` is the spec's `extra`). A shader filter is the existing `-godot-material` layer, and must be the only function in its `filter` list. `DisplayList::uses_pointer`, `uses_time` and `shaders` feed `HtmlView` (pointer rebuilds, shader `changed` repaints) and `HtmlView3D` (TIME redraw). `css_diff_styles` reports a `--shader-*` custom-property change as paint. Unregistered `--shader-*` properties animate typed (`implicit_shader_syntax`: number list, length list, percentage list, then colour). `-godot-material` and `filter: url()` now compile-validate the shader and skip it on failure, and params that name no uniform are dropped. Not accepted in `mask-image`, `border-image-source`, `list-style-image` or `backdrop-filter`.
 
-**`-godot-outline` and `-godot-effect` (task 661).** `-godot-outline: <width> <colour>` is `RareStyle::godot_outline` (inherited, anim kind `godot-outline`: width and colour blend, none grows from a ring of no width in the other side's colour at alpha 0; the colour is a currentcolor flag until paint). The display list builder turns it into a text stroke of twice the width under the fill (`stroke_first`) for glyphs and, in `emit_fitted_image()`, into silhouette ops (the task 548 ones) at points on a ring round a raster picture, which is why it needs no group and none of `plan_img_shadows()`'s conditions. `-godot-effect` is a shorthand (`expand_godoteffect()` in `style/style_shorthand.cpp`) for `-godot-material: url(html-effect:<name>)`, the uniforms as `-godot-shader-params` and the room as `-godot-material-margin`; `css_value_parse.cpp` leaves an `html-effect:` url unresolved and `html_ui_load_css_shader()` builds the shader from `paint/css_effects.cpp` (not a file, so a sandboxed page may use it; listed for the web export's shader bake by `html_ui_effect_shader_codes()`). Everything after that is the `-godot-material` layer: the uniforms animate as `-godot-shader-params` do.
+**`-godot-outline` and `-godot-effect` (task 661).** `-godot-outline: <width> <colour>` is `InheritedUiStyle::godot_outline` (inherited, anim kind `godot-outline`: width and colour blend, none grows from a ring of no width in the other side's colour at alpha 0; the colour is a currentcolor flag until paint). The display list builder turns it into a text stroke of twice the width under the fill (`stroke_first`) for glyphs and, in `emit_fitted_image()`, into silhouette ops (the task 548 ones) at points on a ring round a raster picture, which is why it needs no group and none of `plan_img_shadows()`'s conditions. `-godot-effect` is a shorthand (`expand_godoteffect()` in `style/style_shorthand.cpp`) for `-godot-material: url(html-effect:<name>)`, the uniforms as `-godot-shader-params` and the room as `-godot-material-margin`; `css_value_parse.cpp` leaves an `html-effect:` url unresolved and `html_ui_load_css_shader()` builds the shader from `paint/css_effects.cpp` (not a file, so a sandboxed page may use it; listed for the web export's shader bake by `html_ui_effect_shader_codes()`). Everything after that is the `-godot-material` layer: the uniforms animate as `-godot-shader-params` do.
 
 ## The code editor (task 274)
 

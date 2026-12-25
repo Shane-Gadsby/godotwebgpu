@@ -123,8 +123,8 @@ struct Walk {
 		}
 		for (const BoxId top : it->value) {
 			const ComputedStyle *cs = top < tree.boxes.size() ? tree.boxes[top].style : nullptr;
-			const bool nested = cs && cs->typewriter_interval > 0.0f && root_node != INVALID_NODE;
-			const bool effect = cs && cs->typewriter_interval <= 0.0f && cs->text_effect.is_valid() && root_node != INVALID_NODE && nested_depth == 0;
+			const bool nested = cs && cs->game().typewriter_interval > 0.0f && root_node != INVALID_NODE;
+			const bool effect = cs && cs->game().typewriter_interval <= 0.0f && cs->game().text_effect.is_valid() && root_node != INVALID_NODE && nested_depth == 0;
 			const int start = chars;
 			if (nested) {
 				nested_depth++;
@@ -240,7 +240,7 @@ struct Walk {
 		link.base_char = chars;
 		link.base_word = words;
 		info->links.push_back(link);
-		const float speed = b.style ? MAX(b.style->typewriter_speed, 0.01f) : 1.0f;
+		const float speed = b.style ? MAX(b.style->inherited_ui().typewriter_speed, 0.01f) : 1.0f;
 		const int text_base = text.length();
 		const int box_ordinal = box_order.size();
 		for (int k = 0; k < g; k++) {
@@ -295,8 +295,8 @@ struct Walk {
 				// An element with a typewriter of its own is typed by it, when this one gets to it.
 				NodeBoxMap::ConstIterator cb = tree.node_to_box.find(c);
 				const ComputedStyle *cs = cb && cb->value < tree.boxes.size() ? tree.boxes[cb->value].style : nullptr;
-				const bool nested = cs && cs->typewriter_interval > 0.0f && root_node != INVALID_NODE;
-				const bool effect = cs && cs->typewriter_interval <= 0.0f && cs->text_effect.is_valid() && root_node != INVALID_NODE && nested_depth == 0;
+				const bool nested = cs && cs->game().typewriter_interval > 0.0f && root_node != INVALID_NODE;
+				const bool effect = cs && cs->game().typewriter_interval <= 0.0f && cs->game().text_effect.is_valid() && root_node != INVALID_NODE && nested_depth == 0;
 				const int start = chars;
 				if (nested) {
 					nested_depth++;
@@ -340,13 +340,13 @@ void TextFx::_read_style(HtmlView &p_view, NodeId p_node, Root &r_root, bool &r_
 	}
 	const bool was_typewriter = r_root.typewriter;
 	const String old_source = r_root.program.is_valid() ? r_root.program->source : String();
-	const String new_source = st->text_effect.is_valid() ? st->text_effect->source : String();
-	const bool changed = old_source != new_source || r_root.interval != st->typewriter_interval || r_root.unit != st->typewriter_unit || !(r_root.pauses == st->typewriter_pauses);
-	r_root.program = st->text_effect;
-	r_root.interval = st->typewriter_interval;
-	r_root.unit = st->typewriter_unit;
-	r_root.pauses = st->typewriter_pauses;
-	r_root.typewriter = st->typewriter_interval > 0.0f;
+	const String new_source = st->game().text_effect.is_valid() ? st->game().text_effect->source : String();
+	const bool changed = old_source != new_source || r_root.interval != st->game().typewriter_interval || r_root.unit != st->game().typewriter_unit || !(r_root.pauses == st->game().typewriter_pauses);
+	r_root.program = st->game().text_effect;
+	r_root.interval = st->game().typewriter_interval;
+	r_root.unit = st->game().typewriter_unit;
+	r_root.pauses = st->game().typewriter_pauses;
+	r_root.typewriter = st->game().typewriter_interval > 0.0f;
 	if (changed && r_root.program.is_valid()) {
 		// A script effect nothing registered: the page and the line of the element that asks for it, and how to register it (task 646).
 		for (const TextFxEffect &e : r_root.program->effects) {
@@ -662,7 +662,7 @@ const TextFxFrame *TextFx::sync(HtmlView &p_view, bool p_laid_out, bool p_change
 		if (b.node == INVALID_NODE || b.type == BOX_TEXT || !b.style) {
 			continue;
 		}
-		if (!b.style->text_effect.is_valid() && b.style->typewriter_interval <= 0.0f) {
+		if (!b.style->game().text_effect.is_valid() && b.style->game().typewriter_interval <= 0.0f) {
 			continue;
 		}
 		if (!p_view.dom.is_alive(b.node) || p_view.dom.get(b.node).type != NODE_ELEMENT) {
