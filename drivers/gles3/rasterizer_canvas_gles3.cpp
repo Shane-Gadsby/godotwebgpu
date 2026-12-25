@@ -1902,7 +1902,116 @@ void RasterizerCanvasGLES3::light_set_use_shadow(RID p_rid, bool p_enable) {
 	cl->shadow.enabled = p_enable;
 }
 
-void RasterizerCanvasGLES3::light_update_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_near, float p_far, LightOccluderInstance *p_occluders, const Rect2 &p_light_rect) {
+bool RasterizerCanvasGLES3::ShadowDraw::operator!=(const ShadowDraw &p_other) const {
+	for (int i = 0; i < 6; i++) {
+		if (modelview[i] != p_other.modelview[i]) {
+			return true;
+		}
+	}
+	return shape_version != p_other.shape_version || vertex_array != p_other.vertex_array || index_count != p_other.index_count || cull_mode != p_other.cull_mode || quadrants != p_other.quadrants;
+}
+
+RasterizerCanvasGLES3::ShadowDraw RasterizerCanvasGLES3::_shadow_draw(const OccluderPolygon &p_polygon, const Transform2D &p_modelview) const {
+	ShadowDraw draw;
+	draw.shape_version = p_polygon.shape_version;
+	draw.modelview[0] = p_modelview.columns[0][0];
+	draw.modelview[1] = p_modelview.columns[1][0];
+	draw.modelview[2] = p_modelview.columns[2][0];
+	draw.modelview[3] = p_modelview.columns[0][1];
+	draw.modelview[4] = p_modelview.columns[1][1];
+	draw.modelview[5] = p_modelview.columns[2][1];
+	draw.vertex_array = p_polygon.vertex_array;
+	draw.index_count = 3 * p_polygon.line_point_count;
+	draw.cull_mode = p_polygon.cull_mode;
+	return draw;
+}
+
+bool RasterizerCanvasGLES3::_shadow_row_is_current(uint32_t p_row, bool p_directional, float p_range0, float p_range1) const {
+	if (p_row >= shadow_render.rows.size()) {
+		return false;
+	}
+	const ShadowRow &row = shadow_render.rows[p_row];
+	if (!row.valid || row.directional != p_directional || row.range[0] != p_range0 || row.range[1] != p_range1 || row.draws.size() != shadow_render.draws.size()) {
+		return false;
+	}
+	for (uint32_t i = 0; i < row.draws.size(); i++) {
+		if (row.draws[i] != shadow_render.draws[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void RasterizerCanvasGLES3::_shadow_row_drawn(uint32_t p_row, bool p_directional, float p_range0, float p_range1) {
+	if (p_row >= shadow_render.rows.size()) {
+		return;
+	}
+	ShadowRow &row = shadow_render.rows[p_row];
+	row.valid = true;
+	row.directional = p_directional;
+	row.range[0] = p_range0;
+	row.range[1] = p_range1;
+	row.draws = shadow_render.draws;
+}
+
+void RasterizerCanvasGLES3::_shadow_draw_occluder(const ShadowDraw &p_draw, RSE::CanvasOccluderPolygonCullMode &r_cull_mode, CanvasOcclusionShaderGLES3::ShaderVariant p_variant) {
+	shadow_render.shader.version_set_uniform(CanvasOcclusionShaderGLES3::MODELVIEW1, p_draw.modelview[0], p_draw.modelview[1], 0, p_draw.modelview[2], shadow_render.shader_version, p_variant);
+	shadow_render.shader.version_set_uniform(CanvasOcclusionShaderGLES3::MODELVIEW2, p_draw.modelview[3], p_draw.modelview[4], 0, p_draw.modelview[5], shadow_render.shader_version, p_variant);
+
+	if (p_draw.cull_mode != r_cull_mode) {
+		if (p_draw.cull_mode == RSE::CANVAS_OCCLUDER_POLYGON_CULL_DISABLED) {
+			glDisable(GL_CULL_FACE);
+		} else {
+			if (r_cull_mode == RSE::CANVAS_OCCLUDER_POLYGON_CULL_DISABLED) {
+				// Last time was disabled, so enable and set proper face.
+				glEnable(GL_CULL_FACE);
+			}
+			glCullFace(p_draw.cull_mode == RSE::CANVAS_OCCLUDER_POLYGON_CULL_CLOCKWISE ? GL_FRONT : GL_BACK);
+		}
+		r_cull_mode = p_draw.cull_mode;
+	}
+
+	glBindVertexArray(p_draw.vertex_array);
+	glDrawElements(GL_TRIANGLES, p_draw.index_count, GL_UNSIGNED_SHORT, nullptr);
+}
+
+// The quarters of a point light's shadow map that a box around an occluder, in the light's space, can show in: each quarter is
+// a 90 degree view from the light along one axis, between near and far. What is outside all four would be clipped away.
+static uint32_t _shadow_quadrants(const Vector2 *p_corners, float p_near, float p_far, float p_slack) {
+	static const Vector2 directions[4] = { Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1) };
+	uint32_t quadrants = 0;
+	for (int i = 0; i < 4; i++) {
+		int behind = 0;
+		int beyond = 0;
+		int left = 0;
+		int right = 0;
+		for (int j = 0; j < 4; j++) {
+			float forward = directions[i].dot(p_corners[j]);
+			float side = directions[i].cross(p_corners[j]);
+			behind += forward < p_near - p_slack;
+			beyond += forward > p_far + p_slack;
+			left += side > forward + p_slack;
+			right += -side > forward + p_slack;
+		}
+		if (behind < 4 && beyond < 4 && left < 4 && right < 4) {
+			quadrants |= 1 << i;
+		}
+	}
+	return quadrants;
+}
+
+void RasterizerCanvasGLES3::light_shadow_reserve(int p_rows) {
+	// The atlas only grows, so that viewports with different numbers of lights do not make it again each frame.
+	uint32_t rows = MIN(Math::next_power_of_2(uint32_t(MAX(p_rows, 1))), uint32_t(data.max_lights_per_render));
+	if (rows <= shadow_render.rows.size()) {
+		return;
+	}
+	_free_shadow_atlas();
+	shadow_render.rows.resize(rows);
+	_update_shadow_atlas();
+}
+
+void RasterizerCanvasGLES3::light_update_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_near, float p_far, LightOccluderInstance *p_occluders, const Rect2 &p_light_rect, float p_filter_reach) {
 	GLES3::Config *config = GLES3::Config::get_singleton();
 
 	CanvasLight *cl = canvas_light_owner.get_or_null(p_rid);
@@ -1911,7 +2020,60 @@ void RasterizerCanvasGLES3::light_update_shadow(RID p_rid, int p_shadow_index, c
 	_update_shadow_atlas();
 
 	cl->shadow.z_far = p_far;
-	cl->shadow.y_offset = float(p_shadow_index * 2 + 1) / float(data.max_lights_per_render * 2);
+	cl->shadow.y_offset = float(p_shadow_index * 2 + 1) / float(MAX(shadow_render.rows.size(), 1u) * 2);
+
+	// The part of the light's space a lit pixel's shadow can come from: the light's rectangle, the light itself (an occluder
+	// between them shades the rectangle when the texture is offset) and as far to the sides as the shadow filter reads (a
+	// quarter of the map covers 2 units of side over forward in a quarter of its width).
+	// Forward+ and Mobile draw what meets the rectangle. What is dropped here only ever changed the linear blend of a texel
+	// at the edge of a nearer shadow.
+	const float slack = p_far * 0.001;
+	Rect2 reached;
+	if (p_filter_reach >= 0) {
+		reached = p_light_xform.xform(p_light_rect).expand(Vector2()).grow(p_far * 8.0 * p_filter_reach / state.shadow_texture_size + slack);
+	}
+
+	shadow_render.draws.clear();
+	for (LightOccluderInstance *instance = p_occluders; instance; instance = instance->next) {
+		OccluderPolygon *co = occluder_polygon_owner.get_or_null(instance->occluder);
+
+		if (!co || co->vertex_array == 0 || !(p_light_mask & instance->light_mask)) {
+			continue;
+		}
+
+		Transform2D modelview = p_light_xform * instance->xform_cache;
+		const Rect2 &aabb = instance->aabb_cache;
+		const Vector2 corners[4] = {
+			modelview.xform(aabb.position),
+			modelview.xform(aabb.position + Vector2(aabb.size.x, 0)),
+			modelview.xform(aabb.position + aabb.size),
+			modelview.xform(aabb.position + Vector2(0, aabb.size.y)),
+		};
+		if (p_filter_reach >= 0) {
+			Rect2 bounds(corners[0], Size2());
+			for (int i = 1; i < 4; i++) {
+				bounds.expand_to(corners[i]);
+			}
+			if (!reached.intersects(bounds, true)) {
+				continue;
+			}
+		}
+		uint32_t quadrants = _shadow_quadrants(corners, p_near, p_far, slack);
+		if (quadrants == 0) {
+			continue;
+		}
+
+		ShadowDraw draw = _shadow_draw(*co, modelview);
+		draw.quadrants = quadrants;
+		shadow_render.draws.push_back(draw);
+	}
+
+	if (_shadow_row_is_current(p_shadow_index, false, p_near, p_far)) {
+		return;
+	}
+	if (uint32_t(p_shadow_index) < shadow_render.rows.size()) {
+		shadow_render.rows[p_shadow_index].valid = false;
+	}
 
 	glBindFramebuffer(GL_FRAMEBUFFER, state.shadow_fb);
 	glViewport(0, p_shadow_index * 2, state.shadow_texture_size, 2);
@@ -1968,53 +2130,33 @@ void RasterizerCanvasGLES3::light_update_shadow(RID p_rid, int p_shadow_index, c
 	};
 
 	for (int i = 0; i < 4; i++) {
-		glViewport((state.shadow_texture_size / 4) * i, p_shadow_index * 2, (state.shadow_texture_size / 4), 2);
-
-		shadow_render.shader.version_set_uniform(CanvasOcclusionShaderGLES3::PROJECTION, projections[i], shadow_render.shader_version, variant);
-
-		static const Vector2 directions[4] = { Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1) };
-		shadow_render.shader.version_set_uniform(CanvasOcclusionShaderGLES3::DIRECTION, directions[i].x, directions[i].y, shadow_render.shader_version, variant);
-		shadow_render.shader.version_set_uniform(CanvasOcclusionShaderGLES3::Z_FAR, p_far, shadow_render.shader_version, variant);
-
-		LightOccluderInstance *instance = p_occluders;
-
-		while (instance) {
-			OccluderPolygon *co = occluder_polygon_owner.get_or_null(instance->occluder);
-
-			if (!co || co->vertex_array == 0 || !(p_light_mask & instance->light_mask)) {
-				instance = instance->next;
+		bool quadrant_set = false;
+		for (const ShadowDraw &draw : shadow_render.draws) {
+			if (!(draw.quadrants & (1 << i))) {
 				continue;
 			}
+			if (!quadrant_set) {
+				quadrant_set = true;
+				glViewport((state.shadow_texture_size / 4) * i, p_shadow_index * 2, (state.shadow_texture_size / 4), 2);
 
-			Transform2D modelview = p_light_xform * instance->xform_cache;
-			shadow_render.shader.version_set_uniform(CanvasOcclusionShaderGLES3::MODELVIEW1, modelview.columns[0][0], modelview.columns[1][0], 0, modelview.columns[2][0], shadow_render.shader_version, variant);
-			shadow_render.shader.version_set_uniform(CanvasOcclusionShaderGLES3::MODELVIEW2, modelview.columns[0][1], modelview.columns[1][1], 0, modelview.columns[2][1], shadow_render.shader_version, variant);
+				shadow_render.shader.version_set_uniform(CanvasOcclusionShaderGLES3::PROJECTION, projections[i], shadow_render.shader_version, variant);
 
-			if (co->cull_mode != cull_mode) {
-				if (co->cull_mode == RSE::CANVAS_OCCLUDER_POLYGON_CULL_DISABLED) {
-					glDisable(GL_CULL_FACE);
-				} else {
-					if (cull_mode == RSE::CANVAS_OCCLUDER_POLYGON_CULL_DISABLED) {
-						// Last time was disabled, so enable and set proper face.
-						glEnable(GL_CULL_FACE);
-					}
-					glCullFace(co->cull_mode == RSE::CANVAS_OCCLUDER_POLYGON_CULL_CLOCKWISE ? GL_FRONT : GL_BACK);
-				}
-				cull_mode = co->cull_mode;
+				static const Vector2 directions[4] = { Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1) };
+				shadow_render.shader.version_set_uniform(CanvasOcclusionShaderGLES3::DIRECTION, directions[i].x, directions[i].y, shadow_render.shader_version, variant);
+				shadow_render.shader.version_set_uniform(CanvasOcclusionShaderGLES3::Z_FAR, p_far, shadow_render.shader_version, variant);
 			}
-
-			glBindVertexArray(co->vertex_array);
-			glDrawElements(GL_TRIANGLES, 3 * co->line_point_count, GL_UNSIGNED_SHORT, nullptr);
-
-			instance = instance->next;
+			_shadow_draw_occluder(draw, cull_mode, variant);
 		}
 	}
+
+	_shadow_row_drawn(p_shadow_index, false, p_near, p_far);
 
 	glBindVertexArray(0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 	glDepthMask(GL_FALSE);
 	glDisable(GL_DEPTH_TEST);
 	glDisable(GL_SCISSOR_TEST);
+	glDisable(GL_CULL_FACE);
 }
 
 void RasterizerCanvasGLES3::light_update_directional_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_cull_distance, const Rect2 &p_clip_rect, LightOccluderInstance *p_occluders) {
@@ -2036,7 +2178,7 @@ void RasterizerCanvasGLES3::light_update_directional_shadow(RID p_rid, int p_sha
 	float half_size = p_clip_rect.size.length() * 0.5; //shadow length, must keep this no matter the angle
 
 	cl->shadow.z_far = distance;
-	cl->shadow.y_offset = float(p_shadow_index * 2 + 1) / float(data.max_lights_per_render * 2);
+	cl->shadow.y_offset = float(p_shadow_index * 2 + 1) / float(MAX(shadow_render.rows.size(), 1u) * 2);
 
 	Transform2D to_light_xform;
 
@@ -2045,6 +2187,30 @@ void RasterizerCanvasGLES3::light_update_directional_shadow(RID p_rid, int p_sha
 	to_light_xform[0] = -light_dir.orthogonal();
 
 	to_light_xform.invert();
+
+	Transform2D to_shadow;
+	to_shadow.columns[0].x = 1.0 / -(half_size * 2.0);
+	to_shadow.columns[2].x = 0.5;
+
+	cl->shadow.directional_xform = to_shadow * to_light_xform;
+
+	shadow_render.draws.clear();
+	for (LightOccluderInstance *instance = p_occluders; instance; instance = instance->next) {
+		OccluderPolygon *co = occluder_polygon_owner.get_or_null(instance->occluder);
+
+		if (!co || co->vertex_array == 0 || !(p_light_mask & instance->light_mask)) {
+			continue;
+		}
+
+		shadow_render.draws.push_back(_shadow_draw(*co, to_light_xform * instance->xform_cache));
+	}
+
+	if (_shadow_row_is_current(p_shadow_index, true, half_size, distance)) {
+		return;
+	}
+	if (uint32_t(p_shadow_index) < shadow_render.rows.size()) {
+		shadow_render.rows[p_shadow_index].valid = false;
+	}
 
 	glBindFramebuffer(GL_FRAMEBUFFER, state.shadow_fb);
 	glViewport(0, p_shadow_index * 2, state.shadow_texture_size, 2);
@@ -2079,44 +2245,11 @@ void RasterizerCanvasGLES3::light_update_directional_shadow(RID p_rid, int p_sha
 	shadow_render.shader.version_set_uniform(CanvasOcclusionShaderGLES3::DIRECTION, 0.0, 1.0, shadow_render.shader_version, variant);
 	shadow_render.shader.version_set_uniform(CanvasOcclusionShaderGLES3::Z_FAR, distance, shadow_render.shader_version, variant);
 
-	LightOccluderInstance *instance = p_occluders;
-
-	while (instance) {
-		OccluderPolygon *co = occluder_polygon_owner.get_or_null(instance->occluder);
-
-		if (!co || co->vertex_array == 0 || !(p_light_mask & instance->light_mask)) {
-			instance = instance->next;
-			continue;
-		}
-
-		Transform2D modelview = to_light_xform * instance->xform_cache;
-		shadow_render.shader.version_set_uniform(CanvasOcclusionShaderGLES3::MODELVIEW1, modelview.columns[0][0], modelview.columns[1][0], 0, modelview.columns[2][0], shadow_render.shader_version, variant);
-		shadow_render.shader.version_set_uniform(CanvasOcclusionShaderGLES3::MODELVIEW2, modelview.columns[0][1], modelview.columns[1][1], 0, modelview.columns[2][1], shadow_render.shader_version, variant);
-
-		if (co->cull_mode != cull_mode) {
-			if (co->cull_mode == RSE::CANVAS_OCCLUDER_POLYGON_CULL_DISABLED) {
-				glDisable(GL_CULL_FACE);
-			} else {
-				if (cull_mode == RSE::CANVAS_OCCLUDER_POLYGON_CULL_DISABLED) {
-					// Last time was disabled, so enable and set proper face.
-					glEnable(GL_CULL_FACE);
-				}
-				glCullFace(co->cull_mode == RSE::CANVAS_OCCLUDER_POLYGON_CULL_CLOCKWISE ? GL_FRONT : GL_BACK);
-			}
-			cull_mode = co->cull_mode;
-		}
-
-		glBindVertexArray(co->vertex_array);
-		glDrawElements(GL_TRIANGLES, 3 * co->line_point_count, GL_UNSIGNED_SHORT, nullptr);
-
-		instance = instance->next;
+	for (const ShadowDraw &draw : shadow_render.draws) {
+		_shadow_draw_occluder(draw, cull_mode, variant);
 	}
 
-	Transform2D to_shadow;
-	to_shadow.columns[0].x = 1.0 / -(half_size * 2.0);
-	to_shadow.columns[2].x = 0.5;
-
-	cl->shadow.directional_xform = to_shadow * to_light_xform;
+	_shadow_row_drawn(p_shadow_index, true, half_size, distance);
 
 	glBindVertexArray(0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
@@ -2126,10 +2259,29 @@ void RasterizerCanvasGLES3::light_update_directional_shadow(RID p_rid, int p_sha
 	glDisable(GL_CULL_FACE);
 }
 
+void RasterizerCanvasGLES3::_free_shadow_atlas() {
+	if (state.shadow_fb != 0) {
+		glDeleteFramebuffers(1, &state.shadow_fb);
+		GLES3::Utilities::get_singleton()->texture_free_data(state.shadow_texture);
+		glDeleteRenderbuffers(1, &state.shadow_depth_buffer);
+		state.shadow_fb = 0;
+		state.shadow_texture = 0;
+		state.shadow_depth_buffer = 0;
+	}
+}
+
 void RasterizerCanvasGLES3::_update_shadow_atlas() {
 	GLES3::Config *config = GLES3::Config::get_singleton();
 
 	if (state.shadow_fb == 0) {
+		if (shadow_render.rows.is_empty()) {
+			shadow_render.rows.resize(1);
+		}
+		for (ShadowRow &row : shadow_render.rows) {
+			row.valid = false;
+		}
+		const int height = shadow_render.rows.size() * 2;
+
 		glActiveTexture(GL_TEXTURE0);
 
 		glGenFramebuffers(1, &state.shadow_fb);
@@ -2137,15 +2289,15 @@ void RasterizerCanvasGLES3::_update_shadow_atlas() {
 
 		glGenRenderbuffers(1, &state.shadow_depth_buffer);
 		glBindRenderbuffer(GL_RENDERBUFFER, state.shadow_depth_buffer);
-		glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, state.shadow_texture_size, data.max_lights_per_render * 2);
+		glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, state.shadow_texture_size, height);
 		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, state.shadow_depth_buffer);
 
 		glGenTextures(1, &state.shadow_texture);
 		glBindTexture(GL_TEXTURE_2D, state.shadow_texture);
 		if (config->float_texture_supported) {
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, state.shadow_texture_size, data.max_lights_per_render * 2, 0, GL_RED, GL_FLOAT, nullptr);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, state.shadow_texture_size, height, 0, GL_RED, GL_FLOAT, nullptr);
 		} else {
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, state.shadow_texture_size, data.max_lights_per_render * 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, state.shadow_texture_size, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 		}
 
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -2166,7 +2318,7 @@ void RasterizerCanvasGLES3::_update_shadow_atlas() {
 			state.shadow_depth_buffer = 0;
 			WARN_PRINT("Could not create CanvasItem shadow atlas, status: " + GLES3::TextureStorage::get_singleton()->get_framebuffer_error(status));
 		}
-		GLES3::Utilities::get_singleton()->texture_allocated_data(state.shadow_texture, state.shadow_texture_size * data.max_lights_per_render * 2 * 4, "2D shadow atlas texture");
+		GLES3::Utilities::get_singleton()->texture_allocated_data(state.shadow_texture, state.shadow_texture_size * height * 4, "2D shadow atlas texture");
 		glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 	}
 }
@@ -2269,6 +2421,8 @@ void RasterizerCanvasGLES3::occluder_polygon_set_shape(RID p_occluder, const Vec
 			}
 		}
 	}
+
+	oc->shape_version = ++shadow_render.shape_versions;
 
 	if (oc->line_point_count != lines.size() && oc->vertex_array != 0) {
 		glDeleteVertexArrays(1, &oc->vertex_array);
@@ -2436,14 +2590,7 @@ void RasterizerCanvasGLES3::set_shadow_texture_size(int p_size) {
 	}
 	state.shadow_texture_size = p_size;
 
-	if (state.shadow_fb != 0) {
-		glDeleteFramebuffers(1, &state.shadow_fb);
-		GLES3::Utilities::get_singleton()->texture_free_data(state.shadow_texture);
-		glDeleteRenderbuffers(1, &state.shadow_depth_buffer);
-		state.shadow_fb = 0;
-		state.shadow_texture = 0;
-		state.shadow_depth_buffer = 0;
-	}
+	_free_shadow_atlas();
 	_update_shadow_atlas();
 }
 
