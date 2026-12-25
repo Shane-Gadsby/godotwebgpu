@@ -1548,11 +1548,78 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 		r_batch_broken = false;
 	}
 
+#ifdef DEBUG_ENABLED
+	if (unlikely(debug_redraw) && p_item->debug_redraw_time > 0.0) {
+		_record_redraw_overlay(p_item, base_transform, r_index, r_batch_broken);
+	}
+#endif
+
 	if (current_clip && reclip) {
 		//will make it re-enable clipping if needed afterwards
 		current_clip = nullptr;
 	}
 }
+
+#ifdef DEBUG_ENABLED
+// One more rect over the item, in a batch of its own. The batch the item left is put back behind it, so the items that
+// follow compare against the state they would have found.
+void RasterizerCanvasGLES3::_record_redraw_overlay(const Item *p_item, const Transform2D &p_transform, uint32_t &r_index, bool &r_batch_broken) {
+	const Batch previous = state.canvas_instance_batches[state.current_batch_index];
+
+	r_batch_broken = false;
+	_new_batch(r_batch_broken);
+	{
+		Batch &batch = state.canvas_instance_batches[state.current_batch_index];
+		batch.command_type = Item::Command::TYPE_RECT;
+		batch.command = nullptr;
+		batch.tex = RID();
+		batch.texture_prepared = false;
+		batch.blend_mode = GLES3::CanvasShaderData::BLEND_MODE_MIX;
+		batch.blend_color = Color();
+		batch.material = RID();
+		batch.material_data = nullptr;
+		batch.vertex_input_mask = RSE::ARRAY_FORMAT_VERTEX | RSE::ARRAY_FORMAT_COLOR | RSE::ARRAY_FORMAT_TEX_UV;
+		batch.specialization = CanvasShaderGLES3::DISABLE_LIGHTING;
+		batch.flags = 0;
+		batch.lights_disabled = true;
+	}
+
+	InstanceData &instance = state.instance_data_array[r_index];
+	memset(&instance, 0, sizeof(InstanceData));
+	Size2 texpixel_size;
+	_prepare_canvas_texture(RID(), state.canvas_instance_batches[state.current_batch_index].filter, state.canvas_instance_batches[state.current_batch_index].repeat, r_index, texpixel_size);
+	_update_transform_2d_to_mat2x3(p_transform, instance.world);
+
+	const Color color = debug_redraw_color;
+	instance.modulation[0] = color.r;
+	instance.modulation[1] = color.g;
+	instance.modulation[2] = color.b;
+	instance.modulation[3] = color.a * float(p_item->debug_redraw_time / debug_redraw_time);
+
+	const Rect2 rect = p_item->get_rect().abs();
+	instance.src_rect[2] = 1.0;
+	instance.src_rect[3] = 1.0;
+	instance.dst_rect[0] = rect.position.x;
+	instance.dst_rect[1] = rect.position.y;
+	instance.dst_rect[2] = rect.size.width;
+	instance.dst_rect[3] = rect.size.height;
+	_add_to_batch(r_index, r_batch_broken);
+
+	r_batch_broken = false;
+	_new_batch(r_batch_broken);
+	Batch &batch = state.canvas_instance_batches[state.current_batch_index];
+	const uint32_t start = batch.start;
+	const uint32_t instance_buffer_index = batch.instance_buffer_index;
+	batch = previous;
+	batch.start = start;
+	batch.instance_buffer_index = instance_buffer_index;
+	batch.instance_count = 0;
+	r_batch_broken = false;
+
+	p_item->debug_redraw_time -= RSG::rasterizer->get_frame_delta_time();
+	RenderingServerDefault::redraw_request();
+}
+#endif // DEBUG_ENABLED
 
 _FORCE_INLINE_ static uint32_t _indices_to_primitives(RSE::PrimitiveType p_primitive, uint32_t p_indices) {
 	static const uint32_t divisor[RSE::PRIMITIVE_MAX] = { 1, 2, 1, 3, 1 };
@@ -3175,12 +3242,14 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 	global_defines += "#define MAX_LIGHTS " + itos(data.max_lights_per_render) + "\n";
 
 	GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.initialize(global_defines, 1);
+	GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.canvas_programs = true;
 	data.canvas_shader_default_version = GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.version_create();
 	// Every 2D game draws with it: on the web the browser compiles it while the rest of the engine starts.
 	GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.version_begin_compile(data.canvas_shader_default_version, CanvasShaderGLES3::MODE_DEFAULT, CanvasShaderGLES3::DISABLE_LIGHTING);
 
 	state.shadow_texture_size = GLOBAL_GET("rendering/2d/shadow_atlas/size");
 	shadow_render.shader.initialize();
+	shadow_render.shader.canvas_programs = true;
 	shadow_render.shader_version = shadow_render.shader.version_create();
 
 	{

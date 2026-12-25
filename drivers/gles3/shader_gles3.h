@@ -36,6 +36,7 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
+#include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"
 
 #include <platform_gl.h>
@@ -153,6 +154,13 @@ public:
 	static inline uint64_t hold_frame = 1;
 	// Draws left out so far.
 	static inline uint64_t held_count = 0;
+
+	// Programs built from source, by what asked for them, for the pipeline compilation monitors. One count a program:
+	// those a draw stopped to build, those built while loading, and those started ahead of the draw that needs them.
+	static inline uint32_t compilations[RSE::PIPELINE_SOURCE_MAX] = {};
+	// Set for the shaders of the 2D canvas, whose programs all count as canvas ones.
+	bool canvas_programs = false;
+	void count_compilation(RSE::PipelineSource p_source) { compilations[canvas_programs ? RSE::PIPELINE_SOURCE_CANVAS : p_source]++; }
 
 private:
 	// The specialization a held draw can use now: the one asked for when its program is done, else the closest finished
@@ -339,6 +347,7 @@ protected:
 				const uint64_t miss_begin = _miss_begin(version, p_variant, p_specialization);
 				Version::Specialization s;
 				_compile_specialization(s, p_variant, version, p_specialization);
+				count_compilation(RSE::PIPELINE_SOURCE_DRAW);
 				_miss_end(p_variant, p_specialization, miss_begin);
 				variants[p_variant].insert(p_specialization, s);
 				spec = variants[p_variant].getptr(p_specialization);

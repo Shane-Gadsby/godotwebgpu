@@ -3321,6 +3321,21 @@ void main() {
 	}
 #endif
 
+#if defined(DEBUG_DRAW_PSSM_SPLITS) && !defined(SHADOWS_DISABLED)
+	// The "PSSM splits" debug view, as the RenderingDevice renderers draw it: where this light is shadowed, the colour of
+	// the split which shadows it.
+	vec3 split_tint = vec3(1.0, 1.0, 0.0);
+	if (-vertex.z < directional_shadows[directional_shadow_index].shadow_split_offsets.x) {
+		split_tint = vec3(1.0, 0.0, 0.0);
+	} else if (-vertex.z < directional_shadows[directional_shadow_index].shadow_split_offsets.y) {
+		split_tint = vec3(0.0, 1.0, 0.0);
+	} else if (-vertex.z < directional_shadows[directional_shadow_index].shadow_split_offsets.z) {
+		split_tint = vec3(0.0, 0.0, 1.0);
+	}
+	split_tint = mix(split_tint, vec3(1.0), directional_shadow);
+	directional_shadow = 1.0;
+#endif
+
 #ifndef USE_VERTEX_LIGHTING
 	if (bool(directional_lights[directional_shadow_index].mask & layer_mask)) {
 		light_compute(normal, normalize(directional_lights[directional_shadow_index].direction), normalize(view), directional_lights[directional_shadow_index].size, directional_lights[directional_shadow_index].color * directional_lights[directional_shadow_index].energy, true, directional_shadow, f0, roughness, metallic, directional_lights[directional_shadow_index].specular, albedo, alpha, screen_uv,
@@ -3347,6 +3362,10 @@ void main() {
 #ifndef USE_VERTEX_LIGHTING
 	}
 #endif // !USE_VERTEX_LIGHTING
+#if defined(DEBUG_DRAW_PSSM_SPLITS) && !defined(SHADOWS_DISABLED)
+	diffuse_light *= split_tint;
+	specular_light *= split_tint;
+#endif
 #endif // !defined(ADDITIVE_OMNI) && !defined(ADDITIVE_SPOT)
 
 #ifdef ADDITIVE_OMNI

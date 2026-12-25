@@ -282,6 +282,12 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node webgpu_tests/gl_readback/run_web.mj
 webgpu_tests/gl_material_params/run.sh [editor binary]
 xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_material_params/run_web.mjs [--template <zip>]
 
+# What the Compatibility renderer says about itself (task 840): the pipeline compilation monitors, the PSSM splits, decal atlas and canvas redraw
+# debug views (native), and on a WebGL 2 export the GPU time of a measured viewport, dynamic resolution steering by it, and no query call when
+# nothing measures. After a change to GLES3 timestamps, shader compiling or the debug draw modes:
+webgpu_tests/gl_observability/run.sh [editor binary]
+webgpu_tests/gl_observability/run_web.sh <webgl template zip> <work dir> [editor]
+
 # The user-agent sheet's build-time snapshot (task 556, TASKS.md 4.160): the embedded file is current, it reads back equal to a fresh parse rule
 # by rule, damaged bytes are refused, a page styles the same from either. Run after any change to ua_stylesheet.css, ua_media.css,
 # properties.json, the quirks text, the CSS parser or style indexing; make the file again with modules/html_ui/tests/ua_snapshot/regenerate.sh:
