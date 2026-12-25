@@ -913,6 +913,8 @@ public:
 	/* RENDER TARGET API */
 
 	static GLuint system_fbo;
+	// The framebuffer to have bound while transform feedback runs.
+	static GLuint get_feedback_fbo();
 
 	RenderTarget *get_render_target(RID p_rid) { return render_target_owner.get_or_null(p_rid); }
 	bool owns_render_target(RID p_rid) { return render_target_owner.owns(p_rid); }

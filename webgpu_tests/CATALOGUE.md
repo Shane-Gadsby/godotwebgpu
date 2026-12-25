@@ -459,6 +459,10 @@ With Tint gone there is no second converter to compare against, so the interface
 # under the gpu lock (~1 min). webgpu_tests/gl_perf/parity.sh <base> <new> for pixel parity of two WebGL templates.
 webgpu_tests/gl_perf/deferred_compile.sh <webgl template zip> <work dir> [editor] --max-boot-reads 10
 
+# How the WebGL 2 export presents its frame (task 831): no kept drawing buffer or canvas depth buffer, no copy of the canvas per frame, the
+# picture kept on frames that draw nothing, direct-to-screen viewports; real-GPU Chrome, hidden display (~1 min). --browser firefox, --mutate.
+webgpu_tests/web_present/run.sh <webgl template zip> <work dir> [editor]
+
 # The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
 # equal to a private index:
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*[NewView]*"
