@@ -92,6 +92,12 @@ webgpu_tests/compat_ignored_settings/run.sh
 # draws the same ones with Vulkan to compare:
 webgpu_tests/gl_glow/run.sh
 
+# Plain color backgrounds (exposure, tone curves, white balance), sky shaders (COLOR, uniforms, textures, the built-in sky
+# materials) and dark gradients have the same colors in the Compatibility renderer as in Forward+ (tasks 947, 960, 961).
+# Run after any change to drivers/gles3's sRGB conversions, sky shader or material uniforms. Draws Forward+ first, so it
+# needs a Vulkan card; native, on a hidden display, ~40 s with the editor built. OUT=<dir> keeps the pictures:
+webgpu_tests/gl_colour/run.sh
+
 # Fog follows its settings in the Compatibility renderer as in Forward+: aerial perspective, sun scatter, sky affect,
 # height and depth fog, a plain color behind fog (board task 872). Draws Forward+ first, so it needs a Vulkan card;
 # native, on a hidden display, ~40 s with the editor built. OUT=<dir> keeps the pictures, MOBILE=1 adds Mobile's:

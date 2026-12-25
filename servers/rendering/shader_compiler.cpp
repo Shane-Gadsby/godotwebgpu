@@ -301,6 +301,37 @@ String ShaderCompiler::_get_sampler_name(ShaderLanguage::TextureFilter p_filter,
 	return String(name_mapping[p_filter + (p_repeat == ShaderLanguage::REPEAT_ENABLE ? ShaderLanguage::FILTER_DEFAULT : 0)]);
 }
 
+static bool _is_color_sampler(SL::DataType p_type) {
+	return p_type == SL::TYPE_SAMPLER2D || p_type == SL::TYPE_SAMPLER2DARRAY || p_type == SL::TYPE_SAMPLER3D ||
+			p_type == SL::TYPE_SAMPLERCUBE || p_type == SL::TYPE_SAMPLERCUBEARRAY || p_type == SL::TYPE_SAMPLEREXT;
+}
+
+// Whether a sampler expression reads a source_color texture, as GLSL: a test of its bit, the flag passed along with a
+// sampler argument, or "false".
+String ShaderCompiler::_source_color_flag(const SL::Node *p_sampler) const {
+	StringName name;
+	if (p_sampler->type == SL::Node::NODE_TYPE_VARIABLE) {
+		name = static_cast<const SL::VariableNode *>(p_sampler)->name;
+	} else if (p_sampler->type == SL::Node::NODE_TYPE_ARRAY) {
+		name = static_cast<const SL::ArrayNode *>(p_sampler)->name;
+	} else {
+		return "false";
+	}
+	if (shader->uniforms.has(name)) {
+		const SL::ShaderNode::Uniform &u = shader->uniforms[name];
+		if (u.use_color && u.texture_order >= 0 && u.texture_order < 32) {
+			return "((source_color_mask & (1u << " + itos(u.texture_order) + "u)) != 0u)";
+		}
+	} else if (function) {
+		for (const SL::FunctionNode::Argument &argument : function->arguments) {
+			if (argument.name == name) {
+				return _mkid(name) + "_source_color";
+			}
+		}
+	}
+	return "false";
+}
+
 void ShaderCompiler::_dump_function_deps(const SL::ShaderNode *p_node, const StringName &p_for_func, const HashMap<StringName, String> &p_func_code, String &r_to_add, HashSet<StringName> &added) {
 	int fidx = -1;
 
@@ -371,6 +402,9 @@ void ShaderCompiler::_dump_function_deps(const SL::ShaderNode *p_node, const Str
 				header += "[";
 				header += itos(fnode->arguments[i].array_size);
 				header += "]";
+			}
+			if (!actions.source_color_decode_function.is_empty() && _is_color_sampler(fnode->arguments[i].type)) {
+				header += ", bool " + _mkid(fnode->arguments[i].name) + "_source_color";
 			}
 		}
 
@@ -1224,6 +1258,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 					bool texture_func_no_uv = false;
 					bool texture_func_returns_data = false;
 					bool texture_func_simple = false;
+					bool texture_func_returns_color = false;
+					String source_color_flag;
 
 					if (onode->op == SL::OP_STRUCT) {
 						code += _mkid(vnode->name);
@@ -1241,6 +1277,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 							texture_func_no_uv = (vnode->name == "textureSize" || vnode->name == "textureQueryLevels");
 							texture_func_returns_data = texture_func_no_uv || vnode->name == "textureQueryLod";
 							texture_func_simple = vnode->name == "texture";
+							// textureGather() gives one channel of four texels, which is left as it is.
+							texture_func_returns_color = is_texture_func && !texture_func_returns_data && vnode->name != "textureGather";
 						} else if (p_default_actions.renames.has(vnode->name)) {
 							code += p_default_actions.renames[vnode->name];
 						} else {
@@ -1408,6 +1446,9 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 								}
 
 								code += node_code;
+								if (!actions.source_color_decode_function.is_empty()) {
+									source_color_flag = _source_color_flag(onode->arguments[i]);
+								}
 							} else {
 								code += node_code;
 							}
@@ -1428,8 +1469,16 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 						} else {
 							code += node_code;
 						}
+
+						// A user function takes, with each sampler, whether it is a source_color one.
+						if (!actions.source_color_decode_function.is_empty() && func != nullptr && _is_color_sampler(func->arguments[i - 1].type)) {
+							code += ", " + _source_color_flag(onode->arguments[i]);
+						}
 					}
 					code += ")";
+					if (texture_func_returns_color && !source_color_flag.is_empty() && source_color_flag != "false") {
+						code = actions.source_color_decode_function + "(" + code + ", " + source_color_flag + ")";
+					}
 					if (is_screen_texture && !texture_func_returns_data && actions.apply_luminance_multiplier) {
 						if (RS::get_singleton()->is_low_end()) {
 							code = "(" + code + " / vec4(vec3(scene_data_block.data.luminance_multiplier), 1.0))";
