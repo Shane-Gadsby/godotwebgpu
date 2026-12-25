@@ -323,12 +323,12 @@ Half. That is more than a 60 fps game can spare even at Eighth: treat the opt-in
 - **One canvas.** Only the last canvas drawn that has marked items is captured. Items on a `CanvasLayer` drawn after it still take
   light but give none. Keep glowing and blocking items on the main canvas.
 - **A light bounces only if `Light2D.gi_contribute` is on** (fork, off by default). Its color, energy, texture and shadows then
-  go into the GI, with no item needed under it; seen through its middle it is about as bright as the light, whatever its size. It
-  is not limited by `range_item_cull_mask`; a `BLEND_MODE_SUB` light sends nothing and a `DirectionalLight2D` has no effect.
+  go into the GI, with no item needed under it, as a source at the middle of its texture (the texture shrunk to a quarter of its
+  size, 4 to 32 px from middle to edge); a bigger or brighter light bounces further. It is not limited by `range_item_cull_mask`; a `BLEND_MODE_SUB` light sends nothing and a `DirectionalLight2D` has no effect.
 - **Every `LightOccluder2D` blocks GI** (enabled, with an `occluder_light_mask` bit), whether or not any light casts shadows from
   it. `LightOccluder2D.gi_color` (default dark gray) is its surface: alpha is how much it blocks, `occluder_bounce` of the color
   comes back. Alpha `0` leaves it out of GI. `OccluderPolygon2D.cull_mode` does not apply to GI. Open polygons block as a band
-  two GI pixels wide. A light that bounces from beside a wall needs `shadow_enabled`, or its glow is also drawn behind the wall.
+  two GI pixels wide.
 - Items that clip children (`clip_children` or a clipping parent), sit in a `CanvasGroup` or read the screen texture give and block
   nothing, but still take light.
 - Light stops past the last cascade and comes only from what is on screen: an emitter off screen lights nothing.
