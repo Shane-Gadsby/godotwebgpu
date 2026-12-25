@@ -3912,6 +3912,12 @@ void RasterizerSceneGLES3::_build_draw_runs(const RenderListParameters *p_params
 	}
 }
 
+static _FORCE_INLINE_ uint32_t _float_bits(float p_value) {
+	uint32_t bits;
+	memcpy(&bits, &p_value, sizeof(uint32_t));
+	return bits;
+}
+
 template <PassMode p_pass_mode>
 void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element, bool p_alpha_pass) {
 	GLES3::MeshStorage *mesh_storage = GLES3::MeshStorage::get_singleton();
@@ -3928,6 +3934,8 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 	SceneShaderGLES3::ShaderVariant prev_variant = SceneShaderGLES3::ShaderVariant::MODE_COLOR;
 	SceneShaderGLES3::ShaderVariant shader_variant = SceneShaderGLES3::MODE_COLOR; // Assigned to silence wrong -Wmaybe-initialized
 	uint64_t prev_spec_constants = 0;
+	GLint object_data_location = -1;
+	RID sent_probes[2]; // The probes the bound program and the two probe texture units hold.
 
 	// Specializations constants used by all instances in the scene.
 	uint64_t base_spec_constants = p_params->spec_constant_base_flags;
@@ -4508,6 +4516,9 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				}
 
 				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::OPAQUE_PREPASS_THRESHOLD, opaque_prepass_threshold, shader->version, instance_variant, spec_constants);
+				object_data_location = material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::OBJECT_DATA, shader->version, instance_variant, spec_constants);
+				sent_probes[0] = RID();
+				sent_probes[1] = RID();
 			}
 
 			// Pass in lighting uniforms.
@@ -4575,23 +4586,6 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 				// Pass light count and array of light indices for base pass.
 				if ((prev_inst != inst || prev_shader != shader || prev_variant != instance_variant || prev_spec_constants != spec_constants) && pass == 0) {
-					// Rebind the light indices.
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::OMNI_LIGHT_COUNT, inst->omni_light_gl_cache.size(), shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::SPOT_LIGHT_COUNT, inst->spot_light_gl_cache.size(), shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::AREA_LIGHT_COUNT, inst->area_light_gl_cache.size(), shader->version, instance_variant, spec_constants);
-
-					if (inst->omni_light_gl_cache.size()) {
-						glUniform1uiv(material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::OMNI_LIGHT_INDICES, shader->version, instance_variant, spec_constants), inst->omni_light_gl_cache.size(), inst->omni_light_gl_cache.ptr());
-					}
-
-					if (inst->spot_light_gl_cache.size()) {
-						glUniform1uiv(material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::SPOT_LIGHT_INDICES, shader->version, instance_variant, spec_constants), inst->spot_light_gl_cache.size(), inst->spot_light_gl_cache.ptr());
-					}
-
-					if (inst->area_light_gl_cache.size()) {
-						glUniform1uiv(material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::AREA_LIGHT_INDICES, shader->version, instance_variant, spec_constants), inst->area_light_gl_cache.size(), inst->area_light_gl_cache.ptr());
-					}
-
 					if (inst->uses_lightmap) {
 						GLES3::LightmapInstance *li = GLES3::LightStorage::get_singleton()->get_lightmap_instance(inst->lightmap_instance);
 						GLES3::Lightmap *lm = GLES3::LightStorage::get_singleton()->get_lightmap(li->lightmap);
@@ -4650,8 +4644,10 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 			// Pass in reflection probe data
 			if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
-				if (pass == 0 && !(spec_constants & SceneShaderGLES3::DISABLE_REFLECTION_PROBE) && inst->reflection_probe_rid_cache.size() > 0) {
+				if (pass == 0 && !(spec_constants & SceneShaderGLES3::DISABLE_REFLECTION_PROBE) && inst->reflection_probe_rid_cache.size() > 0 && (sent_probes[0] != inst->reflection_probe_rid_cache[0] || sent_probes[1] != (inst->reflection_probe_rid_cache.size() > 1 ? inst->reflection_probe_rid_cache[1] : RID()))) {
 					GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
+					sent_probes[0] = inst->reflection_probe_rid_cache[0];
+					sent_probes[1] = inst->reflection_probe_rid_cache.size() > 1 ? inst->reflection_probe_rid_cache[1] : RID();
 
 					// Setup first probe.
 					{
@@ -4737,27 +4733,52 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				inst->prev_transform = world_transform;
 			}
 
-			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::WORLD_TRANSFORM, world_transform, shader->version, instance_variant, spec_constants);
 			{
-				GLES3::Mesh::Surface *s = reinterpret_cast<GLES3::Mesh::Surface *>(surf->surface);
-				if (s->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_POSITION, s->aabb.position, shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_SIZE, s->aabb.size, shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::UV_SCALE, s->uv_scale, shader->version, instance_variant, spec_constants);
-				} else {
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_POSITION, Vector3(0.0, 0.0, 0.0), shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::COMPRESSED_AABB_SIZE, Vector3(1.0, 1.0, 1.0), shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::UV_SCALE, Vector4(0.0, 0.0, 0.0, 0.0), shader->version, instance_variant, spec_constants);
+				// Everything else the shader needs of this object, in one call (see object_data_inc.glsl).
+				uint32_t *words = scene_state.object_data.ptr();
+				for (int row = 0; row < 3; row++) {
+					for (int column = 0; column < 3; column++) {
+						words[row * 4 + column] = _float_bits(world_transform.basis.rows[row][column]);
+					}
+					words[row * 4 + 3] = _float_bits(world_transform.origin[row]);
 				}
-			}
 
-			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::MODEL_FLAGS, inst->flags_cache, shader->version, instance_variant, spec_constants);
-			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::INSTANCE_OFFSET, uint32_t(inst->shader_uniforms_offset), shader->version, instance_variant, spec_constants);
+				const GLES3::Mesh::Surface *s = reinterpret_cast<const GLES3::Mesh::Surface *>(surf->surface);
+				const bool compressed = s->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
+				for (int axis = 0; axis < 3; axis++) {
+					words[12 + axis] = _float_bits(compressed ? s->aabb.position[axis] : 0.0f);
+					words[16 + axis] = _float_bits(compressed ? s->aabb.size[axis] : 1.0f);
+				}
+				for (int axis = 0; axis < 4; axis++) {
+					words[20 + axis] = _float_bits(compressed ? s->uv_scale[axis] : 0.0f);
+				}
+				words[15] = inst->flags_cache;
+				words[19] = uint32_t(inst->shader_uniforms_offset);
+				words[24] = inst->layer_mask;
+
+				// Only the base colour pass lights with these lists.
+				uint32_t lights = 0;
+				uint32_t counts[3] = {};
+				if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
+					if (pass == 0) {
+						const LocalVector<uint32_t> *lists[3] = { &inst->omni_light_gl_cache, &inst->spot_light_gl_cache, &inst->area_light_gl_cache };
+						for (int list = 0; list < 3; list++) {
+							counts[list] = lists[list]->size();
+							if (counts[list]) {
+								memcpy(words + OBJECT_DATA_HEADER_ROWS * 4 + lights, lists[list]->ptr(), counts[list] * sizeof(uint32_t));
+								lights += counts[list];
+							}
+						}
+					}
+				}
+				words[25] = counts[0];
+				words[26] = counts[1];
+				words[27] = counts[2];
+				glUniform4uiv(object_data_location, OBJECT_DATA_HEADER_ROWS + (lights + 3) / 4, words);
+			}
 
 			if (p_pass_mode == PASS_MODE_MATERIAL) {
 				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::UV_OFFSET, p_params->uv_offset, shader->version, instance_variant, spec_constants);
-			} else if (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
-				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::LAYER_MASK, inst->layer_mask, shader->version, instance_variant, spec_constants);
 			}
 
 			// Can be index count or vertex count
@@ -5439,6 +5460,7 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
 		global_defines += "\n#define MAX_LIGHT_DATA_STRUCTS " + itos(config->max_renderable_lights) + "\n";
 		global_defines += "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(MAX_DIRECTIONAL_LIGHTS) + "\n";
 		global_defines += "\n#define MAX_FORWARD_LIGHTS " + itos(config->max_lights_per_object) + "u\n";
+		scene_state.object_data.resize((OBJECT_DATA_HEADER_ROWS + (3 * config->max_lights_per_object + 3) / 4) * 4);
 		global_defines += "\n#define MAX_ROUGHNESS_LOD " + itos(sky_globals.roughness_layers - 1) + ".0\n";
 		global_defines += "\n#define MAX_DECALS " + itos(config->max_decals) + "\n";
 

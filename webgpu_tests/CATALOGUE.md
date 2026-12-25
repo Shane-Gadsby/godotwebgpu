@@ -155,6 +155,11 @@ webgpu_tests/gl_draw_runs/run.sh
 # shadow pass, mesh storage or multi_draw_arena):
 webgpu_tests/gl_multi_draw/run.sh
 
+# The web Compatibility renderer sends what a draw needs of its object (transform, mesh box, light indices) in one uniform call (task 844):
+# a mesh per instance and shared meshes drawn as runs, pictures equal and about one glUniform*() a draw (~40 s under Xvfb, card and a WebGL 2
+# template; after a change to drivers/gles3's draw loop, object_data_inc.glsl or the scene shader):
+webgpu_tests/gl_object_data/run.sh
+
 # The pixel harness (every fixture against a Chrome 159 shot, tolerances in tolerances.json and tolerances/<fixture>.json) on each renderer
 # (task 619): forward_plus (the default), mobile (Vulkan Forward Mobile) and gl_compatibility (OpenGL 3, what a WebGL 2 export runs). A renderer is
 # judged by the same Chrome shots with the numbers of tolerances.json plus tolerances_<renderer>.json (each override says why it is right) and the
