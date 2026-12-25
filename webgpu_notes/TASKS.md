@@ -358,9 +358,9 @@ results were measured on). Playwright cannot drive the user's own Firefox build.
 
 **Since the December 2026 batch (trains 24 to 30), which every session should know** (details in §4 from 4.203):
 
-- **HTML UI sandbox** (`sandbox` off by default): a sandboxed page calls only script-defined methods and the game's `sandbox_allowed_calls`, loads only listed plain file types (`sandbox_file_types`), never through `ResourceLoader`, and dangerous global functions, object arguments and links leaving an allowed root are refused. New call or load paths keep to `sandbox_allows_call()` and `ResourceGate` (tasks 611, 612, 668, 777, 778, 781).
+- **HTML UI sandbox** (`sandbox` off by default): a sandboxed page calls only script-defined methods and the game's `sandbox_allowed_calls`, loads only listed plain file types (`sandbox_file_types`), never through `ResourceLoader`, and dangerous global functions, `_` methods (task 937), object arguments and links leaving an allowed root are refused. New call or load paths keep to `sandbox_allows_call()` and `ResourceGate` (tasks 611, 612, 668, 777, 778, 781).
 - **HTML UI rules for new code:** every new `HtmlView` member goes in `view/html_view_pool_members.inc`, few-view fields in `HtmlView::Rare`, rare `ComputedStyle` members in an `HTML_STYLE_RECORDS` record, rare box fields in `Box::rare()` (size and heap bounds are tested by `[HtmlUI][LoadWork]`); `LayoutTree::node_to_box` is a `NodeBoxMap`; a new CSS property goes through `style/properties.json`; author-facing messages go through `HtmlView::report_problem()`; a new screen action of the editor is one `add(...)` line in `HtmlUIEditor::build_commands()`; a new per-frame job is added to `_needs_frame()` (tasks 620, 625, 683, 692 to 706, 729, 742, 922).
-- **HTML UI behaviour:** every script-facing time in `HtmlView`, the engine motion calls and `html_ui/*` settings is in milliseconds (`Timer`, `Tween`, `create_timer()` stay in seconds); deprecated aliases live until 2.0; an opaque covering screen in `HtmlScreenStack` hides those below unless `hide_below: false`; the editor's element tree, Source and Styles are docks and the main screen is only the page; DevTools is on in debug exports only unless `html_ui/devtools/enable_in_release` (tasks 652, 655, 722, 730 to 733).
+- **HTML UI behaviour:** every script-facing time in `HtmlView`, the engine motion calls and `html_ui/*` settings is in milliseconds (`Timer`, `Tween`, `create_timer()` stay in seconds); deprecated aliases live until 2.0; an opaque covering screen in `HtmlScreenStack` hides those below unless `hide_below: false`; the editor's element tree, Source and Styles are docks and the main screen is only the page; DevTools is on in debug exports only unless `html_ui/devtools/enable_in_release`, which also needs a release template built with `html_ui_release_devtools=yes` (off by default, task 938) (tasks 652, 655, 722, 730 to 733).
 - **New settings and build options:** `html_ui/images/web_decode` (on), `html_ui/images/cache_megabytes` 64, `html_ui/limits/max_selector_complexity` 256, SCons `html_ui_tester`, `html_ui_3d`, `html_ui_video_controls`, `html_ui_hyphenation` (all on). 2D occluders block 2D GI by default (tasks 592, 626, 741, 784).
 - **GDScript safe mode (sandboxed mods):** no `RID`, source only (no `.gdc`), compile caps (`GDScriptSafeMode::MAX_*`); container walks are counted by `Variant::walk_left`, so a new recursive walk in `core/variant` counts too (tasks 805, 926; §4.416).
 - **New module `modules/dialogue/`** (own `CLAUDE.md`, guide `docs/agents/Dialogue-Agent-Guide.md`, `--test-case="*[Dialogue]*"`, CLI `--dialogue-check`, `--dialogue-import`); text and graph editing must both stay complete (tasks 757 to 766).
@@ -8478,14 +8478,11 @@ One line each; the detail is in the §4 entry of the task named.
 - A rounded `overflow:hidden` card with `blur(3px)` has square corners on its overflowing child on Mobile and Compatibility (from task 749).
 - Forward+ blur tolerances were loosened against headless Chrome shots; take GPU Chrome shots for the blur fixtures (from task 749).
 - A transparent `HtmlView3D` shows its quad as a faint box, and at 720 x 240 showed stale glyphs in the empty part; needs a board task with a reproduction (from task 760).
-- Decision for the user: a setting to keep no source spans in games that never open a tool (from task 769)
 - Run `webgpu_tests/html_shader_bake/run.sh` to confirm the `TexBlitShaderRD` entry name for `html_view_3d_blit`, if the batch-end run did not (from task 770)
 - Skip subtrees with pseudo-element styles or animations in custom property changes too; `@property` pages get no skip (from task 771)
-- Question for the user: should a sandboxed page be refused `_`-prefixed methods of its own model, view or component scripts? (from task 777)
 - `.ui-saves` and the inventory grid scroll but are not tab stops (from task 780)
 - Cyclic percentage min/max heights in two auto grid rows differ from Chrome by 1 to 4 px (from task 788)
 - Mods: `.pck`/`.zip` mods, pinning a policy to a hash, load order, disabling after repeated errors; `.talk` in mods needs a call filter in `DialogueRunner::_eval` (from task 798)
-- `add_style_sheets()` mod sheets style the whole view (also a mod's picker); confining them is a design choice for the user (from tasks 829, 924)
 - `bind:for` rows holding a `<style>` deeper than one level: not changed or tested (from task 925)
 
 **Performance and memory**
@@ -8787,7 +8784,7 @@ owner wants them (they are project-wide now); the web export of the importance p
 
 **Web platform and export**
 
-- Decide whether `html_ui_release_devtools` stays on by default, given the release web template grows by 2.0 MB of wasm (0.65 MB zipped) (from task 655).
+- `cdp_devtools` `link_test` and `web_link_test` have not been run since `html_ui_release_devtools` went off by default: they need templates built with `=yes` (from task 938)
 - Browser image decode not measured on Firefox or Safari (from tasks 740, 741).
 - The new raster-path blur shader has not been run in a web export (WebGL 2 and WGSL conversion); its GPU cost is untimed, and the full pixel tier was not run (from task 749).
 - 2D web export still fetches 7 MB gzip of 3D shader extras; decide whether to drop them when there is no 3D and no GDExtension (from task 791)
@@ -17656,6 +17653,17 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - 683's record accessors read a function static the compiler did not inline (§3 trap 297). `style_record_initial_value<R>` is an inline variable, the accessors are `_FORCE_INLINE_` and the box predicates test the record pointer first; only `style/computed_style.h`, no size change. A record's initialisers must need no run-time set-up.
 - `*[HtmlUI]*` 3220/3220, parity 719/719, 288 Forward+ pictures unchanged. CHI (busy, indicative only): `list_cv` updates -17%, `tooltips` and `settings` -9%.
 - Media server timing: timing jobs 2112, 2113 and 2121 pending.
+
+### 4.419 937: `_` methods from a sandboxed page, and a confined mod's added sheets (December 2026) *(board task 937)*
+
+- `HtmlView::sandbox_allows_call()` refuses a name starting with `_` on the view, its owner, a component or a model, from `on:`, `bind:` and `{{ }}` (also `call("_x")` where the game lists the model autoload). Lifecycle callbacks and a script's own calls are unchanged. In a sandboxed mod's script each try counts against the guard's 20 refusals; the game's own sandboxed pages get the console line only.
+- `add_style_sheets()` of a mod without FULL styles only what it wrote inside its own components (`confine_tag`), ordered before the game's sheets so the game's `@keyframes` and `@font-face` win. Not confined while the view shows the mod's own page.
+- Both break mods written against earlier builds. Choices made: FULL mods' sheets still style the whole view; a whole autoload listed in `sandbox_allowed_calls` that is not the view or model keeps its `_` methods.
+
+### 4.420 938: Keeping no source spans, and release DevTools off by default (December 2026) *(board task 938)*
+
+- `html_ui/debug/keep_source_spans` (default true, read when a view is made; the editor's views always keep them). "Text the parser made, so `{{ }}` binds" was read off the span and is now `Node::from_markup`. A view of 401 elements: 1,527,269 to 1,509,637 bytes (about 44 bytes an element, 1.2%; editor build, x86-64).
+- `html_ui_release_devtools` now defaults to off; `build-linux.sh` does not pass it, and `link_test` / `web_link_test` skip on a template without it. Web release template (`threads=no dlink_enabled=yes`, no LTO) saves 164,997 bytes zipped and 483,886 of wasm, about a quarter of the 0.65 MB / 2.0 MB recorded for 655 (why was not looked into).
 
 ## 5. References: retired docs
 
