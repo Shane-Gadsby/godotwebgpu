@@ -205,8 +205,10 @@ async function run(device) {
 		await page.waitForTimeout(100);
 	}
 	const drawn = await page.evaluate(() => window.glctDrawn);
+	// The choice on this "device" for packs the fixture does not make, and what the exporter wrote for the fixture.
+	const picks = await page.evaluate((projects) => projects.map((bytes) => Engine.pickTexturePack({bc: "bc", etc2_astc: "etc2_astc", bytes}, null)), PROJECTS);
 	await browser.close();
-	const result = {packs, lines, drawn, warnings: lines.filter((l) => l.includes("not supported by hardware")), loads: {}, pixels: {}};
+	const result = {packs, lines, drawn, picks, warnings: lines.filter((l) => l.includes("not supported by hardware")), loads: {}, pixels: {}};
 	let allocated = 0;
 	for (const line of lines) {
 		let m;
@@ -227,10 +229,13 @@ async function run(device) {
 	return result;
 }
 
+// Decompressed sizes of the formats of two made-up projects: high quality LDR textures, then HDR ones as the only BPTC.
+const PROJECTS = [{s3tc: 4000, bptc: 4000, etc2: 4000, astc: 4000}, {s3tc: 4000, bptc: 8000, etc2: 4000, astc_hdr: 8000}];
+
 // What each device should end up with: the pack it fetches and the textures it has to decompress.
 const DEVICES = [
-	{name: "every extension", pack: "bc", decompressed: []},
-	{name: "no bptc", hide: ["texture_compression_bptc"], pack: "etc2_astc", decompressed: ["hdr"]},
+	{name: "every extension", pack: "bc", picks: ["bc", "bc"], decompressed: []},
+	{name: "no bptc", hide: ["texture_compression_bptc"], pack: "etc2_astc", picks: ["etc2_astc", "bc"], decompressed: ["hdr"]},
 	{name: "phone (ASTC and ETC2)", hide: ["compressed_texture_s3tc", "texture_compression_bptc", "texture_compression_rgtc"], pack: "etc2_astc", decompressed: ["hdr"]},
 	{name: "phone with HDR ASTC", hide: ["compressed_texture_s3tc", "texture_compression_bptc", "texture_compression_rgtc"], hdrProfile: true, pack: "etc2_astc", decompressed: []},
 ];
@@ -282,6 +287,9 @@ for (const device of DEVICES) {
 		check(`${device.name}: ${name} monitor`, Math.abs(load.monitor - load.bytes) <= load.bytes * 0.01, `${load.monitor} against ${load.bytes}`);
 	}
 	check(`${device.name}: warnings`, r.warnings.length === device.decompressed.length, r.warnings.join(" | "));
+	if (device.picks) {
+		check(`${device.name}: choice for other projects`, String(r.picks) === String(device.picks), String(r.picks));
+	}
 	const errors = r.lines.filter((l) => /GL_INVALID|WebGL: INVALID|PAGEERROR|SCRIPT ERROR/.test(l));
 	check(`${device.name}: no GL or script errors`, !errors.length, errors.slice(0, 3).join(" | "));
 	reference ??= r.pixels;
@@ -293,6 +301,11 @@ for (const device of DEVICES) {
 		const off = Math.max(...colors.flatMap((c, i) => c.map((v, j) => Math.abs(v - reference[name][i][j]))));
 		check(`${device.name}: ${name} pixels`, off <= 8, `off by ${off}`);
 	}
+}
+const written = JSON.parse(fs.readFileSync(path.join(site, "index.html"), "utf8").match(/"texturePacks":(\{(?:[^{}]|\{[^{}]*\})*\})/)[1]).bytes;
+if (!report) {
+	// The fixture's one HDR texture is 1398128 bytes of BC6H and 349568 of ASTC, and both decode to about 11 MB.
+	check("exporter counts HDR ASTC apart", written.astc_hdr > 11000000 && written.astc_hdr < 11500000 && written.astc < 6000000, JSON.stringify(written));
 }
 server.close();
 if (!report) {

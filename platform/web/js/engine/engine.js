@@ -818,7 +818,9 @@ const Engine = (function () {
 			result['s3tc'] = !!gl.getExtension('WEBGL_compressed_texture_s3tc');
 			result['bptc'] = !!gl.getExtension('EXT_texture_compression_bptc');
 			result['etc2'] = !!gl.getExtension('WEBGL_compressed_texture_etc');
-			result['astc'] = !!gl.getExtension('WEBGL_compressed_texture_astc');
+			const astc = /** @type {?Object} */ (gl.getExtension('WEBGL_compressed_texture_astc'));
+			result['astc'] = !!astc;
+			result['astc_hdr'] = !!(astc && astc['getSupportedProfiles'] && astc['getSupportedProfiles']().includes('hdr'));
 			const lose = /** @type {?WEBGL_lose_context} */ (gl.getExtension('WEBGL_lose_context'));
 			if (lose) {
 				lose.loseContext();
@@ -949,9 +951,9 @@ const Engine = (function () {
 	 * variant the device supports, and the importer lists BC before ETC2/ASTC).
 	 *
 	 * The pack that leaves the engine the fewest bytes to decompress on the CPU wins, counted from
-	 * what the export says each pack holds of each family (``texturePacks.bytes``): a device with
-	 * S3TC but no BPTC gets the ETC2/ASTC pack when it can sample that one and the game's textures
-	 * are mostly high quality. BC wins a tie, and a device that samples no family at all gets BC.
+	 * ``texturePacks.bytes``, what the export says each format in the packs would take decompressed: a
+	 * device with S3TC but no BPTC gets the ETC2/ASTC pack when it can sample that one and the game has
+	 * enough high quality textures. BC wins a tie, and a device that samples no family at all gets BC.
 	 * Without ``bytes``, BC wins unless the device has no S3TC and samples ETC2 or ASTC.
 	 *
 	 * Before the engine starts, pass the ``GPUAdapter`` instead: the device the engine creates
@@ -975,10 +977,12 @@ const Engine = (function () {
 			has['bptc'] = bc;
 			has['etc2'] = device.features.has('texture-compression-etc2');
 			has['astc'] = device.features.has('texture-compression-astc');
+			// WebGPU has no HDR ASTC.
+			has['astc_hdr'] = false;
 		} else {
 			// WebGL (Compatibility renderer): the probe's context answered.
 			const probe = Engine.probeWebGL2(powerPreference);
-			['s3tc', 'bptc', 'etc2', 'astc'].forEach(function (family) {
+			['s3tc', 'bptc', 'etc2', 'astc', 'astc_hdr'].forEach(function (family) {
 				has[family] = probe[family];
 			});
 		}
@@ -990,7 +994,7 @@ const Engine = (function () {
 					return sum + (has[family] ? 0 : (bytes[family] || 0));
 				}, 0);
 			};
-			mobile = missing(['etc2', 'astc']) < missing(['s3tc', 'bptc']);
+			mobile = missing(['etc2', 'astc', 'astc_hdr']) < missing(['s3tc', 'bptc']);
 		}
 		if (mobile && texturePacks['etc2_astc']) {
 			return texturePacks['etc2_astc'];

@@ -396,7 +396,7 @@
 			If [code]true[/code] allows textures to be optimized for mobile through the ETC2/ASTC algorithm.
 		</member>
 		<member name="vram_texture_compression/separate_packs" type="bool" setter="" getter="">
-			If [code]true[/code] and both [member vram_texture_compression/for_desktop] and [member vram_texture_compression/for_mobile] are enabled, each compression family is exported in its own [code]&lt;name&gt;.textures_*.pck[/code], and the page downloads only one of them instead of both: the one that leaves the device the fewest bytes of textures to decompress on the CPU, judged by the compression extensions (S3TC, BPTC, ETC2, ASTC) its WebGL 2 context or WebGPU adapter has, with the desktop (S3TC/BPTC) pack winning a tie. Has no effect on an encrypted pack.
+			If [code]true[/code] and both [member vram_texture_compression/for_desktop] and [member vram_texture_compression/for_mobile] are enabled, each compression family is exported in its own [code]&lt;name&gt;.textures_*.pck[/code], and the page downloads only one of them instead of both: the one that leaves the device the fewest bytes of textures to decompress on the CPU, judged by the compression extensions (S3TC, BPTC, ETC2, ASTC and its HDR profile) its WebGL 2 context or WebGPU adapter has, with the desktop (S3TC/BPTC) pack winning a tie. Has no effect on an encrypted pack.
 		</member>
 	</members>
 </class>
