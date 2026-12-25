@@ -6,6 +6,7 @@ extends Node
 const DIR := "user://html_ui_glyphs"
 
 var _web := OS.has_feature("web")
+var _end_us: int = int(float(ProjectSettings.get_setting("write_hitch/seconds", 4.0)) * 1000000.0) # native
 var _times_us := PackedInt32Array() # the interval that ends at each _process call
 var _written := -1 # index in _times_us of the interval the write ran in (the timer runs after _process)
 var _start := 0
@@ -29,11 +30,12 @@ func _process(_delta: float) -> void:
 		_last = now
 	if _written < 0:
 		var dir := DirAccess.open(DIR)
-		if dir and not dir.get_files().is_empty():
+		# (the file has its name only when it is whole; while it is written it has another)
+		if dir and Array(dir.get_files()).any(func(f: String) -> bool: return f.ends_with(".msdfcache")):
 			_written = maxi(_times_us.size() - 1, 0)
 			if _web:
 				JavaScriptBridge.eval("window.__written&&__written()")
-	if not _web and now - _start > 4000000:
+	if not _web and now - _start > _end_us:
 		var at := PackedInt32Array()
 		var t := 0
 		for d in _times_us:

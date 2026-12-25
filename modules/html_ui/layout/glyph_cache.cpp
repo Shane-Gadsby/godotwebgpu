@@ -53,12 +53,14 @@ constexpr uint32_t FILE_MAGIC = 0x31434748; // "HGC1"
 constexpr uint32_t MAX_RAW_BYTES = 64u * 1024u * 1024u;
 constexpr int64_t MAX_DIR_BYTES = 64ll * 1024 * 1024;
 constexpr const char *EXTENSION = "msdfcache";
+constexpr const char *TEMP_SUFFIX = ".tmp";
 constexpr double WRITE_DELAY_SEC = 1.5; // after the first drawn glyphs: new glyphs usually come in a burst
 constexpr double IDLE_DELAY_SEC = 10.0; // when the last check found nothing new
 // Task 806. A write is spread over frames, as compressing one page of glyphs costs a few ms in a browser: the pages are
-// packed a chunk at a time (each a zstd frame of its own, which read back as one), for about this long a frame.
+// packed a chunk at a time (each a zstd frame of its own, which read back as one), for about this long a frame. Task 822: the
+// text server hands the pages over without copying them, and each chunk goes to the file as it is packed, so no frame pays
+// for a whole page or a whole file however many pages a face has.
 constexpr uint64_t STEP_BUDGET_USEC = 1000;
-constexpr int64_t CHUNK_BYTES = 128 * 1024;
 
 struct Entry {
 	ObjectID font;
@@ -76,9 +78,14 @@ struct Write {
 	String path;
 	String key;
 	int64_t glyphs = 0;
-	PackedByteArray payload;
+	Vector<PackedByteArray> parts; // the payload, as msdf_cache_export() hands it out: the pages are not copies
+	int64_t size = 0; // payload bytes
 	int64_t taken = 0; // payload bytes packed
-	Vector<uint8_t> file;
+	int part = 0; // the part the next byte comes from,
+	int64_t part_at = 0; // and where in it
+	Vector<uint8_t> chunk; // the bytes being packed,
+	Vector<uint8_t> packed; // and what zstd made of them
+	Ref<FileAccess> out; // the file so far, under a name of its own (path + TEMP_SUFFIX) until it is whole
 };
 
 struct State {
@@ -135,6 +142,10 @@ int64_t prune_other_builds(const String &p_dir) {
 	LocalVector<String> doomed;
 	da->list_dir_begin();
 	for (String f = da->get_next(); !f.is_empty(); f = da->get_next()) {
+		if (!da->current_is_dir() && f.ends_with(String(".") + EXTENSION + TEMP_SUFFIX)) {
+			doomed.push_back(f); // a write that a closed tab or game never finished
+			continue;
+		}
 		if (da->current_is_dir() || f.get_extension() != EXTENSION) {
 			continue;
 		}
@@ -205,17 +216,29 @@ Vector<uint8_t> file_header(const String &p_key, int64_t p_raw_size) {
 	return out;
 }
 
-// Appends the next chunk of the write's payload, packed. False if it could not be packed.
+// Adds the next chunk of the write's payload to its file, packed. False if it could not be packed or stored.
 bool pack_chunk(Write &r_write) {
-	const int64_t n = MIN(CHUNK_BYTES, r_write.payload.size() - r_write.taken);
-	const int64_t at = r_write.file.size();
-	r_write.file.resize(at + Compression::get_max_compressed_buffer_size(n, Compression::MODE_ZSTD));
-	const int64_t packed = Compression::compress(r_write.file.ptrw() + at, r_write.payload.ptr() + r_write.taken, n, Compression::MODE_ZSTD);
-	if (packed <= 0) {
+	const int64_t n = MIN(GlyphCache::CHUNK_BYTES, r_write.size - r_write.taken);
+	r_write.chunk.resize(n);
+	uint8_t *chunk = r_write.chunk.ptrw();
+	for (int64_t got = 0; got < n;) {
+		const PackedByteArray &part = r_write.parts[r_write.part];
+		const int64_t take = MIN(n - got, part.size() - r_write.part_at);
+		memcpy(chunk + got, part.ptr() + r_write.part_at, take);
+		got += take;
+		r_write.part_at += take;
+		if (r_write.part_at == part.size()) {
+			r_write.part++;
+			r_write.part_at = 0;
+		}
+	}
+	r_write.packed.resize(Compression::get_max_compressed_buffer_size(n, Compression::MODE_ZSTD));
+	const int64_t packed = Compression::compress(r_write.packed.ptrw(), chunk, n, Compression::MODE_ZSTD);
+	if (packed <= 0 || !r_write.out->store_buffer(r_write.packed.ptr(), packed)) {
 		return false;
 	}
-	r_write.file.resize(at + packed);
 	r_write.taken += n;
+	state().stats.raw_bytes_packed += n;
 	return true;
 }
 
@@ -244,8 +267,8 @@ bool start_write() {
 		if (n <= e.known_glyphs) {
 			continue;
 		}
-		const PackedByteArray payload = ts->call(SNAME("msdf_cache_export"), rid);
-		if (payload.is_empty()) {
+		const Array parts = ts->call(SNAME("msdf_cache_export"), rid);
+		if (parts.is_empty()) {
 			continue;
 		}
 		if (!s.pruned) {
@@ -253,35 +276,47 @@ bool start_write() {
 			DirAccess::make_dir_recursive_absolute(dir);
 			s.dir_bytes = prune_other_builds(dir);
 		}
+		s.write = Write();
+		s.write.out = FileAccess::open(e.path + TEMP_SUFFIX, FileAccess::WRITE);
+		if (s.write.out.is_null()) {
+			e.writable = false; // (a read-only res:// of an export, a browser without storage: stop trying)
+			continue;
+		}
 		s.write.active = true;
 		s.write.font = e.font;
 		s.write.path = e.path;
 		s.write.key = e.key;
 		s.write.glyphs = n;
-		s.write.payload = payload;
-		s.write.taken = 0;
-		s.write.file = file_header(e.key, payload.size());
+		for (const Variant &v : parts) {
+			const PackedByteArray part = v;
+			s.write.size += part.size();
+			s.write.parts.push_back(part);
+		}
+		const Vector<uint8_t> header = file_header(e.key, s.write.size);
+		s.write.out->store_buffer(header.ptr(), header.size()); // (a failure shows again at the first chunk)
 		return true;
 	}
 	s.cursor = 0; // the round is over
 	return false;
 }
 
-// Puts the packed file in the folder.
+// Gives the finished file its name in the folder.
 void finish_write(bool p_packed) {
 	State &s = state();
-	const Write write = s.write;
+	Write write = s.write;
 	s.write = Write();
+	const int64_t bytes = (int64_t)write.out->get_position();
+	write.out.unref(); // closed
 	int64_t old_bytes = 0;
 	if (FileAccess::exists(write.path)) {
 		Ref<FileAccess> old = FileAccess::open(write.path, FileAccess::READ);
 		old_bytes = old.is_valid() ? (int64_t)old->get_length() : 0;
 	}
-	bool stored = false;
 	// A file that would not fit leaves the folder as it is, and nothing more is added for this face.
-	if (p_packed && s.dir_bytes - old_bytes + write.file.size() <= s.max_dir_bytes) {
-		Ref<FileAccess> fa = FileAccess::open(write.path, FileAccess::WRITE);
-		stored = fa.is_valid() && fa->store_buffer(write.file.ptr(), write.file.size());
+	const String temp = write.path + TEMP_SUFFIX;
+	const bool stored = p_packed && s.dir_bytes - old_bytes + bytes <= s.max_dir_bytes && DirAccess::rename_absolute(temp, write.path) == OK;
+	if (!stored) {
+		DirAccess::remove_absolute(temp);
 	}
 	for (Entry &e : s.entries) {
 		if (e.font == write.font && e.path == write.path) {
@@ -293,11 +328,11 @@ void finish_write(bool p_packed) {
 		}
 	}
 	if (stored) {
-		s.dir_bytes += write.file.size() - old_bytes;
+		s.dir_bytes += bytes - old_bytes;
 		s.stats.files_written++;
-		s.stats.bytes_written += write.file.size();
+		s.stats.bytes_written += bytes;
 		s.wrote = true;
-		print_verbose(vformat("html_ui: %d MSDF glyphs kept in %s (%d bytes).", write.glyphs, write.path, write.file.size()));
+		print_verbose(vformat("html_ui: %d MSDF glyphs kept in %s (%d bytes).", write.glyphs, write.path, bytes));
 	}
 }
 
@@ -325,6 +360,10 @@ void GlyphCache::set_dir_override(const String &p_dir, bool p_use) {
 	s.dir_override = p_dir;
 	s.use_override = p_use;
 	stop_stepping();
+	if (s.write.active) {
+		s.write.out.unref();
+		DirAccess::remove_absolute(s.write.path + TEMP_SUFFIX);
+	}
 	s.write = Write();
 	s.cursor = 0;
 	// A folder of another test or run: what was attached belongs to the one before.
@@ -420,8 +459,8 @@ bool GlyphCache::step(uint64_t p_budget_usec) {
 		bool packed = true;
 		do {
 			packed = pack_chunk(s.write);
-		} while (packed && s.write.taken < s.write.payload.size() && OS::get_singleton()->get_ticks_usec() - t0 < p_budget_usec);
-		if (!packed || s.write.taken == s.write.payload.size()) {
+		} while (packed && s.write.taken < s.write.size && OS::get_singleton()->get_ticks_usec() - t0 < p_budget_usec);
+		if (!packed || s.write.taken == s.write.size) {
 			finish_write(packed);
 		}
 	}
