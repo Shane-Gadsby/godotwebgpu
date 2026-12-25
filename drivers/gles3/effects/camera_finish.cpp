@@ -278,7 +278,6 @@ void CameraFinish::process(RID p_render_target, const Settings &p_settings) {
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glEnable(GL_DEPTH_TEST);
 	glDepthMask(GL_TRUE);
-	ShaderGLES3::use_program(0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 }
 
