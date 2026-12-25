@@ -128,10 +128,10 @@ void RendererCanvasRenderRD::_gi_update(RID p_to_render_target, Item *p_item_lis
 			ci->final_transform = light->light_shader_xform; // unit square to the source, in viewport pixels
 			ci->light_mask = -1;
 			ci->beam_light = light;
-			// Light per pixel of a ray's path, such that a radial light's bounce at its own radius is about a quarter of its color
+			// Light per pixel of a ray's path, such that a radial light's bounce at its own radius is about a sixteenth of its color
 			// times its energy, whatever its size (the mean over a disc of radius r seen from d is emission * r^2 / (12 d) with the
 			// default falloff).
-			ci->gi_emission_energy = 3.0f * half_size / (source_half * source_half);
+			ci->gi_emission_energy = 0.75f * half_size / (source_half * source_half);
 			ci->next = nullptr;
 			if (i > 0) {
 				gi_light_items[i - 1]->next = ci;
