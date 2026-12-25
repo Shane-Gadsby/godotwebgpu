@@ -206,11 +206,18 @@ bool HtmlView::_update_sheets_incrementally() {
 	if (!sheet_edits_incremental || sheet_entries.is_empty() || dom.size() == 0 || !dom.is_alive(dom.get_document())) {
 		return false;
 	}
-	const Vector<StyleSheetEntry> old_entries = sheet_entries;
+	Vector<StyleSheetEntry> old_entries = sheet_entries;
 	if (!_refresh_document_sheets_in_place()) {
 		return false;
 	}
 	_rebuild_sheet_entries();
+	// A sheet that shared its parse has one of its own after its first edit: it is the same sheet, at another address.
+	for (int i = 0; i < old_entries.size() && i < sheet_entries.size(); i++) {
+		const CssStyleSheetData *now = sheet_entries[i].sheet;
+		if (now && now != old_entries[i].sheet && now->previous.is_valid() && static_cast<const CssPreviousSheet *>(now->previous.ptr())->data->revision == old_entries[i].revision) {
+			old_entries.write[i].sheet = now;
+		}
+	}
 	// The two sheets of values (the theme's and the ones set at runtime) come the first time a value is read, and are rules of the root
 	// only: they are the one difference in the list that is not the whole job.
 	const CssStyleSheetData *values_sheets[2] = { theme_variables_sheet.is_valid() ? &theme_variables_sheet->get_data() : nullptr, style_overrides_sheet.is_valid() ? &style_overrides_sheet->get_data() : nullptr };

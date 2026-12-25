@@ -507,7 +507,8 @@ bool GDScript::_update_exports(bool *r_err, bool p_recursive_call, PlaceHolderSc
 
 	bool changed = p_base_exports_changed;
 
-	if (source_changed_cache) {
+	// Never for a safe script: this runs the analyzer with no syntax check before it.
+	if (source_changed_cache && !is_safe_mode()) {
 		source_changed_cache = false;
 		changed = true;
 
@@ -956,6 +957,21 @@ Error GDScript::reload(bool p_keep_state) {
 	valid = false;
 	GDScriptParser parser;
 	Error err;
+	if (is_safe_mode()) {
+		// Binary tokens can hold what source cannot say (literals of any type), and nothing needs them: mods ship source.
+		String refused;
+		if (!binary_tokens.is_empty()) {
+			refused = "Safe mode: compiled scripts (binary tokens, .gdc) are not loaded, only source.";
+		} else if (source.length() > GDScriptSafeMode::MAX_SOURCE_LENGTH) {
+			refused = "Safe mode: the script is too long.";
+		}
+		if (!refused.is_empty()) {
+			_err_print_error("GDScript::reload", path.is_empty() ? "built-in" : (const char *)path.utf8().get_data(), 1, ("Parse Error: " + refused).utf8().get_data(), false, ERR_HANDLER_SCRIPT);
+			reloading = false;
+			return ERR_UNAUTHORIZED;
+		}
+		parser.set_max_nesting(GDScriptSafeMode::MAX_NESTING);
+	}
 	if (!binary_tokens.is_empty()) {
 		err = parser.parse_binary(binary_tokens, path);
 	} else {
@@ -987,7 +1003,22 @@ Error GDScript::reload(bool p_keep_state) {
 	if (is_safe_mode()) {
 		analyzer.set_safe_mode();
 	}
+	// The analyzer folds constants, so the walks of containers it makes are bounded like a running script's.
+	const int64_t walk_left_before = Variant::walk_left;
+	const bool walk_cut_before = Variant::walk_cut;
+	if (is_safe_mode()) {
+		Variant::walk_left = GDScriptSafeMode::WALK_LIMIT;
+		Variant::walk_cut = false;
+	}
 	err = analyzer.analyze();
+	const bool walked_too_far = is_safe_mode() && Variant::walk_cut;
+	Variant::walk_left = walk_left_before;
+	Variant::walk_cut = walk_cut_before;
+	if (walked_too_far) {
+		_err_print_error("GDScript::reload", path.is_empty() ? "built-in" : (const char *)path.utf8().get_data(), 1, "Parse Error: Safe mode: the constants are too large to compare or print.", false, ERR_HANDLER_SCRIPT);
+		reloading = false;
+		return ERR_PARSE_ERROR;
+	}
 
 #ifdef DEBUG_ENABLED
 	if (err == OK) {

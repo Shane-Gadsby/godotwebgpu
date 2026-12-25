@@ -479,8 +479,9 @@ TEST_CASE("[HtmlUI][LoadWork][Footprint] the first update of a one element view 
 	first_update_cost(kept, blocks);
 	print_line(vformat("FOOTPRINT first update of a one element view: %d bytes kept, %d heap blocks; sizeof(ComputedStyle) %d", kept, (int64_t)blocks, (int64_t)sizeof(ComputedStyle)));
 	// Before the change: 100,397 bytes kept (seven ComputedStyles of 6,160 bytes: the body's donor and the two initial containing blocks were three of them).
+	// Task 923: 40,563, from about 66,000 (a cascade of 18 KB kept for @starting-style rules, 8 KB more of ops texture).
 	if (Memory::get_mem_usage() != 0) {
-		CHECK_MESSAGE(kept <= 90000, "the first update of a one element view keeps too much");
+		CHECK_MESSAGE(kept <= 52000, "the first update of a one element view keeps too much");
 	}
 }
 

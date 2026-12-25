@@ -308,6 +308,10 @@ struct StyleScratch {
 	ComputedStyle shader_syntax_scratch; // the style a --shader-* value is worked out against (a context for lengths and colours, never written)
 	ComputedStyle anim_old_values; // The animated fields as they were before a tick, for the diff (anim_update_in_place())
 	ComputedStyle script_under, script_from, script_to; // One longhand each: the value under a script animation and the two ends it composites (anim_sample_keyframes())
+	// For each selector of the user-agent index and of a view's author index: the epoch of the cascade that tried it from a list a selector
+	// can be in twice (each_match()). The epochs count up across the thread's engines, so what one wrote means nothing to the next.
+	LocalVector<uint32_t> match_stamps[2];
+	uint32_t match_epoch = 0;
 };
 bool keyframe_declarations_context_free(const Vector<CssDeclaration> &p_decls); // style_animation.cpp
 StyleScratch &style_scratch(); // this thread's, made on first use
@@ -601,9 +605,6 @@ struct StyleEngine::Impl : public StyleTextProvider {
 		if (rollback_cascade_ptr) {
 			memdelete(rollback_cascade_ptr);
 		}
-		if (starting_cascade_ptr) {
-			memdelete(starting_cascade_ptr);
-		}
 		memdelete(picker_parent_style_ptr);
 	}
 	bool ua_enabled = true;
@@ -811,8 +812,6 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
 	struct MatchScratch { // made by the first cascade: a view that has not been styled has none
 		StyleEngine::MatchStats stats; // work counters of each_match(), for tests (task 681)
-		LocalVector<uint32_t> stamps[2]; // for each selector of the user-agent index and the author's: the epoch of the cascade that tried it from a list a selector can be in twice
-		uint32_t epoch = 0;
 	};
 	LazyBox<MatchScratch> match_scratch;
 	static void finalize_rule_index(RuleIndex &r_index, bool p_quirks); // makes the keyed lists of an index that was built or read
@@ -1121,8 +1120,9 @@ struct StyleEngine::Impl : public StyleTextProvider {
 			}
 		}
 	};
-	// Two more cascades, 17 KB each (the winners of every longhand, twice), that a page seldom needs: made with the first `revert-layer` or
-	// @starting-style element, not with every view (task 526).
+	// One more cascade, 18 KB (the winners of every longhand, twice), that a page seldom needs: made with the first `revert-layer`, not with
+	// every view (task 526). The one with the @starting-style rules is leased from the thread's pool (task 923): the built-in sheet has such
+	// rules, so every view would keep one.
 	CascadeResult *rollback_cascade_ptr = nullptr; // `revert-layer`: the cascade of one element and property without the layers it rolls back (compute_style)
 	CascadeResult &rollback_cascade() {
 		if (!rollback_cascade_ptr) {
@@ -1132,13 +1132,6 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	}
 	int revert_cap_prop = -1; // while it is collected: the property, and the layer key from which declarations are left out
 	uint32_t revert_cap_key = 0;
-	CascadeResult *starting_cascade_ptr = nullptr; // The cascade with @starting-style rules, for the style an element is first shown with.
-	CascadeResult &starting_cascade() {
-		if (!starting_cascade_ptr) {
-			starting_cascade_ptr = memnew(CascadeResult);
-		}
-		return *starting_cascade_ptr;
-	}
 	AncestorFilter filter;
 
 	// ---- index (style_engine.cpp) ----
@@ -1229,7 +1222,7 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	};
 	IndexTables ix;
 
-	// The index of a set of style sheets that are files, made once and read by every view that links the same ones (keyed by the sheets,
+	// The index of a set of style sheets that are files or shared texts, made once and read by every view that has the same ones (keyed by the sheets,
 	// their revision, their path, their origin and the mode the index was made for), so a second view of a page takes it instead of
 	// registering the same rules again. Immutable once published; views hold it by reference count, the cache holds one too. Made only
 	// when nothing in it depends on the view or its environment: no @media, @import condition or @layer, @scope, @container,
@@ -1246,6 +1239,7 @@ struct StyleEngine::Impl : public StyleTextProvider {
 		LocalVector<KeySheet> key;
 		bool quirks = false;
 		bool ua_enabled = true;
+		String base_path; // shared_index_base_path() of the views that may take it
 		const UaIndex *ua = nullptr;
 		IndexTables tables; // the user-agent tables (when the user-agent index is shared) with the author's added, as a view that built them has them
 		bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
@@ -1279,6 +1273,7 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	const IndexTables &tix() const { return shared_index ? shared_index->tables : ix; }
 	static void release_shared_index(SharedIndex *p_index);
 	bool author_index_cacheable() const;
+	String shared_index_base_path() const;
 	bool adopt_cached_index();
 	void publish_index();
 	void drop_shared_index();

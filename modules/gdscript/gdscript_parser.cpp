@@ -450,7 +450,9 @@ Error GDScriptParser::parse(const String &p_source_code, const String &p_script_
 	Vector<BlockRecord> *log = block_log; // GDB: `clear()` resets every member.
 	Vector<QuestionMarkRecord> *question_log = question_mark_log;
 	Vector<ArrowReturnRecord> *arrow_log = arrow_return_log;
+	const int levels = max_nesting;
 	clear();
+	max_nesting = levels;
 	block_log = log;
 	question_mark_log = question_log;
 	arrow_return_log = arrow_log;
@@ -968,6 +970,7 @@ bool GDScriptParser::has_class(const GDScriptParser::ClassNode *p_class) const {
 }
 
 GDScriptParser::ClassNode *GDScriptParser::parse_class(bool p_is_static) {
+	const Nesting nesting_scope(this);
 	ClassNode *n_class = alloc_node<ClassNode>();
 
 	make_completion_context(COMPLETION_DECLARATION, n_class);
@@ -2010,6 +2013,7 @@ bool GDScriptParser::register_annotation(const MethodInfo &p_info, uint32_t p_ta
 }
 
 GDScriptParser::SuiteNode *GDScriptParser::parse_suite(const String &p_context, SuiteNode *p_suite, bool p_for_lambda) {
+	const Nesting nesting_scope(this);
 	SuiteNode *suite = p_suite != nullptr ? p_suite : alloc_node<SuiteNode>();
 	// GDB: Every block is a suite after its `:`.
 	const bool logged = previous.type == GDScriptTokenizer::Token::COLON;
@@ -2460,6 +2464,7 @@ GDScriptParser::ForNode *GDScriptParser::parse_for() {
 }
 
 GDScriptParser::IfNode *GDScriptParser::parse_if(const String &p_token) {
+	const Nesting nesting_scope(this);
 	IfNode *n_if = alloc_node<IfNode>();
 
 	n_if->condition = parse_expression(false);
@@ -2676,6 +2681,7 @@ GDScriptParser::MatchBranchNode *GDScriptParser::parse_match_branch() {
 }
 
 GDScriptParser::PatternNode *GDScriptParser::parse_match_pattern(PatternNode *p_root_pattern) {
+	const Nesting nesting_scope(this);
 	PatternNode *pattern = alloc_node<PatternNode>();
 	reset_extents(pattern, current);
 
@@ -2854,7 +2860,16 @@ GDScriptParser::WhileNode *GDScriptParser::parse_while() {
 	return n_while;
 }
 
+void GDScriptParser::_refuse_nesting() {
+	push_error("Safe mode: nested too deeply.");
+	// Nothing more is read, so every function that is recursing sees the end of the file and returns.
+	while (current.type != GDScriptTokenizer::Token::TK_EOF) {
+		advance();
+	}
+}
+
 GDScriptParser::ExpressionNode *GDScriptParser::parse_precedence(Precedence p_precedence, bool p_can_assign, bool p_stop_on_assign) {
+	const Nesting nesting_scope(this);
 	// Switch multiline mode on for grouping tokens.
 	// Do this early to avoid the tokenizer generating whitespace tokens.
 	switch (current.type) {
@@ -3978,6 +3993,7 @@ GDScriptParser::ExpressionNode *GDScriptParser::parse_invalid_token(ExpressionNo
 }
 
 GDScriptParser::TypeNode *GDScriptParser::parse_type(bool p_allow_void) {
+	const Nesting nesting_scope(this);
 	TypeNode *type = alloc_node<TypeNode>();
 	reset_extents(type, current);
 	make_completion_context(p_allow_void ? COMPLETION_TYPE_NAME_OR_VOID : COMPLETION_TYPE_NAME, type);

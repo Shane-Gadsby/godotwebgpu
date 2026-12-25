@@ -46,6 +46,7 @@
 #include "modules/gdscript/gdscript_safe_grants.h"
 #include "modules/gdscript/gdscript_safe_guard.h"
 #include "modules/gdscript/gdscript_safe_mode.h"
+#include "modules/gdscript/gdscript_tokenizer_buffer.h"
 
 namespace GDScriptTests {
 
@@ -1125,8 +1126,8 @@ TEST_CASE("[Modules][GDScript][SafeMode] A remembered answer is not carried to a
 		}
 	}
 
-	// Objects the game handed in take turns at one place in the code: the script they share is remembered, and whether
-	// each one was handed in is asked every time.
+	// Objects the game handed in take turns at one place in the code: that one was let through says nothing of the next,
+	// even with the same script, and whether each one was handed in is asked every time.
 	{
 		Ref<RefCounted> third;
 		third.instantiate();
@@ -1766,6 +1767,196 @@ TEST_CASE("[Modules][GDScript][SafeMode] Safe scripts give the answers of a norm
 
 // Skipped unless asked for with `--no-skip`. `SAFE_BENCH=normal` runs the workloads without safe mode, any other value
 // with it; `SAFE_BENCH=guard` adds a mod's guard (its time budget) with limits that are never reached.
+TEST_CASE("[Modules][GDScript][SafeMode] No object is turned into a RID") {
+	// `get_rid` of an object the script was never handed to run would run unchecked.
+	const Ref<GDScript> probe = _plain_script("extends RefCounted\nvar ran := 0\nfunc get_rid():\n\tran += 1\n\treturn rid_from_int64(5)\n");
+	Ref<RefCounted> object;
+	object.instantiate();
+	object->set_script(probe);
+
+	const char *const bodies[] = {
+		"return RID(o)",
+		"var r: RID = o\nreturn r",
+		"return o as RID",
+		"var a: Array[RID] = [o]\nreturn a",
+		"return convert(o, TYPE_RID)",
+		"var t = TYPE_RID\nreturn convert(o, t)",
+		"return Array([o], TYPE_RID, &\"\", null)",
+		"return Dictionary({o: 1}, TYPE_RID, &\"\", null, TYPE_NIL, &\"\", null)",
+		"return Dictionary({1: o}, TYPE_NIL, &\"\", null, TYPE_RID, &\"\", null)",
+	};
+	int normal_runs = 0;
+	for (const char *body : bodies) {
+		const int before = object->get("ran");
+		_check_escape(body, object);
+		normal_runs += int(object->get("ran")) - before;
+	}
+	// Each ran once, in the script without safe mode.
+	CHECK(normal_runs == int(std_size(bodies)));
+
+	// What stays: conversions of plain values.
+	SafeRun plain(_safe_body("return [convert(1, TYPE_FLOAT), Array([1], TYPE_INT, &\"\", null)]", false), true);
+	REQUIRE(plain.error == OK);
+	CHECK(plain.run().get_type() == Variant::ARRAY);
+}
+
+TEST_CASE("[Modules][GDScript][SafeMode] Compiled scripts are not loaded") {
+	_init_safe_mode_language();
+	const String source = "extends RefCounted\nfunc run():\n\treturn 1\n";
+	const Vector<uint8_t> tokens = GDScriptTokenizerBuffer::parse_code_string(source, GDScriptTokenizerBuffer::COMPRESS_NONE);
+	REQUIRE_FALSE(tokens.is_empty());
+	for (const bool safe : { false, true }) {
+		Ref<GDScript> script;
+		script.instantiate();
+		if (safe) {
+			script->set_safe_mode(GDScriptSafeMode::DEFAULT_BUDGET);
+		}
+		script->set_binary_tokens_source(tokens);
+		ERR_PRINT_OFF;
+		const Error error = script->reload();
+		ERR_PRINT_ON;
+		CHECK(error == (safe ? ERR_UNAUTHORIZED : OK));
+	}
+}
+
+TEST_CASE("[Modules][GDScript][SafeMode] Adding one element to a typed container keeps to the size limit") {
+	// These take the fast route: the size is looked at by one instruction in front of the call.
+	const String full = vformat("var a: Array[int] = []\na.resize(%d)\n", GDScriptSafeGuard::MAX_ELEMENTS);
+	const String full_packed = vformat("var a: PackedByteArray = PackedByteArray()\na.resize(%d)\n", GDScriptSafeGuard::MAX_ELEMENTS);
+	for (const String &build : { full, full_packed }) {
+		for (const char *add : { "a.append(1)", "a.push_back(1)", "a.insert(0, 1)", "a.push_front(1)" }) {
+			if (build == full_packed && String(add).contains("push_front")) {
+				continue; // Not a method of a packed array.
+			}
+			const String body = build + add + "\nreturn a.size()";
+			CAPTURE(body);
+			SafeRun safe(_safe_body(body, false), true);
+			REQUIRE(safe.error == OK);
+			CHECK(safe.run().get_type() == Variant::NIL);
+		}
+	}
+	// Up to the limit is fine, and so are locals, members and arguments.
+	SafeRun fine(_safe_body(vformat("var a: Array[int] = []\na.resize(%d)\na.append(1)\nmember.append(2)\nadd(member)\nreturn a.size() + member.size()", GDScriptSafeGuard::MAX_ELEMENTS - 1), false, "var member: Array[int] = []\nfunc add(list: Array[int]):\n\tlist.push_back(3)\n"), true);
+	REQUIRE(fine.error == OK);
+	CHECK(fine.run() == Variant(GDScriptSafeGuard::MAX_ELEMENTS + 2));
+}
+
+// `[1]` held twice by an array, held twice by another, and so on: 2^levels leaves in `levels` small arrays.
+static String _shared_array(const String &p_name, int p_levels) {
+	return vformat("var %s = [1]\nfor i in %d:\n\t%s = [%s, %s]\n", p_name, p_levels, p_name, p_name, p_name);
+}
+
+TEST_CASE("[Modules][GDScript][SafeMode] One engine operation on containers that hold each other is cut short") {
+	const String build = _shared_array("a", 23) + _shared_array("b", 23);
+	const char *const operations[] = {
+		"return str(a)",
+		"return \"%s\" % [a]",
+		"return hash(a) + 1",
+		"return a.hash() + 1",
+		"return a == b",
+		"return b < a or true",
+		"return [a].find(b) + 2",
+		"return {a: 1}",
+		"return a.duplicate(true).size()",
+		"return a.duplicate_deep().size()",
+		"var d = {1: a}\nreturn d == {1: b}",
+	};
+	for (const char *operation : operations) {
+		CAPTURE(String(operation));
+		// One refusal switches this guard off, so that it shows.
+		GDScriptSafeGuard::Limits limits;
+		limits.frame_budget_usec = limits.spike_usec = UINT64_MAX / 4;
+		limits.max_refusals = 1;
+		Ref<GDScriptSafeGuard> guard;
+		guard.instantiate();
+		guard->setup("walks", limits);
+		Ref<GDScript> script = memnew(GDScript);
+		script->set_safe_mode(GDScriptSafeMode::DEFAULT_BUDGET, guard);
+		script->set_source_code(_safe_body(build + operation, false));
+		REQUIRE(script->reload() == OK);
+		Ref<RefCounted> instance;
+		instance.instantiate();
+		instance->set_script(script);
+		const uint64_t start = OS::get_singleton()->get_ticks_usec();
+		ERR_PRINT_OFF;
+		instance->call("run");
+		ERR_PRINT_ON;
+		CHECK(OS::get_singleton()->get_ticks_usec() - start < 2'000'000);
+		CHECK(guard->is_disabled());
+	}
+	// In a loop whose instructions are not looked at, the next count of turns ends it.
+	SafeRun looping(_safe_body(build + "var n := 0\nfor i in 1000000:\n\tstr(a)\n\tn += 1\nreturn n", false), true, GDScriptSafeMode::DEFAULT_BUDGET, String(), true);
+	REQUIRE(looping.error == OK);
+	const uint64_t loop_start = OS::get_singleton()->get_ticks_usec();
+	const Variant turns = looping.run();
+	CHECK(OS::get_singleton()->get_ticks_usec() - loop_start < 2'000'000);
+	CHECK((turns.get_type() == Variant::NIL || int64_t(turns) < 1000000));
+	// The limit is the safe call's: nothing is left of it outside.
+	CHECK(Variant::walk_left == INT64_MAX);
+
+	// Large containers that hold nothing twice, compared many times over, are not refused.
+	SafeRun large(_safe_body("var a = range(100000)\nvar b = a.duplicate()\nvar same = true\nfor i in 200:\n\tsame = same and a == b\nreturn same", false), true, GDScriptSafeMode::DEFAULT_BUDGET, String(), true);
+	REQUIRE(large.error == OK);
+	CHECK(large.run() == Variant(true));
+
+	// The analyzer folds constants, with the same limit.
+	String constants = "extends RefCounted\nconst A0 = [1]\n";
+	for (int i = 1; i <= 23; i++) {
+		constants += vformat("const A%d = [A%d, A%d]\n", i, i - 1, i - 1);
+	}
+	SafeRun folded(constants + "const S = str(A23)\n", true);
+	CHECK(folded.error != OK);
+}
+
+TEST_CASE("[Modules][GDScript][SafeMode] A script that would take the compiler too deep is refused") {
+	const String head = "extends RefCounted\nfunc run():\n\tvar a = 1\n";
+	String elifs = head + "\tif a == 0:\n\t\tpass\n" + String("\telif a == 0:\n\t\tpass\n").repeat(5000);
+	String constants = "extends RefCounted\n";
+	for (int i = 0; i < 20000; i++) {
+		constants += vformat("const C%d = C%d + 1\n", i, i + 1);
+	}
+	constants += "const C20000 = 1\n";
+	String classes = "extends RefCounted\n";
+	for (int i = 0; i < 2000; i++) {
+		classes += vformat("class C%d extends C%d:\n\tpass\n", i, i + 1);
+	}
+	classes += "class C2000:\n\tpass\n";
+	String blocks = head;
+	for (int i = 0; i < 400; i++) {
+		blocks += String("\t").repeat(i + 1) + "if a:\n";
+	}
+	blocks += String("\t").repeat(401) + "pass\n";
+
+	const String deep[] = {
+		head + "\treturn " + String("[").repeat(20000) + String("]").repeat(20000) + "\n",
+		head + "\treturn " + String("(").repeat(50000) + "a" + String(")").repeat(50000) + "\n",
+		head + "\treturn " + String("not ").repeat(20000) + "a\n",
+		head + "\treturn a" + String(" + a").repeat(20000) + "\n",
+		head + "\treturn a" + String(".x").repeat(20000) + "\n",
+		head + "\tmatch a:\n\t\t" + String("[").repeat(20000) + String("]").repeat(20000) + ":\n\t\t\tpass\n",
+		elifs,
+		constants,
+		classes,
+		blocks,
+		"extends RefCounted\n# " + String("x").repeat(GDScriptSafeMode::MAX_SOURCE_LENGTH) + "\n",
+	};
+	for (const String &source : deep) {
+		CAPTURE(source.left(120));
+		SafeRun safe(source, true);
+		CHECK(safe.error != OK);
+	}
+
+	// What a large ordinary script needs is well inside.
+	String ordinary = "extends RefCounted\n";
+	for (int i = 0; i < 1000; i++) {
+		ordinary += vformat("const C%d = %d\n", i, i);
+	}
+	ordinary += "func run():\n\tvar a = 1\n\tvar b = " + String("[").repeat(40) + String("]").repeat(40) + "\n\treturn a" + String(" + a").repeat(300) + " + C999\n";
+	SafeRun fine(ordinary, true);
+	REQUIRE(fine.error == OK);
+	CHECK(fine.run() == Variant(1300));
+}
+
 TEST_CASE("[Modules][GDScript][SafeMode][Bench] Workloads" * doctest::skip()) {
 	const bool safe = OS::get_singleton()->get_environment("SAFE_BENCH") != "normal";
 	SafeWorkloads workloads(safe, OS::get_singleton()->get_environment("SAFE_BENCH") == "guard");
