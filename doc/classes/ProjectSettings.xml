@@ -1703,10 +1703,28 @@
 			Whether a web export may run the scripts of a mod under the policy [constant HtmlMods.SCRIPTS_FULL]. Off by default: a full script on the web can reach [code skip-lint]JavaScriptBridge.eval()[/code], which runs any JavaScript in the game's page, so the mod's scripts are not loaded. Other platforms are not affected.
 		</member>
 		<member name="html_ui/mods/default_script_policy" type="int" setter="" getter="" default="0">
-			What the scripts of a mod may do when [method HtmlMods.set_mod_policy], [method HtmlMods.set_source_policy] and [method HtmlMods.set_default_script_policy] have not said: [code]0[/code] None (scripts are not loaded), [code]1[/code] Sandboxed (not built yet: runs no script), [code]2[/code] Full (the game's own code, with engine access). A mod never sets its own policy.
+			What the scripts of a mod may do when [method HtmlMods.set_mod_policy], [method HtmlMods.set_source_policy] and [method HtmlMods.set_default_script_policy] have not said: [code]0[/code] None (scripts are not loaded), [code]1[/code] Sandboxed (GDScript's safe mode, with limits), [code]2[/code] Full (the game's own code, with engine access). A mod never sets its own policy.
 		</member>
 		<member name="html_ui/mods/folder" type="String" setter="" getter="" default="&quot;user://mods&quot;">
 			The folder [method HtmlMods.scan] looks in without an argument: one folder per mod, each with a [code]mod.json[/code].
+		</member>
+		<member name="html_ui/mods/sandbox/frame_budget_msec" type="float" setter="" getter="" default="8.0">
+			The time the scripts of one sandboxed mod may take in a frame before it counts against them: 30 such frames within 120 switch the mod's scripts off (see [method HtmlMod.is_disabled]).
+		</member>
+		<member name="html_ui/mods/sandbox/frame_spike_msec" type="float" setter="" getter="" default="100.0">
+			The time in one frame that switches the scripts of a sandboxed mod off at once. The scripts look at the clock as they run, about every 50 microseconds, so a loop is stopped close to this time; one long engine operation is not interrupted.
+		</member>
+		<member name="html_ui/mods/sandbox/instruction_budget" type="int" setter="" getter="" default="4000000">
+			The most loop turns and function calls, together, that one call into a sandboxed script may make before it is stopped.
+		</member>
+		<member name="html_ui/mods/sandbox/log_lines_per_second" type="int" setter="" getter="" default="50">
+			The lines a sandboxed mod may print in one second before its scripts are switched off. There is also a cap of 64 KiB of text a second.
+		</member>
+		<member name="html_ui/mods/sandbox/max_script_size_kb" type="int" setter="" getter="" default="128">
+			The largest script file, in KiB, a sandboxed mod may ship. A larger one is not loaded.
+		</member>
+		<member name="html_ui/mods/sandbox/memory_limit_mb" type="int" setter="" getter="" default="64">
+			The memory, in MiB, the variables of a sandboxed mod's scripts may hold, and one call may build up, both estimated. Above it the mod is switched off or the call refused.
 		</member>
 		<member name="html_ui/scrollbars/style" type="int" setter="" getter="" default="0">
 			Whether scrollbars take room beside the content or float over it: [code]0[/code] is Overlay (a slim thumb and nothing else), [code]1[/code] Classic (a track and a thumb). A view's [member HtmlView.scrollbar_style] takes precedence.

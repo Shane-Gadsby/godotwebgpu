@@ -82,6 +82,7 @@ struct ComponentDefinition {
 	uint32_t version = 0; // Bumped on every (re)registration, so a view reloads a template whose definition changed.
 	String owner_mod; // The id of the mod (HtmlMods) that registered it: a view set up by HtmlMod::load_page expands only its own mod's tags (task 798).
 	bool no_script = false; // A mod component the policy gives no script: the .gd or .gdb beside the template is not looked for either.
+	bool sandboxed_views_only = false; // A component of a SANDBOXED mod: its markup and script run only where the view is sandboxed.
 };
 
 class ComponentRegistry {
@@ -96,6 +97,8 @@ public:
 	static void register_source(const String &p_tag, const String &p_html, const Ref<Script> &p_script);
 	// A component of a mod (view/html_mods.cpp): the script is only the one named (empty: none, and none is looked for beside the template).
 	static void register_mod(const String &p_tag, const String &p_html_path, const String &p_script_path, const String &p_owner);
+	// The same for a SANDBOXED mod: p_script is already compiled in safe mode, or null for no script.
+	static void register_sandboxed_mod(const String &p_tag, const String &p_html_path, const Ref<Script> &p_script, const String &p_owner);
 	static void unregister(const String &p_tag);
 	// Drops every registration (module shutdown), so no Ref<Script> outlives the script languages.
 	static void clear();

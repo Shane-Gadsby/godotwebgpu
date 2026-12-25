@@ -31,6 +31,7 @@
 #pragma once
 
 #include "gdscript_function.h"
+#include "gdscript_safe_guard.h"
 
 #include "core/debugger/engine_debugger.h"
 #include "core/debugger/script_debugger.h"
@@ -57,6 +58,11 @@ public:
 class GDScript : public Script {
 	GDCLASS(GDScript, Script);
 	bool tool = false;
+	// Safe mode (gdscript_safe_mode.h), set on the root script of a file.
+	bool safe_mode = false;
+	int64_t safe_mode_budget = 0;
+	Ref<GDScriptSafeGuard> safe_mode_guard;
+	HashSet<ObjectID> safe_mode_grants;
 	bool valid = false;
 	bool reloading = false;
 	bool _is_abstract = false;
@@ -71,6 +77,7 @@ class GDScript : public Script {
 
 	friend class GDScriptInstance;
 	friend class GDScriptFunction;
+	friend class GDScriptSafeMode;
 	friend class GDScriptAnalyzer;
 	friend class GDScriptCompiler;
 	friend class GDScriptByteCodeGenerator;
@@ -246,6 +253,23 @@ public:
 	bool has_class(const GDScript *p_script);
 	GDScript *get_root_script();
 	bool is_root_script() const { return _owner == nullptr; }
+	const GDScript *get_owner_script() const { return _owner; }
+
+	// Safe mode: for scripts that are not trusted. Deliberately not exposed to scripts. Call on a new root script before
+	// `reload()`; it cannot be turned off again. `p_budget` is how many loop turns and calls one entry may make.
+	void set_safe_mode(int64_t p_budget, const Ref<GDScriptSafeGuard> &p_guard = Ref<GDScriptSafeGuard>());
+	bool is_safe_mode() const;
+	// Hands `p_object` to this script: it may call what the object's script declares, and connect to its signals.
+	void safe_mode_grant(const Object *p_object);
+	bool safe_mode_is_granted(const Object *p_object) const;
+	int64_t get_safe_mode_budget() const;
+	GDScriptSafeGuard *get_safe_mode_guard() const;
+	// The variables, static ones included, that this file's scripts and their instances hold, for the guard to measure.
+	void safe_mode_collect_values(LocalVector<const Variant *> &r_values) const;
+	// What a safe script may reach of its own classes and instances.
+	bool safe_mode_class_has(const GDScript *p_class, const StringName &p_name, bool p_call, bool p_set) const;
+	bool safe_mode_instance_has(const GDScript *p_script, const StringName &p_name, bool p_call, bool p_set) const;
+	bool safe_mode_base_has(const StringName &p_function) const;
 	String get_fully_qualified_name() const { return fully_qualified_name; }
 	const HashMap<StringName, Ref<GDScript>> &get_subclasses() const { return subclasses; }
 	const HashMap<StringName, Variant> &get_constants() const { return constants; }

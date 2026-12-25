@@ -36,6 +36,7 @@
 #include "gdscript_helper.h"
 #include "gdscript_linter.h"
 #include "gdscript_parser.h"
+#include "gdscript_safe_mode.h"
 #include "gdscript_tokenizer_buffer.h"
 #include "gdscript_warning.h"
 
@@ -728,6 +729,106 @@ void GDScript::_restore_old_static_data() {
 
 #endif
 
+void GDScript::set_safe_mode(int64_t p_budget, const Ref<GDScriptSafeGuard> &p_guard) {
+	ERR_FAIL_COND_MSG(valid || !is_root_script(), "Safe mode is set on a new script, before it is compiled.");
+	ERR_FAIL_COND(p_budget <= 0);
+	safe_mode = true;
+	safe_mode_budget = p_budget;
+	safe_mode_guard = p_guard;
+	if (safe_mode_guard.is_valid()) {
+		safe_mode_guard->add_script(this);
+	}
+}
+
+static const GDScript *_safe_mode_root(const GDScript *p_script) {
+	while (!p_script->is_root_script()) {
+		p_script = p_script->get_owner_script();
+	}
+	return p_script;
+}
+
+bool GDScript::is_safe_mode() const {
+	return _safe_mode_root(this)->safe_mode;
+}
+
+int64_t GDScript::get_safe_mode_budget() const {
+	return _safe_mode_root(this)->safe_mode_budget;
+}
+
+GDScriptSafeGuard *GDScript::get_safe_mode_guard() const {
+	return _safe_mode_root(this)->safe_mode_guard.ptr();
+}
+
+void GDScript::safe_mode_collect_values(LocalVector<const Variant *> &r_values) const {
+	for (const Variant &value : static_variables) {
+		r_values.push_back(&value);
+	}
+	{
+		MutexLock lock(GDScriptLanguage::singleton->mutex);
+		for (const SelfList<GDScriptInstance> *E = instances.first(); E; E = E->next()) {
+			for (const Variant &value : E->self()->members) {
+				r_values.push_back(&value);
+			}
+		}
+	}
+	for (const KeyValue<StringName, Ref<GDScript>> &E : subclasses) {
+		E.value->safe_mode_collect_values(r_values);
+	}
+}
+
+void GDScript::safe_mode_grant(const Object *p_object) {
+	ERR_FAIL_NULL(p_object);
+	ERR_FAIL_COND(!is_root_script());
+	safe_mode_grants.insert(p_object->get_instance_id());
+}
+
+bool GDScript::safe_mode_is_granted(const Object *p_object) const {
+	return _safe_mode_root(this)->safe_mode_grants.has(p_object->get_instance_id());
+}
+
+bool GDScript::safe_mode_class_has(const GDScript *p_class, const StringName &p_name, bool p_call, bool p_set) const {
+	if (p_call && p_name == StringName("new")) {
+		return true;
+	}
+	for (const GDScript *script = p_class; script; script = script->base.ptr()) {
+		if (p_call) {
+			HashMap<StringName, GDScriptFunction *>::ConstIterator E = script->member_functions.find(p_name);
+			if (E) {
+				return E->value->is_static();
+			}
+		} else if (script->static_variables_indices.has(p_name)) {
+			return true;
+		} else if (!p_set && (script->constants.has(p_name) || script->subclasses.has(p_name) || script->member_functions.has(p_name))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool GDScript::safe_mode_instance_has(const GDScript *p_script, const StringName &p_name, bool p_call, bool p_set) const {
+	for (const GDScript *script = p_script; script; script = script->base.ptr()) {
+		if (p_call) {
+			if (script->member_functions.has(p_name)) {
+				return true;
+			}
+		} else if (script->member_indices.has(p_name) || script->static_variables_indices.has(p_name)) {
+			return true;
+		} else if (!p_set && (script->constants.has(p_name) || script->member_functions.has(p_name) || script->_signals.has(p_name) || script->subclasses.has(p_name))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool GDScript::safe_mode_base_has(const StringName &p_function) const {
+	for (const GDScript *script = base.ptr(); script; script = script->base.ptr()) {
+		if (script->member_functions.has(p_function)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 Error GDScript::reload(bool p_keep_state) {
 	if (reloading) {
 		return OK;
@@ -820,7 +921,22 @@ Error GDScript::reload(bool p_keep_state) {
 		return ERR_PARSE_ERROR;
 	}
 
+	if (is_safe_mode()) {
+		// Before the analyzer, which loads what a script names and evaluates its constants.
+		List<Pair<int, String>> refused;
+		if (!GDScriptSafeMode::check_syntax(parser, refused)) {
+			for (const Pair<int, String> &E : refused) {
+				_err_print_error("GDScript::reload", path.is_empty() ? "built-in" : (const char *)path.utf8().get_data(), E.first, ("Parse Error: " + E.second).utf8().get_data(), false, ERR_HANDLER_SCRIPT);
+			}
+			reloading = false;
+			return ERR_UNAUTHORIZED;
+		}
+	}
+
 	GDScriptAnalyzer analyzer(&parser);
+	if (is_safe_mode()) {
+		analyzer.set_safe_mode();
+	}
 	err = analyzer.analyze();
 
 #ifdef DEBUG_ENABLED

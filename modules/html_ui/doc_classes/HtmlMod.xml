@@ -42,6 +42,12 @@
 				What the developer set for this mod (see [method HtmlMods.get_script_policy]).
 			</description>
 		</method>
+		<method name="get_disabled_reason" qualifiers="const">
+			<return type="String" />
+			<description>
+				Why the sandboxed scripts of this mod were switched off, or an empty string.
+			</description>
+		</method>
 		<method name="get_folder" qualifiers="const">
 			<return type="String" />
 			<description>
@@ -81,7 +87,7 @@
 		<method name="get_policy" qualifiers="const">
 			<return type="int" enum="HtmlMods.ScriptPolicy" />
 			<description>
-				What the mod's scripts really get: the configured policy after the platform's limits ([constant HtmlMods.SCRIPTS_SANDBOXED] gives [constant HtmlMods.SCRIPTS_NONE] until confined scripts are built, and [constant HtmlMods.SCRIPTS_FULL] on a web export needs [code]html_ui/mods/allow_full_on_web[/code]). Scripts load only when this is not [constant HtmlMods.SCRIPTS_NONE] and the mod asked for scripts.
+				What the developer's policy allows the mod's scripts after the platform's limits ([constant HtmlMods.SCRIPTS_FULL] is refused on a web export unless the project allows it, and [constant HtmlMods.SCRIPTS_SANDBOXED] needs the GDScript module). A mod that asks for sandboxed scripts runs them sandboxed whatever this says.
 			</description>
 		</method>
 		<method name="get_requested_policy" qualifiers="const">
@@ -94,6 +100,12 @@
 			<return type="String" />
 			<description>
 				The manifest's [code]version[/code].
+			</description>
+		</method>
+		<method name="is_disabled" qualifiers="const">
+			<return type="bool" />
+			<description>
+				True when the mod's sandboxed scripts passed a limit and no longer run. See the project settings [code]html_ui/mods/sandbox/*[/code]. [method HtmlMods.load_mod] on the folder again gives them another go.
 			</description>
 		</method>
 		<method name="is_valid" qualifiers="const">
