@@ -197,6 +197,8 @@ public:
 	void poll();
 	// Once per frame with the view's time step (HtmlView::_frame, so a manual clock drives it): Lottie clocks move, the frames that
 	// changed are drawn into their textures and loop/ended events go out.
+	// Whether tick() or poll() would do anything: a video, a lottie or an event waiting to be sent (task 922).
+	bool needs_tick() const { return !videos.is_empty() || !lotties.is_empty() || !pending_events.is_empty() || !machine_events.is_empty(); }
 	void tick(double p_delta);
 	// Statistics (task 719): on-screen tests the Lottie tick made, and Lottie files read from disk (by any view) since startup.
 	uint64_t get_lottie_visibility_tests() const { return lottie_visibility_tests; }

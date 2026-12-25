@@ -427,6 +427,7 @@ public:
 	// Relative url() in inline style and <style> blocks resolve against this (the document's path). Contract addition.
 	void set_document_base_path(const String &p_path);
 	// transitionend/animationend events produced by update()/animate() since the last call, in order. Contract addition.
+	bool has_pending_events() const;
 	Vector<StyleEvent> take_events();
 	// The finish, cancel and remove events of animations (StyleEvent::uid says which one), apart from the document's events above.
 	Vector<StyleEvent> take_animation_events();

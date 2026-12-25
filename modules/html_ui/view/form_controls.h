@@ -649,6 +649,8 @@ public:
 	// placeholder (Chrome finds it); the bullets of a password are not text. False for any other element.
 	bool find_text(const Dom &p_dom, NodeId p_node, String &r_text) const;
 	// Caret blink. Marks the focused field for repaint when the caret toggles.
+	// (the caret blink of a focused field is the view's to ask: a focused view ticks)
+	bool needs_tick() const { return spin_node != INVALID_NODE || bubble_node != INVALID_NODE; }
 	void tick(HtmlView &p_view, double p_delta);
 	// The caret blinks while a text field has focus. Off, it stays visible (tests and golden screenshots: HtmlUITester).
 	void set_caret_blink_enabled(bool p_enabled) { caret_blink_enabled = p_enabled; }

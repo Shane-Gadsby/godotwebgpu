@@ -398,6 +398,18 @@ public:
 	// Runs every dirty binding. Called at the start of HtmlView::_update().
 	void flush(HtmlView &p_view);
 	// Per frame: poll mode marks every binding for comparison.
+	// Whether the per-frame work of the bindings (tick, step_lists, step_rolls, after_layout) would do anything.
+	bool needs_tick() const {
+		if (!slides.is_empty() || !leavings.is_empty() || !rolls.is_empty() || has_pending()) {
+			return true;
+		}
+#ifdef DEBUG_ENABLED
+		if (unnotified_check_on && live_count > 0) {
+			return true; // the debug check samples the bindings for changes nobody told the view about
+		}
+#endif
+		return poll && live_count > 0;
+	}
 	void tick(HtmlView &p_view);
 	// Numbers that count to their new value (bind:roll).
 	void step_rolls(HtmlView &p_view, double p_delta);

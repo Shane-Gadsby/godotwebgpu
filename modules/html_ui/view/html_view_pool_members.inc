@@ -144,6 +144,7 @@ POOL_MEMBER(sheets_dirty, KEEP, "the page's pipeline: equal to a new view's afte
 POOL_MEMBER(sheet_rebuilds, COUNTER, "a count of work done, over the view's whole life")
 POOL_MEMBER(sheet_edits, COUNTER, "a count of work done, over the view's whole life")
 POOL_MEMBER(sheet_edit_marked, COUNTER, "a count of work done, over the view's whole life")
+POOL_MEMBER(frames_worked, COUNTER, "a count of work done, over the view's whole life")
 POOL_MEMBER(font_faces_kept, COUNTER, "a count of work done, over the view's whole life")
 POOL_MEMBER(style_full, KEEP, "the page's pipeline: equal to a new view's after the same update, which the incremental stages guarantee (compare_trees, the display list and every computed style are tested)")
 POOL_MEMBER(layout_forced, KEEP, "the page's pipeline: equal to a new view's after the same update, which the incremental stages guarantee (compare_trees, the display list and every computed style are tested)")
