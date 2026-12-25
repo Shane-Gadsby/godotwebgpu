@@ -150,7 +150,6 @@ GLuint LightShafts::process(const Parameters &p_params, Ref<ScratchBuffers> &r_b
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glEnable(GL_DEPTH_TEST);
 	glDepthMask(GL_TRUE);
-	ShaderGLES3::use_program(0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 	return textures[2];
 }

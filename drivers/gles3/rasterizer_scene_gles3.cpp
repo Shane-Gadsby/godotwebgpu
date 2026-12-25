@@ -2216,9 +2216,13 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 void RasterizerSceneGLES3::_render_shadows(const RenderDataGLES3 *p_render_data, const Size2i &p_viewport_size) {
 	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
 
-	LocalVector<int> cube_shadows;
-	LocalVector<int> shadows;
-	LocalVector<int> directional_shadows;
+	// Members, so that a frame with shadows allocates nothing for these lists.
+	LocalVector<int> &cube_shadows = scene_state.cube_shadows_scratch;
+	LocalVector<int> &shadows = scene_state.other_shadows_scratch;
+	LocalVector<int> &directional_shadows = scene_state.directional_shadows_scratch;
+	cube_shadows.clear();
+	shadows.clear();
+	directional_shadows.clear();
 
 	float lod_distance_multiplier = p_render_data->cam_projection.get_lod_multiplier();
 
@@ -2697,8 +2701,12 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, scene_state.tonemap_buffer, sizeof(SceneState::TonemapUBO), &tonemap_ubo, GL_STREAM_DRAW, "Tonemap UBO");
 	} else {
 		glBindBufferBase(GL_UNIFORM_BUFFER, SCENE_TONEMAP_UNIFORM_LOCATION, scene_state.tonemap_buffer);
-		glBufferData(GL_UNIFORM_BUFFER, sizeof(SceneState::TonemapUBO), &tonemap_ubo, GL_STREAM_DRAW);
+		// Most frames tone map as the one before did: upload only what changed.
+		if (memcmp(&scene_state.tonemap_uploaded, &tonemap_ubo, sizeof(SceneState::TonemapUBO)) != 0) {
+			glBufferData(GL_UNIFORM_BUFFER, sizeof(SceneState::TonemapUBO), &tonemap_ubo, GL_STREAM_DRAW);
+		}
 	}
+	scene_state.tonemap_uploaded = tonemap_ubo;
 
 	glBindBuffer(GL_UNIFORM_BUFFER, 0);
 
@@ -3722,19 +3730,25 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				lut2_image = Image::create_from_data(dimensions, dimensions, false, Image::FORMAT_RGBAF, lut2_data);
 
 				ltc.lut2_texture = RS::get_singleton()->texture_2d_create(lut2_image);
+
+				// The filter is the texture's own state and these two are used nowhere else: set it once.
+				const RID luts[2] = { ltc.lut1_texture, ltc.lut2_texture };
+				for (int i = 0; i < 2; i++) {
+					glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 10 - i);
+					glBindTexture(GL_TEXTURE_2D, GLES3::TextureStorage::get_singleton()->texture_get_texid(luts[i]));
+					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+				}
 			}
 		}
 
-		glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 10);
-		GLuint ltc_lut1_texture = GLES3::TextureStorage::get_singleton()->texture_get_texid(ltc.lut1_texture);
-		glBindTexture(GL_TEXTURE_2D, ltc_lut1_texture);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-		glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 11);
-		GLuint ltc_lut2_texture = GLES3::TextureStorage::get_singleton()->texture_get_texid(ltc.lut2_texture);
-		glBindTexture(GL_TEXTURE_2D, ltc_lut2_texture);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		// Only a view with area lights compiles the shaders that sample the tables.
+		if (p_render_data->area_light_count > 0) {
+			glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 10);
+			glBindTexture(GL_TEXTURE_2D, GLES3::TextureStorage::get_singleton()->texture_get_texid(ltc.lut1_texture));
+			glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 11);
+			glBindTexture(GL_TEXTURE_2D, GLES3::TextureStorage::get_singleton()->texture_get_texid(ltc.lut2_texture));
+		}
 	} else if constexpr (p_pass_mode == PASS_MODE_DEPTH || p_pass_mode == PASS_MODE_SHADOW) {
 		shader_variant = SceneShaderGLES3::MODE_DEPTH;
 	} else if constexpr (p_pass_mode == PASS_MODE_MOTION_VECTORS) {

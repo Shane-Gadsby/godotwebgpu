@@ -516,6 +516,11 @@ private:
 		GLuint multiview_buffer = 0;
 		GLuint prev_multiview_buffer = 0;
 		GLuint tonemap_buffer = 0;
+		TonemapUBO tonemap_uploaded; // What tonemap_buffer holds.
+		// _render_shadows' lists of indices into the frame's shadows, kept between calls for their memory.
+		LocalVector<int> cube_shadows_scratch;
+		LocalVector<int> other_shadows_scratch;
+		LocalVector<int> directional_shadows_scratch;
 		GLuint camera_effects_buffer = 0; // CameraEffectsUBO, for the post pass (effects/camera_effects_inc.glsl).
 
 		int prev_data_state = 0; // 0 = Motion vectors not used, 1 = use data (first frame only), 2 = use previous data

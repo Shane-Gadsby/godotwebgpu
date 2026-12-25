@@ -54,7 +54,12 @@ Utilities::Utilities() {
 	frame = 0;
 	for (int i = 0; i < FRAME_COUNT; i++) {
 		frames[i].index = 0;
-		glGenQueries(max_timestamp_query_elements, frames[i].queries);
+#ifdef GL_API_ENABLED
+		// Only desktop OpenGL has glQueryCounter; on OpenGL ES and WebGL no timestamp query is ever issued.
+		if (RasterizerUtilGLES3::is_gles_over_gl()) {
+			glGenQueries(max_timestamp_query_elements, frames[i].queries);
+		}
+#endif // GL_API_ENABLED
 
 		frames[i].timestamp_names.resize(max_timestamp_query_elements);
 		frames[i].timestamp_cpu_values.resize(max_timestamp_query_elements);
@@ -70,7 +75,11 @@ Utilities::Utilities() {
 Utilities::~Utilities() {
 	singleton = nullptr;
 	for (int i = 0; i < FRAME_COUNT; i++) {
-		glDeleteQueries(max_timestamp_query_elements, frames[i].queries);
+#ifdef GL_API_ENABLED
+		if (RasterizerUtilGLES3::is_gles_over_gl()) {
+			glDeleteQueries(max_timestamp_query_elements, frames[i].queries);
+		}
+#endif // GL_API_ENABLED
 	}
 
 	if (texture_mem_cache) {
@@ -367,11 +376,16 @@ void Utilities::_capture_timestamps_begin() {
 	frames[frame].timestamp_result_count = frames[frame].timestamp_count;
 	frames[frame].timestamp_count = 0;
 	frames[frame].index = Engine::get_singleton()->get_frames_drawn();
-	capture_timestamp("Internal Begin");
+	// Only a profiler reads these two: without one, a frame has no timestamps and builds no strings for them.
+	if (capturing_timestamps) {
+		capture_timestamp("Internal Begin");
+	}
 }
 
 void Utilities::capture_timestamps_end() {
-	capture_timestamp("Internal End");
+	if (capturing_timestamps) {
+		capture_timestamp("Internal End");
+	}
 	frame = (frame + 1) % FRAME_COUNT;
 }
 

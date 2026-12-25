@@ -472,6 +472,10 @@ webgpu_tests/web_present/run.sh <webgl template zip> <work dir> [editor]
 # with the setting off draws every frame; real-GPU Chrome, hidden display (~1 min).
 webgpu_tests/web_idle_frames/run.sh <webgl template zip> <work dir> [editor]
 
+# The fixed GL calls of a settled WebGL 2 frame (task 841): element buffers not rebound, no framebuffers made per frame, the
+# tone map block and area light tables not resent; real-GPU Chrome, hidden display, under the gpu lock (~1 min):
+webgpu_tests/gl_perf/frame_costs.sh <webgl template zip> <work dir> [editor]
+
 # The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
 # equal to a private index:
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*[NewView]*"

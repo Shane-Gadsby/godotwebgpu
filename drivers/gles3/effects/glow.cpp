@@ -83,12 +83,6 @@ Glow::~Glow() {
 	singleton = nullptr;
 }
 
-void Glow::_draw_screen_triangle() {
-	glBindVertexArray(screen_triangle_array);
-	glDrawArrays(GL_TRIANGLES, 0, 3);
-	glBindVertexArray(0);
-}
-
 void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level *p_glow_buffers, uint32_t p_view, bool p_use_multiview) {
 	ERR_FAIL_COND(p_source_color == 0);
 	ERR_FAIL_COND(p_glow_buffers[3].color == 0);
@@ -97,6 +91,9 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level 
 	glDisable(GL_BLEND);
 	glDisable(GL_DEPTH_TEST);
 	glDepthMask(GL_FALSE);
+
+	// Every pass draws the same triangle: bind it once for the whole chain.
+	glBindVertexArray(screen_triangle_array);
 
 	// Start with our filter pass
 	{
@@ -109,6 +106,7 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level 
 		uint64_t specialization = p_use_multiview ? (uint64_t)GlowShaderGLES3::USE_MULTIVIEW : 0;
 		bool success = glow.shader.version_bind_shader(glow.shader_version, GlowShaderGLES3::MODE_FILTER, specialization);
 		if (!success) {
+			glBindVertexArray(0);
 			return;
 		}
 
@@ -120,13 +118,14 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level 
 		glow.shader.version_set_uniform(GlowShaderGLES3::GLOW_HDR_SCALE, glow_hdr_bleed_scale, glow.shader_version, GlowShaderGLES3::MODE_FILTER, specialization);
 		glow.shader.version_set_uniform(GlowShaderGLES3::GLOW_LUMINANCE_CAP, glow_hdr_luminance_cap, glow.shader_version, GlowShaderGLES3::MODE_FILTER, specialization);
 
-		_draw_screen_triangle();
+		glDrawArrays(GL_TRIANGLES, 0, 3);
 	}
 
 	// Continue with downsampling
 	{
 		bool success = glow.shader.version_bind_shader(glow.shader_version, GlowShaderGLES3::MODE_DOWNSAMPLE, 0);
 		if (!success) {
+			glBindVertexArray(0);
 			return;
 		}
 
@@ -139,7 +138,7 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level 
 
 			glow.shader.version_set_uniform(GlowShaderGLES3::PIXEL_SIZE, 1.0 / p_glow_buffers[i].size.x, 1.0 / p_glow_buffers[i].size.y, glow.shader_version, GlowShaderGLES3::MODE_DOWNSAMPLE);
 
-			_draw_screen_triangle();
+			glDrawArrays(GL_TRIANGLES, 0, 3);
 		}
 	}
 
@@ -147,6 +146,7 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level 
 	{
 		bool success = glow.shader.version_bind_shader(glow.shader_version, GlowShaderGLES3::MODE_UPSAMPLE, 0);
 		if (!success) {
+			glBindVertexArray(0);
 			return;
 		}
 
@@ -159,15 +159,15 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level 
 
 			glow.shader.version_set_uniform(GlowShaderGLES3::PIXEL_SIZE, 1.0 / p_glow_buffers[i].size.x, 1.0 / p_glow_buffers[i].size.y, glow.shader_version, GlowShaderGLES3::MODE_UPSAMPLE);
 
-			_draw_screen_triangle();
+			glDrawArrays(GL_TRIANGLES, 0, 3);
 		}
 	}
 
 	glDisable(GL_BLEND);
 	glEnable(GL_DEPTH_TEST);
 	glDepthMask(GL_TRUE);
-	ShaderGLES3::use_program(0);
 	glBindTexture(GL_TEXTURE_2D, 0);
+	glBindVertexArray(0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 }
 
