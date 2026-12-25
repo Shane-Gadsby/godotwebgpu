@@ -1099,8 +1099,10 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 		}
 
 		if (update_single_frame) {
+			// A real-time sky is filtered again every frame: with fewer samples, unless the project asks for all of them.
+			const bool fast = sky_mode == RSE::SKY_MODE_REALTIME && !GLOBAL_GET_CACHED(bool, "rendering/reflections/sky_reflections/fast_filter_high_quality");
 			for (int i = 0; i < max_processing_layer; i++) {
-				cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, roughness_levels, i);
+				cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, roughness_levels, i, fast);
 			}
 		} else {
 			cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, roughness_levels, 0); // Just copy over the first mipmap.

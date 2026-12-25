@@ -140,7 +140,7 @@ Vector2 hammersley(uint32_t i, uint32_t N) {
 	return Vector2(float(i) / float(N), radical_inverse_vdC(i));
 }
 
-void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubemap, GLuint p_dest_framebuffer, int p_source_size, int p_level_count, int p_layer) {
+void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubemap, GLuint p_dest_framebuffer, int p_source_size, int p_level_count, int p_layer, bool p_fast) {
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_CUBE_MAP, p_source_cubemap);
 	glBindFramebuffer(GL_FRAMEBUFFER, p_dest_framebuffer);
@@ -167,6 +167,12 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
 		// The level of the default 8 this roughness falls on: fewer levels must not mean fewer samples for a wide filter.
 		const int level = p_layer * 7 / (p_level_count - 1);
 		uint32_t sample_count = sample_counts[MIN(4, level)];
+		if (p_fast) {
+			// For a map that is filtered again every frame: half the texture reads in all. The source mipmap a sample
+			// reads follows from the number of samples, so fewer of them blur more instead of leaving gaps.
+			const uint32_t fast_counts[5] = { 1, ggx_samples / 32, ggx_samples / 16, ggx_samples / 8, ggx_samples / 2 };
+			sample_count = MIN(sample_count, MAX(4u, fast_counts[MIN(4, level)]));
+		}
 
 		float roughness = float(p_layer) / (p_level_count - 1);
 		roughness *= roughness; // Convert to non-perceptual roughness.

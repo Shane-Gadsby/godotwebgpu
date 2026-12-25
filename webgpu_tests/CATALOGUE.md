@@ -110,6 +110,11 @@ webgpu_tests/gl_roughness/run.sh
 # very bright skies against Forward+ (board task 871). Run after a change to the sky or ambient code of drivers/gles3.
 # Needs a Vulkan card; ~40 s. OUT=<dir> keeps the pictures, MOBILE=1:
 webgpu_tests/gl_sky_ambient/run.sh
+# An animated sky's radiance map in the Compatibility renderer follows it every frame with half the filter's texture reads
+# (board task 888): pictures of the real-time map against the fully sampled one and against Forward+, and, with a WebGL 2
+# template, sky and filter draws and texture reads a frame in each process_mode. Run after a change to the sky or radiance
+# code of drivers/gles3. Needs a Vulkan card; ~1 min, ~3 min with the template. OUT=<dir> keeps the native pictures:
+webgpu_tests/gl_sky_realtime/run.sh <work dir> [webgl template zip]
 
 # The HTML/CSS language server (--html-language-server) over stdio by a scripted LSP client: every method, bad input, the
 # lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:
