@@ -3387,6 +3387,27 @@ bool TextureStorage::render_target_release_depth(RID p_render_target) {
 	return true;
 }
 
+GLuint TextureStorage::get_feedback_fbo() {
+#if defined(WEB_ENABLED) && !defined(THREADS_ENABLED)
+	// A draw with the canvas bound, even one that rasterizes nothing, makes the browser present a cleared canvas, so a frame
+	// that only runs particles or skeletons would lose the picture. Bind a small framebuffer of our own instead.
+	static GLuint fbo = 0;
+	if (fbo == 0) {
+		GLuint color = 0;
+		glGenRenderbuffers(1, &color);
+		glBindRenderbuffer(GL_RENDERBUFFER, color);
+		glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA4, 1, 1);
+		glBindRenderbuffer(GL_RENDERBUFFER, 0);
+		glGenFramebuffers(1, &fbo);
+		glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, color);
+	}
+	return fbo;
+#else
+	return system_fbo;
+#endif
+}
+
 void TextureStorage::_update_render_target_color(RenderTarget *rt) {
 	// do not allocate a render target with no size
 	if (rt->size.x <= 0 || rt->size.y <= 0) {

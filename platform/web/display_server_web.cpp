@@ -1247,7 +1247,13 @@ DisplayServerWeb::DisplayServerWeb(const String &p_rendering_driver, DisplayServ
 			attributes.alpha = OS::get_singleton()->is_layered_allowed();
 			attributes.antialias = false;
 			attributes.majorVersion = 2;
+#ifdef THREADS_ENABLED
+			// Frames are presented by swap_buffers(), which Emscripten does with a framebuffer of its own.
 			attributes.explicitSwapControl = true;
+#else
+			// The browser presents an ordinary canvas itself. Only the finished picture is drawn into it, so it needs no depth.
+			attributes.depth = false;
+#endif
 			attributes.powerPreference = godot_js_display_power_preference();
 
 			webgl_ctx = emscripten_webgl_create_context(canvas_id, &attributes);
@@ -1526,7 +1532,9 @@ DisplayServerWeb::~DisplayServerWeb() {
 	}
 #ifdef GLES3_ENABLED
 	if (webgl_ctx) {
+#ifdef THREADS_ENABLED
 		emscripten_webgl_commit_frame();
+#endif
 		emscripten_webgl_destroy_context(webgl_ctx);
 	}
 #endif
@@ -1902,7 +1910,9 @@ bool DisplayServerWeb::get_swap_cancel_ok() {
 }
 
 void DisplayServerWeb::swap_buffers() {
-#ifdef GLES3_ENABLED
+	// Without threads the browser shows what was drawn when the frame's callback returns, and a canvas that was not drawn
+	// into keeps its picture, so there is nothing to do.
+#if defined(GLES3_ENABLED) && defined(THREADS_ENABLED)
 	if (webgl_ctx) {
 		godot_webgl2_commit_frame(GLStateCache::scissor_test());
 	}

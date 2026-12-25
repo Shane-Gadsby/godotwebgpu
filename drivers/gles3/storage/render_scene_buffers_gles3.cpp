@@ -194,6 +194,10 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
 	ERR_FAIL_COND(view_count == 0);
 
 	bool use_internal_buffer = scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF || apply_environment_effects_in_post || apply_canvas_bg_exposure;
+#if defined(WEB_ENABLED) && !defined(THREADS_ENABLED)
+	// The web canvas has no depth buffer, so 3D that goes directly to the screen is drawn in buffers of its own first.
+	use_internal_buffer = use_internal_buffer || texture_storage->render_target_get_direct_to_screen(render_target);
+#endif
 	GLenum depth_format = GL_DEPTH24_STENCIL8;
 	uint32_t depth_format_size = 4;
 	bool use_multiview = view_count > 1;
