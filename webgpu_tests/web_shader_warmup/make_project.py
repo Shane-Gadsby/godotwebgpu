@@ -8,6 +8,8 @@ scene file declares: only a recording of the run (--gl-shader-record) knows it.
 STATE_VARIANTS=1 in the environment adds a stage of materials that differ only in render state (texture filter, depth
 draw mode), which have their own Shader resources and the same GLSL (board task 857). Off by default: the benchmark's
 program list stays as it was.
+LATE_SHADER=1 adds a material whose shader is written by the script and whose mesh shows LATE_WAIT frames later (board
+task 853): its programs can be started from the frame the code is set.
 usage: make_project.py <dir>
 """
 
@@ -293,6 +295,9 @@ const STAGES := __STAGES__
 const TAIL := 40
 const STEADY := 300
 
+const LATE_SHADER := __LATE_SHADER__
+const LATE_WAIT := 12
+var _late: MeshInstance3D
 var _frame := 0
 var _last := 0
 var _times: Array[float] = []
@@ -330,6 +335,19 @@ func _process(_delta: float) -> void:
 		env.fog_density = 0.02
 		env.ssao_enabled = false
 		_stage_frames[STAGES.size()] = _frame
+	if LATE_SHADER and _frame == STAGES.size() * STEP + 4:
+		var shader := Shader.new()
+		shader.code = "shader_type spatial;\\nuniform float late_shader_mark = 0.5;\\nvoid fragment() { ALBEDO = vec3(late_shader_mark, fract(UV.x * 7.0), 0.2); }"
+		var material := ShaderMaterial.new()
+		material.shader = shader
+		_late = MeshInstance3D.new()
+		_late.mesh = SphereMesh.new()
+		_late.material_override = material
+		_late.position = Vector3(0, 3, 2)
+		_late.visible = false
+		add_child(_late)
+	elif LATE_SHADER and _frame == STAGES.size() * STEP + 4 + LATE_WAIT:
+		_late.visible = true
 	_frame += 1
 	if _frame > STAGES.size() * STEP + TAIL and not _reported:
 		_reported = true
@@ -383,6 +401,8 @@ func _report() -> void:
 		"frames": _times.size(), "median_ms": median, "worst_ms": worst, "hitches": hitches, "hitch_excess_ms": first_hitch,
 		"times": _times, "stage_frames": _stage_frames, "stages": STAGES,
 	}))
-""".replace("__STAGES__", "[" + ", ".join(f'"{s}"' for s in stages) + "]")
+""".replace("__LATE_SHADER__", "true" if os.environ.get("LATE_SHADER") == "1" else "false").replace(
+    "__STAGES__", "[" + ", ".join(f'"{s}"' for s in stages) + "]"
+)
 open(out + "/main.gd", "w").write(main_gd)
 print("wrote", out, "with", len(stages), "stages")

@@ -38,6 +38,7 @@
 #include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/shader_warmup_gles3.h"
 #include "drivers/gles3/storage/config.h"
+#include "servers/rendering/rendering_server_default.h"
 
 #ifndef WEB_ENABLED
 #include "core/io/file_access.h"
@@ -899,6 +900,134 @@ void ShaderGLES3::version_set_code(RID p_version, const HashMap<String, String> 
 	if (p_initialize) {
 		_initialize_version(version);
 	}
+
+	// The code is known here, usually frames before the first draw: start what draws of other shaders used lately.
+	if (compile_ahead && !version->code_sections.is_empty()) {
+		for (const RecentProgram &recent : recent_programs) {
+			if (hold_frame - recent.frame <= RECENT_FRAMES) {
+				version_begin_compile(p_version, recent.variant, recent.specialization);
+			}
+		}
+	}
+}
+
+void ShaderGLES3::_note_recent(uint32_t p_variant, uint64_t p_specialization) {
+	uint32_t oldest = 0;
+	for (uint32_t i = 0; i < recent_programs.size(); i++) {
+		RecentProgram &recent = recent_programs[i];
+		if (recent.variant == p_variant && recent.specialization == p_specialization) {
+			recent.frame = hold_frame;
+			return;
+		}
+		if (recent.frame < recent_programs[oldest].frame) {
+			oldest = i;
+		}
+	}
+	const RecentProgram added = { p_variant, p_specialization, hold_frame };
+	if (recent_programs.size() < RECENT_PROGRAMS) {
+		recent_programs.push_back(added);
+	} else {
+		recent_programs[oldest] = added;
+	}
+}
+
+bool ShaderGLES3::_poll_program(Version *p_version, uint32_t p_variant, uint64_t p_specialization) {
+	if (!p_version->programs || p_version->programs->variants.is_empty()) {
+		_initialize_version(p_version);
+	}
+	AHashMap<uint64_t, Version::Specialization> &variant = p_version->programs->variants[p_variant];
+
+	Version::Specialization *spec = variant.getptr(p_specialization);
+	if (!spec) {
+		Version::Specialization started;
+		_compile_begin(started, p_variant, p_version, p_specialization);
+		// Not asked about before the next frame: the browser only answers once this one is over.
+		started.unready_frame = hold_frame;
+		variant.insert(p_specialization, started);
+	} else if (!spec->pending) {
+		return true; // Finished (or failed, which the bind reports).
+	} else if (spec->unready_frame != hold_frame) {
+		if (_compile_is_complete(*spec)) {
+			return true;
+		}
+		spec->unready_frame = hold_frame;
+	}
+
+	// Frames go on being drawn until it is done, even in a game that draws nothing when nothing changes.
+	RenderingServerDefault::redraw_request();
+	return false;
+}
+
+bool ShaderGLES3::_find_stand_in(const Version *p_version, uint32_t p_variant, uint64_t &r_specialization, const Fallback *p_fallback) {
+	if (!p_fallback) {
+		return false;
+	}
+	uint64_t best = 0;
+	int best_difference = 65;
+	for (const KeyValue<uint64_t, Version::Specialization> &kv : p_version->programs->variants[p_variant]) {
+		const uint64_t other = kv.key;
+		if (!kv.value.ok || ((other ^ r_specialization) & p_fallback->must_match) != 0 || (other & ~r_specialization & p_fallback->not_added) != 0 || (r_specialization & ~other & p_fallback->not_removed) != 0) {
+			continue;
+		}
+		int difference = 0;
+		for (uint64_t bits = other ^ r_specialization; bits; bits &= bits - 1) {
+			difference++;
+		}
+		if (difference < best_difference) {
+			best_difference = difference;
+			best = other;
+		}
+	}
+	if (best_difference > 64) {
+		return false;
+	}
+	r_specialization = best;
+	return true;
+}
+
+bool ShaderGLES3::_find_ready(Version *p_version, uint32_t p_variant, uint64_t &r_specialization, const Fallback *p_fallback, uint32_t p_on_screen) {
+	if (_poll_program(p_version, p_variant, r_specialization) || _find_stand_in(p_version, p_variant, r_specialization, p_fallback)) {
+		return true;
+	}
+	if ((p_version->programs->drawn_variants & p_on_screen) && !(r_specialization & shadow_specializations)) {
+		return true; // The bind waits.
+	}
+	held_count++;
+	return false;
+}
+
+bool ShaderGLES3::version_is_ready(RID p_version, int p_variant, uint64_t p_specialization, const Fallback *p_fallback) {
+	ERR_FAIL_INDEX_V(p_variant, variant_count, false);
+	Version *version = version_owner.get_or_null(p_version);
+	ERR_FAIL_NULL_V(version, false);
+	return _poll_program(version, p_variant, p_specialization) || _find_stand_in(version, p_variant, p_specialization, p_fallback);
+}
+
+bool ShaderGLES3::version_can_draw(RID p_version, int p_variant, uint64_t p_specialization, const Fallback *p_fallback, uint32_t p_on_screen) {
+	if (!hold_draws) {
+		return true;
+	}
+	ERR_FAIL_INDEX_V(p_variant, variant_count, false);
+	Version *version = version_owner.get_or_null(p_version);
+	ERR_FAIL_NULL_V(version, false);
+	return _find_ready(version, p_variant, p_specialization, p_fallback, p_on_screen);
+}
+
+bool ShaderGLES3::version_bind_or_hold(RID p_version, int p_variant, uint64_t &r_specialization, const Fallback *p_fallback, uint32_t p_on_screen) {
+	if (!hold_draws) {
+		return _version_bind_shader(p_version, p_variant, r_specialization);
+	}
+	ERR_FAIL_INDEX_V(p_variant, variant_count, false);
+	Version *version = version_owner.get_or_null(p_version);
+	ERR_FAIL_NULL_V(version, false);
+	const uint64_t wanted = r_specialization;
+	if (!_find_ready(version, p_variant, r_specialization, p_fallback, p_on_screen)) {
+		return false;
+	}
+	if (!version->code_sections.is_empty() && !(wanted & shadow_specializations)) {
+		_note_recent(p_variant, wanted);
+	}
+	return _version_bind_shader(p_version, p_variant, r_specialization);
 }
 
 void ShaderGLES3::version_begin_compile(RID p_version, int p_variant, uint64_t p_specialization) {
