@@ -2717,11 +2717,13 @@ void main() {
 		specular_light = radiance_decode(textureLod(radiance_map, ref_vec, sqrt(roughness) * SKY_ROUGHNESS_MAX_LOD).rgb);
 		specular_light *= horizon * horizon;
 		specular_light *= scene_data_block.data.ambient_light_color_energy.a;
-	} else if (scene_data_block.data.use_reflection_color) {
+	}
+#endif // USE_RADIANCE_MAP
+	// A plain background color is reflected with no sky, so with no radiance map either. Never set with the cubemap.
+	if (scene_data_block.data.use_reflection_color) {
 		specular_light = scene_data_block.data.reflection_color.rgb;
 		specular_light *= scene_data_block.data.ambient_light_color_energy.a;
 	}
-#endif // USE_RADIANCE_MAP
 
 	// Calculate Reflection probes
 #ifndef DISABLE_REFLECTION_PROBE

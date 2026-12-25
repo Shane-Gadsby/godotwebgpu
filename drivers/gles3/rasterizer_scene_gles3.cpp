@@ -1890,6 +1890,24 @@ void RasterizerSceneGLES3::_setup_environment(const RenderDataGLES3 *p_render_da
 		scene_state.data.fog_sun_scatter = environment_get_fog_sun_scatter(p_render_data->environment);
 
 	} else {
+		// No environment: lit by the clear color, as in the RD renderers, except in an interior probe's capture.
+		// Everything is set, or this viewport keeps what the one before it had.
+		bool interior = false;
+		if (p_render_data->reflection_probe.is_valid()) {
+			GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
+			interior = light_storage->get_reflection_probe(light_storage->reflection_probe_instance_get_probe(p_render_data->reflection_probe))->interior;
+		}
+		const Color color = p_default_bg_color.srgb_to_linear();
+		scene_state.data.ambient_light_color_energy[0] = color.r;
+		scene_state.data.ambient_light_color_energy[1] = color.g;
+		scene_state.data.ambient_light_color_energy[2] = color.b;
+		scene_state.data.ambient_light_color_energy[3] = 1.0;
+		scene_state.data.ambient_color_sky_mix = 0.0;
+		scene_state.data.use_ambient_light = !interior;
+		scene_state.data.use_ambient_cubemap = false;
+		scene_state.data.use_reflection_cubemap = false;
+		scene_state.data.use_reflection_color = false;
+		scene_state.data.fog_enabled = false;
 	}
 
 	if (p_render_data->camera_attributes.is_valid()) {
