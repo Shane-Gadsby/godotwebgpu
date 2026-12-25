@@ -403,7 +403,7 @@ void MeshStorage::_mesh_surface_clear(Mesh *mesh, int p_surface) {
 
 	if (s.version_count != 0) {
 		for (uint32_t j = 0; j < s.version_count; j++) {
-			glDeleteVertexArrays(1, &s.versions[j].vertex_array);
+			_delete_mesh_vertex_array(s.versions[j].vertex_array);
 			s.versions[j].vertex_array = 0;
 		}
 	}
@@ -1282,7 +1282,7 @@ void MeshStorage::_mesh_instance_remove_surface(MeshInstance *mi, int p_surface)
 
 	if (surface.version_count != 0) {
 		for (uint32_t j = 0; j < surface.version_count; j++) {
-			glDeleteVertexArrays(1, &surface.versions[j].vertex_array);
+			_delete_mesh_vertex_array(surface.versions[j].vertex_array);
 			surface.versions[j].vertex_array = 0;
 		}
 		memfree(surface.versions);
@@ -1588,6 +1588,7 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 
 	for (int i = 0; i < 2; i++) {
 		if (multimesh->buffer[i] != 0) {
+			instance_buffer_freed(multimesh->buffer[i]);
 			GLES3::Utilities::get_singleton()->buffer_free_data(multimesh->buffer[i]);
 			multimesh->buffer[i] = 0;
 		}
@@ -2339,6 +2340,54 @@ void GLES3::MeshStorage::multimesh_vertex_attrib_setup(GLuint p_instance_buffer,
 		GLuint default_custom = (uint32_t(zero) << 16) | zero;
 		glVertexAttribI4ui(p_attrib_base_index + 3, default_color, default_color, default_custom, default_custom);
 	}
+}
+
+GLuint MeshStorage::_create_instanced_vertex_array(void *p_surface, uint64_t p_input_mask, bool p_uses_motion_vectors, GLuint p_mesh_vertex_array, GLuint p_instance_buffer, GLuint p_prev_instance_buffer, uint32_t p_stride, bool p_uses_format_2d, bool p_has_color_or_custom_data) {
+	Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+
+	Mesh::Surface::Version v;
+	_mesh_surface_generate_version_for_input_mask(v, s, p_input_mask, p_uses_motion_vectors);
+
+	// Instance data is at index 12, and last frame's at 18 for motion vectors.
+	glBindVertexArray(v.vertex_array);
+	multimesh_vertex_attrib_setup(p_instance_buffer, p_stride, p_uses_format_2d, p_has_color_or_custom_data, 12);
+	if (p_prev_instance_buffer != 0) {
+		multimesh_vertex_attrib_setup(p_prev_instance_buffer, p_stride, p_uses_format_2d, p_has_color_or_custom_data, 18);
+	}
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+	InstanceVertexArray array;
+	array.mesh_vertex_array = p_mesh_vertex_array;
+	array.prev_instance_buffer = p_prev_instance_buffer;
+	array.vertex_array = v.vertex_array;
+	instance_vertex_arrays[p_instance_buffer].push_back(array);
+	return v.vertex_array;
+}
+
+void MeshStorage::instance_buffer_freed(GLuint p_instance_buffer) {
+	const LocalVector<InstanceVertexArray> *arrays = instance_vertex_arrays.getptr(p_instance_buffer);
+	if (!arrays) {
+		return;
+	}
+	// The previous frame's buffer of a MultiMesh or particles is freed together with the current one, so arrays that read
+	// it from another key go then too.
+	for (const InstanceVertexArray &array : *arrays) {
+		glDeleteVertexArrays(1, &array.vertex_array);
+	}
+	instance_vertex_arrays.erase(p_instance_buffer);
+}
+
+void MeshStorage::_delete_mesh_vertex_array(GLuint p_vertex_array) {
+	for (KeyValue<GLuint, LocalVector<InstanceVertexArray>> &E : instance_vertex_arrays) {
+		for (uint32_t i = 0; i < E.value.size(); i++) {
+			if (E.value[i].mesh_vertex_array == p_vertex_array) {
+				glDeleteVertexArrays(1, &E.value[i].vertex_array);
+				E.value.remove_at_unordered(i);
+				i--;
+			}
+		}
+	}
+	glDeleteVertexArrays(1, &p_vertex_array);
 }
 
 /* SKELETON API */

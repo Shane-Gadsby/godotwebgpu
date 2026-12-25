@@ -542,6 +542,12 @@ webgpu_tests/gl_buffers/run.sh <webgl template zip> <work dir> [editor]
 # --shots <dir> and --compare <dir> check the pictures against another template's:
 webgpu_tests/gl_skinning/run.sh <webgl template zip> <work dir> [editor]
 
+# MultiMesh and particle draws on the Compatibility renderer (task 848): 1, 50 and 500 of each, still and changing, set up no
+# vertex attribute once drawn; scenes reached by freeing and reallocating instance buffers and meshes draw like fresh ones and
+# leave no more vertex arrays alive; real-GPU Chrome and native GL, hidden display (~2 min). Run after any change to instance
+# buffers, mesh vertex arrays or the draw loop's instanced path; --shots <dir> and --compare <dir> as for gl_skinning:
+webgpu_tests/gl_instance_arrays/run.sh <webgl template zip> <work dir> [editor]
+
 # Blend shapes on the Compatibility renderer (task 875): poses against the same ones computed on the CPU, mesh readback,
 # and the skinning pass's passes, GL calls and bytes with 1, 8 and 32 shapes, weights changing and still (~1 min):
 webgpu_tests/gl_blend_shapes/run.sh <webgl template zip> <work dir> [editor]
