@@ -24,8 +24,9 @@ USE_EIGHT_WEIGHTS = false
 #define VFORMAT vec3
 #endif
 
+// The last pass writes each octahedral normal and tangent as two unorm16, as a static mesh stores them.
 #ifdef FINAL_PASS
-#define OFORMAT vec2
+#define OFORMAT uint
 #else
 #define OFORMAT uvec2
 #endif
@@ -60,6 +61,7 @@ layout(location = 11) in mediump vec4 in_weight_attrib;
 #endif
 
 uniform highp sampler2D skeleton_texture; // texunit:0
+uniform highp uint skeleton_texel_offset;
 #endif
 
 /* clang-format on */
@@ -146,7 +148,24 @@ vec4 vec2_to_vec4(uvec2 p_vec) {
 	return vec4(unpackSnorm2x16(p_vec.x), unpackSnorm2x16(p_vec.y));
 }
 
+#ifdef FINAL_PASS
+uint pack_oct(vec2 oct) {
+	return packUnorm2x16(oct);
+}
+
+// The binormal sign is which side of 0.5 y lies on, so it must not round across it.
+uint pack_oct_tangent(vec2 oct, float binormal_sign) {
+	oct.y = binormal_sign >= 0.0 ? max(oct.y, 32768.0 / 65535.0) : min(oct.y, 32767.0 / 65535.0);
+	return packUnorm2x16(oct);
+}
+#endif
+
 void main() {
+#ifdef FINAL_PASS
+	vec2 final_normal = vec2(0.0);
+	vec2 final_tangent = vec2(0.0);
+	float final_binormal_sign = 1.0;
+#endif
 #ifdef MODE_2D
 	out_vertex = in_vertex;
 
@@ -163,7 +182,7 @@ void main() {
 #define TEX(m) texelFetch(skeleton_texture, ivec2(m % 256u, m / 256u), 0)
 #define GET_BONE_MATRIX(a, b, w) mat2x4(TEX(a), TEX(b)) * w
 
-	uvec4 bones = in_bone_attrib * uvec4(2u);
+	uvec4 bones = in_bone_attrib * uvec4(2u) + uvec4(skeleton_texel_offset);
 	uvec4 bones_a = bones + uvec4(1u);
 
 	highp mat2x4 m = GET_BONE_MATRIX(bones.x, bones_a.x, in_weight_attrib.x);
@@ -190,7 +209,7 @@ void main() {
 	vec3 normal = vec2_to_vec4(in_normal).xyz * blend_shape_count;
 	vec3 normal_blend = oct_to_vec3(blend_normal) * blend_weight;
 #ifdef FINAL_PASS
-	out_normal = vec3_to_oct(normalize(normal + normal_blend));
+	final_normal = vec3_to_oct(normalize(normal + normal_blend));
 #else
 	out_normal = vec4_to_vec2(vec4(normal + normal_blend, 0.0) / blend_shape_count);
 #endif
@@ -200,7 +219,8 @@ void main() {
 	vec4 tangent = vec2_to_vec4(in_tangent) * blend_shape_count;
 	vec4 tangent_blend = oct_to_tang(blend_tangent) * blend_weight;
 #ifdef FINAL_PASS
-	out_tangent = tang_to_oct(vec4(normalize(tangent.xyz + tangent_blend.xyz), tangent.w));
+	final_tangent = tang_to_oct(vec4(normalize(tangent.xyz + tangent_blend.xyz), tangent.w));
+	final_binormal_sign = tangent.w;
 #else
 	out_tangent = vec4_to_vec2(vec4((tangent.xyz + tangent_blend.xyz) / blend_shape_count, tangent.w));
 #endif
@@ -222,12 +242,15 @@ void main() {
 
 	// Make attributes available to the skeleton shader if not written by blend shapes.
 	out_vertex = in_vertex;
+#ifdef FINAL_PASS
 #ifdef USE_NORMAL
-	out_normal = in_normal;
+	final_normal = in_normal;
 #endif
 #ifdef USE_TANGENT
-	out_tangent = in_tangent;
+	final_tangent = in_tangent;
+	final_binormal_sign = in_tangent.y - 0.5;
 #endif
+#endif // FINAL_PASS
 #endif // USE_BLEND_SHAPES
 
 #ifdef USE_SKELETON
@@ -235,7 +258,7 @@ void main() {
 #define TEX(m) texelFetch(skeleton_texture, ivec2(m % 256u, m / 256u), 0)
 #define GET_BONE_MATRIX(a, b, c, w) mat4(TEX(a), TEX(b), TEX(c), vec4(0.0, 0.0, 0.0, 1.0)) * w
 
-	uvec4 bones = in_bone_attrib * uvec4(3);
+	uvec4 bones = in_bone_attrib * uvec4(3) + uvec4(skeleton_texel_offset);
 	uvec4 bones_a = bones + uvec4(1);
 	uvec4 bones_b = bones + uvec4(2);
 
@@ -246,7 +269,7 @@ void main() {
 	m += GET_BONE_MATRIX(bones.w, bones_a.w, bones_b.w, in_weight_attrib.w);
 
 #ifdef USE_EIGHT_WEIGHTS
-	bones = in_bone_attrib2 * uvec4(3);
+	bones = in_bone_attrib2 * uvec4(3) + uvec4(skeleton_texel_offset);
 	bones_a = bones + uvec4(1);
 	bones_b = bones + uvec4(2);
 
@@ -259,15 +282,25 @@ void main() {
 	// Reverse order because its transposed.
 	out_vertex = (vec4(out_vertex, 1.0) * m).xyz;
 #ifdef USE_NORMAL
-	vec3 vertex_normal = oct_to_vec3(out_normal);
-	out_normal = vec3_to_oct(normalize((vec4(vertex_normal, 0.0) * m).xyz));
+	vec3 vertex_normal = oct_to_vec3(final_normal);
+	final_normal = vec3_to_oct(normalize((vec4(vertex_normal, 0.0) * m).xyz));
 #endif // USE_NORMAL
 #ifdef USE_TANGENT
-	vec4 vertex_tangent = oct_to_tang(out_tangent);
-	out_tangent = tang_to_oct(vec4(normalize((vec4(vertex_tangent.xyz, 0.0) * m).xyz), vertex_tangent.w));
+	vec4 vertex_tangent = oct_to_tang(final_tangent);
+	final_tangent = tang_to_oct(vec4(normalize((vec4(vertex_tangent.xyz, 0.0) * m).xyz), vertex_tangent.w));
+	final_binormal_sign = vertex_tangent.w;
 #endif // USE_TANGENT
 #endif // USE_SKELETON
 #endif // MODE_2D
+
+#ifdef FINAL_PASS
+#ifdef USE_NORMAL
+	out_normal = pack_oct(final_normal);
+#endif
+#ifdef USE_TANGENT
+	out_tangent = pack_oct_tangent(final_tangent, final_binormal_sign);
+#endif
+#endif // FINAL_PASS
 }
 
 /* clang-format off */

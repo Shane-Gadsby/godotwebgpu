@@ -123,6 +123,7 @@ struct Mesh {
 		};
 
 		BlendShape *blend_shapes = nullptr;
+		// The source vertices and skin weights as the skinning pass reads them, built on first use.
 		GLuint skeleton_vertex_array = 0;
 
 		RID material;
@@ -165,6 +166,9 @@ struct MeshInstance {
 		int vertex_size_cache = 0;
 		int vertex_normal_offset_cache = 0;
 		int vertex_tangent_offset_cache = 0;
+		// The blend shape passes' own buffers keep normals and tangents at twice the size of the output.
+		int blend_stride_cache = 0;
+		int blend_tangent_offset_cache = 0;
 		uint64_t format_cache = 0;
 
 		Mesh::Surface::Version *versions = nullptr; //allocated on demand
@@ -233,6 +237,10 @@ struct Skeleton {
 	Skeleton *dirty_list = nullptr;
 	Transform2D base_transform_2d;
 
+	// Where the bones are in MeshStorage's shared skeleton texture, in texels. Negative when they did not fit there and
+	// the skeleton has `transforms_texture` to itself.
+	int atlas_offset = -1;
+	int atlas_texels = 0;
 	GLuint transforms_texture = 0;
 
 	uint64_t version = 1;
@@ -283,9 +291,35 @@ private:
 	mutable RID_Owner<Skeleton, true> skeleton_owner;
 
 	_FORCE_INLINE_ void _skeleton_make_dirty(Skeleton *skeleton);
-	void _compute_skeleton(MeshInstance *p_mi, Skeleton *p_sk, uint32_t p_surface);
+	void _compute_skeleton(MeshInstance *p_mi, uint32_t p_surface);
+	GLuint _skeleton_vertex_array(Mesh::Surface *p_surface);
+	void _skeleton_set_state(const MeshInstance *p_mi, const Skeleton *p_sk, bool p_2d, SkeletonShaderGLES3::ShaderVariant p_variant, uint64_t p_specialization, GLuint &r_bound_texture);
+	void _skeleton_texture_allocate(GLuint p_texture, int p_rows, const float *p_data, const String &p_name);
+
+	// Padded for a normal without a tangent, which is read as four components (see mesh_add_surface()).
+	static int _mesh_instance_buffer_size(const MeshInstance::Surface &p_surface, int p_vertex_count) {
+		bool pad = (p_surface.format_cache & RSE::ARRAY_FORMAT_NORMAL) && !(p_surface.format_cache & RSE::ARRAY_FORMAT_TANGENT);
+		return p_surface.vertex_stride_cache * p_vertex_count + (pad ? sizeof(uint16_t) * 2 : 0);
+	}
 
 	Skeleton *skeleton_dirty_list = nullptr;
+
+	// One RGBA32F texture, 256 texels wide, holds every skeleton, so that a frame's changes go up in one call.
+	static constexpr int SKELETON_ATLAS_WIDTH = 256;
+	struct SkeletonAtlasRange {
+		int begin = 0;
+		int end = 0;
+		bool operator<(const SkeletonAtlasRange &p_other) const { return begin < p_other.begin; }
+	};
+	GLuint skeleton_atlas = 0;
+	int skeleton_atlas_rows = 0; // Rows of the texture as it was last allocated.
+	int skeleton_atlas_used = 0; // Texels up to the end of the last range in use.
+	LocalVector<float> skeleton_atlas_data; // CPU copy, whole rows.
+	LocalVector<SkeletonAtlasRange> skeleton_atlas_holes; // Free ranges below skeleton_atlas_used, sorted.
+
+	int _skeleton_atlas_alloc(int p_texels);
+	void _skeleton_atlas_free(int p_offset, int p_texels);
+	void _skeleton_free_data(Skeleton *p_skeleton);
 
 public:
 	static MeshStorage *get_singleton();
