@@ -150,6 +150,11 @@ webgpu_tests/gl_samplers/run.sh
 # equal and draw calls showing which merge (~20 s under Xvfb; after a change to drivers/gles3's draw loop or its scene shader):
 webgpu_tests/gl_draw_runs/run.sh
 
+# The web Compatibility renderer draws different static meshes' shadows with WEBGL_multi_draw (task 839): with the extension and with it
+# hidden, pictures equal and call counts showing the path (~40 s under Xvfb, card and a WebGL 2 template; after a change to drivers/gles3's
+# shadow pass, mesh storage or multi_draw_arena):
+webgpu_tests/gl_multi_draw/run.sh
+
 # The pixel harness (every fixture against a Chrome 159 shot, tolerances in tolerances.json and tolerances/<fixture>.json) on each renderer
 # (task 619): forward_plus (the default), mobile (Vulkan Forward Mobile) and gl_compatibility (OpenGL 3, what a WebGL 2 export runs). A renderer is
 # judged by the same Chrome shots with the numbers of tolerances.json plus tolerances_<renderer>.json (each override says why it is right) and the
@@ -494,6 +499,11 @@ webgpu_tests/web_present/run.sh <webgl template zip> <work dir> [editor]
 # with the setting off draws every frame; real-GPU Chrome, hidden display (~1 min).
 webgpu_tests/web_idle_frames/run.sh <webgl template zip> <work dir> [editor]
 
+# The size of the web canvas (task 832): the html/canvas_max_pixel_ratio and canvas_max_pixels ceilings at device pixel ratios 2 and 3, no
+# DOM reads on a steady frame, one reallocation per resize, ratio changes, a script resizing the canvas, fullscreen; real-GPU Chrome, hidden
+# display (~1 min). --counts-only prints the numbers for a template without the change.
+webgpu_tests/web_canvas_size/run.sh <webgl template zip> <work dir> [editor]
+
 # The fixed GL calls of a settled WebGL 2 frame (task 841): element buffers not rebound, no framebuffers made per frame, the
 # tone map block and area light tables not resent; real-GPU Chrome, hidden display, under the gpu lock (~1 min):
 webgpu_tests/gl_perf/frame_costs.sh <webgl template zip> <work dir> [editor]
@@ -542,6 +552,12 @@ webgpu_tests/gl_buffers/run.sh <webgl template zip> <work dir> [editor]
 # characters); real-GPU Chrome, hidden display (~1 min). Run after any change to mesh instances, skeletons or skeleton.glsl;
 # --shots <dir> and --compare <dir> check the pictures against another template's:
 webgpu_tests/gl_skinning/run.sh <webgl template zip> <work dir> [editor]
+
+# MultiMesh and particle draws on the Compatibility renderer (task 848): 1, 50 and 500 of each, still and changing, set up no
+# vertex attribute once drawn; scenes reached by freeing and reallocating instance buffers and meshes draw like fresh ones and
+# leave no more vertex arrays alive; real-GPU Chrome and native GL, hidden display (~2 min). Run after any change to instance
+# buffers, mesh vertex arrays or the draw loop's instanced path; --shots <dir> and --compare <dir> as for gl_skinning:
+webgpu_tests/gl_instance_arrays/run.sh <webgl template zip> <work dir> [editor]
 
 # Blend shapes on the Compatibility renderer (task 875): poses against the same ones computed on the CPU, mesh readback,
 # and the skinning pass's passes, GL calls and bytes with 1, 8 and 32 shapes, weights changing and still (~1 min):
