@@ -745,9 +745,12 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 		glBindBufferBase(GL_UNIFORM_BUFFER, PARTICLES_FRAME_UNIFORM_LOCATION, p_particles->frame_params_ubo);
 		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, p_particles->frame_params_ubo, sizeof(ParticlesFrameParams), &frame_params, GL_STREAM_DRAW, "Particle Frame UBO");
 	} else {
-		// Update per-frame UBO.
+		// Only the header and the attractors and colliders in use: the shader reads nothing past the counts.
 		glBindBufferBase(GL_UNIFORM_BUFFER, PARTICLES_FRAME_UNIFORM_LOCATION, p_particles->frame_params_ubo);
-		glBufferData(GL_UNIFORM_BUFFER, sizeof(ParticlesFrameParams), &frame_params, GL_STREAM_DRAW);
+		glBufferSubData(GL_UNIFORM_BUFFER, 0, offsetof(ParticlesFrameParams, attractors) + frame_params.attractor_count * sizeof(ParticlesFrameParams::Attractor), &frame_params);
+		if (frame_params.collider_count > 0) {
+			glBufferSubData(GL_UNIFORM_BUFFER, offsetof(ParticlesFrameParams, colliders), frame_params.collider_count * sizeof(ParticlesFrameParams::Collider), frame_params.colliders);
+		}
 	}
 
 	// Get shader and set shader uniforms;
