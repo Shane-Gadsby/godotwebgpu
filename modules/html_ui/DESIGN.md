@@ -3954,8 +3954,8 @@ travel unchanged. Nothing of core's debugger is used, and the pages, the protoco
   (numbered from `CdpDeviceLink::SESSION_BASE`, 1 << 20), so listing, relaying and the write of a style edit to the project's file are the code of
   the debug half.
 - **Build.** `SCsub` builds the game's half (the same file list as `html_ui_device_devtools`, plus `html_devtools_link.cpp`) into `template_release`
-  when the scons option `html_ui_release_devtools=yes` (the default) and `modules/websocket` is there, and defines `HTML_UI_RELEASE_DEVTOOLS`.
-  `html_ui_release_devtools=no` leaves all of it out; the option in the export dialog then does nothing. Size: see the pending note of the task.
+  when the scons option `html_ui_release_devtools=yes` (off by default) and `modules/websocket` is there, and defines `HTML_UI_RELEASE_DEVTOOLS`.
+  Without it none of this is built, and the option in the export dialog does nothing. Size: see `webgpu_notes/guide/building.md`.
 
 Limits, said plainly: the link is `ws://`, not encrypted, so after the pairing whoever can sit on the path can read and alter what goes over it. The
 pairing keeps a stranger who reaches the listener from opening DevTools on anything, or having a file written, or reading a game. A token lives in the

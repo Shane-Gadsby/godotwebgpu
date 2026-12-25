@@ -265,6 +265,9 @@ struct Node {
 	// A text node a component's template made: markup the author wrote, so a `{{ }}` in it is an interpolation (binding scans text
 	// nodes that were parsed, which have a source span, or came from a row or a template).
 	bool from_template = false;
+	// A text node the parser made, whose text no script has written since (what has a span, but kept when the spans are not:
+	// Dom::set_keep_source_spans()). A `{{ }}` in it is an interpolation.
+	bool from_markup = false;
 	// Markup a mod wrote that is not on the mod's own page (task 823): it is never bound (`bind:`, `{{ }}`), its `on:` attributes
 	// never run, and it cannot act on the rest of the page (a label's `for`, `popovertarget`, a form). A copy of it is inert too.
 	bool inert = false;
@@ -370,6 +373,7 @@ private:
 	// (begin, end); an element's goes on with the end of its start tag (which begins where the element does), the count of attribute entries n,
 	// and 4 ints for each: the attribute's span and its value's, in the order of Node::attributes. source_slot[id] is the record's place in the pool plus one, 0 for none.
 	// A record that moved or went leaves a hole, which source_garbage counts: _source_compact() closes them.
+	bool keep_source_spans = true; // set_keep_source_spans()
 	LocalVector<uint32_t> source_slot;
 	LocalVector<int32_t> source_pool;
 	uint32_t source_garbage = 0;
@@ -643,6 +647,15 @@ public:
 	// again once its text or an attribute's value is changed. An element's span runs from its start tag through its end tag; the span of an
 	// attribute is `name="value"`, and its value's span is the value between the quotes (invalid for a bare attribute). An element's start tag
 	// begins where the element does (set_span() and set_start_tag_span() refuse a different begin once the other is set).
+	// Off (html_ui/debug/keep_source_spans, for a game that never opens a tool): the setters below keep nothing and every span
+	// reads as invalid. Node::from_markup is kept all the same.
+	void set_keep_source_spans(bool p_keep) {
+		keep_source_spans = p_keep;
+		if (!p_keep) {
+			_source_clear();
+		}
+	}
+	bool is_keeping_source_spans() const { return keep_source_spans; }
 	SourceSpan get_span(NodeId p_node) const;
 	SourceSpan get_start_tag_span(NodeId p_node) const;
 	SourceSpan get_attribute_span(NodeId p_node, uint32_t p_index) const;

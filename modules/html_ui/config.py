@@ -62,10 +62,9 @@ def get_opts(platform):
             "html_ui_release_devtools",
             "Build the game's half of Chrome DevTools into the release export template (template_release, with modules/websocket): a release "
             "export made with the export option html_ui/devtools/enable_in_release connects out to the editor of the project over one WebSocket "
-            "(a release template has no remote debugger) and lets it open DevTools on its pages. Off by default in every export: with the option off "
-            "the game reads nothing but one lookup of a file in its pack and opens no socket. Off here, a release template has none of the code "
-            "(the web template is about 430 KB smaller, 150 KB gzipped)",
-            True,
+            "(a release template has no remote debugger) and lets it open DevTools on its pages. Off by default, and a release template then has "
+            "none of the code (the web template is about 480 KB of WebAssembly smaller, 165 KB zipped)",
+            False,
         ),
         (
             "html_ui_emoji_font",

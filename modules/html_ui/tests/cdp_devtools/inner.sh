@@ -46,6 +46,8 @@ if [[ "$PART" == link_test ]]; then
 	TEMPLATE="${TEMPLATE_RELEASE_BIN:-$ROOT/bin/godot.linuxbsd.template_release.x86_64}"
 	if [[ ! -x "$TEMPLATE" ]]; then echo "[CDP-TEST] SKIP no release template at $TEMPLATE"; exit 0; fi
 	command -v strace >/dev/null || { echo "[CDP-TEST] SKIP strace is not installed"; exit 0; }
+	# A message only the game's half of the link holds: the scons option is off by default.
+	grep -aF "too many wrong proofs, so this game stops" "$TEMPLATE" >/dev/null || { echo "[CDP-TEST] SKIP the release template was built without html_ui_release_devtools=yes: $TEMPLATE"; exit 0; }
 	export LINK_OUT="$WORK/link"
 	export LINK_FAKE_PORT=$((CDP_TEST_LINK_PORT + 1))
 	mkdir -p "$LINK_OUT"
@@ -89,6 +91,7 @@ if [[ "$PART" == web_link_test ]]; then
 	if [[ ! -f "$ZIP" ]]; then echo "[CDP-TEST] SKIP no web release template at $ZIP"; exit 0; fi
 	[[ -x /usr/bin/google-chrome-stable || -n "${CHROME_BIN:-}" ]] || { echo "[CDP-TEST] SKIP no system Chrome"; exit 0; }
 	export WEB_OUT="$WORK/web"
+	unzip -p "$ZIP" '*.wasm' | grep -aF "too many wrong proofs, so this game stops" >/dev/null || { echo "[CDP-TEST] SKIP the web release template was built without html_ui_release_devtools=yes: $ZIP"; exit 0; }
 	mkdir -p "$WEB_OUT/on" "$WEB_OUT/off"
 	sed -i 's|^config/name=|run/main_scene="res://game.tscn"\nconfig/name=|' "$WORK/project/project.godot"
 	for OPT in true false; do
