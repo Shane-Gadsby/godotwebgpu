@@ -15,6 +15,7 @@ const ROOMS := {
 	"B": [Vector3(-3, 0, 0), Vector3(14, 10, 10), Color(0.1, 0.8, 0.1)],
 	"C": [Vector3(3, 0, 0), Vector3(8, 8, 8), Color(0.1, 0.1, 0.8)],
 	"D": [Vector3(0, 0, 0), Vector3(5, 6, 6), Color(0.8, 0.8, 0.1)],
+	"E": [Vector3(9, 0, 0), Vector3(7, 8, 8), Color(0.1, 0.8, 0.8)],
 }
 
 # name -> {"rooms": letters in creation order, "at": sphere position, options}.
@@ -32,6 +33,11 @@ const CASES := {
 	"four_inside_d": {"rooms": "ABCD", "at": Vector3(0.5, 0, 0)},
 	"four_inside_d_reversed": {"rooms": "DCBA", "at": Vector3(0.5, 0, 0)},
 	"four_blend_d": {"rooms": "ABCD", "at": Vector3(-2, 0, 0)},
+	# The small C adds nothing here once E has blended: the big A, which fills the rest, is the second probe.
+	"big_one_fills": {"rooms": "ACE", "at": Vector3(6.5, 0, 0)},
+	# D covers a large sphere's center alone, but not its front, where Forward+ fills in with B: B has more weight of
+	# its own at the center than the smaller C.
+	"fill_in_front": {"rooms": "ABCD", "at": Vector3(0, 0, 0), "scale": 4.0},
 	# The sphere moves after the probes were captured, with no change of which probes touch it.
 	"four_moved": {"rooms": "ABCD", "at": Vector3(2, 0, 0), "move_to": Vector3(-2, 0, 0)},
 	# Probe ambient light on a matte sphere.
@@ -181,6 +187,7 @@ func _case(case_name: String, case: Dictionary) -> void:
 		probe.ambient_color = room[2]
 		layer += 1
 	var sphere := _sphere(viewport, case.at, case.get("matte", false))
+	sphere.scale = Vector3.ONE * case.get("scale", 1.0)
 	_look_at(viewport, case.at)
 	await _frames(FRAMES)
 	if case.has("move_to"):

@@ -1381,8 +1381,10 @@ void RasterizerSceneGLES3::_cap_light_passes(GeometryInstanceGLES3 *p_instance) 
 	passes.resize(cap);
 }
 
-// An object blends two probes. Of those around it, it takes the ones its centre is inside of or nearest to, and
-// among equals the smaller ones. It blends the smaller of the two first, as Forward+ and Mobile do.
+// An object blends two probes. Forward+ and Mobile blend all of them per pixel, the smallest first, each filling what
+// the ones before left uncovered: the two taken here are those that would add the most to that at the object's centre.
+// Among probes that add nothing there, the one with the most weight of its own, then the nearest, then the smallest: it
+// fills in where the other one thins out, away from the centre.
 void RasterizerSceneGLES3::_select_reflection_probes(GeometryInstanceGLES3 *p_instance) {
 	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
 
@@ -1390,18 +1392,23 @@ void RasterizerSceneGLES3::_select_reflection_probes(GeometryInstanceGLES3 *p_in
 		RID instance;
 		real_t distance = 0.0;
 		real_t size = 0.0;
-		bool is_better_than(const Candidate &p_other) const {
-			if (distance != p_other.distance) {
-				return distance < p_other.distance;
+		real_t weight = 0.0;
+		real_t added = 0.0;
+		real_t intensity = 0.0;
+		bool operator<(const Candidate &p_other) const { // Forward+'s blend order.
+			return size != p_other.size ? size < p_other.size : instance < p_other.instance;
+		}
+		bool fills_more_than(const Candidate &p_other) const {
+			if (added != p_other.added) {
+				return added > p_other.added;
 			}
-			if (size != p_other.size) {
-				return size < p_other.size;
+			if (weight != p_other.weight) {
+				return weight > p_other.weight;
 			}
-			return instance < p_other.instance;
+			return distance != p_other.distance ? distance < p_other.distance : size < p_other.size;
 		}
 	};
-	Candidate best[2];
-	int count = 0;
+	LocalVector<Candidate> candidates;
 
 	const Vector3 center = p_instance->transformed_aabb.get_center();
 	for (const RID &probe_instance : p_instance->paired_reflection_probes) {
@@ -1412,23 +1419,38 @@ void RasterizerSceneGLES3::_select_reflection_probes(GeometryInstanceGLES3 *p_in
 
 		Candidate candidate;
 		candidate.instance = probe_instance;
-		candidate.distance = light_storage->reflection_probe_instance_get_distance_squared(probe_instance, center);
 		candidate.size = light_storage->reflection_probe_get_size(probe).length_squared();
+		candidate.intensity = light_storage->get_reflection_probe(probe)->intensity;
+		light_storage->reflection_probe_instance_measure(probe_instance, center, candidate.distance, candidate.weight);
+		candidates.push_back(candidate);
+	}
+	candidates.sort();
 
-		if (count == 0 || candidate.is_better_than(best[0])) {
-			best[1] = best[0];
-			best[0] = candidate;
-		} else if (count == 1 || candidate.is_better_than(best[1])) {
-			best[1] = candidate;
+	if (candidates.size() > 2) {
+		// What each probe adds after the smaller ones.
+		real_t covered = 0.0;
+		for (Candidate &candidate : candidates) {
+			candidate.added = MAX(real_t(0.0), candidate.weight - covered) * candidate.intensity;
+			covered += candidate.added;
 		}
-		count = MIN(count + 1, 2);
+		int best[2] = { -1, -1 };
+		for (int i = 0; i < 2; i++) {
+			for (int j = 0; j < int(candidates.size()); j++) {
+				if (j == best[0]) {
+					continue;
+				}
+				if (best[i] == -1 || candidates[j].fills_more_than(candidates[best[i]])) {
+					best[i] = j;
+				}
+			}
+		}
+		p_instance->reflection_probe_rid_cache.push_back(candidates[MIN(best[0], best[1])].instance);
+		p_instance->reflection_probe_rid_cache.push_back(candidates[MAX(best[0], best[1])].instance);
+		return;
 	}
 
-	if (count == 2 && (best[1].size < best[0].size || (best[1].size == best[0].size && best[1].instance < best[0].instance))) {
-		SWAP(best[0], best[1]);
-	}
-	for (int i = 0; i < count; i++) {
-		p_instance->reflection_probe_rid_cache.push_back(best[i].instance);
+	for (const Candidate &candidate : candidates) {
+		p_instance->reflection_probe_rid_cache.push_back(candidate.instance);
 	}
 }
 

@@ -745,7 +745,8 @@ public:
 	virtual int reflection_probe_get_faces_per_step() const override;
 	void reflection_probe_instance_mark_used(RID p_instance);
 	bool reflection_probe_instance_is_ready(RID p_instance) const;
-	real_t reflection_probe_instance_get_distance_squared(RID p_instance, const Vector3 &p_point) const;
+	// How far the point is outside the probe's box, and, inside it, the probe's blend weight there.
+	void reflection_probe_instance_measure(RID p_instance, const Vector3 &p_point, real_t &r_distance_squared, real_t &r_weight) const;
 
 	_FORCE_INLINE_ const Transform3D &reflection_probe_instance_get_view_matrix(RID p_instance, uint64_t p_view_stamp, const Transform3D &p_inv_cam_transform) {
 		ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_instance);

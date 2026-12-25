@@ -560,6 +560,7 @@ void LightStorage::reflection_probe_set_intensity(RID p_probe, float p_intensity
 	ERR_FAIL_NULL(reflection_probe);
 
 	reflection_probe->intensity = p_intensity;
+	reflection_probe_list_version++;
 }
 
 void LightStorage::reflection_probe_set_blend_distance(RID p_probe, float p_blend_distance) {
@@ -567,6 +568,8 @@ void LightStorage::reflection_probe_set_blend_distance(RID p_probe, float p_blen
 	ERR_FAIL_NULL(reflection_probe);
 
 	reflection_probe->blend_distance = p_blend_distance;
+	// Objects with more than two probes rank them by what each would add.
+	reflection_probe_list_version++;
 }
 
 void LightStorage::reflection_probe_set_ambient_mode(RID p_probe, RSE::ReflectionProbeAmbientMode p_mode) {
@@ -865,14 +868,31 @@ bool LightStorage::reflection_probe_instance_is_ready(RID p_instance) const {
 	return rpi->ready && rpi->atlas.is_valid();
 }
 
-real_t LightStorage::reflection_probe_instance_get_distance_squared(RID p_instance, const Vector3 &p_point) const {
+void LightStorage::reflection_probe_instance_measure(RID p_instance, const Vector3 &p_point, real_t &r_distance_squared, real_t &r_weight) const {
+	r_distance_squared = 0.0;
+	r_weight = 0.0;
 	const ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_instance);
-	ERR_FAIL_NULL_V(rpi, 0.0);
+	ERR_FAIL_NULL(rpi);
 	const ReflectionProbe *probe = reflection_probe_owner.get_or_null(rpi->probe);
-	ERR_FAIL_NULL_V(probe, 0.0);
+	ERR_FAIL_NULL(probe);
 
-	const Vector3 local = rpi->transform.affine_inverse().xform(p_point);
-	return (local.abs() - probe->size * 0.5).max(Vector3()).length_squared();
+	const Vector3 extents = probe->size * 0.5;
+	const Vector3 local = rpi->transform.affine_inverse().xform(p_point).abs();
+	r_distance_squared = (local - extents).max(Vector3()).length_squared();
+	if (r_distance_squared > 0.0) {
+		return;
+	}
+
+	r_weight = 1.0;
+	if (probe->blend_distance != 0.0) {
+		for (int i = 0; i < 3; i++) {
+			const real_t blend_distance = MIN(real_t(probe->blend_distance), extents[i]);
+			if (blend_distance > 0.0) {
+				r_weight *= CLAMP((extents[i] - local[i]) / blend_distance, 0.0, 1.0);
+			}
+		}
+		r_weight *= r_weight;
+	}
 }
 
 bool LightStorage::reflection_probe_has_atlas_index(RID p_instance) {
