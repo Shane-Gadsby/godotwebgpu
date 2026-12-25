@@ -607,6 +607,7 @@ void RenderingServerDefault::_thread_loop() {
 /* INTERPOLATION */
 
 void RenderingServerDefault::set_physics_interpolation_enabled(bool p_enabled) {
+	physics_interpolation_enabled = p_enabled;
 	RSG::canvas->set_physics_interpolation_enabled(p_enabled);
 	RSG::scene->set_physics_interpolation_enabled(p_enabled);
 }
@@ -638,6 +639,53 @@ void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	ERR_FAIL_COND_MSG(!Thread::is_main_thread(), "Manually triggering the draw function from the RenderingServer can only be done on the main thread. Call this function from the main thread or use call_deferred().");
 	// Needs to be done before changes is reset to 0, to not force the editor to redraw.
 	RS::get_singleton()->emit_signal(SNAME("frame_pre_draw"));
+	_push_draw(p_present, frame_step);
+}
+
+bool RenderingServerDefault::_must_draw() const {
+	// Interpolated transforms differ on every frame between two physics ticks, without any call to the server.
+	if (changes > 0 || physics_interpolation_enabled || RSG::viewport->has_accumulating_viewports()) {
+		return true;
+	}
+	// Someone is waiting for a frame to be drawn (`await RenderingServer.frame_post_draw`, a screenshot).
+	if (!frame_drawn_callbacks.is_empty() || RS::get_singleton()->has_connections(SNAME("frame_post_draw"))) {
+		return true;
+	}
+#ifndef XR_DISABLED
+	// A headset is rendered every frame.
+	if (XRServer::get_singleton() && XRServer::get_singleton()->get_primary_interface().is_valid()) {
+		return true;
+	}
+#endif // XR_DISABLED
+	return false;
+}
+
+bool RenderingServerDefault::draw_if_changed(bool p_present, double p_frame_step) {
+	ERR_FAIL_COND_V(!Thread::is_main_thread(), false);
+	// First, so that what a listener changes (an AnimatedTexture's next frame) is seen below.
+	RS::get_singleton()->emit_signal(SNAME("frame_pre_draw"));
+	if (_must_draw()) {
+		settle_frames = SETTLE_FRAMES;
+	} else if (settle_frames > 0) {
+		settle_frames--;
+	} else {
+		// TIME in shaders keeps counting while nothing is drawn.
+		if (create_thread) {
+			command_queue.push(this, &RenderingServerDefault::_advance_time, p_frame_step);
+		} else {
+			_advance_time(p_frame_step);
+		}
+		return false;
+	}
+	_push_draw(p_present, p_frame_step);
+	return true;
+}
+
+void RenderingServerDefault::_advance_time(double p_frame_step) {
+	RSG::rasterizer->advance_time(p_frame_step);
+}
+
+void RenderingServerDefault::_push_draw(bool p_present, double frame_step) {
 	changes = 0;
 	if (create_thread) {
 		if (external_render_thread_start) {

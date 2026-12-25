@@ -1155,6 +1155,9 @@ public:
 	// The same as sync() unless the server can tell without a round trip that it already has.
 	virtual void sync_previous_draw() { sync(); }
 	virtual bool has_changed() const = 0;
+	// draw(), but only if the picture can differ from the last one drawn (rendering/gl_compatibility/skip_unchanged_frames).
+	// Returns whether it drew. frame_pre_draw is emitted either way, so what its listeners change is drawn.
+	virtual bool draw_if_changed(bool p_swap_buffers, double p_frame_step) = 0;
 	virtual void init();
 	virtual void finish() = 0;
 	virtual void tick() = 0;

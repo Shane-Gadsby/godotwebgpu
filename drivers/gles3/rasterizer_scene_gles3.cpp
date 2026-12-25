@@ -1079,6 +1079,10 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 			sky->processing_layer++;
 		}
 	}
+	if (sky_mode == RSE::SKY_MODE_INCREMENTAL && sky->processing_layer < max_processing_layer) {
+		// The other layers are filtered one a frame.
+		RenderingServerDefault::redraw_request();
+	}
 	glViewport(0, 0, sky->screen_size.x, sky->screen_size.y);
 }
 
