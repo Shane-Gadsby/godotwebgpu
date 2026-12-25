@@ -3593,8 +3593,9 @@ void RasterizerSceneGLES3::_build_draw_runs(const RenderListParameters *p_params
 		while (i < p_to_element) {
 			const GeometryInstanceSurface *first = p_params->elements[i];
 			uint32_t end = i + 1;
-			if (_can_start_draw_run<p_pass_mode>(first, p_render_data)) {
-				while (end < p_to_element && _can_start_draw_run<p_pass_mode>(p_params->elements[end], p_render_data) && _is_same_draw_run<p_pass_mode>(first, p_params->elements[end])) {
+			// The mesh surface is compared first: it is all that a scene with nothing to merge has to pay for.
+			if (end < p_to_element && p_params->elements[end]->surface == first->surface && _can_start_draw_run<p_pass_mode>(first, p_render_data)) {
+				while (end < p_to_element && p_params->elements[end]->surface == first->surface && _can_start_draw_run<p_pass_mode>(p_params->elements[end], p_render_data) && _is_same_draw_run<p_pass_mode>(first, p_params->elements[end])) {
 					end++;
 				}
 			}
