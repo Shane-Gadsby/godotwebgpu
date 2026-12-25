@@ -1333,7 +1333,6 @@ void MeshStorage::_mesh_instance_remove_surface(MeshInstance *mi, int p_surface)
 
 	if (mi->surfaces.is_empty()) {
 		mi->blend_weights.clear();
-		mi->weights_dirty = false;
 		mi->skeleton_version = 0;
 	}
 	mi->dirty = true;
