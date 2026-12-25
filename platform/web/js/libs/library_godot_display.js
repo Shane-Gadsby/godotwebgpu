@@ -423,9 +423,11 @@ const GodotDisplayScreen = {
 		_updateGL: function () {
 			const gl_context_handle = _emscripten_webgl_get_current_context();
 			const gl = GL.getContext(gl_context_handle);
-			// Only threaded builds have the offscreen framebuffer (OFFSCREEN_FRAMEBUFFER, see detect.py).
-			if (gl && GL.resizeOffscreenFramebuffer) {
-				GL.resizeOffscreenFramebuffer(gl);
+			if (gl) {
+				// Only threaded builds link the offscreen framebuffer (without threads the canvas is drawn into directly).
+				if (GL.resizeOffscreenFramebuffer) {
+					GL.resizeOffscreenFramebuffer(gl);
+				}
 			}
 		},
 		updateSize: function () {

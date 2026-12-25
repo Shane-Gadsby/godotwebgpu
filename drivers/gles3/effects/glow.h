@@ -57,8 +57,6 @@ private:
 	GLuint screen_triangle = 0;
 	GLuint screen_triangle_array = 0;
 
-	void _draw_screen_triangle();
-
 public:
 	struct Level {
 		Size2i size;

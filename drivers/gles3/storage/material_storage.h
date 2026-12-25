@@ -189,8 +189,6 @@ struct CanvasMaterialData : public MaterialData {
 	virtual void set_next_pass(RID p_pass) {}
 	virtual void update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty);
 	virtual void bind_uniforms();
-	// For a batch drawing p_base_texture: that texture keeps the batch's filter and repeat.
-	void bind_canvas_uniforms(RID p_base_texture);
 	virtual ~CanvasMaterialData();
 };
 
@@ -326,6 +324,9 @@ struct SceneShaderData : public ShaderData {
 	bool unshaded;
 	bool uses_vertex;
 	bool uses_position;
+	// The code reads a built-in that differs between a draw of one mesh and an instanced draw of many
+	// (INSTANCE_ID, or a model matrix outside the vertex stage), so its surfaces are never merged.
+	bool uses_per_draw_builtins;
 	bool uses_sss;
 	bool uses_transmittance;
 	bool uses_screen_texture;

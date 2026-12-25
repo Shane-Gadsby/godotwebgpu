@@ -1035,6 +1035,7 @@ void ParticlesStorage::_particles_update_instance_buffer(Particles *particles, c
 }
 
 void ParticlesStorage::update_particles() {
+	GLSamplers::Scope samplers; // Release any this pass bound.
 	if (!particle_update_list.first()) {
 		// Return early to avoid unnecessary state changes.
 		return;

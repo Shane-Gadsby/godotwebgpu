@@ -634,7 +634,7 @@ void RenderSceneBuffersGLES3::check_glow_buffers() {
 		GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
 		if (status != GL_FRAMEBUFFER_COMPLETE) {
 			WARN_PRINT("Could not create glow buffers, status: " + texture_storage->get_framebuffer_error(status));
-			_clear_glow_buffers();
+			clear_glow_buffers();
 			break;
 		}
 	}
@@ -643,7 +643,7 @@ void RenderSceneBuffersGLES3::check_glow_buffers() {
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 }
 
-void RenderSceneBuffersGLES3::_clear_glow_buffers() {
+void RenderSceneBuffersGLES3::clear_glow_buffers() {
 	for (int i = 0; i < 4; i++) {
 		if (glow.levels[i].fbo != 0) {
 			glDeleteFramebuffers(1, &glow.levels[i].fbo);
@@ -661,7 +661,9 @@ void RenderSceneBuffersGLES3::free_render_buffer_data() {
 	_clear_msaa3d_buffers();
 	_clear_intermediate_buffers();
 	_clear_back_buffers();
-	_clear_glow_buffers();
+	clear_glow_buffers();
+	light_shafts_buffers.unref();
+	camera_finish_buffers.unref();
 }
 
 void RenderSceneBuffersGLES3::attach_backbuffer_layer(uint32_t p_view) {
@@ -679,6 +681,19 @@ GLuint RenderSceneBuffersGLES3::get_render_fbo(int p_view) {
 	GLuint rt_fbo = 0;
 
 	_check_render_buffers();
+
+	// The render target's depth buffer exists only while the 3D is drawn straight into the target (or into the target
+	// with MSAA in tile memory, msaa3d.check_fbo_cache). Internal and MSAA buffers bring their own.
+	if (msaa3d.check_fbo_cache || (msaa3d.fbo == 0 && internal3d.fbo == 0)) {
+		texture_storage->render_target_ensure_depth(render_target);
+	} else if (texture_storage->render_target_release_depth(render_target)) {
+		// Cached FBOs would keep the freed texture alive.
+		for (const FBDEF &cached_fbo : msaa3d.cached_fbos) {
+			GLuint fbo = cached_fbo.fbo;
+			glDeleteFramebuffers(1, &fbo);
+		}
+		msaa3d.cached_fbos.clear();
+	}
 
 	if (emulate_multiview && p_view >= 0) {
 		GLuint color = 0;

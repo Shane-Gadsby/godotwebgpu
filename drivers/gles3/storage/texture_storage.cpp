@@ -295,6 +295,16 @@ TextureStorage::TextureStorage() {
 TextureStorage::~TextureStorage() {
 	free_decal_data();
 
+	GLSamplers::release_all();
+	for (auto &by_repeat : GLSamplers::state.objects) {
+		for (auto &by_mipmaps : by_repeat) {
+			for (GLuint &sampler : by_mipmaps) {
+				glDeleteSamplers(1, &sampler); // 0, one never made, is ignored.
+				sampler = 0;
+			}
+		}
+	}
+
 	singleton = nullptr;
 	for (int i = 0; i < DEFAULT_GL_TEXTURE_MAX; i++) {
 		texture_free(default_gl_textures[i]);
@@ -1428,6 +1438,7 @@ void TextureStorage::texture_remap_proxies(RID p_from_texture, RID p_to_texture)
 
 // Output textures in p_textures must ALL BE THE SAME SIZE
 void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_textures, const Rect2i &p_rect, RID p_material, const Color &p_modulate, const TypedArray<RID> &p_source_textures, int p_to_mipmap) {
+	GLSamplers::Scope samplers; // Release any this pass bound.
 	ERR_FAIL_COND_MSG(!tex_blit_shader.initialized, "Texture Blit shader & materials not yet initialized.");
 	ERR_FAIL_COND_MSG(p_textures.size() == 0 || p_source_textures.size() == 0, "Blit Rect texture output and source arrays must contain at least 1 texture.");
 	GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
@@ -3316,6 +3327,77 @@ void TextureStorage::update_decal_buffer(const PagedArray<RID> &p_decals, const 
 
 GLuint TextureStorage::system_fbo = 0;
 
+// Makes the render target's own depth-stencil texture in rt->depth.
+void TextureStorage::_render_target_create_depth(RenderTarget *rt) {
+	const bool use_array = rt->view_count > 1;
+	const GLenum texture_target = use_array ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
+
+	glGenTextures(1, &rt->depth);
+	glBindTexture(texture_target, rt->depth);
+
+	if (use_array) {
+		glTexImage3D(texture_target, 0, GL_DEPTH24_STENCIL8, rt->size.x, rt->size.y, rt->view_count, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+	} else {
+		glTexImage2D(texture_target, 0, GL_DEPTH24_STENCIL8, rt->size.x, rt->size.y, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+	}
+
+	glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glBindTexture(texture_target, 0);
+
+	rt->depth_has_stencil = true;
+
+	GLES3::Utilities::get_singleton()->texture_allocated_data(rt->depth, rt->size.x * rt->size.y * rt->view_count * 4, "Render target depth texture");
+}
+
+// Attaches rt->depth to the bound framebuffer (0 detaches).
+void TextureStorage::_render_target_attach_depth(RenderTarget *rt) {
+	const GLenum attachment = rt->depth_has_stencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT;
+	const bool use_array = rt->view_count > 1;
+#ifndef IOS_ENABLED
+	if (use_array && rt->depth != 0 && !Config::get_singleton()->multiview_supported) {
+		glFramebufferTextureLayer(GL_FRAMEBUFFER, attachment, rt->depth, 0, 0);
+	} else if (use_array && rt->depth != 0) {
+		glFramebufferTextureMultiviewOVR(GL_FRAMEBUFFER, attachment, rt->depth, 0, 0, rt->view_count);
+	} else {
+#else
+	{
+#endif
+		glFramebufferTexture2D(GL_FRAMEBUFFER, attachment, use_array ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D, rt->depth, 0);
+	}
+}
+
+void TextureStorage::render_target_ensure_depth(RID p_render_target) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL(rt);
+	// The screen has its own (or none), and an override's depth is already in rt->depth.
+	if (rt->direct_to_screen || rt->fbo == 0 || rt->depth != 0 || rt->overridden.depth.is_valid()) {
+		return;
+	}
+	_render_target_create_depth(rt);
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
+	_render_target_attach_depth(rt);
+	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+}
+
+bool TextureStorage::render_target_release_depth(RID p_render_target) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL_V(rt, false);
+	// Overridden targets keep theirs: the override cache owns it.
+	if (rt->direct_to_screen || rt->depth == 0 || rt->overridden.is_overridden) {
+		return false;
+	}
+	const GLuint depth = rt->depth;
+	rt->depth = 0;
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
+	_render_target_attach_depth(rt);
+	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+	GLES3::Utilities::get_singleton()->texture_free_data(depth);
+	return true;
+}
+
 GLuint TextureStorage::get_feedback_fbo() {
 #if defined(WEB_ENABLED) && !defined(THREADS_ENABLED)
 	// A draw with the canvas bound, even one that rasterizes nothing, makes the browser present a cleared canvas, so a frame
@@ -3427,43 +3509,20 @@ void TextureStorage::_update_render_target_color(RenderTarget *rt) {
 			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, texture_target, rt->color, 0);
 		}
 
-		// depth
+		// depth: an override's own (XR), one made here for an overridden color without it, and otherwise none until 3D is
+		// drawn straight into this render target (render_target_ensure_depth()).
+		rt->depth = 0;
 		if (rt->overridden.depth.is_valid()) {
 			texture = get_texture(rt->overridden.depth);
 			ERR_FAIL_NULL(texture);
 
 			rt->depth = texture->tex_id;
 			rt->depth_has_stencil = rt->overridden.depth_has_stencil;
-		} else {
-			glGenTextures(1, &rt->depth);
-			glBindTexture(texture_target, rt->depth);
-
-			if (use_array) {
-				glTexImage3D(texture_target, 0, GL_DEPTH24_STENCIL8, rt->size.x, rt->size.y, rt->view_count, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
-			} else {
-				glTexImage2D(texture_target, 0, GL_DEPTH24_STENCIL8, rt->size.x, rt->size.y, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
-			}
-
-			glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-			glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-			glTexParameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			glTexParameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-			rt->depth_has_stencil = true;
-
-			GLES3::Utilities::get_singleton()->texture_allocated_data(rt->depth, rt->size.x * rt->size.y * rt->view_count * 4, "Render target depth texture");
+		} else if (rt->overridden.is_overridden) {
+			_render_target_create_depth(rt);
 		}
-
-#ifndef IOS_ENABLED
-		if (use_array && !config->multiview_supported) {
-			glFramebufferTextureLayer(GL_FRAMEBUFFER, rt->depth_has_stencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, rt->depth, 0, 0);
-		} else if (use_array) {
-			glFramebufferTextureMultiviewOVR(GL_FRAMEBUFFER, rt->depth_has_stencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, rt->depth, 0, 0, rt->view_count);
-		} else {
-#else
-		{
-#endif
-			glFramebufferTexture2D(GL_FRAMEBUFFER, rt->depth_has_stencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, texture_target, rt->depth, 0);
+		if (rt->depth != 0) {
+			_render_target_attach_depth(rt);
 		}
 
 		GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
@@ -3472,7 +3531,7 @@ void TextureStorage::_update_render_target_color(RenderTarget *rt) {
 			if (rt->overridden.color.is_null()) {
 				GLES3::Utilities::get_singleton()->texture_free_data(rt->color);
 			}
-			if (rt->overridden.depth.is_null()) {
+			if (rt->overridden.depth.is_null() && rt->depth != 0) {
 				GLES3::Utilities::get_singleton()->texture_free_data(rt->depth);
 			}
 			rt->fbo = 0;
@@ -4401,6 +4460,8 @@ void TextureStorage::_render_target_clear_sdf(RenderTarget *rt) {
 		GLES3::Utilities::get_singleton()->texture_free_data(rt->sdf_texture_process[1]);
 
 		glDeleteFramebuffers(1, &rt->sdf_texture_write_fb);
+		glDeleteFramebuffers(1, &rt->sdf_process_fb); // 0, never used, is ignored.
+		rt->sdf_process_fb = 0;
 		rt->sdf_texture_read = 0;
 		rt->sdf_texture_write = 0;
 		rt->sdf_texture_process[0] = 0;
@@ -4450,9 +4511,11 @@ void TextureStorage::render_target_sdf_process(RID p_render_target) {
 		};
 	}
 
-	GLuint temp_fb;
-	glGenFramebuffers(1, &temp_fb);
-	glBindFramebuffer(GL_FRAMEBUFFER, temp_fb);
+	// Kept with the textures it draws to, and freed with them.
+	if (rt->sdf_process_fb == 0) {
+		glGenFramebuffers(1, &rt->sdf_process_fb);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->sdf_process_fb);
 
 	// Load
 	CanvasSdfShaderGLES3::ShaderVariant variant = shrink ? CanvasSdfShaderGLES3::MODE_LOAD_SHRINK : CanvasSdfShaderGLES3::MODE_LOAD;
@@ -4527,7 +4590,6 @@ void TextureStorage::render_target_sdf_process(RID p_render_target) {
 
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
-	glDeleteFramebuffers(1, &temp_fb);
 	glDisable(GL_SCISSOR_TEST);
 }
 

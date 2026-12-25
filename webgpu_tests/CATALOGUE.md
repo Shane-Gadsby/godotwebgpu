@@ -51,6 +51,11 @@ OUT=<scratch folder> webgpu_tests/web_renderer_modes/run.sh [--skip-export] [--o
 OUT=<scratch> webgpu_tests/web_shader_warmup/run.sh
 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants on,on_extra --runs 1 --expect-parallel
 
+# Shadow defaults of the Compatibility renderer on the web (board task 863): exports a shadowed scene with a WebGL 2
+# template (defaults, hand-set values, .web overrides) and reads atlas sizes and the PCF filter from the page's GL calls.
+# The default template is this tree's bin/ webgl zip; the doctest is --test-case="*shadow default*":
+webgpu_tests/web_shadow_defaults/run.sh [webgl template zip]
+
 # Editor drag-and-drop onto every list (arrays, dictionaries, property arrays, Project Settings lists, bus effects):
 # real drags in a windowed editor under Xvfb (headless gives the editor a 2x2 viewport), see tests/editor_drop/README.md:
 tests/editor_drop/run.sh
@@ -124,6 +129,15 @@ modules/html_ui/tests/live_pixels/run.sh
 # sky, the mipmapped copy shows the page as the viewport's own texture does, and a redraw writes over what the copy held (after any change to
 # HtmlView3D's shader, its blit or the texture it shows):
 modules/html_ui/tests/view3d_pixels/run.sh
+
+# One texture sampled two ways (task 859): sampler uniforms with different filter, repeat or mipmap hints, a canvas batch's own texture read through a
+# uniform, materials that disagree drawn in turn, 2D and 3D, on Compatibility, Forward+ and Mobile under Xvfb (~30 s; after any change to texture
+# binding, filter or repeat state in drivers/gles3):
+webgpu_tests/gl_samplers/run.sh
+
+# Compatibility draws runs of one mesh as one instanced draw (task 842): each case with a shared mesh and with a copy per instance, pictures
+# equal and draw calls showing which merge (~20 s under Xvfb; after a change to drivers/gles3's draw loop or its scene shader):
+webgpu_tests/gl_draw_runs/run.sh
 
 # The pixel harness (every fixture against a Chrome 159 shot, tolerances in tolerances.json and tolerances/<fixture>.json) on each renderer
 # (task 619): forward_plus (the default), mobile (Vulkan Forward Mobile) and gl_compatibility (OpenGL 3, what a WebGL 2 export runs). A renderer is
@@ -463,9 +477,19 @@ webgpu_tests/web_idle_frames/run.sh <webgl template zip> <work dir> [editor]
 # display (~1 min). --counts-only prints the numbers for a template without the change.
 webgpu_tests/web_canvas_size/run.sh <webgl template zip> <work dir> [editor]
 
+# The fixed GL calls of a settled WebGL 2 frame (task 841): element buffers not rebound, no framebuffers made per frame, the
+# tone map block and area light tables not resent; real-GPU Chrome, hidden display, under the gpu lock (~1 min):
+webgpu_tests/gl_perf/frame_costs.sh <webgl template zip> <work dir> [editor]
+
 # The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
 # equal to a private index:
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*[NewView]*"
+
+# What a WebGL 2 export allocates and copies (task 880): a render target gets a depth buffer only when 3D is drawn straight into it, depth is
+# resolved and copied only for a reader (screen/depth textures, SSAO, light shafts, XR), and glow, light shafts and camera finish buffers go
+# when the effect is off (two viewports of different size rebuild nothing). Counts from the page's GL context; real-GPU Chrome, hidden display
+# (~1 min). Run after any change to the Compatibility render targets, render buffers or post chain; --shots <dir> saves the pictures:
+webgpu_tests/gl_buffers/run.sh <webgl template zip> <work dir> [editor]
 
 # 2D GI radiance-cascade probe and cost gate (task 544, TASKS.md 2.93 phase 7): RenderingDevice compute on native Vulkan, the web export
 # and the phone, checked against a brute-force reference; timing through bq:

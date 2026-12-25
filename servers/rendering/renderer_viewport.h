@@ -310,6 +310,14 @@ private:
 	void _draw_viewport(Viewport *p_viewport);
 	DisplayServerEnums::WindowID _get_containing_window(Viewport *p_viewport);
 
+	// The canvases of the viewport being drawn, in layer order. A member, so that a frame reuses its memory.
+	struct CanvasDraw {
+		Viewport::CanvasKey key;
+		Viewport::CanvasData *value = nullptr;
+		bool operator<(const CanvasDraw &p_other) const { return key < p_other.key; }
+	};
+	LocalVector<CanvasDraw> canvas_draw_list;
+
 	int occlusion_rays_per_thread = 512;
 
 	void _resize_occlusion_culling_buffer(const Size2i &p_size);

@@ -33,6 +33,7 @@
 #ifdef GLES3_ENABLED
 
 #include "drivers/gles3/effects/glow.h"
+#include "drivers/gles3/effects/scratch_buffers.h"
 #include "servers/rendering/storage/render_scene_buffers.h"
 
 #include <platform_gl.h>
@@ -88,12 +89,15 @@ public:
 		GLES3::Glow::Level levels[4];
 	} glow;
 
+	// Scratch buffers of the effects this viewport runs, null while they are off.
+	Ref<GLES3::ScratchBuffers> light_shafts_buffers;
+	Ref<GLES3::ScratchBuffers> camera_finish_buffers;
+
 private:
 	void _check_render_buffers();
 	void _clear_msaa3d_buffers();
 	void _clear_intermediate_buffers();
 	void _clear_back_buffers();
-	void _clear_glow_buffers();
 
 	void _rt_attach_textures(GLuint p_color, GLuint p_depth, GLsizei p_samples, uint32_t p_view_count, bool p_depth_has_stencil);
 	GLuint _rt_get_cached_fbo(GLuint p_color, GLuint p_depth, GLsizei p_samples, uint32_t p_view_count, bool p_depth_has_stencil);
@@ -115,6 +119,7 @@ public:
 
 	void check_backbuffer(bool p_need_color, bool p_need_depth); // Check if we need to initialize our backbuffer.
 	void check_glow_buffers(); // Check if we need to initialize our glow buffers.
+	void clear_glow_buffers();
 
 	GLuint get_render_fbo(int p_view = -1);
 	void attach_backbuffer_layer(uint32_t p_view);

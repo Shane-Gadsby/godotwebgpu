@@ -54,23 +54,12 @@ CameraFinish::CameraFinish() {
 }
 
 CameraFinish::~CameraFinish() {
-	_free_scratch();
 	for (KeyValue<RID, CameraCleanFrame> &E : camera_clean_frames) {
 		_free_clean_frame(E.value);
 	}
 	glDeleteBuffers(1, &screen_triangle);
 	glDeleteVertexArrays(1, &screen_triangle_array);
 	shader.version_free(shader_version);
-}
-
-void CameraFinish::_free_scratch() {
-	if (scratch_fbos[0] != 0) {
-		glDeleteFramebuffers(2, scratch_fbos);
-		glDeleteTextures(2, scratch_textures);
-	}
-	scratch_fbos[0] = scratch_fbos[1] = 0;
-	scratch_textures[0] = scratch_textures[1] = 0;
-	scratch_size = Size2i();
 }
 
 void CameraFinish::_free_clean_frame(CameraCleanFrame &p_clean) {
@@ -137,7 +126,7 @@ void CameraFinish::_copy_clean_frame(const RendererSceneRender::CameraMonitoring
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
 }
 
-void CameraFinish::process(RID p_render_target, const Settings &p_settings) {
+void CameraFinish::process(RID p_render_target, const Settings &p_settings, Ref<ScratchBuffers> &r_scratch) {
 	if (!is_active(p_settings)) {
 		return;
 	}
@@ -166,6 +155,7 @@ void CameraFinish::process(RID p_render_target, const Settings &p_settings) {
 	}
 	const bool clean_frame = monitoring.clean_texture.is_valid();
 	if (passes.is_empty()) {
+		r_scratch.unref();
 		// Only the clean frame: the render target is it, no scratch copies.
 		if (clean_frame) {
 			_copy_clean_frame(monitoring, rt->fbo, p_render_target);
@@ -174,25 +164,16 @@ void CameraFinish::process(RID p_render_target, const Settings &p_settings) {
 		return;
 	}
 
-	if (scratch_size != size || scratch_internal_format != rt->color_internal_format) {
-		_free_scratch();
-		glGenTextures(2, scratch_textures);
-		glGenFramebuffers(2, scratch_fbos);
-		for (int i = 0; i < 2; i++) {
-			glBindTexture(GL_TEXTURE_2D, scratch_textures[i]);
-			glTexImage2D(GL_TEXTURE_2D, 0, rt->color_internal_format, size.x, size.y, 0, rt->color_format, rt->color_type, nullptr);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-			glBindFramebuffer(GL_FRAMEBUFFER, scratch_fbos[i]);
-			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, scratch_textures[i], 0);
+	static const char *const label = "Camera finish scratch";
+	if (r_scratch.is_null() || !r_scratch->matches(label, size, rt->color_internal_format)) {
+		r_scratch.unref(); // First, so a resize does not hold both.
+		r_scratch = ScratchBuffers::acquire(label, 2, size, rt->color_internal_format, rt->color_format, rt->color_type, rt->color_format_size);
+		if (r_scratch.is_null()) {
+			return;
 		}
-		glBindTexture(GL_TEXTURE_2D, 0);
-		scratch_size = size;
-		scratch_internal_format = rt->color_internal_format;
 	}
+	const GLuint *scratch_textures = r_scratch->textures;
+	const GLuint *scratch_fbos = r_scratch->fbos;
 
 	glDisable(GL_DEPTH_TEST);
 	glDepthMask(GL_FALSE);
@@ -278,7 +259,6 @@ void CameraFinish::process(RID p_render_target, const Settings &p_settings) {
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glEnable(GL_DEPTH_TEST);
 	glDepthMask(GL_TRUE);
-	ShaderGLES3::use_program(0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 }
 

@@ -121,6 +121,12 @@ public:
 	static RenderingServer *get_singleton();
 	static RenderingServer *create();
 
+	// Compatibility on the web runs on the weakest hardware, so it takes lighter shadow defaults than the plain ones
+	// (the ".mobile" overrides never apply there). get_shadow_setting() returns p_web_value instead of the setting when
+	// p_web_compatibility is set and the project has neither changed the setting nor given it a ".web" override.
+	static bool is_web_compatibility();
+	static Variant get_shadow_setting(const String &p_name, const Variant &p_web_value, bool p_web_compatibility = is_web_compatibility());
+
 	/* TEXTURE API */
 
 	virtual RID texture_2d_create(const Ref<Image> &p_image) = 0;
