@@ -1,0 +1,18 @@
+; The fixture of webgpu_tests/web_shadow_defaults: a shadowed Forward+ project, exported as "WebGL 2 (Compatibility)".
+; export.sh adds hand-set shadow settings to copies of it.
+config_version=5
+
+[application]
+
+config/name="web_shadow_defaults"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+renderer/rendering_method.web="gl_compatibility"

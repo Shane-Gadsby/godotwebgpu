@@ -51,6 +51,11 @@ OUT=<scratch folder> webgpu_tests/web_renderer_modes/run.sh [--skip-export] [--o
 OUT=<scratch> webgpu_tests/web_shader_warmup/run.sh
 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants on,on_extra --runs 1 --expect-parallel
 
+# Shadow defaults of the Compatibility renderer on the web (board task 863): exports a shadowed scene with a WebGL 2
+# template (defaults, hand-set values, .web overrides) and reads atlas sizes and the PCF filter from the page's GL calls.
+# The default template is this tree's bin/ webgl zip; the doctest is --test-case="*shadow default*":
+webgpu_tests/web_shadow_defaults/run.sh [webgl template zip]
+
 # Editor drag-and-drop onto every list (arrays, dictionaries, property arrays, Project Settings lists, bus effects):
 # real drags in a windowed editor under Xvfb (headless gives the editor a 2x2 viewport), see tests/editor_drop/README.md:
 tests/editor_drop/run.sh

@@ -56,6 +56,19 @@ RenderingServer *RenderingServer::get_singleton() {
 	return singleton;
 }
 
+bool RenderingServer::is_web_compatibility() {
+	return OS::get_singleton()->has_feature("web") && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility";
+}
+
+Variant RenderingServer::get_shadow_setting(const String &p_name, const Variant &p_web_value, bool p_web_compatibility) {
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	const Variant value = ps->get_setting_with_override(p_name);
+	if (p_web_compatibility && !ps->has_setting(p_name + ".web") && value == ps->property_get_revert(p_name)) {
+		return p_web_value;
+	}
+	return value;
+}
+
 RenderingServer *RenderingServer::create() {
 	ERR_FAIL_COND_V(singleton, nullptr);
 
