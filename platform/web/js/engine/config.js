@@ -507,17 +507,19 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		 * A callback function for being notified when the WebGPU device is lost (e.g. a GPU crash/reset,
 		 * or the browser reclaiming the device). Only relevant when ``renderingDriver`` is ``"webgpu"``.
 		 *
-		 * By default, the loss is only logged to the console. Provide this callback to show your own
-		 * recovery UI (e.g. an overlay offering to reload the page) — the engine itself cannot recover
-		 * from a lost GPU device once rendering has started.
+		 * The engine cannot recover a lost device in place. The loss is logged to the console and, in an
+		 * export with a WebGL 2 fallback, the page then reloads once into its WebGL 2 build. Return
+		 * ``false`` from this callback to stop that reload, for example to show your own recovery UI. A
+		 * loss with the reason ``"destroyed"`` (the page's own shutdown) never reloads.
 		 *
 		 * @callback EngineConfig.onWebGPUDeviceLost
 		 * @param {string} reason The reason the device was lost (e.g. ``"destroyed"`` or ``"unknown"``).
 		 * @param {string} message A human-readable message with additional detail, if any.
+		 * @return {boolean|undefined} ``false`` to stop the reload into WebGL 2.
 		 */
 		/**
 		 * @ignore
-		 * @type {?function(string, string)}
+		 * @type {?function(string, string):(boolean|undefined)}
 		 */
 		onWebGPUDeviceLost: null,
 	};
