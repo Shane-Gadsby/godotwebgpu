@@ -220,6 +220,13 @@ webgpu_tests/lighting_2d_occluders/run.sh && webgpu_tests/lighting_2d_shapes/run
 # The shapes fixture alone on the web against a native run: webgpu_tests/lighting_2d_shapes/run_web.sh
 webgpu_tests/lighting_2d/run_all.sh [--web] [editor binary]
 
+# Eight small Compatibility (OpenGL 3 / WebGL 2) bugs (task 907), one case each: PREMUL_ALPHA_FACTOR, a triangle array with bones, 2D blend
+# shapes, unshaded debug draw with two reflection probes, a compressed Texture3D, the RGBA16 half-float fallback, a compressed Texture2DArray and
+# a screen texture outside a BackBufferCopy rectangle. Run after a change to drivers/gles3 textures, canvas or the scene draw loop. The web run
+# (WebGL 2, real-GPU Chrome under Xvfb, needs the tree's .webgl web template) is the one that can fail the RGBA16 and texture array cases:
+webgpu_tests/gl_bugs/run.sh [editor binary]
+xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_bugs/run_web.mjs [--template <zip>]
+
 # The user-agent sheet's build-time snapshot (task 556, TASKS.md 4.160): the embedded file is current, it reads back equal to a fresh parse rule
 # by rule, damaged bytes are refused, a page styles the same from either. Run after any change to ua_stylesheet.css, ua_media.css,
 # properties.json, the quirks text, the CSS parser or style indexing; make the file again with modules/html_ui/tests/ua_snapshot/regenerate.sh:

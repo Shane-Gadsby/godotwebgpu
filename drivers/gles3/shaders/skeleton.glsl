@@ -156,9 +156,6 @@ void main() {
 #else
 	out_vertex = in_vertex * blend_weight;
 #endif
-#ifdef FINAL_PASS
-	out_vertex = normalize(out_vertex);
-#endif
 #endif // USE_BLEND_SHAPES
 
 #ifdef USE_SKELETON

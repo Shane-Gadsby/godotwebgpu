@@ -427,7 +427,11 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 	bool time_used = false;
 	bool material_screen_texture_cached = false;
 	bool material_screen_texture_mipmaps_cached = false;
-	Rect2 back_buffer_rect;
+	Rect2i back_buffer_rect;
+	// What the last copy for a screen texture filled: all of the render target (an empty region), or the rectangle of an item's own
+	// copy_back_buffer. An item that reaches past it asks for a copy of the whole target, as in the RenderingDevice renderer.
+	bool screen_texture_full = true;
+	Rect2i screen_texture_region;
 	bool backbuffer_copy = false;
 	bool backbuffer_gen_mipmaps = false;
 	// A canvas group that blurs its mip levels (use_mipmaps) made them in the back buffer and its own draw, which comes later, reads them: that draw
@@ -446,14 +450,14 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 			backbuffer_copy = true;
 
 			if (ci->copy_back_buffer->full) {
-				back_buffer_rect = Rect2();
+				back_buffer_rect = Rect2i();
 			} else {
 				// The rectangle in the render target's pixels (the item's own transform and the canvas' applied, and cut to what is visible),
 				// as the RenderingDevice renderer takes it: the rectangle the item was given is in its own space (task 748).
 				const Rect2 &screen = ci->copy_back_buffer->screen_rect;
 				const Point2i from = Point2i(Math::floor(screen.position.x), Math::floor(screen.position.y));
 				const Point2i to = Point2i(Math::ceil(screen.position.x + screen.size.x), Math::ceil(screen.position.y + screen.size.y));
-				back_buffer_rect = Rect2(from, Size2i(MAX(to.x - from.x, 1), MAX(to.y - from.y, 1)));
+				back_buffer_rect = Rect2i(from, Size2i(MAX(to.x - from.x, 1), MAX(to.y - from.y, 1)));
 			}
 		}
 
@@ -463,9 +467,16 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 			GLES3::CanvasMaterialData *md = static_cast<GLES3::CanvasMaterialData *>(material_storage->material_get_data(material, RSE::SHADER_CANVAS_ITEM));
 			if (md && md->shader_data->valid) {
 				if (md->shader_data->uses_screen_texture && canvas_group_owner == nullptr) {
-					if (!material_screen_texture_cached) {
+					// What of the item can be seen: its rectangle cut to the render target (and to its clip).
+					Rect2 visible = ci->global_rect_cache.grow(1.0f);
+					if (ci->final_clip_owner) {
+						visible = visible.intersection(ci->final_clip_rect);
+					}
+					const Rect2i item_rect = Rect2i(visible).intersection(Rect2i(Point2i(), texture_storage->render_target_get_size(p_to_render_target)));
+					const bool covered = material_screen_texture_cached && (screen_texture_full || item_rect.size == Size2i() || screen_texture_region.encloses(item_rect));
+					if (!covered) {
 						backbuffer_copy = true;
-						back_buffer_rect = Rect2();
+						back_buffer_rect = Rect2i();
 						backbuffer_gen_mipmaps = md->shader_data->uses_screen_texture_mipmaps;
 					} else if (!material_screen_texture_mipmaps_cached) {
 						backbuffer_gen_mipmaps = md->shader_data->uses_screen_texture_mipmaps;
@@ -568,7 +579,9 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 			texture_storage->render_target_copy_to_back_buffer(p_to_render_target, back_buffer_rect, backbuffer_gen_mipmaps);
 
 			backbuffer_copy = false;
-			material_screen_texture_cached = true; // After a backbuffer copy, screen texture makes no further copies.
+			material_screen_texture_cached = true; // After a backbuffer copy, screen texture makes no further copies of what it covers.
+			screen_texture_full = back_buffer_rect == Rect2i();
+			screen_texture_region = back_buffer_rect;
 			material_screen_texture_mipmaps_cached = backbuffer_gen_mipmaps;
 			backbuffer_gen_mipmaps = false;
 		}
@@ -2497,9 +2510,8 @@ RendererCanvasRender::PolygonID RasterizerCanvasGLES3::request_polygon(const Vec
 	if ((uint32_t)p_uvs.size() == vertex_count) {
 		stride += 2;
 	}
-	if ((uint32_t)p_bones.size() == vertex_count * 4 && (uint32_t)p_weights.size() == vertex_count * 4) {
-		stride += 4;
-	}
+	// Bones and weights are left out of the buffer: their attribute locations carry this renderer's instance data, so they could not reach the
+	// shader. Such a polygon draws unskinned.
 
 	PolygonBuffers pb;
 	glGenBuffers(1, &pb.vertex_buffer);
@@ -2516,7 +2528,6 @@ RendererCanvasRender::PolygonID RasterizerCanvasGLES3::request_polygon(const Vec
 		glBindBuffer(GL_ARRAY_BUFFER, pb.vertex_buffer);
 		uint8_t *r = polygon_buffer.ptrw();
 		float *fptr = reinterpret_cast<float *>(r);
-		uint32_t *uptr = (uint32_t *)r;
 		uint32_t base_offset = 0;
 		{
 			// Always uses vertex positions
@@ -2568,45 +2579,8 @@ RendererCanvasRender::PolygonID RasterizerCanvasGLES3::request_polygon(const Vec
 			glDisableVertexAttribArray(RSE::ARRAY_TEX_UV);
 		}
 
-		if ((uint32_t)p_indices.size() == vertex_count * 4 && (uint32_t)p_weights.size() == vertex_count * 4) {
-			glEnableVertexAttribArray(RSE::ARRAY_BONES);
-			glVertexAttribPointer(RSE::ARRAY_BONES, 4, GL_UNSIGNED_INT, GL_FALSE, stride * sizeof(float), CAST_INT_TO_UCHAR_PTR(base_offset * sizeof(float)));
-
-			const int *bone_ptr = p_bones.ptr();
-
-			for (uint32_t i = 0; i < vertex_count; i++) {
-				uint16_t *bone16w = (uint16_t *)&uptr[base_offset + i * stride];
-
-				bone16w[0] = bone_ptr[i * 4 + 0];
-				bone16w[1] = bone_ptr[i * 4 + 1];
-				bone16w[2] = bone_ptr[i * 4 + 2];
-				bone16w[3] = bone_ptr[i * 4 + 3];
-			}
-
-			base_offset += 2;
-		} else {
-			glDisableVertexAttribArray(RSE::ARRAY_BONES);
-		}
-
-		if ((uint32_t)p_weights.size() == vertex_count * 4) {
-			glEnableVertexAttribArray(RSE::ARRAY_WEIGHTS);
-			glVertexAttribPointer(RSE::ARRAY_WEIGHTS, 4, GL_FLOAT, GL_FALSE, stride * sizeof(float), CAST_INT_TO_UCHAR_PTR(base_offset * sizeof(float)));
-
-			const float *weight_ptr = p_weights.ptr();
-
-			for (uint32_t i = 0; i < vertex_count; i++) {
-				uint16_t *weight16w = (uint16_t *)&uptr[base_offset + i * stride];
-
-				weight16w[0] = CLAMP(weight_ptr[i * 4 + 0] * 65535, 0, 65535);
-				weight16w[1] = CLAMP(weight_ptr[i * 4 + 1] * 65535, 0, 65535);
-				weight16w[2] = CLAMP(weight_ptr[i * 4 + 2] * 65535, 0, 65535);
-				weight16w[3] = CLAMP(weight_ptr[i * 4 + 3] * 65535, 0, 65535);
-			}
-
-			base_offset += 2;
-		} else {
-			glDisableVertexAttribArray(RSE::ARRAY_WEIGHTS);
-		}
+		glDisableVertexAttribArray(RSE::ARRAY_BONES);
+		glDisableVertexAttribArray(RSE::ARRAY_WEIGHTS);
 
 		ERR_FAIL_COND_V(base_offset != stride, 0);
 		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, pb.vertex_buffer, vertex_count * stride * sizeof(float), polygon_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D vertex buffer");
