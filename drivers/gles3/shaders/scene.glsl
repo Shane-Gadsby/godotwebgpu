@@ -1119,6 +1119,7 @@ void main() {
 #endif
 
 #define FLAGS_NON_UNIFORM_SCALE (1 << 4)
+#define FLAGS_FADE_SHIFT 24
 
 /* Varyings */
 
@@ -2421,7 +2422,8 @@ void main() {
 	float ao = 1.0;
 	float ao_light_affect = 0.0;
 
-	float alpha = 1.0;
+	// What transparency and the visibility range fade leave of the object: 1.0 unless it is fading.
+	float alpha = float(255u - (model_flags >> uint(FLAGS_FADE_SHIFT))) / 255.0;
 
 #if defined(TANGENT_USED) || defined(NORMAL_MAP_USED) || defined(BENT_NORMAL_MAP_USED) || defined(LIGHT_ANISOTROPY_USED)
 	vec3 binormal = binormal_interp;

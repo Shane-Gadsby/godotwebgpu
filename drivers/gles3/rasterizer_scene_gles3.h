@@ -414,6 +414,8 @@ private:
 		INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D = 1 << 13,
 		INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR = 1 << 14,
 		INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA = 1 << 15,
+		// How much of the object a fade takes away, so one that isn't fading keeps the flags it had. scene.glsl reads it.
+		INSTANCE_DATA_FLAGS_FADE_SHIFT = 24,
 	};
 
 	static void _geometry_instance_dependency_changed(Dependency::DependencyChangedNotification p_notification, DependencyTracker *p_tracker);

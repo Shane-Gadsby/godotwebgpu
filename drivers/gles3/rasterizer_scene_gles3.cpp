@@ -52,6 +52,9 @@
 #include "servers/rendering/rendering_server_types.h"
 #include "servers/rendering/storage/ltc_lut.gen.h"
 
+// An object that shows less than this is drawn blended, as in Forward+.
+static constexpr float FADE_ALPHA_PASS_THRESHOLD = 0.999f;
+
 #ifdef WEB_ENABLED
 // From Emscripten's WebGL library; no header declares it under this name.
 extern "C" void glMultiDrawElementsWEBGL(GLenum p_mode, const GLsizei *p_counts, GLenum p_type, const void *const *p_offsets, GLsizei p_draw_count);
@@ -1434,6 +1437,30 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 			flags |= INSTANCE_DATA_FLAGS_NON_UNIFORM_SCALE;
 		}
 
+		// GeometryInstance3D.transparency and the visibility range fades, as in Forward+.
+		float fade_alpha = inst->force_alpha * inst->parent_fade_alpha;
+		if (inst->fade_near || inst->fade_far) {
+			// A shadow pass measures from the camera too, not from the light.
+			const Transform3D &fade_from = p_pass_mode == PASS_MODE_SHADOW ? p_render_data->main_cam_transform : p_render_data->cam_transform;
+			const float fade_dist = inst->transformed_aabb.get_center().distance_to(fade_from.origin);
+			if (inst->fade_far && fade_dist > inst->fade_far_begin) {
+				fade_alpha *= Math::smoothstep(0.0f, 1.0f, 1.0f - (fade_dist - inst->fade_far_begin) / (inst->fade_far_end - inst->fade_far_begin));
+			} else if (inst->fade_near && fade_dist < inst->fade_near_end) {
+				fade_alpha *= Math::smoothstep(0.0f, 1.0f, (fade_dist - inst->fade_near_begin) / (inst->fade_near_end - inst->fade_near_begin));
+			}
+		}
+		bool fading = fade_alpha < FADE_ALPHA_PASS_THRESHOLD;
+		if (fading && p_pass_mode == PASS_MODE_SHADOW) {
+			// The shared shadow material has no alpha, and flags that differ would split the draws merged for it.
+			fading = false;
+			for (const GeometryInstanceSurface *s = inst->surface_caches; s; s = s->next) {
+				fading = fading || !(s->flags & GeometryInstanceSurface::FLAG_USES_SHARED_SHADOW_MATERIAL);
+			}
+		}
+		if (fading && (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_SHADOW)) {
+			flags |= (255 - uint32_t(CLAMP(fade_alpha, 0.0f, 1.0f) * 255.0f)) << INSTANCE_DATA_FLAGS_FADE_SHIFT;
+		}
+
 		// Sets the index values for lookup in the shader
 		// This has to be done after _setup_lights was called this frame
 
@@ -1602,6 +1629,8 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 #else
 				bool force_alpha = false;
 #endif
+				// A faded object blends, whatever its material.
+				force_alpha = force_alpha || fading;
 				if (!force_alpha && (surf->flags & (GeometryInstanceSurface::FLAG_PASS_DEPTH | GeometryInstanceSurface::FLAG_PASS_OPAQUE))) {
 					rl->add_element(surf);
 				}
