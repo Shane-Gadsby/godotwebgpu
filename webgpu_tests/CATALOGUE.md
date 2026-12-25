@@ -169,6 +169,11 @@ modules/html_ui/tests/view3d_pixels/run.sh
 # binding, filter or repeat state in drivers/gles3):
 webgpu_tests/gl_samplers/run.sh
 
+# Compatibility ambient occlusion (task 870): it darkens ambient light only, every Environment and project setting changes the picture, and it
+# holds with MSAA and glow (~1 min under Xvfb; after a change to drivers/gles3's ssao.glsl, SSAO effect or scene.glsl's ambient light; a second
+# argument forward_plus prints the same numbers to compare). count.mjs counts its passes and texels in a WebGL 2 export that takes ?mode=:
+webgpu_tests/gl_ssao/run.sh
+
 # Compatibility draws runs of one mesh as one instanced draw (task 842): each case with a shared mesh and with a copy per instance, pictures
 # equal and draw calls showing which merge (~20 s under Xvfb; after a change to drivers/gles3's draw loop or its scene shader):
 webgpu_tests/gl_draw_runs/run.sh

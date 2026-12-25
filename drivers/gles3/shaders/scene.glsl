@@ -46,6 +46,7 @@ LIGHTMAP_BICUBIC_FILTER = false
 RENDER_MOTION_VECTORS = false
 USE_LIGHTMAP_SPECULAR = false
 USE_MULTI_DRAW = false
+USE_SSAO = false
 
 
 #[vertex]
@@ -1601,6 +1602,14 @@ ivec2 multiview_uv(ivec2 uv) {
 }
 #endif
 
+#ifdef USE_SSAO
+// Only set in the opaque pass, which reads no screen or depth texture, so it shares the depth texture's unit.
+uniform mediump sampler2D ssao_buffer; // texunit:-7
+// Environment.ssao_light_affect and ssao_ao_channel_affect.
+uniform mediump float ssao_light_affect;
+uniform mediump float ssao_ao_channel_affect;
+#endif
+
 uniform mediump float opaque_prepass_threshold;
 #endif // !RENDER_MOTION_VECTORS
 
@@ -2693,6 +2702,24 @@ void main() {
 #ifndef MODE_UNSHADED
 	// Micro shadows read the material's own AO, before AO_LIGHT_AFFECT, as HDRP does.
 	float micro_shadow_ao = ao;
+
+#ifdef USE_SSAO
+	vec2 ssao_uv = gl_FragCoord.xy * scene_data_block.data.screen_pixel_size;
+#ifdef USE_MULTIVIEW
+	// The views are side by side in the SSAO texture, MAX_VIEWS (2) of them: the only view count above 1 there is.
+	ssao_uv.x = (ssao_uv.x + float(ViewIndex)) / float(MAX_VIEWS);
+#endif
+	float ssao = textureLod(ssao_buffer, ssao_uv, 0.0).r;
+	// As Forward+: the ambient light takes the darker of the two occlusions; direct light only as far as the affects say.
+	float ssao_direct_affect = mix(ao_light_affect, max(ao_light_affect, ssao_light_affect), ssao_ao_channel_affect);
+#ifdef BASE_PASS
+	ao = min(ao, ssao);
+	ao_light_affect = ssao_direct_affect;
+#else
+	// An additive pass is all direct light.
+	ao = min(ao, mix(1.0, ssao, ssao_direct_affect));
+#endif // BASE_PASS
+#endif // USE_SSAO
 
 	vec3 f0 = F0(metallic, specular, albedo);
 	vec3 specular_light = vec3(0.0, 0.0, 0.0);

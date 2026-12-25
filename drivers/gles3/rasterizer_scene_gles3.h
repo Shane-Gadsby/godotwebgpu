@@ -39,6 +39,7 @@
 #include "drivers/gles3/effects/camera_finish.h"
 #include "drivers/gles3/effects/cubemap_filter.h"
 #include "drivers/gles3/effects/light_shafts.h"
+#include "drivers/gles3/effects/ssao.h"
 #include "drivers/gles3/storage/light_storage.h"
 #include "drivers/gles3/storage/material_storage.h"
 #include "drivers/gles3/storage/multi_draw_arena.h"
@@ -548,6 +549,10 @@ private:
 		uint64_t depth_pass_specialization = 0;
 		uint64_t color_pass_specialization = 0;
 
+		// Environment.ssao_light_affect and ssao_ao_channel_affect, for the USE_SSAO programs of this frame.
+		float ssao_light_affect = 0.0f;
+		float ssao_ao_channel_affect = 0.0f;
+
 		GLES3::SceneShaderData::BlendMode current_blend_mode = GLES3::SceneShaderData::BLEND_MODE_MIX;
 		RSE::CullMode cull_mode = RSE::CULL_MODE_BACK;
 		GLenum current_depth_function = GL_GEQUAL;
@@ -839,6 +844,9 @@ private:
 	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
 	void _render_post_processing(const RenderDataGLES3 *p_render_data);
 	void _render_light_shafts(const RenderDataGLES3 *p_render_data, GLuint p_color, GLuint p_depth);
+	// Computes the occlusion of one view (p_eye when multiview is emulated, else every view) from the depth pre-pass, and
+	// leaves p_fbo bound. Returns the texture for scene.glsl, or 0.
+	GLuint _render_ssao(const RenderDataGLES3 *p_render_data, GLuint p_fbo, bool p_flip_y, uint32_t p_eye);
 	GLuint _get_camera_lut_texture(RID p_camera_attributes) const;
 
 	/* Color grading */
@@ -930,6 +938,7 @@ protected:
 
 	GLES3::CameraFinish *camera_finish = nullptr; // CameraAttributes NR/sharpening, Camera3D monitoring overlays.
 	GLES3::LightShafts *light_shafts = nullptr; // Environment.light_shafts_*; created on first use.
+	GLES3::SSAO *ssao = nullptr; // Environment.ssao_*; created on first use.
 
 	bool screen_space_roughness_limiter = false;
 	float screen_space_roughness_limiter_amount = 0.25;
@@ -950,7 +959,7 @@ protected:
 	/* Environment */
 
 	RSE::EnvironmentSSAOQuality ssao_quality = RSE::ENV_SSAO_QUALITY_MEDIUM;
-	bool ssao_half_size = false;
+	bool ssao_half_size = true;
 	float ssao_adaptive_target = 0.5;
 	int ssao_blur_passes = 2;
 	float ssao_fadeout_from = 50.0;

@@ -1222,6 +1222,11 @@ void RasterizerSceneGLES3::environment_set_ssr_roughness_quality(RSE::Environmen
 
 void RasterizerSceneGLES3::environment_set_ssao_quality(RSE::EnvironmentSSAOQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) {
 	ssao_quality = p_quality;
+	ssao_half_size = p_half_size;
+	ssao_adaptive_target = p_adaptive_target;
+	ssao_blur_passes = p_blur_passes;
+	ssao_fadeout_from = p_fadeout_from;
+	ssao_fadeout_to = p_fadeout_to;
 }
 
 void RasterizerSceneGLES3::environment_set_ssil_quality(RSE::EnvironmentSSILQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) {
@@ -2840,18 +2845,16 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	}
 
 	bool glow_enabled = false;
-	bool ssao_enabled = false;
 	bool use_bcs = false;
 	if (p_environment.is_valid()) {
 		// We apply tonemapping, etc. in post when any of these are true. In this
 		// case, set apply_environment_effects_in_post to true to skip tonemapping during rendering.
 		glow_enabled = environment_get_glow_enabled(p_environment);
-		ssao_enabled = environment_get_ssao_enabled(p_environment);
 		use_bcs = environment_get_adjustments_enabled(p_environment);
 		bool canvas_tonemapping = environment_get_background(p_environment) == RSE::ENV_BG_CANVAS && environment_get_tone_mapper(p_environment) != RSE::ENV_TONE_MAPPER_LINEAR;
 		// Color grading is applied by the post pass, as the adjustments are.
 		bool use_color_grading = !is_reflection_probe && environment_get_color_grading_enabled(p_environment);
-		if (glow_enabled || ssao_enabled || use_bcs || canvas_tonemapping || use_color_grading) {
+		if (glow_enabled || use_bcs || canvas_tonemapping || use_color_grading) {
 			apply_environment_effects_in_post = true;
 		}
 	}
@@ -3158,6 +3161,18 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 
 	scene_state.reset_gl_state();
 
+	// Ambient occlusion reads the depth pre-pass, so it forces one. Reflection probes and the debug views that show no
+	// lighting go without.
+	const bool use_ssao = !is_reflection_probe && render_data.environment.is_valid() && environment_get_ssao_enabled(render_data.environment) && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED;
+	if (!use_ssao && rb.is_valid()) {
+		rb->ssao_buffers.unref();
+		rb->clear_ssao_depth_buffer();
+	}
+	if (use_ssao) {
+		scene_state.ssao_light_affect = environment_get_ssao_direct_light_affect(render_data.environment);
+		scene_state.ssao_ao_channel_affect = environment_get_ssao_ao_channel_affect(render_data.environment);
+	}
+
 	GLuint motion_vectors_fbo = (rt && !rb->emulate_multiview) ? rt->overridden.velocity_fbo : 0;
 	if (motion_vectors_fbo != 0 && enough_vertex_attribs_for_motion_vectors) {
 		RENDER_TIMESTAMP("Motion Vectors Pass");
@@ -3264,6 +3279,9 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			if (p_camera_data->view_count > 1) {
 				scene_state.color_pass_specialization |= SceneShaderGLES3::USE_MULTIVIEW;
 			}
+			if (use_ssao) {
+				scene_state.color_pass_specialization |= SceneShaderGLES3::USE_SSAO; // Opaque only: cleared after that pass.
+			}
 		}
 
 		// Do depth prepass if it's explicitly enabled
@@ -3271,6 +3289,9 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 
 		// Forcibly enable depth prepass if opaque stencil writes are used.
 		use_depth_prepass = use_depth_prepass || scene_state.used_opaque_stencil;
+
+		// And for ambient occlusion, which is computed from it.
+		use_depth_prepass = use_depth_prepass || use_ssao;
 
 		// Don't do depth prepass we are rendering overdraw
 		use_depth_prepass = use_depth_prepass && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW;
@@ -3315,6 +3336,15 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			scene_state.used_depth_prepass = true;
 		} else {
 			scene_state.used_depth_prepass = false;
+		}
+
+		GLuint ssao_texture = 0;
+		if (use_ssao && use_depth_prepass) {
+			RENDER_TIMESTAMP("SSAO");
+			ssao_texture = _render_ssao(&render_data, fbo, flip_y, eye);
+		}
+		if (ssao_texture == 0) {
+			scene_state.color_pass_specialization &= ~uint64_t(SceneShaderGLES3::USE_SSAO);
 		}
 
 		glBlendEquation(GL_FUNC_ADD);
@@ -3412,10 +3442,17 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			scene_state.enable_gl_blend(true);
 		}
 
-		// Render Opaque Objects.
-		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, spec_constant_base_flags, use_wireframe);
+		// Render Opaque Objects. Only they take ambient occlusion, as in the other renderers.
+		uint64_t opaque_spec_constants = spec_constant_base_flags;
+		if (ssao_texture != 0) {
+			opaque_spec_constants |= SceneShaderGLES3::USE_SSAO;
+			glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 7);
+			glBindTexture(GL_TEXTURE_2D, ssao_texture);
+		}
+		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, opaque_spec_constants, use_wireframe);
 
 		_render_list_template<PASS_MODE_COLOR>(&render_list_params, &render_data, 0, render_list[RENDER_LIST_OPAQUE].elements.size());
+		scene_state.color_pass_specialization &= ~uint64_t(SceneShaderGLES3::USE_SSAO); // Transparent surfaces take none.
 
 		scene_state.enable_gl_depth_draw(false);
 		scene_state.enable_gl_stencil_test(false);
@@ -3558,6 +3595,98 @@ void RasterizerSceneGLES3::_render_light_shafts(const RenderDataGLES3 *p_render_
 	}
 }
 
+GLuint RasterizerSceneGLES3::_render_ssao(const RenderDataGLES3 *p_render_data, GLuint p_fbo, bool p_flip_y, uint32_t p_eye) {
+	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+	Ref<RenderSceneBuffersGLES3> rb = p_render_data->render_buffers;
+	ERR_FAIL_COND_V(rb.is_null(), 0);
+
+	const Size2i size = rb->get_internal_size();
+	const RID environment = p_render_data->environment;
+
+	// The depth the pre-pass just wrote, as a texture. Multisampled render buffers are resolved into one first.
+	GLuint depth = 0;
+	if (rb->get_msaa3d_fbo() != 0 && rb->get_msaa_needs_resolve()) {
+		depth = rb->get_ssao_depth_buffer();
+		if (depth == 0) {
+			return 0;
+		}
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, rb->get_msaa3d_fbo());
+		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rb->get_ssao_depth_fbo());
+		glBlitFramebuffer(0, 0, size.x, size.y, 0, 0, size.x, size.y, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+	} else {
+		rb->clear_ssao_depth_buffer();
+		depth = rb->get_internal_fbo() != 0 ? rb->get_internal_depth() : texture_storage->render_target_get_depth(rb->get_render_target());
+	}
+
+	if (!ssao) {
+		ssao = memnew(GLES3::SSAO);
+	}
+
+	GLES3::SSAO::Parameters params;
+	params.depth = depth;
+	params.depth_is_array = rb->get_view_count() > 1;
+	params.size = size;
+	params.half_size = ssao_half_size;
+	params.view_count = rb->get_view_count();
+	params.radius = environment_get_ssao_radius(environment);
+	params.intensity = environment_get_ssao_intensity(environment);
+	params.power = environment_get_ssao_power(environment);
+	params.detail = environment_get_ssao_detail(environment);
+	params.horizon = environment_get_ssao_horizon(environment);
+	params.sharpness = environment_get_ssao_sharpness(environment);
+	params.fadeout_from = ssao_fadeout_from;
+	params.fadeout_to = ssao_fadeout_to;
+	params.blur_passes = ssao_blur_passes;
+	switch (ssao_quality) {
+		case RSE::ENV_SSAO_QUALITY_VERY_LOW:
+			params.sample_count = 4;
+			break;
+		case RSE::ENV_SSAO_QUALITY_LOW:
+			params.sample_count = 6;
+			break;
+		case RSE::ENV_SSAO_QUALITY_HIGH:
+			params.sample_count = 12;
+			break;
+		case RSE::ENV_SSAO_QUALITY_ULTRA:
+			// The adaptive target picks between Medium's count and the most the kernel has.
+			params.sample_count = int(Math::round(Math::lerp(8.0f, 20.0f, CLAMP(ssao_adaptive_target, 0.0f, 1.0f))));
+			break;
+		default:
+			params.sample_count = 8;
+			break;
+	}
+
+	// The projection the depth was drawn with (_setup_environment()).
+	Projection correction;
+	correction.set_depth_correction(p_flip_y, true, false);
+
+	scene_state.enable_gl_depth_test(false);
+	scene_state.enable_gl_depth_draw(false);
+	scene_state.enable_gl_blend(false);
+	scene_state.enable_gl_scissor_test(false);
+	scene_state.enable_gl_stencil_test(false);
+	scene_state.set_gl_cull_mode(RSE::CULL_MODE_DISABLED);
+	glColorMask(1, 1, 1, 1);
+
+	// Every view at once with multiview; this eye's when it is emulated.
+	const uint32_t first_view = rb->emulate_multiview ? p_eye : 0;
+	const uint32_t last_view = rb->emulate_multiview ? p_eye : params.view_count - 1;
+	GLuint texture = 0;
+	for (uint32_t v = first_view; v <= last_view; v++) {
+		params.view = v;
+		params.projection = correction * (params.view_count > 1 ? p_render_data->view_projection[v] : p_render_data->cam_projection);
+		texture = ssao->process(params, rb->ssao_buffers);
+	}
+
+	scene_state.enable_gl_depth_test(true);
+	scene_state.enable_gl_depth_draw(true);
+	glBindFramebuffer(GL_FRAMEBUFFER, p_fbo);
+	const Size2i viewport_size = p_render_data->render_region != Rect2i() ? p_render_data->render_region.size : size;
+	const Point2i viewport_position = p_render_data->render_region != Rect2i() ? p_render_data->render_region.position : Point2i();
+	glViewport(viewport_position.x, viewport_position.y, viewport_size.x, viewport_size.y);
+	return texture;
+}
+
 void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_render_data) {
 	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
 	GLES3::Glow *glow = GLES3::Glow::get_singleton();
@@ -3623,18 +3752,6 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 		}
 	} else {
 		rb->clear_glow_buffers();
-	}
-
-	// Check if we want and can have SSAO.
-	bool ssao_enabled = false;
-	float ssao_strength = 4.0;
-	float ssao_radius = 0.5;
-	if (p_render_data->environment.is_valid()) {
-		ssao_enabled = environment_get_ssao_enabled(p_render_data->environment);
-		// This SSAO is not implemented the same way, but uses the intensity and radius
-		// in a similar way.  The parameters are scaled so the SSAO defaults look ok.
-		ssao_strength = environment_get_ssao_intensity(p_render_data->environment) * 2.0;
-		ssao_radius = environment_get_ssao_radius(p_render_data->environment) * 0.5;
 	}
 
 	uint64_t bcs_spec_constants = 0;
@@ -3714,7 +3831,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 		}
 	}
 
-	// Who reads depth after the 3D passes: SSAO and light shafts from the internal buffer, and XR from the render target
+	// Who reads depth after the 3D passes: light shafts from the internal buffer, and XR from the render target
 	// when it provides the depth texture. Nobody else, so it is neither resolved nor copied otherwise.
 	const bool rt_depth_read = texture_storage->render_target_get_override_depth(render_target).is_valid();
 	bool shafts_enabled = false;
@@ -3725,7 +3842,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 	if (!shafts_enabled) {
 		rb->light_shafts_buffers.unref(); // Here: with every effect off, no internal buffer and so no shafts pass.
 	}
-	const bool internal_depth_read = rt_depth_read || ssao_enabled || shafts_enabled;
+	const bool internal_depth_read = rt_depth_read || shafts_enabled;
 	const bool resolve_depth = fbo_int != 0 ? internal_depth_read : rt_depth_read;
 
 	if (view_count == 1) {
@@ -3748,7 +3865,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 			// Apply glow/bloom if requested? then populate our glow buffers
 			GLuint color = fbo_int != 0 ? rb->get_internal_color() : texture_storage->render_target_get_color(render_target);
 
-			// We need to pass this in for SSAO.
+			// For the light shafts.
 			GLuint depth_buffer = fbo_int != 0 ? rb->get_internal_depth() : texture_storage->render_target_get_depth(render_target);
 
 			const GLES3::Glow::Level *glow_buffers = nullptr;
@@ -3772,7 +3889,6 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 
 			// Copy color buffer
 			post_effects->post_copy(fbo_rt, target_size, color,
-					depth_buffer, ssao_enabled, ssao_quality, ssao_strength, ssao_radius,
 					internal_size, p_render_data->luminance_multiplier, glow_enabled ? &glow_settings : nullptr,
 					srgb_white, 0, false, bcs_spec_constants, p_render_data->render_buffers->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
 
@@ -3825,7 +3941,6 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 			const GLES3::Glow::Level *glow_buffers = nullptr;
 			GLuint source_color = fbo_int != 0 ? rb->get_internal_color() : texture_storage->render_target_get_color(render_target);
 
-			// Moved this up so SSAO could use it too.
 			GLuint read_depth = rb->get_internal_depth();
 
 			if (glow_enabled) {
@@ -3852,7 +3967,6 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 				glBindFramebuffer(GL_FRAMEBUFFER, fbos[2]);
 				glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, write_color, 0, v);
 				post_effects->post_copy(fbos[2], target_size, source_color,
-						read_depth, ssao_enabled, ssao_quality, ssao_strength, ssao_radius,
 						internal_size, p_render_data->luminance_multiplier, glow_enabled ? &glow_settings : nullptr,
 						srgb_white, v, true, bcs_spec_constants, p_render_data->render_buffers->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
 			}
@@ -4217,7 +4331,8 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 static const ShaderGLES3::Fallback BASE_PASS_FALLBACK = {
 	SceneShaderGLES3::BASE_PASS | SceneShaderGLES3::APPLY_TONEMAPPING | SceneShaderGLES3::OUTPUT_LINEAR | SceneShaderGLES3::USE_MULTIVIEW | SceneShaderGLES3::RENDER_MOTION_VECTORS | SceneShaderGLES3::RENDER_MATERIAL | SceneShaderGLES3::USE_LIGHTMAP | SceneShaderGLES3::USE_SH_LIGHTMAP | SceneShaderGLES3::USE_LIGHTMAP_CAPTURE |
 			SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::ADDITIVE_OMNI | SceneShaderGLES3::ADDITIVE_SPOT | SceneShaderGLES3::LIGHT_USE_PSSM2 | SceneShaderGLES3::LIGHT_USE_PSSM4,
-	SceneShaderGLES3::USE_DECALS | SceneShaderGLES3::USE_DECAL_MIPMAPS | SceneShaderGLES3::SECOND_REFLECTION_PROBE,
+	// A program with ambient occlusion stands in only for a draw that has it: others leave its texture unbound.
+	SceneShaderGLES3::USE_DECALS | SceneShaderGLES3::USE_DECAL_MIPMAPS | SceneShaderGLES3::SECOND_REFLECTION_PROBE | SceneShaderGLES3::USE_SSAO,
 	SceneShaderGLES3::DISABLE_REFLECTION_PROBE,
 };
 static const ShaderGLES3::Fallback LIGHT_PASS_FALLBACK = {
@@ -4750,6 +4865,11 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				}
 
 				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::OPAQUE_PREPASS_THRESHOLD, opaque_prepass_threshold, shader->version, instance_variant, spec_constants);
+				// Here, when the program is bound: the scene data block has no words to spare for these.
+				if (spec_constants & SceneShaderGLES3::USE_SSAO) {
+					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::SSAO_LIGHT_AFFECT, scene_state.ssao_light_affect, shader->version, instance_variant, spec_constants);
+					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::SSAO_AO_CHANNEL_AFFECT, scene_state.ssao_ao_channel_affect, shader->version, instance_variant, spec_constants);
+				}
 			}
 
 			// Pass in lighting uniforms.
@@ -5841,6 +5961,9 @@ RasterizerSceneGLES3::~RasterizerSceneGLES3() {
 	memdelete(camera_finish);
 	if (light_shafts) {
 		memdelete(light_shafts);
+	}
+	if (ssao) {
+		memdelete(ssao);
 	}
 	for (const KeyValue<RID, ColorGradingLUT> &E : color_grading_luts) {
 		GLES3::Utilities::get_singleton()->texture_free_data(E.value.texture);
