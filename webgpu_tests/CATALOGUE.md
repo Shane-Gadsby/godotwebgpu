@@ -541,6 +541,12 @@ webgpu_tests/gl_rect_batches/run.sh <webgl template zip> <work dir> [editor]
 # change to the canvas renderer's groups, back buffer or item loop:
 webgpu_tests/gl_canvas_groups/run.sh <webgl template zip> <work dir> [editor]
 
+# CPU work per 2D canvas command in the Compatibility renderer (task 904): textures looked up once a batch, lights tested near
+# each item, a material and the three map units bound once, counted from the renderer's `--verbose` line, and the same picture
+# with a texture change at every command; native editor on a hidden display (~20 s). Run after a change to the canvas renderer's
+# command recording, light selection or batch binds:
+webgpu_tests/gl_canvas_cpu/run.sh [editor] [work dir]
+
 # The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
 # equal to a private index:
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*[NewView]*"
