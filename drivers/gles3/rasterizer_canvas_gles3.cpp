@@ -1379,10 +1379,10 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 			glBindVertexArray(data.indexed_quad_array);
 			glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index]);
 			uint32_t range_start = state.canvas_instance_batches[p_index].start * sizeof(InstanceData);
-			_enable_attributes(range_start, false);
+			_set_instance_attribute_pointers(range_start, false);
 
+			// The vertex array stays bound for the next batch; `_render_items()` unbinds after the last one.
 			glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr, state.canvas_instance_batches[p_index].instance_count);
-			glBindVertexArray(0);
 
 			if (r_render_info) {
 				r_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += state.canvas_instance_batches[p_index].instance_count;
@@ -1430,7 +1430,7 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 			glBindVertexArray(data.canvas_quad_array);
 			glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index]);
 			uint32_t range_start = state.canvas_instance_batches[p_index].start * sizeof(InstanceData);
-			_enable_attributes(range_start, true);
+			_set_instance_attribute_pointers(range_start, true);
 
 			const GLenum primitive[5] = { GL_POINTS, GL_POINTS, GL_LINES, GL_TRIANGLES, GL_TRIANGLES };
 			int instance_count = state.canvas_instance_batches[p_index].instance_count;
@@ -1544,7 +1544,8 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 				glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index]);
 
 				uint32_t range_start = state.canvas_instance_batches[p_index].start * sizeof(InstanceData);
-				_enable_attributes(range_start, false, instance_count);
+				_enable_instance_attributes(instance_count);
+				_set_instance_attribute_pointers(range_start, false);
 
 				if (index_array_gl != 0) {
 					glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, index_array_gl);
@@ -1659,17 +1660,24 @@ void RasterizerCanvasGLES3::_new_batch(bool &r_batch_broken) {
 	state.canvas_instance_batches.push_back(new_batch);
 }
 
-void RasterizerCanvasGLES3::_enable_attributes(uint32_t p_start, bool p_primitive, uint32_t p_rate) {
-	uint32_t split = p_primitive ? 13 : 14;
-	for (uint32_t i = 8; i < split; i++) {
+// The instance data of a batch is attributes 8 to 15. A quad vertex array has them enabled from the start, so a batch only
+// moves their pointers; a mesh's vertex array is enabled at each draw, with that draw's divisor.
+void RasterizerCanvasGLES3::_enable_instance_attributes(uint32_t p_rate) {
+	for (uint32_t i = 8; i <= 15; i++) {
 		glEnableVertexAttribArray(i);
-		glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, sizeof(InstanceData), CAST_INT_TO_UCHAR_PTR(p_start + (i - 8) * 4 * sizeof(float)));
 		glVertexAttribDivisor(i, p_rate);
 	}
+}
+
+// Points attributes 8 to 15 of the bound vertex array at the instance data from byte `p_start` of the bound buffer: WebGL 2
+// and OpenGL ES 3.0 have no base instance, so this is how a batch says where its instances start.
+void RasterizerCanvasGLES3::_set_instance_attribute_pointers(uint32_t p_start, bool p_primitive) {
+	uint32_t split = p_primitive ? 13 : 14;
+	for (uint32_t i = 8; i < split; i++) {
+		glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, sizeof(InstanceData), CAST_INT_TO_UCHAR_PTR(p_start + (i - 8) * 4 * sizeof(float)));
+	}
 	for (uint32_t i = split; i <= 15; i++) {
-		glEnableVertexAttribArray(i);
 		glVertexAttribIPointer(i, 4, GL_UNSIGNED_INT, sizeof(InstanceData), CAST_INT_TO_UCHAR_PTR(p_start + (i - 8) * 4 * sizeof(float)));
-		glVertexAttribDivisor(i, p_rate);
 	}
 }
 RID RasterizerCanvasGLES3::light_create() {
@@ -2719,6 +2727,7 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 		glBindBuffer(GL_ARRAY_BUFFER, data.canvas_quad_vertices);
 		glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 2, nullptr);
 		glEnableVertexAttribArray(0);
+		_enable_instance_attributes(1);
 		glBindVertexArray(0);
 		glBindBuffer(GL_ARRAY_BUFFER, 0); //unbind
 	}
@@ -2865,6 +2874,7 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 		glGenBuffers(1, &data.indexed_quad_buffer);
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, data.indexed_quad_buffer);
 		glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(uint32_t) * 6, indices, GL_STATIC_DRAW);
+		_enable_instance_attributes(1);
 		glBindVertexArray(0);
 	}
 

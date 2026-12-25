@@ -501,6 +501,12 @@ webgpu_tests/gl_perf/light_lists.sh <webgl template zip> <work dir> [editor]
 # renderer's polygon draws or canvas.glsl's draw data:
 webgpu_tests/gl_polygons/run.sh <webgl template zip> <work dir> [editor]
 
+# 2D rect batches in the Compatibility renderer (task 900): a batch sets its 8 instance attribute pointers and draws, without
+# a vertex array bind, enable or divisor, and rects in shared batches draw the same pixels as rects each in a batch of its
+# own (nine-patches, primitives, meshes, multimesh, lights, clipping, more rects than one instance buffer); real-GPU Chrome,
+# hidden display, under the gpu lock (~1 min). Run after a change to the canvas renderer's batches or instance attributes:
+webgpu_tests/gl_rect_batches/run.sh <webgl template zip> <work dir> [editor]
+
 # The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
 # equal to a private index:
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*[NewView]*"

@@ -1,0 +1,239 @@
+# Scenes picked by the page's query (or `-- key=value` on the command line):
+#   sprites n=<N> [group=<G>]  N sprites in 4 textures, the texture changing every G sprites (default 1: each its own batch).
+#   text                       60 labels.
+#   panels                     300 rounded StyleBoxFlat panels (polygons).
+#   ui                         150 panels with a label each: polygon and rect batches in turn.
+#   cases [split]              rects, nine-patches, primitives, meshes, multimeshes, polygons and text, lit, clipped and with
+#                              materials. With `split` neighbouring rects use two copies of the same texture, so each is a batch
+#                              of its own: the two pictures must be identical.
+# `shot=<path>` saves the picture and quits (native).
+extends Node2D
+
+var frames := 0
+var split := false
+var textures: Array[ImageTexture] = []
+var keep: Array[Resource] = []
+var shot := ""
+
+
+func _ready() -> void:
+	var query := {}
+	var args := OS.get_cmdline_user_args()
+	if OS.has_feature("web"):
+		args = PackedStringArray(str(JavaScriptBridge.eval("location.search.slice(1)")).split("&", false))
+	for a in args:
+		var kv := a.split("=")
+		query[kv[0]] = kv[1] if kv.size() > 1 else "1"
+	shot = query.get("shot", "")
+
+	for i in 4:
+		textures.push_back(_make_texture(Color.from_hsv(i * 0.23, 0.7, 0.9), Color.from_hsv(i * 0.23 + 0.5, 0.6, 0.7)))
+	if query.has("cases"):
+		split = query.has("split")
+		_build_cases()
+	elif query.has("text"):
+		_build_text()
+	elif query.has("panels"):
+		_build_panels(300, false)
+	elif query.has("ui"):
+		_build_panels(150, true)
+	else:
+		_build_sprites(int(query.get("n", "100")), int(query.get("group", "1")))
+
+
+func _make_texture(a: Color, b: Color) -> ImageTexture:
+	var image := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	for y in 16:
+		for x in 16:
+			image.set_pixel(x, y, a if (x / 4 + y / 4) % 2 == 0 else b)
+	return ImageTexture.create_from_image(image)
+
+
+func _build_sprites(n: int, group: int) -> void:
+	for i in n:
+		var sprite := Sprite2D.new()
+		sprite.texture = textures[(i / group) % 4]
+		sprite.position = Vector2(10 + (i % 40) * 15, 10 + (i / 40) * 13)
+		add_child(sprite)
+
+
+func _build_text() -> void:
+	for i in 60:
+		var label := Label.new()
+		label.text = "Line %d: the quick brown fox" % i
+		label.position = Vector2(4 + (i % 3) * 212, 4 + (i / 3) * 17)
+		label.add_theme_font_size_override("font_size", 12)
+		add_child(label)
+
+
+func _build_panels(n: int, labels: bool) -> void:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.2, 0.3, 0.45)
+	style.set_corner_radius_all(6)
+	style.set_border_width_all(2)
+	style.border_color = Color(0.7, 0.75, 0.8)
+	for i in n:
+		var panel := Panel.new()
+		panel.position = Vector2(4 + (i % 15) * 42, 4 + (i / 15) * 17)
+		panel.size = Vector2(38, 15)
+		panel.add_theme_stylebox_override("panel", style)
+		add_child(panel)
+		if labels:
+			var label := Label.new()
+			label.text = str(i)
+			label.add_theme_font_size_override("font_size", 10)
+			panel.add_child(label)
+
+
+var rects := 0
+
+# The texture of the next rect of the cases: the same pixels either way.
+func _next(copies: Array) -> Texture2D:
+	rects += 1
+	return copies[rects % 2 if split else 0]
+
+
+func _twice(make: Callable) -> Array:
+	var copies := [make.call(), make.call()]
+	keep.append_array(copies)
+	return copies
+
+
+func _cell(i: int) -> Node2D:
+	var item := Node2D.new()
+	item.position = Vector2(80 + (i % 4) * 160, 60 + (i / 4) * 120)
+	add_child(item)
+	return item
+
+
+func _build_cases() -> void:
+	var image := _twice(func(): return _make_texture(Color(0.9, 0.6, 0.2), Color(0.2, 0.4, 0.9, 0.6)))
+	var normal := _make_texture(Color(0.8, 0.5, 0.8), Color(0.2, 0.5, 0.8))
+	var lit := _twice(func():
+		var t := CanvasTexture.new()
+		t.diffuse_texture = image[0]
+		t.normal_texture = normal
+		t.specular_color = Color(1.0, 0.8, 0.6)
+		t.specular_shininess = 0.3
+		return t)
+
+	# More rects than one instance buffer holds (16,384), so that batches start in a second one.
+	var back := Node2D.new()
+	add_child(back)
+	for i in 17000:
+		var at := Vector2((i % 200) * 3.2, (i / 200) * 4.2)
+		var color := Color.from_hsv(fmod(i * 0.0137, 1.0), 0.4, 0.35)
+		# Untextured in the unsplit picture only in the sense that the texture is white.
+		RenderingServer.canvas_item_add_texture_rect(back.get_canvas_item(), Rect2(at, Vector2(2, 3)), _white(i).get_rid(), false, color)
+
+	# Textured rects: plain, region, flipped, transposed, tiled, modulated.
+	var item := _cell(0)
+	var ci := item.get_canvas_item()
+	for i in 4:
+		RenderingServer.canvas_item_add_texture_rect(ci, Rect2(-70 + i * 36, -50, 32, 32), _next(image).get_rid(), false, Color(1, 1, 1, 1.0 - i * 0.2))
+		RenderingServer.canvas_item_add_texture_rect_region(ci, Rect2(-70 + i * 36, -14, -32 if i % 2 else 32, 32), _next(image).get_rid(), Rect2(i, i, 9, 9), Color.WHITE, i >= 2)
+		RenderingServer.canvas_item_add_texture_rect(ci, Rect2(-70 + i * 36, 22, 32, 32), _next(image).get_rid(), true)
+
+	# Nine-patches.
+	item = _cell(1)
+	item.rotation = 0.2
+	ci = item.get_canvas_item()
+	for i in 4:
+		RenderingServer.canvas_item_add_nine_patch(ci, Rect2(-70 + (i % 2) * 70, -50 + (i / 2) * 52, 64, 46), Rect2(0, 0, 16, 16), _next(image).get_rid(), Vector2(4, 4), Vector2(4, 4), RenderingServer.NINE_PATCH_STRETCH + (i % 3), RenderingServer.NINE_PATCH_STRETCH, i != 3)
+
+	# Primitives (a vertex array of their own) between rects.
+	item = _cell(2)
+	ci = item.get_canvas_item()
+	for i in 4:
+		var x := -70.0 + i * 36
+		RenderingServer.canvas_item_add_texture_rect(ci, Rect2(x, -50, 30, 20), _next(image).get_rid())
+		RenderingServer.canvas_item_add_primitive(ci, PackedVector2Array([Vector2(x, -20), Vector2(x + 30, -24), Vector2(x + 8, 6)]), PackedColorArray([Color.RED, Color.GREEN, Color.BLUE]), PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(0, 1)]), _next(image).get_rid())
+		RenderingServer.canvas_item_add_line(ci, Vector2(x, 14), Vector2(x + 30, 30), Color.WHITE)
+		RenderingServer.canvas_item_add_texture_rect(ci, Rect2(x, 34, 30, 20), _next(image).get_rid())
+
+	# Meshes, a multimesh and polygons (vertex arrays of their own) between rects.
+	item = _cell(3)
+	ci = item.get_canvas_item()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(24, 24)
+	keep.push_back(quad)
+	var multimesh := MultiMesh.new()
+	multimesh.mesh = quad
+	multimesh.instance_count = 5
+	for i in 5:
+		multimesh.set_instance_transform_2d(i, Transform2D(i * 0.3, Vector2(-60 + i * 30, 40)))
+	keep.push_back(multimesh)
+	for i in 3:
+		var x := -60.0 + i * 45
+		RenderingServer.canvas_item_add_texture_rect(ci, Rect2(x, -50, 30, 20), _next(image).get_rid())
+		RenderingServer.canvas_item_add_mesh(ci, quad.get_rid(), Transform2D(0.0, Vector2(x + 12, -10)), Color(1, 1, 0, 0.7), image[0].get_rid())
+		RenderingServer.canvas_item_add_texture_rect(ci, Rect2(x, 5, 30, 14), _next(image).get_rid())
+		RenderingServer.canvas_item_add_circle(ci, Vector2(x + 36, -30), 9.0, Color(0.3, 0.9, 0.5, 0.8))
+	RenderingServer.canvas_item_add_multimesh(ci, multimesh.get_rid(), image[0].get_rid())
+	RenderingServer.canvas_item_add_texture_rect(ci, Rect2(-20, 20, 40, 14), _next(image).get_rid())
+
+	# A custom material, two items with an instance uniform that differs.
+	var shader := Shader.new()
+	shader.code = "shader_type canvas_item;\ninstance uniform vec3 tint = vec3(1.0);\nvoid vertex() {\n\tVERTEX.x += sin(VERTEX.y * 0.2) * 4.0;\n}\nvoid fragment() {\n\tCOLOR.rgb = mix(COLOR.rgb, vec3(fract(UV * 3.0), 0.5), 0.5) * tint;\n}\n"
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	for i in 2:
+		item = _cell(4)
+		item.position.x += i * 70 - 35
+		item.material = material
+		item.set_instance_shader_parameter("tint", Vector3(1.0, 0.4, 0.4) if i == 0 else Vector3(0.4, 0.6, 1.0))
+		for j in 3:
+			RenderingServer.canvas_item_add_texture_rect(item.get_canvas_item(), Rect2(-28, -50 + j * 36, 56, 32), _next(image).get_rid())
+
+	# Lit, with a normal map and specular.
+	item = _cell(5)
+	for i in 4:
+		RenderingServer.canvas_item_add_texture_rect(item.get_canvas_item(), Rect2(-70 + (i % 2) * 72, -52 + (i / 2) * 54, 68, 50), _next(lit).get_rid())
+	for i in 2:
+		var light := PointLight2D.new()
+		var gradient := GradientTexture2D.new()
+		gradient.fill = GradientTexture2D.FILL_RADIAL
+		gradient.fill_from = Vector2(0.5, 0.5)
+		gradient.fill_to = Vector2(1.0, 0.5)
+		gradient.gradient = Gradient.new()
+		gradient.gradient.colors = PackedColorArray([Color.WHITE, Color.BLACK])
+		light.texture = gradient
+		light.color = Color(1.0, 0.5, 0.2) if i == 0 else Color(0.2, 0.5, 1.0)
+		light.height = 30.0
+		light.position = item.position + Vector2(-40 + i * 80, -30)
+		add_child(light)
+
+	# Clipped, added blending.
+	item = _cell(6)
+	item.material = CanvasItemMaterial.new()
+	item.material.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	ci = item.get_canvas_item()
+	RenderingServer.canvas_item_set_custom_rect(ci, true, Rect2(-40, -30, 80, 60))
+	RenderingServer.canvas_item_set_clip(ci, true)
+	for i in 3:
+		RenderingServer.canvas_item_add_texture_rect(ci, Rect2(-60 + i * 30, -40 + i * 20, 50, 40), _next(image).get_rid())
+
+	# Text.
+	var label := Label.new()
+	label.text = "Rect batches 0123"
+	label.position = Vector2(490, 150)
+	add_child(label)
+
+
+var _whites: Array = []
+
+func _white(i: int) -> Texture2D:
+	if _whites.is_empty():
+		_whites = _twice(func(): return _make_texture(Color.WHITE, Color.WHITE))
+	# A new batch every 50 rects when split.
+	return _whites[(i / 50) % 2 if split else 0]
+
+
+func _process(_delta: float) -> void:
+	frames += 1
+	if frames == 30:
+		print("[GLRECTS] ready")
+		if shot != "":
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(shot)
+			get_tree().quit()
