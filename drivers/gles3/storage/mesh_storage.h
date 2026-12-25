@@ -36,6 +36,7 @@
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "drivers/gles3/shaders/skeleton.glsl.gen.h"
+#include "drivers/gles3/storage/multi_draw_arena.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_globals.h"
@@ -126,6 +127,9 @@ struct Mesh {
 		GLuint skeleton_vertex_array = 0;
 
 		RID material;
+
+		// Set for static surfaces when multi-draw is available, see MultiDrawArena.
+		MultiDrawArena::Entry *multi_draw = nullptr;
 	};
 
 	uint32_t blend_shape_count = 0;
@@ -242,6 +246,10 @@ struct Skeleton {
 
 class MeshStorage : public RendererMeshStorage {
 private:
+	MultiDrawArena *multi_draw_arena = nullptr;
+
+	void _mesh_surface_drop_multi_draw(Mesh::Surface *p_surface);
+
 	static MeshStorage *singleton;
 
 	struct {
@@ -409,6 +417,19 @@ public:
 			r_index_count = s->lods[current_lod].index_count;
 			return current_lod + 1;
 		}
+	}
+
+	// Copies the surface into the shared buffers on first use. Returns nullptr if it must be drawn on its own.
+	_FORCE_INLINE_ const MultiDrawArena::Entry *mesh_surface_get_multi_draw(void *p_surface) {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		if (s->multi_draw == nullptr || (!s->multi_draw->uploaded && !multi_draw_arena->upload(*s->multi_draw, s->vertex_buffer))) {
+			return nullptr;
+		}
+		return s->multi_draw;
+	}
+
+	GLuint multi_draw_get_vertex_array(MultiDrawArena::Stream p_stream) {
+		return multi_draw_arena->get_vertex_array(p_stream);
 	}
 
 	_FORCE_INLINE_ GLuint mesh_surface_get_index_buffer(void *p_surface, uint32_t p_lod) const {

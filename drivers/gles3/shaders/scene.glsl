@@ -43,6 +43,7 @@ SECOND_REFLECTION_PROBE = false
 LIGHTMAP_BICUBIC_FILTER = false
 RENDER_MOTION_VECTORS = false
 USE_LIGHTMAP_SPECULAR = false
+USE_MULTI_DRAW = false
 
 
 #[vertex]
@@ -249,6 +250,22 @@ layout(std140) uniform SceneDataBlock { // ubo:2
 	SceneData data;
 }
 scene_data_block;
+
+#ifdef USE_MULTI_DRAW
+// Per draw data of a WEBGL_multi_draw call, in place of the uniforms of the same names.
+// Keep the array size in step with MULTI_DRAW_MAX_DRAWS.
+struct DrawData {
+	highp vec4 world_row0;
+	highp vec4 world_row1;
+	highp vec4 world_row2;
+	highp vec4 compressed_aabb_position;
+	highp vec4 compressed_aabb_size;
+};
+
+layout(std140) uniform DrawDataBlock { // ubo:17
+	DrawData draws[200];
+};
+#endif // USE_MULTI_DRAW
 
 #ifdef RENDER_MOTION_VECTORS
 layout(std140) uniform PrevSceneDataBlock { // ubo:13
@@ -987,10 +1004,21 @@ void main() {
 	vec4 clip_position;
 #endif // defined(RENDER_MOTION_VECTORS)
 
+#ifdef USE_MULTI_DRAW
+	DrawData draw = draws[gl_DrawID];
+	highp mat4 draw_transform = transpose(mat4(draw.world_row0, draw.world_row1, draw.world_row2, vec4(0.0, 0.0, 0.0, 1.0)));
+#endif
+
 	vertex_shader(vertex_angle_attrib,
+#ifdef USE_MULTI_DRAW
+			draw.compressed_aabb_size.xyz,
+			draw.compressed_aabb_position.xyz,
+			draw_transform,
+#else
 			compressed_aabb_size,
 			compressed_aabb_position,
 			world_transform,
+#endif
 			model_flags,
 			scene_data_block.data,
 #ifdef USE_INSTANCING

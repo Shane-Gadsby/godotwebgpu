@@ -52,6 +52,11 @@
 #include "servers/rendering/rendering_server_types.h"
 #include "servers/rendering/storage/ltc_lut.gen.h"
 
+#ifdef WEB_ENABLED
+// From Emscripten's WebGL library; no header declares it under this name.
+extern "C" void glMultiDrawElementsWEBGL(GLenum p_mode, const GLsizei *p_counts, GLenum p_type, const void *const *p_offsets, GLsizei p_draw_count);
+#endif
+
 RasterizerSceneGLES3 *RasterizerSceneGLES3::singleton = nullptr;
 
 RenderGeometryInstance *RasterizerSceneGLES3::geometry_instance_create(RID p_base) {
@@ -2256,6 +2261,156 @@ void RasterizerSceneGLES3::_render_shadows(const RenderDataGLES3 *p_render_data,
 	}
 }
 
+RSE::CullMode RasterizerSceneGLES3::_get_surface_cull_mode(const GeometryInstanceSurface *p_surf, const GLES3::SceneShaderData *p_shader, bool p_force_double_sided, bool p_reverse_cull) const {
+	if (p_force_double_sided) {
+		return RSE::CULL_MODE_DISABLED;
+	}
+	RSE::CullMode cull_mode = p_shader->cull_mode;
+	bool mirror = p_surf->owner->mirror;
+	if (p_reverse_cull) {
+		mirror = !mirror;
+	}
+	if (cull_mode == RSE::CULL_MODE_FRONT && mirror) {
+		return RSE::CULL_MODE_BACK;
+	}
+	if (cull_mode == RSE::CULL_MODE_BACK && mirror) {
+		return RSE::CULL_MODE_FRONT;
+	}
+	return cull_mode;
+}
+
+// Moves the elements of the shadow render list that would each be a draw of their own, and can instead be part of a
+// multi-draw call, into multi_draw_batches: static meshes drawn with the shared shadow material. Elements of a run of
+// one mesh stay in the list, as one instanced draw does them without a copy of the mesh. The pass is depth only, so
+// the order its elements are drawn in does not show.
+void RasterizerSceneGLES3::_collect_shadow_multi_draws(const RenderDataGLES3 *p_render_data, bool p_reverse_cull) {
+	GLES3::MeshStorage *mesh_storage = GLES3::MeshStorage::get_singleton();
+	RenderList &list = render_list[RENDER_LIST_SECONDARY];
+
+	// The same test as _build_draw_runs() makes, on elements that are next to each other.
+	auto same_run = [&](const GeometryInstanceSurface *p_a, const GeometryInstanceSurface *p_b) {
+		return p_a->surface == p_b->surface && _can_start_draw_run<PASS_MODE_SHADOW>(p_a, p_render_data) && _can_start_draw_run<PASS_MODE_SHADOW>(p_b, p_render_data) && _is_same_draw_run<PASS_MODE_SHADOW>(p_a, p_b);
+	};
+
+	uint32_t kept = 0;
+	const GeometryInstanceSurface *previous = nullptr; // As it was in the list: kept elements move down over it.
+	for (uint32_t i = 0; i < list.elements.size(); i++) {
+		GeometryInstanceSurface *surf = list.elements[i];
+		const bool in_run = (previous != nullptr && same_run(previous, surf)) || (i + 1 < list.elements.size() && same_run(surf, list.elements[i + 1]));
+		previous = surf;
+
+		const GLES3::MultiDrawArena::Entry *entry = nullptr;
+		if (!in_run && (surf->flags & GeometryInstanceSurface::FLAG_USES_SHARED_SHADOW_MATERIAL) && surf->primitive == RSE::PRIMITIVE_TRIANGLES && _can_start_draw_run<PASS_MODE_SHADOW>(surf, p_render_data) && !surf->shader_shadow->uses_point_size && !surf->shader_shadow->wireframe) {
+			entry = mesh_storage->mesh_surface_get_multi_draw(surf->surface_shadow);
+		}
+		if (entry == nullptr || surf->lod_index >= entry->indices.size()) {
+			list.elements[kept++] = surf;
+			continue;
+		}
+
+		const bool double_sided = surf->flags & GeometryInstanceSurface::FLAG_USES_DOUBLE_SIDED_SHADOWS;
+		const RSE::CullMode cull_mode = _get_surface_cull_mode(surf, surf->shader_shadow, double_sided, p_reverse_cull);
+		MultiDrawBatch &batch = multi_draw_batches[uint32_t(entry->stream) * 3 + uint32_t(cull_mode)];
+
+		const GLES3::MultiDrawArena::Range &range = entry->indices[surf->lod_index];
+		batch.elements.push_back(surf);
+		batch.counts.push_back(range.count);
+		batch.offsets.push_back(reinterpret_cast<const void *>(uintptr_t(range.offset) * sizeof(uint32_t)));
+
+		const GeometryInstanceGLES3 *inst = surf->owner;
+		MultiDrawData data = {};
+		const Transform3D transform = inst->store_transform_cache ? inst->transform : Transform3D();
+		for (int row = 0; row < 3; row++) {
+			for (int column = 0; column < 3; column++) {
+				data.world_rows[row * 4 + column] = transform.basis.rows[row][column];
+			}
+			data.world_rows[row * 4 + 3] = transform.origin[row];
+		}
+		const GLES3::Mesh::Surface *s = reinterpret_cast<const GLES3::Mesh::Surface *>(surf->surface_shadow);
+		const bool compressed = entry->stream == GLES3::MultiDrawArena::STREAM_COMPRESSED;
+		for (int axis = 0; axis < 3; axis++) {
+			data.compressed_aabb_position[axis] = compressed ? float(s->aabb.position[axis]) : 0.0f;
+			data.compressed_aabb_size[axis] = compressed ? float(s->aabb.size[axis]) : 1.0f;
+		}
+		batch.draws.push_back(data);
+	}
+	list.elements.resize(kept);
+
+	// A batch of one gains nothing.
+	for (MultiDrawBatch &batch : multi_draw_batches) {
+		if (batch.elements.size() == 1) {
+			list.elements.push_back(batch.elements[0]);
+			batch.clear();
+		}
+	}
+}
+
+// Draws the batches. If the shader for it cannot be built, their elements go back into the render list instead.
+void RasterizerSceneGLES3::_render_shadow_multi_draws(uint64_t p_spec_constants, RenderingServerTypes::RenderInfo *p_render_info) {
+#ifdef WEB_ENABLED
+	GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
+	GLES3::SceneMaterialData *material = static_cast<GLES3::SceneMaterialData *>(material_storage->material_get_data(scene_globals.default_material, RSE::SHADER_SPATIAL));
+	GLES3::SceneShaderData *shader = material->shader_data;
+
+	const SceneShaderGLES3::ShaderVariant variant = SceneShaderGLES3::MODE_DEPTH;
+	const uint64_t spec_constants = p_spec_constants | SceneShaderGLES3::USE_MULTI_DRAW;
+
+	bool bound = false;
+	for (uint32_t i = 0; i < std_size(multi_draw_batches); i++) {
+		MultiDrawBatch &batch = multi_draw_batches[i];
+		if (batch.elements.is_empty()) {
+			continue;
+		}
+		if (!bound) {
+			if (!material_storage->shaders.scene_shader.version_bind_shader(shader->version, variant, spec_constants)) {
+				GLES3::Config::get_singleton()->multi_draw_supported = false;
+				break;
+			}
+			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::OPAQUE_PREPASS_THRESHOLD, 0.1f, shader->version, variant, spec_constants);
+			material->bind_uniforms();
+			scene_state.enable_gl_blend(false);
+			scene_state.set_gl_depth_func(shader->depth_test == GLES3::SceneShaderData::DEPTH_TEST_ENABLED_INVERTED ? GL_LESS : GL_GEQUAL);
+			if (multi_draw_ubo == 0) {
+				glGenBuffers(1, &multi_draw_ubo);
+				glBindBufferBase(GL_UNIFORM_BUFFER, MULTI_DRAW_UNIFORM_LOCATION, multi_draw_ubo);
+				GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, multi_draw_ubo, MULTI_DRAW_MAX_DRAWS * sizeof(MultiDrawData), nullptr, GL_STREAM_DRAW, "Multi-draw UBO");
+			} else {
+				glBindBufferBase(GL_UNIFORM_BUFFER, MULTI_DRAW_UNIFORM_LOCATION, multi_draw_ubo);
+			}
+			bound = true;
+		}
+
+		scene_state.set_gl_cull_mode(RSE::CullMode(i % 3));
+		glBindVertexArray(GLES3::MeshStorage::get_singleton()->multi_draw_get_vertex_array(GLES3::MultiDrawArena::Stream(i / 3)));
+
+		for (uint32_t from = 0; from < batch.elements.size(); from += MULTI_DRAW_MAX_DRAWS) {
+			const uint32_t count = MIN(MULTI_DRAW_MAX_DRAWS, batch.elements.size() - from);
+			// Orphan the buffer so the upload does not wait for the draws that read the last one.
+			glBufferData(GL_UNIFORM_BUFFER, MULTI_DRAW_MAX_DRAWS * sizeof(MultiDrawData), nullptr, GL_STREAM_DRAW);
+			glBufferSubData(GL_UNIFORM_BUFFER, 0, count * sizeof(MultiDrawData), batch.draws.ptr() + from);
+			glMultiDrawElementsWEBGL(GL_TRIANGLES, batch.counts.ptr() + from, GL_UNSIGNED_INT, batch.offsets.ptr() + from, count);
+			if (p_render_info) {
+				p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
+			}
+		}
+		if (p_render_info) {
+			p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += batch.elements.size();
+		}
+		batch.clear();
+	}
+
+	glBindVertexArray(0);
+#endif // WEB_ENABLED
+
+	// Only the batches that were not drawn still hold anything.
+	for (MultiDrawBatch &batch : multi_draw_batches) {
+		for (GeometryInstanceSurface *surf : batch.elements) {
+			render_list[RENDER_LIST_SECONDARY].elements.push_back(surf);
+		}
+		batch.clear();
+	}
+}
+
 void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform) {
 	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
 
@@ -2435,6 +2590,12 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 
 	if (light_storage->light_get_type(base) == RSE::LIGHT_OMNI) {
 		spec_constant_base_flags |= SceneShaderGLES3::RENDER_SHADOWS_LINEAR;
+	}
+
+	// False without WEBGL_multi_draw, and so outside the web.
+	if (GLES3::Config::get_singleton()->multi_draw_supported) {
+		_collect_shadow_multi_draws(&render_data, reverse_cull);
+		_render_shadow_multi_draws(spec_constant_base_flags, p_render_info);
 	}
 
 	RenderListParameters render_list_params(render_list[RENDER_LIST_SECONDARY].elements.ptr(), render_list[RENDER_LIST_SECONDARY].elements.size(), reverse_cull, spec_constant_base_flags, false);
@@ -3921,21 +4082,8 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 			}
 
 			// Find cull variant.
-			RSE::CullMode cull_mode = shader->cull_mode;
-
-			if (p_pass_mode == PASS_MODE_MATERIAL || (p_pass_mode == PASS_MODE_SHADOW && (surf->flags & GeometryInstanceSurface::FLAG_USES_DOUBLE_SIDED_SHADOWS))) {
-				cull_mode = RSE::CULL_MODE_DISABLED;
-			} else {
-				bool mirror = inst->mirror;
-				if (p_params->reverse_cull) {
-					mirror = !mirror;
-				}
-				if (cull_mode == RSE::CULL_MODE_FRONT && mirror) {
-					cull_mode = RSE::CULL_MODE_BACK;
-				} else if (cull_mode == RSE::CULL_MODE_BACK && mirror) {
-					cull_mode = RSE::CULL_MODE_FRONT;
-				}
-			}
+			const bool force_double_sided = p_pass_mode == PASS_MODE_MATERIAL || (p_pass_mode == PASS_MODE_SHADOW && (surf->flags & GeometryInstanceSurface::FLAG_USES_DOUBLE_SIDED_SHADOWS));
+			RSE::CullMode cull_mode = _get_surface_cull_mode(surf, shader, force_double_sided, p_params->reverse_cull);
 
 			scene_state.set_gl_cull_mode(cull_mode);
 
@@ -5365,6 +5513,9 @@ RasterizerSceneGLES3::~RasterizerSceneGLES3() {
 	memdelete_arr(sky_globals.last_frame_directional_lights);
 
 	// UBOs
+	if (multi_draw_ubo != 0) {
+		GLES3::Utilities::get_singleton()->buffer_free_data(multi_draw_ubo);
+	}
 	if (scene_state.ubo_buffer != 0) {
 		GLES3::Utilities::get_singleton()->buffer_free_data(scene_state.ubo_buffer);
 	}

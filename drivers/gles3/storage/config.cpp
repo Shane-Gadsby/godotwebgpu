@@ -168,6 +168,7 @@ Config::Config() {
 	if (parallel_shader_compile_supported) {
 		parallel_shader_compile_supported = emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "KHR_parallel_shader_compile");
 	}
+	multi_draw_supported = extensions.has("WEBGL_multi_draw") && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "WEBGL_multi_draw");
 #endif
 
 	if (multiview_supported) {
