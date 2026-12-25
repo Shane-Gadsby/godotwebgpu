@@ -362,7 +362,7 @@ nearest the listener (or the first), so `distance` and `mood` are that actor's.
 a pool (each actor on its own); `DialogueActor.bark_cooldown` (an actor stays quiet that long after a bark, to anything of the same or lower
 priority). All of them run on `DialogueBarks`'s clock, which the scene tree advances (a paused tree stops it) and `DialogueBarks.tick(delta)` moves in a test.
 
-**Interruption:** a bark shows for `DialogueActor.get_bark_duration()` seconds (`bubble_time`, or 1.2 s plus 0.045 s a character). An actor that is showing one
+**Interruption:** a bark shows for `DialogueActor.get_bark_duration()` milliseconds (`bubble_time`, or 1200 plus 45 a character, at most 12000). An actor that is showing one
 is cut off by a bark of a higher priority, or an equal one from a pool or line with `[interrupt]`; nothing cuts off a `[hold]` bark. A bark that cannot
 interrupt says nothing (`reason` `busy`, `hold` or `quiet`), and `trigger()` tries the next best line first when it could go to another actor. `stop_bark()`
 and `DialogueBarks.stop_all()` end one as an interruption.

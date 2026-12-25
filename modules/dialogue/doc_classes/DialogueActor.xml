@@ -59,10 +59,10 @@
 			</description>
 		</method>
 		<method name="get_bark_duration" qualifiers="const">
-			<return type="float" />
+			<return type="int" />
 			<param index="0" name="line" type="Dictionary" />
 			<description>
-				Returns how many seconds the bark [param line] shows: [member bubble_time], or when that is [code]0[/code], 1.2 seconds and 0.045 seconds for each character, at most 12.
+				Returns how many milliseconds the bark [param line] shows: [member bubble_time], or when that is [code]0[/code], 1200 and 45 for each character, at most 12000. A line with a recording stays up while it plays, and 300 more.
 			</description>
 		</method>
 		<method name="get_bubble_position" qualifiers="const">
@@ -195,8 +195,8 @@
 		<member name="bubble_text" type="String" setter="" getter="get_bubble_text">
 			The line as written, with its BBCode. Read-only; part of the model of a bubble page.
 		</member>
-		<member name="bubble_time" type="float" setter="set_bubble_time" getter="get_bubble_time" default="0.0">
-			Seconds a bark shows. [code]0[/code] works it out from the length of the line, see [method get_bark_duration].
+		<member name="bubble_time" type="int" setter="set_bubble_time" getter="get_bubble_time" default="0">
+			Milliseconds a bark shows, for example [code]2500[/code]. [code]0[/code] works it out from the length of the line, see [method get_bark_duration].
 		</member>
 		<member name="display_name" type="String" setter="set_display_name" getter="get_display_name" default="&quot;&quot;">
 			The name this actor's bubbles show. Empty uses the speaker's name from the file, or the [member speaker_id] capitalised.

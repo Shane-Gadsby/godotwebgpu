@@ -33,6 +33,7 @@
 #include "dialogue_barks.h"
 
 #include "core/config/engine.h"
+#include "core/math/math_funcs.h"
 #include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
@@ -173,9 +174,13 @@ Vector3 DialogueActor::get_voice_position() const {
 	return Vector3();
 }
 
-double DialogueActor::get_bark_duration(const Dictionary &p_line) const {
-	if (bubble_time > 0.0) {
-		return bubble_time;
+int DialogueActor::get_bark_duration(const Dictionary &p_line) const {
+	return (int)Math::round(_bark_seconds(p_line) * 1000.0);
+}
+
+double DialogueActor::_bark_seconds(const Dictionary &p_line) const {
+	if (bubble_time > 0) {
+		return bubble_time / 1000.0;
 	}
 	const String plain = p_line.get("plain", "");
 	double seconds = MIN(1.2 + 0.045 * plain.length(), 12.0);
@@ -213,7 +218,7 @@ void DialogueActor::begin_bark(const Dictionary &p_line, int p_priority, bool p_
 	}
 	barking = true;
 	current = p_line.duplicate();
-	remaining = get_bark_duration(p_line);
+	remaining = _bark_seconds(p_line);
 	current_priority = p_priority;
 	current_hold = p_hold;
 	quiet_remaining = 0.0;
@@ -621,7 +626,7 @@ void DialogueActor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_bubble_offset"), &DialogueActor::get_bubble_offset);
 	ClassDB::bind_method(D_METHOD("set_bubble_offset_2d", "offset"), &DialogueActor::set_bubble_offset_2d);
 	ClassDB::bind_method(D_METHOD("get_bubble_offset_2d"), &DialogueActor::get_bubble_offset_2d);
-	ClassDB::bind_method(D_METHOD("set_bubble_time", "seconds"), &DialogueActor::set_bubble_time);
+	ClassDB::bind_method(D_METHOD("set_bubble_time", "msec"), &DialogueActor::set_bubble_time);
 	ClassDB::bind_method(D_METHOD("get_bubble_time"), &DialogueActor::get_bubble_time);
 	ClassDB::bind_method(D_METHOD("set_bubble_style", "style"), &DialogueActor::set_bubble_style);
 	ClassDB::bind_method(D_METHOD("get_bubble_style"), &DialogueActor::get_bubble_style);
@@ -658,7 +663,7 @@ void DialogueActor::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "bubble_anchor", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Node3D,Node2D,Control"), "set_bubble_anchor", "get_bubble_anchor");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "bubble_offset", PROPERTY_HINT_NONE, "suffix:m"), "set_bubble_offset", "get_bubble_offset");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "bubble_offset_2d", PROPERTY_HINT_NONE, "suffix:px"), "set_bubble_offset_2d", "get_bubble_offset_2d");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "bubble_time", PROPERTY_HINT_RANGE, "0,30,0.1,or_greater,suffix:s"), "set_bubble_time", "get_bubble_time");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "bubble_time", PROPERTY_HINT_RANGE, "0,30000,10,or_greater,suffix:ms"), "set_bubble_time", "get_bubble_time");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "bubble_style"), "set_bubble_style", "get_bubble_style");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "bubble_page", PROPERTY_HINT_FILE, "*.html"), "set_bubble_page", "get_bubble_page");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "bubble_size", PROPERTY_HINT_NONE, "suffix:m"), "set_bubble_size", "get_bubble_size");
