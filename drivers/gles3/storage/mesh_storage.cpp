@@ -1366,8 +1366,23 @@ GLuint MeshStorage::_skeleton_vertex_array(Mesh::Surface *p_surface) {
 	_mesh_surface_generate_version_for_input_mask(v, p_surface, p_surface->format & (RSE::ARRAY_FORMAT_VERTEX | RSE::ARRAY_FORMAT_NORMAL), false);
 	p_surface->skeleton_vertex_array = v.vertex_array;
 
-	// The bones and weights, at the locations skeleton.glsl reads them from.
 	glBindVertexArray(v.vertex_array);
+
+	// The tangent shares the normal's attribute when the mesh is drawn, but skeleton.glsl reads it from a location of its own.
+	// A compressed surface has no tangent stored.
+	if ((p_surface->format & RSE::ARRAY_FORMAT_TANGENT) && !(p_surface->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES)) {
+		size_t normals_offset = sizeof(float) * 3 * p_surface->vertex_count;
+		glBindBuffer(GL_ARRAY_BUFFER, p_surface->vertex_buffer);
+		glEnableVertexAttribArray(RSE::ARRAY_TANGENT);
+		glVertexAttribPointer(RSE::ARRAY_TANGENT, 2, GL_UNSIGNED_SHORT, GL_TRUE, sizeof(uint16_t) * 4, CAST_INT_TO_UCHAR_PTR(normals_offset + sizeof(uint16_t) * 2));
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
+	}
+
+	if (!(p_surface->format & RSE::ARRAY_FORMAT_BONES)) {
+		return p_surface->skeleton_vertex_array;
+	}
+
+	// The bones and weights, at the locations skeleton.glsl reads them from.
 	glBindBuffer(GL_ARRAY_BUFFER, p_surface->skin_buffer);
 	bool use_8_weights = p_surface->format & RSE::ARRAY_FLAG_USE_8_BONE_WEIGHTS;
 	int bone_sets = use_8_weights ? 2 : 1;
@@ -1469,11 +1484,7 @@ void MeshStorage::update_mesh_instances() {
 				skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::BLEND_SHAPE_COUNT, float(mi->mesh->blend_shape_count), skeleton_shader.shader_version, variant, specialization);
 
 				glBindBuffer(GL_ARRAY_BUFFER, 0);
-				GLuint vertex_array_gl = 0;
-				uint64_t mask = RSE::ARRAY_FORMAT_VERTEX | RSE::ARRAY_FORMAT_NORMAL | RSE::ARRAY_FORMAT_VERTEX;
-				uint64_t format = mi->mesh->surfaces[i]->format & mask; // Format should only have vertex, normal, tangent (as necessary).
-				mesh_surface_get_vertex_arrays_and_format(mi->mesh->surfaces[i], format, false, vertex_array_gl);
-				glBindVertexArray(vertex_array_gl);
+				glBindVertexArray(_skeleton_vertex_array(mi->mesh->surfaces[i]));
 				glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, mi->surfaces[i].blend_shape_vertex_buffers[0]);
 				glBeginTransformFeedback(GL_POINTS);
 				glDrawArrays(GL_POINTS, 0, mi->mesh->surfaces[i]->vertex_count);

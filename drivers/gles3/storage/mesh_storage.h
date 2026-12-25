@@ -123,7 +123,7 @@ struct Mesh {
 		};
 
 		BlendShape *blend_shapes = nullptr;
-		// The source vertices and skin weights as the skinning pass reads them, built on first use.
+		// The source vertices and any skin weights as the skeleton shader reads them, built on first use.
 		GLuint skeleton_vertex_array = 0;
 
 		RID material;

@@ -119,9 +119,9 @@ vec2 vec3_to_oct(vec3 e) {
 }
 
 vec4 oct_to_tang(vec2 oct_sign_encoded) {
-	// Binormal sign encoded in y component
-	vec2 oct = vec2(oct_sign_encoded.x, abs(oct_sign_encoded.y) * 2.0 - 1.0);
-	return vec4(oct_to_vec3(oct), sign(oct_sign_encoded.y));
+	// The binormal sign is which side of 0.5 the stored y lies on, and its distance from there the octahedral y.
+	float signed_y = oct_sign_encoded.y * 2.0 - 1.0;
+	return vec4(oct_to_vec3(vec2(oct_sign_encoded.x, abs(signed_y))), signed_y >= 0.0 ? 1.0 : -1.0);
 }
 
 vec2 tang_to_oct(vec4 base) {

@@ -123,8 +123,6 @@ if (!flag('counts-only')) {
 	if (shots) {
 		mkdirSync(shots, { recursive: true });
 	}
-	// The normal-mapped cases are not held to the CPU pose: the skinned tangent is wrong, as it was before task 876.
-	const tangents = ['w4', 'w8', 'blend', 'blend_only'];
 	for (const name of ['w4', 'w4_plain', 'w8', 'notangent', 'blend', 'blend_only', 'canvas']) {
 		const pictures = [];
 		for (const bake of [0, 1]) {
@@ -137,9 +135,7 @@ if (!flag('counts-only')) {
 			pictures.push(decodePng(png));
 		}
 		const d = diff(pictures[0], pictures[1]);
-		if (!tangents.includes(name)) {
-			check(d.drawn > 0.02 && d.off < 0.002, `${name}: skinned pose matches the CPU one (${percent(d.off)} of pixels differ, worst ${d.worst}, ${percent(d.drawn)} drawn)`);
-		}
+		check(d.drawn > 0.02 && d.off < 0.002, `${name}: skinned pose matches the CPU one (${percent(d.off)} of pixels differ, worst ${d.worst}, ${percent(d.drawn)} drawn)`);
 		if (compare) {
 			const c = diff(pictures[0], decodePng(readFileSync(`${compare}/${name}.png`)));
 			check(c.off < 0.0005, `${name}: same picture as ${compare} (${percent(c.off)} of pixels differ, worst ${c.worst})`);

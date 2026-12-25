@@ -486,7 +486,7 @@ bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*
 # (~1 min). Run after any change to the Compatibility render targets, render buffers or post chain; --shots <dir> saves the pictures:
 webgpu_tests/gl_buffers/run.sh <webgl template zip> <work dir> [editor]
 
-# Skinned meshes on the Compatibility renderer (task 876): each skinned pose (4 and 8 weights, no tangents, blend shapes, 2D) equals the
+# Skinned meshes on the Compatibility renderer (task 876): each skinned pose (4 and 8 weights, normal maps with mirrored tangents, no tangents, blend shapes, 2D) equals the
 # same pose skinned in GDScript, and the skinning pass costs 6 GL calls a surface and one skeleton upload a frame (1, 20 and 100
 # characters); real-GPU Chrome, hidden display (~1 min). Run after any change to mesh instances, skeletons or skeleton.glsl;
 # --shots <dir> and --compare <dir> check the pictures against another template's:
