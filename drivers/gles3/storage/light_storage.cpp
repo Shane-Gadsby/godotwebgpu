@@ -300,7 +300,9 @@ RSE::LightOmniShadowMode LightStorage::light_omni_get_shadow_mode(RID p_light) {
 	const Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL_V(light, RSE::LIGHT_OMNI_SHADOW_CUBE);
 
-	return light->omni_shadow_mode;
+	// There is no dual paraboloid shadow pass here: the atlas holds a cube map for every omni light, so both modes are culled, rendered
+	// and sampled as a cube. OmniLight3D says so in its configuration warnings.
+	return RSE::LIGHT_OMNI_SHADOW_CUBE;
 }
 
 void LightStorage::light_directional_set_shadow_mode(RID p_light, RSE::LightDirectionalShadowMode p_mode) {
