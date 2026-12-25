@@ -235,6 +235,7 @@ public:
 	bool put_down(HtmlView &p_view);
 	void cancel(HtmlView &p_view);
 
+	bool needs_tick() const { return phase != PHASE_IDLE || !glides.is_empty(); }
 	void tick(HtmlView &p_view, double p_delta);
 	void notification(HtmlView &p_view, int p_what);
 	void mouse_exit(HtmlView &p_view);
@@ -356,6 +357,7 @@ public:
 	// A drag took the pointer: pointercancel, capture released.
 	void cancel_pointer(HtmlView &p_view, int p_pointer_id);
 	bool gesture_input(HtmlView &p_view, const Ref<InputEvent> &p_event);
+	bool needs_tick() const { return !requested.is_empty() || !touches.is_empty() || magnify_started; }
 	void tick(HtmlView &p_view, double p_delta);
 	void clear();
 	void node_removed(HtmlView &p_view, NodeId p_node);

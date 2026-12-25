@@ -997,6 +997,11 @@ private:
 	void _update_once(bool p_force, bool p_measure_only = false);
 	void _measure_min_size_only();
 	void _frame(double p_delta);
+	// Task 922: whether _frame() would do anything this frame. A view with nothing changed and nothing timed skips it (_skip_frame()).
+	bool _needs_frame() const;
+	static void _refresh_images_once();
+	void _skip_frame(double p_delta);
+	uint64_t frames_worked = 0; // frames the view ran in the tree (tests: an idle view adds none)
 	void _apply_scroll_offsets();
 	// Scroll anchoring and -godot-scroll-follow (view/html_view_scroll_keep.cpp, task 638).
 	void _scroll_keep_arm(); // before a layout: the box each scrolled container keeps still
@@ -1190,6 +1195,7 @@ public:
 	bool get_async_image_decode() const { return async_image_decode; }
 	// Pictures this view is still waiting for (tests).
 	int get_pending_image_count() const { return image_waits.size(); }
+	uint64_t get_frames_worked_for_test() const { return frames_worked; }
 	void reload_image(const String &p_url);
 	void set_font_load_delay(double p_seconds);
 	double get_font_load_delay() const { return font_display.get_load_delay(); }

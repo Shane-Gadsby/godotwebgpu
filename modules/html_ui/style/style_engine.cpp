@@ -5576,6 +5576,10 @@ void StyleEngine::set_document_base_path(const String &p_path) {
 	}
 }
 
+bool StyleEngine::has_pending_events() const {
+	return !impl->events.is_empty() || !impl->anim_events.is_empty();
+}
+
 Vector<StyleEvent> StyleEngine::take_events() {
 	Vector<StyleEvent> e = impl->events;
 	impl->events.clear();

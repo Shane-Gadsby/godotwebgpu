@@ -1047,6 +1047,12 @@ On a page of 256 elements or more, a declared value that means the same to every
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update
 overruns; `is_update_suspended()` tells you.
 
+**An idle view costs next to nothing.** A view with nothing changed and nothing timed runs no per-frame work (before 25 December it was
+about 1 us a view a frame natively and 3.5 us on the web), so many small views are fine. These keep a view working every frame, so keep
+them to the views that need them: a focused element or a modal dialog, a running CSS or Lottie animation or a video, `bind_poll` (and, in a
+debug build, any binding, for the unnotified-change warning), text effects and typewriters, `<godot-input>` prompts, a virtual cursor or player focus, an HDR 2D
+viewport, and a screen reader.
+
 ### Known cliffs (not fixed yet)
 
 Each costs nothing on the 1,000-cell pages measured above and a lot on the page that hits it. Each names the board task that fixes it:
