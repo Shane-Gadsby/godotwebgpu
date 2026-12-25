@@ -1341,6 +1341,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 
 	//determine what is visible
 	draw_viewports_pass++;
+	accumulating_viewports = false;
 
 	for (int i = sorted_active_viewports.size() - 1; i >= 0; i--) { //to compute parent dependency, must go in reverse draw order
 		Viewport *vp = sorted_active_viewports[i];
@@ -1433,6 +1434,9 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 		RENDER_TIMESTAMP("> Render Viewport " + itos(i));
 
 		RSG::texture_storage->render_target_set_as_unused(vp->render_target);
+		if (vp->clear_mode == RSE::VIEWPORT_CLEAR_NEVER && vp->update_mode != RSE::VIEWPORT_UPDATE_ONCE) {
+			accumulating_viewports = true;
+		}
 #ifndef XR_DISABLED
 		if (vp->use_xr && xr_interface.is_valid()) {
 			// Inform XR interface we're about to render its viewport,

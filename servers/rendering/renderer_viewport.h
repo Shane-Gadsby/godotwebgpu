@@ -275,6 +275,7 @@ public:
 	Vector<Viewport *> active_viewports;
 	Vector<Viewport *> sorted_active_viewports;
 	bool sorted_active_viewports_dirty = false;
+	bool accumulating_viewports = false;
 
 	int total_objects_drawn = 0;
 	int total_vertices_drawn = 0;
@@ -433,6 +434,8 @@ public:
 	void handle_timestamp(String p_timestamp, uint64_t p_cpu_time, uint64_t p_gpu_time);
 
 	void draw_viewports(bool p_swap_buffers);
+	// Whether the last draw had a viewport which draws over its previous picture, so drawing it again changes it.
+	bool has_accumulating_viewports() const { return accumulating_viewports; }
 
 	bool free(RID p_rid);
 
