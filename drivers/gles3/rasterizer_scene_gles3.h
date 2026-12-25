@@ -1054,6 +1054,13 @@ protected:
 public:
 	static RasterizerSceneGLES3 *get_singleton() { return singleton; }
 
+	// No depth test, culling or blending: for filtering a radiance map outside a sky or scene pass.
+	void reset_gl_state_for_cubemap_filter() {
+		scene_state.reset_gl_state();
+		scene_state.set_gl_cull_mode(RSE::CULL_MODE_DISABLED);
+		scene_state.enable_gl_blend(false);
+	}
+
 	RasterizerCanvasGLES3 *canvas = nullptr;
 
 	RenderGeometryInstance *geometry_instance_create(RID p_base) override;

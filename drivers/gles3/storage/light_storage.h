@@ -152,11 +152,24 @@ struct ReflectionAtlas {
 	int mipmap_size[8];
 	GLuint depth = 0;
 
+	// The cube map a probe's six faces are drawn into, from which its radiance map is filtered. It is shared by all
+	// places of the atlas. A probe that captures once is filtered over several frames, during which probes that capture
+	// every frame also draw, so the two have one each.
+	struct Capture {
+		GLuint color = 0;
+		GLuint fbos[6] = {};
+	};
+	enum CaptureType {
+		CAPTURE_ONCE,
+		CAPTURE_ALWAYS,
+		CAPTURE_MAX,
+	};
+	Capture captures[CAPTURE_MAX];
+	GLuint filter_fbo = 0; // Attached to the radiance map level being filtered.
+
 	struct Reflection {
 		RID owner;
-		GLuint color = 0;
-		GLuint radiance = 0;
-		GLuint fbos[7];
+		GLuint radiance = 0; // Created when a probe first takes the place.
 	};
 	Vector<Reflection> reflections;
 
@@ -173,6 +186,7 @@ struct ReflectionProbeInstance {
 	bool dirty = true;
 	bool rendering = false;
 	int processing_layer = 0;
+	ReflectionAtlas::CaptureType capture = ReflectionAtlas::CAPTURE_ONCE; // Of the render in progress.
 
 	uint64_t last_pass = 0;
 	uint32_t cull_mask = 0;
@@ -239,6 +253,7 @@ private:
 
 	/* REFLECTION ATLAS */
 	mutable RID_Owner<ReflectionAtlas> reflection_atlas_owner;
+	static GLuint _reflection_cubemap_create(const ReflectionAtlas *p_atlas, const String &p_name);
 
 	/* REFLECTION PROBE INSTANCE */
 
