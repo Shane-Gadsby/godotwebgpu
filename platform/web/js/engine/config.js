@@ -329,7 +329,7 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		 */
 		/**
 		 * @ignore
-		 * @type {?function(Object)}
+		 * @type {?function(!Object)}
 		 */
 		onChooseRenderer: null,
 		/**

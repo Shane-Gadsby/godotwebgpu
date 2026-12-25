@@ -92,13 +92,22 @@ const shellConfig = (source) => async (page) => {
 	});
 };
 
+// The default shell passes its own onWebGPUDeviceLost to startGame(), which wins over the constructor's: replace it there.
+const shellLostHandler = (source) => async (page) => {
+	await page.route('**/index.html*', async (route) => {
+		const response = await route.fetch();
+		const body = (await response.text()).replace("'onWebGPUDeviceLost': showDeviceLostOverlay", `'onWebGPUDeviceLost': ${source}`);
+		await route.fulfill({ response, body });
+	});
+};
+
 const SCENARIOS = [
 	{ id: 'webgl_swiftshader', export: 'webgl', driver: 'opengl3', method: 'gl_compatibility', reason: /fixed to its renderer/, fetched: ['index.wasm'], notFetched: [], softwareGl: true, chromeArgs: SWIFTSHADER, webglOnGpu: false, chromeOnly: true, power: 'low-power' },
 	{ id: 'fallback_llvmpipe', export: 'fallback', driver: 'opengl3', method: 'gl_compatibility', reason: /navigator\.gpu is missing/, fetched: ['index.webgl.wasm'], notFetched: ['index.wasm'], softwareGl: true, webglOnGpu: false, init: NO_GPU, chromeOnly: true, power: 'high-performance' },
 	{ id: 'webgl_disable_gpu', export: 'webgl', driver: 'opengl3', method: 'gl_compatibility', reason: /fixed to its renderer/, fetched: ['index.wasm'], notFetched: [], softwareGl: true, chromeArgs: ['--disable-gpu', ...SWIFTSHADER], webglOnGpu: false, chromeOnly: true, power: 'low-power' },
 	{ id: 'fallback_hook_webgl', export: 'fallback', driver: 'opengl3', method: 'gl_compatibility', reason: /onChooseRenderer/, fetched: ['index.webgl.wasm'], notFetched: ['index.wasm', 'index.shaders.pck'], softwareGl: false, chromeOnly: true, prepare: shellConfig("{ onChooseRenderer: (info) => (info.vendor && info.limits && info.features ? 'webgl' : '') }"), power: 'high-performance' },
 	{ id: 'fallback_device_lost', export: 'fallback', driver: 'webgpu', method: 'forward_plus', reason: /WebGPU hardware adapter was found/, fetched: ['index.wasm'], notFetched: [], chromeOnly: true, lose: { reloads: true } },
-	{ id: 'fallback_device_lost_kept', export: 'fallback', driver: 'webgpu', method: 'forward_plus', reason: /WebGPU hardware adapter was found/, fetched: ['index.wasm'], notFetched: [], chromeOnly: true, prepare: shellConfig('{ onWebGPUDeviceLost: () => false }'), lose: { reloads: false } },
+	{ id: 'fallback_device_lost_kept', export: 'fallback', driver: 'webgpu', method: 'forward_plus', reason: /WebGPU hardware adapter was found/, fetched: ['index.wasm'], notFetched: [], chromeOnly: true, prepare: shellLostHandler('() => false'), lose: { reloads: false } },
 	{ id: 'fallback_device_lost_forced', export: 'fallback', query: '?godot_renderer=webgpu', driver: 'webgpu', method: 'forward_plus', reason: /forced by/, fetched: ['index.wasm'], notFetched: [], chromeOnly: true, lose: { reloads: false } },
 	{ id: 'webgpu', export: 'webgpu', driver: 'webgpu', method: 'forward_plus', reason: /fixed to its renderer/, fetched: ['index.wasm', 'index.shaders.pck'], notFetched: ['index.webgl.wasm', 'index.webgl.js'] },
 	{ id: 'webgl', softwareGl: false, power: 'low-power', export: 'webgl', driver: 'opengl3', method: 'gl_compatibility', reason: /fixed to its renderer/, fetched: ['index.wasm'], notFetched: ['index.shaders.pck', 'index.shaders_extra.bin', 'index.webgl.wasm'] },
@@ -207,14 +216,24 @@ async function runScenario(server, scenario) {
 		}
 
 		if (scenario.softwareGl !== undefined) {
+			let softwareGl = scenario.softwareGl;
+			if (BROWSER === 'firefox' && scenario.driver !== 'webgpu') {
+				// Firefox on a hidden display may draw WebGL on llvmpipe: ask it what it draws with.
+				const renderer = await page.evaluate(() => {
+					const gl = document.createElement('canvas').getContext('webgl2');
+					return gl ? String(gl.getParameter(gl.RENDERER)) : '';
+				});
+				softwareGl = /swiftshader|llvmpipe|softpipe/i.test(renderer);
+				result.notes.push(`Firefox draws WebGL with "${renderer}"`);
+			}
 			const tag = logs.find((line) => line.includes('SOFTWARE-REPORT')) || '';
-			const wanted = `software_gl=${scenario.softwareGl} scale=${scenario.softwareGl ? '0.50' : '1.00'}`;
+			const wanted = `software_gl=${softwareGl} scale=${softwareGl ? '0.50' : '1.00'}`;
 			result.software = tag.trim();
 			if (!tag.includes(wanted)) {
 				fail(`feature tag report is "${tag.trim()}", wanted ${wanted}`);
 			}
 			const said = logs.some((line) => line.includes('WebGL 2 is drawn on the CPU'));
-			if (said !== scenario.softwareGl) {
+			if (said !== softwareGl) {
 				fail(`the console ${said ? 'says' : 'does not say'} WebGL is drawn on the CPU`);
 			}
 		}

@@ -867,7 +867,7 @@ const Engine = (function () {
 				lostReason = '';
 			}
 		}
-		return lostReason;
+		return /** @type {string} */ (lostReason);
 	};
 
 	/**
