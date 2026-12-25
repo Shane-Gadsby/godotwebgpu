@@ -44,6 +44,7 @@
 #include "../theme/stylesheet_links.h"
 #include "html_locale_format.h"
 #include "html_model_history.h"
+#include "html_mods.h"
 #include "html_parser_decl.h"
 #include "html_system_env.h"
 
@@ -344,6 +345,37 @@ void HtmlView::add_stylesheet_string(const String &p_css) {
 	queue_update();
 }
 
+void HtmlView::add_mod_stylesheet(const String &p_css, const String &p_path, bool p_needs_sandbox, bool p_page_only) {
+	Ref<CssStyleSheet> sheet;
+	sheet.instantiate();
+	sheet->set_limits(limits);
+	if (!p_path.is_empty()) {
+		sheet->set_path_cache(p_path);
+	}
+	sheet->set_source(p_css);
+	string_sheets.push_back(sheet);
+	if (p_needs_sandbox) {
+		sandbox_sheets.push_back(sheet);
+	}
+	if (p_page_only) {
+		mod_page_sheets.push_back(sheet);
+	}
+	sheets_dirty = true;
+	queue_update();
+}
+
+void HtmlView::_drop_sheets(Vector<Ref<CssStyleSheet>> &p_sheets) {
+	if (p_sheets.is_empty()) {
+		return;
+	}
+	for (const Ref<CssStyleSheet> &sheet : p_sheets) {
+		string_sheets.erase(sheet);
+	}
+	p_sheets.clear();
+	sheets_dirty = true;
+	queue_update();
+}
+
 String HtmlView::register_property(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value) {
 	const bool has_initial = p_initial_value.get_type() != Variant::NIL;
 	const String error = style_engine.register_property(p_name, p_syntax, p_inherits, has_initial, has_initial ? String(p_initial_value) : String());
@@ -356,6 +388,8 @@ String HtmlView::register_property(const String &p_name, const String &p_syntax,
 
 void HtmlView::clear_stylesheet_strings() {
 	string_sheets.clear();
+	mod_page_sheets.clear();
+	sandbox_sheets.clear();
 	sheets_dirty = true;
 	queue_update();
 }
@@ -374,7 +408,8 @@ void HtmlView::_collect_document_sheets() {
 	const String doc_path = _document_path();
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
-		if (node.type != NODE_ELEMENT) {
+		// (a `<style>` or `<link>` in a confined mod's markup would reach the whole page)
+		if (node.type != NODE_ELEMENT || node.inert) {
 			continue;
 		}
 		if (node.tag == link_tag) {
@@ -397,6 +432,10 @@ void HtmlView::_collect_document_sheets() {
 			if (!FileAccess::exists(path) && !ResourceLoader::exists(path)) {
 				// The likeliest first mistake: say it here, with the page and the line, rather than the loader's own "Failed loading resource".
 				report_problem(HtmlConsole::LEVEL_ERROR, String(), link_line, link_column, n, link_subject, vformat("the style sheet '%s' does not exist, so the page is drawn without it.", path), "Check the href: it is relative to this page's folder, and file names are case sensitive on Linux and in an export.");
+				continue;
+			}
+			if (!limits.sandbox && HtmlMods::is_confined_path(path)) {
+				report_problem(HtmlConsole::LEVEL_WARNING, String(), link_line, link_column, n, link_subject, vformat("'%s' belongs to a mod without the FULL policy, whose style sheets go only into a view with sandbox on.", path), "Turn the view's sandbox on, or use HtmlMod.add_style_sheets() on a sandboxed view.");
 				continue;
 			}
 			Ref<CssStyleSheet> sheet = _load_sheet_file(path);
@@ -446,8 +485,14 @@ void HtmlView::_rebuild_sheet_entries() {
 	import_sheets.clear();
 	int order = 0;
 	Vector<String> import_stack;
-	for (const Ref<CssStyleSheet> &s : components.get_sheets()) { // components: scoped sheets come first, so the page wins ties
-		_add_sheet_entry(s, order, 0, false, String(), import_stack);
+	// Components: scoped sheets come first, so the page wins ties. A confined mod's come before the game's components' too, so a
+	// name both define (@keyframes, @font-face) is the game's.
+	for (const bool confined : { true, false }) {
+		for (const Ref<CssStyleSheet> &s : components.get_sheets()) {
+			if ((s->confine_tag != StringName()) == confined) {
+				_add_sheet_entry(s, order, 0, false, String(), import_stack);
+			}
+		}
 	}
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
 		_add_sheet_entry(s, order, 0, false, String(), import_stack);
@@ -482,6 +527,11 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	components.clear(*this, true); // components
 	_clear_interaction_state();
 	epoch++;
+	mod_page = mod_page_next;
+	mod_page_confined = mod_page_next_confined;
+	mod_page_next = String();
+	mod_page_next_confined = false;
+	_drop_sheets(mod_page_sheets); // the last mod page's sheets are not this page's
 	image_waits.clear(); // the pictures the old page was waiting for are nothing to this one
 	gate.reset();
 	if (!suppress_navigation_transition && rare.is_made()) {
@@ -1547,7 +1597,7 @@ bool HtmlView::covers_opaquely(const Rect2 &p_area) const {
 	}
 	const ComputedStyle *root_style = _style_of(root);
 	const ComputedStyle *page = style_result.viewport_style(dom); // the colour of the page: html's, or the body's passed up to it
-	if (!root_style || !page || root_style->opacity < 1.0f || !root_style->filter.is_empty() || root_style->has_transform()) {
+	if (!root_style || !page || root_style->opacity < 1.0f || !root_style->effects().filter.is_empty() || root_style->has_transform()) {
 		return false;
 	}
 	const NodeId body = dom.get_body();
@@ -1576,9 +1626,9 @@ void HtmlView::_apply_scroll_offsets() {
 		const ComputedStyle *root_style = root != INVALID_NODE ? _style_of(root) : nullptr;
 		const NodeId body = dom.get_body();
 		const ComputedStyle *body_style = body != INVALID_NODE ? _style_of(body) : nullptr;
-		const bool follow = (root_style && root_style->scroll_follow != 0) || (body_style && body_style->scroll_follow != 0);
+		const bool follow = (root_style && root_style->scroll_anchor().scroll_follow != 0) || (body_style && body_style->scroll_anchor().scroll_follow != 0);
 		const ComputedStyle *viewport_st = style_result.viewport_style(dom);
-		const bool anchor = !viewport_st || viewport_st->overflow_anchor == 0;
+		const bool anchor = !viewport_st || viewport_st->scroll_anchor().overflow_anchor == 0;
 		Vector2 kept = document_scroll.clamp(Vector2(), max_doc);
 		if ((follow || anchor || !scroll_anchors.is_empty()) && root != INVALID_NODE && _scroll_keep(0, dom.get_document(), follow, anchor, kept) && kept.clamp(Vector2(), max_doc) != document_scroll.clamp(Vector2(), max_doc)) {
 			document_scroll = kept;
@@ -1604,8 +1654,8 @@ void HtmlView::_apply_scroll_offsets() {
 		}
 		const Vector2 prev = b.scroll_offset;
 		HashMap<NodeId, Vector2>::Iterator it = scroll_positions.find(b.node);
-		const bool follow = b.style->scroll_follow != 0;
-		const bool anchor = b.style->overflow_anchor == 0 && it && it->value.y > 0.5f && !(rare.is_made() && rare->virtual_lists.has(b.node)); // (a bind:virtual list is never anchored: it keeps its own offset exact)
+		const bool follow = b.style->scroll_anchor().scroll_follow != 0;
+		const bool anchor = b.style->scroll_anchor().overflow_anchor == 0 && it && it->value.y > 0.5f && !(rare.is_made() && rare->virtual_lists.has(b.node)); // (a bind:virtual list is never anchored: it keeps its own offset exact)
 		bool kept_moved = false;
 		if (follow || (anchor && !scroll_anchors.is_empty())) {
 			// Pinned to the end, or kept where its anchor is (view/html_view_scroll_keep.cpp).
@@ -2376,30 +2426,40 @@ Ref<HtmlElement> HtmlView::get_body() {
 }
 
 Ref<HtmlElement> HtmlView::get_element_by_id(const String &p_id) {
-	return get_element_handle(dom.get_element_by_id(StringName(p_id)));
+	return get_element_handle(dom.get_game_element_by_id(StringName(p_id)));
 }
 
-Ref<HtmlElement> HtmlView::query_selector(const String &p_selectors) {
+Ref<HtmlElement> HtmlView::_query_first(const String &p_selectors, bool p_with_mods) {
 	SelectorList list;
 	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		if (dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, dom, n)) {
+		if (dom.get(n).type == NODE_ELEMENT && (p_with_mods || !dom.get(n).inert) && css_selector_list_matches(list, dom, n)) {
 			return get_element_handle(n);
 		}
 	}
 	return Ref<HtmlElement>();
 }
 
-TypedArray<HtmlElement> HtmlView::query_selector_all(const String &p_selectors) {
+TypedArray<HtmlElement> HtmlView::_query_all(const String &p_selectors, bool p_with_mods) {
 	TypedArray<HtmlElement> result;
 	SelectorList list;
 	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		if (dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, dom, n)) {
+		if (dom.get(n).type == NODE_ELEMENT && (p_with_mods || !dom.get(n).inert) && css_selector_list_matches(list, dom, n)) {
 			result.push_back(get_element_handle(n));
 		}
 	}
 	return result;
+}
+
+// The game's queries do not find a confined mod's markup (task 829): the game asks for it with a query from the mod's component
+// element. The test tools, which act as the player, see everything.
+Ref<HtmlElement> HtmlView::query_selector(const String &p_selectors) {
+	return _query_first(p_selectors, false);
+}
+
+TypedArray<HtmlElement> HtmlView::query_selector_all(const String &p_selectors) {
+	return _query_all(p_selectors, false);
 }
 
 Ref<HtmlElement> HtmlView::create_element(const String &p_tag) {
@@ -3742,5 +3802,4 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "model_history_cap", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_model_history_cap", "get_model_history_cap");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "debug_draw", PROPERTY_HINT_ENUM, "None,Overdraw,Paint Flash", PROPERTY_USAGE_NONE), "set_debug_draw", "get_debug_draw");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "raster_scale", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_raster_scale", "get_raster_scale");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "content_minimum_size", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_content_minimum_size", "get_content_minimum_size");
 }

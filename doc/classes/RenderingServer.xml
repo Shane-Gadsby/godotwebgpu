@@ -1166,6 +1166,14 @@
 				Enables or disables light occluder.
 			</description>
 		</method>
+		<method name="canvas_light_occluder_set_gi_color">
+			<return type="void" />
+			<param index="0" name="occluder" type="RID" />
+			<param index="1" name="color" type="Color" />
+			<description>
+				Sets the color of the occluder's surface in 2D global illumination. Its alpha is how much the occluder blocks the indirect light ([code]0.0[/code] leaves it out). Equivalent to [member LightOccluder2D.gi_color].
+			</description>
+		</method>
 		<method name="canvas_light_occluder_set_interpolated">
 			<return type="void" />
 			<param index="0" name="occluder" type="RID" />
@@ -1245,6 +1253,14 @@
 			<param index="1" name="energy" type="float" />
 			<description>
 				Sets a canvas light's energy.
+			</description>
+		</method>
+		<method name="canvas_light_set_gi_contribute">
+			<return type="void" />
+			<param index="0" name="light" type="RID" />
+			<param index="1" name="contribute" type="bool" />
+			<description>
+				If [param contribute] is [code]true[/code], the canvas light also bounces in 2D global illumination. Equivalent to [member Light2D.gi_contribute].
 			</description>
 		</method>
 		<method name="canvas_light_set_height">

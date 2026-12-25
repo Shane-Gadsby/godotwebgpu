@@ -90,6 +90,22 @@ TEST_CASE("[HtmlUI][ScrollKeep] content inserted above what is being read does n
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][ScrollKeep] a sheet added to a scrolled page restyles in full and anchoring reads none of the freed styles") {
+	HtmlView *view = make_box("", 100);
+	Ref<HtmlElement> box = view->get_element_by_id("box");
+	box->scroll_to(Vector2(0, 500));
+	view->update_now();
+	const float before = view->get_element_by_id("r25")->get_bounding_rect().position.y;
+	for (int i = 0; i < 4; i++) {
+		// Each sheet makes every row taller by 2 px: the 25 rows above the view push it down, and the offset follows.
+		view->add_stylesheet_string(vformat(".r{height:%dpx !important;scroll-margin:%dpx}", 22 + i * 2, i + 1));
+		view->update_now();
+		CHECK(box->get_scroll_position().y == doctest::Approx(500.0f + 50.0f * (i + 1)));
+		CHECK(view->get_element_by_id("r25")->get_bounding_rect().position.y == doctest::Approx(before));
+	}
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][ScrollKeep] overflow-anchor: none, a container at its start and a box that opted out are left as they were") {
 	{
 		HtmlView *view = make_box("overflow-anchor:none", 100);

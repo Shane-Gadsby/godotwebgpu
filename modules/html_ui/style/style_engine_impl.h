@@ -191,6 +191,7 @@ struct DeclSet {
 	int layer = 0;
 	LocalVector<int> scope_conds;
 	bool starting = false;
+	StringName confine_tag; // StyleSheetEntry::confine_tag
 };
 
 // One @layer: its place in the tree of layers, whose flattened order is the cascade order of layers (CSS Cascade 5, 6.4.2).
@@ -728,6 +729,8 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	LocalVector<LayerNode> layer_nodes; // 0: the root, i.e. unlayered.
 	LocalVector<uint8_t> layer_rank; // Per node: 255 unlayered, 1..254 layers in cascade order (later wins), 0 left for presentational hints.
 	int current_layer = 0;
+	StringName current_confine; // the confine_tag of the sheet being registered
+	int layer_base(int p_parent); // p_parent, or for a confined sheet's outermost layers the namespace its names live in
 	int anonymous_layers = 0;
 	LocalVector<ScopeInfo> scopes;
 	LocalVector<int> scope_stack;

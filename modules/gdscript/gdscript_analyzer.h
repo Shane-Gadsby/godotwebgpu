@@ -38,6 +38,11 @@
 class GDScriptAnalyzer {
 	GDScriptParser *parser = nullptr;
 
+	// Safe mode: constants are folded only while they stay small (see GDScriptSafeGuard).
+	bool safe_mode = false;
+	int64_t safe_constant_bytes = 0;
+	bool _safe_constant_fits(int p_operator, const Variant &p_left, const Variant &p_right);
+
 	template <typename Fn>
 	class Finally {
 		Fn fn;
@@ -166,6 +171,7 @@ class GDScriptAnalyzer {
 #endif // DEBUG_ENABLED
 
 public:
+	void set_safe_mode() { safe_mode = true; }
 	Error resolve_inheritance();
 	Error resolve_interface();
 	Error resolve_body();

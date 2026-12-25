@@ -149,7 +149,7 @@ EdgeSizes LayoutEngine::scrollbar_edges(const Box &p_box) {
 	}
 	// Whether there is a bar or a gutter at all comes first: how thick it is takes a project setting and the page's ::-webkit-scrollbar rules.
 	const uint8_t *state = (ya || xa) ? auto_bars.getptr(p_box.node) : nullptr;
-	const bool stable = (s.scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_STABLE) != 0;
+	const bool stable = (s.scroll_anchor().scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_STABLE) != 0;
 	const bool vertical = ys || ((ya || yh) && stable) || (ya && state && (*state & 1));
 	const bool horizontal = xs || (xa && state && (*state & 2));
 	if (!vertical && !horizontal) {
@@ -157,7 +157,7 @@ EdgeSizes LayoutEngine::scrollbar_edges(const Box &p_box) {
 	}
 	float tv = 0.0f, th = 0.0f;
 	scrollbars->thickness(p_box.node, s, tv, th);
-	const bool both = stable && (s.scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_BOTH_EDGES) != 0;
+	const bool both = stable && (s.scroll_anchor().scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_BOTH_EDGES) != 0;
 	const bool rtl = s.direction == DIRECTION_RTL;
 	if (tv > 0.0f && vertical) {
 		(rtl ? e.left : e.right) = tv;
@@ -188,11 +188,11 @@ EdgeSizes LayoutEngine::document_scrollbar_edges(const Dom &p_dom) {
 	const uint8_t *state = auto_bars.getptr(INVALID_NODE);
 	const bool ys = vs->specified_overflow_y() == OVERFLOW_SCROLL, ya = vs->specified_overflow_y() == OVERFLOW_AUTO;
 	const bool xs = vs->specified_overflow_x() == OVERFLOW_SCROLL, xa = vs->specified_overflow_x() == OVERFLOW_AUTO;
-	const bool stable = (vs->scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_STABLE) != 0;
+	const bool stable = (vs->scroll_anchor().scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_STABLE) != 0;
 	const bool rtl = s->direction == DIRECTION_RTL;
 	if (tv > 0.0f && (ys || ((ya || vs->specified_overflow_y() == OVERFLOW_HIDDEN) && stable) || (ya && state && (*state & 1)))) {
 		(rtl ? e.left : e.right) = tv;
-		if (stable && (vs->scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_BOTH_EDGES)) {
+		if (stable && (vs->scroll_anchor().scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_BOTH_EDGES)) {
 			(rtl ? e.right : e.left) = tv;
 		}
 	}
@@ -350,15 +350,15 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 			}
 			if (s.is_multicol()) {
 				// The columns' widths side by side with the gaps between them (Blink: a column width that is set is a floor).
-				if (s.column_width.kind != Length::AUTO) {
-					content = MAX(content, s.column_width.px);
+				if (s.grid().column_width.kind != Length::AUTO) {
+					content = MAX(content, s.grid().column_width.px);
 				}
-				const int count = MAX(1, s.column_count);
+				const int count = MAX(1, s.grid().column_count);
 				const float gap = s.column_gap.kind == Length::FIXED ? MAX(0.0f, s.column_gap.resolve(0.0f)) : s.font_size;
 				content = content * (float)count + gap * (float)(count - 1);
 				if (content_other >= 0.0f) {
-					if (s.column_width.kind != Length::AUTO) {
-						content_other = MAX(content_other, s.column_width.px);
+					if (s.grid().column_width.kind != Length::AUTO) {
+						content_other = MAX(content_other, s.grid().column_width.px);
 					}
 					content_other = content_other * (float)count + gap * (float)(count - 1);
 				}
@@ -618,7 +618,7 @@ float LayoutEngine::contain_intrinsic(BoxId p_box, bool p_inline_axis) {
 	}
 	const bool vertical = bx.frame != FRAME_H;
 	const int axis = (p_inline_axis != vertical) ? 0 : 1;
-	const ContainIntrinsicSize &c = s.contain_intrinsic[axis];
+	const ContainIntrinsicSize &c = s.misc().contain_intrinsic[axis];
 	if (c.is_auto && bx.node != INVALID_NODE) {
 		const HashMap<NodeId, Vector2>::ConstIterator it = tree->cv_remembered.find(bx.node);
 		if (it) {
@@ -1235,7 +1235,7 @@ Rect2 transformed_overflow(const LayoutTree &p_tree, BoxId p_child, const Rect2 
 		return p_rect;
 	}
 	const BoxId parent = cb.parent;
-	if (!cb.style->has_transform() && !(parent != INVALID_BOX && p_tree.boxes[parent].style && p_tree.boxes[parent].style->perspective > 0.0f)) {
+	if (!cb.style->has_transform() && !(parent != INVALID_BOX && p_tree.boxes[parent].style && p_tree.boxes[parent].style->transform3d().perspective > 0.0f)) {
 		return p_rect;
 	}
 	bool any = false;
@@ -1816,7 +1816,7 @@ bool grid_item_ignores_content(FlowCtx &p_ctx, BoxId p_box) {
 		return false;
 	}
 	const Box &grid = p_ctx.b(item.parent);
-	if (grid.type != BOX_GRID || !grid.style || grid.inline_level || grid.style->grid_template_columns.subgrid || grid.style->grid_template_rows.subgrid || grid.style->grid_template_columns.masonry || grid.style->grid_template_rows.masonry) {
+	if (grid.type != BOX_GRID || !grid.style || grid.inline_level || grid.style->grid().grid_template_columns.subgrid || grid.style->grid().grid_template_rows.subgrid || grid.style->grid().grid_template_columns.masonry || grid.style->grid().grid_template_rows.masonry) {
 		return false;
 	}
 	const ComputedStyle &s = *item.style;
@@ -2080,7 +2080,7 @@ static bool content_ignores_width(FlowCtx &p_ctx, const LayoutTree &p_tree, BoxI
 	if (bx.first_child == INVALID_BOX) {
 		return bx.lines.is_empty();
 	}
-	if (!bx.has_inline_children || bx.lines.size() != 1 || !bx.paragraph.is_valid() || !bx.inline_fragments.is_empty() || s.direction != DIRECTION_LTR || (s.text_align != TEXT_ALIGN_START && s.text_align != TEXT_ALIGN_LEFT) || s.text_align_last != TEXT_ALIGN_START || s.text_overflow != TEXT_OVERFLOW_CLIP || s.text_indent.kind != Length::FIXED || s.text_indent.has_percent()) {
+	if (!bx.has_inline_children || bx.lines.size() != 1 || !bx.paragraph.is_valid() || !bx.inline_fragments.is_empty() || s.direction != DIRECTION_LTR || (s.text_align != TEXT_ALIGN_START && s.text_align != TEXT_ALIGN_LEFT) || s.text_align_last != TEXT_ALIGN_START || s.misc().text_overflow != TEXT_OVERFLOW_CLIP || s.inherited_text().text_indent.kind != Length::FIXED || s.inherited_text().text_indent.has_percent()) {
 		return false;
 	}
 	if (p_tree.positioned_children.has(p_box)) {
@@ -3222,7 +3222,7 @@ IncrementalStep IncrementalRun::check_fresh_boxes() {
 	if (placed_apart) {
 		for (const BoxId id : fresh) {
 			const Box &fb = ctx.b(id);
-			if (fb.style && fb.type != BOX_TEXT && (!fb.style->anchor_names.is_empty() || fb.style->uses_anchor_positioning() || fb.top_layer)) {
+			if (fb.style && fb.type != BOX_TEXT && (!fb.style->scroll_anchor().anchor_names.is_empty() || fb.style->uses_anchor_positioning() || fb.top_layer)) {
 				return bail(INCREMENTAL_BAIL_NEW_ANCHOR_OUTSIDE); // A new anchor may be the one an anchored box outside looks for.
 			}
 		}
@@ -4005,7 +4005,7 @@ void LayoutEngine::collect_content_visibility(LayoutTree &r_tree, const LocalVec
 		const Box &bx = r_tree.boxes[id];
 		if (bx.style && bx.type != BOX_TEXT && bx.type != BOX_INLINE && bx.type != BOX_LINE_BREAK) {
 			const ComputedStyle &s = *bx.style;
-			const bool remembers = s.contain_intrinsic[0].is_auto || s.contain_intrinsic[1].is_auto;
+			const bool remembers = s.misc().contain_intrinsic[0].is_auto || s.misc().contain_intrinsic[1].is_auto;
 			if (s.used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || remembers) {
 				r_tree.cv_boxes.push_back(id);
 				r_tree.has_cv_auto = r_tree.has_cv_auto || s.used_content_visibility() == CONTENT_VISIBILITY_AUTO;

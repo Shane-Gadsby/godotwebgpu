@@ -515,25 +515,25 @@ TEST_CASE("[HtmlUI][Style] grid values") {
 			"grid-template-areas: 'h h' 'm s'; grid-area: 1 / 2 / span 2 / auto; grid-auto-flow: column dense; grid-auto-rows: 20px 30px }");
 	const ComputedStyle &s = p.style("a");
 	CHECK(s.display == DISPLAY_GRID);
-	REQUIRE(s.grid_template_columns.tracks.size() == 4);
-	CHECK(s.grid_template_columns.tracks[0].size.min.px == 100.0f);
-	CHECK(s.grid_template_columns.tracks[0].line_names_before.size() == 1);
-	CHECK(s.grid_template_columns.tracks[1].size.kind == GridTrackSize::FLEX);
-	CHECK(s.grid_template_columns.tracks[3].size.kind == GridTrackSize::MINMAX);
-	CHECK(s.grid_template_columns.tracks[3].size.max_is_fr);
-	REQUIRE(s.grid_template_rows.repeats.size() == 1);
-	CHECK(s.grid_template_rows.repeats[0].kind == GridRepeat::AUTO_FILL);
-	CHECK(s.grid_template_areas.rows == 2);
-	CHECK(s.grid_template_areas.columns == 2);
-	CHECK(s.grid_template_areas.cells[2] == StringName("m"));
+	REQUIRE(s.grid().grid_template_columns.tracks.size() == 4);
+	CHECK(s.grid().grid_template_columns.tracks[0].size.min.px == 100.0f);
+	CHECK(s.grid().grid_template_columns.tracks[0].line_names_before.size() == 1);
+	CHECK(s.grid().grid_template_columns.tracks[1].size.kind == GridTrackSize::FLEX);
+	CHECK(s.grid().grid_template_columns.tracks[3].size.kind == GridTrackSize::MINMAX);
+	CHECK(s.grid().grid_template_columns.tracks[3].size.max_is_fr);
+	REQUIRE(s.grid().grid_template_rows.repeats.size() == 1);
+	CHECK(s.grid().grid_template_rows.repeats[0].kind == GridRepeat::AUTO_FILL);
+	CHECK(s.grid().grid_template_areas.rows == 2);
+	CHECK(s.grid().grid_template_areas.columns == 2);
+	CHECK(s.grid().grid_template_areas.cells[2] == StringName("m"));
 	CHECK(s.grid_row_start.kind == GridLine::LINE);
 	CHECK(s.grid_row_start.value == 1);
 	CHECK(s.grid_column_start.value == 2);
 	CHECK(s.grid_row_end.kind == GridLine::SPAN);
 	CHECK(s.grid_row_end.value == 2);
 	CHECK(s.grid_column_end.kind == GridLine::AUTO);
-	CHECK(s.grid_auto_flow == (GRID_AUTO_FLOW_COLUMN | GRID_AUTO_FLOW_DENSE));
-	CHECK(s.grid_auto_rows.size() == 2);
+	CHECK(s.grid().grid_auto_flow == (GRID_AUTO_FLOW_COLUMN | GRID_AUTO_FLOW_DENSE));
+	CHECK(s.grid().grid_auto_rows.size() == 2);
 }
 
 TEST_CASE("[HtmlUI][Style] media queries") {

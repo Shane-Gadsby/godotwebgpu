@@ -46,8 +46,9 @@ namespace HtmlUI {
 // of everything the glyph depends on (the font's bytes, its face, variation, embolden, transform, hinting, the MSDF size and range, the
 // engine build), so another font, setting or build never reads it, and files of other builds are removed when a new one is written.
 //
-// Writing is spread over frames (task 806): one frame takes a face's glyphs out of the text server, the next ones pack them a
-// chunk at a time, and the last of those puts the whole file in the folder, so a half-written file is never there.
+// Writing is spread over frames (tasks 806 and 822): one frame takes a face's glyphs out of the text server (which hands the atlas
+// pages over without copying them), the next ones pack them a chunk at a time into a file under a temporary name, and the last
+// of those gives the file its name, so a half-written file is never read.
 //
 // The setting `html_ui/text/glyph_cache_folder` names the folder; empty turns the cache off. `user://` on the web is the browser's
 // IndexedDB. A folder in `res://` that an editor run fills and an export includes ships the glyphs with the game (nothing can be written
@@ -64,7 +65,12 @@ public:
 		int64_t restore_usec = 0; // time to read, hash, unpack and put them back
 		int64_t save_usec = 0;
 		int64_t steps = 0; // calls of step(), each of them at most one frame's share of a write
+		int64_t raw_bytes_packed = 0; // the atlas pages and glyph tables packed so far, before compression
 	};
+
+	// The most one zstd frame of a file holds, unpacked: what one step packs when it has no time to spare. An atlas page is
+	// many times this.
+	static constexpr int64_t CHUNK_BYTES = 64 * 1024;
 
 	// Every cache of the MSDF font p_font (a FontFile; others have no data to key a file on) that has not been looked at yet: its glyphs are put back from
 	// the folder's file when there is one. Cheap when nothing is new (a count compare), so it is called whenever an MSDF chain is resolved.

@@ -140,13 +140,9 @@ Ref<SceneTransition> SceneTransition::start(SceneTree *p_tree, const Variant &p_
 		t.scene = p_scene;
 		ERR_FAIL_COND_V_MSG(t.scene.is_null(), Ref<SceneTransition>(), "transition_to_scene() needs the path of a scene or a PackedScene.");
 	}
-	if (p_options.has("duration")) {
-		ERR_FAIL_COND_V_MSG(!CanvasItemMotion::parse_time(p_options["duration"], t.cover_time), Ref<SceneTransition>(), "transition_to_scene(): the duration takes seconds (0.3) or a string (\"300ms\").");
-	}
+	ERR_FAIL_COND_V_MSG(!CanvasItemMotion::read_time_option(p_options, "duration", "transition_to_scene()", t.cover_time), Ref<SceneTransition>(), "transition_to_scene(): the duration takes milliseconds (300) or a string (\"0.3s\").");
 	t.uncover_time = t.cover_time;
-	if (p_options.has("uncover_duration")) {
-		ERR_FAIL_COND_V_MSG(!CanvasItemMotion::parse_time(p_options["uncover_duration"], t.uncover_time), Ref<SceneTransition>(), "transition_to_scene(): the uncover_duration takes seconds (0.3) or a string (\"300ms\").");
-	}
+	ERR_FAIL_COND_V_MSG(!CanvasItemMotion::read_time_option(p_options, "uncover_duration", "transition_to_scene()", t.uncover_time), Ref<SceneTransition>(), "transition_to_scene(): the uncover_duration takes milliseconds (300) or a string (\"0.3s\").");
 	ERR_FAIL_COND_V_MSG(p_options.has("easing") && !t.easing.parse(p_options["easing"]), Ref<SceneTransition>(), vformat("transition_to_scene(): \"%s\" is not an easing.", p_options["easing"]));
 	t.unpause = p_options.get("unpause", false);
 	t.show_progress = p_options.get("show_progress", false);

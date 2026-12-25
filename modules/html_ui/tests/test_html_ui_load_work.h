@@ -521,7 +521,8 @@ TEST_CASE("[HtmlUI][LoadWork][StyleSize] a computed style is half of what it was
 	print_line(vformat("STYLESIZE 400 distinct styles: %d bytes kept for %d elements (%d a element), %d unique styles of %d instances", distinct_bytes, (int64_t)distinct_elements, distinct_bytes / MAX(distinct_elements, 1), distinct_counts.unique_styles, distinct_counts.total()));
 	print_line(vformat("STYLESIZE 400 alike: %d bytes kept for %d elements (%d a element), %d unique styles of %d instances", same_bytes, (int64_t)same_elements, same_bytes / MAX(same_elements, 1), same_counts.unique_styles, same_counts.total()));
 	// Before the change: sizeof(ComputedStyle) 6,168 (14,333 bytes an element of the page of distinct styles).
-	CHECK_MESSAGE(sizeof(ComputedStyle) <= 3084, "the computed style carries members that almost no element sets");
+	// Task 683 moved the members few elements set into records of the ones set together (3,080 bytes before).
+	CHECK_MESSAGE(sizeof(ComputedStyle) <= 1696, "the computed style carries members that almost no element sets");
 }
 
 // Task 682: the anonymous boxes made one after another under a parent share one style (they were a heap style each).

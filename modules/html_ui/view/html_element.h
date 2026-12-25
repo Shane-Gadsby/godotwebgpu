@@ -57,6 +57,7 @@ class HtmlElement : public RefCounted {
 	uint32_t generation = 0;
 	uint32_t epoch = 0;
 
+	static bool _mod_on_game_element(const HtmlView &p_view, HtmlUI::NodeId p_node);
 	HtmlView *_view() const; // nullptr when the view or the element is gone
 	Ref<HtmlElement> _wrap(HtmlUI::NodeId p_node) const;
 	void _warn_dead_write(const char *p_method) const; // a write on a handle whose element is gone: said once (task 650)

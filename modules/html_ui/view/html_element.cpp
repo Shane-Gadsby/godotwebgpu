@@ -36,6 +36,7 @@
 #include "html_api_check.h"
 #include "html_css.h"
 #include "html_event.h"
+#include "html_mods_sandbox.h"
 #include "html_parser_decl.h"
 #include "html_view.h"
 
@@ -132,9 +133,51 @@ String HtmlElement::get_attribute(const String &p_name) const {
 	return v ? *v : String();
 }
 
+// Expands the components in markup just written. What the game's own code writes into a mod's page is not the mod's markup.
+static void expand_written(HtmlView &p_view, ViewComponents &p_components, NodeId p_node) {
+	const bool host = !ModSandbox::is_running_mod_code();
+	if (host) {
+		p_components.begin_host_write();
+	}
+	p_components.expand_subtree(p_view, p_node);
+	if (host) {
+		p_components.end_host_write();
+	}
+}
+
+// What a mod's sandboxed script writes as HTML is inert outside the mod's own page, like its templates (Node::inert).
+static void mark_mod_markup(HtmlView &p_view, const Vector<NodeId> &p_roots) {
+	if (!p_view.get_mod_page().is_empty() || !ModSandbox::is_running_mod_code()) {
+		return;
+	}
+	Dom &dom = p_view.get_dom();
+	for (const NodeId root : p_roots) {
+		for (NodeId n = root; n != INVALID_NODE; n = dom.next_in_tree_order(n, root)) {
+			dom.get_mut(n).inert = true;
+		}
+	}
+}
+
+// A mod's sandboxed script writing on an element the game wrote, on a page that is not the mod's.
+bool HtmlElement::_mod_on_game_element(const HtmlView &p_view, NodeId p_node) {
+	return p_view.get_mod_page().is_empty() && !p_view.dom.get(p_node).inert && ModSandbox::is_running_mod_code();
+}
+
 void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
 	ELEMENT_VIEW_QUIET();
 	const StringName name(normalize_attribute_name(p_name));
+	// A mod's sandboxed script writes no handler, binding or cross-reference on the page's own elements (task 823): the page
+	// would run it as its own markup. add_event_listener() is how a script listens.
+	if (_mod_on_game_element(*view, node)) {
+		const String n = name;
+		// (`id` and `name` are what the game finds its elements by, and `style` can move one over another, task 829.)
+		ERR_FAIL_COND_MSG(n.begins_with("on:") || n.begins_with("bind:") || n == "for" || n == "form" || n == "popovertarget" || n == "href" || n == "id" || n == "name" || n == "style",
+				vformat("A sandboxed mod's script may not set '%s' on an element of the game's page.", n));
+	}
+	if (ModSandbox::is_running_mod_code()) {
+		String why;
+		ERR_FAIL_COND_MSG(!view->components.mod_script_may_set(*view, node, name, why), why);
+	}
 	const String *old_ptr = view->dom.get_attribute(node, name); // components: attribute_changed needs the old value
 	const String old = old_ptr ? *old_ptr : String();
 	const bool had = old_ptr != nullptr;
@@ -149,6 +192,10 @@ void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
 void HtmlElement::remove_attribute(const String &p_name) {
 	ELEMENT_VIEW_QUIET();
 	const StringName name(normalize_attribute_name(p_name));
+	if (ModSandbox::is_running_mod_code()) {
+		String why;
+		ERR_FAIL_COND_MSG(!view->components.mod_script_may_set(*view, node, String(), why), why);
+	}
 	const String *old_ptr = view->dom.get_attribute(node, name);
 	const String old = old_ptr ? *old_ptr : String();
 	view->dom.remove_attribute(node, name);
@@ -267,6 +314,7 @@ void HtmlElement::set_inner_html(const String &p_html) {
 	Vector<NodeId> fresh;
 	const Error err = html_parse_fragment(p_html, view->dom, node, fresh);
 	ERR_FAIL_COND_MSG(err != OK, "Could not parse the HTML fragment.");
+	mark_mod_markup(*view, fresh);
 	NodeId c = view->dom.public_first_child(node);
 	while (c != INVALID_NODE) {
 		const NodeId next = view->dom.public_next_sibling(c);
@@ -278,7 +326,7 @@ void HtmlElement::set_inner_html(const String &p_html) {
 		view->dom.append_child(node, n);
 	}
 	view->note_node_changed(node);
-	view->components.expand_subtree(*view, node); // components
+	expand_written(*view, view->components, node); // components
 	view->bindings.scan(*view, node); // binding
 }
 
@@ -307,6 +355,7 @@ void HtmlElement::insert_adjacent_html(const String &p_position, const String &p
 	}
 	Vector<NodeId> fresh;
 	const Error err = html_parse_fragment(p_html, dom, parent, fresh);
+	mark_mod_markup(*view, fresh);
 	ERR_FAIL_COND_MSG(err != OK, "Could not parse the HTML fragment.");
 	for (const NodeId n : fresh) {
 		if (reference == INVALID_NODE) {
@@ -318,7 +367,7 @@ void HtmlElement::insert_adjacent_html(const String &p_position, const String &p
 	for (const NodeId n : fresh) {
 		view->note_node_changed(n);
 		if (dom.get(n).type == NODE_ELEMENT) {
-			view->components.expand_subtree(*view, n); // components
+			expand_written(*view, view->components, n); // components
 			view->bindings.scan(*view, n); // binding
 		}
 	}
@@ -443,6 +492,7 @@ String HtmlElement::get_selected_text() const {
 void HtmlElement::set_style(const String &p_property, const String &p_value) {
 	ELEMENT_VIEW_QUIET();
 	const StringName name(p_property.begins_with("--") ? p_property : p_property.to_lower()); // a custom property name is case-sensitive
+	ERR_FAIL_COND_MSG(_mod_on_game_element(*view, node), "A sandboxed mod's script may not set the style of an element of the game's page.");
 	bool invalid = false;
 	if (view->style_engine.set_inline_property(view->dom, node, name, p_value, &invalid)) {
 		view->queue_update();
@@ -651,7 +701,7 @@ void HtmlElement::insert_before(const Ref<HtmlElement> &p_child, const Ref<HtmlE
 	}
 	view->element_attached(p_child->node);
 	view->note_node_changed(p_child->node);
-	view->components.expand_subtree(*view, p_child->node); // components
+	expand_written(*view, view->components, p_child->node); // components
 	view->bindings.scan(*view, p_child->node); // binding
 }
 
@@ -669,12 +719,19 @@ static NodeId subtree_first(const Dom &p_dom, NodeId p_root) {
 	return p_dom.next_in_tree_order(p_root, p_root);
 }
 
+// A query from a game element does not go into a confined mod's markup (task 829); one from the mod's component element, from
+// inside it, or by the mod's own script does.
+static bool _skips_mod_markup(const Dom &p_dom, NodeId p_scope) {
+	return !p_dom.get(p_scope).inert && !p_dom.get(p_scope).mod_box && !ModSandbox::is_running_mod_code();
+}
+
 Ref<HtmlElement> HtmlElement::query_selector(const String &p_selectors) const {
 	ELEMENT_VIEW(Ref<HtmlElement>());
 	SelectorList list;
 	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
+	const bool skip_mods = _skips_mod_markup(view->dom, node);
 	for (NodeId n = subtree_first(view->dom, node); n != INVALID_NODE; n = view->dom.next_in_tree_order(n, node)) {
-		if (view->dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, view->dom, n, node)) {
+		if (view->dom.get(n).type == NODE_ELEMENT && !(skip_mods && view->dom.get(n).inert) && css_selector_list_matches(list, view->dom, n, node)) {
 			return _wrap(n);
 		}
 	}
@@ -686,8 +743,9 @@ TypedArray<HtmlElement> HtmlElement::query_selector_all(const String &p_selector
 	ELEMENT_VIEW(result);
 	SelectorList list;
 	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
+	const bool skip_mods = _skips_mod_markup(view->dom, node);
 	for (NodeId n = subtree_first(view->dom, node); n != INVALID_NODE; n = view->dom.next_in_tree_order(n, node)) {
-		if (view->dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, view->dom, n, node)) {
+		if (view->dom.get(n).type == NODE_ELEMENT && !(skip_mods && view->dom.get(n).inert) && css_selector_list_matches(list, view->dom, n, node)) {
 			result.push_back(_wrap(n));
 		}
 	}

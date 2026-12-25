@@ -20,6 +20,7 @@
 			<param index="0" name="css" type="String" />
 			<description>
 				Adds the style sheet [param css], given as text, to the page. It applies after the sheets of the page itself, in the order the strings were added. The text is parsed with the limits of this view. Remove all sheets added this way with [method clear_stylesheet_strings].
+				The view takes this text as the game's own, wherever it was read from, and a sheet can restyle, cover or hide anything in the page. Do not read a mod's [code].css[/code] file and pass it here: use [method HtmlMod.add_style_sheets].
 			</description>
 		</method>
 		<method name="advance_typewriters">
@@ -82,7 +83,7 @@
 		<method name="clear_model_history" experimental="">
 			<return type="void" />
 			<description>
-				Forgets the entries of the model history and takes the model's present state as its start. See [method set_model_history].
+				Forgets the entries of the model history and takes the model's present state as its start. See [member model_history_enabled].
 			</description>
 		</method>
 		<method name="clear_players">
@@ -329,12 +330,6 @@
 				Everything in the page's stylesheets and [code]style[/code] attributes that the engine ignores, one dictionary each: [code]file[/code] (the .css file, or the document for a [code]&lt;style&gt;[/code] element or a style attribute), [code]line[/code] and [code]column[/code] (1-based), [code]kind[/code] ([code]"unknown_property"[/code], [code]"invalid_value"[/code], [code]"invalid_selector"[/code], [code]"unsupported_at_rule"[/code], [code]"unknown_media_feature"[/code] (a [code]@media[/code] condition the engine cannot evaluate, so it is never true), [code]"missing-file"[/code] (a [code]&lt;link rel="stylesheet"&gt;[/code] to a file that does not exist: the page is drawn without it), [code]"remote-file"[/code] (a web address, [code]http:[/code], [code]https:[/code] or [code]//[/code], that a [code]&lt;link&gt;[/code], [code]@import[/code], [code]url()[/code] (a background, border, mask, list, cursor or [code]@font-face[/code] file) or an [code]&lt;img&gt;[/code], [code]&lt;source&gt;[/code], [code]&lt;video&gt;[/code], [code]&lt;audio&gt;[/code] or [code]&lt;input type="image"&gt;[/code] attribute names: nothing is fetched. One entry per address, at the first place found; a [code]data:[/code] URI is fine) or [code]"syntax"[/code]), [code]message[/code], [code]property[/code], [code]value[/code], [code]selector[/code] and [code]severity[/code]. The cascade drops exactly these declarations, so a property that is not listed has an effect. The last entries are the writes of [method HtmlElement.set_style] that were refused (an unknown property or a value that does not parse), at most the last 64, each with [code]"source": "script"[/code] and no line or column (both [code]0[/code]), because no text of the page holds them.
 			</description>
 		</method>
-		<method name="get_debug_draw" qualifiers="const" experimental="">
-			<return type="int" enum="HtmlView.DebugDraw" />
-			<description>
-				Returns the current debug drawing mode. See [method set_debug_draw].
-			</description>
-		</method>
 		<method name="get_default_computed_properties" deprecated="Use [method HtmlElement.get_default_computed_properties] instead.">
 			<return type="PackedStringArray" />
 			<param index="0" name="element" type="HtmlElement" />
@@ -374,6 +369,7 @@
 			<param index="0" name="id" type="String" />
 			<description>
 				Returns the first element with the [code skip-lint]id[/code] attribute [param id], or [code]null[/code] if there is none.
+				Elements from the markup of a confined mod (see [HtmlMod]) are not found. To reach one, call [method HtmlElement.query_selector] on the mod's component element.
 			</description>
 		</method>
 		<method name="get_env_variable" qualifiers="const">
@@ -469,13 +465,7 @@
 			<return type="Dictionary[]" />
 			<param index="0" name="since" type="int" default="0" />
 			<description>
-				The entries of the model history with a [code]seq[/code] above [param since], oldest first. Each is a [Dictionary]: [code]seq[/code] (counts up for the life of the view), [code]kind[/code] (the name of the call: [code]"notify_changed"[/code], [code]"notify_list_changed"[/code], [code]"changed"[/code] or [code]"property_changed"[/code]), [code]detail[/code] (the path, or the property's name), [code]time_ms[/code] since the history was turned on, [code]frame[/code], [code]current[/code] (the model was last put in this entry's state by a step), [code]changes[/code] (the members of the model that differ from before: [code]name[/code], [code]before[/code], [code]after[/code] as text) and [code]bindings[/code] (what the change ran: [code]kind[/code], [code]element[/code] as [code]tag#id.class[/code], [code]expression[/code], [code]where[/code] as [code]file:line[/code], [code]before[/code], [code]after[/code], and [code]wrote[/code], whether the page changed). Empty while the history is off. See [method set_model_history].
-			</description>
-		</method>
-		<method name="get_model_history_cap" qualifiers="const" experimental="">
-			<return type="int" />
-			<description>
-				How many entries the model history keeps (500 unless [method set_model_history_cap] says another number).
+				The entries of the model history with a [code]seq[/code] above [param since], oldest first. Each is a [Dictionary]: [code]seq[/code] (counts up for the life of the view), [code]kind[/code] (the name of the call: [code]"notify_changed"[/code], [code]"notify_list_changed"[/code], [code]"changed"[/code] or [code]"property_changed"[/code]), [code]detail[/code] (the path, or the property's name), [code]time_ms[/code] since the history was turned on, [code]frame[/code], [code]current[/code] (the model was last put in this entry's state by a step), [code]changes[/code] (the members of the model that differ from before: [code]name[/code], [code]before[/code], [code]after[/code] as text) and [code]bindings[/code] (what the change ran: [code]kind[/code], [code]element[/code] as [code]tag#id.class[/code], [code]expression[/code], [code]where[/code] as [code]file:line[/code], [code]before[/code], [code]after[/code], and [code]wrote[/code], whether the page changed). Empty while the history is off. See [member model_history_enabled].
 			</description>
 		</method>
 		<method name="get_model_history_state" qualifiers="const" experimental="">
@@ -653,7 +643,7 @@
 			<return type="Dictionary" />
 			<description>
 				What the last update did, for profiling and the editor's HTML UI debugger tab. The timings of [method get_update_timings] (microseconds: [code]sheets[/code], [code]style[/code], [code]layout[/code], [code]display_list[/code], [code]paint[/code]) and [code]total[/code], and:
-				[code]elements[/code] and [code]boxes[/code] in the DOM and the layout tree; [code]canvas_items[/code] the view's painter has made and [code]recorded_items[/code], [code]kept_items[/code] of the last paint (what was recorded again, what was kept); [code]display_ops[/code] in the display list; [code]restyled_elements[/code] the style engine computed (or shared) in that update; [code]laid_out[/code], [code]full_layout[/code] and [code]relaid_boxes[/code] (the block, flex and grid boxes laid out again, all of them after a full layout); [code skip-lint]painted[/code]; [code]incremental_layouts[/code] and [code]full_layouts[/code] since the view was made; [code]incremental_bails[/code] (the layouts that started as partial ones, gave up and ran over the whole page, since the view was made) and [code]incremental_bail_reasons[/code], a [Dictionary] with a count for each reason (every key is always there): [code]not_retained[/code] (incremental layout is off, there is no layout to patch (the first layout of a page counts here), or it is of other styles), [code]viewport_flows[/code] (the view's size changed on a page with vertical flows, skipped contents or [code]content-visibility: auto[/code]), [code]dead_boxes[/code] (dropped boxes outnumber the live ones, and a full layout compacts them), [code]counters[/code] (CSS counters the partial layout cannot follow), [code]top_layer[/code] (the top layer changed, or the page is in a state its boxes cannot follow), [code]split_groups[/code] (inline elements split around blocks reach across siblings), [code]collapsed_tables[/code] (the page has a table with collapsed borders), [code]no_owner[/code] (a change reaches no box that could be rebuilt alone (the root, or nothing a box stands for)), [code]placed_apart_unconfined[/code] (top layer or anchored boxes, and the change is not confined to parts of the page), [code]top_layer_in_region[/code] (a part to be laid out holds a box of the top layer), [code]anchored_in_region[/code] (it holds an anchored box), [code]anchor_in_region[/code] (it holds the implicit anchor of an anchored box), [code]anchor_index_in_region[/code] (it holds a box an anchored box can be placed by), [code]counters_rebuild[/code] (the rebuilt part brought counters in, or changed what the rest of the page reads of them), [code]new_anchor_positioning[/code] (a new box uses anchor positioning), [code]new_collapsed_table[/code] (a new box is a table with collapsed borders), [code]split_groups_rebuild[/code] (the rebuild made inline elements split around blocks), [code]new_anchor_outside[/code] (a new anchor may be the one an anchored box elsewhere looks for), [code]frame_changed[/code] (a positioned box came or went, or the page's own writing mode changed), [code]positioned_in_frame[/code] (a positioned box inside another positioned box of a vertical flow), [code]relative_in_frame[/code] (a relative offset that applies inside a box of another writing flow), [code]flow_turned[/code] (the page stopped having a vertical flow), [code]soft_abort[/code] (a box sized by its content came out so that another has to be laid out again), [code]placed_apart_not_done[/code] (the parts did not settle on a page with top layer or anchored boxes), [code]summary_guard[/code] (a box answered from a summary was not laid out again (a safety check)); [code]restyled_elements_total[/code] (the elements the style engine computed, all updates) and [code]sheet_rebuilds[/code] (how often the page's style sheets were collected again, each of which restyles every element) since the view was made; [code]soft_region_layouts[/code] and [code]soft_region_climbs[/code] since the view was made (edits that a box sized by its content held, laid out alone with its size, baselines and widths unchanged; and ones that came out another size and went on to the box above); [code]chunks_patched[/code] (elements whose transform alone changed, which the last display list build moved in place instead of recording again), [code]shift_calls_total[/code] and [code]shift_boxes_total[/code] (the moves layout made to place boxes, and the boxes they visited, since the view was made), [code]boxes_built_total[/code] and [code]boxes_dropped_total[/code] (the boxes the builder made, and the ones it made and then dropped, since the view was made), [code]white_space_skipped_total[/code] (white space between tags that got no box at all), [code]geometry_keeps[/code] (elements that kept their boxes when only a size, margin, padding, border width, gap or flex factor changed) and [code]child_batches[/code] (parents whose several changed children were each handled alone), [code]box_slot_bytes[/code] (the memory of the box slots) and [code]dropped_box_lists[/code], [code]update_serial[/code] (counts updates, so a graph can tell a new one from none) and [code]frame_draw_calls[/code] (the whole frame's draw calls, all viewports: the rendering server does not count them per view). The computed styles the view holds, counted: [code]styled_elements[/code] (elements that have one), [code]style_unique[/code] (distinct style objects the elements point at), [code]style_instances[/code] (every [code]ComputedStyle[/code] held: [code]style_slots[/code] in the style table, [code]style_table_copies[/code] the style sharing table keeps and [code]style_animation_bases[/code] animated elements keep) and [code]style_bytes[/code] (their size). With [method set_debug_draw] set to [constant DEBUG_DRAW_OVERDRAW] it also has [code]overdraw_max_layers[/code], [code]overdraw_average_layers[/code], [code]covered_area[/code] and [code]overdrawn_area[/code] (px squared, at 4 px cell resolution).
+				[code]elements[/code] and [code]boxes[/code] in the DOM and the layout tree; [code]canvas_items[/code] the view's painter has made and [code]recorded_items[/code], [code]kept_items[/code] of the last paint (what was recorded again, what was kept); [code]display_ops[/code] in the display list; [code]restyled_elements[/code] the style engine computed (or shared) in that update; [code]laid_out[/code], [code]full_layout[/code] and [code]relaid_boxes[/code] (the block, flex and grid boxes laid out again, all of them after a full layout); [code skip-lint]painted[/code]; [code]incremental_layouts[/code] and [code]full_layouts[/code] since the view was made; [code]incremental_bails[/code] (the layouts that started as partial ones, gave up and ran over the whole page, since the view was made) and [code]incremental_bail_reasons[/code], a [Dictionary] with a count for each reason (every key is always there): [code]not_retained[/code] (incremental layout is off, there is no layout to patch (the first layout of a page counts here), or it is of other styles), [code]viewport_flows[/code] (the view's size changed on a page with vertical flows, skipped contents or [code]content-visibility: auto[/code]), [code]dead_boxes[/code] (dropped boxes outnumber the live ones, and a full layout compacts them), [code]counters[/code] (CSS counters the partial layout cannot follow), [code]top_layer[/code] (the top layer changed, or the page is in a state its boxes cannot follow), [code]split_groups[/code] (inline elements split around blocks reach across siblings), [code]collapsed_tables[/code] (the page has a table with collapsed borders), [code]no_owner[/code] (a change reaches no box that could be rebuilt alone (the root, or nothing a box stands for)), [code]placed_apart_unconfined[/code] (top layer or anchored boxes, and the change is not confined to parts of the page), [code]top_layer_in_region[/code] (a part to be laid out holds a box of the top layer), [code]anchored_in_region[/code] (it holds an anchored box), [code]anchor_in_region[/code] (it holds the implicit anchor of an anchored box), [code]anchor_index_in_region[/code] (it holds a box an anchored box can be placed by), [code]counters_rebuild[/code] (the rebuilt part brought counters in, or changed what the rest of the page reads of them), [code]new_anchor_positioning[/code] (a new box uses anchor positioning), [code]new_collapsed_table[/code] (a new box is a table with collapsed borders), [code]split_groups_rebuild[/code] (the rebuild made inline elements split around blocks), [code]new_anchor_outside[/code] (a new anchor may be the one an anchored box elsewhere looks for), [code]frame_changed[/code] (a positioned box came or went, or the page's own writing mode changed), [code]positioned_in_frame[/code] (a positioned box inside another positioned box of a vertical flow), [code]relative_in_frame[/code] (a relative offset that applies inside a box of another writing flow), [code]flow_turned[/code] (the page stopped having a vertical flow), [code]soft_abort[/code] (a box sized by its content came out so that another has to be laid out again), [code]placed_apart_not_done[/code] (the parts did not settle on a page with top layer or anchored boxes), [code]summary_guard[/code] (a box answered from a summary was not laid out again (a safety check)); [code]restyled_elements_total[/code] (the elements the style engine computed, all updates) and [code]sheet_rebuilds[/code] (how often the page's style sheets were collected again, each of which restyles every element) since the view was made; [code]soft_region_layouts[/code] and [code]soft_region_climbs[/code] since the view was made (edits that a box sized by its content held, laid out alone with its size, baselines and widths unchanged; and ones that came out another size and went on to the box above); [code]chunks_patched[/code] (elements whose transform alone changed, which the last display list build moved in place instead of recording again), [code]shift_calls_total[/code] and [code]shift_boxes_total[/code] (the moves layout made to place boxes, and the boxes they visited, since the view was made), [code]boxes_built_total[/code] and [code]boxes_dropped_total[/code] (the boxes the builder made, and the ones it made and then dropped, since the view was made), [code]white_space_skipped_total[/code] (white space between tags that got no box at all), [code]geometry_keeps[/code] (elements that kept their boxes when only a size, margin, padding, border width, gap or flex factor changed) and [code]child_batches[/code] (parents whose several changed children were each handled alone), [code]box_slot_bytes[/code] (the memory of the box slots) and [code]dropped_box_lists[/code], [code]update_serial[/code] (counts updates, so a graph can tell a new one from none) and [code]frame_draw_calls[/code] (the whole frame's draw calls, all viewports: the rendering server does not count them per view). The computed styles the view holds, counted: [code]styled_elements[/code] (elements that have one), [code]style_unique[/code] (distinct style objects the elements point at), [code]style_instances[/code] (every [code]ComputedStyle[/code] held: [code]style_slots[/code] in the style table, [code]style_table_copies[/code] the style sharing table keeps and [code]style_animation_bases[/code] animated elements keep) and [code]style_bytes[/code] (their size). With [member debug_draw] set to [constant DEBUG_DRAW_OVERDRAW] it also has [code]overdraw_max_layers[/code], [code]overdraw_average_layers[/code], [code]covered_area[/code] and [code]overdrawn_area[/code] (px squared, at 4 px cell resolution).
 			</description>
 		</method>
 		<method name="get_update_timings" qualifiers="const" deprecated="Use [method get_update_stats] instead.">
@@ -718,12 +708,6 @@
 			<return type="bool" />
 			<description>
 				Old name, kept until 2.0.
-			</description>
-		</method>
-		<method name="is_model_history" qualifiers="const" experimental="">
-			<return type="bool" />
-			<description>
-				Whether the model history is on. See [method set_model_history].
 			</description>
 		</method>
 		<method name="is_sound_reduced" qualifiers="const" experimental="">
@@ -825,6 +809,7 @@
 			<param index="0" name="selectors" type="String" />
 			<description>
 				Returns the first element of the page, in document order, that matches the CSS selector [param selectors], or [code]null[/code] if none does. Prints an error and returns [code]null[/code] if [param selectors] is not a valid selector.
+				Elements from the markup of a confined mod (see [HtmlMod]) are not found. To reach them, query from the mod's component element.
 			</description>
 		</method>
 		<method name="query_selector_all">
@@ -832,6 +817,7 @@
 			<param index="0" name="selectors" type="String" />
 			<description>
 				Returns every element of the page that matches the CSS selector [param selectors], in document order, as an [Array] of [HtmlElement]. The array is empty if none match. Prints an error and returns an empty array if [param selectors] is not a valid selector.
+				Elements from the markup of a confined mod (see [HtmlMod]) are not found. To reach them, query from the mod's component element.
 			</description>
 		</method>
 		<method name="register_component" qualifiers="static">
@@ -961,13 +947,6 @@
 				Old name of the setter of [member fit_content].
 			</description>
 		</method>
-		<method name="set_debug_draw" experimental="">
-			<return type="void" />
-			<param index="0" name="mode" type="int" enum="HtmlView.DebugDraw" />
-			<description>
-				Tints what the view paints: [constant DEBUG_DRAW_OVERDRAW] colors every painted area by how many layers cover it, [constant DEBUG_DRAW_PAINT_FLASH] flashes the regions an update recorded again.
-			</description>
-		</method>
 		<method name="set_emoji_font" qualifiers="static" deprecated="Use [method HtmlUI.set_emoji_font] instead.">
 			<return type="void" />
 			<param index="0" name="font" type="Font" />
@@ -1029,20 +1008,6 @@
 			<param index="0" name="enabled" type="bool" />
 			<description>
 				Old name, kept until 2.0.
-			</description>
-		</method>
-		<method name="set_model_history" experimental="">
-			<return type="void" />
-			<param index="0" name="enabled" type="bool" />
-			<description>
-				Turns the model history on or off. While it is on, each [method notify_changed], [method notify_list_changed] and [code]changed[/code] or [code]property_changed(name)[/code] of a model the page reads becomes an entry of [method get_model_history] with the bindings it ran, the members of the model before and after, and the page line of each binding, and [method model_history_step] can put the model back in an earlier state. Turning it on makes the model's present state its start; turning it off forgets the entries. Off by default, and a view with it off pays one test of a pointer on a change. The DevTools [code]ModelHistory[/code] domain and the editor's DevTools for a running game use it. The model's members are those of its script variables whose name does not start with an underscore, or the keys of a [Dictionary] model; a model set on an element of its own is not followed.
-			</description>
-		</method>
-		<method name="set_model_history_cap" experimental="">
-			<return type="void" />
-			<param index="0" name="cap" type="int" />
-			<description>
-				How many entries the model history keeps; the oldest are dropped and the state before the oldest left becomes the start.
 			</description>
 		</method>
 		<method name="set_player_device">
@@ -1155,6 +1120,9 @@
 		<member name="contrast" type="int" setter="set_contrast" getter="get_contrast" enum="HtmlView.ContrastPreference" default="0">
 			What [code]prefers-contrast[/code] answers. [constant CONTRAST_AUTO] asks the project's theme variant first ([member ThemeDB.theme_variant]: [code]high-contrast[/code] or [code]low-contrast[/code] in its name), then the project setting [code]html_ui/accessibility/contrast[/code], then the operating system's "increase contrast" setting (which answers [code]more[/code]). Forced colors answer [code]custom[/code].
 		</member>
+		<member name="debug_draw" type="int" setter="set_debug_draw" getter="get_debug_draw" enum="HtmlView.DebugDraw" experimental="">
+			Tints what the view paints: [constant DEBUG_DRAW_OVERDRAW] colors every painted area by how many layers cover it, [constant DEBUG_DRAW_PAINT_FLASH] flashes the regions an update recorded again.
+		</member>
 		<member name="document" type="HtmlDocument" setter="set_document" getter="get_document">
 			The document to show. Parsed synchronously when set.
 		</member>
@@ -1230,6 +1198,12 @@
 		</member>
 		<member name="model" type="Variant" setter="set_model" getter="get_model">
 			The data the page's [code]bind:*[/code] attributes read: an [Object] (a [Resource] or any script object), a [Dictionary] or an [Array]. A bare name in a binding expression is a property of it ([code]bind:text="player.name"[/code]); methods can be called ([code]bind:text="player.describe()"[/code]). Elements inside a component read the component's script object instead, and an element's [member HtmlElement.model] takes over for its descendants. The bindings are read again when the model is set; after that, announce changes with [method notify_changed]. See "Data binding" in the HTML UI documentation for the attributes.
+		</member>
+		<member name="model_history_cap" type="int" setter="set_model_history_cap" getter="get_model_history_cap" experimental="">
+			How many entries the model history keeps (500 by default); the oldest are dropped and the state before the oldest left becomes the start.
+		</member>
+		<member name="model_history_enabled" type="bool" setter="set_model_history" getter="is_model_history" experimental="">
+			Turns the model history on or off. While it is on, each [method notify_changed], [method notify_list_changed] and [code]changed[/code] or [code]property_changed(name)[/code] of a model the page reads becomes an entry of [method get_model_history] with the bindings it ran, the members of the model before and after, and the page line of each binding, and [method model_history_step] can put the model back in an earlier state. Turning it on makes the model's present state its start; turning it off forgets the entries. Off by default, and a view with it off pays one test of a pointer on a change. The DevTools [code]ModelHistory[/code] domain and the editor's DevTools for a running game use it. The model's members are those of its script variables whose name does not start with an underscore, or the keys of a [Dictionary] model; a model set on an element of its own is not followed.
 		</member>
 		<member name="mouse_passthrough_empty" type="bool" setter="set_mouse_passthrough_empty" getter="is_mouse_passthrough_empty" default="true">
 			When [code]true[/code], points over nothing but a transparent root or body let the mouse through to what is under the view (for HUDs).

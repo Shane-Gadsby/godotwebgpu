@@ -410,7 +410,7 @@ TEST_CASE("[SceneTree][HtmlUI][NewView][.] a frame while ghosts fly") {
 	for (HtmlView *v : views) {
 		Dictionary options;
 		options["from"] = Vector2(100, 300);
-		options["duration"] = 0.7;
+		options["duration"] = 700;
 		options["easing"] = "ease-in-quad";
 		v->call("translate_to", target, options);
 	}

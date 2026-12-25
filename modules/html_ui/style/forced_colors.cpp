@@ -156,7 +156,7 @@ void css_apply_forced_colors(ComputedStyle &s, const ComputedStyle *p_parent, co
 	// Every outline, the focus ring included, is drawn in Highlight (Chrome 159 does so for an author's outline too, not only the ring).
 	s.outline_color = pal.highlight;
 	s.text_decoration_color = s.color;
-	s.text_shadow.clear();
+	s.set_rare(&inherited_text_record::text_shadow, Vector<Shadow>());
 	s.box_shadow.clear();
 }
 

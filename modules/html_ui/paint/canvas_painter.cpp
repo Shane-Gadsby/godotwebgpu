@@ -1214,6 +1214,9 @@ void CanvasPainter::free_resources() {
 	if (material.is_valid()) {
 		rs->free_rid(material);
 	}
+	if (ops_quad_texture.is_valid()) {
+		rs->free_rid(ops_quad_texture);
+	}
 	if (ops_texture.is_valid()) {
 		rs->free_rid(ops_texture);
 	}
@@ -1231,6 +1234,7 @@ void CanvasPainter::free_resources() {
 	mask_material = RID();
 	simple_material = RID();
 	ops_texture = RID();
+	ops_quad_texture = RID();
 	tex_pages = 0;
 	tex_rows = 0;
 }
@@ -1579,6 +1583,17 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 	rows_used_count = 0;
 	Ref<Image> img = Image::create_from_data(width, tex_rows, false, Image::FORMAT_RGBA8, ops_bytes);
 	ops_texture = rs->texture_2d_create(img);
+	// Compatibility only: GL keeps the filter on the texture object. A quad's own texture takes its canvas item's filter (linear,
+	// as a rule) and the `ops` uniform is nearest, so the two changed it back and forth between batches, and some drivers hold the
+	// GPU up at each change (board task 825). The quads draw it through a canvas texture that is nearest too.
+	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+		if (!ops_quad_texture.is_valid()) {
+			ops_quad_texture = rs->canvas_texture_create();
+			rs->canvas_texture_set_texture_filter(ops_quad_texture, RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
+			rs->canvas_texture_set_texture_repeat(ops_quad_texture, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+		}
+		rs->canvas_texture_set_channel(ops_quad_texture, RSE::CANVAS_TEXTURE_CHANNEL_DIFFUSE, ops_texture);
+	}
 	dirty_rows.clear();
 	if (material.is_valid()) {
 		rs->material_set_param(material, "ops", ops_texture);
@@ -1848,7 +1863,7 @@ void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row) {
 	// The engine multiplies this source rectangle (pixels) by 1 / texture size to make the UV the shader reads back as the row
 	// address. Left of 4 * width means "an op": plain draws have UV in [0, 1].
 	const Rect2 src(Vector2(4.0f * width + page * 64, (float)y), Vector2());
-	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(p_item, p_rect, ops_texture, src, Color(1, 1, 1, 1));
+	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(p_item, p_rect, ops_quad_texture.is_valid() ? ops_quad_texture : ops_texture, src, Color(1, 1, 1, 1));
 	if (record_digest) { // not the row: where the data went is the allocator's business
 		cur_digest = hbytes(cur_digest, &p_rect, sizeof(Rect2));
 	}
@@ -3020,7 +3035,7 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 	const float y0 = (slr ? p_frag.rect.position.y + p_frag.rect.size.y : p_frag.rect.position.y);
 	const Vector2i range = TS->shaped_text_get_range(p_frag.shaped);
 	const float letter = p_style ? p_style->letter_spacing : 0.0f;
-	const float word = p_style ? p_style->word_spacing : 0.0f;
+	const float word = p_style ? p_style->inherited_text().word_spacing : 0.0f;
 	// Per glyph: is it upright, and how far does it advance the line.
 	struct Cell {
 		bool upright;
@@ -3246,7 +3261,7 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 }
 
 void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Color &p_color, const GlyphFx *p_fx) {
-	if (!p_style || p_style->text_emphasis_shape == 0 || !p_frag.shaped.is_valid() || p_frag.combined) {
+	if (!p_style || p_style->inherited_text().text_emphasis_shape == 0 || !p_frag.shaped.is_valid() || p_frag.combined) {
 		return;
 	}
 	RenderingServer *rs = RenderingServer::get_singleton();
@@ -3262,7 +3277,7 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 	}
 	// The side the marks go: over a horizontal line, to the right of a vertical one (left with `left`, or in sideways-lr, where over is the left).
 	// the marks sit against the content area, their middle a little into the room beside it (Chrome's measured)
-	const float reach = 0.1f * em * (p_style->text_emphasis_shape == 1 ? 1.0f : 1.9f);
+	const float reach = 0.1f * em * (p_style->inherited_text().text_emphasis_shape == 1 ? 1.0f : 1.9f);
 	float across = 0.0f;
 	if (vertical) {
 		across = p_style->text_emphasis_left ? p_frag.rect.position.x - reach : p_frag.rect.get_end().x + reach;
@@ -3330,8 +3345,8 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 		if (!blank && g.count > 0 && (!p_fx || p_fx[i].visible)) {
 			const float mid = along + dir * adv * 0.5f;
 			const Vector2 c = vertical ? Vector2(across, mid) : Vector2(mid, across);
-			const float filled = p_style->text_emphasis_filled ? 1.0f : 0.0f;
-			switch (p_style->text_emphasis_shape) {
+			const float filled = p_style->inherited_text().text_emphasis_filled ? 1.0f : 0.0f;
+			switch (p_style->inherited_text().text_emphasis_shape) {
 				case 1: { // dot: the sizes are the glyphs' (U+2022 and U+25E6 at half the font size), measured against Chrome
 					const float r = em * 0.079f;
 					if (filled > 0.0f) {
@@ -3359,7 +3374,7 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 					}
 				} break;
 				case 6: { // a string: its first character, in the text's font at half the size (Blink's emphasis mark font)
-					draw_mark_string(p_style->text_emphasis_string, mid, false);
+					draw_mark_string(p_style->inherited_text().text_emphasis_string, mid, false);
 				} break;
 				case 4: { // triangle: the glyph is ▲, pointing up whichever way the text runs
 					const float w = em * 0.211f, h = em * 0.359f;
@@ -3429,8 +3444,8 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 			FontResolver::resolve_msdf(*style);
 		}
 		if (style) {
-			for (int i = style->text_shadow.size() - 1; i >= 0; i--) {
-				const Shadow &sh = style->text_shadow[i];
+			for (int i = style->inherited_text().text_shadow.size() - 1; i >= 0; i--) {
+				const Shadow &sh = style->inherited_text().text_shadow[i];
 				_draw_vertical_text(box, frag, style, run, Vector2(sh.offset_x, sh.offset_y), sh.color, p_op.text_msdf && style, fx_states, !sh.current_color);
 			}
 		}
@@ -3457,7 +3472,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 			cur_digest = hmix(cur_digest, (uint64_t)glyphs[g].font_size);
 		}
 		if (style) {
-			for (const Shadow &sh : style->text_shadow) {
+			for (const Shadow &sh : style->inherited_text().text_shadow) {
 				cur_digest = hshadow(cur_digest, sh);
 			}
 			cur_digest = _hash_decorations(cur_digest, box, style);
@@ -3465,9 +3480,9 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	}
 	// Layout measures letter- and word-spacing itself (inline_layout.cpp keeps the TextServer's spacing at 0), so the glyphs
 	// are given the same spacing here, rounded to whole pixels as the TextServer takes it; the stretch below absorbs the rest.
-	if (style && (style->letter_spacing != 0.0f || style->word_spacing != 0.0f)) {
+	if (style && (style->letter_spacing != 0.0f || style->inherited_text().word_spacing != 0.0f)) {
 		TS->shaped_text_set_spacing(frag.shaped, TextServer::SPACING_GLYPH, (int64_t)Math::round(style->letter_spacing));
-		TS->shaped_text_set_spacing(frag.shaped, TextServer::SPACING_SPACE, (int64_t)Math::round(style->word_spacing));
+		TS->shaped_text_set_spacing(frag.shaped, TextServer::SPACING_SPACE, (int64_t)Math::round(style->inherited_text().word_spacing));
 	}
 	// Layout places text at fractional font sizes by scaling the advances, but the glyphs were shaped at the rounded integer
 	// size: stretch the run horizontally about its origin so it fills the laid-out width exactly (only for the small
@@ -3527,8 +3542,8 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 			shadow_fx.base = base_transform;
 			shadow_fx.all_visible = fx_all_visible;
 		}
-		for (int i = style->text_shadow.size() - 1; i >= 0; i--) {
-			const Shadow &sh = style->text_shadow[i];
+		for (int i = style->inherited_text().text_shadow.size() - 1; i >= 0; i--) {
+			const Shadow &sh = style->inherited_text().text_shadow[i];
 			shadow_fx.alpha_only = !sh.current_color; // a shadow in the text's own colour takes an effect's colour; one of its own colour only its opacity
 			_draw_glyphs(frag.shaped, run, origin + Vector2(sh.offset_x, sh.offset_y), sh.color, msdf, 0.0f, 1.0f, fx_states ? &shadow_fx : nullptr);
 		}
@@ -3799,8 +3814,8 @@ uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 			}
 			if (const ComputedStyle *style = frag.style() ? frag.style() : box.style) {
 				h = hfloat(h, style->letter_spacing);
-				h = hfloat(h, style->word_spacing);
-				for (const Shadow &sh : style->text_shadow) {
+				h = hfloat(h, style->inherited_text().word_spacing);
+				for (const Shadow &sh : style->inherited_text().text_shadow) {
 					h = hshadow(h, sh);
 				}
 				h = _hash_decorations(h, box, style);
@@ -4275,7 +4290,7 @@ bool CanvasPainter::_ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const {
 			}
 			const TextFragment &frag = box.text_fragments[p_op.text_fragment];
 			const ComputedStyle *style = frag.style() ? frag.style() : box.style;
-			if (frag.flow != FRAME_H || !style || !style->text_shadow.is_empty()) {
+			if (frag.flow != FRAME_H || !style || !style->inherited_text().text_shadow.is_empty()) {
 				return false;
 			}
 			r_bounds = frag.rect.grow(2.0f + MAX(Math::abs(p_op.x().text_shift.x), Math::abs(p_op.x().text_shift.y))); // a glyph can reach a little past its line box (and a shadow's copy is moved)
@@ -4368,7 +4383,7 @@ bool CanvasPainter::_plan_key(const PaintOp &p_op, uint64_t &r_key, Rect2 &r_ink
 			ink = ink.grow_individual(side, 1.0f, side, 1.0f);
 			const float shift = MAX(Math::abs(p_op.x().text_shift.x), Math::abs(p_op.x().text_shift.y));
 			Rect2 all = ink.grow(shift);
-			for (const Shadow &sh : style->text_shadow) {
+			for (const Shadow &sh : style->inherited_text().text_shadow) {
 				// (a shadow's blur is not drawn: it is the glyphs again, moved)
 				all = all.merge(Rect2(ink.position + Vector2(sh.offset_x, sh.offset_y), ink.size).grow(shift));
 			}
@@ -5470,7 +5485,7 @@ int CanvasPainter::_wants_ambient(const Node *p_parent, const Spec &p_spec) cons
 		// (twice the coverage on the rim where they overlap). An overflow clip is a clip of each draw in Chrome too.
 		if (op.box != INVALID_BOX && tree && (uint32_t)op.box < tree->boxes.size()) {
 			const Box &box = tree->boxes[op.box];
-			if (box.style && box.style->rare().clip_path.kind != ClipPath::NONE) {
+			if (box.style && box.style->clip().clip_path.kind != ClipPath::NONE) {
 				return 0;
 			}
 		}
@@ -6128,7 +6143,7 @@ void CanvasPainter::_find_square_clips() {
 					if (ok) {
 						const TextFragment &frag = box.text_fragments[op.text_fragment];
 						const ComputedStyle *style = frag.style() ? frag.style() : box.style;
-						ok = frag.flow == FRAME_H && style && style->text_shadow.is_empty();
+						ok = frag.flow == FRAME_H && style && style->inherited_text().text_shadow.is_empty();
 						if (ok) {
 							add(frag.rect.grow(2.0f + MAX(Math::abs(op.x().text_shift.x), Math::abs(op.x().text_shift.y)))); // a glyph can reach a little past its line box
 						}

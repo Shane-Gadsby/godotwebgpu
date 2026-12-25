@@ -76,6 +76,17 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 	};
 
 	bool ended = false;
+	// Safe mode (gdscript_safe_mode.h): `safe_offset` is added to the opcode of every instruction that must go through
+	// the full check, which is all of them unless this generator can vouch for one.
+	int safe_offset = 0;
+	// Set by the compiler just before it writes a call by name or a named access it can vouch for. The next such
+	// instruction uses it up.
+	bool safe_next_proven = false;
+	bool safe_take_proven() {
+		const bool proven = safe_offset && safe_next_proven;
+		safe_next_proven = false;
+		return proven;
+	}
 	GDScriptFunction *function = nullptr;
 
 	Vector<int> opcodes;
@@ -375,12 +386,28 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 		return -1; // Unreachable.
 	}
 
-	void append_opcode(GDScriptFunction::Opcode p_code) {
-		opcodes.push_back(p_code);
+	// What safe mode makes of an opcode nobody vouched for.
+	int safe_opcode(GDScriptFunction::Opcode p_code) const;
+	// A guard before a call or a named access on a base that is only known when it runs.
+	void append_safe_guard(GDScriptFunction::Opcode p_code, const Address &p_base, const StringName &p_name);
+	bool safe_class_constant_is_own(const Address &p_class) const;
+	bool safe_begin_call(GDScriptFunction::Opcode p_code, const Address &p_base, int p_base_address, const StringName &p_function_name);
+	// A jump that goes back (the end of a loop's body, `continue`): where a safe function counts a turn.
+	void append_safe_back_jump() {
+		if (safe_offset) {
+			opcodes.push_back(GDScriptFunction::OPCODE_JUMP + 2 * safe_offset);
+		} else {
+			append_opcode(GDScriptFunction::OPCODE_JUMP);
+		}
 	}
 
-	void append_opcode_and_argcount(GDScriptFunction::Opcode p_code, int p_argument_count) {
-		opcodes.push_back(p_code);
+	// `p_proven`: this generator vouches for the instruction, so a safe function runs it as a normal one does.
+	void append_opcode(GDScriptFunction::Opcode p_code, bool p_proven = false) {
+		opcodes.push_back(p_proven ? int(p_code) : safe_opcode(p_code));
+	}
+
+	void append_opcode_and_argcount(GDScriptFunction::Opcode p_code, int p_argument_count, bool p_proven = false) {
+		opcodes.push_back(p_proven ? int(p_code) : safe_opcode(p_code));
 		opcodes.push_back(p_argument_count);
 		instr_args_max = MAX(instr_args_max, p_argument_count);
 	}
@@ -520,6 +547,12 @@ public:
 	virtual void write_store_named_global(const Address &p_dst, const StringName &p_global) override;
 	virtual void write_cast(const Address &p_target, const Address &p_source, const GDScriptDataType &p_type) override;
 	virtual void write_call(const Address &p_target, const Address &p_base, const StringName &p_function_name, const Vector<Address> &p_arguments) override;
+	virtual void set_next_access_proven() override {
+		if (safe_offset) {
+			safe_next_proven = true;
+		}
+	}
+
 	virtual void write_super_call(const Address &p_target, const StringName &p_function_name, const Vector<Address> &p_arguments) override;
 	virtual void write_call_async(const Address &p_target, const Address &p_base, const StringName &p_function_name, const Vector<Address> &p_arguments) override;
 	virtual void write_call_utility(const Address &p_target, const StringName &p_function, const Vector<Address> &p_arguments) override;

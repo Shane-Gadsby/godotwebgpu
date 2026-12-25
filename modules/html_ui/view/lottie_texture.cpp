@@ -635,6 +635,25 @@ Ref<Image> LottieTexture::get_image() const {
 	return player.get_image()->duplicate();
 }
 
+#ifndef DISABLE_DEPRECATED
+// The old property name, for resources and scripts saved with it. Not a property, so doctool keeps its methods listed.
+bool LottieTexture::_get(const StringName &p_name, Variant &r_ret) const {
+	if (p_name == SNAME("speed")) {
+		r_ret = _deprecated_get_speed();
+		return true;
+	}
+	return false;
+}
+
+bool LottieTexture::_set(const StringName &p_name, const Variant &p_value) {
+	if (p_name == SNAME("speed")) {
+		_deprecated_set_speed(p_value);
+		return true;
+	}
+	return false;
+}
+#endif
+
 void LottieTexture::_bind_methods() {
 	ClassDB::bind_static_method("LottieTexture", D_METHOD("is_supported"), &LottieTexture::is_supported);
 	ClassDB::bind_method(D_METHOD("set_file", "path"), &LottieTexture::set_file);
@@ -720,7 +739,6 @@ void LottieTexture::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_speed", "speed"), &LottieTexture::_deprecated_set_speed);
 	ClassDB::bind_method(D_METHOD("get_speed"), &LottieTexture::_deprecated_get_speed);
 	// The old property, for scenes and resources that name it: its methods have to be bound first.
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "speed", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_speed", "get_speed");
 	ClassDB::bind_method(D_METHOD("seek_frame", "frame"), &LottieTexture::_deprecated_seek_frame);
 	ClassDB::bind_method(D_METHOD("seek_progress", "progress"), &LottieTexture::_deprecated_seek_progress);
 }

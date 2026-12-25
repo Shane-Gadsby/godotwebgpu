@@ -287,14 +287,14 @@ bool HtmlView::_ui_sound(SoundEvent p_event, NodeId p_node, bool p_forced) {
 		return false;
 	}
 	const ComputedStyle *st = _style_of(p_node);
-	if (!st || st->sound[p_event] == StringName()) {
+	if (!st || st->inherited_ui().sound[p_event] == StringName()) {
 		return false;
 	}
-	float pitch = st->sound_pitch_min;
-	if (st->sound_pitch_max > st->sound_pitch_min) {
-		pitch = Math::random(st->sound_pitch_min, st->sound_pitch_max);
+	float pitch = st->inherited_ui().sound_pitch_min;
+	if (st->inherited_ui().sound_pitch_max > st->inherited_ui().sound_pitch_min) {
+		pitch = Math::random(st->inherited_ui().sound_pitch_min, st->inherited_ui().sound_pitch_max);
 	}
-	return _ui_sound_request(String(st->sound[p_event]), p_event, p_node, Math::linear_to_db(MAX(st->sound_volume, 0.0f)), pitch, p_forced);
+	return _ui_sound_request(String(st->inherited_ui().sound[p_event]), p_event, p_node, Math::linear_to_db(MAX(st->inherited_ui().sound_volume, 0.0f)), pitch, p_forced);
 }
 
 bool HtmlView::play_ui_sound(const String &p_sound, float p_volume_db, float p_pitch_scale) {
@@ -328,7 +328,7 @@ NodeId HtmlView::_sound_target(NodeId p_node, SoundEvent p_event) const {
 			return n;
 		}
 		const ComputedStyle *parent_style = node.parent != INVALID_NODE ? _style_of(node.parent) : nullptr;
-		if (!parent_style || st->sound[p_event] != parent_style->sound[p_event]) {
+		if (!parent_style || st->inherited_ui().sound[p_event] != parent_style->inherited_ui().sound[p_event]) {
 			return n; // a rule written for this element
 		}
 	}

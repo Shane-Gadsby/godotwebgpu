@@ -75,6 +75,10 @@ class LottieTexture : public Texture2D {
 
 protected:
 	static void _bind_methods();
+#ifndef DISABLE_DEPRECATED
+	bool _get(const StringName &p_name, Variant &r_ret) const;
+	bool _set(const StringName &p_name, const Variant &p_value);
+#endif
 
 public:
 	LottieTexture();

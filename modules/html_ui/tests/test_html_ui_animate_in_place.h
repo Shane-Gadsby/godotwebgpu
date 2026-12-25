@@ -314,7 +314,7 @@ TEST_CASE("[HtmlUI][AnimateInPlace] a filter coming and going changes the contai
 	p.run({ 1.2, 1.6, 2.0 });
 	p.set_attr("a", "class", "");
 	p.run({ 2.0, 2.3, 2.6, 3.0, 4.0 }); // and back to none: the containing block goes again
-	CHECK(p.fast.style("a").filter.is_empty());
+	CHECK(p.fast.style("a").effects().filter.is_empty());
 }
 
 TEST_CASE("[HtmlUI][AnimateInPlace] transform family, shadows, radii and borders animate the same either way") {

@@ -164,10 +164,10 @@
 		</method>
 		<method name="hit_stop">
 			<return type="void" />
-			<param index="0" name="duration" type="float" default="0.08" />
+			<param index="0" name="duration" type="Variant" default="80" />
 			<param index="1" name="time_scale" type="float" default="0.05" />
 			<description>
-				Almost freezes the game for a moment, to give an impact weight. [param duration] is in real seconds, and [param time_scale] how fast the game runs meanwhile.
+				Almost freezes the game for a moment, to give an impact weight. [param duration] is real time, in milliseconds or as a string such as [code]"0.08s"[/code], and [param time_scale] how fast the game runs meanwhile.
 				[codeblock]
 				func hit(enemy):
 					get_tree().hit_stop()
@@ -280,7 +280,7 @@
 				A path loads in the background while the screen is being covered. The first frames of the new scene are drawn behind the cover. Until it is uncovered, nothing takes input. It runs in real time, also while the tree is paused.
 				[param options] can have:
 				- [code]effect[/code]: [code]"fade"[/code] (the default), [code]"wipe"[/code] or [code]"circle"[/code].
-				- [code]duration[/code]: in seconds (0.3), or a string such as [code]"300ms"[/code]. [code]uncover_duration[/code] is the same unless given.
+				- [code]duration[/code]: in milliseconds (300), or a string such as [code]"0.3s"[/code]. [code]uncover_duration[/code] is the same unless given.
 				- [code]easing[/code]: as for [method CanvasItem.translate_to].
 				- [code]color[/code]: of the cover. Black by default.
 				- [code]direction[/code]: where a wipe goes, as a [Vector2].

@@ -498,7 +498,7 @@ void GridLayout::build_names() {
 		}
 	}
 	// Implicit named lines from grid-template-areas: `name-start` and `name-end` (CSS Grid 7.3).
-	const GridTemplateAreas &areas = style.grid_template_areas;
+	const GridTemplateAreas &areas = style.grid().grid_template_areas;
 	if (areas.columns > 0 && areas.rows > 0) {
 		HashMap<StringName, Rect2i> rects;
 		for (int r = 0; r < areas.rows; r++) {
@@ -683,9 +683,9 @@ void GridLayout::resolve_axis(const Edge &p_s, const Edge &p_e, int p_ax, bool &
 
 // CSS Grid 8.5: the auto-placement algorithm.
 void GridLayout::place_items() {
-	const int major = (style.grid_auto_flow & GRID_AUTO_FLOW_COLUMN) ? 0 : 1; // the axis the cursor wraps along
+	const int major = (style.grid().grid_auto_flow & GRID_AUTO_FLOW_COLUMN) ? 0 : 1; // the axis the cursor wraps along
 	const int minor = 1 - major;
-	const bool dense = (style.grid_auto_flow & GRID_AUTO_FLOW_DENSE) != 0;
+	const bool dense = (style.grid().grid_auto_flow & GRID_AUTO_FLOW_DENSE) != 0;
 
 	int min_start[2] = { 0, 0 };
 	for (GridItem &it : items) {
@@ -800,7 +800,7 @@ void GridLayout::place_items() {
 
 void GridLayout::build_tracks(int p_ax) {
 	const float basis = content_size[p_ax];
-	const Vector<GridTrackSize> &autos = p_ax == 0 ? style.grid_auto_columns : style.grid_auto_rows;
+	const Vector<GridTrackSize> &autos = p_ax == 0 ? style.grid().grid_auto_columns : style.grid().grid_auto_rows;
 	GridTrackSize default_auto;
 	default_auto.kind = GridTrackSize::LENGTH;
 	default_auto.min = Length::make(Length::AUTO);
@@ -920,7 +920,7 @@ void GridLayout::compute_gutters(int p_ax) {
 void GridLayout::fetch_imports() {
 	for (int ax = 0; ax < 2; ax++) {
 		sub_axis[ax] = false;
-		const GridTrackList &list = ax == 0 ? style.grid_template_columns : style.grid_template_rows;
+		const GridTrackList &list = ax == 0 ? style.grid().grid_template_columns : style.grid().grid_template_rows;
 		if (!list.subgrid) {
 			continue;
 		}
@@ -938,7 +938,7 @@ void GridLayout::prepare() {
 	layout_work().grid_setups++;
 	rtl = style.direction == DIRECTION_RTL;
 	for (int ax = 0; ax < 2; ax++) {
-		const GridTrackList &list = ax == 0 ? style.grid_template_columns : style.grid_template_rows;
+		const GridTrackList &list = ax == 0 ? style.grid().grid_template_columns : style.grid().grid_template_rows;
 		exp[ax] = Expanded();
 		if (sub_axis[ax]) {
 			const SubgridImport &imp = import_[ax];
@@ -968,7 +968,7 @@ void GridLayout::prepare() {
 		expand_template(list, content_size[ax], gap[ax], exp[ax]);
 		explicit_count[ax] = (int)exp[ax].tracks.size();
 	}
-	const GridTemplateAreas &areas = style.grid_template_areas;
+	const GridTemplateAreas &areas = style.grid().grid_template_areas;
 	explicit_count[0] = MAX(explicit_count[0], areas.columns);
 	explicit_count[1] = MAX(explicit_count[1], areas.rows);
 	build_names();
@@ -1012,8 +1012,8 @@ void GridLayout::mark_subgrid_items() {
 		if (b.type != BOX_GRID || !b.style) {
 			continue;
 		}
-		it.sub[0] = b.style->grid_template_columns.subgrid && !style.grid_template_columns.masonry;
-		it.sub[1] = b.style->grid_template_rows.subgrid && !style.grid_template_rows.masonry;
+		it.sub[0] = b.style->grid().grid_template_columns.subgrid && !style.grid().grid_template_columns.masonry;
+		it.sub[1] = b.style->grid().grid_template_rows.subgrid && !style.grid().grid_template_rows.masonry;
 	}
 }
 
@@ -2223,7 +2223,7 @@ void GridLayout::record_used_tracks() {
 	Box &self = e.box(id);
 	for (int ax = 0; ax < 2; ax++) {
 		GridUsedAxis &u = self.rare_mut().grid_used[ax];
-		const GridTrackList &list = ax == 0 ? style.grid_template_columns : style.grid_template_rows;
+		const GridTrackList &list = ax == 0 ? style.grid().grid_template_columns : style.grid().grid_template_rows;
 		if (list.masonry || (list.subgrid && !sub_axis[ax]) || tracks[ax].is_empty()) {
 			u.valid = false;
 			continue;
@@ -2276,7 +2276,7 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 	gap[1] = snap(resolve_px(style.row_gap, cs.content_h));
 	// `grid-template-rows: masonry` (the draft's spelling), or display: grid-lanes with lanes that are columns (the default direction).
 	// grid-lanes-direction: normal takes the direction from the templates: lanes that are rows when only grid-template-rows is given.
-	const bool lanes_rows = style.display_grid_lanes && (style.grid_lanes_direction == 1 || (style.grid_lanes_direction == 0 && !style.grid_template_rows.none && style.grid_template_columns.none));
+	const bool lanes_rows = style.display_grid_lanes && (style.grid().grid_lanes_direction == 1 || (style.grid().grid_lanes_direction == 0 && !style.grid().grid_template_rows.none && style.grid().grid_template_columns.none));
 	const bool lanes = style.display_grid_lanes && !lanes_rows;
 	if (lanes_rows) {
 		if (e.box(id).has_rare()) {
@@ -2285,7 +2285,7 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 		run_masonry_rows(p_cb_h);
 		return;
 	}
-	if (lanes || (style.grid_template_rows.masonry && !style.grid_template_columns.masonry)) {
+	if (lanes || (style.grid().grid_template_rows.masonry && !style.grid().grid_template_columns.masonry)) {
 		if (e.box(id).has_rare()) {
 			e.box(id).rare_mut().grid_used[0].valid = e.box(id).rare_mut().grid_used[1].valid = false;
 		}
@@ -2429,7 +2429,7 @@ void GridLayout::run_masonry(float p_cb_h) {
 	rtl = style.direction == DIRECTION_RTL;
 	exp[0] = Expanded();
 	exp[1] = Expanded();
-	expand_template(style.grid_template_columns, content_size[0], gap[0], exp[0]);
+	expand_template(style.grid().grid_template_columns, content_size[0], gap[0], exp[0]);
 	explicit_count[0] = (int)exp[0].tracks.size();
 	explicit_count[1] = 0;
 	build_names();
@@ -2487,7 +2487,7 @@ void GridLayout::run_masonry(float p_cb_h) {
 		order.push_back(i);
 	}
 	// A percentage is of the content box in the grid axis (the width, for lanes that are columns), `infinite` is a tolerance nothing is outside of.
-	const float tolerance = style.flow_tolerance.kind == Length::FIXED ? MAX(0.0f, resolve_px(style.flow_tolerance, cs.content_w >= 0.0f ? cs.content_w : 0.0f)) : style.font_size;
+	const float tolerance = style.grid().flow_tolerance.kind == Length::FIXED ? MAX(0.0f, resolve_px(style.grid().flow_tolerance, cs.content_w >= 0.0f ? cs.content_w : 0.0f)) : style.font_size;
 	LocalVector<float> top;
 	top.resize(items.size());
 	float tallest = 0.0f;
@@ -2568,7 +2568,7 @@ void GridLayout::run_masonry_rows(float p_cb_h) {
 	rtl = style.direction == DIRECTION_RTL;
 	exp[0] = Expanded();
 	exp[1] = Expanded();
-	expand_template(style.grid_template_rows, content_size[1], gap[1], exp[1]);
+	expand_template(style.grid().grid_template_rows, content_size[1], gap[1], exp[1]);
 	explicit_count[0] = 0;
 	explicit_count[1] = (int)exp[1].tracks.size();
 	build_names();
@@ -2624,7 +2624,7 @@ void GridLayout::run_masonry_rows(float p_cb_h) {
 		running.push_back(0.0f);
 	}
 	// A percentage is of the content box in the grid axis (the height, for lanes that are rows).
-	const float tolerance = style.flow_tolerance.kind == Length::FIXED ? MAX(0.0f, resolve_px(style.flow_tolerance, cs.content_h >= 0.0f ? cs.content_h : 0.0f)) : style.font_size;
+	const float tolerance = style.grid().flow_tolerance.kind == Length::FIXED ? MAX(0.0f, resolve_px(style.grid().flow_tolerance, cs.content_h >= 0.0f ? cs.content_h : 0.0f)) : style.font_size;
 	LocalVector<float> left;
 	left.resize(items.size());
 	int prev_lane = -1;

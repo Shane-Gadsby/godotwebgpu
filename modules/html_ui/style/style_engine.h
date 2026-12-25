@@ -94,6 +94,9 @@ struct StyleSheetEntry {
 	// The @import rules this sheet was pulled in by, outermost first: `@import url(x.css) supports(display: grid) (min-width: 600px)` puts
 	// the sheet's rules in only while both conditions hold, checked each time the index is built (the media one follows the view's size).
 	Vector<const CssRule *> import_rules;
+	// A confined mod's component sheet (task 829): its rules apply inside an element with this tag only, its layer names are its own,
+	// it registers no page-wide property and it cannot move the component's element.
+	StringName confine_tag;
 	// The revision the sheet had when the engine took it (set_sheets()). A CssStyleSheet that is edited parses its text again in
 	// place and frees the old rules, which the index points into: an entry whose revision moved is no longer used until the view hands
 	// the sheets over again (a sheet with revision 0 is not tracked: nothing can edit it from outside).

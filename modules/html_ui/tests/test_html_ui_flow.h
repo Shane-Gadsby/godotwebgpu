@@ -639,7 +639,7 @@ TEST_CASE("[HtmlUI][Flow] inline layout: line breaking") {
 		Doc d;
 		ComputedStyle p = Doc::block();
 		p.width = Length::make_px(120);
-		p.text_indent = Length::make_px(30);
+		p.set_rare(&inherited_text_record::text_indent, Length::make_px(30));
 		NodeId para = d.add(d.body, "p", p);
 		d.text(para, words);
 		d.layout();
