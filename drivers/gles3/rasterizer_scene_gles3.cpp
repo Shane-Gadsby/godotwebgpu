@@ -3227,6 +3227,9 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 	float glow_hdr_bleed_threshold = 1.0;
 	float glow_hdr_bleed_scale = 2.0;
 	float glow_hdr_luminance_cap = 12.0;
+	float glow_strength = 1.0;
+	Vector<float> glow_levels;
+	GLES3::PostEffects::GlowSettings glow_settings;
 	float srgb_white = 1.0;
 	if (p_render_data->environment.is_valid()) {
 		glow_enabled = environment_get_glow_enabled(p_render_data->environment);
@@ -3235,6 +3238,10 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 		glow_hdr_bleed_threshold = environment_get_glow_hdr_bleed_threshold(p_render_data->environment);
 		glow_hdr_bleed_scale = environment_get_glow_hdr_bleed_scale(p_render_data->environment);
 		glow_hdr_luminance_cap = environment_get_glow_hdr_luminance_cap(p_render_data->environment);
+		glow_strength = environment_get_glow_strength(p_render_data->environment);
+		glow_levels = environment_get_glow_levels(p_render_data->environment);
+		glow_settings.blend_mode = environment_get_glow_blend_mode(p_render_data->environment);
+		glow_settings.intensity = glow_settings.blend_mode == RSE::ENV_GLOW_BLEND_MODE_MIX ? environment_get_glow_mix(p_render_data->environment) : glow_intensity;
 		srgb_white = environment_get_white(p_render_data->environment, false, 1.0f);
 	}
 
@@ -3243,6 +3250,20 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 		srgb_white = 1.055 * Math::pow(srgb_white, 1.0f / 2.4f) - 0.055;
 
 		rb->check_glow_buffers();
+
+		RID glow_map = environment_get_glow_map(p_render_data->environment);
+		float glow_map_strength = environment_get_glow_map_strength(p_render_data->environment);
+		GLES3::Texture *map = glow_map.is_valid() && glow_map_strength > 0.001f ? texture_storage->get_texture(glow_map) : nullptr;
+		if (map != nullptr && map->target == GL_TEXTURE_2D) {
+			// Stretched over the screen with linear filtering, as the other renderers sample it.
+			glActiveTexture(GL_TEXTURE0);
+			glBindTexture(GL_TEXTURE_2D, map->tex_id);
+			map->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR);
+			map->gl_set_repeat(RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+			glBindTexture(GL_TEXTURE_2D, 0);
+			glow_settings.map = map->tex_id;
+			glow_settings.map_strength = glow_map_strength;
+		}
 	} else {
 		rb->clear_glow_buffers();
 	}
@@ -3384,8 +3405,10 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 				glow->set_glow_hdr_bleed_threshold(glow_hdr_bleed_threshold);
 				glow->set_glow_hdr_bleed_scale(glow_hdr_bleed_scale);
 				glow->set_glow_hdr_luminance_cap(glow_hdr_luminance_cap);
+				glow->set_glow_strength(glow_strength);
+				glow->set_glow_levels(glow_levels);
 
-				glow->process_glow(color, internal_size, glow_buffers);
+				glow_settings.glow = glow->process_glow(color, internal_size, glow_buffers);
 			}
 
 			_render_light_shafts(p_render_data, color, depth_buffer);
@@ -3393,7 +3416,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 			// Copy color buffer
 			post_effects->post_copy(fbo_rt, target_size, color,
 					depth_buffer, ssao_enabled, ssao_quality, ssao_strength, ssao_radius,
-					internal_size, p_render_data->luminance_multiplier, glow_buffers, glow_intensity,
+					internal_size, p_render_data->luminance_multiplier, glow_enabled ? &glow_settings : nullptr,
 					srgb_white, 0, false, bcs_spec_constants, p_render_data->render_buffers->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
 
 			if (rt_depth_read) {
@@ -3458,20 +3481,22 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 				glow->set_glow_hdr_bleed_threshold(glow_hdr_bleed_threshold);
 				glow->set_glow_hdr_bleed_scale(glow_hdr_bleed_scale);
 				glow->set_glow_hdr_luminance_cap(glow_hdr_luminance_cap);
+				glow->set_glow_strength(glow_strength);
+				glow->set_glow_levels(glow_levels);
 			}
 
 			GLuint write_color = texture_storage->render_target_get_color(render_target);
 
 			for (uint32_t v = 0; v < view_count; v++) {
 				if (glow_enabled) {
-					glow->process_glow(source_color, internal_size, glow_buffers, v, true);
+					glow_settings.glow = glow->process_glow(source_color, internal_size, glow_buffers, v, true);
 				}
 
 				glBindFramebuffer(GL_FRAMEBUFFER, fbos[2]);
 				glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, write_color, 0, v);
 				post_effects->post_copy(fbos[2], target_size, source_color,
 						read_depth, ssao_enabled, ssao_quality, ssao_strength, ssao_radius,
-						internal_size, p_render_data->luminance_multiplier, glow_buffers, glow_intensity,
+						internal_size, p_render_data->luminance_multiplier, glow_enabled ? &glow_settings : nullptr,
 						srgb_white, v, true, bcs_spec_constants, p_render_data->render_buffers->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
 			}
 
