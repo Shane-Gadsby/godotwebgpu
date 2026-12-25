@@ -516,6 +516,12 @@ bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*
 # (~1 min). Run after any change to the Compatibility render targets, render buffers or post chain; --shots <dir> saves the pictures:
 webgpu_tests/gl_buffers/run.sh <webgl template zip> <work dir> [editor]
 
+# Skinned meshes on the Compatibility renderer (task 876): each skinned pose (4 and 8 weights, normal maps with mirrored tangents, no tangents, blend shapes, 2D) equals the
+# same pose skinned in GDScript, and the skinning pass costs 6 GL calls a surface and one skeleton upload a frame (1, 20 and 100
+# characters); real-GPU Chrome, hidden display (~1 min). Run after any change to mesh instances, skeletons or skeleton.glsl;
+# --shots <dir> and --compare <dir> check the pictures against another template's:
+webgpu_tests/gl_skinning/run.sh <webgl template zip> <work dir> [editor]
+
 # 2D GI radiance-cascade probe and cost gate (task 544, TASKS.md 2.93 phase 7): RenderingDevice compute on native Vulkan, the web export
 # and the phone, checked against a brute-force reference; timing through bq:
 webgpu_tests/lighting_2d_gi_probe/run_native.sh  # also run_web.sh --burn 3, run_phone.mjs, run_bench_media.sh
