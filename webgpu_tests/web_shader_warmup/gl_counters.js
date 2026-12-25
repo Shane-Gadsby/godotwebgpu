@@ -135,6 +135,24 @@
 			return real.apply(this, args);
 		};
 	}
+	// Multi-draw calls are on the extension object, not the context (board task 839).
+	const getExtension = p.getExtension;
+	p.getExtension = function (name) {
+		const extension = getExtension.call(this, name);
+		if (name === 'WEBGL_multi_draw' && extension && !extension.__counted) {
+			const gl = this;
+			const real = extension.multiDrawElementsWEBGL;
+			extension.multiDrawElementsWEBGL = function (...args) {
+				const program = current.get(gl);
+				if (program) {
+					drawn.add(program);
+				}
+				return real.apply(this, args);
+			};
+			extension.__counted = true;
+		}
+		return extension;
+	};
 	window.__glNeverDrawn = () => [...linked].filter(([program]) => !drawn.has(program)).map(([, name]) => name);
 	window.__glCounts = () => ({ ...c, liveShaders: c.createShader - c.deleteShader });
 })();

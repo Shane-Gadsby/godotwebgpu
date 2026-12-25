@@ -42,7 +42,7 @@
 #endif
 
 RenderSceneBuffersGLES3::RenderSceneBuffersGLES3() {
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < GLES3::Glow::BUFFER_COUNT; i++) {
 		glow.levels[i].color = 0;
 		glow.levels[i].fbo = 0;
 	}
@@ -603,7 +603,7 @@ void RenderSceneBuffersGLES3::check_glow_buffers() {
 
 	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
 	Size2i level_size = internal_size;
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < GLES3::Glow::BUFFER_COUNT; i++) {
 		level_size = Size2i(level_size.x >> 1, level_size.y >> 1).maxi(4);
 
 		glow.levels[i].size = level_size;
@@ -644,7 +644,7 @@ void RenderSceneBuffersGLES3::check_glow_buffers() {
 }
 
 void RenderSceneBuffersGLES3::clear_glow_buffers() {
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < GLES3::Glow::BUFFER_COUNT; i++) {
 		if (glow.levels[i].fbo != 0) {
 			glDeleteFramebuffers(1, &glow.levels[i].fbo);
 			glow.levels[i].fbo = 0;

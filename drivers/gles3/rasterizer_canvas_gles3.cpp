@@ -36,6 +36,7 @@
 #include "core/config/project_settings.h"
 #include "core/math/geometry_2d.h"
 #include "core/math/transform_interpolator.h"
+#include "core/os/os.h"
 #include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/config.h"
 #include "drivers/gles3/storage/mesh_storage.h"
@@ -446,7 +447,53 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 	state.last_item_index = 0;
 
+	// GODOT_NO_CANVAS_GROUP_RUNS=1 draws every group on its own (A/B measurements, bisecting), as in the RenderingDevice renderer.
+	static const bool group_runs = OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_RUNS").is_empty();
+
 	while (ci) {
+		if (group_runs && ci->canvas_group_owner != nullptr && canvas_group_owner == nullptr) {
+			// Groups that are apart from each other draw their children into the back buffer in one pass and put their pictures on
+			// the target in one pass, instead of a pass each (a page of opacity groups or rounded clips, HTML UI).
+			Item *run_last = nullptr;
+			if (_plan_canvas_group_run(ci, run_last) >= 2) {
+				if (update_skeletons) {
+					mesh_storage->update_mesh_instances();
+					update_skeletons = false;
+				}
+				_render_items(p_to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, false, r_render_info, material_screen_texture_mipmaps_cached || group_mipmaps);
+				group_mipmaps = false;
+
+				// The clears come first: a copy for a clip-only group then fills its own rectangle, which no other group's meets.
+				for (const Rect2i &rect : group_run_clears) {
+					texture_storage->render_target_clear_back_buffer(p_to_render_target, rect, Color(0, 0, 0, 0));
+				}
+				for (const Rect2i &rect : group_run_copies) {
+					texture_storage->render_target_copy_to_back_buffer(p_to_render_target, rect, false);
+				}
+				item_count = 0;
+				for (Item *child : group_run_children) {
+					child->canvas_group_owner = nullptr; // must be cleared
+					child->use_canvas_group = false;
+					items[item_count++] = child;
+				}
+				_render_items(p_to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, true, r_render_info);
+				item_count = 0;
+				// The groups' own pictures and the items between them wait for the next flush, like any other item.
+				for (Item *item : group_run_screen) {
+					item->canvas_group_owner = nullptr;
+					item->use_canvas_group = item->canvas_group != nullptr; // only the owners of the run's groups are in the list
+					items[item_count++] = item;
+				}
+				backbuffer_cleared = false;
+				if (!run_last->next || item_count >= MAX_RENDER_ITEMS - 2) {
+					_render_items(p_to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, false, r_render_info, material_screen_texture_mipmaps_cached);
+					item_count = 0;
+				}
+				ci = run_last->next;
+				continue;
+			}
+		}
+
 		if (ci->copy_back_buffer && canvas_group_owner == nullptr) {
 			backbuffer_copy = true;
 
@@ -528,7 +575,15 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 						items[item_count++] = ci->canvas_group_owner;
 					}
 				} else if (!backbuffer_cleared) {
-					texture_storage->render_target_clear_back_buffer(p_to_render_target, Rect2i(), Color(0, 0, 0, 0));
+					// A group with no material of its own is drawn by the default group shader, which reads exactly the group's
+					// rectangle, so only that is cleared. A group with a material (a filter, a mask) or blurred mip levels may
+					// read past it.
+					const Item *owner = ci->canvas_group_owner;
+					Rect2i group_rect;
+					if (!owner->material.is_valid() && owner->material_owner == nullptr && !owner->canvas_group->blur_mipmaps && owner->global_rect_cache.has_area()) {
+						group_rect = Rect2i(owner->global_rect_cache).grow(1); // whole pixels: a fractional edge is cleared too
+					}
+					texture_storage->render_target_clear_back_buffer(p_to_render_target, group_rect, Color(0, 0, 0, 0));
 					backbuffer_cleared = true;
 				}
 
@@ -629,6 +684,121 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 	reset_canvas();
 	state.current_data_buffer_index = (state.current_data_buffer_index + 1) % state.canvas_instance_data_buffers.size();
 	state.current_instance_buffer_index = 0;
+}
+
+// Whether an item may be part of a run of canvas groups: nothing of it reads or copies the screen, and nothing of it needs
+// the main loop's own handling.
+bool RasterizerCanvasGLES3::_canvas_group_run_item_ok(const Item *p_item) const {
+	if (p_item->copy_back_buffer || p_item->skeleton.is_valid() || p_item->vp_render || p_item->repeat_source || p_item->repeat_source_item) {
+		return false;
+	}
+	const RID material = p_item->material_owner == nullptr ? p_item->material : p_item->material_owner->material;
+	if (material.is_valid()) {
+		// The owner of a group of a known sample reach (a filter of the HTML UI) reads the group's picture through its own
+		// material: that is the group's part of the back buffer, not a copy of the screen.
+		const bool reach_owner = p_item->canvas_group != nullptr && p_item->canvas_group->sample_reach >= 0.0f && p_item->material_owner == nullptr;
+		const GLES3::CanvasMaterialData *md = static_cast<GLES3::CanvasMaterialData *>(GLES3::MaterialStorage::get_singleton()->material_get_data(material, RSE::SHADER_CANVAS_ITEM));
+		if (md && md->shader_data->valid && ((md->shader_data->uses_screen_texture && !reach_owner) || md->shader_data->uses_sdf || md->shader_data->uses_time)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// The groups from p_first on that can share one pass into the back buffer and one pass on the target, as
+// group_run_children (drawn into the back buffer), group_run_screen (the groups' pictures and the items between them, drawn on
+// the target in the list's order), and the rectangles to clear (transparent groups) or copy from the target (clip-only groups)
+// first. r_last is the last item taken. Returns the number of groups. A group joins when what it draws and reads meets no other
+// group's; a clip-only one also when no item before it in the run draws where it copies, as the copy is made before them.
+int RasterizerCanvasGLES3::_plan_canvas_group_run(Item *p_first, Item *&r_last) {
+	static constexpr uint32_t MAX_RUN_GROUPS = 256; // bounds the rectangle tests of one run
+	group_run_children.clear();
+	group_run_screen.clear();
+	group_run_clears.clear();
+	group_run_copies.clear();
+	group_run_owns.clear();
+	group_run_reaches.clear();
+	group_run_plain.clear();
+
+	int groups = 0;
+	uint32_t children_end = 0;
+	uint32_t screen_end = 0;
+	Item *owner = nullptr; // of the open group
+	for (Item *c = p_first; c; c = c->next) {
+		if (!_canvas_group_run_item_ok(c) || group_run_children.size() >= MAX_RENDER_ITEMS - 2 || group_run_screen.size() >= MAX_RENDER_ITEMS - 2) {
+			break;
+		}
+		if (owner == nullptr) {
+			Item *o = c->canvas_group_owner;
+			if (o == nullptr) {
+				if (c->canvas_group != nullptr) {
+					break; // an owner outside its group: the main loop skips it
+				}
+				group_run_screen.push_back(c);
+				// An item with a material may move its vertices, so where it draws is not known.
+				group_run_plain.push_back(c->material.is_valid() || c->material_owner != nullptr ? Rect2i(-(1 << 29), -(1 << 29), 1 << 30, 1 << 30) : Rect2i(c->global_rect_cache).grow(2));
+				continue;
+			}
+			const RendererCanvasRender::Item::CanvasGroup *group = o->canvas_group;
+			if (groups >= int(MAX_RUN_GROUPS) || group == nullptr || group->blur_mipmaps || o->material_owner != nullptr || !o->global_rect_cache.has_area() || !_canvas_group_run_item_ok(o)) {
+				break;
+			}
+			const bool clip = group->mode == RSE::CANVAS_GROUP_MODE_CLIP_ONLY;
+			if (!clip && group->mode != RSE::CANVAS_GROUP_MODE_TRANSPARENT) {
+				break; // clip and draw puts its owner on the target before the copy
+			}
+			if (o->material.is_valid() && (clip || group->sample_reach < 0.0f)) {
+				break; // it may read anywhere
+			}
+			// What the group draws and reads: its rectangle without the clear margin, which holds nothing and which the
+			// owner's own quad does not reach (a group with a material reads on, up to its sample reach, scaled to global units
+			// and by the diagonal when turned). Neighbouring groups with only margins between them can then share their passes.
+			const Rect2 picture = o->global_rect_cache.grow(-group->clear_margin);
+			Rect2 read = picture;
+			if (!clip && group->sample_reach > 0.0f) {
+				const Transform2D &xf = o->final_transform;
+				float scale = MAX(xf.columns[0].length(), xf.columns[1].length());
+				if (Math::abs(xf.columns[0].y) > 1e-4f * scale || Math::abs(xf.columns[1].x) > 1e-4f * scale) {
+					scale *= Math::SQRT2;
+				}
+				read = picture.grow(group->sample_reach * scale);
+			}
+			const Rect2i own = Rect2i(Point2i(picture.position.floor()), Size2i(picture.get_end().ceil() - picture.position.floor())).grow(1);
+			const Rect2i reach = Rect2i(Point2i(read.position.floor()), Size2i(read.get_end().ceil() - read.position.floor())).grow(1);
+			bool clash = false;
+			for (uint32_t i = 0; i < group_run_owns.size() && !clash; i++) {
+				clash = reach.grow(1).intersects(group_run_owns[i]) || own.grow(1).intersects(group_run_reaches[i]);
+			}
+			for (uint32_t i = 0; clip && i < group_run_plain.size() && !clash; i++) {
+				clash = reach.intersects(group_run_plain[i]);
+			}
+			if (clash) {
+				break;
+			}
+			owner = o;
+			group_run_owns.push_back(own);
+			group_run_reaches.push_back(reach);
+		}
+		if (c == owner) {
+			group_run_screen.push_back(c);
+			LocalVector<Rect2i> &fill = c->canvas_group->mode == RSE::CANVAS_GROUP_MODE_CLIP_ONLY ? group_run_copies : group_run_clears;
+			fill.push_back(group_run_reaches[group_run_reaches.size() - 1]);
+			owner = nullptr;
+			groups++;
+			r_last = c;
+			children_end = group_run_children.size();
+			screen_end = group_run_screen.size();
+		} else {
+			if ((c->canvas_group_owner != nullptr && c->canvas_group_owner != owner) || c->canvas_group != nullptr) {
+				break; // a group inside the open one: the main loop draws this group on its own
+			}
+			group_run_children.push_back(c);
+		}
+	}
+	// The run ends at its last finished group.
+	group_run_children.resize(children_end);
+	group_run_screen.resize(screen_end);
+	return groups;
 }
 
 void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_count, const Transform2D &p_canvas_transform_inverse, Light *p_lights, bool &r_sdf_used, bool p_to_backbuffer, RenderingServerTypes::RenderInfo *r_render_info, bool p_backbuffer_has_mipmaps) {
@@ -873,18 +1043,27 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 			last_blend_color = blend_color;
 		}
 
-		_render_batch(p_lights, i, r_render_info);
+		int polygon_data_f = -1;
+		int polygon_data_u = -1;
+		if (state.canvas_instance_batches[i].command_type == Item::Command::TYPE_POLYGON) {
+			polygon_data_f = material_storage->shaders.canvas_shader.version_get_uniform(CanvasShaderGLES3::POLYGON_DATA_F, shader_version, variant, specialization);
+			polygon_data_u = material_storage->shaders.canvas_shader.version_get_uniform(CanvasShaderGLES3::POLYGON_DATA_U, shader_version, variant, specialization);
+		}
+
+		_render_batch(p_lights, i, polygon_data_f, polygon_data_u, r_render_info);
 	}
 
+	glBindVertexArray(0); // A polygon batch leaves its own bound.
 	glDisable(GL_SCISSOR_TEST);
 	state.current_batch_index = 0;
 	state.canvas_instance_batches.clear();
+	state.polygon_draw_data.clear();
 	state.last_item_index += index;
 }
 
 void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_render_target, const Transform2D &p_canvas_transform_inverse, Item *&current_clip, GLES3::CanvasShaderData::BlendMode p_blend_mode, Light *p_lights, uint32_t &r_index, bool &r_batch_broken, bool &r_sdf_used, const Point2 &p_repeat_offset) {
 	RSE::CanvasItemTextureFilter texture_filter = p_item->texture_filter == RSE::CANVAS_ITEM_TEXTURE_FILTER_DEFAULT ? state.default_filter : p_item->texture_filter;
-	const uint64_t specialization_command_mask = ~(CanvasShaderGLES3::USE_NINEPATCH | CanvasShaderGLES3::USE_PRIMITIVE | CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_INSTANCING);
+	const uint64_t specialization_command_mask = ~(CanvasShaderGLES3::USE_NINEPATCH | CanvasShaderGLES3::USE_PRIMITIVE | CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_POLYGON_UNIFORMS | CanvasShaderGLES3::USE_INSTANCING);
 
 	if (texture_filter != state.canvas_instance_batches[state.current_batch_index].filter) {
 		_new_batch(r_batch_broken);
@@ -1161,7 +1340,7 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 				state.canvas_instance_batches[state.current_batch_index].command_type = Item::Command::TYPE_POLYGON;
 				state.canvas_instance_batches[state.current_batch_index].command = c;
 				state.canvas_instance_batches[state.current_batch_index].specialization &= specialization_command_mask;
-				state.canvas_instance_batches[state.current_batch_index].specialization |= CanvasShaderGLES3::USE_ATTRIBUTES;
+				state.canvas_instance_batches[state.current_batch_index].specialization |= CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_POLYGON_UNIFORMS;
 				state.canvas_instance_batches[state.current_batch_index].flags = 0;
 
 				_prepare_canvas_texture(polygon->texture, state.canvas_instance_batches[state.current_batch_index].filter, state.canvas_instance_batches[state.current_batch_index].repeat, r_index, texpixel_size);
@@ -1176,6 +1355,9 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 					state.instance_data_array[r_index].dst_rect[j] = 0;
 					state.instance_data_array[r_index].ninepatch_margins[j] = 0;
 				}
+
+				state.canvas_instance_batches[state.current_batch_index].polygon_data_index = state.polygon_draw_data.size();
+				state.polygon_draw_data.push_back(state.instance_data_array[r_index]);
 
 				_add_to_batch(r_index, r_batch_broken);
 			} break;
@@ -1359,7 +1541,7 @@ _FORCE_INLINE_ static uint32_t _indices_to_primitives(RSE::PrimitiveType p_primi
 	return (p_indices - subtractor[p_primitive]) / divisor[p_primitive];
 }
 
-void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, RenderingServerTypes::RenderInfo *r_render_info) {
+void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int p_polygon_data_f, int p_polygon_data_u, RenderingServerTypes::RenderInfo *r_render_info) {
 	ERR_FAIL_NULL(state.canvas_instance_batches[state.current_batch_index].command);
 
 	// Used by Polygon and Mesh.
@@ -1373,10 +1555,10 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, Ren
 			glBindVertexArray(data.indexed_quad_array);
 			glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index]);
 			uint32_t range_start = state.canvas_instance_batches[p_index].start * sizeof(InstanceData);
-			_enable_attributes(range_start, false);
+			_set_instance_attribute_pointers(range_start, false);
 
+			// The vertex array stays bound for the next batch; `_render_items()` unbinds after the last one.
 			glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr, state.canvas_instance_batches[p_index].instance_count);
-			glBindVertexArray(0);
 
 			if (r_render_info) {
 				r_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += state.canvas_instance_batches[p_index].instance_count;
@@ -1392,26 +1574,25 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, Ren
 			PolygonBuffers *pb = polygon_buffers.polygons.getptr(polygon->polygon.polygon_id);
 			ERR_FAIL_NULL(pb);
 
+			// The vertex array stays bound: whatever draws next binds its own, and `_render_items()` unbinds at its end.
 			glBindVertexArray(pb->vertex_array);
-			glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index]);
 
-			uint32_t range_start = state.canvas_instance_batches[p_index].start * sizeof(InstanceData);
-			_enable_attributes(range_start, false);
-
-			if (pb->color_disabled && pb->color != Color(1.0, 1.0, 1.0, 1.0)) {
-				glVertexAttrib4f(RSE::ARRAY_COLOR, pb->color.r, pb->color.g, pb->color.b, pb->color.a);
+			InstanceData &draw_data = state.polygon_draw_data[state.canvas_instance_batches[p_index].polygon_data_index];
+			if (pb->color_disabled) {
+				// One colour for the whole polygon: the colour attribute keeps its white default and the modulation carries it.
+				draw_data.modulation[0] *= pb->color.r;
+				draw_data.modulation[1] *= pb->color.g;
+				draw_data.modulation[2] *= pb->color.b;
+				draw_data.modulation[3] *= pb->color.a;
 			}
+			glUniform4fv(p_polygon_data_f, 3, draw_data.world);
+			// The last two vectors of the data: two unused words, the flags, the instance uniform offset and the lights.
+			glUniform4uiv(p_polygon_data_u, 2, reinterpret_cast<const GLuint *>(&draw_data.flags) - 2);
 
 			if (pb->index_buffer != 0) {
-				glDrawElementsInstanced(prim[polygon->primitive], pb->count, GL_UNSIGNED_INT, nullptr, 1);
+				glDrawElements(prim[polygon->primitive], pb->count, GL_UNSIGNED_INT, nullptr);
 			} else {
-				glDrawArraysInstanced(prim[polygon->primitive], 0, pb->count, 1);
-			}
-			glBindVertexArray(0);
-
-			if (pb->color_disabled && pb->color != Color(1.0, 1.0, 1.0, 1.0)) {
-				// Reset so this doesn't pollute other draw calls.
-				glVertexAttrib4f(RSE::ARRAY_COLOR, 1.0, 1.0, 1.0, 1.0);
+				glDrawArrays(prim[polygon->primitive], 0, pb->count);
 			}
 
 			if (r_render_info) {
@@ -1425,7 +1606,7 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, Ren
 			glBindVertexArray(data.canvas_quad_array);
 			glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index]);
 			uint32_t range_start = state.canvas_instance_batches[p_index].start * sizeof(InstanceData);
-			_enable_attributes(range_start, true);
+			_set_instance_attribute_pointers(range_start, true);
 
 			const GLenum primitive[5] = { GL_POINTS, GL_POINTS, GL_LINES, GL_TRIANGLES, GL_TRIANGLES };
 			int instance_count = state.canvas_instance_batches[p_index].instance_count;
@@ -1539,7 +1720,8 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, Ren
 				glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index]);
 
 				uint32_t range_start = state.canvas_instance_batches[p_index].start * sizeof(InstanceData);
-				_enable_attributes(range_start, false, instance_count);
+				_enable_instance_attributes(instance_count);
+				_set_instance_attribute_pointers(range_start, false);
 
 				if (index_array_gl != 0) {
 					glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, index_array_gl);
@@ -1654,17 +1836,24 @@ void RasterizerCanvasGLES3::_new_batch(bool &r_batch_broken) {
 	state.canvas_instance_batches.push_back(new_batch);
 }
 
-void RasterizerCanvasGLES3::_enable_attributes(uint32_t p_start, bool p_primitive, uint32_t p_rate) {
-	uint32_t split = p_primitive ? 13 : 14;
-	for (uint32_t i = 8; i < split; i++) {
+// The instance data of a batch is attributes 8 to 15. A quad vertex array has them enabled from the start, so a batch only
+// moves their pointers; a mesh's vertex array is enabled at each draw, with that draw's divisor.
+void RasterizerCanvasGLES3::_enable_instance_attributes(uint32_t p_rate) {
+	for (uint32_t i = 8; i <= 15; i++) {
 		glEnableVertexAttribArray(i);
-		glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, sizeof(InstanceData), CAST_INT_TO_UCHAR_PTR(p_start + (i - 8) * 4 * sizeof(float)));
 		glVertexAttribDivisor(i, p_rate);
 	}
+}
+
+// Points attributes 8 to 15 of the bound vertex array at the instance data from byte `p_start` of the bound buffer: WebGL 2
+// and OpenGL ES 3.0 have no base instance, so this is how a batch says where its instances start.
+void RasterizerCanvasGLES3::_set_instance_attribute_pointers(uint32_t p_start, bool p_primitive) {
+	uint32_t split = p_primitive ? 13 : 14;
+	for (uint32_t i = 8; i < split; i++) {
+		glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, sizeof(InstanceData), CAST_INT_TO_UCHAR_PTR(p_start + (i - 8) * 4 * sizeof(float)));
+	}
 	for (uint32_t i = split; i <= 15; i++) {
-		glEnableVertexAttribArray(i);
 		glVertexAttribIPointer(i, 4, GL_UNSIGNED_INT, sizeof(InstanceData), CAST_INT_TO_UCHAR_PTR(p_start + (i - 8) * 4 * sizeof(float)));
-		glVertexAttribDivisor(i, p_rate);
 	}
 }
 RID RasterizerCanvasGLES3::light_create() {
@@ -2714,6 +2903,7 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 		glBindBuffer(GL_ARRAY_BUFFER, data.canvas_quad_vertices);
 		glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 2, nullptr);
 		glEnableVertexAttribArray(0);
+		_enable_instance_attributes(1);
 		glBindVertexArray(0);
 		glBindBuffer(GL_ARRAY_BUFFER, 0); //unbind
 	}
@@ -2860,6 +3050,7 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 		glGenBuffers(1, &data.indexed_quad_buffer);
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, data.indexed_quad_buffer);
 		glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(uint32_t) * 6, indices, GL_STATIC_DRAW);
+		_enable_instance_attributes(1);
 		glBindVertexArray(0);
 	}
 

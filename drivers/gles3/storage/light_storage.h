@@ -105,6 +105,7 @@ struct LightInstance {
 	uint64_t last_scene_pass = 0;
 	uint64_t last_scene_shadow_pass = 0;
 	uint64_t last_pass = 0;
+	uint64_t view_stamp = 0; // The scene renderer's last view that had this light.
 	uint32_t cull_mask = 0;
 	uint32_t light_directional_index = 0;
 
@@ -177,6 +178,10 @@ struct ReflectionProbeInstance {
 	uint32_t cull_mask = 0;
 
 	Transform3D transform;
+
+	// View space to probe space, for the scene renderer's view `view_stamp`.
+	Transform3D view_matrix;
+	uint64_t view_stamp = 0;
 };
 
 /* LIGHTMAP */
@@ -238,6 +243,7 @@ private:
 	/* REFLECTION PROBE INSTANCE */
 
 	mutable RID_Owner<ReflectionProbeInstance> reflection_probe_instance_owner;
+	uint64_t reflection_probe_list_version = 1;
 
 	/* LIGHTMAP */
 	float lightmap_probe_capture_update_speed = 4;
@@ -617,6 +623,11 @@ public:
 		li->last_pass = p_pass;
 	}
 
+	_FORCE_INLINE_ uint64_t light_instance_get_view_stamp(RID p_light_instance) {
+		LightInstance *li = light_instance_owner.get_or_null(p_light_instance);
+		return li->view_stamp;
+	}
+
 	_FORCE_INLINE_ uint64_t light_instance_get_render_pass(RID p_light_instance) {
 		LightInstance *li = light_instance_owner.get_or_null(p_light_instance);
 		return li->last_pass;
@@ -719,6 +730,18 @@ public:
 	virtual bool reflection_probe_instance_end_render(RID p_instance, RID p_reflection_atlas) override;
 	virtual Ref<RenderSceneBuffers> reflection_probe_atlas_get_render_buffers(RID p_reflection_atlas) override;
 	virtual bool reflection_probe_instance_postprocess_step(RID p_instance) override;
+
+	// Moves on when a probe gains or loses its atlas slot or changes its reflection mask.
+	uint64_t reflection_probe_get_list_version() const { return reflection_probe_list_version; }
+
+	_FORCE_INLINE_ const Transform3D &reflection_probe_instance_get_view_matrix(RID p_instance, uint64_t p_view_stamp, const Transform3D &p_inv_cam_transform) {
+		ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_instance);
+		if (rpi->view_stamp != p_view_stamp) {
+			rpi->view_matrix = (p_inv_cam_transform * rpi->transform).affine_inverse();
+			rpi->view_stamp = p_view_stamp;
+		}
+		return rpi->view_matrix;
+	}
 
 	_FORCE_INLINE_ RID reflection_probe_instance_get_probe(RID p_instance) {
 		ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_instance);

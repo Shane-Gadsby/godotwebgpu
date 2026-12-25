@@ -40,6 +40,7 @@
 #include "drivers/gles3/effects/light_shafts.h"
 #include "drivers/gles3/storage/light_storage.h"
 #include "drivers/gles3/storage/material_storage.h"
+#include "drivers/gles3/storage/multi_draw_arena.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -335,6 +336,11 @@ private:
 			int32_t shadow_id = -1; // Position in the shadow uniform buffer.
 			RID light_instance_rid;
 			bool is_omni = false;
+			float score = 0.0; // Lower matters more; only set when the passes are capped.
+
+			bool operator<(const LightPass &p_other) const {
+				return score < p_other.score || (score == p_other.score && light_id < p_other.light_id);
+			}
 		};
 
 		LocalVector<LightPass> light_passes;
@@ -351,7 +357,10 @@ private:
 
 		LocalVector<RID> paired_reflection_probes;
 		LocalVector<RID> reflection_probe_rid_cache;
-		LocalVector<Transform3D> reflection_probes_local_transform_cache;
+		// What the lists above were built from; 0 after new pairs.
+		uint64_t light_list_version = 0;
+		uint64_t probe_list_key = 0;
+		uint32_t probe_list_layer_mask = 0;
 
 		uint32_t decals_count = 0;
 		int32_t decals[MAX_DECAL_CULL];
@@ -685,9 +694,9 @@ private:
 		LightData *area_lights = nullptr;
 		ShadowData *positional_shadows = nullptr;
 
-		InstanceSort<GLES3::LightInstance> *omni_light_sort;
-		InstanceSort<GLES3::LightInstance> *spot_light_sort;
-		InstanceSort<GLES3::LightInstance> *area_light_sort;
+		LocalVector<InstanceSort<GLES3::LightInstance>> omni_light_sort;
+		LocalVector<InstanceSort<GLES3::LightInstance>> spot_light_sort;
+		LocalVector<InstanceSort<GLES3::LightInstance>> area_light_sort;
 		GLuint omni_light_buffer = 0;
 		GLuint spot_light_buffer = 0;
 		GLuint area_light_buffer = 0;
@@ -702,6 +711,19 @@ private:
 		DirectionalShadowData *directional_shadows = nullptr;
 		GLuint directional_shadow_buffer = 0;
 		RSE::ShadowQuality directional_shadow_quality = RSE::ShadowQuality::SHADOW_QUALITY_SOFT_LOW;
+
+		uint64_t view_stamp = 0; // One per _setup_lights() call.
+		uint64_t light_list_version = 1; // Moves on when light_list_signature changes.
+		LocalVector<uint64_t> light_list_signature;
+		LocalVector<uint64_t> light_list_signature_next;
+
+		// The bytes last written to each light and shadow buffer.
+		LocalVector<uint8_t> omni_lights_sent;
+		LocalVector<uint8_t> spot_lights_sent;
+		LocalVector<uint8_t> area_lights_sent;
+		LocalVector<uint8_t> positional_shadows_sent;
+		LocalVector<uint8_t> directional_lights_sent;
+		LocalVector<uint8_t> directional_shadows_sent;
 	} scene_state;
 
 	struct RenderListParameters {
@@ -784,7 +806,9 @@ private:
 
 	void _setup_lights(const RenderDataGLES3 *p_render_data, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_omni_light_count, uint32_t &r_spot_light_count, uint32_t &r_area_light_count, uint32_t &r_directional_shadow_count);
 	void _bind_global_shader_parameters();
+	static bool _uniform_data_changed(LocalVector<uint8_t> &r_sent, const void *p_data, uint32_t p_size);
 	void _setup_environment(const RenderDataGLES3 *p_render_data, bool p_no_fog, const Size2i &p_screen_size, bool p_flip_y, const Color &p_default_bg_color, bool p_pancake_shadows, float p_shadow_bias = 0.0);
+	void _cap_light_passes(GeometryInstanceGLES3 *p_instance);
 	void _fill_render_list(RenderListType p_render_list, const RenderDataGLES3 *p_render_data, PassMode p_pass_mode, bool p_append = false);
 	void _render_shadows(const RenderDataGLES3 *p_render_data, const Size2i &p_viewport_size = Size2i(1, 1));
 	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
@@ -804,6 +828,48 @@ private:
 	uint64_t _get_color_specialization(uint64_t p_base, const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *shader, int32_t pass, int32_t p_light_passes, bool uses_additive_lighting, const RenderDataGLES3 *p_render_data) const;
 	int32_t _get_light_pass_count(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data) const;
 	bool _can_draw_both_passes(const GeometryInstanceSurface *p_surf, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data) const;
+
+
+	// Size of the DrawDataBlock array in scene.glsl: 16000 bytes, within the 16384 every driver gives a uniform block.
+	static constexpr uint32_t MULTI_DRAW_MAX_DRAWS = 200;
+	static constexpr GLuint MULTI_DRAW_UNIFORM_LOCATION = 17;
+
+	struct MultiDrawData {
+		float world_rows[12];
+		float compressed_aabb_position[4];
+		float compressed_aabb_size[4];
+	};
+
+	struct MultiDrawBatch {
+		LocalVector<GeometryInstanceSurface *> elements;
+		LocalVector<GLsizei> counts;
+		LocalVector<const void *> offsets;
+		LocalVector<MultiDrawData> draws;
+
+		void clear() {
+			elements.clear();
+			counts.clear();
+			offsets.clear();
+			draws.clear();
+		}
+	};
+
+	// One batch per vertex stream and cull mode.
+	MultiDrawBatch multi_draw_batches[GLES3::MultiDrawArena::STREAM_MAX * 3];
+	// The buffers of the last uploads and what each holds. A still scene draws the same batches every frame (one per split
+	// of a directional light, each sorted its own way), so it uploads nothing.
+	struct MultiDrawBuffer {
+		GLuint ubo = 0;
+		LocalVector<MultiDrawData> contents;
+	};
+	MultiDrawBuffer multi_draw_buffers[16];
+	uint32_t multi_draw_next_buffer = 0;
+
+	void _bind_multi_draw_buffer(const MultiDrawData *p_draws, uint32_t p_count);
+
+	RSE::CullMode _get_surface_cull_mode(const GeometryInstanceSurface *p_surf, const GLES3::SceneShaderData *p_shader, bool p_force_double_sided, bool p_reverse_cull) const;
+	void _collect_shadow_multi_draws(const RenderDataGLES3 *p_render_data, bool p_reverse_cull);
+	void _render_shadow_multi_draws(uint64_t p_spec_constants, RenderingServerTypes::RenderInfo *p_render_info);
 
 	template <PassMode p_pass_mode>
 	_FORCE_INLINE_ void _render_list_template(RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element, bool p_alpha_pass = false);

@@ -83,9 +83,28 @@ Glow::~Glow() {
 	singleton = nullptr;
 }
 
-void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level *p_glow_buffers, uint32_t p_view, bool p_use_multiview) {
-	ERR_FAIL_COND(p_source_color == 0);
-	ERR_FAIL_COND(p_glow_buffers[3].color == 0);
+Glow::Result Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level *p_glow_buffers, uint32_t p_view, bool p_use_multiview) {
+	Result result;
+	ERR_FAIL_COND_V(p_source_color == 0, result);
+	ERR_FAIL_COND_V(p_glow_buffers[BUFFER_COUNT - 1].color == 0, result);
+
+	// Level i lives in buffer i + 1. The chain runs down to the coarsest level that has a weight and back up to the first
+	// (quarter resolution), which is what the post pass samples: passes below it would be drawn for nothing.
+	int last = 1;
+	float weight_sum = 0.0;
+	float weights[BUFFER_COUNT] = {};
+	for (int i = 0; i < RSE::MAX_GLOW_LEVELS; i++) {
+		if (glow_levels[i] <= 0.01f) {
+			continue;
+		}
+		weights[i + 1] = glow_levels[i];
+		weight_sum += glow_levels[i];
+		last = i + 1;
+	}
+	// A level buffer is normalized (often RGB10_A2), so keep the weighted sum inside it and put the factor back in the post pass.
+	const float sum_scale = MAX(1.0f, weight_sum);
+	result.color = p_glow_buffers[1].color;
+	result.scale = last == 1 ? weights[1] : sum_scale;
 
 	// Reset some OpenGL state...
 	glDisable(GL_BLEND);
@@ -107,7 +126,7 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level 
 		bool success = glow.shader.version_bind_shader(glow.shader_version, GlowShaderGLES3::MODE_FILTER, specialization);
 		if (!success) {
 			glBindVertexArray(0);
-			return;
+			return result;
 		}
 
 		glow.shader.version_set_uniform(GlowShaderGLES3::PIXEL_SIZE, 1.0 / p_glow_buffers[0].size.x, 1.0 / p_glow_buffers[0].size.y, glow.shader_version, GlowShaderGLES3::MODE_FILTER, specialization);
@@ -117,6 +136,7 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level 
 		glow.shader.version_set_uniform(GlowShaderGLES3::GLOW_HDR_THRESHOLD, glow_hdr_bleed_threshold, glow.shader_version, GlowShaderGLES3::MODE_FILTER, specialization);
 		glow.shader.version_set_uniform(GlowShaderGLES3::GLOW_HDR_SCALE, glow_hdr_bleed_scale, glow.shader_version, GlowShaderGLES3::MODE_FILTER, specialization);
 		glow.shader.version_set_uniform(GlowShaderGLES3::GLOW_LUMINANCE_CAP, glow_hdr_luminance_cap, glow.shader_version, GlowShaderGLES3::MODE_FILTER, specialization);
+		glow.shader.version_set_uniform(GlowShaderGLES3::GLOW_STRENGTH, glow_strength, glow.shader_version, GlowShaderGLES3::MODE_FILTER, specialization);
 
 		glDrawArrays(GL_TRIANGLES, 0, 3);
 	}
@@ -126,10 +146,12 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level 
 		bool success = glow.shader.version_bind_shader(glow.shader_version, GlowShaderGLES3::MODE_DOWNSAMPLE, 0);
 		if (!success) {
 			glBindVertexArray(0);
-			return;
+			return result;
 		}
 
-		for (int i = 1; i < 4; i++) {
+		glow.shader.version_set_uniform(GlowShaderGLES3::GLOW_STRENGTH, glow_strength, glow.shader_version, GlowShaderGLES3::MODE_DOWNSAMPLE);
+
+		for (int i = 1; i <= last; i++) {
 			glBindFramebuffer(GL_FRAMEBUFFER, p_glow_buffers[i].fbo);
 			glViewport(0, 0, p_glow_buffers[i].size.x, p_glow_buffers[i].size.y);
 
@@ -142,22 +164,31 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level 
 		}
 	}
 
-	// Now upsample
-	{
+	// Now upsample: each level becomes its own weight times what it holds plus the coarser ones below it.
+	if (last > 1) {
 		bool success = glow.shader.version_bind_shader(glow.shader_version, GlowShaderGLES3::MODE_UPSAMPLE, 0);
 		if (!success) {
 			glBindVertexArray(0);
-			return;
+			return result;
 		}
 
-		for (int i = 2; i >= 0; i--) {
+		// The level's own weight is applied by blending, so reading it back costs no fetch.
+		glEnable(GL_BLEND);
+		glBlendEquation(GL_FUNC_ADD);
+		glBlendFunc(GL_ONE, GL_CONSTANT_COLOR);
+
+		for (int i = last - 1; i >= 1; i--) {
 			glBindFramebuffer(GL_FRAMEBUFFER, p_glow_buffers[i].fbo);
 			glViewport(0, 0, p_glow_buffers[i].size.x, p_glow_buffers[i].size.y);
 
 			glActiveTexture(GL_TEXTURE0);
 			glBindTexture(GL_TEXTURE_2D, p_glow_buffers[i + 1].color);
 
+			const float weight = weights[i] / sum_scale;
+			glBlendColor(weight, weight, weight, weight);
 			glow.shader.version_set_uniform(GlowShaderGLES3::PIXEL_SIZE, 1.0 / p_glow_buffers[i].size.x, 1.0 / p_glow_buffers[i].size.y, glow.shader_version, GlowShaderGLES3::MODE_UPSAMPLE);
+			// The coarsest level has not been weighted yet.
+			glow.shader.version_set_uniform(GlowShaderGLES3::LEVEL_SCALE, i == last - 1 ? weights[last] / sum_scale : 1.0f, glow.shader_version, GlowShaderGLES3::MODE_UPSAMPLE);
 
 			glDrawArrays(GL_TRIANGLES, 0, 3);
 		}
@@ -169,6 +200,8 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level 
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glBindVertexArray(0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+
+	return result;
 }
 
 #endif // GLES3_ENABLED

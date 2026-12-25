@@ -160,6 +160,7 @@ Config::Config() {
 #ifdef WEB_ENABLED
 	// The browser lists what it supports, but a WebGL extension only works once the context has asked for it.
 	parallel_shader_compile_supported = extensions.has("GL_KHR_parallel_shader_compile") && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "KHR_parallel_shader_compile");
+	multi_draw_supported = extensions.has("WEBGL_multi_draw") && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "WEBGL_multi_draw");
 #endif
 
 #ifdef ANDROID_ENABLED
@@ -230,6 +231,7 @@ Config::Config() {
 	max_decals = GLOBAL_GET("rendering/limits/opengl/max_decals");
 	max_renderable_lights = GLOBAL_GET("rendering/limits/opengl/max_renderable_lights");
 	max_lights_per_object = GLOBAL_GET("rendering/limits/opengl/max_lights_per_object");
+	max_shadowed_lights_per_object = GLOBAL_GET("rendering/limits/opengl/max_shadowed_lights_per_object");
 
 	//Adreno 3xx Compatibility
 	const String rendering_device_name = String::utf8((const char *)glGetString(GL_RENDERER));

@@ -40,16 +40,19 @@ uniform float glow_bloom;
 uniform float glow_hdr_threshold;
 uniform float glow_hdr_scale;
 uniform float glow_luminance_cap;
+uniform float glow_strength;
 #endif // MODE_FILTER
 
 #ifdef MODE_DOWNSAMPLE
 uniform sampler2D source_color; // texunit:0
 uniform vec2 pixel_size;
+uniform float glow_strength;
 #endif // MODE_DOWNSAMPLE
 
 #ifdef MODE_UPSAMPLE
 uniform sampler2D source_color; // texunit:0
 uniform vec2 pixel_size;
+uniform float level_scale;
 #endif // MODE_UPSAMPLE
 
 in vec2 uv_interp;
@@ -83,7 +86,7 @@ void main() {
 
 	color = min(color * feedback, vec3(glow_luminance_cap));
 
-	frag_color = vec4(luminance_multiplier * color, 1.0);
+	frag_color = vec4(luminance_multiplier * color * glow_strength, 1.0);
 #endif // MODE_FILTER
 
 #ifdef MODE_DOWNSAMPLE
@@ -93,7 +96,7 @@ void main() {
 	color += textureLod(source_color, uv_interp + half_pixel, 0.0);
 	color += textureLod(source_color, uv_interp - vec2(half_pixel.x, -half_pixel.y), 0.0);
 	color += textureLod(source_color, uv_interp + vec2(half_pixel.x, -half_pixel.y), 0.0);
-	frag_color = color / 8.0;
+	frag_color = color * (glow_strength / 8.0);
 #endif // MODE_DOWNSAMPLE
 
 #ifdef MODE_UPSAMPLE
@@ -108,6 +111,6 @@ void main() {
 	color += textureLod(source_color, uv_interp + vec2(0.0, -half_pixel.y * 2.0), 0.0);
 	color += textureLod(source_color, uv_interp + vec2(-half_pixel.x, -half_pixel.y), 0.0) * 2.0;
 
-	frag_color = color / 12.0;
+	frag_color = color * (level_scale / 12.0);
 #endif // MODE_UPSAMPLE
 }
