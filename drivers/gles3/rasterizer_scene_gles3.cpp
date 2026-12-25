@@ -1903,7 +1903,8 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 				}
 
 				// If a DirectionalLight has shadows, we will add it to the end of the array and work in.
-				bool has_shadow = light_storage->light_has_shadow(base);
+				// Without shadows in this view, its cascades and the atlas are another view's.
+				bool has_shadow = p_using_shadows && light_storage->light_has_shadow(base);
 
 				int index = r_directional_light_count - r_directional_shadow_count;
 
@@ -2050,7 +2051,6 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 		}
 
 		li->last_pass = RSG::rasterizer->get_frame_number();
-		li->view_stamp = scene_state.view_stamp;
 	}
 
 	scene_state.omni_light_sort.sort();
@@ -2097,6 +2097,9 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 		RID base = li->light;
 
 		li->gl_id = index;
+		// Only lights with a place in this view's buffers: the object lists leave the others out, whose gl_id and shadow_id
+		// are an earlier view's.
+		li->view_stamp = scene_state.view_stamp;
 		li->last_pass = RSG::rasterizer->get_frame_number();
 		// Set below only if this view draws a shadow for it: an index left over from an earlier frame would cost a pass.
 		li->shadow_id = -1;
@@ -3038,7 +3041,9 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 
 	texture_storage->update_decal_buffer(p_decals, render_data.cam_transform);
 
-	_setup_lights(&render_data, true, render_data.directional_light_count, render_data.omni_light_count, render_data.spot_light_count, render_data.area_light_count, render_data.directional_shadow_count);
+	// As in the RenderingDevice renderers: a reflection probe draws shadows only when it asks for them.
+	const bool using_shadows = !is_reflection_probe || GLES3::LightStorage::get_singleton()->reflection_probe_renders_shadows(GLES3::LightStorage::get_singleton()->reflection_probe_instance_get_probe(p_reflection_probe));
+	_setup_lights(&render_data, using_shadows, render_data.directional_light_count, render_data.omni_light_count, render_data.spot_light_count, render_data.area_light_count, render_data.directional_shadow_count);
 	_setup_environment(&render_data, is_reflection_probe, screen_size, flip_y, clear_color, false);
 
 	_fill_render_list(RENDER_LIST_OPAQUE, &render_data, PASS_MODE_COLOR);
@@ -4558,12 +4563,6 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 		bool uses_additive_lighting = (light_pass_count + p_render_data->directional_shadow_count) > 0;
 		uses_additive_lighting = uses_additive_lighting && !shader->unshaded;
 
-		// TODOS
-		/*
-		 * Still a bug when atlas space is limited. Somehow need to evict light when it doesn't have a spot on the atlas, current check isn't enough
-		 * Disable depth draw
-		 */
-
 		for (int32_t pass = 0; pass < MAX(1, int32_t(light_pass_count + p_render_data->directional_shadow_count)); pass++) {
 			if (leave_out) {
 				break;
@@ -4624,13 +4623,8 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 					// Enable blending if in opaque pass and not already enabled.
 					scene_state.enable_gl_blend(true);
 				}
-				if (pass < light_pass_count) {
-					RID light_instance_rid = inst->light_passes[pass].light_instance_rid;
-					if (!GLES3::LightStorage::get_singleton()->light_instance_has_shadow_atlas(light_instance_rid, p_render_data->shadow_atlas)) {
-						// Shadow wasn't able to get a spot on the atlas. So skip it.
-						continue;
-					}
-				} else if (pass > 0) {
+				// A light has a pass of its own only when this view gave it a shadow, so the atlas holds it. Never skip pass 0.
+				if (pass > 0 && pass >= light_pass_count) {
 					uint32_t shadow_id = MAX_DIRECTIONAL_LIGHTS - 1 - (pass - light_pass_count);
 					if (inst->uses_lightmap && scene_state.directional_lights[shadow_id].bake_mode == RSE::LIGHT_BAKE_STATIC) {
 						// Skip shadows for static lights on meshes with a lightmap.
@@ -5059,7 +5053,6 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 				if (inst->decals_count > 0) {
 					GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
-					uint64_t current_frame = RSG::rasterizer->get_frame_number();
 					uint32_t decals[2] = { 0xFFFFFFFF, 0xFFFFFFFF };
 
 					uint32_t idx = 0;
@@ -5067,14 +5060,14 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 						uint32_t ofs = idx < 4 ? 0 : 1;
 						uint32_t shift = (idx & 0x3) << 3;
 						uint32_t mask = ~(0xFF << shift);
-						if (texture_storage->get_decal_last_pass(inst->decals[d]) == current_frame) {
+						if (texture_storage->is_decal_in_view(inst->decals[d])) {
 							decals[ofs] &= mask;
 							decals[ofs] |= uint32_t(texture_storage->get_decal_map(inst->decals[d])) << shift;
 							idx++;
 						}
 					}
 
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::DECAL_COUNT, inst->decals_count, shader->version, instance_variant, spec_constants);
+					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::DECAL_COUNT, idx, shader->version, instance_variant, spec_constants);
 					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::DECALS0, decals[0], shader->version, instance_variant, spec_constants);
 					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::DECALS1, decals[1], shader->version, instance_variant, spec_constants);
 
