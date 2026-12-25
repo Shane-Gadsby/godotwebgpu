@@ -1,8 +1,7 @@
 /* clang-format off */
 #[modes]
 
-mode_base_pass =
-mode_blend_pass = #define MODE_BLEND_PASS
+mode_default =
 
 #[specializations]
 
@@ -11,8 +10,8 @@ USE_BLEND_SHAPES = false
 USE_SKELETON = false
 USE_NORMAL = false
 USE_TANGENT = false
-FINAL_PASS = false
 USE_EIGHT_WEIGHTS = false
+USE_WEIGHT_TEXTURE = false
 
 #[vertex]
 
@@ -24,30 +23,14 @@ USE_EIGHT_WEIGHTS = false
 #define VFORMAT vec3
 #endif
 
-// The last pass writes each octahedral normal and tangent as two unorm16, as a static mesh stores them.
-#ifdef FINAL_PASS
-#define OFORMAT uint
-#else
-#define OFORMAT uvec2
-#endif
-
-// These come from the source mesh and the output from previous passes.
+// These come from the source mesh.
 layout(location = 0) in highp VFORMAT in_vertex;
-#ifdef MODE_BLEND_PASS
-#ifdef USE_NORMAL
-layout(location = 1) in highp uvec2 in_normal;
-#endif
-#ifdef USE_TANGENT
-layout(location = 2) in highp uvec2 in_tangent;
-#endif
-#else // MODE_BLEND_PASS
 #ifdef USE_NORMAL
 layout(location = 1) in highp vec2 in_normal;
 #endif
 #ifdef USE_TANGENT
 layout(location = 2) in highp vec2 in_tangent;
 #endif
-#endif // MODE_BLEND_PASS
 
 #ifdef USE_SKELETON
 #ifdef USE_EIGHT_WEIGHTS
@@ -64,29 +47,35 @@ uniform highp sampler2D skeleton_texture; // texunit:0
 uniform highp uint skeleton_texel_offset;
 #endif
 
-/* clang-format on */
-#ifdef MODE_BLEND_PASS
-layout(location = 3) in highp VFORMAT blend_vertex;
-#ifdef USE_NORMAL
-layout(location = 4) in highp vec2 blend_normal;
-#endif
-#ifdef USE_TANGENT
-layout(location = 5) in highp vec2 blend_tangent;
-#endif
-#endif // MODE_BLEND_PASS
+#ifdef USE_BLEND_SHAPES
+// Every shape of the surface. A shape's block holds a texel a vertex (the position's bits, then the normal as a static mesh
+// stores it), followed by the tangents, four vertices to a texel.
+uniform highp usampler2D blend_shape_texture; // texunit:1
+uniform highp uint blend_shape_block;
+uniform highp uint blend_shape_vertex_count;
+uniform highp float blend_base_weight;
+uniform highp uint blend_active_count;
+#define MAX_BLEND_WEIGHT_VECTORS 128
 
+// The shapes with a weight, two to a vector: index, weight, index, weight.
+#ifdef USE_WEIGHT_TEXTURE
+uniform highp sampler2D blend_weight_texture; // texunit:2
+#define SHAPE_PAIR(i) texelFetch(blend_weight_texture, ivec2(int((i) % 256u), int((i) / 256u)), 0)
+#else
+uniform highp vec4 blend_weights[MAX_BLEND_WEIGHT_VECTORS];
+#define SHAPE_PAIR(i) blend_weights[i]
+#endif
+#endif // USE_BLEND_SHAPES
+
+/* clang-format on */
 out highp VFORMAT out_vertex; //tfb:
 
+// Each octahedral normal and tangent is written as two unorm16, as a static mesh stores them.
 #ifdef USE_NORMAL
-flat out highp OFORMAT out_normal; //tfb:USE_NORMAL
+flat out highp uint out_normal; //tfb:USE_NORMAL
 #endif
 #ifdef USE_TANGENT
-flat out highp OFORMAT out_tangent; //tfb:USE_TANGENT
-#endif
-
-#ifdef USE_BLEND_SHAPES
-uniform highp float blend_weight;
-uniform lowp float blend_shape_count;
+flat out highp uint out_tangent; //tfb:USE_TANGENT
 #endif
 
 #ifdef USE_SKELETON
@@ -132,23 +121,6 @@ vec2 tang_to_oct(vec4 base) {
 	return oct;
 }
 
-// Our original input for normals and tangents is 2 16-bit floats.
-// Transform Feedback has to write out 32-bits per channel.
-// Octahedral compression requires normalized vectors, but we need to store
-// non-normalized vectors until the very end.
-// Therefore, we will compress our normals into 16 bits using signed-normalized
-// fixed point precision. This works well, because we know that each normal
-// is no larger than |1| so we can normalize by dividing by the number of blend
-// shapes.
-uvec2 vec4_to_vec2(vec4 p_vec) {
-	return uvec2(packSnorm2x16(p_vec.xy), packSnorm2x16(p_vec.zw));
-}
-
-vec4 vec2_to_vec4(uvec2 p_vec) {
-	return vec4(unpackSnorm2x16(p_vec.x), unpackSnorm2x16(p_vec.y));
-}
-
-#ifdef FINAL_PASS
 uint pack_oct(vec2 oct) {
 	return packUnorm2x16(oct);
 }
@@ -158,24 +130,88 @@ uint pack_oct_tangent(vec2 oct, float binormal_sign) {
 	oct.y = binormal_sign >= 0.0 ? max(oct.y, 32768.0 / 65535.0) : min(oct.y, 32767.0 / 65535.0);
 	return packUnorm2x16(oct);
 }
+
+#ifdef USE_BLEND_SHAPES
+uvec4 shape_texel(uint index) {
+	uint width = uint(textureSize(blend_shape_texture, 0).x);
+	return texelFetch(blend_shape_texture, ivec2(int(index % width), int(index / width)), 0);
+}
+
+// Adds one shape to the sums. They hold the weighted base already.
+void add_blend_shape(uint shape, float weight, inout VFORMAT vertex
+#ifdef USE_NORMAL
+		,
+		inout vec3 normal
 #endif
+#ifdef USE_TANGENT
+		,
+		inout vec3 tangent
+#endif
+) {
+	uint vertex_id = uint(gl_VertexID);
+	uint first = shape * blend_shape_block;
+	uvec4 data = shape_texel(first + vertex_id);
+#ifdef MODE_2D
+	vertex += uintBitsToFloat(data.xy) * weight;
+#else
+	vertex += uintBitsToFloat(data.xyz) * weight;
+#endif
+#ifdef USE_NORMAL
+	normal += oct_to_vec3(unpackUnorm2x16(data.w)) * weight;
+#endif
+#ifdef USE_TANGENT
+	uint packed_tangent = shape_texel(first + blend_shape_vertex_count + vertex_id / 4u)[vertex_id % 4u];
+	tangent += oct_to_tang(unpackUnorm2x16(packed_tangent)).xyz * weight;
+#endif
+}
+#endif // USE_BLEND_SHAPES
 
 void main() {
-#ifdef FINAL_PASS
 	vec2 final_normal = vec2(0.0);
 	vec2 final_tangent = vec2(0.0);
 	float final_binormal_sign = 1.0;
-#endif
-#ifdef MODE_2D
 	out_vertex = in_vertex;
+#ifdef USE_NORMAL
+	final_normal = in_normal;
+#endif
+#ifdef USE_TANGENT
+	final_tangent = in_tangent;
+	final_binormal_sign = in_tangent.y - 0.5;
+#endif
 
 #ifdef USE_BLEND_SHAPES
-#ifdef MODE_BLEND_PASS
-	out_vertex = in_vertex + blend_vertex * blend_weight;
-#else
-	out_vertex = in_vertex * blend_weight;
+	out_vertex *= blend_base_weight;
+#ifdef USE_NORMAL
+	vec3 blended_normal = oct_to_vec3(in_normal) * blend_base_weight;
+#endif
+#ifdef USE_TANGENT
+	vec4 base_tangent = oct_to_tang(in_tangent);
+	vec3 blended_tangent = base_tangent.xyz * blend_base_weight;
+	final_binormal_sign = base_tangent.w;
+#endif
+	for (uint i = 0u; i < blend_active_count; i++) {
+		vec4 pair = SHAPE_PAIR(i / 2u);
+		vec2 shape = (i & 1u) == 0u ? pair.xy : pair.zw;
+		add_blend_shape(uint(shape.x), shape.y, out_vertex
+#ifdef USE_NORMAL
+				,
+				blended_normal
+#endif
+#ifdef USE_TANGENT
+				,
+				blended_tangent
+#endif
+		);
+	}
+#ifdef USE_NORMAL
+	final_normal = vec3_to_oct(normalize(blended_normal));
+#endif
+#ifdef USE_TANGENT
+	final_tangent = tang_to_oct(vec4(normalize(blended_tangent), final_binormal_sign));
 #endif
 #endif // USE_BLEND_SHAPES
+
+#ifdef MODE_2D
 
 #ifdef USE_SKELETON
 
@@ -200,58 +236,6 @@ void main() {
 #endif // USE_SKELETON
 
 #else // MODE_2D
-
-#ifdef USE_BLEND_SHAPES
-#ifdef MODE_BLEND_PASS
-	out_vertex = in_vertex + blend_vertex * blend_weight;
-
-#ifdef USE_NORMAL
-	vec3 normal = vec2_to_vec4(in_normal).xyz * blend_shape_count;
-	vec3 normal_blend = oct_to_vec3(blend_normal) * blend_weight;
-#ifdef FINAL_PASS
-	final_normal = vec3_to_oct(normalize(normal + normal_blend));
-#else
-	out_normal = vec4_to_vec2(vec4(normal + normal_blend, 0.0) / blend_shape_count);
-#endif
-#endif // USE_NORMAL
-
-#ifdef USE_TANGENT
-	vec4 tangent = vec2_to_vec4(in_tangent) * blend_shape_count;
-	vec4 tangent_blend = oct_to_tang(blend_tangent) * blend_weight;
-#ifdef FINAL_PASS
-	final_tangent = tang_to_oct(vec4(normalize(tangent.xyz + tangent_blend.xyz), tangent.w));
-	final_binormal_sign = tangent.w;
-#else
-	out_tangent = vec4_to_vec2(vec4((tangent.xyz + tangent_blend.xyz) / blend_shape_count, tangent.w));
-#endif
-#endif // USE_TANGENT
-
-#else // MODE_BLEND_PASS
-	out_vertex = in_vertex * blend_weight;
-
-#ifdef USE_NORMAL
-	vec3 normal = oct_to_vec3(in_normal);
-	out_normal = vec4_to_vec2(vec4(normal * blend_weight / blend_shape_count, 0.0));
-#endif
-#ifdef USE_TANGENT
-	vec4 tangent = oct_to_tang(in_tangent);
-	out_tangent = vec4_to_vec2(vec4(tangent.rgb * blend_weight / blend_shape_count, tangent.w));
-#endif
-#endif // MODE_BLEND_PASS
-#else // USE_BLEND_SHAPES
-
-	// Make attributes available to the skeleton shader if not written by blend shapes.
-	out_vertex = in_vertex;
-#ifdef FINAL_PASS
-#ifdef USE_NORMAL
-	final_normal = in_normal;
-#endif
-#ifdef USE_TANGENT
-	final_tangent = in_tangent;
-	final_binormal_sign = in_tangent.y - 0.5;
-#endif
-#endif // FINAL_PASS
-#endif // USE_BLEND_SHAPES
 
 #ifdef USE_SKELETON
 
@@ -293,14 +277,12 @@ void main() {
 #endif // USE_SKELETON
 #endif // MODE_2D
 
-#ifdef FINAL_PASS
 #ifdef USE_NORMAL
 	out_normal = pack_oct(final_normal);
 #endif
 #ifdef USE_TANGENT
 	out_tangent = pack_oct_tangent(final_tangent, final_binormal_sign);
 #endif
-#endif // FINAL_PASS
 }
 
 /* clang-format off */
