@@ -1122,6 +1122,64 @@ const GodotDisplay = {
 		GodotEventListeners.add(document, 'webkitfullscreenchange', change_cb, false);
 	},
 
+	/*
+	 * A lost WebGL context (a GPU reset, a phone taking the GPU from a background tab). Nothing is recreated in place: the engine stops
+	 * drawing, the game keeps running (so it can save), and the page reloads once the browser restores the context. It does not reload
+	 * twice within a minute, and not at all if the page cancels the `godot-webgl-context-lost` event or `onWebGLContextLost`
+	 * returns false.
+	 */
+	godot_js_display_context_lost_cb__proxy: 'sync',
+	godot_js_display_context_lost_cb__sig: 'vi',
+	godot_js_display_context_lost_cb: function (callback) {
+		const canvas = GodotConfig.canvas;
+		const func = GodotRuntime.get_func(callback);
+		const key = `godot-webgl-context-lost:${window.location.pathname}`;
+		let reload = false;
+		let alert_timer = 0;
+		GodotEventListeners.add(canvas, 'webglcontextlost', function (ev) {
+			ev.preventDefault(); // Without it the browser never restores the context.
+			func();
+			console.warn('[Godot] The WebGL context was lost, drawing has stopped.'); // eslint-disable-line no-console
+			reload = false;
+			if (!window.dispatchEvent(new CustomEvent('godot-webgl-context-lost', { 'cancelable': true }))) {
+				return;
+			}
+			// Without session storage a reload loop could not be noticed, so there is no automatic reload.
+			let will_reload = false;
+			try {
+				will_reload = Date.now() - Number(window.sessionStorage.getItem(key) || 0) > 60000;
+			} catch (e) {
+				// Storage is blocked.
+			}
+			const hook = GodotConfig.on_webgl_context_lost;
+			if (hook) {
+				reload = hook(will_reload) !== false && will_reload;
+				return;
+			}
+			// A shell that says nothing to the player: tell them, if the page cannot mend itself.
+			reload = will_reload;
+			alert_timer = window.setTimeout(function () {
+				alert('WebGL context lost, please reload the page'); // eslint-disable-line no-alert
+			}, will_reload ? 10000 : 0);
+		}, false);
+		GodotEventListeners.add(canvas, 'webglcontextrestored', function () {
+			if (!reload) {
+				return;
+			}
+			reload = false;
+			window.clearTimeout(alert_timer);
+			try {
+				window.sessionStorage.setItem(key, String(Date.now()));
+			} catch (e) {
+				return;
+			}
+			// A moment for saved files to reach IndexedDB.
+			window.setTimeout(function () {
+				window.location.reload();
+			}, 1000);
+		}, false);
+	},
+
 	godot_js_display_window_blur_cb__proxy: 'sync',
 	godot_js_display_window_blur_cb__sig: 'vi',
 	godot_js_display_window_blur_cb: function (callback) {
@@ -1149,10 +1207,6 @@ const GodotDisplay = {
 	godot_js_display_setup_canvas: function (p_width, p_height, p_fullscreen, p_hidpi) {
 		const canvas = GodotConfig.canvas;
 		GodotEventListeners.add(canvas, 'contextmenu', function (ev) {
-			ev.preventDefault();
-		}, false);
-		GodotEventListeners.add(canvas, 'webglcontextlost', function (ev) {
-			alert('WebGL context lost, please reload the page'); // eslint-disable-line no-alert
 			ev.preventDefault();
 		}, false);
 		GodotDisplayScreen.hidpi = !!p_hidpi;

@@ -70,6 +70,7 @@ const GodotConfig = {
 		on_startup_progress: null,
 		on_print_warning: null,
 		on_shader_extras_request: null,
+		on_webgl_context_lost: null,
 		pid: 0,
 
 		init_config: function (p_opts) {
@@ -88,6 +89,7 @@ const GodotConfig = {
 			GodotConfig.on_startup_progress = p_opts['onStartupProgress'];
 			GodotConfig.on_print_warning = p_opts['onPrintWarning'];
 			GodotConfig.on_shader_extras_request = p_opts['onShaderExtrasRequest'];
+			GodotConfig.on_webgl_context_lost = p_opts['onWebGLContextLost'];
 			if (p_opts['focusCanvas']) {
 				GodotConfig.canvas.focus();
 			}
@@ -110,6 +112,7 @@ const GodotConfig = {
 			GodotConfig.on_startup_progress = null;
 			GodotConfig.on_print_warning = null;
 			GodotConfig.on_shader_extras_request = null;
+			GodotConfig.on_webgl_context_lost = null;
 		},
 	},
 

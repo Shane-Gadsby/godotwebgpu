@@ -45,6 +45,7 @@
 #include "servers/display/native_menu.h"
 #include "servers/rendering/dummy/rasterizer_dummy.h"
 #include "servers/rendering/rendering_device.h"
+#include "servers/rendering/rendering_server.h"
 
 #ifdef PROXY_TO_PTHREAD_ENABLED
 #include "core/object/callable_mp.h"
@@ -902,6 +903,23 @@ int DisplayServerWeb::virtual_keyboard_get_height() const {
 	return godot_js_display_vk_height();
 }
 
+void DisplayServerWeb::context_lost_callback() {
+#ifdef PROXY_TO_PTHREAD_ENABLED
+	if (!Thread::is_main_thread()) {
+		callable_mp_static(DisplayServerWeb::_context_lost_callback).call_deferred();
+		return;
+	}
+#endif
+
+	_context_lost_callback();
+}
+
+// Nothing the renderer made survives a lost context, so drawing stops until the page reloads. The game keeps running.
+void DisplayServerWeb::_context_lost_callback() {
+	get_singleton()->context_lost = true;
+	RenderingServer::get_singleton()->set_render_loop_enabled(false);
+}
+
 void DisplayServerWeb::window_blur_callback() {
 #ifdef PROXY_TO_PTHREAD_ENABLED
 	if (!Thread::is_main_thread()) {
@@ -1206,7 +1224,7 @@ DisplayServerWeb::DisplayServerWeb(const String &p_rendering_driver, DisplayServ
 	// Ensure the canvas ID.
 	godot_js_config_canvas_id_get(canvas_id, 256);
 
-	// Handle contextmenu, webglcontextlost
+	// Handle contextmenu
 	godot_js_display_setup_canvas(p_resolution.x, p_resolution.y, (p_window_mode == DisplayServerEnums::WINDOW_MODE_FULLSCREEN || p_window_mode == DisplayServerEnums::WINDOW_MODE_EXCLUSIVE_FULLSCREEN), OS::get_singleton()->is_hidpi_allowed() ? 1 : 0);
 
 	// Check if it's windows.
@@ -1289,6 +1307,7 @@ DisplayServerWeb::DisplayServerWeb(const String &p_rendering_driver, DisplayServ
 	godot_js_set_ime_cb(&DisplayServerWeb::ime_callback, &DisplayServerWeb::key_callback, key_event.code, key_event.key);
 
 	// JS Display interface (js/libs/library_godot_display.js)
+	godot_js_display_context_lost_cb(&DisplayServerWeb::context_lost_callback);
 	godot_js_display_fullscreen_cb(&DisplayServerWeb::fullscreen_change_callback);
 	godot_js_display_window_blur_cb(&DisplayServerWeb::window_blur_callback);
 	godot_js_display_notification_cb(&DisplayServerWeb::send_window_event_callback,

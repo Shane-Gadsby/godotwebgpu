@@ -489,6 +489,11 @@ webgpu_tests/gl_perf/deferred_compile.sh <webgl template zip> <work dir> [editor
 # picture kept on frames that draw nothing, direct-to-screen viewports; real-GPU Chrome, hidden display (~1 min). --browser firefox, --mutate.
 webgpu_tests/web_present/run.sh <webgl template zip> <work dir> [editor]
 
+# A lost WebGL context in the WebGL 2 export (task 835): no alert, the game keeps running and can save, the page reloads once on
+# restore and draws the same 2D and 3D picture, a second loss offers a button, a cancelled event keeps the page; real-GPU Chrome,
+# hidden display (~1 min).
+webgpu_tests/web_context_lost/run.sh <webgl template zip> <work dir> [editor]
+
 # The WebGL 2 export skips drawing unchanged frames (task 833): no GL draw calls on an idle scene, TIME shaders, particles,
 # AnimatedTexture and accumulating viewports go on moving, keys, resizes and `await frame_post_draw` still work, and a control export
 # with the setting off draws every frame; real-GPU Chrome, hidden display (~1 min).
