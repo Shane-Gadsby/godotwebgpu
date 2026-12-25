@@ -79,6 +79,17 @@ void process() {
 		particles_shader.sort_keys_shader.initialize();
 		particles_shader.sort_keys_shader_version = particles_shader.sort_keys_shader.version_create();
 		glGenVertexArrays(1, &particles_shader.fetch_vertex_array);
+
+		// Above every unit a material's textures or the globals use.
+		GLint units = 0;
+		glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &units);
+		particles_shader.field_texture_unit = units - 1;
+		particles_shader.request_texture_unit = units - 1 - ParticlesFrameParams::MAX_3D_TEXTURES;
+		const GLint globals_unit = GLES3::Config::get_singleton()->max_texture_image_units - 2;
+		if (globals_unit >= particles_shader.request_texture_unit) {
+			particles_shader.field_texture_unit = globals_unit - 1;
+			particles_shader.request_texture_unit = globals_unit - 1 - ParticlesFrameParams::MAX_3D_TEXTURES;
+		}
 	}
 }
 
@@ -160,6 +171,12 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 	particles->instance_buffer_stride_cache = 0;
 	particles->num_attrib_arrays_cache = 0;
 	particles->process_buffer_stride_cache = 0;
+	particles->emission_requests.reset();
+	particles->emission_cursor = 0;
+	if (particles->emission_texture != 0) {
+		GLES3::Utilities::get_singleton()->texture_free_data(particles->emission_texture);
+		particles->emission_texture = 0;
+	}
 
 	if (particles->front_process_buffer != 0) {
 		glDeleteVertexArrays(1, &particles->front_vertex_array);
@@ -324,6 +341,14 @@ void ParticlesStorage::particles_set_interpolate(RID p_particles, bool p_enable)
 	particles->interpolate = p_enable;
 }
 
+void ParticlesStorage::particles_set_emission_interpolation(RID p_particles, bool p_enabled) {
+	Particles *particles = particles_owner.get_or_null(p_particles);
+	ERR_FAIL_NULL(particles);
+
+	particles->interpolate_emission = p_enabled;
+	particles->prev_emission_origin_valid = false;
+}
+
 void ParticlesStorage::particles_set_fractional_delta(RID p_particles, bool p_enable) {
 	Particles *particles = particles_owner.get_or_null(p_particles);
 	ERR_FAIL_NULL(particles);
@@ -422,7 +447,66 @@ void ParticlesStorage::particles_set_subemitter(RID p_particles, RID p_subemitte
 }
 
 void ParticlesStorage::particles_emit(RID p_particles, const Transform3D &p_transform, const Vector3 &p_velocity, const Color &p_color, const Color &p_custom, uint32_t p_emit_flags) {
-	WARN_PRINT_ONCE_ED("The Compatibility renderer does not support manually emitting particles.");
+	Particles *particles = particles_owner.get_or_null(p_particles);
+	ERR_FAIL_NULL(particles);
+	ERR_FAIL_COND(particles->amount == 0);
+
+	if (particles->emitting) {
+		particles->clear = true;
+		particles->emitting = false;
+	}
+
+	particles->inactive = false;
+	particles->inactive_time = 0;
+
+	if (particles->emission_requests.size() >= uint32_t(particles->amount)) {
+		return; // More than there are particles: dropped, as in Forward+.
+	}
+
+	EmissionRequest request;
+	GLES3::MaterialStorage::store_transform(p_transform, request.xform);
+	request.velocity[0] = p_velocity.x;
+	request.velocity[1] = p_velocity.y;
+	request.velocity[2] = p_velocity.z;
+	request.flags = p_emit_flags; // A float: the bits of a small integer read as a float would be a denormal.
+	request.color[0] = p_color.r;
+	request.color[1] = p_color.g;
+	request.color[2] = p_color.b;
+	request.color[3] = p_color.a;
+	request.custom[0] = p_custom.r;
+	request.custom[1] = p_custom.g;
+	request.custom[2] = p_custom.b;
+	request.custom[3] = p_custom.a;
+	particles->emission_requests.push_back(request);
+}
+
+// The waiting requests into the particle's request texture, bound to the request unit.
+void ParticlesStorage::_particles_upload_emission_requests(Particles *particles) {
+	glActiveTexture(GL_TEXTURE0 + particles_shader.request_texture_unit);
+	const uint32_t width = EMISSION_REQUEST_TEXELS * EMISSION_REQUESTS_PER_ROW;
+	if (particles->emission_texture == 0) {
+		const uint32_t rows = Math::division_round_up(uint32_t(particles->amount), uint32_t(EMISSION_REQUESTS_PER_ROW));
+		glGenTextures(1, &particles->emission_texture);
+		glBindTexture(GL_TEXTURE_2D, particles->emission_texture);
+		// Not glTexStorage2D(), which desktop OpenGL 3.3 does not have.
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, width, rows, 0, GL_RGBA, GL_FLOAT, nullptr);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		GLES3::Utilities::get_singleton()->texture_allocated_data(particles->emission_texture, width * rows * 4 * sizeof(float), "Particles emission requests");
+	} else {
+		glBindTexture(GL_TEXTURE_2D, particles->emission_texture);
+	}
+
+	const uint32_t count = particles->emission_requests.size();
+	const EmissionRequest *requests = particles->emission_requests.ptr();
+	const uint32_t full_rows = count / EMISSION_REQUESTS_PER_ROW;
+	if (full_rows > 0) {
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, full_rows, GL_RGBA, GL_FLOAT, requests);
+	}
+	const uint32_t rest = count % EMISSION_REQUESTS_PER_ROW;
+	if (rest > 0) {
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, full_rows, rest * EMISSION_REQUEST_TEXELS, 1, GL_RGBA, GL_FLOAT, requests + full_rows * EMISSION_REQUESTS_PER_ROW);
+	}
 }
 
 void ParticlesStorage::particles_request_process(RID p_particles) {
@@ -576,6 +660,23 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 
 	p_particles->phase = new_phase;
 
+	// Motion-interpolated emission, as in Forward+: how fast the emitter moved since the previous step, so a particle born
+	// part way through this one can start where the emitter was at that moment.
+	Vector3 emission_motion;
+	if (p_particles->interpolate_emission && !p_particles->use_local_coords && p_particles->mode == RSE::PARTICLES_MODE_3D) {
+		const Vector3 origin = p_particles->emission_transform.origin;
+		if (p_particles->prev_emission_origin_valid && !p_particles->clear && p_delta > 0.0) {
+			const Vector3 moved = origin - p_particles->prev_emission_origin;
+			// A teleport is not motion.
+			const real_t max_motion = 256.0;
+			if (moved.length_squared() < max_motion * max_motion) {
+				emission_motion = moved / real_t(p_delta);
+			}
+		}
+		p_particles->prev_emission_origin = origin;
+		p_particles->prev_emission_origin_valid = true;
+	}
+
 	frame_params.time = RSG::rasterizer->get_total_time();
 	frame_params.delta = p_delta;
 	frame_params.random_seed = p_particles->random_seed;
@@ -598,6 +699,8 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 	frame_params.emitter_velocity[1] = p_particles->emitter_velocity.y;
 	frame_params.emitter_velocity[2] = p_particles->emitter_velocity.z;
 
+	uint32_t field_texture_count = 0;
+
 	{ //collision and attractors
 
 		frame_params.collider_count = 0;
@@ -605,6 +708,7 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 		frame_params.particle_size = p_particles->collision_base_size;
 
 		GLuint collision_heightmap_texture = 0;
+		RID field_textures[ParticlesFrameParams::MAX_3D_TEXTURES];
 
 		Transform3D to_particles;
 		if (p_particles->use_local_coords) {
@@ -700,7 +804,16 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 						attr.extents[2] = extents.z;
 					} break;
 					case RSE::PARTICLES_COLLISION_TYPE_VECTOR_FIELD_ATTRACT: {
-						WARN_PRINT_ONCE_ED("Vector field particle attractors are not available in the Compatibility renderer.");
+						if (field_texture_count >= ParticlesFrameParams::MAX_3D_TEXTURES) {
+							continue;
+						}
+						attr.type = ParticlesFrameParams::ATTRACTOR_TYPE_VECTOR_FIELD;
+						Vector3 extents = pc->extents * scale;
+						attr.extents[0] = extents.x;
+						attr.extents[1] = extents.y;
+						attr.extents[2] = extents.z;
+						attr.extents[3] = field_texture_count;
+						field_textures[field_texture_count++] = pc->field_texture;
 					} break;
 					default: {
 					}
@@ -733,7 +846,17 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 						col.extents[2] = extents.z;
 					} break;
 					case RSE::PARTICLES_COLLISION_TYPE_SDF_COLLIDE: {
-						WARN_PRINT_ONCE_ED("SDF Particle Colliders are not available in the Compatibility renderer.");
+						if (field_texture_count >= ParticlesFrameParams::MAX_3D_TEXTURES) {
+							continue;
+						}
+						col.type = ParticlesFrameParams::COLLISION_TYPE_SDF;
+						Vector3 extents = pc->extents * scale;
+						col.extents[0] = extents.x;
+						col.extents[1] = extents.y;
+						col.extents[2] = extents.z;
+						col.texture_index = field_texture_count;
+						col.scale = (scale.x + scale.y + scale.z) * 0.333333333333; // Non uniform scale is not supported.
+						field_textures[field_texture_count++] = pc->field_texture;
 					} break;
 					case RSE::PARTICLES_COLLISION_TYPE_HEIGHTFIELD_COLLIDE: {
 						if (collision_heightmap_texture != 0) { //already taken
@@ -763,6 +886,15 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 		}
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, heightmap);
+
+		for (uint32_t i = 0; i < field_texture_count; i++) {
+			GLES3::Texture *field = texture_storage->get_texture(field_textures[i]);
+			if (!field || field->target != GL_TEXTURE_3D) {
+				field = texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_3D_WHITE));
+			}
+			glActiveTexture(GL_TEXTURE0 + particles_shader.field_texture_unit - i);
+			field->gl_bind(GL_TEXTURE_3D, RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+		}
 	}
 
 	if (p_particles->frame_params_ubo == 0) {
@@ -798,6 +930,19 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 	if (p_particles->mode == RSE::ParticlesMode::PARTICLES_MODE_3D) {
 		specialization |= ParticlesShaderGLES3::MODE_3D;
 	}
+	// Variants only systems that use these pay for.
+	if (field_texture_count > 0) {
+		specialization |= ParticlesShaderGLES3::FIELD_TEXTURES;
+	}
+	// As in Forward+, requests are only taken while not emitting.
+	const bool manual = !frame_params.emitting && !p_particles->emission_requests.is_empty();
+	if (manual) {
+		specialization |= ParticlesShaderGLES3::MANUAL_EMISSION;
+	}
+	const bool interpolating = p_particles->fractional_delta && frame_params.emitting && !emission_motion.is_zero_approx();
+	if (interpolating) {
+		specialization |= ParticlesShaderGLES3::INTERPOLATE_EMISSION;
+	}
 
 	RID version = particles_shader.default_shader_version;
 	if (m->shader_data->version.is_valid() && m->shader_data->valid) {
@@ -815,6 +960,25 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::CLEAR, p_particles->clear, version, variant, specialization);
 	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::TOTAL_PARTICLES, uint32_t(p_particles->amount), version, variant, specialization);
 	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::USE_FRACTIONAL_DELTA, p_particles->fractional_delta, version, variant, specialization);
+
+	if (field_texture_count > 0) {
+		// All of them: one left on unit 0 would share it with the 2D heightfield, which WebGL rejects the draw for.
+		for (uint32_t i = 0; i < ParticlesFrameParams::MAX_3D_TEXTURES; i++) {
+			material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::Uniforms(ParticlesShaderGLES3::FIELD_TEXTURE_0 + i), int(particles_shader.field_texture_unit - i), version, variant, specialization);
+		}
+	}
+	if (interpolating) {
+		material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::EMISSION_MOTION, emission_motion, version, variant, specialization);
+	}
+	if (manual) {
+		const uint32_t count = p_particles->emission_requests.size();
+		_particles_upload_emission_requests(p_particles);
+		material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::EMISSION_REQUESTS, int(particles_shader.request_texture_unit), version, variant, specialization);
+		material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::EMISSION_START, p_particles->emission_cursor, version, variant, specialization);
+		material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::EMISSION_COUNT, count, version, variant, specialization);
+		p_particles->emission_cursor = (p_particles->emission_cursor + count) % uint32_t(p_particles->amount);
+	}
+	p_particles->emission_requests.clear();
 
 	p_particles->clear = false;
 
@@ -880,8 +1044,10 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 	}
 
 	if (userdata_count != particles->userdata_count) {
-		// Mismatch userdata, re-create buffers.
+		// Mismatch userdata, re-create buffers. What `emit_particle()` asked for so far is still wanted.
+		LocalVector<EmissionRequest> requests(particles->emission_requests);
 		_particles_free_data(particles);
+		particles->emission_requests = requests;
 		particles->restart_request = true;
 	}
 
@@ -1634,7 +1800,10 @@ void ParticlesStorage::particles_collision_set_attractor_attenuation(RID p_parti
 }
 
 void ParticlesStorage::particles_collision_set_field_texture(RID p_particles_collision, RID p_texture) {
-	WARN_PRINT_ONCE_ED("The Compatibility renderer does not support SDF collisions in 3D particle shaders");
+	ParticlesCollision *particles_collision = particles_collision_owner.get_or_null(p_particles_collision);
+	ERR_FAIL_NULL(particles_collision);
+
+	particles_collision->field_texture = p_texture;
 }
 
 void ParticlesStorage::particles_collision_height_field_update(RID p_particles_collision) {

@@ -83,7 +83,7 @@ private:
 		enum {
 			MAX_ATTRACTORS = 32,
 			MAX_COLLIDERS = 32,
-			MAX_3D_TEXTURES = 0 // GLES3 renderer doesn't support using 3D textures for flow field or collisions.
+			MAX_3D_TEXTURES = 7 // Vector field attractors and SDF colliders together, as in Forward+.
 		};
 
 		enum AttractorType {
@@ -94,7 +94,7 @@ private:
 
 		struct Attractor {
 			float transform[16];
-			float extents[4]; // Extents or radius. w-channel is padding.
+			float extents[4]; // Extents or radius. w-channel is the texture index of a vector field.
 
 			uint32_t type;
 			float strength;
@@ -117,7 +117,7 @@ private:
 
 			uint32_t type;
 			float scale;
-			float pad0;
+			uint32_t texture_index;
 			float pad1;
 		};
 
@@ -151,6 +151,17 @@ private:
 
 	static_assert(sizeof(ParticlesFrameParams) % 16 == 0, "ParticlesFrameParams size must be a multiple of 16 bytes");
 	static_assert(sizeof(ParticlesFrameParams) < 16384, "ParticlesFrameParams must be 16384 bytes or smaller");
+
+	// One `emit_particle()` call waiting for the next step, as seven texels of the request texture.
+	struct EmissionRequest {
+		float xform[16];
+		float velocity[3];
+		float flags;
+		float color[4];
+		float custom[4];
+	};
+	static constexpr int EMISSION_REQUEST_TEXELS = sizeof(EmissionRequest) / (4 * sizeof(float));
+	static constexpr int EMISSION_REQUESTS_PER_ROW = 128;
 
 	// The positions of every view depth sorted system, one buffer a frame, so that reading them is one call. It is read a
 	// frame or more later, when the GPU is done with it.
@@ -270,6 +281,16 @@ private:
 
 		bool clear = true;
 
+		// `emit_particle()`: while not emitting, particles start only on request. Each request is offered to one particle, in turn.
+		LocalVector<EmissionRequest> emission_requests; // Since the last step, at most `amount`.
+		uint32_t emission_cursor = 0; // The particle the next request goes to.
+		GLuint emission_texture = 0;
+
+		// Emission interpolation: how far back a particle born part way through a step starts from.
+		bool interpolate_emission = false;
+		bool prev_emission_origin_valid = false;
+		Vector3 prev_emission_origin;
+
 		Transform3D emission_transform;
 		Vector3 emitter_velocity;
 		float interp_to_end = 0.0;
@@ -285,6 +306,7 @@ private:
 	};
 
 	void _particles_process(Particles *p_particles, double p_delta);
+	void _particles_upload_emission_requests(Particles *particles);
 	void _particles_free_data(Particles *particles);
 	void _particles_update_buffers(Particles *particles);
 	void _particles_update_instance_buffer(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
@@ -311,6 +333,8 @@ private:
 		RID copy_shader_version;
 		ParticlesSortKeysShaderGLES3 sort_keys_shader;
 		RID sort_keys_shader_version;
+		GLint field_texture_unit = 0; // The highest of the units the 3D field textures bind to.
+		GLint request_texture_unit = 0;
 		GLuint fetch_vertex_array = 0; // For the copy that fetches its particles: only the sort order, if any.
 		LocalVector<ParticleSortKey> sort_keys; // Scratch.
 		LocalVector<uint32_t> sort_order; // Scratch.
@@ -336,7 +360,7 @@ private:
 		float attractor_strength = 1.0;
 		float attractor_attenuation = 1.0;
 		float attractor_directionality = 0.0;
-		GLuint field_texture = 0;
+		RID field_texture;
 		GLuint heightfield_texture = 0;
 		GLuint heightfield_fb = 0;
 		Size2i heightfield_fb_size;
@@ -391,6 +415,7 @@ public:
 	virtual RID particles_get_process_material(RID p_particles) const override;
 	virtual void particles_set_fixed_fps(RID p_particles, int p_fps) override;
 	virtual void particles_set_interpolate(RID p_particles, bool p_enable) override;
+	virtual void particles_set_emission_interpolation(RID p_particles, bool p_enabled) override;
 	virtual void particles_set_fractional_delta(RID p_particles, bool p_enable) override;
 	virtual void particles_set_subemitter(RID p_particles, RID p_subemitter_particles) override;
 	virtual void particles_set_view_axis(RID p_particles, const Vector3 &p_axis, const Vector3 &p_up_axis) override;
