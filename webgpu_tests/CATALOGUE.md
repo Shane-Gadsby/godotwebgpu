@@ -113,6 +113,11 @@ modules/html_ui/tests/live_pixels/run.sh
 # HtmlView3D's shader, its blit or the texture it shows):
 modules/html_ui/tests/view3d_pixels/run.sh
 
+# One texture sampled two ways (task 859): sampler uniforms with different filter, repeat or mipmap hints, a canvas batch's own texture read through a
+# uniform, materials that disagree drawn in turn, 2D and 3D, on Compatibility, Forward+ and Mobile under Xvfb (~30 s; after any change to texture
+# binding, filter or repeat state in drivers/gles3):
+webgpu_tests/gl_samplers/run.sh
+
 # The pixel harness (every fixture against a Chrome 159 shot, tolerances in tolerances.json and tolerances/<fixture>.json) on each renderer
 # (task 619): forward_plus (the default), mobile (Vulkan Forward Mobile) and gl_compatibility (OpenGL 3, what a WebGL 2 export runs). A renderer is
 # judged by the same Chrome shots with the numbers of tolerances.json plus tolerances_<renderer>.json (each override says why it is right) and the

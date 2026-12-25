@@ -106,6 +106,7 @@ void RasterizerCanvasGLES3::_update_transform_to_mat4(const Transform3D &p_trans
 }
 
 void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_item_list, const Color &p_modulate, Light *p_light_list, Light *p_directional_light_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel, bool &r_sdf_used, RenderingServerTypes::RenderInfo *r_render_info) {
+	GLSamplers::Scope samplers; // Release any this pass bound.
 	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
 	GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
 	GLES3::MeshStorage *mesh_storage = GLES3::MeshStorage::get_singleton();
@@ -763,7 +764,7 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 		if (material_data) {
 			if (material_data->shader_data->version.is_valid() && material_data->shader_data->valid) {
 				// Bind uniform buffer and textures
-				material_data->bind_canvas_uniforms(state.canvas_instance_batches[i].tex);
+				material_data->bind_uniforms();
 				shader_version = material_data->shader_data->version;
 			}
 		}
@@ -1950,6 +1951,7 @@ void RasterizerCanvasGLES3::_update_shadow_atlas() {
 }
 
 void RasterizerCanvasGLES3::render_sdf(RID p_render_target, LightOccluderInstance *p_occluders) {
+	GLSamplers::Scope samplers; // Release any this pass bound.
 	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
 
 	GLuint fb = texture_storage->render_target_get_sdf_framebuffer(p_render_target);
@@ -2333,9 +2335,7 @@ void RasterizerCanvasGLES3::_bind_canvas_texture(RID p_texture, RSE::CanvasItemT
 		glBindTexture(GL_TEXTURE_2D, tex->tex_id);
 	} else {
 		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_2D, texture->tex_id);
-		texture->gl_set_filter(filter);
-		texture->gl_set_repeat(repeat);
+		texture->gl_bind(GL_TEXTURE_2D, filter, repeat);
 		if (texture->render_target) {
 			texture->render_target->used_in_frame = true;
 		}
@@ -2349,9 +2349,7 @@ void RasterizerCanvasGLES3::_bind_canvas_texture(RID p_texture, RSE::CanvasItemT
 		glBindTexture(GL_TEXTURE_2D, tex->tex_id);
 	} else {
 		glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 6);
-		glBindTexture(GL_TEXTURE_2D, normal_map->tex_id);
-		normal_map->gl_set_filter(filter);
-		normal_map->gl_set_repeat(repeat);
+		normal_map->gl_bind(GL_TEXTURE_2D, filter, repeat);
 		if (normal_map->render_target) {
 			normal_map->render_target->used_in_frame = true;
 		}
@@ -2365,9 +2363,7 @@ void RasterizerCanvasGLES3::_bind_canvas_texture(RID p_texture, RSE::CanvasItemT
 		glBindTexture(GL_TEXTURE_2D, tex->tex_id);
 	} else {
 		glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 7);
-		glBindTexture(GL_TEXTURE_2D, specular_map->tex_id);
-		specular_map->gl_set_filter(filter);
-		specular_map->gl_set_repeat(repeat);
+		specular_map->gl_bind(GL_TEXTURE_2D, filter, repeat);
 		if (specular_map->render_target) {
 			specular_map->render_target->used_in_frame = true;
 		}
@@ -2381,9 +2377,7 @@ void RasterizerCanvasGLES3::_bind_canvas_texture(RID p_texture, RSE::CanvasItemT
 		glBindTexture(GL_TEXTURE_2D, tex->tex_id);
 	} else {
 		glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 9);
-		glBindTexture(GL_TEXTURE_2D, emission_map->tex_id);
-		emission_map->gl_set_filter(filter);
-		emission_map->gl_set_repeat(repeat);
+		emission_map->gl_bind(GL_TEXTURE_2D, filter, repeat);
 		if (emission_map->render_target) {
 			emission_map->render_target->used_in_frame = true;
 		}

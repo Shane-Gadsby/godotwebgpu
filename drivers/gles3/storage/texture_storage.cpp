@@ -295,6 +295,16 @@ TextureStorage::TextureStorage() {
 TextureStorage::~TextureStorage() {
 	free_decal_data();
 
+	GLSamplers::release_all();
+	for (auto &by_repeat : GLSamplers::state.objects) {
+		for (auto &by_mipmaps : by_repeat) {
+			for (GLuint &sampler : by_mipmaps) {
+				glDeleteSamplers(1, &sampler); // 0, one never made, is ignored.
+				sampler = 0;
+			}
+		}
+	}
+
 	singleton = nullptr;
 	for (int i = 0; i < DEFAULT_GL_TEXTURE_MAX; i++) {
 		texture_free(default_gl_textures[i]);
@@ -1428,6 +1438,7 @@ void TextureStorage::texture_remap_proxies(RID p_from_texture, RID p_to_texture)
 
 // Output textures in p_textures must ALL BE THE SAME SIZE
 void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_textures, const Rect2i &p_rect, RID p_material, const Color &p_modulate, const TypedArray<RID> &p_source_textures, int p_to_mipmap) {
+	GLSamplers::Scope samplers; // Release any this pass bound.
 	ERR_FAIL_COND_MSG(!tex_blit_shader.initialized, "Texture Blit shader & materials not yet initialized.");
 	ERR_FAIL_COND_MSG(p_textures.size() == 0 || p_source_textures.size() == 0, "Blit Rect texture output and source arrays must contain at least 1 texture.");
 	GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
