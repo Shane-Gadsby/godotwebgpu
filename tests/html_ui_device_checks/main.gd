@@ -38,7 +38,7 @@ func _ready() -> void:
 	page.grab_focus()
 	if "--dump-layout" in OS.get_cmdline_user_args():
 		await get_tree().create_timer(1.0).timeout
-		print(page.dump_layout())
+		print(page._dump_layout())
 		get_tree().quit()
 		return
 	if "--selfcheck" in OS.get_cmdline_user_args():
@@ -429,7 +429,7 @@ func _on_swipe_event(event: HtmlEvent, kind: String) -> void:
 
 func _on_scroller_down(event: HtmlEvent, el: HtmlElement, kind: String) -> void:
 	_track = {"kind": kind, "el": el, "t0": Time.get_ticks_msec() / 1000.0, "finger0": event.position,
-			"finger1": event.position, "scroll0": el.get_scroll_position(), "last": el.get_scroll_position(),
+			"finger1": event.position, "scroll0": el.get_scroll_offset(), "last": el.get_scroll_offset(),
 			"last_t": Time.get_ticks_msec() / 1000.0, "peak": 0.0, "up": false, "still": 0.0, "moved": 0.0}
 
 
@@ -446,7 +446,7 @@ func _process(delta: float) -> void:
 		return
 	var el: HtmlElement = _track.el
 	var now := Time.get_ticks_msec() / 1000.0
-	var s := el.get_scroll_position()
+	var s := el.get_scroll_offset()
 	var dt := maxf(now - _track.last_t, 0.001)
 	var speed: float = (s - _track.last).length() / dt
 	_track.peak = maxf(_track.peak, speed)

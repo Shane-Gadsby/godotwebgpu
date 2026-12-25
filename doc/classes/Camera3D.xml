@@ -225,9 +225,9 @@
 		<method name="shake">
 			<return type="void" />
 			<param index="0" name="strength" type="float" default="1.0" />
-			<param index="1" name="duration" type="float" default="0.4" />
+			<param index="1" name="duration" type="Variant" default="400" />
 			<description>
-				Gives the camera a knock that dies away over [param duration] seconds. [param strength] is how far it tilts, in degrees. For the sway of a camera held by hand, see [member shake_enabled].
+				Gives the camera a knock that dies away over [param duration]: milliseconds, or a string such as [code]"0.4s"[/code]. [param strength] is how far it tilts, in degrees. For the sway of a camera held by hand, see [member shake_enabled].
 				Several knocks at once add up, to at most twice the strongest. No property of the camera changes.
 				The player can turn shaking down or off with the setting [code]video/camera_shake[/code] of [PlayerSettings]. If they have not, and asked the system for less motion, the camera does not shake.
 			</description>

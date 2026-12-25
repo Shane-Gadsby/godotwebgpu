@@ -1535,10 +1535,10 @@
 			The folder that holds the components of the project, the [code].html[/code] files that become custom elements. [HtmlView] and the editor look for the component of a custom tag in this folder.
 		</member>
 		<member name="html_ui/debug/font_load_delay" type="float" setter="" getter="" default="0.0">
-			The number of seconds every [code]@font-face[/code] font takes to arrive. Use it on a machine whose files load at once to see the block, swap, and fallback periods of [code]font-display[/code]. [code]0[/code] means no delay.
+			The number of milliseconds every [code]@font-face[/code] font takes to arrive. Use it on a machine whose files load at once to see the block, swap, and fallback periods of [code]font-display[/code]. [code]0[/code] means no delay.
 		</member>
 		<member name="html_ui/debug/image_load_delay" type="float" setter="" getter="" default="0.0">
-			The number of seconds every image takes to arrive. Use it on a machine whose files load at once to see how a page looks while images are pending. [code]0[/code] means no delay.
+			The number of milliseconds every image takes to arrive. Use it on a machine whose files load at once to see how a page looks while images are pending. [code]0[/code] means no delay.
 		</member>
 		<member name="html_ui/debug/warn_unnotified_changes" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], a debug build checks a few bindings of every [HtmlView] each frame, and prints a warning naming the page, the line and the model path when the value one of them reads has changed without [method HtmlView.notify_changed] (or a model that announces its own changes, see [HtmlModel]) telling the page. The check evaluates the binding expressions again, so turn it off for a page whose bound expressions are costly or have side effects. Release builds never check.
@@ -1552,11 +1552,11 @@
 		<member name="html_ui/drag/autoscroll_speed" type="float" setter="" getter="" default="700.0">
 			The speed in pixels per second at which a scrollable container scrolls while an element is dragged near its edge. [code]0[/code] turns auto-scrolling during a drag off.
 		</member>
-		<member name="html_ui/drag/pad_repeat_delay" type="float" setter="" getter="" default="0.4">
-			The time in seconds a gamepad direction must be held while an element is dragged before it starts to repeat, moving the dragged element on one step at a time.
+		<member name="html_ui/drag/gamepad_repeat_delay" type="float" setter="" getter="" default="400.0">
+			The time in milliseconds a gamepad direction must be held while an element is dragged before it starts to repeat, moving the dragged element on one step at a time.
 		</member>
-		<member name="html_ui/drag/pad_repeat_interval" type="float" setter="" getter="" default="0.18">
-			The time in seconds between repeated steps while a gamepad direction is held during a drag, after [member html_ui/drag/pad_repeat_delay].
+		<member name="html_ui/drag/gamepad_repeat_interval" type="float" setter="" getter="" default="180.0">
+			The time in milliseconds between repeated steps while a gamepad direction is held during a drag, after [member html_ui/drag/gamepad_repeat_delay]. A drag steps from slot to slot and pans what it reaches, so it repeats a little slower than moving the focus ([member html_ui/input/gamepad_repeat_interval]).
 		</member>
 		<member name="html_ui/drag/threshold" type="float" setter="" getter="" default="5.0">
 			The distance in pixels the pointer must move with the button held before a press on a draggable element becomes a drag.
@@ -1586,7 +1586,7 @@
 			If [code]true[/code], the Web-Types file at [member html_ui/editor/web_types/path] is written again every time the project's index of components changes, but only if its text differs.
 		</member>
 		<member name="html_ui/export/bake_shaders" type="int" setter="" getter="" default="0">
-			Whether a web export bakes the shaders that [HtmlView] builds from code, so they do not compile at run time: [code]0[/code] is Automatic (bake them when the project uses the HTML UI module), [code]1[/code] Always, [code]2[/code] Never.
+			Whether a web export bakes the shaders that [HtmlView] builds from code, so they do not compile at run time: [code]0[/code] is Automatic (bake them when the project uses the HTML UI module; a [code]-godot-effect[/code] shader, about 55 KB of compressed download each, only if a [code].html[/code], [code].css[/code], script, scene or resource file that mentions the property names that effect), [code]1[/code] Always (all of them: choose it when the CSS that asks for an effect is loaded from outside the project), [code]2[/code] Never.
 		</member>
 		<member name="html_ui/export/svg_files" type="int" setter="" getter="" default="0">
 			Which [code].svg[/code] files an export holds as source, so [HtmlView] can rasterize them at any size: [code]0[/code] is the ones the exported [code].html[/code] and [code].css[/code] files refer to, [code]1[/code] all of them, [code]2[/code] none.
@@ -1594,11 +1594,11 @@
 		<member name="html_ui/gestures/double_tap_distance" type="float" setter="" getter="" default="32.0">
 			The farthest distance in pixels between two taps for them to count as a double tap.
 		</member>
-		<member name="html_ui/gestures/double_tap_time" type="float" setter="" getter="" default="0.3">
-			The longest time in seconds between two taps for them to count as a double tap.
+		<member name="html_ui/gestures/double_tap_time" type="float" setter="" getter="" default="300.0">
+			The longest time in milliseconds between two taps for them to count as a double tap.
 		</member>
-		<member name="html_ui/gestures/long_press_time" type="float" setter="" getter="" default="0.5">
-			The time in seconds a touch must be held, without moving past [member html_ui/gestures/touch_slop], to count as a long press.
+		<member name="html_ui/gestures/long_press_time" type="float" setter="" getter="" default="500.0">
+			The time in milliseconds a touch must be held, without moving past [member html_ui/gestures/touch_slop], to count as a long press.
 		</member>
 		<member name="html_ui/gestures/mouse_text_selection" type="bool" setter="" getter="" default="false">
 			The default of [member HtmlView.mouse_text_selection] for every [HtmlView]: dragging the mouse over page text selects it, a double click selects a word, a triple click a block, and Ctrl+C copies.
@@ -1612,8 +1612,8 @@
 		<member name="html_ui/gestures/swipe_distance" type="float" setter="" getter="" default="48.0">
 			The shortest distance in pixels a touch must travel to count as a swipe.
 		</member>
-		<member name="html_ui/gestures/swipe_time" type="float" setter="" getter="" default="0.6">
-			The longest time in seconds a touch can take to count as a swipe.
+		<member name="html_ui/gestures/swipe_time" type="float" setter="" getter="" default="600.0">
+			The longest time in milliseconds a touch can take to count as a swipe.
 		</member>
 		<member name="html_ui/gestures/swipe_velocity" type="float" setter="" getter="" default="250.0">
 			The lowest speed in pixels per second a touch must have to count as a swipe.
@@ -1648,17 +1648,17 @@
 		<member name="html_ui/input/device_switch/mouse_distance" type="float" setter="" getter="" default="12.0">
 			How far in pixels the mouse must move for [code]&lt;godot-input&gt;[/code] prompts to switch from the gamepad or keyboard to showing the mouse.
 		</member>
+		<member name="html_ui/input/gamepad_repeat_delay" type="float" setter="" getter="" default="400.0">
+			The time in milliseconds a gamepad direction (a D-pad button or a stick pushed past its dead zone) must be held before an [HtmlView] repeats the step it made when the direction was first pressed: the focus moving on, or a focused [code]&lt;input type="range"&gt;[/code] or [code]&lt;select&gt;[/code] changing its value. A held stick moves the focus once, not once for every motion event it sends.
+		</member>
+		<member name="html_ui/input/gamepad_repeat_interval" type="float" setter="" getter="" default="140.0">
+			The time in milliseconds between repeated steps while a gamepad direction is held, after [member html_ui/input/gamepad_repeat_delay]. A drag in progress has its own, slower pair ([member html_ui/drag/gamepad_repeat_interval]).
+		</member>
 		<member name="html_ui/input/glyph_style" type="int" setter="" getter="" default="0">
 			What [code]&lt;godot-input&gt;[/code] draws when the glyph set has nothing of its own: [code]0[/code] is the built-in vector icons, [code]1[/code] key caps made of text.
 		</member>
 		<member name="html_ui/input/glyphs" type="String" setter="" getter="" default="&quot;&quot;">
 			The path to the [HtmlInputGlyphs] resource that [code]&lt;godot-input&gt;[/code] uses to draw the prompts for keys and buttons. Empty uses the built-in glyphs.
-		</member>
-		<member name="html_ui/input/pad_repeat_delay" type="float" setter="" getter="" default="0.4">
-			The time in seconds a gamepad direction (a D-pad button or a stick pushed past its dead zone) must be held before an [HtmlView] repeats the step it made when the direction was first pressed: the focus moving on, or a focused [code]&lt;input type="range"&gt;[/code] or [code]&lt;select&gt;[/code] changing its value. A held stick moves the focus once, not once for every motion event it sends.
-		</member>
-		<member name="html_ui/input/pad_repeat_interval" type="float" setter="" getter="" default="0.14">
-			The time in seconds between repeated steps while a gamepad direction is held, after [member html_ui/input/pad_repeat_delay].
 		</member>
 		<member name="html_ui/limits/max_animations" type="int" setter="" getter="" default="2048">
 			How many elements may run transitions or keyframe animations at once. A new one past the limit jumps to its end state. [code]0[/code] is no limit. See [member HtmlView.max_animations].
@@ -1753,7 +1753,7 @@
 		<member name="html_ui/text/fallback_fonts_by_language" type="Dictionary" setter="" getter="" default="{}">
 			The fonts tried for a character the font of the page does not have, for a given language. The keys are language tags, such as [code]"ja"[/code], and the values are arrays of font paths.
 		</member>
-		<member name="html_ui/text/glyph_cache_dir" type="String" setter="" getter="" default="&quot;&quot;">
+		<member name="html_ui/text/glyph_cache_folder" type="String" setter="" getter="" default="&quot;&quot;">
 			A folder where [HtmlView] keeps the MSDF glyphs it makes (text from [member html_ui/text/msdf_min_size] up, or scaled by a transform) between runs. The next run puts them back before the first draw instead of making them again, which saves the time the glyphs cost: about 60 ms of the first frames on a web page with a large heading and menu. The glyphs and the atlas pages are the bytes the text server made, so the text looks exactly as it does without the cache. A glyph that is not in the folder is made as always and added to it a second or two later. Empty (the default) keeps nothing.
 			A [code]user://[/code] folder is the browser's IndexedDB on the web, so a returning visitor gets the glyphs. A folder in [code]res://[/code] that an editor run has filled can be exported (add [code]*.msdfcache[/code] to the export preset's filters for non-resource files) to give a first visit the glyphs too; nothing can be written there while the game runs, so a glyph it lacks is made as always.
 			A file is named from the engine build and a hash of everything the glyph depends on (the font's bytes, face, variation axes, hinting, the MSDF size and range), so a changed font or a new build never reads an old file; files of other builds are removed when a new one is written. The folder stops growing past 64 MB.

@@ -70,6 +70,7 @@ private:
 	bool updating = false;
 
 	void _build(const Vector<Sheet> &p_sheets, const Vector<Vector<HtmlUI::DesignToken>> &p_tokens);
+	void _import_pressed();
 	void _edited(int p_row, const String &p_value);
 	void _color_changed(const Color &p_color, int p_row);
 	void _number_changed(double p_value, int p_row);

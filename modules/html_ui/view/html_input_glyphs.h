@@ -55,6 +55,8 @@ public:
 	static int get_joypad();
 	// Bumped every time the device or the family changes, so a view knows when to refresh its prompts.
 	static uint32_t get_serial();
+	// Called after the device or the family changed (the HtmlUI singleton's signal).
+	static void set_changed_callback(void (*p_callback)());
 	// How many times a project setting was read to judge an event (tests: a stick held over must not read them per event).
 	static uint64_t get_setting_reads_for_test();
 	static String device_name(Device p_device);
@@ -111,6 +113,9 @@ class HtmlInputGlyphs : public Resource {
 
 	Dictionary _describe_glyph(const String &p_family, const String &p_token, bool p_pad) const;
 	Dictionary _describe_event(const Ref<InputEvent> &p_event, const String &p_pad_family) const;
+	// What scripts call: HtmlUI.InputDevice and HtmlUI.GamepadFamily values, or the names they replace (deprecated).
+	Dictionary _describe_action_bind(const String &p_action, const Variant &p_device, const Variant &p_family) const;
+	Array _describe_bindings_bind(const String &p_action, const Variant &p_device, const Variant &p_family, bool p_all) const;
 
 protected:
 	static void _bind_methods();

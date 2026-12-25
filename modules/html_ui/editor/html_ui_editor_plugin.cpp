@@ -31,12 +31,14 @@
 #include "html_ui_editor_plugin.h"
 
 #include "../style/css_lint.h"
+#include "../view/html_element.h"
 #include "cdp/html_ui_cdp.h"
 #include "css_source_patcher.h"
 #include "designer_patch.h"
 #include "editor_html_language.h"
 #include "html_code_editor.h"
 #include "html_preview_map.h"
+#include "html_source_editor.h"
 #include "html_source_patcher.h"
 #include "html_ui_bottom_docks.h"
 #include "html_ui_changes_pane.h"
@@ -44,6 +46,7 @@
 #include "html_ui_designer.h"
 #include "html_ui_elements_dock.h"
 #include "html_ui_layout_pane.h"
+#include "html_ui_matrix.h"
 #include "html_ui_styles_pane.h"
 #include "html_ui_tokens_pane.h"
 #include "html_ui_tools.h"
@@ -56,6 +59,7 @@
 #include "stylesheet_link_editor.h"
 #include "text_merge.h"
 #include "theme_variant_preview.h"
+#include "tokens_import_dialog.h"
 #include "ui_kit_installer.h"
 
 #include "core/io/file_access.h"
@@ -74,8 +78,10 @@
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/file_system/editor_file_system.h"
+#include "editor/gui/code_editor.h"
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/gui/editor_toaster.h"
+#include "editor/script/script_editor_base.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/box_container.h"
@@ -87,6 +93,7 @@
 #include "scene/gui/item_list.h"
 #include "scene/gui/label.h"
 #include "scene/gui/line_edit.h"
+#include "scene/gui/menu_button.h"
 #include "scene/gui/option_button.h"
 #include "scene/gui/scroll_container.h"
 #include "scene/gui/separator.h"
@@ -97,6 +104,7 @@
 #include "scene/gui/tree.h"
 #include "scene/main/timer.h"
 #include "servers/display/display_server.h"
+#include "servers/rendering/rendering_server.h"
 
 using HtmlUI::CssDeclaration;
 using HtmlUI::CssSourcePatcher;
@@ -753,6 +761,11 @@ String _simplify_whitespace(const String &p_text) {
 void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_file_text", "path", "text"), &HtmlUIEditor::set_file_text);
 	ClassDB::bind_method(D_METHOD("set_files_text", "texts"), &HtmlUIEditor::set_files_text);
+	ClassDB::bind_method(D_METHOD("set_matrix_active", "active"), &HtmlUIEditor::set_matrix_active);
+	ClassDB::bind_method(D_METHOD("is_matrix_active"), &HtmlUIEditor::is_matrix_active);
+	ClassDB::bind_method(D_METHOD("get_matrix_report"), &HtmlUIEditor::get_matrix_report);
+	ClassDB::bind_method(D_METHOD("reload_matrix"), &HtmlUIEditor::reload_matrix);
+	ClassDB::bind_method(D_METHOD("apply_matrix_preset", "name"), &HtmlUIEditor::apply_matrix_preset);
 	ClassDB::bind_method(D_METHOD("apply_step", "targets", "bases"), &HtmlUIEditor::apply_step);
 	ClassDB::bind_method(D_METHOD("create_files", "files"), &HtmlUIEditor::create_files);
 	ClassDB::bind_method(D_METHOD("delete_files", "paths"), &HtmlUIEditor::delete_files);
@@ -904,6 +917,15 @@ void HtmlUIEditor::_build_ui() {
 	bar->add_child(zoom_option);
 	device_option->select(1);
 
+	matrix_button = memnew(Button);
+	matrix_button->set_name("MatrixTool");
+	matrix_button->set_text(TTR("Matrix"));
+	matrix_button->set_toggle_mode(true);
+	matrix_button->set_tooltip_text(TTR("Preview Matrix: the page at several sizes, themes, languages, text sizes and states at once. Click in any cell to select the element in all of them."));
+	matrix_button->set_theme_type_variation("FlatButton");
+	matrix_button->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::set_matrix_active));
+	bar->add_child(matrix_button);
+
 	page_option = memnew(OptionButton);
 	page_option->set_tooltip_text(TTR("The page the preview shows while a style sheet is edited. Pages that link the sheet come first."));
 	page_option->set_fit_to_longest_item(false);
@@ -1003,6 +1025,10 @@ void HtmlUIEditor::_build_ui() {
 	preview_scroll->set_custom_minimum_size(Size2(200, 160) * EDSCALE);
 	preview_scroll->connect(SceneStringName(resized), callable_mp(this, &HtmlUIEditor::_preview_resized));
 	root->add_child(preview_scroll);
+	matrix = memnew(HtmlUIMatrix(this));
+	matrix->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	matrix->hide();
+	root->add_child(matrix);
 
 	holder = memnew(Control);
 	holder->set_clip_contents(true);
@@ -1044,22 +1070,11 @@ void HtmlUIEditor::_build_ui() {
 	tools->build_overlay(stage);
 	designer->build_overlay(stage);
 
-	code_edit = memnew(CodeEdit);
-	code_edit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-	code_edit->set_draw_line_numbers(true);
-	code_edit->set_indent_size(4);
-	code_edit->set_auto_indent_enabled(true);
-	// A line longer than the column wraps: the source is never scrolled sideways to read the end of a tag.
-	code_edit->set_line_wrapping_mode(TextEdit::LINE_WRAPPING_BOUNDARY);
-	code_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	code_edit->set_custom_minimum_size(Size2(160, 100) * EDSCALE);
-	code_edit->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIEditor::_code_text_changed));
-	code_edit->connect("caret_changed", callable_mp(this, &HtmlUIEditor::_caret_moved));
-	// The Source dock: a header (which file the view holds, where the caret is) over the code. The file menu is hidden until the page links a
-	// style sheet; the caret line is what the Source tab of the bottom panel has no room to say.
+	// The Source dock: a header (which file the view holds and the editor's menus) over the code editor and its find bar. The file menu is
+	// hidden until the page links a style sheet.
 	VBoxContainer *source_box = memnew(VBoxContainer);
 	source_dock->add_child(source_box);
-	HBoxContainer *source_header = memnew(HBoxContainer);
+	source_header = memnew(HBoxContainer);
 	source_box->add_child(source_header);
 	file_option = memnew(OptionButton);
 	file_option->set_tooltip_text(TTR("The file the source shows: this page, or a style sheet it links. The preview stays on the page."));
@@ -1073,13 +1088,18 @@ void HtmlUIEditor::_build_ui() {
 	source_position->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_RIGHT);
 	source_position->add_theme_color_override(SceneStringName(font_color), Color(0.7, 0.7, 0.7));
 	source_header->add_child(source_position);
-	source_box->add_child(code_edit);
-	// The same editor behaviour as the script editor's text tab: colours, folding, matching, comment toggle, smart typing.
-	html_code_editor = HtmlCodeEditor::attach(code_edit, "res://source.html");
-	// The Source view has no menus of its own: its context menu gets the comment, match, folding and reformat commands.
-	html_code_editor->add_context_menu_entries();
-	// The preview follows the code editor's own analysis: it never analyses the text again.
-	html_code_editor->connect("document_changed", callable_mp(this, &HtmlUIEditor::_code_document_changed));
+	source_pages = memnew(VBoxContainer);
+	source_pages->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	source_pages->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	source_box->add_child(source_pages);
+	if (HtmlSourceEditor::is_available()) {
+		// The code editor's status bar says where the caret is: one place for it.
+		source_position->set_modulate(Color(1, 1, 1, 0));
+		find_bar = memnew(FindReplaceBar);
+		find_bar->hide();
+		source_box->add_child(find_bar);
+	}
+	_show_code_buffer("res://source.html", "res://source.html", String());
 
 	source_timer = memnew(Timer);
 	source_timer->set_one_shot(true);
@@ -1208,6 +1228,7 @@ void HtmlUIEditor::_build_ui() {
 
 	tokens_pane = memnew(HtmlUITokensPane);
 	tokens_pane->connect("token_edited", callable_mp(this, &HtmlUIEditor::_token_edited));
+	tokens_pane->connect("import_requested", callable_mp_static(&HtmlUITokensImportDialog::show_dialog));
 	tabs->add_child(tokens_pane);
 
 	_wrap_tab_pages();
@@ -1287,6 +1308,7 @@ void HtmlUIEditor::_notification(int p_what) {
 			// A script's set_setting() does not send NOTIFICATION_EDITOR_SETTINGS_CHANGED (only the settings dialog does): the signal is on every change.
 			if (EditorSettings::get_singleton()) {
 				EditorSettings::get_singleton()->connect("settings_changed", callable_mp(this, &HtmlUIEditor::_devtools_settings_changed));
+				EditorSettings::get_singleton()->connect("settings_changed", callable_mp(this, &HtmlUIEditor::_source_settings_changed));
 			}
 			cdp->settings_changed();
 		} break;
@@ -1304,6 +1326,148 @@ void HtmlUIEditor::_notification(int p_what) {
 				}
 			}
 		} break;
+	}
+}
+
+// ---- The Source view's editors (task 404) ----
+
+String HtmlUIEditor::_code_key(const String &p_path) const {
+	// Text of a resource has a made up path that two resources can share: each keeps its own editor and undo history.
+	HashMap<String, Ref<Resource>>::ConstIterator it = inline_files.find(p_path);
+	return it && it->value.is_valid() ? vformat("%s#%d", p_path, it->value->get_instance_id()) : p_path;
+}
+
+void HtmlUIEditor::_connect_code_edit() {
+	code_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	code_edit->set_custom_minimum_size(Size2(160, 100) * EDSCALE);
+	code_edit->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIEditor::_code_text_changed));
+	code_edit->connect("caret_changed", callable_mp(this, &HtmlUIEditor::_caret_moved));
+	code_edit->connect(SceneStringName(focus_entered), callable_mp(this, &HtmlUIEditor::_source_focused));
+	// The preview follows the code editor's own analysis: it never analyses the text again.
+	html_code_editor->connect("document_changed", callable_mp(this, &HtmlUIEditor::_code_document_changed));
+}
+
+void HtmlUIEditor::_show_code_buffer(const String &p_key, const String &p_path, const String &p_text) {
+	bool fresh = false;
+	if (HtmlSourceEditor::is_available()) {
+		HtmlSourceEditor **found = source_editors.getptr(p_key);
+		HtmlSourceEditor *page = found ? *found : nullptr;
+		if (!page) {
+			fresh = true;
+			page = memnew(HtmlSourceEditor);
+			page->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+			source_pages->add_child(page);
+			page->setup(p_path);
+			source_editors[p_key] = page;
+			code_edit = page->get_code_edit();
+			html_code_editor = page->get_html_code_editor();
+			_connect_code_edit();
+			// After the HTML and CSS editor's own key handling, which was connected first.
+			code_edit->connect(SceneStringName(gui_input), callable_mp(this, &HtmlUIEditor::_source_gui_input));
+			page->get_code_editor()->connect("zoomed", callable_mp(this, &HtmlUIEditor::_source_zoomed));
+		}
+		if (source_editor && source_editor != page) {
+			source_editor->hide();
+			source_editor->get_html_code_editor()->release_buffer();
+		}
+		source_editor = page;
+		page->show();
+		code_edit = page->get_code_edit();
+		html_code_editor = page->get_html_code_editor();
+		page->set_find_replace_bar(find_bar);
+		// The menus are made with the first file: the HTML commands' shortcuts are not registered yet while the screen is built.
+		if (!source_menus && p_key != "res://source.html") {
+			source_menus = page->create_edit_menu(nullptr);
+			source_header->add_child(source_menus);
+			source_header->move_child(source_menus, file_option->get_index() + 1);
+			for (int i = 0; i < source_menus->get_child_count(); i++) {
+				MenuButton *button = Object::cast_to<MenuButton>(source_menus->get_child(i));
+				if (button) {
+					button->get_popup()->connect("about_to_popup", callable_mp(this, &HtmlUIEditor::_source_menu_popup).bind(button));
+				}
+			}
+		}
+		if (source_menus) {
+			page->take_menus(Object::cast_to<ScriptEditorBase::EditMenusBase>(source_menus));
+		}
+		page->get_code_editor()->set_zoom_factor(source_zoom);
+	} else if (!code_edit) {
+		fresh = true;
+		code_edit = memnew(CodeEdit);
+		code_edit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+		code_edit->set_draw_line_numbers(true);
+		code_edit->set_indent_size(4);
+		code_edit->set_auto_indent_enabled(true);
+		source_pages->add_child(code_edit);
+		html_code_editor = HtmlCodeEditor::attach(code_edit, p_path);
+		// A bare CodeEdit has no menus: its context menu gets the comment, match, folding and reformat commands.
+		html_code_editor->add_context_menu_entries();
+		_connect_code_edit();
+	}
+	const bool other_file = p_key != source_key;
+	source_key = p_key;
+	html_code_editor->set_path(p_path);
+	if (code_edit->get_text() != p_text) {
+		code_edit->set_text(p_text);
+	}
+	// Undo must not reach back to nothing, or (with the one plain CodeEdit) into another file's text.
+	if (fresh || (other_file && !source_editor)) {
+		code_edit->clear_undo_history();
+	}
+}
+
+void HtmlUIEditor::_source_gui_input(const Ref<InputEvent> &p_event) {
+	if (!source_editor || code_edit->get_viewport()->is_input_handled()) {
+		return;
+	}
+	if (source_editor->handle_shortcut(p_event, Object::cast_to<ScriptEditorBase::EditMenusBase>(source_menus))) {
+		code_edit->accept_event();
+	}
+}
+
+void HtmlUIEditor::_source_focused() {
+	// Deferred: writing a file can hand the focus back while the write is still under way.
+	callable_mp(this, &HtmlUIEditor::_refresh_from_outside).call_deferred();
+}
+
+// The script editor's tab of the same file holds the one unsaved copy: what was typed there is here when the Source view is used again.
+void HtmlUIEditor::_refresh_from_outside() {
+	if (updating_ui || code_path.is_empty() || !external_file.is_empty() || !(inline_files.has(code_path) || FileAccess::exists(code_path))) {
+		return;
+	}
+	PackedStringArray files;
+	files.push_back(code_path);
+	_file_changed_on_disk(files);
+}
+
+// The dock is at the foot of the window: a menu opened under its button would be a short strip that scrolls. It opens upwards there.
+void HtmlUIEditor::_source_menu_popup(MenuButton *p_button) {
+	PopupMenu *popup = p_button->get_popup();
+	const Rect2 button = p_button->get_screen_rect();
+	const Rect2i screen = DisplayServer::get_singleton()->screen_get_usable_rect(p_button->get_window()->get_current_screen());
+	const int height = popup->get_contents_minimum_size().y;
+	const int below = screen.get_end().y - button.get_end().y;
+	const int above = button.position.y - screen.position.y;
+	if (!screen.has_area() || height <= below || above <= below) {
+		return;
+	}
+	const int fits = MIN(height, above);
+	popup->set_max_size(Size2i(RS::get_singleton()->get_maximum_viewport_size().width, fits));
+	popup->set_position(Point2i(popup->get_position().x, button.position.y - fits));
+	popup->set_size(Size2i(popup->get_size().x, fits));
+}
+
+void HtmlUIEditor::_source_zoomed(float p_zoom) {
+	source_zoom = p_zoom;
+}
+
+void HtmlUIEditor::_source_settings_changed() {
+	const EditorSettings *settings = EditorSettings::get_singleton();
+	if (!settings->check_changed_settings_in_group("text_editor") && !settings->check_changed_settings_in_group("interface/editor/fonts")) {
+		return;
+	}
+	for (const KeyValue<String, HtmlSourceEditor *> &kv : source_editors) {
+		kv.value->update_settings();
 	}
 }
 
@@ -1419,8 +1583,8 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 																																											   : (valid_file ? (code_role == CODE_PAGE ? path : vformat(TTR("%s on %s"), code_path, path.is_empty() ? TTR("(no page)") : path)) : String()));
 	_rescan();
 	updating_ui = true;
-	html_code_editor->set_path(has_text ? code_path : String("res://source.html"));
-	code_edit->set_text(code_text);
+	const String shown_path = has_text ? code_path : String("res://source.html");
+	_show_code_buffer(_code_key(shown_path), shown_path, code_text);
 	updating_ui = false;
 	loaded_path = String();
 	_set_preview_sheets();
@@ -2016,6 +2180,21 @@ void HtmlUIEditor::_commit_file_text(const String &p_action, const String &p_fil
 	_commit_step(p_action, now, old);
 }
 
+String HtmlUIEditor::get_sheet_text(const String &p_file) const {
+	String text;
+	return FileAccess::exists(p_file) && _current_text(p_file, text) ? text : String();
+}
+
+void HtmlUIEditor::write_sheet_text(const String &p_action, const String &p_file, const String &p_text) {
+	if (FileAccess::exists(p_file)) {
+		_commit_file_text(p_action, p_file, get_sheet_text(p_file), p_text);
+		return;
+	}
+	Dictionary created;
+	created[p_file] = p_text;
+	_commit_step(p_action, Dictionary(), Dictionary(), created);
+}
+
 void HtmlUIEditor::_commit_files_text(const String &p_action, const Vector<HtmlUI::DesignerWrite> &p_writes) {
 	Dictionary now, old;
 	for (const HtmlUI::DesignerWrite &w : p_writes) {
@@ -2306,6 +2485,8 @@ void HtmlUIEditor::_reload_preview() {
 	}
 	if (path.is_empty()) {
 		view->call("load_html_string", String(), String());
+		marked_source = String();
+		matrix->mark_stale();
 		cdp->document_reloaded();
 		return;
 	}
@@ -2330,6 +2511,8 @@ void HtmlUIEditor::_reload_preview() {
 		view->call("set_scroll_offset", scroll);
 	}
 	loaded_path = path;
+	marked_source = marked;
+	matrix->mark_stale();
 	stats.reloads++;
 	stats.last_reload_ms = (OS::get_singleton()->get_ticks_usec() - started) / 1000.0;
 	stats.worst_reload_ms = MAX(stats.worst_reload_ms, stats.last_reload_ms);
@@ -2420,6 +2603,56 @@ void HtmlUIEditor::_size_changed(double p_value) {
 	_refresh_overlay();
 }
 
+// ---- The preview matrix ----
+
+void HtmlUIEditor::set_matrix_active(bool p_active) {
+	if (!matrix || !view || p_active == matrix->is_visible()) {
+		if (matrix_button) {
+			matrix_button->set_pressed_no_signal(matrix && matrix->is_visible());
+		}
+		return;
+	}
+	if (p_active) {
+		// Design and Pick work on the single preview.
+		designer->set_active(false);
+		pick_button->set_pressed(false);
+	}
+	matrix_button->set_pressed_no_signal(p_active);
+	preview_scroll->set_visible(!p_active);
+	matrix->set_visible(p_active);
+	matrix->set_active(p_active);
+	// The size and zoom of the toolbar are the single preview's; they stay, greyed, so that nothing jumps about.
+	const String why = p_active ? TTR("The single preview's size and zoom. Each cell of the matrix has its own, in its menu.") : String();
+	device_option->set_disabled(p_active || size_emulated);
+	width_spin->set_editable(!p_active && !size_emulated);
+	height_spin->set_editable(!p_active && !size_emulated);
+	zoom_option->set_disabled(p_active);
+	device_option->set_tooltip_text(why);
+	zoom_option->set_tooltip_text(why);
+	if (!p_active) {
+		_apply_zoom();
+		_refresh_overlay();
+	}
+}
+
+bool HtmlUIEditor::is_matrix_active() const {
+	return matrix && matrix->is_visible();
+}
+
+Array HtmlUIEditor::get_matrix_report() const {
+	return matrix ? matrix->get_report() : Array();
+}
+
+void HtmlUIEditor::reload_matrix() {
+	if (matrix) {
+		matrix->reload_all();
+	}
+}
+
+bool HtmlUIEditor::apply_matrix_preset(const String &p_name) {
+	return matrix && matrix->apply_preset(p_name);
+}
+
 void HtmlUIEditor::_zoom_selected(int p_index) {
 	zoom_fit = p_index == 0;
 	if (!zoom_fit) {
@@ -2437,10 +2670,11 @@ void HtmlUIEditor::_preview_resized() {
 // ---- Selection ----
 
 String HtmlUIEditor::_computed(const Variant &p_element, const String &p_property) const {
-	if (!view) {
+	const Ref<HtmlElement> element = p_element;
+	if (!view || element.is_null()) {
 		return String();
 	}
-	return view->call("get_computed_style", p_element, p_property);
+	return element->get_computed_style(p_property);
 }
 
 bool HtmlUIEditor::_read_box(const Variant &p_element, HtmlUIOverlay::Box &r_box) const {
@@ -2625,6 +2859,9 @@ void HtmlUIEditor::_select_source_location(int p_node) {
 void HtmlUIEditor::_forced_state_changed(bool p_hover, bool p_active, bool p_focus) {
 	if (view && selected_node >= 0) {
 		view->call("set_forced_state", _element_for_node(selected_node), p_hover, p_active, p_focus);
+		if (matrix->is_visible()) {
+			matrix->selection_changed();
+		}
 	}
 }
 
@@ -2713,6 +2950,9 @@ void HtmlUIEditor::_refresh_overlay() {
 }
 
 void HtmlUIEditor::_refresh_selection_overlay() {
+	if (matrix && matrix->is_visible()) {
+		matrix->selection_changed();
+	}
 	overlay->clear_hover();
 	overlay->clear_selection();
 	box_model->clear();
@@ -2744,8 +2984,8 @@ void HtmlUIEditor::_refresh_styles() {
 	Variant el = _element_for_node(selected_node);
 	Array inherited;
 	if (el.get_type() == Variant::OBJECT) {
-		matched_entries = view->call("get_matched_declarations", el);
-		inherited = view->call("get_inherited_declarations", el);
+		matched_entries = Ref<HtmlElement>(el)->get_matched_declarations();
+		inherited = Ref<HtmlElement>(el)->get_inherited_declarations();
 	}
 	HtmlUIStyleFiles::TextSource text;
 	text.set_own(path, source);
@@ -2873,8 +3113,8 @@ void HtmlUIEditor::_refresh_computed() {
 	if (selected_node >= 0 && view) {
 		Variant el = _element_for_node(selected_node);
 		if (el.get_type() == Variant::OBJECT) {
-			computed = view->call("get_computed_styles", el);
-			const PackedStringArray names = view->call("get_default_computed_properties", el);
+			computed = Ref<HtmlElement>(el)->get_computed_styles();
+			const PackedStringArray names = Ref<HtmlElement>(el)->get_default_computed_properties();
 			for (const String &n : names) {
 				defaults.push_back(n);
 			}
@@ -3703,6 +3943,7 @@ HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
 	callable_mp_static(&EditorHtmlLanguage::create).call_deferred();
 	// Project > Tools > Add UI Kit...
 	EditorNode::get_singleton()->add_tool_menu_item(TTR("Add UI Kit..."), callable_mp_static(&HtmlUI::UiKitInstaller::show_dialog));
+	EditorNode::get_singleton()->add_tool_menu_item(TTR("Import Design Tokens..."), callable_mp_static(&HtmlUITokensImportDialog::show_dialog));
 	// Project > Tools > Preview Theme Variant: the project as dark, high-contrast or at a larger rem, in the editor only.
 	HtmlUI::ThemeVariantPreview::install();
 	// The outline, size handles and pointer reach of an HtmlView3D panel in the 3D viewport.
@@ -3728,6 +3969,7 @@ HtmlUIEditorPlugin::~HtmlUIEditorPlugin() {
 	StylesheetLinkEditor::uninstall();
 	HtmlUI::ThemeVariantPreview::uninstall();
 	EditorNode::get_singleton()->remove_tool_menu_item(TTR("Add UI Kit..."));
+	EditorNode::get_singleton()->remove_tool_menu_item(TTR("Import Design Tokens..."));
 	EditorStylesheetColors::destroy();
 	EditorHtmlLanguage::destroy();
 }

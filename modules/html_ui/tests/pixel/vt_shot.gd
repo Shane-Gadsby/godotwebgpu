@@ -64,13 +64,13 @@ func _run() -> void:
 				times.append(n * 1000.0 / fps)
 				n += 1
 		view = ClassDB.instantiate("HtmlView")
-		view.set("content_minimum_size", false)
+		view.set("fit_content", false)
 		root.add_child(view)
 		view.position = Vector2.ZERO
 		view.size = Vector2(SIZE)
 		view.call("load_html_string", html, path)
 		view.call("update_now")
-		view.call("set_manual_clock", true)
+		view.call("_set_manual_clock", true)
 		for k in 6:
 			await process_frame
 		var transition: Object
@@ -82,13 +82,13 @@ func _run() -> void:
 			view.call("update_now")
 		else:
 			transition = view.call("start_view_transition", Callable(self, "_apply"))
-		view.call("process_frame_for_test", 0.0)
+		view.call("_process_frame_for_test", 0.0)
 		var now := 0.0
 		var frame_number := -1
 		for t in times:
 			if t > now:
 				var step := float(t - now) / 1000.0
-				view.call("process_frame_for_test", step)
+				view.call("_process_frame_for_test", step * 1000.0)
 				now = t
 			frame_number += 1
 			for k in 3:

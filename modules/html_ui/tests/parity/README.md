@@ -5,7 +5,7 @@ Proves that `HtmlView` lays a page out the way Chrome does. It compares geometry
 ## What is promised
 
 The "1:1" definition from `modules/html_ui/DESIGN.md` ("Layout dump"): for each fixture, every element Chrome gives a
-box has a box in `HtmlView.dump_layout()` with the same path, and
+box has a box in `HtmlView._dump_layout()` with the same path, and
 
 - its border box (x, y, w, h, in view space, no scroll) is within 0.5 px of Chrome's `getBoundingClientRect()`;
 - its text fragments (Chrome: `Range.getClientRects()` of each child text node, in order) match in count, and each
@@ -50,7 +50,7 @@ The pieces:
   every declared face to load, walks the DOM, writes `references/<fixture>.json`. It reuses an existing Playwright
   install (`PLAYWRIGHT_DIR=<node_modules>`, else `webgpu_tests/*/node_modules` of this checkout or the main one).
 - `godot_dump.gd`: a `SceneTree` script. Makes an 800x600 `HtmlView` per fixture, `load_html_string(text, path)`,
-  `update_now()`, writes `dump_layout()` to `results/<fixture>.json` (git-ignored). This folder is its own Godot
+  `update_now()`, writes `_dump_layout()` to `results/<fixture>.json` (git-ignored). This folder is its own Godot
   project (`project.godot`), so `res://fixtures` and `res://fonts` exist.
 - `compare.mjs`: results against references. Per fixture PASS or FAIL with the worst offender, a pass rate per
   prefix (`block`, `inline`, `flex`, `grid`, `pos`, `display`, `units`, `form`), exit 1 on any failure, `--json`

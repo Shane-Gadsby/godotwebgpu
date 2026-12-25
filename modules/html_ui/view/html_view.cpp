@@ -32,6 +32,7 @@
 
 #include "../dom/html_message.h"
 #include "../layout/hyphenation.h"
+#include "../layout/image_source.h"
 #include "../layout/layout_used_values.h"
 #include "../layout/layout_work_stats.h"
 #include "../layout/transform_context.h"
@@ -43,6 +44,7 @@
 #include "../theme/stylesheet_links.h"
 #include "html_locale_format.h"
 #include "html_model_history.h"
+#include "html_mods.h"
 #include "html_parser_decl.h"
 #include "html_system_env.h"
 
@@ -343,6 +345,37 @@ void HtmlView::add_stylesheet_string(const String &p_css) {
 	queue_update();
 }
 
+void HtmlView::add_mod_stylesheet(const String &p_css, const String &p_path, bool p_needs_sandbox, bool p_page_only) {
+	Ref<CssStyleSheet> sheet;
+	sheet.instantiate();
+	sheet->set_limits(limits);
+	if (!p_path.is_empty()) {
+		sheet->set_path_cache(p_path);
+	}
+	sheet->set_source(p_css);
+	string_sheets.push_back(sheet);
+	if (p_needs_sandbox) {
+		sandbox_sheets.push_back(sheet);
+	}
+	if (p_page_only) {
+		mod_page_sheets.push_back(sheet);
+	}
+	sheets_dirty = true;
+	queue_update();
+}
+
+void HtmlView::_drop_sheets(Vector<Ref<CssStyleSheet>> &p_sheets) {
+	if (p_sheets.is_empty()) {
+		return;
+	}
+	for (const Ref<CssStyleSheet> &sheet : p_sheets) {
+		string_sheets.erase(sheet);
+	}
+	p_sheets.clear();
+	sheets_dirty = true;
+	queue_update();
+}
+
 String HtmlView::register_property(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value) {
 	const bool has_initial = p_initial_value.get_type() != Variant::NIL;
 	const String error = style_engine.register_property(p_name, p_syntax, p_inherits, has_initial, has_initial ? String(p_initial_value) : String());
@@ -355,6 +388,8 @@ String HtmlView::register_property(const String &p_name, const String &p_syntax,
 
 void HtmlView::clear_stylesheet_strings() {
 	string_sheets.clear();
+	mod_page_sheets.clear();
+	sandbox_sheets.clear();
 	sheets_dirty = true;
 	queue_update();
 }
@@ -373,7 +408,8 @@ void HtmlView::_collect_document_sheets() {
 	const String doc_path = _document_path();
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
-		if (node.type != NODE_ELEMENT) {
+		// (a `<style>` or `<link>` in a confined mod's markup would reach the whole page)
+		if (node.type != NODE_ELEMENT || node.inert) {
 			continue;
 		}
 		if (node.tag == link_tag) {
@@ -396,6 +432,10 @@ void HtmlView::_collect_document_sheets() {
 			if (!FileAccess::exists(path) && !ResourceLoader::exists(path)) {
 				// The likeliest first mistake: say it here, with the page and the line, rather than the loader's own "Failed loading resource".
 				report_problem(HtmlConsole::LEVEL_ERROR, String(), link_line, link_column, n, link_subject, vformat("the style sheet '%s' does not exist, so the page is drawn without it.", path), "Check the href: it is relative to this page's folder, and file names are case sensitive on Linux and in an export.");
+				continue;
+			}
+			if (!limits.sandbox && HtmlMods::is_confined_path(path)) {
+				report_problem(HtmlConsole::LEVEL_WARNING, String(), link_line, link_column, n, link_subject, vformat("'%s' belongs to a mod without the FULL policy, whose style sheets go only into a view with sandbox on.", path), "Turn the view's sandbox on, or use HtmlMod.add_style_sheets() on a sandboxed view.");
 				continue;
 			}
 			Ref<CssStyleSheet> sheet = _load_sheet_file(path);
@@ -445,8 +485,14 @@ void HtmlView::_rebuild_sheet_entries() {
 	import_sheets.clear();
 	int order = 0;
 	Vector<String> import_stack;
-	for (const Ref<CssStyleSheet> &s : components.get_sheets()) { // components: scoped sheets come first, so the page wins ties
-		_add_sheet_entry(s, order, 0, false, String(), import_stack);
+	// Components: scoped sheets come first, so the page wins ties. A confined mod's come before the game's components' too, so a
+	// name both define (@keyframes, @font-face) is the game's.
+	for (const bool confined : { true, false }) {
+		for (const Ref<CssStyleSheet> &s : components.get_sheets()) {
+			if ((s->confine_tag != StringName()) == confined) {
+				_add_sheet_entry(s, order, 0, false, String(), import_stack);
+			}
+		}
 	}
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
 		_add_sheet_entry(s, order, 0, false, String(), import_stack);
@@ -481,6 +527,11 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	components.clear(*this, true); // components
 	_clear_interaction_state();
 	epoch++;
+	mod_page = mod_page_next;
+	mod_page_confined = mod_page_next_confined;
+	mod_page_next = String();
+	mod_page_next_confined = false;
+	_drop_sheets(mod_page_sheets); // the last mod page's sheets are not this page's
 	image_waits.clear(); // the pictures the old page was waiting for are nothing to this one
 	gate.reset();
 	if (!suppress_navigation_transition && rare.is_made()) {
@@ -515,6 +566,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	HtmlConsole::detach_handlers(get_instance_id());
 	on_handlers.clear();
 	handles.clear();
+	detached.clear();
 	scroll_positions.clear();
 	document_scroll = Vector2();
 	if (rare.is_made()) {
@@ -1545,7 +1597,7 @@ bool HtmlView::covers_opaquely(const Rect2 &p_area) const {
 	}
 	const ComputedStyle *root_style = _style_of(root);
 	const ComputedStyle *page = style_result.viewport_style(dom); // the colour of the page: html's, or the body's passed up to it
-	if (!root_style || !page || root_style->opacity < 1.0f || !root_style->filter.is_empty() || root_style->has_transform()) {
+	if (!root_style || !page || root_style->opacity < 1.0f || !root_style->effects().filter.is_empty() || root_style->has_transform()) {
 		return false;
 	}
 	const NodeId body = dom.get_body();
@@ -1574,9 +1626,9 @@ void HtmlView::_apply_scroll_offsets() {
 		const ComputedStyle *root_style = root != INVALID_NODE ? _style_of(root) : nullptr;
 		const NodeId body = dom.get_body();
 		const ComputedStyle *body_style = body != INVALID_NODE ? _style_of(body) : nullptr;
-		const bool follow = (root_style && root_style->scroll_follow != 0) || (body_style && body_style->scroll_follow != 0);
+		const bool follow = (root_style && root_style->scroll_anchor().scroll_follow != 0) || (body_style && body_style->scroll_anchor().scroll_follow != 0);
 		const ComputedStyle *viewport_st = style_result.viewport_style(dom);
-		const bool anchor = !viewport_st || viewport_st->overflow_anchor == 0;
+		const bool anchor = !viewport_st || viewport_st->scroll_anchor().overflow_anchor == 0;
 		Vector2 kept = document_scroll.clamp(Vector2(), max_doc);
 		if ((follow || anchor || !scroll_anchors.is_empty()) && root != INVALID_NODE && _scroll_keep(0, dom.get_document(), follow, anchor, kept) && kept.clamp(Vector2(), max_doc) != document_scroll.clamp(Vector2(), max_doc)) {
 			document_scroll = kept;
@@ -1602,8 +1654,8 @@ void HtmlView::_apply_scroll_offsets() {
 		}
 		const Vector2 prev = b.scroll_offset;
 		HashMap<NodeId, Vector2>::Iterator it = scroll_positions.find(b.node);
-		const bool follow = b.style->scroll_follow != 0;
-		const bool anchor = b.style->overflow_anchor == 0 && it && it->value.y > 0.5f && !(rare.is_made() && rare->virtual_lists.has(b.node)); // (a bind:virtual list is never anchored: it keeps its own offset exact)
+		const bool follow = b.style->scroll_anchor().scroll_follow != 0;
+		const bool anchor = b.style->scroll_anchor().overflow_anchor == 0 && it && it->value.y > 0.5f && !(rare.is_made() && rare->virtual_lists.has(b.node)); // (a bind:virtual list is never anchored: it keeps its own offset exact)
 		bool kept_moved = false;
 		if (follow || (anchor && !scroll_anchors.is_empty())) {
 			// Pinned to the end, or kept where its anchor is (view/html_view_scroll_keep.cpp).
@@ -2374,36 +2426,50 @@ Ref<HtmlElement> HtmlView::get_body() {
 }
 
 Ref<HtmlElement> HtmlView::get_element_by_id(const String &p_id) {
-	return get_element_handle(dom.get_element_by_id(StringName(p_id)));
+	return get_element_handle(dom.get_game_element_by_id(StringName(p_id)));
 }
 
-Ref<HtmlElement> HtmlView::query_selector(const String &p_selectors) {
+Ref<HtmlElement> HtmlView::_query_first(const String &p_selectors, bool p_with_mods) {
 	SelectorList list;
 	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		if (dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, dom, n)) {
+		if (dom.get(n).type == NODE_ELEMENT && (p_with_mods || !dom.get(n).inert) && css_selector_list_matches(list, dom, n)) {
 			return get_element_handle(n);
 		}
 	}
 	return Ref<HtmlElement>();
 }
 
-TypedArray<HtmlElement> HtmlView::query_selector_all(const String &p_selectors) {
+TypedArray<HtmlElement> HtmlView::_query_all(const String &p_selectors, bool p_with_mods) {
 	TypedArray<HtmlElement> result;
 	SelectorList list;
 	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		if (dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, dom, n)) {
+		if (dom.get(n).type == NODE_ELEMENT && (p_with_mods || !dom.get(n).inert) && css_selector_list_matches(list, dom, n)) {
 			result.push_back(get_element_handle(n));
 		}
 	}
 	return result;
 }
 
+// The game's queries do not find a confined mod's markup (task 829): the game asks for it with a query from the mod's component
+// element. The test tools, which act as the player, see everything.
+Ref<HtmlElement> HtmlView::query_selector(const String &p_selectors) {
+	return _query_first(p_selectors, false);
+}
+
+TypedArray<HtmlElement> HtmlView::query_selector_all(const String &p_selectors) {
+	return _query_all(p_selectors, false);
+}
+
 Ref<HtmlElement> HtmlView::create_element(const String &p_tag) {
 	ERR_FAIL_COND_V_MSG(p_tag.is_empty(), Ref<HtmlElement>(), "An element needs a tag name.");
 	ERR_FAIL_COND_V_MSG(dom.is_full(), Ref<HtmlElement>(), vformat("The page has reached max_dom_nodes (%d).", dom.get_max_nodes()));
-	return get_element_handle(dom.create_element(StringName(p_tag.to_lower())));
+	const HtmlUI::NodeId node = dom.create_element(StringName(p_tag.to_lower()));
+	if (node != HtmlUI::INVALID_NODE) {
+		detached[node] = dom.get(node).generation;
+	}
+	return get_element_handle(node);
 }
 
 String HtmlView::get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property) {
@@ -3080,7 +3146,7 @@ void HtmlView::_register_font_faces() {
 				}
 			}
 		}
-		if (family.is_empty() || url.is_empty() || url.begins_with("data:") || url.begins_with("http") || bad_range) {
+		if (family.is_empty() || url.is_empty() || url.begins_with("data:") || HtmlUI::is_web_address(url) || bad_range) {
 			continue;
 		}
 		// Relative to the stylesheet that holds the rule (or the document for a <style> block).
@@ -3167,8 +3233,8 @@ void HtmlView::reload_image(const String &p_url) {
 	}
 }
 
-void HtmlView::set_font_load_delay(float p_seconds) {
-	font_display.set_load_delay(MAX(0.0f, p_seconds));
+void HtmlView::set_font_load_delay(double p_seconds) {
+	font_display.set_load_delay(MAX(0.0, p_seconds));
 	fonts_dirty = true;
 	queue_update();
 }
@@ -3289,6 +3355,99 @@ Dictionary HtmlView::get_binding_stats() const {
 	return d;
 }
 
+void HtmlView::detach_element(NodeId p_node) {
+	drop_interaction(p_node);
+	static const StringName style_tag("style"), link_tag("link");
+	for (NodeId n = p_node; n != INVALID_NODE; n = dom.next_in_tree_order(n, p_node)) {
+		// An open dialog or popover closes as one that is destroyed does: its close sounds, with no event, and it leaves the top
+		// layer and the view's lists here, so the next update does not find (and sound) it again.
+		_sound_close_if_open(n);
+		for (int i = popovers.size() - 1; i >= 0; i--) {
+			if (_alive(popovers[i].node) && popovers[i].node.id == n) {
+				dom.set_state(n, STATE_POPOVER_OPEN, false);
+				dom.set_implicit_anchor(n, INVALID_NODE);
+				popovers.remove_at(i);
+			}
+		}
+		for (int i = modals.size() - 1; i >= 0; i--) {
+			if (_alive(modals[i].dialog) && modals[i].dialog.id == n) {
+				dom.set_state(n, STATE_MODAL, false);
+				modals.remove_at(i);
+			}
+		}
+		if (dom.is_in_top_layer(n)) {
+			dom.top_layer_remove(n);
+		}
+		dialog_previous_focus.erase(n);
+		prompt_states.erase(n);
+		scroll_positions.erase(n);
+		scroller.node_removed(n);
+		if (rare.is_made()) {
+			rare->group_memory.erase(n);
+		}
+		if (hold.active && _alive(hold.node) && hold.node.id == n) {
+			_hold_cancel(false);
+		}
+		if (rare.is_made()) {
+			rare->drag_drop.node_removed(*this, n);
+		}
+		pointers.node_removed(*this, n);
+		if (dom.get(n).tag == style_tag || dom.get(n).tag == link_tag) {
+			sheets_dirty = true;
+		}
+	}
+	components.subtree_detached(*this, p_node); // `_removed` now; a new script instance and `_ready` when it is put back
+	if (!dom.is_alive(p_node)) {
+		return;
+	}
+	dom.remove_child(p_node);
+	detached[p_node] = dom.get(p_node).generation;
+	queue_update();
+}
+
+void HtmlView::element_handle_released(NodeId p_node) {
+	if (detached_sweep_queued || !dom.is_alive(p_node)) {
+		return;
+	}
+	NodeId root = p_node;
+	while (dom.get(root).parent != INVALID_NODE) {
+		root = dom.get(root).parent;
+	}
+	if (detached.has(root)) {
+		detached_sweep_queued = true;
+		callable_mp(this, &HtmlView::free_detached_elements).call_deferred(); // not from inside a destructor
+	}
+}
+
+void HtmlView::free_detached_elements() {
+	detached_sweep_queued = false;
+	LocalVector<NodeId> roots;
+	for (const KeyValue<NodeId, uint32_t> &kv : detached) {
+		roots.push_back(kv.key);
+	}
+	for (const NodeId root : roots) {
+		HashMap<NodeId, uint32_t>::Iterator it = detached.find(root);
+		if (!it) {
+			continue;
+		}
+		if (!dom.is_alive(root, it->value) || dom.get(root).parent != INVALID_NODE) {
+			detached.remove(it);
+			continue;
+		}
+		bool held = false;
+		for (NodeId n = root; n != INVALID_NODE && !held; n = dom.next_in_tree_order(n, root)) {
+			held = handles.has(n);
+		}
+		if (!held) {
+			detached.erase(root);
+			notify_subtree_removed(root);
+			if (dom.is_alive(root) && dom.get(root).parent == INVALID_NODE) {
+				dom.destroy_subtree(root);
+			}
+		}
+	}
+}
+
 void HtmlView::drop_interaction(NodeId p_root) {
 	if (p_root == INVALID_NODE || !dom.is_alive(p_root)) {
 		return;
@@ -3358,15 +3517,15 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_stylesheets", "stylesheets"), &HtmlView::set_stylesheets);
 	ClassDB::bind_method(D_METHOD("get_stylesheets"), &HtmlView::get_stylesheets);
 	ClassDB::bind_method(D_METHOD("set_user_agent_stylesheet", "enabled"), &HtmlView::set_user_agent_stylesheet);
-	ClassDB::bind_method(D_METHOD("get_user_agent_stylesheet"), &HtmlView::get_user_agent_stylesheet);
+	ClassDB::bind_method(D_METHOD("is_user_agent_stylesheet"), &HtmlView::get_user_agent_stylesheet);
 	ClassDB::bind_method(D_METHOD("set_script_handlers_enabled", "enabled"), &HtmlView::set_script_handlers_enabled);
-	ClassDB::bind_method(D_METHOD("get_script_handlers_enabled"), &HtmlView::get_script_handlers_enabled);
+	ClassDB::bind_method(D_METHOD("is_script_handlers_enabled"), &HtmlView::get_script_handlers_enabled);
 	ClassDB::bind_method(D_METHOD("set_focus_on_click", "enabled"), &HtmlView::set_focus_on_click);
-	ClassDB::bind_method(D_METHOD("get_focus_on_click"), &HtmlView::get_focus_on_click);
+	ClassDB::bind_method(D_METHOD("is_focus_on_click"), &HtmlView::get_focus_on_click);
 	ClassDB::bind_method(D_METHOD("set_mouse_passthrough_empty", "enabled"), &HtmlView::set_mouse_passthrough_empty);
-	ClassDB::bind_method(D_METHOD("get_mouse_passthrough_empty"), &HtmlView::get_mouse_passthrough_empty);
-	ClassDB::bind_method(D_METHOD("set_content_minimum_size", "enabled"), &HtmlView::set_content_minimum_size);
-	ClassDB::bind_method(D_METHOD("get_content_minimum_size"), &HtmlView::get_content_minimum_size);
+	ClassDB::bind_method(D_METHOD("is_mouse_passthrough_empty"), &HtmlView::get_mouse_passthrough_empty);
+	ClassDB::bind_method(D_METHOD("set_fit_content", "enabled"), &HtmlView::set_content_minimum_size);
+	ClassDB::bind_method(D_METHOD("is_fit_content"), &HtmlView::get_content_minimum_size);
 	ClassDB::bind_method(D_METHOD("set_text_rendering", "mode"), &HtmlView::set_text_rendering);
 	ClassDB::bind_method(D_METHOD("get_text_rendering"), &HtmlView::get_text_rendering);
 	ClassDB::bind_method(D_METHOD("set_msdf_min_size", "size"), &HtmlView::set_msdf_min_size);
@@ -3375,76 +3534,60 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_picture_in_picture_enabled"), &HtmlView::is_picture_in_picture_enabled);
 	ClassDB::bind_method(D_METHOD("reload_image", "url"), &HtmlView::reload_image);
 	ClassDB::bind_method(D_METHOD("set_async_image_decode", "enabled"), &HtmlView::set_async_image_decode);
-	ClassDB::bind_method(D_METHOD("get_async_image_decode"), &HtmlView::get_async_image_decode);
-	ClassDB::bind_method(D_METHOD("set_font_load_delay", "seconds"), &HtmlView::set_font_load_delay);
-	ClassDB::bind_method(D_METHOD("get_font_load_delay"), &HtmlView::get_font_load_delay);
-	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
-	ClassDB::bind_method(D_METHOD("get_inherited_declarations", "element"), &HtmlView::get_inherited_declarations);
-	ClassDB::bind_method(D_METHOD("get_computed_styles", "element"), &HtmlView::get_computed_styles);
-	ClassDB::bind_method(D_METHOD("get_default_computed_properties", "element"), &HtmlView::get_default_computed_properties);
-	ClassDB::bind_method(D_METHOD("get_sheet_list"), &HtmlView::get_sheet_list);
+	ClassDB::bind_method(D_METHOD("is_async_image_decode"), &HtmlView::get_async_image_decode);
+	ClassDB::bind_method(D_METHOD("set_font_load_delay", "msec"), &HtmlView::set_font_load_delay_msec);
+	ClassDB::bind_method(D_METHOD("get_font_load_delay"), &HtmlView::get_font_load_delay_msec);
+	ClassDB::bind_method(D_METHOD("get_sheet_list"), &HtmlView::_get_sheet_list_typed);
 	ClassDB::bind_method(D_METHOD("edit_sheet_source", "sheet_index", "text"), &HtmlView::edit_sheet_source);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "document", PROPERTY_HINT_RESOURCE_TYPE, "HtmlDocument"), "set_document", "get_document");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "stylesheets", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("CssStyleSheet")), "set_stylesheets", "get_stylesheets");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "user_agent_stylesheet"), "set_user_agent_stylesheet", "get_user_agent_stylesheet");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "focus_on_click"), "set_focus_on_click", "get_focus_on_click");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "script_handlers_enabled"), "set_script_handlers_enabled", "get_script_handlers_enabled");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "get_mouse_passthrough_empty");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "content_minimum_size"), "set_content_minimum_size", "get_content_minimum_size");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "user_agent_stylesheet"), "set_user_agent_stylesheet", "is_user_agent_stylesheet");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "focus_on_click"), "set_focus_on_click", "is_focus_on_click");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "script_handlers_enabled"), "set_script_handlers_enabled", "is_script_handlers_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "is_mouse_passthrough_empty");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "fit_content"), "set_fit_content", "is_fit_content");
 	ClassDB::bind_method(D_METHOD("set_auto_lang", "enabled"), &HtmlView::set_auto_lang);
-	ClassDB::bind_method(D_METHOD("get_auto_lang"), &HtmlView::get_auto_lang);
+	ClassDB::bind_method(D_METHOD("is_auto_lang"), &HtmlView::get_auto_lang);
 	ClassDB::bind_method(D_METHOD("set_auto_direction", "enabled"), &HtmlView::set_auto_direction);
-	ClassDB::bind_method(D_METHOD("get_auto_direction"), &HtmlView::get_auto_direction);
+	ClassDB::bind_method(D_METHOD("is_auto_direction"), &HtmlView::get_auto_direction);
 	ClassDB::bind_method(D_METHOD("retranslate"), &HtmlView::retranslate);
 	ClassDB::bind_method(D_METHOD("set_title_tooltips", "enabled"), &HtmlView::set_title_tooltips);
-	ClassDB::bind_method(D_METHOD("get_title_tooltips"), &HtmlView::get_title_tooltips);
-	ClassDB::bind_method(D_METHOD("set_tooltip_delay", "seconds"), &HtmlView::set_tooltip_delay);
-	ClassDB::bind_method(D_METHOD("get_tooltip_delay"), &HtmlView::get_tooltip_delay);
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "title_tooltips"), "set_title_tooltips", "get_title_tooltips");
+	ClassDB::bind_method(D_METHOD("is_title_tooltips"), &HtmlView::get_title_tooltips);
+	ClassDB::bind_method(D_METHOD("set_tooltip_delay", "msec"), &HtmlView::set_tooltip_delay_msec);
+	ClassDB::bind_method(D_METHOD("get_tooltip_delay"), &HtmlView::get_tooltip_delay_msec);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "title_tooltips"), "set_title_tooltips", "is_title_tooltips");
 	ClassDB::bind_method(D_METHOD("set_popups_leave_view", "enabled"), &HtmlView::set_popups_leave_view);
-	ClassDB::bind_method(D_METHOD("get_popups_leave_view"), &HtmlView::get_popups_leave_view);
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "popups_leave_view"), "set_popups_leave_view", "get_popups_leave_view");
+	ClassDB::bind_method(D_METHOD("is_popups_leave_view"), &HtmlView::get_popups_leave_view);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "popups_leave_view"), "set_popups_leave_view", "is_popups_leave_view");
 	ClassDB::bind_method(D_METHOD("set_mouse_text_selection", "enabled"), &HtmlView::set_mouse_text_selection);
-	ClassDB::bind_method(D_METHOD("get_mouse_text_selection"), &HtmlView::get_mouse_text_selection);
+	ClassDB::bind_method(D_METHOD("is_mouse_text_selection"), &HtmlView::get_mouse_text_selection);
 	ClassDB::bind_method(D_METHOD("set_touch_text_selection", "enabled"), &HtmlView::set_touch_text_selection);
-	ClassDB::bind_method(D_METHOD("get_touch_text_selection"), &HtmlView::get_touch_text_selection);
+	ClassDB::bind_method(D_METHOD("is_touch_text_selection"), &HtmlView::get_touch_text_selection);
 	ClassDB::bind_method(D_METHOD("get_selected_text"), &HtmlView::get_selected_text);
 	ClassDB::bind_method(D_METHOD("clear_selection"), &HtmlView::clear_selection);
 	ClassDB::bind_method(D_METHOD("select_all_text"), &HtmlView::select_all_text);
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "touch_text_selection"), "set_touch_text_selection", "get_touch_text_selection");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_text_selection"), "set_mouse_text_selection", "get_mouse_text_selection");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tooltip_delay", PROPERTY_HINT_RANGE, "0,5,0.05,or_greater,suffix:s"), "set_tooltip_delay", "get_tooltip_delay");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "touch_text_selection"), "set_touch_text_selection", "is_touch_text_selection");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_text_selection"), "set_mouse_text_selection", "is_mouse_text_selection");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tooltip_delay", PROPERTY_HINT_RANGE, "0,5000,1,or_greater,suffix:ms"), "set_tooltip_delay", "get_tooltip_delay");
 	ClassDB::bind_method(D_METHOD("set_report_text_overflow", "enabled"), &HtmlView::set_report_text_overflow);
-	ClassDB::bind_method(D_METHOD("get_report_text_overflow"), &HtmlView::get_report_text_overflow);
-	ClassDB::bind_method(D_METHOD("find_text_overflows"), &HtmlView::find_text_overflows);
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "report_text_overflow"), "set_report_text_overflow", "get_report_text_overflow");
-	ClassDB::bind_static_method("HtmlView", D_METHOD("set_fallback_fonts", "fonts", "language"), &HtmlView::set_fallback_fonts, DEFVAL(String()));
-	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_fallback_fonts"), &HtmlView::clear_fallback_fonts);
-	ClassDB::bind_static_method("HtmlView", D_METHOD("set_emoji_font", "font"), &HtmlView::set_emoji_font);
-	ClassDB::bind_static_method("HtmlView", D_METHOD("set_system_fonts_enabled", "enabled"), &HtmlView::set_system_fonts_enabled);
-	ClassDB::bind_static_method("HtmlView", D_METHOD("is_system_fonts_enabled"), &HtmlView::is_system_fonts_enabled);
-	ClassDB::bind_static_method("HtmlView", D_METHOD("set_hyphenation_dictionary", "language", "patterns"), &HtmlView::set_hyphenation_dictionary);
-	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_hyphenation_dictionaries"), &HtmlView::clear_hyphenation_dictionaries);
-	ClassDB::bind_static_method("HtmlView", D_METHOD("format_number", "value", "decimals", "locale"), &HtmlView::format_number, DEFVAL(-1), DEFVAL(String()));
-	ClassDB::bind_static_method("HtmlView", D_METHOD("format_percent", "fraction", "decimals", "locale"), &HtmlView::format_percent, DEFVAL(0), DEFVAL(String()));
-	ClassDB::bind_static_method("HtmlView", D_METHOD("format_date", "unix_time", "style", "locale"), &HtmlView::format_date, DEFVAL("medium"), DEFVAL(String()));
-	ClassDB::bind_static_method("HtmlView", D_METHOD("format_currency", "value", "currency", "style", "locale"), &HtmlView::format_currency, DEFVAL("symbol"), DEFVAL(String()));
-	ClassDB::bind_static_method("HtmlView", D_METHOD("format_relative_time", "value", "unit", "style", "numeric", "locale"), &HtmlView::format_relative_time, DEFVAL("long"), DEFVAL("always"), DEFVAL(String()));
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_lang"), "set_auto_lang", "get_auto_lang");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_direction"), "set_auto_direction", "get_auto_direction");
+	ClassDB::bind_method(D_METHOD("is_report_text_overflow"), &HtmlView::get_report_text_overflow);
+	ClassDB::bind_method(D_METHOD("find_text_overflows"), &HtmlView::_find_text_overflows_typed);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "report_text_overflow"), "set_report_text_overflow", "is_report_text_overflow");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_lang"), "set_auto_lang", "is_auto_lang");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_direction"), "set_auto_direction", "is_auto_direction");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), "set_msdf_min_size", "get_msdf_min_size");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "picture_in_picture_enabled"), "set_picture_in_picture_enabled", "is_picture_in_picture_enabled");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "async_image_decode"), "set_async_image_decode", "get_async_image_decode");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), "set_font_load_delay", "get_font_load_delay");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "async_image_decode"), "set_async_image_decode", "is_async_image_decode");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "font_load_delay", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), "set_font_load_delay", "get_font_load_delay");
 
 	ClassDB::bind_method(D_METHOD("set_model", "model"), &HtmlView::set_model);
 	ClassDB::bind_method(D_METHOD("get_model"), &HtmlView::get_model);
 	ClassDB::bind_method(D_METHOD("set_bind_poll", "enabled"), &HtmlView::set_bind_poll);
-	ClassDB::bind_method(D_METHOD("get_bind_poll"), &HtmlView::get_bind_poll);
+	ClassDB::bind_method(D_METHOD("is_bind_poll"), &HtmlView::get_bind_poll);
 	ClassDB::bind_method(D_METHOD("set_bind_preview", "enabled"), &HtmlView::set_bind_preview);
-	ClassDB::bind_method(D_METHOD("get_bind_preview"), &HtmlView::get_bind_preview);
+	ClassDB::bind_method(D_METHOD("is_bind_preview"), &HtmlView::get_bind_preview);
 	ClassDB::bind_method(D_METHOD("notify_changed", "path"), &HtmlView::notify_changed, DEFVAL(""));
 	ClassDB::bind_method(D_METHOD("notify_list_changed", "path"), &HtmlView::notify_list_changed);
 	ClassDB::bind_method(D_METHOD("get_binding_stats"), &HtmlView::get_binding_stats);
@@ -3452,14 +3595,14 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_model_history"), &HtmlView::is_model_history);
 	ClassDB::bind_method(D_METHOD("set_model_history_cap", "cap"), &HtmlView::set_model_history_cap);
 	ClassDB::bind_method(D_METHOD("get_model_history_cap"), &HtmlView::get_model_history_cap);
-	ClassDB::bind_method(D_METHOD("get_model_history", "since"), &HtmlView::get_model_history, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("get_model_history", "since"), &HtmlView::_get_model_history_typed, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("get_model_history_state"), &HtmlView::get_model_history_state);
 	ClassDB::bind_method(D_METHOD("model_history_step_to", "seq"), &HtmlView::model_history_step_to);
 	ClassDB::bind_method(D_METHOD("model_history_step", "delta"), &HtmlView::model_history_step);
 	ClassDB::bind_method(D_METHOD("clear_model_history"), &HtmlView::clear_model_history);
 	ADD_PROPERTY(PropertyInfo(Variant::NIL, "model", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE | PROPERTY_USAGE_NIL_IS_VARIANT), "set_model", "get_model");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bind_poll"), "set_bind_poll", "get_bind_poll");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bind_preview"), "set_bind_preview", "get_bind_preview");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bind_poll"), "set_bind_poll", "is_bind_poll");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bind_preview"), "set_bind_preview", "is_bind_preview");
 
 	ClassDB::bind_method(D_METHOD("load_html_string", "html", "base_path"), &HtmlView::load_html_string, DEFVAL(""));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("register_component", "tag", "html_path", "script_path"), &HtmlView::register_component, DEFVAL(""));
@@ -3471,7 +3614,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("start_view_transition", "update", "types"), &HtmlView::start_view_transition, DEFVAL(PackedStringArray()));
 	ClassDB::bind_method(D_METHOD("get_view_transition"), &HtmlView::get_view_transition);
 	ClassDB::bind_method(D_METHOD("clear_stylesheet_strings"), &HtmlView::clear_stylesheet_strings);
-	ClassDB::bind_method(D_METHOD("register_property", "name", "syntax", "inherits", "initial_value"), &HtmlView::register_property, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("register_property", "name", "syntax", "inherits", "initial_value"), &HtmlView::_register_property_bound, DEFVAL(Variant()));
 
 	ClassDB::bind_method(D_METHOD("get_document_element"), &HtmlView::get_document_element);
 	ClassDB::bind_method(D_METHOD("get_body"), &HtmlView::get_body);
@@ -3479,25 +3622,22 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("query_selector", "selectors"), &HtmlView::query_selector);
 	ClassDB::bind_method(D_METHOD("query_selector_all", "selectors"), &HtmlView::query_selector_all);
 	ClassDB::bind_method(D_METHOD("create_element", "tag"), &HtmlView::create_element);
-	ClassDB::bind_method(D_METHOD("get_computed_style", "element", "property"), &HtmlView::get_computed_style);
 	ClassDB::bind_method(D_METHOD("get_animations"), &HtmlView::get_animations);
 	ClassDB::bind_method(D_METHOD("get_timeline_time"), &HtmlView::get_timeline_time);
-	ClassDB::bind_method(D_METHOD("dump_layout"), &HtmlView::dump_layout);
+	ClassDB::bind_method(D_METHOD("_dump_layout"), &HtmlView::dump_layout);
 	ClassDB::bind_method(D_METHOD("update_now"), &HtmlView::update_now);
-	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::get_update_timings);
 	ClassDB::bind_method(D_METHOD("get_update_stats"), &HtmlView::get_update_stats);
-	ClassDB::bind_method(D_METHOD("get_css_warnings"), &HtmlView::get_css_warnings);
+	ClassDB::bind_method(D_METHOD("get_css_warnings"), &HtmlView::_get_css_warnings_typed);
 	ClassDB::bind_method(D_METHOD("set_forced_state", "element", "hover", "active", "focus"), &HtmlView::set_forced_state);
 	ClassDB::bind_method(D_METHOD("get_forced_state"), &HtmlView::get_forced_state);
 	ClassDB::bind_method(D_METHOD("set_debug_draw", "mode"), &HtmlView::set_debug_draw);
 	ClassDB::bind_method(D_METHOD("get_debug_draw"), &HtmlView::get_debug_draw);
 	ClassDB::bind_method(D_METHOD("highlight_element", "element", "layer"), &HtmlView::highlight_element, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("clear_highlight"), &HtmlView::clear_highlight);
-	ClassDB::bind_method(D_METHOD("get_element_at", "point"), &HtmlView::get_element_at); // the old name of get_element_at_point(), kept for scripts (task 650)
 	ClassDB::bind_method(D_METHOD("get_element_at_point", "point"), &HtmlView::get_element_at_point);
 	ClassDB::bind_method(D_METHOD("get_paint_stats"), &HtmlView::get_paint_stats);
-	ClassDB::bind_static_method("HtmlView", D_METHOD("get_malloc_memory_usage"), &HtmlView::get_malloc_memory_usage);
-	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("_get_malloc_memory_usage"), &HtmlView::get_malloc_memory_usage);
+	ClassDB::bind_method(D_METHOD("get_focused_element", "player"), &HtmlView::get_focused_element_of, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("is_dragging"), &HtmlView::is_dragging);
 	ClassDB::bind_method(D_METHOD("cancel_drag"), &HtmlView::cancel_drag);
 	ClassDB::bind_method(D_METHOD("pick_up", "element"), &HtmlView::pick_up);
@@ -3505,9 +3645,9 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_drag_ghost_opacity", "opacity"), &HtmlView::set_drag_ghost_opacity);
 	ClassDB::bind_method(D_METHOD("get_drag_ghost_opacity"), &HtmlView::get_drag_ghost_opacity);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_ghost_opacity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_ghost_opacity", "get_drag_ghost_opacity");
-	ClassDB::bind_method(D_METHOD("set_drag_glide", "seconds"), &HtmlView::set_drag_glide);
-	ClassDB::bind_method(D_METHOD("get_drag_glide"), &HtmlView::get_drag_glide);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_glide", PROPERTY_HINT_RANGE, "0,1,0.01,or_greater,suffix:s"), "set_drag_glide", "get_drag_glide");
+	ClassDB::bind_method(D_METHOD("set_drag_glide", "msec"), &HtmlView::set_drag_glide_msec);
+	ClassDB::bind_method(D_METHOD("get_drag_glide"), &HtmlView::get_drag_glide_msec);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_glide", PROPERTY_HINT_RANGE, "0,1000,1,or_greater,suffix:ms"), "set_drag_glide", "get_drag_glide");
 	ClassDB::bind_method(D_METHOD("set_drag_weight", "weight"), &HtmlView::set_drag_weight);
 	ClassDB::bind_method(D_METHOD("get_drag_weight"), &HtmlView::get_drag_weight);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_weight", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_weight", "get_drag_weight");
@@ -3519,7 +3659,6 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_scrollbar_style", "style"), &HtmlView::set_scrollbar_style);
 	ClassDB::bind_method(D_METHOD("get_scrollbar_style"), &HtmlView::get_scrollbar_style);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "scrollbar_style", PROPERTY_HINT_ENUM, "Auto,Overlay,Classic"), "set_scrollbar_style", "get_scrollbar_style");
-	ClassDB::bind_method(D_METHOD("get_part_computed_style", "element", "part", "property"), &HtmlView::get_part_computed_style);
 	ClassDB::bind_method(D_METHOD("scroll_to_fragment", "fragment"), &HtmlView::scroll_to_fragment);
 	ClassDB::bind_method(D_METHOD("find_text", "text", "case_sensitive"), &HtmlView::find_text, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("find_next"), &HtmlView::find_next);
@@ -3537,7 +3676,6 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_device_player", "device"), &HtmlView::get_device_player);
 	ClassDB::bind_method(D_METHOD("get_players"), &HtmlView::get_players);
 	ClassDB::bind_method(D_METHOD("clear_players"), &HtmlView::clear_players);
-	ClassDB::bind_method(D_METHOD("get_player_focused_element", "player"), &HtmlView::get_player_focused_element);
 	ClassDB::bind_method(D_METHOD("set_player_focus", "player", "element"), &HtmlView::set_player_focus);
 
 	_bind_accessibility_methods();
@@ -3549,13 +3687,13 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_inert", "inert"), &HtmlView::set_inert);
 	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlView::is_inert);
 	ClassDB::bind_method(D_METHOD("set_haptics_enabled", "enabled"), &HtmlView::set_haptics_enabled);
-	ClassDB::bind_method(D_METHOD("get_haptics_enabled"), &HtmlView::get_haptics_enabled);
+	ClassDB::bind_method(D_METHOD("is_haptics_enabled"), &HtmlView::get_haptics_enabled);
 	ClassDB::bind_method(D_METHOD("set_stick_scroll_enabled", "enabled"), &HtmlView::set_stick_scroll_enabled);
-	ClassDB::bind_method(D_METHOD("get_stick_scroll_enabled"), &HtmlView::get_stick_scroll_enabled);
+	ClassDB::bind_method(D_METHOD("is_stick_scroll_enabled"), &HtmlView::get_stick_scroll_enabled);
 	ClassDB::bind_method(D_METHOD("set_stick_scroll_speed", "speed"), &HtmlView::set_stick_scroll_speed);
 	ClassDB::bind_method(D_METHOD("get_stick_scroll_speed"), &HtmlView::get_stick_scroll_speed);
 	ClassDB::bind_method(D_METHOD("set_virtual_cursor_enabled", "enabled"), &HtmlView::set_virtual_cursor_enabled);
-	ClassDB::bind_method(D_METHOD("get_virtual_cursor_enabled"), &HtmlView::get_virtual_cursor_enabled);
+	ClassDB::bind_method(D_METHOD("is_virtual_cursor_enabled"), &HtmlView::get_virtual_cursor_enabled);
 	ClassDB::bind_method(D_METHOD("set_virtual_cursor_speed", "speed"), &HtmlView::set_virtual_cursor_speed);
 	ClassDB::bind_method(D_METHOD("get_virtual_cursor_speed"), &HtmlView::get_virtual_cursor_speed);
 	ClassDB::bind_method(D_METHOD("set_virtual_cursor_position", "position"), &HtmlView::set_virtual_cursor_position);
@@ -3563,17 +3701,11 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("route_action", "action", "pressed", "strength", "echo", "player"), &HtmlView::route_action, DEFVAL(true), DEFVAL(1.0f), DEFVAL(false), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("request_cancel"), &HtmlView::request_cancel);
 	ClassDB::bind_method(D_METHOD("haptic", "preset", "device"), &HtmlView::haptic, DEFVAL(-1));
-	ClassDB::bind_static_method("HtmlView", D_METHOD("ensure_input_actions"), &HtmlView::ensure_input_actions);
-	ClassDB::bind_static_method("HtmlView", D_METHOD("get_input_device"), &HtmlView::get_input_device);
-	ClassDB::bind_static_method("HtmlView", D_METHOD("get_gamepad_family"), &HtmlView::get_gamepad_family);
-	ClassDB::bind_static_method("HtmlView", D_METHOD("set_input_device", "device", "gamepad_family"), &HtmlView::set_input_device, DEFVAL("generic"));
-	ClassDB::bind_static_method("HtmlView", D_METHOD("set_input_device_locked", "locked"), &HtmlView::set_input_device_locked);
-	ClassDB::bind_static_method("HtmlView", D_METHOD("is_input_device_locked"), &HtmlView::is_input_device_locked);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "inert"), "set_inert", "is_inert");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "haptics_enabled"), "set_haptics_enabled", "get_haptics_enabled");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "stick_scroll_enabled"), "set_stick_scroll_enabled", "get_stick_scroll_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "haptics_enabled"), "set_haptics_enabled", "is_haptics_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "stick_scroll_enabled"), "set_stick_scroll_enabled", "is_stick_scroll_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "stick_scroll_speed", PROPERTY_HINT_RANGE, "0,4000,1,or_greater,suffix:px/s"), "set_stick_scroll_speed", "get_stick_scroll_speed");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "virtual_cursor_enabled"), "set_virtual_cursor_enabled", "get_virtual_cursor_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "virtual_cursor_enabled"), "set_virtual_cursor_enabled", "is_virtual_cursor_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "virtual_cursor_speed", PROPERTY_HINT_RANGE, "0,4000,1,or_greater,suffix:px/s"), "set_virtual_cursor_speed", "get_virtual_cursor_speed");
 
 	ADD_SIGNAL(MethodInfo("view_transition_started", PropertyInfo(Variant::OBJECT, "transition", PROPERTY_HINT_RESOURCE_TYPE, "HtmlViewTransition")));
@@ -3602,4 +3734,72 @@ void HtmlView::_bind_methods() {
 	BIND_ENUM_CONSTANT(DIR_RIGHT);
 	_bind_limits_methods();
 	_bind_test_methods();
+
+	// Deprecated names (html_deprecation.h).
+	ClassDB::bind_method(D_METHOD("get_user_agent_stylesheet"), &HtmlView::_deprecated_get_user_agent_stylesheet);
+	ClassDB::bind_method(D_METHOD("get_script_handlers_enabled"), &HtmlView::_deprecated_get_script_handlers_enabled);
+	ClassDB::bind_method(D_METHOD("get_focus_on_click"), &HtmlView::_deprecated_get_focus_on_click);
+	ClassDB::bind_method(D_METHOD("get_mouse_passthrough_empty"), &HtmlView::_deprecated_get_mouse_passthrough_empty);
+	ClassDB::bind_method(D_METHOD("get_title_tooltips"), &HtmlView::_deprecated_get_title_tooltips);
+	ClassDB::bind_method(D_METHOD("get_popups_leave_view"), &HtmlView::_deprecated_get_popups_leave_view);
+	ClassDB::bind_method(D_METHOD("get_touch_text_selection"), &HtmlView::_deprecated_get_touch_text_selection);
+	ClassDB::bind_method(D_METHOD("get_mouse_text_selection"), &HtmlView::_deprecated_get_mouse_text_selection);
+	ClassDB::bind_method(D_METHOD("get_report_text_overflow"), &HtmlView::_deprecated_get_report_text_overflow);
+	ClassDB::bind_method(D_METHOD("get_auto_lang"), &HtmlView::_deprecated_get_auto_lang);
+	ClassDB::bind_method(D_METHOD("get_auto_direction"), &HtmlView::_deprecated_get_auto_direction);
+	ClassDB::bind_method(D_METHOD("get_async_image_decode"), &HtmlView::_deprecated_get_async_image_decode);
+	ClassDB::bind_method(D_METHOD("get_bind_poll"), &HtmlView::_deprecated_get_bind_poll);
+	ClassDB::bind_method(D_METHOD("get_bind_preview"), &HtmlView::_deprecated_get_bind_preview);
+	ClassDB::bind_method(D_METHOD("get_haptics_enabled"), &HtmlView::_deprecated_get_haptics_enabled);
+	ClassDB::bind_method(D_METHOD("get_stick_scroll_enabled"), &HtmlView::_deprecated_get_stick_scroll_enabled);
+	ClassDB::bind_method(D_METHOD("get_virtual_cursor_enabled"), &HtmlView::_deprecated_get_virtual_cursor_enabled);
+	ClassDB::bind_method(D_METHOD("get_sandbox"), &HtmlView::_deprecated_get_sandbox);
+	ClassDB::bind_method(D_METHOD("get_color_vision_correction"), &HtmlView::_deprecated_get_color_vision_correction);
+	ClassDB::bind_method(D_METHOD("get_sounds_enabled"), &HtmlView::_deprecated_get_sounds_enabled);
+	ClassDB::bind_method(D_METHOD("get_typewriter_accept"), &HtmlView::_deprecated_get_typewriter_accept);
+	ClassDB::bind_method(D_METHOD("set_content_minimum_size", "enabled"), &HtmlView::_deprecated_set_content_minimum_size);
+	ClassDB::bind_method(D_METHOD("get_content_minimum_size"), &HtmlView::_deprecated_get_content_minimum_size);
+	ClassDB::bind_method(D_METHOD("process_frame_for_test", "msec"), &HtmlView::_deprecated_process_frame_for_test);
+	ClassDB::bind_method(D_METHOD("set_manual_clock", "enabled"), &HtmlView::_deprecated_set_manual_clock);
+	ClassDB::bind_method(D_METHOD("is_manual_clock"), &HtmlView::_deprecated_is_manual_clock);
+	ClassDB::bind_method(D_METHOD("dump_layout"), &HtmlView::_deprecated_dump_layout);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("get_malloc_memory_usage"), &HtmlView::_deprecated_get_malloc_memory_usage);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("compute_hdr_multiplier", "paper_white_nits", "reference_nits", "hdr_output"), &HtmlView::_deprecated_compute_hdr_multiplier);
+	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::_deprecated_get_update_timings);
+	ClassDB::bind_method(D_METHOD("get_element_at", "point"), &HtmlView::_deprecated_get_element_at);
+	ClassDB::bind_method(D_METHOD("get_player_focused_element", "player"), &HtmlView::_deprecated_get_player_focused_element);
+
+	// Deprecated names (html_deprecation.h).
+	ClassDB::bind_method(D_METHOD("get_computed_styles", "element"), &HtmlView::_deprecated_get_computed_styles);
+	ClassDB::bind_method(D_METHOD("get_part_computed_style", "element", "part", "property"), &HtmlView::_deprecated_get_part_computed_style);
+	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::_deprecated_get_matched_declarations);
+	ClassDB::bind_method(D_METHOD("get_inherited_declarations", "element"), &HtmlView::_deprecated_get_inherited_declarations);
+	ClassDB::bind_method(D_METHOD("get_default_computed_properties", "element"), &HtmlView::_deprecated_get_default_computed_properties);
+	ClassDB::bind_method(D_METHOD("get_computed_style", "element", "property"), &HtmlView::_deprecated_get_computed_style);
+
+	// Deprecated names (html_deprecation.h).
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_fallback_fonts", "fonts", "language"), &HtmlView::_deprecated_set_fallback_fonts, DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_fallback_fonts"), &HtmlView::_deprecated_clear_fallback_fonts);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_emoji_font", "font"), &HtmlView::_deprecated_set_emoji_font);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_system_fonts_enabled", "enabled"), &HtmlView::_deprecated_set_system_fonts_enabled);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("is_system_fonts_enabled"), &HtmlView::_deprecated_is_system_fonts_enabled);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_hyphenation_dictionary", "language", "patterns"), &HtmlView::_deprecated_set_hyphenation_dictionary);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_hyphenation_dictionaries"), &HtmlView::_deprecated_clear_hyphenation_dictionaries);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_number", "value", "decimals", "locale"), &HtmlView::_deprecated_format_number, DEFVAL(-1), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_percent", "fraction", "decimals", "locale"), &HtmlView::_deprecated_format_percent, DEFVAL(0), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_date", "unix_time", "style", "locale"), &HtmlView::_deprecated_format_date, DEFVAL("medium"), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_currency", "value", "currency", "style", "locale"), &HtmlView::_deprecated_format_currency, DEFVAL("symbol"), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_relative_time", "value", "unit", "style", "numeric", "locale"), &HtmlView::_deprecated_format_relative_time, DEFVAL("long"), DEFVAL("always"), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("ensure_input_actions"), &HtmlView::_deprecated_ensure_input_actions);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("get_input_device"), &HtmlView::_deprecated_get_input_device);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("get_gamepad_family"), &HtmlView::_deprecated_get_gamepad_family);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_input_device", "device", "gamepad_family"), &HtmlView::_deprecated_set_input_device, DEFVAL("generic"));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_input_device_locked", "locked"), &HtmlView::_deprecated_set_input_device_locked);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("is_input_device_locked"), &HtmlView::_deprecated_is_input_device_locked);
+
+	// Properties whose setters are bound above, some by a deprecated name: a property needs its methods first.
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "model_history_enabled", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_model_history", "is_model_history");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "model_history_cap", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_model_history_cap", "get_model_history_cap");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "debug_draw", PROPERTY_HINT_ENUM, "None,Overdraw,Paint Flash", PROPERTY_USAGE_NONE), "set_debug_draw", "get_debug_draw");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "raster_scale", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_raster_scale", "get_raster_scale");
 }

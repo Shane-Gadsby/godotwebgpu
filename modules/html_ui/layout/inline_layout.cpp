@@ -300,8 +300,8 @@ enum BuildMode : uint8_t {
 // The hyphen a line that is broken inside a word ends with: hyphenate-character, else U+2010 when the font has it (Chrome's choice), else
 // the hyphen-minus.
 String hyphen_text(const ComputedStyle &p_s, const Ref<Font> &p_font) {
-	if (!p_s.hyphenate_character.is_empty()) {
-		return p_s.hyphenate_character;
+	if (!p_s.inherited_text().hyphenate_character.is_empty()) {
+		return p_s.inherited_text().hyphenate_character;
 	}
 	return p_font.is_valid() && p_font->has_char(0x2010) ? String::chr(0x2010) : String("-");
 }
@@ -335,7 +335,7 @@ bool is_line_break_loose_start(char32_t p_c) {
 
 // CSS Fonts 4: font-feature-settings: "liga" 0, "smcp" on
 Dictionary parse_features(const ComputedStyle &p_s) {
-	if (p_s.font_kerning && p_s.font_feature_settings.is_empty() && p_s.font_variant.is_default()) {
+	if (p_s.font_kerning && p_s.inherited_text().font_feature_settings.is_empty() && p_s.font_variant.is_default()) {
 		// Nearly every text: one dictionary for all of them, which nobody writes to.
 		static const Dictionary plain = []() {
 			Dictionary f;
@@ -356,10 +356,10 @@ Dictionary parse_features(const ComputedStyle &p_s) {
 	if (!p_s.font_kerning) {
 		d["kern"] = 0;
 	}
-	if (p_s.font_feature_settings.is_empty()) {
+	if (p_s.inherited_text().font_feature_settings.is_empty()) {
 		return d;
 	}
-	Vector<String> parts = p_s.font_feature_settings.split(",", false);
+	Vector<String> parts = p_s.inherited_text().font_feature_settings.split(",", false);
 	for (const String &part : parts) {
 		String t = part.strip_edges();
 		int q1 = t.find_char('"');
@@ -622,7 +622,7 @@ struct InlineBuilder {
 				} else if (c == '\r') {
 					return;
 				} else if (c == '\t') {
-					int tab = MAX(1, (int)s.tab_size);
+					int tab = MAX(1, (int)s.inherited_text().tab_size);
 					int n = tab - (ifc.column % tab);
 					const bool full_width_space = space_is_full_width;
 					space_is_full_width = false; // a tab keeps its width: it is a tab character, not spaces, in the text Chrome transforms
@@ -769,7 +769,7 @@ struct InlineBuilder {
 		it.box = p_box;
 		it.start = it.end = ifc.text.length();
 		it.edge = p_open ? start : end;
-		it.clone = ctx.st(p_box).box_decoration_break == 1;
+		it.clone = ctx.st(p_box).effects().box_decoration_break == 1;
 		ifc.items.push_back(it);
 	}
 
@@ -1041,8 +1041,8 @@ struct InlineBuilder {
 					if (!s.font_variant.is_default()) {
 						signature = mix64(signature, (uint64_t)s.font_variant.caps | ((uint64_t)s.font_variant.position << 8) | ((uint64_t)s.font_variant.ligatures << 16) | ((uint64_t)s.font_variant.numeric << 32) | ((uint64_t)s.font_variant.east_asian << 48));
 					}
-					if (!s.font_feature_settings.is_empty()) {
-						signature = mix64(signature, s.font_feature_settings.hash64());
+					if (!s.inherited_text().font_feature_settings.is_empty()) {
+						signature = mix64(signature, s.inherited_text().font_feature_settings.hash64());
 					}
 					// (the run is hashed where it stands: a copy of every run of every build, to be hashed, was a String made for nothing)
 					const String &box_text = ctx.b(it.box).text;
@@ -1180,8 +1180,8 @@ struct InlineBuilder {
 		bool spaced = false;
 		bool marks = ctx.st(ifc.root).text_align == TEXT_ALIGN_JUSTIFY || ctx.b(ifc.root).ruby != 0; // the TextServer stretches the spaces it marked
 		for (const Item &it : ifc.items) {
-			spaced = spaced || (it.kind == ITEM_TEXT && (istyle(it).letter_spacing != 0.0f || istyle(it).word_spacing != 0.0f));
-			marks = marks || (it.kind == ITEM_TEXT && istyle(it).word_spacing != 0.0f);
+			spaced = spaced || (it.kind == ITEM_TEXT && (istyle(it).letter_spacing != 0.0f || istyle(it).inherited_text().word_spacing != 0.0f));
+			marks = marks || (it.kind == ITEM_TEXT && istyle(it).inherited_text().word_spacing != 0.0f);
 		}
 		if (is_single_plain_word(ifc.text)) {
 			// Nothing to find.
@@ -1212,7 +1212,7 @@ struct InlineBuilder {
 				const ComputedStyle &ts_ = istyle(it);
 				for (int i = it.start; i < it.end && i < n; i++) {
 					lsp[i] = ts_.letter_spacing;
-					wsp[i] = ts_.word_spacing;
+					wsp[i] = ts_.inherited_text().word_spacing;
 				}
 			}
 		}
@@ -1932,7 +1932,7 @@ int simple_text_item(const Ifc &p_ifc) {
 // The shaped text of a line that is the whole paragraph: the paragraph itself, held once more, in place of a copy. The painter sets
 // letter and word spacing on what it draws, so a text with either gets a copy (nobody may change a shared paragraph).
 RID whole_line_text(TextServer *p_ts, const Ifc &p_ifc, const ComputedStyle &p_style) {
-	if (!p_ifc.has_bidi && p_style.letter_spacing == 0.0f && p_style.word_spacing == 0.0f && paragraph_cache_hold(p_ifc.para)) {
+	if (!p_ifc.has_bidi && p_style.letter_spacing == 0.0f && p_style.inherited_text().word_spacing == 0.0f && paragraph_cache_hold(p_ifc.para)) {
 		return p_ifc.para;
 	}
 	return p_ts->shaped_text_substr(p_ifc.para, 0, p_ifc.text.length());
@@ -2107,7 +2107,7 @@ void FlowCtx::inline_intrinsic(BoxId p_root, float &r_min, float &r_max) {
 	}
 	const int n = ifc.text.length();
 	const ComputedStyle &rs = st(p_root);
-	float indent = rs.text_indent.kind == Length::FIXED && b(p_root).ruby == 0 ? (rs.text_indent.has_percent() ? 0.0f : rs.text_indent.px) : 0.0f;
+	float indent = rs.inherited_text().text_indent.kind == Length::FIXED && b(p_root).ruby == 0 ? (rs.inherited_text().text_indent.has_percent() ? 0.0f : rs.inherited_text().text_indent.px) : 0.0f;
 
 	// ---- min-content: the widest chunk between break opportunities.
 	// (Atomics' own widths are already min contributions in this build; edges of empty spans at the very end.)
@@ -2533,7 +2533,7 @@ bool keep_paragraph(FlowCtx &p_ctx, BoxId p_root, const Ifc &p_ifc, float p_widt
 	}
 	const float content_left = rb.border_rect.position.x + rb.border.left + rb.padding.left;
 	const float content_top = rb.border_rect.position.y + rb.border.top + rb.padding.top;
-	const float indent = rs.text_indent.kind == Length::FIXED ? rs.text_indent.resolve(p_width) : 0.0f;
+	const float indent = rs.inherited_text().text_indent.kind == Length::FIXED ? rs.inherited_text().text_indent.resolve(p_width) : 0.0f;
 	const float full = keep_line_width(p_ctx, content_left, p_width);
 	const float eps = 1.0f / 64.0f;
 	int s = 0;
@@ -2845,7 +2845,7 @@ void InlineRun::begin_paragraph() {
 	content_top = b(p_root).border_rect.position.y + b(p_root).border.top + b(p_root).padding.top;
 
 	// text-indent (percentages of the content width), applies to the first line only.
-	indent = rs.text_indent.kind == Length::FIXED && b(p_root).ruby == 0 ? rs.text_indent.resolve(p_content_width) : 0.0f; // (a ruby base or annotation is not indented)
+	indent = rs.inherited_text().text_indent.kind == Length::FIXED && b(p_root).ruby == 0 ? rs.inherited_text().text_indent.resolve(p_content_width) : 0.0f; // (a ruby base or annotation is not indented)
 
 	// ---- Inline box metrics (per box, shared by all lines).
 	fl_mode = false; // the line being laid out is the first, and ::first-line changes the boxes' styles
@@ -2856,7 +2856,7 @@ void InlineRun::begin_paragraph() {
 	open_stack.clear();
 	y_cursor = content_top;
 	item_count = ifc.items.size();
-	ell_w = (rs.text_overflow == TEXT_OVERFLOW_ELLIPSIS && (rs.overflow_x != OVERFLOW_VISIBLE)) ? ellipsis_advance() : -1.0f;
+	ell_w = (rs.misc().text_overflow == TEXT_OVERFLOW_ELLIPSIS && (rs.overflow_x != OVERFLOW_VISIBLE)) ? ellipsis_advance() : -1.0f;
 
 	// What the paragraph keeps of this layout for the next one (ParagraphKeep, TXT-7): where each line ends, and for one line how it sits.
 	keep_ends.clear();
@@ -2944,7 +2944,7 @@ const InlineMetrics &InlineRun::get_metrics(BoxId p_box) {
 	} else {
 		leaded_extents(m.line_height, asc_for_lead, desc_for_lead, m.asc, m.desc);
 	}
-	if (ms.text_emphasis_shape != 0) {
+	if (ms.inherited_text().text_emphasis_shape != 0) {
 		// text-emphasis marks go beside the content area; what the line's half-leading does not give them makes the line taller on that side.
 		const float mark = Math::round(0.35f * ms.font_size);
 		const float half_leading = MAX(0.0f, (m.line_height - (asc_for_lead + desc_for_lead)) / 2.0f);
@@ -3685,7 +3685,7 @@ void InlineRun::repeat_cloned_edges() {
 		}
 		LocalVector<Piece> with_clones;
 		for (BoxId ob : line_open_at_start) {
-			if (st(ob).box_decoration_break == 1) {
+			if (st(ob).effects().box_decoration_break == 1) {
 				Piece sp;
 				sp.kind = PK_OPEN;
 				sp.box = ob;
@@ -3709,7 +3709,7 @@ void InlineRun::repeat_cloned_edges() {
 		}
 		if (!is_last_line) {
 			for (int k = (int)still_open.size() - 1; k >= 0; k--) {
-				if (st(still_open[k]).box_decoration_break == 1) {
+				if (st(still_open[k]).effects().box_decoration_break == 1) {
 					Piece sp;
 					sp.kind = PK_CLOSE;
 					sp.box = still_open[k];
@@ -4790,7 +4790,7 @@ void InlineRun::place_text_piece(int pi) {
 		const ComputedStyle &fs = it.style ? *it.style : st(p.box);
 		if (p_lo == 0 && p_hi == ifc.text.length() && p.extra <= 0.0f && b(p_root).ruby == 0 && shaped_end(p_lo, p_hi) == p_hi) {
 			f.shaped = whole_line_text(ts.ptr(), ifc, fs);
-		} else if (p.extra <= 0.0f && fs.letter_spacing == 0.0f && fs.word_spacing == 0.0f) {
+		} else if (p.extra <= 0.0f && fs.letter_spacing == 0.0f && fs.inherited_text().word_spacing == 0.0f) {
 			// A line that is only drawn is cut from the paragraph once, whoever lays it out: a layout at another width that breaks where this one
 			// did, and every row with the same text, has the same object. (A line that is stretched, or spaced by the painter, is its own.)
 			f.shaped = paragraph_cache_line(ifc.para, p_lo, shaped_end(p_lo, p_hi) - p_lo);
@@ -5199,7 +5199,7 @@ void InlineRun::store_results() {
 void InlineRun::record_paragraph_keep() {
 	// The note the next layout of this paragraph reads (keep_paragraph()): made only for a paragraph whose lines depend on the width and on
 	// nothing else that changes with it, and that every line of fits in.
-	if (keep_ok && n > 0 && !lines_out.is_empty() && (int)keep_ends.size() + 1 == (int)lines_out.size() && !first_line_plan.active() && !floats_active && keep_floats_free(flow) && clamp_lines == 0 && !rtl && !ifc.vertical && ifc.frame == 0 && !ifc.has_bidi && !ifc.plaintext && b(p_root).ruby == 0 && b(p_root).mc_cut == 0 && !keep_in_columns(flow, p_root) && rs.text_wrap_style == 0 && rs.text_align_last == TEXT_ALIGN_START && !(rs.text_indent.kind == Length::FIXED && rs.text_indent.has_percent()) && b(p_root).text_fragments.is_empty() && b(p_root).inline_fragments.is_empty() && b(p_root).hidden_text.is_empty()) {
+	if (keep_ok && n > 0 && !lines_out.is_empty() && (int)keep_ends.size() + 1 == (int)lines_out.size() && !first_line_plan.active() && !floats_active && keep_floats_free(flow) && clamp_lines == 0 && !rtl && !ifc.vertical && ifc.frame == 0 && !ifc.has_bidi && !ifc.plaintext && b(p_root).ruby == 0 && b(p_root).mc_cut == 0 && !keep_in_columns(flow, p_root) && rs.text_wrap_style == 0 && rs.text_align_last == TEXT_ALIGN_START && !(rs.inherited_text().text_indent.kind == Length::FIXED && rs.inherited_text().text_indent.has_percent()) && b(p_root).text_fragments.is_empty() && b(p_root).inline_fragments.is_empty() && b(p_root).hidden_text.is_empty()) {
 		const bool one_line = lines_out.size() == 1;
 		const uint8_t align = one_line ? keep_effective_align(rs) : (uint8_t)rs.text_align;
 		bool ok = one_line ? Math::abs(keep_align_offset(align, keep_avail, keep_used) - keep_offset) < 0.0001f : (align == TEXT_ALIGN_START || align == TEXT_ALIGN_LEFT || align == TEXT_ALIGN_WEBKIT_LEFT);

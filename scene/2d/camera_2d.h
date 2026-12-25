@@ -195,7 +195,8 @@ public:
 	Node *get_custom_viewport() const;
 
 	Vector2 get_camera_position() const;
-	void shake(real_t p_strength = 8, double p_duration = 0.4);
+	void shake(real_t p_strength = 8, double p_duration = 0.4); // Seconds, for C++.
+	void shake_msec(real_t p_strength = 8, const Variant &p_duration = 400); // Scripts: milliseconds or "0.4s".
 	void stop_shake();
 	bool is_shaking() const;
 

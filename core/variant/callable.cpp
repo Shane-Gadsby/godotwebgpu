@@ -35,6 +35,7 @@
 #include "core/object/ref_counted.h"
 #include "core/object/script_language.h"
 #include "core/variant/callable_bind.h"
+#include "core/variant/object_release.h"
 #include "core/variant/variant_callable.h"
 
 void Callable::call_deferredp(const Variant **p_arguments, int p_argcount) const {
@@ -343,7 +344,7 @@ void Callable::operator=(const Callable &p_callable) {
 	}
 
 	if (cleanup_ref != nullptr && cleanup_ref->ref_count.unref()) {
-		memdelete(cleanup_ref);
+		ObjectRelease::release(cleanup_ref);
 	}
 	cleanup_ref = nullptr;
 }
@@ -438,7 +439,7 @@ Callable::Callable(const Callable &p_callable) {
 Callable::~Callable() {
 	if (is_custom()) {
 		if (custom->ref_count.unref()) {
-			memdelete(custom);
+			ObjectRelease::release(custom);
 			custom = nullptr;
 		}
 	}

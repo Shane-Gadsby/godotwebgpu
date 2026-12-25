@@ -250,6 +250,15 @@ real_t Light2D::get_shadow_smooth() const {
 	return shadow_smooth;
 }
 
+void Light2D::set_gi_contribute(bool p_enable) {
+	gi_contribute = p_enable;
+	RS::get_singleton()->canvas_light_set_gi_contribute(canvas_light, gi_contribute);
+}
+
+bool Light2D::is_gi_contribute() const {
+	return gi_contribute;
+}
+
 void Light2D::set_shadow_source_size(real_t p_size) {
 	ERR_FAIL_COND(p_size < 0);
 	shadow_source_size = p_size;
@@ -275,6 +284,10 @@ void Light2D::_validate_property(PropertyInfo &p_property) const {
 		return;
 	}
 	if (shadow && p_property.name == "shadow_filter_smooth" && (shadow_filter == SHADOW_FILTER_NONE || shadow_filter == SHADOW_FILTER_CONTACT)) {
+		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
+	}
+	if (p_property.name == "gi_contribute" && Object::cast_to<DirectionalLight2D>(this)) {
+		// A directional light has no shape in the 2D global illumination capture.
 		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 	}
 	if ((p_property.name == "shadow_source_size" || p_property.name == "shadow_softness_max") && shadow_filter != SHADOW_FILTER_CONTACT) {
@@ -319,6 +332,9 @@ void Light2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_shadow_smooth", "smooth"), &Light2D::set_shadow_smooth);
 	ClassDB::bind_method(D_METHOD("get_shadow_smooth"), &Light2D::get_shadow_smooth);
 
+	ClassDB::bind_method(D_METHOD("set_gi_contribute", "enable"), &Light2D::set_gi_contribute);
+	ClassDB::bind_method(D_METHOD("is_gi_contribute"), &Light2D::is_gi_contribute);
+
 	ClassDB::bind_method(D_METHOD("set_shadow_source_size", "size"), &Light2D::set_shadow_source_size);
 	ClassDB::bind_method(D_METHOD("get_shadow_source_size"), &Light2D::get_shadow_source_size);
 
@@ -342,6 +358,8 @@ void Light2D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "color"), "set_color", "get_color");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "energy", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_energy", "get_energy");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "blend_mode", PROPERTY_HINT_ENUM, "Add,Subtract,Mix,Lighten"), "set_blend_mode", "get_blend_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "gi_contribute"), "set_gi_contribute", "is_gi_contribute");
+
 	ADD_GROUP("Range", "range_");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "range_z_min", PROPERTY_HINT_RANGE, itos(RSE::CANVAS_ITEM_Z_MIN) + "," + itos(RSE::CANVAS_ITEM_Z_MAX) + ",1"), "set_z_range_min", "get_z_range_min");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "range_z_max", PROPERTY_HINT_RANGE, itos(RSE::CANVAS_ITEM_Z_MIN) + "," + itos(RSE::CANVAS_ITEM_Z_MAX) + ",1"), "set_z_range_max", "get_z_range_max");

@@ -33,6 +33,7 @@
 #include "../dom/html_message.h"
 #include "../language/lang_problems.h"
 #include "../layout/transform_context.h"
+#include "html_mods_sandbox.h"
 #include "html_view.h"
 
 #include "core/input/input.h"
@@ -374,7 +375,8 @@ Object *HtmlView::_find_on_target_exact(NodeId p_node, const StringName &p_metho
 	if (get_script_instance() && get_script_instance()->has_method(p_method)) {
 		return this;
 	}
-	if (Node *owner = get_owner(); owner && owner->get_script_instance() && owner->get_script_instance()->has_method(p_method)) {
+	// A confined mod's page reaches what it was handed (the view and its model), not the scene the view happens to be in.
+	if (Node *owner = get_owner(); !mod_page_confined && owner && owner->get_script_instance() && owner->get_script_instance()->has_method(p_method)) {
 		return owner;
 	}
 	if (Object *m = bindings.find_model_method(*this, p_node, p_method)) {
@@ -600,7 +602,7 @@ static bool event_fits_parameter(const Variant &p_receiver, const StringName &p_
 Vector<Object *> HtmlView::_handler_fallback_bases() {
 	Vector<Object *> bases;
 	bases.push_back(this);
-	if (Node *owner = get_owner()) {
+	if (Node *owner = get_owner(); owner && !mod_page_confined) {
 		bases.push_back(owner);
 	}
 	return bases;
@@ -829,7 +831,7 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 	}
 }
 
-void HtmlView::_invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase) {
+void HtmlView::_invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase, bool p_mod_listeners_only, const NodeRef *p_mod_target) {
 	// The path was made when the event started. A handler may remove an element and make new ones: the freed slots are reused, so
 	// a slot is the same element only while its generation is the one the path saw (the removed one gets no event, the new one at its
 	// place gets none either).
@@ -850,7 +852,7 @@ void HtmlView::_invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEve
 		if (!capture_pass && p_phase == 1) {
 			continue;
 		}
-		if (!capture_pass) {
+		if (!capture_pass && !p_mod_listeners_only && !dom.get(p_node).inert) {
 			// The `on:<type>` attribute is the first non-capturing listener, as if registered when the element was parsed.
 			const String *method = script_handlers_enabled && dom.has_seen_on_attribute(p_on_attr) ? dom.get_attribute(p_node, p_on_attr) : nullptr;
 			if (method && !method->strip_edges().is_empty()) {
@@ -893,7 +895,19 @@ void HtmlView::_invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEve
 			if (!_has_listener(p_node, l)) {
 				continue;
 			}
+			if (p_mod_listeners_only && !ModSandbox::is_mod_callable(l.callable)) {
+				continue;
+			}
+			// A mod's own listener outside its markup still sees where in it the event happened.
+			const NodeId shown = p_event->target;
+			const uint32_t shown_generation = p_event->target_generation;
+			if (p_mod_target && ModSandbox::is_mod_callable(l.callable)) {
+				p_event->target = p_mod_target->id;
+				p_event->target_generation = p_mod_target->generation;
+			}
 			_call_listener(l.callable, p_event);
+			p_event->target = shown;
+			p_event->target_generation = shown_generation;
 			if (p_event->immediate_propagation_stopped) {
 				return;
 			}
@@ -945,7 +959,24 @@ NodeId HtmlView::_disabled_control_at(NodeId p_node) const {
 	return INVALID_NODE;
 }
 
+// The events that are the player's own doing: these leave a confined mod's markup (see _dispatch()).
+static bool is_user_input_event(const String &p_type) {
+	static const char *const names[] = { "click", "dblclick", "auxclick", "contextmenu", "wheel", "keydown", "keyup", "keypress", "focus", "blur", "focusin", "focusout",
+		"-godot-doubletap", "-godot-long-press", "-godot-swipe", "-godot-pan", "-godot-pinch", "-godot-rotate", "-godot-gesturestart", "-godot-gestureend", nullptr };
+	if (p_type.begins_with("pointer") || p_type.begins_with("mouse") || p_type.begins_with("touch")) {
+		return true;
+	}
+	for (int i = 0; names[i]; i++) {
+		if (p_type == names[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool HtmlView::_dispatch(const Ref<HtmlEvent> &p_event, NodeId p_target, NodeId p_stop) {
+	// The listeners and handlers run as themselves, even when a mod's call (focus(), set_checked()) is what fired the event.
+	const ModSandbox::HostCall host_call;
 	ERR_FAIL_COND_V(p_event.is_null(), false);
 	ERR_FAIL_COND_V_MSG(p_target == INVALID_NODE || !dom.is_alive(p_target), false, "Cannot dispatch an event to a removed element.");
 	while (dom.get(p_target).internal && dom.get(p_target).parent != INVALID_NODE) {
@@ -971,31 +1002,71 @@ bool HtmlView::_dispatch(const Ref<HtmlEvent> &p_event, NodeId p_target, NodeId 
 	const StringName type = names.type;
 	const StringName on_attr = names.on_attr;
 
+	// An event from a confined mod's markup leaves that markup as one from a shadow tree does (task 827): the game's handlers
+	// around it get only what the player does (a pointer, a key, focus), with the mod's component as its target. A mod script's
+	// own listeners there see everything, as they did.
+	uint32_t boundary = path.size(); // The first node of the path that is outside the mod's markup.
+	NodeId outer_related = INVALID_NODE;
+	if (dom.get(p_target).inert) {
+		for (uint32_t i = 0; i < path.size(); i++) {
+			if (dom.get(path[i].id).inert) {
+				boundary = i + 1;
+			}
+		}
+	}
+	const bool leaves = boundary < path.size() && is_user_input_event(ev.type);
+	const NodeId inner_related = ev.related_target;
+	const uint32_t inner_related_generation = ev.related_target_generation;
+	if (boundary < path.size() && inner_related != INVALID_NODE && dom.is_alive(inner_related) && dom.get(inner_related).inert) {
+		for (NodeId n = inner_related; n != INVALID_NODE; n = dom.get(n).parent) {
+			if (!dom.get(n).inert) {
+				outer_related = n;
+				break;
+			}
+		}
+	}
+	const auto visit = [&](uint32_t p_index, int p_phase) {
+		const bool outside = p_index >= boundary;
+		const bool retarget = outside && leaves && dom.is_alive(path[boundary].id, path[boundary].generation);
+		ev.target = retarget ? path[boundary].id : p_target;
+		ev.target_generation = retarget ? path[boundary].generation : path[0].generation;
+		if (inner_related != INVALID_NODE) {
+			const bool other = retarget && outer_related != INVALID_NODE && dom.is_alive(outer_related);
+			ev.related_target = other ? outer_related : inner_related;
+			ev.related_target_generation = other ? dom.get(outer_related).generation : inner_related_generation;
+		}
+		_invoke_node_listeners(path[p_index], p_event, type, on_attr, p_phase, outside && !leaves, retarget ? &path[0] : nullptr);
+	};
+
 	// Capture: from the document down to the target's parent.
 	ev.event_phase = HtmlEvent::PHASE_CAPTURING;
 	for (int i = (int)path.size() - 1; i >= 1 && !ev.propagation_stopped; i--) {
-		_invoke_node_listeners(path[i], p_event, type, on_attr, 1);
+		visit(i, 1);
 	}
 	// At the target: capture listeners first, then the others.
 	if (!ev.propagation_stopped) {
 		ev.event_phase = HtmlEvent::PHASE_AT_TARGET;
-		_invoke_node_listeners(path[0], p_event, type, on_attr, 2);
+		visit(0, 2);
 	}
 	// Bubble.
 	if (ev.bubbles && !ev.propagation_stopped) {
 		ev.event_phase = HtmlEvent::PHASE_BUBBLING;
 		for (uint32_t i = 1; i < path.size() && !ev.propagation_stopped; i++) {
-			_invoke_node_listeners(path[i], p_event, type, on_attr, 3);
+			visit(i, 3);
 		}
 	}
 	const bool stopped = ev.propagation_stopped;
 	ev.event_phase = HtmlEvent::PHASE_NONE;
 	ev.current_target = INVALID_NODE;
-	if (bindings.is_active() && (ev.type == "input" || ev.type == "change") && dom.is_alive(p_target, ev.target_generation)) {
+	// The view's html_event signal is the game's too.
+	const bool keep_from_game = boundary < path.size() && !leaves;
+	ev.target = leaves && dom.is_alive(path[boundary].id, path[boundary].generation) ? path[boundary].id : p_target;
+	ev.target_generation = ev.target == p_target ? path[0].generation : path[boundary].generation;
+	if (bindings.is_active() && (ev.type == "input" || ev.type == "change") && dom.is_alive(p_target, path[0].generation)) {
 		HtmlConsole::Scope scope(get_instance_id(), p_event.ptr(), HtmlConsole::Scope::BINDING, nullptr);
 		bindings.form_event(*this, p_target); // binding: bind:value / bind:checked write the control's value into the model
 	}
-	if (!stopped && p_stop == INVALID_NODE) {
+	if (!stopped && p_stop == INVALID_NODE && !keep_from_game) {
 		HtmlConsole::Scope scope(get_instance_id(), p_event.ptr(), HtmlConsole::Scope::SIGNAL, &SNAME("html_event"));
 		emit_signal(SNAME("html_event"), p_event);
 	}
@@ -1435,7 +1506,7 @@ BoxId HtmlView::_find_scroll_box(NodeId p_start, const Vector2 &p_delta, bool *r
 		// A scroll container that can scroll along an axis the input is on, but is at its end, passes the scroll on to the one
 		// outside it unless overscroll-behavior says it does not.
 		const ComputedStyle *os = b == 0 ? _style_of(_root_element()) : box.style;
-		if (os && ((p_delta.y != 0.0f && can_y && os->overscroll_behavior[1] != 0) || (p_delta.x != 0.0f && can_x && os->overscroll_behavior[0] != 0))) {
+		if (os && ((p_delta.y != 0.0f && can_y && os->scroll_anchor().overscroll_behavior[1] != 0) || (p_delta.x != 0.0f && can_x && os->scroll_anchor().overscroll_behavior[0] != 0))) {
 			if (r_contained) {
 				*r_contained = true;
 			}
@@ -2261,7 +2332,7 @@ void HtmlView::scroll_node_into_view(NodeId p_node, bool p_align_start) {
 	// `scroll-margin` grows the rectangle that has to be visible.
 	Vector4 margin; // top, right, bottom, left
 	if (const ComputedStyle *st = _style_of(p_node)) {
-		margin = Vector4(st->scroll_margin[0], st->scroll_margin[1], st->scroll_margin[2], st->scroll_margin[3]);
+		margin = Vector4(st->scroll_anchor().scroll_margin[0], st->scroll_anchor().scroll_margin[1], st->scroll_anchor().scroll_margin[2], st->scroll_anchor().scroll_margin[3]);
 	}
 	// Innermost scroll container first, then outwards to the document. After each scroll the target's on-screen rectangle
 	// is read again, because moving an inner container moves the target inside the outer ones too.
@@ -2286,10 +2357,10 @@ void HtmlView::scroll_node_into_view(NodeId p_node, bool p_align_start) {
 		const ComputedStyle *container_style = b == 0 ? _style_of(_root_element()) : layout_tree.boxes[b].style;
 		if (container_style) {
 			const float pad[4] = {
-				container_style->rare().scroll_padding.v[0].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[0].resolve(client.size.y),
-				container_style->rare().scroll_padding.v[1].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[1].resolve(client.size.x),
-				container_style->rare().scroll_padding.v[2].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[2].resolve(client.size.y),
-				container_style->rare().scroll_padding.v[3].kind == Length::AUTO ? 0.0f : container_style->rare().scroll_padding.v[3].resolve(client.size.x),
+				container_style->scroll_anchor().scroll_padding.v[0].kind == Length::AUTO ? 0.0f : container_style->scroll_anchor().scroll_padding.v[0].resolve(client.size.y),
+				container_style->scroll_anchor().scroll_padding.v[1].kind == Length::AUTO ? 0.0f : container_style->scroll_anchor().scroll_padding.v[1].resolve(client.size.x),
+				container_style->scroll_anchor().scroll_padding.v[2].kind == Length::AUTO ? 0.0f : container_style->scroll_anchor().scroll_padding.v[2].resolve(client.size.y),
+				container_style->scroll_anchor().scroll_padding.v[3].kind == Length::AUTO ? 0.0f : container_style->scroll_anchor().scroll_padding.v[3].resolve(client.size.x),
 			};
 			client.position += Vector2(pad[3], pad[0]);
 			client.size -= Vector2(pad[3] + pad[1], pad[0] + pad[2]);
@@ -2504,7 +2575,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 				}
 			} else if (type == "reset") {
 				const NodeId form = FormControls::find_form(dom, n);
-				if (form != INVALID_NODE) {
+				if (form != INVALID_NODE && !dom.reaches_out(n, form)) {
 					forms.reset_form(*this, form);
 				}
 			}
@@ -2525,7 +2596,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 				}
 			} else if (type_attr && type_attr->to_lower() == "reset") {
 				const NodeId form = FormControls::find_form(dom, n);
-				if (form != INVALID_NODE) {
+				if (form != INVALID_NODE && !dom.reaches_out(n, form)) {
 					forms.reset_form(*this, form);
 				}
 			}
@@ -2564,7 +2635,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 			if (href && href->begins_with("#")) {
 				// In-page link: the target element is scrolled to (and gets :target).
 				scroll_to_fragment(href->substr(1));
-			} else if (href && !href->strip_edges().is_empty()) {
+			} else if (href && !node.inert && !href->strip_edges().is_empty()) {
 				// Any other link is the game's to follow (task 650): the engine never opens a page, a file or a program by itself, above all
 				// not for a link in text a player or a server wrote. The signal carries the href as written.
 				const String target = *href;
@@ -2840,7 +2911,7 @@ void HtmlView::_nav_repeat_tick(double p_delta) {
 	}
 	nav_repeat_wait -= p_delta;
 	if (nav_repeat_wait <= 0.0) {
-		const double interval = interaction_setting("html_ui/input/pad_repeat_interval", 0.14f);
+		const double interval = interaction_setting("html_ui/input/gamepad_repeat_interval", 140.0f) / 1000.0;
 		nav_repeat_wait = MAX(nav_repeat_wait + interval, 0.0);
 		const Ref<InputEvent> event = nav_repeat_event; // the step may run script that lets go
 		_nav_step(event, nav_repeat_dir);
@@ -2872,7 +2943,7 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 			nav_held |= 1 << pad_dir;
 			nav_repeat_dir = pad_dir;
 			nav_repeat_event = p_event;
-			nav_repeat_wait = interaction_setting("html_ui/input/pad_repeat_delay", 0.4f);
+			nav_repeat_wait = interaction_setting("html_ui/input/gamepad_repeat_delay", 400.0f) / 1000.0;
 		}
 	}
 	if (_nav_step(p_event, pad_dir)) {

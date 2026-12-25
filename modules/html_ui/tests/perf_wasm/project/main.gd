@@ -1,7 +1,7 @@
 extends Control
 # Gate G3 (webgpu_notes/TASKS.md 2.92): 1,000 elements styled and laid out in under 2 ms in a single-threaded wasm export.
 # Times a cold pass (a fresh document: style, layout, display list and canvas items), and edits, inside the engine, with
-# HtmlView.update_now() and HtmlView.get_update_timings(), many repetitions, median. The same project runs natively
+# HtmlView.update_now() and HtmlView.get_update_stats(), many repetitions, median. The same project runs natively
 # (headless) and in a web export; run.sh in the folder above does both and prints one table.
 
 const REPS := 40
@@ -110,7 +110,7 @@ func measure(p_op: Callable, p_prepare: Callable = Callable()) -> Dictionary:
 		var t: int = p_op.call(i)
 		if i >= WARMUP:
 			totals.append(t)
-			var d := view.get_update_timings()
+			var d := view.get_update_stats()
 			var listed := 0
 			for k in d:
 				stages[k].append(d[k])
@@ -166,14 +166,14 @@ func run_page(p_html: String, p_css: String, p_edits: Array) -> Dictionary:
 		edit_class = e[1]
 		r["edit " + e[0] + " " + e[1]] = measure(op_toggle)
 	# The same without the control's minimum size: "other" above is mostly the second layout that measures it.
-	view.content_minimum_size = false
+	view.fit_content = false
 	r["cold, no min size"] = measure(op_update, prep_cold)
 	load_current()
 	view.update_now()
 	edit_element = view.get_element_by_id(p_edits[0][0])
 	edit_class = p_edits[0][1]
 	r["edit " + p_edits[0][0] + ", no min size"] = measure(op_toggle)
-	view.content_minimum_size = true
+	view.fit_content = true
 	return r
 
 func _ready() -> void:

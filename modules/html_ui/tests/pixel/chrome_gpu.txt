@@ -19,3 +19,4 @@ t3d_layers
 tooltip_tail_*
 form_styled
 form_dark_styled
+figma_effects

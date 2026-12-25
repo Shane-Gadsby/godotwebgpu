@@ -54,6 +54,9 @@ protected:
 	static void _bind_methods();
 
 public:
+	// Set on a confined mod's component sheet (view/html_component.cpp): its rules apply inside that component only.
+	StringName confine_tag;
+
 	~CssStyleSheet();
 	void set_source(const String &p_source);
 	void set_limits(const HtmlUI::Limits &p_limits); // Before set_source(): the caps the sheet is parsed under.

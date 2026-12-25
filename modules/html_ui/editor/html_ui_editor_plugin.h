@@ -56,8 +56,11 @@ class CheckButton;
 class HBoxContainer;
 class CodeEdit;
 class HtmlCodeEditor;
+class HtmlSourceEditor;
+class FindReplaceBar;
 class ItemList;
 class LineEdit;
+class MenuButton;
 class OptionButton;
 class ScrollContainer;
 class SpinBox;
@@ -211,6 +214,8 @@ public:
 	HtmlUIBoxModel();
 };
 
+class HtmlUIMatrix;
+
 class HtmlUIEditor : public EditorDock, public HtmlUIElementHost {
 	GDCLASS(HtmlUIEditor, EditorDock);
 
@@ -225,6 +230,7 @@ public:
 	};
 
 private:
+	friend class HtmlUIMatrix; // the preview matrix (html_ui_matrix.cpp)
 	friend class HtmlUIEditorTools; // tooling: visual editing, the lint panel and the keyframes editor (html_ui_tools.cpp)
 	friend class HtmlUIKeyframesPanel;
 	friend class HtmlUIDesigner; // the visual page designer (html_ui_designer.cpp)
@@ -339,8 +345,18 @@ private:
 	// Source: a dock of the bottom panel too. It is "shown" when its tab is the one the bottom panel shows (or it floats, or sits in a side slot).
 	HtmlUISourceDock *source_dock = nullptr;
 	Label *source_position = nullptr; // "Ln 23, Col 4" in the Source dock's header.
+	// The editor of the file shown (task 404): its CodeEdit and the HTML and CSS editor on it. In a screen with no script editor
+	// around it (the unit tests) there is one plain CodeEdit and no HtmlSourceEditor.
 	CodeEdit *code_edit = nullptr;
 	HtmlCodeEditor *html_code_editor = nullptr;
+	HtmlSourceEditor *source_editor = nullptr;
+	HashMap<String, HtmlSourceEditor *> source_editors; // One per file shown, so each has its own undo history and caret.
+	String source_key; // Which of them is shown: the file, and for text of a resource which resource.
+	VBoxContainer *source_pages = nullptr;
+	HBoxContainer *source_header = nullptr;
+	HBoxContainer *source_menus = nullptr; // Edit, Search and Go To (TextEditorBase::EditMenusBase).
+	FindReplaceBar *find_bar = nullptr;
+	float source_zoom = 1.0;
 	Timer *source_timer = nullptr; // Saves the text after a pause in typing.
 	Label *file_label = nullptr;
 	Label *unsaved_label = nullptr; // Shown while the Source view holds typing that is not saved yet.
@@ -383,6 +399,9 @@ private:
 	double reload_ms = 0; // Smoothed cost of a reload: how long the preview waits after typing.
 	uint32_t dom_signature = 0;
 	String loaded_path; // The page the view holds.
+	String marked_source; // The HTML the view was given: the page with data-hu-n on every element (the preview matrix loads the same).
+	HtmlUIMatrix *matrix = nullptr; // The page at several sizes and states, in place of the single preview.
+	Button *matrix_button = nullptr;
 	int tinted_line = -1;
 	PreviewStats stats;
 
@@ -396,6 +415,16 @@ private:
 	void _write_keeping_focus(const String &p_file, const String &p_text);
 	void _adopt_page_text(const String &p_text, const HtmlUI::HtmlSourceTree &p_tree);
 	void _set_code_text(const String &p_text);
+	// Puts p_text, the file p_path, in the Source view's editor of that file (made the first time).
+	void _show_code_buffer(const String &p_key, const String &p_path, const String &p_text);
+	String _code_key(const String &p_path) const;
+	void _connect_code_edit();
+	void _source_gui_input(const Ref<InputEvent> &p_event);
+	void _source_focused();
+	void _refresh_from_outside();
+	void _source_zoomed(float p_zoom);
+	void _source_settings_changed();
+	void _source_menu_popup(MenuButton *p_button);
 	void _reveal_rule();
 	void _show_in_code();
 	void _clear_rule_tint();
@@ -581,6 +610,10 @@ public:
 	// status line, and a right-click menu at a screen position (p_menu is an HtmlUI::EditorCommand::Menu).
 	static void build_commands(Vector<HtmlUI::EditorCommand> &r_list);
 	static HtmlUIEditor *get_active() { return active_editor; }
+	// A style sheet the way the screen has it (the Source view's unsaved typing included), and a new text for it as one undo step: what
+	// Import Design Tokens reads and writes (task 659).
+	String get_sheet_text(const String &p_file) const;
+	void write_sheet_text(const String &p_action, const String &p_file, const String &p_text);
 	void show_message(const String &p_message, bool p_error = false) { _show_status(p_message, p_error); }
 	void open_context_menu(int p_menu, const Point2 &p_screen_position);
 	// A right click on the page at p_point (in the page's coordinates, as seen by p_from): the element under it is selected, then the menu opens.
@@ -663,6 +696,14 @@ public:
 	HtmlUIOverlay *get_overlay() const { return overlay; }
 	const HtmlUI::HtmlSourceTree &get_source_tree() const { return tree; }
 	void test_select_node(int p_node) { _select_node(p_node); }
+	// The preview matrix (task 657), in place of the single preview.
+	void set_matrix_active(bool p_active);
+	bool is_matrix_active() const;
+	HtmlUIMatrix *get_matrix() const { return matrix; }
+	// For the windowed test (tests/editor_commands): what each cell holds; reload_matrix() does the pending reloads now.
+	Array get_matrix_report() const;
+	void reload_matrix();
+	bool apply_matrix_preset(const String &p_name);
 	// An edit made in the Styles pane as a user makes it (op: set_value, set_name, toggle, remove, add; value is the new value, the new
 	// name for set_name, and the value of an added declaration named by `property`), and the pane's rows as `selector | name: value | flags`.
 	bool test_style_edit(const String &p_op, const String &p_selector, const String &p_property, const String &p_value);

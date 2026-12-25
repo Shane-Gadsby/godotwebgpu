@@ -29,7 +29,7 @@ func _run_actions(view: Control, source: String) -> void:
 	var manual: bool = m.get_string(1).contains("tick ")
 	if manual:
 		view.call("update_now")
-		view.call("set_manual_clock", true)
+		view.call("_set_manual_clock", true)
 	for step in m.get_string(1).split(";"):
 		var a := step.strip_edges().split(" ", false)
 		if a.is_empty():
@@ -60,7 +60,7 @@ func _run_actions(view: Control, source: String) -> void:
 					var left := float(a[1]) / 1000.0
 					while left > 0.0001:
 						var dt := minf(left, 1.0 / 60.0)
-						view.call("process_frame_for_test", dt)
+						view.call("_process_frame_for_test", dt * 1000.0)
 						left -= dt
 					view.call("update_now")
 				else:
@@ -113,7 +113,7 @@ func _run() -> void:
 			failed += 1
 			continue
 		var view: Control = ClassDB.instantiate("HtmlView")
-		view.set("content_minimum_size", false)
+		view.set("fit_content", false)
 		if n.begins_with("sb_"):
 			view.set("scrollbar_style", 2) # classic: bars that take room, as Chrome draws them without --hide-scrollbars
 		root.add_child(view)

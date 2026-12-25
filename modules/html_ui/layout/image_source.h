@@ -47,6 +47,12 @@ struct ImageSource {
 	float density = 1.0f; // device pixels per CSS px the chosen candidate was made for (1 for src); the natural size is the file's pixels / density
 };
 
+// An address on the web (`http:`, `https:` or protocol-relative `//`): HtmlView fetches none, it loads files of the project only.
+bool is_web_address(const String &p_url);
+// The web addresses that an element's attribute loads a file from (<img>, <source>, <video>, <audio>, <input type="image">; `src`,
+// `srcset`, `poster`): none for a link a player follows, a data: URI or a file of the project. p_input_type is the `type` of an <input>.
+void get_web_resource_urls(const String &p_tag, const String &p_attribute, const String &p_value, const String &p_input_type, Vector<String> &r_urls);
+
 // p_env: the viewport (vw, media queries) and device pixel ratio the choice is made for; null reads as 1280x720 at ratio 1.
 ImageSource select_image_source(const Dom &p_dom, NodeId p_img, const MediaEnvironment *p_env);
 

@@ -35,6 +35,7 @@
 #include "core/io/resource.h"
 #include "core/math/math_funcs.h"
 #include "core/object/gdtype.h"
+#include "core/variant/object_release.h"
 #include "core/variant/variant_parser.h"
 #include "core/variant/variant_pools.h"
 
@@ -1148,7 +1149,7 @@ void Variant::ObjData::unref() {
 		RefCounted *reference = static_cast<RefCounted *>(obj);
 		// Assuming reference is not null because id.is_ref_counted() was true.
 		if (reference->unreference()) {
-			memdelete(reference);
+			ObjectRelease::release(reference);
 		}
 	}
 	*this = ObjData();

@@ -617,7 +617,7 @@ bool is_disabled_node(const Dom &p_dom, NodeId p_node) {
 
 // The radio buttons that share p_name within the form p_form (INVALID_NODE: none), from one walk of the document made again only when its
 // content changed (a name, a type, a form attribute or a node in or out all count as content; what is checked is read when asked).
-const LocalVector<NodeId> *FormControls::_radio_group(const Dom &p_dom, NodeId p_form, const String &p_name) {
+const LocalVector<NodeId> *FormControls::_radio_group(const Dom &p_dom, NodeId p_form, const String &p_name, bool p_inert) {
 	if (radio_groups_dom != &p_dom || radio_groups_version != p_dom.get_content_version()) {
 		radio_groups.clear();
 		radio_groups_dom = &p_dom;
@@ -627,12 +627,12 @@ const LocalVector<NodeId> *FormControls::_radio_group(const Dom &p_dom, NodeId p
 			if (p_dom.get(n).tag == SNAME("input") && !p_dom.get(n).internal && input_type(p_dom, n) == "radio") {
 				const String name = attribute_of(p_dom, n, SNAME("name"));
 				if (!name.is_empty()) {
-					radio_groups[String::num_int64(find_form(p_dom, n)) + "\n" + name].push_back(n);
+					radio_groups[String::num_int64(find_form(p_dom, n)) + (p_dom.get(n).inert ? "\ni\n" : "\n") + name].push_back(n);
 				}
 			}
 		}
 	}
-	return radio_groups.getptr(String::num_int64(p_form) + "\n" + p_name);
+	return radio_groups.getptr(String::num_int64(p_form) + (p_inert ? "\ni\n" : "\n") + p_name);
 }
 
 uint64_t FormControls::get_pattern_parse_count() {
@@ -735,7 +735,7 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 		bool group_required = required;
 		bool group_checked = false;
 		if (!group.is_empty()) {
-			if (const LocalVector<NodeId> *members = _radio_group(dom, form, group)) {
+			if (const LocalVector<NodeId> *members = _radio_group(dom, form, group, dom.get(p_node).inert)) {
 				for (const NodeId n : *members) {
 					if (!dom.is_alive(n)) {
 						continue;
@@ -956,7 +956,7 @@ void FormControls::refresh_validity(HtmlView &p_view, NodeId p_node) {
 	if (form != INVALID_NODE) {
 		bool invalid = false;
 		for (NodeId n = dom.next_in_tree_order(form, form); n != INVALID_NODE; n = dom.next_in_tree_order(n, form)) {
-			if (will_validate(dom, n) && (dom.get(n).state & STATE_INVALID)) {
+			if (will_validate(dom, n) && !dom.reaches_out(n, form) && (dom.get(n).state & STATE_INVALID)) {
 				invalid = true;
 				break;
 			}
@@ -1035,7 +1035,7 @@ bool FormControls::report_validity(HtmlView &p_view, NodeId p_node) {
 
 bool FormControls::request_submit(HtmlView &p_view, NodeId p_form, NodeId p_submitter) {
 	Dom &dom = p_view.dom;
-	if (!dom.is_alive(p_form)) {
+	if (!dom.is_alive(p_form) || (p_submitter != INVALID_NODE && dom.is_alive(p_submitter) && dom.reaches_out(p_submitter, p_form))) {
 		return false;
 	}
 	const bool skip = dom.has_attribute(p_form, SNAME("novalidate")) || (p_submitter != INVALID_NODE && dom.is_alive(p_submitter) && dom.has_attribute(p_submitter, SNAME("formnovalidate")));

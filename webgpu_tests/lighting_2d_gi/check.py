@@ -27,7 +27,9 @@ capture, the passes' info and a hash of the picture. The checks (not stored pict
 --mutate KIND breaks one input on purpose, with a run of the real engine that must fail the check or a wrong expectation, and
 exits 0 only if the check that guards it fails: it proves the check can. KIND is one of falloff, energy, quarter, leak, gap,
 fix_same, fix_info, surface, capture_mode, capture_bounce, passes, layout, off_info, off_pixels, off_on, empty, and for the
-consumption c_formula, c_physics, c_strength, c_zero, c_off, c_offhash, c_mask1, c_mask3, c_wall, c_tiles, c_z, c_normal, c_normal_left, c_leak.
+consumption c_formula, c_physics, c_strength, c_zero, c_off, c_offhash, c_mask1, c_mask3, c_wall, c_tiles, c_z, c_normal, c_normal_left, c_leak,
+and for the lights and occluders (board task 592) l_none, l_energy, l_size, l_sub, l_off, l_shadow, o_wall, o_line, o_alpha0,
+o_mask0, o_light, o_texel.
 
 Compatibility has no GI: --renderer compatibility only checks that nothing ran and the pictures are the same.
 """
@@ -206,6 +208,12 @@ def run_checks(res, mutate, renderer):
         for name in ("single", "wall", "modes", "empty", "off_unmarked", "off_marked", "on_marked"):
             if name in R:
                 rep.check(f"{name} no info", R[name]["info"] == {}, "the renderer has no GI passes")
+        if "light_gi_off" in R:
+            rep.check(
+                "light nothing",
+                R["light_gi"]["info"] == {} and R["light_gi"]["hash"] == R["light_plain"]["hash"],
+                "Compatibility draws a light with gi_contribute as one without",
+            )
         hashes = {R[n]["hash"] for n in ("off_unmarked", "off_marked", "on_marked") if n in R}
         rep.check("off identical", len(hashes) == 1, f"{len(hashes)} different pictures")
         if "consume_single" in R and "consume_plain" in R:
@@ -382,10 +390,122 @@ def run_checks(res, mutate, renderer):
         f"GI on, nothing marked: ran {empty['info'].get('ran')}, texture valid {empty['info'].get('texture_valid')}",
     )
     check_consume(rep, R, mutate, center)
+    check_lights(rep, R, mutate)
+    check_occluders(rep, R, mutate)
     if not env.get("web"):
         # The web reports no texture memory of its own (the figure does not follow the textures), so this is a native check.
         check_leak_runs(rep, R, mutate)
     return rep
+
+
+# ------------------------------------------------------------------- lights and occluders (board task 592)
+
+
+def probe_sum(run):
+    return sum(s[2] + s[3] + s[4] for s in run.get("samples", []))
+
+
+def check_lights(rep, R, mutate):
+    R = dict(R)
+    if mutate == "l_none":
+        R["light_gi"] = R["light_plain"]
+    if mutate == "l_energy":
+        R["light_gi_half"] = R["light_gi"]
+    if mutate == "l_size":
+        R["light_gi_big"] = R["light_gi_half"]
+    if mutate == "l_sub":
+        R["light_sub"] = R["light_gi"]
+    if mutate == "l_shadow":
+        R["light_shadow"] = R["light_noshadow"]
+    if mutate == "l_off":
+        R["light_gi_off"] = dict(R["light_gi_off"], hash=R["light_gi"].get("hash"))
+
+    g = R["light_gi"]
+    ok = g["info"].get("ran") is True and probe_sum(g) > 0.01
+    detail = f"ran {g['info'].get('ran')}, probes outside the light see {probe_sum(g):.4f}"
+    rep.check("light bounces", ok, detail)
+    # The absolute figure, at the brightness the user chose (board task 592): four times it was the first build's.
+    rep.check(
+        "light brightness",
+        0.19 <= probe_sum(g) <= 0.27,
+        f"probes outside the light see {probe_sum(g):.4f} (want 0.226, 0.19 to 0.27)",
+    )
+    plain = R["light_plain"]
+    rep.check(
+        "light without gi_contribute",
+        plain["info"].get("ran") is False,
+        f"nothing to trace: ran {plain['info'].get('ran')}",
+    )
+    if ok:
+        ratio = [sum(s[2 + c] for s in g["samples"]) for c in range(3)]
+        rep.check(
+            "light colour", ratio[0] > ratio[1] > ratio[2] > 0.0, f"rgb of the probes {[round(v, 4) for v in ratio]}"
+        )
+        half = probe_sum(R["light_gi_half"]) / probe_sum(g)
+        rep.check("light energy", abs(half - 0.5) < 0.03, f"half the energy gives {half:.3f} of the light (want 0.5)")
+        big = probe_sum(R["light_gi_big"]) / probe_sum(g)
+        rep.check(
+            "light size",
+            0.75 <= big <= 1.3,
+            f"a light twice as large, seen from twice as far, gives {big:.2f} of the light (0.75 to 1.3)",
+        )
+    rep.check(
+        "light subtract",
+        R["light_sub"]["info"].get("ran") is False,
+        f"a subtracting light sends nothing: ran {R['light_sub']['info'].get('ran')}",
+    )
+    rep.check(
+        "light with GI off",
+        R["light_gi_off"]["info"] == {} and R["light_gi_off"].get("hash") == R["light_plain_off"].get("hash"),
+        "no passes, and the picture is the one without gi_contribute",
+    )
+    s, n = R["light_shadow"].get("texels", []), R["light_noshadow"].get("texels", [])
+    if len(s) == 2 and len(n) == 2:
+        lit = sum(t[2] for t in n)
+        dark = sum(t[2] for t in s)
+        rep.check(
+            "light shadow",
+            lit > 1e-4 and dark <= lit * 0.05,
+            f"capture behind the wall: {dark:.5f} with shadows, {lit:.5f} without",
+        )
+    else:
+        rep.check("light shadow", False, "the capture was not read back")
+
+
+def check_occluders(rep, R, mutate):
+    R = dict(R)
+    if mutate == "o_wall":
+        R["occ_wall"] = R["occ_open"]
+    if mutate == "o_line":
+        R["occ_line"] = R["occ_open"]
+    if mutate == "o_alpha0":
+        R["occ_alpha0"] = R["occ_wall"]
+    if mutate == "o_mask0":
+        R["occ_mask0"] = R["occ_wall"]
+    if mutate == "o_light":
+        R["light_wall"] = R["light_wall_open"]
+    if mutate == "o_texel":
+        R["occ_white"] = R["occ_wall"]
+
+    check_leak(rep, "occluder", R["occ_wall"], R["occ_open"], 0.20, (0.80, 1.25))
+    check_leak(rep, "occluder line", R["occ_line"], R["occ_open"], 0.20, (0.80, 1.25))
+    for name, key in (("occluder of no opacity", "occ_alpha0"), ("occluder of no mask", "occ_mask0")):
+        behind = leak_numbers(R[key], R["occ_open"])["behind"] if R[key].get("samples") else float("nan")
+        rep.check(name, behind > 0.95, f"{behind * 100:.1f} % of the light gets through (more than 95 %)")
+    # The capture of an occluder: its color (linear) times the bounce, opaque. White and not an SDF collider.
+    t = R["occ_white"].get("texels", [])
+    if len(t) == 1:
+        got = t[0][2:6]
+        want = [BOUNCE, BOUNCE, BOUNCE, 1.0]
+        rep.check(
+            "occluder capture",
+            max(abs(got[i] - want[i]) for i in range(4)) <= 0.006,
+            f"got ({', '.join(f'{v:.4f}' for v in got)}) want ({', '.join(f'{v:.4f}' for v in want)})",
+        )
+    else:
+        rep.check("occluder capture", False, "the capture was not read back")
+    a, b = probe_sum(R["light_wall"]), probe_sum(R["light_wall_open"])
+    rep.check("light behind an occluder", b > 0.01 and a <= b * 0.2, f"{a:.4f} behind the wall, {b:.4f} without")
 
 
 # ------------------------------------------------------------------------------ consumption (phase 9)

@@ -65,8 +65,16 @@ func code_edit() -> CodeEdit:
 			if c.get_parent() != null and c.get_parent().get_class() == "SplitContainer":
 				return c
 		return null
-	var a: Array = ui().get_source_dock().find_children("*", "CodeEdit", true, false)
-	return a[0] if a.size() > 0 else null
+	# The dock keeps one editor per file it has shown (task 404) and only the file it shows has its editor's visible flag set. The flags,
+	# not is_visible_in_tree(): the dock itself may be behind another tab.
+	var dock: Node = ui().get_source_dock()
+	for c in dock.find_children("*", "CodeEdit", true, false):
+		var n: Node = c
+		while n != dock and (not n is CanvasItem or n.visible):
+			n = n.get_parent()
+		if n == dock:
+			return c
+	return null
 
 func shot(name: String) -> void:
 	var dir: String = OS.get_environment("CMD_SHOTS")
@@ -1249,6 +1257,38 @@ func run_tokens(u: Control) -> void:
 	await frames(8)
 	check("undo puts the sheet back", the_file_text("res://css/theme.css") == theme0)
 	check("and the page's colour", title_color.call() == color_before)
+	await run_tokens_import(u, hist, title_color)
+
+# Import Design Tokens (task 659): from the command, a Figma-style file into the page's sheet, listed first and undone in one step.
+func run_tokens_import(u: Control, hist: UndoRedo, title_color: Callable) -> void:
+	var file := FileAccess.open("res://design.tokens.json", FileAccess.WRITE)
+	file.store_string('{"ink": {"$type": "color", "$value": {"colorSpace": "srgb", "components": [1, 0.5333333, 0]}}, "brand": {"gap": {"$type": "number", "$value": 12, "$extensions": {"com.figma.scopes": ["GAP"]}}}}')
+	file.close()
+	var theme0: String = the_file_text("res://css/theme.css")
+	var color_before: String = title_color.call()
+	var v0: int = hist.get_version()
+	u.run_command("html_ui/import_design_tokens")
+	await frames(10)
+	var dialogs := EditorInterface.get_base_control().find_children("*", "HtmlUITokensImportDialog", true, false)
+	check("the command opens the import dialog", dialogs.size() == 1, str(dialogs.size()))
+	if dialogs.size() != 1:
+		return
+	var dialog: ConfirmationDialog = dialogs[0]
+	dialog.test_choose(PackedStringArray([ProjectSettings.globalize_path("res://design.tokens.json")]), "res://css/theme.css")
+	await frames(4)
+	var listed: String = dialog.test_preview()
+	check("what would change is listed before anything is written", listed.contains("--ink: #eaf0ff -> #ff8800") and listed.contains("--brand-gap: 12px") and the_file_text("res://css/theme.css") == theme0, listed)
+	await shot("tokens_import_dialog")
+	dialog.test_import()
+	await frames(12)
+	var theme1: String = the_file_text("res://css/theme.css")
+	check("Import writes the sheet", theme1.contains("--ink: #ff8800;") and theme1.contains("--brand-gap: 12px;"), theme1.substr(0, 200))
+	check("as one undo step", hist.get_version() == v0 + 1 and hist.get_current_action_name() == "Import Design Tokens", hist.get_current_action_name())
+	check("and the page redraws with it", title_color.call() != color_before, title_color.call())
+	hist.undo()
+	await frames(8)
+	check("undo takes the import out again", the_file_text("res://css/theme.css") == theme0)
+	DirAccess.remove_absolute("res://design.tokens.json")
 
 # The looks of task 649, with LOOK=1: the three parts on a tall bottom panel, for the hand-off.
 func tall_panel(on: bool) -> void:

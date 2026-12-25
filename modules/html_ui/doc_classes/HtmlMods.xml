@@ -67,7 +67,15 @@
 				Sets the policy for every mod that no id and no source names.
 			</description>
 		</method>
-		<method name="set_mod_policy" qualifiers="static">
+		<method name="set_mod_policy" qualifiers="static" deprecated="Use [method set_mod_script_policy] instead.">
+			<return type="void" />
+			<param index="0" name="id" type="String" />
+			<param index="1" name="policy" type="int" enum="HtmlMods.ScriptPolicy" />
+			<description>
+				Old name of [method set_mod_script_policy].
+			</description>
+		</method>
+		<method name="set_mod_script_policy" qualifiers="static">
 			<return type="void" />
 			<param index="0" name="id" type="String" />
 			<param index="1" name="policy" type="int" enum="HtmlMods.ScriptPolicy" />
@@ -75,7 +83,15 @@
 				Sets the policy of the mod with this id. It wins over the policy of the mod's source folder. Use it to pin one reviewed mod to [constant SCRIPTS_FULL] in a folder otherwise given less.
 			</description>
 		</method>
-		<method name="set_source_policy" qualifiers="static">
+		<method name="set_source_policy" qualifiers="static" deprecated="Use [method set_source_script_policy] instead.">
+			<return type="void" />
+			<param index="0" name="folder" type="String" />
+			<param index="1" name="policy" type="int" enum="HtmlMods.ScriptPolicy" />
+			<description>
+				Old name of [method set_source_script_policy].
+			</description>
+		</method>
+		<method name="set_source_script_policy" qualifiers="static">
 			<return type="void" />
 			<param index="0" name="folder" type="String" />
 			<param index="1" name="policy" type="int" enum="HtmlMods.ScriptPolicy" />
@@ -86,7 +102,7 @@
 	</methods>
 	<constants>
 		<constant name="SCRIPTS_NONE" value="0" enum="ScriptPolicy">
-			Scripts are not loaded at all, not even compiled (a script's [code]static var[/code] initialisers run when it compiles). The mod's pages, style sheets, files and components without scripts work. The default.
+			Scripts are not loaded at all, not even compiled (a script's [code]static var[/code] initialisers run when it compiles). The mod's pages, style sheets, files and components without scripts work. The default. A mod without [constant SCRIPTS_FULL] is confined: its components are shown only in views with [member HtmlView.sandbox] on, and outside the mod's own pages their markup is inert (no [code]bind:[/code], [code]{{ }}[/code] or [code]on:[/code], so it cannot read or call the game).
 		</constant>
 		<constant name="SCRIPTS_SANDBOXED" value="1" enum="ScriptPolicy">
 			Scripts run in GDScript's safe mode: no engine classes, singletons, files, resources or nodes, and of [HtmlElement], [HtmlEvent] and [HtmlComponent] only an allow list of methods. They run only in views with [member HtmlView.sandbox] on. This stops a script from reaching outside; it only [i]limits[/i] one that tries to hog the game: scripts that pass a limit (the project settings [code]html_ui/mods/sandbox/*[/code]: script size, loop turns and calls per call, time per frame, memory, printed lines, refused operations) are switched off, see [method HtmlMod.is_disabled]. A call that would make a very large String or array is refused, and so is comparing, hashing, printing or copying containers that hold each other so often that it would take too long (over 4 Mi elements in one go). Only source is loaded, never compiled [code].gdc[/code] files, and a script that is too long or nested too deeply (128 levels of brackets and blocks, a tree of 512, 256 inner classes, or constants and variables whose initialisers add up to a depth of 4096) does not compile. There are no RIDs: an object cannot be turned into one. The memory figure is an estimate, and compiling is not timed. A mod that asks for sandboxed scripts runs confined even under [constant SCRIPTS_FULL]. Needs the GDScript module.

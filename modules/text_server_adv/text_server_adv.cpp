@@ -4089,16 +4089,16 @@ int64_t TextServerAdvanced::msdf_cache_glyph_count(const RID &p_font_rid) const 
 	return n;
 }
 
-PackedByteArray TextServerAdvanced::msdf_cache_export(const RID &p_font_rid) const {
+TypedArray<PackedByteArray> TextServerAdvanced::msdf_cache_export(const RID &p_font_rid) const {
 	FontAdvanced *fd = _get_font_data(p_font_rid);
-	ERR_FAIL_NULL_V(fd, PackedByteArray());
+	ERR_FAIL_NULL_V(fd, TypedArray<PackedByteArray>());
 	MutexLock lock(fd->mutex);
 	if (!fd->msdf) {
-		return PackedByteArray();
+		return TypedArray<PackedByteArray>();
 	}
 	HashMap<Vector2i, FontForSizeAdvanced *>::ConstIterator E = fd->cache.find(Vector2i(fd->msdf_source_size * 64, 0));
 	if (!E) {
-		return PackedByteArray();
+		return TypedArray<PackedByteArray>();
 	}
 	const FontForSizeAdvanced *ffsd = E->value;
 	// The glyphs by their key, so the same glyphs always make the same bytes.
@@ -4106,16 +4106,21 @@ PackedByteArray TextServerAdvanced::msdf_cache_export(const RID &p_font_rid) con
 	for (const KeyValue<int32_t, FontGlyph> &g : ffsd->glyph_map) {
 		if (g.value.found) {
 			if (g.value.texture_idx >= ffsd->textures.size() || (g.value.texture_idx >= 0 && ffsd->textures[g.value.texture_idx].image.is_null())) {
-				return PackedByteArray(); // Pages that are not what the glyphs name: keep nothing.
+				return TypedArray<PackedByteArray>(); // Pages that are not what the glyphs name: keep nothing.
 			}
 			keys.push_back(g.key);
 		}
 	}
 	if (keys.is_empty()) {
-		return PackedByteArray();
+		return TypedArray<PackedByteArray>();
 	}
 	keys.sort();
 
+	// In parts, so that a caller can work through them a little at a time: the pages' pixels are not copied but shared with
+	// the images (a later glyph drawn into one copies it first, so what was returned stays as it was at this call), and what is
+	// between them (the page sizes and shelves, then the glyph table) is written here. Joined in order they are the one buffer
+	// msdf_cache_import() reads.
+	TypedArray<PackedByteArray> parts;
 	MsdfCacheWriter w;
 	w.put<uint32_t>(MSDF_CACHE_MAGIC);
 	w.put<uint32_t>(MSDF_CACHE_VERSION);
@@ -4131,7 +4136,9 @@ PackedByteArray TextServerAdvanced::msdf_cache_export(const RID &p_font_rid) con
 			w.put<int32_t>(tex.image->get_height());
 			w.put<int32_t>((int32_t)tex.image->get_format());
 			w.put<uint32_t>((uint32_t)tex.image->get_data_size());
-			w.put_bytes(tex.image->ptr(), (size_t)tex.image->get_data_size());
+			parts.push_back(w.out);
+			w.out = Vector<uint8_t>();
+			parts.push_back(tex.image->get_data());
 		}
 		w.put<int32_t>(tex.texture_w);
 		w.put<int32_t>(tex.texture_h);
@@ -4143,6 +4150,8 @@ PackedByteArray TextServerAdvanced::msdf_cache_export(const RID &p_font_rid) con
 			w.put<int32_t>(sh.h);
 		}
 	}
+	// The glyph table's size is known, so it is not copied again as it grows (several ms in a browser for thousands of glyphs).
+	w.out.reserve_exact(w.out.size() + 4 + (int64_t)keys.size() * int64_t(8 + 2 * sizeof(Rect2) + sizeof(Vector2) + 1));
 	w.put<uint32_t>((uint32_t)keys.size());
 	for (int32_t k : keys) {
 		const FontGlyph &g = ffsd->glyph_map[k];
@@ -4153,10 +4162,8 @@ PackedByteArray TextServerAdvanced::msdf_cache_export(const RID &p_font_rid) con
 		w.put<Vector2>(g.advance);
 		w.put<uint8_t>((g.color_glyph ? 1 : 0) | (g.fix_edge ? 2 : 0));
 	}
-	PackedByteArray ret;
-	ret.resize(w.out.size());
-	memcpy(ret.ptrw(), w.out.ptr(), w.out.size());
-	return ret;
+	parts.push_back(w.out);
+	return parts;
 }
 
 int64_t TextServerAdvanced::msdf_cache_import(const RID &p_font_rid, const PackedByteArray &p_data) {

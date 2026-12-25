@@ -245,7 +245,7 @@ public:
 	// The style of a part of the bar of p_node in the given state (SB_STATE_*), or null when no rule styles it.
 	const ComputedStyle *part_style(NodeId p_node, PseudoElement p_part, uint32_t p_state);
 	// Whether p_style (of a scroll container) gets the bars its ::-webkit-scrollbar rules style, not standard ones.
-	static bool uses_custom(const ComputedStyle &p_style) { return p_style.scrollbar_width == 0 && p_style.scrollbar_color_auto; }
+	static bool uses_custom(const ComputedStyle &p_style) { return p_style.scroll_anchor().scrollbar_width == 0 && p_style.inherited_ui().scrollbar_color_auto; }
 	void thickness(NodeId p_node, const ComputedStyle &p_style, float &r_vertical, float &r_horizontal) override;
 	bool describe(BoxId p_box, ScrollbarVisual &r_visual) override;
 	// The geometry of the bars of a scroll container without the looks: what is drawn and what the pointer can hit.

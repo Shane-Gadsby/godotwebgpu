@@ -293,7 +293,7 @@ int paint_class(const Box &p_box) {
 	}
 	bool positioned = s->position != POSITION_STATIC;
 	// A transform, a filter, a backdrop-filter, a blend mode or isolation make a stacking context painted like a positioned z-index: 0 one.
-	if (!positioned && !s->has_transform_family() && s->filter.is_empty() && s->backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate && s->rare().clip_path.kind == ClipPath::NONE && !s->has_mask() && s->rare().box_reflect.none && !s->will_change_stacking()) {
+	if (!positioned && !s->has_transform_family() && s->effects().filter.is_empty() && s->effects().backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate && s->clip().clip_path.kind == ClipPath::NONE && !s->has_mask() && s->mask().box_reflect.none && !s->will_change_stacking()) {
 		return 1;
 	}
 	if (s->z_index_auto || s->z_index == 0) {
@@ -395,7 +395,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 			own = transform_box_matrix(p_ctx_in.tree, p_id, &has_matrix);
 		}
 		if (has_matrix) {
-			if (bx.style->backface_hidden && transform_plane_is_backface(own)) {
+			if (bx.style->transform3d().backface_hidden && transform_plane_is_backface(own)) {
 				return INVALID_BOX;
 			}
 			Vector2 local;
@@ -409,7 +409,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 			p_has_clip = false;
 		}
 	}
-	if (bx.style && bx.style->rare().clip_path.kind != ClipPath::NONE) {
+	if (bx.style && bx.style->clip().clip_path.kind != ClipPath::NONE) {
 		// clip-path: what is outside the shape cannot be hit, nor can anything inside the box that is. The shape is in the box's own
 		// coordinates, which is where the pointer is now (after its transform).
 		ResolvedClip shape;
@@ -435,7 +435,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 	// so it is not even sorted: on a list of thousands of rows that is the whole cost. Not where a child can be somewhere else than its
 	// ink says: a box with a transform, fixed or sticky below it, anchor positioning, a perspective or a 3D context about it.
 	const LayoutTree &tree = p_ctx.tree;
-	const bool prune = tree.hit_pruning && !tree.has_anchored && bx.style && bx.style->perspective <= 0.0f && !bx.style->transform_style_preserve_3d;
+	const bool prune = tree.hit_pruning && !tree.has_anchored && bx.style && bx.style->transform3d().perspective <= 0.0f && !bx.style->transform3d().transform_style_preserve_3d;
 	const Vector2 kid_point = base.point + child_shift;
 	// The children go into the tree's scratch, one level above the levels of the boxes this call is inside (a guard cuts it back to what it
 	// was on every way out): a descent allocates nothing once the scratch has grown to the depth it needs. An entry is the paint class

@@ -498,32 +498,32 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			}
 			if (p == CSS_PROP_TRANSFORM_ORIGIN) {
 				for (int i = 0; i < 2; i++) {
-					out.transform_origin[i] = lerp_length(from.transform_origin[i], to.transform_origin[i], t);
+					out.set_rare_at(&transform3d_record::transform_origin, i, lerp_length(from.transform3d().transform_origin[i], to.transform3d().transform_origin[i], t));
 				}
-				out.transform_origin_z = lerp_value(from.transform_origin_z, to.transform_origin_z, t);
+				out.set_rare(&transform3d_record::transform_origin_z, lerp_value(from.transform3d().transform_origin_z, to.transform3d().transform_origin_z, t));
 				return true;
 			}
 			if (p == CSS_PROP_PERSPECTIVE_ORIGIN) {
 				for (int i = 0; i < 2; i++) {
-					out.perspective_origin[i] = lerp_length(from.perspective_origin[i], to.perspective_origin[i], t);
+					out.set_rare_at(&transform3d_record::perspective_origin, i, lerp_length(from.transform3d().perspective_origin[i], to.transform3d().perspective_origin[i], t));
 				}
 				return true;
 			}
 			if (p == CSS_PROP_PERSPECTIVE) {
-				if (from.perspective <= 0.0f || to.perspective <= 0.0f) {
+				if (from.transform3d().perspective <= 0.0f || to.transform3d().perspective <= 0.0f) {
 					return discrete(); // none is no length to mix with
 				}
-				out.perspective = MAX(lerp_value(from.perspective, to.perspective, t), 1.0f);
+				out.set_rare(&transform3d_record::perspective, MAX(lerp_value(from.transform3d().perspective, to.transform3d().perspective, t), 1.0f));
 				return true;
 			}
 			if (p == CSS_PROP_OBJECT_POSITION) {
 				for (int i = 0; i < 2; i++) {
-					out.object_position[i] = lerp_length(from.object_position[i], to.object_position[i], t);
+					out.set_rare_at(&transform3d_record::object_position, i, lerp_length(from.transform3d().object_position[i], to.transform3d().object_position[i], t));
 				}
 				return true;
 			}
 			if (p == CSS_PROP_TAB_SIZE) {
-				out.tab_size = (uint8_t)CLAMP(Math::round(lerp_value((double)from.tab_size, (double)to.tab_size, t)), 0.0, 255.0);
+				out.set_rare(&inherited_text_record::tab_size, (uint8_t)CLAMP(Math::round(lerp_value((double)from.inherited_text().tab_size, (double)to.inherited_text().tab_size, t)), 0.0, 255.0));
 				return true;
 			}
 			if (p == CSS_PROP_ASPECT_RATIO) {
@@ -586,42 +586,46 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			return true;
 		}
 		case CSS_ANIM_SHADOW: {
-			const Vector<Shadow> &a = p == CSS_PROP_BOX_SHADOW ? from.box_shadow : from.text_shadow;
-			const Vector<Shadow> &b = p == CSS_PROP_BOX_SHADOW ? to.box_shadow : to.text_shadow;
+			const Vector<Shadow> &a = p == CSS_PROP_BOX_SHADOW ? from.box_shadow : from.inherited_text().text_shadow;
+			const Vector<Shadow> &b = p == CSS_PROP_BOX_SHADOW ? to.box_shadow : to.inherited_text().text_shadow;
 			Vector<Shadow> r;
 			if (!lerp_shadows(a, b, t, r)) {
 				return discrete();
 			}
-			(p == CSS_PROP_BOX_SHADOW ? out.box_shadow : out.text_shadow) = r;
+			if (p == CSS_PROP_BOX_SHADOW) {
+				out.box_shadow = r;
+			} else {
+				out.set_rare(&inherited_text_record::text_shadow, r);
+			}
 			return true;
 		}
 		case CSS_ANIM_TRANSFORM: {
 			if (p == CSS_PROP_TRANSLATE) {
-				const TranslateProperty &a = from.translate_property, &b = to.translate_property;
+				const TranslateProperty &a = from.transform3d().translate_property, &b = to.transform3d().translate_property;
 				TranslateProperty r;
 				r.set = a.set || b.set;
 				r.x = lerp_length(a.x, b.x, t);
 				r.y = lerp_length(a.y, b.y, t);
 				r.z = lerp_value(a.z, b.z, t);
-				out.translate_property = r;
+				out.set_rare(&transform3d_record::translate_property, r);
 				return true;
 			}
 			if (p == CSS_PROP_SCALE) {
-				const ScaleProperty &a = from.scale_property, &b = to.scale_property;
+				const ScaleProperty &a = from.transform3d().scale_property, &b = to.transform3d().scale_property;
 				ScaleProperty r;
 				r.set = a.set || b.set;
 				for (int i = 0; i < 3; i++) {
 					r.s[i] = lerp_value(a.s[i], b.s[i], t);
 				}
-				out.scale_property = r;
+				out.set_rare(&transform3d_record::scale_property, r);
 				return true;
 			}
 			if (p == CSS_PROP_ROTATE) {
-				const RotateProperty &a = from.rotate_property, &b = to.rotate_property;
+				const RotateProperty &a = from.transform3d().rotate_property, &b = to.transform3d().rotate_property;
 				RotateProperty r;
 				r.set = a.set || b.set;
 				lerp_rotation(a.axis, a.set ? a.angle : 0.0f, b.axis, b.set ? b.angle : 0.0f, t, r.axis, r.angle);
-				out.rotate_property = r;
+				out.set_rare(&transform3d_record::rotate_property, r);
 				return true;
 			}
 			Vector<TransformFunction> r;
@@ -634,10 +638,10 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 		case CSS_ANIM_FILTER: {
 			const bool backdrop = p == CSS_PROP_BACKDROP_FILTER;
 			Vector<FilterFunction> r;
-			if (!lerp_filters(backdrop ? from.backdrop_filter : from.filter, backdrop ? to.backdrop_filter : to.filter, t, r)) {
+			if (!lerp_filters(backdrop ? from.effects().backdrop_filter : from.effects().filter, backdrop ? to.effects().backdrop_filter : to.effects().filter, t, r)) {
 				return discrete();
 			}
-			(backdrop ? out.backdrop_filter : out.filter) = r;
+			out.set_rare(backdrop ? &effects_record::backdrop_filter : &effects_record::filter, r);
 			return true;
 		}
 		case CSS_ANIM_MOTION:
@@ -645,7 +649,7 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 		case CSS_ANIM_GODOT_OUTLINE: {
 			// Width and colour blend. Between none and a ring, none is a ring of no width in the other's colour (the way a
 			// box-shadow grows from nothing), so a ring fades in as it widens.
-			GodotOutline a = from.rare().godot_outline, b = to.rare().godot_outline;
+			GodotOutline a = from.inherited_ui().godot_outline, b = to.inherited_ui().godot_outline;
 			a.color = a.resolved(from.color); // (currentcolor is each style's own text colour; a ring in between is a colour)
 			b.color = b.resolved(to.color);
 			if (a.is_none()) {
@@ -660,15 +664,15 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			r.current = false;
 			r.width = MAX(0.0f, (float)lerp_value((double)a.width, (double)b.width, t));
 			r.color = lerp_color(a.color, b.color, t);
-			out.set_rare(&RareStyle::godot_outline, r);
+			out.set_rare(&InheritedUiStyle::godot_outline, r);
 			return true;
 		}
 		case CSS_ANIM_CLIP_PATH: {
 			ClipPath r;
-			if (!css_lerp_clip_path(from.rare().clip_path, to.rare().clip_path, t, r)) {
+			if (!css_lerp_clip_path(from.clip().clip_path, to.clip().clip_path, t, r)) {
 				return discrete();
 			}
-			out.set_rare(&RareStyle::clip_path, r);
+			out.set_rare(&clip_record::clip_path, r);
 			return true;
 		}
 		case CSS_ANIM_FONT_WEIGHT:
@@ -705,9 +709,9 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			auto add = [&](const ShaderParam &p_param) {
 				result.push_back(p_param);
 			};
-			for (int i = 0; i < from.godot_shader_params.size(); i++) {
-				const ShaderParam &a = from.godot_shader_params[i];
-				const ShaderParam *b = find(to.godot_shader_params, a.name);
+			for (int i = 0; i < from.game().godot_shader_params.size(); i++) {
+				const ShaderParam &a = from.game().godot_shader_params[i];
+				const ShaderParam *b = find(to.game().godot_shader_params, a.name);
 				ShaderParam r;
 				r.name = a.name;
 				if (b && a.value.get_type() == b->value.get_type() && (a.value.get_type() == Variant::FLOAT || a.value.get_type() == Variant::VECTOR2 || a.value.get_type() == Variant::VECTOR3 || a.value.get_type() == Variant::VECTOR4 || a.value.get_type() == Variant::COLOR)) {
@@ -739,12 +743,12 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 					add(*b);
 				}
 			}
-			for (int i = 0; i < to.godot_shader_params.size(); i++) {
-				if (t >= 0.5 && !find(from.godot_shader_params, to.godot_shader_params[i].name)) {
-					add(to.godot_shader_params[i]);
+			for (int i = 0; i < to.game().godot_shader_params.size(); i++) {
+				if (t >= 0.5 && !find(from.game().godot_shader_params, to.game().godot_shader_params[i].name)) {
+					add(to.game().godot_shader_params[i]);
 				}
 			}
-			out.godot_shader_params = result;
+			out.set_rare(&game_record::godot_shader_params, result);
 			return true;
 		}
 		case CSS_ANIM_LIST: {

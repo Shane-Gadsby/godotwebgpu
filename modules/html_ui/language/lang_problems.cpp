@@ -30,6 +30,7 @@
 
 #include "lang_problems.h"
 
+#include "../layout/image_source.h"
 #include "../style/style_engine.h"
 #include "../view/html_component.h"
 #include "lang_catalog.h"
@@ -249,6 +250,7 @@ struct Finder {
 	void refine_document_diagnostics();
 	void check_names();
 	void check_files();
+	void check_web_addresses();
 	void check_unused_rules();
 	void check_duplicates();
 
@@ -426,6 +428,45 @@ void Finder::check_names() {
 			} break;
 			default:
 				break;
+		}
+	}
+}
+
+// A picture, video, font or style sheet on a web address: HtmlView fetches none, so the page is drawn without it.
+void Finder::check_web_addresses() {
+	HashSet<String> seen;
+	const auto report = [&](const String &p_url, const LangRange &p_range, bool p_css) {
+		if (!seen.has(p_url)) {
+			seen.insert(p_url);
+			add(SEVERITY_WARNING, p_range, p_css ? "css.remote-file" : "html.remote-file", vformat("'%s' is not fetched: HtmlView loads files from the project only. Save the file into the project and point to it there.", p_url));
+		}
+	};
+	for (const LangSymbol &s : doc.get_symbols()) {
+		if (s.kind == SYMBOL_PATH && s.role == ROLE_USAGE && s.range.is_valid() && s.site != SITE_STRING && is_web_address(s.name)) {
+			report(s.name, s.range, doc.get_file_kind() == FILE_CSS || s.site == SITE_CSS_VALUE || s.site == SITE_CSS_AT_RULE);
+		}
+	}
+	// The HTML attributes: a web address is no path, so the document makes no symbol for it.
+	for (const HtmlSourceNode &n : doc.get_tree().nodes) {
+		if (n.type != HtmlSourceNode::ELEMENT) {
+			continue;
+		}
+		const HtmlSourceNode::Attr *type = n.find_attribute("type");
+		const HtmlSourceNode::Attr *rel = n.find_attribute("rel");
+		for (const HtmlSourceNode::Attr &a : n.attributes) {
+			if (!a.value_span.is_valid() || a.value.contains("{{")) {
+				continue;
+			}
+			Vector<String> urls;
+			get_web_resource_urls(n.tag, a.name, a.value, type ? type->value : String(), urls);
+			if (n.tag == "link" && a.name == "href" && rel && (" " + rel->value.to_lower() + " ").contains(" stylesheet ") && is_web_address(a.value)) {
+				urls.push_back(a.value.strip_edges());
+			}
+			for (const String &url : urls) {
+				const int at = doc.get_text().find(url, a.value_span.begin);
+				const bool written = at >= 0 && at + url.length() <= a.value_span.end; // (not when it holds a character reference)
+				report(url, written ? LangRange(at, at + url.length()) : LangRange::from_span(a.value_span), false);
+			}
 		}
 	}
 }
@@ -635,6 +676,9 @@ Vector<LangDiagnostic> lang_find_problems(const LangDocument &p_doc, const Proje
 		if (p_options.missing_files) {
 			f.check_files();
 		}
+	}
+	if (p_options.missing_files && p_doc.get_file_kind() != FILE_SCRIPT && p_doc.get_file_kind() != FILE_UNKNOWN) {
+		f.check_web_addresses();
 	}
 	if (p_options.duplicate_properties) {
 		f.check_duplicates();

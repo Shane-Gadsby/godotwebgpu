@@ -478,7 +478,7 @@ func _quick_fix() -> void:
 	code.grab_focus()
 	code.set_caret_line(line)
 	code.set_caret_column(code.get_line(line).find("opcity") + 2)
-	var problems: Node = _find_all(editor, "HtmlCodeProblems", [])[0] if not _find_all(editor, "HtmlCodeProblems", []).is_empty() else null
+	var problems: Node = _problems_of(code)
 	_check(problems != null, "the Source view has the problems feature")
 	if problems == null:
 		return
@@ -575,7 +575,7 @@ func _quick_fix_linked() -> void:
 	code.grab_focus()
 	code.set_caret_line(line)
 	code.set_caret_column(code.get_line(line).find(misspelt) + 1)
-	var problems: Node = _find_all(editor, "HtmlCodeProblems", [])[0]
+	var problems: Node = _problems_of(code)
 	var shown: bool = problems.show_quick_fixes()
 	_check(shown, "the quick fix menu opens on a misspelt class")
 	var menu: PopupMenu = null
@@ -601,6 +601,18 @@ func _show_source_dock() -> void:
 		a[0].show_source(true)
 
 
+# The problems of the code editor that shows (there is one per file, task 404).
+func _problems_of(code: CodeEdit) -> Node:
+	for c in code.get_children(true):
+		if c.get_class() == "HtmlCodeProblems":
+			return c
+	return null
+
+
 func _source_edit(editor: Node) -> CodeEdit:
 	editor.show_source(true)
-	return _find_all(editor.get_source_dock(), "CodeEdit", [])[0]
+	# One code editor per file shown (task 404): the one that shows.
+	for e in _find_all(editor.get_source_dock(), "CodeEdit", []):
+		if e.is_visible_in_tree():
+			return e
+	return null

@@ -919,13 +919,13 @@ bool StyleEngine::Impl::note_container(NodeId p_node, const ComputedStyle &p_sty
 	if (!ci) {
 		ci = &containers[p_node];
 		ci->axes = axes;
-		ci->names = p_style.container_names;
+		ci->names = p_style.misc().container_names;
 		ci->font_size = p_style.font_size;
 		return true;
 	}
-	const bool changed = ci->axes != axes || !(ci->names == p_style.container_names) || ci->font_size != p_style.font_size;
+	const bool changed = ci->axes != axes || !(ci->names == p_style.misc().container_names) || ci->font_size != p_style.font_size;
 	ci->axes = axes;
-	ci->names = p_style.container_names;
+	ci->names = p_style.misc().container_names;
 	ci->font_size = p_style.font_size;
 	return changed;
 }
@@ -1542,6 +1542,7 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 	set.layer = current_layer;
 	set.scope_conds = scope_stack;
 	set.starting = starting_depth > 0;
+	set.confine_tag = current_confine;
 	has_starting_rules = has_starting_rules || set.starting;
 	const String *base = building_ua_index ? nullptr : (p_sheet->source_path.is_empty() ? &base_path : &p_sheet->source_path); // (the shared user-agent index outlives the view whose address it would hold)
 	const bool ua_checked = building_ua_index || is_shared_ua_sheet(p_sheet); // the built-in sheets hold valid declarations only (a test says so)
@@ -3181,16 +3182,16 @@ bool StyleEngine::Impl::inherit_props_differ(const ComputedStyle &p_old, const C
 			return true;
 		}
 	}
-	if ((inherit_known & INHERIT_TEXT_OVERFLOW) && p_old.text_overflow != p_new.text_overflow) {
+	if ((inherit_known & INHERIT_TEXT_OVERFLOW) && p_old.misc().text_overflow != p_new.misc().text_overflow) {
 		return true;
 	}
 	if ((inherit_known & INHERIT_OVERFLOW) && (p_old.overflow_x != p_new.overflow_x || p_old.overflow_y != p_new.overflow_y || p_old.overflow_propagated != p_new.overflow_propagated)) {
 		return true;
 	}
-	if ((inherit_known & INHERIT_SCROLLBAR_WIDTH) && p_old.scrollbar_width != p_new.scrollbar_width) {
+	if ((inherit_known & INHERIT_SCROLLBAR_WIDTH) && p_old.scroll_anchor().scrollbar_width != p_new.scroll_anchor().scrollbar_width) {
 		return true;
 	}
-	if ((inherit_known & INHERIT_SCROLLBAR_COLOR) && (p_old.scrollbar_color_auto != p_new.scrollbar_color_auto || p_old.scrollbar_thumb_color != p_new.scrollbar_thumb_color || p_old.scrollbar_track_color != p_new.scrollbar_track_color)) {
+	if ((inherit_known & INHERIT_SCROLLBAR_COLOR) && (p_old.inherited_ui().scrollbar_color_auto != p_new.inherited_ui().scrollbar_color_auto || p_old.inherited_ui().scrollbar_thumb_color != p_new.inherited_ui().scrollbar_thumb_color || p_old.inherited_ui().scrollbar_track_color != p_new.inherited_ui().scrollbar_track_color)) {
 		return true;
 	}
 	return false;
@@ -3313,12 +3314,12 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 		case CSS_RULE_LAYER: {
 			if (!r.at().layer_names.is_empty()) {
 				for (const String &name : r.at().layer_names) {
-					layer_path(current_layer, name); // A statement only says where each layer sits in the order.
+					layer_path(layer_base(current_layer), name); // A statement only says where each layer sits in the order.
 				}
 				break;
 			}
 			const int saved = current_layer;
-			current_layer = r.at().name.is_empty() ? layer_find_or_add(current_layer, StringName("#anonymous" + itos(anonymous_layers++))) : layer_path(current_layer, r.at().name);
+			current_layer = r.at().name.is_empty() ? layer_find_or_add(layer_base(current_layer), StringName("#anonymous" + itos(anonymous_layers++))) : layer_path(layer_base(current_layer), r.at().name);
 			for (int c : r.at().child_rules) {
 				walk_rule(p_sheet, c, p_origin, p_depth + 1);
 			}
@@ -3380,6 +3381,9 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			break;
 		}
 		case CSS_RULE_VIEW_TRANSITION:
+			if (current_confine != StringName()) {
+				break;
+			}
 			for (const CssDeclaration &d : r.declarations) {
 				if (d.name == SNAME("navigation")) {
 					for (const CssToken &t : d.value) {
@@ -3411,6 +3415,9 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			font_faces.push_back(&r);
 			break;
 		case CSS_RULE_PROPERTY: {
+			if (current_confine != StringName()) {
+				break; // page-wide: not a confined mod's to register (task 829)
+			}
 			// A registration missing `syntax` or `inherits`, with a syntax or initial-value that does not parse, or without an
 			// initial-value for a typed syntax is ignored whole, as Chrome does (the earlier registration of the name stays).
 			String syntax;
@@ -3519,7 +3526,7 @@ void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, Cascade
 	}
 	if (p_declare) {
 		for (const String &name : *p_declare) {
-			layer_path(0, name);
+			layer_path(layer_base(0), name);
 		}
 	}
 	if (p_imports) {
@@ -3531,7 +3538,7 @@ void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, Cascade
 	}
 	const int saved = current_layer;
 	if (p_in_layer) {
-		current_layer = p_layer.is_empty() ? layer_find_or_add(0, StringName("#anonymous" + itos(anonymous_layers++))) : layer_path(0, p_layer);
+		current_layer = p_layer.is_empty() ? layer_find_or_add(layer_base(0), StringName("#anonymous" + itos(anonymous_layers++))) : layer_path(layer_base(0), p_layer);
 	}
 	for (int r : p_sheet->top_level) {
 		walk_rule(p_sheet, r, p_origin, 0);
@@ -3540,6 +3547,11 @@ void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, Cascade
 }
 
 // ---- @layer, @scope ----
+
+int StyleEngine::Impl::layer_base(int p_parent) {
+	// A confined mod's `@layer` names are its own, so `@layer b, a;` in one does not reorder the game's layers (task 829).
+	return p_parent == 0 && current_confine != StringName() ? layer_find_or_add(0, StringName("#mod-" + String(current_confine))) : p_parent;
+}
 
 int StyleEngine::Impl::layer_find_or_add(int p_parent, const StringName &p_name) {
 	for (int c : layer_nodes[p_parent].children) {
@@ -3759,7 +3771,9 @@ void StyleEngine::Impl::rebuild_index() {
 			}
 		}
 		for (const StyleSheetEntry &e : sheets) {
+			current_confine = e.confine_tag;
 			register_sheet(e.sheet, e.origin, e.in_layer, e.layer, &e.declare_layers, &e.import_rules);
+			current_confine = StringName();
 		}
 		compute_layer_ranks();
 		finalize_rule_index(ix.rules, quirks_mode);
@@ -3803,7 +3817,7 @@ void StyleEngine::Impl::drop_shared_index() {
 // when it changes), taken whole (no layer, no @import condition) and nothing besides them is in the index but the user-agent sheet.
 bool StyleEngine::Impl::author_index_cacheable() const {
 	for (const StyleSheetEntry &e : sheets) {
-		if (!e.sheet || e.sheet->revision == 0 || e.sheet->source_path.is_empty() || e.in_layer || !e.declare_layers.is_empty() || !e.import_rules.is_empty()) {
+		if (!e.sheet || e.sheet->revision == 0 || e.sheet->source_path.is_empty() || e.confine_tag != StringName() || e.in_layer || !e.declare_layers.is_empty() || !e.import_rules.is_empty()) {
 			return false;
 		}
 	}
@@ -4075,7 +4089,6 @@ const StyleEngine::Impl::UaIndex *StyleEngine::Impl::shared_ua_index(bool p_quir
 		ua_index_shared[slot] = made;
 		if (made) {
 			finalize_rule_index(made->rules, p_quirks); // (the keyed lists are not part of the snapshot either)
-			prepare_rule_values(made->rules, p_quirks); // (typed once for the process: every element reads this sheet)
 			// What the sheet's selectors read of their subjects (not part of the snapshot: made from the rules it holds).
 			for (const IndexedSelector &is : made->rules.selectors) {
 				if (is.selector) {
@@ -4208,9 +4221,15 @@ static String prepared_value_key(CssProp p_prop, const CssTokenList &p_value) {
 void StyleEngine::Impl::prepare_rule_values(RuleIndex &r_index, bool p_quirks) {
 	r_index.prepared.clear();
 	r_index.values_prepared = true;
+	// The declarations are pointed at their banks only once every bank is written: a bank takes several properties, one after another, and
+	// another view may be reading a shared index.
+	LocalVector<Pair<ExpandedDecl *, const ComputedStyle *>> typed;
 	for (DeclSet &set : r_index.sets) {
-		for (ExpandedDecl &d : set.decls) {
-			d.prepared = nullptr;
+		// (in place: the decls of a shared index are read through pointers, so a copy on write would move them under a reader)
+		ExpandedDecl *decls = const_cast<ExpandedDecl *>(set.decls.ptr());
+		for (uint32_t i = 0; i < set.decls.size(); i++) {
+			ExpandedDecl &d = decls[i];
+			d.prepared.store(nullptr);
 			if (d.prop >= CSS_PROP_LONGHAND_COUNT || d.has_var || d.revert_layer || d.uses_cq || !css_value_is_context_free((CssProp)d.prop, d.value.ptr(), d.value.size())) {
 				continue;
 			}
@@ -4218,7 +4237,7 @@ void StyleEngine::Impl::prepare_rule_values(RuleIndex &r_index, bool p_quirks) {
 			const String key = prepared_value_key((CssProp)d.prop, d.value);
 			const ComputedStyle *known = nullptr;
 			if (r_index.prepared.knows(key, known)) {
-				d.prepared = known;
+				typed.push_back(Pair<ExpandedDecl *, const ComputedStyle *>(&d, known));
 				continue;
 			}
 			ComputedStyle *bank = r_index.prepared.take((CssProp)d.prop);
@@ -4234,8 +4253,19 @@ void StyleEngine::Impl::prepare_rule_values(RuleIndex &r_index, bool p_quirks) {
 				continue;
 			}
 			r_index.prepared.keep((CssProp)d.prop, key, bank);
-			d.prepared = bank;
+			typed.push_back(Pair<ExpandedDecl *, const ComputedStyle *>(&d, bank));
 		}
+	}
+	for (const Pair<ExpandedDecl *, const ComputedStyle *> &t : typed) {
+		t.first->prepared.store(t.second);
+	}
+}
+
+void StyleEngine::Impl::prepare_ua_values(bool p_quirks) {
+	MutexLock lock(ua_index_mutex);
+	UaIndex *index = ua_index_shared[p_quirks ? 1 : 0];
+	if (index && !index->rules.values_prepared) {
+		prepare_rule_values(index->rules, p_quirks);
 	}
 }
 
@@ -4579,6 +4609,58 @@ static bool author_styled_control(const Dom &p_dom, NodeId p_node, const Cascade
 	return kind == TEXT && author(CSS_PROP_BOX_SHADOW);
 }
 
+// Whether p_node is, or is inside, a confined mod's element with the tag p_tag.
+static bool inside_component(const Dom &p_dom, NodeId p_node, const StringName &p_tag) {
+	for (NodeId n = p_node; n != INVALID_NODE; n = p_dom.get(n).parent) {
+		const Node &node = p_dom.get(n);
+		if (node.tag == p_tag && (node.mod_box || node.inert)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The properties a confined mod's own sheet may set on its component's element (task 829): those that change what is in its box and
+// how big the box is, none that move it, stack it over its neighbours or paint outside it. A list of what is allowed, so a
+// property added later is not until it is put here.
+static bool mod_host_longhand(const char *p_name) {
+	static const char *const exact[] = { "display", "width", "height", "inline-size", "block-size", "box-sizing", "aspect-ratio", "color", "cursor", "opacity", "visibility", "line-height", "letter-spacing", "word-spacing", "white-space", "white-space-collapse", "word-break", "overflow-wrap", "hyphens", "tab-size", "direction", "writing-mode", "vertical-align", "row-gap", "column-gap", "column-count", "column-width", "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis", "align-items", "align-content", "align-self", "justify-items", "justify-content", "justify-self", "quotes", "color-scheme", "accent-color", "caret-color", "user-select", "pointer-events" };
+	static const char *const prefixes[] = { "min-", "max-", "padding", "border", "background", "font", "text-", "overflow-", "grid-template", "grid-auto", "list-style", "column-rule", "scrollbar-" };
+	for (const char *name : exact) {
+		if (strcmp(p_name, name) == 0) {
+			return true;
+		}
+	}
+	if (strcmp(p_name, "border-image-outset") == 0) {
+		return false;
+	}
+	for (const char *prefix : prefixes) {
+		if (strncmp(p_name, prefix, strlen(prefix)) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool mod_may_set_on_host(uint16_t p_prop) {
+	if (p_prop == CSS_PROP_CUSTOM) {
+		return true;
+	}
+	if (p_prop >= CSS_PROP_COUNT) {
+		return false;
+	}
+	const CssPropertyInfo &info = css_property_table[p_prop];
+	if (!css_is_shorthand((CssProp)p_prop)) {
+		return mod_host_longhand(info.name);
+	}
+	for (int i = 0; i < info.longhand_count; i++) { // (one with a var(), expanded later)
+		if (!mod_host_longhand(css_property_table[css_shorthand_longhands[info.longhand_start + i]].name)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out, const ComputedStyle *p_parent, bool p_starting) {
 	// The native look of a control (rules with :-godot-native) is left out when its appearance is none, which only the other
 	// rules and the author can say: they go first, the native ones after.
@@ -4592,6 +4674,19 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 	each_match(*this, p_dom, p_node, p_pseudo, p_filter, [&](const IndexedSelector &s, const DeclSet &set, uint32_t p_distance) {
 		if (set.starting && !p_starting) {
 			return;
+		}
+		if (unlikely(set.confine_tag != StringName())) {
+			if (!inside_component(p_dom, p_node, set.confine_tag)) {
+				return; // a confined mod's rule reaching past its component (`:host ~ *`)
+			}
+			if (p_pseudo == PSEUDO_ELEMENT_NONE && p_dom.get(p_node).mod_box) {
+				for (const ExpandedDecl &d : set.decls) {
+					if (mod_may_set_on_host(d.prop)) {
+						consider(r_out, d, &set, s.specificity, false, p_distance);
+					}
+				}
+				return;
+			}
 		}
 		if (s.native_mask) {
 			native.push_back({ &s, &set, p_distance });
@@ -4895,8 +4990,9 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			const Winner *cur = &w;
 			while (cur) {
 				const ExpandedDecl &d = *cur->decl;
-				if (d.prepared && prepared_values_enabled && d.prop == p) {
-					css_copy_property(p, *d.prepared, s); // its value was typed when its rule was indexed and is the same for every element
+				const ComputedStyle *prepared = d.prepared.load();
+				if (prepared && prepared_values_enabled && d.prop == p) {
+					css_copy_property(p, *prepared, s); // its value was typed when its rule was indexed and is the same for every element
 					break;
 				}
 				ctx.base_path = d.base_path ? d.base_path : &base_path;
@@ -5020,6 +5116,16 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	}
 	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE && (p_dom.get(p_node).state & STATE_TOP_LAYER) && s.position != POSITION_ABSOLUTE && s.position != POSITION_FIXED) {
 		s.position = POSITION_ABSOLUTE; // An element in the top layer is positioned (Position 4, Top Layer).
+	}
+	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE && unlikely(p_dom.get(p_node).mod_box)) {
+		// A confined mod's component (task 829): paint and layout containment clip what is in it, hold its `position: fixed` and keep
+		// its z-index inside. An inline box cannot have them, nor can `display: contents` or a part of a table or ruby.
+		if (s.display == DISPLAY_INLINE) {
+			s.display = DISPLAY_INLINE_BLOCK;
+		} else if (s.display == DISPLAY_CONTENTS || (s.display >= DISPLAY_TABLE_ROW_GROUP && s.display != DISPLAY_TABLE_CAPTION)) {
+			s.display = DISPLAY_BLOCK;
+		}
+		s.contain |= CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT;
 	}
 	if (is_root && s.scheme_dark && !cr.winners[CSS_PROP_COLOR].decl) {
 		s.color = Color(1, 1, 1, 1); // the initial `color` is CanvasText, which a dark scheme makes white
@@ -5469,6 +5575,10 @@ uint64_t StyleEngine::get_style_walk_children() const {
 	return impl->walk_children;
 }
 
+uint32_t StyleEngine::get_whole_style_updates_for_test() const {
+	return impl->whole_style_updates;
+}
+
 StyleEngine::CustomCounts StyleEngine::get_custom_counts() const {
 	return impl->custom_counts;
 }
@@ -5538,6 +5648,10 @@ void StyleEngine::set_prepared_values_for_test(bool p_on) {
 	impl->prepared_values_enabled = p_on;
 	impl->force_full = true;
 	impl->style_serial++;
+}
+
+uint32_t StyleEngine::get_ua_prepared_bank_count_for_test(bool p_quirks) {
+	return Impl::shared_ua_index(p_quirks)->rules.prepared.bank_count();
 }
 
 uint32_t StyleEngine::get_prepared_bank_count_for_test() const {
@@ -5985,7 +6099,9 @@ struct StyleUpdate {
 	Dom &dom;
 	StyleResult &result;
 	RestyleScratch &scratch;
-	ComputedStyle &ns; // (written whole before it is read: compute_style() or take_donor()'s copy; an element that adopts a donor never makes it)
+	// The style an element is worked out into, written whole before it is read (compute_style() or take_donor()'s copy). Made when the first
+	// element needs one: an update that only patches inline values never makes it (a whole style is costly to make and free, task 815).
+	ComputedStyle &ns() { return scratch.result(); }
 
 	bool full = false;
 	bool any_change = false;
@@ -6068,7 +6184,7 @@ struct StyleUpdate {
 	uint8_t diff = 0;
 
 	StyleUpdate(Impl &p_impl, Dom &p_dom, StyleResult &r_result, RestyleScratch &r_scratch) :
-			I(p_impl), dom(p_dom), result(r_result), scratch(r_scratch), ns(r_scratch.result()) {}
+			I(p_impl), dom(p_dom), result(r_result), scratch(r_scratch) {}
 
 	static const StringName &body_tag() {
 		static const StringName tag("body");
@@ -6089,6 +6205,11 @@ struct StyleUpdate {
 		I.ensure_index();
 		if (I.prepared_values_enabled && !I.shared_index && I.ix.rules.finalized && !I.ix.rules.values_prepared && I.prepare_hint >= I.prepare_min_elements) {
 			Impl::prepare_rule_values(I.ix.rules, I.quirks_mode); // (the page grew past what a view this small pays for, or the index was built while it was small)
+		}
+		if (I.prepared_values_enabled && I.ua_index && I.prepare_hint >= I.prepare_min_elements) {
+			// The user agent sheet's values too: typing them costs more than a small page saves by it (on the web it compiles every property
+			// parser the sheet names, in the frame of the first update).
+			Impl::prepare_ua_values(I.quirks_mode);
 		}
 	}
 
@@ -6183,6 +6304,7 @@ struct StyleUpdate {
 			result.clear_styles(keep_old ? &I.prev_pool : nullptr);
 			result.pseudo_styles.clear();
 			result.pseudo_index.clear();
+			result.pseudo_owners.clear();
 			I.prev_index.clear();
 			if (keep_old) {
 				I.prev_index.resize(dom.size());
@@ -6267,7 +6389,8 @@ struct StyleUpdate {
 	}
 
 	bool has_pseudo_styles(NodeId p_element) {
-		if (!I.has_any_pseudo_rules()) {
+		// Asked of every element a walk visits: one lookup says no for those that never had a pseudo-element's style, not one per pseudo-element.
+		if (!I.has_any_pseudo_rules() || !result.pseudo_owners.has(p_element)) {
 			return false;
 		}
 		for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
@@ -6524,7 +6647,7 @@ struct StyleUpdate {
 		old_root_fs = I.root_font_size;
 		kw = 3;
 		share_key = 0;
-		shareable = parent_style && !I.has_attr_function && !(dom.get(child).state & STATE_TOP_LAYER) && dom.get(child).tag != body_tag(); // its position is forced; a body has no sibling to share with (task 738: its donor was a second 6 KB copy)
+		shareable = parent_style && !I.has_attr_function && !(dom.get(child).state & STATE_TOP_LAYER) && !dom.get(child).mod_box && dom.get(child).tag != body_tag(); // its position is forced; a body has no sibling to share with (task 738: its donor was a second 6 KB copy)
 		if (parent_style && dom.get(parent_node).tag == SNAME("select") && !dom.get(parent_node).internal) {
 			static const StringName option_tag("option"), optgroup_tag("optgroup");
 			const StringName &ct = dom.get(child).tag;
@@ -6629,7 +6752,7 @@ struct StyleUpdate {
 		if (adoptable(*de.style)) {
 			adopt_slot = p_donor;
 		} else {
-			ns = *de.style;
+			ns() = *de.style;
 		}
 	}
 
@@ -6716,19 +6839,19 @@ struct StyleUpdate {
 		if (!got_donor) {
 			{
 				ElementReadScope<StyleEngine::Impl> reads(I, reads_vp);
-				I.compute_style(dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, (*I.cascade_ptr), ns, kw);
+				I.compute_style(dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, (*I.cascade_ptr), ns(), kw);
 			}
 			style_class = I.next_style_class++;
 			if ((*I.cascade_ptr).tree_counts & 4) {
 				shareable = false; // a var() brought sibling-index() in: what it gave is this element's
 			}
 			if (shareable) {
-				if (adoptable(ns)) {
+				if (adoptable(ns())) {
 					adopt_possible_for_new = true; // the element's own slot becomes the donor, below
 				} else {
 					// Its style is changed from here on (an animation, the body's overflow): the siblings take this one.
 					I.trim_shared_styles(result.styles, dom.size());
-					const int32_t donor = result.styles.add_donor(ns, share_key);
+					const int32_t donor = result.styles.add_donor(ns(), share_key);
 					result.styles.klass(donor) = style_class;
 					result.styles.keyword(donor) = (uint8_t)kw;
 					result.styles.uses_customs(donor) = uses_customs;
@@ -6807,8 +6930,8 @@ struct StyleUpdate {
 				I.styled_once.insert(once_key);
 			}
 			const ComputedStyle *was = had_old ? &result.styles[slot] : prev_old;
-			from_starting = (first && !was) || (was && was->display == DISPLAY_NONE && ns.display != DISPLAY_NONE);
-			if (from_starting && ns.display != DISPLAY_NONE) {
+			from_starting = (first && !was) || (was && was->display == DISPLAY_NONE && ns().display != DISPLAY_NONE);
+			if (from_starting && ns().display != DISPLAY_NONE) {
 				CascadeResult &starting_cascade = I.starting_cascade();
 				starting_cascade.clear();
 				I.collect_matches(dom, child, PSEUDO_ELEMENT_NONE, &I.filter, starting_cascade, parent_style, true);
@@ -6823,18 +6946,18 @@ struct StyleUpdate {
 			}
 		}
 		if (from_starting) {
-			I.anim_style_changed(dom, child, parent_style, &starting_style, ns, true);
+			I.anim_style_changed(dom, child, parent_style, &starting_style, ns(), true);
 		} else {
 			const ComputedStyle *was = had_old ? &result.styles[slot] : prev_old;
-			I.anim_style_changed(dom, child, parent_style, was, ns, was != nullptr);
+			I.anim_style_changed(dom, child, parent_style, was, ns(), was != nullptr);
 		}
-		I.anim_refresh_custom(dom, child, parent_style, parent_kw, (*I.cascade_ptr), ns, kw);
+		I.anim_refresh_custom(dom, child, parent_style, parent_kw, (*I.cascade_ptr), ns(), kw);
 		if (adopt_possible_for_new && I.anims.getptr(child)) {
 			adopt_possible_for_new = false; // it declares transitions and one started after all: the style is its own
 		}
 		// Query containers: record this element's type, names and font size after animations/transitions settle its
 		// displayed display (an allow-discrete transition leaving display: none keeps it a container until it hides).
-		if (I.note_container(child, ns) && (I.has_container_rules || I.has_cq_units)) {
+		if (I.note_container(child, ns()) && (I.has_container_rules || I.has_cq_units)) {
 			container_restyle = true;
 		}
 		if (const ElementAnim *running = I.anims.getptr(child)) {
@@ -6847,42 +6970,42 @@ struct StyleUpdate {
 	void propagate_body_overflow() {
 		// Overflow: propagation to the viewport. The body's overflow belongs to the viewport when the root's own is visible, and the
 		// body itself is then used as overflow: visible (the root's is dealt with where the viewport's overflow is read).
-		ns.overflow_propagated = false;
-		if (parent_style && dom.get(child).tag == body_tag() && dom.get(parent_node).parent == doc && child == dom.get_body() && parent_style->overflow_x == OVERFLOW_VISIBLE && parent_style->overflow_y == OVERFLOW_VISIBLE && ns.display != DISPLAY_NONE && (ns.overflow_x != OVERFLOW_VISIBLE || ns.overflow_y != OVERFLOW_VISIBLE)) {
-			ns.overflow_propagated = true;
-			ns.propagated_overflow_x = ns.overflow_x;
-			ns.propagated_overflow_y = ns.overflow_y;
-			ns.overflow_x = OVERFLOW_VISIBLE;
-			ns.overflow_y = OVERFLOW_VISIBLE;
+		ns().overflow_propagated = false;
+		if (parent_style && dom.get(child).tag == body_tag() && dom.get(parent_node).parent == doc && child == dom.get_body() && parent_style->overflow_x == OVERFLOW_VISIBLE && parent_style->overflow_y == OVERFLOW_VISIBLE && ns().display != DISPLAY_NONE && (ns().overflow_x != OVERFLOW_VISIBLE || ns().overflow_y != OVERFLOW_VISIBLE)) {
+			ns().overflow_propagated = true;
+			ns().propagated_overflow_x = ns().overflow_x;
+			ns().propagated_overflow_y = ns().overflow_y;
+			ns().overflow_x = OVERFLOW_VISIBLE;
+			ns().overflow_y = OVERFLOW_VISIBLE;
 		}
 	}
 
 	void put_style_in_slot() {
 		Node &cn = dom.get_mut(child);
 		// The root's overflow turning visible, or not, changes which of the two the viewport takes it from.
-		root_overflow_flip = had_old && dom.get(child).parent == doc && ((result.styles[slot].overflow_x == OVERFLOW_VISIBLE && result.styles[slot].overflow_y == OVERFLOW_VISIBLE) != (ns.overflow_x == OVERFLOW_VISIBLE && ns.overflow_y == OVERFLOW_VISIBLE));
+		root_overflow_flip = had_old && dom.get(child).parent == doc && ((result.styles[slot].overflow_x == OVERFLOW_VISIBLE && result.styles[slot].overflow_y == OVERFLOW_VISIBLE) != (ns().overflow_x == OVERFLOW_VISIBLE && ns().overflow_y == OVERFLOW_VISIBLE));
 		if (had_old) {
-			diff |= css_diff_styles(result.styles[slot], ns);
+			diff |= css_diff_styles(result.styles[slot], ns());
 			bool only_custom = false;
-			const bool inherit_keyword_differs = diff != 0 && (I.has_inherit_keyword || (I.inherit_known != 0 && I.inherit_props_differ(result.styles[slot], ns)));
-			inherits_changed = diff != 0 && (inherit_keyword_differs || result.styles[slot].display != ns.display || I.inherited_differs(result.styles[slot], ns, &only_custom));
+			const bool inherit_keyword_differs = diff != 0 && (I.has_inherit_keyword || (I.inherit_known != 0 && I.inherit_props_differ(result.styles[slot], ns())));
+			inherits_changed = diff != 0 && (inherit_keyword_differs || result.styles[slot].display != ns().display || I.inherited_differs(result.styles[slot], ns(), &only_custom));
 			customs_only = inherits_changed && only_custom && !inherit_keyword_differs;
-			customs_bloom = customs_only ? custom_map_changes(result.styles[slot].custom_properties, ns.custom_properties, I.custom_changes_memo) : 0;
-			result.note_style(ns);
+			customs_bloom = customs_only ? custom_map_changes(result.styles[slot].custom_properties, ns().custom_properties, I.custom_changes_memo) : 0;
+			result.note_style(ns());
 			if (adopt_possible_for_new && (result.styles.refs(slot) > 1 || result.styles.is_donor(slot))) {
 				// It becomes the donor, which is never written: a slot the element has to itself and that nobody hands out is
 				// written in place (the boxes keep its address), any other is not.
-				const int32_t fresh = result.styles.add(std::move(ns));
+				const int32_t fresh = result.styles.add(std::move(ns()));
 				result.move_to_slot(dom, child, fresh);
 				slot = fresh;
 			} else {
-				*result.writable(dom, child) = std::move(ns);
+				*result.writable(dom, child) = std::move(ns());
 				slot = dom.get(child).style_index; // a shared style was copied first
 			}
 		} else {
 			diff = STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT;
-			result.note_style(ns);
-			slot = result.styles.add(std::move(ns));
+			result.note_style(ns());
+			slot = result.styles.add(std::move(ns()));
 			cn.style_index = slot;
 		}
 		result.styles.keyword(slot) = (uint8_t)kw;
@@ -6974,6 +7097,7 @@ struct StyleUpdate {
 									entry.declared = (*I.cascade_ptr).touched;
 									result.pseudo_index[key] = result.pseudo_styles.size();
 									result.pseudo_styles.push_back(entry);
+									result.pseudo_owners.insert(child);
 								}
 								diff |= STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT;
 							}
@@ -7141,6 +7265,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	up.restyle_for_viewport();
 	up.start_walk();
 	up.walk();
+	if (restyle_scratch.computed) {
+		I.whole_style_updates++;
+	}
 	return up.finish();
 }
 

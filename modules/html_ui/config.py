@@ -64,7 +64,7 @@ def get_opts(platform):
             "export made with the export option html_ui/devtools/enable_in_release connects out to the editor of the project over one WebSocket "
             "(a release template has no remote debugger) and lets it open DevTools on its pages. Off by default in every export: with the option off "
             "the game reads nothing but one lookup of a file in its pack and opens no socket. Off here, a release template has none of the code "
-            "(about 1.7 MB of machine code less)",
+            "(the web template is about 430 KB smaller, 150 KB gzipped)",
             True,
         ),
         (
@@ -99,6 +99,7 @@ def get_doc_classes():
         "HtmlScreenStack",
         "HtmlSoundTheme",
         "HtmlTextEffect",
+        "HtmlUI",
         "HtmlUIGallery",
         "HtmlUIRecorder",
         "HtmlUITester",
@@ -107,21 +108,7 @@ def get_doc_classes():
         "HtmlViewTransition",
         "LottieTexture",
         "StyleBoxCss",
-        "EditorHtmlLanguage",
-        "HtmlBreadcrumbBar",
-        "HtmlBreadcrumbs",
-        "HtmlCodeColors",
-        "HtmlCodeEditor",
-        "HtmlCodeHighlighter",
-        "HtmlCodeHover",
-        "HtmlCodeNavigation",
-        "HtmlCodeProblems",
-        "HtmlGoToDialog",
-        "HtmlOutlineProvider",
-        "HtmlRenameDialog",
         "HtmlSceneConverter",
-        "HtmlUsagesPanel",
-        "ThemeVariantPreview",
     ]
 
 

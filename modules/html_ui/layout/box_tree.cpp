@@ -712,7 +712,7 @@ int list_reset_value(FlowCtx &p_ctx, NodeId p_list) {
 
 // ::marker is font-variant-numeric: tabular-nums in Blink's UA style, so the digits of a number all have one width.
 void add_tabular_nums(ComputedStyle &r_style) {
-	r_style.font_feature_settings = r_style.font_feature_settings.is_empty() ? String("\"tnum\" 1") : r_style.font_feature_settings + ", \"tnum\" 1";
+	r_style.set_rare(&inherited_text_record::font_feature_settings, r_style.inherited_text().font_feature_settings.is_empty() ? String("\"tnum\" 1") : r_style.inherited_text().font_feature_settings + ", \"tnum\" 1");
 }
 
 bool counter_ops_name(const Vector<CounterOp> &p_ops, const StringName &p_name) {
@@ -734,14 +734,14 @@ struct ReversedScan {
 	bool done = false;
 
 	bool resets(NodeId p_node, const ComputedStyle &p_style) const {
-		return counter_ops_name(p_style.counter_reset, name) || (name == SNAME("list-item") && is_list_container(ctx.dom.get(p_node).tag));
+		return counter_ops_name(p_style.misc().counter_reset, name) || (name == SNAME("list-item") && is_list_container(ctx.dom.get(p_node).tag));
 	}
 
 	// One element's, or pseudo-element's, effect: its increment (the implicit list-item one included) and its counter-set.
 	void apply(NodeId p_node, const ComputedStyle &p_style, bool p_is_element) {
 		int increment = 0;
 		bool has_increment = false;
-		for (const CounterOp &op : p_style.counter_increment) {
+		for (const CounterOp &op : p_style.misc().counter_increment) {
 			if (op.name == name) {
 				increment += op.value;
 				has_increment = true;
@@ -756,7 +756,7 @@ struct ReversedScan {
 		}
 		bool sets = false;
 		int set_value = 0;
-		for (const CounterOp &op : p_style.counter_set) {
+		for (const CounterOp &op : p_style.misc().counter_set) {
 			if (op.name == name) {
 				sets = true;
 				set_value = op.value;
@@ -845,10 +845,10 @@ bool counters_contained(const ComputedStyle &p_style) {
 void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style, Display p_display, NodeId p_creator_parent, bool p_is_element, bool p_contained = false) {
 	const Dom &dom = p_ctx.dom;
 	const StringName &list_item = SNAME("list-item");
-	if (!p_style.counter_reset.is_empty() || !p_style.counter_increment.is_empty() || !p_style.counter_set.is_empty()) {
+	if (!p_style.misc().counter_reset.is_empty() || !p_style.misc().counter_increment.is_empty() || !p_style.misc().counter_set.is_empty()) {
 		p_ctx.tree.counters_author = true;
 	}
-	for (const CounterOp &op : p_style.counter_reset) {
+	for (const CounterOp &op : p_style.misc().counter_reset) {
 		if (p_contained) {
 			break;
 		}
@@ -856,14 +856,14 @@ void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style,
 		const int value = op.has_value ? op.value : (p_is_element ? reversed_initial_value(p_ctx, p_node, p_style, op.name) : 0);
 		p_ctx.counters.reset(op.name, value, p_creator_parent, op.reversed);
 	}
-	if (p_is_element && !p_contained && is_list_container(dom.get(p_node).tag) && !counter_ops_name(p_style.counter_reset, list_item)) {
+	if (p_is_element && !p_contained && is_list_container(dom.get(p_node).tag) && !counter_ops_name(p_style.misc().counter_reset, list_item)) {
 		p_ctx.counters.reset(list_item, list_reset_value(p_ctx, p_node), p_creator_parent);
 	}
-	for (const CounterOp &op : p_style.counter_increment) {
+	for (const CounterOp &op : p_style.misc().counter_increment) {
 		p_ctx.counters.increment(op.name, op.value, p_creator_parent);
 	}
 	const bool is_item = p_is_element && p_display == DISPLAY_LIST_ITEM;
-	if (is_item && !counter_ops_name(p_style.counter_increment, list_item)) {
+	if (is_item && !counter_ops_name(p_style.misc().counter_increment, list_item)) {
 		const NodeId parent = dom.get(p_node).parent;
 		if (parent == INVALID_NODE || dom.get(parent).type != NODE_ELEMENT || !is_list_container(dom.get(parent).tag)) {
 			if (is_numeric_list_style(p_style.list_style_type)) {
@@ -872,10 +872,10 @@ void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style,
 		}
 		p_ctx.counters.increment(list_item, list_item_step(dom, parent) < 0 || p_ctx.counters.is_reversed(list_item) ? -1 : 1, p_creator_parent);
 	}
-	for (const CounterOp &op : p_style.counter_set) {
+	for (const CounterOp &op : p_style.misc().counter_set) {
 		p_ctx.counters.set(op.name, op.value, p_creator_parent);
 	}
-	if (is_item && dom.get(p_node).tag == SNAME("li") && !counter_ops_name(p_style.counter_set, list_item)) {
+	if (is_item && dom.get(p_node).tag == SNAME("li") && !counter_ops_name(p_style.misc().counter_set, list_item)) {
 		const String *v = dom.get_attribute(p_node, SNAME("value"));
 		if (v && v->is_valid_int()) {
 			p_ctx.counters.set(list_item, v->to_int(), p_creator_parent);
@@ -962,11 +962,11 @@ String quote_text(FlowCtx &p_ctx, const ComputedStyle &p_style, const StringName
 		}
 		level = --p_ctx.quote_depth;
 	}
-	if (p_kind == ContentItem::NO_OPEN_QUOTE || p_kind == ContentItem::NO_CLOSE_QUOTE || p_style.quotes_mode == 1) {
+	if (p_kind == ContentItem::NO_OPEN_QUOTE || p_kind == ContentItem::NO_CLOSE_QUOTE || p_style.inherited_text().quotes_mode == 1) {
 		return String();
 	}
-	Vector<String> marks = p_style.quotes;
-	if (p_style.quotes_mode == 0) {
+	Vector<String> marks = p_style.inherited_text().quotes;
+	if (p_style.inherited_text().quotes_mode == 0) {
 		marks.clear();
 		auto_quotes(p_lang, marks);
 	}
@@ -1195,8 +1195,8 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	// list-style-image: the image is the marker when it loads (7 px of padding after it, as Blink's marker has), else the type's.
 	const bool has_marker_content = p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER) && !p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER)->content_none;
 	Vector2 marker_image_size;
-	if (!has_marker_content && p_li_style->rare().list_style_image.image_kind == BackgroundLayer::IMAGE_URL && generated_image_natural(p_ctx, p_li_style->rare().list_style_image.url, p_li_style->rare().list_style_image.image_resolution, marker_image_size)) {
-		const BackgroundLayer &li = p_li_style->rare().list_style_image;
+	if (!has_marker_content && p_li_style->inherited_text().list_style_image.image_kind == BackgroundLayer::IMAGE_URL && generated_image_natural(p_ctx, p_li_style->inherited_text().list_style_image.url, p_li_style->inherited_text().list_style_image.image_resolution, marker_image_size)) {
+		const BackgroundLayer &li = p_li_style->inherited_text().list_style_image;
 		const bool inside = p_li_style->list_style_position == 1;
 		BoxId holder;
 		if (inside) {
@@ -1216,7 +1216,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		append_child_box(p_ctx, p_item_box, holder);
 		return;
 	}
-	if (!has_marker_content && (p_li_style->rare().list_style_image.image_kind == BackgroundLayer::IMAGE_GRADIENT || p_li_style->rare().list_style_image.image_kind == BackgroundLayer::IMAGE_SHADER)) {
+	if (!has_marker_content && (p_li_style->inherited_text().list_style_image.image_kind == BackgroundLayer::IMAGE_GRADIENT || p_li_style->inherited_text().list_style_image.image_kind == BackgroundLayer::IMAGE_SHADER)) {
 		// A gradient (or a shader()) has no size: Blink makes the marker half the font's rounded ascent square (LayoutListMarkerImage::DefaultSize, so
 		// 8 px for Inter at 16 px and 7 for a font whose ascent rounds to 14), sitting on the baseline with the 7 px after it that an
 		// image marker has. (Probed in Chrome 159 with Inter at 17 sizes from 10 to 64 px: the parity fixture list_style_gradient_sizes.)
@@ -1236,7 +1236,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		}
 		p_ctx.b(holder).rare_mut().marker_announce = "  ";
 		ComputedStyle *st = p_ctx.make_anonymous_style(p_ctx.b(holder).style, DISPLAY_INLINE_BLOCK);
-		st->rare_mut().generated_gradient = p_li_style->rare().list_style_image;
+		st->misc_mut().generated_gradient = p_li_style->inherited_text().list_style_image;
 		st->margin[1] = Length::make_px(7.0f);
 		BoxId id = add_box(p_ctx, BOX_REPLACED, p_li, st, PSEUDO_ELEMENT_MARKER, false);
 		p_ctx.b(id).inline_level = true;
@@ -1255,7 +1255,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	// An image that did not load still makes the marker an image marker in Blink (probed at 10, 16 and 32 px): the type's marker is drawn
 	// as usual, but an inside one has the image marker's margins (none before, 7 px after) in place of its own, so a symbol is
 	// (ascent * 2/3 + 1) / 2 + 2 + 7 wide and a text marker is 7 px wider than the type's. An outside marker is unchanged.
-	const bool failed_image = !has_marker_content && p_li_style->rare().list_style_image.image_kind == BackgroundLayer::IMAGE_URL;
+	const bool failed_image = !has_marker_content && p_li_style->inherited_text().list_style_image.image_kind == BackgroundLayer::IMAGE_URL;
 	// disc, circle and square are shapes in Blink (ListMarkerPainter::PaintSymbol), never a glyph: the text box keeps the bullet for the
 	// layout, and paint draws the shape from the font's rounded ascent.
 	const uint8_t symbol_shape = !has_marker_content && p_li_style->list_style_type <= 2 ? (uint8_t)(p_li_style->list_style_type + 1) : 0;
@@ -2674,7 +2674,7 @@ static bool counters_reads(const StyleResult &p_styles, const Dom &p_dom, NodeId
 		if (!p_style) {
 			return false;
 		}
-		if (counter_ops_name(p_style->counter_reset, p_name) || counter_ops_name(p_style->counter_increment, p_name) || counter_ops_name(p_style->counter_set, p_name)) {
+		if (counter_ops_name(p_style->misc().counter_reset, p_name) || counter_ops_name(p_style->misc().counter_increment, p_name) || counter_ops_name(p_style->misc().counter_set, p_name)) {
 			return true;
 		}
 		for (const ContentItem &item : p_style->content_items) {
@@ -2716,7 +2716,7 @@ static CounterTouch counters_touch(const StyleResult &p_styles, const Dom &p_dom
 		if (!style) {
 			continue;
 		}
-		if (counter_ops_name(style->counter_reset, p_name) || counter_ops_name(style->counter_set, p_name) || counters_contained(*style)) {
+		if (counter_ops_name(style->misc().counter_reset, p_name) || counter_ops_name(style->misc().counter_set, p_name) || counters_contained(*style)) {
 			return COUNTER_TOUCH_BARRIER;
 		}
 		for (const ContentItem &item : style->content_items) {
@@ -3293,7 +3293,7 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 		if (tag == SNAME("br") || tag == SNAME("wbr") || tag == SNAME("select") || tag == SNAME("details") || tag == SNAME("summary")) {
 			return CHILD_REBUILD_NO;
 		}
-		if ((!counters_known && (!cs->counter_reset.is_empty() || !cs->counter_increment.is_empty() || !cs->counter_set.is_empty())) || !cs->content_items.is_empty()) {
+		if ((!counters_known && (!cs->misc().counter_reset.is_empty() || !cs->misc().counter_increment.is_empty() || !cs->misc().counter_set.is_empty())) || !cs->content_items.is_empty()) {
 			return CHILD_REBUILD_NO;
 		}
 	} else {

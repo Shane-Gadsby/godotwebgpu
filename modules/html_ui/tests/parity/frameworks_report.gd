@@ -45,7 +45,7 @@ func _initialize() -> void:
 			html += "<link rel=\"stylesheet\" href=\"frameworks/%s\">" % sheet
 		html += "</head><body><p>x</p></body></html>"
 		var view: Control = ClassDB.instantiate("HtmlView")
-		view.set("content_minimum_size", false)
+		view.set("fit_content", false)
 		root.add_child(view)
 		view.size = Vector2(800, 600)
 		view.call("load_html_string", html, "res://fixtures/set_%s.html" % n)

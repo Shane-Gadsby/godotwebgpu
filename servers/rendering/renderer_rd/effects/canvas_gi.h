@@ -33,8 +33,10 @@
 #include "core/templates/hash_map.h"
 #include "core/variant/dictionary.h"
 #include "servers/rendering/canvas_gi_2d.h"
+#include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/shaders/effects/canvas_gi_cascade.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/canvas_gi_jfa.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/canvas_gi_occluder.glsl.gen.h"
 #include "servers/rendering/rendering_device.h"
 
 namespace RendererRD {
@@ -59,8 +61,21 @@ public:
 		float scale = 1.0f; // GI pixels per viewport pixel.
 	};
 
+	// A LightOccluder2D to draw into the capture (board task 592): a closed polygon's triangles, or an open one's lines.
+	struct Occluder {
+		Transform2D transform; // occluder to viewport pixels
+		Color color; // premultiplied radiance it sends back and its opacity, in the capture's color space
+		RID vertex_array;
+		RID index_array;
+		const Vector<Vector2> *segments = nullptr; // pairs of line ends; null or empty: draw the triangles
+	};
+
 	CanvasGI();
 	~CanvasGI();
+
+	// Draws the occluders into the capture of p_render_target (after prepare(), before the items). p_vertex_format is the format of
+	// the triangles' vertex arrays.
+	void draw_occluders(RID p_render_target, const LocalVector<Occluder> &p_occluders, RD::VertexFormatID p_vertex_format);
 
 	// Makes (or resizes, or keeps) the targets of a viewport's render target and returns the one to draw the capture into, cleared
 	// by the first draw that reaches it. False when the passes cannot run.
@@ -117,6 +132,19 @@ private:
 	CanvasGiCascadeShaderRD cascade_shader;
 	RID cascade_shader_version;
 	RID cascade_pipeline;
+	CanvasGiOccluderShaderRD occluder_shader;
+	RID occluder_shader_version;
+	PipelineCacheRD occluder_pipelines[2]; // triangles, line quads
+	bool occluder_pipelines_ready = false;
+
+	struct OccluderPushConstant {
+		float modelview[8];
+		float color[4];
+		float segment[4];
+		float width[2];
+		float pad[2];
+	};
+	static_assert(sizeof(OccluderPushConstant) <= 128, "WebGPU emulates at most 128 bytes of push constants.");
 
 	HashMap<RID, Targets> targets;
 };

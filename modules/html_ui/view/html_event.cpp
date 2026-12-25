@@ -233,7 +233,7 @@ void HtmlEvent::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_detail"), &HtmlEvent::get_detail);
 	ClassDB::bind_method(D_METHOD("get_key"), &HtmlEvent::get_key);
 	ClassDB::bind_method(D_METHOD("get_code"), &HtmlEvent::get_code);
-	ClassDB::bind_method(D_METHOD("get_keycode"), &HtmlEvent::get_keycode);
+	ClassDB::bind_method(D_METHOD("get_keycode"), &HtmlEvent::get_keycode_typed);
 	ClassDB::bind_method(D_METHOD("get_repeat"), &HtmlEvent::get_repeat);
 	ClassDB::bind_method(D_METHOD("get_shift_key"), &HtmlEvent::get_shift_key);
 	ClassDB::bind_method(D_METHOD("get_ctrl_key"), &HtmlEvent::get_ctrl_key);

@@ -34,6 +34,7 @@
 // about the element, and the edits it makes when the Inspector sets a row. Every edit is one step of the screen's own undo history.
 
 #include "../view/html_component.h"
+#include "../view/html_element.h"
 #include "css_source_patcher.h"
 #include "html_source_patcher.h"
 #include "html_ui_editor_plugin.h"
@@ -129,7 +130,7 @@ Dictionary HtmlUIEditor::element_computed_styles() const {
 	if (el.get_type() != Variant::OBJECT) {
 		return Dictionary();
 	}
-	return view->call("get_computed_styles", el);
+	return Ref<HtmlElement>(el)->get_computed_styles();
 }
 
 void HtmlUIEditor::element_set_attribute(const String &p_name, const String &p_value, const String &p_action) {

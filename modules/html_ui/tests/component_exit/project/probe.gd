@@ -8,7 +8,7 @@ func _ready() -> void:
 	view.size = Vector2(200, 100)
 	add_child(view)
 	view.load_html_string("<ui-bar id=\"bar\"></ui-bar>")
-	view.process_frame_for_test(0.016)
+	view._process_frame_for_test((0.016) * 1000.0)
 	var ok: bool = view.get_element_by_id("fill") != null and "ui-bar" in HtmlView.get_registered_components()
 	print("HTML_UI_COMPONENT_EXIT_OK=", ok)
 	get_tree().quit(0 if ok else 1)

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>figma_locofy</title>
+<!-- Locofy-style export: global.css tokens (--font-*, --font-size-*, --color-*, --gap-*, --padding-*, --br-*), layer-named classes, media queries. From Locofy's docs; written by hand. -->
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+:root{--br-sm:4px;--br-md:8px;--br-lg:16px;--gap-xs:4px;--gap-sm:8px;--gap-md:16px;--gap-lg:24px;--padding-horizontal:20px;--padding-vertical:12px;--font-size-sm:12px;--font-size-base:16px;--font-size-lg:24px;--font-size-xl:32px;--color-white:#fff;--color-dodgerblue:#1e90ff;--color-gray-100:#181818;--font-inter:Inter}
+body{margin:0;line-height:normal;font-size:var(--font-size-base)}
+.hero-section{width:100%;position:relative;background-color:var(--color-gray-100);display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;padding:var(--padding-vertical) var(--padding-horizontal);box-sizing:border-box;gap:var(--gap-lg);min-height:360px;text-align:left;color:var(--color-white);font-family:var(--font-inter)}
+.navbar{align-self:stretch;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:var(--gap-md);max-width:100%}
+.hero-title{margin:0;position:relative;font-size:var(--font-size-xl);letter-spacing:-0.02em;line-height:150%;font-weight:700;display:inline-block;max-width:420px}
+.hero-button{cursor:pointer;border:none;padding:var(--padding-vertical) var(--padding-horizontal);background-color:var(--color-dodgerblue);border-radius:var(--br-md);display:flex;flex-direction:row;align-items:center;justify-content:center;white-space:nowrap}
+.button-text{position:relative;font-size:var(--font-size-base);font-family:var(--font-inter);color:var(--color-white);min-width:80px}
+.cards{width:720px;display:grid;grid-template-columns:repeat(3, minmax(0px, 1fr));gap:var(--gap-md)}
+.feature-card{border-radius:var(--br-lg);background-color:rgba(255, 255, 255, 0.08);padding:var(--gap-md);min-height:120px;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.feature-icon{width:24px;height:24px;overflow:hidden;flex-shrink:0}
+@media screen and (max-width: 900px){.cards{grid-template-columns:repeat(2, 1fr)}}
+@media screen and (max-width: 450px){.hero-title{font-size:19px;line-height:29px}}
+/* The Parity face over every family the export names, so the two sides shape the same glyphs. */
+*{font-family:Parity !important}
+</style>
+</head>
+<body>
+<div class="hero-section"><header class="navbar"><img class="feature-icon" alt="" src="./public/logo.svg"><div>Sign in</div></header><h1 class="hero-title">Ship the screen your designer drew</h1><button class="hero-button"><div class="button-text">Start now</div></button><section class="cards"><div class="feature-card"><div class="feature-icon"></div><div>Fast</div></div><div class="feature-card"><div class="feature-icon"></div><div>Small</div></div><div class="feature-card"><div class="feature-icon"></div><div>Yours</div></div></section></div>
+</body>
+</html>

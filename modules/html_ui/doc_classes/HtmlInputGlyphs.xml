@@ -32,17 +32,18 @@
 		<method name="describe_action" qualifiers="const">
 			<return type="Dictionary" />
 			<param index="0" name="action" type="String" />
-			<param index="1" name="device" type="String" />
-			<param index="2" name="family" type="String" />
+			<param index="1" name="device" type="Variant" />
+			<param index="2" name="family" type="Variant" />
 			<description>
-				What to draw for the first binding of [param action] on [param device] ([code]"keyboard"[/code], [code]"gamepad"[/code] or [code]"touch"[/code]) with gamepad [param family]: a dictionary with [code]kind[/code] ([code]"svg"[/code], [code]"texture"[/code], [code]"text"[/code] or [code]"none"[/code]), [code]texture[/code] or [code]svg[/code], [code]label[/code], [code]token[/code], [code skip-lint]family[/code], [code skip-lint]device[/code] (the device the binding is on) and [code]modifiers[/code] (an array of the same for Ctrl, Shift, Alt and Meta). An action with no binding on that device shows its binding on the other one.
+				What to draw for the first binding of [param action] on [param device] (an [enum HtmlUI.InputDevice] value) with gamepad [param family] (an [enum HtmlUI.GamepadFamily] value), as [method HtmlUI.get_input_device] and [method HtmlUI.get_gamepad_family] return them: a dictionary with [code]kind[/code] ([code]"svg"[/code], [code]"texture"[/code], [code]"text"[/code] or [code]"none"[/code]), [code]texture[/code] or [code]svg[/code], [code]label[/code], [code]token[/code], [code skip-lint]family[/code], [code skip-lint]device[/code] (the device the binding is on) and [code]modifiers[/code] (an array of the same for Ctrl, Shift, Alt and Meta). An action with no binding on that device shows its binding on the other one.
+				[b]Note:[/b] The names these took before ([code]"keyboard"[/code], [code]"gamepad"[/code], [code]"touch"[/code]; [code]"xbox"[/code], [code]"playstation"[/code], [code]"switch"[/code], [code]"generic"[/code]) still work, are deprecated, warn once and will be removed in 2.0.
 			</description>
 		</method>
 		<method name="describe_bindings" qualifiers="const">
 			<return type="Array" />
 			<param index="0" name="action" type="String" />
-			<param index="1" name="device" type="String" />
-			<param index="2" name="family" type="String" />
+			<param index="1" name="device" type="Variant" />
+			<param index="2" name="family" type="Variant" />
 			<param index="3" name="all" type="bool" default="true" />
 			<description>
 				What to draw for each binding of [param action] on [param device], or only the first when [param all] is [code]false[/code]: an [Array] of the dictionaries [method describe_action] returns. Bindings that draw the same glyph appear once; an action without bindings gives an empty array.

@@ -313,6 +313,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		RID sdf_index_buffer;
 		RID sdf_index_array;
 		bool sdf_is_lines;
+		Vector<Vector2> gi_segments; // the ends of each line, pairs, when the polygon is drawn as lines (the GI capture thickens them)
 	};
 
 	struct LightUniform {
@@ -689,7 +690,10 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	int lighting_gi_item_mask = 0;
 	float lighting_gi_scale = 1.0f; // GI pixels per viewport pixel
 	RID _gi_bound_texture; // what _create_base_uniform_set() binds at binding 10 for the render target it makes the set of
-	void _gi_update(RID p_to_render_target, Item *p_item_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel);
+	// The items that stand for the lights with gi_contribute in the GI capture, kept from frame to frame.
+	LocalVector<Item *> gi_light_items;
+	void _gi_draw_occluders(RID p_to_render_target, const Transform2D &p_canvas_transform);
+	void _gi_update(RID p_to_render_target, Item *p_item_list, Light *p_light_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel);
 
 	bool lighting_ambient_occlusion = false; // the viewport's LightingEnvironment2D asks for ambient occlusion in this canvas_render_items() (task 543)
 
