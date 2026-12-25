@@ -32,10 +32,12 @@
 
 #ifdef GLES3_ENABLED
 
+#include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "drivers/gles3/shaders/skeleton.glsl.gen.h"
+#include "drivers/gles3/storage/multi_draw_arena.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_globals.h"
@@ -124,6 +126,9 @@ struct Mesh {
 		GLuint skeleton_vertex_array = 0;
 
 		RID material;
+
+		// Set for static surfaces when multi-draw is available, see MultiDrawArena.
+		MultiDrawArena::Entry *multi_draw = nullptr;
 	};
 
 	uint32_t blend_shape_count = 0;
@@ -243,6 +248,10 @@ struct Skeleton {
 
 class MeshStorage : public RendererMeshStorage {
 private:
+	MultiDrawArena *multi_draw_arena = nullptr;
+
+	void _mesh_surface_drop_multi_draw(Mesh::Surface *p_surface);
+
 	static MeshStorage *singleton;
 
 	struct {
@@ -254,6 +263,16 @@ private:
 
 	mutable RID_Owner<Mesh, true> mesh_owner;
 
+	struct InstanceVertexArray {
+		GLuint mesh_vertex_array = 0;
+		GLuint prev_instance_buffer = 0;
+		GLuint vertex_array = 0;
+	};
+	HashMap<GLuint, LocalVector<InstanceVertexArray>> instance_vertex_arrays; // By instance buffer.
+
+	GLuint _create_instanced_vertex_array(void *p_surface, uint64_t p_input_mask, bool p_uses_motion_vectors, GLuint p_mesh_vertex_array, GLuint p_instance_buffer, GLuint p_prev_instance_buffer, uint32_t p_stride, bool p_uses_format_2d, bool p_has_color_or_custom_data);
+	// Deletes a mesh or MeshInstance surface's vertex array and the instanced ones made from it.
+	void _delete_mesh_vertex_array(GLuint p_vertex_array);
 	void _mesh_surface_generate_version_for_input_mask(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, bool p_uses_motion_vectors, MeshInstance::Surface *mis = nullptr, int p_current_vertex_buffer = 0, int p_prev_vertex_buffer = 0);
 	void _mesh_surface_clear(Mesh *mesh, int p_surface);
 
@@ -444,6 +463,19 @@ public:
 		}
 	}
 
+	// Copies the surface into the shared buffers on first use. Returns nullptr if it must be drawn on its own.
+	_FORCE_INLINE_ const MultiDrawArena::Entry *mesh_surface_get_multi_draw(void *p_surface) {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		if (s->multi_draw == nullptr || (!s->multi_draw->uploaded && !multi_draw_arena->upload(*s->multi_draw, s->vertex_buffer))) {
+			return nullptr;
+		}
+		return s->multi_draw;
+	}
+
+	GLuint multi_draw_get_vertex_array(MultiDrawArena::Stream p_stream) {
+		return multi_draw_arena->get_vertex_array(p_stream);
+	}
+
 	_FORCE_INLINE_ GLuint mesh_surface_get_index_buffer(void *p_surface, uint32_t p_lod) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 
@@ -598,6 +630,23 @@ public:
 	void _update_dirty_multimesh(MultiMesh *p_multimesh, bool p_uses_motion_vectors);
 
 	void multimesh_vertex_attrib_setup(GLuint p_instance_buffer, uint32_t p_stride, bool p_uses_format_2d, bool p_has_color_or_custom_data, int p_attrib_base_index);
+
+	// A vertex array of a mesh surface with instance buffers (of a MultiMesh or particles) attached, set up on first use.
+	// p_mesh_vertex_array is the surface's own vertex array for the same inputs. p_prev_instance_buffer is 0 unless drawing
+	// motion vectors. Leaves it bound when it has to make it.
+	_FORCE_INLINE_ GLuint mesh_surface_get_instanced_vertex_array(void *p_surface, uint64_t p_input_mask, bool p_uses_motion_vectors, GLuint p_mesh_vertex_array, GLuint p_instance_buffer, GLuint p_prev_instance_buffer, uint32_t p_stride, bool p_uses_format_2d, bool p_has_color_or_custom_data) {
+		const LocalVector<InstanceVertexArray> *arrays = instance_vertex_arrays.getptr(p_instance_buffer);
+		if (arrays) {
+			for (const InstanceVertexArray &array : *arrays) {
+				if (array.mesh_vertex_array == p_mesh_vertex_array && array.prev_instance_buffer == p_prev_instance_buffer) {
+					return array.vertex_array;
+				}
+			}
+		}
+		return _create_instanced_vertex_array(p_surface, p_input_mask, p_uses_motion_vectors, p_mesh_vertex_array, p_instance_buffer, p_prev_instance_buffer, p_stride, p_uses_format_2d, p_has_color_or_custom_data);
+	}
+	// To call before a MultiMesh or particles instance buffer is deleted: its name may be given to another buffer.
+	void instance_buffer_freed(GLuint p_instance_buffer);
 
 	_FORCE_INLINE_ RSE::MultimeshTransformFormat multimesh_get_transform_format(RID p_multimesh) const {
 		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);

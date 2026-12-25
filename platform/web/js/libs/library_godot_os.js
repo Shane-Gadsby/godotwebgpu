@@ -59,6 +59,8 @@ const GodotConfig = {
 		canvas: null,
 		locale: 'en',
 		canvas_resize_policy: 2, // Adaptive
+		canvas_max_pixel_ratio: 0, // html/canvas_max_pixel_ratio and canvas_max_pixels: 0 none, -1 the renderer's default.
+		canvas_max_pixels: 0,
 		virtual_keyboard: false,
 		fullscreen_on_first_tap: false,
 		embed_fullscreen: null, // { enabled, allowedOrigins }, html/embed_fullscreen/*.
@@ -74,6 +76,8 @@ const GodotConfig = {
 
 		init_config: function (p_opts) {
 			GodotConfig.canvas_resize_policy = p_opts['canvasResizePolicy'];
+			GodotConfig.canvas_max_pixel_ratio = p_opts['canvasMaxPixelRatio'] || 0;
+			GodotConfig.canvas_max_pixels = p_opts['canvasMaxPixels'] || 0;
 			GodotConfig.canvas = p_opts['canvas'];
 			GodotConfig.locale = p_opts['locale'] || GodotConfig.locale;
 			GodotConfig.virtual_keyboard = p_opts['virtualKeyboard'];
@@ -101,6 +105,8 @@ const GodotConfig = {
 			GodotConfig.canvas = null;
 			GodotConfig.locale = 'en';
 			GodotConfig.canvas_resize_policy = 2;
+			GodotConfig.canvas_max_pixel_ratio = 0;
+			GodotConfig.canvas_max_pixels = 0;
 			GodotConfig.virtual_keyboard = false;
 			GodotConfig.fullscreen_on_first_tap = false;
 			GodotConfig.embed_fullscreen = null;

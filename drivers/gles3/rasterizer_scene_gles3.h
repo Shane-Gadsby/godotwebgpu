@@ -40,6 +40,7 @@
 #include "drivers/gles3/effects/light_shafts.h"
 #include "drivers/gles3/storage/light_storage.h"
 #include "drivers/gles3/storage/material_storage.h"
+#include "drivers/gles3/storage/multi_draw_arena.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -824,6 +825,47 @@ private:
 	};
 	HashMap<RID, ColorGradingLUT> color_grading_luts;
 	GLuint _get_color_grading_lut(RID p_environment);
+
+	// Size of the DrawDataBlock array in scene.glsl: 16000 bytes, within the 16384 every driver gives a uniform block.
+	static constexpr uint32_t MULTI_DRAW_MAX_DRAWS = 200;
+	static constexpr GLuint MULTI_DRAW_UNIFORM_LOCATION = 17;
+
+	struct MultiDrawData {
+		float world_rows[12];
+		float compressed_aabb_position[4];
+		float compressed_aabb_size[4];
+	};
+
+	struct MultiDrawBatch {
+		LocalVector<GeometryInstanceSurface *> elements;
+		LocalVector<GLsizei> counts;
+		LocalVector<const void *> offsets;
+		LocalVector<MultiDrawData> draws;
+
+		void clear() {
+			elements.clear();
+			counts.clear();
+			offsets.clear();
+			draws.clear();
+		}
+	};
+
+	// One batch per vertex stream and cull mode.
+	MultiDrawBatch multi_draw_batches[GLES3::MultiDrawArena::STREAM_MAX * 3];
+	// The buffers of the last uploads and what each holds. A still scene draws the same batches every frame (one per split
+	// of a directional light, each sorted its own way), so it uploads nothing.
+	struct MultiDrawBuffer {
+		GLuint ubo = 0;
+		LocalVector<MultiDrawData> contents;
+	};
+	MultiDrawBuffer multi_draw_buffers[16];
+	uint32_t multi_draw_next_buffer = 0;
+
+	void _bind_multi_draw_buffer(const MultiDrawData *p_draws, uint32_t p_count);
+
+	RSE::CullMode _get_surface_cull_mode(const GeometryInstanceSurface *p_surf, const GLES3::SceneShaderData *p_shader, bool p_force_double_sided, bool p_reverse_cull) const;
+	void _collect_shadow_multi_draws(const RenderDataGLES3 *p_render_data, bool p_reverse_cull);
+	void _render_shadow_multi_draws(uint64_t p_spec_constants, RenderingServerTypes::RenderInfo *p_render_info);
 
 	template <PassMode p_pass_mode>
 	_FORCE_INLINE_ void _render_list_template(RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element, bool p_alpha_pass = false);

@@ -1,0 +1,12 @@
+config_version=5
+
+[application]
+
+config/name="GL multi draw"
+run/main_scene="res://main.tscn"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+; The counts are per drawn frame of a still scene, so every frame must be drawn (task 833 skips unchanged ones on the web).
+gl_compatibility/skip_unchanged_frames.web=false

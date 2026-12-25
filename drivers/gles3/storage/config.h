@@ -116,6 +116,8 @@ public:
 	// KHR_parallel_shader_compile: a program can be asked whether the driver has finished with it, without waiting.
 	// Only read on the web, where the browser compiles on its own threads.
 	bool parallel_shader_compile_supported = false;
+	// WEBGL_multi_draw: many indexed draws in one call, with gl_DrawID. Web only.
+	bool multi_draw_supported = false;
 
 	// Adreno 3XX compatibility.
 	bool disable_particles_workaround = false; // Set to 'true' to disable 'GPUParticles'.
