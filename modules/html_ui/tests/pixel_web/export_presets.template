@@ -22,6 +22,7 @@ custom_template/release="@TEMPLATE@"
 variant/extensions_support=false
 variant/thread_support=false
 variant/renderer=@RENDERER@
+shader_warmup/compile_shaders_while_loading=false
 vram_texture_compression/for_desktop=true
 vram_texture_compression/for_mobile=false
 html/export_icon=true

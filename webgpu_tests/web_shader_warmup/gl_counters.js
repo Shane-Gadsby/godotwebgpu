@@ -153,6 +153,7 @@
 		}
 		return extension;
 	};
+	window.__glLinked = () => [...linked.values()];
 	window.__glNeverDrawn = () => [...linked].filter(([program]) => !drawn.has(program)).map(([, name]) => name);
 	window.__glCounts = () => ({ ...c, liveShaders: c.createShader - c.deleteShader });
 })();

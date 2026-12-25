@@ -34,6 +34,7 @@
 
 #include "core/config/engine.h"
 #include "core/io/resource_loader.h"
+#include "core/object/callable_mp.h"
 #include "core/os/main_loop.h"
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
@@ -42,6 +43,7 @@
 
 #ifdef GLES3_ENABLED
 #include "drivers/gles3/shader_warmup_gles3.h"
+#include "drivers/gles3/storage/config.h"
 #endif
 
 #ifdef TOOLS_ENABLED
@@ -83,6 +85,12 @@ void cleanup_after_sync() {
 	shutdown_complete = true;
 }
 
+#ifdef GLES3_ENABLED
+static void _compile_shaders_behind() {
+	ShaderWarmupGLES3::step(ShaderWarmupGLES3::frame_budget_ms);
+}
+#endif
+
 void main_loop_callback() {
 	// With the separate render thread, the iteration runs while the render thread is still drawing the
 	// previous frame, and waits for it in RenderingServer::sync_previous_draw(), after process(), as
@@ -90,6 +98,13 @@ void main_loop_callback() {
 	// rendering one after the other (TASKS.md 2.91).
 #ifndef PROXY_TO_PTHREAD_ENABLED
 	uint64_t current_ticks = os->get_ticks_usec();
+#endif
+
+#ifdef GLES3_ENABLED
+	// The programs "Compile shaders while loading" left for behind the game.
+	if (ShaderWarmupGLES3::is_behind()) {
+		RenderingServer::get_singleton()->call_on_render_thread(callable_mp_static(&_compile_shaders_behind));
+	}
 #endif
 
 	bool force_draw = DisplayServerWeb::get_singleton()->check_size_force_redraw();
@@ -239,6 +254,10 @@ void startup_step_callback() {
 			godot_js_os_startup_progress(vformat("ShaderWarmup:%d/%d", ShaderWarmupGLES3::get_done(), ShaderWarmupGLES3::get_total()).utf8().get_data(), 0.0);
 			if (!done) {
 				return;
+			}
+			if (!GLES3::Config::get_singleton()->parallel_shader_compile_supported) {
+				// One at a time, each of the others would stall a frame of the game: left until they are needed.
+				ShaderWarmupGLES3::drop_behind();
 			}
 			ShaderWarmupGLES3::print_summary();
 #endif

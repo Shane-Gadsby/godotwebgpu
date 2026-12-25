@@ -4,6 +4,7 @@
 #   <out>/off         option off (the engine of this tree)
 #   <out>/on          option on: the project's scenes are recorded while exporting
 #   <out>/on_extra    option on, and the list of a played run (--gl-shader-record) added, for what only code shows
+#   <out>/default     the option not named in the preset: what a new preset gets (board task 854)
 #   <out>/base        option off, with BASE_TEMPLATE (a WebGL template of the commit before the option), when given
 # Usage: OUT=<out dir> [BASE_TEMPLATE=<zip>] export.sh [editor binary]
 set -uo pipefail
@@ -20,7 +21,7 @@ done
 source "$HERE/../lib/silent.sh"
 
 P="$OUT/project"
-rm -rf "$P" "$OUT/off" "$OUT/on" "$OUT/on_extra" "$OUT/base" "$OUT/xdg"
+rm -rf "$P" "$OUT/off" "$OUT/on" "$OUT/on_extra" "$OUT/default" "$OUT/base" "$OUT/xdg"
 mkdir -p "$P" "$OUT/xdg/data" "$OUT/xdg/config" "$OUT/xdg/cache"
 python3 -I "$HERE/make_project.py" "$P" || exit 1
 
@@ -44,7 +45,8 @@ preset() { # <index> <name> <template> <compile while loading> <extra list>
 	printf 'custom_template/webgl_debug="%s"\ncustom_template/webgl_release="%s"\n' "$3" "$3"
 	printf 'variant/renderer=1\nvariant/extensions_support=false\nvariant/thread_support=false\nhtml/export_icon=false\n'
 	printf 'vram_texture_compression/for_desktop=true\nvram_texture_compression/for_mobile=true\n'
-	printf 'shader_warmup/compile_shaders_while_loading=%s\nshader_warmup/record_scenes=true\n' "$4"
+	if [[ -n "$4" ]]; then printf 'shader_warmup/compile_shaders_while_loading=%s\n' "$4"; fi
+	printf 'shader_warmup/record_scenes=true\n'
 	if [[ -n "${5:-}" ]]; then printf 'shader_warmup/extra_lists=["%s"]\n' "$5"; fi
 	printf '\n'
 }
@@ -52,11 +54,12 @@ preset() { # <index> <name> <template> <compile while loading> <extra list>
 	preset 0 off "$WEBGL_ZIP" false
 	preset 1 on "$WEBGL_ZIP" true
 	preset 2 on_extra "$WEBGL_ZIP" true "$OUT/run.glshaders"
-	if [[ -n "${BASE_TEMPLATE:-}" ]]; then preset 3 base "$BASE_TEMPLATE" false; fi
+	preset 3 default "$WEBGL_ZIP" ""
+	if [[ -n "${BASE_TEMPLATE:-}" ]]; then preset 4 base "$BASE_TEMPLATE" false; fi
 } > "$P/export_presets.cfg"
 
 status=0
-for mode in off on on_extra $([[ -n "${BASE_TEMPLATE:-}" ]] && echo base); do
+for mode in off on on_extra default $([[ -n "${BASE_TEMPLATE:-}" ]] && echo base); do
 	mkdir -p "$OUT/$mode"
 	run_editor "$OUT/export_$mode.log" --headless --path "$P" --export-release "$mode" "$OUT/$mode/index.html"
 	rc=$?
