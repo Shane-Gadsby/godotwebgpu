@@ -107,10 +107,7 @@ void RasterizerGLES3::begin_frame(double frame_step) {
 	frame++;
 	delta = frame_step;
 
-	time_total += frame_step;
-
-	double time_roll_over = GLOBAL_GET_CACHED(double, "rendering/limits/time/time_rollover_secs");
-	time_total = Math::fmod(time_total, time_roll_over);
+	advance_time(frame_step);
 
 	canvas->set_time(time_total);
 	scene->set_time(time_total, frame_step);
@@ -119,6 +116,13 @@ void RasterizerGLES3::begin_frame(double frame_step) {
 	utils->_capture_timestamps_begin();
 
 	//scene->iteration();
+}
+
+void RasterizerGLES3::advance_time(double p_frame_step) {
+	time_total += p_frame_step;
+
+	double time_roll_over = GLOBAL_GET_CACHED(double, "rendering/limits/time/time_rollover_secs");
+	time_total = Math::fmod(time_total, time_roll_over);
 }
 
 void RasterizerGLES3::end_frame(bool p_swap_buffers) {
@@ -472,8 +476,7 @@ void RasterizerGLES3::_blit_render_target_to_screen(DisplayServerEnums::WindowID
 
 	glDisable(GL_CULL_FACE);
 
-	glEnable(GL_BLEND);
-	glBlendFunc(GL_ONE, GL_ZERO);
+	glDisable(GL_BLEND); // The copy replaces what is there; the canvas renderer turns blending on for itself.
 
 	if (p_blit.lens_distortion.apply && (p_blit.lens_distortion.k1 != 0.0 || p_blit.lens_distortion.k2)) {
 		copy_effects->copy_with_lens_distortion(screenrect, p_blit.multi_view.use_layer ? p_blit.multi_view.layer : 0, p_blit.lens_distortion.eye_center, p_blit.lens_distortion.k1, p_blit.lens_distortion.k2, p_blit.lens_distortion.upscale, p_blit.lens_distortion.aspect_ratio, linear_to_srgb);

@@ -53,6 +53,9 @@ private:
 	GLuint quad = 0;
 	GLuint quad_array = 0;
 
+	// For the two blurs that fill mipmap levels. Nothing stays attached to them between calls.
+	GLuint mip_framebuffers[2] = {};
+
 public:
 	static CopyEffects *get_singleton();
 

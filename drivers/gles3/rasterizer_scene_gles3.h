@@ -516,6 +516,11 @@ private:
 		GLuint multiview_buffer = 0;
 		GLuint prev_multiview_buffer = 0;
 		GLuint tonemap_buffer = 0;
+		TonemapUBO tonemap_uploaded; // What tonemap_buffer holds.
+		// _render_shadows' lists of indices into the frame's shadows, kept between calls for their memory.
+		LocalVector<int> cube_shadows_scratch;
+		LocalVector<int> other_shadows_scratch;
+		LocalVector<int> directional_shadows_scratch;
 		GLuint camera_effects_buffer = 0; // CameraEffectsUBO, for the post pass (effects/camera_effects_inc.glsl).
 
 		int prev_data_state = 0; // 0 = Motion vectors not used, 1 = use data (first frame only), 2 = use previous data
@@ -796,6 +801,30 @@ private:
 
 	template <PassMode p_pass_mode>
 	_FORCE_INLINE_ void _render_list_template(RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element, bool p_alpha_pass = false);
+
+	/* Runs of identical surfaces */
+	// Consecutive render list elements that differ only in their transforms are drawn as one instanced draw,
+	// their transforms fed to the shader's instancing variant through the instance attributes of MultiMesh.
+	struct DrawRun {
+		uint32_t first = 0; // First element of the run in the render list.
+		uint32_t count = 0;
+		uint32_t transform_offset = 0; // Of its first transform in draw_run_transforms, in floats.
+	};
+	static constexpr uint32_t DRAW_RUN_MIN_ELEMENTS = 2;
+	static constexpr uint32_t DRAW_RUN_TRANSFORM_FLOATS = 12; // Three rows of the 3x4 transform, as MultiMesh stores it.
+
+	LocalVector<DrawRun> draw_runs;
+	LocalVector<float> draw_run_transforms;
+	GLuint draw_run_buffer = 0;
+
+	template <PassMode p_pass_mode>
+	_FORCE_INLINE_ void _get_surface_pass_data(const GeometryInstanceSurface *p_surf, GLES3::SceneShaderData *&r_shader, GLES3::SceneMaterialData *&r_material_data, void *&r_mesh_surface) const;
+	template <PassMode p_pass_mode>
+	bool _can_start_draw_run(const GeometryInstanceSurface *p_surf, const RenderDataGLES3 *p_render_data) const;
+	template <PassMode p_pass_mode>
+	bool _is_same_draw_run(const GeometryInstanceSurface *p_first, const GeometryInstanceSurface *p_next) const;
+	template <PassMode p_pass_mode>
+	void _build_draw_runs(const RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element);
 
 	_FORCE_INLINE_ uint32_t _indices_to_primitives(RSE::PrimitiveType p_primitive, uint32_t p_indices) const;
 

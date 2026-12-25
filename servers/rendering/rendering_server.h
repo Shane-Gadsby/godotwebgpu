@@ -121,6 +121,12 @@ public:
 	static RenderingServer *get_singleton();
 	static RenderingServer *create();
 
+	// Compatibility on the web runs on the weakest hardware, so it takes lighter shadow defaults than the plain ones
+	// (the ".mobile" overrides never apply there). get_shadow_setting() returns p_web_value instead of the setting when
+	// p_web_compatibility is set and the project has neither changed the setting nor given it a ".web" override.
+	static bool is_web_compatibility();
+	static Variant get_shadow_setting(const String &p_name, const Variant &p_web_value, bool p_web_compatibility = is_web_compatibility());
+
 	/* TEXTURE API */
 
 	virtual RID texture_2d_create(const Ref<Image> &p_image) = 0;
@@ -1149,6 +1155,9 @@ public:
 	// The same as sync() unless the server can tell without a round trip that it already has.
 	virtual void sync_previous_draw() { sync(); }
 	virtual bool has_changed() const = 0;
+	// draw(), but only if the picture can differ from the last one drawn (rendering/gl_compatibility/skip_unchanged_frames).
+	// Returns whether it drew. frame_pre_draw is emitted either way, so what its listeners change is drawn.
+	virtual bool draw_if_changed(bool p_swap_buffers, double p_frame_step) = 0;
 	virtual void init();
 	virtual void finish() = 0;
 	virtual void tick() = 0;

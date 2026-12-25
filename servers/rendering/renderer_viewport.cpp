@@ -809,7 +809,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 		timestamp_vp_map[rt_id] = p_viewport->self;
 	}
 
-	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+	if (RSG::rasterizer->is_opengl()) {
 		// This is currently needed for GLES to keep the current window being rendered to up to date
 		DisplayServer::get_singleton()->gl_window_make_current(p_viewport->viewport_to_screen);
 	}
@@ -896,7 +896,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 	}
 
 	if (can_draw_2d) {
-		RBMap<Viewport::CanvasKey, Viewport::CanvasData *> canvas_map;
+		canvas_draw_list.clear(); // Sorted by layer once it is filled.
 
 		Rect2 clip_rect(0, 0, p_viewport->size.x, p_viewport->size.y);
 		RendererCanvasRender::Light *lights = nullptr;
@@ -1032,8 +1032,9 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 				}
 			}
 
-			canvas_map[Viewport::CanvasKey(E.key, E.value.layer, E.value.sublayer)] = &E.value;
+			canvas_draw_list.push_back({ Viewport::CanvasKey(E.key, E.value.layer, E.value.sublayer), &E.value });
 		}
+		canvas_draw_list.sort();
 
 		if (lights_with_shadow) {
 			//update shadows if any
@@ -1165,7 +1166,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			RENDER_TIMESTAMP("< Render DirectionalLight2D Shadows");
 		}
 
-		if (scenario_draw_canvas_bg && canvas_map.begin() && canvas_map.begin()->key.get_layer() > scenario_canvas_max_layer) {
+		if (scenario_draw_canvas_bg && !canvas_draw_list.is_empty() && canvas_draw_list[0].key.get_layer() > scenario_canvas_max_layer) {
 			// There may be an outstanding clear request if a clear was requested, but no 2D elements were drawn.
 			// Clear now otherwise we copy over garbage from the render target.
 			RSG::texture_storage->render_target_do_clear_request(p_viewport->render_target);
@@ -1204,7 +1205,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			}
 #endif
 			int canvas_idx = 0;
-			for (const KeyValue<Viewport::CanvasKey, Viewport::CanvasData *> &E : canvas_map) {
+			for (const CanvasDraw &E : canvas_draw_list) {
 				RendererCanvasCull::Canvas *canvas = static_cast<RendererCanvasCull::Canvas *>(E.value->canvas);
 
 				Transform2D xform = _canvas_get_transform(p_viewport, canvas, E.value, clip_rect.size);
@@ -1341,6 +1342,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 
 	//determine what is visible
 	draw_viewports_pass++;
+	accumulating_viewports = false;
 
 	for (int i = sorted_active_viewports.size() - 1; i >= 0; i--) { //to compute parent dependency, must go in reverse draw order
 		Viewport *vp = sorted_active_viewports[i];
@@ -1433,6 +1435,9 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 		RENDER_TIMESTAMP("> Render Viewport " + itos(i));
 
 		RSG::texture_storage->render_target_set_as_unused(vp->render_target);
+		if (vp->clear_mode == RSE::VIEWPORT_CLEAR_NEVER && vp->update_mode != RSE::VIEWPORT_UPDATE_ONCE) {
+			accumulating_viewports = true;
+		}
 #ifndef XR_DISABLED
 		if (vp->use_xr && xr_interface.is_valid()) {
 			// Inform XR interface we're about to render its viewport,

@@ -37,6 +37,8 @@
 #include <platform_gl.h>
 #undef ConnectFlags // Defined by windows.h through egl.h, breaks object.h.
 
+#include "drivers/gles3/gl_samplers.h" // IWYU pragma: export.
+
 #ifdef ANDROID_ENABLED
 typedef void (*PFNGLFRAMEBUFFERTEXTUREMULTIVIEWOVRPROC)(GLenum, GLenum, GLuint, GLint, GLint, GLsizei);
 typedef void (*PFNGLTEXSTORAGE3DMULTISAMPLEPROC)(GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLsizei, GLboolean);

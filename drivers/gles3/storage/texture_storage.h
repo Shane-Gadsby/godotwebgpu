@@ -254,101 +254,161 @@ struct Texture {
 	}
 
 	// texture state
+
+	// Writes the filter or repeat into the texture object, which must be bound on the active unit. For uploads and for passes of
+	// the renderer's own; the next `gl_bind()` may replace it.
 	void gl_set_filter(RSE::CanvasItemTextureFilter p_filter) {
+		state_claimed = false;
 		if (p_filter == state_filter) {
 			return;
 		}
-		Config *config = Config::get_singleton();
 		state_filter = p_filter;
 		GLenum pmin = GL_NEAREST;
 		GLenum pmag = GL_NEAREST;
-		GLint max_lod = 0;
 		GLfloat anisotropy = 1.0f;
-		switch (state_filter) {
-			case RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST: {
-				pmin = GL_NEAREST;
-				pmag = GL_NEAREST;
-				max_lod = 0;
-			} break;
-			case RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR: {
-				pmin = GL_LINEAR;
-				pmag = GL_LINEAR;
-				max_lod = 0;
-			} break;
-			case RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC: {
-				anisotropy = config->anisotropic_level;
-			};
-				[[fallthrough]];
-			case RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS: {
-				pmag = GL_NEAREST;
-				if (mipmaps <= 1) {
-					pmin = GL_NEAREST;
-					max_lod = 0;
-				} else if (config->use_nearest_mip_filter) {
-					pmin = GL_NEAREST_MIPMAP_NEAREST;
-					max_lod = mipmaps - 1;
-				} else {
-					pmin = GL_NEAREST_MIPMAP_LINEAR;
-					max_lod = mipmaps - 1;
-				}
-			} break;
-			case RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC: {
-				anisotropy = config->anisotropic_level;
-			};
-				[[fallthrough]];
-			case RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS: {
-				pmag = GL_LINEAR;
-				if (mipmaps <= 1) {
-					pmin = GL_LINEAR;
-					max_lod = 0;
-				} else if (config->use_nearest_mip_filter) {
-					pmin = GL_LINEAR_MIPMAP_NEAREST;
-					max_lod = mipmaps - 1;
-				} else {
-					pmin = GL_LINEAR_MIPMAP_LINEAR;
-					max_lod = mipmaps - 1;
-				}
-			} break;
-			default: {
-				return;
-			} break;
+		if (!_get_filter_params(p_filter, pmin, pmag, anisotropy)) {
+			return;
 		}
 		glTexParameteri(target, GL_TEXTURE_MIN_FILTER, pmin);
 		glTexParameteri(target, GL_TEXTURE_MAG_FILTER, pmag);
 		glTexParameteri(target, GL_TEXTURE_BASE_LEVEL, 0);
-		glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, max_lod);
-		if (config->support_anisotropic_filter) {
+		// Every level, whatever the filter: a filter without mipmaps reads the first only, and a sampler with them needs the rest.
+		glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, MAX(mipmaps - 1, 0));
+		if (Config::get_singleton()->support_anisotropic_filter) {
 			glTexParameterf(target, _GL_TEXTURE_MAX_ANISOTROPY_EXT, anisotropy);
 		}
 	}
 	void gl_set_repeat(RSE::CanvasItemTextureRepeat p_repeat) {
+		state_claimed = false;
 		if (p_repeat == state_repeat) {
 			return;
 		}
 		state_repeat = p_repeat;
 		GLenum prep = GL_CLAMP_TO_EDGE;
-		switch (state_repeat) {
-			case RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED: {
-				prep = GL_CLAMP_TO_EDGE;
-			} break;
-			case RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED: {
-				prep = GL_REPEAT;
-			} break;
-			case RSE::CANVAS_ITEM_TEXTURE_REPEAT_MIRROR: {
-				prep = GL_MIRRORED_REPEAT;
-			} break;
-			default: {
-				return;
-			} break;
+		if (!_get_repeat_param(p_repeat, prep)) {
+			return;
 		}
 		glTexParameteri(target, GL_TEXTURE_WRAP_T, prep);
 		glTexParameteri(target, GL_TEXTURE_WRAP_R, prep);
 		glTexParameteri(target, GL_TEXTURE_WRAP_S, prep);
 	}
 
+	// Binds the texture to the active unit, to be sampled with this filter and repeat. The first use after an upload puts them
+	// on the texture object; a use that differs leaves the texture alone and binds a sampler object to the unit, so one texture
+	// can be sampled two ways at once and going from one to the other costs one call.
+	void gl_bind(GLenum p_target, RSE::CanvasItemTextureFilter p_filter, RSE::CanvasItemTextureRepeat p_repeat) {
+		GLSamplers::bind_texture_keep_sampler(p_target, tex_id);
+		GLuint sampler = 0;
+		if (p_target == _GL_TEXTURE_EXTERNAL_OES) {
+			// External textures take few states, and no sampler is made for them.
+			gl_set_filter(p_filter);
+			gl_set_repeat(p_repeat);
+		} else {
+			// A proxy shares another texture's object, so it never writes there.
+			if (!state_claimed && !is_proxy) {
+				gl_set_filter(p_filter);
+				gl_set_repeat(p_repeat);
+				state_claimed = true;
+			}
+			if (is_proxy || _without_mipmaps(p_filter) != _without_mipmaps(state_filter) || p_repeat != state_repeat) {
+				sampler = _get_sampler(_without_mipmaps(p_filter), p_repeat);
+			}
+		}
+		GLSamplers::set(GLSamplers::state.active_unit, sampler);
+	}
+
 private:
 	RSE::CanvasItemTextureFilter state_filter = RSE::CANVAS_ITEM_TEXTURE_FILTER_MAX;
 	RSE::CanvasItemTextureRepeat state_repeat = RSE::CANVAS_ITEM_TEXTURE_REPEAT_MAX;
+	bool state_claimed = false; // Whether a `gl_bind()` chose what is on the texture object.
+
+	// On a texture without mipmaps the plain mipmap filters are the same as the filters without.
+	RSE::CanvasItemTextureFilter _without_mipmaps(RSE::CanvasItemTextureFilter p_filter) const {
+		if (mipmaps <= 1) {
+			if (p_filter == RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS) {
+				return RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST;
+			}
+			if (p_filter == RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS) {
+				return RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR;
+			}
+		}
+		return p_filter;
+	}
+
+	bool _get_filter_params(RSE::CanvasItemTextureFilter p_filter, GLenum &r_min, GLenum &r_mag, GLfloat &r_anisotropy) const {
+		const Config *config = Config::get_singleton();
+		bool use_mipmaps = mipmaps > 1;
+		r_anisotropy = 1.0f;
+		switch (p_filter) {
+			case RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST: {
+				r_min = r_mag = GL_NEAREST;
+			} break;
+			case RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR: {
+				r_min = r_mag = GL_LINEAR;
+			} break;
+			case RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC: {
+				r_anisotropy = config->anisotropic_level;
+			};
+				[[fallthrough]];
+			case RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS: {
+				r_mag = GL_NEAREST;
+				r_min = !use_mipmaps ? GL_NEAREST : (config->use_nearest_mip_filter ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST_MIPMAP_LINEAR);
+			} break;
+			case RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC: {
+				r_anisotropy = config->anisotropic_level;
+			};
+				[[fallthrough]];
+			case RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS: {
+				r_mag = GL_LINEAR;
+				r_min = !use_mipmaps ? GL_LINEAR : (config->use_nearest_mip_filter ? GL_LINEAR_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR);
+			} break;
+			default: {
+				return false;
+			} break;
+		}
+		return true;
+	}
+
+	static bool _get_repeat_param(RSE::CanvasItemTextureRepeat p_repeat, GLenum &r_wrap) {
+		switch (p_repeat) {
+			case RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED: {
+				r_wrap = GL_CLAMP_TO_EDGE;
+			} break;
+			case RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED: {
+				r_wrap = GL_REPEAT;
+			} break;
+			case RSE::CANVAS_ITEM_TEXTURE_REPEAT_MIRROR: {
+				r_wrap = GL_MIRRORED_REPEAT;
+			} break;
+			default: {
+				return false;
+			} break;
+		}
+		return true;
+	}
+
+	GLuint _get_sampler(RSE::CanvasItemTextureFilter p_filter, RSE::CanvasItemTextureRepeat p_repeat) const {
+		GLenum pmin = GL_NEAREST;
+		GLenum pmag = GL_NEAREST;
+		GLenum prep = GL_CLAMP_TO_EDGE;
+		GLfloat anisotropy = 1.0f;
+		if (!_get_filter_params(p_filter, pmin, pmag, anisotropy) || !_get_repeat_param(p_repeat, prep)) {
+			return 0;
+		}
+		GLuint &sampler = GLSamplers::state.objects[p_filter][p_repeat][mipmaps > 1 ? 1 : 0];
+		if (sampler == 0) {
+			glGenSamplers(1, &sampler);
+			glSamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER, pmin);
+			glSamplerParameteri(sampler, GL_TEXTURE_MAG_FILTER, pmag);
+			glSamplerParameteri(sampler, GL_TEXTURE_WRAP_S, prep);
+			glSamplerParameteri(sampler, GL_TEXTURE_WRAP_T, prep);
+			glSamplerParameteri(sampler, GL_TEXTURE_WRAP_R, prep);
+			if (Config::get_singleton()->support_anisotropic_filter) {
+				glSamplerParameterf(sampler, _GL_TEXTURE_MAX_ANISOTROPY_EXT, anisotropy);
+			}
+		}
+		return sampler;
+	}
 };
 
 struct Decal {
@@ -421,6 +481,7 @@ struct RenderTarget {
 
 	GLuint sdf_texture_write = 0;
 	GLuint sdf_texture_write_fb = 0;
+	GLuint sdf_process_fb = 0;
 	GLuint sdf_texture_process[2] = { 0, 0 };
 	GLuint sdf_texture_read = 0;
 	RSE::ViewportSDFOversize sdf_oversize = RSE::VIEWPORT_SDF_OVERSIZE_120_PERCENT;
@@ -591,6 +652,8 @@ private:
 
 	void _clear_render_target(RenderTarget *rt);
 	void _update_render_target_color(RenderTarget *rt);
+	static void _render_target_create_depth(RenderTarget *rt);
+	static void _render_target_attach_depth(RenderTarget *rt);
 	void _update_render_target_velocity(RenderTarget *rt);
 	void _create_render_target_backbuffer(RenderTarget *rt);
 	void _render_target_allocate_sdf(RenderTarget *rt);
@@ -851,6 +914,8 @@ public:
 	/* RENDER TARGET API */
 
 	static GLuint system_fbo;
+	// The framebuffer to have bound while transform feedback runs.
+	static GLuint get_feedback_fbo();
 
 	RenderTarget *get_render_target(RID p_rid) { return render_target_owner.get_or_null(p_rid); }
 	bool owns_render_target(RID p_rid) { return render_target_owner.owns(p_rid); }
@@ -902,6 +967,10 @@ public:
 	// internal format, read back as the render target's own texture is. p_tex_id stays the caller's.
 	void render_target_copy_texture_set(RID p_texture, GLuint p_tex_id, RID p_render_target);
 	GLuint render_target_get_depth(RID p_render_target) const;
+	// Makes and attaches the depth buffer, for 3D drawn straight into the render target (2D has no use for one).
+	void render_target_ensure_depth(RID p_render_target);
+	// Frees it again when the 3D moves to internal buffers. Returns true when something was freed.
+	bool render_target_release_depth(RID p_render_target);
 	bool render_target_get_depth_has_stencil(RID p_render_target) const;
 	void render_target_set_reattach_textures(RID p_render_target, bool p_reattach_textures) const;
 	bool render_target_is_reattach_textures(RID p_render_target) const;
