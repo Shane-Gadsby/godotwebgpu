@@ -79,6 +79,8 @@ vec3 oct_to_vec3(vec2 e) {
 #endif
 
 #ifdef CUBE_TO_PANORAMA
+#include "../radiance_inc.glsl"
+
 uniform lowp float mip_level;
 #endif
 
@@ -238,7 +240,7 @@ void main() {
 	normal.y = cos(theta);
 	normal.z = cos(phi) * sin(theta) * -1.0;
 
-	vec3 color = srgb_to_linear(textureLod(source_cube, normal, mip_level).rgb);
+	vec3 color = radiance_decode(textureLod(source_cube, normal, mip_level).rgb);
 	frag_color = vec4(color, 1.0);
 
 #endif

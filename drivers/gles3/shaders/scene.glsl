@@ -35,6 +35,7 @@ LIGHT_USE_PSSM_BLEND = false
 BASE_PASS = true
 USE_ADDITIVE_LIGHTING = false
 APPLY_TONEMAPPING = true
+OUTPUT_LINEAR = false
 // We can only use one type of light per additive pass. This means that if USE_ADDITIVE_LIGHTING is defined, and
 // these are false, we are doing a directional light pass.
 ADDITIVE_OMNI = false
@@ -1043,6 +1044,7 @@ void main() {
 
 #ifndef MODE_RENDER_DEPTH
 #include "tonemap_inc.glsl"
+#include "radiance_inc.glsl"
 #endif
 #include "stdlib_inc.glsl"
 
@@ -2098,7 +2100,7 @@ vec4 fog_process(vec3 vertex) {
 		vec3 cube_view = mat3(scene_data_block.data.radiance_inverse_xform) * vertex;
 		// mip_level always reads from the second mipmap and higher so the fog is always slightly blurred
 		float mip_level = mix(1.0 / MAX_ROUGHNESS_LOD, 1.0, 1.0 - (abs(vertex.z) - scene_data_block.data.z_near) / (scene_data_block.data.z_far - scene_data_block.data.z_near));
-		vec3 sky_fog_color = srgb_to_linear(textureLod(radiance_map, cube_view, mip_level * RADIANCE_MAX_LOD).rgb);
+		vec3 sky_fog_color = radiance_decode(textureLod(radiance_map, cube_view, mip_level * RADIANCE_MAX_LOD).rgb);
 		fog_color = mix(fog_color, sky_fog_color, scene_data_block.data.fog_aerial_perspective);
 	}
 #endif // USE_RADIANCE_MAP && USE_FOG_AERIAL_PERSPECTIVE
@@ -2164,7 +2166,7 @@ void reflection_process(samplerCube reflection_map,
 		ref_normal = posonbox - box_offset.xyz;
 	}
 
-	reflection.rgb = srgb_to_linear(textureLod(reflection_map, ref_normal, roughness * MAX_ROUGHNESS_LOD).rgb);
+	reflection.rgb = radiance_decode(textureLod(reflection_map, ref_normal, roughness * MAX_ROUGHNESS_LOD).rgb);
 
 	if (exterior) {
 		reflection.rgb = mix(skybox, reflection.rgb, blend);
@@ -2178,7 +2180,7 @@ void reflection_process(samplerCube reflection_map,
 		vec4 ambient_out;
 		vec3 amb_normal = (local_matrix * vec4(normal, 0.0)).xyz;
 
-		ambient_out.rgb = srgb_to_linear(textureLod(reflection_map, amb_normal, MAX_ROUGHNESS_LOD).rgb);
+		ambient_out.rgb = radiance_decode(textureLod(reflection_map, amb_normal, MAX_ROUGHNESS_LOD).rgb);
 		if (exterior) {
 			ambient_out.rgb = mix(ambient, ambient_out.rgb, blend);
 		}
@@ -2600,8 +2602,7 @@ void main() {
 		ref_vec = mix(ref_vec, indirect_normal, roughness * roughness);
 		float horizon = min(1.0 + dot(ref_vec, indirect_normal), 1.0);
 		ref_vec = mat3(scene_data_block.data.radiance_inverse_xform) * ref_vec;
-		specular_light = textureLod(radiance_map, ref_vec, sqrt(roughness) * RADIANCE_MAX_LOD).rgb;
-		specular_light = srgb_to_linear(specular_light);
+		specular_light = radiance_decode(textureLod(radiance_map, ref_vec, sqrt(roughness) * RADIANCE_MAX_LOD).rgb);
 		specular_light *= horizon * horizon;
 		specular_light *= scene_data_block.data.ambient_light_color_energy.a;
 	} else if (scene_data_block.data.use_reflection_color) {
@@ -2648,8 +2649,7 @@ void main() {
 #ifdef USE_RADIANCE_MAP
 		if (scene_data_block.data.use_ambient_cubemap) {
 			vec3 ambient_dir = mat3(scene_data_block.data.radiance_inverse_xform) * indirect_normal;
-			vec3 cubemap_ambient = textureLod(radiance_map, ambient_dir, RADIANCE_MAX_LOD).rgb;
-			cubemap_ambient = srgb_to_linear(cubemap_ambient);
+			vec3 cubemap_ambient = radiance_decode(textureLod(radiance_map, ambient_dir, RADIANCE_MAX_LOD).rgb);
 			ambient_light = mix(ambient_light, cubemap_ambient * scene_data_block.data.ambient_light_color_energy.a, scene_data_block.data.ambient_color_sky_mix);
 		}
 #endif // USE_RADIANCE_MAP
@@ -3024,6 +3024,10 @@ void main() {
 	frag_color.rgb = mix(frag_color.rgb, fog.rgb, fog.a);
 #endif // !FOG_DISABLED
 
+#ifdef OUTPUT_LINEAR
+	// A reflection probe: the light as it is.
+	frag_color.rgb = radiance_encode(frag_color.rgb);
+#else
 	// Tonemap before writing as we are writing to an sRGB framebuffer
 	frag_color.rgb *= exposure;
 	frag_color.rgb = apply_white_balance(frag_color.rgb);
@@ -3031,6 +3035,7 @@ void main() {
 	frag_color.rgb = apply_tonemapping(frag_color.rgb);
 #endif
 	frag_color.rgb = linear_to_srgb(frag_color.rgb);
+#endif // OUTPUT_LINEAR
 
 #else // !BASE_PASS
 	frag_color = vec4(0.0, 0.0, 0.0, alpha);
@@ -3308,6 +3313,9 @@ void main() {
 	additive_light_color *= (1.0 - fog.a);
 #endif // !FOG_DISABLED
 
+#ifdef OUTPUT_LINEAR
+	additive_light_color = radiance_encode(additive_light_color);
+#else
 	// Tonemap before writing as we are writing to an sRGB framebuffer
 	additive_light_color *= exposure;
 	additive_light_color = apply_white_balance(additive_light_color);
@@ -3315,6 +3323,7 @@ void main() {
 	additive_light_color = apply_tonemapping(additive_light_color);
 #endif
 	additive_light_color = linear_to_srgb(additive_light_color);
+#endif // OUTPUT_LINEAR
 
 	frag_color.rgb += additive_light_color;
 #endif // USE_ADDITIVE_LIGHTING

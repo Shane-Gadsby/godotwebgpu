@@ -92,6 +92,10 @@ webgpu_tests/gl_glow/run.sh
 # height and depth fog, a plain color behind fog (board task 872). Draws Forward+ first, so it needs a Vulkan card;
 # native, on a hidden display, ~40 s with the editor built. OUT=<dir> keeps the pictures, MOBILE=1 adds Mobile's:
 webgpu_tests/gl_fog/run.sh
+# Sky reflections, sky ambient, aerial perspective and a reflection probe under a sky brighter than 1 are as bright in
+# the Compatibility renderer as in Forward+, at two exposures and with ACES (board task 887). Run after a change to the
+# sky, radiance or probe code of drivers/gles3. Needs a Vulkan card; ~40 s. OUT=<dir> keeps the pictures, MOBILE=1:
+webgpu_tests/gl_radiance/run.sh
 
 # The HTML/CSS language server (--html-language-server) over stdio by a scripted LSP client: every method, bad input, the
 # lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:

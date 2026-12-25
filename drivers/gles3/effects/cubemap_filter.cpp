@@ -49,6 +49,9 @@ CubemapFilter::CubemapFilter() {
 	{
 		String defines;
 		defines += "\n#define MAX_SAMPLE_COUNT " + itos(ggx_samples) + "\n";
+		if (GLES3::Config::get_singleton()->radiance.encoded) {
+			defines += "\n#define RADIANCE_ENCODED\n";
+		}
 		cubemap_filter.shader.initialize(defines);
 		cubemap_filter.shader_version = cubemap_filter.shader.version_create();
 	}

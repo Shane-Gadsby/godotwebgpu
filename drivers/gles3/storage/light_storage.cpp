@@ -912,6 +912,8 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 	// Not making an exception for update_mode = REFLECTION_PROBE_UPDATE_ALWAYS, we are using
 	// the same render techniques regardless of realtime or update once (for now).
 
+	const GLES3::Config *config = GLES3::Config::get_singleton();
+
 	if (atlas->depth == 0) {
 		// We need to create our textures
 		atlas->mipmap_count = Image::get_image_required_mipmaps(atlas->size, atlas->size, Image::FORMAT_RGBAH) - 1;
@@ -942,14 +944,14 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 #ifdef GL_API_ENABLED
 			if (RasterizerUtilGLES3::is_gles_over_gl()) {
 				for (int s = 0; s < 6; s++) {
-					glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + s, 0, GL_RGB10_A2, atlas->size, atlas->size, 0, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, nullptr);
+					glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + s, 0, config->radiance.internal_format, atlas->size, atlas->size, 0, config->radiance.format, config->radiance.type, nullptr);
 				}
 				glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
 			}
 #endif
 #ifdef GLES_API_ENABLED
 			if (!RasterizerUtilGLES3::is_gles_over_gl()) {
-				glTexStorage2D(GL_TEXTURE_CUBE_MAP, atlas->mipmap_count, GL_RGB10_A2, atlas->size, atlas->size);
+				glTexStorage2D(GL_TEXTURE_CUBE_MAP, atlas->mipmap_count, config->radiance.internal_format, atlas->size, atlas->size);
 			}
 #endif // GLES_API_ENABLED
 
@@ -965,7 +967,7 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 			uint32_t data_size = 0;
 			for (int m = 0; m < atlas->mipmap_count; m++) {
 				atlas->mipmap_size[m] = mipmap_size;
-				data_size += mipmap_size * mipmap_size * 6 * 4;
+				data_size += mipmap_size * mipmap_size * 6 * config->radiance.pixel_size;
 				mipmap_size = MAX(mipmap_size >> 1, 1);
 			}
 
@@ -980,14 +982,14 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 #ifdef GL_API_ENABLED
 			if (RasterizerUtilGLES3::is_gles_over_gl()) {
 				for (int s = 0; s < 6; s++) {
-					glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + s, 0, GL_RGB10_A2, atlas->size, atlas->size, 0, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, nullptr);
+					glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + s, 0, config->radiance.internal_format, atlas->size, atlas->size, 0, config->radiance.format, config->radiance.type, nullptr);
 				}
 				glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
 			}
 #endif
 #ifdef GLES_API_ENABLED
 			if (!RasterizerUtilGLES3::is_gles_over_gl()) {
-				glTexStorage2D(GL_TEXTURE_CUBE_MAP, atlas->mipmap_count, GL_RGB10_A2, atlas->size, atlas->size);
+				glTexStorage2D(GL_TEXTURE_CUBE_MAP, atlas->mipmap_count, config->radiance.internal_format, atlas->size, atlas->size);
 			}
 #endif // GLES_API_ENABLED
 
