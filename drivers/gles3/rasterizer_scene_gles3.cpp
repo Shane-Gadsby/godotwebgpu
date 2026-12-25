@@ -91,10 +91,12 @@ void RasterizerSceneGLES3::GeometryInstanceGLES3::clear_light_instances() {
 	paired_omni_lights.clear();
 	paired_spot_lights.clear();
 	paired_area_lights.clear();
+	light_list_version = 0;
 }
 
 void RasterizerSceneGLES3::GeometryInstanceGLES3::pair_light_instance(
 		const RID p_light_instance, RSE::LightType light_type, uint32_t placement_idx) {
+	light_list_version = 0;
 	if (placement_idx < GLES3::Config::get_singleton()->max_lights_per_object) {
 		switch (light_type) {
 			case RSE::LIGHT_OMNI: {
@@ -129,6 +131,7 @@ void RasterizerSceneGLES3::GeometryInstanceGLES3::pair_light_instance(
 
 void RasterizerSceneGLES3::GeometryInstanceGLES3::pair_reflection_probe_instances(const RID *p_reflection_probe_instances, uint32_t p_reflection_probe_instance_count) {
 	paired_reflection_probes.clear();
+	probe_list_key = 0;
 
 	for (uint32_t i = 0; i < p_reflection_probe_instance_count; i++) {
 		paired_reflection_probes.push_back(p_reflection_probe_instances[i]);
@@ -1402,96 +1405,101 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 				}
 			}
 
-			inst->light_passes.clear();
-			inst->spot_light_gl_cache.clear();
-			inst->omni_light_gl_cache.clear();
-			inst->area_light_gl_cache.clear();
-			inst->reflection_probes_local_transform_cache.clear();
-			inst->reflection_probe_rid_cache.clear();
-			uint64_t current_frame = RSG::rasterizer->get_frame_number();
+			// The pairs only change when something moves, and a light's place in the buffers only when the view's lights do,
+			// so the index lists are kept from one frame to the next.
+			if (inst->light_list_version != scene_state.light_list_version) {
+				inst->light_passes.clear();
+				inst->spot_light_gl_cache.clear();
+				inst->omni_light_gl_cache.clear();
+				inst->area_light_gl_cache.clear();
 
-			if (inst->paired_omni_light_count) {
-				for (uint32_t j = 0; j < inst->paired_omni_light_count; j++) {
-					RID light_instance = inst->paired_omni_lights[j];
-					if (light_storage->light_instance_get_render_pass(light_instance) != current_frame) {
-						continue;
-					}
-					RID light = light_storage->light_instance_get_base_light(light_instance);
-					int32_t shadow_id = light_storage->light_instance_get_shadow_id(light_instance);
+				if (inst->paired_omni_light_count) {
+					for (uint32_t j = 0; j < inst->paired_omni_light_count; j++) {
+						RID light_instance = inst->paired_omni_lights[j];
+						if (light_storage->light_instance_get_view_stamp(light_instance) != scene_state.view_stamp) {
+							continue;
+						}
+						RID light = light_storage->light_instance_get_base_light(light_instance);
+						int32_t shadow_id = light_storage->light_instance_get_shadow_id(light_instance);
 
-					if (light_storage->light_has_shadow(light) && shadow_id >= 0) {
-						GeometryInstanceGLES3::LightPass pass;
-						pass.light_id = light_storage->light_instance_get_gl_id(light_instance);
-						pass.shadow_id = shadow_id;
-						pass.light_instance_rid = light_instance;
-						pass.is_omni = true;
-						inst->light_passes.push_back(pass);
-					} else {
-						// Lights without shadow can all go in base pass.
-						inst->omni_light_gl_cache.push_back((uint32_t)light_storage->light_instance_get_gl_id(light_instance));
-					}
-				}
-			}
-
-			if (inst->paired_spot_light_count) {
-				for (uint32_t j = 0; j < inst->paired_spot_light_count; j++) {
-					RID light_instance = inst->paired_spot_lights[j];
-					if (light_storage->light_instance_get_render_pass(light_instance) != current_frame) {
-						continue;
-					}
-					RID light = light_storage->light_instance_get_base_light(light_instance);
-					int32_t shadow_id = light_storage->light_instance_get_shadow_id(light_instance);
-
-					if (light_storage->light_has_shadow(light) && shadow_id >= 0) {
-						GeometryInstanceGLES3::LightPass pass;
-						pass.light_id = light_storage->light_instance_get_gl_id(light_instance);
-						pass.shadow_id = shadow_id;
-						pass.light_instance_rid = light_instance;
-						inst->light_passes.push_back(pass);
-					} else {
-						// Lights without shadow can all go in base pass.
-						inst->spot_light_gl_cache.push_back((uint32_t)light_storage->light_instance_get_gl_id(light_instance));
+						if (light_storage->light_has_shadow(light) && shadow_id >= 0) {
+							GeometryInstanceGLES3::LightPass pass;
+							pass.light_id = light_storage->light_instance_get_gl_id(light_instance);
+							pass.shadow_id = shadow_id;
+							pass.light_instance_rid = light_instance;
+							pass.is_omni = true;
+							inst->light_passes.push_back(pass);
+						} else {
+							// Lights without shadow can all go in base pass.
+							inst->omni_light_gl_cache.push_back((uint32_t)light_storage->light_instance_get_gl_id(light_instance));
+						}
 					}
 				}
-			}
 
-			if (inst->paired_area_light_count) {
-				for (uint32_t j = 0; j < inst->paired_area_light_count; j++) {
-					RID light_instance = inst->paired_area_lights[j];
-					if (light_storage->light_instance_get_render_pass(light_instance) != current_frame) {
-						continue;
-					}
-					RID light = light_storage->light_instance_get_base_light(light_instance);
+				if (inst->paired_spot_light_count) {
+					for (uint32_t j = 0; j < inst->paired_spot_light_count; j++) {
+						RID light_instance = inst->paired_spot_lights[j];
+						if (light_storage->light_instance_get_view_stamp(light_instance) != scene_state.view_stamp) {
+							continue;
+						}
+						RID light = light_storage->light_instance_get_base_light(light_instance);
+						int32_t shadow_id = light_storage->light_instance_get_shadow_id(light_instance);
 
-					if (light_storage->light_has_shadow(light)) {
-						ERR_FAIL_MSG("AreaLights don't support shadows in the Compatibility renderer.");
-					} else {
-						// Lights without shadow can all go in base pass.
-						inst->area_light_gl_cache.push_back((uint32_t)light_storage->light_instance_get_gl_id(light_instance));
+						if (light_storage->light_has_shadow(light) && shadow_id >= 0) {
+							GeometryInstanceGLES3::LightPass pass;
+							pass.light_id = light_storage->light_instance_get_gl_id(light_instance);
+							pass.shadow_id = shadow_id;
+							pass.light_instance_rid = light_instance;
+							inst->light_passes.push_back(pass);
+						} else {
+							// Lights without shadow can all go in base pass.
+							inst->spot_light_gl_cache.push_back((uint32_t)light_storage->light_instance_get_gl_id(light_instance));
+						}
 					}
 				}
+
+				if (inst->paired_area_light_count) {
+					for (uint32_t j = 0; j < inst->paired_area_light_count; j++) {
+						RID light_instance = inst->paired_area_lights[j];
+						if (light_storage->light_instance_get_view_stamp(light_instance) != scene_state.view_stamp) {
+							continue;
+						}
+						RID light = light_storage->light_instance_get_base_light(light_instance);
+
+						if (light_storage->light_has_shadow(light)) {
+							ERR_FAIL_MSG("AreaLights don't support shadows in the Compatibility renderer.");
+						} else {
+							// Lights without shadow can all go in base pass.
+							inst->area_light_gl_cache.push_back((uint32_t)light_storage->light_instance_get_gl_id(light_instance));
+						}
+					}
+				}
+				// Past the cap, the farther shadowed lamps light the object from the base pass (task 846). It runs with the
+				// rebuild (task 849), so an object that moves without a change of pairs keeps its choice until the next one.
+				if (inst->light_passes.size() > (uint32_t)GLES3::Config::get_singleton()->max_shadowed_lights_per_object) {
+					_cap_light_passes(inst);
+				}
+				inst->light_list_version = scene_state.light_list_version;
 			}
 
-			if (inst->light_passes.size() > (uint32_t)GLES3::Config::get_singleton()->max_shadowed_lights_per_object) {
-				_cap_light_passes(inst);
-			}
-
-			if (p_render_data->reflection_probe.is_null() && inst->paired_reflection_probes.size() > 0) {
-				// Do not include if we're rendering reflection probes.
+			// No probes while a probe itself is being rendered.
+			const bool skip_probes = p_render_data->reflection_probe.is_valid();
+			const uint64_t probe_key = (light_storage->reflection_probe_get_list_version() << 1) | uint64_t(skip_probes);
+			if (inst->probe_list_key != probe_key || inst->probe_list_layer_mask != inst->layer_mask) {
+				inst->reflection_probe_rid_cache.clear();
 				// We only support two probes for now and we handle them first come, first serve.
 				// This should be improved one day, at minimum the list should be sorted by priority.
-
-				for (uint32_t pi = 0; pi < inst->paired_reflection_probes.size(); pi++) {
+				for (uint32_t pi = 0; !skip_probes && pi < inst->paired_reflection_probes.size(); pi++) {
 					RID probe_instance = inst->paired_reflection_probes[pi];
 					RID atlas = light_storage->reflection_probe_instance_get_atlas(probe_instance);
 					RID probe = light_storage->reflection_probe_instance_get_probe(probe_instance);
 					uint32_t reflection_mask = light_storage->reflection_probe_get_reflection_mask(probe);
 					if (atlas.is_valid() && (inst->layer_mask & reflection_mask)) {
-						Transform3D local_matrix = p_render_data->inv_cam_transform * light_storage->reflection_probe_instance_get_transform(probe_instance);
-						inst->reflection_probes_local_transform_cache.push_back(local_matrix.affine_inverse());
 						inst->reflection_probe_rid_cache.push_back(probe_instance);
 					}
 				}
+				inst->probe_list_key = probe_key;
+				inst->probe_list_layer_mask = inst->layer_mask;
 			}
 		}
 
@@ -1611,6 +1619,18 @@ void RasterizerSceneGLES3::_update_scene_ubo(GLuint &p_ubo_buffer, GLuint p_inde
 void RasterizerSceneGLES3::_bind_global_shader_parameters() {
 	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 1);
 	glBindTexture(GL_TEXTURE_2D, GLES3::MaterialStorage::get_singleton()->global_shader_parameters_get_texture());
+}
+
+bool RasterizerSceneGLES3::_uniform_data_changed(LocalVector<uint8_t> &r_sent, const void *p_data, uint32_t p_size) {
+	// A partial write leaves the rest of the buffer as it was, so the copy keeps its longer tail too.
+	if (p_size == 0 || (r_sent.size() >= p_size && memcmp(r_sent.ptr(), p_data, p_size) == 0)) {
+		return false;
+	}
+	if (r_sent.size() < p_size) {
+		r_sent.resize(p_size);
+	}
+	memcpy(r_sent.ptr(), p_data, p_size);
+	return true;
 }
 
 // Needs to be called after _setup_lights so that directional_light_count is accurate.
@@ -1805,6 +1825,8 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 	r_area_light_count = 0;
 	r_directional_shadow_count = 0;
 
+	scene_state.view_stamp++;
+
 	int num_lights = lights.size();
 
 	scene_state.omni_light_sort.clear();
@@ -1973,6 +1995,9 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 				scene_state.area_light_sort.push_back({ float(distance), li });
 			} break;
 		}
+
+		li->last_pass = RSG::rasterizer->get_frame_number();
+		li->view_stamp = scene_state.view_stamp;
 	}
 
 	scene_state.omni_light_sort.sort();
@@ -2186,35 +2211,56 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 		}
 	}
 
-	// TODO, to avoid stalls, should rotate between 3 buffers based on frame index.
-	// TODO, consider mapping the buffer as in 2D
+	// What the per object light lists are made from: which positional lights are in the buffers, in what order, and which
+	// shadow each has. The lists are rebuilt when this differs from the last view's.
+	scene_state.light_list_signature_next.clear();
+	const InstanceSort<GLES3::LightInstance> *sorted_lights[3] = { scene_state.omni_light_sort, scene_state.spot_light_sort, scene_state.area_light_sort };
+	const uint32_t sorted_counts[3] = { r_omni_light_count, r_spot_light_count, r_area_light_count };
+	for (int type = 0; type < 3; type++) {
+		for (uint32_t i = 0; i < sorted_counts[type]; i++) {
+			const GLES3::LightInstance *li = sorted_lights[type][i].instance;
+			const bool has_shadow = light_storage->light_has_shadow(li->light);
+			scene_state.light_list_signature_next.push_back(li->self.get_id());
+			scene_state.light_list_signature_next.push_back((uint64_t(has_shadow) << 32) | uint32_t(has_shadow ? li->shadow_id : -1));
+		}
+	}
+	bool lights_changed = scene_state.light_list_signature_next.size() != scene_state.light_list_signature.size();
+	for (uint32_t i = 0; !lights_changed && i < scene_state.light_list_signature.size(); i++) {
+		lights_changed = scene_state.light_list_signature_next[i] != scene_state.light_list_signature[i];
+	}
+	if (lights_changed) {
+		scene_state.light_list_signature = scene_state.light_list_signature_next;
+		scene_state.light_list_version++;
+	}
+
+	// The light and shadow blocks are only sent when their bytes differ from what the buffer already holds.
 	glBindBufferBase(GL_UNIFORM_BUFFER, SCENE_OMNILIGHT_UNIFORM_LOCATION, scene_state.omni_light_buffer);
-	if (r_omni_light_count) {
+	if (_uniform_data_changed(scene_state.omni_lights_sent, scene_state.omni_lights, sizeof(LightData) * r_omni_light_count)) {
 		glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(LightData) * r_omni_light_count, scene_state.omni_lights);
 	}
 
 	glBindBufferBase(GL_UNIFORM_BUFFER, SCENE_SPOTLIGHT_UNIFORM_LOCATION, scene_state.spot_light_buffer);
-	if (r_spot_light_count) {
+	if (_uniform_data_changed(scene_state.spot_lights_sent, scene_state.spot_lights, sizeof(LightData) * r_spot_light_count)) {
 		glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(LightData) * r_spot_light_count, scene_state.spot_lights);
 	}
 
 	glBindBufferBase(GL_UNIFORM_BUFFER, SCENE_AREALIGHT_UNIFORM_LOCATION, scene_state.area_light_buffer);
-	if (r_area_light_count) {
+	if (_uniform_data_changed(scene_state.area_lights_sent, scene_state.area_lights, sizeof(LightData) * r_area_light_count)) {
 		glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(LightData) * r_area_light_count, scene_state.area_lights);
 	}
 
 	glBindBufferBase(GL_UNIFORM_BUFFER, SCENE_DIRECTIONAL_LIGHT_UNIFORM_LOCATION, scene_state.directional_light_buffer);
-	if (r_directional_light_count) {
+	if (r_directional_light_count && _uniform_data_changed(scene_state.directional_lights_sent, scene_state.directional_lights, sizeof(DirectionalLightData) * MAX_DIRECTIONAL_LIGHTS)) {
 		glBufferData(GL_UNIFORM_BUFFER, sizeof(DirectionalLightData) * MAX_DIRECTIONAL_LIGHTS, scene_state.directional_lights, GL_STREAM_DRAW);
 	}
 
 	glBindBufferBase(GL_UNIFORM_BUFFER, SCENE_POSITIONAL_SHADOW_UNIFORM_LOCATION, scene_state.positional_shadow_buffer);
-	if (num_positional_shadows) {
+	if (_uniform_data_changed(scene_state.positional_shadows_sent, scene_state.positional_shadows, sizeof(ShadowData) * num_positional_shadows)) {
 		glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(ShadowData) * num_positional_shadows, scene_state.positional_shadows);
 	}
 
 	glBindBufferBase(GL_UNIFORM_BUFFER, SCENE_DIRECTIONAL_SHADOW_UNIFORM_LOCATION, scene_state.directional_shadow_buffer);
-	if (r_directional_shadow_count) {
+	if (r_directional_shadow_count && _uniform_data_changed(scene_state.directional_shadows_sent, scene_state.directional_shadows, sizeof(DirectionalShadowData) * MAX_DIRECTIONAL_LIGHTS)) {
 		glBufferData(GL_UNIFORM_BUFFER, sizeof(DirectionalShadowData) * MAX_DIRECTIONAL_LIGHTS, scene_state.directional_shadows, GL_STREAM_DRAW);
 	}
 	glBindBuffer(GL_UNIFORM_BUFFER, 0);
@@ -4397,7 +4443,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_INTENSITY, probe->intensity, shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_AMBIENT_MODE, int(probe->ambient_mode), shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_AMBIENT_COLOR, probe->ambient_color * probe->ambient_color_energy, shader->version, instance_variant, spec_constants);
-						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_LOCAL_MATRIX, inst->reflection_probes_local_transform_cache[0], shader->version, instance_variant, spec_constants);
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_LOCAL_MATRIX, light_storage->reflection_probe_instance_get_view_matrix(inst->reflection_probe_rid_cache[0], scene_state.view_stamp, p_render_data->inv_cam_transform), shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_BLEND_DISTANCE, probe->blend_distance, shader->version, instance_variant, spec_constants);
 
 						glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 8);
@@ -4416,7 +4462,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_INTENSITY, probe->intensity, shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_AMBIENT_MODE, int(probe->ambient_mode), shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_AMBIENT_COLOR, probe->ambient_color * probe->ambient_color_energy, shader->version, instance_variant, spec_constants);
-						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_LOCAL_MATRIX, inst->reflection_probes_local_transform_cache[1], shader->version, instance_variant, spec_constants);
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_LOCAL_MATRIX, light_storage->reflection_probe_instance_get_view_matrix(inst->reflection_probe_rid_cache[1], scene_state.view_stamp, p_render_data->inv_cam_transform), shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_BLEND_DISTANCE, probe->blend_distance, shader->version, instance_variant, spec_constants);
 
 						glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 9);
