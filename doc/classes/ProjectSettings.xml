@@ -3850,7 +3850,7 @@
 		</member>
 		<member name="rendering/limits/global_shader_variables/buffer_size" type="int" setter="" getter="" default="65536">
 			The maximum number of uniforms that can be used by the global shader uniform buffer. Each item takes up one slot. In other words, a single uniform float and a uniform vec4 will take the same amount of space in the buffer.
-			[b]Note:[/b] The Compatibility renderer keeps these values in a texture, so its limit is 1024 times the hardware's maximum texture size, not the 65536-byte uniform buffer limit.
+			[b]Note:[/b] The Compatibility renderer keeps these values in a texture, so its limit is 1024 times the hardware's maximum texture size, not the 65536-byte uniform buffer limit. It allocates this storage as it is used, starting with 1024 slots, so a high value costs no memory until a game needs it.
 		</member>
 		<member name="rendering/limits/opengl/max_decals" type="int" setter="" getter="" default="64">
 			Max number of decals that can be rendered in a frame. This is further limited by hardware support. Setting this low will reduce memory usage, may decrease shader compile times, and may result in faster rendering on low-end, mobile, or web devices.
