@@ -130,7 +130,6 @@ void RenderSceneBuffersGLES3::configure(const RenderSceneBuffersConfiguration *p
 	internal_size = p_config->get_internal_size();
 	target_size = p_config->get_target_size();
 	scaling_3d_mode = p_config->get_scaling_3d_mode();
-	//fsr_sharpness = p_config->get_fsr_sharpness();
 	//texture_mipmap_bias = p_config->get_texture_mipmap_bias();
 	//anisotropic_filtering_level = p_config->get_anisotropic_filtering_level();
 	render_target = p_config->get_render_target();
@@ -166,6 +165,11 @@ void RenderSceneBuffersGLES3::configure(const RenderSceneBuffersConfiguration *p
 	} else if (scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF && !(scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_NEAREST)) {
 		WARN_PRINT_ONCE("The Compatibility rendering method only supports bilinear and nearest-neighbor scaling. Falling back to bilinear scaling.");
 		scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
+	}
+	// The viewport passes a sharpness only when an FSR mode was asked for, which here is bilinear plus sharpening.
+	upscale_sharpness = -1.0f;
+	if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR && (internal_size.x < target_size.x || internal_size.y < target_size.y)) {
+		upscale_sharpness = p_config->get_fsr_sharpness();
 	}
 	// Nearest/bilinear scaling decision is handled in `RasterizerSceneGLES3::_render_post_processing()`.
 

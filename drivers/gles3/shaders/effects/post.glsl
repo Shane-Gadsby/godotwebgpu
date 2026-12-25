@@ -22,6 +22,7 @@ USE_LIGHT_SHAFTS = false
 USE_FXAA = false
 USE_DEBANDING = false
 SOURCE_FINISHED = false
+USE_UPSCALE_SHARPEN = false
 
 #[vertex]
 layout(location = 0) in vec2 vertex_attrib;
@@ -89,6 +90,10 @@ vec3 camera_lens_encode(vec3 p_linear) {
 	return y;
 }
 #include "camera_lens_inc.glsl"
+#endif
+
+#ifdef USE_UPSCALE_SHARPEN
+#include "upscale_sharpen_inc.glsl"
 #endif
 
 #ifdef USE_GLOW
@@ -207,6 +212,16 @@ void main() {
 	}
 #endif
 
+#ifdef USE_UPSCALE_SHARPEN
+	// The source at this pixel, before anything changes it: what was read above, unless the lens read somewhere else.
+	vec3 sharpen_center = color.rgb;
+#ifdef USE_CAMERA_EFFECTS
+	if ((lens_bits & CAMERA_LENS_RESAMPLE) != 0u) {
+		sharpen_center = upscale_sharpen_fetch(lens_uv);
+	}
+#endif // USE_CAMERA_EFFECTS
+#endif // USE_UPSCALE_SHARPEN
+
 #ifdef USE_FXAA
 	// Before the glow is added, so that its soft edges stay (as in the other renderers).
 	vec2 fxaa_uv;
@@ -220,6 +235,12 @@ void main() {
 	}
 #endif // USE_CAMERA_EFFECTS
 #endif // USE_FXAA
+
+#ifdef USE_UPSCALE_SHARPEN
+	// Before the glow, as FXAA. With FXAA the change is still worked out from the source and added to its result: skipping
+	// the pixels FXAA blended would leave next to nothing sharpened, as an upscaled picture's detail is mostly "edges" to it.
+	color.rgb = max(color.rgb + upscale_sharpen_delta(lens_uv, sharpen_center), vec3(0.0));
+#endif // USE_UPSCALE_SHARPEN
 
 // SOURCE_FINISHED: the scene tonemapped itself, and this pass is only here for FXAA, debanding or the copy.
 #ifndef SOURCE_FINISHED
