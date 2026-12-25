@@ -467,6 +467,12 @@ webgpu_tests/shadow_pass_cap/run.sh --web bin/godot.web.template_release.wasm32.
 # change to the shadow scheduling in drivers/gles3 or renderer_scene_cull.cpp's omni and directional shadow culling:
 webgpu_tests/shadow_redraw/run.sh
 
+# Compatibility renderer, one directional split filtered a pixel (task 862): the split is picked from the depth first, the next one filtered
+# only inside the blend band. Rewrites the exported scene shader in Chrome so each pixel shows its sample_shadow() calls and fetches, for
+# 1, 2 and 4 splits, blend on and off, hard, 5-tap and 13-tap filters; --shots also saves the pictures, to compare two templates. ~1 min,
+# after a change to the directional shadow code in drivers/gles3/shaders/scene.glsl:
+webgpu_tests/shadow_cascade_filter/run.sh [--shots] [webgl template zip]
+
 # OmniLight3D dual paraboloid shadows in the Compatibility renderer, which draws them as cube shadows (task 867): the shadow is there, no
 # error, and the shadowed pixels match native Vulkan's (Forward+ reference; Mobile and Compatibility within 1% of the picture). --web adds
 # the WebGL 2 export in headed Chrome. Under Xvfb on the real card, ~1 min:
