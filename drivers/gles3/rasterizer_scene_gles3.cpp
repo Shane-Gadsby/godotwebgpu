@@ -644,7 +644,7 @@ void RasterizerSceneGLES3::_update_dirty_skys() {
 
 	while (sky) {
 		if (sky->radiance == 0) {
-			sky->mipmap_count = Image::get_image_required_mipmaps(sky->radiance_size, sky->radiance_size, Image::FORMAT_RGBA8) - 1;
+			sky->mipmap_count = _sky_get_mipmap_count(sky->radiance_size);
 			// Left uninitialized, will attach a texture at render time
 			glGenFramebuffers(1, &sky->radiance_framebuffer);
 			sky->radiance = _init_radiance_texture(sky->radiance_size, sky->mipmap_count, "Sky radiance texture");
@@ -1025,7 +1025,8 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 		sky_mode = RSE::SKY_MODE_QUALITY;
 	}
 
-	int max_processing_layer = sky->mipmap_count;
+	const int roughness_levels = cubemap_filter->get_roughness_levels(sky->mipmap_count);
+	int max_processing_layer = roughness_levels;
 
 	// Update radiance cubemap
 	if (sky->reflection_dirty && (sky->processing_layer >= max_processing_layer || update_single_frame)) {
@@ -1091,10 +1092,10 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 
 		if (update_single_frame) {
 			for (int i = 0; i < max_processing_layer; i++) {
-				cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, sky->mipmap_count, i);
+				cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, roughness_levels, i);
 			}
 		} else {
-			cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, sky->mipmap_count, 0); // Just copy over the first mipmap.
+			cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, roughness_levels, 0); // Just copy over the first mipmap.
 		}
 		sky->processing_layer = 1;
 		sky->baked_exposure = p_sky_energy_multiplier;
@@ -1105,7 +1106,7 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 			scene_state.set_gl_cull_mode(RSE::CULL_MODE_DISABLED);
 			scene_state.enable_gl_blend(false);
 
-			cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, sky->mipmap_count, sky->processing_layer);
+			cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, roughness_levels, sky->processing_layer);
 			sky->processing_layer++;
 		}
 	}
@@ -1153,7 +1154,7 @@ Ref<Image> RasterizerSceneGLES3::sky_bake_panorama(RID p_sky, float p_energy, bo
 	glClearColor(0.0, 0.0, 0.0, 1.0);
 	glClear(GL_COLOR_BUFFER_BIT);
 
-	copy_effects->copy_cube_to_panorama(p_bake_irradiance ? float(sky->mipmap_count) : 0.0);
+	copy_effects->copy_cube_to_panorama(p_bake_irradiance ? float(GLES3::CubemapFilter::get_singleton()->get_roughness_levels(sky->mipmap_count) - 1) : 0.0);
 
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 	glDeleteFramebuffers(1, &rad_fbo);
@@ -1707,6 +1708,11 @@ void RasterizerSceneGLES3::_setup_environment(const RenderDataGLES3 *p_render_da
 
 	scene_state.data.shadow_bias = p_shadow_bias;
 	scene_state.data.pancake_shadows = p_pancake_shadows;
+
+	/* Roughness levels (task 889) */
+	const Sky *sky = is_environment(p_render_data->environment) ? sky_owner.get_or_null(environment_get_sky(p_render_data->environment)) : nullptr;
+	scene_state.data.sky_roughness_max_lod = sky ? GLES3::CubemapFilter::get_singleton()->get_roughness_levels(_sky_get_mipmap_count(sky->radiance_size)) - 1 : 0;
+	scene_state.data.probe_roughness_max_lod = GLES3::LightStorage::get_singleton()->reflection_atlas_get_roughness_max_lod(p_render_data->reflection_atlas);
 
 	/* Micro shadows */
 	scene_state.data.micro_shadow_opacity = 0.0f;
@@ -2694,6 +2700,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		render_data.environment = p_environment;
 		render_data.camera_attributes = p_camera_attributes;
 		render_data.shadow_atlas = p_shadow_atlas;
+		render_data.reflection_atlas = p_reflection_atlas;
 		render_data.reflection_probe = p_reflection_probe;
 		render_data.reflection_probe_pass = p_reflection_probe_pass;
 
@@ -5354,7 +5361,6 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
 		global_defines += "\n#define MAX_LIGHT_DATA_STRUCTS " + itos(config->max_renderable_lights) + "\n";
 		global_defines += "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(MAX_DIRECTIONAL_LIGHTS) + "\n";
 		global_defines += "\n#define MAX_FORWARD_LIGHTS " + itos(config->max_lights_per_object) + "u\n";
-		global_defines += "\n#define MAX_ROUGHNESS_LOD " + itos(sky_globals.roughness_layers - 1) + ".0\n";
 		global_defines += "\n#define MAX_DECALS " + itos(config->max_decals) + "\n";
 
 		if (config->force_vertex_shading) {
@@ -5418,7 +5424,6 @@ void fragment() {
 
 	{
 		// Initialize Sky stuff
-		sky_globals.roughness_layers = GLOBAL_GET("rendering/reflections/sky_reflections/roughness_layers");
 
 		String global_defines;
 		global_defines += "#define GLOBAL_SHADER_UNIFORM_TEXTURE_WIDTH_SHIFT " + itos(GLES3::GlobalShaderUniforms::TEXTURE_WIDTH_SHIFT) + "\n";

@@ -761,6 +761,19 @@ int LightStorage::reflection_atlas_get_size(RID p_ref_atlas) const {
 	return ra->size;
 }
 
+int LightStorage::reflection_atlas_get_mipmap_count(int p_size) {
+	// No more than 8, the size of ReflectionAtlas::mipmap_size.
+	return CLAMP(Image::get_image_required_mipmaps(p_size, p_size, Image::FORMAT_RGBAH) - 1, 1, 8);
+}
+
+float LightStorage::reflection_atlas_get_roughness_max_lod(RID p_ref_atlas) const {
+	const ReflectionAtlas *atlas = reflection_atlas_owner.get_or_null(p_ref_atlas);
+	if (!atlas) {
+		return 0.0;
+	}
+	return GLES3::CubemapFilter::get_singleton()->get_roughness_levels(reflection_atlas_get_mipmap_count(atlas->size)) - 1;
+}
+
 void LightStorage::reflection_atlas_set_size(RID p_ref_atlas, int p_reflection_size, int p_reflection_count) {
 	ReflectionAtlas *ra = reflection_atlas_owner.get_or_null(p_ref_atlas);
 	ERR_FAIL_NULL(ra);
@@ -916,8 +929,7 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 
 	if (atlas->depth == 0) {
 		// We need to create our textures
-		atlas->mipmap_count = Image::get_image_required_mipmaps(atlas->size, atlas->size, Image::FORMAT_RGBAH) - 1;
-		atlas->mipmap_count = MIN(atlas->mipmap_count, 8); // No more than 8 please..
+		atlas->mipmap_count = reflection_atlas_get_mipmap_count(atlas->size);
 
 		glActiveTexture(GL_TEXTURE0);
 
@@ -1102,11 +1114,13 @@ bool LightStorage::reflection_probe_instance_postprocess_step(RID p_instance) {
 		return false;
 	}
 
+	const int roughness_levels = cubemap_filter->get_roughness_levels(atlas->mipmap_count);
+
 	if (LightStorage::get_singleton()->reflection_probe_get_update_mode(rpi->probe) == RSE::REFLECTION_PROBE_UPDATE_ALWAYS) {
 		// Using real time reflections, all roughness is done in one step
-		for (int m = 0; m < atlas->mipmap_count; m++) {
+		for (int m = 0; m < roughness_levels; m++) {
 			const GLES3::ReflectionAtlas::Reflection &reflection = atlas->reflections[rpi->atlas_index];
-			cubemap_filter->filter_radiance(reflection.color, reflection.radiance, reflection.fbos[6], atlas->size, atlas->mipmap_count, m);
+			cubemap_filter->filter_radiance(reflection.color, reflection.radiance, reflection.fbos[6], atlas->size, roughness_levels, m);
 		}
 
 		rpi->rendering = false;
@@ -1114,10 +1128,10 @@ bool LightStorage::reflection_probe_instance_postprocess_step(RID p_instance) {
 		return true;
 	} else {
 		const GLES3::ReflectionAtlas::Reflection &reflection = atlas->reflections[rpi->atlas_index];
-		cubemap_filter->filter_radiance(reflection.color, reflection.radiance, reflection.fbos[6], atlas->size, atlas->mipmap_count, rpi->processing_layer);
+		cubemap_filter->filter_radiance(reflection.color, reflection.radiance, reflection.fbos[6], atlas->size, roughness_levels, rpi->processing_layer);
 
 		rpi->processing_layer++;
-		if (rpi->processing_layer == atlas->mipmap_count) {
+		if (rpi->processing_layer >= roughness_levels) {
 			rpi->rendering = false;
 			rpi->processing_layer = 0;
 			return true;

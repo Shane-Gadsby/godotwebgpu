@@ -5,9 +5,11 @@ extends Node
 
 const SIZE := Vector2i(960, 540)
 const PATCH := 8 # Half size of a sampled square, in pixels.
-# Allowed difference from Forward+, in 8-bit steps. The two filter the radiance differently (the rough sphere is
-# furthest off) and blend the sky's two colors in different spaces; with tone-mapped radiance it was 50 to 130.
+# Allowed difference from Forward+, in 8-bit steps. The two filter the radiance differently and blend the sky's two
+# colors in different spaces; with tone-mapped radiance it was 50 to 130.
 const TOLERANCE := 38.0
+# The rough sphere's: up to 34 with the old roughness to mipmap mapping, 23 now (task 889).
+const ROUGH_TOLERANCE := 27.0
 
 # name -> Environment properties on top of the base; "probe" adds a ReflectionProbe around the spheres.
 const VARIANTS := {
@@ -163,6 +165,7 @@ func _check(p_reference: String) -> void:
 		var line := "%s:" % variant
 		var worst := 0.0
 		var worst_patch := ""
+		var rough := 0.0
 		for patch in patches:
 			var ours := _mean(_images[variant], patches[patch])
 			var theirs := _mean(reference, patches[patch])
@@ -170,8 +173,11 @@ func _check(p_reference: String) -> void:
 			if _largest(ours - theirs) > worst:
 				worst = _largest(ours - theirs)
 				worst_patch = patch
+			if patch.begins_with("rough"):
+				rough = maxf(rough, _largest(ours - theirs))
 		print(line)
 		_expect(worst <= TOLERANCE, "%s as in Forward+, worst at %s" % [variant, worst_patch], worst)
+		_expect(rough <= ROUGH_TOLERANCE, "%s rough sphere as in Forward+" % variant, rough)
 	var changed := 0.0
 	for patch in patches:
 		changed = maxf(changed, _largest(_mean(_images["probe_glow"], patches[patch]) - _mean(_images["probe_e1"], patches[patch])))

@@ -134,6 +134,7 @@ struct RenderDataGLES3 {
 	RID environment;
 	RID camera_attributes;
 	RID shadow_atlas;
+	RID reflection_atlas;
 	RID reflection_probe;
 	int reflection_probe_pass = 0;
 
@@ -477,7 +478,10 @@ private:
 
 			// Micro shadows (Environment.micro_shadows_*): opacity, 0 when off.
 			float micro_shadow_opacity;
-			uint32_t micro_shadow_pad[3];
+			// The mipmap holding the roughest reflections, of the sky's radiance and of the reflection probes' (task 889).
+			float sky_roughness_max_lod;
+			float probe_roughness_max_lod;
+			uint32_t micro_shadow_pad;
 		};
 		static_assert(sizeof(UBO) % 16 == 0, "Scene UBO size must be a multiple of 16 bytes");
 		static_assert(sizeof(UBO) < 16384, "Scene UBO size must be 16384 bytes or smaller");
@@ -910,8 +914,11 @@ protected:
 		GLuint screen_triangle = 0;
 		GLuint screen_triangle_array = 0;
 		uint32_t max_directional_lights = 4;
-		uint32_t roughness_layers = 8;
 	} sky_globals;
+
+	static int _sky_get_mipmap_count(int p_radiance_size) {
+		return Image::get_image_required_mipmaps(p_radiance_size, p_radiance_size, Image::FORMAT_RGBA8) - 1;
+	}
 
 	struct Sky {
 		// Screen Buffers

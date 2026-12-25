@@ -241,9 +241,10 @@ struct SceneData {
 
 	// Micro shadows (Environment.micro_shadows_*): opacity, 0 when off.
 	float micro_shadow_opacity;
-	uint micro_shadow_pad0;
-	uint micro_shadow_pad1;
-	uint micro_shadow_pad2;
+	// The mipmap holding the roughest reflections, of the sky's radiance and of the reflection probes'.
+	float sky_roughness_max_lod;
+	float probe_roughness_max_lod;
+	uint micro_shadow_pad;
 };
 
 // The containing data block is for historic reasons.
@@ -1135,15 +1136,11 @@ in highp vec4 shadow_coord4;
 
 #ifdef USE_RADIANCE_MAP
 
-#define RADIANCE_MAX_LOD 5.0
-
 uniform samplerCube radiance_map; // texunit:-2
 
 #endif // USE_RADIANCE_MAP
 
 #ifndef DISABLE_REFLECTION_PROBE
-
-#define REFLECTION_PROBE_MAX_LOD 8.0
 
 uniform bool refprobe1_use_box_project;
 uniform highp vec3 refprobe1_box_extents;
@@ -1279,9 +1276,10 @@ struct SceneData {
 
 	// Micro shadows (Environment.micro_shadows_*): opacity, 0 when off.
 	float micro_shadow_opacity;
-	uint micro_shadow_pad0;
-	uint micro_shadow_pad1;
-	uint micro_shadow_pad2;
+	// The mipmap holding the roughest reflections, of the sky's radiance and of the reflection probes'.
+	float sky_roughness_max_lod;
+	float probe_roughness_max_lod;
+	uint micro_shadow_pad;
 };
 
 layout(std140) uniform SceneDataBlock { // ubo:2
@@ -2099,8 +2097,9 @@ vec4 fog_process(vec3 vertex) {
 	{
 		vec3 cube_view = mat3(scene_data_block.data.radiance_inverse_xform) * vertex;
 		// mip_level always reads from the second mipmap and higher so the fog is always slightly blurred
-		float mip_level = mix(1.0 / MAX_ROUGHNESS_LOD, 1.0, 1.0 - (abs(vertex.z) - scene_data_block.data.z_near) / (scene_data_block.data.z_far - scene_data_block.data.z_near));
-		vec3 sky_fog_color = radiance_decode(textureLod(radiance_map, cube_view, mip_level * RADIANCE_MAX_LOD).rgb);
+		// The other renderers' blur: from 1/7 of their 8 roughness levels up to all of them.
+		float mip_level = mix(1.0 / 7.0, 1.0, 1.0 - (abs(vertex.z) - scene_data_block.data.z_near) / (scene_data_block.data.z_far - scene_data_block.data.z_near));
+		vec3 sky_fog_color = radiance_decode(textureLod(radiance_map, cube_view, mip_level * scene_data_block.data.sky_roughness_max_lod).rgb);
 		fog_color = mix(fog_color, sky_fog_color, scene_data_block.data.fog_aerial_perspective);
 	}
 #endif // USE_RADIANCE_MAP && USE_FOG_AERIAL_PERSPECTIVE
@@ -2166,7 +2165,7 @@ void reflection_process(samplerCube reflection_map,
 		ref_normal = posonbox - box_offset.xyz;
 	}
 
-	reflection.rgb = radiance_decode(textureLod(reflection_map, ref_normal, roughness * MAX_ROUGHNESS_LOD).rgb);
+	reflection.rgb = radiance_decode(textureLod(reflection_map, ref_normal, sqrt(roughness) * scene_data_block.data.probe_roughness_max_lod).rgb);
 
 	if (exterior) {
 		reflection.rgb = mix(skybox, reflection.rgb, blend);
@@ -2180,7 +2179,7 @@ void reflection_process(samplerCube reflection_map,
 		vec4 ambient_out;
 		vec3 amb_normal = (local_matrix * vec4(normal, 0.0)).xyz;
 
-		ambient_out.rgb = radiance_decode(textureLod(reflection_map, amb_normal, MAX_ROUGHNESS_LOD).rgb);
+		ambient_out.rgb = radiance_decode(textureLod(reflection_map, amb_normal, scene_data_block.data.probe_roughness_max_lod).rgb);
 		if (exterior) {
 			ambient_out.rgb = mix(ambient, ambient_out.rgb, blend);
 		}
@@ -2602,7 +2601,7 @@ void main() {
 		ref_vec = mix(ref_vec, indirect_normal, roughness * roughness);
 		float horizon = min(1.0 + dot(ref_vec, indirect_normal), 1.0);
 		ref_vec = mat3(scene_data_block.data.radiance_inverse_xform) * ref_vec;
-		specular_light = radiance_decode(textureLod(radiance_map, ref_vec, sqrt(roughness) * RADIANCE_MAX_LOD).rgb);
+		specular_light = radiance_decode(textureLod(radiance_map, ref_vec, sqrt(roughness) * scene_data_block.data.sky_roughness_max_lod).rgb);
 		specular_light *= horizon * horizon;
 		specular_light *= scene_data_block.data.ambient_light_color_energy.a;
 	} else if (scene_data_block.data.use_reflection_color) {
@@ -2649,7 +2648,7 @@ void main() {
 #ifdef USE_RADIANCE_MAP
 		if (scene_data_block.data.use_ambient_cubemap) {
 			vec3 ambient_dir = mat3(scene_data_block.data.radiance_inverse_xform) * indirect_normal;
-			vec3 cubemap_ambient = radiance_decode(textureLod(radiance_map, ambient_dir, RADIANCE_MAX_LOD).rgb);
+			vec3 cubemap_ambient = radiance_decode(textureLod(radiance_map, ambient_dir, scene_data_block.data.sky_roughness_max_lod).rgb);
 			ambient_light = mix(ambient_light, cubemap_ambient * scene_data_block.data.ambient_light_color_energy.a, scene_data_block.data.ambient_color_sky_mix);
 		}
 #endif // USE_RADIANCE_MAP

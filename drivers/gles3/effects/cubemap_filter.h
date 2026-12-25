@@ -50,6 +50,7 @@ private:
 	GLuint screen_triangle_array = 0;
 
 	uint32_t ggx_samples = 128;
+	int roughness_layers = 8;
 
 public:
 	static CubemapFilter *get_singleton() {
@@ -59,7 +60,11 @@ public:
 	CubemapFilter();
 	~CubemapFilter();
 
-	void filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubemap, GLuint p_dest_framebuffer, int p_source_size, int p_mipmap_count, int p_layer);
+	// How many mipmaps of a radiance map with p_mipmap_count of them hold filtered roughness levels: level i of n is
+	// filtered for the perceptual roughness i / (n - 1) and read at sqrt(roughness) * (n - 1), as in the other renderers.
+	int get_roughness_levels(int p_mipmap_count) const { return CLAMP(roughness_layers, 1, MAX(p_mipmap_count, 1)); }
+
+	void filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubemap, GLuint p_dest_framebuffer, int p_source_size, int p_level_count, int p_layer);
 };
 
 } //namespace GLES3
