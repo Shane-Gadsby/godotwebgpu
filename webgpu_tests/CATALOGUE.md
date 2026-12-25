@@ -44,6 +44,12 @@ webgpu_tests/async_readback/run_native.sh && cd webgpu_tests/async_readback && n
 # (TASKS.md 4.133, ~10 min with the shader bake):
 OUT=<scratch folder> webgpu_tests/web_renderer_modes/run.sh [--skip-export] [--only <scenario ids>]
 
+# "Compile shaders while loading" (WebGL 2): natively, then the web export in Chrome on the card (load time, hitches, and
+# with --expect-parallel a failure when programs compile one at a time although the browser has
+# KHR_parallel_shader_compile; needs the editor and the WebGL release template):
+OUT=<scratch> webgpu_tests/web_shader_warmup/run.sh
+OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants on,on_extra --runs 1 --expect-parallel
+
 # Editor drag-and-drop onto every list (arrays, dictionaries, property arrays, Project Settings lists, bus effects):
 # real drags in a windowed editor under Xvfb (headless gives the editor a 2x2 viewport), see tests/editor_drop/README.md:
 tests/editor_drop/run.sh
