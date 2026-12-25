@@ -352,7 +352,10 @@ private:
 
 		LocalVector<RID> paired_reflection_probes;
 		LocalVector<RID> reflection_probe_rid_cache;
-		LocalVector<Transform3D> reflection_probes_local_transform_cache;
+		// What the lists above were built from; 0 after new pairs.
+		uint64_t light_list_version = 0;
+		uint64_t probe_list_key = 0;
+		uint32_t probe_list_layer_mask = 0;
 
 		uint32_t decals_count = 0;
 		int32_t decals[MAX_DECAL_CULL];
@@ -700,6 +703,19 @@ private:
 		DirectionalShadowData *directional_shadows = nullptr;
 		GLuint directional_shadow_buffer = 0;
 		RSE::ShadowQuality directional_shadow_quality = RSE::ShadowQuality::SHADOW_QUALITY_SOFT_LOW;
+
+		uint64_t view_stamp = 0; // One per _setup_lights() call.
+		uint64_t light_list_version = 1; // Moves on when light_list_signature changes.
+		LocalVector<uint64_t> light_list_signature;
+		LocalVector<uint64_t> light_list_signature_next;
+
+		// The bytes last written to each light and shadow buffer.
+		LocalVector<uint8_t> omni_lights_sent;
+		LocalVector<uint8_t> spot_lights_sent;
+		LocalVector<uint8_t> area_lights_sent;
+		LocalVector<uint8_t> positional_shadows_sent;
+		LocalVector<uint8_t> directional_lights_sent;
+		LocalVector<uint8_t> directional_shadows_sent;
 	} scene_state;
 
 	struct RenderListParameters {
@@ -782,6 +798,7 @@ private:
 
 	void _setup_lights(const RenderDataGLES3 *p_render_data, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_omni_light_count, uint32_t &r_spot_light_count, uint32_t &r_area_light_count, uint32_t &r_directional_shadow_count);
 	void _bind_global_shader_parameters();
+	static bool _uniform_data_changed(LocalVector<uint8_t> &r_sent, const void *p_data, uint32_t p_size);
 	void _setup_environment(const RenderDataGLES3 *p_render_data, bool p_no_fog, const Size2i &p_screen_size, bool p_flip_y, const Color &p_default_bg_color, bool p_pancake_shadows, float p_shadow_bias = 0.0);
 	void _fill_render_list(RenderListType p_render_list, const RenderDataGLES3 *p_render_data, PassMode p_pass_mode, bool p_append = false);
 	void _render_shadows(const RenderDataGLES3 *p_render_data, const Size2i &p_viewport_size = Size2i(1, 1));

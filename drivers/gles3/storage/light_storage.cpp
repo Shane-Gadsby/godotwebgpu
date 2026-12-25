@@ -648,6 +648,7 @@ void LightStorage::reflection_probe_set_reflection_mask(RID p_probe, uint32_t p_
 	ERR_FAIL_NULL(reflection_probe);
 
 	reflection_probe->reflection_mask = p_layers;
+	reflection_probe_list_version++;
 	reflection_probe->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_REFLECTION_PROBE);
 }
 
@@ -860,6 +861,7 @@ void LightStorage::reflection_probe_release_atlas_index(RID p_instance) {
 
 	rpi->atlas_index = -1;
 	rpi->atlas = RID();
+	reflection_probe_list_version++;
 }
 
 bool LightStorage::reflection_probe_instance_needs_redraw(RID p_instance) {
@@ -1061,7 +1063,10 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 		atlas->reflections.write[rpi->atlas_index].owner = p_instance;
 	}
 
-	rpi->atlas = p_reflection_atlas;
+	if (rpi->atlas != p_reflection_atlas) {
+		rpi->atlas = p_reflection_atlas;
+		reflection_probe_list_version++;
+	}
 	rpi->rendering = true;
 	rpi->dirty = false;
 	rpi->processing_layer = 0;

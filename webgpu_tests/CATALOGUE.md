@@ -476,6 +476,11 @@ webgpu_tests/web_idle_frames/run.sh <webgl template zip> <work dir> [editor]
 # tone map block and area light tables not resent; real-GPU Chrome, hidden display, under the gpu lock (~1 min):
 webgpu_tests/gl_perf/frame_costs.sh <webgl template zip> <work dir> [editor]
 
+# The light and probe lists the Compatibility renderer keeps between frames (task 849): lights and a probe that move, appear,
+# disappear and change masks still light the right tiles, with one view and two, and a still frame sends no light or shadow
+# block; real-GPU Chrome, hidden display, under the gpu lock (~2 min):
+webgpu_tests/gl_perf/light_lists.sh <webgl template zip> <work dir> [editor]
+
 # The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
 # equal to a private index:
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*[NewView]*"
