@@ -40,6 +40,7 @@
 #include "drivers/gles3/effects/light_shafts.h"
 #include "drivers/gles3/storage/light_storage.h"
 #include "drivers/gles3/storage/material_storage.h"
+#include "drivers/gles3/storage/multi_draw_arena.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"
