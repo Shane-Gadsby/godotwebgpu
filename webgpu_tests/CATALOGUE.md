@@ -101,6 +101,11 @@ webgpu_tests/gl_radiance/run.sh
 # roughness_layers (board task 889). Run after a change to the radiance filtering or lookups of drivers/gles3. Needs a
 # Vulkan card; ~1 min. OUT=<dir> keeps the pictures, MOBILE=1:
 webgpu_tests/gl_roughness/run.sh
+# Sky ambient light in the Compatibility renderer comes from nine spherical harmonics, not a cube map read: it counts the
+# radiance reads in the scene shader's text, then judges matte spheres under strongly coloured, even, rotated, sunny and
+# very bright skies against Forward+ (board task 871). Run after a change to the sky or ambient code of drivers/gles3.
+# Needs a Vulkan card; ~40 s. OUT=<dir> keeps the pictures, MOBILE=1:
+webgpu_tests/gl_sky_ambient/run.sh
 
 # The HTML/CSS language server (--html-language-server) over stdio by a scripted LSP client: every method, bad input, the
 # lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:

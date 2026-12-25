@@ -246,6 +246,9 @@ struct SceneData {
 	float sky_roughness_max_lod;
 	float probe_roughness_max_lod;
 	uint micro_shadow_pad;
+
+	// The sky's ambient light as spherical harmonics (effects/sky_irradiance.glsl), in the sky's space.
+	vec4 sky_ambient_sh[9];
 };
 
 // The containing data block is for historic reasons.
@@ -1308,6 +1311,9 @@ struct SceneData {
 	float sky_roughness_max_lod;
 	float probe_roughness_max_lod;
 	uint micro_shadow_pad;
+
+	// The sky's ambient light as spherical harmonics (effects/sky_irradiance.glsl), in the sky's space.
+	vec4 sky_ambient_sh[9];
 };
 
 layout(std140) uniform SceneDataBlock { // ubo:2
@@ -2675,8 +2681,19 @@ void main() {
 
 #ifdef USE_RADIANCE_MAP
 		if (scene_data_block.data.use_ambient_cubemap) {
-			vec3 ambient_dir = mat3(scene_data_block.data.radiance_inverse_xform) * indirect_normal;
-			vec3 cubemap_ambient = radiance_decode(textureLod(radiance_map, ambient_dir, scene_data_block.data.sky_roughness_max_lod).rgb);
+			vec3 n = mat3(scene_data_block.data.radiance_inverse_xform) * indirect_normal;
+			// Evaluated from the nine coefficients rather than read from the roughest mipmap: no cube map read.
+			vec3 cubemap_ambient = scene_data_block.data.sky_ambient_sh[0].rgb +
+					scene_data_block.data.sky_ambient_sh[1].rgb * n.y +
+					scene_data_block.data.sky_ambient_sh[2].rgb * n.z +
+					scene_data_block.data.sky_ambient_sh[3].rgb * n.x +
+					scene_data_block.data.sky_ambient_sh[4].rgb * (n.x * n.y) +
+					scene_data_block.data.sky_ambient_sh[5].rgb * (n.y * n.z) +
+					scene_data_block.data.sky_ambient_sh[6].rgb * (3.0 * n.z * n.z - 1.0) +
+					scene_data_block.data.sky_ambient_sh[7].rgb * (n.x * n.z) +
+					scene_data_block.data.sky_ambient_sh[8].rgb * (n.x * n.x - n.y * n.y);
+			// A small, very bright sun can make the far side ring below zero.
+			cubemap_ambient = max(cubemap_ambient, vec3(0.0));
 			ambient_light = mix(ambient_light, cubemap_ambient * scene_data_block.data.ambient_light_color_energy.a, scene_data_block.data.ambient_color_sky_mix);
 		}
 #endif // USE_RADIANCE_MAP

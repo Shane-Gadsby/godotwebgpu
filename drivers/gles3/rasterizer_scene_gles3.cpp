@@ -546,6 +546,8 @@ void RasterizerSceneGLES3::_free_sky_data(Sky *p_sky) {
 		p_sky->raw_radiance = 0;
 		glDeleteFramebuffers(1, &p_sky->radiance_framebuffer);
 		p_sky->radiance_framebuffer = 0;
+		GLES3::Utilities::get_singleton()->buffer_free_data(p_sky->irradiance_sh_buffer);
+		p_sky->irradiance_sh_buffer = 0;
 	}
 }
 
@@ -654,6 +656,7 @@ void RasterizerSceneGLES3::_update_dirty_skys() {
 			glGenFramebuffers(1, &sky->radiance_framebuffer);
 			sky->radiance = _init_radiance_texture(sky->radiance_size, sky->mipmap_count, "Sky radiance texture");
 			sky->raw_radiance = _init_radiance_texture(sky->radiance_size, sky->mipmap_count, "Sky raw radiance texture");
+			sky->irradiance_sh_buffer = GLES3::CubemapFilter::get_singleton()->create_irradiance_buffer();
 		}
 
 		sky->reflection_dirty = true;
@@ -1102,6 +1105,8 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 		} else {
 			cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, roughness_levels, 0); // Just copy over the first mipmap.
 		}
+		// The ambient light follows at once, from the mipmaps the filtering made.
+		cubemap_filter->project_irradiance(sky->raw_radiance, sky->radiance_size, sky->irradiance_sh_buffer);
 		sky->processing_layer = 1;
 		sky->baked_exposure = p_sky_energy_multiplier;
 		sky->reflection_dirty = false;
@@ -3111,6 +3116,15 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			if (environment_get_sky(render_data.environment).is_valid()) {
 				if (sky_reflections || sky_ambient || sky_fog) {
 					_update_sky_radiance(render_data.environment, projection, render_data.cam_transform, sky_energy_multiplier);
+				}
+				const Sky *sky = sky_owner.get_or_null(environment_get_sky(render_data.environment));
+				if (scene_state.data.use_ambient_cubemap && sky && sky->irradiance_sh_buffer != 0) {
+					// Into the scene data uploaded by _setup_environment(): on the GPU, so that nothing is read back.
+					glBindBuffer(GL_COPY_READ_BUFFER, sky->irradiance_sh_buffer);
+					glBindBuffer(GL_COPY_WRITE_BUFFER, scene_state.ubo_buffer);
+					glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, offsetof(SceneState::UBO, sky_ambient_sh), sizeof(SceneState::UBO::sky_ambient_sh));
+					glBindBuffer(GL_COPY_READ_BUFFER, 0);
+					glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
 				}
 			} else {
 				// do not try to draw sky if invalid

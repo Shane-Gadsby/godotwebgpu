@@ -37,6 +37,7 @@
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "drivers/gles3/effects/camera_finish.h"
+#include "drivers/gles3/effects/cubemap_filter.h"
 #include "drivers/gles3/effects/light_shafts.h"
 #include "drivers/gles3/storage/light_storage.h"
 #include "drivers/gles3/storage/material_storage.h"
@@ -483,6 +484,9 @@ private:
 			float sky_roughness_max_lod;
 			float probe_roughness_max_lod;
 			uint32_t micro_shadow_pad;
+
+			// The sky's ambient light as spherical harmonics. Zero here: copied in on the GPU from the sky's buffer.
+			float sky_ambient_sh[GLES3::CubemapFilter::IRRADIANCE_SH_COUNT][4] = {};
 		};
 		static_assert(sizeof(UBO) % 16 == 0, "Scene UBO size must be a multiple of 16 bytes");
 		static_assert(sizeof(UBO) < 16384, "Scene UBO size must be 16384 bytes or smaller");
@@ -974,6 +978,8 @@ protected:
 		GLuint radiance = 0;
 		GLuint radiance_framebuffer = 0;
 		GLuint raw_radiance = 0;
+		// The spherical harmonics of raw_radiance's ambient light (CubemapFilter::project_irradiance()).
+		GLuint irradiance_sh_buffer = 0;
 
 		RID material;
 		GLuint uniform_buffer;

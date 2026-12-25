@@ -33,7 +33,9 @@
 #ifdef GLES3_ENABLED
 
 #include "core/config/project_settings.h"
+#include "drivers/gles3/storage/config.h"
 #include "drivers/gles3/storage/texture_storage.h"
+#include "drivers/gles3/storage/utilities.h"
 
 using namespace GLES3;
 
@@ -55,6 +57,12 @@ CubemapFilter::CubemapFilter() {
 		}
 		cubemap_filter.shader.initialize(defines);
 		cubemap_filter.shader_version = cubemap_filter.shader.version_create();
+	}
+
+	{
+		irradiance.shader.initialize(GLES3::Config::get_singleton()->radiance.encoded ? "\n#define RADIANCE_ENCODED\n" : "");
+		irradiance.shader_version = irradiance.shader.version_create();
+		glGenVertexArrays(1, &empty_array);
 	}
 
 	{ // Screen Triangle.
@@ -87,7 +95,9 @@ CubemapFilter::~CubemapFilter() {
 	glDeleteBuffers(1, &screen_triangle);
 	glDeleteVertexArrays(1, &screen_triangle_array);
 
+	glDeleteVertexArrays(1, &empty_array);
 	cubemap_filter.shader.version_free(cubemap_filter.shader_version);
+	irradiance.shader.version_free(irradiance.shader_version);
 	singleton = nullptr;
 }
 
@@ -214,6 +224,40 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
 	}
 	glBindVertexArray(0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+}
+
+GLuint CubemapFilter::create_irradiance_buffer() {
+	const float zero[IRRADIANCE_SH_COUNT * 4] = {};
+	GLuint buffer = 0;
+	glGenBuffers(1, &buffer);
+	glBindBuffer(GL_COPY_WRITE_BUFFER, buffer);
+	GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_COPY_WRITE_BUFFER, buffer, sizeof(zero), zero, GL_DYNAMIC_COPY, "Sky ambient buffer");
+	glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+	return buffer;
+}
+
+void CubemapFilter::project_irradiance(GLuint p_source_cubemap, int p_source_size, GLuint p_buffer) {
+	const SkyIrradianceShaderGLES3::ShaderVariant mode = SkyIrradianceShaderGLES3::MODE_DEFAULT;
+	if (!irradiance.shader.version_bind_shader(irradiance.shader_version, mode)) {
+		return;
+	}
+
+	// A mipmap of 16 texels a face holds all that nine coefficients can tell, and keeps a small sun's energy.
+	const int face_size = MIN(16, p_source_size);
+	irradiance.shader.version_set_uniform(SkyIrradianceShaderGLES3::FACE_SIZE, face_size, irradiance.shader_version, mode);
+	irradiance.shader.version_set_uniform(SkyIrradianceShaderGLES3::SOURCE_LOD, float(Math::log2(double(p_source_size) / face_size)), irradiance.shader_version, mode);
+
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_CUBE_MAP, p_source_cubemap);
+	glBindVertexArray(empty_array);
+	glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, p_buffer);
+	glEnable(GL_RASTERIZER_DISCARD);
+	glBeginTransformFeedback(GL_POINTS);
+	glDrawArrays(GL_POINTS, 0, IRRADIANCE_SH_COUNT);
+	glEndTransformFeedback();
+	glDisable(GL_RASTERIZER_DISCARD);
+	glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
+	glBindVertexArray(0);
 }
 
 #endif // GLES3_ENABLED
