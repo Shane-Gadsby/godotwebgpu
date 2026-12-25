@@ -509,6 +509,11 @@ webgpu_tests/web_idle_frames/run.sh <webgl template zip> <work dir> [editor]
 # display (~1 min). --counts-only prints the numbers for a template without the change.
 webgpu_tests/web_canvas_size/run.sh <webgl template zip> <work dir> [editor]
 
+# The start of a WebGL 2 and a fallback export (task 837): one throwaway WebGL context (released), one Emscripten glue downloaded
+# before the first frame, no WebGL 1 paths in the WebGL glue; real-GPU Chrome, hidden display, needs the editor and both release
+# templates (~5 min with the export). --counts-only prints the numbers for a tree without the change.
+OUT=<scratch> webgpu_tests/web_light_start/run.sh
+
 # The fixed GL calls of a settled WebGL 2 frame (task 841): element buffers not rebound, no framebuffers made per frame, the
 # tone map block and area light tables not resent; real-GPU Chrome, hidden display, under the gpu lock (~1 min):
 webgpu_tests/gl_perf/frame_costs.sh <webgl template zip> <work dir> [editor]

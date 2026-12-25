@@ -699,6 +699,7 @@ const engine = new Engine(GODOT_CONFIG);
 	const missing = Engine.getMissingFeatures({
 		threads: GODOT_THREADS_ENABLED,
 		webgl: GODOT_RENDERING_DRIVER !== 'webgpu',
+		powerPreference: GODOT_CONFIG['powerPreference'],
 	});
 
 	// An export with a WebGL 2 fallback starts without WebGPU: the engine says which it runs (Engine.getRenderingDriver()).

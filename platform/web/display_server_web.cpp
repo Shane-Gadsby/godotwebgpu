@@ -1265,24 +1265,23 @@ DisplayServerWeb::DisplayServerWeb(const String &p_rendering_driver, DisplayServ
 	{
 #ifdef GLES3_ENABLED
 		bool webgl2_inited = false;
-		if (godot_js_display_has_webgl(2)) {
-			EmscriptenWebGLContextAttributes attributes;
-			emscripten_webgl_init_context_attributes(&attributes);
-			attributes.alpha = OS::get_singleton()->is_layered_allowed();
-			attributes.antialias = false;
-			attributes.majorVersion = 2;
+		// No probe context first: a browser without WebGL 2 fails this creation.
+		EmscriptenWebGLContextAttributes attributes;
+		emscripten_webgl_init_context_attributes(&attributes);
+		attributes.alpha = OS::get_singleton()->is_layered_allowed();
+		attributes.antialias = false;
+		attributes.majorVersion = 2;
 #ifdef THREADS_ENABLED
-			// Frames are presented by swap_buffers(), which Emscripten does with a framebuffer of its own.
-			attributes.explicitSwapControl = true;
+		// Frames are presented by swap_buffers(), which Emscripten does with a framebuffer of its own.
+		attributes.explicitSwapControl = true;
 #else
-			// The browser presents an ordinary canvas itself. Only the finished picture is drawn into it, so it needs no depth.
-			attributes.depth = false;
+		// The browser presents an ordinary canvas itself. Only the finished picture is drawn into it, so it needs no depth.
+		attributes.depth = false;
 #endif
-			attributes.powerPreference = godot_js_display_power_preference();
+		attributes.powerPreference = godot_js_display_power_preference();
 
-			webgl_ctx = emscripten_webgl_create_context(canvas_id, &attributes);
-			webgl2_inited = webgl_ctx && emscripten_webgl_make_context_current(webgl_ctx) == EMSCRIPTEN_RESULT_SUCCESS;
-		}
+		webgl_ctx = emscripten_webgl_create_context(canvas_id, &attributes);
+		webgl2_inited = webgl_ctx && emscripten_webgl_make_context_current(webgl_ctx) == EMSCRIPTEN_RESULT_SUCCESS;
 		if (webgl2_inited) {
 			if (!emscripten_webgl_enable_extension(webgl_ctx, "OVR_multiview2")) {
 				print_verbose("Failed to enable WebXR extension.");

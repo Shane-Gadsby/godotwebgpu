@@ -267,10 +267,12 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		renderingDriver: '',
 		/**
 		 * The WebGL 2 build of an export made with the preset's "WebGPU with WebGL 2 fallback"
-		 * renderer, ``{executable: '<name>.webgl', glue: '<name>.webgl.js', args: [...]}``: its engine
+		 * renderer, ``{executable: '<name>.webgl', glue: '<name>.webgl.js', args: [...], webgpuGlue: '<name>.webgpu.js'}``: its engine
 		 * is ``<executable>.wasm`` (and ``<executable>.side.wasm`` with extensions), its JavaScript
 		 * glue is loaded from ``glue`` when it is chosen, and ``args`` are the command line that makes
-		 * it run the Compatibility renderer. The main pack is shared by both builds.
+		 * it run the Compatibility renderer. The main pack is shared by both builds. ``webgpuGlue`` is the
+		 * WebGPU build's glue, which ``<executable>.js`` then does not contain: the engine loads the
+		 * glue of the build it runs.
 		 *
 		 * @memberof EngineConfig
 		 * @default
