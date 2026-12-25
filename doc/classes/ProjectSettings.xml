@@ -3491,6 +3491,8 @@
 		</member>
 		<member name="rendering/driver/depth_prepass/disable_for_vendors" type="String" setter="" getter="" default="&quot;PowerVR,Mali,Adreno,Apple&quot;">
 			Disables [member rendering/driver/depth_prepass/enable] conditionally for certain vendors. By default, disables the depth prepass for mobile devices as mobile devices do not benefit from the depth prepass due to their unique architecture.
+			The names are looked for in the GPU name the graphics driver reports. On the web they are looked for in the GPU name behind the [code]WEBGL_debug_renderer_info[/code] extension, where the browser otherwise gives no real name.
+			[b]Note:[/b] With the Compatibility rendering method the depth prepass is still performed, whatever this setting says, while something needs it: screen-space ambient occlusion, an opaque material that writes the stencil buffer, or a screen depth texture that is read while a material with [code]depth_prepass_alpha[/code] is in view.
 		</member>
 		<member name="rendering/driver/depth_prepass/enable" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], performs a previous depth pass before rendering 3D materials. This increases performance significantly in scenes with high overdraw, when complex materials and lighting are used. However, in scenes with few occluded surfaces, the depth prepass may reduce performance. If your game is viewed from a fixed angle that makes it easy to avoid overdraw (such as top-down or side-scrolling perspective), consider disabling the depth prepass to improve performance. This setting can be changed at run-time to optimize performance depending on the scene currently being viewed.

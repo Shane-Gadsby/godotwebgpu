@@ -189,6 +189,11 @@ webgpu_tests/gl_multi_draw/run.sh
 # template; after a change to drivers/gles3's draw loop, object_data_inc.glsl or the scene shader):
 webgpu_tests/gl_object_data/run.sh
 
+# The web Compatibility renderer's depth pre-pass (task 843): one shared material and near to far, left out on a browser that reports a tile-based
+# GPU unless something needs its depth, the same picture with and without it, and the color pass sorted by state (~1 min under Xvfb, card and a
+# WebGL 2 template; after a change to drivers/gles3's render list, sort, depth pre-pass or the depth vendor test):
+webgpu_tests/gl_depth_prepass/run.sh
+
 # The pixel harness (every fixture against a Chrome 159 shot, tolerances in tolerances.json and tolerances/<fixture>.json) on each renderer
 # (task 619): forward_plus (the default), mobile (Vulkan Forward Mobile) and gl_compatibility (OpenGL 3, what a WebGL 2 export runs). A renderer is
 # judged by the same Chrome shots with the numbers of tolerances.json plus tolerances_<renderer>.json (each override says why it is right) and the

@@ -269,6 +269,8 @@ private:
 			FLAG_PASS_OPAQUE = 2,
 			FLAG_PASS_ALPHA = 4,
 			FLAG_PASS_SHADOW = 8,
+			// The depth pre-pass may draw it with the default material too: see _get_depth_shader().
+			FLAG_USES_SHARED_DEPTH_MATERIAL = 16,
 			FLAG_USES_SHARED_SHADOW_MATERIAL = 128,
 			FLAG_USES_SCREEN_TEXTURE = 2048,
 			FLAG_USES_DEPTH_TEXTURE = 4096,
@@ -290,10 +292,8 @@ private:
 
 				uint64_t material_id_hi : 16;
 				uint64_t shader_id : 32;
-				uint64_t uses_softshadow : 1;
-				uint64_t uses_projector : 1;
-				uint64_t uses_forward_gi : 1;
-				uint64_t uses_lightmap : 1;
+				// What of the object picks the color program: see _get_program_key(). Zero without a depth pre-pass.
+				uint64_t program_key : 4;
 				uint64_t depth_layer : 4;
 				uint64_t priority : 8;
 			};
@@ -725,6 +725,7 @@ private:
 		bool used_normal_texture = false;
 		bool used_depth_texture = false;
 		bool used_opaque_stencil = false;
+		bool used_prepass_alpha = false; // A surface of the transparent pass that the depth pre-pass draws too.
 
 		LightData *omni_lights = nullptr;
 		LightData *spot_lights = nullptr;
@@ -930,6 +931,20 @@ private:
 	LocalVector<DrawRun> draw_runs;
 	LocalVector<float> draw_run_transforms;
 	GLuint draw_run_buffer = 0;
+
+	// The depth pre-pass in its own order: a run or a single surface per unit.
+	struct DepthOrderUnit {
+		uint32_t key = 0;
+		uint32_t first = 0;
+		uint32_t count = 1;
+		int32_t run = -1;
+	};
+	LocalVector<DepthOrderUnit> depth_order;
+	LocalVector<DrawRun> depth_runs;
+	LocalVector<GeometryInstanceSurface *> depth_elements;
+	static uint32_t _get_program_key(const GeometryInstanceGLES3 *p_instance);
+	void _order_near_to_far(RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
+	_FORCE_INLINE_ const GLES3::SceneShaderData *_get_depth_shader(const GeometryInstanceSurface *p_surf, const GLES3::SceneShaderData *p_shader) const;
 
 	template <PassMode p_pass_mode>
 	_FORCE_INLINE_ void _get_surface_pass_data(const GeometryInstanceSurface *p_surf, GLES3::SceneShaderData *&r_shader, GLES3::SceneMaterialData *&r_material_data, void *&r_mesh_surface) const;
