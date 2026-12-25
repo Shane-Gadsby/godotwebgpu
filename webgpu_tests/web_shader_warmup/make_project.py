@@ -10,6 +10,7 @@ draw mode), which have their own Shader resources and the same GLSL (board task 
 program list stays as it was.
 LATE_SHADER=1 adds a material whose shader is written by the script and whose mesh shows LATE_WAIT frames later (board
 task 853): its programs can be started from the frame the code is set.
+MOVING_LIGHT=1 adds a stage where a light moves in and out of the range of objects (board task 847). Off by default.
 usage: make_project.py <dir>
 """
 
@@ -260,6 +261,35 @@ if os.environ.get("STATE_VARIANTS") == "1":
             "StateVariants",
             f'transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, {-4 + 1.4 * i}, 3.4, 0)\nmesh = SubResource("{sphere}")\nmaterial_override = SubResource("{m}")',
         )
+
+if os.environ.get("MOVING_LIGHT") == "1":
+    # An omni light without a shadow sweeps along a row of objects that share three materials: each object goes in and
+    # out of its range (board task 847).
+    stage3d("MovingLight")
+    mats = [
+        sub_res(
+            "StandardMaterial3D", f"albedo_color = Color(0.5, {0.3 + 0.2 * i}, 0.9, 1)\nroughness = {0.3 + 0.2 * i}"
+        )
+        for i in range(3)
+    ]
+    for i in range(9):
+        mesh = sub_res("SphereMesh", "radius = 0.35\nheight = 0.7")
+        node(
+            f"M{i}",
+            "MeshInstance3D",
+            "MovingLight",
+            f'transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, {-4 + i}, 0.5, 3)\nmesh = SubResource("{mesh}")\nmaterial_override = SubResource("{mats[i % 3]}")',
+        )
+    sweep = sub_res(
+        "GDScript",
+        'script/source = "extends OmniLight3D\\nvar t := 0\\nfunc _process(_delta):\\n\\tif is_visible_in_tree():\\n\\t\\tt += 1\\n\\t\\tposition.x = -5.0 + fmod(t * 0.1, 10.0)\\n"',
+    )
+    node(
+        "L",
+        "OmniLight3D",
+        "MovingLight",
+        f'transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 1.0, 3)\nomni_range = 1.2\nlight_energy = 3.0\nscript = SubResource("{sweep}")',
+    )
 
 tscn = f"[gd_scene load_steps={len(ext) + len(sub) + 1} format=3]\n\n"
 tscn += "\n".join(ext) + "\n\n" + "\n\n".join(sub) + "\n\n" + "\n\n".join(nodes) + "\n"

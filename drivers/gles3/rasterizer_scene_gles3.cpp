@@ -2269,14 +2269,21 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 	scene_state.light_list_signature_next.clear();
 	const InstanceSort<GLES3::LightInstance> *sorted_lights[3] = { scene_state.omni_light_sort.ptr(), scene_state.spot_light_sort.ptr(), scene_state.area_light_sort.ptr() };
 	const uint32_t sorted_counts[3] = { r_omni_light_count, r_spot_light_count, r_area_light_count };
+	uint32_t shadowed_counts[3] = {};
 	for (int type = 0; type < 3; type++) {
 		for (uint32_t i = 0; i < sorted_counts[type]; i++) {
 			const GLES3::LightInstance *li = sorted_lights[type][i].instance;
 			const bool has_shadow = light_storage->light_has_shadow(li->light);
+			shadowed_counts[type] += has_shadow && li->shadow_id >= 0;
 			scene_state.light_list_signature_next.push_back(li->self.get_id());
 			scene_state.light_list_signature_next.push_back((uint64_t(has_shadow) << 32) | uint32_t(has_shadow ? li->shadow_id : -1));
 		}
 	}
+	// A light with a shadow has a pass of its own, unless an object has more of them than the cap (_cap_light_passes()).
+	const bool may_pass_cap = shadowed_counts[0] + shadowed_counts[1] > (uint32_t)config->max_shadowed_lights_per_object;
+	scene_state.base_pass_has_omni = r_omni_light_count > shadowed_counts[0] || (may_pass_cap && shadowed_counts[0] > 0);
+	scene_state.base_pass_has_spot = r_spot_light_count > shadowed_counts[1] || (may_pass_cap && shadowed_counts[1] > 0);
+
 	bool lights_changed = scene_state.light_list_signature_next.size() != scene_state.light_list_signature.size();
 	for (uint32_t i = 0; !lights_changed && i < scene_state.light_list_signature.size(); i++) {
 		lights_changed = scene_state.light_list_signature_next[i] != scene_state.light_list_signature[i];
@@ -4120,10 +4127,23 @@ template <PassMode p_pass_mode>
 void RasterizerSceneGLES3::_build_draw_runs(const RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element) {
 	draw_runs.clear();
 	draw_run_transforms.clear();
+	draw_run_candidates.clear();
+	draw_run_candidates.resize_initialized(p_to_element - p_from_element);
 
 	if constexpr (p_pass_mode == PASS_MODE_MOTION_VECTORS || p_pass_mode == PASS_MODE_MATERIAL) {
 		return; // Motion vectors need each instance's previous transform.
 	} else {
+		// Not by the lights: those move. By the color pass's material in every pass, so that the depth pre-pass picks the
+		// same elements as the color pass.
+		for (uint32_t j = p_from_element + 1; j < p_to_element; j++) {
+			const GeometryInstanceSurface *a = p_params->elements[j - 1];
+			const GeometryInstanceSurface *b = p_params->elements[j];
+			if (a->surface == b->surface && a->material == b->material && a->shader == b->shader && _can_start_draw_run<p_pass_mode>(a, p_render_data) && _can_start_draw_run<p_pass_mode>(b, p_render_data)) {
+				draw_run_candidates[j - 1 - p_from_element] = true;
+				draw_run_candidates[j - p_from_element] = true;
+			}
+		}
+
 		uint32_t i = p_from_element;
 		while (i < p_to_element) {
 			const GeometryInstanceSurface *first = p_params->elements[i];
@@ -4183,15 +4203,19 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 			spec_constants |= SceneShaderGLES3::DISABLE_LIGHTMAP;
 			spec_constants |= SceneShaderGLES3::DISABLE_REFLECTION_PROBE;
 		} else {
-			if (inst->omni_light_gl_cache.is_empty()) {
+			// Lights, probes and decals are chosen by what the view holds, never by what touches this object: an object that
+			// nothing touches loops over a count of zero. So a light moving onto an object builds no program.
+			// An unshaded material has no lighting code, so it takes one program whatever the view holds.
+			const bool unshaded = shader->unshaded;
+			if (unshaded || !scene_state.base_pass_has_omni) {
 				spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_OMNI;
 			}
 
-			if (inst->spot_light_gl_cache.is_empty()) {
+			if (unshaded || !scene_state.base_pass_has_spot) {
 				spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_SPOT;
 			}
 
-			if (inst->area_light_gl_cache.is_empty()) {
+			if (unshaded || p_render_data->area_light_count == 0) {
 				spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_AREA;
 			}
 
@@ -4199,11 +4223,11 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 				spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_DIRECTIONAL;
 			}
 
-			if (inst->reflection_probe_rid_cache.is_empty()) {
-				// We don't have any probes.
+			// No probes while a probe itself is being rendered. An object can use a probe the view culled, hence its own list.
+			const uint32_t view_probes = p_render_data->reflection_probe.is_valid() ? 0 : p_render_data->reflection_probes->size();
+			if (unshaded || (view_probes == 0 && inst->reflection_probe_rid_cache.is_empty())) {
 				spec_constants |= SceneShaderGLES3::DISABLE_REFLECTION_PROBE;
-			} else if (inst->reflection_probe_rid_cache.size() > 1) {
-				// We have a second probe.
+			} else if (view_probes > 1 || inst->reflection_probe_rid_cache.size() > 1) {
 				spec_constants |= SceneShaderGLES3::SECOND_REFLECTION_PROBE;
 			}
 
@@ -4318,7 +4342,7 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 	}
 
 	// Decals apply in all color passes.
-	if (inst->decals_count > 0) {
+	if (GLES3::TextureStorage::get_singleton()->get_visible_decal_count() > 0) {
 		spec_constants |= SceneShaderGLES3::USE_DECALS;
 
 		if (decals_filter == RSE::DECAL_FILTER_NEAREST_MIPMAPS || decals_filter == RSE::DECAL_FILTER_LINEAR_MIPMAPS || decals_filter == RSE::DECAL_FILTER_NEAREST_MIPMAPS_ANISOTROPIC || decals_filter == RSE::DECAL_FILTER_LINEAR_MIPMAPS_ANISOTROPIC) {
@@ -4504,6 +4528,8 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 			run = &draw_runs[next_run++];
 			element_count = run->count;
 		}
+		const bool lone_instance = !run && draw_run_candidates[i - p_from_element];
+		const bool instanced = inst->instance_count > 0 || run || lone_instance;
 
 		if (p_pass_mode == PASS_MODE_COLOR && !(surf->flags & GeometryInstanceSurface::FLAG_PASS_OPAQUE)) {
 			continue; // Objects with "Depth-prepass" transparency are included in both render lists, but should only be rendered in the transparent pass
@@ -4549,7 +4575,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 		int32_t light_pass_count = inst->light_passes.size();
 		if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
-			const int variant_offset = (inst->instance_count > 0 || run) ? 1 : 0;
+			const int variant_offset = instanced ? 1 : 0;
 			light_pass_count = _get_light_pass_count(inst, shader, variant_offset, p_render_data);
 		}
 		const bool leave_out = light_pass_count < 0;
@@ -4817,7 +4843,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 			}
 
 			Transform3D world_transform;
-			if (inst->store_transform_cache && !run) { // A run's transforms are instance attributes.
+			if (inst->store_transform_cache && !run && !lone_instance) { // Those transforms are instance attributes.
 				world_transform = inst->transform;
 			}
 
@@ -4828,7 +4854,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 			SceneShaderGLES3::ShaderVariant instance_variant = shader_variant;
 
-			if (inst->instance_count > 0 || run) {
+			if (instanced) {
 				// Will need to use instancing to draw (MultiMesh, Particles or a run of one mesh).
 				instance_variant = SceneShaderGLES3::ShaderVariant(1 + int(instance_variant));
 			}
@@ -5015,7 +5041,11 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 			// Pass in reflection probe data
 			if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
-				if (pass == 0 && !(spec_constants & SceneShaderGLES3::DISABLE_REFLECTION_PROBE) && inst->reflection_probe_rid_cache.size() > 0) {
+				const bool has_probe_code = pass == 0 && !(spec_constants & SceneShaderGLES3::DISABLE_REFLECTION_PROBE);
+				if (has_probe_code) {
+					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE_COUNT, uint32_t(inst->reflection_probe_rid_cache.size()), shader->version, instance_variant, spec_constants);
+				}
+				if (has_probe_code && inst->reflection_probe_rid_cache.size() > 0) {
 					GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
 
 					// Setup first probe.
@@ -5057,7 +5087,10 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 					}
 				}
 
-				if (inst->decals_count > 0) {
+				const bool has_decal_code = spec_constants & SceneShaderGLES3::USE_DECALS;
+				if (has_decal_code && inst->decals_count == 0) {
+					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::DECAL_COUNT, 0u, shader->version, instance_variant, spec_constants);
+				} else if (has_decal_code) {
 					GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
 					uint64_t current_frame = RSG::rasterizer->get_frame_number();
 					uint32_t decals[2] = { 0xFFFFFFFF, 0xFFFFFFFF };
@@ -5086,9 +5119,6 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 					glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 12);
 					glBindTexture(GL_TEXTURE_2D, decal_atlas);
 					texture_storage->decal_atlas_set_filter(decals_filter);
-
-					// Shouldn't this already be set up above??
-					spec_constants |= SceneShaderGLES3::USE_DECALS;
 				}
 			}
 
@@ -5179,6 +5209,22 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 					glDrawElementsInstanced(primitive_gl, count, mesh_storage->mesh_surface_get_index_type(mesh_surface), nullptr, run->count);
 				} else {
 					glDrawArraysInstanced(primitive_gl, 0, count, run->count);
+				}
+			} else if (lone_instance) {
+				// The instanced program with its attributes held constant, computing as a run of this one would.
+				const Transform3D xform = inst->store_transform_cache ? inst->transform : Transform3D();
+				for (int row = 0; row < 3; row++) {
+					glVertexAttrib4f(12 + row, xform.basis.rows[row].x, xform.basis.rows[row].y, xform.basis.rows[row].z, xform.origin[row]);
+				}
+				const GLuint white = (uint32_t(Math::make_half_float(1.0f)) << 16) | Math::make_half_float(1.0f);
+				glVertexAttribI4ui(15, white, white, 0, 0);
+
+				if (use_wireframe) {
+					glDrawElementsInstanced(GL_LINES, count, GL_UNSIGNED_INT, nullptr, 1);
+				} else if (use_index_buffer) {
+					glDrawElementsInstanced(primitive_gl, count, mesh_storage->mesh_surface_get_index_type(mesh_surface), nullptr, 1);
+				} else {
+					glDrawArraysInstanced(primitive_gl, 0, count, 1);
 				}
 			} else {
 				// Using regular Mesh.

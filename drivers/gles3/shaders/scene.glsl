@@ -1176,6 +1176,9 @@ uniform samplerCube radiance_map; // texunit:-2
 
 #ifndef DISABLE_REFLECTION_PROBE
 
+// How many of the two probes this object is in: the program is chosen for the view.
+uniform uint refprobe_count;
+
 uniform bool refprobe1_use_box_project;
 uniform highp vec3 refprobe1_box_extents;
 uniform vec3 refprobe1_box_offset;
@@ -2770,17 +2773,21 @@ void main() {
 	{
 		vec4 reflection_accum = vec4(0.0);
 
-		reflection_process(refprobe1_texture, indirect_normal, vertex_interp, refprobe1_local_matrix,
-				refprobe1_use_box_project, refprobe1_box_extents, refprobe1_box_offset,
-				refprobe1_exterior, refprobe1_intensity, refprobe1_blend_distance, refprobe1_ambient_mode, refprobe1_ambient_color,
-				roughness, ambient_light, specular_light, reflection_accum, ambient_accum);
+		if (refprobe_count > 0u) {
+			reflection_process(refprobe1_texture, indirect_normal, vertex_interp, refprobe1_local_matrix,
+					refprobe1_use_box_project, refprobe1_box_extents, refprobe1_box_offset,
+					refprobe1_exterior, refprobe1_intensity, refprobe1_blend_distance, refprobe1_ambient_mode, refprobe1_ambient_color,
+					roughness, ambient_light, specular_light, reflection_accum, ambient_accum);
+		}
 
 #ifdef SECOND_REFLECTION_PROBE
 
-		reflection_process(refprobe2_texture, indirect_normal, vertex_interp, refprobe2_local_matrix,
-				refprobe2_use_box_project, refprobe2_box_extents, refprobe2_box_offset,
-				refprobe2_exterior, refprobe2_intensity, refprobe2_blend_distance, refprobe2_ambient_mode, refprobe2_ambient_color,
-				roughness, ambient_light, specular_light, reflection_accum, ambient_accum);
+		if (refprobe_count > 1u) {
+			reflection_process(refprobe2_texture, indirect_normal, vertex_interp, refprobe2_local_matrix,
+					refprobe2_use_box_project, refprobe2_box_extents, refprobe2_box_offset,
+					refprobe2_exterior, refprobe2_intensity, refprobe2_blend_distance, refprobe2_ambient_mode, refprobe2_ambient_color,
+					roughness, ambient_light, specular_light, reflection_accum, ambient_accum);
+		}
 
 #endif // SECOND_REFLECTION_PROBE
 

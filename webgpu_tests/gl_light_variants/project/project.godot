@@ -1,0 +1,22 @@
+config_version=5
+
+[application]
+
+config/name="GL light variants"
+run/main_scene="res://main.tscn"
+boot_splash/show_image=false
+
+[display]
+
+window/size/viewport_width=640
+window/size/viewport_height=360
+window/vsync/vsync_mode=0
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.web="gl_compatibility"
+gl_compatibility/wait_for_shaders=true
+gl_compatibility/skip_unchanged_frames.web=false
+shader_compiler/shader_cache/enabled=false
+environment/defaults/default_clear_color=Color(0.1, 0.1, 0.1, 1)

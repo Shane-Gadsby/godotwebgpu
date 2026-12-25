@@ -738,6 +738,9 @@ private:
 		uint32_t omni_light_count = 0;
 		uint32_t spot_light_count = 0;
 		uint32_t area_light_count = 0;
+		// Whether the view being drawn has omni and spot lights that the base pass loops over (area lights always are).
+		bool base_pass_has_omni = false;
+		bool base_pass_has_spot = false;
 		RSE::ShadowQuality positional_shadow_quality = RSE::ShadowQuality::SHADOW_QUALITY_SOFT_LOW;
 
 		DirectionalLightData *directional_lights = nullptr;
@@ -922,6 +925,9 @@ private:
 	static constexpr uint32_t DRAW_RUN_TRANSFORM_FLOATS = 12; // Three rows of the 3x4 transform, as MultiMesh stores it.
 
 	LocalVector<DrawRun> draw_runs;
+	// Per element being drawn: whether it has a neighbour it could merge with. Such an element takes the instanced
+	// program even when it is drawn alone, so that a light moving onto part of a run needs no other program.
+	LocalVector<bool> draw_run_candidates;
 	LocalVector<float> draw_run_transforms;
 	GLuint draw_run_buffer = 0;
 

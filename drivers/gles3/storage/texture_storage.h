@@ -894,6 +894,8 @@ public:
 
 		return t->uv_rect;
 	}
+	// Decals in the buffer for the view being drawn.
+	uint32_t get_visible_decal_count() const { return decal_count; }
 	void decal_atlas_set_filter(RSE::DecalFilter p_filter, bool p_force = false);
 
 	virtual void texture_add_to_decal_atlas(RID p_texture, bool p_panorama_to_dp = false) override;
