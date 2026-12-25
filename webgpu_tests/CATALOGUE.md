@@ -100,6 +100,11 @@ webgpu_tests/gl_fog/run.sh
 # the Compatibility renderer as in Forward+, at two exposures and with ACES (board task 887). Run after a change to the
 # sky, radiance or probe code of drivers/gles3. Needs a Vulkan card; ~40 s. OUT=<dir> keeps the pictures, MOBILE=1:
 webgpu_tests/gl_radiance/run.sh
+# Which two reflection probes light an object in the Compatibility renderer and how they blend, as in Forward+, with 1
+# to 4 probes around it; that a probe takes the atlas slot of one out of view; and that a capture is spread over frames
+# (board task 892). Run after a change to the probe code of drivers/gles3 or the probe steps of renderer_scene_cull.cpp.
+# Needs a Vulkan card; ~1 min. OUT=<dir> keeps the pictures, MOBILE=1:
+webgpu_tests/gl_reflection_probes/run.sh
 # Rough reflections are blurred alike in the Compatibility renderer and in Forward+: metal spheres of roughness 0 to 1
 # under a checkered sky, at radiance sizes 32 to 512, from the sky and from a reflection probe, with 8 and with 2
 # roughness_layers (board task 889). Run after a change to the radiance filtering or lookups of drivers/gles3. Needs a

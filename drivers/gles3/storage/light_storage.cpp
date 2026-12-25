@@ -41,7 +41,9 @@
 #include "drivers/gles3/storage/config.h"
 #include "drivers/gles3/storage/render_scene_buffers_gles3.h"
 #include "drivers/gles3/storage/utilities.h"
+#include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/rendering_server.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 using namespace GLES3;
 
@@ -601,6 +603,8 @@ void LightStorage::reflection_probe_set_size(RID p_probe, const Vector3 &p_size)
 	ERR_FAIL_NULL(reflection_probe);
 
 	reflection_probe->size = p_size;
+	// Objects rank their probes by size.
+	reflection_probe_list_version++;
 	reflection_probe->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_REFLECTION_PROBE);
 }
 
@@ -839,6 +843,36 @@ void LightStorage::reflection_probe_instance_set_transform(RID p_instance, const
 
 	rpi->transform = p_transform;
 	rpi->dirty = true;
+	// Objects with more than two probes rank them by distance.
+	reflection_probe_list_version++;
+}
+
+int LightStorage::reflection_probe_get_faces_per_step() const {
+	return GLOBAL_GET_CACHED(int, "rendering/gl_compatibility/reflection_probes/faces_per_frame");
+}
+
+void LightStorage::reflection_probe_instance_mark_used(RID p_instance) {
+	ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(rpi);
+
+	rpi->last_pass = RSG::rasterizer->get_frame_number();
+}
+
+bool LightStorage::reflection_probe_instance_is_ready(RID p_instance) const {
+	const ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL_V(rpi, false);
+
+	return rpi->ready && rpi->atlas.is_valid();
+}
+
+real_t LightStorage::reflection_probe_instance_get_distance_squared(RID p_instance, const Vector3 &p_point) const {
+	const ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL_V(rpi, 0.0);
+	const ReflectionProbe *probe = reflection_probe_owner.get_or_null(rpi->probe);
+	ERR_FAIL_NULL_V(probe, 0.0);
+
+	const Vector3 local = rpi->transform.affine_inverse().xform(p_point);
+	return (local.abs() - probe->size * 0.5).max(Vector3()).length_squared();
 }
 
 bool LightStorage::reflection_probe_has_atlas_index(RID p_instance) {
@@ -874,6 +908,7 @@ void LightStorage::reflection_probe_release_atlas_index(RID p_instance) {
 
 	rpi->atlas_index = -1;
 	rpi->atlas = RID();
+	rpi->ready = false;
 	reflection_probe_list_version++;
 }
 
@@ -1051,6 +1086,7 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 
 	// Then we find a free slot for our reflection probe
 
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
 	if (rpi->atlas_index == -1) {
 		for (int i = 0; i < atlas->reflections.size(); i++) {
 			if (atlas->reflections[i].owner.is_null()) {
@@ -1058,24 +1094,28 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 				break;
 			}
 		}
-		//find the one used last
 		if (rpi->atlas_index == -1) {
-			//everything is in use, find the one least used via LRU
-			uint64_t pass_min = 0;
-
+			// Everything is in use: take the slot of the probe that has been out of view the longest.
+			// One a view saw in the last frame, or one being captured, keeps its slot.
+			uint64_t pass_min = UINT64_MAX;
+			int oldest = -1;
 			for (int i = 0; i < atlas->reflections.size(); i++) {
-				ReflectionProbeInstance *rpi2 = reflection_probe_instance_owner.get_or_null(atlas->reflections[i].owner);
-				if (rpi2->last_pass < pass_min) {
+				const ReflectionProbeInstance *rpi2 = reflection_probe_instance_owner.get_or_null(atlas->reflections[i].owner);
+				if (rpi2 && !rpi2->rendering && rpi2->last_pass + 1 < frame && rpi2->last_pass < pass_min) {
 					pass_min = rpi2->last_pass;
-					rpi->atlas_index = i;
+					oldest = i;
 				}
 			}
+			if (oldest == -1) {
+				return false;
+			}
+			reflection_probe_release_atlas_index(atlas->reflections[oldest].owner);
+			rpi->atlas_index = oldest;
 		}
+		rpi->last_pass = frame;
 	}
 
-	if (rpi->atlas_index != -1) { // should we fail if this is still -1 ?
-		atlas->reflections.write[rpi->atlas_index].owner = p_instance;
-	}
+	atlas->reflections.write[rpi->atlas_index].owner = p_instance;
 
 	if (rpi->atlas != p_reflection_atlas) {
 		rpi->atlas = p_reflection_atlas;
@@ -1097,6 +1137,13 @@ Ref<RenderSceneBuffers> LightStorage::reflection_probe_atlas_get_render_buffers(
 	ERR_FAIL_NULL_V(atlas, Ref<RenderSceneBuffersGLES3>());
 
 	return atlas->render_buffers;
+}
+
+void LightStorage::_reflection_probe_instance_set_ready(ReflectionProbeInstance *p_instance) {
+	if (!p_instance->ready) {
+		p_instance->ready = true;
+		reflection_probe_list_version++;
+	}
 }
 
 bool LightStorage::reflection_probe_instance_postprocess_step(RID p_instance) {
@@ -1125,6 +1172,7 @@ bool LightStorage::reflection_probe_instance_postprocess_step(RID p_instance) {
 
 		rpi->rendering = false;
 		rpi->processing_layer = 0;
+		_reflection_probe_instance_set_ready(rpi);
 		return true;
 	} else {
 		const GLES3::ReflectionAtlas::Reflection &reflection = atlas->reflections[rpi->atlas_index];
@@ -1134,6 +1182,7 @@ bool LightStorage::reflection_probe_instance_postprocess_step(RID p_instance) {
 		if (rpi->processing_layer >= roughness_levels) {
 			rpi->rendering = false;
 			rpi->processing_layer = 0;
+			_reflection_probe_instance_set_ready(rpi);
 			return true;
 		}
 	}

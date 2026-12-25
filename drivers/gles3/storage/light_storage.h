@@ -172,8 +172,11 @@ struct ReflectionProbeInstance {
 
 	bool dirty = true;
 	bool rendering = false;
+	// Its slot holds a finished capture of this probe: objects may reflect it.
+	bool ready = false;
 	int processing_layer = 0;
 
+	// The last frame a view saw the probe, for the reuse of atlas slots.
 	uint64_t last_pass = 0;
 	uint32_t cull_mask = 0;
 
@@ -244,6 +247,7 @@ private:
 
 	mutable RID_Owner<ReflectionProbeInstance> reflection_probe_instance_owner;
 	uint64_t reflection_probe_list_version = 1;
+	void _reflection_probe_instance_set_ready(ReflectionProbeInstance *p_instance);
 
 	/* LIGHTMAP */
 	float lightmap_probe_capture_update_speed = 4;
@@ -737,6 +741,11 @@ public:
 
 	// Moves on when a probe gains or loses its atlas slot or changes its reflection mask.
 	uint64_t reflection_probe_get_list_version() const { return reflection_probe_list_version; }
+
+	virtual int reflection_probe_get_faces_per_step() const override;
+	void reflection_probe_instance_mark_used(RID p_instance);
+	bool reflection_probe_instance_is_ready(RID p_instance) const;
+	real_t reflection_probe_instance_get_distance_squared(RID p_instance, const Vector3 &p_point) const;
 
 	_FORCE_INLINE_ const Transform3D &reflection_probe_instance_get_view_matrix(RID p_instance, uint64_t p_view_stamp, const Transform3D &p_inv_cam_transform) {
 		ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_instance);
