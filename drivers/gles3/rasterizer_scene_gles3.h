@@ -909,8 +909,28 @@ private:
 	void _collect_shadow_multi_draws(const RenderDataGLES3 *p_render_data, bool p_reverse_cull);
 	void _render_shadow_multi_draws(uint64_t p_spec_constants, RenderingServerTypes::RenderInfo *p_render_info);
 
-	uint64_t _get_color_specialization(uint64_t p_base, const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *shader, int32_t pass, int32_t p_light_passes, bool uses_additive_lighting, const RenderDataGLES3 *p_render_data) const;
-	int32_t _get_light_pass_count(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data) const;
+	// The shadowed lights an object is lit by in its base pass. Any others get an additive pass each, as all of them did
+	// before (vertex lit and shadow to opacity materials, a second sun, or more lights than there are texture units for).
+	struct BasePassShadows {
+		static constexpr uint32_t MAX_LIGHTS = 8;
+		int32_t positional_end = 0; // None of `light_passes` before this one has a pass of its own.
+		uint32_t omni_count = 0;
+		uint32_t spot_count = 0;
+		bool sun = false; // The first shadowed directional light.
+		uint32_t omni[MAX_LIGHTS] = {}; // Indices into `light_passes`.
+		uint32_t spot[MAX_LIGHTS] = {};
+		int omni_units[MAX_LIGHTS] = {}; // The texture unit each shadow map is bound to.
+		int spot_units[MAX_LIGHTS] = {};
+
+		bool is_empty() const { return !sun && omni_count == 0 && spot_count == 0; }
+		// Whether the light of pass `p_item` (positional lights first, then directional ones) is lit by the base pass.
+		bool covers(int32_t p_item, int32_t p_light_passes) const { return p_item < positional_end || (sun && p_item == p_light_passes); }
+	};
+	void _plan_base_pass_shadows(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int32_t p_light_passes, const RenderDataGLES3 *p_render_data, BasePassShadows &r_plan) const;
+	uint64_t _get_sun_shadow_specialization(uint32_t p_shadow_id) const;
+	uint64_t _get_color_specialization(uint64_t p_base, const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *shader, int32_t pass, int32_t p_item, int32_t p_light_passes, bool uses_additive_lighting, const BasePassShadows &p_base_shadows, const RenderDataGLES3 *p_render_data) const;
+	bool _light_programs_ready(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int p_variant_offset, int32_t p_light_passes, const RenderDataGLES3 *p_render_data, BasePassShadows &r_plan) const;
+	int32_t _get_light_pass_count(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data, BasePassShadows &r_plan) const;
 	bool _can_draw_both_passes(const GeometryInstanceSurface *p_surf, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data) const;
 
 	template <PassMode p_pass_mode>

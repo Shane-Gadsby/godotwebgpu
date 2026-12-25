@@ -1,7 +1,7 @@
 // How often each pixel filters the sun's shadow, read from the screen (task 862).
 //   node run.mjs <export dir> [--out <dir> --shots]
-// Run under xvfb-run: Chrome is headed, on the real GPU. The scene's fragment shader is rewritten so that the additive sun pass
-// writes, in red, the number of sample_shadow() calls of the pixel and, in green, its shadow texture fetches.
+// Run under xvfb-run: Chrome is headed, on the real GPU. The scene's fragment shader is rewritten so that the pass lighting
+// the sun writes, in red, the number of shadow filter calls of the pixel and, in green, its shadow texture fetches.
 import { createReadStream, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, resolve } from 'node:path';
@@ -31,7 +31,7 @@ function hooks(counting) {
 			const end = text.indexOf('\n', at + 1) + 1;
 			text = text.slice(0, end) + text.slice(end)
 				.replaceAll('textureProjLod(shadow, ', 'godot_fetch(shadow, ')
-				.replace(/(float sample_shadow\(highp sampler2DShadow shadow,[^{]*\{)/, '$1 godot_calls++;')
+				.replace(/(float shadow_pcf_\d\(highp sampler2DShadow shadow,[^{]*\{)/g, '$1 godot_calls++;')
 				.replace('void main() {', 'void godot_scene_main() {');
 			text = text.slice(0, end) + declared + text.slice(end) +
 				'\nvoid main() {\n\tgodot_scene_main();\n\tfrag_color = vec4(float(godot_calls) * 32.0 / 255.0, float(godot_fetches) * 4.0 / 255.0, 0.0, 1.0);\n}\n';
@@ -62,7 +62,7 @@ for (const quality of [0, 2, 4]) {
 		}
 	}
 }
-// Fetches of one sample_shadow() call: hard, 4 taps, and 9 taps that stop after 5 where all agree.
+// Fetches of one filter call: hard, 4 taps, and 9 taps that stop after 5 where all agree.
 const TAPS = { 0: [1], 2: [4], 4: [5, 9] };
 const name = (c) => `splits${c.splits}_${c.blend ? 'blend' : 'hard_edge'}_q${c.quality}`;
 
