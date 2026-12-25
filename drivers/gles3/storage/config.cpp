@@ -119,6 +119,21 @@ Config::Config() {
 		unorm16_texture_supported = extensions.has("GL_EXT_texture_norm16");
 	}
 
+	// R11F_G11F_B10F is filterable everywhere, renderable with EXT_color_buffer_float and no larger than 10 bits a
+	// channel. With only the half float extension, RGBA16F takes twice the memory.
+	if (float_texture_supported) {
+		radiance.internal_format = GL_R11F_G11F_B10F;
+		radiance.format = GL_RGB;
+		radiance.type = GL_FLOAT;
+		radiance.encoded = false;
+	} else if (extensions.has("GL_EXT_color_buffer_half_float")) {
+		radiance.internal_format = GL_RGBA16F;
+		radiance.format = GL_RGBA;
+		radiance.type = GL_HALF_FLOAT;
+		radiance.pixel_size = 8;
+		radiance.encoded = false;
+	}
+
 	glGetIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &max_vertex_texture_image_units);
 	glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &max_texture_image_units);
 	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture_size);

@@ -37,6 +37,7 @@
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "drivers/gles3/effects/camera_finish.h"
+#include "drivers/gles3/effects/cubemap_filter.h"
 #include "drivers/gles3/effects/light_shafts.h"
 #include "drivers/gles3/storage/light_storage.h"
 #include "drivers/gles3/storage/material_storage.h"
@@ -135,6 +136,7 @@ struct RenderDataGLES3 {
 	RID environment;
 	RID camera_attributes;
 	RID shadow_atlas;
+	RID reflection_atlas;
 	RID reflection_probe;
 	int reflection_probe_pass = 0;
 
@@ -481,7 +483,12 @@ private:
 			// Screen-space roughness limiter; the amount is 0 when it is off.
 			float roughness_limiter_amount;
 			float roughness_limiter_limit;
-			uint32_t micro_shadow_pad;
+			// The mipmap holding the roughest reflections (task 889): of the sky's radiance in the low 16 bits, of the
+			// reflection probes' in the high 16 bits. One word, as the block has no other to spare.
+			uint32_t roughness_max_lods;
+
+			// The sky's ambient light as spherical harmonics. Zero here: copied in on the GPU from the sky's buffer.
+			float sky_ambient_sh[GLES3::CubemapFilter::IRRADIANCE_SH_COUNT][4] = {};
 		};
 		static_assert(sizeof(UBO) % 16 == 0, "Scene UBO size must be a multiple of 16 bytes");
 		static_assert(sizeof(UBO) < 16384, "Scene UBO size must be 16384 bytes or smaller");
@@ -977,8 +984,11 @@ protected:
 		GLuint screen_triangle = 0;
 		GLuint screen_triangle_array = 0;
 		uint32_t max_directional_lights = 4;
-		uint32_t roughness_layers = 8;
 	} sky_globals;
+
+	static int _sky_get_mipmap_count(int p_radiance_size) {
+		return Image::get_image_required_mipmaps(p_radiance_size, p_radiance_size, Image::FORMAT_RGBA8) - 1;
+	}
 
 	struct Sky {
 		// Screen Buffers
@@ -992,6 +1002,8 @@ protected:
 		GLuint radiance = 0;
 		GLuint radiance_framebuffer = 0;
 		GLuint raw_radiance = 0;
+		// The spherical harmonics of raw_radiance's ambient light (CubemapFilter::project_irradiance()).
+		GLuint irradiance_sh_buffer = 0;
 
 		RID material;
 		GLuint uniform_buffer;
@@ -1031,7 +1043,8 @@ protected:
 	void _invalidate_sky(Sky *p_sky);
 	void _update_dirty_skys();
 	void _update_sky_radiance(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier);
-	void _draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_color_adjustments_in_post);
+	Color _get_plain_background_fog_color(RID p_env, const Color &p_color, float p_bg_energy_multiplier, float p_exposure) const;
+	void _draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_color_adjustments_in_post, bool p_output_linear);
 	void _free_sky_data(Sky *p_sky);
 
 	// Needed for a single argument calls (material and uv2).

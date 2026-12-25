@@ -546,6 +546,8 @@ void RasterizerSceneGLES3::_free_sky_data(Sky *p_sky) {
 		p_sky->raw_radiance = 0;
 		glDeleteFramebuffers(1, &p_sky->radiance_framebuffer);
 		p_sky->radiance_framebuffer = 0;
+		GLES3::Utilities::get_singleton()->buffer_free_data(p_sky->irradiance_sh_buffer);
+		p_sky->irradiance_sh_buffer = 0;
 	}
 }
 
@@ -612,6 +614,7 @@ void RasterizerSceneGLES3::_invalidate_sky(Sky *p_sky) {
 }
 
 GLuint _init_radiance_texture(int p_size, int p_mipmaps, String p_name) {
+	const GLES3::Config *config = GLES3::Config::get_singleton();
 	GLuint radiance_id = 0;
 
 	glGenTextures(1, &radiance_id);
@@ -621,7 +624,7 @@ GLuint _init_radiance_texture(int p_size, int p_mipmaps, String p_name) {
 		//TODO, on low-end compare this to allocating each face of each mip individually
 		// see: https://www.khronos.org/registry/OpenGL-Refpages/es3.0/html/glTexStorage2D.xhtml
 		for (int i = 0; i < 6; i++) {
-			glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB10_A2, p_size, p_size, 0, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, nullptr);
+			glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, config->radiance.internal_format, p_size, p_size, 0, config->radiance.format, config->radiance.type, nullptr);
 		}
 
 		glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
@@ -629,7 +632,7 @@ GLuint _init_radiance_texture(int p_size, int p_mipmaps, String p_name) {
 #endif // GL_API_ENABLED
 #ifdef GLES_API_ENABLED
 	if (!RasterizerUtilGLES3::is_gles_over_gl()) {
-		glTexStorage2D(GL_TEXTURE_CUBE_MAP, p_mipmaps, GL_RGB10_A2, p_size, p_size);
+		glTexStorage2D(GL_TEXTURE_CUBE_MAP, p_mipmaps, config->radiance.internal_format, p_size, p_size);
 	}
 #endif // GLES_API_ENABLED
 	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
@@ -639,7 +642,7 @@ GLuint _init_radiance_texture(int p_size, int p_mipmaps, String p_name) {
 	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_BASE_LEVEL, 0);
 	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAX_LEVEL, p_mipmaps - 1);
 
-	GLES3::Utilities::get_singleton()->texture_allocated_data(radiance_id, Image::get_image_data_size(p_size, p_size, Image::FORMAT_RGBA8, true), p_name);
+	GLES3::Utilities::get_singleton()->texture_allocated_data(radiance_id, Image::get_image_data_size(p_size, p_size, config->radiance.pixel_size == 8 ? Image::FORMAT_RGBAH : Image::FORMAT_RGBA8, true), p_name);
 	return radiance_id;
 }
 
@@ -648,11 +651,12 @@ void RasterizerSceneGLES3::_update_dirty_skys() {
 
 	while (sky) {
 		if (sky->radiance == 0) {
-			sky->mipmap_count = Image::get_image_required_mipmaps(sky->radiance_size, sky->radiance_size, Image::FORMAT_RGBA8) - 1;
+			sky->mipmap_count = _sky_get_mipmap_count(sky->radiance_size);
 			// Left uninitialized, will attach a texture at render time
 			glGenFramebuffers(1, &sky->radiance_framebuffer);
 			sky->radiance = _init_radiance_texture(sky->radiance_size, sky->mipmap_count, "Sky radiance texture");
 			sky->raw_radiance = _init_radiance_texture(sky->radiance_size, sky->mipmap_count, "Sky raw radiance texture");
+			sky->irradiance_sh_buffer = GLES3::CubemapFilter::get_singleton()->create_irradiance_buffer();
 		}
 
 		sky->reflection_dirty = true;
@@ -911,7 +915,30 @@ void RasterizerSceneGLES3::_setup_sky(const RenderDataGLES3 *p_render_data, cons
 	}
 }
 
-void RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_environment_effects_in_post) {
+// What the sky pass would write for a plain color background behind fog without sun scatter (sky.glsl),
+// so that the clear can write it instead. p_color is the background color, sRGB encoded.
+Color RasterizerSceneGLES3::_get_plain_background_fog_color(RID p_env, const Color &p_color, float p_bg_energy_multiplier, float p_exposure) const {
+	// srgb_to_linear() as tonemap_inc.glsl has it, then the background energy.
+	Color color;
+	for (int i = 0; i < 3; i++) {
+		const float c = p_color[i];
+		color[i] = c * (c * (c * 0.305306011f + 0.682171111f) + 0.012522878f) * p_bg_energy_multiplier;
+	}
+
+	const Color light_color = environment_get_fog_light_color(p_env).srgb_to_linear() * environment_get_fog_light_energy(p_env);
+	const Color fog_color = light_color.lerp(color, environment_get_fog_aerial_perspective(p_env));
+	color = color.lerp(fog_color, environment_get_fog_sky_affect(p_env));
+
+	// linear_to_srgb() as tonemap_inc.glsl has it, after the exposure.
+	Color result;
+	for (int i = 0; i < 3; i++) {
+		result[i] = MAX(1.055f * Math::pow(MAX(color[i] * p_exposure, 0.0f), 0.416666667f) - 0.055f, 0.0f);
+	}
+	result.a = 1.0;
+	return result;
+}
+
+void RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_environment_effects_in_post, bool p_output_linear) {
 	ERR_FAIL_COND(p_env.is_null());
 
 	RSE::EnvironmentBG background = environment_get_background(p_env);
@@ -928,6 +955,9 @@ void RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, 
 	}
 	if (!p_apply_environment_effects_in_post) {
 		spec_constants |= SkyShaderGLES3::APPLY_TONEMAPPING;
+	}
+	if (p_output_linear) {
+		spec_constants |= SkyShaderGLES3::OUTPUT_LINEAR;
 	}
 
 	// Camera
@@ -1003,7 +1033,8 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 		sky_mode = RSE::SKY_MODE_QUALITY;
 	}
 
-	int max_processing_layer = sky->mipmap_count;
+	const int roughness_levels = cubemap_filter->get_roughness_levels(sky->mipmap_count);
+	int max_processing_layer = roughness_levels;
 
 	// Update radiance cubemap
 	if (sky->reflection_dirty && (sky->processing_layer >= max_processing_layer || update_single_frame)) {
@@ -1069,11 +1100,13 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 
 		if (update_single_frame) {
 			for (int i = 0; i < max_processing_layer; i++) {
-				cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, sky->mipmap_count, i);
+				cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, roughness_levels, i);
 			}
 		} else {
-			cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, sky->mipmap_count, 0); // Just copy over the first mipmap.
+			cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, roughness_levels, 0); // Just copy over the first mipmap.
 		}
+		// The ambient light follows at once, from the mipmaps the filtering made.
+		cubemap_filter->project_irradiance(sky->raw_radiance, sky->radiance_size, sky->irradiance_sh_buffer);
 		sky->processing_layer = 1;
 		sky->baked_exposure = p_sky_energy_multiplier;
 		sky->reflection_dirty = false;
@@ -1083,7 +1116,7 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 			scene_state.set_gl_cull_mode(RSE::CULL_MODE_DISABLED);
 			scene_state.enable_gl_blend(false);
 
-			cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, sky->mipmap_count, sky->processing_layer);
+			cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, roughness_levels, sky->processing_layer);
 			sky->processing_layer++;
 		}
 	}
@@ -1131,7 +1164,7 @@ Ref<Image> RasterizerSceneGLES3::sky_bake_panorama(RID p_sky, float p_energy, bo
 	glClearColor(0.0, 0.0, 0.0, 1.0);
 	glClear(GL_COLOR_BUFFER_BIT);
 
-	copy_effects->copy_cube_to_panorama(p_bake_irradiance ? float(sky->mipmap_count) : 0.0);
+	copy_effects->copy_cube_to_panorama(p_bake_irradiance ? float(GLES3::CubemapFilter::get_singleton()->get_roughness_levels(sky->mipmap_count) - 1) : 0.0);
 
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 	glDeleteFramebuffers(1, &rad_fbo);
@@ -1686,6 +1719,12 @@ void RasterizerSceneGLES3::_setup_environment(const RenderDataGLES3 *p_render_da
 	scene_state.data.shadow_bias = p_shadow_bias;
 	scene_state.data.pancake_shadows = p_pancake_shadows;
 
+	/* Roughness levels (task 889) */
+	const Sky *sky = is_environment(p_render_data->environment) ? sky_owner.get_or_null(environment_get_sky(p_render_data->environment)) : nullptr;
+	const uint32_t sky_max_lod = sky ? GLES3::CubemapFilter::get_singleton()->get_roughness_levels(_sky_get_mipmap_count(sky->radiance_size)) - 1 : 0;
+	const uint32_t probe_max_lod = GLES3::LightStorage::get_singleton()->reflection_atlas_get_roughness_max_lod(p_render_data->reflection_atlas);
+	scene_state.data.roughness_max_lods = sky_max_lod | (probe_max_lod << 16);
+
 	/* Micro shadows */
 	scene_state.data.micro_shadow_opacity = 0.0f;
 	if (is_environment(p_render_data->environment) && environment_get_micro_shadows_enabled(p_render_data->environment)) {
@@ -1722,6 +1761,10 @@ void RasterizerSceneGLES3::_setup_environment(const RenderDataGLES3 *p_render_da
 
 		scene_state.data.ambient_color_sky_mix = environment_get_ambient_sky_contribution(p_render_data->environment);
 
+		Basis sky_transform = environment_get_sky_orientation(p_render_data->environment);
+		sky_transform = sky_transform.inverse() * p_render_data->cam_transform.basis;
+		GLES3::MaterialStorage::store_transform_3x3(sky_transform, scene_state.data.radiance_inverse_xform);
+
 		//ambient
 		if (ambient_src == RSE::ENV_AMBIENT_SOURCE_BG && (env_bg == RSE::ENV_BG_CLEAR_COLOR || env_bg == RSE::ENV_BG_COLOR)) {
 			Color color = env_bg == RSE::ENV_BG_CLEAR_COLOR ? p_default_bg_color : environment_get_bg_color(p_render_data->environment);
@@ -1740,9 +1783,6 @@ void RasterizerSceneGLES3::_setup_environment(const RenderDataGLES3 *p_render_da
 			scene_state.data.ambient_light_color_energy[1] = color.g * energy;
 			scene_state.data.ambient_light_color_energy[2] = color.b * energy;
 
-			Basis sky_transform = environment_get_sky_orientation(p_render_data->environment);
-			sky_transform = sky_transform.inverse() * p_render_data->cam_transform.basis;
-			GLES3::MaterialStorage::store_transform_3x3(sky_transform, scene_state.data.radiance_inverse_xform);
 			scene_state.data.use_ambient_cubemap = (ambient_src == RSE::ENV_AMBIENT_SOURCE_BG && env_bg == RSE::ENV_BG_SKY) || ambient_src == RSE::ENV_AMBIENT_SOURCE_SKY;
 			scene_state.data.use_ambient_light = scene_state.data.use_ambient_cubemap || ambient_src == RSE::ENV_AMBIENT_SOURCE_COLOR;
 		}
@@ -2868,6 +2908,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		render_data.environment = p_environment;
 		render_data.camera_attributes = p_camera_attributes;
 		render_data.shadow_atlas = p_shadow_atlas;
+		render_data.reflection_atlas = p_reflection_atlas;
 		render_data.reflection_probe = p_reflection_probe;
 		render_data.reflection_probe_pass = p_reflection_probe_pass;
 
@@ -3030,9 +3071,20 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 					clear_color = environment_get_bg_color(render_data.environment);
 				}
 
+				Color plain_fog_color;
+				bool plain_fog = false;
 				if (!render_data.transparent_bg && environment_get_fog_enabled(render_data.environment)) {
-					draw_sky_fog_only = true;
-					GLES3::MaterialStorage::get_singleton()->material_set_param(sky_globals.fog_material, "clear_color", Variant(clear_color));
+					// A plain color behind fog is one color all over, so it can be cleared to. The sky pass is only
+					// needed when the sun scatters into it, or the tone curve or white balance have to be applied here. A
+					// reflection probe holds linear light, which the sky pass writes.
+					const bool tonemap_is_linear = apply_environment_effects_in_post || environment_get_tone_mapper(render_data.environment) == RSE::ENV_TONE_MAPPER_LINEAR;
+					if (!is_reflection_probe && environment_get_fog_sun_scatter(render_data.environment) <= 0.001 && tonemap_is_linear && tonemap_ubo.white_balance[3] <= 0.0f && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+						plain_fog = true;
+						plain_fog_color = _get_plain_background_fog_color(render_data.environment, clear_color, bg_energy_multiplier, tonemap_ubo.exposure) * render_data.luminance_multiplier;
+					} else {
+						draw_sky_fog_only = true;
+						GLES3::MaterialStorage::get_singleton()->material_set_param(sky_globals.fog_material, "clear_color", Variant(clear_color));
+					}
 				}
 
 				clear_color.r *= render_data.luminance_multiplier;
@@ -3044,6 +3096,9 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 				clear_color.g *= bg_energy_multiplier;
 				clear_color.b *= bg_energy_multiplier;
 				clear_color = clear_color.linear_to_srgb();
+				if (plain_fog) {
+					clear_color = plain_fog_color;
+				}
 			} break;
 			case RSE::ENV_BG_SKY: {
 				draw_sky = !render_data.transparent_bg;
@@ -3069,8 +3124,11 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		bool sky_ambient = ambient_source == RSE::ENV_AMBIENT_SOURCE_SKY;
 		sky_ambient |= ambient_source == RSE::ENV_AMBIENT_SOURCE_BG && bg_mode == RSE::ENV_BG_SKY;
 
-		// setup sky if used for ambient, reflections, or background
-		if (draw_sky || draw_sky_fog_only || sky_reflections || sky_ambient) {
+		// Fog aerial perspective reads the radiance cubemap, whatever else does.
+		const bool sky_fog = environment_get_fog_enabled(render_data.environment) && environment_get_fog_aerial_perspective(render_data.environment) > 0.0;
+
+		// setup sky if used for ambient, reflections, fog, or background
+		if (draw_sky || draw_sky_fog_only || sky_reflections || sky_ambient || sky_fog) {
 			RENDER_TIMESTAMP("Setup Sky");
 			Projection projection = render_data.cam_projection;
 
@@ -3079,8 +3137,17 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			_setup_sky(&render_data, *render_data.lights, projection, render_data.cam_transform, screen_size);
 
 			if (environment_get_sky(render_data.environment).is_valid()) {
-				if (sky_reflections || sky_ambient) {
+				if (sky_reflections || sky_ambient || sky_fog) {
 					_update_sky_radiance(render_data.environment, projection, render_data.cam_transform, sky_energy_multiplier);
+				}
+				const Sky *sky = sky_owner.get_or_null(environment_get_sky(render_data.environment));
+				if (scene_state.data.use_ambient_cubemap && sky && sky->irradiance_sh_buffer != 0) {
+					// Into the scene data uploaded by _setup_environment(): on the GPU, so that nothing is read back.
+					glBindBuffer(GL_COPY_READ_BUFFER, sky->irradiance_sh_buffer);
+					glBindBuffer(GL_COPY_WRITE_BUFFER, scene_state.ubo_buffer);
+					glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, offsetof(SceneState::UBO, sky_ambient_sh), sizeof(SceneState::UBO::sky_ambient_sh));
+					glBindBuffer(GL_COPY_READ_BUFFER, 0);
+					glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
 				}
 			} else {
 				// do not try to draw sky if invalid
@@ -3174,8 +3241,16 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 				spec_constant_base_flags |= SceneShaderGLES3::USE_DEPTH_FOG;
 			}
 
+			if (!(spec_constant_base_flags & SceneShaderGLES3::DISABLE_FOG) && render_data.environment.is_valid() && environment_get_fog_aerial_perspective(render_data.environment) > 0.0) {
+				spec_constant_base_flags |= SceneShaderGLES3::USE_FOG_AERIAL_PERSPECTIVE;
+			}
+
 			if (!apply_environment_effects_in_post) {
 				spec_constant_base_flags |= SceneShaderGLES3::APPLY_TONEMAPPING;
+			}
+
+			if (is_reflection_probe) {
+				spec_constant_base_flags |= SceneShaderGLES3::OUTPUT_LINEAR;
 			}
 		}
 
@@ -3274,6 +3349,15 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		// a) We explicitly request not to (i.e. ENV_BG_KEEP).
 		// b) We are rendering to a non-intermediate framebuffer with ENV_BG_CANVAS (shared between 2D and 3D).
 		if (!keep_color && (!draw_canvas || (rt && fbo != rt->fbo))) {
+			if (is_reflection_probe) {
+				// A probe's faces hold linear light (radiance_inc.glsl).
+				clear_color = clear_color.srgb_to_linear();
+				if (config->radiance.encoded) {
+					for (int c = 0; c < 3; c++) {
+						clear_color[c] = Math::sqrt(CLAMP(clear_color[c] / 16.0f, 0.0f, 1.0f));
+					}
+				}
+			}
 			clear_color.a = render_data.transparent_bg ? 0.0f : 1.0f;
 			glClearBufferfv(GL_COLOR, 0, clear_color.as_float4_buffer());
 		}
@@ -3347,7 +3431,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			Transform3D transform = render_data.cam_transform;
 			Projection projection = render_data.cam_projection;
 
-			_draw_sky(render_data.environment, projection, transform, sky_energy_multiplier, render_data.luminance_multiplier, p_camera_data->view_count > 1, flip_y, apply_environment_effects_in_post);
+			_draw_sky(render_data.environment, projection, transform, sky_energy_multiplier, render_data.luminance_multiplier, p_camera_data->view_count > 1, flip_y, apply_environment_effects_in_post, is_reflection_probe);
 		}
 
 		if (scene_state.used_screen_texture || scene_state.used_depth_texture) {
@@ -4035,6 +4119,7 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 	} else {
 		// Only base pass uses the radiance map.
 		spec_constants &= ~SceneShaderGLES3::USE_RADIANCE_MAP;
+		spec_constants &= ~SceneShaderGLES3::USE_FOG_AERIAL_PERSPECTIVE;
 		spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_OMNI;
 		spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_SPOT;
 		spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_AREA;
@@ -4130,7 +4215,7 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 // Finished programs that stand in for ones still compiling. They are lit in the same passes and with no more features, so
 // what is on screen does not lose a light it had. A later light's pass only differs in fog.
 static const ShaderGLES3::Fallback BASE_PASS_FALLBACK = {
-	SceneShaderGLES3::BASE_PASS | SceneShaderGLES3::APPLY_TONEMAPPING | SceneShaderGLES3::USE_MULTIVIEW | SceneShaderGLES3::RENDER_MOTION_VECTORS | SceneShaderGLES3::RENDER_MATERIAL | SceneShaderGLES3::USE_LIGHTMAP | SceneShaderGLES3::USE_SH_LIGHTMAP | SceneShaderGLES3::USE_LIGHTMAP_CAPTURE |
+	SceneShaderGLES3::BASE_PASS | SceneShaderGLES3::APPLY_TONEMAPPING | SceneShaderGLES3::OUTPUT_LINEAR | SceneShaderGLES3::USE_MULTIVIEW | SceneShaderGLES3::RENDER_MOTION_VECTORS | SceneShaderGLES3::RENDER_MATERIAL | SceneShaderGLES3::USE_LIGHTMAP | SceneShaderGLES3::USE_SH_LIGHTMAP | SceneShaderGLES3::USE_LIGHTMAP_CAPTURE |
 			SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::ADDITIVE_OMNI | SceneShaderGLES3::ADDITIVE_SPOT | SceneShaderGLES3::LIGHT_USE_PSSM2 | SceneShaderGLES3::LIGHT_USE_PSSM4,
 	SceneShaderGLES3::USE_DECALS | SceneShaderGLES3::USE_DECAL_MIPMAPS | SceneShaderGLES3::SECOND_REFLECTION_PROBE,
 	SceneShaderGLES3::DISABLE_REFLECTION_PROBE,
@@ -5604,7 +5689,6 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
 		global_defines += "\n#define MAX_LIGHT_DATA_STRUCTS " + itos(config->max_renderable_lights) + "\n";
 		global_defines += "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(MAX_DIRECTIONAL_LIGHTS) + "\n";
 		global_defines += "\n#define MAX_FORWARD_LIGHTS " + itos(config->max_lights_per_object) + "u\n";
-		global_defines += "\n#define MAX_ROUGHNESS_LOD " + itos(sky_globals.roughness_layers - 1) + ".0\n";
 		global_defines += "\n#define MAX_DECALS " + itos(config->max_decals) + "\n";
 
 		if (config->force_vertex_shading) {
@@ -5612,6 +5696,9 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
 		}
 		if (!config->specular_occlusion) {
 			global_defines += "\n#define SPECULAR_OCCLUSION_DISABLED\n";
+		}
+		if (config->radiance.encoded) {
+			global_defines += "\n#define RADIANCE_ENCODED\n";
 		}
 		material_storage->shaders.scene_shader.initialize(global_defines);
 		material_storage->shaders.scene_shader.shadow_specializations = SceneShaderGLES3::RENDER_SHADOWS;
@@ -5666,11 +5753,13 @@ void fragment() {
 
 	{
 		// Initialize Sky stuff
-		sky_globals.roughness_layers = GLOBAL_GET("rendering/reflections/sky_reflections/roughness_layers");
 
 		String global_defines;
 		global_defines += "#define GLOBAL_SHADER_UNIFORM_TEXTURE_WIDTH_SHIFT " + itos(GLES3::GlobalShaderUniforms::TEXTURE_WIDTH_SHIFT) + "\n";
 		global_defines += "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(sky_globals.max_directional_lights) + "\n";
+		if (GLES3::Config::get_singleton()->radiance.encoded) {
+			global_defines += "\n#define RADIANCE_ENCODED\n";
+		}
 		material_storage->shaders.sky_shader.initialize(global_defines);
 		sky_globals.shader_default_version = material_storage->shaders.sky_shader.version_create();
 	}
