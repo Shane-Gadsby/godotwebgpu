@@ -178,7 +178,7 @@ func run() -> void:
 	first.name = "First"
 	root.add_child(first)
 	current_scene = first
-	var transition: SceneTransition = transition_to_scene(make_scene("Second"), { "effect": "fade", "duration": 0.05 })
+	var transition: SceneTransition = transition_to_scene(make_scene("Second"), { "effect": "fade", "duration": 50 })
 	var changed: bool = await transition.finished
 	check(changed and current_scene != null and current_scene.name == "Second", "transition_to_scene swaps the scene behind a cover")
 	check(transition.get_phase() == SceneTransition.PHASE_DONE and not transition.is_running(), "the transition is over")
@@ -282,9 +282,10 @@ func _ready() -> void:
 - `HtmlElement.follow(target, options)` keeps a page element on a node (name tags, health bars): `offset`, `anchor`
   (default `"bottom"`), `edge` (`"hide"` or `"stay"`), `margin` (8), and in 3D `full_size_distance` and `hidden_by`. CSS can read
   `data-follow` (`shown`, `edge`, `hidden`) and `--follow-angle`. Details are in the HTML UI guide.
-- `Camera2D.shake(strength = 8.0, duration = 0.4)` pixels; `Camera3D.shake(strength = 1.0, duration = 0.4)` degrees. Knocks add up
+- `Camera2D.shake(strength = 8.0, duration = 400)` pixels; `Camera3D.shake(strength = 1.0, duration = 400)` degrees, the duration in
+  milliseconds (or `"0.4s"`). Knocks add up
   to at most twice the strongest, and no camera property changes. The player scales it with `PlayerSettings` `video/camera_shake`.
-- `get_tree().hit_stop(duration = 0.08, time_scale = 0.05)`: real seconds. `Engine.time_scale` is untouched; sound, HTML pages
+- `get_tree().hit_stop(duration = 80, time_scale = 0.05)`: real milliseconds (or `"0.08s"`). `Engine.time_scale` is untouched; sound, HTML pages
   and timers or tweens that ignore the time scale go on.
 - A motion stands still while its node cannot process (a paused game). Control it with `pause()`, `resume()`, `finish()`
   (jumps to the end, `finished(true)`), `cancel()` (puts it back, `finished(false)`), `get_progress()`.
@@ -319,13 +320,13 @@ func serve(customer: Node2D, register: Node2D, grid: AStarGrid2D) -> void:
 
 `FloatingText.pop(text, at, options)`: `at` is a `Vector2` or `Vector3` in the world, a `CanvasItem`, a `Node3D` or an
 `HtmlElement`. Options: `style`, `color`, `font`, `font_size` (24), `outline_color`, `outline_size` (6), `motion`
-(`"rise"` default, `"pop"`, `"fall"`, `"still"`), `duration` (0.9 s), `distance` (48 px), `offset`. `set_style(name, options)` keeps a set
+(`"rise"` default, `"pop"`, `"fall"`, `"still"`), `duration` (900 ms), `distance` (48 px), `offset`. `set_style(name, options)` keeps a set
 under a name; `clear()` removes everything showing. Words at the same place stack. One node above the UI draws all of them.
 
 ## Scene transitions
 
 `get_tree().transition_to_scene(scene, options)`: `scene` is a path or a `PackedScene`. Options: `effect` (`"fade"`, `"wipe"`,
-`"circle"`), `duration` (0.3), `uncover_duration`, `easing`, `color` (black), `direction` (wipe), `center` (a window position or a
+`"circle"`), `duration` (300 ms), `uncover_duration`, `easing`, `color` (black), `direction` (wipe), `center` (a window position or a
 node, for the circle), `shader` (a `Shader` or `ShaderMaterial` with a `progress` uniform from 0 to 1), `show_progress`,
 `unpause`. A path loads in the background while the screen is covered; input is blocked until uncovered; it runs in real time
 while paused. If loading fails the old scene is uncovered and `finished(false)`. The handle has `covered`, `uncovering`,

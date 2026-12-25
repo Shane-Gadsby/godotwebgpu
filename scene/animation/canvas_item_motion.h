@@ -81,10 +81,13 @@ public:
 		bool parse(const Variant &p_value);
 		real_t sample(real_t p_t) const;
 	};
-	// 0.5 or "500ms" or "0.5s", to seconds: what FloatingText, SceneTransition and `bind:roll` take.
+	// 0.5 or "500ms" or "0.5s", to seconds: what `bind:roll` takes.
 	static bool parse_time(const Variant &p_value, double &r_seconds);
-	// The time option p_key of translate_to(), play_effect() and burst(): 500 (milliseconds) or "500ms" or "0.5s", to seconds. A missing
-	// key leaves r_seconds as it is. p_call names the call in the warning for a number that looks like seconds.
+	// A time the engine's effect calls take: 500 (milliseconds) or "500ms" or "0.5s", to seconds. p_call and p_name name the call and
+	// the value in the warning for a number that looks like seconds.
+	static bool read_time(const Variant &p_value, const char *p_call, const char *p_name, double &r_seconds);
+	// The same for the option p_key of an options Dictionary (translate_to(), play_effect(), burst(), FloatingText.pop(),
+	// transition_to_scene()). A missing key leaves r_seconds as it is.
 	static bool read_time_option(const Dictionary &p_options, const char *p_key, const char *p_call, double &r_seconds);
 
 	// How another module's objects (a page's elements) take part.

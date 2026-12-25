@@ -159,23 +159,23 @@ bool CanvasItemMotion::parse_time(const Variant &p_value, double &r_seconds) {
 	return Math::is_finite(r_seconds);
 }
 
-bool CanvasItemMotion::read_time_option(const Dictionary &p_options, const char *p_key, const char *p_call, double &r_seconds) {
-	if (!p_options.has(p_key)) {
-		return true;
+bool CanvasItemMotion::read_time(const Variant &p_value, const char *p_call, const char *p_name, double &r_seconds) {
+	if (!p_value.is_num()) {
+		return p_value.is_string() && parse_time(p_value, r_seconds);
 	}
-	const Variant value = p_options[p_key];
-	if (!value.is_num()) {
-		return value.is_string() && parse_time(value, r_seconds);
-	}
-	const double msec = value;
+	const double msec = p_value;
 	if (!Math::is_finite(msec)) {
 		return false;
 	}
 	if (msec > 0.0 && msec < 10.0) {
-		WARN_PRINT(vformat("%s: %s is %s ms. Times are in milliseconds, not seconds.", p_call, p_key, String::num(msec)));
+		WARN_PRINT(vformat("%s: %s is %s ms. Times are in milliseconds, not seconds.", p_call, p_name, String::num(msec)));
 	}
 	r_seconds = MAX(msec, 0.0) / 1000.0;
 	return true;
+}
+
+bool CanvasItemMotion::read_time_option(const Dictionary &p_options, const char *p_key, const char *p_call, double &r_seconds) {
+	return !p_options.has(p_key) || read_time(p_options[p_key], p_call, p_key, r_seconds);
 }
 
 bool CanvasItemMotion::Easing::parse(const Variant &p_value) {

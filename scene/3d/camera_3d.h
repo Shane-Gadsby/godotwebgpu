@@ -435,7 +435,8 @@ public:
 	real_t get_autofocus_distance() const;
 	bool is_autofocus_acquired() const;
 
-	void shake(real_t p_strength = 1, double p_duration = 0.4);
+	void shake(real_t p_strength = 1, double p_duration = 0.4); // Seconds, for C++.
+	void shake_msec(real_t p_strength = 1, const Variant &p_duration = 400); // Scripts: milliseconds or "0.4s".
 	void stop_shake();
 	bool is_shaking() const;
 	void set_shake_enabled(bool p_enabled);

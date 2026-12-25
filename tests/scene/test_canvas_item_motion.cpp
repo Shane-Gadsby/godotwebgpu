@@ -46,6 +46,10 @@ TEST_FORCE_LINK(test_canvas_item_motion)
 #include "scene/main/window.h"
 #include "tests/signal_watcher.h"
 
+#ifndef _3D_DISABLED
+#include "scene/3d/camera_3d.h"
+#endif // _3D_DISABLED
+
 namespace TestCanvasItemMotion {
 
 static Dictionary options(const String &p_key = String(), const Variant &p_value = Variant(), const String &p_key_2 = String(), const Variant &p_value_2 = Variant()) {
@@ -410,6 +414,46 @@ TEST_CASE("[SceneTree][HitStop] Two that overlap end in their own time, and time
 	CHECK(engine->get_effective_time_scale() == doctest::Approx(0.5));
 	CHECK_FALSE(tree->is_hit_stopped());
 	engine->set_time_scale(1);
+}
+
+TEST_CASE("[SceneTree][CameraShake] A script's shake duration is milliseconds, or a string with a unit") {
+	SceneTree *tree = SceneTree::get_singleton();
+	Camera2D *camera = memnew(Camera2D);
+	tree->get_root()->add_child(camera);
+	camera->make_current();
+	for (const Variant &duration : { Variant(300), Variant("0.3s") }) {
+		camera->call("shake", 20, duration);
+		tree->process(0.016);
+		CHECK(camera->is_shaking());
+		for (int i = 0; i < 30; i++) {
+			tree->process(0.016);
+		}
+		CHECK_FALSE(camera->is_shaking());
+	}
+#ifndef _3D_DISABLED
+	Camera3D *camera_3d = memnew(Camera3D);
+	tree->get_root()->add_child(camera_3d);
+	camera_3d->call("shake", 1, 300);
+	tree->process(0.016);
+	CHECK(camera_3d->is_shaking());
+	for (int i = 0; i < 30; i++) {
+		tree->process(0.016);
+	}
+	CHECK_FALSE(camera_3d->is_shaking());
+	memdelete(camera_3d);
+#endif
+	memdelete(camera);
+}
+
+TEST_CASE("[SceneTree][HitStop] A script's duration is milliseconds, or a string with a unit") {
+	SceneTree *tree = SceneTree::get_singleton();
+	for (const Variant &duration : { Variant(100), Variant("0.1s") }) {
+		tree->call("hit_stop", duration, 0.0);
+		tree->process_hit_stops_for_test(0.05);
+		CHECK(tree->is_hit_stopped());
+		tree->process_hit_stops_for_test(0.1);
+		CHECK_FALSE(tree->is_hit_stopped());
+	}
 }
 
 } // namespace TestCanvasItemMotion
