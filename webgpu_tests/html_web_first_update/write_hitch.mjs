@@ -10,6 +10,7 @@ import path from 'path';
 const B = process.env.BENCH_BASE || process.cwd();
 const {chromium} = createRequire(B + '/package.json')('playwright-core');
 const [,, root0, out] = process.argv;
+const END_MS = Number(process.env.HITCH_MS || 3500); // how long after start the page is watched (a long write needs more)
 const root = root0.replace(/\/$/, '') + '/web/';
 if (!process.env.DISPLAY || process.env.DISPLAY === ':0') throw new Error('need an isolated Xvfb DISPLAY');
 const childEnv = {...process.env, PULSE_SINK: 'claude_silent'};
@@ -30,13 +31,14 @@ try {
 	const logs = []; const errs = [];
 	p.on('console', m => { const t = m.text(); if (t.startsWith('HGC806') || t.includes('MSDF glyphs')) logs.push(t); else if (m.type() === 'error') errs.push(t.slice(0, 200)); });
 	p.on('pageerror', e => errs.push(e.message));
+	await p.addInitScript(ms => { window.__end = ms; }, END_MS);
 	await p.addInitScript(() => {
 		const raf = []; const gaps = []; const puts = [];
 		window.__r = {raf, gaps, puts, boot: null, bootRaf: null, written: null, writtenRaf: null};
 		window.__boot = () => {
 			const R = window.__r; R.boot = performance.now(); R.bootRaf = raf.length - 1;
 			const ch = new MessageChannel(); let last = 0;
-			ch.port1.onmessage = () => { const n = performance.now(); if (last && n - last >= 2) gaps.push([last - R.boot, n - last]); last = n; if (n - R.boot < 3500) ch.port2.postMessage(0); else R.done = true; };
+			ch.port1.onmessage = () => { const n = performance.now(); if (last && n - last >= 2) gaps.push([last - R.boot, n - last]); last = n; if (n - R.boot < window.__end) ch.port2.postMessage(0); else R.done = true; };
 			setTimeout(() => ch.port2.postMessage(0), 800);
 		};
 		window.__written = () => { window.__r.written = performance.now() - window.__r.boot; window.__r.writtenRaf = raf.length - 1; };
