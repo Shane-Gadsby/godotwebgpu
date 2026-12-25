@@ -50,7 +50,7 @@ namespace TestCanvasItemMotion {
 
 static Dictionary options(const String &p_key = String(), const Variant &p_value = Variant(), const String &p_key_2 = String(), const Variant &p_value_2 = Variant()) {
 	Dictionary d;
-	d["duration"] = 1.0;
+	d["duration"] = 1000;
 	d["easing"] = "linear";
 	if (!p_key.is_empty()) {
 		d[p_key] = p_value;
@@ -255,7 +255,7 @@ TEST_CASE("[SceneTree][CanvasItemMotion] Copies: above everything, staggered, an
 	root->add_child(hud);
 	root->add_child(coin);
 
-	Dictionary o = options("count", 3, "stagger", 0.5);
+	Dictionary o = options("count", 3, "stagger", 500);
 	o["spread"] = 30.0;
 	Ref<CanvasItemMotion> motion = coin->translate_to(counter, o);
 	SIGNAL_WATCH(*motion, "landed");

@@ -81,8 +81,11 @@ public:
 		bool parse(const Variant &p_value);
 		real_t sample(real_t p_t) const;
 	};
-	// 0.5 or "500ms" or "0.5s", to seconds.
+	// 0.5 or "500ms" or "0.5s", to seconds: what FloatingText, SceneTransition and `bind:roll` take.
 	static bool parse_time(const Variant &p_value, double &r_seconds);
+	// The time option p_key of translate_to(), play_effect() and burst(): 500 (milliseconds) or "500ms" or "0.5s", to seconds. A missing
+	// key leaves r_seconds as it is. p_call names the call in the warning for a number that looks like seconds.
+	static bool read_time_option(const Dictionary &p_options, const char *p_key, const char *p_call, double &r_seconds);
 
 	// How another module's objects (a page's elements) take part.
 	struct Adapter {
@@ -149,7 +152,6 @@ private:
 	void _end(bool p_completed);
 	void _advance(double p_delta);
 	Pose _pose_at(real_t p_t) const;
-	static bool _read_time(const Dictionary &p_options, const char *p_key, double &r_seconds);
 
 protected:
 	static void _bind_methods();

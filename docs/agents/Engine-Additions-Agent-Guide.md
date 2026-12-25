@@ -27,7 +27,9 @@ instead of writing the same thing by hand: each one replaces a few dozen lines o
    They go on by themselves. `await handle.finished` ends with `true` when it completed and `false` when it was cancelled,
    replaced or its node went away. `finished` never fires in the frame it starts, so awaiting at once is safe. Check
    `is_running()` before awaiting a handle you kept: the signal fires once.
-3. **Times are seconds, or a string** such as `"500ms"`. Easing names are CSS ones (`"ease-in-out"`, `"cubic-bezier(0.2, 0, 0, 1)"`)
+3. **`translate_to()`, `play_effect()` and `burst()` take milliseconds** (`duration`, `delay`, `stagger`), as the HTML UI does.
+   Every other time here (`FloatingText`, `transition_to_scene`, camera `shake`, `hit_stop`) is seconds. A string with a unit,
+   such as `"500ms"` or `"0.5s"`, works for both, except `shake` and `hit_stop`, which take numbers. Easing names are CSS ones (`"ease-in-out"`, `"cubic-bezier(0.2, 0, 0, 1)"`)
    or Tween transitions (`"ease-out-back"`, `"ease-in-quad"`), a `Curve` or a `Callable`.
 4. **Less motion is honoured for you.** If the player asked the OS for less motion, things arrive in the next frame without
    flying, `FloatingText` shows nothing, `burst()` returns `null`, camera `shake()` does nothing, and `transition_to_scene`
@@ -92,12 +94,12 @@ func run() -> void:
 	# CanvasItemMotion: translate_to returns a handle you can await.
 	var coin := Node2D.new()
 	root.add_child(coin)
-	var motion: CanvasItemMotion = coin.translate_to(Vector2(200, 100), { "duration": 0.1 })
+	var motion: CanvasItemMotion = coin.translate_to(Vector2(200, 100), { "duration": 100 })
 	var completed: bool = await motion.finished
 	check(completed and coin.global_position.is_equal_approx(Vector2(200, 100)), "translate_to arrives and finished(true) is emitted (%s)" % coin.global_position)
 	CanvasItemMotion.register_effect("wobble", func(t, strength, _direction): return { "rotation": sin(t * TAU * 3) * 0.2 * strength * (1 - t) })
 	check("wobble" in CanvasItemMotion.get_effect_names() and "bounce" in CanvasItemMotion.get_effect_names(), "register_effect adds to get_effect_names()")
-	var effect := coin.play_effect("wobble", { "duration": 0.1 })
+	var effect := coin.play_effect("wobble", { "duration": 100 })
 	check(await effect.finished and coin.rotation == 0.0, "an effect only changes the drawing and leaves the node undisplaced")
 
 	# Walk2D: a straight line at a speed (a grid or the navigation map when there is one).
@@ -257,7 +259,7 @@ func _ready() -> void:
 	await $Apple.translate_to($HUD/Bag, { "clone": true, "arc": 60, "scale": 0.5 }).finished
 	$HUD/Bag.play_effect("bounce")
 	# Ten coins to the counter, one per 50 ms, each straying up to 40 px.
-	$Chest.translate_to($HUD/Coins, { "count": 10, "stagger": 0.05, "spread": 40, "on_land": func(i): print("coin ", i) })
+	$Chest.translate_to($HUD/Coins, { "count": 10, "stagger": 50, "spread": 40, "on_land": func(i): print("coin ", i) })
 	$Chest.burst("coins", { "count": 40 })
 	# Impact weight.
 	get_tree().hit_stop()
@@ -266,7 +268,7 @@ func _ready() -> void:
 ```
 
 - `translate_to(target, options)`: `target` is a `CanvasItem` (middle of a `Control`, origin of a `Node2D`), a `Node3D` as the
-  camera sees it, an `HtmlElement` or a `Vector2`. Options: `duration` (0.5), `delay`, `easing` (`"ease-in-out"`), `arc` (pixels,
+  camera sees it, an `HtmlElement` or a `Vector2`. Options: `duration` (500 ms), `delay`, `easing` (`"ease-in-out"`), `arc` (pixels,
   positive bends up), `scale`, `rotation`, `opacity` (what it changed to on arrival, relative), `from`, `clone` (a picture
   flies above everything and takes no input), `count` (up to 256), `stagger`, `spread`, `on_land` (called with each copy's number).
   A moving target is followed; a freed one is where it last was. A `Control` in a `Container` moves by its offset transform.

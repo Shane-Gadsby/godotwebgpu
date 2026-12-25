@@ -159,15 +159,23 @@ bool CanvasItemMotion::parse_time(const Variant &p_value, double &r_seconds) {
 	return Math::is_finite(r_seconds);
 }
 
-bool CanvasItemMotion::_read_time(const Dictionary &p_options, const char *p_key, double &r_seconds) {
+bool CanvasItemMotion::read_time_option(const Dictionary &p_options, const char *p_key, const char *p_call, double &r_seconds) {
 	if (!p_options.has(p_key)) {
 		return true;
 	}
 	const Variant value = p_options[p_key];
-	if (value.is_num() && double(value) > 60) {
-		WARN_PRINT(vformat("%s: %s is in seconds, not milliseconds. Write \"%sms\" for milliseconds.", p_key, value, value));
+	if (!value.is_num()) {
+		return value.is_string() && parse_time(value, r_seconds);
 	}
-	return parse_time(value, r_seconds);
+	const double msec = value;
+	if (!Math::is_finite(msec)) {
+		return false;
+	}
+	if (msec > 0.0 && msec < 10.0) {
+		WARN_PRINT(vformat("%s: %s is %s ms. Times are in milliseconds, not seconds.", p_call, p_key, String::num(msec)));
+	}
+	r_seconds = MAX(msec, 0.0) / 1000.0;
+	return true;
 }
 
 bool CanvasItemMotion::Easing::parse(const Variant &p_value) {
@@ -310,8 +318,8 @@ Ref<CanvasItemMotion> CanvasItemMotion::move(CanvasItem *p_owner, const LocalVec
 	Ref<CanvasItemMotion> motion;
 	motion.instantiate();
 	CanvasItemMotion &m = **motion;
-	if (!_read_time(p_options, "duration", m.duration) || !_read_time(p_options, "delay", m.delay) || !_read_time(p_options, "stagger", m.stagger)) {
-		OPTION_FAIL("translate_to(): duration, delay and stagger take seconds (0.5) or a string (\"500ms\").");
+	if (!read_time_option(p_options, "duration", "translate_to()", m.duration) || !read_time_option(p_options, "delay", "translate_to()", m.delay) || !read_time_option(p_options, "stagger", "translate_to()", m.stagger)) {
+		OPTION_FAIL("translate_to(): duration, delay and stagger take milliseconds (500) or a string (\"500ms\").");
 	}
 	if (p_options.has("easing") && !m.easing.parse(p_options["easing"])) {
 		OPTION_FAIL(vformat("translate_to(): \"%s\" is not an easing. Use a CSS easing (\"ease-in\", \"cubic-bezier(...)\"), \"ease-out-back\" and the like, a Curve or a Callable.", p_options["easing"]));
@@ -402,7 +410,7 @@ Ref<CanvasItemMotion> CanvasItemMotion::play(CanvasItem *p_owner, Body *p_body, 
 	m.effect = p_effect;
 	m.owner_id = p_owner->get_instance_id();
 	m.duration = p_effect == SNAME("pop") || p_effect == SNAME("flash") ? 0.3 : (p_effect == SNAME("pulse") ? 0.6 : 0.4);
-	ERR_FAIL_COND_V_MSG(!_read_time(p_options, "duration", m.duration) || !_read_time(p_options, "delay", m.delay), Ref<CanvasItemMotion>(), "play_effect(): duration and delay take seconds (0.5) or a string (\"500ms\").");
+	ERR_FAIL_COND_V_MSG(!read_time_option(p_options, "duration", "play_effect()", m.duration) || !read_time_option(p_options, "delay", "play_effect()", m.delay), Ref<CanvasItemMotion>(), "play_effect(): duration and delay take milliseconds (500) or a string (\"500ms\").");
 	m.strength = p_options.get("strength", 1.0);
 	m.direction = p_effect == SNAME("shake") ? Vector2(1, 0) : Vector2(0, -1);
 	if (p_options.has("direction")) {

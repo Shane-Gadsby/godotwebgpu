@@ -622,7 +622,7 @@ a player typed first, or build the line with `create_element()` and `text_conten
 
 ### Godot elements and CSS
 
-- `<godot-input action="x">`: glyph of the key or button on the device in use. An action bound to a physical key shows that key's name on the player's layout; a display server with no layout (the web, headless) shows the physical key's own name, and the prompt asks nothing there, so the console stays quiet. A prompt is redone only when what its glyphs came from changed (device, family, layout, bindings), not on every page change. `<lottie src>`; `<img>`, `<svg>`, `<video>`, `<audio>`, `<canvas>` and `<iframe src>` work.
+- `<godot-input action="x">`: glyph of the key or button on the device in use. An action bound to a physical key shows that key's name on the player's layout; a display server with no layout (the web, headless) shows the physical key's own name, and the prompt asks nothing there, so the console stays quiet. In code, `HtmlInputGlyphs.get_active().describe_action("jump", HtmlUI.get_input_device(), HtmlUI.get_gamepad_family())` returns what it would draw. A prompt is redone only when what its glyphs came from changed (device, family, layout, bindings), not on every page change. `<lottie src>`; `<img>`, `<svg>`, `<video>`, `<audio>`, `<canvas>` and `<iframe src>` work.
 - `<godot-slot name="x">`: the child Control named `x` follows this box. It draws over the page whatever the `z-index` and is not clipped by
   `border-radius`. A child Control that no slot names is hidden, with a warning.
 - `element.on_draw(callback)` (a graph, a radial meter, a minimap): drawing with `CanvasItem`'s calls that sits in the page. Unlike a slot's Control it is in the
@@ -1307,7 +1307,7 @@ tag.follow(player, {"offset": Vector2(0, -40)}) # position: absolute; left: 0; t
 ```
 
 All but `follow()` are on every `Node2D` and `Control` too. The first two return a handle: `await coin.translate_to(...).finished`. Times are in **milliseconds** (`{"duration": 500}`, or a string
-such as `"0.5s"`), as in `animate()`; on a `Node2D` or `Control` the same calls take seconds. `count`, `stagger`, `spread` and `on_land` send several. `follow()` sets `data-follow="shown|edge|hidden"`
+such as `"0.5s"`), as in `animate()`, on a `Node2D` or `Control` too. `count`, `stagger`, `spread` and `on_land` send several. `follow()` sets `data-follow="shown|edge|hidden"`
 and `--follow-angle` for the CSS, and fires `followend` when the node is freed.
 
 **Game feel outside the page.** Also one call each: `FloatingText.pop("+$5", element_or_node)`, `get_tree().transition_to_scene(path, {"effect": "circle"})`
@@ -1504,7 +1504,7 @@ exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class(
 - `HtmlDataTransfer`: `set_data` `get_data` `has_data` `types` `effect_allowed` `drop_effect`
 - `HtmlModel`: `notify_changed` `property_changed`
 
-`element.remove()` detaches: the handle stays valid and can be appended again; the element is destroyed when its last handle goes. A component in it runs `_removed` on removal and `_ready` again when put back. Names from before 1.0 (`content_minimum_size`, `queue_draw`, `get_scroll_position`, the view's `get_computed_style(el, ...)` and the like) still work until 2.0 and print a deprecation warning once: never write them. **Every time in script and in the `html_ui/*` project settings is milliseconds.**
+`element.remove()` detaches: the handle stays valid and can be appended again; the element is destroyed when its last handle goes. A component in it runs `_removed` on removal and `_ready` again when put back. Names from before 1.0 (`content_minimum_size`, `queue_draw`, `get_scroll_position`, the view's `get_computed_style(el, ...)` and the like) still work until 2.0 and print a deprecation warning once: never write them. So do the `String` device and family of `HtmlInputGlyphs.describe_action()` and `describe_bindings()`: pass `HtmlUI.get_input_device()` and `get_gamepad_family()`, or the `HtmlUI.INPUT_DEVICE_*` and `GAMEPAD_FAMILY_*` values. **Every time in script and in the `html_ui/*` project settings is milliseconds.**
 
 Project settings are under `html_ui/*` (defaults in `register_types.cpp`). Examples: `modules/html_ui/examples/` (`data_binding`, `inventory_rows`,
 `context_menu`, `drag_drop`, `jam_ui`, `pause_menu` with tests, `style_variables`, `theme_stylesheet`, `theme_variants`); `examples/README.md` says what each shows, and every
