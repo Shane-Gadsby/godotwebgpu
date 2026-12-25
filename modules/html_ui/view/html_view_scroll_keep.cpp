@@ -54,15 +54,24 @@ const int MAX_DESCENT = 64;
 } // namespace
 
 // A box that can be the anchor, or hold it: in flow, laid out, not opted out. (Anonymous boxes only hold.)
-static bool anchor_ok(const Box &p_box) {
-	if (!p_box.style || p_box.position_hidden || p_box.top_layer) {
+static bool anchor_ok(const Box &p_box, const ComputedStyle *p_style) {
+	if (!p_style || p_box.position_hidden || p_box.top_layer) {
 		return false;
 	}
-	if (p_box.style->scroll_anchor().overflow_anchor != 0) {
+	if (p_style->scroll_anchor().overflow_anchor != 0) {
 		return false;
 	}
-	const Position position = p_box.style->position;
+	const Position position = p_style->position;
 	return position != POSITION_ABSOLUTE && position != POSITION_FIXED && position != POSITION_STICKY;
+}
+
+// A box's style while arming, which runs between the style pass and the layout. A full restyle has freed the pool the last
+// layout's boxes point into (retained_epoch is another pool's), so the style is asked for by node then. Never b.style directly.
+const ComputedStyle *HtmlView::_scroll_box_style(const Box &p_box) const {
+	if (layout_tree.retained_epoch == style_result.styles.epoch()) {
+		return p_box.style;
+	}
+	return p_box.node != INVALID_NODE && dom.is_alive(p_box.node) ? style_result.get(dom, p_box.node) : nullptr;
 }
 
 // The box in view that stays put, as a node, and where its top is in the container's content. INVALID_NODE: nothing to hold on to.
@@ -80,7 +89,7 @@ NodeId HtmlView::_scroll_pick_anchor(BoxId p_box, float p_top, float p_height, f
 			if (!cb.anonymous && cb.node == INVALID_NODE) {
 				continue;
 			}
-			if (cb.anonymous ? false : !anchor_ok(cb)) {
+			if (cb.anonymous ? false : !anchor_ok(cb, _scroll_box_style(cb))) {
 				continue;
 			}
 			if (cb.type == BOX_TEXT || cb.type == BOX_INLINE || cb.type == BOX_LINE_BREAK) {
@@ -105,7 +114,8 @@ NodeId HtmlView::_scroll_pick_anchor(BoxId p_box, float p_top, float p_height, f
 		if (!cb.anonymous) {
 			best = chosen;
 		}
-		const bool holds = cb.first_child != INVALID_BOX && !cb.has_inline_children && !cb.contents_skipped && !(cb.style && (cb.style->is_scroll_container() || cb.style->has_transform_family()));
+		const ComputedStyle *style = _scroll_box_style(cb);
+		const bool holds = cb.first_child != INVALID_BOX && !cb.has_inline_children && !cb.contents_skipped && !(style && (style->is_scroll_container() || style->has_transform_family()));
 		if ((fully && !cb.anonymous) || !holds) {
 			break;
 		}
@@ -135,7 +145,7 @@ void HtmlView::_scroll_keep_arm_one(BoxId p_box, NodeId p_key, const Vector2 &p_
 			const Box &ab = layout_tree.boxes[it->value];
 			const float top = ab.border_rect.position.y - origin;
 			// Still in view: it is the one that stays. (Chrome keeps its anchor until it leaves the view too.)
-			if (anchor_ok(ab) && top + ab.border_rect.size.y > p_pos.y + KEEP_EPSILON && top < p_pos.y + port.size.y) {
+			if (anchor_ok(ab, _scroll_box_style(ab)) && top + ab.border_rect.size.y > p_pos.y + KEEP_EPSILON && top < p_pos.y + port.size.y) {
 				a.y = top;
 				a.armed = true;
 				return;
@@ -170,7 +180,11 @@ void HtmlView::_scroll_keep_arm() {
 			continue;
 		}
 		const Box &b = layout_tree.boxes[i];
-		if (b.node == INVALID_NODE || !b.style || !b.style->is_scroll_container() || b.style->scroll_anchor().overflow_anchor != 0) {
+		if (b.node == INVALID_NODE) {
+			continue;
+		}
+		const ComputedStyle *style = _scroll_box_style(b);
+		if (!style || !style->is_scroll_container() || style->scroll_anchor().overflow_anchor != 0) {
 			continue;
 		}
 		if (rare.is_made() && rare->virtual_lists.has(b.node)) {
@@ -180,7 +194,7 @@ void HtmlView::_scroll_keep_arm() {
 		if (!it) {
 			continue; // never scrolled: at its start
 		}
-		if (rare.is_made() && b.style->scroll_anchor().scroll_follow != 0) {
+		if (rare.is_made() && style->scroll_anchor().scroll_follow != 0) {
 			HashMap<NodeId, ScrollFollowState>::Iterator fs = rare->scroll_follow.find(b.node);
 			if (fs && fs->value.pinned) {
 				continue; // it follows its end: that is where it stays

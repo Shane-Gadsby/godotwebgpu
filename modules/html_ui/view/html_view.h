@@ -994,6 +994,7 @@ private:
 	void _apply_scroll_offsets();
 	// Scroll anchoring and -godot-scroll-follow (view/html_view_scroll_keep.cpp, task 638).
 	void _scroll_keep_arm(); // before a layout: the box each scrolled container keeps still
+	const HtmlUI::ComputedStyle *_scroll_box_style(const HtmlUI::Box &p_box) const; // (the box's pointer may be freed then)
 	bool _scroll_keep(HtmlUI::BoxId p_box, HtmlUI::NodeId p_key, bool p_follow, bool p_anchor, Vector2 &r_pos); // after it: the offset it asks for (true: changed)
 	HtmlUI::NodeId _scroll_pick_anchor(HtmlUI::BoxId p_box, float p_top, float p_height, float &r_y) const;
 	void _scroll_keep_arm_one(HtmlUI::BoxId p_box, HtmlUI::NodeId p_key, const Vector2 &p_pos);
