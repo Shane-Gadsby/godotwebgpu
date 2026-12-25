@@ -205,6 +205,11 @@ struct Texture {
 
 	uint16_t stored_cube_sides = 0;
 
+	// The size, levels and internal format of the storage the last upload made (of 2D, cube and array textures).
+	Size2i storage_size;
+	int storage_mipmaps = 0;
+	GLenum storage_internal_format = 0;
+
 	RenderTarget *render_target = nullptr;
 
 	Ref<Image> image_cache_2d;
