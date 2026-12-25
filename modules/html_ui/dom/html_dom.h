@@ -569,6 +569,8 @@ public:
 	// (source, copy) for each element, in document order. The copy is marked dirty by whoever puts it in a tree, as any new subtree is.
 	NodeId clone_subtree(NodeId p_source, LocalVector<NodeId> &r_pairs);
 	// Inert markup (Node::inert) may act only on other inert markup: true when p_to is not.
+	// Set with the first Node::mod_box: the style engine looks for a confined mod's picker only then (task 924).
+	bool has_mod_boxes = false;
 	bool reaches_out(NodeId p_from, NodeId p_to) const { return p_from != INVALID_NODE && p_to != INVALID_NODE && get(p_from).inert && !get(p_to).inert; }
 	NodeId create_text(const String &p_text);
 	NodeId create_comment(const String &p_text);

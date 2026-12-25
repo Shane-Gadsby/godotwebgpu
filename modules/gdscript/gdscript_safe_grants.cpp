@@ -31,6 +31,7 @@
 #include "gdscript_safe_grants.h"
 
 #include "gdscript.h"
+#include "gdscript_safe_mode.h"
 
 #include "core/object/class_db.h"
 #include "core/object/script_instance.h"
@@ -419,7 +420,11 @@ Variant GDScriptSafeProxy::callp(const StringName &p_method, const Variant **p_a
 	}
 	// The method may revoke this proxy and drop the last reference to it.
 	const Ref<GDScriptSafeProxy> self(this);
+	// The method is the game's code and does what it does as the game, though a script called it: what it writes into a page
+	// is not the script's. The script's own code it calls back into enters safe mode again.
+	const int previous = GDScriptSafeMode::enter_host();
 	const Variant returned = get_target()->callp(p_method, pointers.ptr(), p_argcount, r_error);
+	GDScriptSafeMode::leave_host(previous);
 	return _cross(returned, scope, TO_SCRIPT);
 }
 

@@ -1348,4 +1348,248 @@ TEST_CASE("[HtmlUI][Mods] a confined mod's global names do not replace the game'
 	mod->unload();
 }
 
+// Task 924: what 829 left. The component element's size, the picker of its <select>, and the game's classes on the element.
+
+static Rect2 box_of(HtmlView *p_view, const String &p_selector) {
+	Ref<HtmlElement> e = p_view->query_selector(p_selector);
+	REQUIRE(e.is_valid());
+	return e->get_bounding_rect();
+}
+
+TEST_CASE("[HtmlUI][Mods] the game's max-width and max-height hold a confined mod's component element (task 924)") {
+	ScriptingOn scripting;
+	const char *const styles[] = {
+		":host { width: 5000px; height: 5000px }",
+		":host { min-width: 5000px !important; min-height: 5000px !important }",
+		":host { width: 5000px; height: 5000px; max-width: none !important; max-height: none !important }",
+		":host { padding: 3000px }",
+		":host { border: 3000px solid red }",
+		":host { padding: 500% }",
+		":host { display: table; width: 5000px; height: 5000px }",
+		":host { display: inline-table } .wide { width: 5000px; height: 5000px }",
+		":host { display: flex } .wide { flex: none; width: 5000px; height: 5000px }",
+		".wide { width: 5000px; height: 5000px }",
+		":host { vertical-align: 3000px }",
+	};
+	int index = 0;
+	for (const char *css : styles) {
+		CAPTURE(index);
+		const String mod_id = "mods-924s" + itos(index++);
+		for (const bool full : { true, false }) {
+			CAPTURE(full);
+			HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_NONE);
+			Ref<HtmlMod> mod = HtmlMods::load_mod(make_markup_mod(mod_id, String("<style>:host { display: inline-block } ") + css + "</style><div class='wide'>mod</div>"));
+			HtmlView *view = recording_view(recording_model(),
+					"<style>body { margin: 0; line-height: 20px } " + mod_id + "-card { max-width: 100px; max-height: 50px } button { display: block; width: 400px; height: 40px; margin: 0 }</style>"
+																			   "<div><" +
+							mod_id + "-card></" + mod_id + "-card><i id='beside'>x</i></div><button id='after'>after</button>");
+			const Rect2 host = box_of(view, mod_id + "-card");
+			const Rect2 beside = box_of(view, "#beside");
+			const Rect2 after = box_of(view, "#after");
+			const bool held = host.size.x <= 100.5f && host.size.y <= 50.5f && beside.position.x <= 100.5f && after.position.y <= 75.0f;
+			if (!full) {
+				CAPTURE(host);
+				CAPTURE(beside);
+				CAPTURE(after);
+				CHECK(held);
+			} else if (index == 2 || index == 3) {
+				CHECK_FALSE(held); // The control: the same sheet does it when the mod is trusted.
+			}
+			memdelete(view);
+			mod->unload();
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][Mods] the picker of a confined mod's select takes the game's styles, not the mod's (task 924)") {
+	ScriptingOn scripting;
+	const String card = "<style>:host { display: block; font-size: 50px; --mine: 1 }"
+						"select { font-size: 40px; color: rgb(200, 0, 0); width: 120px }"
+						"select::picker(select) { background-color: rgb(1, 2, 3); width: 1000px; height: 900px }"
+						"option { background-color: rgb(4, 5, 6); text-indent: 30px }"
+						"option:checked { outline: 3px solid rgb(10, 11, 12) }"
+						"</style><select><option style='font-size: 90px; word-spacing: 9px'>one</option><option>two</option></select>";
+	for (const bool customizable : { false, true }) {
+		CAPTURE(customizable);
+		for (const bool full : { true, false }) {
+			CAPTURE(full);
+			HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_NONE);
+			const String mod_id = String("mods-924p") + (customizable ? "c" : "n") + (full ? "f" : "s");
+			Ref<HtmlMod> mod = HtmlMods::load_mod(make_markup_mod(mod_id, card + (customizable ? "<style>select, select::picker(select) { appearance: base-select }</style>" : "")));
+			HtmlView *view = recording_view(recording_model(),
+					"<style>body { margin: 0; font-size: 12px } option { letter-spacing: 3px } select::picker(select) { border: 2px solid rgb(7, 8, 9) }</style><" + mod_id + "-card></" + mod_id + "-card>");
+			Ref<HtmlElement> select = view->query_selector(mod_id + "-card")->query_selector("select");
+			REQUIRE(select.is_valid());
+			const Vector2 at = select->get_bounding_rect().get_center();
+			ERR_PRINT_OFF;
+			for (const bool pressed : { true, false }) {
+				Ref<InputEventMouseButton> mb;
+				mb.instantiate();
+				mb->set_position(at);
+				mb->set_global_position(at);
+				mb->set_button_index(MouseButton::LEFT);
+				mb->set_pressed(pressed);
+				view->gui_input(mb);
+			}
+			view->update_now();
+			ERR_PRINT_ON;
+			CHECK(select->matches(":open"));
+			HtmlUI::NodeId picker = HtmlUI::INVALID_NODE;
+			HtmlUI::Dom &dom = view->get_dom();
+			for (HtmlUI::NodeId c = dom.get(select->get_node()).first_child; c != HtmlUI::INVALID_NODE; c = dom.get(c).next_sibling) {
+				if (dom.get(c).internal && dom.get(c).tag == StringName("-godot-pe-picker")) {
+					picker = c;
+				}
+			}
+			REQUIRE(picker != HtmlUI::INVALID_NODE);
+			const HtmlUI::ComputedStyle *ps = view->get_style_result().get(dom, picker);
+			REQUIRE(ps != nullptr);
+			Ref<HtmlElement> option = select->get_children()[0];
+			CHECK((ps->background_color == Color::from_rgba8(1, 2, 3)) == full);
+			CHECK((ps->width.px == 1000.0f) == full);
+			CHECK((option->get_computed_style("background-color") == "rgb(4, 5, 6)") == full);
+			CHECK((option->get_computed_style("text-indent") == "30px") == full);
+			CHECK((option->get_computed_style("font-size") == "90px") == full);
+			CHECK((option->get_computed_style("word-spacing") == "9px") == full);
+			Ref<HtmlElement> second = select->get_children()[1];
+			CHECK((second->get_computed_style("font-size") == "12px") == !full); // Inherited from the game's page, not from the mod.
+			CHECK(second->get_computed_style("letter-spacing") == "3px"); // The game's sheets are the theme.
+			CHECK(ps->border_width[0] == 2.0f);
+			// The closed control is the mod's to style, inside its box.
+			CHECK(select->get_computed_style("font-size") == "40px");
+			if (!full) {
+				CHECK(select->get_bounding_rect().size.x == doctest::Approx(120.0f));
+			}
+			memdelete(view);
+			mod->unload();
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][Mods] a sandboxed script puts no class on a game element, so it borrows no game style to leave its box (task 924)") {
+	ScriptingOn scripting;
+	const String writes =
+			"extends HtmlComponent\n"
+			"func _ready(h):\n"
+			"\th.add_class(\"overlay\")\n"
+			"\th.toggle_class(\"overlay\")\n"
+			"\th.set_attribute(\"class\", \"overlay\")\n"
+			"\th.query_selector(\"#slot\").add_class(\"overlay\")\n"
+			"\th.query_selector(\"#slot\").remove_class(\"kept\")\n"
+			"\th.query_selector(\"#slot\").toggle_class(\"kept\", false)\n"
+			"\th.query_selector(\"#other\").remove_attribute(\"class\")\n"
+			"\th.query_selector(\"#inner\").add_class(\"btn\")\n";
+	for (const bool full : { true, false }) {
+		CAPTURE(full);
+		HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_SANDBOXED);
+		const String mod_id = full ? "mods-924cf" : "mods-924cs";
+		Ref<HtmlMod> mod = HtmlMods::load_mod(make_829_mod(mod_id, "<div id='inner'></div><slot></slot>", writes, full));
+		ERR_PRINT_OFF;
+		HtmlView *view = recording_view(recording_model(),
+				"<style>.overlay { position: fixed; inset: 0 } .btn { color: rgb(1, 2, 3) }</style><div><" + mod_id + "-card><p id='slot' class='kept'>x</p><p id='other' class='kept'>y</p></" + mod_id + "-card></div>");
+		ERR_PRINT_ON;
+		Ref<HtmlElement> host = view->query_selector(mod_id + "-card");
+		Ref<HtmlElement> slot = host->query_selector("p");
+		if (full) {
+			CHECK(slot->has_class("overlay"));
+		} else {
+			CHECK_FALSE(host->has_attribute("class"));
+			CHECK_FALSE(slot->has_class("overlay"));
+			CHECK(slot->has_class("kept"));
+			CHECK(host->query_selector("#other")->has_class("kept"));
+			CHECK(host->get_computed_style("position") == "static");
+		}
+		// Its own element takes a class, and the game's rule for it: the game's sheets theme what is inside the box.
+		CHECK(host->query_selector("#inner")->get_computed_style("color") == "rgb(1, 2, 3)");
+		memdelete(view);
+		mod->unload();
+	}
+}
+
+TEST_CASE("[HtmlUI][Mods] what the game writes inside a granted method is the game's, and what the mod's code writes when called back is the mod's (task 930)") {
+	ScriptingOn scripting;
+	HtmlUI::ComponentRegistry::register_source("game-930", "<b>admin</b>", Ref<Script>());
+	Ref<GDScript> api_script;
+	api_script.instantiate();
+	api_script->set_source_code(
+			"extends RefCounted\n"
+			"signal bought\n"
+			"var shop\n"
+			"var calls := 0\n"
+			"func buy(callback):\n"
+			"\tcalls += 1\n"
+			"\tshop.inner_html = \"<button id='pay' on:click='wipe'>Pay</button><game-930 id='made'></game-930><div id='more'></div>\"\n"
+			"\tcallback.call()\n"
+			"\tbought.emit()\n"
+			"\tshop.get_children()[0].set_attribute(\"data-done\", \"1\")\n"
+			"\tvar more = shop.get_children()[2]\n"
+			"\tmore.inner_html = \"<game-930 id='after'></game-930>\"\n"
+			"func run(callback):\n"
+			"\tcallback.call(\"<game-930 id='native'></game-930>\")\n");
+	REQUIRE(api_script->reload() == OK);
+	const String card =
+			"extends HtmlComponent\n"
+			"var api\n"
+			"var box\n"
+			"func _ready(h):\n"
+			"\tbox = h\n"
+			"\tapi.bought.connect(_on_bought)\n"
+			"\th.query_selector(\"#go\").add_event_listener(\"click\", _on_go)\n"
+			"\th.query_selector(\"#value\").add_event_listener(\"click\", _on_value)\n"
+			"func _write(id):\n"
+			"\tbox.query_selector(\"#\" + id).inner_html = \"<game-930 id='\" + id + \"-g'></game-930><button id='\" + id + \"-b' on:click='wipe'>x</button>\"\n"
+			"func _on_go(e):\n"
+			"\tapi.buy(func(): _write(\"called\"))\n"
+			"func _on_bought():\n"
+			"\t_write(\"heard\")\n"
+			"func _on_value(e):\n"
+			"\tapi.run(box.query_selector(\"#native-box\").set_inner_html)\n";
+	const String dir = make_markup_mod("mods-930",
+			"<i id='go'>go</i><i id='value'>v</i><div id='called'></div><div id='heard'></div><div id='native-box'></div>", card);
+	HtmlMods::set_default_script_policy(HtmlMods::SCRIPTS_SANDBOXED);
+
+	Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+
+	Ref<RefCounted> api;
+	api.instantiate();
+	api->set_script(api_script);
+	REQUIRE(mod->grant("api", api.ptr()) == OK);
+
+	Ref<RefCounted> model = recording_model();
+	HtmlView *view = recording_view(model, "<mods-930-card></mods-930-card><div id='shop'></div>");
+	api->set("shop", view->get_element_by_id("shop"));
+
+	any_id(view, "go")->click();
+	view->update_now();
+
+	REQUIRE(int(api->get("calls")) == 1);
+	// The game's markup: its component is placed and its handler runs, before and after the mod's code was called.
+	CHECK(placed(view, "made"));
+	CHECK(placed(view, "after"));
+	Ref<HtmlElement> pay = view->get_element_by_id("pay");
+	REQUIRE(pay.is_valid());
+	CHECK(pay->get_attribute("data-done") == "1");
+	pay->click();
+	CHECK(Array(model->get("log")) == Array{ "wiped" });
+	// The mod's, written by its callback and its signal handler while the game's method ran.
+	for (const char *id : { "called", "heard" }) {
+		CAPTURE(id);
+		REQUIRE(any_id(view, (String(id) + "-b").utf8().get_data()).is_valid());
+		CHECK_FALSE(placed(view, (String(id) + "-g").utf8().get_data()));
+		any_id(view, (String(id) + "-b").utf8().get_data())->click();
+		CHECK(Array(model->get("log")) == Array{ "wiped" });
+	}
+	// An engine method is no callback a mod can hand the game, which would run it as its own.
+
+	any_id(view, "value")->click();
+	view->update_now();
+
+	CHECK_FALSE(placed(view, "native"));
+	CHECK(any_id(view, "native-box")->get_inner_html().is_empty());
+
+	memdelete(view);
+	mod->unload();
+	HtmlUI::ComponentRegistry::unregister("game-930");
+}
+
 } // namespace TestHtmlUIMods
