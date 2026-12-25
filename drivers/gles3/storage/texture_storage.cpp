@@ -4218,12 +4218,8 @@ void TextureStorage::render_target_set_msaa(RID p_render_target, RSE::ViewportMS
 	}
 
 	WARN_PRINT("2D MSAA is not yet supported for GLES3.");
-
-	if (rt->overridden.color.is_null()) {
-		_clear_render_target(rt);
-		rt->msaa = p_msaa;
-		_update_render_target_color(rt);
-	}
+	// Nothing draws with it, so the render target is left as it is.
+	rt->msaa = p_msaa;
 }
 
 RSE::ViewportMSAA TextureStorage::render_target_get_msaa(RID p_render_target) const {

@@ -28,10 +28,14 @@ run defaults
 
 fail=0
 for text in "FSR sharpness has no effect" "Texture mipmap bias has no effect" "does not support a per-viewport or run-time anisotropic" \
-	"Debanding has no effect" "Variable rate shading has no effect"; do
+	"SMAA is only available" "Variable rate shading has no effect"; do
 	n="$(grep -c "$text" "$work/set.log")"
 	[ "$n" = 1 ] || { echo "FAIL: set: '$text' printed $n times, expected once"; fail=1; }
 	grep -q "$text" "$work/defaults.log" && { echo "FAIL: defaults: '$text' printed"; fail=1; }
+done
+# FXAA and debanding are supported (task 895), so neither may be called ignored.
+for text in "Debanding has no effect" "Screen-space AA is only available"; do
+	cat "$work/set.log" "$work/defaults.log" | grep -q "$text" && { echo "FAIL: '$text' printed"; fail=1; }
 done
 for log in set defaults; do
 	grep -q "^dof false ssr false$" "$work/$log.log" || { echo "FAIL: $log: is_dof_blur_supported()/is_ssr_supported() not false"; fail=1; }

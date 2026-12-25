@@ -141,8 +141,10 @@ void PostEffects::post_copy(
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(texture_target, p_source_color);
 
-	glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, p_bilinear_filtering ? GL_LINEAR : GL_NEAREST);
-	glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, p_bilinear_filtering ? GL_LINEAR : GL_NEAREST);
+	// FXAA blends by reading between texels.
+	const bool filter_linear = p_bilinear_filtering || (flags & PostShaderGLES3::USE_FXAA);
+	glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, filter_linear ? GL_LINEAR : GL_NEAREST);
+	glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, filter_linear ? GL_LINEAR : GL_NEAREST);
 
 	if (p_glow != nullptr) {
 		glActiveTexture(GL_TEXTURE1);

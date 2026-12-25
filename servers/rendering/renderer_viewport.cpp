@@ -2311,8 +2311,8 @@ bool RendererViewport::viewport_is_using_hdr_2d(RID p_viewport) const {
 void RendererViewport::viewport_set_screen_space_aa(RID p_viewport, RSE::ViewportScreenSpaceAA p_mode) {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
-	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && p_mode != RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED) {
-		WARN_PRINT_ONCE_ED("Screen-space AA is only available when using the Forward+ or Mobile renderer.");
+	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && p_mode == RSE::VIEWPORT_SCREEN_SPACE_AA_SMAA) {
+		WARN_PRINT_ONCE_ED("SMAA is only available when using the Forward+ or Mobile renderer. The Compatibility renderer has FXAA.");
 		return;
 	}
 
@@ -2387,9 +2387,6 @@ void RendererViewport::viewport_set_use_debanding(RID p_viewport, bool p_use_deb
 
 	if (viewport->use_debanding == p_use_debanding) {
 		return;
-	}
-	if (p_use_debanding && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
-		WARN_PRINT_ONCE_ED("Debanding has no effect in the Compatibility renderer.");
 	}
 	viewport->use_debanding = p_use_debanding;
 	RSG::texture_storage->render_target_set_use_debanding(viewport->render_target, p_use_debanding);

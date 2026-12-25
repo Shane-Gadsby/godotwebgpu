@@ -3782,6 +3782,17 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 		}
 	}
 
+	// Anti-aliasing and debanding (viewport settings), and whether the source still needs the Environment applied.
+	if (p_render_data->render_buffers->get_use_fxaa()) {
+		bcs_spec_constants |= PostShaderGLES3::USE_FXAA;
+	}
+	if (p_render_data->render_buffers->get_use_debanding()) {
+		bcs_spec_constants |= PostShaderGLES3::USE_DEBANDING;
+	}
+	if (p_render_data->render_buffers->is_source_finished()) {
+		bcs_spec_constants |= PostShaderGLES3::SOURCE_FINISHED;
+	}
+
 	// The Environment's color grading, before the color correction LUT (render_scene() forced this pass for it).
 	if (p_render_data->environment.is_valid() && get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED) {
 		const GLuint color_grading_lut = _get_color_grading_lut(p_render_data->environment);

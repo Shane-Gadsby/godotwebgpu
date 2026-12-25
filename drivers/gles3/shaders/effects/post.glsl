@@ -19,6 +19,9 @@ USE_CAMERA_LUT = false
 USE_COLOR_GRADING = false
 USE_CAMERA_EFFECTS = false
 USE_LIGHT_SHAFTS = false
+USE_FXAA = false
+USE_DEBANDING = false
+SOURCE_FINISHED = false
 
 #[vertex]
 layout(location = 0) in vec2 vertex_attrib;
@@ -154,6 +157,33 @@ in vec2 uv_interp;
 
 layout(location = 0) out vec4 frag_color;
 
+#ifdef USE_FXAA
+vec3 fxaa_fetch(vec2 p_uv) {
+#ifdef USE_MULTIVIEW
+	vec3 c = textureLod(source_color, vec3(p_uv, view), 0.0).rgb;
+#else
+	vec3 c = textureLod(source_color, p_uv, 0.0).rgb;
+#endif
+#ifdef USE_LUMINANCE_MULTIPLIER
+	c = c / luminance_multiplier;
+#endif
+	return c;
+}
+#define FXAA_FETCH(m_uv) fxaa_fetch(m_uv)
+#include "fxaa_inc.glsl"
+#endif // USE_FXAA
+
+#ifdef USE_DEBANDING
+// The other renderers' dither (tonemap.glsl's screen_space_dither()), the pass's last step: half an 8-bit step of noise,
+// which the rounding to 8 bits after this pass turns into an average of the value it would have cut off.
+// From https://alex.vlachos.com/graphics/Alex_Vlachos_Advanced_VR_Rendering_GDC2015.pdf
+vec3 screen_space_dither(vec2 p_frag_coord) {
+	vec3 dither = vec3(dot(vec2(171.0, 231.0), p_frag_coord));
+	dither = fract(dither / vec3(103.0, 71.0, 97.0));
+	return (dither - 0.5) / 255.0;
+}
+#endif // USE_DEBANDING
+
 void main() {
 #ifdef USE_MULTIVIEW
 	vec4 color = texture(source_color, vec3(uv_interp, view));
@@ -177,6 +207,22 @@ void main() {
 	}
 #endif
 
+#ifdef USE_FXAA
+	// Before the glow is added, so that its soft edges stay (as in the other renderers).
+	vec2 fxaa_uv;
+	color.rgb = do_fxaa(color.rgb, lens_uv, fxaa_uv);
+#ifdef USE_CAMERA_EFFECTS
+	if ((lens_bits & (CAMERA_LENS_CHROMATIC_ABERRATION | CAMERA_LENS_DIFFRACTION)) != 0u && fxaa_uv != lens_uv) {
+		// FXAA blends across an edge by moving its read; move the lens's read the same way, so the edge keeps its color
+		// fringes and diffraction blur.
+		vec2 unused_uv;
+		color.rgb = camera_lens_encode(camera_lens_sample(uv_interp + (fxaa_uv - lens_uv), unused_uv).rgb);
+	}
+#endif // USE_CAMERA_EFFECTS
+#endif // USE_FXAA
+
+// SOURCE_FINISHED: the scene tonemapped itself, and this pass is only here for FXAA, debanding or the copy.
+#ifndef SOURCE_FINISHED
 #ifdef USE_GLOW
 	// The glow texture was created from the nonlinear sRGB-encoded scene. Screen, the default, blends in that encoding;
 	// the other modes blend as the other renderers do, in linear light (soft light after tonemapping).
@@ -275,6 +321,11 @@ void main() {
 
 #ifdef USE_COLOR_CORRECTION
 	color.rgb = apply_color_correction(color.rgb);
+#endif
+#endif // !SOURCE_FINISHED
+
+#ifdef USE_DEBANDING
+	color.rgb += screen_space_dither(gl_FragCoord.xy);
 #endif
 
 	frag_color = color;
