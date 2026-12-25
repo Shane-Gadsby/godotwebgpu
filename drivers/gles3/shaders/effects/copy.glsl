@@ -15,6 +15,9 @@ mode_cube_to_octahedral = #define CUBE_TO_OCTAHEDRAL \n#define USE_COPY_SECTION
 mode_cube_to_panorama = #define CUBE_TO_PANORAMA
 mode_apply_linear_exposure_to_srgb = #define MODE_SIMPLE_COPY \n#define MODE_MULTIPLY \n#define APPLY_LINEAR_EXPOSURE_TO_SRGB
 
+mode_linear_mipmap = #define MODE_LINEAR_MIPMAP
+mode_linear_mipmap_2d_array = #define MODE_LINEAR_MIPMAP \n#define USE_TEXTURE_2D_ARRAY
+
 #[specializations]
 
 CONVERT_LINEAR_TO_SRGB = false
@@ -111,6 +114,11 @@ uniform float aspect_ratio;
 uniform float exposure;
 #endif
 
+#ifdef MODE_LINEAR_MIPMAP
+// What the colours were multiplied by after their sRGB encoding (the scene's luminance multiplier).
+uniform highp float value_scale;
+#endif
+
 layout(location = 0) out vec4 frag_color;
 
 // This approximation expects non-negative input; negative input behaves poorly.
@@ -126,6 +134,29 @@ vec3 linear_to_srgb(vec3 color) {
 }
 
 void main() {
+#ifdef MODE_LINEAR_MIPMAP
+	// One level of the 3D screen texture from the level above (the texture's base level): a 2x2 box as in the other
+	// renderers, averaged in linear light like theirs.
+#ifdef USE_TEXTURE_2D_ARRAY
+	ivec2 last = textureSize(source_2d_array, 0).xy - 1;
+#else
+	ivec2 last = textureSize(source, 0) - 1;
+#endif
+	ivec2 pos = ivec2(gl_FragCoord.xy) * 2;
+	vec4 sum = vec4(0.0);
+	for (int i = 0; i < 4; i++) {
+		ivec2 p = min(pos + ivec2(i & 1, i >> 1), last);
+#ifdef USE_TEXTURE_2D_ARRAY
+		vec4 c = texelFetch(source_2d_array, ivec3(p, int(layer)), 0);
+#else
+		vec4 c = texelFetch(source, p, 0);
+#endif
+		sum += vec4(srgb_to_linear(c.rgb / value_scale), c.a);
+	}
+	sum *= 0.25;
+	frag_color = vec4(linear_to_srgb(sum.rgb) * value_scale, sum.a);
+#endif // MODE_LINEAR_MIPMAP
+
 #ifdef MODE_SIMPLE_COPY
 
 	vec2 uv = uv_interp;

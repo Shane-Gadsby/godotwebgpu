@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/effects/copy_effects.h"
 #include "drivers/gles3/storage/config.h"
 #include "drivers/gles3/storage/texture_storage.h"
 #include "drivers/gles3/storage/utilities.h"
@@ -485,8 +486,18 @@ void RenderSceneBuffersGLES3::_clear_intermediate_buffers() {
 	}
 }
 
-void RenderSceneBuffersGLES3::check_backbuffer(bool p_need_color, bool p_need_depth) {
+void RenderSceneBuffersGLES3::check_backbuffer(bool p_need_color, bool p_need_depth, bool p_need_mipmaps) {
 	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+
+	int levels = 1;
+	for (int longest = MAX(internal_size.x, internal_size.y); p_need_mipmaps && longest > 1; longest >>= 1) {
+		levels++;
+	}
+	if (levels > backbuffer3d_levels && backbuffer3d.color != 0) {
+		// Made again below, with the levels.
+		GLES3::Utilities::get_singleton()->texture_free_data(backbuffer3d.color);
+		backbuffer3d.color = 0;
+	}
 
 	// Setup our back buffer
 	bool needs_init_check = false;
@@ -507,18 +518,26 @@ void RenderSceneBuffersGLES3::check_backbuffer(bool p_need_color, bool p_need_de
 		glGenTextures(1, &backbuffer3d.color);
 		glBindTexture(texture_target, backbuffer3d.color);
 
-		if (use_array) {
-			glTexImage3D(texture_target, 0, color_internal_format, internal_size.x, internal_size.y, view_count, 0, color_format, color_type, nullptr);
-		} else {
-			glTexImage2D(texture_target, 0, color_internal_format, internal_size.x, internal_size.y, 0, color_format, color_type, nullptr);
+		backbuffer3d_levels = levels;
+		uint32_t texels = 0;
+		for (int i = 0; i < levels; i++) {
+			const Size2i size = Size2i(internal_size.x >> i, internal_size.y >> i).maxi(1);
+			texels += size.x * size.y;
+			if (use_array) {
+				glTexImage3D(texture_target, i, color_internal_format, size.x, size.y, view_count, 0, color_format, color_type, nullptr);
+			} else {
+				glTexImage2D(texture_target, i, color_internal_format, size.x, size.y, 0, color_format, color_type, nullptr);
+			}
 		}
+		glTexParameteri(texture_target, GL_TEXTURE_MAX_LEVEL, levels - 1);
 
+		// A material that filters otherwise binds a sampler (see the transparent pass).
 		glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 		glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 		glTexParameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 		glTexParameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-		GLES3::Utilities::get_singleton()->texture_allocated_data(backbuffer3d.color, internal_size.x * internal_size.y * view_count * color_format_size, "3D Back buffer color texture");
+		GLES3::Utilities::get_singleton()->texture_allocated_data(backbuffer3d.color, texels * view_count * color_format_size, "3D Back buffer color texture");
 
 #ifndef IOS_ENABLED
 		if (emulate_multiview) {
@@ -532,6 +551,25 @@ void RenderSceneBuffersGLES3::check_backbuffer(bool p_need_color, bool p_need_de
 			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, texture_target, backbuffer3d.color, 0);
 		}
 		needs_init_check = true;
+
+		for (const GLuint &level_fbo : backbuffer3d_level_fbos) {
+			glDeleteFramebuffers(1, &level_fbo);
+		}
+		backbuffer3d_level_fbos.clear();
+		for (uint32_t v = 0; levels > 1 && v < (use_array ? view_count : 1); v++) {
+			for (int i = 1; i < levels; i++) {
+				GLuint level_fbo = 0;
+				glGenFramebuffers(1, &level_fbo);
+				glBindFramebuffer(GL_FRAMEBUFFER, level_fbo);
+				if (use_array) {
+					glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, backbuffer3d.color, i, v);
+				} else {
+					glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, backbuffer3d.color, i);
+				}
+				backbuffer3d_level_fbos.push_back(level_fbo);
+			}
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, backbuffer3d.fbo);
 	}
 
 	if (backbuffer3d.depth == 0 && p_need_depth) {
@@ -577,7 +615,37 @@ void RenderSceneBuffersGLES3::check_backbuffer(bool p_need_color, bool p_need_de
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 }
 
+void RenderSceneBuffersGLES3::generate_backbuffer_mipmaps(uint32_t p_first_view, uint32_t p_view_count, float p_value_scale) {
+	ERR_FAIL_COND(backbuffer3d_level_fbos.is_empty());
+	GLES3::CopyEffects *copy_effects = GLES3::CopyEffects::get_singleton();
+
+	const bool use_array = view_count > 1;
+	const GLenum target = use_array ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(target, backbuffer3d.color);
+	for (uint32_t v = p_first_view; v < p_first_view + p_view_count; v++) {
+		for (int i = 1; i < backbuffer3d_levels; i++) {
+			const Size2i size = Size2i(internal_size.x >> i, internal_size.y >> i).maxi(1);
+			glBindFramebuffer(GL_FRAMEBUFFER, backbuffer3d_level_fbos[v * (backbuffer3d_levels - 1) + i - 1]);
+			// Only the level above is read: the texture's filter is nearest without mipmaps.
+			glTexParameteri(target, GL_TEXTURE_BASE_LEVEL, i - 1);
+			glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, i);
+			glViewport(0, 0, size.x, size.y);
+			copy_effects->linear_mipmap(use_array, v, p_value_scale);
+		}
+	}
+	glTexParameteri(target, GL_TEXTURE_BASE_LEVEL, 0);
+	glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, backbuffer3d_levels - 1);
+	glBindTexture(target, 0);
+}
+
 void RenderSceneBuffersGLES3::_clear_back_buffers() {
+	for (const GLuint &level_fbo : backbuffer3d_level_fbos) {
+		glDeleteFramebuffers(1, &level_fbo);
+	}
+	backbuffer3d_level_fbos.clear();
+	backbuffer3d_levels = 1;
+
 	if (backbuffer3d.fbo) {
 		glDeleteFramebuffers(1, &backbuffer3d.fbo);
 		backbuffer3d.fbo = 0;

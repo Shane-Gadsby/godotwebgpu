@@ -87,6 +87,9 @@ public:
 		bool uses_fragment_time = false;
 		bool uses_vertex_time = false;
 		bool uses_screen_texture_mipmaps = false;
+		// How the screen texture is sampled, defaults resolved. With several uniforms, the one that asks for most.
+		ShaderLanguage::TextureFilter screen_texture_filter = ShaderLanguage::FILTER_NEAREST;
+		ShaderLanguage::TextureRepeat screen_texture_repeat = ShaderLanguage::REPEAT_DISABLE;
 		bool uses_screen_texture = false;
 		bool uses_depth_texture = false;
 		bool uses_normal_roughness_texture = false;

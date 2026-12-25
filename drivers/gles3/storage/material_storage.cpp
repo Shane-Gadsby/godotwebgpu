@@ -3268,6 +3268,8 @@ void SceneShaderData::set_code(const String &p_code) {
 
 	uses_screen_texture = gen_code.uses_screen_texture;
 	uses_screen_texture_mipmaps = gen_code.uses_screen_texture_mipmaps;
+	screen_texture_filter = filter_from_uniform[gen_code.screen_texture_filter];
+	screen_texture_repeat = repeat_from_uniform[gen_code.screen_texture_repeat];
 	uses_depth_texture = gen_code.uses_depth_texture;
 	uses_normal_texture = gen_code.uses_normal_roughness_texture;
 	uses_vertex_time = gen_code.uses_vertex_time;
