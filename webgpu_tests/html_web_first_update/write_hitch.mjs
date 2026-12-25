@@ -52,5 +52,29 @@ try {
 	await p.goto('http://127.0.0.1:' + srv.address().port + '/');
 	try { await p.waitForFunction(() => window.__r.done, null, {timeout: 120000, polling: 500}); } catch (e) { errs.push('TIMEOUT'); }
 	const d = await p.evaluate(() => window.__r);
+	if (process.env.HITCH_DUMP) {
+		// The cache files the browser holds, and what a second visit stores (nothing, when every glyph came back).
+		fs.mkdirSync(process.env.HITCH_DUMP, {recursive: true});
+		const files = await p.evaluate(async () => {
+			const ask = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+			const db = await ask(indexedDB.open('/userfs'));
+			const store = () => db.transaction('FILE_DATA').objectStore('FILE_DATA');
+			const out = [];
+			for (const k of await ask(store().getAllKeys())) {
+				if (!String(k).includes('msdfcache')) continue;
+				const e = await ask(store().get(k));
+				const bytes = new Uint8Array(e.contents.buffer, e.contents.byteOffset, e.contents.byteLength); // (MEMFS may hand a signed view)
+				let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+				out.push([String(k).split('/').pop(), btoa(s)]);
+			}
+			db.close();
+			return out;
+		});
+		for (const [name, b64] of files) fs.writeFileSync(path.join(process.env.HITCH_DUMP, name), Buffer.from(b64, 'base64'));
+		await p.reload();
+		await p.waitForFunction(() => window.__r.done, null, {timeout: 120000, polling: 500});
+		const again = await p.evaluate(() => window.__r);
+		d.revisit = {puts: again.puts, written: again.written};
+	}
 	fs.writeFileSync(out, JSON.stringify({...d, logs, errs: errs.slice(0, 5)}));
 } finally { if (c) await c.close().catch(() => {}); srv.close(); fs.rmSync(prof, {recursive: true, force: true}); }

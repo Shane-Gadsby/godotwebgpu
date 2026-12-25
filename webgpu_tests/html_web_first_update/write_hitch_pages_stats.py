@@ -14,6 +14,7 @@ import sys
 
 HEAVY_MS = 15.0
 START_UP_FRAMES = 20  # the heavy frames of start-up are among these; a heavy one later is counted, whatever made it
+TASKS_FROM_MS = 1300.0  # after start; start-up's own long tasks are over by then
 
 
 def boot(xs, n=10000):
@@ -40,6 +41,19 @@ def window(times, start, written):
 def measure(times, start, rel):
     w = times[start + rel[0] : start + rel[1]]
     return {"worst frame": max(w), "frames summed": sum(w), "frames over 4 ms": sum(1 for t in w if t > 4.0)}
+
+
+def worst_task(run, written):
+    """The longest main-thread busy stretch (ms) while the file was written and stored (task 927): from just before the
+    write's timer, 1.5 s after the first draw, to half a second past the file's appearance in the run it is compared with.
+    Stretches under 2 ms are not recorded, and count as 0."""
+    return max([d for at, d in run["gaps"] if TASKS_FROM_MS <= at <= written + 500.0] or [0.0])
+
+
+def put_task(run):
+    """The longest busy stretch (ms) that holds a put of a cache file: the task the browser copies it in. 0 when every such
+    task is under the 2 ms that is recorded."""
+    return max([d for at, d in run["gaps"] if any(at - 0.5 <= p <= at + d for p, _ in run["puts"])] or [0.0])
 
 
 def main(d, variants):
@@ -70,6 +84,8 @@ def main(d, variants):
                     a["IndexedDB put"], b["IndexedDB put"] = [
                         max([d for _, d in x["puts"]] or [0.0]) for x in (by[v], by["off"])
                     ]
+                    a["browser task"], b["browser task"] = [worst_task(x, by[v]["written"]) for x in (by[v], by["off"])]
+                    a["task with a put"], b["task with a put"] = [put_task(x) for x in (by[v], by["off"])]
                 a["frames in the window"] = b["frames in the window"] = rel[1] - rel[0]
                 for k in a:
                     on.setdefault(v, {}).setdefault(k, {})[r] = (a[k], b[k])
