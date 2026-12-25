@@ -109,6 +109,8 @@ void RasterizerGLES3::begin_frame(double frame_step) {
 
 	advance_time(frame_step);
 
+	GLES3::LightStorage::get_singleton()->free_unused_shadow_textures();
+
 	canvas->set_time(time_total);
 	scene->set_time(time_total, frame_step);
 

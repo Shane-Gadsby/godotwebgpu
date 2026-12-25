@@ -474,6 +474,12 @@ webgpu_tests/shadow_redraw/run.sh
 # after a change to the directional shadow code in drivers/gles3/shaders/scene.glsl:
 webgpu_tests/shadow_cascade_filter/run.sh [--shots] [webgl template zip]
 
+# Compatibility renderer, shadow textures are given back and shared (task 866): shadow textures alive, their bytes and allocations, counted
+# in Chrome on a WebGL 2 export: 1, 4 and 16 lights freed, hidden or with shadows off leave none, an omni light's slot takes a spot light and
+# the other way, 100 short-lived lights make one, a viewport that stops drawing gives its back, and pictures match throughout. ~2 min, after
+# a change to the shadow atlas or directional shadow textures in drivers/gles3:
+webgpu_tests/shadow_memory/run.sh [webgl template zip] [editor binary]
+
 # Compatibility renderer, shadow edges follow the settings (task 865): sun, spot and omni edge widths at every soft shadow quality and at
 # half and double shadow_blur, sun and spot held against Forward+ and omni against spot. Native, under Xvfb on the real card, under a
 # minute, after a change to shadow filtering or shadow bias in drivers/gles3:

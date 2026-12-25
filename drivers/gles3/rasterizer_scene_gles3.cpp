@@ -5206,6 +5206,9 @@ void RasterizerSceneGLES3::_render_buffers_debug_draw(Ref<RenderSceneBuffersGLES
 					atlas_uv_rect.size = Vector2(size, size);
 
 					GLuint shadow_tex = light_storage->shadow_atlas_get_quadrant_shadow_texture(p_shadow_atlas, quadrant, shadow_idx);
+					if (shadow_tex == 0) {
+						continue; // Not taken, or given back.
+					}
 					// Copy from shadowmap to debug atlas.
 					if (is_omni) {
 						glBindTexture(GL_TEXTURE_CUBE_MAP, shadow_tex);

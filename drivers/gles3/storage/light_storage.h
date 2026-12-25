@@ -287,13 +287,17 @@ private:
 				uint64_t version = 0;
 				uint64_t alloc_tick = 0;
 				uint64_t drawn_faces[6] = {}; // Omni: the light's face versions this slot holds.
+				// The slot's texture, made when a light first takes the slot and given back when nothing has used it for a
+				// while: a cube map if owner_is_omni, which outlives the owner, and a 2D map otherwise.
+				GLuint texture = 0;
+				GLuint fbo = 0;
+				uint64_t used_msec = 0;
+				uint64_t used_frame = 0;
 
 				Shadow() {}
 			};
 
 			Vector<Shadow> shadows;
-			LocalVector<GLuint> textures;
-			LocalVector<GLuint> fbos;
 
 			Quadrant() {}
 		} quadrants[4];
@@ -312,6 +316,16 @@ private:
 	};
 
 	uint64_t shadow_atlas_realloc_tolerance_msec = 500;
+
+	// A shadow texture nothing has used for both of these is given back: long enough that looking away and back, or lights
+	// that come and go, do not make it again, and enough frames that a pause does not give away what is about to be drawn.
+	static constexpr uint64_t SHADOW_IDLE_MSEC = 5000;
+	static constexpr uint64_t SHADOW_IDLE_FRAMES = 60;
+	uint64_t shadow_frame = 0;
+	bool _shadow_texture_is_idle(uint64_t p_used_msec, uint64_t p_used_frame, uint64_t p_tick) const;
+	void _shadow_atlas_make_texture(const ShadowAtlas *p_shadow_atlas, uint32_t p_subdivision, ShadowAtlas::Quadrant::Shadow *p_shadow, bool p_omni);
+	void _shadow_atlas_free_texture(ShadowAtlas::Quadrant::Shadow *p_shadow);
+	void _directional_shadow_free_texture();
 	RID_Owner<ShadowAtlas> shadow_atlas_owner;
 
 	void _shadow_atlas_invalidate_shadow(ShadowAtlas::Quadrant::Shadow *p_shadow, RID p_atlas, ShadowAtlas *p_shadow_atlas, uint32_t p_quadrant, uint32_t p_shadow_idx);
@@ -331,6 +345,8 @@ private:
 		uint64_t view = 0; // The view that drew into the atlas last.
 		uint64_t epoch = 1; // Changes when the atlas holds something else than what the splits' records say.
 		uint64_t draw_count = 0;
+		uint64_t used_msec = 0;
+		uint64_t used_frame = 0;
 	} directional_shadow;
 
 public:
@@ -917,7 +933,7 @@ public:
 		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
 		ERR_FAIL_NULL_V(atlas, 0);
 		ERR_FAIL_UNSIGNED_INDEX_V(p_quadrant, 4, 0);
-		return atlas->quadrants[p_quadrant].textures.size();
+		return atlas->quadrants[p_quadrant].shadows.size();
 	}
 
 	_FORCE_INLINE_ uint32_t shadow_atlas_get_quadrant_subdivision(RID p_atlas, uint32_t p_quadrant) {
@@ -931,16 +947,16 @@ public:
 		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
 		ERR_FAIL_NULL_V(atlas, 0);
 		ERR_FAIL_UNSIGNED_INDEX_V(p_quadrant, 4, 0);
-		ERR_FAIL_UNSIGNED_INDEX_V(p_shadow, atlas->quadrants[p_quadrant].textures.size(), 0);
-		return atlas->quadrants[p_quadrant].textures[p_shadow];
+		ERR_FAIL_UNSIGNED_INDEX_V(p_shadow, (uint32_t)atlas->quadrants[p_quadrant].shadows.size(), 0);
+		return atlas->quadrants[p_quadrant].shadows[p_shadow].texture;
 	}
 
 	_FORCE_INLINE_ GLuint shadow_atlas_get_quadrant_shadow_fb(RID p_atlas, uint32_t p_quadrant, uint32_t p_shadow) {
 		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
 		ERR_FAIL_NULL_V(atlas, 0);
 		ERR_FAIL_UNSIGNED_INDEX_V(p_quadrant, 4, 0);
-		ERR_FAIL_UNSIGNED_INDEX_V(p_shadow, atlas->quadrants[p_quadrant].fbos.size(), 0);
-		return atlas->quadrants[p_quadrant].fbos[p_shadow];
+		ERR_FAIL_UNSIGNED_INDEX_V(p_shadow, (uint32_t)atlas->quadrants[p_quadrant].shadows.size(), 0);
+		return atlas->quadrants[p_quadrant].shadows[p_shadow].fbo;
 	}
 
 	_FORCE_INLINE_ int shadow_atlas_get_quadrant_shadow_size(RID p_atlas, uint32_t p_quadrant) {
@@ -966,6 +982,8 @@ public:
 
 	Rect2i get_directional_shadow_rect();
 	void update_directional_shadow_atlas(bool p_clear);
+	// Called every frame: gives back the shadow textures of lights that are gone, hidden or long out of view.
+	void free_unused_shadow_textures();
 	// Far splits are drawn every second or fourth frame (rendering/gl_compatibility/stagger_far_shadow_splits). p_view is 0
 	// when this view draws them all.
 	void directional_shadow_begin_view(uint64_t p_view);
