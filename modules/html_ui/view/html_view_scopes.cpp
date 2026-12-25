@@ -540,7 +540,7 @@ bool HtmlView::_spatial_impl(Direction p_direction, bool &r_trapped) {
 	if (const ComputedStyle *fs = _style_of(f)) {
 		const StringName &to = fs->scroll_anchor().nav_target.v[p_direction];
 		if (to != StringName()) {
-			const NodeId target = dom.get_element_by_id(to);
+			const NodeId target = dom.get_referenced_element(f, to);
 			if (target != INVALID_NODE && target != f && candidates.find(target) >= 0) {
 				const NodeId entered = _entry_redirect(f, target);
 				_set_focus(entered, true);

@@ -39,6 +39,7 @@
 #include "core/object/ref_counted.h"
 #include "core/object/script_language.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/vector.h"
 
 class HtmlView;
@@ -82,23 +83,33 @@ struct ComponentDefinition {
 	uint32_t version = 0; // Bumped on every (re)registration, so a view reloads a template whose definition changed.
 	String owner_mod; // The id of the mod (HtmlMods) that registered it: a view set up by HtmlMod::load_page expands only its own mod's tags (task 798).
 	bool no_script = false; // A mod component the policy gives no script: the .gd or .gdb beside the template is not looked for either.
-	bool sandboxed_views_only = false; // A component of a SANDBOXED mod: its markup and script run only where the view is sandboxed.
+	// A component of a mod that does not have the FULL policy: shown only where the view is sandboxed, and its markup is inert
+	// except on the mod's own page (Node::inert).
+	bool confined = false;
+	Ref<RefCounted> grants; // A sandboxed mod's (view/html_mods_sandbox.h): what a `bind:` hands its script is filtered by them.
 };
 
 class ComponentRegistry {
 	static HashMap<StringName, ComponentDefinition> &_definitions();
 	static bool scanned;
 	static uint32_t next_version;
+	static HashMap<String, HashSet<StringName>> &_mod_grants();
 	static void _scan_folder(const String &p_folder, int p_depth);
 
 public:
 	static bool is_valid_tag(const String &p_tag);
+	// The game's components (and other mods') that a confined mod's markup may place (HtmlMod.grant_component()).
+	static void grant_to_mod(const String &p_mod, const StringName &p_tag) { _mod_grants()[p_mod].insert(p_tag); }
+	static void revoke_from_mod(const String &p_mod, const StringName &p_tag);
+	static void revoke_all_from_mod(const String &p_mod) { _mod_grants().erase(p_mod); }
+	static bool is_granted_to_mod(const String &p_mod, const StringName &p_tag);
+	static Vector<StringName> get_granted_to_mod(const String &p_mod);
 	static void register_path(const String &p_tag, const String &p_html_path, const String &p_script_path);
 	static void register_source(const String &p_tag, const String &p_html, const Ref<Script> &p_script);
 	// A component of a mod (view/html_mods.cpp): the script is only the one named (empty: none, and none is looked for beside the template).
-	static void register_mod(const String &p_tag, const String &p_html_path, const String &p_script_path, const String &p_owner);
+	static void register_mod(const String &p_tag, const String &p_html_path, const String &p_script_path, const String &p_owner, bool p_confined);
 	// The same for a SANDBOXED mod: p_script is already compiled in safe mode, or null for no script.
-	static void register_sandboxed_mod(const String &p_tag, const String &p_html_path, const Ref<Script> &p_script, const String &p_owner);
+	static void register_sandboxed_mod(const String &p_tag, const String &p_html_path, const Ref<Script> &p_script, const String &p_owner, const Ref<RefCounted> &p_grants);
 	static void unregister(const String &p_tag);
 	// Drops every registration (module shutdown), so no Ref<Script> outlives the script languages.
 	static void clear();
@@ -144,8 +155,8 @@ class ViewComponents {
 
 	Template *_get_template(HtmlView &p_view, const StringName &p_tag, const ComponentDefinition &p_def);
 	bool _load_template(HtmlView &p_view, const StringName &p_tag, const ComponentDefinition &p_def, Template &r_template);
-	void _expand(HtmlView &p_view, NodeId p_host, const Template &p_template);
-	NodeId _clone(HtmlView &p_view, NodeId p_source, NodeId p_host);
+	void _expand(HtmlView &p_view, NodeId p_host, const Template &p_template, bool p_inert);
+	NodeId _clone(HtmlView &p_view, NodeId p_source, NodeId p_host, bool p_inert);
 	void _distribute_slots(HtmlView &p_view, NodeId p_host, Vector<NodeId> &p_light);
 	void _forget_subtree(Dom &p_dom, NodeId p_root);
 	void _destroy_template(HtmlView &p_view, Template &r_template);
@@ -155,6 +166,12 @@ class ViewComponents {
 	void _report(HtmlView &p_view, HtmlConsole::Level p_level, const StringName &p_tag, const String &p_what, const String &p_fix);
 	void _call(HtmlView &p_view, Object *p_object, const StringName &p_method, const Variant *p_args, int p_argc);
 	const Vector<ComponentExport> *_exports_of(NodeId p_node) const;
+	const ComponentDefinition *_definition_of(NodeId p_host) const;
+	// The confined mod whose markup or script p_node is in: its nearest component, else the mod page. Empty for none.
+	String _mod_around(const HtmlView &p_view, NodeId p_node) const;
+	bool _in_game_template(NodeId p_node) const; // Cloned from the template of a component that is no confined mod's.
+	bool _may_place(HtmlView &p_view, NodeId p_node, const ComponentDefinition &p_def, const StringName &p_tag);
+	int host_writes = 0; // Above 0: the game's own code is writing markup.
 	// Sets the exported variable `p_export` of the instance on p_node: from the attribute's text, from a real value, or (both null) back to
 	// its default. A value that does not fit is one console problem at the attribute, and the variable keeps what it had.
 	void _assign_export(HtmlView &p_view, NodeId p_node, const ComponentExport &p_export, const StringName &p_attribute, const String *p_text, const Variant *p_value);
@@ -164,6 +181,11 @@ public:
 	// Expands every unexpanded component host in the subtree of p_root (which must be attached to the document), nested
 	// hosts included, then calls `_ready` on the new instances, innermost first.
 	void expand_subtree(HtmlView &p_view, NodeId p_root);
+	// Around the expansion of markup the game's own code wrote (set_inner_html(), append_child()) into a confined mod's page.
+	void begin_host_write() { host_writes++; }
+	void end_host_write() { host_writes--; }
+	// Whether a mod's script may set p_name on p_node (task 827). r_why is set when not.
+	bool mod_script_may_set(const HtmlView &p_view, NodeId p_node, const String &p_name, String &r_why) const;
 	// The whole document: after a load.
 	void expand_all(HtmlView &p_view);
 	// Called before a subtree is destroyed: `_removed` on its instances, and forget them.

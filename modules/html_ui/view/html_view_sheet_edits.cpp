@@ -138,7 +138,7 @@ bool same_entry_list(const Vector<StyleSheetEntry> &p_a, const Vector<StyleSheet
 	for (int i = 0; i < p_a.size(); i++) {
 		const StyleSheetEntry &a = p_a[i];
 		const StyleSheetEntry &b = p_b[i];
-		if (a.sheet != b.sheet || a.origin != b.origin || a.order != b.order || a.in_layer != b.in_layer || a.layer != b.layer || a.declare_layers != b.declare_layers || a.import_rules.size() != b.import_rules.size()) {
+		if (a.sheet != b.sheet || a.origin != b.origin || a.order != b.order || a.in_layer != b.in_layer || a.layer != b.layer || a.declare_layers != b.declare_layers || a.confine_tag != b.confine_tag || a.import_rules.size() != b.import_rules.size()) {
 			return false;
 		}
 		for (int j = 0; j < a.import_rules.size(); j++) {
@@ -163,7 +163,7 @@ bool HtmlView::_refresh_document_sheets_in_place() {
 	int index = 0;
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
-		if (node.type != NODE_ELEMENT) {
+		if (node.type != NODE_ELEMENT || node.inert) {
 			continue;
 		}
 		if (node.tag == link_tag) {

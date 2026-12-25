@@ -903,6 +903,7 @@ void HtmlAnimation::_bind_methods() {
 
 Ref<HtmlAnimation> HtmlElement::animate(const Variant &p_keyframes, const Variant &p_options) {
 	ELEMENT_VIEW(Ref<HtmlAnimation>());
+	ERR_FAIL_COND_V_MSG(_mod_on_game_element(*view, node), Ref<HtmlAnimation>(), "A sandboxed mod's script may not animate an element of the game's page.");
 	Vector<AnimationKeyframeSpec> keyframes;
 	String err = html_parse_keyframes(p_keyframes, keyframes);
 	ERR_FAIL_COND_V_MSG(!err.is_empty(), Ref<HtmlAnimation>(), "HtmlElement.animate(): " + err);

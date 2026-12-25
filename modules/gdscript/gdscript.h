@@ -63,6 +63,8 @@ class GDScript : public Script {
 	int64_t safe_mode_budget = 0;
 	Ref<GDScriptSafeGuard> safe_mode_guard;
 	HashSet<ObjectID> safe_mode_grants;
+	HashMap<StringName, Variant> safe_mode_values; // Member variables set on every instance (gdscript_safe_grants.h).
+	void _apply_safe_mode_value(GDScriptInstance *p_instance, const StringName &p_name, const Variant &p_value) const;
 	bool valid = false;
 	bool reloading = false;
 	bool _is_abstract = false;
@@ -261,6 +263,9 @@ public:
 	bool is_safe_mode() const;
 	// Hands `p_object` to this script: it may call what the object's script declares, and connect to its signals.
 	void safe_mode_grant(const Object *p_object);
+	void safe_mode_revoke(const Object *p_object);
+	// The member variable p_name of every instance, made and to come. Null takes back what was set.
+	void safe_mode_set_value(const StringName &p_name, const Variant &p_value);
 	bool safe_mode_is_granted(const Object *p_object) const;
 	int64_t get_safe_mode_budget() const;
 	GDScriptSafeGuard *get_safe_mode_guard() const;

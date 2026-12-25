@@ -50,6 +50,7 @@ class GDScriptParser;
 // thread's copy takes no check for a first use.
 struct GDScriptSafeModeBudget {
 	int depth = 0; // Of safe calls, whosever they are.
+	int host_depth = 0; // The depth at the latest call back into the engine's own code (ModSandbox::HostCall).
 	// Loop turns and calls until the next look (`GDScriptSafeMode::refill()`), and those left of the entry's budget after that.
 	int64_t steps = 0;
 	int64_t left = 0;
@@ -166,6 +167,12 @@ public:
 		void _leave();
 		static bool _too_deep();
 	};
+
+	// Whether safe code is what is running on this thread: true inside a safe function, false again in what the engine calls back
+	// while one waits (a ModSandbox::HostCall), so a normal script's writes there are its own.
+	static bool is_running();
+	static int enter_host(); // Returns what leave_host() takes back.
+	static void leave_host(int p_previous);
 
 	static bool check_syntax(const GDScriptParser &p_parser, List<Pair<int, String>> &r_errors);
 

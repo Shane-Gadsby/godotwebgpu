@@ -20,6 +20,7 @@
 			<param index="0" name="css" type="String" />
 			<description>
 				Adds the style sheet [param css], given as text, to the page. It applies after the sheets of the page itself, in the order the strings were added. The text is parsed with the limits of this view. Remove all sheets added this way with [method clear_stylesheet_strings].
+				The view takes this text as the game's own, wherever it was read from, and a sheet can restyle, cover or hide anything in the page. Do not read a mod's [code].css[/code] file and pass it here: use [method HtmlMod.add_style_sheets].
 			</description>
 		</method>
 		<method name="advance_typewriters">
@@ -374,6 +375,7 @@
 			<param index="0" name="id" type="String" />
 			<description>
 				Returns the first element with the [code skip-lint]id[/code] attribute [param id], or [code]null[/code] if there is none.
+				Elements from the markup of a confined mod (see [HtmlMod]) are not found. To reach one, call [method HtmlElement.query_selector] on the mod's component element.
 			</description>
 		</method>
 		<method name="get_env_variable" qualifiers="const">
@@ -825,6 +827,7 @@
 			<param index="0" name="selectors" type="String" />
 			<description>
 				Returns the first element of the page, in document order, that matches the CSS selector [param selectors], or [code]null[/code] if none does. Prints an error and returns [code]null[/code] if [param selectors] is not a valid selector.
+				Elements from the markup of a confined mod (see [HtmlMod]) are not found. To reach them, query from the mod's component element.
 			</description>
 		</method>
 		<method name="query_selector_all">
@@ -832,6 +835,7 @@
 			<param index="0" name="selectors" type="String" />
 			<description>
 				Returns every element of the page that matches the CSS selector [param selectors], in document order, as an [Array] of [HtmlElement]. The array is empty if none match. Prints an error and returns an empty array if [param selectors] is not a valid selector.
+				Elements from the markup of a confined mod (see [HtmlMod]) are not found. To reach them, query from the mod's component element.
 			</description>
 		</method>
 		<method name="register_component" qualifiers="static">

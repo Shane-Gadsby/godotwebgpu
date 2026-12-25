@@ -32,6 +32,7 @@
 
 #include "html_document.h"
 #include "html_element.h"
+#include "html_mods_sandbox.h"
 #include "html_parser_decl.h"
 #include "html_view.h"
 
@@ -105,7 +106,33 @@ void ComponentRegistry::register_path(const String &p_tag, const String &p_html_
 	entries()[StringName(tag)] = e;
 }
 
-void ComponentRegistry::register_mod(const String &p_tag, const String &p_html_path, const String &p_script_path, const String &p_owner) {
+HashMap<String, HashSet<StringName>> &ComponentRegistry::_mod_grants() {
+	static HashMap<String, HashSet<StringName>> grants;
+	return grants;
+}
+
+void ComponentRegistry::revoke_from_mod(const String &p_mod, const StringName &p_tag) {
+	if (HashSet<StringName> *tags = _mod_grants().getptr(p_mod)) {
+		tags->erase(p_tag);
+	}
+}
+
+bool ComponentRegistry::is_granted_to_mod(const String &p_mod, const StringName &p_tag) {
+	const HashSet<StringName> *tags = _mod_grants().getptr(p_mod);
+	return tags && tags->has(p_tag);
+}
+
+Vector<StringName> ComponentRegistry::get_granted_to_mod(const String &p_mod) {
+	Vector<StringName> result;
+	if (const HashSet<StringName> *tags = _mod_grants().getptr(p_mod)) {
+		for (const StringName &tag : *tags) {
+			result.push_back(tag);
+		}
+	}
+	return result;
+}
+
+void ComponentRegistry::register_mod(const String &p_tag, const String &p_html_path, const String &p_script_path, const String &p_owner, bool p_confined) {
 	const String tag = p_tag.to_lower();
 	ERR_FAIL_COND_MSG(!is_valid_tag(tag), vformat("'%s' is not a valid component tag: it needs a hyphen and lower-case letters, digits, '-', '_' or '.'.", p_tag));
 	RegistryEntry e;
@@ -113,16 +140,17 @@ void ComponentRegistry::register_mod(const String &p_tag, const String &p_html_p
 	e.def.script_path = p_script_path;
 	e.def.no_script = p_script_path.is_empty();
 	e.def.owner_mod = p_owner;
+	e.def.confined = p_confined;
 	e.def.version = next_version++;
 	entries()[StringName(tag)] = e;
 }
 
-void ComponentRegistry::register_sandboxed_mod(const String &p_tag, const String &p_html_path, const Ref<Script> &p_script, const String &p_owner) {
-	register_mod(p_tag, p_html_path, String(), p_owner);
+void ComponentRegistry::register_sandboxed_mod(const String &p_tag, const String &p_html_path, const Ref<Script> &p_script, const String &p_owner, const Ref<RefCounted> &p_grants) {
+	register_mod(p_tag, p_html_path, String(), p_owner, true);
 	RegistryEntry *e = entries().getptr(StringName(p_tag.to_lower()));
 	ERR_FAIL_NULL(e);
 	e->def.script = p_script;
-	e->def.sandboxed_views_only = true;
+	e->def.grants = p_grants;
 }
 
 void ComponentRegistry::register_source(const String &p_tag, const String &p_html, const Ref<Script> &p_script) {
@@ -634,7 +662,10 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 			const String *href = dom.get_attribute(n, SNAME("href"));
 			if (rel && href && (" " + rel->to_lower() + " ").contains(" stylesheet ") && !href->contains("://") && !href->begins_with("data:")) {
 				const String path = href->begins_with("res://") || p_def.html_path.is_empty() ? *href : base_dir.path_join(*href).simplify_path();
-				css += read_text_file(path) + "\n";
+				// A confined mod's template takes no file from outside its own folder (the sandbox does not see this read).
+				if (!p_def.confined || (path.begins_with(base_dir + "/") && !path.contains(".."))) {
+					css += read_text_file(path) + "\n";
+				}
 			}
 		}
 		if (dom.is_alive(n)) {
@@ -653,6 +684,9 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 		Ref<CssStyleSheet> sheet;
 		sheet.instantiate();
 		sheet->set_source(scope_css(css, String(p_tag)));
+		if (p_def.confined && p_view.get_mod_page() != p_def.owner_mod) {
+			sheet->confine_tag = p_tag; // its rules apply inside the component only (task 829)
+		}
 		sheets.push_back(sheet);
 		r_template.sheet = sheet;
 		p_view.invalidate_sheets();
@@ -697,7 +731,7 @@ bool ViewComponents::_is_attached(const HtmlView &p_view, NodeId p_node) const {
 	return false;
 }
 
-NodeId ViewComponents::_clone(HtmlView &p_view, NodeId p_source, NodeId p_host) {
+NodeId ViewComponents::_clone(HtmlView &p_view, NodeId p_source, NodeId p_host, bool p_inert) {
 	Dom &dom = p_view.get_dom();
 	if (dom.is_full()) {
 		p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, INVALID_NODE, String(), vformat("the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()), "Raise the limit, or show fewer rows at once (a bind:for over a page of items rather than all of them).");
@@ -708,6 +742,7 @@ NodeId ViewComponents::_clone(HtmlView &p_view, NodeId p_source, NodeId p_host) 
 	if (type == NODE_TEXT) {
 		const NodeId text = dom.create_text(dom.get(p_source).text);
 		dom.get_mut(text).from_template = true;
+		dom.get_mut(text).inert = p_inert;
 		scope_of[text] = p_host; // its {{ }} reads the component, like its elements' bindings
 		return text;
 	}
@@ -716,6 +751,7 @@ NodeId ViewComponents::_clone(HtmlView &p_view, NodeId p_source, NodeId p_host) 
 	}
 	const StringName tag = dom.get(p_source).tag;
 	const NodeId clone = dom.create_element(tag);
+	dom.get_mut(clone).inert = p_inert;
 	dom.materialize_style_text(p_source);
 	for (uint32_t i = 0; i < dom.get(p_source).attributes.size(); i++) {
 		const Attribute a = dom.get(p_source).attributes[i];
@@ -723,7 +759,7 @@ NodeId ViewComponents::_clone(HtmlView &p_view, NodeId p_source, NodeId p_host) 
 	}
 	scope_of[clone] = p_host;
 	for (NodeId c = dom.get(p_source).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-		const NodeId child = _clone(p_view, c, p_host);
+		const NodeId child = _clone(p_view, c, p_host, p_inert);
 		if (child != INVALID_NODE) {
 			dom.append_child(clone, child);
 		}
@@ -815,7 +851,7 @@ void ViewComponents::_distribute_slots(HtmlView &p_view, NodeId p_host, Vector<N
 	}
 }
 
-void ViewComponents::_expand(HtmlView &p_view, NodeId p_host, const Template &p_template) {
+void ViewComponents::_expand(HtmlView &p_view, NodeId p_host, const Template &p_template, bool p_inert) {
 	Dom &dom = p_view.get_dom();
 	Vector<NodeId> light;
 	for (NodeId c = dom.get(p_host).first_child; c != INVALID_NODE;) {
@@ -829,7 +865,7 @@ void ViewComponents::_expand(HtmlView &p_view, NodeId p_host, const Template &p_
 		c = next;
 	}
 	for (const NodeId t : p_template.nodes) {
-		const NodeId c = _clone(p_view, t, p_host);
+		const NodeId c = _clone(p_view, t, p_host, p_inert);
 		if (c != INVALID_NODE) {
 			dom.append_child(p_host, c);
 		}
@@ -900,6 +936,7 @@ void ViewComponents::_call(HtmlView &p_view, Object *p_object, const StringName 
 	}
 	Callable::CallError ce;
 	const Variant **args_for_text = argc > 0 ? ptrs : nullptr;
+	const ModSandbox::HostCall host_call;
 	si->callp(p_method, argc > 0 ? ptrs : nullptr, argc, ce);
 	if (ce.error != Callable::CallError::CALL_OK) {
 		// Why: a wrong argument count, a wrong type, or a method the script lost. The script's own errors inside the method are
@@ -942,12 +979,14 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 		if (!def->owner_mod.is_empty() && !p_view.get_component_scope().is_empty() && def->owner_mod != p_view.get_component_scope()) {
 			continue;
 		}
-		// A SANDBOXED mod's template and script are confined by the view's sandbox: outside one, its `on:` and `bind:` expressions
-		// would call the game's model freely.
-		if (def->sandboxed_views_only && !p_view.get_sandbox()) {
+		if (!_may_place(p_view, n, *def, dom.get(n).tag)) {
+			continue;
+		}
+		// A confined mod's template may name files the engine loads (a .tres can carry a script): only a view's sandbox refuses those.
+		if (def->confined && !p_view.get_sandbox()) {
 			if (!instances.has(n) || instances[n].generation != dom.get(n).generation) {
 				use_site = n;
-				_report(p_view, HtmlConsole::LEVEL_WARNING, tag, "belongs to a sandboxed mod, so it is shown only in a view with `sandbox` on.", "Turn on HtmlView.sandbox (and list what its pages may call), or give the mod the FULL policy.");
+				_report(p_view, HtmlConsole::LEVEL_WARNING, tag, "belongs to a mod without the FULL policy, so it is shown only in a view with `sandbox` on.", "Turn on HtmlView.sandbox (and list what its pages may call), or give the mod the FULL policy.");
 				Instance refused;
 				refused.generation = dom.get(n).generation;
 				refused.tag = tag;
@@ -1020,7 +1059,14 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 			instances[n] = inst;
 			continue;
 		}
-		_expand(p_view, n, *tmpl);
+		const bool mod_markup = def_copy.confined && p_view.get_mod_page() != def_copy.owner_mod;
+		_expand(p_view, n, *tmpl, mod_markup);
+		// The outermost confined host is what the mod's painting stays inside (task 829).
+		const bool mod_box = mod_markup && !dom.get(n).inert;
+		if (mod_box != dom.get(n).mod_box) {
+			dom.get_mut(n).mod_box = mod_box;
+			p_view.note_node_changed(n);
+		}
 		inst.expanded = true;
 		const Ref<Script> script = tmpl->script; // Copied: `_init` may run code that adds templates.
 		if (script.is_valid()) {
@@ -1152,6 +1198,15 @@ void ViewComponents::_assign_export(HtmlView &p_view, NodeId p_node, const Compo
 	String what, fix;
 	bool ok = true;
 	bool reset = false;
+	Variant filtered;
+	if (p_value) {
+		// What the game binds into a sandboxed mod's component reaches its script as what a granted object returns does.
+		const ComponentDefinition *def = _definition_of(p_node);
+		if (def && def->grants.is_valid()) {
+			filtered = ModSandbox::filter_value(def->grants, *p_value);
+			p_value = &filtered;
+		}
+	}
 	if (p_text) {
 		ok = ComponentProps::from_text(p_export, *p_text, value, what, fix, p_view.get_sandbox());
 	} else if (p_value && !(p_value->get_type() == Variant::NIL && p_export.type != Variant::OBJECT && !p_export.is_variant)) {
@@ -1282,6 +1337,60 @@ ViewComponents::BindResult ViewComponents::bind_value(HtmlView &p_view, NodeId p
 		default:
 			return BIND_TEXT;
 	}
+}
+
+const ComponentDefinition *ViewComponents::_definition_of(NodeId p_host) const {
+	HashMap<NodeId, Instance>::ConstIterator it = instances.find(p_host);
+	return it ? ComponentRegistry::find(it->value.tag) : nullptr;
+}
+
+String ViewComponents::_mod_around(const HtmlView &p_view, NodeId p_node) const {
+	const Dom &dom = p_view.get_dom();
+	for (NodeId n = p_node; n != INVALID_NODE; n = dom.get(n).parent) {
+		const ComponentDefinition *def = _definition_of(n);
+		if (def && def->confined) {
+			return def->owner_mod;
+		}
+	}
+	return p_view.is_mod_page_confined() ? p_view.get_mod_page() : String();
+}
+
+bool ViewComponents::_in_game_template(NodeId p_node) const {
+	HashMap<NodeId, NodeId>::ConstIterator host = scope_of.find(p_node);
+	if (!host) {
+		return false;
+	}
+	const ComponentDefinition *def = _definition_of(host->value);
+	return def && !def->confined;
+}
+
+bool ViewComponents::_may_place(HtmlView &p_view, NodeId p_node, const ComponentDefinition &p_def, const StringName &p_tag) {
+	// A confined mod's markup places only its own components and those the game granted it (task 827). Its markup is what is
+	// inert, and, on its own page, everything that neither the game's code wrote nor a component of the game's made.
+	const bool mod_wrote = p_view.get_dom().get(p_node).inert || (p_view.is_mod_page_confined() && host_writes == 0 && !_in_game_template(p_node));
+	if (!mod_wrote) {
+		return true;
+	}
+	const String mod = _mod_around(p_view, p_node);
+	if (!mod.is_empty() && (p_def.owner_mod == mod || ComponentRegistry::is_granted_to_mod(mod, p_tag))) {
+		return true;
+	}
+	_report(p_view, HtmlConsole::LEVEL_WARNING, p_tag, vformat("the markup of the mod '%s' may not place it, so the element stays empty.", mod), vformat("If mods may use it, call grant_component(\"%s\") on the HtmlMod before its page or component is shown.", String(p_tag)));
+	return false;
+}
+
+bool ViewComponents::mod_script_may_set(const HtmlView &p_view, NodeId p_node, const String &p_name, String &r_why) const {
+	const String mod = _mod_around(p_view, p_node);
+	const ComponentDefinition *def = _definition_of(p_node);
+	if (def && def->owner_mod != mod && !ComponentRegistry::is_granted_to_mod(mod, instances.find(p_node)->value.tag)) {
+		r_why = vformat("A sandboxed mod's script may not set attributes on <%s>, a component the game has not granted it.", String(instances.find(p_node)->value.tag));
+		return false;
+	}
+	if ((p_name.begins_with("on:") || p_name.begins_with("bind:")) && _in_game_template(p_node)) {
+		r_why = vformat("A sandboxed mod's script may not set '%s' inside a component of the game's.", p_name);
+		return false;
+	}
+	return true;
 }
 
 Object *ViewComponents::find_handler_object(NodeId p_node, const StringName &p_method) const {

@@ -1542,6 +1542,7 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 	set.layer = current_layer;
 	set.scope_conds = scope_stack;
 	set.starting = starting_depth > 0;
+	set.confine_tag = current_confine;
 	has_starting_rules = has_starting_rules || set.starting;
 	const String *base = building_ua_index ? nullptr : (p_sheet->source_path.is_empty() ? &base_path : &p_sheet->source_path); // (the shared user-agent index outlives the view whose address it would hold)
 	const bool ua_checked = building_ua_index || is_shared_ua_sheet(p_sheet); // the built-in sheets hold valid declarations only (a test says so)
@@ -3313,12 +3314,12 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 		case CSS_RULE_LAYER: {
 			if (!r.at().layer_names.is_empty()) {
 				for (const String &name : r.at().layer_names) {
-					layer_path(current_layer, name); // A statement only says where each layer sits in the order.
+					layer_path(layer_base(current_layer), name); // A statement only says where each layer sits in the order.
 				}
 				break;
 			}
 			const int saved = current_layer;
-			current_layer = r.at().name.is_empty() ? layer_find_or_add(current_layer, StringName("#anonymous" + itos(anonymous_layers++))) : layer_path(current_layer, r.at().name);
+			current_layer = r.at().name.is_empty() ? layer_find_or_add(layer_base(current_layer), StringName("#anonymous" + itos(anonymous_layers++))) : layer_path(layer_base(current_layer), r.at().name);
 			for (int c : r.at().child_rules) {
 				walk_rule(p_sheet, c, p_origin, p_depth + 1);
 			}
@@ -3380,6 +3381,9 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			break;
 		}
 		case CSS_RULE_VIEW_TRANSITION:
+			if (current_confine != StringName()) {
+				break;
+			}
 			for (const CssDeclaration &d : r.declarations) {
 				if (d.name == SNAME("navigation")) {
 					for (const CssToken &t : d.value) {
@@ -3411,6 +3415,9 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			font_faces.push_back(&r);
 			break;
 		case CSS_RULE_PROPERTY: {
+			if (current_confine != StringName()) {
+				break; // page-wide: not a confined mod's to register (task 829)
+			}
 			// A registration missing `syntax` or `inherits`, with a syntax or initial-value that does not parse, or without an
 			// initial-value for a typed syntax is ignored whole, as Chrome does (the earlier registration of the name stays).
 			String syntax;
@@ -3519,7 +3526,7 @@ void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, Cascade
 	}
 	if (p_declare) {
 		for (const String &name : *p_declare) {
-			layer_path(0, name);
+			layer_path(layer_base(0), name);
 		}
 	}
 	if (p_imports) {
@@ -3531,7 +3538,7 @@ void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, Cascade
 	}
 	const int saved = current_layer;
 	if (p_in_layer) {
-		current_layer = p_layer.is_empty() ? layer_find_or_add(0, StringName("#anonymous" + itos(anonymous_layers++))) : layer_path(0, p_layer);
+		current_layer = p_layer.is_empty() ? layer_find_or_add(layer_base(0), StringName("#anonymous" + itos(anonymous_layers++))) : layer_path(layer_base(0), p_layer);
 	}
 	for (int r : p_sheet->top_level) {
 		walk_rule(p_sheet, r, p_origin, 0);
@@ -3540,6 +3547,11 @@ void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, Cascade
 }
 
 // ---- @layer, @scope ----
+
+int StyleEngine::Impl::layer_base(int p_parent) {
+	// A confined mod's `@layer` names are its own, so `@layer b, a;` in one does not reorder the game's layers (task 829).
+	return p_parent == 0 && current_confine != StringName() ? layer_find_or_add(0, StringName("#mod-" + String(current_confine))) : p_parent;
+}
 
 int StyleEngine::Impl::layer_find_or_add(int p_parent, const StringName &p_name) {
 	for (int c : layer_nodes[p_parent].children) {
@@ -3759,7 +3771,9 @@ void StyleEngine::Impl::rebuild_index() {
 			}
 		}
 		for (const StyleSheetEntry &e : sheets) {
+			current_confine = e.confine_tag;
 			register_sheet(e.sheet, e.origin, e.in_layer, e.layer, &e.declare_layers, &e.import_rules);
+			current_confine = StringName();
 		}
 		compute_layer_ranks();
 		finalize_rule_index(ix.rules, quirks_mode);
@@ -3803,7 +3817,7 @@ void StyleEngine::Impl::drop_shared_index() {
 // when it changes), taken whole (no layer, no @import condition) and nothing besides them is in the index but the user-agent sheet.
 bool StyleEngine::Impl::author_index_cacheable() const {
 	for (const StyleSheetEntry &e : sheets) {
-		if (!e.sheet || e.sheet->revision == 0 || e.sheet->source_path.is_empty() || e.in_layer || !e.declare_layers.is_empty() || !e.import_rules.is_empty()) {
+		if (!e.sheet || e.sheet->revision == 0 || e.sheet->source_path.is_empty() || e.confine_tag != StringName() || e.in_layer || !e.declare_layers.is_empty() || !e.import_rules.is_empty()) {
 			return false;
 		}
 	}
@@ -4595,6 +4609,58 @@ static bool author_styled_control(const Dom &p_dom, NodeId p_node, const Cascade
 	return kind == TEXT && author(CSS_PROP_BOX_SHADOW);
 }
 
+// Whether p_node is, or is inside, a confined mod's element with the tag p_tag.
+static bool inside_component(const Dom &p_dom, NodeId p_node, const StringName &p_tag) {
+	for (NodeId n = p_node; n != INVALID_NODE; n = p_dom.get(n).parent) {
+		const Node &node = p_dom.get(n);
+		if (node.tag == p_tag && (node.mod_box || node.inert)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The properties a confined mod's own sheet may set on its component's element (task 829): those that change what is in its box and
+// how big the box is, none that move it, stack it over its neighbours or paint outside it. A list of what is allowed, so a
+// property added later is not until it is put here.
+static bool mod_host_longhand(const char *p_name) {
+	static const char *const exact[] = { "display", "width", "height", "inline-size", "block-size", "box-sizing", "aspect-ratio", "color", "cursor", "opacity", "visibility", "line-height", "letter-spacing", "word-spacing", "white-space", "white-space-collapse", "word-break", "overflow-wrap", "hyphens", "tab-size", "direction", "writing-mode", "vertical-align", "row-gap", "column-gap", "column-count", "column-width", "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis", "align-items", "align-content", "align-self", "justify-items", "justify-content", "justify-self", "quotes", "color-scheme", "accent-color", "caret-color", "user-select", "pointer-events" };
+	static const char *const prefixes[] = { "min-", "max-", "padding", "border", "background", "font", "text-", "overflow-", "grid-template", "grid-auto", "list-style", "column-rule", "scrollbar-" };
+	for (const char *name : exact) {
+		if (strcmp(p_name, name) == 0) {
+			return true;
+		}
+	}
+	if (strcmp(p_name, "border-image-outset") == 0) {
+		return false;
+	}
+	for (const char *prefix : prefixes) {
+		if (strncmp(p_name, prefix, strlen(prefix)) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool mod_may_set_on_host(uint16_t p_prop) {
+	if (p_prop == CSS_PROP_CUSTOM) {
+		return true;
+	}
+	if (p_prop >= CSS_PROP_COUNT) {
+		return false;
+	}
+	const CssPropertyInfo &info = css_property_table[p_prop];
+	if (!css_is_shorthand((CssProp)p_prop)) {
+		return mod_host_longhand(info.name);
+	}
+	for (int i = 0; i < info.longhand_count; i++) { // (one with a var(), expanded later)
+		if (!mod_host_longhand(css_property_table[css_shorthand_longhands[info.longhand_start + i]].name)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out, const ComputedStyle *p_parent, bool p_starting) {
 	// The native look of a control (rules with :-godot-native) is left out when its appearance is none, which only the other
 	// rules and the author can say: they go first, the native ones after.
@@ -4608,6 +4674,19 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 	each_match(*this, p_dom, p_node, p_pseudo, p_filter, [&](const IndexedSelector &s, const DeclSet &set, uint32_t p_distance) {
 		if (set.starting && !p_starting) {
 			return;
+		}
+		if (unlikely(set.confine_tag != StringName())) {
+			if (!inside_component(p_dom, p_node, set.confine_tag)) {
+				return; // a confined mod's rule reaching past its component (`:host ~ *`)
+			}
+			if (p_pseudo == PSEUDO_ELEMENT_NONE && p_dom.get(p_node).mod_box) {
+				for (const ExpandedDecl &d : set.decls) {
+					if (mod_may_set_on_host(d.prop)) {
+						consider(r_out, d, &set, s.specificity, false, p_distance);
+					}
+				}
+				return;
+			}
 		}
 		if (s.native_mask) {
 			native.push_back({ &s, &set, p_distance });
@@ -5037,6 +5116,16 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	}
 	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE && (p_dom.get(p_node).state & STATE_TOP_LAYER) && s.position != POSITION_ABSOLUTE && s.position != POSITION_FIXED) {
 		s.position = POSITION_ABSOLUTE; // An element in the top layer is positioned (Position 4, Top Layer).
+	}
+	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE && unlikely(p_dom.get(p_node).mod_box)) {
+		// A confined mod's component (task 829): paint and layout containment clip what is in it, hold its `position: fixed` and keep
+		// its z-index inside. An inline box cannot have them, nor can `display: contents` or a part of a table or ruby.
+		if (s.display == DISPLAY_INLINE) {
+			s.display = DISPLAY_INLINE_BLOCK;
+		} else if (s.display == DISPLAY_CONTENTS || (s.display >= DISPLAY_TABLE_ROW_GROUP && s.display != DISPLAY_TABLE_CAPTION)) {
+			s.display = DISPLAY_BLOCK;
+		}
+		s.contain |= CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT;
 	}
 	if (is_root && s.scheme_dark && !cr.winners[CSS_PROP_COLOR].decl) {
 		s.color = Color(1, 1, 1, 1); // the initial `color` is CanvasText, which a dark scheme makes white
@@ -6558,7 +6647,7 @@ struct StyleUpdate {
 		old_root_fs = I.root_font_size;
 		kw = 3;
 		share_key = 0;
-		shareable = parent_style && !I.has_attr_function && !(dom.get(child).state & STATE_TOP_LAYER) && dom.get(child).tag != body_tag(); // its position is forced; a body has no sibling to share with (task 738: its donor was a second 6 KB copy)
+		shareable = parent_style && !I.has_attr_function && !(dom.get(child).state & STATE_TOP_LAYER) && !dom.get(child).mod_box && dom.get(child).tag != body_tag(); // its position is forced; a body has no sibling to share with (task 738: its donor was a second 6 KB copy)
 		if (parent_style && dom.get(parent_node).tag == SNAME("select") && !dom.get(parent_node).internal) {
 			static const StringName option_tag("option"), optgroup_tag("optgroup");
 			const StringName &ct = dom.get(child).tag;
