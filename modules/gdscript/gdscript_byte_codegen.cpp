@@ -1414,9 +1414,10 @@ void GDScriptByteCodeGenerator::write_call_async(const Address &p_target, const 
 }
 
 void GDScriptByteCodeGenerator::write_call_gdscript_utility(const Address &p_target, const StringName &p_function, const Vector<Address> &p_arguments) {
-	// Safe mode: the function is named in the source, so whether it is on the list is known here.
+	// Safe mode: the function is named in the source, so whether it is on the list is known here. `range` may make a lot
+	// and `convert` may make a RID of an object: their arguments are looked at when they run.
 	append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_GDSCRIPT_UTILITY, 1 + p_arguments.size(),
-			safe_offset && GDScriptSafeMode::is_allowed_gdscript_utility(p_function) && p_function != SNAME("range"));
+			safe_offset && GDScriptSafeMode::is_allowed_gdscript_utility(p_function) && p_function != SNAME("range") && p_function != SNAME("convert"));
 	GDScriptUtilityFunctions::FunctionPtr gds_function = GDScriptUtilityFunctions::get_function(p_function);
 	for (int i = 0; i < p_arguments.size(); i++) {
 		append(p_arguments[i]);
@@ -1723,8 +1724,10 @@ void GDScriptByteCodeGenerator::write_construct(const Address &p_target, Variant
 		arg_types.push_back(p_arguments[i].type.builtin_type);
 	}
 	// Safe mode: `Object()` is refused, and so are `Callable(object, "name")` and `Signal(object, "name")`, which would
-	// name anything. The type is in the source, so this is known here.
-	const bool safe_proven = safe_offset && p_type != Variant::OBJECT &&
+	// name anything. A typed `Array` or `Dictionary` may be one of RIDs, which is looked at when it runs. The type is in
+	// the source, so this is known here.
+	const bool typed_container = (p_type == Variant::ARRAY && p_arguments.size() == 4) || (p_type == Variant::DICTIONARY && p_arguments.size() == 7);
+	const bool safe_proven = safe_offset && p_type != Variant::OBJECT && !typed_container &&
 			!((p_type == Variant::CALLABLE || p_type == Variant::SIGNAL) && p_arguments.size() > 1);
 	if (all_have_type && (!safe_offset || (safe_proven && GDScriptSafeMode::is_plain_value_type(p_type)))) {
 		int valid_constructor = -1;

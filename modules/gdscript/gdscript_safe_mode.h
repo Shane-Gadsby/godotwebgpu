@@ -82,6 +82,18 @@ class GDScriptSafeMode {
 public:
 	static constexpr int MAX_DEPTH = 200;
 	static constexpr int64_t DEFAULT_BUDGET = 10'000'000;
+	// Compiling: the longest source, the deepest nesting of brackets and blocks the parser takes, the deepest tree the
+	// rest of the compiler is given (`a + a + ...` makes one level a term), the sum of the depths of the initialisers
+	// of a file's constants and variables (which the analyzer may follow one into the next) and its inner classes.
+	static constexpr int64_t MAX_SOURCE_LENGTH = 1024 * 1024;
+	static constexpr int MAX_NESTING = 128;
+	static constexpr int MAX_TREE_DEPTH = 512;
+	static constexpr int MAX_INITIALIZER_DEPTHS = 4096;
+	static constexpr int MAX_CLASSES = 256;
+	// Elements that comparing, hashing, printing and copying containers may visit between two looks at the clock
+	// (`Variant::walk_left`), and in all of compiling one file. Containers that share their elements take exponential
+	// time, inside one engine operation, which nothing else can stop.
+	static constexpr int64_t WALK_LIMIT = 4 * 1024 * 1024;
 
 	enum Result {
 		ALLOW,

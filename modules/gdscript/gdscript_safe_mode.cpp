@@ -177,6 +177,11 @@ struct SyntaxCheck {
 	HashSet<StringName> functions;
 	HashSet<StringName> classes;
 	bool collecting = true;
+	int depth = 0;
+	int deepest = 0; // Since the last reset.
+	int64_t initializer_depths = 0;
+	int class_count = 0;
+	bool too_deep = false;
 
 	SyntaxCheck(List<Pair<int, String>> &p_errors) :
 			errors(p_errors) {}
@@ -207,6 +212,11 @@ struct SyntaxCheck {
 			return;
 		}
 		const StringName &name = p_id->name;
+		if (name == "RID") {
+			// An object turned into a RID runs its `get_rid`, unchecked, and a RID is of no use to a safe script.
+			refuse(p_id, R"("RID" is not available.)");
+			return;
+		}
 		if (!_is_world_name(name)) {
 			// `Object` is a type a variable may have (see `type()`), not a value: `Object.new()`.
 			if (declared.has(name) || (_is_allowed_builtin_type_name(name) && name != "Object") ||
@@ -269,7 +279,30 @@ struct SyntaxCheck {
 		node(p_function->body);
 	}
 
+	void add_initializer_depth(const Parser::Node *p_node) {
+		if (collecting) {
+			return;
+		}
+		const int64_t before = initializer_depths;
+		initializer_depths += deepest - depth;
+		if (before <= GDScriptSafeMode::MAX_INITIALIZER_DEPTHS && initializer_depths > GDScriptSafeMode::MAX_INITIALIZER_DEPTHS) {
+			refuse(p_node, "the constants and variables of this script are too many or nested too deeply.");
+		}
+	}
+
+	void initializer(const Parser::ExpressionNode *p_value) {
+		if (p_value == nullptr) {
+			return;
+		}
+		deepest = depth;
+		node(p_value);
+		add_initializer_depth(p_value);
+	}
+
 	void class_node(const Parser::ClassNode *p_class, bool p_root) {
+		if (!collecting && !p_root && ++class_count == GDScriptSafeMode::MAX_CLASSES + 1) {
+			refuse(p_class, "too many inner classes.");
+		}
 		annotations(p_class);
 		if (p_root) {
 			if (p_class->identifier) {
@@ -311,10 +344,14 @@ struct SyntaxCheck {
 					break;
 				case Parser::ClassNode::Member::CONSTANT:
 					annotations(member.constant);
-					assignable(member.constant);
+					declare(member.constant->identifier);
+					type(member.constant->datatype_specifier);
+					initializer(member.constant->initializer);
 					break;
 				case Parser::ClassNode::Member::VARIABLE:
+					deepest = depth;
 					variable(member.variable);
+					add_initializer_depth(member.variable);
 					break;
 				case Parser::ClassNode::Member::FUNCTION:
 					annotations(member.function);
@@ -335,12 +372,12 @@ struct SyntaxCheck {
 					declare(member.m_enum->identifier);
 					for (const Parser::EnumNode::Value &V : member.m_enum->values) {
 						declare(V.identifier);
-						node(V.custom_value);
+						initializer(V.custom_value);
 					}
 					break;
 				case Parser::ClassNode::Member::ENUM_VALUE:
 					declare(member.enum_value.identifier);
-					node(member.enum_value.custom_value);
+					initializer(member.enum_value.custom_value);
 					break;
 				case Parser::ClassNode::Member::GROUP:
 					annotation(member.annotation);
@@ -398,16 +435,30 @@ struct SyntaxCheck {
 		if (functions.has(name) || _is_allowed_utility(name)) {
 			return;
 		}
-		if (_is_allowed_builtin_type_name(name) && name != "Callable" && name != "Signal" && name != "Object") {
+		if (_is_allowed_builtin_type_name(name) && name != "Callable" && name != "Signal" && name != "Object" && name != "RID") {
 			return;
 		}
 		refuse(p_call, vformat(R"(the function "%s" is not available.)", name));
 	}
 
+	// Every walk of the tree from here on recurses once a level, so the depth is bounded before the analyzer sees it.
 	void node(const Parser::Node *p_node) {
-		if (p_node == nullptr) {
+		if (p_node == nullptr || too_deep) {
 			return;
 		}
+		if (depth >= GDScriptSafeMode::MAX_TREE_DEPTH) {
+			// Said in both passes' place: the first one stops here too.
+			too_deep = true;
+			errors.push_back(Pair<int, String>(p_node->start_line, "Safe mode: nested too deeply."));
+			return;
+		}
+		depth++;
+		deepest = MAX(deepest, depth);
+		visit(p_node);
+		depth--;
+	}
+
+	void visit(const Parser::Node *p_node) {
 		if (p_node->is_expression()) {
 			annotations(p_node);
 		}
@@ -616,6 +667,18 @@ static void _stop_entry() {
 	GDScriptSafeMode::budget.reported = true;
 }
 
+static const char *const WALK_REFUSED = "Safe mode: a container is too large to compare, hash, print or copy (containers that hold each other many times over?).";
+
+// The walk ran out: refused once, and the entry is stopped.
+static GDScriptSafeMode::Result _walk_refused(String &r_error) {
+	Variant::walk_cut = false;
+	Variant::walk_left = GDScriptSafeMode::WALK_LIMIT;
+	_strike();
+	_stop_entry();
+	r_error = WALK_REFUSED;
+	return GDScriptSafeMode::REFUSE;
+}
+
 bool GDScriptSafeMode::over_time() {
 	Budget &b = budget;
 	if (b.guard == nullptr || (++b.calls & 15) != 0) {
@@ -640,6 +703,10 @@ void GDScriptSafeMode::Entry::_start(int64_t p_budget, GDScriptSafeGuard *p_guar
 		outer = memnew(Budget(b));
 	}
 	started = true;
+	if (b.depth == 0) {
+		Variant::walk_cut = false;
+	}
+	Variant::walk_left = WALK_LIMIT;
 	b.guard = p_guard;
 	b.reported = false;
 	b.allocated = 0;
@@ -660,6 +727,15 @@ void GDScriptSafeMode::Entry::_start(int64_t p_budget, GDScriptSafeGuard *p_guar
 
 void GDScriptSafeMode::Entry::_leave() {
 	Budget &b = budget;
+	// A walk that ran out with no instruction after it to say so.
+	if (unlikely(Variant::walk_cut)) {
+		Variant::walk_cut = false;
+		_strike();
+		ERR_PRINT(WALK_REFUSED);
+	}
+	if (outer == nullptr) {
+		Variant::walk_left = INT64_MAX;
+	}
 	uint64_t used = 0;
 	if (b.guard != nullptr) {
 		used = OS::get_singleton()->get_ticks_usec() - b.start_usec;
@@ -699,6 +775,16 @@ bool GDScriptSafeMode::refill() {
 	Budget &b = budget;
 	if (b.left <= 0) {
 		return false;
+	}
+	if (unlikely(Variant::walk_cut)) {
+		// A walk gave up with no checked instruction after it: the loops and calls end here.
+		String error;
+		_walk_refused(error);
+		ERR_PRINT(error);
+		return false;
+	}
+	if (b.guard != nullptr) {
+		Variant::walk_left = WALK_LIMIT; // The clock is looked at here, so the walks start over.
 	}
 	if (b.guard != nullptr) {
 		const uint64_t now = OS::get_singleton()->get_ticks_usec();
@@ -945,6 +1031,11 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 		return REFUSE;
 	};
 
+	// A walk of containers gave up (`Variant::walk_left`): what it answered is wrong, so the function ends here.
+	if (unlikely(Variant::walk_cut)) {
+		return _walk_refused(r_error);
+	}
+
 	// Instructions that cannot reach anything: control flow, assignment, type checks and plain construction.
 	if (is_plain_opcode(p_opcode)) {
 		return ALLOW;
@@ -1088,6 +1179,12 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 			return ALLOW;
 		}
 		case GDScriptFunction::OPCODE_CALL_GDSCRIPT_UTILITY: {
+			// `convert(object, TYPE_RID)` runs the object's `get_rid`, unchecked.
+			if (p_gds_utilities[rest[2]] == GDScriptUtilityFunctions::get_function("convert") && rest[1] == 2 && argument(0)->get_type() == Variant::OBJECT && argument(1)->get_type() == Variant::INT && int64_t(*argument(1)) == Variant::RID) {
+				_strike();
+				r_error = "Safe mode: an object cannot be turned into a RID.";
+				return REFUSE;
+			}
 			static const char *allowed[] = { "convert", "char", "ord", "range", "Color8", "len", "is_instance_of" };
 			const GDScriptUtilityFunctions::FunctionPtr function = p_gds_utilities[rest[2]];
 			for (const char *E : allowed) {
@@ -1122,6 +1219,17 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 				_strike();
 				r_error = vformat("Safe mode: \"%s()\" is not available.", Variant::get_type_name(type));
 				return REFUSE;
+			}
+			// A typed `Array` or `Dictionary` of RIDs would turn the objects put in it into RIDs (their `get_rid`).
+			if ((type == Variant::ARRAY && argc == 4) || (type == Variant::DICTIONARY && argc == 7)) {
+				for (int i = 1; i < argc; i += 3) {
+					const Variant *element = argument(i);
+					if (element->get_type() == Variant::INT && int64_t(*element) == Variant::RID) {
+						_strike();
+						r_error = "Safe mode: containers of RIDs are not available.";
+						return REFUSE;
+					}
+				}
 			}
 			return ALLOW;
 		}
