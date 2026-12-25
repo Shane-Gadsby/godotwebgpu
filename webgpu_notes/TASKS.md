@@ -69,6 +69,23 @@ sanitiser editors included, and drafted release `main-41def1729690f515f19130b4a4
 files the work board had committed, and #21 failed the GCC sanitiser editor's link because SCU never compiled the
 update-check test (§4.46, §3 traps 74 and 75).
 
+### WebGL 2 overhaul, after the `pre-webgl-overhaul` tag (25 December 2026)
+
+The tag (`d2d0b614418`) marks the tree before the Compatibility renderer overhaul (review: board doc
+`webgl2-first-principles-review-2026-12-25`, cards under board task 830). Merged since, nothing pushed:
+
+- **Train 1:** renderer choice by what the machine does well (§4.421), parallel shader compiling in web builds (§4.422), dual
+  paraboloid omni shadows drawn as cubes (§4.423), eight small bugs (§4.424), warnings for ignored settings (§4.425).
+- **Train 2:** shadow defaults (§4.426), sampler objects (§4.427), no unused depth or effect buffers (§4.428), present without
+  extra canvas copies (§4.429), unchanged frames not drawn (§4.430), instanced runs of one mesh (§4.431), per-frame fixed costs
+  (§4.432), and the two fixes after the merge (§4.433).
+- **Defaults that changed:** `rendering/gl_compatibility/skip_unchanged_frames.web` is on; shadow settings a project has not
+  changed are lighter on web Compatibility (2048 atlases, Hard filter); shaders compile in parallel on the web where the
+  browser can; builds without threads no longer use `preserveDrawingBuffer`.
+- **Caveat (831):** page JavaScript that reads the canvas outside the engine's frame (`canvas.toDataURL()`, `drawImage()`)
+  may read it blank. WebGL 2 export templates need rebuilding.
+- Left open: §2.95.
+
 ### Verified tiers
 
 | tier | result | when / where |
@@ -8831,6 +8848,15 @@ owner wants them (they are project-wide now); the web export of the importance p
 - Upstream commits left for the next full sync: `d8486336e84`, `4343bcc57e1`, script editor changes, completion and GDScript compiler commits (from task 810)
 - A windowed editor aborting when it imports a CSV whose header cells are not locales is probably an engine bug, not chased (from dialogue-merge)
 
+### 2.95 WebGL 2 overhaul: left open after trains 1 and 2 `OPEN` *(board task 830)*
+
+- **940:** single holds of the main thread during the parallel warm-up reach 0.6 s with 16 programs in flight (§4.422).
+- **941:** a viewport rendering direct to screen is upside down in Compatibility, and natively is never presented (§4.429).
+- **942:** `image_rendering_nearest` in the HTML UI pixel tier passes in a full Compatibility run and fails alone (order
+  dependent); the train 2 check was 287/288 for it.
+- **842's surface pointer precheck is untimed:** it builds and `gl_draw_runs` is 9/9 (bq 2190), but its effect on the CPU
+  cost of a scene where nothing merges has not been measured (§4.431).
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
@@ -10422,6 +10448,14 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 299. **One rule in the built-in style sheet can cost every view memory.** The media menus' `@starting-style` rules made each view's first styled element build and keep an 18 KB cascade. When a per-view figure looks too big, trace the live allocations by stack (LD_PRELOAD, unstripped relink) instead of guessing. *(December 2026, task 923)*
 300. **A `bq run` job has no sound server, so Firefox audio checks fail there.** The queue's runner gives a job without `audio: true` `PULSE_SERVER=unix:/nonexistent` and `PIPEWIRE_REMOTE=none`. Firefox's AudioContext then stays `suspended`, and the scene smoketest's `audio_parity` fails `audio_clock_running` while Chrome, with a clock of its own, passes. `bq run` has no flag for it: submit audio tiers with `bq submit` and a job file with `"audio": true`, and `export PULSE_SINK=claude_silent` in the script. *(December 2026, the end-of-batch run before pre-webgl-overhaul)*
 301. **`local_ci.sh` in a pool worktree has no `node_modules` but web_audio's.** It installs Playwright only there, so the fog and Forward+ matrix self-tests fail with `ERR_MODULE_NOT_FOUND` and the run stops before the browser stages. Link each `webgpu_tests/*/node_modules` from the main tree, or run `npm ci` in each folder, before the run; `--no-rebuild` also skips the exports, so the baked tier then refuses a stale `export_baked`, and `run_forward_plus.mjs --baked` needs `WEBGPU_REAL_GPU=1` or it skips. *(December 2026, the same run)*
+
+302. **In a web build without `preserveDrawingBuffer`, any draw with the canvas bound presents a cleared canvas**, rasterizer discard included. Transform feedback (particles, skeletons, blend shapes) must bind another framebuffer (`TextureStorage::get_feedback_fbo()`), or a frame that only simulated shows black. *(December 2026, task 831)*
+303. **A GL sampler object on a unit overrides the filter and repeat of the texture bound there.** GL code in `drivers/gles3` must go through the taken-over `glBindTexture` (any file that includes `config.h`), bind a material or canvas texture with `gl_bind()`, and keep `gl_set_filter()` for uploads and the renderer's own passes. This also ends trap 283 for materials: a second filter is now a sampler bind. *(December 2026, task 859)*
+304. **The GCC native build does not see clang's `-Winconsistent-missing-override`.** One method marked `override` in a class that marks no other passed the `werror` editor and failed every web template. Build a web template under `werror` after changing a class declaration that the web compiles. *(December 2026, task 833)*
+305. **A test that counts per frame must turn off `rendering/gl_compatibility/skip_unchanged_frames.web`.** A still scene draws nothing, so expected copies count 0 and checks that expect 0 pass for the wrong reason. *(December 2026, `gl_buffers`)*
+306. **A headed-Chrome tier run through `bq` needs `xvfb-run` inside the job**, not around the `bq` call: the job has no display of its own. *(December 2026, WebGL trains)*
+307. **`git rerere` replays conflict resolutions recorded in other worktrees**: `rerere.enabled` is on and every worktree shares `.git/rr-cache`. After a merge that says it used a previous resolution, read the result and build it before committing. *(December 2026, WebGL trains)*
+308. **ANGLE on Vulkan does not expose `KHR_parallel_shader_compile`.** A runner that forces it can only skip a parallel compile test, which is how the web detection stayed inside `#ifdef ANDROID_ENABLED` unnoticed. `web_shader_warmup` now defaults to ANGLE on OpenGL, and its numbers do not compare with older Vulkan ones. *(December 2026, task 851)*
 
 ## 4. Archive: completed work
 
@@ -17664,6 +17698,84 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 - `html_ui/debug/keep_source_spans` (default true, read when a view is made; the editor's views always keep them). "Text the parser made, so `{{ }}` binds" was read off the span and is now `Node::from_markup`. A view of 401 elements: 1,527,269 to 1,509,637 bytes (about 44 bytes an element, 1.2%; editor build, x86-64).
 - `html_ui_release_devtools` now defaults to off; `build-linux.sh` does not pass it, and `link_test` / `web_link_test` skip on a template without it. Web release template (`threads=no dlink_enabled=yes`, no LTO) saves 164,997 bytes zipped and 483,886 of wasm, about a quarter of the 0.65 MB / 2.0 MB recorded for 655 (why was not looked into).
+
+### 4.421 836: Choose the renderer by what the machine can do well (December 2026) *(board task 836)*
+
+- Was: WebGL 2 drawn on the CPU (SwiftShader, llvmpipe) got no tag or console line; the context asked for no GPU, so a two-GPU laptop could get the integrated one; a fallback export that lost its WebGPU device left a dead page; a project could not send a WebGPU-capable machine to WebGL 2.
+- `Engine.probeWebGL2` sets the `web_software_gl` feature tag and prints one line; export option `html/power_preference` (`config.powerPreference`) goes to every adapter request and context; `config.onChooseRenderer(adapter)` may answer `'webgl'`; a lost device reloads the page once into WebGL 2 unless `onWebGPUDeviceLost` returns `false`.
+- Test: new scenarios in `web_renderer_modes/run.sh` (they fail with the old templates); `*WebExport*` 12 cases; Closure build clean. No frame time change meant, none timed.
+- Left out: the shell's device-lost overlay still shows for the second before the reload; no "first frame never arrives" watchdog; loss of only the render thread worker's device does not reload.
+
+### 4.422 851: Parallel shader compiling never switched on in a web build (December 2026) *(board task 851)*
+
+- The web detection of `KHR_parallel_shader_compile` in `drivers/gles3/storage/config.cpp` was nested in `#ifdef ANDROID_ENABLED`, so the warm-up (board task 382) compiled one program at a time. Now its own `#ifdef WEB_ENABLED` block; the warm-up summary prints programs in flight and the longest hold.
+- Media job 2156 (GTX 1080, 10 pairs): first frame 9495 to 5542 ms (-41.7%, -42.2 to -41.2); warm-up -45.5% (85 programs) and -50.0% (139). Longest main-thread hold got worse: 312 to 362 ms and 310 to 572 ms (task 940, §2.95).
+- Test: `web_shader_warmup/run_browser.mjs --expect-parallel` (§3 trap 308). Firefox and Safari not tried. Only exports with "compile shaders while loading" are affected.
+
+### 4.423 867: Dual paraboloid omni shadows in Compatibility (December 2026) *(board task 867)*
+
+- GLES3 allocates a cube map for every omni light and has no paraboloid pass, yet culled two: llvmpipe showed no shadow, the RTX 4080 darkened a side of the floor (10.7% of the picture off native Vulkan), Chrome WebGL 2 the whole floor (41.8%).
+- `light_omni_get_shadow_mode()` answers cube; `OmniLight3D` warns; `cube_to_dp.glsl` deleted. Six shadow passes a redraw, not two. The `ERR_FAIL_MSG` branch in `_render_shadow_pass` is unreachable and was left to keep merges small. Test: `omni_dual_paraboloid/run.sh`.
+
+### 4.424 907: Eight small Compatibility bugs (December 2026) *(board task 907)*
+
+- `PREMUL_ALPHA_FACTOR` define misspelt; triangle arrays with bones drew nothing and leaked (now drawn unskinned); 2D blend shapes normalised positions; unshaded debug draw with two reflection probes; compressed `Texture3D` (now decompressed, about four times the memory); RGBA16 without `EXT_texture_norm16` (now RGBAH); compressed `Texture2DArray` on the web uploaded the heap from address 0 (now `glTexStorage3D`); no screen copy after a small `BackBufferCopy`.
+- Test: `gl_bugs/` (`run.sh`, `run_web.mjs`): on the old build six fail natively, all eight on the web.
+
+### 4.425 885: Settings the Compatibility renderer ignores (December 2026) *(board task 885)*
+
+- One warning a process for FSR sharpness, texture mipmap bias, a viewport anisotropy level other than the project's, debanding and variable rate shading (screen-space AA, TAA, 2D MSAA and the upscalers already warned). New `RenderingServer.is_dof_blur_supported()` and `is_ssr_supported()`. Class notes corrected. Test: `compat_ignored_settings/run.sh`. Nothing timed.
+- The docs site's list of what Compatibility lacks changes as later cards land (870 ambient occlusion, 872 fog, 874 material settings, 894 glow, 895 anti-aliasing and debanding, 896 upscaling, anisotropy, particles, `CompositorEffect` warning): check the page when they merge.
+
+### 4.426 863: Shadow defaults for Compatibility on the web (December 2026) *(board task 863)*
+
+- The lighter shadow defaults are `.mobile` overrides and the web never reports `mobile`, so WebGL 2 took 4096 atlases and the 5-tap filter. `RenderingServer::get_shadow_setting()` now resolves an unchanged setting (with no `.web` override) to 2048 or Hard, in web Compatibility only. The directional atlas is clamped to `GL_MAX_TEXTURE_SIZE` everywhere. A value set to the engine default is not saved, so it counts as unchanged: keep 4096 with a `.web` override.
+- Counts (sun + 2 omni): shadow maps 38 to 9.5 MiB, texels cleared a frame with one omni light moving 19.9 M to 5.0 M. Media job 2178 (8 pairs): scene G GPU frame -3.8% (-6.3 to -1.2), fixture GPU frame -6.7%, shadow passes -8.2%; frame time unchanged (CPU bound).
+- Tests: `test_shadow_defaults.cpp`, `web_shadow_defaults/run.sh`. Look accepted by the user. Not measured on a phone.
+
+### 4.427 859: Sampler objects in the Compatibility renderer (December 2026) *(board task 859)*
+
+- GL keeps filter and repeat on the texture, so one texture read with two hints got only the last, and two materials that disagreed rewrote it at every switch. `drivers/gles3/gl_samplers.h`: the first use sets the texture object, a differing use binds a sampler (§3 trap 303). The task 825 special case is gone.
+- `glTexParameter` a frame: 2D two materials 102 to 2, 3D 30 to 10, both 130 to 10. Media job 2182 (5 pairs, 2000 sprites alternating filters): CPU 7.446 to 5.333 ms (-28.9%, -33.0 to -24.5), frame 24.48 to 17.8 ms (-27.1%); one-filter control unclear.
+- Tests: `gl_samplers/run.sh` (16 of 38 fail without the change). Left: anisotropy is still read once at start-up; a texture uploaded every frame is still set twice; `image_rendering_nearest` in `tolerances_gl_compatibility.json` `_known` reported STALE (see task 942).
+
+### 4.428 880: No depth buffer, depth copy or effect target that nothing reads (December 2026) *(board task 880)*
+
+- Every render target had a full-size depth-stencil texture, depth was blitted or resolved every frame with only XR reading it, and glow, light shaft and camera finish buffers outlived their effect. `render_target_ensure_depth()` / `release_depth()` and the reference-counted `effects/scratch_buffers.{h,cpp}`. The screen and depth back buffer stays once made.
+- WebGL 2 at 1920x1080: 2D with three SubViewports 23.19 to 14.20 MB; glow 41.28 to 32.99; MSAA 4x + glow 107.64 to 99.34; two sizes with sharpening 4 allocations a frame to 0. All 15 modes byte-identical.
+- Media job 2188 (GTX 1080, WebGL 2, 3840x2160, uncapped, 9 pairs): geometric mean 1.724 to 1.522 ms (-11.6%, -12.1 to -11.1); plain 3D level; glow -12.9%; MSAA 4x + glow -20.8%. The card's clock was not steady.
+- Test: `gl_buffers/run.sh` (15 checks fail without the change). Not tried: XR, Android MSAA in tile memory, Firefox, Safari, a phone.
+
+### 4.429 831: The WebGL 2 frame presented without extra canvas copies (December 2026) *(board task 831)*
+
+- Was: explicit swap control emulated with an offscreen framebuffer, plus `preserveDrawingBuffer` and a canvas depth buffer. Builds without threads drop all of it (threaded builds unchanged); direct-to-screen viewports draw 3D into buffers of their own; transform feedback binds a 1x1 framebuffer (§3 trap 302).
+- A steady 2D frame: blits 1 to 0, `getParameter` 1 to 0, framebuffer binds 5 to 2. Chrome GPU memory 121 to 101 MB at 1080p, 316 to 234 MB at 4K. Media job 2172 (3840x2160, 10 pairs): frame 3.627 to 2.903 ms (-20.1%, -20.5 to -19.8), light -31.3%, heavy -7.1%.
+- Test: `web_present/run.sh` (Chrome and Firefox). Not checked: Safari, a threaded build, a skinned mesh in an otherwise idle frame. Direct to screen is now shown but upside down (task 941).
+
+### 4.430 833: No drawing or presenting of an unchanged frame (December 2026) *(board task 833)*
+
+- New setting `rendering/gl_compatibility/skip_unchanged_frames` (off; `.web` on). `Main::iteration()` calls `RenderingServer::draw_if_changed()`; no sleep is added; not in the editor. `frame_pre_draw` fires every frame and `TIME` keeps counting. An incremental sky now asks for further frames until filtered.
+- Not caught: viewports feeding each other with nothing else changing, and JavaScript drawing into the canvas (both in the class reference).
+- Media job 2160 (10 pairs, idle scenes): Chrome CPU 908 to 70 ms/s (2D) and 971 to 70 (3D board), 803 draw calls to 0, GPU share to 0. Under Xvfb each present is copied on the CPU, so a real display saves less CPU.
+- Test: `web_idle_frames/run.sh`. Physics interpolation and XR have no test.
+
+### 4.431 842: Runs of one mesh drawn as one instanced draw (December 2026) *(board task 842)*
+
+- `_build_draw_runs()` in `rasterizer_scene_gles3.cpp` joins consecutive elements that differ only in transform (depth, colour, transparent and shadow passes). Not MultiMesh, particles, skinned, blended or lightmapped meshes, additive passes, shaders reading `INSTANCE_ID` or the model matrix in fragment or light code, or instances with different lights, probes, scale or instance uniforms.
+- 200 meshes of 3 kinds: draw calls 920 to 28, GL calls 2103 to 672. Media job 2157 (2000 meshes, 10 pairs), shared: WebGL 2 render CPU 4.23 to 1.19 ms (-73.1%), native CPU -60.6%, GPU -69.4%. Unique (nothing merges): web unclear, native CPU +2.5%, GPU +1.5%. A surface pointer precheck added afterwards is untimed (§2.95).
+- Test: `gl_draw_runs/run.sh`. For task 839: `DrawRun`, `draw_runs` and `_is_same_draw_run()` are what to extend; sorting by mirroring and non-uniform scale would lengthen runs.
+
+### 4.432 841: Small fixed costs of every frame in Compatibility (December 2026) *(board task 841)*
+
+- Element buffer binds cached per vertex array (web), screen copy without blending, timestamps only while capturing, area light tables and the tone map block only when needed, glow and back buffer state reused, per-frame containers made members or `LocalVector`s.
+- `gl_perf/frame_costs.sh`: GL calls a frame 1815 to 1534 (element binds 242 to 1); native heap allocations 102.3 to 74.5. Media job 2189 (10 pairs): web CPU -1.1%, native CPU -1.1%, GPU -1.3%, all unclear; nothing slower.
+- Left to others: copy and post effect filters (samplers), the second `invalidate()`, `glFinish()` without a swap, clear after the depth pre-pass, settings that do nothing, dead surface fields, MAT-20, XR post framebuffers, one light block for three.
+
+### 4.433 Train 2 fixes after the merge (December 2026) *(board tasks 831, 833, 880)*
+
+- `b83dca6a93c`: `advance_time()` was the only `override` in `rasterizer_gles3.h`, which failed the web template under `werror` (§3 trap 304). Without threads `GL.resizeOffscreenFramebuffer` is no longer linked since 831, and `_updateGL()` called it on every canvas resize, so the page threw and stopped drawing (found by task 832); the call is now guarded.
+- `595922fed05`: the `gl_buffers` project turns `skip_unchanged_frames.web` off (§3 trap 305).
+- Merge check (bq 2200, 2208, 2220): editor `werror`, unit 3294/3294, `doc_xml`, both web templates with `werror`, the train's tiers, pixel `gl_compatibility` 287/288 (task 942), `pixel_web` WebGL 2 and WebGPU 14/14.
 
 ## 5. References: retired docs
 
