@@ -651,6 +651,8 @@ private:
 
 	void _clear_render_target(RenderTarget *rt);
 	void _update_render_target_color(RenderTarget *rt);
+	static void _render_target_create_depth(RenderTarget *rt);
+	static void _render_target_attach_depth(RenderTarget *rt);
 	void _update_render_target_velocity(RenderTarget *rt);
 	void _create_render_target_backbuffer(RenderTarget *rt);
 	void _render_target_allocate_sdf(RenderTarget *rt);
@@ -962,6 +964,10 @@ public:
 	// internal format, read back as the render target's own texture is. p_tex_id stays the caller's.
 	void render_target_copy_texture_set(RID p_texture, GLuint p_tex_id, RID p_render_target);
 	GLuint render_target_get_depth(RID p_render_target) const;
+	// Makes and attaches the depth buffer, for 3D drawn straight into the render target (2D has no use for one).
+	void render_target_ensure_depth(RID p_render_target);
+	// Frees it again when the 3D moves to internal buffers. Returns true when something was freed.
+	bool render_target_release_depth(RID p_render_target);
 	bool render_target_get_depth_has_stencil(RID p_render_target) const;
 	void render_target_set_reattach_textures(RID p_render_target, bool p_reattach_textures) const;
 	bool render_target_is_reattach_textures(RID p_render_target) const;
