@@ -4090,6 +4090,53 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				mesh_storage->mesh_surface_get_vertex_arrays_and_format(mesh_surface, vertex_input_mask, p_pass_mode == PASS_MODE_MOTION_VECTORS, vertex_array_gl);
 			}
 
+			// MultiMesh and particles: a vertex array of the surface with the instance buffers attached.
+			bool instance_buffers_ready = false;
+			if (inst->instance_count > 0) {
+				const bool is_particles = inst->flags_cache & INSTANCE_DATA_FLAG_PARTICLES;
+				const bool motion_vectors = p_pass_mode == PASS_MODE_MOTION_VECTORS;
+				GLuint instance_buffer = 0;
+				GLuint prev_instance_buffer = 0;
+				uint32_t stride = 0;
+				if (is_particles) {
+					instance_buffer = particles_storage->particles_get_gl_buffer(inst->data->base);
+					stride = 16; // 12 bytes for instance transform and 4 bytes for packed color and custom.
+				} else {
+					instance_buffer = mesh_storage->multimesh_get_gl_buffer(inst->data->base);
+					stride = mesh_storage->multimesh_get_stride(inst->data->base);
+				}
+				if (motion_vectors && instance_buffer != 0) {
+					prev_instance_buffer = is_particles ? particles_storage->particles_get_prev_gl_buffer(inst->data->base) : mesh_storage->multimesh_get_prev_gl_buffer(inst->data->base);
+					if (prev_instance_buffer != 0) {
+						const uint64_t last_change = is_particles ? particles_storage->particles_get_last_change(inst->data->base) : mesh_storage->multimesh_get_last_change(inst->data->base);
+						if (last_change != RSG::rasterizer->get_frame_number()) {
+							prev_instance_buffer = instance_buffer;
+						}
+					}
+				}
+				// Not set up yet (nothing is drawn then).
+				instance_buffers_ready = instance_buffer != 0 && (!motion_vectors || prev_instance_buffer != 0);
+				if (instance_buffers_ready) {
+					bool uses_format_2d = inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D;
+					bool has_color_or_custom_data = (inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR) || (inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA);
+					GLuint instanced_vertex_array = mesh_storage->mesh_surface_get_instanced_vertex_array(mesh_surface, vertex_input_mask, motion_vectors, vertex_array_gl, instance_buffer, prev_instance_buffer, stride, uses_format_2d, has_color_or_custom_data);
+					if (instanced_vertex_array != prev_vertex_array_gl) {
+						glBindVertexArray(instanced_vertex_array);
+						prev_vertex_array_gl = instanced_vertex_array;
+						prev_index_array_gl = 0;
+					}
+					vertex_array_gl = instanced_vertex_array;
+					if (!has_color_or_custom_data) {
+						// Instance color 1.0 and custom data 0.0, packed as half floats. Not part of the vertex array.
+						const GLuint white = (uint32_t(Math::make_half_float(1.0f)) << 16) | Math::make_half_float(1.0f);
+						glVertexAttribI4ui(15, white, white, 0, 0);
+						if (motion_vectors) {
+							glVertexAttribI4ui(21, white, white, 0, 0);
+						}
+					}
+				}
+			}
+
 			index_array_gl = mesh_storage->mesh_surface_get_index_buffer(mesh_surface, surf->lod_index);
 
 			if (prev_vertex_array_gl != vertex_array_gl) {
@@ -4585,57 +4632,8 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 			if (inst->instance_count > 0) {
 				// Using MultiMesh or Particles.
-				// Bind instance buffers.
-
-				GLuint instance_buffer = 0;
-				uint32_t stride = 0;
-				if (inst->flags_cache & INSTANCE_DATA_FLAG_PARTICLES) {
-					instance_buffer = particles_storage->particles_get_gl_buffer(inst->data->base);
-					stride = 16; // 12 bytes for instance transform and 4 bytes for packed color and custom.
-				} else {
-					instance_buffer = mesh_storage->multimesh_get_gl_buffer(inst->data->base);
-					stride = mesh_storage->multimesh_get_stride(inst->data->base);
-				}
-
-				if (instance_buffer == 0) {
-					// Instance buffer not initialized yet. Skip rendering for now.
+				if (!instance_buffers_ready) {
 					break;
-				}
-
-				bool uses_format_2d = inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D;
-				bool has_color_or_custom_data = (inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR) || (inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA);
-				// Current data multimesh vertex attrib data begins at index 12.
-				mesh_storage->multimesh_vertex_attrib_setup(instance_buffer, stride, uses_format_2d, has_color_or_custom_data, 12);
-
-				if (p_pass_mode == PASS_MODE_MOTION_VECTORS) {
-					GLuint prev_instance_buffer = 0;
-					if (inst->flags_cache & INSTANCE_DATA_FLAG_PARTICLES) {
-						prev_instance_buffer = particles_storage->particles_get_prev_gl_buffer(inst->data->base);
-					} else {
-						prev_instance_buffer = mesh_storage->multimesh_get_prev_gl_buffer(inst->data->base);
-					}
-
-					if (prev_instance_buffer == 0) {
-						break;
-					}
-
-					GLuint secondary_instance_buffer = 0;
-					if (inst->flags_cache & INSTANCE_DATA_FLAG_PARTICLES) {
-						if (particles_storage->particles_get_last_change(inst->data->base) == RSG::rasterizer->get_frame_number()) {
-							secondary_instance_buffer = prev_instance_buffer;
-						} else {
-							secondary_instance_buffer = instance_buffer;
-						}
-					} else {
-						if (mesh_storage->multimesh_get_last_change(inst->data->base) == RSG::rasterizer->get_frame_number()) {
-							secondary_instance_buffer = prev_instance_buffer;
-						} else {
-							secondary_instance_buffer = instance_buffer;
-						}
-					}
-
-					// Previous data multimesh vertex attrib data begins at index 18.
-					mesh_storage->multimesh_vertex_attrib_setup(secondary_instance_buffer, stride, uses_format_2d, has_color_or_custom_data, 18);
 				}
 
 				if (use_wireframe) {
@@ -4680,7 +4678,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				}
 			}
 
-			if (inst->instance_count > 0 || run) {
+			if (run) {
 				glDisableVertexAttribArray(12);
 				glDisableVertexAttribArray(13);
 				glDisableVertexAttribArray(14);
