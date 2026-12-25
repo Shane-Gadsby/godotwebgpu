@@ -665,6 +665,31 @@ private:
 	void _texture_set_swizzle(Texture *p_texture, Image::Format p_real_format);
 	Vector<Ref<Image>> _texture_3d_read_framebuffer(Texture *p_texture) const;
 
+	/* 2D readback without glGetTexImage */
+
+	const Texture *_texture_2d_read_source(RID p_texture, const Texture *p_fallback) const;
+	void _texture_2d_read_rgba8(const Texture *p_texture, uint8_t *r_pixels) const;
+	Ref<Image> _texture_2d_image_from_rgba8(const Vector<uint8_t> &p_data, const Size2i &p_size, Image::Format p_format, bool p_mipmaps, const String &p_path) const;
+
+#ifdef WEB_ENABLED
+	// texture_2d_get_async(): the pixels wait in a pack buffer until the fence says the GPU has written them. Collected
+	// oldest first, so requests complete in the order they were made.
+	struct Readback {
+		RID texture;
+		Callable callback;
+		GLuint buffer = 0;
+		GLsync fence = nullptr; // Null: there is nothing to read, the callback gets null.
+		Size2i size;
+		Image::Format format = Image::FORMAT_RGBA8;
+		bool mipmaps = false;
+		String path;
+	};
+	LocalVector<Readback> readbacks;
+	SafeNumeric<uint32_t> readback_count; // Read from the main thread.
+
+	void _free_readback(const Readback &p_readback) const;
+#endif // WEB_ENABLED
+
 	struct RenderTargetSDF {
 		CanvasSdfShaderGLES3 shader;
 		RID shader_version;
@@ -760,6 +785,10 @@ public:
 
 	virtual Ref<Image> texture_2d_get(RID p_texture) const override;
 	virtual void texture_2d_get_async(RID p_texture, const Callable &p_callback) override;
+#ifdef WEB_ENABLED
+	virtual void texture_readbacks_poll() override;
+	virtual bool texture_readbacks_pending() const override { return readback_count.get() > 0; }
+#endif // WEB_ENABLED
 	virtual Ref<Image> texture_2d_layer_get(RID p_texture, int p_layer) const override;
 	virtual Vector<Ref<Image>> texture_3d_get(RID p_texture) const override;
 

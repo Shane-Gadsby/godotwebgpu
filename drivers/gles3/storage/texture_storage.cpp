@@ -293,6 +293,11 @@ TextureStorage::TextureStorage() {
 }
 
 TextureStorage::~TextureStorage() {
+#ifdef WEB_ENABLED
+	for (const Readback &readback : readbacks) {
+		_free_readback(readback);
+	}
+#endif // WEB_ENABLED
 	free_decal_data();
 
 	GLSamplers::release_all();
@@ -1596,8 +1601,155 @@ void TextureStorage::texture_3d_placeholder_initialize(RID p_texture) {
 }
 
 void TextureStorage::texture_2d_get_async(RID p_texture, const Callable &p_callback) {
+#ifdef WEB_ENABLED
+	Readback readback;
+	readback.callback = p_callback;
+
+	const Texture *texture = texture_owner.get_or_null(p_texture);
+	if (texture) {
+		const Texture *source = _texture_2d_read_source(p_texture, texture);
+		readback.texture = p_texture;
+		readback.size = Size2i(source->alloc_width, source->alloc_height);
+		readback.format = source->format;
+		readback.mipmaps = source->mipmaps > 1;
+		readback.path = source->path;
+
+		glGenBuffers(1, &readback.buffer);
+		glBindBuffer(GL_PIXEL_PACK_BUFFER, readback.buffer);
+		glBufferData(GL_PIXEL_PACK_BUFFER, Image::get_image_data_size(readback.size.x, readback.size.y, Image::FORMAT_RGBA8, false), nullptr, GL_STREAM_READ);
+		_texture_2d_read_rgba8(source, nullptr); // Into the pack buffer: does not wait for the GPU.
+		glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+		readback.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+		glFlush();
+	} else if (readbacks.is_empty()) {
+		p_callback.call_deferred(Ref<Image>());
+		return;
+	}
+
+	readbacks.push_back(readback);
+	readback_count.increment();
+#else
 	// OpenGL reads back synchronously; the callback is still deferred, so it runs at the same point as on RenderingDevice.
 	p_callback.call_deferred(owns_texture(p_texture) ? texture_2d_get(p_texture) : Ref<Image>());
+#endif // WEB_ENABLED
+}
+
+#ifdef WEB_ENABLED
+void TextureStorage::_free_readback(const Readback &p_readback) const {
+	if (p_readback.fence) {
+		glDeleteSync(p_readback.fence);
+		glDeleteBuffers(1, &p_readback.buffer);
+	}
+}
+
+void TextureStorage::texture_readbacks_poll() {
+	while (!readbacks.is_empty()) {
+		const Readback &readback = readbacks[0];
+		Ref<Image> image;
+		if (readback.fence) {
+			// A timeout of zero only: WebGL does not allow the main thread to wait.
+			const GLenum status = glClientWaitSync(readback.fence, 0, 0);
+			if (status == GL_TIMEOUT_EXPIRED) {
+				break;
+			}
+			// Null for a texture freed meanwhile, and for a lost context (GL_WAIT_FAILED).
+			if (status != GL_WAIT_FAILED && owns_texture(readback.texture)) {
+				Vector<uint8_t> data;
+				data.resize(Image::get_image_data_size(readback.size.x, readback.size.y, Image::FORMAT_RGBA8, false));
+				glBindBuffer(GL_PIXEL_PACK_BUFFER, readback.buffer);
+				godot_webgl2_glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0, data.size(), data.ptrw());
+				glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+				image = _texture_2d_image_from_rgba8(data, readback.size, readback.format, readback.mipmaps, readback.path);
+			}
+			_free_readback(readback);
+		}
+		readback.callback.call_deferred(image);
+		readbacks.remove_at(0);
+		readback_count.decrement();
+	}
+}
+#endif // WEB_ENABLED
+
+const Texture *TextureStorage::_texture_2d_read_source(RID p_texture, const Texture *p_fallback) const {
+#ifdef WEB_ENABLED
+	// A viewport's texture is a proxy: take the render target's own record, which has its framebuffer's current size.
+	const Texture *texture = get_texture(p_texture);
+	if (texture && texture->is_render_target) {
+		return texture;
+	}
+#endif // WEB_ENABLED
+	return p_fallback;
+}
+
+// Writes p_texture's pixels as RGBA8 to r_pixels, or, with a pack buffer bound, to the buffer (r_pixels null).
+void TextureStorage::_texture_2d_read_rgba8(const Texture *p_texture, uint8_t *r_pixels) const {
+#ifdef WEB_ENABLED
+	// An RGBA8 (transparent) render target already has a framebuffer to read from. The others are drawn into RGBA8 first:
+	// reading 10 bit colors as bytes cuts the low bits off instead of rounding, HDR (float) cannot be read as bytes, and an
+	// overridden or multiview color is not simply the framebuffer's attachment.
+	const RenderTarget *rt = p_texture->is_render_target ? p_texture->render_target : nullptr;
+	if (rt && rt->fbo != 0 && rt->fbo != system_fbo && rt->color == p_texture->tex_id && rt->overridden.color.is_null() && rt->view_count == 1 && rt->color_internal_format == GL_RGBA8) {
+		glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
+		glReadPixels(0, 0, p_texture->alloc_width, p_texture->alloc_height, GL_RGBA, GL_UNSIGNED_BYTE, r_pixels);
+		glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+		return;
+	}
+#endif // WEB_ENABLED
+
+	GLuint temp_framebuffer;
+	glGenFramebuffers(1, &temp_framebuffer);
+
+	GLuint temp_color_texture;
+	glGenTextures(1, &temp_color_texture);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, temp_framebuffer);
+
+	glBindTexture(GL_TEXTURE_2D, temp_color_texture);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, p_texture->alloc_width, p_texture->alloc_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, temp_color_texture, 0);
+
+	glDepthMask(GL_FALSE);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_CULL_FACE);
+	glDisable(GL_BLEND);
+	glDisable(GL_SCISSOR_TEST);
+	glDepthFunc(GL_GEQUAL);
+	glColorMask(1, 1, 1, 1);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, p_texture->tex_id);
+
+	glViewport(0, 0, p_texture->alloc_width, p_texture->alloc_height);
+	glClearColor(0.0, 0.0, 0.0, 0.0);
+	glClear(GL_COLOR_BUFFER_BIT);
+
+	CopyEffects::get_singleton()->copy_to_rect(Rect2i(0, 0, 1.0, 1.0));
+
+	glReadPixels(0, 0, p_texture->alloc_width, p_texture->alloc_height, GL_RGBA, GL_UNSIGNED_BYTE, r_pixels);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+	glDeleteTextures(1, &temp_color_texture);
+	glDeleteFramebuffers(1, &temp_framebuffer);
+}
+
+Ref<Image> TextureStorage::_texture_2d_image_from_rgba8(const Vector<uint8_t> &p_data, const Size2i &p_size, Image::Format p_format, bool p_mipmaps, const String &p_path) const {
+	Ref<Image> image = Image::create_from_data(p_size.x, p_size.y, false, Image::FORMAT_RGBA8, p_data);
+	if (image->is_empty()) {
+		const String path_str = p_path.is_empty() ? String("with no path") : vformat("with path '%s'", p_path);
+		ERR_FAIL_V_MSG(Ref<Image>(), vformat("Texture %s has no data.", path_str));
+	}
+
+	if (p_format != Image::FORMAT_RGBA8 && !Image::is_format_compressed(p_format)) {
+		image->convert(p_format);
+	}
+
+	if (p_mipmaps) {
+		image->generate_mipmaps();
+	}
+
+	return image;
 }
 
 Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
@@ -1656,65 +1808,14 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 #endif // GL_API_ENABLED
 #ifdef GLES_API_ENABLED
 	if (!RasterizerUtilGLES3::is_gles_over_gl()) {
-		Vector<uint8_t> data;
-
 		// On web and mobile we always read an RGBA8 image with no mipmaps.
-		int64_t data_size = Image::get_image_data_size(texture->alloc_width, texture->alloc_height, Image::FORMAT_RGBA8, false);
-
-		data.resize(data_size * 2); // Add some memory at the end, just in case for buggy drivers.
-		uint8_t *w = data.ptrw();
-
-		GLuint temp_framebuffer;
-		glGenFramebuffers(1, &temp_framebuffer);
-
-		GLuint temp_color_texture;
-		glGenTextures(1, &temp_color_texture);
-
-		glBindFramebuffer(GL_FRAMEBUFFER, temp_framebuffer);
-
-		glBindTexture(GL_TEXTURE_2D, temp_color_texture);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, texture->alloc_width, texture->alloc_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, temp_color_texture, 0);
-
-		glDepthMask(GL_FALSE);
-		glDisable(GL_DEPTH_TEST);
-		glDisable(GL_CULL_FACE);
-		glDisable(GL_BLEND);
-		glDepthFunc(GL_GEQUAL);
-		glColorMask(1, 1, 1, 1);
-		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_2D, texture->tex_id);
-
-		glViewport(0, 0, texture->alloc_width, texture->alloc_height);
-		glClearColor(0.0, 0.0, 0.0, 0.0);
-		glClear(GL_COLOR_BUFFER_BIT);
-
-		CopyEffects::get_singleton()->copy_to_rect(Rect2i(0, 0, 1.0, 1.0));
-
-		glReadPixels(0, 0, texture->alloc_width, texture->alloc_height, GL_RGBA, GL_UNSIGNED_BYTE, &w[0]);
-
-		glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
-		glDeleteTextures(1, &temp_color_texture);
-		glDeleteFramebuffers(1, &temp_framebuffer);
-
-		data.resize(data_size);
-
-		ERR_FAIL_COND_V(data.is_empty(), Ref<Image>());
-		image = Image::create_from_data(texture->alloc_width, texture->alloc_height, false, Image::FORMAT_RGBA8, data);
-		if (image->is_empty()) {
-			const String &path_str = texture->path.is_empty() ? "with no path" : vformat("with path '%s'", texture->path);
-			ERR_FAIL_V_MSG(Ref<Image>(), vformat("Texture %s has no data.", path_str));
-		}
-
-		if (texture->format != Image::FORMAT_RGBA8 && !Image::is_format_compressed(texture->format)) {
-			image->convert(texture->format);
-		}
-
-		if (texture->mipmaps > 1) {
-			image->generate_mipmaps();
+		const Texture *source = _texture_2d_read_source(p_texture, texture);
+		Vector<uint8_t> data;
+		data.resize(Image::get_image_data_size(source->alloc_width, source->alloc_height, Image::FORMAT_RGBA8, false));
+		_texture_2d_read_rgba8(source, data.ptrw());
+		image = _texture_2d_image_from_rgba8(data, Size2i(source->alloc_width, source->alloc_height), source->format, source->mipmaps > 1, source->path);
+		if (image.is_null()) {
+			return Ref<Image>();
 		}
 	}
 #endif // GLES_API_ENABLED

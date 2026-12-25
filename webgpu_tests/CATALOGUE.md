@@ -267,6 +267,11 @@ webgpu_tests/lighting_2d/run_all.sh [--web] [editor binary]
 webgpu_tests/gl_bugs/run.sh [editor binary]
 xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_bugs/run_web.mjs [--template <zip>]
 
+# Texture read-back in the WebGL 2 web build (task 881): get_image_async() through a pack buffer and a fence (no readPixels to client memory),
+# byte for byte the same as get_image(), arriving on a screen where nothing changes, a transparent viewport read without a scratch draw. After a
+# change to GLES3 texture readback or to draw_if_changed. --bench times 1920x1080 reads every frame (media-bench only):
+xvfb-run -a -s "-screen 0 1920x1080x24" node webgpu_tests/gl_readback/run_web.mjs [--template <zip>]
+
 # Compatibility material and global shader parameters (task 858): each kind of parameter changed one at a time and read back as pixels, the global
 # storage grown past its first 1,024 slots, and no memory cost for an unused larger buffer_size. After a change to the GLES3 material storage.
 # The web run counts the uniform bytes uploaded a frame (4 a changed float) and the global texture's size:
