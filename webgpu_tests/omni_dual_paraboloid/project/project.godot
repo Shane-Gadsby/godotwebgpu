@@ -1,0 +1,18 @@
+; An OmniLight3D with dual paraboloid shadows over a floor and four boxes (webgpu_tests/omni_dual_paraboloid/run.sh).
+
+config_version=5
+
+[application]
+
+config/name="omni dual paraboloid"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=400
+window/size/viewport_height=300
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+renderer/rendering_method.web="gl_compatibility"

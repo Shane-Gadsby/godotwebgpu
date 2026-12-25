@@ -401,6 +401,12 @@ webgpu_tests/release_preflight.sh --task <board id>
 ./webgpu_tests/local_ci.sh --dev-mode       # build with dev_mode=yes (werror), as CI does
 ./webgpu_tests/local_ci.sh --on-desktop     # open the test browsers on your display (default on Linux: its own Xvfb)
 ./webgpu_tests/local_ci.sh --no-real-gpu    # skip the real-GPU tiers (on by default when Vulkan lists a GPU)
+
+# OmniLight3D dual paraboloid shadows in the Compatibility renderer, which draws them as cube shadows (task 867): the shadow is there, no
+# error, and the shadowed pixels match native Vulkan's (Forward+ reference; Mobile and Compatibility within 1% of the picture). --web adds
+# the WebGL 2 export in headed Chrome. Under Xvfb on the real card, ~1 min:
+webgpu_tests/omni_dual_paraboloid/run.sh
+webgpu_tests/omni_dual_paraboloid/run.sh --web bin/godot.web.template_release.wasm32.nothreads.dlink.webgl.zip
 ```
 
 `local_ci.sh` builds the editor, the two dlink web templates (the nothreads one a compile check only; the threaded one is what WebRTC's `threads_dlink` variant loads) and the **non-dlink nothreads** one, which with the editor is the pair the scene smoketest exports with. It re-exports every scene from them before testing, so a green run reflects the working tree. It sources `$EMSDK_ENV` (default `~/emsdk/emsdk_env.sh`) itself when `emcc` is not on `PATH`.
