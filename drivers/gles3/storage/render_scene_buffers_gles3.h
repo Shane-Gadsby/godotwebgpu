@@ -84,6 +84,8 @@ public:
 
 	FBDEF backbuffer3d; // our back buffer
 
+	FBDEF ssao_depth; // the depth pre-pass of multisampled render buffers, resolved for SSAO
+
 	// Buffers for our glow implementation
 	struct GLOW {
 		GLES3::Glow::Level levels[4];
@@ -92,6 +94,7 @@ public:
 	// Scratch buffers of the effects this viewport runs, null while they are off.
 	Ref<GLES3::ScratchBuffers> light_shafts_buffers;
 	Ref<GLES3::ScratchBuffers> camera_finish_buffers;
+	Ref<GLES3::ScratchBuffers> ssao_buffers;
 
 private:
 	void _check_render_buffers();
@@ -120,6 +123,10 @@ public:
 	void check_backbuffer(bool p_need_color, bool p_need_depth); // Check if we need to initialize our backbuffer.
 	void check_glow_buffers(); // Check if we need to initialize our glow buffers.
 	void clear_glow_buffers();
+
+	GLuint get_ssao_depth_buffer(); // Allocated on first use.
+	GLuint get_ssao_depth_fbo() const { return ssao_depth.fbo; }
+	void clear_ssao_depth_buffer();
 
 	GLuint get_render_fbo(int p_view = -1);
 	void attach_backbuffer_layer(uint32_t p_view);

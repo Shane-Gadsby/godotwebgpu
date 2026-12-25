@@ -13,11 +13,6 @@ USE_1D_LUT = false
 USE_CAMERA_LUT = false
 USE_COLOR_GRADING = false
 USE_CAMERA_EFFECTS = false
-USE_SSAO_ABYSS = false
-USE_SSAO_LOW = false
-USE_SSAO_MED = false
-USE_SSAO_HIGH = false
-USE_SSAO_MEGA = false
 USE_LIGHT_SHAFTS = false
 
 #[vertex]
@@ -144,29 +139,6 @@ vec3 apply_color_grading(vec3 color) {
 }
 #endif // USE_COLOR_GRADING
 
-#if defined(USE_SSAO_ABYSS) || defined(USE_SSAO_LOW) || defined(USE_SSAO_MED) || defined(USE_SSAO_HIGH) || defined(USE_SSAO_MEGA)
-#define USE_SOME_SSAO
-uniform float ssao_intensity;
-uniform float ssao_radius_frac;
-uniform vec2 ssao_prn_UV;
-#ifdef USE_MULTIVIEW
-// VR will have 2 depth buffers.
-uniform sampler2DArray depth_buffer_array; // texunit:3
-#else
-uniform sampler2D depth_buffer; // texunit:3
-#endif
-#if defined(USE_SSAO_ABYSS)
-// Use the tiny 2-sample version.
-#include "../s4ao_micro_inc.glsl"
-#elif defined(USE_SSAO_HIGH) || defined(USE_SSAO_MEGA)
-// Use the rings version for the higher qualities.
-#include "../s4ao_mega_inc.glsl"
-#else
-// Use the more generic NxN grid version.
-#include "../s4ao_inc.glsl"
-#endif
-#endif
-
 #ifdef USE_LIGHT_SHAFTS
 // Screen-space light shafts (GLES3::LightShafts), quarter resolution, in linear light times their buffer's encode scale.
 uniform sampler2D light_shafts_color; // texunit:6
@@ -231,13 +203,8 @@ void main() {
 
 	color.rgb = srgb_to_linear(color.rgb);
 
-#if defined(USE_SOME_SSAO)
-	// Putting SSAO after the conversion to linear color, though it might be better before the glow.
-	color.rgb *= s4ao(uv_interp); // The USE_SSAO_X controls the number of samples.
-#endif
-
 #ifdef USE_LIGHT_SHAFTS
-	// Scattered sunlight, in scene-linear light like the frame here; in the air in front of everything, so after SSAO.
+	// Scattered sunlight, in scene-linear light like the frame here; in the air in front of everything.
 	color.rgb += textureLod(light_shafts_color, lens_uv, 0.0).rgb * light_shafts_scale;
 #endif
 

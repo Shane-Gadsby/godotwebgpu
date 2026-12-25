@@ -663,7 +663,49 @@ void RenderSceneBuffersGLES3::free_render_buffer_data() {
 	_clear_back_buffers();
 	clear_glow_buffers();
 	light_shafts_buffers.unref();
+	ssao_buffers.unref();
+	clear_ssao_depth_buffer();
 	camera_finish_buffers.unref();
+}
+
+GLuint RenderSceneBuffersGLES3::get_ssao_depth_buffer() {
+	if (ssao_depth.depth != 0) {
+		return ssao_depth.depth;
+	}
+	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+
+	glActiveTexture(GL_TEXTURE0);
+	glGenTextures(1, &ssao_depth.depth);
+	glBindTexture(GL_TEXTURE_2D, ssao_depth.depth);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, internal_size.x, internal_size.y, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	GLES3::Utilities::get_singleton()->texture_allocated_data(ssao_depth.depth, internal_size.x * internal_size.y * 4, "SSAO depth texture");
+
+	glGenFramebuffers(1, &ssao_depth.fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, ssao_depth.fbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, ssao_depth.depth, 0);
+	GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+	if (status != GL_FRAMEBUFFER_COMPLETE) {
+		WARN_PRINT_ONCE("Could not create the SSAO depth buffer, status: " + texture_storage->get_framebuffer_error(status));
+		clear_ssao_depth_buffer();
+	}
+	return ssao_depth.depth;
+}
+
+void RenderSceneBuffersGLES3::clear_ssao_depth_buffer() {
+	if (ssao_depth.fbo != 0) {
+		glDeleteFramebuffers(1, &ssao_depth.fbo);
+		ssao_depth.fbo = 0;
+	}
+	if (ssao_depth.depth != 0) {
+		GLES3::Utilities::get_singleton()->texture_free_data(ssao_depth.depth);
+		ssao_depth.depth = 0;
+	}
 }
 
 void RenderSceneBuffersGLES3::attach_backbuffer_layer(uint32_t p_view) {
