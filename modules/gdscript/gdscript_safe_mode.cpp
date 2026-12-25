@@ -1294,15 +1294,8 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_guard(const GDScript *p_script,
 	if (script && _root_of(script) == _root_of(p_script)) {
 		r_cache[0].set(uint64_t(script->get_instance_id()));
 	} else {
+		// Any other answer: a class used as a value, or a stand-in for an object the game handed in.
 		r_cache[1].set(uint64_t(object->get_instance_id()));
-		// An object the game handed in. What it gives depends on the name (fixed here), on its script and on its
-		// engine class, so the answer holds for every object of that script and class that the game hands in. Whether
-		// an object was handed in is not remembered: the guard asks each time. Only where the object's engine class
-		// is the one its script names, which the guard can compare without keeping a name.
-		if (script && instance->get_language() == GDScriptLanguage::get_singleton() && !instance->is_placeholder() &&
-				script->native.is_valid() && object->get_class_name() == script->native->get_name()) {
-			r_cache[2].set(uint64_t(script->get_instance_id()));
-		}
 	}
 	return ALLOW;
 }

@@ -1126,8 +1126,8 @@ TEST_CASE("[Modules][GDScript][SafeMode] A remembered answer is not carried to a
 		}
 	}
 
-	// Objects the game handed in take turns at one place in the code: the script they share is remembered, and whether
-	// each one was handed in is asked every time.
+	// Objects the game handed in take turns at one place in the code: that one was let through says nothing of the next,
+	// even with the same script, and whether each one was handed in is asked every time.
 	{
 		Ref<RefCounted> third;
 		third.instantiate();

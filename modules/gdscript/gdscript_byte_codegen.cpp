@@ -240,7 +240,7 @@ void GDScriptByteCodeGenerator::append_safe_guard(GDScriptFunction::Opcode p_cod
 	append(flags);
 	append(function->_safe_guard_caches_count);
 	append(p_base);
-	function->_safe_guard_caches_count += 3;
+	function->_safe_guard_caches_count += 2;
 }
 
 // Whether the class a static variable instruction names (a constant) is a class of this file.
