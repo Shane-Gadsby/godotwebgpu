@@ -2995,6 +2995,8 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_async_compute_enabled", "enabled"), &RenderingServer::set_async_compute_enabled);
 	ClassDB::bind_method(D_METHOD("is_async_compute_enabled"), &RenderingServer::is_async_compute_enabled);
 	ClassDB::bind_method(D_METHOD("get_async_compute_statistics"), &RenderingServer::get_async_compute_statistics);
+	ClassDB::bind_method(D_METHOD("is_dof_blur_supported"), &RenderingServer::is_dof_blur_supported);
+	ClassDB::bind_method(D_METHOD("is_ssr_supported"), &RenderingServer::is_ssr_supported);
 	ClassDB::bind_method(D_METHOD("is_water_supported"), &RenderingServer::is_water_supported);
 	ClassDB::bind_method(D_METHOD("water_set_enabled", "enabled"), &RenderingServer::water_set_enabled);
 	ClassDB::bind_method(D_METHOD("water_is_enabled"), &RenderingServer::water_is_enabled);
@@ -4136,6 +4138,15 @@ Dictionary RenderingServer::get_async_compute_statistics() const {
 	stats["frames_split"] = 0;
 	stats["frames_total"] = 0;
 	return stats;
+}
+
+bool RenderingServer::is_dof_blur_supported() const {
+	const String method = OS::get_singleton()->get_current_rendering_method();
+	return method == "forward_plus" || method == "mobile";
+}
+
+bool RenderingServer::is_ssr_supported() const {
+	return OS::get_singleton()->get_current_rendering_method() == "forward_plus";
 }
 
 bool RenderingServer::is_water_supported() const {

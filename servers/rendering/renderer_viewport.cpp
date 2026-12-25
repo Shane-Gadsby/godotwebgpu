@@ -1676,6 +1676,10 @@ void RendererViewport::viewport_set_fsr_sharpness(RID p_viewport, float p_sharpn
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
 
+	if (!Math::is_equal_approx(p_sharpness, 0.2f) && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+		WARN_PRINT_ONCE_ED("FSR sharpness has no effect in the Compatibility renderer, which does not support FSR.");
+	}
+
 	viewport->fsr_sharpness = p_sharpness;
 	_configure_3d_render_buffers(viewport);
 }
@@ -1793,6 +1797,10 @@ void RendererViewport::viewport_set_texture_mipmap_bias(RID p_viewport, float p_
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
 
+	if (!Math::is_zero_approx(p_mipmap_bias) && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+		WARN_PRINT_ONCE_ED("Texture mipmap bias has no effect in the Compatibility renderer.");
+	}
+
 	viewport->texture_mipmap_bias = p_mipmap_bias;
 	_configure_3d_render_buffers(viewport);
 }
@@ -1800,6 +1808,11 @@ void RendererViewport::viewport_set_texture_mipmap_bias(RID p_viewport, float p_
 void RendererViewport::viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level) {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
+
+	// Compatibility reads the project setting once at start-up; a viewport given that level (the default) loses nothing.
+	if (viewport->anisotropic_filtering_level != p_anisotropic_filtering_level && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && int(p_anisotropic_filtering_level) != int(GLOBAL_GET("rendering/textures/default_filters/anisotropic_filtering_level"))) {
+		WARN_PRINT_ONCE_ED("The Compatibility renderer does not support a per-viewport or run-time anisotropic filtering level. It uses the rendering/textures/default_filters/anisotropic_filtering_level project setting as read at start-up.");
+	}
 
 	viewport->anisotropic_filtering_level = p_anisotropic_filtering_level;
 	_configure_3d_render_buffers(viewport);
@@ -2344,6 +2357,9 @@ void RendererViewport::viewport_set_use_debanding(RID p_viewport, bool p_use_deb
 	if (viewport->use_debanding == p_use_debanding) {
 		return;
 	}
+	if (p_use_debanding && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+		WARN_PRINT_ONCE_ED("Debanding has no effect in the Compatibility renderer.");
+	}
 	viewport->use_debanding = p_use_debanding;
 	RSG::texture_storage->render_target_set_use_debanding(viewport->render_target, p_use_debanding);
 	_configure_3d_render_buffers(viewport);
@@ -2543,6 +2559,10 @@ RID RendererViewport::viewport_find_from_screen_attachment(DisplayServerEnums::W
 void RendererViewport::viewport_set_vrs_mode(RID p_viewport, RSE::ViewportVRSMode p_mode) {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
+
+	if (p_mode != RSE::VIEWPORT_VRS_DISABLED && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+		WARN_PRINT_ONCE_ED("Variable rate shading has no effect in the Compatibility renderer.");
+	}
 
 	RSG::texture_storage->render_target_set_vrs_mode(viewport->render_target, p_mode);
 	_configure_3d_render_buffers(viewport);

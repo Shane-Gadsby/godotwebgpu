@@ -1262,6 +1262,10 @@ public:
 	void set_async_compute_enabled(bool p_enabled);
 	bool is_async_compute_enabled() const;
 	Dictionary get_async_compute_statistics() const;
+	// What Compatibility leaves out, for a game's settings menu: depth of field needs Forward+ or Mobile, screen-space
+	// reflections need Forward+.
+	bool is_dof_blur_supported() const;
+	bool is_ssr_supported() const;
 	// Water: the global switch and quality of every WaterSurface3D (modules/water). Not virtual: the module reads them
 	// each frame and rebuilds its simulation when they change. See webgpu_notes/TASKS.md section 2.79.
 	// True when the active renderer is Forward+ on a native desktop driver, i.e. when a WaterSurface3D can run its
