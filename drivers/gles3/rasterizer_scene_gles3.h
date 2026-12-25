@@ -174,7 +174,6 @@ private:
 	};
 
 	struct SceneGlobals {
-		RID shader_default_version;
 		RID default_material;
 		RID default_shader;
 		RID overdraw_material;

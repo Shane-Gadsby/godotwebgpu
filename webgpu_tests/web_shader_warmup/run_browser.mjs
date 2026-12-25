@@ -14,6 +14,10 @@
 //   [--expect-cheap-builds] implies --count-gl; fail (exit 1) when building a program asks more than the link status, sends
 //                           comments, keeps its shader objects, or builds the same pair of sources twice (board task 857;
 //                           export with STATE_VARIANTS=1 for the last to mean anything)
+//   [--expect-only-bound]   implies --count-gl; fail (exit 1) when a program is missing at a draw (the engine says it could
+//                           not bind one, or the page logs a GL error) or, in a variant without warm-up (off, base), when a
+//                           program is linked that no draw ever uses (board task 852). A warm-up list may hold programs the
+//                           run does not reach, so for on and on_extra only the count is printed
 import { execFileSync, spawn } from 'node:child_process';
 import { createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -40,7 +44,8 @@ if (BROWSER === 'chrome' && ANGLE === 'gl' && existsSync('/proc/driver/nvidia'))
 }
 const EXPECT_PARALLEL = args.includes('--expect-parallel');
 const EXPECT_CHEAP = args.includes('--expect-cheap-builds');
-const COUNT_GL = EXPECT_CHEAP || args.includes('--count-gl');
+const EXPECT_BOUND = args.includes('--expect-only-bound');
+const COUNT_GL = EXPECT_CHEAP || EXPECT_BOUND || args.includes('--count-gl');
 const TIMEOUT_MS = 180000;
 // Firefox's WebGL on Xvfb is Mesa's llvmpipe unless these find the card (they do not on every machine).
 const FF_PREFS = { 'webgl.enable-debug-renderer-info': true, ...(process.env.FF_GPU ? { 'gfx.x11-egl.force-enabled': true, 'webgl.force-enabled': true, 'gfx.webrender.all': true, 'webgl.enable-webgl2': true } : {}) };
@@ -158,6 +163,7 @@ async function runOnce(variant, record) {
 	const roots = browserRootPids(before);
 	const mem = processMemory(roots);
 	const glCounts = COUNT_GL ? await page.evaluate(() => window.__glCounts()) : null;
+	const neverDrawn = COUNT_GL ? await page.evaluate(() => window.__glNeverDrawn()) : null;
 	const gpuAfter = gpuMemoryMiB();
 	const jsHeap = BROWSER === 'chrome' ? await page.evaluate(() => (performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1)).catch(() => -1) : -1;
 	if (video) {
@@ -183,6 +189,7 @@ async function runOnce(variant, record) {
 	const out = { variant, browser: BROWSER, gl_renderer: renderer, wall_s: (Date.now() - t0) / 1000, mem_mib: mem, gpu_mib_delta: gpuAfter - gpuBefore, js_heap_mib: jsHeap, parallel_extension: parallelExtension };
 	if (glCounts) {
 		out.gl = glCounts;
+		out.never_drawn = neverDrawn;
 	}
 	const warmed = lines.map((l) => l.match(/\[ShaderWarmup\] Compiled \d+ shader programs in (\d+) ms/)).find(Boolean);
 	const overlap = lines.map((l) => l.match(/\[ShaderWarmup\] At most (\d+) programs compiling at once; longest hold of the main thread ([\d.]+) ms/)).find(Boolean);
@@ -206,6 +213,7 @@ async function runOnce(variant, record) {
 		out.steady_mean_ms = d.mean_ms;
 		out.steady_p95_ms = d.p95_ms;
 	}
+	out.bind_errors = lines.filter((l) => /unable to bind shader|compilation failed|linking failed|GL_INVALID|Condition "!spec" is true|useProgram: /.test(l)).slice(0, 8);
 	out.log = marks.warmup.filter((l) => !l.startsWith('RESULT') && !l.startsWith('STEADY')).slice(0, 8);
 	if (!result) {
 		out.error = 'no RESULT line';
@@ -221,6 +229,12 @@ for (let run = 0; run < RUNS; run++) {
 		all.push(o);
 		if (o.gl) {
 			console.log(`    gl ${o.variant} ${JSON.stringify(o.gl)}`);
+			console.log(`    ${o.never_drawn.length} of ${o.gl.linkProgram} programs never drawn with`);
+			if (run === 0) {
+				for (const name of o.never_drawn) {
+					console.log(`      never drawn: ${name}`);
+				}
+			}
 		}
 		const t = o.times ? o.times.length : 0;
 		console.log(`${BROWSER} ${variant.padEnd(9)} run ${run}: first frame ${o.first_frame_ms?.toFixed(0)} ms, hitches (>30 ms) ${o.hitches} (+${o.hitch_excess_ms?.toFixed(0)} ms), worst ${o.worst_ms?.toFixed(0)} ms, median ${o.median_ms?.toFixed(1)} ms, steady median ${o.steady_median_ms?.toFixed(2)} ms mean ${o.steady_mean_ms?.toFixed(2)} ms, mem gpu proc ${o.mem_mib.gpu} MiB, renderer ${o.mem_mib.renderer} MiB, total ${o.mem_mib.total} MiB, gpu delta ${o.gpu_mib_delta} MiB ${o.error || ''}`);
@@ -269,6 +283,24 @@ if (EXPECT_CHEAP) {
 			}
 		}
 		console.log(`${bad.length ? 'FAIL' : 'PASS'} cheap builds (${o.variant}): ${bad.join('; ') || `${g.linkProgram} programs`}`);
+		if (bad.length) {
+			process.exitCode = 1;
+		}
+	}
+}
+if (EXPECT_BOUND) {
+	for (const o of all) {
+		const bad = [];
+		if (!o.gl || !o.gl.linkProgram || o.error) {
+			bad.push('no programs counted');
+		} else {
+			bad.push(...o.bind_errors);
+			const warmed = o.variant.startsWith('on');
+			if (!warmed && o.never_drawn.length) {
+				bad.push(`${o.never_drawn.length} of ${o.gl.linkProgram} programs linked and never drawn with`);
+			}
+		}
+		console.log(`${bad.length ? 'FAIL' : 'PASS'} only bound programs (${o.variant}): ${bad.join('; ') || `${o.gl.linkProgram} linked, ${o.never_drawn.length} not drawn`}`);
 		if (bad.length) {
 			process.exitCode = 1;
 		}

@@ -858,33 +858,9 @@ void ShaderGLES3::_initialize_version(Version *p_version) {
 	if (use_cache && _load_from_cache(p_version)) {
 		return;
 	}
-	// Every variant is handed to the driver before the first result is read, so a driver that compiles in parallel (a
-	// browser does) works on all of them at once instead of one after another.
-	LocalVector<Version::Specialization> specs;
-	specs.resize(variant_count);
-	for (int i = 0; i < variant_count; i++) {
-		_compile_begin(specs[i], i, p_version, specialization_default_mask);
-	}
-	programs->variants.reserve(variant_count);
-#ifdef WEB_ENABLED
-	// On the web the first read of a program waits for the browser's compile (tens of milliseconds for a class of shaders,
-	// with the main thread idle). Nothing is read here: each program stays `pending` until `_version_bind_shader()` (or a
-	// uniform lookup) needs it, so the compiles run in the GPU process in the meantime.
-	for (int i = 0; i < variant_count; i++) {
-		programs->variants.push_back(AHashMap<uint64_t, Version::Specialization>());
-		programs->variants[i].insert(specialization_default_mask, specs[i]);
-	}
-	return;
-#else
-	for (int i = 0; i < variant_count; i++) {
-		programs->variants.push_back(AHashMap<uint64_t, Version::Specialization>());
-		_compile_finish(specs[i], i, p_version, specialization_default_mask);
-		programs->variants[i].insert(specialization_default_mask, specs[i]);
-	}
-#endif
-	if (use_cache) {
-		_mark_cache_dirty(p_version);
-	}
+	// Only the tables: a program is built when a pass first binds it, or when `version_initialize()` or the warm-up asks
+	// for that very one. Building every variant at the default specialization here made programs no pass ever bound.
+	programs->variants.resize(variant_count);
 }
 
 void ShaderGLES3::version_set_code(RID p_version, const HashMap<String, String> &p_code, const String &p_uniforms, const String &p_vertex_globals, const String &p_fragment_globals, const Vector<String> &p_custom_defines, const LocalVector<ShaderGLES3::TextureUniformData> &p_texture_uniforms, bool p_initialize) {
@@ -918,18 +894,42 @@ void ShaderGLES3::version_set_code(RID p_version, const HashMap<String, String> 
 	}
 }
 
-void ShaderGLES3::version_begin_compile(RID p_version) {
+void ShaderGLES3::version_begin_compile(RID p_version, int p_variant, uint64_t p_specialization) {
 #ifdef WEB_ENABLED
+	ERR_FAIL_INDEX(p_variant, variant_count);
 	Version *version = version_owner.get_or_null(p_version);
 	ERR_FAIL_NULL(version);
 	_initialize_version(version);
+	AHashMap<uint64_t, Version::Specialization> &variant = version->programs->variants[p_variant];
+	if (variant.has(p_specialization)) {
+		return;
+	}
+	// Nothing is read here: the program stays `pending` until `_version_bind_shader()` (or a uniform lookup) needs it, so
+	// it compiles in the browser's GPU process while the engine goes on with its start-up.
+	Version::Specialization spec;
+	_compile_begin(spec, p_variant, version, p_specialization);
+	variant.insert(p_specialization, spec);
 #endif
 }
 
 void ShaderGLES3::version_initialize(RID p_version, int p_variant, uint64_t p_specialization) {
 #ifdef WEB_ENABLED
-	version_begin_compile(p_version);
+	version_begin_compile(p_version, p_variant, p_specialization);
 #else
+	ERR_FAIL_INDEX(p_variant, variant_count);
+	Version *version = version_owner.get_or_null(p_version);
+	ERR_FAIL_NULL(version);
+	_initialize_version(version);
+	AHashMap<uint64_t, Version::Specialization> &variant = version->programs->variants[p_variant];
+	if (!variant.has(p_specialization)) {
+		// Built here rather than by the bind, which would count it as a program the warm-up missed.
+		Version::Specialization spec;
+		_compile_specialization(spec, p_variant, version, p_specialization);
+		variant.insert(p_specialization, spec);
+		if (shader_cache_dir_valid) {
+			_mark_cache_dirty(version);
+		}
+	}
 	_version_bind_shader(p_version, p_variant, p_specialization);
 #endif
 }

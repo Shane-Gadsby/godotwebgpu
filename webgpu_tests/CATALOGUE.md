@@ -53,6 +53,9 @@ OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_sh
 # What building a program costs in WebGL calls (task 857: one status query, no comments in the source, shader objects let
 # go, one program for materials that differ only in render state). Counts only, not for timing:
 STATE_VARIANTS=1 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off,on,on_extra --runs 1 --expect-cheap-builds
+# Only the programs a pass binds are built (task 852): no draw is without its program, and without the warm-up no program is
+# linked that no draw uses. Counts only:
+OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off,on --runs 1 --expect-only-bound
 
 # Shadow defaults of the Compatibility renderer on the web (board task 863): exports a shadowed scene with a WebGL 2
 # template (defaults, hand-set values, .web overrides) and reads atlas sizes and the PCF filter from the page's GL calls.

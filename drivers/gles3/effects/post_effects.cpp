@@ -47,7 +47,6 @@ PostEffects::PostEffects() {
 
 	post.shader.initialize();
 	post.shader_version = post.shader.version_create();
-	post.shader.version_initialize(post.shader_version, PostShaderGLES3::MODE_DEFAULT);
 
 	{ // Screen Triangle.
 		glGenBuffers(1, &screen_triangle);
