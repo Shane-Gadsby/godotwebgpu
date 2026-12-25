@@ -60,6 +60,16 @@ private:
 		float custom[2];
 	};
 
+#ifndef WEB_ENABLED
+	// Native view depth order: the instance records themselves are sorted, in a mapped buffer.
+	struct ParticlesViewSort {
+		Vector3 z_dir;
+		bool operator()(const ParticleInstanceData3D &p_a, const ParticleInstanceData3D &p_b) const {
+			return z_dir.dot(Vector3(p_a.xform[3], p_a.xform[7], p_a.xform[11])) < z_dir.dot(Vector3(p_b.xform[3], p_b.xform[7], p_b.xform[11]));
+		}
+	};
+
+#endif // !WEB_ENABLED
 	// A particle's depth along the view axis. Sorting these leaves the particles themselves where they are.
 	struct ParticleSortKey {
 		float depth;
@@ -222,7 +232,16 @@ private:
 		uint32_t source_per_row = 0;
 		bool source_stale = true; // The process buffer has moved on since it was copied.
 
-		// View depth order. The positions come back a frame or more later, see `PositionReadback`.
+#ifndef WEB_ENABLED
+		// Native view depth order. Mapping a buffer costs little on desktop GL, so it sorts a copy of the instance data there:
+		// each update copies what was last written into `last_frame_buffer`, and the one before is sorted and drawn.
+		GLuint last_frame_buffer = 0;
+		bool last_frame_buffer_filled = false;
+		GLuint sort_buffer = 0; // Two frames old.
+		bool sort_buffer_filled = false;
+
+#endif // !WEB_ENABLED
+	   // View depth order on the web. The positions come back a frame or more later, see `PositionReadback`.
 		LocalVector<float> sort_positions; // The newest that arrived, three a particle.
 		uint64_t sort_positions_version = 0;
 		GLuint sort_index_buffer = 0; // The order to draw in, from `sort_positions` and `sorted_axis`.
@@ -271,9 +290,14 @@ private:
 	void _particles_update_instance_buffer(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
 	bool _particles_need_camera(const Particles *particles) const;
 	void _particles_copy_to_source_texture(Particles *particles);
+#ifdef WEB_ENABLED
 	void _particles_request_positions();
 	void _particles_poll_positions();
 	void _particles_sort_by_depth(Particles *particles, const Vector3 &p_axis);
+#else
+	void _particles_copy_history(Particles *particles);
+	void _particles_sort_history(Particles *particles, const Vector3 &p_axis);
+#endif // WEB_ENABLED
 
 	template <typename T>
 	void _particles_reverse_lifetime_sort(Particles *particles);
@@ -424,6 +448,11 @@ public:
 	_FORCE_INLINE_ GLuint particles_get_gl_buffer(RID p_particles) {
 		Particles *particles = particles_owner.get_or_null(p_particles);
 
+#ifndef WEB_ENABLED
+		if (particles->draw_order == RSE::PARTICLES_DRAW_ORDER_VIEW_DEPTH && particles->sort_buffer_filled) {
+			return particles->sort_buffer;
+		}
+#endif // !WEB_ENABLED
 		return particles->instance_buffer;
 	}
 

@@ -181,6 +181,18 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 		}
 	}
 
+#ifndef WEB_ENABLED
+	if (particles->sort_buffer != 0) {
+		for (GLuint *buffer : { &particles->last_frame_buffer, &particles->sort_buffer }) {
+			GLES3::MeshStorage::get_singleton()->instance_buffer_freed(*buffer);
+			GLES3::Utilities::get_singleton()->buffer_free_data(*buffer);
+			*buffer = 0;
+		}
+		particles->sort_buffer_filled = false;
+		particles->last_frame_buffer_filled = false;
+	}
+
+#endif // !WEB_ENABLED
 	if (particles->source_texture != 0) {
 		GLES3::Utilities::get_singleton()->texture_free_data(particles->source_texture);
 		particles->source_texture = 0;
@@ -843,7 +855,11 @@ void ParticlesStorage::particles_set_view_axis(RID p_particles, const Vector3 &p
 	}
 
 	if (particles->draw_order == RSE::PARTICLES_DRAW_ORDER_VIEW_DEPTH) {
+#ifdef WEB_ENABLED
 		_particles_sort_by_depth(particles, axis);
+#else
+		_particles_sort_history(particles, axis);
+#endif // WEB_ENABLED
 	}
 
 	glEnable(GL_RASTERIZER_DISCARD);
@@ -997,7 +1013,10 @@ void ParticlesStorage::_particles_copy_to_source_texture(Particles *particles) {
 	particles->source_stale = false;
 }
 
-// View depth order is sorted on the CPU (there are no compute shaders), from positions the GPU writes to a small buffer.
+// View depth order is sorted on the CPU (there are no compute shaders). On the web a mapped or read back buffer costs a
+// round trip to the browser's GPU process, so only positions come back, once a frame for all systems. Native GL maps a
+// copy of the instance data instead, which was measured cheaper there than a second pass and a texture copy per system.
+#ifdef WEB_ENABLED
 void ParticlesStorage::_particles_request_positions() {
 	if (position_requests.is_empty()) {
 		return;
@@ -1058,31 +1077,19 @@ void ParticlesStorage::_particles_poll_positions() {
 			return;
 		}
 		if (status != GL_WAIT_FAILED) {
-			const uint32_t size = readback.used * sizeof(float) * 3;
-			const float *positions = nullptr;
-			glBindBuffer(GL_COPY_READ_BUFFER, readback.buffer);
-#ifdef __EMSCRIPTEN__
 			position_scratch.resize(readback.used * 3);
-			godot_webgl2_glGetBufferSubData(GL_COPY_READ_BUFFER, 0, size, position_scratch.ptr());
-			positions = position_scratch.ptr();
-#else
-			positions = static_cast<const float *>(glMapBufferRange(GL_COPY_READ_BUFFER, 0, size, GL_MAP_READ_BIT));
-#endif
-			if (positions) {
-				for (const PositionReadback::Entry &entry : readback.entries) {
-					Particles *particles = particles_owner.get_or_null(entry.particles);
-					if (!particles || uint32_t(particles->amount) != entry.amount) {
-						continue; // Freed or resized since.
-					}
-					particles->sort_positions.resize(entry.amount * 3);
-					memcpy(particles->sort_positions.ptr(), positions + entry.offset * 3, entry.amount * sizeof(float) * 3);
-					particles->sort_positions_version++;
-				}
-#ifndef __EMSCRIPTEN__
-				glUnmapBuffer(GL_COPY_READ_BUFFER);
-#endif
-			}
+			glBindBuffer(GL_COPY_READ_BUFFER, readback.buffer);
+			godot_webgl2_glGetBufferSubData(GL_COPY_READ_BUFFER, 0, readback.used * sizeof(float) * 3, position_scratch.ptr());
 			glBindBuffer(GL_COPY_READ_BUFFER, 0);
+			for (const PositionReadback::Entry &entry : readback.entries) {
+				Particles *particles = particles_owner.get_or_null(entry.particles);
+				if (!particles || uint32_t(particles->amount) != entry.amount) {
+					continue; // Freed or resized since.
+				}
+				particles->sort_positions.resize(entry.amount * 3);
+				memcpy(particles->sort_positions.ptr(), position_scratch.ptr() + entry.offset * 3, entry.amount * sizeof(float) * 3);
+				particles->sort_positions_version++;
+			}
 		}
 		glDeleteSync(readback.fence);
 		readback.fence = nullptr;
@@ -1128,6 +1135,43 @@ void ParticlesStorage::_particles_sort_by_depth(Particles *particles, const Vect
 	particles->sorted_version = particles->sort_positions_version;
 	particles->sorted_axis = p_axis;
 }
+#else
+void ParticlesStorage::_particles_copy_history(Particles *particles) {
+	if (particles->sort_buffer == 0) {
+		for (GLuint *buffer : { &particles->last_frame_buffer, &particles->sort_buffer }) {
+			glGenBuffers(1, buffer);
+			glBindBuffer(GL_ARRAY_BUFFER, *buffer);
+			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, *buffer, particles->instance_buffer_size_cache, nullptr, GL_DYNAMIC_READ, "Particles sort buffer");
+		}
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
+		particles->sort_buffer_filled = false;
+		particles->last_frame_buffer_filled = false;
+	}
+
+	SWAP(particles->last_frame_buffer, particles->sort_buffer);
+	glBindBuffer(GL_COPY_READ_BUFFER, particles->instance_buffer);
+	glBindBuffer(GL_COPY_WRITE_BUFFER, particles->last_frame_buffer);
+	glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0, particles->instance_buffer_size_cache);
+	glBindBuffer(GL_COPY_READ_BUFFER, 0);
+	glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+	particles->sort_buffer_filled = particles->last_frame_buffer_filled;
+	particles->last_frame_buffer_filled = true;
+}
+
+void ParticlesStorage::_particles_sort_history(Particles *particles, const Vector3 &p_axis) {
+	if (!particles->sort_buffer_filled) {
+		return;
+	}
+	glBindBuffer(GL_ARRAY_BUFFER, particles->sort_buffer);
+	ParticleInstanceData3D *particle_array = static_cast<ParticleInstanceData3D *>(glMapBufferRange(GL_ARRAY_BUFFER, 0, particles->amount * sizeof(ParticleInstanceData3D), GL_MAP_READ_BIT | GL_MAP_WRITE_BIT));
+	ERR_FAIL_NULL(particle_array);
+	SortArray<ParticleInstanceData3D, ParticlesViewSort> sorter;
+	sorter.compare.z_dir = p_axis;
+	sorter.sort(particle_array, particles->amount);
+	glUnmapBuffer(GL_ARRAY_BUFFER);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+#endif // WEB_ENABLED
 
 void ParticlesStorage::_particles_update_instance_buffer(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis) {
 	ParticlesCopyShaderGLES3::ShaderVariant variant = ParticlesCopyShaderGLES3::MODE_DEFAULT;
@@ -1266,8 +1310,10 @@ void ParticlesStorage::update_particles() {
 	}
 
 	RENDER_TIMESTAMP("Update GPUParticles");
+#ifdef WEB_ENABLED
 	// First thing in the frame: reading waits (in a browser) for the GL commands already sent, which are fewest now.
 	_particles_poll_positions();
+#endif // WEB_ENABLED
 	glEnable(GL_RASTERIZER_DISCARD);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::get_feedback_fbo());
 
@@ -1315,6 +1361,13 @@ void ParticlesStorage::update_particles() {
 				continue;
 			}
 		}
+
+#ifndef WEB_ENABLED
+		// Before this update writes: keep what was last drawn from, to sort a frame from now.
+		if (particles->draw_order == RSE::PARTICLES_DRAW_ORDER_VIEW_DEPTH && particles->mode == RSE::PARTICLES_MODE_3D && particles->instance_buffer != 0) {
+			_particles_copy_history(particles);
+		}
+#endif // !WEB_ENABLED
 
 		int fixed_fps = 0;
 		if (particles->fixed_fps > 0) {
@@ -1413,13 +1466,17 @@ void ParticlesStorage::update_particles() {
 		if (!_particles_need_camera(particles)) {
 			_particles_update_instance_buffer(particles, Vector3(0.0, 0.0, 0.0), Vector3(0.0, 0.0, 0.0));
 		} else if (particles->draw_order == RSE::PARTICLES_DRAW_ORDER_VIEW_DEPTH && particles->front_process_buffer != 0) {
+#ifdef WEB_ENABLED
 			position_requests.push_back(particles);
+#endif // WEB_ENABLED
 		}
 
 		particles->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 	}
 
+#ifdef WEB_ENABLED
 	_particles_request_positions();
+#endif // WEB_ENABLED
 	glDisable(GL_RASTERIZER_DISCARD);
 }
 
