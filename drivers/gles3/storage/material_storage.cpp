@@ -2786,7 +2786,7 @@ void CanvasMaterialData::update_parameters(const HashMap<StringName, Variant> &p
 	update_parameters_internal(p_parameters, p_uniform_dirty, p_textures_dirty, shader_data->uniforms, shader_data->ubo_offsets.ptr(), shader_data->texture_uniforms, shader_data->default_texture_params, shader_data->ubo_size, false);
 }
 
-static void bind_uniforms_generic(const Vector<RID> &p_textures, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, int texture_offset = 0, const RSE::CanvasItemTextureFilter *filter_mapping = filter_from_uniform, const RSE::CanvasItemTextureRepeat *repeat_mapping = repeat_from_uniform, RID p_base_texture = RID()) {
+static void bind_uniforms_generic(const Vector<RID> &p_textures, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, int texture_offset = 0, const RSE::CanvasItemTextureFilter *filter_mapping = filter_from_uniform, const RSE::CanvasItemTextureRepeat *repeat_mapping = repeat_from_uniform) {
 	const RID *textures = p_textures.ptr();
 	const ShaderCompiler::GeneratedCode::Texture *texture_uniforms = p_texture_uniforms.ptr();
 	int texture_uniform_index = 0;
@@ -2801,17 +2801,9 @@ static void bind_uniforms_generic(const Vector<RID> &p_textures, const Vector<Sh
 			if (target == _GL_TEXTURE_EXTERNAL_OES && !GLES3::Config::get_singleton()->external_texture_supported) {
 				target = GL_TEXTURE_2D;
 			}
-			glBindTexture(target, texture->tex_id);
+			texture->gl_bind(target, filter_mapping[int(texture_uniform.filter)], repeat_mapping[int(texture_uniform.repeat)]);
 			if (texture->render_target) {
 				texture->render_target->used_in_frame = true;
-			}
-
-			// GL keeps filter and repeat on the texture object, so a canvas batch's own texture read through a uniform as well has
-			// only one pair: the batch's, which is bound after this. With the uniform's set here, a next batch of the same texture
-			// (not rebound) drew with them.
-			if (p_base_texture.is_null() || textures[ti] != p_base_texture) {
-				texture->gl_set_filter(filter_mapping[int(texture_uniform.filter)]);
-				texture->gl_set_repeat(repeat_mapping[int(texture_uniform.repeat)]);
 			}
 		}
 		texture_uniform_count++;
@@ -2823,14 +2815,10 @@ static void bind_uniforms_generic(const Vector<RID> &p_textures, const Vector<Sh
 }
 
 void CanvasMaterialData::bind_uniforms() {
-	bind_canvas_uniforms(RID());
-}
-
-void CanvasMaterialData::bind_canvas_uniforms(RID p_base_texture) {
 	// Bind Material Uniforms
 	glBindBufferBase(GL_UNIFORM_BUFFER, RasterizerCanvasGLES3::MATERIAL_UNIFORM_LOCATION, uniform_buffer);
 
-	bind_uniforms_generic(texture_cache, shader_data->texture_uniforms, 1, filter_from_uniform_canvas, repeat_from_uniform_canvas, p_base_texture); // Start at GL_TEXTURE1 because texture slot 0 is used by the base texture
+	bind_uniforms_generic(texture_cache, shader_data->texture_uniforms, 1, filter_from_uniform_canvas, repeat_from_uniform_canvas); // Start at GL_TEXTURE1 because texture slot 0 is used by the base texture
 }
 
 CanvasMaterialData::~CanvasMaterialData() {
