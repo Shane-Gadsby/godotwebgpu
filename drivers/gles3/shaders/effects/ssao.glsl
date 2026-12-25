@@ -117,6 +117,9 @@ const highp vec2 ROTATIONS[16] = vec2[16](
 
 highp ivec2 depth_size;
 
+// Matches the darkness of Forward+ (ASSAO) at the same intensity, on creases and contacts.
+const highp float STRENGTH = 0.65;
+
 highp float fetch_depth(highp ivec2 p_texel) {
 #ifdef USE_MULTIVIEW
 	return texelFetch(depth_buffer_array, ivec3(p_texel, int(view)), 0).r;
@@ -196,7 +199,7 @@ void main() {
 	highp float fine = occlusion_of(left, normal, inv_radius_squared) + occlusion_of(right, normal, inv_radius_squared) + occlusion_of(down, normal, inv_radius_squared) + occlusion_of(up, normal, inv_radius_squared);
 	occlusion += detail * 0.25 * fine;
 
-	highp float visibility = pow(clamp(1.0 - occlusion * intensity, 0.0, 1.0), power);
+	highp float visibility = pow(clamp(1.0 - occlusion * intensity * STRENGTH, 0.0, 1.0), power);
 	visibility = mix(visibility, 1.0, clamp((view_depth - fade_from) / max(fade_to - fade_from, 1e-4), 0.0, 1.0));
 
 	frag_color = vec4(visibility, ssao_pack_depth(sqrt(clamp(view_depth / max(fade_to, 1e-4), 0.0, 1.0))), 1.0);

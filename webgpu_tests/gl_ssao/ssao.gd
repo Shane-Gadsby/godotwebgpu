@@ -87,10 +87,12 @@ func _run() -> void:
 	_changes(target_low, await _shot(true, "adaptive_target"), "adaptive_target")
 	_quality(q, true, 0.5, 0)
 	_changes(base, await _shot(true, "blur_passes 0"), "blur_passes")
-	_quality(q, true, 0.5, 2, 3.0, 300.0)
-	_changes(base, await _shot(true, "fadeout_from"), "fadeout_from")
-	_quality(q, true, 0.5, 2, 1.0, 5.0)
-	_changes(base, await _shot(true, "fadeout_to"), "fadeout_to")
+	_quality(q, true, 0.5, 2, 1.0, 6.0)
+	var fading := await _shot(true, "fading")
+	_quality(q, true, 0.5, 2, 4.0, 6.0)
+	_changes(fading, await _shot(true, "fadeout_from"), "fadeout_from")
+	_quality(q, true, 0.5, 2, 1.0, 20.0)
+	_changes(fading, await _shot(true, "fadeout_to"), "fadeout_to")
 	_quality(q)
 
 	# 5. With MSAA (the depth is resolved first), glow (the post pass runs) and both.
