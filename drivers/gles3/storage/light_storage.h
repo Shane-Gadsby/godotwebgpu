@@ -709,6 +709,10 @@ public:
 	/* REFLECTION ATLAS */
 
 	bool owns_reflection_atlas(RID p_rid) { return reflection_atlas_owner.owns(p_rid); }
+	// The mipmaps of the atlas's cubemaps, known from its size alone.
+	static int reflection_atlas_get_mipmap_count(int p_size);
+	// The mipmap holding the roughest reflections of the atlas's probes (0 without an atlas).
+	float reflection_atlas_get_roughness_max_lod(RID p_ref_atlas) const;
 
 	virtual RID reflection_atlas_create() override;
 	virtual void reflection_atlas_free(RID p_ref_atlas) override;

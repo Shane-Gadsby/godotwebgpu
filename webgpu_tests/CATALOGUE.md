@@ -92,6 +92,25 @@ webgpu_tests/compat_ignored_settings/run.sh
 # draws the same ones with Vulkan to compare:
 webgpu_tests/gl_glow/run.sh
 
+# Fog follows its settings in the Compatibility renderer as in Forward+: aerial perspective, sun scatter, sky affect,
+# height and depth fog, a plain color behind fog (board task 872). Draws Forward+ first, so it needs a Vulkan card;
+# native, on a hidden display, ~40 s with the editor built. OUT=<dir> keeps the pictures, MOBILE=1 adds Mobile's:
+webgpu_tests/gl_fog/run.sh
+# Sky reflections, sky ambient, aerial perspective and a reflection probe under a sky brighter than 1 are as bright in
+# the Compatibility renderer as in Forward+, at two exposures and with ACES (board task 887). Run after a change to the
+# sky, radiance or probe code of drivers/gles3. Needs a Vulkan card; ~40 s. OUT=<dir> keeps the pictures, MOBILE=1:
+webgpu_tests/gl_radiance/run.sh
+# Rough reflections are blurred alike in the Compatibility renderer and in Forward+: metal spheres of roughness 0 to 1
+# under a checkered sky, at radiance sizes 32 to 512, from the sky and from a reflection probe, with 8 and with 2
+# roughness_layers (board task 889). Run after a change to the radiance filtering or lookups of drivers/gles3. Needs a
+# Vulkan card; ~1 min. OUT=<dir> keeps the pictures, MOBILE=1:
+webgpu_tests/gl_roughness/run.sh
+# Sky ambient light in the Compatibility renderer comes from nine spherical harmonics, not a cube map read: it counts the
+# radiance reads in the scene shader's text, then judges matte spheres under strongly coloured, even, rotated, sunny and
+# very bright skies against Forward+ (board task 871). Run after a change to the sky or ambient code of drivers/gles3.
+# Needs a Vulkan card; ~40 s. OUT=<dir> keeps the pictures, MOBILE=1:
+webgpu_tests/gl_sky_ambient/run.sh
+
 # The HTML/CSS language server (--html-language-server) over stdio by a scripted LSP client: every method, bad input, the
 # lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:
 webgpu_tests/html_language_server/run.sh bin/godot.linuxbsd.editor.x86_64
@@ -280,6 +299,12 @@ xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_bugs/run_web.mjs [--
 # byte for byte the same as get_image(), arriving on a screen where nothing changes, a transparent viewport read without a scratch draw. After a
 # change to GLES3 texture readback or to draw_if_changed. --bench times 1920x1080 reads every frame (media-bench only):
 xvfb-run -a -s "-screen 0 1920x1080x24" node webgpu_tests/gl_readback/run_web.mjs [--template <zip>]
+
+# Texture updates in the Compatibility renderer (task 883): every kind of texture (RGBA8 up to 2048, RGB8, L8, LA8, RGBAH, RGB565, DXT1,
+# mipmaps, cube map, array, 3D, a server update to another size) draws what was last uploaded, and in WebGL 2 updating an ImageTexture every
+# frame makes one texSubImage2D per mip level, no texImage2D and no texParameter call. After a change to GLES3 texture uploads or to
+# GLES3::Texture's filter state. --bench times update() every frame (media-bench only):
+xvfb-run -a -s "-screen 0 1920x1080x24" node webgpu_tests/gl_texture_update/run.mjs [--template <zip>]
 
 # Compatibility material and global shader parameters (task 858): each kind of parameter changed one at a time and read back as pixels, the global
 # storage grown past its first 1,024 slots, and no memory cost for an unused larger buffer_size. After a change to the GLES3 material storage.

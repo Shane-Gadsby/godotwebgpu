@@ -1,7 +1,8 @@
 // Counts the screen-space passes ambient occlusion costs a WebGL 2 export in a steady frame (task 870):
 //   node count.mjs --dir <export of any project that takes ?mode=> --modes ssao,high,msaa
 // A pass is a screen triangle drawn by an SSAO program (or, before task 870, by the post pass with SSAO in it); its texels
-// are the viewport's. Also the depth blits, and the scene draws that sample the SSAO texture.
+// are the viewport's. Also the depth blits, the scene draws that sample the SSAO texture, the binds of their programs and
+// the writes of their two ssao_*_affect uniforms (which follow the binds, never the draws).
 import { open, arg, sleep } from '../gl_perf/gl_lib.mjs';
 
 const init = () => {
@@ -38,7 +39,22 @@ const init = () => {
 			tags.set(p, tag);
 		}
 	});
-	wrap('useProgram', (p) => { current = tags.get(p) || null; });
+	wrap('useProgram', (p) => {
+		current = tags.get(p) || null;
+		if (current === 'scene sampling ssao') {
+			add('ssao program binds', 0);
+		}
+	});
+	const affects = new WeakSet();
+	const getLocation = P.getUniformLocation;
+	P.getUniformLocation = function (p, name) {
+		const location = getLocation.call(this, p, name);
+		if (location && /^ssao_(light|ao_channel)_affect$/.test(name)) {
+			affects.add(location);
+		}
+		return location;
+	};
+	wrap('uniform1f', (location) => location && affects.has(location) && add('ssao affect writes', 0));
 	wrap('viewport', (x, y, w, h) => { viewport = [w, h]; });
 	for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
 		wrap(name, () => current && add(current, viewport[0] * viewport[1]));

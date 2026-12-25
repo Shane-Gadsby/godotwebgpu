@@ -424,6 +424,13 @@ void RenderSceneBuffersGLES3::configure_for_probe(Size2i p_size) {
 	target_size = p_size;
 	scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_OFF;
 	view_count = 1;
+
+	// The probe's faces hold linear light, and the back buffer is a copy of one.
+	const GLES3::Config *config = GLES3::Config::get_singleton();
+	color_internal_format = config->radiance.internal_format;
+	color_format = config->radiance.format;
+	color_type = config->radiance.type;
+	color_format_size = config->radiance.pixel_size;
 }
 
 void RenderSceneBuffersGLES3::_clear_msaa3d_buffers() {

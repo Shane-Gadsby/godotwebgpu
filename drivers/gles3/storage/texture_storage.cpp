@@ -2221,21 +2221,36 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(texture->target, texture->tex_id);
-	_texture_set_swizzle(texture, real_format);
 
 	int mipmaps = img->has_mipmaps() ? img->get_mipmap_count() + 1 : 1;
-
-	// Set filtering and repeat state to default.
-	if (mipmaps > 1) {
-		texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS);
-	} else {
-		texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
-	}
-
-	texture->gl_set_repeat(RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
-
 	int w = img->get_width();
 	int h = img->get_height();
+
+	// glTexImage2D() makes a level anew, so it is only for storage that is not there yet: the first upload (of each cube side), or one of
+	// another shape. The others write into the levels there are, and leave the texture's swizzle, filter and repeat as they are.
+	const bool same_shape = texture->storage_mipmaps == mipmaps && texture->storage_size == Size2i(w, h) && texture->storage_internal_format == internal_format;
+	const bool in_place = !p_initialize && same_shape && (texture->target == GL_TEXTURE_2D_ARRAY || (texture->stored_cube_sides & (1 << p_layer)));
+	if (!same_shape) {
+		texture->stored_cube_sides = 0;
+		texture->storage_size = Size2i(w, h);
+		texture->storage_mipmaps = mipmaps;
+		texture->storage_internal_format = internal_format;
+	}
+
+	if (!in_place) {
+		_texture_set_swizzle(texture, real_format);
+
+		// Set filtering and repeat state to default.
+		if (mipmaps > 1) {
+			texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS);
+		} else {
+			texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
+		}
+
+		texture->gl_set_repeat(RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
+	}
+
+	glPixelStorei(GL_UNPACK_ALIGNMENT, compressed ? 4 : 1);
 
 	int tsize = 0;
 
@@ -2243,7 +2258,6 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 		int64_t size, ofs;
 		img->get_mipmap_offset_and_size(i, ofs, size);
 		if (compressed) {
-			glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 			if (texture->target == GL_TEXTURE_2D_ARRAY) {
 				if (p_initialize) {
 #ifdef WEB_ENABLED
@@ -2257,16 +2271,19 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 #endif
 				}
 				glCompressedTexSubImage3D(GL_TEXTURE_2D_ARRAY, i, 0, 0, p_layer, w, h, 1, internal_format, size, &read[ofs]);
+			} else if (in_place) {
+				glCompressedTexSubImage2D(blit_target, i, 0, 0, w, h, internal_format, size, &read[ofs]);
 			} else {
 				glCompressedTexImage2D(blit_target, i, internal_format, w, h, 0, size, &read[ofs]);
 			}
 		} else {
-			glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 			if (texture->target == GL_TEXTURE_2D_ARRAY) {
 				if (p_initialize) {
 					glTexImage3D(GL_TEXTURE_2D_ARRAY, i, internal_format, w, h, texture->layers, 0, format, type, nullptr);
 				}
 				glTexSubImage3D(GL_TEXTURE_2D_ARRAY, i, 0, 0, p_layer, w, h, 1, format, type, &read[ofs]);
+			} else if (in_place) {
+				glTexSubImage2D(blit_target, i, 0, 0, w, h, format, type, &read[ofs]);
 			} else {
 				glTexImage2D(blit_target, i, internal_format, w, h, 0, format, type, &read[ofs]);
 			}
@@ -2331,16 +2348,19 @@ void TextureStorage::_texture_set_3d_data(RID p_texture, const Vector<Ref<Image>
 
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(texture->target, texture->tex_id);
-	_texture_set_swizzle(texture, texture->real_format);
 
-	// Set filtering and repeat state to default.
-	if (texture->mipmaps > 1) {
-		texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS);
-	} else {
-		texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
+	if (p_initialize) {
+		_texture_set_swizzle(texture, texture->real_format);
+
+		// Set filtering and repeat state to default.
+		if (texture->mipmaps > 1) {
+			texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS);
+		} else {
+			texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
+		}
+
+		texture->gl_set_repeat(RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
 	}
-
-	texture->gl_set_repeat(RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
 
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
@@ -4322,6 +4342,7 @@ void TextureStorage::render_target_copy_texture_set(RID p_texture, GLuint p_tex_
 	// The same formats as the render target's own texture (_update_render_target()), so a readback of the copy gives
 	// the same Image as the render target's would.
 	tex->tex_id = p_tex_id;
+	tex->storage_mipmaps = 0; // The placeholder's storage went with it.
 	tex->is_from_native_handle = true; // Not freed with the texture: the caller owns it.
 	tex->type = Texture::TYPE_2D;
 	tex->target = GL_TEXTURE_2D;
