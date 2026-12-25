@@ -4640,18 +4640,24 @@ void TextureStorage::render_target_clear_back_buffer(RID p_render_target, const 
 	}
 
 	Rect2i region;
-	if (p_region == Rect2i()) {
-		// Just do a full screen clear;
-		glBindFramebuffer(GL_FRAMEBUFFER, rt->backbuffer_fbo);
-		glClearColor(p_color.r, p_color.g, p_color.b, p_color.a);
-		glClear(GL_COLOR_BUFFER_BIT);
-	} else {
+	const bool whole = p_region == Rect2i();
+	if (!whole) {
 		region = Rect2i(Size2i(), rt->size).intersection(p_region);
-		if (region.size == Size2i()) {
+		if (!region.has_area()) {
 			return; //nothing to do
 		}
-		glBindFramebuffer(GL_FRAMEBUFFER, rt->backbuffer_fbo);
-		GLES3::CopyEffects::get_singleton()->set_color(p_color, region);
+	}
+	// A scissored clear, not a drawn quad: the 2D canvas calls this with blending on, which a quad of transparent black would
+	// leave the buffer unchanged under.
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->backbuffer_fbo);
+	glClearColor(p_color.r, p_color.g, p_color.b, p_color.a);
+	if (!whole) {
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(region.position.x, region.position.y, region.size.x, region.size.y);
+	}
+	glClear(GL_COLOR_BUFFER_BIT);
+	if (!whole) {
+		glDisable(GL_SCISSOR_TEST);
 	}
 }
 
