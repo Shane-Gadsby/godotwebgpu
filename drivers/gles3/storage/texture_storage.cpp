@@ -2134,7 +2134,15 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 			if (texture->target == GL_TEXTURE_2D_ARRAY) {
 				if (p_initialize) {
+#ifdef WEB_ENABLED
+					// Emscripten reads a null pointer here as address 0 of the heap and uploads what is there, so allocate the whole array
+					// (every level) without data.
+					if (i == 0) {
+						glTexStorage3D(GL_TEXTURE_2D_ARRAY, mipmaps, internal_format, w, h, texture->layers);
+					}
+#else
 					glCompressedTexImage3D(GL_TEXTURE_2D_ARRAY, i, internal_format, w, h, texture->layers, 0, size * texture->layers, nullptr);
+#endif
 				}
 				glCompressedTexSubImage3D(GL_TEXTURE_2D_ARRAY, i, 0, 0, p_layer, w, h, 1, internal_format, size, &read[ofs]);
 			} else {
