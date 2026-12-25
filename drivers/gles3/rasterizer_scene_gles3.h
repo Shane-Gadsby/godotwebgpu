@@ -336,6 +336,11 @@ private:
 			int32_t shadow_id = -1; // Position in the shadow uniform buffer.
 			RID light_instance_rid;
 			bool is_omni = false;
+			float score = 0.0; // Lower matters more; only set when the passes are capped.
+
+			bool operator<(const LightPass &p_other) const {
+				return score < p_other.score || (score == p_other.score && light_id < p_other.light_id);
+			}
 		};
 
 		LocalVector<LightPass> light_passes;
@@ -678,9 +683,9 @@ private:
 		LightData *area_lights = nullptr;
 		ShadowData *positional_shadows = nullptr;
 
-		InstanceSort<GLES3::LightInstance> *omni_light_sort;
-		InstanceSort<GLES3::LightInstance> *spot_light_sort;
-		InstanceSort<GLES3::LightInstance> *area_light_sort;
+		LocalVector<InstanceSort<GLES3::LightInstance>> omni_light_sort;
+		LocalVector<InstanceSort<GLES3::LightInstance>> spot_light_sort;
+		LocalVector<InstanceSort<GLES3::LightInstance>> area_light_sort;
 		GLuint omni_light_buffer = 0;
 		GLuint spot_light_buffer = 0;
 		GLuint area_light_buffer = 0;
@@ -778,6 +783,7 @@ private:
 	void _setup_lights(const RenderDataGLES3 *p_render_data, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_omni_light_count, uint32_t &r_spot_light_count, uint32_t &r_area_light_count, uint32_t &r_directional_shadow_count);
 	void _bind_global_shader_parameters();
 	void _setup_environment(const RenderDataGLES3 *p_render_data, bool p_no_fog, const Size2i &p_screen_size, bool p_flip_y, const Color &p_default_bg_color, bool p_pancake_shadows, float p_shadow_bias = 0.0);
+	void _cap_light_passes(GeometryInstanceGLES3 *p_instance);
 	void _fill_render_list(RenderListType p_render_list, const RenderDataGLES3 *p_render_data, PassMode p_pass_mode, bool p_append = false);
 	void _render_shadows(const RenderDataGLES3 *p_render_data, const Size2i &p_viewport_size = Size2i(1, 1));
 	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
