@@ -183,6 +183,40 @@ TEST_CASE("[WebExport][ShaderWarmup] Bytes that are not a list hold no programs"
 	CHECK(ShaderWarmupGLES3::merge_lists(lists).is_empty());
 }
 
+TEST_CASE("[WebExport][ShaderWarmup] The remembered programs are read back only for the engine and project they were written for") {
+	Array versions;
+	versions.push_back(version("SceneShaderGLES3", "aaa", { 0, 95, 2, 7 }));
+	const PackedByteArray list = ShaderWarmupGLES3::make_list(versions);
+	PackedByteArray file = ShaderWarmupGLES3::encode_memory("engine and project", list);
+	CHECK(ShaderWarmupGLES3::count_programs(ShaderWarmupGLES3::decode_memory("engine and project", file)) == 2);
+	CHECK(ShaderWarmupGLES3::decode_memory("engine and projecT", file).is_empty());
+	CHECK(ShaderWarmupGLES3::decode_memory("another key", file).is_empty());
+	CHECK(ShaderWarmupGLES3::decode_memory("engine and project", PackedByteArray()).is_empty());
+	CHECK(ShaderWarmupGLES3::decode_memory("engine and project", file.slice(0, 8)).is_empty());
+	// Cut short, the list in it is not one.
+	CHECK(ShaderWarmupGLES3::count_programs(ShaderWarmupGLES3::decode_memory("engine and project", file.slice(0, file.size() - 5))) == 0);
+	// Larger than anything this writes: not read.
+	file.resize(file.size() + ShaderWarmupGLES3::MEMORY_MAX_BYTES);
+	CHECK(ShaderWarmupGLES3::decode_memory("engine and project", file).is_empty());
+}
+
+TEST_CASE("[WebExport][ShaderWarmup] The remembered programs are capped, the oldest going first") {
+	Array versions;
+	versions.push_back(version("SceneShaderGLES3", "old", { 0, 1, 0, 2 }));
+	versions.push_back(version("SceneShaderGLES3", "middle", { 0, 3 }));
+	versions.push_back(version("SceneShaderGLES3", "new", { 0, 4, 0, 5 }));
+	const PackedByteArray list = ShaderWarmupGLES3::make_list(versions);
+	CHECK(ShaderWarmupGLES3::count_programs(ShaderWarmupGLES3::cap_list(list, 5, 1 << 20)) == 5);
+	const Array capped = ShaderWarmupGLES3::read_list(ShaderWarmupGLES3::cap_list(list, 4, 1 << 20));
+	REQUIRE(capped.size() == 2);
+	CHECK(String(Dictionary(capped[0])["key"]) == "middle");
+	CHECK(String(Dictionary(capped[1])["key"]) == "new");
+	const PackedByteArray small = ShaderWarmupGLES3::cap_list(list, 100, list.size() - 1);
+	CHECK(small.size() < list.size());
+	CHECK(String(Dictionary(ShaderWarmupGLES3::read_list(small)[0])["key"]) != "old");
+	CHECK(ShaderWarmupGLES3::cap_list(list, 100, 4).is_empty());
+}
+
 TEST_CASE("[WebExport][ShaderWarmup] Only a WebGL 2 build compiles shaders while loading") {
 	// WebGPU bakes its shaders instead, so the option does nothing there, whatever it says.
 	CHECK_FALSE(WebRenderer::compiles_shaders_while_loading(WebRenderer::MODE_WEBGPU, true));

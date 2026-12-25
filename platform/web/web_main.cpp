@@ -33,6 +33,9 @@
 #include "os_web.h"
 
 #include "core/config/engine.h"
+#include "core/config/project_settings.h"
+#include "core/io/file_access.h"
+#include "core/io/file_access_pack.h"
 #include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
 #include "core/os/main_loop.h"
@@ -86,8 +89,21 @@ void cleanup_after_sync() {
 }
 
 #ifdef GLES3_ENABLED
-static void _compile_shaders_behind() {
-	ShaderWarmupGLES3::step(ShaderWarmupGLES3::frame_budget_ms);
+static void _shader_warmup_frame() {
+	if (ShaderWarmupGLES3::is_behind()) {
+		ShaderWarmupGLES3::step(ShaderWarmupGLES3::frame_budget_ms);
+	}
+	ShaderWarmupGLES3::save_memory();
+}
+
+// What earlier runs compiled during play (board task 855). Only where the browser compiles in parallel: elsewhere each
+// would have to be waited for, at the start or in a frame.
+static PackedByteArray _remembered_shaders() {
+	if (!bool(GLOBAL_GET("rendering/gl_compatibility/remember_shaders")) || ShaderWarmupGLES3::is_recording() || !OS::get_singleton()->is_userfs_persistent() || !GLES3::Config::get_singleton()->parallel_shader_compile_supported) {
+		return PackedByteArray();
+	}
+	const uint64_t project = PackedData::get_singleton() ? PackedData::get_singleton()->get_content_fingerprint() : 0;
+	return ShaderWarmupGLES3::remember_start(ShaderWarmupGLES3::get_memory_path(), ShaderWarmupGLES3::get_memory_key(project));
 }
 #endif
 
@@ -101,9 +117,9 @@ void main_loop_callback() {
 #endif
 
 #ifdef GLES3_ENABLED
-	// The programs "Compile shaders while loading" left for behind the game.
-	if (ShaderWarmupGLES3::is_behind()) {
-		RenderingServer::get_singleton()->call_on_render_thread(callable_mp_static(&_compile_shaders_behind));
+	// The programs left for behind the game, and the list of those compiled during play.
+	if (ShaderWarmupGLES3::is_behind() || ShaderWarmupGLES3::has_unsaved_memory()) {
+		RenderingServer::get_singleton()->call_on_render_thread(callable_mp_static(&_shader_warmup_frame));
 	}
 #endif
 
@@ -240,9 +256,20 @@ void startup_step_callback() {
 			// "Compile shaders while loading" (the Web export's shader_warmup/compile_while_loading): the export put a list
 			// of the shader programs the game uses in its pack. They compile over the next frames, before the first one is
 			// drawn, so the page keeps painting and the first frames do not stall on the browser's compiler.
-			if (RenderingServer::get_singleton()->get_current_rendering_driver_name() == "opengl3" && ShaderWarmupGLES3::start_from_file(ShaderWarmupGLES3::get_pack_path())) {
-				godot_js_os_startup_progress(vformat("ShaderWarmup:0/%d", ShaderWarmupGLES3::get_total()).utf8().get_data(), 0.0);
-				startup_step = STARTUP_STEP_SHADER_WARMUP;
+			if (RenderingServer::get_singleton()->get_current_rendering_driver_name() == "opengl3") {
+				const String path = ShaderWarmupGLES3::get_pack_path();
+				const PackedByteArray listed = FileAccess::exists(path) ? FileAccess::get_file_as_bytes(path) : PackedByteArray();
+				const PackedByteArray remembered = _remembered_shaders();
+				if ((!listed.is_empty() || !remembered.is_empty()) && ShaderWarmupGLES3::start(listed, remembered)) {
+					if (ShaderWarmupGLES3::get_total() > 0) {
+						godot_js_os_startup_progress(vformat("ShaderWarmup:0/%d", ShaderWarmupGLES3::get_total()).utf8().get_data(), 0.0);
+						startup_step = STARTUP_STEP_SHADER_WARMUP;
+					} else {
+						// Nothing to wait for: all of it compiles behind the game.
+						ShaderWarmupGLES3::step(0.0);
+						ShaderWarmupGLES3::print_summary();
+					}
+				}
 			}
 #endif
 		} break;

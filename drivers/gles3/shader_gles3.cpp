@@ -622,6 +622,10 @@ String ShaderGLES3::_version_get_key(Version *p_version) {
 	return p_version->key;
 }
 
+void ShaderGLES3::_remember_bind(Version *p_version, uint32_t p_variant, uint64_t p_specialization) {
+	ShaderWarmupGLES3::remember_bind(this, p_version, p_variant, p_specialization);
+}
+
 void ShaderGLES3::_record_bind(Version *p_version, uint32_t p_variant, uint64_t p_specialization) {
 	ShaderWarmupGLES3::record_bind(this, p_version, p_variant, p_specialization);
 }
@@ -1051,6 +1055,13 @@ void ShaderGLES3::version_begin_compile(RID p_version, int p_variant, uint64_t p
 void ShaderGLES3::version_initialize(RID p_version, int p_variant, uint64_t p_specialization) {
 #ifdef WEB_ENABLED
 	version_begin_compile(p_version, p_variant, p_specialization);
+	Version *started = version_owner.get_or_null(p_version);
+	if (started && started->programs && uint32_t(p_variant) < started->programs->variants.size()) {
+		Version::Specialization *spec = started->programs->variants[p_variant].getptr(p_specialization);
+		if (spec) {
+			spec->listed = true; // Built at every start: nothing to remember.
+		}
+	}
 #else
 	ERR_FAIL_INDEX(p_variant, variant_count);
 	Version *version = version_owner.get_or_null(p_version);

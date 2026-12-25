@@ -8,6 +8,10 @@
 //                           has no KHR_parallel_shader_compile)
 //   [--video <file.mp4>]    one run with an ffmpeg capture of the display (needs --variants with one name)
 //   [--out <json>]          the numbers
+//   [--revisit]             load each export twice in one browser profile (IndexedDB kept between the two)
+//   [--expect-remember]     implies --revisit and --count-gl; fail (exit 1) when the second visit still compiles
+//                           programs while the fixture shows its stages (board task 855; export with MENU_FRAMES=600, so
+//                           the remembered programs are built before the first stage)
 //   [--expect-parallel]     fail (exit 1) when a warm-up variant (on, on_extra) had only one program compiling at a time
 //                           in a browser that has KHR_parallel_shader_compile (board task 851); SKIP where it has not
 //   [--count-gl]            count the WebGL calls that build programs (gl_counters.js); not for timing, it costs time
@@ -56,7 +60,9 @@ const EXPECT_FIRST_SCENE = args.includes('--expect-first-scene');
 const EXPECT_DEVICE = args.includes('--expect-device-filter');
 // A browser without float colour buffers (many phones): the extension is hidden from the engine.
 const NO_FLOAT = EXPECT_DEVICE || args.includes('--no-float');
-const COUNT_GL = EXPECT_DEVICE || EXPECT_CHEAP || EXPECT_BOUND || EXPECT_NO_WAIT || EXPECT_AHEAD || args.includes('--count-gl');
+const COUNT_GL = args.includes('--expect-remember') || EXPECT_DEVICE || EXPECT_CHEAP || EXPECT_BOUND || EXPECT_NO_WAIT || EXPECT_AHEAD || args.includes('--count-gl');
+const REVISIT = args.includes('--revisit') || args.includes('--expect-remember');
+const EXPECT_REMEMBER = args.includes('--expect-remember');
 const TIMEOUT_MS = 180000;
 const KEPT_RESULT = /MODE_CUBEMAP|MODE_FILTER_RADIANCE|MODE_CUBE_TO|MODE_GAUSSIAN/;
 // Firefox's WebGL on Xvfb is Mesa's llvmpipe unless these find the card (they do not on every machine).
@@ -128,13 +134,7 @@ function listPids() {
 	return new Set(execFileSync('ps', ['-eo', 'pid'], { encoding: 'utf8' }).split('\n').slice(1).map((s) => +s.trim()).filter(Boolean));
 }
 
-async function runOnce(variant, record) {
-	const before = listPids();
-	const gpuBefore = gpuMemoryMiB();
-	const opts = { headless: false, uncapped: UNCAPPED };
-	const browser = BROWSER === 'firefox'
-		? await launchFirefox({ webgpu: false, headless: false, prefs: FF_PREFS, launchOptions: { env: { ...process.env, ...FF_ENV } } })
-		: await launchChrome({ mode: 'real', headless: false, webglOnGpu: ANGLE === 'vulkan', uncapped: UNCAPPED, args: ['--window-position=0,0', '--window-size=1000,700'] });
+async function visitPage(browser, variant, record, before, gpuBefore) {
 	const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
 	if (COUNT_GL) {
 		await page.addInitScript({ path: new URL('./gl_counters.js', import.meta.url).pathname });
@@ -160,7 +160,7 @@ async function runOnce(variant, record) {
 	page.on('console', (msg) => {
 		const text = msg.text();
 		lines.push(text);
-		if (text.startsWith('RESULT ') || text.startsWith('STEADY ') || text.startsWith('FIRSTFRAME') || text.includes('[ShaderWarmup]') || text.includes('OpenGL API') || text.includes('WebGL')) {
+		if (text.startsWith('RESULT ') || text.startsWith('STEADY ') || text.startsWith('FIRSTFRAME') || text.includes('[ShaderWarmup]') || text.startsWith('HELDDRAWS') || text.includes('OpenGL API') || text.includes('WebGL')) {
 			marks.warmup.push(text.slice(0, 300));
 		}
 	});
@@ -185,7 +185,8 @@ async function runOnce(variant, record) {
 		await new Promise((r) => setTimeout(r, 200));
 	}
 	clearInterval(labelPoll);
-	await new Promise((r) => setTimeout(r, 500));
+	// With --revisit, time for the list of the programs compiled during play to reach IndexedDB.
+	await new Promise((r) => setTimeout(r, REVISIT ? 4000 : 500));
 	const roots = browserRootPids(before);
 	const mem = processMemory(roots);
 	const glCounts = COUNT_GL ? await page.evaluate(() => window.__glCounts()) : null;
@@ -214,7 +215,7 @@ async function runOnce(variant, record) {
 	} catch { /* the page may be busy */ }
 
 	const result = lines.find((l) => l.startsWith('RESULT '));
-	await browser.close();
+	await page.close();
 	const out = { variant, browser: BROWSER, gl_renderer: renderer, wall_s: (Date.now() - t0) / 1000, mem_mib: mem, gpu_mib_delta: gpuAfter - gpuBefore, js_heap_mib: jsHeap, parallel_extension: parallelExtension };
 	if (glCounts) {
 		out.gl = glCounts;
@@ -242,6 +243,10 @@ async function runOnce(variant, record) {
 		out.peak_in_flight = +overlap[1];
 		out.longest_hold_ms = +overlap[2];
 	}
+	const held = lines.filter((l) => l.startsWith('HELDDRAWS')).pop();
+	out.held_draws = held ? +held.split(' ')[1] : 0;
+	const remembered = lines.map((l) => l.match(/\[ShaderWarmup\] (\d+) shader programs remembered/)).find(Boolean);
+	out.remembered = remembered ? +remembered[1] : 0;
 	if (first) {
 		out.first_frame_ms = parseFloat(first.match(/page_ms=([\d.]+)/)?.[1]);
 	}
@@ -264,10 +269,31 @@ async function runOnce(variant, record) {
 	return out;
 }
 
+// A visit is one load of the game. With --revisit, two visits share one browser profile, so the second finds what the
+// first left in user:// (IndexedDB).
+async function runOnce(variant, record) {
+	const before = listPids();
+	const gpuBefore = gpuMemoryMiB();
+	const profile = REVISIT ? { userDataDir: true, launchOptions: { viewport: { width: 960, height: 540 } } } : {};
+	const browser = BROWSER === 'firefox'
+		? await launchFirefox({ webgpu: false, headless: false, prefs: FF_PREFS, userDataDir: REVISIT || undefined, launchOptions: { env: { ...process.env, ...FF_ENV } } })
+		: await launchChrome({ mode: 'real', headless: false, webglOnGpu: ANGLE === 'vulkan', uncapped: UNCAPPED, args: ['--window-position=0,0', '--window-size=1000,700'], ...profile });
+	const visits = [];
+	for (let visit = 1; visit <= (REVISIT ? 2 : 1); visit++) {
+		const out = await visitPage(browser, variant, visit === 1 ? record : '', before, gpuBefore);
+		if (REVISIT) {
+			out.visit = visit;
+		}
+		visits.push(out);
+	}
+	await browser.close();
+	return visits;
+}
+
 const all = [];
 for (let run = 0; run < RUNS; run++) {
 	for (const variant of VARIANTS) {
-		const o = await runOnce(variant, VIDEO && run === 0 ? VIDEO : '');
+		for (const o of await runOnce(variant, VIDEO && run === 0 ? VIDEO : '')) {
 		all.push(o);
 		if (o.gl) {
 			console.log(`    gl ${o.variant} ${JSON.stringify(o.gl)}`);
@@ -278,10 +304,14 @@ for (let run = 0; run < RUNS; run++) {
 				}
 			}
 		}
+		if (REVISIT) {
+			console.log(`    ${o.variant} visit ${o.visit}: linked after the first frame ${o.gl?.linkedInPlay}, during the stages ${o.gl?.linkedInStages}, draw waits ${o.waits?.length}, draws left out ${o.held_draws}, remembered ${o.remembered}, first frame ${o.first_frame_ms?.toFixed(0)} ms`);
+		}
 		const t = o.times ? o.times.length : 0;
 		console.log(`${BROWSER} ${variant.padEnd(9)} run ${run}: first frame ${o.first_frame_ms?.toFixed(0)} ms, hitches (>30 ms) ${o.hitches} (+${o.hitch_excess_ms?.toFixed(0)} ms), worst ${o.worst_ms?.toFixed(0)} ms, median ${o.median_ms?.toFixed(1)} ms, steady median ${o.steady_median_ms?.toFixed(2)} ms mean ${o.steady_mean_ms?.toFixed(2)} ms, mem gpu proc ${o.mem_mib.gpu} MiB, renderer ${o.mem_mib.renderer} MiB, total ${o.mem_mib.total} MiB, gpu delta ${o.gpu_mib_delta} MiB ${o.error || ''}`);
 		if (o.log?.length && run === 0) {
 			console.log('    ' + o.log.join('\n    '));
+		}
 		}
 	}
 }
@@ -289,6 +319,29 @@ if (OUT) {
 	writeFileSync(OUT, JSON.stringify(all, null, 1));
 }
 server.close();
+if (EXPECT_REMEMBER) {
+	for (let i = 0; i + 1 < all.length; i += 2) {
+		const [a, b] = [all[i], all[i + 1]];
+		const bad = [];
+		if (!a.gl || !b.gl || a.error || b.error) {
+			bad.push('no programs counted');
+		} else if (!a.parallel_extension) {
+			console.log(`SKIP remembered programs (${a.variant}): this browser has no KHR_parallel_shader_compile`);
+			continue;
+		} else {
+			if (a.gl.linkedInStages < 10) {
+				bad.push(`the first visit compiled only ${a.gl.linkedInStages} programs in play (export with MENU_FRAMES=600)`);
+			}
+			if (b.gl.linkedInStages > 0) {
+				bad.push(`the second visit still compiled ${b.gl.linkedInStages} programs in play`);
+			}
+		}
+		console.log(`${bad.length ? 'FAIL' : 'PASS'} remembered programs (${a.variant}): ${bad.join('; ') || `${a.gl.linkedInStages} compiled in play, ${b.gl.linkedInStages} the second time (${b.remembered} remembered)`}`);
+		if (bad.length) {
+			process.exitCode = 1;
+		}
+	}
+}
 if (EXPECT_PARALLEL) {
 	const warm = all.filter((o) => o.variant.startsWith('on'));
 	if (!warm.length || warm.some((o) => o.peak_in_flight === undefined)) {

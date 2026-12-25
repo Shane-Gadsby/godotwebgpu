@@ -327,6 +327,8 @@ func _process(_delta: float) -> void:
 	_hud(now)
 	var played := _frame - MENU
 	var step_index := played / STEP
+	if played == 0:
+		print("STAGES")
 	if played >= 0 and played % STEP == 0 and step_index < STAGES.size():
 		var s: Node = get_node_or_null(STAGES[step_index])
 		if s:

@@ -97,6 +97,10 @@ Options that matter, by what they do:
 | `progressive_web_app/enabled` | `false` | service worker, offline play, home-screen icons |
 | `progressive_web_app/ensure_cross_origin_isolation_headers` | `true` | with the PWA on, supplies COOP/COEP when the host cannot, so a threaded export works anywhere |
 
+On WebGL 2 the game also remembers which shader programs it had to compile while it ran (`user://gl_shader_memory.bin`)
+and compiles them behind itself at the next start (project setting `rendering/gl_compatibility/remember_shaders`, on by
+default; only where the browser has `KHR_parallel_shader_compile`).
+
 Also in the preset: `html/custom_html_shell`, `html/head_include`, `html/export_icon`, `html/orientation`, `html/embed_fullscreen/*`,
 `loading_screen/*`, `custom_template/*` and `html/experimental_virtual_keyboard`.
 

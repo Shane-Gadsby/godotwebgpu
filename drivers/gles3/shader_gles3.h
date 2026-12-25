@@ -108,6 +108,8 @@ public:
 			bool pending = false;
 			// The frame a draw last found it not done: the browser is asked once a frame.
 			uint64_t unready_frame = 0;
+			// Started by a list (or added to the one kept for the next start): not one to remember.
+			bool listed = false;
 			Specialization() {
 				id = 0;
 				vert_id = 0;
@@ -215,6 +217,9 @@ public:
 	// Set while a run is recorded (`--gl-shader-record`): every program the game binds is listed.
 	static inline bool record_binds = false;
 	void _record_bind(Version *p_version, uint32_t p_variant, uint64_t p_specialization);
+	// Set where the programs compiled during play are remembered for the next start (`ShaderWarmupGLES3`).
+	static inline bool remember_binds = false;
+	void _remember_bind(Version *p_version, uint32_t p_variant, uint64_t p_specialization);
 	// A program compiled on the spot because nothing warmed it: counted and timed.
 	uint64_t _miss_begin(Version *p_version, uint32_t p_variant, uint64_t p_specialization);
 	void _miss_end(uint32_t p_variant, uint64_t p_specialization, uint64_t p_begin);
@@ -366,6 +371,11 @@ protected:
 		if (!spec || !spec->ok) {
 			WARN_PRINT_ONCE("shader failed to compile, unable to bind shader.");
 			return false;
+		}
+
+		if (unlikely(remember_binds && !spec->listed)) {
+			spec->listed = true;
+			_remember_bind(version, p_variant, p_specialization);
 		}
 
 		use_program(spec->id);

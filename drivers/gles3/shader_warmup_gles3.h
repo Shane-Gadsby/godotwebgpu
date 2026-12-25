@@ -92,10 +92,34 @@ public:
 	static int count_programs(const PackedByteArray &p_list);
 	static int count_start_programs(const PackedByteArray &p_list);
 
+	// What was compiled during play is remembered in a file, and compiled behind the game at the next start (board task
+	// 855): what the export's list missed, on this device's own variants. The file is kept for one build of the engine and
+	// one content of the project's packs (`get_memory_key()`), and holds at most `MEMORY_MAX_PROGRAMS` programs in
+	// `MEMORY_MAX_BYTES`, the oldest going first.
+	static constexpr int MEMORY_MAX_PROGRAMS = 256;
+	static constexpr int MEMORY_MAX_BYTES = 512 * 1024;
+	// Where the web build keeps it.
+	static String get_memory_path() { return "user://gl_shader_memory.bin"; }
+	// Call once the renderer's shaders are all set up. `p_project` changes with the project's content.
+	static String get_memory_key(uint64_t p_project);
+	// The file's bytes for a list, and the list read back: empty when the bytes are not such a file, or are for another key.
+	static PackedByteArray encode_memory(const String &p_key, const PackedByteArray &p_list);
+	static PackedByteArray decode_memory(const String &p_key, const PackedByteArray &p_bytes);
+	// The list with its oldest versions dropped until it is within both limits.
+	static PackedByteArray cap_list(const PackedByteArray &p_list, int p_max_programs, int p_max_bytes);
+	// Starts remembering, and returns what earlier runs remembered (empty when there is nothing usable): pass it to
+	// `start()`.
+	static PackedByteArray remember_start(const String &p_path, const String &p_key);
+	static void remember_bind(ShaderGLES3 *p_shader, ShaderGLES3::Version *p_version, uint32_t p_variant, uint64_t p_specialization);
+	static bool has_unsaved_memory() { return memory_dirty; }
+	// Writes the file when what was added has been quiet for a moment (or has waited long enough), or at once.
+	static void save_memory(bool p_now = false);
+
 	// Replaying.
 	static bool is_tracking() { return tracking; }
 	// Reads a list and queues its programs. False when it is not a list or holds nothing to compile.
-	static bool start(const PackedByteArray &p_list);
+	// What `p_remembered` (see `remember_start()`) holds and the list does not compiles behind the game, after the rest.
+	static bool start(const PackedByteArray &p_list, const PackedByteArray &p_remembered = PackedByteArray());
 	static bool start_from_file(const String &p_path);
 	// Where the Web export puts the list in the game's pack.
 	static String get_pack_path() { return "res://.godot/gl_shader_warmup.bin"; }
@@ -134,6 +158,7 @@ private:
 	static bool _finish_job(uint32_t p_job);
 
 	static inline bool recording = false;
+	static inline bool memory_dirty = false;
 	static inline bool tracking = false;
 	static inline bool holding = false; // Programs the game waits for are left.
 	static inline bool behind = false; // It has started, and programs are left.
