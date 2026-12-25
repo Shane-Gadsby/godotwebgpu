@@ -58,7 +58,7 @@ bool GDScriptSafeMode::is_log_utility(const StringName &p_name) {
 // Methods of a plain value whose size the memory caps look at (`GDScriptSafeGuard::estimate_call()`): never proven while
 // compiling, never let through by a guard's flag.
 bool GDScriptSafeMode::is_sized_value_method(const StringName &p_name) {
-	static const char *const sized[] = { "repeat", "rpad", "lpad", "replace", "replacen", "join", "resize", "append", "push_back", "push_front", "insert", "append_array", "merge", "duplicate", "duplicate_deep" };
+	static const char *const sized[] = { "repeat", "rpad", "lpad", "replace", "replacen", "join", "resize", "append", "push_back", "push_front", "insert", "append_array", "merge", "duplicate", "duplicate_deep", "pad_zeros", "pad_decimals", "indent", "format", "decompress", "decompress_dynamic" };
 	for (const char *name : sized) {
 		if (p_name == name) {
 			return true;
@@ -604,8 +604,6 @@ bool GDScriptSafeMode::check_syntax(const GDScriptParser &p_parser, List<Pair<in
 
 /**** Layer 2: the running script ****/
 
-static int safe_level = -1;
-
 static void _strike() {
 	if (GDScriptSafeMode::budget.guard) {
 		GDScriptSafeMode::budget.guard->note_refusal();
@@ -614,6 +612,7 @@ static void _strike() {
 
 static void _stop_entry() {
 	GDScriptSafeMode::budget.steps = -1;
+	GDScriptSafeMode::budget.left = 0;
 	GDScriptSafeMode::budget.reported = true;
 }
 
@@ -629,17 +628,55 @@ bool GDScriptSafeMode::over_time() {
 	return true;
 }
 
-int GDScriptSafeMode::get_level() {
-	if (unlikely(safe_level < 0)) {
-		// Task 805p: the tests and the benchmark choose a level from outside. Not for a release.
-		const String value = OS::get_singleton()->get_environment("GDSCRIPT_SAFE_LEVEL");
-		safe_level = value.is_valid_int() ? CLAMP(value.to_int(), 0, LEVEL_MAX - 1) : LEVEL_MAX - 1;
+// The first quantum of an entry: small, so that a script whose every turn is expensive is looked at soon.
+static constexpr int64_t FIRST_QUANTUM = 32;
+// The largest: what a loop of cheap turns that suddenly turn expensive can run past its time.
+static constexpr int64_t MAX_QUANTUM = 2048;
+
+void GDScriptSafeMode::Entry::_start(int64_t p_budget, GDScriptSafeGuard *p_guard) {
+	Budget &b = budget;
+	if (b.depth > 0) {
+		// Another guard's scripts, inside these: theirs is set aside until this entry ends.
+		outer = memnew(Budget(b));
 	}
-	return safe_level;
+	started = true;
+	b.guard = p_guard;
+	b.reported = false;
+	b.allocated = 0;
+	b.calls = 0;
+	if (p_guard == nullptr) {
+		b.quantum = 0;
+		b.steps = p_budget;
+		b.left = 0;
+		b.start_usec = 0;
+		return;
+	}
+	b.quantum = FIRST_QUANTUM;
+	b.steps = MIN(FIRST_QUANTUM, p_budget);
+	b.left = p_budget - b.steps;
+	b.start_usec = OS::get_singleton()->get_ticks_usec();
+	b.last_look_usec = b.start_usec;
 }
 
-void GDScriptSafeMode::set_level(int p_level) {
-	safe_level = CLAMP(p_level, 0, LEVEL_MAX - 1);
+void GDScriptSafeMode::Entry::_leave() {
+	Budget &b = budget;
+	uint64_t used = 0;
+	if (b.guard != nullptr) {
+		used = OS::get_singleton()->get_ticks_usec() - b.start_usec;
+		GDScriptSafeGuard *guard = b.guard;
+		b.guard = nullptr;
+		guard->end_entry(used, b.allocated);
+	}
+	if (outer != nullptr) {
+		const int depth = b.depth;
+		b = *outer;
+		b.depth = depth;
+		// The time the inner scripts took is theirs, not these ones'.
+		b.start_usec += used;
+		b.last_look_usec += used;
+		memdelete(outer);
+		outer = nullptr;
+	}
 }
 
 bool GDScriptSafeMode::Entry::_too_deep() {
@@ -654,46 +691,60 @@ GDScriptSafeMode::Result GDScriptSafeMode::out_of_budget(String &r_error) {
 	budget.reported = true;
 	budget.steps = -1;
 	_strike();
-	r_error = budget.quantum > 0 ? "Safe mode: the time budget ran out." : "Safe mode: the instruction budget ran out (an endless loop?).";
+	r_error = "Safe mode: the instruction budget ran out (an endless loop?).";
 	return REFUSE;
-}
-
-void GDScriptSafeMode::begin_time_slice(uint64_t p_deadline_usec, int64_t p_quantum) {
-	Budget &b = budget;
-	b.quantum = MAX(int64_t(1), p_quantum);
-	b.deadline_usec = p_deadline_usec;
-	b.steps = b.quantum;
-	b.expired = false;
-	b.reported = false;
-}
-
-bool GDScriptSafeMode::end_time_slice() {
-	Budget &b = budget;
-	const bool expired = b.expired;
-	b.quantum = 0;
-	b.expired = false;
-	return expired;
 }
 
 bool GDScriptSafeMode::refill() {
 	Budget &b = budget;
-	if (b.quantum == 0 || b.expired) {
-		return false;
-	} else if (over_time()) {
+	if (b.left <= 0) {
 		return false;
 	}
-	if (OS::get_singleton()->get_ticks_usec() >= b.deadline_usec) {
-		b.expired = true;
-		return false;
+	if (b.guard != nullptr) {
+		const uint64_t now = OS::get_singleton()->get_ticks_usec();
+		if (!b.guard->check_time(now - b.start_usec)) {
+			// The guard has said why: nothing more to report.
+			_stop_entry();
+			return false;
+		}
+		// Keep the reads about `LOOK_EVERY_USEC` apart, whatever a step of this script costs.
+		const uint64_t since = now - b.last_look_usec;
+		b.last_look_usec = now;
+		if (since < LOOK_EVERY_USEC / 2) {
+			b.quantum = MIN(b.quantum * 2, MAX_QUANTUM);
+		} else if (since > LOOK_EVERY_USEC * 2) {
+			b.quantum = MAX(int64_t(1), int64_t(b.quantum * LOOK_EVERY_USEC / since));
+		}
 	}
-	b.steps = b.quantum;
-	return true;
+	const int64_t more = b.guard != nullptr ? MIN(b.quantum, b.left) : b.left;
+	b.left -= more;
+	b.steps += more;
+	return b.steps >= 0;
 }
 
-void GDScriptSafeMode::Entry::_end_entry() {
-	GDScriptSafeGuard *guard = budget.guard;
-	budget.guard = nullptr;
-	guard->end_entry(OS::get_singleton()->get_ticks_usec() - budget.start_usec, budget.allocated);
+bool GDScriptSafeMode::is_trapping_division(const Variant &p_left, const Variant &p_right) {
+	const Variant::Type left = p_left.get_type();
+	const Variant::Type right = p_right.get_type();
+	if (left == Variant::INT) {
+		return right == Variant::INT && int64_t(p_right) == -1 && int64_t(p_left) == INT64_MIN;
+	}
+	if (left != Variant::VECTOR2I && left != Variant::VECTOR3I && left != Variant::VECTOR4I) {
+		return false;
+	}
+	const Vector4i dividend = left == Variant::VECTOR4I ? Vector4i(p_left) : (left == Variant::VECTOR3I ? Vector4i(Vector3i(p_left).x, Vector3i(p_left).y, Vector3i(p_left).z, 0) : Vector4i(Vector2i(p_left).x, Vector2i(p_left).y, 0, 0));
+	Vector4i divisor;
+	if (right == Variant::INT) {
+		const int32_t value = int32_t(int64_t(p_right));
+		divisor = Vector4i(value, value, value, value);
+	} else if (right == left) {
+		divisor = left == Variant::VECTOR4I ? Vector4i(p_right) : (left == Variant::VECTOR3I ? Vector4i(Vector3i(p_right).x, Vector3i(p_right).y, Vector3i(p_right).z, 0) : Vector4i(Vector2i(p_right).x, Vector2i(p_right).y, 0, 0));
+	}
+	for (int i = 0; i < 4; i++) {
+		if (divisor[i] == -1 && dividend[i] == INT32_MIN) {
+			return true;
+		}
+	}
+	return false;
 }
 
 bool GDScriptSafeMode::is_plain_opcode(int p_opcode) {
@@ -878,11 +929,7 @@ GDScriptSafeMode::Result _charge(int64_t p_bytes, String &r_error) {
 } // namespace
 
 GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_script, int p_opcode, const int *p_code,
-		Variant *const *p_addresses, const StringName *p_names, const GDScriptUtilityFunctions::FunctionPtr *p_gds_utilities, String &r_error, bool p_count) {
-	if (p_count && unlikely(--budget.steps < 0) && !refill()) {
-		return out_of_budget(r_error);
-	}
-
+		Variant *const *p_addresses, const StringName *p_names, const GDScriptUtilityFunctions::FunctionPtr *p_gds_utilities, String &r_error) {
 	const auto operand = [&](int p_offset) -> const Variant * {
 		const int address = p_code[p_offset];
 		return &p_addresses[(address & GDScriptFunction::ADDR_TYPE_MASK) >> GDScriptFunction::ADDR_BITS][address & GDScriptFunction::ADDR_MASK];
@@ -1087,10 +1134,10 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 }
 
 GDScriptSafeMode::Result GDScriptSafeMode::check_guard(const GDScript *p_script, const int *p_guard, Variant *const *p_addresses,
-		const StringName *p_names, uint64_t *r_cache, String &r_error) {
+		const StringName *p_names, SafeNumeric<uint64_t> *r_cache, String &r_error) {
 	// The full answer, from the instruction the guard stands before. Nothing is counted here.
 	const int *code = p_guard + GUARD_SIZE;
-	const Result result = check_instruction(p_script, code[0], code, p_addresses, p_names, nullptr, r_error, false);
+	const Result result = check_instruction(p_script, code[0], code, p_addresses, p_names, nullptr, r_error);
 	if (result != ALLOW) {
 		return result;
 	}
@@ -1119,16 +1166,16 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_guard(const GDScript *p_script,
 		script = Object::cast_to<GDScript>(any_script.ptr());
 	}
 	if (script && _root_of(script) == _root_of(p_script)) {
-		r_cache[0] = uint64_t(script->get_instance_id());
+		r_cache[0].set(uint64_t(script->get_instance_id()));
 	} else {
-		r_cache[1] = uint64_t(object->get_instance_id());
+		r_cache[1].set(uint64_t(object->get_instance_id()));
 		// An object the game handed in. What it gives depends on the name (fixed here), on its script and on its
 		// engine class, so the answer holds for every object of that script and class that the game hands in. Whether
 		// an object was handed in is not remembered: the guard asks each time. Only where the object's engine class
 		// is the one its script names, which the guard can compare without keeping a name.
-		if (script && get_level() >= LEVEL_OWN_CLASSES && instance->get_language() == GDScriptLanguage::get_singleton() && !instance->is_placeholder() &&
+		if (script && instance->get_language() == GDScriptLanguage::get_singleton() && !instance->is_placeholder() &&
 				script->native.is_valid() && object->get_class_name() == script->native->get_name()) {
-			r_cache[2] = uint64_t(script->get_instance_id());
+			r_cache[2].set(uint64_t(script->get_instance_id()));
 		}
 	}
 	return ALLOW;

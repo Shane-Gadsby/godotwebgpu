@@ -34,6 +34,7 @@
 
 #include "core/config/engine.h"
 #include "core/os/os.h"
+#include "core/os/thread.h"
 #include "core/variant/array.h"
 #include "core/variant/dictionary.h"
 
@@ -43,14 +44,17 @@ void GDScriptSafeGuard::setup(const String &p_name, const Limits &p_limits) {
 }
 
 void GDScriptSafeGuard::disable(const String &p_reason) {
+	MutexLock lock(mutex);
 	if (is_disabled()) {
 		return;
 	}
 	disabled_reason = p_reason;
+	disabled.set();
 	ERR_PRINT(vformat("Safe mode: the scripts of \"%s\" are disabled: %s", name, p_reason));
 }
 
 void GDScriptSafeGuard::add_script(const GDScript *p_script) {
+	MutexLock lock(mutex);
 	scripts.push_back(p_script->get_instance_id());
 }
 
@@ -64,6 +68,7 @@ void GDScriptSafeGuard::_enter_frame() {
 }
 
 bool GDScriptSafeGuard::check_time(uint64_t p_usec) {
+	MutexLock lock(mutex);
 	_enter_frame();
 	if (frame_used_usec + p_usec > limits.spike_usec) {
 		disable(vformat("they used more than %d ms in one frame.", int64_t(limits.spike_usec / 1000)));
@@ -73,6 +78,7 @@ bool GDScriptSafeGuard::check_time(uint64_t p_usec) {
 }
 
 void GDScriptSafeGuard::end_entry(uint64_t p_usec, int64_t p_allocated) {
+	MutexLock lock(mutex);
 	if (is_disabled() || !check_time(p_usec)) {
 		return;
 	}
@@ -96,6 +102,9 @@ void GDScriptSafeGuard::end_entry(uint64_t p_usec, int64_t p_allocated) {
 	const uint64_t now = OS::get_singleton()->get_ticks_usec();
 	// Once a second, and sooner when much has been asked for: the walk costs as much as there is to walk.
 	allocated_since_check += p_allocated;
+	if (!Thread::is_main_thread()) {
+		return;
+	}
 	if (now - last_memory_check_usec >= 1000000 || last_memory_check_usec == 0 || allocated_since_check > limits.memory_bytes / 8) {
 		last_memory_check_usec = now;
 		allocated_since_check = 0;
@@ -106,6 +115,7 @@ void GDScriptSafeGuard::end_entry(uint64_t p_usec, int64_t p_allocated) {
 }
 
 bool GDScriptSafeGuard::note_log(int64_t p_characters) {
+	MutexLock lock(mutex);
 	const uint64_t now = OS::get_singleton()->get_ticks_usec();
 	if (now - log_window_start >= 1000000) {
 		log_window_start = now;
@@ -122,6 +132,7 @@ bool GDScriptSafeGuard::note_log(int64_t p_characters) {
 }
 
 void GDScriptSafeGuard::note_refusal() {
+	MutexLock lock(mutex);
 	if (++refusals >= limits.max_refusals) {
 		disable(vformat("%d operations were refused.", refusals));
 	}
@@ -247,9 +258,43 @@ int64_t _int_arg(const Variant &p_value) {
 	return p_value.get_type() == Variant::INT || p_value.get_type() == Variant::FLOAT ? int64_t(p_value) : 0;
 }
 
+// Every place the placeholder stands may take the longest value.
+int64_t _estimate_format(const Variant &p_base, const Variant *const *p_args, int p_argcount) {
+	const String text = p_base;
+	const String placeholder = p_argcount > 1 && p_args[1]->is_string() ? String(*p_args[1]) : String("{_}");
+	const String opening = placeholder.get_slicec('_', 0);
+	const int64_t places = opening.is_empty() ? text.length() : text.count(opening);
+	int64_t longest = 32; // A number, a vector.
+	const auto measure = [&](const Variant &p_value) {
+		longest = MAX(longest, p_value.is_string() ? _element_count(p_value) : _element_count(p_value) * 32);
+	};
+	if (p_args[0]->get_type() == Variant::DICTIONARY) {
+		for (const KeyValue<Variant, Variant> &E : Dictionary(*p_args[0])) {
+			measure(E.value);
+		}
+	} else if (p_args[0]->get_type() == Variant::ARRAY) {
+		for (const Variant &element : Array(*p_args[0])) {
+			// `[["key", "value"]]` as well as `["value"]`.
+			if (element.get_type() == Variant::ARRAY && Array(element).size() == 2) {
+				measure(Array(element)[1]);
+			} else {
+				measure(element);
+			}
+		}
+	} else {
+		measure(*p_args[0]);
+	}
+	const int64_t length = text.length();
+	if (places > 0 && longest > (GDScriptSafeGuard::MAX_STRING_LENGTH - MIN(length, GDScriptSafeGuard::MAX_STRING_LENGTH)) / places) {
+		return -1;
+	}
+	return _string_of(length + places * longest);
+}
+
 } // namespace
 
 int64_t GDScriptSafeGuard::measure_memory() const {
+	MutexLock lock(mutex);
 	Measure measure;
 	measure.cap = limits.memory_bytes;
 	for (const ObjectID &id : scripts) {
@@ -276,6 +321,20 @@ int64_t GDScriptSafeGuard::estimate_call(const Variant &p_base, const StringName
 		if ((p_method == SNAME("rpad") || p_method == SNAME("lpad")) && p_argcount >= 1) {
 			return _string_of(MAX(int64_t(0), _int_arg(*p_args[0])));
 		}
+		if ((p_method == SNAME("pad_zeros") || p_method == SNAME("pad_decimals")) && p_argcount == 1) {
+			return _string_of(MAX(int64_t(0), _int_arg(*p_args[0])) + _element_count(p_base));
+		}
+		if (p_method == SNAME("insert") && p_argcount == 2) {
+			return _string_of(_element_count(p_base) + _element_count(*p_args[1]));
+		}
+		if (p_method == SNAME("indent") && p_argcount == 1) {
+			// The prefix goes before every line.
+			const String text = p_base;
+			return _string_of(text.length() + int64_t(text.count("\n") + 1) * _element_count(*p_args[0]));
+		}
+		if (p_method == SNAME("format") && p_argcount >= 1) {
+			return _estimate_format(p_base, p_args, p_argcount);
+		}
 		if (p_method == SNAME("replace") || p_method == SNAME("replacen")) {
 			if (p_argcount == 2 && p_args[0]->is_string() && p_args[1]->is_string()) {
 				const int64_t what = MAX(int64_t(1), _element_count(*p_args[0]));
@@ -296,6 +355,11 @@ int64_t GDScriptSafeGuard::estimate_call(const Variant &p_base, const StringName
 	const bool packed = type >= Variant::PACKED_BYTE_ARRAY && type < Variant::VARIANT_MAX;
 	if (type != Variant::ARRAY && type != Variant::DICTIONARY && !packed) {
 		return 0;
+	}
+	if (type == Variant::PACKED_BYTE_ARRAY && (p_method == SNAME("decompress") || p_method == SNAME("decompress_dynamic")) && p_argcount >= 1) {
+		// The size asked for is allocated, whatever the data holds. A negative one means no limit.
+		const int64_t size = _int_arg(*p_args[0]);
+		return size < 0 || size > MAX_DECOMPRESSED_BYTES ? -1 : size;
 	}
 	if (p_method == SNAME("resize") && p_argcount == 1) {
 		return _elements_of(_int_arg(*p_args[0]));

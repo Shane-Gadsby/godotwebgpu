@@ -256,7 +256,7 @@ public:
 	const GDScript *get_owner_script() const { return _owner; }
 
 	// Safe mode: for scripts that are not trusted. Deliberately not exposed to scripts. Call on a new root script before
-	// `reload()`; it cannot be turned off again. `p_budget` is how many instructions one entry may run.
+	// `reload()`; it cannot be turned off again. `p_budget` is how many loop turns and calls one entry may make.
 	void set_safe_mode(int64_t p_budget, const Ref<GDScriptSafeGuard> &p_guard = Ref<GDScriptSafeGuard>());
 	bool is_safe_mode() const;
 	// Hands `p_object` to this script: it may call what the object's script declares, and connect to its signals.

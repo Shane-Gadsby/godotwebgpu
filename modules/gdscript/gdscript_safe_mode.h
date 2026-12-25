@@ -39,22 +39,25 @@
 #include "core/templates/hash_set.h"
 #include "core/templates/list.h"
 #include "core/templates/pair.h"
+#include "core/templates/safe_refcount.h"
 #include "core/variant/variant.h"
 
 class GDScript;
 class GDScriptParser;
 
-// What a thread has left to spend in safe functions. Outside the class below so that it is complete where that class
-// declares one, and with constant values only, so that reaching the thread's copy takes no check for a first use.
+// What a thread has left to spend in safe functions, for the guard (the mod) whose functions are running. Outside the
+// class below so that it is complete where that class declares one, and with constant values only, so that reaching the
+// thread's copy takes no check for a first use.
 struct GDScriptSafeModeBudget {
-	int depth = 0;
+	int depth = 0; // Of safe calls, whosever they are.
+	// Loop turns and calls until the next look (`GDScriptSafeMode::refill()`), and those left of the entry's budget after that.
 	int64_t steps = 0;
+	int64_t left = 0;
 	bool reported = false;
-	// A time slice: how many steps between two looks at the clock, and when the slice ends.
+	// With a guard: how many steps between two looks at the clock, and when the last look was.
 	int64_t quantum = 0;
-	uint64_t deadline_usec = 0;
-	bool expired = false;
-	// Of the outermost entry, for its guard.
+	uint64_t last_look_usec = 0;
+	// Of the outermost entry into this guard's scripts.
 	GDScriptSafeGuard *guard = nullptr;
 	uint64_t start_usec = 0;
 	int64_t allocated = 0; // Bytes the large operations of this entry asked for.
@@ -100,23 +103,7 @@ public:
 	static void unregister_native_classes();
 	static const NativeClass *find_native_class(const StringName &p_name);
 
-	// Task 805p (the speed evaluation): how much of the normal fast path the code generator gives a safe function.
-	// Every level must hold the same escapes; they exist so that one binary can measure what each step saves.
-	// The level is read when a script is compiled.
-	enum Level {
-		LEVEL_TRIAL, // Every instruction goes through `check_instruction()`, none trusts a static type (the trial).
-		LEVEL_INLINE_COUNT, // Instructions that reach nothing only count, in the VM itself.
-		LEVEL_BACK_EDGE, // The budget counts loop turns and calls, so those instructions run as in a normal script.
-		LEVEL_TYPED, // Instructions that trust the static type of a plain value (validated operators, typed loops).
-		LEVEL_STATIC_CALLS, // Calls and accesses the compiler can decide (utilities, methods of typed values, own functions).
-		LEVEL_FULL, // The sites left over are checked in the VM, with the last answer for an object remembered.
-		LEVEL_OWN_CLASSES, // The static type of an object is trusted where it is a class of the script's own file.
-		LEVEL_MAX,
-	};
-	static int get_level();
-	static void set_level(int p_level);
-
-	// What a guard instruction (LEVEL_FULL) lets through without asking: bits of its second word.
+	// What a guard instruction lets through without asking: bits of its second word.
 	enum GuardFlags {
 		GUARD_VALUE = 1, // A plain value (not an object, Callable or Signal) may.
 		GUARD_CALLABLE = 2, // A Callable may.
@@ -127,22 +114,21 @@ public:
 	using Budget = GDScriptSafeModeBudget;
 	static inline thread_local Budget budget;
 
-	// A budget of time, for the thread that calls it: safe functions may run until `p_deadline_usec` (the clock of
-	// `OS::get_ticks_usec()`), however many entries that takes. Then every one of them stops, and none starts, until the
-	// next slice begins. The clock is read once every `p_quantum` steps, so the cost on the way is the count alone.
-	// While a slice is set it replaces the count budget of the scripts. A host calls this once a frame for each mod.
-	static void begin_time_slice(uint64_t p_deadline_usec, int64_t p_quantum = 4096);
-	// True if the slice ran out. Back to the count budget.
-	static bool end_time_slice();
-	// The steps ran out: true if there is a time slice and it has time left (the count starts again).
+	// The clock is read every so many steps, adapted so that the reads are about this far apart: how far past its frame's
+	// time a script can run.
+	static constexpr uint64_t LOOK_EVERY_USEC = 50;
+	// The steps ran out: true if the entry has some left and its guard's frame has time (the count starts again).
 	static bool refill();
-	// The wall clock, looked at on calls and not on every instruction: true, and the entry is stopped, when the guard says
-	// the frame has had enough.
+	// The wall clock, looked at on engine calls too (one may take long): true, and the entry is stopped, when the guard
+	// says the frame has had enough.
 	static bool over_time();
 
-	// One `GDScriptFunction::call()` of a safe function. The outermost one on a thread starts the budget.
+	// One `GDScriptFunction::call()` of a safe function. The outermost one on a thread, and the outermost one into the
+	// scripts of another guard, starts that guard's budget: its time is its own, whoever called it.
 	class Entry {
 		bool entered = false;
+		bool started = false;
+		Budget *outer = nullptr; // Set aside while another guard's scripts run, inside them.
 
 	public:
 		// False if the function must not run (the budget, the depth of calls, or its guard says so). Inline: every call of
@@ -152,23 +138,14 @@ public:
 			if (unlikely(p_guard != nullptr) && unlikely(p_guard->is_disabled())) {
 				return false;
 			}
-			if (b.depth == 0 && likely(b.quantum == 0)) {
-				b.steps = p_budget;
-				b.reported = false;
+			if (unlikely(b.depth >= MAX_DEPTH)) {
+				return _too_deep();
+			}
+			if (b.depth == 0 || unlikely(p_guard != b.guard)) {
+				_start(p_budget, p_guard);
 			} else if (unlikely(--b.steps < 0) && !refill()) {
 				// A call counts as a step, or recursion that branches would run for ever without one loop.
 				return false;
-			}
-			if (b.depth == 0) {
-				b.guard = p_guard;
-				b.start_usec = p_guard ? OS::get_singleton()->get_ticks_usec() : 0;
-				b.allocated = 0;
-				b.calls = 0;
-			} else if (unlikely(b.guard != nullptr) && over_time()) {
-				return false;
-			}
-			if (unlikely(b.depth >= MAX_DEPTH)) {
-				return _too_deep();
 			}
 			b.depth++;
 			entered = true;
@@ -177,33 +154,34 @@ public:
 		// Inline: every GDScript call destroys one, and a normal script must pay no more than the test.
 		_FORCE_INLINE_ ~Entry() {
 			if (unlikely(entered)) {
-				if (--budget.depth == 0 && budget.guard != nullptr) {
-					_end_entry();
+				--budget.depth;
+				if (unlikely(started)) {
+					_leave();
 				}
 			}
 		}
 
 	private:
-		static void _end_entry();
+		void _start(int64_t p_budget, GDScriptSafeGuard *p_guard);
+		void _leave();
 		static bool _too_deep();
 	};
 
 	static bool check_syntax(const GDScriptParser &p_parser, List<Pair<int, String>> &r_errors);
 
-	// `p_code` points at the instruction, `p_opcode` is its opcode without the safe offset. `p_count` is false for an
-	// instruction that was already counted, or is not counted at this level.
+	// `p_code` points at the instruction, `p_opcode` is its opcode without the safe offset.
 	static Result check_instruction(const GDScript *p_script, int p_opcode, const int *p_code, Variant *const *p_addresses,
-			const StringName *p_names, const GDScriptUtilityFunctions::FunctionPtr *p_gds_utilities, String &r_error, bool p_count = true);
+			const StringName *p_names, const GDScriptUtilityFunctions::FunctionPtr *p_gds_utilities, String &r_error);
 
 	// The budget ran out: REFUSE with the message the first time, STOP after.
 	static Result out_of_budget(String &r_error);
 
-	// LEVEL_FULL. A guard stands before a call or a named access whose base the compiler could not vouch for.
+	// A guard stands before a call or a named access whose base the compiler could not vouch for.
 	// `p_guard` points at the guard, the guarded instruction follows it. On ALLOW for an object, `r_cache` remembers
 	// which class of this file (word 0) or which one object (word 1) may, so that the next time is two compares
 	// (`GDScriptFunction::_safe_guard_remembers()`).
 	static Result check_guard(const GDScript *p_script, const int *p_guard, Variant *const *p_addresses,
-			const StringName *p_names, uint64_t *r_cache, String &r_error);
+			const StringName *p_names, SafeNumeric<uint64_t> *r_cache, String &r_error);
 
 	// For the code generator: what it may decide while compiling.
 	static bool is_allowed_utility(const StringName &p_name);
@@ -226,6 +204,8 @@ public:
 	static bool is_plain_value_type(Variant::Type p_type) {
 		return p_type != Variant::NIL && p_type != Variant::OBJECT && p_type != Variant::CALLABLE && p_type != Variant::SIGNAL && p_type < Variant::VARIANT_MAX;
 	}
+	// The one integer quotient that does not fit, the lowest int by -1: WebAssembly traps on it, so safe mode refuses it.
+	static bool is_trapping_division(const Variant &p_left, const Variant &p_right);
 	// Whether an instruction reaches nothing whatever its operands are (it only counts towards the budget).
 	static bool is_plain_opcode(int p_opcode);
 };

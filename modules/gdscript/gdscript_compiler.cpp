@@ -418,7 +418,7 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 									}
 
 									// Safe mode: the class itself declares it.
-									gen->set_next_access_proven(GDScriptSafeMode::LEVEL_OWN_CLASSES);
+									gen->set_next_access_proven();
 									gen->write_get_named(temp, identifier, base);
 									return temp;
 								}
@@ -729,7 +729,7 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 				if (call->is_super) {
 					// Super call. Safe mode: only to a function of a class of this file, which is known here.
 					if (call->function_name == GDScriptLanguage::get_singleton()->strings._init || _safe_class_declares(codegen.class_node, call->function_name, true)) {
-						gen->set_next_access_proven(GDScriptSafeMode::LEVEL_STATIC_CALLS);
+						gen->set_next_access_proven();
 					}
 					gen->write_super_call(result, call->function_name, arguments);
 				} else {
@@ -754,7 +754,7 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 							// Safe mode: a function this class declares or inherits from a class of its file, called on the
 							// class itself, needs no check when it runs.
 							if (call->function_name == SNAME("new") || _safe_class_declares(codegen.class_node, call->function_name, false)) {
-								gen->set_next_access_proven(GDScriptSafeMode::LEVEL_STATIC_CALLS);
+								gen->set_next_access_proven();
 							}
 							if (is_awaited) {
 								gen->write_call_async(result, self, call->function_name, arguments);
@@ -764,7 +764,7 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 						} else {
 							// Safe mode: the same, called on the instance.
 							if (_safe_class_declares(codegen.class_node, call->function_name, false)) {
-								gen->set_next_access_proven(GDScriptSafeMode::LEVEL_STATIC_CALLS);
+								gen->set_next_access_proven();
 							}
 							if (is_awaited) {
 								gen->write_call_self_async(result, call->function_name, arguments);
@@ -800,7 +800,7 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 								// on a signal the class declares.
 								if (_safe_own_instance_has(codegen.class_node, subscript->base, base, call->function_name, SAFE_ACCESS_CALL) ||
 										(_safe_is_own_signal(codegen.class_node, subscript->base) && GDScriptSafeMode::is_allowed_own_signal_method(call->function_name, arguments.size()))) {
-									gen->set_next_access_proven(GDScriptSafeMode::LEVEL_OWN_CLASSES);
+									gen->set_next_access_proven();
 								}
 								if (is_awaited) {
 									gen->write_call_async(result, base, call->function_name, arguments);
@@ -945,7 +945,7 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 
 			if (named) {
 				if (_safe_own_instance_has(codegen.class_node, subscript->base, base, name, SAFE_ACCESS_GET)) {
-					gen->set_next_access_proven(GDScriptSafeMode::LEVEL_OWN_CLASSES);
+					gen->set_next_access_proven();
 				}
 				gen->write_get_named(result, name, base);
 			} else {
@@ -1266,7 +1266,7 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 					GDScriptCodeGenerator::Address value = codegen.add_temporary(_gdtype_from_datatype(subscript->type_constraint, codegen.script));
 					if (subscript->is_attribute) {
 						if (_safe_own_instance_has(codegen.class_node, subscript->base, prev_base, name, SAFE_ACCESS_GET)) {
-							gen->set_next_access_proven(GDScriptSafeMode::LEVEL_OWN_CLASSES);
+							gen->set_next_access_proven();
 						}
 						gen->write_get_named(value, name, prev_base);
 					} else {
@@ -1283,7 +1283,7 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 				// Perform assignment.
 				if (subscript->is_attribute) {
 					if (_safe_own_instance_has(codegen.class_node, subscript->base, prev_base, name, SAFE_ACCESS_SET)) {
-						gen->set_next_access_proven(GDScriptSafeMode::LEVEL_OWN_CLASSES);
+						gen->set_next_access_proven();
 					}
 					gen->write_set_named(prev_base, name, assigned);
 				} else {

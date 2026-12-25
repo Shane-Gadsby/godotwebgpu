@@ -32,9 +32,11 @@
 
 #include "core/object/object_id.h"
 #include "core/object/ref_counted.h"
+#include "core/os/mutex.h"
 #include "core/string/ustring.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
+#include "core/templates/safe_refcount.h"
 #include "core/variant/variant.h"
 
 class GDScript;
@@ -42,6 +44,9 @@ class GDScript;
 // What limits how much harm safe scripts (gdscript_safe_mode.h) can do to the game: time per frame, memory, log lines and
 // refused operations. One guard is shared by the scripts of one mod. When a limit is passed the guard disables them: their
 // functions stop running, and one error says why.
+//
+// Threads may share it: what changes is behind a mutex, and whether it is disabled is atomic. The scripts' variables are
+// only walked on the main thread, where a walk cannot meet a container another thread is changing under it.
 //
 // This limits denial of service, it does not prevent it: one engine operation on a large value cannot be interrupted.
 class GDScriptSafeGuard : public RefCounted {
@@ -62,8 +67,11 @@ public:
 	// The largest String and the longest Array, Dictionary or packed array one operation of a safe script may make.
 	static constexpr int64_t MAX_STRING_LENGTH = 4 * 1024 * 1024;
 	static constexpr int64_t MAX_ELEMENTS = 1024 * 1024;
+	static constexpr int64_t MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024;
 
 private:
+	mutable Mutex mutex;
+	SafeFlag disabled;
 	String name;
 	Limits limits;
 	String disabled_reason;
@@ -89,8 +97,11 @@ public:
 	const String &get_name() const { return name; }
 	const Limits &get_limits() const { return limits; }
 
-	bool is_disabled() const { return !disabled_reason.is_empty(); }
-	String get_disabled_reason() const { return disabled_reason; }
+	_FORCE_INLINE_ bool is_disabled() const { return disabled.is_set(); }
+	String get_disabled_reason() const {
+		MutexLock lock(mutex);
+		return disabled_reason;
+	}
 	void disable(const String &p_reason);
 
 	void add_script(const GDScript *p_script);

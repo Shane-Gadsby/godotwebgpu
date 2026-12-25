@@ -1712,10 +1712,10 @@
 			The time the scripts of one sandboxed mod may take in a frame before it counts against them: 30 such frames within 120 switch the mod's scripts off (see [method HtmlMod.is_disabled]).
 		</member>
 		<member name="html_ui/mods/sandbox/frame_spike_msec" type="float" setter="" getter="" default="100.0">
-			The time in one frame that switches the scripts of a sandboxed mod off at once. It is looked at between calls, so one long engine operation is not interrupted.
+			The time in one frame that switches the scripts of a sandboxed mod off at once. The scripts look at the clock as they run, about every 50 microseconds, so a loop is stopped close to this time; one long engine operation is not interrupted.
 		</member>
 		<member name="html_ui/mods/sandbox/instruction_budget" type="int" setter="" getter="" default="4000000">
-			The most instructions one call into a sandboxed script may run before it is stopped.
+			The most loop turns and function calls, together, that one call into a sandboxed script may make before it is stopped.
 		</member>
 		<member name="html_ui/mods/sandbox/log_lines_per_second" type="int" setter="" getter="" default="50">
 			The lines a sandboxed mod may print in one second before its scripts are switched off. There is also a cap of 64 KiB of text a second.

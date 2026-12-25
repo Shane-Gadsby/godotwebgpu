@@ -36,6 +36,7 @@
 #include "core/core_globals.h"
 #include "core/io/file_access.h"
 #include "core/os/os.h"
+#include "core/os/thread.h"
 #include "scene/main/node.h"
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
@@ -59,11 +60,18 @@ struct SafeRun {
 	Error error = OK;
 	Ref<RefCounted> instance;
 
-	SafeRun(const String &p_source, bool p_safe, int64_t p_budget = GDScriptSafeMode::DEFAULT_BUDGET, const String &p_path = String()) {
+	SafeRun(const String &p_source, bool p_safe, int64_t p_budget = GDScriptSafeMode::DEFAULT_BUDGET, const String &p_path = String(), bool p_guard = false) {
 		_init_safe_mode_language();
 		script.instantiate();
 		if (p_safe) {
-			script->set_safe_mode(p_budget);
+			Ref<GDScriptSafeGuard> guard;
+			if (p_guard) {
+				GDScriptSafeGuard::Limits limits;
+				limits.frame_budget_usec = limits.spike_usec = UINT64_MAX / 4;
+				guard.instantiate();
+				guard->setup("bench", limits);
+			}
+			script->set_safe_mode(p_budget, guard);
 		}
 		if (p_path.is_empty()) {
 			script->set_source_code(p_source);
@@ -432,9 +440,8 @@ TEST_CASE("[Modules][GDScript][SafeMode] Endless loops and recursion end with an
 			true, 100000);
 	REQUIRE(caught.error == OK);
 	caught.run();
-	// Where every instruction is counted the caller stops at once. Where loop turns and calls are counted it stops
-	// at the end of that turn: it can finish the line it was on, and cannot start another turn or call.
-	CHECK(int(caught.instance->get("rounds")) <= (GDScriptSafeMode::get_level() >= GDScriptSafeMode::LEVEL_BACK_EDGE ? 1 : 0));
+	// Loop turns and calls are what is counted: the caller can finish the line it was on, and cannot start another turn.
+	CHECK(int(caught.instance->get("rounds")) <= 1);
 
 	SafeRun statics("extends RefCounted\nstatic func spin():\n\twhile true:\n\t\tpass\nstatic var x = spin()\n", true, 100000);
 	CHECK(true); // Compiling it came back.
@@ -882,7 +889,10 @@ TEST_CASE("[Modules][GDScript][SafeMode] A static type opens nothing") {
 		"var t: Object = o\nreturn t[\"value\"]",
 		"var t: Object = o\nt[\"value\"] = 5\nreturn true",
 		"var t: Object = o\nreturn t.get(\"value\")",
+#ifdef DEBUG_ENABLED
+		// A release build refuses this at compile time, with or without safe mode.
 		"var t: Object = o\nvar out\nfor x in t:\n\tout = x\nreturn out",
+#endif
 		"var a: Array = [o]\nreturn a[0].greet()",
 		"var a: Array[Object] = [o]\nreturn a[0].greet()",
 		"var a: Array[RefCounted] = [o]\nfor x in a:\n\treturn x.greet()",
@@ -1010,58 +1020,228 @@ TEST_CASE("[Modules][GDScript][SafeMode] A static type opens nothing") {
 }
 
 // Task 805p. The count is not time: a host gives a mod a slice of each frame instead.
-TEST_CASE("[Modules][GDScript][SafeMode] A time slice ends every entry, and the next slice starts afresh") {
-	SafeRun safe(
-			"extends RefCounted\n"
-			"var turns = 0\n"
-			"func run():\n"
-			"\twhile true:\n"
-			"\t\tturns += 1\n"
-			"func short():\n"
-			"\tvar t = 0\n"
-			"\tfor i in 10:\n"
-			"\t\tt += i\n"
-			"\treturn t\n",
-			true, 1000);
-	REQUIRE(safe.error == OK);
+struct SafeMod {
+	Ref<GDScriptSafeGuard> guard;
+	Ref<GDScript> script;
+	Ref<RefCounted> instance;
 
-	// Far more steps than the count budget of the script, which a slice replaces.
-	const uint64_t start = OS::get_singleton()->get_ticks_usec();
-	GDScriptSafeMode::begin_time_slice(start + 20000);
-	CHECK(safe.instance->call("short") == Variant(45));
-	safe.run();
-	const uint64_t took = OS::get_singleton()->get_ticks_usec() - start;
-	CHECK(took >= 20000);
-	CHECK(took < 200000); // It stops within a quantum of the deadline: a wide margin for a busy machine.
-	CHECK(int(safe.instance->get("turns")) > 1000);
-	// The slice is spent: nothing more runs in it, however short.
-	ERR_PRINT_OFF;
-	CHECK(safe.instance->call("short").get_type() == Variant::NIL);
-	ERR_PRINT_ON;
-	CHECK(GDScriptSafeMode::end_time_slice());
-
-	// Many short entries share one slice: each alone would never reach the clock.
-	GDScriptSafeMode::begin_time_slice(OS::get_singleton()->get_ticks_usec() + 5000);
-	int answered = 0;
-	ERR_PRINT_OFF;
-	for (int i = 0; i < 2000000 && safe.instance->call("short").get_type() != Variant::NIL; i++) {
-		answered++;
+	SafeMod(const String &p_source, uint64_t p_spike_usec) {
+		_init_safe_mode_language();
+		GDScriptSafeGuard::Limits limits = _lenient();
+		limits.spike_usec = p_spike_usec;
+		guard.instantiate();
+		guard->setup("test mod", limits);
+		script.instantiate();
+		// A count budget that the time runs out long before.
+		script->set_safe_mode(int64_t(1) << 50, guard);
+		script->set_source_code(p_source);
+		CHECK(script->reload() == OK);
+		instance.instantiate();
+		instance->set_script(script);
 	}
-	ERR_PRINT_ON;
-	CHECK(answered > 0);
-	CHECK(answered < 2000000);
-	CHECK(GDScriptSafeMode::end_time_slice());
 
-	// A new slice, and without one the count budget again.
-	GDScriptSafeMode::begin_time_slice(OS::get_singleton()->get_ticks_usec() + 1000000);
-	CHECK(safe.instance->call("short") == Variant(45));
-	CHECK_FALSE(GDScriptSafeMode::end_time_slice());
-	CHECK(safe.instance->call("short") == Variant(45));
-	safe.run(); // Ends by the count.
-	CHECK(safe.instance->call("short") == Variant(45));
+	// How long `run` took, in usec.
+	uint64_t time(const Variant &p_arg = Variant()) {
+		const uint64_t start = OS::get_singleton()->get_ticks_usec();
+		ERR_PRINT_OFF;
+		if (p_arg.get_type() == Variant::NIL) {
+			instance->call("run");
+		} else {
+			instance->call("run", p_arg);
+		}
+		ERR_PRINT_ON;
+		return OS::get_singleton()->get_ticks_usec() - start;
+	}
+};
+
+TEST_CASE("[Modules][GDScript][SafeMode] A mod's time in a frame ends its scripts, finely") {
+	// Turns that are cheap, turns that are dear, and calls with no loop at all.
+	const char *const endless[] = {
+		"extends RefCounted\nfunc run():\n\tvar t = 0\n\twhile true:\n\t\tt += 1\n",
+		"extends RefCounted\nfunc run():\n\twhile true:\n\t\tvar s = \"ab\".repeat(100000)\n",
+		"extends RefCounted\nfunc spin(n):\n\tif n > 0:\n\t\tspin(n - 1)\n\t\tspin(n - 1)\nfunc run():\n\tspin(60)\n",
+	};
+	for (const char *source : endless) {
+		INFO(source);
+		SafeMod mod(source, 5000);
+		const uint64_t usec = mod.time();
+		CHECK(mod.guard->is_disabled());
+		CHECK(usec >= 4000);
+		CHECK(usec < 50000);
+		// Disabled: nothing of it runs again.
+		CHECK(mod.time() < 1000);
+	}
 }
 
-// The workloads of the benchmark below, small. `n` scales every loop.
+TEST_CASE("[Modules][GDScript][SafeMode] A mod is charged its own time, whoever calls it") {
+	// The inner mod works for longer than the outer one may in a whole frame.
+	SafeMod inner("extends RefCounted\nfunc work():\n\tvar t = 0\n\tfor i in 3000000:\n\t\tt += 1\n\treturn t\n", 60'000'000);
+	SafeMod outer("extends RefCounted\nfunc run(o):\n\to.work()\n\tfor i in 10000:\n\t\tpass\n\tvar u = o.work()\n\tfor i in 10000:\n\t\tpass\n", 25000);
+	outer.script->safe_mode_grant(inner.instance.ptr());
+	const uint64_t usec = outer.time(inner.instance);
+	// The control: the two calls took more than the outer mod's time.
+	CHECK(usec > 30000);
+	CHECK_FALSE(outer.guard->is_disabled());
+	CHECK_FALSE(inner.guard->is_disabled());
+
+	// And the inner mod's limit is its own too.
+	SafeMod slow("extends RefCounted\nfunc work():\n\twhile true:\n\t\tpass\n", 5000);
+	outer.script->safe_mode_grant(slow.instance.ptr());
+	CHECK(outer.time(slow.instance) < 100000);
+	CHECK(slow.guard->is_disabled());
+	CHECK_FALSE(outer.guard->is_disabled());
+}
+
+TEST_CASE("[Modules][GDScript][SafeMode] Threads may run one safe function") {
+	// What the guards remember, and the guard itself, shared by threads.
+	SafeMod mod("extends RefCounted\nclass A:\n\tfunc v():\n\t\treturn 1\nclass B:\n\tfunc v():\n\t\treturn 2\nfunc run():\n\tvar list: Array = [A.new(), B.new()]\n\tvar total = 0\n\tfor i in 20000:\n\t\ttotal += list[i % 2].v()\n\treturn total\n", 60'000'000);
+	struct Job {
+		Ref<RefCounted> instance;
+		SafeNumeric<uint32_t> right;
+		static void run(void *p_job) {
+			Job *job = static_cast<Job *>(p_job);
+			for (int i = 0; i < 20; i++) {
+				if (job->instance->call("run") == Variant(30000)) {
+					job->right.increment();
+				}
+			}
+		}
+	};
+	Job job;
+	job.instance = mod.instance;
+	Thread threads[4];
+	for (Thread &thread : threads) {
+		thread.start(&Job::run, &job);
+	}
+	for (Thread &thread : threads) {
+		thread.wait_to_finish();
+	}
+	CHECK(job.right.get() == 80);
+	CHECK_FALSE(mod.guard->is_disabled());
+}
+
+// Run in a release build too (`scons target=template_release tests=yes`): there the VM leaves its checks out, and a safe
+// function runs in a second copy of the loop that keeps them. Without that copy each of these carries on, or faults.
+TEST_CASE("[Modules][GDScript][SafeMode] Release safety: a safe function ends at the first failure, in every build") {
+	const char *const failures[] = {
+		// A value of the wrong type never enters a typed slot, and the function goes no further.
+		"var v: Variant = [1]\nvar n: int = v\nreturn \"carried on\"",
+		"var v: Variant = \"text\"\nvar n: int = v\nreturn \"carried on\"",
+		"var v: Variant = 5\nvar a: Array[int] = v\nreturn \"carried on\"",
+		"var v: Variant = 5\nvar d: Dictionary[int, int] = v\nreturn \"carried on\"",
+		// A call or an access that fails ends the function.
+		"var o: Variant = null\no.foo()\nreturn \"carried on\"",
+		"var a = [1]\nvar x = a[5]\nreturn \"carried on\"",
+		"var a: Array[int] = [1]\nvar i := 5\nvar x := a[i]\nreturn \"carried on\"",
+		"var a: Array[int] = [1]\nvar i := 5\na[i] = 2\nreturn \"carried on\"",
+		"var s = \"ab\"\ns.no_such_method()\nreturn \"carried on\"",
+		"var n: Variant = 1\nvar x = n + Vector2()\nreturn \"carried on\"",
+		// Integer division and modulo by zero are errors, not faults.
+		"var a := 5\nvar b := 0\nvar c = a / b\nreturn \"carried on\"",
+		"var a := 5\nvar b := 0\nvar c = a % b\nreturn \"carried on\"",
+		"var a: Variant = 5\nvar b: Variant = 0\nfor i in 3:\n\tvar c = a / b\nreturn \"carried on\"",
+		"var a: Variant = 5\nvar b: Variant = 0\nfor i in 3:\n\tvar c = a % b\nreturn \"carried on\"",
+		"var a := Vector2i(5, 5)\nvar b := Vector2i()\nvar c = a / b\nreturn \"carried on\"",
+		// The one quotient that does not fit: WebAssembly traps on it (GCC's x86 builds wrap), so it is an error.
+		"var a := -9223372036854775807 - int(\"1\")\nvar b := int(\"-1\")\nvar c = a / b\nreturn \"carried on\"",
+		"var a: Variant = -9223372036854775807 - int(\"1\")\nvar b: Variant = int(\"-1\")\na /= b\nreturn \"carried on\"",
+	};
+	for (const char *body : failures) {
+		const String source = _safe_body(body, false);
+		INFO(source);
+		SafeRun run(source, true);
+		REQUIRE(run.error == OK);
+		const Variant result = run.run();
+		CHECK(result != Variant("carried on"));
+		// The script still works afterwards.
+		SafeRun again("extends RefCounted\nfunc run():\n\treturn 1\n", true);
+		CHECK(int(again.run()) == 1);
+	}
+
+	// A typed return of the wrong type ends the function that returns it.
+	SafeRun typed_return("extends RefCounted\nfunc f() -> int:\n\tvar v: Variant = \"x\"\n\treturn v\nfunc run():\n\tvar n = f()\n\treturn typeof(n)\n", true);
+	REQUIRE(typed_return.error == OK);
+	const Variant returned = typed_return.run();
+	CHECK((returned.get_type() == Variant::NIL || int(returned) == Variant::INT));
+
+	// And the normal arithmetic is as it was.
+	SafeRun sums("extends RefCounted\nfunc run():\n\tvar a := 17\n\tvar b := 5\n\tvar c: Variant = -a\n\treturn [a / b, a % b, c / b, c % b, Vector2i(a, a) / b, -9223372036854775807 / int(\"-1\")]\n", true);
+	REQUIRE(sums.error == OK);
+	const Array got = sums.run();
+	REQUIRE(got.size() == 6);
+	CHECK(got[0] == Variant(3));
+	CHECK(got[1] == Variant(2));
+	CHECK(got[2] == Variant(-3));
+	CHECK(got[3] == Variant(-2));
+	CHECK(got[4] == Variant(Vector2i(3, 3)));
+	CHECK(got[5] == Variant(int64_t(9223372036854775807)));
+}
+
+// No budget can stop one call once it has started, so a safe script is refused a call that would make much from little.
+// Each is just past its limit: without the cap it succeeds and the script carries on.
+TEST_CASE("[Modules][GDScript][SafeMode] A builtin call that would make something very large is refused") {
+	const char *const refused[] = {
+		"\"a\".repeat(5000000)",
+		"var s := \"a\"\ns.repeat(5000000)",
+		"var s: Variant = \"a\"\ns.repeat(5000000)",
+		"\"a\".lpad(5000000)",
+		"\"a\".rpad(5000000)",
+		"\"1\".pad_zeros(5000000)",
+		"\"1\".pad_decimals(5000000)",
+		"var s := \"a\".repeat(3000000)\ns.insert(0, s)",
+		"var s := \"a\".repeat(3000)\ns.replace(\"a\", s)",
+		"var s := \"\\n\".repeat(3000)\ns.indent(s)",
+		"var s := \"{0}\".repeat(2000)\ns.format([\"a\".repeat(3000)])",
+		"var s := \"%\".repeat(2000)\ns.format({ \"k\": \"a\".repeat(3000) }, \"%_\")",
+		"var p := PackedStringArray()\np.resize(2000)\n\"a\".repeat(3000).join(p)",
+		"var s = \"a\".repeat(3000000)\nvar t = s + s",
+		"var s := \"a\".repeat(3000000)\ns += s",
+		"var f := \"%5000000d\"\nf % 1",
+		"var a := []\na.resize(2000000)",
+		"var a: Variant = []\na.resize(2000000)",
+		"var a := PackedByteArray()\na.resize(2000000)",
+		"var a := PackedFloat64Array()\na.resize(2000000)",
+		"range(2000000)",
+		"var a := []\na.resize(600000)\nvar b = a + a",
+		"var a := []\na.resize(600000)\nvar b := []\nb.resize(600000)\nb.append_array(a)",
+		"PackedByteArray([1, 2, 3]).decompress(20000000, 1)",
+		"PackedByteArray([1, 2, 3]).decompress_dynamic(-1, 3)",
+	};
+	for (const char *body : refused) {
+		const String source = _safe_body(String(body) + "\nreturn \"carried on\"", false);
+		INFO(source);
+		SafeRun run(source, true);
+		REQUIRE(run.error == OK);
+		CHECK(run.run() != Variant("carried on"));
+	}
+	// The same calls at an ordinary size run.
+	SafeRun small(
+			"extends RefCounted\n"
+			"func run():\n"
+			"\tvar s := \"a\".repeat(10).lpad(20).rpad(30).pad_zeros(3)\n"
+			"\ts = s.insert(0, \"b\").replace(\"b\", \"c\").indent(\"\\t\")\n"
+			"\ts = \"{0} {x}\".format([\"a\"]) + \",\".join(PackedStringArray([s, s]))\n"
+			"\tvar a := range(10)\n"
+			"\ta.resize(20)\n"
+			"\ta.append_array(a + a)\n"
+			"\treturn \"carried on\"\n",
+			true);
+	REQUIRE(small.error == OK);
+	CHECK(small.run() == Variant("carried on"));
+}
+
+// `packed["map"]` gives the method as a Callable in a normal script.
+TEST_CASE("[Modules][GDScript][SafeMode] A name as a key takes no method of an array") {
+	const char *const packed[] = { "PackedByteArray", "PackedInt32Array", "PackedInt64Array", "PackedFloat32Array", "PackedFloat64Array", "PackedStringArray", "PackedVector2Array", "PackedVector3Array", "PackedVector4Array", "PackedColorArray" };
+	for (const char *type : packed) {
+		const String declare = String("var a := ") + type + "()\n";
+		_check_escape(declare + "var k: Variant = \"size\"\nreturn a[k]");
+		_check_escape(declare + "var k: Variant = &\"size\"\nreturn a[k]");
+		_check_escape(declare + "var ks = [\"resize\"]\nvar k = ks[0]\nreturn a[k]");
+		_check_escape(declare + "var b: Variant = a\nvar ks = [\"size\"]\nreturn b[ks[0]]");
+	}
+}
+
 static const char *const SAFE_WORKLOADS_SCRIPT = R"(extends RefCounted
 
 signal tick(n: int)
@@ -1190,8 +1370,8 @@ struct SafeWorkloads {
 	Ref<RefCounted> other_api;
 	SafeRun run;
 
-	SafeWorkloads(bool p_safe) :
-			run(SAFE_WORKLOADS_SCRIPT, p_safe, int64_t(1) << 40) {
+	SafeWorkloads(bool p_safe, bool p_guard = false) :
+			run(SAFE_WORKLOADS_SCRIPT, p_safe, int64_t(1) << 40, String(), p_guard) {
 		api_script = _plain_script("extends RefCounted\nfunc value_of(i):\n\treturn i + 1\n");
 		api.instantiate();
 		api->set_script(api_script);
@@ -1211,43 +1391,32 @@ struct SafeWorkloads {
 	}
 };
 
-TEST_CASE("[Modules][GDScript][SafeMode] Every level gives the answers of a normal script") {
-	const int before = GDScriptSafeMode::get_level();
+TEST_CASE("[Modules][GDScript][SafeMode] Safe scripts give the answers of a normal script") {
 	SafeWorkloads normal(false);
 	REQUIRE(normal.run.error == OK);
 	SafeRun normal_language(SAFE_LANGUAGE_SCRIPT, false);
 	REQUIRE(normal_language.error == OK);
-	const String expected_language = normal_language.run().stringify();
 
-	for (int level = 0; level < GDScriptSafeMode::LEVEL_MAX; level++) {
-		GDScriptSafeMode::set_level(level);
-		CAPTURE(level);
-		SafeWorkloads safe(true);
-		REQUIRE(safe.run.error == OK);
-		for (const char *name : SAFE_WORKLOAD_NAMES) {
-			CAPTURE(name);
-			const Variant expected = normal.call(name, 300);
-			const Variant got = safe.call(name, 300);
-			CHECK(expected.get_type() != Variant::NIL);
-			CHECK_MESSAGE(got == expected, vformat("%s instead of %s", got.stringify(), expected.stringify()));
-		}
-		SafeRun language(SAFE_LANGUAGE_SCRIPT, true);
-		REQUIRE(language.error == OK);
-		CHECK(language.instance->call("run").stringify() == expected_language);
+	SafeWorkloads safe(true);
+	REQUIRE(safe.run.error == OK);
+	for (const char *name : SAFE_WORKLOAD_NAMES) {
+		CAPTURE(name);
+		const Variant expected = normal.call(name, 300);
+		const Variant got = safe.call(name, 300);
+		CHECK(expected.get_type() != Variant::NIL);
+		CHECK_MESSAGE(got == expected, vformat("%s instead of %s", got.stringify(), expected.stringify()));
 	}
-	GDScriptSafeMode::set_level(before);
+	SafeRun language(SAFE_LANGUAGE_SCRIPT, true);
+	REQUIRE(language.error == OK);
+	CHECK(language.instance->call("run").stringify() == normal_language.run().stringify());
 }
 
 // Skipped unless asked for with `--no-skip`. `SAFE_BENCH=normal` runs the workloads without safe mode, any other value
-// with it, at the level `GDSCRIPT_SAFE_LEVEL` names (the last one if it names none). `SAFE_BENCH=slice` adds a time slice.
+// with it; `SAFE_BENCH=guard` adds a mod's guard (its time budget) with limits that are never reached.
 TEST_CASE("[Modules][GDScript][SafeMode][Bench] Workloads" * doctest::skip()) {
 	const bool safe = OS::get_singleton()->get_environment("SAFE_BENCH") != "normal";
-	SafeWorkloads workloads(safe);
+	SafeWorkloads workloads(safe, OS::get_singleton()->get_environment("SAFE_BENCH") == "guard");
 	REQUIRE(workloads.run.error == OK);
-	if (OS::get_singleton()->get_environment("SAFE_BENCH") == "slice") {
-		// What a time slice costs on the way: one that never ends.
-		GDScriptSafeMode::begin_time_slice(UINT64_MAX);
-	}
 	String json;
 	for (const char *name : SAFE_WORKLOAD_NAMES) {
 		// A short run first, which fills the caches of the instructions, then the better of two.

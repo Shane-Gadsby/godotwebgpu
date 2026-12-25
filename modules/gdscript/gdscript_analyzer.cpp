@@ -32,6 +32,7 @@
 
 #include "gdscript.h"
 #include "gdscript_safe_guard.h"
+#include "gdscript_safe_mode.h"
 #include "gdscript_utility_callable.h"
 #include "gdscript_utility_functions.h"
 
@@ -5361,6 +5362,9 @@ void GDScriptAnalyzer::reduce_unary_op(GDScriptParser::UnaryOpNode *p_unary_op) 
 
 bool GDScriptAnalyzer::_safe_constant_fits(int p_operator, const Variant &p_left, const Variant &p_right) {
 	const int64_t bytes = GDScriptSafeGuard::estimate_operator(p_operator, p_left, p_right);
+	if (p_operator == Variant::OP_DIVIDE && GDScriptSafeMode::is_trapping_division(p_left, p_right)) {
+		return false;
+	}
 	if (bytes < 0) {
 		return false;
 	}

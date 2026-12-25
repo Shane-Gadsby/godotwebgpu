@@ -147,7 +147,7 @@ public:
 	virtual void write_call(const Address &p_target, const Address &p_base, const StringName &p_function_name, const Vector<Address> &p_arguments) = 0;
 	// Safe mode: the compiler vouches for the next call written (a function this class declares or inherits from a class
 	// of its file, called on itself). Other generators have nothing to do.
-	virtual void set_next_access_proven(int p_level) {}
+	virtual void set_next_access_proven() {}
 	virtual void write_super_call(const Address &p_target, const StringName &p_function_name, const Vector<Address> &p_arguments) = 0;
 	virtual void write_call_async(const Address &p_target, const Address &p_base, const StringName &p_function_name, const Vector<Address> &p_arguments) = 0;
 	virtual void write_call_utility(const Address &p_target, const StringName &p_function, const Vector<Address> &p_arguments) = 0;
