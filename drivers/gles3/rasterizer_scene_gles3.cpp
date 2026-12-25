@@ -2210,9 +2210,13 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 void RasterizerSceneGLES3::_render_shadows(const RenderDataGLES3 *p_render_data, const Size2i &p_viewport_size) {
 	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
 
-	LocalVector<int> cube_shadows;
-	LocalVector<int> shadows;
-	LocalVector<int> directional_shadows;
+	// Members, so that a frame with shadows allocates nothing for these lists.
+	LocalVector<int> &cube_shadows = scene_state.cube_shadows_scratch;
+	LocalVector<int> &shadows = scene_state.other_shadows_scratch;
+	LocalVector<int> &directional_shadows = scene_state.directional_shadows_scratch;
+	cube_shadows.clear();
+	shadows.clear();
+	directional_shadows.clear();
 
 	float lod_distance_multiplier = p_render_data->cam_projection.get_lod_multiplier();
 
