@@ -117,12 +117,9 @@ struct Mesh {
 
 		Vector4 uv_scale;
 
-		struct BlendShape {
-			GLuint vertex_buffer = 0;
-			GLuint vertex_array = 0;
-		};
-
-		BlendShape *blend_shapes = nullptr;
+		// All blend shapes (RGBA32UI, see skeleton.glsl) and the texels each of them takes.
+		GLuint blend_shape_texture = 0;
+		uint32_t blend_shape_texture_block = 0;
 		// The source vertices and any skin weights as the skeleton shader reads them, built on first use.
 		GLuint skeleton_vertex_array = 0;
 
@@ -159,16 +156,12 @@ struct MeshInstance {
 	Mesh *mesh = nullptr;
 	RID skeleton;
 	struct Surface {
-		GLuint blend_shape_vertex_buffers[2] = { 0, 0 };
 		GLuint vertex_arrays[2] = { 0, 0 };
 		GLuint vertex_buffers[2] = { 0, 0 };
 		int vertex_stride_cache = 0;
 		int vertex_size_cache = 0;
 		int vertex_normal_offset_cache = 0;
 		int vertex_tangent_offset_cache = 0;
-		// The blend shape passes' own buffers keep normals and tangents at twice the size of the output.
-		int blend_stride_cache = 0;
-		int blend_tangent_offset_cache = 0;
 		uint64_t format_cache = 0;
 
 		Mesh::Surface::Version *versions = nullptr; //allocated on demand
@@ -271,7 +264,14 @@ private:
 	void _mesh_instance_clear(MeshInstance *mi);
 	void _mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint32_t p_surface);
 	void _mesh_instance_remove_surface(MeshInstance *mi, int p_surface);
-	void _blend_shape_bind_mesh_instance_buffer(MeshInstance *p_mi, uint32_t p_surface);
+	// As in skeleton.glsl.
+	static const uint32_t MAX_BLEND_WEIGHT_VECTORS = 128;
+	// Index and weight of each shape of the instance being updated.
+	LocalVector<float> blend_weight_data;
+	GLuint blend_weight_texture = 0;
+	void _bind_blend_weight_texture();
+	void _mesh_surface_create_blend_shape_texture(Mesh::Surface *p_surface, const Vector<uint8_t> &p_data, uint32_t p_shape_count);
+	Vector<uint8_t> _mesh_surface_get_blend_shape_data(const Mesh::Surface &p_surface, uint32_t p_shape_count) const;
 	SelfList<MeshInstance>::List dirty_mesh_instance_weights;
 	SelfList<MeshInstance>::List dirty_mesh_instance_arrays;
 
@@ -291,7 +291,6 @@ private:
 	mutable RID_Owner<Skeleton, true> skeleton_owner;
 
 	_FORCE_INLINE_ void _skeleton_make_dirty(Skeleton *skeleton);
-	void _compute_skeleton(MeshInstance *p_mi, uint32_t p_surface);
 	GLuint _skeleton_vertex_array(Mesh::Surface *p_surface);
 	void _skeleton_set_state(const MeshInstance *p_mi, const Skeleton *p_sk, bool p_2d, SkeletonShaderGLES3::ShaderVariant p_variant, uint64_t p_specialization, GLuint &r_bound_texture);
 	void _skeleton_texture_allocate(GLuint p_texture, int p_rows, const float *p_data, const String &p_name);

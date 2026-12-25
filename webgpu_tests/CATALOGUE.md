@@ -522,6 +522,10 @@ webgpu_tests/gl_buffers/run.sh <webgl template zip> <work dir> [editor]
 # --shots <dir> and --compare <dir> check the pictures against another template's:
 webgpu_tests/gl_skinning/run.sh <webgl template zip> <work dir> [editor]
 
+# Blend shapes on the Compatibility renderer (task 875): poses against the same ones computed on the CPU, mesh readback,
+# and the skinning pass's passes, GL calls and bytes with 1, 8 and 32 shapes, weights changing and still (~1 min):
+webgpu_tests/gl_blend_shapes/run.sh <webgl template zip> <work dir> [editor]
+
 # 2D GI radiance-cascade probe and cost gate (task 544, TASKS.md 2.93 phase 7): RenderingDevice compute on native Vulkan, the web export
 # and the phone, checked against a brute-force reference; timing through bq:
 webgpu_tests/lighting_2d_gi_probe/run_native.sh  # also run_web.sh --burn 3, run_phone.mjs, run_bench_media.sh
