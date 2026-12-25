@@ -136,9 +136,9 @@
 		};
 	}
 	// Multi-draw calls are on the extension object, not the context (board task 839).
-	const getExtension = p.getExtension;
+	const getAnyExtension = p.getExtension;
 	p.getExtension = function (name) {
-		const extension = getExtension.call(this, name);
+		const extension = getAnyExtension.call(this, name);
 		if (name === 'WEBGL_multi_draw' && extension && !extension.__counted) {
 			const gl = this;
 			const real = extension.multiDrawElementsWEBGL;
