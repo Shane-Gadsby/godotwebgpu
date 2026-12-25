@@ -1047,6 +1047,7 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 		const bool mod_box = mod_markup && !dom.get(n).inert;
 		if (mod_box != dom.get(n).mod_box) {
 			dom.get_mut(n).mod_box = mod_box;
+			dom.has_mod_boxes = dom.has_mod_boxes || mod_box;
 			p_view.note_node_changed(n);
 		}
 		inst.expanded = true;

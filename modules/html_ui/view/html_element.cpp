@@ -167,8 +167,9 @@ void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
 	// would run it as its own markup. add_event_listener() is how a script listens.
 	if (_mod_on_game_element(*view, node)) {
 		const String n = name;
-		// (`id` and `name` are what the game finds its elements by, and `style` can move one over another, task 829.)
-		ERR_FAIL_COND_MSG(n.begins_with("on:") || n.begins_with("bind:") || n == "for" || n == "form" || n == "popovertarget" || n == "href" || n == "id" || n == "name" || n == "style",
+		// (`id` and `name` are what the game finds its elements by, and `style` can move one over another, task 829; a class borrows
+		// the game's own rules, which can move the component element out of its box, task 924.)
+		ERR_FAIL_COND_MSG(n.begins_with("on:") || n.begins_with("bind:") || n == "for" || n == "form" || n == "popovertarget" || n == "href" || n == "id" || n == "name" || n == "style" || n == "class",
 				vformat("A sandboxed mod's script may not set '%s' on an element of the game's page.", n));
 	}
 	if (ModSandbox::is_running_mod_code()) {
@@ -193,6 +194,7 @@ void HtmlElement::remove_attribute(const String &p_name) {
 		String why;
 		ERR_FAIL_COND_MSG(!view->components.mod_script_may_set(*view, node, String(), why), why);
 	}
+	ERR_FAIL_COND_MSG(name == SNAME("class") && _mod_on_game_element(*view, node), "A sandboxed mod's script may not set 'class' on an element of the game's page.");
 	const String *old_ptr = view->dom.get_attribute(node, name);
 	const String old = old_ptr ? *old_ptr : String();
 	view->dom.remove_attribute(node, name);
@@ -222,6 +224,7 @@ String HtmlElement::_class_string() const {
 void HtmlElement::_set_classes(const Vector<String> &p_classes) {
 	HtmlView *view = _view();
 	ERR_FAIL_NULL(view);
+	ERR_FAIL_COND_MSG(_mod_on_game_element(*view, node), "A sandboxed mod's script may not set 'class' on an element of the game's page.");
 	if (p_classes.is_empty()) {
 		view->dom.remove_attribute(node, SNAME("class"));
 	} else {
