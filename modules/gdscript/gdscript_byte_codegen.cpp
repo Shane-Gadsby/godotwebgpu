@@ -30,6 +30,9 @@
 
 #include "gdscript_byte_codegen.h"
 
+#include "gdscript_safe_mode.h"
+
+#include "core/core_string_names.h"
 #include "core/object/class_db.h"
 
 uint32_t GDScriptByteCodeGenerator::add_parameter(const StringName &p_name, bool p_is_optional, const GDScriptDataType &p_type) {
@@ -164,6 +167,10 @@ void GDScriptByteCodeGenerator::write_start(GDScript *p_script, const StringName
 	function->_script = p_script;
 	function->_safe = p_script->is_safe_mode();
 	safe_offset = function->_safe ? GDScriptFunction::OPCODE_END + 1 : 0;
+	safe_level = function->_safe ? GDScriptSafeMode::get_level() : 0;
+	function->_safe_counts_instructions = function->_safe && safe_level < GDScriptSafeMode::LEVEL_BACK_EDGE;
+	function->_safe_budget = function->_safe ? p_script->get_safe_mode_budget() : 0;
+	function->_safe_guard = function->_safe ? p_script->get_safe_mode_guard() : nullptr;
 	function->source = p_script->get_script_path();
 
 #ifdef DEBUG_ENABLED
@@ -175,6 +182,88 @@ void GDScriptByteCodeGenerator::write_start(GDScript *p_script, const StringName
 	function->return_type = p_return_type;
 	function->rpc_config = p_rpc_config;
 	function->_argument_count = 0;
+}
+
+// Instructions that are only written when the static types of their operands are plain values (`HAS_BUILTIN_TYPE`).
+static bool _safe_is_typed_opcode(int p_opcode) {
+	switch (p_opcode) {
+		case GDScriptFunction::OPCODE_OPERATOR_VALIDATED:
+		case GDScriptFunction::OPCODE_SET_KEYED_VALIDATED:
+		case GDScriptFunction::OPCODE_SET_INDEXED_VALIDATED:
+		case GDScriptFunction::OPCODE_GET_KEYED_VALIDATED:
+		case GDScriptFunction::OPCODE_GET_INDEXED_VALIDATED:
+		case GDScriptFunction::OPCODE_SET_NAMED_VALIDATED:
+		case GDScriptFunction::OPCODE_GET_NAMED_VALIDATED:
+			return true;
+		default:
+			// The fused compare and jump of two ints or two floats, the loops over a typed value (not over an
+			// object), and the instructions that give a temporary its type.
+			return (p_opcode >= GDScriptFunction::OPCODE_JUMP_IF_INT_EQ && p_opcode <= GDScriptFunction::OPCODE_JUMP_IF_FLOAT_GE) ||
+					(p_opcode >= GDScriptFunction::OPCODE_ITERATE_BEGIN_INT && p_opcode <= GDScriptFunction::OPCODE_ITERATE_BEGIN_PACKED_VECTOR4_ARRAY) ||
+					(p_opcode >= GDScriptFunction::OPCODE_ITERATE_INT && p_opcode <= GDScriptFunction::OPCODE_ITERATE_PACKED_VECTOR4_ARRAY) ||
+					(p_opcode >= GDScriptFunction::OPCODE_TYPE_ADJUST_BOOL && p_opcode <= GDScriptFunction::OPCODE_TYPE_ADJUST_PACKED_VECTOR4_ARRAY);
+	}
+}
+
+static_assert(GDScriptSafeMode::LEVEL_BACK_EDGE == 2, "`append_safe_back_jump()` in the header names the level by its number.");
+
+int GDScriptByteCodeGenerator::safe_opcode(GDScriptFunction::Opcode p_code) const {
+	if (!safe_offset) {
+		return p_code;
+	}
+	if (safe_level >= GDScriptSafeMode::LEVEL_INLINE_COUNT && GDScriptSafeMode::is_plain_opcode(p_code)) {
+		// It reaches nothing: it only counts (in the VM's loop), or not even that once loop turns and calls are counted.
+		return safe_level >= GDScriptSafeMode::LEVEL_BACK_EDGE ? int(p_code) : p_code + 2 * safe_offset;
+	}
+	if (safe_level >= GDScriptSafeMode::LEVEL_TYPED && _safe_is_typed_opcode(p_code)) {
+		return p_code;
+	}
+	return p_code + safe_offset;
+}
+
+void GDScriptByteCodeGenerator::append_safe_guard(GDScriptFunction::Opcode p_code, const Address &p_base, const StringName &p_name) {
+	int flags = 0;
+	if (p_code == GDScriptFunction::OPCODE_GET_NAMED || p_code == GDScriptFunction::OPCODE_SET_NAMED) {
+		// A member of a plain value, unless the name is a method of some type: a method taken as a value is refused.
+		bool method_somewhere = false;
+		for (int i = 0; i < Variant::VARIANT_MAX && !method_somewhere; i++) {
+			method_somewhere = Variant::has_builtin_method(Variant::Type(i), p_name);
+		}
+		if (!method_somewhere) {
+			flags |= GDScriptSafeMode::GUARD_VALUE;
+		}
+	} else {
+		if (!GDScriptSafeMode::is_denied_value_method(p_name) && !GDScriptSafeMode::is_sized_value_method(p_name)) {
+			flags |= GDScriptSafeMode::GUARD_VALUE;
+		}
+		if (GDScriptSafeMode::is_allowed_callable_method(p_name)) {
+			flags |= GDScriptSafeMode::GUARD_CALLABLE;
+		}
+		if (GDScriptSafeMode::is_plain_signal_method(p_name)) {
+			flags |= GDScriptSafeMode::GUARD_SIGNAL;
+		}
+	}
+	opcodes.push_back(p_code + 2 * safe_offset);
+	append(flags);
+	append(function->safe_guard_caches.size());
+	append(p_base);
+	function->safe_guard_caches.push_back(0);
+	function->safe_guard_caches.push_back(0);
+	function->safe_guard_caches.push_back(0);
+}
+
+// Whether the class a static variable instruction names (a constant) is a class of this file.
+bool GDScriptByteCodeGenerator::safe_class_constant_is_own(const Address &p_class) const {
+	if (p_class.mode != Address::CONSTANT) {
+		return false;
+	}
+	for (const KeyValue<Variant, int> &K : constant_map) {
+		if (K.value == (int)p_class.address) {
+			GDScript *klass = Object::cast_to<GDScript>(K.key.get_validated_object());
+			return klass && klass->get_root_script() == function->_script->get_root_script();
+		}
+	}
+	return false;
 }
 
 // Safe mode: the analyzer folds a method of a constant value (`[1].map`) into a Callable constant, which would
@@ -426,6 +515,12 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 		function->_lambdas_count = 0;
 	}
 
+	if (function->safe_guard_caches.size()) {
+		function->_safe_guard_caches_ptr = function->safe_guard_caches.ptrw();
+	} else {
+		function->_safe_guard_caches_ptr = nullptr;
+	}
+
 	if (GDScriptLanguage::get_singleton()->should_track_locals()) {
 		function->stack_debug = stack_debug;
 	}
@@ -477,7 +572,7 @@ static _FORCE_INLINE_ bool _is_cond_compare_type(const GDScriptCodeGenerator::Ad
 }
 
 bool GDScriptByteCodeGenerator::can_write_expr_cond_jump_if_compare(Variant::Operator p_operator, const Address &p_left, const Address &p_right) const {
-	if (safe_offset) {
+	if (safe_offset && safe_level < GDScriptSafeMode::LEVEL_TYPED) {
 		return false;
 	}
 	switch (p_operator) {
@@ -558,11 +653,20 @@ void GDScriptByteCodeGenerator::set_initial_line(int p_line) {
 	function->_initial_line = p_line;
 }
 
+// Safe mode trusts the static type of a plain value only: never that of an object, a Callable or a Signal, which stay
+// checked when the instruction runs.
+#define SAFE_TRUSTS_TYPE(m_type) \
+	(!safe_offset || (safe_level >= GDScriptSafeMode::LEVEL_TYPED && (m_type == Variant::NIL || GDScriptSafeMode::is_plain_value_type(m_type))))
+
 #define HAS_BUILTIN_TYPE(m_var) \
-	(!safe_offset && m_var.type.kind == GDScriptDataType::BUILTIN)
+	(m_var.type.kind == GDScriptDataType::BUILTIN && SAFE_TRUSTS_TYPE(m_var.type.builtin_type))
 
 #define IS_BUILTIN_TYPE(m_var, m_type) \
-	(!safe_offset && m_var.type.kind == GDScriptDataType::BUILTIN && m_var.type.builtin_type == m_type && m_type != Variant::NIL)
+	(m_var.type.kind == GDScriptDataType::BUILTIN && m_var.type.builtin_type == m_type && m_type != Variant::NIL && SAFE_TRUSTS_TYPE(m_type))
+
+// A base whose static type says it is a plain value: its members and methods reach nothing (the denied names aside).
+#define SAFE_PLAIN_VALUE(m_var) \
+	(safe_at(GDScriptSafeMode::LEVEL_STATIC_CALLS) && m_var.type.kind == GDScriptDataType::BUILTIN && GDScriptSafeMode::is_plain_value_type(m_var.type.builtin_type))
 
 void GDScriptByteCodeGenerator::write_type_adjust(const Address &p_target, Variant::Type p_new_type) {
 	switch (p_new_type) {
@@ -703,8 +807,8 @@ void GDScriptByteCodeGenerator::write_unary_operator(const Address &p_target, Va
 		return;
 	}
 
-	// No specific types, perform variant evaluation.
-	append_opcode(GDScriptFunction::OPCODE_OPERATOR);
+	// No specific types, perform variant evaluation. Safe mode: only `in` can reach anything.
+	opcodes.push_back(!safe_offset || safe_level >= GDScriptSafeMode::LEVEL_BACK_EDGE ? int(GDScriptFunction::OPCODE_OPERATOR) : GDScriptFunction::OPCODE_OPERATOR + (safe_level >= GDScriptSafeMode::LEVEL_INLINE_COUNT ? 2 : 1) * safe_offset);
 	append(p_left_operand);
 	append(Address());
 	append(p_target);
@@ -737,6 +841,11 @@ void GDScriptByteCodeGenerator::write_binary_operator(const Address &p_target, V
 		}
 	}
 
+	// Safe mode: a result that can be large goes through the memory caps, which the validated instruction would skip.
+	if (valid && safe_offset && GDScriptSafeMode::is_sized_operator(p_operator, p_left_operand.type.builtin_type)) {
+		valid = false;
+	}
+
 	if (valid) {
 		if (p_target.mode == Address::TEMPORARY) {
 			Variant::Type result_type = Variant::get_operator_return_type(p_operator, p_left_operand.type.builtin_type, p_right_operand.type.builtin_type);
@@ -761,7 +870,20 @@ void GDScriptByteCodeGenerator::write_binary_operator(const Address &p_target, V
 	}
 
 	// No specific types, perform variant evaluation.
-	append_opcode(GDScriptFunction::OPCODE_OPERATOR);
+	if (!safe_offset) {
+		append_opcode(GDScriptFunction::OPCODE_OPERATOR);
+	} else if (p_operator == Variant::OP_ADD || p_operator == Variant::OP_MODULE) {
+		// Safe mode: what these make may be large, so what is on the left is looked at (in the VM at the last level).
+		opcodes.push_back(GDScriptFunction::OPCODE_OPERATOR + (safe_level >= GDScriptSafeMode::LEVEL_FULL ? 2 : 1) * safe_offset);
+	} else if (p_operator != Variant::OP_IN) {
+		// Safe mode: only `in` can reach anything (`"name" in object` runs the property's getter).
+		opcodes.push_back(safe_level >= GDScriptSafeMode::LEVEL_BACK_EDGE ? int(GDScriptFunction::OPCODE_OPERATOR) : GDScriptFunction::OPCODE_OPERATOR + (safe_level >= GDScriptSafeMode::LEVEL_INLINE_COUNT ? 2 : 1) * safe_offset);
+	} else if (SAFE_PLAIN_VALUE(p_right_operand)) {
+		append_opcode(GDScriptFunction::OPCODE_OPERATOR, true);
+	} else {
+		// Looked at when it runs: in the VM's loop at the last level, by the full check before.
+		opcodes.push_back(GDScriptFunction::OPCODE_OPERATOR + (safe_level >= GDScriptSafeMode::LEVEL_FULL ? 2 : 1) * safe_offset);
+	}
 	append(p_left_operand);
 	append(p_right_operand);
 	append(p_target);
@@ -936,7 +1058,14 @@ void GDScriptByteCodeGenerator::write_set(const Address &p_target, const Address
 		}
 	}
 
-	append_opcode(GDScriptFunction::OPCODE_SET_KEYED);
+	if (SAFE_PLAIN_VALUE(p_target) && (p_target.type.builtin_type == Variant::DICTIONARY || (SAFE_PLAIN_VALUE(p_index) && p_index.type.builtin_type != Variant::STRING && p_index.type.builtin_type != Variant::STRING_NAME))) {
+		// A key of a Dictionary, or an index that is no name.
+		append_opcode(GDScriptFunction::OPCODE_SET_KEYED, true);
+	} else if (safe_at(GDScriptSafeMode::LEVEL_FULL)) {
+		opcodes.push_back(GDScriptFunction::OPCODE_SET_KEYED + 2 * safe_offset);
+	} else {
+		append_opcode(GDScriptFunction::OPCODE_SET_KEYED);
+	}
 	append(p_target);
 	append(p_index);
 	append(p_source);
@@ -963,13 +1092,21 @@ void GDScriptByteCodeGenerator::write_get(const Address &p_target, const Address
 			return;
 		}
 	}
-	append_opcode(GDScriptFunction::OPCODE_GET_KEYED);
+	if (SAFE_PLAIN_VALUE(p_source) && (p_source.type.builtin_type == Variant::DICTIONARY || (SAFE_PLAIN_VALUE(p_index) && p_index.type.builtin_type != Variant::STRING && p_index.type.builtin_type != Variant::STRING_NAME))) {
+		// A key of a Dictionary, or an index that is no name.
+		append_opcode(GDScriptFunction::OPCODE_GET_KEYED, true);
+	} else if (safe_at(GDScriptSafeMode::LEVEL_FULL)) {
+		opcodes.push_back(GDScriptFunction::OPCODE_GET_KEYED + 2 * safe_offset);
+	} else {
+		append_opcode(GDScriptFunction::OPCODE_GET_KEYED);
+	}
 	append(p_source);
 	append(p_index);
 	append(p_target);
 }
 
 void GDScriptByteCodeGenerator::write_set_named(const Address &p_target, const StringName &p_name, const Address &p_source) {
+	const bool safe_proven = safe_take_proven();
 	if (HAS_BUILTIN_TYPE(p_target) && Variant::get_member_validated_setter(p_target.type.builtin_type, p_name) &&
 			IS_BUILTIN_TYPE(p_source, Variant::get_member_type(p_target.type.builtin_type, p_name))) {
 		Variant::ValidatedSetter setter = Variant::get_member_validated_setter(p_target.type.builtin_type, p_name);
@@ -982,13 +1119,21 @@ void GDScriptByteCodeGenerator::write_set_named(const Address &p_target, const S
 #endif
 		return;
 	}
-	append_opcode(GDScriptFunction::OPCODE_SET_NAMED);
+	if (safe_proven || (SAFE_PLAIN_VALUE(p_target) && (p_target.type.builtin_type == Variant::DICTIONARY || !Variant::has_builtin_method(p_target.type.builtin_type, p_name)))) {
+		append_opcode(GDScriptFunction::OPCODE_SET_NAMED, true);
+	} else if (safe_at(GDScriptSafeMode::LEVEL_FULL)) {
+		append_safe_guard(GDScriptFunction::OPCODE_SET_NAMED, p_target, p_name);
+		append_opcode(GDScriptFunction::OPCODE_SET_NAMED, true);
+	} else {
+		append_opcode(GDScriptFunction::OPCODE_SET_NAMED);
+	}
 	append(p_target);
 	append(p_source);
 	append(p_name);
 }
 
 void GDScriptByteCodeGenerator::write_get_named(const Address &p_target, const StringName &p_name, const Address &p_source) {
+	const bool safe_proven = safe_take_proven();
 	if (HAS_BUILTIN_TYPE(p_source) && Variant::get_member_validated_getter(p_source.type.builtin_type, p_name)) {
 		Variant::ValidatedGetter getter = Variant::get_member_validated_getter(p_source.type.builtin_type, p_name);
 		append_opcode(GDScriptFunction::OPCODE_GET_NAMED_VALIDATED);
@@ -1000,7 +1145,15 @@ void GDScriptByteCodeGenerator::write_get_named(const Address &p_target, const S
 #endif
 		return;
 	}
-	append_opcode(GDScriptFunction::OPCODE_GET_NAMED);
+	if (safe_proven || (SAFE_PLAIN_VALUE(p_source) && (p_source.type.builtin_type == Variant::DICTIONARY || !Variant::has_builtin_method(p_source.type.builtin_type, p_name)))) {
+		// A member or a key, not a method taken as a value.
+		append_opcode(GDScriptFunction::OPCODE_GET_NAMED, true);
+	} else if (safe_at(GDScriptSafeMode::LEVEL_FULL)) {
+		append_safe_guard(GDScriptFunction::OPCODE_GET_NAMED, p_source, p_name);
+		append_opcode(GDScriptFunction::OPCODE_GET_NAMED, true);
+	} else {
+		append_opcode(GDScriptFunction::OPCODE_GET_NAMED);
+	}
 	append(p_source);
 	append(p_target);
 	append(p_name);
@@ -1019,14 +1172,14 @@ void GDScriptByteCodeGenerator::write_get_member(const Address &p_target, const 
 }
 
 void GDScriptByteCodeGenerator::write_set_static_variable(const Address &p_value, const Address &p_class, int p_index) {
-	append_opcode(GDScriptFunction::OPCODE_SET_STATIC_VARIABLE);
+	append_opcode(GDScriptFunction::OPCODE_SET_STATIC_VARIABLE, safe_at(GDScriptSafeMode::LEVEL_STATIC_CALLS) && safe_class_constant_is_own(p_class));
 	append(p_value);
 	append(p_class);
 	append(p_index);
 }
 
 void GDScriptByteCodeGenerator::write_get_static_variable(const Address &p_target, const Address &p_class, int p_index) {
-	append_opcode(GDScriptFunction::OPCODE_GET_STATIC_VARIABLE);
+	append_opcode(GDScriptFunction::OPCODE_GET_STATIC_VARIABLE, safe_at(GDScriptSafeMode::LEVEL_STATIC_CALLS) && safe_class_constant_is_own(p_class));
 	append(p_target);
 	append(p_class);
 	append(p_index);
@@ -1207,9 +1360,31 @@ GDScriptByteCodeGenerator::CallTarget GDScriptByteCodeGenerator::get_call_target
 	}
 }
 
+// Safe mode, for a call by name: true if the call instruction itself needs no offset, because the compiler vouched for
+// it or because a guard was written before it.
+bool GDScriptByteCodeGenerator::safe_begin_call(GDScriptFunction::Opcode p_code, const Address &p_base, int p_base_address, const StringName &p_function_name) {
+	const bool proven = safe_take_proven();
+	// `free` is handled by `Object` itself, whatever a script declares: always the full check, which refuses it.
+	if (!safe_offset || p_function_name == CoreStringName(free_)) {
+		return false;
+	}
+	if (proven) {
+		return true;
+	}
+	if (safe_level >= GDScriptSafeMode::LEVEL_FULL) {
+		const int at = opcodes.size();
+		append_safe_guard(p_code, p_base, p_function_name);
+		if (p_base_address >= 0) {
+			opcodes.write[at + 3] = p_base_address;
+		}
+		return true;
+	}
+	return false;
+}
+
 void GDScriptByteCodeGenerator::write_call(const Address &p_target, const Address &p_base, const StringName &p_function_name, const Vector<Address> &p_arguments) {
 	if (p_target.mode == Address::NIL) {
-		append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL, 2 + p_arguments.size());
+		append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL, 2 + p_arguments.size(), safe_begin_call(GDScriptFunction::OPCODE_CALL, p_base, -1, p_function_name));
 		for (int i = 0; i < p_arguments.size(); i++) {
 			append(p_arguments[i]);
 		}
@@ -1218,7 +1393,7 @@ void GDScriptByteCodeGenerator::write_call(const Address &p_target, const Addres
 		append(p_arguments.size());
 		append(p_function_name);
 	} else {
-		append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_RETURN, 2 + p_arguments.size());
+		append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_RETURN, 2 + p_arguments.size(), safe_begin_call(GDScriptFunction::OPCODE_CALL_RETURN, p_base, -1, p_function_name));
 		for (int i = 0; i < p_arguments.size(); i++) {
 			append(p_arguments[i]);
 		}
@@ -1232,7 +1407,8 @@ void GDScriptByteCodeGenerator::write_call(const Address &p_target, const Addres
 }
 
 void GDScriptByteCodeGenerator::write_super_call(const Address &p_target, const StringName &p_function_name, const Vector<Address> &p_arguments) {
-	append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_SELF_BASE, 1 + p_arguments.size());
+	const bool super_proven = safe_take_proven();
+	append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_SELF_BASE, 1 + p_arguments.size(), super_proven);
 	for (int i = 0; i < p_arguments.size(); i++) {
 		append(p_arguments[i]);
 	}
@@ -1244,7 +1420,7 @@ void GDScriptByteCodeGenerator::write_super_call(const Address &p_target, const 
 }
 
 void GDScriptByteCodeGenerator::write_call_async(const Address &p_target, const Address &p_base, const StringName &p_function_name, const Vector<Address> &p_arguments) {
-	append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_ASYNC, 2 + p_arguments.size());
+	append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_ASYNC, 2 + p_arguments.size(), safe_begin_call(GDScriptFunction::OPCODE_CALL_ASYNC, p_base, -1, p_function_name));
 	for (int i = 0; i < p_arguments.size(); i++) {
 		append(p_arguments[i]);
 	}
@@ -1257,7 +1433,9 @@ void GDScriptByteCodeGenerator::write_call_async(const Address &p_target, const 
 }
 
 void GDScriptByteCodeGenerator::write_call_gdscript_utility(const Address &p_target, const StringName &p_function, const Vector<Address> &p_arguments) {
-	append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_GDSCRIPT_UTILITY, 1 + p_arguments.size());
+	// Safe mode: the function is named in the source, so whether it is on the list is known here.
+	append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_GDSCRIPT_UTILITY, 1 + p_arguments.size(),
+			safe_at(GDScriptSafeMode::LEVEL_STATIC_CALLS) && GDScriptSafeMode::is_allowed_gdscript_utility(p_function) && p_function != SNAME("range"));
 	GDScriptUtilityFunctions::FunctionPtr gds_function = GDScriptUtilityFunctions::get_function(p_function);
 	for (int i = 0; i < p_arguments.size(); i++) {
 		append(p_arguments[i]);
@@ -1274,7 +1452,9 @@ void GDScriptByteCodeGenerator::write_call_gdscript_utility(const Address &p_tar
 
 void GDScriptByteCodeGenerator::write_call_utility(const Address &p_target, const StringName &p_function, const Vector<Address> &p_arguments) {
 	bool is_validated = true;
-	if (safe_offset || Variant::is_utility_function_vararg(p_function)) {
+	// Safe mode: the function is named in the source, so whether it is on the list is known here.
+	const bool safe_proven = safe_at(GDScriptSafeMode::LEVEL_STATIC_CALLS) && GDScriptSafeMode::is_allowed_utility(p_function) && !GDScriptSafeMode::is_log_utility(p_function);
+	if ((safe_offset && !safe_proven) || Variant::is_utility_function_vararg(p_function)) {
 		is_validated = false; // Vararg needs runtime checks, can't use validated call.
 	} else if (p_arguments.size() == Variant::get_utility_function_argument_count(p_function)) {
 		bool all_types_exact = true;
@@ -1295,7 +1475,7 @@ void GDScriptByteCodeGenerator::write_call_utility(const Address &p_target, cons
 		if (result_type != temp_type) {
 			write_type_adjust(ct.target, result_type);
 		}
-		append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_UTILITY_VALIDATED, 1 + p_arguments.size());
+		append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_UTILITY_VALIDATED, 1 + p_arguments.size(), safe_proven);
 		for (int i = 0; i < p_arguments.size(); i++) {
 			append(p_arguments[i]);
 		}
@@ -1307,7 +1487,7 @@ void GDScriptByteCodeGenerator::write_call_utility(const Address &p_target, cons
 		add_debug_name(utilities_names, get_utility_pos(Variant::get_validated_utility_function(p_function)), p_function);
 #endif
 	} else {
-		append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_UTILITY, 1 + p_arguments.size());
+		append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_UTILITY, 1 + p_arguments.size(), safe_proven);
 		for (int i = 0; i < p_arguments.size(); i++) {
 			append(p_arguments[i]);
 		}
@@ -1322,8 +1502,14 @@ void GDScriptByteCodeGenerator::write_call_utility(const Address &p_target, cons
 void GDScriptByteCodeGenerator::write_call_builtin_type(const Address &p_target, const Address &p_base, Variant::Type p_type, const StringName &p_method, bool p_is_static, const Vector<Address> &p_arguments) {
 	bool is_validated = false;
 
+	// Safe mode: a method of a plain value reaches nothing, a handful of names aside. The type is the static one.
+	const bool safe_proven = safe_at(GDScriptSafeMode::LEVEL_STATIC_CALLS) && GDScriptSafeMode::is_plain_value_type(p_type) && !GDScriptSafeMode::is_denied_value_method(p_method) && !GDScriptSafeMode::is_sized_value_method(p_method);
+	// What the compiler said of this call (a signal the script declares): it only counts for a call by name, below.
+	const int safe_compiler_level = safe_next_proven_level;
+	safe_next_proven_level = SAFE_NOT_PROVEN;
+
 	// Check if all types are correct.
-	if (safe_offset || Variant::is_builtin_method_vararg(p_type, p_method)) {
+	if ((safe_offset && !safe_proven) || Variant::is_builtin_method_vararg(p_type, p_method)) {
 		is_validated = false; // Vararg needs runtime checks, can't use validated call.
 	} else if (p_arguments.size() == Variant::get_builtin_method_argument_count(p_type, p_method)) {
 		bool all_types_exact = true;
@@ -1340,7 +1526,7 @@ void GDScriptByteCodeGenerator::write_call_builtin_type(const Address &p_target,
 	if (!is_validated) {
 		// Perform regular call.
 		if (p_is_static) {
-			append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_BUILTIN_STATIC, p_arguments.size() + 1);
+			append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_BUILTIN_STATIC, p_arguments.size() + 1, safe_proven);
 			for (int i = 0; i < p_arguments.size(); i++) {
 				append(p_arguments[i]);
 			}
@@ -1351,6 +1537,11 @@ void GDScriptByteCodeGenerator::write_call_builtin_type(const Address &p_target,
 			append(p_arguments.size());
 			ct.cleanup();
 		} else {
+			if (safe_proven && SAFE_PLAIN_VALUE(p_base)) {
+				safe_next_proven_level = GDScriptSafeMode::LEVEL_STATIC_CALLS;
+			} else if (!GDScriptSafeMode::is_plain_value_type(p_type)) {
+				safe_next_proven_level = safe_compiler_level;
+			}
 			write_call(p_target, p_base, p_method, p_arguments);
 		}
 		return;
@@ -1363,7 +1554,7 @@ void GDScriptByteCodeGenerator::write_call_builtin_type(const Address &p_target,
 		write_type_adjust(ct.target, result_type);
 	}
 
-	append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_BUILTIN_TYPE_VALIDATED, 2 + p_arguments.size());
+	append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_BUILTIN_TYPE_VALIDATED, 2 + p_arguments.size(), safe_proven);
 
 	for (int i = 0; i < p_arguments.size(); i++) {
 		append(p_arguments[i]);
@@ -1436,6 +1627,7 @@ void GDScriptByteCodeGenerator::write_call_native_static_validated(const GDScrip
 void GDScriptByteCodeGenerator::write_call_method_bind(const Address &p_target, const Address &p_base, const MethodBind *p_method, const Vector<Address> &p_arguments) {
 	if (safe_offset) {
 		// Safe mode checks the receiver and the name, so the call is made by name.
+		safe_next_proven_level = SAFE_NOT_PROVEN;
 		write_call(p_target, p_base, p_method->get_name(), p_arguments);
 		return;
 	}
@@ -1454,6 +1646,7 @@ void GDScriptByteCodeGenerator::write_call_method_bind(const Address &p_target, 
 void GDScriptByteCodeGenerator::write_call_method_bind_validated(const Address &p_target, const Address &p_base, const MethodBind *p_method, const Vector<Address> &p_arguments) {
 	if (safe_offset) {
 		// Safe mode checks the receiver and the name, so the call is made by name.
+		safe_next_proven_level = SAFE_NOT_PROVEN;
 		write_call(p_target, p_base, p_method->get_name(), p_arguments);
 		return;
 	}
@@ -1489,7 +1682,7 @@ void GDScriptByteCodeGenerator::write_call_method_bind_validated(const Address &
 
 void GDScriptByteCodeGenerator::write_call_self(const Address &p_target, const StringName &p_function_name, const Vector<Address> &p_arguments) {
 	if (p_target.mode == Address::NIL) {
-		append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL, 2 + p_arguments.size());
+		append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL, 2 + p_arguments.size(), safe_begin_call(GDScriptFunction::OPCODE_CALL, Address(), GDScriptFunction::ADDR_TYPE_STACK << GDScriptFunction::ADDR_BITS, p_function_name));
 		for (int i = 0; i < p_arguments.size(); i++) {
 			append(p_arguments[i]);
 		}
@@ -1498,7 +1691,7 @@ void GDScriptByteCodeGenerator::write_call_self(const Address &p_target, const S
 		append(p_arguments.size());
 		append(p_function_name);
 	} else {
-		append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_RETURN, 2 + p_arguments.size());
+		append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_RETURN, 2 + p_arguments.size(), safe_begin_call(GDScriptFunction::OPCODE_CALL_RETURN, Address(), GDScriptFunction::ADDR_TYPE_STACK << GDScriptFunction::ADDR_BITS, p_function_name));
 		for (int i = 0; i < p_arguments.size(); i++) {
 			append(p_arguments[i]);
 		}
@@ -1512,7 +1705,7 @@ void GDScriptByteCodeGenerator::write_call_self(const Address &p_target, const S
 }
 
 void GDScriptByteCodeGenerator::write_call_self_async(const Address &p_target, const StringName &p_function_name, const Vector<Address> &p_arguments) {
-	append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_ASYNC, 2 + p_arguments.size());
+	append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_ASYNC, 2 + p_arguments.size(), safe_begin_call(GDScriptFunction::OPCODE_CALL_ASYNC, Address(), GDScriptFunction::ADDR_SELF, p_function_name));
 	for (int i = 0; i < p_arguments.size(); i++) {
 		append(p_arguments[i]);
 	}
@@ -1548,7 +1741,11 @@ void GDScriptByteCodeGenerator::write_construct(const Address &p_target, Variant
 		}
 		arg_types.push_back(p_arguments[i].type.builtin_type);
 	}
-	if (all_have_type && !safe_offset) {
+	// Safe mode: `Object()` is refused, and so are `Callable(object, "name")` and `Signal(object, "name")`, which would
+	// name anything. The type is in the source, so this is known here.
+	const bool safe_proven = safe_at(GDScriptSafeMode::LEVEL_STATIC_CALLS) && p_type != Variant::OBJECT &&
+			!((p_type == Variant::CALLABLE || p_type == Variant::SIGNAL) && p_arguments.size() > 1);
+	if (all_have_type && (!safe_offset || (safe_proven && GDScriptSafeMode::is_plain_value_type(p_type)))) {
 		int valid_constructor = -1;
 		for (int i = 0; i < Variant::get_constructor_count(p_type); i++) {
 			if (Variant::get_constructor_argument_count(p_type, i) != p_arguments.size()) {
@@ -1567,7 +1764,7 @@ void GDScriptByteCodeGenerator::write_construct(const Address &p_target, Variant
 			}
 		}
 		if (valid_constructor >= 0) {
-			append_opcode_and_argcount(GDScriptFunction::OPCODE_CONSTRUCT_VALIDATED, 1 + p_arguments.size());
+			append_opcode_and_argcount(GDScriptFunction::OPCODE_CONSTRUCT_VALIDATED, 1 + p_arguments.size(), safe_proven);
 			for (int i = 0; i < p_arguments.size(); i++) {
 				append(p_arguments[i]);
 			}
@@ -1583,7 +1780,7 @@ void GDScriptByteCodeGenerator::write_construct(const Address &p_target, Variant
 		}
 	}
 
-	append_opcode_and_argcount(GDScriptFunction::OPCODE_CONSTRUCT, 1 + p_arguments.size());
+	append_opcode_and_argcount(GDScriptFunction::OPCODE_CONSTRUCT, 1 + p_arguments.size(), safe_proven);
 	for (int i = 0; i < p_arguments.size(); i++) {
 		append(p_arguments[i]);
 	}
@@ -1762,7 +1959,9 @@ void GDScriptByteCodeGenerator::write_for(const Address &p_variable, bool p_use_
 	if (p_is_range) {
 		begin_opcode = GDScriptFunction::OPCODE_ITERATE_BEGIN_RANGE;
 		iterate_opcode = GDScriptFunction::OPCODE_ITERATE_RANGE;
-	} else if (!safe_offset && container.type.has_type()) {
+	} else if (safe_offset && !(safe_level >= GDScriptSafeMode::LEVEL_TYPED && container.type.kind == GDScriptDataType::BUILTIN && GDScriptSafeMode::is_plain_value_type(container.type.builtin_type))) {
+		// Safe mode: iterating an object calls its `_iter_init` and `_iter_next`, so that is looked at when it runs.
+	} else if (container.type.has_type()) {
 		if (container.type.kind == GDScriptDataType::BUILTIN) {
 			switch (container.type.builtin_type) {
 				case Variant::INT:
@@ -1856,7 +2055,12 @@ void GDScriptByteCodeGenerator::write_for(const Address &p_variable, bool p_use_
 	}
 
 	// Begin loop.
-	append_opcode(begin_opcode);
+	const bool safe_iterate_twin = safe_at(GDScriptSafeMode::LEVEL_FULL) && begin_opcode == GDScriptFunction::OPCODE_ITERATE_BEGIN;
+	if (safe_iterate_twin) {
+		opcodes.push_back(begin_opcode + 2 * safe_offset);
+	} else {
+		append_opcode(begin_opcode);
+	}
 	append(counter);
 	if (p_is_range) {
 		append(range_from);
@@ -1874,7 +2078,11 @@ void GDScriptByteCodeGenerator::write_for(const Address &p_variable, bool p_use_
 	// Next iteration.
 	int continue_addr = opcodes.size();
 	continue_addrs.push_back(continue_addr);
-	append_opcode(iterate_opcode);
+	if (safe_iterate_twin) {
+		opcodes.push_back(iterate_opcode + 2 * safe_offset);
+	} else {
+		append_opcode(iterate_opcode);
+	}
 	append(counter);
 	if (p_is_range) {
 		append(range_to);
@@ -1896,7 +2104,7 @@ void GDScriptByteCodeGenerator::write_for(const Address &p_variable, bool p_use_
 
 void GDScriptByteCodeGenerator::write_endfor(bool p_is_range) {
 	// Jump back to loop check.
-	append_opcode(GDScriptFunction::OPCODE_JUMP);
+	append_safe_back_jump();
 	append(continue_addrs.back()->get());
 	continue_addrs.pop_back();
 
@@ -1938,7 +2146,7 @@ void GDScriptByteCodeGenerator::write_while() {
 
 void GDScriptByteCodeGenerator::write_endwhile() {
 	// Jump back to loop check.
-	append_opcode(GDScriptFunction::OPCODE_JUMP);
+	append_safe_back_jump();
 	append(continue_addrs.back()->get());
 	continue_addrs.pop_back();
 
@@ -1959,7 +2167,7 @@ void GDScriptByteCodeGenerator::write_break() {
 }
 
 void GDScriptByteCodeGenerator::write_continue() {
-	append_opcode(GDScriptFunction::OPCODE_JUMP);
+	append_safe_back_jump();
 	append(continue_addrs.back()->get());
 }
 

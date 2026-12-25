@@ -76,8 +76,19 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 	};
 
 	bool ended = false;
-	// Safe mode: added to every opcode, and no instruction that trusts a static type is written.
+	// Safe mode (gdscript_safe_mode.h): `safe_offset` is added to the opcode of every instruction that must go through
+	// the full check, which is all of them unless this generator can vouch for one. `safe_level` says how far it may go.
 	int safe_offset = 0;
+	int safe_level = 0;
+	// Set by the compiler just before it writes a call by name or a named access it can vouch for: the level from which
+	// its word is taken. The next such instruction uses it up.
+	static constexpr int SAFE_NOT_PROVEN = 1 << 20;
+	int safe_next_proven_level = SAFE_NOT_PROVEN;
+	bool safe_take_proven() {
+		const bool proven = safe_offset && safe_level >= safe_next_proven_level;
+		safe_next_proven_level = SAFE_NOT_PROVEN;
+		return proven;
+	}
 	GDScriptFunction *function = nullptr;
 
 	Vector<int> opcodes;
@@ -377,12 +388,29 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 		return -1; // Unreachable.
 	}
 
-	void append_opcode(GDScriptFunction::Opcode p_code) {
-		opcodes.push_back(p_code + safe_offset);
+	// What safe mode makes of an opcode nobody vouched for.
+	int safe_opcode(GDScriptFunction::Opcode p_code) const;
+	bool safe_at(int p_level) const { return safe_offset && safe_level >= p_level; }
+	// A guard before a call or a named access on a base that is only known when it runs.
+	void append_safe_guard(GDScriptFunction::Opcode p_code, const Address &p_base, const StringName &p_name);
+	bool safe_class_constant_is_own(const Address &p_class) const;
+	bool safe_begin_call(GDScriptFunction::Opcode p_code, const Address &p_base, int p_base_address, const StringName &p_function_name);
+	// A jump that goes back (the end of a loop's body, `continue`): where a safe function counts a turn.
+	void append_safe_back_jump() {
+		if (safe_at(2)) { // GDScriptSafeMode::LEVEL_BACK_EDGE
+			opcodes.push_back(GDScriptFunction::OPCODE_JUMP + 2 * safe_offset);
+		} else {
+			append_opcode(GDScriptFunction::OPCODE_JUMP);
+		}
 	}
 
-	void append_opcode_and_argcount(GDScriptFunction::Opcode p_code, int p_argument_count) {
-		opcodes.push_back(p_code + safe_offset);
+	// `p_proven`: this generator vouches for the instruction, so a safe function runs it as a normal one does.
+	void append_opcode(GDScriptFunction::Opcode p_code, bool p_proven = false) {
+		opcodes.push_back(p_proven ? int(p_code) : safe_opcode(p_code));
+	}
+
+	void append_opcode_and_argcount(GDScriptFunction::Opcode p_code, int p_argument_count, bool p_proven = false) {
+		opcodes.push_back(p_proven ? int(p_code) : safe_opcode(p_code));
 		opcodes.push_back(p_argument_count);
 		instr_args_max = MAX(instr_args_max, p_argument_count);
 	}
@@ -522,6 +550,11 @@ public:
 	virtual void write_store_named_global(const Address &p_dst, const StringName &p_global) override;
 	virtual void write_cast(const Address &p_target, const Address &p_source, const GDScriptDataType &p_type) override;
 	virtual void write_call(const Address &p_target, const Address &p_base, const StringName &p_function_name, const Vector<Address> &p_arguments) override;
+	virtual void set_next_access_proven(int p_level) override {
+		if (safe_offset) {
+			safe_next_proven_level = p_level;
+		}
+	}
 	virtual void write_super_call(const Address &p_target, const StringName &p_function_name, const Vector<Address> &p_arguments) override;
 	virtual void write_call_async(const Address &p_target, const Address &p_base, const StringName &p_function_name, const Vector<Address> &p_arguments) override;
 	virtual void write_call_utility(const Address &p_target, const StringName &p_function, const Vector<Address> &p_arguments) override;

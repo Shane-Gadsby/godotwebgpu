@@ -41,6 +41,7 @@
 
 struct ContainerType;
 class GDScriptInstance;
+class GDScriptSafeGuard;
 class GDScript;
 
 class GDScriptDataType {
@@ -367,7 +368,13 @@ private:
 	Variant rpc_config;
 
 	GDScript *_script = nullptr;
-	bool _safe = false; // Safe mode: every opcode has `OPCODE_END + 1` added to it.
+	// Safe mode (gdscript_safe_mode.h). An opcode with `OPCODE_END + 1` added goes through the full check first, one
+	// with twice that added is a check made in the VM's loop (a counted jump, a guard), and one with nothing added is
+	// an instruction the code generator vouches for.
+	bool _safe = false;
+	bool _safe_counts_instructions = false; // The budget counts every instruction (the first two levels), not loop turns and calls.
+	int64_t _safe_budget = 0;
+	GDScriptSafeGuard *_safe_guard = nullptr; // Held by the root script.
 	int _initial_line = 0;
 	int _argument_count = 0;
 	int _vararg_index = -1;
@@ -397,6 +404,7 @@ private:
 	Vector<GDScriptUtilityFunctions::FunctionPtr> gds_utilities;
 	Vector<const MethodBind *> methods;
 	Vector<GDScriptFunction *> lambdas;
+	Vector<uint64_t> safe_guard_caches; // Three words for each guard: what it last let through (see `_safe_guard_remembers()`).
 
 	int _code_size = 0;
 	int _default_arg_count = 0;
@@ -433,6 +441,7 @@ private:
 	const GDScriptUtilityFunctions::FunctionPtr *_gds_utilities_ptr = nullptr;
 	const MethodBind *const *_methods_ptr = nullptr;
 	GDScriptFunction **_lambdas_ptr = nullptr;
+	uint64_t *_safe_guard_caches_ptr = nullptr;
 
 #ifdef DEBUG_ENABLED
 	CharString func_cname;
@@ -467,6 +476,7 @@ private:
 	} profile;
 
 	String _get_call_error(const String &p_where, const Variant **p_argptrs, int p_argcount, const Variant &p_ret, const Callable::CallError &p_err) const;
+	static bool _safe_guard_remembers(const GDScript *p_script, const Variant *p_base, const uint64_t *p_cache);
 	String _get_callable_call_error(const String &p_where, const Callable &p_callable, const Variant **p_argptrs, int p_argcount, const Variant &p_ret, const Callable::CallError &p_err) const;
 #endif
 

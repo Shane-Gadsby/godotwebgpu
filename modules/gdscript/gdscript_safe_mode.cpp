@@ -51,6 +51,22 @@ static bool _is_log_utility(const StringName &p_name) {
 			p_name == SNAME("push_warning");
 }
 
+bool GDScriptSafeMode::is_log_utility(const StringName &p_name) {
+	return _is_log_utility(p_name);
+}
+
+// Methods of a plain value whose size the memory caps look at (`GDScriptSafeGuard::estimate_call()`): never proven while
+// compiling, never let through by a guard's flag.
+bool GDScriptSafeMode::is_sized_value_method(const StringName &p_name) {
+	static const char *const sized[] = { "repeat", "rpad", "lpad", "replace", "replacen", "join", "resize", "append", "push_back", "push_front", "insert", "append_array", "merge", "duplicate", "duplicate_deep" };
+	for (const char *name : sized) {
+		if (p_name == name) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static bool _is_allowed_utility(const StringName &p_name) {
 	if (Variant::has_utility_function(p_name)) {
 		if (Variant::get_utility_function_type(p_name) == Variant::UTILITY_FUNC_TYPE_MATH) {
@@ -66,6 +82,10 @@ static bool _is_allowed_utility(const StringName &p_name) {
 		}
 		return false;
 	}
+	return GDScriptSafeMode::is_allowed_gdscript_utility(p_name);
+}
+
+bool GDScriptSafeMode::is_allowed_gdscript_utility(const StringName &p_name) {
 	static const char *allowed_gdscript[] = { "convert", "char", "ord", "range", "Color8", "len", "is_instance_of" };
 	for (const char *E : allowed_gdscript) {
 		if (p_name == E) {
@@ -75,10 +95,42 @@ static bool _is_allowed_utility(const StringName &p_name) {
 	return false;
 }
 
+bool GDScriptSafeMode::is_allowed_utility(const StringName &p_name) {
+	return _is_allowed_utility(p_name);
+}
+
 // Methods of plain values that reach outside the script. Callable and Signal are handled apart.
 static bool _is_denied_value_method(const StringName &p_name) {
 	// The PackedByteArray ones can build any object from bytes.
 	return p_name == "decode_var" || p_name == "decode_var_size" || p_name == "has_encoded_var" || p_name == "encode_var";
+}
+
+bool GDScriptSafeMode::is_denied_value_method(const StringName &p_name) {
+	return _is_denied_value_method(p_name);
+}
+
+// Only called directly: a method taken as a value would be a way round the checks on its arguments.
+bool GDScriptSafeMode::is_allowed_callable_method(const StringName &p_name) {
+	static const char *allowed[] = { "call", "callv", "bind", "bindv", "unbind", "is_valid", "is_null", "is_custom", "is_standard",
+		"hash", "get_method", "get_object", "get_object_id", "get_argument_count", "get_bound_arguments",
+		"get_bound_arguments_count", "get_unbound_arguments_count" };
+	for (const char *E : allowed) {
+		if (p_name == E) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The methods of a Signal that need no look at its object or at the arguments.
+bool GDScriptSafeMode::is_plain_signal_method(const StringName &p_name) {
+	return p_name == "disconnect" || p_name == "is_connected" || p_name == "is_null" || p_name == "get_name" ||
+			p_name == "get_object" || p_name == "get_object_id" || p_name == "has_connections";
+}
+
+bool GDScriptSafeMode::is_allowed_own_signal_method(const StringName &p_name, int p_argument_count) {
+	// As `_allows()` answers for a Signal: `connect` with flags is looked at when it runs.
+	return is_plain_signal_method(p_name) || p_name == "emit" || p_name == "get_connections" || (p_name == "connect" && p_argument_count < 2);
 }
 
 static bool _is_allowed_builtin_type_name(const StringName &p_name) {
@@ -552,74 +604,145 @@ bool GDScriptSafeMode::check_syntax(const GDScriptParser &p_parser, List<Pair<in
 
 /**** Layer 2: the running script ****/
 
-namespace {
-
-struct Budget {
-	int64_t steps = 0;
-	int depth = 0;
-	bool reported = false;
-	// Of the outermost entry, for its guard.
-	GDScriptSafeGuard *guard = nullptr;
-	uint64_t start_usec = 0;
-	int64_t allocated = 0; // Bytes the large operations of this entry asked for.
-	uint32_t calls = 0;
-};
-
-static thread_local Budget budget;
-
-// The wall clock, looked at on calls and not on every instruction.
-static bool _over_time() {
-	if (budget.guard == nullptr || (++budget.calls & 15) != 0) {
-		return false;
-	}
-	return !budget.guard->check_time(OS::get_singleton()->get_ticks_usec() - budget.start_usec);
-}
+static int safe_level = -1;
 
 static void _strike() {
-	if (budget.guard) {
-		budget.guard->note_refusal();
+	if (GDScriptSafeMode::budget.guard) {
+		GDScriptSafeMode::budget.guard->note_refusal();
 	}
 }
 
 static void _stop_entry() {
-	budget.steps = -1;
-	budget.reported = true;
+	GDScriptSafeMode::budget.steps = -1;
+	GDScriptSafeMode::budget.reported = true;
 }
 
-} // namespace
-
-bool GDScriptSafeMode::Entry::enter(const GDScript *p_script) {
-	GDScriptSafeGuard *guard = p_script->get_safe_mode_guard();
-	if (guard && guard->is_disabled()) {
+bool GDScriptSafeMode::over_time() {
+	Budget &b = budget;
+	if (b.guard == nullptr || (++b.calls & 15) != 0) {
 		return false;
 	}
-	if (budget.depth == 0) {
-		budget.steps = p_script->get_safe_mode_budget();
-		budget.reported = false;
-		budget.guard = guard;
-		budget.start_usec = guard ? OS::get_singleton()->get_ticks_usec() : 0;
-		budget.allocated = 0;
-		budget.calls = 0;
-	} else if (budget.steps <= 0) {
-		return false;
-	} else if (_over_time()) {
-		_stop_entry();
+	if (b.guard->check_time(OS::get_singleton()->get_ticks_usec() - b.start_usec)) {
 		return false;
 	}
-	if (budget.depth >= MAX_DEPTH) {
-		ERR_PRINT("Safe mode: too many nested calls.");
-		return false;
-	}
-	budget.depth++;
-	entered = true;
+	_stop_entry();
 	return true;
 }
 
-void GDScriptSafeMode::Entry::_leave() {
-	if (--budget.depth == 0 && budget.guard) {
-		GDScriptSafeGuard *guard = budget.guard;
-		budget.guard = nullptr;
-		guard->end_entry(OS::get_singleton()->get_ticks_usec() - budget.start_usec, budget.allocated);
+int GDScriptSafeMode::get_level() {
+	if (unlikely(safe_level < 0)) {
+		// Task 805p: the tests and the benchmark choose a level from outside. Not for a release.
+		const String value = OS::get_singleton()->get_environment("GDSCRIPT_SAFE_LEVEL");
+		safe_level = value.is_valid_int() ? CLAMP(value.to_int(), 0, LEVEL_MAX - 1) : LEVEL_MAX - 1;
+	}
+	return safe_level;
+}
+
+void GDScriptSafeMode::set_level(int p_level) {
+	safe_level = CLAMP(p_level, 0, LEVEL_MAX - 1);
+}
+
+bool GDScriptSafeMode::Entry::_too_deep() {
+	ERR_PRINT("Safe mode: too many nested calls.");
+	return false;
+}
+
+GDScriptSafeMode::Result GDScriptSafeMode::out_of_budget(String &r_error) {
+	if (budget.reported) {
+		return STOP;
+	}
+	budget.reported = true;
+	budget.steps = -1;
+	_strike();
+	r_error = budget.quantum > 0 ? "Safe mode: the time budget ran out." : "Safe mode: the instruction budget ran out (an endless loop?).";
+	return REFUSE;
+}
+
+void GDScriptSafeMode::begin_time_slice(uint64_t p_deadline_usec, int64_t p_quantum) {
+	Budget &b = budget;
+	b.quantum = MAX(int64_t(1), p_quantum);
+	b.deadline_usec = p_deadline_usec;
+	b.steps = b.quantum;
+	b.expired = false;
+	b.reported = false;
+}
+
+bool GDScriptSafeMode::end_time_slice() {
+	Budget &b = budget;
+	const bool expired = b.expired;
+	b.quantum = 0;
+	b.expired = false;
+	return expired;
+}
+
+bool GDScriptSafeMode::refill() {
+	Budget &b = budget;
+	if (b.quantum == 0 || b.expired) {
+		return false;
+	} else if (over_time()) {
+		return false;
+	}
+	if (OS::get_singleton()->get_ticks_usec() >= b.deadline_usec) {
+		b.expired = true;
+		return false;
+	}
+	b.steps = b.quantum;
+	return true;
+}
+
+void GDScriptSafeMode::Entry::_end_entry() {
+	GDScriptSafeGuard *guard = budget.guard;
+	budget.guard = nullptr;
+	guard->end_entry(OS::get_singleton()->get_ticks_usec() - budget.start_usec, budget.allocated);
+}
+
+bool GDScriptSafeMode::is_plain_opcode(int p_opcode) {
+	switch (p_opcode) {
+		case GDScriptFunction::OPCODE_ASSIGN:
+		case GDScriptFunction::OPCODE_ASSIGN_NULL:
+		case GDScriptFunction::OPCODE_ASSIGN_TRUE:
+		case GDScriptFunction::OPCODE_ASSIGN_FALSE:
+		case GDScriptFunction::OPCODE_ASSIGN_TYPED_BUILTIN:
+		case GDScriptFunction::OPCODE_ASSIGN_TYPED_ARRAY:
+		case GDScriptFunction::OPCODE_ASSIGN_TYPED_DICTIONARY:
+		case GDScriptFunction::OPCODE_ASSIGN_TYPED_NATIVE:
+		case GDScriptFunction::OPCODE_ASSIGN_TYPED_SCRIPT:
+		case GDScriptFunction::OPCODE_CAST_TO_BUILTIN:
+		case GDScriptFunction::OPCODE_CAST_TO_NATIVE:
+		case GDScriptFunction::OPCODE_CAST_TO_SCRIPT:
+		case GDScriptFunction::OPCODE_TYPE_TEST_BUILTIN:
+		case GDScriptFunction::OPCODE_TYPE_TEST_ARRAY:
+		case GDScriptFunction::OPCODE_TYPE_TEST_DICTIONARY:
+		case GDScriptFunction::OPCODE_TYPE_TEST_NATIVE:
+		case GDScriptFunction::OPCODE_TYPE_TEST_SCRIPT:
+		case GDScriptFunction::OPCODE_CONSTRUCT_ARRAY:
+		case GDScriptFunction::OPCODE_CONSTRUCT_TYPED_ARRAY:
+		case GDScriptFunction::OPCODE_CONSTRUCT_DICTIONARY:
+		case GDScriptFunction::OPCODE_CONSTRUCT_TYPED_DICTIONARY:
+		case GDScriptFunction::OPCODE_AWAIT: // A signal or a coroutine it already holds.
+		case GDScriptFunction::OPCODE_AWAIT_RESUME:
+		case GDScriptFunction::OPCODE_CREATE_LAMBDA:
+		case GDScriptFunction::OPCODE_CREATE_SELF_LAMBDA:
+		case GDScriptFunction::OPCODE_JUMP:
+		case GDScriptFunction::OPCODE_JUMP_IF:
+		case GDScriptFunction::OPCODE_JUMP_IF_NOT:
+		case GDScriptFunction::OPCODE_JUMP_TO_DEF_ARGUMENT:
+		case GDScriptFunction::OPCODE_JUMP_IF_SHARED:
+		case GDScriptFunction::OPCODE_RETURN:
+		case GDScriptFunction::OPCODE_RETURN_TYPED_BUILTIN:
+		case GDScriptFunction::OPCODE_RETURN_TYPED_ARRAY:
+		case GDScriptFunction::OPCODE_RETURN_TYPED_DICTIONARY:
+		case GDScriptFunction::OPCODE_RETURN_TYPED_NATIVE:
+		case GDScriptFunction::OPCODE_RETURN_TYPED_SCRIPT:
+		case GDScriptFunction::OPCODE_ITERATE_BEGIN_RANGE:
+		case GDScriptFunction::OPCODE_ITERATE_RANGE:
+		case GDScriptFunction::OPCODE_ASSERT:
+		case GDScriptFunction::OPCODE_BREAKPOINT:
+		case GDScriptFunction::OPCODE_LINE:
+		case GDScriptFunction::OPCODE_END:
+			return true;
+		default:
+			return false;
 	}
 }
 
@@ -663,24 +786,13 @@ bool _allows(const GDScript *p_root, const Variant *p_base, const StringName &p_
 			break;
 		case Variant::DICTIONARY:
 			return true; // A key, or a method of Dictionary.
-		case Variant::CALLABLE: {
-			static const char *allowed[] = { "call", "callv", "bind", "bindv", "unbind", "is_valid", "is_null", "is_custom", "is_standard",
-				"hash", "get_method", "get_object", "get_object_id", "get_argument_count", "get_bound_arguments",
-				"get_bound_arguments_count", "get_unbound_arguments_count" };
-			// Only called directly: a method taken as a value would be a way round the checks on its arguments.
-			for (const char *E : allowed) {
-				if (p_access == ACCESS_CALL && p_name == E) {
-					return true;
-				}
-			}
-			return false;
-		}
+		case Variant::CALLABLE:
+			return p_access == ACCESS_CALL && GDScriptSafeMode::is_allowed_callable_method(p_name);
 		case Variant::SIGNAL: {
 			if (p_access != ACCESS_CALL) {
 				return false;
 			}
-			if (p_name == "disconnect" || p_name == "is_connected" || p_name == "is_null" || p_name == "get_name" ||
-					p_name == "get_object" || p_name == "get_object_id" || p_name == "has_connections") {
+			if (GDScriptSafeMode::is_plain_signal_method(p_name)) {
 				return true;
 			}
 			if (p_name == "connect") {
@@ -754,8 +866,8 @@ GDScriptSafeMode::Result _charge(int64_t p_bytes, String &r_error) {
 	if (likely(p_bytes == 0)) {
 		return GDScriptSafeMode::ALLOW;
 	}
-	const int64_t limit = budget.guard ? budget.guard->get_limits().memory_bytes : GDScriptSafeGuard::Limits().memory_bytes;
-	if (p_bytes < 0 || (budget.allocated += p_bytes) > limit) {
+	const int64_t limit = GDScriptSafeMode::budget.guard ? GDScriptSafeMode::budget.guard->get_limits().memory_bytes : GDScriptSafeGuard::Limits().memory_bytes;
+	if (p_bytes < 0 || (GDScriptSafeMode::budget.allocated += p_bytes) > limit) {
 		r_error = "Safe mode: too much memory (a very large String or array).";
 		_strike();
 		return GDScriptSafeMode::REFUSE;
@@ -766,16 +878,9 @@ GDScriptSafeMode::Result _charge(int64_t p_bytes, String &r_error) {
 } // namespace
 
 GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_script, int p_opcode, const int *p_code,
-		Variant *const *p_addresses, const StringName *p_names, const GDScriptUtilityFunctions::FunctionPtr *p_gds_utilities, String &r_error) {
-	if (unlikely(--budget.steps < 0)) {
-		if (budget.reported) {
-			return STOP;
-		}
-		budget.reported = true;
-		budget.steps = -1;
-		_strike();
-		r_error = "Safe mode: the instruction budget ran out (an endless loop?).";
-		return REFUSE;
+		Variant *const *p_addresses, const StringName *p_names, const GDScriptUtilityFunctions::FunctionPtr *p_gds_utilities, String &r_error, bool p_count) {
+	if (p_count && unlikely(--budget.steps < 0) && !refill()) {
+		return out_of_budget(r_error);
 	}
 
 	const auto operand = [&](int p_offset) -> const Variant * {
@@ -793,52 +898,12 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 		return REFUSE;
 	};
 
-	switch (p_opcode) {
-		// Instructions that cannot reach anything: control flow, assignment, type checks and plain construction.
-		case GDScriptFunction::OPCODE_ASSIGN:
-		case GDScriptFunction::OPCODE_ASSIGN_NULL:
-		case GDScriptFunction::OPCODE_ASSIGN_TRUE:
-		case GDScriptFunction::OPCODE_ASSIGN_FALSE:
-		case GDScriptFunction::OPCODE_ASSIGN_TYPED_BUILTIN:
-		case GDScriptFunction::OPCODE_ASSIGN_TYPED_ARRAY:
-		case GDScriptFunction::OPCODE_ASSIGN_TYPED_DICTIONARY:
-		case GDScriptFunction::OPCODE_ASSIGN_TYPED_NATIVE:
-		case GDScriptFunction::OPCODE_ASSIGN_TYPED_SCRIPT:
-		case GDScriptFunction::OPCODE_CAST_TO_BUILTIN:
-		case GDScriptFunction::OPCODE_CAST_TO_NATIVE:
-		case GDScriptFunction::OPCODE_CAST_TO_SCRIPT:
-		case GDScriptFunction::OPCODE_TYPE_TEST_BUILTIN:
-		case GDScriptFunction::OPCODE_TYPE_TEST_ARRAY:
-		case GDScriptFunction::OPCODE_TYPE_TEST_DICTIONARY:
-		case GDScriptFunction::OPCODE_TYPE_TEST_NATIVE:
-		case GDScriptFunction::OPCODE_TYPE_TEST_SCRIPT:
-		case GDScriptFunction::OPCODE_CONSTRUCT_ARRAY:
-		case GDScriptFunction::OPCODE_CONSTRUCT_TYPED_ARRAY:
-		case GDScriptFunction::OPCODE_CONSTRUCT_DICTIONARY:
-		case GDScriptFunction::OPCODE_CONSTRUCT_TYPED_DICTIONARY:
-		case GDScriptFunction::OPCODE_AWAIT: // A signal or a coroutine it already holds.
-		case GDScriptFunction::OPCODE_AWAIT_RESUME:
-		case GDScriptFunction::OPCODE_CREATE_LAMBDA:
-		case GDScriptFunction::OPCODE_CREATE_SELF_LAMBDA:
-		case GDScriptFunction::OPCODE_JUMP:
-		case GDScriptFunction::OPCODE_JUMP_IF:
-		case GDScriptFunction::OPCODE_JUMP_IF_NOT:
-		case GDScriptFunction::OPCODE_JUMP_TO_DEF_ARGUMENT:
-		case GDScriptFunction::OPCODE_JUMP_IF_SHARED:
-		case GDScriptFunction::OPCODE_RETURN:
-		case GDScriptFunction::OPCODE_RETURN_TYPED_BUILTIN:
-		case GDScriptFunction::OPCODE_RETURN_TYPED_ARRAY:
-		case GDScriptFunction::OPCODE_RETURN_TYPED_DICTIONARY:
-		case GDScriptFunction::OPCODE_RETURN_TYPED_NATIVE:
-		case GDScriptFunction::OPCODE_RETURN_TYPED_SCRIPT:
-		case GDScriptFunction::OPCODE_ITERATE_BEGIN_RANGE:
-		case GDScriptFunction::OPCODE_ITERATE_RANGE:
-		case GDScriptFunction::OPCODE_ASSERT:
-		case GDScriptFunction::OPCODE_BREAKPOINT:
-		case GDScriptFunction::OPCODE_LINE:
-		case GDScriptFunction::OPCODE_END:
-			return ALLOW;
+	// Instructions that cannot reach anything: control flow, assignment, type checks and plain construction.
+	if (is_plain_opcode(p_opcode)) {
+		return ALLOW;
+	}
 
+	switch (p_opcode) {
 		case GDScriptFunction::OPCODE_OPERATOR: {
 			// `"name" in object` reads the property, which runs its getter.
 			const Variant *right = operand(2);
@@ -940,8 +1005,7 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 			if (!_allows(_root_of(p_script), base, name, ACCESS_CALL, args, argc)) {
 				return refuse_member(base, name);
 			}
-			if (_over_time()) {
-				_stop_entry();
+			if (over_time()) {
 				return STOP;
 			}
 			return base->get_type() == Variant::OBJECT ? ALLOW : _charge(GDScriptSafeGuard::estimate_call(*base, name, args, MIN(argc, 3)), r_error);
@@ -1020,4 +1084,52 @@ GDScriptSafeMode::Result GDScriptSafeMode::check_instruction(const GDScript *p_s
 			r_error = vformat("Safe mode: instruction %d is not available.", p_opcode);
 			return REFUSE;
 	}
+}
+
+GDScriptSafeMode::Result GDScriptSafeMode::check_guard(const GDScript *p_script, const int *p_guard, Variant *const *p_addresses,
+		const StringName *p_names, uint64_t *r_cache, String &r_error) {
+	// The full answer, from the instruction the guard stands before. Nothing is counted here.
+	const int *code = p_guard + GUARD_SIZE;
+	const Result result = check_instruction(p_script, code[0], code, p_addresses, p_names, nullptr, r_error, false);
+	if (result != ALLOW) {
+		return result;
+	}
+
+	// Remember it for an object. What a class of this file declares never changes, so the answer holds for every instance
+	// of that class; any other answer (a class used as a value, an object the game handed in) holds for that one object.
+	// All are remembered by instance id, which is never given out twice, not by address.
+	const int address = p_guard[3];
+	const Variant *base = &p_addresses[(address & GDScriptFunction::ADDR_TYPE_MASK) >> GDScriptFunction::ADDR_BITS][address & GDScriptFunction::ADDR_MASK];
+	if (base->get_type() != Variant::OBJECT) {
+		return ALLOW;
+	}
+	Object *object = base->get_validated_object();
+	if (object == nullptr) {
+		return ALLOW;
+	}
+	const NativeClass *native = find_native_class(object->get_class_name());
+	if (native != nullptr && native->gate != nullptr) {
+		// The gate answers for the object as it is now (an element's view may stop being sandboxed): ask every time.
+		return ALLOW;
+	}
+	const GDScript *script = nullptr;
+	ScriptInstance *instance = object->get_script_instance();
+	if (instance && Object::cast_to<GDScript>(object) == nullptr) {
+		const Ref<Script> any_script = instance->get_script();
+		script = Object::cast_to<GDScript>(any_script.ptr());
+	}
+	if (script && _root_of(script) == _root_of(p_script)) {
+		r_cache[0] = uint64_t(script->get_instance_id());
+	} else {
+		r_cache[1] = uint64_t(object->get_instance_id());
+		// An object the game handed in. What it gives depends on the name (fixed here), on its script and on its
+		// engine class, so the answer holds for every object of that script and class that the game hands in. Whether
+		// an object was handed in is not remembered: the guard asks each time. Only where the object's engine class
+		// is the one its script names, which the guard can compare without keeping a name.
+		if (script && get_level() >= LEVEL_OWN_CLASSES && instance->get_language() == GDScriptLanguage::get_singleton() && !instance->is_placeholder() &&
+				script->native.is_valid() && object->get_class_name() == script->native->get_name()) {
+			r_cache[2] = uint64_t(script->get_instance_id());
+		}
+	}
+	return ALLOW;
 }

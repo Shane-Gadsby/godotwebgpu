@@ -219,12 +219,186 @@ void (*type_init_function_table[])(Variant *) = {
 	&VariantInitializer<PackedVector4Array>::init, // PACKED_VECTOR4_ARRAY.
 };
 
-// One jump table entry per opcode, for the safe mode half of the table.
+// Safe mode, the full check: one jump table entry for every opcode with `OPCODE_END + 1` added.
 #define GDSCRIPT_REPEAT_10(m_x) m_x, m_x, m_x, m_x, m_x, m_x, m_x, m_x, m_x, m_x,
 #define GDSCRIPT_REPEAT_50(m_x) GDSCRIPT_REPEAT_10(m_x) GDSCRIPT_REPEAT_10(m_x) GDSCRIPT_REPEAT_10(m_x) GDSCRIPT_REPEAT_10(m_x) GDSCRIPT_REPEAT_10(m_x)
 #define GDSCRIPT_REPEAT_170(m_x) GDSCRIPT_REPEAT_50(m_x) GDSCRIPT_REPEAT_50(m_x) GDSCRIPT_REPEAT_50(m_x) GDSCRIPT_REPEAT_10(m_x) GDSCRIPT_REPEAT_10(m_x)
 
 #if defined(__GNUC__) || defined(__clang__)
+// Safe mode, the checks made in the VM's loop: one entry per opcode, in the order of the enum, for every opcode with
+// twice `OPCODE_END + 1` added. An opcode with no small check of its own takes the full one.
+#define GDSCRIPT_SAFE_FAST_TABLE \
+	&&OPCODE_SAFE_OPERATOR, /* OPERATOR */ \
+			&&OPCODE_SAFE_CHECK, /* OPERATOR_VALIDATED */ \
+			&&OPCODE_SAFE_COUNT, /* TYPE_TEST_BUILTIN */ \
+			&&OPCODE_SAFE_COUNT, /* TYPE_TEST_ARRAY */ \
+			&&OPCODE_SAFE_COUNT, /* TYPE_TEST_DICTIONARY */ \
+			&&OPCODE_SAFE_COUNT, /* TYPE_TEST_NATIVE */ \
+			&&OPCODE_SAFE_COUNT, /* TYPE_TEST_SCRIPT */ \
+			&&OPCODE_SAFE_KEYED, /* SET_KEYED */ \
+			&&OPCODE_SAFE_CHECK, /* SET_KEYED_VALIDATED */ \
+			&&OPCODE_SAFE_CHECK, /* SET_INDEXED_VALIDATED */ \
+			&&OPCODE_SAFE_KEYED, /* GET_KEYED */ \
+			&&OPCODE_SAFE_CHECK, /* GET_KEYED_VALIDATED */ \
+			&&OPCODE_SAFE_CHECK, /* GET_INDEXED_VALIDATED */ \
+			&&OPCODE_SAFE_GUARD, /* SET_NAMED */ \
+			&&OPCODE_SAFE_CHECK, /* SET_NAMED_VALIDATED */ \
+			&&OPCODE_SAFE_GUARD, /* GET_NAMED */ \
+			&&OPCODE_SAFE_CHECK, /* GET_NAMED_VALIDATED */ \
+			&&OPCODE_SAFE_CHECK, /* SET_MEMBER */ \
+			&&OPCODE_SAFE_CHECK, /* GET_MEMBER */ \
+			&&OPCODE_SAFE_CHECK, /* SET_STATIC_VARIABLE */ \
+			&&OPCODE_SAFE_CHECK, /* GET_STATIC_VARIABLE */ \
+			&&OPCODE_SAFE_COUNT, /* ASSIGN */ \
+			&&OPCODE_SAFE_COUNT, /* ASSIGN_NULL */ \
+			&&OPCODE_SAFE_COUNT, /* ASSIGN_TRUE */ \
+			&&OPCODE_SAFE_COUNT, /* ASSIGN_FALSE */ \
+			&&OPCODE_SAFE_COUNT, /* ASSIGN_TYPED_BUILTIN */ \
+			&&OPCODE_SAFE_COUNT, /* ASSIGN_TYPED_ARRAY */ \
+			&&OPCODE_SAFE_COUNT, /* ASSIGN_TYPED_DICTIONARY */ \
+			&&OPCODE_SAFE_COUNT, /* ASSIGN_TYPED_NATIVE */ \
+			&&OPCODE_SAFE_COUNT, /* ASSIGN_TYPED_SCRIPT */ \
+			&&OPCODE_SAFE_COUNT, /* CAST_TO_BUILTIN */ \
+			&&OPCODE_SAFE_COUNT, /* CAST_TO_NATIVE */ \
+			&&OPCODE_SAFE_COUNT, /* CAST_TO_SCRIPT */ \
+			&&OPCODE_SAFE_CHECK, /* CONSTRUCT */ \
+			&&OPCODE_SAFE_CHECK, /* CONSTRUCT_VALIDATED */ \
+			&&OPCODE_SAFE_COUNT, /* CONSTRUCT_ARRAY */ \
+			&&OPCODE_SAFE_COUNT, /* CONSTRUCT_TYPED_ARRAY */ \
+			&&OPCODE_SAFE_COUNT, /* CONSTRUCT_DICTIONARY */ \
+			&&OPCODE_SAFE_COUNT, /* CONSTRUCT_TYPED_DICTIONARY */ \
+			&&OPCODE_SAFE_GUARD, /* CALL */ \
+			&&OPCODE_SAFE_GUARD, /* CALL_RETURN */ \
+			&&OPCODE_SAFE_GUARD, /* CALL_ASYNC */ \
+			&&OPCODE_SAFE_CHECK, /* CALL_UTILITY */ \
+			&&OPCODE_SAFE_CHECK, /* CALL_UTILITY_VALIDATED */ \
+			&&OPCODE_SAFE_CHECK, /* CALL_GDSCRIPT_UTILITY */ \
+			&&OPCODE_SAFE_CHECK, /* CALL_BUILTIN_TYPE_VALIDATED */ \
+			&&OPCODE_SAFE_CHECK, /* CALL_SELF_BASE */ \
+			&&OPCODE_SAFE_CHECK, /* CALL_METHOD_BIND */ \
+			&&OPCODE_SAFE_CHECK, /* CALL_METHOD_BIND_RET */ \
+			&&OPCODE_SAFE_CHECK, /* CALL_BUILTIN_STATIC */ \
+			&&OPCODE_SAFE_CHECK, /* CALL_NATIVE_STATIC */ \
+			&&OPCODE_SAFE_CHECK, /* CALL_NATIVE_STATIC_VALIDATED_RETURN */ \
+			&&OPCODE_SAFE_CHECK, /* CALL_NATIVE_STATIC_VALIDATED_NO_RETURN */ \
+			&&OPCODE_SAFE_CHECK, /* CALL_METHOD_BIND_VALIDATED_RETURN */ \
+			&&OPCODE_SAFE_CHECK, /* CALL_METHOD_BIND_VALIDATED_NO_RETURN */ \
+			&&OPCODE_SAFE_COUNT, /* AWAIT */ \
+			&&OPCODE_SAFE_COUNT, /* AWAIT_RESUME */ \
+			&&OPCODE_SAFE_COUNT, /* CREATE_LAMBDA */ \
+			&&OPCODE_SAFE_COUNT, /* CREATE_SELF_LAMBDA */ \
+			&&OPCODE_SAFE_JUMP, /* JUMP */ \
+			&&OPCODE_SAFE_COUNT, /* JUMP_IF */ \
+			&&OPCODE_SAFE_COUNT, /* JUMP_IF_NOT */ \
+			&&OPCODE_SAFE_COUNT, /* JUMP_TO_DEF_ARGUMENT */ \
+			&&OPCODE_SAFE_COUNT, /* JUMP_IF_SHARED */ \
+			&&OPCODE_SAFE_CHECK, /* JUMP_IF_INT_EQ */ \
+			&&OPCODE_SAFE_CHECK, /* JUMP_IF_INT_NE */ \
+			&&OPCODE_SAFE_CHECK, /* JUMP_IF_INT_LT */ \
+			&&OPCODE_SAFE_CHECK, /* JUMP_IF_INT_LE */ \
+			&&OPCODE_SAFE_CHECK, /* JUMP_IF_INT_GT */ \
+			&&OPCODE_SAFE_CHECK, /* JUMP_IF_INT_GE */ \
+			&&OPCODE_SAFE_CHECK, /* JUMP_IF_FLOAT_EQ */ \
+			&&OPCODE_SAFE_CHECK, /* JUMP_IF_FLOAT_NE */ \
+			&&OPCODE_SAFE_CHECK, /* JUMP_IF_FLOAT_LT */ \
+			&&OPCODE_SAFE_CHECK, /* JUMP_IF_FLOAT_LE */ \
+			&&OPCODE_SAFE_CHECK, /* JUMP_IF_FLOAT_GT */ \
+			&&OPCODE_SAFE_CHECK, /* JUMP_IF_FLOAT_GE */ \
+			&&OPCODE_SAFE_COUNT, /* RETURN */ \
+			&&OPCODE_SAFE_COUNT, /* RETURN_TYPED_BUILTIN */ \
+			&&OPCODE_SAFE_COUNT, /* RETURN_TYPED_ARRAY */ \
+			&&OPCODE_SAFE_COUNT, /* RETURN_TYPED_DICTIONARY */ \
+			&&OPCODE_SAFE_COUNT, /* RETURN_TYPED_NATIVE */ \
+			&&OPCODE_SAFE_COUNT, /* RETURN_TYPED_SCRIPT */ \
+			&&OPCODE_SAFE_ITERATE, /* ITERATE_BEGIN */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_INT */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_FLOAT */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_VECTOR2 */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_VECTOR2I */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_VECTOR3 */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_VECTOR3I */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_STRING */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_DICTIONARY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_PACKED_BYTE_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_PACKED_INT32_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_PACKED_INT64_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_PACKED_FLOAT32_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_PACKED_FLOAT64_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_PACKED_STRING_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_PACKED_VECTOR2_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_PACKED_VECTOR3_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_PACKED_COLOR_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_PACKED_VECTOR4_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_BEGIN_OBJECT */ \
+			&&OPCODE_SAFE_COUNT, /* ITERATE_BEGIN_RANGE */ \
+			&&OPCODE_SAFE_ITERATE, /* ITERATE */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_INT */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_FLOAT */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_VECTOR2 */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_VECTOR2I */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_VECTOR3 */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_VECTOR3I */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_STRING */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_DICTIONARY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_PACKED_BYTE_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_PACKED_INT32_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_PACKED_INT64_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_PACKED_FLOAT32_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_PACKED_FLOAT64_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_PACKED_STRING_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_PACKED_VECTOR2_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_PACKED_VECTOR3_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_PACKED_COLOR_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_PACKED_VECTOR4_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* ITERATE_OBJECT */ \
+			&&OPCODE_SAFE_COUNT, /* ITERATE_RANGE */ \
+			&&OPCODE_SAFE_CHECK, /* STORE_GLOBAL */ \
+			&&OPCODE_SAFE_CHECK, /* STORE_NAMED_GLOBAL */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_BOOL */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_INT */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_FLOAT */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_STRING */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_VECTOR2 */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_VECTOR2I */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_RECT2 */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_RECT2I */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_VECTOR3 */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_VECTOR3I */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_TRANSFORM2D */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_VECTOR4 */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_VECTOR4I */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_PLANE */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_QUATERNION */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_AABB */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_BASIS */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_TRANSFORM3D */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_PROJECTION */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_COLOR */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_STRING_NAME */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_NODE_PATH */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_RID */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_OBJECT */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_CALLABLE */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_SIGNAL */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_DICTIONARY */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_PACKED_BYTE_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_PACKED_INT32_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_PACKED_INT64_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_PACKED_FLOAT32_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_PACKED_FLOAT64_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_PACKED_STRING_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_PACKED_VECTOR2_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_PACKED_VECTOR3_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_PACKED_COLOR_ARRAY */ \
+			&&OPCODE_SAFE_CHECK, /* TYPE_ADJUST_PACKED_VECTOR4_ARRAY */ \
+			&&OPCODE_SAFE_COUNT, /* ASSERT */ \
+			&&OPCODE_SAFE_COUNT, /* BREAKPOINT */ \
+			&&OPCODE_SAFE_COUNT, /* LINE */ \
+			&&OPCODE_SAFE_COUNT /* END */
+
 #define OPCODES_TABLE \
 	static const void *switch_table_ops[] = { \
 		&&OPCODE_OPERATOR, \
@@ -397,9 +571,9 @@ void (*type_init_function_table[])(Variant *) = {
 		&&OPCODE_BREAKPOINT, \
 		&&OPCODE_LINE, \
 		&&OPCODE_END, \
-		GDSCRIPT_REPEAT_170(&&OPCODE_SAFE_CHECK) \
+		GDSCRIPT_REPEAT_170(&&OPCODE_SAFE_CHECK) GDSCRIPT_SAFE_FAST_TABLE \
 	}; \
-	static_assert(std_size(switch_table_ops) == 2 * (OPCODE_END + 1), "Opcodes in jump table aren't the same as opcodes in enum (update the GDSCRIPT_REPEAT_ count too).");
+	static_assert(std_size(switch_table_ops) == 3 * (OPCODE_END + 1), "Opcodes in jump table aren't the same as opcodes in enum (update the GDSCRIPT_REPEAT_ count and the safe mode list too).");
 
 #define OPCODE(m_op) \
 	m_op:
@@ -433,7 +607,7 @@ void (*type_init_function_table[])(Variant *) = {
 
 #ifdef _MSC_VER
 #define OPCODE_SWITCH(m_test) \
-	__assume(m_test <= 2 * OPCODE_END + 1); \
+	__assume(m_test <= 3 * OPCODE_END + 2); \
 	switch (m_test)
 #else // !_MSC_VER
 #define OPCODE_SWITCH(m_test) switch (m_test)
@@ -485,6 +659,32 @@ void (*type_init_function_table[])(Variant *) = {
 #define METHOD_CALL_ON_NULL_VALUE_ERROR(method_pointer) "Cannot call method '" + (method_pointer)->get_name() + "' on a null value."
 #define METHOD_CALL_ON_FREED_INSTANCE_ERROR(method_pointer) "Cannot call method '" + (method_pointer)->get_name() + "' on a previously freed instance."
 
+// Safe mode: whether a guard already let this object through (`GDScriptSafeMode::check_guard()` filled `p_cache`).
+// Word 0 is the id of a class of the safe script's own file, any instance of which may; word 1 the id of one object;
+// word 2 the id of a script of the game's, whose objects may if the game handed them in, which is asked each time.
+_FORCE_INLINE_ bool GDScriptFunction::_safe_guard_remembers(const GDScript *p_script, const Variant *p_base, const uint64_t *p_cache) {
+	const ObjectID id = VariantInternal::get_object_id(p_base);
+	// A reference keeps its object alive; anything else may have been freed since.
+	Object *object = id.is_ref_counted() ? const_cast<Object *>(*VariantInternal::get_object(p_base)) : ObjectDB::get_instance(id);
+	if (unlikely(object == nullptr)) {
+		return false;
+	}
+	if (uint64_t(id) == p_cache[1]) {
+		return true;
+	}
+	ScriptInstance *instance = object->get_script_instance();
+	if (instance == nullptr || instance->is_placeholder() || instance->get_language() != GDScriptLanguage::get_singleton()) {
+		return false;
+	}
+	const GDScript *script = static_cast<GDScriptInstance *>(instance)->script.ptr();
+	const uint64_t script_id = uint64_t(script->get_instance_id());
+	if (script_id == p_cache[0]) {
+		return true;
+	}
+	// What the script of a handed in object gives was worked out for an object of the script's own engine class.
+	return script_id == p_cache[2] && script->native.is_valid() && object->get_class_name() == script->native->get_name() && p_script->safe_mode_is_granted(object);
+}
+
 Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state) {
 	GodotProfileZoneScript(this, source, name, name, _initial_line);
 
@@ -497,7 +697,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	r_err.error = Callable::CallError::CALL_OK;
 
 	GDScriptSafeMode::Entry safe_entry;
-	if (unlikely(_safe) && !safe_entry.enter(_script)) {
+	if (unlikely(_safe) && !safe_entry.enter(_safe_budget, _safe_guard)) {
 		return GDScriptHelper::construct_empty_value_for_data_type(return_type);
 	}
 
@@ -4032,38 +4232,201 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				OPCODE_BREAK;
 			}
 
-// Every instruction of a safe function comes here first (gdscript_safe_mode.h).
+// Safe mode (gdscript_safe_mode.h). An opcode with `OPCODE_END + 1` added comes to OPCODE_SAFE_CHECK, the full check.
+// One with twice that added comes to one of the small checks after it, made here. A normal function has neither.
+#define SAFE_FAST_BASE (2 * (OPCODE_END + 1))
 #if defined(__GNUC__) || defined(__clang__)
-		OPCODE_SAFE_CHECK:
+#define SAFE_REDISPATCH(m_opcode) goto *switch_table_ops[m_opcode]
 #else
-			default:
-#endif
-			{
-				const int safe_opcode = _code_ptr[ip] - (OPCODE_END + 1);
-				String safe_error;
-				const GDScriptSafeMode::Result safe_result = GDScriptSafeMode::check_instruction(_script, safe_opcode, _code_ptr + ip,
-						variant_addresses, _global_names_ptr, _gds_utilities_ptr, safe_error);
-				if (likely(safe_result == GDScriptSafeMode::ALLOW)) {
-#if defined(__GNUC__) || defined(__clang__)
-					goto *switch_table_ops[safe_opcode];
-#else
-					switch_opcode = safe_opcode;
-					goto redispatch;
-#endif
+#define SAFE_REDISPATCH(m_opcode) \
+	switch_opcode = m_opcode; \
+	goto redispatch
+			default: {
+				// No jump table here: find the check by hand.
+				if (switch_opcode >= SAFE_FAST_BASE) {
+					switch (switch_opcode - SAFE_FAST_BASE) {
+						case OPCODE_JUMP:
+							goto OPCODE_SAFE_JUMP;
+						case OPCODE_OPERATOR:
+							goto OPCODE_SAFE_OPERATOR;
+						case OPCODE_GET_KEYED:
+						case OPCODE_SET_KEYED:
+							goto OPCODE_SAFE_KEYED;
+						case OPCODE_ITERATE_BEGIN:
+						case OPCODE_ITERATE:
+							goto OPCODE_SAFE_ITERATE;
+						case OPCODE_CALL:
+						case OPCODE_CALL_RETURN:
+						case OPCODE_CALL_ASYNC:
+						case OPCODE_GET_NAMED:
+						case OPCODE_SET_NAMED:
+							goto OPCODE_SAFE_GUARD;
+						default:
+							if (GDScriptSafeMode::is_plain_opcode(switch_opcode - SAFE_FAST_BASE)) {
+								goto OPCODE_SAFE_COUNT;
+							}
+							break;
+					}
 				}
-#ifdef DEBUG_ENABLED
-				if (safe_result == GDScriptSafeMode::STOP) {
-					exit_ok = true;
-					retvalue = GDScriptHelper::construct_empty_value_for_data_type(return_type);
-				}
-				err_text = safe_error;
-#else
-				if (safe_result == GDScriptSafeMode::REFUSE) {
-					ERR_PRINT(safe_error);
-				}
-#endif
-				OPCODE_BREAK;
+				goto OPCODE_SAFE_CHECK;
 			}
+#endif
+#define SAFE_OPERAND(m_v, m_at) \
+	const Variant *m_v = &variant_addresses[(_code_ptr[m_at] & ADDR_TYPE_MASK) >> ADDR_BITS][_code_ptr[m_at] & ADDR_MASK]
+// Ends the function. Without the debug checks a caller may still hold the result in a slot of the return type.
+#ifdef DEBUG_ENABLED
+#define SAFE_REFUSE(m_result, m_error) \
+	if (m_result == GDScriptSafeMode::STOP) { \
+		exit_ok = true; \
+		retvalue = GDScriptHelper::construct_empty_value_for_data_type(return_type); \
+	} \
+	err_text = m_error; \
+	OPCODE_BREAK
+#else
+#define SAFE_REFUSE(m_result, m_error) \
+	if (m_result == GDScriptSafeMode::REFUSE) { \
+		ERR_PRINT(m_error); \
+	} \
+	retvalue = GDScriptHelper::construct_empty_value_for_data_type(return_type); \
+	OPCODE_BREAK
+#endif
+
+		OPCODE_SAFE_CHECK:
+			{
+				const int safe_opcode = _code_ptr[ip] % (OPCODE_END + 1);
+				{
+					String safe_error;
+					const GDScriptSafeMode::Result safe_result = GDScriptSafeMode::check_instruction(_script, safe_opcode, _code_ptr + ip,
+							variant_addresses, _global_names_ptr, _gds_utilities_ptr, safe_error, _safe_counts_instructions);
+					if (unlikely(safe_result != GDScriptSafeMode::ALLOW)) {
+						SAFE_REFUSE(safe_result, safe_error);
+					}
+				}
+				SAFE_REDISPATCH(safe_opcode);
+			}
+
+		// An instruction that reaches nothing, where every instruction counts.
+		OPCODE_SAFE_COUNT:
+			{
+				if (unlikely(--GDScriptSafeMode::budget.steps < 0) && !GDScriptSafeMode::refill()) {
+					goto safe_out_of_budget;
+				}
+				SAFE_REDISPATCH(_code_ptr[ip] - SAFE_FAST_BASE);
+			}
+
+		// A jump that counts: back to the start of a loop, where loop turns and calls are what is counted.
+		OPCODE_SAFE_JUMP:
+			{
+				if (unlikely(--GDScriptSafeMode::budget.steps < 0) && !GDScriptSafeMode::refill()) {
+					goto safe_out_of_budget;
+				}
+				ip = _code_ptr[ip + 1];
+			}
+			DISPATCH_OPCODE;
+
+		// An operator on values of no known type. Only `in` can reach anything (a property's getter).
+		OPCODE_SAFE_OPERATOR:
+			{
+				if (_code_ptr[ip + 4] != Variant::OP_IN) {
+					if (_code_ptr[ip + 4] == Variant::OP_ADD || _code_ptr[ip + 4] == Variant::OP_MODULE) {
+						// What a sized operator makes is looked at in full.
+						SAFE_OPERAND(safe_left, ip + 1);
+						if (GDScriptSafeMode::is_sized_operator(_code_ptr[ip + 4], safe_left->get_type())) {
+							goto safe_full_check;
+						}
+					}
+					if (_safe_counts_instructions && unlikely(--GDScriptSafeMode::budget.steps < 0) && !GDScriptSafeMode::refill()) {
+						goto safe_out_of_budget;
+					}
+					SAFE_REDISPATCH(OPCODE_OPERATOR);
+				}
+				SAFE_OPERAND(safe_right, ip + 2);
+				if (likely(safe_right->get_type() != Variant::OBJECT)) {
+					SAFE_REDISPATCH(OPCODE_OPERATOR);
+				}
+				goto safe_full_check;
+			}
+
+		// `base[key]`: an index, or a key of a Dictionary, reaches nothing. A name is looked at in full.
+		OPCODE_SAFE_KEYED:
+			{
+				SAFE_OPERAND(safe_base, ip + 1);
+				SAFE_OPERAND(safe_key, ip + 2);
+				const Variant::Type safe_type = safe_base->get_type();
+				if (likely(safe_type == Variant::DICTIONARY || (safe_type != Variant::OBJECT && safe_type != Variant::CALLABLE && safe_type != Variant::SIGNAL && !safe_key->is_string()))) {
+					SAFE_REDISPATCH(_code_ptr[ip] - SAFE_FAST_BASE);
+				}
+				goto safe_full_check;
+			}
+
+		// A loop over a value of no known type: only an object has functions to call.
+		OPCODE_SAFE_ITERATE:
+			{
+				SAFE_OPERAND(safe_container, ip + 2);
+				if (likely(safe_container->get_type() != Variant::OBJECT)) {
+					SAFE_REDISPATCH(_code_ptr[ip] - SAFE_FAST_BASE);
+				}
+				goto safe_full_check;
+			}
+
+		// A guard: it stands before a call by name or a named access, and is not that instruction itself. Its words
+		// are the flags, the index of its cache and the address of the base.
+		OPCODE_SAFE_GUARD:
+			{
+				SAFE_OPERAND(safe_base, ip + 3);
+				const int safe_flags = _code_ptr[ip + 1];
+				uint64_t *safe_cache = &_safe_guard_caches_ptr[_code_ptr[ip + 2]];
+				bool safe_known = false;
+				switch (safe_base->get_type()) {
+					case Variant::OBJECT:
+						safe_known = _safe_guard_remembers(_script, safe_base, safe_cache);
+						break;
+					case Variant::CALLABLE:
+						safe_known = (safe_flags & GDScriptSafeMode::GUARD_CALLABLE) != 0;
+						break;
+					case Variant::SIGNAL:
+						safe_known = (safe_flags & GDScriptSafeMode::GUARD_SIGNAL) != 0;
+						break;
+					default:
+						safe_known = (safe_flags & GDScriptSafeMode::GUARD_VALUE) != 0;
+						break;
+				}
+				if (unlikely(!safe_known)) {
+					String safe_error;
+					const GDScriptSafeMode::Result safe_result = GDScriptSafeMode::check_guard(_script, _code_ptr + ip, variant_addresses, _global_names_ptr, safe_cache, safe_error);
+					if (safe_result != GDScriptSafeMode::ALLOW) {
+						SAFE_REFUSE(safe_result, safe_error);
+					}
+				}
+				ip += GDScriptSafeMode::GUARD_SIZE;
+			}
+			DISPATCH_OPCODE;
+
+		// The full check of an instruction whose small check could not say yes. Not counted a second time.
+		safe_full_check:
+			{
+				const int safe_opcode = _code_ptr[ip] - SAFE_FAST_BASE;
+				{
+					String safe_error;
+					const GDScriptSafeMode::Result safe_result = GDScriptSafeMode::check_instruction(_script, safe_opcode, _code_ptr + ip,
+							variant_addresses, _global_names_ptr, _gds_utilities_ptr, safe_error, false);
+					if (unlikely(safe_result != GDScriptSafeMode::ALLOW)) {
+						SAFE_REFUSE(safe_result, safe_error);
+					}
+				}
+				SAFE_REDISPATCH(safe_opcode);
+			}
+
+		safe_out_of_budget:
+			{
+				String safe_error;
+				const GDScriptSafeMode::Result safe_result = GDScriptSafeMode::out_of_budget(safe_error);
+				SAFE_REFUSE(safe_result, safe_error);
+			}
+#undef SAFE_REFUSE
+#undef SAFE_OPERAND
+#undef SAFE_REDISPATCH
+#undef SAFE_FAST_BASE
 		}
 
 		OPCODES_END

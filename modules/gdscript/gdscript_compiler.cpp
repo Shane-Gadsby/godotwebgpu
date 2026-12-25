@@ -34,6 +34,7 @@
 #include "gdscript_analyzer.h"
 #include "gdscript_byte_codegen.h"
 #include "gdscript_cache.h"
+#include "gdscript_safe_mode.h"
 #include "gdscript_utility_functions.h"
 
 #include "core/config/engine.h"
@@ -252,6 +253,91 @@ static bool _can_use_validate_call(const MethodBind *p_method, const Vector<GDSc
 	return true;
 }
 
+// Safe mode: whether `p_class`, or a class of the same file it extends, declares the function. With `p_base_only`, only
+// the classes it extends (for `super`).
+static bool _safe_class_declares(const GDScriptParser::ClassNode *p_class, const StringName &p_function, bool p_base_only) {
+	const GDScriptParser::ClassNode *klass = p_class;
+	bool skip = p_base_only;
+	while (klass) {
+		if (!skip && klass->has_function(p_function)) {
+			return true;
+		}
+		skip = false;
+		klass = klass->base_type.kind == GDScriptParser::DataType::CLASS ? klass->base_type.class_type : nullptr;
+	}
+	return false;
+}
+
+// Safe mode (task 805p): what the static type of a base says, where that type is a class of the script's own file. The
+// VM holds a slot to its static type, such a class extends nothing but `RefCounted` (so no instance is ever freed
+// under a reference), and what a class declares its subclasses have too: so a call or an access the class declares
+// needs no look when it runs. This mirrors `GDScript::safe_mode_instance_has()`.
+enum SafeAccess {
+	SAFE_ACCESS_CALL,
+	SAFE_ACCESS_GET,
+	SAFE_ACCESS_SET,
+};
+
+static bool _safe_own_instance_has(const GDScriptParser::ClassNode *p_current, const GDScriptParser::ExpressionNode *p_base, const GDScriptCodeGenerator::Address &p_address, const StringName &p_name, SafeAccess p_access) {
+	// The address must carry the type as well: that is what makes the VM keep other values out of the slot.
+	if (p_base == nullptr || p_address.type.kind != GDScriptDataType::GDSCRIPT) {
+		return false;
+	}
+	const GDScriptParser::DataType type = p_base->type_constraint;
+	if (type.kind != GDScriptParser::DataType::CLASS || type.is_meta_type || type.class_type == nullptr) {
+		return false;
+	}
+	const GDScriptParser::ClassNode *root = p_current;
+	while (root && root->outer) {
+		root = root->outer;
+	}
+	const GDScriptParser::ClassNode *type_root = type.class_type;
+	while (type_root && type_root->outer) {
+		type_root = type_root->outer;
+	}
+	if (root == nullptr || root != type_root) {
+		return false;
+	}
+	const GDScriptParser::ClassNode *klass = type.class_type;
+	while (klass) {
+		if (klass->has_member(p_name)) {
+			switch (klass->get_member(p_name).type) {
+				case GDScriptParser::ClassNode::Member::FUNCTION:
+					return p_access != SAFE_ACCESS_SET;
+				case GDScriptParser::ClassNode::Member::VARIABLE:
+					return p_access != SAFE_ACCESS_CALL;
+				case GDScriptParser::ClassNode::Member::CONSTANT:
+				case GDScriptParser::ClassNode::Member::SIGNAL:
+					return p_access == SAFE_ACCESS_GET;
+				default:
+					return false;
+			}
+		}
+		klass = klass->base_type.kind == GDScriptParser::DataType::CLASS ? klass->base_type.class_type : nullptr;
+	}
+	return false;
+}
+
+// Safe mode: whether the expression is the name of a signal that the class, or a class of the same file it extends,
+// declares: `changed` in `changed.emit()`.
+static bool _safe_is_own_signal(const GDScriptParser::ClassNode *p_current, const GDScriptParser::ExpressionNode *p_expression) {
+	if (p_expression == nullptr || p_expression->type != GDScriptParser::Node::IDENTIFIER) {
+		return false;
+	}
+	const GDScriptParser::IdentifierNode *identifier = static_cast<const GDScriptParser::IdentifierNode *>(p_expression);
+	if (identifier->source != GDScriptParser::IdentifierNode::MEMBER_SIGNAL) {
+		return false;
+	}
+	const GDScriptParser::ClassNode *klass = p_current;
+	while (klass) {
+		if (klass->has_member(identifier->name)) {
+			return klass->get_member(identifier->name).type == GDScriptParser::ClassNode::Member::SIGNAL;
+		}
+		klass = klass->base_type.kind == GDScriptParser::DataType::CLASS ? klass->base_type.class_type : nullptr;
+	}
+	return false;
+}
+
 GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &codegen, Error &r_error, const GDScriptParser::ExpressionNode *p_expression, bool p_root, bool p_initializer) {
 	if (p_expression->is_constant && !(p_expression->type_constraint.is_meta_type && p_expression->type_constraint.kind == GDScriptParser::DataType::CLASS)) {
 		return codegen.add_constant(p_expression->reduced_value);
@@ -331,6 +417,8 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 										base = GDScriptCodeGenerator::Address(GDScriptCodeGenerator::Address::CLASS);
 									}
 
+									// Safe mode: the class itself declares it.
+									gen->set_next_access_proven(GDScriptSafeMode::LEVEL_OWN_CLASSES);
 									gen->write_get_named(temp, identifier, base);
 									return temp;
 								}
@@ -639,7 +727,10 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 				const GDScriptParser::ExpressionNode *callee = call->callee;
 
 				if (call->is_super) {
-					// Super call.
+					// Super call. Safe mode: only to a function of a class of this file, which is known here.
+					if (call->function_name == GDScriptLanguage::get_singleton()->strings._init || _safe_class_declares(codegen.class_node, call->function_name, true)) {
+						gen->set_next_access_proven(GDScriptSafeMode::LEVEL_STATIC_CALLS);
+					}
 					gen->write_super_call(result, call->function_name, arguments);
 				} else {
 					if (callee->type == GDScriptParser::Node::IDENTIFIER) {
@@ -660,12 +751,21 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 						} else if (call->is_static || codegen.is_static || (codegen.function_node && codegen.function_node->is_static) || call->function_name == "new") {
 							GDScriptCodeGenerator::Address self;
 							self.mode = GDScriptCodeGenerator::Address::CLASS;
+							// Safe mode: a function this class declares or inherits from a class of its file, called on the
+							// class itself, needs no check when it runs.
+							if (call->function_name == SNAME("new") || _safe_class_declares(codegen.class_node, call->function_name, false)) {
+								gen->set_next_access_proven(GDScriptSafeMode::LEVEL_STATIC_CALLS);
+							}
 							if (is_awaited) {
 								gen->write_call_async(result, self, call->function_name, arguments);
 							} else {
 								gen->write_call(result, self, call->function_name, arguments);
 							}
 						} else {
+							// Safe mode: the same, called on the instance.
+							if (_safe_class_declares(codegen.class_node, call->function_name, false)) {
+								gen->set_next_access_proven(GDScriptSafeMode::LEVEL_STATIC_CALLS);
+							}
 							if (is_awaited) {
 								gen->write_call_self_async(result, call->function_name, arguments);
 							} else {
@@ -695,6 +795,12 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 								GDScriptCodeGenerator::Address base = _parse_expression(codegen, r_error, subscript->base);
 								if (r_error) {
 									return GDScriptCodeGenerator::Address();
+								}
+								// Safe mode: a function of a class of this file, by the static type of the base, or a call
+								// on a signal the class declares.
+								if (_safe_own_instance_has(codegen.class_node, subscript->base, base, call->function_name, SAFE_ACCESS_CALL) ||
+										(_safe_is_own_signal(codegen.class_node, subscript->base) && GDScriptSafeMode::is_allowed_own_signal_method(call->function_name, arguments.size()))) {
+									gen->set_next_access_proven(GDScriptSafeMode::LEVEL_OWN_CLASSES);
 								}
 								if (is_awaited) {
 									gen->write_call_async(result, base, call->function_name, arguments);
@@ -838,6 +944,9 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 			}
 
 			if (named) {
+				if (_safe_own_instance_has(codegen.class_node, subscript->base, base, name, SAFE_ACCESS_GET)) {
+					gen->set_next_access_proven(GDScriptSafeMode::LEVEL_OWN_CLASSES);
+				}
 				gen->write_get_named(result, name, base);
 			} else {
 				gen->write_get(result, index, base);
@@ -1156,6 +1265,9 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 					GDScriptCodeGenerator::Address op_result = codegen.add_temporary(_gdtype_from_datatype(assignment->type_constraint, codegen.script));
 					GDScriptCodeGenerator::Address value = codegen.add_temporary(_gdtype_from_datatype(subscript->type_constraint, codegen.script));
 					if (subscript->is_attribute) {
+						if (_safe_own_instance_has(codegen.class_node, subscript->base, prev_base, name, SAFE_ACCESS_GET)) {
+							gen->set_next_access_proven(GDScriptSafeMode::LEVEL_OWN_CLASSES);
+						}
 						gen->write_get_named(value, name, prev_base);
 					} else {
 						gen->write_get(value, key, prev_base);
@@ -1170,6 +1282,9 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 
 				// Perform assignment.
 				if (subscript->is_attribute) {
+					if (_safe_own_instance_has(codegen.class_node, subscript->base, prev_base, name, SAFE_ACCESS_SET)) {
+						gen->set_next_access_proven(GDScriptSafeMode::LEVEL_OWN_CLASSES);
+					}
 					gen->write_set_named(prev_base, name, assigned);
 				} else {
 					gen->write_set(prev_base, key, assigned);

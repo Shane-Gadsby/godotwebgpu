@@ -110,8 +110,22 @@ void GDScriptFunction::disassemble(const Vector<String> &p_code_lines) const {
 		text += ": ";
 
 		// This makes the compiler complain if some opcode is unchecked in the switch.
-		// Safe mode adds `OPCODE_END + 1` to every opcode.
+		// Safe mode adds `OPCODE_END + 1` to an opcode that goes through the full check, and twice that to one checked
+		// in the VM's loop.
 		Opcode opcode = Opcode(_code_ptr[ip] % (OPCODE_END + 1));
+		if (_code_ptr[ip] > OPCODE_END) {
+			text += _code_ptr[ip] >= 2 * (OPCODE_END + 1) ? "(safe) " : "(checked) ";
+		}
+		if (_code_ptr[ip] >= 2 * (OPCODE_END + 1) && (opcode == OPCODE_CALL || opcode == OPCODE_CALL_RETURN || opcode == OPCODE_CALL_ASYNC || opcode == OPCODE_GET_NAMED || opcode == OPCODE_SET_NAMED)) {
+			// A guard stands before the instruction it is named after: its flags, its cache and the base.
+			text += "guard ";
+			text += DADDR(3);
+			text += " flags ";
+			text += itos(_code_ptr[ip + 1]);
+			print_line(text.as_string());
+			ip += 4;
+			continue;
+		}
 
 		switch (opcode) {
 			case OPCODE_OPERATOR: {
