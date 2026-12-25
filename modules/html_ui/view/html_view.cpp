@@ -407,7 +407,8 @@ void HtmlView::_collect_document_sheets() {
 	const String doc_path = _document_path();
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
-		if (node.type != NODE_ELEMENT) {
+		// (a `<style>` or `<link>` in a confined mod's markup would reach the whole page)
+		if (node.type != NODE_ELEMENT || node.inert) {
 			continue;
 		}
 		if (node.tag == link_tag) {
@@ -483,8 +484,14 @@ void HtmlView::_rebuild_sheet_entries() {
 	import_sheets.clear();
 	int order = 0;
 	Vector<String> import_stack;
-	for (const Ref<CssStyleSheet> &s : components.get_sheets()) { // components: scoped sheets come first, so the page wins ties
-		_add_sheet_entry(s, order, 0, false, String(), import_stack);
+	// Components: scoped sheets come first, so the page wins ties. A confined mod's come before the game's components' too, so a
+	// name both define (@keyframes, @font-face) is the game's.
+	for (const bool confined : { true, false }) {
+		for (const Ref<CssStyleSheet> &s : components.get_sheets()) {
+			if ((s->confine_tag != StringName()) == confined) {
+				_add_sheet_entry(s, order, 0, false, String(), import_stack);
+			}
+		}
 	}
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
 		_add_sheet_entry(s, order, 0, false, String(), import_stack);
@@ -2417,30 +2424,40 @@ Ref<HtmlElement> HtmlView::get_body() {
 }
 
 Ref<HtmlElement> HtmlView::get_element_by_id(const String &p_id) {
-	return get_element_handle(dom.get_element_by_id(StringName(p_id)));
+	return get_element_handle(dom.get_game_element_by_id(StringName(p_id)));
 }
 
-Ref<HtmlElement> HtmlView::query_selector(const String &p_selectors) {
+Ref<HtmlElement> HtmlView::_query_first(const String &p_selectors, bool p_with_mods) {
 	SelectorList list;
 	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		if (dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, dom, n)) {
+		if (dom.get(n).type == NODE_ELEMENT && (p_with_mods || !dom.get(n).inert) && css_selector_list_matches(list, dom, n)) {
 			return get_element_handle(n);
 		}
 	}
 	return Ref<HtmlElement>();
 }
 
-TypedArray<HtmlElement> HtmlView::query_selector_all(const String &p_selectors) {
+TypedArray<HtmlElement> HtmlView::_query_all(const String &p_selectors, bool p_with_mods) {
 	TypedArray<HtmlElement> result;
 	SelectorList list;
 	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		if (dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, dom, n)) {
+		if (dom.get(n).type == NODE_ELEMENT && (p_with_mods || !dom.get(n).inert) && css_selector_list_matches(list, dom, n)) {
 			result.push_back(get_element_handle(n));
 		}
 	}
 	return result;
+}
+
+// The game's queries do not find a confined mod's markup (task 829): the game asks for it with a query from the mod's component
+// element. The test tools, which act as the player, see everything.
+Ref<HtmlElement> HtmlView::query_selector(const String &p_selectors) {
+	return _query_first(p_selectors, false);
+}
+
+TypedArray<HtmlElement> HtmlView::query_selector_all(const String &p_selectors) {
+	return _query_all(p_selectors, false);
 }
 
 Ref<HtmlElement> HtmlView::create_element(const String &p_tag) {

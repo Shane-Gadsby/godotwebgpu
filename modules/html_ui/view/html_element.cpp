@@ -155,14 +155,20 @@ static void mark_mod_markup(HtmlView &p_view, const Vector<NodeId> &p_roots) {
 	}
 }
 
+// A mod's sandboxed script writing on an element the game wrote, on a page that is not the mod's.
+bool HtmlElement::_mod_on_game_element(const HtmlView &p_view, NodeId p_node) {
+	return p_view.get_mod_page().is_empty() && !p_view.dom.get(p_node).inert && ModSandbox::is_running_mod_code();
+}
+
 void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
 	ELEMENT_VIEW_QUIET();
 	const StringName name(normalize_attribute_name(p_name));
 	// A mod's sandboxed script writes no handler, binding or cross-reference on the page's own elements (task 823): the page
 	// would run it as its own markup. add_event_listener() is how a script listens.
-	if (view->get_mod_page().is_empty() && !view->dom.get(node).inert && ModSandbox::is_running_mod_code()) {
+	if (_mod_on_game_element(*view, node)) {
 		const String n = name;
-		ERR_FAIL_COND_MSG(n.begins_with("on:") || n.begins_with("bind:") || n == "for" || n == "form" || n == "popovertarget" || n == "href",
+		// (`id` and `name` are what the game finds its elements by, and `style` can move one over another, task 829.)
+		ERR_FAIL_COND_MSG(n.begins_with("on:") || n.begins_with("bind:") || n == "for" || n == "form" || n == "popovertarget" || n == "href" || n == "id" || n == "name" || n == "style",
 				vformat("A sandboxed mod's script may not set '%s' on an element of the game's page.", n));
 	}
 	if (ModSandbox::is_running_mod_code()) {
@@ -483,6 +489,7 @@ String HtmlElement::get_selected_text() const {
 void HtmlElement::set_style(const String &p_property, const String &p_value) {
 	ELEMENT_VIEW_QUIET();
 	const StringName name(p_property.begins_with("--") ? p_property : p_property.to_lower()); // a custom property name is case-sensitive
+	ERR_FAIL_COND_MSG(_mod_on_game_element(*view, node), "A sandboxed mod's script may not set the style of an element of the game's page.");
 	bool invalid = false;
 	if (view->style_engine.set_inline_property(view->dom, node, name, p_value, &invalid)) {
 		view->queue_update();
@@ -708,12 +715,19 @@ static NodeId subtree_first(const Dom &p_dom, NodeId p_root) {
 	return p_dom.next_in_tree_order(p_root, p_root);
 }
 
+// A query from a game element does not go into a confined mod's markup (task 829); one from the mod's component element, from
+// inside it, or by the mod's own script does.
+static bool _skips_mod_markup(const Dom &p_dom, NodeId p_scope) {
+	return !p_dom.get(p_scope).inert && !p_dom.get(p_scope).mod_box && !ModSandbox::is_running_mod_code();
+}
+
 Ref<HtmlElement> HtmlElement::query_selector(const String &p_selectors) const {
 	ELEMENT_VIEW(Ref<HtmlElement>());
 	SelectorList list;
 	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
+	const bool skip_mods = _skips_mod_markup(view->dom, node);
 	for (NodeId n = subtree_first(view->dom, node); n != INVALID_NODE; n = view->dom.next_in_tree_order(n, node)) {
-		if (view->dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, view->dom, n, node)) {
+		if (view->dom.get(n).type == NODE_ELEMENT && !(skip_mods && view->dom.get(n).inert) && css_selector_list_matches(list, view->dom, n, node)) {
 			return _wrap(n);
 		}
 	}
@@ -725,8 +739,9 @@ TypedArray<HtmlElement> HtmlElement::query_selector_all(const String &p_selector
 	ELEMENT_VIEW(result);
 	SelectorList list;
 	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
+	const bool skip_mods = _skips_mod_markup(view->dom, node);
 	for (NodeId n = subtree_first(view->dom, node); n != INVALID_NODE; n = view->dom.next_in_tree_order(n, node)) {
-		if (view->dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, view->dom, n, node)) {
+		if (view->dom.get(n).type == NODE_ELEMENT && !(skip_mods && view->dom.get(n).inert) && css_selector_list_matches(list, view->dom, n, node)) {
 			result.push_back(_wrap(n));
 		}
 	}

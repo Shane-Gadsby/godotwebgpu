@@ -194,6 +194,12 @@ void HtmlView::_popover_hide_all_until(NodeId p_endpoint, bool p_focus_previous,
 }
 
 bool HtmlView::popover_show(NodeId p_popover, NodeId p_invoker) {
+	// A confined mod's markup opens nothing in the top layer, which is over the whole view (task 829). The game's own components
+	// that it places keep their popups.
+	if (p_invoker != INVALID_NODE && dom.is_alive(p_invoker) && dom.get(p_invoker).inert && dom.is_alive(p_popover) && dom.get(p_popover).inert) {
+		report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, p_popover, "popover", "a mod without the FULL policy opens no popover over a page of the game's, so it stays closed.", "Show the menu inside the component, or offer the mod an API that opens one of yours.");
+		return false;
+	}
 	ERR_FAIL_COND_V_MSG(p_popover == INVALID_NODE || !dom.is_alive(p_popover), false, "show_popover(): the element is gone.");
 	PopoverType type = _popover_type(p_popover);
 	ERR_FAIL_COND_V_MSG(type == POPOVER_NONE, false, "show_popover(): the element has no popover attribute.");
@@ -323,7 +329,7 @@ bool HtmlView::_popover_invoker_activate(NodeId p_invoker) {
 			return false;
 		}
 	}
-	const NodeId target = dom.get_element_by_id(StringName(target_id->strip_edges()));
+	const NodeId target = dom.get_referenced_element(p_invoker, StringName(target_id->strip_edges()));
 	if (target == INVALID_NODE || _popover_type(target) == POPOVER_NONE || dom.reaches_out(p_invoker, target)) {
 		return false;
 	}

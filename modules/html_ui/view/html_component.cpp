@@ -684,6 +684,9 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 		Ref<CssStyleSheet> sheet;
 		sheet.instantiate();
 		sheet->set_source(scope_css(css, String(p_tag)));
+		if (p_def.confined && p_view.get_mod_page() != p_def.owner_mod) {
+			sheet->confine_tag = p_tag; // its rules apply inside the component only (task 829)
+		}
 		sheets.push_back(sheet);
 		r_template.sheet = sheet;
 		p_view.invalidate_sheets();
@@ -1038,7 +1041,14 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 			instances[n] = inst;
 			continue;
 		}
-		_expand(p_view, n, *tmpl, def_copy.confined && p_view.get_mod_page() != def_copy.owner_mod);
+		const bool mod_markup = def_copy.confined && p_view.get_mod_page() != def_copy.owner_mod;
+		_expand(p_view, n, *tmpl, mod_markup);
+		// The outermost confined host is what the mod's painting stays inside (task 829).
+		const bool mod_box = mod_markup && !dom.get(n).inert;
+		if (mod_box != dom.get(n).mod_box) {
+			dom.get_mut(n).mod_box = mod_box;
+			p_view.note_node_changed(n);
+		}
 		inst.expanded = true;
 		const Ref<Script> script = tmpl->script; // Copied: `_init` may run code that adds templates.
 		if (script.is_valid()) {

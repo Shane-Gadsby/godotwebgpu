@@ -405,7 +405,7 @@ bool FormControls::is_labelable(const Dom &p_dom, NodeId p_node) {
 // The form element p_node is in or names with `form`, whoever wrote either.
 static NodeId enclosing_form(const Dom &p_dom, NodeId p_node) {
 	if (const String *id = p_dom.get_attribute(p_node, names().form_attr)) {
-		NodeId f = const_cast<Dom &>(p_dom).get_element_by_id(StringName(*id));
+		NodeId f = p_dom.get_referenced_element(p_node, StringName(*id));
 		if (f != INVALID_NODE && p_dom.get(f).tag == names().form) {
 			return f;
 		}
@@ -2391,7 +2391,7 @@ void FormControls::activate_label(HtmlView &p_view, NodeId p_label, NodeId p_cli
 	Dom &dom = p_view.dom;
 	NodeId control = INVALID_NODE;
 	if (const String *target = dom.get_attribute(p_label, names().for_attr)) {
-		control = dom.get_element_by_id(StringName(*target));
+		control = dom.get_referenced_element(p_label, StringName(*target));
 		if (!is_labelable(dom, control)) {
 			control = INVALID_NODE;
 		}

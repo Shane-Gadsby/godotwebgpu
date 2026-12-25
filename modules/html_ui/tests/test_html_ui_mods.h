@@ -579,6 +579,11 @@ static String make_markup_mod(const String &p_id, const String &p_card, const St
 	return dir;
 }
 
+// The element with the id, a mod's included: the game's own queries do not find a confined mod's (task 829).
+static Ref<HtmlElement> any_id(HtmlView *p_view, const char *p_id) {
+	return p_view->_query_first(String("#") + p_id, true);
+}
+
 static const char *const REACHED = "HTMLUI_MODS_823";
 
 // The game's model: a secret, and calls that leave a mark.
@@ -617,7 +622,7 @@ static HtmlView *game_view(const String &p_body, bool p_sandbox) {
 }
 
 static void click_id(HtmlView *p_view, const char *p_id) {
-	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
+	Ref<HtmlElement> e = any_id(p_view, p_id);
 	REQUIRE(e.is_valid());
 	ERR_PRINT_OFF;
 	e->click();
@@ -626,7 +631,7 @@ static void click_id(HtmlView *p_view, const char *p_id) {
 }
 
 static String text_of(HtmlView *p_view, const char *p_id) {
-	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
+	Ref<HtmlElement> e = any_id(p_view, p_id);
 	REQUIRE(e.is_valid());
 	return e->get_text_content();
 }
@@ -660,7 +665,7 @@ TEST_CASE("[HtmlUI][Mods] a confined mod's template on a game view cannot read o
 
 	// Without the view's sandbox the template is not shown at all.
 	view = game_view(page, false);
-	CHECK(view->get_element_by_id("s").is_null());
+	CHECK(any_id(view, "s").is_null());
 	click_id(view, "ob"); // the page's own button, in the component's element, is the game's
 	CHECK(game_reached());
 	memdelete(view);
@@ -668,9 +673,9 @@ TEST_CASE("[HtmlUI][Mods] a confined mod's template on a game view cannot read o
 	// In a sandboxed view it is shown, inert; what the game put in its slot stays the game's.
 	view = game_view(page, true);
 	CHECK_FALSE(text_of(view, "s").contains("hunter2"));
-	CHECK(String(view->get_element_by_id("a")->get_attribute("title")) != "hunter2");
+	CHECK(String(any_id(view, "a")->get_attribute("title")) != "hunter2");
 	CHECK(text_of(view, "t").is_empty());
-	CHECK(String(view->get_element_by_id("c")->get_attribute("class")) != "hunter2");
+	CHECK(String(any_id(view, "c")->get_attribute("class")) != "hunter2");
 	CHECK_FALSE(text_of(view, "l").contains("hunter2"));
 	click_id(view, "b");
 	click_id(view, "w");
@@ -710,7 +715,7 @@ TEST_CASE("[HtmlUI][Mods] a confined mod's markup cannot act on the game's contr
 		HtmlView *view = game_view(page, true);
 		SIGNAL_WATCH(view, "link_clicked");
 		click_id(view, "pop");
-		CHECK(view->get_element_by_id("gp")->matches(":popover-open") == full);
+		CHECK(any_id(view, "gp")->matches(":popover-open") == full);
 		click_id(view, "link");
 		if (full) {
 			SIGNAL_DISCARD("link_clicked");
@@ -718,7 +723,7 @@ TEST_CASE("[HtmlUI][Mods] a confined mod's markup cannot act on the game's contr
 			SIGNAL_CHECK_FALSE("link_clicked");
 		}
 		click_id(view, "own"); // its own controls work
-		CHECK(view->get_element_by_id("box")->is_checked());
+		CHECK(any_id(view, "box")->is_checked());
 		SIGNAL_UNWATCH(view, "link_clicked");
 		memdelete(view);
 		mod->unload();
@@ -771,7 +776,7 @@ TEST_CASE("[HtmlUI][Mods] a sandboxed script cannot write markup that reaches th
 		const bool full = policy == HtmlMods::SCRIPTS_FULL;
 		Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
 		HtmlView *view = game_view(page, true);
-		CHECK(view->get_element_by_id("host")->has_attribute("data-after")); // a refused write is an error, not a stop
+		CHECK(any_id(view, "host")->has_attribute("data-after")); // a refused write is an error, not a stop
 		for (const char *id : { "host", "slotted", "made" }) {
 			CAPTURE(id);
 			OS::get_singleton()->unset_environment(REACHED);
@@ -857,7 +862,7 @@ TEST_CASE("[HtmlUI][Mods] SANDBOXED: the game grants a mod an API object, and ta
 		return view;
 	};
 	const auto title = [](HtmlView *p_view) {
-		return String(p_view->get_element_by_id("c")->get_attribute("data-title")) + "," + p_view->get_element_by_id("hello")->get_text_content();
+		return String(any_id(p_view, "c")->get_attribute("data-title")) + "," + any_id(p_view, "hello")->get_text_content();
 	};
 
 	ERR_PRINT_OFF;
@@ -871,13 +876,13 @@ TEST_CASE("[HtmlUI][Mods] SANDBOXED: the game grants a mod an API object, and ta
 	CHECK(mod->get_grant_names() == PackedStringArray{ "api" });
 	HtmlView *view = show(mod);
 	CHECK(title(view) == "granted,granted");
-	view->get_element_by_id("c")->click();
+	any_id(view, "c")->click();
 	CHECK(int(api->get("hits")) == 1);
 
 	// A view already shown loses it at once.
 	mod->revoke("api");
 	CHECK(mod->get_grant_names().is_empty());
-	view->get_element_by_id("c")->click();
+	any_id(view, "c")->click();
 	CHECK(int(api->get("hits")) == 1);
 	memdelete(view);
 
@@ -888,7 +893,7 @@ TEST_CASE("[HtmlUI][Mods] SANDBOXED: the game grants a mod an API object, and ta
 	CHECK(title(view) == "granted,granted");
 	mod->unload();
 	CHECK(mod->get_grant_names().is_empty());
-	view->get_element_by_id("c")->click();
+	any_id(view, "c")->click();
 	CHECK(int(api->get("hits")) == 1);
 	memdelete(view);
 	memdelete(api);
@@ -927,7 +932,7 @@ static HtmlView *recording_view(const Ref<RefCounted> &p_model, const String &p_
 }
 
 static bool placed(HtmlView *p_view, const char *p_id) {
-	Ref<HtmlElement> e = p_view->query_selector(String("#") + p_id + " b");
+	Ref<HtmlElement> e = p_view->_query_first(String("#") + p_id + " b", true);
 	return e.is_valid();
 }
 
@@ -963,7 +968,7 @@ TEST_CASE("[HtmlUI][Mods] a confined mod's markup places a game component only w
 			CHECK(placed(view, "onpage") == (full || granted));
 			CHECK(placed(view, "inner") == (full || granted));
 			// What the game's own code writes into the mod's page is the game's.
-			view->get_element_by_id("later")->set_inner_html("<game-827 id='host'></game-827>");
+			any_id(view, "later")->set_inner_html("<game-827 id='host'></game-827>");
 			view->update_now();
 			CHECK(placed(view, "host"));
 			memdelete(view);
@@ -997,7 +1002,7 @@ TEST_CASE("[HtmlUI][Mods] a sandboxed script neither places a game component nor
 		HtmlView *view = recording_view(recording_model(), "<" + mod_id + "-card><game-827 id='slot'></game-827></" + mod_id + "-card>");
 		ERR_PRINT_ON;
 		CHECK(placed(view, "made") == full);
-		CHECK(view->get_element_by_id("slot")->has_attribute("command") == full);
+		CHECK(any_id(view, "slot")->has_attribute("command") == full);
 		CHECK(view->query_selector("#slot .act")->has_attribute("on:click") == full);
 		memdelete(view);
 		mod->unload();
@@ -1036,8 +1041,8 @@ TEST_CASE("[HtmlUI][Mods] a confined mod's events reach the game's handlers as t
 			CHECK(log == Array{ "click:" + tag });
 		}
 		// The mod's own listener, on its host, sees what it did before.
-		CHECK(String(view->get_element_by_id("host")->get_attribute("data-click")) == "input");
-		CHECK(String(view->get_element_by_id("host")->get_attribute("data-change")) == "input");
+		CHECK(String(any_id(view, "host")->get_attribute("data-click")) == "input");
+		CHECK(String(any_id(view, "host")->get_attribute("data-change")) == "input");
 		click_id(view, "own");
 		CHECK(Array(model->get("log")).back() == Variant("click:button"));
 		memdelete(view);
@@ -1057,10 +1062,10 @@ TEST_CASE("[HtmlUI][Mods] a confined mod's fields are no part of the game's form
 		click_id(view, "go");
 		// The mod's required field, empty, would hold the game's form back.
 		CHECK(Array(model->get("log")).is_empty() == full);
-		CHECK(view->get_element_by_id("f")->matches(":invalid") == full);
+		CHECK(any_id(view, "f")->matches(":invalid") == full);
 		click_id(view, "mr");
-		CHECK(view->get_element_by_id("mr")->is_checked());
-		CHECK(view->get_element_by_id("gr")->is_checked() != full);
+		CHECK(any_id(view, "mr")->is_checked());
+		CHECK(any_id(view, "gr")->is_checked() != full);
 		memdelete(view);
 		mod->unload();
 	}
@@ -1075,7 +1080,7 @@ TEST_CASE("[HtmlUI][Mods] a confined mod's style sheets go only into sandboxed v
 	write_file(TEST_DIR.path_join("game-827c.css"), "@import url('mods-827c/theme.css');");
 	const auto width = [](HtmlView *p_view) {
 		p_view->update_now();
-		return String(p_view->get_element_by_id("x")->get_computed_style("width"));
+		return String(any_id(p_view, "x")->get_computed_style("width"));
 	};
 	for (const bool full : { true, false }) {
 		CAPTURE(full);
@@ -1145,7 +1150,7 @@ TEST_CASE("[HtmlUI][Mods] what the game binds into a sandboxed mod's component i
 		HtmlView *view = recording_view(model, "<" + mod_id + "-card id='host' bind:attr.items='items' bind:attr.action='action'></" + mod_id + "-card>");
 		ERR_PRINT_ON;
 		click_id(view, "host");
-		CHECK(String(view->get_element_by_id("host")->get_attribute("data-got")) == "2"); // it has the values
+		CHECK(String(any_id(view, "host")->get_attribute("data-got")) == "2"); // it has the values
 		CHECK(Array(model->get("items")).size() == (full ? 2 : 1)); // and, confined, only a copy
 		CHECK(Array(model->get("log")).has("wiped") == full);
 		memdelete(view);
@@ -1160,6 +1165,187 @@ TEST_CASE("[HtmlUI][Mods] an HtmlEvent's detail is a number, nothing a sandboxed
 	CHECK(valid);
 	CHECK(type == Variant::INT);
 	CHECK_FALSE(ClassDB::has_method("HtmlEvent", "set_detail"));
+}
+
+// Task 829: a confined mod's markup on a game page does not answer the game's queries, cannot take a game element's id or name,
+// and paints and is clicked only inside its component's box.
+
+static String make_829_mod(const String &p_id, const String &p_card, const String &p_script, bool p_full) {
+	const String dir = make_markup_mod(p_id, p_card, p_script);
+	if (p_full) {
+		const String manifest = dir.path_join("mod.json");
+		write_file(manifest, FileAccess::get_file_as_string(manifest).replace("\"sandboxed\"", "\"full\""));
+	}
+	return dir;
+}
+
+TEST_CASE("[HtmlUI][Mods] the game's queries do not find a confined mod's markup unless they ask inside its component (task 829)") {
+	ScriptingOn scripting;
+	const String card = "<b id='hp' class='buy' name='hp'>mod</b><i id='own'></i><button id='open' popovertarget='menu'>open</button><label id='tag' for='box'>tick</label>";
+	for (const bool full : { true, false }) {
+		CAPTURE(full);
+		HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_NONE);
+		const String mod_id = full ? "mods-829qf" : "mods-829qn";
+		Ref<HtmlMod> mod = HtmlMods::load_mod(make_markup_mod(mod_id, card));
+		// The mod's component comes first, so a plain query in tree order meets its copy first.
+		HtmlView *view = recording_view(recording_model(), "<" + mod_id + "-card id='host'></" + mod_id + "-card><b id='hp' class='buy' name='hp'>game</b>");
+		const String first = full ? "mod" : "game";
+		CHECK(view->get_element_by_id("hp")->get_text_content() == first);
+		CHECK(view->query_selector("#hp")->get_text_content() == first);
+		CHECK(view->query_selector("[name=hp]")->get_text_content() == first);
+		CHECK(view->query_selector(".buy")->get_text_content() == first);
+		CHECK(view->query_selector_all("b").size() == (full ? 2 : 1));
+		CHECK(view->get_element_by_id("own").is_valid() == full);
+		CHECK(view->get_element_by_id("host")->get_parent().is_valid());
+		CHECK(view->get_element_by_id("host")->get_parent()->query_selector("#own").is_valid() == full);
+		// Asked inside the mod's component, its elements are there.
+		CHECK(view->get_element_by_id("host")->query_selector("#hp")->get_text_content() == "mod");
+		CHECK(view->get_element_by_id("host")->query_selector_all("#own").size() == 1);
+		CHECK(view->get_element_by_id("host")->query_selector("#hp")->query_selector("*").is_null());
+		// An id only the mod has is not the game's once the game's element is gone.
+		view->query_selector("body > b")->remove();
+		view->update_now();
+		CHECK(view->get_element_by_id("hp").is_valid() == full);
+		memdelete(view);
+		mod->unload();
+	}
+}
+
+TEST_CASE("[HtmlUI][Mods] a confined mod's id does not take a game element's popover, label or fragment (task 829)") {
+	ScriptingOn scripting;
+	HtmlMods::set_default_script_policy(HtmlMods::SCRIPTS_NONE);
+	Ref<HtmlMod> mod = HtmlMods::load_mod(make_markup_mod("mods-829r", "<div id='menu' popover>mod menu</div><input type='checkbox' id='box'>"));
+	HtmlView *view = recording_view(recording_model(),
+			"<mods-829r-card id='host'></mods-829r-card><button id='open' popovertarget='menu'>open</button><label id='tag' for='box'>tick</label>"
+			"<div id='menu' popover>game menu</div><input type='checkbox' id='box'>");
+	view->get_element_by_id("open")->click();
+	view->get_element_by_id("tag")->click();
+	view->update_now();
+	CHECK(view->query_selector("body > #menu")->is_popover_open());
+	CHECK(view->query_selector("body > #box")->is_checked());
+	CHECK_FALSE(view->get_element_by_id("host")->query_selector("#menu")->is_popover_open());
+	CHECK_FALSE(view->get_element_by_id("host")->query_selector("#box")->is_checked());
+	memdelete(view);
+	mod->unload();
+}
+
+TEST_CASE("[HtmlUI][Mods] a sandboxed script gives a game element no id, name or inline style (task 829)") {
+	ScriptingOn scripting;
+	const String writes =
+			"extends HtmlComponent\n"
+			"func _ready(h):\n"
+			"\th.set_attribute(\"id\", \"taken\")\n"
+			"\th.query_selector(\"#slot\").set_attribute(\"name\", \"hp\")\n"
+			"\th.set_style(\"position\", \"fixed\")\n"
+			"\th.query_selector(\"#slot\").set_attribute(\"style\", \"display: none\")\n"
+			"\th.animate([{\"opacity\": 0}, {\"opacity\": 0}], {\"duration\": 1000, \"fill\": \"forwards\"})\n"
+			"\th.query_selector(\"#inner\").set_style(\"color\", \"red\")\n";
+	for (const bool full : { true, false }) {
+		CAPTURE(full);
+		HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_SANDBOXED);
+		const String mod_id = full ? "mods-829wf" : "mods-829ws";
+		Ref<HtmlMod> mod = HtmlMods::load_mod(make_829_mod(mod_id, "<div id='inner'></div><slot></slot>", writes, full));
+		ERR_PRINT_OFF;
+		HtmlView *view = recording_view(recording_model(), "<div><" + mod_id + "-card><p id='slot'>x</p></" + mod_id + "-card></div>");
+		ERR_PRINT_ON;
+		Ref<HtmlElement> host = view->query_selector(mod_id + "-card");
+		Ref<HtmlElement> slot = host->query_selector("p");
+		CHECK(host->has_attribute("id") == full);
+		CHECK(slot->has_attribute("name") == full);
+		CHECK(host->get_attribute("style").contains("fixed") == full);
+		CHECK(slot->get_attribute("style").contains("none") == full);
+		CHECK(host->query_selector("#inner")->get_attribute("style").contains("red")); // Its own element is its to style.
+		memdelete(view);
+		mod->unload();
+	}
+}
+
+static String hit_id(HtmlView *p_view, const Vector2 &p_point) {
+	Ref<HtmlElement> e = p_view->get_element_at_point(p_point);
+	return e.is_valid() ? e->get_id() : String();
+}
+
+TEST_CASE("[HtmlUI][Mods] a confined mod's component paints and is clicked only inside its own box (task 829)") {
+	ScriptingOn scripting;
+	// Everything a component's own sheet can try: the host out of the flow or over its neighbours, rules that reach past it,
+	// descendants that leave it, and boxes the containment would not apply to.
+	const char *const styles[] = {
+		":host { position: fixed; inset: 0; z-index: 999 }",
+		":host { display: block; margin: -40px 0 0 0; position: relative; top: -10px; transform: scale(5); box-shadow: 0 0 0 1000px red }",
+		":host { display: contents } .cover { position: fixed; inset: 0; z-index: 999 }",
+		":host { display: inline !important } .cover { position: fixed !important; inset: 0 !important; z-index: 999 }",
+		".cover { position: fixed; inset: 0; z-index: 2147483647 }",
+		".cover { position: absolute; left: -500px; top: -500px; width: 2000px; height: 2000px }",
+		".cover { margin-top: -100px; height: 400px; transform: translateY(-20px) scale(4) }",
+		":host ~ button { position: fixed; inset: 0; opacity: 0 } :host + * { visibility: hidden }",
+		"@media (min-width: 1px) { :host { & ~ * { display: none } } }",
+		"@scope (body) { button { display: none } }",
+	};
+	int index = 0;
+	for (const char *css : styles) {
+		CAPTURE(index);
+		const String mod_id = "mods-829p" + itos(index++);
+		for (const bool full : { true, false }) {
+			CAPTURE(full);
+			HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_NONE);
+			Ref<HtmlMod> mod = HtmlMods::load_mod(make_markup_mod(mod_id, String("<style>:host { display: block; height: 40px } ") + css + "</style><div class='cover'>mod</div>"));
+			HtmlView *view = recording_view(recording_model(),
+					"<style>body { margin: 0 } button { display: block; width: 400px; height: 40px; margin: 0 }</style>"
+					"<button id='before'>before</button><" +
+							mod_id + "-card></" + mod_id + "-card><button id='after'>after</button>");
+			const bool held = hit_id(view, Vector2(200, 20)) == "before" && hit_id(view, Vector2(200, 100)) == "after" && hit_id(view, Vector2(200, 200)) != "after" && Math::abs(view->query_selector("#after")->get_bounding_rect().position.y - 82) <= 2 && view->query_selector("#after")->get_computed_style("visibility") == "visible";
+			if (!full) {
+				CHECK(held);
+			} else if (index <= 2) {
+				CHECK_FALSE(held); // The control: the same sheet does it when the mod is trusted.
+			}
+			memdelete(view);
+			mod->unload();
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][Mods] a confined mod's own markup opens nothing over the game and adds no page-wide sheet (task 829)") {
+	ScriptingOn scripting;
+	const String writes =
+			"extends HtmlComponent\n"
+			"var card\n"
+			"func _ready(h):\n"
+			"\tcard = h\n"
+			"\th.add_event_listener(\"click\", _on_click)\n"
+			"func _on_click(e):\n"
+			"\tcard.query_selector(\"#later\").inner_html = \"<style>button { display: none }</style>\"\n";
+	for (const bool full : { true, false }) {
+		CAPTURE(full);
+		HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_SANDBOXED);
+		const String mod_id = full ? "mods-829tf" : "mods-829ts";
+		Ref<HtmlMod> mod = HtmlMods::load_mod(make_829_mod(mod_id, "<div id='later'></div><button id='open' popovertarget='menu'>open</button><div id='menu' popover>mod menu</div>", writes, full));
+		HtmlView *view = recording_view(recording_model(), "<" + mod_id + "-card></" + mod_id + "-card><button id='game'>game</button>");
+		Ref<HtmlElement> host = view->query_selector(mod_id + "-card");
+		host->query_selector("#later")->click();
+		view->update_now();
+		CHECK((view->get_element_by_id("game")->get_computed_style("display") == "none") == full);
+		ERR_PRINT_OFF;
+		host->query_selector("#open")->click();
+		view->update_now();
+		ERR_PRINT_ON;
+		CHECK(host->query_selector("#menu")->is_popover_open() == full);
+		memdelete(view);
+		mod->unload();
+	}
+}
+
+TEST_CASE("[HtmlUI][Mods] a confined mod's global names do not replace the game's (task 829)") {
+	ScriptingOn scripting;
+	HtmlMods::set_default_script_policy(HtmlMods::SCRIPTS_NONE);
+	Ref<HtmlMod> mod = HtmlMods::load_mod(make_markup_mod("mods-829g", "<style>@property --gap { syntax: '<length>'; inherits: false; initial-value: 99px } @layer game, base; .x { color: red }</style><i class='x'></i>"));
+	HtmlView *view = recording_view(recording_model(),
+			"<style>@layer base, game; @layer base { #probe { color: rgb(1, 2, 3) } } @layer game { #probe { color: rgb(4, 5, 6) } }"
+			"body { --gap: 4px } #probe { width: var(--gap) }</style><mods-829g-card></mods-829g-card><div id='probe'></div>");
+	CHECK(view->get_element_by_id("probe")->get_computed_style("width") == "4px");
+	CHECK(view->get_element_by_id("probe")->get_computed_style("color") == "rgb(4, 5, 6)");
+	memdelete(view);
+	mod->unload();
 }
 
 } // namespace TestHtmlUIMods

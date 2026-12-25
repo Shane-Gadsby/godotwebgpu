@@ -1288,6 +1288,9 @@ public:
 	Ref<HtmlElement> get_document_element();
 	Ref<HtmlElement> get_body();
 	Ref<HtmlElement> get_element_by_id(const String &p_id);
+	// C++ only: query_selector() and query_selector_all() with p_with_mods for the test tools.
+	Ref<HtmlElement> _query_first(const String &p_selectors, bool p_with_mods);
+	TypedArray<HtmlElement> _query_all(const String &p_selectors, bool p_with_mods);
 	Ref<HtmlElement> query_selector(const String &p_selectors);
 	TypedArray<HtmlElement> query_selector_all(const String &p_selectors);
 	Ref<HtmlElement> create_element(const String &p_tag);

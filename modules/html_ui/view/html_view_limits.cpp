@@ -449,6 +449,11 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 	e.layer = p_layer;
 	e.import_rules = p_import_rules;
 	sheet_entries.push_back(e);
+	if (p_sheet->confine_tag != StringName()) {
+		for (uint32_t i = first_entry; i < sheet_entries.size(); i++) {
+			sheet_entries.write[i].confine_tag = p_sheet->confine_tag; // and what it @imports
+		}
+	}
 	if (seen_import && !declared.is_empty()) {
 		sheet_entries.write[first_entry].declare_layers.append_array(declared);
 	}
