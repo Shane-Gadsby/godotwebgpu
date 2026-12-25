@@ -34,7 +34,9 @@ TEST_FORCE_LINK(test_camera_3d)
 
 #ifndef _3D_DISABLED
 
+#include "core/os/os.h"
 #include "scene/3d/camera_3d.h"
+#include "scene/3d/world_environment.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"
@@ -126,6 +128,45 @@ TEST_CASE("[SceneTree][Camera3D] Getters and setters") {
 	}
 
 	memdelete(test_camera);
+}
+
+TEST_CASE("[SceneTree][Camera3D] Compositor effects are reported under the Compatibility renderer") {
+	const String previous_method = OS::get_singleton()->get_current_rendering_method();
+	const OS::RenderingSource previous_source = OS::get_singleton()->get_current_rendering_method_source();
+
+	Ref<Compositor> compositor;
+	compositor.instantiate();
+	Camera3D *camera = memnew(Camera3D);
+	WorldEnvironment *world_environment = memnew(WorldEnvironment);
+	camera->set_compositor(compositor);
+	world_environment->set_compositor(compositor);
+
+	const auto reports = [](const Node *p_node) {
+		for (const String &warning : p_node->get_configuration_warnings()) {
+			if (warning.contains("CompositorEffects")) {
+				return true;
+			}
+		}
+		return false;
+	};
+
+	OS::get_singleton()->set_current_rendering_method("gl_compatibility", previous_source);
+	CHECK_FALSE_MESSAGE(reports(camera), "An empty Compositor does nothing anywhere.");
+	CHECK_FALSE(reports(world_environment));
+
+	TypedArray<CompositorEffect> effects;
+	effects.push_back(memnew(CompositorEffect));
+	compositor->set_compositor_effects(effects);
+	CHECK(reports(camera));
+	CHECK(reports(world_environment));
+
+	OS::get_singleton()->set_current_rendering_method("forward_plus", previous_source);
+	CHECK_FALSE(reports(camera));
+	CHECK_FALSE(reports(world_environment));
+
+	OS::get_singleton()->set_current_rendering_method(previous_method, previous_source);
+	memdelete(camera);
+	memdelete(world_environment);
 }
 
 TEST_CASE("[SceneTree][Camera3D] Position queries") {

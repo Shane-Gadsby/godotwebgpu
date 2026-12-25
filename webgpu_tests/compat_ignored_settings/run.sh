@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Settings the Compatibility renderer accepts and ignores must say so once (board task 885), and must say nothing while they
-# are left at their defaults or at the level the project setting gave. Opens a window on a hidden display; about 15 seconds.
+# are left at their defaults or at the level the project setting gave. So must CompositorEffects, which it never runs (898). Opens a window on a hidden display; about 15 seconds.
 #
 #   run.sh [path to the editor binary]        default: the editor binary in bin/ of this tree
 # An editor built before the warnings fails the "set" run, which is how the check was seen to fail.
@@ -25,6 +25,8 @@ run() {
 }
 run set
 run defaults
+run compositor
+run compositor_late
 
 fail=0
 for text in "FSR sharpness has no effect" "Texture mipmap bias has no effect" "does not support a per-viewport or run-time anisotropic" \
@@ -33,6 +35,14 @@ for text in "FSR sharpness has no effect" "Texture mipmap bias has no effect" "d
 	[ "$n" = 1 ] || { echo "FAIL: set: '$text' printed $n times, expected once"; fail=1; }
 	grep -q "$text" "$work/defaults.log" && { echo "FAIL: defaults: '$text' printed"; fail=1; }
 done
+# CompositorEffects (board task 898): one warning, naming the node.
+for pair in 'compositor:WorldEnvironment "/root/Effects"' 'compositor_late:Camera3D "/root/Lens"'; do
+	log="${pair%%:*}"
+	n="$(grep -c "CompositorEffects do not run" "$work/$log.log")"
+	[ "$n" = 1 ] || { echo "FAIL: $log: the CompositorEffects warning printed $n times, expected once"; fail=1; }
+	grep -qF "${pair#*:} are ignored" "$work/$log.log" || { echo "FAIL: $log: the warning does not name ${pair#*:}"; fail=1; }
+done
+grep -q "CompositorEffects do not run" "$work/defaults.log" && { echo "FAIL: defaults: the CompositorEffects warning printed"; fail=1; }
 for log in set defaults; do
 	grep -q "^dof false ssr false$" "$work/$log.log" || { echo "FAIL: $log: is_dof_blur_supported()/is_ssr_supported() not false"; fail=1; }
 done
