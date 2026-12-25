@@ -33,6 +33,7 @@
 #ifdef GLES3_ENABLED
 
 #include "drivers/gles3/effects/copy_effects.h"
+#include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/config.h"
 #include "drivers/gles3/storage/texture_storage.h"
 #include "drivers/gles3/storage/utilities.h"
@@ -523,12 +524,31 @@ void RenderSceneBuffersGLES3::check_backbuffer(bool p_need_color, bool p_need_de
 		for (int i = 0; i < levels; i++) {
 			const Size2i size = Size2i(internal_size.x >> i, internal_size.y >> i).maxi(1);
 			texels += size.x * size.y;
-			if (use_array) {
-				glTexImage3D(texture_target, i, color_internal_format, size.x, size.y, view_count, 0, color_format, color_type, nullptr);
-			} else {
-				glTexImage2D(texture_target, i, color_internal_format, size.x, size.y, 0, color_format, color_type, nullptr);
+		}
+#ifdef GL_API_ENABLED
+		if (RasterizerUtilGLES3::is_gles_over_gl()) {
+			// glTexStorage is newer than the OpenGL 3.3 this renderer asks for.
+			for (int i = 0; i < levels; i++) {
+				const Size2i size = Size2i(internal_size.x >> i, internal_size.y >> i).maxi(1);
+				if (use_array) {
+					glTexImage3D(texture_target, i, color_internal_format, size.x, size.y, view_count, 0, color_format, color_type, nullptr);
+				} else {
+					glTexImage2D(texture_target, i, color_internal_format, size.x, size.y, 0, color_format, color_type, nullptr);
+				}
 			}
 		}
+#endif // GL_API_ENABLED
+#ifdef GLES_API_ENABLED
+		if (!RasterizerUtilGLES3::is_gles_over_gl()) {
+			// Immutable: each level is drawn with the texture's base level moved to the one above, which a driver such as
+			// ANGLE answers for a mutable texture by making the whole image again (0.6 ms a frame at 3840x2160).
+			if (use_array) {
+				glTexStorage3D(texture_target, levels, color_internal_format, internal_size.x, internal_size.y, view_count);
+			} else {
+				glTexStorage2D(texture_target, levels, color_internal_format, internal_size.x, internal_size.y);
+			}
+		}
+#endif // GLES_API_ENABLED
 		glTexParameteri(texture_target, GL_TEXTURE_MAX_LEVEL, levels - 1);
 
 		// A material that filters otherwise binds a sampler (see the transparent pass).
