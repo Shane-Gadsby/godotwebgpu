@@ -424,6 +424,12 @@ def check_lights(rep, R, mutate):
     ok = g["info"].get("ran") is True and probe_sum(g) > 0.01
     detail = f"ran {g['info'].get('ran')}, probes outside the light see {probe_sum(g):.4f}"
     rep.check("light bounces", ok, detail)
+    # The absolute figure, at the brightness the user chose (board task 592): four times it was the first build's.
+    rep.check(
+        "light brightness",
+        0.19 <= probe_sum(g) <= 0.27,
+        f"probes outside the light see {probe_sum(g):.4f} (want 0.226, 0.19 to 0.27)",
+    )
     plain = R["light_plain"]
     rep.check(
         "light without gi_contribute",
