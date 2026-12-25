@@ -476,6 +476,12 @@ webgpu_tests/web_idle_frames/run.sh <webgl template zip> <work dir> [editor]
 # tone map block and area light tables not resent; real-GPU Chrome, hidden display, under the gpu lock (~1 min):
 webgpu_tests/gl_perf/frame_costs.sh <webgl template zip> <work dir> [editor]
 
+# 2D polygons on WebGL 2 (task 899): 4 GL calls a polygon a frame at 1, 100 and 1,000 polygons, textured and not, and the same
+# pixels as meshes with the same vertices (colours, texture, modulate, material, instance uniform, lights, clipping, other
+# commands in between); real-GPU Chrome, hidden display, under the gpu lock (~1 min). Run after a change to the canvas
+# renderer's polygon draws or canvas.glsl's draw data:
+webgpu_tests/gl_polygons/run.sh <webgl template zip> <work dir> [editor]
+
 # The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
 # equal to a private index:
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*[NewView]*"
