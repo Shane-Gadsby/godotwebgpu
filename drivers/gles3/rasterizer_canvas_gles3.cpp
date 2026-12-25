@@ -917,6 +917,8 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 	GLES3::CanvasShaderData::BlendMode last_blend_mode = GLES3::CanvasShaderData::BLEND_MODE_MIX;
 	Color last_blend_color;
 
+	_upload_polygon_runs();
+
 	state.current_tex = RID();
 	state.default_maps_bound = 0;
 	// The material whose uniform block and textures are bound: batches of one material in a row bind them once.
@@ -1066,6 +1068,7 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 	state.current_batch_index = 0;
 	state.canvas_instance_batches.clear();
 	state.polygon_draw_data.clear();
+	state.polygon_commands.clear();
 	state.last_item_index += index;
 }
 
@@ -1176,7 +1179,9 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 			state.canvas_instance_batches[state.current_batch_index].repeat = texture_repeat;
 		}
 
-		if (blend_mode != state.canvas_instance_batches[state.current_batch_index].blend_mode || blend_color != state.canvas_instance_batches[state.current_batch_index].blend_color) {
+		// Only LCD text blends with the colour, and a polygon is never that: items that differ in modulation may share a run.
+		const bool blend_color_matters = c->type != Item::Command::TYPE_POLYGON || state.canvas_instance_batches[state.current_batch_index].command_type != Item::Command::TYPE_POLYGON;
+		if (blend_mode != state.canvas_instance_batches[state.current_batch_index].blend_mode || (blend_color_matters && blend_color != state.canvas_instance_batches[state.current_batch_index].blend_color)) {
 			_new_batch(r_batch_broken);
 			state.canvas_instance_batches[state.current_batch_index].blend_mode = blend_mode;
 			state.canvas_instance_batches[state.current_batch_index].blend_color = blend_color;
@@ -1343,16 +1348,30 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 			case Item::Command::TYPE_POLYGON: {
 				const Item::CommandPolygon *polygon = static_cast<const Item::CommandPolygon *>(c);
 
-				// Polygon's can't be batched, so always create a new batch
-				_new_batch(r_batch_broken);
+				// Consecutive polygons in the same state are one batch, drawn as one (task 943). Anything that differs between
+				// them has already started a new batch above, which has no instances yet.
+				const PolygonBuffers *polygon_buffer = polygon_buffers.polygons.getptr(polygon->polygon.polygon_id);
+				const GLES3::CanvasMaterialData *polygon_material = state.canvas_instance_batches[state.current_batch_index].material_data;
+				// A run numbers its vertices through, so a shader that reads VERTEX_ID gets one draw a polygon.
+				const bool may_run = polygon_buffer && !polygon_buffer->run_vertices.is_empty() &&
+						(polygon->primitive == RSE::PRIMITIVE_TRIANGLES || polygon->primitive == RSE::PRIMITIVE_TRIANGLE_STRIP) &&
+						!(polygon_material && polygon_material->shader_data->valid && polygon_material->shader_data->uses_vertex_id);
 
-				state.canvas_instance_batches[state.current_batch_index].tex = polygon->texture;
-				state.canvas_instance_batches[state.current_batch_index].command_type = Item::Command::TYPE_POLYGON;
-				state.canvas_instance_batches[state.current_batch_index].command = c;
-				state.canvas_instance_batches[state.current_batch_index].specialization &= specialization_command_mask;
-				state.canvas_instance_batches[state.current_batch_index].specialization |= CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_POLYGON_UNIFORMS;
-				state.canvas_instance_batches[state.current_batch_index].flags = 0;
-				state.canvas_instance_batches[state.current_batch_index].texture_prepared = false; // The flags it set are gone.
+				const Batch &last = state.canvas_instance_batches[state.current_batch_index];
+				if (!may_run || !last.polygon_run || last.command_type != Item::Command::TYPE_POLYGON || last.instance_count == 0 || last.instance_count >= POLYGON_RUN_MAX || last.tex != polygon->texture) {
+					_new_batch(r_batch_broken);
+
+					Batch &batch = state.canvas_instance_batches[state.current_batch_index];
+					batch.tex = polygon->texture;
+					batch.command_type = Item::Command::TYPE_POLYGON;
+					batch.command = c;
+					batch.specialization &= specialization_command_mask;
+					batch.specialization |= CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_POLYGON_UNIFORMS;
+					batch.flags = 0;
+					batch.texture_prepared = false; // The flags it set are gone.
+					batch.polygon_run = may_run;
+					batch.polygon_data_index = state.polygon_draw_data.size();
+				}
 
 				_prepare_canvas_texture(polygon->texture, state.canvas_instance_batches[state.current_batch_index].filter, state.canvas_instance_batches[state.current_batch_index].repeat, r_index, texpixel_size);
 
@@ -1367,8 +1386,8 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 					state.instance_data_array[r_index].ninepatch_margins[j] = 0;
 				}
 
-				state.canvas_instance_batches[state.current_batch_index].polygon_data_index = state.polygon_draw_data.size();
 				state.polygon_draw_data.push_back(state.instance_data_array[r_index]);
+				state.polygon_commands.push_back(polygon);
 
 				_add_to_batch(r_index, r_batch_broken);
 			} break;
@@ -1582,6 +1601,10 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 		} break;
 
 		case Item::Command::TYPE_POLYGON: {
+			if (state.canvas_instance_batches[p_index].instance_count > 1) {
+				_render_polygon_run(state.canvas_instance_batches[p_index], p_polygon_data_f, p_polygon_data_u, r_render_info);
+				break;
+			}
 			const Item::CommandPolygon *polygon = static_cast<const Item::CommandPolygon *>(state.canvas_instance_batches[p_index].command);
 
 			PolygonBuffers *pb = polygon_buffers.polygons.getptr(polygon->polygon.polygon_id);
@@ -1799,6 +1822,98 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 		case Item::Command::TYPE_ANIMATION_SLICE: {
 			// Can ignore these as they only impact batch creation.
 		} break;
+	}
+}
+
+// Copies the vertices of every run of polygons into one buffer, which the runs then draw from.
+void RasterizerCanvasGLES3::_upload_polygon_runs() {
+	state.polygon_run_vertices.clear();
+	state.polygon_run_indices.clear();
+
+	for (uint32_t i = 0; i <= state.current_batch_index; i++) {
+		Batch &batch = state.canvas_instance_batches[i];
+		if (batch.command_type != Item::Command::TYPE_POLYGON || batch.instance_count < 2) {
+			continue;
+		}
+		batch.run_index_start = state.polygon_run_indices.size();
+
+		for (uint32_t j = 0; j < batch.instance_count; j++) {
+			const Item::CommandPolygon *polygon = state.polygon_commands[batch.polygon_data_index + j];
+			const PolygonBuffers *pb = polygon_buffers.polygons.getptr(polygon->polygon.polygon_id);
+			ERR_CONTINUE(!pb);
+
+			if (pb->color_disabled) {
+				// As for a polygon on its own: the modulation carries the one colour.
+				InstanceData &draw_data = state.polygon_draw_data[batch.polygon_data_index + j];
+				draw_data.modulation[0] *= pb->color.r;
+				draw_data.modulation[1] *= pb->color.g;
+				draw_data.modulation[2] *= pb->color.b;
+				draw_data.modulation[3] *= pb->color.a;
+			}
+
+			const uint32_t base = state.polygon_run_vertices.size() / POLYGON_RUN_FLOATS;
+			const uint32_t vertex_count = pb->run_vertices.size() / POLYGON_RUN_SOURCE_FLOATS;
+			state.polygon_run_vertices.resize((base + vertex_count) * POLYGON_RUN_FLOATS);
+			float *vertices = state.polygon_run_vertices.ptr() + base * POLYGON_RUN_FLOATS;
+			for (uint32_t k = 0; k < vertex_count; k++) {
+				memcpy(vertices, pb->run_vertices.ptr() + k * POLYGON_RUN_SOURCE_FLOATS, POLYGON_RUN_SOURCE_FLOATS * sizeof(float));
+				vertices[POLYGON_RUN_SOURCE_FLOATS] = float(j);
+				vertices += POLYGON_RUN_FLOATS;
+			}
+
+			// Triangles and strips both become a list of triangles.
+			const bool strip = polygon->primitive == RSE::PRIMITIVE_TRIANGLE_STRIP;
+			const uint32_t count = pb->count;
+			const uint32_t triangles = strip ? (count < 3 ? 0 : count - 2) : count / 3;
+			for (uint32_t t = 0; t < triangles; t++) {
+				uint32_t corner[3] = { t * 3, t * 3 + 1, t * 3 + 2 };
+				if (strip) {
+					// Every other triangle of a strip is wound the other way.
+					corner[0] = t + (t & 1);
+					corner[1] = t + 1 - (t & 1);
+					corner[2] = t + 2;
+				}
+				for (uint32_t k = 0; k < 3; k++) {
+					state.polygon_run_indices.push_back(base + (pb->run_indices.is_empty() ? corner[k] : pb->run_indices[corner[k]]));
+				}
+			}
+		}
+
+		batch.run_index_count = state.polygon_run_indices.size() - batch.run_index_start;
+	}
+
+	if (state.polygon_run_indices.is_empty()) {
+		return;
+	}
+
+	// New storage each time, so the GPU is never waited for.
+	glBindVertexArray(data.polygon_run_array);
+	glBindBuffer(GL_ARRAY_BUFFER, data.polygon_run_buffers[0]);
+	glBufferData(GL_ARRAY_BUFFER, state.polygon_run_vertices.size() * sizeof(float), state.polygon_run_vertices.ptr(), GL_STREAM_DRAW);
+	glBufferData(GL_ELEMENT_ARRAY_BUFFER, state.polygon_run_indices.size() * sizeof(uint32_t), state.polygon_run_indices.ptr(), GL_STREAM_DRAW);
+	glBindVertexArray(0);
+}
+
+void RasterizerCanvasGLES3::_render_polygon_run(const Batch &p_batch, int p_polygon_data_f, int p_polygon_data_u, RenderingServerTypes::RenderInfo *r_render_info) {
+	float data_f[POLYGON_RUN_MAX * 12];
+	uint32_t data_u[POLYGON_RUN_MAX * 8];
+	const uint32_t polygons = MIN(p_batch.instance_count, uint32_t(POLYGON_RUN_MAX));
+	for (uint32_t i = 0; i < polygons; i++) {
+		const InstanceData &draw_data = state.polygon_draw_data[p_batch.polygon_data_index + i];
+		memcpy(data_f + i * 12, draw_data.world, 12 * sizeof(float));
+		// The last two vectors of the data: two unused words, the flags, the instance uniform offset and the lights.
+		memcpy(data_u + i * 8, reinterpret_cast<const uint8_t *>(&draw_data) + sizeof(InstanceData) - 8 * sizeof(uint32_t), 8 * sizeof(uint32_t));
+	}
+
+	glBindVertexArray(data.polygon_run_array);
+	glUniform4fv(p_polygon_data_f, polygons * 3, data_f);
+	glUniform4uiv(p_polygon_data_u, polygons * 2, data_u);
+	glDrawElements(GL_TRIANGLES, p_batch.run_index_count, GL_UNSIGNED_INT, CAST_INT_TO_UCHAR_PTR(p_batch.run_index_start * sizeof(uint32_t)));
+
+	if (r_render_info) {
+		r_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += p_batch.instance_count;
+		r_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += p_batch.run_index_count / 3;
+		r_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
 	}
 }
 
@@ -2834,6 +2949,33 @@ RendererCanvasRender::PolygonID RasterizerCanvasGLES3::request_polygon(const Vec
 		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, pb.vertex_buffer, vertex_count * stride * sizeof(float), polygon_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D vertex buffer");
 	}
 
+	bool may_run = vertex_count <= POLYGON_RUN_MAX_VERTICES && (p_indices.is_empty() || (p_count > 0 && p_count <= POLYGON_RUN_MAX_INDICES && p_count <= p_indices.size()));
+	for (int i = 0; may_run && !p_indices.is_empty() && i < p_count; i++) {
+		may_run = uint32_t(p_indices[i]) < vertex_count; // An index past the end would reach another polygon's vertices.
+	}
+	if (may_run) {
+		pb.run_vertices.resize(vertex_count * POLYGON_RUN_SOURCE_FLOATS);
+		for (uint32_t i = 0; i < vertex_count; i++) {
+			float *v = pb.run_vertices.ptr() + i * POLYGON_RUN_SOURCE_FLOATS;
+			const Color color = pb.color_disabled ? Color(1, 1, 1, 1) : p_colors[i];
+			const Vector2 uv = (uint32_t)p_uvs.size() == vertex_count ? p_uvs[i] : Vector2();
+			v[0] = p_points[i].x;
+			v[1] = p_points[i].y;
+			v[2] = color.r;
+			v[3] = color.g;
+			v[4] = color.b;
+			v[5] = color.a;
+			v[6] = uv.x;
+			v[7] = uv.y;
+		}
+		if (!p_indices.is_empty()) {
+			pb.run_indices.resize(p_count);
+			for (int i = 0; i < p_count; i++) {
+				pb.run_indices[i] = p_indices[i];
+			}
+		}
+	}
+
 	if (p_indices.size()) {
 		//create indices, as indices were requested
 		Vector<uint8_t> index_buffer;
@@ -3017,6 +3159,27 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 		glBindVertexArray(0);
 	}
 
+	{
+		glGenBuffers(2, data.polygon_run_buffers);
+		glGenVertexArrays(1, &data.polygon_run_array);
+		glBindVertexArray(data.polygon_run_array);
+		glBindBuffer(GL_ARRAY_BUFFER, data.polygon_run_buffers[0]);
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, data.polygon_run_buffers[1]);
+		const GLsizei stride = POLYGON_RUN_FLOATS * sizeof(float);
+		const struct {
+			GLuint location;
+			GLint size;
+			uint32_t offset;
+		} attributes[4] = { { RSE::ARRAY_VERTEX, 2, 0 }, { RSE::ARRAY_COLOR, 4, 2 }, { RSE::ARRAY_TEX_UV, 2, 6 }, { 1, 1, 8 } };
+		for (const auto &attribute : attributes) {
+			glEnableVertexAttribArray(attribute.location);
+			glVertexAttribPointer(attribute.location, attribute.size, GL_FLOAT, GL_FALSE, stride, CAST_INT_TO_UCHAR_PTR(attribute.offset * sizeof(float)));
+		}
+		glBindVertexArray(0);
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+	}
+
 	String global_defines;
 	global_defines += "#define GLOBAL_SHADER_UNIFORM_TEXTURE_WIDTH_SHIFT " + itos(GLES3::GlobalShaderUniforms::TEXTURE_WIDTH_SHIFT) + "\n";
 	global_defines += "#define MAX_LIGHTS " + itos(data.max_lights_per_render) + "\n";
@@ -3103,6 +3266,8 @@ RasterizerCanvasGLES3::~RasterizerCanvasGLES3() {
 	glDeleteVertexArrays(1, &data.canvas_quad_array);
 	glDeleteBuffers(1, &data.indexed_quad_buffer);
 	glDeleteVertexArrays(1, &data.indexed_quad_array);
+	glDeleteBuffers(2, data.polygon_run_buffers);
+	glDeleteVertexArrays(1, &data.polygon_run_array);
 
 	GLES3::TextureStorage::get_singleton()->canvas_texture_free(default_canvas_texture);
 	memdelete_arr(state.instance_data_array);

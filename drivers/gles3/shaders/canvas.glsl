@@ -43,17 +43,20 @@ layout(location = 7) in highp vec4 custom1_attrib;
 #endif
 
 #ifdef USE_POLYGON_UNIFORMS
-// A polygon is one draw, so its draw data is two uniform arrays rather than eight constant attributes (the first 48 and
+// A polygon's draw data is two uniform arrays rather than eight constant attributes (the first 48 and
 // the last 32 bytes of `InstanceData`). The polygon's own attributes stay attributes.
-uniform highp vec4 polygon_data_f[3];
-uniform highp uvec4 polygon_data_u[2];
+// A run of up to 32 polygons is one draw, and `polygon_index` says which of them a vertex belongs to. A polygon on its
+// own leaves the attribute disabled, at 0.
+uniform highp vec4 polygon_data_f[96];
+uniform highp uvec4 polygon_data_u[64];
+layout(location = 1) in highp float polygon_index;
 
-#define attrib_A polygon_data_f[0]
-#define attrib_B polygon_data_f[1]
-#define attrib_C polygon_data_f[2]
+#define attrib_A polygon_data_f[int(polygon_index) * 3]
+#define attrib_B polygon_data_f[int(polygon_index) * 3 + 1]
+#define attrib_C polygon_data_f[int(polygon_index) * 3 + 2]
 #define attrib_D vec4(0.0) // The ninepatch margins.
-#define attrib_G polygon_data_u[0]
-#define attrib_H polygon_data_u[1]
+#define attrib_G polygon_data_u[int(polygon_index) * 2]
+#define attrib_H polygon_data_u[int(polygon_index) * 2 + 1]
 #else
 layout(location = 8) in highp vec4 attrib_A;
 layout(location = 9) in highp vec4 attrib_B;

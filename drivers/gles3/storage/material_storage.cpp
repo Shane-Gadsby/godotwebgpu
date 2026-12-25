@@ -2770,6 +2770,7 @@ void CanvasShaderData::set_code(const String &p_code) {
 	uses_time = false;
 	uses_custom0 = false;
 	uses_custom1 = false;
+	uses_vertex_id = false;
 
 	if (code.is_empty()) {
 		return; // Just invalid, but no error.
@@ -2797,6 +2798,7 @@ void CanvasShaderData::set_code(const String &p_code) {
 	actions.usage_flag_pointers["TIME"] = &uses_time;
 	actions.usage_flag_pointers["CUSTOM0"] = &uses_custom0;
 	actions.usage_flag_pointers["CUSTOM1"] = &uses_custom1;
+	actions.usage_flag_pointers["VERTEX_ID"] = &uses_vertex_id;
 
 	actions.uniforms = &uniforms;
 	Error err = MaterialStorage::get_singleton()->shaders.compiler_canvas.compile(RSE::SHADER_CANVAS_ITEM, code, &actions, path, gen_code);
