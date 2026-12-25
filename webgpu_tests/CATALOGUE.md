@@ -435,6 +435,11 @@ webgpu_tests/release_preflight.sh --task <board id>
 ./webgpu_tests/local_ci.sh --on-desktop     # open the test browsers on your display (default on Linux: its own Xvfb)
 ./webgpu_tests/local_ci.sh --no-real-gpu    # skip the real-GPU tiers (on by default when Vulkan lists a GPU)
 
+# Compatibility renderer shadow passes (task 846): the cap on shadowed lamps per object, no pass for a sun that leaves an object out or for a
+# faded shadow, and the nearest lamps kept past max_renderable_lights (draw calls and pixels). --web adds the WebGL 2 export. A few seconds:
+webgpu_tests/shadow_pass_cap/run.sh
+webgpu_tests/shadow_pass_cap/run.sh --web bin/godot.web.template_release.wasm32.nothreads.webgl.zip
+
 # OmniLight3D dual paraboloid shadows in the Compatibility renderer, which draws them as cube shadows (task 867): the shadow is there, no
 # error, and the shadowed pixels match native Vulkan's (Forward+ reference; Mobile and Compatibility within 1% of the picture). --web adds
 # the WebGL 2 export in headed Chrome. Under Xvfb on the real card, ~1 min:

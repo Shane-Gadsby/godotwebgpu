@@ -1311,6 +1311,28 @@ uint32_t RasterizerSceneGLES3::_indices_to_primitives(RSE::PrimitiveType p_primi
 	static const uint32_t subtractor[RSE::PRIMITIVE_MAX] = { 0, 0, 1, 0, 2 };
 	return (p_indices - subtractor[p_primitive]) / divisor[p_primitive];
 }
+// Until every shadowed light is lit in the base pass, each one costs an object a pass of its own. Keeps the passes of the lights that matter
+// most to the object (nearest for their range and energy, the score lights are paired by) and lights it with the others unshadowed.
+void RasterizerSceneGLES3::_cap_light_passes(GeometryInstanceGLES3 *p_instance) {
+	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
+	const uint32_t cap = GLES3::Config::get_singleton()->max_shadowed_lights_per_object;
+	const Vector3 center = p_instance->transformed_aabb.get_center();
+
+	LocalVector<GeometryInstanceGLES3::LightPass> &passes = p_instance->light_passes;
+	for (GeometryInstanceGLES3::LightPass &pass : passes) {
+		const RID light = light_storage->light_instance_get_base_light(pass.light_instance_rid);
+		const float reach = light_storage->light_get_param(light, RSE::LIGHT_PARAM_RANGE) * light_storage->light_get_param(light, RSE::LIGHT_PARAM_ENERGY);
+		pass.score = center.distance_to(light_storage->get_light_instance(pass.light_instance_rid)->transform.origin) / MAX(0.01f, reach);
+	}
+	passes.sort();
+
+	for (uint32_t i = cap; i < passes.size(); i++) {
+		LocalVector<uint32_t> &base_pass_lights = passes[i].is_omni ? p_instance->omni_light_gl_cache : p_instance->spot_light_gl_cache;
+		base_pass_lights.push_back(passes[i].light_id);
+	}
+	passes.resize(cap);
+}
+
 void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const RenderDataGLES3 *p_render_data, PassMode p_pass_mode, bool p_append) {
 	GLES3::MeshStorage *mesh_storage = GLES3::MeshStorage::get_singleton();
 	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
@@ -1448,6 +1470,10 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 						inst->area_light_gl_cache.push_back((uint32_t)light_storage->light_instance_get_gl_id(light_instance));
 					}
 				}
+			}
+
+			if (inst->light_passes.size() > (uint32_t)GLES3::Config::get_singleton()->max_shadowed_lights_per_object) {
+				_cap_light_passes(inst);
 			}
 
 			if (p_render_data->reflection_probe.is_null() && inst->paired_reflection_probes.size() > 0) {
@@ -1781,6 +1807,10 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 
 	int num_lights = lights.size();
 
+	scene_state.omni_light_sort.clear();
+	scene_state.spot_light_sort.clear();
+	scene_state.area_light_sort.clear();
+
 	for (int i = 0; i < num_lights; i++) {
 		GLES3::LightInstance *li = GLES3::LightStorage::get_singleton()->get_light_instance(lights[i]);
 		if (!li) {
@@ -1889,12 +1919,9 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 				}
 
 				r_directional_light_count++;
+				li->last_pass = RSG::rasterizer->get_frame_number();
 			} break;
 			case RSE::LIGHT_OMNI: {
-				if (r_omni_light_count >= (uint32_t)config->max_renderable_lights) {
-					continue;
-				}
-
 				const real_t distance = p_render_data->cam_transform.origin.distance_to(li->transform.origin);
 
 				if (light_storage->light_is_distance_fade_enabled(li->light)) {
@@ -1909,15 +1936,9 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 					}
 				}
 
-				scene_state.omni_light_sort[r_omni_light_count].instance = li;
-				scene_state.omni_light_sort[r_omni_light_count].depth = distance;
-				r_omni_light_count++;
+				scene_state.omni_light_sort.push_back({ float(distance), li });
 			} break;
 			case RSE::LIGHT_SPOT: {
-				if (r_spot_light_count >= (uint32_t)config->max_renderable_lights) {
-					continue;
-				}
-
 				const real_t distance = p_render_data->cam_transform.origin.distance_to(li->transform.origin);
 
 				if (light_storage->light_is_distance_fade_enabled(li->light)) {
@@ -1932,15 +1953,9 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 					}
 				}
 
-				scene_state.spot_light_sort[r_spot_light_count].instance = li;
-				scene_state.spot_light_sort[r_spot_light_count].depth = distance;
-				r_spot_light_count++;
+				scene_state.spot_light_sort.push_back({ float(distance), li });
 			} break;
 			case RSE::LIGHT_AREA: {
-				if (r_area_light_count >= (uint32_t)config->max_renderable_lights) {
-					continue;
-				}
-
 				const real_t distance = p_render_data->cam_transform.origin.distance_to(li->transform.origin);
 
 				if (light_storage->light_is_distance_fade_enabled(li->light)) {
@@ -1955,29 +1970,19 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 					}
 				}
 
-				scene_state.area_light_sort[r_area_light_count].instance = li;
-				scene_state.area_light_sort[r_area_light_count].depth = distance;
-				r_area_light_count++;
+				scene_state.area_light_sort.push_back({ float(distance), li });
 			} break;
 		}
-
-		li->last_pass = RSG::rasterizer->get_frame_number();
 	}
 
-	if (r_omni_light_count) {
-		SortArray<InstanceSort<GLES3::LightInstance>> sorter;
-		sorter.sort(scene_state.omni_light_sort, r_omni_light_count);
-	}
+	scene_state.omni_light_sort.sort();
+	r_omni_light_count = MIN(scene_state.omni_light_sort.size(), (uint32_t)config->max_renderable_lights);
 
-	if (r_spot_light_count) {
-		SortArray<InstanceSort<GLES3::LightInstance>> sorter;
-		sorter.sort(scene_state.spot_light_sort, r_spot_light_count);
-	}
+	scene_state.spot_light_sort.sort();
+	r_spot_light_count = MIN(scene_state.spot_light_sort.size(), (uint32_t)config->max_renderable_lights);
 
-	if (r_area_light_count) {
-		SortArray<InstanceSort<GLES3::LightInstance>> sorter;
-		sorter.sort(scene_state.area_light_sort, r_area_light_count);
-	}
+	scene_state.area_light_sort.sort();
+	r_area_light_count = MIN(scene_state.area_light_sort.size(), (uint32_t)config->max_renderable_lights);
 
 	int num_positional_shadows = 0;
 
@@ -2014,6 +2019,9 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 		RID base = li->light;
 
 		li->gl_id = index;
+		li->last_pass = RSG::rasterizer->get_frame_number();
+		// Set below only if this view draws a shadow for it: an index left over from an earlier frame would cost a pass.
+		li->shadow_id = -1;
 
 		Transform3D light_transform = li->transform;
 		Vector3 pos = inverse_transform.xform(light_transform.origin);
@@ -3900,6 +3908,10 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 						// Skip shadows for static lights on meshes with a lightmap.
 						continue;
 					}
+					if (!(scene_state.directional_lights[shadow_id].mask & inst->layer_mask)) {
+						// The light leaves this object out: its pass would add black.
+						continue;
+					}
 				}
 			}
 
@@ -3909,6 +3921,11 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 					desired_blend_mode = GLES3::SceneShaderData::BLEND_MODE_ADD;
 				} else {
 					desired_blend_mode = shader->blend_mode;
+				}
+
+				if (pass > 0) {
+					// The first pass has written this depth already.
+					scene_state.enable_gl_depth_draw(false);
 				}
 
 				if (desired_blend_mode != scene_state.current_blend_mode) {
@@ -5149,19 +5166,16 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
 
 		uint32_t light_buffer_size = config->max_renderable_lights * sizeof(LightData);
 		scene_state.omni_lights = memnew_arr(LightData, config->max_renderable_lights);
-		scene_state.omni_light_sort = memnew_arr(InstanceSort<GLES3::LightInstance>, config->max_renderable_lights);
 		glGenBuffers(1, &scene_state.omni_light_buffer);
 		glBindBuffer(GL_UNIFORM_BUFFER, scene_state.omni_light_buffer);
 		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, scene_state.omni_light_buffer, light_buffer_size, nullptr, GL_STREAM_DRAW, "OmniLight UBO");
 
 		scene_state.spot_lights = memnew_arr(LightData, config->max_renderable_lights);
-		scene_state.spot_light_sort = memnew_arr(InstanceSort<GLES3::LightInstance>, config->max_renderable_lights);
 		glGenBuffers(1, &scene_state.spot_light_buffer);
 		glBindBuffer(GL_UNIFORM_BUFFER, scene_state.spot_light_buffer);
 		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, scene_state.spot_light_buffer, light_buffer_size, nullptr, GL_STREAM_DRAW, "SpotLight UBO");
 
 		scene_state.area_lights = memnew_arr(LightData, config->max_renderable_lights);
-		scene_state.area_light_sort = memnew_arr(InstanceSort<GLES3::LightInstance>, config->max_renderable_lights);
 		glGenBuffers(1, &scene_state.area_light_buffer);
 		glBindBuffer(GL_UNIFORM_BUFFER, scene_state.area_light_buffer);
 		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, scene_state.area_light_buffer, light_buffer_size, nullptr, GL_STREAM_DRAW, "AreaLight UBO");
@@ -5380,9 +5394,6 @@ RasterizerSceneGLES3::~RasterizerSceneGLES3() {
 	memdelete_arr(scene_state.omni_lights);
 	memdelete_arr(scene_state.spot_lights);
 	memdelete_arr(scene_state.area_lights);
-	memdelete_arr(scene_state.omni_light_sort);
-	memdelete_arr(scene_state.spot_light_sort);
-	memdelete_arr(scene_state.area_light_sort);
 	memdelete_arr(scene_state.positional_shadows);
 	memdelete_arr(scene_state.directional_shadows);
 

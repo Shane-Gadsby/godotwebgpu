@@ -230,6 +230,7 @@ Config::Config() {
 	max_decals = GLOBAL_GET("rendering/limits/opengl/max_decals");
 	max_renderable_lights = GLOBAL_GET("rendering/limits/opengl/max_renderable_lights");
 	max_lights_per_object = GLOBAL_GET("rendering/limits/opengl/max_lights_per_object");
+	max_shadowed_lights_per_object = GLOBAL_GET("rendering/limits/opengl/max_shadowed_lights_per_object");
 
 	//Adreno 3xx Compatibility
 	const String rendering_device_name = String::utf8((const char *)glGetString(GL_RENDERER));

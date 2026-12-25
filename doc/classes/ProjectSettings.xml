@@ -3866,7 +3866,11 @@
 			[b]Note:[/b] This setting is only effective when using the Compatibility rendering method, not Forward+ and Mobile.
 		</member>
 		<member name="rendering/limits/opengl/max_renderable_lights" type="int" setter="" getter="" default="32">
-			Max number of positional lights renderable in a frame. If more lights than this number are used, they will be ignored. Setting this low will slightly reduce memory usage and may decrease shader compile times, particularly on web. For most uses, the default value is suitable, but consider lowering as much as possible on web export.
+			Max number of positional lights renderable in a frame. If more lights of one kind (omni, spot or area) than this number are in view, the ones nearest the camera are used and the others are ignored. Setting this low will slightly reduce memory usage and may decrease shader compile times, particularly on web. For most uses, the default value is suitable, but consider lowering as much as possible on web export.
+			[b]Note:[/b] This setting is only effective when using the Compatibility rendering method, not Forward+ and Mobile.
+		</member>
+		<member name="rendering/limits/opengl/max_shadowed_lights_per_object" type="int" setter="" getter="" default="4">
+			Max number of omnilights and spotlights, counted together, whose shadows one object receives. Each of them costs the object another draw call. Above this number, the lights nearest to the object (for their range and energy) keep their shadow, and the others light it without one, so their light reaches places a wall would have shaded. Set it to [code]0[/code] to draw no omnilight or spotlight shadows on any object. Directional lights are not counted.
 			[b]Note:[/b] This setting is only effective when using the Compatibility rendering method, not Forward+ and Mobile.
 		</member>
 		<member name="rendering/limits/spatial_indexer/threaded_cull_minimum_instances" type="int" setter="" getter="" default="1000">
