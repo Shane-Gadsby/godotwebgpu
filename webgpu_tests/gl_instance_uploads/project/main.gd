@@ -137,8 +137,18 @@ func _add_particles(amount: int, mesh: Mesh, at: Vector3) -> GPUParticles3D:
 	node.interpolate = false
 	node.visibility_aabb = AABB(Vector3(-10, -10, -10), Vector3(20, 20, 20))
 	node.position = at
+	if mode == "shot":
+		_freeze(node)
 	holder.add_child(node)
 	return node
+
+
+# The same fixed number of steps every time: two preprocessed seconds, then nothing. Set when the node is made: setting
+# fixed_fps later frees the system's buffers, and its uniform block would be uploaded whole again.
+func _freeze(node: Node) -> void:
+	node.fixed_fps = 30
+	node.preprocess = 2.0
+	node.speed_scale = 0.0
 
 
 func _fill() -> void:
@@ -211,6 +221,7 @@ func _particles_2d() -> void:
 	node.interpolate = false
 	node.visibility_rect = Rect2(-320, -180, 640, 360)
 	node.position = Vector2(320, 80)
+	_freeze(node)
 	add_child(node)
 	var occluder := LightOccluder2D.new()
 	var polygon := OccluderPolygon2D.new()
@@ -253,11 +264,8 @@ func _process(_delta: float) -> void:
 			elif case_name != "sdf2d":
 				_fields(true)
 		if frame == 12:
-			# The same fixed number of steps every time: the preprocessed seconds, then nothing.
+			# Stepped again from the start, now with the final attractors and colliders.
 			for node in _particle_nodes():
-				node.fixed_fps = 30
-				node.preprocess = 2.0
-				node.speed_scale = 0.0
 				node.restart(true)
 	elif not buffers.is_empty():
 		var tenth := multimeshes.size() / 10
