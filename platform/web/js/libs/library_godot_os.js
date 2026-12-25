@@ -408,6 +408,10 @@ const GodotOS = {
 		if (ftr === 'web_linuxbsd') {
 			return ((ua.indexOf('CrOS') !== -1) || (ua.indexOf('BSD') !== -1) || (ua.indexOf('Linux') !== -1) || (ua.indexOf('X11') !== -1)) ? 1 : 0;
 		}
+		if (ftr === 'web_software_gl') {
+			// engine.js found that WebGL 2 is drawn on the CPU (Engine.probeWebGL2).
+			return Module['godotSoftwareWebGL'] ? 1 : 0;
+		}
 		if (ftr === 'webgpu_render_thread') {
 			// engine.js found WebGPU usable from a worker (Engine.probeWebGPUWorker), so the
 			// "Separate" rendering thread model can render from one (DisplayServerWeb).
