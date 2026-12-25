@@ -479,10 +479,15 @@ private:
 
 			// Micro shadows (Environment.micro_shadows_*): opacity, 0 when off.
 			float micro_shadow_opacity;
+			// Screen-space roughness limiter; the amount is 0 when it is off.
+			float roughness_limiter_amount;
+			float roughness_limiter_limit;
 			// SSAO (scene.glsl, USE_SSAO), 0 when off.
 			float ssao_light_affect;
 			float ssao_ao_channel_affect;
 			float ssao_view_scale;
+			uint32_t micro_shadow_pad0;
+			uint32_t micro_shadow_pad1;
 		};
 		static_assert(sizeof(UBO) % 16 == 0, "Scene UBO size must be a multiple of 16 bytes");
 		static_assert(sizeof(UBO) < 16384, "Scene UBO size must be 16384 bytes or smaller");
@@ -547,6 +552,7 @@ private:
 		GLenum current_depth_function = GL_GEQUAL;
 
 		bool current_blend_enabled = false;
+		bool current_alpha_to_coverage_enabled = false;
 		bool current_depth_draw_enabled = false;
 		bool current_depth_test_enabled = false;
 		bool current_scissor_test_enabled = false;
@@ -554,6 +560,9 @@ private:
 		void reset_gl_state() {
 			glDisable(GL_BLEND);
 			current_blend_enabled = false;
+
+			glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+			current_alpha_to_coverage_enabled = false;
 
 			glDisable(GL_SCISSOR_TEST);
 			current_scissor_test_enabled = false;
@@ -603,6 +612,17 @@ private:
 					glDisable(GL_BLEND);
 				}
 				current_blend_enabled = p_enabled;
+			}
+		}
+
+		void enable_gl_alpha_to_coverage(bool p_enabled) {
+			if (current_alpha_to_coverage_enabled != p_enabled) {
+				if (p_enabled) {
+					glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+				} else {
+					glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+				}
+				current_alpha_to_coverage_enabled = p_enabled;
 			}
 		}
 

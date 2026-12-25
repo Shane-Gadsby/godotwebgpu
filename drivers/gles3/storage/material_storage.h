@@ -253,8 +253,7 @@ struct SceneShaderData : public ShaderData {
 		BLEND_MODE_ADD,
 		BLEND_MODE_SUB,
 		BLEND_MODE_MUL,
-		BLEND_MODE_PREMULT_ALPHA,
-		BLEND_MODE_ALPHA_TO_COVERAGE
+		BLEND_MODE_PREMULT_ALPHA
 	};
 
 	enum DepthDraw {
@@ -319,6 +318,7 @@ struct SceneShaderData : public ShaderData {
 	bool uses_point_size;
 	bool uses_alpha;
 	bool uses_alpha_clip;
+	bool uses_alpha_antialiasing;
 	bool uses_blend_alpha;
 	bool uses_depth_prepass_alpha;
 	bool uses_discard;
