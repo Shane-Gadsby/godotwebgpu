@@ -3133,7 +3133,9 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			finish.monitoring = p_camera_data->monitoring;
 			finish.time = time;
 			if (GLES3::CameraFinish::is_active(finish)) {
-				camera_finish->process(rb->render_target, finish);
+				camera_finish->process(rb->render_target, finish, rb->camera_finish_buffers);
+			} else {
+				rb->camera_finish_buffers.unref();
 			}
 		}
 
@@ -3175,7 +3177,7 @@ void RasterizerSceneGLES3::_render_light_shafts(const RenderDataGLES3 *p_render_
 		if (!light_shafts) {
 			light_shafts = memnew(GLES3::LightShafts);
 		}
-		GLuint shafts = light_shafts->process(params);
+		GLuint shafts = light_shafts->process(params, rb->light_shafts_buffers);
 		if (shafts != 0) {
 			const float scale = settings.intensity * params.sun.fade / light_shafts->get_encode_scale();
 			GLES3::PostEffects::get_singleton()->set_light_shafts(shafts, Color(settings.tint.r * scale, settings.tint.g * scale, settings.tint.b * scale));
@@ -3226,6 +3228,8 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 		srgb_white = 1.055 * Math::pow(srgb_white, 1.0f / 2.4f) - 0.055;
 
 		rb->check_glow_buffers();
+	} else {
+		rb->clear_glow_buffers();
 	}
 
 	// Check if we want and can have SSAO.
@@ -3317,6 +3321,20 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 		}
 	}
 
+	// Who reads depth after the 3D passes: SSAO and light shafts from the internal buffer, and XR from the render target
+	// when it provides the depth texture. Nobody else, so it is neither resolved nor copied otherwise.
+	const bool rt_depth_read = texture_storage->render_target_get_override_depth(render_target).is_valid();
+	bool shafts_enabled = false;
+	if (view_count == 1 && p_render_data->environment.is_valid()) {
+		const RendererEnvironmentStorage::LightShafts shafts = environment_get_light_shafts(p_render_data->environment);
+		shafts_enabled = shafts.enabled && shafts.intensity > 0.0f;
+	}
+	if (!shafts_enabled) {
+		rb->light_shafts_buffers.unref(); // Here: with every effect off, no internal buffer and so no shafts pass.
+	}
+	const bool internal_depth_read = rt_depth_read || ssao_enabled || shafts_enabled;
+	const bool resolve_depth = fbo_int != 0 ? internal_depth_read : rt_depth_read;
+
 	if (view_count == 1) {
 		// Resolve if needed.
 		if (fbo_msaa_3d != 0 && msaa3d_needs_resolve) {
@@ -3329,7 +3347,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 			} else {
 				glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_rt);
 			}
-			glBlitFramebuffer(0, 0, internal_size.x, internal_size.y, 0, 0, internal_size.x, internal_size.y, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+			glBlitFramebuffer(0, 0, internal_size.x, internal_size.y, 0, 0, internal_size.x, internal_size.y, GL_COLOR_BUFFER_BIT | (resolve_depth ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
 		}
 
 		// Rendered to intermediate buffer, must copy to our render target
@@ -3363,10 +3381,12 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 					internal_size, p_render_data->luminance_multiplier, glow_buffers, glow_intensity,
 					srgb_white, 0, false, bcs_spec_constants, p_render_data->render_buffers->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
 
-			// Copy depth buffer
-			glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_int);
-			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_rt);
-			glBlitFramebuffer(0, 0, internal_size.x, internal_size.y, 0, 0, target_size.x, target_size.y, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+			if (rt_depth_read) {
+				// Copy depth buffer
+				glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_int);
+				glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_rt);
+				glBlitFramebuffer(0, 0, internal_size.x, internal_size.y, 0, 0, target_size.x, target_size.y, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+			}
 		}
 
 		glBindFramebuffer(GL_FRAMEBUFFER, fbo_rt);
@@ -3395,10 +3415,12 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 
 			for (uint32_t v = 0; v < view_count; v++) {
 				glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, read_color, 0, v);
-				glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, read_depth, 0, v);
 				glFramebufferTextureLayer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, write_color, 0, v);
-				glFramebufferTextureLayer(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, write_depth, 0, v);
-				glBlitFramebuffer(0, 0, internal_size.x, internal_size.y, 0, 0, internal_size.x, internal_size.y, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT, GL_NEAREST);
+				if (resolve_depth) {
+					glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, read_depth, 0, v);
+					glFramebufferTextureLayer(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, write_depth, 0, v);
+				}
+				glBlitFramebuffer(0, 0, internal_size.x, internal_size.y, 0, 0, internal_size.x, internal_size.y, GL_COLOR_BUFFER_BIT | (resolve_depth ? GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT : 0), GL_NEAREST);
 			}
 		}
 
@@ -3444,7 +3466,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 			glBindFramebuffer(GL_READ_FRAMEBUFFER, fbos[0]);
 			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbos[1]);
 
-			for (uint32_t v = 0; v < view_count; v++) {
+			for (uint32_t v = 0; v < view_count && rt_depth_read; v++) {
 				glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, read_depth, 0, v);
 				glFramebufferTextureLayer(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, write_depth, 0, v);
 

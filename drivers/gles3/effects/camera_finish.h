@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/effects/scratch_buffers.h"
 #include "drivers/gles3/shaders/effects/camera_finish.glsl.gen.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/storage/camera_attributes_storage.h"
@@ -49,14 +50,6 @@ private:
 
 	GLuint screen_triangle = 0;
 	GLuint screen_triangle_array = 0;
-
-	// Two scratch copies of the render target, ping-ponged by the passes.
-	GLuint scratch_textures[2] = { 0, 0 };
-	GLuint scratch_fbos[2] = { 0, 0 };
-	Size2i scratch_size;
-	GLuint scratch_internal_format = 0;
-
-	void _free_scratch();
 
 	// Camera3D.get_monitoring_clean_texture(): the image before the overlays, copied per camera while it asks
 	// (RendererRD::CameraFinish has the same).
@@ -84,7 +77,8 @@ public:
 		return p_settings.camera.noise_reduction || p_settings.camera.sharpening || p_settings.monitoring.zebras || p_settings.monitoring.zebras_second || p_settings.monitoring.focus_peaking || p_settings.monitoring.false_color || p_settings.monitoring.clean_texture.is_valid();
 	}
 
-	void process(RID p_render_target, const Settings &p_settings);
+	// r_scratch: two copies of the render target, ping-ponged by the passes (the viewport's, see ScratchBuffers).
+	void process(RID p_render_target, const Settings &p_settings, Ref<ScratchBuffers> &r_scratch);
 	// Frees a camera's clean frame (the camera was freed, or stopped asking for it).
 	void free_camera_clean_frame(RID p_camera);
 
