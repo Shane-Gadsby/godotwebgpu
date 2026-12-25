@@ -2399,7 +2399,9 @@ void RasterizerSceneGLES3::_render_shadow_multi_draws(uint64_t p_spec_constants,
 		batch.clear();
 	}
 
-	glBindVertexArray(0);
+	if (bound) {
+		glBindVertexArray(0);
+	}
 #endif // WEB_ENABLED
 
 	// Only the batches that were not drawn still hold anything.
