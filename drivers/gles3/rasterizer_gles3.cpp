@@ -124,6 +124,7 @@ void RasterizerGLES3::begin_frame(double frame_step) {
 void RasterizerGLES3::end_frame(bool p_swap_buffers) {
 	GLES3::Utilities *utils = GLES3::Utilities::get_singleton();
 	utils->capture_timestamps_end();
+	ShaderGLES3::flush_shader_cache();
 }
 
 void RasterizerGLES3::gl_end_frame(bool p_swap_buffers) {

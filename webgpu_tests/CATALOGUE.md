@@ -50,6 +50,9 @@ OUT=<scratch folder> webgpu_tests/web_renderer_modes/run.sh [--skip-export] [--o
 # KHR_parallel_shader_compile; needs the editor and the WebGL release template):
 OUT=<scratch> webgpu_tests/web_shader_warmup/run.sh
 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants on,on_extra --runs 1 --expect-parallel
+# What building a program costs in WebGL calls (task 857: one status query, no comments in the source, shader objects let
+# go, one program for materials that differ only in render state). Counts only, not for timing:
+STATE_VARIANTS=1 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off,on,on_extra --runs 1 --expect-cheap-builds
 
 # Editor drag-and-drop onto every list (arrays, dictionaries, property arrays, Project Settings lists, bus effects):
 # real drags in a windowed editor under Xvfb (headless gives the editor a 2x2 viewport), see tests/editor_drop/README.md:

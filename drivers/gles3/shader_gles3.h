@@ -113,13 +113,28 @@ public:
 			}
 		};
 
-		LocalVector<AHashMap<uint64_t, Specialization>> variants;
+		// The programs built from one piece of code. Versions with the same key (materials that differ only in render
+		// state, which have their own Shader resources) share one set, which goes when its last version lets go.
+		struct Programs {
+			LocalVector<AHashMap<uint64_t, Specialization>> variants;
+			String key;
+			uint32_t users = 0;
+			// The native program cache: the file's name, and whether programs were built since it was last written.
+			String cache_sha1;
+			ShaderGLES3 *cache_owner = nullptr;
+			bool cache_dirty = false;
+		};
+		Programs *programs = nullptr; // Null until the version is first needed (`_acquire_programs()`).
 
 		// Identity of the code this version was built from (`_version_get_key()`), computed on demand. Only compared
 		// between runs by `ShaderWarmupGLES3`, which lists the shader variants a project uses.
 		String key;
 		bool key_valid = false;
 	};
+
+	// Every version's programs, by `_version_get_key()`.
+	HashMap<String, Version::Programs *> shared_programs;
+	Version::Programs *_acquire_programs(Version *p_version);
 
 	void _get_uniform_locations(Version::Specialization &spec, Version *p_version);
 	void _compile_specialization(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization);
@@ -183,13 +198,33 @@ public:
 
 	StageTemplate stage_templates[STAGE_TYPE_MAX];
 
+	// The source of one stage as the pieces `glShaderSource()` takes: what is stored is pointed at, not copied, and
+	// only the few lines that depend on the program are written here.
+	struct SourcePieces {
+		CharString defines;
+		CharString prelude;
+		LocalVector<const char *> strings;
+		LocalVector<GLint> lengths;
+
+		void add(const char *p_string, int p_length) {
+			if (p_length > 0) {
+				strings.push_back(p_string);
+				lengths.push_back(p_length);
+			}
+		}
+		void add(const CharString &p_string) { add(p_string.get_data(), p_string.length()); }
+	};
+	void _get_variant_source(SourcePieces &r_source, uint32_t p_variant, const Version *p_version, StageType p_stage_type, uint64_t p_specialization);
+	// The same source joined into one string, for error messages and `version_get_native_source_code()`.
 	void _build_variant_code(StringBuilder &p_builder, uint32_t p_variant, const Version *p_version, StageType p_stage_type, uint64_t p_specialization);
 
 	void _add_stage(const char *p_code, StageType p_stage_type);
 
 	String _version_get_sha1(Version *p_version) const;
 	bool _load_from_cache(Version *p_version);
-	void _save_to_cache(Version *p_version);
+	void _save_to_cache(Version::Programs *p_programs);
+	void _mark_cache_dirty(Version *p_version);
+	static inline LocalVector<Version::Programs *> dirty_programs;
 
 	const char **uniform_names = nullptr;
 	int uniform_count = 0;
@@ -220,35 +255,36 @@ protected:
 		Version *version = version_owner.get_or_null(p_version);
 		ERR_FAIL_NULL_V(version, false);
 
-		if (version->variants.is_empty()) {
+		if (!version->programs || version->programs->variants.is_empty()) {
 			_initialize_version(version); //may lack initialization
 		}
+		LocalVector<AHashMap<uint64_t, Version::Specialization>> &variants = version->programs->variants;
 
 		if (record_binds) {
 			_record_bind(version, p_variant, p_specialization);
 		}
 
-		Version::Specialization *spec = version->variants[p_variant].getptr(p_specialization);
+		Version::Specialization *spec = variants[p_variant].getptr(p_specialization);
 		if (!spec) {
 			if (false) {
 				// Queue load this specialization and use defaults in the meantime (TODO)
 
-				spec = version->variants[p_variant].getptr(specialization_default_mask);
+				spec = variants[p_variant].getptr(specialization_default_mask);
 			} else {
 				// Compile on the spot
 				const uint64_t miss_begin = _miss_begin(version, p_variant, p_specialization);
 				Version::Specialization s;
 				_compile_specialization(s, p_variant, version, p_specialization);
 				_miss_end(p_variant, p_specialization, miss_begin);
-				version->variants[p_variant].insert(p_specialization, s);
-				spec = version->variants[p_variant].getptr(p_specialization);
+				variants[p_variant].insert(p_specialization, s);
+				spec = variants[p_variant].getptr(p_specialization);
 				if (shader_cache_dir_valid) {
-					_save_to_cache(version);
+					_mark_cache_dirty(version);
 				}
 			}
 		} else if (spec->build_queued) {
 			// Still queued, wait
-			spec = version->variants[p_variant].getptr(specialization_default_mask);
+			spec = variants[p_variant].getptr(specialization_default_mask);
 			p_specialization = specialization_default_mask;
 		}
 
@@ -284,8 +320,9 @@ protected:
 		ERR_FAIL_INDEX_V(p_which, uniform_count, -1);
 		Version *version = version_owner.get_or_null(p_version);
 		ERR_FAIL_NULL_V(version, -1);
-		ERR_FAIL_INDEX_V(p_variant, int(version->variants.size()), -1);
-		Version::Specialization *spec = version->variants[p_variant].getptr(p_specialization);
+		ERR_FAIL_NULL_V(version->programs, -1);
+		ERR_FAIL_INDEX_V(p_variant, int(version->programs->variants.size()), -1);
+		Version::Specialization *spec = version->programs->variants[p_variant].getptr(p_specialization);
 		ERR_FAIL_NULL_V(spec, -1);
 		if (spec->pending) {
 			_compile_finish(*spec, p_variant, version, p_specialization);
@@ -314,8 +351,9 @@ protected:
 		ERR_FAIL_INDEX_V(p_which, uniform_count, -1);
 		Version *version = version_owner.get_or_null(p_version);
 		ERR_FAIL_NULL_V(version, -1);
-		ERR_FAIL_INDEX_V(p_variant, int(version->variants.size()), -1);
-		Version::Specialization *spec = version->variants[p_variant].getptr(p_specialization);
+		ERR_FAIL_NULL_V(version->programs, -1);
+		ERR_FAIL_INDEX_V(p_variant, int(version->programs->variants.size()), -1);
+		Version::Specialization *spec = version->programs->variants[p_variant].getptr(p_specialization);
 		ERR_FAIL_NULL_V(spec, -1);
 		if (spec->pending) {
 			_compile_finish(*spec, p_variant, version, p_specialization);
@@ -344,6 +382,8 @@ public:
 
 	bool version_free(RID p_version);
 
+	// Writes the program cache files of the versions that built programs since the last call (native builds).
+	static void flush_shader_cache();
 	static void set_shader_cache_dir(const String &p_dir);
 	static void set_shader_cache_save_compressed(bool p_enable);
 	static void set_shader_cache_save_compressed_zstd(bool p_enable);
