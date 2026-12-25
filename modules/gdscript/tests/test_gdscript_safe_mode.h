@@ -1466,6 +1466,28 @@ TEST_CASE("[Modules][GDScript][SafeMode] Compiled scripts are not loaded") {
 	}
 }
 
+TEST_CASE("[Modules][GDScript][SafeMode] Adding one element to a typed container keeps to the size limit") {
+	// These take the fast route: the size is looked at by one instruction in front of the call.
+	const String full = vformat("var a: Array[int] = []\na.resize(%d)\n", GDScriptSafeGuard::MAX_ELEMENTS);
+	const String full_packed = vformat("var a: PackedByteArray = PackedByteArray()\na.resize(%d)\n", GDScriptSafeGuard::MAX_ELEMENTS);
+	for (const String &build : { full, full_packed }) {
+		for (const char *add : { "a.append(1)", "a.push_back(1)", "a.insert(0, 1)", "a.push_front(1)" }) {
+			if (build == full_packed && String(add).contains("push_front")) {
+				continue; // Not a method of a packed array.
+			}
+			const String body = build + add + "\nreturn a.size()";
+			CAPTURE(body);
+			SafeRun safe(_safe_body(body, false), true);
+			REQUIRE(safe.error == OK);
+			CHECK(safe.run().get_type() == Variant::NIL);
+		}
+	}
+	// Up to the limit is fine, and so are locals, members and arguments.
+	SafeRun fine(_safe_body(vformat("var a: Array[int] = []\na.resize(%d)\na.append(1)\nmember.append(2)\nadd(member)\nreturn a.size() + member.size()", GDScriptSafeGuard::MAX_ELEMENTS - 1), false, "var member: Array[int] = []\nfunc add(list: Array[int]):\n\tlist.push_back(3)\n"), true);
+	REQUIRE(fine.error == OK);
+	CHECK(fine.run() == Variant(GDScriptSafeGuard::MAX_ELEMENTS + 2));
+}
+
 // `[1]` held twice by an array, held twice by another, and so on: 2^levels leaves in `levels` small arrays.
 static String _shared_array(const String &p_name, int p_levels) {
 	return vformat("var %s = [1]\nfor i in %d:\n\t%s = [%s, %s]\n", p_name, p_levels, p_name, p_name, p_name);

@@ -322,6 +322,7 @@ public:
 		OPCODE_ASSERT,
 		OPCODE_BREAKPOINT,
 		OPCODE_LINE,
+		OPCODE_SAFE_ROOM, // Safe mode: before a call that adds one element to a container, which must have room.
 		OPCODE_END
 	};
 

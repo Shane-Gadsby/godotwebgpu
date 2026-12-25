@@ -1485,7 +1485,15 @@ void GDScriptByteCodeGenerator::write_call_builtin_type(const Address &p_target,
 	bool is_validated = false;
 
 	// Safe mode: a method of a plain value reaches nothing, a handful of names aside. The type is the static one.
-	const bool safe_proven = safe_offset && GDScriptSafeMode::is_plain_value_type(p_type) && !GDScriptSafeMode::is_denied_value_method(p_method) && !GDScriptSafeMode::is_sized_value_method(p_method);
+	// `append` and its like add one element: on an Array or a packed array, all there is to know is that it has room, which
+	// one instruction in front of the call answers. The call is then the one a normal script makes.
+	const bool safe_one_more = safe_offset && !p_is_static && (p_type == Variant::ARRAY || (p_type >= Variant::PACKED_BYTE_ARRAY && p_type < Variant::VARIANT_MAX)) &&
+			(p_method == SNAME("append") || p_method == SNAME("push_back") || p_method == SNAME("push_front") || p_method == SNAME("insert"));
+	if (safe_one_more) {
+		append_opcode(GDScriptFunction::OPCODE_SAFE_ROOM, true);
+		append(p_base);
+	}
+	const bool safe_proven = safe_offset && GDScriptSafeMode::is_plain_value_type(p_type) && !GDScriptSafeMode::is_denied_value_method(p_method) && (safe_one_more || !GDScriptSafeMode::is_sized_value_method(p_method));
 	// What the compiler said of this call (a signal the script declares): it only counts for a call by name, below.
 	const bool safe_compiler_proven = safe_next_proven;
 	safe_next_proven = false;

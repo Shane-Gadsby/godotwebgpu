@@ -760,6 +760,12 @@ bool GDScriptSafeMode::Entry::_too_deep() {
 	return false;
 }
 
+GDScriptSafeMode::Result GDScriptSafeMode::refuse_size(String &r_error) {
+	r_error = "Safe mode: too much memory (a very large String or array).";
+	_strike();
+	return REFUSE;
+}
+
 GDScriptSafeMode::Result GDScriptSafeMode::out_of_budget(String &r_error) {
 	if (budget.reported) {
 		return STOP;
@@ -1005,9 +1011,7 @@ GDScriptSafeMode::Result _charge(int64_t p_bytes, String &r_error) {
 	}
 	const int64_t limit = GDScriptSafeMode::budget.guard ? GDScriptSafeMode::budget.guard->get_limits().memory_bytes : GDScriptSafeGuard::Limits().memory_bytes;
 	if (p_bytes < 0 || (GDScriptSafeMode::budget.allocated += p_bytes) > limit) {
-		r_error = "Safe mode: too much memory (a very large String or array).";
-		_strike();
-		return GDScriptSafeMode::REFUSE;
+		return GDScriptSafeMode::refuse_size(r_error);
 	}
 	return GDScriptSafeMode::ALLOW;
 }

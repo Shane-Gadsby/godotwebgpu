@@ -185,6 +185,9 @@ public:
 	static Result check_instruction(const GDScript *p_script, int p_opcode, const int *p_code, Variant *const *p_addresses,
 			const StringName *p_names, const GDScriptUtilityFunctions::FunctionPtr *p_gds_utilities, String &r_error);
 
+	// A value past the size limits: REFUSE with the message.
+	static Result refuse_size(String &r_error);
+
 	// The budget ran out: REFUSE with the message the first time, STOP after.
 	static Result out_of_budget(String &r_error);
 

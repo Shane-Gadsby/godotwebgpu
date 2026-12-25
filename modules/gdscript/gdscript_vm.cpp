@@ -419,6 +419,7 @@ void (*type_init_function_table[])(Variant *) = {
 			&&OPCODE_SAFE_CHECK, /* ASSERT */ \
 			&&OPCODE_SAFE_CHECK, /* BREAKPOINT */ \
 			&&OPCODE_SAFE_CHECK, /* LINE */ \
+			&&OPCODE_SAFE_CHECK, /* SAFE_ROOM */ \
 			&&OPCODE_SAFE_CHECK /* END */
 
 #define OPCODES_TABLE \
@@ -592,8 +593,9 @@ void (*type_init_function_table[])(Variant *) = {
 		&&OPCODE_ASSERT, \
 		&&OPCODE_BREAKPOINT, \
 		&&OPCODE_LINE, \
+		&&OPCODE_SAFE_ROOM, \
 		&&OPCODE_END, \
-		GDSCRIPT_REPEAT_170(&&OPCODE_SAFE_CHECK) GDSCRIPT_SAFE_FAST_TABLE \
+		GDSCRIPT_REPEAT_170(&&OPCODE_SAFE_CHECK) && OPCODE_SAFE_CHECK, GDSCRIPT_SAFE_FAST_TABLE \
 	}; \
 	static_assert(std_size(switch_table_ops) == 3 * (OPCODE_END + 1), "Opcodes in jump table aren't the same as opcodes in enum (update the GDSCRIPT_REPEAT_ count and the safe mode list too).");
 
@@ -4460,6 +4462,20 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				const GDScriptSafeMode::Result safe_result = GDScriptSafeMode::out_of_budget(safe_error);
 				SAFE_REFUSE(safe_result, safe_error);
 			}
+
+			// `append` and its like on a container of a known type: the one thing to know is whether it may hold one more.
+			// Its word is the address of the container.
+			OPCODE(OPCODE_SAFE_ROOM) {
+				SAFE_OPERAND(safe_container, ip + 1);
+				const int64_t safe_size = likely(safe_container->get_type() == Variant::ARRAY) ? int64_t(VariantInternal::get_array(safe_container)->size()) : int64_t(safe_container->get_indexed_size());
+				if (unlikely(safe_size >= GDScriptSafeGuard::MAX_ELEMENTS)) {
+					String safe_error;
+					const GDScriptSafeMode::Result safe_result = GDScriptSafeMode::refuse_size(safe_error);
+					SAFE_REFUSE(safe_result, safe_error);
+				}
+				ip += 2;
+			}
+			DISPATCH_OPCODE;
 #undef SAFE_REFUSE
 #undef SAFE_OPERAND
 #undef SAFE_REDISPATCH
