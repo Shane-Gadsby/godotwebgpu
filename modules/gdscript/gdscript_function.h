@@ -322,6 +322,7 @@ public:
 		OPCODE_ASSERT,
 		OPCODE_BREAKPOINT,
 		OPCODE_LINE,
+		OPCODE_SAFE_ROOM, // Safe mode: before a call that adds one element to a container, which must have room.
 		OPCODE_END
 	};
 
@@ -440,7 +441,7 @@ private:
 	const GDScriptUtilityFunctions::FunctionPtr *_gds_utilities_ptr = nullptr;
 	const MethodBind *const *_methods_ptr = nullptr;
 	GDScriptFunction **_lambdas_ptr = nullptr;
-	// Three words for each guard: what it last let through (see `_safe_guard_remembers()`). Atomic: threads may share
+	// Two words for each guard: what it last let through (see `_safe_guard_remembers()`). Atomic: threads may share
 	// a function.
 	SafeNumeric<uint64_t> *_safe_guard_caches_ptr = nullptr;
 	int _safe_guard_caches_count = 0;
@@ -478,7 +479,7 @@ private:
 	} profile;
 #endif
 
-	static bool _safe_guard_remembers(const GDScript *p_script, const Variant *p_base, const SafeNumeric<uint64_t> *p_cache);
+	static bool _safe_guard_remembers(const Variant *p_base, const SafeNumeric<uint64_t> *p_cache);
 	// Error text: for every build, since a safe function runs with the VM's checks in every build.
 
 	String _get_call_error(const String &p_where, const Variant **p_argptrs, int p_argcount, const Variant &p_ret, const Callable::CallError &p_err) const;

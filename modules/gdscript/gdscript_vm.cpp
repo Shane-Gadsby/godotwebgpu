@@ -419,6 +419,7 @@ void (*type_init_function_table[])(Variant *) = {
 			&&OPCODE_SAFE_CHECK, /* ASSERT */ \
 			&&OPCODE_SAFE_CHECK, /* BREAKPOINT */ \
 			&&OPCODE_SAFE_CHECK, /* LINE */ \
+			&&OPCODE_SAFE_CHECK, /* SAFE_ROOM */ \
 			&&OPCODE_SAFE_CHECK /* END */
 
 #define OPCODES_TABLE \
@@ -592,8 +593,9 @@ void (*type_init_function_table[])(Variant *) = {
 		&&OPCODE_ASSERT, \
 		&&OPCODE_BREAKPOINT, \
 		&&OPCODE_LINE, \
+		&&OPCODE_SAFE_ROOM, \
 		&&OPCODE_END, \
-		GDSCRIPT_REPEAT_170(&&OPCODE_SAFE_CHECK) GDSCRIPT_SAFE_FAST_TABLE \
+		GDSCRIPT_REPEAT_170(&&OPCODE_SAFE_CHECK) && OPCODE_SAFE_CHECK, GDSCRIPT_SAFE_FAST_TABLE \
 	}; \
 	static_assert(std_size(switch_table_ops) == 3 * (OPCODE_END + 1), "Opcodes in jump table aren't the same as opcodes in enum (update the GDSCRIPT_REPEAT_ count and the safe mode list too).");
 
@@ -682,9 +684,8 @@ void (*type_init_function_table[])(Variant *) = {
 #define METHOD_CALL_ON_FREED_INSTANCE_ERROR(method_pointer) "Cannot call method '" + (method_pointer)->get_name() + "' on a previously freed instance."
 
 // Safe mode: whether a guard already let this object through (`GDScriptSafeMode::check_guard()` filled `p_cache`).
-// Word 0 is the id of a class of the safe script's own file, any instance of which may; word 1 the id of one object;
-// word 2 the id of a script of the game's, whose objects may if the game handed them in, which is asked each time.
-_FORCE_INLINE_ bool GDScriptFunction::_safe_guard_remembers(const GDScript *p_script, const Variant *p_base, const SafeNumeric<uint64_t> *p_cache) {
+// Word 0 is the id of a class of the safe script's own file, any instance of which may; word 1 the id of one object.
+_FORCE_INLINE_ bool GDScriptFunction::_safe_guard_remembers(const Variant *p_base, const SafeNumeric<uint64_t> *p_cache) {
 	const ObjectID id = VariantInternal::get_object_id(p_base);
 	// A reference keeps its object alive; anything else may have been freed since.
 	Object *object = id.is_ref_counted() ? const_cast<Object *>(*VariantInternal::get_object(p_base)) : ObjectDB::get_instance(id);
@@ -699,12 +700,7 @@ _FORCE_INLINE_ bool GDScriptFunction::_safe_guard_remembers(const GDScript *p_sc
 		return false;
 	}
 	const GDScript *script = static_cast<GDScriptInstance *>(instance)->script.ptr();
-	const uint64_t script_id = uint64_t(script->get_instance_id());
-	if (script_id == p_cache[0].get()) {
-		return true;
-	}
-	// What the script of a handed in object gives was worked out for an object of the script's own engine class.
-	return script_id == p_cache[2].get() && script->native.is_valid() && object->get_class_name() == script->native->get_name() && p_script->safe_mode_is_granted(object);
+	return uint64_t(script->get_instance_id()) == p_cache[0].get();
 }
 
 #ifdef GDSCRIPT_VM_CHECKED
@@ -4416,7 +4412,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				bool safe_known = false;
 				switch (safe_base->get_type()) {
 					case Variant::OBJECT:
-						safe_known = _safe_guard_remembers(_script, safe_base, safe_cache);
+						safe_known = _safe_guard_remembers(safe_base, safe_cache);
 						break;
 					case Variant::CALLABLE:
 						safe_known = (safe_flags & GDScriptSafeMode::GUARD_CALLABLE) != 0;
@@ -4460,6 +4456,20 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				const GDScriptSafeMode::Result safe_result = GDScriptSafeMode::out_of_budget(safe_error);
 				SAFE_REFUSE(safe_result, safe_error);
 			}
+
+			// `append` and its like on a container of a known type: the one thing to know is whether it may hold one more.
+			// Its word is the address of the container.
+			OPCODE(OPCODE_SAFE_ROOM) {
+				SAFE_OPERAND(safe_container, ip + 1);
+				const int64_t safe_size = likely(safe_container->get_type() == Variant::ARRAY) ? int64_t(VariantInternal::get_array(safe_container)->size()) : int64_t(safe_container->get_indexed_size());
+				if (unlikely(safe_size >= GDScriptSafeGuard::MAX_ELEMENTS)) {
+					String safe_error;
+					const GDScriptSafeMode::Result safe_result = GDScriptSafeMode::refuse_size(safe_error);
+					SAFE_REFUSE(safe_result, safe_error);
+				}
+				ip += 2;
+			}
+			DISPATCH_OPCODE;
 #undef SAFE_REFUSE
 #undef SAFE_OPERAND
 #undef SAFE_REDISPATCH

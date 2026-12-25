@@ -240,7 +240,7 @@ void GDScriptByteCodeGenerator::append_safe_guard(GDScriptFunction::Opcode p_cod
 	append(flags);
 	append(function->_safe_guard_caches_count);
 	append(p_base);
-	function->_safe_guard_caches_count += 3;
+	function->_safe_guard_caches_count += 2;
 }
 
 // Whether the class a static variable instruction names (a constant) is a class of this file.
@@ -1414,9 +1414,10 @@ void GDScriptByteCodeGenerator::write_call_async(const Address &p_target, const 
 }
 
 void GDScriptByteCodeGenerator::write_call_gdscript_utility(const Address &p_target, const StringName &p_function, const Vector<Address> &p_arguments) {
-	// Safe mode: the function is named in the source, so whether it is on the list is known here.
+	// Safe mode: the function is named in the source, so whether it is on the list is known here. `range` may make a lot
+	// and `convert` may make a RID of an object: their arguments are looked at when they run.
 	append_opcode_and_argcount(GDScriptFunction::OPCODE_CALL_GDSCRIPT_UTILITY, 1 + p_arguments.size(),
-			safe_offset && GDScriptSafeMode::is_allowed_gdscript_utility(p_function) && p_function != SNAME("range"));
+			safe_offset && GDScriptSafeMode::is_allowed_gdscript_utility(p_function) && p_function != SNAME("range") && p_function != SNAME("convert"));
 	GDScriptUtilityFunctions::FunctionPtr gds_function = GDScriptUtilityFunctions::get_function(p_function);
 	for (int i = 0; i < p_arguments.size(); i++) {
 		append(p_arguments[i]);
@@ -1484,7 +1485,15 @@ void GDScriptByteCodeGenerator::write_call_builtin_type(const Address &p_target,
 	bool is_validated = false;
 
 	// Safe mode: a method of a plain value reaches nothing, a handful of names aside. The type is the static one.
-	const bool safe_proven = safe_offset && GDScriptSafeMode::is_plain_value_type(p_type) && !GDScriptSafeMode::is_denied_value_method(p_method) && !GDScriptSafeMode::is_sized_value_method(p_method);
+	// `append` and its like add one element: on an Array or a packed array, all there is to know is that it has room, which
+	// one instruction in front of the call answers. The call is then the one a normal script makes.
+	const bool safe_one_more = safe_offset && !p_is_static && (p_type == Variant::ARRAY || (p_type >= Variant::PACKED_BYTE_ARRAY && p_type < Variant::VARIANT_MAX)) &&
+			(p_method == SNAME("append") || p_method == SNAME("push_back") || p_method == SNAME("push_front") || p_method == SNAME("insert"));
+	if (safe_one_more) {
+		append_opcode(GDScriptFunction::OPCODE_SAFE_ROOM, true);
+		append(p_base);
+	}
+	const bool safe_proven = safe_offset && GDScriptSafeMode::is_plain_value_type(p_type) && !GDScriptSafeMode::is_denied_value_method(p_method) && (safe_one_more || !GDScriptSafeMode::is_sized_value_method(p_method));
 	// What the compiler said of this call (a signal the script declares): it only counts for a call by name, below.
 	const bool safe_compiler_proven = safe_next_proven;
 	safe_next_proven = false;
@@ -1723,8 +1732,10 @@ void GDScriptByteCodeGenerator::write_construct(const Address &p_target, Variant
 		arg_types.push_back(p_arguments[i].type.builtin_type);
 	}
 	// Safe mode: `Object()` is refused, and so are `Callable(object, "name")` and `Signal(object, "name")`, which would
-	// name anything. The type is in the source, so this is known here.
-	const bool safe_proven = safe_offset && p_type != Variant::OBJECT &&
+	// name anything. A typed `Array` or `Dictionary` may be one of RIDs, which is looked at when it runs. The type is in
+	// the source, so this is known here.
+	const bool typed_container = (p_type == Variant::ARRAY && p_arguments.size() == 4) || (p_type == Variant::DICTIONARY && p_arguments.size() == 7);
+	const bool safe_proven = safe_offset && p_type != Variant::OBJECT && !typed_container &&
 			!((p_type == Variant::CALLABLE || p_type == Variant::SIGNAL) && p_arguments.size() > 1);
 	if (all_have_type && (!safe_offset || (safe_proven && GDScriptSafeMode::is_plain_value_type(p_type)))) {
 		int valid_constructor = -1;
