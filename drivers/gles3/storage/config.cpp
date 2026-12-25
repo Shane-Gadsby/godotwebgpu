@@ -89,6 +89,9 @@ Config::Config() {
 	astc_hdr_supported = astc_3d_supported || extensions.has("GL_KHR_texture_compression_astc_hdr");
 	astc_layered_supported = astc_hdr_supported || extensions.has("GL_KHR_texture_compression_astc_sliced_3d");
 	astc_supported = astc_layered_supported || extensions.has("GL_KHR_texture_compression_astc_ldr") || extensions.has("WEBGL_compressed_texture_astc");
+#ifdef WEB_ENABLED
+	astc_hdr_supported = astc_hdr_supported || (astc_supported && godot_webgl2_astc_hdr_supported());
+#endif
 
 	if (RasterizerUtilGLES3::is_gles_over_gl()) {
 		float_texture_supported = true;
@@ -117,6 +120,21 @@ Config::Config() {
 		rgtc_supported = extensions.has("GL_EXT_texture_compression_rgtc") || extensions.has("GL_ARB_texture_compression_rgtc");
 		srgb_framebuffer_supported = extensions.has("GL_EXT_sRGB_write_control");
 		unorm16_texture_supported = extensions.has("GL_EXT_texture_norm16");
+	}
+
+	// R11F_G11F_B10F is filterable everywhere, renderable with EXT_color_buffer_float and no larger than 10 bits a
+	// channel. With only the half float extension, RGBA16F takes twice the memory.
+	if (float_texture_supported) {
+		radiance.internal_format = GL_R11F_G11F_B10F;
+		radiance.format = GL_RGB;
+		radiance.type = GL_FLOAT;
+		radiance.encoded = false;
+	} else if (extensions.has("GL_EXT_color_buffer_half_float")) {
+		radiance.internal_format = GL_RGBA16F;
+		radiance.format = GL_RGBA;
+		radiance.type = GL_HALF_FLOAT;
+		radiance.pixel_size = 8;
+		radiance.encoded = false;
 	}
 
 	glGetIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &max_vertex_texture_image_units);
@@ -161,6 +179,8 @@ Config::Config() {
 	// The browser lists what it supports, but a WebGL extension only works once the context has asked for it.
 	parallel_shader_compile_supported = extensions.has("GL_KHR_parallel_shader_compile") && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "KHR_parallel_shader_compile");
 	multi_draw_supported = extensions.has("WEBGL_multi_draw") && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "WEBGL_multi_draw");
+	gpu_timer_supported = extensions.has("GL_EXT_disjoint_timer_query_webgl2") && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "EXT_disjoint_timer_query_webgl2");
+	print_verbose(vformat("WebGL: GPU timestamps %s.", gpu_timer_supported ? "enabled (EXT_disjoint_timer_query_webgl2)" : "unavailable (no EXT_disjoint_timer_query_webgl2), GPU times read 0"));
 #endif
 
 #ifdef ANDROID_ENABLED

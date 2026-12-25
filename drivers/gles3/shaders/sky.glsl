@@ -11,6 +11,7 @@ USE_INVERTED_Y = true
 APPLY_TONEMAPPING = true
 USE_QUARTER_RES_PASS = false
 USE_HALF_RES_PASS = false
+OUTPUT_LINEAR = false
 
 #[vertex]
 
@@ -35,6 +36,7 @@ void main() {
 #define M_PI 3.14159265359
 
 #include "tonemap_inc.glsl"
+#include "radiance_inc.glsl"
 
 in vec2 uv_interp;
 
@@ -272,6 +274,11 @@ void main() {
 
 #endif // DISABLE_FOG
 
+#if defined(USE_CUBEMAP_PASS) || defined(OUTPUT_LINEAR)
+	// A radiance cubemap or a reflection probe: the light as it is.
+	frag_color.rgb = radiance_encode(color);
+	frag_color.a = alpha;
+#else
 	color *= exposure;
 	color = apply_white_balance(color);
 #ifdef APPLY_TONEMAPPING
@@ -285,4 +292,5 @@ void main() {
 #ifdef USE_DEBANDING
 	frag_color.rgb += interleaved_gradient_noise(gl_FragCoord.xy) * sky_energy_multiplier * luminance_multiplier;
 #endif
+#endif // USE_CUBEMAP_PASS || OUTPUT_LINEAR
 }

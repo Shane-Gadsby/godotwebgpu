@@ -80,10 +80,42 @@ struct Settings {
 void register_project_settings();
 Settings read_settings();
 
+// The positional lights of one canvas, binned over a grid, so that an item tests only the lights near it instead of all of
+// them (task 904). The choice of lights is the same either way.
+class LightGrid {
+public:
+	enum {
+		COLUMNS = 16,
+		ROWS = 9,
+		MIN_LIGHTS = 9, // fewer are all tested
+		MAX_LIGHTS = 256, // lights in one render
+		MASK_WORDS = MAX_LIGHTS / 64,
+	};
+
+	uint32_t tests = 0; // lights tested against items since build()
+
+	// Takes the lights that have a render index, in the order of the list, and bins their rectangles.
+	void build(const RendererCanvasRender::Light *p_lights);
+	bool is_active() const { return count >= MIN_LIGHTS; }
+	// The lights whose rectangle can touch p_rect, in the order of the list. r_lights holds MAX_LIGHTS.
+	uint32_t gather(const Rect2 &p_rect, const RendererCanvasRender::Light **r_lights) const;
+
+private:
+	const RendererCanvasRender::Light *lights[MAX_LIGHTS] = {};
+	uint64_t cells[COLUMNS * ROWS][MASK_WORDS] = {};
+	uint32_t count = 0;
+	uint32_t words = 0;
+	Vector2 origin;
+	Vector2 scale;
+
+	void _cell_range(const Rect2 &p_rect, int &r_x_from, int &r_x_to, int &r_y_from, int &r_y_to) const;
+};
+
 // Which lights, among those that reach the item, it uses. r_render_index holds their indices into the render's light array
 // in the order of the canvas's light list, r_shadow_mask has bit n set when the n-th of them casts a shadow on the item.
 // r_candidates is how many lights reached the item, so r_candidates - the returned count were dropped.
-uint32_t select_item_lights(const RendererCanvasRender::Item *p_item, RendererCanvasRender::Light *p_lights, LightSelection p_selection, uint32_t p_max_lights, uint8_t *r_render_index, uint16_t &r_shadow_mask, uint32_t &r_candidates);
+// With p_grid, built from p_lights, only the lights near the item are tested.
+uint32_t select_item_lights(const RendererCanvasRender::Item *p_item, RendererCanvasRender::Light *p_lights, LightSelection p_selection, uint32_t p_max_lights, uint8_t *r_render_index, uint16_t &r_shadow_mask, uint32_t &r_candidates, LightGrid *p_grid = nullptr);
 
 // Contact-hardening shadows (phase 3, board task 541): a light with SHADOW_FILTER_CONTACT grows its penumbra with the gap between
 // the occluder and the lit surface, from its source size (the light's radius, in the light's local units).

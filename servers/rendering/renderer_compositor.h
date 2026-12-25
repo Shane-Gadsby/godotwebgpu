@@ -80,6 +80,9 @@ public:
 	virtual void begin_frame(double frame_step) = 0;
 	// Time passing on a frame which is not drawn.
 	virtual void advance_time(double p_frame_step) {}
+	// Whether what is drawn from here on is drawn again next frame (a viewport that updates and clears every frame), so a
+	// renderer may leave a draw out until it is ready for it.
+	virtual void set_draws_repeat(bool p_repeat) {}
 
 	virtual void blit_render_targets_to_screen(DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount) = 0;
 

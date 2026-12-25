@@ -116,6 +116,9 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 		GLuint vertex_array = 0;
 		GLuint index_buffer = 0;
 
+		// A new number at each change of the lines above, so that a shadow atlas row drawn from the old ones is drawn again.
+		uint64_t shape_version = 0;
+
 		int sdf_point_count = 0;
 		int sdf_index_count = 0;
 		GLuint sdf_vertex_buffer = 0;
@@ -127,11 +130,41 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 	RID_Owner<OccluderPolygon> occluder_polygon_owner;
 
 	void _update_shadow_atlas();
+	void _free_shadow_atlas();
+
+	// One occluder of a shadow atlas row, as it is drawn (task 902).
+	struct ShadowDraw {
+		uint64_t shape_version = 0;
+		float modelview[6] = {};
+		GLuint vertex_array = 0;
+		int index_count = 0;
+		RSE::CanvasOccluderPolygonCullMode cull_mode = RSE::CANVAS_OCCLUDER_POLYGON_CULL_DISABLED;
+		uint32_t quadrants = 0; // The quarters of a point light's row that the occluder reaches.
+
+		bool operator!=(const ShadowDraw &p_other) const;
+	};
+
+	// Everything a shadow atlas row was last drawn from: the row is drawn again only when some of it differs. Rows are shared
+	// by every viewport, so this belongs to the row and not to a light.
+	struct ShadowRow {
+		bool valid = false;
+		bool directional = false;
+		float range[2] = {}; // Near and far of a point light; half width and depth of a directional one.
+		LocalVector<ShadowDraw> draws;
+	};
 
 	struct {
 		CanvasOcclusionShaderGLES3 shader;
 		RID shader_version;
+		LocalVector<ShadowRow> rows; // As many as the atlas has.
+		LocalVector<ShadowDraw> draws; // Of the row being updated.
+		uint64_t shape_versions = 0;
 	} shadow_render;
+
+	bool _shadow_row_is_current(uint32_t p_row, bool p_directional, float p_range0, float p_range1) const;
+	void _shadow_row_drawn(uint32_t p_row, bool p_directional, float p_range0, float p_range1);
+	ShadowDraw _shadow_draw(const OccluderPolygon &p_polygon, const Transform2D &p_modelview) const;
+	void _shadow_draw_occluder(const ShadowDraw &p_draw, RSE::CanvasOccluderPolygonCullMode &r_cull_mode, CanvasOcclusionShaderGLES3::ShaderVariant p_variant);
 
 	struct LightUniform {
 		float matrix[8]; //light to texture coordinate matrix
@@ -238,12 +271,6 @@ public:
 		GLuint indexed_quad_buffer;
 		GLuint indexed_quad_array;
 
-		GLuint particle_quad_vertices;
-		GLuint particle_quad_array;
-
-		GLuint ninepatch_vertices;
-		GLuint ninepatch_elements;
-
 		RID canvas_shader_default_version;
 
 		uint32_t max_lights_per_render = 256;
@@ -280,6 +307,11 @@ public:
 		uint32_t flags = 0;
 		uint32_t specular_shininess = 0.0;
 		float emission_energy = 1.0;
+
+		// `_prepare_canvas_texture()` has filled the fields above (and `texpixel_size`) from `prepared_tex`.
+		bool texture_prepared = false;
+		RID prepared_tex;
+		Size2 texpixel_size;
 
 		bool lights_disabled = false;
 	};
@@ -318,7 +350,23 @@ public:
 		bool using_directional_lights = false;
 		bool using_contact_shadows = false; // A point light of this frame uses the contact-hardening shadow filter.
 		CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
+		CanvasLighting2D::LightGrid light_grid; // the positional lights of this canvas_render_items(), for light selection
 		bool gi_warned = false; // the Compatibility renderer has no 2D global illumination (task 545): warned once
+
+		// Work counted over one `canvas_render_items()`, printed with `--verbose` (webgpu_tests/gl_canvas_cpu).
+		struct Stats {
+			uint32_t texture_resolves = 0; // canvas textures looked up to record commands
+			uint32_t material_binds = 0;
+			uint32_t map_binds = 0; // normal, specular and emission units bound
+		} stats;
+
+		// Which of the three map units hold the default texture.
+		enum {
+			DEFAULT_NORMAL_BOUND = 1 << 0,
+			DEFAULT_SPECULAR_BOUND = 1 << 1,
+			DEFAULT_EMISSION_BOUND = 1 << 2,
+		};
+		uint32_t default_maps_bound = 0;
 
 		RID current_tex;
 		RSE::CanvasItemTextureFilter current_filter_mode = RSE::CANVAS_ITEM_TEXTURE_FILTER_MAX;
@@ -352,7 +400,8 @@ public:
 	RID light_create() override;
 	void light_set_texture(RID p_rid, RID p_texture) override;
 	void light_set_use_shadow(RID p_rid, bool p_enable) override;
-	void light_update_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_near, float p_far, LightOccluderInstance *p_occluders, const Rect2 &p_light_rect) override;
+	void light_update_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_near, float p_far, LightOccluderInstance *p_occluders, const Rect2 &p_light_rect, float p_filter_reach) override;
+	void light_shadow_reserve(int p_rows) override;
 	void light_update_directional_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_cull_distance, const Rect2 &p_clip_rect, LightOccluderInstance *p_occluders) override;
 
 	void render_sdf(RID p_render_target, LightOccluderInstance *p_occluders) override;
@@ -366,6 +415,10 @@ public:
 
 	void _bind_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat);
 	void _prepare_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat, uint32_t &r_index, Size2 &r_texpixel_size);
+	void _resolve_canvas_texture(RID p_texture, Batch &r_batch);
+	void _print_stats();
+	String last_stats;
+	uint32_t stats_printed = 0;
 
 	void canvas_render_items(RID p_to_render_target, Item *p_item_list, const Color &p_modulate, Light *p_light_list, Light *p_directional_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel, bool &r_sdf_used, RenderingServerTypes::RenderInfo *r_render_info = nullptr) override;
 	// Canvas groups that share their passes (see _plan_canvas_group_run()).
@@ -393,13 +446,25 @@ public:
 	void set_time(double p_time);
 
 	virtual void set_debug_redraw(bool p_enabled, double p_time, const Color &p_color) override {
-		if (p_enabled) {
-			WARN_PRINT_ONCE("Debug CanvasItem Redraw is not available yet when using the Compatibility renderer.");
-		}
+		debug_redraw = p_enabled;
+		debug_redraw_time = p_time;
+		debug_redraw_color = p_color;
 	}
 
-	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override { return 0; }
+	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override {
+		return p_source == RSE::PIPELINE_SOURCE_CANVAS ? ShaderGLES3::compilations[p_source] : 0;
+	}
 
+private:
+	// The "draw redraws" debug option: a tint over the items whose commands changed lately (debug builds).
+	bool debug_redraw = false;
+	double debug_redraw_time = 1.0;
+	Color debug_redraw_color;
+#ifdef DEBUG_ENABLED
+	void _record_redraw_overlay(const Item *p_item, const Transform2D &p_transform, uint32_t &r_index, bool &r_batch_broken);
+#endif
+
+public:
 	static RasterizerCanvasGLES3 *get_singleton();
 	RasterizerCanvasGLES3();
 	~RasterizerCanvasGLES3();

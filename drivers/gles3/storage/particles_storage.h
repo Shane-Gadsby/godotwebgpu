@@ -245,9 +245,6 @@ private:
 
 		Dependency dependency;
 
-		double trail_length = 1.0;
-		bool trails_enabled = false;
-
 		Particles() :
 				update_list(this) {
 			random_seed = Math::rand();

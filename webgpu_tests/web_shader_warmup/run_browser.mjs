@@ -18,6 +18,11 @@
 //                           not bind one, or the page logs a GL error) or, in a variant without warm-up (off, base), when a
 //                           program is linked that no draw ever uses (board task 852). A warm-up list may hold programs the
 //                           run does not reach, so for on and on_extra only the count is printed
+//   [--expect-no-wait]      implies --count-gl; fail (exit 1) when, after the game's first frame, a link status is read
+//                           while the browser says the program is still compiling (board task 853). Passes whose result
+//                           is kept (sky radiance) are listed and allowed
+//   [--expect-compile-ahead] implies --count-gl; fail (exit 1) unless the fixture's late shader (export with
+//                           LATE_SHADER=1) has a program linked at least 8 frames before it is first drawn with
 import { execFileSync, spawn } from 'node:child_process';
 import { createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -45,8 +50,11 @@ if (BROWSER === 'chrome' && ANGLE === 'gl' && existsSync('/proc/driver/nvidia'))
 const EXPECT_PARALLEL = args.includes('--expect-parallel');
 const EXPECT_CHEAP = args.includes('--expect-cheap-builds');
 const EXPECT_BOUND = args.includes('--expect-only-bound');
-const COUNT_GL = EXPECT_CHEAP || EXPECT_BOUND || args.includes('--count-gl');
+const EXPECT_NO_WAIT = args.includes('--expect-no-wait');
+const EXPECT_AHEAD = args.includes('--expect-compile-ahead');
+const COUNT_GL = EXPECT_CHEAP || EXPECT_BOUND || EXPECT_NO_WAIT || EXPECT_AHEAD || args.includes('--count-gl');
 const TIMEOUT_MS = 180000;
+const KEPT_RESULT = /MODE_CUBEMAP|MODE_FILTER_RADIANCE|MODE_CUBE_TO|MODE_GAUSSIAN/;
 // Firefox's WebGL on Xvfb is Mesa's llvmpipe unless these find the card (they do not on every machine).
 const FF_PREFS = { 'webgl.enable-debug-renderer-info': true, ...(process.env.FF_GPU ? { 'gfx.x11-egl.force-enabled': true, 'webgl.force-enabled': true, 'gfx.webrender.all': true, 'webgl.enable-webgl2': true } : {}) };
 const FF_ENV = process.env.FF_GPU ? { MOZ_X11_EGL: '1', MOZ_DISABLE_RDD_SANDBOX: '1', __NV_PRIME_RENDER_OFFLOAD: '1' } : {};
@@ -164,6 +172,8 @@ async function runOnce(variant, record) {
 	const mem = processMemory(roots);
 	const glCounts = COUNT_GL ? await page.evaluate(() => window.__glCounts()) : null;
 	const neverDrawn = COUNT_GL ? await page.evaluate(() => window.__glNeverDrawn()) : null;
+	const glWaits = COUNT_GL ? await page.evaluate(() => window.__glWaits()) : null;
+	const glLate = COUNT_GL ? await page.evaluate(() => window.__glLate()) : null;
 	const gpuAfter = gpuMemoryMiB();
 	const jsHeap = BROWSER === 'chrome' ? await page.evaluate(() => (performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1)).catch(() => -1) : -1;
 	if (video) {
@@ -190,6 +200,8 @@ async function runOnce(variant, record) {
 	if (glCounts) {
 		out.gl = glCounts;
 		out.never_drawn = neverDrawn;
+		out.waits = glWaits.waits;
+		out.late = glLate;
 	}
 	const warmed = lines.map((l) => l.match(/\[ShaderWarmup\] Compiled \d+ shader programs in (\d+) ms/)).find(Boolean);
 	const overlap = lines.map((l) => l.match(/\[ShaderWarmup\] At most (\d+) programs compiling at once; longest hold of the main thread ([\d.]+) ms/)).find(Boolean);
@@ -285,6 +297,36 @@ if (EXPECT_CHEAP) {
 		console.log(`${bad.length ? 'FAIL' : 'PASS'} cheap builds (${o.variant}): ${bad.join('; ') || `${g.linkProgram} programs`}`);
 		if (bad.length) {
 			process.exitCode = 1;
+		}
+	}
+}
+if (EXPECT_NO_WAIT) {
+	for (const o of all) {
+		if (!o.gl || !o.gl.linkProgram || o.error) {
+			console.log(`FAIL no draw waits (${o.variant}): no programs counted`);
+			process.exitCode = 1;
+		} else if (!o.parallel_extension) {
+			console.log(`SKIP no draw waits (${o.variant}): this browser has no KHR_parallel_shader_compile`);
+		} else {
+			// Engine passes whose result is kept (sky radiance, its filter) wait by design.
+			const bad = o.waits.filter((w) => !KEPT_RESULT.test(w.name));
+			console.log(`${bad.length ? 'FAIL' : 'PASS'} no draw waits (${o.variant}): ${bad.length} waits, ${o.waits.length - bad.length} more in passes that must`);
+			if (bad.length) {
+				process.exitCode = 1;
+			}
+		}
+	}
+}
+if (EXPECT_AHEAD) {
+	for (const o of all) {
+		const ahead = (o.late || []).filter((p) => p.drawn >= 0 && p.drawn - p.linked >= 8);
+		if (!o.parallel_extension) {
+			console.log(`SKIP compile ahead (${o.variant}): this browser has no KHR_parallel_shader_compile`);
+		} else {
+			console.log(`${ahead.length ? 'PASS' : 'FAIL'} compile ahead (${o.variant}): ${(o.late || []).map((p) => (p.drawn < 0 ? 'one never drawn with' : `linked ${p.drawn - p.linked} frames before its first draw`)).join(', ') || 'the late shader was never linked'}`);
+			if (!ahead.length) {
+				process.exitCode = 1;
+			}
 		}
 	}
 }

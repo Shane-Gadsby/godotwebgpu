@@ -32,6 +32,46 @@
 		};
 	};
 	const p = WebGL2RenderingContext.prototype;
+	// Waits on a compile (board task 853): a link status asked while the browser says the program is not done. Frames are
+	// counted from the game's first one (its `FIRSTFRAME` line), which is drawn behind the loading screen.
+	let frame = 0;
+	let firstFrame = -1;
+	const tick = () => {
+		frame++;
+		requestAnimationFrame(tick);
+	};
+	requestAnimationFrame(tick);
+	const log = console.log;
+	console.log = function (...args) {
+		if (firstFrame < 0 && String(args[0]).startsWith('FIRSTFRAME')) {
+			firstFrame = frame;
+		}
+		return log.apply(this, args);
+	};
+	const parallel = new WeakSet(); // contexts whose KHR_parallel_shader_compile the game enabled
+	const feedback = new WeakSet(); // programs with transform feedback: simulation, which cannot be left out
+	const waits = []; // { name, frame }: frames after the first
+	const getExtension = p.getExtension;
+	p.getExtension = function (name) {
+		const extension = getExtension.call(this, name);
+		if (extension && name === 'KHR_parallel_shader_compile') {
+			parallel.add(this);
+		}
+		return extension;
+	};
+	const getProgramParameter = p.getProgramParameter;
+	p.getProgramParameter = function (program, name) {
+		if (name === 0x8B82 && parallel.has(this) && getProgramParameter.call(this, program, 0x91B1) === false) {
+			if (firstFrame >= 0 && frame > firstFrame + 1 && !feedback.has(program)) {
+				waits.push({ name: linked.get(program), frame: frame - firstFrame });
+			}
+		}
+		return getProgramParameter.call(this, program, name);
+	};
+	window.__glWaits = () => ({ parallel: firstFrame >= 0, waits });
+	// The programs of the fixture's LATE_SHADER material: the frame each was linked and first drawn with.
+	const late = new Map(); // program -> { linked, drawn }
+	window.__glLate = () => [...late].map(([program, entry]) => ({ ...entry, name: linked.get(program) }));
 	wrap(p, 'createShader', () => c.createShader++);
 	wrap(p, 'deleteShader', (s) => s && c.deleteShader++);
 	wrap(p, 'detachShader', () => c.detachShader++);
@@ -51,9 +91,13 @@
 		list.push(sources.get(shader) || '');
 		attached.set(program, list);
 	});
+	wrap(p, 'transformFeedbackVaryings', (program) => feedback.add(program));
 	wrap(p, 'linkProgram', (program) => {
 		c.linkProgram++;
 		linked.set(program, label(attached.get(program) || []));
+		if ((attached.get(program) || []).some((source) => source.includes('late_shader_mark'))) {
+			late.set(program, { name: linked.get(program), linked: frame, drawn: -1 });
+		}
 		// The same pair of sources linked twice is a program built twice.
 		const key = (attached.get(program) || []).slice().sort().join('\u0000');
 		if (seen.has(key)) {
@@ -83,10 +127,32 @@
 			const program = current.get(this);
 			if (program) {
 				drawn.add(program);
+				const entry = late.get(program);
+				if (entry && entry.drawn < 0) {
+					entry.drawn = frame;
+				}
 			}
 			return real.apply(this, args);
 		};
 	}
+	// Multi-draw calls are on the extension object, not the context (board task 839).
+	const getAnyExtension = p.getExtension;
+	p.getExtension = function (name) {
+		const extension = getAnyExtension.call(this, name);
+		if (name === 'WEBGL_multi_draw' && extension && !extension.__counted) {
+			const gl = this;
+			const real = extension.multiDrawElementsWEBGL;
+			extension.multiDrawElementsWEBGL = function (...args) {
+				const program = current.get(gl);
+				if (program) {
+					drawn.add(program);
+				}
+				return real.apply(this, args);
+			};
+			extension.__counted = true;
+		}
+		return extension;
+	};
 	window.__glNeverDrawn = () => [...linked].filter(([program]) => !drawn.has(program)).map(([, name]) => name);
 	window.__glCounts = () => ({ ...c, liveShaders: c.createShader - c.deleteShader });
 })();

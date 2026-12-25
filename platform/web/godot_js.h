@@ -128,7 +128,6 @@ extern int godot_js_display_fullscreen_request();
 extern int godot_js_display_fullscreen_exit();
 extern void godot_js_display_window_title_set(const char *p_text);
 extern void godot_js_display_window_icon_set(const uint8_t *p_ptr, int p_len);
-extern int godot_js_display_has_webgl(int p_version);
 extern int godot_js_display_power_preference();
 extern int godot_js_display_is_dark_mode();
 
@@ -146,6 +145,7 @@ extern int godot_js_display_cursor_is_locked();
 
 // Display listeners
 extern void godot_js_display_fullscreen_cb(void (*p_callback)(int p_fullscreen));
+extern void godot_js_display_context_lost_cb(void (*p_callback)());
 extern void godot_js_display_window_blur_cb(void (*p_callback)());
 extern void godot_js_display_notification_cb(void (*p_callback)(int p_notification), int p_enter, int p_exit, int p_in, int p_out);
 
