@@ -66,6 +66,10 @@ protected:
 public:
 	// Set on a confined mod's component sheet (view/html_component.cpp): its rules apply inside that component only.
 	StringName confine_tag;
+	// A confined mod's sheet from HtmlMod::add_style_sheets() (task 937): the mod and its component tags. The view sets confine_tag
+	// from these each time it gathers its sheets, as the mod's own pages are not confined.
+	String confine_mod;
+	Vector<StringName> confine_tags;
 
 	~CssStyleSheet();
 	void set_source(const String &p_source);

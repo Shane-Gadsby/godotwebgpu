@@ -731,6 +731,7 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	LocalVector<uint8_t> layer_rank; // Per node: 255 unlayered, 1..254 layers in cascade order (later wins), 0 left for presentational hints.
 	int current_layer = 0;
 	StringName current_confine; // the confine_tag of the sheet being registered
+	HashMap<StringName, Vector<StringName>> confine_groups; // "#mod" -> its component tags (StyleSheetEntry::confine_tags)
 	int layer_base(int p_parent); // p_parent, or for a confined sheet's outermost layers the namespace its names live in
 	int anonymous_layers = 0;
 	LocalVector<ScopeInfo> scopes;

@@ -31,6 +31,7 @@
 #include "html_element.h"
 #include "html_event.h"
 #include "html_mods.h"
+#include "html_mods_sandbox.h"
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
@@ -98,6 +99,16 @@ bool HtmlView::sandbox_allows_call(const Variant &p_receiver, const StringName &
 					}
 				}
 				return true;
+			}
+			// A name starting with `_` is the script's own business: no page names one of its view's, component's or model's (task 937).
+			// (`call("_x")` is the same request on a model the game also lists as an autoload.)
+			if (o == p_instance || o == this || o == get_owner()) {
+				const bool indirect = (p_method == SNAME("call") || p_method == SNAME("callv") || p_method == SNAME("call_deferred")) && p_argc > 0 && p_args[0]->is_string() && p_args[0]->operator String().begins_with("_");
+				if (indirect || String(p_method).begins_with("_")) {
+					ModSandbox::note_refusal(o);
+					r_reason = vformat("'%s' is private: a sandboxed page may not call a method whose name starts with `_` (give the page a method with another name).", indirect ? p_args[0]->operator String() : String(p_method));
+					return false;
+				}
 			}
 			if (_sandbox_call_listed(o, p_method)) {
 				return true; // the game's own allow list (sandbox_allowed_calls)
@@ -452,6 +463,7 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 	if (p_sheet->confine_tag != StringName()) {
 		for (uint32_t i = first_entry; i < sheet_entries.size(); i++) {
 			sheet_entries.write[i].confine_tag = p_sheet->confine_tag; // and what it @imports
+			sheet_entries.write[i].confine_tags = p_sheet->confine_tags;
 		}
 	}
 	if (seen_import && !declared.is_empty()) {

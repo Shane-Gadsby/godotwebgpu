@@ -1095,7 +1095,8 @@ TEST_CASE("[HtmlUI][Mods] a confined mod's style sheets go only into sandboxed v
 		CHECK((width(view) == "77px") == full);
 		view->set_sandbox(true);
 		CHECK(mod->add_style_sheets(view) == OK);
-		CHECK(width(view) == "77px");
+		// A confined mod's sheet leaves the game's elements alone (task 937).
+		CHECK((width(view) == "77px") == full);
 		view->set_sandbox(false);
 		CHECK((width(view) == "77px") == full);
 		memdelete(view);
@@ -1590,6 +1591,80 @@ TEST_CASE("[HtmlUI][Mods] what the game writes inside a granted method is the ga
 	memdelete(view);
 	mod->unload();
 	HtmlUI::ComponentRegistry::unregister("game-930");
+}
+
+TEST_CASE("[HtmlUI][Mods] a confined mod's add_style_sheets() sheets style only what the mod wrote (task 937)") {
+	ScriptingOn scripting;
+	const String dir = TEST_DIR.path_join("mods-937s");
+	write_file(dir.path_join("mod.json"), "{ \"id\": \"mods-937s\", \"api\": 1, \"pages\": { \"main\": \"main.html\" }, \"components\": { \"card\": \"card.html\" }, \"sheets\": [\"theme.css\"] }\n");
+	write_file(dir.path_join("main.html"), "<!DOCTYPE html><body><b id='x'>x</b></body>");
+	write_file(dir.path_join("card.html"), "<b id='own'>mine</b>");
+	write_file(dir.path_join("theme.css"),
+			"b { width: 77px; display: block; }\n"
+			":root, body, #x { color: rgb(1, 2, 3); }\n"
+			"mods-937s-card { padding-top: 5px; margin-top: 9px; }\n");
+	const auto style = [](HtmlView *p_view, const char *p_id, const char *p_property) {
+		p_view->update_now();
+		Ref<HtmlElement> e = any_id(p_view, p_id);
+		REQUIRE(e.is_valid());
+		return String(e->get_computed_style(p_property));
+	};
+	for (const bool full : { true, false }) {
+		CAPTURE(full);
+		HtmlMods::set_default_script_policy(full ? HtmlMods::SCRIPTS_FULL : HtmlMods::SCRIPTS_NONE);
+		Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+		HtmlView *view = make_view();
+		view->set_sandbox(true);
+		view->load_html_string("<!DOCTYPE html><body><mods-937s-card id='c'></mods-937s-card><b id='x'>game</b></body>");
+		CHECK(mod->add_style_sheets(view) == OK);
+		// The mod's own element inside its component.
+		CHECK(style(view, "own", "width") == "77px");
+		// The component's element takes what changes its box only; the game places it.
+		CHECK(style(view, "c", "padding-top") == "5px");
+		CHECK((style(view, "c", "margin-top") == "9px") == full);
+		// The game's elements.
+		CHECK((style(view, "x", "width") == "77px") == full);
+		CHECK((style(view, "x", "color") == "rgb(1, 2, 3)") == full);
+
+		// On the mod's own page everything is the mod's, and the next game page is confined again.
+		mod->load_page(view, "main");
+		CHECK(style(view, "x", "width") == "77px");
+		view->load_html_string("<!DOCTYPE html><body><b id='x'>game</b></body>");
+		CHECK((style(view, "x", "width") == "77px") == full);
+		memdelete(view);
+		mod->unload();
+	}
+}
+
+TEST_CASE("[HtmlUI][Mods] SANDBOXED: a mod's markup cannot call a `_` method, and each try counts against it (task 937)") {
+	ScriptingOn scripting;
+	const String dir = TEST_DIR.path_join("mods-937p");
+	write_file(dir.path_join("mod.json"), "{ \"id\": \"mods-937p\", \"api\": 1, \"scripts\": \"sandboxed\", \"pages\": { \"main\": { \"html\": \"main.html\", \"script\": \"main.gd\" } } }\n");
+	write_file(dir.path_join("main.html"), "<!DOCTYPE html><body><button id='bad' on:click=\"_secret\">x</button><button id='good' on:click=\"open\">y</button><p id='p'>{{ count }}</p></body>");
+	write_file(dir.path_join("main.gd"), "extends RefCounted\n@export var count := 0\nfunc _secret():\n\tcount += 100\nfunc open():\n\t_secret()\n\tcount += 1\n");
+	HtmlMods::set_default_script_policy(HtmlMods::SCRIPTS_SANDBOXED);
+	Ref<HtmlMod> mod = HtmlMods::load_mod(dir);
+	HtmlView *view = make_view();
+	view->set_sandbox(true);
+	ERR_PRINT_OFF;
+	mod->load_page(view, "main");
+	view->update_now();
+	click_id(view, "bad");
+	CHECK(text_of(view, "p") == "0");
+	// Its own script calls its own private methods as before.
+	click_id(view, "good");
+	view->notify_changed("count");
+	view->update_now();
+	CHECK(text_of(view, "p") == "101");
+	CHECK_FALSE(mod->is_disabled());
+	for (int i = 0; i < 25; i++) {
+		click_id(view, "bad");
+	}
+	ERR_PRINT_ON;
+	CHECK(mod->is_disabled());
+	CHECK(mod->get_disabled_reason().contains("refused"));
+	memdelete(view);
+	mod->unload();
 }
 
 } // namespace TestHtmlUIMods
