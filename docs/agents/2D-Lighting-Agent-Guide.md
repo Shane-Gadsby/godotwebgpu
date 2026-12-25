@@ -27,7 +27,8 @@ is stock behavior.
 4. **A canvas item draws at most 15 lights.** More are silently dropped, the weakest first. Check the counter (section 9) in a busy
    scene, then split big sprites and tile maps, or turn on tiled lights.
 5. **Global illumination is a viewport effect, not a light.** It costs the same for one glowing sprite or a hundred. Mark what
-   glows or blocks with `CanvasItem.gi_mode`; `Light2D` nodes and `LightOccluder2D` take no part in it.
+   glows or blocks with `CanvasItem.gi_mode`; a `PointLight2D` bounces only with `gi_contribute`, and `LightOccluder2D`s
+   block the bounce.
 6. **Never make GI or beams a phone default.** GI does nothing on phones unless `rendering/2d/gi/allow_on_mobile` is on, and it
    costs 4.7 to 20.9 ms there (section 8). Author the scene so it reads well without it.
 7. **Do not read the screen back to check a look.** On the web a synchronous `get_image()` of a viewport returns `null`; use
@@ -321,9 +322,13 @@ Half. That is more than a 60 fps game can spare even at Eighth: treat the opt-in
 
 - **One canvas.** Only the last canvas drawn that has marked items is captured. Items on a `CanvasLayer` drawn after it still take
   light but give none. Keep glowing and blocking items on the main canvas.
-- **`Light2D` nodes do not bounce.** A `PointLight2D` lights what its texture reaches and no more. To make a light bounce, put an
-  emitter sprite under it with the light's color in `modulate`.
-- **`LightOccluder2D` does not block GI.** Mark the sprite or tiles `GI_MODE_OCCLUDER` instead.
+- **A light bounces only if `Light2D.gi_contribute` is on** (fork, off by default). Its color, energy, texture and shadows then
+  go into the GI, with no item needed under it, as a source at the middle of its texture (the texture shrunk to a quarter of its
+  size, 4 to 32 px from middle to edge); a bigger or brighter light bounces further. It is not limited by `range_item_cull_mask`; a `BLEND_MODE_SUB` light sends nothing and a `DirectionalLight2D` has no effect.
+- **Every `LightOccluder2D` blocks GI** (enabled, with an `occluder_light_mask` bit), whether or not any light casts shadows from
+  it. `LightOccluder2D.gi_color` (default dark gray) is its surface: alpha is how much it blocks, `occluder_bounce` of the color
+  comes back. Alpha `0` leaves it out of GI. `OccluderPolygon2D.cull_mode` does not apply to GI. Open polygons block as a band
+  two GI pixels wide.
 - Items that clip children (`clip_children` or a clipping parent), sit in a `CanvasGroup` or read the screen texture give and block
   nothing, but still take light.
 - Light stops past the last cascade and comes only from what is on screen: an emitter off screen lights nothing.
@@ -398,6 +403,8 @@ LightingEnvironment2D.volumetric_dust_strength = 0.5
 LightingEnvironment2D.gi_enabled = false
 LightingEnvironment2D.gi_bounce_strength = 1.0
 LightingEnvironment2D.gi_item_mask = 1
+Light2D.gi_contribute = false
+LightOccluder2D.gi_color = Color(0.25, 0.25, 0.25, 1)
 CanvasItem.gi_mode = 0
 CanvasItem.gi_emission_energy = 1.0
 CanvasItem.gi_emit_color = true

@@ -719,6 +719,12 @@ void main() {
 	}
 
 	uint light_count = read_draw_data_flags & 15u; //max 15 lights
+	// The 2D global illumination capture of a light with gi_contribute (board task 592): the one item of the capture that is lit, by
+	// that light alone. Its light count bits hold the gi_mode of an emitter instead, so the count is set here.
+	bool gi_light_capture = sc_use_gi_capture() && sc_use_lighting();
+	if (gi_light_capture) {
+		light_count = 1u;
+	}
 	bool tiled_item = sc_use_tiled_lights() && bool(read_draw_data_flags & INSTANCE_FLAGS_TILED);
 	bool using_light = ((light_count + canvas_data.directional_light_count) > 0 || tiled_item) && sc_use_lighting();
 
@@ -808,6 +814,10 @@ void main() {
 	}
 
 	vec4 base_color = color;
+	if (gi_light_capture) {
+		// What the light adds over black (and over a white surface) is what it sends into the capture.
+		color.rgb = vec3(0.0);
+	}
 
 #ifdef MODE_LIGHT_ONLY
 	float light_only_alpha = 0.0;
