@@ -48,8 +48,8 @@
 //
 // A program is identified by the shader it belongs to (the name of its ShaderGLES3), the key of the code its version
 // was built from (`ShaderGLES3::_version_get_key()`), the variant and the specialization bits. The list also holds
-// that code, so a program of a user shader can be compiled before the game has loaded the shader: it waits in a hidden
-// version, and the real version takes its programs over (`version_set()`) rather than compiling them again.
+// that code, so a program of a user shader can be compiled before the game has loaded the shader: a hidden version
+// holds it, and the real version of the same code shares its programs (`version_set()`) rather than compiling them again.
 class ShaderWarmupGLES3 {
 public:
 	// Recording: every program the run binds (draws with), written by `save_record()`.
@@ -98,7 +98,6 @@ public:
 	static void shader_registered(ShaderGLES3 *p_shader);
 	static void shader_unregistered(ShaderGLES3 *p_shader);
 	static void version_set(ShaderGLES3 *p_shader, ShaderGLES3::Version *p_version);
-	static void version_freed(ShaderGLES3 *p_shader, ShaderGLES3::Version *p_version);
 	// A program compiled on the spot (a miss), for the statistics: `miss_begin()` returns the time to pass on.
 	static uint64_t miss_begin();
 	static void miss_end(ShaderGLES3 *p_shader, uint32_t p_variant, uint64_t p_specialization, uint64_t p_begin);

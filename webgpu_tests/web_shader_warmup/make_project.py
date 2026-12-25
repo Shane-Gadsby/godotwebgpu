@@ -5,6 +5,9 @@ A Compatibility project whose first frames hitch: its main scene declares many t
 (StandardMaterial3D feature sets, custom spatial, canvas item and particle shaders, shadowed lights, 2D light), all hidden.
 main.gd shows one stage every few frames and times every frame. Stage "fog" changes the Environment from code, which no
 scene file declares: only a recording of the run (--gl-shader-record) knows it.
+STATE_VARIANTS=1 in the environment adds a stage of materials that differ only in render state (texture filter, depth
+draw mode), which have their own Shader resources and the same GLSL (board task 857). Off by default: the benchmark's
+program list stays as it was.
 usage: make_project.py <dir>
 """
 
@@ -237,6 +240,24 @@ node("Lit2D", "Node2D", props="visible = false")
 stages.append("Lit2D")
 node("L", "PointLight2D", "Lit2D", "position = Vector2(300, 300)\nshadow_enabled = true\nenergy = 1.0")
 node("R", "ColorRect", "Lit2D", "offset_left = 250\noffset_top = 320\noffset_right = 350\noffset_bottom = 400")
+
+if os.environ.get("STATE_VARIANTS") == "1":
+    stage3d("StateVariants")
+    states = [
+        "texture_filter = 0",
+        "texture_filter = 1",
+        "texture_filter = 2",
+        "texture_filter = 4",
+        "depth_draw_mode = 1",
+    ]
+    for i, body in enumerate(states):
+        m = sub_res("StandardMaterial3D", body + "\nalbedo_color = Color(0.4, 0.9, 0.5, 1)")
+        node(
+            f"M{i}",
+            "MeshInstance3D",
+            "StateVariants",
+            f'transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, {-4 + 1.4 * i}, 3.4, 0)\nmesh = SubResource("{sphere}")\nmaterial_override = SubResource("{m}")',
+        )
 
 tscn = f"[gd_scene load_steps={len(ext) + len(sub) + 1} format=3]\n\n"
 tscn += "\n".join(ext) + "\n\n" + "\n\n".join(sub) + "\n\n" + "\n\n".join(nodes) + "\n"
