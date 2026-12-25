@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/texture_storage.h"
 
 using namespace GLES3;
@@ -131,6 +132,10 @@ void PostEffects::post_copy(
 	bool success = post.shader.version_bind_shader(post.shader_version, mode, flags);
 	if (!success) {
 		return;
+	}
+	if (p_dest_framebuffer != GLES3::TextureStorage::system_fbo) {
+		// Every pixel is written below, so there is nothing to load first.
+		RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 	}
 
 	GLenum texture_target = p_use_multiview ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;

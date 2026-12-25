@@ -1802,6 +1802,8 @@ void RasterizerCanvasGLES3::light_update_shadow(RID p_rid, int p_shadow_index, c
 	}
 
 	glBindVertexArray(0);
+	// The depth only sorted this light's occluders. Each light clears its rows before drawing, so it need not be stored.
+	RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 	glDepthMask(GL_FALSE);
 	glDisable(GL_DEPTH_TEST);
@@ -1910,6 +1912,8 @@ void RasterizerCanvasGLES3::light_update_directional_shadow(RID p_rid, int p_sha
 	cl->shadow.directional_xform = to_shadow * to_light_xform;
 
 	glBindVertexArray(0);
+	// The depth only sorted this light's occluders. Each light clears its rows before drawing, so it need not be stored.
+	RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 	glDepthMask(GL_FALSE);
 	glDisable(GL_DEPTH_TEST);

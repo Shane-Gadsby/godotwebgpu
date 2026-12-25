@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/texture_storage.h"
 
 using namespace GLES3;
@@ -111,6 +112,8 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level 
 		if (!success) {
 			return;
 		}
+		// Each glow pass writes its whole level, so there is nothing to load first.
+		RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 
 		glow.shader.version_set_uniform(GlowShaderGLES3::PIXEL_SIZE, 1.0 / p_glow_buffers[0].size.x, 1.0 / p_glow_buffers[0].size.y, glow.shader_version, GlowShaderGLES3::MODE_FILTER, specialization);
 		glow.shader.version_set_uniform(GlowShaderGLES3::VIEW, float(p_view), glow.shader_version, GlowShaderGLES3::MODE_FILTER, specialization);
@@ -133,6 +136,7 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level 
 		for (int i = 1; i < 4; i++) {
 			glBindFramebuffer(GL_FRAMEBUFFER, p_glow_buffers[i].fbo);
 			glViewport(0, 0, p_glow_buffers[i].size.x, p_glow_buffers[i].size.y);
+			RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 
 			glActiveTexture(GL_TEXTURE0);
 			glBindTexture(GL_TEXTURE_2D, p_glow_buffers[i - 1].color);
@@ -153,6 +157,7 @@ void Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow::Level 
 		for (int i = 2; i >= 0; i--) {
 			glBindFramebuffer(GL_FRAMEBUFFER, p_glow_buffers[i].fbo);
 			glViewport(0, 0, p_glow_buffers[i].size.x, p_glow_buffers[i].size.y);
+			RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 
 			glActiveTexture(GL_TEXTURE0);
 			glBindTexture(GL_TEXTURE_2D, p_glow_buffers[i + 1].color);

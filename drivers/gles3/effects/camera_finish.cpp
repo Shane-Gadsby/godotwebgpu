@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/texture_storage.h"
 #include "drivers/gles3/storage/utilities.h"
 
@@ -184,6 +185,7 @@ void CameraFinish::process(RID p_render_target, const Settings &p_settings, Ref<
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, rt->fbo);
 	glReadBuffer(GL_COLOR_ATTACHMENT0);
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, scratch_fbos[0]);
+	RasterizerUtilGLES3::invalidate_framebuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0); // Written whole by the blit.
 	glBlitFramebuffer(0, 0, size.x, size.y, 0, 0, size.x, size.y, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 
@@ -219,6 +221,8 @@ void CameraFinish::process(RID p_render_target, const Settings &p_settings, Ref<
 		if (!shader.version_bind_shader(shader_version, mode, specialization)) {
 			break;
 		}
+		// Each pass writes the whole image from the scratch copy, so there is nothing to load first.
+		RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, scratch_textures[current]);
 

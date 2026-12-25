@@ -48,4 +48,9 @@ public:
 
 	static void clear_depth(float p_depth);
 	static void clear_stencil(int32_t p_stencil);
+
+	// Tells the GPU that nobody will read these attachments of the framebuffer bound to p_target, so a tile-based GPU need
+	// not store them (after their last reader) or load them (before a pass that writes every pixel). Only a hint: desktop
+	// GPUs ignore it. Attachment enums are the ones for a framebuffer object, not for the default framebuffer.
+	static void invalidate_framebuffer(uint32_t p_target, uint32_t p_attachment, uint32_t p_second_attachment = 0);
 };

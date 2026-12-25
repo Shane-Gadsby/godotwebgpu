@@ -50,3 +50,13 @@ void RasterizerUtilGLES3::clear_depth(float p_depth) {
 void RasterizerUtilGLES3::clear_stencil(int32_t p_stencil) {
 	glClearStencil(p_stencil);
 }
+
+void RasterizerUtilGLES3::invalidate_framebuffer(uint32_t p_target, uint32_t p_attachment, uint32_t p_second_attachment) {
+#ifdef GLAD_ENABLED
+	if (!glInvalidateFramebuffer) { // glad loads it for OpenGL ES only, which is what tile-based GPUs run.
+		return;
+	}
+#endif // GLAD_ENABLED
+	const GLenum attachments[2] = { p_attachment, p_second_attachment };
+	glInvalidateFramebuffer(p_target, p_second_attachment != 0 ? 2 : 1, attachments);
+}

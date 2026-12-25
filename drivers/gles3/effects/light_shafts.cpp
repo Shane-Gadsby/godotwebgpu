@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/config.h"
 #include "drivers/gles3/storage/texture_storage.h"
 #include "drivers/gles3/storage/utilities.h"
@@ -106,6 +107,8 @@ GLuint LightShafts::process(const Parameters &p_params, Ref<ScratchBuffers> &r_b
 		if (!shader.version_bind_shader(shader_version, LightShaftsShaderGLES3::MODE_MASK)) {
 			return 0;
 		}
+		// Each pass writes its whole buffer, so there is nothing to load first.
+		RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, p_params.color);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -137,6 +140,7 @@ GLuint LightShafts::process(const Parameters &p_params, Ref<ScratchBuffers> &r_b
 		if (!shader.version_bind_shader(shader_version, mode)) {
 			return 0;
 		}
+		RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, textures[pass]);
 		shader.version_set_uniform(LightShaftsShaderGLES3::SUN, sun[0], sun[1], sun[2], sun[3], shader_version, mode);
