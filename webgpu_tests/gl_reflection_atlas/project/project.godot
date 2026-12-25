@@ -1,0 +1,18 @@
+; Fixture for run.sh and run_web.mjs: the reflection atlas's memory and pictures (task 886).
+config_version=5
+
+[application]
+
+config/name="gl_reflection_atlas"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=512
+window/size/viewport_height=512
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.web="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true

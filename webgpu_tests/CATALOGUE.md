@@ -116,6 +116,12 @@ webgpu_tests/gl_roughness/run.sh
 # Needs a Vulkan card; ~40 s. OUT=<dir> keeps the pictures, MOBILE=1:
 webgpu_tests/gl_sky_ambient/run.sh
 
+# The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
+# places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
+# rendering of drivers/gles3. ~30 s. OUT=<dir> keeps the pictures. run_web.mjs does the same in a WebGL 2 export, also
+# with the RGBA16F fallback (--template <web zip>).
+webgpu_tests/gl_reflection_atlas/run.sh
+
 # The HTML/CSS language server (--html-language-server) over stdio by a scripted LSP client: every method, bad input, the
 # lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:
 webgpu_tests/html_language_server/run.sh bin/godot.linuxbsd.editor.x86_64
