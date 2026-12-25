@@ -44,14 +44,14 @@ in vec2 uv_interp;
 
 uniform samplerCube radiance; //texunit:-2
 #ifdef USE_CUBEMAP_PASS
-uniform samplerCube half_res; //texunit:-2
-uniform samplerCube quarter_res; //texunit:-3
+uniform samplerCube half_res; //texunit:-3
+uniform samplerCube quarter_res; //texunit:-5
 #elif defined(USE_MULTIVIEW)
-uniform sampler2DArray half_res; //texunit:-2
-uniform sampler2DArray quarter_res; //texunit:-3
+uniform sampler2DArray half_res; //texunit:-3
+uniform sampler2DArray quarter_res; //texunit:-5
 #else
-uniform sampler2D half_res; //texunit:-2
-uniform sampler2D quarter_res; //texunit:-3
+uniform sampler2D half_res; //texunit:-3
+uniform sampler2D quarter_res; //texunit:-5
 #endif
 
 uniform highp sampler2D global_shader_parameters_texture; //texunit:-4
@@ -255,6 +255,19 @@ void main() {
 #CODE : SKY
 	}
 
+#if defined(USE_HALF_RES_PASS) || defined(USE_QUARTER_RES_PASS)
+	// These passes keep COLOR for a later one to read as HALF_RES_COLOR or QUARTER_RES_COLOR, in the form it was
+	// written. The energy and the fog go in here as well as in the pass that reads it, as in the other renderers.
+	bool change_color = sky_energy_multiplier != 1.0 || custom_fog.a > 0.0;
+#if !defined(DISABLE_FOG)
+	change_color = change_color || fog_enabled;
+#endif
+	if (!change_color) {
+		frag_color = vec4(color, alpha);
+		return;
+	}
+#endif
+
 	// Convert to Linear for tonemapping so color matches scene shader better
 	color = srgb_to_linear(color);
 
@@ -274,7 +287,12 @@ void main() {
 
 #endif // DISABLE_FOG
 
-#if defined(USE_CUBEMAP_PASS) || defined(OUTPUT_LINEAR)
+#if defined(USE_HALF_RES_PASS) || defined(USE_QUARTER_RES_PASS)
+	// The exact sRGB curve back, so that dark colors survive the round trip.
+	color = max(color, vec3(0.0));
+	frag_color.rgb = mix(color * 12.92, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), color));
+	frag_color.a = alpha;
+#elif defined(USE_CUBEMAP_PASS) || defined(OUTPUT_LINEAR)
 	// A radiance cubemap or a reflection probe: the light as it is.
 	frag_color.rgb = radiance_encode(color);
 	frag_color.a = alpha;
@@ -292,5 +310,5 @@ void main() {
 #ifdef USE_DEBANDING
 	frag_color.rgb += interleaved_gradient_noise(gl_FragCoord.xy) * sky_energy_multiplier * luminance_multiplier;
 #endif
-#endif // USE_CUBEMAP_PASS || OUTPUT_LINEAR
+#endif
 }

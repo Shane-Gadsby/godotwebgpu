@@ -1000,19 +1000,14 @@ protected:
 	}
 
 	struct Sky {
-		// Screen Buffers
-		GLuint half_res_pass = 0;
-		GLuint half_res_framebuffer = 0;
-		GLuint quarter_res_pass = 0;
-		GLuint quarter_res_framebuffer = 0;
-		Size2i screen_size = Size2i(0, 0);
-
 		// Radiance Cubemap
 		GLuint radiance = 0;
 		GLuint radiance_framebuffer = 0;
 		GLuint raw_radiance = 0;
 		// The spherical harmonics of raw_radiance's ambient light (CubemapFilter::project_irradiance()).
 		GLuint irradiance_sh_buffer = 0;
+		// The half [0] and quarter [1] resolution passes of the radiance cubemap. Made when the shader asks for them.
+		GLuint pass_radiance[2] = {};
 
 		RID material;
 		GLuint uniform_buffer;
@@ -1053,7 +1048,14 @@ protected:
 	void _update_dirty_skys();
 	void _update_sky_radiance(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier);
 	Color _get_plain_background_fog_color(RID p_env, const Color &p_color, float p_bg_energy_multiplier, float p_exposure) const;
-	void _draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_color_adjustments_in_post, bool p_output_linear);
+	// `p_pass_spec` draws the half or quarter resolution pass instead of the sky itself. False if nothing was drawn.
+	bool _draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_color_adjustments_in_post, bool p_output_linear, const Ref<RenderSceneBuffersGLES3> &p_render_buffers, uint64_t p_pass_spec = 0, bool p_hold = false);
+	// The half and quarter resolution passes the sky shader asks for, into the render buffers. False if a shader is still
+	// compiling: the sky then waits for it.
+	bool _draw_sky_passes(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, const Ref<RenderSceneBuffersGLES3> &p_render_buffers, bool p_flip_y);
+	// What HALF_RES_COLOR and QUARTER_RES_COLOR read in a pass. `p_passes` holds the textures of the passes it may read,
+	// 0 for one that has none.
+	void _bind_sky_pass_textures(const GLES3::SkyShaderData *p_shader_data, const GLuint *p_passes, GLenum p_target, GLES3::DefaultGLTexture p_default);
 	void _free_sky_data(Sky *p_sky);
 
 	// Needed for a single argument calls (material and uv2).

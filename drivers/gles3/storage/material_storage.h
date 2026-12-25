@@ -220,6 +220,8 @@ struct SkyShaderData : public ShaderData {
 	bool uses_position;
 	bool uses_half_res;
 	bool uses_quarter_res;
+	bool uses_half_res_color;
+	bool uses_quarter_res_color;
 	bool uses_light;
 
 	virtual void set_code(const String &p_Code);

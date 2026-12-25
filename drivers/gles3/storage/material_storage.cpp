@@ -2937,6 +2937,8 @@ void SkyShaderData::set_code(const String &p_code) {
 	uses_position = false;
 	uses_half_res = false;
 	uses_quarter_res = false;
+	uses_half_res_color = false;
+	uses_quarter_res_color = false;
 	uses_light = false;
 
 	if (code.is_empty()) {
@@ -2952,6 +2954,8 @@ void SkyShaderData::set_code(const String &p_code) {
 	actions.render_mode_flags["use_quarter_res_pass"] = &uses_quarter_res;
 
 	actions.usage_flag_pointers["TIME"] = &uses_time;
+	actions.usage_flag_pointers["HALF_RES_COLOR"] = &uses_half_res_color;
+	actions.usage_flag_pointers["QUARTER_RES_COLOR"] = &uses_quarter_res_color;
 	actions.usage_flag_pointers["POSITION"] = &uses_position;
 	actions.usage_flag_pointers["LIGHT0_ENABLED"] = &uses_light;
 	actions.usage_flag_pointers["LIGHT0_ENERGY"] = &uses_light;
