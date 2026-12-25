@@ -206,4 +206,53 @@ TEST_CASE("[HtmlUI][RareStyle] a background that is only a colour keeps the init
 	CHECK(p.computed("c", "background-position-x") == "0%, 0%");
 }
 
+// Task 932: the predicates layout, hit testing and paint ask of every box look for the record before reading it. Each member that
+// decides one must still be seen.
+TEST_CASE("[HtmlUI][RareStyle] the box predicates see every record member that decides them") {
+	struct Row {
+		const char *css;
+		bool transform, family, hit_special, containing_block, mask, stacking;
+	};
+	const Row rows[] = {
+		{ "", false, false, false, false, false, false },
+		{ "transform:rotate(1deg)", true, true, true, true, false, false },
+		{ "translate:1px", true, true, true, true, false, false },
+		{ "rotate:1deg", true, true, true, true, false, false },
+		{ "scale:2", true, true, true, true, false, false },
+		{ "perspective:100px", false, true, true, true, false, false },
+		{ "transform-style:preserve-3d", false, true, true, true, false, false },
+		{ "backface-visibility:hidden", false, false, true, false, false, false },
+		{ "position:fixed", false, false, true, false, false, false },
+		{ "position:sticky", false, false, true, false, false, false },
+		{ "filter:blur(1px)", false, false, false, true, false, false },
+		{ "backdrop-filter:blur(1px)", false, false, false, true, false, false },
+		{ "will-change:transform", false, false, false, true, false, true },
+		{ "will-change:opacity", false, false, false, false, false, true },
+		{ "mask-image:linear-gradient(red,blue)", false, false, false, false, true, false },
+		// A record there for another of its members decides nothing.
+		{ "transform-origin:0 0", false, false, false, false, false, false },
+		{ "box-decoration-break:clone", false, false, false, false, false, false },
+		{ "mask-repeat:no-repeat", false, false, false, false, false, false },
+		{ "counter-reset:a", false, false, false, false, false, false },
+	};
+	for (const Row &row : rows) {
+		TestHtmlUIStyle::Page p("<div id=a>a</div>", String("#a{") + row.css + "}");
+		const ComputedStyle &s = p.style("a");
+		CHECK_MESSAGE(s.has_transform() == row.transform, row.css);
+		CHECK_MESSAGE(s.has_transform_family() == row.family, row.css);
+		CHECK_MESSAGE(s.hit_special() == row.hit_special, row.css);
+		CHECK_MESSAGE(s.makes_containing_block() == row.containing_block, row.css);
+		CHECK_MESSAGE(s.has_mask() == row.mask, row.css);
+		CHECK_MESSAGE(s.will_change_stacking() == row.stacking, row.css);
+	}
+	// preserve-3d is flat for anything drawn as one picture, whichever record says so.
+	const char *flattening[] = { "filter:blur(1px)", "backdrop-filter:blur(1px)", "clip-path:circle(40%)", "-webkit-box-reflect:below", "mask-image:linear-gradient(red,blue)", "-godot-material:url(res://m.tres)" };
+	TestHtmlUIStyle::Page plain("<div id=a>a</div>", "#a{transform-style:preserve-3d}");
+	CHECK(plain.style("a").used_preserve_3d());
+	for (const char *css : flattening) {
+		TestHtmlUIStyle::Page p("<div id=a>a</div>", String("#a{transform-style:preserve-3d;") + css + "}");
+		CHECK_MESSAGE(!p.style("a").used_preserve_3d(), css);
+	}
+}
+
 } // namespace TestHtmlUIRareStyle
