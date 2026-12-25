@@ -432,6 +432,9 @@ private:
 	void _update_dirty_geometry_instances();
 
 	struct SceneState {
+		// The `object_data` words of the draw being sent, sized for the most lights a draw can have.
+		LocalVector<uint32_t> object_data;
+
 		struct UBO {
 			float projection_matrix[16];
 			float inv_projection_matrix[16];
@@ -861,6 +864,9 @@ private:
 	};
 	HashMap<RID, ColorGradingLUT> color_grading_luts;
 	GLuint _get_color_grading_lut(RID p_environment);
+
+	// Rows of `object_data` before the light indices, see object_data_inc.glsl.
+	static constexpr uint32_t OBJECT_DATA_HEADER_ROWS = 7;
 
 	// Size of the DrawDataBlock array in scene.glsl: 16000 bytes, within the 16384 every driver gives a uniform block.
 	static constexpr uint32_t MULTI_DRAW_MAX_DRAWS = 200;

@@ -267,8 +267,8 @@ struct DrawData {
 	highp vec4 world_row0;
 	highp vec4 world_row1;
 	highp vec4 world_row2;
-	highp vec4 compressed_aabb_position;
-	highp vec4 compressed_aabb_size;
+	highp vec4 aabb_position;
+	highp vec4 aabb_size;
 };
 
 layout(std140) uniform DrawDataBlock { // ubo:17
@@ -388,30 +388,18 @@ struct LightData { // This structure needs to be as packed as possible.
 layout(std140) uniform OmniLightData { // ubo:5
 	LightData omni_lights[MAX_LIGHT_DATA_STRUCTS];
 };
-#ifdef BASE_PASS
-uniform uint omni_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint omni_light_count;
-#endif // BASE_PASS
 #endif // DISABLE_LIGHT_OMNI
 
 #if !defined(DISABLE_LIGHT_SPOT) || defined(ADDITIVE_SPOT)
 layout(std140) uniform SpotLightData { // ubo:6
 	LightData spot_lights[MAX_LIGHT_DATA_STRUCTS];
 };
-#ifdef BASE_PASS
-uniform uint spot_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint spot_light_count;
-#endif // BASE_PASS
 #endif // DISABLE_LIGHT_SPOT
 
 #if !defined(DISABLE_LIGHT_AREA)
 layout(std140) uniform AreaLightData { // ubo:7
 	LightData area_lights[MAX_LIGHT_DATA_STRUCTS];
 };
-#if defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
-uniform uint area_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint area_light_count;
-#endif // defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
 #endif // !defined(DISABLE_LIGHT_AREA)
 
 #endif // !defined(DISABLE_LIGHT_OMNI) || !defined(DISABLE_LIGHT_SPOT) || (!defined(DISABLE_LIGHT_AREA) || defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT) && defined(USE_ADDITIVE_LIGHTING))
@@ -543,18 +531,11 @@ prev_multiview_data_block;
 
 #endif // USE_MULTIVIEW
 
-uniform highp mat4 world_transform;
-uniform highp vec3 compressed_aabb_position;
-uniform highp vec3 compressed_aabb_size;
-uniform highp vec4 uv_scale;
-uniform highp uint instance_offset;
-uniform highp uint layer_mask;
+#include "object_data_inc.glsl"
 
 #if defined(RENDER_MOTION_VECTORS)
 uniform highp mat4 prev_world_transform;
 #endif
-
-uniform highp uint model_flags;
 
 #ifdef RENDER_MATERIAL
 uniform mediump vec2 uv_offset;
@@ -916,14 +897,14 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 
 #ifndef DISABLE_LIGHT_OMNI
 	for (uint i = 0u; i < omni_light_count; i++) {
-		light_process_omni(omni_light_indices[i], vertex_interp, view, normal_interp, roughness,
+		light_process_omni(object_light_index(i), vertex_interp, view, normal_interp, roughness,
 				diffuse_light_interp.rgb, specular_light_interp.rgb);
 	}
 #endif // !DISABLE_LIGHT_OMNI
 
 #ifndef DISABLE_LIGHT_SPOT
 	for (uint i = 0u; i < spot_light_count; i++) {
-		light_process_spot(spot_light_indices[i], vertex_interp, view, normal_interp, roughness,
+		light_process_spot(object_light_index(object_data[6].y + i), vertex_interp, view, normal_interp, roughness,
 				diffuse_light_interp.rgb, specular_light_interp.rgb);
 	}
 #endif // !DISABLE_LIGHT_SPOT
@@ -1020,8 +1001,8 @@ void main() {
 
 	vertex_shader(vertex_angle_attrib,
 #ifdef USE_MULTI_DRAW
-			draw.compressed_aabb_size.xyz,
-			draw.compressed_aabb_position.xyz,
+			draw.aabb_size.xyz,
+			draw.aabb_position.xyz,
 			draw_transform,
 #else
 			compressed_aabb_size,
@@ -1350,10 +1331,7 @@ multiview_data_block;
 #endif
 #endif
 
-uniform highp mat4 world_transform;
-uniform highp uint instance_offset;
-uniform highp uint layer_mask;
-uniform highp uint model_flags;
+#include "object_data_inc.glsl"
 
 #define DIRECTIONAL_LIGHT_ENABLED uint(1 << 0)
 #define DIRECTIONAL_LIGHT_BAKE_STATIC uint(1 << 1)
@@ -1424,20 +1402,12 @@ struct LightData { // This structure needs to be as packed as possible.
 layout(std140) uniform OmniLightData { // ubo:5
 	LightData omni_lights[MAX_LIGHT_DATA_STRUCTS];
 };
-#if defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
-uniform uint omni_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint omni_light_count;
-#endif // defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
 #endif // !defined(DISABLE_LIGHT_OMNI) || defined(ADDITIVE_OMNI)
 
 #if !defined(DISABLE_LIGHT_SPOT) || defined(ADDITIVE_SPOT)
 layout(std140) uniform SpotLightData { // ubo:6
 	LightData spot_lights[MAX_LIGHT_DATA_STRUCTS];
 };
-#if defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
-uniform uint spot_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint spot_light_count;
-#endif // defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
 #endif // !defined(DISABLE_LIGHT_SPOT) || defined(ADDITIVE_SPOT)
 
 #if !defined(DISABLE_LIGHT_AREA)
@@ -1447,10 +1417,6 @@ layout(std140) uniform AreaLightData { // ubo:7
 uniform highp sampler2D ltc_lut1; // texunit:-10
 uniform highp sampler2D ltc_lut2; // texunit:-11
 
-#if defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
-uniform uint area_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint area_light_count;
-#endif // defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
 #endif // !defined(DISABLE_LIGHT_AREA)
 
 #endif // !defined(DISABLE_LIGHT_OMNI) || !defined(DISABLE_LIGHT_SPOT) || !defined(DISABLE_LIGHT_AREA) || defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT)
@@ -3039,7 +3005,7 @@ void main() {
 			break;
 		}
 
-		light_process_omni(omni_light_indices[i], vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
+		light_process_omni(object_light_index(i), vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
@@ -3063,7 +3029,7 @@ void main() {
 			break;
 		}
 
-		light_process_spot(spot_light_indices[i], vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
+		light_process_spot(object_light_index(object_data[6].y + i), vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
@@ -3087,7 +3053,7 @@ void main() {
 			break;
 		}
 
-		light_process_area(area_light_indices[i], vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
+		light_process_area(object_light_index(object_data[6].y + object_data[6].z + i), vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
