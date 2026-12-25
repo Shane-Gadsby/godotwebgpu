@@ -3,7 +3,8 @@ extends Control
 # a Control tree, idle, with one card rewritten per frame, and with every card rewritten. One process measures one
 # implementation at every count, so the cost of the empty scene (count 0) is taken out in the same process.
 #   --impl=html|control  --counts=0,1,10,50,200  --frames=600  --warmup=60
-# Prints "BENCH_RESULT {...}" (on the web also window.BENCH_RESULT): views.n<count>.<state>.{update_us, render_cpu_us, draws},
+# Prints "BENCH_RESULT {...}" (on the web also window.BENCH_RESULT): views.n<count>.<state>.{update_us, render_cpu_us, draws}
+# (states: idle, one, all, and idle2, idle again after the busy ones),
 # views.n<count>.{ready_ms, rss_kb, malloc_kb}, and per_view.<state>_us = (update_us at the largest count - at 0) / that count.
 # update_us is SceneTree.process_frame to RenderingServer.frame_pre_draw: the main thread's work before it draws. It is a mean
 # without the slowest tenth, so work done only every few frames still counts.
@@ -159,6 +160,9 @@ func _run() -> void:
 		out["idle"] = await _measure(cards, 0)
 		out["one"] = await _measure(cards, 1)
 		out["all"] = await _measure(cards, n)
+		# Idle once more, after the two busy states: a first-measured state also pays for whatever is still settling after creation
+		# (on the web that was twice the render CPU of the same idle views later, task 922).
+		out["idle2"] = await _measure(cards, 0)
 		views["n%d" % n] = out
 		printerr("bench: ", cfg.impl, " ", n, " views done")
 		holder.queue_free()
@@ -166,7 +170,7 @@ func _run() -> void:
 	var per_view := {}
 	var most: int = counts.max()
 	if most > 0 and views.has("n0"):
-		for state in ["idle", "one", "all"]:
+		for state in ["idle", "one", "all", "idle2"]:
 			per_view[state + "_us"] = (views["n%d" % most][state].update_us - views.n0[state].update_us) / most
 	var meta := {"impl": cfg.impl, "renderer": RenderingServer.get_current_rendering_method(), "adapter": RenderingServer.get_video_adapter_name(), "debug": OS.is_debug_build()}
 	var text := JSON.stringify({"meta": meta, "per_view": per_view, "views": views})

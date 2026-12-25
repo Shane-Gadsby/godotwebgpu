@@ -198,6 +198,8 @@ public:
 
 	// Hooks.
 	void moved(HtmlView &p_view, BoxId p_box); // the offset changed (HtmlView::_scroll_box_by)
+	bool needs_tick() const { return pan.active || pan.coasting || drag.repeating || !anims.is_empty() || !activities.is_empty(); }
+	void idle(double p_delta) { clock += p_delta; } // a frame the view skipped: tick() would only have moved the clock
 	void tick(HtmlView &p_view, double p_delta);
 	void after_layout(HtmlView &p_view);
 	void node_removed(NodeId p_node);

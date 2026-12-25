@@ -30,8 +30,9 @@ func _process(_delta: float) -> void:
 		_last = now
 	if _written < 0:
 		var dir := DirAccess.open(DIR)
-		# (the file has its name only when it is whole; while it is written it has another)
-		if dir and Array(dir.get_files()).any(func(f: String) -> bool: return f.ends_with(".msdfcache")):
+		# (the file has its name only when it is whole; while it is written it has another, and the part files of the web's split
+		# layout have two extensions)
+		if dir and Array(dir.get_files()).any(func(f: String) -> bool: return f.ends_with(".msdfcache") and f.get_basename().get_extension().is_empty()):
 			_written = maxi(_times_us.size() - 1, 0)
 			if _web:
 				JavaScriptBridge.eval("window.__written&&__written()")

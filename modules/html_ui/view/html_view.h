@@ -333,6 +333,7 @@ private:
 		bool dirty = true;
 		bool edits_only = false;
 		bool collected = false; // load_html_string() has just collected the document's sheets: the first update takes them as they are (task 625)
+		uint32_t changes = 0; // how often the page's <style> and <link> elements, or their text, have changed (task 925)
 		SheetsDirty &operator=(bool p_dirty) {
 			dirty = p_dirty;
 			edits_only = false;
@@ -340,7 +341,12 @@ private:
 			return *this;
 		}
 		operator bool() const { return dirty; }
+		void note_removed() { // a <style> or <link> left the page: the whole job
+			*this = true;
+			changes++;
+		}
 		void note_edit() {
+			changes++;
 			if (!dirty) {
 				dirty = true;
 				edits_only = true;
@@ -991,6 +997,11 @@ private:
 	void _update_once(bool p_force, bool p_measure_only = false);
 	void _measure_min_size_only();
 	void _frame(double p_delta);
+	// Task 922: whether _frame() would do anything this frame. A view with nothing changed and nothing timed skips it (_skip_frame()).
+	bool _needs_frame() const;
+	static void _refresh_images_once();
+	void _skip_frame(double p_delta);
+	uint64_t frames_worked = 0; // frames the view ran in the tree (tests: an idle view adds none)
 	void _apply_scroll_offsets();
 	// Scroll anchoring and -godot-scroll-follow (view/html_view_scroll_keep.cpp, task 638).
 	void _scroll_keep_arm(); // before a layout: the box each scrolled container keeps still
@@ -1184,6 +1195,7 @@ public:
 	bool get_async_image_decode() const { return async_image_decode; }
 	// Pictures this view is still waiting for (tests).
 	int get_pending_image_count() const { return image_waits.size(); }
+	uint64_t get_frames_worked_for_test() const { return frames_worked; }
 	void reload_image(const String &p_url);
 	void set_font_load_delay(double p_seconds);
 	double get_font_load_delay() const { return font_display.get_load_delay(); }
@@ -1797,6 +1809,7 @@ public:
 	void free_detached_elements();
 	// Marks a style/link element change: the sheets are collected again before the next update.
 	void note_node_changed(HtmlUI::NodeId p_node);
+	void note_sheets_inserted(HtmlUI::NodeId p_root); // nodes that came into the page: a <style> or <link> anywhere in them
 	void queue_update();
 	void queue_update_for_dom(); // queue_update() for a write to the DOM (the update that follows has nothing more to find than that)
 	// Whether a mutation made through the API changed anything the sheets depend on.

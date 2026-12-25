@@ -288,6 +288,8 @@ public:
 	uint64_t get_ticks_msec() const;
 
 	virtual bool is_userfs_persistent() const { return true; }
+	// True while a written `user://` file is still being copied to persistent storage (the web's IndexedDB sync).
+	virtual bool is_userfs_sync_pending() const { return false; }
 
 	bool is_stdout_verbose() const;
 	bool is_stdout_debug_enabled() const;

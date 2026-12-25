@@ -4620,12 +4620,43 @@ static bool inside_component(const Dom &p_dom, NodeId p_node, const StringName &
 	return false;
 }
 
+// The picker of a confined mod's <select> (and of any other control it wrote) is in the top layer, outside the component's box, so
+// it is styled by the user agent and the game alone (task 924). Returns the mod's component element when p_node is the picker, inside
+// it, or one of the options it shows, else INVALID_NODE.
+static NodeId confined_picker_box(const Dom &p_dom, NodeId p_node) {
+	static const StringName picker_tag("-godot-pe-picker"), select_tag("select"), option_tag("option"), optgroup_tag("optgroup");
+	if (!p_dom.has_mod_boxes) {
+		return INVALID_NODE;
+	}
+	bool in_picker = false;
+	NodeId box = INVALID_NODE;
+	for (NodeId n = p_node; n != INVALID_NODE; n = p_dom.get(n).parent) {
+		const Node &node = p_dom.get(n);
+		if (!in_picker) {
+			NodeId owner = INVALID_NODE;
+			if (node.internal) {
+				owner = node.tag == picker_tag ? node.parent : INVALID_NODE;
+			} else if ((node.tag == option_tag || node.tag == optgroup_tag) && node.parent != INVALID_NODE && p_dom.get(node.parent).tag == select_tag) {
+				// (A list box shows its options in the page, where the component's box holds them.)
+				const String *size = p_dom.get_attribute(node.parent, SNAME("size"));
+				if (!p_dom.has_attribute(node.parent, SNAME("multiple")) && !(size && size->to_int() > 1)) {
+					owner = node.parent;
+				}
+			}
+			in_picker = owner != INVALID_NODE && p_dom.get(owner).inert; // A control the mod wrote, not one the game slotted in.
+		} else if (node.mod_box) {
+			box = n; // The outermost.
+		}
+	}
+	return box;
+}
+
 // The properties a confined mod's own sheet may set on its component's element (task 829): those that change what is in its box and
 // how big the box is, none that move it, stack it over its neighbours or paint outside it. A list of what is allowed, so a
 // property added later is not until it is put here.
 static bool mod_host_longhand(const char *p_name) {
-	static const char *const exact[] = { "display", "width", "height", "inline-size", "block-size", "box-sizing", "aspect-ratio", "color", "cursor", "opacity", "visibility", "line-height", "letter-spacing", "word-spacing", "white-space", "white-space-collapse", "word-break", "overflow-wrap", "hyphens", "tab-size", "direction", "writing-mode", "vertical-align", "row-gap", "column-gap", "column-count", "column-width", "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis", "align-items", "align-content", "align-self", "justify-items", "justify-content", "justify-self", "quotes", "color-scheme", "accent-color", "caret-color", "user-select", "pointer-events" };
-	static const char *const prefixes[] = { "min-", "max-", "padding", "border", "background", "font", "text-", "overflow-", "grid-template", "grid-auto", "list-style", "column-rule", "scrollbar-" };
+	static const char *const exact[] = { "display", "width", "height", "inline-size", "block-size", "box-sizing", "aspect-ratio", "color", "cursor", "opacity", "visibility", "line-height", "letter-spacing", "word-spacing", "white-space", "white-space-collapse", "word-break", "overflow-wrap", "hyphens", "tab-size", "direction", "writing-mode", "row-gap", "column-gap", "column-count", "column-width", "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis", "align-items", "align-content", "align-self", "justify-items", "justify-content", "justify-self", "quotes", "color-scheme", "accent-color", "caret-color", "user-select", "pointer-events" };
+	static const char *const prefixes[] = { "padding", "border", "background", "font", "text-", "overflow-", "grid-template", "grid-auto", "list-style", "column-rule", "scrollbar-" };
 	for (const char *name : exact) {
 		if (strcmp(p_name, name) == 0) {
 			return true;
@@ -4640,6 +4671,34 @@ static bool mod_host_longhand(const char *p_name) {
 		}
 	}
 	return false;
+}
+
+// The game's max-width and max-height on a confined mod's component element are limits of its border box (task 924): the mod sets
+// no min- or max- size there, and its padding and borders are cut to fit inside the maximum.
+static void hold_mod_box_to_maximum(ComputedStyle &r_style) {
+	const Length *const limits[2] = { &r_style.max_width, &r_style.max_height };
+	if (limits[0]->kind == Length::NONE && limits[1]->kind == Length::NONE) {
+		return;
+	}
+	r_style.box_sizing = BOX_SIZING_BORDER_BOX;
+	static const int sides[2][2] = { { 3, 1 }, { 0, 2 } }; // left and right, top and bottom
+	for (int axis = 0; axis < 2; axis++) {
+		if (limits[axis]->kind == Length::NONE) {
+			continue;
+		}
+		const bool px = limits[axis]->is_fixed() && !limits[axis]->has_percent();
+		for (const int side : sides[axis]) {
+			// A percentage of the slot's width cannot be compared with the maximum here, so it is dropped.
+			if (r_style.padding[side].has_percent()) {
+				r_style.padding[side] = Length::make_px(0.0f);
+			}
+			if (px) {
+				const float half = MAX(limits[axis]->px, 0.0f) * 0.5f;
+				r_style.border_width[side] = MIN(r_style.border_width[side], half);
+				r_style.padding[side].px = MIN(r_style.padding[side].px, half - r_style.border_width[side]);
+			}
+		}
+	}
 }
 
 static bool mod_may_set_on_host(uint16_t p_prop) {
@@ -4671,12 +4730,13 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 	};
 	LocalVector<NativeMatch> native;
 	r_out.starting = p_starting;
+	const bool mod_picker = unlikely(p_dom.has_mod_boxes) && confined_picker_box(p_dom, p_node) != INVALID_NODE;
 	each_match(*this, p_dom, p_node, p_pseudo, p_filter, [&](const IndexedSelector &s, const DeclSet &set, uint32_t p_distance) {
 		if (set.starting && !p_starting) {
 			return;
 		}
 		if (unlikely(set.confine_tag != StringName())) {
-			if (!inside_component(p_dom, p_node, set.confine_tag)) {
+			if (mod_picker || !inside_component(p_dom, p_node, set.confine_tag)) {
 				return; // a confined mod's rule reaching past its component (`:host ~ *`)
 			}
 			if (p_pseudo == PSEUDO_ELEMENT_NONE && p_dom.get(p_node).mod_box) {
@@ -4696,7 +4756,9 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 			consider(r_out, d, &set, s.specificity, false, p_distance);
 		}
 	});
-	if (p_pseudo == PSEUDO_ELEMENT_NONE) {
+	// In a confined mod's picker the mod's `style` and presentational attributes count as little as its sheets (a part the engine
+	// made keeps its own inline style, which is where it is placed).
+	if (p_pseudo == PSEUDO_ELEMENT_NONE && (!mod_picker || p_dom.get(p_node).internal)) {
 		const DeclSet *hints = get_hint_set(p_dom, p_node);
 		if (hints) {
 			for (const ExpandedDecl &d : hints->decls) {
@@ -5120,12 +5182,16 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE && unlikely(p_dom.get(p_node).mod_box)) {
 		// A confined mod's component (task 829): paint and layout containment clip what is in it, hold its `position: fixed` and keep
 		// its z-index inside. An inline box cannot have them, nor can `display: contents` or a part of a table or ruby.
-		if (s.display == DISPLAY_INLINE) {
+		// (A table takes no paint containment and no max-width, so it is not one either, task 924.)
+		if (s.display == DISPLAY_INLINE || s.display == DISPLAY_INLINE_TABLE) {
 			s.display = DISPLAY_INLINE_BLOCK;
-		} else if (s.display == DISPLAY_CONTENTS || (s.display >= DISPLAY_TABLE_ROW_GROUP && s.display != DISPLAY_TABLE_CAPTION)) {
+		} else if (s.display == DISPLAY_CONTENTS || s.display == DISPLAY_TABLE || (s.display >= DISPLAY_TABLE_ROW_GROUP && s.display != DISPLAY_TABLE_CAPTION)) {
 			s.display = DISPLAY_BLOCK;
 		}
 		s.contain |= CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT;
+		hold_mod_box_to_maximum(s);
+	} else if (unlikely(p_dom.has_mod_boxes) && p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE && p_dom.get(p_node).internal && confined_picker_box(p_dom, p_node) != INVALID_NODE && p_dom.get(p_node).tag == SNAME("-godot-pe-picker")) {
+		s.contain |= CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT; // A sandboxed script can still animate() an option.
 	}
 	if (is_root && s.scheme_dark && !cr.winners[CSS_PROP_COLOR].decl) {
 		s.color = Color(1, 1, 1, 1); // the initial `color` is CanvasText, which a dark scheme makes white
@@ -5508,6 +5574,10 @@ void StyleEngine::set_document_base_path(const String &p_path) {
 		impl->index_valid = false;
 		impl->quiet_index_serial = 0;
 	}
+}
+
+bool StyleEngine::has_pending_events() const {
+	return !impl->events.is_empty() || !impl->anim_events.is_empty();
 }
 
 Vector<StyleEvent> StyleEngine::take_events() {
@@ -6554,7 +6624,7 @@ struct StyleUpdate {
 	// A walk went below this element before and left it, and what is below it, on a map its parent has since changed (a subtree no element of
 	// which read what changed was not visited).
 	bool inherits_stale_customs() {
-		return !need && can_skip_customs && !force_below && !(dirty_bits & DIRTY_STYLE) && slot >= 0 && parent_slot >= 0 && inherits_customs_only(child, slot) && result.styles[slot].custom_properties != result.styles[parent_slot].custom_properties && !has_pseudo_styles(child);
+		return !need && can_skip_customs && !(dom.has_mod_boxes && confined_picker_box(dom, child) != INVALID_NODE) && !force_below && !(dirty_bits & DIRTY_STYLE) && slot >= 0 && parent_slot >= 0 && inherits_customs_only(child, slot) && result.styles[slot].custom_properties != result.styles[parent_slot].custom_properties && !has_pseudo_styles(child);
 	}
 
 	void inherit_stale_customs() {
@@ -6566,7 +6636,7 @@ struct StyleUpdate {
 	}
 
 	bool customs_only_applies() {
-		return need && parent_customs_only && !force_below && !(dirty_bits & DIRTY_STYLE) && slot >= 0 && parent_slot >= 0 && I.registered.is_empty() && (result.styles.entry(slot).uses_customs & (CUSTOMS_ANY | parent_customs_bloom)) == 0 && !has_pseudo_styles(child);
+		return need && parent_customs_only && !(dom.has_mod_boxes && confined_picker_box(dom, child) != INVALID_NODE) && !force_below && !(dirty_bits & DIRTY_STYLE) && slot >= 0 && parent_slot >= 0 && I.registered.is_empty() && (result.styles.entry(slot).uses_customs & (CUSTOMS_ANY | parent_customs_bloom)) == 0 && !has_pseudo_styles(child);
 	}
 
 	// The element reads no custom property and its cascade is unchanged: its style differs from before only by the map of custom properties it
@@ -6648,6 +6718,16 @@ struct StyleUpdate {
 		kw = 3;
 		share_key = 0;
 		shareable = parent_style && !I.has_attr_function && !(dom.get(child).state & STATE_TOP_LAYER) && !dom.get(child).mod_box && dom.get(child).tag != body_tag(); // its position is forced; a body has no sibling to share with (task 738: its donor was a second 6 KB copy)
+		if (unlikely(dom.has_mod_boxes) && parent_style && dom.get(child).internal && dom.get(child).tag == SNAME("-godot-pe-picker")) {
+			// A confined mod's picker inherits what the component's own slot does, not what the mod set on its control (task 924).
+			const NodeId box = confined_picker_box(dom, child);
+			const int game_slot = box == INVALID_NODE ? -1 : dom.get(dom.get(box).parent).style_index;
+			if (game_slot >= 0) {
+				parent_style = &result.styles[game_slot];
+				parent_kw = (int)result.styles.entry(game_slot).keyword;
+				shareable = false;
+			}
+		}
 		if (parent_style && dom.get(parent_node).tag == SNAME("select") && !dom.get(parent_node).internal) {
 			static const StringName option_tag("option"), optgroup_tag("optgroup");
 			const StringName &ct = dom.get(child).tag;
@@ -6661,9 +6741,18 @@ struct StyleUpdate {
 					for (NodeId pk = dom.get(parent_node).first_child; pk != INVALID_NODE; pk = dom.get(pk).next_sibling) {
 						if (dom.get(pk).internal && dom.get(pk).tag == SNAME("-godot-pe-picker")) {
 							CascadeResult picker_cascade;
-							I.collect_matches(dom, pk, PSEUDO_ELEMENT_NONE, &I.filter, picker_cascade, parent_style);
-							I.compute_style(dom, pk, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, picker_cascade, I.picker_parent_style_ref(), I.picker_parent_kw);
-							I.picker_parent_used = I.picker_parent_style_ref().appearance == 2;
+							const ComputedStyle *picker_from = parent_style;
+							int picker_from_kw = parent_kw;
+							const NodeId box = unlikely(dom.has_mod_boxes) ? confined_picker_box(dom, pk) : INVALID_NODE;
+							const int game_slot = box == INVALID_NODE ? -1 : dom.get(dom.get(box).parent).style_index;
+							if (game_slot >= 0) {
+								picker_from = &result.styles[game_slot];
+								picker_from_kw = (int)result.styles.entry(game_slot).keyword;
+							}
+							I.collect_matches(dom, pk, PSEUDO_ELEMENT_NONE, &I.filter, picker_cascade, picker_from);
+							I.compute_style(dom, pk, picker_from, picker_from_kw, PSEUDO_ELEMENT_NONE, picker_cascade, I.picker_parent_style_ref(), I.picker_parent_kw);
+							// (A confined mod's options never inherit from its select.)
+							I.picker_parent_used = box != INVALID_NODE || I.picker_parent_style_ref().appearance == 2;
 							break;
 						}
 					}
@@ -7854,7 +7943,7 @@ void StyleEngine::Impl::end_inline_write(Dom &p_dom, NodeId p_node, bool p_only,
 
 bool StyleEngine::Impl::patch_inline(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, StyleResult &r_result, uint8_t &r_diff) {
 	InlineEntry *e = inline_cache.getptr(p_node);
-	if (!e || e->patched.is_empty() || !inline_entry_current(p_dom, p_node, *e) || has_inherit_keyword || has_attr_function || env.forced_colors || tix().inv_attr.has(SNAME("style")) || anims.getptr(p_node)) {
+	if (!e || e->patched.is_empty() || !inline_entry_current(p_dom, p_node, *e) || (p_dom.has_mod_boxes && confined_picker_box(p_dom, p_node) != INVALID_NODE) || has_inherit_keyword || has_attr_function || env.forced_colors || tix().inv_attr.has(SNAME("style")) || anims.getptr(p_node)) {
 		return false;
 	}
 	{

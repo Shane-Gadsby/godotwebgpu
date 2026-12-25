@@ -59,6 +59,7 @@
 #include "core/os/os.h"
 #include "scene/gui/color_rect.h"
 #include "scene/gui/control_pending_size.h"
+#include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
 #include "scene/theme/theme_db.h"
@@ -615,6 +616,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	style_engine.set_document_base_path(base_path);
 	style_engine.set_quirks_mode(dom.is_quirks_mode());
 	_collect_document_sheets();
+	const uint32_t collected_changes = sheets_dirty.changes;
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		_sync_form_state(n);
 	}
@@ -628,7 +630,9 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	variant_attr_applied = false; // a new document: its own data-theme is the page's again
 	_sync_theme_variant_attribute();
 	sheets_dirty = true;
-	sheets_dirty.collected = true; // (collected above: the first update takes the sheets as they are, and a sheet that is missing is told once)
+	// Collected above, so the first update takes the sheets as they are and a sheet that is missing is told once. Not so when something
+	// since (a component's _ready) added, changed or removed a <style> or <link>: it collects them again.
+	sheets_dirty.collected = sheets_dirty.changes == collected_changes;
 	font_faces_signature = 0; // another page: its faces are registered, whatever they say
 	style_full = true;
 	layout_forced = true;
@@ -712,6 +716,16 @@ void HtmlView::note_node_changed(NodeId p_node) {
 		}
 	}
 	queue_update_for_dom();
+}
+
+void HtmlView::note_sheets_inserted(NodeId p_root) {
+	static const StringName style_tag("style"), link_tag("link");
+	for (NodeId n = p_root; n != INVALID_NODE; n = dom.next_in_tree_order(n, p_root)) {
+		if (dom.get(n).tag == style_tag || dom.get(n).tag == link_tag) {
+			sheets_dirty.note_edit(); // (an element that was not there: the update finds that and collects the sheets again)
+			return;
+		}
+	}
 }
 
 // A write to the DOM asks for an update that nothing else is needed for: when it is all that asked, the writes a pass makes in its step 0
@@ -1503,6 +1517,71 @@ void HtmlView::set_title_tooltips(bool p_enabled) {
 	}
 }
 
+// The pictures belong to every view: they are looked at once a frame, whoever asks first, not by each view (a view that skips its
+// frame still has to hear of one that arrived).
+void HtmlView::_refresh_images_once() {
+	static uint64_t refreshed_frame = UINT64_MAX;
+	const uint64_t frame = Engine::get_singleton()->get_process_frames();
+	if (frame != refreshed_frame) {
+		refreshed_frame = frame;
+		HtmlUI::html_ui_images_refresh();
+		HtmlUI::ImageDecode::tick();
+	}
+}
+
+// Every condition here is something _frame() would act on. A new per-frame job of a view belongs in this list, or it does not run in a
+// view that is otherwise idle. All of it is reads of the view's own state: nothing is walked.
+bool HtmlView::_needs_frame() const {
+	const bool hidden = is_inside_tree() && !is_visible_in_tree();
+	// Something changed and an update is due (a hidden view's waits for it to be shown).
+	if (!hidden && (update_queued || update_serial == 0 || dom.get_version() != seen_version || sheets_dirty || layout_forced || paint_forced || paint_soft || !scrolled_boxes.is_empty() || style_full || (timelines_dirty && style_engine.has_timeline_animations()))) {
+		return true;
+	}
+	// Clocks and timers.
+	if (animating || media.needs_tick() || video_controls.needs_tick() || forms.needs_tick() || pointers.needs_tick() || tooltips.needs_tick() || scroller.needs_tick() || view_transitions.needs_tick() || bindings.needs_tick() || style_engine.has_pending_events()) {
+		return true;
+	}
+	// Input that is held: focus (the caret, the stick, the IME), a pad's button or direction, a modal.
+	if (_alive(focused) || has_focus() || !modals.is_empty() || nav_held || (hold.active && !hold.completed) || !player_focus.is_empty() || (virtual_cursor_enabled && !view_inert)) {
+		return true;
+	}
+	if (rare.is_made()) {
+		if ((rare->touch.inertia && !rare->touch.active) || rare->touch_selection.needs_tick() || rare->drag_drop.needs_tick() || rare->text_fx.needs_tick() || rare->context_menu.paste_field != INVALID_NODE) {
+			return true;
+		}
+	}
+	// What is shared by every view and moved without telling this one.
+	if (HtmlInputDevice::get_serial() != device_serial_seen || !prompt_states.is_empty() || (env_valid && system_env_serial != SystemEnvironment::get_serial())) {
+		return true;
+	}
+	if (!image_waits.is_empty() || image_changed_seen != HtmlUI::ImageDecode::invalidation_serial() || image_serial_seen != HtmlUI::ImageDecode::serial()) {
+		return true;
+	}
+	if (font_release_seen != FontResolver::get_release_serial() || font_display.has_unfinished() || font_display.is_loading()) {
+		return true;
+	}
+	// A popup layer follows the viewport; HDR output is polled; a screen reader and the debug overlays are kept up to date.
+	if (layout_tree.layer_active || hdr_multiplier != 1.0f || hdr_test.active || (is_inside_tree() && get_viewport()->is_using_hdr_2d())) {
+		return true;
+	}
+	if (tooling.redraw || !tooling.flashes.is_empty() || _alive(tooling.selected) || _alive(tooling.hover)) {
+		return true;
+	}
+	if (report_text_overflow && overflow_version != dom.get_version() + (uint64_t)get_size().x * 7919u + (uint64_t)get_size().y) {
+		return true;
+	}
+	return is_inside_tree() && get_tree()->is_accessibility_enabled() && !hidden;
+}
+
+// What a frame with nothing to do still does: the clocks that only count, and the memo of what is under a point (a parent may have
+// moved what is drawn there).
+void HtmlView::_skip_frame(double p_delta) {
+	_hit_changed();
+	ui_sound.clock += p_delta;
+	ui_sound.wall_usec = 0; // (the clock is up to date: a sound asked for between frames adds no time to it)
+	scroller.idle(p_delta);
+}
+
 void HtmlView::_frame(double p_delta) {
 	_hit_changed(); // (animations, scrolling and transforms move content between frames)
 	ui_sound.clock += p_delta;
@@ -2235,7 +2314,6 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_INTERNAL_PROCESS: {
 			_sync_canvas_item_state();
-			media.poll();
 			// The display's answers have no notification for some settings (high contrast): the first view to tick asks, every
 			// view sees the serial move when an answer did.
 			SystemEnvironment::tick(Engine::get_singleton()->get_process_frames());
@@ -2245,7 +2323,17 @@ void HtmlView::_notification(int p_what) {
 			if (!manual_clock) {
 				// A hit-stop freezes the game, not its UI.
 				const double hit_stop = Engine::get_singleton()->get_hit_stop_time_scale();
-				_frame(likely(hit_stop == 1.0) ? get_process_delta_time() : Engine::get_singleton()->get_process_step() * Engine::get_singleton()->get_time_scale());
+				const double delta = likely(hit_stop == 1.0) ? get_process_delta_time() : Engine::get_singleton()->get_process_step() * Engine::get_singleton()->get_time_scale();
+				_refresh_images_once();
+				if (_needs_frame()) {
+					frames_worked++;
+					media.poll();
+					_frame(delta);
+				} else {
+					_skip_frame(delta);
+				}
+			} else {
+				media.poll();
 			}
 		} break;
 		case NOTIFICATION_FOCUS_ENTER: {
@@ -3393,7 +3481,7 @@ void HtmlView::detach_element(NodeId p_node) {
 		}
 		pointers.node_removed(*this, n);
 		if (dom.get(n).tag == style_tag || dom.get(n).tag == link_tag) {
-			sheets_dirty = true;
+			sheets_dirty.note_removed();
 		}
 	}
 	components.subtree_detached(*this, p_node); // `_removed` now; a new script instance and `_ready` when it is put back
