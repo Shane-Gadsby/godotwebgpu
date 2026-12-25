@@ -3009,6 +3009,7 @@ void SceneShaderData::set_code(const String &p_code) {
 
 	unshaded = false;
 	uses_vertex = false;
+	uses_per_draw_builtins = false;
 	uses_position = false;
 	uses_sss = false;
 	uses_transmittance = false;
@@ -3146,6 +3147,17 @@ void SceneShaderData::set_code(const String &p_code) {
 
 	if (version.is_null()) {
 		version = MaterialStorage::get_singleton()->shaders.scene_shader.version_create();
+	}
+
+	// Only the vertex stage of the instancing variant composes the instance transform into the model matrix:
+	// fragment and light code would read the identity that a merged draw leaves in `world_transform`.
+	uses_per_draw_builtins = false;
+	for (const KeyValue<String, String> &E : gen_code.code) {
+		uses_per_draw_builtins = uses_per_draw_builtins || E.value.contains("gl_InstanceID") || (E.key != "vertex" && (E.value.contains("model_matrix") || E.value.contains("model_normal_matrix")));
+	}
+	for (int i = 0; i < ShaderCompiler::STAGE_MAX; i++) {
+		const String &globals = gen_code.stage_globals[i];
+		uses_per_draw_builtins = uses_per_draw_builtins || globals.contains("gl_InstanceID") || (i != ShaderCompiler::STAGE_VERTEX && (globals.contains("model_matrix") || globals.contains("model_normal_matrix")));
 	}
 
 	blend_mode = BlendMode(blend_modei);
