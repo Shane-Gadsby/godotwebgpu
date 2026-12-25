@@ -324,6 +324,7 @@ private:
 		bool dirty = true;
 		bool edits_only = false;
 		bool collected = false; // load_html_string() has just collected the document's sheets: the first update takes them as they are (task 625)
+		uint32_t changes = 0; // how often the page's <style> and <link> elements, or their text, have changed (task 925)
 		SheetsDirty &operator=(bool p_dirty) {
 			dirty = p_dirty;
 			edits_only = false;
@@ -331,7 +332,12 @@ private:
 			return *this;
 		}
 		operator bool() const { return dirty; }
+		void note_removed() { // a <style> or <link> left the page: the whole job
+			*this = true;
+			changes++;
+		}
 		void note_edit() {
+			changes++;
 			if (!dirty) {
 				dirty = true;
 				edits_only = true;
@@ -1773,6 +1779,7 @@ public:
 	void free_detached_elements();
 	// Marks a style/link element change: the sheets are collected again before the next update.
 	void note_node_changed(HtmlUI::NodeId p_node);
+	void note_sheets_inserted(HtmlUI::NodeId p_root); // nodes that came into the page: a <style> or <link> anywhere in them
 	void queue_update();
 	void queue_update_for_dom(); // queue_update() for a write to the DOM (the update that follows has nothing more to find than that)
 	// Whether a mutation made through the API changed anything the sheets depend on.

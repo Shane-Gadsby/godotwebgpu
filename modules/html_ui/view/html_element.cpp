@@ -276,6 +276,7 @@ void HtmlElement::set_inner_html(const String &p_html) {
 	}
 	for (const NodeId n : fresh) {
 		view->dom.append_child(node, n);
+		view->note_sheets_inserted(n);
 	}
 	view->note_node_changed(node);
 	view->components.expand_subtree(*view, node); // components
@@ -317,6 +318,7 @@ void HtmlElement::insert_adjacent_html(const String &p_position, const String &p
 	}
 	for (const NodeId n : fresh) {
 		view->note_node_changed(n);
+		view->note_sheets_inserted(n);
 		if (dom.get(n).type == NODE_ELEMENT) {
 			view->components.expand_subtree(*view, n); // components
 			view->bindings.scan(*view, n); // binding
@@ -651,6 +653,7 @@ void HtmlElement::insert_before(const Ref<HtmlElement> &p_child, const Ref<HtmlE
 	}
 	view->element_attached(p_child->node);
 	view->note_node_changed(p_child->node);
+	view->note_sheets_inserted(p_child->node);
 	view->components.expand_subtree(*view, p_child->node); // components
 	view->bindings.scan(*view, p_child->node); // binding
 }
