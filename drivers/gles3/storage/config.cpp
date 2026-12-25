@@ -157,6 +157,10 @@ Config::Config() {
 	multiview_supported = extensions.has("OCULUS_multiview") || extensions.has("GL_OVR_multiview2") || extensions.has("GL_OVR_multiview");
 #endif
 
+#ifdef WEB_ENABLED
+	multi_draw_supported = extensions.has("WEBGL_multi_draw") && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "WEBGL_multi_draw");
+#endif
+
 #ifdef ANDROID_ENABLED
 	// These are GLES only
 	rt_msaa_supported = extensions.has("GL_EXT_multisampled_render_to_texture");
@@ -168,7 +172,6 @@ Config::Config() {
 	if (parallel_shader_compile_supported) {
 		parallel_shader_compile_supported = emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "KHR_parallel_shader_compile");
 	}
-	multi_draw_supported = extensions.has("WEBGL_multi_draw") && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "WEBGL_multi_draw");
 #endif
 
 	if (multiview_supported) {
