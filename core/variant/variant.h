@@ -151,6 +151,19 @@ public:
 		MAX_RECURSION_DEPTH = 1024,
 	};
 
+	// A limit on this thread's walks of containers (comparing, hashing, printing, ordering and copying them), in
+	// elements: nested containers that share their elements take exponential time to walk. Whoever runs untrusted code
+	// sets `walk_left`; a walk that uses it up gives up and sets `walk_cut`. Unlimited otherwise.
+	static inline thread_local int64_t walk_left = INT64_MAX;
+	static inline thread_local bool walk_cut = false;
+	_FORCE_INLINE_ static bool walk(int64_t p_units) {
+		if (unlikely((walk_left -= p_units) < 0)) {
+			walk_cut = true;
+			return false;
+		}
+		return true;
+	}
+
 private:
 	friend struct _VariantCall;
 	friend class VariantInternal;

@@ -116,6 +116,7 @@ public:
 	String get_user_data_dir(const String &p_user_dir) const override;
 
 	bool is_userfs_persistent() const override;
+	bool is_userfs_sync_pending() const override;
 
 	Error get_entropy(uint8_t *r_buffer, int p_bytes) override;
 

@@ -172,6 +172,7 @@ public:
 	// p_changed: the page changed since the last call (a layout, a dirty node, a forced paint); a tick of the clock alone is not one, and
 	// the boxes are not looked through again for it (the set of roots cannot have changed).
 	const TextFxFrame *sync(HtmlView &p_view, bool p_laid_out, bool p_changed = true);
+	bool needs_tick() const { return !roots.is_empty() || !pending.is_empty(); }
 	void tick(HtmlView &p_view, double p_delta);
 	void flush_events(HtmlView &p_view);
 	void clear();

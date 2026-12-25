@@ -872,7 +872,7 @@ public:
 	// font has made as bytes, and those bytes put back into a font that has made none. Not part of the TextServer interface.
 	String msdf_cache_key(const RID &p_font_rid) const;
 	int64_t msdf_cache_glyph_count(const RID &p_font_rid) const;
-	PackedByteArray msdf_cache_export(const RID &p_font_rid) const;
+	TypedArray<PackedByteArray> msdf_cache_export(const RID &p_font_rid) const;
 	int64_t msdf_cache_import(const RID &p_font_rid, const PackedByteArray &p_data);
 #endif
 

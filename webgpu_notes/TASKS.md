@@ -356,6 +356,18 @@ results were measured on). Playwright cannot drive the user's own Firefox build.
 
 ---
 
+**Since the December 2026 batch (trains 24 to 30), which every session should know** (details in §4 from 4.203):
+
+- **HTML UI sandbox** (`sandbox` off by default): a sandboxed page calls only script-defined methods and the game's `sandbox_allowed_calls`, loads only listed plain file types (`sandbox_file_types`), never through `ResourceLoader`, and dangerous global functions, object arguments and links leaving an allowed root are refused. New call or load paths keep to `sandbox_allows_call()` and `ResourceGate` (tasks 611, 612, 668, 777, 778, 781).
+- **HTML UI rules for new code:** every new `HtmlView` member goes in `view/html_view_pool_members.inc`, few-view fields in `HtmlView::Rare`, rare `ComputedStyle` members in an `HTML_STYLE_RECORDS` record, rare box fields in `Box::rare()` (size and heap bounds are tested by `[HtmlUI][LoadWork]`); `LayoutTree::node_to_box` is a `NodeBoxMap`; a new CSS property goes through `style/properties.json`; author-facing messages go through `HtmlView::report_problem()`; a new screen action of the editor is one `add(...)` line in `HtmlUIEditor::build_commands()`; a new per-frame job is added to `_needs_frame()` (tasks 620, 625, 683, 692 to 706, 729, 742, 922).
+- **HTML UI behaviour:** every script-facing time in `HtmlView`, the engine motion calls and `html_ui/*` settings is in milliseconds (`Timer`, `Tween`, `create_timer()` stay in seconds); deprecated aliases live until 2.0; an opaque covering screen in `HtmlScreenStack` hides those below unless `hide_below: false`; the editor's element tree, Source and Styles are docks and the main screen is only the page; DevTools is on in debug exports only unless `html_ui/devtools/enable_in_release` (tasks 652, 655, 722, 730 to 733).
+- **New settings and build options:** `html_ui/images/web_decode` (on), `html_ui/images/cache_megabytes` 64, `html_ui/limits/max_selector_complexity` 256, SCons `html_ui_tester`, `html_ui_3d`, `html_ui_video_controls`, `html_ui_hyphenation` (all on). 2D occluders block 2D GI by default (tasks 592, 626, 741, 784).
+- **GDScript safe mode (sandboxed mods):** no `RID`, source only (no `.gdc`), compile caps (`GDScriptSafeMode::MAX_*`); container walks are counted by `Variant::walk_left`, so a new recursive walk in `core/variant` counts too (tasks 805, 926; §4.416).
+- **New module `modules/dialogue/`** (own `CLAUDE.md`, guide `docs/agents/Dialogue-Agent-Guide.md`, `--test-case="*[Dialogue]*"`, CLI `--dialogue-check`, `--dialogue-import`); text and graph editing must both stay complete (tasks 757 to 766).
+- **Tests and CI:** run `webgpu_tests/release_preflight.sh` before a pull request to `main` (its variant table copies `linux_builds.yml`); new tiers under `modules/html_ui/tests/` include `gallery`, `pixel_web`, `blur_table`, `component_exit`, `view3d_pixels`, `editor_commands`; a doctest case that makes a Control is tagged `[SceneTree]`; `TEST_CASE_TIMING` for time budgets (tasks 619, 656, 666, 729, 734, 785).
+
+---
+
 ## 2. Outstanding work: most to least critical
 
 **Added 2026-12-12:** §2.92 records the native HTML + CSS UI module (`modules/html_ui`): Chrome geometry parity 288/288, gates G1 and G2 met, G3 met only for incremental edits, and the follow-ups (container queries, MSDF fonts, `@property`, counters, Safari and iOS).
@@ -8423,6 +8435,112 @@ web export.
 10. Not planned for the first release: filters and `backdrop-filter`, 3D transforms, `:has()`, `@layer`, scroll snapping,
     vertical writing modes (the support page lists them).
 
+#### Open after the December 2026 batch (trains 24 to 30)
+
+One line each; the detail is in the §4 entry of the task named.
+
+**Behaviour and features**
+
+- Sandbox: `<video>` path has no test (from task 611)
+- UI editor: unsaved buffer in the real script editor not tried by hand (from task 618)
+- Slim build: accessibility and the module's Lottie files cannot be left out (from task 626)
+- Virtual lists: variable row heights, grids of rows, `bind:move`/`bind:leave`; no interval-backed timing (bq job 889 failed for noise) (from task 631)
+- Popups: a moving view with a popup open relays the whole page each frame; no real OS windows; agent guide "Known cliffs" entry to check (from task 632)
+- No context menu for date, colour or file inputs or `contenteditable`; a menu does not follow page scroll (from task 633)
+- `<ui-tree>`: drag to reorder, cell movement, other row heights, icons; look was waiting on the user (from task 635)
+- Component properties not run against a real Mono build (from task 636)
+- Source editor phases 2 to 6 of `ide-path-2026-12-24` not started (from task 404)
+- Rows and components made after the first update, and handlers naming a receiver (`gm.start()`), are not checked until first run; `part("#buy")` handle awaits a design choice (from task 637).
+- No horizontal scroll anchoring or following, no I-beam cursor, Ctrl+A or cross-iframe selection; mouse drag selection unmeasured on a 5,000-line log (from task 638).
+- Shift+Tab into a view lands on the first element, not the last (from task 640).
+- `on_draw` untried on the web export and untimed; `HtmlDrawContext` lacks mesh, multimesh, MSDF and string outline calls (from task 641).
+- `.cs` component scripts are not found beside their `.html`; the C# exit crash with a registered component is untraced (from task 642).
+- The view's overlay items (text overflow, motion, drag ghosts, touch selection, view transitions) ignore a `light_mask` other than 1 (from task 643).
+- Not built: eyedropper, suggested file name for the save picker, `contenteditable` (from task 644).
+- `LANG_SUPPORT_UNSUPPORTED` rows in `language/lang_docs_data.h` were not all re-probed against the engine (from task 645).
+- Style engine limit messages (`var()` chain, media depth, selector steps) name no page; needs a view pointer in `StyleEngine` (from task 646).
+- `dialogue.gd` in the kit still writes `inner_html` and attaches listeners (from task 647).
+- A component made by `bind:for` can evaluate its template's `bind:attr.*` before its script attaches and warns "On call to 'method':" once (from task 647).
+- API review items not taken up by 650: a per-element `pressed` signal and typed report objects (from task 650).
+- Gallery goldens tried on one GPU only (from task 656).
+- Matrix: Styles and Computed panes answer for the single preview's size, not the clicked cell's (from task 657).
+- Per-player focus does not cover select pickers, context menus or a second keyboard (from task 658).
+- `<video>` under a sandbox has no test, needs the audio server (from task 668).
+- `scene_to_html` leaves `Tree` items, `MenuButton` menus, `GraphEdit` contents, indeterminate `ProgressBar` and slider ticks unconverted (from task 663).
+- DevTools has no panel for the `ModelHistory` domain; a list with step buttons in the editor's HTML UI tab would be next (from task 664).
+- `ch` length is resolved against the fallback font when the web font arrives during the first update (`width: 20ch` 222 px against 252 px) (from task 708).
+- The painter digest differs from a fresh replay for a letter-spacing edit, old patch rule included (from task 713)
+- A state inside `of S` (such as `:hover`) does not restyle earlier siblings for `:nth-last-child` (from task 735)
+- Share the UA index copy each view keeps (about 12 KB), start the ops texture smaller (16 KB minimum), and shrink the 6,160 byte `ComputedStyle` (from task 738; check against task 923, which covers view memory).
+- Move remaining cold members (`view_transitions`, `bindings`, `ui_sound`, `tooling`) into `HtmlView::Rare`; each always-run hook must cope when unmade (from task 742).
+- A row inserted mid counted list, two rows at once or an append to an empty list still lays out the whole page (from task 745).
+- `GODOT_HTML_UI_ORDER` and other `_env_on()` switches are still read in release templates (from task 743).
+- A rounded `overflow:hidden` card with `blur(3px)` has square corners on its overflowing child on Mobile and Compatibility (from task 749).
+- Forward+ blur tolerances were loosened against headless Chrome shots; take GPU Chrome shots for the blur fixtures (from task 749).
+- A transparent `HtmlView3D` shows its quad as a faint box, and at 720 x 240 showed stale glyphs in the empty part; needs a board task with a reproduction (from task 760).
+- Decision for the user: a setting to keep no source spans in games that never open a tool (from task 769)
+- Run `webgpu_tests/html_shader_bake/run.sh` to confirm the `TexBlitShaderRD` entry name for `html_view_3d_blit`, if the batch-end run did not (from task 770)
+- Skip subtrees with pseudo-element styles or animations in custom property changes too; `@property` pages get no skip (from task 771)
+- Question for the user: should a sandboxed page be refused `_`-prefixed methods of its own model, view or component scripts? (from task 777)
+- `.ui-saves` and the inventory grid scroll but are not tab stops (from task 780)
+- Cyclic percentage min/max heights in two auto grid rows differ from Chrome by 1 to 4 px (from task 788)
+- Mods: `.pck`/`.zip` mods, pinning a policy to a hash, load order, disabling after repeated errors; `.talk` in mods needs a call filter in `DialogueRunner::_eval` (from task 798)
+- `add_style_sheets()` mod sheets style the whole view (also a mod's picker); confining them is a design choice for the user (from tasks 829, 924)
+- `bind:for` rows holding a `<style>` deeper than one level: not changed or tested (from task 925)
+
+**Performance and memory**
+
+- `sizeof(HtmlView)` is 12.4 KB, the largest fixed cost left in an empty view (27.7 KB); a card view is 140 KB against the Control tree's 107 KB, mostly computed styles, canvas items, layout boxes and the data texture (from task 923, §4.417)
+- **Board task 934:** ASan run over 923's shared sheet lifetimes (`Parsed`, `retired`, the shared index of a text) (from task 923)
+- **Board task 533:** Tuckr behind its Control port in update CPU, worst on the web and in flying food and hovering (from task 629)
+- Settings form update and idle main menu on the web still behind Control (from task 629)
+- Phones not measured in the HtmlView against Control comparison (from task 629)
+- `bench_vs_control/baseline.json` has no entry for `dialogue` and `deep_nesting`, so `--check` ignores them (from task 627)
+- **Board task 533:** Tuckr's HtmlView first 12 web frames are about 2.1x the Control port; V8 compile hints wait on Chrome (task 792) (from task 816)
+- 932's timing on the media server: jobs 2112, 2113 and 2121 pending; fill in §4.418 and `performance-overview` (from task 932)
+- **Board task 933:** Per-view render CPU and draw calls: scissor items for every `overflow: hidden` (from task 922)
+- Subtrees with percentage heights below a stretched card lay out twice per level; grid's measure-then-place not measured (from task 621)
+- Incremental layout uses linear lists where many nodes change; `:has(.x)` and `:nth-child(n of S)` still walk (from task 624)
+- Style walk still visits every child of a parent with one dirty child, and a custom property change still walks the whole subtree (and restyles it when the page has any `@property`) (from tasks 679, 680, 684).
+- Transition, animation, background and mask longhands are still parsed for every element, the next biggest parse cost on a page of rows (from task 678).
+- `vw` custom properties on `:root` and keyframes with viewport units still restyle widely on resize; the LAY-19 scrollbar toggle still builds the box tree up to three times (from task 687).
+- A whole-sheet job (new `<style>`, `add_stylesheet_string()`, `@media` edit) restyles and lays out everything; Theme `Resolver::run` still builds an engine and index per variable change (from task 688).
+- `html_motion.cpp` `follow()` and element bodies still write text styles: needs a decision on an exact typed mode; `FormControls` part writes too (from task 690).
+- Flat selector storage (DOM-13), span side table, `CssRule` split, comment-node drop (from task 693).
+- `HtmlDom::append_parsed()` and other DOM-11 leftovers, for a page that is mostly parse; agent guide "Making an `HtmlView` during play" figures need re-measuring after 692/694 (from tasks 692, 694).
+- LAY-13: dirty marks cleared at the end of an update, so a second layout in one update rebuilds the same boxes (from task 696).
+- Region layout still walks all children of the panel (about 2 us a row) (from task 698).
+- `Box` still 696 bytes (`cache_cur` 152), LAY-16 kind byte, wasm32 sizes unmeasured (from task 699).
+- Content minimum size still lays out in a scratch tree for fractional column widths, percentage heights, positioned boxes, tables and vertical flows (from task 701).
+- `border-collapse: collapse` tables are laid out whole after any change (from task 702).
+- Anchored boxes: a layout-driven anchor move places all tooltips again; any anchored box still disables pruning and patches page-wide (GRID-8) (from task 703).
+- 3-column article first layout read +2.9% WORSE at bq 654, not understood, re-measure; grid placement not kept on the box, GRID-15/18/19/20/21 rest (from task 704).
+- Scrollbar `_bar_hit` per mouse move untouched (from task 705).
+- Lines as (paragraph, glyph range) fragments, and the `_shape_substr` per-line glyph scan in `text_server_adv.cpp` (from task 706).
+- Keep the `Ifc` across width questions and layout (TXT-3), TXT-20 items 4 and 8, keep lines for floats, atomic inlines, rtl; TXT-7 bq timing never taken (from task 707).
+- Theme default font copy and `FontFile::get_data()` copy of static data need engine accessors (from task 708).
+- Generate the hyphenation trie into the binary (about 230 KB and a few ms left), for the lead to decide (from task 709).
+- DL-6 parts 1 and 3; scrollers on culled pages or with filter, mask, fixed, 3D or escaped children still rebuild their chunk (from task 712).
+- PNT-10: a text edit clears its bucket item and re-sends up to 32 ops (from task 713)
+- Display list leftovers: per-kind op records, DL-13, DL-15, DL-16, DL-20, PNT-13, PNT-24 (from task 714)
+- PNT-9 lighter blur kernel (needs a look), four floats a texel data texture, gradient header in the vertex stage (43 fetches) (from task 716)
+- Frame time of shader clips and folded filters is unmeasured: rerun the bench (bq 873 gave no verdict) (from task 717)
+- Final build of the scan caches has no media server number (jobs 870, 880, 887 failed), and the clip recolour row was +5% to +16% (from task 712)
+- SVG and Lottie: decode pictures with `createImageBitmap` on the web (PNT-18), quantise raster size during size animations (PNT-12, visible change), share one player per file and size and rasterise on a thread (DATA-19) (from task 719)
+- DL-19 scratch containers in the paint cache, and the rest of PNT-22 (from task 720)
+- VIEW-15 `is_class` calls per input event and per-frame transition strings, VIEW-22 other per-frame allocations, VIEW-20 scrollbar part-style cache (from task 722)
+- View transitions: 2 full layouts per transition and an O(ops x named elements) walk at each refresh (from task 723)
+- Lists: DATA-2 step 2 (row plan, so an append does not evaluate every key), DATA-10 per-row memory, DOM-5 for components (from task 724)
+- DATA-25 small notify and DOM write costs (from task 725)
+- Forms: caret as its own canvas item (DATA-12), form walk after an edit (DATA-13), picker rebuilt per key (DATA-18), control state size (DATA-20) (from task 726)
+- DATA-21 skip copy and mip chain for panels not minified (GPU tier and a look), default `max_redraw_rate` (user's decision), DATA-27 items 5, 6, 9, 10 (from task 727)
+- Incremental layout's linear lists (part of task 735 not done, in `layout/`) (from task 735)
+- Fixed cost of an update pass, the other half of VIEW-8 (from task 786)
+- Job 1813 (settings screen against 23 December) unread; web not timed (from task 815)
+- Compatibility GPU fix: confirm with jobs 1983 and 1984; take `image_rendering_nearest` out of `_known` in `tolerances_gl_compatibility.json` (still there) (from task 825)
+- Mod confinement cost on a page without mods: job 2028 unread (from task 829)
+- User's choice: drop the UA sheet text from templates (-18 KB gzipped, loses `ua` rows in `get_matched_declarations()` and running-game DevTools); job 1802 (snapshot page-start timing) unread (from task 820)
+
 ### 2.93 2D lighting: the gaps in Godot's 2D lights and a design to fill them `PHASES 0, 1 AND 3 BUILT 2026-12-22` *(user request; board task 537, workers 538 (this entry), 539 (phase 4, §4.152), 541 (phase 3))*
 
 The design is `webgpu_site/LIGHTING_2D_DESIGN.md` (gaps, phases 0 to 7, the owner's four decisions). Phases 0 and 1 are in; the
@@ -8640,6 +8758,81 @@ and a port in the GLES3 ones; `CanvasLighting2D::pack_contact_shadow_params()`):
 
 **Open:** phase 3's `shadow_pixel_snap` and the area light default for `shadow_source_size`, emission and phases 5 to 7 of the design; a Lighten and a mask property per light if the
 owner wants them (they are project-wide now); the web export of the importance pick is covered by the web tier only at 24 lights.
+
+**Open after the December 2026 batch:**
+
+- **Board task 928:** 2D GI occluders cost CPU and GPU per occluder (from task 592)
+- **Board task 919:** WebGL 2 overhaul card webgl2-87, 2D global illumination.
+- **Board task 920:** WebGL 2 overhaul card webgl2-88, HDR 2D blended in linear light.
+
+### 2.94 Follow-ups from the December 2026 batch outside the HTML UI and 2D lighting `OPEN`
+
+**Dialogue (`modules/dialogue`)**
+
+- Node collapse and multi-select copy/paste in the graph; no hand test of the editor on macOS or Windows (from task 758).
+- Lip-sync for MetaHuman visemes (ARKit/OVR names), a track editor, and a mouth clock that follows the playing sound (from task 764).
+- Barks do not queue, no 2D HTML bubble, floating-text barks cannot be withdrawn, no "try this bark" button (from task 760).
+- Kit talk box not drawn in the editor's Play preview; 3D bubble anchoring untested; `[speed]` inside a line and BBCode across lines are dropped (from tasks 757, 758, 761).
+- articy importer needs a check against a real export; Ink `INCLUDE`, functions, lists and threads, Yarn `<<once>>` blocks are not converted (from task 766).
+- `talk.extra_sheets` property appended by `_apply_theme()` so a game's sheet survives theme changes (from task 776)
+- `.talk` expressions run with no call filter; `DialogueRunner` needs a sandbox flag before mods ship `.talk` files (perhaps under 798) (from task 777)
+- No graph editor field or display for a `.talk` line's comment; `}` lines cannot hold one (from task 797)
+
+**GDScript safe mode and mods**
+
+- Two stand-ins taking turns at one place in the code miss the one object word every time and take the full check (the `two_apis` workload) (from task 926)
+- **Board task 929:** Safe mode in release templates is slower than normal scripts (from task 805)
+- Record safe-mode timing jobs 2033 to 2036 in `performance-overview` (from task 805)
+- Safe mode's VM path without computed goto (MSVC) and the web build of it were never noted as compiled (from task 805)
+
+**Web platform and export**
+
+- Decide whether `html_ui_release_devtools` stays on by default, given the release web template grows by 2.0 MB of wasm (0.65 MB zipped) (from task 655).
+- Browser image decode not measured on Firefox or Safari (from tasks 740, 741).
+- The new raster-path blur shader has not been run in a web export (WebGL 2 and WGSL conversion); its GPU cost is untimed, and the full pixel tier was not run (from task 749).
+- 2D web export still fetches 7 MB gzip of 3D shader extras; decide whether to drop them when there is no 3D and no GDExtension (from task 791)
+- Shader bake cache may re-ship files from an older shader source after shader edits (from task 791)
+- V8 compilation hints: wait for Chrome to ship the flag; measure load cost on a phone before enabling (from task 792)
+- Colour emoji and bitmap glyphs are not kept in the web glyph cache (from task 799)
+- Deferred shader extras: no HTTP ranges; group 0 versions that only the extras hold still compile if asked for before the file arrives (from tasks 800, 803)
+- Glyph cache: not timed on a phone; read job 1974 and job 2079; `msdf_cache_import` refuses over 64 pages but the export does not stop (from tasks 806, 822, 927)
+- **Board task 931:** Any other large `user://` file is still stored in IndexedDB in one task (from task 927)
+- `DialogueLocalisation`'s export tooling (about 50 KB of code) is still in export templates (from task 818)
+- **Board task 935:** A release template with `tests=yes` does not link: `test_main.cpp` compiles the dialogue tests that call `DialogueCheck`, which task 818 keeps out of templates (found by task 926)
+
+**Build, CI and core**
+
+- `tests/csharp/run.sh`, `tests/gdextension/run.sh` and the gallery tier are not wired into CI or `release_preflight.sh` (from tasks 642, 656).
+- After the workflows are pushed to `main`, dispatch `runner.yml` on `webgpu-4.8` to prove the full matrix runs with no draft release (from task 666).
+- UBSan reports left: `virtual_geometry_data` 4 byte aligned `SourceRef` read (ours), `variant_internal.h` enum values; upstream's `gdscript_vm.cpp` unaligned pointer could be reported (from task 753).
+- `input_prompts`, `shader_css`, `transform3d_bench`, `text_fx` (and possibly `gallery`) `run.sh` still call `silent-audio.sh` unconditionally, or the wrapper itself should carry on without a sink (from task 768)
+- Pixel tier: `tolerances_web_webgl.json` `backdrop_shapes` not run with GPU references, CATALOGUE line not updated, `form_selectbase_rest` differed between two headless runs (from task 801)
+- **Board task 828:** Long-chain release fix costs about 2% on making and freeing RefCounted (from task 814)
+- Chains held only by C++ `Ref<T>` members still recurse when freed; `[Resource] Saving and loading` segfaulted once in about 500 runs, not explained (from task 814)
+
+**Documentation owed (the standing rule: a user-visible change is not done until the docs say so)**
+
+- Manual pages on the docs site lack text for tabs/splitter/menus, `<ui-tree>`, popups (`-godot-layer`, `popups_leave_view`), `from_pool`, slim build options, `scroll_to_index`, image cache setting and `reload_image`, field context menu off switch (checked by grep of `godotwebgpu-docs`, class pages excluded); wiki component-properties section also appears missing (from tasks 617, 625, 626, 631 to 636)
+- Docs site and wiki text from the pending notes is largely still unwritten (checked by grep on 25 December): `accesskey`/`data-shortcut`/`nav-*`, `-godot-scroll-follow` and `mouse_text_selection`, `link_clicked`, `file-mode`, `--html-check` page, `@observable`, gallery, layout presets and extract component, per-player focus, `on_draw` section (from tasks 637 to 658).
+- `sheet_edits`, `sheet_edit_marked`, `font_faces_kept` are in the agent guide but not in the class XML, wiki or docs-site `HtmlView` page; the wiki and docs site also have no line on typed script writes (from tasks 688, 690).
+- Documentation site lags the editor redesign: `tutorials/ui/html_ui/editor.rst` still shows a Source toggle and a side panel; it needs the command list and keys, the HTML dock, the Inspector, the Styles behaviour and the two bottom docks. Wiki `HTML-CSS-UI-Editor.md` still has "Panel (right)" and no bottom panel docks (from tasks 729 to 733)
+- `screens_and_dialogs.rst` in the docs site still says `hide_below` defaults to `false`; since task 722 an opaque covering screen hides those below when it is left out (from task 722)
+- Docs site and wiki do not name the paint switches `GODOT_HTML_UI_ORDER`, `_COPY_RECT`, `_QUIET_LAYERS`, `_GROW`, `_SHADER_CLIP` (searched, not found; `_FOLD_FILTER`, `_SHADOW_RING` likely the same) or the no-offscreen-pass clip and filter behaviour with its exceptions (from tasks 715 to 720)
+- Docs site `tutorials/ui/html_ui/security.rst` does not mention the refused global functions, the object-argument rule or symlinks being refused (from tasks 777, 778, 781)
+- No manual page on using CSS frameworks was found in the docs site (task 660's, noted as not written) (from task 784)
+- Docs site and wiki modding pages lack "Confined mods", `grant()`/`grant_component()`, containment, size caps and the trusted-markup sentence; `instruction_budget` still says "Instructions" (should be loop turns and calls); `security.rst`/`modding.rst` still mentions `sandbox_allowed_calls` for mod components (from tasks 805, 823, 824, 827, 829, 924, 930)
+- Docs site and wiki lack `remote-file` warnings (from_figma), the glyph cache setting on the performance/exporting pages, and the idle-view note; regenerate the `HtmlView`, `HtmlMod` wiki class pages (from tasks 799, 804, 826, 922)
+- Docs site lacks the GLES3 second-uniform filter fix (differences page), inline colour previews, bottom docking and exported-variable rename (from tasks 825, 810)
+- Wiki `Dialogue-UI-Templates` has no screenshots of the templates (from task 776)
+- Wiki has no page or link for the HTML UI playground; check the deployed `.wasm` MIME type and compression (from task 662).
+
+**Other**
+
+- Tell the `from-dark-escape` session: drop the `pad.gdb` workaround (607) and use a build with cec7761980c (608)
+- Report upstream the `TextServerAdvanced::_free_rid` lock-order inversion; 3240 text server inversions remain under the suppression (from task 734)
+- Report the threaded CSV translation importer save race upstream (from task 774)
+- Upstream commits left for the next full sync: `d8486336e84`, `4343bcc57e1`, script editor changes, completion and GDScript compiler commits (from task 810)
+- A windowed editor aborting when it imports a CSV whose header cells are not locales is probably an engine bug, not chased (from dialogue-merge)
 
 ## 3. Traps and lessons: read before debugging
 
@@ -10110,6 +10303,126 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 178. **an `overrides=` member in class XML keeps no description.** `godot --doctool` rewrites it self-closed, so text written there (`HtmlScreenStack.mouse_filter` had some) is lost at the next doctool run. Put the text in the class description. The docs worker also found that `--doctool` strips `default="..."` from some fork members (cause not looked into) (`DropZone2D.accept_check`, `Walk2D.speed`, `Buoyancy3D.pressure_*`); the XML keeps them, and a doctool run over the tree would drop them, so review its diff before committing it. (2026-12-22, task 593)
 179. **doctool undoes hand-written class XML** `godot --doctool` takes a member's `default=` from a fresh instance's property list, and only for properties with the storage or editor usage. It drops the default when (a) the class is abstract (`GDREGISTER_ABSTRACT_CLASS`, e.g. Walk2D.speed), (b) the property is `PROPERTY_USAGE_NONE` (DropZone2D.accept_check), or (c) `_validate_property()` hides it in the default state (Buoyancy3D's hull properties while `mode` is Volume). The fix is `ADD_PROPERTY_DEFAULT("name", value)` in `_bind_methods` (it wins over the instance and works for abstract classes), never the XML. Doctool also rewrites members in ClassDB bind order (a constant or member written out of order moves), escapes `>` in text as `&gt;`, and writes `overrides=` members self-closed (a description there is lost; put it in the class description). `webgpu_tests/doc_xml/run.sh` runs doctool into a scratch copy of every tracked class XML and fails on any difference (~5 s, `MUTATE=1` proves it can fail). Run it after any class XML or property change; CI's own "Check for class reference updates" step only covers upstream's matrix. (2026-12-22, task 596)
 180. **main's full build (`runner.yml`) finds what the PR checks and local CI never build.** A pull request to `main` runs only `webgpu_tests.yml` (path filtered) and `editor_plugins.yml`; the Windows (MSVC, clang-cl, MinGW), macOS, iOS, Android, double precision, sanitizer (unity build), Mono and minimal template jobs run only after the merge. The December 2026 release took three rounds (#35, #36, #37). What broke, so it is checked before the next one: `_leave` is a Windows macro (`__leave`); an `#ifdef` line inside a macro's arguments does not compile under MSVC; C4701 (maybe uninitialised) and plain `fopen` (C4996) are errors under werror; a float literal next to `real_t` is ambiguous in double builds, and a `float` copy of a `real_t` value is not equal to it; two `static` functions of the same name in one folder clash in the sanitizer job's `scu_build=yes`; a test that needs RD, 3D, a text server, `TOOLS_ENABLED` (GDScript call stacks, script errors after an await), a Unix-only driver or a `/` path (Windows has `file:///C:/`) must say so with a guard; `mallinfo2` reads zero under ASan; a fork enum that shadows an inherited C# property (`CanvasItem.LayoutAspect`) needs `enums_with_forced_suffix` in the Mono bindings generator. GitHub-hosted runners: an unpinned Playwright took Chrome for Testing 161, which loses the WebGPU device at start on the GPU-less runners, so `webgpu_tests` pins Playwright 1.63.0 (chromium-1243; task 606); a new ShaderRD variant shifts the indices in `shader_corpus/expected_failures.json`; macOS and iOS jobs are sometimes cancelled with "not acquired by Runner" and Maven Central answers 429, both fixed by a rerun; the self-hosted runner chi has been offline since October, so every job runs hosted. (2026-12-23, release)
+181. **`set_text()` on an editable `CodeEdit` is an undo step.** Reusing one `CodeEdit` for several files let Ctrl+Z put one file's text into another, and empty a freshly opened one. Use one editor per file. *(December 2026, task 404)*
+182. **A held stick sends a stream of `InputEventJoypadMotion`, and a D-pad button has no echo.** Code that acts on every event past the dead zone races; a D-pad never repeats. Act on the first press, then repeat on a timer and check `Input::is_action_pressed` in case the release never arrives. *(December 2026, task 607)*
+183. **A `ResourceLoader` deadlock prints nothing until shutdown.** A threaded load stays `THREAD_LOAD_IN_PROGRESS` and the errors ("Could not preload", "Bug in ResourceLoader logic") only appear at quit. Check the build has cec7761980c before looking for a new cause. *(December 2026, task 608)*
+184. **Loading a file through `ResourceLoader` can run code.** A `.tres` may embed a GDScript that runs on load, and `.import` and `.remap` files redirect to any resource. For untrusted paths, read the bytes and decode them yourself. *(December 2026, task 612)*
+185. **A RID does not keep a texture alive.** The HTML UI display list held only the RID and the image cache kept the texture alive, so eviction would have freed pictures still drawn. Whoever draws a texture must hold a `Ref` to it. *(December 2026, task 617)*
+186. **A refactor with no logic change can get slower because the inliner's budget ran out.** A hover cost 18 us instead of 9 with identical counters: splitting a huge unit stopped `Rect2::merge` being inlined in a hot loop. An A/B that moves by a constant calls for profiling both binaries, not changing logic. *(December 2026, task 620)*
+187. **The layout parity fixtures never exercise partial (incremental) layout.** A restructure that dropped two set-up lines passed parity 709/709 with byte-identical dumps and failed 7 `[RegionCache]` cases. Run the full `*[HtmlUI]*` after touching incremental layout. *(December 2026, task 620)*
+188. **In an HTML UI test, mark damage with `damage.mark_subtree()`, never `subtree_boxes.push_back()`.** The push skips `marks` and crashes `_forget()`. *(December 2026, task 620)*
+189. **`paint_forced` drops the whole paint cache.** Anything that sets it each frame (a clock, find, a selection) makes every frame a full display list build. Use `paint_soft` and let the builder find what changed. *(December 2026, task 622)*
+190. **Measuring a box's min and max content widths after its layout leaves the inner boxes as measured (padding resolved against width 0).** Take them before the layout, and after a failed trial layout lay all its boxes out again, or the cache answers with the measured ones. *(December 2026, task 623)*
+191. **A test run with `--test` cannot compile a GDScript that extends `HtmlView`** ("Native class HtmlView not found"), so such a case is silently skipped. Also, playing an `AudioStream` in the test binary crashes the audio server it never started. *(December 2026, task 625)*
+192. **Release templates take no `--path` or scene override.** To run a benchmark natively on a release template, export the project (binary plus pck) and run that. *(December 2026, task 629)*
+193. **The build queue leaves folders named `node_modules` out of job inputs.** A job that needs `playwright-core` must copy it from a folder with another name, and also needs `scene_smoketest/firefox_prefs.mjs` beside `lib/launch.mjs`. *(December 2026, task 630)*
+194. **The HTML UI Chrome parity harness's headless window is 64x64.** Anything laid out against the viewport must never be given less than the view's own rectangle, or parity runs change. *(December 2026, task 632)*
+195. **`DisplayServerWeb::clipboard_get()` starts an asynchronous read and returns the last text it saw.** A paste must wait for the clipboard text to change (with a time-out), and the browser may ask for permission first. *(December 2026, task 633)*
+196. **A C# component script left in the static component registry crashes at exit.** The C# test ended with signal 11 until it called `HtmlView.UnregisterComponent` before quitting. The cause was not traced, and GDScript components were not checked. *(December 2026, task 642)*
+197. **The first `--import` of a project holding a new GDExtension aborts the editor once.** It is not the module's fault. Run the import twice in a test script. *(December 2026, task 642)*
+198. **A canvas item's `light_mask` and `material` do not flow to child items, and canvas groups do not nest** (refines trap 174). `modulate` and `visibility_layer` do flow. Set the mask on every item made, and apply a page-wide material to a canvas group that holds only a finished picture: making the root item the group lost the content of every rounded clip. *(December 2026, task 643)*
+199. **Centring a shrink-to-fit absolute element with `left: 50%` and `translate: -50%` caps it at half its parent**, so its text wraps early. The available width is only what is left after `left`. Use both sides at `0`, `margin: auto` and `fit-content`. *(December 2026, task 649)*
+200. **A `PROPERTY_USAGE_NONE` property makes `--doctool` drop the setter and getter it names** (refines trap 179). CI's doctool check then fails and `make_rst.py` has unresolved references. For a renamed property, do not register the old name: answer to it in `_get`/`_set` under `#ifndef DISABLE_DEPRECATED`. *(December 2026, task 652)*
+201. **Code under `DEBUG_ENABLED` that calls into editor-only sources links in the editor and release builds but not in `template_debug`.** The HTML UI module's debug templates could not link for this reason, and nothing built one. With `dev_mode=yes` the unit tests compile too, so tests of editor-only services need a `TOOLS_ENABLED` guard. *(December 2026, task 655)*
+202. **A native editor build does not prove a web template builds.** `cond ? LocalVector<T>() : other` compiles natively but not under Emscripten's clang (the copy constructor is explicit), and anything in `modules/html_ui/language/` is compiled into editor builds only, so runtime code calling it fails to link in every template ("undefined symbol"). Use `if`/`else`, and list shared files in the game branch of `SCsub`. It broke the web template of `webgpu-4.8` once while every native check passed. *(December 2026, tasks 630, 662)*
+203. **A Control out of the tree caches a stale minimum size.** It keeps the size it had while the scene was still being built and never works it out again. To measure a scene, put it in the tree for the time of the measurement (scripts taken off). *(December 2026, task 663)*
+204. **A `FontVariation` wrapped round another `FontVariation` loses the inner settings.** A variation passes the outer object's values straight to the font file, so embolden, slant, variable axes and face index of the inner one never reach the glyphs. Copy the values onto the wrapper. The default theme's bold and italic fonts are themselves variations of the base font. *(December 2026, task 663)*
+205. **A composite GitHub action's steps have their own implicit `success()`.** `if: always()` on the calling step is not enough: put it on the steps inside the action too. A cache saved after an early failure is nearly empty and cannot be overwritten by a rerun of the same commit. A `workflow_dispatch` only works with the workflow file on the default branch. *(December 2026, task 666)*
+206. **The Mono editor hangs for ever in `--doctool` when a display is set.** It opens a zenity "assemblies not found" dialog. Unset `DISPLAY` and put a timeout on the step. *(December 2026, task 666)*
+207. **`Expression` silently ignores what follows its first expression.** `a b` parses as `a`, and `var x = 3` as the name `var`. Do not take a successful parse as proof the whole text was used. *(December 2026, task 670)*
+208. **The Chrome DevTools frontend is strict about CDP answers.** An unanswered `Runtime.compileScript` makes every typed line look broken; answering `getProperties` with `accessorPropertiesOnly: true` with rows lists every row twice; a function must be described as `function name(args) { ... }` or it shows `f undefined()`. Record what the real frontend sends through a proxy before building. *(December 2026, task 669)*
+209. **A hidden Xvfb display with no window manager gives a driven Chrome page no focus.** An edit field opened by a double click closes at once, which looks like a broken feature. Use `Emulation.setFocusEmulationEnabled`. *(December 2026, task 670)*
+210. **Driving Godot's debugger from Chrome has ordering traps.** Chrome 159 sends `Debugger.pause` while attaching (not a real pause); breakpoint ids are per request and the line stays set until the last id goes; every condition has `\n//# sourceURL=debugger://breakpoint` appended, which must be stripped; `Debugger.pause` is ignored while already broken, so wait for `Debugger.resumed`; a logpoint arrives twice. *(December 2026, task 671)*
+211. **Two editors on one machine share the debugger port 6007.** A test editor needs its own `network/debug/remote_port`, or the runs collide. *(December 2026, task 671)*
+212. **`MODULE_GDSCRIPT_ENABLED` exists only after `#include "modules/modules_enabled.gen.h"`.** Without the include an `#ifdef` silently takes the other branch. *(December 2026, task 671)*
+213. **A `TabContainer` asks for the largest minimum size of all its pages, and minimum sizes equal to the current layout freeze it.** One wide page pushes the whole screen out of the window, and a smaller window then sends no resize. Wrap pages in a `ScrollContainer` and keep minimum sizes below what each layout needs. *(December 2026, task 675)*
+214. **A dialog's cancel button is also Esc and the close button.** Never put a destructive choice on it: give it its own button and let cancel mean "decide later". *(December 2026, task 676)*
+215. **A picture that depends on what was drawn earlier in the process makes goldens order dependent.** MSDF twin fonts outlive their view, so `run.sh vertical` alone and after `effects` drew different frames. When a golden fails, run the fixture both alone and in the full tier. *(December 2026, task 677)*
+216. **HTML UI test rigs that parse without a doctype must call `engine.set_quirks_mode(dom.is_quirks_mode())`.** Otherwise the rule index keys case-sensitively while the matcher is case-insensitive, and results differ from a view's. Also, a hidden subtree keeps stale dirty bits, so "ancestor already has the bit" is not a safe place to stop a climb. *(December 2026, task 679)*
+217. **A test that churns styles with `Rig` must call `StyleResult::end_frame()`.** The view calls it every frame and `Rig` never does, so parked slots pile up and trip the style pool's compaction rule (a full restyle at an odd moment). *(December 2026, task 689)*
+218. **A change to what `ua_snapshot.bin` holds (not only the CSS) needs it regenerated.** Removing a `Selector` field made the old file unreadable, the snapshot fell back to parsing and `[UaSnapshot]` failed until it was remade with `tests/ua_snapshot/regenerate.sh` and the editor rebuilt. Refines trap 172. *(December 2026, task 693)*
+219. **A new declaration in `memory.h` rebuilds the whole engine.** A test-only counter such as `Memory::get_thread_alloc_calls()` is declared in the test that reads it, with the definition in `core/os/memory.cpp`. *(December 2026, task 692)*
+220. **A size guard on `HtmlView`, `Box` or `StyleEngine::Impl` breaks when a new per-view member is added by value.** Task 703's first version added 232 bytes to every `LayoutTree` and failed the `[LoadWork]` `sizeof(HtmlView)` bound. Put optional state behind a lazily made pointer. *(December 2026, task 699)*
+221. **`TextFragment` has a `static_assert` of 56 bytes and bit-field flags.** A new field goes in `TextFragmentRare`, and a flag cannot be bound to a `bool &`, so use a local. *(December 2026, task 706)*
+222. **`shaped_text_get_glyphs()` and `shaped_text_get_width()` render the glyphs they shape into the atlas.** Shaping to measure one character at 1000 px still creates a large glyph texture. Check with `font_get_texture_count`, and measure at a smaller em where hinting and sub-pixel settings allow it. *(December 2026, task 708)*
+223. **A media server timing job can be thrown away whole while something outside the queue holds a core** (refines trap 153). It ends with "only 0 usable pairs" or "NO VERDICT" (jobs 855 and 861: "other work used 1.1 to 1.3 cores"), and resubmitting at once fails the same way. Submit when the queue is quiet and do not record a number from a rehearsal pair. *(December 2026, tasks 707, 712)*
+224. **A new `HashMap<NodeId, BoxId>` iterator spelling no longer compiles against `LayoutTree::node_to_box`.** It is `NodeBoxMap` since task 692: use `NodeBoxMap::ConstIterator`, iteration is in node id order, and writing through an iterator is replaced by `getptr`. *(December 2026, task 694)*
+225. **Reusing a first-display layout for the following update is not safe by keying on DOM version, style moves and environment.** It gave a different minimum size on an `img srcset` fixture, because something else a layout reads had changed. The reuse was dropped. *(December 2026, task 701)*
+226. **ThreadSanitizer keeps a bounded number of stack frames, so a deep stack escapes a by-frame suppression and blames the wrong file.** A "lock-order inversion inside `layout_inline`" was the text server's two mutexes: about 230 nested inline boxes pushed the `text_server_adv.cpp` frames off the report. Reproduce with a shallow page and no suppressions file before believing where it points. The same cut frames stop a `deadlock:` suppression from matching: read past the repeated frames before blaming that file. *(December 2026, tasks 734, 753)*
+227. **In a sanitizer build the first layout can spend the whole `html_ui/limits/update_budget_ms`, so a test page keeps no boxes.** An element with no box is not focusable, `focus()` does nothing and keys go to the body; it looks like a logic bug that only TSAN shows. Call `set_update_budget_ms(0)` in the test's view factory. *(December 2026, task 734)*
+228. **TSAN's allocator, like ASAN's, answers `mallinfo2()` with zeros.** Heap-usage checks must leave out both (`HTML_UI_HAVE_MALLINFO2`). Timing tests use `TEST_CASE_TIMING` so sanitizer builds skip them. *(December 2026, task 734)*
+229. **HTML UI unit tests read some fixtures by relative path.** Run the `--test` binary from the repository folder, or those cases fail for no visible reason. *(December 2026, task 714)*
+230. **`action` and `on:action.<name>` do not map to `on:action` in the view's seen-attributes set.** An `_event_wanted()` guard on them would silently drop events, so they must stay unguarded. *(December 2026, task 721)*
+231. **Cached handler programs hold `Scope *`.** Any new path that deletes or reuses a row scope must call `_drop_handler_programs()` first, or a new scope at the same address runs an old program. *(December 2026, task 721)*
+232. **`FormControls::prepare()` now skips a control nothing has stamped.** Write to a control's `State` through `getptr()` or `operator[]` (they stamp it), read through `peek()`, and call `note_changed()` when a value is written without the DOM saying so (`write_attr_quiet`, a textarea's text node). Otherwise the control shows stale text. *(December 2026, task 726)*
+233. **A kept parent chunk no longer visits its children, so a child chunk's stored environment can be old.** Code that rebuilds one chunk alone must check `env_serial` against `env_moved_serial` and build from a fresh ancestor (`promote_stale_dirty()`). *(December 2026, task 712)*
+234. **A test counter written to a shared static inside a hot walk can cost 20% on its own.** A rounded clip row went +20% until the count was kept in a member, one local per walk. Check the bench row after adding counters. *(December 2026, task 712)*
+235. **A quiet viewport layer redraws only when told.** Content that changes without `_invalidate_ancestors_and_viewports()` (a canvas drawn by script, a video) must set a dynamic mark in the builder, or the layer shows a stale picture. *(December 2026, task 717)*
+236. **The main viewport's measured GPU time does not include layer sub-viewports.** A change that saves offscreen renders shows as "no difference" in `gpu_ms`; count draws and passes, or measure each layer viewport. *(December 2026, task 717)*
+237. **3D panel blits cannot be counted in a unit test.** `drawable` exists only with a real renderer (`has_visual_renderer()`), so a `blit_count` check headless proves nothing; it needs a GPU tier. *(December 2026, task 727)*
+238. **Godot owns Alt+letter for its docks, and a doctest cannot see Godot's own shortcuts.** There is no `EditorSettings` there, so a clash shows only in the windowed `modules/html_ui/tests/editor_commands/run.sh`. Use Ctrl+Alt+letter for new module keys. *(December 2026, task 729)*
+239. **The Inspector adds its own undo step for every property set unless the object answers `_dont_undo_redo()`.** An object that commits its own undo action must implement it, or one edit becomes two steps. *(December 2026, task 731)*
+240. **A bottom panel dock with no remembered height opens as a strip about 40 px high.** Give its content a `custom_minimum_size`. *(December 2026, task 733)*
+241. **Windowed drivers that nobody reruns break silently when a widget moves.** `tests/html_pane_looks` and `tests/stylesheet_colors` had been failing since task 730 moved the DOM tree. When editor UI moves, grep the windowed drivers for the old node and run them; reach parts through getters such as `get_dom_tree()`. *(December 2026, task 733)*
+242. **Browser image read-back is not the engine's pixels by default.** A 2D canvas `getImageData` rounds translucent pixels (premultiplied), `ImageDecoder` converts jpeg and webp with its own YUV arithmetic, Chrome applies EXIF orientation despite `imageOrientation: 'none'`, and 16-bit png rounds differently. Use `createImageBitmap` with premultiply and colour conversion off, WebGL 2 upload and `readPixels`, and keep those file kinds on the engine decoder. *(December 2026, task 740)*
+243. **`HashMap<size_t, ...>` does not compile on wasm32.** `HashMapHasherDefaultImpl<unsigned long>` has no `hash`, and a native build never shows it, so it sat until the next web template build. Use `uint64_t`. *(December 2026, task 740)*
+244. **Closure renames unquoted `Module[...]` counter keys** (refines trap 76). With `use_closure_compiler=yes` the fields of `Module['htmlUiImageStats']` were renamed, so a test reading them finds nothing. Quote the keys. *(December 2026, task 740)*
+245. **Each WebGL `readPixels` is a round trip to the browser's graphics process.** With a game rendering, 133 separate jobs took 10 s to arrive. Put related images in one texture and read it back once. *(December 2026, task 741)*
+246. **`editor_commands/run.sh` under the build queue needs `PULSE_SINK=claude_silent`.** Its silent-audio wrapper cannot reach PipeWire there and exits 1 with no output. *(December 2026, task 742)*
+247. **On Compatibility a canvas item's `copy_to_backbuffer` rectangle is in the item's own space; the RD renderer uses `screen_rect`.** Blends and backdrops of transformed items saw the wrong pixels while plain boxes, which ask for the whole target, worked. Test with a layer that has its own transform. *(December 2026, task 748)*
+248. **The Compatibility back buffer is not what Forward+ has.** Its mip chain stopped at `required_mipmaps - 4` levels (so small viewports clamped high lods), and it copied an RGB10_A2 target's two-bit alpha, which cut the tails of blurred groups. Check both lod count and format when a small or translucent effect differs only on Compatibility. *(December 2026, task 749)*
+249. **A variance measure hides blur width errors and patterning.** The user rejected a blur that "matched" by variance. Check edge sigma, 10 to 90% width, ripple and dot roundness against a true Gaussian, and take the variance from the signed slope (clipping to falls rectifies noise into 141%). *(December 2026, task 749)*
+250. **A release template does not check GDScript operand types.** `int += Callable` raises and leaves the value alone in a debug build but gives a garbage value in release, so a test that relies on the error passes only in debug. *(December 2026, task 750)*
+251. **A module registry holding a `Ref<Script>` in a static crashes the exit** (refines trap 145): static destructors run after `ScriptServer::finish_languages()`, and `~CSharpScript` locks a deleted singleton (exit 139; GDScript too). Clear the registry in the module's uninitialiser at SCENE level. *(December 2026, task 751)*
+252. **A leak census must build lazy shared singletons before counting.** The shared UA sheets hold `CalcNode`s and about 90 other objects, so whichever input ran first "leaked" them, and only when the test ran alone or after `[UaSnapshot]`. *(December 2026, task 752)*
+253. **clang 18 rejects code GCC accepts** (`static const T defaults;` without `{}`, set-but-unused variables under werror). A GCC-only local build does not show what CI's clang and TSan jobs will. *(December 2026, task 753)*
+254. **A new abstract class with no child class fails CI's sanitiser project** (`ValueCreator.get_object` asserts, `check_ci_log.py` exits 55). Add it to `disabled_classes` in `.github/actions/godot-project-test/action.yml`. *(December 2026, task 753)*
+255. **HTML UI layout surprises for page authors.** A `<link>`ed sheet beats `view.stylesheets` at equal specificity, `nth-child` counts a `<template>` element, spatial focus ignores `transform` placement (use `left`/`top`/`translate`), and `skew:`, `sin()` and `cos()` do not exist. *(December 2026, task 761)*
+256. **`[SceneTree]` tests have no AudioServer.** A test that plays through an `AudioStreamPlayer` must make a dummy one first (see `tests/scene/test_audio_one_shot.cpp`), and an `AudioStreamWAV` cannot even be filled without it: tag it `[Audio]`. *(December 2026, task 763)*
+257. **A script that starts Godot through `silent-audio.sh` writes nothing inside a `bq` job.** The queue sets `PULSE_SERVER=unix:/nonexistent`, `pactl` fails, the wrapper exits before running the command, and a `| grep ... || true` filter hides it. When a harness reports nothing from a tool it launched, run the command unfiltered in a `bq` job first. Use the wrapper only when `pactl info` works, and keep the full output in a log. *(December 2026, task 768)*
+258. **`DrawableTexture2D.blit_rect()` with the default blit material blends (`blend_mix`), it does not copy.** Transparent pixels keep whatever the texture held, including uninitialised GPU memory (scrambled glyphs that depended on size), and premultiplied soft edges are multiplied by alpha twice. Use a `blend_disabled` `texture_blit` shader and list it for the export bake. *(December 2026, task 770)*
+259. **A `blend_premul_alpha` spatial surface adds its lighting even where alpha is 0.** With black albedo and emission, the default `SPECULAR` still reflects the sky, leaving a faint lighter quad on Forward+ and Mobile. Scale `SPECULAR` by alpha. *(December 2026, task 770)*
+260. **Tests that compare incremental and full styles slot by slot must call `StyleEngine::settle_custom_maps()` first.** Skipped subtrees keep the old custom property map until something visits them, so three existing random tests failed 14 assertions that were only staleness. *(December 2026, task 771)*
+261. **`HtmlView.stylesheets` returns a copy, so `view.stylesheets.append(sheet)` does nothing.** Take it, append, assign back. Kit templates also rebuild it in `_apply_theme()`, which drops added sheets. *(December 2026, task 776)*
+262. **`Expression::set_call_filter()` alone does not sandbox an expression.** `@GlobalScope` utility functions are `TYPE_BUILTIN_FUNC`, not `TYPE_CALL`, and skip it; pass the `UtilityFilter` too. *(December 2026, task 777)*
+263. **A CSS variation such as `button.primary` has the same specificity as `button:disabled` and wins if it comes later.** Write variations as `...:where(:not(:disabled))` so states win; check hover, selected and disabled together. *(December 2026, task 779)*
+264. **Kit tokens set on `:root` in a page's linked sheet lose to a preset added with `add_stylesheet_string()`.** A string sheet beats a page's sheets; set tokens in `tokens.css`, on `body` or on a screen. *(December 2026, task 780)*
+265. **An untagged doctest case may not make a Control or anything that reads a theme.** `test_case_end` finalises `ThemeDB` after every case but only `[SceneTree]` and `[Editor]` cases rebuild it, so the case passes alone and SIGSEGVs (in `PackedScene::instantiate`, say) after another case. Tag it `[SceneTree]`. *(December 2026, task 785)*
+266. **Refines trap 177: `get_update_stats()["restyled_elements"]` is the count of the last pass that ran.** A final `update_now()` that now makes no pass leaves the older number. Count with `StyleEngine::get_restyled_element_count()` across the update. *(December 2026, task 786)*
+267. **`print_error` messages, such as Unicode parsing errors, reach print handlers, not `ErrorHandlerList`.** An error-handler based test sees nothing. A function-local static that logs while being built also logs only once per process, so test a fresh table; lldb on the `.san` build (it has symbols) with a breakpoint on `String::print_unicode_error` finds the source. *(December 2026, task 787)*
+268. **A first-update harness that counts frames after `_ready` can miss the update.** The kit demo builds its menu in the scene's `_ready`, so its real first update is in the rest of the frame holding the autoload's `_ready` (245 ms), not the frame after. Time that remainder as well. *(December 2026, task 790)*
+269. **Refines trap 61: a worker setup that copies only the editor binary exports unbaked, with one WARNING (louder since task 794).** The browser then converts every shader (108 MB export, 3.9 to 6.5 s to `_ready`). Copy `wgsl_convert_cli` with the editor and check `godotWebGPUShaderStats` (`translated` 0) before reading timings. *(December 2026, task 791)*
+270. **The baker's all-versions sweep holds engine start-up shaders (Trail3D's) and depends on `.godot` state.** Deferring swept versions blindly made 30 stages translate at boot; stale `.godot/imported` gave 29 scene versions instead of 23. Clean `.godot` before comparing export sizes. *(December 2026, task 791)*
+271. **`CHROME_EXTRA` splits on spaces.** `--js-flags=--a --b` silently keeps only `--a`; use `CHROME_EXTRA_JSON`. Also, `wasm-opt` moves unknown custom sections after the code section and does not remap function indices. *(December 2026, task 792)*
+272. **A full restyle frees the whole `StylePool`, so the last layout's box `style` pointers dangle.** Anything that runs between the style pass and layout must check `LayoutTree::retained_epoch` against the pool's epoch and ask by node. `MALLOC_PERTURB_=165` makes such stale reads show in any test run. A stripped editor's backtrace can be resolved by relinking the same objects without `-s` (`scons -n verbose=yes` prints the link line). *(December 2026, train 29)*
+273. **Release builds compile the GDScript VM's checks out.** Typed assigns are unchecked, a failed call does not stop the function and `/` or `%` by zero is a hardware fault (SIGFPE), so anything that relies on the VM refusing something passes in the editor and fails open in a template. Safe mode uses `gdscript_vm_checked.cpp`; prove such a guarantee in a release template with `tests=yes`. Also `INT_MIN / -1` traps on WebAssembly. *(December 2026, task 805)*
+274. **A value's method can be taken as a value by routes a static type does not rule out.** `[1][&"map"]` returns `Array::map` as a Callable when the key's type is unknown at compile time, and `name in object` runs the property getter. A cache of allowed objects must key on instance ids, never addresses, which are reused. *(December 2026, task 805)*
+275. **`thread_local` of a struct declared inside the class that uses it does not compile with default member initialisers** (GCC: "required before the end of its enclosing class"). Declare the struct outside the class. *(December 2026, task 805)*
+276. **Compiling a GDScript already runs code**: `static var` initialisers execute at compile time and the analyzer loads what a script names and evaluates its constants. A loader of untrusted scripts must not compile them at all, or must check the syntax tree before the analyzer. *(December 2026, task 798)*
+277. **A game method reached from a sandboxed script still runs in safe mode unless the bridge leaves it.** `is_running_mod_code()` stays true, so what the game writes is treated as the mod's. Wrap host calls in `GDScriptSafeMode::enter_host()` / `leave_host()`. *(December 2026, task 930)*
+278. **Any edit to a shader toolchain input splits editor from template, even runtime-only code or a message string** (refines trap 118). The inputs include `wgsl_text_scan.cpp`, `wgsl_bake_subprocess.cpp`, `shader_rd.cpp`/`.h` and all of `editor/export/shader_baker`. An export from the old editor loads no baked shaders, with no error (7.9 s to `_ready` instead of 1.4 s). Rebuild web templates with the editor and refresh `webgpu_tests/bake_key/reference.txt` with `WRITE_REFERENCE=1 webgpu_tests/bake_key/run.sh` (`TEMPLATE=<the dlink zip>`); regenerate it on a merge conflict, never hand-merge. Put new runtime-only code in a file that is not listed. *(December 2026, tasks 795, 800)*
+279. **A web build has one thread, so a fetch cannot complete until the main thread yields**, and the renderer reads `version_is_valid()` once and keeps the answer. A shader that answers "not yet" stays invisible; wait at the group level (`enable_group_when_available`) or compile. *(December 2026, task 800)*
+280. **The shader baker's 3D scan skips comment lines but the html_ui module's own scan counts them.** A test fixture that "names" `HtmlView3D` in a comment gets its scene shaders in the deferred extras, not the startup pack. *(December 2026, task 802)*
+281. **Headless Chrome is a software raster and blurs differently from Chrome on a GPU** (4% to 6% narrower at 8 px and over, 103% to 106% at 2 to 4 px), so a correct blur can move away from its shots. Take blur references from headed Chrome on the card under Xvfb, with an adapter check. From about 12 px the GPU Chrome blur loses some ink in its tails, so the engine cannot match it exactly. *(December 2026, tasks 749, 801)*
+282. **A shader that keeps weights in `float[13]` arrays can cost milliseconds.** Four such arrays in the blur cost 2.4 ms on a full 1080p blur on a GTX 1080, on every renderer, with identical pixels without them. The fetch count alone did not predict it; work values out where they are read. *(December 2026, task 809)*
+283. **In GL the filter is state of the texture object.** A texture drawn as a batch's own texture with one filter and read through a uniform with another flips it every batch, about 9 µs of GPU time each on an RTX 4080; draw count and shader look innocent. Make both uses agree (for example a `CanvasTexture`). *(December 2026, task 825)*
+284. **OpenGL under Xvfb is llvmpipe unless the job asks for the card, on the media server too** (refines trap 159). Set `__GLX_VENDOR_LIBRARY_NAME=nvidia __NV_PRIME_RENDER_OFFLOAD=1`, or go through zink with `MESA_LOADER_DRIVER_OVERRIDE=zink LIBGL_KOPPER_DRI2=1`. Task 807's Compatibility job 1709 was invalid for this reason. Check the adapter line in every GL timing job. *(December 2026, tasks 749, 807, 809)*
+285. **`../godotwebgpu-docs` and `../godotwebgpu.wiki` are one checkout each, shared by every worker.** Uncommitted edits pile into the same files and one commit swept another worker's staged deletions in. Workers put docs text in their pending note, or the lead commits file by file. *(December 2026, batch of 2026-12-23)*
+286. **A release template does not check a method call on null**: native segfaults (exit 139), web fails later as `RuntimeError: null function` with a misleading place. Reproduce in the editor for the script error, or build with `KEEP_NAMES=1` and `linkflags=--profiling-funcs` for a named stack. *(December 2026, task 819)*
+287. **`EditorLanguage::Diagnostic` ranges are zero based** (the old `ScriptError` and `Warning` were one based), and `get_reserved_words()`, the delimiter queries and `preferred_file_name_casing()` are no longer on `ScriptLanguage`. New fork code and upstream merges must follow. *(December 2026, task 810)*
+288. **`tests/braced_gdscript/run.sh` under `bq` needs `PULSE_SINK=claude_silent`**, or it exits before the first check. *(December 2026, task 810)*
+289. **One `--test` process runs every module's tests in turn, so a node a singleton creates and keeps fails later GDScript output checks.** `DialogueBarks` leaking a `DialogueRunner` failed `call_native_static_method.gd` through `print_orphan_nodes()`. Create lazily and release in the tests. *(December 2026, task 811)*
+290. **The crash handler can deadlock after a stack overflow**, so a test for unbounded recursion may hang instead of segfaulting when the fix is off. Treat a hang as a failure. *(December 2026, task 814)*
+291. **Godot imports every CSV under `res://` as a translation.** A tool that writes a CSV there makes junk `.translation` files and a windowed editor can abort (`Index p_index = -1`, headless `--import` does not). Write `<name>.csv.import` with `importer="keep"` beside it. *(December 2026, dialogue merge)*
+292. **A stage timing can move with heap warmth, and a median of `update_ms` moves with how many frames do nothing.** Removing a per-update allocation made the paint stage dearer by about 4 µs with no extra work; a "regression" of the dialogue median was only more frames updating. Compare means and counters too. *(December 2026, task 815)*
+293. **On the web, calling many functions for the first time inside one frame makes V8 compile them all there.** Eagerly preparing data for a whole shared sheet cost 7 ms of a small page's first update although natively it looks free. Profile with names kept, and gate eager work on page size. *(December 2026, task 816)*
+294. **A new per-frame job of `HtmlView` must be added to `_needs_frame()`** (with its `needs_tick()`), or it silently does not run in an otherwise idle view. *(December 2026, task 922)*
+295. **Emscripten's IDBFS sync puts every changed file whole, all in one browser task.** Splitting the write over frames does not help; split into several files and wait for each sync (`OS::is_userfs_sync_pending()`). *(December 2026, task 927)*
+296. **A check script that prints only `tail -1` of a command hides a crash.** The last line can look like a normal summary, or be empty, while the process died above it. Check the exit status as well, and keep the full output in a log. *(December 2026, batch of December 2026)*
+
+297. **A header accessor that returns a function-local static is not inlined away.** Each read of a style with no record was a call plus a guard check, and the box predicates make several reads per box: one such function was 6% of a bench screen's update samples. Use an `inline` variable and test the record pointer first. *(December 2026, task 932)*
+298. **Containers that hold each other make one engine operation exponential.** `a = [a, a]` thirty times is 2^30 elements in 30 small arrays, and `==`, `hash`, `str` or `duplicate(true)` on it cannot be stopped by any instruction budget. Count the elements a walk visits (`Variant::walk_left`). *(December 2026, task 926)*
+299. **One rule in the built-in style sheet can cost every view memory.** The media menus' `@starting-style` rules made each view's first styled element build and keep an 18 KB cascade. When a per-view figure looks too big, trace the live allocations by stack (LD_PRELOAD, unstripped relink) instead of guessing. *(December 2026, task 923)*
 
 ## 4. Archive: completed work
 
@@ -15166,46 +15479,7 @@ Findings while writing them (measured with the editor build 661bade8a):
 
 Lead at merge: both workers wrote `docs/agents/tests/check_guides.gd` and `extract.py`; the engine ones are now `check_engine_guides.gd` and `extract_engine.py`, and the rendering extractor reads only its own four guides (it had started running the engine guides' examples). Fixed the docs the worker flagged: the five class pages, the wiki and the migration page now say how a hidden engine class is reached (`ClassDB.class_call_static` for static-only classes, the returned objects for `SceneTransition` and `Walk2D`); the wiki's Box3D moving-trimesh line says unreliable, not "collides with nothing". Index `docs/agents/README.md`, a row in the root CLAUDE.md table, CODEOWNERS `/docs/agents/`.
 
-
-## 5. References: retired docs
-
-These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
-for ordinary work; recover one only to re-read a round-by-round trail this file summarises.
-
-```bash
-git log --diff-filter=D --name-only -- 'webgpu_notes/*'   # the deleting commit
-git show <commit>^:webgpu_notes/HANDOFF.md                # read a file as it was
-```
-
-| retired doc | what it was for | where it went |
-|---|---|---|
-| `webgpu_notes/HANDOFF.md` | cold-start snapshot: verified state, build traps, corrections | §1, §2, §3 |
-| `plan-of-attack.md` (repo root) | "remaining work only" list, Sept 2026 | §2 |
-| `webgpu_notes/webrtc_web.md` | WebRTC parity evaluation + hardening plan, F1-F10 in full | §4.20, §2.7 |
-| `webgpu_tests/TASKS.md` | test-suite coverage matrix and gaps | §1, §2.16 |
-| `webgpu_notes/RESEARCH.md`, `DESIGN.md`, `INITIAL_PLAN.md`, `IMPLEMENTATION.md`, `BUILD_BLOCKERS.md` | pre-implementation research, the method-by-method API mapping, the original 2-week brief, the build-system change list | §4.1; the live versions are `CLAUDE.md`, `drivers/webgpu/README.md`, `webgpu_site/*.md` |
-| `webgpu_notes/review_v3/` (16 files) | the code-review round that produced `webgpu_site/*.md` | superseded by `webgpu_site/` itself |
-| `webgpu_notes/stubs/` (9 files) | a September 2026 snapshot of the driver sources | superseded by `drivers/webgpu/` |
-| `naga_to_tint.md`, `naga_to_tint_debugging.md`, `naga_to_tint_commit_message.md`, `remove_rust.md` | the naga→Tint migration and why Rust had to go | §4.16 |
-| `precompile_naga_spirv_to_wgsl.md`, `precompile_specialized_to_wgsl.md`, `finish_async_shader_comp.md` | build-time WGSL precompilation, `override` constants, the Tint Web Worker | §4.9, §4.21 |
-| `IPC_OPTIMIZATION_SUMMARY.md`, `COMMAND_BUFFERING_WASM_TO_JS.md`, `COMMAND_STREAM_RECORDER_PERF_OPTIM.md`, `perf_optimization_may3_2026.md` | the IPC/per-draw optimisation arc and the unimplemented recorder design | §4.21 |
-| `BUFFER_UNMAP_32MB_FLUSH_ROOT_CAUSE.md`, `SLOW_WINDOW_OR_TEXTURE_CREATION.md`, `batched_images_to_vram.md` | the upload/creation stall root causes | §4.21 |
-| `ASYNC_WEBGPU.md` | the ASYNCIFY experiment and why it was abandoned | §4.21 |
-| `STARTUP_PROFILING.md` | May 2026 startup profile | superseded by §2.4's numbers |
-| `benchmark_vs_threejs.md`, `native_vs_web_benchmarks.md`, `manualy_run_benchmark_scenes.md` | benchmark results and fairness analysis | §4.21, §2.17 |
-| `emsdk-upgrade.md` | the 4.0.11 → 6.0.9 upgrade plan and verification | §4.21, §2.21 |
-| `FIX_2D_PLATFORMER.md`, `FIX_CONSOLE_ERRORS.md`, `FIX_PHASE7.md`, `push_constant_ring_buffer.md` | individual early fixes and the ring-buffer design | §4.1, §4.2 |
-| `SYNC_4.7.3_PLAN.md` | a 4.7.3 merge that was never started | obsolete: superseded by the 4.8 sync (§4.17) |
-| `PR_DESCRIPTION.md` | draft upstream PR description | §2.24 |
-| `geckos_dedicated_server.md`, `geckos_backend_schedule.md` | Node dedicated-server evaluation + week-by-week schedule | §2.25 |
-| `Braced GDScript (.gdb) — Implementation Plan.md` | the `.gdb` language plan | §2.26: **this one file was left on disk**: it is explicitly gitignored (`.gitignore:408`), so it is not in git history and deleting it would lose it |
-
-**Still live, and not duplicated here**: `CLAUDE.md` (build/test commands, architecture, conventions),
-`drivers/webgpu/README.md` (driver-local notes), `webgpu_tests/README.md` (how to run every tier),
-`webgpu_tests/screenshot_comparison/LIVE_REPRO_METHODOLOGY.md` (how to test a reported bug against a
-real project), `webgpu_tests/forward_plus/README.md` (the add-a-feature rule), `misc/emsdk_patches/`
-(the toolchain patches and how to add a third), `thirdparty/README.md` (the vendored SPIRV-Cross and amd-fsr2 patches), and
-`webgpu_site/{ARCHITECTURE_AND_DESIGN,TECHNICAL_REFERENCE,PERFORMANCE_AND_OPTIMIZATION,CORRECTNESS_AND_COMPATIBILITY,FAQ}.md`.
+### 4.186b 2D lighting: beam energy, emission, the GI probe and passes, tiled lights (December 2026) *(board tasks 542, 544, 545, 546, 571, 588)*
 
 **A beam can follow its light's energy (board task 571, 2026-12-22):** `PointLight2D.volumetric_use_energy` (bool, default `false`, in the Volumetric
 group next to `volumetric_intensity`). Off, a beam is scaled by `volumetric_intensity` alone, as before (the user's answer on 537: optional, so old scenes
@@ -15512,7 +15786,7 @@ into the `Light` struct's padding, or packing it into one word, is the next step
 fails `masks_tiled` (the red light tints sprite A, the blue light tints sprite C) and passes with the commit.
 ### 4.187 Task 597: web against native on the TileMapLayer occluder run (December 2026) *(board task 597)*
 
-## What was wrong
+#### What was wrong
 
 `consume_wall_tiles` differed from native by 4/255 on the web (15 receiver pixels), every other consume run by 0. Reading the capture
 back on both sides showed the tile wall's texels were `(0.1, 0, 0.1, 1)` on the web and `(0, 0, 0, 1)` natively: the tiles' own colour
@@ -15526,14 +15800,14 @@ as the padded copy, which draws as the placeholder. Textures loaded from a file 
 the web (a fork patch), so ordinary projects were not hit; a tile set built from a texture made in code was, in the normal picture too,
 not only in GI. Test with the same atlas and `use_texture_padding = false`, a `Sprite2D` and a plain rect: all 0 on the web.
 
-## Fix
+#### Fix
 
 `modules/tilemap/tile_set.cpp`/`.h`: when the padded copy cannot be made (no readable image), `padding_unavailable` is set, the padded
 texture is dropped, and `get_runtime_texture()` and `get_runtime_tile_texture_region()` use the unpadded texture and region together
 (`_is_padding_used()`). The tiles draw as they should, without the one-pixel padding (so the edge-seam protection is off for that
 source). A real padded copy on the web would need an asynchronous read-back (`get_image_async`) and a rebuild when it arrives; not done.
 
-## Numbers (web, real GPU Chrome, `lighting_2d_gi/run_web.sh`)
+#### Numbers (web, real GPU Chrome, `lighting_2d_gi/run_web.sh`)
 
 | | before | after |
 |---|---|---|
@@ -15544,20 +15818,20 @@ source). A real padded copy on the web would need an asynchronous read-back (`ge
 
 The fixture's limit (3 of 255) was never loosened; it stays.
 
-## Tests
+#### Tests
 
 - New `[TileSet][Padding]` cases in `modules/tilemap/tests/test_tile_set_atlas_padding.h`: a readable texture is padded (control), a texture
   with no readable image (`PlaceholderTexture2D`) is drawn as is. The second fails without the fix (region (1, 1) against (0, 0)).
 - `[TileMapLayer]`, `[TileSet]`, `[Padding]`: 5 cases pass.
 - Web: `run_web.sh` as above.
 
-## Docs
+#### Docs
 
 Class XML (`TileSetAtlasSource.get_runtime_texture`, `get_runtime_tile_texture_region`) updated in the same commit. Docs site: nothing
 beyond the class page regeneration (`./godot-webgpu-site.sh classes`). Worth a line on the differences page: on the web an `ImageTexture`
 made at run time cannot be read back synchronously, so a `TileSetAtlasSource` using one draws without texture padding.
 
-## Left
+#### Left
 
 No werror build was run for this change (the edit is a lambda and a bool, in one file); the lead's end-of-round werror build covers it.
 
@@ -15573,21 +15847,21 @@ Docs: `HtmlView.focus_on_click` in the class XML says a FOCUS_NONE view never ta
 
 ### 4.189 Task 599: no DevTools listener in one-shot runs, no second error from the editor log (December 2026) *(board task 599)*
 
-## What was wrong
+#### What was wrong
 
 A headless `--import` or `--export-release` started the HTML UI screen's Chrome DevTools listener (editor setting
 `network/html_ui_devtools/enable`) on 127.0.0.1:9333. Nobody can attach to such a run, and with an editor already holding the port
 it printed a warning from `HtmlUICdp::settings_changed()`. `EditorLog` then passed its theme icon, still null before the theme is
 loaded, to `RichTextLabel::add_image()`, which printed a second error (`p_image.is_null()`) about printing the warning.
 
-## The fix
+#### The fix
 
 - `HtmlUICdp::listener_allowed()` (new, `Main::is_cmdline_tool()`) is checked first in `settings_changed()`: `--import`,
   `--export-*`, `--doctool` and the other command-line tool runs open no listener. A plain `--editor --headless` run is
   not a tool run and still listens (the headless DevTools tests rely on it).
 - `EditorLog::_add_log_line()` adds the error or warning image only when the icon is valid.
 
-## Tests
+#### Tests
 
 - `tests/editor/test_editor_log.cpp` (`[EditorLog]`): an error and a warning printed to an `EditorLog` with no theme add no image and
   print no error.
@@ -15595,7 +15869,7 @@ loaded, to `RichTextLabel::add_image()`, which printed a second error (`p_image.
   and report).
 - `Main::is_cmdline_tool()` is false under `--test`, so the listener check itself is covered by the repro, not a unit test.
 
-## Docs
+#### Docs
 
 - Class XML (`EditorSettings` `network/html_ui_devtools/enable`) and the HTML UI agent guide say a one-shot command-line run
   opens no listener. Docs site: the manual page for the editor setting, if it lists when the listener runs, wants the same sentence.
@@ -15606,7 +15880,7 @@ Lead at merge (2026-12-23): the unit test tests/editor/test_editor_log.cpp was t
 
 Both reports are one bug, a deadlock, and the errors are what the engine prints when it is shut down with the load still stuck.
 
-## What was wrong
+#### What was wrong
 
 A script that preloads a scene is analysed under the GDScript cache's lock (`GDScriptCache::get_full_script()`, inside an unlock
 allowance zone). The preload asks ResourceLoader for the scene. If another thread is already loading that scene (the pool task a
@@ -15629,7 +15903,7 @@ Reproduced from a copy of Dark Escape (headless, no changes to the game's script
 `hud.gdb` as in task 600): a stack dump of a hung process showed one pool thread in `_run_load_task()`'s wait under
 `GDScriptAnalyzer::reduce_preload()` and another blocked in `SafeBinaryMutex::lock()` in `GDScriptCache::get_full_script()`.
 
-## The fix
+#### The fix
 
 `WorkerThreadPool::thread_unlock_unlockable_mutexes()` and `thread_relock_unlockable_mutexes()` are now public (the private
 `_lock_unlockable_mutexes()` and `_unlock_unlockable_mutexes()` call them). ResourceLoader gives its zone locks up around the two
@@ -15639,25 +15913,25 @@ cache lock then ResourceLoader lock).
 Upstream has no fix. Its answer to this class of bug is the open PR #124242 (GDScript: Rework ownership of external parsers),
 which is large and risky; this change is small and independent of it.
 
-## Numbers (headless Dark Escape copy, N processes started at the same moment, 60 to 120 s limit)
+#### Numbers (headless Dark Escape copy, N processes started at the same moment, 60 to 120 s limit)
 
 Before: a threaded request of `game.tscn` alone, 8 at once, 4 of 8 hung; 20 at once, 14 of 20 finished (the other 6 hung);
 with `hud.gdb` loaded first, 13 of 20; with the main thread loading `floors.gdb` and the menu meanwhile, 19 of 20. The
 menu, help screen, `playAlone()` flow, 8 at once: 3 of 48 failed.
 After: the same four cases 20 of 20, 20 of 20, 20 of 20 and 96 of 96.
 
-## Tests
+#### Tests
 
 `tests/core/io/test_resource_loader_threads.cpp`, tag `[ResourceLoader][Threads]`: a thread holds a lock registered with an
 unlock allowance zone, then loads a resource another thread (a pool task, or a plain thread) is loading, and that load wants the
 lock. Both cases fail before the fix (the lock is never given up, the loader times out after 3 s) and pass after, in 0.2 s.
 Also run and passing: `[WorkerThreadPool]`, `[Resource]`, `[Modules][GDScript]`, `webgpu_tests/resource_subthreads/run.sh`.
 
-## Docs
+#### Docs
 
 Nothing user-visible: no class XML, manual, wiki or migration page changes.
 
-## Left
+#### Left
 
 Task 604's second note, a crash (signal 11) in a thread once or twice in 100 runs, with "The caller thread can't call
 function propagate_notification() on this node" just before it, is not this bug and was not reproduced. It looks like a node
@@ -15668,7 +15942,7 @@ would otherwise be stuck.
 
 ### 4.191 601: dangling function in function_list after a compile error (December 2026) *(board task 601)*
 
-## What was wrong
+#### What was wrong
 
 `--check-only` on a script that failed to compile ended with "GDScript bug (please report): Dangling function in
 function_list after language shutdown." The compiler finishes a lambda as its own function before the function that
@@ -15679,33 +15953,33 @@ the unfinished function but not the lambdas written so far, so they stayed in `G
 shutdown. Plain `.gd` scripts are affected the same way; `.gdb` shares the compiler. Upstream master (checked 2026-12-23)
 has the same destructor, so there is no upstream fix to prefer.
 
-## The fix
+#### The fix
 
 `GDScriptByteCodeGenerator::~GDScriptByteCodeGenerator()` frees the lambdas of an unfinished function, and
 `_forget_lambda()` drops them (and the lambdas inside them) from the script's `lambda_info` first, so no stale pointers
 stay behind. `GDScript` gets a `friend class GDScriptByteCodeGenerator`.
 
-## Tests
+#### Tests
 
 `[Modules][GDScript] A compile error after a lambda leaves no function behind`
 (`modules/gdscript/tests/gdscript_test_runner_suite.h`): compiles a script with three lambdas followed by an autoload the
 compiler cannot resolve, and counts live functions through `profiling_get_accumulated_data()`. Before the fix: 3 left
 behind (the test failed, and the list destructor asserted at exit). After: passes. All 25 `[GDScript]` cases pass.
 
-## Docs
+#### Docs
 
 None: no user-visible behaviour except the removed error line.
 
 ### 4.192 Task 602: 2D ambient occlusion darkened other CanvasLayers (December 2026) *(board task 602)*
 
-## What was wrong
+#### What was wrong
 
 `LightingEnvironment2D` ambient occlusion multiplies each item's colour by a factor read from the viewport's signed distance field
 (`canvas.glsl`, `ambient_occlusion_factor`, and the same in the Compatibility shader). The field holds the occluders of every canvas of the
 viewport, and the shader specialisation was switched on for every `canvas_render_items()` call, so an item on a HUD `CanvasLayer` with no
 `CanvasModulate` was darkened wherever a wall of the world lay behind it on the screen. Dark Escape saw its mana bar fade to a third.
 
-## The fix
+#### The fix
 
 Ambient occlusion now applies only to a canvas that holds an enabled `LightOccluder2D` with `sdf_collision` and a polygon of its own.
 `RendererCanvasCull::render_canvas()` asks (only while the effect is on, and the loop stops at the first occluder found) and tells the canvas
@@ -15718,7 +15992,7 @@ A design choice to mention: the rule is "the canvas the occluders are on", not a
 with its own `CanvasModulate` and no occluders gets no occlusion either (the task text offered both). It needs no new property. If a game puts
 the world's occluders on one layer and its sprites on another, it moves the occluders to the sprites' layer.
 
-## Tests
+#### Tests
 
 - `[LightingEnvironment2D]` doctest "A canvas takes ambient occlusion only with an enabled SDF occluder of its own" (tests/scene): asks
   `RendererCanvasCull::canvas_has_sdf_occluders()` for the world canvas and a HUD layer (none, sdf_collision off, hidden, on). It cannot draw
@@ -15728,14 +16002,14 @@ the world's occluders on one layer and its sprites on another, it moves the occl
   Compatibility; references `refs/<renderer>/ao_hud.png` added. The other AO runs (ao_on, ao_zoom, ao_lit, ao_two, ao_two_removed,
   ao_subviewport, env_off, env_base, lit) still match their references with max difference 0.
 
-## Docs
+#### Docs
 
 Done in this commit: class XML `LightingEnvironment2D` (description note and `ambient_occlusion_enabled`), `docs/agents/2D-Lighting-Agent-Guide.md`.
 For the lead: the docs site manual page for 2D lights and the differences page, and the wiki Engine Additions 2D lighting page, should say that
 ambient occlusion only applies to canvases that hold occluders (a HUD CanvasLayer is left alone). `./godot-webgpu-site.sh all` after the XML
 is committed. Dark Escape can turn ambient occlusion back on (`scripts/dungeon/dungeon_view.gdb`, `applyQuality`).
 
-## Web
+#### Web
 
 No shader or WGSL change, so no re-bake. The web template compiles the same canvas code; one specialisation bit is now chosen per canvas.
 Not built or run on the web here: worth one run of `webgpu_tests/lighting_2d/run_web.sh` (ao_hud among the runs) when a template is built.
@@ -15752,7 +16026,7 @@ For the lead: a CI job that builds html_ui with `disable_3d=yes` (the web templa
 
 ### 4.194 605: web, a finger's move also arrived as a real mouse move (December 2026) *(board task 605)*
 
-## What was wrong
+#### What was wrong
 
 `godot_js_input_mouse_move_cb` (`platform/web/js/libs/library_godot_input.js`) listens for `pointermove` on the window and
 passed every one on, touches included. A browser fires `pointermove` for a finger whatever a `touchstart` handler does with
@@ -15761,14 +16035,14 @@ move gave the game an `InputEventScreenDrag` and also an `InputEventMouseMotion`
 `Input.emulate_mouse_from_touch` off, and a second one beside the engine's own emulated motion (`DEVICE_ID_EMULATION`) with it
 on. Stock Godot has the same listener, so this is not a regression from upstream.
 
-## The fix
+#### The fix
 
 `move_cb` returns early when `evt.pointerType === 'touch'`. The touch listeners deliver the finger, and the engine's emulation
 (`Input`, when `emulate_mouse_from_touch` is on) is the only touch-derived mouse source. The `pointerType !== 'touch'` clause in
 the lost-button check below it (task 501) became dead and went. Pens are left as mice (a pen has no touch listener path of its own
 on desktop browsers).
 
-## Test
+#### Test
 
 `webgpu_tests/web_touch_mouse/run.sh` (README 20b): exports a small project with the nothreads dlink release template, drives
 `Input.dispatchTouchEvent` in headed Chrome on Xvfb. Off: 3 screen drags, no mouse event. On: the mouse events are all
@@ -15776,25 +16050,25 @@ on desktop browsers).
 guard cut out: the first two scenarios fail (before the fix an on-run showed two motions per move, device 32 and -1).
 Run on 2026-12-23: all pass with the fix, two fail in the control.
 
-## For the docs site and wiki
+#### For the docs site and wiki
 
 Nothing to change in the manual: no setting or API moved. `about/differences_from_official_godot.rst` could get a line that the
 web export no longer sends a mouse motion for each finger move (stock Godot still does).
 
-## Left
+#### Left
 
 Games that worked around it (Dark Escape's `scripts/touch.gdb`, ignoring mouse moves for 0.8 s after a touch) can drop the
 workaround once they use an engine with this commit.
 
 ### 4.195 Task 610: water and weather build with disable_3d=yes (December 2026) *(board task 610)*
 
-## What was wrong
+#### What was wrong
 
 `scons platform=linuxbsd target=template_debug tests=yes disable_3d=yes` failed in two files: `water_surface_3d.cpp` and
 `weather_3d.cpp` call `Viewport::get_camera_3d()`, which a build without 3D does not have. No other module failed (the
 `html_ui` ones were fixed in task 603). Buoyancy3D and ShipPropulsion3D were already behind `PHYSICS_3D_DISABLED`.
 
-## The fix
+#### The fix
 
 Everything that is a 3D node, or reads one, is left out of a build without 3D with `#ifndef _3D_DISABLED`:
 
@@ -15806,25 +16080,25 @@ Everything that is a 3D node, or reads one, is left out of a build without 3D wi
 - No `#ifdef` sits inside a macro's arguments (MSVC rejects that).
 - Neither module has C++ unit tests, so there were none to guard.
 
-## Tests
+#### Tests
 
 - `disable_3d=yes` template_debug, `tests=yes`, every module on: builds and links; `--headless --test` passes (3303 cases).
 - It failed before the fix with the two errors above.
 - Editor `dev_build=yes tests=yes` still builds.
 
-## CI (cost of a disable_3d=yes job)
+#### CI (cost of a disable_3d=yes job)
 
 One more matrix entry in `build-linux`: a `template_debug` build, `disable_3d=yes`, the fork's modules all on, the unit tests the
 job already runs. That is one more runner of the same size as "Template debug" (about the cost of that job, a cold build is the
 longest part, a warm ccache cuts it to minutes). It ships nothing (no `artifact`). Added as a separate commit. The existing
 "Minimal template" entry turns the modules off (`modules_enabled_by_default=no`), so it could not catch this.
 
-## Docs
+#### Docs
 
 Nothing for the site or wiki beyond a line in the build-flags page if one lists `disable_3d`: with it, `WaterSurface3D`,
 `Swimmer3D`, `Weather3D` and `VehicleSpray3D` do not exist.
 
-## Found on the way
+#### Found on the way
 
 CI builds with `dev_mode=yes` (`werror`). Under `disable_3d=yes` that failed on task 603's guards: `kind_of()` in
 `modules/html_ui/tests/test_html_ui_style_variables.h` was left outside the 3D guard and unused. It is inside now. The
@@ -15833,7 +16107,7 @@ its 3303 test cases pass. A cold build of it took about ten minutes on 4 cores h
 
 ### 4.196 Task 613: one line of CSS can crash or freeze the game (December 2026) *(board task 613)*
 
-## What was wrong
+#### What was wrong
 
 Six inputs that the module's limits did not catch (reproduced with the audit's scripts on the unfixed build: four crashed, one took 2.5 s and 178 MB):
 
@@ -15844,7 +16118,7 @@ Six inputs that the module's limits did not catch (reproduced with the audit's s
 - 609 bytes of nested `var()` (ten references per level, five levels): a million tokens, 0.76 s and 178 MB; each level more is ten times worse.
 - Read from the code, then reproduced by tests: `repeat()` totals and `colspan` totals unbounded, `@import` fan-out bounded in depth only, `bind:for="i in 2000000000"` building the whole list of Variants before any limit is asked.
 
-## The fix
+#### The fix
 
 - `css/selectors.cpp`: An+B numbers are clamped to +-INT32_MAX when parsed (`_anb_clamp`), and `_anb_matches` works in 64 bits. Same answer as Chrome (which saturates), where the answer is defined.
 - `style/css_grid_values.cpp`: a grid line number or span is clamped to +-10000 (Chrome's `kGridMaxTracks`); a track list keeps at most 10000 tracks (extra `repeat()` iterations and tracks are left out; I am not sure whether Chrome clamps or drops the declaration there). `layout/grid_layout.cpp`: the occupancy table is not made past 16M cells (one `WARN_PRINT_ONCE`; auto-placement then loses its overlap check for items outside the table), and `mark()` clips to the table.
@@ -15858,30 +16132,30 @@ Six inputs that the module's limits did not catch (reproduced with the audit's s
 None of these is a new project setting or HtmlView property: they are fixed limits, listed in the agent guide (section 5) and `DESIGN.md`.
 The warnings from `WARN_PRINT_ONCE` come once per process, not once per view.
 
-## Tests
+#### Tests
 
 - `test_html_ui_limits.h` (`[HtmlUI][Limits]`): nine new cases, one per input. On the unfixed build: An+B SIGFPE, grid SIGILL, parentheses and var chain SIGSEGV, bind:for and @import fan-out hang (killed at 60 s), repeat, colspan and var bomb fail their checks. All pass with the fix.
 - Fuzz regression corpus (`tests/fuzz/corpus/regression`, made by `make_pathological.py`): `css_nth_int_edge`, `grid_line_65536`, `grid_repeat_totals`, `table_colspan_totals`, `css_paren_nest_30000`, `css_var_chain_5000`, `css_var_bomb`. The module has no seed corpus of its own beyond the parity fixtures, so these are the seeds.
 
-## For the docs site and wiki
+#### For the docs site and wiki
 
 The HTML and CSS UI wiki pages could say that the limits above exist (a short "Fixed limits" paragraph under the limits section); nothing changes for pages that stay inside them. Nothing differs from official Godot (it has no HtmlView).
 
-## Left
+#### Left
 
 - A table with many cells that each span many rows still does rows x columns work per cell (rowspan is bounded by the rows that exist, columns by 1000 now).
 - The inner track list of a `repeat()` is not capped beyond what the sheet size allows.
 
 ### 4.197 Task 614: a binding that notifies what it reads hung the game (December 2026) *(board task 614)*
 
-## What was wrong
+#### What was wrong
 
 `ViewBindings::flush()` capped its outer rounds at 64, but the phase-0 queue (`bind:for`, `bind:if`) was drained by an inner
 `while (!queues[0].is_empty())` loop with no count. A method used by `bind:if="shown() and n >= 0"` that called
 `notify_changed("n")` marked its own binding dirty again on every evaluation, so the inner loop never ended: the game froze with
 nothing in the log.
 
-## The fix
+#### The fix
 
 `modules/html_ui/view/html_binding.cpp`, `flush()`: the passes over one phase in a round are counted too (`MAX_FLUSH_PASSES`, 64;
 a `bind:for` inside a `bind:for` takes one pass per level, so real pages stay far below it). At either cap the rest of the update
@@ -15889,20 +16163,20 @@ is dropped, and the first binding still queued is reported once per view through
 writes the log warning and an HtmlView console warning naming the binding (`bind:if="shown() and n >= 0"`), the page file and
 line and the element path. A model that changes another value once and notifies it is not a cycle and still updates what reads it.
 
-## Tests
+#### Tests
 
 `[HtmlUI][Binding][Console]` "a binding whose method notifies what it reads stops, and is named once" (the method stops
 notifying after 2000 evaluations only so that a build without the fix finishes instead of hanging), and "a method that changes
 another value once ... still updates". Existing `[HtmlUI][Binding]` cases rerun.
 
-## Docs
+#### Docs
 
 Agent guide: a bullet in the bindings section. Docs site and wiki (HTML and CSS UI, data binding page): add the same note, that a
 `notify_changed()` inside something a binding reads is a cycle, is cut at 64 passes and is reported once in the console.
 
 ### 4.198 Task 615: HTML UI lifetime and re-entrancy (December 2026) *(board task 615)*
 
-## What was wrong
+#### What was wrong
 
 Eight cases, all of them the game author's ordinary code meeting an assumption inside the module.
 
@@ -15926,7 +16200,7 @@ Eight cases, all of them the game author's ordinary code meeting an assumption i
    (`html_ui_set_follow_up_rounds_for_test`) lets the test run it with no round to spare, where the old code kept a list that
    differed from a fresh record (7 ops against 8, and so on).
 
-## The fix
+#### The fix
 
 - `html_screens.*`: a `Screen` holds an `ObjectID` (`view()` looks it up), so the stack never holds a pointer to a node the game
   may free. A screen is "live" while its view exists, is not queued for deletion and is still a child of the stack. Public
@@ -15947,7 +16221,7 @@ Eight cases, all of them the game author's ordinary code meeting an assumption i
 - `display_list_builder.cpp`: when the follow-up rounds end with chunks still waiting, the incremental pass reports "not done" and the
   caller records the whole list.
 
-## Tests (`modules/html_ui/tests/test_html_ui_lifetime.h`, tag `[Lifetime]`)
+#### Tests (`modules/html_ui/tests/test_html_ui_lifetime.h`, tag `[Lifetime]`)
 
 Each was run before the fix. Results then: freed top, freed leaving screen (crash, SIGSEGV), pop in an action handler (crash,
 index out of bounds), `screen_removed` clearing (crash, index out of bounds), `screen-leave` pushing (fails: the pushed screen is
@@ -15955,13 +16229,13 @@ not inert), removed row (fails), blur focus (fails), style sheet (fails), increm
 fix all pass. The `Screen &` dangling case would only show under ASan; the test pins the behaviour (the pushed screen is covered).
 No ASan build was made.
 
-## Docs
+#### Docs
 
 Class XML (`HtmlScreenStack`, "Freeing screens") and the agent guide (the screen stack section) say it. For the docs site, the
 `HtmlScreenStack` manual page can say the same: freeing or `queue_free()`-ing a screen takes it off the stack, handlers may change
 the stack.
 
-## Left / not done
+#### Left / not done
 
 - `CssStyleSheet::set_limits()` clears `data_valid` without telling anyone, so the next `get_data()` parses again and frees the old
   rules the same way. The engine's revision check covers the index now, but animations or the devtools `SheetOrigin` that keep a
@@ -15969,13 +16243,13 @@ the stack.
 - Chrome behaviour followed: a handler that moves focus in `blur` wins; a removed element is not in the rest of the event's path.
   A handler that replaces the page does not stop the rest of the event's handlers (as in Chrome); only removed elements are skipped.
 
-## One existing test changed
+#### One existing test changed
 
 `[SharedSheets] a sheet that changes is not served from the index made of its old text` asserted that a view that was not told its
 sheet changed stays on the old shared index (that index points into the freed rules). It now asserts the view reads no rules from it
 until it is told (its own rule count is 0), and keeps the styles it had computed.
 
-## Checks run
+#### Checks run
 
 `[HtmlUI]` whole module before the last test-only edits: 2352 of 2354 passed, the 2 failures being my own test's wrong expectation and
 the shared-sheets test above, both fixed and re-run green. Re-run after: `*Lifetime*`, `*SharedSheets*`, `*Screens*`, `*TopLayer*`,
@@ -15984,14 +16258,14 @@ the shared-sheets test above, both fixed and re-run green. Re-run after: `*Lifet
 
 ### 4.199 Task 616: transitions start across a full restyle (December 2026) *(board task 616)*
 
-## What was wrong
+#### What was wrong
 
 `StyleEngine::update()` on a full pass (a sheet added or edited, `register_property`, an `@media` rule or `vw` value flipped by a viewport
 change, more than 1,024 invalidations in a frame) cleared the style pool and set every `style_index` to -1 before restyling. An
 element with no running transition or animation has no `ElementAnim` entry (it is erased when nothing runs), so it had no before-change
 style, and `anim_style_changed()` was called with no old style: no transition started. Chrome transitions in all of these cases.
 
-## The fix
+#### The fix
 
 - `StylePool::move_all_to()` and `StyleResult::clear_styles(StylePool *)`: a full pass hands the old pool to `Impl::prev_pool` (the styles
   keep their addresses, nothing is copied) and records each element's old slot in `Impl::prev_index`.
@@ -16001,18 +16275,18 @@ style, and `anim_style_changed()` was called with no old style: no transition st
 - Nothing is kept when `suppress_transitions` is set (the first container restyle), and the first style of a page has no old pool, so a
   page load still starts no transition. A full restyle that changes nothing finds no difference and starts none.
 
-## Tests
+#### Tests
 
 `tests/test_html_ui_transition_restyle.h` (`[HtmlUI][Transition]`): a sheet change starts the fade; nothing changed starts none; a
 sheet adding transition and change together starts it; an untransitioned property changes at once; an `@media` flip by
 `set_environment()` starts it and a resize flipping nothing does not; a running transition carries on across a full pass.
 
-## For the docs site and wiki
+#### For the docs site and wiki
 
 HTML and CSS UI page on CSS support / transitions: transitions now start on whole-page restyles (theme swap, resize across a media
 query). The agent guide has a paragraph already.
 
-## Left
+#### Left
 
 Pseudo-element (`::before`, `::after`) transitions across a full pass are not covered (their styles are rebuilt without a before-change style).
 
@@ -16047,7 +16321,7 @@ Remove each entry when its task merges (the lead's merge note for 621, 622, 624,
 
 ### 4.201 GCC sanitizer editor: the link ran out of 2 GB of PC-relative reach (December 2026) *(board task 409)*
 
-## What was wrong
+#### What was wrong
 
 CI job "Editor with doubles and GCC sanitizers" (`dev_build=yes scu_build=yes precision=double use_asan=yes use_ubsan=yes
 linker=lld`, GCC 13.3, lld 18.1.3, `-mcmodel=medium`) failed at the link with `relocation R_X86_64_PC32 out of range:
@@ -16072,7 +16346,7 @@ a global: a descriptor, a relocation and redzone padding. About 12 million globa
 `-mcmodel=medium` already moves objects over 64 KB out of reach, and everything left (`.text`, `.data`, `.bss`) plus the
 large sections must still sit within 2 GB of the code for references the compiler could not know were large.
 
-## The fix
+#### The fix
 
 `ccflags=--param=asan-globals=0` on that one job in `.github/workflows/linux_builds.yml` (GCC only; the other jobs are
 unchanged). Rebuilt everything with it:
@@ -16089,7 +16363,7 @@ The link succeeds with no errors. The editor starts and `--test --test-case="*[S
 program built with the same flags still reports heap and stack buffer overflows from ASan, and UBSan's `bounds` still
 reports an out-of-range index into a global array.
 
-## Trade-off
+#### Trade-off
 
 Given up, in this job only: ASan's global-buffer-overflow detection through pointers, and the init-order check on static
 variables. Everything else in ASan (heap, stack, use-after-free, leaks) and every UBSan check stay on. The clang sanitizer
@@ -16100,13 +16374,13 @@ Other options weighed: dropping `-mcmodel=medium` (makes it worse, the whole ima
 UBSan checks such as `vptr`, `null` or `pointer-overflow` (loses more bug-finding than the globals do); `-O1` (the job
 runs under `werror`, and GCC's flow-dependent warnings at -O1 would be a separate round of CI fixes).
 
-## Residual risk
+#### Residual risk
 
 The margin is now about 800 MB under the 2 GiB limit, and the span grows with the code. The local binary was built from
 `ff4b3547910`, not the exact commit CI failed on. The run on GitHub is the final check. If it grows again, the next step
 is the linker script or dropping a UBSan check, and `ldata`/`data` are the sections to watch (`readelf -SW`).
 
-## Docs
+#### Docs
 
 Nothing for the docs site or wiki.
 
@@ -16132,3 +16406,1291 @@ New: `python3 modules/html_ui/docs/make_wiki_class_ref.py --check [wiki folder]`
 For the lead: after the merge, `--check` in the main tree must pass against the wiki; run it again after any class XML change. Worth adding to CI/the merge checklist if the wiki is checked out there.
 
 If the "Experimental" lines on the wiki pages are not wanted, drop the `experimental()` calls and the two constant lines in `write_class`.
+
+### 4.203 404: HTML UI: Source view as a full code editor (December 2026) *(board task 404)*
+
+- `editor/html_source_editor.*` (`HtmlSourceEditor`): the script editor's `TextEditor`, one per file (own undo, caret, scroll), with Edit, Search and Go To menus, find and replace, zoom, bookmarks and the text editor settings. `EditMenusBase::set_standalone_editor()` added.
+- Fixed: Ctrl+Z after switching files put the page's text into the `.css` file. Word wrap now follows the setting (off by default).
+- Tests: `tests/html_source_editor/run.sh` (new, Xvfb, real keys; 17 checks failed before).
+- Left: phases 2 to 6 of `ide-path-2026-12-24` were not asked for.
+
+### 4.204 592: 2D GI follow-ups: lights that bounce, occluders in GI (December 2026) *(board task 592)*
+
+- `Light2D.gi_contribute` (off): each such `PointLight2D` is drawn into the GI capture as a compact source at its middle. `BLEND_MODE_SUB` lights send nothing, no effect on `DirectionalLight2D`.
+- `LightOccluder2D.gi_color` (dark grey): every occluder with a mask bit now blocks the bounce (`canvas_gi_occluder.glsl`); alpha 0 opts out, cull mode ignored. **Behaviour change** for existing GI scenes, `TileMapLayer` occluders included. No GI on Compatibility.
+- Tests: `webgpu_tests/lighting_2d_gi` (`run.sh` 74/74 Forward+ and Mobile, `run_web.sh` 71/71 before the brightness was quartered).
+- Cost on the media server, GI half: 40 occluders +5.6% GPU, 300 +24.1% GPU and +110% CPU (bq job 2012); 12 bouncing lights +9.0% GPU, +7.2% CPU (job 2013). Occluder cost is task 928.
+- Merged in train 29. Phone numbers: totals only, no GI-off baseline.
+
+### 4.205 607: HTML UI: a held stick races the focus, a pad cannot move a range input (December 2026) *(board task 607)*
+
+- A held direction steps once, then repeats after `html_ui/input/pad_repeat_delay` (0.4) every `html_ui/input/pad_repeat_interval` (0.14); pickers too. `HtmlView::_nav_step` in `view/html_view_input.cpp`.
+- A focused range takes the pad's directions along its track, a closed `<select>` takes left and right (`FormControls::pad_step`).
+- Tests: `test_html_ui_pad_nav.h` (`[HtmlUI][Input]`).
+- The game session (`from-dark-escape`) can drop its `pad.gdb` workaround in `scripts/pointer.gdb` once on a build with this.
+
+### 4.206 608: transition_to_scene sometimes never finished (December 2026) *(board task 608)*
+
+- Not new: the `ResourceLoader` deadlock already fixed by cec7761980c (tasks 600 and 604); the game's build e9c203c08 predates it. No code change.
+- Tests: `webgpu_tests/scene_transition_threads/run.sh` (new; old build hangs, d5a7188598d passes 30 of 30), doctests `[ResourceLoader][Threads]`.
+
+### 4.207 611: HTML UI sandbox: a page could call anything and load resources (December 2026) *(board task 611)*
+
+- A sandboxed page calls only methods defined by its own model, component, view or scene owner scripts, plus `HtmlEvent`, `HtmlElement` and plain values; no autoloads, singletons, `%Name`, Callables or Signals. `Expression::set_call_filter()`, `HtmlView::sandbox_allows_call()`; refusals go to the console.
+- It may name only plain files (png jpg jpeg webp bmp svg, ttf otf woff woff2, wav ogg mp3, ogv, css, html htm; no `uid://`), read as bytes, never through `ResourceLoader` (`ResourceGate::allows_file_kind`). Imported-only `res://` images do not work in exports.
+- No allow-list property (could be added later). Component scripts still load by `ResourceLoader` (registered by the game).
+- Tests: `test_html_ui_sandbox.h` (`[HtmlUI][Sandbox]`). `<video>` under a sandbox is untested.
+
+### 4.208 617: HTML UI: page images cached for the life of the process (December 2026) *(board task 617)*
+
+- Cached file pictures are checked once a second (mtime and length) and re-read when changed or when a missing file appears; `HtmlView.reload_image(url)` forces it.
+- Budget `html_ui/images/cache_megabytes` (64), evicting unheld pictures, oldest first; the display list now holds the textures it draws.
+- Tests: `test_html_ui_image_cache.h` (`[HtmlUI][ImageCache]`). Left: atlas slots are never given back.
+
+### 4.209 618: HTML UI editor: undo, outside edits and unsaved text could be lost (December 2026) *(board task 618)*
+
+- Three-way line merge (`editor/text_merge.{h,cpp}`); undo and redo go through `HtmlUIEditor::apply_step`; same-line clashes are refused or ask "Keep my text" / "Load from disk".
+- An "Unsaved" label; Save, Run and quit flush the Source view; unsaved script editor buffers are read, not the file.
+- Tests: `test_html_ui_editor_data_loss.h`, `tests/html_ui_data_loss/run.sh` (`EDITOR_BIN=`). A real script editor's unsaved buffer was not tried by hand.
+
+### 4.210 619: HTML UI pixel tiers on every renderer, web pixel run, editor text fuzz (December 2026) *(board task 619)*
+
+- `pixel/run.sh --renderer forward_plus|mobile|gl_compatibility`; per-renderer `tolerances_<renderer>.json`; `_known` entries fail once they pass.
+- Compatibility fix: canvas group mips were drawn with only level 0 bound, so `filter: blur()` read sharp or stale pixels (`RasterizerCanvasGLES3::canvas_render_items`, `GLES3::CopyEffects::gaussian_blur`).
+- New: `tests/blur_table/run.sh`, `tests/pixel_web/run.sh --renderer webgpu|webgl` (`MUTATE=1` fails both), fuzz target `text` (`*[HtmlUI][Fuzz]*`); a `lang_format.cpp` final newline bug fixed.
+- Defects it found became tasks 747, 748, 749 and 752, since done.
+
+### 4.211 620: HTML UI: long style, layout and paint functions split into steps, per-property code generated (December 2026) *(board task 620)*
+
+- Style: `style/properties.json` rows carry `copy`, `diff`, `serialize`, `apply`, `access` and others; `css_properties_gen.py` writes `.gen.inc` files; hand code is marked `custom`. See `DESIGN.md` "Adding a CSS property". `update()` is `struct StyleUpdate`. Test `[HtmlUI][PropertyTable]`.
+- Layout: `InlineRun` and `IncrementalRun`; every way out of partial layout is counted (`IncrementalBail`, shown in `get_update_stats()` as `incremental_bails` and `incremental_bail_reasons`).
+- Paint: `paint/paint_rebuild.h`; `get_paint_stats()` adds `incremental_builds`, `rebuild_reasons`, `last_rebuild_reason`, `replay_reasons`, `last_replay_reason`. Tests `[HtmlUI][Paint][Bailout]` (`env_unknown` untested).
+- Timing level: bq job 1541 (style, -0.6%), layout A/B -0.7%, paint A/B +0.7% after inlining a rect merge.
+- A multicolumn crash found on the way became task 796 (done).
+
+### 4.212 621: HTML UI: nested flex layouts doubled per level (December 2026) *(board task 621)*
+
+- `LayoutEngine::retarget_item_height()` skips the second layout of a stretched row flex item when nothing inside reads the height: 5,117 block layouts at 10 levels to 32; bq job 97, 10.64 ms to 0.68 ms.
+- Tests: `test_html_ui_flex_nesting.h` (`[FlexNesting]`).
+- Left: subtrees with percentage heights below a stretched card still lay out twice per level.
+
+### 4.213 622: HTML UI: typewriter, effects, find, selection and blend repaint only what changed (December 2026) *(board task 622)*
+
+- `HtmlView::paint_soft` keeps the paint cache; the builder signs each text box (`PaintCache::prev_fx_sig`) and tracks isolation changes (`prev_isolated`); culling stays on.
+- Tests: `test_html_ui_paint_chunks.h` (`[HtmlUI][Paint][Chunks]`), `tests/text_fx/run.sh`.
+
+### 4.214 623: HTML UI: layout stops climbing when a size did not change (December 2026) *(board task 623)*
+
+- "Soft regions" in `layout_incremental()`: a content-sized box is laid out alone and, if its parents would read the same, nothing above is touched. `LayoutTree::soft_regions_enabled` turns it off; stats `soft_region_layouts`, `soft_region_climbs`.
+- bq job 180, 2,000 rows 8 deep: 14.3 ms to 0.91 ms (-93.6%).
+- Tests: `test_html_ui_soft_regions.h` (`[SoftRegions]`), `HTML_UI_INC_SOAK=12`.
+- Left: only two boxes are tried; not used with sticky, anchored, flows or skipped content.
+
+### 4.215 624: HTML UI: whole-page walks and quadratic paths at scale (December 2026) *(board task 624)*
+
+- Per-parent type cache for `:nth-of-type` and friends; the id map is kept incrementally; `:has()` invalidation and `:has(~ .x)` are linear; registries for slots, prompts and videos; transitions share two styles.
+- A `:has()` match past 50,000 steps is now false and warns once.
+- Tests: `test_html_ui_scale_*.h` (`*[Scale]*`), counting work, never time.
+- Left: linear lists in incremental layout; `:has(.x)` and `:nth-child(n of S)` still walk.
+
+### 4.216 625: HTML UI: views made during play, a keep-the-page pool (December 2026) *(board task 625)*
+
+- `HtmlView.from_pool(path)`, `release_to_pool(max_idle = 16)`, `get_pool_refusal()`, `get_pool_idle_count()`, `clear_pool()`. Pages with form controls, media, slots, components, `bind:html`, `bind:value` or `bind:checked` are never pooled.
+- `view/html_view_pool_members.inc` must list every `HtmlView` data member (`[HtmlUI][Pool][Members]`); tests `test_html_ui_pool.h`.
+- bq job 974: frame with one spawn a frame 1,505 to 1,247 us (-17.8%); bench `tests/spawn_bench/`.
+
+### 4.217 626: HTML UI: slim web build options (December 2026) *(board task 626)*
+
+- SCons `html_ui_tester`, `html_ui_3d`, `html_ui_video_controls`, `html_ui_hyphenation` (all on by default, ignored in the editor). With `lottie=no` and `html_ui_input_glyphs=no`, all six save 0.21 MB gzipped of 15.6 MB.
+- Test: `tests/slim_web/run.mjs`. Accessibility and the module's Lottie files are not optional.
+
+### 4.218 627: HTML UI: scaling guards in CI and two more bench screens (December 2026) *(board task 627)*
+
+- `test_html_ui_scale_guards.h` (`[HtmlUI][Scale][Guard]`, about 2 s): one change costs the same at 250 to 8,000 elements, by counts.
+- Bench screens `dialogue` and `deep_nesting` in `tests/bench_vs_control`, run through the queue with `bq_job.sh`; CI cannot run `run.sh --check`.
+- The two cliffs it found (CSS counters, `:last-child`) were fixed by tasks 630 and 746.
+- Left: `baseline.json` has no entry for the two screens.
+
+### 4.219 629: HTML UI measured against Control where nobody had (December 2026) *(board task 629)*
+
+- Release templates, media server: update about 40% under Control, first frame about 64% under (jobs 1933 to 1935); settings form update still behind (+9% to +31%).
+- Views (jobs 1930 to 1932): idle 0.98 us a view native, 3.5 us web (task 922, done); 231 KB a small view against 106 KB (task 923).
+- Tuckr in play (jobs 1928, 1929): native main thread level (-2%), update CPU +18% native, +48% web (task 533).
+- Harness: `bench_vs_control --mode=views`. Tables are in the note, for board doc performance-overview. Phones left out.
+
+### 4.220 630: HTML UI: five larger ideas measured, counted lists relaid in part (December 2026) *(board task 630)*
+
+- Not built: incremental painter for boxes that come and go, cross-view sharing, a web Worker compile or baked pages, one tick scheduler (numbers did not justify them).
+- Built: `FlowCtx::plan_child_rebuild()` rebuilds a counted row or `<li>` alone (bq job 1421, -93%).
+- Tests: `[HtmlUI][Counters][Partial][OwnOps]`; harness `tests/perf_630/`.
+- Fixed a web-only compile error in `display_list_builder.cpp`. Follow-ups 789, 790, 791 are done.
+
+### 4.221 631: HTML UI: virtualised lists (`bind:virtual`) (December 2026) *(board task 631)*
+
+- `bind:virtual="48px"` (fixed row height) and `bind:overscan` beside `bind:for`; `ViewBindings::_apply_for_virtual()`; `HtmlElement.scroll_to_index()`, `get_virtual_range()`, `get_virtual_row()`; `rows_recycled` in `get_binding_stats()`.
+- Limits: find in page and Tab see built rows only; `:nth-child` and sibling selectors are wrong; only block or column flex.
+- Tests: `test_html_ui_virtual_list.h` (`[HtmlUI][Binding][Virtual]`), `tests/pixel/look_virtual_list.gd`.
+- Timing: bq job 889 gave no verdict; a single rehearsal had first update 362 ms plain against 2.04 ms virtual (5,000 rows). The note holds a design for variable row heights (task 638 for anchoring).
+
+### 4.222 632: HTML UI: popups that leave the view (December 2026) *(board task 632)*
+
+- `HtmlView.popups_leave_view` (true) and `-godot-layer: auto | view | viewport`: built-in pickers, menus, tooltips and anchored popovers lay out against the viewport; the view's clip is off while one is open. Turned or skewed views keep them inside.
+- Tests: `test_html_ui_popup_layer.h` (`[PopupLayer]`).
+- Left: no OS windows; a view that moves with a popup open does a full layout each frame (7 ms for 1,000 cells).
+
+### 4.223 633: HTML UI: context menu on text fields and a paste bar on touch (December 2026) *(board task 633)*
+
+- Default action of `contextmenu` on `<input>` and `<textarea>` (`view/form_context_menu.cpp`); off with `preventDefault()` or `data-godot-context-menu="off"`; styled with `::-godot-context-menu`, `-item`, `-separator`.
+- Tests: `test_html_ui_context_menu.h` (`[HtmlUI][ContextMenu]`).
+- Left: no menu for date, colour or file inputs or `contenteditable`.
+
+### 4.224 634: HTML UI: tabs, splitter and menus built in (December 2026) *(board task 634)*
+
+- ARIA roles now behave with no script: `tablist`/`tab`/`tabpanel`, focusable `separator` between flex children (`data-step`, `data-persist`), `menubar`/`menu`/`menuitem*` on popovers (`view/html_view_widgets.{h,cpp}`).
+- The UI kit's hand-written tab scripts are gone; `ui_kit_tab_prev/next` are Ctrl+PageUp/PageDown and the shoulders.
+- Tests: `test_html_ui_widgets.h` (`[Widgets]`), `kits/game_ui/tests/run.sh`.
+
+### 4.225 635: HTML UI: a tree with columns (December 2026) *(board task 635)*
+
+- `<ui-tree>` UI kit component (`kits/game_ui/ui_kit/components/ui-tree.{html,gd}`): ARIA treegrid on one `bind:virtual="32px"` list, columns, sorting, resizing, inline edit, check boxes.
+- `view/html_accessibility.cpp` reads `aria-rowcount`, `colcount`, `rowindex`, `colindex`, `level`, `posinset`, `setsize` on grids made of divs.
+- Tests: kit `run.sh --only=test_tree`, `[HtmlUI][Accessibility]`. Look posted on the board.
+- Left: drag to reorder, cell-to-cell movement, other row heights, icons.
+
+### 4.226 636: HTML UI: component properties (December 2026) *(board task 636)*
+
+- A component script's `@export` variables are attributes (kebab-case), typed, set before `_ready` and on change; removal restores the default; `bind:attr.name` passes the real value (`view/html_component_props.{h,cpp}`).
+- Shown in the designer Inspector and completed by the language server.
+- Tests: `test_html_ui_components.h`, `element_inspector`, `completion`, `hover`. C# components not run against a Mono build.
+
+### 4.227 637: Check `on:` handlers and bindings before anyone clicks (December 2026) *(board task 637)*
+
+- Debug builds (`DEBUG_ENABLED`) check every bare `on:` method at the end of a page's first update (`HtmlView::_check_handlers()`, `view/html_view_input.cpp`): a miss is told once with file:line:column and "Did you mean". The check waits (`print_verbose` only) until a script or model a handler could live on exists, and reruns on model set, tree entry and reload.
+- `bind:` paths and `html.unknown-handler` (`language/lang_problems.cpp`, so `--html-check` too) also name the nearest match.
+- Tests: `[HtmlUI][Messages][HandlerCheck]`; `[HtmlUI]` 2739/2739, `[EditorTools]` 377/377. `sizeof(HtmlView)` 12,064 (bound 13,500).
+- Not built: `part("#buy")` (a selector handle surviving reload); use `query_selector()` at each use.
+
+### 4.228 638: Logs and readers: scroll anchoring, follow the end, cheap append, mouse text selection (December 2026) *(board task 638)*
+
+- CSS `overflow-anchor` (vertical only) and `-godot-scroll-follow: end` (`view/html_view_scroll_keep.{h,cpp}`); `HtmlElement.insert_adjacent_html()` parses and expands only the new nodes.
+- `HtmlView.mouse_text_selection` (setting `html_ui/gestures/mouse_text_selection`), off by default because game UI presses mean buttons and drags; honours `user-select`.
+- Tests: `[ScrollKeep]`, `[Scale][Guard][ScrollKeep]`, `[MouseSelection]`.
+
+### 4.229 639: `sibling-index()`, `sibling-count()`, `interpolate-size`, `calc-size()`, `field-sizing` (December 2026) *(board task 639)*
+
+- Held to Chrome 159. Sibling functions are replaced in the `var()` pass (`style/css_var.cpp`, `DomTreeCounts`); `sibling-index()` gives each place its own style (5.87 MB for 1,000 cells). An inline `style=` using them does not restyle siblings when the list changes.
+- `calc-size()` and `interpolate-size: allow-keywords` animate to `auto` (`lerp_size_keywords()`, `LayoutEngine::apply_calc_size()`); `field-sizing: content` for text inputs, textarea and single-line select.
+- Limits: a grid item and a parent's intrinsic-width query see the keyword alone; keyword `min-height`/`max-height` do nothing on a fixed-height box.
+- Tests: `[SiblingIndex]`, `[CalcSize]`, `[FieldSizing]`; parity fixtures `units_sibling_index`, `anim_interpolate_size`, `form_field_sizing`.
+
+### 4.230 640: `accesskey`, `data-shortcut`, `nav-*` and focus on entry (December 2026) *(board task 640)*
+
+- `accesskey` is Alt+key (Ctrl+Alt on macOS only); `data-shortcut="<action>"` presses an element on an input action, after page listeners and the view's own `ui_*` handling; focused text fields keep their typing keys.
+- `nav-up/down/left/right: auto | #id` override spatial navigation; an unusable target falls back to position.
+- Focus entering from a Control runs `focus_first()` (not on a click). Tests: `[Shortcuts]`.
+
+### 4.231 641: Drawing inside an element: `HtmlElement.on_draw` (December 2026) *(board task 641)*
+
+- `on_draw(Callable)` and `queue_draw()` (renamed `queue_redraw()` by task 652), with `HtmlDrawContext` (CanvasItem-style calls, valid only inside the callback). Painted where `-godot-stylebox` is, so z-order, clips and layers apply. `paint/element_draw.{h,cpp}`.
+- The callback may run more often than asked, so it must draw the same picture for the same state and must not change the page. A view with one is refused by `release_to_pool()`.
+- Tests: `[HtmlUI][ElementDraw]`; `modules/html_ui/tests/pixel/on_draw_run.sh` (19 checks, three renderers). Not tried on web; nothing timed.
+
+### 4.232 642: C# and GDExtension, proved and documented (December 2026) *(board task 642)*
+
+- `modules/html_ui/tests/gdextension/run.sh` (godot-cpp, 15 checks, no engine change needed) and `tests/csharp/run.sh` (mono editor, local NuGet feed, 21 checks). Neither is in CI.
+- Fix: an `on:` handler name also matches its PascalCase form when the written name is missing (`HtmlView::_find_on_target`). Test `[HtmlUI][Binding][CSharp]`.
+- Data paths stay case-exact (`{{ Gold }}`); plain C# objects and `List<T>` cannot be models; a `.cs` component script is not found by itself (`RegisterComponentSource`).
+
+### 4.233 643: The view's material, light mask and visibility layer reach the page (December 2026) *(board task 643)*
+
+- `visibility_layer` and `modulate` already worked. Fixed: every painter item carries the view's `light_mask` (`CanvasPainter::set_light_mask()`); a `material` (or `use_parent_material`) draws the page into its own viewport and a canvas group with the material, as `CanvasGroup` does (shader reads `hint_screen_texture`).
+- With a material: one extra view-sized picture and pass, and 2D lights light only that picture. No material, no cost.
+- Tests: `[HtmlUI][CanvasInherit]`; `modules/html_ui/tests/canvas_inherit/run.sh`. `DESIGN.md` "The view's canvas item settings".
+
+### 4.234 644: Colour alpha, save and folder pickers, file-input sandbox (December 2026) *(board task 644)*
+
+- `<input type=color>` takes `alpha` (value `#rrggbbaa`) and `colorspace="display-p3"` (`view/form_pickers.cpp`); `type=file` takes `file-mode="open|save|folder"` and `webkitdirectory`.
+- Sandboxed views filter every file path (dialog, drop, `set_files()`) through `allowed_roots` (`FormControls::set_files`, `_sandbox_path_ok`).
+- Not built: eyedropper (about two days), `contenteditable` and graph editor (weeks), code editor; use `<godot-slot>`.
+- Tests: `[ColorAlpha]`, `[SaveFolder]`.
+
+### 4.235 645: HTML UI human docs brought up to date (December 2026) *(board task 645)*
+
+- Docs only: `modules/html_ui/docs/HTML-UI-CSS-Support.md` rewritten from a headless `get_css_warnings()` probe; `HTML-UI-Scripting.md` gained data binding and handler lookup; wiki pages updated (local commit).
+- The wiki `CSS-Support`, `Scripting` and `Jam-Cheatsheet` pages are generated from the repo copies by a link-rewriting transform; class pages come from `make_wiki_class_ref.py`.
+
+### 4.236 646: Author messages that name the page, the line and what to do (December 2026) *(board task 646)*
+
+- One shape: `html_author_message()` (`modules/html_ui/dom/html_message.h`), reported through `HtmlView::report_problem()` (console entry, one log line; verbose only under `bind_preview`); `source_place()` finds line and column.
+- A missing `<link>` or `@import` now names page and line and appears in `get_css_warnings()` (kind `missing-file`).
+- Tests: `tests/test_html_ui_messages.h` (`[Messages]`). Use this shape for any new author-facing message.
+
+### 4.237 647: UI kit and examples follow their own guide; five missing screens (December 2026) *(board task 647)*
+
+- Kit screens (`kits/game_ui/ui_kit`) are their own models with `bind:`; new `loading`, `save_slots`, `credits`, `game_over`, `leaderboard`; muted-text tokens lightened; `modules/html_ui/examples/README.md` is the index.
+- `--html-check` false positives fixed: invisible or scrolling text is not "does not fit"; `:host` rules in component files and `bind:virtual`/`bind:overscan` are accepted. Kit and nine examples check clean at 1280x720 and 390x844.
+
+### 4.238 648: The editor's first hour (December 2026) *(board task 648)*
+
+- "Create HTML Page..." button; FileSystem drops onto the page and element tree (image, component, `.css`); a `.html` dropped in the 2D editor makes an `HtmlView` (`canvas_item_editor_plugin.cpp`, guarded by `ClassDB`); Cut/Copy/Paste of elements as text patches; palette grown to twenty entries.
+- Tests: `[FirstHour]`; `modules/html_ui/tests/editor_commands/run.sh` (139 passed). Its step order matters: palette and Editor Settings checks leave a window open.
+
+### 4.239 649: Designer: layout presets, extract a component, token editor (December 2026) *(board task 649)*
+
+- "Pin to..." and "Make it a..." presets (`DesignerGeometry::layout_preset`); an unnamed element gets a `<tag>-<n>` class rather than a style attribute. Centre is both sides `0`, `margin: auto`, `fit-content` (parity fixture `pos_absolute_centred_preset`).
+- `html_ui/extract_component` (`editor/component_extract.*`): writes `.html`/`.css`/`.gd` into `html_ui/components/folder`, moves rules only the selection uses (copies from shared sheets), one undo step.
+- Tokens tab (`editor/design_tokens.*`): edits `:root` and theme-variant custom properties in place.
+- Tests: `test_html_ui_designer.h`, `test_html_ui_component_extract.h`, `test_html_ui_design_tokens.h`, `editor_commands`.
+
+### 4.240 650: HtmlView API sharp edges (December 2026) *(board task 650)*
+
+- Now warned: invalid `set_style()` (also in `get_css_warnings()`, `"source": "script"`), writes on a dead `HtmlElement`, near-miss event names, unknown `HtmlScreenStack.push()/replace()` options (`view/html_api_check.{h,cpp}`).
+- New signal `HtmlView.link_clicked(href, element)`; the engine never opens a link. `get_element_at_point()` is the name (`get_element_at()` deprecated).
+- Tests: `[HtmlUI][ApiSharpEdges]`.
+
+### 4.241 651: HTML UI class reference (December 2026) *(board task 651)*
+
+- Description text only: `HtmlEvent` coordinates and units (view pixels, scroll applied), worked examples for `HtmlComponent` and `HtmlDocument`, failure behaviour of setters; editor classes marked "Editor only, internal." with their own table in the wiki class index.
+
+### 4.242 652: HTML UI API review and breaking changes before 1.0 (December 2026) *(board task 652)*
+
+- Review: board doc `html-ui-api-review-2026-12-25` (47 proposals). Applied: every script-facing time is now milliseconds (HtmlView, elements, `HtmlUITester`, `html_ui/*` settings, `LottieTexture`, `translate_to()`/`play_effect()`/`burst()` on any `Node2D`/`Control`, `FloatingText.pop()`, `transition_to_scene()`, camera `shake()`, `hit_stop()`). A number under 10 warns; strings with a unit keep their meaning. `format_date()`, `Timer`, `Tween`, `create_timer()` and `bubble_time` stay seconds.
+- Many calls renamed or moved (to `HtmlElement` and the `HtmlUI` singleton) with deprecated aliases until 2.0; `element.remove()` now detaches instead of destroying; several signatures changed with no alias. The full migration table is in the pending note `652b.md` and the wiki's `HTML-CSS-UI-Deprecation-Policy.md`.
+- Editor classes are now internal; model history and sheet-inspection methods marked experimental (bq job 1821).
+- `_get`/`_set` under `#ifndef DISABLE_DEPRECATED` answer to the old `content_minimum_size` and `LottieTexture.speed`; a script extending `HtmlView` that writes the bare old name no longer compiles.
+- Tests: `[HtmlUI]` 3173/3173, parity 711/711, `test_html_ui_deprecated.h`, kit, examples, editor_commands.
+
+### 4.243 653: `--html-check`: one command to check pages (December 2026) *(board task 653)*
+
+- `godot --headless --path <project> --html-check [paths]` (`modules/html_ui/language/lang_check.cpp`): static Problems pass plus a laid-out page pass; `--size=`, `--check-locale=`, `--strict`, `--static`, `--all`, `--json`, `--budget-elements=`, `--budget-draw-ops=`. Exit 0 or 1. Replaces the guide's `html_check.gd`.
+- Tests: `[HtmlUI][Check]`; `modules/html_ui/tests/html_check/run.sh`.
+
+### 4.244 654: Models that notify themselves (December 2026) *(board task 654)*
+
+- New `HtmlModel` and the GDScript annotation `@observable` (`.gd` and `.gdb`); `property_changed(name)` now wakes only the readers of that member when it has a setter (500 bindings, 2 reading `gold`: 500 evaluations down to 2).
+- Debug builds warn when a bound value changes without `notify_changed` (`html_ui/debug/warn_unnotified_changes`, default on; up to 8 bindings a frame).
+- A component that edits data handed to it must call `HtmlElement.notify_bound_changed()` (the kit's `ui-tree` does).
+- Arrays and Dictionaries changed in place still cannot announce themselves. Tests: `[HtmlUI][SelfNotify]`, `observable_annotation.gd/.gdb`.
+
+### 4.245 655: DevTools on device builds, debug and release exports (December 2026) *(board task 655)*
+
+- The game connects out and pairs with a per-export token (`view/html_devtools_pairing.*`). Debug exports use the remote debugger; `html_ui/devtools/enable` is on by default. Editor-run games pair too, so a hand-started `--remote-debug` game without the token is not offered.
+- Release templates have no remote debugger, so the module has its own WebSocket link (`view/html_devtools_link.*`, `editor/cdp/html_ui_cdp_link.*`): export option `html_ui/devtools/enable_in_release` (off), editor settings `network/html_ui_devtools/device_link_*`, scons `html_ui_release_devtools` (default yes; web template zip +0.65 MB). Without the option nothing opens a socket.
+- Fixed: the module's `template_debug` did not link (`language/lang_suggest.cpp`).
+- Tests: `[HtmlUI][DevTools][Pairing]`; `tests/cdp_devtools/run.sh` parts `device_test`, `link_test`, `web_link_test`.
+
+### 4.246 656: Component gallery with states and visual regression, first phase (December 2026) *(board task 656)*
+
+- `HtmlUIGallery` and the HTML Gallery dock (`editor/html_ui_gallery*.{h,cpp}`); a component is shown by `<tag>.sample.html`, screens by `html-sample-model`.
+- `modules/html_ui/tests/gallery/run.sh` (`--pictures`, `--update-goldens`, `--only=`); 222 goldens in `kits/game_ui/tests/gallery/golden/`, 10 s on the 4080, tried on one GPU only. `tests/gallery/editor_dock/run.sh`; `[Gallery][EditorTools]`.
+
+### 4.247 657: Preview matrix in the HTML UI editor (December 2026) *(board task 657)*
+
+- Matrix button (`html_ui/preview_matrix`, Ctrl+Alt+X): up to 12 live cells by size, safe area, theme, language, accessibility, state or input prompts (`editor/html_ui_matrix.*`); kept per project.
+- Test: `modules/html_ui/tests/editor_matrix/run.sh`.
+
+### 4.248 658: Per-player focus for local co-op and split screen (December 2026) *(board task 658)*
+
+- `HtmlView.set_player_device(player, device)` gives a pad to player 1 to 7 with its own focus, ring, repeat and prompts; player 0 is everything else. `PlayerScope` swaps `PlayerFocus` in (`view/html_view.h`); `data-player` limits panels; `data-focus-player` marks focus; `HtmlEvent.player`.
+- Not per player: select picker, context menu, virtual cursor, stick scrolling, drag, IME, `document.activeElement`; a modal takes everyone's focus. Only joypad events belong to a player.
+- Tests: `[HtmlUI][Players]`.
+
+### 4.249 659: Figma and design tokens spike (December 2026) *(board task 659)*
+
+- Output of Figma Dev Mode, Anima, Builder.io, Locofy and FigmaToCode lays out as Chrome does (8 parity fixtures, 1 pixel fixture `figma_effects`). Full table: board doc `figma-into-html-ui-2026-12-25`.
+- Fixed: `all` was not implemented; a `<link>` or `@import` of a web address was dropped silently (now a `remote-file` entry in `get_css_warnings()`).
+- Added: Project > Tools > Import Design Tokens... (`.tokens.json` into CSS custom properties, previewed, one undo step). Tests `[TokensImport]`, `[DesignExports]`, `editor_commands/run.sh`.
+- Manual page `tutorials/ui/html_ui/from_figma.rst` and a new wiki page, committed locally.
+- Not done: no real Figma file was used (fixtures written from documentation); templates not built.
+
+### 4.250 660: CSS frameworks that run unmodified (December 2026) *(board task 660)*
+
+- Tailwind 4.3.5, Open Props 1.7.23, Pico 2.1.1 and daisyUI 5.8.3 components in parity: 5 of 24 (`fw_*`) within 0.5 px before, 24 of 24 after.
+- Fixed: `:host` in a page was an invalid selector (dropped every Tailwind 4 and Pico variable); implicit `&` inside nested `:is()`/`:not()`/`:where()`; grid min-content width expanded `fr` tracks; `<fieldset>` is now a formatting context root; vendor aliases and hints, `:autofill`.
+- Tests `[HtmlUI][Frameworks]`, fixtures `grid_fr_min_content`, `form_fieldset_margin`. Rerun: `modules/html_ui/tests/parity/frameworks_report.gd` then `frameworks_report.mjs`; vendored CSS in `parity/fixtures/frameworks/README.md`.
+- The remaining cheap drops were taken by task 784.
+
+### 4.251 661: Outlines and shader effects as first-class CSS (December 2026) *(board task 661)*
+
+- `-godot-outline: <width> <colour>`: inherited, animatable, in `RareStyle` at the time. Text uses a stroke at twice the width under the fill; raster pictures are redrawn as silhouettes on a ring. SVG pictures and CSS backgrounds are not outlined.
+- `-godot-effect: none | glow() | dissolve() | shine() | colorize() | crt()`: a shorthand over `-godot-material`, `-godot-shader-params` and `-godot-material-margin`; shaders in `paint/css_effects.cpp`, in the web shader bake list.
+- Limits: one effect at a time, none beside a `-godot-material`; a `filter` on the same element is ignored; no `currentcolor` in an effect's colour.
+- Tests `[GodotOutline]`, `[GodotEffect]`, `[BakeShaders]`, pixel `godot_outline_text`/`godot_outline_image`, shader_css `effect_*`.
+
+### 4.252 662: HTML UI playground on the docs site (December 2026) *(board task 662)*
+
+- `modules/html_ui/playground/` (project and `export.sh`): one sandboxed `HtmlView` with small limits, fed by `postMessage`; Compatibility on WebGL 2 (`webgpu=no threads=no dlink_enabled=no disable_3d=yes`). About 31.3 MB raw, 10.2 MB gzipped.
+- Docs repo: `tutorials/ui/html_ui/playground.rst`, `_static/js/playground.js`, export committed in `_static/playground/engine/`; re-made with `./godot-webgpu-site.sh playground <template zip>` (not part of `all`).
+- Test `modules/html_ui/tests/playground/run.mjs --site <docs _build/html>` (real-GPU Chrome on Xvfb).
+- Fixed two web template build breaks from tasks 712 and 650 (`display_list_builder.cpp`; spelling helpers moved to `language/lang_names.cpp`, now compiled into game builds).
+- The NUL character error found here was task 787. Public opening was gated on tasks 613 and 645.
+
+### 4.253 663: Scene to HTML converter: a converted scene looks like the scene (December 2026) *(board task 663)*
+
+- `editor/scene_to_html_look.{h,cpp}` (`HtmlSceneLooks`): each control's look is read from the theme the engine uses for that node and written as a complete rule set; boxes CSS cannot draw become `.tres` in `<stem>_assets/` drawn with `-godot-stylebox`. `ThemeToStylesheet` and the `default_theme` option are no longer used.
+- Minimum sizes are measured with the scene briefly in the tree; default theme bold and italic become `font-weight` and `font-style`.
+- Fixed in `layout/font_resolver.cpp` (affects every page): the fallback wrapper dropped the first face's `FontVariation` settings; synthetic oblique was a vertical skew.
+- Tests `[SceneToHtml]`, `[HtmlUI][FontFaces]`, `modules/html_ui/tests/scene_to_html_pictures/run.sh` (at most 15% differing pixels).
+- Not converted (each reported in the result): `Tree` items, `MenuButton` menu, `GraphEdit`, indeterminate `ProgressBar`, slider ticks, some `ItemList` layouts.
+
+### 4.254 664: Record and replay, and a model history in DevTools (December 2026) *(board task 664)*
+
+- `HtmlUIRecorder` (`view/html_ui_recorder.{h,cpp}`, slim build option `html_ui_tester`) turns a play session into a GDScript for `HtmlUITester`; Record button in the HTML UI debugger tab writes `res://tests/recordings/`.
+- `HtmlUITester` gained `{"role","name"}` targets, `create_for_stack()`, `wait_for_screen()`, `assert_screen()`.
+- `HtmlView.set_model_history()` (`view/html_model_history.{h,cpp}`), CDP domain `ModelHistory` with stepping; off by default. Chrome shows no panel for it.
+- Tests `[HtmlUI][Recorder]`, `[HtmlUI][ModelHistory]`, `modules/html_ui/tests/record_harness/run.sh` (run under `bq` with `PULSE_SINK=claude_silent`).
+
+### 4.255 666: Release preflight, full CI on webgpu-4.8, CI cache saved on failure (December 2026) *(board task 666)*
+
+- `webgpu_tests/release_preflight.sh` (and `release_preflight_clang.py`): release, double, no3d, minimal, sanitizer and mono builds with CI's flags in pool worktrees (`WT_PREFIX=pf- WT_COUNT=6` when slots are taken). Flags are copied from `linux_builds.yml`: change both.
+- `runner.yml` runs everything but the draft release on any dispatched branch; cache save steps have `if: always()`, also inside the composite action.
+- First run (23 December): 50 minutes on a loaded CHI; its release and double failures were later fixed by task 750.
+- Left (task 666): after the next push of the workflows to `main`, `gh workflow run runner.yml --ref webgpu-4.8` to prove the dispatched matrix.
+
+### 4.256 668: HTML UI sandbox: two allow lists the game owns (December 2026) *(board task 668)*
+
+- `HtmlView.sandbox_allowed_calls` (empty): autoload or singleton names, `"GameState"` or `"GameState.add_coins"`. `HtmlView.sandbox_file_types` (images, fonts, sounds, `ogv`, `css`, `html`). Project settings under `html_ui/security/`. `sandbox` stays off by default.
+- A listed method does not list the objects it returns; Callables, Signals and `%Name` stay refused; `uid://` and imported files stay refused. An `<iframe sandbox>` in an unsandboxed page drops the call list.
+- Code: `dom/html_limits.h`, `ResourceGate::allows_file_kind()`, `HtmlView::sandbox_allows_call()`. Tests `[HtmlUI][Sandbox]`.
+
+### 4.257 669: HTML UI DevTools console reads live values of a running game (December 2026) *(board task 669)*
+
+- Design and the recorded frontend protocol: board doc `devtools-live-console-2026-12-23`.
+- `editor/cdp/cdp_evaluate.{h,cpp}`: a Godot `Expression` over `CdpScope` (`view`, `model`, `tree`, autoloads, `$0`..`$4`, `$_`); previews, live expressions and completion allow const calls only. `editor/cdp/cdp_output.{h,cpp}` sends the game's prints and errors to the Console (40 a frame, 300 a second).
+- Only a game's page runs expressions, not the UI screen preview.
+- Tests `[HtmlUI][DevTools][Console]`, `modules/html_ui/tests/cdp_devtools/run.sh`.
+
+### 4.258 670: HTML UI DevTools console changes things (December 2026) *(board task 670)*
+
+- Text that is not one expression runs as GDScript statements (`cdp_snippet.{h,cpp}`), with console `var`s, `await` (10 s limit), multi-line prompt, in-place editing of values, method completion and the paused frame's locals and members.
+- No `func` or `class` in the Console; an endless loop typed there freezes the game.
+- Tests: 20 `[HtmlUI][DevTools][Console]` cases, `cdp_devtools/run.sh`.
+
+### 4.259 671: DevTools Sources debugging of the game's GDScript (December 2026) *(board task 671)*
+
+- `editor/cdp/cdp_debugger.{h,cpp}` (`CdpGameDebugger`) drives the editor's own script debugger: breakpoints (conditional, logpoints), stepping, scopes, watch, pause on exceptions, several games at once.
+- Core hooks: `BreakpointFilter` in `core/debugger/script_debugger.h` (message `html_ui:cdp_breakpoints`), `EditorDebuggerNode::has_breakpoint()`.
+- Not possible: hover popover and colouring in `.gd` files (Chrome parses them as JavaScript), async stacks. Lambda breakpoints are placed by a heuristic.
+- Tests `cdp_devtools/debugger_test.mjs`, `debugger_multi_test.mjs`, `test_html_ui_devtools_debugger.h`.
+
+### 4.260 672: No double layout per level for stretched flex and grid items (December 2026) *(board task 672)*
+
+- Nested percentage-height or grid pages doubled block layouts per level (levels 2 to 8: 108 to 1,788 cases); now linear.
+- `layout/layout_engine.cpp`: the cache key ignores containing block height for boxes that do not read it (`reads_cb_height()`); a from-scratch layout reuses its own pass (`pass_memo`, off with `LayoutTree::pass_memo_enabled`).
+- bq job 389 (media): -19.1% to -57.0% on four nested pages. Tests `[FlexNesting]`, `[Perf][Counts][FlexNesting]`.
+
+### 4.261 675: HTML UI editor screen fits its slot, one width for the right panel (December 2026) *(board task 675)*
+
+- Every right panel page is in a `ScrollContainer`; the splitter sets the width, stored as project metadata `html_ui/panels_width`; minimum sizes are small constants so shrinking the window relays out.
+- Test `modules/html_ui/tests/editor_fit/run.sh` (windowed, Xvfb; `SHOTS=`, `KEEP=1`, `FIT_DUMP=1`): 32 failures before, none after.
+
+### 4.262 676: The outside-change dialog no longer drops typing on Esc (December 2026) *(board task 676)*
+
+- Esc and close now mean "decide later"; the dialog has Keep my text, Load from disk, Show differences (`HtmlUI::TextMerge::diff_rows`, `editor/text_merge.{h,cpp}`) and Decide later.
+- Tests `test_html_ui_editor_data_loss.h`, `tests/html_ui_data_loss/run.sh`.
+
+### 4.263 677: text_fx goldens stale, vertical text depended on draw order (December 2026) *(board task 677)*
+
+- `effects` frames moved because of task 587 (bitmap glyphs unless MSDF): new frames are right. Vertical text never registered its MSDF twin (`CanvasPainter::_draw_text()`, fixed).
+- Goldens `effects_0030/0075/0160`, `vertical_0030/0090` re-stored. Tier `modules/html_ui/tests/text_fx/run.sh`.
+
+### 4.264 678: A declared value is parsed once, not once per element (December 2026) *(board task 678)*
+
+- `PreparedValues` banks on the `RuleIndex` hold typed values of context-free declarations (`css_value_is_context_free()`), only for pages of 256 elements or more (`Impl::prepare_min_elements`), at most 1,024 banks. `compute_style()` visits only touched longhands.
+- Transition, animation, background and mask longhands are still parsed per element (lists filled by several longhands).
+- 1,200 element first update: parses 14,477 to 5,447; bq job 585: -38.3%. Tests `[PreparedValues]`.
+
+### 4.265 679: Restyle only what a class, attribute or state change can reach (December 2026) *(board task 679)*
+
+- Keyed invalidation sets per name, and state flips or `title`/`aria-*`/`data-*` writes restyle only if a selector reads them there (`StyleReads`, `StyleEngine::apply_invalidations()`); clean children and already climbed ancestors are skipped.
+- The user-agent sheet index keeps the old per-name flags.
+- Tests `[HtmlUI][InvalidationSets]` (counts; includes a random incremental against full restyle).
+
+### 4.266 680: Inserting or removing a node does not restyle its siblings or the page (December 2026) *(board task 680)*
+
+- Only siblings that a selector can see the change from are marked (`SiblingReads`, `Dom::_mark_siblings_for_change()`); detached nodes no longer enter the invalidation log.
+- bq job 467: -90.6% (front edit 3,866 to 44 us). Tests `[SiblingMarks]`, bench `[Bench680681]`.
+
+### 4.267 681: Rule matching and pseudo-elements only where they apply (December 2026) *(board task 681)*
+
+- `finalize_rule_index()` keys selectors by name (including what `:is()` needs) and cascades pseudo-elements only for elements that have rules; script selector cache is two generations of 256.
+- 2,007 element page: candidates 109,351 to 5,021, pseudo cascades 3,009 to 0; bq job 467: -20.0% on full update. Tests `[RuleBuckets]`, `[MatchCosts]`.
+
+### 4.268 682: Computed style halved, no scratch copies (December 2026) *(board task 682)*
+
+- `sizeof(ComputedStyle)` 6,168 to 3,072 bytes: rarely set members moved behind a copy-on-write record (split further by task 683); scratch styles reused; anonymous boxes share a style.
+- Tests `[HtmlUI][LoadWork][StyleSize]`, `[HtmlUI][RareStyle]`.
+
+### 4.269 683: Rarely set computed style members moved into records (December 2026) *(board task 683)*
+
+- Copy-on-write groups were measured and not built. Instead eleven records (`HTML_STYLE_RECORDS`, `style/computed_style.h`) replace `RareStyle`; described in `modules/html_ui/DESIGN.md`.
+- `sizeof(ComputedStyle)` 3,080 to 1,688 bytes; static memory per screen -7.1% (geometric mean of 10, one run a side). Timing jobs bq 1957 and 1967; the update time cost found (+2.1% on Forward+) is task 932.
+- The 16-byte `Length` was not done.
+
+### 4.270 684: Custom properties without a private style copy per descendant (December 2026) *(board task 684)*
+
+- On a variable change, elements that read nothing move to one shared copy per old style (`inherit_customs` in `StyleEngine::update()`); unchanged maps are shared by `Ref`. 1,800 style copies became 3.
+- Tests `[HtmlUI][CustomSlots]` (control `set_shared_custom_slots_for_test(false)`).
+
+### 4.271 685: A declared transition or animation costs nothing until it runs (December 2026) *(board task 685)*
+
+- `anim_change_may_start()` returns early when nothing can start; elements declaring transitions can adopt pooled styles (1,007 slots to 7 on 1,000 rows).
+- 2,000 rows, one class change: 17,774 to 9,567 us (bq job 639). Tests `[HtmlUI][AnimCost]`.
+
+### 4.272 686: Animation ticks on the per-property path, nothing rebuilt per frame (December 2026) *(board task 686)*
+
+- `style/style_animation.cpp`: keyframe tracks and syntax pairs (`CssSyntaxLerp`) kept, ended animations marked `settled`, script animations and custom properties tick in place; an animated `--shader-*` uniform on a leaf only repaints.
+- bq 639: -19.8%; bq 1372: -56.0% (100 uniform leaves -91.5%).
+- Golden `tests/anim_golden/expected.txt` (`[HtmlUI][AnimGolden]`; `HTML_UI_ANIM_GOLDEN_WRITE=<file>` rewrites it). VIEW-8 was left here and done by task 786.
+
+### 4.273 687: A resize is an ordinary change, not "throw everything away" (December 2026) *(board task 687)*
+
+- Viewport reads are attributed to the reading element or rule index; only readers are restyled and only a flipped media query restyles everything (`style/style_engine.cpp`). Boxes that do not read their containing block's width keep their cache (`reads_cb_width()`); the viewport size is out of the display list's `cache_epoch`. Old rules for tests: `StyleEngine::set_resize_selective(false)`, `LayoutTree::cb_width_free`, `PaintCache::test_viewport_epoch`.
+- bq 645: `resize_plain` 196.8 to 9.2 ms, `resize_vw` 341 to 10 ms, `media_flip` 342 to 26 ms. Tests `[HtmlUI][Perf][Counts][Resize]`, `[HtmlUI][Resize]`; `HTML_UI_RESIZE_REPORT=1`.
+- Left: a `vw` custom property on `:root` and keyframes with viewport units still restyle widely.
+
+### 4.274 688: A style sheet edit or theme variable change does not reparse and restyle everything (December 2026) *(board task 688)*
+
+- `view/html_view_sheet_edits.cpp`: only the changed `<style>` is reparsed and only elements matched by changed rules are dirtied; `HtmlView::sheets_dirty` is now `SheetsDirty` (`note_edit()` or the whole job). A moved custom property restyles only its readers (bloom of 15 name groups); unchanged `@font-face` rules are not registered again. New stats `sheet_edits`, `sheet_edit_marked`, `font_faces_kept`.
+- Counts (2,004 elements): one rule edit restyles 20 (was 2,004), no full layout. Not timed.
+- Tests `[HtmlUI][SheetEdit]` (`test_html_ui_sheet_edits.h`); `HTML_UI_SHEET_EDIT_OLD=1` is the control.
+- Left: whole jobs, `@media`/`@layer` edits, and the Theme resolver's engine are still rebuilt in full.
+
+### 4.275 689: Style sharing without cliffs at the size caps (December 2026) *(board task 689)*
+
+- Fingerprint leaf cap (256) gone; `shared_styles` and `element_shares` now evict dead then oldest entries (bound follows node count) instead of clearing; a full restyle frees old styles as it walks (peak 605, was 1,208).
+- Tests `[HtmlUI][StyleCaps]`. Not timed. A test using `Rig` that churns styles must call `StyleResult::end_frame()`.
+
+### 4.276 690: Typed writes from scripts (December 2026) *(board task 690)*
+
+- Numbers, lengths, colours and pairs are patched into the inline declaration and computed style (`StyleEngine::set_inline_typed()`, `html_css_typed_value()`); the `style` attribute text is made only when read (`Node::style_text_lazy`, `Dom::materialize_style_text()`). First write and odd forms take the text path.
+- Local CHI: width1000 4,479 to 2,824 us a frame, color1000 8,573 to 6,772; translate500 unchanged.
+- Tests `[HtmlUI][TypedWrites]`. Left: `html_motion.cpp` (`follow()`, element bodies) still writes text (typed path rounds to six digits).
+
+### 4.277 691: Motion paths and text effect programs are made once (December 2026) *(board task 691)*
+
+- Motion outlines are cached by spec (24, mutex), a circle is a formula; text effect programs that read nothing of their style are cached by text (256) and constant-folded. Freed in `register_types.cpp`. Switches `css_motion_optimise_enable(false)`, `text_fx_optimise_enable(false)`.
+- bq 454: combined -60.6%. Tests `[MotionCost]`, `[TextFxCost]`.
+
+### 4.278 692: Page load: parser, CSS tokeniser and boxes allocate far less (December 2026) *(board task 692)*
+
+- One-string-per-delimiter and number text gone, names interned by lexbor id, `LayoutTree::node_to_box` is now `NodeBoxMap` (`layout/node_box_map.h`), `add_box` builds in place. `Memory::get_thread_alloc_calls()` (debug builds) counts allocations.
+- Allocations: parse of 1,000 elements 20,043 to 9,064, build and layout of 1,003 boxes 3,143 to 1,139. bq 334 (shared with 694): `large_load_ms` -19%, `fixtures_ms` -3%.
+- Tests `[HtmlUI][LoadWork]` (`test_html_ui_load_work.h`).
+
+### 4.279 693: Smaller nodes, selectors and style sheets (December 2026) *(board task 693)*
+
+- `sizeof(Node)` 184 to 128, `Selector` 40 to 24; localiser fields moved to `Dom::display_cache`; built-in sheets keep no text (use `CssStyleSheetData::get_source()`); white space strings shared; `ua_snapshot.bin` regenerated.
+- Tests `[HtmlUI][LoadWork][NodeSize]`. Left: flat selector storage (DOM-13), span side table, `CssRule` split.
+
+### 4.280 694: A view does not carry what it does not use (December 2026) *(board task 694)*
+
+- Style scratch is per thread, the cascade is leased, `measure_engine`/`measure_tree` and the drag ghost are made on demand. `sizeof(StyleEngine::Impl)` 58,416 to 4,064; empty view heap 75 KB to 18 KB; one-element HUD view 218 KB to 161 KB.
+- bq 334: `empty_view_bytes` -73.6%, `hud_view_bytes` -27.5%, `fixtures_new_ms` -14%.
+- Tests `[HtmlUI][LoadWork]` (bounds on size and heap). Remaining HUD memory is mostly 6 KB `ComputedStyle`s (see task 923).
+
+### 4.281 695: Parent-relative coordinates: measured, not started (December 2026) *(board task 695)*
+
+- A box move costs about 10 ns and placement is 2 to 3% of a full layout, so parent-relative storage was not done (13 absolute fields, hundreds of readers).
+- Added `shift_calls_total`, `shift_boxes_total` in `get_update_stats()`; `shift_subtree()` reuses `LayoutEngine::shift_stack`. Tests `[HtmlUI][Perf][Counts][Placement]`.
+
+### 4.282 696: Keep the boxes on geometry-only changes and batch child changes (December 2026) *(board task 696)*
+
+- `STYLE_DIFF_LAYOUT_SHAPE` / `Node::layout_geometry_only` give `CHILD_REBUILD_KEEP` (`FlowCtx::can_keep_boxes()`); several changed children are planned one by one (`batch_shape_ok()`, `order_child_boxes()`). New stats `geometry_keeps`, `child_batches`.
+- bq 621 (2,000 rows): padding-top 277 to 7.5 ms, two rows appended 292 to 4.4 ms.
+- Tests `test_html_ui_box_tree_keep.h`; `HTML_UI_BOX_OFF` letters `k`, `b` (`w` is 697) are the controls. LAY-13 not done.
+
+### 4.283 697: White space between tags makes no box (December 2026) *(board task 697)*
+
+- `build_children_in_scope()` skips text the fix-up would drop. 100 items: 1,821 boxes to 811. New stats `boxes_built_total`, `boxes_dropped_total`, `white_space_skipped_total`, `box_slot_bytes`, `dropped_box_lists`.
+- bq 621: first layout of a 2,000-row page -20.8%. Tests `[HtmlUI][Perf][Counts][BoxTree]`.
+
+### 4.284 698: A region of a fixed size is laid out with the layout cache on (December 2026) *(board task 698)*
+
+- `layout_incremental()` step 4 uses the cache, damages only what was laid out and settles overflow in the region. `LayoutTree::region_cache_enabled` is the control (`HTML_UI_REGION_CACHE=0`); not used with writing modes, sticky, anchors, `content-visibility: auto` or top layer.
+- bq 296: one row edit in a 2,000-row panel 7.8 to 3.9 ms. Tests `[RegionCache]` (`test_html_ui_region_cache.h`).
+
+### 4.285 699: Shrink the layout box (December 2026) *(board task 699)*
+
+- `sizeof(Box)` 1,144 to 696: rare fields in `Box::rare()` (`BoxSide<T>`, `BoxRare`), second cache entry in `cache_prev()`. Read flags stay in the box.
+- bq 760: layout -2.7% geomean (a memory gain). Tests `[HtmlUI][LoadWork][BoxSize]`.
+
+### 4.286 700: Min-content and max-content widths from one piece of work (December 2026) *(board task 700)*
+
+- `intrinsic_border_width()` and `table_intrinsic_width()` keep both widths. Counters in `layout/layout_work_stats.h`; tests `[HtmlUI][IntrinsicWork]`.
+- bq 587 (with 701 and 707): geomean -10.1%, table page first layout -14.3%.
+
+### 4.287 701: Content minimum size without a second layout (December 2026) *(board task 701)*
+
+- `layout_ignores_viewport_height()` lets `HtmlView::_update_min_size()` take the main layout and drop the scratch tree; first display measures width from the box tree (`measure_min_content_width()`). Tests `[HtmlUI][MinSizeWork]`; bq 587.
+- Left: fractional-width columns (the usual case), percentage heights, positioned boxes, tables and vertical flows still lay out in the scratch tree.
+
+### 4.288 702: Tables take cells from the layout cache (December 2026) *(board task 702)*
+
+- Cells answer from the cache (`table_cell_cache`, `Box::cell_dy`, `cell_h`); row heights in one pass; fixed tables do not measure content. One cell edit in a 30 x 20 table lays out 1 cell (was 600). Tests `[HtmlUI][TableWork]`; bq 654: cell edit -25%, fixed table first layout -13%.
+- Left: `border-collapse: collapse` tables still lay out whole.
+
+### 4.289 703: Anchor positioning places only what moved (December 2026) *(board task 703)*
+
+- A placement is remembered (`LayoutTree::AnchorMemo`) and left alone on scroll when nothing it read changed; fallback styles made once per layout (the old code leaked one `ComputedStyle` per placement). State in `LayoutTree::AnchorReuse`.
+- bq 645: `anchors_50` -59.6%. Tests `[HtmlUI][Perf][Counts][AnchorReposition]`, `[HtmlUI][Perf][AnchorReposition]`.
+
+### 4.290 704: A grid measures only what its tracks read (December 2026) *(board task 704)*
+
+- `size_axis()` asks only for contributions the track reads; `grid_intrinsic_width()` gives both widths from one set-up; multicol walks for table rows once. Tests `[HtmlUI][GridWork]`, `[HtmlUI][MulticolWork]`.
+- bq 654: fixed-track grid first layout -33.5%, geomean -14%. A 3-column article's first layout read +2.9% WORSE, cause not found.
+
+### 4.291 705: Hit testing: one test per mouse move, no table rebuild while animating (December 2026) *(board task 705)*
+
+- Hit memo cleared only when the page changed; `refresh_hit_special()` keyed on new `StyleEngine::get_hit_stamp()`; `hit_box` allocates nothing per box.
+- bq 450: mouse move on 3,000 boxes 0.205 to 0.075 ms. Tests `[HtmlUI][Input][HitCost]`; `HTMLUI_BENCH=1`.
+
+### 4.292 706: One shaped paragraph: cached lines, digits patched in place, smaller fragments (December 2026) *(board task 706)*
+
+- `TextServer::shaped_text_set_digits()`, `paragraph_cache_line()`; `TextFragment` 88 to 56 bytes (`TextFragmentRare`, `static_assert`); `_shape_substr()` makes no HarfBuzz buffer or `ScriptIterator`.
+- bq 407: lines test -50.5%; bq 1367: page at 60 widths -9.2%, a line cut -14.4%. Tests `[HtmlUI][TextWork][Lines]`, `[HtmlUI][TextWork][Fragment]`.
+- Left: lines as ranges in `TextFragment` (plan in the note, 6 to 8 days), only worth it if long-text memory matters.
+
+### 4.293 707: Prepare a paragraph once and share shaping across rows (December 2026) *(board task 707)*
+
+- Atomic inlines are out of the paragraph signature; first-line styles reuse slots (`LayoutTree::first_line_styles`); a width change keeps lines that still fit (`ParagraphKeep`, `paragraph_keep_enabled`); layout keeps `InlineScratch`. Allocations per width change 13,736 to 3,233.
+- bq 407: icon-row case -33.7%. TXT-7 timing never taken (bq jobs 855, 861 discarded, media server busy).
+- Tests `[HtmlUI][TextWork][Paragraph]`, `[HtmlUI][TextWork][Rebreak]` (`test_html_ui_text_rebreak.h`).
+- Left: keeping the `Ifc` between width questions and layout, TXT-20 items 4 and 8, keeping lines for floats, atomic inlines, rtl and centred multi-line text.
+
+### 4.294 708: Fonts remembered per style, hashed once per file, shared between views (December 2026) *(board task 708)*
+
+- Per-file hash memo, `FontResolver::resolve()` table, `ch` measured at a small em, weak table of fonts by path, each view keeps its own `@font-face` list (`retain_face_list()`); counters `FontWorkStats` (`layout/font_stats.h`).
+- bq 220: load plus edits -64.6%. Tests `[HtmlUI][FontWork]`.
+- Left: theme default font copy and `FontFile::get_data()` copy (need engine accessors).
+
+### 4.295 709: Hyphenation: packed trie and per-word cache (December 2026) *(board task 709)*
+
+- `layout/hyphenation.cpp`: 7 blocks instead of 43,284, 228 KB instead of 2.2 MB, built-in dictionaries read on demand, words memoised.
+- bq 212: 1,500-word page at 12 widths -59.5%. Tests `[HtmlUI][Hyphenation][Cost]`, `[Bench]`, `[Dump]`. Left: build the trie at compile time.
+
+### 4.296 710: Number formatting and translated paragraphs (December 2026) *(board task 710)*
+
+- Locale remembered, digits written on the stack (15.5 to 1.2 mallocs a number); a translated `Paragraph` keeps a signature so unrelated DOM changes do not retranslate it (also fixed a stale mixed-paragraph translation).
+- bq 407: format -11%, localisation -31%. Tests `[HtmlUI][TextWork][Format]`, `[Localisation]`, golden `tests/format_golden/number_format.txt`.
+
+### 4.297 711: "Paint again" says what changed (December 2026) *(board task 711)*
+
+- Canvas redraws write into the texture, `set_shader_parameter()` marks the node `DIRTY_PAINT`, pointer moves repaint only chunks that use the pointer. `paint_forced` remains for fonts, images, visibility, scale and the like.
+- bq 206: frame 2,040 to 1,056 us. Tests `[HtmlUI][Paint][Chunks]`, `[HtmlUI][Paint][ChunkPainter]`.
+
+### 4.298 712: DL-6 leftover: a scroll step sets the scroll layer in place (December 2026) *(board task 712)*
+
+- A scroll step overwrites the scroll op's transform and repaints only the scrollbars (`eval_scroll_patch()`, `emit_scroll_furniture()`): 150 plain rows 306 ops to 2.
+- bq 405 (with 713): `scroll_plain_us` -18.4%. Left: DL-6 parts 1 and 3; culled pages and scrollers with filter, mask, fixed, 3D or escaped children still rebuild.
+
+- `can_reuse_chunk()` asks what a chunk and the chunks below it read (`sub_*` fields), not for the same `ChunkEnv`. Stale children are built from the nearest fresh ancestor (`promote_stale_dirty()`). Control: `PaintCache::test_exact_env_only`. Rows holding chunks 121 chunks a step to 1, culled list 36 to 5, slide 13 to 1, scale and fade 25 to 1. bq 282: `frame_us` -13.7%, scale -45.2%, slide, fade and scroll unclear.
+- Moved-box patch now takes elements with children and text, on culled pages too (`moved_chunk_patchable()`, `what_moves_reads_nothing()`): a 40 cell panel slid, 1 chunk a step to 0. `StyleResult::may_have_backdrop` skips the backdrop walk. PNT-21: unchanged layer calls are not re-sent (fade step 3 calls to 1). Tests `[HtmlUI][Paint][Chunks][Moved]`, control `test_old_moved_patch`.
+- DL-11: scans below a box are kept in `DisplayChunk::scan` (`SubtreeScan`, dropped by `drop_scans_above()`). DL-17: `_collect_rec()` skips clip regions with no absolute or fixed box (`may_have_abspos`, `clip_region_memo`). Tests `[HtmlUI][Paint][Scans]`, controls `test_no_scan_cache`, `test_old_collect`, `test_check_scans`; bench `[HtmlUI][Bench712]` (`HTML_UI_BENCH_712=old|new`).
+- CHI medians: fade -38%, filter -53%, rounded clip recolour +5%. bq 833 (build before the last two edits): fade -31.7%, filter -43.3%, `frame_us` -23.3%, clip +16%. The final build has no media number (jobs 870, 880, 887 had 0 usable pairs).
+- Design in `modules/html_ui/DESIGN.md`. Left: DL-6, and scans with a filter, transform, perspective or 3D plane below.
+
+### 4.299 713: A paint change to one row of a plain block list is set in place (December 2026) *(board task 713)*
+
+- A chunk of 24 ops or more keeps `ChunkPatchData`; `evaluate_patches()` and `commit_patches()` overwrite ops in place when every range keeps its count. 200 row list: 802 ops a change to 4 or fewer. Control `PaintCache::test_no_patch`.
+- Tests in `[HtmlUI][Paint][Chunks]` (seeded 220 step random run against a cache-off view).
+- bq 405: `frame_us` -20.6%, hover -22.7%, plain scroll -18.4%.
+- Not done: PNT-10 (a text edit still re-sends up to 32 ops; needs bucket planner changes: `_bucket_takes`, `lone_chunks`). `lone_chunks` splits after `LONE_CHANGES_MIN` (8) changes, which bounds it.
+
+### 4.300 714: Slimmer display item and fewer heap blocks per chunk (December 2026) *(board task 714)*
+
+- Rare fields moved to `PaintOp::ext` (`PaintOpExt`): read `op.x().opacity`, write `op.xw().opacity`. `DisplayChunk::items` is `InlineVec<ChunkItem, 1>`; `ChunkPatchData` is pooled.
+- `sizeof(PaintOp)` 360 to 232, blocks a chunk 5.19 to 2.19, 2,001 item list 952,264 to 645,200 bytes.
+- bq 504: `build_us` -24.9%, `chunks_us` -20.1%, `views_us` -6.2%. Tests `[HtmlUI][LoadWork][Footprint]`, bench `[FootprintBench]` (`HTMLUI_BENCH=1`).
+- Left: exact-size `ops` array, per-kind records, DL-13, DL-15, DL-16, DL-20, PNT-13, PNT-24.
+
+### 4.301 715: Fewer draw calls: runs ordered by texture (December 2026) *(board task 715)*
+
+- `CanvasPainter::_plan_run()` batches ops by texture key where ink does not overlap (`Node::run_order`); an empty clip pair no longer cuts a bucket. Switches `GODOT_HTML_UI_ORDER=0`, `GODOT_HTML_UI_ATLAS=0|1`.
+- `html_ui/images/atlas` stays `false` (the atlas moved no draw call; the lead turned the default back at merge).
+- bq 408: 60 row list draws 241 to 120 (-50.2%). Tests `[HtmlUI][Paint][Order]`, `tests/gpu_paint/run.sh` (`BASELINE=`, `MUTATE=1`). Web not run.
+- Left: one batch per font and size; buckets capped at 8 chunks and 32 ops.
+
+### 4.302 716: Cheaper pixels: shadows as frames, fewer texel fetches (December 2026) *(board task 716)*
+
+- An outer `box-shadow` is up to four strips round `_shadow_hole()`; the shadow row is decoded in the vertex stage (`draw_shadow` reads no texel). Switch `GODOT_HTML_UI_SHADOW_RING=0`.
+- bq 408: shadows `gpu_ms` -62.7%, gradients -8.6%. Tests `[HtmlUI][Paint][ShadowRing]`, `[ShaderFetch]`.
+- Left: RGBA32F data texture, lighter blur kernel (PNT-9, needs a look), gradient header in the vertex stage.
+
+### 4.303 717: Fewer offscreen passes: backdrop copy rects, quiet layers, shader clips and filters (December 2026) *(board task 717)*
+
+- PNT-8: `_set_copy_rect()` gives the element rect; the engine now transforms `BackBufferCopy` rects (engine-wide behaviour change for `COPY_MODE_RECT`). bq 408 backdrop `gpu_ms` -25.3%. Switch `GODOT_HTML_UI_COPY_RECT=0`.
+- PNT-7: a static blend or isolation layer renders `VIEWPORT_UPDATE_ONCE` (`_set_viewport_update()`). bq 498: draws 18 to 10, main viewport GPU time unchanged. Switch `GODOT_HTML_UI_QUIET_LAYERS=0`.
+- PNT-4, PNT-16: rounded `overflow: hidden` clips and non-clamping colour filters use ambient shader variants instead of canvas groups (painter canvas shaders 14, not 12). `clip-path`, masks, materials, blur, clamping filters keep groups. Switches `GODOT_HTML_UI_SHADER_CLIP=0`, `GODOT_HTML_UI_FOLD_FILTER=0`; counts in `get_paint_stats()`.
+- Offscreen passes: clips scene 5 to 0, filters 10 to 2. Frame time not measured (bq 873 gave no verdict).
+- Tests `[HtmlUI][Paint][CopyRect]`, `[HtmlUI][Ambient]`, `tests/gpu_paint` (`layers`, `clips`, `filters`, `--move`). Known difference: two runs overlapping a curved rim apply the coverage twice.
+
+### 4.304 719: SVG and Lottie do the work once (December 2026) *(board task 719)*
+
+- Inline `<svg>` text and hash are kept (`PaintCache::svg_texts`, `sync_svg_texts()`); Lottie asks `needs_render()` before the on-screen test; files and dotLottie unzips are cached per path by modified time and length (64 MB).
+- bq 450: resize display list stage for 60 icons -86.7%, 40 paused Lotties -60%; loading 40 copies of one tiny Lottie +8.8% (worse, left).
+- Tests `test_html_ui_decode_cost.h`: `[SvgCost]`, `[LottieCost]`, `[DecodeBench]`.
+- Caveat: a Lottie rewritten in the same second at the same length keeps cached bytes.
+
+### 4.305 720: Painter and builder small batch (December 2026) *(board task 720)*
+
+- Done: DL-21, 22, 24, 25, 26, DOM-20, PNT-14, 19, 23, and part of PNT-22 (path, stroke outline and stylebox mesh caches, row allocator hints, data texture grows in place, filter uniforms sent by group). Switch `GODOT_HTML_UI_GROW=0`.
+- Tests `[HtmlUI][SmallBatch]` in `test_html_ui_small_batch.h`. Timing in bq 498 (no regression).
+- Left: DL-19, rest of PNT-22.
+
+### 4.306 721: Events built only when something listens; on:* handlers compiled once (December 2026) *(board task 721)*
+
+- `_fire()` and the pointer, gesture, typewriter, style and media paths check `_event_wanted(type)` first. `dispatch_event()` is unchanged.
+- `ViewBindings::evaluate_at()` keeps compiled programs per (row scope, text) in `handler_programs` (256); `_call_on_handler` caches receiver parse and argument shape. Sandbox gate unchanged.
+- bq 285: pointer moves -16.9%, the rest unclear. Tests `[HtmlUI][Events][EventCost]`, `[HandlerCompile]`, `[EventBench]`.
+- Known late case: a hot-reloaded handler with the same argument count and another parameter type is seen only when the script instance is remade.
+
+### 4.307 722: Fixed costs of a frame; opaque screens hide those below (December 2026) *(board task 722)*
+
+- Input action names are made once; `interaction_setting()` reads each setting again only when `ProjectSettings::get_version()` moves; hover chains are kept in the view.
+- Default change: with `hide_below` left out, a screen that takes input and paints an opaque page over the whole `HtmlScreenStack` hides the screens under it (`HtmlView::covers_opaquely()`); `false` keeps them.
+- bq 359: caret blink page -47.3%, form page -42.3%. Tests `[HtmlUI][FrameCost]`, `[FrameBench]`.
+
+### 4.308 723: View transitions: no whole-page restyles, snapshots updated in place (December 2026) *(board task 723)*
+
+- `_install_sheet()` uses `StyleEngine::set_sheets_adding_unmatched()`; `_update_snapshot()` keeps each snapshot's viewport and painter.
+- 300 box page: restyled 621 to 14, sheet rebuilds 2 to 0, snapshots made while live 16 to 0. bq 541: -15.0% and -10.8% on 2,000 boxes.
+- `get_update_stats()` gains `restyled_elements_total`, `sheet_rebuilds`. Tests `[ViewTransition][TransitionCost]`, frames `tests/pixel/vt_run.sh --no-chrome`.
+- Left: 2 full layouts a transition; named capture is O(ops x named elements).
+
+### 4.309 724: Lists: one row changed costs one row (December 2026) *(board task 724)*
+
+- Row bindings are filed under the row scope, parsed `Expression`s are shared, keys are claimed from both ends before hashing, rows cloned by `Dom::clone_subtree()`.
+- New `notify_list_changed(path)` on `HtmlView` and `HtmlElement` (rows' inner bindings not run). 2,000 rows: a row added 12,008 evaluations to 8. `notify_changed` still asks all.
+- bq 608: `list_edit` -40.6%, `list_append` -60.0% (still 4 ms: every key is evaluated on each reconcile).
+- Tests `[HtmlUI][Binding][Perf][Counts][Lists]`, control `ViewBindings::test_old_lists`. Left: DATA-2 step 2, DATA-10, DOM-5 for components.
+
+### 4.310 725: A binding reads each model path once per evaluation (December 2026) *(board task 725)*
+
+- `_compile` rewrites each distinct path to an `Expression` input (`html_binding.cpp`); a path that does not resolve falls back to the original text (`Program::legacy`), so errors are unchanged. Getter calls were 2 to 12 per evaluation, now once per path.
+- bq 216: `binding_pass` -22.0%. Tests `[HtmlUI][Binding]`, `[BindingBench]`. Left: most DATA-25 items.
+
+### 4.311 726: Form controls: no rebuild per caret blink, no whole-page rescan (December 2026) *(board task 726)*
+
+- `_touch_caret()` for blinks; `prepare()` skips unchanged controls (`FormControls::StateMap`, `peek()`, `note_changed()`); DOM changes that cannot reach a control no longer set `touched_overflow()`; compiled `pattern`s and radio groups are kept.
+- 20 blinks: 420 text controls worked out again to 0. bq 359 as in task 722.
+- Tests `[HtmlUI][FormCost]`. Left: DATA-12 (caret as its own item), DATA-13, DATA-18, DATA-20; a page with a running animation still works every control.
+
+### 4.312 727: Accessibility tree, 3D panels and other small costs (December 2026) *(board task 727)*
+
+- Accessibility tree moved, not copied (902 nodes: 34,114 heap blocks to 9,760); accessibility state is a `LazyBox` in the view; per panel ray cache (8 stacked panels: 43 ray tests to 8); stick settings, image keys, `kind_of`, fonts and tooltip costs trimmed.
+- Tests `[HtmlUI][SmallCosts]`.
+- Not done: DATA-21 skip of the copy and mip chain when not minified (needs a GPU tier and a look), a default `max_redraw_rate` (owner's decision), DATA-27 items 5, 6, 9, 10.
+
+### 4.313 729: One command list for the UI screen (December 2026) *(board task 729)*
+
+- Every UI screen action is declared once in `HtmlUIEditor::build_commands()` (`html_ui_editor_commands.cpp`): `HtmlUI::EditorCommand` with id `html_ui/...`, keys, contexts, menus and an `Unavailable` reason. Shortcuts, palette and right-click menus come from it.
+- New keys are Ctrl+Alt+letter (Godot owns Alt+letter); deliberate clashes are listed in `EditorCommand::shadows`. Palette heading reads "HTML UI" (`editor_command_palette.cpp`).
+- Tests `[HtmlUI][EditorTools][Commands]` and windowed `modules/html_ui/tests/editor_commands/run.sh` (checks clashes with Godot's shortcuts).
+
+### 4.314 730: Element tree as a dock below Scene (December 2026) *(board task 730)*
+
+- `HtmlUIElementsDock` ("HTML", `DOCK_SLOT_LEFT_BR`) holds the tree, a filter and a + button; Godot's editor layout keeps its place.
+- The twelve "Add <tag>" commands are `menu_only`; `html_ui/add_element` (Ctrl+Shift+A) asks which. The palette also matches `_` and `/` as spaces.
+- Tests `[ElementsDock]`, `editor_commands/run.sh` at 1920x1080.
+
+### 4.315 731: Selected element shown in Godot's Inspector (December 2026) *(board task 731)*
+
+- `HtmlUIElementProperties` and `HtmlUIElementInspectorPlugin` (`html_ui_element_inspector.h`); one row is one line of `STYLE_SPECS`. A change writes one declaration into the `style` attribute through `StylePatch`, as one undo step (`_commit_step`). Screen side in `html_ui_editor_inspector.cpp`.
+- The Attributes tab is hidden, not deleted; the Events tab stays.
+- Tests `[ElementInspector]`, `run_inspector_checks` in `editor_commands`.
+
+### 4.316 732: Styles pane that works like DevTools (December 2026) *(board task 732)*
+
+- Suggestions from `lang_complete()` on a scratch sheet (`style_complete.h/.cpp`), Tab and Shift+Tab walk names and values, `@media` and other at-rule conditions shown above rules (`StyleModel` `conditions`), field width capped at 280 px.
+- Tests `test_html_ui_styles_dev_tools.h`, `run_styles_checks` in `editor_commands`.
+- Not built: `.cls`, flexbox icon editor, inline ghost text.
+
+### 4.317 733: Source and Styles as bottom panel docks; the main screen is all page (December 2026) *(board task 733)*
+
+- `HtmlUISourceDock` and `HtmlUIStylesDock` (`html_ui_bottom_docks.h`), closed by default; `HtmlUI::PreviewLayout`, the splitters and `html_ui/panels_width` are gone. Ctrl+Alt+B now floats Source.
+- Page view at 1920x1080: 481x850 to 1346x887 (1346x663 with a dock open).
+- Tests `[BottomDocks]`, `tests/editor_fit/run.sh`, `editor_commands/run.sh` (120 pass); other windowed drivers were moved to the new places.
+
+### 4.318 734: ThreadSanitizer failures on main (December 2026) *(board task 734)*
+
+- `TextServerAdvanced::_free_rid` takes locks in the getters' order (same code upstream, candidate to report). Theora `playing` and `paused` are `SafeFlag`s. FormParts tests call `set_update_budget_ms(0)`.
+- New `TEST_CASE_TIMING(name)` (`tests/test_macros.h`): skipped under ASAN, TSAN, MSAN (`--no-skip` runs it).
+- TSAN build: `dev_build=yes use_tsan=yes use_llvm=yes linker=lld`; with `misc/error_suppressions/tsan.txt` 126 cases, 0 reports. Without it 3240 text server inversions remain.
+
+### 4.319 735: Nested `:has()` and `:nth-child(n of S)` read once per style update (December 2026) *(board task 735)*
+
+- `CssSelectorPass` caches (`g_pass_subtree_has`, `g_pass_nth_of`) in `css/selectors.cpp`; control `css_selector_pass_set_enabled(false)`. 120 nested anchors 28,800 elements to 478; 1,500 items `of S` 1,873,750 steps to 4,500.
+- Bug fixed: a change on one item did not restyle others counted by `:nth-child(n of S)` (new flag `INV_PREVIOUS`).
+- bq 585: -73.5%. Tests `[NestedHas]`, `[NestedHas][Random]`, `[InvalidationSets][Random]`.
+
+### 4.320 736: `ch`, `ex` and `cap` lengths resolve against the web font (December 2026) *(board task 736)*
+
+The first style stage ran before `_register_font_faces()`, so font-relative lengths stayed at the fallback font's measures (`20ch` 223.594 px against 252.344 px).
+`ComputedStyle::reads_font_metrics` flags the readers; `HtmlView::_restyle_font_readers()` restyles only those, then `StyleEngine::note_fonts_changed()` drops shared styles.
+The first-frame restyle is not filtered by family (size guard on `HtmlView`).
+Tests: `[HtmlUI][FontUnits]` (`tests/test_html_ui_font_units.h`); parity 673/673. Agent guide section 6 rule 18.
+
+### 4.321 737: A grid or flex container cut over columns and laid out again is cut once (December 2026) *(board task 737)*
+
+`LayoutEngine::layout_box()` now clears `Box::block_fragments` when a flex or grid container is laid out (not answered from the cache), as a block container already did; stale pieces gave a wrong container rectangle.
+Found by `HTML_UI_INC_SOAK=4` and shrunk to five edits. Test: the task 737 case in `tests/test_html_ui_multicol.h`.
+
+### 4.322 738: The first update of a one element view allocates less (December 2026) *(board task 738)*
+
+- `body` is no longer `shareable` in `StyleEngine::update()` (no donor copy); the initial containing block's style is one per module (`shared_icb_style()`, freed at shutdown).
+- `Limits::from_project_settings()` no longer builds the `sandbox_file_types` strings twice per view (added by task 668).
+- One element view: first update 100,397 to 81,533 bytes; empty view 19,802 to 18,786 bytes. `[HtmlUI][LoadWork][Footprint]` asserts at most 90,000.
+- Left: the UA index copied into each view (about 12 KB), the 16 KB minimum ops texture, 6,160 byte `ComputedStyle`.
+
+### 4.323 739: Many small Lotties load no slower than before the per-file cache (December 2026) *(board task 739)*
+
+`MediaHost::begin_sync()` batches the file check, so each path is looked at once per sync pass (40 look-ups to 1). 40 copies: 3.748 to 1.969 ms (job 541), 3.463 to 1.965 ms against before task 719 (job 542).
+Test: `[LottieCost]` in `test_html_ui_decode_cost.h`.
+
+### 4.324 740: Web without threads: pictures decoded by the browser (December 2026) *(board task 740)*
+
+- `GodotHtmlUIImages` worker in `modules/html_ui/library_godot_html_ui.js` (`createImageBitmap`, WebGL 2 `readPixels`) decodes png, jpeg and webp; `paint/image_decode.cpp` falls back to the engine on any failure or a synchronous request.
+- `ImageDecode::browser_matches_engine()` keeps mismatched types, CMYK jpeg, EXIF orientation and 16-bit png on the engine. Setting `html_ui/images/web_decode` (default on).
+- 40 picture page, main-thread time of the first frames: 449.5 to 262.5 ms, -41.8% (job 551, media server).
+- Also fixed: `HashMap<size_t, StringName>` in `dom/html_parser.cpp` broke the wasm32 build.
+- Not measured: Firefox and Safari.
+
+### 4.325 741: Web without threads: imported `.ctex` pictures decoded by the browser (December 2026) *(board task 741)*
+
+- `ImageDecode::ctex_browser_plan()` / `ctex_finish()`: PNG or WebP `.ctex` (L8, LA8, RGB8, RGBA8, with mipmaps) go to the worker as one job per file. VRAM compressed, Basis, uncompressed and textures the game already holds stay with the engine.
+- 651.7 to 340.1 ms, -48.0% (job 696, media server). 0 pixels different from `web_decode` off.
+- Tests: `[HtmlUI][ImageDecode][Ctex]`.
+
+### 4.326 742: `HtmlView`: rarely used state in a record made on first use (December 2026) *(board task 742)*
+
+`HtmlView::Rare` (`view/html_view.h`), held as `LazyBox<Rare> rare`: text effects, touch selection, drag and drop, touch scroll and other cold members.
+`sizeof(HtmlView)` 13,480 to 11,968 (bound 13,500); empty view heap 18,930 to 17,418 bytes (bound 19,000).
+Tests: two `[LoadWork]` cases (a plain view never makes the record; the features that need it do).
+Left inline: `view_transitions`, `bindings`, `ui_sound`, `tooling`.
+
+### 4.327 743: HTML UI hover documentation agrees with the engine (December 2026) *(board task 743)*
+
+`image-set()` was marked unsupported and `element()` supported; `quotes` had two rows and `:keyboard` was not a selector. Property flags now come from `css_get_supported_properties()`.
+New probe `tests/test_html_ui_docs_support.h` (`[Support]`, 6 cases) parses and lints a sample for every row (elements and attributes excepted).
+`GODOT_HTML_UI_IMG_SHADOW` and `GODOT_HTML_UI_ATLAS` are read under `DEBUG_ENABLED` only. Kit snippets moved to `KIT_PALETTE` in `editor/html_ui_editor_plugin.cpp`.
+
+### 4.328 744: A browser-level DevTools endpoint for HTML UI (December 2026) *(board task 744)*
+
+`/json/version` now carries `webSocketDebuggerUrl` and `editor/cdp/cdp_browser_endpoint.cpp` serves the Target domain with flattened sessions, so `chrome-devtools-mcp --browserUrl http://127.0.0.1:9333` and Puppeteer attach (this settles the 653 note's "a stock MCP server cannot attach").
+JavaScript evaluation is a CDP error; no new pages. Test: `tests/cdp_devtools/mcp_test.mjs` (in `modules/html_ui/tests/cdp_devtools/run.sh`).
+
+### 4.329 745: CSS counters no longer force a full layout on a text edit or appended row (December 2026) *(board task 745)*
+
+- `LayoutTree::counter_states` snapshots counters per element so incremental rebuilds start from them (`FlowCtx::counters_record/seed/settle/removed()` in `layout/box_tree.cpp`; `StyleResult::may_have_counters`).
+- Text edit 1 block and appended row 4 blocks at every size (were 4,003 and 4,007 at 8,000 elements).
+- Still a full layout: a row in the middle of a counted list, a changed increment, two rows at once, an append to an empty list, top layer.
+- Tests: `[HtmlUI][Counters][Partial]`, `[HtmlUI][Scale][Guard]`; parity 673/673.
+
+### 4.330 746: `:last-child` appended row laid out the whole page: already fixed (December 2026) *(board task 746)*
+
+Not reproducible: 2 elements restyled and 5 blocks laid out at every size, since the batch of tasks 696 and 697. Its `known_cliff` flag is gone and it runs as a plain guard in `test_html_ui_scale_guards.h`.
+
+### 4.331 747: Box-shadow with a large blur on a square box has no corner creases (December 2026) *(board task 747)*
+
+`draw_shadow` (`paint/canvas_painter.cpp`) uses the product of two 1D Gaussians for boxes with square corners (outer and inset); rounded boxes keep the distance form. `box_shadow_large_blur` mean 2.0 to 0.18.
+
+### 4.332 748: `mix-blend-mode` on a transformed layer on Compatibility (December 2026) *(board task 748)*
+
+`RasterizerCanvasGLES3::canvas_render_items` copied the back buffer using the item-space rectangle; it now uses `screen_rect` (`drivers/gles3/rasterizer_canvas_gles3.cpp`). Also fixed backdrop-filter inside a clip or group.
+Fixture `blend_layer_offset`.
+
+### 4.333 749: Backdrop and `blur()` on Compatibility and Mobile (December 2026) *(board task 749)*
+
+- The back buffer mip chain is never shorter than six levels where the target has them (`drivers/gles3/storage/texture_storage.cpp`), and for an RGB10_A2 target it is `GL_RGBA8` (task 772): 8 px blur had 66% of the radius squared.
+- `_filter_lod_variances()` now holds measured values (raster 2.5, 11.5, 47.6, 190, 759; compute 11.4, 58.5, 243.7, 974, 3897): edge sigma 97% to 99% of the radius.
+- Raster path (`paint/filter_effects.cpp`): a finer level and a Gaussian at texel centres remove the grid pattern (ripple 1.24 to 1.52 down to 0.27 to 0.38). Cost 9 to 46 fetches a pixel (was 9 or 25), not timed; Forward+ unchanged.
+- Tests: `tests/blur_table/run.sh` (`profile.gd`, `profile.py`, within 10% table check), fixtures `blur_sizes`, `blur_shape`.
+- Left: a `blur(3px)` rounded `overflow:hidden` card has square corners on its overflowing child (Mobile and Compatibility); no web export check of the new shader path.
+
+### 4.334 750: Release and double precision preflight failures (tests only) (December 2026) *(board task 750)*
+
+The sandbox allow-list control relied on a debug-only operand check; it now tests `callable_seen`. `[LoadWork]` has separate budgets under `REAL_T_IS_DOUBLE`. No sandbox hole, no engine change.
+
+### 4.335 751: A registered component script no longer crashes the exit (December 2026) *(board task 751)*
+
+`ComponentRegistry::clear()` (`view/html_component.cpp`) is called from `uninitialize_html_ui_module` at SCENE level; before, C# and GDScript component scripts were freed by static destructors (exit 139).
+Test: `modules/html_ui/tests/component_exit/run.sh [editor] [mono editor]` (and `tests/csharp/run.sh`).
+
+### 4.336 752: Fuzz replay no longer reports the shared UA sheets as a leak (December 2026) *(board task 752)*
+
+`run_target()` in `tests/test_html_ui_fuzz.h` builds the shared sheets and indexes before the object census, so `--test-case="*[HtmlUI][Fuzz]*"` passes alone.
+
+### 4.337 753: CI sanitiser failures on `main` (December 2026) *(board task 753)*
+
+- TSan inversions were the text server's (fixed by task 734); longer waits and 20x limits under sanitisers in the editing and problems tests.
+- `.github/actions/godot-project-test/action.yml` adds `HtmlElement` and `HtmlCss` to `disabled_classes` (abstract with no child: exit 55).
+- `misc/error_suppressions/ubsan.txt` gained msdfgen `float-divide-by-zero` entries; font-size 0 division fixed in `font_resolver.cpp`; clang 18 build errors fixed.
+- Left: UBSan reports in `virtual_geometry_data` and others; the full suite was not run under TSan.
+
+### 4.338 757: Dialogue system, phase 1: the core (December 2026) *(board task 757)*
+
+- New module `modules/dialogue/`: `.talk` (braces syntax only) and `.cast` files, `DialogueResource`, `DialogueRunner : Node` (usable as an `HtmlView` model), kit screen `ui_kit/screens/talk.html`, script editor highlighting.
+- Text and graph are both complete: `Tree::write()` is the exact inverse of `Tree::parse()`, and an edit API on `DialogueResource`; positions in `//@layout` lines, `//@next-id`.
+- Tests: `--test-case="*[Dialogue]*"`; examples in `modules/dialogue/examples/`. Guide: `docs/agents/Dialogue-Agent-Guide.md`.
+
+### 4.339 758: Dialogue phase 2: graph editor, preview and checker (December 2026) *(board task 758)*
+
+- A Dialogue main screen (`editor/dialogue_editor_dock.cpp`, `dialogue_graph_view.cpp`): text and `GraphEdit` of one file, Problems, Play, Find.
+- `godot --headless --dialogue-check <paths> [--strict] [--all] [--json]` (`dialogue_check.cpp`, `main/main.cpp`).
+- 300 nodes make 14,716 controls (not timed): comfortable to about 100 nodes; split larger files.
+- 43 `[Dialogue]` cases. No hand test of the editor on macOS or Windows.
+
+### 4.340 759: Dialogue phase 3: localisation and voice-over (December 2026) *(board task 759)*
+
+- Line IDs stable across the project (`line.id_duplicate_file`, `--fill-ids`); run-time lookup by ID (CSV) then by text with the ID as `msgctxt` (PO).
+- `DialogueLocalisation` (POT, CSV, recording scripts, pickups against a snapshot, missing reports, pseudo-localisation), `DialogueVoiceBank` (`<folder>/<locale>/<id>`), setting `dialogue/voice/folder` (`res://dialogue/voice`).
+- Tests: `[Dialogue][Localisation]` (20 cases).
+
+### 4.341 760: Dialogue phase 4: barks and actors (December 2026) *(board task 760)*
+
+- Pool modifiers `[actor_cooldown]`, `[priority]`, `[weight]`, `[interrupt]`, `[hold]`; a line's `[cooldown]` is now honoured.
+- `DialogueBarks` singleton with a `why_not()` trace; `DialogueActor` node (bubble, voice anchor, facing).
+- 57 `[Dialogue]` cases, 867 assertions.
+
+### 4.342 761: Dialogue UI templates (December 2026) *(board task 761)*
+
+- Six kit templates bound to `DialogueRunner` (`talk`, `talk_bubbles`, `talk_novel`, `talk_wheel`, `talk_subtitles`, `talk_chat`; base `screens/talk_base.gd`), `--dlg-*` properties, four themes, `ui_kit/dialogue/CUSTOMISING.md` and `starter/`.
+- `DialogueRunner.get_line()` now carries the speaker's other properties. The old `dialogue` screen's classes are now `ui-line-*`.
+- Tests: kit suite `--only=talk` (51 run, 0 failed, 3 skipped overall). Golden and picture tier not run for the renamed classes.
+
+### 4.343 762: Dialogue phase 5: fuzzer and coverage (December 2026) *(board task 762)*
+
+`DialogueFuzzer` (`dialogue_fuzz.cpp`) plays the real runner from every entry point through `DialogueObserver`; `--dialogue-check --fuzz N [--fuzz-seed --fuzz-steps --fuzz-entries]`; Coverage tab and graph tint. `do` is skipped and method calls answered at random.
+Tests: `[Dialogue][Fuzzer]` (`tests/test_dialogue_review.h`).
+
+### 4.344 763: Dialogue phase 5: cues and default staging; actor plays voice (December 2026) *(board task 763)*
+
+`DialogueStaging` node (opt-in): `face_each_other`, `look_at`, `camera`, `shot`, `camera_reset`, `auto_face`, `auto_camera`, overridable handlers. No new syntax.
+`DialogueActor` plays recordings at `voice_anchor`; `DialogueRunner.voice_from_actors` (on by default).
+95 `[Dialogue]` cases, 1,423 assertions (bq job 1093 built it).
+
+### 4.345 764: Dialogue phase 5: lip sync (December 2026) *(board task 764)*
+
+`DialogueLipSyncTrack` reads Rhubarb TSV, JSON and XML (Rhubarb is not bundled), with a loudness fallback; `DialogueVoiceBank` finds tracks by line ID; `DialogueLipSync` node drives blend shapes, sprite frames or `mouth-a` to `mouth-x` classes.
+Tests: `[Dialogue][LipSync]`.
+
+### 4.346 765: Dialogue choice analytics signal (December 2026) *(board task 765)*
+
+`DialogueRunner.choice_analytics(event)`, emitted after `choice_made` only when connected; no network work. Variables are opt in: `analytics_variables`, defaulting to `dialogue/analytics/variables` (empty).
+Tests: `[Dialogue][Analytics]`.
+
+### 4.347 766: Dialogue importers: Dialogic, Yarn, Ink, articy:draft (December 2026) *(board task 766)*
+
+`DialogueImporter` (`dialogue_import*.cpp`): **Node > Import dialogue...** or `godot --headless --dialogue-import <format> <in> [out]`, with a report per source line. Reads the jam's `.dtl` dialect too.
+Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. articy JSON was written from the documented structure, not a real export.
+
+### 4.348 767: Dialogue system phase 5: story diff for review (M) (December 2026) *(board task 767)*
+
+- `DialogueDiff` (`modules/dialogue/dialogue_diff.{h,cpp}`, static): `compare`, `compare_files`, `compare_with_git(path, revision = "HEAD", current_text)`, `to_text`, `to_html`. Change kinds: added, removed, changed, moved.
+- Matching: nodes by name (rename found when at least half of the smaller side's lines are shared), statements by LCS on `#id`, text, condition, variable, cue name or jump target; leftovers across the file become `moved`. Comments, blank lines, `//@layout` and `//@next-id` are not changes.
+- CLI `--dialogue-diff old new [--html] [--json] [--out file]`, `--dialogue-diff --git [files] [--rev R]`. Editor: **Review > Compare with the git version (HEAD)**, **Compare with another file...**, a **Changes** tab, HTML export to `res://dialogue/diffs/`.
+- Tests: `[Dialogue][Diff]` (`tests/test_dialogue_review.h`). Limit: one file against one file (a line moved to another file is a removal plus an addition).
+
+### 4.349 768: Pixel tier writes no Godot shots inside the build queue (December 2026) *(board task 768)*
+
+- Cause: `bq` jobs run with `PULSE_SERVER=unix:/nonexistent`; `silent-audio.sh` (`set -e`) exits at `pactl`, so Godot never started and `| grep ... || true` hid it ("missing picture (godot)" for all fixtures, jobs 851, 878; control 899).
+- `modules/html_ui/tests/pixel/run.sh` uses the wrapper only when `pactl info` succeeds, keeps `results/<godot dir>/godot.log`, and prints status and tail when no `shot:` line appears (checked in job 902).
+- The same pattern remains in other `run.sh` files under `modules/html_ui/tests/`.
+
+### 4.350 769: HTML UI speed and memory 16b: at-rule split and spans to a side table (December 2026) *(board task 769)*
+
+- `sizeof(CssRule)` 232 to 96, `Node` 128 to 112, `Attribute` 32 to 16. At-rule fields are `CssAtRuleFields` in a `LazyBox`: read `rule.at()`, write `rule.at_mut()`.
+- Spans are in a `Dom` table (`source_slot`, `source_pool`): `get_span()`, `get_attribute_span(node, index)`, `set_span()` and so on; compacted when over half is garbage. Parsed pages cost the same as before; script-made nodes save 32 bytes.
+- Tests: `[HtmlUI][LoadWork][NodeSize]` (`tests/test_html_ui_node_size.h`). `ua_snapshot.bin` unchanged. Flat selectors (DOM-13) went to 775. Not doing spans at all in non-tool games is a user decision.
+
+### 4.351 770: HtmlView3D: faint lighter box and scrambled glyphs on a transparent page (December 2026) *(board task 770)*
+
+- Forward+ and Mobile: `SPECULAR = 0.5 * c.a` on a transparent surface (the sky no longer reflects in empty areas); the mipmapped `DrawableTexture2D` copy now uses a `blend_disabled` `texture_blit` shader (baked as `html_view_3d_blit`). Code in `view/html_view_3d.cpp`.
+- New tier `modules/html_ui/tests/view3d_pixels/run.sh [binary] [forward_plus|mobile|gl_compatibility ...]` (Xvfb).
+- Not run on a WebGPU export at the time: `webgpu_tests/html_shader_bake/run.sh` had to confirm the `/TexBlitShaderRD/` filter in `check_html_bake_packs.py`.
+
+### 4.352 771: HTML UI speed and memory 7b: chained custom property maps, subtrees with no reader skipped (December 2026) *(board task 771)*
+
+- `CustomPropertyMap` (`style/computed_style.{h,cpp}`) is a delta over its parent, depth at most 6; `StyleEngine::update` keeps a bloom per subtree of the custom properties read and skips subtrees. Off with any `@property`; `--shader-*` changes skip nothing.
+- Elements left behind keep the old map until visited; `StyleEngine::settle_custom_maps()` settles the document (needed by tests comparing styles slot by slot).
+- Bench `[HtmlUI][Bench771]`, job 1181: value per frame -27.7%, theme switch -68.5%, geometric mean -39.3%, load unclear. Tests `[HtmlUI][CustomChain]`.
+
+### 4.353 772: HTML UI: gpu_paint fails on Compatibility (filters fixture) (December 2026) *(board task 772)*
+
+- Engine bug, affects all `CanvasGroup` drawing: the back buffer of a `GL_RGB10_A2` render target had the same format, so group alpha was 2 bits. `drivers/gles3/storage/texture_storage.cpp` now makes it `GL_RGBA8`.
+- `gpu_paint` and the pixel tier (281/281) pass on Compatibility; `filter_blur`, `filter_dropshadow`, `img_shadow`, `t3d_layers` are no longer `_known`.
+
+### 4.354 773: HTML UI: a component made by bind:for warned before its script attached (December 2026) *(board task 773)*
+
+- `expand_subtree()` (`view/html_component.cpp`) leaves a component alone when it or an ancestor has `bind:for`; rows expand their own copy, script first, then bind.
+- Test `[HtmlUI][Components][Binding]` in `test_html_ui_components.h`.
+
+### 4.355 774: Editor aborts when threaded CSV importers save next to their source (December 2026) *(board task 774)*
+
+- Race: threaded `ResourceImporterCSVTranslation` saving under `res://` ran the editor's `ResourceSaver` save callback on workers, corrupting the file system tree. `core/io/resource_saver.cpp` now queues `save_callback` to the main message queue for off-thread saves.
+- Test `[ResourceSaver][Threads]` (`tests/core/io/test_resource_saver_threads.cpp`). Upstream has the same race (not reported).
+
+### 4.356 775: HTML UI speed and memory 16c: flat selectors (DOM-13) (December 2026) *(board task 775)*
+
+- A `Selector` holds one `Vector<SimpleSelector>`; `CompoundSelector` is a value view over a run (`css/css_types.h`). Walk with `prev_start()`/`next_start()`. Over 32,767 simple selectors in one compound is invalid.
+- 4,000-rule sheet heap -23% (selectors -35%); built-in sheet parsed -13%. Job 1328: geometric mean -3.4%.
+- Tests `[HtmlUI][FlatSelectors]`, counters `[HtmlUI][Bench775][Counters]`.
+
+### 4.357 776: Dialogue system: wiki, class reference and docs site pages with snippets (December 2026) *(board task 776)*
+
+- Every member of `modules/dialogue/doc_classes` described (XML equals `--doctool` output; `DialogueCodeHighlighter`, `DialogueCodeProblems` moved there); 11 wiki pages; all snippets run.
+- `DialogueRunner::set_save_state()` now returns `ERR_INVALID_DATA` when passed a resource whose path differs from the state's `main`.
+- `talk.stylesheets` returns a copy: take, append, assign back, and re-add from `kit.style_changed`. A `talk.extra_sheets` property is not done.
+
+### 4.358 777: HTML UI sandbox: instance_from_id, str_to_var and set_model reached any live object (December 2026) *(board task 777)*
+
+- `Expression::set_call_filter()` takes an optional `UtilityFilter` (global functions bypassed the method filter). `HtmlView::sandbox_allows_function()` refuses `instance_from_id`, `str_to_var`, `bytes_to_var_with_objects`, `var_to_bytes_with_objects`, `seed`, `randomize`.
+- `sandbox_allows_call()`: Object arguments to `HtmlElement`/`HtmlEvent` methods must be elements, events, script objects or listed `sandbox_allowed_calls` singletons.
+- Tests `[HtmlUI][Sandbox]`. Open: `_`-prefixed methods stay callable (user question); property reads via the model; `.talk` expressions have no sandbox.
+
+### 4.359 778: HTML UI sandbox: a component attribute loaded a res:// Resource past the gate (December 2026) *(board task 778)*
+
+- `ComponentProps::from_text()`/`from_value()` take `p_sandbox`: in a sandboxed view an Object-typed `@export` is never loaded from text (error, default kept). Pass it from the model with `bind:attr.<name>`.
+
+### 4.360 779: UI kit: a disabled primary button still showed the accent background (December 2026) *(board task 779)*
+
+- `kit.css`: variations and tab rules use `:where(:not(:disabled))` / `:where(:not(:hover))`; disabled dialogue buttons dim (`dialogue/base.css`). Kit and gallery goldens updated; test in `kits/game_ui/tests/test_kit.gd`.
+
+### 4.361 780: UI kit: focus rings for the credits scroller, tree and chat log, all restylable (December 2026) *(board task 780)*
+
+- Scroll regions now show a `:focus-visible` ring. New tokens `--ui-focus-ring-inset`, `--ui-focus-ring-danger`, `--ui-selected-ring`, `--dlg-focus-ring`, `--dlg-focus-ring-inset`; `none` hides a ring; rules are weak enough for a game sheet to win (`ui_kit/README.md`, "Focus rings").
+- Kit tests (76 headless, 79 `--pictures`) and gallery (222 cells) pass. `.ui-saves` and the inventory grid scroll but are not tab stops (not looked at).
+
+### 4.362 781: HTML UI sandbox: a symlink inside an allowed root could point outside it (December 2026) *(board task 781)*
+
+- Sandboxed pages only: `ResourceGate::allows_path()` (`dom/html_limits.cpp`) walks for links and requires `real_path()` inside an allowed root; the file input gate uses `allows_picked_path()`. Hard links and non-Windows case-insensitive file systems are not covered.
+- Tests `[HtmlUI][Sandbox]` and `[FileInput]`. Class XML and wiki updated.
+
+### 4.363 782: A rounded overflow:hidden card under a small blur() keeps its corners on every renderer (December 2026) *(board task 782)*
+
+- `gauss()` in `FILTER_SHADER` (`paint/filter_effects.cpp`) applies `clip_cov()` at every mip level (before, only level 0: Mobile/Compatibility from 3 px, Forward+ from about 3.6 px).
+- Fixture `tests/pixel/fixtures/filter_blur_clip.html`; `filter_nested` overrides removed; pixel tier 284/284 on all three.
+
+### 4.364 783: HTML UI speed and memory 16d: SimpleSelector from 48 to 24 bytes (December 2026) *(board task 783)*
+
+- `value_` and `extra_` (`SelectorExtra`) share a union; use `value()`, `nth_a()`, `nth_b()`, `argument()` and `set_value()`, `set_extra()`, `set_nth()`.
+- Parsed 4,000-rule sheet heap -12.8%; job 1404 showed no speed change (memory only). Tests `[HtmlUI][FlatSelectors][SlimSimple]`.
+
+### 4.365 784: CSS frameworks: the cheap drops left by 660 (December 2026) *(board task 784)*
+
+- Added `will-change` (stacking context and containing block), `clip: rect()`, `stretch` sizes, `::details-content`, `::-webkit-details-marker` (parses only), `-webkit-focus-ring-color`, `text-rendering` (ignored).
+- `html_ui/limits/max_selector_complexity` default 64 to 256 (daisyUI needs 112).
+- Only `::part()` and `corner-shape` are left of what Chrome accepts (not planned). Parity 706/706; `ua_snapshot.bin` regenerated.
+
+### 4.366 785: Tests: PackedScene::instantiate crashes in a later case unless tagged [SceneTree] (December 2026) *(board task 785)*
+
+- Not the converter: `test_case_end` finalises `ThemeDB` after every case and only `[SceneTree]`/`[Editor]` cases rebuild it. Test-only fix (comment in `test_html_ui_scene_to_html.h`).
+
+### 4.367 786: HTML UI speed and memory 9b: VIEW-8, one update pass when the step-0 writers settle (December 2026) *(board task 786)*
+
+- `animating` is set only from `has_active_animations()`; `_sync_inputs_moved()` lets `update_now()` see device, remap and Theme variant changes; `queued_by_dom_only` lets a pass take its own DOM writes; popover show/hide queue an update.
+- One `set_style()` costs 1 update, was 2; jobs 1451/1462: -3.9%/-3.5% on change plus 3 quiet frames. Tests `[HtmlUI][View8]`.
+- Left: the fixed cost of a pass.
+
+### 4.368 787: HTML UI: first class selector printed "Unexpected NUL character" (December 2026) *(board task 787)*
+
+- `DelimiterStrings` built `String::chr(0)`; `css_build_delimiter_strings()` (`css/css_parser.cpp`) puts U+FFFD at 0. Tests in `[HtmlUI][Parse]`.
+
+### 4.369 788: Layout: percentage heights of inline-level boxes and flex/grid min and max height (December 2026) *(board task 788)*
+
+- `Ifc::cb_height` reaches `measure_atomic()` (`layout/inline_layout.cpp`); `ContainerSizes::cb_h` feeds the flex and grid container clamps. Fixtures `inline_percent_height`, `flex_percent_min_max_height`, `grid_item_percent_min_max_height`; parity 709/709.
+- Left: one cyclic case (two auto rows, percentage min-height and max-height items) differs from Chrome by 1 to 4 px.
+
+### 4.370 789: HTML UI counters: a row in the middle of a counted list no longer lays out the whole list (December 2026) *(board task 789)*
+
+- `layout/`: followers that read a changed counter are rebuilt alone (also bare `<ol>`); a paragraph differing only in digits reuses glyphs (`paragraph_cache_twin()`). Full layout when over half the owner's (and page's) boxes would rebuild, or on reset, `value`, nesting, readers outside the owner, reversed lists.
+- Job 1496: near-end changes -75% to -95%; near-top insert in a bare `<ol>` +4 to 5%. Tests `[HtmlUI][Counters]`, `[HtmlUI][TextPatch][Twin]`; probe `perf_630`.
+
+### 4.371 790: Web first update: Tuckr re-measured and split by function (December 2026) *(board task 790)*
+
+- First 12 frames: `HtmlView` 137.6 ms against 66.6 ms Control (media server, jobs 1440, 1443). V8 lazy compile is 28% (kit) and 45% (Tuckr) of the first update; MTSDF glyphs 52 ms in the kit; shader load only 3 to 4%.
+- Kit's first update is in the rest of the `_ready` frame (245 ms), not the 35 ms frame after it.
+- Tools: `KEEP_NAMES=1` in `SConstruct`, `webgpu_tests/html_web_first_update/`. Follow-ups: 792, 793, 799.
+
+### 4.372 791: A UI-only web export baked 71.7 MB of shaders; 108 MB was an export with no converter (December 2026) *(board task 791)*
+
+- Without `wgsl_convert_cli` beside the editor nothing bakes (3.9 s to `_ready` against about 1.5 s).
+- `shader_baker/variant_pruning` Automatic with a separate pack: a project with no sign of 3D defers swept `SceneForward*` versions and the advanced group to `<name>.shaders_extra.bin`. Kit startup pack 71.7 to 11.2 MB (8.5 to 1.5 MB gzip); time to `_ready` barely moved on loopback (job 1449).
+- Toolchain id changed (rebuild templates; `webgpu_tests/bake_key/reference.txt` regenerated). Test `*ShaderBaker*` (`tests/editor/web_export/test_shader_baker_scan.cpp`).
+- Left: the 7 MB gzip of extras still travel for a 2D game; `extensions_support=false` already avoids the 54.8 MB side module.
+
+### 4.373 792: Web first update: V8 compilation hints spike (December 2026) *(board task 792)*
+
+- Chrome 159 honours `metadata.code.compilation_priority` only with `--js-flags=--wasm-compilation-hints`, so no gain for visitors. With the flag: Tuckr first 12 frames 138.2 to 56.4 ms, kit 304 to 218 ms (job 1468).
+- The section must be written after the last `wasm-opt`, before the code section: `webgpu_tests/html_web_first_update/compile_hints.py` (`list`, `inject`). Nothing changed in the engine.
+
+### 4.374 793: WebGPU driver: the first draw uploaded staged data twice (December 2026) *(board task 793)*
+
+- Upload staging buffers (`WGBuffer::upload_staging`) are no longer flushed on `buffer_unmap()` (only copies queue their bytes) or zero-filled; persistent shadows are not zeroed.
+- First draw `writeBuffer` bytes -38% (control scene), -37% (kit); job 1472 B1 -6% and -14%. Budget test `calls_summary.py --budget-kb 900`. Parity matrix: 39 arms PASS, rest not run.
+- Left: start-up `strstr` and bind group layouts went to 795.
+
+### 4.375 794: Web export: a missing wgsl_convert_cli is hard to miss (December 2026) *(board task 794)*
+
+- `EditorExportPlatformWeb::get_wgsl_converter_problem()` (`platform/web/export/export_plugin.cpp`): warning in the export dialog, on `shader_baker/enabled`, in export messages and an `ERR_PRINT`; the export does not fail.
+- It repeats the baker's lookup on purpose (toolchain input). Test `[WebExport]` in `tests/editor/web_export/test_web_renderer.cpp`.
+
+### 4.376 795: WebGPU start-up: layouts shared and the WGSL text scanned once (December 2026) *(board task 795)*
+
+- `_bind_group_layout_create_cached()` / `_pipeline_layout_create_cached()`: 770 to 142 and 289 to 129 (control scene). `shader_get_layout_hash()` returns a per-shader serial (`WGShader::layout_serial`); `_purge_rebind_caches_for_shader()` removed.
+- `wgsl_needles::scan()` (`drivers/webgpu/wgsl_needles.h`), test `webgpu_tests/wgsl_text_scan/needles_test.cpp`.
+- No measurable start-up gain (job 1491, inside noise): do not claim one. Forward+ parity 20/20 arms.
+
+### 4.377 796: HTML UI crash: multicolumn container with only empty inline boxes (December 2026) *(board task 796)*
+
+- `column-*` on a container whose only children are empty inlines (`<i></i>`) died with `Index p_index = 0 out of bounds`: no line boxes, `delta_for` read `p_deltas[0]`.
+- Fix in `multicol_layout.cpp` `move_inline_content`: with no line deltas use the shift of the fragment's own column (`delta(col_of(y))`).
+- Tests: `[HtmlUI][Multicol]` doctest, parity fixture `multicol_empty_inline`. A 2766-page scratch fuzz found no other crash.
+
+### 4.378 797: `.talk` files accept a comment after code (December 2026) *(board task 797)*
+
+- `//` after white space starts a comment on code lines (not inside quotes or `res://`). Speech keeps `//` unless what precedes it ends in a modifier, tag, ID or choice `{`; `\//` escapes it.
+- `Stmt::comment` in `modules/dialogue/dialogue_tree.{h,cpp}` (also in the Dictionary form); writer, highlighter and `DialogueDiff` handle it. `}` and `} else {` cannot take one (`parse.close` error).
+- Tests `[Dialogue]`, `[Dialogue][Runner]`, `[Dialogue][Fuzzer]`. Left: no graph editor field for the comment.
+
+### 4.379 798: HTML UI mods that ship and load their own scripts (December 2026) *(board task 798)*
+
+- `view/html_mods.{h,cpp}`: `HtmlMods` and `HtmlMod`; a mod is a folder with `mod.json`, paths may not leave it.
+- Policy `SCRIPTS_NONE` (default), `SCRIPTS_SANDBOXED`, `SCRIPTS_FULL`: per mod id, per source folder or `html_ui/mods/default_script_policy`; the manifest only requests. FULL is clamped to NONE on web unless `html_ui/mods/allow_full_on_web`. Settings also `html_ui/mods/folder`.
+- Mod pages are always sandboxed views; components register as `<id>-<name>`. Design: `webgpu_notes/work/798_design.md`. SANDBOXED was built by task 805. Tests `[HtmlUI][Mods]`.
+- Left: `.pck`/`.zip` mods, hash pinning, load order; `.talk` in mods unsupported until `DialogueRunner::_eval` has a call filter.
+
+### 4.380 799: Web first glyphs kept between runs (December 2026) *(board task 799)*
+
+- Setting `html_ui/text/glyph_cache_dir` (empty by default; renamed since to `glyph_cache_folder`): MSDF glyph table and atlas pages saved (zstd) to `user://`, or shipped in a `res://` folder. `layout/glyph_cache.{h,cpp}`, `TextServerAdvanced.msdf_cache_*`. Byte-identical to fresh glyphs, also x86 editor against wasm.
+- UI kit main menu (job 1643): frame holding `_ready` -58 ms returning visit, -62 ms baked first visit, of about 238 ms. Colour emoji and bitmap glyphs are not cached.
+- Tests `[HtmlUI][GlyphCache]`.
+
+### 4.381 800: Web fetches the deferred shader extras only when a shader in them is used (December 2026) *(board task 800)*
+
+- The export writes `extras_index.bin` into the startup pack; `ShaderRD::_open_from_extras()` asks for `index.shaders_extra.bin` once, on the first miss of a listed path (`godot_js_shader_extras_request`, `engine.js` `loadShaderExtras()`).
+- UI kit page: bytes fetched -45% (60 MB of extras not fetched), JS heap 163 to 48 MB, start to `_ready` -8.6% (job 1614).
+- Changed the shader toolchain id: rebuild web templates with the editor. Tests `test_shader_rd_cache.cpp` (`*ShaderRD*`), `webgpu_tests/web_shader_extras/run.sh`. Left: HTTP ranges.
+
+### 4.382 801: Pixel tier blur references come from headed Chrome on the card (December 2026) *(board task 801)*
+
+- `modules/html_ui/tests/pixel/chrome_gpu.txt` lists 47 blur-like fixtures shot by headed Chrome 159 under Xvfb; `chrome_shot.mjs` exits 2 without a real adapter. `PIXEL_CHROME_GPU=0` shoots all headless.
+- 284/284 on Forward+, Mobile and Compatibility; tolerances re-set, each with a `why`. `blur_edges` stays near 1.55 because Chrome's GPU blur loses ink from about 12 px (engine matches the specification).
+- Not run: `tolerances_web_webgl.json` (web tier).
+
+### 4.383 802: `html_shader_bake` tier failing since 791 (December 2026) *(board task 802)*
+
+- Test bug, not engine: `webgpu_tests/html_shader_bake` now counts entries in the startup pack or the extras, and the `auto3d` fixture names `HtmlView3D` in code, not in a comment. `MUTATE=1` still fails.
+- Design to remember: with `html_ui/export/bake_shaders` = Always on a 2D project, `HtmlView3D`'s shaders sit in the extras until a scene or script names the class.
+
+### 4.384 803: A 3D view waits for the shader extras instead of compiling them (December 2026) *(board task 803)*
+
+- `ShaderRD::enable_group_when_available(group)` (used by `RenderForwardClustered::_render_scene()` for the advanced group): the view stays at the clear colour until the extras arrive, a failed fetch writes an empty archive, 30 s cap.
+- Runtime TAA scene, frame 400: 34.3 to 17.4 s, stages translated 202 to 46 (job 1685). Toolchain id changed again.
+- Tests `[Servers][ShaderRD]`, `web_shader_extras/run.sh` (extras served 3 s late, and a 404 load).
+
+### 4.385 804: Layout incremental bails in `get_update_stats()` (December 2026) *(board task 804)*
+
+- `HtmlView.get_update_stats()` gains `incremental_bails` and `incremental_bail_reasons` (names from `incremental_bail_name()` in `layout/layout_tree.cpp`); a first layout counts as `not_retained`.
+
+### 4.386 805: Safe-mode GDScript for SANDBOXED mods (December 2026) *(board task 805)*
+
+- `modules/gdscript/gdscript_safe_mode.{h,cpp}`: compile-time syntax check, per-instruction run-time check, instruction budget; C++ only switch. Guards in `gdscript_safe_guard.{h,cpp}`, settings `html_ui/mods/sandbox/*` (size, `instruction_budget` 4,000,000, frame time, memory, log rate); a passed limit disables the mod. Loader `view/html_mods_sandbox.{h,cpp}`.
+- Release builds run safe functions through a second, checked copy of the VM (`gdscript_vm_checked.cpp`, `call_checked` 187 KB); without it 18 release probes crashed or carried on silently.
+- Fast routes: editor safe against normal from +143% to +0.3% (job 1936). Release template is still slower (task 929). Timing jobs 2033 to 2036 were unfinished when noted.
+- Tests `*[SafeMode]*` (21), `*[Modules][GDScript]*`, `*[HtmlUI]*Mod*`, also in a release template with `tests=yes`. Speed write-up: board doc `safe-mode-speed-2026-12-25`.
+- Not closed (task 926): `RID(object)` runs `get_rid` unchecked, no bytecode verifier, one engine operation cannot be interrupted, compile time unlimited.
+
+### 4.387 806: HTML UI glyph cache write hitch (December 2026) *(board task 806)*
+
+- `GlyphCache` writes over several frames (zstd chunks), `flush()` still writes at once. Web worst write frame 7.7 to 3.9 ms, native 3.57 to 2.85 ms (jobs 1684, 1699); script `webgpu_tests/html_web_first_update/write_hitch.sh`.
+
+### 4.388 809: Cost of the new blur (749 part four) (December 2026) *(board task 809)*
+
+- `paint/filter_effects.cpp` `FILTER_SHADER`: weights worked out per fetch (four `float[13]` arrays cost 2.4 ms on a 1080p blur); coarser level allowed under 12 px without a rounded clip.
+- Mobile/Compatibility blur GPU 2.05 (before), 5.23 (part four), 2.78 ms (job 1757); web frame level with before (job 1759); Forward+ cheaper than before. 16 px and over stay dearer by choice.
+
+### 4.389 810: Upstream GDScript language server commits brought forward (December 2026) *(board task 810)*
+
+- Six cherry-picks up to upstream `1d0a6fe97e8`: `LSPParseResult`, `EditorLanguage::Diagnostic` (zero-based ranges), constant and delimiter queries moved from `ScriptLanguage` to `EditorLanguage`, inline colour previews, Script/Game bottom dock, rename finds exported variables in scenes.
+- At the next full sync expect them to merge as identical; keep the fork's `// GDB` additions. Left out: unreachable-code fading, script editor UI and compiler commits.
+
+### 4.390 811: Stray `DialogueRunner` node (December 2026) *(board task 811)*
+
+- `DialogueBarks` made its runner in the constructor, leaving an orphan node in every project and failing the GDScript suite; now made on first use (`_get_runner()`, tests call `release_runner()`).
+
+### 4.391 812: Missing `.gd` twin for `observable_annotation.gdb` (December 2026) *(board task 812)*
+
+- Added `braces/features/observable_annotation.gd` (`--gdscript-convert to-gd`), fixing "10 twins agree" in `tests/braced_gdscript/run.sh`.
+
+### 4.392 813: Deeply nested Array or Dictionary crashed on free (December 2026) *(board task 813)*
+
+- `core/variant/container_release.h`: past 64 nested releases the dead data is queued (linked through `read_only`, no size growth). `VariantParser` rejects nesting over 1024. No measurable cost (job 1754).
+- Tests in `tests/core/variant/test_variant.cpp`.
+
+### 4.393 814: Three more deep-nesting crashes (December 2026) *(board task 814)*
+
+- `Array::recursive_compare` for `<` (was 2^depth); `ResourceSaver::MAX_NESTING_DEPTH` 4096 for save and binary load (deeper old files no longer load); `core/variant/object_release.h` defers long RefCounted and Callable chains.
+- Making and freeing a RefCounted +2.2% (job 1869), follow-up 828. C++-only `Ref<T>` chains are not covered.
+
+### 4.394 815: Settings form update slower than on 23 December (December 2026) *(board task 815)*
+
+- `StyleUpdate` made a whole scratch `ComputedStyle` every update and `has_pseudo_styles()` did eleven lookups; fixed with lazy scratch and `StyleResult::pseudo_owners`. Style stage -18.5% (job 1799), `update_ms` no measurable change.
+- Tests `[HtmlUI][Perf][Counts]` and `[HtmlUI][CustomChain]`.
+
+### 4.395 816: Tuckr's first 12 web frames slower since 23 December (December 2026) *(board task 816)*
+
+- The UA sheet's values were typed for every page size (task 678), making V8 compile every parser in frame 5. `prepare_ua_values()` now runs only from 256 elements; `ExpandedDecl::prepared` is release/acquire.
+- Longest frame 76.4 to 71.7 ms (job 1795). Tuckr is still about 2.1x its Control port over 12 frames; V8 lazy compile is 31 of 94 ms.
+
+### 4.396 817: Tooltip storm static memory (December 2026) *(board task 817)*
+
+- `FlowCtx::build()` reserves boxes only for nodes not under `display: none` (`count_rendered_nodes()`, `layout/box_tree.cpp`): tooltips static memory 3882 to 2733 KiB.
+
+### 4.397 818: Web download growth since 23 December (December 2026) *(board task 818)*
+
+- Exports bake a `-godot-effect` shader only when a project file names it (Always bakes all). `DialogueImporter`, `DialogueDiff`, `DialogueFuzzer` are no longer in export templates (kept with `tests=yes`). `css_property_table` is one inline table.
+- Tuckr gzipped 23.90 to 23.52 MB (-376 KB), still +3.4% on 23 December. `html_ui_release_devtools=no` or `module_dialogue_enabled=no` save about 145 KB each.
+
+### 4.398 819: `bench_vs_control` wasm crash on dialogue and deep_nesting (December 2026) *(board task 819)*
+
+- Harness bug: a null `Control` click target, which a release template does not check. `has_click_target()` in `screens/base.gd`; click rows show `n/a`. No engine change (upstream behaviour).
+
+### 4.399 820: Built-in style sheet shipped twice in templates (December 2026) *(board task 820)*
+
+- Text kept (used by `get_matched_declarations()`, DevTools and stale-snapshot fallback) but embedded without comments (`css_properties_gen.py` `embedded_css()`), snapshot regenerated. `html_ui_release_devtools=no` saves 426 KB raw, not the 1.7 MB the help said.
+- Removing the text would save 18 KB gzipped (user's choice). Page-start timing job 1802 unread when noted.
+
+### 4.400 821: Parse HTML and CSS at export (not merged) (December 2026) *(board task 821)*
+
+- Built and measured: no gain in Chrome (Tuckr first 12 frames -0.8%, unclear, job 1881), +17.7 KB (Tuckr) and +88.6 KB (UI kit) gzipped. The user chose to drop it.
+- Code kept on local branch `w821` (`0776272dc0b`, `8ef341ea475`). Revisit for very large page sets.
+
+### 4.401 822: Glyph cache write with many atlas pages (December 2026) *(board task 822)*
+
+- `msdf_cache_export` returns `PackedByteArray[]` parts (pages shared, not copied), 64 KB chunks streamed to `.tmp` then renamed. File format unchanged. Timing job 1974 was pending; scripts `write_hitch_pages.{gd,sh}`.
+
+### 4.402 823: A mod's markup could reach the game (December 2026) *(board task 823)*
+
+- A mod without FULL is "confined": components only in `sandbox` views, markup inert outside its own pages (`Node::inert`: no `bind:`, `{{ }}`, `on:`), scripts may not set `on:`, `bind:`, `for`, `form`, `popovertarget`, `href` on the game's elements, no scene-owner handler fallback.
+
+### 4.403 824: A game hands a sandboxed mod an API object (December 2026) *(board task 824)*
+
+- `HtmlMod.grant(name, object)`, `revoke()`, `get_grant_names()`; the mod gets a `GDScriptSafeProxy` (`gdscript_safe_grants.{h,cpp}`): script-declared non-`_` methods and signals only, values filtered both ways, grants per mod, capped at 32 levels and 100,000 values.
+- `safe_mode_grant()` of a plain object no longer gives use (C++ only). `await` methods return `null` to the mod. Tests `[SafeMode]`, `[HtmlUI][Mods]`.
+
+### 4.404 825: HTML UI GPU time on Compatibility (December 2026) *(board task 825)*
+
+- One texture was used with two filters across batches (about 9 µs a switch on the RTX 4080). HtmlView now draws the ops texture through a nearest, non-repeating `CanvasTexture` on `gl_compatibility`; a separate `drivers/gles3` filter bug fixed (`bind_canvas_uniforms(base texture)`).
+- Test `modules/html_ui/tests/gl_batch_texture/run.sh`. Before the fix 0.51 against Control's 0.21 ms (job 1889); after-timing jobs 1983, 1984 pending when noted.
+
+### 4.405 826: Web images and font URLs are reported (December 2026) *(board task 826)*
+
+- `get_css_warnings()` and the editor report `remote-file` for `http:`, `https:` and `//` in `url()`, `img`/`source`/`video`/`audio`/image inputs; loaders treat `//` as a web address.
+
+### 4.406 827: Mod routes left open after 823 (December 2026) *(board task 827)*
+
+- Confined mods place only their own components unless `HtmlMod.grant_component(tag)` (breaking); only player input events reach game handlers; their controls are not part of game forms; `add_style_sheets(view)` needs `sandbox` on; `bind:attr.` values into sandboxed components are filtered.
+- `HtmlEvent.detail` is an `int`, so no Callable route there (test pins it). Seven `(task 827)` cases in `test_html_ui_mods.h`.
+
+### 4.407 829: Copied ids, game-read mod CSS, mod CSS covering game controls (December 2026) *(board task 829)*
+
+- Game queries and `for`/`popovertarget`/`form` references skip confined mod markup (query from the component element to reach it); scripts may not set `id`, `name`, style or animate game elements.
+- A confined component element gets `contain: layout style paint` (`Node::mod_box`), its sheets apply inside only, no `<style>`/`<link>`/popover from mod markup. Never pass mod CSS text to `add_stylesheet_string()`. Timing job 2028 queued.
+
+### 4.408 922: Many HtmlViews: idle cost per view (December 2026) *(board task 922)*
+
+- `HtmlView::_needs_frame()` in `view/html_view.cpp`: an idle view runs only `_skip_frame()` (was about 1 µs native, 3.5 µs web each). Each part has `needs_tick()`.
+- Tests `[HtmlUI][Idle]`. Per-view render CPU and creation cost not changed (tasks 933, 923).
+
+### 4.409 924: Small mod routes 829 left (December 2026) *(board task 924)*
+
+- The game's `max-width`/`max-height` now cap a confined component's border box; mods set no `min-*`, `max-*`, `vertical-align` there; a `select` picker takes only UA and game sheets; sandboxed scripts may not change `class` on game elements. Game sheets do match inside a mod (decided: theming).
+
+### 4.410 925: `<style>` made in a component's `_ready` was not applied (December 2026) *(board task 925)*
+
+- `load_html_string()` overwrote the dirty state (`SheetsDirty::changes` now guards it); nested inserted and removed sheets are noticed (`note_sheets_inserted()`, `note_removed()`). Tests `*task 925*` in `test_html_ui_components.h`.
+
+### 4.411 927: Glyph cache copy into IndexedDB was one long task (December 2026) *(board task 927)*
+
+- On web a cache over 512 KB is written as part files, one per sync (`OS::is_userfs_sync_pending()`), then an `HGC2` list file. Longest put 5.1 to 5.9 ms down to under 1 ms (CHI rehearsal); paired timing job 2079. Other large `user://` files: task 931.
+
+### 4.412 930: A granted game method ran as the mod's code (December 2026) *(board task 930)*
+
+- `GDScriptSafeProxy::callp` now wraps the call in `GDScriptSafeMode::enter_host()`/`leave_host()`. Markup a granted method writes is trusted, so never put a mod's string into `inner_html` there. Test `[HtmlUI][Mods] ... (task 930)`.
+
+### 4.413 Batch performance check, 2026-12-23 (December 2026)
+
+- `1f118913265` against `9cd20c33731` on the media server (jobs 87 to 91: Tuckr inventory bar, `bench_vs_control`, 2D lighting): nothing slower beyond its threshold. `bench_vs_control` `update_ms` +1.9% unclear (5 pairs). The flying-ghosts export row was not covered.
+
+### 4.414 Dialogue merge: w763, w762, w766, w761 (December 2026)
+
+- Four `--no-ff` merges; `talk_chat` log now uses `insert_adjacent_html` with `-godot-scroll-follow: end`; recording-script CSV export writes `<name>.csv.import` with `importer="keep"`. Guide sections renumbered (13 review, 14 importers, 15 not built).
+- `*[Dialogue]*` 128 cases pass; kit `--pictures` had one failure (53 goldens, corner antialiasing) that predates the merge.
+
+### 4.415 Train 29: crash in scroll anchoring after a full restyle (December 2026)
+
+- Older use-after-free: `_scroll_keep_arm()` read `style` pointers of the last layout's boxes after a full restyle freed the `StylePool` (also lost anchoring). `HtmlView::_scroll_box_style()` asks by node when `LayoutTree::retained_epoch` is stale.
+- Test `[HtmlUI][ScrollKeep] a sheet added to a scrolled page restyles in full ...`.
+
+### 4.416 926: What safe mode still left open (December 2026) *(board task 926)*
+
+- `RID(object)`, `convert(o, TYPE_RID)` and typed RID containers ran `get_rid` unchecked: a safe script now has no RIDs. Binary tokens (`.gdc`) are refused; GDScript has no serialised byte code, so no verifier was written.
+- Containers holding each other made one operation endless: `Variant::walk_left` (core, thread local) caps a walk at 4 Mi elements between two looks at the clock, and over a whole compile.
+- Deep nesting and long chains crashed the compiler (stack overflow): safe scripts are capped at 1 Mi characters, 128 levels of parser recursion, a tree 512 deep, 256 inner classes and initialiser depths adding to 4096.
+- The size caps had made the containers workload about 30% slower in safe mode (job 2033): `append`, `push_back`, `push_front` and `insert` on typed containers are back on the normal call behind `OPCODE_SAFE_ROOM` (1 Mi elements). The guard's third cache word could never be set and is gone.
+- Includes task 814's nested `<` with the walk counter inside `Array::recursive_compare`: on a conflict in `core/variant/array.cpp` keep this side. Tests: new `[SafeMode]` cases.
+
+### 4.417 923: The heap a small `HtmlView` takes (December 2026) *(board task 923)*
+
+- Every view kept an 18 KB `@starting-style` cascade (§3 trap 299), parsed and indexed identical `<style>` and string sheets for itself (about 56 KB for the card), started a 64 row data texture and held its own selector stamps.
+- `CssStyleSheet` shares one parse per text and caps (`Parsed`, weak cache; an edit takes its own and the old one is `retired`); the shared rule index takes those texts, keyed also by page path; the cascade is leased from the thread's pool; the texture starts at 32 rows.
+- Heap per card view, 200 views, native release, Forward+: 218.4 to 140.3 KB (-36%), RSS added 46.7 to 31.4 MB. Job 2071 (media server, 10 pairs): time to ready -21.5% geometric mean over 1 to 200 views; update unclear (+1.3%).
+- `*[HtmlUI]*` 3193/3193, parity 719/719, 720 Forward+ pictures byte for byte the same. No sanitiser run over the new lifetimes (task 934).
+
+### 4.418 932: The rare style records read without a call (December 2026) *(board task 932)*
+
+- 683's record accessors read a function static the compiler did not inline (§3 trap 297). `style_record_initial_value<R>` is an inline variable, the accessors are `_FORCE_INLINE_` and the box predicates test the record pointer first; only `style/computed_style.h`, no size change. A record's initialisers must need no run-time set-up.
+- `*[HtmlUI]*` 3220/3220, parity 719/719, 288 Forward+ pictures unchanged. CHI (busy, indicative only): `list_cv` updates -17%, `tooltips` and `settings` -9%.
+- Media server timing: timing jobs 2112, 2113 and 2121 pending.
+
+## 5. References: retired docs
+
+These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
+for ordinary work; recover one only to re-read a round-by-round trail this file summarises.
+
+```bash
+git log --diff-filter=D --name-only -- 'webgpu_notes/*'   # the deleting commit
+git show <commit>^:webgpu_notes/HANDOFF.md                # read a file as it was
+```
+
+| retired doc | what it was for | where it went |
+|---|---|---|
+| `webgpu_notes/HANDOFF.md` | cold-start snapshot: verified state, build traps, corrections | §1, §2, §3 |
+| `plan-of-attack.md` (repo root) | "remaining work only" list, Sept 2026 | §2 |
+| `webgpu_notes/webrtc_web.md` | WebRTC parity evaluation + hardening plan, F1-F10 in full | §4.20, §2.7 |
+| `webgpu_tests/TASKS.md` | test-suite coverage matrix and gaps | §1, §2.16 |
+| `webgpu_notes/RESEARCH.md`, `DESIGN.md`, `INITIAL_PLAN.md`, `IMPLEMENTATION.md`, `BUILD_BLOCKERS.md` | pre-implementation research, the method-by-method API mapping, the original 2-week brief, the build-system change list | §4.1; the live versions are `CLAUDE.md`, `drivers/webgpu/README.md`, `webgpu_site/*.md` |
+| `webgpu_notes/review_v3/` (16 files) | the code-review round that produced `webgpu_site/*.md` | superseded by `webgpu_site/` itself |
+| `webgpu_notes/stubs/` (9 files) | a September 2026 snapshot of the driver sources | superseded by `drivers/webgpu/` |
+| `naga_to_tint.md`, `naga_to_tint_debugging.md`, `naga_to_tint_commit_message.md`, `remove_rust.md` | the naga→Tint migration and why Rust had to go | §4.16 |
+| `precompile_naga_spirv_to_wgsl.md`, `precompile_specialized_to_wgsl.md`, `finish_async_shader_comp.md` | build-time WGSL precompilation, `override` constants, the Tint Web Worker | §4.9, §4.21 |
+| `IPC_OPTIMIZATION_SUMMARY.md`, `COMMAND_BUFFERING_WASM_TO_JS.md`, `COMMAND_STREAM_RECORDER_PERF_OPTIM.md`, `perf_optimization_may3_2026.md` | the IPC/per-draw optimisation arc and the unimplemented recorder design | §4.21 |
+| `BUFFER_UNMAP_32MB_FLUSH_ROOT_CAUSE.md`, `SLOW_WINDOW_OR_TEXTURE_CREATION.md`, `batched_images_to_vram.md` | the upload/creation stall root causes | §4.21 |
+| `ASYNC_WEBGPU.md` | the ASYNCIFY experiment and why it was abandoned | §4.21 |
+| `STARTUP_PROFILING.md` | May 2026 startup profile | superseded by §2.4's numbers |
+| `benchmark_vs_threejs.md`, `native_vs_web_benchmarks.md`, `manualy_run_benchmark_scenes.md` | benchmark results and fairness analysis | §4.21, §2.17 |
+| `emsdk-upgrade.md` | the 4.0.11 → 6.0.9 upgrade plan and verification | §4.21, §2.21 |
+| `FIX_2D_PLATFORMER.md`, `FIX_CONSOLE_ERRORS.md`, `FIX_PHASE7.md`, `push_constant_ring_buffer.md` | individual early fixes and the ring-buffer design | §4.1, §4.2 |
+| `SYNC_4.7.3_PLAN.md` | a 4.7.3 merge that was never started | obsolete: superseded by the 4.8 sync (§4.17) |
+| `PR_DESCRIPTION.md` | draft upstream PR description | §2.24 |
+| `geckos_dedicated_server.md`, `geckos_backend_schedule.md` | Node dedicated-server evaluation + week-by-week schedule | §2.25 |
+| `Braced GDScript (.gdb) — Implementation Plan.md` | the `.gdb` language plan | §2.26: **this one file was left on disk**: it is explicitly gitignored (`.gitignore:408`), so it is not in git history and deleting it would lose it |
+
+**Still live, and not duplicated here**: `CLAUDE.md` (build/test commands, architecture, conventions),
+`drivers/webgpu/README.md` (driver-local notes), `webgpu_tests/README.md` (how to run every tier),
+`webgpu_tests/screenshot_comparison/LIVE_REPRO_METHODOLOGY.md` (how to test a reported bug against a
+real project), `webgpu_tests/forward_plus/README.md` (the add-a-feature rule), `misc/emsdk_patches/`
+(the toolchain patches and how to add a third), `thirdparty/README.md` (the vendored SPIRV-Cross and amd-fsr2 patches), and
+`webgpu_site/{ARCHITECTURE_AND_DESIGN,TECHNICAL_REFERENCE,PERFORMANCE_AND_OPTIMIZATION,CORRECTNESS_AND_COMPATIBILITY,FAQ}.md`.

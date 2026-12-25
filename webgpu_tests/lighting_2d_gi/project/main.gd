@@ -76,6 +76,8 @@ func _all() -> void:
 	# A run that must differ from the one above by one visible box, for the check to be shown to see a changed pixel.
 	await _run("off_changed", {"gi": false}, func(): _look(true); _rect(Rect2(40, 300, 10, 10), RenderingServer.CANVAS_ITEM_GI_MODE_NONE, Color(1, 1, 0, 1)))
 	await _consume_runs(c)
+	await _light_runs(c)
+	await _occluder_runs(c)
 	await _leak_runs()
 	var json := JSON.stringify(results)
 	if is_web:
@@ -489,6 +491,87 @@ func _consume_runs(c: Vector2) -> void:
 		for p in ring:
 			_receiver(p)
 	await _run("consume_plain", {"gi": false}, build_plain, [], [], false, ring)
+
+
+# ---------------------------------------------------------------- lights that bounce (Light2D.gi_contribute, board task 592)
+
+const LIGHT_COLOR := Color(1.0, 0.6, 0.3)
+
+
+# A radial light made from code (its texture is the shape's), with nothing marked for GI under it.
+func _light(at: Vector2, radius: float, contribute: bool, energy := 1.0, shadow := false) -> PointLight2D:
+	var l := PointLight2D.new()
+	l.shape = PointLight2D.SHAPE_RADIAL
+	l.radius = radius
+	l.color = LIGHT_COLOR
+	l.energy = energy
+	l.shadow_enabled = shadow
+	l.position = at
+	l.set("gi_contribute", contribute)
+	stage.add_child(l)
+	return l
+
+
+# A floor that takes the lights (not part of the capture), so the pictures show them.
+func _floor() -> void:
+	var ci := _item()
+	RenderingServer.canvas_item_add_rect(ci, Rect2(Vector2.ZERO, view), Color(0.3, 0.3, 0.3, 1.0))
+
+
+# A LightOccluder2D: a closed polygon (a thin wall) or an open polyline along x = 200.
+func _occluder(closed: bool, gi_color := Color(0.25, 0.25, 0.25, 1.0), mask := 1, sdf := true) -> LightOccluder2D:
+	var poly := OccluderPolygon2D.new()
+	poly.closed = closed
+	if closed:
+		poly.polygon = PackedVector2Array([Vector2(199, 40), Vector2(201, 40), Vector2(201, 320), Vector2(199, 320)])
+	else:
+		poly.polygon = PackedVector2Array([Vector2(200, 40), Vector2(200, 180), Vector2(200, 320)])
+	var o := LightOccluder2D.new()
+	o.occluder = poly
+	o.occluder_light_mask = mask
+	o.sdf_collision = sdf
+	o.set("gi_color", gi_color)
+	stage.add_child(o)
+	return o
+
+
+func _light_runs(c: Vector2) -> void:
+	var cases := {"light_gi": [40.0, true, 1.0], "light_gi_half": [40.0, true, 0.5], "light_gi_big": [80.0, true, 1.0], "light_plain": [40.0, false, 1.0]}
+	for run_name in cases:
+		var p: Array = cases[run_name]
+		# Probes on both sides at twice the radius, outside the light's own texture.
+		var r: float = p[0]
+		var probes := []
+		for side in [-1.0, 1.0]:
+			for dy in [-6.0, 6.0]:
+				probes.append([c.x + side * r * 2.0, c.y + dy])
+		await _run(run_name, {"gi": true}, func(): _floor(); _light(c, p[0], p[1], p[2]), probes, [[c.x, c.y]], true)
+	await _run("light_sub", {"gi": true}, func(): _floor(); _light(c, 40.0, true).blend_mode = Light2D.BLEND_MODE_SUB, [], [], true)
+	await _run("light_gi_off", {"gi": false}, func(): _floor(); _light(c, 40.0, true), [], [], true)
+	await _run("light_plain_off", {"gi": false}, func(): _floor(); _light(c, 40.0, false), [], [], true)
+	# A light whose source is inside a wall's footprint: the light's own shadow keeps the far side of the source dark, without
+	# shadows it is lit. The capture is read at points of the source on both sides of the occluder.
+	var far_side := [[203.0, c.y], [205.0, c.y - 4.0]]
+	for shadow in [true, false]:
+		await _run("light_shadow" if shadow else "light_noshadow", {"gi": true}, func(): _light(Vector2(190, c.y), 100.0, true, 1.0, shadow); _occluder(true, Color(0, 0, 0, 0.001)), [], far_side)
+
+
+func _occluder_runs(c: Vector2) -> void:
+	var texel := [[199.0, c.y]] # the GI pixel inside the wall (199 to 201 covers its centre at 199)
+	var walls := {
+		"occ_open": func(): _emitter(Vector2(120, c.y), 1.0),
+		"occ_wall": func(): _emitter(Vector2(120, c.y), 1.0); _occluder(true),
+		"occ_line": func(): _emitter(Vector2(120, c.y), 1.0); _occluder(false),
+		"occ_alpha0": func(): _emitter(Vector2(120, c.y), 1.0); _occluder(true, Color(1, 1, 1, 0)),
+		"occ_mask0": func(): _emitter(Vector2(120, c.y), 1.0); _occluder(true, Color(1, 1, 1, 1), 0),
+		"occ_white": func(): _emitter(Vector2(120, c.y), 1.0); _occluder(true, Color(1, 1, 1, 1), 1, false),
+	}
+	for run_name in walls:
+		await _run(run_name, {"gi": true}, walls[run_name], _wall_samples(), texel)
+	# A light that bounces, blocked by an occluder with nothing else in the capture.
+	var light_probes := [[240.0, c.y], [280.0, c.y], [320.0, c.y]]
+	await _run("light_wall", {"gi": true}, func(): _light(Vector2(150, c.y), 30.0, true); _occluder(true), light_probes)
+	await _run("light_wall_open", {"gi": true}, func(): _light(Vector2(150, c.y), 30.0, true), light_probes)
 
 
 # The targets of a viewport that is freed while it has GI go with it: the texture memory the viewport's GI took comes back. The same

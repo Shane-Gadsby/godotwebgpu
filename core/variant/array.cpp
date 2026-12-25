@@ -154,7 +154,11 @@ bool Array::recursive_equal(const Array &p_array, int p_recursion_count) const {
 	// Heavy O(n) check
 	if (p_recursion_count > MAX_RECURSION) {
 		ERR_PRINT("Max recursion reached");
+		Variant::walk(1 << 16);
 		return true;
+	}
+	if (unlikely(!Variant::walk(size + 1))) {
+		return false;
 	}
 	p_recursion_count++;
 	for (int i = 0; i < size; i++) {
@@ -186,6 +190,10 @@ int Array::recursive_compare(const Array &p_array, int p_recursion_count) const 
 	int b_len = p_array.size();
 
 	int min_cmp = MIN(a_len, b_len);
+
+	if (unlikely(!Variant::walk(min_cmp + 1))) {
+		return 2;
+	}
 
 	for (int i = 0; i < min_cmp; i++) {
 		const Variant &a = operator[](i);
@@ -222,6 +230,10 @@ uint32_t Array::hash() const {
 uint32_t Array::recursive_hash(int p_recursion_count) const {
 	if (p_recursion_count > MAX_RECURSION) {
 		ERR_PRINT("Max recursion reached");
+		Variant::walk(1 << 16);
+		return 0;
+	}
+	if (unlikely(!Variant::walk(_p->array.size() + 1))) {
 		return 0;
 	}
 
@@ -608,6 +620,10 @@ Array Array::recursive_duplicate(bool p_deep, ResourceDeepDuplicateMode p_deep_s
 
 	if (p_recursion_count > MAX_RECURSION) {
 		ERR_PRINT("Max recursion reached");
+		Variant::walk(1 << 16);
+		return new_arr;
+	}
+	if (unlikely(!Variant::walk(size() + 1))) {
 		return new_arr;
 	}
 

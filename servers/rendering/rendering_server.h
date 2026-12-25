@@ -1076,6 +1076,7 @@ public:
 	virtual void canvas_light_set_shadow_color(RID p_light, const Color &p_color) = 0;
 	virtual void canvas_light_set_shadow_smooth(RID p_light, float p_smooth) = 0;
 	virtual void canvas_light_set_shadow_source(RID p_light, float p_size, float p_softness_max) = 0;
+	virtual void canvas_light_set_gi_contribute(RID p_light, bool p_contribute) = 0;
 
 	virtual void canvas_light_set_interpolated(RID p_light, bool p_interpolated) = 0;
 	virtual void canvas_light_reset_physics_interpolation(RID p_light) = 0;
@@ -1088,6 +1089,7 @@ public:
 	virtual void canvas_light_occluder_set_enabled(RID p_occluder, bool p_enabled) = 0;
 	virtual void canvas_light_occluder_set_polygon(RID p_occluder, RID p_polygon) = 0;
 	virtual void canvas_light_occluder_set_as_sdf_collision(RID p_occluder, bool p_enable) = 0;
+	virtual void canvas_light_occluder_set_gi_color(RID p_occluder, const Color &p_color) = 0;
 	virtual void canvas_light_occluder_set_transform(RID p_occluder, const Transform2D &p_xform) = 0;
 	virtual void canvas_light_occluder_set_light_mask(RID p_occluder, int p_mask) = 0;
 

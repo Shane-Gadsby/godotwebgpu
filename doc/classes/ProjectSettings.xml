@@ -1703,10 +1703,28 @@
 			Whether a web export may run the scripts of a mod under the policy [constant HtmlMods.SCRIPTS_FULL]. Off by default: a full script on the web can reach [code skip-lint]JavaScriptBridge.eval()[/code], which runs any JavaScript in the game's page, so the mod's scripts are not loaded. Other platforms are not affected.
 		</member>
 		<member name="html_ui/mods/default_script_policy" type="int" setter="" getter="" default="0">
-			What the scripts of a mod may do when [method HtmlMods.set_mod_policy], [method HtmlMods.set_source_policy] and [method HtmlMods.set_default_script_policy] have not said: [code]0[/code] None (scripts are not loaded), [code]1[/code] Sandboxed (not built yet: runs no script), [code]2[/code] Full (the game's own code, with engine access). A mod never sets its own policy.
+			What the scripts of a mod may do when [method HtmlMods.set_mod_policy], [method HtmlMods.set_source_policy] and [method HtmlMods.set_default_script_policy] have not said: [code]0[/code] None (scripts are not loaded), [code]1[/code] Sandboxed (GDScript's safe mode, with limits), [code]2[/code] Full (the game's own code, with engine access). A mod never sets its own policy.
 		</member>
 		<member name="html_ui/mods/folder" type="String" setter="" getter="" default="&quot;user://mods&quot;">
 			The folder [method HtmlMods.scan] looks in without an argument: one folder per mod, each with a [code]mod.json[/code].
+		</member>
+		<member name="html_ui/mods/sandbox/frame_budget_msec" type="float" setter="" getter="" default="8.0">
+			The time the scripts of one sandboxed mod may take in a frame before it counts against them: 30 such frames within 120 switch the mod's scripts off (see [method HtmlMod.is_disabled]).
+		</member>
+		<member name="html_ui/mods/sandbox/frame_spike_msec" type="float" setter="" getter="" default="100.0">
+			The time in one frame that switches the scripts of a sandboxed mod off at once. The scripts look at the clock as they run, about every 50 microseconds, so a loop is stopped close to this time; one long engine operation is not interrupted.
+		</member>
+		<member name="html_ui/mods/sandbox/instruction_budget" type="int" setter="" getter="" default="4000000">
+			The most loop turns and function calls, together, that one call into a sandboxed script may make before it is stopped.
+		</member>
+		<member name="html_ui/mods/sandbox/log_lines_per_second" type="int" setter="" getter="" default="50">
+			The lines a sandboxed mod may print in one second before its scripts are switched off. There is also a cap of 64 KiB of text a second.
+		</member>
+		<member name="html_ui/mods/sandbox/max_script_size_kb" type="int" setter="" getter="" default="128">
+			The largest script file, in KiB, a sandboxed mod may ship. A larger one is not loaded.
+		</member>
+		<member name="html_ui/mods/sandbox/memory_limit_mb" type="int" setter="" getter="" default="64">
+			The memory, in MiB, the variables of a sandboxed mod's scripts may hold, and one call may build up, both estimated. Above it the mod is switched off or the call refused.
 		</member>
 		<member name="html_ui/scrollbars/style" type="int" setter="" getter="" default="0">
 			Whether scrollbars take room beside the content or float over it: [code]0[/code] is Overlay (a slim thumb and nothing else), [code]1[/code] Classic (a track and a thumb). A view's [member HtmlView.scrollbar_style] takes precedence.
@@ -1739,6 +1757,7 @@
 			A folder where [HtmlView] keeps the MSDF glyphs it makes (text from [member html_ui/text/msdf_min_size] up, or scaled by a transform) between runs. The next run puts them back before the first draw instead of making them again, which saves the time the glyphs cost: about 60 ms of the first frames on a web page with a large heading and menu. The glyphs and the atlas pages are the bytes the text server made, so the text looks exactly as it does without the cache. A glyph that is not in the folder is made as always and added to it a second or two later. Empty (the default) keeps nothing.
 			A [code]user://[/code] folder is the browser's IndexedDB on the web, so a returning visitor gets the glyphs. A folder in [code]res://[/code] that an editor run has filled can be exported (add [code]*.msdfcache[/code] to the export preset's filters for non-resource files) to give a first visit the glyphs too; nothing can be written there while the game runs, so a glyph it lacks is made as always.
 			A file is named from the engine build and a hash of everything the glyph depends on (the font's bytes, face, variation axes, hinting, the MSDF size and range), so a changed font or a new build never reads an old file; files of other builds are removed when a new one is written. The folder stops growing past 64 MB.
+			On the web, a cache over 512 KB is written as several [code].msdfcache[/code] files, one at a time, because the browser copies each written file into IndexedDB in one go and a large one would hold up a frame. Glyphs are only read back from a complete set.
 		</member>
 		<member name="html_ui/text/hyphenation_dictionaries" type="Dictionary" setter="" getter="" default="{}">
 			The hyphenation dictionaries for [code]hyphens: auto[/code]. The keys are language tags, such as [code]"fr"[/code], and the values are paths to the pattern files. A dictionary listed here is used before a built-in one. A path that does not exist prints a warning.

@@ -54,6 +54,7 @@
 #include "view/html_input_glyphs.h"
 #include "view/html_model.h"
 #include "view/html_mods.h"
+#include "view/html_mods_sandbox.h"
 #include "view/html_motion.h"
 #if !defined(_3D_DISABLED) && !defined(HTML_UI_3D_DISABLED) // html_ui_3d=no leaves the world panel out of an export template (task 626)
 #include "view/html_pointer_3d.h"
@@ -182,6 +183,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlComponent);
 	GDREGISTER_ABSTRACT_CLASS(HtmlMods); // Mods: the loader, the manifest and the script policy (task 798).
 	GDREGISTER_ABSTRACT_CLASS(HtmlMod);
+	HtmlUI::ModSandbox::register_classes(); // What a SANDBOXED mod's scripts may use of the classes above.
 	GDREGISTER_CLASS(HtmlInputGlyphs);
 	GDREGISTER_CLASS(HtmlSoundTheme);
 	GDREGISTER_CLASS(HtmlGlyphFx);
@@ -223,6 +225,13 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/mods/folder", PROPERTY_HINT_DIR), "user://mods");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/mods/default_script_policy", PROPERTY_HINT_ENUM, "None,Sandboxed,Full"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/mods/allow_full_on_web"), false);
+	// The limits on the scripts of a sandboxed mod (view/html_mods_sandbox.cpp): what it takes to have them disabled.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/mods/sandbox/max_script_size_kb", PROPERTY_HINT_RANGE, "1,1024,1,or_greater,suffix:KiB"), 128);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/mods/sandbox/instruction_budget", PROPERTY_HINT_RANGE, "1000,100000000,1000,or_greater"), 4000000);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/mods/sandbox/frame_budget_msec", PROPERTY_HINT_RANGE, "0.5,100,0.5,or_greater,suffix:ms"), 8.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/mods/sandbox/frame_spike_msec", PROPERTY_HINT_RANGE, "1,1000,1,or_greater,suffix:ms"), 100.0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/mods/sandbox/memory_limit_mb", PROPERTY_HINT_RANGE, "1,1024,1,or_greater,suffix:MiB"), 64);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/mods/sandbox/log_lines_per_second", PROPERTY_HINT_RANGE, "1,1000,1,or_greater"), 50);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
 	GLOBAL_DEF("html_ui/debug/warn_unsupported_css", true);
 	GLOBAL_DEF("html_ui/debug/warn_unnotified_changes", true);
@@ -348,6 +357,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlView::clear_pool(); // the views kept for pages (task 625)
 	HtmlUI::ElementMotions::finalize();
 	HtmlUI::ComponentRegistry::clear();
+	HtmlUI::ModSandbox::unregister_classes();
 #ifdef TOOLS_ENABLED
 	HtmlUI::HtmlUICommands::free_list();
 #endif

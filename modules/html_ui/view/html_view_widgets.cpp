@@ -186,7 +186,7 @@ void Widgets::panels_for(HtmlView &p_view, NodeId p_tablist, const LocalVector<N
 		if (const String *c = dom.get_attribute(tab, SNAME("aria-controls"))) {
 			const String t = c->strip_edges();
 			const int space = t.find_char(' ');
-			const NodeId id = dom.get_element_by_id(StringName(space > 0 ? t.substr(0, space) : t));
+			const NodeId id = dom.get_referenced_element(tab, StringName(space > 0 ? t.substr(0, space) : t));
 			p = id != INVALID_NODE && dom.is_alive(id) ? id : INVALID_NODE;
 		}
 		unresolved = unresolved || p == INVALID_NODE;
@@ -207,7 +207,7 @@ void Widgets::panels_for(HtmlView &p_view, NodeId p_tablist, const LocalVector<N
 			}
 			const String lb = dom.get_attribute(n, SNAME("aria-labelledby"))->strip_edges();
 			const int space = lb.find_char(' ');
-			const NodeId tab = dom.get_element_by_id(StringName(space > 0 ? lb.substr(0, space) : lb));
+			const NodeId tab = dom.get_referenced_element(n, StringName(space > 0 ? lb.substr(0, space) : lb));
 			for (uint32_t i = 0; i < p_tabs.size(); i++) {
 				if (p_tabs[i] == tab && r_panels[i] == INVALID_NODE) {
 					r_panels[i] = n;

@@ -110,7 +110,22 @@ void GDScriptFunction::disassemble(const Vector<String> &p_code_lines) const {
 		text += ": ";
 
 		// This makes the compiler complain if some opcode is unchecked in the switch.
-		Opcode opcode = Opcode(_code_ptr[ip]);
+		// Safe mode adds `OPCODE_END + 1` to an opcode that goes through the full check, and twice that to one checked
+		// in the VM's loop.
+		Opcode opcode = Opcode(_code_ptr[ip] % (OPCODE_END + 1));
+		if (_code_ptr[ip] > OPCODE_END) {
+			text += _code_ptr[ip] >= 2 * (OPCODE_END + 1) ? "(safe) " : "(checked) ";
+		}
+		if (_code_ptr[ip] >= 2 * (OPCODE_END + 1) && (opcode == OPCODE_CALL || opcode == OPCODE_CALL_RETURN || opcode == OPCODE_CALL_ASYNC || opcode == OPCODE_GET_NAMED || opcode == OPCODE_SET_NAMED)) {
+			// A guard stands before the instruction it is named after: its flags, its cache and the base.
+			text += "guard ";
+			text += DADDR(3);
+			text += " flags ";
+			text += itos(_code_ptr[ip + 1]);
+			print_line(text.as_string());
+			ip += 4;
+			continue;
+		}
 
 		switch (opcode) {
 			case OPCODE_OPERATOR: {
@@ -679,8 +694,8 @@ void GDScriptFunction::disassemble(const Vector<String> &p_code_lines) const {
 			case OPCODE_CALL:
 			case OPCODE_CALL_RETURN:
 			case OPCODE_CALL_ASYNC: {
-				bool ret = (_code_ptr[ip]) == OPCODE_CALL_RETURN;
-				bool async = (_code_ptr[ip]) == OPCODE_CALL_ASYNC;
+				bool ret = opcode == OPCODE_CALL_RETURN;
+				bool async = opcode == OPCODE_CALL_ASYNC;
 
 				int instr_var_args = _code_ptr[++ip];
 
@@ -713,7 +728,7 @@ void GDScriptFunction::disassemble(const Vector<String> &p_code_lines) const {
 			} break;
 			case OPCODE_CALL_METHOD_BIND:
 			case OPCODE_CALL_METHOD_BIND_RET: {
-				bool ret = (_code_ptr[ip]) == OPCODE_CALL_METHOD_BIND_RET;
+				bool ret = opcode == OPCODE_CALL_METHOD_BIND_RET;
 				int instr_var_args = _code_ptr[++ip];
 
 				if (ret) {
@@ -1372,6 +1387,12 @@ void GDScriptFunction::disassemble(const Vector<String> &p_code_lines) const {
 				text += String(_global_names_ptr[_code_ptr[ip + 2]]);
 
 				incr += 3;
+			} break;
+			case OPCODE_SAFE_ROOM: {
+				text += "safe: room in ";
+				text += DADDR(1);
+
+				incr += 2;
 			} break;
 			case OPCODE_LINE: {
 				int line = _code_ptr[ip + 1] - 1;

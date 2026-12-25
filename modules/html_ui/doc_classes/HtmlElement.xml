@@ -694,6 +694,7 @@
 			<param index="0" name="selectors" type="String" />
 			<description>
 				The first descendant matching the selector, or [code]null[/code].
+				The markup of a confined mod (see [HtmlMod]) is searched only when the element is the mod's component element or part of that markup, or the caller is the mod's own script.
 			</description>
 		</method>
 		<method name="query_selector_all" qualifiers="const">
@@ -701,6 +702,7 @@
 			<param index="0" name="selectors" type="String" />
 			<description>
 				Returns every descendant element that matches the CSS selector [param selectors], in document order, as an [Array] of [HtmlElement]. The array is empty if none match. Prints an error and returns an empty array if [param selectors] is not a valid selector.
+				The markup of a confined mod (see [HtmlMod]) is searched only when the element is the mod's component element or part of that markup, or the caller is the mod's own script.
 			</description>
 		</method>
 		<method name="queue_draw" deprecated="Use [method queue_redraw] instead." experimental="">

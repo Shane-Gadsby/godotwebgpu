@@ -121,7 +121,7 @@ Node2D *ParticleBurst::spawn(Window *p_window, const Rect2 &p_area, const Varian
 	const String look = p_look.is_string() ? String(p_look) : String();
 	ERR_FAIL_COND_V_MSG(scene.is_null() && look != "sparkle" && look != "confetti" && look != "puff" && look != "coins", nullptr, vformat("burst(): \"%s\" is not a look. Use \"sparkle\", \"confetti\", \"puff\", \"coins\" or a PackedScene of particles.", p_look));
 	double duration = look == "confetti" ? 1.8 : (look == "puff" ? 1.1 : 0.8);
-	ERR_FAIL_COND_V_MSG(p_options.has("duration") && (!CanvasItemMotion::parse_time(p_options["duration"], duration) || duration <= 0), nullptr, "burst(): the duration takes seconds (0.8) or a string (\"800ms\").");
+	ERR_FAIL_COND_V_MSG(p_options.has("duration") && (!CanvasItemMotion::read_time_option(p_options, "duration", "burst()", duration) || duration <= 0), nullptr, "burst(): the duration takes milliseconds (800) or a string (\"800ms\").");
 	if (p_reduced) {
 		return nullptr;
 	}

@@ -84,7 +84,7 @@ String quote_attr(const String &p_value) {
 }
 
 bool unique_selector(HtmlView *p_view, const String &p_selector, NodeId p_node) {
-	TypedArray<HtmlElement> all = p_view->query_selector_all(p_selector);
+	TypedArray<HtmlElement> all = p_view->_query_all(p_selector, true);
 	if (all.size() != 1) {
 		return false;
 	}

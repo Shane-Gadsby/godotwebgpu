@@ -1147,8 +1147,8 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 	if (p_style.font_stretch != 100.0f) {
 		fast_key = (fast_key ^ (uint64_t)(uint32_t)(p_style.font_stretch * 16.0f)) * 0x9E3779B97F4A7C15ull;
 	}
-	if (!p_style.font_variation_settings.is_empty()) {
-		fast_key = (fast_key ^ (uint64_t)p_style.font_variation_settings.hash()) * 0x9E3779B97F4A7C15ull;
+	if (!p_style.inherited_text().font_variation_settings.is_empty()) {
+		fast_key = (fast_key ^ (uint64_t)p_style.inherited_text().font_variation_settings.hash()) * 0x9E3779B97F4A7C15ull;
 	}
 	if (p_msdf) {
 		fast_key ^= 0x6D5DF00DCAFEBABEull;
@@ -1187,7 +1187,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 	for (int i = 0; i < p_style.font_family.size(); i++) {
 		key += p_style.font_family[i].to_lower() + ",";
 	}
-	key += "|" + itos(p_style.font_weight) + "|" + itos(p_style.font_style) + "|" + rtos(p_style.font_stretch) + "|" + p_style.font_variation_settings + "|" + normalise_language(p_style.lang);
+	key += "|" + itos(p_style.font_weight) + "|" + itos(p_style.font_style) + "|" + rtos(p_style.font_stretch) + "|" + p_style.inherited_text().font_variation_settings + "|" + normalise_language(p_style.lang);
 	if (p_msdf) {
 		key += "|msdf";
 	}
@@ -1200,7 +1200,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 
 	font_work_counters().chains_built.increment();
 	bool italic = p_style.font_style != FONT_STYLE_NORMAL;
-	const Dictionary variation = parse_variation_settings(p_style.font_variation_settings);
+	const Dictionary variation = parse_variation_settings(p_style.inherited_text().font_variation_settings);
 	LocalVector<Ref<Font>> chain;
 	const bool platform_fonts = OS::get_singleton() && OS::get_singleton()->has_feature("system_fonts");
 	const bool system_fonts = FontResolver::is_system_fonts_enabled();
@@ -1323,14 +1323,14 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
 	State &s = state(); // (settles the faces first: a put-off clear that turns out to matter empties the memo)
 	State::StyleMemo &memo = s.style_memo[(((uintptr_t)&p_style) >> 4) & (State::STYLE_MEMO_SIZE - 1)];
-	if (memo.style == &p_style && memo.font.is_valid() && memo.weight == p_style.font_weight && memo.font_style == p_style.font_style && memo.stretch == p_style.font_stretch && memo.family.size() == p_style.font_family.size() && memo.family.ptr() == p_style.font_family.ptr() && memo.lang == p_style.lang && memo.variation == p_style.font_variation_settings) {
+	if (memo.style == &p_style && memo.font.is_valid() && memo.weight == p_style.font_weight && memo.font_style == p_style.font_style && memo.stretch == p_style.font_stretch && memo.family.size() == p_style.font_family.size() && memo.family.ptr() == p_style.font_family.ptr() && memo.lang == p_style.lang && memo.variation == p_style.inherited_text().font_variation_settings) {
 		font_work_counters().chain_lookups.increment();
 		return memo.font;
 	}
 	Ref<Font> font = resolve_chain(p_style, false);
 	memo.style = &p_style;
 	memo.family = p_style.font_family;
-	memo.variation = p_style.font_variation_settings;
+	memo.variation = p_style.inherited_text().font_variation_settings;
 	memo.lang = p_style.lang;
 	memo.weight = p_style.font_weight;
 	memo.font_style = p_style.font_style;

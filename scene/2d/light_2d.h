@@ -72,6 +72,7 @@ private:
 	int item_shadow_mask = 1;
 	real_t shadow_smooth = 0.0;
 	real_t shadow_source_size = 0.0;
+	bool gi_contribute = false;
 	real_t shadow_softness_max = 64.0;
 	Ref<Texture2D> texture;
 	Vector2 texture_offset;
@@ -134,6 +135,9 @@ public:
 
 	void set_shadow_smooth(real_t p_amount);
 	real_t get_shadow_smooth() const;
+
+	void set_gi_contribute(bool p_enable);
+	bool is_gi_contribute() const;
 
 	void set_shadow_source_size(real_t p_size);
 	real_t get_shadow_source_size() const;

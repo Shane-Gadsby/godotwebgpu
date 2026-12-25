@@ -67,13 +67,13 @@ static HtmlView *make_view(const String &p_html, const String &p_css = String())
 TEST_CASE("[HtmlUI][GodotOutline] the value parses, serialises, inherits and keeps no record when it is none") {
 	TestHtmlUIStyle::Page p("<div id=a><span id=b>x</span></div><div id=c>y</div><div id=d>z</div>",
 			"#a { -godot-outline: 2px #f00 } #d { -godot-outline: 1px }");
-	CHECK(p.style("a").rare().godot_outline.width == 2.0f);
-	CHECK(p.style("a").rare().godot_outline.color == Color(1, 0, 0));
-	CHECK(p.style("b").rare().godot_outline.width == 2.0f); // inherited, as -webkit-text-stroke is
-	CHECK(p.style("c").rare_box.is_null());
+	CHECK(p.style("a").inherited_ui().godot_outline.width == 2.0f);
+	CHECK(p.style("a").inherited_ui().godot_outline.color == Color(1, 0, 0));
+	CHECK(p.style("b").inherited_ui().godot_outline.width == 2.0f); // inherited, as -webkit-text-stroke is
+	CHECK(p.style("c").inherited_ui_box.is_null());
 	CHECK(p.computed("a", "-godot-outline") == "2px rgb(255, 0, 0)");
 	CHECK(p.computed("c", "-godot-outline") == "none");
-	CHECK(p.style("d").rare().godot_outline.current); // no colour: currentcolor, which follows the element's own `color`
+	CHECK(p.style("d").inherited_ui().godot_outline.current); // no colour: currentcolor, which follows the element's own `color`
 	TestHtmlUIStyle::Page q("<div id=e>x</div>", "#e { color: #0f0; -godot-outline: 3px } #e.on { color: #00f }");
 	CHECK(q.computed("e", "-godot-outline") == "3px rgb(0, 255, 0)");
 	q.set_attr("e", "class", "on");
@@ -98,13 +98,13 @@ TEST_CASE("[HtmlUI][GodotOutline] the width and the colour transition, and none 
 	p.set_attr("b", "class", "on");
 	p.engine.animate(p.dom, p.result, 0.0);
 	p.engine.animate(p.dom, p.result, 0.5);
-	CHECK(p.style("b").rare().godot_outline.width == doctest::Approx(4.0f));
-	CHECK(p.style("b").rare().godot_outline.color.r == doctest::Approx(0.5f));
+	CHECK(p.style("b").inherited_ui().godot_outline.width == doctest::Approx(4.0f));
+	CHECK(p.style("b").inherited_ui().godot_outline.color.r == doctest::Approx(0.5f));
 	// From none (the initial value of a style that names none, here 0px) the ring is a ring of no width in the target's colour.
-	CHECK(p.style("a").rare().godot_outline.width == doctest::Approx(2.0f));
+	CHECK(p.style("a").inherited_ui().godot_outline.width == doctest::Approx(2.0f));
 	p.engine.animate(p.dom, p.result, 1.5);
-	CHECK(p.style("b").rare().godot_outline.width == doctest::Approx(6.0f));
-	CHECK(p.style("b").rare().godot_outline.color == Color(1, 1, 1));
+	CHECK(p.style("b").inherited_ui().godot_outline.width == doctest::Approx(6.0f));
+	CHECK(p.style("b").inherited_ui().godot_outline.color == Color(1, 1, 1));
 }
 
 TEST_CASE("[HtmlUI][GodotOutline] a picture is drawn again as silhouettes in the outline's colour, with no group") {

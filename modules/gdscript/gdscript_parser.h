@@ -1387,6 +1387,20 @@ private:
 	String script_path;
 	bool for_completion = false;
 	bool parse_body = true;
+	// Safe mode: how deep the parser may recurse (0: no limit). Past it, one error and the rest is not read.
+	int max_nesting = 0;
+	int nesting = 0;
+	struct Nesting {
+		GDScriptParser *parser = nullptr;
+		explicit Nesting(GDScriptParser *p_parser) :
+				parser(p_parser) {
+			if (unlikely(++parser->nesting == parser->max_nesting + 1) && parser->max_nesting > 0) {
+				parser->_refuse_nesting();
+			}
+		}
+		~Nesting() { parser->nesting--; }
+	};
+	void _refuse_nesting();
 	bool panic_mode = false;
 	bool can_break = false;
 	bool can_continue = false;
@@ -1743,6 +1757,7 @@ public:
 	Error parse_binary(const Vector<uint8_t> &p_binary, const String &p_script_path);
 	ClassNode *get_tree() const { return head; }
 	bool is_tool() const { return _is_tool; }
+	void set_max_nesting(int p_levels) { max_nesting = p_levels; }
 	Ref<GDScriptParserRef> get_depended_parser_for(const String &p_path);
 	const HashMap<String, Ref<GDScriptParserRef>> &get_depended_parsers();
 	ClassNode *find_class(const String &p_qualified_name) const;

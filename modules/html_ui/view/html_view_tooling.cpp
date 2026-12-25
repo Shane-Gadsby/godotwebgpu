@@ -73,7 +73,7 @@ void HtmlView::_tooling_exit_tree() {
 
 const HtmlView::SheetOrigin *HtmlView::_find_sheet_origin(const CssStyleSheetData *p_data) const {
 	for (const SheetOrigin &o : sheet_origins) {
-		if (o.data == p_data) {
+		if (o.sheet.is_valid() && &o.sheet->get_data() == p_data) {
 			return &o;
 		}
 	}

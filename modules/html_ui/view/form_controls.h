@@ -294,7 +294,7 @@ private:
 	HashMap<String, LocalVector<NodeId>> radio_groups;
 	uint64_t radio_groups_version = UINT64_MAX;
 	const Dom *radio_groups_dom = nullptr;
-	const LocalVector<NodeId> *_radio_group(const Dom &p_dom, NodeId p_form, const String &p_name);
+	const LocalVector<NodeId> *_radio_group(const Dom &p_dom, NodeId p_form, const String &p_name, bool p_inert);
 	// prepare(): the boxes of the text controls (text, textarea, button, select) found when the tree last changed, so a frame with no
 	// layout does not look at every box of the page for them.
 	LocalVector<BoxId> text_boxes;
@@ -649,6 +649,8 @@ public:
 	// placeholder (Chrome finds it); the bullets of a password are not text. False for any other element.
 	bool find_text(const Dom &p_dom, NodeId p_node, String &r_text) const;
 	// Caret blink. Marks the focused field for repaint when the caret toggles.
+	// (the caret blink of a focused field is the view's to ask: a focused view ticks)
+	bool needs_tick() const { return spin_node != INVALID_NODE || bubble_node != INVALID_NODE; }
 	void tick(HtmlView &p_view, double p_delta);
 	// The caret blinks while a text field has focus. Off, it stays visible (tests and golden screenshots: HtmlUITester).
 	void set_caret_blink_enabled(bool p_enabled) { caret_blink_enabled = p_enabled; }

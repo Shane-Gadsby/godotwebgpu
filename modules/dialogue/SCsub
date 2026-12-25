@@ -6,6 +6,10 @@ Import("env_modules")
 
 env_dialogue = env_modules.Clone()
 
+# dialogue_check.cpp keeps its code for tests builds by TESTS_ENABLED, which a module only gets when it asks (as gdscript does).
+if env["tests"]:
+    env_dialogue.Append(CPPDEFINES=["TESTS_ENABLED"])
+
 # The tools (--dialogue-check, --dialogue-diff, --dialogue-import and the fuzzer) are for the editor: about 100 KB of a web game's download
 # that it never runs, so an export template leaves them out (task 818). A tests build keeps them for their tests.
 tool_files = []

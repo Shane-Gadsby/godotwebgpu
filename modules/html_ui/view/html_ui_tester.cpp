@@ -219,7 +219,7 @@ NodeId HtmlUITester::_resolve(const Variant &p_target, const char *p_what, bool 
 		case Variant::STRING:
 		case Variant::STRING_NAME: {
 			const String selector = p_target;
-			Ref<HtmlElement> el = v->query_selector(selector);
+			Ref<HtmlElement> el = v->_query_first(selector, true);
 			if (el.is_null()) {
 				if (p_report) {
 					_fail(vformat("%s: no element matches '%s'.", p_what, selector));
@@ -336,13 +336,13 @@ String HtmlUITester::get_outline(int p_max_nodes) {
 Ref<HtmlElement> HtmlUITester::query(const String &p_selector) {
 	HtmlView *v = _view();
 	ERR_FAIL_NULL_V(v, Ref<HtmlElement>());
-	return v->query_selector(p_selector);
+	return v->_query_first(p_selector, true);
 }
 
 TypedArray<HtmlElement> HtmlUITester::query_all(const String &p_selector) {
 	HtmlView *v = _view();
 	ERR_FAIL_NULL_V(v, TypedArray<HtmlElement>());
-	return v->query_selector_all(p_selector);
+	return v->_query_all(p_selector, true);
 }
 
 bool HtmlUITester::exists(const String &p_selector) {
@@ -832,7 +832,7 @@ bool HtmlUITester::wait_for(const Variant &p_condition, double p_timeout) {
 				const NodeId n = _find_by_role(p_condition);
 				met = n != INVALID_NODE && _is_visible(n);
 			} else if (v) {
-				Ref<HtmlElement> el = v->query_selector(String(p_condition));
+				Ref<HtmlElement> el = v->_query_first(String(p_condition), true);
 				met = el.is_valid() && _is_visible(el->get_node());
 			}
 		}
@@ -894,7 +894,7 @@ bool HtmlUITester::wait_until_gone(const String &p_selector, double p_timeout) {
 	ERR_FAIL_NULL_V(v, false);
 	const double start = clock;
 	while (true) {
-		Ref<HtmlElement> el = v->query_selector(p_selector);
+		Ref<HtmlElement> el = v->_query_first(p_selector, true);
 		if (el.is_null() || !_is_visible(el->get_node())) {
 			return true;
 		}
@@ -910,7 +910,7 @@ bool HtmlUITester::wait_for_text(const String &p_selector, const String &p_text,
 	ERR_FAIL_NULL_V(v, false);
 	const double start = clock;
 	while (true) {
-		Ref<HtmlElement> el = v->query_selector(p_selector);
+		Ref<HtmlElement> el = v->_query_first(p_selector, true);
 		if (el.is_valid() && el->get_text_content().strip_edges().contains(p_text)) {
 			return true;
 		}

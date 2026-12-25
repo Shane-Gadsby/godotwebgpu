@@ -231,6 +231,12 @@ private:
 	Ref<HtmlDocument> document;
 	Vector<Ref<CssStyleSheet>> stylesheets;
 	String component_scope; // see set_component_scope
+	// The document is a mod's own page (HtmlMod::load_page), and whether that mod is confined. Any other load clears them: the
+	// "next" pair is what the load under way takes.
+	String mod_page;
+	String mod_page_next;
+	bool mod_page_confined = false;
+	bool mod_page_next_confined = false;
 	bool user_agent_stylesheet = true;
 	bool focus_on_click = true;
 	bool script_handlers_enabled = true;
@@ -315,6 +321,9 @@ private:
 	uint32_t epoch = 1;
 
 	Vector<Ref<CssStyleSheet>> string_sheets; // add_stylesheet_string()
+	Vector<Ref<CssStyleSheet>> mod_page_sheets; // Of string_sheets: a mod page's own, gone at the next load.
+	Vector<Ref<CssStyleSheet>> sandbox_sheets; // Of string_sheets: a confined mod's, gone when the sandbox is turned off.
+	void _drop_sheets(Vector<Ref<CssStyleSheet>> &p_sheets);
 	Vector<Ref<CssStyleSheet>> document_sheets; // <link> and <style>, document order
 	Vector<HtmlUI::StyleSheetEntry> sheet_entries;
 	// The sheets must be handed to the style engine again before the next update. Any assignment (`sheets_dirty = true`) asks for the
@@ -324,6 +333,7 @@ private:
 		bool dirty = true;
 		bool edits_only = false;
 		bool collected = false; // load_html_string() has just collected the document's sheets: the first update takes them as they are (task 625)
+		uint32_t changes = 0; // how often the page's <style> and <link> elements, or their text, have changed (task 925)
 		SheetsDirty &operator=(bool p_dirty) {
 			dirty = p_dirty;
 			edits_only = false;
@@ -331,7 +341,12 @@ private:
 			return *this;
 		}
 		operator bool() const { return dirty; }
+		void note_removed() { // a <style> or <link> left the page: the whole job
+			*this = true;
+			changes++;
+		}
 		void note_edit() {
+			changes++;
 			if (!dirty) {
 				dirty = true;
 				edits_only = true;
@@ -821,7 +836,7 @@ private:
 
 	// ---- Tooling (view/html_view_tooling.cpp) ----
 	struct SheetOrigin {
-		const HtmlUI::CssStyleSheetData *data = nullptr;
+		Ref<CssStyleSheet> sheet; // what was parsed (an edit can move its get_data())
 		String file; // the .css file, or the document for a <style> element
 		HtmlUI::NodeId style_node = HtmlUI::INVALID_NODE; // the <style> element, for a sheet made from one
 		int text_offset = -1; // where that element's text starts in html_source (-1: not known)
@@ -939,6 +954,7 @@ private:
 	void _connect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _collect_document_sheets();
+	void _keep_sheet_apart(const Ref<CssStyleSheet> &p_sheet);
 	void _rebuild_sheet_entries();
 	// view/html_view_sheet_edits.cpp: an edit of a sheet's text or of a theme value, without the whole page restyled.
 	bool _update_sheets_incrementally();
@@ -982,9 +998,15 @@ private:
 	void _update_once(bool p_force, bool p_measure_only = false);
 	void _measure_min_size_only();
 	void _frame(double p_delta);
+	// Task 922: whether _frame() would do anything this frame. A view with nothing changed and nothing timed skips it (_skip_frame()).
+	bool _needs_frame() const;
+	static void _refresh_images_once();
+	void _skip_frame(double p_delta);
+	uint64_t frames_worked = 0; // frames the view ran in the tree (tests: an idle view adds none)
 	void _apply_scroll_offsets();
 	// Scroll anchoring and -godot-scroll-follow (view/html_view_scroll_keep.cpp, task 638).
 	void _scroll_keep_arm(); // before a layout: the box each scrolled container keeps still
+	const HtmlUI::ComputedStyle *_scroll_box_style(const HtmlUI::Box &p_box) const; // (the box's pointer may be freed then)
 	bool _scroll_keep(HtmlUI::BoxId p_box, HtmlUI::NodeId p_key, bool p_follow, bool p_anchor, Vector2 &r_pos); // after it: the offset it asks for (true: changed)
 	HtmlUI::NodeId _scroll_pick_anchor(HtmlUI::BoxId p_box, float p_top, float p_height, float &r_y) const;
 	void _scroll_keep_arm_one(HtmlUI::BoxId p_box, HtmlUI::NodeId p_key, const Vector2 &p_pos);
@@ -1050,7 +1072,7 @@ private:
 	void _call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
 	bool _resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, const Vector<Object *> &p_bases, Variant &r_receiver, String &r_error);
 	Vector<Object *> _handler_fallback_bases();
-	void _invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase);
+	void _invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase, bool p_mod_listeners_only = false, const NodeRef *p_mod_target = nullptr);
 	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
 	Object *_find_on_target(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model, StringName *r_resolved = nullptr);
 	Object *_find_on_target_exact(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model);
@@ -1174,6 +1196,7 @@ public:
 	bool get_async_image_decode() const { return async_image_decode; }
 	// Pictures this view is still waiting for (tests).
 	int get_pending_image_count() const { return image_waits.size(); }
+	uint64_t get_frames_worked_for_test() const { return frames_worked; }
 	void reload_image(const String &p_url);
 	void set_font_load_delay(double p_seconds);
 	double get_font_load_delay() const { return font_display.get_load_delay(); }
@@ -1285,12 +1308,17 @@ public:
 
 	void load_html_string(const String &p_html, const String &p_base_path = "");
 	void add_stylesheet_string(const String &p_css);
+	// A sheet of a mod's (HtmlMod). p_path is what its url()s are relative to (empty: the page).
+	void add_mod_stylesheet(const String &p_css, const String &p_path, bool p_needs_sandbox, bool p_page_only);
 	void clear_stylesheet_strings();
 	String register_property(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value = Variant());
 
 	Ref<HtmlElement> get_document_element();
 	Ref<HtmlElement> get_body();
 	Ref<HtmlElement> get_element_by_id(const String &p_id);
+	// C++ only: query_selector() and query_selector_all() with p_with_mods for the test tools.
+	Ref<HtmlElement> _query_first(const String &p_selectors, bool p_with_mods);
+	TypedArray<HtmlElement> _query_all(const String &p_selectors, bool p_with_mods);
 	Ref<HtmlElement> query_selector(const String &p_selectors);
 	TypedArray<HtmlElement> query_selector_all(const String &p_selectors);
 	Ref<HtmlElement> create_element(const String &p_tag);
@@ -1576,6 +1604,14 @@ public:
 	// game's own, not another mod's (task 798). Not bound: the loader sets it.
 	void set_component_scope(const String &p_mod) { component_scope = p_mod; }
 	const String &get_component_scope() const { return component_scope; }
+	// Says that the next load_html_string() loads a page of the mod p_mod (view/html_mods.cpp).
+	void set_next_mod_page(const String &p_mod, bool p_confined) {
+		mod_page_next = p_mod;
+		mod_page_next_confined = p_confined;
+	}
+	// The mod whose page the document is, empty for any other page: its components' markup is live only there (task 823).
+	const String &get_mod_page() const { return mod_page; }
+	bool is_mod_page_confined() const { return mod_page_confined; }
 	// The sandbox's call check (DESIGN.md "Limits and sandbox"): whether a page expression or an on:* handler may call p_method on
 	// p_receiver. A sandboxed page may call methods its own view, component or model scripts define (on p_instance, the object a bare
 	// name is looked up on, or the view or its scene owner), anything on the page's own HtmlEvent and HtmlElement objects, and the methods
@@ -1662,6 +1698,7 @@ public:
 
 	// ---- Native API (HtmlElement, tests, other packages) ----
 	HtmlUI::Dom &get_dom() { return dom; }
+	const HtmlUI::Dom &get_dom() const { return dom; }
 	const HtmlUI::LayoutTree &get_layout_tree() const { return layout_tree; }
 	const HtmlUI::DisplayList &get_display_list() const {
 		display_list.ensure_flat();
@@ -1773,6 +1810,7 @@ public:
 	void free_detached_elements();
 	// Marks a style/link element change: the sheets are collected again before the next update.
 	void note_node_changed(HtmlUI::NodeId p_node);
+	void note_sheets_inserted(HtmlUI::NodeId p_root); // nodes that came into the page: a <style> or <link> anywhere in them
 	void queue_update();
 	void queue_update_for_dom(); // queue_update() for a write to the DOM (the update that follows has nothing more to find than that)
 	// Whether a mutation made through the API changed anything the sheets depend on.

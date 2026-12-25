@@ -489,7 +489,7 @@ void DialogueActor::_show_bubble() {
 	if (!col.is_empty() && bubble_style.is_empty()) {
 		o["color"] = Color::html(col);
 	}
-	o["duration"] = remaining;
+	o["duration"] = remaining * 1000.0;
 	Variant at;
 	const Vector3 p = get_bubble_position();
 #ifndef _3D_DISABLED

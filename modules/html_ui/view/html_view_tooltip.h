@@ -76,6 +76,7 @@ public:
 	void dismiss(HtmlView &p_view);
 	// After layout: data-side follows the side of the element the box ended up on. True when it changed (restyle and lay out again).
 	bool sync_side(HtmlView &p_view);
+	bool needs_tick() const { return waiting || part != INVALID_NODE; }
 	bool is_showing() const { return part != INVALID_NODE; }
 	NodeId get_owner() const { return owner; }
 	void clear() {

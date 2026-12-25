@@ -535,7 +535,9 @@ void RendererCanvasCull::render_canvas(RID p_render_target, Canvas *p_canvas, co
 	// HUD on its own CanvasLayer would otherwise take the world's corner shadows. Looked for only while the effect is on.
 	RSG::canvas_render->set_canvas_has_sdf_occluders(!RSG::canvas_render->get_lighting_environment().ambient_occlusion || _canvas_has_sdf_occluders(p_canvas));
 
+	RSG::canvas_render->set_canvas_gi_occluders(&p_canvas->occluders, p_transform);
 	_render_canvas_item_tree(p_render_target, ci, l, p_transform, p_clip_rect, p_canvas->modulate, p_lights, p_directional_lights, p_default_filter, p_default_repeat, p_snap_2d_vertices_to_pixel, canvas_cull_mask, r_render_info);
+	RSG::canvas_render->set_canvas_gi_occluders(nullptr, Transform2D());
 }
 
 bool RendererCanvasCull::was_sdf_used() {
@@ -2368,6 +2370,12 @@ void RendererCanvasCull::canvas_light_set_shadow_source(RID p_light, float p_siz
 	clight->shadow_softness_max = MAX(p_softness_max, 0.0f);
 }
 
+void RendererCanvasCull::canvas_light_set_gi_contribute(RID p_light, bool p_contribute) {
+	RendererCanvasRender::Light *clight = canvas_light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL(clight);
+	clight->gi_contribute = p_contribute;
+}
+
 void RendererCanvasCull::canvas_light_set_interpolated(RID p_light, bool p_interpolated) {
 	RendererCanvasRender::Light *clight = canvas_light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(clight);
@@ -2455,6 +2463,13 @@ void RendererCanvasCull::canvas_light_occluder_set_as_sdf_collision(RID p_occlud
 	ERR_FAIL_NULL(occluder);
 
 	occluder->sdf_collision = p_enable;
+}
+
+void RendererCanvasCull::canvas_light_occluder_set_gi_color(RID p_occluder, const Color &p_color) {
+	RendererCanvasRender::LightOccluderInstance *occluder = canvas_light_occluder_owner.get_or_null(p_occluder);
+	ERR_FAIL_NULL(occluder);
+
+	occluder->gi_color = p_color;
 }
 
 void RendererCanvasCull::canvas_light_occluder_set_transform(RID p_occluder, const Transform2D &p_xform) {

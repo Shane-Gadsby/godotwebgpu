@@ -44,6 +44,7 @@
 #include "../theme/stylesheet_links.h"
 #include "html_locale_format.h"
 #include "html_model_history.h"
+#include "html_mods.h"
 #include "html_parser_decl.h"
 #include "html_system_env.h"
 
@@ -58,6 +59,7 @@
 #include "core/os/os.h"
 #include "scene/gui/color_rect.h"
 #include "scene/gui/control_pending_size.h"
+#include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
 #include "scene/theme/theme_db.h"
@@ -339,7 +341,39 @@ void HtmlView::add_stylesheet_string(const String &p_css) {
 	sheet.instantiate();
 	sheet->set_limits(limits);
 	sheet->set_source(p_css);
+	_keep_sheet_apart(sheet);
 	string_sheets.push_back(sheet);
+	sheets_dirty = true;
+	queue_update();
+}
+
+void HtmlView::add_mod_stylesheet(const String &p_css, const String &p_path, bool p_needs_sandbox, bool p_page_only) {
+	Ref<CssStyleSheet> sheet;
+	sheet.instantiate();
+	sheet->set_limits(limits);
+	if (!p_path.is_empty()) {
+		sheet->set_path_cache(p_path);
+	}
+	sheet->set_source(p_css);
+	string_sheets.push_back(sheet);
+	if (p_needs_sandbox) {
+		sandbox_sheets.push_back(sheet);
+	}
+	if (p_page_only) {
+		mod_page_sheets.push_back(sheet);
+	}
+	sheets_dirty = true;
+	queue_update();
+}
+
+void HtmlView::_drop_sheets(Vector<Ref<CssStyleSheet>> &p_sheets) {
+	if (p_sheets.is_empty()) {
+		return;
+	}
+	for (const Ref<CssStyleSheet> &sheet : p_sheets) {
+		string_sheets.erase(sheet);
+	}
+	p_sheets.clear();
 	sheets_dirty = true;
 	queue_update();
 }
@@ -356,12 +390,27 @@ String HtmlView::register_property(const String &p_name, const String &p_syntax,
 
 void HtmlView::clear_stylesheet_strings() {
 	string_sheets.clear();
+	mod_page_sheets.clear();
+	sandbox_sheets.clear();
 	sheets_dirty = true;
 	queue_update();
 }
 
 static bool is_remote_or_special(const String &p_href) {
 	return p_href.begins_with("http:") || p_href.begins_with("https:") || p_href.begins_with("data:") || p_href.begins_with("//");
+}
+
+// Two sheets of one view never read the same parse (CssStyleSheet::unshare()).
+void HtmlView::_keep_sheet_apart(const Ref<CssStyleSheet> &p_sheet) {
+	const CssStyleSheetData *shared = &p_sheet->get_data();
+	for (const Vector<Ref<CssStyleSheet>> *list : { &string_sheets, &document_sheets }) {
+		for (const Ref<CssStyleSheet> &other : *list) {
+			if (&other->get_data() == shared) {
+				p_sheet->unshare();
+				return;
+			}
+		}
+	}
 }
 
 void HtmlView::_collect_document_sheets() {
@@ -374,7 +423,8 @@ void HtmlView::_collect_document_sheets() {
 	const String doc_path = _document_path();
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
-		if (node.type != NODE_ELEMENT) {
+		// (a `<style>` or `<link>` in a confined mod's markup would reach the whole page)
+		if (node.type != NODE_ELEMENT || node.inert) {
 			continue;
 		}
 		if (node.tag == link_tag) {
@@ -399,6 +449,10 @@ void HtmlView::_collect_document_sheets() {
 				report_problem(HtmlConsole::LEVEL_ERROR, String(), link_line, link_column, n, link_subject, vformat("the style sheet '%s' does not exist, so the page is drawn without it.", path), "Check the href: it is relative to this page's folder, and file names are case sensitive on Linux and in an export.");
 				continue;
 			}
+			if (!limits.sandbox && HtmlMods::is_confined_path(path)) {
+				report_problem(HtmlConsole::LEVEL_WARNING, String(), link_line, link_column, n, link_subject, vformat("'%s' belongs to a mod without the FULL policy, whose style sheets go only into a view with sandbox on.", path), "Turn the view's sandbox on, or use HtmlMod.add_style_sheets() on a sandboxed view.");
+				continue;
+			}
 			Ref<CssStyleSheet> sheet = _load_sheet_file(path);
 			if (sheet.is_null()) {
 				report_problem(HtmlConsole::LEVEL_ERROR, String(), link_line, link_column, n, link_subject, vformat("the style sheet '%s' could not be loaded, so the page is drawn without it.", path), "Check that it is a plain .css file (a sandboxed page loads nothing else) and that Godot can read it.");
@@ -417,7 +471,7 @@ void HtmlView::_collect_document_sheets() {
 			_connect_sheet(sheet);
 			document_sheets.push_back(sheet);
 			SheetOrigin origin;
-			origin.data = &sheet->get_data();
+			origin.sheet = sheet;
 			origin.file = path;
 			sheet_origins.push_back(origin);
 		} else if (node.tag == style_tag) {
@@ -425,9 +479,10 @@ void HtmlView::_collect_document_sheets() {
 			sheet.instantiate();
 			sheet->set_limits(limits);
 			sheet->set_source(dom.get_text_content(n));
+			_keep_sheet_apart(sheet);
 			document_sheets.push_back(sheet);
 			SheetOrigin origin;
-			origin.data = &sheet->get_data();
+			origin.sheet = sheet;
 			origin.file = doc_path;
 			origin.style_node = n;
 			if (node.first_child != INVALID_NODE && dom.get(node.first_child).type == NODE_TEXT && dom.get_span(node.first_child).is_valid() && node.first_child == node.last_child) {
@@ -446,8 +501,14 @@ void HtmlView::_rebuild_sheet_entries() {
 	import_sheets.clear();
 	int order = 0;
 	Vector<String> import_stack;
-	for (const Ref<CssStyleSheet> &s : components.get_sheets()) { // components: scoped sheets come first, so the page wins ties
-		_add_sheet_entry(s, order, 0, false, String(), import_stack);
+	// Components: scoped sheets come first, so the page wins ties. A confined mod's come before the game's components' too, so a
+	// name both define (@keyframes, @font-face) is the game's.
+	for (const bool confined : { true, false }) {
+		for (const Ref<CssStyleSheet> &s : components.get_sheets()) {
+			if ((s->confine_tag != StringName()) == confined) {
+				_add_sheet_entry(s, order, 0, false, String(), import_stack);
+			}
+		}
 	}
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
 		_add_sheet_entry(s, order, 0, false, String(), import_stack);
@@ -482,6 +543,11 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	components.clear(*this, true); // components
 	_clear_interaction_state();
 	epoch++;
+	mod_page = mod_page_next;
+	mod_page_confined = mod_page_next_confined;
+	mod_page_next = String();
+	mod_page_next_confined = false;
+	_drop_sheets(mod_page_sheets); // the last mod page's sheets are not this page's
 	image_waits.clear(); // the pictures the old page was waiting for are nothing to this one
 	gate.reset();
 	if (!suppress_navigation_transition && rare.is_made()) {
@@ -565,6 +631,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	style_engine.set_document_base_path(base_path);
 	style_engine.set_quirks_mode(dom.is_quirks_mode());
 	_collect_document_sheets();
+	const uint32_t collected_changes = sheets_dirty.changes;
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		_sync_form_state(n);
 	}
@@ -578,7 +645,9 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	variant_attr_applied = false; // a new document: its own data-theme is the page's again
 	_sync_theme_variant_attribute();
 	sheets_dirty = true;
-	sheets_dirty.collected = true; // (collected above: the first update takes the sheets as they are, and a sheet that is missing is told once)
+	// Collected above, so the first update takes the sheets as they are and a sheet that is missing is told once. Not so when something
+	// since (a component's _ready) added, changed or removed a <style> or <link>: it collects them again.
+	sheets_dirty.collected = sheets_dirty.changes == collected_changes;
 	font_faces_signature = 0; // another page: its faces are registered, whatever they say
 	style_full = true;
 	layout_forced = true;
@@ -662,6 +731,16 @@ void HtmlView::note_node_changed(NodeId p_node) {
 		}
 	}
 	queue_update_for_dom();
+}
+
+void HtmlView::note_sheets_inserted(NodeId p_root) {
+	static const StringName style_tag("style"), link_tag("link");
+	for (NodeId n = p_root; n != INVALID_NODE; n = dom.next_in_tree_order(n, p_root)) {
+		if (dom.get(n).tag == style_tag || dom.get(n).tag == link_tag) {
+			sheets_dirty.note_edit(); // (an element that was not there: the update finds that and collects the sheets again)
+			return;
+		}
+	}
 }
 
 // A write to the DOM asks for an update that nothing else is needed for: when it is all that asked, the writes a pass makes in its step 0
@@ -1453,6 +1532,71 @@ void HtmlView::set_title_tooltips(bool p_enabled) {
 	}
 }
 
+// The pictures belong to every view: they are looked at once a frame, whoever asks first, not by each view (a view that skips its
+// frame still has to hear of one that arrived).
+void HtmlView::_refresh_images_once() {
+	static uint64_t refreshed_frame = UINT64_MAX;
+	const uint64_t frame = Engine::get_singleton()->get_process_frames();
+	if (frame != refreshed_frame) {
+		refreshed_frame = frame;
+		HtmlUI::html_ui_images_refresh();
+		HtmlUI::ImageDecode::tick();
+	}
+}
+
+// Every condition here is something _frame() would act on. A new per-frame job of a view belongs in this list, or it does not run in a
+// view that is otherwise idle. All of it is reads of the view's own state: nothing is walked.
+bool HtmlView::_needs_frame() const {
+	const bool hidden = is_inside_tree() && !is_visible_in_tree();
+	// Something changed and an update is due (a hidden view's waits for it to be shown).
+	if (!hidden && (update_queued || update_serial == 0 || dom.get_version() != seen_version || sheets_dirty || layout_forced || paint_forced || paint_soft || !scrolled_boxes.is_empty() || style_full || (timelines_dirty && style_engine.has_timeline_animations()))) {
+		return true;
+	}
+	// Clocks and timers.
+	if (animating || media.needs_tick() || video_controls.needs_tick() || forms.needs_tick() || pointers.needs_tick() || tooltips.needs_tick() || scroller.needs_tick() || view_transitions.needs_tick() || bindings.needs_tick() || style_engine.has_pending_events()) {
+		return true;
+	}
+	// Input that is held: focus (the caret, the stick, the IME), a pad's button or direction, a modal.
+	if (_alive(focused) || has_focus() || !modals.is_empty() || nav_held || (hold.active && !hold.completed) || !player_focus.is_empty() || (virtual_cursor_enabled && !view_inert)) {
+		return true;
+	}
+	if (rare.is_made()) {
+		if ((rare->touch.inertia && !rare->touch.active) || rare->touch_selection.needs_tick() || rare->drag_drop.needs_tick() || rare->text_fx.needs_tick() || rare->context_menu.paste_field != INVALID_NODE) {
+			return true;
+		}
+	}
+	// What is shared by every view and moved without telling this one.
+	if (HtmlInputDevice::get_serial() != device_serial_seen || !prompt_states.is_empty() || (env_valid && system_env_serial != SystemEnvironment::get_serial())) {
+		return true;
+	}
+	if (!image_waits.is_empty() || image_changed_seen != HtmlUI::ImageDecode::invalidation_serial() || image_serial_seen != HtmlUI::ImageDecode::serial()) {
+		return true;
+	}
+	if (font_release_seen != FontResolver::get_release_serial() || font_display.has_unfinished() || font_display.is_loading()) {
+		return true;
+	}
+	// A popup layer follows the viewport; HDR output is polled; a screen reader and the debug overlays are kept up to date.
+	if (layout_tree.layer_active || hdr_multiplier != 1.0f || hdr_test.active || (is_inside_tree() && get_viewport()->is_using_hdr_2d())) {
+		return true;
+	}
+	if (tooling.redraw || !tooling.flashes.is_empty() || _alive(tooling.selected) || _alive(tooling.hover)) {
+		return true;
+	}
+	if (report_text_overflow && overflow_version != dom.get_version() + (uint64_t)get_size().x * 7919u + (uint64_t)get_size().y) {
+		return true;
+	}
+	return is_inside_tree() && get_tree()->is_accessibility_enabled() && !hidden;
+}
+
+// What a frame with nothing to do still does: the clocks that only count, and the memo of what is under a point (a parent may have
+// moved what is drawn there).
+void HtmlView::_skip_frame(double p_delta) {
+	_hit_changed();
+	ui_sound.clock += p_delta;
+	ui_sound.wall_usec = 0; // (the clock is up to date: a sound asked for between frames adds no time to it)
+	scroller.idle(p_delta);
+}
+
 void HtmlView::_frame(double p_delta) {
 	_hit_changed(); // (animations, scrolling and transforms move content between frames)
 	ui_sound.clock += p_delta;
@@ -1547,7 +1691,7 @@ bool HtmlView::covers_opaquely(const Rect2 &p_area) const {
 	}
 	const ComputedStyle *root_style = _style_of(root);
 	const ComputedStyle *page = style_result.viewport_style(dom); // the colour of the page: html's, or the body's passed up to it
-	if (!root_style || !page || root_style->opacity < 1.0f || !root_style->filter.is_empty() || root_style->has_transform()) {
+	if (!root_style || !page || root_style->opacity < 1.0f || !root_style->effects().filter.is_empty() || root_style->has_transform()) {
 		return false;
 	}
 	const NodeId body = dom.get_body();
@@ -1576,9 +1720,9 @@ void HtmlView::_apply_scroll_offsets() {
 		const ComputedStyle *root_style = root != INVALID_NODE ? _style_of(root) : nullptr;
 		const NodeId body = dom.get_body();
 		const ComputedStyle *body_style = body != INVALID_NODE ? _style_of(body) : nullptr;
-		const bool follow = (root_style && root_style->scroll_follow != 0) || (body_style && body_style->scroll_follow != 0);
+		const bool follow = (root_style && root_style->scroll_anchor().scroll_follow != 0) || (body_style && body_style->scroll_anchor().scroll_follow != 0);
 		const ComputedStyle *viewport_st = style_result.viewport_style(dom);
-		const bool anchor = !viewport_st || viewport_st->overflow_anchor == 0;
+		const bool anchor = !viewport_st || viewport_st->scroll_anchor().overflow_anchor == 0;
 		Vector2 kept = document_scroll.clamp(Vector2(), max_doc);
 		if ((follow || anchor || !scroll_anchors.is_empty()) && root != INVALID_NODE && _scroll_keep(0, dom.get_document(), follow, anchor, kept) && kept.clamp(Vector2(), max_doc) != document_scroll.clamp(Vector2(), max_doc)) {
 			document_scroll = kept;
@@ -1604,8 +1748,8 @@ void HtmlView::_apply_scroll_offsets() {
 		}
 		const Vector2 prev = b.scroll_offset;
 		HashMap<NodeId, Vector2>::Iterator it = scroll_positions.find(b.node);
-		const bool follow = b.style->scroll_follow != 0;
-		const bool anchor = b.style->overflow_anchor == 0 && it && it->value.y > 0.5f && !(rare.is_made() && rare->virtual_lists.has(b.node)); // (a bind:virtual list is never anchored: it keeps its own offset exact)
+		const bool follow = b.style->scroll_anchor().scroll_follow != 0;
+		const bool anchor = b.style->scroll_anchor().overflow_anchor == 0 && it && it->value.y > 0.5f && !(rare.is_made() && rare->virtual_lists.has(b.node)); // (a bind:virtual list is never anchored: it keeps its own offset exact)
 		bool kept_moved = false;
 		if (follow || (anchor && !scroll_anchors.is_empty())) {
 			// Pinned to the end, or kept where its anchor is (view/html_view_scroll_keep.cpp).
@@ -2185,7 +2329,6 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_INTERNAL_PROCESS: {
 			_sync_canvas_item_state();
-			media.poll();
 			// The display's answers have no notification for some settings (high contrast): the first view to tick asks, every
 			// view sees the serial move when an answer did.
 			SystemEnvironment::tick(Engine::get_singleton()->get_process_frames());
@@ -2195,7 +2338,17 @@ void HtmlView::_notification(int p_what) {
 			if (!manual_clock) {
 				// A hit-stop freezes the game, not its UI.
 				const double hit_stop = Engine::get_singleton()->get_hit_stop_time_scale();
-				_frame(likely(hit_stop == 1.0) ? get_process_delta_time() : Engine::get_singleton()->get_process_step() * Engine::get_singleton()->get_time_scale());
+				const double delta = likely(hit_stop == 1.0) ? get_process_delta_time() : Engine::get_singleton()->get_process_step() * Engine::get_singleton()->get_time_scale();
+				_refresh_images_once();
+				if (_needs_frame()) {
+					frames_worked++;
+					media.poll();
+					_frame(delta);
+				} else {
+					_skip_frame(delta);
+				}
+			} else {
+				media.poll();
 			}
 		} break;
 		case NOTIFICATION_FOCUS_ENTER: {
@@ -2376,30 +2529,40 @@ Ref<HtmlElement> HtmlView::get_body() {
 }
 
 Ref<HtmlElement> HtmlView::get_element_by_id(const String &p_id) {
-	return get_element_handle(dom.get_element_by_id(StringName(p_id)));
+	return get_element_handle(dom.get_game_element_by_id(StringName(p_id)));
 }
 
-Ref<HtmlElement> HtmlView::query_selector(const String &p_selectors) {
+Ref<HtmlElement> HtmlView::_query_first(const String &p_selectors, bool p_with_mods) {
 	SelectorList list;
 	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		if (dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, dom, n)) {
+		if (dom.get(n).type == NODE_ELEMENT && (p_with_mods || !dom.get(n).inert) && css_selector_list_matches(list, dom, n)) {
 			return get_element_handle(n);
 		}
 	}
 	return Ref<HtmlElement>();
 }
 
-TypedArray<HtmlElement> HtmlView::query_selector_all(const String &p_selectors) {
+TypedArray<HtmlElement> HtmlView::_query_all(const String &p_selectors, bool p_with_mods) {
 	TypedArray<HtmlElement> result;
 	SelectorList list;
 	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		if (dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, dom, n)) {
+		if (dom.get(n).type == NODE_ELEMENT && (p_with_mods || !dom.get(n).inert) && css_selector_list_matches(list, dom, n)) {
 			result.push_back(get_element_handle(n));
 		}
 	}
 	return result;
+}
+
+// The game's queries do not find a confined mod's markup (task 829): the game asks for it with a query from the mod's component
+// element. The test tools, which act as the player, see everything.
+Ref<HtmlElement> HtmlView::query_selector(const String &p_selectors) {
+	return _query_first(p_selectors, false);
+}
+
+TypedArray<HtmlElement> HtmlView::query_selector_all(const String &p_selectors) {
+	return _query_all(p_selectors, false);
 }
 
 Ref<HtmlElement> HtmlView::create_element(const String &p_tag) {
@@ -3333,7 +3496,7 @@ void HtmlView::detach_element(NodeId p_node) {
 		}
 		pointers.node_removed(*this, n);
 		if (dom.get(n).tag == style_tag || dom.get(n).tag == link_tag) {
-			sheets_dirty = true;
+			sheets_dirty.note_removed();
 		}
 	}
 	components.subtree_detached(*this, p_node); // `_removed` now; a new script instance and `_ready` when it is put back
@@ -3742,5 +3905,4 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "model_history_cap", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_model_history_cap", "get_model_history_cap");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "debug_draw", PROPERTY_HINT_ENUM, "None,Overdraw,Paint Flash", PROPERTY_USAGE_NONE), "set_debug_draw", "get_debug_draw");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "raster_scale", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_raster_scale", "get_raster_scale");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "content_minimum_size", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_content_minimum_size", "get_content_minimum_size");
 }

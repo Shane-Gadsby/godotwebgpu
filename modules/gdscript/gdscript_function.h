@@ -36,11 +36,13 @@
 #include "core/object/script_language.h"
 #include "core/string/string_name.h"
 #include "core/templates/pair.h"
+#include "core/templates/safe_refcount.h"
 #include "core/templates/self_list.h"
 #include "core/variant/variant.h"
 
 struct ContainerType;
 class GDScriptInstance;
+class GDScriptSafeGuard;
 class GDScript;
 
 class GDScriptDataType {
@@ -320,6 +322,7 @@ public:
 		OPCODE_ASSERT,
 		OPCODE_BREAKPOINT,
 		OPCODE_LINE,
+		OPCODE_SAFE_ROOM, // Safe mode: before a call that adds one element to a container, which must have room.
 		OPCODE_END
 	};
 
@@ -367,6 +370,12 @@ private:
 	Variant rpc_config;
 
 	GDScript *_script = nullptr;
+	// Safe mode (gdscript_safe_mode.h). An opcode with `OPCODE_END + 1` added goes through the full check first, one
+	// with twice that added is a check made in the VM's loop (a counted jump, a guard), and one with nothing added is
+	// an instruction the code generator vouches for.
+	bool _safe = false;
+	int64_t _safe_budget = 0;
+	GDScriptSafeGuard *_safe_guard = nullptr; // Held by the root script.
 	int _initial_line = 0;
 	int _argument_count = 0;
 	int _vararg_index = -1;
@@ -432,6 +441,10 @@ private:
 	const GDScriptUtilityFunctions::FunctionPtr *_gds_utilities_ptr = nullptr;
 	const MethodBind *const *_methods_ptr = nullptr;
 	GDScriptFunction **_lambdas_ptr = nullptr;
+	// Two words for each guard: what it last let through (see `_safe_guard_remembers()`). Atomic: threads may share
+	// a function.
+	SafeNumeric<uint64_t> *_safe_guard_caches_ptr = nullptr;
+	int _safe_guard_caches_count = 0;
 
 #ifdef DEBUG_ENABLED
 	CharString func_cname;
@@ -464,10 +477,13 @@ private:
 		HashMap<String, NativeProfile> native_calls;
 		HashMap<String, NativeProfile> last_native_calls;
 	} profile;
+#endif
+
+	static bool _safe_guard_remembers(const Variant *p_base, const SafeNumeric<uint64_t> *p_cache);
+	// Error text: for every build, since a safe function runs with the VM's checks in every build.
 
 	String _get_call_error(const String &p_where, const Variant **p_argptrs, int p_argcount, const Variant &p_ret, const Callable::CallError &p_err) const;
 	String _get_callable_call_error(const String &p_where, const Callable &p_callable, const Variant **p_argptrs, int p_argcount, const Variant &p_ret, const Callable::CallError &p_err) const;
-#endif
 
 public:
 	static constexpr int MAX_CALL_DEPTH = 2048; // Limit to try to avoid crash because of a stack overflow.
@@ -502,6 +518,10 @@ public:
 	StringName get_global_name(int p_idx) const;
 
 	Variant call(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state = nullptr);
+#ifndef DEBUG_ENABLED
+	// The same loop with the VM's checks, for safe functions in a release build (gdscript_vm_checked.cpp).
+	Variant call_checked(GDScriptInstance *p_instance, const Variant **p_args, int p_argcount, Callable::CallError &r_err, CallState *p_state);
+#endif
 	void debug_get_stack_member_state(int p_line, List<Pair<StringName, int>> *r_stackvars) const;
 
 #ifdef DEBUG_ENABLED

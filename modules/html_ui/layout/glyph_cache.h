@@ -46,8 +46,14 @@ namespace HtmlUI {
 // of everything the glyph depends on (the font's bytes, its face, variation, embolden, transform, hinting, the MSDF size and range, the
 // engine build), so another font, setting or build never reads it, and files of other builds are removed when a new one is written.
 //
-// Writing is spread over frames (task 806): one frame takes a face's glyphs out of the text server, the next ones pack them a
-// chunk at a time, and the last of those puts the whole file in the folder, so a half-written file is never there.
+// Writing is spread over frames (tasks 806 and 822): one frame takes a face's glyphs out of the text server (which hands the atlas
+// pages over without copying them), the next ones pack them a chunk at a time into a file under a temporary name, and the last
+// of those gives the file its name, so a half-written file is never read.
+//
+// On the web the file is split (task 927): `user://` is IndexedDB there, and the browser copies each changed file into it in
+// one task of its own (about 1.5 ms a MB). A cache over PART_BYTES is written as part files, one per browser sync, and the
+// file of the cache's name, written last, lists them. A reader takes a set only when every part it lists is there whole.
+// Both layouts are read everywhere, so a single file from an editor run (the `res://` case) works in an export.
 //
 // The setting `html_ui/text/glyph_cache_folder` names the folder; empty turns the cache off. `user://` on the web is the browser's
 // IndexedDB. A folder in `res://` that an editor run fills and an export includes ships the glyphs with the game (nothing can be written
@@ -64,7 +70,14 @@ public:
 		int64_t restore_usec = 0; // time to read, hash, unpack and put them back
 		int64_t save_usec = 0;
 		int64_t steps = 0; // calls of step(), each of them at most one frame's share of a write
+		int64_t raw_bytes_packed = 0; // the atlas pages and glyph tables packed so far, before compression
 	};
+
+	// The most one zstd frame of a file holds, unpacked: what one step packs when it has no time to spare. An atlas page is
+	// many times this.
+	static constexpr int64_t CHUNK_BYTES = 64 * 1024;
+	// Task 927. On the web, a part file is closed once it holds this much (so it holds at most one packed chunk more).
+	static constexpr int64_t PART_BYTES = 512 * 1024;
 
 	// Every cache of the MSDF font p_font (a FontFile; others have no data to key a file on) that has not been looked at yet: its glyphs are put back from
 	// the folder's file when there is one. Cheap when nothing is new (a count compare), so it is called whenever an MSDF chain is resolved.
@@ -88,6 +101,10 @@ public:
 	static bool is_enabled();
 	static void set_dir_override(const String &p_dir, bool p_use);
 	static void set_max_dir_bytes_override(int64_t p_bytes); // (tests; negative: the 64 MB of the setting's description)
+	// (tests; negative: PART_BYTES on the web and one file elsewhere, 0: one file)
+	static void set_part_bytes_override(int64_t p_bytes);
+	// (tests; negative: ask the OS whether its copy of `user://` into the browser's storage is under way)
+	static void set_sync_pending_override(int p_pending);
 
 private:
 	static void next_step();
