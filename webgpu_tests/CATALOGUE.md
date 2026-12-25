@@ -614,6 +614,12 @@ webgpu_tests/gl_skinning/run.sh <webgl template zip> <work dir> [editor]
 # buffers, mesh vertex arrays or the draw loop's instanced path; --shots <dir> and --compare <dir> as for gl_skinning:
 webgpu_tests/gl_instance_arrays/run.sh <webgl template zip> <work dir> [editor]
 
+# What the Compatibility renderer uploads for particles and MultiMeshes (task 879): a particle step uploads only the attractors and
+# colliders in use, nothing uploads zeros to a new buffer on the web, a MultiMesh buffer given twice is dynamic; attractor, collider, 2D SDF
+# and MultiMesh buffer pictures, changed after the first steps, match ones built that way; real-GPU Chrome, hidden display (~2 min).
+# Run after any change to particles_storage.cpp's step or MultiMesh buffers; --shots <dir> and --compare <dir> as for gl_skinning:
+webgpu_tests/gl_instance_uploads/run.sh <webgl template zip> <work dir> [editor]
+
 # Blend shapes on the Compatibility renderer (task 875): poses against the same ones computed on the CPU, mesh readback,
 # and the skinning pass's passes, GL calls and bytes with 1, 8 and 32 shapes, weights changing and still (~1 min):
 webgpu_tests/gl_blend_shapes/run.sh <webgl template zip> <work dir> [editor]
