@@ -2408,6 +2408,32 @@ void RasterizerSceneGLES3::_collect_shadow_multi_draws(const RenderDataGLES3 *p_
 	}
 }
 
+// Binds a buffer that starts with these draws' data, uploading it only when none of them holds it yet.
+void RasterizerSceneGLES3::_bind_multi_draw_buffer(const MultiDrawData *p_draws, uint32_t p_count) {
+	const size_t size = p_count * sizeof(MultiDrawData);
+	for (const MultiDrawBuffer &buffer : multi_draw_buffers) {
+		if (p_count <= buffer.contents.size() && memcmp(buffer.contents.ptr(), p_draws, size) == 0) {
+			glBindBufferBase(GL_UNIFORM_BUFFER, MULTI_DRAW_UNIFORM_LOCATION, buffer.ubo);
+			return;
+		}
+	}
+
+	MultiDrawBuffer &buffer = multi_draw_buffers[multi_draw_next_buffer];
+	multi_draw_next_buffer = (multi_draw_next_buffer + 1) % std_size(multi_draw_buffers);
+	if (buffer.ubo == 0) {
+		glGenBuffers(1, &buffer.ubo);
+		glBindBufferBase(GL_UNIFORM_BUFFER, MULTI_DRAW_UNIFORM_LOCATION, buffer.ubo);
+		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, buffer.ubo, MULTI_DRAW_MAX_DRAWS * sizeof(MultiDrawData), nullptr, GL_STREAM_DRAW, "Multi-draw UBO");
+	} else {
+		glBindBufferBase(GL_UNIFORM_BUFFER, MULTI_DRAW_UNIFORM_LOCATION, buffer.ubo);
+		// Orphan the buffer so the upload does not wait for the draws that read what it held.
+		glBufferData(GL_UNIFORM_BUFFER, MULTI_DRAW_MAX_DRAWS * sizeof(MultiDrawData), nullptr, GL_STREAM_DRAW);
+	}
+	glBufferSubData(GL_UNIFORM_BUFFER, 0, size, p_draws);
+	buffer.contents.resize(p_count);
+	memcpy(buffer.contents.ptr(), p_draws, size);
+}
+
 // Draws the batches. If the shader for it cannot be built, their elements go back into the render list instead.
 void RasterizerSceneGLES3::_render_shadow_multi_draws(uint64_t p_spec_constants, RenderingServerTypes::RenderInfo *p_render_info) {
 #ifdef WEB_ENABLED
@@ -2433,13 +2459,6 @@ void RasterizerSceneGLES3::_render_shadow_multi_draws(uint64_t p_spec_constants,
 			material->bind_uniforms();
 			scene_state.enable_gl_blend(false);
 			scene_state.set_gl_depth_func(shader->depth_test == GLES3::SceneShaderData::DEPTH_TEST_ENABLED_INVERTED ? GL_LESS : GL_GEQUAL);
-			if (multi_draw_ubo == 0) {
-				glGenBuffers(1, &multi_draw_ubo);
-				glBindBufferBase(GL_UNIFORM_BUFFER, MULTI_DRAW_UNIFORM_LOCATION, multi_draw_ubo);
-				GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, multi_draw_ubo, MULTI_DRAW_MAX_DRAWS * sizeof(MultiDrawData), nullptr, GL_STREAM_DRAW, "Multi-draw UBO");
-			} else {
-				glBindBufferBase(GL_UNIFORM_BUFFER, MULTI_DRAW_UNIFORM_LOCATION, multi_draw_ubo);
-			}
 			bound = true;
 		}
 
@@ -2448,9 +2467,7 @@ void RasterizerSceneGLES3::_render_shadow_multi_draws(uint64_t p_spec_constants,
 
 		for (uint32_t from = 0; from < batch.elements.size(); from += MULTI_DRAW_MAX_DRAWS) {
 			const uint32_t count = MIN(MULTI_DRAW_MAX_DRAWS, batch.elements.size() - from);
-			// Orphan the buffer so the upload does not wait for the draws that read the last one.
-			glBufferData(GL_UNIFORM_BUFFER, MULTI_DRAW_MAX_DRAWS * sizeof(MultiDrawData), nullptr, GL_STREAM_DRAW);
-			glBufferSubData(GL_UNIFORM_BUFFER, 0, count * sizeof(MultiDrawData), batch.draws.ptr() + from);
+			_bind_multi_draw_buffer(batch.draws.ptr() + from, count);
 			glMultiDrawElementsWEBGL(GL_TRIANGLES, batch.counts.ptr() + from, GL_UNSIGNED_INT, batch.offsets.ptr() + from, count);
 			if (p_render_info) {
 				p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
@@ -5635,8 +5652,10 @@ RasterizerSceneGLES3::~RasterizerSceneGLES3() {
 	memdelete_arr(sky_globals.last_frame_directional_lights);
 
 	// UBOs
-	if (multi_draw_ubo != 0) {
-		GLES3::Utilities::get_singleton()->buffer_free_data(multi_draw_ubo);
+	for (const MultiDrawBuffer &buffer : multi_draw_buffers) {
+		if (buffer.ubo != 0) {
+			GLES3::Utilities::get_singleton()->buffer_free_data(buffer.ubo);
+		}
 	}
 	if (scene_state.ubo_buffer != 0) {
 		GLES3::Utilities::get_singleton()->buffer_free_data(scene_state.ubo_buffer);

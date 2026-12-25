@@ -848,7 +848,16 @@ private:
 
 	// One batch per vertex stream and cull mode.
 	MultiDrawBatch multi_draw_batches[GLES3::MultiDrawArena::STREAM_MAX * 3];
-	GLuint multi_draw_ubo = 0;
+	// The buffers of the last uploads and what each holds. A still scene draws the same batches every frame (one per split
+	// of a directional light, each sorted its own way), so it uploads nothing.
+	struct MultiDrawBuffer {
+		GLuint ubo = 0;
+		LocalVector<MultiDrawData> contents;
+	};
+	MultiDrawBuffer multi_draw_buffers[16];
+	uint32_t multi_draw_next_buffer = 0;
+
+	void _bind_multi_draw_buffer(const MultiDrawData *p_draws, uint32_t p_count);
 
 	RSE::CullMode _get_surface_cull_mode(const GeometryInstanceSurface *p_surf, const GLES3::SceneShaderData *p_shader, bool p_force_double_sided, bool p_reverse_cull) const;
 	void _collect_shadow_multi_draws(const RenderDataGLES3 *p_render_data, bool p_reverse_cull);
