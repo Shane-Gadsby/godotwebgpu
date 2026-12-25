@@ -3854,6 +3854,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 						spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_AREA;
 						spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_DIRECTIONAL;
 						spec_constants |= SceneShaderGLES3::DISABLE_LIGHTMAP;
+						spec_constants |= SceneShaderGLES3::DISABLE_REFLECTION_PROBE;
 					} else {
 						if (inst->omni_light_gl_cache.is_empty()) {
 							spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_OMNI;
@@ -4154,7 +4155,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 			// Pass in reflection probe data
 			if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
-				if (pass == 0 && inst->reflection_probe_rid_cache.size() > 0) {
+				if (pass == 0 && !(spec_constants & SceneShaderGLES3::DISABLE_REFLECTION_PROBE) && inst->reflection_probe_rid_cache.size() > 0) {
 					GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
 
 					// Setup first probe.
@@ -4193,8 +4194,6 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 						glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 9);
 						glBindTexture(GL_TEXTURE_CUBE_MAP, light_storage->reflection_probe_instance_get_texture(inst->reflection_probe_rid_cache[1]));
-
-						spec_constants |= SceneShaderGLES3::SECOND_REFLECTION_PROBE;
 					}
 				}
 
