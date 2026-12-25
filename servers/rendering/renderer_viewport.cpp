@@ -801,6 +801,11 @@ void RendererViewport::_draw_3d(Viewport *p_viewport) {
 }
 
 void RendererViewport::_draw_viewport(Viewport *p_viewport) {
+	RSG::rasterizer->set_draws_repeat(p_viewport->clear_mode == RSE::VIEWPORT_CLEAR_ALWAYS && p_viewport->update_mode != RSE::VIEWPORT_UPDATE_ONCE);
+	struct DrawsRepeatEnd {
+		~DrawsRepeatEnd() { RSG::rasterizer->set_draws_repeat(false); }
+	} draws_repeat_end;
+
 	// The dynamic 3D resolution controller reads this viewport's GPU time from the same timestamps.
 	const bool measure_render_time = p_viewport->measure_render_time || _dynamic_scale_active(p_viewport);
 	if (measure_render_time) {

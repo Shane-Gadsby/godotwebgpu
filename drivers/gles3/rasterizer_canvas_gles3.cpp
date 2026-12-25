@@ -782,7 +782,13 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 			}
 		}
 
-		bool success = material_storage->shaders.canvas_shader.version_bind_shader(shader_version, variant, specialization);
+		// A program that is still compiling: a finished one for the same vertex format and no more features stands in.
+		const ShaderGLES3::Fallback fallback = {
+			CanvasShaderGLES3::USE_NINEPATCH | CanvasShaderGLES3::USE_PRIMITIVE | CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_INSTANCING | CanvasShaderGLES3::USE_RGBA_SHADOWS,
+			CanvasShaderGLES3::USE_AMBIENT_OCCLUSION | CanvasShaderGLES3::USE_CONTACT_SHADOWS,
+			CanvasShaderGLES3::DISABLE_LIGHTING,
+		};
+		bool success = material_storage->shaders.canvas_shader.version_bind_or_hold(shader_version, variant, specialization, &fallback);
 		if (!success) {
 			continue;
 		}

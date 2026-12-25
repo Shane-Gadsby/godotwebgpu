@@ -56,6 +56,10 @@ STATE_VARIANTS=1 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd we
 # Only the programs a pass binds are built (task 852): no draw is without its program, and without the warm-up no program is
 # linked that no draw uses. Counts only:
 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off,on --runs 1 --expect-only-bound
+# No draw waits on a compile after the first frame, and a new shader's programs start when its code is set (task 853). Counts
+# only; the second needs the fixture's late shader:
+OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off,on --runs 1 --expect-no-wait
+LATE_SHADER=1 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off --runs 1 --expect-compile-ahead
 
 # Shadow defaults of the Compatibility renderer on the web (board task 863): exports a shadowed scene with a WebGL 2
 # template (defaults, hand-set values, .web overrides) and reads atlas sizes and the PCF filter from the page's GL calls.
