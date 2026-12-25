@@ -40,8 +40,17 @@
 class CssStyleSheet : public Resource {
 	GDCLASS(CssStyleSheet, Resource);
 
+	// One parse of one text. The sheets that views make from text (<style>, add_stylesheet_string(), a sandboxed .css file) share it
+	// while they have the same text and caps and were never edited (task 923): an edit parses into a block of the sheet's own.
+	struct Parsed : public RefCounted {
+		HtmlUI::CssStyleSheetData data;
+		uint32_t shared_hash = 0;
+		bool shared = false; // listed where other sheets find it: nothing may write to `data`
+		~Parsed();
+	};
 	String source;
-	mutable HtmlUI::CssStyleSheetData data;
+	mutable Ref<Parsed> parsed;
+	Ref<Parsed> retired; // the shared parse this sheet stopped using: a view's style engine may point into it until the view hands its sheets over again
 	mutable bool data_valid = false;
 	bool has_limits = false; // Set by the view that made the sheet (<style>, add_stylesheet_string()): its caps, not the project's.
 	HtmlUI::Limits limits;
@@ -49,6 +58,7 @@ class CssStyleSheet : public Resource {
 
 	bool keep_previous = true; // a parse keeps the rules it replaces, for the views that restyle only what the changed rules reach (task 688)
 	void _parse() const;
+	Ref<Parsed> _own_parse() const;
 
 protected:
 	static void _bind_methods();
@@ -63,6 +73,8 @@ public:
 	String get_source() const { return source; }
 	static uint64_t get_parse_count_for_test(); // every parse of any sheet so far (tests count the ones an edit causes)
 
+	// A view's second sheet with the same text takes a parse of its own: what is looked up by the parse (the styles inspector, an edit) tells them apart.
+	void unshare();
 	// The parsed sheet. The reference stays valid until the source changes (the engine is told through `changed`).
 	const HtmlUI::CssStyleSheetData &get_data() const;
 	PackedStringArray get_errors() const;

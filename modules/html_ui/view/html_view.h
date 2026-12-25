@@ -836,7 +836,7 @@ private:
 
 	// ---- Tooling (view/html_view_tooling.cpp) ----
 	struct SheetOrigin {
-		const HtmlUI::CssStyleSheetData *data = nullptr;
+		Ref<CssStyleSheet> sheet; // what was parsed (an edit can move its get_data())
 		String file; // the .css file, or the document for a <style> element
 		HtmlUI::NodeId style_node = HtmlUI::INVALID_NODE; // the <style> element, for a sheet made from one
 		int text_offset = -1; // where that element's text starts in html_source (-1: not known)
@@ -954,6 +954,7 @@ private:
 	void _connect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _collect_document_sheets();
+	void _keep_sheet_apart(const Ref<CssStyleSheet> &p_sheet);
 	void _rebuild_sheet_entries();
 	// view/html_view_sheet_edits.cpp: an edit of a sheet's text or of a theme value, without the whole page restyled.
 	bool _update_sheets_incrementally();

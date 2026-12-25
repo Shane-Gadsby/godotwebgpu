@@ -608,6 +608,8 @@ struct CssStyleSheetData {
 	uint8_t ua_source = 0;
 	String get_source() const { return ua_source ? css_user_agent_source(ua_source == 2) : source; }
 	String source_path; // res:// path, or "" for inline <style>.
+	// Parsed once for every sheet with this text (view/css_style_sheet.cpp): the style engine may index it for several views.
+	bool shared_text = false;
 	Vector<CssRule> rules;
 	Vector<int> top_level;
 	Vector<String> errors; // "line:col: message", for the editor.
