@@ -43,7 +43,7 @@
 			<param index="1" name="style" type="String" default="&quot;medium&quot;" />
 			<param index="2" name="locale" type="String" default="&quot;&quot;" />
 			<description>
-				Writes a time stamp in the local time zone. [param style] is [code]"short"[/code] ([code]12/12/2026[/code], [code]12.12.2026[/code], [code]2026/12/12[/code]), [code]"medium"[/code] ([code]12 Dec 2026[/code]), [code]"long"[/code], [code]"iso"[/code], [code]"time"[/code] or [code]"datetime"[/code]. Month names, [code]AM[/code] and [code]PM[/code] are looked up in the translation catalog (message contexts [code]month[/code] and [code]time[/code]), so a project translates them like any other text. In a binding, call it as [code]format_date(stamp, "long")[/code].
+				Writes a time stamp in the local time zone. [param unix_time] is in seconds, unlike the other times of the HTML UI, which are milliseconds: Unix time counts seconds, so the value of [method Time.get_unix_time_from_system] or [method FileAccess.get_modified_time] goes in as it is. [param style] is [code]"short"[/code] ([code]12/12/2026[/code], [code]12.12.2026[/code], [code]2026/12/12[/code]), [code]"medium"[/code] ([code]12 Dec 2026[/code]), [code]"long"[/code], [code]"iso"[/code], [code]"time"[/code] or [code]"datetime"[/code]. Month names, [code]AM[/code] and [code]PM[/code] are looked up in the translation catalog (message contexts [code]month[/code] and [code]time[/code]), so a project translates them like any other text. In a binding, call it as [code]format_date(stamp, "long")[/code].
 			</description>
 		</method>
 		<method name="format_number" qualifiers="const">

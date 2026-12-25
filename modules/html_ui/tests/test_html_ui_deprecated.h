@@ -32,14 +32,25 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/input/input_map.h"
+#include "core/io/file_access.h"
+#include "core/io/resource_loader.h"
 #include "core/object/message_queue.h"
+#include "scene/2d/node_2d.h"
+#include "scene/animation/canvas_item_motion.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
+#include "scene/resources/packed_scene.h"
 #include "tests/test_macros.h"
+#include "tests/test_utils.h"
 
 #include "modules/html_ui/tests/test_html_ui_api_sharp_edges.h"
 #include "modules/html_ui/view/html_deprecation.h"
 #include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_input_glyphs.h"
 #include "modules/html_ui/view/html_model.h"
 #include "modules/html_ui/view/html_sound_theme.h"
+#include "modules/html_ui/view/html_ui_singleton.h"
 #include "modules/html_ui/view/html_ui_tester.h"
 #include "modules/html_ui/view/html_view.h"
 #include "modules/html_ui/view/lottie_texture.h"
@@ -250,7 +261,8 @@ TEST_CASE("[HtmlUI][Deprecated] script times are milliseconds") {
 	memdelete(view);
 }
 
-TEST_CASE("[HtmlUI][Deprecated] old property names still set the value, as a scene saved with them does") {
+#ifndef DISABLE_DEPRECATED
+TEST_CASE("[HtmlUI][Deprecated] old property names still set the value, as a script using them does") {
 	HtmlView *view = make_view("<p>x</p>");
 	reset_deprecation_warnings();
 	Printed printed;
@@ -271,8 +283,47 @@ TEST_CASE("[HtmlUI][Deprecated] old property names still set the value, as a sce
 	CHECK(valid);
 	CHECK(float(lottie->get("playback_rate")) == 3.0f);
 	CHECK(printed.count("LottieTexture.set_speed() is deprecated") == 1);
+	CHECK(float(lottie->get("speed")) == 3.0f);
+	CHECK_FALSE(bool(view->get("content_minimum_size")));
+	// Not properties, so nothing saves them again (and doctool keeps their methods).
+	List<PropertyInfo> properties;
+	view->get_property_list(&properties);
+	lottie->get_property_list(&properties);
+	for (const PropertyInfo &property : properties) {
+		CHECK(property.name != "content_minimum_size");
+		CHECK(property.name != "speed");
+	}
 	memdelete(view);
 }
+
+TEST_CASE("[HtmlUI][Deprecated] a scene saved with the old property names loads") {
+	const String path = TestUtils::get_temp_path(itos(OS::get_singleton()->get_process_id()) + "_html_old_names.tscn");
+	{
+		Ref<FileAccess> file = FileAccess::open(path, FileAccess::WRITE);
+		REQUIRE(file.is_valid());
+		file->store_string("[gd_scene format=3]\n\n"
+						   "[sub_resource type=\"LottieTexture\" id=\"lottie\"]\n"
+						   "speed = 3.0\n\n"
+						   "[node name=\"View\" type=\"HtmlView\"]\n"
+						   "content_minimum_size = false\n"
+						   "metadata/lottie = SubResource(\"lottie\")\n");
+	}
+	reset_deprecation_warnings();
+	Printed printed;
+	Ref<PackedScene> scene = ResourceLoader::load(path, "PackedScene", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	REQUIRE(scene.is_valid());
+	::Node *node = scene->instantiate();
+	HtmlView *view = Object::cast_to<HtmlView>(node);
+	REQUIRE(view != nullptr);
+	CHECK_FALSE(bool(view->get("fit_content")));
+	Ref<LottieTexture> lottie = view->get_meta("lottie");
+	REQUIRE(lottie.is_valid());
+	CHECK(float(lottie->get("playback_rate")) == 3.0f);
+	CHECK(printed.count("HtmlView.set_content_minimum_size() is deprecated") == 1);
+	CHECK(printed.count("LottieTexture.set_speed() is deprecated") == 1);
+	memdelete(node);
+}
+#endif // DISABLE_DEPRECATED
 
 TEST_CASE("[HtmlUI][Deprecated] a bind:for row that script removes: the list can still change") {
 	HtmlView *view = make_view("<ul id=l><template bind:for=\"item in items\"><li bind:text=\"item\"></li></template></ul>");
@@ -331,6 +382,91 @@ TEST_CASE("[HtmlUI][Deprecated] remove() detaches: the element can be put back, 
 	MessageQueue::get_singleton()->flush();
 	CHECK_FALSE(view->get_dom().is_alive(made_node));
 	memdelete(view);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][Deprecated] input glyphs take the HtmlUI enums, and the old strings warn once") {
+	const StringName action = "html_ui_glyph_enum_test";
+	InputMap::get_singleton()->add_action(action);
+	Ref<InputEventJoypadButton> button;
+	button.instantiate();
+	button->set_button_index(JoyButton::A);
+	InputMap::get_singleton()->action_add_event(action, button);
+	Ref<HtmlInputGlyphs> glyphs;
+	glyphs.instantiate();
+
+	reset_deprecation_warnings();
+	{
+		Printed printed;
+		const Dictionary shown = glyphs->call("describe_action", action, HtmlUIBind::HtmlUI::INPUT_DEVICE_GAMEPAD, HtmlUIBind::HtmlUI::GAMEPAD_FAMILY_PLAYSTATION);
+		CHECK(String(shown.get("label", "")) == "Cross");
+		const Array all = glyphs->call("describe_bindings", action, HtmlUIBind::HtmlUI::INPUT_DEVICE_GAMEPAD, HtmlUIBind::HtmlUI::GAMEPAD_FAMILY_SWITCH);
+		REQUIRE(all.size() == 1);
+		CHECK(String(Dictionary(all[0]).get("family", "")) == "switch");
+		CHECK(printed.warnings.is_empty());
+		CHECK(printed.errors.is_empty());
+	}
+	for (const char *method : { "describe_action", "describe_bindings" }) {
+		Printed printed;
+		const Variant first = glyphs->call(method, action, "gamepad", "playstation");
+		glyphs->call(method, action, "gamepad", "playstation");
+		CHECK(first.get_type() != Variant::NIL);
+		CHECK(printed.count(String("HtmlInputGlyphs.") + method + "() with a String device or family is deprecated") == 1);
+	}
+	{
+		Printed printed;
+		CHECK(Dictionary(glyphs->call("describe_action", action, 7, 0)).is_empty());
+		CHECK(Array(glyphs->call("describe_bindings", action, 0, 9)).is_empty());
+		CHECK(printed.errors.size() == 2);
+	}
+	InputMap::get_singleton()->erase_action(action);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][Deprecated] Node2D and Control motion times are milliseconds") {
+	Node2D *node = memnew(Node2D);
+	SceneTree::get_singleton()->get_root()->add_child(node);
+	Dictionary options;
+	options["duration"] = 200; // Only an option all three calls take.
+	Dictionary linear = options.duplicate();
+	linear["easing"] = "linear";
+	{
+		Printed printed;
+		Ref<CanvasItemMotion> motion = node->translate_to(Vector2(100, 0), linear);
+		REQUIRE(motion.is_valid());
+		CanvasItemMotion::process_all(0.1);
+		CHECK(motion->get_progress() == doctest::Approx(0.5));
+		motion->cancel();
+		motion = node->play_effect("bounce", options);
+		REQUIRE(motion.is_valid());
+		CanvasItemMotion::process_all(0.1);
+		CHECK(motion->get_progress() == doctest::Approx(0.5));
+		motion->cancel();
+		CHECK(printed.warnings.is_empty());
+	}
+	{
+		// A number that looks like seconds says so, from each of the three calls.
+		Printed printed;
+		options["duration"] = 0.5;
+		node->translate_to(Vector2(100, 0), options)->cancel();
+		node->play_effect("bounce", options)->cancel();
+		Node2D *burst = node->burst("sparkle", options);
+		CHECK(printed.count("translate_to(): duration is 0.5 ms") == 1);
+		CHECK(printed.count("play_effect(): duration is 0.5 ms") == 1);
+		CHECK(printed.count("burst(): duration is 0.5 ms") == 1);
+		if (burst) {
+			memdelete(burst);
+		}
+	}
+	{
+		options["duration"] = 200;
+		Node2D *burst = node->burst("sparkle", options);
+		REQUIRE(burst);
+		const ObjectID id = burst->get_instance_id();
+		for (int i = 0; i < 10; i++) {
+			SceneTree::get_singleton()->process(0.1);
+		}
+		CHECK_FALSE(ObjectDB::get_instance(id));
+	}
+	memdelete(node);
 }
 
 } // namespace TestHtmlUIDeprecated

@@ -3802,5 +3802,4 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "model_history_cap", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_model_history_cap", "get_model_history_cap");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "debug_draw", PROPERTY_HINT_ENUM, "None,Overdraw,Paint Flash", PROPERTY_USAGE_NONE), "set_debug_draw", "get_debug_draw");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "raster_scale", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_raster_scale", "get_raster_scale");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "content_minimum_size", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_content_minimum_size", "get_content_minimum_size");
 }

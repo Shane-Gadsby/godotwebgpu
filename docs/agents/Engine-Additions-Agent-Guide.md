@@ -27,7 +27,9 @@ instead of writing the same thing by hand: each one replaces a few dozen lines o
    They go on by themselves. `await handle.finished` ends with `true` when it completed and `false` when it was cancelled,
    replaced or its node went away. `finished` never fires in the frame it starts, so awaiting at once is safe. Check
    `is_running()` before awaiting a handle you kept: the signal fires once.
-3. **Times are seconds, or a string** such as `"500ms"`. Easing names are CSS ones (`"ease-in-out"`, `"cubic-bezier(0.2, 0, 0, 1)"`)
+3. **`translate_to()`, `play_effect()` and `burst()` take milliseconds** (`duration`, `delay`, `stagger`), as the HTML UI does.
+   Every other time here (`FloatingText`, `transition_to_scene`, camera `shake`, `hit_stop`) is seconds. A string with a unit,
+   such as `"500ms"` or `"0.5s"`, works for both, except `shake` and `hit_stop`, which take numbers. Easing names are CSS ones (`"ease-in-out"`, `"cubic-bezier(0.2, 0, 0, 1)"`)
    or Tween transitions (`"ease-out-back"`, `"ease-in-quad"`), a `Curve` or a `Callable`.
 4. **Less motion is honoured for you.** If the player asked the OS for less motion, things arrive in the next frame without
    flying, `FloatingText` shows nothing, `burst()` returns `null`, camera `shake()` does nothing, and `transition_to_scene`
@@ -92,12 +94,12 @@ func run() -> void:
 	# CanvasItemMotion: translate_to returns a handle you can await.
 	var coin := Node2D.new()
 	root.add_child(coin)
-	var motion: CanvasItemMotion = coin.translate_to(Vector2(200, 100), { "duration": 0.1 })
+	var motion: CanvasItemMotion = coin.translate_to(Vector2(200, 100), { "duration": 100 })
 	var completed: bool = await motion.finished
 	check(completed and coin.global_position.is_equal_approx(Vector2(200, 100)), "translate_to arrives and finished(true) is emitted (%s)" % coin.global_position)
 	CanvasItemMotion.register_effect("wobble", func(t, strength, _direction): return { "rotation": sin(t * TAU * 3) * 0.2 * strength * (1 - t) })
 	check("wobble" in CanvasItemMotion.get_effect_names() and "bounce" in CanvasItemMotion.get_effect_names(), "register_effect adds to get_effect_names()")
-	var effect := coin.play_effect("wobble", { "duration": 0.1 })
+	var effect := coin.play_effect("wobble", { "duration": 100 })
 	check(await effect.finished and coin.rotation == 0.0, "an effect only changes the drawing and leaves the node undisplaced")
 
 	# Walk2D: a straight line at a speed (a grid or the navigation map when there is one).
@@ -176,7 +178,7 @@ func run() -> void:
 	first.name = "First"
 	root.add_child(first)
 	current_scene = first
-	var transition: SceneTransition = transition_to_scene(make_scene("Second"), { "effect": "fade", "duration": 0.05 })
+	var transition: SceneTransition = transition_to_scene(make_scene("Second"), { "effect": "fade", "duration": 50 })
 	var changed: bool = await transition.finished
 	check(changed and current_scene != null and current_scene.name == "Second", "transition_to_scene swaps the scene behind a cover")
 	check(transition.get_phase() == SceneTransition.PHASE_DONE and not transition.is_running(), "the transition is over")
@@ -257,7 +259,7 @@ func _ready() -> void:
 	await $Apple.translate_to($HUD/Bag, { "clone": true, "arc": 60, "scale": 0.5 }).finished
 	$HUD/Bag.play_effect("bounce")
 	# Ten coins to the counter, one per 50 ms, each straying up to 40 px.
-	$Chest.translate_to($HUD/Coins, { "count": 10, "stagger": 0.05, "spread": 40, "on_land": func(i): print("coin ", i) })
+	$Chest.translate_to($HUD/Coins, { "count": 10, "stagger": 50, "spread": 40, "on_land": func(i): print("coin ", i) })
 	$Chest.burst("coins", { "count": 40 })
 	# Impact weight.
 	get_tree().hit_stop()
@@ -266,7 +268,7 @@ func _ready() -> void:
 ```
 
 - `translate_to(target, options)`: `target` is a `CanvasItem` (middle of a `Control`, origin of a `Node2D`), a `Node3D` as the
-  camera sees it, an `HtmlElement` or a `Vector2`. Options: `duration` (0.5), `delay`, `easing` (`"ease-in-out"`), `arc` (pixels,
+  camera sees it, an `HtmlElement` or a `Vector2`. Options: `duration` (500 ms), `delay`, `easing` (`"ease-in-out"`), `arc` (pixels,
   positive bends up), `scale`, `rotation`, `opacity` (what it changed to on arrival, relative), `from`, `clone` (a picture
   flies above everything and takes no input), `count` (up to 256), `stagger`, `spread`, `on_land` (called with each copy's number).
   A moving target is followed; a freed one is where it last was. A `Control` in a `Container` moves by its offset transform.
@@ -280,9 +282,10 @@ func _ready() -> void:
 - `HtmlElement.follow(target, options)` keeps a page element on a node (name tags, health bars): `offset`, `anchor`
   (default `"bottom"`), `edge` (`"hide"` or `"stay"`), `margin` (8), and in 3D `full_size_distance` and `hidden_by`. CSS can read
   `data-follow` (`shown`, `edge`, `hidden`) and `--follow-angle`. Details are in the HTML UI guide.
-- `Camera2D.shake(strength = 8.0, duration = 0.4)` pixels; `Camera3D.shake(strength = 1.0, duration = 0.4)` degrees. Knocks add up
+- `Camera2D.shake(strength = 8.0, duration = 400)` pixels; `Camera3D.shake(strength = 1.0, duration = 400)` degrees, the duration in
+  milliseconds (or `"0.4s"`). Knocks add up
   to at most twice the strongest, and no camera property changes. The player scales it with `PlayerSettings` `video/camera_shake`.
-- `get_tree().hit_stop(duration = 0.08, time_scale = 0.05)`: real seconds. `Engine.time_scale` is untouched; sound, HTML pages
+- `get_tree().hit_stop(duration = 80, time_scale = 0.05)`: real milliseconds (or `"0.08s"`). `Engine.time_scale` is untouched; sound, HTML pages
   and timers or tweens that ignore the time scale go on.
 - A motion stands still while its node cannot process (a paused game). Control it with `pause()`, `resume()`, `finish()`
   (jumps to the end, `finished(true)`), `cancel()` (puts it back, `finished(false)`), `get_progress()`.
@@ -317,13 +320,13 @@ func serve(customer: Node2D, register: Node2D, grid: AStarGrid2D) -> void:
 
 `FloatingText.pop(text, at, options)`: `at` is a `Vector2` or `Vector3` in the world, a `CanvasItem`, a `Node3D` or an
 `HtmlElement`. Options: `style`, `color`, `font`, `font_size` (24), `outline_color`, `outline_size` (6), `motion`
-(`"rise"` default, `"pop"`, `"fall"`, `"still"`), `duration` (0.9 s), `distance` (48 px), `offset`. `set_style(name, options)` keeps a set
+(`"rise"` default, `"pop"`, `"fall"`, `"still"`), `duration` (900 ms), `distance` (48 px), `offset`. `set_style(name, options)` keeps a set
 under a name; `clear()` removes everything showing. Words at the same place stack. One node above the UI draws all of them.
 
 ## Scene transitions
 
 `get_tree().transition_to_scene(scene, options)`: `scene` is a path or a `PackedScene`. Options: `effect` (`"fade"`, `"wipe"`,
-`"circle"`), `duration` (0.3), `uncover_duration`, `easing`, `color` (black), `direction` (wipe), `center` (a window position or a
+`"circle"`), `duration` (300 ms), `uncover_duration`, `easing`, `color` (black), `direction` (wipe), `center` (a window position or a
 node, for the circle), `shader` (a `Shader` or `ShaderMaterial` with a `progress` uniform from 0 to 1), `show_progress`,
 `unpause`. A path loads in the background while the screen is covered; input is blocked until uncovered; it runs in real time
 while paused. If loading fails the old scene is uncovered and `finished(false)`. The handle has `covered`, `uncovering`,

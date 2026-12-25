@@ -53,7 +53,7 @@ func _ready() -> void:
 	var watcher := Node.new()
 	watcher.set_script(load("res://watcher.gd"))
 	get_tree().root.add_child.call_deferred(watcher)
-	watcher.start.call_deferred(get_tree().transition_to_scene("res://scenes/game.tscn", {"effect": "fade", "duration": 0.1, "unpause": true}))
+	watcher.start.call_deferred(get_tree().transition_to_scene("res://scenes/game.tscn", {"effect": "fade", "duration": 100, "unpause": true}))
 	var jitter := int(OS.get_environment("JITTER_MS"))
 	if jitter > 0:
 		OS.delay_msec(jitter)
