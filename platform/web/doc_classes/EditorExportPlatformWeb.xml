@@ -24,6 +24,16 @@
 		<member name="custom_template/webgl_release" type="String" setter="" getter="">
 			File path to the custom export template of the WebGL 2 build, used for release builds, when [member variant/renderer] is [b]WebGPU with WebGL 2 fallback[/b]. If left empty, the default [code]web_webgl[/code] template is used.
 		</member>
+		<member name="html/canvas_max_pixel_ratio" type="float" setter="" getter="">
+			The most canvas pixels for each CSS pixel. A screen with a higher device pixel ratio (a phone at [code]3[/code], for example) shows the smaller picture stretched, which costs less to draw and looks a little softer.
+			[code]-1[/code] (default) is automatic: [code]2[/code] when the game runs on WebGL 2, no limit on WebGPU. [code]0[/code] is no limit.
+			Only applies while the canvas follows the browser window: with [member html/canvas_resize_policy] set to [b]Adaptive[/b], or in fullscreen. [method DisplayServer.screen_get_scale] returns the ratio in use.
+		</member>
+		<member name="html/canvas_max_pixels" type="int" setter="" getter="">
+			The most pixels in the canvas. A larger window (a 4K screen, for example) shows the picture stretched.
+			[code]-1[/code] (default) is automatic: [code]2073600[/code] (as many as 1920×1080) when the game runs on WebGL 2, no limit on WebGPU. [code]0[/code] is no limit.
+			Applies in the same cases as [member html/canvas_max_pixel_ratio], and also when [member ProjectSettings.display/window/dpi/allow_hidpi] is [code]false[/code].
+		</member>
 		<member name="html/canvas_resize_policy" type="int" setter="" getter="">
 			Determines how the canvas should be resized by Godot.
 			- [b]None:[/b] The canvas is not automatically resized.

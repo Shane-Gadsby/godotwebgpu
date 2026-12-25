@@ -458,6 +458,11 @@ webgpu_tests/web_present/run.sh <webgl template zip> <work dir> [editor]
 # with the setting off draws every frame; real-GPU Chrome, hidden display (~1 min).
 webgpu_tests/web_idle_frames/run.sh <webgl template zip> <work dir> [editor]
 
+# The size of the web canvas (task 832): the html/canvas_max_pixel_ratio and canvas_max_pixels ceilings at device pixel ratios 2 and 3, no
+# DOM reads on a steady frame, one reallocation per resize, ratio changes, a script resizing the canvas, fullscreen; real-GPU Chrome, hidden
+# display (~1 min). --counts-only prints the numbers for a template without the change.
+webgpu_tests/web_canvas_size/run.sh <webgl template zip> <work dir> [editor]
+
 # The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
 # equal to a private index:
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*[NewView]*"

@@ -246,6 +246,8 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
 		args.push_back(flags[i]);
 	}
 	config["canvasResizePolicy"] = p_preset->get("html/canvas_resize_policy");
+	config["canvasMaxPixelRatio"] = p_preset->get("html/canvas_max_pixel_ratio");
+	config["canvasMaxPixels"] = p_preset->get("html/canvas_max_pixels");
 	config["experimentalVK"] = p_preset->get("html/experimental_virtual_keyboard");
 	config["focusCanvas"] = p_preset->get("html/focus_canvas_on_start");
 	// In the order of the option's enum hint.
@@ -639,6 +641,9 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) 
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "html/custom_html_shell", PROPERTY_HINT_FILE, "*.html"), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "html/head_include", PROPERTY_HINT_MULTILINE_TEXT, "monospace,no_wrap"), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "html/canvas_resize_policy", PROPERTY_HINT_ENUM, "None,Project,Adaptive"), 2));
+	// -1 is automatic: the ceilings of the renderer the browser ends up running (none for WebGPU).
+	r_options->push_back(ExportOption(PropertyInfo(Variant::FLOAT, "html/canvas_max_pixel_ratio", PROPERTY_HINT_RANGE, "-1,4,0.01,or_greater"), -1.0));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "html/canvas_max_pixels", PROPERTY_HINT_RANGE, "-1,8294400,1,or_greater,suffix:px"), -1));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "html/focus_canvas_on_start"), true));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "html/power_preference", PROPERTY_HINT_ENUM, "High Performance,Low Power,Default"), 0));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "html/fullscreen_on_first_tap"), true));

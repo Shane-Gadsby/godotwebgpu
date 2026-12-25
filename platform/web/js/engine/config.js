@@ -118,6 +118,24 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		 */
 		canvasResizePolicy: 2,
 		/**
+		 * The most canvas pixels per CSS pixel while the canvas follows the window (:js:attr:`canvasResizePolicy` ``2``,
+		 * or fullscreen). ``0`` means no limit, ``-1`` the renderer's default: ``2`` with WebGL 2, no limit with WebGPU.
+		 *
+		 * @memberof EngineConfig
+		 * @type {number}
+		 * @default
+		 */
+		canvasMaxPixelRatio: 0,
+		/**
+		 * The most pixels in a canvas that follows the window. ``0`` means no limit, ``-1`` the renderer's default:
+		 * ``2073600`` (1920x1080) with WebGL 2, no limit with WebGPU.
+		 *
+		 * @memberof EngineConfig
+		 * @type {number}
+		 * @default
+		 */
+		canvasMaxPixels: 0,
+		/**
 		 * The arguments to be passed as command line arguments on startup.
 		 *
 		 * See :ref:`command line tutorial <doc_command_line_tutorial>`.
@@ -565,6 +583,8 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		this.texturePacks = parse('texturePacks', this.texturePacks);
 		this.locale = parse('locale', this.locale);
 		this.canvasResizePolicy = parse('canvasResizePolicy', this.canvasResizePolicy);
+		this.canvasMaxPixelRatio = parse('canvasMaxPixelRatio', this.canvasMaxPixelRatio);
+		this.canvasMaxPixels = parse('canvasMaxPixels', this.canvasMaxPixels);
 		this.persistentPaths = parse('persistentPaths', this.persistentPaths);
 		this.experimentalVK = parse('experimentalVK', this.experimentalVK);
 		this.focusCanvas = parse('focusCanvas', this.focusCanvas);
@@ -686,6 +706,8 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 			'pid': this.pid,
 			'canvas': this.canvas,
 			'canvasResizePolicy': this.canvasResizePolicy,
+			'canvasMaxPixelRatio': this.canvasMaxPixelRatio,
+			'canvasMaxPixels': this.canvasMaxPixels,
 			'locale': locale,
 			'virtualKeyboard': this.experimentalVK,
 			'godotPoolSize': this.godotPoolSize,

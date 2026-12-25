@@ -98,7 +98,13 @@ void DisplayServerWeb::_canvas_size_changed() {
 		Size2i window_size = window_get_size();
 		Variant size = Rect2i(Point2i(), window_size); // TODO use window_get_position if implemented.
 		rect_changed_callback.call(size);
-		emscripten_set_canvas_element_size(canvas_id, window_size.x, window_size.y);
+		// Setting a canvas's size, even to the size it has, throws its drawing buffer away and makes a new one. The JS
+		// side has already sized an ordinary canvas, so only one that was transferred elsewhere is still to be resized.
+		int canvas_width = 0;
+		int canvas_height = 0;
+		if (emscripten_get_canvas_element_size(canvas_id, &canvas_width, &canvas_height) != EMSCRIPTEN_RESULT_SUCCESS || canvas_width != window_size.x || canvas_height != window_size.y) {
+			emscripten_set_canvas_element_size(canvas_id, window_size.x, window_size.y);
+		}
 #ifdef WEBGPU_ENABLED
 		// Also update the rendering context surface so the swap chain resizes correctly.
 #ifdef THREADS_ENABLED
@@ -1207,7 +1213,7 @@ DisplayServerWeb::DisplayServerWeb(const String &p_rendering_driver, DisplayServ
 	godot_js_config_canvas_id_get(canvas_id, 256);
 
 	// Handle contextmenu, webglcontextlost
-	godot_js_display_setup_canvas(p_resolution.x, p_resolution.y, (p_window_mode == DisplayServerEnums::WINDOW_MODE_FULLSCREEN || p_window_mode == DisplayServerEnums::WINDOW_MODE_EXCLUSIVE_FULLSCREEN), OS::get_singleton()->is_hidpi_allowed() ? 1 : 0);
+	godot_js_display_setup_canvas(p_resolution.x, p_resolution.y, (p_window_mode == DisplayServerEnums::WINDOW_MODE_FULLSCREEN || p_window_mode == DisplayServerEnums::WINDOW_MODE_EXCLUSIVE_FULLSCREEN), OS::get_singleton()->is_hidpi_allowed() ? 1 : 0, p_rendering_driver == "webgpu" ? 1 : 0);
 
 	// Check if it's windows.
 	swap_cancel_ok = godot_js_display_is_swap_ok_cancel() == 1;
