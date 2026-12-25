@@ -33,6 +33,7 @@
 #ifdef GLES3_ENABLED
 
 #include "drivers/gles3/shaders/effects/glow.glsl.gen.h"
+#include "servers/rendering/rendering_server_enums.h"
 
 namespace GLES3 {
 
@@ -52,16 +53,29 @@ private:
 	float glow_hdr_bleed_threshold = 1.0;
 	float glow_hdr_bleed_scale = 2.0;
 	float glow_hdr_luminance_cap = 12.0;
+	float glow_strength = 1.0;
+	// Weight of each level, as Environment.glow_levels. Level 0 is quarter resolution, as in the Mobile renderer, and
+	// each next one half again.
+	float glow_levels[RSE::MAX_GLOW_LEVELS] = {};
 
 	// Use for full-screen effects. Slightly more efficient than screen_quad as this eliminates pixel overdraw along the diagonal.
 	GLuint screen_triangle = 0;
 	GLuint screen_triangle_array = 0;
 
 public:
+	// The half resolution buffer the threshold pass draws into, then one for each of Environment.glow_levels.
+	static constexpr int BUFFER_COUNT = RSE::MAX_GLOW_LEVELS + 1;
+
 	struct Level {
 		Size2i size;
 		GLuint color = 0;
 		GLuint fbo = 0;
+	};
+
+	// What the post pass reads: one texture, times scale.
+	struct Result {
+		GLuint color = 0;
+		float scale = 1.0;
 	};
 
 	static Glow *get_singleton();
@@ -76,7 +90,15 @@ public:
 	void set_glow_hdr_bleed_scale(float p_scale) { glow_hdr_bleed_scale = p_scale; }
 	void set_glow_hdr_luminance_cap(float p_cap) { glow_hdr_luminance_cap = p_cap; }
 
-	void process_glow(GLuint p_source_color, Size2i p_size, const Level *p_glow_buffers, uint32_t p_view = 0, bool p_use_multiview = false);
+	void set_glow_strength(float p_strength) { glow_strength = p_strength; }
+	void set_glow_levels(const Vector<float> &p_levels) {
+		for (int i = 0; i < RSE::MAX_GLOW_LEVELS; i++) {
+			glow_levels[i] = i < p_levels.size() ? p_levels[i] : 0.0f;
+		}
+	}
+
+	// p_glow_buffers holds BUFFER_COUNT buffers.
+	Result process_glow(GLuint p_source_color, Size2i p_size, const Level *p_glow_buffers, uint32_t p_view = 0, bool p_use_multiview = false);
 };
 
 } //namespace GLES3

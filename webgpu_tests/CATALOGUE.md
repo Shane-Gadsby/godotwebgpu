@@ -80,6 +80,11 @@ webgpu_tests/doc_xml/run.sh
 # is_ssr_supported() (board task 885). Native GL on a hidden display, ~15 s with the editor built:
 webgpu_tests/compat_ignored_settings/run.sh
 
+# Glow follows its settings in the Compatibility renderer (levels, strength, blend modes, mix, glow map; board task 894).
+# Native GL on a hidden display, ~20 s with the editor built; OUT=<dir> keeps the pictures, METHOD=mobile or forward_plus
+# draws the same ones with Vulkan to compare:
+webgpu_tests/gl_glow/run.sh
+
 # The HTML/CSS language server (--html-language-server) over stdio by a scripted LSP client: every method, bad input, the
 # lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:
 webgpu_tests/html_language_server/run.sh bin/godot.linuxbsd.editor.x86_64

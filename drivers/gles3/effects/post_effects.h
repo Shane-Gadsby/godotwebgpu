@@ -57,6 +57,15 @@ private:
 	Color light_shafts_scale;
 
 public:
+	// The glow the post pass composites: one fetch of color (GLES3::Glow::Result), blended as the Environment says.
+	struct GlowSettings {
+		Glow::Result glow;
+		float intensity = 1.0; // The mix amount in GLOW_BLEND_MODE_MIX.
+		RSE::EnvironmentGlowBlendMode blend_mode = RSE::ENV_GLOW_BLEND_MODE_SCREEN;
+		GLuint map = 0; // 0 for none.
+		float map_strength = 0.0;
+	};
+
 	static PostEffects *get_singleton();
 
 	PostEffects();
@@ -70,7 +79,7 @@ public:
 
 	void post_copy(GLuint p_dest_framebuffer, Size2i p_dest_size, GLuint p_source_color,
 			GLuint p_source_depth, bool p_ssao_enabled, int p_ssao_quality_level, float p_ssao_strength, float p_ssao_radius,
-			Size2i p_source_size, float p_luminance_multiplier, const Glow::Level *p_glow_buffers, float p_glow_intensity,
+			Size2i p_source_size, float p_luminance_multiplier, const GlowSettings *p_glow,
 			float p_srgb_white, uint32_t p_view = 0, bool p_use_multiview = false, uint64_t p_spec_constants = 0, bool p_bilinear_filtering = true);
 };
 
