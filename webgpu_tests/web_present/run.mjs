@@ -38,8 +38,10 @@ const init = (names) => {
 	window.__frames = 0;
 	const raf = window.requestAnimationFrame.bind(window);
 	window.requestAnimationFrame = (cb) => raf((t) => {
-		window.__frames++;
-		cb(t);
+		if (!window.__stopped) {
+			window.__frames++;
+			cb(t);
+		}
 	});
 };
 
@@ -95,11 +97,16 @@ for (const [mode, probes] of Object.entries(PICTURES)) {
 		}
 	}
 	if (flag('mutate')) {
+		// The engine is stopped first, or a mode that draws every frame would paint over the clear.
+		await page.evaluate(() => {
+			window.__stopped = true;
+		});
+		await sleep(100);
 		await page.evaluate(() => {
 			const gl = window.__gl;
 			gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 			gl.disable(gl.SCISSOR_TEST);
-			gl.clearColor(0, 0, 1, 1);
+			gl.clearColor(1, 0, 1, 1);
 			gl.clear(gl.COLOR_BUFFER_BIT);
 		});
 		await sleep(100);
