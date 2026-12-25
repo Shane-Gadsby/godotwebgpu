@@ -494,6 +494,11 @@ webgpu_tests/web_present/run.sh <webgl template zip> <work dir> [editor]
 # with the setting off draws every frame; real-GPU Chrome, hidden display (~1 min).
 webgpu_tests/web_idle_frames/run.sh <webgl template zip> <work dir> [editor]
 
+# The size of the web canvas (task 832): the html/canvas_max_pixel_ratio and canvas_max_pixels ceilings at device pixel ratios 2 and 3, no
+# DOM reads on a steady frame, one reallocation per resize, ratio changes, a script resizing the canvas, fullscreen; real-GPU Chrome, hidden
+# display (~1 min). --counts-only prints the numbers for a template without the change.
+webgpu_tests/web_canvas_size/run.sh <webgl template zip> <work dir> [editor]
+
 # The fixed GL calls of a settled WebGL 2 frame (task 841): element buffers not rebound, no framebuffers made per frame, the
 # tone map block and area light tables not resent; real-GPU Chrome, hidden display, under the gpu lock (~1 min):
 webgpu_tests/gl_perf/frame_costs.sh <webgl template zip> <work dir> [editor]
