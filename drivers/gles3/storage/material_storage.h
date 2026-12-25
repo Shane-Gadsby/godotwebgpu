@@ -330,6 +330,9 @@ struct SceneShaderData : public ShaderData {
 	bool unshaded;
 	bool uses_vertex;
 	bool uses_position;
+	bool writes_depth;
+	bool writes_z_clip_scale;
+	bool uses_skip_vertex_transform;
 	// The code reads a built-in that differs between a draw of one mesh and an instanced draw of many
 	// (INSTANCE_ID, or a model matrix outside the vertex stage), so its surfaces are never merged.
 	bool uses_per_draw_builtins;
