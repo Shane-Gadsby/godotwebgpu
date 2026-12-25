@@ -346,6 +346,9 @@ def generate_style_tables(json_path, out_dir):
                     f'properties.json: "{name}" has no "{key}": say how it is copied, compared and serialised (a form, or "custom" '
                     "for a case written by hand in style_apply.cpp / style_serialize.cpp), see DESIGN.md, adding a property"
                 )
+        # "rare": the fields are members of a record of that name (ComputedStyle::grid() and so on).
+        refs = [f"{rare}().{f}" for f in fields] if rare else fields
+        muts = [f"{rare}_mut().{f}" for f in fields] if rare else fields
         if rare and p["copy"] not in ("plain", "custom"):
             raise ValueError(f'properties.json: "{name}": rare goes with copy plain')
         # copy
@@ -355,14 +358,17 @@ def generate_style_tables(json_path, out_dir):
                 raise ValueError(f'properties.json: "{name}": copy {kind} needs "fields"')
             lines = [f"\tcase {enum}:\n"]
             for f in fields:
-                if rare:
-                    lines.append(f"\t\tto.set_rare(&RareStyle::{f}, from.rare().{f});\n")
+                if rare and f.endswith("]"):
+                    member, index = f[:-1].split("[")
+                    lines.append(f"\t\tto.set_rare_at(&{rare}_record::{member}, {index}, from.{rare}().{f});\n")
+                elif rare:
+                    lines.append(f"\t\tto.set_rare(&{rare}_record::{f}, from.{rare}().{f});\n")
                 else:
                     lines.append(f"\t\tto.{f} = from.{f};\n")
             if kind.startswith("stretch:"):
                 bit = kind.split(":", 1)[1]
                 lines.append(
-                    f"\t\tto.set_rare(&RareStyle::stretch_sizes, (uint8_t)((to.rare().stretch_sizes & ~({bit})) | (from.rare().stretch_sizes & ({bit}))));\n"
+                    f"\t\tto.set_rare(&misc_record::stretch_sizes, (uint8_t)((to.misc().stretch_sizes & ~({bit})) | (from.misc().stretch_sizes & ({bit}))));\n"
                 )
             lines.append("\t\treturn true;\n")
             copy.append("".join(lines))
@@ -382,7 +388,11 @@ def generate_style_tables(json_path, out_dir):
                 if f in seen_fields:
                     continue
                 seen_fields[f] = (kind, rare)
-                cond = f"!same_rare && !eq(a.rare().{f}, b.rare().{f})" if rare else f"!eq(a.{f}, b.{f})"
+                cond = (
+                    f"a.{rare}_box != b.{rare}_box && !eq(a.{rare}().{f}, b.{rare}().{f})"
+                    if rare
+                    else f"!eq(a.{f}, b.{f})"
+                )
                 diff.append(
                     f"\tif ({cond}) {{\n\t\td |= {bits};\n" + ("\t\tother = true;\n" if other else "") + "\t}\n"
                 )
@@ -401,7 +411,7 @@ def generate_style_tables(json_path, out_dir):
                 expr = SER_FORMS[kind]
             else:
                 raise ValueError(f'properties.json: "{name}": unknown serialize "{kind}"')
-            serialize.append(f"\tcase {enum}:\n\t\tr_out = {expr.format(fields[0])};\n\t\treturn true;\n")
+            serialize.append(f"\tcase {enum}:\n\t\tr_out = {expr.format(refs[0])};\n\t\treturn true;\n")
         # apply
         kind = p["apply"]
         if kind != "custom":
@@ -410,20 +420,30 @@ def generate_style_tables(json_path, out_dir):
             if kind.startswith("kw:"):
                 body = (
                     f"\t\tif (!kw_only(r, {kind[3:]}, v)) {{\n\t\t\treturn false;\n\t\t}}\n"
-                    f"\t\tassign_keyword(s.{fields[0]}, v);\n\t\treturn true;\n"
+                    f"\t\tassign_keyword(s.{muts[0]}, v);\n\t\treturn true;\n"
                 )
             elif kind.startswith("lp:"):
-                body = f"\t\treturn css_parse_length_percentage(r, ctx, s.{fields[0]}, {kind[3:]}) && r.at_end();\n"
+                body = f"\t\treturn css_parse_length_percentage(r, ctx, s.{muts[0]}, {kind[3:]}) && r.at_end();\n"
             elif kind in APPLY_FORMS:
-                body = "\t\t" + APPLY_FORMS[kind].format(fields[0]) + "\n"
+                body = "\t\t" + APPLY_FORMS[kind].format(muts[0]) + "\n"
             else:
                 raise ValueError(f'properties.json: "{name}": unknown apply "{kind}"')
+            if rare:
+                member, _, index = muts[0].split(".", 1)[1].partition("[")
+                ref = muts[0]
+                body = body.replace(f"s.{ref}", "value")
+                call = (
+                    f"css_apply_record_at(s, &{rare}_record::{member}, {index[:-1]}"
+                    if index
+                    else f"css_apply_record(s, &{rare}_record::{member}"
+                )
+                body = f"\t\treturn {call}, [&](auto &value) -> bool {{\n{body}\t\t}});\n"
             apply.append(f"\tcase {enum}:\n" + body)
         # access
         if "access" in p:
             if p["access"] not in ACCESS_TYPES or not fields:
                 raise ValueError(f'properties.json: "{name}": access needs "fields" and one of {ACCESS_TYPES}')
-            access[p["access"]].append(f"\tcase {enum}:\n\t\treturn &s.{fields[0]};\n")
+            access[p["access"]].append(f"\tcase {enum}:\n\t\treturn &s.{muts[0]};\n")
 
     header = "// Generated by style/css_properties_gen.py from style/properties.json. Do not edit.\n"
     _write(os.path.join(out_dir, "css_style_copy.gen.inc"), header + "".join(copy))

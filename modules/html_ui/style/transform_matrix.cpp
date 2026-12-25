@@ -303,16 +303,16 @@ Matrix4 css_element_matrix(const ComputedStyle &p_style, const Rect2 &p_border_r
 	}
 	const Vector2 size = p_border_rect.size;
 	Matrix4 m;
-	if (p_style.translate_property.set) {
-		const TranslateProperty &t = p_style.translate_property;
+	if (p_style.transform3d().translate_property.set) {
+		const TranslateProperty &t = p_style.transform3d().translate_property;
 		m = m * Matrix4::translation(t.x.resolve(size.x), t.y.resolve(size.y), t.z);
 	}
-	if (p_style.rotate_property.set) {
-		const RotateProperty &r = p_style.rotate_property;
+	if (p_style.transform3d().rotate_property.set) {
+		const RotateProperty &r = p_style.transform3d().rotate_property;
 		m = m * Matrix4::rotation(r.axis[0], r.axis[1], r.axis[2], r.angle);
 	}
-	if (p_style.scale_property.set) {
-		const ScaleProperty &s = p_style.scale_property;
+	if (p_style.transform3d().scale_property.set) {
+		const ScaleProperty &s = p_style.transform3d().scale_property;
 		m = m * Matrix4::scaling(s.s[0], s.s[1], s.s[2]);
 	}
 	if (p_style.has_motion_path()) {
@@ -323,20 +323,20 @@ Matrix4 css_element_matrix(const ComputedStyle &p_style, const Rect2 &p_border_r
 		}
 	}
 	m = m * css_transform_list_matrix(p_style.transform, size);
-	const double ox = p_border_rect.position.x + p_style.transform_origin[0].resolve(size.x);
-	const double oy = p_border_rect.position.y + p_style.transform_origin[1].resolve(size.y);
-	const double oz = p_style.transform_origin_z;
+	const double ox = p_border_rect.position.x + p_style.transform3d().transform_origin[0].resolve(size.x);
+	const double oy = p_border_rect.position.y + p_style.transform3d().transform_origin[1].resolve(size.y);
+	const double oz = p_style.transform3d().transform_origin_z;
 	return Matrix4::translation(ox, oy, oz) * m * Matrix4::translation(-ox, -oy, -oz);
 }
 
 Matrix4 css_perspective_matrix(const ComputedStyle &p_parent, const Rect2 &p_parent_border_rect, const Vector2 &p_scroll) {
-	if (p_parent.perspective <= 0.0f) {
+	if (p_parent.transform3d().perspective <= 0.0f) {
 		return Matrix4();
 	}
 	const Vector2 size = p_parent_border_rect.size;
-	const double ox = p_parent_border_rect.position.x + p_scroll.x + p_parent.perspective_origin[0].resolve(size.x);
-	const double oy = p_parent_border_rect.position.y + p_scroll.y + p_parent.perspective_origin[1].resolve(size.y);
-	return Matrix4::translation(ox, oy, 0) * Matrix4::perspective(p_parent.perspective) * Matrix4::translation(-ox, -oy, 0);
+	const double ox = p_parent_border_rect.position.x + p_scroll.x + p_parent.transform3d().perspective_origin[0].resolve(size.x);
+	const double oy = p_parent_border_rect.position.y + p_scroll.y + p_parent.transform3d().perspective_origin[1].resolve(size.y);
+	return Matrix4::translation(ox, oy, 0) * Matrix4::perspective(p_parent.transform3d().perspective) * Matrix4::translation(-ox, -oy, 0);
 }
 
 // ---- Decomposition ----

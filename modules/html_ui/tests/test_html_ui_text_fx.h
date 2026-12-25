@@ -948,12 +948,12 @@ TEST_CASE("[HtmlUI][TextFx] a text-shadow with no colour of its own (or currentc
 	const Box *black = text_box(d.view, "black");
 	const Box *two = text_box(d.view, "two");
 	REQUIRE((plain && keyword && black && two));
-	CHECK(plain->style->text_shadow[0].current_color);
-	CHECK(keyword->style->text_shadow[0].current_color);
-	CHECK_FALSE(black->style->text_shadow[0].current_color);
-	REQUIRE(two->style->text_shadow.size() == 2);
-	CHECK(two->style->text_shadow[0].current_color);
-	CHECK_FALSE(two->style->text_shadow[1].current_color);
+	CHECK(plain->style->inherited_text().text_shadow[0].current_color);
+	CHECK(keyword->style->inherited_text().text_shadow[0].current_color);
+	CHECK_FALSE(black->style->inherited_text().text_shadow[0].current_color);
+	REQUIRE(two->style->inherited_text().text_shadow.size() == 2);
+	CHECK(two->style->inherited_text().text_shadow[0].current_color);
+	CHECK_FALSE(two->style->inherited_text().text_shadow[1].current_color);
 }
 
 } // namespace TestHtmlUITextFx

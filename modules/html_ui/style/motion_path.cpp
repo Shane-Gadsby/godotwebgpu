@@ -1180,7 +1180,7 @@ bool css_motion_matrix(const ComputedStyle &p_style, const Rect2 &p_border_rect,
 	}
 	const MotionStyle &m = p_style.motion();
 	const Vector2 size = p_border_rect.size;
-	const Vector2 origin(p_style.transform_origin[0].resolve(size.x), p_style.transform_origin[1].resolve(size.y));
+	const Vector2 origin(p_style.transform3d().transform_origin[0].resolve(size.x), p_style.transform3d().transform_origin[1].resolve(size.y));
 	Vector2 anchor = origin;
 	if (!m.anchor_auto) {
 		anchor = Vector2(m.anchor[0].resolve(size.x), m.anchor[1].resolve(size.y));

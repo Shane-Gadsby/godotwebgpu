@@ -143,14 +143,27 @@ Vector<StringName> css_get_supported_properties() {
 	return out;
 }
 
+// A parser that writes through a reference, for a member of a record: it parses into a copy, and the record is made only when the value
+// is not the initial one.
+template <typename R, typename T, typename F>
+static auto css_apply_record(ComputedStyle &s, T R::*p_member, F p_parse) {
+	T value = s.get_rare(p_member);
+	const auto result = p_parse(value);
+	s.set_rare(p_member, value);
+	return result;
+}
+template <typename R, typename T, size_t N, typename F>
+static auto css_apply_record_at(ComputedStyle &s, T (R::*p_member)[N], int p_index, F p_parse) {
+	T value = s.get_rare(p_member)[p_index];
+	const auto result = p_parse(value);
+	s.set_rare_at(p_member, p_index, value);
+	return result;
+}
+
 const ComputedStyle &css_initial_style() {
 	// Thread safe for the reason css_property_from_name() says.
 	static const ComputedStyle initial = [] {
 		ComputedStyle s;
-		s.grid_auto_columns.push_back(GridTrackSize());
-		s.grid_auto_rows.push_back(GridTrackSize());
-		s.grid_auto_columns.write[0].min = Length::make(Length::AUTO);
-		s.grid_auto_rows.write[0].min = Length::make(Length::AUTO);
 		s.border_color[0] = s.border_color[1] = s.border_color[2] = s.border_color[3] = s.color;
 		s.outline_color = s.color;
 		s.column_rule_color = s.color;
@@ -365,8 +378,8 @@ TextDecoration css_own_decoration(const ComputedStyle &p_style) {
 	TextDecoration d;
 	d.line = p_style.text_decoration_line;
 	d.color = p_style.text_decoration_color;
-	d.thickness = p_style.text_decoration_thickness;
-	d.underline_offset = p_style.text_underline_offset;
+	d.thickness = p_style.misc().text_decoration_thickness;
+	d.underline_offset = p_style.inherited_text().text_underline_offset;
 	d.underline_position = p_style.text_underline_position;
 	d.font_size = p_style.font_size;
 	return d;
@@ -430,6 +443,10 @@ Ref<TextDecorationList> css_decorations_for_children(const ComputedStyle &p_styl
 void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.decorations_above = p.text_decoration_line != 0 ? css_decorations_for_children(p) : p.decorations_above;
 	s.color = p.color;
+	// The records whose members are all inherited are shared with the parent until this style writes one of them.
+	s.inherited_ui_box = p.inherited_ui_box;
+	s.inherited_text_box = p.inherited_text_box;
+	s.svg_box = p.svg_box;
 	s.font_family = p.font_family;
 	s.font_size = p.font_size;
 	s.font_weight = p.font_weight;
@@ -437,8 +454,6 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.font_stretch = p.font_stretch;
 	s.line_height = p.line_height;
 	s.letter_spacing = p.letter_spacing;
-	s.word_spacing = p.word_spacing;
-	s.text_indent = p.text_indent;
 	s.text_align = p.text_align;
 	s.text_align_last = p.text_align_last;
 	s.text_transform = p.text_transform;
@@ -454,27 +469,16 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.ruby_position = p.ruby_position;
 	s.ruby_align = p.ruby_align;
 	s.ruby_overhang = p.ruby_overhang;
-	s.text_underline_offset = p.text_underline_offset;
 	s.text_underline_position = p.text_underline_position;
-	s.text_emphasis_shape = p.text_emphasis_shape;
-	s.text_emphasis_filled = p.text_emphasis_filled;
-	s.text_emphasis_string = p.text_emphasis_string;
 	s.text_emphasis_color_auto = p.text_emphasis_color_auto;
 	s.text_emphasis_color = p.text_emphasis_color;
 	s.text_emphasis_under = p.text_emphasis_under;
 	s.text_emphasis_left = p.text_emphasis_left;
 	s.lang = p.lang;
-	s.tab_size = p.tab_size;
-	s.font_feature_settings = p.font_feature_settings;
 	s.font_kerning = p.font_kerning;
 	s.list_style_type = p.list_style_type;
 	s.list_style_ref = p.list_style_ref;
 	s.list_style_position = p.list_style_position;
-	// Inherited, and rare: a parent that has none gives none (the child's own is left as it was only when it already has a record).
-	if (p.rare_box.is_valid() || s.rare_box.is_valid()) {
-		s.set_rare(&RareStyle::list_style_image, p.rare().list_style_image);
-		s.set_rare(&RareStyle::godot_outline, p.rare().godot_outline); // (inherited too)
-	}
 	s.border_collapse = p.border_collapse;
 	s.border_spacing_h = p.border_spacing_h;
 	s.border_spacing_v = p.border_spacing_v;
@@ -487,47 +491,17 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.scheme_dark = p.scheme_dark;
 	s.accent_auto = p.accent_auto;
 	s.accent_color = p.accent_color;
-	s.caret_auto = p.caret_auto;
-	s.caret_color = p.caret_color;
 	s.text_rendering = p.text_rendering;
 	s.haptic = p.haptic;
-	s.scrollbar_color_auto = p.scrollbar_color_auto;
-	s.scrollbar_thumb_color = p.scrollbar_thumb_color;
-	s.scrollbar_track_color = p.scrollbar_track_color;
-	for (int i = 0; i < ComputedStyle::SOUND_EVENT_COUNT; i++) {
-		s.sound[i] = p.sound[i];
-	}
-	s.sound_volume = p.sound_volume;
-	s.typewriter_speed = p.typewriter_speed;
-	s.sound_pitch_min = p.sound_pitch_min;
-	s.sound_pitch_max = p.sound_pitch_max;
 	s.image_rendering = p.image_rendering;
 	s.fill = p.fill;
-	s.stroke = p.stroke;
-	s.stroke_width = p.stroke_width;
-	s.fill_opacity = p.fill_opacity;
-	s.stroke_opacity = p.stroke_opacity;
-	s.stroke_linecap = p.stroke_linecap;
-	s.stroke_linejoin = p.stroke_linejoin;
-	s.stroke_miterlimit = p.stroke_miterlimit;
-	s.stroke_dasharray = p.stroke_dasharray;
-	s.stroke_dashoffset = p.stroke_dashoffset;
-	s.fill_rule = p.fill_rule;
-	s.clip_rule = p.clip_rule;
 	s.forced_color_adjust = p.forced_color_adjust;
 	s.font_variant = p.font_variant;
-	s.font_variation_settings = p.font_variation_settings;
 	s.text_wrap_style = p.text_wrap_style;
 	s.hyphens = p.hyphens;
-	s.hyphenate_character = p.hyphenate_character;
-	s.quotes_mode = p.quotes_mode;
-	s.quotes = p.quotes;
 	s.hyphenate_limit_word = p.hyphenate_limit_word;
 	s.hyphenate_limit_before = p.hyphenate_limit_before;
 	s.hyphenate_limit_after = p.hyphenate_limit_after;
-	s.orphans = p.orphans;
-	s.widows = p.widows;
-	s.text_shadow = p.text_shadow;
 	s.text_stroke_width = p.text_stroke_width;
 	s.text_stroke_color = p.text_stroke_color;
 	s.text_stroke_current = p.text_stroke_current;
@@ -586,9 +560,9 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		return;
 	}
 	if (p >= CSS_PROP_SCROLL_PADDING_TOP && p <= CSS_PROP_SCROLL_PADDING_LEFT) {
-		ScrollPaddingSides sides = to.rare().scroll_padding;
-		sides.v[p - CSS_PROP_SCROLL_PADDING_TOP] = from.rare().scroll_padding.v[p - CSS_PROP_SCROLL_PADDING_TOP];
-		to.set_rare(&RareStyle::scroll_padding, sides);
+		ScrollPaddingSides sides = to.scroll_anchor().scroll_padding;
+		sides.v[p - CSS_PROP_SCROLL_PADDING_TOP] = from.scroll_anchor().scroll_padding.v[p - CSS_PROP_SCROLL_PADDING_TOP];
+		to.set_rare(&ScrollAnchorStyle::scroll_padding, sides);
 		return;
 	}
 	switch (p) {
@@ -609,9 +583,9 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		case CSS_PROP_NAV_DOWN:
 		case CSS_PROP_NAV_LEFT:
 		case CSS_PROP_NAV_RIGHT: {
-			NavTargets targets = to.rare().nav_target;
-			targets.v[p - CSS_PROP_NAV_UP] = from.rare().nav_target.v[p - CSS_PROP_NAV_UP];
-			to.set_rare(&RareStyle::nav_target, targets);
+			NavTargets targets = to.scroll_anchor().nav_target;
+			targets.v[p - CSS_PROP_NAV_UP] = from.scroll_anchor().nav_target.v[p - CSS_PROP_NAV_UP];
+			to.set_rare(&ScrollAnchorStyle::nav_target, targets);
 			return;
 		}
 		default:
@@ -1825,14 +1799,14 @@ static bool parse_size_or_stretch(TokenReader &r, const StyleContext &ctx, Compu
 			return false;
 		}
 		r_out = Length::make((p_flags & LP_NONE) ? Length::NONE : Length::AUTO);
-		s.set_rare(&RareStyle::stretch_sizes, (uint8_t)(s.rare().stretch_sizes | p_bit));
+		s.set_rare(&MiscStyle::stretch_sizes, (uint8_t)(s.misc().stretch_sizes | p_bit));
 		return true;
 	}
 	if (!css_parse_length_percentage(r, ctx, r_out, p_flags) || !r.at_end()) {
 		return false;
 	}
-	if (s.rare().stretch_sizes & p_bit) {
-		s.set_rare(&RareStyle::stretch_sizes, (uint8_t)(s.rare().stretch_sizes & ~p_bit));
+	if (s.misc().stretch_sizes & p_bit) {
+		s.set_rare(&MiscStyle::stretch_sizes, (uint8_t)(s.misc().stretch_sizes & ~p_bit));
 	}
 	return true;
 }
@@ -1902,22 +1876,22 @@ _NO_INLINE_ int css_apply_longhand_group1(CssProp p, TokenReader &r, const Style
 	switch (p) {
 		case CSS_PROP_COLUMN_COUNT: {
 			if (r.accept_ident("auto")) {
-				s.column_count = 0;
+				s.set_rare(&grid_record::column_count, 0);
 				return r.at_end();
 			}
 			int n = 0;
 			if (!css_parse_integer(r, ctx, n) || n < 1 || !r.at_end()) {
 				return false;
 			}
-			s.column_count = n;
+			s.set_rare(&grid_record::column_count, n);
 			return true;
 		}
 		case CSS_PROP_FLOW_TOLERANCE:
 			if (r.accept_ident("infinite")) {
-				s.flow_tolerance = Length::make_px(FLOW_TOLERANCE_INFINITE);
+				s.set_rare(&grid_record::flow_tolerance, Length::make_px(FLOW_TOLERANCE_INFINITE));
 				return r.at_end();
 			}
-			return css_parse_length_percentage(r, ctx, s.flow_tolerance, LP_NORMAL | LP_NON_NEGATIVE) && r.at_end();
+			return css_apply_record(s, &grid_record::flow_tolerance, [&](auto &target) { return css_parse_length_percentage(r, ctx, target, LP_NORMAL | LP_NON_NEGATIVE); }) && r.at_end();
 		default:
 			return -1;
 	}
@@ -1932,7 +1906,7 @@ _NO_INLINE_ int css_apply_longhand_group2(CssProp p, TokenReader &r, const Style
 			if (!css_parse_integer(r, ctx, n) || n < 1 || !r.at_end()) {
 				return false;
 			}
-			(p == CSS_PROP_ORPHANS ? s.orphans : s.widows) = n;
+			s.set_rare(p == CSS_PROP_ORPHANS ? &inherited_text_record::orphans : &inherited_text_record::widows, n);
 			return true;
 		}
 		case CSS_PROP_OVERFLOW_X:
@@ -2129,9 +2103,11 @@ _NO_INLINE_ int css_apply_longhand_group4(CssProp p, TokenReader &r, const Style
 		}
 		case CSS_PROP_LETTER_SPACING:
 		case CSS_PROP_WORD_SPACING: {
-			float &dst = p == CSS_PROP_LETTER_SPACING ? s.letter_spacing : s.word_spacing;
+			float word_spacing = s.inherited_text().word_spacing;
+			float &dst = p == CSS_PROP_LETTER_SPACING ? s.letter_spacing : word_spacing;
 			if (r.accept_ident("normal")) {
 				dst = 0.0f;
+				s.set_rare(&inherited_text_record::word_spacing, word_spacing);
 				return r.at_end();
 			}
 			Length l;
@@ -2139,10 +2115,11 @@ _NO_INLINE_ int css_apply_longhand_group4(CssProp p, TokenReader &r, const Style
 				return false;
 			}
 			dst = l.resolve(s.font_size);
+			s.set_rare(&inherited_text_record::word_spacing, word_spacing);
 			return true;
 		}
 		case CSS_PROP_TEXT_INDENT: {
-			if (!css_parse_length_percentage(r, ctx, s.text_indent)) {
+			if (!css_apply_record(s, &inherited_text_record::text_indent, [&](Length &target) { return css_parse_length_percentage(r, ctx, target); })) {
 				return false;
 			}
 			while (r.accept_ident("hanging") || r.accept_ident("each-line")) {
@@ -2237,7 +2214,7 @@ _NO_INLINE_ int css_apply_longhand_group6(CssProp p, TokenReader &r, [[maybe_unu
 		case CSS_PROP_TEXT_EMPHASIS_STYLE: {
 			// none | [ filled | open ] || [ dot | circle | double-circle | triangle | sesame ] | <string>
 			if (r.accept_ident("none")) {
-				s.text_emphasis_shape = 0;
+				s.set_rare(&inherited_text_record::text_emphasis_shape, 0);
 				return r.at_end();
 			}
 			if (!r.at_end() && r.peek()->type == CSS_TOKEN_STRING) {
@@ -2245,9 +2222,9 @@ _NO_INLINE_ int css_apply_longhand_group6(CssProp p, TokenReader &r, [[maybe_unu
 				if (str.is_empty() || !r.at_end()) {
 					return false;
 				}
-				s.text_emphasis_shape = 6;
-				s.text_emphasis_string = str.substr(0, 1);
-				s.text_emphasis_filled = true;
+				s.set_rare(&inherited_text_record::text_emphasis_shape, 6);
+				s.set_rare(&inherited_text_record::text_emphasis_string, str.substr(0, 1));
+				s.set_rare(&inherited_text_record::text_emphasis_filled, true);
 				return true;
 			}
 			int fill = -1, shape = -1;
@@ -2268,9 +2245,9 @@ _NO_INLINE_ int css_apply_longhand_group6(CssProp p, TokenReader &r, [[maybe_unu
 			if (fill < 0 && shape < 0) {
 				return false;
 			}
-			s.text_emphasis_filled = fill != 0;
+			s.set_rare(&inherited_text_record::text_emphasis_filled, fill != 0);
 			// a fill alone is a dot in horizontal text and a sesame in vertical text (CSS Text Decoration 4 section 4.2)
-			s.text_emphasis_shape = shape >= 0 ? (uint8_t)shape : (s.writing_mode == WRITING_MODE_HORIZONTAL_TB ? 1 : 5);
+			s.set_rare(&inherited_text_record::text_emphasis_shape, shape >= 0 ? (uint8_t)shape : (s.writing_mode == WRITING_MODE_HORIZONTAL_TB ? 1 : 5));
 			return true;
 		}
 		default:
@@ -2352,16 +2329,16 @@ _NO_INLINE_ int css_apply_longhand_group8(CssProp p, TokenReader &r, const Style
 			if (!css_parse_number(r, ctx, d) || !r.at_end() || d < 0) {
 				return false;
 			}
-			s.tab_size = (uint8_t)CLAMP(Math::round(d), 0.0, 255.0);
+			s.set_rare(&inherited_text_record::tab_size, (uint8_t)CLAMP(Math::round(d), 0.0, 255.0));
 			return true;
 		}
 		case CSS_PROP_FONT_FEATURE_SETTINGS:
 			if (r.accept_ident("normal")) {
-				s.font_feature_settings = String();
+				s.set_rare(&inherited_text_record::font_feature_settings, String());
 				return r.at_end();
 			}
-			s.font_feature_settings = css_serialize_tokens(p_tokens, p_count);
-			return !s.font_feature_settings.is_empty();
+			s.set_rare(&inherited_text_record::font_feature_settings, css_serialize_tokens(p_tokens, p_count));
+			return !s.inherited_text().font_feature_settings.is_empty();
 		case CSS_PROP_FONT_KERNING: {
 			static const CssKeyword kws[] = { { "auto", 1 }, { "normal", 1 }, { "none", 0 } };
 			if (!kw_only(r, kws, v)) {
@@ -2385,7 +2362,7 @@ _NO_INLINE_ int css_apply_longhand_group8(CssProp p, TokenReader &r, const Style
 			if (!css_parse_image(r, ctx, l, true) || !r.at_end()) {
 				return false;
 			}
-			s.set_rare(&RareStyle::list_style_image, l);
+			s.set_rare(&InheritedTextStyle::list_style_image, l);
 			return true;
 		}
 		case CSS_PROP_BORDER_COLLAPSE: {
@@ -2531,7 +2508,7 @@ _NO_INLINE_ int css_apply_longhand_group10(CssProp p, TokenReader &r, const Styl
 			s.field_sizing_content = v != 0;
 			return true;
 		case CSS_PROP_TEXT_SHADOW:
-			return css_parse_shadow_list(r, ctx, false, s.text_shadow) && r.at_end();
+			return css_apply_record(s, &inherited_text_record::text_shadow, [&](auto &target) { return css_parse_shadow_list(r, ctx, false, target); }) && r.at_end();
 		case CSS_PROP_TEXT_DECORATION_LINE: {
 			if (r.accept_ident("none")) {
 				s.text_decoration_line = 0;
@@ -2555,10 +2532,10 @@ _NO_INLINE_ int css_apply_longhand_group10(CssProp p, TokenReader &r, const Styl
 		}
 		case CSS_PROP_TEXT_DECORATION_THICKNESS:
 			if (r.accept_ident("from-font")) {
-				s.text_decoration_thickness = Length::make(Length::AUTO);
+				s.set_rare(&misc_record::text_decoration_thickness, Length::make(Length::AUTO));
 				return r.at_end();
 			}
-			return css_parse_length_percentage(r, ctx, s.text_decoration_thickness, LP_AUTO | LP_NON_NEGATIVE) && r.at_end();
+			return css_apply_record(s, &misc_record::text_decoration_thickness, [&](auto &target) { return css_parse_length_percentage(r, ctx, target, LP_AUTO | LP_NON_NEGATIVE); }) && r.at_end();
 		case CSS_PROP_TEXT_UNDERLINE_POSITION: {
 			// auto | [ from-font | under ] || [ left | right ]
 			uint8_t bits = 0;
@@ -2807,9 +2784,9 @@ _NO_INLINE_ int css_apply_longhand_group13(CssProp p, TokenReader &r, const Styl
 		case CSS_PROP_TRANSFORM:
 			return css_parse_transform_list(r, ctx, s.transform) && r.at_end();
 		case CSS_PROP_FILTER:
-			return css_parse_filter_list(r, ctx, s.filter, true) && r.at_end();
+			return css_apply_record(s, &effects_record::filter, [&](auto &target) { return css_parse_filter_list(r, ctx, target, true); }) && r.at_end();
 		case CSS_PROP_BACKDROP_FILTER:
-			return css_parse_filter_list(r, ctx, s.backdrop_filter) && r.at_end();
+			return css_apply_record(s, &effects_record::backdrop_filter, [&](auto &target) { return css_parse_filter_list(r, ctx, target); }) && r.at_end();
 		case CSS_PROP_ISOLATION:
 			if (!kw_only(r, kw_isolation, v)) {
 				return false;
@@ -2827,13 +2804,13 @@ _NO_INLINE_ int css_apply_longhand_group13(CssProp p, TokenReader &r, const Styl
 					return false;
 				}
 			}
-			s.transform_origin[0] = pos[0];
-			s.transform_origin[1] = pos[1];
-			s.transform_origin_z = z;
+			s.set_rare_at(&transform3d_record::transform_origin, 0, pos[0]);
+			s.set_rare_at(&transform3d_record::transform_origin, 1, pos[1]);
+			s.set_rare(&transform3d_record::transform_origin_z, z);
 			return true;
 		}
 		case CSS_PROP_TRANSLATE: {
-			s.translate_property = TranslateProperty();
+			s.set_rare(&transform3d_record::translate_property, TranslateProperty());
 			if (r.accept_ident("none")) {
 				return r.at_end();
 			}
@@ -2850,7 +2827,7 @@ _NO_INLINE_ int css_apply_longhand_group13(CssProp p, TokenReader &r, const Styl
 					return false;
 				}
 			}
-			s.translate_property = t;
+			s.set_rare(&transform3d_record::translate_property, t);
 			return true;
 		}
 		default:
@@ -2861,7 +2838,7 @@ _NO_INLINE_ int css_apply_longhand_group13(CssProp p, TokenReader &r, const Styl
 _NO_INLINE_ int css_apply_longhand_group14(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
 	switch (p) {
 		case CSS_PROP_ROTATE: {
-			s.rotate_property = RotateProperty();
+			s.set_rare(&transform3d_record::rotate_property, RotateProperty());
 			if (r.accept_ident("none")) {
 				return r.at_end();
 			}
@@ -2902,11 +2879,11 @@ _NO_INLINE_ int css_apply_longhand_group14(CssProp p, TokenReader &r, const Styl
 			if (!have_angle || !r.at_end()) {
 				return false;
 			}
-			s.rotate_property = ro;
+			s.set_rare(&transform3d_record::rotate_property, ro);
 			return true;
 		}
 		case CSS_PROP_SCALE: {
-			s.scale_property = ScaleProperty();
+			s.set_rare(&transform3d_record::scale_property, ScaleProperty());
 			if (r.accept_ident("none")) {
 				return r.at_end();
 			}
@@ -2931,7 +2908,7 @@ _NO_INLINE_ int css_apply_longhand_group14(CssProp p, TokenReader &r, const Styl
 			sc.s[0] = (float)v3[0];
 			sc.s[1] = count >= 2 ? (float)v3[1] : (float)v3[0];
 			sc.s[2] = count >= 3 ? (float)v3[2] : 1.0f;
-			s.scale_property = sc;
+			s.set_rare(&transform3d_record::scale_property, sc);
 			return true;
 		}
 		default:
@@ -2944,14 +2921,14 @@ _NO_INLINE_ int css_apply_longhand_group15(CssProp p, TokenReader &r, const Styl
 	switch (p) {
 		case CSS_PROP_PERSPECTIVE: {
 			if (r.accept_ident("none")) {
-				s.perspective = 0.0f;
+				s.set_rare(&transform3d_record::perspective, 0.0f);
 				return r.at_end();
 			}
 			float d = 0.0f;
 			if (!css_parse_length(r, ctx, d) || !r.at_end() || d < 0.0f) {
 				return false;
 			}
-			s.perspective = MAX(d, 1.0f); // under 1px is 1px, and perspective: 0 is not none (CSS Transforms 2)
+			s.set_rare(&transform3d_record::perspective, MAX(d, 1.0f)); // under 1px is 1px, and perspective: 0 is not none (CSS Transforms 2)
 			return true;
 		}
 		case CSS_PROP_PERSPECTIVE_ORIGIN: {
@@ -2959,29 +2936,29 @@ _NO_INLINE_ int css_apply_longhand_group15(CssProp p, TokenReader &r, const Styl
 			if (!css_parse_position(r, ctx, pos) || !r.at_end()) {
 				return false;
 			}
-			s.perspective_origin[0] = pos[0];
-			s.perspective_origin[1] = pos[1];
+			s.set_rare_at(&transform3d_record::perspective_origin, 0, pos[0]);
+			s.set_rare_at(&transform3d_record::perspective_origin, 1, pos[1]);
 			return true;
 		}
 		case CSS_PROP_TRANSFORM_STYLE:
 			if (!kw_only(r, kw_transform_style, v)) {
 				return false;
 			}
-			s.transform_style_preserve_3d = v == 1;
+			s.set_rare(&transform3d_record::transform_style_preserve_3d, v == 1);
 			return true;
 		case CSS_PROP_BACKFACE_VISIBILITY:
 			if (!kw_only(r, kw_backface_visibility, v)) {
 				return false;
 			}
-			s.backface_hidden = v == 1;
+			s.set_rare(&transform3d_record::backface_hidden, v == 1);
 			return true;
 		case CSS_PROP_OBJECT_POSITION: {
 			Length pos[2];
 			if (!css_parse_position(r, ctx, pos) || !r.at_end()) {
 				return false;
 			}
-			s.object_position[0] = pos[0];
-			s.object_position[1] = pos[1];
+			s.set_rare_at(&transform3d_record::object_position, 0, pos[0]);
+			s.set_rare_at(&transform3d_record::object_position, 1, pos[1]);
 			return true;
 		}
 
@@ -2991,31 +2968,31 @@ _NO_INLINE_ int css_apply_longhand_group15(CssProp p, TokenReader &r, const Styl
 			if (!css_parse_image(r, ctx, l, true) || !r.at_end()) {
 				return false;
 			}
-			s.set_rare(&RareStyle::border_image_source, l);
+			s.set_rare(&EffectStyle::border_image_source, l);
 			return true;
 		}
 		case CSS_PROP_BORDER_IMAGE_SLICE: {
-			BorderImageSlice bv = s.rare().border_image_slice;
+			BorderImageSlice bv = s.effects().border_image_slice;
 			if (!parse_bi_slice(r, bv)) {
 				return false;
 			}
-			s.set_rare(&RareStyle::border_image_slice, bv);
+			s.set_rare(&EffectStyle::border_image_slice, bv);
 			return true;
 		}
 		case CSS_PROP_BORDER_IMAGE_WIDTH: {
-			BorderImageEdges bv = s.rare().border_image_width;
+			BorderImageEdges bv = s.effects().border_image_width;
 			if (!parse_bi_edges(r, ctx, true, bv)) {
 				return false;
 			}
-			s.set_rare(&RareStyle::border_image_width, bv);
+			s.set_rare(&EffectStyle::border_image_width, bv);
 			return true;
 		}
 		case CSS_PROP_BORDER_IMAGE_OUTSET: {
-			BorderImageEdges bv = s.rare().border_image_outset;
+			BorderImageEdges bv = s.effects().border_image_outset;
 			if (!parse_bi_edges(r, ctx, false, bv)) {
 				return false;
 			}
-			s.set_rare(&RareStyle::border_image_outset, bv);
+			s.set_rare(&EffectStyle::border_image_outset, bv);
 			return true;
 		}
 		case CSS_PROP_BORDER_IMAGE_REPEAT: {
@@ -3030,8 +3007,8 @@ _NO_INLINE_ int css_apply_longhand_group15(CssProp p, TokenReader &r, const Styl
 			if (!r.at_end()) {
 				return false;
 			}
-			s.set_rare(&RareStyle::border_image_repeat_x, (uint8_t)a);
-			s.set_rare(&RareStyle::border_image_repeat_y, (uint8_t)b);
+			s.set_rare(&EffectStyle::border_image_repeat_x, (uint8_t)a);
+			s.set_rare(&EffectStyle::border_image_repeat_y, (uint8_t)b);
 			return true;
 		}
 		default:
@@ -3043,7 +3020,8 @@ _NO_INLINE_ int css_apply_longhand_group16(CssProp p, TokenReader &r, const Styl
 	switch (p) {
 		case CSS_PROP_FILL:
 		case CSS_PROP_STROKE: {
-			SvgPaint &paint = p == CSS_PROP_FILL ? s.fill : s.stroke;
+			SvgPaint stroke = s.svg().stroke;
+			SvgPaint &paint = p == CSS_PROP_FILL ? s.fill : stroke;
 			SvgPaint parsed;
 			if (r.accept_ident("none")) {
 				parsed.kind = SvgPaint::PAINT_NONE;
@@ -3083,6 +3061,7 @@ _NO_INLINE_ int css_apply_longhand_group16(CssProp p, TokenReader &r, const Styl
 				return false;
 			}
 			paint = parsed;
+			s.set_rare(&svg_record::stroke, stroke);
 			return true;
 		}
 		case CSS_PROP_STROKE_WIDTH: {
@@ -3098,7 +3077,7 @@ _NO_INLINE_ int css_apply_longhand_group16(CssProp p, TokenReader &r, const Styl
 			if (!r.at_end() || w < 0.0f) {
 				return false;
 			}
-			s.stroke_width = w;
+			s.set_rare(&svg_record::stroke_width, w);
 			return true;
 		}
 		case CSS_PROP_FILL_OPACITY:
@@ -3114,7 +3093,7 @@ _NO_INLINE_ int css_apply_longhand_group16(CssProp p, TokenReader &r, const Styl
 			if (!r.at_end()) {
 				return false;
 			}
-			(p == CSS_PROP_FILL_OPACITY ? s.fill_opacity : s.stroke_opacity) = (float)CLAMP(a, 0.0, 1.0);
+			s.set_rare(p == CSS_PROP_FILL_OPACITY ? &svg_record::fill_opacity : &svg_record::stroke_opacity, (float)CLAMP(a, 0.0, 1.0));
 			return true;
 		}
 		default:
@@ -3130,14 +3109,14 @@ _NO_INLINE_ int css_apply_longhand_group17(CssProp p, TokenReader &r, const Styl
 			if (!kw_only(r, kw_fill_rule, v)) {
 				return false;
 			}
-			(p == CSS_PROP_FILL_RULE ? s.fill_rule : s.clip_rule) = (uint8_t)v;
+			s.set_rare(p == CSS_PROP_FILL_RULE ? &svg_record::fill_rule : &svg_record::clip_rule, (uint8_t)v);
 			return true;
 		case CSS_PROP_STROKE_MITERLIMIT: {
 			double m = 0.0;
 			if (!css_parse_number(r, ctx, m) || !r.at_end() || m < 1.0) {
 				return false;
 			}
-			s.stroke_miterlimit = (float)m;
+			s.set_rare(&svg_record::stroke_miterlimit, (float)m);
 			return true;
 		}
 		case CSS_PROP_STROKE_DASHOFFSET: {
@@ -3151,7 +3130,7 @@ _NO_INLINE_ int css_apply_longhand_group17(CssProp p, TokenReader &r, const Styl
 			if (!r.at_end()) {
 				return false;
 			}
-			s.stroke_dashoffset = o;
+			s.set_rare(&svg_record::stroke_dashoffset, o);
 			return true;
 		}
 		case CSS_PROP_STROKE_DASHARRAY: {
@@ -3161,7 +3140,7 @@ _NO_INLINE_ int css_apply_longhand_group17(CssProp p, TokenReader &r, const Styl
 				if (!r.at_end()) {
 					return false;
 				}
-				s.stroke_dasharray.clear();
+				s.set_rare(&svg_record::stroke_dasharray, Vector<float>());
 				return true;
 			}
 			Vector<float> dashes;
@@ -3185,7 +3164,7 @@ _NO_INLINE_ int css_apply_longhand_group17(CssProp p, TokenReader &r, const Styl
 			if (dashes.is_empty()) {
 				return false;
 			}
-			s.stroke_dasharray = dashes;
+			s.set_rare(&svg_record::stroke_dasharray, dashes);
 			return true;
 		}
 		default:
@@ -3196,13 +3175,13 @@ _NO_INLINE_ int css_apply_longhand_group17(CssProp p, TokenReader &r, const Styl
 _NO_INLINE_ int css_apply_longhand_group18(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
 	switch (p) {
 		case CSS_PROP__GODOT_STYLEBOX:
-			return parse_url_or_none(r, ctx, s.godot_stylebox);
+			return css_apply_record(s, &game_record::godot_stylebox, [&](auto &target) { return parse_url_or_none(r, ctx, target); });
 		case CSS_PROP__GODOT_MATERIAL:
-			return parse_url_or_none(r, ctx, s.godot_material);
+			return css_apply_record(s, &game_record::godot_material, [&](auto &target) { return parse_url_or_none(r, ctx, target); });
 		case CSS_PROP__GODOT_SHADER_PARAMS:
-			return parse_shader_params(r, ctx, s.godot_shader_params);
+			return css_apply_record(s, &game_record::godot_shader_params, [&](auto &target) { return parse_shader_params(r, ctx, target); });
 		case CSS_PROP__GODOT_MATERIAL_MARGIN:
-			return css_parse_length(r, ctx, s.godot_material_margin, true) && r.at_end();
+			return css_apply_record(s, &game_record::godot_material_margin, [&](auto &target) { return css_parse_length(r, ctx, target, true); }) && r.at_end();
 		case CSS_PROP__GODOT_OUTLINE: {
 			// none | <length [0,)> || <color>: a ring round the glyphs and the pictures, outside them (the width is how far it reaches).
 			GodotOutline o;
@@ -3210,7 +3189,7 @@ _NO_INLINE_ int css_apply_longhand_group18(CssProp p, TokenReader &r, const Styl
 				if (!r.at_end()) {
 					return false;
 				}
-				s.set_rare(&RareStyle::godot_outline, o);
+				s.set_rare(&InheritedUiStyle::godot_outline, o);
 				return true;
 			}
 			bool have_width = false, have_color = false;
@@ -3233,11 +3212,11 @@ _NO_INLINE_ int css_apply_longhand_group18(CssProp p, TokenReader &r, const Styl
 			if (!have_width) {
 				return false;
 			}
-			s.set_rare(&RareStyle::godot_outline, o);
+			s.set_rare(&InheritedUiStyle::godot_outline, o);
 			return true;
 		}
 		case CSS_PROP_FONT_VARIATION_SETTINGS:
-			return parse_variation_settings(r, ctx, s.font_variation_settings);
+			return css_apply_record(s, &inherited_text_record::font_variation_settings, [&](auto &target) { return parse_variation_settings(r, ctx, target); });
 		case CSS_PROP_FONT_VARIANT_LIGATURES:
 			return parse_flag_set(r, kw_font_variant_ligatures, sizeof(kw_font_variant_ligatures) / sizeof(CssFlagKeyword), true, s.font_variant.ligatures);
 		case CSS_PROP_FONT_VARIANT_NUMERIC:
@@ -3247,25 +3226,25 @@ _NO_INLINE_ int css_apply_longhand_group18(CssProp p, TokenReader &r, const Styl
 		case CSS_PROP_HYPHENATE_CHARACTER: {
 			// auto | <string>
 			if (r.accept_ident("auto")) {
-				s.hyphenate_character = String();
+				s.set_rare(&inherited_text_record::hyphenate_character, String());
 				return r.at_end();
 			}
 			const CssToken *k = r.next();
 			if (!k || k->type != CSS_TOKEN_STRING || !r.at_end()) {
 				return false;
 			}
-			s.hyphenate_character = k->value;
+			s.set_rare(&inherited_text_record::hyphenate_character, k->value);
 			return true;
 		}
 		case CSS_PROP_QUOTES: {
 			// auto | none | [<string> <string>]+
-			s.quotes.clear();
+			s.set_rare(&inherited_text_record::quotes, Vector<String>());
 			if (r.accept_ident("auto")) {
-				s.quotes_mode = 0;
+				s.set_rare(&inherited_text_record::quotes_mode, 0);
 				return r.at_end();
 			}
 			if (r.accept_ident("none")) {
-				s.quotes_mode = 1;
+				s.set_rare(&inherited_text_record::quotes_mode, 1);
 				return r.at_end();
 			}
 			Vector<String> pairs;
@@ -3279,8 +3258,8 @@ _NO_INLINE_ int css_apply_longhand_group18(CssProp p, TokenReader &r, const Styl
 			if (pairs.is_empty() || (pairs.size() & 1) != 0) {
 				return false;
 			}
-			s.quotes_mode = 2;
-			s.quotes = pairs;
+			s.set_rare(&inherited_text_record::quotes_mode, 2);
+			s.set_rare(&inherited_text_record::quotes, pairs);
 			return true;
 		}
 		default:
@@ -3384,13 +3363,13 @@ _NO_INLINE_ int css_apply_longhand_group20(CssProp p, TokenReader &r, const Styl
 
 		// ---- Grid ----
 		case CSS_PROP_GRID_TEMPLATE_COLUMNS:
-			return css_parse_grid_track_list(r, ctx, s.grid_template_columns) && r.at_end();
+			return css_apply_record(s, &grid_record::grid_template_columns, [&](auto &target) { return css_parse_grid_track_list(r, ctx, target); }) && r.at_end();
 		case CSS_PROP_GRID_TEMPLATE_ROWS:
-			return css_parse_grid_track_list(r, ctx, s.grid_template_rows) && r.at_end();
+			return css_apply_record(s, &grid_record::grid_template_rows, [&](auto &target) { return css_parse_grid_track_list(r, ctx, target); }) && r.at_end();
 		case CSS_PROP_GRID_TEMPLATE_AREAS: {
 			GridTemplateAreas areas;
 			if (r.accept_ident("none")) {
-				s.grid_template_areas = areas;
+				s.set_rare(&grid_record::grid_template_areas, areas);
 				return r.at_end();
 			}
 			int cols = -1;
@@ -3414,13 +3393,13 @@ _NO_INLINE_ int css_apply_longhand_group20(CssProp p, TokenReader &r, const Styl
 				return false;
 			}
 			areas.columns = cols;
-			s.grid_template_areas = areas;
+			s.set_rare(&grid_record::grid_template_areas, areas);
 			return true;
 		}
 		case CSS_PROP_GRID_AUTO_COLUMNS:
-			return css_parse_grid_auto_tracks(r, ctx, s.grid_auto_columns) && r.at_end();
+			return css_apply_record(s, &grid_record::grid_auto_columns, [&](auto &target) { return css_parse_grid_auto_tracks(r, ctx, target); }) && r.at_end();
 		case CSS_PROP_GRID_AUTO_ROWS:
-			return css_parse_grid_auto_tracks(r, ctx, s.grid_auto_rows) && r.at_end();
+			return css_apply_record(s, &grid_record::grid_auto_rows, [&](auto &target) { return css_parse_grid_auto_tracks(r, ctx, target); }) && r.at_end();
 		case CSS_PROP_GRID_AUTO_FLOW: {
 			bool column = false, dense = false, got = false;
 			while (!r.at_end()) {
@@ -3435,7 +3414,7 @@ _NO_INLINE_ int css_apply_longhand_group20(CssProp p, TokenReader &r, const Styl
 				}
 				got = true;
 			}
-			s.grid_auto_flow = (column ? GRID_AUTO_FLOW_COLUMN : GRID_AUTO_FLOW_ROW) | (dense ? GRID_AUTO_FLOW_DENSE : 0);
+			s.set_rare(&grid_record::grid_auto_flow, (column ? GRID_AUTO_FLOW_COLUMN : GRID_AUTO_FLOW_ROW) | (dense ? GRID_AUTO_FLOW_DENSE : 0));
 			return got;
 		}
 		default:
@@ -3642,11 +3621,11 @@ _NO_INLINE_ int css_apply_longhand_group23(CssProp p, TokenReader &r, const Styl
 		case CSS_PROP_CONTENT:
 			return parse_content(r, ctx, s);
 		case CSS_PROP_COUNTER_RESET:
-			return parse_counter_ops(r, ctx, 0, s.counter_reset, true);
+			return css_apply_record(s, &misc_record::counter_reset, [&](auto &target) { return parse_counter_ops(r, ctx, 0, target, true); });
 		case CSS_PROP_COUNTER_INCREMENT:
-			return parse_counter_ops(r, ctx, 1, s.counter_increment);
+			return css_apply_record(s, &misc_record::counter_increment, [&](auto &target) { return parse_counter_ops(r, ctx, 1, target); });
 		case CSS_PROP_COUNTER_SET:
-			return parse_counter_ops(r, ctx, 0, s.counter_set);
+			return css_apply_record(s, &misc_record::counter_set, [&](auto &target) { return parse_counter_ops(r, ctx, 0, target); });
 		case CSS_PROP_CONTAIN: {
 			// none | strict | content | [ [ size | inline-size ] || layout || style || paint ]
 			uint8_t bits = 0;
@@ -3677,9 +3656,9 @@ _NO_INLINE_ int css_apply_longhand_group23(CssProp p, TokenReader &r, const Styl
 			return true;
 		}
 		case CSS_PROP_CONTAIN_INTRINSIC_WIDTH:
-			return parse_contain_intrinsic(r, ctx, s.contain_intrinsic[0]);
+			return css_apply_record_at(s, &misc_record::contain_intrinsic, 0, [&](auto &target) { return parse_contain_intrinsic(r, ctx, target); });
 		case CSS_PROP_CONTAIN_INTRINSIC_HEIGHT:
-			return parse_contain_intrinsic(r, ctx, s.contain_intrinsic[1]);
+			return css_apply_record_at(s, &misc_record::contain_intrinsic, 1, [&](auto &target) { return parse_contain_intrinsic(r, ctx, target); });
 		case CSS_PROP_CONTAINER_TYPE: {
 			// normal | [ size | inline-size ] || anchored (Chrome 143 shipped anchored; it combines with a size type)
 			bool anchored = false, have_size = false, have_normal = false;
@@ -3762,13 +3741,13 @@ _NO_INLINE_ int css_apply_longhand_group24(CssProp p, TokenReader &r, const Styl
 		case CSS_PROP__GODOT_SOUND_DROP:
 		case CSS_PROP__GODOT_SOUND_ERROR:
 		case CSS_PROP__GODOT_SOUND_TYPE:
-			return parse_sound_ref(r, ctx, s.sound[p - CSS_PROP__GODOT_SOUND_HOVER]);
+			return css_apply_record_at(s, &inherited_ui_record::sound, p - CSS_PROP__GODOT_SOUND_HOVER, [&](auto &target) { return parse_sound_ref(r, ctx, target); });
 		case CSS_PROP__GODOT_TEXT_EFFECT:
-			return css_parse_text_effects(r, ctx, s.text_effect);
+			return css_apply_record(s, &game_record::text_effect, [&](auto &target) { return css_parse_text_effects(r, ctx, target); });
 		case CSS_PROP__GODOT_TYPEWRITER: {
 			// none | [ <time> | <number>cps ] [ grapheme | character | word | line ]?: how long a unit of text takes to appear.
-			s.typewriter_interval = 0.0f;
-			s.typewriter_unit = 0;
+			s.set_rare(&game_record::typewriter_interval, 0.0f);
+			s.set_rare(&game_record::typewriter_unit, 0);
 			if (r.accept_ident("none")) {
 				return r.at_end();
 			}
@@ -3781,14 +3760,14 @@ _NO_INLINE_ int css_apply_longhand_group24(CssProp p, TokenReader &r, const Styl
 					if (u < 0 || have_unit) {
 						return false;
 					}
-					s.typewriter_unit = (uint8_t)u;
+					s.set_rare(&game_record::typewriter_unit, (uint8_t)u);
 					have_unit = true;
 					r.next();
 				} else if (k->type == CSS_TOKEN_DIMENSION && css_ascii_eq(k->value, "cps")) {
 					if (have_time || k->number <= 0.0) {
 						return false;
 					}
-					s.typewriter_interval = (float)(1.0 / k->number);
+					s.set_rare(&game_record::typewriter_interval, (float)(1.0 / k->number));
 					have_time = true;
 					r.next();
 				} else {
@@ -3796,7 +3775,7 @@ _NO_INLINE_ int css_apply_longhand_group24(CssProp p, TokenReader &r, const Styl
 					if (have_time || !css_parse_time(r, ctx, t) || t < 0.0) {
 						return false;
 					}
-					s.typewriter_interval = (float)t;
+					s.set_rare(&game_record::typewriter_interval, (float)t);
 					have_time = true;
 				}
 			}
@@ -3811,7 +3790,7 @@ _NO_INLINE_ int css_apply_longhand_group25(CssProp p, TokenReader &r, const Styl
 	switch (p) {
 		case CSS_PROP__GODOT_TYPEWRITER_PAUSES: {
 			// none | [ <string> <time> ]#: after any of the characters of the string, the reveal waits that long.
-			s.typewriter_pauses.clear();
+			s.set_rare(&game_record::typewriter_pauses, Vector<ComputedStyle::TypewriterPause>());
 			if (r.accept_ident("none")) {
 				return r.at_end();
 			}
@@ -3828,13 +3807,13 @@ _NO_INLINE_ int css_apply_longhand_group25(CssProp p, TokenReader &r, const Styl
 					return false;
 				}
 				pause.seconds = (float)t;
-				s.typewriter_pauses.push_back(pause);
+				s.game_mut().typewriter_pauses.push_back(pause);
 				r.accept(CSS_TOKEN_COMMA);
-				if (s.typewriter_pauses.size() > 16) {
+				if (s.game().typewriter_pauses.size() > 16) {
 					return false;
 				}
 			}
-			return !s.typewriter_pauses.is_empty();
+			return !s.game().typewriter_pauses.is_empty();
 		}
 		case CSS_PROP__GODOT_TYPEWRITER_SPEED: {
 			// <number>: a factor on how fast the typewriter goes inside the element (2 twice as fast, 0.5 half).
@@ -3842,7 +3821,7 @@ _NO_INLINE_ int css_apply_longhand_group25(CssProp p, TokenReader &r, const Styl
 			if (!css_parse_number(r, ctx, d) || !r.at_end() || d <= 0.0) {
 				return false;
 			}
-			s.typewriter_speed = (float)CLAMP(d, 0.01, 100.0);
+			s.set_rare(&inherited_ui_record::typewriter_speed, (float)CLAMP(d, 0.01, 100.0));
 			return true;
 		}
 		case CSS_PROP__GODOT_SOUND_VOLUME: {
@@ -3852,7 +3831,7 @@ _NO_INLINE_ int css_apply_longhand_group25(CssProp p, TokenReader &r, const Styl
 				return false;
 			}
 			if (k->type == CSS_TOKEN_DIMENSION && css_ascii_eq(k->value, "db")) {
-				s.sound_volume = (float)Math::db_to_linear(k->number);
+				s.set_rare(&inherited_ui_record::sound_volume, (float)Math::db_to_linear(k->number));
 				r.next();
 				return r.at_end();
 			}
@@ -3860,7 +3839,7 @@ _NO_INLINE_ int css_apply_longhand_group25(CssProp p, TokenReader &r, const Styl
 				if (k->number < 0) {
 					return false;
 				}
-				s.sound_volume = (float)(k->number / 100.0);
+				s.set_rare(&inherited_ui_record::sound_volume, (float)(k->number / 100.0));
 				r.next();
 				return r.at_end();
 			}
@@ -3868,7 +3847,7 @@ _NO_INLINE_ int css_apply_longhand_group25(CssProp p, TokenReader &r, const Styl
 			if (!css_parse_number(r, ctx, d) || !r.at_end() || d < 0.0) {
 				return false;
 			}
-			s.sound_volume = (float)d;
+			s.set_rare(&inherited_ui_record::sound_volume, (float)d);
 			return true;
 		}
 		case CSS_PROP__GODOT_SOUND_PITCH: {
@@ -3884,8 +3863,8 @@ _NO_INLINE_ int css_apply_longhand_group25(CssProp p, TokenReader &r, const Styl
 			if (!r.at_end()) {
 				return false;
 			}
-			s.sound_pitch_min = (float)MIN(a, b);
-			s.sound_pitch_max = (float)MAX(a, b);
+			s.set_rare(&inherited_ui_record::sound_pitch_min, (float)MIN(a, b));
+			s.set_rare(&inherited_ui_record::sound_pitch_max, (float)MAX(a, b));
 			return true;
 		}
 		default:
@@ -3906,8 +3885,8 @@ _NO_INLINE_ int css_apply_longhand_group26(CssProp p, TokenReader &r, const Styl
 			if (!r.at_end()) {
 				return false;
 			}
-			s.scroll_snap_axis = (uint8_t)v;
-			s.scroll_snap_strict = v ? (uint8_t)strict : 0;
+			s.set_rare(&scroll_anchor_record::scroll_snap_axis, (uint8_t)v);
+			s.set_rare(&scroll_anchor_record::scroll_snap_strict, v ? (uint8_t)strict : 0);
 			return true;
 		}
 		case CSS_PROP_SCROLL_SNAP_ALIGN: {
@@ -3922,8 +3901,8 @@ _NO_INLINE_ int css_apply_longhand_group26(CssProp p, TokenReader &r, const Styl
 			if (!r.at_end()) {
 				return false;
 			}
-			s.scroll_snap_align[0] = (uint8_t)a;
-			s.scroll_snap_align[1] = (uint8_t)b;
+			s.set_rare_at(&scroll_anchor_record::scroll_snap_align, 0, (uint8_t)a);
+			s.set_rare_at(&scroll_anchor_record::scroll_snap_align, 1, (uint8_t)b);
 			return true;
 		}
 		case CSS_PROP_OVERSCROLL_BEHAVIOR_X:
@@ -3931,23 +3910,23 @@ _NO_INLINE_ int css_apply_longhand_group26(CssProp p, TokenReader &r, const Styl
 			if (!kw_only(r, kw_overscroll, v)) {
 				return false;
 			}
-			s.overscroll_behavior[p == CSS_PROP_OVERSCROLL_BEHAVIOR_X ? 0 : 1] = (uint8_t)v;
+			s.set_rare_at(&scroll_anchor_record::overscroll_behavior, p == CSS_PROP_OVERSCROLL_BEHAVIOR_X ? 0 : 1, (uint8_t)v);
 			return true;
 		case CSS_PROP_SCROLLBAR_COLOR: {
 			if (r.accept_ident("auto")) {
 				if (!r.at_end()) {
 					return false;
 				}
-				s.scrollbar_color_auto = true;
+				s.set_rare(&inherited_ui_record::scrollbar_color_auto, true);
 				return true;
 			}
 			Color thumb, track;
 			if (!css_parse_color(r, ctx, thumb) || !css_parse_color(r, ctx, track) || !r.at_end()) {
 				return false;
 			}
-			s.scrollbar_color_auto = false;
-			s.scrollbar_thumb_color = thumb;
-			s.scrollbar_track_color = track;
+			s.set_rare(&inherited_ui_record::scrollbar_color_auto, false);
+			s.set_rare(&inherited_ui_record::scrollbar_thumb_color, thumb);
+			s.set_rare(&inherited_ui_record::scrollbar_track_color, track);
 			return true;
 		}
 		default:
@@ -3963,7 +3942,7 @@ _NO_INLINE_ int css_apply_longhand_group27(CssProp p, TokenReader &r, const Styl
 				if (!r.at_end()) {
 					return false;
 				}
-				s.scrollbar_gutter = 0;
+				s.set_rare(&scroll_anchor_record::scrollbar_gutter, 0);
 				return true;
 			}
 			uint8_t bits = 0;
@@ -3979,7 +3958,7 @@ _NO_INLINE_ int css_apply_longhand_group27(CssProp p, TokenReader &r, const Styl
 			if (!(bits & ComputedStyle::SCROLLBAR_GUTTER_STABLE)) {
 				return false; // both-edges alone is not valid
 			}
-			s.scrollbar_gutter = bits;
+			s.set_rare(&scroll_anchor_record::scrollbar_gutter, bits);
 			return true;
 		}
 		case CSS_PROP_SCROLL_TIMELINE_NAME:
@@ -3994,7 +3973,7 @@ _NO_INLINE_ int css_apply_longhand_group27(CssProp p, TokenReader &r, const Styl
 			} else if (!css_ascii_eq(k->value, "none")) {
 				return false;
 			}
-			(p == CSS_PROP_SCROLL_TIMELINE_NAME ? s.scroll_timeline_name : s.view_timeline_name) = name;
+			s.set_rare(p == CSS_PROP_SCROLL_TIMELINE_NAME ? &scroll_anchor_record::scroll_timeline_name : &scroll_anchor_record::view_timeline_name, name);
 			return true;
 		}
 		case CSS_PROP_SCROLL_TIMELINE_AXIS:
@@ -4002,7 +3981,7 @@ _NO_INLINE_ int css_apply_longhand_group27(CssProp p, TokenReader &r, const Styl
 			if (!kw_only(r, kw_timeline_axis, v)) {
 				return false;
 			}
-			(p == CSS_PROP_SCROLL_TIMELINE_AXIS ? s.scroll_timeline_axis : s.view_timeline_axis) = (uint8_t)v;
+			s.set_rare(p == CSS_PROP_SCROLL_TIMELINE_AXIS ? &scroll_anchor_record::scroll_timeline_axis : &scroll_anchor_record::view_timeline_axis, (uint8_t)v);
 			return true;
 		case CSS_PROP_VIEW_TIMELINE_INSET: {
 			Length a = Length::make(Length::AUTO), b;
@@ -4023,7 +4002,7 @@ _NO_INLINE_ int css_apply_longhand_group27(CssProp p, TokenReader &r, const Styl
 			TimelineInset inset;
 			inset.v[0] = a;
 			inset.v[1] = b;
-			s.set_rare(&RareStyle::view_timeline_inset, inset);
+			s.set_rare(&ScrollAnchorStyle::view_timeline_inset, inset);
 			return true;
 		}
 		case CSS_PROP_TIMELINE_SCOPE: {
@@ -4032,7 +4011,7 @@ _NO_INLINE_ int css_apply_longhand_group27(CssProp p, TokenReader &r, const Styl
 				if (!r.at_end()) {
 					return false;
 				}
-				s.timeline_scope = names;
+				s.set_rare(&scroll_anchor_record::timeline_scope, names);
 				return true;
 			}
 			if (r.accept_ident("all")) {
@@ -4040,7 +4019,7 @@ _NO_INLINE_ int css_apply_longhand_group27(CssProp p, TokenReader &r, const Styl
 					return false;
 				}
 				names.push_back(SNAME("all"));
-				s.timeline_scope = names;
+				s.set_rare(&scroll_anchor_record::timeline_scope, names);
 				return true;
 			}
 			while (!r.at_end()) {
@@ -4054,7 +4033,7 @@ _NO_INLINE_ int css_apply_longhand_group27(CssProp p, TokenReader &r, const Styl
 			if (names.is_empty()) {
 				return false;
 			}
-			s.timeline_scope = names;
+			s.set_rare(&scroll_anchor_record::timeline_scope, names);
 			return true;
 		}
 		default:
@@ -4092,7 +4071,7 @@ _NO_INLINE_ int css_apply_longhand_group28(CssProp p, TokenReader &r, const Styl
 			if (!css_parse_time(r, ctx, seconds) || !r.at_end() || seconds < 0.0) {
 				return false;
 			}
-			s.hold_duration = (float)seconds;
+			s.set_rare(&game_record::hold_duration, (float)seconds);
 			return true;
 		}
 		case CSS_PROP__GODOT_FOCUS_GROUP: {
@@ -4127,11 +4106,11 @@ _NO_INLINE_ int css_apply_longhand_group28(CssProp p, TokenReader &r, const Styl
 		case CSS_PROP_NAV_LEFT:
 		case CSS_PROP_NAV_RIGHT: {
 			// auto | #<id>: the element a direction goes to from this one (CSS UI 4 draft; the draft's target-name is not read).
-			NavTargets targets = s.rare().nav_target;
+			NavTargets targets = s.scroll_anchor().nav_target;
 			StringName &target = targets.v[p - CSS_PROP_NAV_UP];
 			if (r.accept_ident("auto")) {
 				target = StringName();
-				s.set_rare(&RareStyle::nav_target, targets);
+				s.set_rare(&ScrollAnchorStyle::nav_target, targets);
 				return r.at_end();
 			}
 			const CssToken *k = r.next();
@@ -4139,14 +4118,14 @@ _NO_INLINE_ int css_apply_longhand_group28(CssProp p, TokenReader &r, const Styl
 				return false;
 			}
 			target = StringName(k->value);
-			s.set_rare(&RareStyle::nav_target, targets);
+			s.set_rare(&ScrollAnchorStyle::nav_target, targets);
 			return true;
 		}
 		case CSS_PROP_CONTAINER_NAME: {
 			// none | <custom-ident>+
 			Vector<StringName> names;
 			if (r.accept_ident("none")) {
-				s.container_names = names;
+				s.set_rare(&misc_record::container_names, names);
 				return r.at_end();
 			}
 			while (!r.at_end()) {
@@ -4160,7 +4139,7 @@ _NO_INLINE_ int css_apply_longhand_group28(CssProp p, TokenReader &r, const Styl
 			if (names.is_empty()) {
 				return false;
 			}
-			s.container_names = names;
+			s.set_rare(&misc_record::container_names, names);
 			return true;
 		}
 		default:
@@ -4174,7 +4153,7 @@ _NO_INLINE_ int css_apply_longhand_group29(CssProp p, TokenReader &r, [[maybe_un
 			// none | <dashed-ident>#
 			Vector<StringName> names;
 			if (r.accept_ident("none")) {
-				s.anchor_names = names;
+				s.set_rare(&scroll_anchor_record::anchor_names, names);
 				return r.at_end();
 			}
 			TokenReader part;
@@ -4188,23 +4167,23 @@ _NO_INLINE_ int css_apply_longhand_group29(CssProp p, TokenReader &r, [[maybe_un
 			if (names.is_empty()) {
 				return false;
 			}
-			s.anchor_names = names;
+			s.set_rare(&scroll_anchor_record::anchor_names, names);
 			return true;
 		}
 		case CSS_PROP_ANCHOR_SCOPE: {
 			// none | all | <dashed-ident>#
 			Vector<StringName> names;
 			if (r.accept_ident("none")) {
-				s.anchor_scope_all = false;
-				s.anchor_scope_names = names;
+				s.set_rare(&scroll_anchor_record::anchor_scope_all, false);
+				s.set_rare(&scroll_anchor_record::anchor_scope_names, names);
 				return r.at_end();
 			}
 			if (r.accept_ident("all")) {
 				if (!r.at_end()) {
 					return false;
 				}
-				s.anchor_scope_all = true;
-				s.anchor_scope_names = names;
+				s.set_rare(&scroll_anchor_record::anchor_scope_all, true);
+				s.set_rare(&scroll_anchor_record::anchor_scope_names, names);
 				return true;
 			}
 			TokenReader part;
@@ -4218,37 +4197,37 @@ _NO_INLINE_ int css_apply_longhand_group29(CssProp p, TokenReader &r, [[maybe_un
 			if (names.is_empty()) {
 				return false;
 			}
-			s.anchor_scope_all = false;
-			s.anchor_scope_names = names;
+			s.set_rare(&scroll_anchor_record::anchor_scope_all, false);
+			s.set_rare(&scroll_anchor_record::anchor_scope_names, names);
 			return true;
 		}
 		case CSS_PROP_POSITION_ANCHOR: {
 			// normal | auto | none | <dashed-ident>
 			if (r.accept_ident("normal")) {
-				s.position_anchor = StringName();
-				s.position_anchor_none = false;
-				s.position_anchor_auto = false;
+				s.set_rare(&scroll_anchor_record::position_anchor, StringName());
+				s.set_rare(&scroll_anchor_record::position_anchor_none, false);
+				s.set_rare(&scroll_anchor_record::position_anchor_auto, false);
 				return r.at_end();
 			}
 			if (r.accept_ident("auto")) {
-				s.position_anchor = StringName();
-				s.position_anchor_none = false;
-				s.position_anchor_auto = true;
+				s.set_rare(&scroll_anchor_record::position_anchor, StringName());
+				s.set_rare(&scroll_anchor_record::position_anchor_none, false);
+				s.set_rare(&scroll_anchor_record::position_anchor_auto, true);
 				return r.at_end();
 			}
 			if (r.accept_ident("none")) {
-				s.position_anchor = StringName();
-				s.position_anchor_none = true;
-				s.position_anchor_auto = false;
+				s.set_rare(&scroll_anchor_record::position_anchor, StringName());
+				s.set_rare(&scroll_anchor_record::position_anchor_none, true);
+				s.set_rare(&scroll_anchor_record::position_anchor_auto, false);
 				return r.at_end();
 			}
 			const CssToken *k = r.next();
 			if (!k || k->type != CSS_TOKEN_IDENT || !k->value.begins_with("--") || !r.at_end()) {
 				return false;
 			}
-			s.position_anchor = StringName(k->value);
-			s.position_anchor_none = false;
-			s.position_anchor_auto = false;
+			s.set_rare(&scroll_anchor_record::position_anchor, StringName(k->value));
+			s.set_rare(&scroll_anchor_record::position_anchor_none, false);
+			s.set_rare(&scroll_anchor_record::position_anchor_auto, false);
 			return true;
 		}
 		default:
@@ -4261,14 +4240,14 @@ _NO_INLINE_ int css_apply_longhand_group30(CssProp p, TokenReader &r, [[maybe_un
 	switch (p) {
 		case CSS_PROP_POSITION_AREA: {
 			if (r.accept_ident("none")) {
-				s.position_area = PositionArea();
+				s.set_rare(&scroll_anchor_record::position_area, PositionArea());
 				return r.at_end();
 			}
 			PositionArea area;
 			if (!css_parse_position_area(r, area) || !r.at_end()) {
 				return false;
 			}
-			s.position_area = area;
+			s.set_rare(&scroll_anchor_record::position_area, area);
 			return true;
 		}
 		case CSS_PROP_POSITION_TRY_FALLBACKS: {
@@ -4276,7 +4255,7 @@ _NO_INLINE_ int css_apply_longhand_group30(CssProp p, TokenReader &r, [[maybe_un
 			if (!css_parse_position_try_fallbacks(r, list)) {
 				return false;
 			}
-			s.position_try_fallbacks = list;
+			s.set_rare(&scroll_anchor_record::position_try_fallbacks, list);
 			return true;
 		}
 		case CSS_PROP_POSITION_TRY_ORDER: {
@@ -4284,13 +4263,13 @@ _NO_INLINE_ int css_apply_longhand_group30(CssProp p, TokenReader &r, [[maybe_un
 			if (!kw_only(r, kw_try_order, v)) {
 				return false;
 			}
-			s.position_try_order = (uint8_t)v;
+			s.set_rare(&scroll_anchor_record::position_try_order, (uint8_t)v);
 			return true;
 		}
 		case CSS_PROP_POSITION_VISIBILITY: {
 			// always | [ anchors-valid || anchors-visible || no-overflow ]
 			if (r.accept_ident("always")) {
-				s.position_visibility = ComputedStyle::POSITION_VISIBILITY_ALWAYS;
+				s.set_rare(&scroll_anchor_record::position_visibility, ComputedStyle::POSITION_VISIBILITY_ALWAYS);
 				return r.at_end();
 			}
 			uint8_t bits = 0;
@@ -4308,13 +4287,13 @@ _NO_INLINE_ int css_apply_longhand_group30(CssProp p, TokenReader &r, [[maybe_un
 			if (bits == 0) {
 				return false;
 			}
-			s.position_visibility = bits;
+			s.set_rare(&scroll_anchor_record::position_visibility, bits);
 			return true;
 		}
 		case CSS_PROP_VIEW_TRANSITION_NAME: {
 			// none | <custom-ident>
 			if (r.accept_ident("none")) {
-				s.view_transition_name = StringName();
+				s.set_rare(&scroll_anchor_record::view_transition_name, StringName());
 				return r.at_end();
 			}
 			const CssToken *k = r.next();
@@ -4322,7 +4301,7 @@ _NO_INLINE_ int css_apply_longhand_group30(CssProp p, TokenReader &r, [[maybe_un
 			if (!k || k->type != CSS_TOKEN_IDENT || lower == "auto" || lower == "match-element" || is_css_wide_keyword(lower) || !r.at_end()) {
 				return false;
 			}
-			s.view_transition_name = StringName(k->value);
+			s.set_rare(&scroll_anchor_record::view_transition_name, StringName(k->value));
 			return true;
 		}
 		default:
@@ -4356,8 +4335,8 @@ _NO_INLINE_ int css_apply_longhand_group31(CssProp p, TokenReader &r, const Styl
 				if (!r.at_end()) {
 					return false;
 				}
-				s.set_rare(&RareStyle::will_change, String());
-				s.set_rare(&RareStyle::will_change_flags, (uint8_t)0);
+				s.set_rare(&MiscStyle::will_change, String());
+				s.set_rare(&MiscStyle::will_change_flags, (uint8_t)0);
 				return true;
 			}
 			String text;
@@ -4380,21 +4359,24 @@ _NO_INLINE_ int css_apply_longhand_group31(CssProp p, TokenReader &r, const Styl
 					return false;
 				}
 			}
-			s.set_rare(&RareStyle::will_change, text);
-			s.set_rare(&RareStyle::will_change_flags, flags);
+			s.set_rare(&MiscStyle::will_change, text);
+			s.set_rare(&MiscStyle::will_change_flags, flags);
 			return true;
 		}
 		case CSS_PROP_ACCENT_COLOR:
 		case CSS_PROP_CARET_COLOR: {
 			const bool accent = p == CSS_PROP_ACCENT_COLOR;
 			if (r.accept_ident("auto")) {
-				(accent ? s.accent_auto : s.caret_auto) = true;
+				accent ? void(s.accent_auto = true) : s.set_rare(&inherited_ui_record::caret_auto, true);
 				return r.at_end();
 			}
-			if (!css_parse_color(r, ctx, accent ? s.accent_color : s.caret_color) || !r.at_end()) {
+			Color caret_color = s.inherited_ui().caret_color;
+			const bool parsed_color = css_parse_color(r, ctx, accent ? s.accent_color : caret_color);
+			s.set_rare(&inherited_ui_record::caret_color, caret_color);
+			if (!parsed_color || !r.at_end()) {
 				return false;
 			}
-			(accent ? s.accent_auto : s.caret_auto) = false;
+			accent ? void(s.accent_auto = false) : s.set_rare(&inherited_ui_record::caret_auto, false);
 			return true;
 		}
 		default:
@@ -4537,11 +4519,11 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 		}
 	}
 	if (p >= CSS_PROP_SCROLL_PADDING_TOP && p <= CSS_PROP_SCROLL_PADDING_LEFT) {
-		ScrollPaddingSides sides = s.rare().scroll_padding;
+		ScrollPaddingSides sides = s.scroll_anchor().scroll_padding;
 		if (!(css_parse_length_percentage(r, ctx, sides.v[p - CSS_PROP_SCROLL_PADDING_TOP], LP_AUTO | LP_NON_NEGATIVE) && r.at_end())) {
 			return false;
 		}
-		s.set_rare(&RareStyle::scroll_padding, sides);
+		s.set_rare(&ScrollAnchorStyle::scroll_padding, sides);
 		return true;
 	}
 	if (p >= CSS_PROP_BORDER_TOP_LEFT_RADIUS && p <= CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS) {
@@ -4887,7 +4869,7 @@ void css_apply_font_size_keyword(ComputedStyle &s, int p_keyword, float p_scale)
 // size the box would have written as calc(100% - margins - insets), less its padding and border for box-sizing: content-box. A percentage margin or padding counts on the
 // width axis only (on the height axis it would be a percentage of the width).
 static void style_stretch_sizes(ComputedStyle &s, const ComputedStyle *p_parent) {
-	const uint8_t bits = s.rare().stretch_sizes;
+	const uint8_t bits = s.misc().stretch_sizes;
 	const bool out_of_flow = s.position == POSITION_ABSOLUTE || s.position == POSITION_FIXED;
 	const bool item = p_parent && (p_parent->display == DISPLAY_FLEX || p_parent->display == DISPLAY_INLINE_FLEX || p_parent->display == DISPLAY_GRID || p_parent->display == DISPLAY_INLINE_GRID);
 	const bool in_flow_block = !out_of_flow && !item && s.float_side == 0 && (s.display == DISPLAY_BLOCK || s.display == DISPLAY_LIST_ITEM || s.display == DISPLAY_FLOW_ROOT || s.display == DISPLAY_TABLE);
@@ -4947,13 +4929,13 @@ static void style_stretch_sizes(ComputedStyle &s, const ComputedStyle *p_parent)
 }
 
 void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_is_root) {
-	if (s.rare_box.is_valid() && s.rare().stretch_sizes) {
+	if (s.misc().stretch_sizes) {
 		style_stretch_sizes(s, p_parent);
 	}
-	if (s.rare_box.is_valid() && s.rare().clip_rect.set && (s.position == POSITION_ABSOLUTE || s.position == POSITION_FIXED) && (s.rare().clip_path.kind == ClipPath::NONE || s.rare().clip_path_synthetic)) {
+	if (s.clip().clip_rect.set && (s.position == POSITION_ABSOLUTE || s.position == POSITION_FIXED) && (s.clip().clip_path.kind == ClipPath::NONE || s.clip().clip_path_synthetic)) {
 		// `clip: rect()` clips an absolutely positioned box and what is in it, at offsets from its border box: the same as the clip-path inset() with the right and bottom
 		// offsets taken from the far edges. (An author's own clip-path wins: both apply in Chrome, and the pair is rare.)
-		const ClipRect &c = s.rare().clip_rect;
+		const ClipRect &c = s.clip().clip_rect;
 		ClipPath cp;
 		cp.kind = ClipPath::SHAPE;
 		cp.shape.kind = BasicShape::INSET;
@@ -4967,8 +4949,8 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 			}
 			cp.shape.edge[i] = far_edge;
 		}
-		s.set_rare(&RareStyle::clip_path, cp);
-		s.set_rare(&RareStyle::clip_path_synthetic, true);
+		s.set_rare(&clip_record::clip_path, cp);
+		s.set_rare(&clip_record::clip_path_synthetic, true);
 	}
 	for (int i = 0; i < 4; i++) {
 		if (s.border_style[i] == BORDER_NONE || s.border_style[i] == BORDER_HIDDEN) {
@@ -5274,7 +5256,6 @@ static bool shader_custom_properties_differ(const Ref<CustomPropertyMap> &a, con
 uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_paint_other) {
 	uint8_t d = 0;
 	bool other = false; // a paint change that is not the transform's
-	const bool same_rare = a.rare_box == b.rare_box; // the same record (or neither has one): nothing in it differs
 	if (shader_custom_properties_differ(a.custom_properties, b.custom_properties)) {
 		d |= STYLE_DIFF_PAINT;
 		other = true;
@@ -5324,19 +5305,19 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b, bool *r_
 	}
 	OTHER(transitions)
 	OTHER(animations)
-	if (!same_rare && !eq(a.rare().nav_target, b.rare().nav_target)) {
+	if (a.scroll_anchor_box != b.scroll_anchor_box && !eq(a.scroll_anchor().nav_target, b.scroll_anchor().nav_target)) {
 		d |= STYLE_DIFF_OTHER;
 	}
-	if (!same_rare && a.rare().will_change_flags != b.rare().will_change_flags) {
+	if (a.misc_box != b.misc_box && a.misc().will_change_flags != b.misc().will_change_flags) {
 		// A stacking context changes the paint order (and a containing block the layout, which makes_containing_block() above reports).
 		d |= STYLE_DIFF_PAINT;
 		other = true;
 	}
-	if (!same_rare && a.rare().will_change != b.rare().will_change) {
+	if (a.misc_box != b.misc_box && a.misc().will_change != b.misc().will_change) {
 		d |= STYLE_DIFF_OTHER;
 	}
 	for (int i = 0; i < 4; i++) {
-		if (!same_rare && !eq(a.rare().scroll_padding.v[i], b.rare().scroll_padding.v[i])) {
+		if (a.scroll_anchor_box != b.scroll_anchor_box && !eq(a.scroll_anchor().scroll_padding.v[i], b.scroll_anchor().scroll_padding.v[i])) {
 			d |= STYLE_DIFF_OTHER;
 		}
 	}
@@ -5503,25 +5484,25 @@ uint8_t css_diff_animated_property(CssProp p, const ComputedStyle &a, const Comp
 			same = eq(a.transform, b.transform);
 			break;
 		case IN_PLACE_TRANSLATE:
-			same = eq(a.translate_property, b.translate_property);
+			same = eq(a.transform3d().translate_property, b.transform3d().translate_property);
 			break;
 		case IN_PLACE_ROTATE:
-			same = eq(a.rotate_property, b.rotate_property);
+			same = eq(a.transform3d().rotate_property, b.transform3d().rotate_property);
 			break;
 		case IN_PLACE_SCALE:
-			same = eq(a.scale_property, b.scale_property);
+			same = eq(a.transform3d().scale_property, b.transform3d().scale_property);
 			break;
 		case IN_PLACE_FILTER:
-			same = eq(a.filter, b.filter);
+			same = eq(a.effects().filter, b.effects().filter);
 			break;
 		case IN_PLACE_BACKDROP_FILTER:
-			same = eq(a.backdrop_filter, b.backdrop_filter);
+			same = eq(a.effects().backdrop_filter, b.effects().backdrop_filter);
 			break;
 		case IN_PLACE_BOX_SHADOW:
 			same = eq(a.box_shadow, b.box_shadow);
 			break;
 		case IN_PLACE_TEXT_SHADOW:
-			same = eq(a.text_shadow, b.text_shadow);
+			same = eq(a.inherited_text().text_shadow, b.inherited_text().text_shadow);
 			break;
 		default:
 			ERR_FAIL_V_MSG(STYLE_DIFF_LAYOUT_BOXES | STYLE_DIFF_PAINT, "css_diff_animated_property() on a longhand that does not animate in place.");

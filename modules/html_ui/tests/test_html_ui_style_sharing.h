@@ -295,8 +295,8 @@ TEST_CASE("[HtmlUI][StyleSharing] style attributes that are nearly the same text
 	const StringName p("--p");
 	auto style = [&](int p_i) -> const ComputedStyle & { return rig.result.styles[rig.dom.get(rig.dom.get_element_by_id("p" + itos(p_i))).style_index]; };
 	for (int i = 18; i < 90; i++) {
-		CHECK(style(i).orphans == style(i % 9).orphans);
-		CHECK(style(i).widows == style(i % 9).widows);
+		CHECK(style(i).inherited_text().orphans == style(i % 9).inherited_text().orphans);
+		CHECK(style(i).inherited_text().widows == style(i % 9).inherited_text().widows);
 		CHECK(style(i).flex_grow == style(i % 9).flex_grow);
 		CHECK(StyleEngine::get_property_value_text(style(i), p) == StyleEngine::get_property_value_text(style(i % 9), p));
 	}

@@ -69,28 +69,28 @@ TEST_CASE("[HtmlUI][GodotEffect] each effect is a shorthand for the material, it
 	TestHtmlUIStyle::Page p("<div id=a></div><div id=b></div><div id=c></div><div id=d></div><div id=e></div><div id=f></div>",
 			"#a { -godot-effect: glow(6px #f00) } #b { -godot-effect: dissolve(40% #00f) } #c { -godot-effect: shine(0.25) }"
 			"#d { -godot-effect: colorize(0) } #e { -godot-effect: crt() } #f { -godot-effect: glow(3px red); -godot-effect: none }");
-	CHECK(p.style("a").godot_material == "html-effect:glow");
-	REQUIRE(p.style("a").godot_shader_params.size() == 2);
-	CHECK(p.style("a").godot_shader_params[0].name == StringName("radius"));
-	CHECK(float(p.style("a").godot_shader_params[0].value) == doctest::Approx(6.0f));
-	CHECK(((Color)p.style("a").godot_shader_params[1].value).is_equal_approx(Color(1, 0, 0)));
-	CHECK(p.style("a").godot_material_margin == doctest::Approx(10.0f)); // the glow reaches 6 px: room for it and a little more
-	CHECK(p.style("b").godot_material == "html-effect:dissolve");
-	CHECK(float(p.style("b").godot_shader_params[0].value) == doctest::Approx(0.4f));
-	CHECK(p.style("b").godot_material_margin == 0.0f);
-	CHECK(p.style("c").godot_material == "html-effect:shine");
-	CHECK(float(p.style("c").godot_shader_params[0].value) == doctest::Approx(0.25f));
-	CHECK(p.style("d").godot_material == "html-effect:colorize");
-	CHECK(float(p.style("d").godot_shader_params[0].value) == 0.0f);
-	CHECK(p.style("e").godot_material == "html-effect:crt");
-	CHECK(float(p.style("e").godot_shader_params[0].value) == 1.0f); // the default is full strength
-	CHECK(p.style("f").godot_material.is_empty()); // none puts the three longhands back
-	CHECK(p.style("f").godot_shader_params.is_empty());
-	CHECK(p.style("f").godot_material_margin == 16.0f);
+	CHECK(p.style("a").game().godot_material == "html-effect:glow");
+	REQUIRE(p.style("a").game().godot_shader_params.size() == 2);
+	CHECK(p.style("a").game().godot_shader_params[0].name == StringName("radius"));
+	CHECK(float(p.style("a").game().godot_shader_params[0].value) == doctest::Approx(6.0f));
+	CHECK(((Color)p.style("a").game().godot_shader_params[1].value).is_equal_approx(Color(1, 0, 0)));
+	CHECK(p.style("a").game().godot_material_margin == doctest::Approx(10.0f)); // the glow reaches 6 px: room for it and a little more
+	CHECK(p.style("b").game().godot_material == "html-effect:dissolve");
+	CHECK(float(p.style("b").game().godot_shader_params[0].value) == doctest::Approx(0.4f));
+	CHECK(p.style("b").game().godot_material_margin == 0.0f);
+	CHECK(p.style("c").game().godot_material == "html-effect:shine");
+	CHECK(float(p.style("c").game().godot_shader_params[0].value) == doctest::Approx(0.25f));
+	CHECK(p.style("d").game().godot_material == "html-effect:colorize");
+	CHECK(float(p.style("d").game().godot_shader_params[0].value) == 0.0f);
+	CHECK(p.style("e").game().godot_material == "html-effect:crt");
+	CHECK(float(p.style("e").game().godot_shader_params[0].value) == 1.0f); // the default is full strength
+	CHECK(p.style("f").game().godot_material.is_empty()); // none puts the three longhands back
+	CHECK(p.style("f").game().godot_shader_params.is_empty());
+	CHECK(p.style("f").game().godot_material_margin == 16.0f);
 	// Not a value: an unknown name, a number in a glow, a length in a dissolve, a second colour, currentcolor, a second effect.
 	for (const char *bad : { "sparkle(3)", "glow(4)", "dissolve(3px)", "glow(red blue)", "glow(2px currentcolor)", "glow(2px) crt()", "glow", "colorize(red)" }) {
 		TestHtmlUIStyle::Page q("<div id=a></div>", String("#a { -godot-effect: ") + bad + " }");
-		CHECK_MESSAGE(q.style("a").godot_material.is_empty(), bad);
+		CHECK_MESSAGE(q.style("a").game().godot_material.is_empty(), bad);
 	}
 }
 
@@ -138,13 +138,13 @@ TEST_CASE("[HtmlUI][GodotEffect] the uniforms and the margin transition between 
 	p.engine.animate(p.dom, p.result, 0.0);
 	p.engine.animate(p.dom, p.result, 0.5);
 	const ComputedStyle &s = p.style("a");
-	CHECK(s.godot_material == "html-effect:glow");
-	REQUIRE(s.godot_shader_params.size() == 2);
-	CHECK(float(s.godot_shader_params[0].value) == doctest::Approx(4.0f));
-	CHECK(((Color)s.godot_shader_params[1].value).a == doctest::Approx(0.5f));
-	CHECK(s.godot_material_margin == doctest::Approx((2.0f + 12.0f) * 0.5f)); // 2 px (glow(0px)) to 12 px (glow(8px)), halfway
+	CHECK(s.game().godot_material == "html-effect:glow");
+	REQUIRE(s.game().godot_shader_params.size() == 2);
+	CHECK(float(s.game().godot_shader_params[0].value) == doctest::Approx(4.0f));
+	CHECK(((Color)s.game().godot_shader_params[1].value).a == doctest::Approx(0.5f));
+	CHECK(s.game().godot_material_margin == doctest::Approx((2.0f + 12.0f) * 0.5f)); // 2 px (glow(0px)) to 12 px (glow(8px)), halfway
 	p.engine.animate(p.dom, p.result, 1.5);
-	CHECK(float(p.style("a").godot_shader_params[0].value) == doctest::Approx(8.0f));
+	CHECK(float(p.style("a").game().godot_shader_params[0].value) == doctest::Approx(8.0f));
 }
 
 } // namespace TestHtmlUIGodotEffect
