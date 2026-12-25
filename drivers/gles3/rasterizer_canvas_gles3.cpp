@@ -313,6 +313,8 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		light_count = index;
 	}
 
+	state.light_grid.build(p_light_list);
+
 	if (light_count > 0) {
 		glBindBufferBase(GL_UNIFORM_BUFFER, LIGHT_UNIFORM_LOCATION, state.canvas_instance_data_buffers[state.current_data_buffer_index].light_ubo);
 
@@ -1095,7 +1097,7 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 		// The lights this item answers to: the first 15 that reach it, or the 15 that matter most when more do (task 538).
 		uint8_t light_index[CanvasLighting2D::MAX_ITEM_LIGHTS];
 		uint32_t candidates = 0;
-		light_count = CanvasLighting2D::select_item_lights(p_item, p_lights, state.lighting_2d.settings.light_selection, data.max_lights_per_item - 1, light_index, shadow_mask, candidates);
+		light_count = CanvasLighting2D::select_item_lights(p_item, p_lights, state.lighting_2d.settings.light_selection, data.max_lights_per_item - 1, light_index, shadow_mask, candidates, &state.light_grid);
 		if (candidates > light_count) {
 			state.lighting_2d.note_dropped(p_item, candidates, light_count);
 		}
@@ -2688,7 +2690,7 @@ void RasterizerCanvasGLES3::_print_stats() {
 	if (stats_printed >= 32 || state.stats.texture_resolves == 0) {
 		return;
 	}
-	const String line = vformat("Canvas (GLES3) stats: texture_resolves=%d", state.stats.texture_resolves);
+	const String line = vformat("Canvas (GLES3) stats: texture_resolves=%d light_tests=%d", state.stats.texture_resolves, state.light_grid.tests);
 	if (line != last_stats) {
 		last_stats = line;
 		stats_printed++;

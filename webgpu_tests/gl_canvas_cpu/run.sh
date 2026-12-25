@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The CPU work of 2D canvas commands in the Compatibility renderer (task 904). Runs ./project natively on a hidden display with
 # `--verbose` and reads the renderer's "Canvas (GLES3) stats" line: canvas textures are looked up once for a batch, not for each
-# command. Then draws it again with every command changing texture, which must give the same picture.
+# command, and an item is tested against the lights near it, not all of them. Then draws it again with every command changing texture, which must give the same picture.
 #   webgpu_tests/gl_canvas_cpu/run.sh [editor binary] [work dir]
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -36,6 +36,7 @@ check() { # <name> <limit>
 	fi
 }
 check texture_resolves 80
+check light_tests 4000
 if [[ -s "$W/runs.png" ]] && cmp -s "$W/runs.png" "$W/split.png"; then
 	echo "PASS the same picture with a texture change at every command"
 else
