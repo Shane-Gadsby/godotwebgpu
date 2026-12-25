@@ -3772,8 +3772,12 @@ void StyleEngine::Impl::rebuild_index() {
 				}
 			}
 		}
+		confine_groups.clear();
 		for (const StyleSheetEntry &e : sheets) {
 			current_confine = e.confine_tag;
+			if (e.confine_tag != StringName() && String(e.confine_tag).begins_with("#")) {
+				confine_groups[e.confine_tag] = e.confine_tags;
+			}
 			register_sheet(e.sheet, e.origin, e.in_layer, e.layer, &e.declare_layers, &e.import_rules);
 			current_confine = StringName();
 		}
@@ -4641,6 +4645,17 @@ static bool inside_component(const Dom &p_dom, NodeId p_node, const StringName &
 	return false;
 }
 
+// Whether p_node is inside a confined mod's element with one of the mod's tags.
+static bool inside_components(const Dom &p_dom, NodeId p_node, const Vector<StringName> &p_tags) {
+	for (NodeId n = p_node; n != INVALID_NODE; n = p_dom.get(n).parent) {
+		const Node &node = p_dom.get(n);
+		if ((node.mod_box || node.inert) && p_tags.has(node.tag)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // The picker of a confined mod's <select> (and of any other control it wrote) is in the top layer, outside the component's box, so
 // it is styled by the user agent and the game alone (task 924). Returns the mod's component element when p_node is the picker, inside
 // it, or one of the options it shows, else INVALID_NODE.
@@ -4757,7 +4772,8 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 			return;
 		}
 		if (unlikely(set.confine_tag != StringName())) {
-			if (mod_picker || !inside_component(p_dom, p_node, set.confine_tag)) {
+			const Vector<StringName> *group = confine_groups.getptr(set.confine_tag);
+			if (mod_picker || (group ? !inside_components(p_dom, p_node, *group) : !inside_component(p_dom, p_node, set.confine_tag))) {
 				return; // a confined mod's rule reaching past its component (`:host ~ *`)
 			}
 			if (p_pseudo == PSEUDO_ELEMENT_NONE && p_dom.get(p_node).mod_box) {

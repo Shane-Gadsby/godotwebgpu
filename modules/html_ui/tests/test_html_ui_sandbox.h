@@ -685,7 +685,6 @@ TEST_CASE("[HtmlUI][Sandbox] a component attribute never loads a resource by pat
 	OS::get_singleton()->unset_environment("HTMLUI_SBX_PROP");
 }
 
-
 // ---- Links (task 781) ----
 
 // user://w781/root is the folder a mod may read; user://w781/outside is not. The links are made by the test, so each gate meets the
@@ -869,6 +868,41 @@ TEST_CASE("[HtmlUI][Sandbox][FileInput] a file input is given no path through a 
 	f->set_files(PackedStringArray({ tree.fs("root/out_file.png"), tree.fs("root/real.png"), tree.fs("root/in_dir/x.png") }));
 	CHECK(f->get_files() == PackedStringArray({ tree.fs("root/real.png"), tree.fs("root/in_dir/x.png") }));
 	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Sandbox] a sandboxed page cannot call a method whose name starts with `_` (task 937)") {
+	ScriptingOn scripting;
+	const Variant model = make_object(
+			"extends RefCounted\n"
+			"var log := []\n"
+			"func _init():\n\tlog.append(\"init\")\n"
+			"func _secret():\n\tlog.append(\"secret\")\n\treturn \"s3\"\n"
+			"func open():\n\treturn _secret()\n");
+	Object *object = model;
+	for (const bool sandboxed : { false, true }) {
+		CAPTURE(sandboxed);
+		object->set("log", Array());
+		ERR_PRINT_OFF;
+		HtmlView *view = make_view("<!DOCTYPE html><body><p id='a'>{{ _secret() }}</p><p id='b'>{{ self._secret() }}</p><p id='c'>{{ open() }}</p>"
+								   "<button id='go' on:click=\"_secret\">go</button><button id='ok' on:click=\"open\">ok</button></body>",
+				sandboxed, model);
+		const auto text = [view](const char *p_id) {
+			return view->get_element_by_id(p_id)->get_text_content();
+		};
+		CHECK((text("a") == "s3") == !sandboxed);
+		CHECK((text("b") == "s3") == !sandboxed);
+		CHECK(text("c") == "s3"); // the model's own method calls its own private one
+		object->set("log", Array());
+		view->get_element_by_id("go")->click();
+		view->update_now();
+		CHECK(Array(object->get("log")).has("secret") == !sandboxed);
+		view->get_element_by_id("ok")->click();
+		view->update_now();
+		ERR_PRINT_ON;
+		CHECK(Array(object->get("log")).has("secret"));
+		CHECK((console_count(view, "is private") > 0) == sandboxed);
+		memdelete(view);
+	}
 }
 
 } // namespace TestHtmlUISandbox

@@ -536,7 +536,7 @@ Error HtmlMod::add_style_sheets(HtmlView *p_view) {
 			vformat("HtmlMod.add_style_sheets(): the mod '%s' does not have the FULL policy, so its style sheets go only into a view with sandbox on (a url() in them could otherwise load a resource that carries a script).", id));
 	for (const String &s : sheets) {
 		if (FileAccess::exists(s)) {
-			p_view->add_mod_stylesheet(FileAccess::get_file_as_string(s), s, confined_sheets, false);
+			p_view->add_mod_stylesheet(FileAccess::get_file_as_string(s), s, confined_sheets, false, confined_sheets ? id : String(), confined_sheets ? tags : Vector<StringName>());
 		} else {
 			p_view->console_page_entry(HtmlUI::HtmlConsole::LEVEL_WARNING, vformat("mod '%s': style sheet '%s' does not exist.", id, s), s);
 		}

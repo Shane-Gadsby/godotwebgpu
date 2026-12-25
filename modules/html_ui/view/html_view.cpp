@@ -347,7 +347,7 @@ void HtmlView::add_stylesheet_string(const String &p_css) {
 	queue_update();
 }
 
-void HtmlView::add_mod_stylesheet(const String &p_css, const String &p_path, bool p_needs_sandbox, bool p_page_only) {
+void HtmlView::add_mod_stylesheet(const String &p_css, const String &p_path, bool p_needs_sandbox, bool p_page_only, const String &p_confine_mod, const Vector<StringName> &p_confine_tags) {
 	Ref<CssStyleSheet> sheet;
 	sheet.instantiate();
 	sheet->set_limits(limits);
@@ -355,6 +355,8 @@ void HtmlView::add_mod_stylesheet(const String &p_css, const String &p_path, boo
 		sheet->set_path_cache(p_path);
 	}
 	sheet->set_source(p_css);
+	sheet->confine_mod = p_confine_mod;
+	sheet->confine_tags = p_confine_tags;
 	string_sheets.push_back(sheet);
 	if (p_needs_sandbox) {
 		sandbox_sheets.push_back(sheet);
@@ -502,10 +504,21 @@ void HtmlView::_rebuild_sheet_entries() {
 	int order = 0;
 	Vector<String> import_stack;
 	// Components: scoped sheets come first, so the page wins ties. A confined mod's come before the game's components' too, so a
-	// name both define (@keyframes, @font-face) is the game's.
+	// name both define (@keyframes, @font-face) is the game's. So do a confined mod's sheets from HtmlMod::add_style_sheets().
+	for (const Ref<CssStyleSheet> &s : string_sheets) {
+		if (!s->confine_mod.is_empty()) {
+			// '#' is in no tag. A mod's own page is all the mod's, so nothing is confined there.
+			s->confine_tag = s->confine_mod != mod_page ? StringName("#" + s->confine_mod) : StringName();
+		}
+	}
 	for (const bool confined : { true, false }) {
 		for (const Ref<CssStyleSheet> &s : components.get_sheets()) {
 			if ((s->confine_tag != StringName()) == confined) {
+				_add_sheet_entry(s, order, 0, false, String(), import_stack);
+			}
+		}
+		for (const Ref<CssStyleSheet> &s : string_sheets) {
+			if (confined && s->confine_tag != StringName()) {
 				_add_sheet_entry(s, order, 0, false, String(), import_stack);
 			}
 		}
@@ -517,7 +530,9 @@ void HtmlView::_rebuild_sheet_entries() {
 		_add_sheet_entry(s, order, 0, false, String(), import_stack);
 	}
 	for (const Ref<CssStyleSheet> &s : string_sheets) {
-		_add_sheet_entry(s, order, 0, false, String(), import_stack);
+		if (s->confine_tag == StringName()) {
+			_add_sheet_entry(s, order, 0, false, String(), import_stack);
+		}
 	}
 	_sync_theme_variables();
 	if (CssStyleSheet *transition_sheet = view_transitions.get_sheet()) {

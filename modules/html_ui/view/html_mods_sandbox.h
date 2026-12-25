@@ -54,6 +54,10 @@ String get_disabled_reason(const Ref<RefCounted> &p_guard);
 // Whether the code running now is a mod's sandboxed script (not the game's own code it called into).
 bool is_running_mod_code();
 
+// Counts a refused operation against the limits of p_object's script, when it is a sandboxed mod's (the guard disables the mod
+// at its limit). Nothing for any other object.
+void note_refusal(Object *p_object);
+
 // Held while the engine calls a script (a listener, a component method): what a normal script does in there is not the mod's,
 // even when a mod's call (`focus()`, `set_attribute()`) led to it.
 struct HostCall {

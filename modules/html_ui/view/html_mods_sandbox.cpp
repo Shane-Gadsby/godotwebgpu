@@ -157,6 +157,18 @@ String get_disabled_reason(const Ref<RefCounted> &p_guard) {
 	return guard ? guard->get_disabled_reason() : String();
 }
 
+void note_refusal(Object *p_object) {
+	ScriptInstance *instance = p_object ? p_object->get_script_instance() : nullptr;
+	if (!instance) {
+		return;
+	}
+	const Ref<Script> script = instance->get_script();
+	const GDScript *gdscript = Object::cast_to<GDScript>(script.ptr());
+	if (gdscript && gdscript->is_safe_mode() && gdscript->get_safe_mode_guard()) {
+		gdscript->get_safe_mode_guard()->note_refusal();
+	}
+}
+
 Ref<RefCounted> make_grants() {
 	Ref<GDScriptSafeGrants> grants;
 	grants.instantiate();
@@ -269,6 +281,7 @@ HostCall::HostCall() {}
 HostCall::~HostCall() {}
 void register_classes() {}
 void unregister_classes() {}
+void note_refusal(Object *p_object) {}
 Ref<RefCounted> make_guard(const String &p_mod_id) {
 	return Ref<RefCounted>();
 }

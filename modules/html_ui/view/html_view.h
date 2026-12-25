@@ -1308,8 +1308,9 @@ public:
 
 	void load_html_string(const String &p_html, const String &p_base_path = "");
 	void add_stylesheet_string(const String &p_css);
-	// A sheet of a mod's (HtmlMod). p_path is what its url()s are relative to (empty: the page).
-	void add_mod_stylesheet(const String &p_css, const String &p_path, bool p_needs_sandbox, bool p_page_only);
+	// A sheet of a mod's (HtmlMod). p_path is what its url()s are relative to (empty: the page). With p_confine_mod the sheet
+	// styles only what that mod wrote inside its components (p_confine_tags), except on the mod's own page.
+	void add_mod_stylesheet(const String &p_css, const String &p_path, bool p_needs_sandbox, bool p_page_only, const String &p_confine_mod = String(), const Vector<StringName> &p_confine_tags = Vector<StringName>());
 	void clear_stylesheet_strings();
 	String register_property(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value = Variant());
 
