@@ -2690,8 +2690,12 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, scene_state.tonemap_buffer, sizeof(SceneState::TonemapUBO), &tonemap_ubo, GL_STREAM_DRAW, "Tonemap UBO");
 	} else {
 		glBindBufferBase(GL_UNIFORM_BUFFER, SCENE_TONEMAP_UNIFORM_LOCATION, scene_state.tonemap_buffer);
-		glBufferData(GL_UNIFORM_BUFFER, sizeof(SceneState::TonemapUBO), &tonemap_ubo, GL_STREAM_DRAW);
+		// Most frames tone map as the one before did: upload only what changed.
+		if (memcmp(&scene_state.tonemap_uploaded, &tonemap_ubo, sizeof(SceneState::TonemapUBO)) != 0) {
+			glBufferData(GL_UNIFORM_BUFFER, sizeof(SceneState::TonemapUBO), &tonemap_ubo, GL_STREAM_DRAW);
+		}
 	}
+	scene_state.tonemap_uploaded = tonemap_ubo;
 
 	glBindBuffer(GL_UNIFORM_BUFFER, 0);
 
