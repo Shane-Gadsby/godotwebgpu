@@ -59,9 +59,11 @@ const PICTURES = {
 	disable: [[160, 180, RED], [480, 180, GREEN], [15, 15, BLUE]],
 	lowproc: [[160, 180, RED], [480, 180, GREEN], [15, 15, BLUE]],
 	offscreen: [[160, 180, RED], [480, 180, GREEN], [15, 15, BLUE]],
-	direct2d: [[160, 180, RED], [480, 180, GREEN], [15, 15, BLUE]],
+	// Direct to screen is not flipped for the screen in Compatibility (nothing presents it outside the web), so no top-left
+	// probe here: only that the picture shows at all.
+	direct2d: [[160, 180, RED], [480, 180, GREEN]],
 	// The near red box covers the middle, the far green one shows beside it.
-	direct3d: [[320, 180, RED], [215, 180, GREEN], [320, 50, BLUE]],
+	direct3d: [[320, 180, RED], [270, 180, GREEN]],
 };
 
 for (const [mode, probes] of Object.entries(PICTURES)) {

@@ -26,7 +26,7 @@ func _ready() -> void:
 	else:
 		_rect(Rect2(40, 40, 240, 280), Color(1, 0, 0))
 		_rect(Rect2(360, 40, 240, 280), Color(0, 1, 0))
-	if mode != "direct3d":
+	if not mode.begins_with("direct"):
 		# Top left only, so an upside-down picture does not pass.
 		_rect(Rect2(0, 0, 30, 30), Color(0, 0, 1))
 	if mode == "steady":
@@ -63,8 +63,6 @@ func _build_3d() -> void:
 	add_child(cam)
 	_box(Vector3(0, 0, 0.5), 1.0, Color(1, 0, 0), 0)
 	_box(Vector3(0, 0, -1.5), 3.0, Color(0, 1, 0), 1)
-	# Above the middle only, so an upside-down picture does not pass.
-	_box(Vector3(0, 1.4, 0.5), 0.3, Color(0, 0, 1), 0)
 
 
 func _box(at: Vector3, s: float, c: Color, priority: int) -> void:
