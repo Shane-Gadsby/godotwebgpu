@@ -1214,6 +1214,9 @@ void CanvasPainter::free_resources() {
 	if (material.is_valid()) {
 		rs->free_rid(material);
 	}
+	if (ops_quad_texture.is_valid()) {
+		rs->free_rid(ops_quad_texture);
+	}
 	if (ops_texture.is_valid()) {
 		rs->free_rid(ops_texture);
 	}
@@ -1231,6 +1234,7 @@ void CanvasPainter::free_resources() {
 	mask_material = RID();
 	simple_material = RID();
 	ops_texture = RID();
+	ops_quad_texture = RID();
 	tex_pages = 0;
 	tex_rows = 0;
 }
@@ -1579,6 +1583,17 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 	rows_used_count = 0;
 	Ref<Image> img = Image::create_from_data(width, tex_rows, false, Image::FORMAT_RGBA8, ops_bytes);
 	ops_texture = rs->texture_2d_create(img);
+	// Compatibility only: GL keeps the filter on the texture object. A quad's own texture takes its canvas item's filter (linear,
+	// as a rule) and the `ops` uniform is nearest, so the two changed it back and forth between batches, and some drivers hold the
+	// GPU up at each change (board task 825). The quads draw it through a canvas texture that is nearest too.
+	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+		if (!ops_quad_texture.is_valid()) {
+			ops_quad_texture = rs->canvas_texture_create();
+			rs->canvas_texture_set_texture_filter(ops_quad_texture, RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
+			rs->canvas_texture_set_texture_repeat(ops_quad_texture, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+		}
+		rs->canvas_texture_set_channel(ops_quad_texture, RSE::CANVAS_TEXTURE_CHANNEL_DIFFUSE, ops_texture);
+	}
 	dirty_rows.clear();
 	if (material.is_valid()) {
 		rs->material_set_param(material, "ops", ops_texture);
@@ -1848,7 +1863,7 @@ void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row) {
 	// The engine multiplies this source rectangle (pixels) by 1 / texture size to make the UV the shader reads back as the row
 	// address. Left of 4 * width means "an op": plain draws have UV in [0, 1].
 	const Rect2 src(Vector2(4.0f * width + page * 64, (float)y), Vector2());
-	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(p_item, p_rect, ops_texture, src, Color(1, 1, 1, 1));
+	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(p_item, p_rect, ops_quad_texture.is_valid() ? ops_quad_texture : ops_texture, src, Color(1, 1, 1, 1));
 	if (record_digest) { // not the row: where the data went is the allocator's business
 		cur_digest = hbytes(cur_digest, &p_rect, sizeof(Rect2));
 	}
