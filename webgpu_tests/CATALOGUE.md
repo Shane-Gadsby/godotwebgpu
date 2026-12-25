@@ -237,6 +237,12 @@ webgpu_tests/lighting_2d/run_all.sh [--web] [editor binary]
 webgpu_tests/gl_bugs/run.sh [editor binary]
 xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_bugs/run_web.mjs [--template <zip>]
 
+# Compatibility material and global shader parameters (task 858): each kind of parameter changed one at a time and read back as pixels, the global
+# storage grown past its first 1,024 slots, and no memory cost for an unused larger buffer_size. After a change to the GLES3 material storage.
+# The web run counts the uniform bytes uploaded a frame (4 a changed float) and the global texture's size:
+webgpu_tests/gl_material_params/run.sh [editor binary]
+xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_material_params/run_web.mjs [--template <zip>]
+
 # The user-agent sheet's build-time snapshot (task 556, TASKS.md 4.160): the embedded file is current, it reads back equal to a fresh parse rule
 # by rule, damaged bytes are refused, a page styles the same from either. Run after any change to ua_stylesheet.css, ua_media.css,
 # properties.json, the quirks text, the CSS parser or style indexing; make the file again with modules/html_ui/tests/ua_snapshot/regenerate.sh:
