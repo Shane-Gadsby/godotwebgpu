@@ -2002,7 +2002,7 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 		} else if (dom.get(n).type == NODE_TEXT && dom.get(n).text.find("{{") >= 0) {
 			// Only text that came from markup: a row's template text (p_has_context), a component template's, or a parsed one. Text a script made with
 			// set_text_content() is data and is never an expression.
-			if (p_has_context || dom.get_span(n).is_valid() || dom.get(n).from_template) {
+			if (p_has_context || dom.get(n).from_markup || dom.get(n).from_template) {
 				found_text.push_back(n);
 			}
 		}
@@ -3350,7 +3350,8 @@ NodeId ViewBindings::_clone_by_calls(HtmlView &p_view, NodeId p_source, NodeId p
 	if (type == NODE_TEXT) {
 		const NodeId text = dom.create_text(dom.get(p_source).text);
 		dom.get_mut(text).inert = dom.get(p_source).inert;
-		dom.set_span(text, dom.get_span(p_source)); // `{{ }}` in it and the line of an error in it
+		dom.set_span(text, dom.get_span(p_source)); // the line of an error in it
+		dom.get_mut(text).from_markup = dom.get(p_source).from_markup; // `{{ }}` in it
 		return text;
 	}
 	if (type != NODE_ELEMENT) {

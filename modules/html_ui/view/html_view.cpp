@@ -88,6 +88,8 @@ HtmlView::HtmlView() {
 		async_image_decode = (bool)GLOBAL_GET("html_ui/images/async_decode") && !Engine::get_singleton()->is_editor_hint();
 		touch_text_selection = (bool)GLOBAL_GET("html_ui/gestures/touch_text_selection");
 		mouse_text_selection = (bool)GLOBAL_GET("html_ui/gestures/mouse_text_selection");
+		// The editor's own views are written back to their files through the spans.
+		dom.set_keep_source_spans((bool)GLOBAL_GET("html_ui/debug/keep_source_spans") || Engine::get_singleton()->is_editor_hint());
 	}
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);

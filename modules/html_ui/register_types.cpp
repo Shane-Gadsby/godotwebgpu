@@ -233,6 +233,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/mods/sandbox/memory_limit_mb", PROPERTY_HINT_RANGE, "1,1024,1,or_greater,suffix:MiB"), 64);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/mods/sandbox/log_lines_per_second", PROPERTY_HINT_RANGE, "1,1000,1,or_greater"), 50);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
+	GLOBAL_DEF("html_ui/debug/keep_source_spans", true);
 	GLOBAL_DEF("html_ui/debug/warn_unsupported_css", true);
 	GLOBAL_DEF("html_ui/debug/warn_unnotified_changes", true);
 #ifdef TOOLS_ENABLED

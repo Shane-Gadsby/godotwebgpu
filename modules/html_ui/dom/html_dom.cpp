@@ -689,6 +689,7 @@ NodeId Dom::clone_subtree(NodeId p_source, LocalVector<NodeId> &r_pairs) {
 			const String text = nodes[source].text; // (before the arena can grow)
 			copy = create_text(text);
 			set_span(copy, get_span(source));
+			nodes[copy].from_markup = nodes[source].from_markup;
 			nodes[copy].inert = nodes[source].inert;
 		} else if (type == NODE_ELEMENT) {
 			const StringName tag = nodes[source].tag;
@@ -1122,6 +1123,10 @@ void Dom::_source_remove_attribute(NodeId p_node, uint32_t p_index) {
 
 void Dom::set_span(NodeId p_node, SourceSpan p_span) {
 	ERR_FAIL_COND(!is_alive(p_node));
+	nodes[p_node].from_markup = p_span.is_valid();
+	if (!keep_source_spans) {
+		return;
+	}
 	const bool element = nodes[p_node].type == NODE_ELEMENT;
 	const uint32_t at = _source_record(p_node, p_span.is_valid(), 0);
 	if (at == UINT32_MAX) {
@@ -1142,6 +1147,9 @@ void Dom::set_span(NodeId p_node, SourceSpan p_span) {
 void Dom::set_start_tag_span(NodeId p_node, SourceSpan p_span) {
 	ERR_FAIL_COND(!is_alive(p_node));
 	ERR_FAIL_COND(nodes[p_node].type != NODE_ELEMENT);
+	if (!keep_source_spans) {
+		return;
+	}
 	const uint32_t at = _source_record(p_node, p_span.is_valid(), 0);
 	if (at == UINT32_MAX) {
 		return;
@@ -1161,7 +1169,7 @@ void Dom::set_start_tag_span(NodeId p_node, SourceSpan p_span) {
 void Dom::reserve_attribute_spans(NodeId p_node, uint32_t p_count) {
 	ERR_FAIL_COND(!is_alive(p_node));
 	ERR_FAIL_COND(nodes[p_node].type != NODE_ELEMENT);
-	if (p_count == 0) {
+	if (p_count == 0 || !keep_source_spans) {
 		return;
 	}
 	const uint32_t at = _source_record(p_node, true, p_count);
@@ -1197,6 +1205,9 @@ void Dom::reserve_attribute_spans(NodeId p_node, uint32_t p_count) {
 void Dom::set_attribute_spans(NodeId p_node, uint32_t p_index, SourceSpan p_span, SourceSpan p_value_span) {
 	ERR_FAIL_COND(!is_alive(p_node));
 	ERR_FAIL_COND(nodes[p_node].type != NODE_ELEMENT);
+	if (!keep_source_spans) {
+		return;
+	}
 	const bool any = p_span.is_valid() || p_value_span.is_valid();
 	uint32_t at = _source_record(p_node, false, 0);
 	if (at == UINT32_MAX || (uint32_t)source_pool[at + 3] <= p_index) {

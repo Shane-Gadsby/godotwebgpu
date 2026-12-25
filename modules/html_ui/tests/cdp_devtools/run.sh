@@ -35,10 +35,12 @@
 #                 listed once it proves the token, answers DOM and Runtime, takes a style edit to the project's file, and is one at a time; the one
 #                 exported without it opens no socket at all (strace: no AF_INET socket, bind, listen or connect), one with a token the editor never
 #                 saw is closed and never listed, and a stand-in editor with the wrong token is refused by the game, which closes at once and stops
-#                 connecting after five wrong proofs. SKIPs with no release template or no strace.
+#                 connecting after five wrong proofs. Needs a template built with
+#                 html_ui_release_devtools=yes (off by default). SKIPs with no such release template or no strace.
 #   web_link_test.mjs  the same for the web: the project exported with the web release template (nothreads, dlink), with and without the export option,
 #                 served locally and run in headed Chrome on the real GPU; the page opens the browser's own WebSocket to the editor's link and is listed,
-#                 answers DOM and Runtime, and the export without the option opens no WebSocket. SKIPs with no web template or no system Chrome.
+#                 answers DOM and Runtime, and the export without the option opens no WebSocket. SKIPs with no web template built with
+#                 html_ui_release_devtools=yes or no system Chrome.
 #   mcp_test.mjs  a stock chrome-devtools MCP server (`chrome-devtools-mcp --browserUrl`, what a coding agent is configured with) against the listener:
 #                 list_pages, take_snapshot, evaluate_script (an error: a page runs no JavaScript), list_console_messages, take_screenshot (board tasks 653,
 #                 744; the by-hand checks of the browser endpoint /devtools/browser/<id> always run, the MCP half SKIPs when none is installed).

@@ -1540,6 +1540,9 @@
 		<member name="html_ui/debug/image_load_delay" type="float" setter="" getter="" default="0.0">
 			The number of milliseconds every image takes to arrive. Use it on a machine whose files load at once to see how a page looks while images are pending. [code]0[/code] means no delay.
 		</member>
+		<member name="html_ui/debug/keep_source_spans" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], every [HtmlView] remembers where each element, text node and attribute of its page came from in the source text. DevTools uses this to change the project's files, and warnings from bindings use it to name the line. Turn it off in a game that never opens these tools to save that memory: warnings then name the file and the element's path without a line, and DevTools cannot show source positions for the page or edit its HTML file through them. The page itself behaves the same. The editor's own previews always keep them. Read when an [HtmlView] is created.
+		</member>
 		<member name="html_ui/debug/warn_unnotified_changes" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], a debug build checks a few bindings of every [HtmlView] each frame, and prints a warning naming the page, the line and the model path when the value one of them reads has changed without [method HtmlView.notify_changed] (or a model that announces its own changes, see [HtmlModel]) telling the page. The check evaluates the binding expressions again, so turn it off for a page whose bound expressions are costly or have side effects. Release builds never check.
 		</member>

@@ -495,6 +495,10 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   editor patches the project's .css or .html file; the device writes nothing. It needs a debug template built with `html_ui_device_devtools=yes`
   (the default), the layout overlays are not drawn on the device, and an export takes one client at a time. The remote debugger's
   connection is not encrypted: cable or a network you trust. Details: `DESIGN.md`, "DevTools on a device".
+- **Source spans** (`html_ui/debug/keep_source_spans`, default `true`): where each element, text node and attribute came from in the page's text, for
+  DevTools' edits and the line number in binding warnings. `false` in a game that never opens a tool saves that memory per view (about 17 KB for a
+  400 element page): warnings then name the file and element path with no line, and DevTools cannot edit the page's HTML file. The page behaves the same.
+  Read when a view is made; the editor's own previews always keep them.
 - **DevTools on a release export** (the same, for a build with no remote debugger; **off in every release export** until the preset says so): a
   release template cannot reach the editor's debugger, so the export option `html_ui/devtools/enable_in_release` (default **off**, with
   `html_ui/devtools/release_editor_address`, `host:port`, default `127.0.0.1:9334`) puts a token and that address in the pack
@@ -505,9 +509,9 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   game reads that one name and does nothing else: no socket, no polling (a test runs the release template under `strace` and finds no internet
   socket). The game never listens; a wrong proof closes the connection and the fifth one stops it connecting at all; it retries every 2 to 15 seconds
   while the editor is not there. A cable: `adb reverse tcp:9334 tcp:9334`; a LAN: the editor's address in the option and `*` or the card's address in
-  the setting. Not encrypted (`ws://`): cable or a network you trust, and never ship a build exported with the option on. It is built into a
-  `template_release` with `html_ui_release_devtools=yes` (the default) and modules/websocket; `html_ui_release_devtools=no` leaves it out (the web
-  template is about 430 KB smaller, 150 KB gzipped). Web exports use the browser's own WebSocket (`ws://127.0.0.1` is allowed from an https page; another address is
+  the setting. Not encrypted (`ws://`): cable or a network you trust, and never ship a build exported with the option on. It is built only into a
+  `template_release` compiled with `html_ui_release_devtools=yes` (**off by default**; also needs modules/websocket). Without it the export option does
+  nothing (no error), and the template is smaller (the web one by about 480 KB of WebAssembly, 165 KB zipped). Web exports use the browser's own WebSocket (`ws://127.0.0.1` is allowed from an https page; another address is
   not). Details: `DESIGN.md`, "DevTools on a release export".
 - From script: `el.add_event_listener("click", callable)` (a name one slip from a real event, `"clck"` or `"onclick"`, is warned about and still added).
   A link that goes elsewhere is the game's to follow: `<a href="https://...">` (any `href` that is not a `#fragment`) emits
