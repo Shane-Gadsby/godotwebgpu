@@ -38,8 +38,10 @@
 #include "drivers/gles3/effects/cubemap_filter.h"
 #include "drivers/gles3/rasterizer_scene_gles3.h"
 #include "drivers/gles3/rasterizer_util_gles3.h"
+#include "drivers/gles3/storage/config.h"
 #include "drivers/gles3/storage/render_scene_buffers_gles3.h"
 #include "drivers/gles3/storage/utilities.h"
+#include "servers/rendering/rendering_server.h"
 
 using namespace GLES3;
 
@@ -52,7 +54,7 @@ LightStorage *LightStorage::get_singleton() {
 LightStorage::LightStorage() {
 	singleton = this;
 
-	directional_shadow.size = GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/size");
+	directional_shadow.size = MIN(int(RenderingServer::get_shadow_setting("rendering/lights_and_shadows/directional_shadow/size", 2048)), Config::get_singleton()->max_texture_size);
 	directional_shadow.use_16_bits = GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/16_bits");
 
 	lightmap_probe_capture_update_speed = GLOBAL_GET("rendering/lightmapping/probe_capture/update_speed");
@@ -1773,7 +1775,7 @@ void LightStorage::update_directional_shadow_atlas() {
 }
 
 void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits) {
-	p_size = Math::nearest_power_of_2_templated(p_size);
+	p_size = MIN(int(Math::nearest_power_of_2_templated(p_size)), Config::get_singleton()->max_texture_size);
 
 	if (directional_shadow.size == p_size && directional_shadow.use_16_bits == p_16_bits) {
 		return;

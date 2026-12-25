@@ -44,6 +44,11 @@ webgpu_tests/async_readback/run_native.sh && cd webgpu_tests/async_readback && n
 # (TASKS.md 4.133, ~10 min with the shader bake):
 OUT=<scratch folder> webgpu_tests/web_renderer_modes/run.sh [--skip-export] [--only <scenario ids>]
 
+# Shadow defaults of the Compatibility renderer on the web (board task 863): exports a shadowed scene with a WebGL 2
+# template (defaults, hand-set values, .web overrides) and reads atlas sizes and the PCF filter from the page's GL calls.
+# The default template is this tree's bin/ webgl zip; the doctest is --test-case="*shadow default*":
+webgpu_tests/web_shadow_defaults/run.sh [webgl template zip]
+
 # Editor drag-and-drop onto every list (arrays, dictionaries, property arrays, Project Settings lists, bus effects):
 # real drags in a windowed editor under Xvfb (headless gives the editor a 2x2 viewport), see tests/editor_drop/README.md:
 tests/editor_drop/run.sh
