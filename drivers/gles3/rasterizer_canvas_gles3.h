@@ -116,6 +116,9 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 		GLuint vertex_array = 0;
 		GLuint index_buffer = 0;
 
+		// A new number at each change of the lines above, so that a shadow atlas row drawn from the old ones is drawn again.
+		uint64_t shape_version = 0;
+
 		int sdf_point_count = 0;
 		int sdf_index_count = 0;
 		GLuint sdf_vertex_buffer = 0;
@@ -127,11 +130,41 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 	RID_Owner<OccluderPolygon> occluder_polygon_owner;
 
 	void _update_shadow_atlas();
+	void _free_shadow_atlas();
+
+	// One occluder of a shadow atlas row, as it is drawn (task 902).
+	struct ShadowDraw {
+		uint64_t shape_version = 0;
+		float modelview[6] = {};
+		GLuint vertex_array = 0;
+		int index_count = 0;
+		RSE::CanvasOccluderPolygonCullMode cull_mode = RSE::CANVAS_OCCLUDER_POLYGON_CULL_DISABLED;
+		uint32_t quadrants = 0; // The quarters of a point light's row that the occluder reaches.
+
+		bool operator!=(const ShadowDraw &p_other) const;
+	};
+
+	// Everything a shadow atlas row was last drawn from: the row is drawn again only when some of it differs. Rows are shared
+	// by every viewport, so this belongs to the row and not to a light.
+	struct ShadowRow {
+		bool valid = false;
+		bool directional = false;
+		float range[2] = {}; // Near and far of a point light; half width and depth of a directional one.
+		LocalVector<ShadowDraw> draws;
+	};
 
 	struct {
 		CanvasOcclusionShaderGLES3 shader;
 		RID shader_version;
+		LocalVector<ShadowRow> rows; // As many as the atlas has.
+		LocalVector<ShadowDraw> draws; // Of the row being updated.
+		uint64_t shape_versions = 0;
 	} shadow_render;
+
+	bool _shadow_row_is_current(uint32_t p_row, bool p_directional, float p_range0, float p_range1) const;
+	void _shadow_row_drawn(uint32_t p_row, bool p_directional, float p_range0, float p_range1);
+	ShadowDraw _shadow_draw(const OccluderPolygon &p_polygon, const Transform2D &p_modelview) const;
+	void _shadow_draw_occluder(const ShadowDraw &p_draw, RSE::CanvasOccluderPolygonCullMode &r_cull_mode, CanvasOcclusionShaderGLES3::ShaderVariant p_variant);
 
 	struct LightUniform {
 		float matrix[8]; //light to texture coordinate matrix
@@ -352,7 +385,8 @@ public:
 	RID light_create() override;
 	void light_set_texture(RID p_rid, RID p_texture) override;
 	void light_set_use_shadow(RID p_rid, bool p_enable) override;
-	void light_update_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_near, float p_far, LightOccluderInstance *p_occluders, const Rect2 &p_light_rect) override;
+	void light_update_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_near, float p_far, LightOccluderInstance *p_occluders, const Rect2 &p_light_rect, float p_filter_reach) override;
+	void light_shadow_reserve(int p_rows) override;
 	void light_update_directional_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_cull_distance, const Rect2 &p_clip_rect, LightOccluderInstance *p_occluders) override;
 
 	void render_sdf(RID p_render_target, LightOccluderInstance *p_occluders) override;

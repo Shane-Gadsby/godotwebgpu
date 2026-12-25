@@ -531,6 +531,12 @@ webgpu_tests/gl_rect_batches/run.sh <webgl template zip> <work dir> [editor]
 # change to the canvas renderer's groups, back buffer or item loop:
 webgpu_tests/gl_canvas_groups/run.sh <webgl template zip> <work dir> [editor]
 
+# 2D shadows in the Compatibility renderer (task 902): a light draws only the occluders it reaches and only when something
+# changed (8 lights, 500 occluders: 0 occluder draws a frame still); 16 changes to lights, occluders, viewports and the atlas
+# give the same picture as made before the first frame. WebGL 2 in real-GPU Chrome and native OpenGL 3 (~3 min). Run after a
+# change to the canvas renderer's shadow pass, the viewport's shadow loop or the occluder setters:
+webgpu_tests/gl_shadows_2d/run.sh <webgl template zip> <work dir> [editor]
+
 # The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
 # equal to a private index:
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*[NewView]*"
