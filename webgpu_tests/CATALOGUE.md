@@ -515,6 +515,12 @@ webgpu_tests/gl_polygons/run.sh <webgl template zip> <work dir> [editor]
 # hidden display, under the gpu lock (~1 min). Run after a change to the canvas renderer's batches or instance attributes:
 webgpu_tests/gl_rect_batches/run.sh <webgl template zip> <work dir> [editor]
 
+# Canvas groups in the Compatibility renderer (task 901): groups apart from each other (opacity, clip-only, HtmlView) share one
+# pass into the back buffer and one on the target, and clear their own area, not the screen; counts on WebGL 2 in real-GPU
+# Chrome, then identical native (OpenGL 3) pictures with and without GODOT_NO_CANVAS_GROUP_RUNS=1 (~2 min). Run after a
+# change to the canvas renderer's groups, back buffer or item loop:
+webgpu_tests/gl_canvas_groups/run.sh <webgl template zip> <work dir> [editor]
+
 # The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
 # equal to a private index:
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*[NewView]*"
