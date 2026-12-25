@@ -919,11 +919,13 @@ not the numbers.
     file, the font key hashes each file's bytes once however many chains use it, and a style remembers the font it resolved to.
     A `ch` length measures the advance of "0" at a small size for a face the page loaded (no 2 to 4 MiB glyph atlas for it).
     A style sheet that is a file (a `<link>` or a `stylesheets` entry) is likewise checked and expanded once for the whole process, not once
-    per view: a second view takes the first one's expansion of each rule (`<style>` text and `add_stylesheet_string()` are per view, so a
-    theme in a `.css` file is the cheap case here too). Views that link the same files, in the same order, share more than that: the first
+    per view: a second view takes the first one's expansion of each rule. `<style>` text and `add_stylesheet_string()` are shared by their
+    text: views with the same text parse it once and, on the same page path, read one index, so identical cards cost little for their CSS.
+    Editing one view's `<style>` gives that view its own copy and changes no other. A theme in a `.css` file is still the cheapest.
+    Views that link the same files, in the same order, share more than that: the first
     one indexes the rules (the lookup tables, the sharing leaves and the invalidation sets), and every later one reads that index instead of
     making its own. It is kept per set of sheets and their revision, so a sheet that is edited or hot reloaded is indexed again and a view
-    is never served the old text. A page with a `<style>` element, an `add_stylesheet_string()` sheet, a sheet with a media query,
+    is never served the old text. A page with a sheet with a media query,
     `@layer`, `@scope`, `@container` or `@counter-style`, or an `@import` that has a condition, keeps an index of its own, as before. A view that is resized, or that enters a tree at another size, keeps its rule index
     unless a media query in its sheets reads the size: a `vh` or `vw` in a value only restyles. On Tuckr's two-element ghost the style stage of
     its first update went from 138 to 113 us (median of four interleaved runs).

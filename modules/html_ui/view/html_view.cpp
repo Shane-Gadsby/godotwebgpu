@@ -339,6 +339,7 @@ void HtmlView::add_stylesheet_string(const String &p_css) {
 	sheet.instantiate();
 	sheet->set_limits(limits);
 	sheet->set_source(p_css);
+	_keep_sheet_apart(sheet);
 	string_sheets.push_back(sheet);
 	sheets_dirty = true;
 	queue_update();
@@ -362,6 +363,19 @@ void HtmlView::clear_stylesheet_strings() {
 
 static bool is_remote_or_special(const String &p_href) {
 	return p_href.begins_with("http:") || p_href.begins_with("https:") || p_href.begins_with("data:") || p_href.begins_with("//");
+}
+
+// Two sheets of one view never read the same parse (CssStyleSheet::unshare()).
+void HtmlView::_keep_sheet_apart(const Ref<CssStyleSheet> &p_sheet) {
+	const CssStyleSheetData *shared = &p_sheet->get_data();
+	for (const Vector<Ref<CssStyleSheet>> *list : { &string_sheets, &document_sheets }) {
+		for (const Ref<CssStyleSheet> &other : *list) {
+			if (&other->get_data() == shared) {
+				p_sheet->unshare();
+				return;
+			}
+		}
+	}
 }
 
 void HtmlView::_collect_document_sheets() {
@@ -417,7 +431,7 @@ void HtmlView::_collect_document_sheets() {
 			_connect_sheet(sheet);
 			document_sheets.push_back(sheet);
 			SheetOrigin origin;
-			origin.data = &sheet->get_data();
+			origin.sheet = sheet;
 			origin.file = path;
 			sheet_origins.push_back(origin);
 		} else if (node.tag == style_tag) {
@@ -425,9 +439,10 @@ void HtmlView::_collect_document_sheets() {
 			sheet.instantiate();
 			sheet->set_limits(limits);
 			sheet->set_source(dom.get_text_content(n));
+			_keep_sheet_apart(sheet);
 			document_sheets.push_back(sheet);
 			SheetOrigin origin;
-			origin.data = &sheet->get_data();
+			origin.sheet = sheet;
 			origin.file = doc_path;
 			origin.style_node = n;
 			if (node.first_child != INVALID_NODE && dom.get(node.first_child).type == NODE_TEXT && dom.get_span(node.first_child).is_valid() && node.first_child == node.last_child) {

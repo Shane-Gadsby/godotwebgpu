@@ -297,6 +297,7 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 	} else {
 		stats.pseudo_cascades++;
 	}
+	StyleScratch &styles = style_scratch();
 	auto try_list = [&](const StyleEngine::Impl::RuleIndex &R, const LocalVector<int> &p_list, bool p_universal = false, LocalVector<uint32_t> *p_stamps = nullptr) {
 		for (int si : p_list) {
 			const IndexedSelector &s = R.selectors[si];
@@ -304,10 +305,10 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 				continue;
 			}
 			if (p_stamps) {
-				if ((*p_stamps)[si] == scratch.epoch) {
+				if ((*p_stamps)[si] == styles.match_epoch) {
 					continue; // (a selector listed under several names of its subject: once for an element)
 				}
-				(*p_stamps)[si] = scratch.epoch;
+				(*p_stamps)[si] = styles.match_epoch;
 			}
 			stats.candidates++;
 			if (p_universal) {
@@ -347,20 +348,21 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 			p_fn(s, matched, distance);
 		}
 	};
-	if (++scratch.epoch == 0) {
-		for (LocalVector<uint32_t> &st : scratch.stamps) {
-			for (uint32_t &x : st) {
+	LocalVector<uint32_t> *stamps = styles.match_stamps;
+	if (++styles.match_epoch == 0) {
+		for (int i = 0; i < 2; i++) {
+			for (uint32_t &x : stamps[i]) {
 				x = 0;
 			}
 		}
-		scratch.epoch = 1;
+		styles.match_epoch = 1;
 	}
 	for (int i = 0; i < 2; i++) {
-		if (indexes[i] && scratch.stamps[i].size() < indexes[i]->selectors.size()) {
-			const uint32_t old_size = scratch.stamps[i].size();
-			scratch.stamps[i].resize(indexes[i]->selectors.size());
-			for (uint32_t k = old_size; k < scratch.stamps[i].size(); k++) {
-				scratch.stamps[i][k] = 0;
+		if (indexes[i] && stamps[i].size() < indexes[i]->selectors.size()) {
+			const uint32_t old_size = stamps[i].size();
+			stamps[i].resize(indexes[i]->selectors.size());
+			for (uint32_t k = old_size; k < stamps[i].size(); k++) {
+				stamps[i][k] = 0;
 			}
 		}
 	}
@@ -389,7 +391,7 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 				try_list(*R, R->pseudo_selectors[p_pseudo]);
 				continue;
 			}
-			LocalVector<uint32_t> *st = &scratch.stamps[i];
+			LocalVector<uint32_t> *st = &stamps[i];
 			if (n.id != StringName() && !R->keyed->pe_by_id.is_empty()) {
 				const StyleEngine::Impl::RuleIndex::KeyedList *kl = R->keyed->pe_by_id.getptr(I.quirk_name(n.id));
 				if (kl && (kl->pseudo_mask & bit)) {
@@ -470,7 +472,7 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 			continue;
 		}
 		// The selectors with no plain name on their subject, found by what the subject needs (task 681).
-		LocalVector<uint32_t> *st = &scratch.stamps[i];
+		LocalVector<uint32_t> *st = &stamps[i];
 		if (n.id != StringName() && !R->keyed->alt_by_id.is_empty()) {
 			if (const StyleEngine::Impl::RuleIndex::KeyedList *kl = R->keyed->alt_by_id.getptr(I.quirk_name(n.id))) {
 				try_list(*R, kl->list, false, st);
@@ -3803,11 +3805,21 @@ void StyleEngine::Impl::drop_shared_index() {
 // when it changes), taken whole (no layer, no @import condition) and nothing besides them is in the index but the user-agent sheet.
 bool StyleEngine::Impl::author_index_cacheable() const {
 	for (const StyleSheetEntry &e : sheets) {
-		if (!e.sheet || e.sheet->revision == 0 || e.sheet->source_path.is_empty() || e.in_layer || !e.declare_layers.is_empty() || !e.import_rules.is_empty()) {
+		if (!e.sheet || e.sheet->revision == 0 || (e.sheet->source_path.is_empty() && !e.sheet->shared_text) || e.in_layer || !e.declare_layers.is_empty() || !e.import_rules.is_empty()) {
 			return false;
 		}
 	}
 	return true;
+}
+
+// The page's path, when a sheet of this view resolves its url()s against it (a shared index is one for each such path).
+String StyleEngine::Impl::shared_index_base_path() const {
+	for (const StyleSheetEntry &e : sheets) {
+		if (e.sheet && e.sheet->source_path.is_empty()) {
+			return base_path;
+		}
+	}
+	return String();
 }
 
 // Takes the index of the same sheets that a view made before, when there is one: this view then holds the tables and rules of it, and
@@ -3818,7 +3830,7 @@ bool StyleEngine::Impl::adopt_cached_index() {
 		MutexLock lock(shared_index_mutex);
 		for (uint32_t i = 0; i < shared_indexes.size();) {
 			SharedIndex *c = shared_indexes[i];
-			bool stale = false, same = c->key.size() == sheets.size() && c->quirks == quirks_mode && c->ua_enabled == ua_enabled && c->ua == ua_index;
+			bool stale = false, same = c->key.size() == sheets.size() && c->quirks == quirks_mode && c->ua_enabled == ua_enabled && c->ua == ua_index && c->base_path == shared_index_base_path();
 			for (uint32_t k = 0; k < c->key.size(); k++) {
 				const SharedIndex::KeySheet &key = c->key[k];
 				stale = stale || key.revision != key.sheet->revision; // (the sheet was parsed again: nobody will ask for this one)
@@ -3897,7 +3909,16 @@ void StyleEngine::Impl::publish_index() {
 		k.origin = e.origin;
 		p->key.push_back(k);
 	}
+	p->base_path = shared_index_base_path();
 	p->tables = ix;
+	// A sheet without a path resolves its url()s against the page's: the index keeps a copy, as it outlives the view that made it.
+	for (DeclSet &set : p->tables.rules.sets) {
+		for (ExpandedDecl &d : set.decls) {
+			if (d.base_path == &base_path) {
+				d.base_path = &p->base_path;
+			}
+		}
+	}
 	for (int i = 0; i < PSEUDO_ELEMENT_COUNT; i++) {
 		p->has_pseudo_rules[i] = has_pseudo_rules[i];
 	}
@@ -6843,8 +6864,8 @@ struct StyleUpdate {
 			const ComputedStyle *was = had_old ? &result.styles[slot] : prev_old;
 			from_starting = (first && !was) || (was && was->display == DISPLAY_NONE && ns().display != DISPLAY_NONE);
 			if (from_starting && ns().display != DISPLAY_NONE) {
-				CascadeResult &starting_cascade = I.starting_cascade();
-				starting_cascade.clear();
+				CascadeResult *leased = cascade_scratch_take();
+				CascadeResult &starting_cascade = *leased;
 				I.collect_matches(dom, child, PSEUDO_ELEMENT_NONE, &I.filter, starting_cascade, parent_style, true);
 				int starting_kw = kw;
 				ElementReadScope<StyleEngine::Impl> reads(I, reads_vp);
@@ -6852,6 +6873,7 @@ struct StyleUpdate {
 				if (ElementAnim *running = I.anims.getptr(child)) {
 					running->base = starting_style;
 				}
+				cascade_scratch_give(leased);
 			} else {
 				from_starting = false;
 			}

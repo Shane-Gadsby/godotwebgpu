@@ -1555,7 +1555,7 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 	if (ops_texture.is_valid() && p_rows <= tex_rows * tex_pages) {
 		return; // Never shrinks: the item quads hold the texture width, and a smaller one saves little.
 	}
-	int rows_per_page = 64;
+	int rows_per_page = 32; // a small page needs a few rows: 8 KB of texture and its copy, not 16 (task 923)
 	while (rows_per_page < p_rows && rows_per_page < 4096) {
 		rows_per_page *= 2;
 	}
