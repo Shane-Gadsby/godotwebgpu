@@ -200,6 +200,9 @@ between two updates. Put the rules a script will change at run time in a sheet o
 says which it was: `sheet_edits` (an edit took the short way, `sheet_edit_marked` elements marked), `sheet_rebuilds` (the whole job) and `font_faces_kept`
 (the sheets were handed over again but the `@font-face` rules said nothing new, so no face was registered again and the page was not measured again for it).
 
+A `<style>` or `<link>` that script adds or removes (`inner_html`, `insert_adjacent_html()`, `append_child()`, at any depth, or `remove()`) applies at the
+next update, and so does one a component's `_ready` makes while the page is still loading.
+
 Script: change data, announce the narrowest path. No element lookups except to open the dialog.
 
 ```gdscript res://ui/shop.gd

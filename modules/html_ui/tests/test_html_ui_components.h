@@ -30,10 +30,12 @@
 
 #pragma once
 
+#include "core/config/project_settings.h"
 #include "tests/test_macros.h"
 
 #include "modules/gdscript/gdscript.h"
 #include "modules/html_ui/view/html_component.h"
+#include "modules/html_ui/view/html_document.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 
@@ -634,6 +636,98 @@ TEST_CASE("[HtmlUI][Components][Binding] a component made by bind:for binds its 
 		memdelete(view);
 	}
 	GDScriptLanguage::get_singleton()->finish();
+}
+
+static HtmlView *make_view_925(const String &p_html) {
+	HtmlView *view = memnew(HtmlView);
+	ProjectSettings::get_singleton()->set_meta("v925", view);
+	view->set_size(Size2(400, 300));
+	view->load_html_string(p_html);
+	view->update_now();
+	return view;
+}
+
+// Task 925: load_html_string() had the page's sheets collected before the components' _ready and marked them as taken afterwards,
+// so a <style> a _ready added, changed or removed was missed.
+TEST_CASE("[HtmlUI][Components][Style] a <style> a component's _ready adds, changes or removes is applied (task 925)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		struct Way {
+			String name;
+			String ready; // the body of _ready(h)
+			String width; // of #t afterwards
+		};
+		const Way ways[] = {
+			{ "inner_html", "h.inner_html = '<style>#t { width: 33px }</style>'", "33px" },
+			{ "nested inner_html", "h.inner_html = '<div><p><style>#t { width: 34px }</style></p></div>'", "34px" },
+			{ "insert_adjacent_html", "h.insert_adjacent_html('beforeend', '<div><style>#t { width: 35px }</style></div>')", "35px" },
+			{ "append_child", "var s = ProjectSettings.get_meta('v925').create_element('style')\n\ts.text_content = '#t { width: 36px }'\n\th.append_child(s)", "36px" },
+			{ "append_child of a wrapper", "var v = ProjectSettings.get_meta('v925')\n\tvar d = v.create_element('div')\n\tvar p = v.create_element('p')\n\tvar s = v.create_element('style')\n\ts.text_content = '#t { width: 37px }'\n\tp.append_child(s)\n\td.append_child(p)\n\th.append_child(d)", "37px" },
+			{ "text of the page's <style>", "ProjectSettings.get_meta('v925').get_element_by_id('page').text_content = '#t { width: 38px }'", "38px" },
+			{ "removing the page's <style>", "ProjectSettings.get_meta('v925').get_element_by_id('page').remove()", "100px" },
+			{ "emptying what holds the page's <style>", "ProjectSettings.get_meta('v925').get_element_by_id('holder').inner_html = ''", "100px" },
+		};
+		for (const Way &way : ways) {
+			INFO(way.name);
+			Registered reg;
+			reg.add("sty-le", "<b></b>", make_script(String("extends HtmlComponent\nfunc _ready(h):\n\t") + way.ready + "\n"));
+			const String page = "<style>#t { display: block; width: 100px }</style><div id='holder'><style id='page'>#t { width: 50px }</style></div><body><div id='t'></div><sty-le id='w'></sty-le></body>";
+
+			// Added by _ready as the page loads.
+			HtmlView *view = make_view_925(page);
+			CHECK(view->get_computed_style(view->get_element_by_id("t"), "width") == way.width);
+			memdelete(view);
+
+			// The same page from an HtmlDocument.
+			Ref<HtmlDocument> document;
+			document.instantiate();
+			document->set_source(page);
+			view = memnew(HtmlView);
+			ProjectSettings::get_singleton()->set_meta("v925", view);
+			view->set_size(Size2(400, 300));
+			view->set_document(document);
+			view->update_now();
+			CHECK(view->get_computed_style(view->get_element_by_id("t"), "width") == way.width);
+			memdelete(view);
+
+			// The same component put into a page that is already up.
+			view = make_view_925("<style>#t { display: block; width: 100px }</style><div id='holder'><style id='page'>#t { width: 50px }</style></div><body><div id='t'></div></body>");
+			view->query_selector("body")->insert_adjacent_html("beforeend", "<sty-le></sty-le>");
+			view->update_now();
+			CHECK(view->get_computed_style(view->get_element_by_id("t"), "width") == way.width);
+			memdelete(view);
+		}
+	}
+	ProjectSettings::get_singleton()->remove_meta("v925");
+	GDScriptLanguage::get_singleton()->finish();
+}
+
+// The same gap on a page that is up: only the changed element's own children were looked at for a <style>.
+TEST_CASE("[HtmlUI][Components][Style] a <style> deeper inside what script inserts is applied (task 925)") {
+	HtmlView *view = make_view("<body><style>#t { display: block; width: 100px }</style><div id='t'></div><div id='h'></div></body>");
+	Ref<HtmlElement> h = view->get_element_by_id("h");
+	Ref<HtmlElement> t = view->get_element_by_id("t");
+
+	h->set_inner_html("<div><p><style>#t { width: 41px }</style></p></div>");
+	view->update_now();
+	CHECK(view->get_computed_style(t, "width") == "41px");
+
+	h->insert_adjacent_html("beforeend", "<div><style>#t { width: 42px }</style></div>");
+	view->update_now();
+	CHECK(view->get_computed_style(t, "width") == "42px");
+
+	Ref<HtmlElement> wrapper = view->create_element("div");
+	Ref<HtmlElement> style = view->create_element("style");
+	style->set_text_content("#t { width: 43px }");
+	wrapper->append_child(style);
+	h->append_child(wrapper);
+	view->update_now();
+	CHECK(view->get_computed_style(t, "width") == "43px");
+
+	h->set_inner_html("");
+	view->update_now();
+	CHECK(view->get_computed_style(t, "width") == "100px");
+	memdelete(view);
 }
 
 } // namespace TestHtmlUIComponents

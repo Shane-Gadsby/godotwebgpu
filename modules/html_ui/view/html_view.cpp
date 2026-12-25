@@ -615,6 +615,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	style_engine.set_document_base_path(base_path);
 	style_engine.set_quirks_mode(dom.is_quirks_mode());
 	_collect_document_sheets();
+	const uint32_t collected_changes = sheets_dirty.changes;
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		_sync_form_state(n);
 	}
@@ -628,7 +629,9 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	variant_attr_applied = false; // a new document: its own data-theme is the page's again
 	_sync_theme_variant_attribute();
 	sheets_dirty = true;
-	sheets_dirty.collected = true; // (collected above: the first update takes the sheets as they are, and a sheet that is missing is told once)
+	// Collected above, so the first update takes the sheets as they are and a sheet that is missing is told once. Not so when something
+	// since (a component's _ready) added, changed or removed a <style> or <link>: it collects them again.
+	sheets_dirty.collected = sheets_dirty.changes == collected_changes;
 	font_faces_signature = 0; // another page: its faces are registered, whatever they say
 	style_full = true;
 	layout_forced = true;
@@ -712,6 +715,16 @@ void HtmlView::note_node_changed(NodeId p_node) {
 		}
 	}
 	queue_update_for_dom();
+}
+
+void HtmlView::note_sheets_inserted(NodeId p_root) {
+	static const StringName style_tag("style"), link_tag("link");
+	for (NodeId n = p_root; n != INVALID_NODE; n = dom.next_in_tree_order(n, p_root)) {
+		if (dom.get(n).tag == style_tag || dom.get(n).tag == link_tag) {
+			sheets_dirty.note_edit(); // (an element that was not there: the update finds that and collects the sheets again)
+			return;
+		}
+	}
 }
 
 // A write to the DOM asks for an update that nothing else is needed for: when it is all that asked, the writes a pass makes in its step 0
@@ -3393,7 +3406,7 @@ void HtmlView::detach_element(NodeId p_node) {
 		}
 		pointers.node_removed(*this, n);
 		if (dom.get(n).tag == style_tag || dom.get(n).tag == link_tag) {
-			sheets_dirty = true;
+			sheets_dirty.note_removed();
 		}
 	}
 	components.subtree_detached(*this, p_node); // `_removed` now; a new script instance and `_ready` when it is put back

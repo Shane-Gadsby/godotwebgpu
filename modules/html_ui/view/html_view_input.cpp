@@ -2451,7 +2451,7 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 		scroll_positions.erase(n);
 		scroller.node_removed(n);
 		if (dom.get(n).tag == style_tag || dom.get(n).tag == link_tag) {
-			sheets_dirty = true;
+			sheets_dirty.note_removed();
 		}
 	}
 	queue_update_for_dom();
