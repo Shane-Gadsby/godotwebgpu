@@ -56,6 +56,9 @@ MeshStorage::MeshStorage() {
 }
 
 MeshStorage::~MeshStorage() {
+	if (multi_draw_arena != nullptr) {
+		memdelete(multi_draw_arena);
+	}
 	singleton = nullptr;
 	skeleton_shader.shader.version_free(skeleton_shader.shader_version);
 	if (blend_weight_texture != 0) {
@@ -355,6 +358,21 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0); // unbind
 	}
 
+	// Static, indexed triangle surfaces can be drawn many at a time from shared buffers.
+	if (GLES3::Config::get_singleton()->multi_draw_supported && s->primitive == RSE::PRIMITIVE_TRIANGLES && new_surface.index_count && new_surface.skin_data.is_empty() && mesh->blend_shape_count == 0 && !(new_surface.format & (RSE::ARRAY_FLAG_USE_DYNAMIC_UPDATE | RSE::ARRAY_FLAG_USE_2D_VERTICES)) && new_surface.vertex_count > 0 && new_surface.vertex_count <= MultiDrawArena::MAX_SURFACE_VERTICES && new_surface.index_count <= MultiDrawArena::MAX_SURFACE_INDICES) {
+		if (multi_draw_arena == nullptr) {
+			multi_draw_arena = memnew(MultiDrawArena);
+		}
+		s->multi_draw = memnew(MultiDrawArena::Entry);
+		s->multi_draw->stream = (new_surface.format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) ? MultiDrawArena::STREAM_COMPRESSED : MultiDrawArena::STREAM_FLOAT;
+		s->multi_draw->vertex_count = new_surface.vertex_count;
+		s->multi_draw->index_16 = new_surface.vertex_count <= 65536;
+		s->multi_draw->cpu_indices.push_back(new_surface.index_data);
+		for (int i = 0; i < new_surface.lods.size(); i++) {
+			s->multi_draw->cpu_indices.push_back(new_surface.lods[i].index_data);
+		}
+	}
+
 	s->aabb = new_surface.aabb;
 	s->bone_aabbs = new_surface.bone_aabbs; //only really useful for returning them.
 	s->mesh_to_skeleton_xform = p_surface.mesh_to_skeleton_xform;
@@ -393,8 +411,19 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	mesh->material_cache.clear();
 }
 
+void MeshStorage::_mesh_surface_drop_multi_draw(Mesh::Surface *p_surface) {
+	if (p_surface->multi_draw == nullptr) {
+		return;
+	}
+	multi_draw_arena->release(*p_surface->multi_draw);
+	memdelete(p_surface->multi_draw);
+	p_surface->multi_draw = nullptr;
+}
+
 void MeshStorage::_mesh_surface_clear(Mesh *mesh, int p_surface) {
 	Mesh::Surface &s = *mesh->surfaces[p_surface];
+
+	_mesh_surface_drop_multi_draw(&s);
 
 	if (s.vertex_buffer != 0) {
 		GLES3::Utilities::get_singleton()->buffer_free_data(s.vertex_buffer);
@@ -485,6 +514,9 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	ERR_FAIL_COND(p_offset + data_size > mesh->surfaces[p_surface]->vertex_buffer_size);
 	const uint8_t *r = p_data.ptr();
 
+	// A surface being animated by hand keeps to its own buffers, so its shared copy cannot go stale.
+	_mesh_surface_drop_multi_draw(mesh->surfaces[p_surface]);
+
 	glBindBuffer(GL_ARRAY_BUFFER, mesh->surfaces[p_surface]->vertex_buffer);
 	glBufferSubData(GL_ARRAY_BUFFER, p_offset, data_size, r);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -529,6 +561,8 @@ void MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p_surface, in
 	uint64_t data_size = p_data.size();
 	ERR_FAIL_COND(p_offset + data_size > mesh->surfaces[p_surface]->index_buffer_size);
 	const uint8_t *r = p_data.ptr();
+
+	_mesh_surface_drop_multi_draw(mesh->surfaces[p_surface]);
 
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh->surfaces[p_surface]->index_buffer);
 	glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, p_offset, data_size, r);

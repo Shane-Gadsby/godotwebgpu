@@ -150,6 +150,11 @@ webgpu_tests/gl_samplers/run.sh
 # equal and draw calls showing which merge (~20 s under Xvfb; after a change to drivers/gles3's draw loop or its scene shader):
 webgpu_tests/gl_draw_runs/run.sh
 
+# The web Compatibility renderer draws different static meshes' shadows with WEBGL_multi_draw (task 839): with the extension and with it
+# hidden, pictures equal and call counts showing the path (~40 s under Xvfb, card and a WebGL 2 template; after a change to drivers/gles3's
+# shadow pass, mesh storage or multi_draw_arena):
+webgpu_tests/gl_multi_draw/run.sh
+
 # The pixel harness (every fixture against a Chrome 159 shot, tolerances in tolerances.json and tolerances/<fixture>.json) on each renderer
 # (task 619): forward_plus (the default), mobile (Vulkan Forward Mobile) and gl_compatibility (OpenGL 3, what a WebGL 2 export runs). A renderer is
 # judged by the same Chrome shots with the numbers of tolerances.json plus tolerances_<renderer>.json (each override says why it is right) and the

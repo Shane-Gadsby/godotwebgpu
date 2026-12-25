@@ -214,6 +214,13 @@ void ShaderGLES3::_get_variant_source(SourcePieces &r_source, uint32_t p_variant
 			prelude += "#define samplerExternalOES sampler2D\n";
 		}
 
+		// gl_DrawID for WEBGL_multi_draw. Only asked for where the extension was found.
+		if (p_stage_type == StageType::STAGE_TYPE_VERTEX) {
+			prelude += "#ifdef USE_MULTI_DRAW\n";
+			prelude += "#extension GL_ANGLE_multi_draw : require\n";
+			prelude += "#endif\n";
+		}
+
 		// Insert multiview extension loading, because it needs to appear before
 		// any non-preprocessor code (like the "precision highp..." lines below).
 		prelude += "#ifdef USE_MULTIVIEW\n";
