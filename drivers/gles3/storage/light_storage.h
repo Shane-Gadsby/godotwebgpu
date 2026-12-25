@@ -103,6 +103,9 @@ struct LightInstance {
 		uint64_t light_version = 0;
 		uint64_t epoch = 0;
 		uint64_t drawn_at = 0;
+		uint64_t casters[2] = {}; // Their signature at the last draw culled for the view [0] and culled wider [1].
+		bool wide = false; // The map in the atlas was culled wider than the view.
+		bool restless = false; // The casters changed at the last draw: draw every frame, culled for the view.
 	};
 	SplitCache split_cache[4];
 	RSE::LightType light_type = RSE::LIGHT_DIRECTIONAL;
@@ -963,8 +966,9 @@ public:
 	// when this view draws them all.
 	void directional_shadow_begin_view(uint64_t p_view);
 	// p_margin: how far (radians) the camera may turn before the casters culled for a split no longer cover its view.
-	bool light_instance_keep_directional_split(RID p_light_instance, int p_split, int p_split_count, const Transform3D &p_camera, real_t p_margin);
-	void light_instance_directional_split_drawn(RID p_light_instance, int p_split, const Transform3D &p_camera);
+	bool light_instance_keep_directional_split(RID p_light_instance, int p_split, int p_split_count, const Transform3D &p_camera, real_t p_margin, uint64_t p_casters);
+	void light_instance_directional_split_drawn(RID p_light_instance, int p_split, const Transform3D &p_camera, uint64_t p_casters, bool p_casters_keepable);
+	bool light_instance_is_directional_split_restless(RID p_light_instance, int p_split) const;
 
 	_FORCE_INLINE_ GLuint directional_shadow_get_texture() {
 		return directional_shadow.depth;

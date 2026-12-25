@@ -2443,7 +2443,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 		// A far split that the renderer may keep for some frames is culled for a wider view, so that its casters still cover what
 		// the camera sees after turning a little.
-		const real_t reuse_margin = i > 0 && !p_cam_orthogonal ? scene_render->shadow_split_reuse_margin() : 0.0;
+		const real_t reuse_margin = i > 0 && !p_cam_orthogonal ? scene_render->shadow_split_reuse_margin(light->instance, i) : 0.0;
 		Vector3 culler_endpoints[8];
 		Vector<Plane> culler_planes = receiver_frustum_planes;
 		for (int j = 0; j < 8; j++) {

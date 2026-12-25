@@ -204,6 +204,7 @@ struct MultiMesh {
 	AABB custom_aabb;
 	bool aabb_dirty = false;
 	bool buffer_set = false;
+	uint64_t data_version = 0; // Uploads of new instance data.
 	uint32_t stride_cache = 0;
 	uint32_t color_offset_cache = 0;
 	uint32_t custom_data_offset_cache = 0;
@@ -664,6 +665,12 @@ public:
 		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 		ERR_FAIL_NULL_V(multimesh, false);
 		return multimesh->uses_custom_data;
+	}
+
+	_FORCE_INLINE_ uint64_t multimesh_get_data_version(RID p_multimesh) const {
+		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+		ERR_FAIL_NULL_V(multimesh, 0);
+		return multimesh->data_version;
 	}
 
 	_FORCE_INLINE_ uint32_t multimesh_get_instances_to_draw(RID p_multimesh) const {

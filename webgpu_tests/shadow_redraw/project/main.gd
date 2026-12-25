@@ -20,7 +20,7 @@ func _ready() -> void:
 	add_child(env)
 	camera = Camera3D.new()
 	add_child(camera)
-	for case in ["split_passes", "split_pictures", "two_views", "omni_passes", "omni_pictures", "omni_animated"]:
+	for case in ["split_passes", "split_pictures", "split_moving", "split_saving", "two_views", "omni_passes", "omni_pictures", "omni_animated"]:
 		stage = Node3D.new()
 		add_child(stage)
 		ProjectSettings.set_setting(STAGGER, true)
@@ -200,6 +200,95 @@ func case_split_pictures() -> void:
 		b.position.x += 1.5
 	await frames(4)
 	await expect_current("casters_moved")
+
+
+# A turning camera over casters that move and turn: every frame must match the same frame with every split drawn, or the
+# shadows flicker (a kept map holds a caster where it was, which then shadows itself in stripes). Also moving: a multimesh with
+# custom bounds, a vertex shader driven by a uniform, and a caster that gets hidden.
+func moving_run(staggered: bool) -> Array:
+	ProjectSettings.set_setting(STAGGER, staggered)
+	stage.queue_free()
+	await frames(2)
+	stage = Node3D.new()
+	add_child(stage)
+	sun()
+	# An omni lamp among the movers, whose faces are redrawn only when something in them changed.
+	var lamp := OmniLight3D.new()
+	lamp.omni_range = 12.0
+	lamp.position = Vector3(0, 6, -16)
+	lamp.shadow_enabled = true
+	stage.add_child(lamp)
+	camera.position = Vector3(0, 6, 4)
+	camera.rotation_degrees = Vector3(-16, 0, 0)
+	plane(Vector3(0, 0, -40), 200.0, false)
+	for i in 30:
+		box(Vector3(9.0 if i % 2 else -9.0, 1.5, -4.0 - i * 2.4), 1.0)
+	var movers := []
+	for i in 5:
+		var z: float = [-6.0, -12.0, -22.0, -32.0, -48.0][i]
+		movers.append(box(Vector3(0, 2.0 + i * 0.3, z), 1.2 + i * 0.4))
+	var many := MultiMeshInstance3D.new()
+	many.multimesh = MultiMesh.new()
+	many.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	many.multimesh.mesh = movers[0].mesh
+	many.multimesh.instance_count = 3
+	many.custom_aabb = AABB(Vector3(-20, -5, -60), Vector3(40, 20, 60))
+	many.multimesh.custom_aabb = many.custom_aabb
+	stage.add_child(many)
+	var swaying := box(Vector3(-5, 2, -26), 2.0)
+	var shader := Shader.new()
+	shader.code = "shader_type spatial;\nuniform float sway;\nvoid vertex() { VERTEX.x += sway; }"
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	swaying.material_override = material
+	await frames(8)
+	var pictures := []
+	var triangles := 0
+	for frame in 40:
+		var t := frame / 60.0
+		for i in movers.size():
+			movers[i].position.x = sin(t * 1.8 + i) * (3.5 + i)
+			movers[i].rotation.y = t * 1.5
+		for i in 3:
+			many.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.UP, t * 2.0), Vector3(4.0 + sin(t * 3.0 + i), 2.0, -15.0 - i * 14.0)))
+		material.set_shader_parameter("sway", sin(t * 4.0))
+		movers[3].visible = frame < 21
+		camera.rotation_degrees.y = sin(t * 3.0) * 20.0
+		await frames(1)
+		pictures.append(picture())
+		triangles += shadow_triangles()
+	return [pictures, triangles]
+
+
+func case_split_moving() -> void:
+	var full: Array = await moving_run(false)
+	var kept: Array = await moving_run(true)
+	var worst := 0
+	var worst_frame := 0
+	for i in full[0].size():
+		var n := differing(kept[0][i], full[0][i])
+		if n > worst:
+			worst = n
+			worst_frame = i
+	expect("moving_no_flicker", worst <= 40, "at most %d pixels differ from a full redraw in one frame, frame %d" % [worst, worst_frame])
+
+
+# Casters that are still keep their far splits under a turning camera.
+func case_split_saving() -> void:
+	sun()
+	split_scene()
+	var drawn := []
+	for staggered in [false, true]:
+		ProjectSettings.set_setting(STAGGER, staggered)
+		camera.rotation_degrees.y = 0.0
+		await frames(8)
+		var triangles := 0
+		for frame in 24:
+			camera.rotation_degrees.y = frame * 0.1
+			await frames(1)
+			triangles += shadow_triangles()
+		drawn.append(triangles)
+	expect("splits_saved_with_still_casters", drawn[1] < drawn[0] * 0.5, "%d shadow triangles against %d drawing every split" % [drawn[1], drawn[0]])
 
 
 func case_two_views() -> void:
