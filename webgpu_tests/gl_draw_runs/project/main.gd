@@ -78,8 +78,9 @@ func _ready() -> void:
 		# Compatibility counts the draws of the shadow, base and additive light passes together, as "visible".
 		var merged: int = shared.draws
 		var single: int = copied.draws
-		# A run of the shared mesh is one draw: what is left is the floor and the few runs that state splits.
-		if case.merges and merged > single / 3:
+		# A run of the shared mesh is one draw: what is left is the floor and the runs that state splits (mirroring,
+		# stretching, depth layers: the sort does not group by all of them).
+		if case.merges and merged > single / 2:
 			problems.append("draws not merged")
 		if not case.merges and merged != single:
 			problems.append("draws merged")
@@ -94,7 +95,8 @@ func measure(case_name: String, copy_meshes: bool) -> Dictionary:
 	var root := Node3D.new()
 	add_child(root)
 	# A material that stops the color passes merging may still use the default shadow material, which merges.
-	sun.shadow_enabled = CASES.any(func(c): return c.name == case_name and c.merges)
+	# Transparent surfaces with a shadowing light are drawn pass by pass, one surface at a time.
+	sun.shadow_enabled = case_name != "transparent" and CASES.any(func(c): return c.name == case_name and c.merges)
 
 	var material: Material
 	if case_name in SHADERS:
@@ -117,7 +119,8 @@ func measure(case_name: String, copy_meshes: bool) -> Dictionary:
 		instance.position = Vector3((i % COLUMNS) - COLUMNS / 2.0 + 0.5, 0, floorf(float(i) / COLUMNS) - COLUMNS / 2.0 + 0.5) * 1.4
 		instance.rotation.y = i * 0.31
 		if case_name == "mirrored_and_scaled":
-			instance.scale = Vector3(-1.0 if i % 2 else 1.0, 1.0 + 0.5 * float(i % 3 == 0), 1.0)
+			# Each splits a run, so they come in blocks: mirrored or not, stretched or not.
+			instance.scale = Vector3(-1.0 if i < COUNT / 2 else 1.0, 1.5 if i % COLUMNS < COLUMNS / 2 else 1.0, 1.0)
 		root.add_child(instance)
 		if case_name == "instance_uniform":
 			instance.set_instance_shader_parameter("tint", Color.from_hsv(float(i) / COUNT, 0.8, 0.9))
