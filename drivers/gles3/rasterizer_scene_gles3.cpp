@@ -90,6 +90,22 @@ uint32_t RasterizerSceneGLES3::get_max_lights_per_mesh() {
 	return (uint32_t)GLES3::Config::get_singleton()->max_lights_per_object;
 }
 
+// The radius, in shadow texels, of the disk Forward+ samples at each soft shadow quality, for a shadow_blur of 1.
+static const float SHADOW_FILTER_RADIUS[RSE::SHADOW_QUALITY_MAX] = { 1.0, 1.5, 2.0, 2.0, 3.0, 4.0 };
+
+// How far apart, in shadow texels, the soft filters of scene.glsl (sample_shadow()) place their lookups. The constants give
+// their grids the variance of Forward+'s disk.
+static float _shadow_filter_step(RSE::ShadowQuality p_quality, float p_blur) {
+	const float grid = p_quality >= RSE::SHADOW_QUALITY_SOFT_MEDIUM ? 0.1936492f : 0.2236068f; // sqrt(3 / 80), 1 / sqrt(20).
+	return SHADOW_FILTER_RADIUS[p_quality] * p_blur * grid;
+}
+
+// A wider filter reaches further along a sloping receiver, so the depth bias of sun and spot lights grows with it, as in Forward+.
+// The spot light's is applied when its map is drawn, the sun's in the shadow matrices.
+static float _shadow_filter_bias_scale(RSE::ShadowQuality p_quality, float p_blur) {
+	return p_quality == RSE::SHADOW_QUALITY_HARD ? 1.0f : MAX(SHADOW_FILTER_RADIUS[p_quality] * p_blur, 1.0f);
+}
+
 void RasterizerSceneGLES3::GeometryInstanceGLES3::clear_light_instances() {
 	paired_omni_light_count = 0;
 	paired_spot_light_count = 0;
@@ -1273,11 +1289,17 @@ Ref<Image> RasterizerSceneGLES3::environment_bake_panorama(RID p_env, bool p_bak
 }
 
 void RasterizerSceneGLES3::positional_soft_shadow_filter_set_quality(RSE::ShadowQuality p_quality) {
-	scene_state.positional_shadow_quality = p_quality;
+	if (scene_state.positional_shadow_quality != p_quality) {
+		scene_state.positional_shadow_quality = p_quality;
+		GLES3::LightStorage::get_singleton()->shadow_filter_changed();
+	}
 }
 
 void RasterizerSceneGLES3::directional_soft_shadow_filter_set_quality(RSE::ShadowQuality p_quality) {
-	scene_state.directional_shadow_quality = p_quality;
+	if (scene_state.directional_shadow_quality != p_quality) {
+		scene_state.directional_shadow_quality = p_quality;
+		GLES3::LightStorage::get_singleton()->shadow_filter_changed();
+	}
 }
 
 RID RasterizerSceneGLES3::fog_volume_instance_create(RID p_fog_volume) {
@@ -1913,7 +1935,7 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 
 					int limit = shadow_mode == RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL ? 0 : (shadow_mode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS ? 1 : 3);
 
-					shadow_data.shadow_atlas_pixel_size = 1.0 / light_storage->directional_shadow_get_size();
+					shadow_data.shadow_filter_step = _shadow_filter_step(scene_state.directional_shadow_quality, light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_BLUR)) / light_storage->directional_shadow_get_size();
 
 					shadow_data.blend_splits = uint32_t((shadow_mode != RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL) && light_storage->light_directional_get_blend_splits(base));
 					for (int j = 0; j < 4; j++) {
@@ -1929,6 +1951,10 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 						rectm.set_light_atlas_rect(atlas_rect);
 
 						Transform3D modelview = (inverse_transform * li->shadow_transform[j].transform).inverse();
+						// The depth bias the wider filters need, as much as Forward+ gives them: the receiver moves towards the light.
+						// (The bias of the depth pass is too weak this far from the light's camera to make up for it.)
+						const float widening = _shadow_filter_bias_scale(scene_state.directional_shadow_quality, light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_BLUR));
+						modelview.origin.z += light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_BIAS) / 100.0 * li->shadow_transform[j].bias_scale * (widening - 1.0f);
 
 						shadow_data.direction[0] = light_data.direction[0];
 						shadow_data.direction[1] = light_data.direction[1];
@@ -2187,7 +2213,9 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 			light_data.shadow_opacity = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_OPACITY) * shadow_opacity_fade;
 
 			float shadow_texel_size = light_storage->light_instance_get_shadow_texel_size(li->self, p_render_data->shadow_atlas);
-			shadow_data.shadow_atlas_pixel_size = shadow_texel_size;
+			// A face of an omni light's cube is half the slot's size and spans 2 units of the ray's major axis.
+			const float filter_texel = type == RSE::LIGHT_OMNI ? shadow_texel_size * 4.0f : shadow_texel_size;
+			shadow_data.shadow_filter_step = filter_texel * _shadow_filter_step(scene_state.positional_shadow_quality, light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_BLUR));
 			shadow_data.shadow_normal_bias = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_NORMAL_BIAS) * shadow_texel_size * 10.0;
 
 			shadow_data.light_position[0] = light_data.position[0];
@@ -2654,6 +2682,7 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 			shadow_bias = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_BIAS) / 10.0;
 			// Prebake range into bias so we can scale based on distance easily.
 			shadow_bias *= light_storage->light_get_param(base, RSE::LIGHT_PARAM_RANGE);
+			shadow_bias *= _shadow_filter_bias_scale(scene_state.positional_shadow_quality, light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_BLUR));
 		}
 		atlas_rect.size.x = shadow_size;
 		atlas_rect.size.y = shadow_size;
@@ -4499,10 +4528,10 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 							spec_constants |= SceneShaderGLES3::ADDITIVE_SPOT;
 						}
 
-						if (scene_state.positional_shadow_quality >= RSE::SHADOW_QUALITY_SOFT_HIGH) {
-							spec_constants |= SceneShaderGLES3::SHADOW_MODE_PCF_13;
-						} else if (scene_state.positional_shadow_quality >= RSE::SHADOW_QUALITY_SOFT_LOW) {
-							spec_constants |= SceneShaderGLES3::SHADOW_MODE_PCF_5;
+						if (scene_state.positional_shadow_quality >= RSE::SHADOW_QUALITY_SOFT_MEDIUM) {
+							spec_constants |= SceneShaderGLES3::SHADOW_MODE_PCF_9;
+						} else if (scene_state.positional_shadow_quality >= RSE::SHADOW_QUALITY_SOFT_VERY_LOW) {
+							spec_constants |= SceneShaderGLES3::SHADOW_MODE_PCF_4;
 						}
 					} else {
 						// Render directional lights.
@@ -4528,10 +4557,10 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 							spec_constants |= SceneShaderGLES3::LIGHT_USE_PSSM_BLEND;
 						}
 
-						if (scene_state.directional_shadow_quality >= RSE::SHADOW_QUALITY_SOFT_HIGH) {
-							spec_constants |= SceneShaderGLES3::SHADOW_MODE_PCF_13;
-						} else if (scene_state.directional_shadow_quality >= RSE::SHADOW_QUALITY_SOFT_LOW) {
-							spec_constants |= SceneShaderGLES3::SHADOW_MODE_PCF_5;
+						if (scene_state.directional_shadow_quality >= RSE::SHADOW_QUALITY_SOFT_MEDIUM) {
+							spec_constants |= SceneShaderGLES3::SHADOW_MODE_PCF_9;
+						} else if (scene_state.directional_shadow_quality >= RSE::SHADOW_QUALITY_SOFT_VERY_LOW) {
+							spec_constants |= SceneShaderGLES3::SHADOW_MODE_PCF_4;
 						}
 					}
 				}

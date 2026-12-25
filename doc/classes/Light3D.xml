@@ -138,6 +138,7 @@
 		</member>
 		<member name="shadow_blur" type="float" setter="set_param" getter="get_param" default="1.0">
 			Blurs the edges of the shadow. Can be used to hide pixel artifacts in low-resolution shadow maps. A high value can impact performance, make shadows appear grainy and can cause other unwanted artifacts. Try to keep as near default as possible.
+			[b]Note:[/b] In the Compatibility renderer, this sets how wide the soft shadow filter is, at no extra cost, and does nothing with the [b]Hard[/b] filter quality (see [member ProjectSettings.rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality]), which is what the web uses unless the project changes it. The filter takes a fixed number of samples, so values much above the default can show bands.
 		</member>
 		<member name="shadow_caster_mask" type="int" setter="set_shadow_caster_mask" getter="get_shadow_caster_mask" default="4294967295">
 			The light will only cast shadows using objects in the selected layers.

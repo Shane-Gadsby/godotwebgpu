@@ -469,9 +469,14 @@ webgpu_tests/shadow_redraw/run.sh
 
 # Compatibility renderer, one directional split filtered a pixel (task 862): the split is picked from the depth first, the next one filtered
 # only inside the blend band. Rewrites the exported scene shader in Chrome so each pixel shows its sample_shadow() calls and fetches, for
-# 1, 2 and 4 splits, blend on and off, hard, 5-tap and 13-tap filters; --shots also saves the pictures, to compare two templates. ~1 min,
+# 1, 2 and 4 splits, blend on and off, hard, 4-tap and 9-tap filters; --shots also saves the pictures, to compare two templates. ~1 min,
 # after a change to the directional shadow code in drivers/gles3/shaders/scene.glsl:
 webgpu_tests/shadow_cascade_filter/run.sh [--shots] [webgl template zip]
+
+# Compatibility renderer, shadow edges follow the settings (task 865): sun, spot and omni edge widths at every soft shadow quality and at
+# half and double shadow_blur, sun and spot held against Forward+ and omni against spot. Native, under Xvfb on the real card, under a
+# minute, after a change to shadow filtering or shadow bias in drivers/gles3:
+webgpu_tests/shadow_filter_quality/run.sh
 
 # OmniLight3D dual paraboloid shadows in the Compatibility renderer, which draws them as cube shadows (task 867): the shadow is there, no
 # error, and the shadowed pixels match native Vulkan's (Forward+ reference; Mobile and Compatibility within 1% of the picture). --web adds

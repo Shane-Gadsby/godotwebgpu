@@ -22,7 +22,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'applic
 // Installed before the page's scripts. A framebuffer with a depth attachment and no color one is a shadow map.
 function hooks() {
 	const P = WebGL2RenderingContext.prototype;
-	const s = window.__shadow = { textures: new Map(), fbos: new Map(), frames: [], pcf5: 0, pcf13: 0, timer: false, record: false };
+	const s = window.__shadow = { textures: new Map(), fbos: new Map(), frames: [], pcf4: 0, pcf9: 0, timer: false, record: false };
 	const bound = {};
 	let gl = null;
 	let ext = null;
@@ -108,11 +108,11 @@ function hooks() {
 		return orig.call(this, mask);
 	});
 	wrap('shaderSource', function (orig, shader, source) {
-		if (/^#define SHADOW_MODE_PCF_5\b/m.test(source)) {
-			s.pcf5++;
+		if (/^#define SHADOW_MODE_PCF_4\b/m.test(source)) {
+			s.pcf4++;
 		}
-		if (/^#define SHADOW_MODE_PCF_13\b/m.test(source)) {
-			s.pcf13++;
+		if (/^#define SHADOW_MODE_PCF_9\b/m.test(source)) {
+			s.pcf9++;
 		}
 		return orig.call(this, shader, source);
 	});
@@ -206,7 +206,7 @@ async function run(dir) {
 			s.record = false;
 			const attached = new Set([...s.fbos.values()].filter((f) => f.depth && !f.color).map((f) => f.depth));
 			const maps = [...attached].map((t) => s.textures.get(t)).filter(Boolean);
-			return { maps, frames: s.frames, pcf5: s.pcf5, pcf13: s.pcf13, timer: s.timer, times: s.times() };
+			return { maps, frames: s.frames, pcf4: s.pcf4, pcf9: s.pcf9, timer: s.timer, times: s.times() };
 		});
 		const line = log.find((l) => l.startsWith('SHADOWS')) || '';
 		const frames = r.frames.slice(2);
@@ -219,8 +219,8 @@ async function run(dir) {
 			shadow_map_mib: r.maps.reduce((a, m) => a + m.bytes, 0) / 1048576,
 			shadow_clears_per_frame: mean(frames.map((f) => f.clears)),
 			shadow_mtexels_cleared_per_frame: mean(frames.map((f) => f.texels)) / 1e6,
-			pcf5_shaders: r.pcf5,
-			pcf13_shaders: r.pcf13,
+			pcf4_shaders: r.pcf4,
+			pcf9_shaders: r.pcf9,
 			frame_ms: mean(frames.map((f) => f.interval).filter(Boolean)),
 			gpu_shadow_ms: r.timer ? median(r.times.map((t) => t.shadow)) : null,
 			gpu_frame_ms: r.timer ? median(r.times.map((t) => t.shadow + t.rest)) : null,
@@ -254,12 +254,12 @@ if (mode === 'check') {
 	};
 	check('defaults: 2048 directional atlas', defaults.shadow_map_sizes[0] === 2048);
 	check('defaults: 2048 positional atlas', defaults.positional_atlas === 2048);
-	check('defaults: hard filter', defaults.pcf5_shaders === 0 && defaults.pcf13_shaders === 0);
+	check('defaults: hard filter', defaults.pcf4_shaders === 0 && defaults.pcf9_shaders === 0);
 	check('hand-set: 1024 directional atlas kept', handset.shadow_map_sizes[0] === 1024);
 	check('hand-set: 1024 positional atlas kept', handset.positional_atlas === 1024);
-	check('hand-set: Soft High filter kept', handset.pcf13_shaders > 0);
+	check('hand-set: Soft High filter kept', handset.pcf9_shaders > 0);
 	check('.web override: 4096 directional atlas kept', webtag.shadow_map_sizes[0] === 4096);
 	check('.web override: 4096 positional atlas kept', webtag.positional_atlas === 4096);
-	check('.web override: Soft Low filter kept', webtag.pcf5_shaders > 0);
+	check('.web override: Soft Low filter kept', webtag.pcf4_shaders > 0);
 	process.exit(failed ? 1 : 0);
 }

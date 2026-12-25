@@ -242,6 +242,9 @@ private:
 	/* LIGHT */
 	mutable RID_Owner<Light, true> light_owner;
 
+	// Added to every light's version, so that kept shadow maps are drawn again when a shadow filter quality changes their bias.
+	uint64_t shadow_filter_epoch = 0;
+
 	/* Light instance */
 	mutable RID_Owner<LightInstance> light_instance_owner;
 
@@ -478,6 +481,7 @@ public:
 	virtual RSE::LightBakeMode light_get_bake_mode(RID p_light) override;
 	virtual uint32_t light_get_max_sdfgi_cascade(RID p_light) override { return 0; }
 	virtual uint64_t light_get_version(RID p_light) const override;
+	void shadow_filter_changed() { shadow_filter_epoch += uint64_t(1) << 32; }
 	virtual uint32_t light_get_cull_mask(RID p_light) const override;
 
 	/* LIGHT INSTANCE API */

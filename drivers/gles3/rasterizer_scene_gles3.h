@@ -236,13 +236,13 @@ private:
 		float shadow_normal_bias;
 
 		float pad[3];
-		float shadow_atlas_pixel_size;
+		float shadow_filter_step; // In UV of the shadow map, or on the face of an omni light's cube.
 	};
 	static_assert(sizeof(ShadowData) % 16 == 0, "ShadowData size must be a multiple of 16 bytes");
 
 	struct DirectionalShadowData {
 		float direction[3];
-		float shadow_atlas_pixel_size;
+		float shadow_filter_step; // In UV of the shadow map, or on the face of an omni light's cube.
 		float shadow_normal_bias[4];
 		float shadow_split_offsets[4];
 		float shadow_matrices[4][16];

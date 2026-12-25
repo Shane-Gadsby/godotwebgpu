@@ -26,8 +26,8 @@ USE_DECALS = false
 USE_DECAL_MIPMAPS = false
 RENDER_SHADOWS = false
 RENDER_SHADOWS_LINEAR = false
-SHADOW_MODE_PCF_5 = false
-SHADOW_MODE_PCF_13 = false
+SHADOW_MODE_PCF_4 = false
+SHADOW_MODE_PCF_9 = false
 LIGHT_USE_PSSM2 = false
 LIGHT_USE_PSSM4 = false
 LIGHT_USE_PSSM_BLEND = false
@@ -283,7 +283,7 @@ struct PositionalShadowData {
 	highp vec3 light_position;
 	highp float shadow_normal_bias;
 	vec3 pad;
-	highp float shadow_atlas_pixel_size;
+	highp float shadow_filter_step;
 };
 
 layout(std140) uniform PositionalShadows { // ubo:10
@@ -296,7 +296,7 @@ uniform lowp uint positional_shadow_index;
 
 struct DirectionalShadowData {
 	highp vec3 direction;
-	highp float shadow_atlas_pixel_size;
+	highp float shadow_filter_step;
 	highp vec4 shadow_normal_bias;
 	highp vec4 shadow_split_offsets;
 	highp mat4 shadow_matrix1;
@@ -1456,7 +1456,7 @@ struct PositionalShadowData {
 	highp vec3 light_position;
 	highp float shadow_normal_bias;
 	vec3 pad;
-	highp float shadow_atlas_pixel_size;
+	highp float shadow_filter_step;
 };
 
 layout(std140) uniform PositionalShadows { // ubo:10
@@ -1467,7 +1467,7 @@ uniform lowp uint positional_shadow_index;
 #else // ADDITIVE_DIRECTIONAL
 struct DirectionalShadowData {
 	highp vec3 direction;
-	highp float shadow_atlas_pixel_size;
+	highp float shadow_filter_step;
 	highp vec4 shadow_normal_bias;
 	highp vec4 shadow_split_offsets;
 	highp mat4 shadow_matrix1;
@@ -1486,49 +1486,81 @@ layout(std140) uniform DirectionalShadows { // ubo:11
 uniform lowp uint directional_shadow_index;
 #endif // !(defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT))
 
+#if defined(SHADOW_MODE_PCF_4) || defined(SHADOW_MODE_PCF_9)
+// The soft filters are hardware 2 x 2 comparisons on a regular grid turned by atan(1 / 3), so that across a straight shadow edge
+// no two lookups fall on the same place: PCF_9 is the grid of 3 x 3, PCF_4 the four points of it beside the middle. The grid's
+// spacing comes from the quality setting and the light's shadow_blur, and gives the same variance as the disk Forward+ samples.
+// PCF_9 looks at the middle and the four corners first, and stops where they all agree.
+#define SHADOW_AGREES(avg) ((avg) <= 0.000001 || (avg) >= 4.999999)
+#endif
+
 #if !defined(ADDITIVE_OMNI)
-float sample_shadow(highp sampler2DShadow shadow, float shadow_pixel_size, vec4 pos) {
+float sample_shadow(highp sampler2DShadow shadow, float shadow_step, vec4 pos) {
 	// Use textureProjLod with LOD set to 0.0 over textureProj, as textureProj not working correctly on ANGLE with Metal backend.
 	// https://github.com/godotengine/godot/issues/93537
-	float avg = textureProjLod(shadow, pos, 0.0);
-#ifdef SHADOW_MODE_PCF_13
+#if !defined(SHADOW_MODE_PCF_4) && !defined(SHADOW_MODE_PCF_9)
+	return textureProjLod(shadow, pos, 0.0);
+#else
 	pos /= pos.w;
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(shadow_pixel_size * 2.0, 0.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(-shadow_pixel_size * 2.0, 0.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, shadow_pixel_size * 2.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, -shadow_pixel_size * 2.0), pos.zw), 0.0);
-
-	// Early bail if distant samples are fully shaded (or none are shaded) to improve performance.
-	if (avg <= 0.000001) {
-		// None shaded at all.
-		return 0.0;
-	} else if (avg >= 4.999999) {
-		// All fully shaded.
-		return 1.0;
+#define SHADOW_TAP(x, y) textureProjLod(shadow, vec4(pos.xy + vec2(x, y) * shadow_step, pos.zw), 0.0)
+#ifdef SHADOW_MODE_PCF_9
+	float avg = SHADOW_TAP(0.0, 0.0);
+	avg += SHADOW_TAP(-2.0, -4.0);
+	avg += SHADOW_TAP(-4.0, 2.0);
+	avg += SHADOW_TAP(4.0, -2.0);
+	avg += SHADOW_TAP(2.0, 4.0);
+	if (SHADOW_AGREES(avg)) {
+		return avg * (1.0 / 5.0);
 	}
-
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(shadow_pixel_size, 0.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(-shadow_pixel_size, 0.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, shadow_pixel_size), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, -shadow_pixel_size), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(shadow_pixel_size, shadow_pixel_size), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(-shadow_pixel_size, shadow_pixel_size), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(shadow_pixel_size, -shadow_pixel_size), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(-shadow_pixel_size, -shadow_pixel_size), pos.zw), 0.0);
-	return avg * (1.0 / 13.0);
+	avg += SHADOW_TAP(3.0, 1.0);
+	avg += SHADOW_TAP(-1.0, 3.0);
+	avg += SHADOW_TAP(-3.0, -1.0);
+	avg += SHADOW_TAP(1.0, -3.0);
+	return avg * (1.0 / 9.0);
+#else
+	float avg = SHADOW_TAP(3.0, 1.0);
+	avg += SHADOW_TAP(-1.0, 3.0);
+	avg += SHADOW_TAP(-3.0, -1.0);
+	avg += SHADOW_TAP(1.0, -3.0);
+	return avg * (1.0 / 4.0);
 #endif
-
-#ifdef SHADOW_MODE_PCF_5
-	pos /= pos.w;
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(shadow_pixel_size, 0.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(-shadow_pixel_size, 0.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, shadow_pixel_size), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, -shadow_pixel_size), pos.zw), 0.0);
-	return avg * (1.0 / 5.0);
-
+#undef SHADOW_TAP
 #endif
-
-	return avg;
+}
+#else // ADDITIVE_OMNI
+// The same filters on a cube map: the grid lies on the face the ray goes through, where one texel is shadow_step's unit.
+float sample_omni_shadow(highp vec3 ray, highp float depth, float shadow_step) {
+#if !defined(SHADOW_MODE_PCF_4) && !defined(SHADOW_MODE_PCF_9)
+	return texture(omni_shadow_texture, vec4(ray, depth));
+#else
+	highp vec3 size = abs(ray);
+	highp float major = max(size.x, max(size.y, size.z));
+	highp vec3 u = (size.x >= major ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)) * (shadow_step * major);
+	highp vec3 v = (size.z >= major ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0)) * (shadow_step * major);
+#define SHADOW_TAP(x, y) texture(omni_shadow_texture, vec4(ray + u * (x) + v * (y), depth))
+#ifdef SHADOW_MODE_PCF_9
+	float avg = SHADOW_TAP(0.0, 0.0);
+	avg += SHADOW_TAP(-2.0, -4.0);
+	avg += SHADOW_TAP(-4.0, 2.0);
+	avg += SHADOW_TAP(4.0, -2.0);
+	avg += SHADOW_TAP(2.0, 4.0);
+	if (SHADOW_AGREES(avg)) {
+		return avg * (1.0 / 5.0);
+	}
+	avg += SHADOW_TAP(3.0, 1.0);
+	avg += SHADOW_TAP(-1.0, 3.0);
+	avg += SHADOW_TAP(-3.0, -1.0);
+	avg += SHADOW_TAP(1.0, -3.0);
+	return avg * (1.0 / 9.0);
+#else
+	float avg = SHADOW_TAP(3.0, 1.0);
+	avg += SHADOW_TAP(-1.0, 3.0);
+	avg += SHADOW_TAP(-3.0, -1.0);
+	avg += SHADOW_TAP(1.0, -3.0);
+	return avg * (1.0 / 4.0);
+#endif
+#undef SHADOW_TAP
+#endif
 }
 #endif //!defined(ADDITIVE_OMNI)
 #endif // USE_ADDITIVE_LIGHTING
@@ -3106,7 +3138,7 @@ void main() {
 
 // Orthogonal shadows
 #if !defined(LIGHT_USE_PSSM2) && !defined(LIGHT_USE_PSSM4)
-		directional_shadow = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, shadow_coord);
+		directional_shadow = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_filter_step, shadow_coord);
 #endif // !defined(LIGHT_USE_PSSM2) && !defined(LIGHT_USE_PSSM4)
 
 // PSSM shadows: pick the split from the depth first and filter only that one, plus the next one inside the blend band.
@@ -3120,6 +3152,7 @@ void main() {
 		if (depth_z < light_split_offsets.y) {
 #endif // LIGHT_USE_PSSM4
 			highp vec4 split_coord;
+			float split_step = directional_shadows[directional_shadow_index].shadow_filter_step;
 #ifdef LIGHT_USE_PSSM_BLEND
 			highp vec4 next_coord = vec4(0.0);
 			float pssm_blend = 0.0;
@@ -3136,6 +3169,9 @@ void main() {
 #endif // LIGHT_USE_PSSM_BLEND
 				} else {
 					split_coord = shadow_coord2;
+#ifndef LIGHT_USE_PSSM_BLEND
+					split_step *= light_split_offsets.x / light_split_offsets.y;
+#endif // LIGHT_USE_PSSM_BLEND
 #if defined(LIGHT_USE_PSSM4) && defined(LIGHT_USE_PSSM_BLEND)
 					next_coord = shadow_coord3;
 					pssm_blend = smoothstep(light_split_offsets.y * 0.9, light_split_offsets.y, depth_z);
@@ -3145,20 +3181,26 @@ void main() {
 			} else {
 				if (depth_z < light_split_offsets.z) {
 					split_coord = shadow_coord3;
+#ifndef LIGHT_USE_PSSM_BLEND
+					split_step *= light_split_offsets.x / light_split_offsets.z;
+#endif // LIGHT_USE_PSSM_BLEND
 #ifdef LIGHT_USE_PSSM_BLEND
 					next_coord = shadow_coord4;
 					pssm_blend = smoothstep(light_split_offsets.z * 0.9, light_split_offsets.z, depth_z);
 #endif // LIGHT_USE_PSSM_BLEND
 				} else {
 					split_coord = shadow_coord4;
+#ifndef LIGHT_USE_PSSM_BLEND
+					split_step *= light_split_offsets.x / light_split_offsets.w;
+#endif // LIGHT_USE_PSSM_BLEND
 				}
 			}
 #endif // LIGHT_USE_PSSM4
 
-			directional_shadow = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, split_coord);
+			directional_shadow = sample_shadow(directional_shadow_atlas, split_step, split_coord);
 #ifdef LIGHT_USE_PSSM_BLEND
 			if (pssm_blend > 0.0) {
-				directional_shadow = mix(directional_shadow, sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, next_coord), pssm_blend);
+				directional_shadow = mix(directional_shadow, sample_shadow(directional_shadow_atlas, split_step, next_coord), pssm_blend);
 			}
 #endif // LIGHT_USE_PSSM_BLEND
 		}
@@ -3224,7 +3266,7 @@ void main() {
 	float omni_shadow = 1.0f;
 #ifndef SHADOWS_DISABLED
 	vec3 light_ray = ((positional_shadows[positional_shadow_index].shadow_matrix * vec4(shadow_coord.xyz, 1.0))).xyz;
-	omni_shadow = texture(omni_shadow_texture, vec4(light_ray, 1.0 - length(light_ray) * omni_lights[omni_light_index].inv_radius));
+	omni_shadow = sample_omni_shadow(light_ray, 1.0 - length(light_ray) * omni_lights[omni_light_index].inv_radius, positional_shadows[positional_shadow_index].shadow_filter_step);
 	omni_shadow = mix(1.0, omni_shadow, omni_lights[omni_light_index].shadow_opacity);
 #endif // SHADOWS_DISABLED
 
@@ -3254,7 +3296,7 @@ void main() {
 #ifdef ADDITIVE_SPOT
 	float spot_shadow = 1.0f;
 #ifndef SHADOWS_DISABLED
-	spot_shadow = sample_shadow(spot_shadow_texture, positional_shadows[positional_shadow_index].shadow_atlas_pixel_size, shadow_coord);
+	spot_shadow = sample_shadow(spot_shadow_texture, positional_shadows[positional_shadow_index].shadow_filter_step, shadow_coord);
 	spot_shadow = mix(1.0, spot_shadow, spot_lights[spot_light_index].shadow_opacity);
 #endif // SHADOWS_DISABLED
 

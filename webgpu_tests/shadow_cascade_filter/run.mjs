@@ -62,8 +62,8 @@ for (const quality of [0, 2, 4]) {
 		}
 	}
 }
-// Fetches of one sample_shadow() call: hard, 5 taps, and 13 taps that stop after 5 where all agree.
-const TAPS = { 0: [1], 2: [5], 4: [5, 13] };
+// Fetches of one sample_shadow() call: hard, 4 taps, and 9 taps that stop after 5 where all agree.
+const TAPS = { 0: [1], 2: [4], 4: [5, 9] };
 const name = (c) => `splits${c.splits}_${c.blend ? 'blend' : 'hard_edge'}_q${c.quality}`;
 
 let failed = 0;
