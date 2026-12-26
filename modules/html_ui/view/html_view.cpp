@@ -1608,6 +1608,13 @@ bool HtmlView::_needs_frame() const {
 // What a frame with nothing to do still does: the clocks that only count, and the memo of what is under a point (a parent may have
 // moved what is drawn there).
 void HtmlView::_skip_frame(double p_delta) {
+	// Positions moved in the last update and no animation follows them: said once, not asked again every idle frame (task 998).
+	if (timelines_dirty) {
+		HtmlUI::FixedWork::timeline_checks++;
+		if (!style_engine.has_timeline_animations()) {
+			timelines_dirty = false;
+		}
+	}
 	_hit_changed();
 	ui_sound.clock += p_delta;
 	ui_sound.wall_usec = 0; // (the clock is up to date: a sound asked for between frames adds no time to it)

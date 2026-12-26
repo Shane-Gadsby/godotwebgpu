@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "../css/css_stats.h"
+#include "../dom/html_fixed_work.h"
 #include "../dom/html_limits.h"
 #include "presentational_hints.h"
 #include "style_engine_impl.h"
@@ -786,6 +787,27 @@ void collect_sibling_reads(const Selector &p_selector, bool p_quirks, SiblingRea
 }
 
 } // namespace
+
+// Adds what the selectors of one index read to r_reads.
+void StyleEngine::Impl::collect_rule_sibling_reads(const RuleIndex &p_rules, bool p_quirks, SiblingReads &r_reads) {
+	// What a rule's declarations read of where the element stands: a sibling-index() follows what comes before it (the ones after a
+	// change), a sibling-count() every one of the list.
+	FixedWork::sibling_read_selectors += p_rules.selectors.size();
+	LocalVector<uint8_t> set_reads;
+	set_reads.resize(p_rules.sets.size());
+	for (uint32_t i = 0; i < p_rules.sets.size(); i++) {
+		uint8_t bits = 0;
+		for (const ExpandedDecl &d : p_rules.sets[i].decls) {
+			bits |= ((d.tree_counts & CSS_TREE_INDEX) ? SiblingReads::LATER : 0) | ((d.tree_counts & CSS_TREE_COUNT) ? SiblingReads::COUNT : 0);
+		}
+		set_reads[i] = bits;
+	}
+	for (const IndexedSelector &is : p_rules.selectors) {
+		if (is.selector) {
+			collect_sibling_reads(*is.selector, p_quirks, r_reads, is.set >= 0 && (uint32_t)is.set < set_reads.size() ? set_reads[is.set] : 0);
+		}
+	}
+}
 
 // ---- Validation helpers shared with @supports and script-set properties ----
 
@@ -4126,15 +4148,21 @@ const StyleEngine::Impl::UaIndex *StyleEngine::Impl::shared_ua_index(bool p_quir
 }
 
 void StyleEngine::Impl::drop_edited_sheets() {
+	const uint64_t revisions = css_sheet_revisions.get();
+	if (revisions == sheet_revisions_seen) {
+		return; // No sheet anywhere was parsed since these were last looked at (task 998: this runs on every update of every view).
+	}
+	sheet_revisions_seen = revisions;
+	FixedWork::sheet_checks++;
 	bool edited = false;
-	for (const StyleSheetEntry &e : sheets) {
+	for (const StyleSheetEntry &e : std::as_const(sheets)) {
 		edited = edited || (e.sheet && e.revision != 0 && e.sheet->revision != e.revision);
 	}
 	if (!edited) {
 		return;
 	}
 	Vector<StyleSheetEntry> kept;
-	for (const StyleSheetEntry &e : sheets) {
+	for (const StyleSheetEntry &e : std::as_const(sheets)) {
 		if (e.sheet && e.revision != 0 && e.sheet->revision != e.revision) {
 			continue;
 		}
@@ -4220,6 +4248,12 @@ void StyleEngine::Impl::finalize_rule_index(RuleIndex &r_index, bool p_quirks) {
 			place(si, true);
 		}
 	}
+	SiblingReads &sibling = r_index.sibling.make();
+	sibling = SiblingReads();
+	sibling.unkeyed = 0;
+	sibling.any = 0;
+	sibling.quirks = p_quirks;
+	collect_rule_sibling_reads(r_index, p_quirks, sibling);
 	r_index.finalized = true;
 }
 
@@ -4360,21 +4394,19 @@ void StyleEngine::Impl::apply_sibling_reads(Dom &p_dom) {
 			if (!R) {
 				continue;
 			}
-			// What a rule's declarations read of where the element stands: a sibling-index() follows what comes before it (the ones after a
-			// change), a sibling-count() every one of the list.
-			LocalVector<uint8_t> set_reads;
-			set_reads.resize(R->sets.size());
-			for (uint32_t i = 0; i < R->sets.size(); i++) {
-				uint8_t bits = 0;
-				for (const ExpandedDecl &d : R->sets[i].decls) {
-					bits |= ((d.tree_counts & CSS_TREE_INDEX) ? SiblingReads::LATER : 0) | ((d.tree_counts & CSS_TREE_COUNT) ? SiblingReads::COUNT : 0);
+			if (const SiblingReads *own = R->sibling.get()) {
+				r.unkeyed |= own->unkeyed;
+				for (const KeyValue<StringName, uint8_t> &kv : own->tags) {
+					r.tags[kv.key] |= kv.value;
 				}
-				set_reads[i] = bits;
-			}
-			for (const IndexedSelector &is : R->selectors) {
-				if (is.selector) {
-					collect_sibling_reads(*is.selector, quirks_mode, r, is.set >= 0 && (uint32_t)is.set < set_reads.size() ? set_reads[is.set] : 0);
+				for (const KeyValue<StringName, uint8_t> &kv : own->classes) {
+					r.classes[kv.key] |= kv.value;
 				}
+				for (const KeyValue<StringName, uint8_t> &kv : own->ids) {
+					r.ids[kv.key] |= kv.value;
+				}
+			} else {
+				collect_rule_sibling_reads(*R, quirks_mode, r);
 			}
 		}
 		if (!scopes.is_empty()) {
@@ -5344,6 +5376,7 @@ void StyleEngine::set_quirks_mode(bool p_quirks) {
 
 void StyleEngine::set_sheets(const Vector<StyleSheetEntry> &p_sheets) {
 	impl->sheets = p_sheets;
+	impl->sheet_revisions_seen = 0;
 	for (int i = 0; i < impl->sheets.size(); i++) {
 		StyleSheetEntry &e = impl->sheets.write[i];
 		e.revision = e.sheet ? e.sheet->revision : 0;
