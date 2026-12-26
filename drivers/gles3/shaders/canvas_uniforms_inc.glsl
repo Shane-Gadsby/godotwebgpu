@@ -55,6 +55,21 @@
 #define BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED uint(1 << 9)
 #define BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED uint(1 << 10)
 #define BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED uint(1 << 11)
+#define BATCH_FLAGS_TEXTURE_SRGB uint(1 << 12)
+#define BATCH_FLAGS_EMISSION_SRGB uint(1 << 13)
+
+// HDR 2D blends in linear light, as in the other renderers. source_color_decode() is what the shader compiler puts around
+// a read of a source_color texture or TEXTURE: the flag says whether its texels are sRGB encoded.
+uniform highp uint source_color_mask;
+#ifdef USE_LINEAR_COLORS
+#include "srgb_inc.glsl"
+vec4 source_color_decode(vec4 p_color, bool p_decode) {
+	return p_decode ? vec4(srgb_to_linear(p_color.rgb), p_color.a) : p_color;
+}
+#else
+#define source_color_decode(m_color, m_decode) (m_color)
+#endif
+#define COLOR_TEXTURE_IS_SRGB (bool(batch_flags & BATCH_FLAGS_TEXTURE_SRGB) && !bool(read_draw_data_flags & INSTANCE_FLAGS_USE_MSDF))
 
 uniform highp sampler2D global_shader_parameters_texture; //texunit:-8
 

@@ -16,6 +16,7 @@ USE_INSTANCING = false
 USE_AMBIENT_OCCLUSION = false
 USE_CONTACT_SHADOWS = false
 USE_TILED_LIGHTS = false
+USE_LINEAR_COLORS = false
 
 #[vertex]
 
@@ -236,7 +237,12 @@ void main() {
 
 #elif defined(USE_ATTRIBUTES)
 	vec2 vertex = vertex_attrib;
+#ifdef USE_LINEAR_COLORS
+	// HDR 2D: the modulation comes linear from the CPU, the vertex colors are decoded here.
+	vec4 color = vec4(srgb_to_linear(color_attrib.rgb), color_attrib.a) * read_draw_data_modulation;
+#else
 	vec4 color = color_attrib * read_draw_data_modulation;
+#endif
 	vec2 uv = uv_attrib;
 
 #ifdef USE_INSTANCING
@@ -746,7 +752,7 @@ void main() {
 			color.a = a * color.a;
 		}
 	} else if (bool(read_draw_data_flags & INSTANCE_FLAGS_USE_LCD)) {
-		vec4 lcd_sample = texture(color_texture, uv);
+		vec4 lcd_sample = source_color_decode(texture(color_texture, uv), COLOR_TEXTURE_IS_SRGB);
 		if (lcd_sample.a == 1.0) {
 			color.rgb = lcd_sample.rgb * color.a;
 		} else {
@@ -756,7 +762,7 @@ void main() {
 #else
 	{
 #endif
-		color *= texture(color_texture, uv);
+		color *= source_color_decode(texture(color_texture, uv), COLOR_TEXTURE_IS_SRGB);
 	}
 
 	uint light_count = read_draw_data_flags & uint(0xF); // Max 16 lights.
@@ -820,7 +826,7 @@ void main() {
 	vec3 emission = vec3(0.0);
 #ifndef NO_EMISSION_MAP_UNIT
 	if (bool(batch_flags & BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED)) {
-		emission = texture(emission_texture, uv).rgb * emission_energy_in;
+		emission = source_color_decode(texture(emission_texture, uv), bool(batch_flags & BATCH_FLAGS_EMISSION_SRGB)).rgb * emission_energy_in;
 	}
 #endif
 

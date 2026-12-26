@@ -3778,6 +3778,14 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		}
 	}
 
+	// HDR 2D: what the canvas drew is linear light, and 3D works with sRGB-encoded colour. It is converted when 3D draws
+	// over it (ENV_BG_CANVAS, ENV_BG_KEEP), and left encoded afterwards until 2D draws again.
+	// A linear scene (the post pass tonemaps) takes it as it is, values above 1.0 included.
+	const bool takes_linear = linear_scene && !apply_canvas_bg_exposure;
+	if ((keep_color || draw_canvas) && !takes_linear && !is_reflection_probe && rb.is_valid() && rb->render_target.is_valid()) {
+		texture_storage->render_target_set_color_linear(rb->render_target, false);
+	}
+
 	scene_state.reset_gl_state();
 
 	if (!use_ssao && rb.is_valid()) {
@@ -4018,7 +4026,9 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			glActiveTexture(GL_TEXTURE0);
 			glBindTexture(target, rt->color);
 
-			if (linear_scene) {
+			if (linear_scene && rt->holds_linear) {
+				copy_effects->copy_screen(1.0);
+			} else if (linear_scene) {
 				copy_effects->copy_with_exposure(apply_canvas_bg_exposure ? tonemap_ubo.exposure : 1.0f, 1.0f, true);
 			} else if (apply_canvas_bg_exposure) {
 				copy_effects->copy_with_exposure(tonemap_ubo.exposure, render_data.luminance_multiplier);
@@ -4178,6 +4188,9 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		}
 
 		texture_storage->render_target_disable_clear_request(rb->render_target);
+		if (GLES3::RenderTarget *target = texture_storage->get_render_target(rb->render_target)) {
+			target->holds_linear = false;
+		}
 	}
 
 	glActiveTexture(GL_TEXTURE0);
@@ -5805,6 +5818,9 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				// Only check during color passes as light shader code is compiled out during depth-only pass anyway.
 
 				spec_constants = _get_color_specialization(base_spec_constants, inst, shader, pass, item, light_pass_count, additive, base_shadows, p_render_data);
+				if (unlikely(material_data->linear_texture_mask)) {
+					spec_constants |= SceneShaderGLES3::USE_LINEAR_TEXTURES;
+				}
 			}
 
 			if constexpr (p_pass_mode == PASS_MODE_DEPTH || p_pass_mode == PASS_MODE_COLOR) {
@@ -5855,6 +5871,10 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 			// Pass in lighting uniforms.
 			if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
+				if (unlikely(spec_constants & SceneShaderGLES3::USE_LINEAR_TEXTURES)) {
+					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::SOURCE_COLOR_MASK, material_data->linear_texture_mask, program_shader->version, instance_variant, spec_constants);
+				}
+
 				// Pass light and shadow index and bind shadow texture.
 				auto bind_sun_shadow = [&](uint32_t shadow_id) {
 					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::DIRECTIONAL_SHADOW_INDEX, shadow_id, shader->version, instance_variant, spec_constants);

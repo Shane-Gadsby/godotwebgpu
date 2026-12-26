@@ -110,6 +110,8 @@ public:
 		// For a low end renderer without sRGB texture views: when set, a sample of a source_color texture is passed to this
 		// function, with a test of the texture's bit (its texture_order) in the uniform "source_color_mask".
 		String source_color_decode_function;
+		// Built-in textures read the same way, by name, each with the GLSL test that stands for its bit.
+		HashMap<StringName, String> source_color_builtins;
 		bool global_buffer_array_is_texture = false;
 		String instance_uniform_index_variable;
 		uint32_t base_varying_index = 0;

@@ -114,14 +114,14 @@ func case_hdr2d_canvas(holder: Node, case: String) -> String:
 	var viewport := sub_viewport(holder)
 	viewport.use_hdr_2d = true
 	rect(viewport, Rect2(0, 0, 200, 100), Color(0.8, 0.4, 0.2))
-	# Shown through a plain viewport, which is what the screen does with it.
-	var shown := sub_viewport(holder)
-	var view := TextureRect.new()
-	view.texture = viewport.get_texture()
-	shown.add_child(view)
 	await frames()
-	var c := sample(case, shown, [Vector2i(100, 50)])
-	return "" if c[0].r > 0.5 else "black HDR 2D viewport: %s" % c[0]
+	# A float viewport with 2D in it holds linear light, the fallback sRGB encoded color: both are encoded on screen.
+	var image := viewport.get_texture().get_image()
+	var color := image.get_pixel(100, 50)
+	if image.get_format() in [Image.FORMAT_RGBAF, Image.FORMAT_RGBAH]:
+		color = color.linear_to_srgb()
+	print("LIM %s %.3f,%.3f,%.3f" % [case, color.r, color.g, color.b])
+	return "" if color.r > 0.5 else "black HDR 2D viewport: %s" % color
 
 
 func camera(viewport: Node, position: Vector3) -> Camera3D:
