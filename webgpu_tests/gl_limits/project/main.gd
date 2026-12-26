@@ -9,13 +9,15 @@ var failed := 0
 
 func _ready() -> void:
 	var cases := ["shadow2d_none", "shadow2d_pcf5", "shadow2d_pcf13", "hdr2d_canvas", "hdr2d_3d", "skin_notangent", "blend_notangent",
-			"heightfield", "textures3d_4", "textures3d_6", "textures3d_8", "textures3d_10", "textures3d_12", "after3d_6", "after3d_12", "textures2d_8", "textures2d_12"]
+			"heightfield", "float_rf", "float_rgf", "float_rgbf", "float_rgbaf", "textures3d_4", "textures3d_6", "textures3d_8", "textures3d_10", "textures3d_12", "after3d_6", "after3d_12", "textures2d_8", "textures2d_12"]
 	for case in cases:
 		var holder := Node2D.new()
 		add_child(holder)
 		var parts: PackedStringArray = case.rsplit("_", true, 1)
 		var problem: String
-		if case.begins_with("textures") or case.begins_with("after"):
+		if case.begins_with("float"):
+			problem = await case_float(holder, case)
+		elif case.begins_with("textures") or case.begins_with("after"):
 			problem = await call("case_" + parts[0], holder, case, int(parts[1]))
 		elif case.begins_with("shadow2d"):
 			problem = await case_shadow2d(holder, case, ["none", "pcf5", "pcf13"].find(parts[1]))
@@ -407,4 +409,82 @@ func case_textures2d(holder: Node, case: String, count: int) -> String:
 	for i in 2:
 		if c[i].r < 0.6:
 			return "the item is not drawn as it should be: %s" % c[i]
+	return ""
+
+
+const FLOAT_FORMATS := {"rf": Image.FORMAT_RF, "rgf": Image.FORMAT_RGF, "rgbf": Image.FORMAT_RGBF, "rgbaf": Image.FORMAT_RGBAF}
+
+
+# Two texels, 0.2 and 0.8, so that linear filtering gives 0.5 halfway and a texture that cannot be filtered gives black.
+func float_image(format: Image.Format, left: float, right: float) -> Image:
+	var image := Image.create_empty(2, 1, false, format)
+	image.set_pixel(0, 0, Color(left, left, left, 1))
+	image.set_pixel(1, 0, Color(right, right, right, 1))
+	return image
+
+
+func float_material(sampler: String, texture: Texture, spatial := false) -> ShaderMaterial:
+	var coords: String = {"sampler2D": "UV", "sampler2DArray": "vec3(UV, 0.0)", "sampler3D": "vec3(UV, 0.5)"}[sampler]
+	var code := "shader_type %s;\n" % ("spatial" if spatial else "canvas_item")
+	if spatial:
+		code += "render_mode unshaded;\n"
+	code += "uniform %s t : filter_linear, repeat_disable;\nvoid fragment() {\n\tfloat v = texture(t, %s).r;\n" % [sampler, coords]
+	code += "\tALBEDO = vec3(v);\n}\n" if spatial else "\tCOLOR = vec4(v, v, v, 1.0);\n}\n"
+	var material := ShaderMaterial.new()
+	material.shader = Shader.new()
+	material.shader.code = code
+	material.set_shader_parameter("t", texture)
+	return material
+
+
+# A user's 32-bit float textures sampled with linear filtering (task 1010): 2D, array and 3D textures in a canvas item and a 2D
+# one on a 3D surface, then the same Image objects changed and uploaded again, which needs them left in their own format.
+func case_float(holder: Node, case: String) -> String:
+	var format: Image.Format = FLOAT_FORMATS[case.trim_prefix("float_")]
+	var plain := float_image(format, 0.2, 0.8)
+	var layer := float_image(format, 0.2, 0.8)
+	var slice := float_image(format, 0.2, 0.8)
+	var texture := ImageTexture.create_from_image(plain)
+	var array := Texture2DArray.new()
+	array.create_from_images([layer])
+	var volume := ImageTexture3D.new()
+	volume.create(format, 2, 1, 1, false, [slice])
+
+	var viewport := sub_viewport(holder)
+	var materials := [float_material("sampler2D", texture), float_material("sampler2DArray", array), float_material("sampler3D", volume)]
+	for i in 3:
+		rect(viewport, Rect2(0, i * 30, 200, 30)).material = materials[i]
+	var world := sub_viewport(holder, Vector2i(200, 100), true)
+	environment(world)
+	var cam := camera(world, Vector3(0, 0, 5))
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam.size = 2.0
+	var quad_mesh := QuadMesh.new()
+	quad_mesh.size = Vector2(4, 2)
+	mesh_instance(world, quad_mesh, float_material("sampler2D", texture, true))
+
+	await frames()
+	var points := [Vector2i(10, 15), Vector2i(100, 15), Vector2i(190, 15), Vector2i(100, 45), Vector2i(100, 75)]
+	var c := sample(case, viewport, points)
+	var d := sample(case + "_3d", world, [Vector2i(10, 50), Vector2i(100, 50), Vector2i(190, 50)])
+	if absf(c[0].r - 0.2) > 0.05 or absf(c[2].r - 0.8) > 0.05:
+		return "the 2D texture does not show its texels: %s %s" % [c[0], c[2]]
+	for i in [1, 3, 4]:
+		if absf(c[i].r - 0.5) > 0.05:
+			return "not linearly filtered at point %d: %s" % [i, c[i]]
+	if d[0].r < 0.1 or d[1].r < d[0].r + 0.1 or d[2].r < d[1].r + 0.1:
+		return "not linearly filtered on the 3D surface: %s %s %s" % [d[0], d[1], d[2]]
+
+	for image in [plain, layer, slice]:
+		if image.get_format() != format:
+			return "uploading changed the caller's Image from format %d to %d" % [format, image.get_format()]
+		image.fill(Color(0.8, 0.8, 0.8, 1))
+	texture.update(plain)
+	array.update_layer(layer, 0)
+	volume.update([slice])
+	await frames()
+	c = sample(case + "_updated", viewport, points)
+	for i in c.size():
+		if absf(c[i].r - 0.8) > 0.05:
+			return "the update did not arrive at point %d: %s" % [i, c[i]]
 	return ""

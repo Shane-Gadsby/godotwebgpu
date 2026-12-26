@@ -808,9 +808,10 @@ webgpu_tests/gl_shadows_2d/run.sh <webgl template zip> <work dir> [editor]
 
 # What WebGL 2 refuses or a weak device lacks, on the Compatibility renderer (task 906): 2D shadows without float linear
 # filtering, HDR 2D without float colour buffers, the particle collision heightfield, meshes with normals and no tangents, and
-# materials with many textures on 16 texture units (and an ordinary material drawn after one). The page hides the extension or
+# materials with many textures on 16 texture units (and an ordinary material drawn after one), and the user's 32-bit float
+# textures with linear filtering, updated from the same Image (task 1010). The page hides the extension or
 # reports 16 units; every draw is followed by getError. Real-GPU Chrome, hidden display (~3 min). Run after a change to the 2D
-# shadow atlas, render target formats, engine texture units, scene.glsl or canvas.glsl samplers, or particle collision:
+# shadow atlas, texture format conversion, render target formats, engine texture units, scene.glsl or canvas.glsl samplers, or particle collision:
 webgpu_tests/gl_limits/run.sh <webgl template zip> <work dir> [editor]
 
 # A contact-hardening 2D light compiles its shadow code only into the programs of what it shadows (task 905): counts the canvas

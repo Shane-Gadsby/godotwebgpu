@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What WebGL 2 refuses, or a weak device lacks, on the Compatibility renderer (task 906): 2D shadows without linear float
-# filtering, HDR 2D without float colour buffers, a particle heightfield, a mesh with normals and no tangents, and materials
+# filtering, HDR 2D without float colour buffers, a particle heightfield, the user's 32-bit float textures with linear filtering (1010), a mesh with normals and no tangents, and materials
 # with many textures on 16 texture units. Exports ./project from a WebGL 2 template and loads it in real-GPU Chrome (~3 min).
 #   webgpu_tests/gl_limits/run.sh <webgl template zip> <work dir> [editor binary] [--only <restriction>]
 set -uo pipefail
