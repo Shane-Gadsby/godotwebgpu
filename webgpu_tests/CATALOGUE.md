@@ -774,6 +774,10 @@ webgpu_tests/gl_canvas_cpu/run.sh [editor] [work dir]
 # change to the canvas renderer's shadow pass, the viewport's shadow loop or the occluder setters:
 webgpu_tests/gl_shadows_2d/run.sh <webgl template zip> <work dir> [editor]
 
+# A contact-hardening 2D light compiles its shadow code only into the programs of what it shadows (task 905): counts the canvas
+# programs compiled on OpenGL 3. After a change to GLES3 canvas batching or specializations:
+webgpu_tests/gl_contact_variants/run.sh [editor binary]
+
 # The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
 # equal to a private index:
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*[NewView]*"
