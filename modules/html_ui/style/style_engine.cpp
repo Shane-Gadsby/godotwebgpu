@@ -4591,6 +4591,33 @@ static bool appearance_follows_parent(const Dom &p_dom, NodeId p_node) {
 	return n.tag == selectedcontent && pt == button && p_dom.get(n.parent).parent != INVALID_NODE && p_dom.get(p_dom.get(n.parent).parent).tag == select;
 }
 
+static bool author_wins(const CascadeResult &p_cr, CssProp p_prop) {
+	const Winner &w = p_cr.winners[p_prop];
+	return w.decl && w.set && w.set->origin != ORIGIN_USER_AGENT;
+}
+
+static void note_outline_shape_authors(const CascadeResult &p_cr, ComputedStyle &r_style) {
+	static const CssProp border[] = {
+		CSS_PROP_BORDER_TOP_WIDTH,
+		CSS_PROP_BORDER_RIGHT_WIDTH,
+		CSS_PROP_BORDER_BOTTOM_WIDTH,
+		CSS_PROP_BORDER_LEFT_WIDTH,
+		CSS_PROP_BORDER_TOP_STYLE,
+		CSS_PROP_BORDER_RIGHT_STYLE,
+		CSS_PROP_BORDER_BOTTOM_STYLE,
+		CSS_PROP_BORDER_LEFT_STYLE,
+		CSS_PROP_BORDER_TOP_COLOR,
+		CSS_PROP_BORDER_RIGHT_COLOR,
+		CSS_PROP_BORDER_BOTTOM_COLOR,
+		CSS_PROP_BORDER_LEFT_COLOR,
+		CSS_PROP_BORDER_IMAGE_SOURCE,
+	};
+	for (CssProp p : border) {
+		r_style.outline_author_border = r_style.outline_author_border || author_wins(p_cr, p);
+	}
+	r_style.outline_author_radius = author_wins(p_cr, CSS_PROP_BORDER_TOP_LEFT_RADIUS) || author_wins(p_cr, CSS_PROP_BORDER_TOP_RIGHT_RADIUS) || author_wins(p_cr, CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS) || author_wins(p_cr, CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS);
+}
+
 // Chrome's theme gives a text field, button, select, textarea, colour well, progress bar or meter up when the author styles its border or
 // its background (LayoutTheme::IsControlStyled): the control is then drawn from its CSS, the UA sheet's own border and background.
 // Buttons and the colour well also give up on a border-radius, text fields and selects on a box-shadow. Checkboxes, radio buttons, ranges
@@ -5267,6 +5294,11 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	}
 	if (cr.styled_control && s.appearance == 0) {
 		s.appearance = 3; // see author_styled_control(): reads back as auto, but the parts and the native rules take it as none
+	}
+	s.outline_author_border = false;
+	s.outline_author_radius = false;
+	if (s.outline_style != BORDER_NONE) {
+		note_outline_shape_authors(cr, s);
 	}
 	if (tree_counts.used & ~cr.tree_counts) {
 		cr.tree_counts |= 4; // its value is this element's own (a var() that brought sibling-index() in, which no declaration of the cascade names)

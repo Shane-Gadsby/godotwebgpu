@@ -392,13 +392,14 @@ TEST_CASE("[HtmlUI][Paint] an inline box has an outline round each line it is on
 // The outer edge of the outline of `p_id`, as pixels outside its border box, and its width.
 static Vector2 outline_reach_of(HtmlView *p_view, const String &p_id) {
 	const NodeId node = p_view->get_element_by_id(p_id)->get_node();
+	Vector2 reach(-1000, -1000);
 	for (const PaintOp &op : p_view->get_display_list().ops) {
 		if (op.type == PAINT_OUTLINE && p_view->get_layout_tree().boxes[op.box].node == node) {
 			const Rect2 border = p_view->get_layout_tree().boxes[op.box].border_rect;
-			return Vector2((op.shape.rect.size.x - border.size.x) * 0.5f, op.border_widths[0]);
+			reach = Vector2((op.shape.rect.size.x - border.size.x) * 0.5f, op.border_widths[0]); // the last: the ring's contrast stroke is under it
 		}
 	}
-	return Vector2(-1000, -1000);
+	return reach;
 }
 
 // Chrome's ring (outline: auto) is 2px of colour whatever outline-width says, its outer edge at outline-offset + 1 less up to 1px of the
@@ -439,6 +440,71 @@ TEST_CASE("[HtmlUI][Paint] the focus ring and an author's focus outline lie wher
 		memdelete(view);
 	}
 }
+// Task 1029: the ring is two strokes, a contrast one 1px further out under the colour, rounded as Chrome rounds it; an author's solid
+// outline round an unstyled native control has square corners, whatever the UA sheet rounds what the control draws with.
+TEST_CASE("[HtmlUI][Paint] the focus ring's contrast stroke and the corners of outlines") {
+	struct Case {
+		const char *element;
+		const char *css;
+		int strokes;
+		float radius; // of the outer edge of the colour stroke
+	};
+	const Case cases[] = {
+		{ "<div id='a' tabindex='0'>d</div>", "", 2, 4 },
+		{ "<a id='a' href='#'>a</a>", "", 2, 4 },
+		{ "<button id='a'>b</button>", "", 2, 3 },
+		{ "<input id='a'>", "", 2, 3 },
+		{ "<textarea id='a'></textarea>", "", 2, 3 },
+		{ "<input id='a' type='checkbox'>", "", 2, 3 },
+		{ "<input id='a' type='checkbox' style='appearance: none; width: 20px; height: 20px'>", "", 2, 4 },
+		{ "<input id='a' type='radio'>", "", 2, 7.5 },
+		{ "<input id='a' type='range'>", "", 2, 4 },
+		{ "<input id='a' type='checkbox' switch>", "", 2, 11 },
+		{ "<select id='a'></select>", "", 2, 4 },
+		{ "<button id='a' style='width: 60px; height: 40px; border-radius: 10px'>b</button>", "", 2, 11 },
+		{ "<button id='a' style='width: 60px; height: 40px; border-radius: 10px'>b</button>", "#a:focus-visible { outline-offset: 4px }", 2, 15 },
+		{ "<input id='a' style='border-radius: 1px'>", "", 2, 4 },
+		{ "<button id='a'>b</button>", "#a:focus-visible { outline: 3px solid red }", 1, 0 },
+		{ "<input id='a'>", "#a:focus-visible { outline: 3px solid red }", 1, 0 },
+		{ "<input id='a' type='checkbox'>", "#a:focus-visible { outline: 3px solid red }", 1, 0 },
+		{ "<input id='a' type='radio'>", "#a:focus-visible { outline: 3px solid red }", 1, 11.5 },
+		{ "<button id='a' style='width: 60px; height: 40px; border-radius: 10px'>b</button>", "#a:focus-visible { outline: 3px solid red }", 1, 13 },
+	};
+	for (const Case &c : cases) {
+		CAPTURE(c.element);
+		CAPTURE(c.css);
+		HtmlView *view = make_view(String("<style>") + c.css + "</style><body>" + c.element + "</body>");
+		view->navigate_tab(false);
+		view->update_now();
+		const NodeId node = view->get_element_by_id("a")->get_node();
+		Vector<const PaintOp *> ops;
+		for (const PaintOp &op : view->get_display_list().ops) {
+			if (op.type == PAINT_OUTLINE && view->get_layout_tree().boxes[op.box].node == node) {
+				ops.push_back(&op);
+			}
+		}
+		REQUIRE(ops.size() == c.strokes);
+		const PaintOp &colour = *ops[ops.size() - 1];
+		CHECK(colour.shape.radii[0].x == doctest::Approx(c.radius));
+		if (c.strokes == 2) {
+			CHECK(ops[0]->border_colors[0] == Color(1, 1, 1));
+			CHECK(ops[0]->shape.rect == colour.shape.rect.grow(1));
+			CHECK(ops[0]->shape.radii[0] == colour.shape.radii[0]);
+		}
+		memdelete(view);
+	}
+	HtmlView *dark = make_view("<style>:root { color-scheme: dark }</style><body><div id='a' tabindex='0'>d</div></body>");
+	dark->navigate_tab(false);
+	dark->update_now();
+	for (const PaintOp &op : dark->get_display_list().ops) {
+		if (op.type == PAINT_OUTLINE) {
+			CHECK(op.border_colors[0] == Color::from_rgba8(16, 16, 16));
+			break;
+		}
+	}
+	memdelete(dark);
+}
+
 // Task 586: `outline: none` (or 0) on a focused control removes the default focus ring, as in a browser: the ring is the UA stylesheet's own
 // outline, and the painter added a second one whenever the outline was none.
 static int outline_ops_of(HtmlView *p_view, const String &p_id) {

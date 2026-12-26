@@ -1,0 +1,4 @@
+{
+ "off": 0.003,
+ "why": "task 1029: the slider itself differs from Chrome (its filled part), 0.2%; the ring is exact. A square or 1px-off ring adds 0.3% or more"
+}

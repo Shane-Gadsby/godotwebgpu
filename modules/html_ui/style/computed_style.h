@@ -1589,6 +1589,10 @@ struct ComputedStyle : ComputedStyleTypes {
 	float outline_width = 0.0f;
 	BorderStyle outline_style = BORDER_NONE;
 	bool outline_auto = false; // `outline-style: auto` (the focus ring): painted as Chrome's ring, outline_style is SOLID
+	// Whether the author sets the border (any width, style, colour or image) or the radius: they choose the shape of an outline round a
+	// native control (paint/display_list_builder.cpp, emit_outline). Set only where there is an outline.
+	bool outline_author_border = false;
+	bool outline_author_radius = false;
 	Color outline_color;
 	float outline_offset = 0.0f;
 	Overflow overflow_x = OVERFLOW_VISIBLE;

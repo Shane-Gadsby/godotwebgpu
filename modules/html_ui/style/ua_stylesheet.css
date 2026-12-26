@@ -405,7 +405,7 @@ input[type=file]:-godot-themed:disabled::file-selector-button { border-color: tr
 select:-godot-native-base { display: inline-flex; align-items: center; box-sizing: border-box; font: inherit; gap: 0.5em; padding-block: 0.25em; padding-inline: 0.5em; min-inline-size: 24px; min-block-size: 24px; border: 1px solid; border-radius: 0.5em; background-color: transparent; color: inherit }
 /* Chrome 159's customizable select: the colour of the text is the edge, the pointer over it washes 10% of that colour in, a disabled one is half of it */
 select:-godot-native-base:enabled:hover:not(:open) { background-color: color-mix(in oklab, currentcolor 10%, transparent) } /* the options are children of the select, so the pointer over one is over the select too; Chrome's picker is not */
-select:-godot-native-base:open { outline-color: transparent } /* the focus is in the picker while it is open (`outline-style: none` would bring the engine's own ring back) */
+select:-godot-native-base:open { outline: solid transparent } /* the focus is in the picker while it is open (`outline-style: none` would bring the engine's own ring back) */
 select:-godot-native-base { white-space: normal } /* its label wraps in a narrow select (the classic one is one line) */
 select:-godot-native-base::-godot-select-line { white-space: inherit; overflow: visible }
 select:-godot-native-base::-godot-select-text { overflow: visible; align-self: stretch; justify-content: flex-start } /* the text starts at the top of a select taller than it, and the first baseline is that line's (Chrome: align-items is normal) */
