@@ -1263,7 +1263,7 @@ MaterialStorage::MaterialStorage() {
 		actions.renames["SCREEN_UV"] = "screen_uv";
 		actions.renames["REGION_RECT"] = "region_rect";
 		actions.renames["SCREEN_PIXEL_SIZE"] = "screen_pixel_size";
-		actions.renames["FRAGCOORD"] = "gl_FragCoord";
+		actions.renames["FRAGCOORD"] = "canvas_frag_coord";
 		actions.renames["POINT_COORD"] = "gl_PointCoord";
 		actions.renames["INSTANCE_ID"] = "gl_InstanceID";
 		actions.renames["VERTEX_ID"] = "gl_VertexID";

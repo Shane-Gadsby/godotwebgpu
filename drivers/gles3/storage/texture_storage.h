@@ -971,6 +971,9 @@ public:
 	virtual bool render_target_get_transparent(RID p_render_target) const override;
 	virtual void render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen) override;
 	virtual bool render_target_get_direct_to_screen(RID p_render_target) const override;
+	// A direct-to-screen target is the window itself, so it must be drawn the way up the screen shows it, not upside down as
+	// a texture is. If it is, returns true, with the target's lower left corner in the window.
+	bool render_target_get_screen_upright(RID p_render_target, Point2i &r_origin) const;
 	virtual bool render_target_was_used(RID p_render_target) const override;
 	void render_target_clear_used(RID p_render_target);
 	virtual void render_target_set_msaa(RID p_render_target, RSE::ViewportMSAA p_msaa) override;
