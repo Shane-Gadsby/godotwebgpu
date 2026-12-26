@@ -259,6 +259,13 @@ body {
 	visibility: visible;
 }
 
+/* While WebGL 2 shader programs compile, five steps a second instead of a turn
+   drawn every frame: each redraw of the page holds up the browser's compiler,
+   which shares its thread with the drawing. */
+#webgpu-spinner.stepped {
+	animation: webgpu-spin 1.6s steps(8) infinite;
+}
+
 @keyframes webgpu-spin {
 	to {
 		transform: rotate(360deg);
@@ -564,13 +571,26 @@ const engine = new Engine(GODOT_CONFIG);
 		webgpuSpinner.classList.toggle('visible', !!stage['showSpinner']);
 	}
 
+	// The engine reports its shader count every frame. Writing it that often slows the compiling itself (see
+	// #webgpu-spinner.stepped), so it is written at most this often, and when the count is complete.
+	const WARMUP_LABEL_INTERVAL_MS = 200;
+	let warmupLabelTime = -WARMUP_LABEL_INTERVAL_MS;
+
 	function onStartupProgress(name) {
 		if (name.startsWith('ShaderWarmup:')) {
 			// "Compile shaders while loading" (WebGL 2 exports): the engine compiles the game's shader programs a few
 			// at a time before its first frame and reports "done/total".
-			showStage('compiling_shaders', ` (${name.slice('ShaderWarmup:'.length)})`);
+			const count = name.slice('ShaderWarmup:'.length);
+			const [done, total] = count.split('/');
+			const now = performance.now();
+			if (done === total || now - warmupLabelTime >= WARMUP_LABEL_INTERVAL_MS) {
+				warmupLabelTime = now;
+				webgpuSpinner.classList.add('stepped');
+				showStage('compiling_shaders', ` (${count})`);
+			}
 			return;
 		}
+		webgpuSpinner.classList.remove('stepped');
 		const index = phaseIndex.get(name);
 		if (index === undefined || phasesSeen.has(name)) {
 			return; // Unknown phase, or a repeat -- never move the bar backwards.
