@@ -358,12 +358,8 @@ shader_type particles;
 
 void start() {
 	if (RESTART_POSITION) {
-		TRANSFORM[3].xy = vec2(float(INDEX %% 10u) * 50.0 - 225.0, float(INDEX / 10u) * 40.0 - 116.0);
+		TRANSFORM[3].xy = vec2(float(INDEX %% 10u) * 50.0 - 225.0, float(INDEX / 10u) * 40.0 - 100.0);
 		CUSTOM.y = 0.0;
-		// The last 16 through a copy of the whole transform, which NVIDIA's compiler lost (task 1000).
-		mat4 moved = TRANSFORM;
-		moved[3].y += 16.0;
-		TRANSFORM = moved;
 	}
 	if (RESTART_COLOR) {
 		COLOR = vec4(fract(vec3(TRANSFORM[3].x * 0.0061, TRANSFORM[3].y * 0.0137 + 0.3, 0.7)), 1.0);
