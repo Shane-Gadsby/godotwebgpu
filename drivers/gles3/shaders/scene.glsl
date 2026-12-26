@@ -3639,9 +3639,8 @@ void main() {
 	float omni_shadow = 1.0f;
 #ifndef SHADOWS_DISABLED
 	highp vec3 light_ray = (positional_shadows[positional_shadow_index].shadow_matrix * vec4(positional_shadow_position(positional_shadow_index), 1.0)).xyz;
-	// The depth compared is the pixel's own distance, not that of the offset point (as in Forward+).
-	float light_distance = length(positional_shadows[positional_shadow_index].light_position - vertex_interp);
-	omni_shadow = sample_omni_shadow(omni_shadow_texture, light_ray, 1.0 - light_distance * omni_lights[omni_light_index].inv_radius, positional_shadows[positional_shadow_index].shadow_filter_step);
+	// The depth compared is the offset point's, unlike Forward+'s: the cube filter needs that much to keep off the floor.
+	omni_shadow = sample_omni_shadow(omni_shadow_texture, light_ray, 1.0 - length(light_ray) * omni_lights[omni_light_index].inv_radius, positional_shadows[positional_shadow_index].shadow_filter_step);
 	omni_shadow = mix(1.0, omni_shadow, omni_lights[omni_light_index].shadow_opacity);
 #endif // SHADOWS_DISABLED
 
@@ -3708,8 +3707,7 @@ void main() {
 #ifndef SHADOWS_DISABLED
 		uint shadow_index = base_omni_shadow_lights[i].y;
 		highp vec3 ray = (positional_shadows[shadow_index].shadow_matrix * vec4(positional_shadow_position(shadow_index), 1.0)).xyz;
-		float light_distance = length(positional_shadows[shadow_index].light_position - vertex_interp);
-		shadow = sample_base_omni_shadow(i, ray, 1.0 - light_distance * omni_lights[light_index].inv_radius, positional_shadows[shadow_index].shadow_filter_step);
+		shadow = sample_base_omni_shadow(i, ray, 1.0 - length(ray) * omni_lights[light_index].inv_radius, positional_shadows[shadow_index].shadow_filter_step);
 		shadow = mix(1.0, shadow, omni_lights[light_index].shadow_opacity);
 #endif // SHADOWS_DISABLED
 		light_process_omni(light_index, vertex, view, normal, f0, roughness, metallic, shadow, albedo, alpha, screen_uv,
