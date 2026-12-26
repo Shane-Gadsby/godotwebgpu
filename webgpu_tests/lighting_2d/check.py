@@ -1086,7 +1086,9 @@ def main():
             if n == "contact_scene" and args.mutate == "parity":  # one texel off, as a different filter would be
                 image = np.roll(image, 1, axis=1)
             d = diff(image, load(args.parity, n))
-            report(d.max() <= 3, "parity " + n, f"differs from {os.path.basename(args.parity)} by up to {d.max()} (<= 3)")
+            report(
+                d.max() <= 3, "parity " + n, f"differs from {os.path.basename(args.parity)} by up to {d.max()} (<= 3)"
+            )
     if args.mutate == "parity":
         expect_fail = "parity contact_scene"
 

@@ -22,6 +22,9 @@
 #if UNITS_0 + 2 >= MAX_TEXTURE_UNITS
 #define NO_EMISSION_MAP_UNIT
 #endif
+#if UNITS_0 + 3 >= MAX_TEXTURE_UNITS
+#define NO_GI_UNIT
+#endif
 #endif // MATERIAL_TEXTURE_UNITS
 
 #define MAX_LIGHTS_PER_ITEM uint(16)
@@ -37,6 +40,9 @@
 #define INSTANCE_FLAGS_USE_MSDF uint(1 << 6)
 #define INSTANCE_FLAGS_USE_LCD uint(1 << 7)
 #define INSTANCE_FLAGS_TILED uint(1 << 29) // See USE_TILED_LIGHTS.
+// 2D global illumination (board task 919), as in the RenderingDevice renderers' canvas_uniforms_inc.glsl.
+#define INSTANCE_FLAGS_GI uint(1 << 30)
+#define INSTANCE_FLAGS_GI_EMIT_COLOR uint(1 << 2)
 
 #define INSTANCE_FLAGS_NINEPATCH_DRAW_CENTER uint(1 << 8)
 #define INSTANCE_FLAGS_NINEPATCH_H_MODE_SHIFT 9
@@ -97,6 +103,7 @@ layout(std140) uniform CanvasData { //ubo:0
 	vec4 ambient_occlusion; // radius (canvas units), intensity, power. Read only with USE_AMBIENT_OCCLUSION (board task 543).
 
 	vec4 frag_coord_transform; // xy: offset, z: Y sign. A direct-to-screen viewport is not drawn upside down.
+	highp vec4 gi_params; // x: gi_bounce_strength, y: GI pixels per viewport pixel. Read only with USE_GI.
 };
 
 #ifndef DISABLE_LIGHTING

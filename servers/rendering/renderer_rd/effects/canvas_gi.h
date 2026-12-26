@@ -33,6 +33,7 @@
 #include "core/templates/hash_map.h"
 #include "core/variant/dictionary.h"
 #include "servers/rendering/canvas_gi_2d.h"
+#include "servers/rendering/canvas_gi_2d_capture.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/shaders/effects/canvas_gi_cascade.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/canvas_gi_jfa.glsl.gen.h"
@@ -61,15 +62,7 @@ public:
 		float scale = 1.0f; // GI pixels per viewport pixel.
 	};
 
-	// A LightOccluder2D to draw into the capture (board task 592): a closed polygon's triangles, or an open one's lines.
-	struct Occluder {
-		uint64_t shape_version = 0; // changes whenever the polygon's points do.
-		Transform2D transform; // occluder to canvas
-		Color gi_color; // LightOccluder2D.gi_color
-		const Vector<Vector2> *points = nullptr; // the triangles' points
-		const Vector<int> *triangles = nullptr;
-		const Vector<Vector2> *segments = nullptr; // both ends of each line
-	};
+	using Occluder = CanvasGI2D::Occluder;
 
 	CanvasGI();
 	~CanvasGI();
@@ -112,19 +105,8 @@ private:
 	};
 	static_assert(sizeof(PushConstant) <= 128, "WebGPU emulates at most 128 bytes of push constants.");
 
-	// What an occluder's vertices are made from: compared every frame to the occluders in the buffer.
-	struct OccluderState {
-		uint64_t shape_version = 0;
-		Transform2D transform;
-		Color gi_color;
-	};
-
-	struct OccluderVertex {
-		float position[2]; // canvas space; a line's first end
-		float other[2]; // a line's second end
-		float color[4]; // premultiplied radiance it sends back and its opacity, in the capture's color space
-		float corner; // a line quad's corner, 0 to 3; -1 for a triangle's vertex
-	};
+	using OccluderState = CanvasGI2D::OccluderState;
+	using OccluderVertex = CanvasGI2D::OccluderVertex;
 
 	struct Targets {
 		RID capture_render_target;

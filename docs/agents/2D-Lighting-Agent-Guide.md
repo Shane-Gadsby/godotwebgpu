@@ -37,8 +37,8 @@ is stock behavior.
 ## 2. A complete scene to copy
 
 A dark room: a lamp that glows and lights its surroundings, a shadow-casting torch with a beam, a window of light, ambient
-occlusion and global illumination. Everything is built from code so it can be pasted into any `Node2D` scene. Needs the Forward+ or
-Mobile renderer to show all of it; on Compatibility the GI part is skipped with one warning and the rest works.
+occlusion and global illumination. Everything is built from code so it can be pasted into any `Node2D` scene. All of it works on every
+renderer, Compatibility and WebGL 2 included.
 
 ```gdscript check
 extends Node2D
@@ -265,7 +265,7 @@ second has no effect and shows a configuration warning. A `SubViewport` has its 
 | Light shapes, contact shadows, emission, AO, beams | yes | yes | yes | yes | yes |
 | Light selection, order independent blend, Lighten | yes | yes | yes | yes | yes |
 | Tiled lights | yes | yes | warns once, keeps 15 | yes | warns once, keeps 15 |
-| 2D global illumination | yes | yes | nothing, one warning | yes (desktop browsers) | nothing, one warning |
+| 2D global illumination | yes | yes | yes | yes (desktop browsers) | yes (desktop browsers) |
 | HDR 2D and glow | yes | yes | no | yes | no |
 
 On a phone (the `mobile` feature, or `web_android` or `web_ios` in a browser) GI additionally does nothing unless
@@ -273,7 +273,7 @@ On a phone (the `mobile` feature, or `web_android` or `web_ios` in a browser) GI
 
 ## 8. 2D global illumination (fork)
 
-Radiance cascades in screen space. The marked items are drawn into a capture, compute passes trace light between them, and every
+Radiance cascades in screen space. The marked items are drawn into a capture, passes trace light between them (compute shaders on Forward+ and Mobile, full-screen fragment passes on Compatibility, with the same result), and every
 item whose `light_mask` meets `gi_item_mask` adds the result to its color: `color * arriving light * gi_bounce_strength`. It is
 added to direct light, never replaces it.
 
@@ -336,7 +336,7 @@ Half. That is more than a 60 fps game can spare even at Eighth: treat the opt-in
 - A wall must be thicker than one GI pixel (two screen pixels at Half, four at Quarter) or light leaks through. Thicken it, raise
   the resolution, or use quality High.
 - Nothing happens? In order: is GI enabled; does the item's `light_mask` share a bit with `gi_item_mask`; is the item unshaded; on a
-  phone is `allow_on_mobile` on; is the renderer Compatibility.
+  phone is `allow_on_mobile` on; on Compatibility, does the device have float color buffers (a warning says so).
 
 ## 9. Seeing what happened
 

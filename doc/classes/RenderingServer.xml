@@ -982,7 +982,7 @@
 			<description>
 				Sets what the canvas item does in 2D global illumination (see [member ProjectSettings.rendering/2d/gi/enabled]): [constant CANVAS_ITEM_GI_MODE_NONE] (the default) leaves it out, [constant CANVAS_ITEM_GI_MODE_EMITTER] makes it send out light (its [code]EMISSION[/code], see [CanvasTexture] and canvas item shaders) without blocking any, [constant CANVAS_ITEM_GI_MODE_OCCLUDER] makes it block light by its alpha and send back a little of its color (see [member ProjectSettings.rendering/2d/gi/occluder_bounce]), and [constant CANVAS_ITEM_GI_MODE_BOTH] does both. Every canvas item takes the resulting indirect light (see [member LightingEnvironment2D.gi_enabled]), whatever its mode. Equivalent to [member CanvasItem.gi_mode].
 				Items that are clipped (by [member CanvasItem.clip_children] or a clipping parent), in a [CanvasGroup], or that read the screen texture are left out of the capture.
-				[b]Note:[/b] 2D global illumination is specific to Godot WebGPU and does nothing on the [b]Compatibility[/b] renderer.
+				[b]Note:[/b] 2D global illumination is specific to Godot WebGPU. On the [b]Compatibility[/b] renderer it needs floating point color buffers and does nothing without them.
 			</description>
 		</method>
 		<method name="canvas_item_set_instance_shader_parameter">
@@ -5257,12 +5257,12 @@
 			<return type="Dictionary" />
 			<param index="0" name="viewport" type="RID" />
 			<description>
-				Returns what the 2D global illumination passes made for the viewport in the last frame they ran, for tests and debugging (see [method canvas_item_set_gi_mode]). Empty when there is none: GI is off for the viewport, the renderer is not Forward+ or Mobile, or nothing was ever marked. The keys are:
+				Returns what the 2D global illumination passes made for the viewport in the last frame they ran, for tests and debugging (see [method canvas_item_set_gi_mode]). Empty when there is none: GI is off for the viewport, the Compatibility renderer lacks floating point color buffers, or nothing was ever marked. The keys are:
 				[code]ran[/code] ([bool]): the passes ran in the last frame that asked for them (false when no canvas item had a GI mode).
-				[code]texture[/code] ([RID]): the [RenderingDevice] texture of cascade 0, an RGBA16F image in the direction-first layout: two by two tiles, tile [code](i, j)[/code] holds the radiance arriving from the quarter turn of directions [code]i + 2 * j[/code] for the probes at the texels of that tile, spaced two GI pixels apart. Invalid when [code]ran[/code] is false. Read it with [method RenderingDevice.texture_get_data_async].
+				[code]texture[/code] ([RID]): the texture of cascade 0 (a [RenderingDevice] texture on Forward+ and Mobile, a [RenderingServer] 2D texture on Compatibility), an RGBA16F image in the direction-first layout: two by two tiles, tile [code](i, j)[/code] holds the radiance arriving from the quarter turn of directions [code]i + 2 * j[/code] for the probes at the texels of that tile, spaced two GI pixels apart. Invalid when [code]ran[/code] is false. Read it with [method RenderingDevice.texture_get_data_async], or with [method texture_2d_get] on Compatibility (which returns full floating point values for these textures).
 				[code]capture_texture[/code] ([RID]): the RGBA16F texture the items were drawn into, premultiplied radiance in rgb and opacity in alpha. [code]jump_flood_texture[/code] ([RID]): the nearest-surface field the sphere tracing steps by.
 				[code]size[/code] and [code]content[/code] ([Vector2i]): the size of all these textures, and the part of them the viewport covers (the rest is padding so that every cascade tiles the texture).
-				[code]cascades[/code], [code]resolution_divisor[/code], [code]trace_iterations[/code] ([int]), [code]bilinear_fix[/code] ([bool]), [code]interval_length[/code] ([int], cascade 0's ray interval in GI pixels), [code]passes[/code] ([int]): the settings in use and how many compute passes the last trace took.
+				[code]cascades[/code], [code]resolution_divisor[/code], [code]trace_iterations[/code] ([int]), [code]bilinear_fix[/code] ([bool]), [code]interval_length[/code] ([int], cascade 0's ray interval in GI pixels), [code]passes[/code] ([int]): the settings in use and how many passes the last trace took (compute passes, or full-screen fragment passes on Compatibility).
 				[code]occluder_draws[/code] ([int]): the draw calls the [LightOccluder2D]s took in the last capture, one for all of them together. [code]occluder_uploads[/code] ([int]): how many times their merged vertex buffer was built and uploaded since the textures were made, which happens when an occluder, its transform, its shape, its [member LightOccluder2D.gi_color] or the bounce changes, not when the camera moves.
 			</description>
 		</method>

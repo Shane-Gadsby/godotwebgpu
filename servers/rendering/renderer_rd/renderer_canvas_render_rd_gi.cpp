@@ -30,12 +30,10 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
-#include "core/math/transform_interpolator.h"
 #include "servers/rendering/canvas_gi_2d.h"
-#include "servers/rendering/renderer_canvas_cull.h"
+#include "servers/rendering/canvas_gi_2d_capture.h"
 #include "servers/rendering/renderer_rd/renderer_canvas_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
-#include "servers/rendering/rendering_server_globals.h"
 
 // 2D global illumination in the canvas renderer (webgpu_site/LIGHTING_2D_DESIGN.md section 6.5, board task 545, phase 8): the
 // capture of the items marked with a gi_mode into the GI target, and the passes (RendererRD::CanvasGI) that trace it. Items read the
@@ -62,16 +60,14 @@ void RendererCanvasRenderRD::_gi_update(RID p_to_render_target, Item *p_item_lis
 	// clip rectangle in viewport pixels, a canvas group's back buffer, a screen texture, a viewport) are left out for now.
 	LocalVector<Item *> gi_items;
 	for (Item *ci = p_item_list; ci; ci = ci->next) {
-		if (ci->gi_mode == RSE::CANVAS_ITEM_GI_MODE_NONE || ci->use_canvas_group || ci->canvas_group_owner || ci->final_clip_owner || ci->copy_back_buffer || ci->vp_render || ci->beam_light) {
-			continue;
+		if (CanvasGI2D::is_capture_item(ci)) {
+			gi_items.push_back(ci);
 		}
-		gi_items.push_back(ci);
 	}
-	// The lights that bounce without an item under them (Light2D.gi_contribute, board task 592). A subtracting light has nothing
-	// to send.
+	// The lights that bounce without an item under them (Light2D.gi_contribute, board task 592).
 	LocalVector<Light *> gi_lights;
 	for (Light *l = p_light_list; l; l = l->next_ptr) {
-		if (l->gi_contribute && l->item_mask != 0 && l->blend_mode != RSE::CANVAS_LIGHT_BLEND_MODE_SUB) {
+		if (CanvasGI2D::is_capture_light(l)) {
 			gi_lights.push_back(l);
 		}
 	}
@@ -107,32 +103,8 @@ void RendererCanvasRenderRD::_gi_update(RID p_to_render_target, Item *p_item_lis
 		for (uint32_t i = 0; i < gi_lights.size(); i++) {
 			Light *light = gi_lights[i];
 			Item *ci = gi_light_items[i];
-			ci->clear();
-			Item::CommandRect *rect = ci->alloc_command<Item::CommandRect>();
-			rect->rect = Rect2(0, 0, 1, 1);
-			rect->modulate = Color(1, 1, 1, 1);
-			rect->flags = 0;
-			rect->outline = 0;
-			rect->px_range = 1;
-			// The light bounces as a source at the middle of its texture, the texture shrunk about that point to a quarter (between 4
-			// and 32 pixels of half size): a wide faint pool would be skipped by the jump flood and use up the rays' trace steps, and
-			// occluders block a compact source as they should. The shrunk transform stands for the light's own while it is drawn.
 			saved_shader_xform[i] = light->light_shader_xform;
-			const float half_size = (light->light_shader_xform.columns[0].length() + light->light_shader_xform.columns[1].length()) * 0.25f;
-			const float source_half = MAX(MIN(half_size, CLAMP(half_size * 0.25f, 4.0f, 32.0f)), 0.5f);
-			const float shrink = source_half / MAX(half_size, 0.5f);
-			const Vector2 middle = light->light_shader_xform.xform(Vector2(0.5f, 0.5f));
-			light->light_shader_xform.columns[0] *= shrink;
-			light->light_shader_xform.columns[1] *= shrink;
-			light->light_shader_xform.columns[2] = middle - (light->light_shader_xform.columns[0] + light->light_shader_xform.columns[1]) * 0.5f;
-			ci->final_transform = light->light_shader_xform; // unit square to the source, in viewport pixels
-			ci->light_mask = -1;
-			ci->beam_light = light;
-			// Light per pixel of a ray's path, such that a radial light's bounce at its own radius is about a sixteenth of its color
-			// times its energy, whatever its size (the mean over a disc of radius r seen from d is emission * r^2 / (12 d) with the
-			// default falloff).
-			ci->gi_emission_energy = 0.75f * half_size / (source_half * source_half);
-			ci->next = nullptr;
+			CanvasGI2D::setup_light_item(light, ci);
 			if (i > 0) {
 				gi_light_items[i - 1]->next = ci;
 			}
@@ -183,22 +155,15 @@ void RendererCanvasRenderRD::_gi_draw_occluders(RID p_to_render_target, const Tr
 	}
 	LocalVector<RendererRD::CanvasGI::Occluder> occluders;
 	for (const LightOccluderInstance *instance : *canvas_gi_occluders) {
-		// An occluder that casts no shadow (no mask bit) or takes no part in GI (no opacity) does not block.
-		if (!instance->enabled || instance->light_mask == 0 || instance->gi_color.a <= 0.0f) {
+		RendererRD::CanvasGI::Occluder occluder;
+		if (!CanvasGI2D::occluder_from_instance(instance, occluder)) {
 			continue;
 		}
 		const OccluderPolygon *polygon = occluder_polygon_owner.get_or_null(instance->occluder);
 		if (!polygon) {
 			continue;
 		}
-		RendererRD::CanvasGI::Occluder occluder;
-		occluder.transform = instance->xform_curr;
-		// An occluder at rest keeps its exact transform, so that the capture's cache sees no change.
-		if (RSG::canvas->_interpolation_data.interpolation_enabled && instance->interpolated && instance->xform_prev != instance->xform_curr) {
-			TransformInterpolator::interpolate_transform_2d(instance->xform_prev, instance->xform_curr, occluder.transform, Engine::get_singleton()->get_physics_interpolation_fraction());
-		}
 		occluder.shape_version = polygon->gi_version;
-		occluder.gi_color = instance->gi_color;
 		occluder.points = &polygon->gi_points;
 		occluder.triangles = &polygon->gi_triangles;
 		occluder.segments = &polygon->gi_segments;
