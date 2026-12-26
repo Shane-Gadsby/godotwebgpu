@@ -2785,6 +2785,7 @@ void CanvasShaderData::set_code(const String &p_code) {
 	uses_custom0 = false;
 	uses_custom1 = false;
 	uses_vertex_id = false;
+	unshaded = false;
 
 	if (code.is_empty()) {
 		return; // Just invalid, but no error.
@@ -2806,6 +2807,8 @@ void CanvasShaderData::set_code(const String &p_code) {
 	actions.render_mode_values["blend_mul"] = Pair<int *, int>(&blend_modei, BLEND_MODE_MUL);
 	actions.render_mode_values["blend_premul_alpha"] = Pair<int *, int>(&blend_modei, BLEND_MODE_PMALPHA);
 	actions.render_mode_values["blend_disabled"] = Pair<int *, int>(&blend_modei, BLEND_MODE_DISABLED);
+
+	actions.render_mode_flags["unshaded"] = &unshaded;
 
 	actions.usage_flag_pointers["texture_sdf"] = &uses_sdf;
 	actions.usage_flag_pointers["texture_sdf_normal"] = &uses_sdf;

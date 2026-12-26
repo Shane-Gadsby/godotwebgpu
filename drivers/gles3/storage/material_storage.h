@@ -184,6 +184,7 @@ struct CanvasShaderData : public ShaderData {
 	bool uses_custom0;
 	bool uses_custom1;
 	bool uses_vertex_id = false;
+	bool unshaded; // No light touches what it draws.
 
 	uint64_t vertex_input_mask;
 

@@ -220,6 +220,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		directional_light_count = light_count;
 		state.using_directional_lights = directional_light_count > 0;
 		state.using_contact_shadows = false;
+		memset(state.contact_shadow_lights, 0, sizeof(state.contact_shadow_lights));
 		state.lighting_2d.set_directional_lights(p_directional_light_list);
 	}
 
@@ -282,8 +283,9 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 			state.light_uniforms[index].flags = l->blend_mode << LIGHT_FLAGS_BLEND_SHIFT;
 			state.light_uniforms[index].flags |= l->shadow_filter << LIGHT_FLAGS_FILTER_SHIFT;
-			if (l->shadow_filter == RSE::CANVAS_LIGHT_FILTER_CONTACT) {
-				state.using_contact_shadows = true; // The contact-hardening code is compiled only for a frame that has such a light (board task 590).
+			if (l->shadow_filter == RSE::CANVAS_LIGHT_FILTER_CONTACT && clight->shadow.enabled) {
+				state.contact_shadow_lights[index >> 5] |= 1u << (index & 31);
+				state.using_contact_shadows = true;
 			}
 
 			if (clight->shadow.enabled) {
@@ -963,9 +965,6 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 	if (is_ambient_occlusion_active()) {
 		base_specialization |= (uint64_t)CanvasShaderGLES3::USE_AMBIENT_OCCLUSION; // LightingEnvironment2D (board task 543)
 	}
-	if (state.using_contact_shadows) {
-		base_specialization |= (uint64_t)CanvasShaderGLES3::USE_CONTACT_SHADOWS; // Contact-hardening shadows (board task 541, 590)
-	}
 
 	for (uint32_t i = 0; i <= state.current_batch_index; i++) {
 		// Skipping when there is no instances.
@@ -1185,6 +1184,14 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 		lights[3] |= state.lighting_2d.directional_exclude_bits(p_item);
 		base_flags |= light_count << INSTANCE_FLAGS_LIGHT_COUNT_SHIFT;
 		base_flags |= shadow_mask << INSTANCE_FLAGS_SHADOW_MASKED_SHIFT;
+
+		state.item_contact_shadows = false;
+		for (uint32_t i = 0; state.using_contact_shadows && i < light_count; i++) {
+			if ((shadow_mask & (1 << i)) && (state.contact_shadow_lights[light_index[i] >> 5] & (1u << (light_index[i] & 31)))) {
+				state.item_contact_shadows = true;
+				break;
+			}
+		}
 	}
 
 	bool lights_disabled = light_count == 0 && !state.using_directional_lights;
@@ -2076,7 +2083,13 @@ void RasterizerCanvasGLES3::_render_polygon_run(const Batch &p_batch, int p_poly
 }
 
 void RasterizerCanvasGLES3::_add_to_batch(uint32_t &r_index, bool &r_batch_broken) {
-	state.canvas_instance_batches[state.current_batch_index].instance_count++;
+	Batch &batch = state.canvas_instance_batches[state.current_batch_index];
+	// The contact-hardening shadow code is compiled only into the programs that run it: those of the batches such a light
+	// shadows (board tasks 590, 905). The program has the other filters too, so the batch needs no break for it.
+	if (state.item_contact_shadows && !(batch.specialization & CanvasShaderGLES3::DISABLE_LIGHTING) && !(batch.material_data && batch.material_data->shader_data->unshaded)) {
+		batch.specialization |= CanvasShaderGLES3::USE_CONTACT_SHADOWS;
+	}
+	batch.instance_count++;
 	r_index++;
 	if (r_index + state.last_item_index >= data.max_instances_per_buffer) {
 		// Copy over all data needed for rendering right away
@@ -2150,6 +2163,7 @@ void RasterizerCanvasGLES3::_new_batch(bool &r_batch_broken) {
 	// Copy the properties of the current batch, we will manually update the things that changed.
 	Batch new_batch = state.canvas_instance_batches[state.current_batch_index];
 	new_batch.instance_count = 0;
+	new_batch.specialization &= ~uint64_t(CanvasShaderGLES3::USE_CONTACT_SHADOWS); // Its own items decide.
 	new_batch.start = state.canvas_instance_batches[state.current_batch_index].start + state.canvas_instance_batches[state.current_batch_index].instance_count;
 	new_batch.instance_buffer_index = state.current_instance_buffer_index;
 	state.current_batch_index++;
