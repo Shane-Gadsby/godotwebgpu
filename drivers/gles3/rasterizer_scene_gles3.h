@@ -88,6 +88,8 @@ enum SceneUniformLocation {
 // The post pass's CameraEffects buffer (effects/camera_effects_inc.glsl): past every scene, sky and canvas binding, so
 // nothing else ever rebinds it.
 static constexpr GLuint CAMERA_EFFECTS_UNIFORM_LOCATION = 16;
+// The view's reflection probes, where an object blends more than two (17 is the multi-draw block).
+static constexpr GLuint REFLECTION_PROBE_UNIFORM_LOCATION = 18;
 
 enum SkyUniformLocation {
 	SKY_TONEMAP_UNIFORM_LOCATION,
@@ -849,6 +851,25 @@ private:
 	void _setup_environment(const RenderDataGLES3 *p_render_data, bool p_no_fog, const Size2i &p_screen_size, bool p_flip_y, const Color &p_default_bg_color, bool p_pancake_shadows, float p_shadow_bias = 0.0);
 	void _cap_light_passes(GeometryInstanceGLES3 *p_instance);
 	void _select_reflection_probes(GeometryInstanceGLES3 *p_instance);
+
+	// One probe of the view's uniform block, at its place in the atlas array (std140, scene.glsl's ReflectionProbeData).
+	struct ReflectionProbeData {
+		float local_matrix[16];
+		float box_extents[3];
+		float intensity;
+		float box_offset[3];
+		float blend_distance;
+		float ambient_color[3];
+		float ambient_mode;
+		float box_project;
+		float pad[3];
+	};
+	static_assert(sizeof(ReflectionProbeData) == 128);
+	LocalVector<ReflectionProbeData> reflection_probe_data;
+	uint32_t reflection_probe_data_count = 0; // One past the highest place the view wrote.
+	GLuint reflection_probe_buffer = 0;
+	void _add_reflection_probe_data(const RID &p_probe_instance, const Transform3D &p_inv_cam_transform);
+	void _upload_reflection_probe_data();
 	void _fill_render_list(RenderListType p_render_list, const RenderDataGLES3 *p_render_data, PassMode p_pass_mode, bool p_append = false);
 	void _render_shadows(const RenderDataGLES3 *p_render_data, const Size2i &p_viewport_size = Size2i(1, 1));
 	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());

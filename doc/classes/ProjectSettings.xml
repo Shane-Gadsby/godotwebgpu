@@ -3676,6 +3676,10 @@
 		<member name="rendering/gl_compatibility/reflection_probes/faces_per_frame.web" type="int" setter="" getter="" default="1">
 			Override for [member rendering/gl_compatibility/reflection_probes/faces_per_frame] on the web.
 		</member>
+		<member name="rendering/gl_compatibility/reflection_probes/max_per_object" type="int" setter="" getter="" default="2">
+			How many [ReflectionProbe]s the Compatibility renderer blends on one object. At [code]2[/code], each probe is a cube map, and an object takes the two that add the most at its center: a large floor or wall spanning more rooms than that shows the sky where the others should be.
+			Above [code]2[/code], the probes are kept as octahedral maps in one texture array and each object blends up to this many, as the Forward+ and Mobile renderers do. A probe takes about as much memory as before, but the array grows by doubling, so up to twice that may be allocated. Each probe over a pixel costs one more texture read, and [member rendering/reflections/reflection_atlas/reflection_count] is limited to [code]128[/code].
+		</member>
 		<member name="rendering/gl_compatibility/skip_unchanged_frames" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the Compatibility renderer does not draw or present a frame whose picture would be the same as the last one: nothing was changed through the [RenderingServer], no visible shader uses [code]TIME[/code] and no particles are active. The last picture stays on screen, and the main loop keeps running every frame. It is enabled by default on the web. Unlike [member application/run/low_processor_mode], it does not add a sleep between frames. It has no effect in the editor or with other rendering methods.
 			Frames are always drawn while [signal RenderingServer.frame_post_draw] has connections (which includes [code]await[/code]), while physics interpolation is enabled, while an XR interface is active, and while a viewport with [constant SubViewport.CLEAR_MODE_NEVER] is being updated. [method Engine.get_frames_drawn] only counts the frames which were drawn.

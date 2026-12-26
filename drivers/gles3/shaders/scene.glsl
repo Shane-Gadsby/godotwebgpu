@@ -1157,6 +1157,26 @@ uniform samplerCube radiance_map; // texunit:-2
 
 #ifndef DISABLE_REFLECTION_PROBE
 
+#ifdef REFLECTION_PROBE_ARRAY
+
+struct ReflectionProbeData {
+	highp mat4 local_matrix;
+	highp vec4 box_extents_intensity;
+	highp vec4 box_offset_blend_distance;
+	mediump vec4 ambient_color_mode;
+	mediump vec4 box_project_pad;
+};
+
+layout(std140) uniform ReflectionProbeDataBlock { // ubo:18
+	ReflectionProbeData reflection_probes[MAX_REFLECTION_ARRAY_PROBES];
+};
+
+// Packed a byte each, smallest first, then their number.
+uniform highp uvec3 refprobe_slots;
+uniform mediump sampler2DArray refprobe_atlas; // texunit:-8
+
+#else
+
 uniform bool refprobe1_use_box_project;
 uniform highp vec3 refprobe1_box_extents;
 uniform vec3 refprobe1_box_offset;
@@ -1182,6 +1202,8 @@ uniform vec4 refprobe2_ambient_color;
 uniform samplerCube refprobe2_texture; // texunit:-9
 
 #endif // SECOND_REFLECTION_PROBE
+
+#endif // REFLECTION_PROBE_ARRAY
 
 #endif // DISABLE_REFLECTION_PROBE
 
@@ -2139,7 +2161,22 @@ vec4 fog_process(vec3 vertex) {
 
 // Accumulates one probe front to back, as Forward+ and Mobile do: what the probes before it left uncovered is
 // all it may fill, and a covered pixel reads nothing more.
-void reflection_process(samplerCube reflection_map,
+#ifdef REFLECTION_PROBE_ARRAY
+// The layer of the atlas array a probe is in, with the border of its octahedral maps (vec3_to_oct_with_border()).
+vec3 probe_array_coord(vec3 n, float layer) {
+	n /= abs(n.x) + abs(n.y) + abs(n.z);
+	vec2 uv = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+	float border = float(1u << uint(PROBE_ROUGHNESS_MAX_LOD)) / float(textureSize(refprobe_atlas, 0).x);
+	return vec3(uv * (0.5 - border) + 0.5, layer);
+}
+#define PROBE_MAP_PARAM float probe_layer
+#define PROBE_SAMPLE(m_direction, m_lod) textureLod(refprobe_atlas, probe_array_coord(m_direction, probe_layer), m_lod)
+#else
+#define PROBE_MAP_PARAM samplerCube reflection_map
+#define PROBE_SAMPLE(m_direction, m_lod) textureLod(reflection_map, m_direction, m_lod)
+#endif // REFLECTION_PROBE_ARRAY
+
+void reflection_process(PROBE_MAP_PARAM,
 		vec3 ref_vec, vec3 normal, vec3 vertex,
 		mat4 local_matrix,
 		bool use_box_project, vec3 box_extents, vec3 box_offset,
@@ -2180,7 +2217,7 @@ void reflection_process(samplerCube reflection_map,
 		}
 
 		vec4 reflection;
-		reflection.rgb = radiance_decode(textureLod(reflection_map, ref_normal, sqrt(roughness) * PROBE_ROUGHNESS_MAX_LOD).rgb);
+		reflection.rgb = radiance_decode(PROBE_SAMPLE(ref_normal, sqrt(roughness) * PROBE_ROUGHNESS_MAX_LOD).rgb);
 		reflection.a = max(0.0, blend - reflection_accum.a) * intensity;
 		reflection.rgb *= reflection.a;
 		reflection_accum += reflection;
@@ -2193,7 +2230,7 @@ void reflection_process(samplerCube reflection_map,
 	vec4 ambient_out;
 	if (ref_ambient_mode == REFLECTION_AMBIENT_ENVIRONMENT) {
 		vec3 amb_normal = (local_matrix * vec4(normal, 0.0)).xyz;
-		ambient_out.rgb = radiance_decode(textureLod(reflection_map, amb_normal, PROBE_ROUGHNESS_MAX_LOD).rgb);
+		ambient_out.rgb = radiance_decode(PROBE_SAMPLE(amb_normal, PROBE_ROUGHNESS_MAX_LOD).rgb);
 	} else {
 		ambient_out.rgb = ref_ambient_color.rgb;
 	}
@@ -2725,6 +2762,18 @@ void main() {
 		vec3 probe_ref_vec = reflect(-view, indirect_normal);
 		probe_ref_vec = normalize(mix(probe_ref_vec, indirect_normal, roughness * roughness * roughness * roughness));
 
+#ifdef REFLECTION_PROBE_ARRAY
+		for (uint i = 0u; i < refprobe_slots.z; i++) {
+			if (reflection_accum.a >= 1.0 && ambient_accum.a >= 1.0) {
+				break;
+			}
+			uint slot = (refprobe_slots[i >> 2u] >> ((i & 3u) * 8u)) & 0xFFu;
+			reflection_process(float(slot), probe_ref_vec, indirect_normal, vertex_interp, reflection_probes[slot].local_matrix,
+					reflection_probes[slot].box_project_pad.x > 0.5, reflection_probes[slot].box_extents_intensity.xyz, reflection_probes[slot].box_offset_blend_distance.xyz,
+					reflection_probes[slot].box_extents_intensity.w, reflection_probes[slot].box_offset_blend_distance.w, int(reflection_probes[slot].ambient_color_mode.w), vec4(reflection_probes[slot].ambient_color_mode.rgb, 1.0),
+					roughness, reflection_accum, ambient_accum);
+		}
+#else
 		reflection_process(refprobe1_texture, probe_ref_vec, indirect_normal, vertex_interp, refprobe1_local_matrix,
 				refprobe1_use_box_project, refprobe1_box_extents, refprobe1_box_offset,
 				refprobe1_intensity, refprobe1_blend_distance, refprobe1_ambient_mode, refprobe1_ambient_color,
@@ -2738,6 +2787,7 @@ void main() {
 				roughness, reflection_accum, ambient_accum);
 
 #endif // SECOND_REFLECTION_PROBE
+#endif // REFLECTION_PROBE_ARRAY
 
 		if (reflection_accum.a > 0.0) {
 			// What the probes leave uncovered is the sky's.

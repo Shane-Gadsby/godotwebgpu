@@ -45,8 +45,25 @@ const CASES := {
 	"ambient_environment": {"rooms": "ABC", "at": Vector3(6, 0, 0), "matte": true, "ambient": ReflectionProbe.AMBIENT_ENVIRONMENT},
 }
 
+# Pictures judged over every pixel, drawn with "max_per_object" raised (a third folder after "--" is given then).
+# "bays" rooms stand in a row under one wall, or around one sphere; "painted" rooms show a color ramp on each face.
+# Painted rooms are judged against the two-probe cube maps, which the array of octahedral maps must reproduce. (Against
+# Forward+ rough reflections are some 17 steps off with either.) Rooms with more than two probes over them are judged
+# against Forward+.
+const PICTURES := {
+	"painted_mirror": {"bays": 1, "painted": true, "roughness": 0.0},
+	"painted_rough": {"bays": 1, "painted": true, "roughness": 0.5},
+	"painted_rough_always": {"bays": 1, "painted": true, "roughness": 0.5, "always": true},
+	"painted_box_projected": {"bays": 1, "painted": true, "roughness": 0.0, "box": true},
+	"many_wall": {"bays": 8, "painted": false, "roughness": 0.0},
+	"many_sphere": {"bays": 8, "painted": false, "roughness": 0.0, "nested": true},
+}
+const PICTURE_MEAN := 1.5 # Mean difference of the pixels, in 8-bit steps.
+const PICTURE_STRAY := 0.03 # Share of pixels that may be further off than 10 steps: the edges between painted faces.
+
 var out_dir := ""
 var reference_dir := ""
+var cube_dir := "" # The pictures of the two-probe path, given when the array path is drawn.
 var failures := 0
 
 
@@ -54,6 +71,7 @@ func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	out_dir = args[0] if args.size() > 0 else "user://shots"
 	reference_dir = args[1] if args.size() > 1 else ""
+	cube_dir = args[2] if args.size() > 2 else ""
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	_run.call_deferred()
 
@@ -61,6 +79,8 @@ func _ready() -> void:
 func _run() -> void:
 	for case_name in CASES:
 		await _case(case_name, CASES[case_name])
+	for picture_name in PICTURES:
+		await _picture(picture_name, PICTURES[picture_name])
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility" and not reference_dir.is_empty():
 		await _slot_reuse()
 		await _spread_faces()
@@ -204,6 +224,70 @@ func _case(case_name: String, case: Dictionary) -> void:
 				"%s: %s, Forward+ %s" % [case_name, _bytes(color), _bytes(reference)])
 	else:
 		print("%s: %s" % [case_name, _bytes(color)])
+	viewport.queue_free()
+	await _frames(2)
+
+
+## A color ramp across each of a box mesh's six faces, so that a turned or mirrored map shows.
+func _paint() -> Texture2D:
+	var image := Image.create_empty(96, 64, false, Image.FORMAT_RGB8)
+	for y in image.get_height():
+		for x in image.get_width():
+			var face := x / 32 + (y / 32) * 3
+			image.set_pixel(x, y, Color((x % 32) / 31.0, (y % 32) / 31.0, face / 5.0))
+	return ImageTexture.create_from_image(image)
+
+
+func _picture(case_name: String, case: Dictionary) -> void:
+	var bays: int = case.bays
+	var viewport := _viewport()
+	var camera: Camera3D = viewport.get_node("Camera")
+	var nested: bool = case.get("nested", false)
+	for i in bays:
+		# Bays in a row, or rooms around one point that each cover it in part.
+		var center := Vector3((i - (bays - 1) / 2.0) * 8.0, 0, 0)
+		if nested:
+			center = Vector3(cos(TAU * i / bays), sin(TAU * i / bays), 0) * 3.0
+		var color := Color.from_hsv(float(i) / bays, 0.9, 0.8)
+		var probe := _room(viewport, i + 1, center, Vector3(10, 10, 10), color)
+		probe.blend_distance = 5.0 if nested else 1.0
+		probe.box_projection = case.get("box", false)
+		if case.get("always", false):
+			probe.update_mode = ReflectionProbe.UPDATE_ALWAYS
+		if case.painted:
+			var paint := (viewport.get_child(viewport.get_child_count() - 2) as MeshInstance3D).material_override as StandardMaterial3D
+			paint.albedo_color = Color.WHITE
+			paint.albedo_texture = _paint()
+	var object: MeshInstance3D
+	if bays == 8 and not nested:
+		object = MeshInstance3D.new()
+		var quad := QuadMesh.new()
+		quad.size = Vector2(64, 8)
+		object.mesh = quad
+		object.material_override = _material(Color.WHITE, false)
+		viewport.add_child(object)
+		camera.size = 64.0
+	else:
+		object = _sphere(viewport, Vector3.ZERO, false)
+		camera.size = 1.1
+	(object.material_override as StandardMaterial3D).roughness = case.roughness
+	await _frames(FRAMES * 2)
+	var image := viewport.get_texture().get_image()
+	image.save_png(out_dir.path_join(case_name + ".png"))
+	if not cube_dir.is_empty():
+		var reference := Image.load_from_file((cube_dir if case.painted else reference_dir).path_join(case_name + ".png"))
+		var sum := 0
+		var stray := 0
+		for y in SIZE.y:
+			for x in SIZE.x:
+				var difference := (_bytes(image.get_pixel(x, y)) - _bytes(reference.get_pixel(x, y))).abs()
+				var steps := maxi(difference.x, maxi(difference.y, difference.z))
+				sum += steps
+				stray += int(steps > 10)
+		var mean := float(sum) / (SIZE.x * SIZE.y)
+		var share := float(stray) / (SIZE.x * SIZE.y)
+		_check(mean <= PICTURE_MEAN and share <= PICTURE_STRAY, "%s: mean %.2f steps, %.1f%% over 10, from %s" % [
+				case_name, mean, share * 100.0, "the cube maps" if case.painted else "Forward+"])
 	viewport.queue_free()
 	await _frames(2)
 
