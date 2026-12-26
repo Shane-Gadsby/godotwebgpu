@@ -1259,6 +1259,9 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		light_count = index;
 	}
 
+	// Items ask this for the lights near them instead of testing every light.
+	state.light_grid.build(p_light_list);
+
 	if (light_count > 0) {
 		RD::get_singleton()->buffer_update(state.lights_storage_buffer, 0, sizeof(LightUniform) * light_count, &state.light_uniforms[0]);
 	}
@@ -1679,6 +1682,16 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	}
 
 	lighting_2d.end(r_render_info);
+
+	// Read by webgpu_tests/canvas_light_grid (task 949): how many lights the items were tested against.
+	if (state.light_grid.tests > 0 && light_stats_printed < 32 && OS::get_singleton()->is_stdout_verbose()) {
+		const String line = vformat("Canvas (RD) stats: light_tests=%d", state.light_grid.tests);
+		if (line != last_light_stats) {
+			last_light_stats = line;
+			light_stats_printed++;
+			print_line(line);
+		}
+	}
 
 	texture_info_map.clear();
 
@@ -3254,17 +3267,14 @@ void RendererCanvasRenderRD::_record_item_commands(const Item *p_item, RenderTar
 		template_instance.lights[2] = uint32_t(p_item->z_final);
 		template_instance.lights[3] |= lighting_2d.directional_exclude_bits(p_item);
 		template_instance.flags |= CanvasLighting2D::INSTANCE_FLAG_TILED;
-		for (const Light *light = p_lights; light; light = light->next_ptr) {
-			if (light->render_index_cache >= 0 && p_item->light_mask & light->item_mask && p_item->z_final >= light->z_min && p_item->z_final <= light->z_max && p_item->global_rect_cache.intersects(light->rect_cache)) {
-				light_count = 1; // only to say the item is lit: the shader ignores this count when it is tiled
-				break;
-			}
+		if (CanvasLighting2D::item_has_light(p_item, p_lights, &state.light_grid)) {
+			light_count = 1; // only to say the item is lit: the shader ignores this count when it is tiled
 		}
 	} else {
 		// The lights this item answers to: the first 15 that reach it, or the 15 that matter most when more do (task 538).
 		uint8_t light_index[CanvasLighting2D::MAX_ITEM_LIGHTS];
 		uint32_t candidates = 0;
-		light_count = CanvasLighting2D::select_item_lights(p_item, p_lights, lighting_2d.settings.light_selection, MAX_LIGHTS_PER_ITEM - 1, light_index, shadow_mask, candidates);
+		light_count = CanvasLighting2D::select_item_lights(p_item, p_lights, lighting_2d.settings.light_selection, MAX_LIGHTS_PER_ITEM - 1, light_index, shadow_mask, candidates, &state.light_grid);
 		if (candidates > light_count) {
 			lighting_2d.note_dropped(p_item, candidates, light_count);
 		}

@@ -4965,7 +4965,7 @@
 			<param index="0" name="texture" type="RID" />
 			<param index="1" name="callback" type="Callable" />
 			<description>
-				Asynchronous version of [method texture_2d_get]. Once the current frame's viewports have been drawn, copies [param texture] from the GPU, and when the data has arrived, calls [param callback] on the main thread with an [Image], or with [code]null[/code] if [param texture] is invalid or freed before then, or the read fails. [param callback] is called exactly once, never from inside this method, and requests complete in the order they were made. This is what [method Texture2D.get_image_async] uses, and it behaves the same on every platform, including the web, where [method texture_2d_get] cannot wait for the GPU.
+				Asynchronous version of [method texture_2d_get]. Once the current frame's viewports have been drawn (at once if the frame draws nothing, as in low processor mode with a still screen), copies [param texture] from the GPU, and when the data has arrived, calls [param callback] on the main thread with an [Image], or with [code]null[/code] if [param texture] is invalid or freed before then, or the read fails. [param callback] is called exactly once, never from inside this method, and requests complete in the order they were made. This is what [method Texture2D.get_image_async] uses, and it behaves the same on every platform, including the web, where [method texture_2d_get] cannot wait for the GPU.
 			</description>
 		</method>
 		<method name="texture_2d_get_awaitable">

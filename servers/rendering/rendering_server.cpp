@@ -4423,6 +4423,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/reflections/reflection_atlas/reflection_count", PROPERTY_HINT_RANGE, "1,256,1"), 64);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gl_compatibility/reflection_probes/faces_per_frame", PROPERTY_HINT_RANGE, "1,6,1"), 6);
 	GLOBAL_DEF("rendering/gl_compatibility/reflection_probes/faces_per_frame.web", 1);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/gl_compatibility/reflection_probes/max_per_object", PROPERTY_HINT_RANGE, "2,8,1"), 2);
 	GLOBAL_DEF_RST("rendering/reflections/specular_occlusion/enabled", true);
 
 	GLOBAL_DEF("rendering/global_illumination/gi/use_half_resolution", false);

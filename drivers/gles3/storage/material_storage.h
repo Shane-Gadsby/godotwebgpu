@@ -107,6 +107,10 @@ protected:
 	GLuint uniform_buffer = GLuint(0);
 	Vector<RID> texture_cache;
 
+public:
+	// The units after the first that `bind_uniforms()` may take.
+	int get_texture_unit_count() const { return texture_cache.size(); }
+
 private:
 	// The parameters to write over the block already uploaded; null to rebuild all of it.
 	const LocalVector<StringName> *changed_params = nullptr;
@@ -179,6 +183,8 @@ struct CanvasShaderData : public ShaderData {
 	bool uses_time;
 	bool uses_custom0;
 	bool uses_custom1;
+	bool uses_vertex_id = false;
+	bool unshaded; // No light touches what it draws.
 
 	uint64_t vertex_input_mask;
 

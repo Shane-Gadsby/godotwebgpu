@@ -3,7 +3,7 @@
 ## compares them.
 ## On the web the page's query picks the sky: sky=half (clouds computed in the quarter and half resolution passes),
 ## sky=full (the same clouds in the full resolution pass), sky=plain (no clouds), still=1 stops the clouds and drops
-## TIME, spheres=0 hides the spheres, width=N height=N sets the window. window.__ready is set once the sky has been drawn.
+## TIME, sky=dim (a dark gradient kept in a half resolution pass), spheres=0 hides the spheres, width=N height=N sets the window. window.__ready is set once the sky has been drawn.
 extends Node3D
 
 const ROUGHNESS: Array[float] = [0.1, 0.4, 0.85]
@@ -85,6 +85,19 @@ void sky() {
 }
 """
 
+# Dark linear light, up to 0.02, through the half resolution pass (task 982).
+const DIM_SKY := """shader_type sky;
+render_mode use_half_res_pass;
+%s
+void sky() {
+	if (AT_HALF_RES_PASS) {
+		COLOR = vec3(SCREEN_UV.y * 0.02);
+	} else {
+		COLOR = HALF_RES_COLOR.rgb;
+	}
+}
+"""
+
 const PLAIN_SKY := """shader_type sky;
 %s
 void sky() {
@@ -155,7 +168,7 @@ func _ready() -> void:
 	get_window().size = Vector2i(int(query.get("width", "1920")), int(query.get("height", "1080")))
 	var still: bool = query.get("still", "0") == "1"
 	_show_spheres(query.get("spheres", "1") == "1")
-	var sources := {"half": HALF_SKY, "full": FULL_SKY, "plain": PLAIN_SKY}
+	var sources := {"half": HALF_SKY, "full": FULL_SKY, "plain": PLAIN_SKY, "dim": DIM_SKY}
 	_set_sky(sources[query.get("sky", "half")], still)
 	for i in 30:
 		await RenderingServer.frame_post_draw

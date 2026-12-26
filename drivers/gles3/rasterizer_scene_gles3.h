@@ -88,6 +88,8 @@ enum SceneUniformLocation {
 // The post pass's CameraEffects buffer (effects/camera_effects_inc.glsl): past every scene, sky and canvas binding, so
 // nothing else ever rebinds it.
 static constexpr GLuint CAMERA_EFFECTS_UNIFORM_LOCATION = 16;
+// The view's reflection probes, where an object blends more than two (17 is the multi-draw block).
+static constexpr GLuint REFLECTION_PROBE_UNIFORM_LOCATION = 18;
 
 enum SkyUniformLocation {
 	SKY_TONEMAP_UNIFORM_LOCATION,
@@ -575,6 +577,7 @@ private:
 
 		// Environment.ssao_light_affect and ssao_ao_channel_affect, for the USE_SSAO programs of this frame.
 		float ssao_light_affect = 0.0f;
+		bool area_lights_were_used = false; // Set for good by the first view with one.
 		bool ssao_was_used = false; // Set for good by the first frame with ambient occlusion.
 		float ssao_ao_channel_affect = 0.0f;
 
@@ -869,6 +872,25 @@ private:
 	void _setup_environment(const RenderDataGLES3 *p_render_data, bool p_no_fog, const Size2i &p_screen_size, bool p_flip_y, const Color &p_default_bg_color, bool p_pancake_shadows, float p_shadow_bias = 0.0);
 	void _cap_light_passes(GeometryInstanceGLES3 *p_instance);
 	void _select_reflection_probes(GeometryInstanceGLES3 *p_instance);
+
+	// One probe of the view's uniform block, at its place in the atlas array (std140, scene.glsl's ReflectionProbeData).
+	struct ReflectionProbeData {
+		float local_matrix[16];
+		float box_extents[3];
+		float intensity;
+		float box_offset[3];
+		float blend_distance;
+		float ambient_color[3];
+		float ambient_mode;
+		float box_project;
+		float pad[3];
+	};
+	static_assert(sizeof(ReflectionProbeData) == 128);
+	LocalVector<ReflectionProbeData> reflection_probe_data;
+	uint32_t reflection_probe_data_count = 0; // One past the highest place the view wrote.
+	GLuint reflection_probe_buffer = 0;
+	void _add_reflection_probe_data(const RID &p_probe_instance, const Transform3D &p_inv_cam_transform);
+	void _upload_reflection_probe_data();
 	void _fill_render_list(RenderListType p_render_list, const RenderDataGLES3 *p_render_data, PassMode p_pass_mode, bool p_append = false);
 	void _render_shadows(const RenderDataGLES3 *p_render_data, const Size2i &p_viewport_size = Size2i(1, 1));
 	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D(), bool p_clear_split = false);
@@ -971,6 +993,8 @@ private:
 	static constexpr uint32_t DRAW_RUN_TRANSFORM_FLOATS = 12; // Three rows of the 3x4 transform, as MultiMesh stores it.
 
 	LocalVector<DrawRun> draw_runs;
+	// Set when draw_runs already holds the runs of the list about to be drawn, for _build_draw_runs() to use once.
+	bool draw_runs_found = false;
 	LocalVector<float> draw_run_transforms;
 	GLuint draw_run_buffer = 0;
 
@@ -994,6 +1018,8 @@ private:
 	bool _can_start_draw_run(const GeometryInstanceSurface *p_surf, const RenderDataGLES3 *p_render_data) const;
 	template <PassMode p_pass_mode>
 	bool _is_same_draw_run(const GeometryInstanceSurface *p_first, const GeometryInstanceSurface *p_next) const;
+	template <PassMode p_pass_mode>
+	void _find_draw_runs(GeometryInstanceSurface *const *p_elements, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element);
 	template <PassMode p_pass_mode>
 	void _build_draw_runs(const RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element);
 
@@ -1070,7 +1096,15 @@ protected:
 		// Radiance Cubemap
 		GLuint radiance = 0;
 		GLuint radiance_framebuffer = 0;
+		// The unfiltered sky, the radiance filter's source. Only kept while there is filtering left to do, or the sky
+		// keeps changing.
 		GLuint raw_radiance = 0;
+		uint64_t bake_frame = 0; // The frame the faces were last drawn in.
+		bool changing = false; // They were drawn in the frames before that one too.
+		uint64_t step_frame = 0; // The frame of the last bake or filtered level.
+		// The directional lights it was last baked for.
+		DirectionalLightData lights[4] = {};
+		uint32_t light_count = 0;
 		// The spherical harmonics of raw_radiance's ambient light (CubemapFilter::project_irradiance()).
 		GLuint irradiance_sh_buffer = 0;
 		// The half [0] and quarter [1] resolution passes of the radiance cubemap. Made when the shader asks for them.
@@ -1113,6 +1147,7 @@ protected:
 	void _setup_sky(const RenderDataGLES3 *p_render_data, const PagedArray<RID> &p_lights, const Projection &p_projection, const Transform3D &p_transform, const Size2i p_screen_size);
 	void _invalidate_sky(Sky *p_sky);
 	void _update_dirty_skys();
+	static bool _sky_lights_differ(const DirectionalLightData *p_a, uint32_t p_a_count, const DirectionalLightData *p_b, uint32_t p_b_count);
 	void _update_sky_radiance(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier);
 	Color _get_plain_background_color(RID p_env, const Color &p_color, float p_bg_energy_multiplier, float p_exposure, bool p_fog) const;
 	// `p_pass_spec` draws the half or quarter resolution pass instead of the sky itself. False if nothing was drawn.

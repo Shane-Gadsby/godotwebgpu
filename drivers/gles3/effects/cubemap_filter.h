@@ -32,6 +32,8 @@
 
 #ifdef GLES3_ENABLED
 
+#include "core/templates/hash_map.h"
+#include "core/templates/local_vector.h"
 #include "drivers/gles3/shaders/effects/cubemap_filter.glsl.gen.h"
 #include "drivers/gles3/shaders/effects/sky_irradiance.glsl.gen.h"
 
@@ -60,6 +62,18 @@ private:
 	uint32_t ggx_samples = 128;
 	int roughness_layers = 8;
 
+	void _set_filter_uniforms(CubemapFilterShaderGLES3::ShaderVariant p_mode, int p_source_size, int p_level_count, int p_layer, bool p_fast);
+
+	// The samples of one roughness level. They follow from the key alone, so they are worked out once and kept: a sky
+	// that is filtered every frame only uploads them.
+	struct SampleTable {
+		LocalVector<float> directions; // Four floats a sample: the direction and the source mipmap.
+		float weight = 0.0;
+		uint32_t count = 0; // Samples above the horizon.
+	};
+	HashMap<uint64_t, SampleTable> sample_tables;
+	static void _fill_sample_table(SampleTable &r_table, int p_source_size, int p_level_count, int p_layer, int p_level, uint32_t p_sample_count);
+
 public:
 	// Spherical harmonics of the first three bands, a vec4 each.
 	static constexpr int IRRADIANCE_SH_COUNT = 9;
@@ -76,6 +90,8 @@ public:
 	int get_roughness_levels(int p_mipmap_count) const { return CLAMP(roughness_layers, 1, MAX(p_mipmap_count, 1)); }
 
 	void filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubemap, GLuint p_dest_framebuffer, int p_source_size, int p_level_count, int p_layer, bool p_fast = false);
+	// The same filter into level p_layer of an octahedral map, layer p_dest_layer of a 2D array.
+	void filter_radiance_octahedral(GLuint p_source_cubemap, GLuint p_dest_array, int p_dest_layer, int p_dest_size, float p_border, GLuint p_dest_framebuffer, int p_source_size, int p_level_count, int p_layer);
 
 	// A buffer of IRRADIANCE_SH_COUNT vec4, zeroed, for project_irradiance() to write.
 	GLuint create_irradiance_buffer();

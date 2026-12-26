@@ -76,7 +76,7 @@ if (shots) {
 	mkdirSync(shots, { recursive: true });
 }
 
-for (const name of ['plain', 'field', 'sdf', 'emit', 'interp']) {
+for (const name of ['plain', 'field', 'sdf', 'emit', 'interp', 'sub_constant']) {
 	const page = await open(`mode=count&case=${name}`);
 	await sleep(1000);
 	const a = await page.evaluate(() => ({ ...window.__gl }));
@@ -90,7 +90,7 @@ for (const name of ['plain', 'field', 'sdf', 'emit', 'interp']) {
 }
 
 // How much of the picture differs from the reference, and how much of the reference is drawn on.
-const diff = (a, b) => {
+const diff = (a, b, coverage) => {
 	let off = 0;
 	let drawn = 0;
 	for (let i = 0; i < a.data.length; i += 4) {
@@ -101,16 +101,27 @@ const diff = (a, b) => {
 		if (Math.abs(b.data[i] - b.data[0]) + Math.abs(b.data[i + 1] - b.data[1]) + Math.abs(b.data[i + 2] - b.data[2]) > 8) {
 			drawn++;
 		}
-		if (d > 8) {
+		if (coverage ? (a.data[i] > 40) !== (b.data[i] > 40) : d > 8) {
 			off++;
 		}
 	}
 	return { off: off / (a.width * a.height), drawn: drawn / (a.width * a.height) };
 };
 
+// The dimmest of the drawn pixels' red.
+const dimmest = (a) => {
+	let least = 255;
+	for (let i = 0; i < a.data.length; i += 4) {
+		if (a.data[i] > 40) {
+			least = Math.min(least, a.data[i]);
+		}
+	}
+	return least;
+};
+
 if (!flag('counts-only')) {
 	const percent = (v) => `${(v * 100).toFixed(2)}%`;
-	for (const name of ['field', 'sdf', 'emit', 'emit2d', 'interp']) {
+	for (const name of ['field', 'sdf', 'emit', 'emit2d', 'interp', 'sub_constant', 'sub_end', 'sub_collision', 'sub2d']) {
 		const reference = decodePng(readFileSync(`${arg('reference')}/${name}_a.png`));
 		const page = await open(`mode=shot&case=${name}`);
 		const png = Buffer.from(await page.evaluate(() => window.__shots.a), 'base64');
@@ -120,11 +131,19 @@ if (!flag('counts-only')) {
 		}
 		const native = `${arg('native-gl')}/${name}_a.png`;
 		for (const [where, picture] of [['WebGL 2', decodePng(png)], ['native', existsSync(native) && decodePng(readFileSync(native))]]) {
-			const d = picture && diff(picture, reference);
+			// The fountains' children are added together, three to a request: Forward+ adds in linear light and Compatibility
+			// in sRGB, so only where they are is compared with it, and how bright with what three of them should make.
+			const added = name === 'sub_end' || name === 'sub_collision';
+			const d = picture && diff(picture, reference, added);
 			// Of the pixels drawn, at most one in twenty may differ: edges. The native run is on llvmpipe, whose filtering of
 			// the 3D textures moves a few colliding particles.
-			check(d && d.drawn > 0.01 && d.off < d.drawn * (where === 'native' ? 0.12 : 0.05),
+			check(d && d.drawn > (added ? 0.004 : 0.01) && d.off < d.drawn * (where === 'native' ? 0.12 : 0.05),
 					`${name} ${where}: ${d ? `as Forward+ draws it (${percent(d.off)} of pixels differ, ${percent(d.drawn)} drawn)` : 'no picture'}`);
+			if (added) {
+				const least = picture ? dimmest(picture) : 0;
+				// The background (26) and three of 0.2 (51 each).
+				check(least >= 170 && least <= 190, `${name} ${where}: every spot has the three children asked for (dimmest ${least})`);
+			}
 		}
 	}
 }

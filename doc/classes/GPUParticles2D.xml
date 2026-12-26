@@ -126,6 +126,7 @@
 		<member name="sub_emitter" type="NodePath" setter="set_sub_emitter" getter="get_sub_emitter" default="NodePath(&quot;&quot;)">
 			Path to another [GPUParticles2D] node that will be used as a subemitter (see [member ParticleProcessMaterial.sub_emitter_mode]). Subemitters can be used to achieve effects such as fireworks, sparks on collision, bubbles popping into water drops, and more.
 			[b]Note:[/b] When [member sub_emitter] is set, the target [GPUParticles2D] node will no longer emit particles on its own.
+			[b]Note:[/b] In the Compatibility rendering method, all the particles a parent particle asks for in one step take the values of its first request. This only matters to a custom shader that calls [code]emit_subparticle()[/code] with different values in one step; [ParticleProcessMaterial] does not.
 		</member>
 		<member name="texture" type="Texture2D" setter="set_texture" getter="get_texture">
 			Particle texture. If [code]null[/code], particles will be squares with a size of 1×1 pixels.

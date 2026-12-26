@@ -35,6 +35,7 @@
 #include "scene/resources/canvas_item_material.h"
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/dom/html_fixed_work.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 
@@ -133,6 +134,15 @@ TEST_CASE("[HtmlUI][Idle][SceneTree] a hidden view waits: a change to it runs no
 	view->show();
 	CHECK(worked_in(view, 1) == 1);
 	CHECK(worked_in(view, 30) == 0);
+	memdelete(view);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][Idle] an idle view looks for a scroll-driven animation once, not every frame (task 998)") {
+	HtmlView *view = make_view("<div style='height:20px'>HP 100</div>");
+	frames(5);
+	const uint64_t looked = HtmlUI::FixedWork::timeline_checks;
+	CHECK(worked_in(view, 20) == 0);
+	CHECK(HtmlUI::FixedWork::timeline_checks == looked);
 	memdelete(view);
 }
 

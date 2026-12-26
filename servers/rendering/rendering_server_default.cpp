@@ -275,6 +275,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 void RenderingServerDefault::_texture_2d_get_async(RID p_texture, const Callable &p_callback) {
 	ERR_FAIL_COND_MSG(!p_callback.is_valid(), "texture_2d_get_async() needs a valid callback.");
 	texture_readbacks.push_back({ p_texture, p_callback });
+	texture_readbacks_queued.increment();
 }
 
 void RenderingServerDefault::_process_texture_readbacks() {
@@ -283,6 +284,7 @@ void RenderingServerDefault::_process_texture_readbacks() {
 	for (const TextureReadback &readback : texture_readbacks) {
 		RSG::texture_storage->texture_2d_get_async(readback.texture, readback.callback);
 	}
+	texture_readbacks_queued.sub(texture_readbacks.size());
 	texture_readbacks.clear();
 }
 
@@ -690,6 +692,33 @@ void RenderingServerDefault::_advance_time(double p_frame_step) {
 	RSG::rasterizer->advance_time(p_frame_step);
 	// Nothing changed, so the render targets already hold what a read asks for: issue and collect without drawing.
 	_process_texture_readbacks();
+}
+
+void RenderingServerDefault::collect_readbacks() {
+	ERR_FAIL_COND(!Thread::is_main_thread());
+	bool pending = texture_readbacks_queued.get() != 0 || RSG::texture_storage->texture_readbacks_pending();
+#ifdef RD_ENABLED
+	pending = pending || (RD::get_singleton() && RD::get_singleton()->has_pending_readbacks());
+#endif // RD_ENABLED
+	if (!pending) {
+		return;
+	}
+	if (create_thread) {
+		command_queue.push(this, &RenderingServerDefault::_collect_readbacks);
+	} else {
+		_collect_readbacks();
+	}
+}
+
+void RenderingServerDefault::_collect_readbacks() {
+	// Nothing was drawn, so the textures already hold what a queued texture_2d_get_async() asks for.
+	_process_texture_readbacks();
+#ifdef RD_ENABLED
+	// An empty frame: recorded copies are submitted and finished ones delivered. No viewport is drawn or presented.
+	if (RD::get_singleton() && RD::get_singleton()->has_pending_readbacks()) {
+		RD::get_singleton()->swap_buffers(false);
+	}
+#endif // RD_ENABLED
 }
 
 void RenderingServerDefault::_push_draw(bool p_present, double frame_step) {

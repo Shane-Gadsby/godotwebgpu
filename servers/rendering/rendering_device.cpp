@@ -1680,6 +1680,7 @@ Error RenderingDevice::buffer_get_data_async(RID p_buffer, const Callable &p_cal
 		}
 
 		frames[frame].download_buffer_get_data_requests.push_back(get_data_request);
+		pending_readbacks.increment();
 	}
 
 	return OK;
@@ -3545,6 +3546,7 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
 		}
 
 		frames[frame].download_texture_get_data_requests.push_back(get_data_request);
+		pending_readbacks.increment();
 	}
 
 	return OK;
@@ -9599,6 +9601,9 @@ void RenderingDevice::_process_download_batches() {
 
 void RenderingDevice::_download_batch_complete(DownloadBatch &p_batch, bool p_failed) {
 	thread_local PackedByteArray packed_byte_array;
+
+	// Before the callbacks, so that one which asks again is counted.
+	pending_readbacks.sub(p_batch.buffer_get_data_requests.size() + p_batch.texture_get_data_requests.size());
 
 	if (p_failed) {
 		// A staging buffer's map failed, so what it holds is not the GPU's data. An empty array tells the caller.

@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/texture_storage.h"
 #include "drivers/gles3/storage/utilities.h"
 
@@ -216,6 +217,7 @@ void CameraFinish::process(RID p_render_target, const Settings &p_settings, Ref<
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, rt->fbo);
 		glReadBuffer(GL_COLOR_ATTACHMENT0);
 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbos[1]);
+		RasterizerUtilGLES3::invalidate_framebuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0); // Written whole by the blit.
 		glBlitFramebuffer(0, 0, size.x, size.y, 0, 0, size.x, size.y, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 		current = 1;
@@ -256,6 +258,8 @@ void CameraFinish::process(RID p_render_target, const Settings &p_settings, Ref<
 				glBindTexture(GL_TEXTURE_2D, textures[p_intermediate]);
 			}
 		}
+		// Each pass writes the whole image from other buffers, so there is nothing to load first.
+		RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 		glActiveTexture(GL_TEXTURE0);
 		if (p_source == 0) {
 			color_texture->gl_bind(GL_TEXTURE_2D, RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);

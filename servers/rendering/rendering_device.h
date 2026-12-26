@@ -2104,6 +2104,14 @@ public:
 	bool has_pending_resources_for_processing() const { return frames_pending_resources_for_processing != 0u; }
 
 private:
+	// Callbacks of buffer_get_data_async() and texture_get_data_async() not called yet. They are only called as frames are
+	// submitted, so the main loop asks (from any thread) and submits one if it drew nothing.
+	SafeNumeric<uint32_t> pending_readbacks;
+
+public:
+	bool has_pending_readbacks() const { return pending_readbacks.get() != 0; }
+
+private:
 	void _free_pending_resources(int p_frame, bool p_force = false);
 	bool _pace_upload(uint64_t p_bytes);
 

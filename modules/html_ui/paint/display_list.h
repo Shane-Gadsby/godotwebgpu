@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "../dom/html_fixed_work.h"
 #include "../layout/layout_tree.h"
 
 #include "scene/resources/material.h"
@@ -780,6 +781,7 @@ struct DisplayList {
 	LocalVector<DisplayChunk *> chunks;
 	bool chunks_valid = false;
 	bool structure_changed = false; // chunk hierarchy or order changed on the last build
+	bool has_scans = false; // some chunk may hold a SubtreeScan; until one does, a change has none to drop on the way up (task 998)
 	LocalVector<BoxId> changed_chunks; // chunks rebuilt on the last build
 	// Childless chunks that took the place of another in the same parent on the last build, one after the other: not a change of structure.
 	struct SwappedChunk {
@@ -844,6 +846,7 @@ struct DisplayList {
 		chunks.clear();
 		chunks_valid = false;
 		structure_changed = false;
+		has_scans = false;
 		changed_chunks.clear();
 		swapped_chunks.clear();
 		total_ops = 0;

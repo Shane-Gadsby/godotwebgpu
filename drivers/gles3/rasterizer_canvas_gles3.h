@@ -228,6 +228,17 @@ public:
 		int count = 0;
 		bool color_disabled = false;
 		Color color = Color(1.0, 1.0, 1.0, 1.0);
+		// A small polygon also keeps its vertices, so that a run of polygons can be drawn as one (task 943).
+		LocalVector<float> run_vertices; // Position, colour and UV: POLYGON_RUN_SOURCE_FLOATS a vertex. Empty if it is never part of a run.
+		LocalVector<uint16_t> run_indices; // Empty without an index buffer.
+	};
+
+	enum {
+		POLYGON_RUN_MAX = 32, // Polygons in a run: the length of the uniform arrays in canvas.glsl.
+		POLYGON_RUN_MAX_VERTICES = 256, // A larger polygon is not copied and draws on its own.
+		POLYGON_RUN_MAX_INDICES = 768,
+		POLYGON_RUN_SOURCE_FLOATS = 8,
+		POLYGON_RUN_FLOATS = POLYGON_RUN_SOURCE_FLOATS + 1, // And the polygon's place in the run.
 	};
 
 	struct {
@@ -275,6 +286,10 @@ public:
 		GLuint indexed_quad_buffer;
 		GLuint indexed_quad_array;
 
+		// The vertices and indices of the polygon runs of one `_render_items()`.
+		GLuint polygon_run_buffers[2] = {};
+		GLuint polygon_run_array = 0;
+
 		RID canvas_shader_default_version;
 
 		uint32_t max_lights_per_render = 256;
@@ -303,7 +318,11 @@ public:
 		uint64_t specialization = 0;
 
 		const Item::Command *command = nullptr;
-		uint32_t polygon_data_index = 0; // Into `State::polygon_draw_data`, or `State::mesh_draw_data` for a mesh.
+		uint32_t polygon_data_index = 0; // Into `State::polygon_draw_data` (and `State::polygon_commands`), or `State::mesh_draw_data` for a mesh.
+		// A polygon batch of `instance_count` polygons drawn as one, from `run_index_start` of the run index buffer.
+		bool polygon_run = false; // More polygons may join.
+		uint32_t run_index_start = 0;
+		uint32_t run_index_count = 0;
 		Item::Command::Type command_type = Item::Command::TYPE_ANIMATION_SLICE; // Can default to any type that doesn't form a batch.
 		uint32_t primitive_points = 0;
 
@@ -321,6 +340,7 @@ public:
 
 	struct InstanceBuffer {
 		GLuint id = 0;
+		GLuint texture = 0; // Prototype: the same data as a texture, made at its first upload.
 		uint32_t capacity = 0; // In instances.
 	};
 
@@ -341,6 +361,9 @@ public:
 		// which is reused when a frame fills an instance buffer.
 		LocalVector<InstanceData> polygon_draw_data;
 		LocalVector<InstanceData> mesh_draw_data; // The same for mesh batches (not multimeshes or particles).
+		LocalVector<const Item::CommandPolygon *> polygon_commands; // One for each of `polygon_draw_data`.
+		LocalVector<float> polygon_run_vertices;
+		LocalVector<uint32_t> polygon_run_indices;
 		uint32_t current_data_buffer_index = 0;
 		uint32_t current_instance_buffer_index = 0;
 		uint32_t current_batch_index = 0;
@@ -367,7 +390,10 @@ public:
 		int shadow_texture_size = 2048;
 
 		bool using_directional_lights = false;
-		bool using_contact_shadows = false; // A point light of this frame uses the contact-hardening shadow filter.
+		// The point lights of this render with a contact-hardening shadow, a bit per render index, and whether there are any.
+		uint32_t contact_shadow_lights[DEFAULT_MAX_LIGHTS_PER_RENDER / 32] = {};
+		bool using_contact_shadows = false;
+		bool item_contact_shadows = false; // One of them shadows the item being recorded.
 		CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
 		CanvasLighting2D::LightGrid light_grid; // the positional lights of this canvas_render_items(), for light selection
 		bool gi_warned = false; // the Compatibility renderer has no 2D global illumination (task 545): warned once
@@ -386,6 +412,8 @@ public:
 			DEFAULT_EMISSION_BOUND = 1 << 2,
 		};
 		uint32_t default_maps_bound = 0;
+		// Prototype (task 945): rect and primitive batches read their instance data from a texture.
+		bool instance_data_from_texture = false;
 
 		RID current_tex;
 		RSE::CanvasItemTextureFilter current_filter_mode = RSE::CANVAS_ITEM_TEXTURE_FILTER_MAX;
@@ -461,14 +489,18 @@ public:
 	void _record_item_commands(const Item *p_item, RID p_render_target, const Transform2D &p_canvas_transform_inverse, Item *&current_clip, GLES3::CanvasShaderData::BlendMode p_blend_mode, Light *p_lights, uint32_t &r_index, bool &r_break_batch, bool &r_sdf_used, const Point2 &p_repeat_offset);
 	void _render_batch(Light *p_lights, uint32_t p_index, int p_polygon_data_f, int p_polygon_data_u, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	bool _bind_material(GLES3::CanvasMaterialData *p_material_data, CanvasShaderGLES3::ShaderVariant p_variant, uint64_t p_specialization);
+	void _upload_instance_texture(uint32_t p_count);
 	void _new_batch(bool &r_batch_broken);
 	void _add_to_batch(uint32_t &r_index, bool &r_batch_broken);
 	void _next_instance_frame(uint64_t p_frame);
 	InstanceBuffer _create_instance_buffer(uint32_t p_capacity);
+	void _free_instance_buffer(const InstanceBuffer &p_buffer);
 	uint32_t _instances_to_allocate(uint32_t p_used) const;
 	void _upload_instances(uint32_t p_count);
 	void _resize_instance_data_array(uint32_t p_size);
 	void _allocate_instance_buffer();
+	void _upload_polygon_runs();
+	void _render_polygon_run(const Batch &p_batch, int p_polygon_data_f, int p_polygon_data_u, RenderingServerTypes::RenderInfo *r_render_info);
 	void _enable_instance_attributes(uint32_t p_rate);
 	void _set_instance_attribute_pointers(uint32_t p_start, bool p_primitive);
 
