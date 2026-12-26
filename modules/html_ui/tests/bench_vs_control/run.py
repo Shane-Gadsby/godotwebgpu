@@ -133,10 +133,16 @@ def run_native(args, work, proj, index):
     with open(out, "w") as f:
         r = sh(cmd, stdout=f, stderr=subprocess.STDOUT)
     result = None
+    script_errors = []
     with open(out, errors="replace") as f:
         for line in f:
             if line.startswith("BENCH_RESULT "):
                 result = json.loads(line[len("BENCH_RESULT ") :])
+            elif line.startswith("SCRIPT ERROR"):
+                script_errors.append(line.strip())
+    if script_errors:
+        log(f"{len(script_errors)} script error(s) in {out}, so the numbers cannot be trusted: {script_errors[0]}")
+        sys.exit(2)
     if result is None:
         log(f"no BENCH_RESULT in {out} (exit {r.returncode}); tail:")
         log("".join(open(out, errors="replace").readlines()[-15:]))
