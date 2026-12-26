@@ -1560,6 +1560,16 @@ page of them and of the kit passes `--html-check` at 1280x720 and 390x844.
 | `:first-child`, `:nth-child()` or `li:first-child` is one off on a `bind:for` list | The `<template>` stays in its parent as the first child. Use `:nth-of-type()` / `:first-of-type`, or stripe with `bind:class.odd="index % 2 == 1"` |
 | `--html-check` says a page has contrast and target errors that the game does not | The page links no style sheet (the game sets `stylesheets` from script). Link the sheets in the page |
 
+### On stock Godot (the GDExtension)
+
+`godot-htmlui-gdextension` builds this module for stock Godot 4.8. Pages are written the same way. Where stock's renderer differs
+(Forward+ and Mobile; Compatibility, which the web uses, does not differ):
+
+- A back buffer copy has alpha 1 everywhere. `mix-blend-mode` and `backdrop-filter` inside an isolated or transparent context (a group
+  with `opacity`, `isolation`, a filter or a rounded clip, or a view with `-godot-material`) read black where nothing is drawn yet: put
+  an opaque background on the context.
+- A backdrop or blend copies the whole render target, not the element's rectangle.
+
 ## 11. Keeping this file true
 
 Any change to `modules/html_ui` that a page or script author could notice (an API, attribute, CSS property or value, a default, an input or

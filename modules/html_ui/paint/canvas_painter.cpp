@@ -4698,7 +4698,18 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 			rs->material_set_param(mask_material, "ops", ops_texture);
 		}
 		rs->canvas_item_set_material(p_node->item, mask_material);
-		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_CLIP_ONLY, 5.0f, false, 0.0f, false);
+		RSE::CanvasGroupMode clip_mode = RSE::CANVAS_GROUP_MODE_CLIP_ONLY;
+#ifdef HTML_UI_GDEXTENSION
+		// Stock Godot's copy of the target for a clip-only group has alpha 1 everywhere, so inside one of our transparent viewports the
+		// clip would turn black where nothing is drawn. A transparent group clips the children's own picture instead.
+		for (const Node *n = p_node; n; n = n->parent) {
+			if (n->viewport.is_valid()) {
+				clip_mode = RSE::CANVAS_GROUP_MODE_TRANSPARENT;
+				break;
+			}
+		}
+#endif
+		rs->canvas_item_set_canvas_group_mode(p_node->item, clip_mode, 5.0f, false, 0.0f, false);
 		const int count = _clip_rows(op);
 		const int start = _alloc_range(count);
 		if (start < 0) {

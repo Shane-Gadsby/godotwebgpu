@@ -366,7 +366,11 @@ private:
 	void _send_ambient(const Ambient &p_amb, RID p_material) const;
 	void _refresh_ambients();
 	void _release_ambient(Node *p_node);
+#ifdef HTML_UI_GDEXTENSION
+	bool copy_rects = false; // stock Godot's RenderingDevice renderer reads the rectangle of a copy as untransformed pixels: copy the whole target
+#else
 	bool copy_rects = _env_on("GODOT_HTML_UI_COPY_RECT"); // _record_backdrop(), _apply_viewport(): a backdrop copy is the element's rectangle, not the whole render target
+#endif
 	// What the painter has seen change, by op (_track_ops()): the runs are cut around ops that changed lately so that one changing text
 	// does not record its neighbours again. The key is the op's box, type, fragment and place among the ops of the same three.
 	struct OpTrack {
