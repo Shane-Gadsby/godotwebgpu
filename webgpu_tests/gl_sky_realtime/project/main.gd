@@ -25,10 +25,6 @@ void sky() {
 	color = mix(color, vec3(0.95), smoothstep(0.05, 0.35, cloud) * step(0.0, d.y));
 	vec3 sun = normalize(vec3(cos(t * 0.8) * 0.6, 0.45, sin(t * 0.8) * 0.3 + 0.55));
 	color += vec3(12.0, 9.0, 5.0) * smoothstep(0.985, 0.992, dot(d, sun));
-#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
-	// The Compatibility sky shader's COLOR is sRGB encoded.
-	color = mix(color * 12.92, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), color));
-#endif
 	COLOR = color;
 }"""
 

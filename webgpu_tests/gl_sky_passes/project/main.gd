@@ -8,24 +8,8 @@ extends Node3D
 
 const ROUGHNESS: Array[float] = [0.1, 0.4, 0.85]
 
-# COLOR is linear light in Forward+ and sRGB encoded in Compatibility. The sky below computes linear light, and
-# encodes what it stores in a pass and decodes what it reads back, so that both renderers composite the same numbers.
+# COLOR is linear light in both renderers (task 960), and a pass keeps it as written.
 const COMMON := """
-vec3 encode(vec3 color) {
-#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
-	return mix(color * 12.92, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), color));
-#else
-	return color;
-#endif
-}
-
-vec3 decode(vec3 color) {
-#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
-	return mix(color / 12.92, pow((color + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), color));
-#else
-	return color;
-#endif
-}
 """
 
 const CLOUDS := """
@@ -82,11 +66,11 @@ void sky() {
 		COLOR = vec3(coverage(EYEDIR, t));
 	} else if (AT_HALF_RES_PASS) {
 		vec4 c = cloud(EYEDIR, t, QUARTER_RES_COLOR.r);
-		COLOR = encode(c.rgb);
+		COLOR = c.rgb;
 		ALPHA = c.a;
 	} else {
 		vec4 c = HALF_RES_COLOR;
-		COLOR = encode(mix(gradient(EYEDIR), decode(c.rgb), c.a));
+		COLOR = mix(gradient(EYEDIR), c.rgb, c.a);
 	}
 }
 """
@@ -97,14 +81,14 @@ uniform float speed = 1.0;
 void sky() {
 	float t = %s * speed;
 	vec4 c = cloud(EYEDIR, t, coverage(EYEDIR, t));
-	COLOR = encode(mix(gradient(EYEDIR), c.rgb, c.a));
+	COLOR = mix(gradient(EYEDIR), c.rgb, c.a);
 }
 """
 
 const PLAIN_SKY := """shader_type sky;
 %s
 void sky() {
-	COLOR = encode(gradient(EYEDIR));
+	COLOR = gradient(EYEDIR);
 }
 """
 
@@ -133,7 +117,7 @@ void sky() {
 		} else if (column == 3.0) {
 			color = vec3(q.a);
 		}
-		COLOR = encode(color);
+		COLOR = color;
 	}
 }
 """
@@ -142,7 +126,7 @@ void sky() {
 const UNASKED_SKY := """shader_type sky;
 %s
 void sky() {
-	COLOR = encode(HALF_RES_COLOR.rgb * 0.25 + QUARTER_RES_COLOR.rgb * 0.25);
+	COLOR = HALF_RES_COLOR.rgb * 0.25 + QUARTER_RES_COLOR.rgb * 0.25;
 }
 """
 
