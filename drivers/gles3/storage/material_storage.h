@@ -380,9 +380,10 @@ struct SceneShaderData : public ShaderData {
 	virtual void set_code(const String &p_Code);
 
 	// Whether a surface's shadow may be drawn with the default material: the shader leaves the shape of what it draws
-	// alone. DEPTH is not asked about, as in Forward+.
+	// alone. The cull mode does not count: the shadow pass sets it from the surface's own material. DEPTH counts only for a
+	// shader that does not cull back faces, whose program Forward+ keeps for the shadow.
 	_FORCE_INLINE_ bool uses_shared_shadow_material() const {
-		return !uses_particle_trails && !writes_modelview_or_projection && !uses_vertex && !uses_position && !uses_point_size && !writes_z_clip_scale && !uses_skip_vertex_transform && !uses_discard && !uses_depth_prepass_alpha && !uses_alpha_clip && !uses_alpha_antialiasing && !uses_world_coordinates && !wireframe;
+		return !uses_particle_trails && !writes_modelview_or_projection && !uses_vertex && !uses_position && !uses_point_size && !writes_z_clip_scale && !uses_skip_vertex_transform && !uses_discard && !uses_depth_prepass_alpha && !uses_alpha_clip && !uses_alpha_antialiasing && !uses_world_coordinates && !wireframe && !(writes_depth && cull_mode != RSE::CULL_MODE_BACK);
 	}
 	// The same for the depth pre-pass, which the color pass tests against to the bit.
 	_FORCE_INLINE_ bool uses_shared_depth_material() const {

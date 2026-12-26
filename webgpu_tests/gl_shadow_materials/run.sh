@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Compatibility renderer (task 968): shadows of materials that write POSITION, DEPTH or POINT_SIZE match Forward+, from a
-# sun and a spot: the first and last cast what is drawn, DEPTH casts the plain mesh. Reads pixels.
+# Compatibility renderer (tasks 968, 971): shadows of materials that write POSITION, DEPTH or POINT_SIZE, and of each cull mode, match Forward+, from a
+# sun and a spot: POSITION and POINT_SIZE cast what is drawn, DEPTH casts the plain mesh unless the face is not back culled. Reads pixels.
 #
 #   run.sh [--binary <godot>] [--web <web_webgl template zip>] [--method <rendering method>] [--out <dir>]
 #
