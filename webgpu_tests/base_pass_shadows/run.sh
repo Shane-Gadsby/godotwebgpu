@@ -61,7 +61,7 @@ draws() {
 
 cases=1s,2s,4s,8s,4,4st
 run compatibility gl_compatibility opengl3 $cases
-run forward_plus forward_plus vulkan $cases
+run forward_plus forward_plus vulkan $cases,8p
 # With a sun, its 200 shadow casters are counted too.
 for case in 1s 2s 4s 8s; do draws compatibility $case eq 400; done
 draws compatibility 4 eq 200
@@ -70,9 +70,10 @@ draws compatibility 4st gt 400
 # Above the default cap of four lamps an object's further ones are unshadowed, which Forward+ does not do.
 python3 "$here/compare.py" "$out/compatibility" "$out/forward_plus" 1s 2s 4s 4 4st+ || failed=1
 printf '[rendering]\nlimits/opengl/max_shadowed_lights_per_object=8\n' >"$project/override.cfg"
-run cap8 gl_compatibility opengl3 8s
+run cap8 gl_compatibility opengl3 8s,8p
 draws cap8 8s eq 400
-python3 "$here/compare.py" "$out/cap8" "$out/forward_plus" 8s || failed=1
+draws cap8 8p eq 200
+python3 "$here/compare.py" "$out/cap8" "$out/forward_plus" 8s 8p || failed=1
 rm "$project/override.cfg"
 if [ -n "$web" ]; then
 	echo "== web (WebGL 2)"

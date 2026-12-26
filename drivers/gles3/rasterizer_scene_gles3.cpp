@@ -2454,6 +2454,7 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 					rect.size.y *= 0.5f; // The two halves of the dual paraboloid.
 				}
 				scene_state.using_light_projectors = true;
+				scene_state.light_projectors_were_used = true;
 			}
 
 			light_data.area_width[0] = rect.position.x;
@@ -4657,7 +4658,8 @@ void RasterizerSceneGLES3::_plan_base_pass_shadows(const GeometryInstanceGLES3 *
 	if (!inst->area_light_gl_cache.is_empty()) {
 		used |= (1 << 10) | (1 << 11);
 	}
-	if (inst->decals_count > 0) {
+	// The decal atlas holds the light projectors too. With the last one gone, a program that reads it can still stand in.
+	if (inst->decals_count > 0 || scene_state.light_projectors_were_used) {
 		used |= 1 << 12;
 	}
 
@@ -4860,7 +4862,9 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 
 	// A program that lights with no omni or spot light reads neither the projectors nor the extras.
 	const uint64_t no_omni_spot = SceneShaderGLES3::DISABLE_LIGHT_OMNI | SceneShaderGLES3::DISABLE_LIGHT_SPOT;
-	if (!(spec_constants & (SceneShaderGLES3::ADDITIVE_OMNI | SceneShaderGLES3::ADDITIVE_SPOT)) && (spec_constants & no_omni_spot) == no_omni_spot) {
+	// The base pass's shadowed lamps are not among those DISABLE_LIGHT_OMNI and DISABLE_LIGHT_SPOT speak of.
+	const bool base_lamps = pass == 0 && p_base_shadows.omni_count + p_base_shadows.spot_count > 0;
+	if (!base_lamps && !(spec_constants & (SceneShaderGLES3::ADDITIVE_OMNI | SceneShaderGLES3::ADDITIVE_SPOT)) && (spec_constants & no_omni_spot) == no_omni_spot) {
 		spec_constants &= ~uint64_t(SceneShaderGLES3::USE_LIGHT_PROJECTOR | SceneShaderGLES3::USE_LIGHT_EXTRAS);
 	}
 

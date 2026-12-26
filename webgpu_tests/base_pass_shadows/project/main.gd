@@ -3,7 +3,7 @@ extends Node3D
 # pass), reads the shader compile counter and saves each case's picture, which ../compare.py holds against Forward+'s.
 # `-- --cases=<name,...> [--out=<dir>]`; a case is <lamps>[s][t]: lamps (omni and spot by turns), s a sun, t a material with
 # many textures (--textures), which leaves too few texture units for every lamp, k an area light, a reflection probe, a decal and a
-# vertex lit and a transparent box besides.
+# vertex lit and a transparent box besides, p every lamp an omni but the last, a spot with a projector texture.
 
 const BOXES := 199 # And the floor: 200 objects.
 
@@ -39,7 +39,7 @@ func _ready() -> void:
 	for case in cases.split(",", false):
 		stage = Node3D.new()
 		add_child(stage)
-		build(int(case), case.contains("s"), textures if case.contains("t") else 0)
+		build(int(case), case.contains("s"), textures if case.contains("t") else 0, case.contains("p"))
 		if case.contains("k"):
 			extras()
 		await frames(20)
@@ -100,7 +100,7 @@ func box(size: Vector3, at: Vector3, mat: Material) -> void:
 
 
 # Every lamp reaches every object, so each object is lit by all of them.
-func build(lamps: int, sun: bool, textures: int) -> void:
+func build(lamps: int, sun: bool, textures: int, projector: bool) -> void:
 	var mat := material(textures, Color(0.6, 0.6, 0.6))
 	box(Vector3(24, 0.2, 14), Vector3(0, -0.1, 0), mat)
 	var rng := RandomNumberGenerator.new()
@@ -115,7 +115,8 @@ func build(lamps: int, sun: bool, textures: int) -> void:
 	for i in lamps:
 		var at := Vector3(-4.0 + 8.0 * ((i % 4) / 3.0), 3.5, -1.5 + 3.0 * (i / 4))
 		var l: Light3D
-		if i % 2 == 0:
+		# The projector's texture sits on a unit a cube map would otherwise take, from the fifth omni lamp on.
+		if i % 2 == 0 or (projector and i < lamps - 1):
 			var o := OmniLight3D.new()
 			o.omni_range = 30.0
 			o.omni_attenuation = 0.0
@@ -132,6 +133,13 @@ func build(lamps: int, sun: bool, textures: int) -> void:
 		l.light_energy = 1.6 / lamps
 		l.light_color = [Color(1, 0.7, 0.5), Color(0.5, 0.7, 1), Color(0.7, 1, 0.6), Color(1, 0.6, 0.9)][i % 4]
 		l.shadow_enabled = true
+		if projector and i == lamps - 1:
+			var image := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+			image.fill(Color.WHITE)
+			# Half dark, and bright: a projector that is left out shows.
+			image.fill_rect(Rect2i(0, 0, 8, 16), Color.BLACK)
+			l.light_energy = 1.5
+			l.light_projector = ImageTexture.create_from_image(image)
 		stage.add_child(l)
 	if sun:
 		var d := DirectionalLight3D.new()

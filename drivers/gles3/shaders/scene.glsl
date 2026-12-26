@@ -904,29 +904,35 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 #if BASE_SHADOW_COUNT > 4
 	base_shadow_offsets_b = vec4(0.0);
 #endif
-	for (uint i = 0u; i < uint(BASE_SHADOW_COUNT); i++) {
-		uint shadow_index = 0u;
+	// One loop a kind: a single loop with the kind in an "if" indexes each array past its end in the branch not taken, which
+	// NVIDIA rejects once it unrolls the loop (seven omni lights and one spot light failed to link).
+#if BASE_SHADOW_COUNT > 4
+#define BASE_SHADOW_OFFSET_STORE(m_slot, m_value) \
+	if ((m_slot) < 4u) { \
+		base_shadow_offsets_a[(m_slot) & 3u] = (m_value); \
+	} else { \
+		base_shadow_offsets_b[(m_slot) & 3u] = (m_value); \
+	}
+#else
+#define BASE_SHADOW_OFFSET_STORE(m_slot, m_value) base_shadow_offsets_a[(m_slot) & 3u] = (m_value);
+#endif
+#define BASE_SHADOW_OFFSET_OF(m_shadow_index, m_slot) \
+	{ \
+		highp vec3 to_light = positional_shadows[m_shadow_index].light_position - vertex_interp; \
+		float n_dot_l = abs(dot(normalize(normal_interp), normalize(to_light))); \
+		float offset = (1.0 - n_dot_l) * positional_shadows[m_shadow_index].shadow_normal_bias * length(to_light); \
+		BASE_SHADOW_OFFSET_STORE(m_slot, offset) \
+	}
 #if BASE_OMNI_SHADOW_COUNT > 0
-		if (i < uint(BASE_OMNI_SHADOW_COUNT)) {
-			shadow_index = base_omni_shadow_lights[i].y;
-		}
+	for (uint i = 0u; i < uint(BASE_OMNI_SHADOW_COUNT); i++) {
+		BASE_SHADOW_OFFSET_OF(base_omni_shadow_lights[i].y, i)
+	}
 #endif
 #if BASE_SPOT_SHADOW_COUNT > 0
-		if (i >= uint(BASE_OMNI_SHADOW_COUNT)) {
-			shadow_index = base_spot_shadow_lights[i - uint(BASE_OMNI_SHADOW_COUNT)].y;
-		}
-#endif
-		highp vec3 to_light = positional_shadows[shadow_index].light_position - vertex_interp;
-		float n_dot_l = abs(dot(normalize(normal_interp), normalize(to_light)));
-		float offset = (1.0 - n_dot_l) * positional_shadows[shadow_index].shadow_normal_bias * length(to_light);
-#if BASE_SHADOW_COUNT > 4
-		if (i >= 4u) {
-			base_shadow_offsets_b[i - 4u] = offset;
-			continue;
-		}
-#endif
-		base_shadow_offsets_a[i] = offset;
+	for (uint i = 0u; i < uint(BASE_SPOT_SHADOW_COUNT); i++) {
+		BASE_SHADOW_OFFSET_OF(base_spot_shadow_lights[i].y, uint(BASE_OMNI_SHADOW_COUNT) + i)
 	}
+#endif
 #endif // BASE_SHADOW_COUNT > 0
 #ifdef SUN_SHADOW_USED
 	vec3 base_normal_bias = normalize(normal_interp) * (1.0 - max(0.0, dot(directional_shadows[directional_shadow_index].direction, -normalize(normal_interp))));
@@ -1878,10 +1884,10 @@ in highp vec4 base_shadow_offsets_b;
 float base_shadow_offset(uint slot) {
 #if BASE_SHADOW_COUNT > 4
 	if (slot >= 4u) {
-		return base_shadow_offsets_b[slot - 4u];
+		return base_shadow_offsets_b[slot & 3u];
 	}
 #endif
-	return base_shadow_offsets_a[slot];
+	return base_shadow_offsets_a[slot & 3u];
 }
 #endif // BASE_SHADOW_COUNT > 0
 #endif // SUN_SHADOW_USED || POSITIONAL_SHADOW_USED

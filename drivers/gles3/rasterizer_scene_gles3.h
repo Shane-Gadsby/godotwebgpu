@@ -568,6 +568,7 @@ private:
 		// Set by _setup_lights() for the view: an omni or spot light in it has a projector texture, and one has a specular
 		// size or a flicker seen by a rolling shutter.
 		bool using_light_projectors = false;
+		bool light_projectors_were_used = false; // Set for good by the first view with one.
 		bool using_light_extras = false;
 		// The decal atlas holds the projectors too: with decals in the view their filter is used, else the projectors'.
 		RSE::DecalFilter atlas_filter = RSE::DECAL_FILTER_LINEAR_MIPMAPS;
