@@ -412,8 +412,6 @@ public:
 			DEFAULT_EMISSION_BOUND = 1 << 2,
 		};
 		uint32_t default_maps_bound = 0;
-		// The bound material, when its textures reach the renderer's own units (16 unit devices).
-		GLES3::CanvasMaterialData *reaching_material = nullptr;
 		// Prototype (task 945): rect and primitive batches read their instance data from a texture.
 		bool instance_data_from_texture = false;
 
@@ -469,7 +467,6 @@ public:
 	void update() override;
 
 	void _bind_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat);
-	void _restore_canvas_textures(RID p_to_render_target);
 	void _prepare_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat, uint32_t &r_index, Size2 &r_texpixel_size);
 	void _resolve_canvas_texture(RID p_texture, Batch &r_batch);
 	void _print_stats();

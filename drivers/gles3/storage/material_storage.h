@@ -109,7 +109,6 @@ protected:
 
 public:
 	// The units after the first that `bind_uniforms()` may take.
-	int get_texture_unit_count() const { return texture_cache.size(); }
 
 private:
 	// The parameters to write over the block already uploaded; null to rebuild all of it.
@@ -318,6 +317,7 @@ struct SceneShaderData : public ShaderData {
 
 	Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
 	int texture_units = 0; // Units the textures take, from unit 0.
+	int sampled_units = 0; // With the renderer's textures the code reads: screen, depth and global uniforms.
 
 	Vector<uint32_t> ubo_offsets;
 	uint32_t ubo_size;

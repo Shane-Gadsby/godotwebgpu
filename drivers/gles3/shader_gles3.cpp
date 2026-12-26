@@ -1151,7 +1151,7 @@ void ShaderGLES3::initialize(const String &p_general_defines, int p_base_texture
 
 	GLES3::Config *config = GLES3::Config::get_singleton();
 	ERR_FAIL_NULL(config);
-	max_image_units = config->max_texture_image_units;
+	max_image_units = config->renderer_texture_unit_end;
 }
 
 void ShaderGLES3::set_shader_cache_dir(const String &p_dir) {

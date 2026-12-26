@@ -1,3 +1,29 @@
+// A shader stage is given at most MAX_TEXTURE_UNITS textures (see material_units_inc.glsl). A material with many textures
+// (MATERIAL_TEXTURE_UNITS: its own, and the screen, SDF and global uniform textures its code reads) leaves out what does
+// not fit beside them and the canvas item's own texture: the light and shadow atlases, then the normal, specular and
+// emission maps of the canvas item.
+#ifdef MATERIAL_TEXTURE_UNITS
+#ifndef DISABLE_LIGHTING
+#if MATERIAL_TEXTURE_UNITS + 3 > MAX_TEXTURE_UNITS
+#define DISABLE_LIGHTING
+#endif
+#endif
+#ifdef DISABLE_LIGHTING
+#define UNITS_0 (MATERIAL_TEXTURE_UNITS + 1)
+#else
+#define UNITS_0 (MATERIAL_TEXTURE_UNITS + 3)
+#endif
+#if UNITS_0 >= MAX_TEXTURE_UNITS
+#define NO_NORMAL_MAP_UNIT
+#endif
+#if UNITS_0 + 1 >= MAX_TEXTURE_UNITS
+#define NO_SPECULAR_MAP_UNIT
+#endif
+#if UNITS_0 + 2 >= MAX_TEXTURE_UNITS
+#define NO_EMISSION_MAP_UNIT
+#endif
+#endif // MATERIAL_TEXTURE_UNITS
+
 #define MAX_LIGHTS_PER_ITEM uint(16)
 
 #define M_PI 3.14159265359

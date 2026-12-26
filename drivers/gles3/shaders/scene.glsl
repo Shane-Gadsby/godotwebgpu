@@ -1159,7 +1159,7 @@ void main() {
 #define SUN_SHADOW_USED
 #endif
 
-/* texture unit usage, N is max_texture_unit-N
+/* texture unit usage, N is Config::renderer_texture_unit_end-N
 
 1-color correction // In tonemap_inc.glsl
 2-radiance
