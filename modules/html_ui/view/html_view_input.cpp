@@ -2748,13 +2748,36 @@ bool HtmlView::_access_key(const Ref<InputEventKey> &p_event) {
 	return true;
 }
 
+bool HtmlView::_key_shows_focus_ring(const Ref<InputEventKey> &p_event) const {
+	const Key kc = p_event->get_keycode();
+	if (p_event->is_ctrl_pressed() || p_event->is_alt_pressed() || p_event->is_meta_pressed() || kc == Key::CTRL || kc == Key::ALT || kc == Key::META) {
+		return false;
+	}
+	if (focus_visible_keys == FOCUS_VISIBLE_KEYS_ANY) {
+		return true;
+	}
+	switch (kc) { // not Space: it presses a button, but it is also the jump key of many a game
+		case Key::TAB:
+		case Key::UP:
+		case Key::DOWN:
+		case Key::LEFT:
+		case Key::RIGHT:
+		case Key::ENTER:
+		case Key::KP_ENTER:
+		case Key::ESCAPE:
+		case Key::HOME:
+		case Key::END:
+			return true;
+		default:
+			return false;
+	}
+}
+
 void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 	_update_if_pending(); // (not update_now(): a key press is no reason to run the whole pass again)
 	// Like Chrome: a key that is not a shortcut's (nothing held with Ctrl, Alt or Meta, nor one of them) is the keyboard in use, and what has
 	// the focus shows its ring from here on, however it got it. A Tab with nowhere to go (a page of one element) is such a key.
-	const Key pressed_key = p_event->get_keycode();
-	if (p_event->is_pressed() && !p_event->is_ctrl_pressed() && !p_event->is_alt_pressed() && !p_event->is_meta_pressed() &&
-			pressed_key != Key::CTRL && pressed_key != Key::ALT && pressed_key != Key::META) {
+	if (p_event->is_pressed() && _key_shows_focus_ring(p_event)) {
 		keyboard_modality = true;
 		_show_focus_ring();
 	}
@@ -2825,7 +2848,7 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 		}
 		if (kc == Key::SPACE && f != INVALID_NODE && !p_event->is_echo()) {
 			// A button or checkbox activates on space (we do it on key down: there is no separate "key held" state to show).
-			_activate(f, true);
+			_activate(f, _key_shows_focus_ring(p_event));
 			accept_event();
 			return;
 		}
@@ -3002,6 +3025,7 @@ bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
 	if (dir < 0) {
 		if (p_event->is_action_pressed("ui_accept") || _is_joy_accept(p_event)) {
 			if (_alive(focused)) {
+				_show_focus_ring(); // the pad's confirm says what it presses, as Enter does
 				if (HtmlUI::Widgets::pad_accept(*this, focused.id)) {
 					return true; // a splitter is grabbed, or let go
 				}

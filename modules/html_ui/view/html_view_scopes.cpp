@@ -898,7 +898,9 @@ bool HtmlView::_on_action(const StringName &p_action, bool p_pressed, bool p_ech
 		if (_hold_duration_of(shortcut_target) > 0.0f) {
 			return _hold_start(shortcut_target, p_action, false);
 		}
-		_activate(shortcut_target, p_event.is_valid() && p_event->is_class("InputEventKey"));
+		// With focus_visible_keys limited, a game's shortcut key is not the keyboard in use either.
+		const Ref<InputEventKey> pressed = p_event;
+		_activate(shortcut_target, pressed.is_valid() && (focus_visible_keys == FOCUS_VISIBLE_KEYS_ANY || _key_shows_focus_ring(pressed)));
 		return true;
 	}
 	return false;

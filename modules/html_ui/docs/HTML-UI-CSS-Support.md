@@ -89,7 +89,8 @@ fixed width, such as a table, which Chrome does through `text-align: -webkit-cen
 
 `:focus-visible` matches focus that came from the keyboard or a gamepad, and not a mouse click on a button, which is what
 you want for focus rings. As in Chrome, the next key after a click (not one held with Ctrl, Alt or Meta) shows the ring of
-the element that has the focus. A keyboard-focused control gets a default ring, the user agent's `:focus-visible { outline: 2px solid ... }`;
+the element that has the focus. A game that wants only navigation keys to do that sets `HtmlView.focus_visible_keys` to
+`FOCUS_VISIBLE_KEYS_NAVIGATION`. A keyboard-focused control gets a default ring, the user agent's `:focus-visible { outline: 2px solid ... }`;
 `outline: none` (or `outline: 0`) on it removes the ring, as in a browser, so give the control another focus look when you do.
 `:hover` follows the mouse and does nothing on a touch screen. `:visited` is accepted and never matches, as in a browser that
 hides history from pages.
