@@ -79,6 +79,8 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 	// Safe mode (gdscript_safe_mode.h): `safe_offset` is added to the opcode of every instruction that must go through
 	// the full check, which is all of them unless this generator can vouch for one.
 	int safe_offset = 0;
+	// Where the operands of a safe function are in `opcodes`, to be verified in `write_end()`.
+	LocalVector<int> safe_address_positions;
 	// Set by the compiler just before it writes a call by name or a named access it can vouch for. The next such
 	// instruction uses it up.
 	bool safe_next_proven = false;
@@ -417,6 +419,9 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 	}
 
 	void append(const Address &p_address) {
+		if (safe_offset) {
+			safe_address_positions.push_back(opcodes.size());
+		}
 		opcodes.push_back(address_of(p_address));
 	}
 
@@ -481,6 +486,10 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 	}
 
 public:
+	// How many members an instance must have for an operand of a safe function: 0 for a slot of its stack or a constant
+	// that exists, -1 for an address that names nothing.
+	static int safe_members_of_operand(int p_address, int p_stack_size, int p_constant_count);
+
 	virtual uint32_t add_parameter(const StringName &p_name, bool p_is_optional, const GDScriptDataType &p_type) override;
 	virtual uint32_t add_local(const StringName &p_name, const GDScriptDataType &p_type) override;
 	virtual uint32_t add_local_constant(const StringName &p_name, const Variant &p_constant) override;
