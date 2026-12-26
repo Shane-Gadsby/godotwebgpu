@@ -15,8 +15,6 @@ const SPHERES := {"mirror": [1.0, 0.0], "rough": [1.0, 0.6], "matte": [0.0, 1.0]
 
 # name -> what the viewport's world has. "background" is Environment.BG_*, or absent for no environment at all.
 const CASES := {
-	# First: how much of what a mirror reflects the Compatibility renderer's rough metal returns. It has none of Forward+'s
-	# multiple scattering compensation, so a rough metal is judged against Forward+'s times this share.
 	"sky": {"background": Environment.BG_SKY, "sky": true},
 	"color": {"background": Environment.BG_COLOR},
 	"color_energy": {"background": Environment.BG_COLOR, "energy": 1.7},
@@ -36,7 +34,6 @@ const CASES := {
 var out_dir := ""
 var reference_dir := ""
 var failures := 0
-var rough_share := 1.0
 
 
 func _ready() -> void:
@@ -173,13 +170,6 @@ func _case(case_name: String, case: Dictionary) -> void:
 	var reference: Image
 	if not reference_dir.is_empty():
 		reference = Image.load_from_file(reference_dir.path_join(case_name + ".png"))
-	if case_name == "sky":
-		rough_share = (Color8(0, _bytes(image, Vector2i(SIZE.x / 2, SIZE.y / 2)).y, 0).srgb_to_linear().g
-				/ Color8(0, _bytes(image, Vector2i(SIZE.x / 2 - 128, SIZE.y / 2)).y, 0).srgb_to_linear().g)
-		print("A rough metal returns %.3f of what a mirror does." % rough_share)
-		viewport.queue_free()
-		await _frames(2)
-		return
 	var i := 0
 	for kind in SPHERES:
 		var center := Vector2i(SIZE.x / 2 + (i - 1) * 128, SIZE.y / 2)
@@ -188,10 +178,6 @@ func _case(case_name: String, case: Dictionary) -> void:
 			print("%s %s: %s" % [case_name, kind, color])
 		else:
 			var expected := _bytes(reference, center)
-			if kind == "rough":
-				var linear := Color8(expected.x, expected.y, expected.z).srgb_to_linear() * rough_share
-				var scaled := Color(linear.r, linear.g, linear.b).linear_to_srgb()
-				expected = Vector3i(scaled.r8, scaled.g8, scaled.b8)
 			var difference := (color - expected).abs()
 			var passed := maxi(difference.x, maxi(difference.y, difference.z)) <= TOLERANCE
 			print("%s %s %s: %s, Forward+ %s" % ["ok  " if passed else "FAIL", case_name, kind, color, expected])
