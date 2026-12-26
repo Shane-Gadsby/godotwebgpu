@@ -2564,18 +2564,72 @@ class Builder {
 		}
 
 		// Outline / focus ring: deferred to the end of the stacking context.
-		emit_outline(p_id, b, *st);
+		emit_outline(p_id, b, *st, outline_ops.size());
 	}
 
+	// Chrome 159's ring is two strokes of this width with their middles 1px apart: a contrast one outside, then the outline's colour
+	// over it, so 2px of colour and 1px of white (near black in a dark scheme) show.
 	static constexpr float FOCUS_RING_WIDTH = 2.0f;
+	static constexpr float FOCUS_RING_RADIUS = 3.0f; // the ring's own corners (Chrome's stroke width), and the least an author's radius gives it
+	static constexpr float THEME_PART_RADIUS = 2.0f; // Chrome's theme: check box, push button, text field
+
+	// What Chrome's theme draws an unstyled control as, as far as an outline's shape goes. Its own corners are not in Chrome's computed
+	// style (a radio button's and a list box's are), so an outline there is square though the UA sheet rounds what is drawn.
+	enum ThemePart {
+		THEME_NONE, // no control, or one `appearance` or an author border took out of the theme
+		THEME_ROUNDED, // text fields, textarea, buttons, colour well, check box
+		THEME_RADIO,
+		THEME_SQUARE, // select, range, file input
+		THEME_SWITCH, // our extension (Chrome has no switch): a pill, followed like a radio button's circle
+		THEME_LIST_BOX, // keeps its computed radius
+	};
+
+	ThemePart theme_part(NodeId p_node, const ComputedStyle &p_style) const {
+		if (!dom || p_node == INVALID_NODE || p_style.appearance != 0 || !dom->is_alive(p_node)) {
+			return THEME_NONE;
+		}
+		const Node &n = dom->get(p_node);
+		if (n.type != NODE_ELEMENT || n.internal) {
+			return THEME_NONE;
+		}
+		if (n.tag == SNAME("button") || n.tag == SNAME("textarea")) {
+			return THEME_ROUNDED;
+		}
+		if (n.tag == SNAME("select")) {
+			const String *size = dom->get_attribute(p_node, SNAME("size"));
+			return dom->has_attribute(p_node, SNAME("multiple")) || (size && size->to_int() > 1) ? THEME_LIST_BOX : THEME_SQUARE;
+		}
+		if (n.tag != SNAME("input")) {
+			return THEME_NONE;
+		}
+		const String *attribute = dom->get_attribute(p_node, SNAME("type"));
+		const String type = attribute ? attribute->strip_edges().to_lower() : String();
+		if (type == "radio") {
+			return THEME_RADIO;
+		}
+		if (type == "range" || type == "file" || type == "image") {
+			return THEME_SQUARE;
+		}
+		if (type == "checkbox" && dom->has_attribute(p_node, SNAME("switch"))) {
+			return THEME_SWITCH;
+		}
+		return THEME_ROUNDED;
+	}
 
 	// The outline of a box, with the geometry of p_geometry (the box itself, or one line's fragment of an inline box). The default focus ring is
 	// the user agent sheet's `:focus-visible` outline, so `outline: none` (or 0) on a page removes it, as in a browser: nothing is painted here for
 	// a box with no outline.
-	void emit_outline(BoxId p_id, const Box &p_geometry, const ComputedStyle &p_style) {
+	// p_under_at is where in outline_ops the ring's contrast stroke goes: under the colour of every line of an inline box.
+	void emit_outline(BoxId p_id, const Box &p_geometry, const ComputedStyle &p_style, int p_under_at) {
 		const ComputedStyle *st = &p_style;
 		if (st->outline_style != BORDER_NONE && st->outline_width > 0.0f) {
-			const RoundedRect border = make_border_shape(p_geometry, *st);
+			RoundedRect border = make_border_shape(p_geometry, *st);
+			const ThemePart part = theme_part(p_geometry.node, *st);
+			if (!st->outline_author_radius && part != THEME_NONE && part != THEME_RADIO && part != THEME_SWITCH && part != THEME_LIST_BOX) {
+				for (int i = 0; i < 4; i++) {
+					border.radii[i] = Vector2(); // the theme's corners: not the style's, so Chrome's outline does not follow them
+				}
+			}
 			float width = st->outline_width;
 			float offset = st->outline_offset;
 			if (st->outline_auto) {
@@ -2597,7 +2651,37 @@ class Builder {
 				op.border_colors[i] = st->outline_color;
 				op.border_styles[i] = st->outline_style == BORDER_HIDDEN ? BORDER_SOLID : st->outline_style;
 			}
+			if (st->outline_auto) {
+				shape_focus_ring(op.shape, border, *st, part);
+				PaintOp under = op;
+				under.shape.rect = op.shape.rect.grow(1.0f);
+				for (int i = 0; i < 4; i++) {
+					under.border_colors[i] = st->scheme_dark ? Color::from_rgba8(16, 16, 16) : Color(1, 1, 1);
+				}
+				outline_ops.insert(p_under_at, under);
+			}
 			outline_ops.push_back(op);
+		}
+	}
+
+	// The corners of the ring's two strokes, as Chrome picks them (OutlinePainter's GetFocusRingCornerRadii): an author's radius grown
+	// by outline-offset, a native control's theme radius, or else 3px. Chrome strokes the middle of the band with that radius, so the
+	// outer edge is 1px more. r_shape is the outer edge of the colour stroke.
+	void shape_focus_ring(RoundedRect &r_shape, const RoundedRect &p_border, const ComputedStyle &p_style, ThemePart p_part) const {
+		const bool rounded_by_page = p_border.is_rounded() && (p_style.appearance == 2 || p_style.outline_author_radius || p_part == THEME_SWITCH);
+		const RoundedRect grown = rounded_by_page ? grow_shape(p_border, p_style.outline_offset) : RoundedRect();
+		float uniform = FOCUS_RING_RADIUS;
+		if (!rounded_by_page && !p_style.outline_author_border) {
+			if (p_part == THEME_ROUNDED) {
+				uniform = THEME_PART_RADIUS;
+			} else if (p_part == THEME_RADIO) {
+				uniform = MAX(p_border.rect.size.x, p_border.rect.size.y) * 0.5f;
+			}
+		}
+		const Vector2 half = r_shape.rect.size * 0.5f;
+		for (int i = 0; i < 4; i++) {
+			const Vector2 middle = rounded_by_page ? grown.radii[i].max(Vector2(uniform, uniform)) : Vector2(uniform, uniform);
+			r_shape.radii[i] = (middle + Vector2(1, 1)).min(half);
 		}
 	}
 
@@ -3456,12 +3540,13 @@ class Builder {
 			return;
 		}
 		// An outline (the focus ring of a link, most often) goes round each line the box is on.
+		const int under_at = outline_ops.size();
 		for (const InlineFragment &frag : b.inline_fragments) {
 			Box tmp;
 			tmp.border_rect = frag.border_rect;
 			tmp.border = b.border;
 			tmp.padding = b.padding;
-			emit_outline(p_id, tmp, *st);
+			emit_outline(p_id, tmp, *st, under_at);
 		}
 		const bool has_bg = st->background_color.a > 0.0f;
 		const bool has_layers = !st->background_layers.is_empty();
@@ -4317,7 +4402,8 @@ class Builder {
 			}
 		}
 		if (p_style.outline_style != BORDER_NONE && p_style.outline_width > 0.0f) {
-			r = r.merge(p_box.border_rect.grow(p_style.outline_width + MAX(p_style.outline_offset, 0.0f)));
+			const float reach = p_style.outline_auto ? FOCUS_RING_WIDTH : p_style.outline_width;
+			r = r.merge(p_box.border_rect.grow(reach + MAX(p_style.outline_offset, 0.0f)));
 		}
 		if (p_moved) {
 			// Something above it is transformed: what it covers in the element's coordinates is the bounds of the moved rect.

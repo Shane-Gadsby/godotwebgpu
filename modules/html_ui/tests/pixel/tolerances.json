@@ -5,9 +5,8 @@
   "mean": 1.5
  },
  "focus_outline_*": {
-  "channel": 40,
-  "off": 0.002,
-  "why": "task 1024: corners only, at most 0.17%: Chrome draws an author outline on a native control square, ours follows the control's UA border-radius. A ring 1px off is 0.3% or more"
+  "off": 0.001,
+  "why": "task 1029: tighter than the default on purpose. The ring is exact but for anti-aliased corners (0.08% at most), and a ring 1px off or square corners are 0.15% or more"
  },
  "sb_*": {
   "channel": 36,
