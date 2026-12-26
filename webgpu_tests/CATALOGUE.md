@@ -807,7 +807,8 @@ webgpu_tests/gl_canvas_cpu/run.sh [editor] [work dir]
 webgpu_tests/gl_shadows_2d/run.sh <webgl template zip> <work dir> [editor]
 
 # A contact-hardening 2D light compiles its shadow code only into the programs of what it shadows (task 905): counts the canvas
-# programs compiled on OpenGL 3. After a change to GLES3 canvas batching or specializations:
+# programs compiled on OpenGL 3. It also checks that the setting rendering/gl_compatibility/fixed_2d_contact_shadow_edge (task
+# 1003) compiles no contact code and draws as a PCF13 light does. After a change to GLES3 canvas batching or specializations:
 webgpu_tests/gl_contact_variants/run.sh [editor binary]
 
 # The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
