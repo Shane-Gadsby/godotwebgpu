@@ -1569,6 +1569,8 @@ page of them and of the kit passes `--html-check` at 1280x720 and 390x844.
   with `opacity`, `isolation`, a filter or a rounded clip, or a view with `-godot-material`) read black where nothing is drawn yet: put
   an opaque background on the context.
 - A backdrop or blend copies the whole render target, not the element's rectangle.
+- CSS shaders (`shader()`, `url(*.gdshader)`, `-godot-material`, `-godot-effect`) work. A shader that does not compile is reported by
+  the engine's own error, not by the view, and one with an `#include` is redrawn every frame as if it used `TIME` (all renderers).
 
 ## 11. Keeping this file true
 
