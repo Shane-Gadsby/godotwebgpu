@@ -7,6 +7,9 @@ extends Node
 const W := 640
 const H := 360
 const FRAMES := 6
+# A browser compiles a shader variant in the background and draws without the light until it has it: the first run that needs
+# one (contact shadows, tiled lights) was caught in that state with 6 frames (task 1013).
+const WEB_FRAMES := 40
 
 # Which of the fork's project settings a run uses. "legacy" is Godot's behavior before the fork's 2D lighting work (so the
 # stored references of those runs were rendered by an engine that predates it); "default" leaves every setting at the
@@ -165,7 +168,7 @@ func _run_all() -> void:
 		root = Node2D.new()
 		add_child(root)
 		var after = call(r[1], r[3])
-		for f in FRAMES:
+		for f in (WEB_FRAMES if is_web else FRAMES):
 			await get_tree().process_frame
 			if f == 2 and after is Callable:
 				after.call() # a change made to the scene once it has rendered a few frames
