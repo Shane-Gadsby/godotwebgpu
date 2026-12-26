@@ -2947,6 +2947,9 @@ void main() {
 		float a004 = min(r.x * r.x, exp2(-9.28 * ndotv)) * r.x + r.y;
 		vec2 env = vec2(-1.04, 1.04) * a004 + r.zw;
 		specular_light *= env.x * f0 + env.y * clamp(50.0 * f0.g, metallic, 1.0);
+		// Multiscattering, as in Forward+ (get_energy_compensation()): one bounce loses light between the facets of a
+		// rough surface. env.x + env.y is what one bounce keeps of a white surface (1.0 - 0.55 * roughness).
+		specular_light *= 1.0 + f0 * (1.0 / (env.x + env.y) - 1.0);
 #endif
 	}
 #endif // !AMBIENT_LIGHT_DISABLED

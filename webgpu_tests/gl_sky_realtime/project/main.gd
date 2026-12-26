@@ -3,7 +3,7 @@
 ## plain=1 uses a sky that does not read TIME, mode=0..3 is Sky.process_mode, hq=1 sets fast_filter_high_quality,
 ## size=N the radiance size. window.__ready is set once the sky has been drawn.
 ## Natively it saves pictures of a stopped sky to the folder after "--"; with a second folder (Forward+'s pictures) it
-## checks that the real-time radiance map reflects about as the fully sampled one does.
+## checks that the real-time radiance map reflects about as the fully sampled one does, and as brightly as in Forward+.
 extends Node3D
 
 const SIZE := Vector2i(960, 540)
@@ -12,6 +12,8 @@ const HQ := "rendering/reflections/sky_reflections/fast_filter_high_quality"
 const RADIANCE := {128: Sky.RADIANCE_SIZE_128, 256: Sky.RADIANCE_SIZE_256, 512: Sky.RADIANCE_SIZE_512}
 # Largest mean difference of a sphere from the fully sampled picture, in 8-bit steps.
 const TOLERANCE := 3.0
+# Largest amount a sphere's mean brightness may differ from Forward+'s, in 8-bit steps.
+const BRIGHTNESS_TOLERANCE := 6.0
 
 const SKY_CODE := """shader_type sky;
 uniform float speed = 1.0;
@@ -129,10 +131,20 @@ func _pictures() -> void:
 				line += ", Forward+ %.2f from fast, %.2f from fully sampled" % [
 						_difference(images["realtime"], forward, _spheres[i]), _difference(images["realtime_hq"], forward, _spheres[i])]
 			var ok := fast <= TOLERANCE
+			if forward:
+				var darker := _brightness(forward, _spheres[i]) - _brightness(images["realtime"], _spheres[i])
+				line += ", %.2f darker than Forward+" % darker
+				ok = ok and absf(darker) <= BRIGHTNESS_TOLERANCE
 			failures += 0 if ok else 1
 			print(("PASS " if ok else "FAIL ") + line)
 		print("gl_sky_realtime pictures: %s" % ("passed" if failures == 0 else "%d FAILED" % failures))
 	get_tree().quit(1 if failures else 0)
+
+
+## Mean of the three channels over the inner disk of a sphere, in 8-bit steps.
+func _brightness(image: Image, sphere: MeshInstance3D) -> float:
+	var black := Image.create_empty(image.get_width(), image.get_height(), false, image.get_format())
+	return _difference(image, black, sphere)
 
 
 ## Mean absolute difference over the inner disk of a sphere, in 8-bit steps.
