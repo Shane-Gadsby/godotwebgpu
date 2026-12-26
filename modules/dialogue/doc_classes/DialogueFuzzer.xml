@@ -24,13 +24,16 @@
 		[/codeblock]
 		A condition is only judged when the fuzzer read it at least 8 times. A node that another file jumps into is not reached when its file is fuzzed alone: give the fuzzer both files.
 		A run is seeded, so the same [member seed] on the same file gives the same report (an expression that calls [code]randi()[/code] is not seeded).
-		[codeblock]
+		[codeblocks]
+		[gdscript]
 		var fuzzer := DialogueFuzzer.new()
 		fuzzer.runs = 300
 		var report := fuzzer.fuzz([load("res://dialogue/marra.talk")])
 		print(fuzzer.get_text())
-		[/codeblock]
+		[/gdscript]
+		[/codeblocks]
 		From the command line: [code]godot --headless --dialogue-check --fuzz 300[/code]. The Dialogue editor has a Coverage tab, and tints the graph.
+		[b]Note:[/b] Only in the editor build: an export template does not have this class, to keep it out of a web game's download, and a script that names it does not run in an exported game.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -64,7 +67,7 @@
 		<method name="get_report" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				The report [method fuzz] returned.
+				Returns the report [method fuzz] or [method fuzz_files] returned last: a [Dictionary] with the findings, the coverage and the counts of the runs. Empty before the first run.
 			</description>
 		</method>
 		<method name="get_text" qualifiers="const">

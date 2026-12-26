@@ -36,7 +36,7 @@ func _add(action: String, events: Array) -> void:
 		InputMap.action_add_event(action, e)
 
 func _initialize() -> void:
-	HtmlView.ensure_input_actions()
+	HtmlUI.ensure_input_actions()
 	_add("jump", [_key(KEY_SPACE), _button(JOY_BUTTON_A)])
 	_add("sprint", [_key(KEY_SHIFT), _button(JOY_BUTTON_LEFT_STICK)])
 	_add("fire", [_mouse(MOUSE_BUTTON_LEFT), _axis(JOY_AXIS_TRIGGER_RIGHT, 1.0)])
@@ -90,7 +90,7 @@ func _run() -> void:
 			old_value = ProjectSettings.get_setting(setting.get_string(1))
 			ProjectSettings.set_setting(setting.get_string(1), int(setting.get_string(2)))
 		var view: Control = ClassDB.instantiate("HtmlView")
-		view.set("content_minimum_size", false)
+		view.set("fit_content", false)
 		root.add_child(view)
 		view.position = Vector2.ZERO
 		view.size = Vector2(SIZE)

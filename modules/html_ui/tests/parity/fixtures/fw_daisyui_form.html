@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>fw_daisyui_form</title>
+<link rel="stylesheet" href="frameworks/daisyui.css">
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+*,*::before,*::after{font-family:Parity !important}
+</style>
+</head>
+<body>
+<form class="mx-auto flex max-w-md flex-col gap-3 p-6">
+<label class="form-control w-full"><span class="label-text">Name</span><input type="text" placeholder="Jane" class="input input-bordered w-full"></label>
+<div class="grid grid-cols-2 gap-3"><select class="select select-bordered"><option>One</option><option>Two</option></select><input type="email" class="input input-bordered"></div>
+<textarea class="textarea textarea-bordered h-24"></textarea>
+<label class="label cursor-pointer justify-start gap-2"><input type="checkbox" class="checkbox checkbox-primary"><span class="label-text">Subscribe</span></label>
+<div class="flex items-center gap-3"><input type="radio" name="r" class="radio" checked><input type="checkbox" class="toggle"><input type="range" min="0" max="100" value="40" class="range range-xs w-40"></div>
+<button class="btn btn-primary">Send</button>
+</form>
+</body>
+</html>

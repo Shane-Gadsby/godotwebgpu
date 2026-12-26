@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_will_change</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.h{width:700px;height:30px;margin:6px 10px}
+.h>div{position:absolute;right:0;top:0;width:20px;height:10px;background:#00f}
+#w1{will-change:transform}
+#w2{will-change:opacity}
+#w3{will-change:color}
+#w4{will-change:contain}
+#w5{will-change:filter,opacity}
+#w6{will-change:scroll-position}
+#w7{will-change:auto}
+#w8{will-change:translate}
+#w9{will-change:position}
+#w10{will-change:none;}
+#w11{will-change:perspective}
+#w12{will-change:transform-style}
+#w13{will-change:backdrop-filter}
+#w14{will-change:clip-path}
+#w15{will-change:foo,bar}
+#w16{will-change:TRANSFORM}
+#w17{will-change:opacity;will-change:transform,auto}
+#w18{will-change:-webkit-transform}
+</style>
+</head>
+<body>
+<div class="h" id="w1"><div id="c1"></div></div>
+<div class="h" id="w2"><div id="c2"></div></div>
+<div class="h" id="w3"><div id="c3"></div></div>
+<div class="h" id="w4"><div id="c4"></div></div>
+<div class="h" id="w5"><div id="c5"></div></div>
+<div class="h" id="w6"><div id="c6"></div></div>
+<div class="h" id="w7"><div id="c7"></div></div>
+<div class="h" id="w8"><div id="c8"></div></div>
+<div class="h" id="w9"><div id="c9"></div></div>
+<div class="h" id="w10"><div id="c10"></div></div>
+<div class="h" id="w11"><div id="c11"></div></div>
+<div class="h" id="w12"><div id="c12"></div></div>
+<div class="h" id="w13"><div id="c13"></div></div>
+<div class="h" id="w14"><div id="c14"></div></div>
+<div class="h" id="w15"><div id="c15"></div></div>
+<div class="h" id="w16"><div id="c16"></div></div>
+<div class="h" id="w17"><div id="c17"></div></div>
+<div class="h" id="w18"><div id="c18"></div></div>
+</body>
+</html>

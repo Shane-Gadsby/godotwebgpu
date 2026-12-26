@@ -18,7 +18,7 @@ func _initialize() -> void:
 	for i in 100000:
 		rows.append({"id": i, "name": "Row %d" % i, "hp": 10 + (i * 7) % 90, "tag": "t%d" % i})
 	view = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	root.add_child(view)
 	view.position = Vector2.ZERO
 	view.size = Vector2(SIZE)
@@ -32,7 +32,7 @@ func _process(_delta: float) -> bool:
 	frame += 1
 	if frame < 30:
 		return false # a second of the first screen
-	var y: float = list.call("get_scroll_position").y
+	var y: float = list.call("get_scroll_offset").y
 	var f := frame - 30
 	if f < 60:
 		list.call("scroll_to", Vector2(0, y + 14))

@@ -74,6 +74,8 @@ struct BindDep {
 // announced (HtmlView.notify_changed(), an observed Object's `changed` signal, a form event, or a for-row whose item changed),
 // or every frame in poll mode. Results are compared with the last one and the DOM is written only on a difference. All of
 // it runs in flush(), before style, so one frame does one style and layout pass however many bindings changed.
+class ModelHistory;
+
 class ViewBindings {
 public:
 	struct Stats {
@@ -242,6 +244,8 @@ private:
 	Variant sample_model;
 	bool sample_loaded = false;
 	bool flushing = false;
+	ModelHistory *history = nullptr; // the model history (task 664), made when something asks for it; null while nobody looks
+	void _record_run(HtmlView &p_view, Binding &p_binding, const Variant &p_before, bool p_had_before, const Variant &p_after, bool p_wrote);
 	int own_writes = 0; // step_rolls(), step_lists() and after_layout() are running
 	bool settled_warned = false;
 	HtmlBindProxy *proxy = nullptr;
@@ -394,6 +398,18 @@ public:
 	// Runs every dirty binding. Called at the start of HtmlView::_update().
 	void flush(HtmlView &p_view);
 	// Per frame: poll mode marks every binding for comparison.
+	// Whether the per-frame work of the bindings (tick, step_lists, step_rolls, after_layout) would do anything.
+	bool needs_tick() const {
+		if (!slides.is_empty() || !leavings.is_empty() || !rolls.is_empty() || has_pending()) {
+			return true;
+		}
+#ifdef DEBUG_ENABLED
+		if (unnotified_check_on && live_count > 0) {
+			return true; // the debug check samples the bindings for changes nobody told the view about
+		}
+#endif
+		return poll && live_count > 0;
+	}
 	void tick(HtmlView &p_view);
 	// Numbers that count to their new value (bind:roll).
 	void step_rolls(HtmlView &p_view, double p_delta);
@@ -428,6 +444,10 @@ public:
 	void report_attribute_error(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_message);
 	// Whether the text node p_node (p_attr empty) or the attribute p_attr of the element p_node is written by `{{ }}`.
 	bool is_interpolated(NodeId p_node, const StringName &p_attr) const;
+
+	// The model history (task 664, view/html_model_history.h): null until something asks for it (make = true).
+	ModelHistory *get_history(bool p_make = false);
+	bool is_history_on() const;
 
 	~ViewBindings();
 };

@@ -58,7 +58,7 @@ bool is_block_display(const ComputedStyle *p_style) {
 // The caret offset (in the box's text) a point p_local_x into a fragment is at.
 int32_t offset_in_fragment(const TextFragment &p_fragment, const Rect2 &p_view_rect, const Vector2 &p_point) {
 	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
-	if (ts && p_fragment.shaped.is_valid() && p_fragment.flow == 0 && !p_fragment.combined && p_fragment.inset == 0.0f) {
+	if (ts && p_fragment.shaped.is_valid() && p_fragment.flow == 0 && !p_fragment.combined && p_fragment.inset() == 0.0f) {
 		const Vector2i range = ts->shaped_text_get_range(p_fragment.shaped);
 		const int64_t base = range.x - p_fragment.text_start;
 		const float x = CLAMP(p_point.x - p_view_rect.position.x, 0.0f, p_view_rect.size.x);
@@ -569,7 +569,7 @@ void TouchSelection::_drag_to(HtmlView &p_view, const Vector2 &p_finger) {
 // Touches
 
 bool TouchSelection::_tap_to_clear_ok(HtmlView &p_view, const Vector2 &p_pos, double p_time) const {
-	return p_pos.distance_to(pending_pos) <= interaction_setting("html_ui/gestures/touch_slop", 8.0f) && p_time - pending_time < interaction_setting("html_ui/gestures/long_press_time", 0.5f);
+	return p_pos.distance_to(pending_pos) <= interaction_setting("html_ui/gestures/touch_slop", 8.0f) && p_time - pending_time < interaction_setting("html_ui/gestures/long_press_time", 500.0f) / 1000.0;
 }
 
 void TouchSelection::_perform_bar(HtmlView &p_view, int p_button) {

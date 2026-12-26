@@ -19,6 +19,10 @@ const Engine = (function () {
 	let gluePromise = null;
 	let glueUrl = '';
 	let rendererChoice = null;
+	// Why the previous load of this page asked for WebGL 2 (WebGPU was lost), once read.
+	let lostReason = null;
+	// The sessionStorage name under which a lost WebGPU device asks the next load for WebGL 2.
+	const lostKey = () => `godot-webgpu-lost:${window.location.pathname}`;
 
 	/**
 	 * @classdesc The ``Engine`` class provides methods for loading and starting exported projects on the Web. For default export
@@ -34,6 +38,7 @@ const Engine = (function () {
 	function Engine(initConfig) { // eslint-disable-line no-shadow
 		this.config = new InternalConfig(initConfig);
 		this.rtenv = null;
+		this.shaderExtrasLoad = null;
 	}
 
 	/**
@@ -112,10 +117,18 @@ const Engine = (function () {
 					// This caused a regression with the Mono build (which uses an older emscripten version).
 					// Make sure to test that when refactoring.
 					return new Promise(function (resolve, reject) {
-						// The WebGL 2 build of a fallback export brings its own glue, which replaces `Godot`.
-						Promise.all([promise, Engine.loadGlue(me.config.glueScript)]).then(function (results) {
+						// Each build of a fallback export brings its own glue, which defines `Godot`.
+						Promise.all([promise, Engine.loadGlue(Engine.glueFor(me.config))]).then(function (results) {
 							const response = results[0];
 							const cloned = new Response(response.clone().body, { 'headers': [['content-type', 'application/wasm']] });
+							if (me.config.renderingDriver !== 'webgpu') {
+								const probe = Engine.probeWebGL2(me.config.powerPreference);
+								me.config.softwareWebGL = probe['software'];
+								if (probe['software']) {
+									// eslint-disable-next-line no-console
+									console.info(`[Godot] WebGL 2 is drawn on the CPU (${probe['renderer']}): the "web_software_gl" feature tag is set.`);
+								}
+							}
 							Godot(me.config.getModuleConfig(loadPath, cloned)).then(function (module) {
 								const paths = me.config.persistentPaths;
 								module['initFS'](paths).then(function (err) {
@@ -206,20 +219,48 @@ const Engine = (function () {
 					config.rendererReason = 'forced by ?godot_renderer=webgpu';
 					return Promise.resolve();
 				}
+				// A lost device reloaded the page to get here: this one load runs WebGL 2.
+				const lost = Engine.takeDeviceLoss();
+				if (lost) {
+					Engine.useWebGL(config, `WebGPU was lost (${lost}), so the page was reloaded once`);
+					return Promise.resolve();
+				}
 				if (!rendererChoice) {
-					rendererChoice = Engine.probeWebGPU();
+					rendererChoice = Engine.probeWebGPU(config.powerPreference);
 				}
 				return rendererChoice.then(function (probe) {
 					if (config.rendererChosen) {
-						return;
+						return undefined;
 					}
-					if (probe['ok']) {
-						// Said once the device exists: creating it can still fail (see startGame).
+					if (!probe['ok']) {
+						Engine.useWebGL(config, probe['reason']);
+						return undefined;
+					}
+					// Said once the device exists: creating it can still fail (see startGame).
+					const keep = () => {
 						config.rendererChosen = true;
 						config.rendererReason = probe['reason'];
-					} else {
-						Engine.useWebGL(config, probe['reason']);
+					};
+					if (typeof (config.onChooseRenderer) !== 'function') {
+						keep();
+						return undefined;
 					}
+					// The project may still prefer WebGL 2 for this machine.
+					return new Promise(function (resolve) {
+						resolve(config.onChooseRenderer(probe['adapter']));
+					}).then(function (answer) {
+						if (config.rendererChosen) {
+							return;
+						}
+						if (answer === 'webgl') {
+							Engine.useWebGL(config, 'onChooseRenderer chose it');
+						} else {
+							keep();
+						}
+					}, function (err) {
+						console.warn(`Godot: onChooseRenderer failed (${err}); keeping WebGPU.`); // eslint-disable-line no-console
+						keep();
+					});
 				});
 			},
 
@@ -235,7 +276,7 @@ const Engine = (function () {
 			 * can run: the WebGL 2 build of the engine instead of the WebGPU one, and no shader packs.
 			 *
 			 * The files are the engine (``<executable>.wasm``), the main pack, the baked shader pack
-			 * (:js:attr:`shaderPack`), the shader extras (:js:attr:`shaderExtras`, at low priority) and
+			 * (:js:attr:`shaderPack`) and
 			 * the one texture pack of :js:attr:`texturePacks` this browser will load, chosen from the
 			 * WebGPU adapter's features (the device the engine creates later enables every compression
 			 * family its adapter has, so the choice is the same).
@@ -286,17 +327,15 @@ const Engine = (function () {
 						}), wasm),
 						settle(preloader.fetchFile(pack, sizes[pack]), pack),
 					];
-					if (config.glueScript) {
-						pending.push(settle(Engine.loadGlue(config.glueScript), config.glueScript));
+					const glue = Engine.glueFor(config);
+					if (glue) {
+						pending.push(settle(Engine.loadGlue(glue), glue));
 					}
 					if (config.shaderPack) {
 						pending.push(settle(preloader.fetchFile(config.shaderPack, sizes[config.shaderPack]), config.shaderPack));
 					}
-					if (config.shaderExtras) {
-						pending.push(settle(preloader.fetchFile(config.shaderExtras, sizes[config.shaderExtras], true), config.shaderExtras));
-					}
 					if (config.texturePacks) {
-						pending.push(Engine.chooseTexturePack(config.texturePacks, config.renderingDriver).then(function (texturePack) {
+						pending.push(Engine.chooseTexturePack(config.texturePacks, config.renderingDriver, config.powerPreference).then(function (texturePack) {
 							return texturePack ? settle(preloader.fetchFile(texturePack, sizes[texturePack]), texturePack) : true;
 						}));
 					}
@@ -347,6 +386,7 @@ const Engine = (function () {
 					try {
 						config = me.config.getGodotConfig(function () {
 							me.rtenv = null;
+							me.shaderExtrasLoad = null;
 							if (startupSettle) {
 								startupSettle.reject(new Error('The engine quit before it finished starting'));
 								startupSettle = null;
@@ -355,6 +395,13 @@ const Engine = (function () {
 					} catch (e) {
 						return Promise.reject(e);
 					}
+
+					// The first shader that lives in the export's deferred extras starts their download.
+					config['onShaderExtrasRequest'] = function () {
+						if (me.config.shaderExtras && !me.shaderExtrasLoad) {
+							me.loadShaderExtras(me.config.shaderExtras);
+						}
+					};
 
 					const userStartupProgress = config['onStartupProgress'];
 					config['onStartupProgress'] = function (name, durationMs) {
@@ -440,7 +487,7 @@ const Engine = (function () {
 
 				// A fallback export settles WebGPU or WebGL 2 first (see chooseRenderer).
 				return me.chooseRenderer().then(function () {
-					if (me.config.webglFallback && me.config.renderingDriver !== 'webgpu' && !Features.isWebGLAvailable(2)) {
+					if (me.config.webglFallback && me.config.renderingDriver !== 'webgpu' && !Features.probeWebGL2(me.config.powerPreference)['available']) {
 						return Promise.reject(new Error('Neither WebGPU nor WebGL 2 can run in this browser.\nTry a recent version of Chrome, Edge or Firefox, with hardware acceleration on.'));
 					}
 					// If WebGPU rendering is requested, pre-initialize a GPUDevice
@@ -450,18 +497,23 @@ const Engine = (function () {
 					// into the engine WASM — no separate translator module needed.
 					let webgpuReady = Promise.resolve();
 					if (me.config.renderingDriver === 'webgpu' && !me.config.preinitializedWebGPUDevice) {
-						webgpuReady = Engine.requestWebGPUDevice().then(function (device) {
+						webgpuReady = Engine.requestWebGPUDevice(Engine.adapterOptions(me.config.powerPreference)).then(function (device) {
 							me.config.preinitializedWebGPUDevice = device;
 							// requestWebGPUDevice() already logs device loss to the
 							// console unconditionally (see its own device.lost handler
-							// below) — this additionally notifies the embedder so a
-							// custom HTML shell can show recovery UI (there's no way
-							// for the engine itself to recover a lost GPU device).
-							if (typeof (me.config.onWebGPUDeviceLost) === 'function') {
-								device.lost.then(function (info) {
-									me.config.onWebGPUDeviceLost(info.reason || 'unknown', info.message || '');
-								});
-							}
+							// below). The engine cannot recover a lost GPU device: the
+							// embedder is told, and a fallback export then reloads into
+							// its WebGL 2 build unless the callback returns false.
+							device.lost.then(function (info) {
+								let answer;
+								if (typeof (me.config.onWebGPUDeviceLost) === 'function') {
+									answer = me.config.onWebGPUDeviceLost(info.reason || 'unknown', info.message || '');
+								}
+								// "destroyed" is the page's own doing, at shutdown.
+								if (answer !== false && info.reason !== 'destroyed') {
+									Engine.reloadIntoWebGL(me.config, info.message || info.reason || 'unknown reason');
+								}
+							});
 						}, function (err) {
 							// A fallback export runs its WebGL 2 build when the device cannot be created.
 							if (me.config.webglFallback) {
@@ -474,7 +526,7 @@ const Engine = (function () {
 					// A threaded build may render from a worker (the "Separate" rendering thread
 					// model), which needs WebGPU in workers; find out in parallel with the device.
 					if (me.config.renderingDriver === 'webgpu' && window['crossOriginIsolated']) {
-						webgpuReady = Promise.all([webgpuReady, Engine.probeWebGPUWorker().then(function (capable) {
+						webgpuReady = Promise.all([webgpuReady, Engine.probeWebGPUWorker(me.config.powerPreference).then(function (capable) {
 							me.config.webgpuWorkerCapable = capable;
 						})]);
 					}
@@ -496,20 +548,14 @@ const Engine = (function () {
 						}
 						// Only the texture pack this device samples, under the one name the
 						// engine mounts beside the main pack (ProjectSettings::_setup).
-						const texturePack = Engine.pickTexturePack(me.config.texturePacks, me.config.preinitializedWebGPUDevice);
+						const texturePack = Engine.pickTexturePack(me.config.texturePacks, me.config.preinitializedWebGPUDevice, me.config.powerPreference);
 						if (texturePack) {
 							pending.push(me.preloadFile(texturePack, `${pack.replace(/\.pck$/, '')}.textures.pck`));
 						}
 						return Promise.all(pending).then(function () {
 							const started = me.start.apply(me);
-							// Not waited on. Everything startup needs has been downloaded by
-							// now, so the extras compete with nothing; and the engine yields to
-							// the browser between startup steps, so they can still arrive in
-							// time for a first frame that turns on a feature the export could
-							// not see (TASKS.md §2.27).
-							if (me.config.shaderExtras) {
-								me.loadShaderExtras(me.config.shaderExtras);
-							}
+							// The shader extras are not fetched here: the engine asks for them
+							// (onShaderExtrasRequest, below) the first time a shader in them is used.
 							return started;
 						});
 					});
@@ -518,15 +564,20 @@ const Engine = (function () {
 
 			/**
 			 * Fetch the export's shader cache extras in the background and hand them to the
-			 * engine, which reads them on its next shader cache miss. ``startGame`` calls this
-			 * as the engine starts, when the export produced extras. The engine must be
-			 * initialized.
+			 * engine, which reads them on its next shader cache miss. The engine calls this itself
+			 * (through ``onShaderExtrasRequest``) the first time a shader the export deferred to the
+			 * extras is asked for, so a game that never draws one never downloads them; a shell
+			 * may call it earlier to warm them up. It fetches once per instance: a second call
+			 * returns the first call's promise. The engine must be initialized.
 			 *
 			 * @param {string} url The extras file (``<name>.shaders_extra.bin``).
 			 * @return {!Promise} Resolves when the extras are in place, or could not be loaded.
 			 */
 			loadShaderExtras: function (url) {
 				const me = this;
+				if (me.shaderExtrasLoad) {
+					return me.shaderExtrasLoad;
+				}
 				function download() {
 					// Low priority where the browser supports it, so the extras never compete
 					// with what the game itself is loading.
@@ -541,7 +592,7 @@ const Engine = (function () {
 				// A prefetch() may have it already, or under way; if that download fails, fetch it here.
 				const prefetched = preloader.takeDownload(url);
 				const buffered = prefetched ? prefetched.catch(download) : download();
-				return buffered.then(function (buffer) {
+				me.shaderExtrasLoad = buffered.then(function (buffer) {
 					if (!me.rtenv) {
 						return; // The game quit meanwhile.
 					}
@@ -552,7 +603,12 @@ const Engine = (function () {
 				}).catch(function (err) {
 					// eslint-disable-next-line no-console
 					console.warn(`Godot: the shader extras could not be loaded (${err}); the shaders they hold will compile when first used.`);
+					// An empty archive, so the engine stops waiting for them (ShaderRD::enable_group_when_available()).
+					if (me.rtenv) {
+						me.rtenv['copyToFS']('/godot_shader_cache_extras.bin', new Uint8Array([71, 68, 83, 88, 1, 0, 0, 0, 0, 0, 0, 0]).buffer);
+					}
 				});
+				return me.shaderExtrasLoad;
 			},
 
 			/**
@@ -656,13 +712,15 @@ const Engine = (function () {
 	 * it does not count.
 	 *
 	 * @ignore
-	 * @return {!Promise<!Object>} ``{ok: boolean, reason: string}``, never rejects.
+	 * @param {string=} powerPreference See :js:attr:`powerPreference`.
+	 * @return {!Promise<!Object>} ``{ok: boolean, reason: string}``, plus ``adapter`` (what
+	 *     :js:attr:`onChooseRenderer` is given) when ``ok``. Never rejects.
 	 */
-	Engine.probeWebGPU = function () {
+	Engine.probeWebGPU = function (powerPreference) {
 		if (typeof navigator === 'undefined' || !navigator.gpu) {
 			return Promise.resolve({ 'ok': false, 'reason': 'this browser has no WebGPU (navigator.gpu is missing)' });
 		}
-		return navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).then(function (adapter) {
+		return navigator.gpu.requestAdapter(Engine.adapterOptions(powerPreference)).then(function (adapter) {
 			if (!adapter) {
 				return { 'ok': false, 'reason': 'WebGPU found no adapter' };
 			}
@@ -679,10 +737,80 @@ const Engine = (function () {
 					return { 'ok': false, 'reason': `the WebGPU adapter's ${key} is ${limits[key]}, the engine needs ${needs[key]}` };
 				}
 			}
-			return { 'ok': true, 'reason': `a WebGPU hardware adapter was found (${name})` };
+			return {
+				'ok': true,
+				'reason': `a WebGPU hardware adapter was found (${name})`,
+				'adapter': {
+					'vendor': info['vendor'] || '',
+					'architecture': info['architecture'] || '',
+					'device': info['device'] || '',
+					'description': info['description'] || '',
+					'features': Array.from(adapter.features || []),
+					'limits': limits,
+				},
+			};
 		}, function (err) {
 			return { 'ok': false, 'reason': `requesting a WebGPU adapter failed (${err})` };
 		});
+	};
+
+	/**
+	 * The ``GPURequestAdapterOptions`` for a :js:attr:`powerPreference`.
+	 *
+	 * @ignore
+	 * @param {string=} powerPreference ``'high-performance'`` (also when missing), ``'low-power'`` or ``'default'``.
+	 * @return {!GPURequestAdapterOptions}
+	 */
+	Engine.adapterOptions = function (powerPreference) {
+		if (powerPreference === 'default') {
+			return /** @type {!GPURequestAdapterOptions} */ ({});
+		}
+		return /** @type {!GPURequestAdapterOptions} */ ({ powerPreference: powerPreference || 'high-performance' });
+	};
+
+	Engine.probeWebGL2 = Features.probeWebGL2;
+
+	/**
+	 * Reload the page once into the WebGL 2 build, after a fallback export lost its WebGPU device.
+	 * The next load reads why from ``sessionStorage`` and forgets it, so a later reload tries
+	 * WebGPU again; where the storage is unavailable the page is left as it is.
+	 *
+	 * @ignore
+	 * @param {?} config The instance's configuration.
+	 * @param {string} reason What the browser said.
+	 */
+	Engine.reloadIntoWebGL = function (config, reason) {
+		if (!config.webglFallback || Engine.forcedRenderer() === 'webgpu') {
+			return;
+		}
+		try {
+			window.sessionStorage.setItem(lostKey(), reason);
+		} catch (e) {
+			return;
+		}
+		console.warn('[Godot] WebGPU was lost: reloading the page with WebGL 2.'); // eslint-disable-line no-console
+		// A moment for saved files to reach IndexedDB.
+		window.setTimeout(function () {
+			window.location.reload();
+		}, 1000);
+	};
+
+	/**
+	 * Why this load must run WebGL 2 (see :js:meth:`reloadIntoWebGL`), or an empty string.
+	 *
+	 * @ignore
+	 * @return {string}
+	 */
+	Engine.takeDeviceLoss = function () {
+		if (lostReason === null) {
+			try {
+				lostReason = window.sessionStorage.getItem(lostKey()) || '';
+				window.sessionStorage.removeItem(lostKey());
+			} catch (e) {
+				lostReason = '';
+			}
+		}
+		return /** @type {string} */ (lostReason);
 	};
 
 	/**
@@ -755,49 +883,73 @@ const Engine = (function () {
 	};
 
 	/**
+	 * The script that defines `Godot` for the build this configuration runs, when `<executable>.js` does not.
+	 *
+	 * @ignore
+	 * @param {!InternalConfig} config
+	 * @return {?string}
+	 */
+	Engine.glueFor = function (config) {
+		if (config.glueScript) {
+			return config.glueScript;
+		}
+		const fallback = config.webglFallback;
+		return (fallback && config.renderingDriver === 'webgpu' && fallback['webgpuGlue']) || null;
+	};
+
+	/**
 	 * Choose which of an export's per-family texture packs this device should load.
 	 *
 	 * Mirrors the engine's own choice (ResourceFormatImporter picks the first
-	 * variant the device supports, and the importer lists BC before ETC2/ASTC),
-	 * so BC wins when the device samples both. A device that samples neither gets
-	 * BC, which the engine decompresses on the CPU.
+	 * variant the device supports, and the importer lists BC before ETC2/ASTC).
+	 *
+	 * The pack that leaves the engine the fewest bytes to decompress on the CPU wins, counted from
+	 * ``texturePacks.bytes``, what the export says each format in the packs would take decompressed: a
+	 * device with S3TC but no BPTC gets the ETC2/ASTC pack when it can sample that one and the game has
+	 * enough high quality textures. BC wins a tie, and a device that samples no family at all gets BC.
+	 * Without ``bytes``, BC wins unless the device has no S3TC and samples ETC2 or ASTC.
 	 *
 	 * Before the engine starts, pass the ``GPUAdapter`` instead: the device the engine creates
 	 * enables every compression family its adapter has, so the choice is the same.
 	 *
-	 * @param {?Object} texturePacks ``{bc, etc2_astc}`` file names, from the export (:js:attr:`texturePacks`).
+	 * @param {?Object} texturePacks ``{bc, etc2_astc, bytes}``, from the export (:js:attr:`texturePacks`).
 	 * @param {?(!GPUDevice|!GPUAdapter)} device The WebGPU device or adapter, or null under WebGL.
+	 * @param {string=} powerPreference See :js:attr:`powerPreference` (which GPU is asked under WebGL).
 	 * @return {?string} The pack to fetch, or null when the export has none.
 	 *
 	 * @function Engine.pickTexturePack
 	 */
-	Engine.pickTexturePack = function (texturePacks, device) {
+	Engine.pickTexturePack = function (texturePacks, device, powerPreference) {
 		if (!texturePacks) {
 			return null;
 		}
-		let bc = false;
-		let mobile = false;
+		const has = {};
 		if (device) {
-			bc = device.features.has('texture-compression-bc');
-			mobile = device.features.has('texture-compression-etc2') || device.features.has('texture-compression-astc');
-		} else if (typeof document !== 'undefined') {
-			// WebGL (Compatibility renderer): ask a throwaway context.
-			try {
-				const canvas = /** @type {!HTMLCanvasElement} */ (document.createElement('canvas'));
-				const gl = /** @type {?WebGL2RenderingContext} */ (canvas.getContext('webgl2'));
-				if (gl) {
-					bc = !!gl.getExtension('WEBGL_compressed_texture_s3tc');
-					mobile = !!(gl.getExtension('WEBGL_compressed_texture_etc') || gl.getExtension('WEBGL_compressed_texture_astc'));
-					const lose = /** @type {?WEBGL_lose_context} */ (gl.getExtension('WEBGL_lose_context'));
-					if (lose) {
-						lose.loseContext();
-					}
-				}
-			} catch (e) {
-				// Fall through to BC.
-			}
+			const bc = device.features.has('texture-compression-bc');
+			has['s3tc'] = bc;
+			has['bptc'] = bc;
+			has['etc2'] = device.features.has('texture-compression-etc2');
+			has['astc'] = device.features.has('texture-compression-astc');
+			// WebGPU has no HDR ASTC.
+			has['astc_hdr'] = false;
+		} else {
+			// WebGL (Compatibility renderer): the probe's context answered.
+			const probe = Engine.probeWebGL2(powerPreference);
+			['s3tc', 'bptc', 'etc2', 'astc', 'astc_hdr'].forEach(function (family) {
+				has[family] = probe[family];
+			});
 		}
-		if (!bc && mobile && texturePacks['etc2_astc']) {
+		const bytes = texturePacks['bytes'];
+		let mobile = !has['s3tc'] && (has['etc2'] || has['astc']);
+		if (bytes && (has['s3tc'] || has['bptc'] || has['etc2'] || has['astc'])) {
+			const missing = function (families) {
+				return families.reduce(function (sum, family) {
+					return sum + (has[family] ? 0 : (bytes[family] || 0));
+				}, 0);
+			};
+			mobile = missing(['etc2', 'astc', 'astc_hdr']) < missing(['s3tc', 'bptc']);
+		}
+		if (mobile && texturePacks['etc2_astc']) {
 			return texturePacks['etc2_astc'];
 		}
 		return texturePacks['bc'] || texturePacks['etc2_astc'] || null;
@@ -811,19 +963,20 @@ const Engine = (function () {
 	 * @ignore
 	 * @param {?Object} texturePacks ``{bc, etc2_astc}`` file names, from the export.
 	 * @param {string} renderingDriver ``'webgpu'`` or ``'opengl3'``.
+	 * @param {string=} powerPreference See :js:attr:`powerPreference`.
 	 * @return {!Promise<?string>} The pack, or null when there is none or no adapter.
 	 */
-	Engine.chooseTexturePack = function (texturePacks, renderingDriver) {
+	Engine.chooseTexturePack = function (texturePacks, renderingDriver, powerPreference) {
 		if (!texturePacks) {
 			return Promise.resolve(null);
 		}
 		if (renderingDriver !== 'webgpu') {
-			return Promise.resolve(Engine.pickTexturePack(texturePacks, null));
+			return Promise.resolve(Engine.pickTexturePack(texturePacks, null, powerPreference));
 		}
 		if (typeof navigator === 'undefined' || !navigator.gpu) {
 			return Promise.resolve(null);
 		}
-		return navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).then(function (adapter) {
+		return navigator.gpu.requestAdapter(Engine.adapterOptions(powerPreference)).then(function (adapter) {
 			return adapter ? Engine.pickTexturePack(texturePacks, adapter) : null;
 		}, function () {
 			return null;
@@ -987,9 +1140,10 @@ const Engine = (function () {
 	 * ``webgpu_render_thread`` feature; the engine falls back to the "Safe" model without it).
 	 *
 	 * @ignore
+	 * @param {string=} powerPreference See :js:attr:`powerPreference`.
 	 * @return {!Promise<boolean>} Resolves to ``false`` wherever the question cannot be answered.
 	 */
-	Engine.probeWebGPUWorker = function () {
+	Engine.probeWebGPUWorker = function (powerPreference) {
 		if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || !navigator.gpu) {
 			return Promise.resolve(false);
 		}
@@ -997,7 +1151,7 @@ const Engine = (function () {
 			const source = 'self.onmessage = async function () {'
 				+ ' let capable = false;'
 				+ ' try {'
-				+ '  capable = !!(self.navigator.gpu && await self.navigator.gpu.requestAdapter({ powerPreference: "high-performance" }))'
+				+ `  capable = !!(self.navigator.gpu && await self.navigator.gpu.requestAdapter(${JSON.stringify(Engine.adapterOptions(powerPreference))}))`
 				+ '   && !!new OffscreenCanvas(1, 1).getContext("webgpu");'
 				+ ' } catch (e) { capable = false; }'
 				+ ' self.postMessage(capable);'

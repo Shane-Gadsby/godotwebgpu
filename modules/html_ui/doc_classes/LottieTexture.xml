@@ -21,7 +21,7 @@
 			<return type="void" />
 			<param index="0" name="delta" type="float" />
 			<description>
-				Moves the clock by [param delta] seconds (the [member speed] applies) and draws the frame it lands on. This is what the main loop does every frame while the animation plays; call it yourself to drive a paused or manual animation. Emits [signal looped] and [signal finished].
+				Moves the clock by [param delta] milliseconds (the [member playback_rate] applies) and draws the frame it lands on. This is what the main loop does every frame while the animation plays; call it yourself to drive a paused or manual animation. Emits [signal looped] and [signal finished].
 			</description>
 		</method>
 		<method name="clear_segment">
@@ -40,13 +40,7 @@
 		<method name="get_duration" qualifiers="const">
 			<return type="float" />
 			<description>
-				How long the animation (or its segment) runs at speed 1, in seconds.
-			</description>
-		</method>
-		<method name="get_frame" qualifiers="const">
-			<return type="float" />
-			<description>
-				The composition frame being shown.
+				How long the animation (or its segment) runs at speed 1, in milliseconds.
 			</description>
 		</method>
 		<method name="get_frame_count" qualifiers="const">
@@ -67,10 +61,10 @@
 				The names of the markers the file defines, for [method set_marker].
 			</description>
 		</method>
-		<method name="get_progress" qualifiers="const">
+		<method name="get_speed" qualifiers="const" deprecated="Use [member playback_rate] instead.">
 			<return type="float" />
 			<description>
-				How far through the animation (or its segment) it is, 0 to 1.
+				Old name, of [member playback_rate].
 			</description>
 		</method>
 		<method name="get_state_machine_ids" qualifiers="const">
@@ -178,18 +172,18 @@
 				Puts a Numeric, String or Boolean input back to the value the definition gave it.
 			</description>
 		</method>
-		<method name="seek_frame">
+		<method name="seek_frame" deprecated="Use [member frame] instead.">
 			<return type="void" />
 			<param index="0" name="frame" type="float" />
 			<description>
-				Shows the composition frame [param frame] (clamped to the segment) and keeps it there until the clock moves.
+				Old name of the setter of [member frame].
 			</description>
 		</method>
-		<method name="seek_progress">
+		<method name="seek_progress" deprecated="Use [member progress] instead.">
 			<return type="void" />
 			<param index="0" name="progress" type="float" />
 			<description>
-				Shows the animation [param progress] of the way through (0 to 1).
+				Old name of the setter of [member progress].
 			</description>
 		</method>
 		<method name="set_marker">
@@ -200,11 +194,18 @@
 			</description>
 		</method>
 		<method name="set_segment">
-			<return type="void" />
+			<return type="bool" />
 			<param index="0" name="begin" type="float" />
 			<param index="1" name="end" type="float" />
 			<description>
 				Plays only from frame [param begin] up to (not including) frame [param end]. An end at or before the begin means the rest of the animation.
+			</description>
+		</method>
+		<method name="set_speed" deprecated="Use [member playback_rate] instead.">
+			<return type="void" />
+			<param index="0" name="speed" type="float" />
+			<description>
+				Old name, of [member playback_rate].
 			</description>
 		</method>
 		<method name="set_state_machine_input">
@@ -226,7 +227,7 @@
 		<method name="start_state_machine">
 			<return type="bool" />
 			<description>
-				Starts the loaded state machine: the player takes the first state's settings and the machine takes the clock, so [member autoplay], [member loop] and [member speed] stop applying until [method stop_state_machine], which puts them back. Emits [signal state_machine_started].
+				Starts the loaded state machine: the player takes the first state's settings and the machine takes the clock, so [member autoplay], [member loop] and [member playback_rate] stop applying until [method stop_state_machine], which puts them back. Emits [signal state_machine_started].
 			</description>
 		</method>
 		<method name="stop">
@@ -249,19 +250,25 @@
 		<member name="file" type="String" setter="set_file" getter="get_file" default="&quot;&quot;">
 			The Lottie file to play: a [code].json[/code] or a dotLottie [code].lottie[/code]. A dotLottie's first animation plays, its images come out of the zip, and [member theme] picks one of its themes. The state machines in the zip are played through [member state_machine]. Setting it loads the file.
 		</member>
+		<member name="frame" type="float" setter="set_frame" getter="get_frame">
+			The frame shown. Setting it seeks.
+		</member>
 		<member name="loop" type="bool" setter="set_loop" getter="get_loop" default="true">
 			Start again from the beginning when the end is reached. Without it the animation stops there and [signal finished] is emitted.
 		</member>
+		<member name="playback_rate" type="float" setter="set_playback_rate" getter="get_playback_rate" default="1.0">
+			How fast it plays: [code]1[/code] is the animation's own speed.
+		</member>
 		<member name="playing" type="bool" setter="set_playing" getter="is_playing">
 			Whether the animation is playing. Not stored.
+		</member>
+		<member name="progress" type="float" setter="set_progress" getter="get_progress">
+			Where playback is, from [code]0[/code] to [code]1[/code]. Setting it seeks.
 		</member>
 		<member name="render_size" type="Vector2i" setter="set_render_size" getter="get_render_size" default="Vector2i(0, 0)">
 			The size the animation is drawn at, in pixels, which is also the texture's size. (0, 0) is the composition's own size. The picture is drawn again for the size, so a larger one costs more per frame.
 		</member>
 		<member name="resource_local_to_scene" type="bool" setter="set_local_to_scene" getter="is_local_to_scene" overrides="Resource" default="false" />
-		<member name="speed" type="float" setter="set_speed" getter="get_speed" default="1.0">
-			How fast the clock runs; negative plays backwards.
-		</member>
 		<member name="state_machine" type="String" setter="set_state_machine" getter="get_state_machine" default="&quot;&quot;">
 			The id of a state machine of the dotLottie file to load and start (see [method get_state_machine_ids]), so a scene can name it in the inspector. Empty stops the machine. A machine is dotLottie's way of describing an interactive animation: states that play segments, transitions between them that wait for inputs, and interactions that read the pointer on named layers. See [method post_pointer_event] and the [code]state_*[/code] signals.
 		</member>
@@ -269,7 +276,7 @@
 			The id of the dotLottie theme to show. Empty is the manifest's initial theme, or the file's own colors when it names none; [code]"none"[/code] is the file's own colors whatever the manifest says. An unknown id also shows the file's own colors, with a warning. A theme replaces the slots of the animation it names (Color, Scalar, Vector, Position, Gradient, BezierPath, Text and Image rules). A state machine's [code]SetTheme[/code] action lays its theme over the values the last one left, as dotLottie's [code]setTheme()[/code] does, and changes this member to its id; a state's [code]backgroundColor[/code] draws a color behind the picture while the state is current.
 		</member>
 		<member name="use_manifest_playback" type="bool" setter="set_use_manifest_playback" getter="get_use_manifest_playback" default="true">
-			For a dotLottie: take [member loop], [member speed] and [member autoplay] from the file's manifest when it states them, over this resource's own values. Turn it off to have the resource decide.
+			For a dotLottie: take [member loop], [member playback_rate] and [member autoplay] from the file's manifest when it states them, over this resource's own values. Turn it off to have the resource decide.
 		</member>
 	</members>
 	<signals>
@@ -298,15 +305,21 @@
 				Emitted when an Event input of the state machine is fired.
 			</description>
 		</signal>
-		<signal name="internal_message">
+		<signal name="internal_message" deprecated="Use [signal open_url_requested] instead.">
 			<param index="0" name="message" type="String" />
 			<description>
-				Emitted when an [code]OpenUrl[/code] action runs, the policy ([method set_state_machine_open_url_policy]) allows it, and the address is not one the texture opens itself (not [code]http[/code], [code]https[/code] or [code]mailto[/code]): [code]"OpenUrl: &lt;url&gt;"[/code], or [code]"OpenUrl: &lt;url&gt; | Target: &lt;target&gt;"[/code]. What to do with it is the game's.
+				Old name of [signal open_url_requested].
 			</description>
 		</signal>
 		<signal name="looped">
 			<description>
 				Emitted each time a looping animation wraps round to the other end.
+			</description>
+		</signal>
+		<signal name="open_url_requested">
+			<param index="0" name="message" type="String" />
+			<description>
+				Emitted when an [code]OpenUrl[/code] action runs, the policy ([method set_state_machine_open_url_policy]) allows it, and the address is not one the texture opens itself (not [code]http[/code], [code]https[/code] or [code]mailto[/code]): [code]"OpenUrl: &lt;url&gt;"[/code], or [code]"OpenUrl: &lt;url&gt; | Target: &lt;target&gt;"[/code]. What to do with it is the game's.
 			</description>
 		</signal>
 		<signal name="state_changed">

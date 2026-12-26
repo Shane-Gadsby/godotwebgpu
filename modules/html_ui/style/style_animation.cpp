@@ -179,23 +179,32 @@ Shadow zero_shadow(bool p_inset, const Color &p_like) {
 	return s;
 }
 
+// The lists below (shadows, filters, transforms) are made in one block of the size of the longer, each function where it stays, from references
+// to the two they mix: before task 686 (VAL-9) the list grew by a function at a time, and both functions were copied by value first.
 bool lerp_shadows(const Vector<Shadow> &a, const Vector<Shadow> &b, double t, Vector<Shadow> &r_out) {
-	int n = MAX(a.size(), b.size());
-	r_out.clear();
+	const int n = MAX(a.size(), b.size());
+	r_out.resize(n);
+	Shadow *out = r_out.ptrw();
+	Shadow pad_a, pad_b; // the pair of a function the shorter list lacks
 	for (int i = 0; i < n; i++) {
-		Shadow sa = i < a.size() ? a[i] : zero_shadow(b[i].inset, b[i].color);
-		Shadow sb = i < b.size() ? b[i] : zero_shadow(a[i].inset, a[i].color);
+		if (i >= a.size()) {
+			pad_a = zero_shadow(b[i].inset, b[i].color);
+		}
+		if (i >= b.size()) {
+			pad_b = zero_shadow(a[i].inset, a[i].color);
+		}
+		const Shadow &sa = i < a.size() ? a[i] : pad_a;
+		const Shadow &sb = i < b.size() ? b[i] : pad_b;
 		if (sa.inset != sb.inset) {
 			return false;
 		}
-		Shadow s;
+		Shadow &s = out[i];
 		s.inset = sa.inset;
 		s.color = lerp_color(sa.color, sb.color, t);
 		s.offset_x = lerp_value(sa.offset_x, sb.offset_x, t);
 		s.offset_y = lerp_value(sa.offset_y, sb.offset_y, t);
 		s.blur = MAX(0.0f, lerp_value(sa.blur, sb.blur, t));
 		s.spread = lerp_value(sa.spread, sb.spread, t);
-		r_out.push_back(s);
 	}
 	return true;
 }
@@ -211,14 +220,22 @@ FilterFunction neutral_filter_like(const FilterFunction &f) {
 
 bool lerp_filters(const Vector<FilterFunction> &a, const Vector<FilterFunction> &b, double t, Vector<FilterFunction> &r_out) {
 	const int n = MAX(a.size(), b.size());
-	r_out.clear();
+	r_out.resize(n);
+	FilterFunction *out = r_out.ptrw();
+	FilterFunction pad_a, pad_b;
 	for (int i = 0; i < n; i++) {
-		FilterFunction fa = i < a.size() ? a[i] : neutral_filter_like(b[i]);
-		FilterFunction fb = i < b.size() ? b[i] : neutral_filter_like(a[i]);
+		if (i >= a.size()) {
+			pad_a = neutral_filter_like(b[i]);
+		}
+		if (i >= b.size()) {
+			pad_b = neutral_filter_like(a[i]);
+		}
+		const FilterFunction &fa = i < a.size() ? a[i] : pad_a;
+		const FilterFunction &fb = i < b.size() ? b[i] : pad_b;
 		if (fa.kind != fb.kind || fa.kind == FilterFunction::URL || fa.kind == FilterFunction::SHADER) {
 			return false;
 		}
-		FilterFunction f;
+		FilterFunction &f = out[i];
 		f.kind = fa.kind;
 		f.amount = lerp_value(fa.amount, fb.amount, t);
 		if (f.kind == FilterFunction::BLUR) {
@@ -229,7 +246,6 @@ bool lerp_filters(const Vector<FilterFunction> &a, const Vector<FilterFunction> 
 			f.offset_y = lerp_value(fa.offset_y, fb.offset_y, t);
 			f.color = lerp_color(fa.color, fb.color, t);
 		}
-		r_out.push_back(f);
 	}
 	return true;
 }
@@ -338,10 +354,19 @@ bool lerp_transforms(const Vector<TransformFunction> &a, const Vector<TransformF
 		r_out.push_back(f);
 		return true;
 	}
+	r_out.resize(n);
+	TransformFunction *out = r_out.ptrw();
+	TransformFunction pad_a, pad_b; // the pair of a function the shorter list lacks
 	for (int i = 0; i < n; i++) {
-		TransformFunction fa = i < a.size() ? a[i] : identity_like(b[i]);
-		TransformFunction fb = i < b.size() ? b[i] : identity_like(a[i]);
-		TransformFunction f;
+		if (i >= a.size()) {
+			pad_a = identity_like(b[i]);
+		}
+		if (i >= b.size()) {
+			pad_b = identity_like(a[i]);
+		}
+		const TransformFunction &fa = i < a.size() ? a[i] : pad_a;
+		const TransformFunction &fb = i < b.size() ? b[i] : pad_b;
+		TransformFunction &f = out[i];
 		switch (family(fa.kind)) {
 			case 0:
 				f.kind = TransformFunction::TRANSLATE;
@@ -380,16 +405,15 @@ bool lerp_transforms(const Vector<TransformFunction> &a, const Vector<TransformF
 				break;
 			}
 			default: {
-				Matrix4 out;
-				if (!css_interpolate_matrices(Matrix4::from_floats(fa.matrix), Matrix4::from_floats(fb.matrix), t, out)) {
+				Matrix4 out_matrix;
+				if (!css_interpolate_matrices(Matrix4::from_floats(fa.matrix), Matrix4::from_floats(fb.matrix), t, out_matrix)) {
 					return false;
 				}
 				f.kind = TransformFunction::MATRIX3D;
-				out.to_floats(f.matrix);
+				out_matrix.to_floats(f.matrix);
 				break;
 			}
 		}
-		r_out.push_back(f);
 	}
 	return true;
 }
@@ -474,32 +498,32 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			}
 			if (p == CSS_PROP_TRANSFORM_ORIGIN) {
 				for (int i = 0; i < 2; i++) {
-					out.transform_origin[i] = lerp_length(from.transform_origin[i], to.transform_origin[i], t);
+					out.set_rare_at(&transform3d_record::transform_origin, i, lerp_length(from.transform3d().transform_origin[i], to.transform3d().transform_origin[i], t));
 				}
-				out.transform_origin_z = lerp_value(from.transform_origin_z, to.transform_origin_z, t);
+				out.set_rare(&transform3d_record::transform_origin_z, lerp_value(from.transform3d().transform_origin_z, to.transform3d().transform_origin_z, t));
 				return true;
 			}
 			if (p == CSS_PROP_PERSPECTIVE_ORIGIN) {
 				for (int i = 0; i < 2; i++) {
-					out.perspective_origin[i] = lerp_length(from.perspective_origin[i], to.perspective_origin[i], t);
+					out.set_rare_at(&transform3d_record::perspective_origin, i, lerp_length(from.transform3d().perspective_origin[i], to.transform3d().perspective_origin[i], t));
 				}
 				return true;
 			}
 			if (p == CSS_PROP_PERSPECTIVE) {
-				if (from.perspective <= 0.0f || to.perspective <= 0.0f) {
+				if (from.transform3d().perspective <= 0.0f || to.transform3d().perspective <= 0.0f) {
 					return discrete(); // none is no length to mix with
 				}
-				out.perspective = MAX(lerp_value(from.perspective, to.perspective, t), 1.0f);
+				out.set_rare(&transform3d_record::perspective, MAX(lerp_value(from.transform3d().perspective, to.transform3d().perspective, t), 1.0f));
 				return true;
 			}
 			if (p == CSS_PROP_OBJECT_POSITION) {
 				for (int i = 0; i < 2; i++) {
-					out.object_position[i] = lerp_length(from.object_position[i], to.object_position[i], t);
+					out.set_rare_at(&transform3d_record::object_position, i, lerp_length(from.transform3d().object_position[i], to.transform3d().object_position[i], t));
 				}
 				return true;
 			}
 			if (p == CSS_PROP_TAB_SIZE) {
-				out.tab_size = (uint8_t)CLAMP(Math::round(lerp_value((double)from.tab_size, (double)to.tab_size, t)), 0.0, 255.0);
+				out.set_rare(&inherited_text_record::tab_size, (uint8_t)CLAMP(Math::round(lerp_value((double)from.inherited_text().tab_size, (double)to.inherited_text().tab_size, t)), 0.0, 255.0));
 				return true;
 			}
 			if (p == CSS_PROP_ASPECT_RATIO) {
@@ -562,42 +586,46 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			return true;
 		}
 		case CSS_ANIM_SHADOW: {
-			const Vector<Shadow> &a = p == CSS_PROP_BOX_SHADOW ? from.box_shadow : from.text_shadow;
-			const Vector<Shadow> &b = p == CSS_PROP_BOX_SHADOW ? to.box_shadow : to.text_shadow;
+			const Vector<Shadow> &a = p == CSS_PROP_BOX_SHADOW ? from.box_shadow : from.inherited_text().text_shadow;
+			const Vector<Shadow> &b = p == CSS_PROP_BOX_SHADOW ? to.box_shadow : to.inherited_text().text_shadow;
 			Vector<Shadow> r;
 			if (!lerp_shadows(a, b, t, r)) {
 				return discrete();
 			}
-			(p == CSS_PROP_BOX_SHADOW ? out.box_shadow : out.text_shadow) = r;
+			if (p == CSS_PROP_BOX_SHADOW) {
+				out.box_shadow = r;
+			} else {
+				out.set_rare(&inherited_text_record::text_shadow, r);
+			}
 			return true;
 		}
 		case CSS_ANIM_TRANSFORM: {
 			if (p == CSS_PROP_TRANSLATE) {
-				const TranslateProperty &a = from.translate_property, &b = to.translate_property;
+				const TranslateProperty &a = from.transform3d().translate_property, &b = to.transform3d().translate_property;
 				TranslateProperty r;
 				r.set = a.set || b.set;
 				r.x = lerp_length(a.x, b.x, t);
 				r.y = lerp_length(a.y, b.y, t);
 				r.z = lerp_value(a.z, b.z, t);
-				out.translate_property = r;
+				out.set_rare(&transform3d_record::translate_property, r);
 				return true;
 			}
 			if (p == CSS_PROP_SCALE) {
-				const ScaleProperty &a = from.scale_property, &b = to.scale_property;
+				const ScaleProperty &a = from.transform3d().scale_property, &b = to.transform3d().scale_property;
 				ScaleProperty r;
 				r.set = a.set || b.set;
 				for (int i = 0; i < 3; i++) {
 					r.s[i] = lerp_value(a.s[i], b.s[i], t);
 				}
-				out.scale_property = r;
+				out.set_rare(&transform3d_record::scale_property, r);
 				return true;
 			}
 			if (p == CSS_PROP_ROTATE) {
-				const RotateProperty &a = from.rotate_property, &b = to.rotate_property;
+				const RotateProperty &a = from.transform3d().rotate_property, &b = to.transform3d().rotate_property;
 				RotateProperty r;
 				r.set = a.set || b.set;
 				lerp_rotation(a.axis, a.set ? a.angle : 0.0f, b.axis, b.set ? b.angle : 0.0f, t, r.axis, r.angle);
-				out.rotate_property = r;
+				out.set_rare(&transform3d_record::rotate_property, r);
 				return true;
 			}
 			Vector<TransformFunction> r;
@@ -610,20 +638,41 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 		case CSS_ANIM_FILTER: {
 			const bool backdrop = p == CSS_PROP_BACKDROP_FILTER;
 			Vector<FilterFunction> r;
-			if (!lerp_filters(backdrop ? from.backdrop_filter : from.filter, backdrop ? to.backdrop_filter : to.filter, t, r)) {
+			if (!lerp_filters(backdrop ? from.effects().backdrop_filter : from.effects().filter, backdrop ? to.effects().backdrop_filter : to.effects().filter, t, r)) {
 				return discrete();
 			}
-			(backdrop ? out.backdrop_filter : out.filter) = r;
+			out.set_rare(backdrop ? &effects_record::backdrop_filter : &effects_record::filter, r);
 			return true;
 		}
 		case CSS_ANIM_MOTION:
 			return css_lerp_motion(p, from, to, t, out);
+		case CSS_ANIM_GODOT_OUTLINE: {
+			// Width and colour blend. Between none and a ring, none is a ring of no width in the other's colour (the way a
+			// box-shadow grows from nothing), so a ring fades in as it widens.
+			GodotOutline a = from.inherited_ui().godot_outline, b = to.inherited_ui().godot_outline;
+			a.color = a.resolved(from.color); // (currentcolor is each style's own text colour; a ring in between is a colour)
+			b.color = b.resolved(to.color);
+			if (a.is_none()) {
+				a.color = b.color;
+				a.color.a = 0.0f;
+			}
+			if (b.is_none()) {
+				b.color = a.color;
+				b.color.a = 0.0f;
+			}
+			GodotOutline r;
+			r.current = false;
+			r.width = MAX(0.0f, (float)lerp_value((double)a.width, (double)b.width, t));
+			r.color = lerp_color(a.color, b.color, t);
+			out.set_rare(&InheritedUiStyle::godot_outline, r);
+			return true;
+		}
 		case CSS_ANIM_CLIP_PATH: {
 			ClipPath r;
-			if (!css_lerp_clip_path(from.rare().clip_path, to.rare().clip_path, t, r)) {
+			if (!css_lerp_clip_path(from.clip().clip_path, to.clip().clip_path, t, r)) {
 				return discrete();
 			}
-			out.set_rare(&RareStyle::clip_path, r);
+			out.set_rare(&clip_record::clip_path, r);
 			return true;
 		}
 		case CSS_ANIM_FONT_WEIGHT:
@@ -660,9 +709,9 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			auto add = [&](const ShaderParam &p_param) {
 				result.push_back(p_param);
 			};
-			for (int i = 0; i < from.godot_shader_params.size(); i++) {
-				const ShaderParam &a = from.godot_shader_params[i];
-				const ShaderParam *b = find(to.godot_shader_params, a.name);
+			for (int i = 0; i < from.game().godot_shader_params.size(); i++) {
+				const ShaderParam &a = from.game().godot_shader_params[i];
+				const ShaderParam *b = find(to.game().godot_shader_params, a.name);
 				ShaderParam r;
 				r.name = a.name;
 				if (b && a.value.get_type() == b->value.get_type() && (a.value.get_type() == Variant::FLOAT || a.value.get_type() == Variant::VECTOR2 || a.value.get_type() == Variant::VECTOR3 || a.value.get_type() == Variant::VECTOR4 || a.value.get_type() == Variant::COLOR)) {
@@ -694,12 +743,12 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 					add(*b);
 				}
 			}
-			for (int i = 0; i < to.godot_shader_params.size(); i++) {
-				if (t >= 0.5 && !find(from.godot_shader_params, to.godot_shader_params[i].name)) {
-					add(to.godot_shader_params[i]);
+			for (int i = 0; i < to.game().godot_shader_params.size(); i++) {
+				if (t >= 0.5 && !find(from.game().godot_shader_params, to.game().godot_shader_params[i].name)) {
+					add(to.game().godot_shader_params[i]);
 				}
 			}
-			out.godot_shader_params = result;
+			out.set_rare(&game_record::godot_shader_params, result);
 			return true;
 		}
 		case CSS_ANIM_LIST: {
@@ -768,12 +817,38 @@ bool custom_values_equal(const CssTokenList *p_a, const CssTokenList *p_b) {
 	return css_serialize_tokens(*p_a) == css_serialize_tokens(*p_b);
 }
 
-bool custom_maps_equal(const HashMap<StringName, CssTokenList> &p_a, const HashMap<StringName, CssTokenList> &p_b) {
+static bool custom_tokens_identical(const CssTokenList &p_a, const CssTokenList &p_b) {
+	if (p_a.size() != p_b.size()) {
+		return false;
+	}
+	for (int i = 0; i < p_a.size(); i++) {
+		if (p_a[i].type != p_b[i].type || p_a[i].number != p_b[i].number || p_a[i].value != p_b[i].value) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Whether what the animations give is what the element was styled with. A tick moves a value by tokens (it is made by mixing), so these are
+// compared as tokens, not written out as text (task 686, VAL-4): values that read the same but are made of other tokens count as moved, which
+// only costs the style pass it would have cost.
+bool custom_maps_equal(const HashMap<StringName, CssTokenList> &p_a, const HashMap<StringName, CssTokenList> &p_b, StyleEngine::AnimationTickStats *p_stats) {
 	if (p_a.size() != p_b.size()) {
 		return false;
 	}
 	for (const KeyValue<StringName, CssTokenList> &kv : p_a) {
-		if (!custom_values_equal(&kv.value, p_b.getptr(kv.key))) {
+		const CssTokenList *other = p_b.getptr(kv.key);
+		if (!other) {
+			return false;
+		}
+		if (animation_legacy) {
+			if (p_stats) {
+				p_stats->custom_serialisations += 2;
+			}
+			if (!custom_values_equal(&kv.value, other)) {
+				return false;
+			}
+		} else if (!custom_tokens_identical(kv.value, *other)) {
 			return false;
 		}
 	}
@@ -823,7 +898,7 @@ static const CssSyntax *implicit_shader_syntax(const StringName &p_name, const C
 	return nullptr;
 }
 
-bool StyleEngine::Impl::anim_interpolate_custom(const StringName &p_name, const CssTokenList *p_from, const CssTokenList *p_to, double p_t, const Color &p_current, CssTokenList &r_out) {
+bool StyleEngine::Impl::anim_interpolate_custom(const StringName &p_name, const CssTokenList *p_from, const CssTokenList *p_to, double p_t, const Color &p_current, CssTokenList &r_out, CustomLerpCache *p_cache) {
 	if (!p_from || !p_to) {
 		const CssTokenList *only = p_t < 0.5 ? p_from : p_to;
 		if (!only) {
@@ -833,9 +908,42 @@ bool StyleEngine::Impl::anim_interpolate_custom(const StringName &p_name, const 
 		return true;
 	}
 	const RegisteredProperty *rp = registered.getptr(p_name);
+	if (p_cache && !animation_legacy) {
+		// How the pair mixes is worked out once (task 686, VAL-4): a tick mixes the numbers.
+		if (!p_cache->ready || p_cache->epoch != registered_epoch) {
+			p_cache->lerp.unref();
+			p_cache->epoch = registered_epoch;
+			p_cache->ready = true;
+			if (rp && !rp->syntax.universal) {
+				anim_stats.custom_lerp_builds++;
+				p_cache->lerp.instantiate();
+				p_cache->lerp->set(rp->syntax, *p_from, *p_to);
+			} else if (const CssSyntax *implicit = rp ? nullptr : implicit_shader_syntax(p_name, *p_from, *p_to)) {
+				anim_stats.custom_lerp_builds++;
+				ComputedStyle &scratch = style_scratch().shader_syntax_scratch;
+				StyleContext ctx;
+				ctx.style = &scratch;
+				ctx.font_basis = &scratch;
+				CssTokenList a, b;
+				css_syntax_compute(*implicit, *p_from, ctx, a);
+				css_syntax_compute(*implicit, *p_to, ctx, b);
+				p_cache->lerp.instantiate();
+				p_cache->lerp->set(*implicit, a, b);
+			}
+		}
+		if (p_cache->lerp.is_valid()) {
+			anim_stats.custom_lerp_ticks++;
+			p_cache->lerp->at(p_t, p_current, r_out);
+		} else {
+			r_out = p_t < 0.5 ? *p_from : *p_to;
+		}
+		return true;
+	}
 	if (rp && !rp->syntax.universal) {
+		anim_stats.custom_lerp_builds++;
 		css_syntax_interpolate(rp->syntax, *p_from, *p_to, p_t, p_current, r_out);
 	} else if (const CssSyntax *implicit = rp ? nullptr : implicit_shader_syntax(p_name, *p_from, *p_to)) {
+		anim_stats.custom_lerp_builds++;
 		ComputedStyle &scratch = style_scratch().shader_syntax_scratch;
 		StyleContext ctx;
 		ctx.style = &scratch;
@@ -891,6 +999,28 @@ void StyleEngine::Impl::anim_sample_keyframes(RunningAnimation &p_ra, ElementAni
 				track.segments.push_back({ 1.0, -1 });
 			}
 			p_ra.tracks.push_back(track);
+		}
+		// The segments of each animated custom property, and the place for how each interval mixes (task 686, VAL-4).
+		anim_stats.segment_builds += p_ra.custom_props.size();
+		for (const StringName &cname : p_ra.custom_props) {
+			RunningAnimation::CustomTrack ctrack;
+			ctrack.name = cname;
+			for (int ki = 0; ki < p_ra.keyframes.size(); ki++) {
+				if (p_ra.keyframes[ki].customs.has(cname)) {
+					ctrack.segments.push_back({ p_ra.keyframes[ki].offset, ki });
+				}
+			}
+			if (ctrack.segments.is_empty()) {
+				continue;
+			}
+			if (ctrack.segments[0].offset > 0.0) {
+				ctrack.segments.insert(0, { 0.0, -1 });
+			}
+			if (ctrack.segments[ctrack.segments.size() - 1].offset < 1.0) {
+				ctrack.segments.push_back({ 1.0, -1 });
+			}
+			ctrack.lerps.resize(ctrack.segments.size() - 1);
+			p_ra.custom_tracks.push_back(ctrack);
 		}
 		p_ra.tracks_valid = true;
 	}
@@ -974,40 +1104,26 @@ void StyleEngine::Impl::anim_sample_keyframes(RunningAnimation &p_ra, ElementAni
 	if (tmp_to) {
 		memdelete(tmp_to);
 	}
-	for (const StringName &cname : p_ra.custom_props) {
-		struct CustomSeg {
-			double offset;
-			const CssTokenList *value; // null: the underlying value, which may not exist.
-			const EasingFunction *easing;
-		};
-		LocalVector<CustomSeg> csegs;
-		const CssTokenList *under_value = p_ea.base_custom.getptr(cname);
-		for (const KeyframeStyle &k : p_ra.keyframes) {
-			const CssTokenList *v = k.customs.getptr(cname);
-			if (v) {
-				csegs.push_back({ k.offset, v, k.has_easing ? &k.easing : &def.easing });
-			}
-		}
-		if (csegs.is_empty()) {
-			continue;
-		}
-		if (csegs[0].offset > 0.0) {
-			csegs.insert(0, { 0.0, under_value, &def.easing });
-		}
-		if (csegs[csegs.size() - 1].offset < 1.0) {
-			csegs.push_back({ 1.0, under_value, &def.easing });
-		}
+	for (RunningAnimation::CustomTrack &ctrack : p_ra.custom_tracks) {
+		const StringName &cname = ctrack.name;
+		const CssTokenList *under_value = p_ea.base_custom.getptr(cname); // (what a segment without a keyframe is: it may not exist)
+		const LocalVector<RunningAnimation::TrackSegment> &segs = ctrack.segments;
 		int cseg = 0;
-		for (uint32_t i = 0; i + 1 < csegs.size(); i++) {
-			if (progress >= csegs[i].offset) {
+		for (uint32_t i = 0; i + 1 < segs.size(); i++) {
+			if (progress >= segs[i].offset) {
 				cseg = i;
 			}
 		}
-		const double cspan = csegs[cseg + 1].offset - csegs[cseg].offset;
-		const double cseg_t = cspan > 0.0 ? CLAMP((progress - csegs[cseg].offset) / cspan, 0.0, 1.0) : 1.0;
-		const double ceased = css_easing_eval(*csegs[cseg].easing, (float)cseg_t);
+		const int32_t k0 = segs[cseg].keyframe;
+		const int32_t k1 = segs[cseg + 1].keyframe;
+		const CssTokenList *v0 = k0 >= 0 ? p_ra.keyframes[k0].customs.getptr(cname) : under_value;
+		const CssTokenList *v1 = k1 >= 0 ? p_ra.keyframes[k1].customs.getptr(cname) : under_value;
+		const EasingFunction *easing = k0 >= 0 && p_ra.keyframes[k0].has_easing ? &p_ra.keyframes[k0].easing : &def.easing;
+		const double cspan = segs[cseg + 1].offset - segs[cseg].offset;
+		const double cseg_t = cspan > 0.0 ? CLAMP((progress - segs[cseg].offset) / cspan, 0.0, 1.0) : 1.0;
+		const double ceased = css_easing_eval(*easing, (float)cseg_t);
 		CssTokenList value;
-		if (anim_interpolate_custom(cname, csegs[cseg].value, csegs[cseg + 1].value, ceased, p_ea.base.color, value)) {
+		if (anim_interpolate_custom(cname, v0, v1, ceased, p_ea.base.color, value, k0 >= 0 && k1 >= 0 ? &ctrack.lerps[cseg] : nullptr)) {
 			p_ea.custom_values[cname] = value;
 		}
 	}
@@ -1028,8 +1144,8 @@ bool StyleEngine::Impl::anim_collect_props(const ElementAnim &p_anim, LocalVecto
 		if (ra.cancelled) {
 			continue;
 		}
-		if (!ra.custom_props.is_empty()) {
-			simple = false;
+		if (!ra.custom_props.is_empty() && animation_legacy) {
+			simple = false; // (a custom property now ticks in place as well, task 686)
 		}
 		for (uint16_t prop : ra.props) {
 			add(prop);
@@ -1051,6 +1167,9 @@ bool StyleEngine::Impl::anim_collect_props(const ElementAnim &p_anim, LocalVecto
 	for (const RunningTransition &rt : p_anim.transitions) {
 		if (rt.finished) {
 			continue;
+		}
+		if (rt.prop == CSS_PROP_CUSTOM && !animation_legacy) {
+			continue; // a custom property is not a longhand: the tick sees what it gave in custom_values
 		}
 		add((uint16_t)rt.prop);
 	}
@@ -1222,7 +1341,7 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 		double eased = css_easing_eval(rt.easing, (float)(active / rt.duration));
 		if (custom) {
 			CssTokenList value;
-			if (anim_interpolate_custom(rt.custom, rt.custom_has_from ? &rt.custom_from : nullptr, rt.custom_has_to ? &rt.custom_to : nullptr, eased, ea.base.color, value)) {
+			if (anim_interpolate_custom(rt.custom, rt.custom_has_from ? &rt.custom_from : nullptr, rt.custom_has_to ? &rt.custom_to : nullptr, eased, ea.base.color, value, &rt.lerp)) {
 				ea.custom_values[rt.custom] = value;
 			}
 		} else {
@@ -1253,9 +1372,6 @@ bool keyframe_declarations_context_free(const Vector<CssDeclaration> &p_decls) {
 		return false;
 	};
 	for (const CssDeclaration &d : p_decls) {
-		if (String(d.name).begins_with("--")) {
-			return false;
-		}
 		for (const CssToken &t : d.value) {
 			switch (t.type) {
 				case CSS_TOKEN_NUMBER:
@@ -1693,7 +1809,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 			for (uint16_t prop : ra.props) {
 				context_free = context_free && prop < CSS_PROP_LONGHAND_COUNT && css_property_animates_in_place((CssProp)prop);
 			}
-			ra.context_free = context_free && ra.custom_props.is_empty();
+			ra.context_free = context_free;
 			ra.rule = rule;
 			ra.epoch = keyframes_epoch;
 			next.push_back(ra);
@@ -1825,7 +1941,7 @@ void StyleEngine::Impl::anim_custom_transitions(ElementAnim &ea, bool p_existed,
 
 void StyleEngine::Impl::anim_refresh_custom(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, CascadeResult &p_cascade, ComputedStyle &r_style, int &r_kw) {
 	ElementAnim *ea = anims.getptr(p_node);
-	if (!ea || custom_maps_equal(ea->custom_values, ea->custom_applied)) {
+	if (!ea || custom_maps_equal(ea->custom_values, ea->custom_applied, &anim_stats)) {
 		return;
 	}
 	ea->custom_applied = ea->custom_values;
@@ -1842,7 +1958,7 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 	// those longhands (the last tick's, which may have stopped applying, and this tick's) are put back to the base's values, the overlay
 	// writes this tick's, and only those longhands are compared. Nothing outside them can have changed: display, which the whole-style
 	// path also watches, is not one of them.
-	if (!ea.applied_in_place || !ea.custom_applied.is_empty() || !ea.custom_values.is_empty()) {
+	if (!ea.applied_in_place || (animation_legacy && (!ea.custom_applied.is_empty() || !ea.custom_values.is_empty()))) {
 		return false;
 	}
 	anim_props.clear();
@@ -1884,8 +2000,22 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 	if (containing_block && was_containing_block != style.makes_containing_block()) {
 		diff |= STYLE_DIFF_CONTAINING;
 	}
+	bool custom_changed = false; // an animated custom property moved: the style pass, or (for a uniform alone) the painter, takes it from here
+	if (!custom_maps_equal(ea.custom_values, ea.custom_applied, &anim_stats)) {
+		if (anim_custom_paint_only(p_dom, r_result, p_node, ea, style)) {
+			anim_stats.custom_paint_only++;
+			p_dom.mark_dirty(p_node, DIRTY_PAINT);
+		} else {
+			// The element (and what inherits it) computes its style again.
+			anim_stats.custom_restyles++;
+			ea.custom_applied = ea.custom_values;
+			ea.custom_restyle = true;
+			p_dom.mark_dirty(p_node, DIRTY_STYLE);
+		}
+		custom_changed = true;
+	}
 	ea.moved = ea.moved || (diff & STYLE_DIFF_MOVED);
-	ea.tick_changed = diff != 0;
+	ea.tick_changed = diff != 0 || custom_changed;
 	if (diff) {
 		// (No note_style(): it looks at fields none of these longhands is.)
 		r_result.styles.klass(p_dom.get(p_node).style_index) = next_style_class++; // No longer what its cascade alone gives.
@@ -1901,6 +2031,55 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 			}
 		}
 	}
+	return true;
+}
+
+// A tick moved animated custom properties, and the painter alone reads them (task 686, VAL-4): the shader uniforms of the element itself, which
+// its own declarations do not read through var(), with no element below it and no pseudo-element to inherit them. The values go into the
+// element's style and the element repaints; no cascade, no style pass, and the properties it animates stay the same ones (nothing appeared or
+// went), so what inherits and what reads them stays as the style pass last saw it. False when anything else could read them.
+bool StyleEngine::Impl::anim_custom_paint_only(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_style) {
+	if (animation_legacy || !r_anim.custom_var_reads_valid || r_style.custom_properties.is_null() || r_anim.custom_values.size() != r_anim.custom_applied.size() || (r_anim.custom_var_reads & CUSTOMS_ANY)) {
+		return false;
+	}
+	for (const KeyValue<StringName, CssTokenList> &kv : r_anim.custom_values) {
+		if (!r_anim.custom_applied.has(kv.key) || !String(kv.key).begins_with("--shader-") || (r_anim.custom_var_reads & custom_name_bit(String(kv.key)))) {
+			return false;
+		}
+	}
+	for (NodeId c = p_dom.get(p_node).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+		if (p_dom.get(c).type == NODE_ELEMENT) {
+			return false;
+		}
+	}
+	if (!r_result.pseudo_index.is_empty()) {
+		for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
+			if (const int32_t *existing = r_result.pseudo_index.getptr((uint64_t(p_node) << 8) | uint64_t(pe))) {
+				if (r_result.pseudo_styles[*existing].style_index >= 0) {
+					return false;
+				}
+			}
+		}
+	}
+	// The element's map with the moved values over its own entries (a map a style holds is not written: the style that held the old one
+	// goes on holding it until this one replaces it).
+	const Ref<CustomPropertyMap> old = r_style.custom_properties;
+	Ref<CustomPropertyMap> next;
+	next.instantiate();
+	next->parent = old->parent;
+	next->depth = old->depth;
+	next->values = old->values;
+	next->hidden = old->hidden;
+	for (const KeyValue<StringName, CssTokenList> &kv : r_anim.custom_values) {
+		next->set(kv.key, kv.value);
+		r_anim.custom_applied[kv.key] = kv.value;
+	}
+	next->set_canonical();
+	r_style.custom_properties = next;
+	if (r_anim.base.custom_properties == old) {
+		r_anim.base.custom_properties = next;
+	}
+	r_result.styles.klass(p_dom.get(p_node).style_index) = next_style_class++; // No longer what its cascade alone gives.
 	return true;
 }
 
@@ -1989,8 +2168,9 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 		p_dom.mark_dirty(p_node, DIRTY_STYLE | DIRTY_CHILD_STYLE | DIRTY_LAYOUT | DIRTY_PAINT);
 		other_change = true;
 	}
-	if (!custom_maps_equal(ea.custom_values, ea.custom_applied)) {
+	if (!custom_maps_equal(ea.custom_values, ea.custom_applied, &anim_stats)) {
 		// An animated custom property moved: the element (and what inherits it) computes its style again.
+		anim_stats.custom_restyles++;
 		ea.custom_applied = ea.custom_values;
 		ea.custom_restyle = true;
 		p_dom.mark_dirty(p_node, DIRTY_STYLE);

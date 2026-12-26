@@ -34,7 +34,7 @@ func _run() -> void:
 	root.size = Vector2i(400, 300)
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 	view = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	view.set("picture_in_picture_enabled", true)
 	root.add_child(view)
 	view.position = Vector2.ZERO

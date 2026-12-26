@@ -1717,6 +1717,29 @@ void RendererSceneCull::instance_geometry_get_shader_parameter_list(RID p_instan
 	instance->instance_uniforms.get_property_list(*p_parameters);
 }
 
+// The faces of an omni light's cube shadow that a box, in the light's space, can be seen in. Bit order: the order the faces are
+// culled and drawn in (+X, -X, -Y, +Y, +Z, -Z).
+static uint8_t _omni_shadow_faces_touched(const AABB &p_box) {
+	const AABB box = p_box.grow(0.01);
+	const Vector3 low = box.position;
+	const Vector3 high = box.get_end();
+	Vector3 nearest; // The smallest distance from each axis' zero that the box reaches.
+	for (int i = 0; i < 3; i++) {
+		nearest[i] = MAX(real_t(0.0), MAX(low[i], -high[i]));
+	}
+	uint8_t faces = 0;
+	for (int i = 0; i < 6; i++) {
+		static const int axes[6] = { 0, 0, 1, 1, 2, 2 };
+		static const int signs[6] = { 1, -1, -1, 1, 1, -1 };
+		const int axis = axes[i];
+		const real_t reach = signs[i] > 0 ? high[axis] : -low[axis];
+		if (reach >= MAX(nearest[(axis + 1) % 3], nearest[(axis + 2) % 3])) {
+			faces |= 1 << i;
+		}
+	}
+	return faces;
+}
+
 void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	p_instance->version++;
 
@@ -1875,6 +1898,7 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		}
 	}
 
+	const AABB old_aabb = p_instance->transformed_aabb;
 	p_instance->transformed_aabb = new_aabb;
 
 	if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
@@ -1884,7 +1908,13 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		if (geom->can_cast_shadows) {
 			for (const Instance *E : geom->lights) {
 				InstanceLightData *light = static_cast<InstanceLightData *>(E->base_data);
-				light->make_shadow_dirty();
+				if (RSG::light_storage->light_get_type(E->base) == RSE::LIGHT_OMNI) {
+					// Only the faces that saw where it was or see where it is now.
+					const Transform3D to_light = E->transform.orthonormalized().affine_inverse();
+					light->make_shadow_dirty_faces(_omni_shadow_faces_touched(to_light.xform(old_aabb)) | _omni_shadow_faces_touched(to_light.xform(new_aabb)));
+				} else {
+					light->make_shadow_dirty();
+				}
 			}
 		}
 
@@ -2411,7 +2441,21 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		bool res = camera_matrix.get_endpoints(p_cam_transform, endpoints);
 		ERR_CONTINUE(!res);
 
-		light_culler->prepare_directional_light_cascade(p_shadow_index, i, receiver_frustum_planes, endpoints);
+		// A far split that the renderer may keep for some frames is culled for a wider view, so that its casters still cover what
+		// the camera sees after turning a little.
+		const real_t reuse_margin = i > 0 && !p_cam_orthogonal ? scene_render->shadow_split_reuse_margin(light->instance, i) : 0.0;
+		Vector3 culler_endpoints[8];
+		Vector<Plane> culler_planes = receiver_frustum_planes;
+		for (int j = 0; j < 8; j++) {
+			culler_endpoints[j] = endpoints[j];
+		}
+		if (reuse_margin > 0.0) {
+			Projection wide;
+			wide.set_perspective(MIN(p_cam_projection.get_fov() + 2.0 * Math::rad_to_deg(reuse_margin), 170.0), p_cam_projection.get_aspect(), split_begin * 0.8, split_end * 1.2, true);
+			culler_planes = wide.get_projection_planes(p_cam_transform);
+			ERR_CONTINUE(!wide.get_endpoints(p_cam_transform, culler_endpoints));
+		}
+		light_culler->prepare_directional_light_cascade(p_shadow_index, i, culler_planes, culler_endpoints);
 
 		// obtain the light frustum ranges (given endpoints)
 
@@ -2652,7 +2696,14 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 				Projection cm;
 				cm.set_perspective(90, 1, z_near, radius);
 
+				uint8_t only_culled_faces = 0;
+				const uint8_t stale_faces = RSG::light_storage->shadow_atlas_get_stale_faces(p_shadow_atlas, light->instance, light->shadow_face_versions, only_culled_faces);
 				for (int i = 0; i < 6; i++) {
+					if (!(stale_faces & (1 << i))) {
+						continue;
+					}
+					bool face_animated = false;
+
 					RENDER_TIMESTAMP("Cull OmniLight3D Shadow Cube, Side " + itos(i));
 					//using this one ensures that raster deferred will have it
 
@@ -2697,7 +2748,9 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 
 					RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
 
-					if (!light->is_shadow_update_full()) {
+					// A face that is only out of date because it was culled to the view is drawn whole.
+					const bool cull_to_view = !light->is_shadow_update_full() && !(only_culled_faces & (1 << i));
+					if (cull_to_view) {
 						light_culler->cull_regular_light(instance_shadow_cull_result);
 					}
 
@@ -2708,7 +2761,7 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 							continue;
 						} else {
 							if (static_cast<InstanceGeometryData *>(instance->base_data)->material_is_animated) {
-								animated_material_found = true;
+								face_animated = true;
 							}
 							if (instance->mesh_instance.is_valid()) {
 								RSG::mesh_storage->mesh_instance_check_for_update(instance->mesh_instance);
@@ -2723,7 +2776,11 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 
 					shadow_data.light = light->instance;
 					shadow_data.pass = i;
+
+					light->shadow_animated_faces = face_animated ? light->shadow_animated_faces | (1 << i) : light->shadow_animated_faces & ~(1 << i);
+					RSG::light_storage->shadow_atlas_set_drawn_face(p_shadow_atlas, light->instance, i, light->shadow_face_versions[i] | (cull_to_view ? RendererLightStorage::SHADOW_FACE_CULLED : 0));
 				}
+				animated_material_found = light->shadow_animated_faces != 0;
 
 				//restore the regular DP matrix
 				//RSG::light_storage->light_instance_set_shadow_transform(light->instance, Projection(), light_transform, radius, 0, 0, 0);
@@ -3901,12 +3958,14 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 				//must redraw!
 				RENDER_TIMESTAMP("> Render Light3D " + itos(i));
 				if (_light_instance_update_shadow(ins, p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, p_shadow_atlas, scenario, p_screen_mesh_lod_threshold, p_visible_layers)) {
-					light->make_shadow_dirty();
+					// Only an omni light reads the faces; the others are drawn whole.
+					light->make_shadow_dirty_faces(light->shadow_animated_faces);
 				}
 				RENDER_TIMESTAMP("< Render Light3D " + itos(i));
 			} else {
 				if (redraw) {
-					light->make_shadow_dirty();
+					// Nothing was drawn, so the faces are still out of date: only ask to be looked at again.
+					light->make_shadow_dirty_faces(0);
 				}
 			}
 		}
@@ -4086,7 +4145,8 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 	Scenario *scenario = p_instance->scenario;
 	ERR_FAIL_NULL_V(scenario, true);
 
-	RenderingServerDefault::redraw_request(); //update, so it updates in editor
+	const int faces_per_step = CLAMP(RSG::light_storage->reflection_probe_get_faces_per_step(), 1, 6);
+	const int face_steps = (6 + faces_per_step - 1) / faces_per_step;
 
 	if (p_step == 0) {
 		if (!RSG::light_storage->reflection_probe_instance_begin_render(reflection_probe->instance, scenario->reflection_atlas)) {
@@ -4099,7 +4159,9 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 		return true;
 	}
 
-	if (p_step == 0) {
+	RenderingServerDefault::redraw_request(); //update, so it updates in editor
+
+	if (p_step < face_steps) {
 		static const Vector3 view_normals[6] = {
 			Vector3(+1, 0, 0),
 			Vector3(-1, 0, 0),
@@ -4126,11 +4188,16 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 		RID shadow_atlas = use_shadows ? scenario->reflection_probe_shadow_atlas : RID();
 		RID environment = scenario->environment.is_valid() ? scenario->environment : scenario->fallback_environment;
 		Ref<RenderSceneBuffers> render_buffers = RSG::light_storage->reflection_probe_atlas_get_render_buffers(scenario->reflection_atlas);
-		for (uint32_t face = 0; face < 6; face++) {
+		const uint32_t face_end = MIN(6, (p_step + 1) * faces_per_step);
+		for (uint32_t face = 0; face < face_end; face++) {
 			// Compute distance from origin offset to the actual view distance limit.
 			Vector3 edge = view_normals[face] * probe_size / 2;
 			float distance = Math::abs(view_normals[face].dot(edge) - view_normals[face].dot(origin_offset));
 			max_distance = MAX(max_distance, distance);
+
+			if (face < uint32_t(p_step * faces_per_step)) {
+				continue; // Rendered in an earlier frame.
+			}
 
 			// Render cubemap side.
 			Projection cm;
@@ -4147,7 +4214,9 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 			_render_scene(&camera_data, render_buffers, environment, RID(), RID(), RSG::light_storage->reflection_probe_get_cull_mask(p_instance->base), p_instance->scenario->self, RID(), shadow_atlas, reflection_probe->instance, face, mesh_lod_threshold, use_shadows);
 		}
 
-		RSG::light_storage->reflection_probe_instance_end_render(reflection_probe->instance, scenario->reflection_atlas);
+		if (p_step == face_steps - 1) {
+			RSG::light_storage->reflection_probe_instance_end_render(reflection_probe->instance, scenario->reflection_atlas);
+		}
 	} else {
 		// Do roughness postprocess step until it believes it's done.
 		RENDER_TIMESTAMP("Post-Process ReflectionProbe, Step " + itos(p_step));
@@ -4188,14 +4257,24 @@ void RendererSceneCull::render_probes() {
 					busy = true; // Do not render another one of this kind.
 				} break;
 				case RSE::REFLECTION_PROBE_UPDATE_ALWAYS: {
-					int step = 0;
+					// Faces spread over frames first, then the whole post-process in the last of them.
+					const int faces_per_step = CLAMP(RSG::light_storage->reflection_probe_get_faces_per_step(), 1, 6);
+					const int face_steps = (6 + faces_per_step - 1) / faces_per_step;
+					int step = ref_probe->self()->render_step;
 					bool done = false;
-					while (!done) {
+					if (step < face_steps - 1) {
 						done = _render_reflection_probe_step(ref_probe->self()->owner, step);
-						step++;
+						ref_probe->self()->render_step++;
+					} else {
+						while (!done) {
+							done = _render_reflection_probe_step(ref_probe->self()->owner, step);
+							step++;
+						}
 					}
 
-					done_list.push_back(ref_probe);
+					if (done) {
+						done_list.push_back(ref_probe);
+					}
 				} break;
 			}
 

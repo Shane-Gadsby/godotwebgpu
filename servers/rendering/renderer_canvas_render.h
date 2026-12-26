@@ -81,6 +81,7 @@ public:
 		float shadow_smooth;
 		float shadow_source_size; // Contact-hardening shadows: the light's radius, in light local units (0 = hard edges).
 		float shadow_softness_max; // Contact-hardening shadows: the largest half width of the penumbra, in light local units.
+		bool gi_contribute; // 2D global illumination: the light is also drawn into the capture, so it bounces (board task 592).
 
 		//void *texture_cache; // implementation dependent
 		Rect2 rect_cache;
@@ -129,6 +130,7 @@ public:
 			shadow_smooth = 0.0;
 			shadow_source_size = 0.0;
 			shadow_softness_max = 64.0;
+			gi_contribute = false;
 			render_index_cache = -1;
 			directional_distance = 10000.0;
 		}
@@ -533,6 +535,8 @@ public:
 		Transform2D xform_cache;
 		int light_mask;
 		bool sdf_collision;
+		// The color of the occluder's surface in 2D global illumination (its alpha: how much it blocks; 0 takes no part).
+		Color gi_color = Color(0.25, 0.25, 0.25, 1.0);
 		RSE::CanvasOccluderPolygonCullMode cull_cache;
 
 		LightOccluderInstance *next = nullptr;
@@ -551,7 +555,9 @@ public:
 	virtual RID light_create() = 0;
 	virtual void light_set_texture(RID p_rid, RID p_texture) = 0;
 	virtual void light_set_use_shadow(RID p_rid, bool p_enable) = 0;
-	virtual void light_update_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_near, float p_far, LightOccluderInstance *p_occluders, const Rect2 &p_light_rect) = 0;
+	virtual void light_update_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_near, float p_far, LightOccluderInstance *p_occluders, const Rect2 &p_light_rect, float p_filter_reach) = 0;
+	// Told before the shadows of a viewport are updated how many atlas rows (one a shadowed light) they take.
+	virtual void light_shadow_reserve(int p_rows) {}
 	virtual void light_update_directional_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_cull_distance, const Rect2 &p_clip_rect, LightOccluderInstance *p_occluders) = 0;
 
 	virtual void render_sdf(RID p_render_target, LightOccluderInstance *p_occluders) = 0;
@@ -572,9 +578,20 @@ public:
 	// Whether the canvas being rendered takes the viewport's LightingEnvironment2D ambient occlusion.
 	bool is_ambient_occlusion_active() const { return lighting_environment.ambient_occlusion && canvas_has_sdf_occluders; }
 
+	// The occluders of the canvas about to be rendered and its transform, for the 2D global illumination capture (board task 592).
+	// Set by the canvas culler around the render of each canvas; null outside it.
+	void set_canvas_gi_occluders(const HashSet<LightOccluderInstance *> *p_occluders, const Transform2D &p_canvas_transform) {
+		canvas_gi_occluders = p_occluders;
+		canvas_gi_occluders_transform = p_canvas_transform;
+	}
+
 	// 2D global illumination of a render target (board task 545): what the last frame's passes made, for tests and debugging (the
 	// keys are in RenderingServer.viewport_get_canvas_gi_info()). Empty when the renderer has none or no GI ran.
 	virtual Dictionary canvas_gi_get_info(RID p_render_target) { return Dictionary(); }
+
+protected:
+	const HashSet<LightOccluderInstance *> *canvas_gi_occluders = nullptr;
+	Transform2D canvas_gi_occluders_transform;
 
 private:
 	CanvasLightingEnvironment2D lighting_environment;

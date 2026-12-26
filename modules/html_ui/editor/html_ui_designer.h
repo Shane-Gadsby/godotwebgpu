@@ -50,6 +50,7 @@ class HFlowContainer;
 class HtmlUIDesigner;
 class HtmlUIEditor;
 class Label;
+class MenuButton;
 class OptionButton;
 class SpinBox;
 class TabContainer;
@@ -99,6 +100,9 @@ private:
 	GridContainer *cells = nullptr;
 	Vector<Button *> cell_buttons;
 	Tree *palette_tree = nullptr;
+	Control *layout_box = nullptr;
+	MenuButton *pin_menu = nullptr;
+	MenuButton *container_menu = nullptr;
 	bool updating = false;
 	Vector<PaletteItem> palette_items;
 	String palette_signature;
@@ -110,6 +114,8 @@ private:
 	void _direction_selected(int p_index);
 	void _justify_selected(int p_index);
 	void _gap_changed(double p_value);
+	void _pin_chosen(int p_id);
+	void _container_chosen(int p_id);
 	void _palette_activated();
 	Variant _palette_get_drag_data(const Point2 &p_point);
 	int _palette_index_at(const Point2 &p_point) const;
@@ -125,6 +131,8 @@ public:
 	void set_last(const String &p_text);
 	// What the selection is: shows the align row only for a selection of elements, the container section for a flex or grid container.
 	void set_container(bool p_visible, const String &p_display, const String &p_direction, const String &p_justify_content, const String &p_justify_items, const String &p_align_items, float p_gap);
+	// The layout presets (task 649) are for any selection of elements.
+	void set_layout_visible(bool p_visible);
 	void set_palette(const Vector<PaletteItem> &p_items);
 	const Vector<PaletteItem> &get_palette() const { return palette_items; }
 	int get_palette_count() const { return palette_items.size(); }
@@ -228,6 +236,7 @@ private:
 	// A palette drag over the canvas.
 	HtmlUI::DesignerDrop palette_drop;
 	bool palette_dragging = false;
+	bool file_drag_woke_overlay = false; // A file drag from the FileSystem dock made the overlay a drop target while the designer is off.
 	String last_destination;
 
 	float _zoom() const;
@@ -251,7 +260,7 @@ private:
 	void _end_gesture(const Point2 &p_point, const Keys &p_keys, bool p_commit);
 	void _live(const Vector<NodeProps> &p_edits);
 	void _clear_live();
-	bool _commit_properties(const Vector<NodeProps> &p_edits, const String &p_action);
+	bool _commit_properties(const Vector<NodeProps> &p_edits, const String &p_action, bool p_name_unnamed = false);
 	bool _pills_visible() const;
 	void _status(const String &p_text, bool p_error = false);
 	HtmlUI::DesignerElement _element_for(int p_node) const;
@@ -265,6 +274,10 @@ private:
 	void _container_cell(int p_x, int p_y);
 	void _insert_at(const HtmlUI::DesignerDrop &p_drop, const String &p_html, const String &p_label);
 	void _duplicate_or_move(const HtmlUI::DesignerDrop &p_drop, bool p_copy);
+	bool editor_path_empty() const;
+	HtmlUI::DesignerDrop _target_near_selection(const Vector<String> &p_pasting = Vector<String>()) const;
+	Vector<HtmlUI::DesignerFileDrop> _file_drops(const Variant &p_data) const;
+	void _drop_files(const HtmlUI::DesignerDrop &p_drop, const Vector<HtmlUI::DesignerFileDrop> &p_drops);
 	bool _nudge(const Vector2 &p_delta, bool p_far = false);
 	bool _reorder_by_key(const Vector2 &p_delta, bool p_far);
 	void _show_selection_in_source(const String &p_status);
@@ -297,6 +310,10 @@ public:
 	bool nudge_selection(const Vector2 &p_delta, bool p_far) { return _nudge(p_delta, p_far); }
 	void align_selection(int p_mode) { _align(p_mode); }
 	void distribute_selection(int p_mode) { _distribute(p_mode); }
+	// Layout presets (task 649): p_preset 0 to LP_COUNT - 1 pins the selection like Control's anchor presets (HtmlUI::DesignerGeometry::layout_preset);
+	// the container presets turn the selected element into a row, a column, a centred box or a grid of p_columns. One undo step each.
+	void layout_preset(int p_preset);
+	void container_preset(int p_kind, int p_columns);
 	bool is_gesture_running() const { return gesture != G_NONE; }
 	// Escape: ends the drag that is running, else clears the selection. False when there was neither.
 	bool escape();
@@ -333,6 +350,16 @@ public:
 	HtmlUIDesignOverlay *get_overlay() const { return overlay; }
 	// Inserts markup in the page near the selection: inside it when it can hold it, else after it.
 	void insert_near_selection(const String &p_html, const String &p_label);
+	// Pastes p_markups (what Copy put on the clipboard) the same way, each as an element of its own, and selects them.
+	void paste_near_selection(const Vector<String> &p_markups, const String &p_label);
+	// Files dragged from the FileSystem dock: the overlay takes them as a drop target while it is off, and the drop turns the designer on.
+	void drag_begun(const Variant &p_data);
+	// Files dragged from the FileSystem dock onto a row of the element tree: whether the page can use any, and putting them in p_parent before p_before.
+	bool has_file_drops(const Variant &p_data) const { return !editor_path_empty() && !_file_drops(p_data).is_empty(); }
+	void drop_files_at(int p_parent, int p_before, const Variant &p_data);
+	// Drops onto the page at the point (the same path a mouse drop takes), for the tests.
+	bool test_can_drop(const Point2 &p_point, const Variant &p_data) { return can_drop(p_point, p_data); }
+	void test_drop(const Point2 &p_point, const Variant &p_data) { drop_payload(p_point, p_data); }
 	void test_align(int p_mode) { _align(p_mode); }
 	void test_distribute(int p_mode) { _distribute(p_mode); }
 	void test_container_property(const String &p_name, const String &p_value) { _container_property(p_name, p_value); }

@@ -86,9 +86,9 @@ static String selector_text(const Selector &p_selector) {
 	for (const CompoundSelector &c : p_selector.compounds) {
 		s += vformat("[c%d", (int)c.combinator);
 		for (const SimpleSelector &ss : c.simple) {
-			s += vformat(" (t%d op%d ci%d ps%d pe%d n=%s v=%s a%d,%d", (int)ss.type, (int)ss.attr_op, ss.case_insensitive ? 1 : 0, (int)ss.pseudo, (int)ss.pseudo_element, String(ss.name), ss.value, (int)ss.nth_a, (int)ss.nth_b);
-			if (ss.argument) {
-				s += " arg" + list_text(*ss.argument);
+			s += vformat(" (t%d op%d ci%d ps%d pe%d n=%s v=%s a%d,%d", (int)ss.type, (int)ss.attr_op, ss.case_insensitive ? 1 : 0, (int)ss.pseudo, (int)ss.pseudo_element, String(ss.name), ss.value(), (int)ss.nth_a(), (int)ss.nth_b());
+			if (ss.argument()) {
+				s += " arg" + list_text(*ss.argument());
 			}
 			s += ")";
 		}
@@ -215,7 +215,7 @@ static void index_text(const Index &u, const CssStyleSheetData *p_sheet0, const 
 		}
 		// The simple selector is told by its value, and a leaf's key must be found under that leaf's number.
 		const SimpleSelector &ss = *l.simple;
-		r_lines.push_back(vformat("leaf %d: tag=%s id=%s classes=%s t%d op%d ps%d n=%s v=%s a%d,%d arg%d key%d", i, String(l.tag), String(l.id), classes, (int)ss.type, (int)ss.attr_op, (int)ss.pseudo, String(ss.name), ss.value, (int)ss.nth_a, (int)ss.nth_b, ss.argument ? (int)ss.argument->selectors.size() : -1, u.fp_leaf_index.has(Impl::fp_leaf_key(ss, l)) ? u.fp_leaf_index[Impl::fp_leaf_key(ss, l)] : -1));
+		r_lines.push_back(vformat("leaf %d: tag=%s id=%s classes=%s t%d op%d ps%d n=%s v=%s a%d,%d arg%d key%d", i, String(l.tag), String(l.id), classes, (int)ss.type, (int)ss.attr_op, (int)ss.pseudo, String(ss.name), ss.value(), (int)ss.nth_a(), (int)ss.nth_b(), ss.argument() ? (int)ss.argument()->selectors.size() : -1, u.fp_leaf_index.has(Impl::fp_leaf_key(ss, l)) ? u.fp_leaf_index[Impl::fp_leaf_key(ss, l)] : -1));
 	}
 	r_lines.push_back(vformat("fp leaf index %d", (int)u.fp_leaf_index.size()));
 	r_lines.push_back("fp by tag " + bucket_text(u.fp_leaves_by_tag));
@@ -423,6 +423,13 @@ TEST_CASE("[HtmlUI][UaSnapshot] the comparison fails when a rule, a selector or 
 		CHECK(!UaSnapshot::read_standard(other.ptr(), other.size(), s.ptr(), StyleEngine::get_user_agent_source_for_test(false), sheet, index));
 		CHECK(index == nullptr);
 	}
+}
+
+TEST_CASE("[HtmlUI][UaSnapshot] the embedded sheet text carries no comments") {
+	// Every export template holds this text; the file's comments are left out at build time (css_properties_gen.py, embedded_css()).
+	const String source = StyleEngine::get_user_agent_source_for_test(false);
+	CHECK(source.contains("display"));
+	CHECK(!source.contains("/*"));
 }
 
 TEST_CASE("[HtmlUI][UaSnapshot] damaged bytes are refused or read, never crash") {

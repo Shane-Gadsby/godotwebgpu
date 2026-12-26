@@ -44,14 +44,22 @@ class HtmlUILayoutOverlay;
 // the game opens no socket, and every domain answers from the page itself, in the process it is in.
 //
 // Messages of the editor (the "html_ui" capture, after "html_ui:"):
+//   cdp_hello []                                                the editor asks to pair (view/html_devtools_pairing.h)
+//   cdp_pair [proof]                                            its answer to the game's challenge
 //   cdp_open [connection, target id, node path of the view]     a client attached
 //   cdp_in [connection, text]                                   one protocol message of it
 //   cdp_close [connection]                                      it left
 // and of the game:
+//   cdp_challenge [key id, nonce], cdp_paired [ok, proof or reason], cdp_unavailable [reason]   the pairing
 //   cdp_out [[connection, text, flags], ...]                    OUT_* below; a long message comes in pieces
 //   cdp_write [connection, file, old text, new text, action]    a style sheet edit, to be written to the file when it still says the old text
 //
-// Needs the editor's code, which is in the binary Run Project starts; an exported game has none of it.
+// Nothing but the pairing is answered until the editor has proved it holds the game's token, and the game never writes a file: an edit goes
+// to the editor, which owns the project's files.
+//
+// Needs this code in the game: the binary Run Project starts (the editor's) has it, and so has a debug export template built with
+// html_ui_device_devtools (the default); a release template has none of it. An export has it switched on by the export option
+// html_ui/devtools/enable, which puts the token in its pack.
 
 namespace HtmlUI {
 
@@ -129,7 +137,9 @@ private:
 	Vector<ClientOverlays> overlays;
 	ObjectID overlay_layer;
 	ObjectID overlay_control;
-	uint64_t next_overlay_usec = 0;
+#ifdef TOOLS_ENABLED
+	uint64_t next_overlay_usec = 0; // Overlays are drawn only in tool builds (_update_overlays).
+#endif
 	ClientOverlays &_client_overlays(uint32_t p_connection);
 	void _update_overlays(bool p_force);
 
@@ -203,6 +213,12 @@ class GameDevTools : public ::Node, public GamePage::Output {
 	Array queue; // Pieces for the next cdp_out.
 	int queued_characters = 0;
 	bool swallow_release = false;
+	typedef void (*EditorSink)(const String &p_message, const Array &p_args);
+	static EditorSink editor_sink;
+	static void _send_to_editor(const String &p_message, const Array &p_args);
+	// The pairing messages. True: the message is for the pages, which only a paired editor's is.
+	static bool _admit(const String &p_message, const Array &p_args);
+	static void _drop_clients(); // The editor asks to pair again: whoever was attached is let go.
 
 	GamePage *_page_of(uint32_t p_connection);
 	void _close(uint32_t p_connection);
@@ -219,6 +235,12 @@ public:
 
 	// A message of the editor that begins with "cdp_".
 	static void capture(const String &p_message, const Array &p_args);
+
+	// Where the game's messages to the editor go: the remote debugger, or p_sink when there is one (the tests' stand-in for the editor, and the
+	// device link of a release export, view/html_devtools_link.h).
+	static void set_editor_sink(EditorSink p_sink);
+	// The device link's connection to the editor ended: whoever was attached is let go, the pairing starts again, and the messages stop.
+	static void editor_gone();
 	virtual ~GameDevTools();
 };
 

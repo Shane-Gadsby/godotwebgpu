@@ -861,12 +861,21 @@ class TextServerAdvanced : public TextServerExtension {
 	};
 
 protected:
-	static void _bind_methods() {}
+	static void _bind_methods();
 
 	void full_copy(ShapedTextDataAdvanced *p_shaped);
 	void invalidate(ShapedTextDataAdvanced *p_shaped, bool p_text = false);
 
 public:
+#ifdef MODULE_MSDFGEN_ENABLED
+	// The MSDF glyphs of a font kept between runs (html_ui, task 799): what a glyph depends on as one string, the glyphs and atlas pages the
+	// font has made as bytes, and those bytes put back into a font that has made none. Not part of the TextServer interface.
+	String msdf_cache_key(const RID &p_font_rid) const;
+	int64_t msdf_cache_glyph_count(const RID &p_font_rid) const;
+	TypedArray<PackedByteArray> msdf_cache_export(const RID &p_font_rid) const;
+	int64_t msdf_cache_import(const RID &p_font_rid, const PackedByteArray &p_data);
+#endif
+
 	MODBIND1RC(bool, has_feature, Feature);
 	MODBIND0RC(String, get_name);
 	MODBIND0RC(String, get_short_name);

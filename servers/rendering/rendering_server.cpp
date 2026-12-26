@@ -56,6 +56,19 @@ RenderingServer *RenderingServer::get_singleton() {
 	return singleton;
 }
 
+bool RenderingServer::is_web_compatibility() {
+	return OS::get_singleton()->has_feature("web") && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility";
+}
+
+Variant RenderingServer::get_shadow_setting(const String &p_name, const Variant &p_web_value, bool p_web_compatibility) {
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	const Variant value = ps->get_setting_with_override(p_name);
+	if (p_web_compatibility && !ps->has_setting(p_name + ".web") && value == ps->property_get_revert(p_name)) {
+		return p_web_value;
+	}
+	return value;
+}
+
 RenderingServer *RenderingServer::create() {
 	ERR_FAIL_COND_V(singleton, nullptr);
 
@@ -2995,6 +3008,8 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_async_compute_enabled", "enabled"), &RenderingServer::set_async_compute_enabled);
 	ClassDB::bind_method(D_METHOD("is_async_compute_enabled"), &RenderingServer::is_async_compute_enabled);
 	ClassDB::bind_method(D_METHOD("get_async_compute_statistics"), &RenderingServer::get_async_compute_statistics);
+	ClassDB::bind_method(D_METHOD("is_dof_blur_supported"), &RenderingServer::is_dof_blur_supported);
+	ClassDB::bind_method(D_METHOD("is_ssr_supported"), &RenderingServer::is_ssr_supported);
 	ClassDB::bind_method(D_METHOD("is_water_supported"), &RenderingServer::is_water_supported);
 	ClassDB::bind_method(D_METHOD("water_set_enabled", "enabled"), &RenderingServer::water_set_enabled);
 	ClassDB::bind_method(D_METHOD("water_is_enabled"), &RenderingServer::water_is_enabled);
@@ -3812,6 +3827,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("canvas_light_set_shadow_color", "light", "color"), &RenderingServer::canvas_light_set_shadow_color);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_shadow_smooth", "light", "smooth"), &RenderingServer::canvas_light_set_shadow_smooth);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_shadow_source", "light", "size", "softness_max"), &RenderingServer::canvas_light_set_shadow_source);
+	ClassDB::bind_method(D_METHOD("canvas_light_set_gi_contribute", "light", "contribute"), &RenderingServer::canvas_light_set_gi_contribute);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_blend_mode", "light", "mode"), &RenderingServer::canvas_light_set_blend_mode);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_interpolated", "light", "interpolated"), &RenderingServer::canvas_light_set_interpolated);
 	ClassDB::bind_method(D_METHOD("canvas_light_reset_physics_interpolation", "light"), &RenderingServer::canvas_light_reset_physics_interpolation);
@@ -3838,6 +3854,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("canvas_light_occluder_set_enabled", "occluder", "enabled"), &RenderingServer::canvas_light_occluder_set_enabled);
 	ClassDB::bind_method(D_METHOD("canvas_light_occluder_set_polygon", "occluder", "polygon"), &RenderingServer::canvas_light_occluder_set_polygon);
 	ClassDB::bind_method(D_METHOD("canvas_light_occluder_set_as_sdf_collision", "occluder", "enable"), &RenderingServer::canvas_light_occluder_set_as_sdf_collision);
+	ClassDB::bind_method(D_METHOD("canvas_light_occluder_set_gi_color", "occluder", "color"), &RenderingServer::canvas_light_occluder_set_gi_color);
 	ClassDB::bind_method(D_METHOD("canvas_light_occluder_set_transform", "occluder", "transform"), &RenderingServer::canvas_light_occluder_set_transform);
 	ClassDB::bind_method(D_METHOD("canvas_light_occluder_set_light_mask", "occluder", "mask"), &RenderingServer::canvas_light_occluder_set_light_mask);
 	ClassDB::bind_method(D_METHOD("canvas_light_occluder_set_interpolated", "occluder", "interpolated"), &RenderingServer::canvas_light_occluder_set_interpolated);
@@ -4136,6 +4153,15 @@ Dictionary RenderingServer::get_async_compute_statistics() const {
 	return stats;
 }
 
+bool RenderingServer::is_dof_blur_supported() const {
+	const String method = OS::get_singleton()->get_current_rendering_method();
+	return method == "forward_plus" || method == "mobile";
+}
+
+bool RenderingServer::is_ssr_supported() const {
+	return OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+}
+
 bool RenderingServer::is_water_supported() const {
 #if !defined(RD_ENABLED)
 	return false;
@@ -4376,6 +4402,8 @@ void RenderingServer::init() {
 
 	// Number of commands that can be drawn per frame.
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/gl_compatibility/item_buffer_size", PROPERTY_HINT_RANGE, "128,1048576,1"), 16384);
+	GLOBAL_DEF("rendering/gl_compatibility/stagger_far_shadow_splits", false);
+	GLOBAL_DEF("rendering/gl_compatibility/stagger_far_shadow_splits.web", true);
 
 	GLOBAL_DEF("rendering/shader_compiler/shader_cache/enabled", true);
 	GLOBAL_DEF("rendering/shader_compiler/shader_cache/compress", true);
@@ -4392,6 +4420,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/reflections/reflection_atlas/reflection_size", PROPERTY_HINT_RANGE, "4,4096,1"), 256);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/reflections/reflection_atlas/reflection_size.mobile", PROPERTY_HINT_RANGE, "4,2048,1"), 128);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/reflections/reflection_atlas/reflection_count", PROPERTY_HINT_RANGE, "1,256,1"), 64);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gl_compatibility/reflection_probes/faces_per_frame", PROPERTY_HINT_RANGE, "1,6,1"), 6);
+	GLOBAL_DEF("rendering/gl_compatibility/reflection_probes/faces_per_frame.web", 1);
 	GLOBAL_DEF_RST("rendering/reflections/specular_occlusion/enabled", true);
 
 	GLOBAL_DEF("rendering/global_illumination/gi/use_half_resolution", false);
@@ -4544,6 +4574,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_decals", PROPERTY_HINT_RANGE, "2,512,1"), 64);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_renderable_lights", PROPERTY_HINT_RANGE, "2,256,1"), 32);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_lights_per_object", PROPERTY_HINT_RANGE, "2,1024,1"), 8);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_shadowed_lights_per_object", PROPERTY_HINT_RANGE, "0,1024,1"), 4);
 
 #ifndef XR_DISABLED
 	GLOBAL_DEF_RST_BASIC("xr/shaders/enabled", false);

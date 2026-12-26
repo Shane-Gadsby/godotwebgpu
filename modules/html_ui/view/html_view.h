@@ -75,6 +75,8 @@
 #include "scene/gui/control.h"
 #include "scene/resources/font.h"
 
+#include "modules/html_ui/view/html_deprecation.h"
+
 // The Godot-facing node: owns one Dom, StyleEngine, StyleResult, LayoutTree and DisplayList, runs them in stages
 // (style -> layout -> display list -> canvas items) once per frame when something is dirty, and turns Godot input into DOM
 // events. See modules/html_ui/DESIGN.md.
@@ -137,9 +139,9 @@ public:
 	};
 	// Whether the incidental UI sounds (hover, focus, drag, drop, change) play; press, open, close and error always do (view/html_view_sound.cpp).
 	enum SoundPreference {
-		SOUNDS_AUTO,
-		SOUNDS_NORMAL,
-		SOUNDS_REDUCED,
+		SOUND_AUTO,
+		SOUND_NORMAL,
+		SOUND_REDUCED,
 	};
 	enum ContrastPreference {
 		CONTRAST_AUTO,
@@ -228,6 +230,13 @@ private:
 	// ---- Properties ----
 	Ref<HtmlDocument> document;
 	Vector<Ref<CssStyleSheet>> stylesheets;
+	String component_scope; // see set_component_scope
+	// The document is a mod's own page (HtmlMod::load_page), and whether that mod is confined. Any other load clears them: the
+	// "next" pair is what the load under way takes.
+	String mod_page;
+	String mod_page_next;
+	bool mod_page_confined = false;
+	bool mod_page_next_confined = false;
 	bool user_agent_stylesheet = true;
 	bool focus_on_click = true;
 	bool script_handlers_enabled = true;
@@ -262,7 +271,7 @@ private:
 	HtmlUI::ViewScrollbars scrollbar_support; // the room and the look of scrollbars: view/html_view_scroll.cpp
 	HtmlUI::ScrollController scroller; // smooth scrolling, snapping, scrollend, scrollbar dragging: view/html_view_scroll.cpp
 	float drag_ghost_opacity = 0.7f;
-	float drag_glide = 0.0f; // seconds
+	double drag_glide = 0.0; // seconds
 	float drag_weight = 0.0f;
 	float drag_pull = 0.0f;
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
@@ -273,7 +282,7 @@ private:
 	bool clip_released_for_layer = false; // the view's own clip is off because the page is clipped by the paint while such a popup is open
 	bool touch_text_selection = false; // a long press on page text selects it (project setting html_ui/gestures/touch_text_selection)
 	bool mouse_text_selection = false; // dragging the mouse over page text selects it (project setting html_ui/gestures/mouse_text_selection)
-	float tooltip_delay = 0.5f; // seconds the pointer rests on an element with a title before it shows
+	double tooltip_delay = 0.5; // seconds the pointer rests on an element with a title before it shows
 	HtmlUI::ViewTransitions view_transitions; // view/html_view_transition.cpp
 	bool report_text_overflow = false;
 	uint64_t overflow_version = UINT64_MAX;
@@ -293,6 +302,8 @@ private:
 	bool handlers_due = false; // the on:* handlers are looked for at the end of the next update (task 637): a page loaded, a model or a scene owner that came
 	void _limits_changed();
 	bool _sandbox_call_listed(Object *p_object, const StringName &p_method) const;
+	bool _sandbox_object_listed(Object *p_object) const;
+	bool _sandbox_object_arg_ok(const Variant &p_value, int p_depth, String &r_what) const;
 	void _suspend_update(const char *p_stage);
 	bool _update_blocked(bool p_force);
 	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack, const Vector<const HtmlUI::CssRule *> &p_import_rules = Vector<const HtmlUI::CssRule *>());
@@ -310,6 +321,9 @@ private:
 	uint32_t epoch = 1;
 
 	Vector<Ref<CssStyleSheet>> string_sheets; // add_stylesheet_string()
+	Vector<Ref<CssStyleSheet>> mod_page_sheets; // Of string_sheets: a mod page's own, gone at the next load.
+	Vector<Ref<CssStyleSheet>> sandbox_sheets; // Of string_sheets: a confined mod's, gone when the sandbox is turned off.
+	void _drop_sheets(Vector<Ref<CssStyleSheet>> &p_sheets);
 	Vector<Ref<CssStyleSheet>> document_sheets; // <link> and <style>, document order
 	Vector<HtmlUI::StyleSheetEntry> sheet_entries;
 	// The sheets must be handed to the style engine again before the next update. Any assignment (`sheets_dirty = true`) asks for the
@@ -319,6 +333,7 @@ private:
 		bool dirty = true;
 		bool edits_only = false;
 		bool collected = false; // load_html_string() has just collected the document's sheets: the first update takes them as they are (task 625)
+		uint32_t changes = 0; // how often the page's <style> and <link> elements, or their text, have changed (task 925)
 		SheetsDirty &operator=(bool p_dirty) {
 			dirty = p_dirty;
 			edits_only = false;
@@ -326,7 +341,12 @@ private:
 			return *this;
 		}
 		operator bool() const { return dirty; }
+		void note_removed() { // a <style> or <link> left the page: the whole job
+			*this = true;
+			changes++;
+		}
 		void note_edit() {
+			changes++;
 			if (!dirty) {
 				dirty = true;
 				edits_only = true;
@@ -367,6 +387,7 @@ private:
 	// HtmlElement.on_draw: what a script draws inside an element (paint/element_draw.h), by element. An entry whose element is gone is not drawn.
 	HashMap<HtmlUI::NodeId, Ref<HtmlElementDraw>> element_draws;
 	bool update_queued = false;
+	bool queued_by_dom_only = false; // everything that queued the pending update was a write to the DOM (note_node_changed())
 	bool updating = false;
 	struct UpdateTimings {
 		uint64_t sheets = 0, style = 0, layout = 0, display_list = 0, paint = 0; // Microseconds, of the last _update().
@@ -449,6 +470,10 @@ private:
 
 	// ---- Elements handed to scripts ----
 	HashMap<HtmlUI::NodeId, HtmlElement *> handles;
+	// Elements a script holds outside the page (made by create_element(), or taken out by HtmlElement.remove()), by node and generation.
+	// Such a subtree is destroyed, deferred, once no handle names a node of it.
+	HashMap<HtmlUI::NodeId, uint32_t> detached;
+	bool detached_sweep_queued = false;
 	// ---- Web Animations (view/html_animation.cpp): the handles scripts hold, by the engine's animation id (rare->animation_handles) ----
 	bool anim_dirty = false; // an animation changed since the style last showed it: reading a computed style applies it first
 	TypedArray<HtmlAnimation> _wrap_animations(const Vector<HtmlUI::AnimationHandle> &p_handles);
@@ -576,7 +601,7 @@ private:
 	StringName sound_bus;
 	bool sounds_enabled = true;
 	bool typewriter_accept = true;
-	SoundPreference reduced_sound = SOUNDS_AUTO;
+	SoundPreference reduced_sound = SOUND_AUTO;
 	struct UiSoundState {
 		// The view's own clock, in seconds of the time its frames were given (`_frame`'s delta: the engine's, so a --write-movie run,
 		// a paused tree and a time scale all keep the rate limit in step with what is shown, which the wall clock does not).
@@ -647,6 +672,46 @@ private:
 	Hold hold;
 	bool mouse_hold_press = false; // the pressed button went down on a hold-to-confirm element: its release is not a click
 	HashMap<StringName, bool> actions_down;
+	// ---- Per-player focus (view/html_view_players.cpp, task 658) ----
+	// Player 0 is the view's own members above (`focused`, `hold`, `actions_down`, `nav_*`): the keyboard, the mouse and every pad
+	// nobody else holds. Each player from 1 up that was given a pad (set_player_device()) has its own focused element, held
+	// directions and hold, kept here and swapped in with the members while that player's input is handled (PlayerScope), so the
+	// whole of the focus, navigation and action code runs unchanged for it.
+	struct PlayerFocus {
+		int device = -1; // the joypad this player holds, -1 for none
+		NodeRef focused;
+		NodeRef remembered_focus;
+		String focus_value;
+		HashMap<StringName, bool> actions_down;
+		Hold hold;
+		uint8_t nav_held = 0;
+		int nav_repeat_dir = -1;
+		double nav_repeat_wait = 0.0;
+		Ref<InputEvent> nav_repeat_event;
+		bool keyboard_modality = true; // (the keyboard rules do not apply to a pad: a swapped-in player always shows its ring)
+		bool virtual_cursor_enabled = false; // (and the virtual cursor is the first player's)
+	};
+	HashMap<int, PlayerFocus> player_focus; // by player (1 and up)
+	HashMap<int, int> device_players; // joypad device -> player
+	int active_player = 0; // the player whose context is swapped into the members just now
+	// Swaps player p_player in for the length of the scope (and back after).
+	struct PlayerScope {
+		HtmlView &view;
+		int player;
+		int previous;
+		PlayerScope(HtmlView &p_view, int p_player);
+		~PlayerScope();
+	};
+	void _player_swap(int p_player);
+	const NodeRef &_player_focus_ref(int p_player) const;
+	int _player_of_event(const Ref<InputEvent> &p_event) const;
+	bool _player_input(int p_player, const Ref<InputEvent> &p_event);
+	void _players_tick(double p_delta);
+	void _players_sync_scopes();
+	void _players_node_removed(HtmlUI::NodeId p_node);
+	bool _other_players_focus_inside(HtmlUI::NodeId p_node, bool p_exact = false) const;
+	void _mark_player_focus(HtmlUI::NodeId p_node);
+	bool _player_allows(HtmlUI::NodeId p_node, int p_player) const;
 	const InputEvent *cancel_handled_event = nullptr;
 	bool external_action_routing = false; // an HtmlScreenStack routes the actions, gui_input() leaves them alone
 	uint32_t device_serial_seen = 0;
@@ -666,6 +731,8 @@ private:
 	uint32_t prompts_env_seen = 0;
 	int emitted_device = -1;
 	int emitted_family = -1;
+	int preview_device = -1; // set_preview_input_device(): the editor's preview matrix shows one view as a pad or a touch screen
+	int preview_family = 0;
 	bool haptics_enabled = true;
 	bool stick_scroll_enabled = true;
 	float stick_scroll_speed = 900.0f;
@@ -720,6 +787,8 @@ private:
 	void _fire_context_menu_from_input();
 	void _sync_scopes();
 	void _sync_device();
+	HtmlInputDevice::Device _prompt_device() const;
+	HtmlInputDevice::Family _prompt_family() const;
 	void _sync_prompts();
 	bool _prompts_stale() const;
 	uint32_t _prompt_environment() const;
@@ -767,7 +836,7 @@ private:
 
 	// ---- Tooling (view/html_view_tooling.cpp) ----
 	struct SheetOrigin {
-		const HtmlUI::CssStyleSheetData *data = nullptr;
+		Ref<CssStyleSheet> sheet; // what was parsed (an edit can move its get_data())
 		String file; // the .css file, or the document for a <style> element
 		HtmlUI::NodeId style_node = HtmlUI::INVALID_NODE; // the <style> element, for a sheet made from one
 		int text_offset = -1; // where that element's text starts in html_source (-1: not known)
@@ -885,6 +954,7 @@ private:
 	void _connect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _collect_document_sheets();
+	void _keep_sheet_apart(const Ref<CssStyleSheet> &p_sheet);
 	void _rebuild_sheet_entries();
 	// view/html_view_sheet_edits.cpp: an edit of a sheet's text or of a theme value, without the whole page restyled.
 	bool _update_sheets_incrementally();
@@ -928,9 +998,15 @@ private:
 	void _update_once(bool p_force, bool p_measure_only = false);
 	void _measure_min_size_only();
 	void _frame(double p_delta);
+	// Task 922: whether _frame() would do anything this frame. A view with nothing changed and nothing timed skips it (_skip_frame()).
+	bool _needs_frame() const;
+	static void _refresh_images_once();
+	void _skip_frame(double p_delta);
+	uint64_t frames_worked = 0; // frames the view ran in the tree (tests: an idle view adds none)
 	void _apply_scroll_offsets();
 	// Scroll anchoring and -godot-scroll-follow (view/html_view_scroll_keep.cpp, task 638).
 	void _scroll_keep_arm(); // before a layout: the box each scrolled container keeps still
+	const HtmlUI::ComputedStyle *_scroll_box_style(const HtmlUI::Box &p_box) const; // (the box's pointer may be freed then)
 	bool _scroll_keep(HtmlUI::BoxId p_box, HtmlUI::NodeId p_key, bool p_follow, bool p_anchor, Vector2 &r_pos); // after it: the offset it asks for (true: changed)
 	HtmlUI::NodeId _scroll_pick_anchor(HtmlUI::BoxId p_box, float p_top, float p_height, float &r_y) const;
 	void _scroll_keep_arm_one(HtmlUI::BoxId p_box, HtmlUI::NodeId p_key, const Vector2 &p_pos);
@@ -996,7 +1072,7 @@ private:
 	void _call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
 	bool _resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, const Vector<Object *> &p_bases, Variant &r_receiver, String &r_error);
 	Vector<Object *> _handler_fallback_bases();
-	void _invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase);
+	void _invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase, bool p_mod_listeners_only = false, const NodeRef *p_mod_target = nullptr);
 	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
 	Object *_find_on_target(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model, StringName *r_resolved = nullptr);
 	Object *_find_on_target_exact(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model);
@@ -1016,6 +1092,7 @@ private:
 	void _wheel(const Ref<InputEventMouseButton> &p_event);
 	void _update_if_pending();
 	bool _is_settled(bool p_measure_only) const;
+	bool _sync_inputs_moved() const;
 	void _key_event(const Ref<InputEventKey> &p_event);
 	void _touch_event(const Ref<InputEvent> &p_event);
 	bool _handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key = false);
@@ -1119,9 +1196,12 @@ public:
 	bool get_async_image_decode() const { return async_image_decode; }
 	// Pictures this view is still waiting for (tests).
 	int get_pending_image_count() const { return image_waits.size(); }
+	uint64_t get_frames_worked_for_test() const { return frames_worked; }
 	void reload_image(const String &p_url);
-	void set_font_load_delay(float p_seconds);
-	float get_font_load_delay() const { return font_display.get_load_delay(); }
+	void set_font_load_delay(double p_seconds);
+	double get_font_load_delay() const { return font_display.get_load_delay(); }
+	void set_font_load_delay_msec(double p_msec) { set_font_load_delay(p_msec / 1000.0); }
+	double get_font_load_delay_msec() const { return get_font_load_delay() * 1000.0; }
 	uint32_t get_font_faces_held_for_test() const { return font_display.get_held_count(); }
 	// Whether the overflow menu of a <video controls> offers Picture-in-picture (off: the view has no window to put one in).
 	void set_picture_in_picture_enabled(bool p_enabled) { picture_in_picture_enabled = p_enabled; }
@@ -1185,8 +1265,10 @@ public:
 	Rect2 _popup_area(HtmlUI::NodeId p_part) const; // where a popup part is placed: the viewport layer's rectangle, or the view's
 	void _popup_layer_outside_press(const Ref<InputEvent> &p_event);
 	bool get_title_tooltips() const { return title_tooltips; }
-	void set_tooltip_delay(float p_seconds) { tooltip_delay = MAX(0.0f, p_seconds); }
-	float get_tooltip_delay() const { return tooltip_delay; }
+	void set_tooltip_delay(double p_seconds) { tooltip_delay = MAX(0.0, p_seconds); }
+	double get_tooltip_delay() const { return tooltip_delay; }
+	void set_tooltip_delay_msec(double p_msec) { set_tooltip_delay(p_msec / 1000.0); }
+	double get_tooltip_delay_msec() const { return tooltip_delay * 1000.0; }
 	void set_touch_text_selection(bool p_enabled);
 	bool get_touch_text_selection() const { return touch_text_selection; }
 	void set_mouse_text_selection(bool p_enabled);
@@ -1200,6 +1282,17 @@ public:
 	void notify_changed(const String &p_path = String());
 	void notify_list_changed(const String &p_path);
 	Dictionary get_binding_stats() const;
+	// The model history (task 664, view/html_model_history.h): while it is on, each announcement of a change is an entry with the bindings
+	// it ran and the model's members before and after, and the model can be stepped back and forward.
+	void set_model_history(bool p_enabled);
+	bool is_model_history() const;
+	void set_model_history_cap(int p_cap);
+	int get_model_history_cap() const;
+	Array get_model_history(int64_t p_since = 0) const;
+	Dictionary get_model_history_state() const;
+	bool model_history_step_to(int64_t p_seq);
+	bool model_history_step(int p_delta);
+	void clear_model_history();
 	HtmlUI::ViewBindings &get_bindings() { return bindings; }
 	void bound_object_changed(uint64_t p_object); // The `changed` signal of an Object a binding reads.
 	void bound_property_changed(const Variant &p_name, uint64_t p_object); // Its `property_changed(name)` signal (task 654).
@@ -1215,12 +1308,18 @@ public:
 
 	void load_html_string(const String &p_html, const String &p_base_path = "");
 	void add_stylesheet_string(const String &p_css);
+	// A sheet of a mod's (HtmlMod). p_path is what its url()s are relative to (empty: the page). With p_confine_mod the sheet
+	// styles only what that mod wrote inside its components (p_confine_tags), except on the mod's own page.
+	void add_mod_stylesheet(const String &p_css, const String &p_path, bool p_needs_sandbox, bool p_page_only, const String &p_confine_mod = String(), const Vector<StringName> &p_confine_tags = Vector<StringName>());
 	void clear_stylesheet_strings();
 	String register_property(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value = Variant());
 
 	Ref<HtmlElement> get_document_element();
 	Ref<HtmlElement> get_body();
 	Ref<HtmlElement> get_element_by_id(const String &p_id);
+	// C++ only: query_selector() and query_selector_all() with p_with_mods for the test tools.
+	Ref<HtmlElement> _query_first(const String &p_selectors, bool p_with_mods);
+	TypedArray<HtmlElement> _query_all(const String &p_selectors, bool p_with_mods);
 	Ref<HtmlElement> query_selector(const String &p_selectors);
 	TypedArray<HtmlElement> query_selector_all(const String &p_selectors);
 	Ref<HtmlElement> create_element(const String &p_tag);
@@ -1323,8 +1422,10 @@ public:
 	bool put_down();
 	void set_drag_ghost_opacity(float p_opacity) { drag_ghost_opacity = CLAMP(p_opacity, 0.0f, 1.0f); }
 	float get_drag_ghost_opacity() const { return drag_ghost_opacity; }
-	void set_drag_glide(float p_seconds) { drag_glide = MAX(p_seconds, 0.0f); }
-	float get_drag_glide() const { return drag_glide; }
+	void set_drag_glide(double p_seconds) { drag_glide = MAX(p_seconds, 0.0); }
+	double get_drag_glide() const { return drag_glide; }
+	void set_drag_glide_msec(double p_msec) { set_drag_glide(p_msec / 1000.0); }
+	double get_drag_glide_msec() const { return drag_glide * 1000.0; }
 	void set_drag_weight(float p_weight) { drag_weight = CLAMP(p_weight, 0.0f, 1.0f); }
 	float get_drag_weight() const { return drag_weight; }
 	void set_drag_pull(float p_pull) { drag_pull = CLAMP(p_pull, 0.0f, 1.0f); }
@@ -1333,6 +1434,10 @@ public:
 	void set_inert(bool p_inert);
 	bool is_inert() const { return view_inert; }
 	void set_external_action_routing(bool p_enabled) { external_action_routing = p_enabled; }
+	// What the input recorder (HtmlUIRecorder, view/html_ui_recorder.cpp) listens with: told first of every event that reaches a view that
+	// takes input, or an HtmlScreenStack (p_source), before the page sees it. Null, and so one test per event, while nothing records.
+	typedef void (*InputTap)(::Node *p_source, const Ref<InputEvent> &p_event);
+	static InputTap input_tap;
 	void set_haptics_enabled(bool p_enabled) { haptics_enabled = p_enabled; }
 	bool get_haptics_enabled() const { return haptics_enabled; }
 	// UI sounds: HtmlSoundTheme, the bus and play_ui_sound (view/html_view_sound.cpp).
@@ -1386,7 +1491,25 @@ public:
 	// Routes an action as if the player pressed or released it: the `action` / `actionup` event reaches the focused element (or
 	// the top modal dialog) and bubbles; what nothing handles runs the built-in behaviour (hold to confirm, dialog cancel,
 	// the virtual cursor's click). True when something handled it.
-	bool route_action(const StringName &p_action, bool p_pressed = true, float p_strength = 1.0f, bool p_echo = false);
+	bool route_action(const StringName &p_action, bool p_pressed = true, float p_strength = 1.0f, bool p_echo = false, int p_player = 0);
+	// Per-player focus for local co-op (view/html_view_players.cpp): player 0 is the keyboard, the mouse and every pad nobody holds.
+	// A player from 1 to 7 given a pad has a focused element of its own, driven by that pad only.
+	enum { MAX_PLAYERS = 8 };
+	void set_player_device(int p_player, int p_device);
+	int get_player_device(int p_player) const;
+	int get_device_player(int p_device) const;
+	PackedInt32Array get_players() const;
+	void clear_players();
+	Ref<HtmlElement> get_player_focused_element(int p_player);
+	void set_player_focus(int p_player, const Ref<HtmlElement> &p_element);
+	bool move_focus_for_player(Direction p_direction, int p_player = 0);
+	bool focus_next_for_player(bool p_backward, int p_player = 0);
+	// The player a pad event belongs to (0 for the keyboard, the mouse and a pad nobody holds); the recorder writes it with the step.
+	int get_event_player(const Ref<InputEvent> &p_event) const { return _player_of_event(p_event); }
+	// An action pressed or released as that player's pad does it: the action events, then the navigation (HtmlUITester::press_action).
+	bool press_action_for_player(const StringName &p_action, bool p_pressed, int p_player);
+	int get_active_player() const { return active_player; }
+	bool has_players() const { return !player_focus.is_empty(); }
 	// Escape / ui_cancel / the back button: the top modal dialog gets `cancel` and closes unless that is prevented; with none,
 	// the document element gets `cancel`. True when something handled it.
 	bool request_cancel();
@@ -1478,12 +1601,32 @@ public:
 #undef HTML_VIEW_LIMIT_ACCESSORS
 	void set_sandbox(bool p_sandbox);
 	bool get_sandbox() const { return limits.sandbox; }
+	// The id of the mod this view shows (HtmlMod::load_page), or empty: a view with a scope expands only that mod's components and the
+	// game's own, not another mod's (task 798). Not bound: the loader sets it.
+	void set_component_scope(const String &p_mod) { component_scope = p_mod; }
+	const String &get_component_scope() const { return component_scope; }
+	// Says that the next load_html_string() loads a page of the mod p_mod (view/html_mods.cpp).
+	void set_next_mod_page(const String &p_mod, bool p_confined) {
+		mod_page_next = p_mod;
+		mod_page_next_confined = p_confined;
+	}
+	// The mod whose page the document is, empty for any other page: its components' markup is live only there (task 823).
+	const String &get_mod_page() const { return mod_page; }
+	bool is_mod_page_confined() const { return mod_page_confined; }
 	// The sandbox's call check (DESIGN.md "Limits and sandbox"): whether a page expression or an on:* handler may call p_method on
 	// p_receiver. A sandboxed page may call methods its own view, component or model scripts define (on p_instance, the object a bare
 	// name is looked up on, or the view or its scene owner), anything on the page's own HtmlEvent and HtmlElement objects, and the methods
 	// of plain values (a String, an Array); never a method of another object (an engine singleton, an autoload, a node), and never
 	// with a Callable or Signal as argument, or on one. Always true when the view is not sandboxed.
+	// An Object an element or event is given as an argument (also inside an Array or Dictionary) must be an HtmlElement or HtmlEvent, an
+	// object with a script (the game's own: the model, a component, an item of the model), or a singleton the game lists in
+	// sandbox_allowed_calls; an engine singleton or a bare engine object is refused, so `set_model(...)` and `call('set_model', ...)`
+	// cannot aim a binding at one (task 777).
 	bool sandbox_allows_call(const Variant &p_receiver, const StringName &p_method, const Variant **p_args, int p_argc, Object *p_instance, String &r_reason) const;
+	// The same check for the global utility functions an expression can call (instance_from_id(), str_to_var(), ...): the ones that
+	// make or find an object are refused in a sandboxed page, and so are the ones that change state shared with the game (seed(),
+	// randomize()). Always true when the view is not sandboxed.
+	bool sandbox_allows_function(const StringName &p_function, String &r_reason) const;
 	// Tells the console, once per key, what a sandboxed page asked for that was refused and why.
 	void sandbox_blocked(const String &p_key, const String &p_text);
 	void set_allowed_roots(const PackedStringArray &p_roots);
@@ -1528,6 +1671,8 @@ public:
 	ForcedColors get_forced_colors() const { return forced_colors; }
 	void set_text_scale(float p_scale);
 	float get_text_scale() const { return text_scale; }
+	// Not bound: the editor's preview matrix only. p_device and p_family are HtmlInputDevice values; -1 follows the real device again.
+	void set_preview_input_device(int p_device, int p_family = 0);
 	// env(name): `safe-area-inset-top|right|bottom|left` from the display's safe area (cut-outs, rounded corners, a TV's
 	// overscan) as far as it overlaps this view, `titlebar-area-x|y|width|height` when the window extends into its title bar and
 	// `keyboard-inset-*` while the on-screen keyboard is up. set_env_variable() adds or replaces a variable (a console's
@@ -1554,6 +1699,7 @@ public:
 
 	// ---- Native API (HtmlElement, tests, other packages) ----
 	HtmlUI::Dom &get_dom() { return dom; }
+	const HtmlUI::Dom &get_dom() const { return dom; }
 	const HtmlUI::LayoutTree &get_layout_tree() const { return layout_tree; }
 	const HtmlUI::DisplayList &get_display_list() const {
 		display_list.ensure_flat();
@@ -1658,9 +1804,16 @@ public:
 	Rect2 get_node_transformed_rect(HtmlUI::NodeId p_node);
 	// Call before destroying nodes from script: drops listeners, focus, hover and scroll state that refer to the subtree.
 	void notify_subtree_removed(HtmlUI::NodeId p_root);
+	// HtmlElement.remove(): out of the page but alive, to be put back.
+	void detach_element(HtmlUI::NodeId p_node);
+	void element_attached(HtmlUI::NodeId p_node) { detached.erase(p_node); }
+	void element_handle_released(HtmlUI::NodeId p_node);
+	void free_detached_elements();
 	// Marks a style/link element change: the sheets are collected again before the next update.
 	void note_node_changed(HtmlUI::NodeId p_node);
+	void note_sheets_inserted(HtmlUI::NodeId p_root); // nodes that came into the page: a <style> or <link> anywhere in them
 	void queue_update();
+	void queue_update_for_dom(); // queue_update() for a write to the DOM (the update that follows has nothing more to find than that)
 	// Whether a mutation made through the API changed anything the sheets depend on.
 	void invalidate_sheets() {
 		sheets_dirty = true;
@@ -1682,6 +1835,278 @@ public:
 
 	HtmlView();
 	~HtmlView();
+
+public:
+	// Deprecated names (html_deprecation.h).
+	void _process_frame_for_test_msec(double p_msec) { process_frame_for_test(p_msec / 1000.0); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	Ref<HtmlElement> get_focused_element_of(int p_player) { return p_player == 0 ? get_focused_element() : get_player_focused_element(p_player); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	bool _deprecated_get_user_agent_stylesheet() const {
+		HtmlUI::warn_deprecated("HtmlView.get_user_agent_stylesheet()", "is_user_agent_stylesheet()");
+		return get_user_agent_stylesheet();
+	}
+	bool _deprecated_get_script_handlers_enabled() const {
+		HtmlUI::warn_deprecated("HtmlView.get_script_handlers_enabled()", "is_script_handlers_enabled()");
+		return get_script_handlers_enabled();
+	}
+	bool _deprecated_get_focus_on_click() const {
+		HtmlUI::warn_deprecated("HtmlView.get_focus_on_click()", "is_focus_on_click()");
+		return get_focus_on_click();
+	}
+	bool _deprecated_get_mouse_passthrough_empty() const {
+		HtmlUI::warn_deprecated("HtmlView.get_mouse_passthrough_empty()", "is_mouse_passthrough_empty()");
+		return get_mouse_passthrough_empty();
+	}
+	bool _deprecated_get_title_tooltips() const {
+		HtmlUI::warn_deprecated("HtmlView.get_title_tooltips()", "is_title_tooltips()");
+		return get_title_tooltips();
+	}
+	bool _deprecated_get_popups_leave_view() const {
+		HtmlUI::warn_deprecated("HtmlView.get_popups_leave_view()", "is_popups_leave_view()");
+		return get_popups_leave_view();
+	}
+	bool _deprecated_get_touch_text_selection() const {
+		HtmlUI::warn_deprecated("HtmlView.get_touch_text_selection()", "is_touch_text_selection()");
+		return get_touch_text_selection();
+	}
+	bool _deprecated_get_mouse_text_selection() const {
+		HtmlUI::warn_deprecated("HtmlView.get_mouse_text_selection()", "is_mouse_text_selection()");
+		return get_mouse_text_selection();
+	}
+	bool _deprecated_get_report_text_overflow() const {
+		HtmlUI::warn_deprecated("HtmlView.get_report_text_overflow()", "is_report_text_overflow()");
+		return get_report_text_overflow();
+	}
+	bool _deprecated_get_auto_lang() const {
+		HtmlUI::warn_deprecated("HtmlView.get_auto_lang()", "is_auto_lang()");
+		return get_auto_lang();
+	}
+	bool _deprecated_get_auto_direction() const {
+		HtmlUI::warn_deprecated("HtmlView.get_auto_direction()", "is_auto_direction()");
+		return get_auto_direction();
+	}
+	bool _deprecated_get_async_image_decode() const {
+		HtmlUI::warn_deprecated("HtmlView.get_async_image_decode()", "is_async_image_decode()");
+		return get_async_image_decode();
+	}
+	bool _deprecated_get_bind_poll() const {
+		HtmlUI::warn_deprecated("HtmlView.get_bind_poll()", "is_bind_poll()");
+		return get_bind_poll();
+	}
+	bool _deprecated_get_bind_preview() const {
+		HtmlUI::warn_deprecated("HtmlView.get_bind_preview()", "is_bind_preview()");
+		return get_bind_preview();
+	}
+	bool _deprecated_get_haptics_enabled() const {
+		HtmlUI::warn_deprecated("HtmlView.get_haptics_enabled()", "is_haptics_enabled()");
+		return get_haptics_enabled();
+	}
+	bool _deprecated_get_stick_scroll_enabled() const {
+		HtmlUI::warn_deprecated("HtmlView.get_stick_scroll_enabled()", "is_stick_scroll_enabled()");
+		return get_stick_scroll_enabled();
+	}
+	bool _deprecated_get_virtual_cursor_enabled() const {
+		HtmlUI::warn_deprecated("HtmlView.get_virtual_cursor_enabled()", "is_virtual_cursor_enabled()");
+		return get_virtual_cursor_enabled();
+	}
+	bool _deprecated_get_sandbox() const {
+		HtmlUI::warn_deprecated("HtmlView.get_sandbox()", "is_sandbox()");
+		return get_sandbox();
+	}
+	bool _deprecated_get_color_vision_correction() const {
+		HtmlUI::warn_deprecated("HtmlView.get_color_vision_correction()", "is_color_vision_correction()");
+		return get_color_vision_correction();
+	}
+	bool _deprecated_get_sounds_enabled() const {
+		HtmlUI::warn_deprecated("HtmlView.get_sounds_enabled()", "is_sounds_enabled()");
+		return get_sounds_enabled();
+	}
+	bool _deprecated_get_typewriter_accept() const {
+		HtmlUI::warn_deprecated("HtmlView.get_typewriter_accept()", "is_typewriter_accept()");
+		return get_typewriter_accept();
+	}
+	void _deprecated_set_content_minimum_size(bool p_enabled) {
+		HtmlUI::warn_deprecated("HtmlView.set_content_minimum_size()", "set_fit_content()");
+		set_content_minimum_size(p_enabled);
+	}
+	bool _deprecated_get_content_minimum_size() const {
+		HtmlUI::warn_deprecated("HtmlView.get_content_minimum_size()", "is_fit_content()");
+		return get_content_minimum_size();
+	}
+	void _deprecated_process_frame_for_test(double p_msec) {
+		HtmlUI::warn_deprecated("HtmlView.process_frame_for_test()", "HtmlUITester.step()");
+		_process_frame_for_test_msec(p_msec);
+	}
+	void _deprecated_set_manual_clock(bool p_manual) {
+		HtmlUI::warn_deprecated("HtmlView.set_manual_clock()", "HtmlUITester");
+		set_manual_clock(p_manual);
+	}
+	bool _deprecated_is_manual_clock() const {
+		HtmlUI::warn_deprecated("HtmlView.is_manual_clock()", "HtmlUITester");
+		return is_manual_clock();
+	}
+	Dictionary _deprecated_dump_layout() {
+		HtmlUI::warn_deprecated("HtmlView.dump_layout()", "nothing (engine debugging)");
+		return dump_layout();
+	}
+	static int64_t _deprecated_get_malloc_memory_usage() {
+		HtmlUI::warn_deprecated("HtmlView.get_malloc_memory_usage()", "Performance (engine debugging only)");
+		return get_malloc_memory_usage();
+	}
+	static float _deprecated_compute_hdr_multiplier(float p_paper_white_nits, float p_reference_nits, bool p_hdr_output) {
+		HtmlUI::warn_deprecated("HtmlView.compute_hdr_multiplier()", "get_hdr_multiplier()");
+		return compute_hdr_multiplier(p_paper_white_nits, p_reference_nits, p_hdr_output);
+	}
+	Dictionary _deprecated_get_update_timings() const {
+		HtmlUI::warn_deprecated("HtmlView.get_update_timings()", "get_update_stats()");
+		return get_update_timings();
+	}
+	Ref<HtmlElement> _deprecated_get_element_at(const Vector2 &p_point) {
+		HtmlUI::warn_deprecated("HtmlView.get_element_at()", "get_element_at_point()");
+		return get_element_at(p_point);
+	}
+	Ref<HtmlElement> _deprecated_get_player_focused_element(int p_player) {
+		HtmlUI::warn_deprecated("HtmlView.get_player_focused_element()", "get_focused_element(player)");
+		return get_player_focused_element(p_player);
+	}
+
+public:
+	// Deprecated names (html_deprecation.h).
+	Error _register_property_bound(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value) {
+		const String error = register_property(p_name, p_syntax, p_inherits, p_initial_value);
+		if (error.is_empty()) {
+			return OK;
+		}
+		ERR_PRINT(error);
+		return error.begins_with("InvalidModificationError") ? ERR_ALREADY_EXISTS : ERR_PARSE_ERROR;
+	}
+
+public:
+	// Deprecated names (html_deprecation.h).
+	Dictionary _deprecated_get_computed_styles(const Ref<HtmlElement> &p_element) {
+		HtmlUI::warn_deprecated("HtmlView.get_computed_styles()", "HtmlElement.get_computed_styles()");
+		return get_computed_styles(p_element);
+	}
+	String _deprecated_get_part_computed_style(const Ref<HtmlElement> &p_element, const String &p_part, const String &p_property) {
+		HtmlUI::warn_deprecated("HtmlView.get_part_computed_style()", "HtmlElement.get_part_computed_style()");
+		return get_part_computed_style(p_element, p_part, p_property);
+	}
+	Array _deprecated_get_matched_declarations(const Ref<HtmlElement> &p_element) {
+		HtmlUI::warn_deprecated("HtmlView.get_matched_declarations()", "HtmlElement.get_matched_declarations()");
+		return get_matched_declarations(p_element);
+	}
+	Array _deprecated_get_inherited_declarations(const Ref<HtmlElement> &p_element) {
+		HtmlUI::warn_deprecated("HtmlView.get_inherited_declarations()", "HtmlElement.get_inherited_declarations()");
+		return get_inherited_declarations(p_element);
+	}
+	PackedStringArray _deprecated_get_default_computed_properties(const Ref<HtmlElement> &p_element) {
+		HtmlUI::warn_deprecated("HtmlView.get_default_computed_properties()", "HtmlElement.get_default_computed_properties()");
+		return get_default_computed_properties(p_element);
+	}
+	String _deprecated_get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property) {
+		HtmlUI::warn_deprecated("HtmlView.get_computed_style()", "HtmlElement.get_computed_style()");
+		return get_computed_style(p_element, p_property);
+	}
+
+public:
+	// Deprecated names (html_deprecation.h).
+	TypedArray<Dictionary> _get_css_warnings_typed() { return TypedArray<Dictionary>(get_css_warnings()); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	TypedArray<Dictionary> _audit_accessibility_typed() { return TypedArray<Dictionary>(audit_accessibility()); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	TypedArray<Dictionary> _find_text_overflows_typed() const { return TypedArray<Dictionary>(find_text_overflows()); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	TypedArray<Dictionary> _get_model_history_typed(int64_t p_since) const { return TypedArray<Dictionary>(get_model_history(p_since)); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	TypedArray<Dictionary> _get_sheet_list_typed() const { return TypedArray<Dictionary>(get_sheet_list()); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	static void _deprecated_set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language) {
+		HtmlUI::warn_deprecated("HtmlView.set_fallback_fonts()", "HtmlUI.set_fallback_fonts()");
+		set_fallback_fonts(p_fonts, p_language);
+	}
+	static void _deprecated_clear_fallback_fonts() {
+		HtmlUI::warn_deprecated("HtmlView.clear_fallback_fonts()", "HtmlUI.clear_fallback_fonts()");
+		clear_fallback_fonts();
+	}
+	static void _deprecated_set_emoji_font(const Ref<Font> &p_font) {
+		HtmlUI::warn_deprecated("HtmlView.set_emoji_font()", "HtmlUI.set_emoji_font()");
+		set_emoji_font(p_font);
+	}
+	static void _deprecated_set_system_fonts_enabled(bool p_enabled) {
+		HtmlUI::warn_deprecated("HtmlView.set_system_fonts_enabled()", "HtmlUI.set_system_fonts_enabled()");
+		set_system_fonts_enabled(p_enabled);
+	}
+	static bool _deprecated_is_system_fonts_enabled() {
+		HtmlUI::warn_deprecated("HtmlView.is_system_fonts_enabled()", "HtmlUI.is_system_fonts_enabled()");
+		return is_system_fonts_enabled();
+	}
+	static void _deprecated_set_hyphenation_dictionary(const String &p_language, const String &p_patterns) {
+		HtmlUI::warn_deprecated("HtmlView.set_hyphenation_dictionary()", "HtmlUI.set_hyphenation_dictionary()");
+		set_hyphenation_dictionary(p_language, p_patterns);
+	}
+	static void _deprecated_clear_hyphenation_dictionaries() {
+		HtmlUI::warn_deprecated("HtmlView.clear_hyphenation_dictionaries()", "HtmlUI.clear_hyphenation_dictionaries()");
+		clear_hyphenation_dictionaries();
+	}
+	static String _deprecated_format_number(double p_value, int p_decimals, const String &p_locale) {
+		HtmlUI::warn_deprecated("HtmlView.format_number()", "HtmlUI.format_number()");
+		return format_number(p_value, p_decimals, p_locale);
+	}
+	static String _deprecated_format_percent(double p_fraction, int p_decimals, const String &p_locale) {
+		HtmlUI::warn_deprecated("HtmlView.format_percent()", "HtmlUI.format_percent()");
+		return format_percent(p_fraction, p_decimals, p_locale);
+	}
+	static String _deprecated_format_date(double p_unix_time, const String &p_style, const String &p_locale) {
+		HtmlUI::warn_deprecated("HtmlView.format_date()", "HtmlUI.format_date()");
+		return format_date(p_unix_time, p_style, p_locale);
+	}
+	static String _deprecated_format_currency(double p_value, const String &p_currency, const String &p_style, const String &p_locale) {
+		HtmlUI::warn_deprecated("HtmlView.format_currency()", "HtmlUI.format_currency()");
+		return format_currency(p_value, p_currency, p_style, p_locale);
+	}
+	static String _deprecated_format_relative_time(double p_value, const String &p_unit, const String &p_style, const String &p_numeric, const String &p_locale) {
+		HtmlUI::warn_deprecated("HtmlView.format_relative_time()", "HtmlUI.format_relative_time()");
+		return format_relative_time(p_value, p_unit, p_style, p_numeric, p_locale);
+	}
+	static void _deprecated_ensure_input_actions() {
+		HtmlUI::warn_deprecated("HtmlView.ensure_input_actions()", "HtmlUI.ensure_input_actions()");
+		ensure_input_actions();
+	}
+	static String _deprecated_get_input_device() {
+		HtmlUI::warn_deprecated("HtmlView.get_input_device()", "HtmlUI.get_input_device()");
+		return get_input_device();
+	}
+	static String _deprecated_get_gamepad_family() {
+		HtmlUI::warn_deprecated("HtmlView.get_gamepad_family()", "HtmlUI.get_gamepad_family()");
+		return get_gamepad_family();
+	}
+	static void _deprecated_set_input_device(const String &p_device, const String &p_family) {
+		HtmlUI::warn_deprecated("HtmlView.set_input_device()", "HtmlUI.set_input_device()");
+		set_input_device(p_device, p_family);
+	}
+	static void _deprecated_set_input_device_locked(bool p_locked) {
+		HtmlUI::warn_deprecated("HtmlView.set_input_device_locked()", "HtmlUI.set_input_device_locked()");
+		set_input_device_locked(p_locked);
+	}
+	static bool _deprecated_is_input_device_locked() {
+		HtmlUI::warn_deprecated("HtmlView.is_input_device_locked()", "HtmlUI.is_input_device_locked()");
+		return is_input_device_locked();
+	}
 };
 
 VARIANT_ENUM_CAST(HtmlView::Direction);

@@ -38,6 +38,8 @@
 #include "core/os/time.h"
 #include "scene/main/scene_tree.h"
 
+#include "modules/html_ui/view/html_deprecation.h"
+
 static constexpr int64_t LOTTIE_TEXTURE_MAX_FILE_BYTES = 32 * 1024 * 1024;
 static constexpr int LOTTIE_TEXTURE_MAX_DIMENSION = 8192;
 
@@ -328,7 +330,11 @@ void LottieTexture::_emit_machine_events() {
 				break;
 			case HtmlUI::DotLottieStateMachine::Event::INTERNAL:
 				if (!HtmlUI::DotLottieStateMachine::open_url_message(e.name)) { // an allowed OpenUrl is opened, not reported
-					emit_signal(SNAME("internal_message"), e.name);
+					emit_signal(SNAME("open_url_requested"), e.name);
+					if (has_connections(SNAME("internal_message"))) {
+						HtmlUI::warn_deprecated("LottieTexture.internal_message", "the open_url_requested signal");
+						emit_signal(SNAME("internal_message"), e.name);
+					}
 				}
 				break;
 			case HtmlUI::DotLottieStateMachine::Event::INPUT_CHANGED:
@@ -587,9 +593,13 @@ bool LottieTexture::set_marker(const String &p_name) {
 	return ok;
 }
 
-void LottieTexture::set_segment(float p_begin, float p_end) {
+bool LottieTexture::set_segment(float p_begin, float p_end) {
+	if (!player.is_loaded() || !Math::is_finite(p_begin) || !Math::is_finite(p_end)) {
+		return false;
+	}
 	player.set_segment(p_begin, p_end);
 	player.get_texture(_pixel_size());
+	return true;
 }
 
 void LottieTexture::clear_segment() {
@@ -625,6 +635,25 @@ Ref<Image> LottieTexture::get_image() const {
 	return player.get_image()->duplicate();
 }
 
+#ifndef DISABLE_DEPRECATED
+// The old property name, for resources and scripts saved with it. Not a property, so doctool keeps its methods listed.
+bool LottieTexture::_get(const StringName &p_name, Variant &r_ret) const {
+	if (p_name == SNAME("speed")) {
+		r_ret = _deprecated_get_speed();
+		return true;
+	}
+	return false;
+}
+
+bool LottieTexture::_set(const StringName &p_name, const Variant &p_value) {
+	if (p_name == SNAME("speed")) {
+		_deprecated_set_speed(p_value);
+		return true;
+	}
+	return false;
+}
+#endif
+
 void LottieTexture::_bind_methods() {
 	ClassDB::bind_static_method("LottieTexture", D_METHOD("is_supported"), &LottieTexture::is_supported);
 	ClassDB::bind_method(D_METHOD("set_file", "path"), &LottieTexture::set_file);
@@ -636,8 +665,8 @@ void LottieTexture::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_autoplay"), &LottieTexture::get_autoplay);
 	ClassDB::bind_method(D_METHOD("set_loop", "loop"), &LottieTexture::set_loop);
 	ClassDB::bind_method(D_METHOD("get_loop"), &LottieTexture::get_loop);
-	ClassDB::bind_method(D_METHOD("set_speed", "speed"), &LottieTexture::set_speed);
-	ClassDB::bind_method(D_METHOD("get_speed"), &LottieTexture::get_speed);
+	ClassDB::bind_method(D_METHOD("set_playback_rate", "rate"), &LottieTexture::set_speed);
+	ClassDB::bind_method(D_METHOD("get_playback_rate"), &LottieTexture::get_speed);
 	ClassDB::bind_method(D_METHOD("set_use_manifest_playback", "enabled"), &LottieTexture::set_use_manifest_playback);
 	ClassDB::bind_method(D_METHOD("get_use_manifest_playback"), &LottieTexture::get_use_manifest_playback);
 	ClassDB::bind_method(D_METHOD("set_theme", "id"), &LottieTexture::set_theme);
@@ -648,14 +677,14 @@ void LottieTexture::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("play"), &LottieTexture::play);
 	ClassDB::bind_method(D_METHOD("pause"), &LottieTexture::pause);
 	ClassDB::bind_method(D_METHOD("stop"), &LottieTexture::stop);
-	ClassDB::bind_method(D_METHOD("advance", "delta"), &LottieTexture::advance);
-	ClassDB::bind_method(D_METHOD("seek_frame", "frame"), &LottieTexture::seek_frame);
-	ClassDB::bind_method(D_METHOD("seek_progress", "progress"), &LottieTexture::seek_progress);
+	ClassDB::bind_method(D_METHOD("advance", "delta"), &LottieTexture::advance_msec);
+	ClassDB::bind_method(D_METHOD("set_frame", "frame"), &LottieTexture::seek_frame);
+	ClassDB::bind_method(D_METHOD("set_progress", "progress"), &LottieTexture::seek_progress);
 	ClassDB::bind_method(D_METHOD("get_frame"), &LottieTexture::get_frame);
 	ClassDB::bind_method(D_METHOD("get_progress"), &LottieTexture::get_progress);
 	ClassDB::bind_method(D_METHOD("get_frame_count"), &LottieTexture::get_frame_count);
 	ClassDB::bind_method(D_METHOD("get_frame_rate"), &LottieTexture::get_frame_rate);
-	ClassDB::bind_method(D_METHOD("get_duration"), &LottieTexture::get_duration);
+	ClassDB::bind_method(D_METHOD("get_duration"), &LottieTexture::get_duration_msec);
 	ClassDB::bind_method(D_METHOD("set_marker", "name"), &LottieTexture::set_marker);
 	ClassDB::bind_method(D_METHOD("set_segment", "begin", "end"), &LottieTexture::set_segment);
 	ClassDB::bind_method(D_METHOD("clear_segment"), &LottieTexture::clear_segment);
@@ -683,10 +712,12 @@ void LottieTexture::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2I, "render_size", PROPERTY_HINT_NONE, "suffix:px"), "set_render_size", "get_render_size");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "autoplay"), "set_autoplay", "get_autoplay");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "loop"), "set_loop", "get_loop");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "speed", PROPERTY_HINT_RANGE, "-64,64,0.01,or_less,or_greater"), "set_speed", "get_speed");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "playback_rate", PROPERTY_HINT_RANGE, "-64,64,0.01,or_less,or_greater"), "set_playback_rate", "get_playback_rate");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_manifest_playback"), "set_use_manifest_playback", "get_use_manifest_playback");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "theme"), "set_theme", "get_theme");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "state_machine"), "set_state_machine", "get_state_machine");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "frame", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_frame", "get_frame");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "progress", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_progress", "get_progress");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "playing", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_playing", "is_playing");
 
 	ADD_SIGNAL(MethodInfo("looped"));
@@ -698,7 +729,16 @@ void LottieTexture::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("state_exited", PropertyInfo(Variant::STRING, "state")));
 	ADD_SIGNAL(MethodInfo("custom_event", PropertyInfo(Variant::STRING, "message")));
 	ADD_SIGNAL(MethodInfo("state_machine_error", PropertyInfo(Variant::STRING, "message")));
+	ADD_SIGNAL(MethodInfo("open_url_requested", PropertyInfo(Variant::STRING, "message")));
+	// Deprecated name (html_deprecation.h).
 	ADD_SIGNAL(MethodInfo("internal_message", PropertyInfo(Variant::STRING, "message")));
 	ADD_SIGNAL(MethodInfo("input_changed", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::NIL, "old_value", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NIL_IS_VARIANT), PropertyInfo(Variant::NIL, "new_value", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NIL_IS_VARIANT)));
 	ADD_SIGNAL(MethodInfo("input_fired", PropertyInfo(Variant::STRING, "name")));
+
+	// Deprecated names (html_deprecation.h).
+	ClassDB::bind_method(D_METHOD("set_speed", "speed"), &LottieTexture::_deprecated_set_speed);
+	ClassDB::bind_method(D_METHOD("get_speed"), &LottieTexture::_deprecated_get_speed);
+	// The old property, for scenes and resources that name it: its methods have to be bound first.
+	ClassDB::bind_method(D_METHOD("seek_frame", "frame"), &LottieTexture::_deprecated_seek_frame);
+	ClassDB::bind_method(D_METHOD("seek_progress", "progress"), &LottieTexture::_deprecated_seek_progress);
 }

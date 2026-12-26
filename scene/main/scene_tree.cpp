@@ -719,6 +719,12 @@ void SceneTree::hit_stop(double p_duration, double p_time_scale) {
 	_process_hit_stops(0);
 }
 
+void SceneTree::hit_stop_msec(const Variant &p_duration, double p_time_scale) {
+	double seconds = 0.0;
+	ERR_FAIL_COND_MSG(!CanvasItemMotion::read_time(p_duration, "hit_stop()", "duration", seconds), "A hit-stop's duration takes milliseconds (80) or a string (\"0.08s\").");
+	hit_stop(seconds, p_time_scale);
+}
+
 bool SceneTree::process(double p_time) {
 	if (unlikely(!hit_stops.is_empty())) {
 		_process_hit_stops(Engine::get_singleton()->get_process_step());
@@ -1989,7 +1995,7 @@ void SceneTree::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_edited_scene_root"), &SceneTree::get_edited_scene_root);
 
 	ClassDB::bind_method(D_METHOD("transition_to_scene", "scene", "options"), &SceneTree::transition_to_scene, DEFVAL(Dictionary()));
-	ClassDB::bind_method(D_METHOD("hit_stop", "duration", "time_scale"), &SceneTree::hit_stop, DEFVAL(0.08), DEFVAL(0.05));
+	ClassDB::bind_method(D_METHOD("hit_stop", "duration", "time_scale"), &SceneTree::hit_stop_msec, DEFVAL(80), DEFVAL(0.05));
 	ClassDB::bind_method(D_METHOD("is_hit_stopped"), &SceneTree::is_hit_stopped);
 	ClassDB::bind_method(D_METHOD("set_pause", "enable"), &SceneTree::set_pause);
 	ClassDB::bind_method(D_METHOD("is_paused"), &SceneTree::is_paused);
@@ -2278,6 +2284,7 @@ SceneTree::SceneTree() {
 
 	int shadowmap_size = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/positional_shadow/atlas_size", PROPERTY_HINT_RANGE, "256,16384"), 4096);
 	GLOBAL_DEF("rendering/lights_and_shadows/positional_shadow/atlas_size.mobile", 2048);
+	shadowmap_size = RenderingServer::get_shadow_setting("rendering/lights_and_shadows/positional_shadow/atlas_size", 2048);
 	bool shadowmap_16_bits = GLOBAL_GET("rendering/lights_and_shadows/positional_shadow/atlas_16_bits");
 	int atlas_q0 = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/positional_shadow/atlas_quadrant_0_subdiv", PROPERTY_HINT_ENUM, "Disabled,1 Shadow,4 Shadows,16 Shadows,64 Shadows,256 Shadows,1024 Shadows"), 2);
 	int atlas_q1 = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/positional_shadow/atlas_quadrant_1_subdiv", PROPERTY_HINT_ENUM, "Disabled,1 Shadow,4 Shadows,16 Shadows,64 Shadows,256 Shadows,1024 Shadows"), 2);

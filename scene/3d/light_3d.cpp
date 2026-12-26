@@ -759,6 +759,8 @@ DirectionalLight3D::DirectionalLight3D() :
 void OmniLight3D::set_shadow_mode(ShadowMode p_mode) {
 	shadow_mode = p_mode;
 	RS::get_singleton()->light_omni_set_shadow_mode(light, RSE::LightOmniShadowMode(p_mode));
+
+	update_configuration_warnings();
 }
 
 OmniLight3D::ShadowMode OmniLight3D::get_shadow_mode() const {
@@ -767,6 +769,10 @@ OmniLight3D::ShadowMode OmniLight3D::get_shadow_mode() const {
 
 PackedStringArray OmniLight3D::get_configuration_warnings() const {
 	PackedStringArray warnings = Light3D::get_configuration_warnings();
+
+	if (has_shadow() && shadow_mode == SHADOW_DUAL_PARABOLOID && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+		warnings.push_back(RTR("Dual paraboloid shadows are not available in the Compatibility renderer. This light's shadow is drawn as a cube map instead."));
+	}
 
 	if (!has_shadow() && get_projector().is_valid()) {
 		warnings.push_back(RTR("Projector texture only works with shadows active."));

@@ -76,7 +76,7 @@ func _rebuild() -> void:
 			var minutes := int(entry.playtime) / 60
 			var time_text := tr("%d h %02d min") % [minutes / 60, minutes % 60] if minutes >= 60 else tr("%d min") % minutes
 			detail = time_text if detail.is_empty() else "%s, %s" % [detail, time_text]
-		var when := HtmlView.format_date(float(entry.saved_at), "datetime") if entry.has("saved_at") else ""
+		var when := HtmlUI.format_date(float(entry.saved_at), "datetime") if entry.has("saved_at") else ""
 		rows.append({
 			"id": id, "number": rows.size() + 1, "name": name, "detail": detail, "when": when, "empty": false,
 			"locked": mode == "save" and auto, "can_delete": true, "has_thumbnail": not thumbnail.is_empty(), "thumbnail": thumbnail,

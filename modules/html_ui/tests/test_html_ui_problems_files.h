@@ -187,6 +187,27 @@ TEST_CASE("[HtmlUI][Problems][Files] a url(), src or href to a file that is not 
 	CHECK(find_code(lang_find_problems(**sheet, s.ptr(), off), "css.missing-file") == nullptr);
 }
 
+TEST_CASE("[HtmlUI][Problems][Files] a web address that would be loaded is a problem, once, at its place") {
+	const Ref<LangDocument> page = LangDocument::analyse("res://p.html",
+			"<link rel=\"stylesheet\" href=\"https://x.example/a.css\">\n<a href=\"https://x.example/\">go</a>\n"
+			"<img src=\"https://x.example/a.png\" srcset=\"a.png 1x, //x.example/b.png 2x\">\n<img src=\"https://x.example/a.png\">\n"
+			"<style>p { background-image: url(https://x.example/c.png), url(data:image/png;base64,AAAA) }</style>");
+	Ref<ProjectIndex> index;
+	index.instantiate();
+	Vector<Ref<LangDocument>> docs;
+	docs.push_back(page);
+	index->update_documents(docs);
+	const Vector<LangDiagnostic> problems = lang_find_problems(**page, index->get_snapshot().ptr());
+	Vector<String> found;
+	for (const LangDiagnostic &d : problems) {
+		if (d.code.ends_with(".remote-file")) {
+			found.push_back(page->get_text_in(d.range));
+		}
+	}
+	found.sort();
+	CHECK(String(" ").join(found) == "//x.example/b.png https://x.example/a.css https://x.example/a.png https://x.example/c.png");
+}
+
 TEST_CASE("[HtmlUI][Problems][Files] a class name a script builds at run time keeps its rules from being unused") {
 	const Ref<ProjectIndex> index = make_index();
 	const Ref<ProjectIndexSnapshot> s = index->get_snapshot();

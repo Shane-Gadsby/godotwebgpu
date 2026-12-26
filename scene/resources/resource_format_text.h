@@ -198,7 +198,8 @@ class ResourceFormatSaverTextInstance {
 		}
 	};
 
-	void _find_resources(const Variant &p_variant, bool p_main = false);
+	bool too_deep = false; // Set by _find_resources().
+	void _find_resources(const Variant &p_variant, bool p_main = false, int p_depth = 0);
 
 	static String _write_resources(void *ud, const Ref<Resource> &p_resource);
 	String _write_resource(const Ref<Resource> &res);

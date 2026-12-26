@@ -1,0 +1,277 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 214,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 214,
+   "text": []
+  },
+  {
+   "path": "html>body>nav:nth-child(1)",
+   "id": "",
+   "tag": "nav",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 56,
+   "text": []
+  },
+  {
+   "path": "html>body>nav:nth-child(1)>a:nth-child(1)",
+   "id": "",
+   "tag": "a",
+   "x": 24,
+   "y": 14,
+   "w": 49.75,
+   "h": 28,
+   "text": [
+    [
+     24,
+     17,
+     49.75,
+     21
+    ]
+   ]
+  },
+  {
+   "path": "html>body>nav:nth-child(1)>ul:nth-child(2)",
+   "id": "",
+   "tag": "ul",
+   "x": 268.672,
+   "y": 18,
+   "w": 244.656,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>nav:nth-child(1)>ul:nth-child(2)>li:nth-child(1)",
+   "id": "",
+   "tag": "li",
+   "x": 268.672,
+   "y": 18,
+   "w": 39.234,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>nav:nth-child(1)>ul:nth-child(2)>li:nth-child(1)>a:nth-child(1)",
+   "id": "",
+   "tag": "a",
+   "x": 268.672,
+   "y": 19,
+   "w": 39.234,
+   "h": 17,
+   "text": [
+    [
+     268.672,
+     19,
+     39.234,
+     17
+    ]
+   ]
+  },
+  {
+   "path": "html>body>nav:nth-child(1)>ul:nth-child(2)>li:nth-child(2)",
+   "id": "",
+   "tag": "li",
+   "x": 331.906,
+   "y": 18,
+   "w": 33.891,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>nav:nth-child(1)>ul:nth-child(2)>li:nth-child(2)>a:nth-child(1)",
+   "id": "",
+   "tag": "a",
+   "x": 331.906,
+   "y": 19,
+   "w": 33.891,
+   "h": 17,
+   "text": [
+    [
+     331.906,
+     19,
+     33.891,
+     17
+    ]
+   ]
+  },
+  {
+   "path": "html>body>nav:nth-child(1)>ul:nth-child(2)>li:nth-child(3)",
+   "id": "",
+   "tag": "li",
+   "x": 389.797,
+   "y": 18,
+   "w": 46,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>nav:nth-child(1)>ul:nth-child(2)>li:nth-child(3)>a:nth-child(1)",
+   "id": "",
+   "tag": "a",
+   "x": 389.797,
+   "y": 19,
+   "w": 46,
+   "h": 17,
+   "text": [
+    [
+     389.797,
+     19,
+     46,
+     17
+    ]
+   ]
+  },
+  {
+   "path": "html>body>nav:nth-child(1)>ul:nth-child(2)>li:nth-child(4)",
+   "id": "",
+   "tag": "li",
+   "x": 459.797,
+   "y": 18,
+   "w": 29.531,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>nav:nth-child(1)>ul:nth-child(2)>li:nth-child(4)>a:nth-child(1)",
+   "id": "",
+   "tag": "a",
+   "x": 459.797,
+   "y": 19,
+   "w": 29.531,
+   "h": 17,
+   "text": [
+    [
+     459.797,
+     19,
+     29.531,
+     17
+    ]
+   ]
+  },
+  {
+   "path": "html>body>nav:nth-child(1)>div:nth-child(3)",
+   "id": "",
+   "tag": "div",
+   "x": 708.25,
+   "y": 12,
+   "w": 67.75,
+   "h": 32,
+   "text": []
+  },
+  {
+   "path": "html>body>nav:nth-child(1)>div:nth-child(3)>span:nth-child(1)",
+   "id": "",
+   "tag": "span",
+   "x": 708.25,
+   "y": 18,
+   "w": 23.75,
+   "h": 20,
+   "text": [
+    [
+     716.25,
+     20,
+     7.75,
+     15
+    ]
+   ]
+  },
+  {
+   "path": "html>body>nav:nth-child(1)>div:nth-child(3)>span:nth-child(2)",
+   "id": "",
+   "tag": "span",
+   "x": 744,
+   "y": 12,
+   "w": 32,
+   "h": 32,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 56,
+   "w": 800,
+   "h": 158,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 24,
+   "y": 80,
+   "w": 752,
+   "h": 37,
+   "text": [
+    [
+     24,
+     89,
+     57.172,
+     17
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(2)",
+   "id": "",
+   "tag": "div",
+   "x": 24,
+   "y": 117,
+   "w": 752,
+   "h": 37,
+   "text": [
+    [
+     24,
+     126,
+     56.734,
+     17
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(3)",
+   "id": "",
+   "tag": "div",
+   "x": 24,
+   "y": 154,
+   "w": 752,
+   "h": 36,
+   "text": [
+    [
+     24,
+     163,
+     66.563,
+     17
+    ]
+   ]
+  }
+ ],
+ "fixture": "fw_tailwind_navbar",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.112"
+ }
+}

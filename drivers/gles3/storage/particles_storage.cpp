@@ -150,6 +150,7 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 	if (particles->front_process_buffer != 0) {
 		glDeleteVertexArrays(1, &particles->front_vertex_array);
 		GLES3::Utilities::get_singleton()->buffer_free_data(particles->front_process_buffer);
+		GLES3::MeshStorage::get_singleton()->instance_buffer_freed(particles->front_instance_buffer);
 		GLES3::Utilities::get_singleton()->buffer_free_data(particles->front_instance_buffer);
 		particles->front_vertex_array = 0;
 		particles->front_process_buffer = 0;
@@ -157,6 +158,7 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 
 		glDeleteVertexArrays(1, &particles->back_vertex_array);
 		GLES3::Utilities::get_singleton()->buffer_free_data(particles->back_process_buffer);
+		GLES3::MeshStorage::get_singleton()->instance_buffer_freed(particles->back_instance_buffer);
 		GLES3::Utilities::get_singleton()->buffer_free_data(particles->back_instance_buffer);
 		particles->back_vertex_array = 0;
 		particles->back_process_buffer = 0;
@@ -164,7 +166,9 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 	}
 
 	if (particles->sort_buffer != 0) {
+		GLES3::MeshStorage::get_singleton()->instance_buffer_freed(particles->last_frame_buffer);
 		GLES3::Utilities::get_singleton()->buffer_free_data(particles->last_frame_buffer);
+		GLES3::MeshStorage::get_singleton()->instance_buffer_freed(particles->sort_buffer);
 		GLES3::Utilities::get_singleton()->buffer_free_data(particles->sort_buffer);
 		particles->last_frame_buffer = 0;
 		particles->sort_buffer = 0;
@@ -741,9 +745,12 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 		glBindBufferBase(GL_UNIFORM_BUFFER, PARTICLES_FRAME_UNIFORM_LOCATION, p_particles->frame_params_ubo);
 		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, p_particles->frame_params_ubo, sizeof(ParticlesFrameParams), &frame_params, GL_STREAM_DRAW, "Particle Frame UBO");
 	} else {
-		// Update per-frame UBO.
+		// Only the header and the attractors and colliders in use: the shader reads nothing past the counts.
 		glBindBufferBase(GL_UNIFORM_BUFFER, PARTICLES_FRAME_UNIFORM_LOCATION, p_particles->frame_params_ubo);
-		glBufferData(GL_UNIFORM_BUFFER, sizeof(ParticlesFrameParams), &frame_params, GL_STREAM_DRAW);
+		glBufferSubData(GL_UNIFORM_BUFFER, 0, offsetof(ParticlesFrameParams, attractors) + frame_params.attractor_count * sizeof(ParticlesFrameParams::Attractor), &frame_params);
+		if (frame_params.collider_count > 0) {
+			glBufferSubData(GL_UNIFORM_BUFFER, offsetof(ParticlesFrameParams, colliders), frame_params.collider_count * sizeof(ParticlesFrameParams::Collider), frame_params.colliders);
+		}
 	}
 
 	// Get shader and set shader uniforms;
@@ -849,7 +856,7 @@ void ParticlesStorage::particles_set_view_axis(RID p_particles, const Vector3 &p
 	}
 
 	glEnable(GL_RASTERIZER_DISCARD);
-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::get_feedback_fbo());
 	_particles_update_instance_buffer(particles, axis, p_up_axis);
 	glDisable(GL_RASTERIZER_DISCARD);
 }
@@ -882,11 +889,18 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 		particles->num_attrib_arrays_cache = 5 + userdata_count + (xform_size - 2);
 		particles->process_buffer_stride_cache = sizeof(float) * 4 * particles->num_attrib_arrays_cache;
 
+		// The buffers start zeroed. WebGL does that itself for a store made without data, OpenGL leaves it undefined.
+		const uint8_t *process_zeros = nullptr;
+		const uint8_t *instance_zeros = nullptr;
+#ifndef WEB_ENABLED
 		PackedByteArray data;
 		data.resize_initialized(particles->process_buffer_stride_cache * total_amount);
+		process_zeros = data.ptr();
 
 		PackedByteArray instance_data;
 		instance_data.resize_initialized(particles->instance_buffer_size_cache);
+		instance_zeros = instance_data.ptr();
+#endif
 
 		{
 			glGenVertexArrays(1, &particles->front_vertex_array);
@@ -895,7 +909,7 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 			glGenBuffers(1, &particles->front_instance_buffer);
 
 			glBindBuffer(GL_ARRAY_BUFFER, particles->front_process_buffer);
-			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->front_process_buffer, particles->process_buffer_stride_cache * total_amount, data.ptr(), GL_DYNAMIC_COPY, "Particles front process buffer");
+			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->front_process_buffer, particles->process_buffer_stride_cache * total_amount, process_zeros, GL_DYNAMIC_COPY, "Particles front process buffer");
 
 			for (uint32_t j = 0; j < particles->num_attrib_arrays_cache; j++) {
 				glEnableVertexAttribArray(j);
@@ -904,7 +918,7 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 			glBindVertexArray(0);
 
 			glBindBuffer(GL_ARRAY_BUFFER, particles->front_instance_buffer);
-			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->front_instance_buffer, particles->instance_buffer_size_cache, instance_data.ptr(), GL_DYNAMIC_COPY, "Particles front instance buffer");
+			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->front_instance_buffer, particles->instance_buffer_size_cache, instance_zeros, GL_DYNAMIC_COPY, "Particles front instance buffer");
 		}
 
 		{
@@ -914,7 +928,7 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 			glGenBuffers(1, &particles->back_instance_buffer);
 
 			glBindBuffer(GL_ARRAY_BUFFER, particles->back_process_buffer);
-			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->back_process_buffer, particles->process_buffer_stride_cache * total_amount, data.ptr(), GL_DYNAMIC_COPY, "Particles back process buffer");
+			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->back_process_buffer, particles->process_buffer_stride_cache * total_amount, process_zeros, GL_DYNAMIC_COPY, "Particles back process buffer");
 
 			for (uint32_t j = 0; j < particles->num_attrib_arrays_cache; j++) {
 				glEnableVertexAttribArray(j);
@@ -923,7 +937,7 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 			glBindVertexArray(0);
 
 			glBindBuffer(GL_ARRAY_BUFFER, particles->back_instance_buffer);
-			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->back_instance_buffer, particles->instance_buffer_size_cache, instance_data.ptr(), GL_DYNAMIC_COPY, "Particles back instance buffer");
+			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->back_instance_buffer, particles->instance_buffer_size_cache, instance_zeros, GL_DYNAMIC_COPY, "Particles back instance buffer");
 		}
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 	}
@@ -1035,6 +1049,7 @@ void ParticlesStorage::_particles_update_instance_buffer(Particles *particles, c
 }
 
 void ParticlesStorage::update_particles() {
+	GLSamplers::Scope samplers; // Release any this pass bound.
 	if (!particle_update_list.first()) {
 		// Return early to avoid unnecessary state changes.
 		return;
@@ -1042,7 +1057,7 @@ void ParticlesStorage::update_particles() {
 
 	RENDER_TIMESTAMP("Update GPUParticles");
 	glEnable(GL_RASTERIZER_DISCARD);
-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::get_feedback_fbo());
 
 	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 2);
 	glBindTexture(GL_TEXTURE_2D, GLES3::MaterialStorage::get_singleton()->global_shader_parameters_get_texture());

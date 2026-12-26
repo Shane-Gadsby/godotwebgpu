@@ -32,10 +32,12 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/core_bind.h"
 #include "core/error/error_macros.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
+#include "core/io/resource_uid.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "tests/test_macros.h"
@@ -522,6 +524,385 @@ TEST_CASE("[HtmlUI][Sandbox] sandbox_file_types: a type the game narrows is refu
 	}
 	html_ui_clear_image_cache();
 	OS::get_singleton()->unset_environment("HTMLUI_SBX_WIDE");
+}
+
+// What makes or finds an object (tasks 777): a sandboxed page reached any live object by instance_from_id() or str_to_var(), and
+// pointed a binding at it with set_model(), which then wrote the object's properties (it set Engine.time_scale).
+struct TimeScaleRestored {
+	double was = Engine::get_singleton()->get_time_scale();
+	~TimeScaleRestored() { Engine::get_singleton()->set_time_scale(was); }
+};
+
+TEST_CASE("[HtmlUI][Sandbox] a sandboxed page cannot find or make objects with global functions (task 777)") {
+	const String html = String("<p id='find'>{{ typeof(instance_from_id(%ID%)) }}</p>") +
+			"<p id='text'>{{ typeof(str_to_var('Object(RefCounted,\"script\":null)')) }}</p>" +
+			"<p id='bytes'>{{ typeof(var_to_bytes_with_objects(1)) }}</p>" +
+			"<p id='seed'>{{ seed(5) }}</p>" +
+			"<p id='rand'>{{ randomize() }}</p>" +
+			"<p id='ok'>{{ max(3, 9) }} {{ str(7) }} {{ typeof(var_to_bytes(1)) }} {{ typeof(bytes_to_var(var_to_bytes(1))) }} {{ abs(-4) }}</p>";
+	const String page = html.replace("%ID%", itos(int64_t(CoreBind::Engine::get_singleton()->get_instance_id())));
+	for (const bool sandbox : { false, true }) {
+		HtmlView *view = make_view(page, sandbox);
+		const auto text = [&](const char *p_id) { return view->get_element_by_id(p_id)->get_text_content(); };
+		CHECK(text("ok") == "9 7 29 2 4"); // what reaches nothing outside the page works in both
+		if (sandbox) {
+			CHECK(text("find") != "24"); // a refused call gives the page no value
+			CHECK(text("text") != "24");
+			CHECK(text("bytes") != "29");
+			CHECK(console_count(view, "instance_from_id()") >= 1);
+			CHECK(console_count(view, "str_to_var()") >= 1);
+			CHECK(console_count(view, "var_to_bytes_with_objects()") >= 1);
+			CHECK(console_count(view, "seed()") >= 1);
+			CHECK(console_count(view, "randomize()") >= 1);
+		} else {
+			// The control: not sandboxed, the same page finds the Engine singleton and makes an object (TYPE_OBJECT is 24).
+			CHECK(text("find") == "24");
+			CHECK(text("text") == "24");
+			CHECK(text("bytes") == "29");
+			CHECK(console_count(view, "may not call") == 0);
+		}
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][Sandbox] a sandboxed page cannot aim set_model at an engine object, and so cannot write Engine.time_scale (task 777)") {
+	ScriptingOn scripting;
+	TimeScaleRestored restore;
+	Engine::get_singleton()->set_time_scale(1.0);
+	// The page names the Engine singleton the way it did before the fix: instance_from_id(). The model carries it too, so each way
+	// to hand it to set_model() (the method, call(), callv(), set()) is tried without the first one.
+	const String engine_id = itos(int64_t(CoreBind::Engine::get_singleton()->get_instance_id()));
+	const String target = "$event.get_current_target().get_parent()";
+	const String html = "<div id='d'>"
+						"<button id='a' on:click=\"" +
+			target + ".set_model(instance_from_id(" + engine_id + "))\">x</button>"
+																  "<button id='b' on:click=\"" +
+			target + ".set_model(eng)\">x</button>"
+					 "<button id='c' on:click=\"" +
+			target + ".call('set_model', eng)\">x</button>"
+					 "<button id='e' on:click=\"" +
+			target + ".callv('set_model', [eng])\">x</button>"
+					 "<button id='f' on:click=\"" +
+			target + ".set('model', eng)\">x</button>"
+					 "<input id='i' type='number' bind:value='time_scale'>"
+					 "</div>";
+	for (const bool sandbox : { false, true }) {
+		for (const char *button : { "a", "b", "c", "e", "f" }) {
+			Dictionary model;
+			model["eng"] = Variant(CoreBind::Engine::get_singleton());
+			HtmlView *view = make_view(html, sandbox, model);
+			view->get_element_by_id(button)->click();
+			view->update_now();
+			Ref<HtmlElement> input = view->get_element_by_id("i");
+			input->set_value("0.25");
+			input->dispatch_event(HtmlEvent::create("input", true));
+			view->update_now();
+			if (sandbox) {
+				CHECK_MESSAGE(Engine::get_singleton()->get_time_scale() == 1.0, "button " << button << " reached the Engine singleton");
+				CHECK_MESSAGE(view->get_element_by_id("d")->get_model().get_type() == Variant::NIL, "button " << button << " set a model");
+				CHECK_MESSAGE(console_count(view, "may not") >= 1, "button " << button << " is told");
+			} else {
+				// The control: not sandboxed, the page does it (and the check above can fail).
+				CHECK_MESSAGE(Engine::get_singleton()->get_time_scale() == 0.25, "button " << button << " (control)");
+			}
+			memdelete(view);
+			Engine::get_singleton()->set_time_scale(1.0);
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][Sandbox] set_model still takes the game's own objects and plain values in a sandboxed page (task 777)") {
+	ScriptingOn scripting;
+	Variant item = make_object("extends RefCounted\nvar label = 'from item'\n");
+	Dictionary model;
+	model["item"] = item;
+	const String target = "$event.get_current_target().get_parent()";
+	HtmlView *view = make_view("<div id='d'><button id='a' on:click=\"" + target + ".set_model(item)\">x</button><button id='b' on:click=\"" + target + ".set_model({'label': 'plain'})\">x</button><p id='p'>{{ label }}</p></div>", true, model);
+	view->get_element_by_id("a")->click();
+	view->update_now();
+	CHECK(view->get_element_by_id("p")->get_text_content() == "from item");
+	view->get_element_by_id("b")->click();
+	view->update_now();
+	CHECK(view->get_element_by_id("p")->get_text_content() == "plain");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Sandbox] set_model takes a singleton the game lists in sandbox_allowed_calls (task 777)") {
+	TimeScaleRestored restore;
+	Engine::get_singleton()->set_time_scale(1.0);
+	Dictionary model;
+	model["eng"] = Variant(CoreBind::Engine::get_singleton());
+	for (const bool listed : { false, true }) {
+		HtmlView *view = make_view("", true, model);
+		if (listed) {
+			view->set_sandbox_allowed_calls(PackedStringArray({ "Engine" }));
+		}
+		view->load_html_string("<div id='d'><button id='b' on:click=\"$event.get_current_target().get_parent().set_model(eng)\">x</button></div>", String());
+		view->update_now();
+		view->get_element_by_id("b")->click();
+		view->update_now();
+		CHECK((view->get_element_by_id("d")->get_model().get_type() == Variant::OBJECT) == listed);
+		memdelete(view);
+	}
+}
+
+// 778: a component attribute that names a resource.
+TEST_CASE("[HtmlUI][Sandbox] a component attribute never loads a resource by path in a sandboxed page (task 778)") {
+	ScriptingOn scripting;
+	write_evil_tres("evil_prop.tres", "HTMLUI_SBX_PROP");
+	Ref<GDScript> script;
+	script.instantiate();
+	script->set_source_code("extends HtmlComponent\n@export var data: Resource\n@export var tint: String = 'none'\n");
+	REQUIRE(script->reload() == OK);
+	HtmlView::register_component_source("sbx-card", "<div>card</div>", script);
+	// A component attribute reads only res:// and uid:// paths, so the file in user:// gets a uid.
+	ResourceUID *uids = ResourceUID::get_singleton();
+	const ResourceUID::ID uid = uids->create_id();
+	uids->add_id(uid, TEST_DIR.path_join("evil_prop.tres"));
+	const String path = uids->id_to_text(uid);
+	// By text. (A String from bind:attr is no Resource to the conversion, so that route never loaded anything.)
+	const String by_text = "<sbx-card id='c' data='" + path + "' tint='red'></sbx-card>";
+	for (const bool sandbox : { false, true }) {
+		OS::get_singleton()->unset_environment("HTMLUI_SBX_PROP");
+		HtmlView *view = make_view(by_text, sandbox);
+		view->update_now();
+		Ref<RefCounted> component = view->get_element_by_id("c")->get_component();
+		REQUIRE(component.is_valid());
+		CHECK(String(component->get("tint")) == "red"); // what is plain still works
+		if (sandbox) {
+			CHECK_MESSAGE(OS::get_singleton()->get_environment("HTMLUI_SBX_PROP").is_empty(), "the resource's script ran");
+			CHECK(component->get("data").get_type() == Variant::NIL);
+			CHECK(console_count(view, "sandboxed page") >= 1);
+		} else {
+			// The control: not sandboxed, the attribute loads the resource and its script runs.
+			CHECK_MESSAGE(!OS::get_singleton()->get_environment("HTMLUI_SBX_PROP").is_empty(), "control: the resource did not load");
+			CHECK(component->get("data").get_type() == Variant::OBJECT);
+		}
+		memdelete(view);
+	}
+	HtmlView::unregister_component("sbx-card");
+	uids->remove_id(uid);
+	OS::get_singleton()->unset_environment("HTMLUI_SBX_PROP");
+}
+
+// ---- Links (task 781) ----
+
+// user://w781/root is the folder a mod may read; user://w781/outside is not. The links are made by the test, so each gate meets the
+// ones a mod could ship in its own folder. A platform that refuses to make a link (Windows without the right) skips the tests.
+struct LinkTree {
+	String base; // the file system path of user://w781
+	bool ok = true;
+
+	String fs(const String &p_rel) const { return base.path_join(p_rel); }
+	static void png(const String &p_path, int p_size) {
+		Ref<Image> img = Image::create_empty(p_size, p_size, false, Image::FORMAT_RGBA8);
+		img->fill(Color(1, 0, 0));
+		REQUIRE(img->save_png(p_path) == OK);
+	}
+	static void text(const String &p_path, const String &p_text) {
+		Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_string(p_text);
+	}
+	void link(const String &p_name, const String &p_target) {
+		Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+		if (da->create_link(p_target, fs(p_name)) != OK) {
+			ok = false;
+		}
+	}
+	LinkTree() {
+		base = ProjectSettings::get_singleton()->globalize_path("user://w781");
+		clear();
+		for (const char *dir : { "root/inner", "outside/sub", "other_root" }) {
+			DirAccess::make_dir_recursive_absolute(fs(dir));
+		}
+		png(fs("outside/secret.png"), 50);
+		png(fs("outside/sub/deep.png"), 50);
+		text(fs("outside/secret.css"), "#p{width:99px}");
+		png(fs("root/real.png"), 30);
+		text(fs("root/real.css"), "#p{width:66px}");
+		png(fs("root/inner/x.png"), 30);
+		png(fs("other_root/ok.png"), 30);
+		link("root/out_dir", fs("outside")); // a folder link that leaves the root
+		link("root/out_file.png", fs("outside/secret.png")); // a file link that leaves it
+		link("root/out_file.css", fs("outside/secret.css"));
+		link("root/rel_out.png", "../outside/secret.png"); // a relative link that leaves it
+		link("root/in_file.png", fs("root/real.png")); // links that stay inside
+		link("root/in_dir", fs("root/inner"));
+		link("root/chain_in.png", fs("root/in_file.png"));
+		link("root/chain_out.png", fs("root/out_file.png")); // inside, then out
+		link("root/to_other.png", fs("other_root/ok.png")); // into another allowed root
+		link("root/dangling.png", fs("nothing/here.png"));
+		link("root/loop_a", fs("root/loop_b"));
+		link("root/loop_b", fs("root/loop_a"));
+		link("root_alias", fs("root")); // the root itself named through a link
+	}
+	~LinkTree() { clear(); }
+	void clear() {
+		for (const char *name : { "root/out_dir", "root/out_file.png", "root/out_file.css", "root/rel_out.png", "root/in_file.png", "root/in_dir", "root/chain_in.png", "root/chain_out.png", "root/to_other.png", "root/dangling.png", "root/loop_a", "root/loop_b", "root_alias" }) {
+			DirAccess::remove_absolute(fs(name)); // removes the link, never what it names
+		}
+		for (const char *name : { "outside/secret.png", "outside/sub/deep.png", "outside/secret.css", "root/real.png", "root/real.css", "root/inner/x.png", "other_root/ok.png" }) {
+			DirAccess::remove_absolute(fs(name));
+		}
+		for (const char *name : { "root/inner", "root", "outside/sub", "outside", "other_root" }) {
+			DirAccess::remove_absolute(fs(name));
+		}
+	}
+};
+
+TEST_CASE("[HtmlUI][Sandbox] a link inside an allowed root that leaves it is refused by the path gate (task 781)") {
+	LinkTree tree;
+	if (!tree.ok) {
+		MESSAGE("this platform cannot make links here: skipped");
+		return;
+	}
+	Limits limits;
+	limits.sandbox = true;
+	limits.allowed_roots.push_back("user://w781/root");
+	ResourceGate gate;
+	gate.set_limits(&limits);
+	// The control: real files, and links that stay inside the root, still load.
+	CHECK(gate.allows_path("user://w781/root/real.png"));
+	CHECK(gate.allows_path("user://w781/root/inner/x.png"));
+	CHECK(gate.allows_path("user://w781/root/in_file.png"));
+	CHECK(gate.allows_path("user://w781/root/in_dir/x.png"));
+	CHECK(gate.allows_path("user://w781/root/chain_in.png"));
+	CHECK(gate.allows_path("user://w781/root/not_yet_made.png")); // nothing to follow
+	// A link that leaves it, as a folder, a file, a relative link, a chain or a deeper file, is refused.
+	CHECK_FALSE(gate.allows_path("user://w781/root/out_dir"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/out_dir/secret.png"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/out_dir/sub/deep.png"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/out_file.png"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/out_file.css"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/rel_out.png"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/chain_out.png"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/dangling.png")); // where it points is not known: refused
+	CHECK_FALSE(gate.allows_path("user://w781/root/loop_a/x.png"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/to_other.png")); // another root, but that one is not allowed here
+	// A link into another allowed root is fine, and so is a root named through a link.
+	limits.allowed_roots.push_back("user://w781/other_root");
+	CHECK(gate.allows_path("user://w781/root/to_other.png"));
+	CHECK_FALSE(gate.allows_path("user://w781/root/out_file.png"));
+	limits.allowed_roots.clear();
+	limits.allowed_roots.push_back(tree.fs("root_alias"));
+	CHECK(gate.allows_path(tree.fs("root_alias/real.png")));
+	CHECK(gate.allows_path(tree.fs("root_alias/in_file.png")));
+	CHECK_FALSE(gate.allows_path(tree.fs("root_alias/out_file.png")));
+	CHECK_FALSE(gate.allows_path(tree.fs("root_alias/out_dir/secret.png")));
+	// The same refusals through the path a file dialog gives (a file system path under a root written as res:// or user://).
+	limits.allowed_roots.clear();
+	limits.allowed_roots.push_back("user://w781/root");
+	CHECK(gate.allows_picked_path(tree.fs("root/real.png")));
+	CHECK(gate.allows_picked_path(tree.fs("root/in_dir/x.png")));
+	CHECK_FALSE(gate.allows_picked_path(tree.fs("root/out_dir/secret.png")));
+	CHECK_FALSE(gate.allows_picked_path(tree.fs("root/out_file.png")));
+	CHECK_FALSE(gate.allows_picked_path(tree.fs("outside/secret.png")));
+	// A page that is not sandboxed reads through its own folders' links, as it always did.
+	limits.sandbox = false;
+	CHECK(gate.allows_path("user://w781/root/out_file.png"));
+	CHECK(gate.allows_path("user://w781/root/out_dir/secret.png"));
+}
+
+TEST_CASE("[HtmlUI][Sandbox] ResourceGate::real_path follows every link and folds .. (task 781)") {
+	LinkTree tree;
+	if (!tree.ok) {
+		MESSAGE("this platform cannot make links here: skipped");
+		return;
+	}
+	const String outside = ResourceGate::real_path(tree.fs("outside"));
+	CHECK_FALSE(outside.is_empty());
+	CHECK(ResourceGate::real_path(tree.fs("root/out_dir")) == outside);
+	CHECK(ResourceGate::real_path(tree.fs("root/out_dir/sub/../secret.png")) == outside.path_join("secret.png"));
+	CHECK(ResourceGate::real_path(tree.fs("root/rel_out.png")) == outside.path_join("secret.png"));
+	CHECK(ResourceGate::real_path(tree.fs("root/chain_out.png")) == outside.path_join("secret.png"));
+	CHECK(ResourceGate::real_path(tree.fs("root_alias/real.png")) == ResourceGate::real_path(tree.fs("root")).path_join("real.png"));
+	CHECK(ResourceGate::real_path(tree.fs("root/loop_a")).is_empty());
+	CHECK(ResourceGate::real_path("relative/path").is_empty());
+}
+
+TEST_CASE("[HtmlUI][Sandbox] a sandboxed page cannot load an image or a style sheet through a link that leaves its root (task 781)") {
+	LinkTree tree;
+	if (!tree.ok) {
+		MESSAGE("this platform cannot make links here: skipped");
+		return;
+	}
+	html_ui_clear_image_cache();
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 400));
+	view->set_content_minimum_size(false);
+	view->set_sandbox(true);
+	view->set_allowed_roots(PackedStringArray({ "user://w781/root" }));
+	view->load_html_string("<link rel='stylesheet' href='real.css'><link rel='stylesheet' href='out_file.css'><body style='margin:0'><p id='p'>x</p>"
+						   "<img id='real' src='real.png'><img id='inlink' src='in_file.png'><img id='file' src='out_file.png'><img id='dir' src='out_dir/secret.png'><img id='rel' src='rel_out.png'></body>",
+			"user://w781/root/page.html");
+	view->update_now();
+	view->update_now();
+	CHECK(view->get_element_by_id("real")->get_bounding_rect().size.x == 30.0f); // the control
+	CHECK(view->get_element_by_id("inlink")->get_bounding_rect().size.x == 30.0f); // a link that stays inside
+	CHECK(view->get_element_by_id("file")->get_bounding_rect().size.x != 50.0f);
+	CHECK(view->get_element_by_id("dir")->get_bounding_rect().size.x != 50.0f);
+	CHECK(view->get_element_by_id("rel")->get_bounding_rect().size.x != 50.0f);
+	CHECK(view->get_computed_style(view->get_element_by_id("p"), "width") == "66px"); // real.css, not out_file.css (99px, and it comes second)
+	CHECK(console_count(view, "outside the folders this page may read") >= 3);
+	memdelete(view);
+	html_ui_clear_image_cache();
+}
+
+TEST_CASE("[HtmlUI][Sandbox][FileInput] a file input is given no path through a link that leaves the roots (task 781)") {
+	LinkTree tree;
+	if (!tree.ok) {
+		MESSAGE("this platform cannot make links here: skipped");
+		return;
+	}
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->set_content_minimum_size(false);
+	view->set_sandbox(true);
+	view->set_allowed_roots(PackedStringArray({ "user://w781/root" }));
+	view->load_html_string("<body><input id='f' type='file' multiple></body>", "user://w781/root/page.html");
+	view->update_now();
+	Ref<HtmlElement> f = view->get_element_by_id("f");
+	f->set_files(PackedStringArray({ tree.fs("root/out_file.png"), tree.fs("root/out_dir/secret.png"), tree.fs("root/out_dir") }));
+	CHECK(f->get_files().is_empty());
+	f->set_files(PackedStringArray({ tree.fs("root/out_file.png"), tree.fs("root/real.png"), tree.fs("root/in_dir/x.png") }));
+	CHECK(f->get_files() == PackedStringArray({ tree.fs("root/real.png"), tree.fs("root/in_dir/x.png") }));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Sandbox] a sandboxed page cannot call a method whose name starts with `_` (task 937)") {
+	ScriptingOn scripting;
+	const Variant model = make_object(
+			"extends RefCounted\n"
+			"var log := []\n"
+			"func _init():\n\tlog.append(\"init\")\n"
+			"func _secret():\n\tlog.append(\"secret\")\n\treturn \"s3\"\n"
+			"func open():\n\treturn _secret()\n");
+	Object *object = model;
+	for (const bool sandboxed : { false, true }) {
+		CAPTURE(sandboxed);
+		object->set("log", Array());
+		ERR_PRINT_OFF;
+		HtmlView *view = make_view("<!DOCTYPE html><body><p id='a'>{{ _secret() }}</p><p id='b'>{{ self._secret() }}</p><p id='c'>{{ open() }}</p>"
+								   "<button id='go' on:click=\"_secret\">go</button><button id='ok' on:click=\"open\">ok</button></body>",
+				sandboxed, model);
+		const auto text = [view](const char *p_id) {
+			return view->get_element_by_id(p_id)->get_text_content();
+		};
+		CHECK((text("a") == "s3") == !sandboxed);
+		CHECK((text("b") == "s3") == !sandboxed);
+		CHECK(text("c") == "s3"); // the model's own method calls its own private one
+		object->set("log", Array());
+		view->get_element_by_id("go")->click();
+		view->update_now();
+		CHECK(Array(object->get("log")).has("secret") == !sandboxed);
+		view->get_element_by_id("ok")->click();
+		view->update_now();
+		ERR_PRINT_ON;
+		CHECK(Array(object->get("log")).has("secret"));
+		CHECK((console_count(view, "is private") > 0) == sandboxed);
+		memdelete(view);
+	}
 }
 
 } // namespace TestHtmlUISandbox

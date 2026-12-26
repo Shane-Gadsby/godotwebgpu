@@ -42,7 +42,7 @@
 #endif
 
 RenderSceneBuffersGLES3::RenderSceneBuffersGLES3() {
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < GLES3::Glow::BUFFER_COUNT; i++) {
 		glow.levels[i].color = 0;
 		glow.levels[i].fbo = 0;
 	}
@@ -194,6 +194,10 @@ void RenderSceneBuffersGLES3::_check_render_buffers() {
 	ERR_FAIL_COND(view_count == 0);
 
 	bool use_internal_buffer = scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF || apply_environment_effects_in_post || apply_canvas_bg_exposure;
+#if defined(WEB_ENABLED) && !defined(THREADS_ENABLED)
+	// The web canvas has no depth buffer, so 3D that goes directly to the screen is drawn in buffers of its own first.
+	use_internal_buffer = use_internal_buffer || texture_storage->render_target_get_direct_to_screen(render_target);
+#endif
 	GLenum depth_format = GL_DEPTH24_STENCIL8;
 	uint32_t depth_format_size = 4;
 	bool use_multiview = view_count > 1;
@@ -420,6 +424,13 @@ void RenderSceneBuffersGLES3::configure_for_probe(Size2i p_size) {
 	target_size = p_size;
 	scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_OFF;
 	view_count = 1;
+
+	// The probe's faces hold linear light, and the back buffer is a copy of one.
+	const GLES3::Config *config = GLES3::Config::get_singleton();
+	color_internal_format = config->radiance.internal_format;
+	color_format = config->radiance.format;
+	color_type = config->radiance.type;
+	color_format_size = config->radiance.pixel_size;
 }
 
 void RenderSceneBuffersGLES3::_clear_msaa3d_buffers() {
@@ -599,7 +610,7 @@ void RenderSceneBuffersGLES3::check_glow_buffers() {
 
 	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
 	Size2i level_size = internal_size;
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < GLES3::Glow::BUFFER_COUNT; i++) {
 		level_size = Size2i(level_size.x >> 1, level_size.y >> 1).maxi(4);
 
 		glow.levels[i].size = level_size;
@@ -630,7 +641,7 @@ void RenderSceneBuffersGLES3::check_glow_buffers() {
 		GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
 		if (status != GL_FRAMEBUFFER_COMPLETE) {
 			WARN_PRINT("Could not create glow buffers, status: " + texture_storage->get_framebuffer_error(status));
-			_clear_glow_buffers();
+			clear_glow_buffers();
 			break;
 		}
 	}
@@ -639,8 +650,8 @@ void RenderSceneBuffersGLES3::check_glow_buffers() {
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 }
 
-void RenderSceneBuffersGLES3::_clear_glow_buffers() {
-	for (int i = 0; i < 4; i++) {
+void RenderSceneBuffersGLES3::clear_glow_buffers() {
+	for (int i = 0; i < GLES3::Glow::BUFFER_COUNT; i++) {
 		if (glow.levels[i].fbo != 0) {
 			glDeleteFramebuffers(1, &glow.levels[i].fbo);
 			glow.levels[i].fbo = 0;
@@ -657,7 +668,51 @@ void RenderSceneBuffersGLES3::free_render_buffer_data() {
 	_clear_msaa3d_buffers();
 	_clear_intermediate_buffers();
 	_clear_back_buffers();
-	_clear_glow_buffers();
+	clear_glow_buffers();
+	light_shafts_buffers.unref();
+	ssao_buffers.unref();
+	clear_ssao_depth_buffer();
+	camera_finish_buffers.unref();
+}
+
+GLuint RenderSceneBuffersGLES3::get_ssao_depth_buffer() {
+	if (ssao_depth.depth != 0) {
+		return ssao_depth.depth;
+	}
+	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+
+	glActiveTexture(GL_TEXTURE0);
+	glGenTextures(1, &ssao_depth.depth);
+	glBindTexture(GL_TEXTURE_2D, ssao_depth.depth);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, internal_size.x, internal_size.y, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	GLES3::Utilities::get_singleton()->texture_allocated_data(ssao_depth.depth, internal_size.x * internal_size.y * 4, "SSAO depth texture");
+
+	glGenFramebuffers(1, &ssao_depth.fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, ssao_depth.fbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, ssao_depth.depth, 0);
+	GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+	if (status != GL_FRAMEBUFFER_COMPLETE) {
+		WARN_PRINT_ONCE("Could not create the SSAO depth buffer, status: " + texture_storage->get_framebuffer_error(status));
+		clear_ssao_depth_buffer();
+	}
+	return ssao_depth.depth;
+}
+
+void RenderSceneBuffersGLES3::clear_ssao_depth_buffer() {
+	if (ssao_depth.fbo != 0) {
+		glDeleteFramebuffers(1, &ssao_depth.fbo);
+		ssao_depth.fbo = 0;
+	}
+	if (ssao_depth.depth != 0) {
+		GLES3::Utilities::get_singleton()->texture_free_data(ssao_depth.depth);
+		ssao_depth.depth = 0;
+	}
 }
 
 void RenderSceneBuffersGLES3::attach_backbuffer_layer(uint32_t p_view) {
@@ -675,6 +730,19 @@ GLuint RenderSceneBuffersGLES3::get_render_fbo(int p_view) {
 	GLuint rt_fbo = 0;
 
 	_check_render_buffers();
+
+	// The render target's depth buffer exists only while the 3D is drawn straight into the target (or into the target
+	// with MSAA in tile memory, msaa3d.check_fbo_cache). Internal and MSAA buffers bring their own.
+	if (msaa3d.check_fbo_cache || (msaa3d.fbo == 0 && internal3d.fbo == 0)) {
+		texture_storage->render_target_ensure_depth(render_target);
+	} else if (texture_storage->render_target_release_depth(render_target)) {
+		// Cached FBOs would keep the freed texture alive.
+		for (const FBDEF &cached_fbo : msaa3d.cached_fbos) {
+			GLuint fbo = cached_fbo.fbo;
+			glDeleteFramebuffers(1, &fbo);
+		}
+		msaa3d.cached_fbos.clear();
+	}
 
 	if (emulate_multiview && p_view >= 0) {
 		GLuint color = 0;

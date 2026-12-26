@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "drivers/gles3/shaders/canvas.glsl.gen.h"
@@ -104,6 +105,9 @@ protected:
 	Vector<RID> texture_cache;
 
 private:
+	// The parameters to write over the block already uploaded; null to rebuild all of it.
+	const LocalVector<StringName> *changed_params = nullptr;
+	void _update_changed_uniforms(const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters);
 	friend class MaterialStorage;
 	RID self;
 	List<RID>::Element *global_buffer_E = nullptr;
@@ -123,6 +127,8 @@ struct Material {
 	uint32_t shader_id = 0;
 	bool uniform_dirty = false;
 	bool texture_dirty = false;
+	// Single values changed since the last upload, when the whole block doesn't have to be rebuilt.
+	LocalVector<StringName> dirty_params;
 	HashMap<StringName, Variant> params;
 	int32_t priority = 0;
 	RID next_pass;
@@ -247,8 +253,7 @@ struct SceneShaderData : public ShaderData {
 		BLEND_MODE_ADD,
 		BLEND_MODE_SUB,
 		BLEND_MODE_MUL,
-		BLEND_MODE_PREMULT_ALPHA,
-		BLEND_MODE_ALPHA_TO_COVERAGE
+		BLEND_MODE_PREMULT_ALPHA
 	};
 
 	enum DepthDraw {
@@ -313,6 +318,7 @@ struct SceneShaderData : public ShaderData {
 	bool uses_point_size;
 	bool uses_alpha;
 	bool uses_alpha_clip;
+	bool uses_alpha_antialiasing;
 	bool uses_blend_alpha;
 	bool uses_depth_prepass_alpha;
 	bool uses_discard;
@@ -322,8 +328,16 @@ struct SceneShaderData : public ShaderData {
 	bool wireframe;
 
 	bool unshaded;
+	bool uses_vertex_lighting;
+	bool uses_shadow_to_opacity;
 	bool uses_vertex;
 	bool uses_position;
+	bool writes_depth;
+	bool writes_z_clip_scale;
+	bool uses_skip_vertex_transform;
+	// The code reads a built-in that differs between a draw of one mesh and an instanced draw of many
+	// (INSTANCE_ID, or a model matrix outside the vertex stage), so its surfaces are never merged.
+	bool uses_per_draw_builtins;
 	bool uses_sss;
 	bool uses_transmittance;
 	bool uses_screen_texture;
@@ -526,7 +540,8 @@ struct GlobalShaderUniforms {
 	bool *buffer_dirty_regions = nullptr;
 	uint32_t buffer_dirty_region_count = 0;
 
-	uint32_t buffer_size;
+	uint32_t buffer_size; // The most slots that may be used: the project setting, clamped to what the hardware takes.
+	uint32_t buffer_capacity = 0; // The slots the arrays and the texture hold now. Grows with use.
 
 	bool must_update_texture_materials = false;
 	bool must_update_buffer_materials = false;
@@ -544,6 +559,7 @@ private:
 	GlobalShaderUniforms global_shader_uniforms;
 
 	int32_t _global_shader_uniform_allocate(uint32_t p_elements);
+	void _global_shader_uniform_reserve(uint32_t p_capacity);
 	void _global_shader_uniform_store_in_buffer(int32_t p_index, RSE::GlobalShaderParameterType p_type, const Variant &p_value);
 	void _global_shader_uniform_mark_buffer_dirty(int32_t p_index, int32_t p_elements);
 

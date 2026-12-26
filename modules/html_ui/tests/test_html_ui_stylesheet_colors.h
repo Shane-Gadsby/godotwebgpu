@@ -1193,7 +1193,7 @@ static void thread_job(void *p_job) {
 	if (css_property_from_name(StringName("no-such-property")) != CSS_PROP_INVALID) {
 		job->wrong++;
 	}
-	if (css_initial_style().border_width[0] != 3.0f || css_initial_style().grid_auto_columns.size() != 1) {
+	if (css_initial_style().border_width[0] != 3.0f || css_initial_style().grid().grid_auto_columns.size() != 1) {
 		job->wrong++;
 	}
 	int count = 0;

@@ -189,6 +189,9 @@ private:
 	static void _ime_callback(int p_type, const String &p_text);
 	WASM_EXPORT static void request_quit_callback();
 	static void _request_quit_callback();
+	WASM_EXPORT static void context_lost_callback();
+	static void _context_lost_callback();
+	bool context_lost = false;
 	WASM_EXPORT static void window_blur_callback();
 	static void _window_blur_callback();
 	WASM_EXPORT static void update_voices_callback(int p_size, const char **p_voice);
@@ -217,6 +220,7 @@ public:
 
 	// utilities
 	bool check_size_force_redraw();
+	bool is_context_lost() const { return context_lost; }
 	void _canvas_size_changed();
 
 	// from DisplayServer

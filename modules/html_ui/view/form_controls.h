@@ -170,7 +170,7 @@ private:
 		// The picker: the date its cursor is on, the month it shows, the time column the keys are in, the colour, the files.
 		int pk_year = 2000, pk_month = 1, pk_day = 1, pk_hour = 12, pk_minute = 0, pk_column = 0;
 		bool pk_months = false; // the date picker shows the year's months (the month drop-down of Chrome's calendar) instead of the days
-		float col_h = 0.0f, col_s = 0.0f, col_v = 0.0f;
+		float col_h = 0.0f, col_s = 0.0f, col_v = 0.0f, col_a = 1.0f; // the colour picker's hue, saturation, value and opacity
 		Vector<String> files;
 		bool edited_since_focus = false; // `input` fired while it had the focus
 		bool interacted = false; // The user changed it (or tried to submit): :user-invalid and :user-valid apply.
@@ -294,7 +294,7 @@ private:
 	HashMap<String, LocalVector<NodeId>> radio_groups;
 	uint64_t radio_groups_version = UINT64_MAX;
 	const Dom *radio_groups_dom = nullptr;
-	const LocalVector<NodeId> *_radio_group(const Dom &p_dom, NodeId p_form, const String &p_name);
+	const LocalVector<NodeId> *_radio_group(const Dom &p_dom, NodeId p_form, const String &p_name, bool p_inert);
 	// prepare(): the boxes of the text controls (text, textarea, button, select) found when the tree last changed, so a frame with no
 	// layout does not look at every box of the page for them.
 	LocalVector<BoxId> text_boxes;
@@ -414,8 +414,11 @@ private:
 	bool _picker_move(HtmlView &p_view, NodeId p_node, int p_dx, int p_dy);
 	bool _picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, const Vector2 &p_pos);
 	void _set_datetime_value(HtmlView &p_view, NodeId p_node, const String &p_value);
-	void _color_pointer(HtmlView &p_view, NodeId p_node, bool p_hue, const Vector2 &p_pos);
+	void _color_pointer(HtmlView &p_view, NodeId p_node, int p_part, const Vector2 &p_pos); // p_part: 0 area, 1 hue, 2 opacity
+	void _color_commit(HtmlView &p_view, NodeId p_node, bool p_change);
 	void _open_file_dialog(HtmlView &p_view, NodeId p_node);
+	static bool _sandbox_path_ok(HtmlView &p_view, const String &p_path);
+	static String _sandbox_start_dir(HtmlView &p_view);
 	NodeId color_drag_node = INVALID_NODE;
 	// textarea resize: the drag in progress (view/form_parts.cpp).
 	NodeId resize_node = INVALID_NODE;
@@ -455,7 +458,7 @@ private:
 	bool _dl_key(HtmlView &p_view, NodeId p_field, const Ref<InputEventKey> &p_event);
 	void _dl_choose(HtmlView &p_view, NodeId p_field, NodeId p_row);
 	NodeId _dl_row_of(const Dom &p_dom, NodeId p_node) const;
-	bool color_drag_hue = false;
+	int color_drag_part = 0; // 0 area, 1 hue, 2 opacity
 	bool _list_press(HtmlView &p_view, NodeId p_select, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);
 	void _set_option_selected(HtmlView &p_view, NodeId p_select, NodeId p_option, bool p_on);
 	void _select_range(HtmlView &p_view, NodeId p_select, const LocalVector<NodeId> &p_options, NodeId p_from, NodeId p_to);
@@ -596,6 +599,8 @@ public:
 	bool popup_nav(HtmlView &p_view, const Ref<InputEvent> &p_event);
 	// The files a file input holds, for the script (the paths) and tests.
 	Vector<String> get_files(NodeId p_node) const;
+	// The value of a colour input as the page reads it: the attribute made valid for its `alpha` and `colorspace` (view/form_pickers.cpp).
+	static String color_value(const Dom &p_dom, NodeId p_node);
 	// The file dialog answered (a callback of the display server).
 	// Files dropped with the pointer over p_node: they go to the file input there, and true says one took them.
 	bool drop_files(HtmlView &p_view, NodeId p_node, const Vector<String> &p_paths);
@@ -644,6 +649,8 @@ public:
 	// placeholder (Chrome finds it); the bullets of a password are not text. False for any other element.
 	bool find_text(const Dom &p_dom, NodeId p_node, String &r_text) const;
 	// Caret blink. Marks the focused field for repaint when the caret toggles.
+	// (the caret blink of a focused field is the view's to ask: a focused view ticks)
+	bool needs_tick() const { return spin_node != INVALID_NODE || bubble_node != INVALID_NODE; }
 	void tick(HtmlView &p_view, double p_delta);
 	// The caret blinks while a text field has focus. Off, it stays visible (tests and golden screenshots: HtmlUITester).
 	void set_caret_blink_enabled(bool p_enabled) { caret_blink_enabled = p_enabled; }

@@ -51,12 +51,16 @@
 
 class Button;
 class ConfirmationDialog;
+class EditorFileDialog;
 class CheckButton;
 class HBoxContainer;
 class CodeEdit;
 class HtmlCodeEditor;
+class HtmlSourceEditor;
+class FindReplaceBar;
 class ItemList;
 class LineEdit;
+class MenuButton;
 class OptionButton;
 class ScrollContainer;
 class SpinBox;
@@ -77,6 +81,7 @@ class HtmlUIStylesPane;
 class HtmlUIComputedPane;
 class HtmlUILayoutPane;
 class HtmlUIChangesPane;
+class HtmlUITokensPane;
 class HtmlUILayoutOverlay;
 class HtmlUICdp;
 class HtmlUIElementsDock;
@@ -209,6 +214,8 @@ public:
 	HtmlUIBoxModel();
 };
 
+class HtmlUIMatrix;
+
 class HtmlUIEditor : public EditorDock, public HtmlUIElementHost {
 	GDCLASS(HtmlUIEditor, EditorDock);
 
@@ -223,6 +230,7 @@ public:
 	};
 
 private:
+	friend class HtmlUIMatrix; // the preview matrix (html_ui_matrix.cpp)
 	friend class HtmlUIEditorTools; // tooling: visual editing, the lint panel and the keyframes editor (html_ui_tools.cpp)
 	friend class HtmlUIKeyframesPanel;
 	friend class HtmlUIDesigner; // the visual page designer (html_ui_designer.cpp)
@@ -337,8 +345,18 @@ private:
 	// Source: a dock of the bottom panel too. It is "shown" when its tab is the one the bottom panel shows (or it floats, or sits in a side slot).
 	HtmlUISourceDock *source_dock = nullptr;
 	Label *source_position = nullptr; // "Ln 23, Col 4" in the Source dock's header.
+	// The editor of the file shown (task 404): its CodeEdit and the HTML and CSS editor on it. In a screen with no script editor
+	// around it (the unit tests) there is one plain CodeEdit and no HtmlSourceEditor.
 	CodeEdit *code_edit = nullptr;
 	HtmlCodeEditor *html_code_editor = nullptr;
+	HtmlSourceEditor *source_editor = nullptr;
+	HashMap<String, HtmlSourceEditor *> source_editors; // One per file shown, so each has its own undo history and caret.
+	String source_key; // Which of them is shown: the file, and for text of a resource which resource.
+	VBoxContainer *source_pages = nullptr;
+	HBoxContainer *source_header = nullptr;
+	HBoxContainer *source_menus = nullptr; // Edit, Search and Go To (TextEditorBase::EditMenusBase).
+	FindReplaceBar *find_bar = nullptr;
+	float source_zoom = 1.0;
 	Timer *source_timer = nullptr; // Saves the text after a pause in typing.
 	Label *file_label = nullptr;
 	Label *unsaved_label = nullptr; // Shown while the Source view holds typing that is not saved yet.
@@ -381,6 +399,9 @@ private:
 	double reload_ms = 0; // Smoothed cost of a reload: how long the preview waits after typing.
 	uint32_t dom_signature = 0;
 	String loaded_path; // The page the view holds.
+	String marked_source; // The HTML the view was given: the page with data-hu-n on every element (the preview matrix loads the same).
+	HtmlUIMatrix *matrix = nullptr; // The page at several sizes and states, in place of the single preview.
+	Button *matrix_button = nullptr;
 	int tinted_line = -1;
 	PreviewStats stats;
 
@@ -394,6 +415,16 @@ private:
 	void _write_keeping_focus(const String &p_file, const String &p_text);
 	void _adopt_page_text(const String &p_text, const HtmlUI::HtmlSourceTree &p_tree);
 	void _set_code_text(const String &p_text);
+	// Puts p_text, the file p_path, in the Source view's editor of that file (made the first time).
+	void _show_code_buffer(const String &p_key, const String &p_path, const String &p_text);
+	String _code_key(const String &p_path) const;
+	void _connect_code_edit();
+	void _source_gui_input(const Ref<InputEvent> &p_event);
+	void _source_focused();
+	void _refresh_from_outside();
+	void _source_zoomed(float p_zoom);
+	void _source_settings_changed();
+	void _source_menu_popup(MenuButton *p_button);
 	void _reveal_rule();
 	void _show_in_code();
 	void _clear_rule_tint();
@@ -448,6 +479,21 @@ private:
 	void _dom_drop_data(const Point2 &p_point, const Variant &p_data, Control *p_from);
 	void _delete_selected();
 	void _duplicate_selected();
+	// Copy, Cut and Paste of elements (task 648): the markup as written, kept here and on the system clipboard.
+	Vector<String> element_clipboard;
+	void _copy_selected(bool p_cut);
+	void _paste_elements();
+	static String _why_nothing_to_paste(const HtmlUIEditor *p_editor);
+	// The Create button of the "No HTML document open" state (task 648): a new page, and its style sheet, for the selected HtmlView.
+	Button *create_button = nullptr;
+	EditorFileDialog *create_dialog = nullptr;
+	ObjectID create_view_id;
+	void _update_create_button();
+	void _create_pressed();
+	void _create_path_chosen(const String &p_path);
+	void _create_dialog_visibility();
+	::Node *_selected_html_view() const;
+	String _default_page_path(const ::Node *p_view) const;
 	void _move_selected(int p_direction);
 
 	// The command list (html_ui_commands.h): what each action does, why it cannot, the right-click menus and the keys.
@@ -513,7 +559,20 @@ private:
 	void _write_other_file(const String &p_path, const String &p_text);
 	void _write_file(const String &p_file, const String &p_text);
 	// The step the undo history makes of p_now (file -> text it leaves), p_old (file -> text it started from).
-	void _commit_step(const String &p_action, const Dictionary &p_now, const Dictionary &p_old);
+	// p_new_files (path -> text) are files the step makes: written before the step's texts, and taken away again by undo.
+	void _commit_step(const String &p_action, const Dictionary &p_now, const Dictionary &p_old, const Dictionary &p_new_files = Dictionary());
+	HtmlUITokensPane *tokens_pane = nullptr;
+	// The tokens tab (task 649): the custom properties of the sheets the page links, and an edit of one as a patch of its value.
+	void _refresh_tokens();
+	void _token_edited(const String &p_file, const String &p_selector, const String &p_name, const String &p_value);
+	ConfirmationDialog *extract_dialog = nullptr;
+	LineEdit *extract_name = nullptr;
+	Label *extract_info = nullptr;
+	void _cmd_extract_component();
+	void _extract_name_changed(const String &p_text);
+	void _extract_confirmed();
+	// "" when p_tag can be the component's name here, else why not (the syntax, or a file in the component folder that is there).
+	String _extract_problem(const String &p_tag) const;
 	// What a file holds now, as far as the editor can tell: the Source view's text when it shows the file, merged with a change made
 	// outside the editor since the file was last read or written. False when the two changed the same lines.
 	bool _current_text(const String &p_file, String &r_text) const;
@@ -551,6 +610,10 @@ public:
 	// status line, and a right-click menu at a screen position (p_menu is an HtmlUI::EditorCommand::Menu).
 	static void build_commands(Vector<HtmlUI::EditorCommand> &r_list);
 	static HtmlUIEditor *get_active() { return active_editor; }
+	// A style sheet the way the screen has it (the Source view's unsaved typing included), and a new text for it as one undo step: what
+	// Import Design Tokens reads and writes (task 659).
+	String get_sheet_text(const String &p_file) const;
+	void write_sheet_text(const String &p_action, const String &p_file, const String &p_text);
 	void show_message(const String &p_message, bool p_error = false) { _show_status(p_message, p_error); }
 	void open_context_menu(int p_menu, const Point2 &p_screen_position);
 	// A right click on the page at p_point (in the page's coordinates, as seen by p_from): the element under it is selected, then the menu opens.
@@ -580,6 +643,21 @@ public:
 	Dictionary get_external_differences() const;
 	void ask_external_clash_again() { _reopen_external_clash(); }
 	void test_file_changed(const PackedStringArray &p_files) { _file_changed_on_disk(p_files); }
+	// Makes p_path (an .html file) and a style sheet beside it, with a starter page that links the sheet, and opens the page. When p_view is
+	// an HtmlView it shows the page from then on (one undo step). An existing page is never overwritten. The Create button calls this.
+	Error create_page(::Node *p_view, const String &p_path);
+	// Makes a component of the selected element (task 649): <tag>.html with its markup, <tag>.css with the rules only it uses, a script
+	// stub, all in the project's component folder, and the element in the page becomes <tag></tag>; the page, the sheets the rules left and
+	// the three files are one undo step. OK, or why not (also shown in the status line).
+	Error extract_component(const String &p_tag);
+	// What undo and redo of a step that made files do (bound for the undo history): write the files (path -> text), or take them away.
+	void create_files(const Dictionary &p_files);
+	void delete_files(const PackedStringArray &p_paths);
+	String get_extract_suggestion() const;
+	bool is_create_button_visible() const;
+	// The page the Create button suggests for a view: beside the scene, named after the node, one that is not there yet.
+	String get_default_page_path(const ::Node *p_view) const { return _default_page_path(p_view); }
+	const Vector<String> &get_element_clipboard() const { return element_clipboard; }
 	// The elements the element palette offers: their names and markup, for the designer's palette.
 	static int get_palette_size();
 	static String get_palette_label(int p_index);
@@ -597,6 +675,7 @@ public:
 	HtmlUIComputedPane *get_computed_pane() const { return computed_pane; }
 	HtmlUILayoutPane *get_layout_pane() const { return layout_pane; }
 	HtmlUIChangesPane *get_changes_pane() const { return changes_pane; }
+	HtmlUITokensPane *get_tokens_pane() const { return tokens_pane; }
 	HtmlUILayoutOverlay *get_layout_overlay() const { return layout_overlay; }
 	HtmlUIBoxModel *get_box_model() const { return box_model; }
 	Control *get_view() const { return view; }
@@ -617,6 +696,14 @@ public:
 	HtmlUIOverlay *get_overlay() const { return overlay; }
 	const HtmlUI::HtmlSourceTree &get_source_tree() const { return tree; }
 	void test_select_node(int p_node) { _select_node(p_node); }
+	// The preview matrix (task 657), in place of the single preview.
+	void set_matrix_active(bool p_active);
+	bool is_matrix_active() const;
+	HtmlUIMatrix *get_matrix() const { return matrix; }
+	// For the windowed test (tests/editor_commands): what each cell holds; reload_matrix() does the pending reloads now.
+	Array get_matrix_report() const;
+	void reload_matrix();
+	bool apply_matrix_preset(const String &p_name);
 	// An edit made in the Styles pane as a user makes it (op: set_value, set_name, toggle, remove, add; value is the new value, the new
 	// name for set_name, and the value of an added declaration named by `property`), and the pane's rows as `selector | name: value | flags`.
 	bool test_style_edit(const String &p_op, const String &p_selector, const String &p_property, const String &p_value);

@@ -16,6 +16,15 @@ by side in one process. `project/bench.gd` is the harness, `run.py` (through `ru
 | `dialogue` | a dialogue box on a HUD of 300 static chips: a typewriter line that types itself (a new line every 240 frames), four choices numbered by CSS counters, an input prompt and a glow that blends: `-godot-typewriter`, `counter()`, `<godot-input>` and `mix-blend-mode: screen` against a Label's `visible_characters`, written numbers, a Label and an additive `CanvasItemMaterial` (task 627: the page features the first seven screens leave out) |
 | `deep_nesting` | 40 panels one inside the other and a six-level row, card, row menu; the innermost value changes every frame with its width, so the change climbs out of the nest (task 627) |
 
+## Many views at once
+
+`-- --mode=views --impl=html|control` (web: `?mode=views&impl=html`) runs `project/views.gd` instead of the screens: 0, 1,
+10, 50 and 200 copies of one small card, each an `HtmlView` of its own or a `Control` tree, idle, with one card rewritten
+per frame and with all of them rewritten. It reports the update time of each count, and `per_view` (the largest count
+less the empty scene, divided by the count). One process measures one implementation, so a `bq` job takes `control` and
+`html` as its two variants. `--counts=`, `--frames=` and `--warmup=` change the run; `rss_kb` and `malloc_kb` are only meaningful with one
+count besides 0 in the process.
+
 ## Running it
 
 ```bash
@@ -77,19 +86,22 @@ after an intended change, in the same commit.
 | load: first frame ready to draw | from the start of the build to `RenderingServer.frame_pre_draw` of the first frame: build, style, layout, display list, canvas items; no present |
 | load: first frame presented | the same to `frame_post_draw` (includes the present) |
 | frame time | between the starts of two frames, median, p99 and the "1% low" (the mean of the slowest 1% of frames) |
-| CPU: update before draw | from after the harness's own per-frame reads (below) to `frame_pre_draw`: input, scripts, containers or HtmlView style, layout and paint recording, canvas item updates: the main thread's work before it draws. The harness reads `HtmlView.get_update_timings()` and `get_paint_stats()` at the top of the frame, which only the HtmlView side has, so the window starts after them and measures the engines and nothing else (the frame time still counts from the frame's start) |
+| CPU: update before draw | from after the harness's own per-frame reads (below) to `frame_pre_draw`: input, scripts, containers or HtmlView style, layout and paint recording, canvas item updates: the main thread's work before it draws. The harness reads `HtmlView.get_update_stats()` and `get_paint_stats()` at the top of the frame, which only the HtmlView side has, so the window starts after them and measures the engines and nothing else (the frame time still counts from the frame's start) |
 | CPU: of which the screen's script | the per-frame code in `step()` (setting texts and widths, sending input); it runs inside the line above |
 | CPU: render | the viewport's measured render CPU time (`viewport_get_measured_render_time_cpu`) |
 | GPU: render | the viewport's measured GPU time. Under Xvfb the card runs at low clocks, so the absolute numbers are several times too high; compare the sides only |
-| HtmlView: sheets and environment, style, layout, display list, canvas items | `HtmlView.get_update_timings()`; a frame without an update counts 0 (`get_paint_stats().updates` says whether one ran) |
+| HtmlView: sheets and environment, style, layout, display list, canvas items | `HtmlView.get_update_stats()`; a frame without an update counts 0 (`get_paint_stats().updates` says whether one ran) |
 | canvas draw calls, objects | the viewport's canvas draw calls and drawn objects per frame |
 | canvas items alive | Control: visible CanvasItem nodes; HtmlView: items of the retained paint tree (`get_paint_stats().items`) |
 | nodes, HTML elements | engine nodes added by the build; DOM elements |
-| memory: heap (malloc) | `HtmlView.get_malloc_memory_usage()` after the build, minus before: `uordblks + hblkhd` from glibc `mallinfo2()` on Linux (both arena and mmap-backed allocations). Covers Godot's allocator and plain `malloc` inside third-party libraries (HarfBuzz, ICU, FreeType, lexbor) alike for both Control and HtmlView, so it does not undercount Control's text stack the way `MEMORY_STATIC` does. Unavailable in web exports and on non-glibc platforms (shown as `n/a`, with a note in `results.md`). Process resident figures (`RssAnon` and the like) cannot stand in for it because glibc retains freed pages across rounds |
+| memory: heap (malloc) | `HtmlView._get_malloc_memory_usage()` after the build, minus before: `uordblks + hblkhd` from glibc `mallinfo2()` on Linux (both arena and mmap-backed allocations). Covers Godot's allocator and plain `malloc` inside third-party libraries (HarfBuzz, ICU, FreeType, lexbor) alike for both Control and HtmlView, so it does not undercount Control's text stack the way `MEMORY_STATIC` does. Unavailable in web exports and on non-glibc platforms (shown as `n/a`, with a note in `results.md`). Process resident figures (`RssAnon` and the like) cannot stand in for it because glibc retains freed pages across rounds |
 | memory: static (Godot only) | `MEMORY_STATIC` (debug and editor builds only; shown as `n/a` in a release web template) after the build, minus before. Kept alongside the heap row for continuity with earlier runs; it counts only what goes through `Memory::alloc_static`, so it misses what third-party libraries take with plain `malloc` (HarfBuzz, ICU, FreeType) and flatters the Control side |
 | memory: video | `RENDERING_INFO_VIDEO_MEM_USED` after the build, minus before. Every memory row has what the screen before gave back in it: a few hundred KiB of noise, sometimes negative |
 | click: handler | from injecting a press and a release at the target to the screen's handler running |
 | click: change drawn | to the end of the frame that draws the change |
+
+The click rows read `n/a` for a version of a screen with no click target (the Control side of `dialogue` and `deep_nesting`): no
+clicks are sent to it (`has_click_target()` in `screens/base.gd`).
 
 Input is pushed into the viewport in local coordinates, the same for both sides. The Control side scripts what a developer
 would: `Tween`, signals and one shared tooltip panel, `ScrollContainer`, `GridContainer`, `VBoxContainer`. The HtmlView side

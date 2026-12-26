@@ -62,7 +62,7 @@ private:
 	bool voice_auto_play = true;
 	Vector3 bubble_offset = Vector3(0, 2, 0);
 	Vector2 bubble_offset_2d = Vector2(0, -48);
-	double bubble_time = 0.0;
+	int bubble_time = 0; // Milliseconds; 0 works it out from the line.
 	StringName bubble_style;
 	String bubble_page;
 	Vector2 bubble_size = Vector2(1.8, 0.6);
@@ -108,7 +108,8 @@ public:
 	void begin_bark(const Dictionary &p_line, int p_priority, bool p_hold, const Variant &p_listener);
 	void end_bark(bool p_interrupted);
 	void tick(double p_delta);
-	double get_bark_duration(const Dictionary &p_line) const;
+	double _bark_seconds(const Dictionary &p_line) const;
+	int get_bark_duration(const Dictionary &p_line) const; // Milliseconds.
 	String get_actor_key() const;
 
 	Dictionary bark(const String &p_concept, const Variant &p_context = Variant());
@@ -161,8 +162,8 @@ public:
 	Vector3 get_bubble_offset() const { return bubble_offset; }
 	void set_bubble_offset_2d(const Vector2 &p_offset) { bubble_offset_2d = p_offset; }
 	Vector2 get_bubble_offset_2d() const { return bubble_offset_2d; }
-	void set_bubble_time(double p_seconds) { bubble_time = MAX(p_seconds, 0.0); }
-	double get_bubble_time() const { return bubble_time; }
+	void set_bubble_time(int p_msec) { bubble_time = MAX(p_msec, 0); }
+	int get_bubble_time() const { return bubble_time; }
 	void set_bubble_style(const StringName &p_style) { bubble_style = p_style; }
 	StringName get_bubble_style() const { return bubble_style; }
 	void set_bubble_page(const String &p_page) { bubble_page = p_page; }

@@ -688,9 +688,18 @@ const engine = new Engine(GODOT_CONFIG);
 		deviceLostOverlay.style.display = 'flex';
 	}
 
+	// A lost WebGL context (see onWebGLContextLost): the same box as above, over the frozen picture.
+	function showContextLostOverlay(willReload) {
+		deviceLostMessage.textContent = willReload
+			? 'The graphics were lost. The game restarts when they return.'
+			: 'The graphics were lost again. Reload the page to continue.';
+		deviceLostOverlay.style.display = 'flex';
+	}
+
 	const missing = Engine.getMissingFeatures({
 		threads: GODOT_THREADS_ENABLED,
 		webgl: GODOT_RENDERING_DRIVER !== 'webgpu',
+		powerPreference: GODOT_CONFIG['powerPreference'],
 	});
 
 	// An export with a WebGL 2 fallback starts without WebGPU: the engine says which it runs (Engine.getRenderingDriver()).
@@ -832,6 +841,7 @@ const engine = new Engine(GODOT_CONFIG);
 				},
 				'onStartupProgress': onStartupProgress,
 				'onWebGPUDeviceLost': showDeviceLostOverlay,
+				'onWebGLContextLost': showContextLostOverlay,
 			}).then(() => {
 				// The renderer the engine settled on: with a WebGL 2 fallback it is not always the configured one.
 				if (engine.getRenderingDriver() !== 'webgpu') {

@@ -126,7 +126,7 @@ static EmExtent ruby_em_extent(FlowCtx &p_ctx, BoxId p_block, bool p_central, bo
 	for (BoxId t : texts) {
 		const Box &tb = p_ctx.b(t);
 		for (const TextFragment &frag : tb.text_fragments) {
-			const ComputedStyle &style = frag.style ? *frag.style : *tb.style;
+			const ComputedStyle &style = frag.style() ? *frag.style() : *tb.style;
 			HashSet<RID> faces;
 			if (frag.shaped.is_valid() && ts.is_valid()) {
 				const Glyph *glyphs = ts->shaped_text_get_glyphs(frag.shaped);
@@ -263,7 +263,7 @@ BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_sp
 				inset = ruby_align == RUBY_ALIGN_START || ruby_align == RUBY_ALIGN_SPACE_BETWEEN ? 0.0f : slack / 2.0f;
 			}
 			f.rect.size.x = column_w;
-			f.inset = inset;
+			f.set_inset(inset);
 			tb.border_rect = f.rect;
 			return;
 		}

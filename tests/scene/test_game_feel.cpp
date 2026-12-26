@@ -66,7 +66,7 @@ TEST_CASE("[SceneTree][FloatingText] Rises from its place, stays over it, and is
 	Node2D *node = memnew(Node2D);
 	node->set_position(Vector2(100, 100));
 	root->add_child(node);
-	FloatingText::pop("5", node, dict({ { "duration", 1.0 }, { "distance", 40 } }));
+	FloatingText::pop("5", node, dict({ { "duration", 1000 }, { "distance", 40 } }));
 	SceneTree::get_singleton()->process(0);
 	FloatingTextLayer *layer = FloatingTextLayer::get_for(root);
 	REQUIRE(layer->get_word_count() == 1);
@@ -125,7 +125,7 @@ TEST_CASE("[SceneTree][SceneTransition] Covers, changes the scene, uncovers, and
 	memdelete(made);
 
 	tree->set_pause(true);
-	Ref<SceneTransition> transition = SceneTransition::start(tree, packed, dict({ { "duration", 0.1 }, { "unpause", true }, { "effect", "circle" } }));
+	Ref<SceneTransition> transition = SceneTransition::start(tree, packed, dict({ { "duration", 100 }, { "unpause", true }, { "effect", "circle" } }));
 	REQUIRE(transition.is_valid());
 	SIGNAL_WATCH(*transition, "covered");
 	SIGNAL_WATCH(*transition, "finished");

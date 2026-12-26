@@ -130,8 +130,12 @@ A software Vulkan device (lavapipe) is enough for baking. Files written beside `
 | --- | --- | --- |
 | `<name>.pck` | the game | at start |
 | `<name>.shaders.pck` | baked shaders (with separate pack) | with the main pack |
-| `<name>.shaders_extra.bin` | shader groups variant pruning deferred (motion vectors, lightmaps, VoxelGI, SDFGI passes) | in the background while the engine starts |
+| `<name>.shaders_extra.bin` | shader groups variant pruning deferred (motion vectors, lightmaps, VoxelGI, SDFGI passes) | in the background, the first time a shader in it is needed (never for a game that does not draw one) |
 | `<name>.textures_*.pck` | VRAM-compressed textures, one per family | the one the device supports |
+
+While the file is on its way, a Forward+ 3D view that needs the advanced group (TAA turned on at run time, say) is not
+drawn: the clear colour shows under the 2D until the file arrives (at most 30 seconds, and not at all if the fetch
+fails), rather than the page freezing to compile it.
 
 Variant pruning (`shader_baker/variant_pruning`) defers the advanced Forward+ group unless the project uses TAA, FSR 2,
 `LightmapGI`, `VoxelGI`, SDFGI, subsurface scattering, camera motion blur or a compositor effect that needs motion vectors. If a

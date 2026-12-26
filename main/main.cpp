@@ -170,6 +170,7 @@
 #include "modules/dialogue/dialogue_import.h"
 #endif
 #if defined(TOOLS_ENABLED) && defined(MODULE_HTML_UI_ENABLED)
+#include "modules/html_ui/editor/scene_to_html.h"
 #include "modules/html_ui/editor/theme_to_stylesheet.h"
 #include "modules/html_ui/language/lang_check.h"
 #include "modules/html_ui/language/lang_cli.h"
@@ -291,6 +292,7 @@ static bool debug_canvas_item_redraw = false;
 static bool debug_mute_audio = false;
 #endif
 static int max_fps = -1;
+static bool skip_unchanged_frames = false;
 static int frame_delay = 0;
 static int audio_output_latency = 0;
 static bool disable_render_loop = false;
@@ -721,6 +723,7 @@ void Main::print_help(const char *p_binary) {
 	print_help_option("--html-check [paths]", HtmlUI::LangCheck::get_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--html-language-server", HtmlUI::LangServer::get_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--theme-to-css <theme.tres|default> <out.css>", HtmlUI::ThemeToStylesheet::get_cli_help(), CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--scene-to-html <scene.tscn> <folder>", HtmlSceneConverter::get_cli_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 #endif
 	print_help_option("--build-solutions", "Build the scripting solutions (e.g. for C# projects). Implies --editor and requires a valid project to edit.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--dump-gdextension-interface", "Generate a GDExtension header file \"gdextension_interface.h\" in the current folder. This file is the base file required to implement a GDExtension.\n", CLI_OPTION_AVAILABILITY_EDITOR);
@@ -1807,7 +1810,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			main_args.push_back(arg);
 #endif // MODULE_DIALOGUE_ENABLED
 #ifdef MODULE_HTML_UI_ENABLED
-		} else if (arg == "--html-ui-web-types" || arg == "--html-format" || arg == "--html-check" || arg == "--html-language-server" || arg == "--theme-to-css") {
+		} else if (arg == "--html-ui-web-types" || arg == "--html-format" || arg == "--html-check" || arg == "--html-language-server" || arg == "--theme-to-css" || arg == "--scene-to-html") {
 			// Handled in start(): a command-line tool with no window or audio, and nothing but its own output on standard output.
 			cmdline_tool = true;
 			audio_driver = NULL_AUDIO_DRIVER;
@@ -2530,6 +2533,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/gl_compatibility/driver.ios", PROPERTY_HINT_ENUM, "opengl3"), "opengl3");
 		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/gl_compatibility/driver.macos", PROPERTY_HINT_ENUM, "opengl3,opengl3_angle"), "opengl3");
 
+		GLOBAL_DEF_RST("rendering/gl_compatibility/skip_unchanged_frames", false);
+		GLOBAL_DEF_RST("rendering/gl_compatibility/skip_unchanged_frames.web", true);
+		GLOBAL_DEF_RST("rendering/gl_compatibility/wait_for_shaders", false);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/nvidia_disable_threaded_optimization", true);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/fallback_to_angle", true);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/fallback_to_native", true);
@@ -3754,6 +3760,8 @@ Error Main::setup2(bool p_show_boot_logo) {
 		rendering_server->init();
 		//rendering_server->call_set_use_vsync(OS::get_singleton()->_use_vsync);
 		rendering_server->set_render_loop_enabled(!disable_render_loop);
+		// Not in the editor, which has low processor mode for this.
+		skip_unchanged_frames = !editor && !project_manager && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && bool(GLOBAL_GET("rendering/gl_compatibility/skip_unchanged_frames"));
 
 		if (profile_gpu || (!editor && bool(GLOBAL_GET("debug/settings/stdout/print_gpu_profile")))) {
 			rendering_server->set_print_gpu_profile(true);
@@ -4271,6 +4279,9 @@ int Main::start() {
 	}
 	if (args.find("--theme-to-css")) {
 		return HtmlUI::ThemeToStylesheet::run_cli(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (args.find("--scene-to-html")) {
+		return HtmlSceneConverter::run_cli(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 #endif // TOOLS_ENABLED && MODULE_HTML_UI_ENABLED
 
@@ -5365,7 +5376,11 @@ bool Main::iteration() {
 	}
 	if (wants_present || has_pending_resources_for_processing) {
 		wants_present |= force_redraw_requested;
-		if ((!force_redraw_requested) && OS::get_singleton()->is_in_low_processor_usage_mode()) {
+		if ((!force_redraw_requested) && skip_unchanged_frames) {
+			if (RenderingServer::get_singleton()->draw_if_changed(wants_present, scaled_step)) {
+				Engine::get_singleton()->increment_frames_drawn();
+			}
+		} else if ((!force_redraw_requested) && OS::get_singleton()->is_in_low_processor_usage_mode()) {
 			if (RenderingServer::get_singleton()->has_changed()) {
 				RenderingServer::get_singleton()->draw(wants_present, scaled_step); // flush visual commands
 				Engine::get_singleton()->increment_frames_drawn();

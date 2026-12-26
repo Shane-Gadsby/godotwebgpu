@@ -1130,6 +1130,7 @@
 		<member name="display/window/hdr/request_hdr_output" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], HDR output is requested for the main window and the editor. The main window and editor will automatically switch between HDR and SDR if it is moved between screens, screen capabilities change, or system settings are modified. This will internally force [member Viewport.use_hdr_2d] to be enabled on the main [Viewport]. All other [SubViewport] of the [Window] must have their [member Viewport.use_hdr_2d] property enabled to produce HDR output.
 			[b]Note:[/b] This property is only read when the project starts. To change this property at runtime, set [member Window.hdr_output_requested].
+			[b]Note:[/b] The Compatibility renderer cannot output HDR to the display, so this setting does nothing there.
 		</member>
 		<member name="display/window/ios/allow_high_refresh_rate" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], iOS devices that support high refresh rate/"ProMotion" will be allowed to render at up to 120 frames per second.
@@ -1535,10 +1536,13 @@
 			The folder that holds the components of the project, the [code].html[/code] files that become custom elements. [HtmlView] and the editor look for the component of a custom tag in this folder.
 		</member>
 		<member name="html_ui/debug/font_load_delay" type="float" setter="" getter="" default="0.0">
-			The number of seconds every [code]@font-face[/code] font takes to arrive. Use it on a machine whose files load at once to see the block, swap, and fallback periods of [code]font-display[/code]. [code]0[/code] means no delay.
+			The number of milliseconds every [code]@font-face[/code] font takes to arrive. Use it on a machine whose files load at once to see the block, swap, and fallback periods of [code]font-display[/code]. [code]0[/code] means no delay.
 		</member>
 		<member name="html_ui/debug/image_load_delay" type="float" setter="" getter="" default="0.0">
-			The number of seconds every image takes to arrive. Use it on a machine whose files load at once to see how a page looks while images are pending. [code]0[/code] means no delay.
+			The number of milliseconds every image takes to arrive. Use it on a machine whose files load at once to see how a page looks while images are pending. [code]0[/code] means no delay.
+		</member>
+		<member name="html_ui/debug/keep_source_spans" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], every [HtmlView] remembers where each element, text node and attribute of its page came from in the source text. DevTools uses this to change the project's files, and warnings from bindings use it to name the line. Turn it off in a game that never opens these tools to save that memory: warnings then name the file and the element's path without a line, and DevTools cannot show source positions for the page or edit its HTML file through them. The page itself behaves the same. The editor's own previews always keep them. Read when an [HtmlView] is created.
 		</member>
 		<member name="html_ui/debug/warn_unnotified_changes" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], a debug build checks a few bindings of every [HtmlView] each frame, and prints a warning naming the page, the line and the model path when the value one of them reads has changed without [method HtmlView.notify_changed] (or a model that announces its own changes, see [HtmlModel]) telling the page. The check evaluates the binding expressions again, so turn it off for a page whose bound expressions are costly or have side effects. Release builds never check.
@@ -1552,11 +1556,11 @@
 		<member name="html_ui/drag/autoscroll_speed" type="float" setter="" getter="" default="700.0">
 			The speed in pixels per second at which a scrollable container scrolls while an element is dragged near its edge. [code]0[/code] turns auto-scrolling during a drag off.
 		</member>
-		<member name="html_ui/drag/pad_repeat_delay" type="float" setter="" getter="" default="0.4">
-			The time in seconds a gamepad direction must be held while an element is dragged before it starts to repeat, moving the dragged element on one step at a time.
+		<member name="html_ui/drag/gamepad_repeat_delay" type="float" setter="" getter="" default="400.0">
+			The time in milliseconds a gamepad direction must be held while an element is dragged before it starts to repeat, moving the dragged element on one step at a time.
 		</member>
-		<member name="html_ui/drag/pad_repeat_interval" type="float" setter="" getter="" default="0.18">
-			The time in seconds between repeated steps while a gamepad direction is held during a drag, after [member html_ui/drag/pad_repeat_delay].
+		<member name="html_ui/drag/gamepad_repeat_interval" type="float" setter="" getter="" default="180.0">
+			The time in milliseconds between repeated steps while a gamepad direction is held during a drag, after [member html_ui/drag/gamepad_repeat_delay]. A drag steps from slot to slot and pans what it reaches, so it repeats a little slower than moving the focus ([member html_ui/input/gamepad_repeat_interval]).
 		</member>
 		<member name="html_ui/drag/threshold" type="float" setter="" getter="" default="5.0">
 			The distance in pixels the pointer must move with the button held before a press on a draggable element becomes a drag.
@@ -1586,7 +1590,7 @@
 			If [code]true[/code], the Web-Types file at [member html_ui/editor/web_types/path] is written again every time the project's index of components changes, but only if its text differs.
 		</member>
 		<member name="html_ui/export/bake_shaders" type="int" setter="" getter="" default="0">
-			Whether a web export bakes the shaders that [HtmlView] builds from code, so they do not compile at run time: [code]0[/code] is Automatic (bake them when the project uses the HTML UI module), [code]1[/code] Always, [code]2[/code] Never.
+			Whether a web export bakes the shaders that [HtmlView] builds from code, so they do not compile at run time: [code]0[/code] is Automatic (bake them when the project uses the HTML UI module; a [code]-godot-effect[/code] shader, about 55 KB of compressed download each, only if a [code].html[/code], [code].css[/code], script, scene or resource file that mentions the property names that effect), [code]1[/code] Always (all of them: choose it when the CSS that asks for an effect is loaded from outside the project), [code]2[/code] Never.
 		</member>
 		<member name="html_ui/export/svg_files" type="int" setter="" getter="" default="0">
 			Which [code].svg[/code] files an export holds as source, so [HtmlView] can rasterize them at any size: [code]0[/code] is the ones the exported [code].html[/code] and [code].css[/code] files refer to, [code]1[/code] all of them, [code]2[/code] none.
@@ -1594,11 +1598,11 @@
 		<member name="html_ui/gestures/double_tap_distance" type="float" setter="" getter="" default="32.0">
 			The farthest distance in pixels between two taps for them to count as a double tap.
 		</member>
-		<member name="html_ui/gestures/double_tap_time" type="float" setter="" getter="" default="0.3">
-			The longest time in seconds between two taps for them to count as a double tap.
+		<member name="html_ui/gestures/double_tap_time" type="float" setter="" getter="" default="300.0">
+			The longest time in milliseconds between two taps for them to count as a double tap.
 		</member>
-		<member name="html_ui/gestures/long_press_time" type="float" setter="" getter="" default="0.5">
-			The time in seconds a touch must be held, without moving past [member html_ui/gestures/touch_slop], to count as a long press.
+		<member name="html_ui/gestures/long_press_time" type="float" setter="" getter="" default="500.0">
+			The time in milliseconds a touch must be held, without moving past [member html_ui/gestures/touch_slop], to count as a long press.
 		</member>
 		<member name="html_ui/gestures/mouse_text_selection" type="bool" setter="" getter="" default="false">
 			The default of [member HtmlView.mouse_text_selection] for every [HtmlView]: dragging the mouse over page text selects it, a double click selects a word, a triple click a block, and Ctrl+C copies.
@@ -1612,8 +1616,8 @@
 		<member name="html_ui/gestures/swipe_distance" type="float" setter="" getter="" default="48.0">
 			The shortest distance in pixels a touch must travel to count as a swipe.
 		</member>
-		<member name="html_ui/gestures/swipe_time" type="float" setter="" getter="" default="0.6">
-			The longest time in seconds a touch can take to count as a swipe.
+		<member name="html_ui/gestures/swipe_time" type="float" setter="" getter="" default="600.0">
+			The longest time in milliseconds a touch can take to count as a swipe.
 		</member>
 		<member name="html_ui/gestures/swipe_velocity" type="float" setter="" getter="" default="250.0">
 			The lowest speed in pixels per second a touch must have to count as a swipe.
@@ -1648,17 +1652,17 @@
 		<member name="html_ui/input/device_switch/mouse_distance" type="float" setter="" getter="" default="12.0">
 			How far in pixels the mouse must move for [code]&lt;godot-input&gt;[/code] prompts to switch from the gamepad or keyboard to showing the mouse.
 		</member>
+		<member name="html_ui/input/gamepad_repeat_delay" type="float" setter="" getter="" default="400.0">
+			The time in milliseconds a gamepad direction (a D-pad button or a stick pushed past its dead zone) must be held before an [HtmlView] repeats the step it made when the direction was first pressed: the focus moving on, or a focused [code]&lt;input type="range"&gt;[/code] or [code]&lt;select&gt;[/code] changing its value. A held stick moves the focus once, not once for every motion event it sends.
+		</member>
+		<member name="html_ui/input/gamepad_repeat_interval" type="float" setter="" getter="" default="140.0">
+			The time in milliseconds between repeated steps while a gamepad direction is held, after [member html_ui/input/gamepad_repeat_delay]. A drag in progress has its own, slower pair ([member html_ui/drag/gamepad_repeat_interval]).
+		</member>
 		<member name="html_ui/input/glyph_style" type="int" setter="" getter="" default="0">
 			What [code]&lt;godot-input&gt;[/code] draws when the glyph set has nothing of its own: [code]0[/code] is the built-in vector icons, [code]1[/code] key caps made of text.
 		</member>
 		<member name="html_ui/input/glyphs" type="String" setter="" getter="" default="&quot;&quot;">
 			The path to the [HtmlInputGlyphs] resource that [code]&lt;godot-input&gt;[/code] uses to draw the prompts for keys and buttons. Empty uses the built-in glyphs.
-		</member>
-		<member name="html_ui/input/pad_repeat_delay" type="float" setter="" getter="" default="0.4">
-			The time in seconds a gamepad direction (a D-pad button or a stick pushed past its dead zone) must be held before an [HtmlView] repeats the step it made when the direction was first pressed: the focus moving on, or a focused [code]&lt;input type="range"&gt;[/code] or [code]&lt;select&gt;[/code] changing its value. A held stick moves the focus once, not once for every motion event it sends.
-		</member>
-		<member name="html_ui/input/pad_repeat_interval" type="float" setter="" getter="" default="0.14">
-			The time in seconds between repeated steps while a gamepad direction is held, after [member html_ui/input/pad_repeat_delay].
 		</member>
 		<member name="html_ui/limits/max_animations" type="int" setter="" getter="" default="2048">
 			How many elements may run transitions or keyframe animations at once. A new one past the limit jumps to its end state. [code]0[/code] is no limit. See [member HtmlView.max_animations].
@@ -1684,7 +1688,7 @@
 		<member name="html_ui/limits/max_import_depth" type="int" setter="" getter="" default="8">
 			How many levels of [code]@import[/code] are followed. [code]0[/code] turns [code]@import[/code] off. See [member HtmlView.max_import_depth].
 		</member>
-		<member name="html_ui/limits/max_selector_complexity" type="int" setter="" getter="" default="64">
+		<member name="html_ui/limits/max_selector_complexity" type="int" setter="" getter="" default="256">
 			The most simple selectors in one selector. A rule with a more complex selector is dropped. [code]0[/code] is no limit. See [member HtmlView.max_selector_complexity].
 		</member>
 		<member name="html_ui/limits/max_style_rules" type="int" setter="" getter="" default="50000">
@@ -1698,6 +1702,33 @@
 		</member>
 		<member name="html_ui/limits/update_budget_ms" type="int" setter="" getter="" default="1000">
 			How long one update (style, layout, and display list) of a page can take, in milliseconds. When an update runs over, it stops and the page stays on screen as it was last drawn, without being interactive, until the document, a stylesheet, or the size changes. [code]0[/code] is no limit. See [member HtmlView.update_budget_ms].
+		</member>
+		<member name="html_ui/mods/allow_full_on_web" type="bool" setter="" getter="" default="false">
+			Whether a web export may run the scripts of a mod under the policy [constant HtmlMods.SCRIPTS_FULL]. Off by default: a full script on the web can reach [code skip-lint]JavaScriptBridge.eval()[/code], which runs any JavaScript in the game's page, so the mod's scripts are not loaded. Other platforms are not affected.
+		</member>
+		<member name="html_ui/mods/default_script_policy" type="int" setter="" getter="" default="0">
+			What the scripts of a mod may do when [method HtmlMods.set_mod_policy], [method HtmlMods.set_source_policy] and [method HtmlMods.set_default_script_policy] have not said: [code]0[/code] None (scripts are not loaded), [code]1[/code] Sandboxed (GDScript's safe mode, with limits), [code]2[/code] Full (the game's own code, with engine access). A mod never sets its own policy.
+		</member>
+		<member name="html_ui/mods/folder" type="String" setter="" getter="" default="&quot;user://mods&quot;">
+			The folder [method HtmlMods.scan] looks in without an argument: one folder per mod, each with a [code]mod.json[/code].
+		</member>
+		<member name="html_ui/mods/sandbox/frame_budget_msec" type="float" setter="" getter="" default="8.0">
+			The time the scripts of one sandboxed mod may take in a frame before it counts against them: 30 such frames within 120 switch the mod's scripts off (see [method HtmlMod.is_disabled]).
+		</member>
+		<member name="html_ui/mods/sandbox/frame_spike_msec" type="float" setter="" getter="" default="100.0">
+			The time in one frame that switches the scripts of a sandboxed mod off at once. The scripts look at the clock as they run, about every 50 microseconds, so a loop is stopped close to this time; one long engine operation is not interrupted.
+		</member>
+		<member name="html_ui/mods/sandbox/instruction_budget" type="int" setter="" getter="" default="4000000">
+			The most loop turns and function calls, together, that one call into a sandboxed script may make before it is stopped.
+		</member>
+		<member name="html_ui/mods/sandbox/log_lines_per_second" type="int" setter="" getter="" default="50">
+			The lines a sandboxed mod may print in one second before its scripts are switched off. There is also a cap of 64 KiB of text a second.
+		</member>
+		<member name="html_ui/mods/sandbox/max_script_size_kb" type="int" setter="" getter="" default="128">
+			The largest script file, in KiB, a sandboxed mod may ship. A larger one is not loaded.
+		</member>
+		<member name="html_ui/mods/sandbox/memory_limit_mb" type="int" setter="" getter="" default="64">
+			The memory, in MiB, the variables of a sandboxed mod's scripts may hold, and one call may build up, both estimated. Above it the mod is switched off or the call refused.
 		</member>
 		<member name="html_ui/scrollbars/style" type="int" setter="" getter="" default="0">
 			Whether scrollbars take room beside the content or float over it: [code]0[/code] is Overlay (a slim thumb and nothing else), [code]1[/code] Classic (a track and a thumb). A view's [member HtmlView.scrollbar_style] takes precedence.
@@ -1725,6 +1756,12 @@
 		</member>
 		<member name="html_ui/text/fallback_fonts_by_language" type="Dictionary" setter="" getter="" default="{}">
 			The fonts tried for a character the font of the page does not have, for a given language. The keys are language tags, such as [code]"ja"[/code], and the values are arrays of font paths.
+		</member>
+		<member name="html_ui/text/glyph_cache_folder" type="String" setter="" getter="" default="&quot;&quot;">
+			A folder where [HtmlView] keeps the MSDF glyphs it makes (text from [member html_ui/text/msdf_min_size] up, or scaled by a transform) between runs. The next run puts them back before the first draw instead of making them again, which saves the time the glyphs cost: about 60 ms of the first frames on a web page with a large heading and menu. The glyphs and the atlas pages are the bytes the text server made, so the text looks exactly as it does without the cache. A glyph that is not in the folder is made as always and added to it a second or two later. Empty (the default) keeps nothing.
+			A [code]user://[/code] folder is the browser's IndexedDB on the web, so a returning visitor gets the glyphs. A folder in [code]res://[/code] that an editor run has filled can be exported (add [code]*.msdfcache[/code] to the export preset's filters for non-resource files) to give a first visit the glyphs too; nothing can be written there while the game runs, so a glyph it lacks is made as always.
+			A file is named from the engine build and a hash of everything the glyph depends on (the font's bytes, face, variation axes, hinting, the MSDF size and range), so a changed font or a new build never reads an old file; files of other builds are removed when a new one is written. The folder stops growing past 64 MB.
+			On the web, a cache over 512 KB is written as several [code].msdfcache[/code] files, one at a time, because the browser copies each written file into IndexedDB in one go and a large one would hold up a frame. Glyphs are only read back from a complete set.
 		</member>
 		<member name="html_ui/text/hyphenation_dictionaries" type="Dictionary" setter="" getter="" default="{}">
 			The hyphenation dictionaries for [code]hyphens: auto[/code]. The keys are language tags, such as [code]"fr"[/code], and the values are paths to the pattern files. A dictionary listed here is used before a built-in one. A path that does not exist prints a warning.
@@ -3415,6 +3452,7 @@
 			If [code]true[/code], uses a fast dithering filter just before transforming floating point color values to integer color values to make banding significantly less visible. Debanding is applied at different steps of the rendering process depending on the rendering method and [member rendering/viewport/hdr_2d] setting.
 			In some cases, debanding may introduce a slightly noticeable dithering pattern. It's recommended to enable debanding only when actually needed since the dithering pattern will make lossless-compressed screenshots larger.
 			[b]Note:[/b] This property is only read when the project starts and configures [method RenderingServer.material_set_use_debanding] and [member Viewport.use_debanding] of the root [Viewport]. When [member rendering/viewport/hdr_2d] is disabled, you should additionally set the [member Viewport.use_debanding] of other viewports in your project. To set debanding at run-time, the property that should be set depends on the renderer: Forward+ only uses [member Viewport.use_debanding] and Mobile uses both [method RenderingServer.material_set_use_debanding] and [member Viewport.use_debanding].
+			[b]Note:[/b] Debanding is not supported by the Compatibility renderer yet.
 		</member>
 		<member name="rendering/anti_aliasing/quality/use_taa" type="bool" setter="" getter="" default="false">
 			Enables temporal antialiasing for the default screen [Viewport]. TAA works by jittering the camera and accumulating the images of the last rendered frames, motion vector rendering is used to account for camera and object motion. Enabling TAA can make the image blurrier, which is partially counteracted by automatically using a negative mipmap LOD bias (see [member rendering/textures/default_filters/texture_mipmap_bias]).
@@ -3427,7 +3465,7 @@
 		</member>
 		<member name="rendering/anti_aliasing/screen_space_roughness_limiter/enabled" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], enables a spatial filter to limit roughness in areas with high-frequency detail. This can help reduce specular aliasing to an extent, though not as much as enabling [member rendering/anti_aliasing/quality/use_taa]. This filter has a small performance cost, so consider disabling it if it doesn't benefit your scene noticeably.
-			[b]Note:[/b] The screen-space roughness limiter is only supported in the Forward+ and Mobile rendering methods, not Compatibility.
+			[b]Note:[/b] In the Compatibility rendering method, the limiter applies to what is shaded per pixel: with per-vertex shading it only changes reflections.
 			[b]Note:[/b] This property is only read when the project starts. To control the screen-space roughness limiter at runtime, call [method RenderingServer.screen_space_roughness_limiter_set_active] instead.
 		</member>
 		<member name="rendering/anti_aliasing/screen_space_roughness_limiter/limit" type="float" setter="" getter="" default="0.18">
@@ -3453,6 +3491,8 @@
 		</member>
 		<member name="rendering/driver/depth_prepass/disable_for_vendors" type="String" setter="" getter="" default="&quot;PowerVR,Mali,Adreno,Apple&quot;">
 			Disables [member rendering/driver/depth_prepass/enable] conditionally for certain vendors. By default, disables the depth prepass for mobile devices as mobile devices do not benefit from the depth prepass due to their unique architecture.
+			The names are looked for in the GPU name the graphics driver reports. On the web they are looked for in the GPU name behind the [code]WEBGL_debug_renderer_info[/code] extension, where the browser otherwise gives no real name.
+			[b]Note:[/b] With the Compatibility rendering method the depth prepass is still performed, whatever this setting says, while something needs it: screen-space ambient occlusion, an opaque material that writes the stencil buffer, or a screen depth texture that is read while a material with [code]depth_prepass_alpha[/code] is in view.
 		</member>
 		<member name="rendering/driver/depth_prepass/enable" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], performs a previous depth pass before rendering 3D materials. This increases performance significantly in scenes with high overdraw, when complex materials and lighting are used. However, in scenes with few occluded surfaces, the depth prepass may reduce performance. If your game is viewed from a fixed angle that makes it easy to avoid overdraw (such as top-down or side-scrolling perspective), consider disabling the depth prepass to improve performance. This setting can be changed at run-time to optimize performance depending on the scene currently being viewed.
@@ -3488,9 +3528,11 @@
 		</member>
 		<member name="rendering/environment/ssao/adaptive_target" type="float" setter="" getter="" default="0.5">
 			Quality target to use when [member rendering/environment/ssao/quality] is set to [code]Ultra[/code]. A value of [code]0.0[/code] provides a quality and speed similar to [code]Medium[/code] while a value of [code]1.0[/code] provides much higher quality than any of the other settings at the cost of performance.
+			In the Compatibility renderer it chooses [code]Ultra[/code]'s number of samples, from 8 to 20.
 		</member>
 		<member name="rendering/environment/ssao/blur_passes" type="int" setter="" getter="" default="2">
 			Number of blur passes to use when computing screen-space ambient occlusion. A higher number will result in a smoother look, but will be slower to compute and will have less high-frequency detail.
+			In the Compatibility renderer each pass blurs in one direction, alternating horizontal and vertical.
 		</member>
 		<member name="rendering/environment/ssao/fadeout_from" type="float" setter="" getter="" default="50.0">
 			Distance at which the screen-space ambient occlusion effect starts to fade out. Use this hide ambient occlusion from far away.
@@ -3510,6 +3552,7 @@
 		</member>
 		<member name="rendering/environment/ssao/quality" type="int" setter="" getter="" default="2">
 			Sets the quality of the screen-space ambient occlusion effect. Higher values take more samples and so will result in better quality, at the cost of performance. Setting to [code]Ultra[/code] will use the [member rendering/environment/ssao/adaptive_target] setting.
+			In the Compatibility renderer it chooses the number of depth samples of each pixel: 4, 6, 8 or 12 for [code]Very Low[/code] to [code]High[/code] (see [member rendering/environment/ssao/adaptive_target] for [code]Ultra[/code]).
 		</member>
 		<member name="rendering/environment/ssil/adaptive_target" type="float" setter="" getter="" default="0.5">
 			Quality target to use when [member rendering/environment/ssil/quality] is set to [code]Ultra[/code]. A value of [code]0.0[/code] provides a quality and speed similar to [code]Medium[/code] while a value of [code]1.0[/code] provides much higher quality than any of the other settings at the cost of performance. When using the adaptive target, the performance cost scales with the complexity of the scene.
@@ -3536,6 +3579,7 @@
 		<member name="rendering/environment/subsurface_scattering/subsurface_scattering_quality" type="int" setter="" getter="" default="1">
 			Sets the quality of the subsurface scattering effect. Higher values are slower but look nicer. This affects the rendering of materials that have [member BaseMaterial3D.subsurf_scatter_enabled] set to [code]true[/code], along with [ShaderMaterial]s that set [code]SSS_STRENGTH[/code].
 			[b]Note:[/b] This property is only read when the project starts. To set the subsurface scattering quality at runtime, call [method RenderingServer.sub_surface_scattering_set_quality] instead.
+			[b]Note:[/b] Subsurface scattering is only drawn by the Forward+ renderer. This setting does nothing in Mobile and Compatibility.
 		</member>
 		<member name="rendering/environment/subsurface_scattering/subsurface_scattering_scale" type="float" setter="" getter="" default="0.05">
 			Scales the distance over which samples are taken for subsurface scattering effect. Changing this does not impact performance, but higher values will result in significant artifacts as the samples will become obviously spread out. A lower value results in a smaller spread of scattered light. See also [member rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale].
@@ -3625,6 +3669,32 @@
 		<member name="rendering/gl_compatibility/nvidia_disable_threaded_optimization" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], disables the threaded optimization feature from the NVIDIA drivers, which are known to cause stuttering in most OpenGL applications.
 			[b]Note:[/b] This setting only works on Windows, as threaded optimization is disabled by default on other platforms.
+		</member>
+		<member name="rendering/gl_compatibility/reflection_probes/faces_per_frame" type="int" setter="" getter="" default="6">
+			How many of the six faces of a [ReflectionProbe] the Compatibility renderer renders in one frame. With fewer than [code]6[/code] the capture is spread over several frames, so a probe does not render the scene six times in one of them: a probe set to [constant ReflectionProbe.UPDATE_ONCE] appears a few frames later, and one set to [constant ReflectionProbe.UPDATE_ALWAYS] updates less often (every 6 frames at [code]1[/code]).
+		</member>
+		<member name="rendering/gl_compatibility/reflection_probes/faces_per_frame.web" type="int" setter="" getter="" default="1">
+			Override for [member rendering/gl_compatibility/reflection_probes/faces_per_frame] on the web.
+		</member>
+		<member name="rendering/gl_compatibility/skip_unchanged_frames" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the Compatibility renderer does not draw or present a frame whose picture would be the same as the last one: nothing was changed through the [RenderingServer], no visible shader uses [code]TIME[/code] and no particles are active. The last picture stays on screen, and the main loop keeps running every frame. It is enabled by default on the web. Unlike [member application/run/low_processor_mode], it does not add a sleep between frames. It has no effect in the editor or with other rendering methods.
+			Frames are always drawn while [signal RenderingServer.frame_post_draw] has connections (which includes [code]await[/code]), while physics interpolation is enabled, while an XR interface is active, and while a viewport with [constant SubViewport.CLEAR_MODE_NEVER] is being updated. [method Engine.get_frames_drawn] only counts the frames which were drawn.
+			Disable this setting if the picture changes without the [RenderingServer] being told, for example two viewports which feed each other's textures to run a simulation, or drawing into the canvas from JavaScript.
+		</member>
+		<member name="rendering/gl_compatibility/skip_unchanged_frames.web" type="bool" setter="" getter="" default="true">
+			Web override for [member rendering/gl_compatibility/skip_unchanged_frames].
+		</member>
+		<member name="rendering/gl_compatibility/stagger_far_shadow_splits" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the Compatibility renderer does not redraw every split of a [DirectionalLight3D]'s shadow every frame. The nearest split is drawn every frame; with four splits the second is drawn every second frame and the third and fourth every fourth frame, so two splits are drawn a frame instead of four; with two splits the far one is drawn every second frame. It is enabled by default on the web.
+			A split is only kept while nothing in it moves or changes. A split with a moving caster, GPU particles, or a material with a vertex function or one that changes with [code]TIME[/code] is drawn every frame, so the saving comes from the parts of the scene that are still. A split is also drawn at once when the light turns or its shadow settings change, when the camera turns or steps sideways more than a few degrees' worth, and when several viewports draw the same light. A shadow caster that never moved and is hidden or added, or a material parameter changed by a script, can take up to three frames to show far from the camera. It has no effect in the editor, in low processor mode, or with other rendering methods.
+		</member>
+		<member name="rendering/gl_compatibility/stagger_far_shadow_splits.web" type="bool" setter="" getter="" default="true">
+			Web override for [member rendering/gl_compatibility/stagger_far_shadow_splits].
+		</member>
+		<member name="rendering/gl_compatibility/wait_for_shaders" type="bool" setter="" getter="" default="false">
+			Only affects Compatibility exports for the web, in a browser that compiles shaders in parallel ([code]KHR_parallel_shader_compile[/code]). If [code]false[/code], a draw whose shader program is still compiling does not wait for it: something not yet on screen (a new material) is left out until the program is done, so it can appear a few frames late. Something already on screen is never taken off it: it is drawn with a finished program of the same material that lights it the same way, so a light that has just reached it, or fog that was just turned on, can show a few frames late. Where there is no such program the draw waits, for example when the first shadow of a [DirectionalLight3D] is turned on. Shadows can also appear a few frames late.
+			If [code]true[/code], every draw waits for its program, so every frame is complete.
+			The game's first frame, viewports which are not drawn and cleared every frame (see [enum SubViewport.UpdateMode] and [enum SubViewport.ClearMode]) and reflection probes always wait. So do the engine's own passes whose result is kept or which simulate: particles, skeletons and sky radiance.
 		</member>
 		<member name="rendering/global_illumination/gi/use_half_resolution" type="bool" setter="" getter="" default="false" keywords="size">
 			If [code]true[/code], renders [VoxelGI] and SDFGI ([member Environment.sdfgi_enabled]) buffers at halved resolution (e.g. 960×540 when the viewport size is 1920×1080). This improves performance significantly when VoxelGI or SDFGI is enabled, at the cost of artifacts that may be visible on polygon edges. The loss in quality becomes less noticeable as the viewport resolution increases. [LightmapGI] rendering is not affected by this setting.
@@ -3736,6 +3806,7 @@
 		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/size" type="int" setter="" getter="" default="4096">
 			The directional shadow's size in pixels. Higher values will result in sharper shadows, at the cost of performance. The value is rounded up to the nearest power of 2.
+			[b]Note:[/b] On the web, the Compatibility renderer uses [code]2048[/code] unless the project sets this to something other than its default, or has a [code].web[/code] override of it. It also never goes above the device's largest texture size.
 		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/size.mobile" type="int" setter="" getter="" default="2048">
 			Lower-end override for [member rendering/lights_and_shadows/directional_shadow/size] on mobile devices, due to performance concerns or driver support.
@@ -3744,6 +3815,8 @@
 			Quality setting for shadows cast by [DirectionalLight3D]s. Higher quality settings use more samples when reading from shadow maps and are thus slower. Low quality settings may result in shadows looking grainy.
 			[b]Note:[/b] The [b]Soft Very Low[/b] option will automatically multiply all [i]constant[/i] shadow blur by [code]0.75[/code] to reduce the amount of noticeable noise. This automatic blur change only affects the constant blur factor defined in [member Light3D.shadow_blur], not the variable blur performed by [DirectionalLight3D]'s [member Light3D.light_angular_distance].
 			[b]Note:[/b] The Soft High and Soft Ultra settings will automatically multiply [i]constant[/i] shadow blur by 1.5× and 2× respectively to make better use of the increased sample count. This increased blur also improves stability of dynamic object shadows.
+			[b]Note:[/b] On the web, the Compatibility renderer uses [b]Hard[/b] unless the project sets this to something other than its default, or has a [code].web[/code] override of it.
+			[b]Note:[/b] The Compatibility renderer reads the shadow map once with [b]Hard[/b], 4 times with [b]Soft Very Low[/b] and [b]Soft Low[/b], and 9 times (5 away from shadow edges) with [b]Soft Medium[/b] and above, in a fixed pattern as wide as the other renderers' filter.
 		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile" type="int" setter="" getter="" default="0">
 			Lower-end override for [member rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality] on mobile devices, due to performance concerns or driver support.
@@ -3773,6 +3846,7 @@
 		</member>
 		<member name="rendering/lights_and_shadows/positional_shadow/atlas_size" type="int" setter="" getter="" default="4096">
 			The size of the shadow atlas used for [OmniLight3D] and [SpotLight3D] nodes. See the [url=$DOCS_URL/tutorials/3d/lights_and_shadows.html#shadow-atlas]documentation[/url] for more information.
+			[b]Note:[/b] On the web, the Compatibility renderer uses [code]2048[/code] for the root viewport unless the project sets this to something other than its default, or has a [code].web[/code] override of it.
 		</member>
 		<member name="rendering/lights_and_shadows/positional_shadow/atlas_size.mobile" type="int" setter="" getter="" default="2048">
 			Lower-end override for [member rendering/lights_and_shadows/positional_shadow/atlas_size] on mobile devices, due to performance concerns or driver support.
@@ -3781,6 +3855,8 @@
 			Quality setting for shadows cast by [OmniLight3D]s and [SpotLight3D]s. Higher quality settings use more samples when reading from shadow maps and are thus slower. Low quality settings may result in shadows looking grainy.
 			[b]Note:[/b] The [b]Soft Very Low[/b] option will automatically multiply all [i]constant[/i] shadow blur by [code]0.75[/code] to reduce the amount of noticeable noise. This automatic blur change only affects the constant blur factor defined in [member Light3D.shadow_blur], not the variable blur performed by [DirectionalLight3D]'s [member Light3D.light_angular_distance].
 			[b]Note:[/b] The Soft High and Soft Ultra settings will automatically multiply shadow blur by 1.5× and 2× respectively to make better use of the increased sample count. This increased blur also improves stability of dynamic object shadows.
+			[b]Note:[/b] On the web, the Compatibility renderer uses [b]Hard[/b] unless the project sets this to something other than its default, or has a [code].web[/code] override of it.
+			[b]Note:[/b] The Compatibility renderer reads the shadow map once with [b]Hard[/b], 4 times with [b]Soft Very Low[/b] and [b]Soft Low[/b], and 9 times (5 away from shadow edges) with [b]Soft Medium[/b] and above, in a fixed pattern as wide as the other renderers' filter.
 		</member>
 		<member name="rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality.mobile" type="int" setter="" getter="" default="0">
 			Lower-end override for [member rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality] on mobile devices, due to performance concerns or driver support.
@@ -3799,7 +3875,7 @@
 		</member>
 		<member name="rendering/limits/global_shader_variables/buffer_size" type="int" setter="" getter="" default="65536">
 			The maximum number of uniforms that can be used by the global shader uniform buffer. Each item takes up one slot. In other words, a single uniform float and a uniform vec4 will take the same amount of space in the buffer.
-			[b]Note:[/b] When using the Compatibility renderer, most mobile devices (and all web exports) will be limited to a maximum size of 1024 due to hardware constraints.
+			[b]Note:[/b] The Compatibility renderer keeps these values in a texture, so its limit is 1024 times the hardware's maximum texture size, not the 65536-byte uniform buffer limit. It allocates this storage as it is used, starting with 1024 slots, so a high value costs no memory until a game needs it.
 		</member>
 		<member name="rendering/limits/opengl/max_decals" type="int" setter="" getter="" default="64">
 			Max number of decals that can be rendered in a frame. This is further limited by hardware support. Setting this low will reduce memory usage, may decrease shader compile times, and may result in faster rendering on low-end, mobile, or web devices.
@@ -3815,7 +3891,11 @@
 			[b]Note:[/b] This setting is only effective when using the Compatibility rendering method, not Forward+ and Mobile.
 		</member>
 		<member name="rendering/limits/opengl/max_renderable_lights" type="int" setter="" getter="" default="32">
-			Max number of positional lights renderable in a frame. If more lights than this number are used, they will be ignored. Setting this low will slightly reduce memory usage and may decrease shader compile times, particularly on web. For most uses, the default value is suitable, but consider lowering as much as possible on web export.
+			Max number of positional lights renderable in a frame. If more lights of one kind (omni, spot or area) than this number are in view, the ones nearest the camera are used and the others are ignored. Setting this low will slightly reduce memory usage and may decrease shader compile times, particularly on web. For most uses, the default value is suitable, but consider lowering as much as possible on web export.
+			[b]Note:[/b] This setting is only effective when using the Compatibility rendering method, not Forward+ and Mobile.
+		</member>
+		<member name="rendering/limits/opengl/max_shadowed_lights_per_object" type="int" setter="" getter="" default="4">
+			Max number of omnilights and spotlights, counted together, whose shadows one object receives. They are lit in the object's one draw, up to 8 of them and as far as there are texture units left over by its material (WebGL 2 often has 16 in all: a material with many textures, or many other features on one object, leaves fewer). Each light beyond that costs the object another draw call, as does each shadowed light on a vertex lit or [code]shadow_to_opacity[/code] material, and each shadowed directional light after the first. Above this number, the lights nearest to the object (for their range and energy) keep their shadow, and the others light it without one, so their light reaches places a wall would have shaded. Set it to [code]0[/code] to draw no omnilight or spotlight shadows on any object. Directional lights are not counted.
 			[b]Note:[/b] This setting is only effective when using the Compatibility rendering method, not Forward+ and Mobile.
 		</member>
 		<member name="rendering/limits/spatial_indexer/threaded_cull_minimum_instances" type="int" setter="" getter="" default="1000">
@@ -3888,6 +3968,7 @@
 		</member>
 		<member name="rendering/reflections/sky_reflections/roughness_layers" type="int" setter="" getter="" default="8">
 			Limits the number of layers to use in radiance maps when using importance sampling. A lower number will be slightly faster and take up less VRAM.
+			The Compatibility renderer keeps the layers in the mipmaps of one cubemap, so a small radiance size or reflection size holds fewer of them (4 at 32, 7 at 256).
 		</member>
 		<member name="rendering/reflections/sky_reflections/texture_array_reflections" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], uses texture arrays instead of mipmaps for reflection probes and panorama backgrounds (sky). This reduces jitter noise and upscaling artifacts on reflections, but is significantly slower to compute and uses [member rendering/reflections/sky_reflections/roughness_layers] times more memory.
@@ -3903,7 +3984,7 @@
 			Sets the renderer that will be used by the project. Options are:
 			[b]forward_plus[/b] (Forward+): High-end renderer designed for desktop devices. Has a higher base overhead, but scales well with complex scenes. Not suitable for older devices or mobile.
 			[b]mobile[/b] (Mobile): Modern renderer designed for mobile devices. Has a lower base overhead than Forward+, but does not scale as well to large scenes with many elements.
-			[b]gl_compatibility[/b] (Compatibility): Low-end renderer designed for older devices. Based on the limitations of the OpenGL 3.3 / OpenGL ES 3.0 / WebGL 2 APIs. Lighting calculations are performed on nonlinear sRGB-encoded color data, which produces inaccurate results that may look acceptable for some games.
+			[b]gl_compatibility[/b] (Compatibility): Low-end renderer designed for older devices. Based on the limitations of the OpenGL 3.3 / OpenGL ES 3.0 / WebGL 2 APIs. Each lighting pass is computed in linear color but stored sRGB-encoded and tonemapped on its own, so transparency and the extra passes of shadowed lights blend in nonlinear space, which produces inaccurate results that may look acceptable for some games.
 			This can be overridden using the [code]--rendering-method &lt;method&gt;[/code] command line argument.
 			[b]Note:[/b] The actual rendering method may be automatically changed by the engine as a result of a fallback, or a user-specified command line argument. To get the actual rendering method that is used at runtime, use [method RenderingServer.get_current_rendering_method] instead of reading this project setting's value.
 		</member>
@@ -4071,6 +4152,7 @@
 		</member>
 		<member name="rendering/scaling_3d/fsr_sharpness" type="float" setter="" getter="" default="0.2">
 			Determines how sharp the upscaled image will be when using the FSR upscaling mode. Sharpness halves with every whole number. Values go from 0.0 (sharpest) to 2.0. Values above 2.0 won't make a visible difference.
+			[b]Note:[/b] This setting does nothing in the Compatibility renderer, which does not support FSR.
 		</member>
 		<member name="rendering/scaling_3d/mode" type="int" setter="" getter="" default="0">
 			Sets the scaling 3D mode. See [enum Viewport.Scaling3DMode] for every mode, including FSR 2.2, FSR 3.1 and DLSS. Bilinear scaling renders at different resolution to either undersample or supersample the viewport. FidelityFX Super Resolution 1.0, abbreviated to FSR, is an upscaling technology that produces high quality images at fast framerates by using a spatially-aware upscaling algorithm. FSR is slightly more expensive than bilinear, but it produces significantly higher image quality. On particularly low-end GPUs, the added cost of FSR may not be worth it (compared to using bilinear scaling with a slightly higher resolution scale to match performance).
@@ -4158,12 +4240,13 @@
 			[b]Note:[/b] In 3D, for this setting to have an effect, set [member BaseMaterial3D.texture_filter] to [constant BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC] or [constant BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC] on materials.
 			[b]Note:[/b] In 2D, for this setting to have an effect, set [member CanvasItem.texture_filter] to [constant CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC] or [constant CanvasItem.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC] on the [CanvasItem] node displaying the texture (or in [CanvasTexture]). However, anisotropic filtering is rarely useful in 2D, so only enable it for textures in 2D if it makes a meaningful visual difference.
 			[b]Note:[/b] This property is only read when the project starts. To change the anisotropic filtering level at runtime, set [member Viewport.anisotropic_filtering_level] on the root [Viewport] instead.
+			[b]Note:[/b] In the Compatibility renderer [member Viewport.anisotropic_filtering_level] does nothing, so this setting is the only one that applies, and changing it needs a restart.
 		</member>
 		<member name="rendering/textures/default_filters/texture_mipmap_bias" type="float" setter="" getter="" default="0.0">
 			Affects the final texture sharpness by reading from a lower or higher mipmap (also called "texture LOD bias"). Negative values make mipmapped textures sharper but grainier when viewed at a distance, while positive values make mipmapped textures blurrier (even when up close).
 			Enabling temporal antialiasing ([member rendering/anti_aliasing/quality/use_taa]) will automatically apply a [code]-0.5[/code] offset to this value, while enabling FXAA ([member rendering/anti_aliasing/quality/screen_space_aa]) will automatically apply a [code]-0.25[/code] offset to this value. If both TAA and FXAA are enabled at the same time, an offset of [code]-0.75[/code] is applied to this value.
 			[b]Note:[/b] If [member rendering/scaling_3d/scale] is lower than [code]1.0[/code] (exclusive), [member rendering/textures/default_filters/texture_mipmap_bias] is used to adjust the automatic mipmap bias which is calculated internally based on the scale factor. The formula for this is [code]log2(scaling_3d_scale) + mipmap_bias[/code].
-			[b]Note:[/b] This property is only supported in the Forward+ and Mobile renderers, not Compatibility. In Compatibility, this property is always treated as if it was set to [code]0.0[/code].
+			[b]Note:[/b] This property is only supported in the Forward+ and Mobile renderers, not Compatibility. In Compatibility, this property is always treated as if it was set to [code]0.0[/code], and the engine warns once when another value is set.
 		</member>
 		<member name="rendering/textures/default_filters/use_nearest_mipmap_filter" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], uses nearest-neighbor mipmap filtering when using mipmaps (also called "bilinear filtering"), which will result in visible seams appearing between mipmap stages. This may increase performance in mobile as less memory bandwidth is used. If [code]false[/code], linear mipmap filtering (also called "trilinear filtering") is used.
@@ -4171,6 +4254,7 @@
 		</member>
 		<member name="rendering/textures/light_projectors/filter" type="int" setter="" getter="" default="3" keywords="nearest, linear, anisotropic">
 			The filtering quality to use for [OmniLight3D] and [SpotLight3D] projectors. When using one of the anisotropic filtering modes, the anisotropic filtering level is controlled by [member rendering/textures/default_filters/anisotropic_filtering_level].
+			[b]Note:[/b] Light projectors are not supported by the Compatibility renderer, so this setting does nothing there.
 		</member>
 		<member name="rendering/textures/lossless_compression/force_png" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the texture importer will import lossless textures using the PNG format. Otherwise, it will default to using WebP.
@@ -4268,6 +4352,7 @@
 		</member>
 		<member name="rendering/vrs/mode" type="int" setter="" getter="" default="0">
 			Set the default Variable Rate Shading (VRS) mode for the main viewport. See [member Viewport.vrs_mode] to change this at runtime, and [enum Viewport.VRSMode] for possible values.
+			[b]Note:[/b] The Compatibility renderer has no variable rate shading, so this setting does nothing there.
 		</member>
 		<member name="rendering/vrs/texture" type="String" setter="" getter="" default="&quot;&quot;">
 			If [member rendering/vrs/mode] is set to [b]Texture[/b], this is the path to default texture loaded as the VRS image.

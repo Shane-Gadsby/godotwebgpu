@@ -213,6 +213,7 @@ const NamedColor named_colors[] = {
 	{ "selecteditemtext", 0xffffff },
 	{ "accentcolor", 0x3584e4 },
 	{ "accentcolortext", 0xffffff },
+	{ "-webkit-focus-ring-color", 0x101010 }, // The colour of `outline: auto` (Chrome: rgb(16, 16, 16)); daisyUI and many resets write `outline: 5px auto -webkit-focus-ring-color`.
 };
 const int named_color_count = sizeof(named_colors) / sizeof(named_colors[0]);
 
@@ -230,6 +231,7 @@ const NamedColor dark_system_colors[] = {
 	{ "fieldtext", 0xffffff },
 	{ "selecteditem", 0x99c8ff },
 	{ "selecteditemtext", 0x3b3b3b },
+	{ "-webkit-focus-ring-color", 0xeeeeee },
 };
 
 struct Vec3 {

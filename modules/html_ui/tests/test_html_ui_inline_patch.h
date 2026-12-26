@@ -286,6 +286,32 @@ TEST_CASE("[HtmlUI][Perf][Counts] the benchmark's settings frame: three sliders 
 	memdelete(view);
 }
 
+// Task 815: the frame of the settings page writes inline values straight into the styles. A whole ComputedStyle, which is costly to make and
+// free, is for an update that works an element out, not for every update.
+TEST_CASE("[HtmlUI][Perf][Counts] an update that only patches inline values makes no whole style") {
+	HtmlView *view = make_page(SETTINGS_CSS, settings_html(nullptr));
+	int v[9];
+	for (int i = 0; i < 4; i++) {
+		settings_values(i, v);
+		view->get_element_by_id("sl0")->set_value(String::num_int64(v[0]));
+		view->update_now();
+	}
+	const uint32_t before = view->get_style_engine().get_whole_style_updates_for_test();
+	const uint64_t restyled = view->get_style_engine().get_restyled_element_count();
+	for (int i = 0; i < 20; i++) {
+		settings_values(100 + i, v);
+		view->get_element_by_id("sl0")->set_value(String::num_int64(v[0]));
+		view->update_now();
+	}
+	CHECK(view->get_style_engine().get_restyled_element_count() > restyled); // (the frames did restyle)
+	CHECK(view->get_style_engine().get_whole_style_updates_for_test() == before);
+	// An update that does work an element out counts.
+	view->get_element_by_id("sl0")->set_attribute("disabled", "");
+	view->update_now();
+	CHECK(view->get_style_engine().get_whole_style_updates_for_test() == before + 1);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][InlineSetters] a value written twice marks nothing") {
 	HtmlView *view = make_page("", "<div id='a' style='width:100px'>x</div><input type='range' id='r' value='30'><p id='t'>abc</p>");
 	Dom &dom = view->get_dom();
@@ -307,8 +333,10 @@ TEST_CASE("[HtmlUI][InlineSetters] a value written twice marks nothing") {
 	CHECK_FALSE(marks([&] { a->set_style("height", ""); }));
 	CHECK_FALSE(marks([&] { t->set_text_content("abc"); }));
 	CHECK_FALSE(marks([&] { r->set_value("30"); }));
+	// An update with nothing marked restyles nothing (a settled view makes no pass, so the last pass's count is not the answer: count across it).
+	const uint64_t restyled_before = view->get_style_engine().get_restyled_element_count();
 	view->update_now();
-	CHECK(int(view->get_update_stats()["restyled_elements"]) == 0);
+	CHECK(view->get_style_engine().get_restyled_element_count() == restyled_before);
 
 	// Controls: a different value, text and slider position do mark.
 	CHECK(marks([&] { a->set_style("width", "51%"); }));

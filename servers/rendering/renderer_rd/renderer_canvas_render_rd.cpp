@@ -1089,7 +1089,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	// 2D global illumination (board task 545): draws the items with a gi_mode into the GI target and traces it, before anything of
 	// this canvas is drawn. Nothing happens, and nothing is read but one setting, when no viewport asks for it.
 	if (!gi_capture_pass) {
-		_gi_update(p_to_render_target, p_item_list, p_canvas_transform, p_default_filter, p_default_repeat, p_snap_2d_vertices_to_pixel);
+		_gi_update(p_to_render_target, p_item_list, p_light_list, p_canvas_transform, p_default_filter, p_default_repeat, p_snap_2d_vertices_to_pixel);
 	}
 
 	//setup canvas state uniforms if needed
@@ -1265,7 +1265,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 
 	// Tiled lights (task 546): one list of lights per screen tile, for the items of this render to read in place of their own.
 	lighting_tiled_lights = false;
-	if (lighting_2d.settings.tiled_lights && light_count > directional_light_count) {
+	if (lighting_2d.settings.tiled_lights && !gi_capture_pass && light_count > directional_light_count) {
 		_update_tiled_lights(p_light_list, p_item_list, texture_storage->render_target_get_size(p_to_render_target));
 		lighting_tiled_lights = true;
 		lighting_tiled_item_checks = state.tiled_lists.item_checks;
@@ -1790,7 +1790,7 @@ void RendererCanvasRenderRD::_update_occluder_buffer(uint32_t p_size) {
 	}
 }
 
-void RendererCanvasRenderRD::light_update_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_near, float p_far, LightOccluderInstance *p_occluders, const Rect2 &p_light_rect) {
+void RendererCanvasRenderRD::light_update_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_near, float p_far, LightOccluderInstance *p_occluders, const Rect2 &p_light_rect, float p_filter_reach) {
 	CanvasLight *cl = canvas_light_owner.get_or_null(p_rid);
 	ERR_FAIL_COND(!cl->shadow.enabled);
 
@@ -2196,6 +2196,9 @@ void RendererCanvasRenderRD::occluder_polygon_set_shape(RID p_occluder, const Ve
 
 		oc->sdf_is_lines = false;
 	}
+
+	// The GI capture draws a closed polygon's triangles, and lines for an open one or one that does not triangulate.
+	oc->gi_segments = (p_closed && !sdf_indices.is_empty()) ? Vector<Vector2>() : lines;
 
 	if (sdf_indices.size()) {
 		if (oc->sdf_vertex_array.is_null()) {
@@ -3237,7 +3240,13 @@ void RendererCanvasRenderRD::_record_item_commands(const Item *p_item, RenderTar
 	uint16_t light_count = 0;
 	uint16_t shadow_mask = 0;
 
-	if (lighting_tiled_lights && !p_item->beam_light) {
+	if (gi_capture_pass && !p_item->beam_light) {
+		// No light is drawn in the capture, so the light count's bits say what the item does in GI (the shader reads them), and
+		// lights[1] is its emission energy.
+		template_instance.flags |= uint32_t(p_item->gi_mode) & 3u;
+		template_instance.flags |= p_item->gi_emit_color ? (1u << 2) : 0u;
+		memcpy(&template_instance.lights[1], &p_item->gi_emission_energy, sizeof(uint32_t));
+	} else if (lighting_tiled_lights && !p_item->beam_light) {
 		// Tiled lights (task 546): the shader takes the item's lights from the screen tile lists and checks its light mask and z
 		// itself, so the item carries those and no list. It is lit when any light reaches it.
 		template_instance.lights[1] = uint32_t(p_item->light_mask);
@@ -3267,10 +3276,10 @@ void RendererCanvasRenderRD::_record_item_commands(const Item *p_item, RenderTar
 		template_instance.flags |= light_count << INSTANCE_FLAGS_LIGHT_COUNT_SHIFT;
 		template_instance.flags |= shadow_mask << INSTANCE_FLAGS_SHADOW_MASKED_SHIFT;
 		if (gi_capture_pass) {
-			// No light is drawn in the capture, so the light count's bits say what the item does in GI (the shader reads them), and
-			// lights[1] is its emission energy.
-			template_instance.flags |= uint32_t(p_item->gi_mode) & 3u;
-			template_instance.flags |= p_item->gi_emit_color ? (1u << 2) : 0u;
+			// A light's own capture item (board task 592): the light count's bits hold the emitter's gi_mode and "emit color" (the
+			// shader sets the count to 1, the light picked above), lights[1] its scale.
+			template_instance.flags &= ~uint32_t(15u);
+			template_instance.flags |= uint32_t(RSE::CANVAS_ITEM_GI_MODE_EMITTER) | (1u << 2);
 			memcpy(&template_instance.lights[1], &p_item->gi_emission_energy, sizeof(uint32_t));
 		} else if (lighting_gi_texture.is_valid() && (p_item->light_mask & lighting_gi_item_mask)) {
 			template_instance.flags |= 1u << 30; // INSTANCE_FLAGS_GI
@@ -4256,6 +4265,10 @@ RendererCanvasRenderRD::~RendererCanvasRenderRD() {
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 
+	for (Item *item : gi_light_items) {
+		memdelete(item);
+	}
+	gi_light_items.clear();
 	if (canvas_gi) {
 		memdelete(canvas_gi);
 		canvas_gi = nullptr;

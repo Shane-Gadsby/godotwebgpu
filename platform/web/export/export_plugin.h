@@ -97,7 +97,8 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 
 	// p_webgl_half extracts only the WebGL 2 build of a fallback export (its glue, engine and side module, renamed
 	// <name>.webgl.*); a WebGL 2 template extracted whole leaves its glue out, the page's own godot.js being enough.
-	Error _extract_template(const String &p_template, const String &p_dir, const String &p_name, bool pwa, bool p_webgl_half = false);
+	Error _extract_template(const String &p_template, const String &p_dir, const String &p_name, bool pwa, bool p_webgl_half = false, bool p_keep_glue = false);
+	Error _split_webgpu_glue(const String &p_dir, const String &p_name);
 	void _replace_strings(const HashMap<String, String> &p_replaces, Vector<uint8_t> &r_template);
 	void _fix_html(Vector<uint8_t> &p_html, const Ref<EditorExportPreset> &p_preset, const String &p_name, bool p_debug, BitField<EditorExportPlatform::DebugFlags> p_flags, const Vector<SharedObject> p_shared_objects, const Dictionary &p_file_sizes, const Dictionary &p_texture_packs);
 	Error _add_manifest_icon(const Ref<EditorExportPreset> &p_preset, const String &p_path, const String &p_icon, int p_size, Array &r_arr);
@@ -107,8 +108,14 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 	// (shader_baker/separate_pack) to p_path. r_written says whether a pack was
 	// produced; none is when the preset keeps shaders in the main pack or the
 	// bake produced nothing.
-	Error _save_shader_pack(const Ref<EditorExportPreset> &p_preset, const String &p_path, bool &r_written);
-	Error _save_shader_extras(const String &p_path, bool &r_written);
+	// p_extras is what _take_shader_extras() returned: its listing goes into the pack as the shader cache's
+	// extras_index.bin, so the engine knows which shaders the extras hold without fetching them.
+	typedef Vector<Pair<String, Vector<uint8_t>>> ShaderExtrasEntries;
+	Error _save_shader_pack(const Ref<EditorExportPreset> &p_preset, const String &p_path, const ShaderExtrasEntries &p_extras, bool &r_written);
+	// The shader groups the baker deferred, keyed by path in the shader cache and sorted. Takes them from the
+	// baker, so call it once per export, before _save_shader_pack().
+	ShaderExtrasEntries _take_shader_extras();
+	Error _save_shader_extras(const String &p_path, const ShaderExtrasEntries &p_extras, bool &r_written);
 	// vram_texture_compression/separate_packs: the main pack's save function
 	// diverts imported textures of each compression family here, and
 	// _save_texture_packs() writes one pack per family.
@@ -126,6 +133,14 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 	Error _stop_server();
 
 public:
+	// WebGPU fork: the text that says the shader baker cannot find wgsl_convert_cli in p_search_dir (the folder of the editor
+	// executable, the only place it looks), or an empty string when it can, or when this editor has no baker at all (it
+	// was built without webgpu=yes). The export dialog and the export log both show it.
+	static String get_wgsl_converter_problem(const String &p_search_dir);
+	// The same for the running editor.
+	static String get_wgsl_converter_problem();
+
+	virtual String get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const override;
 	virtual void get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const override;
 
 	virtual void get_export_options(List<ExportOption> *r_options) const override;

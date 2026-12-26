@@ -402,9 +402,10 @@ bool FormControls::is_labelable(const Dom &p_dom, NodeId p_node) {
 	return tag == n.button || tag == n.meter || tag == n.progress || tag == n.select || tag == n.textarea || tag == SNAME("output");
 }
 
-NodeId FormControls::find_form(const Dom &p_dom, NodeId p_node) {
+// The form element p_node is in or names with `form`, whoever wrote either.
+static NodeId enclosing_form(const Dom &p_dom, NodeId p_node) {
 	if (const String *id = p_dom.get_attribute(p_node, names().form_attr)) {
-		NodeId f = const_cast<Dom &>(p_dom).get_element_by_id(StringName(*id));
+		NodeId f = p_dom.get_referenced_element(p_node, StringName(*id));
 		if (f != INVALID_NODE && p_dom.get(f).tag == names().form) {
 			return f;
 		}
@@ -416,6 +417,12 @@ NodeId FormControls::find_form(const Dom &p_dom, NodeId p_node) {
 		}
 	}
 	return INVALID_NODE;
+}
+
+NodeId FormControls::find_form(const Dom &p_dom, NodeId p_node) {
+	// A confined mod's control is no part of a form of the game's: not its validity, its submission or its radio groups.
+	const NodeId form = enclosing_form(p_dom, p_node);
+	return p_dom.reaches_out(p_node, form) ? INVALID_NODE : form;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -542,11 +549,7 @@ String FormControls::get_value(HtmlView &p_view, NodeId p_node) {
 			return files.is_empty() ? String() : "C:\\fakepath\\" + files[0].get_file();
 		}
 		case KIND_COLOR: {
-			const String v = attr_of(dom, p_node, names().value).strip_edges().to_lower();
-			if (v.length() == 7 && v[0] == '#' && v.substr(1).is_valid_hex_number(false)) {
-				return v;
-			}
-			return "#000000";
+			return color_value(dom, p_node); // sanitised: #rrggbb, #rrggbbaa with `alpha`, black when it is none
 		}
 		case KIND_CHECKBOX:
 		case KIND_RADIO: {
@@ -641,7 +644,7 @@ void FormControls::check_radio(HtmlView &p_view, NodeId p_node) {
 	if (!group.is_empty()) {
 		const NodeId form = find_form(dom, p_node);
 		for (NodeId o = dom.next_in_tree_order(dom.get_document(), dom.get_document()); o != INVALID_NODE; o = dom.next_in_tree_order(o, dom.get_document())) {
-			if (o != p_node && kind_of(dom, o) == KIND_RADIO && attr_of(dom, o, names().name) == group && find_form(dom, o) == form && (dom.get(o).state & STATE_CHECKED)) {
+			if (o != p_node && kind_of(dom, o) == KIND_RADIO && attr_of(dom, o, names().name) == group && find_form(dom, o) == form && dom.get(o).inert == dom.get(p_node).inert && (dom.get(o).state & STATE_CHECKED)) {
 				p_view._set_checked(o, false);
 			}
 		}
@@ -921,7 +924,7 @@ void FormControls::_submit_implicitly(HtmlView &p_view, NodeId p_node) {
 	// form has only one field that blocks implicit submission.
 	Dom &dom = p_view.dom;
 	const NodeId form = find_form(dom, p_node);
-	if (form == INVALID_NODE) {
+	if (form == INVALID_NODE || dom.reaches_out(p_node, form)) {
 		return;
 	}
 	NodeId submit = INVALID_NODE;
@@ -1431,7 +1434,7 @@ bool FormControls::key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEven
 			const NodeId form = find_form(dom, p_node);
 			LocalVector<NodeId> members;
 			for (NodeId o = dom.next_in_tree_order(dom.get_document(), dom.get_document()); o != INVALID_NODE; o = dom.next_in_tree_order(o, dom.get_document())) {
-				if (kind_of(dom, o) == KIND_RADIO && attr_of(dom, o, names().name) == group && find_form(dom, o) == form && !is_disabled(dom, o)) {
+				if (kind_of(dom, o) == KIND_RADIO && attr_of(dom, o, names().name) == group && find_form(dom, o) == form && dom.get(o).inert == dom.get(p_node).inert && !is_disabled(dom, o)) {
 					members.push_back(o);
 				}
 			}
@@ -1732,7 +1735,7 @@ void FormControls::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotio
 		if (!p_event->get_button_mask().has_flag(MouseButtonMask::LEFT) || !dom.is_alive(color_drag_node)) {
 			color_drag_node = INVALID_NODE;
 		} else {
-			_color_pointer(p_view, color_drag_node, color_drag_hue, p_event->get_position());
+			_color_pointer(p_view, color_drag_node, color_drag_part, p_event->get_position());
 		}
 	}
 	// Events fired below run script, which may add states: walk a copy of the keys.
@@ -2388,7 +2391,7 @@ void FormControls::activate_label(HtmlView &p_view, NodeId p_label, NodeId p_cli
 	Dom &dom = p_view.dom;
 	NodeId control = INVALID_NODE;
 	if (const String *target = dom.get_attribute(p_label, names().for_attr)) {
-		control = dom.get_element_by_id(StringName(*target));
+		control = dom.get_referenced_element(p_label, StringName(*target));
 		if (!is_labelable(dom, control)) {
 			control = INVALID_NODE;
 		}
@@ -2400,7 +2403,7 @@ void FormControls::activate_label(HtmlView &p_view, NodeId p_label, NodeId p_cli
 			}
 		}
 	}
-	if (control == INVALID_NODE || control == p_clicked || is_disabled(dom, control)) {
+	if (control == INVALID_NODE || control == p_clicked || is_disabled(dom, control) || dom.reaches_out(p_label, control)) {
 		return;
 	}
 	switch (kind_of(dom, control)) {
@@ -2684,7 +2687,7 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 
 	// Colours (pseudo-element styles read here: paint has no style result).
 	st.text_color = style->color;
-	st.caret_color = style->caret_auto ? style->color : style->caret_color;
+	st.caret_color = style->inherited_ui().caret_auto ? style->color : style->inherited_ui().caret_color;
 	st.placeholder_color = PLACEHOLDER_DEFAULT;
 	st.selection_bg = style->scheme_dark ? SELECTION_DEFAULT_DARK : SELECTION_DEFAULT;
 	st.selection_fg = Color(1, 1, 1, 1);
@@ -2829,8 +2832,8 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 	}
 
 	// text-overflow: ellipsis (Chrome: a field that is being edited clips instead).
-	bool ellipsize = !multiline && style->text_overflow == TEXT_OVERFLOW_ELLIPSIS && !(editable && focused) && !st.has_ime && !st.lines.is_empty() && st.text_width > content.size.x + 0.01f;
-	if (multiline && style->text_overflow == TEXT_OVERFLOW_ELLIPSIS && !(editable && focused) && !st.has_ime) {
+	bool ellipsize = !multiline && style->misc().text_overflow == TEXT_OVERFLOW_ELLIPSIS && !(editable && focused) && !st.has_ime && !st.lines.is_empty() && st.text_width > content.size.x + 0.01f;
+	if (multiline && style->misc().text_overflow == TEXT_OVERFLOW_ELLIPSIS && !(editable && focused) && !st.has_ime) {
 		for (const Line &l : st.lines) {
 			ellipsize = ellipsize || l.width > content.size.x + 0.01f;
 		}
@@ -2958,9 +2961,11 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 			TextFragment &f = box.text_fragments.write[i];
 			const float alpha_frame = f.baseline;
 			f.rect = st.to_page.rect(f.rect);
-			st.to_page.baseline(alpha_frame, false, f.baseline, f.baseline_x);
+			bool now_x = f.baseline_x;
+			st.to_page.baseline(alpha_frame, false, f.baseline, now_x);
+			f.baseline_x = now_x;
 			f.flow = st.flow;
-			f.alpha_baseline = f.baseline;
+			f.set_alpha_baseline(f.baseline);
 			f.central = false;
 			f.orientation = TEXT_ORIENTATION_SIDEWAYS;
 			if (upright_ok) {

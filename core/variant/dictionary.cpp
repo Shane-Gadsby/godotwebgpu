@@ -36,13 +36,19 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, String);
 
 #include "core/templates/hash_map.h"
 #include "core/templates/safe_refcount.h"
+#include "core/variant/container_release.h"
 #include "core/variant/container_type_validate.h"
 #include "core/variant/variant.h"
 #include "core/variant/variant_internal.h"
 
 struct DictionaryPrivate {
+	static constexpr ContainerRelease::Kind RELEASE_KIND = ContainerRelease::KIND_DICTIONARY;
+
 	SafeRefCount refcount;
-	Variant *read_only = nullptr; // If enabled, a pointer is used to a temporary value that is used to return read-only values.
+	union {
+		Variant *read_only = nullptr; // If enabled, a pointer is used to a temporary value that is used to return read-only values.
+		DictionaryPrivate *release_next; // Takes its place once the dictionary is being freed, see ContainerRelease.
+	};
 	HashMap<Variant, Variant, HashMapHasherDefault, StringLikeVariantComparator> variant_map;
 	ContainerTypeValidate typed_key;
 	ContainerTypeValidate typed_value;
@@ -287,7 +293,11 @@ bool Dictionary::recursive_equal(const Dictionary &p_dictionary, int p_recursion
 	// Heavy O(n) check
 	if (p_recursion_count > MAX_RECURSION) {
 		ERR_PRINT("Max recursion reached");
+		Variant::walk(1 << 16);
 		return true;
+	}
+	if (unlikely(!Variant::walk(_p->variant_map.size() + 1))) {
+		return false;
 	}
 	p_recursion_count++;
 	for (const KeyValue<Variant, Variant> &this_E : _p->variant_map) {
@@ -372,7 +382,7 @@ void Dictionary::_unref() const {
 	if (_p->refcount.unref()) {
 		memdelete(_p->read_only);
 		memdelete(_p->typed_fallback);
-		memdelete(_p);
+		ContainerRelease::release(_p);
 	}
 	_p = nullptr;
 }
@@ -384,6 +394,10 @@ uint32_t Dictionary::hash() const {
 uint32_t Dictionary::recursive_hash(int p_recursion_count) const {
 	if (p_recursion_count > MAX_RECURSION) {
 		ERR_PRINT("Max recursion reached");
+		Variant::walk(1 << 16);
+		return 0;
+	}
+	if (unlikely(!Variant::walk(_p->variant_map.size() + 1))) {
 		return 0;
 	}
 
@@ -629,6 +643,10 @@ Dictionary Dictionary::recursive_duplicate(bool p_deep, ResourceDeepDuplicateMod
 
 	if (p_recursion_count > MAX_RECURSION) {
 		ERR_PRINT("Max recursion reached");
+		Variant::walk(1 << 16);
+		return n;
+	}
+	if (unlikely(!Variant::walk(size() + 1))) {
 		return n;
 	}
 

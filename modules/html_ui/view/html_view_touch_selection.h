@@ -204,6 +204,7 @@ public:
 	// Ctrl+C (Cmd+C) with text selected copies it. True when it did.
 	bool copy_key(HtmlView &p_view, const Ref<InputEventKey> &p_event);
 	void mouse_option_off(HtmlView &p_view); // HtmlView.mouse_text_selection was turned off
+	bool needs_tick() const { return active || draw_dirty; }
 	void tick(HtmlView &p_view, double p_delta);
 	void clear(HtmlView &p_view);
 	void select_all(HtmlView &p_view);

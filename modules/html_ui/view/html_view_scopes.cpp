@@ -34,6 +34,7 @@
 #include "../dom/html_message.h"
 #include "../dom/html_parser.h"
 #include "../paint/display_list_builder.h"
+#include "html_deprecation.h"
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
@@ -42,6 +43,7 @@
 #include "core/string/translation_server.h"
 #include "core/templates/hashfuncs.h"
 #include "scene/main/node.h"
+#include "scene/main/viewport.h"
 
 using namespace HtmlUI;
 
@@ -51,7 +53,7 @@ struct ScopeNames {
 	AttrName action{ "action" }, device{ "device" }, godot_input{ "godot-input" }, cursor_tag{ "godot-virtual-cursor" }, hidden{ "hidden" };
 	AttrName class_attr{ "class" }, src{ "src" }, alt{ "alt" }, span{ "span" }, img{ "img" };
 	AttrName glyph_kind{ "data-glyph-kind" }, glyph_family{ "data-glyph-family" }, glyph_token{ "data-glyph-token" }, glyph_label{ "data-glyph-label" };
-	AttrName family{ "family" }, bindings{ "bindings" }, aria_hidden{ "aria-hidden" }, aria_label{ "aria-label" }, role{ "role" };
+	AttrName family{ "family" }, bindings{ "bindings" }, aria_hidden{ "aria-hidden" }, aria_label{ "aria-label" }, role{ "role" }, player{ "player" };
 };
 const ScopeNames &sn() {
 	static ScopeNames n;
@@ -251,6 +253,7 @@ void HtmlView::_sync_scopes() {
 	if (_alive(focused) && _is_inert(focused.id)) {
 		_set_focus(INVALID_NODE, false);
 	}
+	_players_sync_scopes();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -535,9 +538,9 @@ bool HtmlView::_spatial_impl(Direction p_direction, bool &r_trapped) {
 	// nav-up, nav-down, nav-left, nav-right: the author's answer for this element and direction replaces the guess. A target that is
 	// missing, hidden, disabled or inert (a modal is open) is no answer: the direction goes on by position.
 	if (const ComputedStyle *fs = _style_of(f)) {
-		const StringName &to = fs->rare().nav_target.v[p_direction];
+		const StringName &to = fs->scroll_anchor().nav_target.v[p_direction];
 		if (to != StringName()) {
-			const NodeId target = dom.get_element_by_id(to);
+			const NodeId target = dom.get_referenced_element(f, to);
 			if (target != INVALID_NODE && target != f && candidates.find(target) >= 0) {
 				const NodeId entered = _entry_redirect(f, target);
 				_set_focus(entered, true);
@@ -647,9 +650,26 @@ void HtmlView::note_input_event(const Ref<InputEvent> &p_event) {
 }
 
 void HtmlView::input(const Ref<InputEvent> &p_event) {
-	note_input_event(p_event);
+	// (another player's pad does not change the device the first player's prompts and focus rings follow)
+	if (device_players.is_empty() || _player_of_event(p_event) == 0) {
+		note_input_event(p_event);
+	}
 	if (layout_tree.layer_active) {
 		_popup_layer_outside_press(p_event);
+	}
+	// A pad that was given to a player (set_player_device()) drives that player's focus whether or not the view has Godot's focus, and
+	// is not heard by anything else: its events are the player's.
+	if (!device_players.is_empty() && !view_inert && (!is_inside_tree() || is_visible_in_tree())) {
+		const int player = _player_of_event(p_event);
+		if (player != 0) {
+			if (input_tap) {
+				input_tap(this, p_event); // a recorder takes the pad's event with its player (HtmlView::get_event_player)
+			}
+			_player_input(player, p_event);
+			if (is_inside_tree()) {
+				get_viewport()->set_input_as_handled();
+			}
+		}
 	}
 }
 
@@ -696,7 +716,9 @@ void HtmlView::_focus_on_entry() {
 	focus_first(tabbed || HtmlInputDevice::get_device() != HtmlInputDevice::DEVICE_KEYBOARD);
 }
 
-bool HtmlView::route_action(const StringName &p_action, bool p_pressed, float p_strength, bool p_echo) {
+bool HtmlView::route_action(const StringName &p_action, bool p_pressed, float p_strength, bool p_echo, int p_player) {
+	ERR_FAIL_INDEX_V(p_player, MAX_PLAYERS, false);
+	PlayerScope scope(*this, p_player);
 	actions_down[p_action] = p_pressed;
 	return _on_action(p_action, p_pressed, p_echo, p_strength, Ref<InputEvent>());
 }
@@ -929,8 +951,8 @@ float HtmlView::_hold_duration_of(NodeId p_node) const {
 		return 0.0f;
 	}
 	const ComputedStyle *st = _style_of(p_node);
-	if (st && st->hold_duration > 0.0f) {
-		return st->hold_duration;
+	if (st && st->game().hold_duration > 0.0f) {
+		return st->game().hold_duration;
 	}
 	const String *attr = dom.get_attribute(p_node, sn().hold_duration);
 	if (attr) {
@@ -1082,6 +1104,25 @@ void HtmlView::_haptic_for(NodeId p_node) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Input device and prompts
 
+void HtmlView::set_preview_input_device(int p_device, int p_family) {
+	if (preview_device == p_device && preview_family == p_family) {
+		return;
+	}
+	preview_device = p_device;
+	preview_family = p_family;
+	device_serial_seen = UINT32_MAX;
+	prompts_seen_version = UINT64_MAX;
+	queue_update();
+}
+
+HtmlInputDevice::Device HtmlView::_prompt_device() const {
+	return preview_device < 0 ? HtmlInputDevice::get_device() : HtmlInputDevice::Device(preview_device);
+}
+
+HtmlInputDevice::Family HtmlView::_prompt_family() const {
+	return preview_device < 0 ? HtmlInputDevice::get_family() : HtmlInputDevice::Family(preview_family);
+}
+
 void HtmlView::_sync_device() {
 	const NodeId root = _root_element();
 	if (root == INVALID_NODE) {
@@ -1089,11 +1130,11 @@ void HtmlView::_sync_device() {
 	}
 	const uint32_t serial = HtmlInputDevice::get_serial();
 	const uint32_t all = STATE_DEVICE_KEYBOARD | STATE_DEVICE_GAMEPAD | STATE_DEVICE_TOUCH | STATE_FAMILY_XBOX | STATE_FAMILY_PLAYSTATION | STATE_FAMILY_SWITCH;
-	const HtmlInputDevice::Device device = HtmlInputDevice::get_device();
+	const HtmlInputDevice::Device device = _prompt_device();
 	uint32_t want = device == HtmlInputDevice::DEVICE_GAMEPAD ? STATE_DEVICE_GAMEPAD : (device == HtmlInputDevice::DEVICE_TOUCH ? STATE_DEVICE_TOUCH : STATE_DEVICE_KEYBOARD);
 	if (device == HtmlInputDevice::DEVICE_GAMEPAD) {
 		// :-godot-device(xbox) and its kin only match while a pad of that family is the device in use; "generic" is a pad of no family.
-		switch (HtmlInputDevice::get_family()) {
+		switch (_prompt_family()) {
 			case HtmlInputDevice::FAMILY_XBOX:
 				want |= STATE_FAMILY_XBOX;
 				break;
@@ -1116,11 +1157,12 @@ void HtmlView::_sync_device() {
 		dom.set_state(root, want, true);
 	}
 	prompts_seen_version = UINT64_MAX; // glyphs follow the device
-	if (emitted_device != (int)device || emitted_family != (int)HtmlInputDevice::get_family()) {
+	if (preview_device < 0 && (emitted_device != (int)device || emitted_family != (int)HtmlInputDevice::get_family())) {
 		const bool first = emitted_device < 0;
 		emitted_device = (int)device;
 		emitted_family = (int)HtmlInputDevice::get_family();
-		if (!first) {
+		if (!first && has_connections(SNAME("input_device_changed"))) {
+			HtmlUI::warn_deprecated("HtmlView.input_device_changed", "the HtmlUI.input_device_changed signal");
 			emit_signal(SNAME("input_device_changed"), HtmlInputDevice::device_name(device), HtmlInputDevice::family_name(HtmlInputDevice::get_family()));
 		}
 	}
@@ -1223,8 +1265,8 @@ void HtmlView::_sync_prompts() {
 		return;
 	}
 	Ref<HtmlInputGlyphs> glyphs = HtmlInputGlyphs::get_active();
-	const String device = HtmlInputDevice::device_name(HtmlInputDevice::get_device());
-	const String family = HtmlInputDevice::family_name(HtmlInputDevice::get_family());
+	const String device = HtmlInputDevice::device_name(_prompt_device());
+	const String family = HtmlInputDevice::family_name(_prompt_family());
 	LocalVector<NodeId> prompts; // from the registry, not a walk of the page (the loop below changes it: a copy)
 	for (NodeId n : dom.get_registry(Dom::REGISTRY_PROMPT)) {
 		if (dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT && dom.get(n).tag == sn().godot_input) {
@@ -1238,8 +1280,20 @@ void HtmlView::_sync_prompts() {
 		const String *forced = dom.get_attribute(n, sn().device);
 		const String *forced_family = dom.get_attribute(n, sn().family);
 		const String *which = dom.get_attribute(n, sn().bindings);
-		const String dev = forced && !forced->strip_edges().is_empty() ? forced->strip_edges().to_lower() : device;
-		const String fam = forced_family && !forced_family->strip_edges().is_empty() ? forced_family->strip_edges().to_lower() : family;
+		// `player="2"` shows the glyphs of the pad that player holds (set_player_device()), as `device` and `family` would pin them.
+		const String *player_attr = player_focus.is_empty() ? nullptr : dom.get_attribute(n, sn().player);
+		const PlayerFocus *prompt_player = player_attr && player_attr->strip_edges().is_valid_int() ? player_focus.getptr((int)player_attr->strip_edges().to_int()) : nullptr;
+		const bool pad_player = prompt_player && prompt_player->device >= 0;
+		String dev = forced && !forced->strip_edges().is_empty() ? forced->strip_edges().to_lower() : device;
+		String fam = forced_family && !forced_family->strip_edges().is_empty() ? forced_family->strip_edges().to_lower() : family;
+		if (pad_player) {
+			if (!forced || forced->strip_edges().is_empty()) {
+				dev = "gamepad";
+			}
+			if (!forced_family || forced_family->strip_edges().is_empty()) {
+				fam = HtmlInputDevice::family_name(HtmlInputDevice::family_for_joypad(prompt_player->device));
+			}
+		}
 		const bool all = which && which->strip_edges().to_lower() == "all";
 		// Any change to the page (a HUD counting down) brings every prompt here; one whose inputs are the same as when it was last
 		// built is left as it is, rather than asked for its glyphs again (each of a key's lookups goes to the display server).

@@ -92,7 +92,7 @@ static Vector<TextRun> runs_of(HtmlView *p_view, const String &p_id) {
 
 // The style one fragment of a text box is drawn with.
 static const ComputedStyle &fragment_style(const TextRun &p_run, int p_fragment) {
-	return p_run.fragments[p_fragment].style ? *p_run.fragments[p_fragment].style : *p_run.style;
+	return p_run.fragments[p_fragment].style() ? *p_run.fragments[p_fragment].style() : *p_run.style;
 }
 
 TEST_CASE("[HtmlUI][FirstLine] ::first-line is broken with its own font, and only its lines are drawn with it") {
@@ -154,11 +154,11 @@ TEST_CASE("[HtmlUI][FirstLine] the rule going away puts the paragraph back") {
 	view->update_now();
 	const float without = view->get_element_by_id("a")->get_bounding_rect().size.y;
 	CHECK(with > without);
-	CHECK(runs_of(view, "a")[0].fragments[0].style == nullptr);
+	CHECK(runs_of(view, "a")[0].fragments[0].style() == nullptr);
 	view->get_element_by_id("a")->set_attribute("class", "x");
 	view->update_now();
 	CHECK(view->get_element_by_id("a")->get_bounding_rect().size.y == with);
-	CHECK(runs_of(view, "a")[0].fragments[0].style != nullptr);
+	CHECK(runs_of(view, "a")[0].fragments[0].style() != nullptr);
 	memdelete(view);
 }
 

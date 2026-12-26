@@ -57,7 +57,7 @@ dialogue with no theme follows the kit's style (clean, scifi, fantasy, neutral).
 
 | Group | Variables |
 | --- | --- |
-| Colour | `--dlg-bg` (a colour or a gradient), `--dlg-fg`, `--dlg-muted`, `--dlg-accent`, `--dlg-border`, `--dlg-scrim`, `--dlg-name-fg`, `--dlg-focus` |
+| Colour | `--dlg-bg` (a colour or a gradient), `--dlg-fg`, `--dlg-muted`, `--dlg-accent`, `--dlg-border`, `--dlg-scrim`, `--dlg-name-fg`, `--dlg-focus`, `--dlg-focus-ring` (the focus box-shadow of a reply, a tool and the advance prompt; `none` hides it), `--dlg-focus-ring-inset` (the log's, inside its edge) |
 | Replies | `--dlg-choice-bg`, `--dlg-choice-fg`, `--dlg-choice-hover-bg`, `--dlg-choice-border`, `--dlg-choice-radius`, `--dlg-choice-gap`, `--dlg-locked-opacity` |
 | Shape | `--dlg-radius`, `--dlg-border-width`, `--dlg-shadow`, `--dlg-clip` (a `clip-path`: cut corners), `--dlg-pad`, `--dlg-gap`, `--dlg-max-width`, `--dlg-margin`, `--dlg-margin-narrow` (on a phone or in portrait) |
 | Type | `--dlg-font`, `--dlg-name-font`, `--dlg-text-size`, `--dlg-name-size`, `--dlg-name-transform`, `--dlg-line-height` |
@@ -90,8 +90,24 @@ change values; a theme need not set them all.
 1. **A variable.** Change a value in a theme: `--dlg-text-size: 1.4rem;`
 2. **A rule for who speaks, or how.** The root carries `data-speaker` and `data-mood`:
    `.dlg[data-speaker="marra"] { --dlg-name-fg: #e6b450; }` and `.dlg[data-mood="afraid"] .dlg-text { color: #ff9a9a; }`
-3. **A rule for a part.** Add a sheet after the template's (`talk.stylesheets.append(preload("my.css"))`, or a `<link>` in your copy of the page)
-   and write `.dlg-box .dlg-portrait { border-radius: 0; }`.
+3. **A rule for a part.** Add a sheet after the template's, or put a `<link>` in your copy of the page, and write
+   `.dlg-box .dlg-portrait { border-radius: 0; }`. `stylesheets` is an array property and its getter returns a copy, so
+   `talk.stylesheets.append(sheet)` changes nothing. Take the array, add to it and assign it back:
+
+   ```gdscript
+   func add_sheet(talk, sheet: CssStyleSheet) -> void:
+       var sheets: Array[CssStyleSheet] = talk.stylesheets
+       if not sheets.has(sheet):
+           sheets.append(sheet)
+           talk.stylesheets = sheets
+
+   add_sheet(talk, preload("res://ui/my.css"))
+   talk.kit.style_changed.connect(func(_s): add_sheet(talk, preload("res://ui/my.css")))
+   ```
+
+   The template rebuilds `stylesheets` (the kit's sheets and the `dialogue_theme` sheet) when it enters the tree, when `dialogue_theme` is
+   set and when the kit's style changes, and that drops a sheet you added. So add yours after the node is in the tree and after
+   `dialogue_theme` is set, and again from `kit.style_changed` (the template's own handler is connected first, so yours runs after it).
 
 ## Replace a part
 

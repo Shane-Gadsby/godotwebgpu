@@ -25,6 +25,7 @@ extends EditorPlugin
 #                                           script error, "freed": its object was freed) to the element and clicks it; "again" only clicks
 #   {"cmd": "add_listener", "selector": "#buy", "type": "click", "capture": false}  adds a listener of the plugin's own to the element
 #   {"cmd": "debug_draw"}                 the preview's debug drawing mode (HtmlView.DebugDraw) and its update statistics
+#   {"cmd": "play_scene", "path": "res://empty.tscn"}  another scene is run (the editor's debugger server listens while it does: device_test.mjs)
 #   {"cmd": "play"} / {"cmd": "stop"}     the game (game.tscn) is run, in a window of its own, and the stop button
 #   {"cmd": "godot_breakpoint", "path": "res://hero.gd", "line": 12, "on": true}   a click in the gutter of Godot's own script editor (1-based line)
 #   {"cmd": "godot_gutter", "path": "res://hero.gd"}   the lines (1-based) the gutter of Godot's script editor shows as breakpoints for that script
@@ -145,6 +146,11 @@ func _run() -> void:
 	settings.set_setting("network/debug/remote_port", port + 7)
 	settings.set_setting("network/html_ui_devtools/port", port)
 	settings.set_setting("network/html_ui_devtools/enable", true)
+	# The device link of release exports (link_test): the one part that asks for it.
+	var link_port := OS.get_environment("CDP_TEST_LINK_PORT")
+	if not link_port.is_empty():
+		settings.set_setting("network/html_ui_devtools/device_link_port", int(link_port))
+		settings.set_setting("network/html_ui_devtools/device_link_enable", true)
 	await _frames(5)
 	_write("ready.json", {"port": port, "before": before, "state": _screen().get_preview_state()})
 	while true:
@@ -173,6 +179,10 @@ func _do(cmd: Dictionary) -> Dictionary:
 		"play":
 			EditorInterface.get_editor_settings().set_setting("run/window_placement/game_embed_mode", -1)
 			EditorInterface.play_custom_scene("res://game.tscn")
+			return {}
+		"play_scene":
+			EditorInterface.get_editor_settings().set_setting("run/window_placement/game_embed_mode", -1)
+			EditorInterface.play_custom_scene(str(cmd.path))
 			return {}
 		"stop":
 			EditorInterface.stop_playing_scene()
@@ -324,6 +334,12 @@ func _do(cmd: Dictionary) -> Dictionary:
 			var q: RefCounted = load("res://addons/cdp_test/quiet_listener.gd").new()
 			_kept.push_back(q)
 			el.add_event_listener(cmd.get("type", "click"), Callable(q, "quiet"), bool(cmd.get("capture", false)))
+			return {"ok": true}
+		"set_settings":
+			var all_settings := EditorInterface.get_editor_settings()
+			for key in cmd["settings"]:
+				all_settings.set_setting(key, cmd["settings"][key])
+			await _frames(5)
 			return {"ok": true}
 		"setting":
 			var settings := EditorInterface.get_editor_settings()

@@ -1559,6 +1559,9 @@
 		<member name="ClassDB" type="ClassDB" setter="" getter="">
 			The [ClassDB] singleton.
 		</member>
+		<member name="DialogueBarks" type="DialogueBarks" setter="" getter="">
+			The [DialogueBarks] singleton.
+		</member>
 		<member name="DisplayServer" type="DisplayServer" setter="" getter="">
 			The [DisplayServer] singleton.
 		</member>
@@ -1584,6 +1587,9 @@
 		</member>
 		<member name="Geometry3D" type="Geometry3D" setter="" getter="">
 			The [Geometry3D] singleton.
+		</member>
+		<member name="HtmlUI" type="HtmlUI" setter="" getter="">
+			The [HtmlUI] singleton.
 		</member>
 		<member name="IP" type="IP" setter="" getter="">
 			The [IP] singleton.

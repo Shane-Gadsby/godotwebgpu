@@ -260,6 +260,7 @@ protected:
 	bool execution_error = false;
 	bool (*call_filter)(void *, const Variant &, const StringName &, const Variant **, int, Object *, String &) = nullptr;
 	void *call_filter_user = nullptr;
+	bool (*utility_filter)(void *, const StringName &, const Variant **, int, String &) = nullptr;
 	bool _execute(const Array &p_inputs, Object *p_instance, Expression::ENode *p_node, Variant &r_ret, bool p_const_calls_only, String &r_error_str);
 
 protected:
@@ -273,9 +274,13 @@ public:
 	// returns false, with the reason in the last parameter, to refuse the call: the execution then fails with that reason.
 	// Null (the default) is no check. The HTML UI sandbox is the user.
 	typedef bool (*CallFilter)(void *p_user, const Variant &p_receiver, const StringName &p_method, const Variant **p_args, int p_argc, Object *p_base, String &r_reason);
-	void set_call_filter(CallFilter p_filter, void *p_user = nullptr) {
+	// The same for the global utility functions (instance_from_id(), str_to_var(), and the rest of @GlobalScope), which are not method
+	// calls and so never reach the call filter. It gets the function's name and arguments and shares the call filter's user pointer.
+	typedef bool (*UtilityFilter)(void *p_user, const StringName &p_function, const Variant **p_args, int p_argc, String &r_reason);
+	void set_call_filter(CallFilter p_filter, void *p_user = nullptr, UtilityFilter p_utility_filter = nullptr) {
 		call_filter = p_filter;
 		call_filter_user = p_user;
+		utility_filter = p_utility_filter;
 	}
 	bool has_execute_failed() const;
 	String get_error_text() const;

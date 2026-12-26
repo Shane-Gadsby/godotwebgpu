@@ -118,6 +118,7 @@ public:
 	bool operator==(const Array &p_array) const;
 	bool operator!=(const Array &p_array) const;
 	bool recursive_equal(const Array &p_array, int p_recursion_count) const;
+	int recursive_compare(const Array &p_array, int p_recursion_count) const;
 
 	uint32_t hash() const;
 	uint32_t recursive_hash(int p_recursion_count) const;

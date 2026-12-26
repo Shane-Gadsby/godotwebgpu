@@ -55,9 +55,9 @@ def create_template_zip(env, js, wasm, side, glue=None):
         in_files.append(side)  # Side wasm (contains the actual Godot code).
         out_files.append(zip_dir.File(binary_name + ".side.wasm"))
 
-    # A WebGL 2 template also carries the Emscripten glue alone (without the Engine class that
-    # godot.js appends to it): an export with the "WebGPU with WebGL 2 fallback" renderer loads it
-    # next to the WebGPU build's godot.js, which already defines Engine.
+    # A template also carries the Emscripten glue alone (without the Engine class that godot.js
+    # appends to it): an export with the "WebGPU with WebGL 2 fallback" renderer ships the Engine
+    # class as its <name>.js and each build's glue beside it, so a start downloads one glue.
     if glue is not None and not env.editor_build:
         in_files.append(glue)
         out_files.append(zip_dir.File(binary_name + ".glue.js"))

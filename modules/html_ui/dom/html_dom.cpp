@@ -689,6 +689,8 @@ NodeId Dom::clone_subtree(NodeId p_source, LocalVector<NodeId> &r_pairs) {
 			const String text = nodes[source].text; // (before the arena can grow)
 			copy = create_text(text);
 			set_span(copy, get_span(source));
+			nodes[copy].from_markup = nodes[source].from_markup;
+			nodes[copy].inert = nodes[source].inert;
 		} else if (type == NODE_ELEMENT) {
 			const StringName tag = nodes[source].tag;
 			copy = create_element(tag);
@@ -697,6 +699,8 @@ NodeId Dom::clone_subtree(NodeId p_source, LocalVector<NodeId> &r_pairs) {
 			to.attributes = from.attributes;
 			to.id = from.id;
 			to.classes = from.classes;
+			to.inert = from.inert;
+			to.mod_box = from.mod_box;
 			for (Attribute &a : to.attributes) {
 				if (a.name == src_name) {
 					_note_src(copy, a.value);
@@ -1119,6 +1123,10 @@ void Dom::_source_remove_attribute(NodeId p_node, uint32_t p_index) {
 
 void Dom::set_span(NodeId p_node, SourceSpan p_span) {
 	ERR_FAIL_COND(!is_alive(p_node));
+	nodes[p_node].from_markup = p_span.is_valid();
+	if (!keep_source_spans) {
+		return;
+	}
 	const bool element = nodes[p_node].type == NODE_ELEMENT;
 	const uint32_t at = _source_record(p_node, p_span.is_valid(), 0);
 	if (at == UINT32_MAX) {
@@ -1139,6 +1147,9 @@ void Dom::set_span(NodeId p_node, SourceSpan p_span) {
 void Dom::set_start_tag_span(NodeId p_node, SourceSpan p_span) {
 	ERR_FAIL_COND(!is_alive(p_node));
 	ERR_FAIL_COND(nodes[p_node].type != NODE_ELEMENT);
+	if (!keep_source_spans) {
+		return;
+	}
 	const uint32_t at = _source_record(p_node, p_span.is_valid(), 0);
 	if (at == UINT32_MAX) {
 		return;
@@ -1158,7 +1169,7 @@ void Dom::set_start_tag_span(NodeId p_node, SourceSpan p_span) {
 void Dom::reserve_attribute_spans(NodeId p_node, uint32_t p_count) {
 	ERR_FAIL_COND(!is_alive(p_node));
 	ERR_FAIL_COND(nodes[p_node].type != NODE_ELEMENT);
-	if (p_count == 0) {
+	if (p_count == 0 || !keep_source_spans) {
 		return;
 	}
 	const uint32_t at = _source_record(p_node, true, p_count);
@@ -1194,6 +1205,9 @@ void Dom::reserve_attribute_spans(NodeId p_node, uint32_t p_count) {
 void Dom::set_attribute_spans(NodeId p_node, uint32_t p_index, SourceSpan p_span, SourceSpan p_value_span) {
 	ERR_FAIL_COND(!is_alive(p_node));
 	ERR_FAIL_COND(nodes[p_node].type != NODE_ELEMENT);
+	if (!keep_source_spans) {
+		return;
+	}
 	const bool any = p_span.is_valid() || p_value_span.is_valid();
 	uint32_t at = _source_record(p_node, false, 0);
 	if (at == UINT32_MAX || (uint32_t)source_pool[at + 3] <= p_index) {
@@ -1835,7 +1849,7 @@ void Dom::_id_index_remove_subtree(NodeId p_root) const {
 	}
 }
 
-NodeId Dom::get_element_by_id(const StringName &p_id) const {
+NodeId Dom::_first_element_by_id(const StringName &p_id) const {
 	if (p_id.is_empty()) {
 		return INVALID_NODE;
 	}
@@ -1862,6 +1876,38 @@ NodeId Dom::get_element_by_id(const StringName &p_id) const {
 		}
 	}
 	return it->value.first;
+}
+
+// The first element in tree order with the id that a mod wrote (p_inert) or the game did, else p_else. Only reached when the first
+// element with the id is of the other kind, so a page without mods costs one test of a flag.
+NodeId Dom::_element_by_id_of(const StringName &p_id, bool p_inert, NodeId p_else) const {
+	HashMap<StringName, IdEntry>::Iterator it = id_index.find(p_id);
+	if (it && it->value.nodes.size() > 1) {
+		for (NodeId n = 0; n != INVALID_NODE; n = next_in_tree_order(n, 0)) {
+			if (nodes[n].type == NODE_ELEMENT && nodes[n].id == p_id && nodes[n].inert == p_inert) {
+				return n;
+			}
+		}
+	}
+	return p_else;
+}
+
+NodeId Dom::get_element_by_id(const StringName &p_id) const {
+	const NodeId n = _first_element_by_id(p_id);
+	return n == INVALID_NODE || !nodes[n].inert ? n : _element_by_id_of(p_id, false, n);
+}
+
+NodeId Dom::get_game_element_by_id(const StringName &p_id) const {
+	const NodeId n = _first_element_by_id(p_id);
+	return n == INVALID_NODE || !nodes[n].inert ? n : _element_by_id_of(p_id, false, INVALID_NODE);
+}
+
+NodeId Dom::get_referenced_element(NodeId p_from, const StringName &p_id) const {
+	if (p_from == INVALID_NODE || !nodes[p_from].inert) {
+		return get_game_element_by_id(p_id);
+	}
+	const NodeId n = _first_element_by_id(p_id);
+	return n == INVALID_NODE || nodes[n].inert ? n : _element_by_id_of(p_id, true, n);
 }
 
 NodeId Dom::next_in_tree_order(NodeId p_node, NodeId p_root) const {

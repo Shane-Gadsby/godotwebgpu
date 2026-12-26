@@ -4622,6 +4622,15 @@ void CanvasItemEditorViewport::_create_preview(const Vector<String> &files) cons
 			add_preview = true;
 		}
 
+		if (res->is_class("HtmlDocument") && ClassDB::class_exists("HtmlView")) {
+			Sprite2D *sprite = memnew(Sprite2D);
+			sprite->set_texture(EditorNode::get_singleton()->get_class_icon("HtmlView"));
+			sprite->set_modulate(Color(1, 1, 1, 0.7f));
+			sprite->set_position(Vector2(0, -sprite->get_texture()->get_size().height) * EDSCALE);
+			preview_node->add_child(sprite);
+			add_preview = true;
+		}
+
 		Ref<Script> script = res;
 		if (script.is_valid()) {
 			String class_name = script->get_global_name();
@@ -4848,6 +4857,32 @@ void CanvasItemEditorViewport::_create_script_node(Node *p_parent, const String 
 	undo_redo->add_do_method(editor_selection, "add_node", instantiated_node);
 }
 
+void CanvasItemEditorViewport::_create_html_node(Node *p_parent, const String &p_path, const Point2 &p_point) {
+	Ref<Resource> doc = ResourceLoader::load(p_path);
+	Node *child = Object::cast_to<Node>(ClassDB::instantiate("HtmlView"));
+	if (doc.is_null() || !child) {
+		if (child) {
+			memdelete(child);
+		}
+		return;
+	}
+	const String &node_name = Node::adjust_name_casing(p_path.get_file().get_basename());
+	if (!node_name.is_empty()) {
+		child->set_name(node_name);
+	}
+	const Transform2D xform = canvas_item_editor->get_canvas_transform();
+	canvas_item_editor->add_node_to_scene(p_parent, child, xform.affine_inverse().xform(p_point));
+
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	undo_redo->add_do_property(child, "document", doc);
+	// A page needs a size to show in: the project's window under a root that is not a Control, else the parent's.
+	if (Object::cast_to<Control>(p_parent)) {
+		undo_redo->add_do_method(child, "set_anchors_and_offsets_preset", Control::PRESET_FULL_RECT);
+	} else {
+		undo_redo->add_do_property(child, "size", Size2(GLOBAL_GET("display/window/size/viewport_width"), GLOBAL_GET("display/window/size/viewport_height")));
+	}
+}
+
 void CanvasItemEditorViewport::_perform_drop_data() {
 	ERR_FAIL_COND(selected_files.is_empty());
 
@@ -4918,6 +4953,10 @@ void CanvasItemEditorViewport::_perform_drop_data() {
 		if (script.is_valid()) {
 			_create_script_node(target_node, path, drop_pos);
 		}
+
+		if (res->is_class("HtmlDocument") && ClassDB::class_exists("HtmlView")) {
+			_create_html_node(target_node, path, drop_pos);
+		}
 	}
 
 	undo_redo->commit_action();
@@ -4968,6 +5007,7 @@ bool CanvasItemEditorViewport::can_drop_data(const Point2 &p_point, const Varian
 		AUDIO = 1 << 2,
 		MESH = 1 << 3,
 		SCRIPT = 1 << 4,
+		HTML = 1 << 5,
 	};
 	int instantiate_type = 0;
 
@@ -4998,6 +5038,8 @@ bool CanvasItemEditorViewport::can_drop_data(const Point2 &p_point, const Varian
 			instantiate_type |= AUDIO;
 		} else if (ClassDB::is_parent_class(res_type, "Mesh")) {
 			instantiate_type |= MESH;
+		} else if (res_type == SNAME("HtmlDocument") && ClassDB::class_exists("HtmlView")) {
+			instantiate_type |= HTML;
 		} else if (ClassDB::is_parent_class(res_type, "Script")) {
 			Ref<Script> script = ResourceLoader::load(path);
 			ERR_CONTINUE(script.is_null());
@@ -5063,6 +5105,8 @@ bool CanvasItemEditorViewport::can_drop_data(const Point2 &p_point, const Varian
 		title = TTR("Dropping a Mesh file...");
 	} else if (instantiate_type & SCRIPT) {
 		title = vformat(TTR("Dropping a Script as a %s node..."), script_node_type);
+	} else if (instantiate_type & HTML) {
+		title = TTR("Dropping an HTML page as an HtmlView node...");
 	}
 	if (instantiate_type & TEXTURE) {
 		desc += "\n" + vformat(TTR("[b]Hold %s + Shift:[/b] Add Texture as a different node type."), keycode_get_string((Key)KeyModifierMask::ALT));

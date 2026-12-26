@@ -1,6 +1,6 @@
 # HtmlElement.on_draw() on a real window (task 641): what a script draws inside an element is part of the page. It sits over the element's
 # background, under what has a later z-index and under the element's children, inside a rounded overflow clip, an opacity and a transform
-# around it, and queue_draw() changes it. Run (the renderer is the method name of --rendering-method; on_draw_run.sh does all three):
+# around it, and queue_redraw() changes it. Run (the renderer is the method name of --rendering-method; on_draw_run.sh does all three):
 #
 #   xvfb-run -a godot --path modules/html_ui/tests/pixel --rendering-driver vulkan -s res://on_draw_check.gd [-- <out dir>]
 extends SceneTree
@@ -52,7 +52,7 @@ func _run() -> void:
 	for k in 12:
 		await process_frame
 	var view: Control = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	root.add_child(view)
 	view.size = Vector2(SIZE)
 	view.call("load_html_string", HTML, "res://fixtures/on_draw.html")
@@ -94,13 +94,13 @@ func _run() -> void:
 	_check(_near(img, 360, 220, Color(0.8, 0.8, 0)) and _near(img, 345, 205, Color.WHITE), "draw_set_transform moves what is drawn after it, from the element's corner")
 	_check(_near(img, 200, 277, Color(0.5, 0.2, 0.8)), "an element that clips (overflow: hidden) shows its drawing inside its box")
 	_check(_near(img, 152, 264, Color.WHITE) and _near(img, 145, 277, Color.WHITE) and _near(img, 255, 277, Color.WHITE), "and cuts it at its own rounded corners and edges")
-	# queue_draw: the same callback draws what the script state is now, and only that element is drawn again.
+	# queue_redraw: the same callback draws what the script state is now, and only that element is drawn again.
 	var calls: int = state["calls"]
 	state["color"] = Color(0, 0.8, 0)
-	el.call("a").call("queue_draw")
+	el.call("a").call("queue_redraw")
 	var img2 := await _shot("on_draw_again")
-	_check(_near(img2, 60, 60, Color(0, 0.8, 0)), "queue_draw: the new colour is on the screen")
-	_check(state["calls"] == calls + 1, "queue_draw calls the callback once more (%d -> %d)" % [calls, state["calls"]])
+	_check(_near(img2, 60, 60, Color(0, 0.8, 0)), "queue_redraw: the new colour is on the screen")
+	_check(state["calls"] == calls + 1, "queue_redraw calls the callback once more (%d -> %d)" % [calls, state["calls"]])
 	_check(_near(img2, 210, 70, Color(0, 0.6, 0)) and _near(img2, 60, 200, Color(0, 0, 1)), "the other elements are as they were")
 	# Taking the drawing away.
 	el.call("a").call("on_draw", Callable())

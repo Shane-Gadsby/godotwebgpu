@@ -581,6 +581,7 @@ class CanvasItemEditorViewport : public Control {
 	bool _create_instance(Node *p_parent, const String &p_path, const Point2 &p_point);
 	void _create_mesh_node(Node *p_parent, const String &p_path, const Point2 &p_point);
 	void _create_script_node(Node *p_parent, const String &p_path, const Point2 &p_point);
+	void _create_html_node(Node *p_parent, const String &p_path, const Point2 &p_point); // An HtmlView showing the dropped .html page (html_ui module).
 	void _perform_drop_data();
 	void _show_texture_node_type_selector();
 	void _update_theme();

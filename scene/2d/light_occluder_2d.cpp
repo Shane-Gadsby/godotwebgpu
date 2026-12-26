@@ -288,6 +288,15 @@ bool LightOccluder2D::is_set_as_sdf_collision() const {
 	return sdf_collision;
 }
 
+void LightOccluder2D::set_gi_color(const Color &p_color) {
+	gi_color = p_color;
+	RS::get_singleton()->canvas_light_occluder_set_gi_color(occluder, gi_color);
+}
+
+Color LightOccluder2D::get_gi_color() const {
+	return gi_color;
+}
+
 void LightOccluder2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_occluder_polygon", "polygon"), &LightOccluder2D::set_occluder_polygon);
 	ClassDB::bind_method(D_METHOD("get_occluder_polygon"), &LightOccluder2D::get_occluder_polygon);
@@ -298,9 +307,13 @@ void LightOccluder2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_as_sdf_collision", "enable"), &LightOccluder2D::set_as_sdf_collision);
 	ClassDB::bind_method(D_METHOD("is_set_as_sdf_collision"), &LightOccluder2D::is_set_as_sdf_collision);
 
+	ClassDB::bind_method(D_METHOD("set_gi_color", "color"), &LightOccluder2D::set_gi_color);
+	ClassDB::bind_method(D_METHOD("get_gi_color"), &LightOccluder2D::get_gi_color);
+
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "occluder", PROPERTY_HINT_RESOURCE_TYPE, OccluderPolygon2D::get_class_static()), "set_occluder_polygon", "get_occluder_polygon");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "sdf_collision"), "set_as_sdf_collision", "is_set_as_sdf_collision");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "occluder_light_mask", PROPERTY_HINT_LAYERS_2D_RENDER), "set_occluder_light_mask", "get_occluder_light_mask");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "gi_color"), "set_gi_color", "get_gi_color");
 }
 
 LightOccluder2D::LightOccluder2D() {

@@ -30,6 +30,7 @@
 
 #include "world_environment.h"
 
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/3d/node_3d.h"
 #include "scene/main/scene_tree.h"
@@ -52,6 +53,7 @@ void WorldEnvironment::_notification(int p_what) {
 			if (compositor.is_valid()) {
 				add_to_group("_world_compositor_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()));
 				_update_current_compositor();
+				compositor->warn_if_unsupported(this);
 			}
 		} break;
 
@@ -166,7 +168,13 @@ void WorldEnvironment::set_compositor(const Ref<Compositor> &p_compositor) {
 		remove_from_group("_world_compositor_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()));
 	}
 
+	if (compositor.is_valid()) {
+		compositor->disconnect_changed(callable_mp(this, &WorldEnvironment::_compositor_changed));
+	}
 	compositor = p_compositor;
+	if (compositor.is_valid()) {
+		compositor->connect_changed(callable_mp(this, &WorldEnvironment::_compositor_changed));
+	}
 
 	if (is_inside_tree() && compositor.is_valid()) {
 		add_to_group("_world_compositor_" + itos(get_viewport()->find_world_3d()->get_scenario().get_id()));
@@ -174,9 +182,15 @@ void WorldEnvironment::set_compositor(const Ref<Compositor> &p_compositor) {
 
 	if (is_inside_tree()) {
 		_update_current_compositor();
-	} else {
-		update_configuration_warnings();
 	}
+	_compositor_changed();
+}
+
+void WorldEnvironment::_compositor_changed() {
+	if (compositor.is_valid() && is_inside_tree()) {
+		compositor->warn_if_unsupported(this);
+	}
+	update_configuration_warnings();
 }
 
 Ref<Compositor> WorldEnvironment::get_compositor() const {
@@ -188,6 +202,13 @@ PackedStringArray WorldEnvironment::get_configuration_warnings() const {
 
 	if (environment.is_null() && camera_attributes.is_null()) {
 		warnings.push_back(RTR("To have any visible effect, WorldEnvironment requires its \"Environment\" property to contain an Environment, its \"Camera Attributes\" property to contain a CameraAttributes resource, or both."));
+	}
+
+	if (compositor.is_valid()) {
+		const String warning = compositor->get_renderer_warning();
+		if (!warning.is_empty()) {
+			warnings.push_back(warning);
+		}
 	}
 
 	if (!is_inside_tree()) {

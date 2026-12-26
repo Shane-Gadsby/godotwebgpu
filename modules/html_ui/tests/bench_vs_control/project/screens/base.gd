@@ -42,6 +42,11 @@ func step(_impl: String, _frame: int, _delta: float) -> void:
 func is_static() -> bool:
 	return false
 
+# Some screens have a click target in one version only: the harness skips the clicks of the other. Without this check
+# click_position() calls a method on null, which a release template does not catch: it crashes.
+func has_click_target(p_impl: String) -> bool:
+	return click_control != null if p_impl == "control" else click_element != null
+
 func click_position(p_impl: String) -> Vector2:
 	if p_impl == "control":
 		return click_control.get_global_rect().get_center()
@@ -133,7 +138,7 @@ func rect(p_parent: Node, p_pos: Vector2, p_size: Vector2, p_color: Color) -> Co
 func make_view(p_root: Control, p_css: String, p_body: String) -> HtmlView:
 	view = HtmlView.new()
 	view.size = SIZE
-	view.content_minimum_size = false # The view is not in a container: skip the second layout that measures a minimum size.
+	view.fit_content = false # The view is not in a container: skip the second layout that measures a minimum size.
 	p_root.add_child(view)
 	view.add_stylesheet_string("* { box-sizing: border-box; } body { margin: 0; font-size: 16px; } button, input, select { font-size: 16px; } body { color: #e8ecf4; background: #0d1017; } " + p_css)
 	view.load_html_string(p_body)

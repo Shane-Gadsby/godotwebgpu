@@ -66,7 +66,7 @@ the transition comparisons; `StylePool::release()` on each element's old slot as
 as the new ones fill, so the peak is about one pool, not two (`SharingStats::peak_styles`).
 
 `StyleEngine::set_style_sharing_enabled()` and `get_sharing_stats()` exist for the tests and the benchmarks.
-`HtmlView.get_update_timings()` says where the last update spent its time (stylesheets, style, layout, display list, paint).
+`HtmlView.get_update_stats()` says where the last update spent its time (stylesheets, style, layout, display list, paint).
 
 Container queries make style depend on layout. After layout, `HtmlView::_update()` asks `StyleEngine::get_query_containers()`
 for the elements that are query containers and reports each one's content box with `set_container_size()`. The engine
@@ -93,7 +93,11 @@ with author counters (`LayoutTree::counters_author`) keeps the counters in scope
 made by the build when `StyleResult::may_have_counters`): a subtree built again starts from them, and the layout stays in part when what
 it leaves for the rest of the page is what it left before, or changed only where nothing after it reads that counter (the states of the
 elements after it follow); else it is made in full. A list item numbered outside a list (`counters_exotic`), a page with a top layer
-and one past `CounterStates::MAX_INSTANCES` lay out in full; plain lists stay incremental on their own.
+and one past `CounterStates::MAX_INSTANCES` lay out in full; plain lists stay incremental on their own. A child that applies counter
+properties of its own (a row with `counter-increment`, a list item) is built alone like any other when the counters are known and none
+of them counts down (`CounterStates::reversed`, an `<ol reversed>`: their start value counts the list, which the child is one of;
+`FlowCtx::plan_child_rebuild()`), so a size change or a row at the end of a counted list lays out that row, not the list (task 630). On a
+page with no author counters a list item whose geometry alone changed keeps its boxes (the same function).
 
 MSDF text: text is drawn from the text server's bitmap glyph atlas at the rendered size, or from multichannel signed
 distance field glyphs. Layout always measures with the bitmap fonts, so geometry is identical in every mode; only paint
@@ -158,9 +162,38 @@ field you also fill is fine.
   Run only the tests for what you changed.
 - Units are CSS px; 1 CSS px = 1 Control px (the view's own scale handles DPI later).
 
+## Adding a CSS property (task 620)
+
+A longhand is one row of `style/properties.json`. The row names the property and says how the style code treats it; the code that is a
+plain mapping is generated from the row (`style/css_properties_gen.py`, run by `SCsub`, written to `style/css_style_*.gen.inc`, which are
+not committed), and the rest is a hand-written case that the row points at with `"custom"`. A longhand without every key below fails the
+build with a message that names it, so there is no parallel `switch` to forget.
+
+- `fields`: the `ComputedStyle` members the property writes, as C++ expressions (`"position"`, `"inset[0]"`, `"sound[ComputedStyle::SOUND_HOVER]"`).
+  `"rare": "<accessor>"` says they are members of one of the style records (`"grid"`: read through `grid()`, written with `set_rare()`).
+- `copy`: `css_copy_property()`, what `inherit`, `initial`, `unset` and an animation do. `"plain"` is `to.f = from.f` for every field;
+  `"stretch:STRETCH_WIDTH"` is a plain copy of a size that may be `stretch` and the bit that says so; `"custom"` is a case in the switch of
+  `css_copy_property()` (a colour that is `currentColor` when copied from the initial style, a property of the bit-packed arrays of a record).
+- `diff`: what a change to the fields is for `css_diff_styles()`: `layout`, `geometry` (a layout change that moves a size and nothing the
+  boxes are made from; also what `css_property_is_geometry()` says), `paint`, `moved` (a transform's) or `other`. `"custom"` is a line
+  or a block in `css_diff_styles()`, which also holds the fields no single property owns (`lang`, `decorations_above`, the overflow
+  propagated to the viewport, `custom_properties`).
+- `serialize`: `css_serialize_property()`, the computed value as text, from the first field alone: `"length"`, `"number"`, `"px"`,
+  `"color"`, `"int"`, `"align"` or `"kw:kw_table"` (a keyword table of `style/css_keyword_tables.h`). `"custom"` is a case in the switch.
+- `apply`: `css_apply_longhand()`, reading the value into the first field, when that is all there is to it: `"kw:kw_table"`, `"color"`,
+  `"length"`, `"border-width"` or `"lp:LP_FLAGS"` (`css_parse_length_percentage()` with those flags). `"custom"` is a case in one of the
+  `css_apply_longhand_groupN()` functions of `style/style_apply.cpp`.
+- `access` (optional): the property is a `Length`, a `float` or a `Color` the animation code reads and writes by property
+  (`css_length_field()`, `css_float_field()`, `css_color_field()`), through the first field.
+
+The keys are not part of what `style/ua_snapshot.bin` is stamped with (`ua_sources_hash()` leaves them out), so a change to how a property
+is copied, compared or written does not make the snapshot stale. The order of the rows is still the property's number: new longhands go
+before the ones that must stay last (apply order, see above). `[HtmlUI][PropertyTable]` sets every longhand to a value and checks it is
+serialised, copied and seen by `css_diff_styles()`, which catches a `"custom"` row that has no case.
+
 ## Layout dump (parity harness format)
 
-`HtmlView.dump_layout()` and `LayoutTree::dump()` return, and the Chrome side of the harness produces, this shape:
+`HtmlView._dump_layout()` and `LayoutTree::dump()` return, and the Chrome side of the harness produces, this shape:
 
 ```
 { "viewport": [w, h],
@@ -269,9 +302,9 @@ document. A hidden `bind:if` element is detached behind a comment placeholder wi
 are tagged `// binding`. Tests: `[HtmlUI][Binding]`.
 
 Self-notifying models (task 654, `view/html_model.{h,cpp}`, `GDScriptParser::make_observable`). `HtmlModel` (a RefCounted) has
-`notify_property(name)`, which emits `property_changed(name)`. `@observable` (a variable, or the script or inner class, before `extends`) makes
+`notify_changed(name)`, which emits `property_changed(name)`. `@observable` (a variable, or the script or inner class, before `extends`) makes
 the GDScript parser build an inline setter for each plain member variable, as if the author had written
-`set(v): name = v; notify_property(&"name")` (the AST is made by hand in `make_observable`, so `.gd` and `.gdb` share it; it is not made for static
+`set(v): name = v; notify_changed(&"name")` (the AST is made by hand in `make_observable`, so `.gd` and `.gdb` share it; it is not made for static
 variables, ones with their own getter or setter, or `_`-names, and an explicit `@observable` on one of those is an error). `ViewBindings` watches an
 Object by its `changed` and `property_changed` signals as before, but `Observed` now files each watching binding by the member it reads of that
 object (`by_member`), which `_resolve_chain` knows (the next segment of the path); `bound_property_changed(name, oid)` marks `by_member[name]`
@@ -336,7 +369,7 @@ its border box, since box ops carry no box id), captured with `:-godot-drag-imag
 `2 + index`; mouse events emulated from touch fire no pointer events. Without emulate_mouse_from_touch a tap makes them itself
 (`Pointers::_tap_as_mouse`: an emulated press and release through `_mouse_button`), so a tap clicks either way. `touch-action` is intersected up the ancestors and
 touch scrolling waits for `html_ui/gestures/touch_slop`. Gesture time comes from `Pointers::now()`
-(`HtmlView::process_frame_for_test(dt)` switches to a test clock).
+(`HtmlView::_process_frame_for_test(msec)` switches to a test clock).
 
 ## Localisation and bidi (tasks 192, 213)
 
@@ -394,7 +427,7 @@ border-box-bottom baseline. Constraint validation and `pattern` use a small JS-r
 `css_declaration_is_valid()` as the cascade). `paint/paint_debug.{h,cpp}` computes the overdraw map (4 px cells, clips and
 layer transforms honoured); `CanvasPainter::set_track_repaints()` + `Stats::repainted` feed paint flashing.
 `view/html_view_tooling.cpp` holds HtmlView's tooling API (`get_update_stats`, `get_css_warnings`, `set_debug_draw`,
-`highlight_element`, `get_element_at`, source locations, `edit_sheet_declaration`). `view/html_inspector.{h,cpp}` answers the
+`highlight_element`, `get_element_at_point`, source locations, `edit_sheet_declaration`). `view/html_inspector.{h,cpp}` answers the
 `html_ui` debugger capture's messages (listed in its header); `view/html_debugger.{h,cpp}` registers it, under
 `DEBUG_ENABLED` only. Editor side: `editor/html_ui_debugger` (debugger tab), `editor/html_ui_tools` + `visual_edit`
 (move/resize with snapping, written back as CSS through the patchers), `editor/keyframes_source` (keyframe text patches).
@@ -402,7 +435,7 @@ Debug modes cost nothing when off. Overdraw and flash rects ignore ancestor CSS 
 
 ## Test automation, limits and sandbox (task 201)
 
-`HtmlUITester` (`view/html_ui_tester.{h,cpp}`) drives a view like a player on a clock it owns (`HtmlView.set_manual_clock`,
+`HtmlUITester` (`view/html_ui_tester.{h,cpp}`) drives a view like a player on a clock it owns (`HtmlView._set_manual_clock`,
 `get_element_at_point`; the caret does not blink when deterministic) and compares golden pictures. `dom/html_limits.{h,cpp}`
 holds `Limits` (project settings `html_ui/limits/*`, `html_ui/security/*`, also HtmlView properties), `ResourceGate` (every
 file a page names, `url()`, `<img>`, `<link>`, `@import`, `@font-face`, passes it before any cache; default roots `res://`
@@ -417,7 +450,37 @@ nested parentheses in a media, container or supports condition (`style_media.cpp
 substituted value (`css_values.h`), 256 sheets loaded by `@import` (`html_view_limits.cpp`), `bind:for` reads `max_dom_nodes` items,
 An+B numbers clamped to +-INT32_MAX and matched in 64 bits (`selectors.cpp`). Fuzzing:
 `tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
-API is marked `experimental=""` in the class reference; the deprecation policy is in the wiki.
+API is marked `experimental=""` in the class reference. The deprecation policy (experimental may change with no alias;
+everything else keeps a deprecated alias that warns until 2.0, `view/html_deprecation.{h,cpp}`) is in the wiki
+(HTML-CSS-UI-Deprecation-Policy) and the docs site (`tutorials/ui/html_ui/migrating.rst`). Times in script and in project
+settings are milliseconds.
+
+**Recording (task 664).** `HtmlUIRecorder` (`view/html_ui_recorder.{h,cpp}`, in the build only with `html_ui_tester`) writes a play session as an
+`HtmlUITester` script. It listens through `HtmlView::input_tap`, a function pointer that `HtmlView::gui_input()` (after the inert test) and
+`HtmlScreenStack::input()` call first with the node and the event; null, so one test per event, while nothing records. A view that is a screen of
+a stack records the stack. Events become steps: a mouse press is held until its release (a click, a double click by upgrading the click before it,
+a drag when the pointer moved 8 px and ended over another element, a wheel turn merged with the turns before it within 700 ms), characters typed into a
+focused text field are one `type_text`, other keys `press_key`, and a pad button or an `InputEventAction` the first `ui_*` action
+`HtmlInputDevice::actions_for_event()` gives. The same event reaching the stack and then a screen is told apart by event id and source. Elements are named
+by `HtmlUIRecorder::selector_for()`: `#id` or `[data-test]` (unique, and not with a run of four digits), the accessibility tree's role and name as a
+`{role, name}` Dictionary (`HtmlUITester::_find_by_role()`), tag and class, then a path (marked fragile). `target_node()` climbs from the element under the
+pointer to the nearest button, link, field, role or test-attribute element within five levels. A wait step comes first when the target was not in the set of
+visible elements taken when the step before began (`_snapshot()`), `:not(:disabled)` when it was disabled in it, and `wait_for_screen` when the top screen
+of a stack changed between steps. `HtmlUITester::create_for_stack()` follows the top screen (`_sync_stack()`) and `press_action()` feeds the stack
+`InputEventAction`s so a recording of it is also recorded. The editor's HTML UI debugger tab starts and stops it with the `record_start` and `record_stop`
+messages (`view/html_debugger.cpp`); the reply `recorded [script, steps, name, warnings]` is written to `res://tests/recordings/`. Tests:
+`tests/test_html_ui_recorder.h` (`[HtmlUI][Recorder]`).
+
+**Model history (task 664).** `ModelHistory` (`view/html_model_history.{h,cpp}`) is made by `ViewBindings::get_history(true)` and read through
+`HtmlView.get_model_history()`. While it is on, `notify_changed`, `notify_list_changed`, `object_changed` and `object_property_changed` begin an entry (the
+model's members are copied, the difference from the last known state is the entry's `changes`), `_mark()` credits each binding it marks to the entry, `_process()`
+and `_process_interpolation()` file a `Run` (kind, element, expression, `file:line`, value before and after, whether the DOM was written) with the entry that
+marked it, and `flush()` closes the open entries and ends the writes of a step. A step (`step_to()`) sets `restoring` first, so the model's own setters and the
+bindings it marks add no entries, writes the members that differ back, then announces everything. Off, the cost is a pointer test in `_mark()`,
+the four notifiers and `_process()`. The DevTools `ModelHistory` domain (`editor/cdp/cdp_model_history.{h,cpp}`: `enable`, `disable`, `getEntries`,
+`getState`, `stepBack`, `stepForward`, `stepTo`, `clear`) is one registration line in `CdpServer::_build_methods()`, so a game's pages have it too.
+Not done: a model set on an element of its own, an `Object` member's own fields, and an event pushed to the client when an entry is made (it polls with `since`).
+Tests: `tests/test_html_ui_model_history.h` (`[HtmlUI][ModelHistory]`).
 
 The sandbox (tasks 611, 612 and 668) has two gates, each with an allow list the game owns, and `sandbox` itself is false by default
 (a test asserts it). Files: a sandboxed view asks `ResourceGate::allows_file_kind(kind, path)` as well
@@ -460,6 +523,20 @@ Anything new that opens or closes calls `_ui_sound(SOUND_OPEN/CLOSE, node)`; foc
 
 ## Selectors, cascade and view transitions (tasks 182, 183)
 
+A `Selector` keeps its simple selectors flat (task 775): `Selector::compounds` is a `CompoundArray`, one `Vector<SimpleSelector>` (`parts`) where a
+compound is a run, the first simple selector of the run carrying the combinator to the compound before it and the length of the run, the others how far
+back the run starts. `compounds[i]`, `compounds.back()` and range-for hand out `CompoundSelector` values (a combinator and a span of the array: not stored,
+not to be kept; keep the array or `&simple[0]`). The matcher and the `:has()` walk name a compound by the index of its first simple selector
+(`at_start()`, `prev_start()`, `next_start()`, `subject_start()`). The parser builds `CompoundBuild`s on a per thread stack and `assign()` moves them into
+the one exactly sized block; a compound of more than 32,767 simple selectors is an invalid selector. The snapshot bytes are as they were.
+
+A `SimpleSelector` is 24 bytes (task 783): the small fields (type, operator, pseudo, combinator, run position, `has_extra`), `name`, and one slot that is
+either a `String` (an attribute's value, the text of `:lang()`, `:dir()`, `:-godot-device()`) or a counted reference to a `SelectorExtra` (the An+B of
+`:nth-*()` and the `SelectorList` of `:not()`, `:is()`, `:where()`, `:has()` and `nth-child(of S)`), told apart by `has_extra`. Read them through
+`value()`, `nth_a()`, `nth_b()` and `argument()`; the parser and the snapshot loader write them with `set_value()`, `set_extra()` and `set_nth()`
+(on a simple selector no one else holds yet: an extra is shared by copies and never changed after the parse). A selector with neither has no second
+block. The snapshot bytes are as they were.
+
 `:has()`: a relative `SelectorList` (`compounds[0].combinator` relates the first compound to the anchor), matched forward by
 `_has_match_from`, a leaf of the style-sharing fingerprint, and spending the selector matcher's 50000-step budget. Invalidation is
 `StyleEngine::Impl::has_entries`: each `HasEntry` lists per compound the classes, ids, attributes and state bits it reads; a change
@@ -478,7 +555,7 @@ are matched only for an element's first style or after `display: none`, and hand
 style; `display` interpolates per CSS Transitions 2.
 
 `::first-letter` is cut in `box_tree.cpp` after fix-ups (`apply_first_letter`, inline or float wrapper over `Box::raw_begin/end`).
-`::first-line` is laid out in `layout_inline`: `build_first_line_plan`, build the paragraph with first-line styles, find the
+`::first-line` is laid out in `FlowCtx::layout_inline` (`InlineRun::rebuild_for_first_line`): `build_first_line_plan`, build the paragraph with first-line styles, find the
 first line's end, rebuild with `Ifc::fl_limit` (items split, `metrics_fl` for line 1, `TextFragment::style` to paint).
 
 View transitions (`view/html_view_transition.{h,cpp}`): `ViewTransitions::start` updates, captures each named element's part of
@@ -497,7 +574,7 @@ transition ends when `StyleEngine::node_has_running_animation` is false for ever
 `HtmlView` owns a `ScrollController` (`view/html_view_scroll.cpp`) and a `ViewScrollbars` (the layout's `ScrollbarProvider` and
 paint's `ScrollbarSource`). Every smooth, snapped or scripted scroll goes through `ScrollController::scroll_to`; snap candidates
 are collected per axis down to a nested scroll container; a container that scrolled is owed a snap, then `scrollsnapchange` and
-`scrollend` once idle 0.1 s or its animation ends (frame `dt` clock: tests use `process_frame_for_test`). It also owns bar drag,
+`scrollend` once idle 0.1 s or its animation ends (frame `dt` clock: tests use `_process_frame_for_test`). It also owns bar drag,
 track repeat and trackpad momentum. `Box::scrollbar` folds into `Box::padding` in `resolve_edges()`, so a specified content-box
 size includes the bar; `Box::scrollport_rect()` (padding box less bars) is what scrolls and clips; `LayoutEngine::settle_scrollbars()`
 reserves bars for `overflow: auto` (`auto_bars`, `INVALID_NODE` = the document) and `layout()` repeats up to 3 passes, each polling
@@ -582,7 +659,7 @@ a `texture_blit` shader with `blend_disabled` (`BLIT_SHADER_CODE`, listed for th
 which multiplied the premultiplied edges by their alpha again and kept whatever the texture held where the page is empty, scrambled
 glyphs from a new texture's memory included (task 770; `tests/view3d_pixels/run.sh`). Picking is analytic (plane, cylinder, brute-force triangles for a custom mesh). Pointers push
 `InputEventMouse*` with `push_input(e, true)`, one owner at a time (a held button keeps the page); `view/html_pointer_3d.*` is the
-laser node. `view/html_view_hdr.cpp`: `HtmlView::paper_white`, `compute_hdr_multiplier()` and `CanvasPainter::set_brightness` (a
+laser node. `view/html_view_hdr.cpp`: `HtmlView::paper_white`, `_compute_hdr_multiplier()` and `CanvasPainter::set_brightness` (a
 modulate on the root item); the multiplier is exactly 1 unless the window's HDR output is on and the view's viewport is a HDR 2D one.
 Tests are `[HtmlUI][World]` and need `[SceneTree]` in the name.
 
@@ -642,7 +719,7 @@ shared with `@property`).
 `editor/style_patch` (pure: `StylePatch::compute`, result `StylePatchResult`) turns (file text, declaration, edit) into one text
 patch plus the sheet text or attribute value the page takes over; a declaration is checked against the file text first, so a file
 that changed since the page loaded it is refused. `editor/style_model` builds the Styles pane's sections (strongest first, struck,
-switched off, inherited) from `HtmlView.get_matched_declarations` and `get_inherited_declarations` and maps the pane's edits back;
+switched off, inherited) from `HtmlElement.get_matched_declarations` and `get_inherited_declarations` and maps the pane's edits back;
 `editor/html_ui_styles_pane` is the pane shared by the UI main screen and the debugger tab; `editor/style_files` reads and writes the
 files and patches an open, unsaved script-editor buffer instead of the disk. Switching a declaration off comments it out in place.
 `HtmlView.edit_sheet_source` hands the running page the patched sheet text, which is how renames, additions, toggles and new rules
@@ -786,7 +863,7 @@ and boxes with `has_border_override` carry no border in their own op. Collapsed 
 ## RTL scrolling, line-break, paragraph translation, tooltips, broken images (task 217)
 
 Scrolling: horizontal RTL reuses `Box::scroll_min` (in `compute_overflow` and `layout_everything`): an RTL element or root gets
-`scroll_min.x` negative and starts at its right edge; the script API (`HtmlElement.get_scroll_position/scroll_to/scroll_by`,
+`scroll_min.x` negative and starts at its right edge; the script API (`HtmlElement.get_scroll_offset/scroll_to/scroll_by`,
 `HtmlView.get/set_scroll_offset`) converts with `HtmlView::_scroll_origin()`, so it speaks scrollLeft (0 at the start edge, negative
 towards the end in RTL and in vertical-rl). RTL x skips scroll snapping and its scroll-timeline progress (task 229 takes snapping).
 `line-break` strict/loose/anywhere adjust break opportunities in `inline_layout` (the text server has only a global strictness).
@@ -812,13 +889,18 @@ views. `MediaProvider` gained `is_lottie`, `get_lottie_texture(node, px)` and `m
 `fit_object` size times `raster_scale`, capped at 8 M px. Cost: +127 KB wasm (55 KB in the zip). Not done: offscreen culling (a
 playing animation redraws while its box exists), dotLottie zips, expressions, text layers.
 
-## The rare record of a computed style (task 682)
+## The records of a computed style (tasks 682 and 683)
 
-`ComputedStyle::rare_box` is a `Ref<RareStyleBox>` holding what almost no element sets: `clip-path`, the mask border, `-webkit-box-reflect`,
-`border-image-*`, `list-style-image` (inherited) and the marker box's `generated_gradient`. It is null while all of them are initial,
-copy-on-write through `rare_mut()`, read through `rare()` (a static default when null), written by `set_rare(&RareStyle::member, value)`
-(an initial value into a style with no record writes nothing, so `border:` and `list-style:` make none). `sizeof(ComputedStyle)` 6,168 to 3,216.
-`css_diff_styles()` skips the record when two styles hold the same one.
+The members few elements set are kept out of `ComputedStyle` in records of the ones that are set together (`HTML_STYLE_RECORDS` in
+`style/computed_style.h`): `inherited_ui`, `inherited_text`, `svg` (these three inherit, so a child takes its parent's box), `grid` (with
+multi-column), `transform3d`, `game`, `scroll_anchor`, `clip`, `mask`, `effects` and `misc`; `motion_box` (below) follows the same
+pattern. A record's box is null while all its members are initial. It is read through `<accessor>()` (a static default when null) and
+written through `set_rare()` or `set_rare_at()` (an initial value into a style with no record writes nothing, so `border:` and
+`list-style:` make none) or through `<accessor>_mut()`, which copies a shared record first. `css_diff_styles()` skips a record that two
+styles share. An element that sets one member pays for its record only. `sizeof(ComputedStyle)` 3,080 to 1,688 on 64-bit.
+
+Kept inline although few set them: what every box reads (`max_width`, `max_height`), one and two byte members, the transition, animation
+and background layers, and the column rule (the initial style sets it and `finalize` writes it on every style).
 
 ## Motion path and binding leftovers (tasks 250, 251)
 
@@ -868,11 +950,11 @@ lower-cases class and id keys in the rule index, ancestor filter and sharing fin
 
 ## Cascade and view transition leftovers (task 228)
 
-First line: `layout_inline` stores the ::first-line background in `Box::first_line_style` (only the declared `background-*`, from
+First line: `InlineRun::emit_first_line_background` (`layout_inline`) stores the ::first-line background in `Box::first_line_style` (only the declared `background-*`, from
 `FirstLinePlan::decor`) and one `Box::inline_fragments[0]` rectangle (the ::first-line font's ascent+descent); `emit_first_line_decor`
 paints it before the inline content, and the multicol mover shifts it. `InlineBuilder::transform_char`/`map_case` do full case
 mapping through `TextServer::string_to_upper/lower` (cached), and `FirstLinePlan::transform` applies on top of the box's own result
-(`Ifc::prev_letter_fl`); the text may change length, so `n` in `layout_inline` is mutable. `revert-layer`: `layer_key(rank)` is
+(`Ifc::prev_letter_fl`); the text may change length, so `n` in `InlineRun` is mutable. `revert-layer`: `layer_key(rank)` is
 (tier, layer); `compute_style` re-runs `collect_matches` into `Impl::rollback_cascade` with `revert_cap_prop`/`revert_cap_key`, and
 `CascadeResult::revert_layer_seen` turns style sharing off. `@import` conditions: `StyleSheetEntry::import_rules` holds the chain and
 `Impl::import_conditions_match` (supports, then media) runs in `register_sheet`. Nested `@scope`: the prelude is parsed with the parent
@@ -1077,7 +1159,7 @@ mouse by accumulated distance with a 300 ms burst gap; sticks and triggers by a 
 family sets `STATE_FAMILY_*` (bits 27-29) on the document element for `:-godot-device(xbox|playstation|switch|generic)`. The prompt
 sync polls a hash of each prompt's action bindings, the active glyph set and revision, the glyph style and the locale in `_frame`, so
 a remap redraws without an event. Prompts are `role="img"` with a translatable `aria-label` ("Press {keys} to {action}",
-`HtmlInputGlyphs.action_verb`). `HtmlView.input_device_changed` is emitted from `_update`. The hysteresis clock is OS ticks, not
+`HtmlInputGlyphs.action_verb`). `HtmlUI.input_device_changed` is emitted from `_update`. The hysteresis clock is OS ticks, not
 game time. Harness: `tests/input_prompts/` (`run.sh`, `--update`, `--mutate`, `video.sh`). The glyph data is about 24 KB gzipped in
 a web export.
 
@@ -1165,9 +1247,11 @@ On the web a file input opens the browser's chooser through `library_godot_html_
 
 `paint/css_shader.*` loads a `.gdshader` once per path (gate-checked, `ShaderLanguage`-validated, uniforms reflected, TIME and `html_pointer`/`html_hover` detected) and builds `MaterialSpec::params` from `shader()` arguments, `-godot-shader-params` and `--shader-*` custom properties. A `shader()` background is `PAINT_SHADER_IMAGE` ops (one per tile, under a clip group when the area is rounded or cut), drawn by a leaf `Node::SHADER` whose uniforms are updated in place (`MaterialSpec::params_hash` is the spec's `extra`). A shader filter is the existing `-godot-material` layer, and must be the only function in its `filter` list. `DisplayList::uses_pointer`, `uses_time` and `shaders` feed `HtmlView` (pointer rebuilds, shader `changed` repaints) and `HtmlView3D` (TIME redraw). `css_diff_styles` reports a `--shader-*` custom-property change as paint. Unregistered `--shader-*` properties animate typed (`implicit_shader_syntax`: number list, length list, percentage list, then colour). `-godot-material` and `filter: url()` now compile-validate the shader and skip it on failure, and params that name no uniform are dropped. Not accepted in `mask-image`, `border-image-source`, `list-style-image` or `backdrop-filter`.
 
+**`-godot-outline` and `-godot-effect` (task 661).** `-godot-outline: <width> <colour>` is `InheritedUiStyle::godot_outline` (inherited, anim kind `godot-outline`: width and colour blend, none grows from a ring of no width in the other side's colour at alpha 0; the colour is a currentcolor flag until paint). The display list builder turns it into a text stroke of twice the width under the fill (`stroke_first`) for glyphs and, in `emit_fitted_image()`, into silhouette ops (the task 548 ones) at points on a ring round a raster picture, which is why it needs no group and none of `plan_img_shadows()`'s conditions. `-godot-effect` is a shorthand (`expand_godoteffect()` in `style/style_shorthand.cpp`) for `-godot-material: url(html-effect:<name>)`, the uniforms as `-godot-shader-params` and the room as `-godot-material-margin`; `css_value_parse.cpp` leaves an `html-effect:` url unresolved and `html_ui_load_css_shader()` builds the shader from `paint/css_effects.cpp` (not a file, so a sandboxed page may use it; listed for the web export's shader bake by `html_ui_effect_shader_codes()`). Everything after that is the `-godot-material` layer: the uniforms animate as `-godot-shader-params` do.
+
 ## The code editor (task 274)
 
-`editor/html_code_editor.*` is the one editor behaviour of `.html` and `.css` text: `HtmlCodeEditor` (a Node child of the `CodeEdit`) and `HtmlCodeHighlighter` (an `EditorSyntaxHighlighter` that paints `LangDocument` tokens through a colour table read from `text_editor/theme/highlighting/*`, six new `html/*` colours with fallbacks). The script editor gets it through the highlighter registered for `html`, `htm` and `css`; the UI screen's Source view calls `HtmlCodeEditor::attach`. The editor keeps `get_document()` (the last analysis, made on a worker thread after every change and shifted by a line map while stale) and `get_current_document()` (exactly the text, analysed on the spot when stale); completion, hover and problems (275, 280, 278) read these and listen for `document_changed` rather than analyse again. `language/lang_editing.*` is the pure part: `lang_find_match`, `lang_fold_ranges`, `lang_toggle_comment`, `lang_type_char`, `lang_enter`. `CodeEdit` has an unbound `set_custom_fold_regions` (tagged `// HTML UI`): fold regions from the owner replace the indentation rule. `TextEdit::get_rect_at_line_column()` answers one glyph early past the first column; the overlay checks for that at run time.
+`editor/html_code_editor.*` is the one editor behaviour of `.html` and `.css` text: `HtmlCodeEditor` (a Node child of the `CodeEdit`) and `HtmlCodeHighlighter` (an `EditorSyntaxHighlighter` that paints `LangDocument` tokens through a colour table read from `text_editor/theme/highlighting/*`, six new `html/*` colours with fallbacks). The script editor gets it through the highlighter registered for `html`, `htm` and `css`; the UI screen's Source view hosts the script editor's `TextEditor` (`editor/html_source_editor.*`, one per file shown, task 404) and attaches the same `HtmlCodeEditor` to its `CodeEdit`: the find bar, Go to Line, zoom, line commands, bookmarks, menus and text editor settings are the script editor's own (`TextEditorBase::EditMenusBase::set_standalone_editor` lets the menus act without a `DocumentEditorContainer`). The editor keeps `get_document()` (the last analysis, made on a worker thread after every change and shifted by a line map while stale) and `get_current_document()` (exactly the text, analysed on the spot when stale); completion, hover and problems (275, 280, 278) read these and listen for `document_changed` rather than analyse again. `language/lang_editing.*` is the pure part: `lang_find_match`, `lang_fold_ranges`, `lang_toggle_comment`, `lang_type_char`, `lang_enter`. `CodeEdit` has an unbound `set_custom_fold_regions` (tagged `// HTML UI`): fold regions from the owner replace the indentation rule. `TextEdit::get_rect_at_line_column()` answers one glyph early past the first column; the overlay checks for that at run time.
 
 ## Web-Types and editor data (task 277)
 
@@ -1263,7 +1347,7 @@ hidden=until-found: `[hidden=until-found i]` is `content-visibility: hidden` in 
 
 Misplaced @import: the parser still drops it (as Chrome), but `SheetPass::mark_dropped` marks its file as a path use, the problem list shows the parser's error at its line (css.syntax), and Alt+Enter offers "Move @import to the top of the sheet".
 
-Experimental marks, the rule: API that mirrors a web API in name and meaning is stable; a plain reader or seek whose shape is fixed by what it reads is stable; Godot-specific API stays `experimental=""` while its shape may move. Removed by 312: HtmlElement `get_current_frame`, `get_frame_count`, `get_frame_rate`, `set_current_frame`, `get_frame_view`, `get_transformed_bounding_rect`; HtmlView `get_env_variable`, `set_env_variable`, `color_scheme`, `contrast`, `reduced_motion`, `forced_colors` and their enums. Still experimental: canvas access (a 2D context would reshape it), Lottie segments/markers/progress, `get_video_player` (internal node), the sound API, the accessibility tree/audit/announce and colour vision, debug and tooling members, font/hyphenation configuration, `format_*`.
+Experimental marks, the rule (task 652 promoted the sandbox and its limits, focus, screens, the tester, find in page and the typewriter): API that mirrors a web API in name and meaning is stable; a plain reader or seek whose shape is fixed by what it reads is stable; Godot-specific API stays `experimental=""` while its shape may move. Removed by 312: HtmlElement `get_current_frame`, `get_frame_count`, `get_frame_rate`, `set_current_frame`, `get_frame_view`, `get_transformed_bounding_rect`; HtmlView `get_env_variable`, `set_env_variable`, `color_scheme`, `contrast`, `reduced_motion`, `forced_colors` and their enums. Still experimental: canvas access (a 2D context would reshape it), Lottie segments/markers/progress, `get_video_player` (internal node), the sound API, the accessibility tree/audit/announce and colour vision, debug and tooling members, font/hyphenation configuration, `format_*`.
 
 ## MSDF twins live as long as their face (task 313)
 
@@ -1287,7 +1371,7 @@ A row made with a hidden `bind:if` inside it (Tuckr's cookbook: a page turn make
 
 ## A hidden view does no update of its own (task 506)
 
-`HtmlView::_frame()` runs from `NOTIFICATION_INTERNAL_PROCESS` whether or not the view is shown, and its `_update(false)` starts with `bindings.flush()`. A view that is in the tree but not `is_visible_in_tree()` (Tuckr's closed cookbook, kept in the scene and hidden) therefore flushed its bindings, rebuilt rows and laid out at every `gm.changed`, although nothing of it was drawn. Now `_frame()` skips `bindings.tick()` and `_update(false)` for such a view; the dirtiness stays (the DOM version, `update_queued`, binding marks), and `NOTIFICATION_VISIBILITY_CHANGED` (which forces a paint and queues an update) makes the first visible frame catch up. `update_now()` and `_update_if_pending()` are not gated, so a script that asks gets the current page. The animation clock (`anim_time`) keeps advancing so a CSS animation is where it should be when the view is shown; only `style_engine.animate()` waits. Media, fonts, image polling, forms, pointers and the other small ticks still run. A view outside the tree (tests, `process_frame_for_test()`) is never "hidden". Tests: `[HtmlUI][Binding][SceneTree]` "a view in the tree that is hidden flushes no bindings".
+`HtmlView::_frame()` runs from `NOTIFICATION_INTERNAL_PROCESS` whether or not the view is shown, and its `_update(false)` starts with `bindings.flush()`. A view that is in the tree but not `is_visible_in_tree()` (Tuckr's closed cookbook, kept in the scene and hidden) therefore flushed its bindings, rebuilt rows and laid out at every `gm.changed`, although nothing of it was drawn. Now `_frame()` skips `bindings.tick()` and `_update(false)` for such a view; the dirtiness stays (the DOM version, `update_queued`, binding marks), and `NOTIFICATION_VISIBILITY_CHANGED` (which forces a paint and queues an update) makes the first visible frame catch up. `update_now()` and `_update_if_pending()` are not gated, so a script that asks gets the current page. The animation clock (`anim_time`) keeps advancing so a CSS animation is where it should be when the view is shown; only `style_engine.animate()` waits. Media, fonts, image polling, forms, pointers and the other small ticks still run. A view outside the tree (tests, `_process_frame_for_test()`) is never "hidden". Tests: `[HtmlUI][Binding][SceneTree]` "a view in the tree that is hidden flushes no bindings".
 
 ## Stylesheet links (task 264)
 
@@ -1305,13 +1389,15 @@ Added to "Theme from a style sheet". `Resolver::run` takes `variant`, `color_sch
 
 `editor/theme_to_stylesheet.{h,cpp}` (editor builds only) is the exporter, `ThemeToStylesheet::convert(theme, css_path)`, the inverse of "Theme from a style sheet". An `Item` is `ROUTE_RULE` when the default theme has that name and kind for the type, `ROUTE_VAR` (a `:root` custom property) otherwise, `ROUTE_SKIP` when nothing can spell it. A `Family` is a type and its variations (a variation's stand-in element matches the type's rules too). Each family is written in a tier and read back with the real importer (`ThemeStylesheet::resolve_text`): tier 0 state rules with `apply_delta` (a declaration is dropped when `effective_before` gives the same value from the rules below and `category_remains` finds the importer another declaration of its kind), 1 the same in full, 2 one `Type[item="name"]` rule per item, 3 StyleBoxes as resources. A family whose items fail `items_equal`/`_resource_equal` moves up a tier; the last round's differences are `Result::unsupported` (and `/* Not kept */` comments), what was done another way `Result::notes`. Equality is by effect (an unset content margin reads back as the border width, a shared StyleBox as two copies, a font's glyph cache is not compared). Resources that are not files go to `<sheet>_assets/` (`.res` for Texture2D, AudioStream, FontFile; `.tres` otherwise). `:root { --godot-default-base-scale }` becomes a linked `default_base_scale`. Repeated colours (3+ uses) become `:root` variables named by role. `HtmlUIThemeStylesheetExport` (self-freeing node with the save and result dialogs) is started by `HtmlUIThemeStylesheetContextMenu` (FileSystem and Create) and a button in `ThemeEditor`; the command line is `ThemeToStylesheet::run_cli` from `Main::start()`. The default theme round-trips 799/799 items. Tests: `test_html_ui_theme_to_stylesheet.h`, `tests/theme_export/run.sh` (editor under Xvfb: the actions, CLI output byte for byte, a default-theme scene pixel-identical to its starter sheet's).
 
+`editor/scene_to_html.{h,cpp}` (editor builds only) is `HtmlSceneConverter`, a scene of Controls turned into a page, a style sheet, a script stub and a theme sheet (task 663). `convert(scene, folder, options)` instantiates the `PackedScene` without a tree (no script runs), walks it with `Converter::emit` and writes `<name>.html`, `.css` (one `#id` rule per node: anchors and offsets are `calc()` of the parent, `Flowing` says what the parent is: absolute, flex box, wrap, grid, one-cell stack, center, scroll), `.gd` (a `HtmlView` subclass with a method per connected signal; `event_of` maps the signals) and `_theme.css`. The theme: the root's `theme`, the project's and the default theme are flattened into one `Theme` for the types the scene uses (`flatten_type`, the lookup order of the engine), a node's `theme_override_*` items and `theme_type_variation` become type variations (`<id>_style`), `ThemeToStylesheet::convert` writes it and `theme_sheet_to_page_css` turns its `Type[item="hover"]` rules into `.Type:hover` ones (`item_states`) because a page has no items; the elements carry `class="<GodotType>"`. A node without a mapping is a comment and a line in `Result::unsupported`. `bbcode_to_html` is the RichTextLabel part. The editor side (`scene_to_html_editor.{h,cpp}`: FileSystem menu "Convert to HTML UI...") is a plugin of its own, and `--scene-to-html <scene> <folder>` is `run_cli`. Tests: `test_html_ui_scene_to_html.h` (output text, and the page's boxes against the engine's layout at 800x600 within 2 px).
+
 ## Multi-column fragmentation, level 2, deep subgrid, grid-lanes (task 234)
 
 Replaces "Flex, grid, table and nested multicol containers are not fragmented (they move whole)": a multicol container cuts flex and grid containers and tables by bands (`MulticolState::collect_bands()`: items that overlap in the block direction, a grid row, flex line or table row; a cut may fall between bands, or through a band only where every item it passes allows it, between its lines or in the space it is stretched into past its content; a row group ends with its last row; the border-spacing after the last row takes no room; a `thead` is not repeated, as Chrome 159). Only nested multicol containers and scroll containers are atomic. `MulticolState::arrange()` decides the columns of one set, including Multicol 2's `column-height` rows (separated by `row-gap`, only the last balanced, `column-wrap: nowrap` overflowing sideways, rules per row; `column-rule-break` parsed only). Subgrid items size the root's tracks at any depth (`layout/grid_layout.cpp`); `grid-template: <areas> subgrid / ...` is invalid as in Chrome. Masonry is `GridLayout::run_masonry()`, reached from `grid-template-rows: masonry` and from `display: grid-lanes` (`ComputedStyle::display_grid_lanes`, which keeps `display` as grid or inline-grid; Chrome 159 has it only behind its experimental flag). `flow-tolerance` (alias `item-tolerance`, normal = 1em); within tolerance an item takes the first lane after the previous item's lane (Chrome's flagged build), not the earliest lane. `grid-lanes-direction` parsed; `row` falls back to a plain grid. Cost: a cold multicol layout is 1.01-1.05x one column (`[HtmlUI][Multicol][Perf]`, `HTML_UI_PERF=1`); an edit inside columns re-lays the whole container (13.3 ms vs 0.15 ms on 300 paragraphs) because the layout cache is off inside a multicol, `place()` moving boxes after layout.
 
 ## Live preview and picking (task 279)
 
-`editor/html_preview_map.*` (pure, reads a `LangDocument`) and `editor/html_ui_live_preview.cpp` (the `HtmlUIEditor` half). `PreviewMap::at_offset(doc, offset)` gives the element (an `HtmlSourceTree` node) or the style rule (`PreviewRule`: `own_selector`, `selector` composed with the rules it is nested in, `query` for asking the page, `selector_range`, `rule_range`) at a text offset: a rule wins in `<style>` and `.css`; `style=""`, bindings, handlers and `{{ }}` give their element; a caret right after a start tag is in that element. `matching_query()` strips pseudo-elements and pointer, focus and navigation pseudo-classes. `find_rule(doc, selector, line)` finds a rule of the text from the page's report, nearest the line. `pick_rule(entries)` picks which declaration of `HtmlView.get_matched_declarations()` shows its rule: not overridden first, then most specific, never inline or user agent. `pages_using_stylesheet` / `pages_using_component` read links and tag usage from documents (not `@import`). The UI screen has no layout logic of its own since task 733: Source and the cascade are two docks of Godot's bottom panel (`html_ui_bottom_docks.h`), the page is the whole screen under the toolbar, and the sizes and what is remembered are the dock system's (`PreviewLayout` and the `html_ui/panels_width` metadata are gone).
+`editor/html_preview_map.*` (pure, reads a `LangDocument`) and `editor/html_ui_live_preview.cpp` (the `HtmlUIEditor` half). `PreviewMap::at_offset(doc, offset)` gives the element (an `HtmlSourceTree` node) or the style rule (`PreviewRule`: `own_selector`, `selector` composed with the rules it is nested in, `query` for asking the page, `selector_range`, `rule_range`) at a text offset: a rule wins in `<style>` and `.css`; `style=""`, bindings, handlers and `{{ }}` give their element; a caret right after a start tag is in that element. `matching_query()` strips pseudo-elements and pointer, focus and navigation pseudo-classes. `find_rule(doc, selector, line)` finds a rule of the text from the page's report, nearest the line. `pick_rule(entries)` picks which declaration of `HtmlElement.get_matched_declarations()` shows its rule: not overridden first, then most specific, never inline or user agent. `pages_using_stylesheet` / `pages_using_component` read links and tag usage from documents (not `@import`). The UI screen has no layout logic of its own since task 733: Source and the cascade are two docks of Godot's bottom panel (`html_ui_bottom_docks.h`), the page is the whole screen under the toolbar, and the sizes and what is remembered are the dock system's (`PreviewLayout` and the `html_ui/panels_width` metadata are gone).
 
 Contract: the UI screen holds one Source file, `code_path`: the page, or (`CODE_STYLESHEET`) a style sheet while `path` names the page shown. The preview never analyses text: it adopts `HtmlCodeEditor::get_document()` and its tree when `is_document_current()`. A page previews from the buffer; a sheet is written to its file and the page reloaded. Reloads are debounced by 1.5 times the last reload cost (80 ms to 1.2 s); the DOM list rebuilds only when the element structure changes; autosave after 1 s idle. `HtmlUIEditor::get_preview_state()` is bound for tests (`tests/html_ui_live_preview/run.sh`).
 
@@ -1329,7 +1415,7 @@ Added to the Accessibility section. Speech: AccessKit's AT-SPI adapter raises `o
 
 ## Styles and Computed panes, leftovers (task 243)
 
-Added to "Picker and Styles pane (task 230)". `StyleEngine::get_matched_rules()` / `MatchedRule {sheet, rule_index, specificity, origin, declaration_count}` lists every matching rule, empty ones included (kept in `Impl::empty_sets`/`empty_selectors`, outside the cascade index). `HtmlView.get_matched_declarations()` may return `rule_only: true` entries (a rule with no declaration, or a style attribute holding none), so an emptied or all-disabled rule stays in the pane; `element.style` is always listed. `get_inherited_declarations()` sections carry `source` and `inline_value`, so an ancestor's style attribute is editable from its "Inherited from" section (only inheritable properties listed); `StyleModel` inline rules carry `element_offset` and `owner_node` (the debugger tab sends the live edit to the ancestor's node). `get_sheet_list()` entries carry `text` (sheets up to 256 KB): the file is the source of truth; the debugger tab's `_style_op` compares the game's copy with the file's before an edit, saves to the file, hands the game the file's text with the edit and says so, and undo gives each side back exactly what it had. Game-side edits to a `<link>` sheet are reverted when the view rebuilds its sheets (it reloads from the file). Computed tab: pure `editor/computed_model.*` and `editor/html_ui_computed_pane.*` (signal `rule_requested(rule_key, file, line)`, `HtmlUIStylesPane::reveal_rule(key)`), shared by the UI tab and the debugger tab; a filter and Show all (hidden by default: properties at their initial value that nothing sets, `HtmlView.get_default_computed_properties()`); each property opens to its declarations, winner first, overridden dimmed, shorthands as written, inherited values naming the ancestor. Reusable for 282: `style_model.*`, `computed_model.*`, `html_ui_styles_pane.*`, `html_ui_computed_pane.*`. Undo and redo through the real EditorUndoRedoManager are tested by `tests/devtools_harness/run.sh` (windowed editor and game under Xvfb, 42 checks); unit tests `test_html_ui_devtools_panes.h`.
+Added to "Picker and Styles pane (task 230)". `StyleEngine::get_matched_rules()` / `MatchedRule {sheet, rule_index, specificity, origin, declaration_count}` lists every matching rule, empty ones included (kept in `Impl::empty_sets`/`empty_selectors`, outside the cascade index). `HtmlElement.get_matched_declarations()` may return `rule_only: true` entries (a rule with no declaration, or a style attribute holding none), so an emptied or all-disabled rule stays in the pane; `element.style` is always listed. `get_inherited_declarations()` sections carry `source` and `inline_value`, so an ancestor's style attribute is editable from its "Inherited from" section (only inheritable properties listed); `StyleModel` inline rules carry `element_offset` and `owner_node` (the debugger tab sends the live edit to the ancestor's node). `get_sheet_list()` entries carry `text` (sheets up to 256 KB): the file is the source of truth; the debugger tab's `_style_op` compares the game's copy with the file's before an edit, saves to the file, hands the game the file's text with the edit and says so, and undo gives each side back exactly what it had. Game-side edits to a `<link>` sheet are reverted when the view rebuilds its sheets (it reloads from the file). Computed tab: pure `editor/computed_model.*` and `editor/html_ui_computed_pane.*` (signal `rule_requested(rule_key, file, line)`, `HtmlUIStylesPane::reveal_rule(key)`), shared by the UI tab and the debugger tab; a filter and Show all (hidden by default: properties at their initial value that nothing sets, `HtmlView.get_default_computed_properties()`); each property opens to its declarations, winner first, overridden dimmed, shorthands as written, inherited values naming the ancestor. Reusable for 282: `style_model.*`, `computed_model.*`, `html_ui_styles_pane.*`, `html_ui_computed_pane.*`. Undo and redo through the real EditorUndoRedoManager are tested by `tests/devtools_harness/run.sh` (windowed editor and game under Xvfb, 42 checks); unit tests `test_html_ui_devtools_panes.h`.
 
 ## View transitions, text-transform and inline backgrounds, leftovers (task 270)
 
@@ -1658,7 +1744,7 @@ The UI main screen can design by hand, as in Figma, on the live preview. The **D
 with the switch off; wheel events pass on to the scroll container) and shows the **Design** tab (`HtmlUIDesignPane`). Three files, in this order of dependence:
 
 - `editor/designer_patch.*` (pure): `DesignerPatch::plan(page, edits, text)` turns `DesignerEdit`s (an element's ordinal in the page's
-  `get_elements()` order, its tag, id and classes, `HtmlView.get_matched_declarations()`, and the properties it gets, a value `""` removing the
+  `get_elements()` order, its tag, id and classes, `HtmlElement.get_matched_declarations()`, and the properties it gets, a value `""` removing the
   declaration) into a `DesignerPlan`: the files that change (`DesignerWrite` old and new text, the page first), the `DesignerPlacement`s (where each
   property went: `WHERE_RULE`, `WHERE_NEW_RULE`, `WHERE_INLINE`, with a label such as `#hero in style.css`) and `describe()` ("Writes to ..."). It is built
   on `StyleModel::build_sections()`, `make_request()` and `StylePatch::compute()`, so it writes exactly what the Styles pane would. Where a property
@@ -1689,6 +1775,50 @@ with the switch off; wheel events pass on to the scroll container) and shows the
 Each gesture is one `EditorUndoRedoManager` action; the status line and the tab name where it wrote. Tests: `[Designer]` unit tests in `tests/test_html_ui_designer.h`; the windowed
 `tests/html_ui_designer/run.sh` drives real drags (select, marquee, resize, Shift and Alt, move, snap guide, padding and margin grips, gap bar, align, container grid, reorder, copy,
 palette insert) and checks the bytes on disk after each and after undo.
+
+## Designer: layout presets, extract a component, the token editor (task 649)
+
+**Layout presets.** The Design tab's "Pin to..." menu and the commands `html_ui/layout_preset_0..15` ("Pin to Top Left" ... "Fill Parent") are Control's 16
+anchor presets for a page: a corner, an edge, the centre, a band along an edge or the whole parent (`DesignerGeometry::layout_preset(index, context)`, index =
+vertical * 4 + horizontal, each axis start, centre, end or stretch). What an element gets depends on where it sits: an **absolute or fixed element** (or a
+block child, which is made `position: absolute`, and its parent `position: relative` when that is `static`, so it pins to the parent and not the page)
+gets the sides it is pinned to (`top`/`right`/`bottom`/`left`, the others taken away; `inset` when the preset fills the parent or the element already
+declares `inset`); **centring** on an axis is both of its sides at 0 with `margin: auto` on that axis and `width`/`height: fit-content` for a size the author left
+auto (an explicit size stays), never `left: 50%` with a `translate`, which caps a shrink-to-fit element at half its parent; a stretch takes `width` or `height` away,
+and a pin that is not centring takes away the auto margins and the `fit-content` an earlier centring wrote; a **flex item** gets `align-self` across and auto
+margins along the main axis (`flex-grow: 1` to stretch); a **grid item** gets `justify-self` and `align-self`. The "Make it a..." menu (commands
+`html_ui/container_preset_0..5`) turns the selected element into a row, a column, a centred box or a grid of 2, 3 or 4 columns
+(`DesignerGeometry::container_preset`). Both write through `DesignerPatch::plan_named()`: the same placement as every designer edit (the rule that wins the
+cascade, else a rule for the element's id or class in the page's sheet), and an element with **no id and no class**, which `plan()` would give a style attribute,
+is first given a class `<tag>-<n>` (the lowest not used in the page or its sheets) and the rule goes in the sheet; with no sheet to write to it keeps the style
+attribute. One undo step ("Layout: Top Right (align-self and auto margins)"), selection kept.
+
+**Extract component.** `html_ui/extract_component` (Element menus, the page's and the tree's right-click menus; no key) asks for a name and makes a
+component of the selected element: `ComponentExtract::make()` (pure, `editor/component_extract.*`) returns `<tag>.html` (a `<link>` to `<tag>.css`, then the
+selection's markup as written), `<tag>.css` (the rules of the sheets the page links that only the selection uses), `<tag>.gd` (`extends HtmlComponent`,
+`_ready`, an empty method for each `on:` handler the markup names) and the page with the element replaced by `<tag></tag>`. A rule is the selection's when
+each of its selectors names a class or id (outside any `:not()`) and none of the names is on an element outside the selection (`bind:class.x` counts as a
+use); a tag-only rule, one inside an at-rule or with nested rules stays. A sheet that **another page also links** is not changed: its rules are *copied*
+into the component's sheet (`ComponentSheet::shared`, found by `HtmlUIEditor`'s scan of the project's pages), so that page loses nothing; from a sheet only
+this page links they are *moved*. The files go to the project's component folder (`html_ui/components/folder`, default `res://components/`, so the registry's
+own scan finds the tag; `HtmlView.rescan_components()` runs after the write). `HtmlUIEditor::_commit_step()` takes the new files as a fourth argument, so the page,
+the sheets and the files are one undo step and undo takes the files away. The name needs a hyphen and lower case (`ComponentExtract::check_tag`), and a file
+in the folder that is there is never overwritten. Bindings in the markup still read the page's model; the status says how many. One element at a time (wrap
+several in a box first).
+
+**Token editor.** The Tokens tab of the Styles dock (`HtmlUITokensPane`, `editor/html_ui_tokens_pane.*`, reading `editor/design_tokens.*`) lists the custom
+properties that `:root`, `html`, `body` and theme variants (`[data-theme=...]`, `.dark`, `.light`, `.theme-*`) of the sheets the page links declare, grouped as
+Colours, Sizes and numbers, Fonts and Other, each with a colour picker, a number field with its unit, or a text field. An edit is
+`DesignTokens::set_value()`, a patch of that declaration's value (`!important` and spacing kept), committed as one undo step ("Set --ink"), so the page redraws
+at once. A `var(--other)` value is shown under the kind of what it names and edited as text, so an alias stays an alias. Rules inside an at-rule (a media query's
+`:root`) are not listed.
+
+**Token editor.** The Tokens tab of the Styles dock (`HtmlUITokensPane`, `editor/html_ui_tokens_pane.*`, reading `editor/design_tokens.*`) lists the custom
+properties that `:root`, `html`, `body` and theme variants (`[data-theme=...]`, `.dark`, `.light`, `.theme-*`) of the sheets the page links declare, grouped as
+Colours, Sizes and numbers, Fonts and Other, each with a colour picker, a number field with its unit, or a text field. An edit is
+`DesignTokens::set_value()`, a patch of that declaration's value (`!important` and spacing kept), committed as one undo step ("Set --ink"), so the page redraws
+at once. A `var(--other)` value is shown under the kind of what it names and edited as text, so an alias stays an alias. Rules inside an at-rule (a media query's
+`:root`) are not listed.
 
 ## Designer leftovers: group resize, arrow keys in the flow, Alt-copy of offset elements (task 384)
 
@@ -2205,13 +2335,13 @@ plane distance turned to the camera, with the point the pointer holds on the ray
 **While a panel holds the pointer.** `_held_elsewhere(id)`: a panel whose pointer `id` has no button does nothing for it (no hover, does not take the event) while another panel's same pointer holds one, because the real mouse is one pointer for every panel, and `HtmlView3D::input()` of whichever panel comes first in the tree would otherwise take the motion of a drag that is over it. A panel that leaves the tree mid-drag (`NOTIFICATION_EXIT_TREE`) lets go through `_drag_abort(id, true)`: its ghost and the viewport anchor are freed with `queue_free()`, since a parent that is removing children cannot take them away (a crash found by mutating the tests).
 
 **Pad drags** (`DragDrop::nav_input`): B (JoyButton B) cancels a carried drag (`ui_cancel` has no pad button in Godot's default
-map); a D-pad direction or stick tilt held while a keyboard or gamepad drag is carried repeats after `html_ui/drag/pad_repeat_delay`
-(0.4 s) every `html_ui/drag/pad_repeat_interval` (0.18 s), until it is let go (`_pad_repeat`; keys keep using their own echoes).
+map); a D-pad direction or stick tilt held while a keyboard or gamepad drag is carried repeats after `html_ui/drag/gamepad_repeat_delay`
+(400 ms) every `html_ui/drag/gamepad_repeat_interval` (180 ms), until it is let go (`_pad_repeat`; keys keep using their own echoes).
 
 **Held pad directions** (`HtmlView::_handle_nav_action`, `_nav_step`, `_nav_repeat_tick`; task 607): a D-pad button or stick tilt that presses
 `ui_up/down/left/right` steps once (`nav_held` has a bit per direction: the stream of motion events a held stick sends is swallowed
-until an event releases that action), then repeats `_nav_step` with the first event after `html_ui/input/pad_repeat_delay` (0.4 s)
-every `html_ui/input/pad_repeat_interval` (0.14 s); `_nav_release` lets go on an event that releases the action, and the per-frame tick
+until an event releases that action), then repeats `_nav_step` with the first event after `html_ui/input/gamepad_repeat_delay` (400 ms)
+every `html_ui/input/gamepad_repeat_interval` (140 ms); `_nav_release` lets go on an event that releases the action, and the per-frame tick
 asks `Input::is_action_pressed` as well (focus lost, no release event). Keys keep their own echoes. A focused range (the directions along its
 track) or closed drop-down select (left and right) takes the step as the matching key through `FormControls::pad_step` before the focus
 moves; up and down on a horizontal range, a list box and everything else still move the focus.
@@ -2709,7 +2839,7 @@ Immutable once built.
   `UaSnapshot::read_standard()` / `read_quirks()` (`style/ua_snapshot.cpp`) read it back, 5 ms to 1.3 ms natively and about 18 ms to
   5 ms on the web (task 556). The engine itself writes the file (`tests/ua_snapshot/regenerate.sh`; one function per structure serves
   both directions), `css_properties_gen.py` embeds it as `ua_snapshot.gen.h` when it carries the SHA-256 of `ua_stylesheet.css`,
-  `ua_media.css` and `properties.json`, and warns and leaves it out when it does not, so a stale file costs the old start-up time and
+  `ua_media.css` (both as embedded, without their comments: `embedded_css()`, task 820; a comment keeps its line breaks, so line numbers match the file) and `properties.json`, and warns and leaves it out when it does not, so a stale file costs the old start-up time and
   never a wrong style. Change the sheets, the quirks text (`ua_sheet_source()`), `properties.json` or what the parser or the indexing
   makes of them, then run `regenerate.sh` and rebuild: `[HtmlUI][UaSnapshot]` fails on a stale file, and compares what is read back
   with a fresh parse field by field (selectors, specificity, order, expanded declarations, buckets, sharing leaves, invalidation
@@ -2867,7 +2997,7 @@ down to 0.82).
   inheritance, body overflow propagation, active script Web Animations and optional `PseudoElement`), and restore
   `I.root_font_size`. `StyleResult::engine` carries a non-owning `const StyleEngine *` set by `update()` for callers that only
   receive a `StyleResult`. Callers using this path: `StyleEngine::get_computed_value_text()`, `StyleEngine::compute_part_style()`,
-  `HtmlView::get_computed_styles()`, `HtmlView::get_default_computed_properties()`, `Inspector::serialize_element()`,
+  `HtmlElement::get_computed_styles()`, `HtmlElement::get_default_computed_properties()`, `Inspector::serialize_element()`,
   `HtmlAnimation::commit_styles()`, `paint/svg_raster.cpp` (`svg_serialize_reference()` for `<mask>` including CSS `mask-type: alpha`
   and `<clipPath>`, `svg_serialize_inline()` for `<use href="#id">` into hidden `<svg>`/`<defs>`), `layout/transform_context.cpp`
   (`svg_target_is_rendered()` for `offset-path: url(#id)` under `<g style="display: none">`), and `view/html_accessibility.cpp`
@@ -3144,7 +3274,7 @@ not content. The links, flags and `hit_ink` of `Box` are in its first 64 bytes, 
 Chrome's own DevTools can attach to the page open on the **UI** main screen and show its Elements tree, with the selection, the
 highlight and the pick tool shared with the screen. Stage 1 reads the DOM and shares selection; stage 2 is the CSS domain (Styles and
 Computed read, and edited there); stage 3 edits the DOM from the Elements panel; stage 4 is the Layout pane's grid and flex overlays and
-emulation (the preview's size and preferences); the console (task 435) lists what went wrong in the page and, as a game will use it, in the handlers of its events. A running game is "Chrome DevTools on a running game" below; an exported game has none of this code. The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
+emulation (the preview's size and preferences); the console (task 435) lists what went wrong in the page and, as a game will use it, in the handlers of its events. A running game is "Chrome DevTools on a running game" below; an exported game has this code only when it is a debug export that asked for it ("DevTools on a device" below), or a release export that was specifically enabled ("DevTools on a release export"). The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
 
 Settings (`EditorSettings`): `network/html_ui_devtools/enable` (default `false`; no socket is opened and nothing is polled while it
 is off) and `network/html_ui_devtools/port` (default 9333). Opening it: `chrome://inspect` > Configure... > `localhost:9333`, then
@@ -3738,6 +3868,105 @@ its scripts made of the file, so there is no place in the file to write them to.
 
 Tests: `game_test.mjs`, the tenth part of the CDP `run.sh` (a real game run by the editor), and `[HtmlUI][DevTools][Game]`.
 
+### DevTools on a device (task 655)
+
+The same relay works for a game that is not started by this editor: an export on a phone, a handheld or another PC, connected to the editor's
+remote debugger (`--remote-debug tcp://host:6007`, "Deploy with Remote Debug", or `adb reverse tcp:6007 tcp:6007` for a cable). The device
+**connects out**: it opens no socket, so there is no port to bind, nothing to find on the network and nothing that a router or a phone's
+firewall has to allow. The desktop browser attaches to the editor's listener on 127.0.0.1, as for a local run. The editor owns the files: an
+edit goes from the game as `cdp_write`, and `HtmlUICdp::_game_write` patches the file (only a `res://` .css/.html/.htm file, and only when it
+still says what the game had). The game never writes a file.
+
+What was added for it:
+
+- **Compiled in a debug template.** `SCsub` builds the game's half (`editor/cdp/` without `html_ui_cdp*.cpp` and `cdp_debugger.cpp`, and the
+  text patching under `editor/` that a style edit uses) when the target is `template_debug` and `html_ui_device_devtools=yes` (the default),
+  and defines `HTML_UI_DEVICE_DEVTOOLS`. A release template has none of it, because it has no remote debugger (`html_debugger.cpp` is
+  `DEBUG_ENABLED`). The Layout pane's grid and flex overlays are the editor's drawing and are not in the device build: a client may ask for them
+  and nothing is drawn on the device.
+- **A debug template links.** `view/html_binding.cpp`, `html_api_check.cpp` and `html_view_input.cpp` call `lang_nearest_names`,
+  `lang_edit_distance` and `LangCatalog::get_event_names` in their `DEBUG_ENABLED` hints, and `language/` was built only into the editor, so a
+  `template_debug` of the module did not link at all (a release template does not use them). The spelling functions now live in
+  `language/lang_suggest.cpp`, and `SCsub` builds it with `lang_catalog.cpp` into every `template_debug`. The console's statements
+  (`cdp_snippet.cpp`) choose between their readings by compiling them: an export has no editor language to ask, so it compiles with a GDScript
+  of its own.
+- **Opt-in per export.** The export option `html_ui/devtools/enable` (`HtmlUIExportPlugin`, **on by default**, with a warning in the export
+  dialog while it is on: it is the user's decision of task 655 that DevTools is on in debug exports and can be turned off). A **debug** export with it on carries `res://.godot/html_ui_devtools.json`, a fresh 128-bit token, and the editor
+  keeps the token in the project's editor metadata (`html_ui/devtools_device_tokens`, the last 16). A **release** export carries no token unless its own,
+  separate toggle is on (`DevToolsPairing::export_config`, `p_enabled_in_release`, with a loud message for the export log; the file then says
+  `release_opt_in`, which `parse_config` requires, so a stray file never turns it on). That toggle is **not offered in the export dialog yet**: a
+  release template has no remote debugger (`--remote-debug` aborts, `EngineDebugger::initialize` is `DEBUG_ENABLED`), so a release game cannot
+  connect out, and the device half is compiled into `template_debug` only. Without a token file the half is inert: `DevToolsPairing::load()` is
+  one environment read and one `FileAccess::exists` at start-up, only when the game has a debugger connection, and the pages, the node and the
+  output log are made only after a paired `cdp_open`.
+- **Pairing** (`view/html_devtools_pairing.{h,cpp}`, the messages are in its header): before anything else the editor sends `cdp_hello`, the game
+  answers with a key id (the first 16 digits of the token's hash) and a nonce, the editor answers with a proof (the token never goes on the wire),
+  and the game answers with its own proof, which the editor checks too, so a game that merely claims to be paired is not believed. Until then the
+  editor does not list the game's pages, drops its `cdp_out` and `cdp_write`, and sends it nothing; the game, for its part, acts on no `cdp_`
+  message but the pairing. Five wrong proofs lock the game until it is started again; a challenge is answered once.
+- **Tokens.** An export's token is the one in its pack. A game the editor runs (Run Project) gets the editor's own token in its environment
+  (`GODOT_HTML_UI_DEVTOOLS_TOKEN`, made when `HtmlUICdp` is, so before the first run), which is how the local flow is paired with no setup; a
+  game started by hand with `--remote-debug` and no token is not offered to DevTools (it says so, and the editor prints that in verbose mode).
+- **One client.** A game that pairs through an export's pack takes one DevTools client at a time; a second is closed at once. A game run by the editor
+  still takes several.
+
+Limits, said plainly: the debugger's connection is not encrypted and has no login of its own, so after the pairing whoever can sit on the path
+can read and alter what goes over it. The pairing keeps a stranger who reaches the debugger port from opening DevTools or having a file written, it
+does not hide the traffic. Use USB or a network you trust. A token is per export and lives in the pack: whoever holds the export can read it, and
+can then pair with this project's editor if it connects to it (which the editor's debugger port would allow anyway), but not with another.
+
+Tests: `[HtmlUI][DevTools][Pairing]` (`tests/test_html_ui_devtools_pairing.h`): a wrong proof refused, the lock, a release export without its toggle carrying no token, the inert game, a release export with it, the
+round trip of a style edit to a file through a stand-in for the device, and the one-client rule.
+
+### DevTools on a release export (task 655, the release half)
+
+A release template has no remote debugger (`--remote-debug` aborts, and the engine's debugger and its per-frame iteration are `DEBUG_ENABLED`), so
+the route of "DevTools on a device" is closed to a release export. The user's decision (24 December 2026): a release export gets DevTools **only
+when it is specifically enabled**. What was built is a small connection of the module's own, over which the messages of the debugger's route
+(`cdp_hello`, `cdp_challenge`, `cdp_pair`, `cdp_paired`, `cdp_open`, `cdp_in`, `cdp_out`, `cdp_write`, `cdp_close`, `cdp_breakpoints`, and `views`)
+travel unchanged. Nothing of core's debugger is used, and the pages, the protocol and the pairing are the debug half's.
+
+- **The game connects out to the editor.** One WebSocket (`WebSocketPeer`, so the same code on a native build and on the web: the browser's
+  own on the web, wslay on a native one; the transport underneath is TCP either way). It is the game's end that opens it: **the game has no
+  listening socket.** Code: `view/html_devtools_link.{h,cpp}`, polled by `SceneTree::add_idle_callback`, only when the pack holds a release
+  export's file. A message is one JSON text (`{"m": name, "a": [args]}`, `view/html_devtools_codec.{h,cpp}`); only the names above travel, at most
+  64 arguments nested 8 deep, an unknown name or shape counts as a bad message (eight close the connection).
+- **Off unless the export says so.** The export option `html_ui/devtools/enable_in_release` (default **off**, a strong warning in the export dialog)
+  with `html_ui/devtools/release_editor_address` (`host:port`, default `127.0.0.1:9334`, validated: a name or IPv4 address and a port, nothing else)
+  puts `res://.godot/html_ui_devtools.json` in the pack with the token, the address and a `release_opt_in` marker. Without the option there is no
+  file, and the game's whole cost is one lookup of that name in its pack when the module starts: it registers no class, installs no print handler,
+  polls nothing and opens no socket (`webgpu_tests`-style check in `tests/cdp_devtools/link_test.mjs`: the template run under `strace` makes no
+  `AF_INET` socket at all with the option off, and with it on the only network call is the one `connect()` to the editor). The debug options do
+  nothing for a release export, and the release option nothing for a debug one. A release template reads **no environment variable** for this
+  (`DevToolsPairing::load_release()`).
+- **The same pairing, both ways.** The editor's listener is the "game" that is connected to, so it asks first: it sends `cdp_hello` the moment a
+  game is there, the game answers with a challenge naming its token's key id, the editor proves it holds that token, the game proves it back
+  (`sha256(token | nonce | role)`, compared in constant time by `DevToolsPairing::equal`). A wrong proof makes the game answer `cdp_paired(false)` and
+  **close the connection**; the fifth wrong proof (a counter that outlives the connection) stops the game connecting again. Until it has proved the
+  editor holds the token the game acts on nothing but the pairing and sends nothing about itself (not even its views). The editor, for its part,
+  lists nothing, relays nothing and writes no file for a game that has not proved it holds a token this project's editor remembers, and closes the
+  connection of one the pairing refused, or one that has not proved it within ten seconds.
+- **The editor's listener** (`editor/cdp/html_ui_cdp_link.{h,cpp}`, `CdpDeviceLink`) exists only while the editor settings
+  `network/html_ui_devtools/enable` and `network/html_ui_devtools/device_link_enable` are both on (default off), bound to
+  `network/html_ui_devtools/device_link_bind_address` (default `127.0.0.1`; `*` for every interface) and `device_link_port` (default 9334). A
+  one-shot command-line run never listens. **One game at a time**: a second is closed at once (1008) and the first is not disturbed; at most four
+  connections may be in their WebSocket handshake, each for five seconds. The game of the link is a debugger session of its own to `HtmlUICdp`
+  (numbered from `CdpDeviceLink::SESSION_BASE`, 1 << 20), so listing, relaying and the write of a style edit to the project's file are the code of
+  the debug half.
+- **Build.** `SCsub` builds the game's half (the same file list as `html_ui_device_devtools`, plus `html_devtools_link.cpp`) into `template_release`
+  when the scons option `html_ui_release_devtools=yes` (off by default) and `modules/websocket` is there, and defines `HTML_UI_RELEASE_DEVTOOLS`.
+  Without it none of this is built, and the option in the export dialog does nothing. Size: see `webgpu_notes/guide/building.md`.
+
+Limits, said plainly: the link is `ws://`, not encrypted, so after the pairing whoever can sit on the path can read and alter what goes over it. The
+pairing keeps a stranger who reaches the listener from opening DevTools on anything, or having a file written, or reading a game. A token lives in the
+pack: whoever holds the export can read it and connect to this project's editor with it if the editor's listener is on (but to no other editor), so
+**an export made with the option on is a development build, never one for players**. A web export can reach `ws://127.0.0.1` from an https page
+(a secure context may open it), but not a LAN address (mixed content): use an http page or the loopback.
+
+Tests: `[HtmlUI][DevTools][Pairing]` for the codec, the address check and the release configuration, `[...][Link]` for the real listener against a
+WebSocket client that plays the game (paired and listed, one at a time, wrong token and wrong proof closed and not listed, junk dropped, a handshake
+that never finishes); `tests/cdp_devtools/link_test.mjs` for the whole flow with the native release template.
+
 ### Values in the console (task 669)
 
 The Console of a game's page (`CdpPage::console_runs_expressions()`, true for `GamePage` and false for the UI screen's preview, where the editor
@@ -4037,7 +4266,7 @@ Counts first (`CanvasPainter::Stats`, the shader text, the engine's verbose log)
 
 ## Drawing inside an element (task 641)
 
-`HtmlElement::on_draw(callable)` and `queue_draw()` (`view/html_element.cpp`) give an element a script callback that draws with `CanvasItem`'s calls.
+`HtmlElement::on_draw(callable)` and `queue_redraw()` (`view/html_element.cpp`) give an element a script callback that draws with `CanvasItem`'s calls.
 It is the part of a Control's `_draw()` that a `<godot-slot>` cannot give: the drawing is in the page's own z-order and clips.
 
 - **The callback rides on a StyleBox.** `paint/element_draw.{h,cpp}`: `HtmlElementDraw` is a `StyleBox` (internal class) that holds the Callable, and
@@ -4051,10 +4280,42 @@ It is the part of a Control's `_draw()` that a `<godot-slot>` cannot give: the d
   `HtmlDrawContext` (`RefCounted`, one per box, live only inside the call) on the painter's run item, and sets the draw transform to the border box's corner,
   so the origin of the script's drawing is that corner. It puts the transform back to identity after the call. A call on the context outside the callback
   errors. The draw is skipped when the painter asks with no item (`rows_only`), for an empty rectangle and for an element whose generation changed.
-- **When it is called again.** `queue_draw()` raises `HtmlElementDraw::serial` and marks the node `DIRTY_PAINT` (the chunk of its boxes is painted again, nothing
+- **When it is called again.** `queue_redraw()` raises `HtmlElementDraw::serial` and marks the node `DIRTY_PAINT` (the chunk of its boxes is painted again, nothing
   else: the same path as `set_shader_parameter()`; an in-flow block has no chunk of its own, so the chunk that owns it is built again, and the painter
   records the neighbours of its bucket with it). The serial is part of `_hash_op_compute()` of the op and of the digest `_draw_stylebox()` records, so the
   painter does not take the new picture for the old one. `on_draw()` itself raises it too (a new callback), and an empty Callable erases the entry.
 - **Pool.** `element_draws` is a REFUSED member of `HtmlView` (rule SHEETS of `get_pool_refusal()`): the Callable belongs to the script that set it.
-- **Tests.** `tests/test_html_ui_element_draw.h` (op order, calls, queue_draw, taking it away, pool); `tests/pixel/on_draw_run.sh` runs
-  `on_draw_check.gd` on forward_plus, mobile and gl_compatibility (z-order, rounded clip, opacity, rotation, children, queue_draw).
+- **Tests.** `tests/test_html_ui_element_draw.h` (op order, calls, queue_redraw, taking it away, pool); `tests/pixel/on_draw_run.sh` runs
+  `on_draw_check.gd` on forward_plus, mobile and gl_compatibility (z-order, rounded clip, opacity, rotation, children, queue_redraw).
+
+## The two long layout functions, in steps (task 620)
+
+`FlowCtx::layout_inline()` (2,340 lines with fourteen lambdas) and `LayoutEngine::layout_incremental()` (1,400) were each one function. Both are now a small struct of state with a member function per stage, the statements unchanged (parity dumps of all 709 fixtures byte for byte the same as before, media A/B of the layout rows no slower).
+
+**`InlineRun`** (`layout/inline_layout.cpp`). `FlowCtx::layout_inline()` keeps the keep-paragraph test and the build of the paragraph, then makes an `InlineRun` and calls `begin_paragraph()`, `lay_out_lines()` and `settle_results()`. The members are the state (the paragraph's first, then the line being laid out); `lay_out_line()` is the order of the steps of a line: `find_line_break()` (floats, balanced and pretty breaks), `rebuild_for_first_line()`, `begin_line()`, `cut_line_pieces()`, `hang_soft_hyphen()`, `repeat_cloned_edges()` (box-decoration-break: clone), `apply_text_overflow()` (`cut_logical()`, `cut_visual_ltr()`, `cut_visual_rtl()`, `reorder_pieces()` for bidi), `shrink_for_ruby_overhang()`, `align_line()`, `justify_line()`, `position_pieces()`, `measure_line()` (`begin_vertical_metrics()`, `measure_ruby_levels()`, `measure_text_piece()`, `measure_atomic_piece()`, `settle_line_extent()`, `settle_annotation_overflow()`, `settle_line_box()`), `place_pieces()` (`place_text_piece()` and one function for each other kind of piece, `emit_inline_fragments()`), `emit_first_line_background()`, `record_line()` and `clear_past_floats()`. After the last line `store_results()` writes the lines and union rectangles on the boxes and `record_paragraph_keep()` makes the note `keep_paragraph()` reads. A step reads what an earlier step left in the members, so a new feature of a line goes into the step it belongs to and a member it needs; the per-line members are written by the step that starts them (their old declarations became assignments there).
+
+**`IncrementalRun`** (`layout/layout_engine.cpp`, a friend of `LayoutEngine`). `layout_incremental()` makes one and calls `run()`: `check_entry()`, `patch_in_place()` (step 0), `check_page_gates()`, then with the page attached `plan_owners()` (step 1), `order_for_counters()`, `drop_nested_owners()`, `find_regions()` (step 2), `check_held_by_regions()`, `rebuild_owners()` (step 3: `rebuild_owner()`, `rebuild_all_children()`, `rebuild_changed_children()`), `check_fresh_boxes()`, `settle_frames()`, `lay_out_soft_regions()` (step 4a), `lay_out_regions()` (step 4: `collect_region_cbs()`, `drop_covered_layouts()`, `file_positioned_children()`, `lay_out_region_roots()`), `lay_out_full_page()` (step 5) and `finish_layout()`. A step returns `INC_CONTINUE`, `INC_DONE` (the layout is finished: a partial one, or nothing to do) or `INC_FULL` through `bail(reason)`.
+
+**Why a layout is full: `IncrementalBail`.** Every place that gave up the partial path now says why: `LayoutTree::incremental_bails[reason]` counts each reason (`INCREMENTAL_BAIL_COLLAPSED_TABLES`, `_SPLIT_GROUPS`, `_COUNTERS`, `_NO_OWNER`, `_FRAME_CHANGED`, ...; the enum in `layout_tree.h` says what each one is). The counters are never reset by `clear()`; read them with `view->get_layout_tree().incremental_bails` in a test, or after the dictionary of `get_update_stats()` is given them. A new condition that makes a layout full takes a reason of its own (a new enum value before `INCREMENTAL_BAIL_COUNT`), so a stale-layout bug found later can be traced to the gate that let the change through. Test: `[HtmlUI][Incremental]` in `tests/test_html_ui_incremental_bails.h`; the layout timing A/B is `tests/perf_620/bq_ab.sh`.
+
+## Per-player focus for local co-op and split screen (task 658)
+
+Godot has one focus owner for a viewport; a menu two people share needed a SubViewport each. `HtmlView.set_player_device(player, device)` gives a joypad to a player (1 to 7), and that player gets a focus of its own in the same page. Player 0 is the keyboard, the mouse, touch and every pad nobody holds, and a view with no other player is the code it was before.
+
+- **Swapped, not duplicated** (`view/html_view_players.cpp`): player 0's focus, held directions (`nav_*`), hold-to-confirm, `actions_down` and the keyboard and virtual cursor flags are the view's own members. Another player's are a `PlayerFocus` in `player_focus`; `PlayerScope` swaps them in for as long as that player's input, or a script call for it, runs, and swaps them back (scopes nest). So `_set_focus`, `_spatial_impl`, `_nav_step`, `_on_action`, `_activate`, the hold and the repeat are the one body of code for every player, and `HtmlEvent.player` is `active_player` when the event was made. A swapped-in player has `keyboard_modality = true` (its ring shows, its focus sounds play) and no virtual cursor.
+- **Routing**: `HtmlView::input()` takes the events of a pad that belongs to a player (`device_players`, only joypad button and motion events; keys, mouse and touch are player 0's), runs them through `_route_input_actions()` and `_handle_nav_action()` for that player and marks them handled, so it works whether or not the view has Godot's focus. `gui_input()` drops them for player 0 (a Control that is not the player's pad owner sees nothing), and an `HtmlScreenStack` does not route them because `input()` of its screens runs first and handles them. Held directions and holds of the other players tick from `_players_tick()`.
+- **State on shared elements**: `STATE_FOCUS`, `STATE_FOCUS_VISIBLE`, `STATE_GAMEPAD` and `STATE_FOCUS_WITHIN` are set per element, so two players' elements are both `:focus` and `:focus-visible`. Leaving an element clears them only if no other player is on it (or inside it, for `:focus-within`). While there is more than one player the view writes `data-focus-player="0 2"` (the players that have the element) and marks the element paint-dirty (the paint cache's focus key knows one node only). The user agent sheet rings players 1 to 7 in a colour of their own, player 0 keeps the one ring.
+- **Panels**: `data-player="1 2"` on an element limits the players that may move their focus into it (`_collect_focusable()` through `_player_allows()`); the nearest such ancestor decides, elements outside any panel are everyone's. `<godot-input player="1">` shows the glyphs of that player's pad (`family_for_joypad()`).
+- **Not per player** (the first player's): the open `<select>` picker and context menu, the virtual cursor, stick scrolling and scroll comfort, drag and drop, text fields' IME and virtual keyboard, the Godot-level focus (`grab_focus()`), `document.activeElement`. A modal dialog is inert for every player, which loses its focus (`_players_sync_scopes()`).
+
+## Design tokens in, and design tools' exports (task 659)
+
+`editor/tokens_import.{h,cpp}` is the converter (pure text: a sheet and token files in, the new sheet and a list of what changed, was added
+and was left out); `editor/tokens_import_dialog.{h,cpp}` is **Project > Tools > Import Design Tokens...**, the Tokens tab's button and the
+command `html_ui/import_design_tokens`. It is a tool rather than an import plugin so that the CSS is a file the project owns, reads and
+edits, with nothing generated behind the user's back. The write is one undo step through `HtmlUIEditor::write_sheet_text()`.
+
+Rules: aliases stay `var()`; `color.accent` sets the sheet's `--ui-accent` (also after dropping a leading `color-`) and keeps its own name as
+an alias of it, because Dev Mode CSS names it that way; `com.figma.codeSyntax.WEB` names the property; a `number` gets `px` only on tokens
+with `com.figma.*` extensions (the format has `dimension` for lengths). Token files are untrusted: a value that could end a declaration or a
+rule is left out. Exports from Figma-to-code tools are held by the parity fixtures `figma_*` and the pixel fixture `figma_effects`.

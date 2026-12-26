@@ -6,6 +6,11 @@ mode_default =
 
 USE_MULTIVIEW = false
 USE_GLOW = false
+USE_GLOW_ADD = false
+USE_GLOW_SOFTLIGHT = false
+USE_GLOW_REPLACE = false
+USE_GLOW_MIX = false
+USE_GLOW_MAP = false
 USE_LUMINANCE_MULTIPLIER = false
 USE_BCS = false
 USE_COLOR_CORRECTION = false
@@ -13,11 +18,6 @@ USE_1D_LUT = false
 USE_CAMERA_LUT = false
 USE_COLOR_GRADING = false
 USE_CAMERA_EFFECTS = false
-USE_SSAO_ABYSS = false
-USE_SSAO_LOW = false
-USE_SSAO_MED = false
-USE_SSAO_HIGH = false
-USE_SSAO_MEGA = false
 USE_LIGHT_SHAFTS = false
 
 #[vertex]
@@ -90,27 +90,26 @@ vec3 camera_lens_encode(vec3 p_linear) {
 
 #ifdef USE_GLOW
 uniform sampler2D glow_color; // texunit:1
-uniform vec2 pixel_size;
+uniform float glow_scale;
 uniform float glow_intensity;
 uniform float srgb_white;
-
-vec4 get_glow_color(vec2 uv) {
-	vec2 half_pixel = pixel_size * 0.5;
-
-	vec4 color = textureLod(glow_color, uv + vec2(-half_pixel.x * 2.0, 0.0), 0.0);
-	color += textureLod(glow_color, uv + vec2(-half_pixel.x, half_pixel.y), 0.0) * 2.0;
-	color += textureLod(glow_color, uv + vec2(0.0, half_pixel.y * 2.0), 0.0);
-	color += textureLod(glow_color, uv + vec2(half_pixel.x, half_pixel.y), 0.0) * 2.0;
-	color += textureLod(glow_color, uv + vec2(half_pixel.x * 2.0, 0.0), 0.0);
-	color += textureLod(glow_color, uv + vec2(half_pixel.x, -half_pixel.y), 0.0) * 2.0;
-	color += textureLod(glow_color, uv + vec2(0.0, -half_pixel.y * 2.0), 0.0);
-	color += textureLod(glow_color, uv + vec2(-half_pixel.x, -half_pixel.y), 0.0) * 2.0;
-
-#ifdef USE_LUMINANCE_MULTIPLIER
-	color = color / luminance_multiplier;
+#ifdef USE_GLOW_MAP
+uniform sampler2D glow_map; // texunit:7
+uniform float glow_map_strength;
 #endif
 
-	return color / 12.0;
+// GLES3::Glow leaves the whole weighted chain in one texture, so this is one fetch.
+vec3 get_glow_color(vec2 p_uv, vec2 p_screen_uv) {
+	vec3 glow = textureLod(glow_color, p_uv, 0.0).rgb * glow_scale;
+#ifdef USE_LUMINANCE_MULTIPLIER
+	glow = glow / luminance_multiplier;
+#endif
+	glow *= glow_intensity;
+#ifdef USE_GLOW_MAP
+	glow = mix(glow, textureLod(glow_map, p_screen_uv, 0.0).rgb * glow, glow_map_strength);
+#endif
+	// Glow can be negative if negative lights were used in the scene.
+	return max(glow, vec3(0.0));
 }
 #endif // USE_GLOW
 
@@ -143,29 +142,6 @@ vec3 apply_color_grading(vec3 color) {
 	return textureLod(color_grading_lut, color, 0.0).rgb;
 }
 #endif // USE_COLOR_GRADING
-
-#if defined(USE_SSAO_ABYSS) || defined(USE_SSAO_LOW) || defined(USE_SSAO_MED) || defined(USE_SSAO_HIGH) || defined(USE_SSAO_MEGA)
-#define USE_SOME_SSAO
-uniform float ssao_intensity;
-uniform float ssao_radius_frac;
-uniform vec2 ssao_prn_UV;
-#ifdef USE_MULTIVIEW
-// VR will have 2 depth buffers.
-uniform sampler2DArray depth_buffer_array; // texunit:3
-#else
-uniform sampler2D depth_buffer; // texunit:3
-#endif
-#if defined(USE_SSAO_ABYSS)
-// Use the tiny 2-sample version.
-#include "../s4ao_micro_inc.glsl"
-#elif defined(USE_SSAO_HIGH) || defined(USE_SSAO_MEGA)
-// Use the rings version for the higher qualities.
-#include "../s4ao_mega_inc.glsl"
-#else
-// Use the more generic NxN grid version.
-#include "../s4ao_inc.glsl"
-#endif
-#endif
 
 #ifdef USE_LIGHT_SHAFTS
 // Screen-space light shafts (GLES3::LightShafts), quarter resolution, in linear light times their buffer's encode scale.
@@ -202,42 +178,35 @@ void main() {
 #endif
 
 #ifdef USE_GLOW
-	// Glow blending is performed before srgb_to_linear because
-	// the glow texture was created from a nonlinear sRGB-encoded
-	// scene, so it only makes sense to add this glow to an equally
-	// nonlinear sRGB-encoded scene.
+	// The glow texture was created from the nonlinear sRGB-encoded scene. Screen, the default, blends in that encoding;
+	// the other modes blend as the other renderers do, in linear light (soft light after tonemapping).
+	vec3 glow = get_glow_color(lens_uv, uv_interp);
 
-	vec4 glow = get_glow_color(lens_uv) * glow_intensity;
-
-	// Glow always uses the screen blend mode in the Compatibility renderer:
-
-	// Glow cannot be above 1.0 after normalizing and should be non-negative
-	// to produce expected results. It is possible that glow can be negative
-	// if negative lights were used in the scene.
-	// We clamp to srgb_white because glow will be normalized to this range.
+#if !defined(USE_GLOW_ADD) && !defined(USE_GLOW_SOFTLIGHT) && !defined(USE_GLOW_REPLACE) && !defined(USE_GLOW_MIX)
+	// Screen. We clamp to srgb_white because glow will be normalized to this range.
 	// Note: srgb_white cannot be smaller than the maximum output value (1.0).
-	glow.rgb = clamp(glow.rgb, 0.0, srgb_white);
+	glow = min(glow, vec3(srgb_white));
 
-	// Normalize to srgb_white range.
-	//glow.rgb /= srgb_white;
-	//color.rgb /= srgb_white;
-	//color.rgb = (color.rgb + glow.rgb) - (color.rgb * glow.rgb);
-	// Expand back to original range.
-	//color.rgb *= srgb_white;
-
-	// The following is a mathematically simplified version of the above.
-	color.rgb = color.rgb + glow.rgb - (color.rgb * glow.rgb / srgb_white);
+	// The following is a mathematically simplified version of normalizing both to the srgb_white range, screening and
+	// expanding back.
+	color.rgb = color.rgb + glow - (color.rgb * glow / srgb_white);
+#endif
 #endif // USE_GLOW
 
 	color.rgb = srgb_to_linear(color.rgb);
 
-#if defined(USE_SOME_SSAO)
-	// Putting SSAO after the conversion to linear color, though it might be better before the glow.
-	color.rgb *= s4ao(uv_interp); // The USE_SSAO_X controls the number of samples.
+#ifdef USE_GLOW_ADD
+	color.rgb += srgb_to_linear(glow);
+#endif
+#ifdef USE_GLOW_REPLACE
+	color.rgb = srgb_to_linear(glow);
+#endif
+#ifdef USE_GLOW_MIX
+	color.rgb = color.rgb * (1.0 - glow_intensity) + srgb_to_linear(glow);
 #endif
 
 #ifdef USE_LIGHT_SHAFTS
-	// Scattered sunlight, in scene-linear light like the frame here; in the air in front of everything, so after SSAO.
+	// Scattered sunlight, in scene-linear light like the frame here; in the air in front of everything.
 	color.rgb += textureLod(light_shafts_color, lens_uv, 0.0).rgb * light_shafts_scale;
 #endif
 
@@ -260,6 +229,19 @@ void main() {
 #else
 	color.rgb = apply_tonemapping(color.rgb);
 #endif
+
+#ifdef USE_GLOW_SOFTLIGHT
+	{
+#ifdef USE_CAMERA_LUT
+		vec3 toned_glow = apply_camera_tonemapping(srgb_to_linear(glow), camera_lut_params);
+#else
+		vec3 toned_glow = apply_tonemapping(srgb_to_linear(glow));
+#endif
+		toned_glow = clamp(toned_glow, 0.0, 1.0);
+		vec3 lit = mix(sqrt(max(color.rgb, vec3(0.0))), ((16.0 * color.rgb - 12.0) * color.rgb + 4.0) * color.rgb, lessThanEqual(color.rgb, vec3(0.25)));
+		color.rgb = mix(color.rgb + toned_glow * (lit - color.rgb), color.rgb, greaterThan(color.rgb, vec3(1.0)));
+	}
+#endif // USE_GLOW_SOFTLIGHT
 
 #ifdef USE_BCS
 	// Apply brightness:

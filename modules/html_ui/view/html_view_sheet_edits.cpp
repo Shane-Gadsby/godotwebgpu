@@ -96,6 +96,7 @@ bool add_changed_rule(const CssStyleSheetData &p_sheet, int p_index, LocalVector
 			case PSEUDO_ELEMENT_MARKER:
 			case PSEUDO_ELEMENT_FIRST_LINE:
 			case PSEUDO_ELEMENT_FIRST_LETTER:
+			case PSEUDO_ELEMENT_DETAILS_CONTENT:
 				break;
 			default:
 				return false;
@@ -137,7 +138,7 @@ bool same_entry_list(const Vector<StyleSheetEntry> &p_a, const Vector<StyleSheet
 	for (int i = 0; i < p_a.size(); i++) {
 		const StyleSheetEntry &a = p_a[i];
 		const StyleSheetEntry &b = p_b[i];
-		if (a.sheet != b.sheet || a.origin != b.origin || a.order != b.order || a.in_layer != b.in_layer || a.layer != b.layer || a.declare_layers != b.declare_layers || a.import_rules.size() != b.import_rules.size()) {
+		if (a.sheet != b.sheet || a.origin != b.origin || a.order != b.order || a.in_layer != b.in_layer || a.layer != b.layer || a.declare_layers != b.declare_layers || a.confine_tag != b.confine_tag || a.confine_tags != b.confine_tags || a.import_rules.size() != b.import_rules.size()) {
 			return false;
 		}
 		for (int j = 0; j < a.import_rules.size(); j++) {
@@ -162,7 +163,7 @@ bool HtmlView::_refresh_document_sheets_in_place() {
 	int index = 0;
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
-		if (node.type != NODE_ELEMENT) {
+		if (node.type != NODE_ELEMENT || node.inert) {
 			continue;
 		}
 		if (node.tag == link_tag) {
@@ -205,11 +206,18 @@ bool HtmlView::_update_sheets_incrementally() {
 	if (!sheet_edits_incremental || sheet_entries.is_empty() || dom.size() == 0 || !dom.is_alive(dom.get_document())) {
 		return false;
 	}
-	const Vector<StyleSheetEntry> old_entries = sheet_entries;
+	Vector<StyleSheetEntry> old_entries = sheet_entries;
 	if (!_refresh_document_sheets_in_place()) {
 		return false;
 	}
 	_rebuild_sheet_entries();
+	// A sheet that shared its parse has one of its own after its first edit: it is the same sheet, at another address.
+	for (int i = 0; i < old_entries.size() && i < sheet_entries.size(); i++) {
+		const CssStyleSheetData *now = sheet_entries[i].sheet;
+		if (now && now != old_entries[i].sheet && now->previous.is_valid() && static_cast<const CssPreviousSheet *>(now->previous.ptr())->data->revision == old_entries[i].revision) {
+			old_entries.write[i].sheet = now;
+		}
+	}
 	// The two sheets of values (the theme's and the ones set at runtime) come the first time a value is read, and are rules of the root
 	// only: they are the one difference in the list that is not the whole job.
 	const CssStyleSheetData *values_sheets[2] = { theme_variables_sheet.is_valid() ? &theme_variables_sheet->get_data() : nullptr, style_overrides_sheet.is_valid() ? &style_overrides_sheet->get_data() : nullptr };

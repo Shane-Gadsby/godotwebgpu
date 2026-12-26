@@ -222,7 +222,7 @@ static String quote(const String &p_text) {
 	return "\"" + p_text + "\"";
 }
 
-bool ComponentProps::from_text(const ComponentExport &p_export, const String &p_text, Variant &r_value, String &r_what, String &r_fix) {
+bool ComponentProps::from_text(const ComponentExport &p_export, const String &p_text, Variant &r_value, String &r_what, String &r_fix, bool p_sandbox) {
 	const String t = p_text.strip_edges();
 	const String noun = describe_type(p_export);
 	if (p_export.is_variant) {
@@ -371,9 +371,16 @@ bool ComponentProps::from_text(const ComponentExport &p_export, const String &p_
 				r_fix = want_dictionary ? "Write JSON, such as {\"a\": 1}, or pass a real Dictionary with bind:attr.<name>." : "Write JSON, such as [1, 2, 3], or pass a real Array with bind:attr.<name>.";
 				return false;
 			}
-			return from_value(p_export, json->get_data(), r_value, r_what, r_fix);
+			return from_value(p_export, json->get_data(), r_value, r_what, r_fix, p_sandbox);
 		}
 		case Variant::OBJECT: {
+			if (p_sandbox) {
+				// Not through ResourceLoader and not gated: a .tres or .tscn carries a script that runs on load, and a path the page writes
+				// would skip the view's allowed_roots and file types (task 778). The game hands the object over with bind:attr.<name>.
+				r_what = vformat("%s cannot be %s from text in a sandboxed page, which may not load a resource by path.", quote(p_text), noun);
+				r_fix = "Pass the object from the model with bind:attr.<name>, or load it in the game's own script.";
+				return false;
+			}
 			if ((t.begins_with("res://") || t.begins_with("uid://")) && ResourceLoader::exists(t)) {
 				Ref<Resource> res = ResourceLoader::load(t);
 				if (res.is_valid()) {
@@ -445,7 +452,7 @@ static bool typed_array_for(const ComponentExport &p_export, const Array &p_sour
 	return true;
 }
 
-bool ComponentProps::from_value(const ComponentExport &p_export, const Variant &p_value, Variant &r_value, String &r_what, String &r_fix) {
+bool ComponentProps::from_value(const ComponentExport &p_export, const Variant &p_value, Variant &r_value, String &r_what, String &r_fix, bool p_sandbox) {
 	const Variant::Type have = p_value.get_type();
 	if (p_export.is_variant) {
 		r_value = p_value;
@@ -489,7 +496,7 @@ bool ComponentProps::from_value(const ComponentExport &p_export, const Variant &
 		return true;
 	}
 	if (have == Variant::STRING || have == Variant::STRING_NAME) {
-		return from_text(p_export, p_value, r_value, r_what, r_fix);
+		return from_text(p_export, p_value, r_value, r_what, r_fix, p_sandbox);
 	}
 	if (want == Variant::STRING) {
 		r_value = String(p_value);
@@ -497,7 +504,7 @@ bool ComponentProps::from_value(const ComponentExport &p_export, const Variant &
 	}
 	if (want == Variant::ARRAY && p_value.get_type() >= Variant::PACKED_BYTE_ARRAY && p_value.get_type() <= Variant::PACKED_VECTOR4_ARRAY) {
 		Array a = p_value;
-		return from_value(p_export, a, r_value, r_what, r_fix);
+		return from_value(p_export, a, r_value, r_what, r_fix, p_sandbox);
 	}
 	if (Variant::can_convert_strict(have, want)) {
 		Callable::CallError ce;

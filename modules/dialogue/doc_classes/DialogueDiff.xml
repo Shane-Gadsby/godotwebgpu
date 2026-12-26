@@ -22,15 +22,18 @@
 		new_line    the line in the new file (0 if it is gone)
 		old_text    the statement as it was written (empty if it is new)
 		new_text    the statement as it is written now (empty if it is gone)
-		context     where it sits: choice "I will." > if Quest.met_keeper
+		context     where it sits: choice "I will." &gt; if Quest.met_keeper
 		from_node   for a move to another node, the node it came from
-		details     an Array of Strings: text: "old" -> "new", condition: ..., [once] added, renamed from `x`...
+		details     an Array of Strings: text: "old" -&gt; "new", condition: ..., [once] added, renamed from `x`...
 		[/codeblock]
-		[codeblock]
+		[codeblocks]
+		[gdscript]
 		var diff := DialogueDiff.compare_with_git("res://dialogue/marra.talk")
 		print(DialogueDiff.to_text(diff))
-		[/codeblock]
+		[/gdscript]
+		[/codeblocks]
 		From the command line: [code]godot --headless --dialogue-diff old.talk new.talk[/code], or [code]godot --headless --path project --dialogue-diff --git[/code] for every changed or new [code].talk[/code] file against the last commit; add [code]--html[/code] for a page to attach to a review. The Dialogue editor has a Changes tab.
+		[b]Note:[/b] Only in the editor build: an export template does not have this class, to keep it out of a web game's download, and a script that names it does not run in an exported game.
 	</description>
 	<tutorials>
 	</tutorials>

@@ -30,6 +30,8 @@
 
 #include "html_element.h"
 #include "html_event.h"
+#include "html_mods.h"
+#include "html_mods_sandbox.h"
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
@@ -57,6 +59,9 @@ void HtmlView::_limits_changed() {
 
 void HtmlView::set_sandbox(bool p_sandbox) {
 	limits.sandbox = p_sandbox;
+	if (!p_sandbox) {
+		_drop_sheets(sandbox_sheets);
+	}
 	_limits_changed();
 }
 
@@ -84,7 +89,26 @@ bool HtmlView::sandbox_allows_call(const Variant &p_receiver, const StringName &
 				return true; // freed: the call fails by itself
 			}
 			if (Object::cast_to<HtmlEvent>(o) || Object::cast_to<HtmlElement>(o)) {
-				return true; // the page's own event and elements
+				// The page's own event and elements. What they take is checked: set_model(), call('set_model', ...) and set('model', ...)
+				// would otherwise aim a binding (which reads and writes properties) at any object a page can name.
+				for (int i = 0; i < p_argc; i++) {
+					String what;
+					if (!_sandbox_object_arg_ok(*p_args[i], 0, what)) {
+						r_reason = vformat("'%s' was given %s, which a sandboxed page may not pass to its elements: only elements and events, objects the game's scripts wrote, and the singletons the game lists in sandbox_allowed_calls.", String(p_method), what);
+						return false;
+					}
+				}
+				return true;
+			}
+			// A name starting with `_` is the script's own business: no page names one of its view's, component's or model's (task 937).
+			// (`call("_x")` is the same request on a model the game also lists as an autoload.)
+			if (o == p_instance || o == this || o == get_owner()) {
+				const bool indirect = (p_method == SNAME("call") || p_method == SNAME("callv") || p_method == SNAME("call_deferred")) && p_argc > 0 && p_args[0]->is_string() && p_args[0]->operator String().begins_with("_");
+				if (indirect || String(p_method).begins_with("_")) {
+					ModSandbox::note_refusal(o);
+					r_reason = vformat("'%s' is private: a sandboxed page may not call a method whose name starts with `_` (give the page a method with another name).", indirect ? p_args[0]->operator String() : String(p_method));
+					return false;
+				}
 			}
 			if (_sandbox_call_listed(o, p_method)) {
 				return true; // the game's own allow list (sandbox_allowed_calls)
@@ -103,6 +127,82 @@ bool HtmlView::sandbox_allows_call(const Variant &p_receiver, const StringName &
 		default:
 			return true; // a String, an Array, a Vector2: nothing in them reaches outside the page
 	}
+}
+
+// The functions of @GlobalScope a sandboxed page may not call. instance_from_id() finds any live object by its number, and the others
+// make objects from text or bytes (str_to_var('Object(Node, ...)') sets any property of any class, and can claim a resource cache
+// path so that a later load() returns the page's object); seed() and randomize() change the random numbers the game draws. The
+// rest (math, strings, print, bytes_to_var and var_to_bytes without objects) reach nothing outside the page.
+static bool sandbox_function_refused(const StringName &p_function) {
+	static const char *refused[] = { "instance_from_id", "str_to_var", "bytes_to_var_with_objects", "var_to_bytes_with_objects", "seed", "randomize" };
+	for (const char *name : refused) {
+		if (p_function == StringName(name)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool HtmlView::sandbox_allows_function(const StringName &p_function, String &r_reason) const {
+	if (!limits.sandbox || !sandbox_function_refused(p_function)) {
+		return true;
+	}
+	r_reason = vformat("a sandboxed page may not call %s(): it finds or makes objects, or changes what the game draws at random. Put what the page needs on its model.", String(p_function));
+	return false;
+}
+
+// An Object that went in as an argument: what a sandboxed page may hand on is its own, or the game's.
+bool HtmlView::_sandbox_object_arg_ok(const Variant &p_value, int p_depth, String &r_what) const {
+	switch (p_value.get_type()) {
+		case Variant::OBJECT: {
+			Object *o = p_value.get_validated_object();
+			if (!o || Object::cast_to<HtmlEvent>(o) || Object::cast_to<HtmlElement>(o) || o->get_script_instance() || _sandbox_object_listed(o)) {
+				return true;
+			}
+			r_what = vformat("a %s, an engine object with no script of the game's", o->get_class());
+			return false;
+		}
+		case Variant::ARRAY: {
+			if (p_depth >= 3) {
+				return true;
+			}
+			const Array a = p_value;
+			if (a.is_typed() && int(a.get_typed_builtin()) != int(Variant::OBJECT) && int(a.get_typed_builtin()) != int(Variant::NIL)) {
+				return true;
+			}
+			for (int i = 0; i < a.size(); i++) {
+				if (!_sandbox_object_arg_ok(a[i], p_depth + 1, r_what)) {
+					return false;
+				}
+			}
+			return true;
+		}
+		case Variant::DICTIONARY: {
+			if (p_depth >= 3) {
+				return true;
+			}
+			const Dictionary d = p_value;
+			for (const Variant &key : d.get_key_list()) {
+				if (!_sandbox_object_arg_ok(key, p_depth + 1, r_what) || !_sandbox_object_arg_ok(d[key], p_depth + 1, r_what)) {
+					return false;
+				}
+			}
+			return true;
+		}
+		default:
+			return true;
+	}
+}
+
+bool HtmlView::_sandbox_object_listed(Object *p_object) const {
+	for (const String &entry : limits.sandbox_allowed_calls) {
+		const int dot = entry.find_char('.');
+		Variant global;
+		if (ViewBindings::get_global(StringName(dot < 0 ? entry : entry.substr(0, dot)), global) && global.get_validated_object() == p_object) {
+			return true;
+		}
+	}
+	return false;
 }
 
 // An entry is "Name" (every method of the autoload or singleton Name) or "Name.method". The object is looked up now, so an autoload
@@ -315,6 +415,10 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 			break;
 		}
 		const String path = _resolve_sheet_path(rule.at().name.strip_edges(), sheet_data.source_path);
+		if (!limits.sandbox && HtmlMods::is_confined_path(path)) {
+			gate.warn_once("mod:" + path, vformat("HtmlView: @import '%s' belongs to a mod without the FULL policy, whose style sheets go only into a view with sandbox on.", path));
+			continue;
+		}
 		if (!gate.allows_path(path)) {
 			gate.warn_once("path:" + path, vformat("HtmlView: @import '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", path));
 			continue;
@@ -356,6 +460,12 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 	e.layer = p_layer;
 	e.import_rules = p_import_rules;
 	sheet_entries.push_back(e);
+	if (p_sheet->confine_tag != StringName()) {
+		for (uint32_t i = first_entry; i < sheet_entries.size(); i++) {
+			sheet_entries.write[i].confine_tag = p_sheet->confine_tag; // and what it @imports
+			sheet_entries.write[i].confine_tags = p_sheet->confine_tags;
+		}
+	}
 	if (seen_import && !declared.is_empty()) {
 		sheet_entries.write[first_entry].declare_layers.append_array(declared);
 	}
@@ -384,7 +494,7 @@ void HtmlView::_bind_limits_methods() {
 	BIND_LIMIT(update_budget_ms)
 #undef BIND_LIMIT
 	ClassDB::bind_method(D_METHOD("set_sandbox", "enabled"), &HtmlView::set_sandbox);
-	ClassDB::bind_method(D_METHOD("get_sandbox"), &HtmlView::get_sandbox);
+	ClassDB::bind_method(D_METHOD("is_sandbox"), &HtmlView::get_sandbox);
 	ClassDB::bind_method(D_METHOD("set_allowed_roots", "roots"), &HtmlView::set_allowed_roots);
 	ClassDB::bind_method(D_METHOD("get_allowed_roots"), &HtmlView::get_allowed_roots);
 	ClassDB::bind_method(D_METHOD("set_sandbox_file_types", "types"), &HtmlView::set_sandbox_file_types);
@@ -393,7 +503,7 @@ void HtmlView::_bind_limits_methods() {
 	ClassDB::bind_method(D_METHOD("get_sandbox_allowed_calls"), &HtmlView::get_sandbox_allowed_calls);
 	ClassDB::bind_method(D_METHOD("is_update_suspended"), &HtmlView::is_update_suspended);
 	ADD_GROUP("Sandbox", "");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "sandbox"), "set_sandbox", "get_sandbox");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "sandbox"), "set_sandbox", "is_sandbox");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "allowed_roots"), "set_allowed_roots", "get_allowed_roots");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "sandbox_file_types"), "set_sandbox_file_types", "get_sandbox_file_types");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "sandbox_allowed_calls"), "set_sandbox_allowed_calls", "get_sandbox_allowed_calls");

@@ -255,27 +255,6 @@ MotionStyle &ComputedStyle::motion_mut() {
 	return motion_box->style;
 }
 
-const RareStyle &rare_style_initial() {
-	static const RareStyle initial;
-	return initial;
-}
-
-const RareStyle &ComputedStyle::rare() const {
-	return rare_box.is_valid() ? rare_box->style : rare_style_initial();
-}
-
-RareStyle &ComputedStyle::rare_mut() {
-	if (rare_box.is_null()) {
-		rare_box.instantiate();
-	} else if (rare_box->get_reference_count() > 1) {
-		Ref<RareStyleBox> own;
-		own.instantiate();
-		own->style = rare_box->style;
-		rare_box = own;
-	}
-	return rare_box->style;
-}
-
 bool Length::operator==(const Length &p_other) const {
 	if (kind != p_other.kind || px != p_other.px || percent != p_other.percent) {
 		return false;

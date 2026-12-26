@@ -31,6 +31,7 @@
 #include "../style/css_values.h"
 #include "font_line_gap.h"
 #include "font_stats.h"
+#include "glyph_cache.h"
 #include "layout_internal.h"
 #include "layout_tree.h"
 #include "paragraph_cache.h"
@@ -494,7 +495,7 @@ Ref<Font> adapt_face(const FaceEntry &p_face, int p_weight, FontStyle p_style, f
 		fv->set_variation_opentype(coords);
 	}
 	if (p_style != FONT_STYLE_NORMAL && p_face.style == FONT_STYLE_NORMAL) {
-		fv->set_variation_transform(Transform2D(1.0f, 0.0f, 0.2f, 1.0f, 0.0f, 0.0f)); // Synthetic oblique.
+		fv->set_variation_transform(Transform2D(1.0f, 0.2f, 0.0f, 1.0f, 0.0f, 0.0f)); // Synthetic oblique: x grows with y, as in the default theme.
 	}
 	return fv;
 }
@@ -663,6 +664,7 @@ void FontResolver::clear_font_faces(bool p_release_twins) {
 		s.key_stale = true;
 	}
 	if (p_release_twins) {
+		GlyphCache::release_all(); // (writes the glyphs the twins made that the cache files do not have yet, while they are alive)
 		s.twins.clear();
 	} else {
 		// A twin owns the glyph pages (textures) that canvas items already drawn from it name by RID, and the views that drew them do not
@@ -1145,8 +1147,8 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 	if (p_style.font_stretch != 100.0f) {
 		fast_key = (fast_key ^ (uint64_t)(uint32_t)(p_style.font_stretch * 16.0f)) * 0x9E3779B97F4A7C15ull;
 	}
-	if (!p_style.font_variation_settings.is_empty()) {
-		fast_key = (fast_key ^ (uint64_t)p_style.font_variation_settings.hash()) * 0x9E3779B97F4A7C15ull;
+	if (!p_style.inherited_text().font_variation_settings.is_empty()) {
+		fast_key = (fast_key ^ (uint64_t)p_style.inherited_text().font_variation_settings.hash()) * 0x9E3779B97F4A7C15ull;
 	}
 	if (p_msdf) {
 		fast_key ^= 0x6D5DF00DCAFEBABEull;
@@ -1185,7 +1187,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 	for (int i = 0; i < p_style.font_family.size(); i++) {
 		key += p_style.font_family[i].to_lower() + ",";
 	}
-	key += "|" + itos(p_style.font_weight) + "|" + itos(p_style.font_style) + "|" + rtos(p_style.font_stretch) + "|" + p_style.font_variation_settings + "|" + normalise_language(p_style.lang);
+	key += "|" + itos(p_style.font_weight) + "|" + itos(p_style.font_style) + "|" + rtos(p_style.font_stretch) + "|" + p_style.inherited_text().font_variation_settings + "|" + normalise_language(p_style.lang);
 	if (p_msdf) {
 		key += "|msdf";
 	}
@@ -1198,7 +1200,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 
 	font_work_counters().chains_built.increment();
 	bool italic = p_style.font_style != FONT_STYLE_NORMAL;
-	const Dictionary variation = parse_variation_settings(p_style.font_variation_settings);
+	const Dictionary variation = parse_variation_settings(p_style.inherited_text().font_variation_settings);
 	LocalVector<Ref<Font>> chain;
 	const bool platform_fonts = OS::get_singleton() && OS::get_singleton()->has_feature("system_fonts");
 	const bool system_fonts = FontResolver::is_system_fonts_enabled();
@@ -1283,6 +1285,14 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 	Ref<FontVariation> wrapper;
 	wrapper.instantiate();
 	wrapper->set_base_font(chain[0]);
+	// The glyphs are asked for with the outermost variation's values: a FontVariation passes them straight to the font file, past what the face
+	// inside was given (synthetic bold and oblique, a variable font's axes, the face of a collection). So the wrapper has them too.
+	if (const Ref<FontVariation> face = chain[0]; face.is_valid()) {
+		wrapper->set_variation_opentype(face->get_variation_opentype());
+		wrapper->set_variation_face_index(face->get_variation_face_index());
+		wrapper->set_variation_embolden(face->get_variation_embolden());
+		wrapper->set_variation_transform(face->get_variation_transform());
+	}
 	TypedArray<Font> fallbacks;
 	for (uint32_t i = 1; i < chain.size(); i++) {
 		fallbacks.push_back(chain[i]);
@@ -1313,14 +1323,14 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
 	State &s = state(); // (settles the faces first: a put-off clear that turns out to matter empties the memo)
 	State::StyleMemo &memo = s.style_memo[(((uintptr_t)&p_style) >> 4) & (State::STYLE_MEMO_SIZE - 1)];
-	if (memo.style == &p_style && memo.font.is_valid() && memo.weight == p_style.font_weight && memo.font_style == p_style.font_style && memo.stretch == p_style.font_stretch && memo.family.size() == p_style.font_family.size() && memo.family.ptr() == p_style.font_family.ptr() && memo.lang == p_style.lang && memo.variation == p_style.font_variation_settings) {
+	if (memo.style == &p_style && memo.font.is_valid() && memo.weight == p_style.font_weight && memo.font_style == p_style.font_style && memo.stretch == p_style.font_stretch && memo.family.size() == p_style.font_family.size() && memo.family.ptr() == p_style.font_family.ptr() && memo.lang == p_style.lang && memo.variation == p_style.inherited_text().font_variation_settings) {
 		font_work_counters().chain_lookups.increment();
 		return memo.font;
 	}
 	Ref<Font> font = resolve_chain(p_style, false);
 	memo.style = &p_style;
 	memo.family = p_style.font_family;
-	memo.variation = p_style.font_variation_settings;
+	memo.variation = p_style.inherited_text().font_variation_settings;
 	memo.lang = p_style.lang;
 	memo.weight = p_style.font_weight;
 	memo.font_style = p_style.font_style;
@@ -1335,6 +1345,14 @@ static void pair_twin_rids(const Ref<Font> &p_bitmap, const Ref<Font> &p_msdf) {
 	State &s = state();
 	TypedArray<RID> a = p_bitmap->get_rids();
 	TypedArray<RID> b = p_msdf->get_rids();
+	// The MSDF glyphs an earlier run made are put back before the chain draws (task 799); a count compare when nothing is new.
+	if (GlyphCache::is_enabled()) {
+		for (const KeyValue<uint64_t, Ref<Font>> &kv : s.twins) {
+			if (Ref<FontFile> ff = kv.value; ff.is_valid()) {
+				GlyphCache::attach(ff);
+			}
+		}
+	}
 	if (a.size() != b.size()) {
 		return;
 	}

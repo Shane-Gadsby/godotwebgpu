@@ -10,6 +10,7 @@ USE_RGBA_SHADOWS = false
 USE_NINEPATCH = false
 USE_PRIMITIVE = false
 USE_ATTRIBUTES = false
+USE_POLYGON_UNIFORMS = false
 USE_INSTANCING = false
 USE_AMBIENT_OCCLUSION = false
 USE_CONTACT_SHADOWS = false
@@ -41,6 +42,19 @@ layout(location = 6) in highp vec4 custom0_attrib;
 layout(location = 7) in highp vec4 custom1_attrib;
 #endif
 
+#ifdef USE_POLYGON_UNIFORMS
+// A polygon is one draw, so its draw data is two uniform arrays rather than eight constant attributes (the first 48 and
+// the last 32 bytes of `InstanceData`). The polygon's own attributes stay attributes.
+uniform highp vec4 polygon_data_f[3];
+uniform highp uvec4 polygon_data_u[2];
+
+#define attrib_A polygon_data_f[0]
+#define attrib_B polygon_data_f[1]
+#define attrib_C polygon_data_f[2]
+#define attrib_D vec4(0.0) // The ninepatch margins.
+#define attrib_G polygon_data_u[0]
+#define attrib_H polygon_data_u[1]
+#else
 layout(location = 8) in highp vec4 attrib_A;
 layout(location = 9) in highp vec4 attrib_B;
 layout(location = 10) in highp vec4 attrib_C;
@@ -53,6 +67,7 @@ layout(location = 13) in highp vec4 attrib_F;
 #endif
 layout(location = 14) in highp uvec4 attrib_G;
 layout(location = 15) in highp uvec4 attrib_H;
+#endif // USE_POLYGON_UNIFORMS
 
 #define read_draw_data_world_x attrib_A.xy
 #define read_draw_data_world_y attrib_A.zw

@@ -103,11 +103,31 @@ struct DesignerPlan {
 	String text_after(const String &p_file, const String &p_original) const;
 };
 
+// What a file dragged from the FileSystem dock onto the page becomes: an <img>, a component's element, or a <link> to a style sheet.
+struct DesignerFileDrop {
+	enum Kind {
+		NONE, // Nothing the page can use.
+		IMAGE,
+		COMPONENT,
+		STYLESHEET,
+	};
+	Kind kind = NONE;
+	String markup; // The element to insert.
+	String label; // For the undo step and the status line: "image icon.svg".
+	String href; // A style sheet: the path its <link> writes, relative to the page.
+};
+
 class DesignerPatch {
 public:
 	// The patches for the properties of each element. p_text reads the files (an open unsaved buffer, else the disk) and holds the
 	// page's own text under p_page.html_file.
 	static DesignerPlan plan(const DesignerPage &p_page, const Vector<DesignerEdit> &p_edits, const StyleTextSource &p_text);
+
+	// Like plan, but an element with no id and no class whose properties would land in its style attribute is given a class first, and the
+	// rule goes into the page's sheet: a layout preset is a few properties, and a pile of inline styles is what people avoid writing. The class
+	// is "<tag>-<n>", the lowest n no class of the page or its sheets uses. r_classes gets (ordinal, class) for each one added. The class
+	// attributes are part of the page's write. When the page has no sheet nothing is named and the style attribute is used, as plan does.
+	static DesignerPlan plan_named(const DesignerPage &p_page, const Vector<DesignerEdit> &p_edits, const StyleTextSource &p_text, Vector<String> *r_classes = nullptr);
 
 	// Where one property of one element would go, without writing anything: the Design tab shows it before a drag ends.
 	static DesignerPlacement preview_placement(const DesignerPage &p_page, const DesignerElement &p_element, const String &p_property, const StyleTextSource &p_text);
@@ -123,6 +143,11 @@ public:
 	static Vector<SourceEdit> move(const String &p_html, const HtmlSourceTree &p_tree, const Vector<int> &p_nodes, int p_parent, int p_before, String *r_error = nullptr);
 	// Inserts a copy of each of p_nodes (their markup as written) as a child of p_parent before p_before, in document order, as one patch.
 	static Vector<SourceEdit> copy(const String &p_html, const HtmlSourceTree &p_tree, const Vector<int> &p_nodes, int p_parent, int p_before, String *r_error = nullptr);
+	// The markup of each of p_nodes as written (outermost ones only, in document order, the first line's indent taken off the rest): what Copy
+	// and Cut put on the clipboard. The text is cut out of the page, never rebuilt from the tree.
+	static Vector<String> extract(const String &p_html, const HtmlSourceTree &p_tree, const Vector<int> &p_nodes, String *r_error = nullptr);
+	// Inserts each of p_markups (as extract gives them, or as typed) as a child of p_parent before p_before, in order, as one patch.
+	static Vector<SourceEdit> paste(const String &p_html, const HtmlSourceTree &p_tree, const Vector<String> &p_markups, int p_parent, int p_before, String *r_error = nullptr);
 	// Copies p_nodes in place (each copy right after the last of them, in document order, so they all share a parent) and writes each
 	// copy's properties into its own style attribute: the original stays as it is. p_properties holds each node's (a node without an
 	// entry is copied as it is). Returns the page's text after the copy, and the offsets of the copies' start tags in it. Empty text and
@@ -132,6 +157,9 @@ public:
 	static Vector<int> inserted_offsets(const Vector<SourceEdit> &p_edits);
 	// Removes each of p_nodes, as one patch.
 	static Vector<SourceEdit> remove(const String &p_html, const HtmlSourceTree &p_tree, const Vector<int> &p_nodes, String *r_error = nullptr);
+	// What p_file (a res:// path) becomes on the page at p_page. p_component_tag and p_component_props say which component the file is
+	// (the project index knows), empty for a file that is none. Kind NONE for a file the page cannot use.
+	static DesignerFileDrop file_drop(const String &p_file, const String &p_page, const String &p_component_tag = String(), const Vector<String> &p_component_props = Vector<String>());
 	// Whether an element can have children dropped into it (not a void or a text-only one).
 	static bool can_contain(const String &p_tag);
 };

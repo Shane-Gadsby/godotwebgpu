@@ -61,7 +61,7 @@ func _run() -> void:
 			failed += 1
 			continue
 		var view: Control = ClassDB.instantiate("HtmlView")
-		view.set("content_minimum_size", false)
+		view.set("fit_content", false)
 		root.add_child(view)
 		view.position = Vector2.ZERO
 		view.size = Vector2(SIZE)

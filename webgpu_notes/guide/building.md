@@ -76,6 +76,11 @@ shader toolchain, not the same module options: a game exported with a slim templ
   text scale and colour vision share its file), and the UA sheet, the style, layout and paint code are what every page runs: leaving them out
   needs edits in `view/html_view.h` and stubs behind each, which a later task can do if 0.05 MB more is worth it.
 
+`html_ui_release_devtools=yes` is the opposite case, **off by default**: it adds the game's half of DevTools (and the link to the editor) to a
+`template_release`, which the export option `html_ui/devtools/enable_in_release` needs. It costs 483,886 bytes of wasm (164,997 zipped) in the web
+template (board task 938). `build-linux.sh` does not pass it, so build such a template by hand. The `cdp_devtools` parts `link_test` and
+`web_link_test` need templates built with it, and skip without.
+
 ## `wgsl_convert_cli`
 
 `bin/wgsl_convert_cli` (the standalone host tool that does build-time SPIR-V→WGSL precompilation (our passes + SPIRV-Cross's WGSL backend)) is a **separate native build**, independent of Emscripten and of the two builds above:

@@ -72,7 +72,7 @@ MediaHost::~MediaHost() {
 
 String MediaHost::_resolve(const String &p_src) const {
 	const String src = p_src.strip_edges();
-	if (src.is_empty() || src.begins_with("data:") || src.begins_with("http:") || src.begins_with("https:") || src.begins_with("blob:")) {
+	if (src.is_empty() || src.begins_with("data:") || HtmlUI::is_web_address(src) || src.begins_with("blob:")) {
 		return String();
 	}
 	String path = src;

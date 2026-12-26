@@ -62,6 +62,11 @@ class RenderingServerDefault : public RenderingServer {
 	};
 
 	static int changes;
+	// Frames still drawn after the last change: what a draw starts is often finished by the next ones (a visibility
+	// notifier's exit is one).
+	static constexpr int SETTLE_FRAMES = 4;
+	int settle_frames = SETTLE_FRAMES;
+	bool physics_interpolation_enabled = false;
 	RID test_cube;
 
 	List<Callable> frame_drawn_callbacks;
@@ -74,6 +79,7 @@ class RenderingServerDefault : public RenderingServer {
 	};
 	LocalVector<TextureReadback> texture_readbacks;
 	void _texture_2d_get_async(RID p_texture, const Callable &p_callback);
+	void _process_texture_readbacks();
 
 	static void _changes_changed() {}
 
@@ -101,6 +107,9 @@ class RenderingServerDefault : public RenderingServer {
 	void _thread_loop();
 
 	void _draw(bool p_swap_buffers, double frame_step);
+	void _push_draw(bool p_swap_buffers, double p_frame_step);
+	void _advance_time(double p_frame_step);
+	bool _must_draw() const;
 	void _tick();
 	void _pre_draw(bool p_will_draw);
 	void _run_post_draw_steps();
@@ -1317,6 +1326,7 @@ public:
 	FUNC2(canvas_light_set_shadow_color, RID, const Color &)
 	FUNC2(canvas_light_set_shadow_smooth, RID, float)
 	FUNC3(canvas_light_set_shadow_source, RID, float, float)
+	FUNC2(canvas_light_set_gi_contribute, RID, bool)
 
 	FUNC2(canvas_light_set_interpolated, RID, bool)
 	FUNC1(canvas_light_reset_physics_interpolation, RID)
@@ -1327,6 +1337,7 @@ public:
 	FUNC2(canvas_light_occluder_set_enabled, RID, bool)
 	FUNC2(canvas_light_occluder_set_polygon, RID, RID)
 	FUNC2(canvas_light_occluder_set_as_sdf_collision, RID, bool)
+	FUNC2(canvas_light_occluder_set_gi_color, RID, const Color &)
 	FUNC2(canvas_light_occluder_set_transform, RID, const Transform2D &)
 	FUNC2(canvas_light_occluder_set_light_mask, RID, int)
 
@@ -1423,6 +1434,7 @@ public:
 	virtual void sync() override;
 	virtual void sync_previous_draw() override;
 	virtual bool has_changed() const override;
+	virtual bool draw_if_changed(bool p_present, double p_frame_step) override;
 	virtual void init() override;
 	virtual void finish() override;
 	virtual void tick() override;

@@ -265,6 +265,15 @@ struct Node {
 	// A text node a component's template made: markup the author wrote, so a `{{ }}` in it is an interpolation (binding scans text
 	// nodes that were parsed, which have a source span, or came from a row or a template).
 	bool from_template = false;
+	// A text node the parser made, whose text no script has written since (what has a span, but kept when the spans are not:
+	// Dom::set_keep_source_spans()). A `{{ }}` in it is an interpolation.
+	bool from_markup = false;
+	// Markup a mod wrote that is not on the mod's own page (task 823): it is never bound (`bind:`, `{{ }}`), its `on:` attributes
+	// never run, and it cannot act on the rest of the page (a label's `for`, `popovertarget`, a form). A copy of it is inert too.
+	bool inert = false;
+	// The host of a confined mod's component on a page that is not the mod's (task 829): what it paints and hit tests stays inside
+	// its box, and a query from outside does not go into it. Its content is `inert`.
+	bool mod_box = false;
 	bool special_paint = false; // The tag is one the display list paints in its own way (a form control, a picture, a video, a label): set with the tag, so the cull test is one bit and not 19 name compares
 
 	// Everything of four bytes, together after the flags (the order of this struct is its size: task 693).
@@ -364,6 +373,7 @@ private:
 	// (begin, end); an element's goes on with the end of its start tag (which begins where the element does), the count of attribute entries n,
 	// and 4 ints for each: the attribute's span and its value's, in the order of Node::attributes. source_slot[id] is the record's place in the pool plus one, 0 for none.
 	// A record that moved or went leaves a hole, which source_garbage counts: _source_compact() closes them.
+	bool keep_source_spans = true; // set_keep_source_spans()
 	LocalVector<uint32_t> source_slot;
 	LocalVector<int32_t> source_pool;
 	uint32_t source_garbage = 0;
@@ -380,6 +390,8 @@ private:
 	LocalVector<NodeId> free_list;
 	LocalVector<NodeId> destroyed_elements; // for the style engine to forget, because their slots are given to new nodes at once (take_destroyed_elements())
 	LocalVector<int32_t> released_styles; // the style slots of destroyed nodes, for the style engine to let go of (take_released_styles())
+	NodeId _first_element_by_id(const StringName &p_id) const; // the first in tree order, whoever wrote it
+	NodeId _element_by_id_of(const StringName &p_id, bool p_inert, NodeId p_else) const;
 	// Every element of the document that has an id, by id. Built by the first get_element_by_id() and kept up to date by an insert, a
 	// removal and a change of id after that, so the next question does not walk the page again. `first` is the one in tree order (known
 	// at once when the id is on one element, worked out by one walk when several have it and the set changed, INVALID_NODE until then).
@@ -560,6 +572,10 @@ public:
 	// of each value, id and classes; text keeps its text and span; comments are left out; nodes stop coming when the page is full. r_pairs gets
 	// (source, copy) for each element, in document order. The copy is marked dirty by whoever puts it in a tree, as any new subtree is.
 	NodeId clone_subtree(NodeId p_source, LocalVector<NodeId> &r_pairs);
+	// Inert markup (Node::inert) may act only on other inert markup: true when p_to is not.
+	// Set with the first Node::mod_box: the style engine looks for a confined mod's picker only then (task 924).
+	bool has_mod_boxes = false;
+	bool reaches_out(NodeId p_from, NodeId p_to) const { return p_from != INVALID_NODE && p_to != INVALID_NODE && get(p_from).inert && !get(p_to).inert; }
 	NodeId create_text(const String &p_text);
 	NodeId create_comment(const String &p_text);
 	// Makes a part of p_host (see Node::internal) and appends it after the host's children.
@@ -631,6 +647,15 @@ public:
 	// again once its text or an attribute's value is changed. An element's span runs from its start tag through its end tag; the span of an
 	// attribute is `name="value"`, and its value's span is the value between the quotes (invalid for a bare attribute). An element's start tag
 	// begins where the element does (set_span() and set_start_tag_span() refuse a different begin once the other is set).
+	// Off (html_ui/debug/keep_source_spans, for a game that never opens a tool): the setters below keep nothing and every span
+	// reads as invalid. Node::from_markup is kept all the same.
+	void set_keep_source_spans(bool p_keep) {
+		keep_source_spans = p_keep;
+		if (!p_keep) {
+			_source_clear();
+		}
+	}
+	bool is_keeping_source_spans() const { return keep_source_spans; }
 	SourceSpan get_span(NodeId p_node) const;
 	SourceSpan get_start_tag_span(NodeId p_node) const;
 	SourceSpan get_attribute_span(NodeId p_node, uint32_t p_index) const;
@@ -685,7 +710,13 @@ public:
 	void set_view_transition(bool p_active, const Vector<String> &p_types);
 	const Vector<String> &get_view_transition_types() const { return view_transition_types; }
 
+	// The first element with the id that is no confined mod's (Node::inert), else the first of the mod's.
 	NodeId get_element_by_id(const StringName &p_id) const;
+	// The same without the mods': what the game's own code asks for.
+	NodeId get_game_element_by_id(const StringName &p_id) const;
+	// What p_from's `for`, `popovertarget`, `aria-controls`... names: the game's own never reaches into a mod's markup, and a
+	// mod's prefers its own (task 829).
+	NodeId get_referenced_element(NodeId p_from, const StringName &p_id) const;
 	// 1-based position of an element among its siblings that are elements, counted from the start and from the end.
 	void get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int32_t &r_from_end) const;
 	// The same among the element siblings that have the node's tag and are not parts of a control. For an element that is not itself a

@@ -31,6 +31,7 @@
 #pragma once
 
 #include "display_list.h"
+#include "paint_rebuild.h"
 #include "text_rendering.h"
 
 #include "core/templates/hash_map.h"
@@ -190,6 +191,18 @@ struct PaintCache {
 	bool test_exact_env_only = false; // tests only: keep a chunk only for the exact environment it was built in, as before task 712
 	bool test_viewport_epoch = false; // tests only: a resize builds the whole list again, as before task 687
 	bool test_no_patch = false; // tests only: paint a chunk again whole for a change to some of its boxes or to its scroll offset, as before task 713
+	uint8_t last_rebuild = PAINT_REBUILD_NONE; // why the last build started over (PaintRebuildReason); NONE: it patched the last list
+	// Builds since the view was made, by PaintRebuildReason: [NONE] patched the last list, the others started over for that reason (task 620).
+	// Sized by the first build, so a view that never builds holds nothing.
+	Vector<uint32_t> rebuild_counts;
+	void count_rebuild(PaintRebuildReason p_reason) {
+		last_rebuild = p_reason;
+		if (rebuild_counts.is_empty()) {
+			rebuild_counts.resize(PAINT_REBUILD_COUNT);
+			rebuild_counts.fill(0);
+		}
+		rebuild_counts.write[p_reason]++;
+	}
 	// What the last build showed of the typewriter, the text effects, find and a touch selection in each text box (a signature of it), and the
 	// boxes it isolated for a blending descendant: the next build paints again the boxes whose answer is not the same (task 622).
 	HashMap<BoxId, uint64_t> prev_fx_sig;

@@ -98,6 +98,8 @@ struct Rig {
 		barks->disconnect("bark_finished", callable_mp(heard, &Heard::on_finished));
 		barks->disconnect("bark_blocked", callable_mp(heard, &Heard::on_blocked));
 		memdelete(heard);
+		// Its runner is a node: left behind, it shows in Node.print_orphan_nodes() of later tests (task 811).
+		barks->release_runner();
 	}
 	Dictionary facts() const {
 		return Dictionary({ { "Clock", clock_bag }, { "Weather", weather } });
@@ -437,7 +439,10 @@ TEST_CASE("[Dialogue][Barks] a bark shows for a while, a higher one interrupts i
 	CHECK(String(rig.barks->bark(g, "nag")["reason"]) == "busy"); // and a lower one cannot cut it off
 
 	// It ends by itself after about a second and a bit more for the length of the line.
-	CHECK(g->get_bark_duration(g->get_current_bark()) > 1.2);
+	CHECK(g->get_bark_duration(g->get_current_bark()) > 1200);
+	g->set_bubble_time(2500); // bubble_time is milliseconds, like every fork time
+	CHECK(g->get_bark_duration(g->get_current_bark()) == 2500);
+	g->set_bubble_time(0);
 	rig.barks->tick(3.0);
 	CHECK_FALSE(g->is_barking());
 	CHECK(rig.heard->finished.has("i-0004"));

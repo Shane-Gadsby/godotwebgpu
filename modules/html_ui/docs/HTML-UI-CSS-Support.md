@@ -82,7 +82,7 @@ fixed width, such as a table, which Chrome does through `text-align: -webkit-cen
 | State | `:hover`, `:active`, `:focus`, `:focus-visible`, `:focus-within`, `:checked`, `:disabled`, `:enabled`, `:target`, `:link`, `:any-link`, `:placeholder-shown`, `:modal`, `:open`, `:popover-open`, `:indeterminate`, `:default` |
 | Forms | `:required`, `:optional`, `:read-only`, `:read-write`, `:valid`, `:invalid`, `:user-valid`, `:user-invalid`, `:in-range`, `:out-of-range` |
 | Language | `:lang()`, `:dir()` |
-| Pseudo-elements | `::before`, `::after`, `::first-line`, `::first-letter`, `::placeholder`, `::selection`, `::search-text`, `::marker`, `::backdrop`, the scrollbar parts `::-webkit-scrollbar`, `-thumb`, `-track`, `-button` and `-corner`, the view transition pseudo-elements (`::view-transition-group()` and the rest), and the parts of form controls (below) |
+| Pseudo-elements | `::before`, `::after`, `::first-line`, `::first-letter`, `::placeholder`, `::selection`, `::search-text`, `::marker`, `::backdrop`, `::details-content`, `::-webkit-details-marker` (valid and matching nothing, as in Chrome 159), the scrollbar parts `::-webkit-scrollbar`, `-thumb`, `-track`, `-button` and `-corner`, the view transition pseudo-elements (`::view-transition-group()` and the rest), and the parts of form controls (below) |
 | Nesting | CSS nesting with `&`: `.btn { &:hover { ... } }` |
 | Components | `:host` and `:host()` inside a component's own `<style>` (see [Scripting](HTML-UI-Scripting#components)) |
 | Godot | `:-godot-gamepad`, `:-godot-device()`, `:-godot-inert`, `:-godot-dragging`, `:-godot-drop-target`, `:-godot-holding`, `:-godot-dark`; the full list, with the form-control parts, comes from `godot --headless --path <project> --html-ui-web-types -` |
@@ -107,6 +107,12 @@ does not have are listed under [Not supported](#not-supported).
 (`visible`, `hidden`, `clip`, `scroll`, `auto`), `visibility`, `opacity`, `vertical-align`, `object-fit`,
 `object-position`, `contain`, `content-visibility` (`auto` skips the layout and paint of what is off screen), and
 `contain-intrinsic-size`.
+
+`width`, `height`, `min-*` and `max-*` (and the logical `inline-size` and `block-size` forms) take `stretch`, and its old spelling `-webkit-fill-available`, which makes the
+margin box fill the containing block: `max-block-size: stretch` caps a panel at the height of its container. For an absolutely positioned box the insets come off too,
+and a block in normal flow counts a top or bottom margin only where it cannot collapse with its parent's, as Chrome does. Where the container has no definite height, `stretch`
+on `height` is `auto` and on `max-height` is `none`. `clip: rect(top, right, bottom, left)` clips an absolutely positioned box and its content to the rectangle (each edge a
+length or `auto`, measured from the border box's corner), which is how a "visually hidden" utility hides text that a screen reader still reads. On any other box it has no effect.
 
 Percentages, `auto` margins (centring), negative margins and margin collapsing work as in Chrome. Sticky boxes stick to
 their nearest scroll container, or to the view.
@@ -149,7 +155,8 @@ Anchor positioning: `anchor-name`, `anchor-scope`, `position-anchor`, `position-
 - Borders: `border` and every side, width, style and colour, `border-radius` (and each corner, elliptical radii too).
   `border-image` and its longhands (a nine-slice from a picture or a gradient), which is what a Godot `StyleBoxTexture`
   becomes.
-- `outline`, `outline-offset`.
+- `outline`, `outline-offset`. `outline: 5px auto -webkit-focus-ring-color` (a reset or daisyUI writes it) is taken: `auto` draws a solid ring and `-webkit-focus-ring-color` is Chrome's colour for it (`rgb(16, 16, 16)`, `rgb(238, 238, 238)` under `color-scheme: dark`).
+- `will-change`: as far as it shows in a browser. A list that names `opacity`, `transform`, `translate`, `rotate`, `scale`, `filter`, `backdrop-filter`, `perspective`, `mask`, `clip-path`, `mix-blend-mode`, `isolation`, `contain`, `position` or `transform-style` makes the element a stacking context, and the ones that make a transform, filter, perspective or containment also make it the containing block of its absolute and fixed descendants, the same as Chrome. There is no layer to prepare, so nothing else changes.
 - Shadows: `box-shadow` (outer and inset, several), `text-shadow`.
 - Effects: `filter` (`blur()`, `brightness()`, `contrast()`, `drop-shadow()`, `grayscale()`, `hue-rotate()`, `invert()`,
   `opacity()`, `saturate()`, `sepia()`), `backdrop-filter`, `mix-blend-mode`, `isolation`, `clip-path` (`inset()`,
@@ -369,6 +376,8 @@ where the focus goes, so a grid navigates as a grid.
 | `-godot-sound-hover`, `-press`, `-focus`, `-open`, `-close`, `-change`, `-drag`, `-drop`, `-error`, `-type`, `-godot-sound-volume`, `-godot-sound-pitch` | Cues of an `HtmlSoundTheme` |
 | `-godot-haptic` | Rumble on activation by a gamepad: a preset (`tick`, `light`, `medium`, `heavy`, `rumble`) |
 | `-godot-stylebox`, `-godot-material`, `-godot-material-margin`, `-godot-shader-params`, `shader()` | Engine art: a `StyleBox` or a material as an element's look, and a `.gdshader` as a background, mask or border image |
+| `-godot-effect` | `glow(<radius> <colour>)`, `dissolve(<n>)`, `shine(<n>)`, `colorize(<n>)`, `crt(<n>)`: a built-in shader on the element and what is inside it, on the `-godot-material` layer; a shorthand for `-godot-material`, `-godot-shader-params` and `-godot-material-margin`, so the numbers and the colour animate |
+| `-godot-outline` | `<width> <colour>`: a ring round the glyphs of the text and the raster pictures of the element and what is inside it, drawn in one pass with no filter group; inherited, and the width and the colour animate |
 | `-godot-edge-color` | A 1 px ring on the border box edge, under the content (the built-in form controls use it) |
 | `-godot-text-rendering` | Bitmap or MSDF glyphs (below) |
 | `--theme-<Type>-<item>` | Reads an item of the project's Godot `Theme` (`Theme.stylesheet` goes the other way) |
@@ -415,12 +424,10 @@ A declaration, rule or selector with one of these is dropped, `get_css_warnings(
 | Missing | Instead |
 | --- | --- |
 | `zoom` | Scale with `transform`. |
-| `all: unset` | Reset properties by name. |
-| `will-change` | Nothing: the engine decides. |
 | `text-box-trim`, `text-box-edge`, `initial-letter`, `text-autospace`, `hanging-punctuation`, `text-justify`, `font-synthesis`, `font-optical-sizing`, `font-size-adjust`, `font-palette` | Use another font or adjust the line height. |
 | `corner-shape` | Use `border-radius` or `clip-path`. |
 | `shape-outside`, `shape-margin` | Text does not wrap around a shape. |
-| `text-rendering`, `clip`, `empty-cells`, `image-orientation`, `font-variant-alternates`, `font-variant-emoji`, `print-color-adjust`, `scroll-initial-target`, `overlay`, `text-size-adjust`, `-webkit-font-smoothing`, `-webkit-tap-highlight-color`, `-webkit-overflow-scrolling` | Nothing: the engine decides, or the property is for a browser feature this engine does not have. |
+| `text-rendering` (silently, like `-webkit-font-smoothing`), `empty-cells`, `image-orientation`, `font-variant-alternates`, `font-variant-emoji`, `print-color-adjust`, `scroll-initial-target`, `overlay`, `text-size-adjust`, `-webkit-font-smoothing`, `-webkit-tap-highlight-color`, `-webkit-overflow-scrolling` | Nothing: the engine decides, or the property is for a browser feature this engine does not have. |
 | SVG-only properties (`flood-color`, `lighting-color`, `stop-color`, `dominant-baseline`, `text-anchor`, ...) | They are not CSS properties of an HTML page. An inline `<svg>` is drawn with its own attributes. |
 | `height: stretch`, `width: stretch` | Use a flex or grid layout. |
 | `if()`, `random()` | Pass the value as a custom property. |
@@ -431,8 +438,8 @@ A declaration, rule or selector with one of these is dropped, `get_css_warnings(
 | `@container style()` and `scroll-state()` queries, `container-type: scroll-state` | Use a script and a class. (Size queries work.) |
 | `display: masonry`, `inset-area` | `grid-template-rows: masonry` (or `display: grid-lanes`), and `position-area`. |
 | `scroll-marker-group`, `reading-flow`, `overflow-clip-margin`, `animation-composition`, `view-transition-class`, `transform-box`, `margin-trim` | Not available. |
-| `::part()`, `::slotted()`, `::details-content`, `:state()`, `:autofill`, `:fullscreen`, `:picture-in-picture`, the media-state pseudo-classes (`:muted`, `:seeking`, ...), `:defined`, `:nth-col()`, `text-decoration-skip-ink` | Not available. |
-| `:visited` | Accepted and never matches. |
+| `::part()`, `::slotted()`, `:state()`, `:fullscreen`, `:picture-in-picture`, the media-state pseudo-classes (`:muted`, `:seeking`, ...), `:defined`, `:nth-col()`, `text-decoration-skip-ink` | Not available. |
+| `:visited`, `:autofill`, `:host` in a page | Accepted and never match. |
 | `text-stroke` without the prefix | `-webkit-text-stroke`, which works. |
 | The line of a `text-decoration` under `<sup>` and `<sub>` inside | It moves up or down with their text. Chrome keeps it level. |
 | `@namespace`, `@page`, `@font-feature-values`, `@font-palette-values`, `@custom-media`, `@function` | Not available. A `prefers-reduced-sound` media feature does not exist either: use `-godot-prefers-reduced-sound`. |

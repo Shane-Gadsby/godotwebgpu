@@ -355,10 +355,13 @@ def configure(env: "SConsEnvironment"):
 
     if env["opengl3"]:
         env.AppendUnique(CPPDEFINES=["GLES3_ENABLED"])
-        # This setting just makes WebGL 2 APIs available, it does NOT disable WebGL 1.
-        env.Append(LINKFLAGS=["-sMAX_WEBGL_VERSION=2"])
-        # Allow use to take control of swapping WebGL buffers.
-        env.Append(LINKFLAGS=["-sOFFSCREEN_FRAMEBUFFER=1"])
+        # WebGL 2 only: the engine asks for nothing else, and the minimum drops the WebGL 1 copies of the upload and
+        # uniform wrappers from the glue, their per-call version test and their small temporary arrays.
+        env.Append(LINKFLAGS=["-sMIN_WEBGL_VERSION=2", "-sMAX_WEBGL_VERSION=2", "-sGL_POOL_TEMP_BUFFERS=0"])
+        if env["threads"]:
+            # Allow use to take control of swapping WebGL buffers. Without threads the browser presents the canvas
+            # itself, which saves the two full-canvas copies this costs every frame.
+            env.Append(LINKFLAGS=["-sOFFSCREEN_FRAMEBUFFER=1"])
         # Disables the use of *glGetProcAddress() which is inefficient.
         # See https://emscripten.org/docs/tools_reference/settings_reference.html#gl-enable-get-proc-address
         env.Append(LINKFLAGS=["-sGL_ENABLE_GET_PROC_ADDRESS=0"])

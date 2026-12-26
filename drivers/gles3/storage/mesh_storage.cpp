@@ -56,8 +56,14 @@ MeshStorage::MeshStorage() {
 }
 
 MeshStorage::~MeshStorage() {
+	if (multi_draw_arena != nullptr) {
+		memdelete(multi_draw_arena);
+	}
 	singleton = nullptr;
 	skeleton_shader.shader.version_free(skeleton_shader.shader_version);
+	if (blend_weight_texture != 0) {
+		glDeleteTextures(1, &blend_weight_texture);
+	}
 }
 
 /* MESH API */
@@ -352,74 +358,29 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0); // unbind
 	}
 
+	// Static, indexed triangle surfaces can be drawn many at a time from shared buffers.
+	if (GLES3::Config::get_singleton()->multi_draw_supported && s->primitive == RSE::PRIMITIVE_TRIANGLES && new_surface.index_count && new_surface.skin_data.is_empty() && mesh->blend_shape_count == 0 && !(new_surface.format & (RSE::ARRAY_FLAG_USE_DYNAMIC_UPDATE | RSE::ARRAY_FLAG_USE_2D_VERTICES)) && new_surface.vertex_count > 0 && new_surface.vertex_count <= MultiDrawArena::MAX_SURFACE_VERTICES && new_surface.index_count <= MultiDrawArena::MAX_SURFACE_INDICES) {
+		if (multi_draw_arena == nullptr) {
+			multi_draw_arena = memnew(MultiDrawArena);
+		}
+		s->multi_draw = memnew(MultiDrawArena::Entry);
+		s->multi_draw->stream = (new_surface.format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) ? MultiDrawArena::STREAM_COMPRESSED : MultiDrawArena::STREAM_FLOAT;
+		s->multi_draw->vertex_count = new_surface.vertex_count;
+		s->multi_draw->index_16 = new_surface.vertex_count <= 65536;
+		s->multi_draw->cpu_indices.push_back(new_surface.index_data);
+		for (int i = 0; i < new_surface.lods.size(); i++) {
+			s->multi_draw->cpu_indices.push_back(new_surface.lods[i].index_data);
+		}
+	}
+
 	s->aabb = new_surface.aabb;
 	s->bone_aabbs = new_surface.bone_aabbs; //only really useful for returning them.
 	s->mesh_to_skeleton_xform = p_surface.mesh_to_skeleton_xform;
 
 	s->uv_scale = new_surface.uv_scale;
 
-	if (new_surface.skin_data.size() || mesh->blend_shape_count > 0) {
-		// Size must match the size of the vertex array.
-		int size = new_surface.vertex_data.size();
-		int vertex_size = 0;
-		int position_stride = 0;
-		int normal_tangent_stride = 0;
-		int normal_offset = 0;
-		int tangent_offset = 0;
-		if ((new_surface.format & (1ULL << RSE::ARRAY_VERTEX))) {
-			if (new_surface.format & RSE::ARRAY_FLAG_USE_2D_VERTICES) {
-				vertex_size = 2;
-				position_stride = sizeof(float) * vertex_size;
-			} else {
-				if (new_surface.format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
-					vertex_size = 4;
-					position_stride = sizeof(uint16_t) * vertex_size;
-				} else {
-					vertex_size = 3;
-					position_stride = sizeof(float) * vertex_size;
-				}
-			}
-		}
-		if ((new_surface.format & (1ULL << RSE::ARRAY_NORMAL))) {
-			normal_offset = position_stride * s->vertex_count;
-			normal_tangent_stride += sizeof(uint16_t) * 2;
-		}
-		if ((new_surface.format & (1ULL << RSE::ARRAY_TANGENT))) {
-			tangent_offset = normal_offset + normal_tangent_stride;
-			normal_tangent_stride += sizeof(uint16_t) * 2;
-		}
-
-		if (mesh->blend_shape_count > 0) {
-			// Blend shapes are passed as one large array, for OpenGL, we need to split each of them into their own buffer
-			s->blend_shapes = memnew_arr(Mesh::Surface::BlendShape, mesh->blend_shape_count);
-
-			for (uint32_t i = 0; i < mesh->blend_shape_count; i++) {
-				glGenVertexArrays(1, &s->blend_shapes[i].vertex_array);
-				glBindVertexArray(s->blend_shapes[i].vertex_array);
-				glGenBuffers(1, &s->blend_shapes[i].vertex_buffer);
-				glBindBuffer(GL_ARRAY_BUFFER, s->blend_shapes[i].vertex_buffer);
-				GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, s->blend_shapes[i].vertex_buffer, size, new_surface.blend_shape_data.ptr() + i * size, (s->format & RSE::ARRAY_FLAG_USE_DYNAMIC_UPDATE) ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW, "Mesh blend shape buffer");
-
-				if ((new_surface.format & (1ULL << RSE::ARRAY_VERTEX))) {
-					glEnableVertexAttribArray(RSE::ARRAY_VERTEX + 3);
-					glVertexAttribPointer(RSE::ARRAY_VERTEX + 3, vertex_size, GL_FLOAT, GL_FALSE, position_stride, CAST_INT_TO_UCHAR_PTR(0));
-				}
-				if ((new_surface.format & (1ULL << RSE::ARRAY_NORMAL))) {
-					// Normal and tangent are packed into the same attribute.
-					glEnableVertexAttribArray(RSE::ARRAY_NORMAL + 3);
-					glVertexAttribPointer(RSE::ARRAY_NORMAL + 3, 2, GL_UNSIGNED_SHORT, GL_TRUE, normal_tangent_stride, CAST_INT_TO_UCHAR_PTR(normal_offset));
-				}
-				if ((p_surface.format & (1ULL << RSE::ARRAY_TANGENT))) {
-					glEnableVertexAttribArray(RSE::ARRAY_TANGENT + 3);
-					glVertexAttribPointer(RSE::ARRAY_TANGENT + 3, 2, GL_UNSIGNED_SHORT, GL_TRUE, normal_tangent_stride, CAST_INT_TO_UCHAR_PTR(tangent_offset));
-				}
-			}
-			glBindVertexArray(0);
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
-		}
-
-		glBindVertexArray(0);
-		glBindBuffer(GL_ARRAY_BUFFER, 0);
+	if (mesh->blend_shape_count > 0) {
+		_mesh_surface_create_blend_shape_texture(s, new_surface.blend_shape_data, mesh->blend_shape_count);
 	}
 
 	if (mesh->surface_count == 0) {
@@ -450,8 +411,19 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	mesh->material_cache.clear();
 }
 
+void MeshStorage::_mesh_surface_drop_multi_draw(Mesh::Surface *p_surface) {
+	if (p_surface->multi_draw == nullptr) {
+		return;
+	}
+	multi_draw_arena->release(*p_surface->multi_draw);
+	memdelete(p_surface->multi_draw);
+	p_surface->multi_draw = nullptr;
+}
+
 void MeshStorage::_mesh_surface_clear(Mesh *mesh, int p_surface) {
 	Mesh::Surface &s = *mesh->surfaces[p_surface];
+
+	_mesh_surface_drop_multi_draw(&s);
 
 	if (s.vertex_buffer != 0) {
 		GLES3::Utilities::get_singleton()->buffer_free_data(s.vertex_buffer);
@@ -460,7 +432,7 @@ void MeshStorage::_mesh_surface_clear(Mesh *mesh, int p_surface) {
 
 	if (s.version_count != 0) {
 		for (uint32_t j = 0; j < s.version_count; j++) {
-			glDeleteVertexArrays(1, &s.versions[j].vertex_array);
+			_delete_mesh_vertex_array(s.versions[j].vertex_array);
 			s.versions[j].vertex_array = 0;
 		}
 	}
@@ -478,6 +450,11 @@ void MeshStorage::_mesh_surface_clear(Mesh *mesh, int p_surface) {
 	if (s.index_buffer != 0) {
 		GLES3::Utilities::get_singleton()->buffer_free_data(s.index_buffer);
 		s.index_buffer = 0;
+	}
+
+	if (s.skeleton_vertex_array != 0) {
+		glDeleteVertexArrays(1, &s.skeleton_vertex_array);
+		s.skeleton_vertex_array = 0;
 	}
 
 	if (s.versions) {
@@ -499,18 +476,9 @@ void MeshStorage::_mesh_surface_clear(Mesh *mesh, int p_surface) {
 		memdelete_arr(s.lods);
 	}
 
-	if (mesh->blend_shape_count) {
-		for (uint32_t j = 0; j < mesh->blend_shape_count; j++) {
-			if (s.blend_shapes[j].vertex_buffer != 0) {
-				GLES3::Utilities::get_singleton()->buffer_free_data(s.blend_shapes[j].vertex_buffer);
-				s.blend_shapes[j].vertex_buffer = 0;
-			}
-			if (s.blend_shapes[j].vertex_array != 0) {
-				glDeleteVertexArrays(1, &s.blend_shapes[j].vertex_array);
-				s.blend_shapes[j].vertex_array = 0;
-			}
-		}
-		memdelete_arr(s.blend_shapes);
+	if (s.blend_shape_texture != 0) {
+		GLES3::Utilities::get_singleton()->texture_free_data(s.blend_shape_texture);
+		s.blend_shape_texture = 0;
 	}
 
 	memdelete(mesh->surfaces[p_surface]);
@@ -545,6 +513,9 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	uint64_t data_size = p_data.size();
 	ERR_FAIL_COND(p_offset + data_size > mesh->surfaces[p_surface]->vertex_buffer_size);
 	const uint8_t *r = p_data.ptr();
+
+	// A surface being animated by hand keeps to its own buffers, so its shared copy cannot go stale.
+	_mesh_surface_drop_multi_draw(mesh->surfaces[p_surface]);
 
 	glBindBuffer(GL_ARRAY_BUFFER, mesh->surfaces[p_surface]->vertex_buffer);
 	glBufferSubData(GL_ARRAY_BUFFER, p_offset, data_size, r);
@@ -590,6 +561,8 @@ void MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p_surface, in
 	uint64_t data_size = p_data.size();
 	ERR_FAIL_COND(p_offset + data_size > mesh->surfaces[p_surface]->index_buffer_size);
 	const uint8_t *r = p_data.ptr();
+
+	_mesh_surface_drop_multi_draw(mesh->surfaces[p_surface]);
 
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh->surfaces[p_surface]->index_buffer);
 	glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, p_offset, data_size, r);
@@ -660,10 +633,7 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 	sd.mesh_to_skeleton_xform = s.mesh_to_skeleton_xform;
 
 	if (mesh->blend_shape_count) {
-		sd.blend_shape_data = Vector<uint8_t>();
-		for (uint32_t i = 0; i < mesh->blend_shape_count; i++) {
-			sd.blend_shape_data.append_array(Utilities::buffer_get_data(GL_ARRAY_BUFFER, s.blend_shapes[i].vertex_buffer, s.vertex_buffer_size));
-		}
+		sd.blend_shape_data = _mesh_surface_get_blend_shape_data(s, mesh->blend_shape_count);
 	}
 
 	sd.uv_scale = s.uv_scale;
@@ -926,9 +896,9 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::V
 					// the shader to think there are 4 components to "axis_tangent_attrib". So we give a size of 4,
 					// but a stride based on only having 2 elements.
 					if (!(s->format & RSE::ARRAY_FORMAT_TANGENT)) {
-						normal_tangent_stride += (mis ? sizeof(float) : sizeof(uint16_t)) * 2;
+						normal_tangent_stride += sizeof(uint16_t) * 2;
 					} else {
-						normal_tangent_stride += (mis ? sizeof(float) : sizeof(uint16_t)) * 4;
+						normal_tangent_stride += sizeof(uint16_t) * 4;
 					}
 				}
 
@@ -940,7 +910,7 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::V
 				} else {
 					attribs[i].offset = position_stride * s->vertex_count;
 				}
-				attribs[i].type = (mis ? GL_FLOAT : GL_UNSIGNED_SHORT);
+				attribs[i].type = GL_UNSIGNED_SHORT;
 				attribs[i].normalized = GL_TRUE;
 			} break;
 			case RSE::ARRAY_TANGENT: {
@@ -1122,6 +1092,122 @@ void MeshStorage::mesh_surface_remove(RID p_mesh, int p_surface) {
 	}
 }
 
+// Words of one blend shape in SurfaceData: the positions, then the packed normals and tangents, interleaved.
+static void _get_blend_shape_layout(uint64_t p_format, uint32_t &r_position_words, uint32_t &r_normal_words) {
+	r_position_words = 0;
+	if (p_format & RSE::ARRAY_FORMAT_VERTEX) {
+		r_position_words = (p_format & RSE::ARRAY_FLAG_USE_2D_VERTICES) ? 2 : 3;
+	}
+	r_normal_words = ((p_format & RSE::ARRAY_FORMAT_NORMAL) ? 1 : 0) + ((p_format & RSE::ARRAY_FORMAT_TANGENT) ? 1 : 0);
+}
+
+// Close to square, within what the GPU takes.
+static void _get_blend_shape_texture_size(uint64_t p_texels, uint32_t &r_width, uint32_t &r_height) {
+	const uint32_t max_size = GLES3::Config::get_singleton()->max_texture_size;
+	r_width = MIN(Math::next_power_of_2(uint32_t(Math::ceil(Math::sqrt(double(p_texels))))), max_size);
+	r_height = (p_texels + r_width - 1) / r_width;
+}
+
+void MeshStorage::_mesh_surface_create_blend_shape_texture(Mesh::Surface *p_surface, const Vector<uint8_t> &p_data, uint32_t p_shape_count) {
+	const uint32_t vertex_count = p_surface->vertex_count;
+	const bool has_normal = p_surface->format & RSE::ARRAY_FORMAT_NORMAL;
+	const bool has_tangent = p_surface->format & RSE::ARRAY_FORMAT_TANGENT;
+	uint32_t position_words = 0;
+	uint32_t normal_words = 0;
+	_get_blend_shape_layout(p_surface->format, position_words, normal_words);
+	const uint32_t shape_words = (position_words + normal_words) * vertex_count;
+	if (vertex_count == 0 || uint64_t(p_data.size()) < uint64_t(shape_words) * p_shape_count * sizeof(uint32_t)) {
+		return;
+	}
+
+	// See skeleton.glsl for the layout of a shape's block.
+	const uint64_t block = uint64_t(vertex_count) + (has_tangent ? (vertex_count + 3) / 4 : 0);
+	const uint64_t texels = block * p_shape_count;
+	const uint64_t max_size = GLES3::Config::get_singleton()->max_texture_size;
+	ERR_FAIL_COND_MSG(texels > max_size * max_size, "The mesh's blend shapes do not fit in a texture of this GPU.");
+	uint32_t width = 0;
+	uint32_t height = 0;
+	_get_blend_shape_texture_size(texels, width, height);
+
+	LocalVector<uint32_t> data;
+	data.resize_initialized(uint64_t(width) * height * 4);
+	const uint32_t *src = reinterpret_cast<const uint32_t *>(p_data.ptr());
+	for (uint32_t shape = 0; shape < p_shape_count; shape++) {
+		const uint32_t *positions = src + uint64_t(shape_words) * shape;
+		const uint32_t *normals = positions + uint64_t(position_words) * vertex_count;
+		uint32_t *dst = data.ptr() + block * shape * 4;
+		for (uint32_t v = 0; v < vertex_count; v++) {
+			memcpy(dst + v * 4, positions + v * position_words, position_words * sizeof(uint32_t));
+			if (has_normal) {
+				dst[v * 4 + 3] = normals[v * normal_words];
+			}
+			if (has_tangent) {
+				dst[uint64_t(vertex_count) * 4 + v] = normals[v * normal_words + normal_words - 1];
+			}
+		}
+	}
+
+	p_surface->blend_shape_texture_block = block;
+	glGenTextures(1, &p_surface->blend_shape_texture);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, p_surface->blend_shape_texture);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32UI, width, height, 0, GL_RGBA_INTEGER, GL_UNSIGNED_INT, data.ptr());
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	GLES3::Utilities::get_singleton()->texture_allocated_data(p_surface->blend_shape_texture, data.size() * sizeof(uint32_t), "Mesh blend shape texture");
+}
+
+// The shapes as SurfaceData holds them, read back from the texture.
+Vector<uint8_t> MeshStorage::_mesh_surface_get_blend_shape_data(const Mesh::Surface &p_surface, uint32_t p_shape_count) const {
+	Vector<uint8_t> ret;
+	if (p_surface.blend_shape_texture == 0) {
+		return ret;
+	}
+	const uint32_t vertex_count = p_surface.vertex_count;
+	const uint64_t block = p_surface.blend_shape_texture_block;
+	uint32_t position_words = 0;
+	uint32_t normal_words = 0;
+	_get_blend_shape_layout(p_surface.format, position_words, normal_words);
+	const uint32_t shape_words = (position_words + normal_words) * vertex_count;
+
+	uint32_t width = 0;
+	uint32_t height = 0;
+	_get_blend_shape_texture_size(block * p_shape_count, width, height);
+
+	LocalVector<uint32_t> data;
+	data.resize_initialized(uint64_t(width) * height * 4);
+
+	GLuint framebuffer = 0;
+	glGenFramebuffers(1, &framebuffer);
+	glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, p_surface.blend_shape_texture, 0);
+	glReadPixels(0, 0, width, height, GL_RGBA_INTEGER, GL_UNSIGNED_INT, data.ptr());
+	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+	glDeleteFramebuffers(1, &framebuffer);
+
+	ret.resize_initialized(uint64_t(shape_words) * p_shape_count * sizeof(uint32_t));
+	uint32_t *dst = reinterpret_cast<uint32_t *>(ret.ptrw());
+	for (uint32_t shape = 0; shape < p_shape_count; shape++) {
+		uint32_t *positions = dst + uint64_t(shape_words) * shape;
+		uint32_t *normals = positions + uint64_t(position_words) * vertex_count;
+		const uint32_t *src = data.ptr() + block * shape * 4;
+		for (uint32_t v = 0; v < vertex_count; v++) {
+			memcpy(positions + v * position_words, src + v * 4, position_words * sizeof(uint32_t));
+			if (p_surface.format & RSE::ARRAY_FORMAT_NORMAL) {
+				normals[v * normal_words] = src[v * 4 + 3];
+			}
+			if (p_surface.format & RSE::ARRAY_FORMAT_TANGENT) {
+				normals[v * normal_words + normal_words - 1] = src[uint64_t(vertex_count) * 4 + v];
+			}
+		}
+	}
+	return ret;
+}
+
 /* MESH INSTANCE API */
 
 RID MeshStorage::mesh_instance_create(RID p_base) {
@@ -1167,6 +1253,10 @@ void MeshStorage::mesh_instance_set_blend_shape_weight(RID p_mesh_instance, int 
 	MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
 	ERR_FAIL_NULL(mi);
 	ERR_FAIL_INDEX(p_shape, (int)mi->blend_weights.size());
+	// Animations set every weight on every frame, mostly to what it already is.
+	if (mi->blend_weights[p_shape] == p_weight) {
+		return;
+	}
 	mi->blend_weights[p_shape] = p_weight;
 	mi->dirty = true;
 }
@@ -1200,28 +1290,20 @@ void MeshStorage::_mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint3
 		}
 		if ((s.format_cache & (1ULL << RSE::ARRAY_NORMAL))) {
 			s.vertex_normal_offset_cache = s.vertex_stride_cache;
-			s.vertex_stride_cache += sizeof(uint32_t) * 2;
+			s.vertex_stride_cache += sizeof(uint16_t) * 2;
 		}
 		if ((s.format_cache & (1ULL << RSE::ARRAY_TANGENT))) {
 			s.vertex_tangent_offset_cache = s.vertex_stride_cache;
-			s.vertex_stride_cache += sizeof(uint32_t) * 2;
+			s.vertex_stride_cache += sizeof(uint16_t) * 2;
 		}
 
-		int buffer_size = s.vertex_stride_cache * mesh->surfaces[p_surface]->vertex_count;
+		int buffer_size = _mesh_instance_buffer_size(s, mesh->surfaces[p_surface]->vertex_count);
 
 		// First buffer to be used for rendering. Final output of skeleton and blend shapes.
 		// If motion vectors are enabled, a second buffer will be created on demand, and they'll be swapped every frame.
 		glGenBuffers(1, &s.vertex_buffers[0]);
 		glBindBuffer(GL_ARRAY_BUFFER, s.vertex_buffers[0]);
 		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, s.vertex_buffers[0], buffer_size, nullptr, GL_DYNAMIC_DRAW, "MeshInstance vertex buffer");
-		if (mesh->blend_shape_count > 0) {
-			// Ping-Pong buffers for processing blendshapes.
-			glGenBuffers(2, s.blend_shape_vertex_buffers);
-			for (uint32_t i = 0; i < 2; i++) {
-				glBindBuffer(GL_ARRAY_BUFFER, s.blend_shape_vertex_buffers[i]);
-				GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, s.blend_shape_vertex_buffers[i], buffer_size, nullptr, GL_DYNAMIC_DRAW, "MeshInstance process buffer[" + itos(i) + "]");
-			}
-		}
 		glBindBuffer(GL_ARRAY_BUFFER, 0); //unbind
 	}
 
@@ -1234,17 +1316,10 @@ void MeshStorage::_mesh_instance_remove_surface(MeshInstance *mi, int p_surface)
 
 	if (surface.version_count != 0) {
 		for (uint32_t j = 0; j < surface.version_count; j++) {
-			glDeleteVertexArrays(1, &surface.versions[j].vertex_array);
+			_delete_mesh_vertex_array(surface.versions[j].vertex_array);
 			surface.versions[j].vertex_array = 0;
 		}
 		memfree(surface.versions);
-	}
-
-	if (surface.blend_shape_vertex_buffers[0] != 0) {
-		GLES3::Utilities::get_singleton()->buffer_free_data(surface.blend_shape_vertex_buffers[0]);
-		GLES3::Utilities::get_singleton()->buffer_free_data(surface.blend_shape_vertex_buffers[1]);
-		surface.blend_shape_vertex_buffers[0] = 0;
-		surface.blend_shape_vertex_buffers[1] = 0;
 	}
 
 	for (int i = 0; i < 2; i++) {
@@ -1258,7 +1333,6 @@ void MeshStorage::_mesh_instance_remove_surface(MeshInstance *mi, int p_surface)
 
 	if (mi->surfaces.is_empty()) {
 		mi->blend_weights.clear();
-		mi->weights_dirty = false;
 		mi->skeleton_version = 0;
 	}
 	mi->dirty = true;
@@ -1290,63 +1364,65 @@ void MeshStorage::mesh_instance_set_canvas_item_transform(RID p_mesh_instance, c
 	mi->canvas_item_transform_2d = p_transform;
 }
 
-void MeshStorage::_blend_shape_bind_mesh_instance_buffer(MeshInstance *p_mi, uint32_t p_surface) {
-	glBindBuffer(GL_ARRAY_BUFFER, p_mi->surfaces[p_surface].blend_shape_vertex_buffers[0]);
+GLuint MeshStorage::_skeleton_vertex_array(Mesh::Surface *p_surface) {
+	if (p_surface->skeleton_vertex_array != 0) {
+		return p_surface->skeleton_vertex_array;
+	}
 
-	if ((p_mi->surfaces[p_surface].format_cache & (1ULL << RSE::ARRAY_VERTEX))) {
-		glEnableVertexAttribArray(RSE::ARRAY_VERTEX);
-		glVertexAttribPointer(RSE::ARRAY_VERTEX, p_mi->surfaces[p_surface].vertex_size_cache, GL_FLOAT, GL_FALSE, p_mi->surfaces[p_surface].vertex_stride_cache, CAST_INT_TO_UCHAR_PTR(0));
-	} else {
-		glDisableVertexAttribArray(RSE::ARRAY_VERTEX);
-	}
-	if ((p_mi->surfaces[p_surface].format_cache & (1ULL << RSE::ARRAY_NORMAL))) {
-		glEnableVertexAttribArray(RSE::ARRAY_NORMAL);
-		glVertexAttribIPointer(RSE::ARRAY_NORMAL, 2, GL_UNSIGNED_INT, p_mi->surfaces[p_surface].vertex_stride_cache, CAST_INT_TO_UCHAR_PTR(p_mi->surfaces[p_surface].vertex_normal_offset_cache));
-	} else {
-		glDisableVertexAttribArray(RSE::ARRAY_NORMAL);
-	}
-	if ((p_mi->surfaces[p_surface].format_cache & (1ULL << RSE::ARRAY_TANGENT))) {
+	// Positions and normals (with the tangent in the same attribute) as for drawing the mesh itself.
+	Mesh::Surface::Version v;
+	_mesh_surface_generate_version_for_input_mask(v, p_surface, p_surface->format & (RSE::ARRAY_FORMAT_VERTEX | RSE::ARRAY_FORMAT_NORMAL), false);
+	p_surface->skeleton_vertex_array = v.vertex_array;
+
+	glBindVertexArray(v.vertex_array);
+
+	// The tangent shares the normal's attribute when the mesh is drawn, but skeleton.glsl reads it from a location of its own.
+	// A compressed surface has no tangent stored.
+	if ((p_surface->format & RSE::ARRAY_FORMAT_TANGENT) && !(p_surface->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES)) {
+		size_t normals_offset = sizeof(float) * 3 * p_surface->vertex_count;
+		glBindBuffer(GL_ARRAY_BUFFER, p_surface->vertex_buffer);
 		glEnableVertexAttribArray(RSE::ARRAY_TANGENT);
-		glVertexAttribIPointer(RSE::ARRAY_TANGENT, 2, GL_UNSIGNED_INT, p_mi->surfaces[p_surface].vertex_stride_cache, CAST_INT_TO_UCHAR_PTR(p_mi->surfaces[p_surface].vertex_tangent_offset_cache));
-	} else {
-		glDisableVertexAttribArray(RSE::ARRAY_TANGENT);
+		glVertexAttribPointer(RSE::ARRAY_TANGENT, 2, GL_UNSIGNED_SHORT, GL_TRUE, sizeof(uint16_t) * 4, CAST_INT_TO_UCHAR_PTR(normals_offset + sizeof(uint16_t) * 2));
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
 	}
+
+	if (!(p_surface->format & RSE::ARRAY_FORMAT_BONES)) {
+		return p_surface->skeleton_vertex_array;
+	}
+
+	// The bones and weights, at the locations skeleton.glsl reads them from.
+	glBindBuffer(GL_ARRAY_BUFFER, p_surface->skin_buffer);
+	bool use_8_weights = p_surface->format & RSE::ARRAY_FLAG_USE_8_BONE_WEIGHTS;
+	int bone_sets = use_8_weights ? 2 : 1;
+	int skin_stride = sizeof(int16_t) * 8 * bone_sets;
+	for (int i = 0; i < bone_sets; i++) {
+		glEnableVertexAttribArray(RSE::ARRAY_BONES + i);
+		glVertexAttribIPointer(RSE::ARRAY_BONES + i, 4, GL_UNSIGNED_SHORT, skin_stride, CAST_INT_TO_UCHAR_PTR(i * 4 * sizeof(uint16_t)));
+		glEnableVertexAttribArray(RSE::ARRAY_BONES + bone_sets + i);
+		glVertexAttribPointer(RSE::ARRAY_BONES + bone_sets + i, 4, GL_UNSIGNED_SHORT, GL_TRUE, skin_stride, CAST_INT_TO_UCHAR_PTR((bone_sets + i) * 4 * sizeof(uint16_t)));
+	}
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	return p_surface->skeleton_vertex_array;
 }
 
-void MeshStorage::_compute_skeleton(MeshInstance *p_mi, Skeleton *p_sk, uint32_t p_surface) {
-	// Add in the bones and weights.
-	glBindBuffer(GL_ARRAY_BUFFER, p_mi->mesh->surfaces[p_surface]->skin_buffer);
-
-	bool use_8_weights = p_mi->surfaces[p_surface].format_cache & RSE::ARRAY_FLAG_USE_8_BONE_WEIGHTS;
-	int skin_stride = sizeof(int16_t) * (use_8_weights ? 16 : 8);
-	glEnableVertexAttribArray(RSE::ARRAY_BONES);
-	glVertexAttribIPointer(RSE::ARRAY_BONES, 4, GL_UNSIGNED_SHORT, skin_stride, CAST_INT_TO_UCHAR_PTR(0));
-	if (use_8_weights) {
-		glEnableVertexAttribArray(11);
-		glVertexAttribIPointer(11, 4, GL_UNSIGNED_SHORT, skin_stride, CAST_INT_TO_UCHAR_PTR(4 * sizeof(uint16_t)));
-		glEnableVertexAttribArray(12);
-		glVertexAttribPointer(12, 4, GL_UNSIGNED_SHORT, GL_TRUE, skin_stride, CAST_INT_TO_UCHAR_PTR(8 * sizeof(uint16_t)));
-		glEnableVertexAttribArray(13);
-		glVertexAttribPointer(13, 4, GL_UNSIGNED_SHORT, GL_TRUE, skin_stride, CAST_INT_TO_UCHAR_PTR(12 * sizeof(uint16_t)));
+// For more active shapes than the shader takes in uniforms.
+void MeshStorage::_bind_blend_weight_texture() {
+	glActiveTexture(GL_TEXTURE2);
+	if (blend_weight_texture == 0) {
+		glGenTextures(1, &blend_weight_texture);
+		glBindTexture(GL_TEXTURE_2D, blend_weight_texture);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 	} else {
-		glEnableVertexAttribArray(RSE::ARRAY_WEIGHTS);
-		glVertexAttribPointer(RSE::ARRAY_WEIGHTS, 4, GL_UNSIGNED_SHORT, GL_TRUE, skin_stride, CAST_INT_TO_UCHAR_PTR(4 * sizeof(uint16_t)));
+		glBindTexture(GL_TEXTURE_2D, blend_weight_texture);
 	}
-
-	glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, p_mi->surfaces[p_surface].vertex_buffers[p_mi->surfaces[p_surface].current_vertex_buffer]);
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D, p_sk->transforms_texture);
-
-	glBeginTransformFeedback(GL_POINTS);
-	glDrawArrays(GL_POINTS, 0, p_mi->mesh->surfaces[p_surface]->vertex_count);
-	glEndTransformFeedback();
-
-	glDisableVertexAttribArray(RSE::ARRAY_BONES);
-	glDisableVertexAttribArray(RSE::ARRAY_WEIGHTS);
-	glDisableVertexAttribArray(RSE::ARRAY_BONES + 2);
-	glDisableVertexAttribArray(RSE::ARRAY_WEIGHTS + 2);
-	glBindVertexArray(0);
-	glBindBuffer(GL_TRANSFORM_FEEDBACK_BUFFER, 0);
+	const uint32_t texels = blend_weight_data.size() / 4;
+	const uint32_t height = (texels + 255) / 256;
+	blend_weight_data.resize_initialized(256 * height * 4);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 256, height, 0, GL_RGBA, GL_FLOAT, blend_weight_data.ptr());
+	// Back to the used length, for the instance's next surface.
+	blend_weight_data.resize(texels * 4);
 }
 
 void MeshStorage::update_mesh_instances() {
@@ -1355,7 +1431,10 @@ void MeshStorage::update_mesh_instances() {
 	}
 
 	glEnable(GL_RASTERIZER_DISCARD);
-	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::get_feedback_fbo());
+	glActiveTexture(GL_TEXTURE0);
+	// Nearly always the shared skeleton texture, bound once for the whole pass.
+	GLuint bound_skeleton_texture = 0;
 	// Process skeletons and blend shapes using transform feedback
 	while (dirty_mesh_instance_arrays.first()) {
 		MeshInstance *mi = dirty_mesh_instance_arrays.first()->self();
@@ -1374,7 +1453,7 @@ void MeshStorage::update_mesh_instances() {
 						// Create the new vertex buffer on demand where the result for the current frame will be stored.
 						GLuint new_vertex_buffer = 0;
 						GLES3::Mesh::Surface *surface = mi->mesh->surfaces[i];
-						int buffer_size = mi->surfaces[i].vertex_stride_cache * surface->vertex_count;
+						int buffer_size = _mesh_instance_buffer_size(mi->surfaces[i], surface->vertex_count);
 						glGenBuffers(1, &new_vertex_buffer);
 						glBindBuffer(GL_ARRAY_BUFFER, new_vertex_buffer);
 						GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, new_vertex_buffer, buffer_size, nullptr, (surface->format & RSE::ARRAY_FLAG_USE_DYNAMIC_UPDATE) ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW, "Secondary mesh vertex buffer");
@@ -1392,11 +1471,25 @@ void MeshStorage::update_mesh_instances() {
 
 		Skeleton *sk = skeleton_owner.get_or_null(mi->skeleton);
 
-		// Precompute base weight if using blend shapes.
+		// The base's weight and the shapes that have one.
 		float base_weight = 1.0;
-		if (mi->surfaces.size() && mi->mesh->blend_shape_count && mi->mesh->blend_shape_mode == RSE::BLEND_SHAPE_MODE_NORMALIZED) {
+		uint32_t active_shapes = 0;
+		if (mi->surfaces.size() && mi->mesh->blend_shape_count) {
+			blend_weight_data.clear();
 			for (uint32_t i = 0; i < mi->mesh->blend_shape_count; i++) {
-				base_weight -= mi->blend_weights[i];
+				float weight = mi->blend_weights[i];
+				if (mi->mesh->blend_shape_mode == RSE::BLEND_SHAPE_MODE_NORMALIZED) {
+					base_weight -= weight;
+				}
+				if (!Math::is_zero_approx(weight)) {
+					blend_weight_data.push_back(float(i));
+					blend_weight_data.push_back(weight);
+					active_shapes++;
+				}
+			}
+			// Whole vectors of four.
+			while (blend_weight_data.size() % 4) {
+				blend_weight_data.push_back(0.0f);
 			}
 		}
 
@@ -1405,157 +1498,65 @@ void MeshStorage::update_mesh_instances() {
 				continue;
 			}
 
+			Mesh::Surface *surface = mi->mesh->surfaces[i];
 			bool array_is_2d = mi->surfaces[i].format_cache & RSE::ARRAY_FLAG_USE_2D_VERTICES;
 			bool can_use_skeleton = sk != nullptr && sk->use_2d == array_is_2d && (mi->surfaces[i].format_cache & RSE::ARRAY_FORMAT_BONES);
-			bool use_8_weights = mi->surfaces[i].format_cache & RSE::ARRAY_FLAG_USE_8_BONE_WEIGHTS;
-
-			// Always process blend shapes first.
-			if (mi->mesh->blend_shape_count) {
-				SkeletonShaderGLES3::ShaderVariant variant = SkeletonShaderGLES3::MODE_BASE_PASS;
-				uint64_t specialization = 0;
-				specialization |= array_is_2d ? (uint64_t)SkeletonShaderGLES3::MODE_2D : 0;
-				specialization |= SkeletonShaderGLES3::USE_BLEND_SHAPES;
-				if (!array_is_2d) {
-					if ((mi->surfaces[i].format_cache & (1ULL << RSE::ARRAY_NORMAL))) {
-						specialization |= SkeletonShaderGLES3::USE_NORMAL;
-					}
-					if ((mi->surfaces[i].format_cache & (1ULL << RSE::ARRAY_TANGENT))) {
-						specialization |= SkeletonShaderGLES3::USE_TANGENT;
-					}
-				}
-
-				bool success = skeleton_shader.shader.version_bind_shader(skeleton_shader.shader_version, variant, specialization);
-				if (!success) {
-					continue;
-				}
-
-				skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::BLEND_WEIGHT, base_weight, skeleton_shader.shader_version, variant, specialization);
-				skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::BLEND_SHAPE_COUNT, float(mi->mesh->blend_shape_count), skeleton_shader.shader_version, variant, specialization);
-
-				glBindBuffer(GL_ARRAY_BUFFER, 0);
-				GLuint vertex_array_gl = 0;
-				uint64_t mask = RSE::ARRAY_FORMAT_VERTEX | RSE::ARRAY_FORMAT_NORMAL | RSE::ARRAY_FORMAT_VERTEX;
-				uint64_t format = mi->mesh->surfaces[i]->format & mask; // Format should only have vertex, normal, tangent (as necessary).
-				mesh_surface_get_vertex_arrays_and_format(mi->mesh->surfaces[i], format, false, vertex_array_gl);
-				glBindVertexArray(vertex_array_gl);
-				glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, mi->surfaces[i].blend_shape_vertex_buffers[0]);
-				glBeginTransformFeedback(GL_POINTS);
-				glDrawArrays(GL_POINTS, 0, mi->mesh->surfaces[i]->vertex_count);
-				glEndTransformFeedback();
-
-				variant = SkeletonShaderGLES3::MODE_BLEND_PASS;
-				success = skeleton_shader.shader.version_bind_shader(skeleton_shader.shader_version, variant, specialization);
-				if (!success) {
-					continue;
-				}
-
-				//Do the last blend shape separately, as it can be combined with the skeleton pass.
-				for (uint32_t bs = 0; bs < mi->mesh->blend_shape_count - 1; bs++) {
-					float weight = mi->blend_weights[bs];
-
-					if (Math::is_zero_approx(weight)) {
-						//not bother with this one
-						continue;
-					}
-					skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::BLEND_WEIGHT, weight, skeleton_shader.shader_version, variant, specialization);
-					skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::BLEND_SHAPE_COUNT, float(mi->mesh->blend_shape_count), skeleton_shader.shader_version, variant, specialization);
-
-					// Ensure the skeleton shader outputs to the correct (current) VBO.
-
-					glBindVertexArray(mi->mesh->surfaces[i]->blend_shapes[bs].vertex_array);
-					_blend_shape_bind_mesh_instance_buffer(mi, i);
-					glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, mi->surfaces[i].blend_shape_vertex_buffers[1]);
-
-					glBeginTransformFeedback(GL_POINTS);
-					glDrawArrays(GL_POINTS, 0, mi->mesh->surfaces[i]->vertex_count);
-					glEndTransformFeedback();
-
-					SWAP(mi->surfaces[i].blend_shape_vertex_buffers[0], mi->surfaces[i].blend_shape_vertex_buffers[1]);
-				}
-				uint32_t bs = mi->mesh->blend_shape_count - 1;
-
-				float weight = mi->blend_weights[bs];
-
-				glBindVertexArray(mi->mesh->surfaces[i]->blend_shapes[bs].vertex_array);
-				_blend_shape_bind_mesh_instance_buffer(mi, i);
-
-				specialization |= can_use_skeleton ? (uint64_t)SkeletonShaderGLES3::USE_SKELETON : 0;
-				specialization |= (can_use_skeleton && use_8_weights) ? (uint64_t)SkeletonShaderGLES3::USE_EIGHT_WEIGHTS : 0;
-				specialization |= SkeletonShaderGLES3::FINAL_PASS;
-				success = skeleton_shader.shader.version_bind_shader(skeleton_shader.shader_version, variant, specialization);
-				if (!success) {
-					continue;
-				}
-
-				skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::BLEND_WEIGHT, weight, skeleton_shader.shader_version, variant, specialization);
-				skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::BLEND_SHAPE_COUNT, float(mi->mesh->blend_shape_count), skeleton_shader.shader_version, variant, specialization);
-
-				if (can_use_skeleton) {
-					Transform2D transform = mi->canvas_item_transform_2d.affine_inverse() * sk->base_transform_2d;
-					skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::SKELETON_TRANSFORM_X, transform[0], skeleton_shader.shader_version, variant, specialization);
-					skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::SKELETON_TRANSFORM_Y, transform[1], skeleton_shader.shader_version, variant, specialization);
-					skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::SKELETON_TRANSFORM_OFFSET, transform[2], skeleton_shader.shader_version, variant, specialization);
-
-					Transform2D inverse_transform = transform.affine_inverse();
-					skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::INVERSE_TRANSFORM_X, inverse_transform[0], skeleton_shader.shader_version, variant, specialization);
-					skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::INVERSE_TRANSFORM_Y, inverse_transform[1], skeleton_shader.shader_version, variant, specialization);
-					skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::INVERSE_TRANSFORM_OFFSET, inverse_transform[2], skeleton_shader.shader_version, variant, specialization);
-
-					// Do last blendshape in the same pass as the Skeleton.
-					_compute_skeleton(mi, sk, i);
-					can_use_skeleton = false;
-				} else {
-					// Do last blendshape by itself and prepare vertex data for use by the renderer.
-					glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, mi->surfaces[i].vertex_buffers[mi->surfaces[i].current_vertex_buffer]);
-
-					glBeginTransformFeedback(GL_POINTS);
-					glDrawArrays(GL_POINTS, 0, mi->mesh->surfaces[i]->vertex_count);
-					glEndTransformFeedback();
-				}
-
-				glBindVertexArray(0);
-				glBindBuffer(GL_TRANSFORM_FEEDBACK_BUFFER, 0);
+			bool use_blend_shapes = surface->blend_shape_texture != 0;
+			if (!use_blend_shapes && !can_use_skeleton) {
+				continue;
 			}
 
-			// This branch should only execute when Skeleton is run by itself.
+			// Blend shapes and the skeleton are done in one pass.
+			const SkeletonShaderGLES3::ShaderVariant variant = SkeletonShaderGLES3::MODE_DEFAULT;
+			uint64_t specialization = 0;
+			specialization |= array_is_2d ? (uint64_t)SkeletonShaderGLES3::MODE_2D : 0;
+			if (!array_is_2d) {
+				if ((mi->surfaces[i].format_cache & (1ULL << RSE::ARRAY_NORMAL))) {
+					specialization |= SkeletonShaderGLES3::USE_NORMAL;
+				}
+				if ((mi->surfaces[i].format_cache & (1ULL << RSE::ARRAY_TANGENT))) {
+					specialization |= SkeletonShaderGLES3::USE_TANGENT;
+				}
+			}
+			bool weights_in_texture = use_blend_shapes && blend_weight_data.size() > MAX_BLEND_WEIGHT_VECTORS * 4;
+			specialization |= use_blend_shapes ? (uint64_t)SkeletonShaderGLES3::USE_BLEND_SHAPES : 0;
+			specialization |= weights_in_texture ? (uint64_t)SkeletonShaderGLES3::USE_WEIGHT_TEXTURE : 0;
 			if (can_use_skeleton) {
-				SkeletonShaderGLES3::ShaderVariant variant = SkeletonShaderGLES3::MODE_BASE_PASS;
-				uint64_t specialization = 0;
-				specialization |= array_is_2d ? (uint64_t)SkeletonShaderGLES3::MODE_2D : 0;
 				specialization |= SkeletonShaderGLES3::USE_SKELETON;
-				specialization |= SkeletonShaderGLES3::FINAL_PASS;
-				specialization |= use_8_weights ? (uint64_t)SkeletonShaderGLES3::USE_EIGHT_WEIGHTS : 0;
-				if (!array_is_2d) {
-					if ((mi->surfaces[i].format_cache & (1ULL << RSE::ARRAY_NORMAL))) {
-						specialization |= SkeletonShaderGLES3::USE_NORMAL;
-					}
-					if ((mi->surfaces[i].format_cache & (1ULL << RSE::ARRAY_TANGENT))) {
-						specialization |= SkeletonShaderGLES3::USE_TANGENT;
-					}
+				if (mi->surfaces[i].format_cache & RSE::ARRAY_FLAG_USE_8_BONE_WEIGHTS) {
+					specialization |= SkeletonShaderGLES3::USE_EIGHT_WEIGHTS;
 				}
-
-				bool success = skeleton_shader.shader.version_bind_shader(skeleton_shader.shader_version, variant, specialization);
-				if (!success) {
-					continue;
-				}
-
-				Transform2D transform = mi->canvas_item_transform_2d.affine_inverse() * sk->base_transform_2d;
-				skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::SKELETON_TRANSFORM_X, transform[0], skeleton_shader.shader_version, variant, specialization);
-				skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::SKELETON_TRANSFORM_Y, transform[1], skeleton_shader.shader_version, variant, specialization);
-				skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::SKELETON_TRANSFORM_OFFSET, transform[2], skeleton_shader.shader_version, variant, specialization);
-
-				Transform2D inverse_transform = transform.affine_inverse();
-				skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::INVERSE_TRANSFORM_X, inverse_transform[0], skeleton_shader.shader_version, variant, specialization);
-				skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::INVERSE_TRANSFORM_Y, inverse_transform[1], skeleton_shader.shader_version, variant, specialization);
-				skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::INVERSE_TRANSFORM_OFFSET, inverse_transform[2], skeleton_shader.shader_version, variant, specialization);
-
-				GLuint vertex_array_gl = 0;
-				uint64_t mask = RSE::ARRAY_FORMAT_VERTEX | RSE::ARRAY_FORMAT_NORMAL | RSE::ARRAY_FORMAT_VERTEX;
-				uint64_t format = mi->mesh->surfaces[i]->format & mask; // Format should only have vertex, normal, tangent (as necessary).
-				mesh_surface_get_vertex_arrays_and_format(mi->mesh->surfaces[i], format, false, vertex_array_gl);
-				glBindVertexArray(vertex_array_gl);
-				_compute_skeleton(mi, sk, i);
 			}
+
+			bool success = skeleton_shader.shader.version_bind_shader(skeleton_shader.shader_version, variant, specialization);
+			if (!success) {
+				continue;
+			}
+
+			if (use_blend_shapes) {
+				skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::BLEND_BASE_WEIGHT, base_weight, skeleton_shader.shader_version, variant, specialization);
+				skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::BLEND_ACTIVE_COUNT, active_shapes, skeleton_shader.shader_version, variant, specialization);
+				skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::BLEND_SHAPE_BLOCK, surface->blend_shape_texture_block, skeleton_shader.shader_version, variant, specialization);
+				skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::BLEND_SHAPE_VERTEX_COUNT, uint32_t(surface->vertex_count), skeleton_shader.shader_version, variant, specialization);
+				glActiveTexture(GL_TEXTURE1);
+				glBindTexture(GL_TEXTURE_2D, surface->blend_shape_texture);
+				if (weights_in_texture) {
+					_bind_blend_weight_texture();
+				} else if (active_shapes) {
+					glUniform4fv(skeleton_shader.shader.version_get_uniform(SkeletonShaderGLES3::BLEND_WEIGHTS, skeleton_shader.shader_version, variant, specialization), blend_weight_data.size() / 4, blend_weight_data.ptr());
+				}
+				glActiveTexture(GL_TEXTURE0);
+			}
+
+			if (can_use_skeleton) {
+				_skeleton_set_state(mi, sk, array_is_2d, variant, specialization, bound_skeleton_texture);
+			}
+
+			glBindVertexArray(_skeleton_vertex_array(surface));
+			glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, mi->surfaces[i].vertex_buffers[mi->surfaces[i].current_vertex_buffer]);
+			glBeginTransformFeedback(GL_POINTS);
+			glDrawArrays(GL_POINTS, 0, surface->vertex_count);
+			glEndTransformFeedback();
 		}
 		mi->dirty = false;
 		if (sk) {
@@ -1564,8 +1565,30 @@ void MeshStorage::update_mesh_instances() {
 		dirty_mesh_instance_arrays.remove(&mi->array_update_list);
 	}
 	glDisable(GL_RASTERIZER_DISCARD);
+	glBindVertexArray(0);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
+}
+
+void MeshStorage::_skeleton_set_state(const MeshInstance *p_mi, const Skeleton *p_sk, bool p_2d, SkeletonShaderGLES3::ShaderVariant p_variant, uint64_t p_specialization, GLuint &r_bound_texture) {
+	GLuint texture = p_sk->atlas_offset >= 0 ? skeleton_atlas : p_sk->transforms_texture;
+	if (texture != r_bound_texture) {
+		glBindTexture(GL_TEXTURE_2D, texture);
+		r_bound_texture = texture;
+	}
+	skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::SKELETON_TEXEL_OFFSET, uint32_t(MAX(p_sk->atlas_offset, 0)), skeleton_shader.shader_version, p_variant, p_specialization);
+
+	if (p_2d) {
+		Transform2D transform = p_mi->canvas_item_transform_2d.affine_inverse() * p_sk->base_transform_2d;
+		skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::SKELETON_TRANSFORM_X, transform[0], skeleton_shader.shader_version, p_variant, p_specialization);
+		skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::SKELETON_TRANSFORM_Y, transform[1], skeleton_shader.shader_version, p_variant, p_specialization);
+		skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::SKELETON_TRANSFORM_OFFSET, transform[2], skeleton_shader.shader_version, p_variant, p_specialization);
+
+		Transform2D inverse_transform = transform.affine_inverse();
+		skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::INVERSE_TRANSFORM_X, inverse_transform[0], skeleton_shader.shader_version, p_variant, p_specialization);
+		skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::INVERSE_TRANSFORM_Y, inverse_transform[1], skeleton_shader.shader_version, p_variant, p_specialization);
+		skeleton_shader.shader.version_set_uniform(SkeletonShaderGLES3::INVERSE_TRANSFORM_OFFSET, inverse_transform[2], skeleton_shader.shader_version, p_variant, p_specialization);
+	}
 }
 
 /* MULTIMESH API */
@@ -1598,6 +1621,7 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 
 	for (int i = 0; i < 2; i++) {
 		if (multimesh->buffer[i] != 0) {
+			instance_buffer_freed(multimesh->buffer[i]);
 			GLES3::Utilities::get_singleton()->buffer_free_data(multimesh->buffer[i]);
 			multimesh->buffer[i] = 0;
 		}
@@ -1630,12 +1654,17 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 	if (multimesh->instances) {
 		uint32_t buffer_size = multimesh->instances * multimesh->stride_cache * sizeof(float);
 
+		// Zeroed, as for particle buffers: WebGL does it itself.
+		const uint8_t *zeros_ptr = nullptr;
+#ifndef WEB_ENABLED
 		LocalVector<uint8_t> zeros;
 		zeros.resize_initialized(buffer_size);
+		zeros_ptr = zeros.ptr();
+#endif
 
 		glGenBuffers(1, &multimesh->buffer[0]);
 		glBindBuffer(GL_ARRAY_BUFFER, multimesh->buffer[0]);
-		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, multimesh->buffer[0], buffer_size, zeros.ptr(), GL_STATIC_DRAW, "MultiMesh buffer");
+		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, multimesh->buffer[0], buffer_size, zeros_ptr, GL_STATIC_DRAW, "MultiMesh buffer");
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 	}
 
@@ -2032,10 +2061,13 @@ Color MeshStorage::_multimesh_instance_get_custom_data(RID p_multimesh, int p_in
 void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_buffer) {
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL(multimesh);
+	multimesh->data_version++;
 
 	// Assign data to previous buffer if motion vectors are used, that data will be made current in _update_dirty_multimeshes().
 	bool uses_motion_vectors = RSG::viewport->get_num_viewports_with_motion_vectors() > 0;
 	int buffer_index = uses_motion_vectors ? multimesh->prev_buffer : multimesh->current_buffer;
+	// A buffer given a second time is one that changes.
+	const GLenum usage = multimesh->buffer_set ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW;
 
 	if (multimesh->uses_colors || multimesh->uses_custom_data) {
 		// Color and custom need to be packed so copy buffer to data_cache and pack.
@@ -2047,43 +2079,40 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 		old_stride += multimesh->uses_custom_data ? 4 : 0;
 		ERR_FAIL_COND(p_buffer.size() != (multimesh->instances * (int)old_stride));
 
-		multimesh->data_cache = p_buffer;
-
+		// Pack straight from the caller's array into the cache, which _multimesh_make_local() has sized already.
+		const float *src = p_buffer.ptr();
 		float *w = multimesh->data_cache.ptrw();
 
 		for (int i = 0; i < multimesh->instances; i++) {
 			{
-				float *dataptr = w + i * old_stride;
+				const float *dataptr = src + i * old_stride;
 				float *newptr = w + i * multimesh->stride_cache;
-				float vals[8] = { dataptr[0], dataptr[1], dataptr[2], dataptr[3], dataptr[4], dataptr[5], dataptr[6], dataptr[7] };
-				memcpy(newptr, vals, 8 * 4);
+				memcpy(newptr, dataptr, 8 * 4);
 			}
 
 			if (multimesh->xform_format == RSE::MULTIMESH_TRANSFORM_3D) {
-				float *dataptr = w + i * old_stride + 8;
+				const float *dataptr = src + i * old_stride + 8;
 				float *newptr = w + i * multimesh->stride_cache + 8;
-				float vals[8] = { dataptr[0], dataptr[1], dataptr[2], dataptr[3] };
-				memcpy(newptr, vals, 4 * 4);
+				memcpy(newptr, dataptr, 4 * 4);
 			}
 
 			if (multimesh->uses_colors) {
-				float *dataptr = w + i * old_stride + (multimesh->xform_format == RSE::MULTIMESH_TRANSFORM_2D ? 8 : 12);
+				const float *dataptr = src + i * old_stride + (multimesh->xform_format == RSE::MULTIMESH_TRANSFORM_2D ? 8 : 12);
 				float *newptr = w + i * multimesh->stride_cache + multimesh->color_offset_cache;
 				uint16_t val[4] = { Math::make_half_float(dataptr[0]), Math::make_half_float(dataptr[1]), Math::make_half_float(dataptr[2]), Math::make_half_float(dataptr[3]) };
 				memcpy(newptr, val, 2 * 4);
 			}
 			if (multimesh->uses_custom_data) {
-				float *dataptr = w + i * old_stride + (multimesh->xform_format == RSE::MULTIMESH_TRANSFORM_2D ? 8 : 12) + (multimesh->uses_colors ? 4 : 0);
+				const float *dataptr = src + i * old_stride + (multimesh->xform_format == RSE::MULTIMESH_TRANSFORM_2D ? 8 : 12) + (multimesh->uses_colors ? 4 : 0);
 				float *newptr = w + i * multimesh->stride_cache + multimesh->custom_data_offset_cache;
 				uint16_t val[4] = { Math::make_half_float(dataptr[0]), Math::make_half_float(dataptr[1]), Math::make_half_float(dataptr[2]), Math::make_half_float(dataptr[3]) };
 				memcpy(newptr, val, 2 * 4);
 			}
 		}
 
-		multimesh->data_cache.resize(multimesh->instances * (int)multimesh->stride_cache);
 		const float *r = multimesh->data_cache.ptr();
 		glBindBuffer(GL_ARRAY_BUFFER, multimesh->buffer[buffer_index]);
-		glBufferData(GL_ARRAY_BUFFER, multimesh->data_cache.size() * sizeof(float), r, GL_STATIC_DRAW);
+		glBufferData(GL_ARRAY_BUFFER, multimesh->data_cache.size() * sizeof(float), r, usage);
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 
 	} else {
@@ -2096,7 +2125,7 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 		ERR_FAIL_COND(p_buffer.size() != (multimesh->instances * (int)multimesh->stride_cache));
 		const float *r = p_buffer.ptr();
 		glBindBuffer(GL_ARRAY_BUFFER, multimesh->buffer[buffer_index]);
-		glBufferData(GL_ARRAY_BUFFER, p_buffer.size() * sizeof(float), r, GL_STATIC_DRAW);
+		glBufferData(GL_ARRAY_BUFFER, p_buffer.size() * sizeof(float), r, usage);
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 	}
 
@@ -2260,6 +2289,7 @@ void MeshStorage::_update_dirty_multimeshes() {
 			multimesh->last_change = RSG::rasterizer->get_frame_number();
 		}
 
+		multimesh->data_version++;
 		_update_dirty_multimesh(multimesh, uses_motion_vectors);
 
 		multimesh_dirty_list = multimesh->dirty_list;
@@ -2351,6 +2381,54 @@ void GLES3::MeshStorage::multimesh_vertex_attrib_setup(GLuint p_instance_buffer,
 	}
 }
 
+GLuint MeshStorage::_create_instanced_vertex_array(void *p_surface, uint64_t p_input_mask, bool p_uses_motion_vectors, GLuint p_mesh_vertex_array, GLuint p_instance_buffer, GLuint p_prev_instance_buffer, uint32_t p_stride, bool p_uses_format_2d, bool p_has_color_or_custom_data) {
+	Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+
+	Mesh::Surface::Version v;
+	_mesh_surface_generate_version_for_input_mask(v, s, p_input_mask, p_uses_motion_vectors);
+
+	// Instance data is at index 12, and last frame's at 18 for motion vectors.
+	glBindVertexArray(v.vertex_array);
+	multimesh_vertex_attrib_setup(p_instance_buffer, p_stride, p_uses_format_2d, p_has_color_or_custom_data, 12);
+	if (p_prev_instance_buffer != 0) {
+		multimesh_vertex_attrib_setup(p_prev_instance_buffer, p_stride, p_uses_format_2d, p_has_color_or_custom_data, 18);
+	}
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+	InstanceVertexArray array;
+	array.mesh_vertex_array = p_mesh_vertex_array;
+	array.prev_instance_buffer = p_prev_instance_buffer;
+	array.vertex_array = v.vertex_array;
+	instance_vertex_arrays[p_instance_buffer].push_back(array);
+	return v.vertex_array;
+}
+
+void MeshStorage::instance_buffer_freed(GLuint p_instance_buffer) {
+	const LocalVector<InstanceVertexArray> *arrays = instance_vertex_arrays.getptr(p_instance_buffer);
+	if (!arrays) {
+		return;
+	}
+	// The previous frame's buffer of a MultiMesh or particles is freed together with the current one, so arrays that read
+	// it from another key go then too.
+	for (const InstanceVertexArray &array : *arrays) {
+		glDeleteVertexArrays(1, &array.vertex_array);
+	}
+	instance_vertex_arrays.erase(p_instance_buffer);
+}
+
+void MeshStorage::_delete_mesh_vertex_array(GLuint p_vertex_array) {
+	for (KeyValue<GLuint, LocalVector<InstanceVertexArray>> &E : instance_vertex_arrays) {
+		for (uint32_t i = 0; i < E.value.size(); i++) {
+			if (E.value[i].mesh_vertex_array == p_vertex_array) {
+				glDeleteVertexArrays(1, &E.value[i].vertex_array);
+				E.value.remove_at_unordered(i);
+				i--;
+			}
+		}
+	}
+	glDeleteVertexArrays(1, &p_vertex_array);
+}
+
 /* SKELETON API */
 
 RID MeshStorage::skeleton_allocate() {
@@ -2393,25 +2471,19 @@ void MeshStorage::skeleton_allocate_data(RID p_skeleton, int p_bones, bool p_2d_
 		skeleton->height++;
 	}
 
-	if (skeleton->transforms_texture != 0) {
-		GLES3::Utilities::get_singleton()->texture_free_data(skeleton->transforms_texture);
-		skeleton->transforms_texture = 0;
-		skeleton->data.clear();
-	}
+	_skeleton_free_data(skeleton);
 
 	if (skeleton->size) {
 		skeleton->data.resize(256 * skeleton->height * 4);
-		glGenTextures(1, &skeleton->transforms_texture);
-		glBindTexture(GL_TEXTURE_2D, skeleton->transforms_texture);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 256, skeleton->height, 0, GL_RGBA, GL_FLOAT, nullptr);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-		glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-		glBindTexture(GL_TEXTURE_2D, 0);
-		GLES3::Utilities::get_singleton()->texture_allocated_data(skeleton->transforms_texture, skeleton->data.size() * sizeof(float), "Skeleton transforms texture");
-
 		memset(skeleton->data.ptr(), 0, skeleton->data.size() * sizeof(float));
+
+		skeleton->atlas_texels = p_bones * (p_2d_skeleton ? 2 : 3);
+		skeleton->atlas_offset = _skeleton_atlas_alloc(skeleton->atlas_texels);
+		if (skeleton->atlas_offset < 0) {
+			// The shared texture is as tall as the GPU allows.
+			glGenTextures(1, &skeleton->transforms_texture);
+			_skeleton_texture_allocate(skeleton->transforms_texture, skeleton->height, nullptr, "Skeleton transforms texture");
+		}
 
 		_skeleton_make_dirty(skeleton);
 	}
@@ -2541,14 +2613,103 @@ Transform2D MeshStorage::skeleton_bone_get_transform_2d(RID p_skeleton, int p_bo
 	return t;
 }
 
+void MeshStorage::_skeleton_texture_allocate(GLuint p_texture, int p_rows, const float *p_data, const String &p_name) {
+	glBindTexture(GL_TEXTURE_2D, p_texture);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, SKELETON_ATLAS_WIDTH, p_rows, 0, GL_RGBA, GL_FLOAT, p_data);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	GLES3::Utilities::get_singleton()->texture_allocated_data(p_texture, SKELETON_ATLAS_WIDTH * p_rows * 4 * sizeof(float), p_name);
+}
+
+int MeshStorage::_skeleton_atlas_alloc(int p_texels) {
+	// First fit in the holes, else after the last range.
+	for (uint32_t i = 0; i < skeleton_atlas_holes.size(); i++) {
+		SkeletonAtlasRange &hole = skeleton_atlas_holes[i];
+		if (hole.end - hole.begin >= p_texels) {
+			int offset = hole.begin;
+			hole.begin += p_texels;
+			if (hole.begin == hole.end) {
+				skeleton_atlas_holes.remove_at(i);
+			}
+			return offset;
+		}
+	}
+
+	int max_texels = GLES3::Config::get_singleton()->max_texture_size * SKELETON_ATLAS_WIDTH;
+	if (p_texels > max_texels - skeleton_atlas_used) {
+		return -1;
+	}
+	int offset = skeleton_atlas_used;
+	skeleton_atlas_used += p_texels;
+	uint32_t floats = Math::division_round_up(skeleton_atlas_used, SKELETON_ATLAS_WIDTH) * SKELETON_ATLAS_WIDTH * 4;
+	if (floats > skeleton_atlas_data.size()) {
+		skeleton_atlas_data.resize_initialized(floats);
+	}
+	return offset;
+}
+
+void MeshStorage::_skeleton_atlas_free(int p_offset, int p_texels) {
+	uint32_t at = 0;
+	while (at < skeleton_atlas_holes.size() && skeleton_atlas_holes[at].begin < p_offset) {
+		at++;
+	}
+	SkeletonAtlasRange range = { p_offset, p_offset + p_texels };
+	if (at < skeleton_atlas_holes.size() && skeleton_atlas_holes[at].begin == range.end) {
+		range.end = skeleton_atlas_holes[at].end;
+		skeleton_atlas_holes.remove_at(at);
+	}
+	if (at > 0 && skeleton_atlas_holes[at - 1].end == range.begin) {
+		at--;
+		range.begin = skeleton_atlas_holes[at].begin;
+		skeleton_atlas_holes.remove_at(at);
+	}
+	if (range.end != skeleton_atlas_used) {
+		skeleton_atlas_holes.insert(at, range);
+		return;
+	}
+
+	skeleton_atlas_used = range.begin;
+	if (skeleton_atlas_used == 0) {
+		// No skeletons left.
+		if (skeleton_atlas != 0) {
+			GLES3::Utilities::get_singleton()->texture_free_data(skeleton_atlas);
+			skeleton_atlas = 0;
+			skeleton_atlas_rows = 0;
+		}
+		skeleton_atlas_data.reset();
+	}
+}
+
+void MeshStorage::_skeleton_free_data(Skeleton *p_skeleton) {
+	if (p_skeleton->atlas_offset >= 0) {
+		_skeleton_atlas_free(p_skeleton->atlas_offset, p_skeleton->atlas_texels);
+		p_skeleton->atlas_offset = -1;
+	}
+	if (p_skeleton->transforms_texture != 0) {
+		GLES3::Utilities::get_singleton()->texture_free_data(p_skeleton->transforms_texture);
+		p_skeleton->transforms_texture = 0;
+	}
+	p_skeleton->data.clear();
+}
+
 void MeshStorage::_update_dirty_skeletons() {
+	LocalVector<SkeletonAtlasRange> changed_rows;
+
 	while (skeleton_dirty_list) {
 		Skeleton *skeleton = skeleton_dirty_list;
 
 		if (skeleton->size) {
-			glBindTexture(GL_TEXTURE_2D, skeleton->transforms_texture);
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 256, skeleton->height, 0, GL_RGBA, GL_FLOAT, skeleton->data.ptr());
-			glBindTexture(GL_TEXTURE_2D, 0);
+			if (skeleton->atlas_offset >= 0) {
+				memcpy(skeleton_atlas_data.ptr() + skeleton->atlas_offset * 4, skeleton->data.ptr(), skeleton->atlas_texels * 4 * sizeof(float));
+				changed_rows.push_back({ skeleton->atlas_offset / SKELETON_ATLAS_WIDTH, Math::division_round_up(skeleton->atlas_offset + skeleton->atlas_texels, SKELETON_ATLAS_WIDTH) });
+			} else {
+				glBindTexture(GL_TEXTURE_2D, skeleton->transforms_texture);
+				glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SKELETON_ATLAS_WIDTH, skeleton->height, GL_RGBA, GL_FLOAT, skeleton->data.ptr());
+				glBindTexture(GL_TEXTURE_2D, 0);
+			}
 		}
 
 		skeleton_dirty_list = skeleton->dirty_list;
@@ -2562,6 +2723,42 @@ void MeshStorage::_update_dirty_skeletons() {
 	}
 
 	skeleton_dirty_list = nullptr;
+
+	if (changed_rows.is_empty()) {
+		return;
+	}
+
+	int rows = skeleton_atlas_data.size() / (SKELETON_ATLAS_WIDTH * 4);
+	if (rows > skeleton_atlas_rows) {
+		// Grown: allocate again, taller than needed so that this stays rare, and upload everything.
+		int new_rows = MIN(int(Math::next_power_of_2(uint32_t(MAX(rows, 4)))), GLES3::Config::get_singleton()->max_texture_size);
+		skeleton_atlas_data.resize_initialized(new_rows * SKELETON_ATLAS_WIDTH * 4);
+		if (skeleton_atlas != 0) {
+			GLES3::Utilities::get_singleton()->texture_free_data(skeleton_atlas);
+		}
+		glGenTextures(1, &skeleton_atlas);
+		_skeleton_texture_allocate(skeleton_atlas, new_rows, skeleton_atlas_data.ptr(), "Skeleton transforms texture");
+		skeleton_atlas_rows = new_rows;
+		return;
+	}
+
+	// One upload for each run of changed rows, taking in the gaps that skeletons at rest leave: one call in all
+	// when most of them move, for a little more data.
+	const int max_gap_rows = 16; // 64 KiB.
+	changed_rows.sort();
+	glBindTexture(GL_TEXTURE_2D, skeleton_atlas);
+	SkeletonAtlasRange run = changed_rows[0];
+	for (uint32_t i = 1; i <= changed_rows.size(); i++) {
+		if (i < changed_rows.size() && changed_rows[i].begin <= run.end + max_gap_rows) {
+			run.end = MAX(run.end, changed_rows[i].end);
+			continue;
+		}
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, run.begin, SKELETON_ATLAS_WIDTH, run.end - run.begin, GL_RGBA, GL_FLOAT, skeleton_atlas_data.ptr() + run.begin * SKELETON_ATLAS_WIDTH * 4);
+		if (i < changed_rows.size()) {
+			run = changed_rows[i];
+		}
+	}
+	glBindTexture(GL_TEXTURE_2D, 0);
 }
 
 void MeshStorage::skeleton_update_dependency(RID p_skeleton, DependencyTracker *p_instance) {

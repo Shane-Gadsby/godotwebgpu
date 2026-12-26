@@ -1,0 +1,10 @@
+config_version=5
+
+[application]
+
+config/name="GL samplers"
+run/main_scene="res://main.tscn"
+
+[rendering]
+
+textures/canvas_textures/default_texture_filter=1

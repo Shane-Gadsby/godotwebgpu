@@ -39,6 +39,7 @@
 #include "html_ui_designer.h"
 #include "html_ui_editor_plugin.h"
 #include "html_ui_tools.h"
+#include "tokens_import_dialog.h"
 
 #include "core/input/input_event.h"
 #include "core/object/callable_mp.h"
@@ -379,6 +380,7 @@ void HtmlUIEditor::_update_command_tooltips() {
 		p_control->set_tooltip_text(HtmlUI::HtmlUICommands::with_key(base, index));
 	};
 	set(pick_button, "html_ui/pick_element");
+	set(matrix_button, "html_ui/preview_matrix");
 	set(designer->get_toggle(), "html_ui/design_mode");
 	set(tools->get_edit_toggle(), "html_ui/move_and_resize");
 	set(tools->get_snap_check(), "html_ui/snap");
@@ -434,6 +436,7 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 		}
 		return e->file_option->is_visible() && e->file_option->get_item_count() > 1 ? String() : TTR("This page links no style sheet to switch to."); }));
 	r_list.push_back(add("pick_element", TTR("Pick Element on the Page"), "View", ctrl_alt(Key::I), SCREEN, 0, [](HtmlUIEditor *e, int) { e->pick_button->set_pressed(!e->pick_button->is_pressed()); }, page_needed));
+	r_list.push_back(add("preview_matrix", TTR("Preview Matrix: Several Sizes, Themes and Languages at Once"), "View", ctrl_alt(Key::X), SCREEN, 0, [](HtmlUIEditor *e, int) { e->set_matrix_active(!e->is_matrix_active()); }, page_needed));
 	r_list.push_back(add("design_mode", TTR("Design on the Canvas"), "View", ctrl_alt(Key::D), SCREEN, 0, [](HtmlUIEditor *e, int) { e->designer->set_active(!e->designer->is_active()); }, page_needed));
 	r_list.push_back(add("move_and_resize", TTR("Move and Resize on the Page"), "View", ctrl_alt(Key::M), SCREEN, 0, [](HtmlUIEditor *e, int) { e->tools->set_visual_editing(!e->tools->is_visual_editing()); }, page_needed));
 	r_list.push_back(add("snap", TTR("Snap While Moving"), "View", ctrl_alt(Key::N), SCREEN, 0, [](HtmlUIEditor *e, int) { e->tools->set_snap(!e->tools->is_snap()); }, page_needed));
@@ -455,7 +458,7 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 	r_list.push_back(add("zoom_out", TTR("Zoom Preview Out"), "View", ctrl_alt(Key::MINUS), SCREEN, 0, [](HtmlUIEditor *e, int) { e->_cmd_step_zoom(-1); }, page_needed));
 
 	// ---- Panels: the tabs on the right ----
-	const char *const PANELS[10][2] = {
+	const char *const PANELS[11][2] = {
 		{ "show_styles", "Show Styles Panel" },
 		{ "show_computed", "Show Computed Panel" },
 		{ "show_layout", "Show Layout Panel" },
@@ -466,15 +469,21 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 		{ "show_animations", "Show Animations Panel" },
 		{ "show_design", "Show Design Panel" },
 		{ "show_accessibility", "Show Accessibility Panel" },
+		{ "show_tokens", "Show Tokens Panel" },
 	};
-	const Key PANEL_KEYS[10] = { Key::KEY_1, Key::KEY_2, Key::KEY_3, Key::KEY_4, Key::KEY_5, Key::KEY_6, Key::KEY_7, Key::KEY_8, Key::KEY_9, Key::NONE };
-	for (int i = 0; i < 10; i++) {
+	const Key PANEL_KEYS[11] = { Key::KEY_1, Key::KEY_2, Key::KEY_3, Key::KEY_4, Key::KEY_5, Key::KEY_6, Key::KEY_7, Key::KEY_8, Key::KEY_9, Key::NONE, Key::NONE };
+	for (int i = 0; i < 11; i++) {
 		r_list.push_back(add(PANELS[i][0], TTR(PANELS[i][1]), "Panels", PANEL_KEYS[i] == Key::NONE ? 0 : ctrl_alt(PANEL_KEYS[i]), SCREEN, 0, [](HtmlUIEditor *e, int p_arg) { e->_cmd_show_tab(p_arg); }, page_needed, i));
 	}
+	r_list.push_back(add("import_design_tokens", TTR("Import Design Tokens (Figma, .tokens.json)..."), "Panels", 0, SCREEN, 0, [](HtmlUIEditor *, int) { HtmlUITokensImportDialog::show_dialog(); }, nullptr));
 	r_list.push_back(add("check_accessibility", TTR("Check Accessibility"), "Panels", 0, SCREEN, 0, [](HtmlUIEditor *e, int) { e->_cmd_audit(); }, page_needed));
 
 	// ---- Elements: the element tree (the HTML dock), the page and their right-click menus ----
 	r_list.push_back(add("duplicate_element", TTR("Duplicate Element"), "Element", int(KeyModifierMask::CMD_OR_CTRL | Key::D), CANVAS | TREE_VIEW, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_duplicate_selected(); }, element_needed));
+	// Copy, Cut and Paste keep the markup as written and paste it near the selection, as the palette adds an element (task 648).
+	r_list.push_back(add("copy_element", TTR("Copy Element"), "Element", int(KeyModifierMask::CMD_OR_CTRL | Key::C), CANVAS | TREE_VIEW, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_copy_selected(false); }, element_needed));
+	r_list.push_back(add("cut_element", TTR("Cut Element"), "Element", int(KeyModifierMask::CMD_OR_CTRL | Key::X), CANVAS | TREE_VIEW, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_copy_selected(true); }, element_needed));
+	r_list.push_back(add("paste_element", TTR("Paste Element"), "Element", int(KeyModifierMask::CMD_OR_CTRL | Key::V), CANVAS | TREE_VIEW, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_paste_elements(); }, [](const HtmlUIEditor *e, int) { return HtmlUIEditor::_why_nothing_to_paste(e); }));
 	{
 		EditorCommand c = add("delete_element", TTR("Delete Element"), "Element", int(Key::KEY_DELETE), CANVAS | TREE_VIEW, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_delete_selected(); }, element_needed);
 		c.keys[1] = int(Key::BACKSPACE);
@@ -488,6 +497,12 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 			return why;
 		}
 		return e->selection.size() > 1 ? TTR("Select one element to wrap.") : String(); }));
+	r_list.push_back(add("extract_component", TTR("Extract Component..."), "Element", 0, SCREEN, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_cmd_extract_component(); }, [](const HtmlUIEditor *e, int) {
+		const String why = _why_no_element(e);
+		if (!why.is_empty()) {
+			return why;
+		}
+		return e->selection.size() > 1 ? TTR("Select one element to make a component of. To take several, wrap them in a box first.") : String(); }));
 	r_list.push_back(add("select_parent", TTR("Select Parent Element"), "Element", int(KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::UP), SCREEN, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_cmd_select_parent(); }, element_needed));
 	r_list.push_back(add("add_class", TTR("Add Class..."), "Edit", ctrl_alt(Key::C), SCREEN, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_cmd_add_class(); }, element_needed));
 	r_list.push_back(add("connect_click", TTR("Connect a Click Event"), "Edit", 0, SCREEN, PAGE | TREE_, [](HtmlUIEditor *e, int) { e->_connect_event("click"); }, element_needed));
@@ -498,8 +513,8 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 		}
 		return e->code_role == CODE_PAGE ? String() : TTR("The Source shows a style sheet. Choose the page in the file menu first."); }));
 	// Add an element inside the selected one (or into the body when nothing is selected). One command asks which, in a menu at the pointer;
-	// the twelve it offers are menu-only, in the right-click menus' "Add Element Inside" and in that one, so the shortcuts and the command
-	// palette have one entry for them and not twelve.
+	// the palette entries it offers are menu-only, in the right-click menus' "Add Element Inside" and in that one, so the shortcuts and the command
+	// palette have one entry for them and not one per element.
 	r_list.push_back(add("add_element", TTR("Add Element Inside Selection..."), "Add", int(KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::A), SCREEN, 0, [](HtmlUIEditor *e, int) { e->_cmd_ask_element(); }, page_needed));
 	for (int i = 0; i < get_palette_size(); i++) {
 		EditorCommand c = add(vformat("add_element_%d", i), vformat(TTR("Add %s Inside Selection"), get_palette_label(i)), "Add", 0, SCREEN, PAGE | TREE_ | EditorCommand::ADD_MENU, [](HtmlUIEditor *e, int p_arg) { e->_cmd_insert_element(p_arg, true); }, page_needed, i);
@@ -568,6 +583,17 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 							return why;
 						}
 						return p_arg >= 6 && e->selection.size() < 3 ? TTR("Select three or more elements to spread them.") : String(); }, i));
+		}
+		{
+			// Layout presets (task 649): like Control's anchor presets, one per place, and the containers. Palette and menu entries; no keys.
+			for (int i = 0; i < HtmlUI::LP_COUNT; i++) {
+				const String name = HtmlUI::DesignerGeometry::layout_preset_name(i);
+				r_list.push_back(add(vformat("layout_preset_%d", i), vformat(TTR("Pin to %s"), TTR(name)), "Design", 0, SCREEN, 0, [](HtmlUIEditor *e, int p_arg) { e->designer->layout_preset(p_arg); }, [](const HtmlUIEditor *e, int) { return _why_no_element(e); }, i));
+			}
+			const char *const CONTAINERS[6] = { "Make It a Row", "Make It a Column", "Make It a Centred Box", "Make It a Grid of 2 Columns", "Make It a Grid of 3 Columns", "Make It a Grid of 4 Columns" };
+			for (int i = 0; i < 6; i++) {
+				r_list.push_back(add(vformat("container_preset_%d", i), TTR(CONTAINERS[i]), "Design", 0, SCREEN, 0, [](HtmlUIEditor *e, int p_arg) { e->designer->container_preset(p_arg < 3 ? p_arg : 3, p_arg < 3 ? 0 : p_arg - 1); }, [](const HtmlUIEditor *e, int) { return _why_no_element(e); }, i));
+			}
 		}
 	}
 

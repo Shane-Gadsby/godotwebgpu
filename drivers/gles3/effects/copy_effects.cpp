@@ -45,9 +45,9 @@ CopyEffects *CopyEffects::get_singleton() {
 CopyEffects::CopyEffects() {
 	singleton = this;
 
-	copy.shader.initialize();
+	copy.shader.initialize(GLES3::Config::get_singleton()->radiance.encoded ? "\n#define RADIANCE_ENCODED\n" : "");
 	copy.shader_version = copy.shader.version_create();
-	copy.shader.version_initialize(copy.shader_version, CopyShaderGLES3::MODE_DEFAULT);
+	copy.shader.version_initialize(copy.shader_version, CopyShaderGLES3::MODE_COPY_SECTION);
 
 	{ // Screen Triangle.
 		glGenBuffers(1, &screen_triangle);
@@ -105,9 +105,12 @@ CopyEffects::CopyEffects() {
 		glBindVertexArray(0);
 		glBindBuffer(GL_ARRAY_BUFFER, 0); //unbind
 	}
+
+	glGenFramebuffers(2, mip_framebuffers);
 }
 
 CopyEffects::~CopyEffects() {
+	glDeleteFramebuffers(2, mip_framebuffers);
 	singleton = nullptr;
 	glDeleteBuffers(1, &screen_triangle);
 	glDeleteVertexArrays(1, &screen_triangle_array);
@@ -226,8 +229,7 @@ void CopyEffects::copy_cube_to_panorama(float p_mip_level) {
 
 // Intended for efficiently mipmapping textures.
 void CopyEffects::bilinear_blur(GLuint p_source_texture, int p_mipmap_count, const Rect2i &p_region) {
-	GLuint framebuffers[2];
-	glGenFramebuffers(2, framebuffers);
+	GLuint *framebuffers = mip_framebuffers;
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffers[0]);
 	glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, p_source_texture, 0);
 
@@ -244,16 +246,18 @@ void CopyEffects::bilinear_blur(GLuint p_source_texture, int p_mipmap_count, con
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffers[i % 2]);
 		source_region = dest_region;
 	}
+	// Let go of the texture: a framebuffer that is kept would otherwise hold on to it after it is freed.
+	for (int i = 0; i < 2; i++) {
+		glBindFramebuffer(GL_FRAMEBUFFER, framebuffers[i]);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+	}
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
-	glDeleteFramebuffers(2, framebuffers);
 }
 
 // Intended for approximating a gaussian blur. Used for 2D backbuffer mipmaps. Slightly less efficient than bilinear_blur().
 void CopyEffects::gaussian_blur(GLuint p_source_texture, int p_mipmap_count, const Rect2i &p_region, const Size2i &p_size) {
-	GLuint framebuffer;
-	glGenFramebuffers(1, &framebuffer);
-	glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+	glBindFramebuffer(GL_FRAMEBUFFER, mip_framebuffers[0]);
 
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, p_source_texture);
@@ -272,6 +276,7 @@ void CopyEffects::gaussian_blur(GLuint p_source_texture, int p_mipmap_count, con
 	normalized_source_region.position = normalized_source_region.position / float_size;
 	normalized_source_region.size = normalized_source_region.size / float_size;
 	Rect2 normalized_dest_region = Rect2(p_region);
+	glBindVertexArray(quad_array); // Every level draws the same quad.
 	for (int i = 1; i < p_mipmap_count; i++) {
 		// Round outwards (as the RenderingDevice back buffer does): the texels of this level that cover any pixel of the region, and six more
 		// all round, as far as the 13 taps of the blur reach. Without them each level read the one before it past the edge of its region, where
@@ -301,7 +306,7 @@ void CopyEffects::gaussian_blur(GLuint p_source_texture, int p_mipmap_count, con
 
 		bool success = copy.shader.version_bind_shader(copy.shader_version, CopyShaderGLES3::MODE_GAUSSIAN_BLUR);
 		if (!success) {
-			return;
+			break;
 		}
 
 		float_size = Size2(base_size);
@@ -314,13 +319,14 @@ void CopyEffects::gaussian_blur(GLuint p_source_texture, int p_mipmap_count, con
 		copy.shader.version_set_uniform(CopyShaderGLES3::SOURCE_SECTION, normalized_source_region.position.x, normalized_source_region.position.y, normalized_source_region.size.x, normalized_source_region.size.y, copy.shader_version, CopyShaderGLES3::MODE_GAUSSIAN_BLUR);
 		copy.shader.version_set_uniform(CopyShaderGLES3::PIXEL_SIZE, 1.0 / float_size.x, 1.0 / float_size.y, copy.shader_version, CopyShaderGLES3::MODE_GAUSSIAN_BLUR);
 
-		draw_screen_quad();
+		glDrawArrays(GL_TRIANGLES, 0, 6);
 
 		source_region = dest_region;
 		normalized_source_region = normalized_dest_region;
 	}
+	glBindVertexArray(0);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0); // As in bilinear_blur().
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
-	glDeleteFramebuffers(1, &framebuffer);
 
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);

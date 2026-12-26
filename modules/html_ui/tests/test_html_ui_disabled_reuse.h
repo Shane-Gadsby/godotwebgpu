@@ -177,6 +177,7 @@ TEST_CASE("[HtmlUI][Style][NodeReuse] an element made where another was removed 
 		CHECK_MESSAGE(log.take() == "animationend@list", id);
 		const NodeId old = view->get_element_by_id(id)->get_node();
 		view->get_element_by_id(id)->remove();
+		view->free_detached_elements(); // the next frame: nothing holds it
 		Ref<HtmlElement> next = view->create_element("div");
 		next->set_attribute("id", vformat("g%d", i + 1));
 		next->add_class("ghost");

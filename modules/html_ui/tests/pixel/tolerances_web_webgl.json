@@ -1,11 +1,4 @@
 {
- "_known": {
-  "backdrop_blur": "blur() and backdrop-filter blur() of 8 px and over come out too sharp on Compatibility (the edge's variance is 48% to 79% of the radius squared where Chrome's is 87% to 101%, blur_table/run.sh), and the filter pictures that hold one differ from Chrome by more than the tolerance (board task 749)",
-  "backdrop_shapes": "blur() and backdrop-filter blur() of 8 px and over come out too sharp on Compatibility (the edge's variance is 48% to 79% of the radius squared where Chrome's is 87% to 101%, blur_table/run.sh), and the filter pictures that hold one differ from Chrome by more than the tolerance (board task 749)",
-  "drop_shadow_many": "blur() and backdrop-filter blur() of 8 px and over come out too sharp on Compatibility (the edge's variance is 48% to 79% of the radius squared where Chrome's is 87% to 101%, blur_table/run.sh), and the filter pictures that hold one differ from Chrome by more than the tolerance (board task 749)",
-  "filter_blur": "blur() and backdrop-filter blur() of 8 px and over come out too sharp on Compatibility (the edge's variance is 48% to 79% of the radius squared where Chrome's is 87% to 101%, blur_table/run.sh), and the filter pictures that hold one differ from Chrome by more than the tolerance (board task 749)",
-  "filter_dropshadow": "blur() and backdrop-filter blur() of 8 px and over come out too sharp on Compatibility (the edge's variance is 48% to 79% of the radius squared where Chrome's is 87% to 101%, blur_table/run.sh), and the filter pictures that hold one differ from Chrome by more than the tolerance (board task 749)",
-  "filter_nested": "blur() and backdrop-filter blur() of 8 px and over come out too sharp on Compatibility (the edge's variance is 48% to 79% of the radius squared where Chrome's is 87% to 101%, blur_table/run.sh), and the filter pictures that hold one differ from Chrome by more than the tolerance (board task 749)"
- },
+ "_known": {},
  "_why": "the same pictures as native Compatibility: WebGL 2 in Chrome on the card draws what the OpenGL driver draws under Mesa (backdrop_blur mean 5.09 against 5.10)"
 }

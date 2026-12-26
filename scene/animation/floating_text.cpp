@@ -283,7 +283,7 @@ void FloatingText::pop(const String &p_text, const Variant &p_at, const Dictiona
 	word.offset = o.get("offset", Vector2());
 	word.side = Math::random(-1.0, 1.0);
 	if (o.has("duration")) {
-		ERR_FAIL_COND_MSG(!CanvasItemMotion::parse_time(o["duration"], word.duration) || word.duration <= 0, "FloatingText.pop(): the duration takes seconds (0.9) or a string (\"900ms\").");
+		ERR_FAIL_COND_MSG(!CanvasItemMotion::read_time_option(o, "duration", "FloatingText.pop()", word.duration) || word.duration <= 0, "FloatingText.pop(): the duration takes milliseconds (900) or a string (\"0.9s\").");
 	}
 	static const char *motions[] = { "rise", "pop", "fall", "still" };
 	const String motion = o.get("motion", "rise");

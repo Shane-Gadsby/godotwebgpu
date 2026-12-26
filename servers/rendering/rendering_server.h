@@ -121,6 +121,12 @@ public:
 	static RenderingServer *get_singleton();
 	static RenderingServer *create();
 
+	// Compatibility on the web runs on the weakest hardware, so it takes lighter shadow defaults than the plain ones
+	// (the ".mobile" overrides never apply there). get_shadow_setting() returns p_web_value instead of the setting when
+	// p_web_compatibility is set and the project has neither changed the setting nor given it a ".web" override.
+	static bool is_web_compatibility();
+	static Variant get_shadow_setting(const String &p_name, const Variant &p_web_value, bool p_web_compatibility = is_web_compatibility());
+
 	/* TEXTURE API */
 
 	virtual RID texture_2d_create(const Ref<Image> &p_image) = 0;
@@ -1076,6 +1082,7 @@ public:
 	virtual void canvas_light_set_shadow_color(RID p_light, const Color &p_color) = 0;
 	virtual void canvas_light_set_shadow_smooth(RID p_light, float p_smooth) = 0;
 	virtual void canvas_light_set_shadow_source(RID p_light, float p_size, float p_softness_max) = 0;
+	virtual void canvas_light_set_gi_contribute(RID p_light, bool p_contribute) = 0;
 
 	virtual void canvas_light_set_interpolated(RID p_light, bool p_interpolated) = 0;
 	virtual void canvas_light_reset_physics_interpolation(RID p_light) = 0;
@@ -1088,6 +1095,7 @@ public:
 	virtual void canvas_light_occluder_set_enabled(RID p_occluder, bool p_enabled) = 0;
 	virtual void canvas_light_occluder_set_polygon(RID p_occluder, RID p_polygon) = 0;
 	virtual void canvas_light_occluder_set_as_sdf_collision(RID p_occluder, bool p_enable) = 0;
+	virtual void canvas_light_occluder_set_gi_color(RID p_occluder, const Color &p_color) = 0;
 	virtual void canvas_light_occluder_set_transform(RID p_occluder, const Transform2D &p_xform) = 0;
 	virtual void canvas_light_occluder_set_light_mask(RID p_occluder, int p_mask) = 0;
 
@@ -1147,6 +1155,9 @@ public:
 	// The same as sync() unless the server can tell without a round trip that it already has.
 	virtual void sync_previous_draw() { sync(); }
 	virtual bool has_changed() const = 0;
+	// draw(), but only if the picture can differ from the last one drawn (rendering/gl_compatibility/skip_unchanged_frames).
+	// Returns whether it drew. frame_pre_draw is emitted either way, so what its listeners change is drawn.
+	virtual bool draw_if_changed(bool p_swap_buffers, double p_frame_step) = 0;
 	virtual void init();
 	virtual void finish() = 0;
 	virtual void tick() = 0;
@@ -1260,6 +1271,10 @@ public:
 	void set_async_compute_enabled(bool p_enabled);
 	bool is_async_compute_enabled() const;
 	Dictionary get_async_compute_statistics() const;
+	// What Compatibility leaves out, for a game's settings menu: depth of field needs Forward+ or Mobile, screen-space
+	// reflections need Forward+.
+	bool is_dof_blur_supported() const;
+	bool is_ssr_supported() const;
 	// Water: the global switch and quality of every WaterSurface3D (modules/water). Not virtual: the module reads them
 	// each frame and rebuilds its simulation when they change. See webgpu_notes/TASKS.md section 2.79.
 	// True when the active renderer is Forward+ on a native desktop driver, i.e. when a WaterSurface3D can run its

@@ -37,6 +37,42 @@ Theme: `theme.tres` reads `ui.css`, which imports `tokens.css` and `kit.css`, so
 `tokens.css` to make it yours, or switch at run time with `kit.set_style("scifi")` (or `"neutral"`) (`""` goes back to `tokens.css`). A game that ships one
 look hides the picker with `kit.allow_style_choice = false`.
 
+A rule of your own for a variation (`button.primary`, `button.danger`) is written for an enabled button, `button.mine:where(:not(:disabled)) { ... }`: the
+`:where()` adds no specificity, so `button:disabled` still wins on it. Without the guard a disabled button keeps the variation's colours, because
+`button.mine` is as specific as `button:disabled` and `button.mine:hover` more so. `tests/gallery/run.sh --pictures` prints a `NOTE` for a state that draws the same as rest.
+
+## Focus rings: restyle them, or hide them
+
+Whatever the keyboard or the pad is on wears a ring: a button, a field, a switch row, the credits roll, the leaderboard, a tree's body, header
+and rows, a dialogue reply, tool or prompt, and the chat log. A game changes any of them from its own sheet, without editing the kit.
+
+- **Tokens** (`tokens.css`, or a preset in `styles/`): `--ui-focus` (the border colour a focused control takes), `--ui-focus-ring` (a `box-shadow`
+  around it), `--ui-focus-ring-inset` (the same inside the edge, for what the window or its own scrolling would clip: the credits roll, the tree),
+  `--ui-focus-ring-danger` (a danger button) and, for the dialogue box, `--dlg-focus-ring` and `--dlg-focus-ring-inset` (they fall back to a ring of
+  `--dlg-focus`). Any box-shadow works: a colour, a width, a glow, two layers, a gap (`0 0 0 2px #000, 0 0 0 4px gold`). `--ui-selected-ring` is the
+  mark of the selected hotbar or inventory slot: it is not a focus look, so hiding the rings leaves it.
+- **Plain rules**: the kit's focus rules weigh no more than one type or class and the state (`button:focus`, `.ui-credits-scroll:focus-visible`),
+  so a rule of yours with that shape wins when your sheet comes after the kit's: `button:focus-visible { box-shadow: 0 0 0 3px gold; border-radius: 0; }`,
+  `.ui-tree-row:focus-visible { box-shadow: none; }`. Write the element in it: a bare `:focus-visible { box-shadow: none }` is lighter than the
+  kit's `button:focus` and loses. A danger button has its own rule, `button.danger:focus`: write that selector for it. A dialogue reply's border
+  and fill in focus are `.dlg .dlg-choice:focus`; its ring is the lighter `.dlg-choice:focus`.
+- **An outline**: the outline the engine would draw is switched off on every ringed element by a rule that weighs nothing, so
+  `:focus-visible { outline: 3px dashed gold; outline-offset: 2px; }` shows on all of them, and so does any rule of yours that names an element.
+  Checkboxes, sliders, links and tabs have no kit ring and keep the engine's `:focus-visible` outline: the same rule restyles them.
+- **Hide them all**:
+
+```css
+:root { --ui-focus-ring: none; --ui-focus-ring-inset: none; --ui-focus-ring-danger: none; --dlg-focus-ring: none; --dlg-focus-ring-inset: none; }
+:focus-visible { outline: none; }
+```
+
+  A button still takes the focus colour on its border and a hover fill; a rule such as `button:focus { border-color: var(--ui-border); background: var(--ui-surface-raised); }` takes
+  those too. **Think twice before hiding the rings**: focus still moves with the keys and the pad, but a player who cannot see where it is cannot play by keyboard or pad.
+  Keep some focus look (the border, a fill, a ring of your own) on everything a player reaches.
+
+Where your sheet goes: a page's `<link>` or `<style>` after the kit's wins a plain rule by order. A token is safest in `tokens.css` (the file to edit), or on `body` or a
+screen (`body { --ui-focus-ring: ... }`): a preset added by `kit.set_style()` is a string that beats the page's sheets, so a `:root { --ui-focus-ring }` in a linked sheet loses to it.
+
 Fonts are Inter and JetBrains Mono (SIL Open Font License, licences in `fonts/`). Name your own in `--ui-font`.
 
 ## Pages link their own sheets
@@ -97,7 +133,7 @@ They are registered by `kit.start()`.
 The five newest screens are written the way the guide says to write a page: the script is the model (`model = self`), the page binds to its
 variables and lists (`bind:for`, `bind:class.-selected`, `{{ }}`) and handlers are `on:click="_method(arg)"`, so there is no `inner_html`
 and no listener to put back after a rebuild. The leaderboard is a `bind:virtual` list (rows 48 px tall, only the ones in view are built),
-the save slots format their dates with `HtmlView.format_date` and show a thumbnail picture a game writes at run time (`reload_image()` if
+the save slots format their dates with `HtmlUI.format_date` and show a thumbnail picture a game writes at run time (`reload_image()` if
 it rewrites the same file within a second), the credits roll with `scroll_to` and stop for reduced motion, for the wheel and on accept, and a
 link in them is passed on through `link_requested` only when it is an http or https address (the engine opens nothing: the game decides).
 

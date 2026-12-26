@@ -256,10 +256,13 @@ def merge_impl(aggs):
     res["click"] = {}
     for k in ("handler_ms", "visible_ms"):
         rounds = [x for a in aggs for x in a["click"][k]["round_medians"]]
+        if not rounds:  # No click target in this version of the screen: the table says n/a.
+            res["click"][k] = {}
+            continue
         res["click"][k] = {
-            "median": statistics.median(a["click"][k]["median"] for a in aggs),
-            "min": min(rounds) if rounds else 0,
-            "max": max(rounds) if rounds else 0,
+            "median": statistics.median(a["click"][k]["median"] for a in aggs if "median" in a["click"][k]),
+            "min": min(rounds),
+            "max": max(rounds),
         }
     res["click"]["misses"] = sum(a["click"]["misses"] for a in aggs)
     if "extra" in first:
@@ -329,6 +332,8 @@ def write_markdown(res, path, extra_header=""):
                 continue
             if html_only:
                 cs = "-"
+            elif mpath[0] == "click":
+                cs, hs = cs or "n/a", hs or "n/a"
             ratio = ""
             if cv and hv is not None and cv > 0 and not html_only:
                 ratio = f"{hv / cv:.2f}"

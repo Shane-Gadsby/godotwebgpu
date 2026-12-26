@@ -32,10 +32,12 @@
 
 #ifdef GLES3_ENABLED
 
+#include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "drivers/gles3/shaders/skeleton.glsl.gen.h"
+#include "drivers/gles3/storage/multi_draw_arena.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_globals.h"
@@ -77,9 +79,8 @@ struct Mesh {
 			uint32_t current_vertex_buffer = 0;
 			uint32_t prev_vertex_buffer = 0;
 			GLuint vertex_array = 0;
-
-			Attrib attribs[RSE::ARRAY_MAX];
 		};
+		static_assert(sizeof(Version) <= 32, "A vertex array record is per surface and input mask: keep it small.");
 
 		SpinLock version_lock; //needed to access versions
 		Version *versions = nullptr; //allocated on demand
@@ -117,15 +118,16 @@ struct Mesh {
 
 		Vector4 uv_scale;
 
-		struct BlendShape {
-			GLuint vertex_buffer = 0;
-			GLuint vertex_array = 0;
-		};
-
-		BlendShape *blend_shapes = nullptr;
+		// All blend shapes (RGBA32UI, see skeleton.glsl) and the texels each of them takes.
+		GLuint blend_shape_texture = 0;
+		uint32_t blend_shape_texture_block = 0;
+		// The source vertices and any skin weights as the skeleton shader reads them, built on first use.
 		GLuint skeleton_vertex_array = 0;
 
 		RID material;
+
+		// Set for static surfaces when multi-draw is available, see MultiDrawArena.
+		MultiDrawArena::Entry *multi_draw = nullptr;
 	};
 
 	uint32_t blend_shape_count = 0;
@@ -158,7 +160,6 @@ struct MeshInstance {
 	Mesh *mesh = nullptr;
 	RID skeleton;
 	struct Surface {
-		GLuint blend_shape_vertex_buffers[2] = { 0, 0 };
 		GLuint vertex_arrays[2] = { 0, 0 };
 		GLuint vertex_buffers[2] = { 0, 0 };
 		int vertex_stride_cache = 0;
@@ -181,12 +182,10 @@ struct MeshInstance {
 	List<MeshInstance *>::Element *I = nullptr; //used to erase itself
 	uint64_t skeleton_version = 0;
 	bool dirty = false;
-	bool weights_dirty = false;
-	SelfList<MeshInstance> weight_update_list;
 	SelfList<MeshInstance> array_update_list;
 	Transform2D canvas_item_transform_2d;
 	MeshInstance() :
-			weight_update_list(this), array_update_list(this) {}
+			array_update_list(this) {}
 };
 
 /* MultiMesh */
@@ -202,6 +201,7 @@ struct MultiMesh {
 	AABB custom_aabb;
 	bool aabb_dirty = false;
 	bool buffer_set = false;
+	uint64_t data_version = 0; // Uploads of new instance data.
 	uint32_t stride_cache = 0;
 	uint32_t color_offset_cache = 0;
 	uint32_t custom_data_offset_cache = 0;
@@ -233,6 +233,10 @@ struct Skeleton {
 	Skeleton *dirty_list = nullptr;
 	Transform2D base_transform_2d;
 
+	// Where the bones are in MeshStorage's shared skeleton texture, in texels. Negative when they did not fit there and
+	// the skeleton has `transforms_texture` to itself.
+	int atlas_offset = -1;
+	int atlas_texels = 0;
 	GLuint transforms_texture = 0;
 
 	uint64_t version = 1;
@@ -242,6 +246,10 @@ struct Skeleton {
 
 class MeshStorage : public RendererMeshStorage {
 private:
+	MultiDrawArena *multi_draw_arena = nullptr;
+
+	void _mesh_surface_drop_multi_draw(Mesh::Surface *p_surface);
+
 	static MeshStorage *singleton;
 
 	struct {
@@ -253,6 +261,16 @@ private:
 
 	mutable RID_Owner<Mesh, true> mesh_owner;
 
+	struct InstanceVertexArray {
+		GLuint mesh_vertex_array = 0;
+		GLuint prev_instance_buffer = 0;
+		GLuint vertex_array = 0;
+	};
+	HashMap<GLuint, LocalVector<InstanceVertexArray>> instance_vertex_arrays; // By instance buffer.
+
+	GLuint _create_instanced_vertex_array(void *p_surface, uint64_t p_input_mask, bool p_uses_motion_vectors, GLuint p_mesh_vertex_array, GLuint p_instance_buffer, GLuint p_prev_instance_buffer, uint32_t p_stride, bool p_uses_format_2d, bool p_has_color_or_custom_data);
+	// Deletes a mesh or MeshInstance surface's vertex array and the instanced ones made from it.
+	void _delete_mesh_vertex_array(GLuint p_vertex_array);
 	void _mesh_surface_generate_version_for_input_mask(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, bool p_uses_motion_vectors, MeshInstance::Surface *mis = nullptr, int p_current_vertex_buffer = 0, int p_prev_vertex_buffer = 0);
 	void _mesh_surface_clear(Mesh *mesh, int p_surface);
 
@@ -263,8 +281,14 @@ private:
 	void _mesh_instance_clear(MeshInstance *mi);
 	void _mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint32_t p_surface);
 	void _mesh_instance_remove_surface(MeshInstance *mi, int p_surface);
-	void _blend_shape_bind_mesh_instance_buffer(MeshInstance *p_mi, uint32_t p_surface);
-	SelfList<MeshInstance>::List dirty_mesh_instance_weights;
+	// As in skeleton.glsl.
+	static const uint32_t MAX_BLEND_WEIGHT_VECTORS = 128;
+	// Index and weight of each shape of the instance being updated.
+	LocalVector<float> blend_weight_data;
+	GLuint blend_weight_texture = 0;
+	void _bind_blend_weight_texture();
+	void _mesh_surface_create_blend_shape_texture(Mesh::Surface *p_surface, const Vector<uint8_t> &p_data, uint32_t p_shape_count);
+	Vector<uint8_t> _mesh_surface_get_blend_shape_data(const Mesh::Surface &p_surface, uint32_t p_shape_count) const;
 	SelfList<MeshInstance>::List dirty_mesh_instance_arrays;
 
 	/* MultiMesh */
@@ -283,9 +307,34 @@ private:
 	mutable RID_Owner<Skeleton, true> skeleton_owner;
 
 	_FORCE_INLINE_ void _skeleton_make_dirty(Skeleton *skeleton);
-	void _compute_skeleton(MeshInstance *p_mi, Skeleton *p_sk, uint32_t p_surface);
+	GLuint _skeleton_vertex_array(Mesh::Surface *p_surface);
+	void _skeleton_set_state(const MeshInstance *p_mi, const Skeleton *p_sk, bool p_2d, SkeletonShaderGLES3::ShaderVariant p_variant, uint64_t p_specialization, GLuint &r_bound_texture);
+	void _skeleton_texture_allocate(GLuint p_texture, int p_rows, const float *p_data, const String &p_name);
+
+	// Padded for a normal without a tangent, which is read as four components (see mesh_add_surface()).
+	static int _mesh_instance_buffer_size(const MeshInstance::Surface &p_surface, int p_vertex_count) {
+		bool pad = (p_surface.format_cache & RSE::ARRAY_FORMAT_NORMAL) && !(p_surface.format_cache & RSE::ARRAY_FORMAT_TANGENT);
+		return p_surface.vertex_stride_cache * p_vertex_count + (pad ? sizeof(uint16_t) * 2 : 0);
+	}
 
 	Skeleton *skeleton_dirty_list = nullptr;
+
+	// One RGBA32F texture, 256 texels wide, holds every skeleton, so that a frame's changes go up in one call.
+	static constexpr int SKELETON_ATLAS_WIDTH = 256;
+	struct SkeletonAtlasRange {
+		int begin = 0;
+		int end = 0;
+		bool operator<(const SkeletonAtlasRange &p_other) const { return begin < p_other.begin; }
+	};
+	GLuint skeleton_atlas = 0;
+	int skeleton_atlas_rows = 0; // Rows of the texture as it was last allocated.
+	int skeleton_atlas_used = 0; // Texels up to the end of the last range in use.
+	LocalVector<float> skeleton_atlas_data; // CPU copy, whole rows.
+	LocalVector<SkeletonAtlasRange> skeleton_atlas_holes; // Free ranges below skeleton_atlas_used, sorted.
+
+	int _skeleton_atlas_alloc(int p_texels);
+	void _skeleton_atlas_free(int p_offset, int p_texels);
+	void _skeleton_free_data(Skeleton *p_skeleton);
 
 public:
 	static MeshStorage *get_singleton();
@@ -409,6 +458,19 @@ public:
 			r_index_count = s->lods[current_lod].index_count;
 			return current_lod + 1;
 		}
+	}
+
+	// Copies the surface into the shared buffers on first use. Returns nullptr if it must be drawn on its own.
+	_FORCE_INLINE_ const MultiDrawArena::Entry *mesh_surface_get_multi_draw(void *p_surface) {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		if (s->multi_draw == nullptr || (!s->multi_draw->uploaded && !multi_draw_arena->upload(*s->multi_draw, s->vertex_buffer))) {
+			return nullptr;
+		}
+		return s->multi_draw;
+	}
+
+	GLuint multi_draw_get_vertex_array(MultiDrawArena::Stream p_stream) {
+		return multi_draw_arena->get_vertex_array(p_stream);
 	}
 
 	_FORCE_INLINE_ GLuint mesh_surface_get_index_buffer(void *p_surface, uint32_t p_lod) const {
@@ -566,6 +628,23 @@ public:
 
 	void multimesh_vertex_attrib_setup(GLuint p_instance_buffer, uint32_t p_stride, bool p_uses_format_2d, bool p_has_color_or_custom_data, int p_attrib_base_index);
 
+	// A vertex array of a mesh surface with instance buffers (of a MultiMesh or particles) attached, set up on first use.
+	// p_mesh_vertex_array is the surface's own vertex array for the same inputs. p_prev_instance_buffer is 0 unless drawing
+	// motion vectors. Leaves it bound when it has to make it.
+	_FORCE_INLINE_ GLuint mesh_surface_get_instanced_vertex_array(void *p_surface, uint64_t p_input_mask, bool p_uses_motion_vectors, GLuint p_mesh_vertex_array, GLuint p_instance_buffer, GLuint p_prev_instance_buffer, uint32_t p_stride, bool p_uses_format_2d, bool p_has_color_or_custom_data) {
+		const LocalVector<InstanceVertexArray> *arrays = instance_vertex_arrays.getptr(p_instance_buffer);
+		if (arrays) {
+			for (const InstanceVertexArray &array : *arrays) {
+				if (array.mesh_vertex_array == p_mesh_vertex_array && array.prev_instance_buffer == p_prev_instance_buffer) {
+					return array.vertex_array;
+				}
+			}
+		}
+		return _create_instanced_vertex_array(p_surface, p_input_mask, p_uses_motion_vectors, p_mesh_vertex_array, p_instance_buffer, p_prev_instance_buffer, p_stride, p_uses_format_2d, p_has_color_or_custom_data);
+	}
+	// To call before a MultiMesh or particles instance buffer is deleted: its name may be given to another buffer.
+	void instance_buffer_freed(GLuint p_instance_buffer);
+
 	_FORCE_INLINE_ RSE::MultimeshTransformFormat multimesh_get_transform_format(RID p_multimesh) const {
 		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 		ERR_FAIL_NULL_V(multimesh, RSE::MULTIMESH_TRANSFORM_3D);
@@ -582,6 +661,12 @@ public:
 		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 		ERR_FAIL_NULL_V(multimesh, false);
 		return multimesh->uses_custom_data;
+	}
+
+	_FORCE_INLINE_ uint64_t multimesh_get_data_version(RID p_multimesh) const {
+		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+		ERR_FAIL_NULL_V(multimesh, 0);
+		return multimesh->data_version;
 	}
 
 	_FORCE_INLINE_ uint32_t multimesh_get_instances_to_draw(RID p_multimesh) const {

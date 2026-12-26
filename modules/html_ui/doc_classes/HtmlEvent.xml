@@ -104,7 +104,7 @@
 		<member name="key" type="String" setter="" getter="get_key" default="&quot;&quot;">
 			The DOM [code skip-lint]key[/code] value: what the key means on the player's layout ([code]"a"[/code], [code]"A"[/code] with Shift, [code]"Enter"[/code], [code]"ArrowLeft"[/code], [code]" "[/code] for the space bar). For [code]transitionend[/code] and [code]animationend[/code] it holds the name of the property (as CSS spells it, such as [code]"opacity"[/code]) or of the animation that ended. Empty on every other event that is not a key event.
 		</member>
-		<member name="keycode" type="int" setter="" getter="get_keycode" default="0">
+		<member name="keycode" type="int" setter="" getter="get_keycode" enum="Key" default="0">
 			The Godot [enum Key] the player pressed, on the player's layout. [constant @GlobalScope.KEY_NONE] ([code]0[/code]) on events that are not key events. See [member code] for the physical key.
 		</member>
 		<member name="message" type="String" setter="" getter="get_message" default="&quot;&quot;">
@@ -124,6 +124,9 @@
 		</member>
 		<member name="old_value" type="Variant" setter="" getter="get_old_value">
 			For [code]statemachineinput[/code] events: the input's value before the change. For the [code]change[/code] of a tab list, a splitter or a menu item: what [member new_value] says about the state it has now (the index of the selected tab, the size in percent, whether it is checked).
+		</member>
+		<member name="player" type="int" setter="" getter="get_player" default="0" experimental="">
+			The player whose input this event came from, or whose focus it is about (see [method HtmlView.set_player_device]): [code]0[/code] for the keyboard, the mouse, touch and any pad nobody else holds, and in a view with one player always.
 		</member>
 		<member name="pointer_id" type="int" setter="" getter="get_pointer_id" default="0">
 			Which pointer: the mouse is 1, a touch is 2 plus its finger index. 0 for a drag moved with the keyboard or a gamepad.

@@ -193,12 +193,24 @@ public:
 		TightLocalVector<uint64_t> timestamp_result_values;
 		uint32_t timestamp_result_count = 0;
 		uint64_t index = 0;
+#ifdef WEB_ENABLED
+		bool pending = false; // Its queries have no result yet: nothing is recorded into it until they do.
+#endif
 	};
 
 	const uint32_t max_timestamp_query_elements = MAX_QUERIES;
 
 	Frame frames[FRAME_COUNT]; // Frames for capturing timestamps. We use 3 so we don't need to wait for commands to complete
 	uint32_t frame = 0;
+#ifdef WEB_ENABLED
+	// The browser has no timestamp queries, only elapsed time: each captured point ends one query and begins the next,
+	// and the times are added up from here.
+	uint64_t web_gpu_time = 1;
+	bool web_query_active = false;
+
+	void _web_end_query();
+	bool _web_read_queries(Frame &r_frame);
+#endif
 
 	virtual void capture_timestamps_begin() override;
 	virtual void capture_timestamp(const String &p_name) override;

@@ -194,6 +194,7 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
 	_compute_unmet_group_requirements(get_export_preset());
 	customization_configuration_hash = hash_murmur3_one_64(unmet_group_requirements, customization_configuration_hash);
 	customization_configuration_hash = hash_murmur3_one_64(deferred_group_requirements, customization_configuration_hash);
+	customization_configuration_hash = hash_murmur3_one_64(defer_swept_scene_versions ? 1 : 0, customization_configuration_hash);
 
 	// Included all shaders created by renderers and effects.
 	ShaderRD::shaders_embedded_set_lock();
@@ -261,6 +262,7 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
 		}
 		material_storage->shader_embedded_set_unlock();
 
+		sweeping_versions = true;
 		for (ShaderRD *shader : shaders_seen) {
 			for (RID version : shader->get_all_versions()) {
 				// Re-visiting a version already queued above is free:
@@ -270,6 +272,7 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
 				_customize_shader_version(shader, version, "all-versions sweep");
 			}
 		}
+		sweeping_versions = false;
 	}
 
 	return true;
@@ -680,21 +683,95 @@ static Vector<uint8_t> _shader_baker_read_for_scan(const String &p_path) {
 	return bytes;
 }
 
-// Returns the first reason found to keep the advanced group, or an empty string.
-static String _shader_baker_scan_dir_for_advanced(const String &p_dir) {
+// Strings that say a script, shader or resource makes or draws 3D. Class names ending in 3D
+// ("Node3D", "StandardMaterial3D", "HtmlView3D") are found by their shape instead, see
+// shader_baker_find_3d_marker(). Conservative like the advanced markers: a hit costs bytes, a miss
+// only defers the scene shaders to the extras.
+static const char *shader_baker_3d_markers[] = {
+	"world_3d",
+	"shader_type spatial",
+	"shader_type sky",
+	"shader_type fog",
+	"RenderingServer.instance_create",
+	"RenderingServer.scenario_create",
+	"RenderingServer.camera_create",
+	"RenderingServer.environment_create",
+	"RenderingServer.directional_light_create",
+	"RenderingServer.omni_light_create",
+	"RenderingServer.spot_light_create",
+	"RenderingServer.sky_create",
+	"RenderingServer.reflection_probe_create",
+	"RenderingServer.decal_create",
+	"RenderingServer.voxel_gi_create",
+	"RenderingServer.lightmap_create",
+	"RenderingServer.fog_volume_create",
+	"RenderingServer.viewport_set_scenario",
+};
+
+// Returns the marker found in p_bytes, or an empty string. p_comment_prefix, when set, is the
+// token a line comment starts with: lines that begin with it are skipped, so a script that only
+// talks about a Node3D in a comment does not count. Binary resources pass nullptr.
+String shader_baker_find_3d_marker(const Vector<uint8_t> &p_bytes, const char *p_comment_prefix) {
+	const uint8_t *data = p_bytes.ptr();
+	const int64_t size = p_bytes.size();
+	const int64_t prefix_len = p_comment_prefix ? strlen(p_comment_prefix) : 0;
+	int64_t line_start = 0;
+	while (line_start < size) {
+		const uint8_t *nl = (const uint8_t *)memchr(data + line_start, '\n', size - line_start);
+		const int64_t line_end = nl ? (nl - data) : size;
+		bool skip = false;
+		if (prefix_len > 0) {
+			int64_t first = line_start;
+			while (first < line_end && (data[first] == ' ' || data[first] == '\t' || data[first] == '\r')) {
+				first++;
+			}
+			skip = line_end - first >= prefix_len && memcmp(data + first, p_comment_prefix, prefix_len) == 0;
+		}
+		if (!skip) {
+			// A class name ending in 3D: a lowercase letter or digit, then "3D".
+			for (int64_t i = line_start + 1; i + 1 < line_end; i++) {
+				if (data[i] == '3' && data[i + 1] == 'D' && ((data[i - 1] >= 'a' && data[i - 1] <= 'z') || (data[i - 1] >= '0' && data[i - 1] <= '9'))) {
+					int64_t from = i - 1;
+					while (from > line_start && ((data[from - 1] >= 'a' && data[from - 1] <= 'z') || (data[from - 1] >= 'A' && data[from - 1] <= 'Z') || (data[from - 1] >= '0' && data[from - 1] <= '9'))) {
+						from--;
+					}
+					return String::utf8((const char *)data + from, i + 2 - from);
+				}
+			}
+			for (const char *marker : shader_baker_3d_markers) {
+				// Bytes of this line only, so a marker never matches across lines.
+				const int64_t len = strlen(marker);
+				if (line_end - line_start < len) {
+					continue;
+				}
+				for (int64_t i = line_start; i + len <= line_end; i++) {
+					if (data[i] == (uint8_t)marker[0] && memcmp(data + i, marker, len) == 0) {
+						return String(marker);
+					}
+				}
+			}
+		}
+		line_start = line_end + 1;
+	}
+	return String();
+}
+
+void shader_baker_scan_dir(const String &p_dir, ShaderBakerProjectScan &r_scan) {
 	static const char *scanned_extensions[] = { "tscn", "tres", "scn", "res", "material", "lmbake", "gdshader", "gdshaderinc", "gd", "gdb", "cs" };
+	// Files whose presence alone says the project can draw 3D (or runs native code that might).
+	static const char *three_d_extensions[] = { "glb", "gltf", "fbx", "obj", "dae", "blend", "escn", "gdextension" };
 
 	Ref<DirAccess> da = DirAccess::open(p_dir);
 	if (da.is_null()) {
-		return String();
+		return;
 	}
 	if (p_dir != "res://" && da->file_exists(".gdignore")) {
-		return String();
+		return;
 	}
 
 	LocalVector<String> subdirs;
 	da->list_dir_begin();
-	for (String name = da->get_next(); !name.is_empty(); name = da->get_next()) {
+	for (String name = da->get_next(); !name.is_empty() && !r_scan.done(); name = da->get_next()) {
 		if (name.begins_with(".")) {
 			continue; // ".", "..", ".godot", hidden folders.
 		}
@@ -704,6 +781,14 @@ static String _shader_baker_scan_dir_for_advanced(const String &p_dir) {
 			continue;
 		}
 		const String ext = name.get_extension().to_lower();
+		if (r_scan.uses_3d_reason.is_empty()) {
+			for (const char *e : three_d_extensions) {
+				if (ext == e) {
+					r_scan.uses_3d_reason = vformat("a 3D asset or GDExtension, %s", path);
+					break;
+				}
+			}
+		}
 		bool scanned = false;
 		for (const char *e : scanned_extensions) {
 			if (ext == e) {
@@ -716,36 +801,51 @@ static String _shader_baker_scan_dir_for_advanced(const String &p_dir) {
 		}
 
 		const Vector<uint8_t> bytes = _shader_baker_read_for_scan(path);
-		for (const ShaderBakerAdvancedMarker &marker : shader_baker_advanced_markers) {
-			if (_shader_baker_bytes_contain(bytes, marker.text)) {
-				return vformat("%s, in %s", marker.reason, path);
+		if (r_scan.want_advanced && r_scan.advanced_reason.is_empty()) {
+			for (const ShaderBakerAdvancedMarker &marker : shader_baker_advanced_markers) {
+				if (_shader_baker_bytes_contain(bytes, marker.text)) {
+					r_scan.advanced_reason = vformat("%s, in %s", marker.reason, path);
+					break;
+				}
+			}
+			// scaling_3d_mode is set to a spatial scaler as often as to a temporal one.
+			// Text resources say which (2 is FSR 2, 4 MetalFX temporal, 6 DLSS, 7 FSR 3;
+			// see RSE::ViewportScaling3DMode and RSE::scaling_3d_mode_type()); anything
+			// else that sets it keeps the group.
+			if (r_scan.advanced_reason.is_empty() && _shader_baker_bytes_contain(bytes, "scaling_3d_mode")) {
+				const bool text_resource = ext == "tscn" || ext == "tres";
+				if (!text_resource || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 2") || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 4") || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 6") || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 7")) {
+					r_scan.advanced_reason = vformat("a temporal 3D scaling mode (scaling_3d_mode), in %s", path);
+				}
 			}
 		}
-		// scaling_3d_mode is set to a spatial scaler as often as to a temporal one.
-		// Text resources say which (2 is FSR 2, 4 MetalFX temporal, 6 DLSS, 7 FSR 3;
-		// see RSE::ViewportScaling3DMode and RSE::scaling_3d_mode_type()); anything
-		// else that sets it keeps the group.
-		if (_shader_baker_bytes_contain(bytes, "scaling_3d_mode")) {
-			const bool text_resource = ext == "tscn" || ext == "tres";
-			if (!text_resource || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 2") || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 4") || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 6") || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 7")) {
-				return vformat("a temporal 3D scaling mode (scaling_3d_mode), in %s", path);
+		if (r_scan.uses_3d_reason.is_empty()) {
+			const char *comment_prefix = nullptr;
+			if (ext == "gd" || ext == "gdb") {
+				comment_prefix = "#";
+			} else if (ext == "cs" || ext == "gdshader" || ext == "gdshaderinc") {
+				comment_prefix = "//";
+			}
+			const String marker = shader_baker_find_3d_marker(bytes, comment_prefix);
+			if (!marker.is_empty()) {
+				r_scan.uses_3d_reason = vformat("%s, in %s", marker, path);
 			}
 		}
 	}
 	da->list_dir_end();
 
 	for (const String &subdir : subdirs) {
-		const String reason = _shader_baker_scan_dir_for_advanced(subdir);
-		if (!reason.is_empty()) {
-			return reason;
+		if (r_scan.done()) {
+			break;
 		}
+		shader_baker_scan_dir(subdir, r_scan);
 	}
-	return String();
 }
 
 void ShaderBakerExportPlugin::_compute_unmet_group_requirements(const Ref<EditorExportPreset> &p_preset) {
 	unmet_group_requirements = 0;
 	deferred_group_requirements = 0;
+	defer_swept_scene_versions = false;
 	pruned_group_dirs.clear();
 	deferred_group_dirs.clear();
 	pruned_group_count = 0;
@@ -794,31 +894,45 @@ void ShaderBakerExportPlugin::_compute_unmet_group_requirements(const Ref<Editor
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_XR;
 	}
 
-	String advanced_reason;
+	ShaderBakerProjectScan scan;
 	if (bool(p_preset->get_project_setting("rendering/anti_aliasing/quality/use_taa"))) {
-		advanced_reason = "TAA (project setting rendering/anti_aliasing/quality/use_taa)";
+		scan.advanced_reason = "TAA (project setting rendering/anti_aliasing/quality/use_taa)";
 	} else {
 		const RSE::ViewportScaling3DMode scaling_mode = RSE::ViewportScaling3DMode(int(p_preset->get_project_setting("rendering/scaling_3d/mode")));
 		if (RSE::scaling_3d_mode_type(scaling_mode) == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL) {
-			advanced_reason = "a temporal 3D scaling mode (project setting rendering/scaling_3d/mode)";
-		} else {
-			advanced_reason = _shader_baker_scan_dir_for_advanced("res://");
-			if (advanced_reason.is_empty()) {
-				// The scan above skips hidden folders, so it never sees what importers produce: a
-				// glTF, FBX or MetaHuman scene keeps its materials in its imported .scn.
-				advanced_reason = _shader_baker_scan_dir_for_advanced(ProjectSettings::get_singleton()->get_imported_files_path());
-			}
+			scan.advanced_reason = "a temporal 3D scaling mode (project setting rendering/scaling_3d/mode)";
 		}
+	}
+	// One walk of the project answers both questions: is there a reason to keep the advanced group, and
+	// does the project draw 3D at all.
+	scan.want_advanced = scan.advanced_reason.is_empty();
+	shader_baker_scan_dir("res://", scan);
+	if (!scan.done()) {
+		// The scan above skips hidden folders, so it never sees what importers produce: a
+		// glTF, FBX or MetaHuman scene keeps its materials in its imported .scn.
+		shader_baker_scan_dir(ProjectSettings::get_singleton()->get_imported_files_path(), scan);
+	}
+	const String advanced_reason = scan.advanced_reason;
+
+	// With lazy extras there is somewhere safe to put what a 2D project almost certainly never draws.
+	const bool lazy_extras = active_platform->uses_lazy_shader_extras(p_preset);
+	if (lazy_extras && scan.uses_3d_reason.is_empty()) {
+		defer_swept_scene_versions = true;
+		print_line("Shader baker: the project shows no sign of 3D (no Node3D or other class ending in 3D, no 3D asset, no spatial shader, no GDExtension), so the scene shaders the editor made for itself and Forward+'s advanced variants go to the shader extras, which the page fetches only when a shader in them is first needed.");
 	}
 
 	if (advanced_reason.is_empty()) {
-		if (active_platform->uses_lazy_shader_extras(p_preset)) {
+		if (lazy_extras) {
 			deferred_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_ADVANCED;
-			print_line("Shader baker: the project uses none of TAA, FSR 2, LightmapGI, VoxelGI, SDFGI, subsurface scattering, camera motion blur, rolling shutter or motion-vector compositor effects, so Forward+'s advanced shader variants go to the shader extras, which load in the background after the game starts.");
+			print_line("Shader baker: the project uses none of TAA, FSR 2, LightmapGI, VoxelGI, SDFGI, subsurface scattering, camera motion blur, rolling shutter or motion-vector compositor effects, so Forward+'s advanced shader variants go to the shader extras, which the page fetches only when a shader in them is first needed.");
 		} else {
 			unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_ADVANCED;
 			print_line("Shader baker: the project uses none of TAA, FSR 2, LightmapGI, VoxelGI, SDFGI, subsurface scattering, camera motion blur, rolling shutter or motion-vector compositor effects, so Forward+'s advanced shader variants are not baked. If the game turns one of them on in a way the export cannot see (GDExtension code, say), they compile when first used; set shader_baker/variant_pruning to Disabled to bake them.");
 		}
+	} else if (defer_swept_scene_versions) {
+		// A 2D project that names a 3D feature (a settings screen with a TAA switch): nothing it draws uses the group.
+		deferred_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_ADVANCED;
+		print_line(vformat("Shader baker: the project names %s but shows no sign of 3D, so Forward+'s advanced shader variants go to the shader extras.", advanced_reason));
 	} else {
 		print_line(vformat("Shader baker: baking Forward+'s advanced shader variants, needed for %s.", advanced_reason));
 	}
@@ -826,6 +940,48 @@ void ShaderBakerExportPlugin::_compute_unmet_group_requirements(const Ref<Editor
 
 uint64_t ShaderBakerExportPlugin::_get_customization_configuration_hash() const {
 	return customization_configuration_hash;
+}
+
+HashSet<String> ShaderBakerExportPlugin::engine_startup_versions;
+
+String ShaderBakerExportPlugin::_startup_version_key(ShaderRD *p_shader, RID p_version) {
+	return p_shader->get_name() + "|" + p_shader->version_get_debug_fingerprint(p_version);
+}
+
+void ShaderBakerExportPlugin::snapshot_engine_startup_versions() {
+	engine_startup_versions.clear();
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+	if (material_storage == nullptr) {
+		return; // Not a RenderingDevice renderer: nothing is baked.
+	}
+
+	// The shaders the sweep walks: every ShaderRD with an embedded version, and the one under each embedded material.
+	LocalVector<ShaderRD *> shaders;
+	ShaderRD::shaders_embedded_set_lock();
+	for (Pair<ShaderRD *, RID> pair : ShaderRD::shaders_embedded_set_get()) {
+		if (!shaders.has(pair.first)) {
+			shaders.push_back(pair.first);
+		}
+	}
+	ShaderRD::shaders_embedded_set_unlock();
+
+	material_storage->shader_embedded_set_lock();
+	for (RID rid : material_storage->shader_embedded_set_get()) {
+		RendererRD::MaterialStorage::ShaderData *shader_data = material_storage->shader_get_data(rid);
+		if (shader_data != nullptr) {
+			Pair<ShaderRD *, RID> pair = shader_data->get_native_shader_and_version();
+			if (pair.first != nullptr && !shaders.has(pair.first)) {
+				shaders.push_back(pair.first);
+			}
+		}
+	}
+	material_storage->shader_embedded_set_unlock();
+
+	for (ShaderRD *shader : shaders) {
+		for (RID version : shader->get_all_versions()) {
+			engine_startup_versions.insert(_startup_version_key(shader, version));
+		}
+	}
 }
 
 void ShaderBakerExportPlugin::_customize_shader_version(ShaderRD *p_shader, RID p_version, const String &p_origin) {
@@ -889,6 +1045,14 @@ void ShaderBakerExportPlugin::_customize_shader_version(ShaderRD *p_shader, RID 
 		groups_to_compile.insert(i);
 
 		group_items[i].extras = (p_shader->get_group_bake_requirements(i) & deferred_group_requirements) != 0;
+		// A project with no 3D draws no scene shader the walks did not find: what
+		// only the sweep adds comes from the editor itself (its gizmo, grid and
+		// preview materials). Deferred, not dropped, so a game that makes a 3D
+		// scene at run time still finds them once the extras have arrived.
+		// Not the versions the engine itself has when the editor starts: a game makes those at startup too.
+		if (sweeping_versions && defer_swept_scene_versions && p_shader->get_name().begins_with("SceneForward") && !engine_startup_versions.has(_startup_version_key(p_shader, p_version))) {
+			group_items[i].extras = true;
+		}
 		if (group_items[i].extras) {
 			deferred_group_dirs.insert(p_shader->get_group_cache_dir_name(i));
 		}

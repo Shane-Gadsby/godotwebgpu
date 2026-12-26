@@ -99,6 +99,7 @@ struct Stmt {
 	String speaker; // line: speaker id
 	String mood; // line: the `(mood)` of the speaker
 	String text; // line, choice and comment text
+	String comment; // a `//` comment after the statement on its own line, what follows the `//` (empty for none)
 	String expr; // node `when`, pool `when`, if condition, set right-hand side, do expression
 	String op; // set: "=", "+=", "-=", "*=", "/="
 	String target; // jump and call: `node`, `file:node`, `END`

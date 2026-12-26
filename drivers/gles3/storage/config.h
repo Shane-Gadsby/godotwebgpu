@@ -37,6 +37,8 @@
 #include <platform_gl.h>
 #undef ConnectFlags // Defined by windows.h through egl.h, breaks object.h.
 
+#include "drivers/gles3/gl_samplers.h" // IWYU pragma: export.
+
 #ifdef ANDROID_ENABLED
 typedef void (*PFNGLFRAMEBUFFERTEXTUREMULTIVIEWOVRPROC)(GLenum, GLenum, GLuint, GLint, GLint, GLsizei);
 typedef void (*PFNGLTEXSTORAGE3DMULTISAMPLEPROC)(GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLsizei, GLboolean);
@@ -69,6 +71,7 @@ public:
 	int64_t max_renderable_elements = 0;
 	int64_t max_renderable_lights = 0;
 	int64_t max_lights_per_object = 0;
+	int64_t max_shadowed_lights_per_object = 0;
 
 	bool generate_wireframes = false;
 
@@ -76,6 +79,16 @@ public:
 
 	bool float_texture_supported = false;
 	bool float_texture_linear_supported = false;
+
+	// The format of the sky radiance cubemaps and the reflection probes, which hold linear light above 1.0: a small
+	// float format where the device can render to one, or else 10 bits encoded by radiance_inc.glsl.
+	struct {
+		GLenum internal_format = GL_RGB10_A2;
+		GLenum format = GL_RGBA;
+		GLenum type = GL_UNSIGNED_INT_2_10_10_10_REV;
+		uint32_t pixel_size = 4;
+		bool encoded = true;
+	} radiance;
 	bool s3tc_supported = false;
 	bool rgtc_supported = false;
 	bool bptc_supported = false;
@@ -103,6 +116,10 @@ public:
 	// KHR_parallel_shader_compile: a program can be asked whether the driver has finished with it, without waiting.
 	// Only read on the web, where the browser compiles on its own threads.
 	bool parallel_shader_compile_supported = false;
+	// WEBGL_multi_draw: many indexed draws in one call, with gl_DrawID. Web only.
+	bool multi_draw_supported = false;
+	// Web only: `EXT_disjoint_timer_query_webgl2`, for the GPU times of the profiler and of measured viewports.
+	bool gpu_timer_supported = false;
 
 	// Adreno 3XX compatibility.
 	bool disable_particles_workaround = false; // Set to 'true' to disable 'GPUParticles'.

@@ -801,6 +801,11 @@ void RendererViewport::_draw_3d(Viewport *p_viewport) {
 }
 
 void RendererViewport::_draw_viewport(Viewport *p_viewport) {
+	RSG::rasterizer->set_draws_repeat(p_viewport->clear_mode == RSE::VIEWPORT_CLEAR_ALWAYS && p_viewport->update_mode != RSE::VIEWPORT_UPDATE_ONCE);
+	struct DrawsRepeatEnd {
+		~DrawsRepeatEnd() { RSG::rasterizer->set_draws_repeat(false); }
+	} draws_repeat_end;
+
 	// The dynamic 3D resolution controller reads this viewport's GPU time from the same timestamps.
 	const bool measure_render_time = p_viewport->measure_render_time || _dynamic_scale_active(p_viewport);
 	if (measure_render_time) {
@@ -809,7 +814,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 		timestamp_vp_map[rt_id] = p_viewport->self;
 	}
 
-	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+	if (RSG::rasterizer->is_opengl()) {
 		// This is currently needed for GLES to keep the current window being rendered to up to date
 		DisplayServer::get_singleton()->gl_window_make_current(p_viewport->viewport_to_screen);
 	}
@@ -896,7 +901,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 	}
 
 	if (can_draw_2d) {
-		RBMap<Viewport::CanvasKey, Viewport::CanvasData *> canvas_map;
+		canvas_draw_list.clear(); // Sorted by layer once it is filled.
 
 		Rect2 clip_rect(0, 0, p_viewport->size.x, p_viewport->size.y);
 		RendererCanvasRender::Light *lights = nullptr;
@@ -1032,7 +1037,19 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 				}
 			}
 
-			canvas_map[Viewport::CanvasKey(E.key, E.value.layer, E.value.sublayer)] = &E.value;
+			canvas_draw_list.push_back({ Viewport::CanvasKey(E.key, E.value.layer, E.value.sublayer), &E.value });
+		}
+		canvas_draw_list.sort();
+
+		int shadow_rows = 0;
+		for (RendererCanvasRender::Light *light = lights_with_shadow; light; light = light->shadows_next_ptr) {
+			shadow_rows++;
+		}
+		for (RendererCanvasRender::Light *light = directional_lights_with_shadow; light; light = light->shadows_next_ptr) {
+			shadow_rows++;
+		}
+		if (shadow_rows > 0) {
+			RSG::canvas_render->light_shadow_reserve(shadow_rows);
 		}
 
 		if (lights_with_shadow) {
@@ -1071,7 +1088,17 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			while (light) {
 				RENDER_TIMESTAMP("Render PointLight2D Shadow");
 
-				RSG::canvas_render->light_update_shadow(light->light_internal, shadow_count++, light->xform_cache.affine_inverse(), light->item_shadow_mask, light->radius_cache / 1000.0, light->radius_cache * 1.1, occluders, light->rect_cache);
+				// How far from a pixel, in shadow map texels, this light's filter reads: the contact-hardening search has no short bound.
+				float filter_reach = -1.0;
+				if (light->shadow_filter == RSE::CANVAS_LIGHT_FILTER_NONE) {
+					filter_reach = 1.0;
+				} else if (light->shadow_filter == RSE::CANVAS_LIGHT_FILTER_PCF5) {
+					filter_reach = 2.0 * Math::abs(1.0 + light->shadow_smooth) + 1.0;
+				} else if (light->shadow_filter == RSE::CANVAS_LIGHT_FILTER_PCF13) {
+					filter_reach = 6.0 * Math::abs(1.0 + light->shadow_smooth) + 1.0;
+				}
+
+				RSG::canvas_render->light_update_shadow(light->light_internal, shadow_count++, light->xform_cache.affine_inverse(), light->item_shadow_mask, light->radius_cache / 1000.0, light->radius_cache * 1.1, occluders, light->rect_cache, filter_reach);
 				light = light->shadows_next_ptr;
 			}
 
@@ -1165,7 +1192,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			RENDER_TIMESTAMP("< Render DirectionalLight2D Shadows");
 		}
 
-		if (scenario_draw_canvas_bg && canvas_map.begin() && canvas_map.begin()->key.get_layer() > scenario_canvas_max_layer) {
+		if (scenario_draw_canvas_bg && !canvas_draw_list.is_empty() && canvas_draw_list[0].key.get_layer() > scenario_canvas_max_layer) {
 			// There may be an outstanding clear request if a clear was requested, but no 2D elements were drawn.
 			// Clear now otherwise we copy over garbage from the render target.
 			RSG::texture_storage->render_target_do_clear_request(p_viewport->render_target);
@@ -1204,7 +1231,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			}
 #endif
 			int canvas_idx = 0;
-			for (const KeyValue<Viewport::CanvasKey, Viewport::CanvasData *> &E : canvas_map) {
+			for (const CanvasDraw &E : canvas_draw_list) {
 				RendererCanvasCull::Canvas *canvas = static_cast<RendererCanvasCull::Canvas *>(E.value->canvas);
 
 				Transform2D xform = _canvas_get_transform(p_viewport, canvas, E.value, clip_rect.size);
@@ -1341,6 +1368,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 
 	//determine what is visible
 	draw_viewports_pass++;
+	accumulating_viewports = false;
 
 	for (int i = sorted_active_viewports.size() - 1; i >= 0; i--) { //to compute parent dependency, must go in reverse draw order
 		Viewport *vp = sorted_active_viewports[i];
@@ -1433,6 +1461,9 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 		RENDER_TIMESTAMP("> Render Viewport " + itos(i));
 
 		RSG::texture_storage->render_target_set_as_unused(vp->render_target);
+		if (vp->clear_mode == RSE::VIEWPORT_CLEAR_NEVER && vp->update_mode != RSE::VIEWPORT_UPDATE_ONCE) {
+			accumulating_viewports = true;
+		}
 #ifndef XR_DISABLED
 		if (vp->use_xr && xr_interface.is_valid()) {
 			// Inform XR interface we're about to render its viewport,
@@ -1676,6 +1707,10 @@ void RendererViewport::viewport_set_fsr_sharpness(RID p_viewport, float p_sharpn
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
 
+	if (!Math::is_equal_approx(p_sharpness, 0.2f) && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+		WARN_PRINT_ONCE_ED("FSR sharpness has no effect in the Compatibility renderer, which does not support FSR.");
+	}
+
 	viewport->fsr_sharpness = p_sharpness;
 	_configure_3d_render_buffers(viewport);
 }
@@ -1793,6 +1828,10 @@ void RendererViewport::viewport_set_texture_mipmap_bias(RID p_viewport, float p_
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
 
+	if (!Math::is_zero_approx(p_mipmap_bias) && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+		WARN_PRINT_ONCE_ED("Texture mipmap bias has no effect in the Compatibility renderer.");
+	}
+
 	viewport->texture_mipmap_bias = p_mipmap_bias;
 	_configure_3d_render_buffers(viewport);
 }
@@ -1800,6 +1839,11 @@ void RendererViewport::viewport_set_texture_mipmap_bias(RID p_viewport, float p_
 void RendererViewport::viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level) {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
+
+	// Compatibility reads the project setting once at start-up; a viewport given that level (the default) loses nothing.
+	if (viewport->anisotropic_filtering_level != p_anisotropic_filtering_level && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && int(p_anisotropic_filtering_level) != int(GLOBAL_GET("rendering/textures/default_filters/anisotropic_filtering_level"))) {
+		WARN_PRINT_ONCE_ED("The Compatibility renderer does not support a per-viewport or run-time anisotropic filtering level. It uses the rendering/textures/default_filters/anisotropic_filtering_level project setting as read at start-up.");
+	}
 
 	viewport->anisotropic_filtering_level = p_anisotropic_filtering_level;
 	_configure_3d_render_buffers(viewport);
@@ -2344,6 +2388,9 @@ void RendererViewport::viewport_set_use_debanding(RID p_viewport, bool p_use_deb
 	if (viewport->use_debanding == p_use_debanding) {
 		return;
 	}
+	if (p_use_debanding && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+		WARN_PRINT_ONCE_ED("Debanding has no effect in the Compatibility renderer.");
+	}
 	viewport->use_debanding = p_use_debanding;
 	RSG::texture_storage->render_target_set_use_debanding(viewport->render_target, p_use_debanding);
 	_configure_3d_render_buffers(viewport);
@@ -2543,6 +2590,10 @@ RID RendererViewport::viewport_find_from_screen_attachment(DisplayServerEnums::W
 void RendererViewport::viewport_set_vrs_mode(RID p_viewport, RSE::ViewportVRSMode p_mode) {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
+
+	if (p_mode != RSE::VIEWPORT_VRS_DISABLED && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+		WARN_PRINT_ONCE_ED("Variable rate shading has no effect in the Compatibility renderer.");
+	}
 
 	RSG::texture_storage->render_target_set_vrs_mode(viewport->render_target, p_mode);
 	_configure_3d_render_buffers(viewport);

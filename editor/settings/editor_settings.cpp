@@ -1214,6 +1214,9 @@ void EditorSettings::_load_defaults(Ref<ConfigFile> p_extra_config) {
 	// Chrome DevTools on the UI main screen (modules/html_ui/editor/cdp). Off by default: no socket is opened until it is on.
 	EDITOR_SETTING_BASIC(Variant::BOOL, PROPERTY_HINT_NONE, "network/html_ui_devtools/enable", false, String());
 	EDITOR_SETTING_BASIC(Variant::INT, PROPERTY_HINT_RANGE, "network/html_ui_devtools/port", 9333, "1,65535,1");
+	EDITOR_SETTING_BASIC(Variant::BOOL, PROPERTY_HINT_NONE, "network/html_ui_devtools/device_link_enable", false, String());
+	EDITOR_SETTING_BASIC(Variant::INT, PROPERTY_HINT_RANGE, "network/html_ui_devtools/device_link_port", 9334, "1,65535,1");
+	EDITOR_SETTING_BASIC(Variant::STRING, PROPERTY_HINT_NONE, "network/html_ui_devtools/device_link_bind_address", "127.0.0.1", String());
 
 	/* GDScript Language Server */
 	_initial_set("network/language_server/remote_host", "127.0.0.1"); // Hints provided in setup_network

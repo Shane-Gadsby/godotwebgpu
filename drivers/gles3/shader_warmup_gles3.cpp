@@ -234,8 +234,14 @@ LocalVector<Job> jobs;
 LocalVector<InFlight> in_flight;
 uint32_t next_job = 0;
 uint32_t jobs_done = 0;
-HashMap<String, ShaderGLES3::Version *> live; // Versions the game made, by shader and key.
-HashMap<String, ShaderGLES3::Version *> hidden; // Versions made from the list, waiting for the game's own.
+// A version made from the list. It holds the programs of its key, which the game's versions of the same code share
+// (`ShaderGLES3::Version::Programs`), until one of them has taken hold of them too.
+struct Holder {
+	ShaderGLES3 *shader = nullptr;
+	ShaderGLES3::Version *version = nullptr;
+	bool adopted = false; // The game has a version of this code.
+};
+HashMap<String, Holder> hidden; // By shader and key.
 HashMap<String, LocalVector<ShaderGLES3 *>> shaders_by_name;
 uint64_t started_usec = 0;
 uint64_t finished_usec = 0;
@@ -243,15 +249,13 @@ uint32_t programs_compiled = 0;
 uint32_t programs_failed = 0;
 uint32_t programs_present = 0;
 uint32_t versions_adopted = 0;
+uint32_t peak_in_flight = 0; // Most programs handed to the driver at once: 1 without a way to compile in parallel.
+uint64_t longest_step_usec = 0; // The longest the main thread was held by one step().
 uint64_t miss_count = 0;
 uint64_t miss_usec = 0;
 bool summary_printed = false;
 
-void _prepare_variants(ShaderGLES3 *p_shader, ShaderGLES3::Version *p_version, int p_variant_count) {
-	if (p_version->variants.is_empty()) {
-		p_version->variants.resize(p_variant_count);
-	}
-}
+bool _jobs_done();
 
 void _release_hidden_version(ShaderGLES3 *p_shader, ShaderGLES3::Version *p_version) {
 	p_shader->_clear_version(p_version);
@@ -261,13 +265,9 @@ void _release_hidden_version(ShaderGLES3 *p_shader, ShaderGLES3::Version *p_vers
 ShaderGLES3::Version *_resolve(const Job &p_job, bool p_create) {
 	const ListVersion &lv = list[p_job.version];
 	const String id = _shader_id(p_job.shader, lv.key);
-	HashMap<String, ShaderGLES3::Version *>::Iterator it = live.find(id);
-	if (it != live.end()) {
-		return it->value;
-	}
-	it = hidden.find(id);
+	HashMap<String, Holder>::Iterator it = hidden.find(id);
 	if (it != hidden.end()) {
-		return it->value;
+		return it->value.version;
 	}
 	if (!p_create) {
 		return nullptr;
@@ -276,12 +276,17 @@ ShaderGLES3::Version *_resolve(const Job &p_job, bool p_create) {
 	_fill_from_payload(v, lv.payload);
 	v->key = lv.key;
 	v->key_valid = true;
-	hidden[id] = v;
+	p_job.shader->_acquire_programs(v);
+	Holder holder;
+	holder.shader = p_job.shader;
+	holder.version = v;
+	hidden[id] = holder;
 	return v;
 }
 
 bool _has_program(ShaderGLES3 *p_shader, ShaderGLES3::Version *p_version, uint32_t p_variant, uint64_t p_specialization) {
-	return !p_version->variants.is_empty() && p_version->variants[p_variant].has(p_specialization);
+	const ShaderGLES3::Version::Programs *programs = p_version->programs;
+	return !programs->variants.is_empty() && programs->variants[p_variant].has(p_specialization);
 }
 
 void _finish_job(InFlight &p_flight) {
@@ -289,7 +294,7 @@ void _finish_job(InFlight &p_flight) {
 	ShaderGLES3 *shader = job.shader;
 	ShaderGLES3::Version *version = _resolve(job, false);
 	if (!version) {
-		// The game freed the version while its program compiled.
+		// The shader went while its program compiled.
 		shader->_delete_specialization(p_flight.spec);
 		return;
 	}
@@ -298,36 +303,59 @@ void _finish_job(InFlight &p_flight) {
 		programs_failed++;
 		return;
 	}
-	_prepare_variants(shader, version, shader->variant_count);
-	if (version->variants[job.variant].has(job.specialization)) {
+	ShaderGLES3::Version::Programs *programs = version->programs;
+	if (programs->variants.is_empty()) {
+		programs->variants.resize(shader->variant_count);
+	}
+	if (programs->variants[job.variant].has(job.specialization)) {
 		// The game compiled it first.
 		shader->_delete_specialization(p_flight.spec);
 		return;
 	}
-	version->variants[job.variant].insert(job.specialization, p_flight.spec);
+	programs->variants[job.variant].insert(job.specialization, p_flight.spec);
 	programs_compiled++;
 }
 
-void _reset_replay() {
-	for (KeyValue<String, ShaderGLES3::Version *> &E : hidden) {
-		// A hidden version belongs to one shader; find it for the cleanup by the pointer in the id.
-		const String shader_ptr = E.key.get_slicec('/', 0);
-		for (KeyValue<String, LocalVector<ShaderGLES3 *>> &S : shaders_by_name) {
-			for (ShaderGLES3 *sh : S.value) {
-				if (String::num_uint64((uint64_t)(uintptr_t)sh) == shader_ptr) {
-					_release_hidden_version(sh, E.value);
-				}
-			}
+// Once nothing is left to compile: the holders the game shares with go, the others keep only their programs, and the
+// list's text goes.
+void _release_after_replay() {
+	LocalVector<String> gone;
+	for (KeyValue<String, Holder> &E : hidden) {
+		ShaderGLES3::Version *v = E.value.version;
+		if (v->programs->users > 1) {
+			_release_hidden_version(E.value.shader, v);
+			gone.push_back(E.key);
+		} else {
+			v->uniforms = CharString();
+			v->vertex_globals = CharString();
+			v->fragment_globals = CharString();
+			v->code_sections.clear();
+			v->custom_defines.clear();
+			v->texture_uniforms.reset();
 		}
 	}
+	for (const String &g : gone) {
+		hidden.erase(g);
+	}
+	list.reset();
+	list_shaders.reset();
+}
+
+void _reset_replay() {
+	for (KeyValue<String, Holder> &E : hidden) {
+		_release_hidden_version(E.value.shader, E.value.version);
+	}
 	hidden.clear();
-	live.clear();
 	list.clear();
 	list_shaders.clear();
 	jobs.clear();
 	in_flight.clear();
 	next_job = 0;
 	jobs_done = 0;
+}
+
+bool _jobs_done() {
+	return next_job >= jobs.size() && in_flight.is_empty();
 }
 
 } //namespace
@@ -444,25 +472,15 @@ void ShaderWarmupGLES3::shader_unregistered(ShaderGLES3 *p_shader) {
 	}
 	it->value.erase(p_shader);
 	// Its hidden versions go with it.
-	const String prefix = String::num_uint64((uint64_t)(uintptr_t)p_shader) + "/";
 	LocalVector<String> gone;
-	for (KeyValue<String, ShaderGLES3::Version *> &E : hidden) {
-		if (E.key.begins_with(prefix)) {
-			_release_hidden_version(p_shader, E.value);
+	for (KeyValue<String, Holder> &E : hidden) {
+		if (E.value.shader == p_shader) {
+			_release_hidden_version(p_shader, E.value.version);
 			gone.push_back(E.key);
 		}
 	}
 	for (const String &g : gone) {
 		hidden.erase(g);
-	}
-	gone.clear();
-	for (KeyValue<String, ShaderGLES3::Version *> &E : live) {
-		if (E.key.begins_with(prefix)) {
-			gone.push_back(E.key);
-		}
-	}
-	for (const String &g : gone) {
-		live.erase(g);
 	}
 	for (uint32_t i = 0; i < list_shaders.size(); i++) {
 		if (list_shaders[i] == p_shader) {
@@ -482,33 +500,22 @@ void ShaderWarmupGLES3::shader_unregistered(ShaderGLES3 *p_shader) {
 }
 
 void ShaderWarmupGLES3::version_set(ShaderGLES3 *p_shader, ShaderGLES3::Version *p_version) {
-	const String id = _shader_id(p_shader, p_shader->_version_get_key(p_version));
-	if (!live.has(id)) {
-		live[id] = p_version;
-	}
-	HashMap<String, ShaderGLES3::Version *>::Iterator it = hidden.find(id);
-	if (it != hidden.end() && live[id] == p_version) {
-		// The game has made the version a list entry compiled ahead: it takes the programs over.
-		ShaderGLES3::Version *h = it->value;
-		p_version->variants = h->variants;
-		h->variants.clear();
-		memdelete(h);
-		hidden.remove(it);
-		versions_adopted++;
-		if (hidden.is_empty() && next_job >= jobs.size() && in_flight.is_empty()) {
-			tracking = false;
-		}
-	}
-}
-
-void ShaderWarmupGLES3::version_freed(ShaderGLES3 *p_shader, ShaderGLES3::Version *p_version) {
-	if (!p_version->key_valid) {
+	HashMap<String, Holder>::Iterator it = hidden.find(_shader_id(p_shader, p_shader->_version_get_key(p_version)));
+	if (it == hidden.end()) {
 		return;
 	}
-	const String id = _shader_id(p_shader, p_version->key);
-	HashMap<String, ShaderGLES3::Version *>::Iterator it = live.find(id);
-	if (it != live.end() && it->value == p_version) {
-		live.remove(it);
+	// The game has made the version a list entry compiled ahead: it takes hold of the same programs.
+	p_shader->_acquire_programs(p_version);
+	if (!it->value.adopted) {
+		it->value.adopted = true;
+		versions_adopted++;
+	}
+	if (_jobs_done()) {
+		_release_hidden_version(p_shader, it->value.version);
+		hidden.remove(it);
+		if (hidden.is_empty()) {
+			tracking = false;
+		}
 	}
 }
 
@@ -529,18 +536,13 @@ bool ShaderWarmupGLES3::start(const PackedByteArray &p_list) {
 		_reset_replay();
 		return false;
 	}
-	// The versions the game has made by now.
+	// The versions the game has made by now take hold of their programs: what the list compiles for them is theirs.
 	for (KeyValue<String, LocalVector<ShaderGLES3 *>> &S : shaders_by_name) {
 		for (ShaderGLES3 *sh : S.value) {
-			LocalVector<RID> owned = sh->version_owner.get_owned_list();
-			for (const RID &rid : owned) {
+			for (const RID &rid : sh->version_owner.get_owned_list()) {
 				ShaderGLES3::Version *v = sh->version_owner.get_or_null(rid);
-				if (!v) {
-					continue;
-				}
-				const String id = _shader_id(sh, sh->_version_get_key(v));
-				if (!live.has(id)) {
-					live[id] = v;
+				if (v) {
+					sh->_acquire_programs(v);
 				}
 			}
 		}
@@ -575,6 +577,8 @@ bool ShaderWarmupGLES3::start(const PackedByteArray &p_list) {
 	programs_failed = 0;
 	programs_present = 0;
 	versions_adopted = 0;
+	peak_in_flight = 0;
+	longest_step_usec = 0;
 	summary_printed = false;
 	started_usec = OS::get_singleton()->get_ticks_usec();
 	finished_usec = 0;
@@ -634,6 +638,7 @@ bool ShaderWarmupGLES3::step(double p_budget_ms) {
 		f.job = index;
 		sh->_compile_begin(f.spec, job.variant, version, job.specialization);
 		in_flight.push_back(f);
+		peak_in_flight = MAX(peak_in_flight, in_flight.size());
 		if (sh->_compile_is_complete(f.spec)) {
 			// Nothing to overlap with (or it was quick): read it now.
 			InFlight &back = in_flight[in_flight.size() - 1];
@@ -643,9 +648,12 @@ bool ShaderWarmupGLES3::step(double p_budget_ms) {
 		}
 	}
 
-	const bool done = next_job >= jobs.size() && in_flight.is_empty();
+	longest_step_usec = MAX(longest_step_usec, OS::get_singleton()->get_ticks_usec() - begin);
+
+	const bool done = _jobs_done();
 	if (done && finished_usec == 0) {
 		finished_usec = OS::get_singleton()->get_ticks_usec();
+		_release_after_replay();
 		if (hidden.is_empty()) {
 			tracking = false;
 		}
@@ -679,6 +687,7 @@ void ShaderWarmupGLES3::print_summary() {
 	summary_printed = true;
 	if (started_usec != 0 && finished_usec != 0) {
 		print_line(vformat("[ShaderWarmup] Compiled %d shader programs in %.0f ms before the game started (%d already there, %d failed).", programs_compiled, (finished_usec - started_usec) / 1000.0, programs_present, programs_failed));
+		print_line(vformat("[ShaderWarmup] At most %d programs compiling at once; longest hold of the main thread %.1f ms.", peak_in_flight, longest_step_usec / 1000.0));
 	}
 	if (started_usec != 0 || recording) {
 		print_line(vformat("[ShaderWarmup] Programs compiled on the spot while the game ran: %d, %.0f ms in all. Versions that took ahead-of-time programs over: %d, still waiting for their game's shader: %d.", miss_count, miss_usec / 1000.0, versions_adopted, hidden.size()));

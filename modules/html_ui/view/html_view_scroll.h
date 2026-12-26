@@ -198,6 +198,8 @@ public:
 
 	// Hooks.
 	void moved(HtmlView &p_view, BoxId p_box); // the offset changed (HtmlView::_scroll_box_by)
+	bool needs_tick() const { return pan.active || pan.coasting || drag.repeating || !anims.is_empty() || !activities.is_empty(); }
+	void idle(double p_delta) { clock += p_delta; } // a frame the view skipped: tick() would only have moved the clock
 	void tick(HtmlView &p_view, double p_delta);
 	void after_layout(HtmlView &p_view);
 	void node_removed(NodeId p_node);
@@ -245,7 +247,7 @@ public:
 	// The style of a part of the bar of p_node in the given state (SB_STATE_*), or null when no rule styles it.
 	const ComputedStyle *part_style(NodeId p_node, PseudoElement p_part, uint32_t p_state);
 	// Whether p_style (of a scroll container) gets the bars its ::-webkit-scrollbar rules style, not standard ones.
-	static bool uses_custom(const ComputedStyle &p_style) { return p_style.scrollbar_width == 0 && p_style.scrollbar_color_auto; }
+	static bool uses_custom(const ComputedStyle &p_style) { return p_style.scroll_anchor().scrollbar_width == 0 && p_style.inherited_ui().scrollbar_color_auto; }
 	void thickness(NodeId p_node, const ComputedStyle &p_style, float &r_vertical, float &r_horizontal) override;
 	bool describe(BoxId p_box, ScrollbarVisual &r_visual) override;
 	// The geometry of the bars of a scroll container without the looks: what is drawn and what the pointer can hit.
@@ -280,6 +282,16 @@ public:
 };
 
 // Where animations on scroll and view timelines are: reads the scroll positions and the layout (view/html_view_scroll.cpp).
+// What looking up the source of scroll-driven animations cost since the last reset (tests count it, task 686): the sources looked up, the
+// ancestors those lookups walked, and the lookups a kept source answered.
+struct TimelineCounts {
+	uint64_t resolves = 0;
+	uint64_t ancestor_steps = 0;
+	uint64_t cache_hits = 0;
+};
+TimelineCounts html_ui_timeline_counts();
+void html_ui_reset_timeline_counts();
+
 class ViewTimelines : public TimelineProvider {
 	::HtmlView *view = nullptr;
 
@@ -293,6 +305,16 @@ class ViewTimelines : public TimelineProvider {
 	BoxId nearest_scroller(NodeId p_node) const;
 	bool find_named(NodeId p_from, const StringName &p_name, Source &r_source) const;
 	bool resolve(NodeId p_subject, const TimelineRef &p_ref, Source &r_source) const;
+	bool resolve_uncached(NodeId p_subject, const TimelineRef &p_ref, Source &r_source) const;
+	// The sources found, by the element whose animation asked (task 686, VIEW-21): what a lookup answers changes only with the tree, the
+	// styles of the ancestors or the boxes, and those move the style serial or the layout stamp, which empty this.
+	struct KeptSource {
+		TimelineRef ref;
+		Source source;
+	};
+	mutable HashMap<NodeId, LocalVector<KeptSource>> kept_sources;
+	mutable uint32_t kept_layout_stamp = 0;
+	mutable uint32_t kept_style_serial = 0;
 
 public:
 	void init(::HtmlView *p_view) { view = p_view; }

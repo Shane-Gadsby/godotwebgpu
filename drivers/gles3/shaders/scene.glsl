@@ -17,6 +17,7 @@ DISABLE_REFLECTION_PROBE = true
 DISABLE_FOG = false
 USE_DEPTH_FOG = false
 USE_SUN_SCATTER = false
+USE_FOG_AERIAL_PERSPECTIVE = false
 USE_RADIANCE_MAP = true
 USE_LIGHTMAP = false
 USE_SH_LIGHTMAP = false
@@ -26,14 +27,27 @@ USE_DECALS = false
 USE_DECAL_MIPMAPS = false
 RENDER_SHADOWS = false
 RENDER_SHADOWS_LINEAR = false
-SHADOW_MODE_PCF_5 = false
-SHADOW_MODE_PCF_13 = false
+SHADOW_MODE_PCF_4 = false
+SHADOW_MODE_PCF_9 = false
+SUN_SHADOW_PCF_4 = false
+SUN_SHADOW_PCF_9 = false
+// Shadowed lights lit in the base pass (task 845): the sun, and how many omni and spot lights, one bit of each count apiece.
+BASE_SHADOW_SUN = false
+BASE_OMNI_SHADOWS_1 = false
+BASE_OMNI_SHADOWS_2 = false
+BASE_OMNI_SHADOWS_4 = false
+BASE_OMNI_SHADOWS_8 = false
+BASE_SPOT_SHADOWS_1 = false
+BASE_SPOT_SHADOWS_2 = false
+BASE_SPOT_SHADOWS_4 = false
+BASE_SPOT_SHADOWS_8 = false
 LIGHT_USE_PSSM2 = false
 LIGHT_USE_PSSM4 = false
 LIGHT_USE_PSSM_BLEND = false
 BASE_PASS = true
 USE_ADDITIVE_LIGHTING = false
 APPLY_TONEMAPPING = true
+OUTPUT_LINEAR = false
 // We can only use one type of light per additive pass. This means that if USE_ADDITIVE_LIGHTING is defined, and
 // these are false, we are doing a directional light pass.
 ADDITIVE_OMNI = false
@@ -43,6 +57,8 @@ SECOND_REFLECTION_PROBE = false
 LIGHTMAP_BICUBIC_FILTER = false
 RENDER_MOTION_VECTORS = false
 USE_LIGHTMAP_SPECULAR = false
+USE_MULTI_DRAW = false
+USE_SSAO = false
 
 
 #[vertex]
@@ -77,6 +93,55 @@ USE_LIGHTMAP_SPECULAR = false
 #undef USE_ADDITIVE_LIGHTING
 #endif
 #endif // MODE_UNSHADED
+
+#ifdef BASE_OMNI_SHADOWS_1
+#define BASE_OMNI_1 1
+#else
+#define BASE_OMNI_1 0
+#endif
+#ifdef BASE_OMNI_SHADOWS_2
+#define BASE_OMNI_2 2
+#else
+#define BASE_OMNI_2 0
+#endif
+#ifdef BASE_OMNI_SHADOWS_4
+#define BASE_OMNI_4 4
+#else
+#define BASE_OMNI_4 0
+#endif
+#ifdef BASE_OMNI_SHADOWS_8
+#define BASE_OMNI_8 8
+#else
+#define BASE_OMNI_8 0
+#endif
+#ifdef BASE_SPOT_SHADOWS_1
+#define BASE_SPOT_1 1
+#else
+#define BASE_SPOT_1 0
+#endif
+#ifdef BASE_SPOT_SHADOWS_2
+#define BASE_SPOT_2 2
+#else
+#define BASE_SPOT_2 0
+#endif
+#ifdef BASE_SPOT_SHADOWS_4
+#define BASE_SPOT_4 4
+#else
+#define BASE_SPOT_4 0
+#endif
+#ifdef BASE_SPOT_SHADOWS_8
+#define BASE_SPOT_8 8
+#else
+#define BASE_SPOT_8 0
+#endif
+#define BASE_OMNI_SHADOW_COUNT (BASE_OMNI_1 + BASE_OMNI_2 + BASE_OMNI_4 + BASE_OMNI_8)
+#define BASE_SPOT_SHADOW_COUNT (BASE_SPOT_1 + BASE_SPOT_2 + BASE_SPOT_4 + BASE_SPOT_8)
+#define BASE_SHADOW_COUNT (BASE_OMNI_SHADOW_COUNT + BASE_SPOT_SHADOW_COUNT)
+
+// The shaders that sample a sun's shadow: its own additive pass, or the base pass.
+#if defined(BASE_SHADOW_SUN) || (defined(USE_ADDITIVE_LIGHTING) && !defined(ADDITIVE_OMNI) && !defined(ADDITIVE_SPOT))
+#define SUN_SHADOW_USED
+#endif
 
 /*
 from RenderingServer:
@@ -239,9 +304,15 @@ struct SceneData {
 
 	// Micro shadows (Environment.micro_shadows_*): opacity, 0 when off.
 	float micro_shadow_opacity;
-	uint micro_shadow_pad0;
-	uint micro_shadow_pad1;
-	uint micro_shadow_pad2;
+	// Screen-space roughness limiter; the amount is 0 when it is off.
+	float roughness_limiter_amount;
+	float roughness_limiter_limit;
+	// The mipmap holding the roughest reflections: of the sky's radiance in the low 16 bits, of the reflection probes'
+	// in the high 16 bits.
+	highp uint roughness_max_lods;
+
+	// The sky's ambient light as spherical harmonics (effects/sky_irradiance.glsl), in the sky's space.
+	vec4 sky_ambient_sh[9];
 };
 
 // The containing data block is for historic reasons.
@@ -249,6 +320,22 @@ layout(std140) uniform SceneDataBlock { // ubo:2
 	SceneData data;
 }
 scene_data_block;
+
+#ifdef USE_MULTI_DRAW
+// Per draw data of a WEBGL_multi_draw call, in place of the uniforms of the same names.
+// Keep the array size in step with MULTI_DRAW_MAX_DRAWS.
+struct DrawData {
+	highp vec4 world_row0;
+	highp vec4 world_row1;
+	highp vec4 world_row2;
+	highp vec4 aabb_position;
+	highp vec4 aabb_size;
+};
+
+layout(std140) uniform DrawDataBlock { // ubo:17
+	DrawData draws[200];
+};
+#endif // USE_MULTI_DRAW
 
 #ifdef RENDER_MOTION_VECTORS
 layout(std140) uniform PrevSceneDataBlock { // ubo:13
@@ -258,28 +345,44 @@ prev_scene_data_block;
 #endif
 
 #ifndef RENDER_MOTION_VECTORS
-#ifdef USE_ADDITIVE_LIGHTING
-
-#if defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT)
+#if (defined(USE_ADDITIVE_LIGHTING) && (defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT))) || BASE_SHADOW_COUNT > 0
 struct PositionalShadowData {
 	highp mat4 shadow_matrix;
 	highp vec3 light_position;
 	highp float shadow_normal_bias;
 	vec3 pad;
-	highp float shadow_atlas_pixel_size;
+	highp float shadow_filter_step;
 };
 
 layout(std140) uniform PositionalShadows { // ubo:10
 	PositionalShadowData positional_shadows[MAX_LIGHT_DATA_STRUCTS];
 };
 
+#if defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT)
 uniform lowp uint positional_shadow_index;
+#endif
+#endif // Positional shadows.
 
-#else // ADDITIVE_DIRECTIONAL
+// How far along its normal each of the base pass's positional lights looks the surface up, four to a vector: the omni
+// lights first. Worked out per vertex, as for an additive pass: across a large face that keeps a spot light's map off it.
+#if BASE_SHADOW_COUNT > 0
+#if BASE_OMNI_SHADOW_COUNT > 0
+uniform highp uvec2 base_omni_shadow_lights[BASE_OMNI_SHADOW_COUNT];
+#endif
+#if BASE_SPOT_SHADOW_COUNT > 0
+uniform highp uvec2 base_spot_shadow_lights[BASE_SPOT_SHADOW_COUNT];
+#endif
+out highp vec4 base_shadow_offsets_a;
+#if BASE_SHADOW_COUNT > 4
+out highp vec4 base_shadow_offsets_b;
+#endif
+#endif // BASE_SHADOW_COUNT > 0
+
+#ifdef SUN_SHADOW_USED
 
 struct DirectionalShadowData {
 	highp vec3 direction;
-	highp float shadow_atlas_pixel_size;
+	highp float shadow_filter_step;
 	highp vec4 shadow_normal_bias;
 	highp vec4 shadow_split_offsets;
 	highp mat4 shadow_matrix1;
@@ -297,8 +400,7 @@ layout(std140) uniform DirectionalShadows { // ubo:11
 
 uniform lowp uint directional_shadow_index;
 
-#endif // !(defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT)
-#endif // USE_ADDITIVE_LIGHTING
+#endif // SUN_SHADOW_USED
 
 #ifdef USE_VERTEX_LIGHTING
 
@@ -362,30 +464,18 @@ struct LightData { // This structure needs to be as packed as possible.
 layout(std140) uniform OmniLightData { // ubo:5
 	LightData omni_lights[MAX_LIGHT_DATA_STRUCTS];
 };
-#ifdef BASE_PASS
-uniform uint omni_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint omni_light_count;
-#endif // BASE_PASS
 #endif // DISABLE_LIGHT_OMNI
 
 #if !defined(DISABLE_LIGHT_SPOT) || defined(ADDITIVE_SPOT)
 layout(std140) uniform SpotLightData { // ubo:6
 	LightData spot_lights[MAX_LIGHT_DATA_STRUCTS];
 };
-#ifdef BASE_PASS
-uniform uint spot_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint spot_light_count;
-#endif // BASE_PASS
 #endif // DISABLE_LIGHT_SPOT
 
 #if !defined(DISABLE_LIGHT_AREA)
 layout(std140) uniform AreaLightData { // ubo:7
 	LightData area_lights[MAX_LIGHT_DATA_STRUCTS];
 };
-#if defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
-uniform uint area_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint area_light_count;
-#endif // defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
 #endif // !defined(DISABLE_LIGHT_AREA)
 
 #endif // !defined(DISABLE_LIGHT_OMNI) || !defined(DISABLE_LIGHT_SPOT) || (!defined(DISABLE_LIGHT_AREA) || defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT) && defined(USE_ADDITIVE_LIGHTING))
@@ -517,18 +607,11 @@ prev_multiview_data_block;
 
 #endif // USE_MULTIVIEW
 
-uniform highp mat4 world_transform;
-uniform highp vec3 compressed_aabb_position;
-uniform highp vec3 compressed_aabb_size;
-uniform highp vec4 uv_scale;
-uniform highp uint instance_offset;
-uniform highp uint layer_mask;
+#include "object_data_inc.glsl"
 
 #if defined(RENDER_MOTION_VECTORS)
 uniform highp mat4 prev_world_transform;
 #endif
-
-uniform highp uint model_flags;
 
 #ifdef RENDER_MATERIAL
 uniform mediump vec2 uv_offset;
@@ -559,7 +642,7 @@ out vec3 binormal_interp;
 #endif
 
 #ifndef RENDER_MOTION_VECTORS
-#ifdef USE_ADDITIVE_LIGHTING
+#if defined(USE_ADDITIVE_LIGHTING) || defined(BASE_SHADOW_SUN)
 out highp vec4 shadow_coord;
 
 #if defined(LIGHT_USE_PSSM2) || defined(LIGHT_USE_PSSM4)
@@ -570,7 +653,7 @@ out highp vec4 shadow_coord2;
 out highp vec4 shadow_coord3;
 out highp vec4 shadow_coord4;
 #endif // LIGHT_USE_PSSM4
-#endif // USE_ADDITIVE_LIGHTING
+#endif // USE_ADDITIVE_LIGHTING || BASE_SHADOW_SUN
 #endif // RENDER_MOTION_VECTORS
 
 #ifdef MATERIAL_UNIFORMS_USED
@@ -792,8 +875,7 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 
 #ifndef RENDER_MOTION_VECTORS
 	// Calculate shadows.
-#ifdef USE_ADDITIVE_LIGHTING
-#if defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT)
+#if defined(USE_ADDITIVE_LIGHTING) && (defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT))
 	// Apply normal bias at draw time to avoid issues with scaling non-fused geometry.
 	vec3 light_rel_vec = positional_shadows[positional_shadow_index].light_position - vertex_interp;
 	float light_length = length(light_rel_vec);
@@ -809,7 +891,37 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 	// Can't interpolate unit direction nicely, so forget about prefetch.
 	shadow_coord = vec4(vertex_interp + normal_offset, 1.0);
 #endif
-#else // ADDITIVE_DIRECTIONAL
+#endif // USE_ADDITIVE_LIGHTING && (ADDITIVE_OMNI || ADDITIVE_SPOT)
+#if BASE_SHADOW_COUNT > 0
+	base_shadow_offsets_a = vec4(0.0);
+#if BASE_SHADOW_COUNT > 4
+	base_shadow_offsets_b = vec4(0.0);
+#endif
+	for (uint i = 0u; i < uint(BASE_SHADOW_COUNT); i++) {
+		uint shadow_index = 0u;
+#if BASE_OMNI_SHADOW_COUNT > 0
+		if (i < uint(BASE_OMNI_SHADOW_COUNT)) {
+			shadow_index = base_omni_shadow_lights[i].y;
+		}
+#endif
+#if BASE_SPOT_SHADOW_COUNT > 0
+		if (i >= uint(BASE_OMNI_SHADOW_COUNT)) {
+			shadow_index = base_spot_shadow_lights[i - uint(BASE_OMNI_SHADOW_COUNT)].y;
+		}
+#endif
+		highp vec3 to_light = positional_shadows[shadow_index].light_position - vertex_interp;
+		float n_dot_l = abs(dot(normalize(normal_interp), normalize(to_light)));
+		float offset = (1.0 - n_dot_l) * positional_shadows[shadow_index].shadow_normal_bias * length(to_light);
+#if BASE_SHADOW_COUNT > 4
+		if (i >= 4u) {
+			base_shadow_offsets_b[i - 4u] = offset;
+			continue;
+		}
+#endif
+		base_shadow_offsets_a[i] = offset;
+	}
+#endif // BASE_SHADOW_COUNT > 0
+#ifdef SUN_SHADOW_USED
 	vec3 base_normal_bias = normalize(normal_interp) * (1.0 - max(0.0, dot(directional_shadows[directional_shadow_index].direction, -normalize(normal_interp))));
 	vec3 normal_offset = base_normal_bias * directional_shadows[directional_shadow_index].shadow_normal_bias.x;
 	shadow_coord = directional_shadows[directional_shadow_index].shadow_matrix1 * vec4(vertex_interp + normal_offset, 1.0);
@@ -826,8 +938,7 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 	shadow_coord4 = directional_shadows[directional_shadow_index].shadow_matrix4 * vec4(vertex_interp + normal_offset, 1.0);
 #endif //LIGHT_USE_PSSM4
 
-#endif // !(defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT))
-#endif // USE_ADDITIVE_LIGHTING
+#endif // SUN_SHADOW_USED
 
 #if defined(RENDER_SHADOWS) && !defined(RENDER_SHADOWS_LINEAR)
 	// This is an optimized version of normalize(vertex_interp) * scene_data_input.shadow_bias / length(vertex_interp).
@@ -890,14 +1001,14 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 
 #ifndef DISABLE_LIGHT_OMNI
 	for (uint i = 0u; i < omni_light_count; i++) {
-		light_process_omni(omni_light_indices[i], vertex_interp, view, normal_interp, roughness,
+		light_process_omni(object_light_index(i), vertex_interp, view, normal_interp, roughness,
 				diffuse_light_interp.rgb, specular_light_interp.rgb);
 	}
 #endif // !DISABLE_LIGHT_OMNI
 
 #ifndef DISABLE_LIGHT_SPOT
 	for (uint i = 0u; i < spot_light_count; i++) {
-		light_process_spot(spot_light_indices[i], vertex_interp, view, normal_interp, roughness,
+		light_process_spot(object_light_index(object_data[6].y + i), vertex_interp, view, normal_interp, roughness,
 				diffuse_light_interp.rgb, specular_light_interp.rgb);
 	}
 #endif // !DISABLE_LIGHT_SPOT
@@ -987,10 +1098,21 @@ void main() {
 	vec4 clip_position;
 #endif // defined(RENDER_MOTION_VECTORS)
 
+#ifdef USE_MULTI_DRAW
+	DrawData draw = draws[gl_DrawID];
+	highp mat4 draw_transform = transpose(mat4(draw.world_row0, draw.world_row1, draw.world_row2, vec4(0.0, 0.0, 0.0, 1.0)));
+#endif
+
 	vertex_shader(vertex_angle_attrib,
+#ifdef USE_MULTI_DRAW
+			draw.aabb_size.xyz,
+			draw.aabb_position.xyz,
+			draw_transform,
+#else
 			compressed_aabb_size,
 			compressed_aabb_position,
 			world_transform,
+#endif
 			model_flags,
 			scene_data_block.data,
 #ifdef USE_INSTANCING
@@ -1042,8 +1164,58 @@ void main() {
 
 #ifndef MODE_RENDER_DEPTH
 #include "tonemap_inc.glsl"
+#include "radiance_inc.glsl"
 #endif
 #include "stdlib_inc.glsl"
+
+#ifdef BASE_OMNI_SHADOWS_1
+#define BASE_OMNI_1 1
+#else
+#define BASE_OMNI_1 0
+#endif
+#ifdef BASE_OMNI_SHADOWS_2
+#define BASE_OMNI_2 2
+#else
+#define BASE_OMNI_2 0
+#endif
+#ifdef BASE_OMNI_SHADOWS_4
+#define BASE_OMNI_4 4
+#else
+#define BASE_OMNI_4 0
+#endif
+#ifdef BASE_OMNI_SHADOWS_8
+#define BASE_OMNI_8 8
+#else
+#define BASE_OMNI_8 0
+#endif
+#ifdef BASE_SPOT_SHADOWS_1
+#define BASE_SPOT_1 1
+#else
+#define BASE_SPOT_1 0
+#endif
+#ifdef BASE_SPOT_SHADOWS_2
+#define BASE_SPOT_2 2
+#else
+#define BASE_SPOT_2 0
+#endif
+#ifdef BASE_SPOT_SHADOWS_4
+#define BASE_SPOT_4 4
+#else
+#define BASE_SPOT_4 0
+#endif
+#ifdef BASE_SPOT_SHADOWS_8
+#define BASE_SPOT_8 8
+#else
+#define BASE_SPOT_8 0
+#endif
+#define BASE_OMNI_SHADOW_COUNT (BASE_OMNI_1 + BASE_OMNI_2 + BASE_OMNI_4 + BASE_OMNI_8)
+#define BASE_SPOT_SHADOW_COUNT (BASE_SPOT_1 + BASE_SPOT_2 + BASE_SPOT_4 + BASE_SPOT_8)
+#define BASE_SHADOW_COUNT (BASE_OMNI_SHADOW_COUNT + BASE_SPOT_SHADOW_COUNT)
+
+// The shaders that sample a sun's shadow: its own additive pass, or the base pass.
+#if defined(BASE_SHADOW_SUN) || (defined(USE_ADDITIVE_LIGHTING) && !defined(ADDITIVE_OMNI) && !defined(ADDITIVE_SPOT))
+#define SUN_SHADOW_USED
+#endif
 
 /* texture unit usage, N is max_texture_unit-N
 
@@ -1117,7 +1289,7 @@ in vec3 normal_interp;
 
 in highp vec3 vertex_interp;
 
-#ifdef USE_ADDITIVE_LIGHTING
+#if defined(USE_ADDITIVE_LIGHTING) || defined(BASE_SHADOW_SUN)
 in highp vec4 shadow_coord;
 
 #if defined(LIGHT_USE_PSSM2) || defined(LIGHT_USE_PSSM4)
@@ -1132,21 +1304,16 @@ in highp vec4 shadow_coord4;
 
 #ifdef USE_RADIANCE_MAP
 
-#define RADIANCE_MAX_LOD 5.0
-
 uniform samplerCube radiance_map; // texunit:-2
 
 #endif // USE_RADIANCE_MAP
 
 #ifndef DISABLE_REFLECTION_PROBE
 
-#define REFLECTION_PROBE_MAX_LOD 8.0
-
 uniform bool refprobe1_use_box_project;
 uniform highp vec3 refprobe1_box_extents;
 uniform vec3 refprobe1_box_offset;
 uniform highp mat4 refprobe1_local_matrix;
-uniform bool refprobe1_exterior;
 uniform float refprobe1_intensity;
 uniform float refprobe1_blend_distance;
 uniform int refprobe1_ambient_mode;
@@ -1160,7 +1327,6 @@ uniform bool refprobe2_use_box_project;
 uniform highp vec3 refprobe2_box_extents;
 uniform vec3 refprobe2_box_offset;
 uniform highp mat4 refprobe2_local_matrix;
-uniform bool refprobe2_exterior;
 uniform float refprobe2_intensity;
 uniform float refprobe2_blend_distance;
 uniform int refprobe2_ambient_mode;
@@ -1276,15 +1442,24 @@ struct SceneData {
 
 	// Micro shadows (Environment.micro_shadows_*): opacity, 0 when off.
 	float micro_shadow_opacity;
-	uint micro_shadow_pad0;
-	uint micro_shadow_pad1;
-	uint micro_shadow_pad2;
+	// Screen-space roughness limiter; the amount is 0 when it is off.
+	float roughness_limiter_amount;
+	float roughness_limiter_limit;
+	// The mipmap holding the roughest reflections: of the sky's radiance in the low 16 bits, of the reflection probes'
+	// in the high 16 bits.
+	highp uint roughness_max_lods;
+
+	// The sky's ambient light as spherical harmonics (effects/sky_irradiance.glsl), in the sky's space.
+	vec4 sky_ambient_sh[9];
 };
 
 layout(std140) uniform SceneDataBlock { // ubo:2
 	SceneData data;
 }
 scene_data_block;
+
+#define SKY_ROUGHNESS_MAX_LOD float(scene_data_block.data.roughness_max_lods & 0xFFFFu)
+#define PROBE_ROUGHNESS_MAX_LOD float(scene_data_block.data.roughness_max_lods >> 16u)
 
 #ifdef USE_MULTIVIEW
 struct MultiviewData {
@@ -1307,10 +1482,7 @@ multiview_data_block;
 #endif
 #endif
 
-uniform highp mat4 world_transform;
-uniform highp uint instance_offset;
-uniform highp uint layer_mask;
-uniform highp uint model_flags;
+#include "object_data_inc.glsl"
 
 #define DIRECTIONAL_LIGHT_ENABLED uint(1 << 0)
 #define DIRECTIONAL_LIGHT_BAKE_STATIC uint(1 << 1)
@@ -1345,15 +1517,15 @@ layout(std140) uniform DirectionalLights { // ubo:8
 	DirectionalLightData directional_lights[MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS];
 };
 
-#if defined(USE_ADDITIVE_LIGHTING) && (!defined(ADDITIVE_OMNI) && !defined(ADDITIVE_SPOT))
+#ifdef SUN_SHADOW_USED
 // Directional shadows can be in the base pass or in the additive passes
 uniform highp sampler2DShadow directional_shadow_atlas; // texunit:-3
-#endif // defined(USE_ADDITIVE_LIGHTING) && (!defined(ADDITIVE_OMNI) && !defined(ADDITIVE_SPOT))
+#endif // SUN_SHADOW_USED
 
 #endif // !DISABLE_LIGHT_DIRECTIONAL || USE_SUN_SCATTER
 
 // Omni, spot, and area light data.
-#if !defined(DISABLE_LIGHT_OMNI) || !defined(DISABLE_LIGHT_SPOT) || !defined(DISABLE_LIGHT_AREA) || defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT)
+#if !defined(DISABLE_LIGHT_OMNI) || !defined(DISABLE_LIGHT_SPOT) || !defined(DISABLE_LIGHT_AREA) || defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT) || BASE_OMNI_SHADOW_COUNT > 0 || BASE_SPOT_SHADOW_COUNT > 0
 
 struct LightData { // This structure needs to be as packed as possible.
 	highp vec3 position;
@@ -1377,24 +1549,16 @@ struct LightData { // This structure needs to be as packed as possible.
 	mediump vec4 area_height;
 };
 
-#if !defined(DISABLE_LIGHT_OMNI) || defined(ADDITIVE_OMNI)
+#if !defined(DISABLE_LIGHT_OMNI) || defined(ADDITIVE_OMNI) || BASE_OMNI_SHADOW_COUNT > 0
 layout(std140) uniform OmniLightData { // ubo:5
 	LightData omni_lights[MAX_LIGHT_DATA_STRUCTS];
 };
-#if defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
-uniform uint omni_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint omni_light_count;
-#endif // defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
 #endif // !defined(DISABLE_LIGHT_OMNI) || defined(ADDITIVE_OMNI)
 
-#if !defined(DISABLE_LIGHT_SPOT) || defined(ADDITIVE_SPOT)
+#if !defined(DISABLE_LIGHT_SPOT) || defined(ADDITIVE_SPOT) || BASE_SPOT_SHADOW_COUNT > 0
 layout(std140) uniform SpotLightData { // ubo:6
 	LightData spot_lights[MAX_LIGHT_DATA_STRUCTS];
 };
-#if defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
-uniform uint spot_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint spot_light_count;
-#endif // defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
 #endif // !defined(DISABLE_LIGHT_SPOT) || defined(ADDITIVE_SPOT)
 
 #if !defined(DISABLE_LIGHT_AREA)
@@ -1404,10 +1568,6 @@ layout(std140) uniform AreaLightData { // ubo:7
 uniform highp sampler2D ltc_lut1; // texunit:-10
 uniform highp sampler2D ltc_lut2; // texunit:-11
 
-#if defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
-uniform uint area_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint area_light_count;
-#endif // defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
 #endif // !defined(DISABLE_LIGHT_AREA)
 
 #endif // !defined(DISABLE_LIGHT_OMNI) || !defined(DISABLE_LIGHT_SPOT) || !defined(DISABLE_LIGHT_AREA) || defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT)
@@ -1421,25 +1581,88 @@ uniform lowp uint omni_light_index;
 uniform highp sampler2DShadow spot_shadow_texture; // texunit:-3
 uniform lowp uint spot_light_index;
 #endif
+#endif // USE_ADDITIVE_LIGHTING
 
-#if defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT)
+// Their units are set at draw time: the ones the material and the rest of the program leave free.
+#if BASE_OMNI_SHADOW_COUNT > 0
+// Which light and which shadow each of them is: (light index, shadow index).
+uniform highp uvec2 base_omni_shadow_lights[BASE_OMNI_SHADOW_COUNT];
+uniform highp samplerCubeShadow base_omni_shadow_0;
+#if BASE_OMNI_SHADOW_COUNT > 1
+uniform highp samplerCubeShadow base_omni_shadow_1;
+#endif
+#if BASE_OMNI_SHADOW_COUNT > 2
+uniform highp samplerCubeShadow base_omni_shadow_2;
+#endif
+#if BASE_OMNI_SHADOW_COUNT > 3
+uniform highp samplerCubeShadow base_omni_shadow_3;
+#endif
+#if BASE_OMNI_SHADOW_COUNT > 4
+uniform highp samplerCubeShadow base_omni_shadow_4;
+#endif
+#if BASE_OMNI_SHADOW_COUNT > 5
+uniform highp samplerCubeShadow base_omni_shadow_5;
+#endif
+#if BASE_OMNI_SHADOW_COUNT > 6
+uniform highp samplerCubeShadow base_omni_shadow_6;
+#endif
+#if BASE_OMNI_SHADOW_COUNT > 7
+uniform highp samplerCubeShadow base_omni_shadow_7;
+#endif
+#endif // BASE_OMNI_SHADOW_COUNT > 0
+#if BASE_SPOT_SHADOW_COUNT > 0
+// Which light and which shadow each of them is: (light index, shadow index).
+uniform highp uvec2 base_spot_shadow_lights[BASE_SPOT_SHADOW_COUNT];
+uniform highp sampler2DShadow base_spot_shadow_0;
+#if BASE_SPOT_SHADOW_COUNT > 1
+uniform highp sampler2DShadow base_spot_shadow_1;
+#endif
+#if BASE_SPOT_SHADOW_COUNT > 2
+uniform highp sampler2DShadow base_spot_shadow_2;
+#endif
+#if BASE_SPOT_SHADOW_COUNT > 3
+uniform highp sampler2DShadow base_spot_shadow_3;
+#endif
+#if BASE_SPOT_SHADOW_COUNT > 4
+uniform highp sampler2DShadow base_spot_shadow_4;
+#endif
+#if BASE_SPOT_SHADOW_COUNT > 5
+uniform highp sampler2DShadow base_spot_shadow_5;
+#endif
+#if BASE_SPOT_SHADOW_COUNT > 6
+uniform highp sampler2DShadow base_spot_shadow_6;
+#endif
+#if BASE_SPOT_SHADOW_COUNT > 7
+uniform highp sampler2DShadow base_spot_shadow_7;
+#endif
+#endif // BASE_SPOT_SHADOW_COUNT > 0
+
+#if defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT) || BASE_OMNI_SHADOW_COUNT > 0 || BASE_SPOT_SHADOW_COUNT > 0
+#define POSITIONAL_SHADOW_USED
+#endif
+
+#ifdef POSITIONAL_SHADOW_USED
 struct PositionalShadowData {
 	highp mat4 shadow_matrix;
 	highp vec3 light_position;
 	highp float shadow_normal_bias;
 	vec3 pad;
-	highp float shadow_atlas_pixel_size;
+	highp float shadow_filter_step;
 };
 
 layout(std140) uniform PositionalShadows { // ubo:10
 	PositionalShadowData positional_shadows[MAX_LIGHT_DATA_STRUCTS];
 };
 
+#if defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT)
 uniform lowp uint positional_shadow_index;
-#else // ADDITIVE_DIRECTIONAL
+#endif
+#endif // POSITIONAL_SHADOW_USED
+
+#ifdef SUN_SHADOW_USED
 struct DirectionalShadowData {
 	highp vec3 direction;
-	highp float shadow_atlas_pixel_size;
+	highp float shadow_filter_step;
 	highp vec4 shadow_normal_bias;
 	highp vec4 shadow_split_offsets;
 	highp mat4 shadow_matrix1;
@@ -1456,54 +1679,198 @@ layout(std140) uniform DirectionalShadows { // ubo:11
 };
 
 uniform lowp uint directional_shadow_index;
-#endif // !(defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT))
+#endif // SUN_SHADOW_USED
 
-#if !defined(ADDITIVE_OMNI)
-float sample_shadow(highp sampler2DShadow shadow, float shadow_pixel_size, vec4 pos) {
+#if defined(SUN_SHADOW_USED) || defined(POSITIONAL_SHADOW_USED)
+// The soft filters are hardware 2 x 2 comparisons on a regular grid turned by atan(1 / 3), so that across a straight shadow edge
+// no two lookups fall on the same place: PCF_9 is the grid of 3 x 3, PCF_4 the four points of it beside the middle. The grid's
+// spacing comes from the quality setting and the light's shadow_blur, and gives the same variance as the disk Forward+ samples.
+// PCF_9 looks at the middle and the four corners first, and stops where they all agree.
+#define SHADOW_AGREES(avg) ((avg) <= 0.000001 || (avg) >= 4.999999)
+
+float shadow_pcf_1(highp sampler2DShadow shadow, float shadow_step, vec4 pos) {
 	// Use textureProjLod with LOD set to 0.0 over textureProj, as textureProj not working correctly on ANGLE with Metal backend.
 	// https://github.com/godotengine/godot/issues/93537
-	float avg = textureProjLod(shadow, pos, 0.0);
-#ifdef SHADOW_MODE_PCF_13
-	pos /= pos.w;
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(shadow_pixel_size * 2.0, 0.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(-shadow_pixel_size * 2.0, 0.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, shadow_pixel_size * 2.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, -shadow_pixel_size * 2.0), pos.zw), 0.0);
-
-	// Early bail if distant samples are fully shaded (or none are shaded) to improve performance.
-	if (avg <= 0.000001) {
-		// None shaded at all.
-		return 0.0;
-	} else if (avg >= 4.999999) {
-		// All fully shaded.
-		return 1.0;
-	}
-
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(shadow_pixel_size, 0.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(-shadow_pixel_size, 0.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, shadow_pixel_size), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, -shadow_pixel_size), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(shadow_pixel_size, shadow_pixel_size), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(-shadow_pixel_size, shadow_pixel_size), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(shadow_pixel_size, -shadow_pixel_size), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(-shadow_pixel_size, -shadow_pixel_size), pos.zw), 0.0);
-	return avg * (1.0 / 13.0);
-#endif
-
-#ifdef SHADOW_MODE_PCF_5
-	pos /= pos.w;
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(shadow_pixel_size, 0.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(-shadow_pixel_size, 0.0), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, shadow_pixel_size), pos.zw), 0.0);
-	avg += textureProjLod(shadow, vec4(pos.xy + vec2(0.0, -shadow_pixel_size), pos.zw), 0.0);
-	return avg * (1.0 / 5.0);
-
-#endif
-
-	return avg;
+	return textureProjLod(shadow, pos, 0.0);
 }
-#endif //!defined(ADDITIVE_OMNI)
-#endif // USE_ADDITIVE_LIGHTING
+
+#define SHADOW_TAP(x, y) textureProjLod(shadow, vec4(pos.xy + vec2(x, y) * shadow_step, pos.zw), 0.0)
+float shadow_pcf_4(highp sampler2DShadow shadow, float shadow_step, vec4 pos) {
+	pos /= pos.w;
+	float avg = SHADOW_TAP(3.0, 1.0);
+	avg += SHADOW_TAP(-1.0, 3.0);
+	avg += SHADOW_TAP(-3.0, -1.0);
+	avg += SHADOW_TAP(1.0, -3.0);
+	return avg * (1.0 / 4.0);
+}
+
+float shadow_pcf_9(highp sampler2DShadow shadow, float shadow_step, vec4 pos) {
+	pos /= pos.w;
+	float avg = SHADOW_TAP(0.0, 0.0);
+	avg += SHADOW_TAP(-2.0, -4.0);
+	avg += SHADOW_TAP(-4.0, 2.0);
+	avg += SHADOW_TAP(4.0, -2.0);
+	avg += SHADOW_TAP(2.0, 4.0);
+	if (SHADOW_AGREES(avg)) {
+		return avg * (1.0 / 5.0);
+	}
+	avg += SHADOW_TAP(3.0, 1.0);
+	avg += SHADOW_TAP(-1.0, 3.0);
+	avg += SHADOW_TAP(-3.0, -1.0);
+	avg += SHADOW_TAP(1.0, -3.0);
+	return avg * (1.0 / 9.0);
+}
+#undef SHADOW_TAP
+
+// The sun and the positional lights have their own quality settings, and may be in one program.
+#if defined(SHADOW_MODE_PCF_9)
+#define sample_shadow shadow_pcf_9
+#elif defined(SHADOW_MODE_PCF_4)
+#define sample_shadow shadow_pcf_4
+#else
+#define sample_shadow shadow_pcf_1
+#endif
+#if defined(SUN_SHADOW_PCF_9)
+#define sample_sun_shadow shadow_pcf_9
+#elif defined(SUN_SHADOW_PCF_4)
+#define sample_sun_shadow shadow_pcf_4
+#else
+#define sample_sun_shadow shadow_pcf_1
+#endif
+
+// The same filters on a cube map: the grid lies on the face the ray goes through, where one texel is shadow_step's unit.
+float sample_omni_shadow(highp samplerCubeShadow shadow_map, highp vec3 ray, highp float depth, float shadow_step) {
+#if !defined(SHADOW_MODE_PCF_4) && !defined(SHADOW_MODE_PCF_9)
+	return texture(shadow_map, vec4(ray, depth));
+#else
+	highp vec3 size = abs(ray);
+	highp float major = max(size.x, max(size.y, size.z));
+	highp vec3 u = (size.x >= major ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)) * (shadow_step * major);
+	highp vec3 v = (size.z >= major ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0)) * (shadow_step * major);
+#define SHADOW_TAP(x, y) texture(shadow_map, vec4(ray + u * (x) + v * (y), depth))
+#ifdef SHADOW_MODE_PCF_9
+	float avg = SHADOW_TAP(0.0, 0.0);
+	avg += SHADOW_TAP(-2.0, -4.0);
+	avg += SHADOW_TAP(-4.0, 2.0);
+	avg += SHADOW_TAP(4.0, -2.0);
+	avg += SHADOW_TAP(2.0, 4.0);
+	if (SHADOW_AGREES(avg)) {
+		return avg * (1.0 / 5.0);
+	}
+	avg += SHADOW_TAP(3.0, 1.0);
+	avg += SHADOW_TAP(-1.0, 3.0);
+	avg += SHADOW_TAP(-3.0, -1.0);
+	avg += SHADOW_TAP(1.0, -3.0);
+	return avg * (1.0 / 9.0);
+#else
+	float avg = SHADOW_TAP(3.0, 1.0);
+	avg += SHADOW_TAP(-1.0, 3.0);
+	avg += SHADOW_TAP(-3.0, -1.0);
+	avg += SHADOW_TAP(1.0, -3.0);
+	return avg * (1.0 / 4.0);
+#endif
+#undef SHADOW_TAP
+#endif
+}
+
+#if BASE_OMNI_SHADOW_COUNT > 0
+float sample_base_omni_shadow(uint slot, highp vec3 ray, highp float depth, float shadow_step) {
+#if BASE_OMNI_SHADOW_COUNT > 1
+	if (slot == 1u) {
+		return sample_omni_shadow(base_omni_shadow_1, ray, depth, shadow_step);
+	}
+#endif
+#if BASE_OMNI_SHADOW_COUNT > 2
+	if (slot == 2u) {
+		return sample_omni_shadow(base_omni_shadow_2, ray, depth, shadow_step);
+	}
+#endif
+#if BASE_OMNI_SHADOW_COUNT > 3
+	if (slot == 3u) {
+		return sample_omni_shadow(base_omni_shadow_3, ray, depth, shadow_step);
+	}
+#endif
+#if BASE_OMNI_SHADOW_COUNT > 4
+	if (slot == 4u) {
+		return sample_omni_shadow(base_omni_shadow_4, ray, depth, shadow_step);
+	}
+#endif
+#if BASE_OMNI_SHADOW_COUNT > 5
+	if (slot == 5u) {
+		return sample_omni_shadow(base_omni_shadow_5, ray, depth, shadow_step);
+	}
+#endif
+#if BASE_OMNI_SHADOW_COUNT > 6
+	if (slot == 6u) {
+		return sample_omni_shadow(base_omni_shadow_6, ray, depth, shadow_step);
+	}
+#endif
+#if BASE_OMNI_SHADOW_COUNT > 7
+	if (slot == 7u) {
+		return sample_omni_shadow(base_omni_shadow_7, ray, depth, shadow_step);
+	}
+#endif
+	return sample_omni_shadow(base_omni_shadow_0, ray, depth, shadow_step);
+}
+#endif // BASE_OMNI_SHADOW_COUNT > 0
+
+#if BASE_SPOT_SHADOW_COUNT > 0
+float sample_base_spot_shadow(uint slot, float shadow_step, vec4 pos) {
+#if BASE_SPOT_SHADOW_COUNT > 1
+	if (slot == 1u) {
+		return sample_shadow(base_spot_shadow_1, shadow_step, pos);
+	}
+#endif
+#if BASE_SPOT_SHADOW_COUNT > 2
+	if (slot == 2u) {
+		return sample_shadow(base_spot_shadow_2, shadow_step, pos);
+	}
+#endif
+#if BASE_SPOT_SHADOW_COUNT > 3
+	if (slot == 3u) {
+		return sample_shadow(base_spot_shadow_3, shadow_step, pos);
+	}
+#endif
+#if BASE_SPOT_SHADOW_COUNT > 4
+	if (slot == 4u) {
+		return sample_shadow(base_spot_shadow_4, shadow_step, pos);
+	}
+#endif
+#if BASE_SPOT_SHADOW_COUNT > 5
+	if (slot == 5u) {
+		return sample_shadow(base_spot_shadow_5, shadow_step, pos);
+	}
+#endif
+#if BASE_SPOT_SHADOW_COUNT > 6
+	if (slot == 6u) {
+		return sample_shadow(base_spot_shadow_6, shadow_step, pos);
+	}
+#endif
+#if BASE_SPOT_SHADOW_COUNT > 7
+	if (slot == 7u) {
+		return sample_shadow(base_spot_shadow_7, shadow_step, pos);
+	}
+#endif
+	return sample_shadow(base_spot_shadow_0, shadow_step, pos);
+}
+#endif // BASE_SPOT_SHADOW_COUNT > 0
+
+#if BASE_SHADOW_COUNT > 0
+in highp vec4 base_shadow_offsets_a;
+#if BASE_SHADOW_COUNT > 4
+in highp vec4 base_shadow_offsets_b;
+#endif
+
+float base_shadow_offset(uint slot) {
+#if BASE_SHADOW_COUNT > 4
+	if (slot >= 4u) {
+		return base_shadow_offsets_b[slot - 4u];
+	}
+#endif
+	return base_shadow_offsets_a[slot];
+}
+#endif // BASE_SHADOW_COUNT > 0
+#endif // SUN_SHADOW_USED || POSITIONAL_SHADOW_USED
 
 #endif // !MODE_RENDER_DEPTH
 
@@ -1559,6 +1926,14 @@ ivec2 multiview_uv(ivec2 uv) {
 }
 #endif
 
+#ifdef USE_SSAO
+// Only set in the opaque pass, which reads no screen or depth texture, so it shares the depth texture's unit.
+uniform mediump sampler2D ssao_buffer; // texunit:-7
+// Environment.ssao_light_affect and ssao_ao_channel_affect.
+uniform mediump float ssao_light_affect;
+uniform mediump float ssao_ao_channel_affect;
+#endif
+
 uniform mediump float opaque_prepass_threshold;
 #endif // !RENDER_MOTION_VECTORS
 
@@ -1595,7 +1970,7 @@ vec3 F0(float metallic, float specular, vec3 albedo) {
 #ifndef MODE_RENDER_DEPTH
 
 #if !defined(USE_VERTEX_LIGHTING) || defined(USE_SH_LIGHTMAP)
-#if !defined(DISABLE_LIGHT_DIRECTIONAL) || !defined(DISABLE_LIGHT_OMNI) || !defined(DISABLE_LIGHT_SPOT) || !defined(DISABLE_LIGHT_AREA) || defined(USE_ADDITIVE_LIGHTING) || defined(USE_SH_LIGHTMAP)
+#if !defined(DISABLE_LIGHT_DIRECTIONAL) || !defined(DISABLE_LIGHT_OMNI) || !defined(DISABLE_LIGHT_SPOT) || !defined(DISABLE_LIGHT_AREA) || defined(USE_ADDITIVE_LIGHTING) || defined(USE_SH_LIGHTMAP) || defined(BASE_SHADOW_SUN) || BASE_OMNI_SHADOW_COUNT > 0 || BASE_SPOT_SHADOW_COUNT > 0
 
 float D_GGX(float cos_theta_m, float alpha) {
 	float a = cos_theta_m * alpha;
@@ -1801,7 +2176,7 @@ float get_omni_spot_attenuation(float distance, float inv_range, float decay) {
 	return nd * pow(max(distance, 0.0001), -decay);
 }
 
-#if !defined(DISABLE_LIGHT_OMNI) || defined(ADDITIVE_OMNI)
+#if !defined(DISABLE_LIGHT_OMNI) || defined(ADDITIVE_OMNI) || BASE_OMNI_SHADOW_COUNT > 0
 void light_process_omni(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f0, float roughness, float metallic, float shadow, vec3 albedo, inout float alpha, vec2 screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 		vec3 backlight,
@@ -1993,7 +2368,7 @@ void light_process_area(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 }
 #endif // !DISABLE_LIGHT_AREA
 
-#if !defined(DISABLE_LIGHT_SPOT) || defined(ADDITIVE_SPOT)
+#if !defined(DISABLE_LIGHT_SPOT) || defined(ADDITIVE_SPOT) || BASE_SPOT_SHADOW_COUNT > 0
 void light_process_spot(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f0, float roughness, float metallic, float shadow, vec3 albedo, inout float alpha, vec2 screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 		vec3 backlight,
@@ -2051,51 +2426,20 @@ void light_process_spot(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 #endif // !defined(DISABLE_LIGHT_DIRECTIONAL) || !defined(DISABLE_LIGHT_OMNI) || !defined(DISABLE_LIGHT_SPOT)
 #endif // !USE_VERTEX_LIGHTING || USE_SH_LIGHTMAP
 
-vec4 fog_process(vec3 vertex) {
-	vec3 fog_color = scene_data_block.data.fog_light_color;
-
-#ifdef USE_RADIANCE_MAP
-/*
-		if (scene_data_block.data.fog_aerial_perspective > 0.0) {
-		vec3 sky_fog_color = vec3(0.0);
-		vec3 cube_view = scene_data_block.data.radiance_inverse_xform * vertex;
-		// mip_level always reads from the second mipmap and higher so the fog is always slightly blurred
-		float mip_level = mix(1.0 / MAX_ROUGHNESS_LOD, 1.0, 1.0 - (abs(vertex.z) - scene_data_block.data.z_near) / (scene_data_block.data.z_far - scene_data_block.data.z_near));
-
-		sky_fog_color = textureLod(radiance_map, cube_view, mip_level * RADIANCE_MAX_LOD).rgb;
-
-		fog_color = mix(fog_color, sky_fog_color, scene_data_block.data.fog_aerial_perspective);
-	}
-	*/
-#endif
-
-#ifdef USE_SUN_SCATTER
-	vec4 sun_scatter = vec4(0.0);
-	float sun_total = 0.0;
-	vec3 view = normalize(vertex);
-	for (uint i = uint(0); i < scene_data_block.data.directional_light_count; i++) {
-		vec3 light_color = directional_lights[i].color * directional_lights[i].energy;
-		float light_amount = pow(max(dot(view, directional_lights[i].direction), 0.0), 8.0);
-		fog_color += light_color * light_amount * scene_data_block.data.fog_sun_scatter;
-	}
-	for (uint i = uint(MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS) - uint(scene_data_block.data.directional_shadow_count); i < uint(MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS); i++) {
-		vec3 light_color = directional_lights[i].color * directional_lights[i].energy;
-		float light_amount = pow(max(dot(view, directional_lights[i].direction), 0.0), 8.0);
-		fog_color += light_color * light_amount * scene_data_block.data.fog_sun_scatter;
-	}
-#endif // USE_SUN_SCATTER
-
+// How much of the pixel the fog hides. p_distance is length(vertex).
+float fog_amount_process(vec3 vertex, float p_distance) {
 	float fog_amount = 0.0;
 
 #ifdef USE_DEPTH_FOG
-	float fog_z = smoothstep(scene_data_block.data.fog_depth_begin, scene_data_block.data.fog_depth_end, length(vertex));
+	float fog_z = smoothstep(scene_data_block.data.fog_depth_begin, scene_data_block.data.fog_depth_end, p_distance);
 	fog_amount = pow(fog_z, scene_data_block.data.fog_depth_curve) * scene_data_block.data.fog_density;
 #else
-	fog_amount = 1.0 - exp(min(0.0, -length(vertex) * scene_data_block.data.fog_density));
+	fog_amount = 1.0 - exp(min(0.0, -p_distance * scene_data_block.data.fog_density));
 #endif // USE_DEPTH_FOG
 
 	if (abs(scene_data_block.data.fog_height_density) >= 0.0001) {
-		float y = (scene_data_block.data.inv_view_matrix * vec4(vertex, 1.0)).y;
+		// Only the world Y of the pixel is needed: one row of the inverse view matrix.
+		float y = dot(vec3(scene_data_block.data.inv_view_matrix[0][1], scene_data_block.data.inv_view_matrix[1][1], scene_data_block.data.inv_view_matrix[2][1]), vertex) + scene_data_block.data.inv_view_matrix[3][1];
 
 		float y_dist = y - scene_data_block.data.fog_height;
 
@@ -2104,7 +2448,47 @@ vec4 fog_process(vec3 vertex) {
 		fog_amount = max(vfog_amount, fog_amount);
 	}
 
-	return vec4(fog_color, fog_amount);
+	return fog_amount;
+}
+
+#ifdef USE_SUN_SCATTER
+vec3 fog_sun_scatter_process(vec3 p_view, uint p_light) {
+	vec3 light_color = directional_lights[p_light].color * directional_lights[p_light].energy;
+	float light_amount = max(dot(p_view, directional_lights[p_light].direction), 0.0);
+	light_amount *= light_amount; // ^2
+	light_amount *= light_amount; // ^4
+	light_amount *= light_amount; // ^8
+	return light_color * light_amount * scene_data_block.data.fog_sun_scatter;
+}
+#endif // USE_SUN_SCATTER
+
+// The fog's color (rgb) and amount (a).
+vec4 fog_process(vec3 vertex) {
+	vec3 fog_color = scene_data_block.data.fog_light_color;
+	float fog_distance = length(vertex);
+
+#if defined(USE_RADIANCE_MAP) && defined(USE_FOG_AERIAL_PERSPECTIVE)
+	{
+		vec3 cube_view = mat3(scene_data_block.data.radiance_inverse_xform) * vertex;
+		// mip_level always reads from the second mipmap and higher so the fog is always slightly blurred
+		// The other renderers' blur: from 1/7 of their 8 roughness levels up to all of them.
+		float mip_level = mix(1.0 / 7.0, 1.0, 1.0 - (abs(vertex.z) - scene_data_block.data.z_near) / (scene_data_block.data.z_far - scene_data_block.data.z_near));
+		vec3 sky_fog_color = radiance_decode(textureLod(radiance_map, cube_view, mip_level * SKY_ROUGHNESS_MAX_LOD).rgb);
+		fog_color = mix(fog_color, sky_fog_color, scene_data_block.data.fog_aerial_perspective);
+	}
+#endif // USE_RADIANCE_MAP && USE_FOG_AERIAL_PERSPECTIVE
+
+#ifdef USE_SUN_SCATTER
+	vec3 view = vertex / fog_distance;
+	for (uint i = uint(0); i < scene_data_block.data.directional_light_count; i++) {
+		fog_color += fog_sun_scatter_process(view, i);
+	}
+	for (uint i = uint(MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS) - uint(scene_data_block.data.directional_shadow_count); i < uint(MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS); i++) {
+		fog_color += fog_sun_scatter_process(view, i);
+	}
+#endif // USE_SUN_SCATTER
+
+	return vec4(fog_color, fog_amount_process(vertex, fog_distance));
 }
 
 #ifndef DISABLE_REFLECTION_PROBE
@@ -2113,15 +2497,15 @@ vec4 fog_process(vec3 vertex) {
 #define REFLECTION_AMBIENT_ENVIRONMENT 1
 #define REFLECTION_AMBIENT_COLOR 2
 
+// Accumulates one probe front to back, as Forward+ and Mobile do: what the probes before it left uncovered is
+// all it may fill, and a covered pixel reads nothing more.
 void reflection_process(samplerCube reflection_map,
-		vec3 normal, vec3 vertex,
+		vec3 ref_vec, vec3 normal, vec3 vertex,
 		mat4 local_matrix,
 		bool use_box_project, vec3 box_extents, vec3 box_offset,
-		bool exterior, float intensity, float blend_distance, int ref_ambient_mode, vec4 ref_ambient_color,
-		float roughness, vec3 ambient, vec3 skybox,
+		float intensity, float blend_distance, int ref_ambient_mode, vec4 ref_ambient_color,
+		float roughness,
 		inout highp vec4 reflection_accum, inout highp vec4 ambient_accum) {
-	vec4 reflection;
-
 	vec3 local_pos = (local_matrix * vec4(vertex, 1.0)).xyz;
 
 	if (any(greaterThan(abs(local_pos), box_extents))) { //out of the reflection box
@@ -2138,56 +2522,44 @@ void reflection_process(samplerCube reflection_map,
 		blend = pow(blend_axes.x * blend_axes.y * blend_axes.z, 2.0);
 	}
 
-	//reflect and make local
-	vec3 ref_normal = normalize(reflect(vertex, normal));
-	ref_normal = (local_matrix * vec4(ref_normal, 0.0)).xyz;
+	if (intensity > 0.0 && reflection_accum.a < 1.0) {
+		//make local
+		vec3 ref_normal = (local_matrix * vec4(ref_vec, 0.0)).xyz;
 
-	if (use_box_project) { //box project
+		if (use_box_project) { //box project
 
-		vec3 nrdir = normalize(ref_normal);
-		vec3 rbmax = (box_extents - local_pos) / nrdir;
-		vec3 rbmin = (-box_extents - local_pos) / nrdir;
+			vec3 nrdir = normalize(ref_normal);
+			vec3 rbmax = (box_extents - local_pos) / nrdir;
+			vec3 rbmin = (-box_extents - local_pos) / nrdir;
 
-		vec3 rbminmax = mix(rbmin, rbmax, vec3(greaterThan(nrdir, vec3(0.0, 0.0, 0.0))));
+			vec3 rbminmax = mix(rbmin, rbmax, vec3(greaterThan(nrdir, vec3(0.0, 0.0, 0.0))));
 
-		float fa = min(min(rbminmax.x, rbminmax.y), rbminmax.z);
-		vec3 posonbox = local_pos + nrdir * fa;
-		ref_normal = posonbox - box_offset.xyz;
+			float fa = min(min(rbminmax.x, rbminmax.y), rbminmax.z);
+			vec3 posonbox = local_pos + nrdir * fa;
+			ref_normal = posonbox - box_offset.xyz;
+		}
+
+		vec4 reflection;
+		reflection.rgb = radiance_decode(textureLod(reflection_map, ref_normal, sqrt(roughness) * PROBE_ROUGHNESS_MAX_LOD).rgb);
+		reflection.a = max(0.0, blend - reflection_accum.a) * intensity;
+		reflection.rgb *= reflection.a;
+		reflection_accum += reflection;
 	}
-
-	reflection.rgb = srgb_to_linear(textureLod(reflection_map, ref_normal, roughness * MAX_ROUGHNESS_LOD).rgb);
-
-	if (exterior) {
-		reflection.rgb = mix(skybox, reflection.rgb, blend);
-	}
-	reflection.a = blend * intensity;
-	reflection.rgb *= reflection.a;
-	reflection_accum += reflection;
 
 #ifndef USE_LIGHTMAP
-	if (ref_ambient_mode == REFLECTION_AMBIENT_ENVIRONMENT) {
-		vec4 ambient_out;
-		vec3 amb_normal = (local_matrix * vec4(normal, 0.0)).xyz;
-
-		ambient_out.rgb = srgb_to_linear(textureLod(reflection_map, amb_normal, MAX_ROUGHNESS_LOD).rgb);
-		if (exterior) {
-			ambient_out.rgb = mix(ambient, ambient_out.rgb, blend);
-		}
-
-		ambient_out.a = blend * intensity;
-		ambient_out.rgb *= ambient_out.a;
-		ambient_accum += ambient_out;
-	} else if (ref_ambient_mode == REFLECTION_AMBIENT_COLOR) {
-		vec4 ambient_out;
-		ambient_out.rgb = ref_ambient_color.rgb;
-		if (exterior) {
-			ambient_out.rgb = mix(ambient, ambient_out.rgb, blend);
-		}
-
-		ambient_out.a = blend * intensity;
-		ambient_out.rgb *= ambient_out.a;
-		ambient_accum += ambient_out;
+	if (ambient_accum.a >= 1.0 || ref_ambient_mode == REFLECTION_AMBIENT_DISABLED) {
+		return;
 	}
+	vec4 ambient_out;
+	if (ref_ambient_mode == REFLECTION_AMBIENT_ENVIRONMENT) {
+		vec3 amb_normal = (local_matrix * vec4(normal, 0.0)).xyz;
+		ambient_out.rgb = radiance_decode(textureLod(reflection_map, amb_normal, PROBE_ROUGHNESS_MAX_LOD).rgb);
+	} else {
+		ambient_out.rgb = ref_ambient_color.rgb;
+	}
+	ambient_out.a = max(0.0, blend - ambient_accum.a) * intensity;
+	ambient_out.rgb *= ambient_out.a;
+	ambient_accum += ambient_out;
 #endif // USE_LIGHTMAP
 }
 
@@ -2270,6 +2642,51 @@ float micro_shadow(float ao, float NdotL, float opacity) {
 	float aperture = 2.0 * ao * ao;
 	return mix(1.0, clamp(NdotL + aperture - 1.0, 0.0, 1.0), opacity);
 }
+
+#ifdef ALPHA_HASH_USED
+// The same hash as servers/rendering/renderer_rd/shaders/scene_forward_aa_inc.glsl, so the stipple matches.
+float hash_2d(vec2 p) {
+	return fract(1.0e4 * sin(17.0 * p.x + 0.1 * p.y) *
+			(0.1 + abs(sin(13.0 * p.y + p.x))));
+}
+
+float hash_3d(vec3 p) {
+	return hash_2d(vec2(hash_2d(p.xy), p.z));
+}
+
+float compute_alpha_hash_threshold(vec3 pos, float hash_scale) {
+	vec3 dx = dFdx(pos);
+	vec3 dy = dFdy(pos);
+
+	float delta_max_sqr = max(length(dx), length(dy));
+	float pix_scale = 1.0 / (hash_scale * delta_max_sqr);
+
+	vec2 pix_scales = vec2(exp2(floor(log2(pix_scale))), exp2(ceil(log2(pix_scale))));
+	vec2 a_thresh = vec2(hash_3d(floor(pix_scales.x * pos.xyz)), hash_3d(floor(pix_scales.y * pos.xyz)));
+
+	float lerp_factor = fract(log2(pix_scale));
+	float a_interp = (1.0 - lerp_factor) * a_thresh.x + lerp_factor * a_thresh.y;
+	float min_lerp = min(lerp_factor, 1.0 - lerp_factor);
+
+	vec3 cases = vec3(a_interp * a_interp / (2.0 * min_lerp * (1.0 - min_lerp)),
+			(a_interp - 0.5 * min_lerp) / (1.0 - min_lerp),
+			1.0 - ((1.0 - a_interp) * (1.0 - a_interp) / (2.0 * min_lerp * (1.0 - min_lerp))));
+
+	float threshold = (a_interp < (1.0 - min_lerp)) ? ((a_interp < min_lerp) ? cases.x : cases.y) : cases.z;
+	return clamp(threshold, 0.00001, 1.0);
+}
+#endif // ALPHA_HASH_USED
+
+#ifdef ALPHA_ANTIALIASING_EDGE_USED
+float compute_alpha_antialiasing_edge(float input_alpha, vec2 texture_coord, float alpha_edge) {
+	vec2 dx = dFdx(texture_coord);
+	vec2 dy = dFdy(texture_coord);
+	float mip_level = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
+	input_alpha *= 1.0 + mip_level * 0.25;
+	input_alpha = (input_alpha - alpha_edge) / max(fwidth(input_alpha), 0.0001) + 0.5;
+	return clamp(input_alpha, 0.0, 1.0);
+}
+#endif // ALPHA_ANTIALIASING_EDGE_USED
 
 void main() {
 #ifndef RENDER_MOTION_VECTORS
@@ -2425,11 +2842,13 @@ void main() {
 	if (alpha < alpha_scissor_threshold) {
 		discard;
 	}
+#ifndef ALPHA_ANTIALIASING_EDGE_USED
 	alpha = 1.0;
+#endif // ALPHA_ANTIALIASING_EDGE_USED
 #endif // RENDER_MATERIAL
 #else
 #ifdef MODE_RENDER_DEPTH
-#ifdef USE_OPAQUE_PREPASS
+#if defined(USE_OPAQUE_PREPASS) && !defined(ALPHA_ANTIALIASING_EDGE_USED)
 
 	if (alpha < opaque_prepass_threshold) {
 		discard;
@@ -2437,6 +2856,34 @@ void main() {
 #endif // USE_OPAQUE_PREPASS
 #endif // MODE_RENDER_DEPTH
 #endif // !ALPHA_SCISSOR_USED
+
+// Alpha hash can be used together with alpha antialiasing.
+#ifdef ALPHA_HASH_USED
+	vec3 object_pos = (inverse(model_matrix) * scene_data_block.data.inv_view_matrix * vec4(vertex, 1.0)).xyz;
+#ifdef RENDER_MATERIAL
+	alpha = alpha < compute_alpha_hash_threshold(object_pos, alpha_hash_scale) ? 0.0 : 1.0;
+#else
+	if (alpha < compute_alpha_hash_threshold(object_pos, alpha_hash_scale)) {
+		discard;
+	}
+#ifndef ALPHA_ANTIALIASING_EDGE_USED
+	alpha = 1.0;
+#endif // ALPHA_ANTIALIASING_EDGE_USED
+#endif // RENDER_MATERIAL
+#endif // ALPHA_HASH_USED
+
+#ifdef ALPHA_ANTIALIASING_EDGE_USED
+// With alpha scissor the edge must move past the threshold, or there is no feathering.
+#ifdef ALPHA_SCISSOR_USED
+	alpha_antialiasing_edge = clamp(alpha_scissor_threshold + alpha_antialiasing_edge, 0.0, 1.0);
+#endif // ALPHA_SCISSOR_USED
+	alpha = compute_alpha_antialiasing_edge(alpha, alpha_texture_coordinate, alpha_antialiasing_edge);
+#ifdef MODE_RENDER_DEPTH
+	if (alpha < opaque_prepass_threshold) {
+		discard;
+	}
+#endif // MODE_RENDER_DEPTH
+#endif // ALPHA_ANTIALIASING_EDGE_USED
 
 #endif // !USE_SHADOW_TO_OPACITY
 
@@ -2470,22 +2917,6 @@ void main() {
 #endif
 
 #ifndef MODE_RENDER_DEPTH
-
-#ifndef FOG_DISABLED
-#ifndef CUSTOM_FOG_USED
-#ifndef DISABLE_FOG
-	// fog must be processed as early as possible and then packed.
-	// to maximize VGPR usage
-
-	if (scene_data_block.data.fog_enabled) {
-		fog = fog_process(vertex);
-	}
-#endif // !DISABLE_FOG
-#endif // !CUSTOM_FOG_USED
-
-	uint fog_rg = packHalf2x16(fog.rg);
-	uint fog_ba = packHalf2x16(fog.ba);
-#endif // !FOG_DISABLED
 
 	// Convert colors to linear
 	albedo = srgb_to_linear(albedo);
@@ -2568,10 +2999,39 @@ void main() {
 	}
 #endif //!USE_DECALS
 
+#if defined(NORMAL_USED) && !defined(MODE_UNSHADED) && !defined(RENDER_MATERIAL)
+	if (scene_data_block.data.roughness_limiter_amount > 0.0) {
+		// Specular anti-aliasing, as in Forward+ and Mobile.
+		// https://www.jp.square-enix.com/tech/library/pdf/ImprovedGeometricSpecularAA.pdf
+		vec3 dndu = dFdx(normal), dndv = dFdy(normal);
+		float variance = scene_data_block.data.roughness_limiter_amount * (dot(dndu, dndu) + dot(dndv, dndv));
+		float kernel_roughness2 = min(2.0 * variance, scene_data_block.data.roughness_limiter_limit);
+		roughness = sqrt(min(1.0, roughness * roughness + kernel_roughness2));
+	}
+#endif
+
 	// TODO Backlight and transmittance when used
 #ifndef MODE_UNSHADED
 	// Micro shadows read the material's own AO, before AO_LIGHT_AFFECT, as HDRP does.
 	float micro_shadow_ao = ao;
+
+#ifdef USE_SSAO
+	vec2 ssao_uv = gl_FragCoord.xy * scene_data_block.data.screen_pixel_size;
+#ifdef USE_MULTIVIEW
+	// The views are side by side in the SSAO texture, MAX_VIEWS (2) of them: the only view count above 1 there is.
+	ssao_uv.x = (ssao_uv.x + float(ViewIndex)) / float(MAX_VIEWS);
+#endif
+	float ssao = textureLod(ssao_buffer, ssao_uv, 0.0).r;
+	// As Forward+: the ambient light takes the darker of the two occlusions; direct light only as far as the affects say.
+	float ssao_direct_affect = mix(ao_light_affect, max(ao_light_affect, ssao_light_affect), ssao_ao_channel_affect);
+#ifdef BASE_PASS
+	ao = min(ao, ssao);
+	ao_light_affect = ssao_direct_affect;
+#else
+	// An additive pass is all direct light.
+	ao = min(ao, mix(1.0, ssao, ssao_direct_affect));
+#endif // BASE_PASS
+#endif // USE_SSAO
 
 	vec3 f0 = F0(metallic, specular, albedo);
 	vec3 specular_light = vec3(0.0, 0.0, 0.0);
@@ -2607,8 +3067,7 @@ void main() {
 		ref_vec = mix(ref_vec, indirect_normal, roughness * roughness);
 		float horizon = min(1.0 + dot(ref_vec, indirect_normal), 1.0);
 		ref_vec = mat3(scene_data_block.data.radiance_inverse_xform) * ref_vec;
-		specular_light = textureLod(radiance_map, ref_vec, sqrt(roughness) * RADIANCE_MAX_LOD).rgb;
-		specular_light = srgb_to_linear(specular_light);
+		specular_light = radiance_decode(textureLod(radiance_map, ref_vec, sqrt(roughness) * SKY_ROUGHNESS_MAX_LOD).rgb);
 		specular_light *= horizon * horizon;
 		specular_light *= scene_data_block.data.ambient_light_color_energy.a;
 	} else if (scene_data_block.data.use_reflection_color) {
@@ -2623,22 +3082,26 @@ void main() {
 	{
 		vec4 reflection_accum = vec4(0.0);
 
-		reflection_process(refprobe1_texture, indirect_normal, vertex_interp, refprobe1_local_matrix,
+		vec3 probe_ref_vec = reflect(-view, indirect_normal);
+		probe_ref_vec = normalize(mix(probe_ref_vec, indirect_normal, roughness * roughness * roughness * roughness));
+
+		reflection_process(refprobe1_texture, probe_ref_vec, indirect_normal, vertex_interp, refprobe1_local_matrix,
 				refprobe1_use_box_project, refprobe1_box_extents, refprobe1_box_offset,
-				refprobe1_exterior, refprobe1_intensity, refprobe1_blend_distance, refprobe1_ambient_mode, refprobe1_ambient_color,
-				roughness, ambient_light, specular_light, reflection_accum, ambient_accum);
+				refprobe1_intensity, refprobe1_blend_distance, refprobe1_ambient_mode, refprobe1_ambient_color,
+				roughness, reflection_accum, ambient_accum);
 
 #ifdef SECOND_REFLECTION_PROBE
 
-		reflection_process(refprobe2_texture, indirect_normal, vertex_interp, refprobe2_local_matrix,
+		reflection_process(refprobe2_texture, probe_ref_vec, indirect_normal, vertex_interp, refprobe2_local_matrix,
 				refprobe2_use_box_project, refprobe2_box_extents, refprobe2_box_offset,
-				refprobe2_exterior, refprobe2_intensity, refprobe2_blend_distance, refprobe2_ambient_mode, refprobe2_ambient_color,
-				roughness, ambient_light, specular_light, reflection_accum, ambient_accum);
+				refprobe2_intensity, refprobe2_blend_distance, refprobe2_ambient_mode, refprobe2_ambient_color,
+				roughness, reflection_accum, ambient_accum);
 
 #endif // SECOND_REFLECTION_PROBE
 
 		if (reflection_accum.a > 0.0) {
-			specular_light = mix(specular_light, reflection_accum.rgb / reflection_accum.a, reflection_accum.a);
+			// What the probes leave uncovered is the sky's.
+			specular_light = reflection_accum.rgb + specular_light * max(0.0, 1.0 - reflection_accum.a);
 		}
 	}
 #endif // DISABLE_REFLECTION_PROBE
@@ -2654,19 +3117,29 @@ void main() {
 
 #ifdef USE_RADIANCE_MAP
 		if (scene_data_block.data.use_ambient_cubemap) {
-			vec3 ambient_dir = mat3(scene_data_block.data.radiance_inverse_xform) * indirect_normal;
-			vec3 cubemap_ambient = textureLod(radiance_map, ambient_dir, RADIANCE_MAX_LOD).rgb;
-			cubemap_ambient = srgb_to_linear(cubemap_ambient);
+			vec3 n = mat3(scene_data_block.data.radiance_inverse_xform) * indirect_normal;
+			// Evaluated from the nine coefficients rather than read from the roughest mipmap: no cube map read.
+			vec3 cubemap_ambient = scene_data_block.data.sky_ambient_sh[0].rgb +
+					scene_data_block.data.sky_ambient_sh[1].rgb * n.y +
+					scene_data_block.data.sky_ambient_sh[2].rgb * n.z +
+					scene_data_block.data.sky_ambient_sh[3].rgb * n.x +
+					scene_data_block.data.sky_ambient_sh[4].rgb * (n.x * n.y) +
+					scene_data_block.data.sky_ambient_sh[5].rgb * (n.y * n.z) +
+					scene_data_block.data.sky_ambient_sh[6].rgb * (3.0 * n.z * n.z - 1.0) +
+					scene_data_block.data.sky_ambient_sh[7].rgb * (n.x * n.z) +
+					scene_data_block.data.sky_ambient_sh[8].rgb * (n.x * n.x - n.y * n.y);
+			// A small, very bright sun can make the far side ring below zero.
+			cubemap_ambient = max(cubemap_ambient, vec3(0.0));
 			ambient_light = mix(ambient_light, cubemap_ambient * scene_data_block.data.ambient_light_color_energy.a, scene_data_block.data.ambient_color_sky_mix);
 		}
 #endif // USE_RADIANCE_MAP
+	}
 
 #ifndef DISABLE_REFLECTION_PROBE
-		if (ambient_accum.a > 0.0) {
-			ambient_light = mix(ambient_light, (ambient_accum.rgb / ambient_accum.a) * scene_data_block.data.ambient_light_color_energy.a, ambient_accum.a);
-		}
-#endif // DISABLE_REFLECTION_PROBE
+	if (ambient_accum.a > 0.0) {
+		ambient_light = ambient_accum.rgb + ambient_light * max(0.0, 1.0 - ambient_accum.a);
 	}
+#endif // DISABLE_REFLECTION_PROBE
 #endif // !USE_LIGHTMAP && !USE_LIGHTMAP_CAPTURE
 
 #if defined(CUSTOM_IRRADIANCE_USED)
@@ -2882,7 +3355,7 @@ void main() {
 			break;
 		}
 
-		light_process_omni(omni_light_indices[i], vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
+		light_process_omni(object_light_index(i), vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
@@ -2906,7 +3379,7 @@ void main() {
 			break;
 		}
 
-		light_process_spot(spot_light_indices[i], vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
+		light_process_spot(object_light_index(object_data[6].y + i), vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
@@ -2930,7 +3403,7 @@ void main() {
 			break;
 		}
 
-		light_process_area(area_light_indices[i], vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
+		light_process_area(object_light_index(object_data[6].y + object_data[6].z + i), vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
@@ -3004,44 +3477,12 @@ void main() {
 	emission_output_buffer.rgb = emission;
 	emission_output_buffer.a = 0.0;
 #else // !RENDER_MATERIAL
-#ifdef BASE_PASS
-#ifdef MODE_UNSHADED
-	frag_color = vec4(albedo, alpha);
-#else
-
-	diffuse_light *= albedo;
-
-	diffuse_light *= ao;
-	specular_light *= ao;
-
-	diffuse_light *= 1.0 - metallic;
-	ambient_light *= 1.0 - metallic;
-
-	frag_color = vec4(diffuse_light + specular_light, alpha);
-	frag_color.rgb += emission + ambient_light;
-#endif //!MODE_UNSHADED
-
-#ifndef FOG_DISABLED
-	fog.xy = unpackHalf2x16(fog_rg);
-	fog.zw = unpackHalf2x16(fog_ba);
-
-	frag_color.rgb = mix(frag_color.rgb, fog.rgb, fog.a);
-#endif // !FOG_DISABLED
-
-	// Tonemap before writing as we are writing to an sRGB framebuffer
-	frag_color.rgb *= exposure;
-	frag_color.rgb = apply_white_balance(frag_color.rgb);
-#ifdef APPLY_TONEMAPPING
-	frag_color.rgb = apply_tonemapping(frag_color.rgb);
-#endif
-	frag_color.rgb = linear_to_srgb(frag_color.rgb);
-
-#else // !BASE_PASS
-	frag_color = vec4(0.0, 0.0, 0.0, alpha);
-#endif // !BASE_PASS
-
-/* ADDITIVE LIGHTING PASS */
+/* SHADOWED LIGHTS */
+// In the base pass they are added to the other lights. An additive pass keeps its own light aside until the rest is written.
 #ifdef USE_ADDITIVE_LIGHTING
+	vec3 unshadowed_diffuse = diffuse_light;
+	vec3 unshadowed_specular = specular_light;
+	float unshadowed_alpha = alpha;
 	diffuse_light = vec3(0.0);
 	specular_light = vec3(0.0);
 
@@ -3049,8 +3490,9 @@ void main() {
 	diffuse_light = additive_diffuse_light_interp;
 	specular_light = additive_specular_light_interp * f0;
 #endif // USE_VERTEX_LIGHTING
+#endif // USE_ADDITIVE_LIGHTING
 
-#if !defined(ADDITIVE_OMNI) && !defined(ADDITIVE_SPOT)
+#ifdef SUN_SHADOW_USED
 
 #ifndef SHADOWS_DISABLED
 // Baked shadowmasks
@@ -3078,104 +3520,73 @@ void main() {
 
 // Orthogonal shadows
 #if !defined(LIGHT_USE_PSSM2) && !defined(LIGHT_USE_PSSM4)
-		directional_shadow = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, shadow_coord);
+		directional_shadow = sample_sun_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_filter_step, shadow_coord);
 #endif // !defined(LIGHT_USE_PSSM2) && !defined(LIGHT_USE_PSSM4)
 
-// PSSM2 shadows
-#ifdef LIGHT_USE_PSSM2
+// PSSM shadows: pick the split from the depth first and filter only that one, plus the next one inside the blend band.
+#if defined(LIGHT_USE_PSSM2) || defined(LIGHT_USE_PSSM4)
 		float depth_z = -vertex.z;
 		vec4 light_split_offsets = directional_shadows[directional_shadow_index].shadow_split_offsets;
-		//take advantage of prefetch
-		float shadow1 = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, shadow_coord);
-		float shadow2 = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, shadow_coord2);
 
-		if (depth_z < light_split_offsets.y) {
-
-#ifdef LIGHT_USE_PSSM_BLEND
-			float directional_shadow2 = 1.0;
-			float pssm_blend = 0.0;
-			bool use_blend = true;
-#endif
-			if (depth_z < light_split_offsets.x) {
-				directional_shadow = shadow1;
-
-#ifdef LIGHT_USE_PSSM_BLEND
-				directional_shadow2 = shadow2;
-				pssm_blend = smoothstep(light_split_offsets.x * 0.9, light_split_offsets.x, depth_z);
-#endif
-			} else {
-				directional_shadow = shadow2;
-#ifdef LIGHT_USE_PSSM_BLEND
-				use_blend = false;
-#endif
-			}
-#ifdef LIGHT_USE_PSSM_BLEND
-			if (use_blend) {
-				directional_shadow = mix(directional_shadow, directional_shadow2, pssm_blend);
-			}
-#endif
-		}
-
-#endif //LIGHT_USE_PSSM2
-// PSSM4 shadows
 #ifdef LIGHT_USE_PSSM4
-		float depth_z = -vertex.z;
-		vec4 light_split_offsets = directional_shadows[directional_shadow_index].shadow_split_offsets;
-
-		float shadow1 = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, shadow_coord);
-		float shadow2 = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, shadow_coord2);
-		float shadow3 = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, shadow_coord3);
-		float shadow4 = sample_shadow(directional_shadow_atlas, directional_shadows[directional_shadow_index].shadow_atlas_pixel_size, shadow_coord4);
-
 		if (depth_z < light_split_offsets.w) {
+#else
+		if (depth_z < light_split_offsets.y) {
+#endif // LIGHT_USE_PSSM4
+			highp vec4 split_coord;
+			float split_step = directional_shadows[directional_shadow_index].shadow_filter_step;
 #ifdef LIGHT_USE_PSSM_BLEND
-			float directional_shadow2 = 1.0;
+			highp vec4 next_coord = vec4(0.0);
 			float pssm_blend = 0.0;
-			bool use_blend = true;
-#endif
+#endif // LIGHT_USE_PSSM_BLEND
+
+#ifdef LIGHT_USE_PSSM4
 			if (depth_z < light_split_offsets.y) {
+#endif // LIGHT_USE_PSSM4
 				if (depth_z < light_split_offsets.x) {
-					directional_shadow = shadow1;
-
+					split_coord = shadow_coord;
 #ifdef LIGHT_USE_PSSM_BLEND
-					directional_shadow2 = shadow2;
-
+					next_coord = shadow_coord2;
 					pssm_blend = smoothstep(light_split_offsets.x * 0.9, light_split_offsets.x, depth_z);
-#endif
+#endif // LIGHT_USE_PSSM_BLEND
 				} else {
-					directional_shadow = shadow2;
-
-#ifdef LIGHT_USE_PSSM_BLEND
-					directional_shadow2 = shadow3;
-
+					split_coord = shadow_coord2;
+#ifndef LIGHT_USE_PSSM_BLEND
+					split_step *= light_split_offsets.x / light_split_offsets.y;
+#endif // LIGHT_USE_PSSM_BLEND
+#if defined(LIGHT_USE_PSSM4) && defined(LIGHT_USE_PSSM_BLEND)
+					next_coord = shadow_coord3;
 					pssm_blend = smoothstep(light_split_offsets.y * 0.9, light_split_offsets.y, depth_z);
-#endif
+#endif // defined(LIGHT_USE_PSSM4) && defined(LIGHT_USE_PSSM_BLEND)
 				}
+#ifdef LIGHT_USE_PSSM4
 			} else {
 				if (depth_z < light_split_offsets.z) {
-					directional_shadow = shadow3;
-
-#if defined(LIGHT_USE_PSSM_BLEND)
-					directional_shadow2 = shadow4;
+					split_coord = shadow_coord3;
+#ifndef LIGHT_USE_PSSM_BLEND
+					split_step *= light_split_offsets.x / light_split_offsets.z;
+#endif // LIGHT_USE_PSSM_BLEND
+#ifdef LIGHT_USE_PSSM_BLEND
+					next_coord = shadow_coord4;
 					pssm_blend = smoothstep(light_split_offsets.z * 0.9, light_split_offsets.z, depth_z);
-#endif
-
+#endif // LIGHT_USE_PSSM_BLEND
 				} else {
-					directional_shadow = shadow4;
-
-#if defined(LIGHT_USE_PSSM_BLEND)
-					use_blend = false;
-#endif
+					split_coord = shadow_coord4;
+#ifndef LIGHT_USE_PSSM_BLEND
+					split_step *= light_split_offsets.x / light_split_offsets.w;
+#endif // LIGHT_USE_PSSM_BLEND
 				}
 			}
-#if defined(LIGHT_USE_PSSM_BLEND)
-			if (use_blend) {
-				directional_shadow = mix(directional_shadow, directional_shadow2, pssm_blend);
-			}
-#endif
-		}
+#endif // LIGHT_USE_PSSM4
 
-#endif //LIGHT_USE_PSSM4
+			directional_shadow = sample_sun_shadow(directional_shadow_atlas, split_step, split_coord);
+#ifdef LIGHT_USE_PSSM_BLEND
+			if (pssm_blend > 0.0) {
+				directional_shadow = mix(directional_shadow, sample_sun_shadow(directional_shadow_atlas, split_step, next_coord), pssm_blend);
+			}
+#endif // LIGHT_USE_PSSM_BLEND
+		}
+#endif // defined(LIGHT_USE_PSSM2) || defined(LIGHT_USE_PSSM4)
 
 #ifdef USE_LIGHTMAP
 		if (lightmap_shadowmask_mode == SHADOWMASK_MODE_REPLACE) {
@@ -3205,7 +3616,26 @@ void main() {
 	}
 #endif
 
+#if defined(DEBUG_DRAW_PSSM_SPLITS) && !defined(SHADOWS_DISABLED)
+	// The "PSSM splits" debug view, as the RenderingDevice renderers draw it: where this light is shadowed, the colour of
+	// the split which shadows it.
+	vec3 split_tint = vec3(1.0, 1.0, 0.0);
+	if (-vertex.z < directional_shadows[directional_shadow_index].shadow_split_offsets.x) {
+		split_tint = vec3(1.0, 0.0, 0.0);
+	} else if (-vertex.z < directional_shadows[directional_shadow_index].shadow_split_offsets.y) {
+		split_tint = vec3(0.0, 1.0, 0.0);
+	} else if (-vertex.z < directional_shadows[directional_shadow_index].shadow_split_offsets.z) {
+		split_tint = vec3(0.0, 0.0, 1.0);
+	}
+	split_tint = mix(split_tint, vec3(1.0), directional_shadow);
+	directional_shadow = 1.0;
+#endif
+
 #ifndef USE_VERTEX_LIGHTING
+#if defined(DEBUG_DRAW_PSSM_SPLITS) && !defined(SHADOWS_DISABLED)
+	vec3 diffuse_before_sun = diffuse_light;
+	vec3 specular_before_sun = specular_light;
+#endif
 	if (bool(directional_lights[directional_shadow_index].mask & layer_mask)) {
 		light_compute(normal, normalize(directional_lights[directional_shadow_index].direction), normalize(view), directional_lights[directional_shadow_index].size, directional_lights[directional_shadow_index].color * directional_lights[directional_shadow_index].energy, true, directional_shadow, f0, roughness, metallic, directional_lights[directional_shadow_index].specular, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
@@ -3223,21 +3653,27 @@ void main() {
 #endif
 				diffuse_light,
 				specular_light);
-	} else {
-#endif // !USE_VERTEX_LIGHTING
-	   // Just apply shadows to vertex lighting.
-		diffuse_light *= directional_shadow;
-		specular_light *= directional_shadow;
-#ifndef USE_VERTEX_LIGHTING
 	}
+#if defined(DEBUG_DRAW_PSSM_SPLITS) && !defined(SHADOWS_DISABLED)
+	diffuse_light = diffuse_before_sun + (diffuse_light - diffuse_before_sun) * split_tint;
+	specular_light = specular_before_sun + (specular_light - specular_before_sun) * split_tint;
+#endif
+#else // USE_VERTEX_LIGHTING
+	// Just apply shadows to vertex lighting.
+	diffuse_light *= directional_shadow;
+	specular_light *= directional_shadow;
+#if defined(DEBUG_DRAW_PSSM_SPLITS) && !defined(SHADOWS_DISABLED)
+	diffuse_light *= split_tint;
+	specular_light *= split_tint;
+#endif
 #endif // !USE_VERTEX_LIGHTING
-#endif // !defined(ADDITIVE_OMNI) && !defined(ADDITIVE_SPOT)
+#endif // SUN_SHADOW_USED
 
 #ifdef ADDITIVE_OMNI
 	float omni_shadow = 1.0f;
 #ifndef SHADOWS_DISABLED
 	vec3 light_ray = ((positional_shadows[positional_shadow_index].shadow_matrix * vec4(shadow_coord.xyz, 1.0))).xyz;
-	omni_shadow = texture(omni_shadow_texture, vec4(light_ray, 1.0 - length(light_ray) * omni_lights[omni_light_index].inv_radius));
+	omni_shadow = sample_omni_shadow(omni_shadow_texture, light_ray, 1.0 - length(light_ray) * omni_lights[omni_light_index].inv_radius, positional_shadows[positional_shadow_index].shadow_filter_step);
 	omni_shadow = mix(1.0, omni_shadow, omni_lights[omni_light_index].shadow_opacity);
 #endif // SHADOWS_DISABLED
 
@@ -3267,7 +3703,7 @@ void main() {
 #ifdef ADDITIVE_SPOT
 	float spot_shadow = 1.0f;
 #ifndef SHADOWS_DISABLED
-	spot_shadow = sample_shadow(spot_shadow_texture, positional_shadows[positional_shadow_index].shadow_atlas_pixel_size, shadow_coord);
+	spot_shadow = sample_shadow(spot_shadow_texture, positional_shadows[positional_shadow_index].shadow_filter_step, shadow_coord);
 	spot_shadow = mix(1.0, spot_shadow, spot_lights[spot_light_index].shadow_opacity);
 #endif // SHADOWS_DISABLED
 
@@ -3295,6 +3731,120 @@ void main() {
 
 #endif // ADDITIVE_SPOT
 
+// The base pass's shadowed omni and spot lights (task 845). Vertex lit materials keep a pass for each.
+#if BASE_OMNI_SHADOW_COUNT > 0
+	for (uint i = 0u; i < uint(BASE_OMNI_SHADOW_COUNT); i++) {
+		uint light_index = base_omni_shadow_lights[i].x;
+		float shadow = 1.0;
+#ifndef SHADOWS_DISABLED
+		uint shadow_index = base_omni_shadow_lights[i].y;
+		highp vec3 position = vertex_interp + base_shadow_offset(i) * normal_interp;
+		highp vec3 ray = (positional_shadows[shadow_index].shadow_matrix * vec4(position, 1.0)).xyz;
+		shadow = sample_base_omni_shadow(i, ray, 1.0 - length(ray) * omni_lights[light_index].inv_radius, positional_shadows[shadow_index].shadow_filter_step);
+		shadow = mix(1.0, shadow, omni_lights[light_index].shadow_opacity);
+#endif // SHADOWS_DISABLED
+		light_process_omni(light_index, vertex, view, normal, f0, roughness, metallic, shadow, albedo, alpha, screen_uv,
+#ifdef LIGHT_BACKLIGHT_USED
+				backlight,
+#endif
+#ifdef LIGHT_RIM_USED
+				rim,
+				rim_tint,
+#endif
+#ifdef LIGHT_CLEARCOAT_USED
+				clearcoat, clearcoat_roughness, geo_normal,
+#endif // LIGHT_CLEARCOAT_USED
+#ifdef LIGHT_ANISOTROPY_USED
+				binormal, tangent, anisotropy,
+#endif
+				diffuse_light, specular_light);
+	}
+#endif // BASE_OMNI_SHADOW_COUNT > 0
+#if BASE_SPOT_SHADOW_COUNT > 0
+	for (uint i = 0u; i < uint(BASE_SPOT_SHADOW_COUNT); i++) {
+		uint light_index = base_spot_shadow_lights[i].x;
+		float shadow = 1.0;
+#ifndef SHADOWS_DISABLED
+		uint shadow_index = base_spot_shadow_lights[i].y;
+		highp vec3 position = vertex_interp + base_shadow_offset(uint(BASE_OMNI_SHADOW_COUNT) + i) * normal_interp;
+		shadow = sample_base_spot_shadow(i, positional_shadows[shadow_index].shadow_filter_step, positional_shadows[shadow_index].shadow_matrix * vec4(position, 1.0));
+		shadow = mix(1.0, shadow, spot_lights[light_index].shadow_opacity);
+#endif // SHADOWS_DISABLED
+		light_process_spot(light_index, vertex, view, normal, f0, roughness, metallic, shadow, albedo, alpha, screen_uv,
+#ifdef LIGHT_BACKLIGHT_USED
+				backlight,
+#endif
+#ifdef LIGHT_RIM_USED
+				rim,
+				rim_tint,
+#endif
+#ifdef LIGHT_CLEARCOAT_USED
+				clearcoat, clearcoat_roughness, geo_normal,
+#endif // LIGHT_CLEARCOAT_USED
+#ifdef LIGHT_ANISOTROPY_USED
+				binormal, tangent, anisotropy,
+#endif
+				diffuse_light, specular_light);
+	}
+#endif // BASE_SPOT_SHADOW_COUNT > 0
+
+#ifdef USE_ADDITIVE_LIGHTING
+	vec3 additive_diffuse = diffuse_light;
+	vec3 additive_specular = specular_light;
+	diffuse_light = unshadowed_diffuse;
+	specular_light = unshadowed_specular;
+	alpha = unshadowed_alpha;
+#endif // USE_ADDITIVE_LIGHTING
+
+#ifdef BASE_PASS
+#ifdef MODE_UNSHADED
+	frag_color = vec4(albedo, alpha);
+#else
+
+	diffuse_light *= albedo;
+
+	diffuse_light *= ao;
+	specular_light *= ao;
+
+	diffuse_light *= 1.0 - metallic;
+	ambient_light *= 1.0 - metallic;
+
+	frag_color = vec4(diffuse_light + specular_light, alpha);
+	frag_color.rgb += emission + ambient_light;
+#endif //!MODE_UNSHADED
+
+#ifndef FOG_DISABLED
+#if !defined(CUSTOM_FOG_USED) && !defined(DISABLE_FOG)
+	if (scene_data_block.data.fog_enabled) {
+		fog = fog_process(vertex);
+	}
+#endif // !CUSTOM_FOG_USED && !DISABLE_FOG
+
+	frag_color.rgb = mix(frag_color.rgb, fog.rgb, fog.a);
+#endif // !FOG_DISABLED
+
+#ifdef OUTPUT_LINEAR
+	// A reflection probe: the light as it is.
+	frag_color.rgb = radiance_encode(frag_color.rgb);
+#else
+	// Tonemap before writing as we are writing to an sRGB framebuffer
+	frag_color.rgb *= exposure;
+	frag_color.rgb = apply_white_balance(frag_color.rgb);
+#ifdef APPLY_TONEMAPPING
+	frag_color.rgb = apply_tonemapping(frag_color.rgb);
+#endif
+	frag_color.rgb = linear_to_srgb(frag_color.rgb);
+#endif // OUTPUT_LINEAR
+
+#else // !BASE_PASS
+	frag_color = vec4(0.0, 0.0, 0.0, alpha);
+#endif // !BASE_PASS
+
+/* ADDITIVE LIGHTING PASS */
+#ifdef USE_ADDITIVE_LIGHTING
+	diffuse_light = additive_diffuse;
+	specular_light = additive_specular;
+
 	diffuse_light *= albedo;
 	diffuse_light *= ao;
 	specular_light *= ao;
@@ -3302,12 +3852,19 @@ void main() {
 	vec3 additive_light_color = diffuse_light + specular_light;
 
 #ifndef FOG_DISABLED
-	fog.xy = unpackHalf2x16(fog_rg);
-	fog.zw = unpackHalf2x16(fog_ba);
+	// An added light only fades with the fog: the fog's color is already in the base pass.
+#if !defined(CUSTOM_FOG_USED) && !defined(DISABLE_FOG)
+	if (scene_data_block.data.fog_enabled) {
+		fog.a = fog_amount_process(vertex, length(vertex));
+	}
+#endif // !CUSTOM_FOG_USED && !DISABLE_FOG
 
 	additive_light_color *= (1.0 - fog.a);
 #endif // !FOG_DISABLED
 
+#ifdef OUTPUT_LINEAR
+	additive_light_color = radiance_encode(additive_light_color);
+#else
 	// Tonemap before writing as we are writing to an sRGB framebuffer
 	additive_light_color *= exposure;
 	additive_light_color = apply_white_balance(additive_light_color);
@@ -3315,6 +3872,7 @@ void main() {
 	additive_light_color = apply_tonemapping(additive_light_color);
 #endif
 	additive_light_color = linear_to_srgb(additive_light_color);
+#endif // OUTPUT_LINEAR
 
 	frag_color.rgb += additive_light_color;
 #endif // USE_ADDITIVE_LIGHTING

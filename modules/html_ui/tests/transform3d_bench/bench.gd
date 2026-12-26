@@ -73,7 +73,7 @@ func _median(a: Array) -> float:
 
 func _run_mode(mode: String) -> Dictionary:
 	var view: Control = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	add_child(view)
 	view.position = Vector2.ZERO
 	view.size = Vector2(1920, 1080)

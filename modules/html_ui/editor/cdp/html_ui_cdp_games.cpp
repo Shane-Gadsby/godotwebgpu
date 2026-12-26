@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "../../view/html_devtools_pairing.h"
 #include "../designer_patch.h"
 #include "../html_ui_debugger.h"
 #include "../html_ui_editor_plugin.h"
@@ -35,10 +36,13 @@
 #include "cdp_debugger.h"
 #include "game_devtools.h"
 #include "html_ui_cdp.h"
+#include "html_ui_cdp_link.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/json.h"
+#include "core/os/os.h"
 #include "core/os/time.h"
+#include "editor/settings/editor_settings.h"
 
 using namespace HtmlUI;
 
@@ -49,6 +53,72 @@ using namespace HtmlUI;
 
 static HtmlUICdp *cdp_singleton = nullptr;
 
+// ---- Tokens ----
+
+static String editor_token;
+static HashMap<String, String> device_tokens; // By key id.
+static const char *TOKEN_SECTION = "html_ui";
+static const char *TOKEN_KEY = "devtools_device_tokens";
+static constexpr int MAX_DEVICE_TOKENS = 16;
+static bool device_tokens_loaded = false;
+
+String HtmlUICdp::get_editor_token() {
+	if (editor_token.is_empty()) {
+		editor_token = DevToolsPairing::new_token();
+		// Every game this editor runs inherits it, and proves it knows it before it is believed. A game that does not have it (one started
+		// by hand with --remote-debug) is not offered to DevTools.
+		if (!editor_token.is_empty()) {
+			OS::get_singleton()->set_environment(DevToolsPairing::ENVIRONMENT_VARIABLE, editor_token);
+		}
+	}
+	return editor_token;
+}
+
+static void _load_device_tokens() {
+	if (device_tokens_loaded) {
+		return;
+	}
+	device_tokens_loaded = true;
+	if (!EditorSettings::get_singleton()) {
+		return;
+	}
+	const Array stored = EditorSettings::get_singleton()->get_project_metadata(TOKEN_SECTION, TOKEN_KEY, Array());
+	for (const Variant &v : stored) {
+		const String token = v;
+		if (token.length() >= 32) {
+			device_tokens[DevToolsPairing::key_id(token)] = token;
+		}
+	}
+}
+
+void HtmlUICdp::remember_device_token(const String &p_token) {
+	if (p_token.length() < 32) {
+		return;
+	}
+	_load_device_tokens();
+	device_tokens[DevToolsPairing::key_id(p_token)] = p_token;
+	if (!EditorSettings::get_singleton()) {
+		return;
+	}
+	// The newest ones: a project that exports every few minutes does not grow the list for good.
+	Array stored = EditorSettings::get_singleton()->get_project_metadata(TOKEN_SECTION, TOKEN_KEY, Array());
+	stored.push_back(p_token);
+	while (stored.size() > MAX_DEVICE_TOKENS) {
+		stored.remove_at(0);
+	}
+	EditorSettings::get_singleton()->set_project_metadata(TOKEN_SECTION, TOKEN_KEY, stored);
+	EditorSettings::get_singleton()->save_project_metadata();
+}
+
+String HtmlUICdp::find_token(const String &p_key_id) {
+	if (DevToolsPairing::equal(DevToolsPairing::key_id(get_editor_token()), p_key_id)) {
+		return get_editor_token();
+	}
+	_load_device_tokens();
+	const String *token = device_tokens.getptr(p_key_id);
+	return token ? *token : String();
+}
+
 HtmlUICdp *HtmlUICdp::get_singleton() {
 	return cdp_singleton;
 }
@@ -57,9 +127,11 @@ HtmlUICdp::HtmlUICdp(HtmlUIEditor *p_editor) {
 	editor = p_editor;
 	cdp_singleton = this;
 	server.set_relay(this);
+	(void)get_editor_token(); // In the environment before the first game is run.
 }
 
 HtmlUICdp::~HtmlUICdp() {
+	stop_device_link(); // Its game's sessions end here, while the page can still hear of them.
 	server.stop(); // While the page can still hear of the sessions that end.
 	if (game_sources) {
 		memdelete(game_sources);
@@ -71,6 +143,16 @@ HtmlUICdp::~HtmlUICdp() {
 }
 
 void HtmlUICdp::_game_send(int p_session, const String &p_message, const Array &p_args) {
+	if (game_sink) {
+		game_sink(game_sink_user, p_session, p_message, p_args);
+		return;
+	}
+	if (CdpDeviceLink::is_link_session(p_session)) {
+		if (device_link) {
+			device_link->send(p_session, p_message, p_args);
+		}
+		return;
+	}
 	if (HtmlUIEditorDebugger *debugger = ObjectDB::get_instance<HtmlUIEditorDebugger>(game_debugger)) {
 		debugger->send(p_session, p_message, p_args);
 	}
@@ -82,8 +164,81 @@ String HtmlUICdp::_game_target_id(int p_session, const String &p_path) const {
 	return vformat("%s|%d|%s", server.get_target_id(), p_session, p_path).sha256_text().left(32);
 }
 
+bool HtmlUICdp::is_game_paired(int p_session) const {
+	const GameTrust *trust = game_trust.getptr(p_session);
+	return trust && trust->state == GameTrust::PAIRED;
+}
+
+bool HtmlUICdp::is_game_refused(int p_session) const {
+	const GameTrust *trust = game_trust.getptr(p_session);
+	return trust && trust->state == GameTrust::REFUSED;
+}
+
+// A game of the device link has no sign of life to wait for: the editor asks it to pair as soon as it is there.
+void HtmlUICdp::link_opened(int p_session) {
+	print_verbose(vformat("HtmlUI DevTools: a release export connected (session %d).", p_session));
+	game_trust[p_session] = GameTrust();
+	_game_send(p_session, "cdp_hello", Array());
+}
+
+void HtmlUICdp::link_closed(int p_session, const String &p_why) {
+	print_verbose(vformat("HtmlUI DevTools: the release export of session %d is gone: %s.", p_session, p_why));
+}
+
+void HtmlUICdp::_game_refused(int p_session, const String &p_reason, bool p_warn) {
+	game_trust[p_session].state = GameTrust::REFUSED;
+	const String text = vformat("HtmlUI DevTools: the game of debugger session %d is not offered to DevTools: %s", p_session, p_reason);
+	if (p_warn) {
+		WARN_PRINT(text);
+	} else {
+		print_verbose(text);
+	}
+}
+
+// The editor's half of the pairing (view/html_devtools_pairing.h). Only a game that proves it holds a token this editor knows is listed, and
+// only its messages are acted on: the game cannot be trusted to say who it is, so it is not asked to.
+void HtmlUICdp::_game_pairing(int p_session, const String &p_message, const Array &p_args) {
+	GameTrust *trust = game_trust.getptr(p_session);
+	if (!trust) {
+		return; // Nobody asked.
+	}
+	if (p_message == "cdp_unavailable" && trust->state == GameTrust::ASKED) {
+		_game_refused(p_session, p_args.is_empty() ? String("it is not turned on there") : String(p_args[0]), false);
+	} else if (p_message == "cdp_challenge" && trust->state == GameTrust::ASKED && p_args.size() >= 2) {
+		const String token = find_token(p_args[0]);
+		if (token.is_empty()) {
+			_game_refused(p_session, "it holds a token this editor does not know (an export made by another editor, or before this project's tokens were kept). Export it again from this editor.", true);
+			return;
+		}
+		trust->state = GameTrust::CHALLENGED;
+		trust->token = token;
+		trust->nonce = p_args[1];
+		Array args;
+		args.push_back(DevToolsPairing::proof(token, trust->nonce, false));
+		_game_send(p_session, "cdp_pair", args);
+	} else if (p_message == "cdp_paired" && trust->state == GameTrust::CHALLENGED) {
+		const bool ok = p_args.size() >= 2 && bool(p_args[0]);
+		if (!ok) {
+			_game_refused(p_session, p_args.size() >= 2 ? String(p_args[1]) : String("it refused the pairing"), true);
+		} else if (!DevToolsPairing::equal(String(p_args[1]), DevToolsPairing::proof(trust->token, trust->nonce, true))) {
+			_game_refused(p_session, "it did not prove that it holds the token", true);
+		} else {
+			trust->state = GameTrust::PAIRED;
+			print_verbose(vformat("HtmlUI DevTools: the game of debugger session %d is paired.", p_session));
+			if (game_sources) {
+				game_sources->send_table(p_session); // The breakpoints set before it came are its too.
+			}
+		}
+		trust->token = String();
+		trust->nonce = String();
+	}
+}
+
 void HtmlUICdp::get_relay_targets(Vector<Target> &r_targets) {
 	for (const GameView &v : game_views) {
+		if (!is_game_paired(v.session)) {
+			continue;
+		}
 		Target t;
 		t.id = _game_target_id(v.session, v.path);
 		t.title = vformat("Game: %s (%s)", v.document.is_empty() ? String("no file") : v.document.get_file(), v.path);
@@ -94,6 +249,9 @@ void HtmlUICdp::get_relay_targets(Vector<Target> &r_targets) {
 
 bool HtmlUICdp::relay_open(uint32_t p_connection, const String &p_target) {
 	for (const GameView &v : game_views) {
+		if (!is_game_paired(v.session)) {
+			continue;
+		}
 		if (_game_target_id(v.session, v.path) != p_target) {
 			continue;
 		}
@@ -165,6 +323,9 @@ void HtmlUICdp::game_table(const Array &p_table, int p_session) {
 	Array args;
 	args.push_back(p_table);
 	for (int session : sessions) {
+		if (!is_game_paired(session)) {
+			continue;
+		}
 		_game_send(session, "cdp_breakpoints", args);
 	}
 }
@@ -190,6 +351,11 @@ void HtmlUICdp::game_views_changed(int p_session, const Array &p_views) {
 			game_views.remove_at(i);
 		}
 	}
+	if (!p_views.is_empty() && !game_trust.has(p_session)) {
+		// The first sign of a game: it is asked to prove itself before it is listed.
+		game_trust[p_session] = GameTrust();
+		_game_send(p_session, "cdp_hello", Array());
+	}
 	for (const Variant &v : p_views) {
 		const Dictionary d = v;
 		GameView view;
@@ -201,7 +367,7 @@ void HtmlUICdp::game_views_changed(int p_session, const Array &p_views) {
 		}
 	}
 	// A client whose view is gone stays: the view may come back at the same path (the scene is loaded again), and the game tells it.
-	if (game_sources && !p_views.is_empty()) {
+	if (game_sources && !p_views.is_empty() && is_game_paired(p_session)) {
 		game_sources->send_table(p_session); // A game that started after the breakpoints were set knows their conditions now.
 	}
 }
@@ -224,9 +390,17 @@ void HtmlUICdp::game_stopped(int p_session) {
 		}
 		server.relay_close(connection);
 	}
+	game_trust.erase(p_session);
 }
 
 bool HtmlUICdp::game_message(int p_session, const String &p_message, const Array &p_args) {
+	if (p_message == "cdp_challenge" || p_message == "cdp_paired" || p_message == "cdp_unavailable") {
+		_game_pairing(p_session, p_message, p_args);
+		return true;
+	}
+	if ((p_message == "cdp_out" || p_message == "cdp_write") && !is_game_paired(p_session)) {
+		return true; // Not from a game that has proved itself: no page is answered for it and no file is written for it.
+	}
 	if (p_message == "cdp_out") {
 		const Array pieces = p_args.size() > 0 ? Array(p_args[0]) : Array();
 		for (const Variant &v : pieces) {

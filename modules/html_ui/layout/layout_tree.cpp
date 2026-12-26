@@ -42,6 +42,66 @@
 
 namespace HtmlUI {
 
+const char *incremental_bail_name(IncrementalBail p_reason) {
+	switch (p_reason) {
+		case INCREMENTAL_BAIL_NONE:
+			return "none";
+		case INCREMENTAL_BAIL_NOT_RETAINED:
+			return "not_retained";
+		case INCREMENTAL_BAIL_VIEWPORT_FLOWS:
+			return "viewport_flows";
+		case INCREMENTAL_BAIL_DEAD_BOXES:
+			return "dead_boxes";
+		case INCREMENTAL_BAIL_COUNTERS:
+			return "counters";
+		case INCREMENTAL_BAIL_TOP_LAYER:
+			return "top_layer";
+		case INCREMENTAL_BAIL_SPLIT_GROUPS:
+			return "split_groups";
+		case INCREMENTAL_BAIL_COLLAPSED_TABLES:
+			return "collapsed_tables";
+		case INCREMENTAL_BAIL_NO_OWNER:
+			return "no_owner";
+		case INCREMENTAL_BAIL_PLACED_APART_UNCONFINED:
+			return "placed_apart_unconfined";
+		case INCREMENTAL_BAIL_TOP_LAYER_IN_REGION:
+			return "top_layer_in_region";
+		case INCREMENTAL_BAIL_ANCHORED_IN_REGION:
+			return "anchored_in_region";
+		case INCREMENTAL_BAIL_ANCHOR_IN_REGION:
+			return "anchor_in_region";
+		case INCREMENTAL_BAIL_ANCHOR_INDEX_IN_REGION:
+			return "anchor_index_in_region";
+		case INCREMENTAL_BAIL_COUNTERS_REBUILD:
+			return "counters_rebuild";
+		case INCREMENTAL_BAIL_NEW_ANCHOR_POSITIONING:
+			return "new_anchor_positioning";
+		case INCREMENTAL_BAIL_NEW_COLLAPSED_TABLE:
+			return "new_collapsed_table";
+		case INCREMENTAL_BAIL_SPLIT_GROUPS_REBUILD:
+			return "split_groups_rebuild";
+		case INCREMENTAL_BAIL_NEW_ANCHOR_OUTSIDE:
+			return "new_anchor_outside";
+		case INCREMENTAL_BAIL_FRAME_CHANGED:
+			return "frame_changed";
+		case INCREMENTAL_BAIL_POSITIONED_IN_FRAME:
+			return "positioned_in_frame";
+		case INCREMENTAL_BAIL_RELATIVE_IN_FRAME:
+			return "relative_in_frame";
+		case INCREMENTAL_BAIL_FLOW_TURNED:
+			return "flow_turned";
+		case INCREMENTAL_BAIL_SOFT_ABORT:
+			return "soft_abort";
+		case INCREMENTAL_BAIL_PLACED_APART_NOT_DONE:
+			return "placed_apart_not_done";
+		case INCREMENTAL_BAIL_SUMMARY_GUARD:
+			return "summary_guard";
+		case INCREMENTAL_BAIL_COUNT:
+			break;
+	}
+	return "";
+}
+
 void LayoutTree::sync_styles(const Dom &p_dom, const StyleResult &p_styles) {
 	const uint64_t end = p_styles.move_end();
 	if (style_sync_epoch != p_styles.styles.epoch()) {
@@ -233,7 +293,7 @@ int paint_class(const Box &p_box) {
 	}
 	bool positioned = s->position != POSITION_STATIC;
 	// A transform, a filter, a backdrop-filter, a blend mode or isolation make a stacking context painted like a positioned z-index: 0 one.
-	if (!positioned && !s->has_transform_family() && s->filter.is_empty() && s->backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate && s->rare().clip_path.kind == ClipPath::NONE && !s->has_mask() && s->rare().box_reflect.none) {
+	if (!positioned && !s->has_transform_family() && s->effects().filter.is_empty() && s->effects().backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate && s->clip().clip_path.kind == ClipPath::NONE && !s->has_mask() && s->mask().box_reflect.none && !s->will_change_stacking()) {
 		return 1;
 	}
 	if (s->z_index_auto || s->z_index == 0) {
@@ -335,7 +395,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 			own = transform_box_matrix(p_ctx_in.tree, p_id, &has_matrix);
 		}
 		if (has_matrix) {
-			if (bx.style->backface_hidden && transform_plane_is_backface(own)) {
+			if (bx.style->transform3d().backface_hidden && transform_plane_is_backface(own)) {
 				return INVALID_BOX;
 			}
 			Vector2 local;
@@ -349,7 +409,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 			p_has_clip = false;
 		}
 	}
-	if (bx.style && bx.style->rare().clip_path.kind != ClipPath::NONE) {
+	if (bx.style && bx.style->clip().clip_path.kind != ClipPath::NONE) {
 		// clip-path: what is outside the shape cannot be hit, nor can anything inside the box that is. The shape is in the box's own
 		// coordinates, which is where the pointer is now (after its transform).
 		ResolvedClip shape;
@@ -375,7 +435,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 	// so it is not even sorted: on a list of thousands of rows that is the whole cost. Not where a child can be somewhere else than its
 	// ink says: a box with a transform, fixed or sticky below it, anchor positioning, a perspective or a 3D context about it.
 	const LayoutTree &tree = p_ctx.tree;
-	const bool prune = tree.hit_pruning && !tree.has_anchored && bx.style && bx.style->perspective <= 0.0f && !bx.style->transform_style_preserve_3d;
+	const bool prune = tree.hit_pruning && !tree.has_anchored && bx.style && bx.style->transform3d().perspective <= 0.0f && !bx.style->transform3d().transform_style_preserve_3d;
 	const Vector2 kid_point = base.point + child_shift;
 	// The children go into the tree's scratch, one level above the levels of the boxes this call is inside (a guard cuts it back to what it
 	// was on every way out): a descent allocates nothing once the scratch has grown to the depth it needs. An entry is the paint class
@@ -640,9 +700,9 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 				break;
 			}
 			const TextFragment &tf = bx.text_fragments[f];
-			if (tf.ellipsis && tf.unclipped_width > 0.0f) {
-				const float x = tf.ellipsis_leading ? tf.rect.position.x + tf.rect.size.x - tf.unclipped_width : tf.rect.position.x; // the cut text ends where the kept text does
-				arr.push_back(rect_array(Rect2(Point2(x, tf.rect.position.y), Size2(tf.unclipped_width, tf.rect.size.y))));
+			if (tf.ellipsis && tf.unclipped_width() > 0.0f) {
+				const float x = tf.ellipsis_leading ? tf.rect.position.x + tf.rect.size.x - tf.unclipped_width() : tf.rect.position.x; // the cut text ends where the kept text does
+				arr.push_back(rect_array(Rect2(Point2(x, tf.rect.position.y), Size2(tf.unclipped_width(), tf.rect.size.y))));
 			}
 			arr.push_back(rect_array(tf.rect));
 		}

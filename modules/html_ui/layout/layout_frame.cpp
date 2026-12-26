@@ -186,14 +186,14 @@ void relabel_style(ComputedStyle &r_dst, const ComputedStyle &p_src, uint8_t p_f
 		r_dst.border_width[i] = p_src.border_width[map[i]];
 		r_dst.border_style[i] = p_src.border_style[map[i]];
 		r_dst.border_color[i] = p_src.border_color[map[i]];
-		r_dst.scroll_margin[i] = p_src.scroll_margin[map[i]];
+		r_dst.set_rare_at(&scroll_anchor_record::scroll_margin, i, p_src.scroll_anchor().scroll_margin[map[i]]);
 	}
-	if (p_src.rare_box.is_valid() || r_dst.rare_box.is_valid()) {
+	if (p_src.scroll_anchor_box.is_valid() || r_dst.scroll_anchor_box.is_valid()) {
 		ScrollPaddingSides sides;
 		for (int i = 0; i < 4; i++) {
-			sides.v[i] = p_src.rare().scroll_padding.v[map[i]];
+			sides.v[i] = p_src.scroll_anchor().scroll_padding.v[map[i]];
 		}
-		r_dst.set_rare(&RareStyle::scroll_padding, sides);
+		r_dst.set_rare(&ScrollAnchorStyle::scroll_padding, sides);
 	}
 	if (frame_vertical(p_from) != frame_vertical(p_to)) {
 		SWAP(r_dst.width, r_dst.height);
@@ -431,9 +431,13 @@ void FlowCtx::map_frame_subtree(BoxId p_root, const FrameXf &p_xf) {
 			const bool was_x = f.baseline_x;
 			if (f.central) {
 				bool unused = false;
-				p_xf.baseline(f.alpha_baseline, was_x, f.alpha_baseline, unused);
+				float alpha = f.alpha_baseline();
+				p_xf.baseline(alpha, was_x, alpha, unused);
+				f.set_alpha_baseline(alpha);
 			}
-			p_xf.baseline(f.baseline, was_x, f.baseline, f.baseline_x);
+			bool now_x = f.baseline_x;
+			p_xf.baseline(f.baseline, was_x, f.baseline, now_x);
+			f.baseline_x = now_x;
 		}
 		for (int i = 0; i < bx.hidden_text.size(); i++) {
 			bx.hidden_text.write[i].rect = p_xf.rect(bx.hidden_text[i].rect);

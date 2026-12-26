@@ -94,6 +94,12 @@ struct StyleSheetEntry {
 	// The @import rules this sheet was pulled in by, outermost first: `@import url(x.css) supports(display: grid) (min-width: 600px)` puts
 	// the sheet's rules in only while both conditions hold, checked each time the index is built (the media one follows the view's size).
 	Vector<const CssRule *> import_rules;
+	// A confined mod's component sheet (task 829): its rules apply inside an element with this tag only, its layer names are its own,
+	// it registers no page-wide property and it cannot move the component's element.
+	StringName confine_tag;
+	// A confined mod's sheet from HtmlMod::add_style_sheets() (task 937): confine_tag is then "#" and the mod's id, and the rules
+	// apply inside an element with any of these tags.
+	Vector<StringName> confine_tags;
 	// The revision the sheet had when the engine took it (set_sheets()). A CssStyleSheet that is edited parses its text again in
 	// place and frees the old rules, which the index points into: an entry whose revision moved is no longer used until the view hands
 	// the sheets over again (a sheet with revision 0 is not tracked: nothing can edit it from outside).
@@ -279,6 +285,12 @@ public:
 		uint64_t keyframe_builds = 0; // Keyframe styles built (anim_build_keyframe()).
 		uint64_t segment_builds = 0; // Per-property keyframe segment lists built.
 		uint64_t entries_ticked = 0; // Entries of the animation map animate() took a tick of.
+		// Task 686, the second round (VAL-4, VAL-9): the cost of an animated custom property.
+		uint64_t custom_lerp_builds = 0; // Pairs of values of a custom property matched against their syntax (CssSyntaxLerp made).
+		uint64_t custom_lerp_ticks = 0; // Values of a custom property mixed from a pair matched before.
+		uint64_t custom_serialisations = 0; // Custom values written out as text to be compared.
+		uint64_t custom_restyles = 0; // Ticks that sent an element to the style pass because a custom property moved.
+		uint64_t custom_paint_only = 0; // Ticks that wrote the moved custom properties into the style and asked for a repaint, nothing more.
 	};
 	AnimationTickStats get_animation_tick_stats() const;
 	void reset_animation_tick_stats();
@@ -421,6 +433,7 @@ public:
 	// Relative url() in inline style and <style> blocks resolve against this (the document's path). Contract addition.
 	void set_document_base_path(const String &p_path);
 	// transitionend/animationend events produced by update()/animate() since the last call, in order. Contract addition.
+	bool has_pending_events() const;
 	Vector<StyleEvent> take_events();
 	// The finish, cancel and remove events of animations (StyleEvent::uid says which one), apart from the document's events above.
 	Vector<StyleEvent> take_animation_events();
@@ -494,6 +507,7 @@ public:
 	uint64_t get_restyled_element_count() const;
 	uint32_t get_unkeyed_state_reads() const; // the state bits some selector reads on an element of any kind (a test hook: the rest are read on named ids, classes or tags only)
 	uint64_t get_style_walk_children() const; // children the update's walk looked at since the engine was made (a work counter for the tests)
+	uint32_t get_whole_style_updates_for_test() const; // updates that made a whole style (one that only patches inline values does not, task 815)
 	// Custom properties without a private style copy for every descendant (task 684). `maps_built` is the number of custom property maps
 	// made since the engine was made, `slot_copies` the style copies a changed inherited map made, `slot_moves` the elements that took
 	// the copy another had made for the same old style and the same new map. `set_shared_custom_slots_for_test(false)` is the control:
@@ -547,6 +561,7 @@ public:
 	// on any page.
 	void set_prepare_min_elements_for_test(uint32_t p_count);
 	uint32_t get_prepared_bank_count_for_test() const; // styles that hold the typed values of this engine's own index
+	static uint32_t get_ua_prepared_bank_count_for_test(bool p_quirks); // and of the shared user-agent index
 	// Longhands compute_style() looked at since the engine was made (a work counter for the tests): the ones a rule declared and the few
 	// that are always settled, not all of them.
 	uint64_t get_compute_visits() const;
@@ -564,6 +579,10 @@ public:
 
 // The list of supported properties (generated from style/properties.json by style/css_properties_gen.py).
 bool css_is_supported_property(const StringName &p_name);
+// A property of Chrome (or a vendor prefix of it) that is a hint with nothing for this engine to change: `-webkit-font-smoothing`, `text-size-adjust`,
+// `-webkit-tap-highlight-color`, `print-color-adjust` and the like. It is not supported (css_is_supported_property() is false and the declaration has no
+// effect), but a style sheet that writes it, as every CSS reset and framework does, is not told it was ignored.
+bool css_is_ignored_hint_property(const StringName &p_name);
 Vector<StringName> css_get_supported_properties();
 // The simple pseudo-classes the selector parser accepts (without the colon, in its table's order: `hover`, `-godot-gamepad`, ...), and
 // the values :-godot-device() takes. Tools that list the dialect read these, so a new entry in the parser's table shows up there.

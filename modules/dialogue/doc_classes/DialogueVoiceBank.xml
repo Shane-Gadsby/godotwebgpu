@@ -11,12 +11,14 @@
 		[/codeblock]
 		[b]Where it looks.[/b] For a locale such as [code]de_AT[/code] it tries the folder [code]de_AT[/code], then [code]de[/code], then the [member fallback_locale] folder, and last a file straight in [member folder] with no locale. The first file found wins; [member extensions] says which file types count. [member streams] holds audio that is not in files and is looked at first.
 		[b]Nothing found is not an error.[/b] [method get_stream] returns [code]null[/code] and the runner shows the line as text ([signal DialogueRunner.voice_missing]).
-		[codeblock]
+		[codeblocks]
+		[gdscript]
 		var bank := DialogueVoiceBank.new()          # the folder is the project setting dialogue/voice/folder
 		var talk := DialogueRunner.new()
 		talk.voice_bank = bank
 		talk.voice_locale = "en"                      # original voice under translated text
-		[/codeblock]
+		[/gdscript]
+		[/codeblocks]
 		Recording files are found by name, so a recording dropped into the folder works with no import list to edit. In an exported game the files are the imported audio, found through the importer's remap.
 	</description>
 	<tutorials>

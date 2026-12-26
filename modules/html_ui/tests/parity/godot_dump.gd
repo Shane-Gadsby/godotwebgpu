@@ -1,4 +1,4 @@
-# Parity harness, Godot half: loads each fixture into an 800x600 HtmlView and writes HtmlView.dump_layout() as JSON.
+# Parity harness, Godot half: loads each fixture into an 800x600 HtmlView and writes HtmlView._dump_layout() as JSON.
 #
 #   godot --headless --path modules/html_ui/tests/parity -s res://godot_dump.gd -- [fixture ...] [--out <dir>]
 #         [--text-rendering auto|bitmap|msdf]
@@ -92,7 +92,7 @@ func _run() -> void:
 		# Dynamic calls: the script must parse in a build without the module too (checked above).
 		var view: Control = ClassDB.instantiate("HtmlView")
 		# A browser window does not grow to its content: keep the 800x600 viewport the references were taken at.
-		view.set("content_minimum_size", false)
+		view.set("fit_content", false)
 		if text_rendering >= 0:
 			view.set("text_rendering", text_rendering)
 		if n.begins_with("sb_"):
@@ -107,9 +107,9 @@ func _run() -> void:
 		# Web fonts may arrive a frame later; settle, then lay out again so the dump is the settled one.
 		await process_frame
 		view.call("update_now")
-		var dump: Variant = view.call("dump_layout")
+		var dump: Variant = view.call("_dump_layout")
 		if typeof(dump) != TYPE_DICTIONARY or not dump.has("boxes"):
-			printerr("godot_dump: %s: dump_layout() returned %s" % [n, str(dump)])
+			printerr("godot_dump: %s: _dump_layout() returned %s" % [n, str(dump)])
 			failed += 1
 		else:
 			dump["fixture"] = n

@@ -24,7 +24,7 @@ func _run() -> void:
 	for k in 12:
 		await process_frame
 	var view: Control = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	root.add_child(view)
 	view.position = Vector2.ZERO
 	view.size = Vector2(SIZE)

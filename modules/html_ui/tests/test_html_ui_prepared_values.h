@@ -113,6 +113,33 @@ TEST_CASE("[HtmlUI][PreparedValues] a small page types nothing, and a page that 
 	CHECK(TestHtmlUIInvalidationSets::compare_fuzz_rigs(forced, small).is_empty());
 }
 
+TEST_CASE("[HtmlUI][PreparedValues] a small page types none of the user agent sheet, and a large one types it once") {
+	// Typing the sheet costs the first update of a small page more than it saves (on the web every parser it names is compiled then).
+	StyleEngine::release_shared_sheets(); // (an index no other test has typed)
+	const String form = "<div id='root'><h1>t</h1><ul><li>a</li></ul><table><tr><td>x</td></tr></table><button>b</button></div>";
+	FuzzRig small(form, "", true, false);
+	small.update(true);
+	CHECK(StyleEngine::get_ua_prepared_bank_count_for_test(false) == 0);
+	String rows = "<div id='root'>";
+	for (int i = 0; i < 100; i++) {
+		rows += "<h1>t</h1><ul><li>a</li></ul>";
+	}
+	rows += "</div>";
+	FuzzRig large(rows, "", true, false);
+	FuzzRig untyped(rows, "", true, false);
+	untyped.engine.set_prepared_values_for_test(false);
+	untyped.update(true);
+	CHECK(StyleEngine::get_ua_prepared_bank_count_for_test(false) == 0);
+	large.update(true);
+	const uint32_t banks = StyleEngine::get_ua_prepared_bank_count_for_test(false);
+	CHECK(banks > 0);
+	CHECK(TestHtmlUIInvalidationSets::compare_fuzz_rigs(large, untyped).is_empty());
+	FuzzRig again(rows, "", true, false);
+	again.update(true);
+	CHECK(StyleEngine::get_ua_prepared_bank_count_for_test(false) == banks); // (once for the process)
+	CHECK(TestHtmlUIInvalidationSets::compare_fuzz_rigs(again, untyped).is_empty());
+}
+
 TEST_CASE("[HtmlUI][PreparedValues] the longhands the cascade looks at are the declared ones, not all 361") {
 	const int rows = 300;
 	FuzzRig every(rows_html(rows), ROW_CSS, true, false);
