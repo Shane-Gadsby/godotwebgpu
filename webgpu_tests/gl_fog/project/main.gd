@@ -55,9 +55,9 @@ const VARIANTS := {
 			"sun": false},
 }
 
-# Not compared with Forward+: it reads the radiance cubemap without the sky's transform when nothing else needs the
-# sky ("aerial_only_reader", "plain_aerial"), so they are compared with themselves below.
-const NO_REFERENCE := ["aerial_only_reader", "plain_aerial"]
+# Not compared with Forward+: a plain color background has no sky for Forward+ to read, so it is compared with itself
+# below.
+const NO_REFERENCE := ["plain_aerial"]
 
 var _viewport: SubViewport
 var _world_environment: WorldEnvironment
