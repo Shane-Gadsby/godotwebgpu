@@ -137,6 +137,11 @@ webgpu_tests/compat_bake_uv2/run.sh
 # draws the same ones with Vulkan to compare:
 webgpu_tests/gl_glow/run.sh
 
+# Transparent and additive surfaces, bright highlights, a screen texture read, canvas and color backgrounds are the same in the
+# Compatibility renderer as in Forward+ wherever a post pass runs (the frame is linear and floating point there; board
+# task 861). Run after a change to the post, glow, sky or output code of drivers/gles3. Needs a Vulkan card; native, on a
+# hidden display, ~30 s with the editor built. OUT=<dir> keeps the pictures:
+webgpu_tests/gl_linear_blend/run.sh
 # Plain color backgrounds (exposure, tone curves, white balance), sky shaders (COLOR, uniforms, textures, the built-in sky
 # materials), dark gradients and emissive materials (with refraction) have the same colors in the Compatibility renderer as in
 # Forward+ (tasks 947, 960, 961, 969). Run after any change to drivers/gles3's sRGB conversions, sky shader or material
@@ -832,6 +837,11 @@ webgpu_tests/gl_shadows_2d/run.sh <webgl template zip> <work dir> [editor]
 # texture. Real-GPU Chrome, hidden display (~4 min). Run after a change to the 2D shadow atlas, texture format conversion, render
 # target formats, engine texture units, scene.glsl or canvas.glsl samplers, or particle collision:
 webgpu_tests/gl_limits/run.sh <webgl template zip> <work dir> [editor]
+
+# More than 15 lights on a 2D item in the Compatibility renderer (rendering/2d/lighting/tiled_lights, task 918): 16, 32 and
+# 64 lights against Forward+, 12 lights the same with the setting on as off, and with a WebGL 2 template the same pictures
+# in real-GPU Chrome and no extra draw (~3 min). After a change to the GLES3 canvas light loop or CanvasLighting2D's tile lists:
+webgpu_tests/gl_tiled_lights/run.sh <work dir> [editor binary] [webgl template zip]
 
 # A contact-hardening 2D light compiles its shadow code only into the programs of what it shadows (task 905): counts the canvas
 # programs compiled on OpenGL 3. It also checks that the setting rendering/gl_compatibility/fixed_2d_contact_shadow_edge (task

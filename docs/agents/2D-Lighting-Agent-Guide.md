@@ -171,8 +171,9 @@ quadrant is one item and meets the limit first.
 - **fork, tiled lights:** `rendering/2d/lighting/tiled_lights = true` finds lights per 16 by 16 screen tile (up to 64 per tile)
   instead of per item, so one pixel can take more than 15. Range and shadow masks, Z range still apply. Use it when you cannot
   split the scene (one big background under 40 lights). It is **not a speed-up**: each lit pixel pays for the lights in its tile, the
-  tile lists are built on the CPU each frame, and they take about 0.5 MiB at 1080p. Off: every scene renders as before. On Forward+,
-  Mobile and the web export; Compatibility warns once and keeps 15.
+  tile lists are built on the CPU each frame, and they take about 0.5 MiB at 1080p. Off: every scene renders as before. On every
+  renderer. Compatibility reads the tile lists only for the items which more than 15 lights reach, so other items cost what they
+  did; an item whose material reads nine textures or more may keep 15 there on 16-texture-unit devices.
 - **fork:** `rendering/2d/lighting/order_independent_blend = true` makes the result independent of the order lights were created in:
   Add and Subtract first, then Lighten (the per-channel maximum), then Mix (averaged by alpha). Off by default. Official Godot
   applies lights in list order, so a Mix light before an Add light differs from the reverse.

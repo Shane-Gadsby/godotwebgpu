@@ -15,6 +15,7 @@ USE_INSTANCE_TEXTURE = false
 USE_INSTANCING = false
 USE_AMBIENT_OCCLUSION = false
 USE_CONTACT_SHADOWS = false
+USE_TILED_LIGHTS = false
 
 #[vertex]
 
@@ -400,6 +401,15 @@ uniform sampler2D specular_texture; //texunit:-7
 uniform sampler2D emission_texture; //texunit:-9
 
 uniform sampler2D color_texture; //texunit:0
+#ifdef USE_TILED_LIGHTS
+// Tiled lights (board task 918): the screen tile light lists the RenderingDevice renderers read from a buffer
+// (CanvasLighting2D::build_tile_lists()), four of its words to a texel, 256 texels to a row.
+uniform highp usampler2D tiled_light_texture; //texunit:-11
+
+uvec4 tiled_texel(uint p_texel) {
+	return texelFetch(tiled_light_texture, ivec2(int(p_texel & 255u), int(p_texel >> 8u)), 0);
+}
+#endif
 
 uniform mediump uint batch_flags;
 uniform highp uint specular_shininess_in;
@@ -751,6 +761,11 @@ void main() {
 
 	uint light_count = read_draw_data_flags & uint(0xF); // Max 16 lights.
 	bool using_light = light_count > 0u || directional_light_count > 0u;
+#ifdef USE_TILED_LIGHTS
+	// More lights reach this item than it can hold: it takes those of its screen tile, and tests each against itself.
+	bool tiled_item = bool(read_draw_data_flags & INSTANCE_FLAGS_TILED);
+	using_light = using_light || tiled_item;
+#endif
 
 	vec3 normal;
 
@@ -906,26 +921,63 @@ void main() {
 
 	// Positional Lights
 
+	uint loop_count = light_count;
+#ifdef USE_TILED_LIGHTS
+	uint tile_word = 0u;
+	uint tile_texel_index = 0xFFFFFFFFu;
+	uvec4 tile_texel = uvec4(0u);
+	if (tiled_item) {
+		uvec4 header = tiled_texel(0u); // Tiles across and down, and one over their size.
+		uvec2 tile = uvec2(clamp(ivec2(vertex * uintBitsToFloat(header.z)), ivec2(0), ivec2(header.xy) - 1));
+		tile_word = TILED_TILES_BASE + (tile.y * header.x + tile.x) * TILED_TILE_STRIDE;
+		loop_count = min(tiled_texel(tile_word >> 2u)[tile_word & 3u], TILED_MAX_LIGHTS_PER_TILE);
+	}
+	for (uint i = 0u; i < TILED_MAX_LIGHTS_PER_TILE; i++) {
+#else
 	for (uint i = 0u; i < MAX_LIGHTS_PER_ITEM; i++) {
-		if (i >= light_count) {
+#endif
+		if (i >= loop_count) {
 			break;
 		}
 		uint light_base;
-		if (i < 8u) {
-			if (i < 4u) {
-				light_base = read_draw_data_lights[0];
-			} else {
-				light_base = read_draw_data_lights[1];
+		bool shadow_masked;
+#ifdef USE_TILED_LIGHTS
+		if (tiled_item) {
+			uint word = tile_word + 1u + (i >> 2u);
+			if (word >> 2u != tile_texel_index) {
+				tile_texel_index = word >> 2u;
+				tile_texel = tiled_texel(tile_texel_index);
 			}
+			light_base = (tile_texel[word & 3u] >> ((i & 3u) * 8u)) & uint(0xFF);
+			// The light's item mask, item shadow mask and z range: words 4 to 7 of the lists for light 0, so one texel each.
+			uvec4 info = tiled_texel(1u + light_base);
+			uint item_mask = read_draw_data_lights[1];
+			int item_z = int(read_draw_data_lights[2]);
+			if ((item_mask & info.x) == 0u || item_z < int(info.z) || item_z > int(info.w)) {
+				continue;
+			}
+			shadow_masked = (item_mask & info.y) != 0u;
 		} else {
-			if (i < 12u) {
-				light_base = read_draw_data_lights[2];
+#endif
+			shadow_masked = bool(read_draw_data_flags & uint(INSTANCE_FLAGS_SHADOW_MASKED << i));
+			if (i < 8u) {
+				if (i < 4u) {
+					light_base = read_draw_data_lights[0];
+				} else {
+					light_base = read_draw_data_lights[1];
+				}
 			} else {
-				light_base = read_draw_data_lights[3];
+				if (i < 12u) {
+					light_base = read_draw_data_lights[2];
+				} else {
+					light_base = read_draw_data_lights[3];
+				}
 			}
+			light_base >>= (i & 3u) * 8u;
+			light_base &= uint(0xFF);
+#ifdef USE_TILED_LIGHTS
 		}
-		light_base >>= (i & 3u) * 8u;
-		light_base &= uint(0xFF);
+#endif
 
 		vec2 tex_uv = (vec4(vertex, 0.0, 1.0) * mat4(light_array[light_base].texture_matrix[0], light_array[light_base].texture_matrix[1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0))).xy; //multiply inverse given its transposed. Optimizer removes useless operations.
 		vec2 tex_uv_atlas = tex_uv * light_array[light_base].atlas_rect.zw + light_array[light_base].atlas_rect.xy;
@@ -960,7 +1012,7 @@ void main() {
 		}
 #endif
 
-		if (bool(light_array[light_base].flags & LIGHT_FLAGS_HAS_SHADOW) && bool(read_draw_data_flags & uint(INSTANCE_FLAGS_SHADOW_MASKED << i))) {
+		if (bool(light_array[light_base].flags & LIGHT_FLAGS_HAS_SHADOW) && shadow_masked) {
 			vec2 shadow_pos = (vec4(shadow_vertex, 0.0, 1.0) * mat4(light_array[light_base].shadow_matrix[0], light_array[light_base].shadow_matrix[1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0))).xy; //multiply inverse given its transposed. Optimizer removes useless operations.
 
 			vec2 pos_norm = normalize(shadow_pos);

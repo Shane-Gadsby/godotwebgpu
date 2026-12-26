@@ -61,6 +61,14 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 		INSTANCE_FLAGS_NINEPATCH_V_MODE_SHIFT = 11,
 
 		INSTANCE_FLAGS_SHADOW_MASKED_SHIFT = 13, // 16 bits.
+		// Tiled lights (task 918): the item takes its lights from the screen tile lists; lights[1] is its light mask and lights[2] its z.
+		INSTANCE_FLAGS_TILED = (1 << 29),
+	};
+
+	enum {
+		TILED_TEXTURE_UNIT = 11, // Counted down from Config::renderer_texture_unit_end, as `texunit:-11` in canvas.glsl.
+		TILED_TEXTURE_WIDTH = 256, // Texels.
+		TILED_RENDERER_UNITS = 7, // What a tiled program samples of the renderer's: colour, both atlases, three maps and the lists.
 	};
 
 	enum {
@@ -394,6 +402,13 @@ public:
 		uint32_t contact_shadow_lights[DEFAULT_MAX_LIGHTS_PER_RENDER / 32] = {};
 		bool using_contact_shadows = false;
 		bool item_contact_shadows = false; // One of them shadows the item being recorded.
+		// Tiled lights (rendering/2d/lighting/tiled_lights, task 918): only for items which more lights reach than they can
+		// hold, so the lists are built and uploaded when a render first has one.
+		CanvasLighting2D::TileLists tiled_lists;
+		GLuint tiled_texture = 0; // The lists, four words to a RGBA32UI texel, TILED_TEXTURE_WIDTH texels to a row.
+		bool tiled_uploaded = false; // This render's.
+		bool item_tiled = false; // The item being recorded.
+		uint32_t tiled_items = 0; // Recorded this canvas_render_items(), for --verbose.
 		CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
 		CanvasLighting2D::LightGrid light_grid; // the positional lights of this canvas_render_items(), for light selection
 		bool gi_warned = false; // the Compatibility renderer has no 2D global illumination (task 545): warned once
@@ -490,6 +505,7 @@ public:
 	void _render_batch(Light *p_lights, uint32_t p_index, int p_polygon_data_f, int p_polygon_data_u, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	bool _bind_material(GLES3::CanvasMaterialData *p_material_data, CanvasShaderGLES3::ShaderVariant p_variant, uint64_t p_specialization);
 	void _upload_instance_texture(uint32_t p_count);
+	void _upload_tiled_lights(const Light *p_lights, const Size2i &p_target_size);
 	void _new_batch(bool &r_batch_broken);
 	void _add_to_batch(uint32_t &r_index, bool &r_batch_broken);
 	void _next_instance_frame(uint64_t p_frame);

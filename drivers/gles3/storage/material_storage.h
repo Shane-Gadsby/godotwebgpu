@@ -169,6 +169,7 @@ struct CanvasShaderData : public ShaderData {
 
 	Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
 	int texture_units = 0; // Units the textures take, from unit 1.
+	int sampled_units = 0; // With the screen, depth and global uniform textures the code reads.
 
 	Vector<uint32_t> ubo_offsets;
 	uint32_t ubo_size;

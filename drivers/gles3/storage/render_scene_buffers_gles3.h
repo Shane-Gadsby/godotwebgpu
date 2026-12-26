@@ -54,6 +54,7 @@ public:
 	bool emulate_multiview = false;
 	bool apply_environment_effects_in_post = false;
 	bool apply_canvas_bg_exposure = false;
+	bool scene_linear = false; // The 3D buffers hold linear light in a float format (set_linear_scene()).
 
 	RID render_target;
 
@@ -110,6 +111,7 @@ public:
 
 private:
 	void _check_render_buffers();
+	void _set_color_format();
 	void _clear_msaa3d_buffers();
 	void _clear_intermediate_buffers();
 	void _clear_back_buffers();
@@ -129,6 +131,9 @@ public:
 	virtual void set_use_debanding(bool p_use_debanding) override { use_debanding = p_use_debanding; }
 	void set_apply_environment_effects_in_post(bool p_apply_environment_effects_in_post);
 	void set_apply_canvas_bg_exposure(bool p_apply_canvas_bg_exposure);
+	// Needs a float color buffer. The buffers are made again when it changes.
+	void set_linear_scene(bool p_linear);
+	_FORCE_INLINE_ bool is_scene_linear() const { return scene_linear; }
 
 	void free_render_buffer_data();
 

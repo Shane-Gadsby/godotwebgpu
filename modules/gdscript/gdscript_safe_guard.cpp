@@ -37,6 +37,7 @@
 #include "core/os/thread.h"
 #include "core/variant/array.h"
 #include "core/variant/dictionary.h"
+#include "core/variant/variant_internal.h"
 
 void GDScriptSafeGuard::setup(const String &p_name, const Limits &p_limits) {
 	name = p_name;
@@ -224,14 +225,16 @@ struct Measure {
 };
 
 int64_t _element_count(const Variant &p_value) {
+	// Read in place: this runs on every `+` of two strings, and a copy of one is a reference taken and dropped.
 	switch (p_value.get_type()) {
 		case Variant::STRING:
+			return VariantInternal::get_string(&p_value)->length();
 		case Variant::STRING_NAME:
 			return String(p_value).length();
 		case Variant::ARRAY:
-			return Array(p_value).size();
+			return VariantInternal::get_array(&p_value)->size();
 		case Variant::DICTIONARY:
-			return Dictionary(p_value).size();
+			return VariantInternal::get_dictionary(&p_value)->size();
 		default:
 			break;
 	}

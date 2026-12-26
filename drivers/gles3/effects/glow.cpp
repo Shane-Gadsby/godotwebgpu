@@ -133,7 +133,7 @@ Glow::Result Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow
 
 	// Level 0, half resolution: the scene in linear light, blurred, then the threshold.
 	{
-		const uint64_t specialization = encoded | (p_use_multiview ? (uint64_t)GlowShaderGLES3::USE_MULTIVIEW : 0);
+		const uint64_t specialization = encoded | (p_use_multiview ? (uint64_t)GlowShaderGLES3::USE_MULTIVIEW : 0) | (source_linear ? (uint64_t)GlowShaderGLES3::SOURCE_LINEAR : 0);
 		GLOW_BIND(MODE_FILTER, specialization);
 		GLOW_UNIFORM(VIEW, MODE_FILTER, specialization, float(p_view));
 		GLOW_UNIFORM(LUMINANCE_MULTIPLIER, MODE_FILTER, specialization, luminance_multiplier);

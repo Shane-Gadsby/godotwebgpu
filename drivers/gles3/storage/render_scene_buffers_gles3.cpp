@@ -123,8 +123,54 @@ GLuint RenderSceneBuffersGLES3::_rt_get_cached_fbo(GLuint p_color, GLuint p_dept
 	return new_fbo.fbo;
 }
 
-void RenderSceneBuffersGLES3::configure(const RenderSceneBuffersConfiguration *p_config) {
+void RenderSceneBuffersGLES3::_set_color_format() {
 	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+
+	// Get color format data from our render target so we match those
+	if (render_target.is_valid()) {
+		color_internal_format = texture_storage->render_target_get_color_internal_format(render_target);
+		color_format = texture_storage->render_target_get_color_format(render_target);
+		color_type = texture_storage->render_target_get_color_type(render_target);
+		color_format_size = texture_storage->render_target_get_color_format_size(render_target);
+	} else {
+		// reflection probe? or error?
+		color_internal_format = GL_RGBA8;
+		color_format = GL_RGBA;
+		color_type = GL_UNSIGNED_BYTE;
+		color_format_size = 4;
+	}
+
+	if (scene_linear && render_target.is_valid()) {
+		// R11F_G11F_B10F is the size of the sRGB encoded formats. It has no alpha and only holds 6 bits of mantissa, so a
+		// transparent or HDR viewport takes half floats.
+		if (texture_storage->render_target_get_transparent(render_target) || texture_storage->render_target_is_using_hdr(render_target)) {
+			color_internal_format = GL_RGBA16F;
+			color_format = GL_RGBA;
+			color_type = GL_HALF_FLOAT;
+			color_format_size = 8;
+		} else {
+			color_internal_format = GL_R11F_G11F_B10F;
+			color_format = GL_RGB;
+			color_type = GL_UNSIGNED_INT_10F_11F_11F_REV;
+			color_format_size = 4;
+		}
+	}
+}
+
+void RenderSceneBuffersGLES3::set_linear_scene(bool p_linear) {
+	// A viewport's transparency or HDR can change without the buffers being configured again.
+	const GLuint previous_format = color_internal_format;
+	const bool was_linear = scene_linear;
+	scene_linear = p_linear;
+	_set_color_format();
+	if (scene_linear != was_linear || color_internal_format != previous_format) {
+		_clear_msaa3d_buffers();
+		_clear_intermediate_buffers();
+		_clear_back_buffers();
+	}
+}
+
+void RenderSceneBuffersGLES3::configure(const RenderSceneBuffersConfiguration *p_config) {
 	GLES3::Config *config = GLES3::Config::get_singleton();
 
 	free_render_buffer_data();
@@ -143,19 +189,8 @@ void RenderSceneBuffersGLES3::configure(const RenderSceneBuffersConfiguration *p
 
 	bool use_multiview = view_count > 1;
 
-	// Get color format data from our render target so we match those
-	if (render_target.is_valid()) {
-		color_internal_format = texture_storage->render_target_get_color_internal_format(render_target);
-		color_format = texture_storage->render_target_get_color_format(render_target);
-		color_type = texture_storage->render_target_get_color_type(render_target);
-		color_format_size = texture_storage->render_target_get_color_format_size(render_target);
-	} else {
-		// reflection probe? or error?
-		color_internal_format = GL_RGBA8;
-		color_format = GL_RGBA;
-		color_type = GL_UNSIGNED_BYTE;
-		color_format_size = 4;
-	}
+	scene_linear = false;
+	_set_color_format();
 
 	// Check our scaling mode
 	if (scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF && internal_size.x == 0 && internal_size.y == 0) {

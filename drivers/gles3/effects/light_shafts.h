@@ -54,7 +54,8 @@ private:
 
 public:
 	struct Parameters {
-		GLuint color = 0; // The internal buffer: sRGB-encoded scene light times the luminance multiplier.
+		GLuint color = 0; // The internal buffer: scene light times the luminance multiplier, sRGB-encoded unless source_linear.
+		bool source_linear = false;
 		GLuint depth = 0;
 		Size2i color_size;
 		float luminance_multiplier = 1.0;

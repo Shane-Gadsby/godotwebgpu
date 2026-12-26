@@ -1,7 +1,8 @@
 // Loads the gl_limits export in real-GPU Chrome once unrestricted and once per restriction: the page hides the extensions a weak
 // device lacks (so WebGL itself refuses what they allow) or reports the texture units such a device has. Every draw is followed by
 // getError(), so a draw WebGL rejects is counted. project/main.gd checks each picture; this also compares it with the unrestricted one.
-// node run.mjs --dir <site> [--only <restriction>] [--shots <dir>]
+// node run.mjs --dir <site> [--only <restriction>] [--shots <dir>] [--canvas-only 1]
+// --canvas-only: the export runs only the 2D cases (the instance-texture prototype), so the float texture cases are not in it.
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { open, arg, sleep } from '../gl_perf/gl_lib.mjs';
@@ -102,7 +103,7 @@ for (const name of Object.keys(RESTRICTIONS)) {
 	const converted = r.logs.filter((l) => l.includes('not supported by hardware, converting'));
 	check(new Set(converted).size === converted.length, `${name}: each format conversion is warned once (${converted.length} warnings, ${new Set(converted).size} different)`);
 	const floats = converted.filter((l) => /format (RFloat|RGFloat|RGBFloat|RGBAFloat) /.test(l));
-	check(floats.length === (name === 'no-float-linear' ? 4 : 0), `${name}: ${floats.length} 32-bit float formats converted`);
+	if (!arg('canvas-only', '')) check(floats.length === (name === 'no-float-linear' ? 4 : 0), `${name}: ${floats.length} 32-bit float formats converted`);
 	const got = samples(r.logs);
 	if (name === 'none') {
 		reference = got;
