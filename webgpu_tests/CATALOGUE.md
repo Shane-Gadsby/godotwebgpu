@@ -285,8 +285,8 @@ webgpu_tests/gl_object_data/run.sh
 webgpu_tests/gl_depth_prepass/run.sh
 
 # Which shadow program a Compatibility caster gets (task 968): as Forward+, POSITION and POINT_SIZE materials cast the shape the camera sees and
-# DEPTH ones the plain mesh, from a sun and a spot (~15 s under Xvfb and the card; --web <webgl template zip> repeats it in Chrome; after a change to
-# drivers/gles3's shadow material choice):
+# DEPTH ones the plain mesh, from a sun and a spot, and a lit caster face is not striped with its own shadow (tasks 955, 976) (~15 s under Xvfb and
+# the card; --web <webgl template zip> repeats it in Chrome; after a change to drivers/gles3's shadow material choice, shadow bias or shadow lookup):
 webgpu_tests/gl_shadow_materials/run.sh
 
 # The pixel harness (every fixture against a Chrome 159 shot, tolerances in tolerances.json and tolerances/<fixture>.json) on each renderer
