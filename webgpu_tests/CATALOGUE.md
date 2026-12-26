@@ -142,6 +142,11 @@ webgpu_tests/gl_glow/run.sh
 # task 861). Run after a change to the post, glow, sky or output code of drivers/gles3. Needs a Vulkan card; native, on a
 # hidden display, ~30 s with the editor built. OUT=<dir> keeps the pictures:
 webgpu_tests/gl_linear_blend/run.sh
+
+# Camera attributes' exposure reaches emission, sky reflections and sky ambient in the Compatibility renderer as in
+# Forward+, with and without physical light units (board task 873). Run after a change to the exposure or ambient code of
+# drivers/gles3. Needs a Vulkan card; native, on a hidden display, ~30 s with the editor built. OUT=<dir> keeps the pictures:
+webgpu_tests/gl_exposure/run.sh
 # Plain color backgrounds (exposure, tone curves, white balance), sky shaders (COLOR, uniforms, textures, the built-in sky
 # materials), dark gradients and emissive materials (with refraction) have the same colors in the Compatibility renderer as in
 # Forward+ (tasks 947, 960, 961, 969). Run after any change to drivers/gles3's sRGB conversions, sky shader or material
