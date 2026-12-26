@@ -9,7 +9,7 @@ var failed := 0
 
 func _ready() -> void:
 	var cases := ["shadow2d_none", "shadow2d_pcf5", "shadow2d_pcf13", "hdr2d_canvas", "hdr2d_3d", "skin_notangent", "blend_notangent",
-			"heightfield", "float_rf", "float_rgf", "float_rgbf", "float_rgbaf", "textures3d_4", "textures3d_6", "textures3d_8", "textures3d_10", "textures3d_12", "after3d_6", "after3d_12", "textures2d_8", "textures2d_12",
+			"heightfield", "freed_linking", "float_rf", "float_rgf", "float_rgbf", "float_rgbaf", "textures3d_4", "textures3d_6", "textures3d_8", "textures3d_10", "textures3d_12", "after3d_6", "after3d_12", "textures2d_8", "textures2d_12",
 			"decal_12", "projector_12", "arealight_12", "probe_12", "probes_12", "lightmap_12", "shadows_13", "shadows_15",
 			"screendepth_12", "screen2d_12", "sky_12", "maps2d_9"]
 	# The second export (run.sh) draws canvas items from the prototype's instance data texture: only they are of interest.
@@ -41,9 +41,11 @@ func _ready() -> void:
 func frames(count := 6) -> void:
 	for i in count:
 		await RenderingServer.frame_post_draw
-	# A browser drawing on the CPU compiles for seconds, during which a surface may not be drawn yet.
-	if OS.has_feature("web_software_gl"):
-		await get_tree().create_timer(3.0).timeout
+	# A browser drawing on the CPU compiles for seconds, and one that links programs in parallel (run.mjs's parallel-compile)
+	# goes on drawing while it does: a surface may not be drawn yet.
+	var parallel: bool = OS.has_feature("web") and JavaScriptBridge.eval("!!window.__parallelCompile", true)
+	if parallel or OS.has_feature("web_software_gl"):
+		await get_tree().create_timer(1.5 if parallel else 3.0).timeout
 		for i in count:
 			await RenderingServer.frame_post_draw
 
@@ -277,9 +279,12 @@ func case_heightfield(holder: Node, case: String) -> String:
 	quad_mesh.material = unshaded(Color(1, 0, 0))
 	particles.draw_pass_1 = quad_mesh
 	viewport.add_child(particles)
+	# Time and frames: a browser drawing on the CPU spends seconds compiling in one frame, which moves the particles one step.
 	var start := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - start < 2500:
+	var drawn := 0
+	while Time.get_ticks_msec() - start < 2500 or drawn < 90:
 		await RenderingServer.frame_post_draw
+		drawn += 1
 	var image := viewport.get_texture().get_image()
 	var resting := 0
 	for y in range(35, 65):
@@ -289,6 +294,31 @@ func case_heightfield(holder: Node, case: String) -> String:
 				resting += 1
 	print("LIM %s %d" % [case, 1 if resting > 100 else 0])
 	return "" if resting > 100 else "the particles fell through the heightfield (%d red pixels on the floor)" % resting
+
+
+# Materials freed while the browser is still linking their programs (run.mjs counts programs deleted unfinished, which
+# Chrome answers with "glGetProgramiv: Program object expected").
+func case_freed_linking(holder: Node, case: String) -> String:
+	var viewport := sub_viewport(holder, Vector2i(64, 64), true)
+	environment(viewport)
+	camera(viewport, Vector3(0, 0, 3))
+	var mesh := mesh_instance(viewport, QuadMesh.new(), unshaded(Color.BLACK), Vector3.ZERO)
+	await frames(2)
+	for i in 6:
+		# A new source each time (and each load), long enough to link that one frame does not finish it.
+		var code := "shader_type spatial;\nrender_mode unshaded;\nvoid fragment() {\n\tfloat v = UV.x * %f;\n" % (randf() + 1.0)
+		for j in 200:
+			code += "\tv = sin(v * 1.01 + %d.0);\n" % j
+		var shader := Shader.new()
+		shader.code = code + "\tALBEDO = vec3(v);\n}\n"
+		var material := ShaderMaterial.new()
+		material.shader = shader
+		mesh.material_override = material
+		await RenderingServer.frame_post_draw
+		mesh.material_override = null
+	await frames(4)
+	print("LIM %s 1" % case)
+	return ""
 
 
 func flat_texture(value: float) -> ImageTexture:
