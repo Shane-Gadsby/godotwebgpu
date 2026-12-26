@@ -1093,6 +1093,65 @@ TEST_SUITE("[TextServer]") {
 				ts->free_rid(ctx);
 			}
 
+			{
+				// A line cut from a paragraph whose breaks are not worked out yet finds its own.
+				const String text = U"aa bbb cccc d eeeee ff ggg hhhh i jjjjj kk lll mmmm n ooooo pp ";
+				RID ctx = ts->create_shaped_text();
+				ts->shaped_text_add_string(ctx, text.substr(0, 20), font, 16, Dictionary(), "en");
+				ts->shaped_text_add_string(ctx, text.substr(20, 20), font, 16, Dictionary(), "fr");
+				ts->shaped_text_add_string(ctx, text.substr(40), font, 16, Dictionary(), "de");
+
+				RID line = ts->shaped_text_substr(ctx, 30, 25);
+				check_soft_breaks(line, text);
+				CHECK(ts->shaped_text_get_line_breaks(line, 80).size() > 2);
+				// The same once it is copied.
+				ts->shaped_text_set_spacing(line, TextServer::SPACING_GLYPH, 1);
+				check_soft_breaks(line, text);
+				ts->free_rid(line);
+
+				// And when the breaks are first needed by justification.
+				line = ts->shaped_text_substr(ctx, 30, 25);
+				const double width = ts->shaped_text_get_width(line);
+				CHECK(ts->shaped_text_fit_to_width(line, width + 50) > width);
+				ts->free_rid(line);
+
+				// An empty cut has nothing to find.
+				line = ts->shaped_text_substr(ctx, 30, 0);
+				CHECK(ts->shaped_text_update_breaks(line));
+				CHECK(ts->shaped_text_get_glyph_count(line) == 0);
+				ts->free_rid(line);
+
+				// Its paragraph still finds all of its own afterwards.
+				check_soft_breaks(ctx, text);
+				ts->free_rid(ctx);
+			}
+
+			if (ts->has_feature(TextServer::FEATURE_BREAK_ITERATORS)) {
+				// A break that needs a glyph of its own is added to a line cut just as its paragraph would have.
+				const String text = U"漢字漢字漢字漢字漢字漢字漢字漢字";
+				RID ctx = ts->create_shaped_text();
+				ts->shaped_text_add_string(ctx, text, font, 16, Dictionary(), "ja");
+				RID line = ts->shaped_text_substr(ctx, 4, 8);
+				ts->shaped_text_update_breaks(line);
+				ts->shaped_text_update_breaks(ctx);
+				RID from_broken = ts->shaped_text_substr(ctx, 4, 8);
+
+				const int glyph_count = ts->shaped_text_get_glyph_count(line);
+				CHECK(glyph_count > 8);
+				// The paragraph also breaks after the last character of the cut, a cut does not add a glyph at its own end.
+				CHECK(ts->shaped_text_get_glyph_count(from_broken) == glyph_count + 1);
+				const Glyph *glyphs = ts->shaped_text_get_glyphs(line);
+				const Glyph *expected = ts->shaped_text_get_glyphs(from_broken);
+				for (int j = 0; j < MIN(glyph_count, ts->shaped_text_get_glyph_count(from_broken)); j++) {
+					CHECK(glyphs[j].start == expected[j].start);
+					CHECK(glyphs[j].flags == expected[j].flags);
+				}
+
+				ts->free_rid(from_broken);
+				ts->free_rid(line);
+				ts->free_rid(ctx);
+			}
+
 			if (ts->has_feature(TextServer::FEATURE_BREAK_ITERATORS)) {
 				// Characters outside the BMP take two UTF-16 units, in the spans before and in the span being broken.
 				const String firsts[2] = { U"\U0001F600 \U0001F600 \U0001F600 \U0001F600 \U0001F600 \U0001F600 ", U"aaaa aaaa " };
