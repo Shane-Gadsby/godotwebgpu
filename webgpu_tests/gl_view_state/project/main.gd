@@ -144,8 +144,8 @@ func two_views_three_lamps(name_: String, shadow: bool) -> void:
 		await frames(8)
 		for i in 2:
 			check("%s_view%d" % [name_, i], views[i], points)
-			# A strip whose lamps the view both has draws a pass per shadowed lamp, the other strip one.
-			var passes := 3 if shadow else 2
+			# Two passes either way: since 845 the base pass draws one shadowed lamp, so a shadowed strip needs no extra pass.
+			var passes := 2
 			var ok := draws(views[i]) == passes
 			failed = failed or not ok
 			print("check %s_view%d draws: %s (%d, %d expected)" % [name_, i, "ok" if ok else "BAD", draws(views[i]), passes])
