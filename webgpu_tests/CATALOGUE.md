@@ -184,9 +184,14 @@ webgpu_tests/gl_sky_ambient/run.sh
 webgpu_tests/gl_sky_realtime/run.sh <work dir> [webgl template zip]
 # Half and quarter resolution sky passes in the Compatibility renderer (board task 893): pictures of a cloud sky that uses
 # them (with energy and fog, and the sky's reflections) and of what each pass stores, against Forward+, and, with a
-# WebGL 2 template, the sky's draws and pixels a frame at 1920x1080 and 3840x2160. Run after a change to the sky code of
+# WebGL 2 template, the sky's draws and pixels a frame at 1920x1080 and 3840x2160 and a dark sky kept in a pass without
+# float targets, which must not band (board task 982). Run after a change to the sky code of
 # drivers/gles3. Needs a Vulkan card; ~1 min, ~3 min with the template. OUT=<dir> keeps the native pictures:
 webgpu_tests/gl_sky_passes/run.sh <work dir> [webgl template zip]
+# An object that loses its area light while its program without one is still compiling stays drawn and lit: the program
+# with area light code stands in, so no shadow cube map may take its table units (board task 982). Run after a change to the
+# stand-ins (ShaderGLES3::Fallback) or the scene's texture units in drivers/gles3. ~30 s, WebGL 2 template:
+webgpu_tests/gl_area_standin/run.sh <webgl template zip> <work dir> [editor binary]
 
 # The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
 # places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
