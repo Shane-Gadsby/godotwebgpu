@@ -11,6 +11,7 @@ USE_GLOW_SOFTLIGHT = false
 USE_GLOW_REPLACE = false
 USE_GLOW_MIX = false
 USE_GLOW_MAP = false
+USE_ENCODED_GLOW = false
 USE_LUMINANCE_MULTIPLIER = false
 USE_BCS = false
 USE_COLOR_CORRECTION = false
@@ -94,19 +95,19 @@ vec3 camera_lens_encode(vec3 p_linear) {
 uniform sampler2D glow_color; // texunit:1
 uniform float glow_scale;
 uniform float glow_intensity;
-uniform float srgb_white;
+uniform float glow_white;
 #ifdef USE_GLOW_MAP
 uniform sampler2D glow_map; // texunit:7
 uniform float glow_map_strength;
 #endif
 
-// GLES3::Glow leaves the whole weighted chain in one texture, so this is one fetch.
+// GLES3::Glow leaves the whole weighted chain in one texture, so this is one fetch. It is linear light.
 vec3 get_glow_color(vec2 p_uv, vec2 p_screen_uv) {
-	vec3 glow = textureLod(glow_color, p_uv, 0.0).rgb * glow_scale;
-#ifdef USE_LUMINANCE_MULTIPLIER
-	glow = glow / luminance_multiplier;
+	vec3 glow = textureLod(glow_color, p_uv, 0.0).rgb;
+#ifdef USE_ENCODED_GLOW
+	glow = glow * glow * 32.0;
 #endif
-	glow *= glow_intensity;
+	glow *= glow_scale * glow_intensity;
 #ifdef USE_GLOW_MAP
 	glow = mix(glow, textureLod(glow_map, p_screen_uv, 0.0).rgb * glow, glow_map_strength);
 #endif
@@ -179,33 +180,23 @@ void main() {
 	}
 #endif
 
-#ifdef USE_GLOW
-	// The glow texture was created from the nonlinear sRGB-encoded scene. Screen, the default, blends in that encoding;
-	// the other modes blend as the other renderers do, in linear light (soft light after tonemapping).
-	vec3 glow = get_glow_color(lens_uv, uv_interp);
-
-#if !defined(USE_GLOW_ADD) && !defined(USE_GLOW_SOFTLIGHT) && !defined(USE_GLOW_REPLACE) && !defined(USE_GLOW_MIX)
-	// Screen. We clamp to srgb_white because glow will be normalized to this range.
-	// Note: srgb_white cannot be smaller than the maximum output value (1.0).
-	glow = min(glow, vec3(srgb_white));
-
-	// The following is a mathematically simplified version of normalizing both to the srgb_white range, screening and
-	// expanding back.
-	color.rgb = color.rgb + glow - (color.rgb * glow / srgb_white);
-#endif
-#endif // USE_GLOW
-
 	color.rgb = srgb_to_linear(color.rgb);
 
-#ifdef USE_GLOW_ADD
-	color.rgb += srgb_to_linear(glow);
+#ifdef USE_GLOW
+	// Glow blends as in the other renderers, in linear light (soft light after tonemapping).
+	vec3 glow = get_glow_color(lens_uv, uv_interp);
+#if defined(USE_GLOW_ADD)
+	color.rgb += glow;
+#elif defined(USE_GLOW_REPLACE)
+	color.rgb = glow;
+#elif defined(USE_GLOW_MIX)
+	color.rgb = color.rgb * (1.0 - glow_intensity) + glow;
+#elif !defined(USE_GLOW_SOFTLIGHT)
+	// Screen, the default. Glow is normalized to the white point, which is never below the largest output value.
+	glow = min(glow, vec3(glow_white));
+	color.rgb = color.rgb + glow - (color.rgb * glow / glow_white);
 #endif
-#ifdef USE_GLOW_REPLACE
-	color.rgb = srgb_to_linear(glow);
-#endif
-#ifdef USE_GLOW_MIX
-	color.rgb = color.rgb * (1.0 - glow_intensity) + srgb_to_linear(glow);
-#endif
+#endif // USE_GLOW
 
 #ifdef USE_LIGHT_SHAFTS
 	// Scattered sunlight, in scene-linear light like the frame here; in the air in front of everything.
@@ -235,9 +226,9 @@ void main() {
 #ifdef USE_GLOW_SOFTLIGHT
 	{
 #ifdef USE_CAMERA_LUT
-		vec3 toned_glow = apply_camera_tonemapping(srgb_to_linear(glow), camera_lut_params);
+		vec3 toned_glow = apply_camera_tonemapping(glow, camera_lut_params);
 #else
-		vec3 toned_glow = apply_tonemapping(srgb_to_linear(glow));
+		vec3 toned_glow = apply_tonemapping(glow);
 #endif
 		toned_glow = clamp(toned_glow, 0.0, 1.0);
 		vec3 lit = mix(sqrt(max(color.rgb, vec3(0.0))), ((16.0 * color.rgb - 12.0) * color.rgb + 4.0) * color.rgb, lessThanEqual(color.rgb, vec3(0.25)));

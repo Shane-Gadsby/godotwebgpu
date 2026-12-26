@@ -1,5 +1,7 @@
 ## Draws one scene with glow under each setting in VARIANTS into a 960x540 viewport and saves the pictures to the folder
-## after "--". In the Compatibility renderer it then checks that each setting changes the picture as it should.
+## after "--". In the Compatibility renderer it then checks that each setting changes the picture as it should. A second
+## scene, one glowing ball, is drawn under HALOS; given a second folder with the Forward+ pictures, the Compatibility
+## renderer also checks that the halo around the ball is the same as there.
 extends Node
 
 const SIZE := Vector2i(960, 540)
@@ -23,7 +25,27 @@ const VARIANTS := {
 	"map": {"map": true, "glow_map_strength": 1.0},
 }
 
+# Settings of the halo scene, on top of the defaults, and the emission energies each is drawn at.
+const HALOS := {
+	"default": {},
+	"add": {"glow_blend_mode": Environment.GLOW_BLEND_MODE_ADDITIVE},
+	"softlight": {"glow_blend_mode": Environment.GLOW_BLEND_MODE_SOFTLIGHT},
+	"replace": {"glow_blend_mode": Environment.GLOW_BLEND_MODE_REPLACE},
+	"mix": {"glow_blend_mode": Environment.GLOW_BLEND_MODE_MIX, "glow_mix": 0.5},
+	"threshold05": {"glow_hdr_threshold": 0.5},
+	"level2": {"levels": [2]},
+	"level4": {"levels": [4]},
+	# Levels 6 and 7 are a few texels across here, where Forward+ treats the edges differently (within 12 steps).
+	"levels_1_to_5": {"levels": [1, 2, 3, 4, 5]},
+}
+const ENERGIES: Array[int] = [1, 4, 16]
+# Distances from the ball's centre along the four axes, in pixels, all outside the ball (radius about 33).
+const DISTANCES: Array[int] = [40, 44, 50, 58, 70, 85, 105, 135, 180, 250]
+# In 8-bit steps.
+const HALO_TOLERANCE := 8
+
 var _viewport: SubViewport
+var _scene: Node3D
 var _world_environment: WorldEnvironment
 var _images := {}
 var _failures := 0
@@ -31,19 +53,64 @@ var _failures := 0
 
 func _ready() -> void:
 	_build()
-	var out := OS.get_cmdline_user_args()[0] if not OS.get_cmdline_user_args().is_empty() else "user://"
+	var args := OS.get_cmdline_user_args()
+	var out := args[0] if not args.is_empty() else "user://"
 	for variant in VARIANTS:
-		_world_environment.environment = _environment(VARIANTS[variant])
-		for i in 4:
-			await RenderingServer.frame_post_draw
-		var image := _viewport.get_texture().get_image()
-		image.convert(Image.FORMAT_RGB8)
-		image.save_png(out.path_join(variant + ".png"))
-		_images[variant] = image
+		_images[variant] = await _draw(_environment(VARIANTS[variant]), out.path_join(variant + ".png"))
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
 		_check()
+	await _halos(out, args[1] if args.size() > 1 else "")
 	print("gl_glow: %s" % ("PASS" if _failures == 0 else "FAIL (%d)" % _failures))
 	get_tree().quit(1 if _failures > 0 else 0)
+
+
+func _draw(p_environment: Environment, p_path: String) -> Image:
+	_world_environment.environment = p_environment
+	for i in 4:
+		await RenderingServer.frame_post_draw
+	var image := _viewport.get_texture().get_image()
+	image.convert(Image.FORMAT_RGB8)
+	image.save_png(p_path)
+	return image
+
+
+func _halos(p_out: String, p_reference: String) -> void:
+	_scene.hide()
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.5
+	mesh.height = 1.0
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color.BLACK
+	material.metallic_specular = 0.0
+	material.emission_enabled = true
+	material.emission = Color(1.0, 0.6, 0.3)
+	mesh.material = material
+	var ball := MeshInstance3D.new()
+	ball.mesh = mesh
+	_viewport.add_child(ball)
+	var centre := SIZE / 2
+	for halo in HALOS:
+		for energy in ENERGIES:
+			material.emission_energy_multiplier = energy
+			var environment := _environment(HALOS[halo])
+			environment.background_color = Color(0.1, 0.1, 0.12)
+			environment.glow_intensity = 0.3
+			var name := "halo_%s_%d.png" % [halo, energy]
+			var image := await _draw(environment, p_out.path_join(name))
+			if p_reference.is_empty():
+				continue
+			var reference := Image.load_from_file(p_reference.path_join(name))
+			reference.convert(Image.FORMAT_RGB8)
+			var worst := 0
+			for distance in DISTANCES:
+				for direction: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+					var point := centre + direction * distance
+					if point.x < 0 or point.y < 0 or point.x >= SIZE.x or point.y >= SIZE.y:
+						continue
+					var a := image.get_pixelv(point)
+					var b := reference.get_pixelv(point)
+					worst = maxi(worst, roundi(maxf(maxf(absf(a.r - b.r), absf(a.g - b.g)), absf(a.b - b.b)) * 255.0))
+			_expect(worst <= HALO_TOLERANCE, "halo %s at energy %d as Forward+" % [halo, energy], worst)
 
 
 func _environment(p_settings: Dictionary) -> Environment:
@@ -76,6 +143,8 @@ func _build() -> void:
 	camera.position = Vector3(0, 0, 10)
 	camera.fov = 45
 	_viewport.add_child(camera)
+	_scene = Node3D.new()
+	_viewport.add_child(_scene)
 
 	# A grey wall for the blend modes to act on, and small lamps of a few colours and brightnesses in front of it.
 	var wall := _box(Vector3(5, 6, 0.1), Color(0.35, 0.3, 0.25), 0.0)
@@ -99,7 +168,7 @@ func _box(p_size: Vector3, p_color: Color, p_energy: float) -> MeshInstance3D:
 	mesh.material = material
 	var instance := MeshInstance3D.new()
 	instance.mesh = mesh
-	_viewport.add_child(instance)
+	_scene.add_child(instance)
 	return instance
 
 

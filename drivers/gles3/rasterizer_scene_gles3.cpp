@@ -3712,7 +3712,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 	float glow_strength = 1.0;
 	Vector<float> glow_levels;
 	GLES3::PostEffects::GlowSettings glow_settings;
-	float srgb_white = 1.0;
+	float glow_white = 1.0;
 	if (p_render_data->environment.is_valid()) {
 		glow_enabled = environment_get_glow_enabled(p_render_data->environment);
 		glow_intensity = environment_get_glow_intensity(p_render_data->environment);
@@ -3724,13 +3724,10 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 		glow_levels = environment_get_glow_levels(p_render_data->environment);
 		glow_settings.blend_mode = environment_get_glow_blend_mode(p_render_data->environment);
 		glow_settings.intensity = glow_settings.blend_mode == RSE::ENV_GLOW_BLEND_MODE_MIX ? environment_get_glow_mix(p_render_data->environment) : glow_intensity;
-		srgb_white = environment_get_white(p_render_data->environment, false, 1.0f);
+		glow_white = environment_get_white(p_render_data->environment, false, 1.0f);
 	}
 
 	if (glow_enabled) {
-		// Only glow requires srgb_white to be calculated.
-		srgb_white = 1.055 * Math::pow(srgb_white, 1.0f / 2.4f) - 0.055;
-
 		rb->check_glow_buffers();
 
 		RID glow_map = environment_get_glow_map(p_render_data->environment);
@@ -3886,7 +3883,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 			// Copy color buffer
 			post_effects->post_copy(fbo_rt, target_size, color,
 					internal_size, p_render_data->luminance_multiplier, glow_enabled ? &glow_settings : nullptr,
-					srgb_white, 0, false, bcs_spec_constants, p_render_data->render_buffers->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
+					glow_white, 0, false, bcs_spec_constants, p_render_data->render_buffers->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
 
 			if (rt_depth_read) {
 				// Copy depth buffer
@@ -3964,7 +3961,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 				glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, write_color, 0, v);
 				post_effects->post_copy(fbos[2], target_size, source_color,
 						internal_size, p_render_data->luminance_multiplier, glow_enabled ? &glow_settings : nullptr,
-						srgb_white, v, true, bcs_spec_constants, p_render_data->render_buffers->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
+						glow_white, v, true, bcs_spec_constants, p_render_data->render_buffers->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
 			}
 
 			// Copy depth
