@@ -4136,12 +4136,13 @@ bool TextServerFallback::_shaped_text_resize_object(const RID &p_shaped, const V
 		sd->upos = 0;
 		sd->uthk = 0;
 
-		Vector<ShapedTextDataFallback::Span> &spans = sd->spans;
+		const Vector<ShapedTextDataFallback::Span> *spans_ptr = &sd->spans;
 		if (sd->parent != RID()) {
 			ShapedTextDataFallback *parent_sd = shaped_owner.get_or_null(sd->parent);
 			ERR_FAIL_COND_V(!parent_sd->valid.is_set(), false);
-			spans = parent_sd->spans;
+			spans_ptr = &parent_sd->spans;
 		}
+		const Vector<ShapedTextDataFallback::Span> &spans = *spans_ptr;
 
 		int sd_size = sd->glyphs.size();
 		int span_size = spans.size();
@@ -4843,12 +4844,13 @@ void TextServerFallback::_shaped_text_overrun_trim_to_width(const RID &p_shaped_
 		return;
 	}
 
-	Vector<ShapedTextDataFallback::Span> &spans = sd->spans;
+	const Vector<ShapedTextDataFallback::Span> *spans_ptr = &sd->spans;
 	if (sd->parent != RID()) {
 		ShapedTextDataFallback *parent_sd = shaped_owner.get_or_null(sd->parent);
 		ERR_FAIL_COND(!parent_sd->valid.is_set());
-		spans = parent_sd->spans;
+		spans_ptr = &parent_sd->spans;
 	}
+	const Vector<ShapedTextDataFallback::Span> &spans = *spans_ptr;
 
 	int span_size = spans.size();
 	if (span_size == 0) {

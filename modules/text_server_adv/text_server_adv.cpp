@@ -5359,6 +5359,9 @@ void TextServerAdvanced::full_copy(ShapedTextDataAdvanced *p_shaped) {
 	p_shaped->first_span = 0;
 	p_shaped->last_span = 0;
 
+	// A cut has no spans, so break positions looked for while it was one are empty.
+	p_shaped->break_ops_valid = false;
+
 	p_shaped->parent = RID();
 }
 
@@ -6375,12 +6378,13 @@ bool TextServerAdvanced::_shaped_text_resize_object(const RID &p_shaped, const V
 		sd->upos = 0;
 		sd->uthk = 0;
 
-		Vector<ShapedTextDataAdvanced::Span> &spans = sd->spans;
+		const Vector<ShapedTextDataAdvanced::Span> *spans_ptr = &sd->spans;
 		if (sd->parent != RID()) {
 			ShapedTextDataAdvanced *parent_sd = shaped_owner.get_or_null(sd->parent);
 			ERR_FAIL_COND_V(!parent_sd->valid.is_set(), false);
-			spans = parent_sd->spans;
+			spans_ptr = &parent_sd->spans;
 		}
+		const Vector<ShapedTextDataAdvanced::Span> &spans = *spans_ptr;
 
 		int sd_size = sd->glyphs.size();
 		int span_size = spans.size();
@@ -6592,9 +6596,10 @@ bool TextServerAdvanced::_shape_substr(ShapedTextDataAdvanced *p_new_sd, const S
 			if (bidi_ranges[ov].x >= p_start + p_length || bidi_ranges[ov].y <= p_start) {
 				continue;
 			}
-			int ov_start = _convert_pos_inv(p_sd, bidi_ranges[ov].x);
-			int start = MAX(0, _convert_pos_inv(p_sd, p_start) - ov_start);
-			int end = MIN(_convert_pos_inv(p_sd, p_start + p_length), _convert_pos_inv(p_sd, bidi_ranges[ov].y)) - ov_start;
+			// The source may be a copied line, whose text starts at its "start", not at zero.
+			int ov_start = _convert_pos_inv(p_sd, bidi_ranges[ov].x - p_sd->start);
+			int start = MAX(0, _convert_pos_inv(p_sd, p_start - p_sd->start) - ov_start);
+			int end = MIN(_convert_pos_inv(p_sd, p_start + p_length - p_sd->start), _convert_pos_inv(p_sd, bidi_ranges[ov].y - p_sd->start)) - ov_start;
 
 			ERR_FAIL_COND_V_MSG((start < 0 || end - start > p_new_sd->utf16.length()), false, "Invalid BiDi override range.");
 
@@ -6655,8 +6660,8 @@ bool TextServerAdvanced::_shape_substr(ShapedTextDataAdvanced *p_new_sd, const S
 					ubidi_getVisualRun(bidi_iter, i, &_bidi_run_start, &_bidi_run_length);
 				}
 
-				int32_t bidi_run_start = _convert_pos(p_sd, ov_start + start + _bidi_run_start);
-				int32_t bidi_run_end = _convert_pos(p_sd, ov_start + start + _bidi_run_start + _bidi_run_length);
+				int32_t bidi_run_start = _convert_pos(p_sd, ov_start + start + _bidi_run_start) + p_sd->start;
+				int32_t bidi_run_end = _convert_pos(p_sd, ov_start + start + _bidi_run_start + _bidi_run_length) + p_sd->start;
 
 				bool cache_valid = false;
 				int cached_font_size = -1;
@@ -6920,12 +6925,13 @@ double TextServerAdvanced::_shaped_text_fit_to_width(const RID &p_shaped, double
 	}
 
 	if (!sd->objects.is_empty()) {
-		Vector<ShapedTextDataAdvanced::Span> &spans = sd->spans;
+		const Vector<ShapedTextDataAdvanced::Span> *spans_ptr = &sd->spans;
 		if (sd->parent != RID()) {
 			ShapedTextDataAdvanced *parent_sd = shaped_owner.get_or_null(sd->parent);
 			ERR_FAIL_COND_V(!parent_sd->valid.is_set(), false);
-			spans = parent_sd->spans;
+			spans_ptr = &parent_sd->spans;
 		}
+		const Vector<ShapedTextDataAdvanced::Span> &spans = *spans_ptr;
 
 		double width = 0.0;
 		int sd_size = sd->glyphs.size();
@@ -7253,12 +7259,13 @@ void TextServerAdvanced::_shaped_text_overrun_trim_to_width(const RID &p_shaped_
 		return;
 	}
 
-	Vector<ShapedTextDataAdvanced::Span> &spans = sd->spans;
+	const Vector<ShapedTextDataAdvanced::Span> *spans_ptr = &sd->spans;
 	if (sd->parent != RID()) {
 		ShapedTextDataAdvanced *parent_sd = shaped_owner.get_or_null(sd->parent);
 		ERR_FAIL_COND(!parent_sd->valid.is_set());
-		spans = parent_sd->spans;
+		spans_ptr = &parent_sd->spans;
 	}
+	const Vector<ShapedTextDataAdvanced::Span> &spans = *spans_ptr;
 
 	int span_size = spans.size();
 	if (span_size == 0) {
@@ -7482,12 +7489,13 @@ void TextServerAdvanced::_update_chars(ShapedTextDataAdvanced *p_sd) const {
 		int prev = -1;
 		int i = 0;
 
-		Vector<ShapedTextDataAdvanced::Span> &spans = p_sd->spans;
+		const Vector<ShapedTextDataAdvanced::Span> *spans_ptr = &p_sd->spans;
 		if (p_sd->parent != RID()) {
 			ShapedTextDataAdvanced *parent_sd = shaped_owner.get_or_null(p_sd->parent);
 			ERR_FAIL_COND(!parent_sd->valid.is_set());
-			spans = parent_sd->spans;
+			spans_ptr = &parent_sd->spans;
 		}
+		const Vector<ShapedTextDataAdvanced::Span> &spans = *spans_ptr;
 
 		int span_size = spans.size();
 		while (i < span_size) {
@@ -7505,10 +7513,12 @@ void TextServerAdvanced::_update_chars(ShapedTextDataAdvanced *p_sd) const {
 				i++;
 			}
 			int r_end = MIN(spans[i].end - p_sd->start, p_sd->text.length());
-			UBreakIterator *bi = ubrk_open(UBRK_CHARACTER, (language.is_empty()) ? TranslationServer::get_singleton()->get_tool_locale().ascii().get_data() : language.ascii().get_data(), data + _convert_pos_inv(p_sd, r_start), _convert_pos_inv(p_sd, r_end - r_start), &err);
+			const int u_start = _convert_pos_inv(p_sd, r_start);
+			const int u_end = _convert_pos_inv(p_sd, r_end);
+			UBreakIterator *bi = ubrk_open(UBRK_CHARACTER, (language.is_empty()) ? TranslationServer::get_singleton()->get_tool_locale().ascii().get_data() : language.ascii().get_data(), data + u_start, u_end - u_start, &err);
 			if (U_SUCCESS(err)) {
 				while (ubrk_next(bi) != UBRK_DONE) {
-					int pos = _convert_pos(p_sd, ubrk_current(bi)) + r_start + p_sd->start;
+					int pos = _convert_pos(p_sd, u_start + ubrk_current(bi)) + p_sd->start;
 					if (prev != pos) {
 						p_sd->chars.push_back(pos);
 					}
@@ -7580,10 +7590,13 @@ bool TextServerAdvanced::_shaped_text_update_breaks(const RID &p_shaped) {
 				i++;
 			}
 			int r_end = sd->spans[i].end;
+			// Span positions are those of the paragraph, the text of a copied line starts at "sd->start".
+			const int u_start = _convert_pos_inv(sd, r_start - sd->start);
+			const int u_end = _convert_pos_inv(sd, r_end - sd->start);
 			UBreakIterator *bi = _create_line_break_iterator_for_locale(language, &err);
 
 			if (!U_FAILURE(err) && bi) {
-				ubrk_setText(bi, data + _convert_pos_inv(sd, r_start), _convert_pos_inv(sd, r_end - r_start), &err);
+				ubrk_setText(bi, data + u_start, u_end - u_start, &err);
 			}
 
 			if (U_FAILURE(err) || !bi) {
@@ -7602,7 +7615,7 @@ bool TextServerAdvanced::_shaped_text_update_breaks(const RID &p_shaped) {
 				}
 			} else {
 				while (ubrk_next(bi) != UBRK_DONE) {
-					int pos = _convert_pos(sd, ubrk_current(bi)) + r_start;
+					int pos = _convert_pos(sd, u_start + ubrk_current(bi)) + sd->start;
 					if ((ubrk_getRuleStatus(bi) >= UBRK_LINE_HARD) && (ubrk_getRuleStatus(bi) < UBRK_LINE_HARD_LIMIT)) {
 						sd->breaks[pos] = true;
 					} else if ((ubrk_getRuleStatus(bi) >= UBRK_LINE_SOFT) && (ubrk_getRuleStatus(bi) < UBRK_LINE_SOFT_LIMIT)) {
