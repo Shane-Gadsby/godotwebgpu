@@ -193,6 +193,7 @@ private:
 		RID capture_item;
 		RID capture_material;
 		Vector2i capture_size;
+		RID mip_item; // Compatibility: a blurring filter group's first child, which makes the engine bind the mip levels
 #endif
 	};
 
@@ -505,6 +506,7 @@ private:
 	void _capture_walk(Node *p_node, Node *p_context, int p_layer, int &r_readers, bool p_in_group);
 	void _capture_setup(Node *p_node, Node *p_context);
 	void _capture_release(Node *p_node);
+	void _set_mip_reader(Node *p_node, bool p_wanted);
 #endif
 
 	int _alloc_range(int p_count);

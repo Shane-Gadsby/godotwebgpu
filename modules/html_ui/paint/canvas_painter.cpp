@@ -1192,6 +1192,46 @@ static RID &capture_shader_rid() {
 	return shader;
 }
 
+// Stock Godot's Compatibility renderer binds the back buffer's mip levels to a canvas group's own draw only once some material that
+// reads them has come up in that canvas (the fork binds them for every blurring group, task 619): without them a blur reads the sharp
+// picture and shows it in bands. This material is such a reader, on an item of its own first in the group; its quad has no area.
+static const char *MIP_READER_SHADER = R"(
+shader_type canvas_item;
+render_mode unshaded;
+
+uniform sampler2D screen_texture : hint_screen_texture, filter_linear_mipmap;
+
+void vertex() {
+	VERTEX = vec2(0.0);
+}
+
+void fragment() {
+	COLOR = textureLod(screen_texture, SCREEN_UV, 1.0);
+}
+)";
+
+static RID &mip_reader_shader_rid() {
+	static RID shader;
+	return shader;
+}
+
+static RID &mip_reader_material_rid() {
+	static RID material;
+	return material;
+}
+
+static RID mip_reader_material() {
+	RID &material = mip_reader_material_rid();
+	if (!material.is_valid()) {
+		RenderingServer *rs = RenderingServer::get_singleton();
+		mip_reader_shader_rid() = rs->shader_create();
+		rs->shader_set_code(mip_reader_shader_rid(), MIP_READER_SHADER);
+		material = rs->material_create();
+		rs->material_set_shader(material, mip_reader_shader_rid());
+	}
+	return material;
+}
+
 static RID capture_shader() {
 	RID &shader = capture_shader_rid();
 	if (!shader.is_valid()) {
@@ -1209,6 +1249,12 @@ void CanvasPainter::free_shared_shader() {
 		RenderingServer::get_singleton()->free_rid(capture_shader_rid());
 	}
 	capture_shader_rid() = RID();
+	for (RID *rid : { &mip_reader_material_rid(), &mip_reader_shader_rid() }) {
+		if (rid->is_valid() && RenderingServer::get_singleton()) {
+			RenderingServer::get_singleton()->free_rid(*rid);
+		}
+		*rid = RID();
+	}
 #endif
 	for (RID &shader : shared_shaders) {
 		if (shader.is_valid() && RenderingServer::get_singleton()) {
@@ -1313,6 +1359,7 @@ void CanvasPainter::_free_node(Node *p_node) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 #ifdef HTML_UI_GDEXTENSION
 	_capture_release(p_node);
+	_set_mip_reader(p_node, false);
 #endif
 	if (rs && p_node->item.is_valid()) {
 		rs->free_rid(p_node->item); // A child item still attached is detached by this; it is freed on its own.
@@ -2748,6 +2795,10 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 	const RID target = p_spec.backdrop ? p_node->extra_item : p_node->item;
 	rs->canvas_item_clear(target);
 	rs->canvas_item_add_rect(target, p_spec.rect, Color(1, 1, 1, 1));
+#ifdef HTML_UI_GDEXTENSION
+	// (A backdrop filter's material is itself such a reader, and the engine binds the levels for it.)
+	_set_mip_reader(p_node, !p_spec.backdrop && p_spec.mipmaps);
+#endif
 	if (p_spec.backdrop) {
 		// The filter reads the back buffer at its element's pixels and as far around them as its blur reaches: only that is copied (and
 		// blurred into mip levels) instead of the whole render target.
@@ -5217,6 +5268,9 @@ void CanvasPainter::_apply_stages(Node *p_node, const ViewportSpec &p_spec) {
 			_apply_filter(g, _filters()[st.filter]);
 		} else if (st.material >= 0 && st.material < _materials().size()) {
 			_apply_material(g, _materials()[st.material]);
+#ifdef HTML_UI_GDEXTENSION
+			_set_mip_reader(g, false);
+#endif
 			rs->canvas_item_clear(g->item);
 			rs->canvas_item_add_rect(g->item, st.rect, Color(1, 1, 1, 1));
 		}
@@ -8311,6 +8365,32 @@ void CanvasPainter::_capture_setup(Node *p_node, Node *p_context) {
 		p_context->vp_static = false;
 		rs->viewport_set_update_mode(p_context->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
 	}
+}
+
+// The reader of mip levels of a blurring filter group (MIP_READER_SHADER), for Compatibility only.
+void CanvasPainter::_set_mip_reader(Node *p_node, bool p_wanted) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs) {
+		return;
+	}
+	if (!p_wanted || rs->get_current_rendering_method() != "gl_compatibility") {
+		if (p_node->mip_item.is_valid()) {
+			rs->free_rid(p_node->mip_item);
+			p_node->mip_item = RID();
+		}
+		return;
+	}
+	if (!p_node->mip_item.is_valid()) {
+		p_node->mip_item = rs->canvas_item_create();
+		rs->canvas_item_set_parent(p_node->mip_item, p_node->item);
+		rs->canvas_item_set_draw_index(p_node->mip_item, -1); // before everything the group holds
+		rs->canvas_item_set_visibility_layer(p_node->mip_item, 0xffffffff); // captures draw the group too
+		rs->canvas_item_set_material(p_node->mip_item, mip_reader_material());
+	}
+	// Its rectangle covers any target, so the group's does too and the engine makes the levels of the whole target: stock's levels
+	// of a part of it are shifted and have stale rows (the fork rounds each level's region outwards, task 619).
+	rs->canvas_item_clear(p_node->mip_item);
+	rs->canvas_item_add_rect(p_node->mip_item, Rect2(-1e6, -1e6, 2e6, 2e6), Color(1, 1, 1, 1));
 }
 
 void CanvasPainter::_capture_release(Node *p_node) {

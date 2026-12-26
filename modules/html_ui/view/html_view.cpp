@@ -2218,10 +2218,19 @@ void HtmlView::_sync_canvas_item_state() {
 	}
 }
 
+#ifdef HTML_UI_GDEXTENSION
+namespace HtmlUI {
+void html_ui_alpha_viewport_add(::Node *p_view); // the extension's src/alpha_viewport.cpp
+} // namespace HtmlUI
+#endif
+
 void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			set_notify_transform(true); // a clip the painter draws by shader is placed by where the view is (CanvasPainter::set_world())
+#ifdef HTML_UI_GDEXTENSION
+			html_ui_alpha_viewport_add(this); // stock's Compatibility renderer: the back buffer needs an alpha channel
+#endif
 			_tooling_enter_tree();
 			schedule_handler_check(); // the scene owner is known now
 			env_vars_cache.valid = false;
