@@ -148,6 +148,11 @@ webgpu_tests/gl_colour/run.sh
 # height and depth fog, a plain color behind fog (board task 872). Draws Forward+ first, so it needs a Vulkan card;
 # native, on a hidden display, ~40 s with the editor built. OUT=<dir> keeps the pictures, MOBILE=1 adds Mobile's:
 webgpu_tests/gl_fog/run.sh
+# Volumetric fog and FogVolume in the Compatibility renderer as in Forward+: density, albedo, emission, ambient light,
+# the three kinds of light with and without shadows, the volume shapes and fog shaders (board task 911). Run after a
+# change to drivers/gles3's volumetric fog, its use in the scene and sky shaders, or the light and shadow data it reads.
+# Draws Forward+ first, so it needs a Vulkan card; native, on a hidden display, a few minutes. OUT=<dir> keeps pictures:
+webgpu_tests/gl_volumetric_fog/run.sh
 # Forward+ and Forward Mobile: fog aerial perspective as the sky's only reader follows the camera, and a reflection probe
 # under a sky brighter than 1 comes out in Forward Mobile as in Forward+ (board tasks 946, 950). Run after a change to the
 # sky's scene uniforms, the reflection atlas or luminance multipliers in renderer_rd. Native Vulkan on a hidden display,

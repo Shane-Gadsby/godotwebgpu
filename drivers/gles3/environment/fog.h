@@ -32,13 +32,36 @@
 
 #ifdef GLES3_ENABLED
 
+#include "core/math/aabb.h"
+#include "core/templates/rid_owner.h"
 #include "servers/rendering/environment/renderer_fog.h"
+#include "servers/rendering/storage/utilities.h"
 
 namespace GLES3 {
 
+struct FogVolume {
+	RSE::FogVolumeShape shape = RSE::FOG_VOLUME_SHAPE_BOX;
+	Vector3 size = Vector3(2, 2, 2);
+	RID material;
+	Dependency dependency;
+};
+
 class Fog : public RendererFog {
+private:
+	static Fog *singleton;
+
+	mutable RID_Owner<FogVolume, true> fog_volume_owner;
+
 public:
+	static Fog *get_singleton() { return singleton; }
+
+	Fog() { singleton = this; }
+	~Fog() { singleton = nullptr; }
+
 	/* FOG VOLUMES */
+
+	bool owns_fog_volume(RID p_rid) const { return fog_volume_owner.owns(p_rid); }
+	FogVolume *get_fog_volume(RID p_rid) const { return fog_volume_owner.get_or_null(p_rid); }
 
 	virtual RID fog_volume_allocate() override;
 	virtual void fog_volume_initialize(RID p_rid) override;

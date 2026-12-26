@@ -1200,14 +1200,14 @@ MaterialStorage::MaterialStorage() {
 	shader_data_request_func[RSE::SHADER_PARTICLES] = _create_particles_shader_func;
 	shader_data_request_func[RSE::SHADER_SKY] = _create_sky_shader_func;
 	shader_data_request_func[RSE::SHADER_TEXTURE_BLIT] = _create_tex_blit_shader_func;
-	shader_data_request_func[RSE::SHADER_FOG] = nullptr;
+	shader_data_request_func[RSE::SHADER_FOG] = _create_fog_shader_func;
 
 	material_data_request_func[RSE::SHADER_SPATIAL] = _create_scene_material_func;
 	material_data_request_func[RSE::SHADER_CANVAS_ITEM] = _create_canvas_material_func;
 	material_data_request_func[RSE::SHADER_PARTICLES] = _create_particles_material_func;
 	material_data_request_func[RSE::SHADER_SKY] = _create_sky_material_func;
 	material_data_request_func[RSE::SHADER_TEXTURE_BLIT] = _create_tex_blit_material_func;
-	material_data_request_func[RSE::SHADER_FOG] = nullptr;
+	material_data_request_func[RSE::SHADER_FOG] = _create_fog_material_func;
 
 	static_assert(sizeof(GlobalShaderUniforms::Value) == 16);
 
@@ -1574,6 +1574,37 @@ MaterialStorage::MaterialStorage() {
 		actions.global_buffer_array_is_texture = true;
 
 		shaders.compiler_particles.initialize(actions);
+	}
+
+	{
+		// Setup the fog (FogVolume) compiler.
+		ShaderCompiler::DefaultIdentifierActions actions;
+
+		actions.renames["TIME"] = "scene_time";
+		actions.renames["PI"] = String::num(Math::PI);
+		actions.renames["TAU"] = String::num(Math::TAU);
+		actions.renames["E"] = String::num(Math::E);
+		actions.renames["WORLD_POSITION"] = "world_position";
+		actions.renames["OBJECT_POSITION"] = "volume_position";
+		actions.renames["UVW"] = "uvw";
+		actions.renames["SIZE"] = "volume_size";
+		actions.renames["ALBEDO"] = "albedo";
+		actions.renames["DENSITY"] = "density";
+		actions.renames["EMISSION"] = "emission";
+		actions.renames["SDF"] = "sdf";
+
+		actions.usage_defines["SDF"] = "#define SDF_USED\n";
+		actions.usage_defines["DENSITY"] = "#define DENSITY_USED\n";
+		actions.usage_defines["ALBEDO"] = "#define ALBEDO_USED\n";
+		actions.usage_defines["EMISSION"] = "#define EMISSION_USED\n";
+
+		actions.default_filter = ShaderLanguage::FILTER_LINEAR_MIPMAP;
+		actions.default_repeat = ShaderLanguage::REPEAT_DISABLE;
+		actions.global_buffer_array_variable = "global_shader_uniforms";
+		actions.global_buffer_array_is_texture = true;
+		actions.source_color_decode_function = "source_color_decode";
+
+		shaders.compiler_fog.initialize(actions);
 	}
 
 	{
@@ -2380,8 +2411,8 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 		new_mode = RSE::SHADER_SPATIAL;
 	} else if (mode_string == "sky") {
 		new_mode = RSE::SHADER_SKY;
-		//} else if (mode_string == "fog") {
-		//	new_mode = RSE::SHADER_FOG;
+	} else if (mode_string == "fog") {
+		new_mode = RSE::SHADER_FOG;
 	} else if (mode_string == "texture_blit") {
 		new_mode = RSE::SHADER_TEXTURE_BLIT;
 	} else {
@@ -3160,6 +3191,95 @@ void SkyMaterialData::bind_uniforms() {
 			source_color_mask |= 1u << i;
 		}
 	}
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Fog (FogVolume) shader and material
+
+void FogShaderData::set_code(const String &p_code) {
+	code = p_code;
+	valid = false;
+	ubo_size = 0;
+	uniforms.clear();
+	uses_time = false;
+
+	if (code.is_empty()) {
+		return; // Just invalid, but no error.
+	}
+
+	ShaderCompiler::GeneratedCode gen_code;
+	ShaderCompiler::IdentifierActions actions;
+	actions.entry_point_stages["fog"] = ShaderCompiler::STAGE_FRAGMENT;
+	actions.usage_flag_pointers["TIME"] = &uses_time;
+	actions.uniforms = &uniforms;
+
+	Error err = MaterialStorage::get_singleton()->shaders.compiler_fog.compile(RSE::SHADER_FOG, code, &actions, path, gen_code);
+	ERR_FAIL_COND_MSG(err != OK, "Fog shader compilation failed.");
+
+	if (version.is_null()) {
+		version = MaterialStorage::get_singleton()->shaders.fog_volume_shader.version_create();
+	}
+
+	LocalVector<ShaderGLES3::TextureUniformData> texture_uniform_data = get_texture_uniform_data(gen_code.texture_uniforms);
+	MaterialStorage::get_singleton()->shaders.fog_volume_shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines, texture_uniform_data);
+	ERR_FAIL_COND(!MaterialStorage::get_singleton()->shaders.fog_volume_shader.version_is_valid(version));
+
+	ubo_size = gen_code.uniform_total_size;
+	ubo_offsets = gen_code.uniform_offsets;
+	texture_uniforms = gen_code.texture_uniforms;
+
+	valid = true;
+}
+
+bool FogShaderData::is_animated() const {
+	return false;
+}
+
+bool FogShaderData::casts_shadows() const {
+	return false;
+}
+
+RenderingServerTypes::ShaderNativeSourceCode FogShaderData::get_native_source_code() const {
+	return MaterialStorage::get_singleton()->shaders.fog_volume_shader.version_get_native_source_code(version);
+}
+
+FogShaderData::~FogShaderData() {
+	if (version.is_valid()) {
+		MaterialStorage::get_singleton()->shaders.fog_volume_shader.version_free(version);
+	}
+}
+
+GLES3::ShaderData *GLES3::_create_fog_shader_func() {
+	return memnew(FogShaderData);
+}
+
+void FogMaterialData::update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) {
+	update_parameters_internal(p_parameters, p_uniform_dirty, p_textures_dirty, shader_data->uniforms, shader_data->ubo_offsets.ptr(), shader_data->texture_uniforms, shader_data->default_texture_params, shader_data->ubo_size, true);
+}
+
+void FogMaterialData::bind_uniforms() {
+	glBindBufferBase(GL_UNIFORM_BUFFER, SCENE_MATERIAL_UNIFORM_LOCATION, uniform_buffer);
+
+	bind_uniforms_generic(texture_cache, shader_data->texture_uniforms);
+
+	// Which of the source_color textures bound hold sRGB-encoded texels, as for sky materials.
+	source_color_mask = 0;
+	const Vector<ShaderCompiler::GeneratedCode::Texture> &textures = shader_data->texture_uniforms;
+	for (int i = 0, first = 0; i < textures.size(); first += MAX(1, textures[i].array_size), i++) {
+		if (i >= 32 || !textures[i].use_color || first >= texture_cache.size()) {
+			continue;
+		}
+		const Texture *texture = TextureStorage::get_singleton()->get_texture(texture_cache[first]);
+		if (texture && _holds_srgb(*texture)) {
+			source_color_mask |= 1u << i;
+		}
+	}
+}
+
+GLES3::MaterialData *GLES3::_create_fog_material_func(ShaderData *p_shader) {
+	FogMaterialData *material_data = memnew(FogMaterialData);
+	material_data->shader_data = static_cast<FogShaderData *>(p_shader);
+	return material_data;
 }
 
 ////////////////////////////////////////////////////////////////////////////////

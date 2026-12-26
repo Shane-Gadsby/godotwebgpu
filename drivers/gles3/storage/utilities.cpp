@@ -34,6 +34,7 @@
 
 #include "core/config/engine.h"
 #include "core/os/os.h"
+#include "drivers/gles3/environment/fog.h"
 #include "drivers/gles3/storage/config.h"
 #include "drivers/gles3/storage/light_storage.h"
 #include "drivers/gles3/storage/material_storage.h"
@@ -187,6 +188,8 @@ RSE::InstanceType Utilities::get_base_type(RID p_rid) const {
 		return RSE::INSTANCE_PARTICLES_COLLISION;
 	} else if (GLES3::TextureStorage::get_singleton()->owns_decal(p_rid)) {
 		return RSE::INSTANCE_DECAL;
+	} else if (GLES3::Fog::get_singleton()->owns_fog_volume(p_rid)) {
+		return RSE::INSTANCE_FOG_VOLUME;
 	} else if (owns_visibility_notifier(p_rid)) {
 		return RSE::INSTANCE_VISIBLITY_NOTIFIER;
 	}
@@ -202,6 +205,9 @@ bool Utilities::free(RID p_rid) {
 		return true;
 	} else if (GLES3::TextureStorage::get_singleton()->owns_canvas_texture(p_rid)) {
 		GLES3::TextureStorage::get_singleton()->canvas_texture_free(p_rid);
+		return true;
+	} else if (GLES3::Fog::get_singleton()->owns_fog_volume(p_rid)) {
+		GLES3::Fog::get_singleton()->fog_volume_free(p_rid);
 		return true;
 	} else if (GLES3::MaterialStorage::get_singleton()->owns_shader(p_rid)) {
 		GLES3::MaterialStorage::get_singleton()->shader_free(p_rid);
@@ -283,6 +289,8 @@ void Utilities::base_update_dependency(RID p_base, DependencyTracker *p_instance
 	} else if (TextureStorage::get_singleton()->owns_decal(p_base)) {
 		Dependency *dependency = TextureStorage::get_singleton()->decal_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
+	} else if (Fog::get_singleton()->owns_fog_volume(p_base)) {
+		p_instance->update_dependency(&Fog::get_singleton()->get_fog_volume(p_base)->dependency);
 	} else if (owns_visibility_notifier(p_base)) {
 		VisibilityNotifier *vn = get_visibility_notifier(p_base);
 		p_instance->update_dependency(&vn->dependency);

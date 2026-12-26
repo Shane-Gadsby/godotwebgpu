@@ -34,6 +34,7 @@
 
 #include "drivers/gles3/effects/glow.h"
 #include "drivers/gles3/effects/scratch_buffers.h"
+#include "drivers/gles3/effects/volumetric_fog.h"
 #include "servers/rendering/storage/render_scene_buffers.h"
 
 #include <platform_gl.h>
@@ -106,6 +107,8 @@ public:
 	Ref<GLES3::ScratchBuffers> light_shafts_buffers;
 	Ref<GLES3::ScratchBuffers> camera_finish_buffers;
 	Ref<GLES3::ScratchBuffers> ssao_buffers;
+	// This view's froxel grid, kept for temporal reprojection; null without volumetric fog.
+	Ref<GLES3::VolumetricFogBuffers> volumetric_fog_buffers;
 
 private:
 	void _check_render_buffers();

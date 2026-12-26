@@ -32,38 +32,64 @@
 
 #ifdef GLES3_ENABLED
 
-#include "core/math/aabb.h"
-#include "core/templates/rid.h"
-
 using namespace GLES3;
 
-/* FOG */
+Fog *Fog::singleton = nullptr;
+
+/* FOG VOLUMES */
 
 RID Fog::fog_volume_allocate() {
-	return RID();
+	return fog_volume_owner.allocate_rid();
 }
 
 void Fog::fog_volume_initialize(RID p_rid) {
+	fog_volume_owner.initialize_rid(p_rid, FogVolume());
 }
 
 void Fog::fog_volume_free(RID p_rid) {
+	FogVolume *fog_volume = fog_volume_owner.get_or_null(p_rid);
+	ERR_FAIL_NULL(fog_volume);
+	fog_volume->dependency.deleted_notify(p_rid);
+	fog_volume_owner.free(p_rid);
 }
 
 void Fog::fog_volume_set_shape(RID p_fog_volume, RSE::FogVolumeShape p_shape) {
+	FogVolume *fog_volume = fog_volume_owner.get_or_null(p_fog_volume);
+	ERR_FAIL_NULL(fog_volume);
+	if (p_shape == fog_volume->shape) {
+		return;
+	}
+	fog_volume->shape = p_shape;
+	fog_volume->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 }
 
 void Fog::fog_volume_set_size(RID p_fog_volume, const Vector3 &p_size) {
+	FogVolume *fog_volume = fog_volume_owner.get_or_null(p_fog_volume);
+	ERR_FAIL_NULL(fog_volume);
+	fog_volume->size = p_size;
+	fog_volume->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 }
 
 void Fog::fog_volume_set_material(RID p_fog_volume, RID p_material) {
+	FogVolume *fog_volume = fog_volume_owner.get_or_null(p_fog_volume);
+	ERR_FAIL_NULL(fog_volume);
+	fog_volume->material = p_material;
 }
 
 AABB Fog::fog_volume_get_aabb(RID p_fog_volume) const {
-	return AABB();
+	const FogVolume *fog_volume = fog_volume_owner.get_or_null(p_fog_volume);
+	ERR_FAIL_NULL_V(fog_volume, AABB());
+	if (fog_volume->shape == RSE::FOG_VOLUME_SHAPE_WORLD) {
+		// Some size, or it is culled.
+		return AABB(Vector3(-1, -1, -1), Vector3(2, 2, 2));
+	}
+	return AABB(-fog_volume->size / 2, fog_volume->size);
 }
 
 RSE::FogVolumeShape Fog::fog_volume_get_shape(RID p_fog_volume) const {
-	return RSE::FOG_VOLUME_SHAPE_BOX;
+	const FogVolume *fog_volume = fog_volume_owner.get_or_null(p_fog_volume);
+	ERR_FAIL_NULL_V(fog_volume, RSE::FOG_VOLUME_SHAPE_BOX);
+	return fog_volume->shape;
 }
 
 #endif // GLES3_ENABLED
