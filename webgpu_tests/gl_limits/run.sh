@@ -20,5 +20,5 @@ cp -r "$HERE/project" "$W/instex-project"
 sed -i 's|^\[rendering\]|[rendering]\ngl_compatibility/prototype_canvas_instance_texture=true|' "$W/instex-project/project.godot"
 PROJECT_DIR="$W/instex-project" "$HERE/../gl_perf/export.sh" "$TEMPLATE" "$W/instex" "$EDITOR" | tail -1 || exit 1
 echo "=== canvas instance data from a texture"
-xvfb-run -a -s "-screen 0 1280x720x24" node "$HERE/run.mjs" --dir "$W/instex/site" --shots "$W/logs-instex" "$@" || rc=1
+xvfb-run -a -s "-screen 0 1280x720x24" node "$HERE/run.mjs" --dir "$W/instex/site" --shots "$W/logs-instex" --canvas-only 1 "$@" || rc=1
 exit $rc
