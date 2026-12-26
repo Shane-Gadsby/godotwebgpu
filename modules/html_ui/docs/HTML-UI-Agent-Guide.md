@@ -1508,6 +1508,8 @@ To find which change made a binding run, or to look at the page as it was after 
 
 Signatures and details: `modules/html_ui/doc_classes/<Class>.xml`. `get_x()` and `set_x()` pairs are properties too. JavaScript spellings do not
 exist: no `innerText`, `classList` or `style.x`, but `text_content`, `add_class()` and `css.x`.
+`el.get_view()` is the `HtmlView` that shows an element (null once the element is gone or its view freed; a sandboxed mod script
+cannot call it), and `el.get_bounding_rect()` is in that view's coordinates.
 
 <!-- check:api -->
 - `HtmlView` content: `document` `stylesheets` `load_html_string` `add_stylesheet_string` `clear_stylesheet_strings` `register_component` `register_component_source` `rescan_components` `register_property` `set_env_variable`

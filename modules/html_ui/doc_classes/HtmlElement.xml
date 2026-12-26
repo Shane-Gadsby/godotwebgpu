@@ -461,6 +461,13 @@
 				Returns the [VideoStreamPlayer] behind a [code]&lt;video&gt;[/code], for what the element does not offer (the audio bus, the stream itself). The page draws its texture; do not move or free it. Null when the audio server is not running.
 			</description>
 		</method>
+		<method name="get_view" qualifiers="const">
+			<return type="HtmlView" />
+			<description>
+				Returns the [HtmlView] that shows this element, or [code]null[/code] when the element is no longer on the page or its view was freed. [method get_bounding_rect] is in that view's coordinates, so [code]view.get_global_transform_with_canvas() * el.get_bounding_rect()[/code] is the box in its viewport.
+				A sandboxed mod script cannot call this.
+			</description>
+		</method>
 		<method name="get_virtual_range" qualifiers="const">
 			<return type="Vector2i" />
 			<description>
