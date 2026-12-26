@@ -82,6 +82,10 @@ public:
 
 	bool float_texture_supported = false;
 	bool float_texture_linear_supported = false;
+	// The 2D shadow atlas is sampled with linear filtering: without it for floats, depth is packed in RGBA8.
+	bool shadow_atlas_2d_float = false;
+	// RGBA16F can be a colour attachment (HDR 2D). Without it, HDR 2D keeps the 8 and 10 bit formats.
+	bool half_float_color_buffer_supported = false;
 
 	// The format of the sky radiance cubemaps and the reflection probes, which hold linear light above 1.0: a small
 	// float format where the device can render to one, or else 10 bits encoded by radiance_inc.glsl.

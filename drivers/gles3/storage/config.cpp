@@ -144,6 +144,9 @@ Config::Config() {
 		radiance.encoded = false;
 	}
 
+	shadow_atlas_2d_float = float_texture_supported && float_texture_linear_supported;
+	half_float_color_buffer_supported = float_texture_supported || RasterizerUtilGLES3::is_gles_over_gl() || extensions.has("GL_EXT_color_buffer_half_float");
+
 	glGetIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &max_vertex_texture_image_units);
 	glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &max_texture_image_units);
 	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture_size);

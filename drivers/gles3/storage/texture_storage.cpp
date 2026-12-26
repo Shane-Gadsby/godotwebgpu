@@ -3571,7 +3571,10 @@ void TextureStorage::_update_render_target_color(RenderTarget *rt) {
 	Config *config = Config::get_singleton();
 #endif
 
-	if (rt->hdr) {
+	// Without half float colour buffers an HDR 2D viewport is drawn in the LDR format: values past 1 clip, instead of nothing.
+	const bool hdr_float = rt->hdr && GLES3::Config::get_singleton()->half_float_color_buffer_supported;
+
+	if (hdr_float) {
 		rt->color_internal_format = GL_RGBA16F;
 		rt->color_format = GL_RGBA;
 		rt->color_type = GL_FLOAT;
@@ -3697,7 +3700,7 @@ void TextureStorage::_update_render_target_color(RenderTarget *rt) {
 				texture->layers = 1;
 			}
 			texture->gl_format_cache = rt->color_format;
-			texture->gl_type_cache = !rt->hdr ? GL_UNSIGNED_BYTE : GL_FLOAT; // to set HDR format size to 8 and keep 4 for LDR format
+			texture->gl_type_cache = !hdr_float ? GL_UNSIGNED_BYTE : GL_FLOAT; // to set HDR format size to 8 and keep 4 for LDR format
 			texture->gl_internal_format_cache = rt->color_internal_format;
 			texture->tex_id = rt->color;
 			texture->width = rt->size.x;
