@@ -640,6 +640,11 @@ webgpu_tests/shadow_filter_quality/run.sh
 webgpu_tests/gl_view_state/run.sh
 webgpu_tests/gl_view_state/run.sh --web bin/godot.web.template_release.wasm32.nothreads.webgl.zip
 
+# Compatibility renderer, omni and spot normal bias (task 955): a box on a floor of one quad and of many casts the same shadow, the spot
+# light's ends where Forward+'s does, at every soft shadow quality and two bias settings, with no acne. Native, under Xvfb on the real
+# card, about a minute, after a change to shadow bias or the positional shadow lookup in drivers/gles3:
+webgpu_tests/shadow_receiver_offset/run.sh
+
 # OmniLight3D dual paraboloid shadows in the Compatibility renderer, which draws them as cube shadows (task 867): the shadow is there, no
 # error, and the shadowed pixels match native Vulkan's (Forward+ reference; Mobile and Compatibility within 1% of the picture). --web adds
 # the WebGL 2 export in headed Chrome. Under Xvfb on the real card, ~1 min:

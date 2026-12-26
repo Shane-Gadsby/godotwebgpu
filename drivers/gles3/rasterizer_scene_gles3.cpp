@@ -104,7 +104,7 @@ static float _shadow_filter_step(RSE::ShadowQuality p_quality, float p_blur) {
 }
 
 // A wider filter reaches further along a sloping receiver, so the depth bias of sun and spot lights grows with it, as in Forward+.
-// The spot light's is applied when its map is drawn, the sun's in the shadow matrices.
+// Both are applied in the shadow matrices, when the map is looked up.
 static float _shadow_filter_bias_scale(RSE::ShadowQuality p_quality, float p_blur) {
 	return p_quality == RSE::SHADOW_QUALITY_HARD ? 1.0f : MAX(SHADOW_FILTER_RADIUS[p_quality] * p_blur, 1.0f);
 }
@@ -2534,6 +2534,9 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 				correction.set_depth_correction(false, true, false);
 				Projection cm = correction * li->shadow_transform[0].camera;
 				Projection shadow_mtx = bias * cm * modelview;
+				// Forward+'s depth bias, added to the pixel's depth when it is looked up (a wider filter needs more).
+				shadow_mtx.columns[3][2] += light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_BIAS) / 100.0f *
+						_shadow_filter_bias_scale(scene_state.positional_shadow_quality, light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_BLUR));
 				GLES3::MaterialStorage::store_camera(shadow_mtx, shadow_data.shadow_matrix);
 			} else if (type == RSE::LIGHT_AREA) {
 				Transform3D proj = (inverse_transform * light_transform).inverse();
@@ -2990,11 +2993,6 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 		} else if (light_storage->light_get_type(base) == RSE::LIGHT_SPOT) {
 			light_projection = light_storage->light_instance_get_shadow_camera(p_light, 0);
 			light_transform = light_storage->light_instance_get_shadow_transform(p_light, 0);
-
-			shadow_bias = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_BIAS) / 10.0;
-			// Prebake range into bias so we can scale based on distance easily.
-			shadow_bias *= light_storage->light_get_param(base, RSE::LIGHT_PARAM_RANGE);
-			shadow_bias *= _shadow_filter_bias_scale(scene_state.positional_shadow_quality, light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_BLUR));
 		}
 		atlas_rect.size.x = shadow_size;
 		atlas_rect.size.y = shadow_size;
