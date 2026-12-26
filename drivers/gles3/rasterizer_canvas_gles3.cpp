@@ -124,30 +124,9 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 	// Clear out any state that may have been left from the 3D pass.
 	reset_canvas();
 
-	if (state.canvas_instance_data_buffers[state.current_data_buffer_index].fence != GLsync()) {
-		GLint syncStatus;
-		glGetSynciv(state.canvas_instance_data_buffers[state.current_data_buffer_index].fence, GL_SYNC_STATUS, 1, nullptr, &syncStatus);
-		if (syncStatus == GL_UNSIGNALED) {
-			// If older than 2 frames, wait for sync OpenGL can have up to 3 frames in flight, any more and we need to sync anyway.
-			if (state.canvas_instance_data_buffers[state.current_data_buffer_index].last_frame_used < RSG::rasterizer->get_frame_number() - 2) {
-#ifndef WEB_ENABLED
-				// On web, we do nothing as the glSubBufferData will force a sync anyway and WebGL does not like waiting.
-				glClientWaitSync(state.canvas_instance_data_buffers[state.current_data_buffer_index].fence, 0, 100000000); // wait for up to 100ms
-#endif
-				state.canvas_instance_data_buffers[state.current_data_buffer_index].last_frame_used = RSG::rasterizer->get_frame_number();
-				glDeleteSync(state.canvas_instance_data_buffers[state.current_data_buffer_index].fence);
-				state.canvas_instance_data_buffers[state.current_data_buffer_index].fence = GLsync();
-			} else {
-				// Used in last frame or frame before that. OpenGL can get up to two frames behind, so these buffers may still be in use
-				// Allocate a new buffer and use that.
-				_allocate_instance_data_buffer();
-			}
-		} else {
-			// Already finished all rendering commands, we can use it.
-			state.canvas_instance_data_buffers[state.current_data_buffer_index].last_frame_used = RSG::rasterizer->get_frame_number();
-			glDeleteSync(state.canvas_instance_data_buffers[state.current_data_buffer_index].fence);
-			state.canvas_instance_data_buffers[state.current_data_buffer_index].fence = GLsync();
-		}
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (state.instance_frame != frame) {
+		_next_instance_frame(frame);
 	}
 
 	//setup directional lights if exist
@@ -323,11 +302,17 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 #ifdef WEB_ENABLED
 		glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(LightUniform) * light_count, state.light_uniforms);
 #else
-		// On Desktop and mobile we map the memory without synchronizing for maximum speed.
-		void *ubo = glMapBufferRange(GL_UNIFORM_BUFFER, 0, sizeof(LightUniform) * light_count, GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
-		memcpy(ubo, state.light_uniforms, sizeof(LightUniform) * light_count);
-		glUnmapBuffer(GL_UNIFORM_BUFFER);
+		if (state.light_ubo_written) {
+			// An earlier canvas of this frame may still have draws that read it: let the driver keep the order.
+			glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(LightUniform) * light_count, state.light_uniforms);
+		} else {
+			// On Desktop and mobile we map the memory without synchronizing for maximum speed.
+			void *ubo = glMapBufferRange(GL_UNIFORM_BUFFER, 0, sizeof(LightUniform) * light_count, GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+			memcpy(ubo, state.light_uniforms, sizeof(LightUniform) * light_count);
+			glUnmapBuffer(GL_UNIFORM_BUFFER);
+		}
 #endif
+		state.light_ubo_written = true;
 
 		GLuint texture_atlas = texture_storage->texture_atlas_get_texture();
 		if (texture_atlas == 0) {
@@ -459,8 +444,6 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 	Item *canvas_group_owner = nullptr;
 	bool skip_item = false;
 
-	state.last_item_index = 0;
-
 	// GODOT_NO_CANVAS_GROUP_RUNS=1 draws every group on its own (A/B measurements, bisecting), as in the RenderingDevice renderer.
 	static const bool group_runs = OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_RUNS").is_empty();
 
@@ -488,7 +471,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 				for (Item *child : group_run_children) {
 					child->canvas_group_owner = nullptr; // must be cleared
 					child->use_canvas_group = false;
-					items[item_count++] = child;
+					_gather_item(child, item_count);
 				}
 				_render_items(p_to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, true, r_render_info);
 				item_count = 0;
@@ -496,7 +479,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 				for (Item *item : group_run_screen) {
 					item->canvas_group_owner = nullptr;
 					item->use_canvas_group = item->canvas_group != nullptr; // only the owners of the run's groups are in the list
-					items[item_count++] = item;
+					_gather_item(item, item_count);
 				}
 				backbuffer_cleared = false;
 				if (!run_last->next || item_count >= MAX_RENDER_ITEMS - 2) {
@@ -586,7 +569,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 					texture_storage->render_target_copy_to_back_buffer(p_to_render_target, group_rect, false);
 					if (ci->canvas_group_owner->canvas_group->mode == RSE::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
 						ci->canvas_group_owner->use_canvas_group = false;
-						items[item_count++] = ci->canvas_group_owner;
+						_gather_item(ci->canvas_group_owner, item_count);
 					}
 				} else if (!backbuffer_cleared) {
 					// A group with no material of its own is drawn by the default group shader, which reads exactly the group's
@@ -667,7 +650,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		if (skip_item) {
 			skip_item = false;
 		} else {
-			items[item_count++] = ci;
+			_gather_item(ci, item_count);
 		}
 
 		if (!ci->next || item_count == MAX_RENDER_ITEMS - 1) {
@@ -695,12 +678,8 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		_print_stats();
 	}
 
-	state.canvas_instance_data_buffers[state.current_data_buffer_index].fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-
 	// Clear out state used in 2D pass
 	reset_canvas();
-	state.current_data_buffer_index = (state.current_data_buffer_index + 1) % state.canvas_instance_data_buffers.size();
-	state.current_instance_buffer_index = 0;
 }
 
 // Whether an item may be part of a run of canvas groups: nothing of it reads or copies the screen, and nothing of it needs
@@ -937,15 +916,7 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 		}
 	}
 	if (upload_buffer) {
-		glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.current_instance_buffer_index]);
-#ifdef WEB_ENABLED
-		glBufferSubData(GL_ARRAY_BUFFER, state.last_item_index * sizeof(InstanceData), sizeof(InstanceData) * index, state.instance_data_array);
-#else
-		// On Desktop and mobile we map the memory without synchronizing for maximum speed.
-		void *buffer = glMapBufferRange(GL_ARRAY_BUFFER, state.last_item_index * sizeof(InstanceData), index * sizeof(InstanceData), GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
-		memcpy(buffer, state.instance_data_array, index * sizeof(InstanceData));
-		glUnmapBuffer(GL_ARRAY_BUFFER);
-#endif
+		_upload_instances(index);
 	}
 
 	glDisable(GL_SCISSOR_TEST);
@@ -1128,7 +1099,7 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 		if (from_texture) {
 			glUniform1i(material_storage->shaders.canvas_shader.version_get_uniform(CanvasShaderGLES3::INSTANCE_DATA_START, shader_version, variant, specialization), state.canvas_instance_batches[i].start);
 			glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 10);
-			glBindTexture(GL_TEXTURE_2D, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_textures[state.canvas_instance_batches[i].instance_buffer_index]);
+			glBindTexture(GL_TEXTURE_2D, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[i].instance_buffer_index].texture);
 		}
 
 		_render_batch(p_lights, i, polygon_data_f, polygon_data_u, r_render_info);
@@ -1767,7 +1738,7 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 		case Item::Command::TYPE_NINEPATCH: {
 			glBindVertexArray(data.indexed_quad_array);
 			if (!state.instance_data_from_texture) {
-				glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index]);
+				glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index].id);
 				uint32_t range_start = state.canvas_instance_batches[p_index].start * sizeof(InstanceData);
 				_set_instance_attribute_pointers(range_start, false);
 			}
@@ -1824,7 +1795,7 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 		case Item::Command::TYPE_PRIMITIVE: {
 			glBindVertexArray(data.canvas_quad_array);
 			if (!state.instance_data_from_texture) {
-				glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index]);
+				glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index].id);
 				uint32_t range_start = state.canvas_instance_batches[p_index].start * sizeof(InstanceData);
 				_set_instance_attribute_pointers(range_start, true);
 			}
@@ -1947,7 +1918,7 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 				bool use_index_buffer = false;
 				glBindVertexArray(vertex_array_gl);
 				if (!uniform_draw_data) {
-					glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index]);
+					glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index].id);
 
 					uint32_t range_start = state.canvas_instance_batches[p_index].start * sizeof(InstanceData);
 					_enable_instance_attributes(instance_count);
@@ -2126,28 +2097,40 @@ void RasterizerCanvasGLES3::_add_to_batch(uint32_t &r_index, bool &r_batch_broke
 	}
 	batch.instance_count++;
 	r_index++;
-	if (r_index + state.last_item_index >= data.max_instances_per_buffer) {
+	if (r_index + state.last_item_index >= state.instance_buffer_capacity) {
 		// Copy over all data needed for rendering right away
 		// then go back to recording item commands.
-		glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.current_instance_buffer_index]);
-#ifdef WEB_ENABLED
-		glBufferSubData(GL_ARRAY_BUFFER, state.last_item_index * sizeof(InstanceData), sizeof(InstanceData) * r_index, state.instance_data_array);
-#else
-		// On Desktop and mobile we map the memory without synchronizing for maximum speed.
-		void *buffer = glMapBufferRange(GL_ARRAY_BUFFER, state.last_item_index * sizeof(InstanceData), r_index * sizeof(InstanceData), GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
-		memcpy(buffer, state.instance_data_array, r_index * sizeof(InstanceData));
-		glUnmapBuffer(GL_ARRAY_BUFFER);
-#endif
+		_upload_instances(r_index);
 		if (state.instance_data_from_texture) {
 			_upload_instance_texture(r_index);
 		}
 		_allocate_instance_buffer();
 		r_index = 0;
-		state.last_item_index = 0;
 		r_batch_broken = false; // Force a new batch to be created
 		_new_batch(r_batch_broken);
 		state.canvas_instance_batches[state.current_batch_index].start = 0;
+	} else if (unlikely(r_index >= state.instance_data_array_size)) {
+		_resize_instance_data_array(MIN(state.instance_data_array_size * 2, data.max_instances_per_buffer));
 	}
+}
+
+// Writes the recorded instances after what the current buffer holds already.
+void RasterizerCanvasGLES3::_upload_instances(uint32_t p_count) {
+	glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.current_instance_buffer_index].id);
+#ifdef WEB_ENABLED
+	glBufferSubData(GL_ARRAY_BUFFER, state.last_item_index * sizeof(InstanceData), sizeof(InstanceData) * p_count, state.instance_data_array);
+#else
+	// On Desktop and mobile we map the memory without synchronizing for maximum speed.
+	void *buffer = glMapBufferRange(GL_ARRAY_BUFFER, state.last_item_index * sizeof(InstanceData), p_count * sizeof(InstanceData), GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+	memcpy(buffer, state.instance_data_array, p_count * sizeof(InstanceData));
+	glUnmapBuffer(GL_ARRAY_BUFFER);
+#endif
+}
+
+void RasterizerCanvasGLES3::_resize_instance_data_array(uint32_t p_size) {
+	state.instance_data_array = (InstanceData *)memrealloc(state.instance_data_array, p_size * sizeof(InstanceData));
+	CRASH_COND_MSG(!state.instance_data_array, "Out of memory.");
+	state.instance_data_array_size = p_size;
 }
 
 // Prototype (task 945): writes the first `p_count` instances of `instance_data_array` into the current buffer's texture,
@@ -2155,19 +2138,24 @@ void RasterizerCanvasGLES3::_add_to_batch(uint32_t &r_index, bool &r_batch_broke
 void RasterizerCanvasGLES3::_upload_instance_texture(uint32_t p_count) {
 	constexpr uint32_t PER_ROW = 256;
 	constexpr uint32_t TEXELS = sizeof(InstanceData) / 16;
-	DataBuffer &buffer = state.canvas_instance_data_buffers[state.current_data_buffer_index];
+	InstanceBuffer &buffer = state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.current_instance_buffer_index];
 
 	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 10);
-	while (buffer.instance_textures.size() <= int(state.current_instance_buffer_index)) {
-		GLuint texture = 0;
-		glGenTextures(1, &texture);
-		glBindTexture(GL_TEXTURE_2D, texture);
-		glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA32UI, PER_ROW * TEXELS, Math::division_round_up(data.max_instances_per_buffer, PER_ROW));
+	if (buffer.texture == 0) {
+		// Sized as its buffer: it is freed with it and grows and chains with it.
+		glGenTextures(1, &buffer.texture);
+		glBindTexture(GL_TEXTURE_2D, buffer.texture);
+		const uint32_t texture_rows = Math::division_round_up(buffer.capacity, PER_ROW);
+#ifdef WEB_ENABLED
+		glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA32UI, PER_ROW * TEXELS, texture_rows);
+#else
+		// Desktop OpenGL 3.3 has no glTexStorage2D.
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32UI, PER_ROW * TEXELS, texture_rows, 0, GL_RGBA_INTEGER, GL_UNSIGNED_INT, nullptr);
+#endif
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		buffer.instance_textures.push_back(texture);
 	}
-	glBindTexture(GL_TEXTURE_2D, buffer.instance_textures[state.current_instance_buffer_index]);
+	glBindTexture(GL_TEXTURE_2D, buffer.texture);
 
 	uint32_t done = 0;
 	while (done < p_count) {
@@ -3410,50 +3398,92 @@ void RasterizerCanvasGLES3::free_polygon(PolygonID p_polygon) {
 }
 
 // Creates a new uniform buffer and uses it right away
-// This expands the instance buffer continually
-// In theory allocations can reach as high as number of windows * 3 frames
-// because OpenGL can start rendering subsequent frames before finishing the current one
-void RasterizerCanvasGLES3::_allocate_instance_data_buffer() {
-	GLuint new_buffers[3];
-	glGenBuffers(3, new_buffers);
-	// Batch UBO.
-	glBindBuffer(GL_ARRAY_BUFFER, new_buffers[0]);
-	GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, new_buffers[0], data.max_instance_buffer_size, nullptr, GL_STREAM_DRAW, "2D Batch UBO[" + itos(state.current_data_buffer_index) + "][0]");
-	// Light uniform buffer.
-	glBindBuffer(GL_UNIFORM_BUFFER, new_buffers[1]);
-	GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, new_buffers[1], sizeof(LightUniform) * data.max_lights_per_render, nullptr, GL_STREAM_DRAW, "2D Lights UBO[" + itos(state.current_data_buffer_index) + "]");
-	// State buffer.
-	glBindBuffer(GL_UNIFORM_BUFFER, new_buffers[2]);
-	GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, new_buffers[2], sizeof(StateBuffer), nullptr, GL_STREAM_DRAW, "2D State UBO[" + itos(state.current_data_buffer_index) + "]");
-
-	state.current_data_buffer_index = (state.current_data_buffer_index + 1);
-	DataBuffer db;
-	db.instance_buffers.push_back(new_buffers[0]);
-	db.light_ubo = new_buffers[1];
-	db.state_ubo = new_buffers[2];
-	db.last_frame_used = RSG::rasterizer->get_frame_number();
-	state.canvas_instance_data_buffers.insert(state.current_data_buffer_index, db);
-	state.current_data_buffer_index = state.current_data_buffer_index % state.canvas_instance_data_buffers.size();
+RasterizerCanvasGLES3::InstanceBuffer RasterizerCanvasGLES3::_create_instance_buffer(uint32_t p_capacity) {
+	InstanceBuffer buffer;
+	buffer.capacity = p_capacity;
+	glGenBuffers(1, &buffer.id);
+	glBindBuffer(GL_ARRAY_BUFFER, buffer.id);
+	GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, buffer.id, p_capacity * sizeof(InstanceData), nullptr, GL_STREAM_DRAW, "2D Batch UBO");
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
-	glBindBuffer(GL_UNIFORM_BUFFER, 0);
+	return buffer;
 }
-void RasterizerCanvasGLES3::_allocate_instance_buffer() {
-	state.current_instance_buffer_index++;
 
-	if (int(state.current_instance_buffer_index) < state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers.size()) {
-		// We already allocated another buffer in a previous frame, so we can just use it.
-		return;
+void RasterizerCanvasGLES3::_free_instance_buffer(const InstanceBuffer &p_buffer) {
+	GLES3::Utilities::get_singleton()->buffer_free_data(p_buffer.id);
+	if (p_buffer.texture != 0) {
+		glDeleteTextures(1, &p_buffer.texture);
+	}
+}
+
+// What to size for a frame of `p_used` instances: a power of two with room to spare, so that a buffer is not filled.
+uint32_t RasterizerCanvasGLES3::_instances_to_allocate(uint32_t p_used) const {
+	return MAX(Math::next_power_of_2(p_used + 1), uint32_t(MIN_INSTANCES));
+}
+
+// Moves to the next of the three data buffers, once a frame.
+void RasterizerCanvasGLES3::_next_instance_frame(uint64_t p_frame) {
+	const uint32_t used = state.instances_in_full_buffers + state.last_item_index;
+	state.instances_peak = MAX(state.instances_peak, used);
+	state.instances_wanted = MAX(state.instances_wanted, _instances_to_allocate(used));
+	if (p_frame - state.instances_peak_frame >= SHRINK_AFTER_FRAMES) {
+		state.instances_wanted = _instances_to_allocate(state.instances_peak);
+		state.instances_peak = 0;
+		state.instances_peak_frame = p_frame;
+		if (state.instance_data_array_size > state.instances_wanted) {
+			_resize_instance_data_array(MIN(state.instances_wanted, data.max_instances_per_buffer));
+		}
 	}
 
-	GLuint new_buffer;
-	glGenBuffers(1, &new_buffer);
+#ifndef WEB_ENABLED
+	if (state.instance_frame != UINT64_MAX) {
+		state.canvas_instance_data_buffers[state.current_data_buffer_index].fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+	}
+#endif
+	state.instance_frame = p_frame;
+	state.current_data_buffer_index = (state.current_data_buffer_index + 1) % state.canvas_instance_data_buffers.size();
+	DataBuffer &db = state.canvas_instance_data_buffers[state.current_data_buffer_index];
+#ifndef WEB_ENABLED
+	// The buffers are written without synchronizing, so the GPU must be done with what was drawn from them two frames ago
+	// (OpenGL can be that far behind). WebGL orders the writes itself and does not like waiting.
+	if (db.fence != GLsync()) {
+		glClientWaitSync(db.fence, GL_SYNC_FLUSH_COMMANDS_BIT, 100000000); // Wait for up to 100 ms.
+		glDeleteSync(db.fence);
+		db.fence = GLsync();
+	}
+#endif
 
-	glBindBuffer(GL_ARRAY_BUFFER, new_buffer);
-	GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, new_buffer, data.max_instance_buffer_size, nullptr, GL_STREAM_DRAW, "Batch UBO[" + itos(state.current_data_buffer_index) + "][" + itos(state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers.size()) + "]");
+	// One buffer of the size wanted; more only where that is past `item_buffer_size`.
+	const uint32_t max_capacity = data.max_instances_per_buffer;
+	const uint32_t capacity = MIN(state.instances_wanted, max_capacity);
+	const uint32_t count = MAX(1u, Math::division_round_up(state.instances_wanted, max_capacity));
+	while (db.instance_buffers.size() > count) {
+		_free_instance_buffer(db.instance_buffers[db.instance_buffers.size() - 1]);
+		db.instance_buffers.resize(db.instance_buffers.size() - 1);
+	}
+	for (InstanceBuffer &buffer : db.instance_buffers) {
+		if (buffer.capacity != capacity) {
+			_free_instance_buffer(buffer);
+			buffer = _create_instance_buffer(capacity);
+		}
+	}
 
-	state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers.push_back(new_buffer);
+	state.current_instance_buffer_index = 0;
+	state.instance_buffer_capacity = db.instance_buffers[0].capacity;
+	state.instances_in_full_buffers = 0;
+	state.last_item_index = 0;
+	state.light_ubo_written = false;
+}
 
-	glBindBuffer(GL_ARRAY_BUFFER, 0);
+// The current buffer is full: on to the next, which is made if this is the first frame to need it.
+void RasterizerCanvasGLES3::_allocate_instance_buffer() {
+	DataBuffer &db = state.canvas_instance_data_buffers[state.current_data_buffer_index];
+	state.instances_in_full_buffers += state.instance_buffer_capacity;
+	state.current_instance_buffer_index++;
+	if (state.current_instance_buffer_index == db.instance_buffers.size()) {
+		db.instance_buffers.push_back(_create_instance_buffer(MIN(state.instance_buffer_capacity * 2, data.max_instances_per_buffer)));
+	}
+	state.instance_buffer_capacity = db.instance_buffers[state.current_instance_buffer_index].capacity;
+	state.last_item_index = 0;
 }
 
 void RasterizerCanvasGLES3::set_time(double p_time) {
@@ -3513,34 +3543,28 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 
 	// Reserve 3 Uniform Buffers for instance data Frame N, N+1 and N+2
 	data.max_instances_per_buffer = uint32_t(GLOBAL_GET("rendering/gl_compatibility/item_buffer_size"));
-	data.max_instance_buffer_size = data.max_instances_per_buffer * sizeof(InstanceData); // 16,384 instances * 128 bytes = 2,097,152 bytes = 2,048 kb
+	state.instances_wanted = MIN_INSTANCES;
 	state.canvas_instance_data_buffers.resize(3);
 	state.canvas_instance_batches.reserve(200);
 
 	for (int i = 0; i < 3; i++) {
-		GLuint new_buffers[3];
-		glGenBuffers(3, new_buffers);
-		// Batch UBO.
-		glBindBuffer(GL_ARRAY_BUFFER, new_buffers[0]);
-		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, new_buffers[0], data.max_instance_buffer_size, nullptr, GL_STREAM_DRAW, "Batch UBO[0][0]");
+		DataBuffer &db = state.canvas_instance_data_buffers[i];
+		db.instance_buffers.push_back(_create_instance_buffer(MIN(uint32_t(MIN_INSTANCES), data.max_instances_per_buffer)));
+		GLuint new_buffers[2];
+		glGenBuffers(2, new_buffers);
 		// Light uniform buffer.
-		glBindBuffer(GL_UNIFORM_BUFFER, new_buffers[1]);
-		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, new_buffers[1], sizeof(LightUniform) * data.max_lights_per_render, nullptr, GL_STREAM_DRAW, "2D lights UBO[0]");
+		glBindBuffer(GL_UNIFORM_BUFFER, new_buffers[0]);
+		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, new_buffers[0], sizeof(LightUniform) * data.max_lights_per_render, nullptr, GL_STREAM_DRAW, "2D lights UBO[0]");
 		// State buffer.
-		glBindBuffer(GL_UNIFORM_BUFFER, new_buffers[2]);
-		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, new_buffers[2], sizeof(StateBuffer), nullptr, GL_STREAM_DRAW, "2D state UBO[0]");
-		DataBuffer db;
-		db.instance_buffers.push_back(new_buffers[0]);
-		db.light_ubo = new_buffers[1];
-		db.state_ubo = new_buffers[2];
-		db.last_frame_used = 0;
-		db.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-		state.canvas_instance_data_buffers[i] = db;
+		glBindBuffer(GL_UNIFORM_BUFFER, new_buffers[1]);
+		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, new_buffers[1], sizeof(StateBuffer), nullptr, GL_STREAM_DRAW, "2D state UBO[0]");
+		db.light_ubo = new_buffers[0];
+		db.state_ubo = new_buffers[1];
 	}
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	glBindBuffer(GL_UNIFORM_BUFFER, 0);
 
-	state.instance_data_array = memnew_arr(InstanceData, data.max_instances_per_buffer);
+	_resize_instance_data_array(MIN(uint32_t(MIN_INSTANCES), data.max_instances_per_buffer));
 	state.light_uniforms = memnew_arr(LightUniform, data.max_lights_per_render);
 
 	{
@@ -3663,11 +3687,6 @@ RasterizerCanvasGLES3::~RasterizerCanvasGLES3() {
 	singleton = nullptr;
 
 	glDeleteBuffers(1, &data.canvas_quad_vertices);
-	for (const DataBuffer &buffer : state.canvas_instance_data_buffers) {
-		for (GLuint texture : buffer.instance_textures) {
-			glDeleteTextures(1, &texture);
-		}
-	}
 	glDeleteVertexArrays(1, &data.canvas_quad_array);
 	glDeleteBuffers(1, &data.indexed_quad_buffer);
 	glDeleteVertexArrays(1, &data.indexed_quad_array);
@@ -3675,7 +3694,7 @@ RasterizerCanvasGLES3::~RasterizerCanvasGLES3() {
 	glDeleteVertexArrays(1, &data.polygon_run_array);
 
 	GLES3::TextureStorage::get_singleton()->canvas_texture_free(default_canvas_texture);
-	memdelete_arr(state.instance_data_array);
+	memfree(state.instance_data_array);
 	memdelete_arr(state.light_uniforms);
 
 	if (state.shadow_fb != 0) {
@@ -3688,10 +3707,8 @@ RasterizerCanvasGLES3::~RasterizerCanvasGLES3() {
 	}
 
 	for (uint32_t i = 0; i < state.canvas_instance_data_buffers.size(); i++) {
-		for (int j = 0; j < state.canvas_instance_data_buffers[i].instance_buffers.size(); j++) {
-			if (state.canvas_instance_data_buffers[i].instance_buffers[j]) {
-				GLES3::Utilities::get_singleton()->buffer_free_data(state.canvas_instance_data_buffers[i].instance_buffers[j]);
-			}
+		for (const InstanceBuffer &buffer : state.canvas_instance_data_buffers[i].instance_buffers) {
+			_free_instance_buffer(buffer);
 		}
 		if (state.canvas_instance_data_buffers[i].light_ubo) {
 			GLES3::Utilities::get_singleton()->buffer_free_data(state.canvas_instance_data_buffers[i].light_ubo);
