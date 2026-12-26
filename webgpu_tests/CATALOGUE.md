@@ -207,6 +207,11 @@ webgpu_tests/gl_ssao/run.sh
 # fetches per pixel and copies in a WebGL 2 export of ./web:
 webgpu_tests/gl_camera_finish/run.sh
 
+# The 3D screen texture in the Compatibility renderer: read by level and by each filter and repeat hint, against Forward+,
+# and levels allocated only for a reader of them (board task 884; after a change to the back buffer copy in drivers/gles3 or
+# copy.glsl's mipmap modes). Draws Forward+ first, so it needs a Vulkan card; native, on a hidden display, ~30 s:
+webgpu_tests/gl_screen_texture/run.sh
+
 # Compatibility draws runs of one mesh as one instanced draw (task 842): each case with a shared mesh and with a copy per instance, pictures
 # equal and draw calls showing which merge (~20 s under Xvfb; after a change to drivers/gles3's draw loop or its scene shader):
 webgpu_tests/gl_draw_runs/run.sh

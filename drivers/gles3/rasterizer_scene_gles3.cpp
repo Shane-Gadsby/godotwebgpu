@@ -1545,6 +1545,7 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 
 	if (p_render_list == RENDER_LIST_OPAQUE) {
 		scene_state.used_screen_texture = false;
+		scene_state.used_screen_texture_mipmaps = false;
 		scene_state.used_normal_texture = false;
 		scene_state.used_depth_texture = false;
 		scene_state.used_opaque_stencil = false;
@@ -1769,6 +1770,7 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 
 				if (surf->flags & GeometryInstanceSurface::FLAG_USES_SCREEN_TEXTURE) {
 					scene_state.used_screen_texture = true;
+					scene_state.used_screen_texture_mipmaps = scene_state.used_screen_texture_mipmaps || surf->shader->uses_screen_texture_mipmaps;
 				}
 				if (surf->flags & GeometryInstanceSurface::FLAG_USES_NORMAL_TEXTURE) {
 					scene_state.used_normal_texture = true;
@@ -3709,7 +3711,10 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		}
 
 		if (scene_state.used_screen_texture || scene_state.used_depth_texture) {
-			rb->check_backbuffer(scene_state.used_screen_texture, scene_state.used_depth_texture);
+			// A probe's faces hold linear light and are drawn without levels, as in the other renderers.
+			const bool need_mipmaps = scene_state.used_screen_texture_mipmaps && !is_reflection_probe;
+			rb->check_backbuffer(scene_state.used_screen_texture, scene_state.used_depth_texture, need_mipmaps);
+			scene_state.screen_texture_has_mipmaps = rb->has_backbuffer_mipmaps() && !is_reflection_probe;
 			Size2i size = rb->get_internal_size();
 			GLuint backbuffer_fbo = rb->get_backbuffer_fbo();
 			GLuint backbuffer = rb->get_backbuffer();
@@ -3736,6 +3741,16 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 							GL_DEPTH_BUFFER_BIT, GL_NEAREST);
 					glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 7);
 					glBindTexture(GL_TEXTURE_2D, backbuffer_depth);
+				}
+				if (need_mipmaps && rb->has_backbuffer_mipmaps()) {
+					RENDER_TIMESTAMP("Screen Texture Mipmaps");
+					scene_state.enable_gl_depth_test(false);
+					scene_state.enable_gl_blend(false);
+					scene_state.set_gl_cull_mode(RSE::CULL_MODE_DISABLED);
+					const bool one_eye = rb->emulate_multiview;
+					rb->generate_backbuffer_mipmaps(one_eye ? eye : 0, one_eye ? 1 : rb->get_view_count(), render_data.luminance_multiplier);
+					scene_state.enable_gl_depth_test(true);
+					glViewport(0, 0, size.x, size.y);
 				}
 			}
 
@@ -5300,6 +5315,11 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 			if (prev_material_data != material_data) {
 				material_data->bind_uniforms();
 				prev_material_data = material_data;
+				if constexpr (p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
+					if (shader->uses_screen_texture) {
+						GLSamplers::set(config->max_texture_image_units - 6, GLES3::Texture::gl_get_sampler(shader->screen_texture_filter, shader->screen_texture_repeat, scene_state.screen_texture_has_mipmaps));
+					}
+				}
 			}
 
 			SceneShaderGLES3::ShaderVariant instance_variant = shader_variant;

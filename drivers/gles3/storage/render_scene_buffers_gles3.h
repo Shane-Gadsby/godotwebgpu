@@ -83,6 +83,10 @@ public:
 	FBDEF internal3d; // buffers used to either render 3D (scaled/post) or to resolve MSAA into
 
 	FBDEF backbuffer3d; // our back buffer
+	// The back buffer's levels below the first, for materials that read the screen texture by level. Allocated on first
+	// use: one framebuffer for each level of each view.
+	int backbuffer3d_levels = 1;
+	LocalVector<GLuint> backbuffer3d_level_fbos;
 
 	FBDEF ssao_depth; // the depth pre-pass of multisampled render buffers, resolved for SSAO
 
@@ -120,7 +124,9 @@ public:
 
 	void free_render_buffer_data();
 
-	void check_backbuffer(bool p_need_color, bool p_need_depth); // Check if we need to initialize our backbuffer.
+	void check_backbuffer(bool p_need_color, bool p_need_depth, bool p_need_mipmaps = false); // Check if we need to initialize our backbuffer.
+	void generate_backbuffer_mipmaps(uint32_t p_first_view, uint32_t p_view_count, float p_value_scale);
+	bool has_backbuffer_mipmaps() const { return backbuffer3d_levels > 1; }
 	void check_glow_buffers(); // Check if we need to initialize our glow buffers.
 	void clear_glow_buffers();
 

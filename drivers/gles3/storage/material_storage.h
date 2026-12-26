@@ -342,6 +342,9 @@ struct SceneShaderData : public ShaderData {
 	bool uses_transmittance;
 	bool uses_screen_texture;
 	bool uses_screen_texture_mipmaps;
+	// How the screen texture is sampled. It is one texture on one unit: with several uniforms, the one that asks for most.
+	RSE::CanvasItemTextureFilter screen_texture_filter = RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS;
+	RSE::CanvasItemTextureRepeat screen_texture_repeat = RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED;
 	bool uses_depth_texture;
 	bool uses_normal_texture;
 	bool uses_bent_normal_texture;

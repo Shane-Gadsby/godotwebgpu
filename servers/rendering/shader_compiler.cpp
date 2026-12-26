@@ -966,6 +966,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 								r_gen_code.uses_screen_texture_mipmaps = true;
 							}
 							r_gen_code.uses_screen_texture = true;
+							r_gen_code.screen_texture_filter = MAX(r_gen_code.screen_texture_filter, u.filter == ShaderLanguage::FILTER_DEFAULT ? p_default_actions.default_filter : u.filter);
+							r_gen_code.screen_texture_repeat = MAX(r_gen_code.screen_texture_repeat, u.repeat == ShaderLanguage::REPEAT_DEFAULT ? p_default_actions.default_repeat : u.repeat);
 						} else if (u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_NORMAL_ROUGHNESS_TEXTURE) {
 							name = "normal_roughness_buffer";
 							r_gen_code.uses_normal_roughness_texture = true;
@@ -1668,6 +1670,8 @@ Error ShaderCompiler::compile(RSE::ShaderMode p_mode, const String &p_code, Iden
 	r_gen_code.uses_global_textures = false;
 	r_gen_code.uses_screen_texture_mipmaps = false;
 	r_gen_code.uses_screen_texture = false;
+	r_gen_code.screen_texture_filter = ShaderLanguage::FILTER_NEAREST;
+	r_gen_code.screen_texture_repeat = ShaderLanguage::REPEAT_DISABLE;
 	r_gen_code.uses_depth_texture = false;
 	r_gen_code.uses_normal_roughness_texture = false;
 

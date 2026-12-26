@@ -728,6 +728,8 @@ private:
 
 		bool texscreen_copied = false;
 		bool used_screen_texture = false;
+		bool used_screen_texture_mipmaps = false; // By a visible material, so the copy's levels are drawn.
+		bool screen_texture_has_mipmaps = false; // The bound copy has levels to sample.
 		bool used_normal_texture = false;
 		bool used_depth_texture = false;
 		bool used_opaque_stencil = false;
