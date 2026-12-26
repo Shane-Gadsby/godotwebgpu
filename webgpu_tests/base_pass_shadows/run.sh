@@ -31,13 +31,13 @@ export XDG_CONFIG_HOME="$out/config" XDG_CACHE_HOME="$out/cache"
 # A Compatibility run on a PRIME machine draws on llvmpipe unless it asks for the card.
 command -v nvidia-smi >/dev/null && export __GLX_VENDOR_LIBRARY_NAME=nvidia __NV_PRIME_RENDER_OFFLOAD=1
 failed=0
-# run <name> <method> <driver> <cases>. A new data folder each time: a kept shader cache would hide the compiles.
+# run <name> <method> <driver> <cases> [textures of the "t" cases]. A new data folder each time: a kept shader cache would hide the compiles.
 run() {
 	local name="$1" method="$2" driver="$3" cases="$4" log="$out/$1.log"
 	mkdir -p "$out/$name"
 	rm -rf "$out/$name/data"
 	XDG_DATA_HOME="$out/$name/data" xvfb-run -a -s "-screen 0 1280x720x24" "$binary" --path "$project" --audio-driver Dummy \
-			--rendering-method "$method" --rendering-driver "$driver" -- "--cases=$cases" "--out=$out/$name" --textures=27 >"$log" 2>&1 || true
+			--rendering-method "$method" --rendering-driver "$driver" -- "--cases=$cases" "--out=$out/$name" "--textures=${5:-27}" >"$log" 2>&1 || true
 	echo "== $name"
 	grep -E "^(case|DONE|ERROR|SCRIPT ERROR)|Using Device" "$log" || true
 	grep -q "^DONE" "$log" || failed=1
@@ -46,14 +46,14 @@ run() {
 		failed=1
 	fi
 }
-# draws <log> <case> <eq|gt> <count>
+# draws <log> <case> <count>
 draws() {
 	local got
 	got="$(sed -n "s/^case $2: draws \([0-9]*\) .*/\1/p" "$out/$1.log")"
-	if [ -n "$got" ] && { { [ "$3" = eq ] && [ "$got" -eq "$4" ]; } || { [ "$3" = gt ] && [ "$got" -gt "$4" ]; }; }; then
+	if [ -n "$got" ] && [ "$got" -eq "$3" ]; then
 		echo "check $1 $2 draws: ok ($got)"
 	else
-		echo "check $1 $2 draws: BAD (${got:-none}, wanted $3 $4)"
+		echo "check $1 $2 draws: BAD (${got:-none}, wanted $3)"
 		failed=1
 	fi
 }
@@ -63,16 +63,21 @@ cases=1s,2s,4s,8s,4,4st
 run compatibility gl_compatibility opengl3 $cases
 run forward_plus forward_plus vulkan $cases,8p
 # With a sun, its 200 shadow casters are counted too.
-for case in 1s 2s 4s 8s; do draws compatibility $case eq 400; done
-draws compatibility 4 eq 200
-# Desktop GL has 32 texture units: 27 textures leave room for two of the four lamps.
-draws compatibility 4st gt 400
+for case in 1s 2s 4s 8s; do draws compatibility $case 400; done
+draws compatibility 4 200
+# Desktop GL samples 32 textures in a stage: 27 and the sun's shadow map leave room for all four lamps (task 1009).
+draws compatibility 4st 400
 # Above the default cap of four lamps an object's further ones are unshadowed, which Forward+ does not do.
-python3 "$here/compare.py" "$out/compatibility" "$out/forward_plus" 1s 2s 4s 4 4st+ || failed=1
+python3 "$here/compare.py" "$out/compatibility" "$out/forward_plus" 1s 2s 4s 4 4st= || failed=1
+# 29 leave room for two of them: the others keep a pass of 200 draws each (600 or 400 if a lamp's or the sun's shadow is
+# lost). The textures are white, so Forward+'s picture holds.
+run many_textures gl_compatibility opengl3 4st 29
+draws many_textures 4st 800
+python3 "$here/compare.py" "$out/many_textures" "$out/forward_plus" 4st+ || failed=1
 printf '[rendering]\nlimits/opengl/max_shadowed_lights_per_object=8\n' >"$project/override.cfg"
 run cap8 gl_compatibility opengl3 8s,8p
-draws cap8 8s eq 400
-draws cap8 8p eq 200
+draws cap8 8s 400
+draws cap8 8p 200
 python3 "$here/compare.py" "$out/cap8" "$out/forward_plus" 8s 8p || failed=1
 rm "$project/override.cfg"
 if [ -n "$web" ]; then
