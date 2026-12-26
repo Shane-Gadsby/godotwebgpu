@@ -771,6 +771,12 @@ webgpu_tests/gl_canvas_groups/run.sh <webgl template zip> <work dir> [editor]
 # command recording, light selection or batch binds:
 webgpu_tests/gl_canvas_cpu/run.sh [editor] [work dir]
 
+# The memory of the Compatibility renderer's 2D instance data pool (task 903): under 2 MiB of buffers at start, six more canvases
+# and eight viewports add under 1 MiB, a frame that grows the pool draws the same picture, and it is given back after an idle.
+# Native OpenGL 3 and, with a template, WebGL 2 in real-GPU Chrome (~1 min); - instead of a template runs native only. Run after a
+# change to the canvas renderer's instance buffers or its item list:
+webgpu_tests/gl_canvas_pool/run.sh <webgl template zip | -> <work dir> [editor]
+
 # 2D shadows in the Compatibility renderer (task 902): a light draws only the occluders it reaches and only when something
 # changed (8 lights, 500 occluders: 0 occluder draws a frame still); 16 changes to lights, occluders, viewports and the atlas
 # give the same picture as made before the first frame. WebGL 2 in real-GPU Chrome and native OpenGL 3 (~3 min). Run after a
