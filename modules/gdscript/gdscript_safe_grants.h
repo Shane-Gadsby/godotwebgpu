@@ -67,8 +67,15 @@ class GDScriptSafeProxy : public RefCounted {
 	Variant keep_alive; // The object, when it is a RefCounted.
 	String label;
 	Ref<GDScriptSafeScope> scope;
+	// The names the target's script declared when it was granted that a script may use: not private and not the engine's.
+	// That much about a name cannot change for one object, so a call does not ask again. Whether the object still has the
+	// method is asked on every call. Never written after create(), so threads may read it.
+	HashSet<StringName> declared_methods;
 	HashSet<StringName> signal_names;
 	HashMap<StringName, Callable> relays;
+
+	// The target, if p_name is a method of it that a script may call; else null.
+	Object *_get_method_target(const StringName &p_name) const;
 
 protected:
 	bool _get(const StringName &p_name, Variant &r_value) const;
