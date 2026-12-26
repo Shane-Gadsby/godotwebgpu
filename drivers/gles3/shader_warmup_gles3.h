@@ -83,11 +83,11 @@ public:
 	static String get_pack_path() { return "res://.godot/gl_shader_warmup.bin"; }
 	// How the replay is paced: programs handed to the driver at once, and the time a frame spends on starting more
 	// (`--gl-shader-warmup-inflight`, `--gl-shader-warmup-budget`, for measuring).
-	static inline uint32_t max_in_flight = 16;
+	// Few at once: a browser compiles what is queued on the same thread that answers the renderer, so reading a finished
+	// program waits for the compiles queued before it, and the main thread waits with it. More than this compiles no
+	// faster. It only matters where a program can be left compiling (a browser with KHR_parallel_shader_compile).
+	static inline uint32_t max_in_flight = 3;
 	static inline double frame_budget_ms = 6.0;
-	// How long one step that waits on the browser may take, reading and starting programs, before it leaves the rest to
-	// later frames. One program can take it past that.
-	static constexpr double STEP_BUDGET_MS = 20.0;
 	// Compiles for about `p_budget_ms`, then returns whether everything is done.
 	static bool step(double p_budget_ms);
 	static int get_total();
