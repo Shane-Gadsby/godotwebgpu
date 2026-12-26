@@ -49,6 +49,8 @@ layout(r32ui, set = 1, binding = 1) volatile uniform uimage3D emissive_only_map;
 layout(set = 1, binding = 2, std140) uniform SceneParams {
 	vec2 fog_frustum_size_begin;
 	vec2 fog_frustum_size_end;
+	vec2 fog_frustum_center_begin;
+	vec2 fog_frustum_center_end;
 
 	float fog_frustum_end;
 	float z_near; //
@@ -136,10 +138,12 @@ void main() {
 	view_pos.xy = (fog_unit_pos.xy * 2.0 - 1.0) * mix(scene_params.fog_frustum_size_begin, scene_params.fog_frustum_size_end, vec2(fog_unit_pos.z));
 	view_pos.z = -scene_params.fog_frustum_end * fog_unit_pos.z;
 	view_pos.y = -view_pos.y;
+	view_pos.xy += mix(scene_params.fog_frustum_center_begin, scene_params.fog_frustum_center_end, vec2(fog_unit_pos.z));
 
 	if (scene_params.use_temporal_reprojection) {
 		vec3 prev_view = (scene_params.to_prev_view * vec4(view_pos, 1.0)).xyz;
 		//undo transform into prev view
+		prev_view.xy -= mix(scene_params.fog_frustum_center_begin, scene_params.fog_frustum_center_end, vec2(prev_view.z / -scene_params.fog_frustum_end));
 		prev_view.y = -prev_view.y;
 		//z back to unit size
 		prev_view.z /= -scene_params.fog_frustum_end;
@@ -160,6 +164,7 @@ void main() {
 			view_pos.xy = (fog_unit_pos.xy * 2.0 - 1.0) * mix(scene_params.fog_frustum_size_begin, scene_params.fog_frustum_size_end, vec2(fog_unit_pos.z));
 			view_pos.z = -scene_params.fog_frustum_end * fog_unit_pos.z;
 			view_pos.y = -view_pos.y;
+			view_pos.xy += mix(scene_params.fog_frustum_center_begin, scene_params.fog_frustum_center_end, vec2(fog_unit_pos.z));
 		}
 	}
 

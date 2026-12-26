@@ -558,13 +558,36 @@ Fog::VolumetricFog::~VolumetricFog() {
 	}
 }
 
-Vector3i Fog::_point_get_position_in_froxel_volume(const Vector3 &p_point, float fog_end, const Vector2 &fog_near_size, const Vector2 &fog_far_size, float volumetric_fog_detail_spread, const Vector3 &fog_size, const Transform3D &p_cam_transform) {
+// The half extents of the froxel grid at the camera and at its end, and where its middle is off the view's axis there. An
+// off-centre projection (a frustum camera, or an XR view) has its middle to the side, and the fog is read by screen UV.
+static void _get_fog_frustum(const Projection &p_projection, float p_fog_end, Vector2 &r_near_size, Vector2 &r_far_size, Vector2 &r_near_center, Vector2 &r_far_center) {
+	const Vector2 near_size = p_projection.get_viewport_half_extents();
+	const Vector2 far_size = p_projection.get_far_plane_half_extents();
+	const float z_near = p_projection.get_z_near();
+	const float z_far = p_projection.get_z_far();
+
+	r_far_size = near_size.lerp(far_size, (p_fog_end - z_near) / (z_far - z_near));
+	r_near_size = p_projection.is_orthogonal() ? r_far_size : near_size.maxf(0.001);
+
+	// The view space x and y that the projection puts in the middle of the screen, at a distance ahead.
+	auto center = [&p_projection](float p_distance) {
+		return Vector2(
+				(p_projection.columns[2][0] * p_distance - p_projection.columns[3][0]) / p_projection.columns[0][0],
+				(p_projection.columns[2][1] * p_distance - p_projection.columns[3][1]) / p_projection.columns[1][1]);
+	};
+	r_far_center = center(p_fog_end);
+	r_near_center = p_projection.is_orthogonal() ? r_far_center : center(z_near);
+}
+
+Vector3i Fog::_point_get_position_in_froxel_volume(const Vector3 &p_point, float fog_end, const Vector2 &fog_near_size, const Vector2 &fog_far_size, const Vector2 &fog_near_center, const Vector2 &fog_far_center, float volumetric_fog_detail_spread, const Vector3 &fog_size, const Transform3D &p_cam_transform) {
 	Vector3 view_position = p_cam_transform.affine_inverse().xform(p_point);
 	view_position.z = MIN(view_position.z, -0.01); // Clamp to the front of camera
 	Vector3 fog_position = Vector3(0, 0, 0);
 
-	view_position.y = -view_position.y;
 	fog_position.z = -view_position.z / fog_end;
+	const Vector2 center = fog_near_center.lerp(fog_far_center, fog_position.z);
+	view_position.x -= center.x;
+	view_position.y = center.y - view_position.y;
 	fog_position.x = (view_position.x / (2 * (fog_near_size.x * (1.0 - fog_position.z) + fog_far_size.x * fog_position.z))) + 0.5;
 	fog_position.y = (view_position.y / (2 * (fog_near_size.y * (1.0 - fog_position.z) + fog_far_size.y * fog_position.z))) + 0.5;
 	fog_position.z = Math::pow(float(fog_position.z), float(1.0 / volumetric_fog_detail_spread));
@@ -591,25 +614,27 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 		VolumetricFogShader::VolumeUBO params;
 
-		Vector2 frustum_near_size = p_cam_projection.get_viewport_half_extents();
-		Vector2 frustum_far_size = p_cam_projection.get_far_plane_half_extents();
 		float z_near = p_cam_projection.get_z_near();
 		float z_far = p_cam_projection.get_z_far();
 		float fog_end = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_length(p_settings.env);
 
-		Vector2 fog_far_size = frustum_near_size.lerp(frustum_far_size, (fog_end - z_near) / (z_far - z_near));
 		Vector2 fog_near_size;
-		if (p_cam_projection.is_orthogonal()) {
-			fog_near_size = fog_far_size;
-		} else {
-			fog_near_size = frustum_near_size.maxf(0.001);
-		}
+		Vector2 fog_far_size;
+		Vector2 fog_near_center;
+		Vector2 fog_far_center;
+		_get_fog_frustum(p_cam_projection, fog_end, fog_near_size, fog_far_size, fog_near_center, fog_far_center);
 
 		params.fog_frustum_size_begin[0] = fog_near_size.x;
 		params.fog_frustum_size_begin[1] = fog_near_size.y;
 
 		params.fog_frustum_size_end[0] = fog_far_size.x;
 		params.fog_frustum_size_end[1] = fog_far_size.y;
+
+		params.fog_frustum_center_begin[0] = fog_near_center.x;
+		params.fog_frustum_center_begin[1] = fog_near_center.y;
+
+		params.fog_frustum_center_end[0] = fog_far_center.x;
+		params.fog_frustum_center_end[1] = fog_far_center.y;
 
 		params.fog_frustum_end = fog_end;
 		params.z_near = z_near;
@@ -728,7 +753,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 				Vector3 corner_min = corners[0];
 				Vector3 corner_max = corners[0];
 				for (int j = 0; j < 8; j++) {
-					froxels[j] = _point_get_position_in_froxel_volume(corners[j], fog_end, fog_near_size, fog_far_size, volumetric_fog_detail_spread, fog_size, p_cam_transform);
+					froxels[j] = _point_get_position_in_froxel_volume(corners[j], fog_end, fog_near_size, fog_far_size, fog_near_center, fog_far_center, volumetric_fog_detail_spread, fog_size, p_cam_transform);
 					corner_min = corner_min.min(corners[j]);
 					corner_max = corner_max.max(corners[j]);
 				}
@@ -738,7 +763,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 				// Tracking just the corners of the fog volume can result in missing some fog:
 				// when the camera's near plane is inside the fog, we must always consider the entire screen
-				Vector3 near_plane_corner(frustum_near_size.x, frustum_near_size.y, z_near);
+				Vector3 near_plane_corner(Math::abs(fog_near_center.x) + fog_near_size.x, Math::abs(fog_near_center.y) + fog_near_size.y, z_near);
 				float expand = near_plane_corner.length();
 				if (cam_position.x > (corner_min.x - expand) && cam_position.x < (corner_max.x + expand) &&
 						cam_position.y > (corner_min.y - expand) && cam_position.y < (corner_max.y + expand) &&
@@ -1080,25 +1105,26 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 	VolumetricFogShader::ParamsUBO params;
 
-	Vector2 frustum_near_size = p_cam_projection.get_viewport_half_extents();
-	Vector2 frustum_far_size = p_cam_projection.get_far_plane_half_extents();
-	float z_near = p_cam_projection.get_z_near();
 	float z_far = p_cam_projection.get_z_far();
 	float fog_end = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_length(p_settings.env);
 
-	Vector2 fog_far_size = frustum_near_size.lerp(frustum_far_size, (fog_end - z_near) / (z_far - z_near));
 	Vector2 fog_near_size;
-	if (p_cam_projection.is_orthogonal()) {
-		fog_near_size = fog_far_size;
-	} else {
-		fog_near_size = frustum_near_size.maxf(0.001);
-	}
+	Vector2 fog_far_size;
+	Vector2 fog_near_center;
+	Vector2 fog_far_center;
+	_get_fog_frustum(p_cam_projection, fog_end, fog_near_size, fog_far_size, fog_near_center, fog_far_center);
 
 	params.fog_frustum_size_begin[0] = fog_near_size.x;
 	params.fog_frustum_size_begin[1] = fog_near_size.y;
 
 	params.fog_frustum_size_end[0] = fog_far_size.x;
 	params.fog_frustum_size_end[1] = fog_far_size.y;
+
+	params.fog_frustum_center_begin[0] = fog_near_center.x;
+	params.fog_frustum_center_begin[1] = fog_near_center.y;
+
+	params.fog_frustum_center_end[0] = fog_far_center.x;
+	params.fog_frustum_center_end[1] = fog_far_center.y;
 
 	params.ambient_inject = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_ambient_inject(p_settings.env) * RendererSceneRenderRD::get_singleton()->environment_get_ambient_light_energy(p_settings.env);
 	params.z_far = z_far;
