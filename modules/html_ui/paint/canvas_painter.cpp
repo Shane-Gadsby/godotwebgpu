@@ -4301,6 +4301,94 @@ bool CanvasPainter::_ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const {
 	}
 }
 
+// Everything an op can put on the canvas, padded for what it may reach past its box: what a scissor that is left off (CLIP_IDLE) would
+// have had to cut. False when that cannot be told, which keeps the scissor. _ink_bounds() is not enough: a glyph may stand above its line
+// box (a small line-height), and a blur's tail goes past the radius.
+bool CanvasPainter::_clip_ink(const PaintOp &p_op, Rect2 &r_ink) const {
+	r_ink = Rect2();
+	switch (p_op.type) {
+		case PAINT_SLOT:
+			return true;
+		case PAINT_BOX:
+		case PAINT_GRADIENT:
+		case PAINT_IMAGE: {
+			const Rect2 r = paint_op_bounds(*tree, p_op);
+			r_ink = r.has_area() ? snap_box_rect(r) : Rect2();
+			return true;
+		}
+		case PAINT_SHADOW: {
+			const Shadow &shadow = p_op.x().shadow;
+			if (shadow.color.a <= 0.0f) {
+				return true;
+			}
+			r_ink = snap_box_rect(p_op.shape.rect);
+			if (!shadow.inset) {
+				r_ink = r_ink.grow(MAX(0.0f, shadow.spread) + 1.5f * MAX(shadow.blur, 0.0f) + 1.5f);
+				r_ink.position += Vector2(shadow.offset_x, shadow.offset_y);
+			}
+			return true;
+		}
+		case PAINT_TEXT: {
+			if (p_op.x().stroke_width > 0.0f || p_op.x().fx_count != 0 || p_op.box == INVALID_BOX || (uint32_t)p_op.box >= tree->boxes.size()) {
+				return false;
+			}
+			const Box &box = tree->boxes[p_op.box];
+			if (p_op.text_fragment < 0 || p_op.text_fragment >= box.text_fragments.size()) {
+				return false;
+			}
+			const TextFragment &frag = box.text_fragments[p_op.text_fragment];
+			const ComputedStyle *style = frag.style() ? frag.style() : box.style;
+			if (!style || frag.flow != FRAME_H || frag.ellipsis || frag.combined || !frag.shaped.is_valid() || !style->inherited_text().text_shadow.is_empty() ||
+					style->text_decoration_line != 0 || style->decorations_above.is_valid() || style->text_stroke_width > 0.0f || !style->inherited_ui().godot_outline.is_none() ||
+					style->inherited_text().text_emphasis_shape != 0 || !style->inherited_text().text_emphasis_string.is_empty()) {
+				return false;
+			}
+			const float ascent = TS->shaped_text_get_ascent(frag.shaped);
+			const float descent = TS->shaped_text_get_descent(frag.shaped);
+			Rect2 r = frag.rect.merge(Rect2(frag.rect.position.x, frag.baseline - ascent, frag.rect.size.x, ascent + descent));
+			const float lean = style->font_style == FONT_STYLE_NORMAL ? 0.0f : style->font_size * 0.3f;
+			const float shift = MAX(Math::abs(p_op.x().text_shift.x), Math::abs(p_op.x().text_shift.y));
+			r_ink = r.grow(1.0f + shift);
+			r_ink.position.x -= lean;
+			r_ink.size.x += 2.0f * lean;
+			return true;
+		}
+		default:
+			return false;
+	}
+}
+
+bool CanvasPainter::_clip_holds(const Rect2 &p_clip, const Rect2 &p_ink) {
+	return !p_ink.has_area() || snap_box_rect(p_clip).grow(0.01f).encloses(p_ink);
+}
+
+void CanvasPainter::_set_clip_idle(Node *p_node, bool p_idle) {
+	if (p_node->idle != p_idle) {
+		p_node->idle = p_idle;
+		RenderingServer::get_singleton()->canvas_item_set_clip(p_node->item, !p_idle);
+	}
+}
+
+// The fast path redraws a bucket without looking at the clips around it again: a clip that was left off and no longer holds the bucket's ink
+// is turned on. It stays on until the page is recorded again, which costs a scissor and cuts nothing that should show.
+void CanvasPainter::_keep_idle_clips_around(Node *p_node, int p_ops) {
+	for (Node *n = p_node; n; n = n->parent) {
+		if (n->kind != Node::CLIP || !n->idle) {
+			continue;
+		}
+		for (int i = 0; i < p_ops; i++) {
+			_select_tables(i);
+			Rect2 ink;
+			if (!_clip_ink(_op_at(i), ink) || !_clip_holds(n->clip_rect, ink)) {
+				_set_clip_idle(n, false);
+				n->params = 0; // the next full record applies it again
+				_invalidate_ancestors_and_viewports(n);
+				break;
+			}
+		}
+	}
+}
+
 // True unless the environment variable is set to 0: the A/B switches of the painter's speed-ups (GODOT_HTML_UI_ORDER, GODOT_HTML_UI_SHADOW_RING,
 // GODOT_HTML_UI_COPY_RECT).
 bool CanvasPainter::_env_on(const char *p_name) {
@@ -4680,8 +4768,12 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 			if (p_spec.square) {
 				stats.square_clips++;
 			}
-			// A scissor: the item has no commands of its own, so its clip rectangle is given explicitly.
-			rs->canvas_item_set_clip(p_node->item, true);
+			if (p_spec.idle) {
+				stats.idle_clips++;
+			}
+			// A scissor: the item has no commands of its own, so its clip rectangle is given explicitly. One that would cut nothing is left off.
+			p_node->idle = p_spec.idle;
+			rs->canvas_item_set_clip(p_node->item, !p_spec.idle);
 			_apply_clip(p_node, op);
 			return;
 		}
@@ -4802,6 +4894,7 @@ bool CanvasPainter::_clip_is_scissor(const PaintOp &p_op, bool p_square) const {
 
 // A scissor clip's rectangle changed (and nothing else about it): give the item the new one.
 void CanvasPainter::_apply_clip(Node *p_node, const PaintOp &p_op) {
+	p_node->clip_rect = p_op.shape.rect;
 	RenderingServer::get_singleton()->canvas_item_set_custom_rect(p_node->item, true, p_op.shape.rect);
 	if (record_digest) {
 		p_node->digest = hbytes(0x5C155ULL, &p_op.shape.rect, sizeof(Rect2));
@@ -5681,6 +5774,27 @@ void CanvasPainter::count_groups(int &r_clip_groups, int &r_filter_groups, int &
 	}
 }
 
+void CanvasPainter::count_scissors(int &r_scissors, int &r_idle) const {
+	r_scissors = r_idle = 0;
+	LocalVector<const Node *> todo;
+	if (root) {
+		todo.push_back(root);
+	}
+	while (!todo.is_empty()) {
+		const Node *n = todo[todo.size() - 1];
+		todo.remove_at(todo.size() - 1);
+		if (n->kind == Node::CLIP && !n->is_group && !n->amb) {
+			(n->idle ? r_idle : r_scissors)++;
+		}
+		for (const Node *c : n->children) {
+			todo.push_back(c);
+		}
+		for (const Node *c : n->chain) {
+			todo.push_back(c);
+		}
+	}
+}
+
 // Gives a run's item its material and filter and records the run into it (an item that is new, or one that was cleared).
 void CanvasPainter::_setup_run(Node *p_node, const Spec &p_spec) {
 	RenderingServer *rs = RenderingServer::get_singleton();
@@ -5942,6 +6056,7 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 			if (spec.kind == Node::CLIP && node->params != spec.params) {
 				_select_tables(spec.op_begin);
 				_apply_clip(node, _op_at(spec.op_begin));
+				_set_clip_idle(node, spec.idle);
 				node->params = spec.params;
 				node->key = spec.key;
 			}
@@ -6069,6 +6184,9 @@ void CanvasPainter::_find_square_clips() {
 		Rect2 ink;
 		bool has_ink = false;
 		bool bounded = true;
+		Rect2 clip; // the clip's rectangle
+		Rect2 reach; // _clip_ink() of what is inside
+		bool holds = true; // nothing inside reaches past `clip`
 	};
 	LocalVector<Open> open;
 	auto add = [&](const Rect2 &p_rect) {
@@ -6084,13 +6202,32 @@ void CanvasPainter::_find_square_clips() {
 			o.bounded = false;
 		}
 	};
+	auto reach = [&](const Rect2 &p_ink) {
+		Open &o = open[open.size() - 1];
+		if (p_ink.has_area()) {
+			o.reach = o.reach.has_area() ? o.reach.merge(p_ink) : p_ink;
+			o.holds = o.holds && _clip_holds(o.clip, p_ink);
+		}
+	};
+	auto reach_of = [&](const PaintOp &p_op) {
+		if (!idle_clips || open.is_empty()) {
+			return;
+		}
+		Rect2 ink;
+		if (_clip_ink(p_op, ink)) {
+			reach(ink);
+		} else {
+			open[open.size() - 1].holds = false;
+		}
+	};
 	for (int i = 0; i < n; i++) {
 		const PaintOp &op = _op_at(i);
 		switch (op.type) {
 			case PAINT_PUSH_CLIP: {
 				Open o;
 				o.op = i;
-				o.bounded = op.shape.is_rounded() && !op.force_mask && op.x().polygon_index < 0;
+				o.bounded = !op.force_mask && op.x().polygon_index < 0;
+				o.clip = op.shape.rect;
 				open.push_back(o);
 			} break;
 			case PAINT_POP_CLIP: {
@@ -6101,7 +6238,7 @@ void CanvasPainter::_find_square_clips() {
 				open.resize(open.size() - 1);
 				const PaintOp &push = _op_at(o.op);
 				const Rect2 rect = push.shape.rect;
-				bool square = o.bounded;
+				bool square = o.bounded && push.shape.is_rounded();
 				if (square && o.has_ink) {
 					const Rect2 ink = o.ink.intersection(rect);
 					const Vector2 *r = push.shape.radii; // top left, top right, bottom right, bottom left
@@ -6115,10 +6252,13 @@ void CanvasPainter::_find_square_clips() {
 						square = !(r[c].x > 0.0f && r[c].y > 0.0f && ink.size.x > 0.0f && ink.size.y > 0.0f && ink.intersects(corners[c]));
 					}
 				}
-				square_clips[o.op] = square ? 1 : 0;
+				const bool idle = idle_clips && o.bounded && o.holds && (square || !push.shape.is_rounded());
+				square_clips[o.op] = (square ? CLIP_SQUARE : 0) | (idle ? CLIP_IDLE : 0);
 				if (!open.is_empty()) {
 					open[open.size() - 1].bounded = open[open.size() - 1].bounded && o.bounded;
 					add(o.has_ink ? o.ink.intersection(rect) : Rect2());
+					// What shows of the inside stays in this clip's rectangle, whether this scissor is left off or not.
+					reach(o.reach.intersection(snap_box_rect(rect)));
 				}
 			} break;
 			case PAINT_PUSH_LAYER:
@@ -6152,8 +6292,10 @@ void CanvasPainter::_find_square_clips() {
 				if (!ok) {
 					unbounded();
 				}
+				reach_of(op);
 			} break;
 			default:
+				reach_of(op);
 				add(paint_op_bounds(*tree, op));
 				break;
 		}
@@ -6288,7 +6430,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				Spec group;
 				group.kind = op.type == PAINT_PUSH_CLIP ? Node::CLIP : (op.x().viewport_index >= 0 ? Node::VIEWPORT : Node::LAYER);
 				group.key = hmix(_hash_op(op), (uint64_t)group.kind);
-				if (op.type == PAINT_PUSH_CLIP && square_clips[i]) {
+				if (op.type == PAINT_PUSH_CLIP && (square_clips[i] & CLIP_SQUARE)) {
 					group.square = true;
 					group.key = hmix(group.key, 0x5C1A5ULL);
 				}
@@ -6298,6 +6440,10 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 					// as a layer's transform is (_apply_clip()).
 					group.loose = hmix(hmix(0x5C155D0ULL, (uint64_t)group.kind), group.square ? 0x5C1A5ULL : 0);
 					group.params = hbytes(0x5C155ULL, &op.shape.rect, sizeof(Rect2));
+					group.idle = (square_clips[i] & CLIP_IDLE) != 0;
+					if (group.idle) {
+						group.params = hmix(group.params, 0x1D1EULL);
+					}
 				}
 				if (op.type == PAINT_PUSH_LAYER) {
 					group.params = _layer_params(op);
@@ -7092,7 +7238,7 @@ bool CanvasPainter::_specs_clip_lead(SpecsFold &s, int &i, const ChunkOpRef &ref
 		if (lead >= 0 && (lead == 0 || _ops_range_is_bucketable(c, 0, lead, s.layers_open, c_nearest, c_fill, c_simple)) && (body_begin >= body_end || _ops_range_is_bucketable(c, body_begin, body_end, s.layers_open, b_nearest, b_fill, b_simple))) {
 			const PaintOp &push = c->ops[lead];
 			const bool rounded = push.shape.is_rounded();
-			if (_clip_is_scissor(push, square_clips[i + lead] != 0)) {
+			if (_clip_is_scissor(push, (square_clips[i + lead] & CLIP_SQUARE) != 0)) {
 				ChunkClip clip;
 				clip.chunk = c->box;
 				clip.rounded = rounded;
@@ -7143,13 +7289,17 @@ void CanvasPainter::_specs_plain_op(SpecsFold &s, int i, const DisplayList &p_li
 			Spec group;
 			group.kind = op.type == PAINT_PUSH_CLIP ? Node::CLIP : (op.x().viewport_index >= 0 ? Node::VIEWPORT : Node::LAYER);
 			group.key = hmix(_hash_op(op), (uint64_t)group.kind);
-			if (op.type == PAINT_PUSH_CLIP && square_clips[i]) {
+			if (op.type == PAINT_PUSH_CLIP && (square_clips[i] & CLIP_SQUARE)) {
 				group.square = true;
 				group.key = hmix(group.key, 0x5C1A5ULL);
 			}
 			if (op.type == PAINT_PUSH_CLIP && _clip_is_scissor(op, group.square)) {
 				group.loose = hmix(hmix(0x5C155D0ULL, (uint64_t)group.kind), group.square ? 0x5C1A5ULL : 0);
 				group.params = hbytes(0x5C155ULL, &op.shape.rect, sizeof(Rect2));
+				group.idle = (square_clips[i] & CLIP_IDLE) != 0;
+				if (group.idle) {
+					group.params = hmix(group.params, 0x1D1EULL);
+				}
 			}
 			if (op.type == PAINT_PUSH_LAYER) {
 				group.params = _layer_params(op);
@@ -7465,7 +7615,7 @@ bool CanvasPainter::_update_chunk_clip(ChunkClip &r_clip, const DisplayList &p_l
 			}
 		}
 		_find_square_clips();
-		if (!square_clips[lead]) {
+		if (!(square_clips[lead] & CLIP_SQUARE)) {
 			return false;
 		}
 	}
@@ -7477,7 +7627,9 @@ bool CanvasPainter::_update_chunk_clip(ChunkClip &r_clip, const DisplayList &p_l
 		key = hmix(key, 0x5C1A5ULL);
 	}
 	if (key != r_clip.node->key) {
-		if (params != r_clip.node->params) {
+		if (push.shape.rect != r_clip.node->clip_rect) {
+			// What is inside was looked at against the old rectangle: a clip that was left off is turned on.
+			_set_clip_idle(r_clip.node, false);
 			_apply_clip(r_clip.node, push);
 			r_clip.node->params = params;
 		}
@@ -7635,6 +7787,7 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 			key = hmix(key, cmd_h);
 		}
 	}
+	_keep_idle_clips_around(r_bucket.run_node, n);
 	if (run_hoists != r_bucket.has_interiors) {
 		return false; // interior companion node must be added or removed via reconcile
 	}

@@ -2851,4 +2851,77 @@ TEST_CASE("[HtmlUI][Paint][Chunks] random paint edits and scrolls of a plain blo
 	CHECK_MESSAGE(digest_fail[0] <= digest_fail[1], "the painter's digest differs from a fresh replay no more often than on the old rule: ", digest_fail[0], " against ", digest_fail[1]);
 }
 
+// A scissor that cuts nothing is left off (task 933): the clip's item stays, without clipping. Turning GODOT_HTML_UI_IDLE_CLIP off makes
+// every case but the ones that keep their scissor fail.
+static Dictionary clip_stats(const String &p_html) {
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(400, 600));
+	view->load_html_string(p_html);
+	view->update_now();
+	const Dictionary stats = view->get_paint_stats();
+	memdelete(view);
+	return stats;
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] an overflow: hidden box whose content fits has no scissor") {
+	const String css = "<style>body{margin:0}div{font-size:16px}.c{width:120px;height:40px;overflow:hidden;background:#123;padding:8px;margin:4px}</style>";
+	String cards;
+	for (int i = 0; i < 6; i++) {
+		cards += "<div class='c'><div style='height:12px;background:#456'></div>Card</div>";
+	}
+	Dictionary st = clip_stats(css + cards);
+	CHECK(int(st["idle_scissor_clips"]) == 6);
+	CHECK(int(st["scissor_clips"]) == 0);
+
+	// Each of these puts something past the box (or cannot be told not to): the scissor stays.
+	const char *keeps[] = {
+		"<div style='height:80px;background:#456'></div>", // taller than the box
+		"<div style='width:200px;height:4px;background:#456'></div>", // wider
+		"<div style='margin-left:-20px;width:20px;height:4px;background:#456'></div>", // to the left
+		"<div style='height:8px;box-shadow:0 0 12px #000'></div>", // a shadow
+		"<div style='height:8px;background:#456;transform:translateX(200px)'></div>", // a transform
+		"<div style='font-size:60px;line-height:4px'>Tall</div>", // glyphs above and below a short line box
+		"<span style='text-shadow:30px 30px #000'>x</span>", // a text shadow
+		"<div style='position:relative;left:150px;height:4px;background:#456'></div>", // moved out
+	};
+	for (const char *inside : keeps) {
+		st = clip_stats(css + "<div class='c'>" + inside + "</div>");
+		CHECK_MESSAGE(int(st["scissor_clips"]) == 1, String(inside));
+		CHECK_MESSAGE(int(st["idle_scissor_clips"]) == 0, String(inside));
+	}
+	// Nested: the outer one holds what the inner one shows.
+	st = clip_stats(css + "<div class='c'><div style='overflow:hidden;height:20px'><div style='height:80px;background:#456'></div></div></div>");
+	CHECK(int(st["scissor_clips"]) == 1);
+	CHECK(int(st["idle_scissor_clips"]) == 1);
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] a scissor left off comes back when its content grows past it") {
+	const String html = "<style>body{margin:0}.c{width:120px;height:40px;overflow:hidden;background:#123;padding:4px}</style>"
+						"<div class='c'><div id='a' style='width:40px;height:12px;background:#456'></div><div style='width:40px;height:8px;background:#789'></div></div>"
+						"<div class='c' id='box'><div style='width:40px;height:30px;background:#456'></div></div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(300, 200));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->update_now();
+	CHECK(int(view->get_paint_stats()["idle_scissor_clips"]) == 2);
+
+	view->get_element_by_id("a")->set_style("width", "300px");
+	view->update_now();
+	CHECK(int(view->get_paint_stats()["scissor_clips"]) == 1);
+	CHECK(int(view->get_paint_stats()["idle_scissor_clips"]) == 1);
+	check_painter_equiv(view, "content past an idle clip");
+
+	// The box itself shrinks over what is inside it.
+	view->get_element_by_id("box")->set_style("height", "10px");
+	view->update_now();
+	CHECK(int(view->get_paint_stats()["scissor_clips"]) == 2);
+	CHECK(int(view->get_paint_stats()["idle_scissor_clips"]) == 0);
+	check_painter_equiv(view, "idle clip shrunk");
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIPaintChunks

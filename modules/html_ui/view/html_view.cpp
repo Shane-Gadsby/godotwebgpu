@@ -922,6 +922,10 @@ Dictionary HtmlView::get_paint_stats() const {
 	d["updates"] = (int64_t)update_serial;
 	int clip_groups = 0, layer_groups = 0, other_groups = 0, layer_viewports = 0, shader_clips = 0, folded_filters = 0;
 	painter.count_groups(clip_groups, layer_groups, other_groups, layer_viewports, shader_clips, folded_filters);
+	int scissor_clips = 0, idle_scissor_clips = 0;
+	painter.count_scissors(scissor_clips, idle_scissor_clips);
+	d["scissor_clips"] = scissor_clips;
+	d["idle_scissor_clips"] = idle_scissor_clips;
 	d["clip_groups"] = clip_groups;
 	d["layer_groups"] = layer_groups;
 	d["opacity_groups"] = other_groups;
