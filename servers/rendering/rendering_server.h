@@ -1160,6 +1160,8 @@ public:
 	// draw(), but only if the picture can differ from the last one drawn (rendering/gl_compatibility/skip_unchanged_frames).
 	// Returns whether it drew. frame_pre_draw is emitted either way, so what its listeners change is drawn.
 	virtual bool draw_if_changed(bool p_swap_buffers, double p_frame_step) = 0;
+	// For a main loop iteration that drew nothing: submit what a pending asynchronous readback needs to arrive.
+	virtual void collect_readbacks() = 0;
 	virtual void init();
 	virtual void finish() = 0;
 	virtual void tick() = 0;

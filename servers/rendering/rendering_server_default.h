@@ -78,6 +78,8 @@ class RenderingServerDefault : public RenderingServer {
 		Callable callback;
 	};
 	LocalVector<TextureReadback> texture_readbacks;
+	// Its size, for collect_readbacks() on the main thread.
+	SafeNumeric<uint32_t> texture_readbacks_queued;
 	void _texture_2d_get_async(RID p_texture, const Callable &p_callback);
 	void _process_texture_readbacks();
 
@@ -109,6 +111,7 @@ class RenderingServerDefault : public RenderingServer {
 	void _draw(bool p_swap_buffers, double frame_step);
 	void _push_draw(bool p_swap_buffers, double p_frame_step);
 	void _advance_time(double p_frame_step);
+	void _collect_readbacks();
 	bool _must_draw() const;
 	void _tick();
 	void _pre_draw(bool p_will_draw);
@@ -1436,6 +1439,7 @@ public:
 	virtual void sync_previous_draw() override;
 	virtual bool has_changed() const override;
 	virtual bool draw_if_changed(bool p_present, double p_frame_step) override;
+	virtual void collect_readbacks() override;
 	virtual void init() override;
 	virtual void finish() override;
 	virtual void tick() override;
