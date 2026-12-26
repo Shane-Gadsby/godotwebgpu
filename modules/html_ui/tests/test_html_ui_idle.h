@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/config/project_settings.h"
+#include "scene/gui/control.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/resources/canvas_item_material.h"
@@ -143,6 +145,195 @@ TEST_CASE("[SceneTree][HtmlUI][Idle] an idle view looks for a scroll-driven anim
 	const uint64_t looked = HtmlUI::FixedWork::timeline_checks;
 	CHECK(worked_in(view, 20) == 0);
 	CHECK(HtmlUI::FixedWork::timeline_checks == looked);
+	memdelete(view);
+}
+
+// Task 1004: a view with nothing to do for a few frames leaves the process list; one sweep after each frame's processing asks every such
+// view what _needs_frame() asks, and runs the frame of one that has something to do.
+
+static bool sleeping(const HtmlView *p_view) {
+	return !p_view->is_processing_internal();
+}
+
+static HtmlView *make_sleeper(const String &p_html) {
+	HtmlView *view = make_view(p_html);
+	frames(20);
+	return view;
+}
+
+// After a change to a sleeping view: the frame that follows runs it, and it goes to sleep again once it has nothing to do.
+static void check_woken_and_back(HtmlView *p_view) {
+	CHECK(worked_in(p_view, 1) == 1);
+	frames(20);
+	CHECK(sleeping(p_view));
+	CHECK(worked_in(p_view, 30) == 0);
+}
+
+TEST_CASE("[HtmlUI][Idle][SceneTree] two hundred idle views leave the process list (task 1004)") {
+	LocalVector<HtmlView *> views;
+	for (int i = 0; i < 200; i++) {
+		views.push_back(make_view("<div id=\"a\">one</div>"));
+	}
+	frames(20);
+	int processed = 0;
+	uint64_t worked = 0;
+	for (HtmlView *view : views) {
+		processed += sleeping(view) ? 0 : 1;
+		worked += view->get_frames_worked_for_test();
+	}
+	CHECK(processed == 0);
+	frames(10);
+	uint64_t after = 0;
+	for (HtmlView *view : views) {
+		after += view->get_frames_worked_for_test();
+	}
+	CHECK(after == worked);
+	for (HtmlView *view : views) {
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][Idle][SceneTree] each source of change reaches a view that sleeps, in the next frame (task 1004)") {
+	HtmlView *view = make_sleeper("<style>#a:hover { color: red } div { width: 20px; height: 20px }</style><div id=\"a\">one</div>");
+	REQUIRE(sleeping(view));
+
+	// The document.
+	view->get_element_by_id("a")->set_text_content("two");
+	check_woken_and_back(view);
+	view->get_element_by_id("a")->set_style("width", "40px");
+	check_woken_and_back(view);
+	CHECK(view->get_element_by_id("a")->get_bounding_rect().size.x == doctest::Approx(40.0f));
+	view->add_stylesheet_string("div { height: 30px }");
+	check_woken_and_back(view);
+	CHECK(view->get_element_by_id("a")->get_bounding_rect().size.y == doctest::Approx(30.0f));
+
+	// Canvas state: no notification at all.
+	Ref<CanvasItemMaterial> material;
+	material.instantiate();
+	view->set_material(material);
+	check_woken_and_back(view);
+	view->set_light_mask(2);
+	frames(1);
+	CHECK(sleeping(view)); // the painter is told by the sweep itself: nothing is drawn again
+
+	// Size, theme variant, translation and DPI.
+	view->set_size(Size2(300, 120));
+	check_woken_and_back(view);
+	view->notification(Control::NOTIFICATION_WM_DPI_CHANGE);
+	check_woken_and_back(view);
+	view->notification(Node::NOTIFICATION_TRANSLATION_CHANGED);
+	check_woken_and_back(view);
+
+	// Hidden and shown.
+	view->hide();
+	frames(20);
+	view->get_element_by_id("a")->set_text_content("three");
+	CHECK(worked_in(view, 5) == 0);
+	view->show();
+	check_woken_and_back(view);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Idle][SceneTree] a material inherited from the parent reaches a view that sleeps (task 1004)") {
+	Control *parent = memnew(Control);
+	SceneTree::get_singleton()->get_root()->add_child(parent);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(200, 100));
+	view->set_use_parent_material(true);
+	parent->add_child(view);
+	view->load_html_string("<div>one</div>");
+	frames(20);
+	REQUIRE(sleeping(view));
+	Ref<CanvasItemMaterial> material;
+	material.instantiate();
+	parent->set_material(material); // nothing tells the view
+	check_woken_and_back(view);
+	memdelete(parent);
+}
+
+TEST_CASE("[HtmlUI][Idle][SceneTree] clocks, focus and model changes wake a view that sleeps, and keep it awake only while they last (task 1004)") {
+	HtmlView *view = make_sleeper("<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } } #a.go { animation: k 0.2s }</style><div id=\"a\">a</div><input id=\"f\">");
+	view->get_element_by_id("a")->set_attribute("class", "go");
+	CHECK(worked_in(view, 10) == 10);
+	frames(30);
+	CHECK(sleeping(view));
+
+	view->get_element_by_id("f")->focus();
+	CHECK(worked_in(view, 30) == 30);
+	CHECK_FALSE(sleeping(view));
+	view->get_element_by_id("f")->blur();
+	view->release_focus();
+	frames(20);
+	CHECK(sleeping(view));
+	memdelete(view);
+
+	Dictionary model;
+	model["n"] = 1;
+	// (A debug build samples the bindings for changes nobody announced, which keeps a view with bindings working: off here.)
+	const Variant warned = ProjectSettings::get_singleton()->get_setting("html_ui/debug/warn_unnotified_changes", true);
+	ProjectSettings::get_singleton()->set_setting("html_ui/debug/warn_unnotified_changes", false);
+	view = memnew(HtmlView);
+	view->set_size(Size2(200, 100));
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	view->load_html_string("<div id=\"a\">{{ n }}</div>");
+	view->set_model(model);
+	frames(20);
+	ProjectSettings::get_singleton()->set_setting("html_ui/debug/warn_unnotified_changes", warned);
+	REQUIRE(sleeping(view));
+	model["n"] = 2;
+	view->notify_changed("n");
+	frames(1);
+	CHECK(view->get_element_by_id("a")->get_text_content() == "2");
+
+	view->set_bind_poll(true); // asked of the view while it sleeps
+	frames(20);
+	CHECK_FALSE(sleeping(view));
+	model["n"] = 3;
+	frames(2);
+	CHECK(view->get_element_by_id("a")->get_text_content() == "3");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Idle][SceneTree] what a timer changes on a view that sleeps is drawn in the same frame (task 1004)") {
+	HtmlView *view = make_sleeper("<div id=\"a\">one</div>");
+	const uint64_t worked = view->get_frames_worked_for_test();
+	Ref<SceneTreeTimer> timer = SceneTree::get_singleton()->create_timer(0.02);
+	timer->connect("timeout", callable_mp(view, &HtmlView::add_stylesheet_string).bind("div { height: 30px }"));
+	frames(1); // 0.016: not yet
+	CHECK(view->get_frames_worked_for_test() == worked);
+	frames(1); // the timer fires after the nodes have processed; the sweep comes after it
+	CHECK(view->get_frames_worked_for_test() == worked + 1);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Idle][SceneTree] a sleeping view that is paused, removed or freed, and the setting that keeps views awake (task 1004)") {
+	HtmlView *view = make_sleeper("<div id=\"a\">one</div>");
+	view->set_process_mode(Node::PROCESS_MODE_DISABLED);
+	view->get_element_by_id("a")->set_text_content("two");
+	CHECK(worked_in(view, 5) == 0);
+	view->set_process_mode(Node::PROCESS_MODE_INHERIT);
+	CHECK(worked_in(view, 1) == 1);
+
+	frames(20);
+	SceneTree::get_singleton()->get_root()->remove_child(view);
+	view->get_element_by_id("a")->set_text_content("three");
+	CHECK(worked_in(view, 5) == 0);
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	CHECK(worked_in(view, 1) == 1);
+
+	// Two that sleep, one freed while asleep.
+	HtmlView *other = make_sleeper("<div>x</div>");
+	frames(20);
+	memdelete(view);
+	other->set_size(Size2(100, 50));
+	CHECK(worked_in(other, 1) == 1);
+	memdelete(other);
+
+	ProjectSettings::get_singleton()->set_setting("html_ui/performance/idle_views_sleep", false);
+	view = make_sleeper("<div>one</div>");
+	CHECK_FALSE(sleeping(view));
+	CHECK(worked_in(view, 30) == 0); // awake, and still with nothing to do
+	ProjectSettings::get_singleton()->set_setting("html_ui/performance/idle_views_sleep", true);
 	memdelete(view);
 }
 

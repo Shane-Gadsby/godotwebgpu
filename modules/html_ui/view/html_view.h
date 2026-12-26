@@ -1003,6 +1003,18 @@ private:
 	static void _refresh_images_once();
 	void _skip_frame(double p_delta);
 	uint64_t frames_worked = 0; // frames the view ran in the tree (tests: an idle view adds none)
+	// Task 1004: a view that had nothing to do for a few frames leaves the process list. One sweep after each frame's processing asks
+	// every such view what it asked itself (_needs_frame(), _sync_canvas_item_state()) and runs the frame of one that has something to
+	// do, in the same frame, so nothing has to remember to wake a view.
+	static constexpr int FRAMES_BEFORE_SLEEP = 8; // (a view that changes every frame or nearly stays on the list, which is not re-sorted)
+	static LocalVector<HtmlView *> sleepers;
+	int sleep_index = -1; // this view's place in sleepers, -1 while it is not there
+	uint8_t idle_frames = 0;
+	void _process_tick(); // what NOTIFICATION_INTERNAL_PROCESS does
+	double _frame_delta() const;
+	void _sleep();
+	void _leave_sleepers();
+	void _rouse(); // back on the process list; still swept until it has run its frame
 	void _apply_scroll_offsets();
 	// Scroll anchoring and -godot-scroll-follow (view/html_view_scroll_keep.cpp, task 638).
 	void _scroll_keep_arm(); // before a layout: the box each scrolled container keeps still
@@ -1224,6 +1236,8 @@ public:
 	bool release_to_pool(int p_max_idle = 16);
 	String get_pool_refusal() const { return _pool_refusal(); }
 	static int get_pool_idle_count(const String &p_path);
+	// The one look a frame at every view that sleeps (registered as a SceneTree idle callback).
+	static void _sweep_sleepers();
 	static void clear_pool();
 	// (tests) a reset step left out, to show a test fails without it: a bit of PoolStep (html_view_pool_members.inc).
 	static inline uint32_t pool_skip_for_test = 0;

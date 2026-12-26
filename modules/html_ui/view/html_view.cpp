@@ -725,6 +725,7 @@ static bool env_equal(const MediaEnvironment &a, const MediaEnvironment &b) {
 void HtmlView::queue_update() {
 	queued_by_dom_only = false;
 	update_queued = true; // (what is under the pointer is where the last update left it until the next one: the hit memo stays)
+	_rouse();
 }
 
 void HtmlView::note_node_changed(NodeId p_node) {
@@ -767,6 +768,7 @@ void HtmlView::queue_update_for_dom() {
 		update_queued = true;
 		queued_by_dom_only = true;
 	}
+	_rouse();
 }
 
 // The text that uses one of these families (lower case) is measured and drawn again: its elements are marked for layout and paint,
@@ -1621,6 +1623,106 @@ void HtmlView::_skip_frame(double p_delta) {
 	scroller.idle(p_delta);
 }
 
+LocalVector<HtmlView *> HtmlView::sleepers;
+
+double HtmlView::_frame_delta() const {
+	// A hit-stop freezes the game, not its UI.
+	const double hit_stop = Engine::get_singleton()->get_hit_stop_time_scale();
+	return likely(hit_stop == 1.0) ? get_process_delta_time() : Engine::get_singleton()->get_process_step() * Engine::get_singleton()->get_time_scale();
+}
+
+void HtmlView::_process_tick() {
+	_leave_sleepers();
+	_sync_canvas_item_state();
+	// The display's answers have no notification for some settings (high contrast): the first view to tick asks, every
+	// view sees the serial move when an answer did.
+	SystemEnvironment::tick(Engine::get_singleton()->get_process_frames());
+	if (system_env_serial != SystemEnvironment::get_serial() && env_valid) {
+		queue_update();
+	}
+	if (manual_clock) {
+		media.poll();
+		return;
+	}
+	const double delta = _frame_delta();
+	_refresh_images_once();
+	if (_needs_frame()) {
+		idle_frames = 0;
+		frames_worked++;
+		media.poll();
+		_frame(delta);
+		return;
+	}
+	_skip_frame(delta);
+	if (idle_frames < FRAMES_BEFORE_SLEEP) {
+		idle_frames++;
+	} else {
+		_sleep();
+	}
+}
+
+void HtmlView::_sleep() {
+	// Only on the main thread (a view in a thread group of its own is processed as before), and unless the project turned it off.
+	if (sleep_index >= 0 || !is_inside_tree() || !Thread::is_main_thread() || !bool(GLOBAL_GET_CACHED(bool, "html_ui/performance/idle_views_sleep"))) {
+		return;
+	}
+	sleep_index = sleepers.size();
+	sleepers.push_back(this);
+	set_process_internal(false);
+}
+
+void HtmlView::_leave_sleepers() {
+	if (sleep_index < 0) {
+		return;
+	}
+	HtmlView *last = sleepers[sleepers.size() - 1];
+	sleepers[sleep_index] = last;
+	last->sleep_index = sleep_index;
+	sleepers.resize(sleepers.size() - 1);
+	sleep_index = -1;
+}
+
+void HtmlView::_rouse() {
+	if (sleep_index >= 0 && !is_processing_internal() && Thread::is_main_thread()) {
+		set_process_internal(true);
+	}
+}
+
+// Runs after the nodes have processed, the timers and the tweens (an idle callback of the SceneTree).
+void HtmlView::_sweep_sleepers() {
+	if (sleepers.is_empty() || Engine::get_singleton()->is_in_physics_frame()) {
+		return;
+	}
+	SystemEnvironment::tick(Engine::get_singleton()->get_process_frames());
+	_refresh_images_once();
+	// First only reading (a frame runs the page's handlers, which may free or add views): backwards, since a view that asks for an
+	// update on the way only goes back on the process list and stays here.
+	LocalVector<ObjectID> due;
+	double delta = -1.0;
+	for (int i = (int)sleepers.size() - 1; i >= 0; i--) {
+		HtmlView *view = sleepers[i];
+		if (!view->can_process()) {
+			continue; // paused: it looks again when the tree processes it again
+		}
+		view->_sync_canvas_item_state();
+		if (view->_needs_frame()) {
+			due.push_back(view->get_instance_id());
+		} else {
+			if (delta < 0.0) {
+				delta = view->_frame_delta(); // (the same for every view)
+			}
+			view->_skip_frame(delta);
+		}
+	}
+	for (const ObjectID &id : due) {
+		HtmlView *view = ObjectDB::get_instance<HtmlView>(id);
+		if (view && view->sleep_index >= 0 && view->is_inside_tree()) {
+			view->set_process_internal(true);
+			view->_process_tick();
+		}
+	}
+}
+
 void HtmlView::_frame(double p_delta) {
 	_hit_changed(); // (animations, scrolling and transforms move content between frames)
 	ui_sound.clock += p_delta;
@@ -2284,6 +2386,8 @@ void HtmlView::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
+			_leave_sleepers();
+			idle_frames = 0;
 			if (rare.is_made()) {
 				rare->touch_selection.exit_tree(*this);
 			}
@@ -2352,28 +2456,7 @@ void HtmlView::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_INTERNAL_PROCESS: {
-			_sync_canvas_item_state();
-			// The display's answers have no notification for some settings (high contrast): the first view to tick asks, every
-			// view sees the serial move when an answer did.
-			SystemEnvironment::tick(Engine::get_singleton()->get_process_frames());
-			if (system_env_serial != SystemEnvironment::get_serial() && env_valid) {
-				queue_update();
-			}
-			if (!manual_clock) {
-				// A hit-stop freezes the game, not its UI.
-				const double hit_stop = Engine::get_singleton()->get_hit_stop_time_scale();
-				const double delta = likely(hit_stop == 1.0) ? get_process_delta_time() : Engine::get_singleton()->get_process_step() * Engine::get_singleton()->get_time_scale();
-				_refresh_images_once();
-				if (_needs_frame()) {
-					frames_worked++;
-					media.poll();
-					_frame(delta);
-				} else {
-					_skip_frame(delta);
-				}
-			} else {
-				media.poll();
-			}
+			_process_tick();
 		} break;
 		case NOTIFICATION_FOCUS_ENTER: {
 			if (_alive(remembered_focus) && !_alive(focused) && !view_inert) {
