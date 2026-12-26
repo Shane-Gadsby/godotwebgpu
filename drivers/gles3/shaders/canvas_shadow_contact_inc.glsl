@@ -2,27 +2,18 @@
 // Compatibility port of servers/rendering/renderer_rd/shaders/canvas_shadow_contact_inc.glsl (read it for how it works). OpenGL ES 3.0
 // has no textureGather, so every read of 2 texels is 2 reads.
 //
-// Needs light_array, shadow_atlas_texture and SHADOW_DEPTH().
+// Needs light_array, shadow_atlas_texture, SHADOW_DEPTH() and shadow_test().
 
-// The two depths of the texels left and right of (texel aligned) position p.
+// The two depths shadow_test() reads at (u, row) p: the texel left of p's and p's own.
 vec2 contact_shadow_depths(vec2 p) {
-	float texel = 1.0 / float(textureSize(shadow_atlas_texture, 0).x);
-	float u = floor(p.x / texel) * texel + 0.5 * texel;
-	return vec2(SHADOW_DEPTH(vec2(u, p.y)), SHADOW_DEPTH(vec2(u + texel, p.y)));
-}
-
-// The shadow test at p (u, row, normalized depth), bilinear between the two nearest texels like the Forward+ one.
-float contact_test(vec4 p) {
-	float texel = 1.0 / float(textureSize(shadow_atlas_texture, 0).x);
-	float t = p.x / texel - 0.5;
-	float i = floor(t);
-	float u = (i + 0.5) * texel;
-	return mix(step(SHADOW_DEPTH(vec2(u, p.y)), p.z), step(SHADOW_DEPTH(vec2(u + texel, p.y)), p.z), t - i);
+	float width = float(textureSize(shadow_atlas_texture, 0).x);
+	float i = floor(p.x * width);
+	return vec2(SHADOW_DEPTH(vec2((i - 0.5) / width, p.y)), SHADOW_DEPTH(vec2((i + 0.5) / width, p.y)));
 }
 
 #define CONTACT_UV_TYPE vec3
 #define CONTACT_LIGHT light_array[p_light]
-#define CONTACT_TEST(m_uv) contact_test(m_uv)
+#define CONTACT_TEST(m_uv) shadow_test((m_uv).xyz)
 #define CONTACT_PARAMS \
 	vec2 source = unpackHalf2x16(floatBitsToUint(light_array[p_light].shadow_pixel_size)); \
 	float texel = 1.0 / float(textureSize(shadow_atlas_texture, 0).x);
