@@ -1059,7 +1059,7 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 
 		int polygon_data_f = -1;
 		int polygon_data_u = -1;
-		if (state.canvas_instance_batches[i].command_type == Item::Command::TYPE_POLYGON) {
+		if (specialization & CanvasShaderGLES3::USE_POLYGON_UNIFORMS) { // Polygons and meshes.
 			polygon_data_f = material_storage->shaders.canvas_shader.version_get_uniform(CanvasShaderGLES3::POLYGON_DATA_F, shader_version, variant, specialization);
 			polygon_data_u = material_storage->shaders.canvas_shader.version_get_uniform(CanvasShaderGLES3::POLYGON_DATA_U, shader_version, variant, specialization);
 		}
@@ -1072,6 +1072,7 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 	state.current_batch_index = 0;
 	state.canvas_instance_batches.clear();
 	state.polygon_draw_data.clear();
+	state.mesh_draw_data.clear();
 	state.last_item_index += index;
 }
 
@@ -1163,7 +1164,9 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 		state.instance_data_array[r_index].flags = base_flags;
 		state.instance_data_array[r_index].instance_uniforms_ofs = p_item->instance_allocated_shader_uniforms_offset;
 
-		Color blend_color = base_color;
+		// Only LCD text blends with a constant colour. Every other command keeps it white, so that items which differ only
+		// in modulation, which is per instance, share a batch.
+		Color blend_color = Color(1, 1, 1, 1);
 		GLES3::CanvasShaderData::BlendMode blend_mode = p_blend_mode;
 		RSE::CanvasItemTextureRepeat texture_repeat = base_texture_repeat;
 		if (c->type == Item::Command::TYPE_RECT) {
@@ -1448,6 +1451,8 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 				state.canvas_instance_batches[state.current_batch_index].texture_prepared = false; // The flags it set are gone.
 				if (c->type == Item::Command::TYPE_MESH) {
 					const Item::CommandMesh *m = static_cast<const Item::CommandMesh *>(c);
+					// One instance: its draw data goes in the polygons' two uniform arrays, not eight attributes (task 951).
+					state.canvas_instance_batches[state.current_batch_index].specialization |= CanvasShaderGLES3::USE_POLYGON_UNIFORMS;
 					state.canvas_instance_batches[state.current_batch_index].tex = m->texture;
 					_update_transform_2d_to_mat2x3(base_transform * draw_transform * m->transform, state.instance_data_array[r_index].world);
 					modulate = m->modulate;
@@ -1509,6 +1514,10 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 					state.instance_data_array[r_index].src_rect[j] = 0;
 					state.instance_data_array[r_index].dst_rect[j] = 0;
 					state.instance_data_array[r_index].ninepatch_margins[j] = 0;
+				}
+				if (c->type == Item::Command::TYPE_MESH) {
+					state.canvas_instance_batches[state.current_batch_index].polygon_data_index = state.mesh_draw_data.size();
+					state.mesh_draw_data.push_back(state.instance_data_array[r_index]);
 				}
 				_add_to_batch(r_index, r_batch_broken);
 			} break;
@@ -1781,6 +1790,14 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 
 			ERR_FAIL_COND(mesh.is_null());
 
+			// A mesh of its own (not a multimesh or particles) reads its draw data from uniforms, set once for its surfaces.
+			const bool uniform_draw_data = state.canvas_instance_batches[p_index].command_type == Item::Command::TYPE_MESH;
+			if (uniform_draw_data) {
+				const InstanceData &draw_data = state.mesh_draw_data[state.canvas_instance_batches[p_index].polygon_data_index];
+				glUniform4fv(p_polygon_data_f, 3, draw_data.world);
+				glUniform4uiv(p_polygon_data_u, 2, reinterpret_cast<const GLuint *>(&draw_data.flags) - 2);
+			}
+
 			uint32_t surf_count = mesh_storage->mesh_get_surface_count(mesh);
 
 			for (uint32_t j = 0; j < surf_count; j++) {
@@ -1803,11 +1820,13 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 				index_array_gl = mesh_storage->mesh_surface_get_index_buffer(surface, 0);
 				bool use_index_buffer = false;
 				glBindVertexArray(vertex_array_gl);
-				glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index]);
+				if (!uniform_draw_data) {
+					glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index]);
 
-				uint32_t range_start = state.canvas_instance_batches[p_index].start * sizeof(InstanceData);
-				_enable_instance_attributes(instance_count);
-				_set_instance_attribute_pointers(range_start, false);
+					uint32_t range_start = state.canvas_instance_batches[p_index].start * sizeof(InstanceData);
+					_enable_instance_attributes(instance_count);
+					_set_instance_attribute_pointers(range_start, false);
+				}
 
 				if (index_array_gl != 0) {
 					glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, index_array_gl);
@@ -1850,9 +1869,14 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 				} else {
 					glDrawArraysInstanced(primitive_gl, 0, vertex_count, instance_count);
 				}
-				glBindBuffer(GL_ARRAY_BUFFER, 0);
+				if (!uniform_draw_data) {
+					glBindBuffer(GL_ARRAY_BUFFER, 0);
+				}
 				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 				if (use_instancing) {
+					// The transforms too: the vertex array is shared with draws of the same mesh that are not instanced.
+					glDisableVertexAttribArray(1);
+					glDisableVertexAttribArray(2);
 					glDisableVertexAttribArray(5);
 					glDisableVertexAttribArray(8);
 					glDisableVertexAttribArray(9);

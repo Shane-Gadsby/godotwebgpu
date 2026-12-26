@@ -2044,6 +2044,7 @@ RID RendererCanvasRenderRD::occluder_polygon_create() {
 	occluder.line_point_count = 0;
 	occluder.sdf_point_count = 0;
 	occluder.sdf_index_count = 0;
+	occluder.sdf_is_lines = false;
 	occluder.cull_mode = RSE::CANVAS_OCCLUDER_POLYGON_CULL_DISABLED;
 	return occluder_polygon_owner.make_rid(occluder);
 }

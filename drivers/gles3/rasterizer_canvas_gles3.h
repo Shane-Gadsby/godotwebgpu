@@ -300,7 +300,7 @@ public:
 		uint64_t specialization = 0;
 
 		const Item::Command *command = nullptr;
-		uint32_t polygon_data_index = 0; // Into `State::polygon_draw_data`.
+		uint32_t polygon_data_index = 0; // Into `State::polygon_draw_data`, or `State::mesh_draw_data` for a mesh.
 		Item::Command::Type command_type = Item::Command::TYPE_ANIMATION_SLICE; // Can default to any type that doesn't form a batch.
 		uint32_t primitive_points = 0;
 
@@ -333,6 +333,7 @@ public:
 		// The draw data of each polygon batch, set as uniforms when it is drawn. Kept apart from `instance_data_array`,
 		// which is reused when a frame fills an instance buffer.
 		LocalVector<InstanceData> polygon_draw_data;
+		LocalVector<InstanceData> mesh_draw_data; // The same for mesh batches (not multimeshes or particles).
 		uint32_t current_data_buffer_index = 0;
 		uint32_t current_instance_buffer_index = 0;
 		uint32_t current_batch_index = 0;
