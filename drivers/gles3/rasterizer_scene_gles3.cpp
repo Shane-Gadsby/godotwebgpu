@@ -2426,6 +2426,7 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 
 	scene_state.area_light_sort.sort();
 	r_area_light_count = MIN(scene_state.area_light_sort.size(), (uint32_t)config->max_renderable_lights);
+	scene_state.area_lights_were_used = scene_state.area_lights_were_used || r_area_light_count > 0;
 
 	int num_positional_shadows = 0;
 
@@ -4815,7 +4816,9 @@ void RasterizerSceneGLES3::_plan_base_pass_shadows(const GeometryInstanceGLES3 *
 	if (!inst->reflection_probe_rid_cache.is_empty()) {
 		used |= (1 << 8) | (1 << 9);
 	}
-	if (!inst->area_light_gl_cache.is_empty()) {
+	// The area light tables' units stay set aside once there has been one, as with ambient occlusion: a program that
+	// reads them stands in for one that does not, and two sampler types on a unit fail the draw.
+	if (scene_state.area_lights_were_used) {
 		used |= (1 << 10) | (1 << 11);
 	}
 	// The decal atlas holds the light projectors too. With the last one gone, a program that reads it can still stand in.

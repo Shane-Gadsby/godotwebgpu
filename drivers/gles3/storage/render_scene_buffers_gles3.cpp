@@ -779,7 +779,7 @@ GLuint RenderSceneBuffersGLES3::ensure_sky_pass_fbo(int p_pass) {
 		return pass.fbo;
 	}
 
-	// Half float for the alpha and for colors over 1. Without a float target, 8 bits of what the screen shows.
+	// Half float for the alpha and for colors over 1. Without a float target, 8 bits of the square root of up to 1.
 	const bool hdr = !GLES3::Config::get_singleton()->radiance.encoded;
 	const GLenum internal_format = hdr ? GL_RGBA16F : GL_RGBA8;
 	const GLenum type = hdr ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE;

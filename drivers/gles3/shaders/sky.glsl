@@ -259,6 +259,14 @@ void main() {
 #endif
 #endif
 #endif
+#ifdef RADIANCE_ENCODED
+#ifdef USES_HALF_RES_COLOR
+	half_res_color.rgb *= half_res_color.rgb;
+#endif
+#ifdef USES_QUARTER_RES_COLOR
+	quarter_res_color.rgb *= quarter_res_color.rgb;
+#endif
+#endif
 
 	{
 #CODE : SKY
@@ -285,7 +293,12 @@ void main() {
 #if defined(USE_HALF_RES_PASS) || defined(USE_QUARTER_RES_PASS)
 	// These passes keep COLOR, linear, for a later one to read as HALF_RES_COLOR or QUARTER_RES_COLOR. The energy and the
 	// fog go in here as well as in the pass that reads it, as in the other renderers.
+#ifdef RADIANCE_ENCODED
+	// No float target: 8 bits a channel, as the square root so that darks do not band.
+	frag_color = vec4(sqrt(clamp(color, vec3(0.0), vec3(1.0))), alpha);
+#else
 	frag_color = vec4(color, alpha);
+#endif
 #elif defined(USE_CUBEMAP_PASS) || defined(OUTPUT_LINEAR)
 	// A radiance cubemap or a reflection probe: the light as it is.
 	frag_color.rgb = radiance_encode(color);
