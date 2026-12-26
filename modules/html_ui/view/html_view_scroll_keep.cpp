@@ -30,6 +30,8 @@
 
 #include "html_view.h"
 
+#include "../dom/html_fixed_work.h"
+
 using namespace HtmlUI;
 
 // Scroll anchoring (`overflow-anchor`, on by default as in Chrome) and `-godot-scroll-follow: end` (task 638). Both move a container's
@@ -169,6 +171,11 @@ void HtmlView::_scroll_keep_arm() {
 	if (layout_tree.boxes.is_empty()) {
 		return;
 	}
+	// Nothing is scrolled away from its start and no anchor is kept: there is nothing to hold still, and nothing to forget (task 998).
+	if (document_scroll.y <= START_EPSILON && scroll_positions.is_empty() && scroll_anchors.is_empty()) {
+		return;
+	}
+	HtmlUI::FixedWork::scroll_keep_arms++;
 	const ComputedStyle *viewport_st = style_result.viewport_style(dom);
 	if (!viewport_st || viewport_st->scroll_anchor().overflow_anchor == 0) {
 		_scroll_keep_arm_one(0, dom.get_document(), document_scroll);

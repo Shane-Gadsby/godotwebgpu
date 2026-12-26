@@ -33,6 +33,7 @@
 #include "scene/gui/control.h"
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/dom/html_fixed_work.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 
@@ -391,6 +392,48 @@ TEST_CASE("[HtmlUI][Scale][Guard] the checks themselves: flat work passes, work 
 	CHECK(outran(250, 8000, 32.0, "x").is_empty());
 	CHECK(outran(250, 250 * 32 * 1.3, 32.0, "x").is_empty());
 	CHECK_FALSE(outran(250, 250 * 1024, 32.0, "x").is_empty());
+}
+
+// Task 998: with 200 views all updating every frame, what an update does whatever changed is paid 200 times a frame. A page with
+// nothing scrolled, no sheet edited and no subtree scan made skips those walks; the second half shows each counter still counts.
+TEST_CASE("[HtmlUI][Scale][Guard] an update skips the walks its page has no use for (task 998)") {
+	const String head = "<!DOCTYPE html><style>.card { position: relative; width: 92px; height: 104px; } .value { position: absolute; top: 55px; } .scroll { overflow: auto; height: 20px; }</style>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(96, 108));
+	view->set_manual_clock(true);
+	view->set_update_budget_ms(0);
+	view->load_html_string(head + "<div class='card'><div class='value' id='v'>HP 100</div></div>");
+	view->update_now();
+	view->get_element_by_id("v")->set_text_content("HP 1");
+	view->update_now();
+
+	const uint64_t sheets = FixedWork::sheet_checks;
+	const uint64_t scans = FixedWork::scan_drop_walks;
+	const uint64_t arms = FixedWork::scroll_keep_arms;
+	for (int i = 0; i < 10; i++) {
+		view->get_element_by_id("v")->set_text_content("HP " + itos(20 + i));
+		view->update_now();
+	}
+	CHECK(FixedWork::sheet_checks == sheets);
+	CHECK(FixedWork::scan_drop_walks == scans);
+	CHECK(FixedWork::scroll_keep_arms == arms);
+
+	// The controls: an edited sheet is looked for, a group opacity makes a scan that a change below drops, and a container that is
+	// scrolled away from its start is anchored.
+	view->load_html_string(head + "<div style='opacity: 0.5'><div id='v'>a</div><div>b</div></div><div class='scroll' id='s'><p>1</p><p>2</p><p id='w'>3</p></div>");
+	view->update_now();
+	view->get_element_by_id("s")->scroll_to(Vector2(0, 10), 1);
+	view->update_now();
+	view->add_stylesheet_string(".value { color: red; }");
+	view->update_now();
+	view->get_element_by_id("v")->set_text_content("a longer text");
+	view->get_element_by_id("w")->set_text_content("three, and more");
+	view->update_now();
+	CHECK(FixedWork::sheet_checks > sheets);
+	CHECK(FixedWork::scan_drop_walks > scans);
+	CHECK(FixedWork::scroll_keep_arms > arms);
+	memdelete(view);
 }
 
 // ---- Nesting: what a page costs as it goes deeper, not wider ----

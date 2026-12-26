@@ -609,6 +609,7 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	}
 	bool ua_enabled = true;
 	Vector<StyleSheetEntry> sheets;
+	uint64_t sheet_revisions_seen = 0; // css_sheet_revisions when drop_edited_sheets() last looked
 	MediaEnvironment env;
 	String base_path;
 	bool force_full = true;

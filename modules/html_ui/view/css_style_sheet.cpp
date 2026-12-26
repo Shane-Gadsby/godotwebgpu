@@ -35,8 +35,6 @@
 #include "core/object/class_db.h"
 #include "core/templates/safe_refcount.h"
 
-static SafeNumeric<uint64_t> sheet_revision_counter;
-
 // The parses that sheets can share, by the text and the caps it was parsed under. The pointers are weak: the last sheet that lets a
 // parse go takes it out (Parsed::~Parsed()).
 struct SharedParse {
@@ -81,7 +79,7 @@ Ref<CssStyleSheet::Parsed> CssStyleSheet::_own_parse() const {
 	own.instantiate();
 	own->data = parsed->data;
 	own->data.shared_text = false;
-	own->data.revision = sheet_revision_counter.increment();
+	own->data.revision = HtmlUI::css_sheet_revisions.increment();
 	return own;
 }
 
@@ -132,7 +130,7 @@ void CssStyleSheet::_parse() const {
 	HtmlUI::CssStyleSheetData &data = parsed->data;
 	data = HtmlUI::CssStyleSheetData();
 	data.previous = previous;
-	data.revision = sheet_revision_counter.increment();
+	data.revision = HtmlUI::css_sheet_revisions.increment();
 	data.source = source;
 	data.shared_text = share;
 	HtmlUI::css_parse_stylesheet(source, data, has_limits ? &limits : nullptr);

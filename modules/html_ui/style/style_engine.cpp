@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "../css/css_stats.h"
+#include "../dom/html_fixed_work.h"
 #include "../dom/html_limits.h"
 #include "presentational_hints.h"
 #include "style_engine_impl.h"
@@ -4126,15 +4127,21 @@ const StyleEngine::Impl::UaIndex *StyleEngine::Impl::shared_ua_index(bool p_quir
 }
 
 void StyleEngine::Impl::drop_edited_sheets() {
+	const uint64_t revisions = css_sheet_revisions.get();
+	if (revisions == sheet_revisions_seen) {
+		return; // No sheet anywhere was parsed since these were last looked at (task 998: this runs on every update of every view).
+	}
+	sheet_revisions_seen = revisions;
+	FixedWork::sheet_checks++;
 	bool edited = false;
-	for (const StyleSheetEntry &e : sheets) {
+	for (const StyleSheetEntry &e : std::as_const(sheets)) {
 		edited = edited || (e.sheet && e.revision != 0 && e.sheet->revision != e.revision);
 	}
 	if (!edited) {
 		return;
 	}
 	Vector<StyleSheetEntry> kept;
-	for (const StyleSheetEntry &e : sheets) {
+	for (const StyleSheetEntry &e : std::as_const(sheets)) {
 		if (e.sheet && e.revision != 0 && e.sheet->revision != e.revision) {
 			continue;
 		}
@@ -5344,6 +5351,7 @@ void StyleEngine::set_quirks_mode(bool p_quirks) {
 
 void StyleEngine::set_sheets(const Vector<StyleSheetEntry> &p_sheets) {
 	impl->sheets = p_sheets;
+	impl->sheet_revisions_seen = 0;
 	for (int i = 0; i < impl->sheets.size(); i++) {
 		StyleSheetEntry &e = impl->sheets.write[i];
 		e.revision = e.sheet ? e.sheet->revision : 0;
