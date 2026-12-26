@@ -15,6 +15,8 @@ USE_INSTANCE_TEXTURE = false
 USE_INSTANCING = false
 USE_AMBIENT_OCCLUSION = false
 USE_CONTACT_SHADOWS = false
+USE_TILED_LIGHTS = false
+USE_LINEAR_COLORS = false
 
 #[vertex]
 
@@ -235,7 +237,12 @@ void main() {
 
 #elif defined(USE_ATTRIBUTES)
 	vec2 vertex = vertex_attrib;
+#ifdef USE_LINEAR_COLORS
+	// HDR 2D: the modulation comes linear from the CPU, the vertex colors are decoded here.
+	vec4 color = vec4(srgb_to_linear(color_attrib.rgb), color_attrib.a) * read_draw_data_modulation;
+#else
 	vec4 color = color_attrib * read_draw_data_modulation;
+#endif
 	vec2 uv = uv_attrib;
 
 #ifdef USE_INSTANCING
@@ -400,6 +407,15 @@ uniform sampler2D specular_texture; //texunit:-7
 uniform sampler2D emission_texture; //texunit:-9
 
 uniform sampler2D color_texture; //texunit:0
+#ifdef USE_TILED_LIGHTS
+// Tiled lights (board task 918): the screen tile light lists the RenderingDevice renderers read from a buffer
+// (CanvasLighting2D::build_tile_lists()), four of its words to a texel, 256 texels to a row.
+uniform highp usampler2D tiled_light_texture; //texunit:-11
+
+uvec4 tiled_texel(uint p_texel) {
+	return texelFetch(tiled_light_texture, ivec2(int(p_texel & 255u), int(p_texel >> 8u)), 0);
+}
+#endif
 
 uniform mediump uint batch_flags;
 uniform highp uint specular_shininess_in;
@@ -512,8 +528,21 @@ vec3 light_normal_compute(vec3 light_vec, vec3 normal, vec3 base_color, vec3 lig
 
 #endif
 
+// The shadow test at (u, row, normalized depth): 1 behind an occluder. The same as the Forward+ texture_shadow(): the test is
+// made on the two texels to the left of and at u's texel, and the two results are blended by how far u is into its texel. A linear
+// filter on the depths would blend them before the test and move every edge. OpenGL ES 3.0 has no textureGather: two reads, each
+// at a texel centre, so the atlas's linear filter returns that texel alone (and wraps around the atlas's ends).
+float shadow_test(vec3 p) {
+	float width = float(textureSize(shadow_atlas_texture, 0).x);
+	float t = p.x * width;
+	float i = floor(t);
+	float left = step(SHADOW_DEPTH(vec2((i - 0.5) / width, p.y)), p.z);
+	float right = step(SHADOW_DEPTH(vec2((i + 0.5) / width, p.y)), p.z);
+	return mix(left, right, t - i);
+}
+
 /* clang-format off */
-#define SHADOW_TEST(m_uv) { highp float sd = SHADOW_DEPTH(m_uv); shadow += step(sd, shadow_uv.z / shadow_uv.w); }
+#define SHADOW_TEST(m_uv) { shadow += shadow_test(vec3((m_uv), shadow_uv.z / shadow_uv.w)); }
 /* clang-format on */
 
 #ifdef USE_CONTACT_SHADOWS
@@ -531,7 +560,10 @@ vec4 light_shadow_compute(uint light_base, vec4 light_color, vec4 shadow_uv
 	uint shadow_mode = light_array[light_base].flags & LIGHT_FLAGS_FILTER_MASK;
 
 	if (shadow_mode == LIGHT_FLAGS_SHADOW_NEAREST) {
-		SHADOW_TEST(shadow_uv.xy);
+		// One texel and no blend, the one Forward+ reads.
+		float width = float(textureSize(shadow_atlas_texture, 0).x);
+		float u = (floor(shadow_uv.x * width) + 0.5) / width;
+		shadow = step(SHADOW_DEPTH(vec2(u, shadow_uv.y)), shadow_uv.z / shadow_uv.w);
 #ifdef USE_CONTACT_SHADOWS
 	} else if (shadow_mode == LIGHT_FLAGS_SHADOW_CONTACT) {
 		shadow = contact_shadow(light_base, shadow_uv.xyz / shadow_uv.w);
@@ -736,7 +768,7 @@ void main() {
 			color.a = a * color.a;
 		}
 	} else if (bool(read_draw_data_flags & INSTANCE_FLAGS_USE_LCD)) {
-		vec4 lcd_sample = texture(color_texture, uv);
+		vec4 lcd_sample = source_color_decode(texture(color_texture, uv), COLOR_TEXTURE_IS_SRGB);
 		if (lcd_sample.a == 1.0) {
 			color.rgb = lcd_sample.rgb * color.a;
 		} else {
@@ -746,11 +778,16 @@ void main() {
 #else
 	{
 #endif
-		color *= texture(color_texture, uv);
+		color *= source_color_decode(texture(color_texture, uv), COLOR_TEXTURE_IS_SRGB);
 	}
 
 	uint light_count = read_draw_data_flags & uint(0xF); // Max 16 lights.
 	bool using_light = light_count > 0u || directional_light_count > 0u;
+#ifdef USE_TILED_LIGHTS
+	// More lights reach this item than it can hold: it takes those of its screen tile, and tests each against itself.
+	bool tiled_item = bool(read_draw_data_flags & INSTANCE_FLAGS_TILED);
+	using_light = using_light || tiled_item;
+#endif
 
 	vec3 normal;
 
@@ -761,7 +798,11 @@ void main() {
 #endif
 
 	if (normal_used || (using_light && bool(batch_flags & BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED))) {
+#ifdef NO_NORMAL_MAP_UNIT
+		normal.xy = vec2(0.0);
+#else
 		normal.xy = texture(normal_texture, uv).xy * vec2(2.0, -2.0) - vec2(1.0, -1.0);
+#endif
 
 #if !defined(USE_ATTRIBUTES) && !defined(USE_PRIMITIVE)
 		if (bool(read_draw_data_flags & INSTANCE_FLAGS_TRANSPOSE_RECT)) {
@@ -786,7 +827,11 @@ void main() {
 #endif
 
 	if (specular_shininess_used || (using_light && normal_used && bool(batch_flags & BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED))) {
+#ifdef NO_SPECULAR_MAP_UNIT
+		specular_shininess = vec4(1.0);
+#else
 		specular_shininess = texture(specular_texture, uv);
+#endif
 		specular_shininess *= godot_unpackUnorm4x8(specular_shininess_in);
 		specular_shininess_used = true;
 	} else {
@@ -795,9 +840,11 @@ void main() {
 
 	// Emission (board task 542): see servers/rendering/renderer_rd/shaders/canvas.glsl.
 	vec3 emission = vec3(0.0);
+#ifndef NO_EMISSION_MAP_UNIT
 	if (bool(batch_flags & BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED)) {
-		emission = texture(emission_texture, uv).rgb * emission_energy_in;
+		emission = source_color_decode(texture(emission_texture, uv), bool(batch_flags & BATCH_FLAGS_EMISSION_SRGB)).rgb * emission_energy_in;
 	}
+#endif
 
 #if defined(SCREEN_UV_USED)
 	vec2 screen_uv = canvas_frag_coord.xy * screen_pixel_size;
@@ -896,26 +943,63 @@ void main() {
 
 	// Positional Lights
 
+	uint loop_count = light_count;
+#ifdef USE_TILED_LIGHTS
+	uint tile_word = 0u;
+	uint tile_texel_index = 0xFFFFFFFFu;
+	uvec4 tile_texel = uvec4(0u);
+	if (tiled_item) {
+		uvec4 header = tiled_texel(0u); // Tiles across and down, and one over their size.
+		uvec2 tile = uvec2(clamp(ivec2(vertex * uintBitsToFloat(header.z)), ivec2(0), ivec2(header.xy) - 1));
+		tile_word = TILED_TILES_BASE + (tile.y * header.x + tile.x) * TILED_TILE_STRIDE;
+		loop_count = min(tiled_texel(tile_word >> 2u)[tile_word & 3u], TILED_MAX_LIGHTS_PER_TILE);
+	}
+	for (uint i = 0u; i < TILED_MAX_LIGHTS_PER_TILE; i++) {
+#else
 	for (uint i = 0u; i < MAX_LIGHTS_PER_ITEM; i++) {
-		if (i >= light_count) {
+#endif
+		if (i >= loop_count) {
 			break;
 		}
 		uint light_base;
-		if (i < 8u) {
-			if (i < 4u) {
-				light_base = read_draw_data_lights[0];
-			} else {
-				light_base = read_draw_data_lights[1];
+		bool shadow_masked;
+#ifdef USE_TILED_LIGHTS
+		if (tiled_item) {
+			uint word = tile_word + 1u + (i >> 2u);
+			if (word >> 2u != tile_texel_index) {
+				tile_texel_index = word >> 2u;
+				tile_texel = tiled_texel(tile_texel_index);
 			}
+			light_base = (tile_texel[word & 3u] >> ((i & 3u) * 8u)) & uint(0xFF);
+			// The light's item mask, item shadow mask and z range: words 4 to 7 of the lists for light 0, so one texel each.
+			uvec4 info = tiled_texel(1u + light_base);
+			uint item_mask = read_draw_data_lights[1];
+			int item_z = int(read_draw_data_lights[2]);
+			if ((item_mask & info.x) == 0u || item_z < int(info.z) || item_z > int(info.w)) {
+				continue;
+			}
+			shadow_masked = (item_mask & info.y) != 0u;
 		} else {
-			if (i < 12u) {
-				light_base = read_draw_data_lights[2];
+#endif
+			shadow_masked = bool(read_draw_data_flags & uint(INSTANCE_FLAGS_SHADOW_MASKED << i));
+			if (i < 8u) {
+				if (i < 4u) {
+					light_base = read_draw_data_lights[0];
+				} else {
+					light_base = read_draw_data_lights[1];
+				}
 			} else {
-				light_base = read_draw_data_lights[3];
+				if (i < 12u) {
+					light_base = read_draw_data_lights[2];
+				} else {
+					light_base = read_draw_data_lights[3];
+				}
 			}
+			light_base >>= (i & 3u) * 8u;
+			light_base &= uint(0xFF);
+#ifdef USE_TILED_LIGHTS
 		}
-		light_base >>= (i & 3u) * 8u;
-		light_base &= uint(0xFF);
+#endif
 
 		vec2 tex_uv = (vec4(vertex, 0.0, 1.0) * mat4(light_array[light_base].texture_matrix[0], light_array[light_base].texture_matrix[1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0))).xy; //multiply inverse given its transposed. Optimizer removes useless operations.
 		vec2 tex_uv_atlas = tex_uv * light_array[light_base].atlas_rect.zw + light_array[light_base].atlas_rect.xy;
@@ -950,7 +1034,7 @@ void main() {
 		}
 #endif
 
-		if (bool(light_array[light_base].flags & LIGHT_FLAGS_HAS_SHADOW) && bool(read_draw_data_flags & uint(INSTANCE_FLAGS_SHADOW_MASKED << i))) {
+		if (bool(light_array[light_base].flags & LIGHT_FLAGS_HAS_SHADOW) && shadow_masked) {
 			vec2 shadow_pos = (vec4(shadow_vertex, 0.0, 1.0) * mat4(light_array[light_base].shadow_matrix[0], light_array[light_base].shadow_matrix[1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0))).xy; //multiply inverse given its transposed. Optimizer removes useless operations.
 
 			vec2 pos_norm = normalize(shadow_pos);

@@ -12,12 +12,12 @@ Two build targets matter here: the **native editor** (fast, no Emscripten needed
 source misc/scripts/ccache_env.sh
 
 # Native editor: fast iteration, validates shared RenderingDevice/servers code:
-scons platform=linuxbsd target=editor dev_build=yes -j$(nproc)   # Linux
-scons platform=macos target=editor dev_build=yes -j$(nproc)      # macOS
+scons platform=linuxbsd target=editor dev_build=yes -j$(($(nproc)-1))   # Linux
+scons platform=macos target=editor dev_build=yes -j$(($(nproc)-1))      # macOS
 
 # Web WebGPU export template: the real target, requires Emscripten 4.0.10+ with emdawnwebgpu (this fork pins 6.0.12):
 source ~/emsdk/emsdk_env.sh && source misc/scripts/ccache_env.sh
-scons platform=web target=template_release dlink_enabled=yes webgpu=yes opengl3=no threads=no -j$(nproc)
+scons platform=web target=template_release dlink_enabled=yes webgpu=yes opengl3=no threads=no -j$(($(nproc)-1))
 ```
 
 `webgpu=yes` is a SConstruct option (`SConstruct:201`) that only takes effect combined with `platform=web`: `drivers/webgpu/` isn't compiled into non-web builds at all, so a native build never touches WebGPU driver code.

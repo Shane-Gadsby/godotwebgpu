@@ -1,0 +1,18 @@
+config_version=5
+
+[application]
+
+config/name="gl_hdr_2d"
+run/main_scene="res://main.tscn"
+boot_splash/show_image=false
+
+[display]
+
+window/size/viewport_width=640
+window/size/viewport_height=480
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+viewport/hdr_2d=true
+environment/defaults/default_clear_color=Color(0.3, 0.3, 0.3, 1)

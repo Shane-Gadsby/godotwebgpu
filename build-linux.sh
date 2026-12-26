@@ -163,7 +163,8 @@ RELEASE_LTO="yes"
 USE_DLSS="auto"
 USE_CCACHE="${USE_CCACHE:-yes}"
 LINKER="${LINKER:-auto}"
-JOBS="$(nproc 2>/dev/null || echo 4)"
+# Leaves one core for the OS.
+JOBS="$(( $(nproc 2>/dev/null || echo 5) - 1 ))"
 EMSDK_DIR="${EMSDK_DIR:-$HOME/emsdk}"
 EMSDK_VERSION="${EMSDK_VERSION:-6.0.12}"
 SCONS_VERSION="4.10.1"
@@ -239,7 +240,7 @@ once, "Ready to export"), then the Linux templates and the rest of the web matri
                             templates serve the Web export's "WebGL 2 (Compatibility)" and
                             "WebGPU with WebGL 2 fallback" renderers.
   --skip-webgl              Same as --web-renderers webgpu.
-  --jobs N                  Parallel jobs (default: nproc).
+  --jobs N                  Parallel jobs (default: nproc - 1, one core left for the OS).
 
 Env overrides: EMSDK_DIR, EMSDK_VERSION, CCACHE_MAXSIZE, LINKER, USE_CCACHE,
 GDB_RIDER_DIR, GDB_VSCODE_DIR, EDITORS_DIR, TPZ_COPY_DIR, APP_DIR, BUILDS_DIR.

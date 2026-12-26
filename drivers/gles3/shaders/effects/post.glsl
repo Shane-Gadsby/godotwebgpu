@@ -20,9 +20,11 @@ USE_CAMERA_LUT = false
 USE_COLOR_GRADING = false
 USE_CAMERA_EFFECTS = false
 USE_LIGHT_SHAFTS = false
+USE_AUTO_EXPOSURE = false
 USE_FXAA = false
 USE_DEBANDING = false
 SOURCE_FINISHED = false
+SOURCE_LINEAR = false
 USE_UPSCALE_SHARPEN = false
 FLIP_Y = false
 
@@ -50,6 +52,19 @@ void main() {
 #define APPLY_TONEMAPPING
 
 #include "../tonemap_inc.glsl"
+
+// SOURCE_LINEAR: the source holds linear light. FXAA and the sharpening work on encoded color, so what they read is
+// encoded for them; without either, the pixel stays linear all the way to the tone curve.
+#ifdef SOURCE_LINEAR
+#if defined(USE_FXAA) || defined(USE_UPSCALE_SHARPEN)
+#define ENCODE_SOURCE(m_color) linear_to_srgb(max(m_color, vec3(0.0)))
+#else
+#define KEEP_LINEAR
+#endif
+#endif // SOURCE_LINEAR
+#ifndef ENCODE_SOURCE
+#define ENCODE_SOURCE(m_color) (m_color)
+#endif
 #include "camera_grain_inc.glsl"
 
 #ifdef USE_CAMERA_LUT
@@ -79,7 +94,11 @@ vec4 camera_lens_fetch_linear(vec2 p_uv) {
 #ifdef USE_LUMINANCE_MULTIPLIER
 	c = c / luminance_multiplier;
 #endif
+#ifdef SOURCE_LINEAR
+	return c;
+#else
 	return vec4(srgb_to_linear(c.rgb), c.a);
+#endif
 }
 #define CAMERA_LENS_FETCH(m_uv) camera_lens_fetch_linear(m_uv)
 
@@ -102,6 +121,11 @@ vec3 camera_lens_encode(vec3 p_linear) {
 
 #ifdef USE_UPSCALE_SHARPEN
 #include "upscale_sharpen_inc.glsl"
+#endif
+
+#ifdef USE_AUTO_EXPOSURE
+uniform highp sampler2D source_luminance; // texunit:3
+uniform float auto_exposure_scale;
 #endif
 
 #ifdef USE_GLOW
@@ -180,7 +204,7 @@ vec3 fxaa_fetch(vec2 p_uv) {
 #ifdef USE_LUMINANCE_MULTIPLIER
 	c = c / luminance_multiplier;
 #endif
-	return c;
+	return ENCODE_SOURCE(c);
 }
 #define FXAA_FETCH(m_uv) fxaa_fetch(m_uv)
 #include "fxaa_inc.glsl"
@@ -207,6 +231,7 @@ void main() {
 #ifdef USE_LUMINANCE_MULTIPLIER
 	color = color / luminance_multiplier;
 #endif
+	color.rgb = ENCODE_SOURCE(color.rgb);
 
 	vec2 lens_uv = uv_interp;
 #ifdef USE_CAMERA_EFFECTS
@@ -216,7 +241,11 @@ void main() {
 	uint lens_bits = camera_effects.header.x;
 	if ((lens_bits & CAMERA_LENS_RESAMPLE) != 0u) {
 		vec4 lens_color = camera_lens_sample(uv_interp, lens_uv);
+#ifdef KEEP_LINEAR
+		color = lens_color;
+#else
 		color = vec4(camera_lens_encode(lens_color.rgb), lens_color.a);
+#endif
 	}
 #endif
 
@@ -252,7 +281,19 @@ void main() {
 
 // SOURCE_FINISHED: the scene tonemapped itself, and this pass is only here for FXAA, debanding or the copy.
 #ifndef SOURCE_FINISHED
+#if !defined(SOURCE_LINEAR)
 	color.rgb = srgb_to_linear(color.rgb);
+#elif !defined(KEEP_LINEAR)
+	// The exact curve: the source is brighter than 1.0 in places, where srgb_to_linear() is far out.
+	color.rgb = mix(pow((color.rgb + 0.055) / 1.055, vec3(2.4)), color.rgb / 12.92, lessThan(color.rgb, vec3(0.04045)));
+#endif
+
+	// Auto exposure (GLES3::AutoExposure), before the glow, which was made from the frame exposed the same way.
+	float auto_exposure_gain = 1.0;
+#ifdef USE_AUTO_EXPOSURE
+	auto_exposure_gain = auto_exposure_scale / max(texelFetch(source_luminance, ivec2(0), 0).r, 0.000001);
+	color.rgb *= auto_exposure_gain;
+#endif
 
 #ifdef USE_GLOW
 	// Glow blends as in the other renderers, in linear light (soft light after tonemapping).
@@ -272,7 +313,7 @@ void main() {
 
 #ifdef USE_LIGHT_SHAFTS
 	// Scattered sunlight, in scene-linear light like the frame here; in the air in front of everything.
-	color.rgb += textureLod(light_shafts_color, lens_uv, 0.0).rgb * light_shafts_scale;
+	color.rgb += textureLod(light_shafts_color, lens_uv, 0.0).rgb * light_shafts_scale * auto_exposure_gain;
 #endif
 
 #ifdef USE_CAMERA_EFFECTS
@@ -282,9 +323,9 @@ void main() {
 	}
 #endif
 
-	// Grain, in scene-referred light before the tone curve. Compatibility has no auto exposure.
+	// Grain, in scene-referred light before the tone curve.
 	if (grain != 0u) {
-		color.rgb = apply_camera_grain(color.rgb, gl_FragCoord.xy, grain, 1.0, uint(view));
+		color.rgb = apply_camera_grain(color.rgb, gl_FragCoord.xy, grain, auto_exposure_gain, uint(view));
 	}
 
 #ifdef USE_CAMERA_LUT

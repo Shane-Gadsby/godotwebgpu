@@ -2,6 +2,7 @@
 # 2D lighting pixel tests, natively (board tasks 538 and 537, webgpu_site/LIGHTING_2D_DESIGN.md): project/main.gd renders every
 # run of the fixture (point lights, shadows, normal maps, blend modes, a directional light, more lights than an item can draw,
 # the Lighten blend) and check.py compares the images with refs/<renderer>/, with each other, and the lights-dropped count.
+# Compatibility's shadow runs must also match refs/forward_plus to within 3 levels (--parity, task 1013).
 #
 #   run_native.sh [editor binary]     RENDERERS="forward_plus mobile compatibility" (default: all three), ONLY=run,run narrows it,
 #                                     OUT=<scratch folder>, MUTATE=1 also proves each check can fail, RECORD=1 writes the
@@ -48,26 +49,25 @@ for renderer in ${RENDERERS:-forward_plus mobile compatibility}; do
 		echo "recorded $(ls "$dir"/*.png | wc -l) images into refs/$renderer"
 		continue
 	fi
-	python3 -I "$HERE/check.py" "$dir" --refs "$HERE/refs/$renderer" ${ONLY:+--only "$ONLY"} || status=1
+	parity=()
+	[[ "$renderer" == compatibility ]] && parity=(--parity "$HERE/refs/forward_plus")
+	python3 -I "$HERE/check.py" "$dir" --refs "$HERE/refs/$renderer" "${parity[@]}" ${ONLY:+--only "$ONLY"} || status=1
 	# The warning for lights dropped past the per-item limit is printed once, however many frames drop some.
 	warned=$(grep -c "2D lighting: a canvas item" "$OUT/$renderer.log" || true)
 	if [[ -z "${ONLY:-}" ]]; then
 		if [[ "$warned" == 1 ]]; then echo "PASS dropped-light warning: printed once"; else echo "FAIL dropped-light warning: printed $warned times (want 1)"; status=1; fi
 	fi
 	if [[ -z "${ONLY:-}" ]]; then
-		# Tiled lights (task 546): the Compatibility renderer says once that it has none, the others say once that a full tile drops lights.
-		if [[ "$renderer" == compatibility ]]; then
-			unsupported=$(grep -c "tiled_lights is on, but the Compatibility renderer" "$OUT/$renderer.log" || true)
-			if [[ "$unsupported" == 1 ]]; then echo "PASS tiled lights warning: printed once"; else echo "FAIL tiled lights warning: printed $unsupported times (want 1)"; status=1; fi
-		else
-			tile_warned=$(grep -c "2D lighting: a screen tile" "$OUT/$renderer.log" || true)
-			if [[ "$tile_warned" == 1 ]]; then echo "PASS tile-overflow warning: printed once"; else echo "FAIL tile-overflow warning: printed $tile_warned times (want 1)"; status=1; fi
-		fi
+		tile_warned=$(grep -c "2D lighting: a screen tile" "$OUT/$renderer.log" || true)
+		if [[ "$tile_warned" == 1 ]]; then echo "PASS tile-overflow warning: printed once"; else echo "FAIL tile-overflow warning: printed $tile_warned times (want 1)"; status=1; fi
 	fi
 	if [[ -n "${MUTATE:-}" && -z "${ONLY:-}" ]]; then
-		for kind in ref order cap directional lighten stats single_mix ao punch nearest subviewport beam shadow dust beam_shape beam_off beam_energy beam_energy_leak contact_width contact_fixed contact_leak contact_post contact_noise contact_steps contact_seam contact_directional emission_energy emission_texel emission_shader emission_tex emission_alpha emission_leak emission_lit tiled_scene tiled_mask tiled_z tiled_stats $([[ $renderer == compatibility ]] && echo tiled_compat || echo tiled_off tiled_drop tiled_nodrop tiled_cap); do
+		for kind in ref order cap directional lighten stats single_mix ao punch nearest subviewport beam shadow dust beam_shape beam_off beam_energy beam_energy_leak contact_width contact_fixed contact_leak contact_post contact_noise contact_steps contact_seam contact_directional emission_energy emission_texel emission_shader emission_tex emission_alpha emission_leak emission_lit tiled_scene tiled_mask tiled_z tiled_stats tiled_off tiled_drop tiled_nodrop tiled_cap; do
 			python3 -I "$HERE/check.py" "$dir" --refs "$HERE/refs/$renderer" --mutate "$kind" | tail -1 || status=1
 		done
+		if [[ $renderer == compatibility ]]; then
+			python3 -I "$HERE/check.py" "$dir" "${parity[@]}" --refs "$HERE/refs/$renderer" --mutate parity | tail -1 || status=1
+		fi
 	fi
 done
 echo "renders and logs in $OUT"

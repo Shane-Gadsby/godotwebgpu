@@ -1,0 +1,21 @@
+; An object that loses its area light while its program without one is not built yet (task 982), see ../run.sh.
+config_version=5
+
+[application]
+
+config/name="GL area light stand-in"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=640
+window/size/viewport_height=360
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.web="gl_compatibility"
+lights_and_shadows/positional_shadow/soft_shadow_filter_quality=0
+lights_and_shadows/positional_shadow/soft_shadow_filter_quality.web=0
+gl_compatibility/skip_unchanged_frames.web=false
+environment/defaults/default_clear_color=Color(0, 0, 0, 1)

@@ -42,6 +42,7 @@
 #include "tests/test_utils.h"
 
 #include "modules/gdscript/gdscript.h"
+#include "modules/gdscript/gdscript_byte_codegen.h"
 #include "modules/gdscript/gdscript_formatter.h"
 #include "modules/gdscript/gdscript_safe_grants.h"
 #include "modules/gdscript/gdscript_safe_guard.h"
@@ -1957,10 +1958,56 @@ TEST_CASE("[Modules][GDScript][SafeMode] A script that would take the compiler t
 	CHECK(fine.run() == Variant(1300));
 }
 
+TEST_CASE("[Modules][GDScript][SafeMode] An operand that names nothing is refused when compiled") {
+	// What stands in for the release VM looking at each operand.
+	const int constant = GDScriptFunction::ADDR_TYPE_CONSTANT << GDScriptFunction::ADDR_BITS;
+	const int member = GDScriptFunction::ADDR_TYPE_MEMBER << GDScriptFunction::ADDR_BITS;
+	CHECK(GDScriptByteCodeGenerator::safe_members_of_operand(4, 5, 0) == 0);
+	CHECK(GDScriptByteCodeGenerator::safe_members_of_operand(5, 5, 0) == -1);
+	CHECK(GDScriptByteCodeGenerator::safe_members_of_operand(constant | 1, 5, 2) == 0);
+	CHECK(GDScriptByteCodeGenerator::safe_members_of_operand(constant | 2, 5, 2) == -1);
+	CHECK(GDScriptByteCodeGenerator::safe_members_of_operand(member | 3, 5, 2) == 4);
+	CHECK(GDScriptByteCodeGenerator::safe_members_of_operand(GDScriptFunction::ADDR_TYPE_MAX << GDScriptFunction::ADDR_BITS, 5, 2) == -1);
+	CHECK(GDScriptByteCodeGenerator::safe_members_of_operand(-1, 5, 2) == -1);
+}
+
+TEST_CASE("[Modules][GDScript][SafeMode] A function that reads members does not run without them") {
+	// The second member: the address of the first of none is null, which the VM notices by itself.
+	SafeRun run("extends RefCounted\nvar a := 1\nvar b := 2\nfunc run():\n\treturn b\n", true);
+	REQUIRE(run.error == OK);
+	CHECK(run.run() == Variant(2));
+	Callable::CallError error;
+	ERR_PRINT_OFF;
+	const Variant result = run.script->get_member_functions()["run"]->call(nullptr, nullptr, 0, error);
+	ERR_PRINT_ON;
+	CHECK(result.get_type() == Variant::NIL);
+}
+
+TEST_CASE("[Modules][GDScript][SafeMode] A divisor is looked at every time, not once") {
+	// One instruction, first with operands it may remember how to divide, then with ones that must not reach that.
+	for (const char *symbol : { "%", "/" }) {
+		CAPTURE(symbol);
+		SafeRun run(vformat("extends RefCounted\nfunc run(v):\n\tvar a = v[0]\n\tvar b = v[1]\n\treturn a %s b\n", symbol), true);
+		REQUIRE(run.error == OK);
+		const int64_t expected = String(symbol) == "%" ? 1 : 3;
+		CHECK(run.run(Array{ 10, 3 }) == Variant(expected));
+		CHECK(run.run(Array{ 10, 3 }) == Variant(expected));
+		CHECK(run.run(Array{ 10, 0 }) == Variant());
+		CHECK(run.run(Array{ INT64_MIN, -1 }) == (String(symbol) == "%" ? Variant(0) : Variant()));
+		CHECK(run.run(Array{ 10, 3 }) == Variant(expected));
+	}
+}
+
 TEST_CASE("[Modules][GDScript][SafeMode][Bench] Workloads" * doctest::skip()) {
 	const bool safe = OS::get_singleton()->get_environment("SAFE_BENCH") != "normal";
 	SafeWorkloads workloads(safe, OS::get_singleton()->get_environment("SAFE_BENCH") == "guard");
 	REQUIRE(workloads.run.error == OK);
+	// For counting instructions (callgrind): `SAFE_BENCH_ONLY` names one workload, `SAFE_BENCH_N` its size, run once.
+	const String only = OS::get_singleton()->get_environment("SAFE_BENCH_ONLY");
+	if (!only.is_empty()) {
+		REQUIRE(workloads.call(only.utf8().get_data(), OS::get_singleton()->get_environment("SAFE_BENCH_N").to_int()).get_type() != Variant::NIL);
+		return;
+	}
 	String json;
 	for (const char *name : SAFE_WORKLOAD_NAMES) {
 		// A short run first, which fills the caches of the instructions, then the better of two.

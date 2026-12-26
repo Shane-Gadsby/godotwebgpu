@@ -17,7 +17,7 @@ The render dir holds <run>.png for every run of project/main.gd and stats.json. 
 KIND is one of ref, order, cap, directional, lighten, stats, single_mix, ao, punch, nearest, subviewport, beam, shadow,
 dust, beam_shape, beam_off, beam_energy, beam_energy_leak, contact_width, contact_fixed, contact_leak, contact_post, contact_noise, contact_steps, contact_seam,
 contact_directional, emission_energy, emission_texel, emission_shader, emission_tex, emission_alpha, emission_leak,
-emission_lit, tiled_off, tiled_drop, tiled_nodrop, tiled_cap, tiled_compat, tiled_scene, tiled_mask, tiled_z, tiled_stats.
+emission_lit, tiled_off, tiled_drop, tiled_nodrop, tiled_cap, tiled_scene, tiled_mask, tiled_z, tiled_stats.
 
 The LightingEnvironment2D runs (env_*, ao_*, beam_*; board task 543) are checked against what the feature must give: the
 ambient occlusion profile against its formula at known distances from an occluder, the picture with it off against the one
@@ -72,11 +72,9 @@ SAME_AS = {
 }
 # A run's expected count of lights dropped (everything else: 0). One item reached by 24 lights drops 9.
 DROPPED = {"over_cap_list": 9, "over_cap": 9, "dense_off": 25, "overflow_off": 55}
-# With tiled lights (Forward+, Mobile, the web) nothing drops past the per-item limit: the dense scene drops none, and the overflow
-# scene (70 lights on one spot, 64 fit in a tile) drops its 6 weakest from each tile (a multiple of 6, at least 6). The
-# Compatibility renderer keeps the per-item limit: both draw what the setting off draws.
+# With tiled lights nothing drops past the per-item limit: the dense scene drops none, and the overflow scene (70 lights on
+# one spot, 64 fit in a tile) drops its 6 weakest from each tile (a multiple of 6, at least 6).
 DROPPED_TILED = {"dense_tiled": 0}
-DROPPED_COMPAT = {"dense_tiled": 25, "overflow_tiled": 55}
 
 # The tiled fixtures (project/main.gd scene_dense): a flat 0.6 item under CanvasModulate 0.1, lights of a 128 px texture, white,
 # at a scale of 3 (the texture's value at a texel is pow(1 - distance from the centre over 64, 1.5)).
@@ -530,70 +528,54 @@ def formula_error(image, expected):
     return err.max(), err.mean()
 
 
-def tiled_checks(img, stats, renderer, mutate):
-    tiled = renderer != "compatibility"
+def tiled_checks(img, stats, mutate):
     if "dense_tiled" in img and "dense_off" in img:
         want = dense_expected(DENSE_LIGHTS)
         t_max, t_mean = formula_error(img["dense_tiled"], want)
         o_max, o_mean = formula_error(img["dense_off"], want)
-        if tiled:
-            report(
-                t_max <= 3 and t_mean <= 1.0,
-                "tiled lights: 40 lights match the formula",
-                f"with tiled lights on, 40 lights over one item differ from ambient + the sum of the lights by up to {t_max:.1f} "
-                f"(mean {t_mean:.2f}), at most 3 (1.0)",
-            )
-            report(
-                o_max >= 15,
-                "tiled lights off: the dense scene still drops lights",
-                f"with the setting off the same scene differs from the formula by up to {o_max:.1f} (>= 15), it draws 15 lights per item",
-            )
-            gain = img["dense_tiled"].mean() - img["dense_off"].mean()
-            report(
-                gain > 5,
-                "tiled lights add light",
-                f"the tiled picture is {gain:.1f} levels brighter on average than the dropping one (> 5)",
-            )
-        else:
-            d = diff(img["dense_tiled"], img["dense_off"])
-            report(
-                d.max() <= 1,
-                "tiled lights (Compatibility): no change",
-                f"the setting on draws what it draws off, differing by up to {d.max()} (<= 1)",
-            )
+        report(
+            t_max <= 3 and t_mean <= 1.0,
+            "tiled lights: 40 lights match the formula",
+            f"with tiled lights on, 40 lights over one item differ from ambient + the sum of the lights by up to {t_max:.1f} "
+            f"(mean {t_mean:.2f}), at most 3 (1.0)",
+        )
+        report(
+            o_max >= 15,
+            "tiled lights off: the dense scene still drops lights",
+            f"with the setting off the same scene differs from the formula by up to {o_max:.1f} (>= 15), it draws 15 lights per item",
+        )
+        gain = img["dense_tiled"].mean() - img["dense_off"].mean()
+        report(
+            gain > 5,
+            "tiled lights add light",
+            f"the tiled picture is {gain:.1f} levels brighter on average than the dropping one (> 5)",
+        )
     if "overflow_tiled" in img and "overflow_off" in img:
-        if tiled:
-            kept_max, kept_mean = formula_error(img["overflow_tiled"], dense_expected(OVERFLOW_KEPT))
-            all_max, _ = formula_error(img["overflow_tiled"], dense_expected(OVERFLOW_ALL))
-            top_max, _ = formula_error(img["overflow_off"], dense_expected(OVERFLOW_STRONGEST_15))
-            report(
-                kept_max <= 3 and kept_mean <= 1.0,
-                "tiled lights: a full tile keeps the strongest 64",
-                f"70 lights on one spot with the weakest six dropped per tile match the formula to {kept_max:.1f} (mean {kept_mean:.2f}), at most 3 (1.0)",
-            )
-            report(
-                all_max >= 4,
-                "tiled lights: a full tile drops lights",
-                f"the picture differs from the formula with all 70 lights by up to {all_max:.1f} (>= 4)",
-            )
-            report(
-                top_max <= 3,
-                "tiled lights off: 15 lights per item",
-                f"with the setting off the 70 lights give the 15 strongest, differing from their formula by up to {top_max:.1f} (<= 3)",
-            )
-        else:
-            d = diff(img["overflow_tiled"], img["overflow_off"])
-            report(
-                d.max() <= 1, "tiled lights overflow (Compatibility): no change", f"differs by up to {d.max()} (<= 1)"
-            )
+        kept_max, kept_mean = formula_error(img["overflow_tiled"], dense_expected(OVERFLOW_KEPT))
+        all_max, _ = formula_error(img["overflow_tiled"], dense_expected(OVERFLOW_ALL))
+        top_max, _ = formula_error(img["overflow_off"], dense_expected(OVERFLOW_STRONGEST_15))
+        report(
+            kept_max <= 3 and kept_mean <= 1.0,
+            "tiled lights: a full tile keeps the strongest 64",
+            f"70 lights on one spot with the weakest six dropped per tile match the formula to {kept_max:.1f} (mean {kept_mean:.2f}), at most 3 (1.0)",
+        )
+        report(
+            all_max >= 4,
+            "tiled lights: a full tile drops lights",
+            f"the picture differs from the formula with all 70 lights by up to {all_max:.1f} (>= 4)",
+        )
+        report(
+            top_max <= 3,
+            "tiled lights off: 15 lights per item",
+            f"with the setting off the 70 lights give the 15 strongest, differing from their formula by up to {top_max:.1f} (<= 3)",
+        )
     if "overflow_tiled" in stats:
         got = stats["overflow_tiled"]["dropped"]
-        if tiled:
-            report(
-                got >= 6 and got % 6 == 0,
-                "dropped overflow_tiled",
-                f"{got} lights dropped, the weakest six of every tile that has them (a multiple of 6, at least 6)",
-            )
+        report(
+            got >= 6 and got % 6 == 0,
+            "dropped overflow_tiled",
+            f"{got} lights dropped, the weakest six of every tile that has them (a multiple of 6, at least 6)",
+        )
     if "masks_off" in img and "masks_tiled" in img:
         # The sprites: A (light mask 1) top left, B (mask 2) top right, C (mask 1, z 3) bottom left, D (mask 3) bottom right. The white
         # light (mask 1) is grey, the red one (mask 2) and the blue one (items of mask 3, z up to 0) are tinted.
@@ -623,6 +605,7 @@ def main():
     ap.add_argument("--web", action="store_true")
     ap.add_argument("--mutate", default="")
     ap.add_argument("--only", default="")
+    ap.add_argument("--parity", default="", help="another renderer's references the shadow runs must match (task 1013)")
     args = ap.parse_args()
 
     names = [f[:-4] for f in sorted(os.listdir(args.render)) if f.endswith(".png")]
@@ -752,10 +735,6 @@ def main():
         # The per-item limit leaking into the tiled path: the tiled picture is the dropping one.
         img["dense_off"] = img["dense_tiled"]
         expect_fail = "tiled lights off: the dense scene still drops lights"
-    elif args.mutate == "tiled_compat":
-        # Compatibility: the setting must change nothing.
-        img["dense_tiled"] = np.clip(img["dense_tiled"].astype(int) + 3, 0, 255).astype(np.int16)
-        expect_fail = "tiled lights (Compatibility): no change"
     elif args.mutate == "tiled_scene":
         img["tiled_lights12"] = np.clip(img["tiled_lights12"].astype(int) + 2, 0, 255).astype(np.int16)
         expect_fail = "reference tiled_lights12"
@@ -1078,8 +1057,7 @@ def main():
                 f"on {outside} where it lights nothing (<= {int(0.02 * lit.sum())}), correlation with the light {corr:.3f} (>= 0.97)",
             )
 
-    renderer = os.path.basename(os.path.normpath(args.refs))
-    tiled_checks(img, stats, "forward_plus" if args.web else renderer, args.mutate)
+    tiled_checks(img, stats, args.mutate)
     emission_checks(img, args.mutate)
     contact_checks(img, args.mutate)
     if have("contact_directional", "contact_directional_pcf13"):
@@ -1097,16 +1075,27 @@ def main():
             f"the room under the contact filter differs from PCF13 by up to {d.max()} (> 20)",
         )
 
+    # --- parity: the shadow runs must be the other renderer's picture. The stored references alone would follow this renderer
+    # wherever it went when they were last recorded.
+    if args.parity:
+        for n in sorted(img):
+            path = os.path.join(args.parity, n + ".png")
+            if not n.startswith(("contact_", "shadows", "beam_wall")) or not os.path.exists(path):
+                continue
+            image = img[n]
+            if n == "contact_scene" and args.mutate == "parity":  # one texel off, as a different filter would be
+                image = np.roll(image, 1, axis=1)
+            d = diff(image, load(args.parity, n))
+            report(d.max() <= 3, "parity " + n, f"differs from {os.path.basename(args.parity)} by up to {d.max()} (<= 3)")
+    if args.mutate == "parity":
+        expect_fail = "parity contact_scene"
+
     # --- stats
     for n, s in sorted(stats.items()):
         want = DROPPED.get(n, 0)
-        tiled_renderer = args.web or os.path.basename(os.path.normpath(args.refs)) != "compatibility"
-        if n == "overflow_tiled" and tiled_renderer:
+        if n == "overflow_tiled":
             continue  # checked in tiled_checks(): a multiple of 6
-        if n in DROPPED_TILED and tiled_renderer:
-            want = DROPPED_TILED[n]
-        elif n in DROPPED_COMPAT and not tiled_renderer:
-            want = DROPPED_COMPAT[n]
+        want = DROPPED_TILED.get(n, want)
         report(s["dropped"] == want, "dropped " + n, "{} lights dropped (expected {})".format(s["dropped"], want))
 
     if args.mutate:

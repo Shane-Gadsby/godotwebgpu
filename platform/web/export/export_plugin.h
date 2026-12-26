@@ -125,6 +125,13 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 	DisplayServerEnums::ScreenOrientation _get_orientation(const Ref<EditorExportPreset> &p_preset, bool *r_overrides_project = nullptr) const;
 
 	Error _export_project(const Ref<EditorExportPreset> &p_preset, int p_debug_flags);
+	// WebGPU fork: why this editor would bake no shaders (no wgsl_convert_cli, or no RenderingDevice renderer as with
+	// --headless), or an empty string.
+	static String _get_unbaked_problem();
+	// WebGPU fork: why this preset's export is refused for baking nothing (_get_unbaked_problem() and
+	// shader_baker/allow_unbaked off), or an empty string. _refuse_unbaked_export() also adds it as an export error.
+	String _get_unbaked_export_error(const Ref<EditorExportPreset> &p_preset) const;
+	bool _refuse_unbaked_export(const Ref<EditorExportPreset> &p_preset);
 	// WebGPU fork: warns about each native-only renderer feature the project uses (webgpu_notes/TASKS.md §4.121).
 	void _warn_native_only_features(const Ref<EditorExportPreset> &p_preset);
 
@@ -135,11 +142,15 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 public:
 	// WebGPU fork: the text that says the shader baker cannot find wgsl_convert_cli in p_search_dir (the folder of the editor
 	// executable, the only place it looks), or an empty string when it can, or when this editor has no baker at all (it
-	// was built without webgpu=yes). The export dialog and the export log both show it.
+	// was built without webgpu=yes). The export dialog and the export log both show it, one item a line.
 	static String get_wgsl_converter_problem(const String &p_search_dir);
 	// The same for the running editor.
 	static String get_wgsl_converter_problem();
 
+	virtual Error export_pack(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags = 0) override;
+	virtual Error export_zip(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags = 0) override;
+	virtual Error export_pack_patch(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, const Vector<String> &p_patches = Vector<String>(), BitField<EditorExportPlatform::DebugFlags> p_flags = 0) override;
+	virtual Error export_zip_patch(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, const Vector<String> &p_patches = Vector<String>(), BitField<EditorExportPlatform::DebugFlags> p_flags = 0) override;
 	virtual String get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const override;
 	virtual void get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const override;
 

@@ -138,6 +138,10 @@ void PostEffects::post_copy(
 		flags |= PostShaderGLES3::USE_LIGHT_SHAFTS;
 	}
 
+	if (auto_exposure_texture != 0) {
+		flags |= PostShaderGLES3::USE_AUTO_EXPOSURE;
+	}
+
 	if (p_upscale_sharpness >= 0.0) {
 		flags |= PostShaderGLES3::USE_UPSCALE_SHARPEN;
 	}
@@ -184,6 +188,12 @@ void PostEffects::post_copy(
 		post.shader.version_set_uniform(PostShaderGLES3::LIGHT_SHAFTS_SCALE, light_shafts_scale.r, light_shafts_scale.g, light_shafts_scale.b, post.shader_version, mode, flags);
 	}
 
+	if (flags & PostShaderGLES3::USE_AUTO_EXPOSURE) {
+		glActiveTexture(GL_TEXTURE3);
+		glBindTexture(GL_TEXTURE_2D, auto_exposure_texture);
+		post.shader.version_set_uniform(PostShaderGLES3::AUTO_EXPOSURE_SCALE, auto_exposure_scale, post.shader_version, mode, flags);
+	}
+
 	if (flags & PostShaderGLES3::USE_UPSCALE_SHARPEN) {
 		post.shader.version_set_uniform(PostShaderGLES3::SHARPEN_STEP, 1.0 / p_dest_size.x, 1.0 / p_dest_size.y, post.shader_version, mode, flags);
 		post.shader.version_set_uniform(PostShaderGLES3::SHARPEN_AMOUNT, Math::pow(2.0f, -p_upscale_sharpness), post.shader_version, mode, flags);
@@ -208,6 +218,12 @@ void PostEffects::post_copy(
 		glBindTexture(GL_TEXTURE_2D, 0);
 	}
 	light_shafts_texture = 0; // One frame's shafts at a time.
+
+	if (flags & PostShaderGLES3::USE_AUTO_EXPOSURE) {
+		glActiveTexture(GL_TEXTURE3);
+		glBindTexture(GL_TEXTURE_2D, 0);
+	}
+	auto_exposure_texture = 0;
 
 	// Return back to nearest
 	glActiveTexture(GL_TEXTURE0);

@@ -110,6 +110,59 @@ for (const [width, height] of [[1920, 1080], [3840, 2160]]) {
 	check(!still.draws.cube_half && !still.draws.cube_full, `half_still ${width}x${height}: a sky that stands still leaves its radiance alone`);
 	check(!full.draws.half && !full.draws.quarter && !full.draws.cube_half, `full ${width}x${height}: no passes for a sky that asks for none`);
 }
+// Without a float target the passes hold 8 bits a channel. A dark sky kept in one must not band (task 982): a column of
+// it is compared with the same column drawn through half float passes.
+async function dimColumn(name, floatTargets) {
+	const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
+	page.on('console', (m) => {
+		if (!/too many errors/.test(m.text()) && /GL_INVALID|WebGL: |INVALID_[A-Z]+|GL ERROR|SHADER ERROR|^ERROR|USER ERROR|Feedback/i.test(m.text())) {
+			errors.push(`${name}: ${m.text()}`);
+		}
+	});
+	if (!floatTargets) {
+		await page.addInitScript(() => {
+			const P = WebGL2RenderingContext.prototype;
+			const hidden = /EXT_color_buffer_(half_)?float/;
+			const supported = P.getSupportedExtensions;
+			P.getSupportedExtensions = function () {
+				return supported.call(this).filter((e) => !hidden.test(e));
+			};
+			const get = P.getExtension;
+			P.getExtension = function (e) {
+				return hidden.test(e) ? null : get.call(this, e);
+			};
+		});
+	}
+	await page.goto(`${url}?sky=dim&spheres=0&still=1&width=640&height=360`);
+	await page.waitForFunction(() => window.__ready === true, null, { timeout: 120000 });
+	await sleep(1000);
+	const png = await page.screenshot();
+	if (shots) {
+		writeFileSync(`${shots}/${name}.png`, png);
+	}
+	const column = await page.evaluate(async (data) => {
+		const image = new Image();
+		image.src = `data:image/png;base64,${data}`;
+		await image.decode();
+		const canvas = new OffscreenCanvas(image.width, image.height);
+		const context = canvas.getContext('2d');
+		context.drawImage(image, 0, 0);
+		const pixels = context.getImageData(image.width >> 1, 0, 1, image.height).data;
+		return Array.from({ length: image.height }, (_, i) => pixels[4 * i]);
+	}, png.toString('base64'));
+	await page.close();
+	console.log(`COUNT ${name}: ${new Set(column).size} levels from ${Math.min(...column)} to ${Math.max(...column)}`);
+	return column;
+}
+
+if (!flag('counts-only')) {
+	const wide = await dimColumn('dim_float', true);
+	const narrow = await dimColumn('dim_no_float', false);
+	const worst = Math.max(...wide.map((v, i) => Math.abs(v - narrow[i])));
+	check(Math.max(...wide) > 25 && new Set(wide).size > 25, 'dim sky: the reference column is a gradient');
+	check(worst <= 3, `dim sky without float targets: ${worst} steps at most from the half float passes`);
+}
+
 check(errors.length === 0, `no GL or engine errors${errors.length ? `: ${errors.slice(0, 5).join(' | ')}` : ''}`);
 await browser.close();
 server.close();

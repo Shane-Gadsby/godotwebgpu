@@ -120,6 +120,7 @@ GLuint LightShafts::process(const Parameters &p_params, Ref<ScratchBuffers> &r_b
 
 		shader.version_set_uniform(LightShaftsShaderGLES3::PIXEL_SIZE, 1.0f / p_params.color_size.x, 1.0f / p_params.color_size.y, shader_version, LightShaftsShaderGLES3::MODE_MASK);
 		shader.version_set_uniform(LightShaftsShaderGLES3::LUMINANCE_MULTIPLIER, p_params.luminance_multiplier, shader_version, LightShaftsShaderGLES3::MODE_MASK);
+		shader.version_set_uniform(LightShaftsShaderGLES3::SOURCE_LINEAR, p_params.source_linear ? 1.0f : 0.0f, shader_version, LightShaftsShaderGLES3::MODE_MASK);
 		shader.version_set_uniform(LightShaftsShaderGLES3::THRESHOLD, settings.threshold, shader_version, LightShaftsShaderGLES3::MODE_MASK);
 		shader.version_set_uniform(LightShaftsShaderGLES3::ENCODE_SCALE, encode_scale, shader_version, LightShaftsShaderGLES3::MODE_MASK);
 		_draw_screen_triangle();

@@ -609,7 +609,7 @@ void (*type_init_function_table[])(Variant *) = {
 #define OPCODE_SWITCH(m_test) goto *switch_table_ops[m_test];
 #define OPCODE_SWITCH_VALUE _code_ptr[ip]
 
-#ifdef GDSCRIPT_VM_CHECKS
+#ifdef DEBUG_ENABLED
 #define DISPATCH_OPCODE \
 	last_opcode = _code_ptr[ip]; \
 	goto *switch_table_ops[last_opcode]
@@ -722,6 +722,15 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	}
 
 	r_err.error = Callable::CallError::CALL_OK;
+
+	if (unlikely(_safe) && _safe_members_needed > 0) {
+		// Once a call in place of once an operand: a release build does not look at each.
+		const GDScriptInstance *self = p_state ? p_state->instance : p_instance;
+		if (self == nullptr || int64_t(self->members.size()) < _safe_members_needed) {
+			ERR_PRINT(vformat(R"(Safe mode: "%s" cannot be called without an instance that has its members.)", name));
+			return GDScriptHelper::construct_empty_value_for_data_type(return_type);
+		}
+	}
 
 	GDScriptSafeMode::Entry safe_entry;
 	if (unlikely(_safe) && !safe_entry.enter(_safe_budget, _safe_guard)) {
@@ -892,6 +901,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	GDScriptLanguage::CallLevel call_level;
 	GDScriptLanguage::get_singleton()->enter_function(&call_level, p_instance, this, stack, &ip, &line);
 
+// What a condition must be for the VM to go on, where the answer depends on what the script is running on.
 #ifdef GDSCRIPT_VM_CHECKS
 #define GD_ERR_BREAK(m_cond) \
 	{ \
@@ -901,6 +911,16 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 		} \
 	}
 
+#else // !GDSCRIPT_VM_CHECKS
+#define GD_ERR_BREAK(m_cond)
+#endif // GDSCRIPT_VM_CHECKS
+
+// Whether the bytecode itself is well formed: an instruction inside the function, an operand or an index inside its table.
+// Only the compiler writes bytecode, so a release build does not look again on every instruction, not even for a safe
+// function: the addresses of one are verified when it is compiled (`GDScriptByteCodeGenerator::write_end()`), and whether
+// its instance has the members it names is looked at once, when it is called.
+#ifdef DEBUG_ENABLED
+#define BYTECODE_BREAK(m_cond) GD_ERR_BREAK(m_cond)
 #define CHECK_SPACE(m_space) \
 	GD_ERR_BREAK((ip + m_space) > _code_size)
 
@@ -928,7 +948,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	}
 
 #else // !DEBUG_ENABLED
-#define GD_ERR_BREAK(m_cond)
+#define BYTECODE_BREAK(m_cond)
 #define CHECK_SPACE(m_space)
 
 #define GET_VARIANT_PTR(m_v, m_code_ofs) \
@@ -969,6 +989,8 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 	}
 #endif
 	bool exit_ok = false;
+#endif
+#ifdef DEBUG_ENABLED
 	int variant_address_limits[ADDR_TYPE_MAX] = { _stack_size, _constant_count, p_instance ? (int)p_instance->members.size() : 0 };
 #endif
 
@@ -977,7 +999,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 #ifdef GDSCRIPT_VM_CHECKS
 	OPCODE_WHILE(ip < _code_size) {
+#ifdef DEBUG_ENABLED
 		int last_opcode = _code_ptr[ip];
+#endif
 #else
 	OPCODE_WHILE(true) {
 #endif
@@ -993,7 +1017,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 				bool valid;
 				Variant::Operator op = (Variant::Operator)_code_ptr[ip + 4];
-				GD_ERR_BREAK(op >= Variant::OP_MAX);
+				BYTECODE_BREAK(op >= Variant::OP_MAX);
 
 				GET_VARIANT_PTR(a, 0);
 				GET_VARIANT_PTR(b, 1);
@@ -1012,8 +1036,17 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 #ifdef GDSCRIPT_VM_CHECKS
 				if (op == Variant::OP_DIVIDE || op == Variant::OP_MODULE) {
 					// Don't optimize division and modulo since there's not check for division by zero with validated calls.
+#ifdef DEBUG_ENABLED
 					op_signature = 0xFFFF;
 					_code_ptr[ip + 5] = op_signature;
+#else
+					// A safe function in a release build: two ints whose divisor can neither be an error nor a trap (not 0,
+					// not -1) run the cached evaluator, as they do in a normal function. Looked at every time, so the slot
+					// is left alone when they cannot.
+					if (actual_signature != ((Variant::INT << 8) | Variant::INT) || uint64_t(*VariantInternal::get_int(b)) + 1 <= 1) {
+						op_signature = 0xFFFF;
+					}
+#endif
 				}
 #endif
 
@@ -1085,7 +1118,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				CHECK_SPACE(5);
 
 				int operator_idx = _code_ptr[ip + 4];
-				GD_ERR_BREAK(operator_idx < 0 || operator_idx >= _operator_funcs_count);
+				BYTECODE_BREAK(operator_idx < 0 || operator_idx >= _operator_funcs_count);
 				Variant::ValidatedOperatorEvaluator operator_func = _operator_funcs_ptr[operator_idx];
 
 				GET_VARIANT_PTR(a, 0);
@@ -1105,7 +1138,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(value, 1);
 
 				Variant::Type builtin_type = (Variant::Type)_code_ptr[ip + 3];
-				GD_ERR_BREAK(builtin_type < 0 || builtin_type >= Variant::VARIANT_MAX);
+				BYTECODE_BREAK(builtin_type < 0 || builtin_type >= Variant::VARIANT_MAX);
 
 				*dst = value->get_type() == builtin_type;
 				ip += 4;
@@ -1121,7 +1154,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(type, 2);
 				Variant::Type builtin_type = (Variant::Type)_code_ptr[ip + 4];
 				int native_type_idx = _code_ptr[ip + 5];
-				GD_ERR_BREAK(native_type_idx < 0 || native_type_idx >= _global_names_count);
+				BYTECODE_BREAK(native_type_idx < 0 || native_type_idx >= _global_names_count);
 				const StringName &native_type = _global_names_ptr[native_type_idx];
 
 				bool result = false;
@@ -1146,13 +1179,13 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(key_type, 2);
 				Variant::Type key_builtin_type = (Variant::Type)_code_ptr[ip + 5];
 				int key_native_type_idx = _code_ptr[ip + 6];
-				GD_ERR_BREAK(key_native_type_idx < 0 || key_native_type_idx >= _global_names_count);
+				BYTECODE_BREAK(key_native_type_idx < 0 || key_native_type_idx >= _global_names_count);
 				const StringName &key_native_type = _global_names_ptr[key_native_type_idx];
 
 				GET_VARIANT_PTR(value_type, 3);
 				Variant::Type value_builtin_type = (Variant::Type)_code_ptr[ip + 7];
 				int value_native_type_idx = _code_ptr[ip + 8];
-				GD_ERR_BREAK(value_native_type_idx < 0 || value_native_type_idx >= _global_names_count);
+				BYTECODE_BREAK(value_native_type_idx < 0 || value_native_type_idx >= _global_names_count);
 				const StringName &value_native_type = _global_names_ptr[value_native_type_idx];
 
 				bool result = false;
@@ -1178,7 +1211,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(value, 1);
 
 				int native_type_idx = _code_ptr[ip + 3];
-				GD_ERR_BREAK(native_type_idx < 0 || native_type_idx >= _global_names_count);
+				BYTECODE_BREAK(native_type_idx < 0 || native_type_idx >= _global_names_count);
 				const StringName &native_type = _global_names_ptr[native_type_idx];
 
 				bool was_freed = false;
@@ -1285,7 +1318,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(value, 2);
 
 				int index_setter = _code_ptr[ip + 4];
-				GD_ERR_BREAK(index_setter < 0 || index_setter >= _keyed_setters_count);
+				BYTECODE_BREAK(index_setter < 0 || index_setter >= _keyed_setters_count);
 				const Variant::ValidatedKeyedSetter setter = _keyed_setters_ptr[index_setter];
 
 				bool valid;
@@ -1319,7 +1352,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(value, 2);
 
 				int index_setter = _code_ptr[ip + 4];
-				GD_ERR_BREAK(index_setter < 0 || index_setter >= _indexed_setters_count);
+				BYTECODE_BREAK(index_setter < 0 || index_setter >= _indexed_setters_count);
 				const Variant::ValidatedIndexedSetter setter = _indexed_setters_ptr[index_setter];
 
 				int64_t int_index = *VariantInternal::get_int(index);
@@ -1391,7 +1424,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(dst, 2);
 
 				int index_getter = _code_ptr[ip + 4];
-				GD_ERR_BREAK(index_getter < 0 || index_getter >= _keyed_getters_count);
+				BYTECODE_BREAK(index_getter < 0 || index_getter >= _keyed_getters_count);
 				const Variant::ValidatedKeyedGetter getter = _keyed_getters_ptr[index_getter];
 
 				bool valid;
@@ -1427,7 +1460,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(dst, 2);
 
 				int index_getter = _code_ptr[ip + 4];
-				GD_ERR_BREAK(index_getter < 0 || index_getter >= _indexed_getters_count);
+				BYTECODE_BREAK(index_getter < 0 || index_getter >= _indexed_getters_count);
 				const Variant::ValidatedIndexedGetter getter = _indexed_getters_ptr[index_getter];
 
 				int64_t int_index = *VariantInternal::get_int(index);
@@ -1459,7 +1492,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 				int indexname = _code_ptr[ip + 3];
 
-				GD_ERR_BREAK(indexname < 0 || indexname >= _global_names_count);
+				BYTECODE_BREAK(indexname < 0 || indexname >= _global_names_count);
 				const StringName *index = &_global_names_ptr[indexname];
 
 				bool valid;
@@ -1495,7 +1528,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(value, 1);
 
 				int index_setter = _code_ptr[ip + 3];
-				GD_ERR_BREAK(index_setter < 0 || index_setter >= _setters_count);
+				BYTECODE_BREAK(index_setter < 0 || index_setter >= _setters_count);
 				const Variant::ValidatedSetter setter = _setters_ptr[index_setter];
 
 				setter(dst, value);
@@ -1511,7 +1544,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 				int indexname = _code_ptr[ip + 3];
 
-				GD_ERR_BREAK(indexname < 0 || indexname >= _global_names_count);
+				BYTECODE_BREAK(indexname < 0 || indexname >= _global_names_count);
 				const StringName *index = &_global_names_ptr[indexname];
 
 				bool valid;
@@ -1540,7 +1573,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(dst, 1);
 
 				int index_getter = _code_ptr[ip + 3];
-				GD_ERR_BREAK(index_getter < 0 || index_getter >= _getters_count);
+				BYTECODE_BREAK(index_getter < 0 || index_getter >= _getters_count);
 				const Variant::ValidatedGetter getter = _getters_ptr[index_getter];
 
 				getter(src, dst);
@@ -1552,7 +1585,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				CHECK_SPACE(3);
 				GET_VARIANT_PTR(src, 0);
 				int indexname = _code_ptr[ip + 2];
-				GD_ERR_BREAK(indexname < 0 || indexname >= _global_names_count);
+				BYTECODE_BREAK(indexname < 0 || indexname >= _global_names_count);
 				const StringName *index = &_global_names_ptr[indexname];
 
 				bool valid;
@@ -1576,7 +1609,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				CHECK_SPACE(3);
 				GET_VARIANT_PTR(dst, 0);
 				int indexname = _code_ptr[ip + 2];
-				GD_ERR_BREAK(indexname < 0 || indexname >= _global_names_count);
+				BYTECODE_BREAK(indexname < 0 || indexname >= _global_names_count);
 				const StringName *index = &_global_names_ptr[indexname];
 #ifndef GDSCRIPT_VM_CHECKS
 				ClassDB::get_property(p_instance->owner, *index, *dst);
@@ -1695,7 +1728,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(src, 1);
 
 				Variant::Type var_type = (Variant::Type)_code_ptr[ip + 3];
-				GD_ERR_BREAK(var_type < 0 || var_type >= Variant::VARIANT_MAX);
+				BYTECODE_BREAK(var_type < 0 || var_type >= Variant::VARIANT_MAX);
 
 				if (src->get_type() != var_type) {
 #ifdef GDSCRIPT_VM_CHECKS
@@ -1727,7 +1760,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				Script *script_type = Object::cast_to<Script>(type->operator Object *());
 				Variant::Type builtin_type = (Variant::Type)_code_ptr[ip + 4];
 				int native_type_idx = _code_ptr[ip + 5];
-				GD_ERR_BREAK(native_type_idx < 0 || native_type_idx >= _global_names_count);
+				BYTECODE_BREAK(native_type_idx < 0 || native_type_idx >= _global_names_count);
 				const StringName &native_type = _global_names_ptr[native_type_idx];
 
 				if (src->get_type() != Variant::ARRAY) {
@@ -1764,14 +1797,14 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				Script *key_script_type = Object::cast_to<Script>(key_type->operator Object *());
 				Variant::Type key_builtin_type = (Variant::Type)_code_ptr[ip + 5];
 				int key_native_type_idx = _code_ptr[ip + 6];
-				GD_ERR_BREAK(key_native_type_idx < 0 || key_native_type_idx >= _global_names_count);
+				BYTECODE_BREAK(key_native_type_idx < 0 || key_native_type_idx >= _global_names_count);
 				const StringName &key_native_type = _global_names_ptr[key_native_type_idx];
 
 				GET_VARIANT_PTR(value_type, 3);
 				Script *value_script_type = Object::cast_to<Script>(value_type->operator Object *());
 				Variant::Type value_builtin_type = (Variant::Type)_code_ptr[ip + 7];
 				int value_native_type_idx = _code_ptr[ip + 8];
-				GD_ERR_BREAK(value_native_type_idx < 0 || value_native_type_idx >= _global_names_count);
+				BYTECODE_BREAK(value_native_type_idx < 0 || value_native_type_idx >= _global_names_count);
 				const StringName &value_native_type = _global_names_ptr[value_native_type_idx];
 
 				if (src->get_type() != Variant::DICTIONARY) {
@@ -1903,7 +1936,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(dst, 1);
 				Variant::Type to_type = (Variant::Type)_code_ptr[ip + 3];
 
-				GD_ERR_BREAK(to_type < 0 || to_type >= Variant::VARIANT_MAX);
+				BYTECODE_BREAK(to_type < 0 || to_type >= Variant::VARIANT_MAX);
 
 #ifdef GDSCRIPT_VM_CHECKS
 				if (src->operator Object *() && !src->get_validated_object()) {
@@ -2042,7 +2075,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				int argc = _code_ptr[ip + 1];
 
 				int constructor_idx = _code_ptr[ip + 2];
-				GD_ERR_BREAK(constructor_idx < 0 || constructor_idx >= _constructors_count);
+				BYTECODE_BREAK(constructor_idx < 0 || constructor_idx >= _constructors_count);
 				Variant::ValidatedConstructor constructor = _constructors_ptr[constructor_idx];
 
 				Variant **argptrs = instruction_args;
@@ -2087,7 +2120,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_INSTRUCTION_ARG(script_type, argc + 1);
 				Variant::Type builtin_type = (Variant::Type)_code_ptr[ip + 2];
 				int native_type_idx = _code_ptr[ip + 3];
-				GD_ERR_BREAK(native_type_idx < 0 || native_type_idx >= _global_names_count);
+				BYTECODE_BREAK(native_type_idx < 0 || native_type_idx >= _global_names_count);
 				const StringName &native_type = _global_names_ptr[native_type_idx];
 
 				Array array;
@@ -2142,13 +2175,13 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_INSTRUCTION_ARG(key_script_type, argc * 2 + 1);
 				Variant::Type key_builtin_type = (Variant::Type)_code_ptr[ip + 2];
 				int key_native_type_idx = _code_ptr[ip + 3];
-				GD_ERR_BREAK(key_native_type_idx < 0 || key_native_type_idx >= _global_names_count);
+				BYTECODE_BREAK(key_native_type_idx < 0 || key_native_type_idx >= _global_names_count);
 				const StringName &key_native_type = _global_names_ptr[key_native_type_idx];
 
 				GET_INSTRUCTION_ARG(value_script_type, argc * 2 + 2);
 				Variant::Type value_builtin_type = (Variant::Type)_code_ptr[ip + 4];
 				int value_native_type_idx = _code_ptr[ip + 5];
-				GD_ERR_BREAK(value_native_type_idx < 0 || value_native_type_idx >= _global_names_count);
+				BYTECODE_BREAK(value_native_type_idx < 0 || value_native_type_idx >= _global_names_count);
 				const StringName &value_native_type = _global_names_ptr[value_native_type_idx];
 
 				Dictionary dict;
@@ -2184,10 +2217,10 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				ip += instr_arg_count;
 
 				int argc = _code_ptr[ip + 1];
-				GD_ERR_BREAK(argc < 0);
+				BYTECODE_BREAK(argc < 0);
 
 				int methodname_idx = _code_ptr[ip + 2];
-				GD_ERR_BREAK(methodname_idx < 0 || methodname_idx >= _global_names_count);
+				BYTECODE_BREAK(methodname_idx < 0 || methodname_idx >= _global_names_count);
 				const StringName *methodname = &_global_names_ptr[methodname_idx];
 
 				GodotProfileZoneScriptSystemCall(methodname, source, name, *methodname, line);
@@ -2317,8 +2350,8 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				ip += instr_arg_count;
 
 				int argc = _code_ptr[ip + 1];
-				GD_ERR_BREAK(argc < 0);
-				GD_ERR_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _methods_count);
+				BYTECODE_BREAK(argc < 0);
+				BYTECODE_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _methods_count);
 				const MethodBind *method = _methods_ptr[_code_ptr[ip + 2]];
 
 				GodotProfileZoneScriptSystemCall(method, source, name, method->get_name(), line);
@@ -2403,17 +2436,17 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 				ip += instr_arg_count;
 
-				GD_ERR_BREAK(_code_ptr[ip + 1] < 0 || _code_ptr[ip + 1] >= Variant::VARIANT_MAX);
+				BYTECODE_BREAK(_code_ptr[ip + 1] < 0 || _code_ptr[ip + 1] >= Variant::VARIANT_MAX);
 				Variant::Type builtin_type = (Variant::Type)_code_ptr[ip + 1];
 
 				int methodname_idx = _code_ptr[ip + 2];
-				GD_ERR_BREAK(methodname_idx < 0 || methodname_idx >= _global_names_count);
+				BYTECODE_BREAK(methodname_idx < 0 || methodname_idx >= _global_names_count);
 				const StringName *methodname = &_global_names_ptr[methodname_idx];
 
 				GodotProfileZoneScriptSystemCall(methodname, source, name, *methodname, line);
 
 				int argc = _code_ptr[ip + 3];
-				GD_ERR_BREAK(argc < 0);
+				BYTECODE_BREAK(argc < 0);
 
 				GET_INSTRUCTION_ARG(ret, argc);
 
@@ -2439,13 +2472,13 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 				ip += instr_arg_count;
 
-				GD_ERR_BREAK(_code_ptr[ip + 1] < 0 || _code_ptr[ip + 1] >= _methods_count);
+				BYTECODE_BREAK(_code_ptr[ip + 1] < 0 || _code_ptr[ip + 1] >= _methods_count);
 				const MethodBind *method = _methods_ptr[_code_ptr[ip + 1]];
 
 				GodotProfileZoneScriptSystemCall(method, source, name, method->get_name(), line);
 
 				int argc = _code_ptr[ip + 2];
-				GD_ERR_BREAK(argc < 0);
+				BYTECODE_BREAK(argc < 0);
 
 				GET_INSTRUCTION_ARG(ret, argc);
 
@@ -2487,9 +2520,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				ip += instr_arg_count;
 
 				int argc = _code_ptr[ip + 1];
-				GD_ERR_BREAK(argc < 0);
+				BYTECODE_BREAK(argc < 0);
 
-				GD_ERR_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _methods_count);
+				BYTECODE_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _methods_count);
 				const MethodBind *method = _methods_ptr[_code_ptr[ip + 2]];
 
 				GodotProfileZoneScriptSystemCall(method, source, name, method->get_name(), line);
@@ -2525,9 +2558,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				ip += instr_arg_count;
 
 				int argc = _code_ptr[ip + 1];
-				GD_ERR_BREAK(argc < 0);
+				BYTECODE_BREAK(argc < 0);
 
-				GD_ERR_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _methods_count);
+				BYTECODE_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _methods_count);
 				const MethodBind *method = _methods_ptr[_code_ptr[ip + 2]];
 
 				GodotProfileZoneScriptSystemCall(method, source, name, method->get_name(), line);
@@ -2563,9 +2596,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				ip += instr_arg_count;
 
 				int argc = _code_ptr[ip + 1];
-				GD_ERR_BREAK(argc < 0);
+				BYTECODE_BREAK(argc < 0);
 
-				GD_ERR_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _methods_count);
+				BYTECODE_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _methods_count);
 				const MethodBind *method = _methods_ptr[_code_ptr[ip + 2]];
 
 				GodotProfileZoneScriptSystemCall(method, source, name, method->get_name(), line);
@@ -2617,9 +2650,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				ip += instr_arg_count;
 
 				int argc = _code_ptr[ip + 1];
-				GD_ERR_BREAK(argc < 0);
+				BYTECODE_BREAK(argc < 0);
 
-				GD_ERR_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _methods_count);
+				BYTECODE_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _methods_count);
 				const MethodBind *method = _methods_ptr[_code_ptr[ip + 2]];
 
 				GodotProfileZoneScriptSystemCall(method, source, name, method->get_name(), line);
@@ -2670,11 +2703,11 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				ip += instr_arg_count;
 
 				int argc = _code_ptr[ip + 1];
-				GD_ERR_BREAK(argc < 0);
+				BYTECODE_BREAK(argc < 0);
 
 				GET_INSTRUCTION_ARG(base, argc);
 
-				GD_ERR_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _builtin_methods_count);
+				BYTECODE_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _builtin_methods_count);
 				Variant::ValidatedBuiltInMethod method = _builtin_methods_ptr[_code_ptr[ip + 2]];
 				Variant **argptrs = instruction_args;
 
@@ -2692,9 +2725,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				ip += instr_arg_count;
 
 				int argc = _code_ptr[ip + 1];
-				GD_ERR_BREAK(argc < 0);
+				BYTECODE_BREAK(argc < 0);
 
-				GD_ERR_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _global_names_count);
+				BYTECODE_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _global_names_count);
 				const StringName &function = _global_names_ptr[_code_ptr[ip + 2]];
 
 				Variant **argptrs = instruction_args;
@@ -2727,9 +2760,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				ip += instr_arg_count;
 
 				int argc = _code_ptr[ip + 1];
-				GD_ERR_BREAK(argc < 0);
+				BYTECODE_BREAK(argc < 0);
 
-				GD_ERR_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _utilities_count);
+				BYTECODE_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _utilities_count);
 				Variant::ValidatedUtilityFunction function = _utilities_ptr[_code_ptr[ip + 2]];
 
 				Variant **argptrs = instruction_args;
@@ -2749,9 +2782,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				ip += instr_arg_count;
 
 				int argc = _code_ptr[ip + 1];
-				GD_ERR_BREAK(argc < 0);
+				BYTECODE_BREAK(argc < 0);
 
-				GD_ERR_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _gds_utilities_count);
+				BYTECODE_BREAK(_code_ptr[ip + 2] < 0 || _code_ptr[ip + 2] >= _gds_utilities_count);
 				GDScriptUtilityFunctions::FunctionPtr function = _gds_utilities_ptr[_code_ptr[ip + 2]];
 
 				Variant **argptrs = instruction_args;
@@ -2788,7 +2821,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				ip += instr_arg_count;
 
 				int argc = _code_ptr[ip + 1];
-				GD_ERR_BREAK(argc < 0);
+				BYTECODE_BREAK(argc < 0);
 
 				int self_fun = _code_ptr[ip + 2];
 #ifdef GDSCRIPT_VM_CHECKS
@@ -2973,10 +3006,10 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				ip += instr_arg_count;
 
 				int captures_count = _code_ptr[ip + 1];
-				GD_ERR_BREAK(captures_count < 0);
+				BYTECODE_BREAK(captures_count < 0);
 
 				int lambda_index = _code_ptr[ip + 2];
-				GD_ERR_BREAK(lambda_index < 0 || lambda_index >= _lambdas_count);
+				BYTECODE_BREAK(lambda_index < 0 || lambda_index >= _lambdas_count);
 				GDScriptFunction *lambda = _lambdas_ptr[lambda_index];
 
 				Vector<Variant> captures;
@@ -3004,10 +3037,10 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				ip += instr_arg_count;
 
 				int captures_count = _code_ptr[ip + 1];
-				GD_ERR_BREAK(captures_count < 0);
+				BYTECODE_BREAK(captures_count < 0);
 
 				int lambda_index = _code_ptr[ip + 2];
-				GD_ERR_BREAK(lambda_index < 0 || lambda_index >= _lambdas_count);
+				BYTECODE_BREAK(lambda_index < 0 || lambda_index >= _lambdas_count);
 				GDScriptFunction *lambda = _lambdas_ptr[lambda_index];
 
 				Vector<Variant> captures;
@@ -3141,7 +3174,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(r, 0);
 
 				Variant::Type ret_type = (Variant::Type)_code_ptr[ip + 2];
-				GD_ERR_BREAK(ret_type < 0 || ret_type >= Variant::VARIANT_MAX);
+				BYTECODE_BREAK(ret_type < 0 || ret_type >= Variant::VARIANT_MAX);
 
 				if (r->get_type() != ret_type) {
 					if (Variant::can_convert_strict(r->get_type(), ret_type)) {
@@ -3175,7 +3208,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				Script *script_type = Object::cast_to<Script>(type->operator Object *());
 				Variant::Type builtin_type = (Variant::Type)_code_ptr[ip + 3];
 				int native_type_idx = _code_ptr[ip + 4];
-				GD_ERR_BREAK(native_type_idx < 0 || native_type_idx >= _global_names_count);
+				BYTECODE_BREAK(native_type_idx < 0 || native_type_idx >= _global_names_count);
 				const StringName &native_type = _global_names_ptr[native_type_idx];
 
 				if (r->get_type() != Variant::ARRAY) {
@@ -3213,14 +3246,14 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				Script *key_script_type = Object::cast_to<Script>(key_type->operator Object *());
 				Variant::Type key_builtin_type = (Variant::Type)_code_ptr[ip + 4];
 				int key_native_type_idx = _code_ptr[ip + 5];
-				GD_ERR_BREAK(key_native_type_idx < 0 || key_native_type_idx >= _global_names_count);
+				BYTECODE_BREAK(key_native_type_idx < 0 || key_native_type_idx >= _global_names_count);
 				const StringName &key_native_type = _global_names_ptr[key_native_type_idx];
 
 				GET_VARIANT_PTR(value_type, 2);
 				Script *value_script_type = Object::cast_to<Script>(value_type->operator Object *());
 				Variant::Type value_builtin_type = (Variant::Type)_code_ptr[ip + 6];
 				int value_native_type_idx = _code_ptr[ip + 7];
-				GD_ERR_BREAK(value_native_type_idx < 0 || value_native_type_idx >= _global_names_count);
+				BYTECODE_BREAK(value_native_type_idx < 0 || value_native_type_idx >= _global_names_count);
 				const StringName &value_native_type = _global_names_ptr[value_native_type_idx];
 
 				if (r->get_type() != Variant::DICTIONARY) {
@@ -4126,7 +4159,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 			OPCODE(OPCODE_STORE_GLOBAL) {
 				CHECK_SPACE(3);
 				int global_idx = _code_ptr[ip + 2];
-				GD_ERR_BREAK(global_idx < 0 || global_idx >= GDScriptLanguage::get_singleton()->get_global_array_size());
+				BYTECODE_BREAK(global_idx < 0 || global_idx >= GDScriptLanguage::get_singleton()->get_global_array_size());
 
 				GET_VARIANT_PTR(dst, 0);
 				*dst = GDScriptLanguage::get_singleton()->get_global_array()[global_idx];
@@ -4138,7 +4171,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 			OPCODE(OPCODE_STORE_NAMED_GLOBAL) {
 				CHECK_SPACE(3);
 				int globalname_idx = _code_ptr[ip + 2];
-				GD_ERR_BREAK(globalname_idx < 0 || globalname_idx >= _global_names_count);
+				BYTECODE_BREAK(globalname_idx < 0 || globalname_idx >= _global_names_count);
 				const StringName *globalname = &_global_names_ptr[globalname_idx];
 				if (unlikely(!GDScriptLanguage::get_singleton()->get_named_globals_map().has(*globalname))) {
 #ifdef GDSCRIPT_VM_CHECKS
@@ -4493,7 +4526,11 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 		}
 		int err_line = line;
 		if (err_text.is_empty()) {
+#ifdef DEBUG_ENABLED
 			err_text = "Internal script error! Opcode: " + itos(last_opcode) + " (please report).";
+#else
+			err_text = "Internal script error! (please report).";
+#endif
 		}
 
 		_err_print_error(err_func.utf8().get_data(), err_file.utf8().get_data(), err_line, err_text.utf8().get_data(), false, ERR_HANDLER_SCRIPT);

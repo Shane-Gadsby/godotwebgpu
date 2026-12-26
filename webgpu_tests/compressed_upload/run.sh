@@ -29,6 +29,7 @@ include_filter=""
 exclude_filter=""
 export_path=""
 [preset.0.options]
+shader_baker/allow_unbaked=true
 custom_template/release="$TEMPLATE"
 variant/extensions_support=false
 variant/thread_support=false

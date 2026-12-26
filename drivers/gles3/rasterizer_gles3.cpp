@@ -106,6 +106,7 @@ void RasterizerGLES3::begin_frame(double frame_step) {
 #endif
 	frame++;
 	ShaderGLES3::hold_frame = frame;
+	ShaderGLES3::delete_linked_programs();
 	delta = frame_step;
 
 	advance_time(frame_step);
@@ -441,6 +442,10 @@ void RasterizerGLES3::_blit_render_target_to_screen(DisplayServerEnums::WindowID
 		// We need to counter this.
 		// Unfortunately we do not have an API to check this as Godot does not
 		// track this.
+		linear_to_srgb = true;
+	}
+	if (rt->holds_linear) {
+		// HDR 2D: the target blends in linear light, as in the other renderers, and is encoded here.
 		linear_to_srgb = true;
 	}
 

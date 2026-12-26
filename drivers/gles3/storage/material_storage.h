@@ -109,7 +109,6 @@ protected:
 
 public:
 	// The units after the first that `bind_uniforms()` may take.
-	int get_texture_unit_count() const { return texture_cache.size(); }
 
 private:
 	// The parameters to write over the block already uploaded; null to rebuild all of it.
@@ -169,6 +168,8 @@ struct CanvasShaderData : public ShaderData {
 	RID version;
 
 	Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
+	int texture_units = 0; // Units the textures take, from unit 1.
+	int sampled_units = 0; // With the screen, depth and global uniform textures the code reads.
 
 	Vector<uint32_t> ubo_offsets;
 	uint32_t ubo_size;
@@ -184,6 +185,7 @@ struct CanvasShaderData : public ShaderData {
 	bool uses_custom0;
 	bool uses_custom1;
 	bool uses_vertex_id = false;
+	bool unshaded; // No light touches what it draws.
 
 	uint64_t vertex_input_mask;
 
@@ -206,6 +208,16 @@ struct CanvasMaterialData : public MaterialData {
 	virtual void update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty);
 	virtual void bind_uniforms();
 	virtual ~CanvasMaterialData();
+
+	// HDR 2D, after bind_uniforms(): swaps in the block with the colors linear, and finds which of the source_color textures
+	// bound are sRGB encoded.
+	void bind_linear_colors();
+	uint32_t source_color_mask = 0;
+
+private:
+	const HashMap<StringName, Variant> *parameters = nullptr; // The material's own.
+	GLuint linear_uniform_buffer = 0; // Made for the first linear target that draws it.
+	bool linear_dirty = true;
 };
 
 MaterialData *_create_canvas_material_func(ShaderData *p_shader);
@@ -315,6 +327,8 @@ struct SceneShaderData : public ShaderData {
 	RID version;
 
 	Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
+	int texture_units = 0; // Units the textures take, from unit 0.
+	int sampled_units = 0; // With the renderer's textures the code reads: screen, depth and global uniforms.
 
 	Vector<uint32_t> ubo_offsets;
 	uint32_t ubo_size;
@@ -412,6 +426,7 @@ struct SceneMaterialData : public MaterialData {
 	uint32_t index = 0;
 	RID next_pass;
 	uint8_t priority = 0;
+	uint32_t linear_texture_mask = 0; // Found by bind_uniforms().
 	virtual void set_render_priority(int p_priority);
 	virtual void set_next_pass(RID p_pass);
 	virtual void update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty);

@@ -1302,6 +1302,10 @@ MaterialStorage::MaterialStorage() {
 		actions.global_buffer_array_is_texture = true;
 		actions.instance_uniform_index_variable = "read_draw_data_instance_offset";
 
+		// HDR 2D: what the other renderers read through an sRGB view is decoded in the shader.
+		actions.source_color_decode_function = "source_color_decode";
+		actions.source_color_builtins["TEXTURE"] = "COLOR_TEXTURE_IS_SRGB";
+
 		shaders.compiler_canvas.initialize(actions);
 	}
 
@@ -1509,6 +1513,7 @@ MaterialStorage::MaterialStorage() {
 		actions.global_buffer_array_variable = "global_shader_uniforms";
 		actions.global_buffer_array_is_texture = true;
 		actions.instance_uniform_index_variable = "instance_offset";
+		actions.source_color_decode_function = "source_color_decode";
 
 		shaders.compiler_scene.initialize(actions);
 	}
@@ -2767,7 +2772,52 @@ LocalVector<ShaderGLES3::TextureUniformData> get_texture_uniform_data(const Vect
 	return texture_uniform_data;
 }
 
+// How many texture units a material's textures take: units 1 and up in a canvas item, 0 and up in 3D.
+static int _texture_unit_count(const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms) {
+	int count = 0;
+	for (const ShaderCompiler::GeneratedCode::Texture &texture : p_texture_uniforms) {
+		count += MAX(1, texture.array_size);
+	}
+	return count;
+}
+
+// The textures a material's code reads: its own, and the renderer's ones it asks for.
+static int _sampled_unit_count(const ShaderCompiler::GeneratedCode &p_code, int p_material_units) {
+	bool uses_globals = false;
+	for (const KeyValue<String, String> &code : p_code.code) {
+		uses_globals = uses_globals || code.value.contains("global_shader_uniforms");
+	}
+	return p_material_units + int(p_code.uses_screen_texture) + int(p_code.uses_depth_texture) + int(uses_globals);
+}
+
+// A material with so many textures that they and the renderer's may be more than a shader stage samples (16 in some
+// browsers) is told how many it has, and the shader leaves out what does not fit (see material_units_inc.glsl and
+// canvas_uniforms_inc.glsl). p_renderer_units is the most the renderer's can be.
+static void _add_texture_unit_defines(Vector<String> &r_defines, int p_material_units, int p_renderer_units) {
+	const int max_units = Config::get_singleton()->texture_sample_budget;
+	if (p_material_units > max_units - p_renderer_units) {
+		r_defines.push_back("#define MATERIAL_TEXTURE_UNITS " + itos(p_material_units) + "\n");
+		r_defines.push_back("#define MAX_TEXTURE_UNITS " + itos(max_units) + "\n");
+	}
+}
+
 /* Canvas Shader Data */
+
+// Which of the source_color textures bound, a bit for each of the first 32 by texture order, hold sRGB-encoded texels, or
+// with p_linear_viewports are HDR viewports holding linear light.
+static uint32_t _texture_mask(const Vector<ShaderCompiler::GeneratedCode::Texture> &p_uniforms, const Vector<RID> &p_textures, bool p_linear_viewports) {
+	uint32_t mask = 0;
+	for (int i = 0, first = 0; i < p_uniforms.size(); first += MAX(1, p_uniforms[i].array_size), i++) {
+		if (i >= 32 || !p_uniforms[i].use_color || first >= p_textures.size()) {
+			continue;
+		}
+		const Texture *texture = TextureStorage::get_singleton()->get_texture(p_textures[first]);
+		if (texture && (p_linear_viewports ? texture->render_target && texture->render_target->holds_linear : TextureStorage::texture_holds_srgb(*texture))) {
+			mask |= 1u << i;
+		}
+	}
+	return mask;
+}
 
 void CanvasShaderData::set_code(const String &p_code) {
 	// Initialize and compile the shader.
@@ -2785,6 +2835,7 @@ void CanvasShaderData::set_code(const String &p_code) {
 	uses_custom0 = false;
 	uses_custom1 = false;
 	uses_vertex_id = false;
+	unshaded = false;
 
 	if (code.is_empty()) {
 		return; // Just invalid, but no error.
@@ -2806,6 +2857,8 @@ void CanvasShaderData::set_code(const String &p_code) {
 	actions.render_mode_values["blend_mul"] = Pair<int *, int>(&blend_modei, BLEND_MODE_MUL);
 	actions.render_mode_values["blend_premul_alpha"] = Pair<int *, int>(&blend_modei, BLEND_MODE_PMALPHA);
 	actions.render_mode_values["blend_disabled"] = Pair<int *, int>(&blend_modei, BLEND_MODE_DISABLED);
+
+	actions.render_mode_flags["unshaded"] = &unshaded;
 
 	actions.usage_flag_pointers["texture_sdf"] = &uses_sdf;
 	actions.usage_flag_pointers["texture_sdf_normal"] = &uses_sdf;
@@ -2845,6 +2898,10 @@ void CanvasShaderData::set_code(const String &p_code) {
 #endif
 
 	LocalVector<ShaderGLES3::TextureUniformData> texture_uniform_data = get_texture_uniform_data(gen_code.texture_uniforms);
+
+	texture_units = _texture_unit_count(gen_code.texture_uniforms);
+	sampled_units = _sampled_unit_count(gen_code, texture_units) + int(uses_sdf);
+	_add_texture_unit_defines(gen_code.defines, sampled_units, 6); // Colour, both atlases, three maps.
 
 	MaterialStorage::get_singleton()->shaders.canvas_shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines, texture_uniform_data);
 	ERR_FAIL_COND(!MaterialStorage::get_singleton()->shaders.canvas_shader.version_is_valid(version));
@@ -2891,6 +2948,8 @@ GLES3::ShaderData *GLES3::_create_canvas_shader_func() {
 }
 
 void CanvasMaterialData::update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) {
+	parameters = &p_parameters;
+	linear_dirty = true;
 	update_parameters_internal(p_parameters, p_uniform_dirty, p_textures_dirty, shader_data->uniforms, shader_data->ubo_offsets.ptr(), shader_data->texture_uniforms, shader_data->default_texture_params, shader_data->ubo_size, false);
 }
 
@@ -2929,7 +2988,34 @@ void CanvasMaterialData::bind_uniforms() {
 	bind_uniforms_generic(texture_cache, shader_data->texture_uniforms, 1, filter_from_uniform_canvas, repeat_from_uniform_canvas); // Start at GL_TEXTURE1 because texture slot 0 is used by the base texture
 }
 
+void CanvasMaterialData::bind_linear_colors() {
+	source_color_mask = _texture_mask(shader_data->texture_uniforms, texture_cache, false);
+
+	if (ubo_data.is_empty() || parameters == nullptr) {
+		return;
+	}
+	if (linear_dirty) {
+		linear_dirty = false;
+		Vector<uint8_t> linear_data;
+		linear_data.resize(ubo_data.size());
+		memset(linear_data.ptrw(), 0, linear_data.size());
+		linear_color = true;
+		update_uniform_buffer(shader_data->uniforms, shader_data->ubo_offsets.ptr(), *parameters, linear_data.ptrw(), linear_data.size());
+		linear_color = false;
+		if (!linear_uniform_buffer) {
+			glGenBuffers(1, &linear_uniform_buffer);
+		}
+		glBindBuffer(GL_UNIFORM_BUFFER, linear_uniform_buffer);
+		glBufferData(GL_UNIFORM_BUFFER, linear_data.size(), linear_data.ptr(), GL_DYNAMIC_DRAW);
+		glBindBuffer(GL_UNIFORM_BUFFER, 0);
+	}
+	glBindBufferBase(GL_UNIFORM_BUFFER, RasterizerCanvasGLES3::MATERIAL_UNIFORM_LOCATION, linear_uniform_buffer);
+}
+
 CanvasMaterialData::~CanvasMaterialData() {
+	if (linear_uniform_buffer) {
+		glDeleteBuffers(1, &linear_uniform_buffer);
+	}
 }
 
 GLES3::MaterialData *GLES3::_create_canvas_material_func(ShaderData *p_shader) {
@@ -3078,33 +3164,6 @@ GLES3::MaterialData *GLES3::_create_sky_material_func(ShaderData *p_shader) {
 	return material_data;
 }
 
-// Whether a texture's texels are sRGB-encoded colors: what Forward+ has an sRGB format for.
-static bool _holds_srgb(const Texture &p_texture) {
-	if (p_texture.render_target) {
-		return !p_texture.render_target->hdr;
-	}
-	switch (p_texture.format) {
-		case Image::FORMAT_RGB8:
-		case Image::FORMAT_RGBA8:
-		case Image::FORMAT_DXT1:
-		case Image::FORMAT_DXT3:
-		case Image::FORMAT_DXT5:
-		case Image::FORMAT_DXT5_RA_AS_RG:
-		case Image::FORMAT_BPTC_RGBA:
-		case Image::FORMAT_ETC:
-		case Image::FORMAT_ETC2_RGB8:
-		case Image::FORMAT_ETC2_RGBA8:
-		case Image::FORMAT_ETC2_RGB8A1:
-		case Image::FORMAT_ETC2_RA_AS_RG:
-		case Image::FORMAT_ASTC_4x4:
-		case Image::FORMAT_ASTC_6x6:
-		case Image::FORMAT_ASTC_8x8:
-			return true;
-		default:
-			return false;
-	}
-}
-
 void SkyMaterialData::bind_uniforms() {
 	// Bind Material Uniforms
 	glBindBufferBase(GL_UNIFORM_BUFFER, SKY_MATERIAL_UNIFORM_LOCATION, uniform_buffer);
@@ -3113,17 +3172,7 @@ void SkyMaterialData::bind_uniforms() {
 
 	// Which of the source_color textures bound hold sRGB-encoded texels. Looked at here and not with the parameters,
 	// because a texture can change under the material (a viewport switching to HDR, a replaced image).
-	source_color_mask = 0;
-	const Vector<ShaderCompiler::GeneratedCode::Texture> &uniforms = shader_data->texture_uniforms;
-	for (int i = 0, first = 0; i < uniforms.size(); first += MAX(1, uniforms[i].array_size), i++) {
-		if (i >= 32 || !uniforms[i].use_color || first >= texture_cache.size()) {
-			continue;
-		}
-		const Texture *texture = TextureStorage::get_singleton()->get_texture(texture_cache[first]);
-		if (texture && _holds_srgb(*texture)) {
-			source_color_mask |= 1u << i;
-		}
-	}
+	source_color_mask = _texture_mask(shader_data->texture_uniforms, texture_cache, false);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -3388,6 +3437,10 @@ void SceneShaderData::set_code(const String &p_code) {
 
 	LocalVector<ShaderGLES3::TextureUniformData> texture_uniform_data = get_texture_uniform_data(gen_code.texture_uniforms);
 
+	texture_units = _texture_unit_count(gen_code.texture_uniforms);
+	sampled_units = _sampled_unit_count(gen_code, texture_units);
+	_add_texture_unit_defines(gen_code.defines, sampled_units, 12);
+
 	MaterialStorage::get_singleton()->shaders.scene_shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines, texture_uniform_data);
 	ERR_FAIL_COND(!MaterialStorage::get_singleton()->shaders.scene_shader.version_is_valid(version));
 
@@ -3470,6 +3523,12 @@ void SceneMaterialData::bind_uniforms() {
 	glBindBufferBase(GL_UNIFORM_BUFFER, SCENE_MATERIAL_UNIFORM_LOCATION, uniform_buffer);
 
 	bind_uniforms_generic(texture_cache, shader_data->texture_uniforms);
+
+	// A 3D shader takes a source_color texture as sRGB encoded, which a viewport holding linear light (HDR 2D) is not.
+	linear_texture_mask = 0;
+	if (TextureStorage::get_singleton()->linear_render_target_count > 0) {
+		linear_texture_mask = _texture_mask(shader_data->texture_uniforms, texture_cache, true);
+	}
 }
 
 /* Particles SHADER */

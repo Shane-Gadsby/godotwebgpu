@@ -119,8 +119,11 @@ CopyEffects::~CopyEffects() {
 	copy.shader.version_free(copy.shader_version);
 }
 
-void CopyEffects::copy_to_rect(const Rect2 &p_rect, bool p_linear_to_srgb) {
+void CopyEffects::copy_to_rect(const Rect2 &p_rect, bool p_linear_to_srgb, bool p_srgb_to_linear) {
 	uint64_t specializations = p_linear_to_srgb ? (uint64_t)CopyShaderGLES3::CONVERT_LINEAR_TO_SRGB : 0;
+	if (p_srgb_to_linear) {
+		specializations |= (uint64_t)CopyShaderGLES3::CONVERT_SRGB_TO_LINEAR;
+	}
 
 	bool success = copy.shader.version_bind_shader(copy.shader_version, CopyShaderGLES3::MODE_COPY_SECTION, specializations);
 	if (!success) {
@@ -217,14 +220,15 @@ void CopyEffects::copy_screen(float p_multiply) {
 	draw_screen_triangle();
 }
 
-void CopyEffects::copy_with_exposure(float p_exposure, float p_multiply) {
-	bool success = copy.shader.version_bind_shader(copy.shader_version, CopyShaderGLES3::MODE_APPLY_LINEAR_EXPOSURE_TO_SRGB);
+void CopyEffects::copy_with_exposure(float p_exposure, float p_multiply, bool p_linear_output) {
+	const CopyShaderGLES3::ShaderVariant variant = p_linear_output ? CopyShaderGLES3::MODE_APPLY_LINEAR_EXPOSURE_TO_LINEAR : CopyShaderGLES3::MODE_APPLY_LINEAR_EXPOSURE_TO_SRGB;
+	bool success = copy.shader.version_bind_shader(copy.shader_version, variant);
 	if (!success) {
 		return;
 	}
 
-	copy.shader.version_set_uniform(CopyShaderGLES3::EXPOSURE, p_exposure, copy.shader_version, CopyShaderGLES3::MODE_APPLY_LINEAR_EXPOSURE_TO_SRGB);
-	copy.shader.version_set_uniform(CopyShaderGLES3::MULTIPLY, p_multiply, copy.shader_version, CopyShaderGLES3::MODE_APPLY_LINEAR_EXPOSURE_TO_SRGB);
+	copy.shader.version_set_uniform(CopyShaderGLES3::EXPOSURE, p_exposure, copy.shader_version, variant);
+	copy.shader.version_set_uniform(CopyShaderGLES3::MULTIPLY, p_multiply, copy.shader_version, variant);
 
 	draw_screen_triangle();
 }

@@ -317,6 +317,9 @@ String ShaderCompiler::_source_color_flag(const SL::Node *p_sampler) const {
 	} else {
 		return "false";
 	}
+	if (const String *builtin = actions.source_color_builtins.getptr(name)) {
+		return *builtin;
+	}
 	if (shader->uniforms.has(name)) {
 		const SL::ShaderNode::Uniform &u = shader->uniforms[name];
 		if (u.use_color && u.texture_order >= 0 && u.texture_order < 32) {
@@ -1483,7 +1486,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 					}
 					if (is_screen_texture && !texture_func_returns_data && actions.apply_luminance_multiplier) {
 						if (RS::get_singleton()->is_low_end()) {
-							code = "(" + code + " / vec4(vec3(scene_data_block.data.luminance_multiplier), 1.0))";
+							// Undoes the luminance multiplier, or encodes a linear frame (screen_texture_inc.glsl).
+							code = "screen_texture_value(" + code + ")";
 						} else {
 							code = "(" + code + " * vec4(vec3(sc_luminance_multiplier()), 1.0))";
 						}

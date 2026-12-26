@@ -32,6 +32,8 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/effects/auto_exposure.h"
+#include "drivers/gles3/effects/depth_of_field.h"
 #include "drivers/gles3/effects/glow.h"
 #include "drivers/gles3/effects/scratch_buffers.h"
 #include "servers/rendering/storage/render_scene_buffers.h"
@@ -53,6 +55,7 @@ public:
 	bool emulate_multiview = false;
 	bool apply_environment_effects_in_post = false;
 	bool apply_canvas_bg_exposure = false;
+	bool scene_linear = false; // The 3D buffers hold linear light in a float format (set_linear_scene()).
 
 	RID render_target;
 
@@ -105,9 +108,13 @@ public:
 	Ref<GLES3::ScratchBuffers> light_shafts_buffers;
 	Ref<GLES3::ScratchBuffers> camera_finish_buffers;
 	Ref<GLES3::ScratchBuffers> ssao_buffers;
+	GLES3::DepthOfField::Buffers dof_buffers;
+	// Auto exposure and what it has adapted to, kept when the buffers are resized.
+	GLES3::AutoExposure::Buffers auto_exposure_buffers;
 
 private:
 	void _check_render_buffers();
+	void _set_color_format();
 	void _clear_msaa3d_buffers();
 	void _clear_intermediate_buffers();
 	void _clear_back_buffers();
@@ -127,6 +134,9 @@ public:
 	virtual void set_use_debanding(bool p_use_debanding) override { use_debanding = p_use_debanding; }
 	void set_apply_environment_effects_in_post(bool p_apply_environment_effects_in_post);
 	void set_apply_canvas_bg_exposure(bool p_apply_canvas_bg_exposure);
+	// Needs a float color buffer. The buffers are made again when it changes.
+	void set_linear_scene(bool p_linear);
+	_FORCE_INLINE_ bool is_scene_linear() const { return scene_linear; }
 
 	void free_render_buffer_data();
 

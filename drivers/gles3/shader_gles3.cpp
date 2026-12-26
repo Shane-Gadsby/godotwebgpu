@@ -415,13 +415,34 @@ void ShaderGLES3::_delete_specialization(Version::Specialization &spec) {
 		glDeleteShader(spec.frag_id);
 	}
 	if (spec.id) {
-		glDeleteProgram(spec.id);
+		// Chrome goes on asking a program it is linking whether it is done: deleted now, each question prints
+		// "glGetProgramiv: Program object expected" and leaves a GL error.
+		if (spec.pending && !_compile_is_complete(spec)) {
+			linking_programs.push_back(spec.id);
+		} else {
+			glDeleteProgram(spec.id);
+		}
 	}
 	spec.id = 0;
 	spec.vert_id = 0;
 	spec.frag_id = 0;
 	spec.ok = false;
 	spec.pending = false;
+}
+
+void ShaderGLES3::delete_linked_programs() {
+#ifdef WEB_ENABLED
+	for (uint32_t i = 0; i < linking_programs.size();) {
+		GLint complete = 0;
+		glGetProgramiv(linking_programs[i], GL_COMPLETION_STATUS_KHR, &complete);
+		if (complete) {
+			glDeleteProgram(linking_programs[i]);
+			linking_programs.remove_at_unordered(i);
+		} else {
+			i++;
+		}
+	}
+#endif
 }
 
 void ShaderGLES3::_compile_finish(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization) {
@@ -1151,7 +1172,7 @@ void ShaderGLES3::initialize(const String &p_general_defines, int p_base_texture
 
 	GLES3::Config *config = GLES3::Config::get_singleton();
 	ERR_FAIL_NULL(config);
-	max_image_units = config->max_texture_image_units;
+	max_image_units = config->renderer_texture_unit_end;
 }
 
 void ShaderGLES3::set_shader_cache_dir(const String &p_dir) {

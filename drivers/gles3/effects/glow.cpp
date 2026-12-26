@@ -133,11 +133,17 @@ Glow::Result Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow
 
 	// Level 0, half resolution: the scene in linear light, blurred, then the threshold.
 	{
-		const uint64_t specialization = encoded | (p_use_multiview ? (uint64_t)GlowShaderGLES3::USE_MULTIVIEW : 0);
+		const uint64_t specialization = encoded | (p_use_multiview ? (uint64_t)GlowShaderGLES3::USE_MULTIVIEW : 0) | (source_linear ? (uint64_t)GlowShaderGLES3::SOURCE_LINEAR : 0) | (auto_exposure_texture != 0 ? (uint64_t)GlowShaderGLES3::USE_AUTO_EXPOSURE : 0);
 		GLOW_BIND(MODE_FILTER, specialization);
 		GLOW_UNIFORM(VIEW, MODE_FILTER, specialization, float(p_view));
 		GLOW_UNIFORM(LUMINANCE_MULTIPLIER, MODE_FILTER, specialization, luminance_multiplier);
 		GLOW_UNIFORM(GLOW_LUMINANCE_CAP, MODE_FILTER, specialization, glow_hdr_luminance_cap);
+		if (auto_exposure_texture != 0) {
+			glActiveTexture(GL_TEXTURE1);
+			glBindTexture(GL_TEXTURE_2D, auto_exposure_texture);
+			glActiveTexture(GL_TEXTURE0);
+			GLOW_UNIFORM(AUTO_EXPOSURE_SCALE, MODE_FILTER, specialization, auto_exposure_scale);
+		}
 		glBindFramebuffer(GL_FRAMEBUFFER, levels[0].fbo);
 		RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 		glViewport(0, 0, levels[0].size.x, levels[0].size.y);

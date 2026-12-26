@@ -33,6 +33,7 @@
 #ifdef GLES3_ENABLED
 
 #include "core/config/engine.h"
+#include "core/templates/safe_refcount.h"
 #include "core/variant/typed_array.h"
 #include "drivers/gles3/effects/copy_effects.h"
 #include "drivers/gles3/rasterizer_gles3.h"
@@ -756,6 +757,15 @@ static inline Error _get_gl_uncompressed_format(const Ref<Image> &p_image, Image
 	return OK;
 }
 
+// Once for each format, not for each upload.
+static void _warn_format_conversion(Image::Format p_from, Image::Format p_to) {
+	static SafeFlag warned[Image::FORMAT_MAX];
+	if (!warned[p_from].is_set()) {
+		warned[p_from].set();
+		WARN_PRINT(vformat("Image format %s not supported by hardware, converting to %s.", Image::get_format_name(p_from), Image::get_format_name(p_to)));
+	}
+}
+
 Ref<Image> TextureStorage::_get_gl_image_and_format(const Ref<Image> &p_image, Image::Format p_format, Image::Format &r_real_format, GLenum &r_gl_format, GLenum &r_gl_internal_format, GLenum &r_gl_type, bool &r_compressed, bool p_force_decompress) const {
 	Config *config = Config::get_singleton();
 	r_gl_format = 0;
@@ -764,14 +774,21 @@ Ref<Image> TextureStorage::_get_gl_image_and_format(const Ref<Image> &p_image, I
 	r_real_format = p_format;
 
 	if (!Image::is_format_compressed(p_format)) {
-		Error err = _get_gl_uncompressed_format(p_image, p_format, r_real_format, r_gl_format, r_gl_internal_format, r_gl_type);
+		// Without an image this only picks the formats.
+		Error err = _get_gl_uncompressed_format(Ref<Image>(), p_format, r_real_format, r_gl_format, r_gl_internal_format, r_gl_type);
 		ERR_FAIL_COND_V_MSG(err != OK, Ref<Image>(), vformat("The image format %d is not supported by the Compatibility renderer.", p_format));
 
 		if (p_format != r_real_format) {
-			WARN_PRINT(vformat("Image format %s not supported by hardware, converting to %s.", Image::get_format_name(p_format), Image::get_format_name(r_real_format)));
+			_warn_format_conversion(p_format, r_real_format);
+			if (image.is_valid()) {
+				// The conversion is done in place, and the caller's image keeps its format (32-bit float without
+				// OES_texture_float_linear, 16-bit unorm without EXT_texture_norm16).
+				image = image->duplicate();
+				_get_gl_uncompressed_format(image, p_format, r_real_format, r_gl_format, r_gl_internal_format, r_gl_type);
+			}
 		}
 
-		return p_image;
+		return image;
 	}
 
 	// For compressed images, some formats may not be supported by the current device and will require decompression.
@@ -1033,7 +1050,7 @@ Ref<Image> TextureStorage::_get_gl_image_and_format(const Ref<Image> &p_image, I
 			r_compressed = false;
 
 			if (p_format != image->get_format()) {
-				WARN_PRINT(vformat("Image format %s not supported by hardware, converting to %s.", Image::get_format_name(p_format), Image::get_format_name(image->get_format())));
+				_warn_format_conversion(p_format, image->get_format());
 			}
 		}
 
@@ -1466,7 +1483,7 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 		version = m->shader_data->version;
 	}
 
-	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 4);
+	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - 4);
 	glBindTexture(GL_TEXTURE_2D, GLES3::MaterialStorage::get_singleton()->global_shader_parameters_get_texture());
 
 	glBindFramebuffer(GL_FRAMEBUFFER, tex_blit_fbo);
@@ -1504,7 +1521,7 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 		} else {
 			src_textures[i] = get_texture(default_gl_textures[DEFAULT_GL_TEXTURE_WHITE]);
 		}
-		int shift = i == 0 ? 0 : GLES3::Config::get_singleton()->max_texture_image_units - i;
+		int shift = i == 0 ? 0 : GLES3::Config::get_singleton()->renderer_texture_unit_end - i;
 		glActiveTexture(GL_TEXTURE0 + shift);
 		glBindTexture(GL_TEXTURE_2D, src_textures[i]->tex_id);
 
@@ -1761,6 +1778,11 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 		return texture->image_cache_2d;
 	}
 #endif
+
+	// An HDR 2D viewport reads back as linear light, as in the other renderers, also with only 3D in it.
+	if (texture->render_target && texture->render_target->linear_capable) {
+		const_cast<TextureStorage *>(this)->render_target_set_color_linear(texture->render_target->self, true);
+	}
 
 	Ref<Image> image;
 #ifdef GL_API_ENABLED
@@ -2336,7 +2358,7 @@ void TextureStorage::_texture_set_3d_data(RID p_texture, const Vector<Ref<Image>
 		}
 		images.write[i] = image;
 
-		// A copy, as the conversion of an uncompressed format is done in place.
+		// A copy, as decompressing is done in place.
 		Ref<Image> upload = image->duplicate();
 		if (upload->is_compressed()) {
 			upload->decompress();
@@ -3571,7 +3593,10 @@ void TextureStorage::_update_render_target_color(RenderTarget *rt) {
 	Config *config = Config::get_singleton();
 #endif
 
-	if (rt->hdr) {
+	// Without half float colour buffers an HDR 2D viewport is drawn in the LDR format: values past 1 clip, instead of nothing.
+	const bool hdr_float = rt->hdr && GLES3::Config::get_singleton()->half_float_color_buffer_supported;
+
+	if (hdr_float) {
 		rt->color_internal_format = GL_RGBA16F;
 		rt->color_format = GL_RGBA;
 		rt->color_type = GL_FLOAT;
@@ -3697,7 +3722,7 @@ void TextureStorage::_update_render_target_color(RenderTarget *rt) {
 				texture->layers = 1;
 			}
 			texture->gl_format_cache = rt->color_format;
-			texture->gl_type_cache = !rt->hdr ? GL_UNSIGNED_BYTE : GL_FLOAT; // to set HDR format size to 8 and keep 4 for LDR format
+			texture->gl_type_cache = !hdr_float ? GL_UNSIGNED_BYTE : GL_FLOAT; // to set HDR format size to 8 and keep 4 for LDR format
 			texture->gl_internal_format_cache = rt->color_internal_format;
 			texture->tex_id = rt->color;
 			texture->width = rt->size.x;
@@ -3711,6 +3736,13 @@ void TextureStorage::_update_render_target_color(RenderTarget *rt) {
 	glClearColor(0, 0, 0, 0);
 	glClear(GL_COLOR_BUFFER_BIT);
 	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+
+	// An override (XR) is the headset's texture, sRGB encoded, and a layered target is XR's: neither blends in linear light.
+	rt->linear_capable = hdr_float && rt->overridden.color.is_null() && rt->view_count == 1;
+	rt->holds_linear = rt->linear_capable; // Black is black in both.
+	if (rt->linear_capable) {
+		linear_render_target_count++;
+	}
 }
 
 void TextureStorage::_update_render_target_velocity(RenderTarget *rt) {
@@ -3843,6 +3875,13 @@ void TextureStorage::_clear_render_target(RenderTarget *rt) {
 	// there is nothing else to clear when DIRECT_TO_SCREEN is used
 	if (rt->direct_to_screen) {
 		return;
+	}
+
+	if (rt->linear_capable) {
+		linear_render_target_count--;
+		rt->linear_capable = false;
+		rt->holds_linear = false;
+		rt->convert_buffers.unref();
 	}
 
 	for (KeyValue<uint32_t, GLuint> &E : rt->overridden.velocity_fbo_cache) {
@@ -4339,9 +4378,72 @@ void TextureStorage::render_target_do_clear_request(RID p_render_target) {
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
 
-	glClearBufferfv(GL_COLOR, 0, rt->clear_color.as_float4_buffer());
+	const Color clear_color = rt->linear_capable ? rt->clear_color.srgb_to_linear() : rt->clear_color;
+	glClearBufferfv(GL_COLOR, 0, clear_color.as_float4_buffer());
+	rt->holds_linear = rt->linear_capable;
 	rt->clear_requested = false;
 	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+}
+
+void TextureStorage::render_target_set_color_linear(RID p_render_target, bool p_linear) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL(rt);
+	if (!rt->linear_capable || rt->holds_linear == p_linear || rt->fbo == 0) {
+		return;
+	}
+	rt->holds_linear = p_linear;
+
+	// A pass can't read the texture it draws into, so it goes by way of a copy.
+	if (rt->convert_buffers.is_null() || !rt->convert_buffers->matches("HDR 2D conversion", rt->size, rt->color_internal_format)) {
+		rt->convert_buffers = ScratchBuffers::acquire("HDR 2D conversion", 1, rt->size, rt->color_internal_format, rt->color_format, rt->color_type, rt->color_format_size);
+		ERR_FAIL_COND(rt->convert_buffers.is_null());
+	}
+	glDisable(GL_SCISSOR_TEST); // It clips a blit too.
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, rt->fbo);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rt->convert_buffers->fbos[0]);
+	glBlitFramebuffer(0, 0, rt->size.x, rt->size.y, 0, 0, rt->size.x, rt->size.y, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
+
+	glViewport(0, 0, rt->size.x, rt->size.y);
+	glDisable(GL_BLEND);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_CULL_FACE);
+	glDisable(GL_STENCIL_TEST);
+	glDepthMask(GL_FALSE);
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, rt->convert_buffers->textures[0]);
+	CopyEffects::get_singleton()->copy_to_rect(Rect2(0, 0, 1, 1), !p_linear, p_linear);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glDepthMask(GL_TRUE);
+	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+}
+
+bool TextureStorage::texture_holds_srgb(const Texture &p_texture) {
+	if (p_texture.render_target) {
+		// A viewport: an HDR one with 2D in it holds linear light.
+		return !p_texture.render_target->holds_linear;
+	}
+	switch (p_texture.format) {
+		case Image::FORMAT_RGB8:
+		case Image::FORMAT_RGBA8:
+		case Image::FORMAT_DXT1:
+		case Image::FORMAT_DXT3:
+		case Image::FORMAT_DXT5:
+		case Image::FORMAT_DXT5_RA_AS_RG:
+		case Image::FORMAT_BPTC_RGBA:
+		case Image::FORMAT_ETC:
+		case Image::FORMAT_ETC2_RGB8:
+		case Image::FORMAT_ETC2_RGBA8:
+		case Image::FORMAT_ETC2_RGB8A1:
+		case Image::FORMAT_ETC2_RA_AS_RG:
+		case Image::FORMAT_ASTC_4x4:
+		case Image::FORMAT_ASTC_6x6:
+		case Image::FORMAT_ASTC_8x8:
+			return true;
+		default:
+			return false;
+	}
 }
 
 GLuint TextureStorage::render_target_get_fbo(RID p_render_target) const {

@@ -108,6 +108,11 @@ webgpu_tests/rd_async_readback/run.sh --web
 # with the editor built:
 webgpu_tests/compat_ignored_settings/run.sh
 
+# Depth of field (CameraAttributes) in the Compatibility renderer against Forward+ (board task 914): near and far, each
+# bokeh shape and quality, the physical camera and its aperture, MSAA, 3D scaling, orthogonal, a transparent viewport, and
+# no buffers with it off. Native GL and Vulkan on a hidden display, ~1 min with the editor built:
+webgpu_tests/gl_dof/run.sh
+
 # FXAA and debanding in the Compatibility renderer against Forward+ (board task 895): edges, the levels of a dark
 # gradient, and every post pass combination. Native GL and Vulkan on a hidden display, ~1 min with the editor built;
 # count.mjs counts passes and fetches in a WebGL 2 export.
@@ -132,6 +137,24 @@ webgpu_tests/compat_bake_uv2/run.sh
 # draws the same ones with Vulkan to compare:
 webgpu_tests/gl_glow/run.sh
 
+# Transparent and additive surfaces, bright highlights, a screen texture read, canvas and color backgrounds are the same in the
+# Compatibility renderer as in Forward+ wherever a post pass runs (the frame is linear and floating point there; board
+# task 861). Run after a change to the post, glow, sky or output code of drivers/gles3. Needs a Vulkan card; native, on a
+# hidden display, ~30 s with the editor built. OUT=<dir> keeps the pictures:
+webgpu_tests/gl_linear_blend/run.sh
+
+# Camera attributes' exposure reaches emission, sky reflections and sky ambient in the Compatibility renderer as in
+# Forward+, with and without physical light units (board task 873). Run after a change to the exposure or ambient code of
+# drivers/gles3. Needs a Vulkan card; native, on a hidden display, ~30 s with the editor built. OUT=<dir> keeps the pictures:
+webgpu_tests/gl_exposure/run.sh
+# CameraAttributes auto exposure in the Compatibility renderer adapts as Forward+ does: frames after a cut from a bright
+# wall to a dark one and back, with tonemap exposure, log-average metering, limits, glow, a scaled multisampled viewport and
+# auto exposure off (task 915). Run after a change to drivers/gles3's auto exposure, post or glow code, or to Forward+'s
+# luminance reduction. Draws Forward+ first, so it needs a Vulkan card; native, on a hidden display, ~40 s with the editor
+# built. OUT=<dir> keeps the pictures. web.mjs draws the same frames in a WebGL 2 export (--fixed-fps 60), and with
+# --no-float checks that a device without float color buffers draws them as with auto exposure off:
+webgpu_tests/gl_auto_exposure/run.sh
+node webgpu_tests/gl_auto_exposure/web.mjs --dir <export>/site --native <OUT>
 # Plain color backgrounds (exposure, tone curves, white balance), sky shaders (COLOR, uniforms, textures, the built-in sky
 # materials), dark gradients and emissive materials (with refraction) have the same colors in the Compatibility renderer as in
 # Forward+ (tasks 947, 960, 961, 969). Run after any change to drivers/gles3's sRGB conversions, sky shader or material
@@ -184,9 +207,14 @@ webgpu_tests/gl_sky_ambient/run.sh
 webgpu_tests/gl_sky_realtime/run.sh <work dir> [webgl template zip]
 # Half and quarter resolution sky passes in the Compatibility renderer (board task 893): pictures of a cloud sky that uses
 # them (with energy and fog, and the sky's reflections) and of what each pass stores, against Forward+, and, with a
-# WebGL 2 template, the sky's draws and pixels a frame at 1920x1080 and 3840x2160. Run after a change to the sky code of
+# WebGL 2 template, the sky's draws and pixels a frame at 1920x1080 and 3840x2160 and a dark sky kept in a pass without
+# float targets, which must not band (board task 982). Run after a change to the sky code of
 # drivers/gles3. Needs a Vulkan card; ~1 min, ~3 min with the template. OUT=<dir> keeps the native pictures:
 webgpu_tests/gl_sky_passes/run.sh <work dir> [webgl template zip]
+# An object that loses its area light while its program without one is still compiling stays drawn and lit: the program
+# with area light code stands in, so no shadow cube map may take its table units (board task 982). Run after a change to the
+# stand-ins (ShaderGLES3::Fallback) or the scene's texture units in drivers/gles3. ~30 s, WebGL 2 template:
+webgpu_tests/gl_area_standin/run.sh <webgl template zip> <work dir> [editor binary]
 
 # The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
 # places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
@@ -361,6 +389,11 @@ webgpu_tests/html_pointer_3d_xr/run.sh
 # CONTROL=1 cuts the fix out of the exported JS and expects failures):
 webgpu_tests/web_touch_mouse/run.sh
 
+# Web user:// saves to IndexedDB (platform/web/js/libs/library_godot_os.js, IDBFS persistence, filesystem sync, board 931): a 4 MB and
+# a 32 MB save make no long task and no large main-thread put, survive a reload, and a page left or a browser killed mid-save
+# keeps the whole old or new file; Chrome and Firefox (~3 min; needs the single-threaded WebGL 2 template):
+webgpu_tests/web_userfs_sync/run.sh
+
 # Node2D width, height, the align button and anchor presets (TASKS.md 4.135): real clicks and a handle drag in a windowed editor under Xvfb
 # (SHOTS=<dir> screenshots, ~20 s); the rules are in the [Node2D] unit tests:
 tests/node_2d_layout/run.sh
@@ -523,6 +556,12 @@ webgpu_tests/bake_key/run.sh
 # builds a 3D scene at run time and turns TAA on (names built from pieces, so the scan misses them) fetches it, draws the picture and has no
 # console error. Real-GPU Chrome under Xvfb, ~1 min; MUTATE=1 makes the page fetch the extras at start and the check must then fail:
 webgpu_tests/web_shader_extras/run.sh
+
+# Forward Mobile web export is baked (board task 999): exports a small Mobile 3D project and requires 0 shaders converted to
+# WGSL in the page, and first that a command line export from an editor without wgsl_convert_cli beside it (task 1001),
+# or started with --headless (task 1005), fails, and that shader_baker/allow_unbaked lets the headless one through. Real-GPU Chrome under Xvfb, ~1 min; MUTATE=1 exports with such an editor and shader_baker/allow_unbaked on, and
+# the check must then fail:
+webgpu_tests/web_mobile_bake/run.sh
 
 # NaN containment: one NaN pixel through every bokeh DOF mode, glow, SSR and auto exposure, natively on Forward+ and
 # Mobile (needs a display or xvfb-run; ONLY=dof,glow,ssr,exposure narrows it); the matrix's *_nan arms are the web side:
@@ -783,17 +822,50 @@ webgpu_tests/gl_failed_material/run.sh [editor]
 # change to the canvas renderer's groups, back buffer or item loop:
 webgpu_tests/gl_canvas_groups/run.sh <webgl template zip> <work dir> [editor]
 
+# HDR 2D blended in linear light in the Compatibility renderer (task 920): sprites, blend modes, polygons, a CanvasGroup, a 2D
+# light, shader colours, screen reads, 3D with a 2D background, glow of bright 2D and HDR viewports on 3D, cell by cell against
+# Forward+ on OpenGL 3 and, with TEMPLATE naming a WebGL 2 template, in real-GPU Chrome (~1 min). After a change to the GLES3
+# canvas colours, render target formats, the blit to the screen or how 3D and 2D share a render target:
+webgpu_tests/gl_hdr_2d/run.sh [editor] [work dir]
+
 # CPU work per 2D canvas command in the Compatibility renderer (task 904): textures looked up once a batch, lights tested near
 # each item, a material and the three map units bound once, counted from the renderer's `--verbose` line, and the same picture
 # with a texture change at every command; native editor on a hidden display (~20 s). Run after a change to the canvas renderer's
 # command recording, light selection or batch binds:
 webgpu_tests/gl_canvas_cpu/run.sh [editor] [work dir]
 
+# The memory of the Compatibility renderer's 2D instance data pool (task 903): under 2 MiB of buffers at start, six more canvases
+# and eight viewports add under 1 MiB, a frame that grows the pool draws the same picture, and it is given back after an idle.
+# Native OpenGL 3 (also with item_buffer_size 128 and with the instance data textures of task 945) and, with a template, WebGL 2 in
+# real-GPU Chrome (~1 min); - instead of a template runs native only. Run after a
+# change to the canvas renderer's instance buffers or its item list:
+webgpu_tests/gl_canvas_pool/run.sh <webgl template zip | -> <work dir> [editor]
+
 # 2D shadows in the Compatibility renderer (task 902): a light draws only the occluders it reaches and only when something
 # changed (8 lights, 500 occluders: 0 occluder draws a frame still); 16 changes to lights, occluders, viewports and the atlas
 # give the same picture as made before the first frame. WebGL 2 in real-GPU Chrome and native OpenGL 3 (~3 min). Run after a
 # change to the canvas renderer's shadow pass, the viewport's shadow loop or the occluder setters:
 webgpu_tests/gl_shadows_2d/run.sh <webgl template zip> <work dir> [editor]
+
+# What WebGL 2 refuses or a weak device lacks, on the Compatibility renderer (task 906): 2D shadows without float linear
+# filtering, HDR 2D without float colour buffers, the particle collision heightfield, meshes with normals and no tangents, and
+# materials with many textures on 16 texture units, which keep every renderer feature that fits (task 1009: decals, projectors,
+# area lights, probes, lightmaps, shadows, screen and depth textures, sky shaders), and the user's 32-bit float textures with
+# linear filtering, updated from the same Image (task 1010). The page hides the extension or reports 16 units; every draw is
+# followed by getError and every program's samplers are counted. A second export draws canvas items from the instance data
+# texture. Real-GPU Chrome, hidden display (~4 min). Run after a change to the 2D shadow atlas, texture format conversion, render
+# target formats, engine texture units, scene.glsl or canvas.glsl samplers, or particle collision:
+webgpu_tests/gl_limits/run.sh <webgl template zip> <work dir> [editor]
+
+# More than 15 lights on a 2D item in the Compatibility renderer (rendering/2d/lighting/tiled_lights, task 918): 16, 32 and
+# 64 lights against Forward+, 12 lights the same with the setting on as off, and with a WebGL 2 template the same pictures
+# in real-GPU Chrome and no extra draw (~3 min). After a change to the GLES3 canvas light loop or CanvasLighting2D's tile lists:
+webgpu_tests/gl_tiled_lights/run.sh <work dir> [editor binary] [webgl template zip]
+
+# A contact-hardening 2D light compiles its shadow code only into the programs of what it shadows (task 905): counts the canvas
+# programs compiled on OpenGL 3. It also checks that the setting rendering/gl_compatibility/fixed_2d_contact_shadow_edge (task
+# 1003) compiles no contact code and draws as a PCF13 light does. After a change to GLES3 canvas batching or specializations:
+webgpu_tests/gl_contact_variants/run.sh [editor binary]
 
 # The author rule index shared between views that link the same sheet files (task 564, TASKS.md 4.165): share, stale on edit or hot reload,
 # equal to a private index:

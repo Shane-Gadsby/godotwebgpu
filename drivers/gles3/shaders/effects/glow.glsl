@@ -14,6 +14,8 @@ mode_upsample = #define MODE_UPSAMPLE
 
 USE_MULTIVIEW = false
 ENCODED_BUFFERS = false
+SOURCE_LINEAR = false
+USE_AUTO_EXPOSURE = false
 
 #[vertex]
 layout(location = 0) in vec2 vertex_attrib;
@@ -40,6 +42,10 @@ uniform sampler2D source_color; // texunit:0
 uniform float view;
 uniform float luminance_multiplier;
 uniform float glow_luminance_cap;
+#ifdef USE_AUTO_EXPOSURE
+uniform highp sampler2D source_luminance; // texunit:1
+uniform float auto_exposure_scale;
+#endif
 #else
 uniform sampler2D source_color; // texunit:0
 #endif // MODE_FILTER
@@ -93,8 +99,8 @@ vec3 level_fetch(sampler2D p_source, vec2 p_uv) {
 }
 
 #ifdef MODE_FILTER
-// The scene is sRGB-encoded, and above 1.0 where it is brighter than white: decode it as it was encoded, or the bright
-// values that make the glow would be off.
+// With SOURCE_LINEAR the scene is linear light. Otherwise it is sRGB-encoded, and above 1.0 where it is brighter than
+// white: decode it as it was encoded, or the bright values that make the glow would be off.
 vec3 scene_fetch(ivec2 p_pos) {
 #ifdef USE_MULTIVIEW
 	vec3 color = texelFetch(source_color, ivec3(p_pos, int(view)), 0).rgb;
@@ -102,7 +108,11 @@ vec3 scene_fetch(ivec2 p_pos) {
 	vec3 color = texelFetch(source_color, p_pos, 0).rgb;
 #endif
 	color = max(color / luminance_multiplier, vec3(0.0));
+#ifdef SOURCE_LINEAR
+	return color;
+#else
 	return mix(pow((color + 0.055) / 1.055, vec3(2.4)), color / 12.92, lessThan(color, vec3(0.04045)));
+#endif
 }
 #endif // MODE_FILTER
 
@@ -121,6 +131,10 @@ void main() {
 	color += scene_fetch(min(pos + ivec2(0, 1), last_pixel));
 	color += scene_fetch(min(pos + ivec2(1, 1), last_pixel));
 	color *= 0.25;
+#ifdef USE_AUTO_EXPOSURE
+	// The frame as the camera exposes it, so the threshold sees what Forward+'s does.
+	color *= auto_exposure_scale / max(texelFetch(source_luminance, ivec2(0), 0).r, 0.000001);
+#endif
 	color /= 1.0 + dot(color, vec3(0.299, 0.587, 0.114) / max(glow_luminance_cap, 6.0));
 	frag_color = level_encode(color);
 #endif // MODE_FILTER

@@ -15,6 +15,7 @@ mode_cube_to_octahedral = #define CUBE_TO_OCTAHEDRAL \n#define USE_COPY_SECTION
 mode_cube_to_panorama = #define CUBE_TO_PANORAMA
 mode_apply_linear_exposure_to_srgb = #define MODE_SIMPLE_COPY \n#define MODE_MULTIPLY \n#define APPLY_LINEAR_EXPOSURE_TO_SRGB
 mode_panorama_to_dp = #define USE_COPY_SECTION \n#define MODE_PANORAMA_TO_DP
+mode_apply_linear_exposure_to_linear = #define MODE_SIMPLE_COPY \n#define MODE_MULTIPLY \n#define APPLY_LINEAR_EXPOSURE_TO_SRGB \n#define OUTPUT_LINEAR_COLOR
 
 mode_linear_mipmap = #define MODE_LINEAR_MIPMAP
 mode_linear_mipmap_2d_array = #define MODE_LINEAR_MIPMAP \n#define USE_TEXTURE_2D_ARRAY
@@ -22,6 +23,7 @@ mode_linear_mipmap_2d_array = #define MODE_LINEAR_MIPMAP \n#define USE_TEXTURE_2
 #[specializations]
 
 CONVERT_LINEAR_TO_SRGB = false
+CONVERT_SRGB_TO_LINEAR = false
 
 #[vertex]
 
@@ -142,10 +144,11 @@ void main() {
 #else
 		vec4 c = texelFetch(source, p, 0);
 #endif
-		sum += vec4(srgb_to_linear(c.rgb / value_scale), c.a);
+		// A value scale of 0: the source is linear already.
+		sum += vec4(value_scale > 0.0 ? srgb_to_linear(c.rgb / value_scale) : c.rgb, c.a);
 	}
 	sum *= 0.25;
-	frag_color = vec4(linear_to_srgb(sum.rgb) * value_scale, sum.a);
+	frag_color = vec4(value_scale > 0.0 ? linear_to_srgb(sum.rgb) * value_scale : sum.rgb, sum.a);
 #endif // MODE_LINEAR_MIPMAP
 
 #ifdef MODE_SIMPLE_COPY
@@ -194,10 +197,16 @@ void main() {
 		color.rgb = linear_to_srgb(color.rgb);
 #endif
 
+#ifdef CONVERT_SRGB_TO_LINEAR
+		color.rgb = srgb_to_linear(max(color.rgb, vec3(0.0)));
+#endif
+
 #ifdef APPLY_LINEAR_EXPOSURE_TO_SRGB
 		color.rgb = srgb_to_linear(color.rgb);
 		color.rgb *= exposure;
+#ifndef OUTPUT_LINEAR_COLOR
 		color.rgb = linear_to_srgb(color.rgb);
+#endif
 #endif
 
 #ifdef MODE_MULTIPLY

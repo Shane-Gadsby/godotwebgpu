@@ -25,6 +25,10 @@ less the empty scene, divided by the count). One process measures one implementa
 `html` as its two variants. `--counts=`, `--frames=` and `--warmup=` change the run; `rss_kb` and `malloc_kb` are only meaningful with one
 count besides 0 in the process.
 
+A release export skips a call to a method that does not exist without a word, so before measuring, `views.gd` updates one card
+twice and reads it back: unless both the text and the bar width change, it prints `BENCH_FAILED` and no result. A native run
+through `run.sh` (the screens) also fails on any `SCRIPT ERROR` in its log.
+
 ## Running it
 
 ```bash
