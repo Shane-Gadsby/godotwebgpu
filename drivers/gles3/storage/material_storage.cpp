@@ -2775,6 +2775,7 @@ void CanvasShaderData::set_code(const String &p_code) {
 
 	code = p_code;
 	valid = false;
+	link_failed = false;
 	ubo_size = 0;
 	uniforms.clear();
 
@@ -2872,6 +2873,7 @@ RenderingServerTypes::ShaderNativeSourceCode CanvasShaderData::get_native_source
 
 CanvasShaderData::CanvasShaderData() {
 	valid = false;
+	link_failed = false;
 	uses_screen_texture = false;
 	uses_sdf = false;
 }

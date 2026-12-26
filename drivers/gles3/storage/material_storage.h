@@ -160,6 +160,8 @@ struct CanvasShaderData : public ShaderData {
 	// Make sure to add the init to `set_code` whenever adding new members.
 
 	bool valid;
+	// A program of this shader did not link in the driver: the canvas draws its items without the material from then on.
+	bool link_failed;
 	RID version;
 
 	Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;

@@ -201,6 +201,9 @@ public:
 		return version && version->programs && (version->programs->drawn_variants & p_variants);
 	}
 	// Whether `version_bind_or_hold()` would bind: for a pass that must leave out what a later pass will leave out.
+	// True if this very program was built and did not link (or compile): no bind of it will ever succeed.
+	bool version_has_failed(RID p_version, int p_variant, uint64_t p_specialization);
+
 	bool version_can_draw(RID p_version, int p_variant, uint64_t p_specialization, const Fallback *p_fallback = nullptr, uint32_t p_on_screen = UINT32_MAX);
 
 public:
