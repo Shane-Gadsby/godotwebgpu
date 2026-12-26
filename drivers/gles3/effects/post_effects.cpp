@@ -90,7 +90,7 @@ void PostEffects::_draw_screen_triangle() {
 void PostEffects::post_copy(
 		GLuint p_dest_framebuffer, Size2i p_dest_size, GLuint p_source_color,
 		Size2i p_source_size, float p_luminance_multiplier, const GlowSettings *p_glow,
-		float p_srgb_white, uint32_t p_view, bool p_use_multiview, uint64_t p_spec_constants, bool p_bilinear_filtering) {
+		float p_srgb_white, uint32_t p_view, bool p_use_multiview, uint64_t p_spec_constants, bool p_bilinear_filtering, float p_upscale_sharpness) {
 	glDisable(GL_DEPTH_TEST);
 	glDepthMask(GL_FALSE);
 	glDisable(GL_BLEND);
@@ -132,6 +132,10 @@ void PostEffects::post_copy(
 		flags |= PostShaderGLES3::USE_LIGHT_SHAFTS;
 	}
 
+	if (p_upscale_sharpness >= 0.0) {
+		flags |= PostShaderGLES3::USE_UPSCALE_SHARPEN;
+	}
+
 	bool success = post.shader.version_bind_shader(post.shader_version, mode, flags);
 	if (!success) {
 		return;
@@ -141,8 +145,10 @@ void PostEffects::post_copy(
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(texture_target, p_source_color);
 
-	glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, p_bilinear_filtering ? GL_LINEAR : GL_NEAREST);
-	glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, p_bilinear_filtering ? GL_LINEAR : GL_NEAREST);
+	// FXAA blends by reading between texels.
+	const bool filter_linear = p_bilinear_filtering || (flags & PostShaderGLES3::USE_FXAA);
+	glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, filter_linear ? GL_LINEAR : GL_NEAREST);
+	glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, filter_linear ? GL_LINEAR : GL_NEAREST);
 
 	if (p_glow != nullptr) {
 		glActiveTexture(GL_TEXTURE1);
@@ -164,6 +170,10 @@ void PostEffects::post_copy(
 		post.shader.version_set_uniform(PostShaderGLES3::LIGHT_SHAFTS_SCALE, light_shafts_scale.r, light_shafts_scale.g, light_shafts_scale.b, post.shader_version, mode, flags);
 	}
 
+	if (flags & PostShaderGLES3::USE_UPSCALE_SHARPEN) {
+		post.shader.version_set_uniform(PostShaderGLES3::SHARPEN_STEP, 1.0 / p_dest_size.x, 1.0 / p_dest_size.y, post.shader_version, mode, flags);
+		post.shader.version_set_uniform(PostShaderGLES3::SHARPEN_AMOUNT, Math::pow(2.0f, -p_upscale_sharpness), post.shader_version, mode, flags);
+	}
 	post.shader.version_set_uniform(PostShaderGLES3::VIEW, float(p_view), post.shader_version, mode, flags);
 	post.shader.version_set_uniform(PostShaderGLES3::LUMINANCE_MULTIPLIER, p_luminance_multiplier, post.shader_version, mode, flags);
 

@@ -4019,6 +4019,17 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 		}
 	}
 
+	// Anti-aliasing and debanding (viewport settings), and whether the source still needs the Environment applied.
+	if (p_render_data->render_buffers->get_use_fxaa()) {
+		bcs_spec_constants |= PostShaderGLES3::USE_FXAA;
+	}
+	if (p_render_data->render_buffers->get_use_debanding()) {
+		bcs_spec_constants |= PostShaderGLES3::USE_DEBANDING;
+	}
+	if (p_render_data->render_buffers->is_source_finished()) {
+		bcs_spec_constants |= PostShaderGLES3::SOURCE_FINISHED;
+	}
+
 	// The Environment's color grading, before the color correction LUT (render_scene() forced this pass for it).
 	if (p_render_data->environment.is_valid() && get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED) {
 		const GLuint color_grading_lut = _get_color_grading_lut(p_render_data->environment);
@@ -4127,7 +4138,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 			// Copy color buffer
 			post_effects->post_copy(fbo_rt, target_size, color,
 					internal_size, p_render_data->luminance_multiplier, glow_enabled ? &glow_settings : nullptr,
-					srgb_white, 0, false, bcs_spec_constants, p_render_data->render_buffers->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
+					srgb_white, 0, false, bcs_spec_constants, p_render_data->render_buffers->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST, rb->get_upscale_sharpness());
 
 			if (rt_depth_read) {
 				// Copy depth buffer
@@ -4205,7 +4216,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 				glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, write_color, 0, v);
 				post_effects->post_copy(fbos[2], target_size, source_color,
 						internal_size, p_render_data->luminance_multiplier, glow_enabled ? &glow_settings : nullptr,
-						srgb_white, v, true, bcs_spec_constants, p_render_data->render_buffers->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
+						srgb_white, v, true, bcs_spec_constants, p_render_data->render_buffers->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST, rb->get_upscale_sharpness());
 			}
 
 			// Copy depth

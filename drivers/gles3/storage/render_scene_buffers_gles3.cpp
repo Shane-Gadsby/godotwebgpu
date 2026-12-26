@@ -130,13 +130,12 @@ void RenderSceneBuffersGLES3::configure(const RenderSceneBuffersConfiguration *p
 	internal_size = p_config->get_internal_size();
 	target_size = p_config->get_target_size();
 	scaling_3d_mode = p_config->get_scaling_3d_mode();
-	//fsr_sharpness = p_config->get_fsr_sharpness();
 	//texture_mipmap_bias = p_config->get_texture_mipmap_bias();
 	//anisotropic_filtering_level = p_config->get_anisotropic_filtering_level();
 	render_target = p_config->get_render_target();
 	msaa3d.mode = p_config->get_msaa_3d();
-	//screen_space_aa = p_config->get_screen_space_aa();
-	//use_debanding = p_config->get_use_debanding();
+	screen_space_aa = p_config->get_screen_space_aa();
+	use_debanding = p_config->get_use_debanding();
 	view_count = p_config->get_view_count();
 	emulate_multiview = view_count > 1 && !config->multiview_supported;
 
@@ -167,6 +166,11 @@ void RenderSceneBuffersGLES3::configure(const RenderSceneBuffersConfiguration *p
 		WARN_PRINT_ONCE("The Compatibility rendering method only supports bilinear and nearest-neighbor scaling. Falling back to bilinear scaling.");
 		scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
 	}
+	// The viewport passes a sharpness only when an FSR mode was asked for, which here is bilinear plus sharpening.
+	upscale_sharpness = -1.0f;
+	if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR && (internal_size.x < target_size.x || internal_size.y < target_size.y)) {
+		upscale_sharpness = p_config->get_fsr_sharpness();
+	}
 	// Nearest/bilinear scaling decision is handled in `RasterizerSceneGLES3::_render_post_processing()`.
 
 	// Check if we support MSAA.
@@ -187,13 +191,19 @@ void RenderSceneBuffersGLES3::configure(const RenderSceneBuffersConfiguration *p
 	// We don't create our buffers right away because post effects can be made active at any time and change our buffer configuration.
 }
 
+bool RenderSceneBuffersGLES3::get_use_debanding() const {
+	// An HDR 2D viewport is not dithered, as in the other renderers. A reflection probe has no render target.
+	return use_debanding && render_target.is_valid() && !GLES3::TextureStorage::get_singleton()->render_target_is_using_hdr(render_target);
+}
+
 void RenderSceneBuffersGLES3::_check_render_buffers() {
 	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
 	GLES3::Config *config = GLES3::Config::get_singleton();
 
 	ERR_FAIL_COND(view_count == 0);
 
-	bool use_internal_buffer = scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF || apply_environment_effects_in_post || apply_canvas_bg_exposure;
+	// FXAA and debanding are done by the post pass, which needs the 3D in a buffer of its own to read.
+	bool use_internal_buffer = scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF || apply_environment_effects_in_post || apply_canvas_bg_exposure || get_use_fxaa() || get_use_debanding();
 #if defined(WEB_ENABLED) && !defined(THREADS_ENABLED)
 	// The web canvas has no depth buffer, so 3D that goes directly to the screen is drawn in buffers of its own first.
 	use_internal_buffer = use_internal_buffer || texture_storage->render_target_get_direct_to_screen(render_target);

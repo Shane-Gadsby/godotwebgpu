@@ -163,7 +163,6 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			if (scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
 				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
 				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
-				WARN_PRINT_ONCE("MetalFX and FSR upscaling are not supported in the Compatibility renderer. Falling back to bilinear scaling.");
 			}
 
 			if ((scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR3) && OS::get_singleton()->get_current_rendering_method() == "mobile") {
@@ -370,7 +369,14 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			rb_config.set_scaling_3d_mode(scaling_3d_mode);
 			rb_config.set_msaa_3d(msaa_3d);
 			rb_config.set_screen_space_aa(p_viewport->screen_space_aa);
-			rb_config.set_fsr_sharpness(p_viewport->fsr_sharpness);
+			// Compatibility runs no upscaler of its own: it sharpens its bilinear upscale when one of them was asked for,
+			// and a negative value says that none was.
+			float fsr_sharpness = p_viewport->fsr_sharpness;
+			if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+				const bool sharpen = p_viewport->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR && p_viewport->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST;
+				fsr_sharpness = sharpen ? MAX(fsr_sharpness, 0.0f) : -1.0f;
+			}
+			rb_config.set_fsr_sharpness(fsr_sharpness);
 			rb_config.set_dlss_quality(p_viewport->dlss_quality);
 			rb_config.set_fsr3_quality(p_viewport->fsr3_quality);
 			rb_config.set_dlss_ray_reconstruction(scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS && p_viewport->dlss_ray_reconstruction);
@@ -443,7 +449,7 @@ bool RendererViewport::_dynamic_scale_active(const Viewport *p_viewport) const {
 
 float RendererViewport::_dynamic_scale_max(const Viewport *p_viewport) const {
 	// Only bilinear may go above 1.0 (supersampling); everything else falls back to bilinear there.
-	const bool bilinear = p_viewport->scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
+	const bool bilinear = p_viewport->scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR || OS::get_singleton()->get_current_rendering_method() == "gl_compatibility";
 	return MAX(p_viewport->dynamic.min_scale, bilinear ? p_viewport->dynamic.max_scale : MIN(p_viewport->dynamic.max_scale, 1.0f));
 }
 
@@ -1659,7 +1665,8 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
 	const String rendering_method = OS::get_singleton()->get_current_rendering_method();
-	if (rendering_method != "forward_plus") {
+	// Compatibility stores every mode: it sharpens its bilinear upscale for them (see _configure_3d_render_buffers()).
+	if (rendering_method != "forward_plus" && rendering_method != "gl_compatibility") {
 		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR) {
 			WARN_PRINT_ONCE_ED("FSR1 3D scaling is only available when using the Forward+ renderer.");
 			return;
@@ -1677,9 +1684,8 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
 			return;
 		}
 	}
-	if (rendering_method == "gl_compatibility" && p_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL) {
-		WARN_PRINT_ONCE_ED("MetalFX Spatial 3D scaling is only available when using the Forward+ or Mobile renderer.");
-		return;
+	if (rendering_method == "gl_compatibility" && p_mode != RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR && p_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST && p_mode != RSE::VIEWPORT_SCALING_3D_MODE_FSR) {
+		WARN_PRINT_ONCE_ED("FSR 2, FSR 3, MetalFX and DLSS are not supported in the Compatibility renderer. Falling back to bilinear scaling with sharpening.");
 	}
 
 	if (viewport->scaling_3d_mode == p_mode) {
@@ -1706,10 +1712,6 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
 void RendererViewport::viewport_set_fsr_sharpness(RID p_viewport, float p_sharpness) {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
-
-	if (!Math::is_equal_approx(p_sharpness, 0.2f) && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
-		WARN_PRINT_ONCE_ED("FSR sharpness has no effect in the Compatibility renderer, which does not support FSR.");
-	}
 
 	viewport->fsr_sharpness = p_sharpness;
 	_configure_3d_render_buffers(viewport);
@@ -1987,8 +1989,9 @@ void RendererViewport::_viewport_set_size(Viewport *p_viewport, int p_width, int
 }
 
 bool RendererViewport::_viewport_requires_motion_vectors(Viewport *p_viewport) {
+	// Compatibility runs no temporal upscaler, so asking for one needs no motion vectors there.
 	return p_viewport->use_taa ||
-			RSE::scaling_3d_mode_type(p_viewport->scaling_3d_mode) == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL ||
+			(RSE::scaling_3d_mode_type(p_viewport->scaling_3d_mode) == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL && OS::get_singleton()->get_current_rendering_method() != "gl_compatibility") ||
 			p_viewport->debug_draw == RSE::VIEWPORT_DEBUG_DRAW_MOTION_VECTORS || p_viewport->force_motion_vectors;
 }
 
@@ -2311,8 +2314,8 @@ bool RendererViewport::viewport_is_using_hdr_2d(RID p_viewport) const {
 void RendererViewport::viewport_set_screen_space_aa(RID p_viewport, RSE::ViewportScreenSpaceAA p_mode) {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
-	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && p_mode != RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED) {
-		WARN_PRINT_ONCE_ED("Screen-space AA is only available when using the Forward+ or Mobile renderer.");
+	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && p_mode == RSE::VIEWPORT_SCREEN_SPACE_AA_SMAA) {
+		WARN_PRINT_ONCE_ED("SMAA is only available when using the Forward+ or Mobile renderer. The Compatibility renderer has FXAA.");
 		return;
 	}
 
@@ -2387,9 +2390,6 @@ void RendererViewport::viewport_set_use_debanding(RID p_viewport, bool p_use_deb
 
 	if (viewport->use_debanding == p_use_debanding) {
 		return;
-	}
-	if (p_use_debanding && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
-		WARN_PRINT_ONCE_ED("Debanding has no effect in the Compatibility renderer.");
 	}
 	viewport->use_debanding = p_use_debanding;
 	RSG::texture_storage->render_target_set_use_debanding(viewport->render_target, p_use_debanding);
