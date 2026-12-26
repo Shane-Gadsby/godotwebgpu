@@ -168,6 +168,9 @@ public:
 
 	/* REFLECTION ATLAS */
 
+	// How many of a probe's six faces the cull renders in one frame.
+	virtual int reflection_probe_get_faces_per_step() const { return 6; }
+
 	virtual RID reflection_atlas_create() = 0;
 	virtual void reflection_atlas_free(RID p_ref_atlas) = 0;
 	virtual void reflection_atlas_set_size(RID p_ref_atlas, int p_reflection_size, int p_reflection_count) = 0;

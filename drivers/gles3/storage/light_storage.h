@@ -152,11 +152,26 @@ struct ReflectionAtlas {
 	int mipmap_size[8];
 	GLuint depth = 0;
 
+	// The cube map a probe's six faces are drawn into, from which its radiance map is filtered. The places of the atlas
+	// share one for probes that capture once and one for probes that capture every frame in one go. A probe that captures
+	// every frame but spreads its faces over several uses its place's own.
+	struct Capture {
+		GLuint color = 0;
+		GLuint fbos[6] = {};
+	};
+	enum CaptureType {
+		CAPTURE_ONCE,
+		CAPTURE_ALWAYS,
+		CAPTURE_SHARED_MAX,
+		CAPTURE_PLACE = CAPTURE_SHARED_MAX,
+	};
+	Capture captures[CAPTURE_SHARED_MAX];
+	GLuint filter_fbo = 0; // Attached to the radiance map level being filtered.
+
 	struct Reflection {
 		RID owner;
-		GLuint color = 0;
-		GLuint radiance = 0;
-		GLuint fbos[7];
+		GLuint radiance = 0; // Created when a probe first takes the place.
+		Capture capture; // Created when a probe using CAPTURE_PLACE first takes the place.
 	};
 	Vector<Reflection> reflections;
 
@@ -172,8 +187,12 @@ struct ReflectionProbeInstance {
 
 	bool dirty = true;
 	bool rendering = false;
+	// Its slot holds a finished capture of this probe: objects may reflect it.
+	bool ready = false;
 	int processing_layer = 0;
+	ReflectionAtlas::CaptureType capture = ReflectionAtlas::CAPTURE_ONCE; // Of the render in progress.
 
+	// The last frame a view saw the probe, for the reuse of atlas slots.
 	uint64_t last_pass = 0;
 	uint32_t cull_mask = 0;
 
@@ -239,11 +258,15 @@ private:
 
 	/* REFLECTION ATLAS */
 	mutable RID_Owner<ReflectionAtlas> reflection_atlas_owner;
+	static GLuint _reflection_cubemap_create(const ReflectionAtlas *p_atlas, const String &p_name);
+	static ReflectionAtlas::Capture &_reflection_atlas_get_capture(ReflectionAtlas *p_atlas, int p_index, ReflectionAtlas::CaptureType p_type);
+	static void _reflection_capture_free(ReflectionAtlas::Capture &r_capture);
 
 	/* REFLECTION PROBE INSTANCE */
 
 	mutable RID_Owner<ReflectionProbeInstance> reflection_probe_instance_owner;
 	uint64_t reflection_probe_list_version = 1;
+	void _reflection_probe_instance_set_ready(ReflectionProbeInstance *p_instance);
 
 	/* LIGHTMAP */
 	float lightmap_probe_capture_update_speed = 4;
@@ -737,6 +760,12 @@ public:
 
 	// Moves on when a probe gains or loses its atlas slot or changes its reflection mask.
 	uint64_t reflection_probe_get_list_version() const { return reflection_probe_list_version; }
+
+	virtual int reflection_probe_get_faces_per_step() const override;
+	void reflection_probe_instance_mark_used(RID p_instance);
+	bool reflection_probe_instance_is_ready(RID p_instance) const;
+	// How far the point is outside the probe's box, and, inside it, the probe's blend weight there.
+	void reflection_probe_instance_measure(RID p_instance, const Vector3 &p_point, real_t &r_distance_squared, real_t &r_weight) const;
 
 	_FORCE_INLINE_ const Transform3D &reflection_probe_instance_get_view_matrix(RID p_instance, uint64_t p_view_stamp, const Transform3D &p_inv_cam_transform) {
 		ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_instance);

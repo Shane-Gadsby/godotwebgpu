@@ -134,6 +134,13 @@ void RasterizerSceneGLES3::GeometryInstanceGLES3::pair_light_instance(
 	}
 }
 
+void RasterizerSceneGLES3::GeometryInstanceGLES3::set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) {
+	RenderGeometryInstanceBase::set_transform(p_transform, p_aabb, p_transformed_aabb);
+	if (paired_reflection_probes.size() > 2) {
+		probe_list_key = 0; // Which two are the nearest may have changed.
+	}
+}
+
 void RasterizerSceneGLES3::GeometryInstanceGLES3::pair_reflection_probe_instances(const RID *p_reflection_probe_instances, uint32_t p_reflection_probe_instance_count) {
 	paired_reflection_probes.clear();
 	probe_list_key = 0;
@@ -1395,6 +1402,79 @@ uint32_t RasterizerSceneGLES3::_get_program_key(const GeometryInstanceGLES3 *p_i
 			uint32_t(p_instance->uses_lightmap || p_instance->lightmap_sh != nullptr) << 3;
 }
 
+// An object blends two probes. Forward+ and Mobile blend all of them per pixel, the smallest first, each filling what
+// the ones before left uncovered: the two taken here are those that would add the most to that at the object's centre.
+// Among probes that add nothing there, the one with the most weight of its own, then the nearest, then the smallest: it
+// fills in where the other one thins out, away from the centre.
+void RasterizerSceneGLES3::_select_reflection_probes(GeometryInstanceGLES3 *p_instance) {
+	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
+
+	struct Candidate {
+		RID instance;
+		real_t distance = 0.0;
+		real_t size = 0.0;
+		real_t weight = 0.0;
+		real_t added = 0.0;
+		real_t intensity = 0.0;
+		bool operator<(const Candidate &p_other) const { // Forward+'s blend order.
+			return size != p_other.size ? size < p_other.size : instance < p_other.instance;
+		}
+		bool fills_more_than(const Candidate &p_other) const {
+			if (added != p_other.added) {
+				return added > p_other.added;
+			}
+			if (weight != p_other.weight) {
+				return weight > p_other.weight;
+			}
+			return distance != p_other.distance ? distance < p_other.distance : size < p_other.size;
+		}
+	};
+	LocalVector<Candidate> candidates;
+
+	const Vector3 center = p_instance->transformed_aabb.get_center();
+	for (const RID &probe_instance : p_instance->paired_reflection_probes) {
+		const RID probe = light_storage->reflection_probe_instance_get_probe(probe_instance);
+		if (!light_storage->reflection_probe_instance_is_ready(probe_instance) || !(p_instance->layer_mask & light_storage->reflection_probe_get_reflection_mask(probe))) {
+			continue;
+		}
+
+		Candidate candidate;
+		candidate.instance = probe_instance;
+		candidate.size = light_storage->reflection_probe_get_size(probe).length_squared();
+		candidate.intensity = light_storage->get_reflection_probe(probe)->intensity;
+		light_storage->reflection_probe_instance_measure(probe_instance, center, candidate.distance, candidate.weight);
+		candidates.push_back(candidate);
+	}
+	candidates.sort();
+
+	if (candidates.size() > 2) {
+		// What each probe adds after the smaller ones.
+		real_t covered = 0.0;
+		for (Candidate &candidate : candidates) {
+			candidate.added = MAX(real_t(0.0), candidate.weight - covered) * candidate.intensity;
+			covered += candidate.added;
+		}
+		int best[2] = { -1, -1 };
+		for (int i = 0; i < 2; i++) {
+			for (int j = 0; j < int(candidates.size()); j++) {
+				if (j == best[0]) {
+					continue;
+				}
+				if (best[i] == -1 || candidates[j].fills_more_than(candidates[best[i]])) {
+					best[i] = j;
+				}
+			}
+		}
+		p_instance->reflection_probe_rid_cache.push_back(candidates[MIN(best[0], best[1])].instance);
+		p_instance->reflection_probe_rid_cache.push_back(candidates[MAX(best[0], best[1])].instance);
+		return;
+	}
+
+	for (const Candidate &candidate : candidates) {
+		p_instance->reflection_probe_rid_cache.push_back(candidate.instance);
+	}
+}
+
 void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const RenderDataGLES3 *p_render_data, PassMode p_pass_mode, bool p_append) {
 	GLES3::MeshStorage *mesh_storage = GLES3::MeshStorage::get_singleton();
 	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
@@ -1549,16 +1629,8 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 			const uint64_t probe_key = (light_storage->reflection_probe_get_list_version() << 1) | uint64_t(skip_probes);
 			if (inst->probe_list_key != probe_key || inst->probe_list_layer_mask != inst->layer_mask) {
 				inst->reflection_probe_rid_cache.clear();
-				// We only support two probes for now and we handle them first come, first serve.
-				// This should be improved one day, at minimum the list should be sorted by priority.
-				for (uint32_t pi = 0; !skip_probes && pi < inst->paired_reflection_probes.size(); pi++) {
-					RID probe_instance = inst->paired_reflection_probes[pi];
-					RID atlas = light_storage->reflection_probe_instance_get_atlas(probe_instance);
-					RID probe = light_storage->reflection_probe_instance_get_probe(probe_instance);
-					uint32_t reflection_mask = light_storage->reflection_probe_get_reflection_mask(probe);
-					if (atlas.is_valid() && (inst->layer_mask & reflection_mask)) {
-						inst->reflection_probe_rid_cache.push_back(probe_instance);
-					}
+				if (!skip_probes && !inst->paired_reflection_probes.is_empty()) {
+					_select_reflection_probes(inst);
 				}
 				inst->probe_list_key = probe_key;
 				inst->probe_list_layer_mask = inst->layer_mask;
@@ -2930,6 +3002,9 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		render_data.instances = &p_instances;
 		render_data.lights = &p_lights;
 		render_data.reflection_probes = &p_reflection_probes;
+		for (uint64_t i = 0; i < p_reflection_probes.size(); i++) {
+			GLES3::LightStorage::get_singleton()->reflection_probe_instance_mark_used(p_reflection_probes[i]);
+		}
 		render_data.lightmaps = &p_lightmaps;
 		render_data.environment = p_environment;
 		render_data.camera_attributes = p_camera_attributes;
@@ -5123,10 +5198,9 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_USE_BOX_PROJECT, probe->box_projection, shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_BOX_EXTENTS, probe->size * 0.5, shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_BOX_OFFSET, probe->origin_offset, shader->version, instance_variant, spec_constants);
-						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_EXTERIOR, !probe->interior, shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_INTENSITY, probe->intensity, shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_AMBIENT_MODE, int(probe->ambient_mode), shader->version, instance_variant, spec_constants);
-						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_AMBIENT_COLOR, probe->ambient_color * probe->ambient_color_energy, shader->version, instance_variant, spec_constants);
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_AMBIENT_COLOR, probe->ambient_color.srgb_to_linear() * probe->ambient_color_energy, shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_LOCAL_MATRIX, light_storage->reflection_probe_instance_get_view_matrix(inst->reflection_probe_rid_cache[0], scene_state.view_stamp, p_render_data->inv_cam_transform), shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_BLEND_DISTANCE, probe->blend_distance, shader->version, instance_variant, spec_constants);
 
@@ -5142,10 +5216,9 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_USE_BOX_PROJECT, probe->box_projection, shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_BOX_EXTENTS, probe->size * 0.5, shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_BOX_OFFSET, probe->origin_offset, shader->version, instance_variant, spec_constants);
-						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_EXTERIOR, !probe->interior, shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_INTENSITY, probe->intensity, shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_AMBIENT_MODE, int(probe->ambient_mode), shader->version, instance_variant, spec_constants);
-						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_AMBIENT_COLOR, probe->ambient_color * probe->ambient_color_energy, shader->version, instance_variant, spec_constants);
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_AMBIENT_COLOR, probe->ambient_color.srgb_to_linear() * probe->ambient_color_energy, shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_LOCAL_MATRIX, light_storage->reflection_probe_instance_get_view_matrix(inst->reflection_probe_rid_cache[1], scene_state.view_stamp, p_render_data->inv_cam_transform), shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_BLEND_DISTANCE, probe->blend_distance, shader->version, instance_variant, spec_constants);
 
