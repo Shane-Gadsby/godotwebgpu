@@ -205,7 +205,7 @@
 			If [code]true[/code], the camera reduces noise in its image as a camera does before recording: an edge-preserving (bilateral) filter on the display-encoded Y'CbCr image after tonemapping, so it acts on [member grain_enabled]'s grain and digital noise like on any other fine texture. Small fluctuations are averaged away while steps much larger than them, edges, are kept. Color noise is reduced twice as hard as luma noise, as cameras do.
 			Its size is defined relative to the frame, so it looks the same at every resolution. It is not applied in reflection probes or the viewport's debug draw modes.
 			[b]Note:[/b] Only applied for single-view rendering, not in XR.
-			[b]Note:[/b] The Compatibility renderer approximates the filter with a horizontal and a vertical pass, which is much cheaper and differs slightly from the other renderers, most at high strengths.
+			[b]Note:[/b] The filter is drawn as a horizontal and a vertical pass, which is much cheaper than a square one and differs slightly from it, most at high strengths.
 		</member>
 		<member name="noise_reduction_strength" type="float" setter="set_noise_reduction_strength" getter="get_noise_reduction_strength" default="1.0">
 			How hard [member noise_reduction_enabled] smooths. At [code]1.0[/code], fluctuations up to about 4% of full scale (10 8-bit code values) are averaged over about 1.5 pixels of a 1080-line frame; both grow with the strength, so at [code]4.0[/code] fine texture smears over 3 pixels, the waxy look of strong in-camera noise reduction.
