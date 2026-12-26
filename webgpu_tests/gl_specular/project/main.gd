@@ -134,7 +134,7 @@ func _build(p_sky: Array, p_settings: Dictionary) -> void:
 
 	if p_settings.has("shadow"):
 		var faint := DirectionalLight3D.new()
-		faint.light_energy = 0.001
+		faint.light_energy = 0.00001
 		faint.shadow_enabled = true
 		_viewport.add_child(faint)
 	if p_settings.has("sun"):
