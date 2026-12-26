@@ -288,6 +288,8 @@ void fragment() {
 func _refractor(p_row: int, p_column: int) -> Material:
 	var material := _emissive(StandardMaterial3D.new(), Color(0.1 * p_row, 0.3, 0.6), 0.25 * (p_column + 1))
 	material.albedo_color = Color(0, 0, 0, 0.5)
+	# The sharp screen: a rough refractor reads a blurred level of it, which the two renderers filter differently.
+	material.roughness = 0.0
 	material.refraction_enabled = true
 	material.refraction_scale = 0.0
 	# The last row refracts with no emission of its own.
