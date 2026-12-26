@@ -1,6 +1,8 @@
 extends Node3D
 # Compatibility renderer, task 968: shadows as Forward+ casts them. A material that writes POSITION or POINT_SIZE casts
 # with its own program, so the shadow is the shape the camera sees; one that writes DEPTH casts the plain mesh.
+# Task 971: the shadow is culled as the material's cull mode says (cull_disabled, cull_front, cull_back), or not at all
+# for a double sided caster, also between casters that share one mesh and so may share a draw.
 # `-- --shots=<dir>` saves a picture of every case. `-- --cases=a,b` chooses them.
 
 const HEAD := "shader_type spatial;\n"
@@ -27,6 +29,13 @@ void vertex() {
 }
 """
 
+const CULL := HEAD + """
+render_mode cull_%s;
+void fragment() {
+	ALBEDO = vec3(0.8, 0.3, 0.7);
+}
+"""
+
 var failed := false
 var shots := ""
 var camera: Camera3D
@@ -46,7 +55,7 @@ func _ready() -> void:
 	camera.position = Vector3(0.0, 12.0, -0.4)
 	camera.rotation = Vector3(-PI / 2, 0, 0)
 	add_child(camera)
-	var cases := "plain,position,depth,point_size"
+	var cases := "plain,position,depth,point_size,cull_back,cull_disabled,cull_front,double_sided,shared_mesh,own_meshes,depth_two_sided"
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--cases="):
 			cases = arg.trim_prefix("--cases=")
@@ -193,3 +202,87 @@ func case_point_size(light: String) -> void:
 		for dz in [-0.06, 0.06]:
 			hits += int(shadowed(x, dz))
 	expect("POINT_SIZE %s shadow has the point's size" % light, hits == 4, "%d of 4" % hits)
+
+
+func cull_shader(mode: String) -> String:
+	return CULL % mode
+
+
+# A square at x = -0.8 turned away from both lights and one at x = 0.8 facing them.
+func cull_pair(light: String, mode: String, casts_away: bool, casts_facing: bool) -> void:
+	var away := square()
+	away.flip_faces = true
+	caster(away, cull_shader(mode), Vector3(-0.8, 1.5, 0))
+	caster(square(), cull_shader(mode), Vector3(0.8, 1.5, 0))
+	await grab("cull_%s_%s" % [mode, light])
+	var got := [shadowed(-0.8), shadowed(0.8)]
+	expect("cull_%s %s" % [mode, light], got == [casts_away, casts_facing], "shadow of the face turned away %s, facing %s" % got)
+	# The camera sees the back of the square turned away, on the side the light falls on. It casts, and may not shade itself:
+	# the normal bias has to push towards that side. Sun only: the spot's bias stripes front faces too.
+	if casts_away and light == "sun":
+		var darkest := 1.0
+		for ix in range(-10, 11):
+			for iz in range(-10, 11):
+				var at := camera.unproject_position(Vector3(-0.8 + ix * 0.045, 1.5, iz * 0.045))
+				darkest = minf(darkest, image.get_pixelv(Vector2i(at)).get_luminance())
+		expect("cull_%s back face stays lit" % mode, darkest > 0.3, "darkest %.2f" % darkest)
+
+
+func case_cull_back(light: String) -> void:
+	await cull_pair(light, "back", false, true)
+
+
+func case_cull_disabled(light: String) -> void:
+	await cull_pair(light, "disabled", true, true)
+
+
+func case_cull_front(light: String) -> void:
+	await cull_pair(light, "front", true, false)
+
+
+func case_double_sided(light: String) -> void:
+	var away := square()
+	away.flip_faces = true
+	caster(away, cull_shader("back"), Vector3(-0.8, 1.5, 0)).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	caster(square(), cull_shader("front"), Vector3(0.8, 1.5, 0)).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	await grab("double_sided_" + light)
+	var got := [shadowed(-0.8), shadowed(0.8)]
+	expect("double sided %s casts from either face" % light, got == [true, true], "cull_back turned away %s, cull_front facing %s" % got)
+
+
+# One mesh, two cull modes: the casters may not be drawn as one, whichever of them comes first.
+func case_shared_mesh(light: String) -> void:
+	var away := square(0.7)
+	away.flip_faces = true
+	await cull_row("shared_mesh", "one mesh", light, [away, away, away, away])
+
+
+# A mesh each, which the web draws with one multi-draw call a cull mode.
+func case_own_meshes(light: String) -> void:
+	var meshes := []
+	for i in 4:
+		meshes.append(square(0.7))
+		meshes[i].flip_faces = true
+	await cull_row("own_meshes", "a mesh each", light, meshes)
+
+
+# Casters turned away from the light, cull_back and cull_disabled in turn, each pair with one material.
+func cull_row(name: String, what: String, light: String, meshes: Array) -> void:
+	var modes := ["back", "disabled", "back", "disabled"]
+	var materials := {}
+	for i in modes.size():
+		var m := caster(meshes[i], cull_shader(modes[i]), Vector3(-1.5 + i, 1.5, 0))
+		m.material_override = materials.get_or_add(modes[i], m.material_override)
+	await grab(name + "_" + light)
+	var got := []
+	for i in modes.size():
+		got.append(shadowed(-1.5 + i))
+	expect("%s %s, each shadow culled by its own material" % [what, light], got == [false, true, false, true], "%s for %s" % [got, modes])
+
+
+# Forward+ keeps the material's program for a shadow that is not back face culled, so DEPTH shapes that one.
+func case_depth_two_sided(light: String) -> void:
+	caster(square(2.0), STRIPES.replace(HEAD, HEAD + "render_mode cull_disabled;\n"))
+	await grab("depth_two_sided_" + light)
+	var hit := [shadowed(-0.75), shadowed(-0.25), shadowed(0.25), shadowed(0.75)]
+	expect("DEPTH cull_disabled %s shadow has the stripes, as Forward+" % light, hit == [false, true, false, true], "stripes %s" % [hit])

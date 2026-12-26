@@ -800,12 +800,21 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 #ifndef RENDER_MOTION_VECTORS
 	// Calculate shadows.
 #ifdef USE_ADDITIVE_LIGHTING
+	vec3 shadow_normal = normalize(normal_interp);
+#ifdef DO_SIDE_CHECK
+	// A back face is lit as its front would be, so the normal bias goes to the side that is seen, as in Forward+. There is
+	// no gl_FrontFacing here: a normal that points away from the camera tells the same.
+	bool orthogonal = projection_matrix[3][3] == 1.0;
+	if ((orthogonal ? -shadow_normal.z : dot(shadow_normal, vertex_interp)) > 0.0) {
+		shadow_normal = -shadow_normal;
+	}
+#endif // DO_SIDE_CHECK
 #if defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT)
 	// Apply normal bias at draw time to avoid issues with scaling non-fused geometry.
 	vec3 light_rel_vec = positional_shadows[positional_shadow_index].light_position - vertex_interp;
 	float light_length = length(light_rel_vec);
-	float aNdotL = abs(dot(normalize(normal_interp), normalize(light_rel_vec)));
-	vec3 normal_offset = (1.0 - aNdotL) * positional_shadows[positional_shadow_index].shadow_normal_bias * light_length * normal_interp;
+	float aNdotL = abs(dot(shadow_normal, normalize(light_rel_vec)));
+	vec3 normal_offset = (1.0 - aNdotL) * positional_shadows[positional_shadow_index].shadow_normal_bias * light_length * shadow_normal;
 
 #ifdef ADDITIVE_SPOT
 	// Calculate coord here so we can take advantage of prefetch.
@@ -817,7 +826,7 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 	shadow_coord = vec4(vertex_interp + normal_offset, 1.0);
 #endif
 #else // ADDITIVE_DIRECTIONAL
-	vec3 base_normal_bias = normalize(normal_interp) * (1.0 - max(0.0, dot(directional_shadows[directional_shadow_index].direction, -normalize(normal_interp))));
+	vec3 base_normal_bias = shadow_normal * (1.0 - max(0.0, dot(directional_shadows[directional_shadow_index].direction, -shadow_normal)));
 	vec3 normal_offset = base_normal_bias * directional_shadows[directional_shadow_index].shadow_normal_bias.x;
 	shadow_coord = directional_shadows[directional_shadow_index].shadow_matrix1 * vec4(vertex_interp + normal_offset, 1.0);
 

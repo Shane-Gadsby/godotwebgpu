@@ -2440,7 +2440,7 @@ void RasterizerSceneGLES3::_collect_shadow_multi_draws(const RenderDataGLES3 *p_
 		}
 
 		const bool double_sided = surf->flags & GeometryInstanceSurface::FLAG_USES_DOUBLE_SIDED_SHADOWS;
-		const RSE::CullMode cull_mode = _get_surface_cull_mode(surf, surf->shader_shadow, double_sided, p_reverse_cull);
+		const RSE::CullMode cull_mode = _get_surface_cull_mode(surf, surf->shader, double_sided, p_reverse_cull);
 		MultiDrawBatch &batch = multi_draw_batches[uint32_t(entry->stream) * 3 + uint32_t(cull_mode)];
 
 		const GLES3::MultiDrawArena::Range &range = entry->indices[surf->lod_index];
@@ -4169,6 +4169,13 @@ bool RasterizerSceneGLES3::_is_same_draw_run(const GeometryInstanceSurface *p_fi
 		return false;
 	}
 
+	// Surfaces that share the shadow material may still differ in how their own materials are culled.
+	if constexpr (p_pass_mode == PASS_MODE_SHADOW) {
+		if (p_first->shader->cull_mode != p_next->shader->cull_mode) {
+			return false;
+		}
+	}
+
 	if constexpr (p_pass_mode != PASS_MODE_SHADOW) {
 		if (a->layer_mask != b->layer_mask || a->decals_count != b->decals_count ||
 				!_local_vectors_equal(a->omni_light_gl_cache, b->omni_light_gl_cache) ||
@@ -4820,7 +4827,9 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 			// Find cull variant.
 			const bool force_double_sided = p_pass_mode == PASS_MODE_MATERIAL || (p_pass_mode == PASS_MODE_SHADOW && (surf->flags & GeometryInstanceSurface::FLAG_USES_DOUBLE_SIDED_SHADOWS));
-			RSE::CullMode cull_mode = _get_surface_cull_mode(surf, shader, force_double_sided, p_params->reverse_cull);
+			// A shadow is culled as the surface's own material says, also when the default material's program draws it.
+			const GLES3::SceneShaderData *cull_shader = p_pass_mode == PASS_MODE_SHADOW ? surf->shader : shader;
+			RSE::CullMode cull_mode = _get_surface_cull_mode(surf, cull_shader, force_double_sided, p_params->reverse_cull);
 
 			scene_state.set_gl_cull_mode(cull_mode);
 
