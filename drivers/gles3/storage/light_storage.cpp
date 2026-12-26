@@ -1468,6 +1468,13 @@ void LightStorage::lightmap_tap_sh_light(RID p_lightmap, const Vector3 &p_point,
 			r_sh[j] += sh_colors[i][j] * c;
 		}
 	}
+
+	// The probes hold the exposure of the bake. Taken out here, the renderers apply the camera's.
+	if (lm->baked_exposure > 0.0) {
+		for (int j = 0; j < 9; j++) {
+			r_sh[j] /= lm->baked_exposure;
+		}
+	}
 }
 
 bool LightStorage::lightmap_is_interior(RID p_lightmap) const {
