@@ -41,6 +41,7 @@ struct FixedWork {
 	static inline uint64_t sheet_checks = 0; // the engine looked at its sheets for one that was edited
 	static inline uint64_t scan_drop_walks = 0; // the painter walked up from a changed box, dropping subtree scans
 	static inline uint64_t scroll_keep_arms = 0; // a layout noted what scrolled containers keep still
+	static inline uint64_t timeline_checks = 0; // an idle view looked through its animations for a scroll-driven one
 };
 
 } // namespace HtmlUI
