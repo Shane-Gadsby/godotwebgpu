@@ -931,6 +931,8 @@ private:
 	static constexpr uint32_t DRAW_RUN_TRANSFORM_FLOATS = 12; // Three rows of the 3x4 transform, as MultiMesh stores it.
 
 	LocalVector<DrawRun> draw_runs;
+	// Set when draw_runs already holds the runs of the list about to be drawn, for _build_draw_runs() to use once.
+	bool draw_runs_found = false;
 	LocalVector<float> draw_run_transforms;
 	GLuint draw_run_buffer = 0;
 
@@ -954,6 +956,8 @@ private:
 	bool _can_start_draw_run(const GeometryInstanceSurface *p_surf, const RenderDataGLES3 *p_render_data) const;
 	template <PassMode p_pass_mode>
 	bool _is_same_draw_run(const GeometryInstanceSurface *p_first, const GeometryInstanceSurface *p_next) const;
+	template <PassMode p_pass_mode>
+	void _find_draw_runs(GeometryInstanceSurface *const *p_elements, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element);
 	template <PassMode p_pass_mode>
 	void _build_draw_runs(const RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element);
 
