@@ -1030,7 +1030,15 @@ protected:
 		// Radiance Cubemap
 		GLuint radiance = 0;
 		GLuint radiance_framebuffer = 0;
+		// The unfiltered sky, the radiance filter's source. Only kept while there is filtering left to do, or the sky
+		// keeps changing.
 		GLuint raw_radiance = 0;
+		uint64_t bake_frame = 0; // The frame the faces were last drawn in.
+		bool changing = false; // They were drawn in the frames before that one too.
+		uint64_t step_frame = 0; // The frame of the last bake or filtered level.
+		// The directional lights it was last baked for.
+		DirectionalLightData lights[4] = {};
+		uint32_t light_count = 0;
 		// The spherical harmonics of raw_radiance's ambient light (CubemapFilter::project_irradiance()).
 		GLuint irradiance_sh_buffer = 0;
 		// The half [0] and quarter [1] resolution passes of the radiance cubemap. Made when the shader asks for them.
@@ -1073,6 +1081,7 @@ protected:
 	void _setup_sky(const RenderDataGLES3 *p_render_data, const PagedArray<RID> &p_lights, const Projection &p_projection, const Transform3D &p_transform, const Size2i p_screen_size);
 	void _invalidate_sky(Sky *p_sky);
 	void _update_dirty_skys();
+	static bool _sky_lights_differ(const DirectionalLightData *p_a, uint32_t p_a_count, const DirectionalLightData *p_b, uint32_t p_b_count);
 	void _update_sky_radiance(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier);
 	Color _get_plain_background_fog_color(RID p_env, const Color &p_color, float p_bg_energy_multiplier, float p_exposure) const;
 	// `p_pass_spec` draws the half or quarter resolution pass instead of the sky itself. False if nothing was drawn.
