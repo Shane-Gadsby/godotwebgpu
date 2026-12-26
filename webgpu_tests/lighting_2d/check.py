@@ -603,8 +603,6 @@ def main():
     ap.add_argument("--refs", required=True)
     ap.add_argument("--tol", type=int, default=1)
     ap.add_argument("--web", action="store_true")
-    # WebGL 2 (ANGLE) rounds by one level over large areas against native OpenGL: run_web.sh WEBGL=1 allows a mean of 1.
-    ap.add_argument("--web-mean", type=float, default=0.5)
     ap.add_argument("--mutate", default="")
     ap.add_argument("--only", default="")
     ap.add_argument("--parity", default="", help="another renderer's references the shadow runs must match (task 1013)")
@@ -776,8 +774,8 @@ def main():
             continue
         d = diff(img[n], ref)
         if args.web:
-            ok = d.mean() <= args.web_mean and d.max() <= 8
-            report(ok, label, f"mean {d.mean():.3f} max {d.max()} (web: mean <= {args.web_mean}, max <= 8)")
+            ok = d.mean() <= 0.5 and d.max() <= 8
+            report(ok, label, f"mean {d.mean():.3f} max {d.max()} (web: mean <= 0.5, max <= 8)")
         else:
             report(
                 d.max() <= args.tol,
@@ -1088,7 +1086,9 @@ def main():
             if n == "contact_scene" and args.mutate == "parity":  # one texel off, as a different filter would be
                 image = np.roll(image, 1, axis=1)
             d = diff(image, load(args.parity, n))
-            report(d.max() <= 3, "parity " + n, f"differs from {os.path.basename(args.parity)} by up to {d.max()} (<= 3)")
+            report(
+                d.max() <= 3, "parity " + n, f"differs from {os.path.basename(args.parity)} by up to {d.max()} (<= 3)"
+            )
     if args.mutate == "parity":
         expect_fail = "parity contact_scene"
 

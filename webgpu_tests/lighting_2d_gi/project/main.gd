@@ -76,6 +76,7 @@ func _all() -> void:
 	# A run that must differ from the one above by one visible box, for the check to be shown to see a changed pixel.
 	await _run("off_changed", {"gi": false}, func(): _look(true); _rect(Rect2(40, 300, 10, 10), RenderingServer.CANVAS_ITEM_GI_MODE_NONE, Color(1, 1, 0, 1)))
 	await _consume_runs(c)
+	await _color_runs(c)
 	await _light_runs(c)
 	await _occluder_runs(c)
 	await _leak_runs()
@@ -99,6 +100,7 @@ func _apply(cfg: Dictionary) -> void:
 	ProjectSettings.set_setting("rendering/2d/gi/occluder_bounce", cfg.get("bounce", 0.1))
 	# LightingEnvironment2D's keys (gi_bounce_strength, gi_item_mask): what the node sends.
 	RenderingServer.viewport_set_canvas_lighting(get_viewport().get_viewport_rid(), cfg.get("env", {}))
+	get_viewport().use_hdr_2d = cfg.get("hdr", false)
 
 
 func _clear() -> void:
@@ -414,6 +416,31 @@ func _ring_points(c: Vector2, radii: Array, angles: Array) -> Array:
 		for a in angles:
 			pts.append(c + Vector2(cos(deg_to_rad(a)), sin(deg_to_rad(a))) * r)
 	return pts
+
+
+# Emitters of a colour that is neither black nor white, with and without HDR 2D (the canvas blends in linear light there, board
+# task 920): one takes its colour from the item, one from its texture, and both send the same light whatever the viewport. A
+# colour decoded twice, or not at all, shows against Forward+ (parity.py): 0.6 decodes to 0.32, twice to 0.08.
+func _color_runs(c: Vector2) -> void:
+	var color := Color(0.6, 0.35, 0.15)
+	var image := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	image.fill(color)
+	var texture := ImageTexture.create_from_image(image)
+	var ring := _ring_points(c, [40, 64, 96], [20, 110, 200, 290])
+	var build := func(receivers: bool):
+		var tinted := _rect(Rect2(c + Vector2(-24, -8), Vector2(16, 16)), RenderingServer.CANVAS_ITEM_GI_MODE_EMITTER, color)
+		RenderingServer.canvas_item_set_gi_emission(tinted, 1.0, true)  # _item() turns the item's own colour off
+		var ci := _item()
+		RenderingServer.canvas_item_add_texture_rect(ci, Rect2(c + Vector2(8, -8), Vector2(16, 16)), texture.get_rid())
+		RenderingServer.canvas_item_set_gi_mode(ci, RenderingServer.CANVAS_ITEM_GI_MODE_EMITTER)
+		RenderingServer.canvas_item_set_gi_emission(ci, 1.0, true)
+		if receivers:
+			for p in ring:
+				_receiver(p)
+	for hdr in [false, true]:
+		var suffix := "hdr_color" if hdr else "color"
+		await _run(suffix, {"gi": true, "hdr": hdr}, build.bind(false), _rings(c, [32, 48, 72, 96]))
+		await _run("consume_" + suffix, {"gi": true, "hdr": hdr}, build.bind(true), [], [], false, ring)
 
 
 func _consume_runs(c: Vector2) -> void:

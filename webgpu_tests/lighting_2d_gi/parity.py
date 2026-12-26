@@ -26,6 +26,10 @@ def main():
         if run.startswith("_"):
             continue
         got = res.get(run, {})
+        # The colour runs (HDR 2D, task 920) must have light in them, or they compare nothing.
+        if run.endswith("color") and want.get("samples") and max(max(a[2:5]) for a in want["samples"]) < 0.01:
+            missing += 1
+            continue
         if want.get("samples"):
             if len(got.get("samples", [])) != len(want["samples"]):
                 missing += 1

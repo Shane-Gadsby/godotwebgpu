@@ -51,7 +51,7 @@ xvfb-run -a -s "-screen 0 1280x720x24" "$EDITOR" --rendering-driver vulkan --pat
 [[ -f "$OUT/export/index.html" ]] || { echo "export produced no index.html (see $OUT/export.log)" >&2; exit 1; }
 cd "$HERE" && EXPORT_DIR="$OUT/export" RENDER_DIR="$OUT/render" xvfb-run -a -s "-screen 0 1280x720x24" node run_web.mjs || { echo "FAIL the page rendered with console errors"; exit 1; }
 status=0
-python3 -I "$HERE/check.py" "$OUT/render" --refs "$HERE/refs/$refs" --web ${WEBGL:+--web-mean 1.0} || status=1
+python3 -I "$HERE/check.py" "$OUT/render" --refs "$HERE/refs/$refs" --web || status=1
 if [[ -z "${ONLY:-}" ]]; then
 	warned=$(python3 -I -c "import json,sys; print(len(json.load(open('$OUT/render/console.json'))['warnings']))")
 	if [[ "$warned" == 1 ]]; then echo "PASS dropped-light warning: printed once"; else echo "FAIL dropped-light warning: printed $warned times (want 1)"; status=1; fi
