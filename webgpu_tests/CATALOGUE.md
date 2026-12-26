@@ -83,9 +83,12 @@ webgpu_tests/gdscript_rider_format/run.sh
 # lost default is ADD_PROPERTY_DEFAULT). Prints each differing file; MUTATE=1 proves it fails; ~5 s with the editor built:
 webgpu_tests/doc_xml/run.sh
 
-# RenderingServer.bake_render_uv2() on materials no frame has drawn yet, Forward+ and Mobile (board task 972): no errors,
-# and the same images as after drawing. Native Vulkan on a hidden display, under a minute with the editor built:
+# RenderingServer.bake_render_uv2() and bake_render_uv2_async() on materials no frame has drawn yet, Forward+ and Mobile
+# (board tasks 972 and 974): no errors, and the same images as after drawing and from both calls. Native Vulkan on a hidden
+# display, under a minute with the editor built. --web: the async bake in a Forward+ web export (real GPU; the nothreads
+# dlink release template and scene_smoketest's Playwright):
 webgpu_tests/rd_bake_uv2/run.sh
+webgpu_tests/rd_bake_uv2/run.sh --web
 
 # Settings the Compatibility renderer ignores warn once and stay quiet at their defaults; is_dof_blur_supported() and
 # is_ssr_supported() (board task 885); CompositorEffects warn once, naming the node (898). Native GL on a hidden display, ~20 s

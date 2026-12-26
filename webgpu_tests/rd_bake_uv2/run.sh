@@ -1,26 +1,47 @@
 #!/usr/bin/env bash
-# RenderingServer.bake_render_uv2() in Forward+ and Forward Mobile on materials that no frame has drawn yet (board
-# task 972). Opens windows on a hidden display; needs a real Vulkan device. Under a minute.
+# RenderingServer.bake_render_uv2() and bake_render_uv2_async() on materials that no frame has drawn yet (board tasks
+# 972 and 974). Opens windows on a hidden display; needs a real Vulkan device. Under a minute each.
 #
-#   run.sh [path to the editor binary]     default: the editor binary in bin/ of this tree
+#   run.sh [path to the editor binary]          Forward+ and Forward Mobile, natively
+#   run.sh --web [path to the editor binary]    Forward+ in a web export, system Chrome on the real GPU
+#
+# The editor defaults to the one in bin/ of this tree. --web exports with the nothreads dlink release template in bin/
+# (WEB_TEMPLATE overrides it) and needs node and Playwright (scene_smoketest/node_modules).
 set -u
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
+web=0
+[ "${1:-}" = "--web" ] && { web=1; shift; }
 godot="${1:-$root/bin/godot.linuxbsd.editor.x86_64}"
 [ -x "$godot" ] || { echo "no editor binary: build one or pass its path"; exit 2; }
 godot="$(realpath "$godot")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/project" "$work/config" "$work/data" "$work/cache"
+mkdir -p "$work/config" "$work/data" "$work/cache" "$work/export"
 export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache"
-printf '[rendering]\n' > "$work/project/project.godot"
-cp "$here/bake.gd" "$work/project/"
+cp -r "$here/project" "$work/project"
+
+if [ "$web" = 1 ]; then
+	template="${WEB_TEMPLATE:-$root/bin/godot.web.template_release.wasm32.nothreads.dlink.zip}"
+	[ -f "$template" ] || { echo "no web template at $template"; exit 2; }
+	sed -i "s#@TEMPLATE@#$(realpath "$template")#" "$work/project/export_presets.cfg"
+	# Not --headless, so the export-time shader baker runs as it does for a user.
+	"$godot" --headless --path "$work/project" --import > "$work/export.log" 2>&1
+	timeout 600 xvfb-run -a -s "-screen 0 1920x1080x24" "$godot" --path "$work/project" --audio-driver Dummy \
+		--rendering-driver vulkan --export-release Web "$work/export/index.html" >> "$work/export.log" 2>&1
+	[ -f "$work/export/index.html" ] || { echo "FAIL: export"; grep ERROR "$work/export.log" | head -20; exit 1; }
+	timeout 300 xvfb-run -a -s "-screen 0 1920x1080x24" node "$here/run_web.mjs" "$work/export"
+	exit $?
+fi
 
 status=0
 for method in forward_plus mobile; do
 	timeout 180 xvfb-run -a -s "-screen 0 640x480x24" "$godot" --path "$work/project" --audio-driver Dummy \
-		--rendering-method "$method" --rendering-driver vulkan --script res://bake.gd > "$work/$method.log" 2>&1
-	if ! grep -q "^done $method, 0 failures$" "$work/$method.log" || grep -q "^ERROR\|^SCRIPT ERROR\|SHADER ERROR" "$work/$method.log"; then
+		--rendering-method "$method" --rendering-driver vulkan > "$work/$method.log" 2>&1
+	# The one expected error: the bake with a bad size.
+	if ! grep -q "^done $method, 0 failures$" "$work/$method.log" \
+			|| grep "^ERROR\|^SCRIPT ERROR\|SHADER ERROR" "$work/$method.log" | grep -qv "Image width must be greater than 0"; then
 		echo "FAIL: $method"
 		grep "^FAIL\|^done\|ERROR" "$work/$method.log" | sort | uniq -c | head -20
 		status=1

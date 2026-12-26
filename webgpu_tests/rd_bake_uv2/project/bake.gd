@@ -1,15 +1,17 @@
-extends SceneTree
+extends Node
 
-# Bakes materials that nothing has drawn yet with RenderingServer.bake_render_uv2(), then draws each for a few
-# frames and bakes it again: both bakes must give the same images. See run.sh.
+# Bakes materials that nothing has drawn yet, then draws each for a few frames and bakes it again: both bakes must
+# give the same images. Uses RenderingServer.bake_render_uv2_async() (the only one that works on the web) and, natively,
+# checks bake_render_uv2() gives the same bytes. See run.sh.
 
 const SIZE := Vector2i(128, 64)
 const NAMES := ["albedo", "normal", "orm", "emission"]
 
 var failures := 0
+var web := OS.has_feature("web")
 
 
-func _initialize() -> void:
+func _ready() -> void:
 	_run.call_deferred()
 
 
@@ -53,29 +55,77 @@ void fragment() {
 	box.material = painted
 	await _case("box", box, [])
 
+	if RenderingServer.has_method("bake_render_uv2_async"):
+		await _bad_arguments(plane)
+	else:
+		_fail("no RenderingServer.bake_render_uv2_async()")
+
+	print("debug=%s" % OS.is_debug_build())
 	print("done %s, %d failures" % [RenderingServer.get_current_rendering_method(), failures])
-	quit()
+	get_tree().quit()
+
+
+# A bake that fails still calls its callback, once, with no images. Prints two expected errors.
+func _bad_arguments(mesh: Mesh) -> void:
+	var images: Array = await _bake(mesh.get_rid(), [], Vector2i(0, 8))
+	if not images.is_empty():
+		_fail("bad size: %d images" % images.size())
+
+
+# The images of one bake: from bake_render_uv2_async() where there is one.
+func _bake(mesh: RID, rids: Array, size: Vector2i) -> Array:
+	if not RenderingServer.has_method("bake_render_uv2_async"):
+		return RenderingServer.bake_render_uv2(mesh, rids, size)
+	var results := []
+	RenderingServer.call("bake_render_uv2_async", mesh, rids, size, func(images: Array) -> void: results.append(images))
+	if not results.is_empty():
+		_fail("the callback ran inside bake_render_uv2_async()")
+	for i in 300:
+		if not results.is_empty():
+			break
+		await get_tree().process_frame
+	# A second call would land within these.
+	for i in 5:
+		await get_tree().process_frame
+	if results.size() != 1:
+		_fail("the callback ran %d times" % results.size())
+		return []
+	return results[0]
 
 
 func _case(case: String, mesh: Mesh, overrides: Array) -> void:
 	var rids := overrides.map(func(m: Material) -> RID: return m.get_rid())
 	# Before any frame has seen the material.
-	var fresh := RenderingServer.bake_render_uv2(mesh.get_rid(), rids, SIZE)
+	var fresh: Array = await _bake(mesh.get_rid(), rids, SIZE)
+	var sync_images := RenderingServer.bake_render_uv2(mesh.get_rid(), rids, SIZE)
 
 	var instance := MeshInstance3D.new()
 	instance.mesh = mesh
 	if not overrides.is_empty():
 		instance.material_override = overrides[0]
-	root.add_child(instance)
+	add_child(instance)
 	var camera := Camera3D.new()
 	camera.position = Vector3(0, 2, 2)
-	root.add_child(camera)
+	add_child(camera)
 	camera.look_at(Vector3.ZERO)
 	for i in 5:
-		await process_frame
-	var drawn := RenderingServer.bake_render_uv2(mesh.get_rid(), rids, SIZE)
+		await get_tree().process_frame
+	var drawn: Array = await _bake(mesh.get_rid(), rids, SIZE)
 	instance.free()
 	camera.free()
+
+	# On the web the synchronous call cannot wait for the GPU: four null images (and one warning).
+	if sync_images.size() != NAMES.size():
+		_fail("%s: bake_render_uv2() gave %d images" % [case, sync_images.size()])
+	else:
+		for i in NAMES.size():
+			var s: Image = sync_images[i]
+			var f: Image = fresh[i] if i < fresh.size() else null
+			if web:
+				if s != null and not s.is_empty():
+					_fail("%s: bake_render_uv2() returned a %s image on the web" % [case, NAMES[i]])
+			elif s == null or f == null or s.get_data() != f.get_data():
+				_fail("%s: %s differs between bake_render_uv2() and the async bake" % [case, NAMES[i]])
 
 	if fresh.size() != NAMES.size() or drawn.size() != NAMES.size():
 		_fail("%s: %d and %d images" % [case, fresh.size(), drawn.size()])

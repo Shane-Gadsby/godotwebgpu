@@ -34,6 +34,22 @@
 			<param index="2" name="image_size" type="Vector2i" />
 			<description>
 				Bakes the material data of the Mesh passed in the [param base] parameter with optional [param material_overrides] to a set of [Image]s of size [param image_size]. Returns an array of [Image]s containing material properties as specified in [enum BakeChannels].
+				[b]Note:[/b] In web exports using the Forward+ or Mobile renderer, the pixels cannot be read back from the GPU during the call, so the images are [code]null[/code]. Use [method bake_render_uv2_async] instead.
+			</description>
+		</method>
+		<method name="bake_render_uv2_async">
+			<return type="void" />
+			<param index="0" name="base" type="RID" />
+			<param index="1" name="material_overrides" type="RID[]" />
+			<param index="2" name="image_size" type="Vector2i" />
+			<param index="3" name="callback" type="Callable" />
+			<description>
+				Asynchronous version of [method bake_render_uv2]. Bakes the material data of [param base] the same way, and when the pixels have arrived from the GPU, calls [param callback] on the main thread with the array of [Image]s described in [enum BakeChannels]. The array is empty if the bake could not be made (for example with an invalid [param image_size]), and an image is [code]null[/code] if it could not be read. [param callback] is called exactly once, never from inside this method. It behaves the same on every platform, including the web, where [method bake_render_uv2] cannot wait for the GPU.
+				[codeblock]
+				RenderingServer.bake_render_uv2_async(mesh.get_rid(), [], Vector2i(256, 256), func(images):
+					var albedo: Image = images[RenderingServer.BAKE_CHANNEL_ALBEDO_ALPHA]
+				)
+				[/codeblock]
 			</description>
 		</method>
 		<method name="call_on_render_thread">

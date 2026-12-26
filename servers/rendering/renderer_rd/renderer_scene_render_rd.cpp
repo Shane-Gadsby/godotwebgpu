@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/io/image.h"
+#include "core/object/callable_mp.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/gpu_driven/gpu_driven_rd.h"
@@ -2070,9 +2071,9 @@ float RendererSceneRenderRD::screen_space_roughness_limiter_get_limit() const {
 	return screen_space_roughness_limiter_limit;
 }
 
-TypedArray<Image> RendererSceneRenderRD::bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) {
-	ERR_FAIL_COND_V_MSG(p_image_size.width <= 0, TypedArray<Image>(), "Image width must be greater than 0.");
-	ERR_FAIL_COND_V_MSG(p_image_size.height <= 0, TypedArray<Image>(), "Image height must be greater than 0.");
+bool RendererSceneRenderRD::_bake_uv2_textures(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size, RID r_textures[4]) {
+	ERR_FAIL_COND_V_MSG(p_image_size.width <= 0, false, "Image width must be greater than 0.");
+	ERR_FAIL_COND_V_MSG(p_image_size.height <= 0, false, "Image height must be greater than 0.");
 	RD::TextureFormat tf;
 	tf.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
 	tf.width = p_image_size.width; // Always 64x64
@@ -2106,7 +2107,7 @@ TypedArray<Image> RendererSceneRenderRD::bake_render_uv2(RID p_base, const Typed
 	//RID sampled_light;
 
 	RenderGeometryInstance *gi_inst = geometry_instance_create(p_base);
-	ERR_FAIL_NULL_V(gi_inst, TypedArray<Image>());
+	ERR_FAIL_NULL_V(gi_inst, false);
 
 	uint32_t sc = RSG::mesh_storage->mesh_get_surface_count(p_base);
 	Vector<RID> materials;
@@ -2128,40 +2129,70 @@ TypedArray<Image> RendererSceneRenderRD::bake_render_uv2(RID p_base, const Typed
 
 	geometry_instance_free(gi_inst);
 
-	TypedArray<Image> ret;
-
-	{
-		PackedByteArray data = RD::get_singleton()->texture_get_data(albedo_alpha_tex, 0);
-		Ref<Image> img = Image::create_from_data(p_image_size.width, p_image_size.height, false, Image::FORMAT_RGBA8, data);
-		RD::get_singleton()->free_rid(albedo_alpha_tex);
-		ret.push_back(img);
-	}
-
-	{
-		PackedByteArray data = RD::get_singleton()->texture_get_data(normal_tex, 0);
-		Ref<Image> img = Image::create_from_data(p_image_size.width, p_image_size.height, false, Image::FORMAT_RGBA8, data);
-		RD::get_singleton()->free_rid(normal_tex);
-		ret.push_back(img);
-	}
-
-	{
-		PackedByteArray data = RD::get_singleton()->texture_get_data(orm_tex, 0);
-		Ref<Image> img = Image::create_from_data(p_image_size.width, p_image_size.height, false, Image::FORMAT_RGBA8, data);
-		RD::get_singleton()->free_rid(orm_tex);
-		ret.push_back(img);
-	}
-
-	{
-		PackedByteArray data = RD::get_singleton()->texture_get_data(emission_tex, 0);
-		Ref<Image> img = Image::create_from_data(p_image_size.width, p_image_size.height, false, Image::FORMAT_RGBAH, data);
-		RD::get_singleton()->free_rid(emission_tex);
-		ret.push_back(img);
-	}
-
 	RD::get_singleton()->free_rid(depth_write_tex);
 	RD::get_singleton()->free_rid(depth_tex);
 
+	r_textures[0] = albedo_alpha_tex;
+	r_textures[1] = normal_tex;
+	r_textures[2] = orm_tex;
+	r_textures[3] = emission_tex;
+	return true;
+}
+
+// The formats of the images, in BakeChannels order.
+static const Image::Format bake_uv2_formats[4] = { Image::FORMAT_RGBA8, Image::FORMAT_RGBA8, Image::FORMAT_RGBA8, Image::FORMAT_RGBAH };
+
+static Ref<Image> _bake_uv2_image(const Vector<uint8_t> &p_data, const Size2i &p_size, int p_channel) {
+	// Empty: not read back (the web, or a failed read), which was reported where it happened.
+	return p_data.is_empty() ? Ref<Image>() : Image::create_from_data(p_size.width, p_size.height, false, bake_uv2_formats[p_channel], p_data);
+}
+
+TypedArray<Image> RendererSceneRenderRD::bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) {
+	RID textures[4];
+	if (!_bake_uv2_textures(p_base, p_material_overrides, p_image_size, textures)) {
+		return TypedArray<Image>();
+	}
+
+	TypedArray<Image> ret;
+	for (int i = 0; i < 4; i++) {
+		bool not_ready = false;
+		PackedByteArray data = RD::get_singleton()->texture_get_data(textures[i], 0, &not_ready);
+#ifdef DEBUG_ENABLED
+		if (not_ready) {
+			WARN_PRINT_ONCE("RenderingServer.bake_render_uv2() cannot return its images from the call on the web, where GPU pixels are read back asynchronously: they are null. Use RenderingServer.bake_render_uv2_async() instead. Shown once, in debug builds only.");
+		}
+#endif
+		ret.push_back(_bake_uv2_image(data, p_image_size, i));
+		RD::get_singleton()->free_rid(textures[i]);
+	}
 	return ret;
+}
+
+// Called for one channel after another, in order; the last one hands the images over.
+static void _bake_uv2_channel_read(const Vector<uint8_t> &p_data, Array p_images, const Size2i &p_size, int p_channel, const Callable &p_callback) {
+	p_images.set(p_channel, _bake_uv2_image(p_data, p_size, p_channel));
+	if (p_channel == 3) {
+		p_callback.call_deferred(TypedArray<Image>(p_images));
+	}
+}
+
+void RendererSceneRenderRD::bake_render_uv2_async(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size, const Callable &p_callback) {
+	RID textures[4];
+	if (!_bake_uv2_textures(p_base, p_material_overrides, p_image_size, textures)) {
+		p_callback.call_deferred(TypedArray<Image>());
+		return;
+	}
+
+	TypedArray<Image> images;
+	images.resize(4);
+	for (int i = 0; i < 4; i++) {
+		Callable done = callable_mp_static(&_bake_uv2_channel_read).bind(Array(images), p_image_size, i, p_callback);
+		if (RD::get_singleton()->texture_get_data_async(textures[i], 0, done) != OK) {
+			done.call(Vector<uint8_t>());
+		}
+		// The copy is recorded; the GPU texture is released once the frame that holds it has finished.
+		RD::get_singleton()->free_rid(textures[i]);
+	}
 }
 
 PackedByteArray RendererSceneRenderRD::bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps) {
