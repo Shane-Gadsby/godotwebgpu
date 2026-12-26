@@ -541,6 +541,11 @@ webgpu_tests/shadow_memory/run.sh [webgl template zip] [editor binary]
 # minute, after a change to shadow filtering or shadow bias in drivers/gles3:
 webgpu_tests/shadow_filter_quality/run.sh
 
+# Compatibility renderer, omni and spot normal bias (task 955): a box on a floor of one quad and of many casts the same shadow, the spot
+# light's ends where Forward+'s does, at every soft shadow quality and two bias settings, with no acne. Native, under Xvfb on the real
+# card, about a minute, after a change to shadow bias or the positional shadow lookup in drivers/gles3:
+webgpu_tests/shadow_receiver_offset/run.sh
+
 # OmniLight3D dual paraboloid shadows in the Compatibility renderer, which draws them as cube shadows (task 867): the shadow is there, no
 # error, and the shadowed pixels match native Vulkan's (Forward+ reference; Mobile and Compatibility within 1% of the picture). --web adds
 # the WebGL 2 export in headed Chrome. Under Xvfb on the real card, ~1 min:

@@ -345,39 +345,6 @@ prev_scene_data_block;
 #endif
 
 #ifndef RENDER_MOTION_VECTORS
-#if (defined(USE_ADDITIVE_LIGHTING) && (defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT))) || BASE_SHADOW_COUNT > 0
-struct PositionalShadowData {
-	highp mat4 shadow_matrix;
-	highp vec3 light_position;
-	highp float shadow_normal_bias;
-	vec3 pad;
-	highp float shadow_filter_step;
-};
-
-layout(std140) uniform PositionalShadows { // ubo:10
-	PositionalShadowData positional_shadows[MAX_LIGHT_DATA_STRUCTS];
-};
-
-#if defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT)
-uniform lowp uint positional_shadow_index;
-#endif
-#endif // Positional shadows.
-
-// How far along its normal each of the base pass's positional lights looks the surface up, four to a vector: the omni
-// lights first. Worked out per vertex, as for an additive pass: across a large face that keeps a spot light's map off it.
-#if BASE_SHADOW_COUNT > 0
-#if BASE_OMNI_SHADOW_COUNT > 0
-uniform highp uvec2 base_omni_shadow_lights[BASE_OMNI_SHADOW_COUNT];
-#endif
-#if BASE_SPOT_SHADOW_COUNT > 0
-uniform highp uvec2 base_spot_shadow_lights[BASE_SPOT_SHADOW_COUNT];
-#endif
-out highp vec4 base_shadow_offsets_a;
-#if BASE_SHADOW_COUNT > 4
-out highp vec4 base_shadow_offsets_b;
-#endif
-#endif // BASE_SHADOW_COUNT > 0
-
 #ifdef SUN_SHADOW_USED
 
 struct DirectionalShadowData {
@@ -894,52 +861,6 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 
 #ifndef RENDER_MOTION_VECTORS
 	// Calculate shadows.
-#if defined(USE_ADDITIVE_LIGHTING) && (defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT))
-	// Apply normal bias at draw time to avoid issues with scaling non-fused geometry.
-	vec3 light_rel_vec = positional_shadows[positional_shadow_index].light_position - vertex_interp;
-	float light_length = length(light_rel_vec);
-	float aNdotL = abs(dot(normalize(normal_interp), normalize(light_rel_vec)));
-	vec3 normal_offset = (1.0 - aNdotL) * positional_shadows[positional_shadow_index].shadow_normal_bias * light_length * normal_interp;
-
-#ifdef ADDITIVE_SPOT
-	// Calculate coord here so we can take advantage of prefetch.
-	shadow_coord = positional_shadows[positional_shadow_index].shadow_matrix * vec4(vertex_interp + normal_offset, 1.0);
-#endif
-
-#ifdef ADDITIVE_OMNI
-	// Can't interpolate unit direction nicely, so forget about prefetch.
-	shadow_coord = vec4(vertex_interp + normal_offset, 1.0);
-#endif
-#endif // USE_ADDITIVE_LIGHTING && (ADDITIVE_OMNI || ADDITIVE_SPOT)
-#if BASE_SHADOW_COUNT > 0
-	base_shadow_offsets_a = vec4(0.0);
-#if BASE_SHADOW_COUNT > 4
-	base_shadow_offsets_b = vec4(0.0);
-#endif
-	for (uint i = 0u; i < uint(BASE_SHADOW_COUNT); i++) {
-		uint shadow_index = 0u;
-#if BASE_OMNI_SHADOW_COUNT > 0
-		if (i < uint(BASE_OMNI_SHADOW_COUNT)) {
-			shadow_index = base_omni_shadow_lights[i].y;
-		}
-#endif
-#if BASE_SPOT_SHADOW_COUNT > 0
-		if (i >= uint(BASE_OMNI_SHADOW_COUNT)) {
-			shadow_index = base_spot_shadow_lights[i - uint(BASE_OMNI_SHADOW_COUNT)].y;
-		}
-#endif
-		highp vec3 to_light = positional_shadows[shadow_index].light_position - vertex_interp;
-		float n_dot_l = abs(dot(normalize(normal_interp), normalize(to_light)));
-		float offset = (1.0 - n_dot_l) * positional_shadows[shadow_index].shadow_normal_bias * length(to_light);
-#if BASE_SHADOW_COUNT > 4
-		if (i >= 4u) {
-			base_shadow_offsets_b[i - 4u] = offset;
-			continue;
-		}
-#endif
-		base_shadow_offsets_a[i] = offset;
-	}
-#endif // BASE_SHADOW_COUNT > 0
 #ifdef SUN_SHADOW_USED
 	vec3 base_normal_bias = normalize(normal_interp) * (1.0 - max(0.0, dot(directional_shadows[directional_shadow_index].direction, -normalize(normal_interp))));
 	vec3 normal_offset = base_normal_bias * directional_shadows[directional_shadow_index].shadow_normal_bias.x;
@@ -1891,21 +1812,22 @@ float sample_base_spot_shadow(uint slot, float shadow_step, vec4 pos) {
 }
 #endif // BASE_SPOT_SHADOW_COUNT > 0
 
-#if BASE_SHADOW_COUNT > 0
-in highp vec4 base_shadow_offsets_a;
-#if BASE_SHADOW_COUNT > 4
-in highp vec4 base_shadow_offsets_b;
-#endif
-
-float base_shadow_offset(uint slot) {
-#if BASE_SHADOW_COUNT > 4
-	if (slot >= 4u) {
-		return base_shadow_offsets_b[slot - 4u];
+#if (defined(USE_ADDITIVE_LIGHTING) && (defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT))) || BASE_SHADOW_COUNT > 0
+// The point a positional light's shadow map is looked up at: moved along the surface's normal, further the more the light
+// grazes it. Per pixel, as Forward+ does it: interpolated from the vertices, a large face takes the offset of its far corners.
+highp vec3 positional_shadow_position(uint shadow_index) {
+	highp vec3 n = normalize(normal_interp);
+#if defined(DO_SIDE_CHECK)
+	if (!gl_FrontFacing) {
+		n = -n;
 	}
-#endif
-	return base_shadow_offsets_a[slot];
+#endif // DO_SIDE_CHECK
+	highp vec3 to_light = positional_shadows[shadow_index].light_position - vertex_interp;
+	highp float light_length = length(to_light);
+	float n_dot_l = abs(dot(n, to_light / light_length));
+	return vertex_interp + n * ((1.0 - n_dot_l) * positional_shadows[shadow_index].shadow_normal_bias * light_length);
 }
-#endif // BASE_SHADOW_COUNT > 0
+#endif // Positional shadows.
 #endif // SUN_SHADOW_USED || POSITIONAL_SHADOW_USED
 
 #endif // !MODE_RENDER_DEPTH
@@ -3716,8 +3638,10 @@ void main() {
 #ifdef ADDITIVE_OMNI
 	float omni_shadow = 1.0f;
 #ifndef SHADOWS_DISABLED
-	vec3 light_ray = ((positional_shadows[positional_shadow_index].shadow_matrix * vec4(shadow_coord.xyz, 1.0))).xyz;
-	omni_shadow = sample_omni_shadow(omni_shadow_texture, light_ray, 1.0 - length(light_ray) * omni_lights[omni_light_index].inv_radius, positional_shadows[positional_shadow_index].shadow_filter_step);
+	highp vec3 light_ray = (positional_shadows[positional_shadow_index].shadow_matrix * vec4(positional_shadow_position(positional_shadow_index), 1.0)).xyz;
+	// The depth compared is the pixel's own distance, not that of the offset point (as in Forward+).
+	float light_distance = length(positional_shadows[positional_shadow_index].light_position - vertex_interp);
+	omni_shadow = sample_omni_shadow(omni_shadow_texture, light_ray, 1.0 - light_distance * omni_lights[omni_light_index].inv_radius, positional_shadows[positional_shadow_index].shadow_filter_step);
 	omni_shadow = mix(1.0, omni_shadow, omni_lights[omni_light_index].shadow_opacity);
 #endif // SHADOWS_DISABLED
 
@@ -3747,7 +3671,8 @@ void main() {
 #ifdef ADDITIVE_SPOT
 	float spot_shadow = 1.0f;
 #ifndef SHADOWS_DISABLED
-	spot_shadow = sample_shadow(spot_shadow_texture, positional_shadows[positional_shadow_index].shadow_filter_step, shadow_coord);
+	spot_shadow = sample_shadow(spot_shadow_texture, positional_shadows[positional_shadow_index].shadow_filter_step,
+			positional_shadows[positional_shadow_index].shadow_matrix * vec4(positional_shadow_position(positional_shadow_index), 1.0));
 	spot_shadow = mix(1.0, spot_shadow, spot_lights[spot_light_index].shadow_opacity);
 #endif // SHADOWS_DISABLED
 
@@ -3782,9 +3707,9 @@ void main() {
 		float shadow = 1.0;
 #ifndef SHADOWS_DISABLED
 		uint shadow_index = base_omni_shadow_lights[i].y;
-		highp vec3 position = vertex_interp + base_shadow_offset(i) * normal_interp;
-		highp vec3 ray = (positional_shadows[shadow_index].shadow_matrix * vec4(position, 1.0)).xyz;
-		shadow = sample_base_omni_shadow(i, ray, 1.0 - length(ray) * omni_lights[light_index].inv_radius, positional_shadows[shadow_index].shadow_filter_step);
+		highp vec3 ray = (positional_shadows[shadow_index].shadow_matrix * vec4(positional_shadow_position(shadow_index), 1.0)).xyz;
+		float light_distance = length(positional_shadows[shadow_index].light_position - vertex_interp);
+		shadow = sample_base_omni_shadow(i, ray, 1.0 - light_distance * omni_lights[light_index].inv_radius, positional_shadows[shadow_index].shadow_filter_step);
 		shadow = mix(1.0, shadow, omni_lights[light_index].shadow_opacity);
 #endif // SHADOWS_DISABLED
 		light_process_omni(light_index, vertex, view, normal, f0, roughness, metallic, shadow, albedo, alpha, screen_uv,
@@ -3810,8 +3735,7 @@ void main() {
 		float shadow = 1.0;
 #ifndef SHADOWS_DISABLED
 		uint shadow_index = base_spot_shadow_lights[i].y;
-		highp vec3 position = vertex_interp + base_shadow_offset(uint(BASE_OMNI_SHADOW_COUNT) + i) * normal_interp;
-		shadow = sample_base_spot_shadow(i, positional_shadows[shadow_index].shadow_filter_step, positional_shadows[shadow_index].shadow_matrix * vec4(position, 1.0));
+		shadow = sample_base_spot_shadow(i, positional_shadows[shadow_index].shadow_filter_step, positional_shadows[shadow_index].shadow_matrix * vec4(positional_shadow_position(shadow_index), 1.0));
 		shadow = mix(1.0, shadow, spot_lights[light_index].shadow_opacity);
 #endif // SHADOWS_DISABLED
 		light_process_spot(light_index, vertex, view, normal, f0, roughness, metallic, shadow, albedo, alpha, screen_uv,
