@@ -1,21 +1,30 @@
 #!/usr/bin/env bash
-# Glow follows its settings in the Compatibility renderer (task 894). Usage: webgpu_tests/gl_glow/run.sh [editor binary]
-# OUT=<dir> keeps the pictures; METHOD=forward_plus or mobile draws the same ones with that renderer, to compare by eye.
+# Glow follows its settings in the Compatibility renderer (task 894), and the halo around a glowing ball is the same as in
+# Forward+ (task 973). Usage: webgpu_tests/gl_glow/run.sh [editor binary]
+# It draws with Forward+ (native Vulkan) first, then with the Compatibility renderer, which is judged against those halos.
+# OUT=<dir> keeps the pictures.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 bin="${1:-$here/../../bin/godot.linuxbsd.editor.x86_64}"
 bin="$(realpath "$bin")"
-method="${METHOD:-gl_compatibility}"
-driver=vulkan
-[ "$method" = gl_compatibility ] && driver=opengl3
 tmp="$(mktemp -d)"
 trap 'rm -r "$tmp"' EXIT
-out="${OUT:-$tmp/shots}"
-mkdir -p "$out"
+out="$(realpath -m "${OUT:-$tmp/shots}")"
+mkdir -p "$out/forward_plus" "$out/gl_compatibility"
 cp -r "$here/project" "$tmp/project"
 run=()
 if [ -z "${GL_GLOW_NO_XVFB:-}" ]; then
 	run=(xvfb-run -a -s "-screen 0 1920x1080x24")
 fi
 export XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" XDG_CACHE_HOME="$tmp/cache"
-"${run[@]}" "$bin" --path "$tmp/project" --rendering-method "$method" --rendering-driver "$driver" --audio-driver Dummy -- "$(realpath "$out")"
+draw() { # <method> <driver> <args...>
+	local method="$1" driver="$2"
+	shift 2
+	"${run[@]}" "$bin" --path "$tmp/project" --rendering-method "$method" --rendering-driver "$driver" --audio-driver Dummy -- "$@"
+}
+draw forward_plus vulkan "$out/forward_plus"
+# The real card under Xvfb, where there is an NVIDIA one; llvmpipe otherwise.
+if command -v nvidia-smi >/dev/null; then
+	export __GLX_VENDOR_LIBRARY_NAME=nvidia __NV_PRIME_RENDER_OFFLOAD=1
+fi
+draw gl_compatibility opengl3 "$out/gl_compatibility" "$out/forward_plus"

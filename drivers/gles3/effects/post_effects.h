@@ -80,7 +80,7 @@ public:
 	// p_upscale_sharpness: fsr_sharpness, to sharpen the upscale with; negative for none.
 	void post_copy(GLuint p_dest_framebuffer, Size2i p_dest_size, GLuint p_source_color,
 			Size2i p_source_size, float p_luminance_multiplier, const GlowSettings *p_glow,
-			float p_srgb_white, uint32_t p_view = 0, bool p_use_multiview = false, uint64_t p_spec_constants = 0, bool p_bilinear_filtering = true, float p_upscale_sharpness = -1.0, const Point2i &p_dest_origin = Point2i(), bool p_flip_y = false);
+			float p_glow_white, uint32_t p_view = 0, bool p_use_multiview = false, uint64_t p_spec_constants = 0, bool p_bilinear_filtering = true, float p_upscale_sharpness = -1.0, const Point2i &p_dest_origin = Point2i(), bool p_flip_y = false);
 };
 
 } //namespace GLES3

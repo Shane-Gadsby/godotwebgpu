@@ -237,7 +237,6 @@
 		</member>
 		<member name="glow_blend_mode" type="int" setter="set_glow_blend_mode" getter="get_glow_blend_mode" enum="Environment.GlowBlendMode" default="1">
 			The glow blending mode.
-			[b]Note:[/b] The Compatibility renderer blends [constant GLOW_BLEND_MODE_SCREEN] on the sRGB-encoded scene, the other modes in linear light as the other renderers do.
 		</member>
 		<member name="glow_bloom" type="float" setter="set_glow_bloom" getter="get_glow_bloom" default="0.0">
 			The bloom's intensity. If set to a value higher than [code]0[/code], this will make glow visible in areas darker than the [member glow_hdr_threshold].
@@ -245,7 +244,7 @@
 		<member name="glow_enabled" type="bool" setter="set_glow_enabled" getter="is_glow_enabled" default="false">
 			If [code]true[/code], the glow effect is enabled. This simulates real world atmosphere and eye/camera behavior by causing bright pixels to bleed onto surrounding pixels.
 			[b]Note:[/b] When using the Mobile rendering method, glow looks different due to the lower dynamic range available in the Mobile rendering method.
-			[b]Note:[/b] When using the Compatibility rendering method, glow uses a cheaper implementation. It follows the same properties, but its levels are blurred with a smaller filter, the threshold and [constant GLOW_BLEND_MODE_SCREEN] work on the sRGB-encoded scene, and [member ProjectSettings.rendering/environment/glow/upscale_mode] has no effect. The levels that are processed run from the first one with a weight to the last one, so enabling coarse levels costs little.
+			[b]Note:[/b] The Compatibility rendering method computes glow as the Forward+ rendering method does, in linear light and with the same blur, so it follows the same properties with the same result. [member ProjectSettings.rendering/environment/glow/upscale_mode] has no effect there, and every level up to the coarsest one with a weight is computed.
 		</member>
 		<member name="glow_hdr_luminance_cap" type="float" setter="set_glow_hdr_luminance_cap" getter="get_glow_hdr_luminance_cap" default="12.0">
 			The higher threshold of the HDR glow. Areas brighter than this threshold will be clamped for the purposes of the glow effect.

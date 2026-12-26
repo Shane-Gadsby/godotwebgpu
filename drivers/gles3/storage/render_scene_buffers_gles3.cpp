@@ -706,9 +706,17 @@ void RenderSceneBuffersGLES3::check_glow_buffers() {
 	}
 
 	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
-	Size2i level_size = internal_size;
+	// Linear light above 1.0. R11F_G11F_B10F would take half the memory, but the GPU cuts its values short on every write,
+	// and the blur's passes add that up to several steps of 8 bits. Where no float format can be rendered to, 10 bits
+	// hold them square root encoded (glow.glsl).
+	const GLES3::Config *config = GLES3::Config::get_singleton();
+	const bool encoded = config->radiance.encoded;
+	const GLenum internal_format = encoded ? GL_RGB10_A2 : GL_RGBA16F;
+	const GLenum type = encoded ? GL_UNSIGNED_INT_2_10_10_10_REV : GL_HALF_FLOAT;
+	const uint32_t pixel_size = encoded ? 4 : 8;
 	for (int i = 0; i < GLES3::Glow::BUFFER_COUNT; i++) {
-		level_size = Size2i(level_size.x >> 1, level_size.y >> 1).maxi(4);
+		const int shift = i % RSE::MAX_GLOW_LEVELS + 1;
+		const Size2i level_size = Size2i(internal_size.x >> shift, internal_size.y >> shift).maxi(1);
 
 		glow.levels[i].size = level_size;
 
@@ -717,7 +725,7 @@ void RenderSceneBuffersGLES3::check_glow_buffers() {
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, glow.levels[i].color);
 
-		glTexImage2D(GL_TEXTURE_2D, 0, color_internal_format, level_size.x, level_size.y, 0, color_format, color_type, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, internal_format, level_size.x, level_size.y, 0, GL_RGBA, type, nullptr);
 
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -727,7 +735,7 @@ void RenderSceneBuffersGLES3::check_glow_buffers() {
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 
-		GLES3::Utilities::get_singleton()->texture_allocated_data(glow.levels[i].color, level_size.x * level_size.y * color_format_size, String("Glow buffer ") + String::num_int64(i));
+		GLES3::Utilities::get_singleton()->texture_allocated_data(glow.levels[i].color, level_size.x * level_size.y * pixel_size, String("Glow buffer ") + String::num_int64(i));
 
 		// Create our FBO
 		glGenFramebuffers(1, &glow.levels[i].fbo);
