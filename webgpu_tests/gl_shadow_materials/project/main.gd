@@ -165,6 +165,20 @@ func shadowed(x: float, dz := 0.0) -> bool:
 
 
 # Materials with none of the built-ins still cast.
+# How far a pixel differs from the mean of the ones above and below it, at most, over a square's middle: a smoothly lit face
+# gives about nothing, shadow acne's stripes give its contrast.
+func roughness(at: Vector3) -> float:
+	var from := Vector2i(camera.unproject_position(at + Vector3(-0.5, 0, -0.5)))
+	var to := Vector2i(camera.unproject_position(at + Vector3(0.5, 0, 0.5)))
+	var worst := 0.0
+	for x in range(from.x, to.x):
+		for y in range(from.y + 1, to.y - 1):
+			var mid := image.get_pixel(x, y).get_luminance()
+			var mean := (image.get_pixel(x, y - 1).get_luminance() + image.get_pixel(x, y + 1).get_luminance()) * 0.5
+			worst = maxf(worst, absf(mid - mean))
+	return worst
+
+
 func case_plain(light: String) -> void:
 	caster(square(), "", Vector3(-0.8, 1.5, 0))
 	caster(square(), HEAD + "void fragment() { ALBEDO = vec3(1.0, 0.0, 0.0); }", Vector3(0.8, 1.5, 0))
@@ -217,15 +231,18 @@ func cull_pair(light: String, mode: String, casts_away: bool, casts_facing: bool
 	await grab("cull_%s_%s" % [mode, light])
 	var got := [shadowed(-0.8), shadowed(0.8)]
 	expect("cull_%s %s" % [mode, light], got == [casts_away, casts_facing], "shadow of the face turned away %s, facing %s" % got)
+	# The square facing the light is lit and nothing is above it: its own shadow may not stripe it (tasks 955, 976).
+	var stripes := roughness(Vector3(0.8, 1.5, 0))
+	expect("cull_%s %s lit face is not striped" % [mode, light], stripes <= 2.5 / 255.0, "rows jump by %.1f of 255" % (stripes * 255.0))
 	# The camera sees the back of the square turned away, on the side the light falls on. It casts, and may not shade itself:
-	# the normal bias has to push towards that side. Sun only: the spot's bias stripes front faces too.
-	if casts_away and light == "sun":
+	# the normal bias has to push towards that side.
+	if casts_away:
 		var darkest := 1.0
 		for ix in range(-10, 11):
 			for iz in range(-10, 11):
 				var at := camera.unproject_position(Vector3(-0.8 + ix * 0.045, 1.5, iz * 0.045))
 				darkest = minf(darkest, image.get_pixelv(Vector2i(at)).get_luminance())
-		expect("cull_%s back face stays lit" % mode, darkest > 0.3, "darkest %.2f" % darkest)
+		expect("cull_%s %s back face stays lit" % [mode, light], darkest > 0.3, "darkest %.2f" % darkest)
 
 
 func case_cull_back(light: String) -> void:
