@@ -38,6 +38,7 @@ layout(location = 5) in highp uvec4 instance_color_custom_data; // Color packed 
 #endif // USE_ATTRIBUTES
 
 #include "stdlib_inc.glsl"
+#include "matrix_store_inc.glsl"
 
 #if defined(CUSTOM0_USED)
 layout(location = 6) in highp vec4 custom0_attrib;
@@ -353,6 +354,7 @@ void main() {
 #[fragment]
 
 #include "canvas_uniforms_inc.glsl"
+#include "matrix_store_inc.glsl"
 #include "stdlib_inc.glsl"
 
 // FRAGCOORD: gl_FragCoord as in the upside-down render target, whichever way up this one is drawn.

@@ -1306,6 +1306,9 @@ MaterialStorage::MaterialStorage() {
 		actions.source_color_decode_function = "source_color_decode";
 		actions.source_color_builtins["TEXTURE"] = "COLOR_TEXTURE_IS_SRGB";
 
+		// In matrix_store_inc.glsl: NVIDIA loses writes through whole matrix copies (tasks 1023, 1030).
+		actions.matrix_store_function = "godot_matrix_store";
+
 		shaders.compiler_canvas.initialize(actions);
 	}
 
@@ -1515,6 +1518,9 @@ MaterialStorage::MaterialStorage() {
 		actions.instance_uniform_index_variable = "instance_offset";
 		actions.source_color_decode_function = "source_color_decode";
 
+		// In matrix_store_inc.glsl: NVIDIA loses writes through whole matrix copies (tasks 1023, 1030).
+		actions.matrix_store_function = "godot_matrix_store";
+
 		shaders.compiler_scene.initialize(actions);
 	}
 
@@ -1578,7 +1584,7 @@ MaterialStorage::MaterialStorage() {
 		actions.global_buffer_array_variable = "global_shader_uniforms";
 		actions.global_buffer_array_is_texture = true;
 
-		// In particles.glsl: NVIDIA loses writes through whole matrix copies (tasks 1000, 1023).
+		// In matrix_store_inc.glsl: NVIDIA loses writes through whole matrix copies (tasks 1000, 1023).
 		actions.matrix_store_function = "godot_matrix_store";
 
 		shaders.compiler_particles.initialize(actions);
