@@ -1645,6 +1645,34 @@ vec3 F0(float metallic, float specular, vec3 albedo) {
 }
 #ifndef MODE_RENDER_DEPTH
 
+// Environment BRDF approximation (Lazarov 2013), as Forward Mobile: what f0 (x) and f90 (y) are reflected by. An
+// analytic fit of the DFG table Forward+ reads, which needs no texture unit and no read.
+// see https://www.unrealengine.com/en-US/blog/physically-based-shading-on-mobile
+vec2 env_brdf_approx(float roughness, float ndotv) {
+	const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+	const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+	vec4 r = clamp(roughness, 0.0, 1.0) * c0 + c1;
+	float a004 = min(r.x * r.x, exp2(-9.28 * ndotv)) * r.x + r.y;
+	return vec2(-1.04, 1.04) * a004 + r.zw;
+}
+
+// Multiple scattering compensation, as Forward+. p_ess is what a white surface reflects with one bounce alone.
+// https://google.github.io/filament/Filament.html#listing_energycompensationimpl
+vec3 get_energy_compensation(vec3 f0, float p_ess) {
+	return 1.0 + f0 * (1.0 / p_ess - 1.0);
+}
+
+// p_ess of a light's GGX highlight. The sum of env_brdf_approx() does for reflections, whose own brightness it cancels,
+// but is up to 0.14 from the integral, so this is a closer fit of Forward+'s table (within 9% for N.V of 0.3 and more).
+float env_brdf_white(float roughness, float ndotv) {
+	float r = clamp(roughness, 0.0, 1.0);
+	return 1.0 + r * (-1.1454 + ndotv * (1.718 - 0.4043 * ndotv)) + r * r * (0.8478 + ndotv * (-2.5133 + 0.7876 * ndotv));
+}
+
+// The compensation of the lights' highlights, set by main(): 1 where Forward+ has none (toon diffuse, ambient light
+// disabled, a lightmap's specular).
+vec3 energy_compensation = vec3(1.0);
+
 #if !defined(USE_VERTEX_LIGHTING) || defined(USE_SH_LIGHTMAP)
 #if !defined(DISABLE_LIGHT_DIRECTIONAL) || !defined(DISABLE_LIGHT_OMNI) || !defined(DISABLE_LIGHT_SPOT) || !defined(DISABLE_LIGHT_AREA) || defined(USE_ADDITIVE_LIGHTING) || defined(USE_SH_LIGHTMAP)
 
@@ -1831,7 +1859,7 @@ void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, bool is_di
 	float f90 = clamp(50.0 * f0.g, 0.0, 1.0);
 	vec3 F = f0 + (f90 - f0) * cLdotH5;
 
-	vec3 specular_brdf_NL = cNdotL * D * F * G;
+	vec3 specular_brdf_NL = energy_compensation * cNdotL * D * F * G;
 
 	specular_light += specular_brdf_NL * light_color * attenuation * cc_attenuation * specular_amount;
 #endif
@@ -2727,6 +2755,11 @@ void main() {
 	vec3 diffuse_light = vec3(0.0, 0.0, 0.0);
 	vec3 ambient_light = vec3(0.0, 0.0, 0.0);
 
+#if !defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING) && defined(SPECULAR_SCHLICK_GGX) && !defined(DIFFUSE_TOON) && !defined(AMBIENT_LIGHT_DISABLED)
+	// An additive pass has no reflections, but its light's highlight is scaled as the base pass's are.
+	energy_compensation = get_energy_compensation(f0, env_brdf_white(roughness, clamp(dot(normal, view), 0.0, 1.0)));
+#endif
+
 #ifdef BASE_PASS
 	/////////////////////// LIGHTING //////////////////////////////
 
@@ -2817,13 +2850,15 @@ void main() {
 			ambient_light = mix(ambient_light, cubemap_ambient * scene_data_block.data.ambient_light_color_energy.a, scene_data_block.data.ambient_color_sky_mix);
 		}
 #endif // USE_RADIANCE_MAP
+	}
 
 #ifndef DISABLE_REFLECTION_PROBE
-		if (ambient_accum.a > 0.0) {
-			ambient_light = mix(ambient_light, (ambient_accum.rgb / ambient_accum.a) * scene_data_block.data.ambient_light_color_energy.a, ambient_accum.a);
-		}
-#endif // DISABLE_REFLECTION_PROBE
+	// As Forward+, a probe's ambient light applies even where the environment's is disabled. It also keeps the specular
+	// occlusion below, which goes by the ambient light, from hiding the probe's reflections.
+	if (ambient_accum.a > 0.0) {
+		ambient_light = mix(ambient_light, (ambient_accum.rgb / ambient_accum.a) * scene_data_block.data.ambient_light_color_energy.a, ambient_accum.a);
 	}
+#endif // DISABLE_REFLECTION_PROBE
 #endif // !USE_LIGHTMAP && !USE_LIGHTMAP_CAPTURE
 
 #if defined(CUSTOM_IRRADIANCE_USED)
@@ -2981,16 +3016,10 @@ void main() {
 
 		// scales the specular reflections, needs to be be computed before lighting happens,
 		// but after environment, GI, and reflection probes are added
-		// Environment brdf approximation (Lazarov 2013)
-		// see https://www.unrealengine.com/en-US/blog/physically-based-shading-on-mobile
-		const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
-		const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
-		vec4 r = roughness * c0 + c1;
-		float ndotv = clamp(dot(indirect_normal, view), 0.0, 1.0);
-
-		float a004 = min(r.x * r.x, exp2(-9.28 * ndotv)) * r.x + r.y;
-		vec2 env = vec2(-1.04, 1.04) * a004 + r.zw;
-		specular_light *= env.x * f0 + env.y * clamp(50.0 * f0.g, metallic, 1.0);
+		float ndotv = clamp(dot(normal, view), 0.0, 1.0);
+		vec2 env = env_brdf_approx(roughness, ndotv);
+		specular_light *= get_energy_compensation(f0, env.x + env.y) * (env.x * f0 + env.y * clamp(50.0 * f0.g, metallic, 1.0));
+		energy_compensation = get_energy_compensation(f0, env_brdf_white(roughness, ndotv));
 #endif
 	}
 #endif // !AMBIENT_LIGHT_DISABLED
