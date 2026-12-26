@@ -1570,6 +1570,13 @@ page of them and of the kit passes `--html-check` at 1280x720 and 390x844.
   draws the context up to it: the pictures match, at the cost of one more viewport and a second draw of what is behind, for each such
   element. Inside an `opacity` group or a rounded clip within that context it still reads black where nothing is drawn.
 - A backdrop or blend copies the whole render target, not the element's rectangle.
+- Compatibility (the web export) is the exception to "does not differ": `filter: blur()` and `drop-shadow()` blurs band and step there
+  (stock binds only the first mip level of a group's picture).
+- Text is placed with advances rounded to 1/64 px a glyph (the fork's exact advances are not in stock), so an exact-fit line or a
+  button can be 1 px narrower and glyphs sit up to a fraction of a pixel apart.
+- On Linux, stock picks a different system font than the fork for a character no font of the page has (a fontconfig query bug
+  stock has and the fork fixed). The extension has no built-in non-Latin fallback faces, as an exported game of the fork has none;
+  name a font in `html_ui/text/fallback_fonts_by_language` where it matters.
 - CSS shaders (`shader()`, `url(*.gdshader)`, `-godot-material`, `-godot-effect`) work. A shader that does not compile is reported by
   the engine's own error, not by the view, and one with an `#include` is redrawn every frame as if it used `TIME` (all renderers).
 
