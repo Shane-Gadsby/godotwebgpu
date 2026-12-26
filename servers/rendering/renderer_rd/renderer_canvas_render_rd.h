@@ -313,7 +313,12 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		RID sdf_index_buffer;
 		RID sdf_index_array;
 		bool sdf_is_lines;
-		Vector<Vector2> gi_segments; // the ends of each line, pairs, when the polygon is drawn as lines (the GI capture thickens them)
+		// The CPU copy of the shape that the GI capture batches: a closed polygon's points and triangles, or the lines of one that
+		// is open or does not triangulate (both ends of each line, which the capture thickens).
+		Vector<Vector2> gi_points;
+		Vector<int> gi_triangles;
+		Vector<Vector2> gi_segments;
+		uint64_t gi_version = 0; // unique for every shape set, so that the GI capture's cache sees a change.
 	};
 
 	struct LightUniform {
@@ -334,6 +339,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	};
 
 	RID_Owner<OccluderPolygon> occluder_polygon_owner;
+	uint64_t occluder_gi_version = 0;
 
 	enum ShadowRenderMode {
 		SHADOW_RENDER_MODE_DIRECTIONAL_SHADOW,

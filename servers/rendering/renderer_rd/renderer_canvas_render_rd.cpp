@@ -2212,7 +2212,11 @@ void RendererCanvasRenderRD::occluder_polygon_set_shape(RID p_occluder, const Ve
 	}
 
 	// The GI capture draws a closed polygon's triangles, and lines for an open one or one that does not triangulate.
-	oc->gi_segments = (p_closed && !sdf_indices.is_empty()) ? Vector<Vector2>() : lines;
+	const bool gi_triangles = p_closed && !sdf_indices.is_empty();
+	oc->gi_points = gi_triangles ? p_points : Vector<Vector2>();
+	oc->gi_triangles = gi_triangles ? sdf_indices : Vector<int>();
+	oc->gi_segments = gi_triangles ? Vector<Vector2>() : lines;
+	oc->gi_version = ++occluder_gi_version;
 
 	if (sdf_indices.size()) {
 		if (oc->sdf_vertex_array.is_null()) {

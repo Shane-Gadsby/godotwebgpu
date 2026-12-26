@@ -111,6 +111,7 @@ func _clear() -> void:
 	for sh in shaders:
 		RenderingServer.free_rid(sh)
 	shaders.clear()
+	get_viewport().canvas_transform = Transform2D()
 
 
 # samples: [[x, y]] in screen pixels, read from cascade 0. texels: [[x, y]] in screen pixels, read from the capture.
@@ -119,12 +120,14 @@ func _run(run_name: String, cfg: Dictionary, build: Callable, samples: Array = [
 		return
 	_clear()
 	_apply(cfg)
+	# The occluder uploads count for the life of the viewport's GI targets: a run's own are those past this.
+	var uploads: int = RenderingServer.viewport_get_canvas_gi_info(get_viewport().get_viewport_rid()).get("occluder_uploads", 0)
 	build.call()
 	for f in FRAMES:
 		await get_tree().process_frame
 	var vp := get_viewport().get_viewport_rid()
 	var info: Dictionary = RenderingServer.viewport_get_canvas_gi_info(vp)
-	var res := {"gi_off": not cfg.get("gi", false), "info": {}}
+	var res := {"gi_off": not cfg.get("gi", false), "info": {}, "uploads": info.get("occluder_uploads", 0) - uploads}
 	for key in info:
 		var v = info[key]
 		if v is RID:
@@ -568,10 +571,56 @@ func _occluder_runs(c: Vector2) -> void:
 	}
 	for run_name in walls:
 		await _run(run_name, {"gi": true}, walls[run_name], _wall_samples(), texel)
+	await _occluder_batch_runs(c, texel)
 	# A light that bounces, blocked by an occluder with nothing else in the capture.
 	var light_probes := [[240.0, c.y], [280.0, c.y], [320.0, c.y]]
 	await _run("light_wall", {"gi": true}, func(): _light(Vector2(150, c.y), 30.0, true); _occluder(true), light_probes)
 	await _run("light_wall_open", {"gi": true}, func(): _light(Vector2(150, c.y), 30.0, true), light_probes)
+
+
+# The occluders are merged into one buffer drawn with one call, uploaded again only when one changes (board task 928): the counts,
+# and that each kind of change mid run reaches the capture and the light.
+func _occluder_batch_runs(c: Vector2, texel: Array) -> void:
+	var runs := {
+		# Twenty boxes and a line out of the way of the samples: one draw, one upload.
+		"occ_many": func():
+			_emitter(Vector2(120, c.y), 1.0)
+			_occluder(true)
+			_occluder(false).position.x = 250.0
+			for k in 20:
+				_occluder(true).position = Vector2(-150.0 + 4.0 * k, 0.0),
+		"occ_moved": func():
+			_emitter(Vector2(120, c.y), 1.0)
+			var o := _occluder(true)
+			o.position.x = 300.0
+			_later(func(): o.position.x = 0.0),
+		"occ_reshaped": func():
+			_emitter(Vector2(120, c.y), 1.0)
+			var o := _occluder(true)
+			var wall := o.occluder.polygon
+			o.occluder.polygon = PackedVector2Array([Vector2(199, 0), Vector2(201, 0), Vector2(201, 8), Vector2(199, 8)])
+			_later(func(): o.occluder.polygon = wall),
+		# The later of two overlapping occluders covers the earlier one, and takes its color when that changes.
+		"occ_recolor": func():
+			_emitter(Vector2(120, c.y), 1.0)
+			_occluder(true)
+			var o := _occluder(true)
+			_later(func(): o.set("gi_color", Color.WHITE)),
+		# The camera moves through the push constant: the occluders follow it without an upload.
+		"occ_camera": func():
+			get_viewport().canvas_transform = Transform2D(0.0, Vector2(100, 0))
+			_emitter(Vector2(120, c.y), 1.0)
+			_occluder(true)
+			_later(func(): get_viewport().canvas_transform = Transform2D()),
+	}
+	for run_name in runs:
+		await _run(run_name, {"gi": true}, runs[run_name], _wall_samples(), texel)
+
+
+func _later(change: Callable) -> void:
+	for f in 4:
+		await get_tree().process_frame
+	change.call()
 
 
 # The targets of a viewport that is freed while it has GI go with it: the texture memory the viewport's GI took comes back. The same
