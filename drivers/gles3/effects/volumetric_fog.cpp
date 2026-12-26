@@ -44,6 +44,7 @@ static constexpr GLuint FOG_PARAMS_LOCATION = 19;
 static constexpr GLuint FOG_OMNI_LOCATION = 20;
 static constexpr GLuint FOG_SPOT_LOCATION = 21;
 static constexpr GLuint FOG_DIRECTIONAL_LOCATION = 22;
+static constexpr GLuint FOG_AREA_LOCATION = 23; // The last binding WebGL 2 promises.
 
 // As in Forward+: the points of a cell that temporal reprojection visits.
 static constexpr int TEMPORAL_FRAMES = 16;
@@ -167,6 +168,7 @@ VolumetricFog::VolumetricFog() {
 		{ &omni_buffer, sizeof(Light) * MAX_LIGHTS },
 		{ &spot_buffer, sizeof(Light) * MAX_LIGHTS },
 		{ &directional_buffer, sizeof(DirectionalLight) * MAX_DIRECTIONAL_LIGHTS },
+		{ &area_buffer, sizeof(AreaLight) * MAX_LIGHTS },
 	};
 	for (const auto &ub : uniform_buffers) {
 		glGenBuffers(1, ub.buffer);
@@ -183,16 +185,26 @@ VolumetricFog::~VolumetricFog() {
 	Utilities::get_singleton()->buffer_free_data(omni_buffer);
 	Utilities::get_singleton()->buffer_free_data(spot_buffer);
 	Utilities::get_singleton()->buffer_free_data(directional_buffer);
+	Utilities::get_singleton()->buffer_free_data(area_buffer);
 	shader.version_free(shader_version);
 }
 
-void VolumetricFog::get_frustum(const Projection &p_projection, float p_length, Vector2 &r_near, Vector2 &r_far) {
+void VolumetricFog::get_frustum(const Projection &p_projection, float p_length, Vector2 &r_near, Vector2 &r_far, Vector2 &r_near_center, Vector2 &r_far_center) {
 	const Vector2 near_size = p_projection.get_viewport_half_extents();
 	const Vector2 far_size = p_projection.get_far_plane_half_extents();
 	const float z_near = p_projection.get_z_near();
 	const float z_far = p_projection.get_z_far();
 	r_far = near_size.lerp(far_size, (p_length - z_near) / (z_far - z_near));
 	r_near = p_projection.is_orthogonal() ? r_far : near_size.maxf(0.001);
+
+	// The view space x and y that the projection puts in the middle of the screen, at a distance ahead.
+	auto center = [&p_projection](float p_distance) {
+		return Vector2(
+				(p_projection.columns[2][0] * p_distance - p_projection.columns[3][0]) / p_projection.columns[0][0],
+				(p_projection.columns[2][1] * p_distance - p_projection.columns[3][1]) / p_projection.columns[1][1]);
+	};
+	r_far_center = center(p_length);
+	r_near_center = p_projection.is_orthogonal() ? r_far_center : center(z_near);
 }
 
 void VolumetricFog::_draw_screen_triangle() {
@@ -201,7 +213,7 @@ void VolumetricFog::_draw_screen_triangle() {
 	glBindVertexArray(0);
 }
 
-void VolumetricFog::_draw_volumes(const Parameters &p_params, VolumetricFogBuffers &p_buffers, const Vector2 &p_near, const Vector2 &p_far) {
+void VolumetricFog::_draw_volumes(const Parameters &p_params, VolumetricFogBuffers &p_buffers, const Vector2 &p_near, const Vector2 &p_far, const Vector2 &p_near_center, const Vector2 &p_far_center) {
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	FogVolumeShaderGLES3 &volume_shader = material_storage->shaders.fog_volume_shader;
 
@@ -247,7 +259,7 @@ void VolumetricFog::_draw_volumes(const Parameters &p_params, VolumetricFogBuffe
 					continue;
 				}
 				const Vector2 extent = p_near.lerp(p_far, z);
-				const Vector2 uv = Vector2(view.x, view.y) / extent * 0.5 + Vector2(0.5, 0.5);
+				const Vector2 uv = (Vector2(view.x, view.y) - p_near_center.lerp(p_far_center, z)) / extent * 0.5 + Vector2(0.5, 0.5);
 				xy_min = xy_min.min(uv);
 				xy_max = xy_max.max(uv);
 			}
@@ -328,7 +340,9 @@ GLuint VolumetricFog::process(const Parameters &p_params, Ref<VolumetricFogBuffe
 
 	Vector2 near_size;
 	Vector2 far_size;
-	get_frustum(p_params.cam_projection, p_params.length, near_size, far_size);
+	Vector2 near_center;
+	Vector2 far_center;
+	get_frustum(p_params.cam_projection, p_params.length, near_size, far_size, near_center, far_center);
 
 	ParamsUBO ubo = {};
 	MaterialStorage::store_transform(history ? buffers.last_cam_transform.affine_inverse() * p_params.cam_transform : Transform3D(), ubo.to_prev_view);
@@ -338,6 +352,10 @@ GLuint VolumetricFog::process(const Parameters &p_params, Ref<VolumetricFogBuffe
 	ubo.frustum[1] = near_size.y;
 	ubo.frustum[2] = far_size.x;
 	ubo.frustum[3] = far_size.y;
+	ubo.frustum_center[0] = near_center.x;
+	ubo.frustum_center[1] = near_center.y;
+	ubo.frustum_center[2] = far_center.x;
+	ubo.frustum_center[3] = far_center.y;
 	ubo.grid[0] = p_params.grid.x;
 	ubo.grid[1] = p_params.grid.y;
 	ubo.grid[2] = p_params.grid.z;
@@ -359,6 +377,7 @@ GLuint VolumetricFog::process(const Parameters &p_params, Ref<VolumetricFogBuffe
 	ubo.light_counts[1] = p_params.spot_count;
 	ubo.light_counts[2] = p_params.directional_count;
 	ubo.light_counts[3] = history ? 1 : 0;
+	ubo.area_light_count[0] = p_params.area_count;
 
 	auto upload = [](GLuint p_buffer, GLuint p_location, const void *p_data, uint32_t p_size) {
 		glBindBufferBase(GL_UNIFORM_BUFFER, p_location, p_buffer);
@@ -370,6 +389,7 @@ GLuint VolumetricFog::process(const Parameters &p_params, Ref<VolumetricFogBuffe
 	upload(omni_buffer, FOG_OMNI_LOCATION, p_params.omni_lights, p_params.omni_total * sizeof(Light));
 	upload(spot_buffer, FOG_SPOT_LOCATION, p_params.spot_lights, p_params.spot_total * sizeof(Light));
 	upload(directional_buffer, FOG_DIRECTIONAL_LOCATION, p_params.directional_lights, p_params.directional_count * sizeof(DirectionalLight));
+	upload(area_buffer, FOG_AREA_LOCATION, p_params.area_lights, p_params.area_count * sizeof(AreaLight));
 	glBindBuffer(GL_UNIFORM_BUFFER, 0);
 
 	glDisable(GL_BLEND);
@@ -387,7 +407,7 @@ GLuint VolumetricFog::process(const Parameters &p_params, Ref<VolumetricFogBuffe
 	};
 
 	if (volumes) {
-		_draw_volumes(p_params, buffers, near_size, far_size);
+		_draw_volumes(p_params, buffers, near_size, far_size, near_center, far_center);
 		bind(0, GL_TEXTURE_2D, buffers.textures[VolumetricFogBuffers::TEXTURE_VOLUME_SCATTERING]);
 		bind(1, GL_TEXTURE_2D, buffers.textures[VolumetricFogBuffers::TEXTURE_VOLUME_EMISSION]);
 	}
@@ -420,6 +440,7 @@ GLuint VolumetricFog::process(const Parameters &p_params, Ref<VolumetricFogBuffe
 		spec |= p_params.directional_shadow != 0 ? uint64_t(VolumetricFogShaderGLES3::USE_DIRECTIONAL_SHADOW) : 0;
 		const bool sky_ambient = p_params.ambient_inject > 0.0 && p_params.sky_contribution > 0.0 && p_params.radiance != 0;
 		spec |= sky_ambient ? uint64_t(VolumetricFogShaderGLES3::USE_SKY_AMBIENT) : 0;
+		spec |= p_params.area_count > 0 ? uint64_t(VolumetricFogShaderGLES3::USE_AREA_LIGHTS) : 0;
 
 		glBindFramebuffer(GL_FRAMEBUFFER, buffers.framebuffers[current]);
 		if (!shader.version_bind_shader(shader_version, VolumetricFogShaderGLES3::MODE_LIGHT, spec)) {

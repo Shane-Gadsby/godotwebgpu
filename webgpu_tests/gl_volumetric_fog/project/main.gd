@@ -47,7 +47,32 @@ const VARIANTS := {
 	"world": ["volume_base", 8.0, {"nodes": ["Omni", "World"]}],
 	"material": ["volume_base", 8.0, {"nodes": ["Omni", "Material"]}],
 	"shader": ["volume_base", 8.0, {"nodes": ["Omni", "Shader"]}],
+	# Area lights, facing down and across the view.
+	"area": ["fog", 8.0, {"nodes": ["Area"]}],
+	"area_side": ["fog", 8.0, {"nodes": ["AreaSide"]}],
+	"area_anisotropy": ["area", 8.0, {"volumetric_fog_anisotropy": 0.8}],
+	# Projector textures. Neither Forward+ nor the Compatibility renderer puts them into the fog. Without temporal
+	# reprojection, so that nothing is left in these dark pictures of the variants drawn before.
+	"spot_still": ["spot", 0.0, {"volumetric_fog_temporal_reprojection_enabled": false}],
+	"spot_projector": ["spot_still", 0.0, {"nodes": ["SpotProjector"]}],
+	"omni_still": ["omni", 0.0, {"volumetric_fog_temporal_reprojection_enabled": false}],
+	"omni_projector": ["omni_still", 0.0, {"nodes": ["OmniProjector"]}],
+	# Lights of every kind at once.
+	"many": ["fog", 8.0, {"nodes": ["Sun", "Omni", "Spot", "Area", "AreaSide"]}],
+	# Two shadowed lights of different kinds together, against the same two without shadows.
+	"pair": ["fog", 8.0, {"nodes": ["Omni", "Spot"]}],
+	"pair_shadowed": ["pair", 0.0, {"nodes": ["OmniShadowed", "SpotShadowed"]}],
+	# An off-centre camera, checked against a wider centred one whose picture holds its own.
+	# One lamp is out to the side, where only they see it.
+	"wide": ["fog", 0.0, {"nodes": ["Omni", "Spot", "Area", "SideLamp"], "wide": true}],
+	"off_centre": ["fog", 0.0, {"nodes": ["Omni", "Spot", "Area", "SideLamp"], "off_centre": true}],
 }
+
+# The off-centre camera's view is moved by these shares of its picture, right and up: left and down here, where the lamps
+# are. The wide one is this much larger, and so is its grid, so that both have cells of the same size.
+const OFF_CENTRE := Vector2(-0.35, -0.2)
+const GRID := 64
+const WIDE := 1.75
 
 var _viewport: SubViewport
 var _world_environment: WorldEnvironment
@@ -66,6 +91,8 @@ func _ready() -> void:
 		for name in _nodes:
 			_nodes[name].visible = name in settings.get("nodes", ["Omni"])
 		_world_environment.environment = _environment(settings)
+		_aim(settings.get("off_centre", false), settings.get("wide", false))
+		RenderingServer.environment_set_volumetric_fog_volume_size(int(GRID * (WIDE if settings.get("wide", false) else 1.0)), GRID)
 		for i in FRAMES:
 			await RenderingServer.frame_post_draw
 		var image := _viewport.get_texture().get_image()
@@ -95,9 +122,21 @@ func _environment(p_settings: Dictionary) -> Environment:
 	environment.volumetric_fog_ambient_inject = 0.0
 	environment.ambient_light_sky_contribution = 0.0
 	for property in p_settings:
-		if property != "nodes":
+		if property not in ["nodes", "off_centre", "wide"]:
 			environment.set(property, p_settings[property])
 	return environment
+
+
+# The usual camera, one whose frustum is moved right and up (as an XR eye's is), or one wide enough to hold both.
+func _aim(p_off_centre: bool, p_wide: bool) -> void:
+	var height := 2.0 * _camera.near * tan(deg_to_rad(35.0))
+	if p_off_centre:
+		var width := height * SIZE.x / SIZE.y
+		_camera.set_frustum(height, Vector2(width, height) * OFF_CENTRE, _camera.near, _camera.far)
+	elif p_wide:
+		_camera.set_frustum(height * WIDE, Vector2.ZERO, _camera.near, _camera.far)
+	else:
+		_camera.set_perspective(70.0, _camera.near, _camera.far)
 
 
 func _box(p_size: Vector3, p_at: Vector3, p_color: Color) -> void:
@@ -181,6 +220,35 @@ func _build() -> void:
 		spot.shadow_enabled = shadowed
 		_add("Spot" + suffix, spot, Vector3(3.0, 5.0, -5.0))
 
+	var area := AreaLight3D.new()
+	area.light_color = Color(0.3, 1.0, 0.4)
+	area.light_energy = 12.0
+	area.area_range = 12.0
+	area.area_size = Vector2(4.0, 2.0)
+	area.rotation = Vector3(-PI / 2, 0, 0)
+	_add("Area", area, Vector3(-1.0, 6.0, -10.0))
+	var side := area.duplicate() as AreaLight3D
+	side.light_color = Color(1.0, 0.3, 0.8)
+	side.area_size = Vector2(3.0, 3.0)
+	side.rotation = Vector3(0, -PI / 2, 0)
+	_add("AreaSide", side, Vector3(-6.0, 3.0, -9.0))
+
+	var lamp := OmniLight3D.new()
+	lamp.light_color = Color(1.0, 0.8, 0.3)
+	lamp.light_energy = 16.0
+	lamp.omni_range = 5.0
+	_add("SideLamp", lamp, Vector3(-13.0, 1.5, -6.0))
+
+	# Stripes, so that a projected pattern would show.
+	var stripes := Image.create_empty(64, 64, false, Image.FORMAT_RGB8)
+	for x in 64:
+		stripes.fill_rect(Rect2i(x, 0, 1, 64), Color(1, 0, 0) if (x / 8) % 2 == 0 else Color(0, 1, 0))
+	var projector := ImageTexture.create_from_image(stripes)
+	for kind in ["Spot", "Omni"]:
+		var projected := _nodes[kind].duplicate() as Light3D
+		projected.light_projector = projector
+		_add(kind + "Projector", projected, _nodes[kind].position)
+
 	_volume("Box", RenderingServer.FOG_VOLUME_SHAPE_BOX, _fog_material(0.5, Color(0.9, 0.9, 0.9)))
 	_volume("Ellipsoid", RenderingServer.FOG_VOLUME_SHAPE_ELLIPSOID, _fog_material(0.5, Color(0.9, 0.9, 0.9)))
 	_volume("Cone", RenderingServer.FOG_VOLUME_SHAPE_CONE, _fog_material(0.5, Color(0.9, 0.9, 0.9)))
@@ -235,6 +303,10 @@ func _check(p_reference: String) -> void:
 		var left := _largest(_mean(_images[variant], at) - _mean(_images["dark"], at))
 		_expect(lit > 8.0, "%s: the unshadowed light reaches %s" % [variant, at], lit)
 		_expect(left <= lit * SHADED[variant][1], "%s: the shadow takes it away" % variant, left)
+	_check_area()
+	_check_projectors(references)
+	_check_pair()
+	_check_off_centre(references)
 	for variant in VARIANTS:
 		var base: String = VARIANTS[variant][0]
 		var tolerance: float = VARIANTS[variant][1]
@@ -261,3 +333,72 @@ func _check(p_reference: String) -> void:
 		# round it differently: the worst patch gets twice the room of the mean.
 		_expect(worst <= tolerance * 2.0, "%s: changes from %s as in Forward+, worst at %s" % [variant, base, worst_patch], worst)
 		_expect(total / patches <= tolerance * 0.5, "%s: and on average" % variant, total / patches)
+
+
+# How far a variant moves from another, over the same grid of patches as the comparison with Forward+.
+func _change(p_images: Dictionary, p_variant: String, p_from: String) -> float:
+	var largest := 0.0
+	for y in range(45, SIZE.y, 90):
+		for x in range(60, SIZE.x, 120):
+			largest = maxf(largest, _largest(_mean(p_images[p_variant], Vector2i(x, y)) - _mean(p_images[p_from], Vector2i(x, y))))
+	return largest
+
+
+# An area light must light the fog itself, not only the surfaces: take what it adds to the picture with no fog away.
+func _check_area() -> void:
+	# The sky, in front of the light's side: only fog can light it.
+	var sky := Vector2i(330, 45)
+	for variant in ["area", "area_side"]:
+		var lit := _largest(_mean(_images[variant], sky) - _mean(_images["dark"], sky))
+		_expect(lit > 4.0, "%s: the light reaches the fog against the sky at %s" % [variant, sky], lit)
+
+
+# Forward+ has no projectors in its fog, so the sky (fog alone) is the same with and without one in both renderers.
+func _check_projectors(p_references: Dictionary) -> void:
+	for kind in ["spot", "omni"]:
+		var variant: String = kind + "_projector"
+		var without: String = kind + "_still"
+		for y in [20, 45, 70]:
+			for x in range(60, SIZE.x, 120):
+				var at := Vector2i(x, y)
+				var ours := _largest(_mean(_images[variant], at) - _mean(_images[without], at))
+				var theirs := _largest(_mean(p_references[variant], at) - _mean(p_references[without], at))
+				if ours > 1.5 or theirs > 1.5:
+					_expect(false, "%s: the fog at %s is as without it (Forward+ %.1f)" % [variant, at, theirs], ours)
+		_expect(true, "%s: fog compared with the light without a projector" % variant, 0.0)
+
+
+func _check_pair() -> void:
+	for variant in ["omni_shadowed", "spot_shadowed"]:
+		var at: Vector2i = SHADED[variant][0]
+		var less := _largest(_mean(_images["pair"], at) - _mean(_images["pair_shadowed"], at))
+		var alone := _largest(_mean(_images[VARIANTS[variant][0]], at) - _mean(_images[variant], at))
+		_expect(less > alone * 0.5, "pair_shadowed: the shadow of %s is still there" % variant, less)
+
+
+# The wide camera's picture holds the off-centre one's, smaller. The fog, the lamps in it and the sky behind must agree,
+# to the edges of the off-centre picture, which lie outside what a centred camera sees.
+func _check_off_centre(p_references: Dictionary) -> void:
+	var middle := Vector2(SIZE) / 2.0
+	var shift := Vector2(SIZE) * Vector2(OFF_CENTRE.x, -OFF_CENTRE.y)
+	for renderer in [["Compatibility", _images], ["Forward+", p_references]]:
+		var images: Dictionary = renderer[1]
+		var worst := 0.0
+		var worst_patch := Vector2i()
+		var total := 0.0
+		var patches := 0
+		for y in range(45, SIZE.y, 45):
+			for x in range(60, SIZE.x, 60):
+				var at := Vector2i(x, y)
+				var in_wide := Vector2i(middle + (Vector2(at) + shift - middle) / WIDE)
+				var difference := _largest(_mean(images["off_centre"], at) - _mean(images["wide"], in_wide))
+				total += difference
+				patches += 1
+				if difference > worst:
+					worst = difference
+					worst_patch = at
+		if renderer[0] == "Forward+":
+			print("note Forward+ off-centre against centred: worst %.1f at %s, mean %.1f" % [worst, worst_patch, total / patches])
+			continue
+		_expect(worst <= 16.0, "off_centre: matches the centred camera, worst at %s" % worst_patch, worst)
+		_expect(total / patches <= 3.0, "off_centre: and on average", total / patches)

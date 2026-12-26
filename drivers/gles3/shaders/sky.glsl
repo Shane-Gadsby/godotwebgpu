@@ -98,6 +98,8 @@ uniform highp sampler2D volumetric_fog_atlas; // texunit:-13
 uniform highp vec4 volumetric_fog_end;
 // Cells: width, height, depth, and tiles to a row of the atlas.
 uniform highp vec4 volumetric_fog_grid;
+// Where the grid's middle is off the view's axis at its end.
+uniform highp vec2 volumetric_fog_end_center;
 #endif
 
 // A bit for each texture uniform: set when a source_color one holds sRGB-encoded texels (an HDR one holds linear).
@@ -302,7 +304,7 @@ void main() {
 		vec2 cells = volumetric_fog_grid.xy;
 		int cols = int(volumetric_fog_grid.w);
 		int last = int(volumetric_fog_grid.z) - 1;
-		vec2 cell = clamp((view_ray.xy / -view_ray.z * volumetric_fog_end.z / volumetric_fog_end.xy * 0.5 + 0.5) * cells, vec2(0.5), cells - 0.5);
+		vec2 cell = clamp(((view_ray.xy / -view_ray.z * volumetric_fog_end.z - volumetric_fog_end_center) / volumetric_fog_end.xy * 0.5 + 0.5) * cells, vec2(0.5), cells - 0.5);
 		vec4 fog = textureLod(volumetric_fog_atlas, (cell + vec2(last % cols, last / cols) * cells) / vec2(textureSize(volumetric_fog_atlas, 0)), 0.0);
 		color.rgb = mix(color.rgb, color.rgb * fog.a + fog.rgb, volumetric_fog_end.w);
 	}

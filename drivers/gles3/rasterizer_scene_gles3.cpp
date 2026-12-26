@@ -1205,6 +1205,8 @@ bool RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, 
 		const Vector4 grid(scene_state.data.volumetric_fog_grid[0], scene_state.data.volumetric_fog_grid[1], scene_state.data.volumetric_fog_grid[2], scene_state.data.volumetric_fog_grid[3]);
 		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::VOLUMETRIC_FOG_END, frustum, shader_data->version, SkyShaderGLES3::MODE_BACKGROUND, spec_constants);
 		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::VOLUMETRIC_FOG_GRID, grid, shader_data->version, SkyShaderGLES3::MODE_BACKGROUND, spec_constants);
+		const Vector2 end_center(scene_state.data.volumetric_fog_center[2], scene_state.data.volumetric_fog_center[3]);
+		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::VOLUMETRIC_FOG_END_CENTER, end_center, shader_data->version, SkyShaderGLES3::MODE_BACKGROUND, spec_constants);
 		glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - 13);
 		glBindTexture(GL_TEXTURE_2D, scene_state.volumetric_fog_texture);
 	}
@@ -1690,6 +1692,7 @@ void RasterizerSceneGLES3::_update_volumetric_fog(const RenderDataGLES3 *p_rende
 	// lights with shadow maps come after the others and are drawn one at a time, with their maps.
 	fog_omni_lights.clear();
 	fog_spot_lights.clear();
+	fog_area_lights.clear();
 	fog_shadowed_lights.clear();
 	for (int kind = 0; kind < 2; kind++) {
 		const bool omni = kind == 0;
@@ -1739,6 +1742,29 @@ void RasterizerSceneGLES3::_update_volumetric_fog(const RenderDataGLES3 *p_rende
 	params.spot_total = fog_spot_lights.size();
 	params.shadowed_lights = fog_shadowed_lights.ptr();
 	params.shadowed_count = fog_shadowed_lights.size();
+
+	// Area lights: no shadows, which the Compatibility renderer does not draw for them.
+	for (uint32_t i = 0; i < p_render_data->area_light_count && fog_area_lights.size() < GLES3::VolumetricFog::MAX_LIGHTS; i++) {
+		const float energy = light_storage->light_get_param(scene_state.area_light_sort[i].instance->light, RSE::LIGHT_PARAM_VOLUMETRIC_FOG_ENERGY);
+		if (energy <= 0.001) {
+			continue;
+		}
+		const LightData &source = scene_state.area_lights[i];
+		GLES3::VolumetricFog::AreaLight light;
+		for (int j = 0; j < 3; j++) {
+			light.position_inv_radius[j] = source.position[j];
+			light.color_attenuation[j] = source.color[j] * energy;
+			light.direction_inv_center_range[j] = source.direction[j];
+			light.width[j] = source.area_width[j];
+			light.height[j] = source.area_height[j];
+		}
+		light.position_inv_radius[3] = source.inv_radius;
+		light.color_attenuation[3] = source.attenuation;
+		light.direction_inv_center_range[3] = source.inv_spot_attenuation; // What an area light keeps there.
+		fog_area_lights.push_back(light);
+	}
+	params.area_lights = fog_area_lights.ptr();
+	params.area_count = fog_area_lights.size();
 
 	// Directional lights: those without shadows are first in the array, those with shadows fill it from the end.
 	GLES3::VolumetricFog::DirectionalLight directional[GLES3::VolumetricFog::MAX_DIRECTIONAL_LIGHTS];
@@ -2332,7 +2358,13 @@ void RasterizerSceneGLES3::_setup_environment(const RenderDataGLES3 *p_render_da
 		const float length = environment_get_volumetric_fog_length(env);
 		Vector2 near_size;
 		Vector2 far_size;
-		GLES3::VolumetricFog::get_frustum(p_render_data->cam_projection, length, near_size, far_size);
+		Vector2 near_center;
+		Vector2 far_center;
+		GLES3::VolumetricFog::get_frustum(p_render_data->cam_projection, length, near_size, far_size, near_center, far_center);
+		scene_state.data.volumetric_fog_center[0] = near_center.x;
+		scene_state.data.volumetric_fog_center[1] = near_center.y;
+		scene_state.data.volumetric_fog_center[2] = far_center.x;
+		scene_state.data.volumetric_fog_center[3] = far_center.y;
 		scene_state.data.volumetric_fog_frustum[0] = near_size.x;
 		scene_state.data.volumetric_fog_frustum[1] = near_size.y;
 		scene_state.data.volumetric_fog_frustum[2] = far_size.x;
