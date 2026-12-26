@@ -1565,9 +1565,10 @@ page of them and of the kit passes `--html-check` at 1280x720 and 390x844.
 `godot-htmlui-gdextension` builds this module for stock Godot 4.8. Pages are written the same way. Where stock's renderer differs
 (Forward+ and Mobile; Compatibility, which the web uses, does not differ):
 
-- A back buffer copy has alpha 1 everywhere. `mix-blend-mode` and `backdrop-filter` inside an isolated or transparent context (a group
-  with `opacity`, `isolation`, a filter or a rounded clip, or a view with `-godot-material`) read black where nothing is drawn yet: put
-  an opaque background on the context.
+- A back buffer copy has alpha 1 everywhere. So a `mix-blend-mode` or `backdrop-filter` inside an isolated or transparent context (one
+  drawn into a viewport of its own: `isolation`, a blend or 3D context, or a view with `-godot-material`) reads a second viewport that
+  draws the context up to it: the pictures match, at the cost of one more viewport and a second draw of what is behind, for each such
+  element. Inside an `opacity` group or a rounded clip within that context it still reads black where nothing is drawn.
 - A backdrop or blend copies the whole render target, not the element's rectangle.
 - CSS shaders (`shader()`, `url(*.gdshader)`, `-godot-material`, `-godot-effect`) work. A shader that does not compile is reported by
   the engine's own error, not by the view, and one with an `#include` is redrawn every frame as if it used `TIME` (all renderers).

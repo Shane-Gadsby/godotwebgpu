@@ -1172,7 +1172,44 @@ bool CanvasPainter::is_simple_shader_made() {
 	return shared_shaders[PS_SIMPLE].is_valid();
 }
 
+#ifdef HTML_UI_GDEXTENSION
+
+// The picture of the capture, put into the reader's group. The quad is far larger than any target and the picture is read at the
+// target's own pixels, so it needs no place of its own.
+static const char *CAPTURE_SHADER = R"(
+shader_type canvas_item;
+render_mode unshaded, blend_premul_alpha;
+
+uniform sampler2D capture : filter_nearest, repeat_disable;
+
+void fragment() {
+	COLOR = textureLod(capture, SCREEN_UV, 0.0);
+}
+)";
+
+static RID &capture_shader_rid() {
+	static RID shader; // made on first use: the extension can have no namespace-scope RID
+	return shader;
+}
+
+static RID capture_shader() {
+	RID &shader = capture_shader_rid();
+	if (!shader.is_valid()) {
+		shader = RenderingServer::get_singleton()->shader_create();
+		RenderingServer::get_singleton()->shader_set_code(shader, CAPTURE_SHADER);
+	}
+	return shader;
+}
+
+#endif // HTML_UI_GDEXTENSION
+
 void CanvasPainter::free_shared_shader() {
+#ifdef HTML_UI_GDEXTENSION
+	if (capture_shader_rid().is_valid() && RenderingServer::get_singleton()) {
+		RenderingServer::get_singleton()->free_rid(capture_shader_rid());
+	}
+	capture_shader_rid() = RID();
+#endif
 	for (RID &shader : shared_shaders) {
 		if (shader.is_valid() && RenderingServer::get_singleton()) {
 			RenderingServer::get_singleton()->free_rid(shader);
@@ -1274,6 +1311,9 @@ void CanvasPainter::_free_node(Node *p_node) {
 		_free_node(step);
 	}
 	RenderingServer *rs = RenderingServer::get_singleton();
+#ifdef HTML_UI_GDEXTENSION
+	_capture_release(p_node);
+#endif
 	if (rs && p_node->item.is_valid()) {
 		rs->free_rid(p_node->item); // A child item still attached is detached by this; it is freed on its own.
 		stats.freed++;
@@ -4919,8 +4959,18 @@ void CanvasPainter::_record_backdrop(Node *p_node, const Spec &p_spec) {
 // empty rectangle, or the A/B switch off, asks for the whole target.
 void CanvasPainter::_set_copy_rect(Node *p_node, const Rect2 &p_rect, float p_reach) {
 	const bool full = !copy_rects || p_rect.size.x <= 0.0f || p_rect.size.y <= 0.0f;
+#ifdef HTML_UI_GDEXTENSION
+	p_node->reads_backdrop = true;
+	p_node->reads_mipmaps = p_node->kind == Node::BACKDROP || p_reach > 2.0f;
+	has_backdrop_readers = true;
+#endif
 	p_node->copy_full = full;
 	p_node->copy_rect = full ? Rect2() : p_rect.grow(p_reach);
+#ifdef HTML_UI_GDEXTENSION
+	if (p_node->capture.is_valid()) {
+		return; // it reads its capture, not a copy of the target
+	}
+#endif
 	RenderingServer::get_singleton()->canvas_item_set_copy_to_backbuffer(p_node->item, true, p_node->copy_rect);
 }
 
@@ -7995,6 +8045,12 @@ PaintReplayReason CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_
 // ---- Replay
 
 void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, RID p_parent, bool p_full) {
+#ifdef HTML_UI_GDEXTENSION
+	struct CaptureRefresh { // however the replay returns
+		CanvasPainter *painter;
+		~CaptureRefresh() { painter->_refresh_captures(); }
+	} capture_refresh{ this };
+#endif
 	tree = &p_tree;
 	list = &p_list;
 	active_tables = nullptr;
@@ -8166,6 +8222,110 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		_upload();
 	}
 }
+
+#ifdef HTML_UI_GDEXTENSION
+
+// Visibility layers order what a capture draws: everything from the n-th reader of a canvas on (in draw order) has layer bit n, and the
+// capture of that reader culls bits n and up. A canvas item with a layer outside a viewport's cull mask takes its children with it,
+// and they have the same bit or a higher one.
+void CanvasPainter::_refresh_captures() {
+	if (!has_backdrop_readers || !root || RenderingServer::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+		return; // Compatibility's copy keeps alpha
+	}
+	int readers = 0;
+	_capture_walk(root, root->viewport.is_valid() ? root : nullptr, 1, readers, false);
+}
+
+void CanvasPainter::_capture_walk(Node *p_node, Node *p_context, int p_layer, int &r_readers, bool p_in_group) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	int layer = 1 << MIN(r_readers, 30);
+	// A group inside a group does not work, so a reader inside one keeps the copy of the target.
+	const bool capture = p_node->reads_backdrop && p_context && !p_in_group && p_node->extra_item.is_valid() && r_readers < 30;
+	if (capture) {
+		r_readers++;
+		layer = 1 << r_readers;
+	}
+	if (p_node->layer != layer) {
+		p_node->layer = layer;
+		if (p_node->item.is_valid()) {
+			rs->canvas_item_set_visibility_layer(p_node->item, layer);
+		}
+		if (p_node->extra_item.is_valid()) {
+			rs->canvas_item_set_visibility_layer(p_node->extra_item, layer);
+		}
+	}
+	if (capture) {
+		_capture_setup(p_node, p_context);
+	} else if (p_node->capture.is_valid()) {
+		_capture_release(p_node);
+	}
+	if (p_node->viewport.is_valid() && p_node != p_context) {
+		// Its children are drawn into a viewport of their own.
+		int inner = 0;
+		for (Node *child : p_node->children) {
+			_capture_walk(child, p_node, 1, inner, false);
+		}
+		return;
+	}
+	for (Node *child : p_node->children) {
+		_capture_walk(child, p_context, layer, r_readers, p_in_group || p_node->is_group);
+	}
+}
+
+void CanvasPainter::_capture_setup(Node *p_node, Node *p_context) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	Vector2i size(p_context->vp_width, p_context->vp_height);
+	if (p_context == root) {
+		const float scale = MAX(render_scale, 0.1f);
+		size = Vector2i(MAX(1, (int)Math::ceil(page_size.x * scale)), MAX(1, (int)Math::ceil(page_size.y * scale)));
+	}
+	if (size.x <= 0 || size.y <= 0) {
+		return;
+	}
+	if (!p_node->capture.is_valid()) {
+		p_node->capture = rs->viewport_create();
+		rs->viewport_set_transparent_background(p_node->capture, true);
+		rs->viewport_set_clear_mode(p_node->capture, RSE::VIEWPORT_CLEAR_ALWAYS);
+		rs->viewport_set_disable_3d(p_node->capture, true);
+		rs->viewport_set_active(p_node->capture, true);
+		rs->viewport_set_parent_viewport(p_node->capture, p_context->viewport); // drawn before the viewport that samples it
+		rs->viewport_attach_canvas(p_node->capture, p_context->canvas);
+		rs->viewport_set_update_mode(p_node->capture, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+		p_node->capture_item = _new_item(p_node->extra_item);
+		p_node->capture_material = rs->material_create();
+		rs->material_set_shader(p_node->capture_material, capture_shader());
+		rs->material_set_param(p_node->capture_material, "capture", rs->viewport_get_texture(p_node->capture));
+		rs->canvas_item_set_material(p_node->capture_item, p_node->capture_material);
+		rs->canvas_item_add_rect(p_node->capture_item, Rect2(-1e5, -1e5, 2e5, 2e5), Color(1, 1, 1, 1));
+	}
+	rs->canvas_item_set_visibility_layer(p_node->capture_item, p_node->layer);
+	rs->viewport_set_canvas_cull_mask(p_node->capture, (uint32_t)p_node->layer - 1);
+	if (p_node->capture_size != size) {
+		p_node->capture_size = size;
+		rs->viewport_set_size(p_node->capture, size.x, size.y);
+	}
+	rs->canvas_item_set_copy_to_backbuffer(p_node->item, false, Rect2());
+	rs->canvas_item_set_canvas_group_mode(p_node->extra_item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 0.0f, false, 0.0f, p_node->reads_mipmaps);
+	// A layer that renders once would keep the picture it took before the capture's first frame.
+	if (p_context != root && p_context->vp_static) {
+		p_context->vp_static = false;
+		rs->viewport_set_update_mode(p_context->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+	}
+}
+
+void CanvasPainter::_capture_release(Node *p_node) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs || !p_node->capture.is_valid()) {
+		return;
+	}
+	rs->free_rid(p_node->capture_item);
+	rs->free_rid(p_node->capture_material);
+	rs->free_rid(p_node->capture);
+	p_node->capture = RID();
+	p_node->capture_size = Vector2i();
+}
+
+#endif // HTML_UI_GDEXTENSION
 
 void CanvasPainter::_count_replay(PaintReplayReason p_reason) {
 	last_replay = p_reason;
