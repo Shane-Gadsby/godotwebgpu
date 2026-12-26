@@ -637,7 +637,8 @@ await assertRealAdapter(page, { minSampledTextures: 48 });     // throws on null
   `lib/launch_baseline.txt` lists the archived one-offs it skips (shrink it, never add to it).
 - Scripts that start Godot or a browser `source webgpu_tests/lib/silent.sh` near the top, so their sound goes to the
   `claude_silent` sink through `/mnt/109313D2109313D2/applications/silent-audio/silent-audio.sh` even when the user runs
-  them; `WEBGPU_TESTS_AUDIBLE=1` turns that off.
+  them; `WEBGPU_TESTS_AUDIBLE=1` turns that off. With no sound server to reach (a build queue job, a
+  CI runner) the run is muted instead and says so; a queue job that needs real audio is submitted with `"audio": true`.
 
 ## CI Pipeline
 
