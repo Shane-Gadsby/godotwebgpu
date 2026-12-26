@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Particle features of the Compatibility renderer (task 878): vector field attractors, SDF colliders, emit_particle() and
+# emission interpolation. Draws the reference pictures with native Forward+ and Compatibility, exports ./project from a
+# WebGL 2 template and, in real-GPU Chrome on a hidden display, counts the WebGL calls a frame and compares the pictures.
+# ~2 min. Arguments after the editor go to run.mjs.
+#   webgpu_tests/gl_particle_features/run.sh <webgl template zip> <work dir> [editor binary] [--counts-only|--shots <dir>]
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+TEMPLATE="${1:?template zip}"; W="${2:?work dir}"; shift 2
+EDITOR=""
+[[ $# -gt 0 && "$1" != --* ]] && { EDITOR="$1"; shift; }
+[[ -n "$EDITOR" ]] || EDITOR="$HERE/../../bin/godot.linuxbsd.editor.x86_64"
+rm -rf "$W/native_gl" "$W/reference"
+mkdir -p "$W/reference" "$W/native_gl" "$W/xdg"
+W="$(cd "$W" && pwd)"
+rm -rf "$W/native" && cp -r "$HERE/project" "$W/native"
+XDG_DATA_HOME="$W/xdg/data" XDG_CONFIG_HOME="$W/xdg/config" XDG_CACHE_HOME="$W/xdg/cache" \
+	timeout 200 "$EDITOR" --headless --path "$W/native" --import >"$W/import.log" 2>&1
+for c in field sdf emit emit2d interp; do
+	XDG_DATA_HOME="$W/xdg/data" XDG_CONFIG_HOME="$W/xdg/config" XDG_CACHE_HOME="$W/xdg/cache" \
+		Q="mode=shot&case=$c" SHOTDIR="$W/reference" timeout 120 xvfb-run -a -s "-screen 0 1280x720x24" \
+		"$EDITOR" --path "$W/native" --audio-driver Dummy --rendering-method forward_plus --rendering-driver vulkan >"$W/reference/$c.log" 2>&1
+	grep -q "Forward+" "$W/reference/$c.log" || { echo "reference $c did not run on Forward+, see $W/reference/$c.log"; exit 1; }
+	XDG_DATA_HOME="$W/xdg/data" XDG_CONFIG_HOME="$W/xdg/config" XDG_CACHE_HOME="$W/xdg/cache" \
+		Q="mode=shot&case=$c" SHOTDIR="$W/native_gl" timeout 200 xvfb-run -a -s "-screen 0 1280x720x24" \
+		"$EDITOR" --path "$W/native" --audio-driver Dummy --rendering-method gl_compatibility --rendering-driver opengl3 >"$W/native_gl/$c.log" 2>&1 ||
+		echo "native Compatibility $c failed, see $W/native_gl/$c.log"
+done
+PROJECT_DIR="$HERE/project" "$HERE/../gl_perf/export.sh" "$TEMPLATE" "$W/export" "$EDITOR" | tail -1 || exit 1
+xvfb-run -a -s "-screen 0 1280x720x24" node "$HERE/run.mjs" --dir "$W/export/site" --reference "$W/reference" --native-gl "$W/native_gl" "$@"

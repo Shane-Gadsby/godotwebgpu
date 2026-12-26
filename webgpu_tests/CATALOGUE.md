@@ -708,6 +708,17 @@ webgpu_tests/gl_instance_arrays/run.sh <webgl template zip> <work dir> [editor]
 # Run after any change to particles_storage.cpp's step or MultiMesh buffers; --shots <dir> and --compare <dir> as for gl_skinning:
 webgpu_tests/gl_instance_uploads/run.sh <webgl template zip> <work dir> [editor]
 
+# Particle draw order and camera alignment on the Compatibility renderer (task 877): view depth order reads positions back
+# once a frame for all systems, nothing the GPU is still writing and no console warning (1 and 200 systems), and still particles (2D, rotated emitter, userdata,
+# camera-aligned, two cameras) draw as native Forward+ does, also on the first frame after a camera jump; real-GPU Chrome, hidden
+# display (~2 min). Run after any change to particles_storage.cpp's draw side or particles_copy.glsl:
+webgpu_tests/gl_particle_order/run.sh <webgl template zip> <work dir> [editor]
+
+# Particle features on the Compatibility renderer (task 878): vector field attractors, SDF colliders, emit_particle() (3D and 2D) and
+# emission interpolation draw as native Forward+ does, in real-GPU Chrome and natively, with the GL calls a frame printed; hidden
+# display (~2 min). Run after any change to particles_storage.cpp's process side or particles.glsl:
+webgpu_tests/gl_particle_features/run.sh <webgl template zip> <work dir> [editor]
+
 # Blend shapes on the Compatibility renderer (task 875): poses against the same ones computed on the CPU, mesh readback,
 # and the skinning pass's passes, GL calls and bytes with 1, 8 and 32 shapes, weights changing and still (~1 min):
 webgpu_tests/gl_blend_shapes/run.sh <webgl template zip> <work dir> [editor]

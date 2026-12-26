@@ -1,0 +1,136 @@
+// Particle features in the Compatibility renderer (task 878). See run.sh.
+//
+// Counts, from the page's own WebGL calls, a frame: transform feedback passes, draws, buffer and texture bytes uploaded,
+// uniform calls and read-backs. Pictures: taken by the page itself after a known number of steps, against the same from
+// native Forward+.
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { serve, arg, flag, sleep } from '../gl_perf/gl_lib.mjs';
+import { launchChrome } from '../lib/launch.mjs';
+import { decodePng } from '../screenshot_comparison/png.mjs';
+
+const { server, url } = await serve(arg('dir'));
+const browser = await launchChrome({ mode: 'real', headless: false, webglOnGpu: true });
+
+const init = () => {
+	const c = window.__gl = { frames: 0, passes: 0, draws: 0, buffer: 0, texture: 0, uniforms: 0, reads: 0 };
+	const P = WebGL2RenderingContext.prototype;
+	const wrap = (name, count) => {
+		const real = P[name];
+		P[name] = function (...a) {
+			count(this, ...a);
+			return real.apply(this, a);
+		};
+	};
+	wrap('beginTransformFeedback', () => c.passes++);
+	for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+		wrap(name, () => c.draws++);
+	}
+	const size = (data, offset, length) => data && data.byteLength !== undefined ? (length || data.length - (offset || 0)) * (data.BYTES_PER_ELEMENT || 1) : 0;
+	wrap('bufferSubData', (gl, target, at, data, offset, length) => c.buffer += size(data, offset, length));
+	wrap('bufferData', (gl, target, data, usage, offset, length) => c.buffer += size(data, offset, length));
+	wrap('texSubImage2D', (gl, ...a) => {
+		// Only the float uploads: the emission requests.
+		if (a[7] === gl.FLOAT) {
+			c.texture += a[4] * a[5] * 16;
+		}
+	});
+	for (const name of Object.getOwnPropertyNames(P).filter((p) => /^uniform[1-4](f|i|ui)v?$|^uniformMatrix/.test(p))) {
+		wrap(name, () => c.uniforms++);
+	}
+	wrap('getBufferSubData', () => c.reads++);
+	const tick = () => {
+		c.frames++;
+		requestAnimationFrame(tick);
+	};
+	requestAnimationFrame(tick);
+};
+
+const errors = [];
+async function open(query) {
+	const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
+	const note = (text) => {
+		if (/GL_INVALID|WebGL: |INVALID_[A-Z]+|SHADER ERROR|USER ERROR|^ERROR/i.test(text) && !/too many errors|performance warning/.test(text)) {
+			errors.push(`${query}: ${text}`);
+		}
+	};
+	const cdp = await page.context().newCDPSession(page);
+	cdp.on('Log.entryAdded', (e) => note(e.entry.text));
+	await cdp.send('Log.enable');
+	page.on('console', (m) => note(m.text()));
+	page.on('pageerror', (e) => errors.push(`${query}: ${e.message}`));
+	await page.addInitScript(init);
+	await page.goto(`${url}?${query}`);
+	await page.waitForFunction(() => window.__ready === true, null, { timeout: 180000 });
+	return page;
+}
+
+let failed = 0;
+const check = (ok, text) => {
+	console.log(`${ok ? 'PASS' : 'FAIL'} ${text}`);
+	if (!ok) {
+		failed++;
+	}
+};
+const shots = arg('shots');
+if (shots) {
+	mkdirSync(shots, { recursive: true });
+}
+
+for (const name of ['plain', 'field', 'sdf', 'emit', 'interp']) {
+	const page = await open(`mode=count&case=${name}`);
+	await sleep(1000);
+	const a = await page.evaluate(() => ({ ...window.__gl }));
+	await sleep(2000);
+	const b = await page.evaluate(() => ({ ...window.__gl }));
+	await page.close();
+	const f = b.frames - a.frames;
+	const per = Object.fromEntries(Object.keys(a).filter((k) => k !== 'frames').map((k) => [k, +((b[k] - a[k]) / f).toFixed(2)]));
+	console.log(`COUNTS ${name} a frame: ${JSON.stringify(per)}`);
+	check(per.passes > 0 && per.reads === 0, `${name}: particles step and nothing is read back`);
+}
+
+// How much of the picture differs from the reference, and how much of the reference is drawn on.
+const diff = (a, b) => {
+	let off = 0;
+	let drawn = 0;
+	for (let i = 0; i < a.data.length; i += 4) {
+		let d = 0;
+		for (let k = 0; k < 3; k++) {
+			d = Math.max(d, Math.abs(a.data[i + k] - b.data[i + k]));
+		}
+		if (Math.abs(b.data[i] - b.data[0]) + Math.abs(b.data[i + 1] - b.data[1]) + Math.abs(b.data[i + 2] - b.data[2]) > 8) {
+			drawn++;
+		}
+		if (d > 8) {
+			off++;
+		}
+	}
+	return { off: off / (a.width * a.height), drawn: drawn / (a.width * a.height) };
+};
+
+if (!flag('counts-only')) {
+	const percent = (v) => `${(v * 100).toFixed(2)}%`;
+	for (const name of ['field', 'sdf', 'emit', 'emit2d', 'interp']) {
+		const reference = decodePng(readFileSync(`${arg('reference')}/${name}_a.png`));
+		const page = await open(`mode=shot&case=${name}`);
+		const png = Buffer.from(await page.evaluate(() => window.__shots.a), 'base64');
+		await page.close();
+		if (shots) {
+			writeFileSync(`${shots}/${name}_a.png`, png);
+		}
+		const native = `${arg('native-gl')}/${name}_a.png`;
+		for (const [where, picture] of [['WebGL 2', decodePng(png)], ['native', existsSync(native) && decodePng(readFileSync(native))]]) {
+			const d = picture && diff(picture, reference);
+			// Of the pixels drawn, at most one in twenty may differ: edges. The native run is on llvmpipe, whose filtering of
+			// the 3D textures moves a few colliding particles.
+			check(d && d.drawn > 0.01 && d.off < d.drawn * (where === 'native' ? 0.12 : 0.05),
+					`${name} ${where}: ${d ? `as Forward+ draws it (${percent(d.off)} of pixels differ, ${percent(d.drawn)} drawn)` : 'no picture'}`);
+		}
+	}
+}
+check(errors.length === 0, `no GL or engine errors${errors.length ? `: ${errors.slice(0, 5).join(' | ')}` : ''}`);
+
+await browser.close();
+server.close();
+console.log(failed ? `gl_particle_features: ${failed} FAILED` : 'gl_particle_features: passed');
+process.exit(failed ? 1 : 0);

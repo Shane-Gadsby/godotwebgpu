@@ -37,7 +37,8 @@
 				Emits a single particle. Whether [param xform], [param velocity], [param color] and [param custom] are applied depends on the value of [param flags]. See [enum EmitFlags].
 				The default ParticleProcessMaterial needs to have [member ParticleProcessMaterial.particle_flag_preserve_color] set to [code]true[/code] to correctly use the color given from this function.
 				Additionally, it will use the contents of [param custom] as [code](rotation, lifetime, animation, lifetime randomness)[/code].
-				[b]Note:[/b] [method emit_particle] is only supported on the Forward+ and Mobile rendering methods, not Compatibility.
+				While [member emitting] is [code]false[/code], particles start only as this asks. Requests made while it is [code]true[/code] are dropped, and this method sets it to [code]false[/code] on the server.
+				[b]Note:[/b] In the Compatibility rendering method, which has no compute shaders, requests are offered to the particles in turn, in the order of their index. A request whose particle is still active is dropped, even if another is free. This only differs from Forward+ and Mobile when particles end at different ages.
 			</description>
 		</method>
 		<method name="get_draw_pass_mesh" qualifiers="const">
