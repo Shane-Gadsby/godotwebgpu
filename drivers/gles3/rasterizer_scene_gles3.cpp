@@ -2958,24 +2958,44 @@ RSE::CullMode RasterizerSceneGLES3::_get_surface_cull_mode(const GeometryInstanc
 // multi-draw call, into multi_draw_batches: static meshes drawn with the shared shadow material. Elements of a run of
 // one mesh stay in the list, as one instanced draw does them without a copy of the mesh. The pass is depth only, so
 // the order its elements are drawn in does not show.
+// The runs are found here and left in draw_runs for _build_draw_runs(), so no element is tested for one twice.
 void RasterizerSceneGLES3::_collect_shadow_multi_draws(const RenderDataGLES3 *p_render_data, bool p_reverse_cull) {
 	GLES3::MeshStorage *mesh_storage = GLES3::MeshStorage::get_singleton();
 	RenderList &list = render_list[RENDER_LIST_SECONDARY];
 
-	// The same test as _build_draw_runs() makes, on elements that are next to each other.
-	auto same_run = [&](const GeometryInstanceSurface *p_a, const GeometryInstanceSurface *p_b) {
-		return p_a->surface == p_b->surface && _can_start_draw_run<PASS_MODE_SHADOW>(p_a, p_render_data) && _can_start_draw_run<PASS_MODE_SHADOW>(p_b, p_render_data) && _is_same_draw_run<PASS_MODE_SHADOW>(p_a, p_b);
-	};
-
+	_find_draw_runs<PASS_MODE_SHADOW>(list.elements.ptr(), p_render_data, 0, list.elements.size());
+	uint32_t next_run = 0;
+	uint32_t kept_runs = 0;
 	uint32_t kept = 0;
-	const GeometryInstanceSurface *previous = nullptr; // As it was in the list: kept elements move down over it.
 	for (uint32_t i = 0; i < list.elements.size(); i++) {
+		if (next_run < draw_runs.size() && draw_runs[next_run].first == i) {
+			DrawRun run = draw_runs[next_run++];
+			if (kept != i) {
+				for (uint32_t j = 0; j < run.count; j++) {
+					list.elements[kept + j] = list.elements[i + j];
+				}
+			}
+			run.first = kept;
+			kept += run.count;
+			i += run.count - 1;
+
+			// Two runs of one mesh can be neighbours once what was between them has left the list.
+			if (kept_runs > 0) {
+				DrawRun &last = draw_runs[kept_runs - 1];
+				const GeometryInstanceSurface *first = list.elements[last.first];
+				const GeometryInstanceSurface *next = list.elements[run.first];
+				if (last.first + last.count == run.first && first->surface == next->surface && _is_same_draw_run<PASS_MODE_SHADOW>(first, next)) {
+					last.count += run.count;
+					continue;
+				}
+			}
+			draw_runs[kept_runs++] = run;
+			continue;
+		}
 		GeometryInstanceSurface *surf = list.elements[i];
-		const bool in_run = (previous != nullptr && same_run(previous, surf)) || (i + 1 < list.elements.size() && same_run(surf, list.elements[i + 1]));
-		previous = surf;
 
 		const GLES3::MultiDrawArena::Entry *entry = nullptr;
-		if (!in_run && (surf->flags & GeometryInstanceSurface::FLAG_USES_SHARED_SHADOW_MATERIAL) && surf->primitive == RSE::PRIMITIVE_TRIANGLES && _can_start_draw_run<PASS_MODE_SHADOW>(surf, p_render_data) && !surf->shader_shadow->uses_point_size && !surf->shader_shadow->wireframe) {
+		if ((surf->flags & GeometryInstanceSurface::FLAG_USES_SHARED_SHADOW_MATERIAL) && surf->primitive == RSE::PRIMITIVE_TRIANGLES && _can_start_draw_run<PASS_MODE_SHADOW>(surf, p_render_data) && !surf->shader_shadow->uses_point_size && !surf->shader_shadow->wireframe) {
 			entry = mesh_storage->mesh_surface_get_multi_draw(surf->surface_shadow);
 		}
 		if (entry == nullptr || surf->lod_index >= entry->indices.size()) {
@@ -3010,6 +3030,8 @@ void RasterizerSceneGLES3::_collect_shadow_multi_draws(const RenderDataGLES3 *p_
 		batch.draws.push_back(data);
 	}
 	list.elements.resize(kept);
+	draw_runs.resize(kept_runs);
+	draw_runs_found = true;
 
 	// A batch of one gains nothing.
 	for (MultiDrawBatch &batch : multi_draw_batches) {
@@ -4792,47 +4814,60 @@ bool RasterizerSceneGLES3::_is_same_draw_run(const GeometryInstanceSurface *p_fi
 	return true;
 }
 
-// Finds the runs of the elements about to be drawn and uploads their transforms in one buffer.
+// Fills draw_runs with the runs among these elements.
+template <PassMode p_pass_mode>
+void RasterizerSceneGLES3::_find_draw_runs(GeometryInstanceSurface *const *p_elements, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element) {
+	draw_runs.clear();
+	uint32_t i = p_from_element;
+	while (i < p_to_element) {
+		const GeometryInstanceSurface *first = p_elements[i];
+		uint32_t end = i + 1;
+		// The mesh surface is compared first: it is all that a scene with nothing to merge has to pay for.
+		if (end < p_to_element && p_elements[end]->surface == first->surface && _can_start_draw_run<p_pass_mode>(first, p_render_data)) {
+			while (end < p_to_element && p_elements[end]->surface == first->surface && _can_start_draw_run<p_pass_mode>(p_elements[end], p_render_data) && _is_same_draw_run<p_pass_mode>(first, p_elements[end])) {
+				end++;
+			}
+		}
+
+		if (end - i >= DRAW_RUN_MIN_ELEMENTS) {
+			DrawRun run;
+			run.first = i;
+			run.count = end - i;
+			draw_runs.push_back(run);
+		}
+		i = end;
+	}
+}
+
+// Finds the runs of the elements about to be drawn, unless _collect_shadow_multi_draws() has, and uploads their
+// transforms in one buffer.
 template <PassMode p_pass_mode>
 void RasterizerSceneGLES3::_build_draw_runs(const RenderListParameters *p_params, const RenderDataGLES3 *p_render_data, uint32_t p_from_element, uint32_t p_to_element) {
-	draw_runs.clear();
+	const bool found = draw_runs_found;
+	draw_runs_found = false;
 	draw_run_transforms.clear();
 
 	if constexpr (p_pass_mode == PASS_MODE_MOTION_VECTORS || p_pass_mode == PASS_MODE_MATERIAL) {
-		return; // Motion vectors need each instance's previous transform.
+		draw_runs.clear(); // Motion vectors need each instance's previous transform.
 	} else {
-		uint32_t i = p_from_element;
-		while (i < p_to_element) {
-			const GeometryInstanceSurface *first = p_params->elements[i];
-			uint32_t end = i + 1;
-			// The mesh surface is compared first: it is all that a scene with nothing to merge has to pay for.
-			if (end < p_to_element && p_params->elements[end]->surface == first->surface && _can_start_draw_run<p_pass_mode>(first, p_render_data)) {
-				while (end < p_to_element && p_params->elements[end]->surface == first->surface && _can_start_draw_run<p_pass_mode>(p_params->elements[end], p_render_data) && _is_same_draw_run<p_pass_mode>(first, p_params->elements[end])) {
-					end++;
+		if (!found) {
+			_find_draw_runs<p_pass_mode>(p_params->elements, p_render_data, p_from_element, p_to_element);
+		}
+
+		for (DrawRun &run : draw_runs) {
+			run.transform_offset = draw_run_transforms.size();
+			draw_run_transforms.resize(run.transform_offset + run.count * DRAW_RUN_TRANSFORM_FLOATS);
+			float *w = draw_run_transforms.ptr() + run.transform_offset;
+			for (uint32_t j = run.first; j < run.first + run.count; j++) {
+				const GeometryInstanceGLES3 *inst = p_params->elements[j]->owner;
+				const Transform3D xform = inst->store_transform_cache ? inst->transform : Transform3D();
+				for (int row = 0; row < 3; row++) {
+					*w++ = xform.basis.rows[row].x;
+					*w++ = xform.basis.rows[row].y;
+					*w++ = xform.basis.rows[row].z;
+					*w++ = xform.origin[row];
 				}
 			}
-
-			if (end - i >= DRAW_RUN_MIN_ELEMENTS) {
-				DrawRun run;
-				run.first = i;
-				run.count = end - i;
-				run.transform_offset = draw_run_transforms.size();
-				draw_runs.push_back(run);
-
-				draw_run_transforms.resize(run.transform_offset + run.count * DRAW_RUN_TRANSFORM_FLOATS);
-				float *w = draw_run_transforms.ptr() + run.transform_offset;
-				for (uint32_t j = i; j < end; j++) {
-					const GeometryInstanceGLES3 *inst = p_params->elements[j]->owner;
-					const Transform3D xform = inst->store_transform_cache ? inst->transform : Transform3D();
-					for (int row = 0; row < 3; row++) {
-						*w++ = xform.basis.rows[row].x;
-						*w++ = xform.basis.rows[row].y;
-						*w++ = xform.basis.rows[row].z;
-						*w++ = xform.origin[row];
-					}
-				}
-			}
-			i = end;
 		}
 
 		if (!draw_runs.is_empty()) {
