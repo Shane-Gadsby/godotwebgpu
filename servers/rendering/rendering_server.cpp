@@ -4156,7 +4156,7 @@ Dictionary RenderingServer::get_async_compute_statistics() const {
 
 bool RenderingServer::is_dof_blur_supported() const {
 	const String method = OS::get_singleton()->get_current_rendering_method();
-	return method == "forward_plus" || method == "mobile";
+	return method == "forward_plus" || method == "mobile" || method == "gl_compatibility";
 }
 
 bool RenderingServer::is_ssr_supported() const {

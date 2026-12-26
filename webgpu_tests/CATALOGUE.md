@@ -108,6 +108,11 @@ webgpu_tests/rd_async_readback/run.sh --web
 # with the editor built:
 webgpu_tests/compat_ignored_settings/run.sh
 
+# Depth of field (CameraAttributes) in the Compatibility renderer against Forward+ (board task 914): near and far, each
+# bokeh shape and quality, the physical camera and its aperture, MSAA, 3D scaling, orthogonal, a transparent viewport, and
+# no buffers with it off. Native GL and Vulkan on a hidden display, ~1 min with the editor built:
+webgpu_tests/gl_dof/run.sh
+
 # FXAA and debanding in the Compatibility renderer against Forward+ (board task 895): edges, the levels of a dark
 # gradient, and every post pass combination. Native GL and Vulkan on a hidden display, ~1 min with the editor built;
 # count.mjs counts passes and fetches in a WebGL 2 export.
@@ -137,6 +142,11 @@ webgpu_tests/gl_glow/run.sh
 # task 861). Run after a change to the post, glow, sky or output code of drivers/gles3. Needs a Vulkan card; native, on a
 # hidden display, ~30 s with the editor built. OUT=<dir> keeps the pictures:
 webgpu_tests/gl_linear_blend/run.sh
+
+# Camera attributes' exposure reaches emission, sky reflections and sky ambient in the Compatibility renderer as in
+# Forward+, with and without physical light units (board task 873). Run after a change to the exposure or ambient code of
+# drivers/gles3. Needs a Vulkan card; native, on a hidden display, ~30 s with the editor built. OUT=<dir> keeps the pictures:
+webgpu_tests/gl_exposure/run.sh
 # Plain color backgrounds (exposure, tone curves, white balance), sky shaders (COLOR, uniforms, textures, the built-in sky
 # materials), dark gradients and emissive materials (with refraction) have the same colors in the Compatibility renderer as in
 # Forward+ (tasks 947, 960, 961, 969). Run after any change to drivers/gles3's sRGB conversions, sky shader or material

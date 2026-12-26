@@ -2278,10 +2278,9 @@ void RasterizerSceneGLES3::_setup_environment(const RenderDataGLES3 *p_render_da
 		scene_state.data.emissive_exposure_normalization = RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
 		scene_state.data.IBL_exposure_normalization = 1.0;
 		if (is_environment(p_render_data->environment)) {
-			RID sky_rid = environment_get_sky(p_render_data->environment);
-			if (sky_rid.is_valid()) {
-				float current_exposure = RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes) * environment_get_bg_intensity(p_render_data->environment);
-				scene_state.data.IBL_exposure_normalization = current_exposure / MAX(0.001, sky_get_baked_exposure(sky_rid));
+			if (environment_get_sky(p_render_data->environment).is_valid()) {
+				// As Forward+ and Mobile do it: over the energy, intensity and exposure the sky was drawn with.
+				scene_state.data.IBL_exposure_normalization = scene_state.data.emissive_exposure_normalization * environment_get_bg_intensity(p_render_data->environment);
 			}
 		}
 	} else if (scene_state.data.emissive_exposure_normalization > 0.0) {
@@ -3451,6 +3450,17 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		apply_environment_effects_in_post = true;
 	}
 
+	// Depth of field reads the frame and its depth and writes the frame back before the post pass, so it needs the frame
+	// in a buffer of its own; like glow, it blurs the highlights, so a 10-bit frame keeps a range of 4 for them.
+	bool use_dof = !is_reflection_probe && rb->get_target_size().x >= 8 && rb->get_target_size().y >= 8 && RSG::camera_attributes->camera_attributes_uses_dof(p_camera_attributes);
+	if (use_dof && rt->is_transparent) {
+		WARN_PRINT_ONCE("Depth of field is not supported in viewports with a transparent background. Disabling DoF in transparent viewport.");
+		use_dof = false;
+	}
+	if (use_dof) {
+		apply_environment_effects_in_post = true;
+	}
+
 	// Grain is drawn by the post pass, at the output resolution, and the camera LUT is applied there.
 	const bool use_camera_effects = !is_reflection_probe && get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
 	const bool use_grain = use_camera_effects && RSG::camera_attributes->camera_attributes_uses_grain(p_camera_attributes);
@@ -3473,6 +3483,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	RenderDataGLES3 render_data;
 	{
 		render_data.render_buffers = rb;
+		render_data.use_dof = use_dof;
 
 		if (rt) {
 			render_data.transparent_bg = rt->is_transparent;
@@ -3513,7 +3524,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		// this should be the same for all cameras..
 		render_data.lod_distance_multiplier = p_camera_data->main_projection.get_lod_multiplier();
 
-		if (!linear_scene && rt != nullptr && rt->color_type == GL_UNSIGNED_INT_2_10_10_10_REV && (glow_enabled || light_shafts_enabled)) {
+		if (!linear_scene && rt != nullptr && rt->color_type == GL_UNSIGNED_INT_2_10_10_10_REV && (glow_enabled || light_shafts_enabled || use_dof)) {
 			// As our output is in sRGB and we're using 10bit color space, we can fake a little HDR to do glow...
 			render_data.luminance_multiplier = 0.25;
 		} else {
@@ -4196,6 +4207,33 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	glActiveTexture(GL_TEXTURE0);
 }
 
+void RasterizerSceneGLES3::_render_dof(const RenderDataGLES3 *p_render_data, GLuint p_color, GLuint p_depth, uint32_t p_view) {
+	Ref<RenderSceneBuffersGLES3> rb = p_render_data->render_buffers;
+	const GLES3::RenderTarget *rt = GLES3::TextureStorage::get_singleton()->get_render_target(rb->get_render_target());
+	RENDER_TIMESTAMP("Depth of Field");
+	if (!depth_of_field) {
+		depth_of_field = memnew(GLES3::DepthOfField);
+	}
+
+	GLES3::DepthOfField::Parameters params;
+	params.color = p_color;
+	params.depth = p_depth;
+	params.multiview = rb->get_view_count() > 1;
+	params.view = p_view;
+	params.size = rb->get_internal_size();
+	params.camera_attributes = p_render_data->camera_attributes;
+	params.view_projection = params.multiview ? p_render_data->view_projection[p_view] : p_render_data->cam_projection;
+	// The projection the depth was drawn with (_setup_environment()).
+	params.flip_y = !(rt && rt->overridden.color.is_valid());
+	Projection correction;
+	correction.set_depth_correction(params.flip_y, true, false);
+	params.projection = correction * params.view_projection;
+	params.orthogonal = p_render_data->cam_orthogonal;
+	params.luminance_multiplier = p_render_data->luminance_multiplier;
+	params.source_linear = rb->is_scene_linear();
+	depth_of_field->process(params, rb->dof_buffers);
+}
+
 void RasterizerSceneGLES3::_render_light_shafts(const RenderDataGLES3 *p_render_data, GLuint p_color, GLuint p_depth) {
 	// Single view only: the post pass's multiview path has no shafts (Environment.xml says so).
 	const RendererEnvironmentStorage::LightShafts settings = environment_get_light_shafts(p_render_data->environment);
@@ -4496,7 +4534,11 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 	if (!shafts_enabled) {
 		rb->light_shafts_buffers.unref(); // Here: with every effect off, no internal buffer and so no shafts pass.
 	}
-	const bool internal_depth_read = rt_depth_read || shafts_enabled;
+	const bool use_dof = p_render_data->use_dof;
+	if (!use_dof) {
+		rb->dof_buffers.unref();
+	}
+	const bool internal_depth_read = rt_depth_read || shafts_enabled || use_dof;
 	const bool resolve_depth = fbo_int != 0 ? internal_depth_read : rt_depth_read;
 
 	// A tile-based GPU stores the depth of a pass when it ends. Say now, while the 3D pass is still the last one, that
@@ -4535,6 +4577,11 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 
 			// For the light shafts.
 			GLuint depth_buffer = fbo_int != 0 ? rb->get_internal_depth() : texture_storage->render_target_get_depth(render_target);
+
+			// First of the effects: glow and light shafts see the frame as the lens formed it.
+			if (use_dof) {
+				_render_dof(p_render_data, color, depth_buffer, 0);
+			}
 
 			const GLES3::Glow::Level *glow_buffers = nullptr;
 			if (glow_enabled) {
@@ -4634,6 +4681,9 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 			GLuint write_color = texture_storage->render_target_get_color(render_target);
 
 			for (uint32_t v = 0; v < view_count; v++) {
+				if (use_dof) {
+					_render_dof(p_render_data, source_color, read_depth, v);
+				}
 				if (glow_enabled) {
 					glow_settings.glow = glow->process_glow(source_color, internal_size, glow_buffers, v, true);
 				}
@@ -7060,6 +7110,9 @@ RasterizerSceneGLES3::~RasterizerSceneGLES3() {
 	memdelete(camera_finish);
 	if (light_shafts) {
 		memdelete(light_shafts);
+	}
+	if (depth_of_field) {
+		memdelete(depth_of_field);
 	}
 	if (ssao) {
 		memdelete(ssao);

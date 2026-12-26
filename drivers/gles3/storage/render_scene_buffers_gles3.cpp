@@ -810,6 +810,7 @@ void RenderSceneBuffersGLES3::free_render_buffer_data() {
 	_clear_back_buffers();
 	clear_glow_buffers();
 	light_shafts_buffers.unref();
+	dof_buffers.unref();
 	ssao_buffers.unref();
 	clear_ssao_depth_buffer();
 	camera_finish_buffers.unref();

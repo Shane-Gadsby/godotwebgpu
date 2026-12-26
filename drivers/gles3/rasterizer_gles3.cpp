@@ -106,6 +106,7 @@ void RasterizerGLES3::begin_frame(double frame_step) {
 #endif
 	frame++;
 	ShaderGLES3::hold_frame = frame;
+	ShaderGLES3::delete_linked_programs();
 	delta = frame_step;
 
 	advance_time(frame_step);
