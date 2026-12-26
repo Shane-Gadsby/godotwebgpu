@@ -12,6 +12,7 @@ USE_VOLUMES = false
 USE_SHADOW_ACCUM = false
 USE_DIRECTIONAL_SHADOW = false
 USE_SKY_AMBIENT = false
+USE_AREA_LIGHTS = false
 SHADOW_OMNI = false
 
 #[vertex]
@@ -197,6 +198,86 @@ void main() {
 
 uniform highp sampler2D history_cells; // texunit:3
 
+#ifdef USE_AREA_LIGHTS
+#include "../area_lights_inc.glsl"
+
+struct FogAreaLight {
+	highp vec4 position_inv_radius;
+	highp vec4 color_attenuation;
+	highp vec4 direction_inv_center_range;
+	highp vec4 width;
+	highp vec4 height;
+};
+
+layout(std140) uniform VolumetricFogAreaLights { // ubo:23
+	FogAreaLight area_lights[MAX_FOG_LIGHTS];
+};
+
+// How much of the light's rectangle a surface facing p_normal would see: Forward+'s ltc_evaluate_diff, without a texture
+// (which the Compatibility renderer's area lights do not have).
+float area_light_integral(vec3 p_normal, vec3 p_points[4]) {
+	vec3 eye_vec = abs(p_normal.z) < 0.7 ? vec3(0.0, 0.0, -1.0) : vec3(1.0, 0.0, 0.0);
+	vec3 z = -normalize(eye_vec - p_normal * dot(eye_vec, p_normal));
+	mat3 to_local = transpose(mat3(cross(p_normal, z), p_normal, z));
+
+	vec3 L[5];
+	for (int i = 0; i < 4; i++) {
+		L[i] = to_local * p_points[i];
+	}
+	L[4] = vec3(0.0);
+	int count;
+	clip_quad_to_horizon(L, count);
+	if (count == 0) {
+		return 0.0;
+	}
+	vec3 L_proj[5];
+	for (int i = 0; i < 5; i++) {
+		L_proj[i] = safe_normalize(L[i]);
+	}
+	// A cell in the light's plane.
+	if (abs(dot(safe_normalize(cross(L_proj[0] - L_proj[1], L_proj[2] - L_proj[1])), L_proj[0])) < 1e-10) {
+		return 0.0;
+	}
+	return ltc_integrate_clipped_quad(L, L_proj, count);
+}
+
+// As in Forward+'s volumetric_fog_process.glsl.
+vec3 area_light(FogAreaLight p_light, vec3 p_view_pos) {
+	vec3 area_width = p_light.width.xyz;
+	vec3 area_height = p_light.height.xyz;
+	if (dot(area_width, area_width) <= 1e-4 || dot(area_height, area_height) <= 1e-4) {
+		return vec3(0.0);
+	}
+	vec3 center = p_light.position_inv_radius.xyz;
+	vec3 area_direction = p_light.direction_inv_center_range.xyz;
+	vec3 width_norm = normalize(area_width);
+	vec3 height_norm = normalize(area_height);
+	vec2 half_size = vec2(length(area_width), length(area_height)) / 2.0;
+	vec3 to_cell = p_view_pos - center;
+	vec2 closest = clamp(vec2(dot(to_cell, width_norm), dot(to_cell, height_norm)), -half_size, half_size);
+	vec3 light_rel_vec = center + closest.x * width_norm + closest.y * height_norm - p_view_pos;
+	float d = length(light_rel_vec);
+	vec3 light_vec = d < 1e-4 ? area_direction : light_rel_vec / d;
+	// Never nearer than 1, or the jittered cells that touch the light flicker (Forward+).
+	d = max(d, 1.0);
+	if (d * p_light.direction_inv_center_range.w >= 1.0) {
+		return vec3(0.0);
+	}
+	float cutoff = smoothstep(0.0, 0.1, dot(area_direction, to_cell)); // Only in front of the light.
+	if (cutoff <= 0.0) {
+		return vec3(0.0);
+	}
+	vec3 points[4];
+	points[0] = -to_cell - area_width / 2.0 - area_height / 2.0;
+	points[1] = -to_cell + area_width / 2.0 - area_height / 2.0;
+	points[2] = -to_cell + area_width / 2.0 + area_height / 2.0;
+	points[3] = -to_cell - area_width / 2.0 + area_height / 2.0;
+	float attenuation = get_omni_attenuation(d, p_light.position_inv_radius.w, p_light.color_attenuation.w - 1.0);
+	attenuation *= area_light_integral(light_vec, points) * cutoff;
+	return p_light.color_attenuation.rgb * attenuation * henyey_greenstein(dot(safe_normalize(light_rel_vec), safe_normalize(p_view_pos)), fog_params.fog_z.w);
+}
+#endif // USE_AREA_LIGHTS
+
 #ifdef USE_SHADOW_ACCUM
 uniform highp sampler2D shadowed_lights; // texunit:2
 #endif
@@ -293,6 +374,11 @@ void main() {
 		for (uint i = 0u; i < fog_params.light_counts.y; i++) {
 			total_light += positional_light(spot_lights[i], true, view_pos);
 		}
+#ifdef USE_AREA_LIGHTS
+		for (uint i = 0u; i < fog_params.area_light_count.x; i++) {
+			total_light += area_light(area_lights[i], view_pos);
+		}
+#endif
 	}
 
 	vec3 lit = total_light * scattering + emission;

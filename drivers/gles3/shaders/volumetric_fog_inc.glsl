@@ -15,6 +15,8 @@ layout(std140) uniform VolumetricFogParams { // ubo:19
 	highp vec4 base_scattering_ambient; // And how much ambient light is injected.
 	highp vec4 ambient_color_sky; // And the sky's share of it.
 	highp uvec4 light_counts; // Omni, spot, directional, and flags (1: history is valid).
+	highp vec4 fog_frustum_center; // Off the view's axis at the camera (xy) and at the fog's end (zw).
+	highp uvec4 area_light_count; // In x.
 }
 fog_params;
 
@@ -22,16 +24,20 @@ vec2 fog_extent(float p_unit_z) {
 	return mix(fog_params.fog_frustum.xy, fog_params.fog_frustum.zw, vec2(p_unit_z));
 }
 
+vec2 fog_center(float p_unit_z) {
+	return mix(fog_params.fog_frustum_center.xy, fog_params.fog_frustum_center.zw, vec2(p_unit_z));
+}
+
 // From a position in the grid (0 to 1, z before the detail spread) to view space.
 vec3 fog_view_pos(vec3 p_unit) {
 	float z = pow(p_unit.z, fog_params.fog_z.y);
-	return vec3((p_unit.xy * 2.0 - 1.0) * fog_extent(z), -fog_params.fog_z.x * z);
+	return vec3((p_unit.xy * 2.0 - 1.0) * fog_extent(z) + fog_center(z), -fog_params.fog_z.x * z);
 }
 
 // And back. Outside 0 to 1 is outside the grid.
 vec3 fog_grid_pos(vec3 p_view) {
 	float z = -p_view.z / fog_params.fog_z.x;
-	vec3 unit = vec3(p_view.xy / fog_extent(z) * 0.5 + 0.5, z);
+	vec3 unit = vec3((p_view.xy - fog_center(z)) / fog_extent(z) * 0.5 + 0.5, z);
 	unit.z = pow(max(z, 0.0), 1.0 / fog_params.fog_z.y);
 	return unit;
 }

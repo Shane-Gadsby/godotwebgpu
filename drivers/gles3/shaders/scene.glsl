@@ -330,6 +330,7 @@ struct SceneData {
 	vec4 volumetric_fog_frustum;
 	vec4 volumetric_fog_grid;
 	vec4 volumetric_fog_z;
+	vec4 volumetric_fog_center;
 };
 
 // The containing data block is for historic reasons.
@@ -1442,6 +1443,7 @@ struct SceneData {
 	vec4 volumetric_fog_frustum;
 	vec4 volumetric_fog_grid;
 	vec4 volumetric_fog_z;
+	vec4 volumetric_fog_center;
 };
 
 layout(std140) uniform SceneDataBlock { // ubo:2
@@ -1955,7 +1957,8 @@ vec4 volumetric_fog_process(vec3 p_vertex) {
 	vec3 grid = scene_data_block.data.volumetric_fog_grid.xyz;
 	int cols = int(scene_data_block.data.volumetric_fog_grid.w);
 	vec2 extent = mix(scene_data_block.data.volumetric_fog_frustum.xy, scene_data_block.data.volumetric_fog_frustum.zw, vec2(depth));
-	vec2 cell = clamp((p_vertex.xy / extent * 0.5 + 0.5) * grid.xy, vec2(0.5), grid.xy - 0.5);
+	vec2 center = mix(scene_data_block.data.volumetric_fog_center.xy, scene_data_block.data.volumetric_fog_center.zw, vec2(depth));
+	vec2 cell = clamp(((p_vertex.xy - center) / extent * 0.5 + 0.5) * grid.xy, vec2(0.5), grid.xy - 0.5);
 	float z = clamp(pow(depth, scene_data_block.data.volumetric_fog_z.y) * grid.z - 0.5, 0.0, grid.z - 1.0);
 	int z0 = int(z);
 	int z1 = min(z0 + 1, int(grid.z) - 1);

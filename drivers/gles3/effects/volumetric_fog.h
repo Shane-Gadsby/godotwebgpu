@@ -82,7 +82,7 @@ public:
 // the sum from the camera outwards, which scene.glsl and sky.glsl read.
 class VolumetricFog {
 public:
-	static const int MAX_LIGHTS = 128; // Of each of omni and spot, as in the shader.
+	static const int MAX_LIGHTS = 128; // Of each of omni, spot and area, as in the shader.
 	static const int MAX_DIRECTIONAL_LIGHTS = 8;
 
 	struct Light {
@@ -90,6 +90,14 @@ public:
 		float color_attenuation[4] = {};
 		float direction_spot_attenuation[4] = {};
 		float cos_angle_shadow_opacity[4] = {};
+	};
+
+	struct AreaLight {
+		float position_inv_radius[4] = {};
+		float color_attenuation[4] = {};
+		float direction_inv_center_range[4] = {};
+		float width[4] = {}; // The sides, in view space.
+		float height[4] = {};
 	};
 
 	struct DirectionalLight {
@@ -143,6 +151,8 @@ public:
 		uint32_t spot_count = 0;
 		uint32_t omni_total = 0;
 		uint32_t spot_total = 0;
+		const AreaLight *area_lights = nullptr; // Compatibility draws no area light shadows.
+		uint32_t area_count = 0;
 		const DirectionalLight *directional_lights = nullptr;
 		uint32_t directional_count = 0;
 		GLuint directional_shadow = 0; // 0 without a shadowed sun.
@@ -153,8 +163,9 @@ public:
 		uint32_t volume_count = 0;
 	};
 
-	// The extent of the grid at the camera and at its end, for those who read it.
-	static void get_frustum(const Projection &p_projection, float p_length, Vector2 &r_near, Vector2 &r_far);
+	// The extent of the grid at the camera and at its end, and where its middle is off the view's axis there (an off-centre
+	// projection: a frustum camera, or an XR view), for those who read it.
+	static void get_frustum(const Projection &p_projection, float p_length, Vector2 &r_near, Vector2 &r_far, Vector2 &r_near_center, Vector2 &r_far_center);
 	static int get_columns(int p_depth) { return Math::ceil(Math::sqrt((float)p_depth)); }
 	// The cells of the grid: as in Forward+, the two sides follow the screen's shape.
 	static Vector3i get_grid(int p_size, int p_depth, const Size2i &p_screen_size) {
@@ -181,6 +192,8 @@ private:
 		float base_scattering_ambient[4];
 		float ambient_color_sky[4];
 		uint32_t light_counts[4];
+		float frustum_center[4];
+		uint32_t area_light_count[4];
 	};
 	static_assert(sizeof(ParamsUBO) % 16 == 0);
 
@@ -192,9 +205,10 @@ private:
 	GLuint params_buffer = 0;
 	GLuint omni_buffer = 0;
 	GLuint spot_buffer = 0;
+	GLuint area_buffer = 0;
 	GLuint directional_buffer = 0;
 
-	void _draw_volumes(const Parameters &p_params, VolumetricFogBuffers &p_buffers, const Vector2 &p_near, const Vector2 &p_far);
+	void _draw_volumes(const Parameters &p_params, VolumetricFogBuffers &p_buffers, const Vector2 &p_near, const Vector2 &p_far, const Vector2 &p_near_center, const Vector2 &p_far_center);
 	void _draw_screen_triangle();
 };
 

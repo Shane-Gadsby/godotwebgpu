@@ -518,6 +518,7 @@ private:
 			float volumetric_fog_frustum[4] = {};
 			float volumetric_fog_grid[4] = {};
 			float volumetric_fog_z[4] = {};
+			float volumetric_fog_center[4] = {};
 		};
 		static_assert(sizeof(UBO) % 16 == 0, "Scene UBO size must be a multiple of 16 bytes");
 		static_assert(sizeof(UBO) < 16384, "Scene UBO size must be 16384 bytes or smaller");
@@ -1071,6 +1072,7 @@ protected:
 
 	LocalVector<GLES3::VolumetricFog::Light> fog_omni_lights;
 	LocalVector<GLES3::VolumetricFog::Light> fog_spot_lights;
+	LocalVector<GLES3::VolumetricFog::AreaLight> fog_area_lights;
 	LocalVector<GLES3::VolumetricFog::ShadowedLight> fog_shadowed_lights;
 	LocalVector<GLES3::VolumetricFog::Volume> fog_volumes;
 
