@@ -201,6 +201,7 @@ private:
 		bool square = false; // CLIP: a rounded clip whose content stays out of its corners, drawn as a scissor (_find_square_clips())
 		bool simple = false; // RUN: drawn by the simple variant of the shader (_simple_eligible())
 		bool fill = false; // RUN: plain rectangles drawn by the default canvas shader, no op rows (_fill_eligible())
+		bool in_layer = false; // RUN: inside a layer, where no box is cut into ring and interior (_draw_run_box())
 		bool interiors = false; // RUN, with fill: the interiors _build_specs() hoisted out of the shader runs in [op_begin, op_end) (the runs of one span), drawn before the first of them
 		int op_begin = 0; // RUN: the ops [op_begin, op_end); groups: op_begin is the push op
 		int op_end = 0;
@@ -229,6 +230,7 @@ private:
 		Rect2 ink; // _ink_bounds()
 		bool command = false; // the op has a row: its commands and its row are hashed apart
 		bool has_interior = false;
+		bool splits = false; // drawn as a ring and an interior, hoisted or not (_draw_run_box())
 		bool bounded = false;
 	};
 	// One contiguous slice of ops within a DisplayChunk.
@@ -595,7 +597,8 @@ private:
 	uint64_t _fold_digest(const Node *p_node) const;
 	bool _check_node(const Node *p_node, LocalVector<int> &r_owner, int p_depth, String &r_error) const;
 
-	void _draw_box(const PaintOp &p_op, bool p_snap = true, const Rect2 *p_interior = nullptr);
+	void _draw_box(const PaintOp &p_op, bool p_snap = true, const Rect2 *p_interior = nullptr, bool p_in_place = false);
+	void _draw_run_box(const Spec &p_spec, int p_i, const PaintOp &p_op);
 	void _draw_shadow(const PaintOp &p_op);
 	void _draw_polygon(const PaintOp &p_op);
 	bool _write_gradient(float *f, const Gradient &p_gradient, const Rect2 &p_tile, const RoundedRect &p_shape, uint8_t p_repeat_flags, const Color &p_underlay = Color(0, 0, 0, 0), const Vector2 &p_period = Vector2());

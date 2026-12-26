@@ -571,15 +571,17 @@ vec4 draw_box(ivec2 b, float aa) {
 			float rl = bw.w > 0.0 ? (v_pos.x - tl.x) / bw.w : 1000000.0;
 			int side = 0;
 			float m = rt;
-			if (rr < m) {
+			// On the 45 degree mitre of equal widths a pixel centre lies exactly on the line: without the margin, the rounding of
+			// v_pos (which differs with the quad the pixel is in) would choose the side. A tie goes to the earlier side.
+			if (rr < m - 0.001) {
 				side = 1;
 				m = rr;
 			}
-			if (rb < m) {
+			if (rb < m - 0.001) {
 				side = 2;
 				m = rb;
 			}
-			if (rl < m) {
+			if (rl < m - 0.001) {
 				side = 3;
 				m = rl;
 			}
@@ -1870,11 +1872,14 @@ void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row) {
 	}
 }
 
+// In the commands hash of a box cut into ring and interior that stayed in its run (_draw_run_box()), apart from a hoisted one.
+static const uint64_t SPLIT_IN_PLACE = 0x59117ULL;
+
 // A box is drawn on whole device pixels, as Blink does (PixelSnappedIntRect): each edge is rounded to a pixel, the size is the
 // difference of the rounded edges. A border one pixel wide then covers exactly one row of pixels wherever the layout put the box
 // (a table cell at 10.4 px, a percentage width), instead of half of two rows. Border widths are whole pixels already
 // (style_apply.cpp _snap_border_width). Radii keep their size.
-void CanvasPainter::_draw_box(const PaintOp &p_op, bool p_snap, const Rect2 *p_interior) {
+void CanvasPainter::_draw_box(const PaintOp &p_op, bool p_snap, const Rect2 *p_interior, bool p_in_place) {
 	RoundedRect shape = p_op.shape;
 	if (p_snap) {
 		shape.rect = snap_box_rect(shape.rect);
@@ -1887,7 +1892,9 @@ void CanvasPainter::_draw_box(const PaintOp &p_op, bool p_snap, const Rect2 *p_i
 		// The interior is a plain rectangle of the run of interiors before this run: the shader draws only the strips around it, and
 		// nothing at all (no row) where the box is its interior.
 		strip_count = _ring_strips(shape.rect.grow(1.0f), *p_interior, strips);
-		if (strip_count == 0 || empty) {
+		if (p_in_place && (strip_count == 0 || empty)) {
+			p_interior = nullptr; // no ring: one quad either way
+		} else if (strip_count == 0 || empty) {
 			return;
 		}
 	}
@@ -1906,9 +1913,23 @@ void CanvasPainter::_draw_box(const PaintOp &p_op, bool p_snap, const Rect2 *p_i
 		for (int i = 0; i < strip_count; i++) {
 			_draw_quad(_run(), strips[i], row);
 		}
+		if (p_in_place) {
+			_draw_quad(_run(), *p_interior, row); // the interior stayed in the run: the shader draws it too
+		}
 		return;
 	}
 	_draw_quad(_run(), empty ? Rect2(shape.rect.position, Vector2()) : shape.rect.grow(1.0f), row);
+}
+
+// A box of a run is cut into its ring and its interior whether or not the interior is hoisted out of the run (drawn before it, as a plain
+// rectangle): which of the two depends on what else the run holds, and a corner drawn by one quad and by a strip can differ by a level
+// in its anti-aliasing. So the pixels do not depend on where runs are cut. Inside a layer the box stays one quad, always: nothing is
+// hoisted there, and pieces that a transform turns could leave a seam.
+void CanvasPainter::_draw_run_box(const Spec &p_spec, int p_i, const PaintOp &p_op) {
+	Rect2 inner;
+	const bool hoist = hoisted[p_i] != 0;
+	const bool split = (hoist || !p_spec.in_layer) && _box_interior(p_op, inner);
+	_draw_box(p_op, true, split ? &inner : nullptr, split && !hoist);
 }
 
 // p_outer without p_hole, as up to four rectangles that share the hole's edges exactly (top, bottom, left, right). The hole is cut to
@@ -4977,9 +4998,7 @@ void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
 			case PAINT_BOX:
 			case PAINT_OUTLINE:
 			case PAINT_FOCUS_RING: {
-				Rect2 inner;
-				const bool split = hoisted[i] && _box_interior(op, inner);
-				_draw_box(op, true, split ? &inner : nullptr);
+				_draw_run_box(p_spec, i, op);
 			} break;
 			case PAINT_SHADOW:
 				_draw_shadow(op);
@@ -6131,9 +6150,7 @@ bool CanvasPainter::_rewrite_rows(Node *p_node, const Spec &p_spec) {
 			case PAINT_BOX:
 			case PAINT_OUTLINE:
 			case PAINT_FOCUS_RING: {
-				Rect2 inner;
-				const bool split = hoisted[i] && _box_interior(op, inner);
-				_draw_box(op, true, split ? &inner : nullptr);
+				_draw_run_box(p_spec, i, op);
 			} break;
 			case PAINT_SHADOW:
 				_draw_shadow(op);
@@ -6637,6 +6654,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		run.nearest = f.nearest;
 		run.fill = f.fill;
 		run.simple = simple;
+		run.in_layer = layers_open > 0;
 		run.rows = f.rows;
 		hot_runs += f.hot != 0 ? 1 : 0;
 		run.content = hmix(run.key, run.rows);
@@ -6780,7 +6798,8 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				f.count++;
 				uint64_t key_h = h; // what the run of the op's companion (a hoisted interior) draws
 				Rect2 inner;
-				bool hoist = !fill && layers_open == 0 && !run_unbounded && _box_interior(op, inner);
+				const bool splits = !fill && layers_open == 0 && _box_interior(op, inner);
+				bool hoist = splits && !run_unbounded;
 				for (uint32_t k = 0; hoist && k < run_ink.size(); k++) {
 					hoist = !run_ink[k].intersects(inner);
 				}
@@ -6804,7 +6823,10 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				// Boxes and shadows of a shader run: the key holds the quads, the rows' key the numbers they address.
 				uint64_t cmd_h = key_h;
 				if (!fill && (op.type == PAINT_BOX || op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING || op.type == PAINT_SHADOW)) {
-					cmd_h = _hash_op_commands(op, h, hoist ? &inner : nullptr);
+					cmd_h = _hash_op_commands(op, h, splits ? &inner : nullptr);
+					if (splits && !hoist) {
+						cmd_h = hmix(cmd_h, SPLIT_IN_PLACE);
+					}
 					f.rows = hmix(f.rows, h);
 				}
 				f.key = hmix(f.key, cmd_h);
@@ -7117,6 +7139,7 @@ void CanvasPainter::_specs_flush_run(SpecsFold &s) {
 	run.nearest = f.nearest;
 	run.fill = f.fill;
 	run.simple = simple;
+	run.in_layer = s.layers_open > 0;
 	run.rows = f.rows;
 	hot_runs += f.hot != 0 ? 1 : 0;
 	run.content = hmix(run.key, run.rows);
@@ -7186,7 +7209,8 @@ void CanvasPainter::_specs_feed_draw_op(SpecsFold &s, int p_i, bool p_nearest, b
 	}
 	uint64_t key_h = h;
 	Rect2 inner;
-	bool hoist = !p_whole && !p_fill && s.layers_open == 0 && !s.run_unbounded && _box_interior(op, inner);
+	const bool splits = !p_fill && s.layers_open == 0 && _box_interior(op, inner);
+	bool hoist = splits && !p_whole && !s.run_unbounded;
 	for (uint32_t k = 0; hoist && k < s.run_ink.size(); k++) {
 		hoist = !s.run_ink[k].intersects(inner);
 	}
@@ -7208,7 +7232,10 @@ void CanvasPainter::_specs_feed_draw_op(SpecsFold &s, int p_i, bool p_nearest, b
 	}
 	uint64_t cmd_h = key_h;
 	if (!p_fill && (op.type == PAINT_BOX || op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING || op.type == PAINT_SHADOW)) {
-		cmd_h = _hash_op_commands(op, h, hoist ? &inner : nullptr);
+		cmd_h = _hash_op_commands(op, h, splits ? &inner : nullptr);
+		if (splits && !hoist) {
+			cmd_h = hmix(cmd_h, SPLIT_IN_PLACE);
+		}
 		f.rows = hmix(f.rows, h);
 	}
 	f.key = hmix(f.key, cmd_h);
@@ -7320,6 +7347,7 @@ bool CanvasPainter::_specs_take_old_bucket(SpecsFold &s, int &i, const ChunkOpRe
 			run.nearest = ob.nearest;
 			run.fill = ob.fill;
 			run.simple = ob.simple && !ob.fill;
+			run.in_layer = ob.layers_open > 0;
 			run.op_begin = i;
 			run.op_end = after;
 			run.bucket_id = bid;
@@ -7985,7 +8013,8 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 				f.hash = _hash_op(op);
 				text_still = text_still || (had_facts && op.type == PAINT_TEXT && f.hash == hash_before);
 				f.command = !fill && (op.type == PAINT_BOX || op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING || op.type == PAINT_SHADOW);
-				f.has_interior = !s.whole && !fill && r_bucket.layers_open == 0 && _box_interior(op, f.interior);
+				f.splits = !fill && r_bucket.layers_open == 0 && _box_interior(op, f.interior);
+				f.has_interior = f.splits && !s.whole;
 				f.bounded = op.type == PAINT_PUSH_CLIP || op.type == PAINT_POP_CLIP || _ink_bounds(op, f.ink); // (an empty clip pair draws nothing: as in feed_draw_op)
 				f.commands = f.command ? _hash_op_commands(op, f.hash, nullptr) : f.hash;
 				// A hash that takes in something besides the chunk (a StyleBox that changed under the page) is worked out every time.
@@ -8036,10 +8065,16 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 				if (f.command) {
 					cmd_h = _hash_op_commands(op, f.hash, &f.interior);
 				}
-			} else if (!f.bounded) {
-				run_unbounded = true;
-			} else if (f.ink.size.x > 0.0f && f.ink.size.y > 0.0f) {
-				run_ink.push_back(f.ink);
+			} else {
+				if (f.splits) {
+					_select_tables(i);
+					cmd_h = hmix(_hash_op_commands(_op_at(i), f.hash, &f.interior), SPLIT_IN_PLACE);
+				}
+				if (!f.bounded) {
+					run_unbounded = true;
+				} else if (f.ink.size.x > 0.0f && f.ink.size.y > 0.0f) {
+					run_ink.push_back(f.ink);
+				}
 			}
 			if (f.command) {
 				rows_key = hmix(rows_key, f.hash);
@@ -8073,6 +8108,7 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 	run_spec.nearest = nearest;
 	run_spec.fill = fill;
 	run_spec.simple = eff_simple;
+	run_spec.in_layer = r_bucket.layers_open > 0;
 	run_spec.op_begin = 0;
 	run_spec.op_end = n;
 

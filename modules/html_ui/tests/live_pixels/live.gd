@@ -17,6 +17,7 @@ input { width: 160px; }
 .bars .cell { overflow: visible; }
 .bars .fill { background: #2f7a57; overflow: hidden; white-space: nowrap; box-sizing: border-box; padding: 8px 0 0 8px; }
 .bars .tag, .bars .dot { display: none; }
+.bars.shown .fill { overflow: visible; }
 </style><div id="root"></div>"""
 
 const CELLS := 72
@@ -63,15 +64,16 @@ func _run() -> void:
 	await process_frame
 	var rng := RandomNumberGenerator.new()
 	var failures := 0
-	for seed in 14:
-		rng.seed = seed + 1
+	for seed in 15:
+		# Seed 14 is seed 13's writes on bars that clip nothing: boxes that share runs with their neighbours from the start.
+		rng.seed = 14 if seed == 14 else seed + 1
 		var state := {}
 		var plain := seed >= 6
 		var bars := seed >= 12
-		var kind := "bars" if bars else ("plain" if plain else "")
+		var kind := "bars shown" if seed == 14 else ("bars" if bars else ("plain" if plain else ""))
 		var live := _build(kind)
 		# Few changes a frame (a part of the data texture is uploaded) and many (the whole of it).
-		var per_frame: int = [1, 3, 8, 20, 60, 5, 1, 3, 8, 40, 1, 6, 2, 12][seed]
+		var per_frame: int = [1, 3, 8, 20, 60, 5, 1, 3, 8, 40, 1, 6, 2, 12, 12][seed]
 		for frame in 120:
 			for n in per_frame:
 				var i := rng.randi() % CELLS
