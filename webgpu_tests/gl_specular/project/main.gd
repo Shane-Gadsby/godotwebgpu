@@ -1,19 +1,19 @@
 ## Draws rows of spheres from mirror to fully rough (white metal, gold, a black dielectric) under a sky, with and without
 ## ambient light, in a reflection probe and under a directional light (also shadowed), and saves the pictures to the folder after "--".
-## With a second folder (the same pictures drawn by Forward+), it checks that the Compatibility renderer's specular
-## light comes out alike.
+## With a second folder (the same pictures drawn by Forward+), it checks that the specular light of the renderer that
+## draws them (Compatibility or Forward Mobile) comes out alike.
 extends Node
 
 const SIZE := Vector2i(960, 480)
 const PATCH := 3 # Half size of a sampled square, in pixels.
 # Allowed difference from Forward+, in 8-bit steps.
 const TOLERANCE := 8.0
-# Forward+ reads a DFG table, the Compatibility renderer the analytic fit of it that Forward Mobile uses, which is
+# Forward+ reads a DFG table, the Compatibility and Mobile renderers an analytic fit of it, which is
 # furthest off where only the reflectance of the surface shows: dielectrics and coloured metals.
 const FIT_TOLERANCE := 14.0
 
-# Drawn for a look, not judged: how the two renderers filter the radiance map differs more than the tolerance where a
-# sky has a horizon.
+# Drawn for a look, not judged, in the Compatibility renderer: how it and Forward+ filter the radiance map differs more
+# than the tolerance where a sky has a horizon. Forward Mobile filters it as Forward+ does, so these are judged there.
 const PICTURES_ONLY := ["gradient"]
 
 const ROUGHNESSES := [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
@@ -76,7 +76,7 @@ func _ready() -> void:
 			_viewport.queue_free()
 	if args.size() > 1:
 		_check(args[1])
-		print("gl_specular: %s" % ("PASS" if _failures == 0 else "FAIL (%d)" % _failures))
+		print("gl_specular %s: %s" % [RenderingServer.get_current_rendering_method(), "PASS" if _failures == 0 else "FAIL (%d)" % _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
 
 
@@ -188,7 +188,7 @@ func _check(p_reference: String) -> void:
 					worst = maxf(worst, _largest(ours - theirs))
 					line += " %.0f/%.0f" % [ours.x, theirs.x]
 			var what := "%s %s as in Forward+, worst %.1f; red here/Forward+:%s" % [case, name, worst, line]
-			if case in PICTURES_ONLY:
+			if case in PICTURES_ONLY and RenderingServer.get_current_rendering_method() != "mobile":
 				print("     (not judged) " + what)
 			else:
 				_expect(worst <= tolerance, what)

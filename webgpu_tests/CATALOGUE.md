@@ -117,10 +117,10 @@ webgpu_tests/gl_roughness/run.sh
 # Needs a Vulkan card; ~40 s. OUT=<dir> keeps the pictures, MOBILE=1:
 webgpu_tests/gl_sky_ambient/run.sh
 
-# Compatibility specular light against Forward+: rows of metals and dielectrics from mirror to fully rough under a sky,
-# in a reflection probe and under a directional light, with and without ambient light (board tasks 965 and 962). Run
-# after a change to the reflections, probes or GGX highlight of drivers/gles3. Needs a Vulkan card; ~60 s. OUT=<dir>
-# keeps the pictures:
+# Compatibility and Forward Mobile specular light against Forward+: rows of metals and dielectrics from mirror to fully
+# rough under a sky, in a reflection probe and under a directional light, with and without ambient light (board tasks
+# 965, 962 and 970). Run after a change to the reflections, probes or GGX highlight of drivers/gles3 or of the Forward
+# Mobile scene shader. Needs a Vulkan card; ~60 s. OUT=<dir> keeps the pictures:
 webgpu_tests/gl_specular/run.sh
 
 # The HTML/CSS language server (--html-language-server) over stdio by a scripted LSP client: every method, bad input, the
