@@ -997,6 +997,17 @@ bool ShaderGLES3::_find_ready(Version *p_version, uint32_t p_variant, uint64_t &
 	return false;
 }
 
+bool ShaderGLES3::version_has_failed(RID p_version, int p_variant, uint64_t p_specialization) {
+	ERR_FAIL_INDEX_V(p_variant, variant_count, false);
+	Version *version = version_owner.get_or_null(p_version);
+	ERR_FAIL_NULL_V(version, false);
+	if (!version->programs || version->programs->variants.is_empty()) {
+		return false;
+	}
+	const Version::Specialization *spec = version->programs->variants[p_variant].getptr(p_specialization);
+	return spec && !spec->pending && !spec->ok;
+}
+
 bool ShaderGLES3::version_is_ready(RID p_version, int p_variant, uint64_t p_specialization, const Fallback *p_fallback) {
 	ERR_FAIL_INDEX_V(p_variant, variant_count, false);
 	Version *version = version_owner.get_or_null(p_version);

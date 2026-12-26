@@ -94,6 +94,20 @@ struct LightInstance {
 	};
 
 	ShadowTransform shadow_transform[6];
+
+	// A directional light's split as it was last drawn, for the frames that keep it instead of drawing it again.
+	struct SplitCache {
+		ShadowTransform drawn;
+		Rect2 rect;
+		Transform3D camera; // The view it was culled for.
+		uint64_t light_version = 0;
+		uint64_t epoch = 0;
+		uint64_t drawn_at = 0;
+		uint64_t casters[2] = {}; // Their signature at the last draw culled for the view [0] and culled wider [1].
+		bool wide = false; // The map in the atlas was culled wider than the view.
+		bool restless = false; // The casters changed at the last draw: draw every frame, culled for the view.
+	};
+	SplitCache split_cache[4];
 	RSE::LightType light_type = RSE::LIGHT_DIRECTIONAL;
 
 	AABB aabb;
@@ -250,6 +264,9 @@ private:
 	/* LIGHT */
 	mutable RID_Owner<Light, true> light_owner;
 
+	// Added to every light's version, so that kept shadow maps are drawn again when a shadow filter quality changes their bias.
+	uint64_t shadow_filter_epoch = 0;
+
 	/* Light instance */
 	mutable RID_Owner<LightInstance> light_instance_owner;
 
@@ -292,13 +309,18 @@ private:
 				bool owner_is_omni = false;
 				uint64_t version = 0;
 				uint64_t alloc_tick = 0;
+				uint64_t drawn_faces[6] = {}; // Omni: the light's face versions this slot holds.
+				// The slot's texture, made when a light first takes the slot and given back when nothing has used it for a
+				// while: a cube map if owner_is_omni, which outlives the owner, and a 2D map otherwise.
+				GLuint texture = 0;
+				GLuint fbo = 0;
+				uint64_t used_msec = 0;
+				uint64_t used_frame = 0;
 
 				Shadow() {}
 			};
 
 			Vector<Shadow> shadows;
-			LocalVector<GLuint> textures;
-			LocalVector<GLuint> fbos;
 
 			Quadrant() {}
 		} quadrants[4];
@@ -317,6 +339,16 @@ private:
 	};
 
 	uint64_t shadow_atlas_realloc_tolerance_msec = 500;
+
+	// A shadow texture nothing has used for both of these is given back: long enough that looking away and back, or lights
+	// that come and go, do not make it again, and enough frames that a pause does not give away what is about to be drawn.
+	static constexpr uint64_t SHADOW_IDLE_MSEC = 5000;
+	static constexpr uint64_t SHADOW_IDLE_FRAMES = 60;
+	uint64_t shadow_frame = 0;
+	bool _shadow_texture_is_idle(uint64_t p_used_msec, uint64_t p_used_frame, uint64_t p_tick) const;
+	void _shadow_atlas_make_texture(const ShadowAtlas *p_shadow_atlas, uint32_t p_subdivision, ShadowAtlas::Quadrant::Shadow *p_shadow, bool p_omni);
+	void _shadow_atlas_free_texture(ShadowAtlas::Quadrant::Shadow *p_shadow);
+	void _directional_shadow_free_texture();
 	RID_Owner<ShadowAtlas> shadow_atlas_owner;
 
 	void _shadow_atlas_invalidate_shadow(ShadowAtlas::Quadrant::Shadow *p_shadow, RID p_atlas, ShadowAtlas *p_shadow_atlas, uint32_t p_quadrant, uint32_t p_shadow_idx);
@@ -332,6 +364,12 @@ private:
 		int size = 0;
 		bool use_16_bits = true;
 		int current_light = 0;
+
+		uint64_t view = 0; // The view that drew into the atlas last.
+		uint64_t epoch = 1; // Changes when the atlas holds something else than what the splits' records say.
+		uint64_t draw_count = 0;
+		uint64_t used_msec = 0;
+		uint64_t used_frame = 0;
 	} directional_shadow;
 
 public:
@@ -485,6 +523,7 @@ public:
 	virtual RSE::LightBakeMode light_get_bake_mode(RID p_light) override;
 	virtual uint32_t light_get_max_sdfgi_cascade(RID p_light) override { return 0; }
 	virtual uint64_t light_get_version(RID p_light) const override;
+	void shadow_filter_changed() { shadow_filter_epoch += uint64_t(1) << 32; }
 	virtual uint32_t light_get_cull_mask(RID p_light) const override;
 
 	/* LIGHT INSTANCE API */
@@ -844,6 +883,8 @@ public:
 	virtual void shadow_atlas_set_size(RID p_atlas, int p_size, bool p_16_bits = true) override;
 	virtual void shadow_atlas_set_quadrant_subdivision(RID p_atlas, int p_quadrant, int p_subdivision) override;
 	virtual bool shadow_atlas_update_light(RID p_atlas, RID p_light_instance, float p_coverage, uint64_t p_light_version) override;
+	virtual uint8_t shadow_atlas_get_stale_faces(RID p_atlas, RID p_light_instance, const uint64_t *p_face_versions, uint8_t &r_only_culled) override;
+	virtual void shadow_atlas_set_drawn_face(RID p_atlas, RID p_light_instance, int p_face, uint64_t p_version) override;
 	// Has the next `shadow_atlas_update_light()` ask for this light's shadow again.
 	void shadow_atlas_redraw_light(RID p_atlas, RID p_light_instance);
 
@@ -927,7 +968,7 @@ public:
 		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
 		ERR_FAIL_NULL_V(atlas, 0);
 		ERR_FAIL_UNSIGNED_INDEX_V(p_quadrant, 4, 0);
-		return atlas->quadrants[p_quadrant].textures.size();
+		return atlas->quadrants[p_quadrant].shadows.size();
 	}
 
 	_FORCE_INLINE_ uint32_t shadow_atlas_get_quadrant_subdivision(RID p_atlas, uint32_t p_quadrant) {
@@ -941,16 +982,16 @@ public:
 		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
 		ERR_FAIL_NULL_V(atlas, 0);
 		ERR_FAIL_UNSIGNED_INDEX_V(p_quadrant, 4, 0);
-		ERR_FAIL_UNSIGNED_INDEX_V(p_shadow, atlas->quadrants[p_quadrant].textures.size(), 0);
-		return atlas->quadrants[p_quadrant].textures[p_shadow];
+		ERR_FAIL_UNSIGNED_INDEX_V(p_shadow, (uint32_t)atlas->quadrants[p_quadrant].shadows.size(), 0);
+		return atlas->quadrants[p_quadrant].shadows[p_shadow].texture;
 	}
 
 	_FORCE_INLINE_ GLuint shadow_atlas_get_quadrant_shadow_fb(RID p_atlas, uint32_t p_quadrant, uint32_t p_shadow) {
 		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
 		ERR_FAIL_NULL_V(atlas, 0);
 		ERR_FAIL_UNSIGNED_INDEX_V(p_quadrant, 4, 0);
-		ERR_FAIL_UNSIGNED_INDEX_V(p_shadow, atlas->quadrants[p_quadrant].fbos.size(), 0);
-		return atlas->quadrants[p_quadrant].fbos[p_shadow];
+		ERR_FAIL_UNSIGNED_INDEX_V(p_shadow, (uint32_t)atlas->quadrants[p_quadrant].shadows.size(), 0);
+		return atlas->quadrants[p_quadrant].shadows[p_shadow].fbo;
 	}
 
 	_FORCE_INLINE_ int shadow_atlas_get_quadrant_shadow_size(RID p_atlas, uint32_t p_quadrant) {
@@ -975,7 +1016,16 @@ public:
 	virtual void set_directional_shadow_count(int p_count) override;
 
 	Rect2i get_directional_shadow_rect();
-	void update_directional_shadow_atlas();
+	void update_directional_shadow_atlas(bool p_clear);
+	// Called every frame: gives back the shadow textures of lights that are gone, hidden or long out of view.
+	void free_unused_shadow_textures();
+	// Far splits are drawn every second or fourth frame (rendering/gl_compatibility/stagger_far_shadow_splits). p_view is 0
+	// when this view draws them all.
+	void directional_shadow_begin_view(uint64_t p_view);
+	// p_margin: how far (radians) the camera may turn before the casters culled for a split no longer cover its view.
+	bool light_instance_keep_directional_split(RID p_light_instance, int p_split, int p_split_count, const Transform3D &p_camera, real_t p_margin, uint64_t p_casters);
+	void light_instance_directional_split_drawn(RID p_light_instance, int p_split, const Transform3D &p_camera, uint64_t p_casters, bool p_casters_keepable);
+	bool light_instance_is_directional_split_restless(RID p_light_instance, int p_split) const;
 
 	_FORCE_INLINE_ GLuint directional_shadow_get_texture() {
 		return directional_shadow.depth;

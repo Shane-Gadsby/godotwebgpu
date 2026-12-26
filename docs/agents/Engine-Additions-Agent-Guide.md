@@ -27,9 +27,9 @@ instead of writing the same thing by hand: each one replaces a few dozen lines o
    They go on by themselves. `await handle.finished` ends with `true` when it completed and `false` when it was cancelled,
    replaced or its node went away. `finished` never fires in the frame it starts, so awaiting at once is safe. Check
    `is_running()` before awaiting a handle you kept: the signal fires once.
-3. **`translate_to()`, `play_effect()` and `burst()` take milliseconds** (`duration`, `delay`, `stagger`), as the HTML UI does.
-   Every other time here (`FloatingText`, `transition_to_scene`, camera `shake`, `hit_stop`) is seconds. A string with a unit,
-   such as `"500ms"` or `"0.5s"`, works for both, except `shake` and `hit_stop`, which take numbers. Easing names are CSS ones (`"ease-in-out"`, `"cubic-bezier(0.2, 0, 0, 1)"`)
+3. **Every time here takes milliseconds**, as the HTML UI does: `translate_to()`, `play_effect()` and `burst()` (`duration`,
+   `delay`, `stagger`), `FloatingText`, `transition_to_scene`, camera `shake` and `hit_stop`. A string with a unit, such as
+   `"500ms"` or `"0.5s"`, works for all of them. Passing seconds as a bare number (`0.8`) makes the motion all but instant. Easing names are CSS ones (`"ease-in-out"`, `"cubic-bezier(0.2, 0, 0, 1)"`)
    or Tween transitions (`"ease-out-back"`, `"ease-in-quad"`), a `Curve` or a `Callable`.
 4. **Less motion is honoured for you.** If the player asked the OS for less motion, things arrive in the next frame without
    flying, `FloatingText` shows nothing, `burst()` returns `null`, camera `shake()` does nothing, and `transition_to_scene`

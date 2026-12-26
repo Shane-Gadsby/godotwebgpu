@@ -2061,6 +2061,7 @@ Color MeshStorage::_multimesh_instance_get_custom_data(RID p_multimesh, int p_in
 void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_buffer) {
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL(multimesh);
+	multimesh->data_version++;
 
 	// Assign data to previous buffer if motion vectors are used, that data will be made current in _update_dirty_multimeshes().
 	bool uses_motion_vectors = RSG::viewport->get_num_viewports_with_motion_vectors() > 0;
@@ -2288,6 +2289,7 @@ void MeshStorage::_update_dirty_multimeshes() {
 			multimesh->last_change = RSG::rasterizer->get_frame_number();
 		}
 
+		multimesh->data_version++;
 		_update_dirty_multimesh(multimesh, uses_motion_vectors);
 
 		multimesh_dirty_list = multimesh->dirty_list;

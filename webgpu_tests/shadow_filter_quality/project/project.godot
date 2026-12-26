@@ -1,0 +1,17 @@
+; The fixture of webgpu_tests/shadow_filter_quality: one straight shadow edge seen from above, one light at a time.
+config_version=5
+
+[application]
+
+config/name="shadow_filter_quality"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+
+[rendering]
+
+lights_and_shadows/directional_shadow/size=512
+lights_and_shadows/directional_shadow/16_bits=false

@@ -1,5 +1,6 @@
 extends Node
-## Page query: ?mode=steady|disable|lowproc|offscreen|direct3d (see ../run.mjs). After FRAMES frames the page's
+## Page query (or `-- mode=... shot=<png>` natively): steady|disable|lowproc|offscreen|direct2d|direct3d|normal2d|normal3d
+## (see ../run.mjs and ../native.sh). After FRAMES frames the page's
 ## window.presentState is "ready"; from then on "disable" and "offscreen" draw nothing into the canvas.
 
 const FRAMES := 30
@@ -7,6 +8,12 @@ const FRAMES := 30
 var mode := "steady"
 var frame := 0
 var spinner: Polygon2D
+var shot := ""
+## Where the 2D scene goes: this node, or in the "rect" modes a SubViewport attached to part of the window.
+var scene: Node = self
+
+## In window coordinates, which Compatibility measures from the bottom: the picture starts 10 px from the top.
+const RECT := Rect2(40, 30, 560, 320)
 
 
 func _ready() -> void:
@@ -14,19 +21,42 @@ func _ready() -> void:
 		var q = JavaScriptBridge.eval("new URLSearchParams(window.location.search).get('mode')")
 		if q != null:
 			mode = String(q)
-	if mode.begins_with("direct"):
-		if mode == "direct3d":
+	else:
+		for a in OS.get_cmdline_user_args():
+			if a.begins_with("mode="):
+				mode = a.trim_prefix("mode=")
+			elif a.begins_with("shot="):
+				shot = a.trim_prefix("shot=")
+	var direct := mode.begins_with("direct")
+	var vp: Viewport = get_viewport()
+	if mode.ends_with("rect"):
+		var sv := SubViewport.new()
+		sv.size = Vector2i(RECT.size)
+		sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		add_child(sv)
+		# Or the root viewport would be drawn over it.
+		RenderingServer.viewport_set_update_mode(vp.get_viewport_rid(), RenderingServer.VIEWPORT_UPDATE_DISABLED)
+		vp = sv
+		scene = sv
+		RenderingServer.viewport_attach_to_screen(vp.get_viewport_rid(), RECT)
+	if direct or mode.begins_with("normal"):
+		# "direct2d" and "normal2d" (and 3d) draw the same scene, so the direct-to-screen picture must match the ordinary one.
+		if mode.ends_with("3d"):
 			_build_3d()
 		else:
 			_rect(Rect2(40, 40, 240, 280), Color(1, 0, 0))
 			_rect(Rect2(360, 40, 240, 280), Color(0, 1, 0))
-		var rid := get_viewport().get_viewport_rid()
-		RenderingServer.viewport_attach_to_screen(rid, Rect2(Vector2(), Vector2(get_window().size)))
+		# Top left only, so an upside-down picture does not pass.
+		_rect(Rect2(0, 0, 30, 30), Color(0, 0, 1))
+		_build_screen_space()
+	if direct:
+		var rid := vp.get_viewport_rid()
+		if scene == self:
+			RenderingServer.viewport_attach_to_screen(rid, Rect2(Vector2(), Vector2(get_window().size)))
 		RenderingServer.viewport_set_render_direct_to_screen(rid, true)
-	else:
+	elif not mode.begins_with("normal"):
 		_rect(Rect2(40, 40, 240, 280), Color(1, 0, 0))
 		_rect(Rect2(360, 40, 240, 280), Color(0, 1, 0))
-	if not mode.begins_with("direct"):
 		# Top left only, so an upside-down picture does not pass.
 		_rect(Rect2(0, 0, 30, 30), Color(0, 0, 1))
 	if mode == "steady":
@@ -53,7 +83,36 @@ func _rect(r: Rect2, c: Color) -> void:
 	cr.position = r.position
 	cr.size = r.size
 	cr.color = c
-	add_child(cr)
+	scene.add_child(cr)
+
+
+## What depends on which way up the target is: the scissor rect of a clipping Control, SCREEN_UV and FRAGCOORD.
+func _build_screen_space() -> void:
+	var clip := Control.new()
+	clip.position = Vector2(200, 10)
+	clip.size = Vector2(60, 20)
+	clip.clip_contents = true
+	scene.add_child(clip)
+	var inside := ColorRect.new()
+	inside.position = Vector2(-10, -10)
+	inside.size = Vector2(200, 200)
+	inside.color = Color(1, 1, 0)
+	clip.add_child(inside)
+	# Green grows downwards in both.
+	_shaded(Rect2(400, 4, 60, 30), "COLOR = vec4(0.0, step(0.05, SCREEN_UV.y), 1.0, 1.0);")
+	_shaded(Rect2(480, 4, 60, 30), "COLOR = vec4(0.0, step(18.0, FRAGCOORD.y), 1.0, 1.0);")
+
+
+func _shaded(r: Rect2, code: String) -> void:
+	var cr := ColorRect.new()
+	cr.position = r.position
+	cr.size = r.size
+	var sh := Shader.new()
+	sh.code = "shader_type canvas_item;\nvoid fragment() {\n\t%s\n}" % code
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	cr.material = mat
+	scene.add_child(cr)
 
 
 func _build_3d() -> void:
@@ -63,6 +122,8 @@ func _build_3d() -> void:
 	add_child(cam)
 	_box(Vector3(0, 0, 0.5), 1.0, Color(1, 0, 0), 0)
 	_box(Vector3(0, 0, -1.5), 3.0, Color(0, 1, 0), 1)
+	# Above the middle only.
+	_box(Vector3(0, 1.3, 0.5), 0.4, Color(1, 1, 1), 2)
 
 
 func _box(at: Vector3, s: float, c: Color, priority: int) -> void:
@@ -88,5 +149,15 @@ func _process(delta: float) -> void:
 			RenderingServer.viewport_set_update_mode(get_viewport().get_viewport_rid(), RenderingServer.VIEWPORT_UPDATE_DISABLED)
 		if mode == "lowproc":
 			OS.low_processor_usage_mode = true
-	if frame == FRAMES * 2 and OS.has_feature("web"):
-		JavaScriptBridge.eval("window.presentState = 'ready'")
+	if frame == FRAMES * 2:
+		if OS.has_feature("web"):
+			JavaScriptBridge.eval("window.presentState = 'ready'")
+		elif not shot.is_empty():
+			_save_shot()
+
+
+## Natively (native.sh): the window as the X server has it, which is only what was presented.
+func _save_shot() -> void:
+	var img := DisplayServer.screen_get_image(DisplayServer.window_get_current_screen())
+	img.get_region(Rect2i(DisplayServer.window_get_position(), DisplayServer.window_get_size())).save_png(shot)
+	get_tree().quit()

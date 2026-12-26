@@ -87,6 +87,9 @@ struct Shader {
 
 struct MaterialData {
 	void update_uniform_buffer(const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters, uint8_t *p_buffer, uint32_t p_buffer_size);
+	// Sky materials: Colors are written to the uniform block as linear light.
+	bool linear_color = false;
+
 	void update_textures(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, HashMap<int, RID>> &p_default_textures, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, RID *p_textures, bool p_use_linear_color);
 	RID get_default_texture_id(ShaderLanguage::DataType p_type, ShaderLanguage::ShaderNode::Uniform::Hint p_hint);
 
@@ -157,6 +160,8 @@ struct CanvasShaderData : public ShaderData {
 	// Make sure to add the init to `set_code` whenever adding new members.
 
 	bool valid;
+	// A program of this shader did not link in the driver: the canvas draws its items without the material from then on.
+	bool link_failed;
 	RID version;
 
 	Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
@@ -220,6 +225,8 @@ struct SkyShaderData : public ShaderData {
 	bool uses_position;
 	bool uses_half_res;
 	bool uses_quarter_res;
+	bool uses_half_res_color;
+	bool uses_quarter_res_color;
 	bool uses_light;
 
 	virtual void set_code(const String &p_Code);
@@ -234,6 +241,11 @@ ShaderData *_create_sky_shader_func();
 
 struct SkyMaterialData : public MaterialData {
 	SkyShaderData *shader_data = nullptr;
+	// Set by bind_uniforms(), for the shader's uniform of that name.
+	uint32_t source_color_mask = 0;
+
+	SkyMaterialData() { linear_color = true; }
+
 	bool uniform_set_updated = false;
 
 	virtual void set_render_priority(int p_priority) {}
@@ -328,6 +340,8 @@ struct SceneShaderData : public ShaderData {
 	bool wireframe;
 
 	bool unshaded;
+	bool uses_vertex_lighting;
+	bool uses_shadow_to_opacity;
 	bool uses_vertex;
 	bool uses_position;
 	bool writes_depth;
@@ -340,6 +354,9 @@ struct SceneShaderData : public ShaderData {
 	bool uses_transmittance;
 	bool uses_screen_texture;
 	bool uses_screen_texture_mipmaps;
+	// How the screen texture is sampled. It is one texture on one unit: with several uniforms, the one that asks for most.
+	RSE::CanvasItemTextureFilter screen_texture_filter = RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS;
+	RSE::CanvasItemTextureRepeat screen_texture_repeat = RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED;
 	bool uses_depth_texture;
 	bool uses_normal_texture;
 	bool uses_bent_normal_texture;
@@ -363,6 +380,17 @@ struct SceneShaderData : public ShaderData {
 	uint64_t vertex_input_mask;
 
 	virtual void set_code(const String &p_Code);
+
+	// Whether a surface's shadow may be drawn with the default material: the shader leaves the shape of what it draws
+	// alone. The cull mode does not count: the shadow pass sets it from the surface's own material. DEPTH counts only for a
+	// shader that does not cull back faces, whose program Forward+ keeps for the shadow.
+	_FORCE_INLINE_ bool uses_shared_shadow_material() const {
+		return !uses_particle_trails && !writes_modelview_or_projection && !uses_vertex && !uses_position && !uses_point_size && !writes_z_clip_scale && !uses_skip_vertex_transform && !uses_discard && !uses_depth_prepass_alpha && !uses_alpha_clip && !uses_alpha_antialiasing && !uses_world_coordinates && !wireframe && !(writes_depth && cull_mode != RSE::CULL_MODE_BACK);
+	}
+	// The same for the depth pre-pass, which the color pass tests against to the bit.
+	_FORCE_INLINE_ bool uses_shared_depth_material() const {
+		return uses_shared_shadow_material() && !writes_depth;
+	}
 	virtual bool is_animated() const;
 	virtual bool casts_shadows() const;
 	virtual RenderingServerTypes::ShaderNativeSourceCode get_native_source_code() const;

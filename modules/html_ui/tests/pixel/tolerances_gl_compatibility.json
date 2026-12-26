@@ -1,7 +1,4 @@
 {
- "_known": {
-  "image_rendering_nearest": "0.26% of the pixels differ (nearest-neighbour cells at a border); the cause is not found on Compatibility (listed so it is looked at, not hidden)"
- },
  "backdrop_blur": {
   "mean": 1.05,
   "why": "frosted panels on Compatibility: mean 0.74 against headed Chrome on the card (chrome_gpu.txt); the taps are a Gaussian over a finer mip level (task 749 part four); 1.87 with the wider-spaced taps before, which left the mip grid in the picture"

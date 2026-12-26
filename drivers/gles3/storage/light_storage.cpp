@@ -165,6 +165,7 @@ void LightStorage::light_set_param(RID p_light, RSE::LightParam p_param, float p
 		case RSE::LIGHT_PARAM_SHADOW_SPLIT_3_OFFSET:
 		case RSE::LIGHT_PARAM_SHADOW_NORMAL_BIAS:
 		case RSE::LIGHT_PARAM_SHADOW_PANCAKE_SIZE:
+		case RSE::LIGHT_PARAM_SHADOW_BLUR:
 		case RSE::LIGHT_PARAM_SHADOW_BIAS: {
 			light->version++;
 			light->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_LIGHT);
@@ -410,7 +411,7 @@ uint64_t LightStorage::light_get_version(RID p_light) const {
 	const Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL_V(light, 0);
 
-	return light->version;
+	return light->version + shadow_filter_epoch;
 }
 
 uint32_t LightStorage::light_get_cull_mask(RID p_light) const {
@@ -1482,12 +1483,9 @@ void LightStorage::shadow_atlas_set_size(RID p_atlas, int p_size, bool p_16_bits
 
 	for (uint32_t i = 0; i < 4; i++) {
 		// Clear all subdivisions and free shadows.
-		for (uint32_t j = 0; j < shadow_atlas->quadrants[i].textures.size(); j++) {
-			glDeleteTextures(1, &shadow_atlas->quadrants[i].textures[j]);
-			glDeleteFramebuffers(1, &shadow_atlas->quadrants[i].fbos[j]);
+		for (int j = 0; j < shadow_atlas->quadrants[i].shadows.size(); j++) {
+			_shadow_atlas_free_texture(&shadow_atlas->quadrants[i].shadows.write[j]);
 		}
-		shadow_atlas->quadrants[i].textures.clear();
-		shadow_atlas->quadrants[i].fbos.clear();
 
 		shadow_atlas->quadrants[i].shadows.clear();
 		shadow_atlas->quadrants[i].shadows.resize(shadow_atlas->quadrants[i].subdivision * shadow_atlas->quadrants[i].subdivision);
@@ -1542,13 +1540,9 @@ void LightStorage::shadow_atlas_set_quadrant_subdivision(RID p_atlas, int p_quad
 		}
 	}
 
-	for (uint32_t j = 0; j < shadow_atlas->quadrants[p_quadrant].textures.size(); j++) {
-		glDeleteTextures(1, &shadow_atlas->quadrants[p_quadrant].textures[j]);
-		glDeleteFramebuffers(1, &shadow_atlas->quadrants[p_quadrant].fbos[j]);
+	for (int j = 0; j < shadow_atlas->quadrants[p_quadrant].shadows.size(); j++) {
+		_shadow_atlas_free_texture(&shadow_atlas->quadrants[p_quadrant].shadows.write[j]);
 	}
-
-	shadow_atlas->quadrants[p_quadrant].textures.clear();
-	shadow_atlas->quadrants[p_quadrant].fbos.clear();
 
 	shadow_atlas->quadrants[p_quadrant].shadows.clear();
 	shadow_atlas->quadrants[p_quadrant].shadows.resize(subdiv * subdiv);
@@ -1588,7 +1582,11 @@ void LightStorage::shadow_atlas_redraw_light(RID p_atlas, RID p_light_instance) 
 	ERR_FAIL_NULL(shadow_atlas);
 	const uint32_t *key = shadow_atlas->shadow_owners.getptr(p_light_instance);
 	if (key) {
-		shadow_atlas->quadrants[(*key >> QUADRANT_SHIFT) & 0x3].shadows.write[*key & SHADOW_INDEX_MASK].version = UINT64_MAX;
+		ShadowAtlas::Quadrant::Shadow &shadow = shadow_atlas->quadrants[(*key >> QUADRANT_SHIFT) & 0x3].shadows.write[*key & SHADOW_INDEX_MASK];
+		shadow.version = UINT64_MAX;
+		for (uint64_t &face : shadow.drawn_faces) {
+			face = 0; // Or an omni light would keep the faces drawn without it.
+		}
 	}
 }
 
@@ -1654,8 +1652,12 @@ bool LightStorage::shadow_atlas_update_light(RID p_atlas, RID p_light_instance, 
 		should_realloc = shadow_atlas->quadrants[old_quadrant].subdivision != (uint32_t)best_subdiv && (tick - shadow_atlas->quadrants[old_quadrant].shadows[old_shadow].alloc_tick > shadow_atlas_realloc_tolerance_msec);
 		should_redraw = shadow_atlas->quadrants[old_quadrant].shadows[old_shadow].version != p_light_version;
 
+		ShadowAtlas::Quadrant::Shadow &old = shadow_atlas->quadrants[old_quadrant].shadows.write[old_shadow];
+		old.used_msec = tick;
+		old.used_frame = shadow_frame;
+
 		if (!should_realloc) {
-			shadow_atlas->quadrants[old_quadrant].shadows.write[old_shadow].version = p_light_version;
+			old.version = p_light_version;
 			// Already existing, see if it should redraw or it's just OK.
 			return should_redraw;
 		}
@@ -1686,7 +1688,12 @@ bool LightStorage::shadow_atlas_update_light(RID p_atlas, RID p_light_instance, 
 
 		sh->owner = p_light_instance;
 		sh->owner_is_omni = is_omni;
+		for (uint64_t &face : sh->drawn_faces) {
+			face = 0;
+		}
 		sh->alloc_tick = tick;
+		sh->used_msec = tick;
+		sh->used_frame = shadow_frame;
 		sh->version = p_light_version;
 
 		li->shadow_atlases.insert(p_atlas);
@@ -1705,6 +1712,143 @@ bool LightStorage::shadow_atlas_update_light(RID p_atlas, RID p_light_instance, 
 	return should_redraw;
 }
 
+uint8_t LightStorage::shadow_atlas_get_stale_faces(RID p_atlas, RID p_light_instance, const uint64_t *p_face_versions, uint8_t &r_only_culled) {
+	r_only_culled = 0;
+	ShadowAtlas *shadow_atlas = shadow_atlas_owner.get_or_null(p_atlas);
+	ERR_FAIL_NULL_V(shadow_atlas, 0x3f);
+	const uint32_t *key = shadow_atlas->shadow_owners.getptr(p_light_instance);
+	ERR_FAIL_NULL_V(key, 0x3f);
+
+	const ShadowAtlas::Quadrant::Shadow &shadow = shadow_atlas->quadrants[(*key >> QUADRANT_SHIFT) & 0x3].shadows[*key & SHADOW_INDEX_MASK];
+	uint8_t stale = 0;
+	for (int i = 0; i < 6; i++) {
+		if (shadow.drawn_faces[i] != p_face_versions[i]) {
+			stale |= 1 << i;
+		}
+		if (shadow.drawn_faces[i] == (p_face_versions[i] | SHADOW_FACE_CULLED)) {
+			r_only_culled |= 1 << i;
+		}
+	}
+	return stale;
+}
+
+void LightStorage::shadow_atlas_set_drawn_face(RID p_atlas, RID p_light_instance, int p_face, uint64_t p_version) {
+	ShadowAtlas *shadow_atlas = shadow_atlas_owner.get_or_null(p_atlas);
+	ERR_FAIL_NULL(shadow_atlas);
+	ERR_FAIL_INDEX(p_face, 6);
+	const uint32_t *key = shadow_atlas->shadow_owners.getptr(p_light_instance);
+	ERR_FAIL_NULL(key);
+
+	shadow_atlas->quadrants[(*key >> QUADRANT_SHIFT) & 0x3].shadows.write[*key & SHADOW_INDEX_MASK].drawn_faces[p_face] = p_version;
+}
+
+void LightStorage::_shadow_atlas_make_texture(const ShadowAtlas *p_shadow_atlas, uint32_t p_subdivision, ShadowAtlas::Quadrant::Shadow *p_shadow, bool p_omni) {
+	GLuint fbo_id = 0;
+	glGenFramebuffers(1, &fbo_id);
+	glBindFramebuffer(GL_FRAMEBUFFER, fbo_id);
+
+	GLuint texture_id = 0;
+	glGenTextures(1, &texture_id);
+	glActiveTexture(GL_TEXTURE0);
+
+	int size = (p_shadow_atlas->size >> 1) / p_subdivision;
+
+	GLenum format = p_shadow_atlas->use_16_bits ? GL_DEPTH_COMPONENT16 : GL_DEPTH_COMPONENT24;
+	GLenum type = p_shadow_atlas->use_16_bits ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
+
+	if (p_omni) {
+		glBindTexture(GL_TEXTURE_CUBE_MAP, texture_id);
+		for (int id = 0; id < 6; id++) {
+			glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + id, 0, format, size / 2, size / 2, 0, GL_DEPTH_COMPONENT, type, nullptr);
+		}
+
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_COMPARE_FUNC, GL_GREATER);
+
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_CUBE_MAP_POSITIVE_X, texture_id, 0);
+		glDrawBuffers(0, nullptr);
+
+#ifdef DEBUG_ENABLED
+		GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+		if (status != GL_FRAMEBUFFER_COMPLETE) {
+			ERR_PRINT("Could not create omni light shadow framebuffer, status: " + GLES3::TextureStorage::get_singleton()->get_framebuffer_error(status));
+		}
+#endif
+		glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+	} else {
+		glBindTexture(GL_TEXTURE_2D, texture_id);
+
+		glTexImage2D(GL_TEXTURE_2D, 0, format, size, size, 0, GL_DEPTH_COMPONENT, type, nullptr);
+
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_GREATER);
+
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, texture_id, 0);
+		glDrawBuffers(0, nullptr);
+
+		glBindTexture(GL_TEXTURE_2D, 0);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+
+	p_shadow->texture = texture_id;
+	p_shadow->fbo = fbo_id;
+}
+
+void LightStorage::_shadow_atlas_free_texture(ShadowAtlas::Quadrant::Shadow *p_shadow) {
+	if (p_shadow->texture == 0) {
+		return;
+	}
+	glDeleteTextures(1, &p_shadow->texture);
+	glDeleteFramebuffers(1, &p_shadow->fbo);
+	p_shadow->texture = 0;
+	p_shadow->fbo = 0;
+}
+
+bool LightStorage::_shadow_texture_is_idle(uint64_t p_used_msec, uint64_t p_used_frame, uint64_t p_tick) const {
+	return shadow_frame - p_used_frame > SHADOW_IDLE_FRAMES && p_tick - p_used_msec > SHADOW_IDLE_MSEC;
+}
+
+void LightStorage::free_unused_shadow_textures() {
+	shadow_frame++;
+	if (shadow_frame % 16) {
+		return; // Often enough for a delay of seconds.
+	}
+
+	const uint64_t tick = OS::get_singleton()->get_ticks_msec();
+
+	for (const RID &atlas : shadow_atlas_owner.get_owned_list()) {
+		ShadowAtlas *shadow_atlas = shadow_atlas_owner.get_or_null(atlas);
+		for (int i = 0; i < 4; i++) {
+			for (int j = 0; j < shadow_atlas->quadrants[i].shadows.size(); j++) {
+				const ShadowAtlas::Quadrant::Shadow &slot = shadow_atlas->quadrants[i].shadows[j];
+				if (slot.texture == 0 || !_shadow_texture_is_idle(slot.used_msec, slot.used_frame, tick)) {
+					continue;
+				}
+				ShadowAtlas::Quadrant::Shadow *shadow = &shadow_atlas->quadrants[i].shadows.write[j];
+				// A light that still holds the slot takes one again, and draws it, when it is next seen.
+				_shadow_atlas_invalidate_shadow(shadow, atlas, shadow_atlas, i, j);
+				_shadow_atlas_free_texture(shadow);
+			}
+		}
+	}
+
+	if (directional_shadow.depth != 0 && _shadow_texture_is_idle(directional_shadow.used_msec, directional_shadow.used_frame, tick)) {
+		_directional_shadow_free_texture();
+	}
+}
+
 bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_in_quadrants, int p_quadrant_count, int p_current_subdiv, uint64_t p_tick, bool is_omni, int &r_quadrant, int &r_shadow) {
 	for (int i = p_quadrant_count - 1; i >= 0; i--) {
 		int qidx = p_in_quadrants[i];
@@ -1713,92 +1857,30 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 			return false;
 		}
 
-		// Look for an empty space.
 		int sc = shadow_atlas->quadrants[qidx].shadows.size();
 		const ShadowAtlas::Quadrant::Shadow *sarr = shadow_atlas->quadrants[qidx].shadows.ptr();
 
-		// We have a free space in this quadrant, allocate a texture and use it.
-		if (sc > (int)shadow_atlas->quadrants[qidx].textures.size()) {
-			GLuint fbo_id = 0;
-			glGenFramebuffers(1, &fbo_id);
-			glBindFramebuffer(GL_FRAMEBUFFER, fbo_id);
-
-			GLuint texture_id = 0;
-			glGenTextures(1, &texture_id);
-			glActiveTexture(GL_TEXTURE0);
-
-			int size = (shadow_atlas->size >> 1) / shadow_atlas->quadrants[qidx].subdivision;
-
-			GLenum format = shadow_atlas->use_16_bits ? GL_DEPTH_COMPONENT16 : GL_DEPTH_COMPONENT24;
-			GLenum type = shadow_atlas->use_16_bits ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
-
-			if (is_omni) {
-				glBindTexture(GL_TEXTURE_CUBE_MAP, texture_id);
-				for (int id = 0; id < 6; id++) {
-					glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + id, 0, format, size / 2, size / 2, 0, GL_DEPTH_COMPONENT, type, nullptr);
-				}
-
-				glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-				glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-				glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-				glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-				glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-
-				glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
-				glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_COMPARE_FUNC, GL_GREATER);
-
-				glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_CUBE_MAP_POSITIVE_X, texture_id, 0);
-
-#ifdef DEBUG_ENABLED
-				GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-				if (status != GL_FRAMEBUFFER_COMPLETE) {
-					ERR_PRINT("Could not create omni light shadow framebuffer, status: " + GLES3::TextureStorage::get_singleton()->get_framebuffer_error(status));
-				}
-#endif
-				glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
-			} else {
-				glBindTexture(GL_TEXTURE_2D, texture_id);
-
-				glTexImage2D(GL_TEXTURE_2D, 0, format, size, size, 0, GL_DEPTH_COMPONENT, type, nullptr);
-
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_GREATER);
-
-				glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, texture_id, 0);
-
-				glBindTexture(GL_TEXTURE_2D, 0);
-			}
-			glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
-
-			r_quadrant = qidx;
-			r_shadow = shadow_atlas->quadrants[qidx].textures.size();
-
-			shadow_atlas->quadrants[qidx].textures.push_back(texture_id);
-			shadow_atlas->quadrants[qidx].fbos.push_back(fbo_id);
-
-			return true;
-		}
-
-		int found_used_idx = -1; // Found existing one, must steal it.
-		uint64_t min_pass = 0; // Pass of the existing one, try to use the least recently used one (LRU fashion).
+		// In order of preference: a slot nobody holds that has a texture of this kind, one with no texture, one with the other
+		// kind's, then the least recently used of those held, of this kind first.
+		enum { FREE_SAME,
+			FREE_EMPTY,
+			FREE_OTHER,
+			USED_SAME,
+			USED_OTHER,
+			CHOICES };
+		int choice[CHOICES] = { -1, -1, -1, -1, -1 };
+		uint64_t oldest_pass[2] = {};
 
 		for (int j = 0; j < sc; j++) {
-			if (sarr[j].owner_is_omni != is_omni) {
-				// Existing light instance type doesn't match new light instance type skip.
-				continue;
-			}
-
+			const bool same_kind = sarr[j].owner_is_omni == is_omni;
 			LightInstance *sli = light_instance_owner.get_or_null(sarr[j].owner);
 			if (!sli) {
-				// Found a released light instance.
-				found_used_idx = j;
-				break;
+				// Never taken, or released.
+				const int slot = sarr[j].texture == 0 ? FREE_EMPTY : (same_kind ? FREE_SAME : FREE_OTHER);
+				if (choice[slot] == -1) {
+					choice[slot] = j;
+				}
+				continue;
 			}
 
 			if (sli->last_scene_pass != RasterizerSceneGLES3::get_singleton()->get_scene_pass()) {
@@ -1807,17 +1889,28 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 					continue;
 				}
 
-				if (found_used_idx == -1 || sli->last_scene_pass < min_pass) {
-					found_used_idx = j;
-					min_pass = sli->last_scene_pass;
+				const int slot = same_kind ? USED_SAME : USED_OTHER;
+				if (choice[slot] == -1 || sli->last_scene_pass < oldest_pass[slot - USED_SAME]) {
+					choice[slot] = j;
+					oldest_pass[slot - USED_SAME] = sli->last_scene_pass;
 				}
 			}
 		}
 
-		if (found_used_idx != -1) {
+		for (int slot = 0; slot < CHOICES; slot++) {
+			if (choice[slot] == -1) {
+				continue;
+			}
 			r_quadrant = qidx;
-			r_shadow = found_used_idx;
+			r_shadow = choice[slot];
 
+			ShadowAtlas::Quadrant::Shadow *shadow = &shadow_atlas->quadrants[qidx].shadows.write[r_shadow];
+			if (shadow->texture != 0 && shadow->owner_is_omni != is_omni) {
+				_shadow_atlas_free_texture(shadow);
+			}
+			if (shadow->texture == 0) {
+				_shadow_atlas_make_texture(shadow_atlas, shadow_atlas->quadrants[qidx].subdivision, shadow, is_omni);
+			}
 			return true;
 		}
 	}
@@ -1842,8 +1935,10 @@ void LightStorage::shadow_atlas_update(RID p_atlas) {
 
 /* DIRECTIONAL SHADOW */
 
-// Create if necessary and clear.
-void LightStorage::update_directional_shadow_atlas() {
+// Create if necessary and, when every split is drawn this frame, clear.
+void LightStorage::update_directional_shadow_atlas(bool p_clear) {
+	directional_shadow.used_msec = OS::get_singleton()->get_ticks_msec();
+	directional_shadow.used_frame = shadow_frame;
 	if (directional_shadow.depth == 0 && directional_shadow.size > 0) {
 		glGenFramebuffers(1, &directional_shadow.fbo);
 		glBindFramebuffer(GL_FRAMEBUFFER, directional_shadow.fbo);
@@ -1866,12 +1961,16 @@ void LightStorage::update_directional_shadow_atlas() {
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_GREATER);
 
 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, directional_shadow.depth, 0);
+		glDrawBuffers(0, nullptr);
+		directional_shadow.epoch++;
 	}
 	ShaderGLES3::use_program(0);
 	glDepthMask(GL_TRUE);
 	glBindFramebuffer(GL_FRAMEBUFFER, directional_shadow.fbo);
-	RasterizerUtilGLES3::clear_depth(0.0);
-	glClear(GL_DEPTH_BUFFER_BIT);
+	if (p_clear) {
+		RasterizerUtilGLES3::clear_depth(0.0);
+		glClear(GL_DEPTH_BUFFER_BIT);
+	}
 
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
@@ -1887,6 +1986,10 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 	directional_shadow.size = p_size;
 	directional_shadow.use_16_bits = p_16_bits;
 
+	_directional_shadow_free_texture();
+}
+
+void LightStorage::_directional_shadow_free_texture() {
 	if (directional_shadow.depth != 0) {
 		glDeleteTextures(1, &directional_shadow.depth);
 		directional_shadow.depth = 0;
@@ -1898,6 +2001,86 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 void LightStorage::set_directional_shadow_count(int p_count) {
 	directional_shadow.light_count = p_count;
 	directional_shadow.current_light = 0;
+}
+
+void LightStorage::directional_shadow_begin_view(uint64_t p_view) {
+	if (p_view == 0 || directional_shadow.view != p_view) {
+		directional_shadow.epoch++;
+	}
+	directional_shadow.view = p_view;
+	directional_shadow.draw_count++;
+}
+
+bool LightStorage::light_instance_keep_directional_split(RID p_light_instance, int p_split, int p_split_count, const Transform3D &p_camera, real_t p_margin, uint64_t p_casters) {
+	LightInstance *li = light_instance_owner.get_or_null(p_light_instance);
+	ERR_FAIL_NULL_V(li, false);
+	ERR_FAIL_INDEX_V(p_split, 4, false);
+
+	// The nearest split is drawn every frame. Of four, the second is drawn every second frame and the last two every fourth,
+	// never more than two of the four in one frame. Of two, the far one is drawn every second frame.
+	const uint32_t phase = directional_shadow.draw_count % 4;
+	const bool due = p_split == 0 || (p_split == 1 ? !(phase & 1) : phase == (p_split == 2 ? 1u : 3u)) || p_split >= p_split_count;
+
+	const LightInstance::SplitCache &cache = li->split_cache[p_split];
+	if (due || cache.epoch != directional_shadow.epoch || directional_shadow.draw_count - cache.drawn_at >= 4 ||
+			cache.light_version != light_get_version(li->light) || cache.rect != li->directional_rect || cache.restless || !cache.wide || cache.casters[1] != p_casters) {
+		return false;
+	}
+
+	// Draw it now if the light turned, or the camera moved or changed far enough that the old map would not cover what it sees.
+	const LightInstance::ShadowTransform &now = li->shadow_transform[p_split];
+	const LightInstance::ShadowTransform &then = cache.drawn;
+	const real_t scale = then.camera.columns[0][0];
+	if (!Math::is_equal_approx(now.split, then.split) || Math::abs(now.camera.columns[0][0] - scale) > Math::abs(scale) * 0.01) {
+		return false;
+	}
+	const Vector3 right = then.transform.basis.get_column(0).normalized();
+	const Vector3 up = then.transform.basis.get_column(1).normalized();
+	const real_t turned = 0.99996; // Half a degree.
+	if (now.transform.basis.get_column(0).normalized().dot(right) < turned || now.transform.basis.get_column(1).normalized().dot(up) < turned) {
+		return false;
+	}
+	const Vector3 moved = now.transform.origin - then.transform.origin;
+	const real_t slack = 0.125 / Math::abs(scale); // An eighth of the map's half width.
+	if (Math::abs(moved.dot(right)) > slack || Math::abs(moved.dot(up)) > slack) {
+		return false;
+	}
+
+	// The casters were culled for the view at the time, widened by the margin. A step sideways counts as a turn by its angle at
+	// the near end of the split.
+	const real_t nearest = MAX(real_t(0.1), li->shadow_transform[p_split - 1].split);
+	const real_t turn = (cache.camera.basis.orthonormalized().inverse() * p_camera.basis.orthonormalized()).get_rotation_quaternion().get_angle();
+	if (turn + cache.camera.origin.distance_to(p_camera.origin) / nearest > p_margin) {
+		return false;
+	}
+
+	li->shadow_transform[p_split] = then;
+	return true;
+}
+
+void LightStorage::light_instance_directional_split_drawn(RID p_light_instance, int p_split, const Transform3D &p_camera, uint64_t p_casters, bool p_casters_keepable) {
+	LightInstance *li = light_instance_owner.get_or_null(p_light_instance);
+	ERR_FAIL_NULL(li);
+	ERR_FAIL_INDEX(p_split, 4);
+
+	LightInstance::SplitCache &cache = li->split_cache[p_split];
+	cache.drawn = li->shadow_transform[p_split];
+	cache.rect = li->directional_rect;
+	cache.camera = p_camera;
+	cache.light_version = light_get_version(li->light);
+	cache.epoch = directional_shadow.epoch;
+	cache.drawn_at = directional_shadow.draw_count;
+	cache.wide = !cache.restless; // As shadow_split_reuse_margin() answered when this was culled.
+	// Casters change the signature against the last draw culled the same way, as the two culls hold different ones.
+	cache.restless = !p_casters_keepable || cache.casters[cache.wide] != p_casters;
+	cache.casters[cache.wide] = p_casters;
+}
+
+bool LightStorage::light_instance_is_directional_split_restless(RID p_light_instance, int p_split) const {
+	const LightInstance *li = light_instance_owner.get_or_null(p_light_instance);
+	ERR_FAIL_NULL_V(li, false);
+	ERR_FAIL_INDEX_V(p_split, 4, false);
+	return li->split_cache[p_split].restless;
 }
 
 static Rect2i _get_directional_shadow_rect(int p_size, int p_shadow_count, int p_shadow_index) {

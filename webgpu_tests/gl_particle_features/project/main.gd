@@ -1,0 +1,405 @@
+# Particle features in the Compatibility renderer: vector field attractors, SDF colliders, `emit_particle()` and emission
+# interpolation. The page's query (or the Q variable) picks:
+#   mode=shot&case=field|sdf|emit|emit2d|interp  particles stepped a known number of times, then one picture, "a", to
+#                                               window.__shots, or SHOTDIR.
+#   mode=count&case=plain|field|sdf|emit|interp  the same systems stepping every frame, for the WebGL call counts.
+#   mode=bench&case=...&n=...                    render times with `n` of them, printed as BENCH {...}.
+#   mode=frames&case=...                         a picture of every other frame as the particles move, for the look videos.
+extends Node
+
+var query := {}
+var mode := "shot"
+var case_name := "field"
+var n := 1
+var frame := 0
+var nodes: Array = []
+var bench_frames := 0
+var bench_cpu := 0.0
+var bench_gpu := 0.0
+var bench_start := 0
+var emitted := 0
+
+const STILL := """
+shader_type particles;
+
+void start() {
+	float i = float(INDEX);
+	vec3 at = vec3((mod(i, 25.0) - 12.0) * 0.2, (floor(i / 25.0) - 3.5) * 0.3, 0.0);
+	TRANSFORM = mat4(1.0);
+	TRANSFORM[3].xyz = at;
+	VELOCITY = vec3(0.0);
+	COLOR = vec4(fract(vec3(i * 0.6180340, i * 0.2317 + 0.3, i * 0.1370 + 0.6)), 1.0);
+}
+
+void process() {
+	VELOCITY += ATTRACTOR_FORCE * DELTA;
+}
+"""
+
+const FALL := """
+shader_type particles;
+
+void start() {
+	float i = float(INDEX);
+	TRANSFORM = mat4(1.0);
+	TRANSFORM[3].xyz = vec3((mod(i, 40.0) - 19.5) * 0.12, 0.6 + floor(i / 40.0) * 0.22, 0.0);
+	VELOCITY = vec3(0.0, -0.8, 0.0);
+	COLOR = vec4(fract(vec3(i * 0.6180340, i * 0.2317 + 0.3, i * 0.1370 + 0.6)), 1.0);
+}
+
+void process() {
+	if (COLLIDED) {
+		TRANSFORM[3].xyz += COLLISION_NORMAL * COLLISION_DEPTH;
+		VELOCITY = vec3(0.0);
+	} else {
+		VELOCITY.y -= 0.4 * DELTA;
+		VELOCITY += ATTRACTOR_FORCE * DELTA;
+	}
+}
+"""
+
+const ASKED := """
+shader_type particles;
+
+void start() {
+	if (RESTART_POSITION) {
+		TRANSFORM[3].xyz = vec3(0.0, -1.6, 0.0);
+	}
+	if (RESTART_COLOR) {
+		COLOR = vec4(0.2, 0.3, 1.0, 1.0);
+	}
+	if (RESTART_VELOCITY) {
+		VELOCITY = vec3(0.0);
+	}
+}
+
+void process() {
+}
+"""
+
+const ASKED_2D := """
+shader_type particles;
+
+void start() {
+	if (RESTART_POSITION) {
+		TRANSFORM[3].xy = vec2(0.0, 150.0);
+	}
+	if (RESTART_COLOR) {
+		COLOR = vec4(0.2, 0.3, 1.0, 1.0);
+	}
+	if (RESTART_VELOCITY) {
+		VELOCITY = vec3(0.0);
+	}
+}
+
+void process() {
+}
+"""
+
+const TRAIL := """
+shader_type particles;
+
+void start() {
+	TRANSFORM = mat4(1.0);
+	TRANSFORM[3].xyz = EMISSION_TRANSFORM[3].xyz + vec3(0.0, float(INDEX % 10u) * 0.12 - 0.5, 0.0);
+	VELOCITY = vec3(0.0);
+	COLOR = vec4(fract(vec3(float(INDEX) * 0.6180340, float(INDEX) * 0.2317 + 0.3, 0.8)), 1.0);
+}
+
+void process() {
+}
+"""
+
+
+func _ready() -> void:
+	var search := str(JavaScriptBridge.eval("location.search")) if OS.has_feature("web") else OS.get_environment("Q")
+	for part in search.trim_prefix("?").split("&", false):
+		query[part.get_slice("=", 0)] = part.get_slice("=", 1)
+	mode = query.get("mode", mode)
+	case_name = query.get("case", case_name)
+	n = int(query.get("n", str(n)))
+	if mode == "bench" and not OS.has_feature("web"):
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		Engine.max_fps = 0
+		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 4.5
+	camera.position = Vector3(0, 0, 8)
+	add_child(camera)
+	camera.current = true
+	for i in n:
+		_build(case_name, i)
+	if mode == "shot":
+		_shoot()
+	elif mode == "frames":
+		_record()
+
+
+func _mesh(size: float) -> QuadMesh:
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.vertex_color_use_as_albedo = true
+	material.vertex_color_is_srgb = true
+	var mesh := QuadMesh.new()
+	mesh.size = Vector2(size, size)
+	mesh.material = material
+	return mesh
+
+
+func _particles(code: String, count: int, size: float) -> GPUParticles3D:
+	var shader := Shader.new()
+	shader.code = code
+	var process := ShaderMaterial.new()
+	process.shader = shader
+	var node := GPUParticles3D.new()
+	node.process_material = process
+	node.draw_pass_1 = _mesh(size)
+	node.amount = count
+	node.lifetime = 20.0
+	node.use_fixed_seed = true
+	node.seed = 7
+	node.interpolate = false
+	node.visibility_aabb = AABB(Vector3(-10, -10, -10), Vector3(20, 20, 20))
+	node.fixed_fps = 10
+	add_child(node)
+	nodes.push_back(node)
+	return node
+
+
+# A volume of `side` cubed texels, `value` given each texel's centre in -1..1.
+func _volume(side: int, format: int, value: Callable) -> ImageTexture3D:
+	var images: Array[Image] = []
+	for z in side:
+		var image := Image.create_empty(side, side, false, format)
+		for y in side:
+			for x in side:
+				var at := (Vector3(x, y, z) + Vector3(0.5, 0.5, 0.5)) / side * 2.0 - Vector3.ONE
+				image.set_pixel(x, y, value.call(at))
+		images.push_back(image)
+	var texture := ImageTexture3D.new()
+	texture.create(format, side, side, side, false, images)
+	return texture
+
+
+func _vortex(size: Vector3, at: Vector3, strength: float) -> void:
+	var field := GPUParticlesAttractorVectorField3D.new()
+	field.size = size
+	field.position = at
+	field.strength = strength
+	field.texture = _volume(16, Image.FORMAT_RGB8, func(p: Vector3) -> Color:
+		# The shader reads `1 - 2 * texel` and pulls against it.
+		var force := Vector3(-p.y, p.x, 0.0)
+		return Color(0.5 - force.x * 0.5, 0.5 - force.y * 0.5, 0.5))
+	add_child(field)
+
+
+func _sdf(at: Vector3, box: bool) -> void:
+	var collider := GPUParticlesCollisionSDF3D.new()
+	collider.size = Vector3(2, 2, 2)
+	collider.position = at
+	collider.texture = _volume(32, Image.FORMAT_RF, func(p: Vector3) -> Color:
+		var d := p.length() - 0.7
+		if box:
+			# A box turned an eighth, so that only an SDF can describe it here.
+			var q := p.rotated(Vector3(0, 0, 1), PI / 4.0).abs() - Vector3(0.5, 0.5, 0.5)
+			d = q.max(Vector3.ZERO).length() + minf(maxf(q.x, maxf(q.y, q.z)), 0.0)
+		return Color(d, 0, 0))
+	add_child(collider)
+
+
+func _build(kind: String, index: int) -> void:
+	var offset := Vector3((index % 10) * 0.001, (index / 10) * 0.001, 0.0)
+	match kind:
+		"plain", "field":
+			var node := _particles(STILL, 200, 0.12)
+			node.position = offset
+			node.explosiveness = 1.0
+			if kind == "field" and index == 0:
+				_vortex(Vector3(5, 3, 2), Vector3.ZERO, 0.6)
+		"sdf":
+			var node := _particles(FALL, 200, 0.09)
+			node.position = offset
+			node.explosiveness = 1.0
+			node.collision_base_size = 0.05
+			if index == 0:
+				_sdf(Vector3(-1.2, -0.7, 0), false)
+				_sdf(Vector3(1.2, -0.7, 0), true)
+				_vortex(Vector3(1.6, 1.0, 1.0), Vector3(0, 0.6, 0), 0.8)
+		"emit":
+			var node := _particles(ASKED, 100, 0.13)
+			node.position = offset
+			node.emitting = false
+		"emit2d":
+			var shader := Shader.new()
+			shader.code = ASKED_2D
+			var process := ShaderMaterial.new()
+			process.shader = shader
+			var node := GPUParticles2D.new()
+			node.process_material = process
+			var image := Image.create_empty(12, 12, false, Image.FORMAT_RGBA8)
+			image.fill(Color.WHITE)
+			node.texture = ImageTexture.create_from_image(image)
+			node.amount = 100
+			node.lifetime = 20.0
+			node.interpolate = false
+			node.visibility_rect = Rect2(-320, -180, 640, 360)
+			node.position = Vector2(320, 180)
+			node.fixed_fps = 10
+			node.emitting = false
+			add_child(node)
+			nodes.push_back(node)
+		"interp":
+			# 197 so that no particle's phase falls on a step's edge, where the GPU's rounding decides which step it is in.
+			var node := _particles(TRAIL, 197, 0.08)
+			node.lifetime = 2.0
+			node.fract_delta = true
+			node.interpolate_emission = true
+			node.position = Vector3(-2.4, offset.y, 0)
+
+
+# Request `i` of the emit case: a grid, some leaving position, colour or velocity to the shader, some scaled.
+func _emit(node: GPUParticles3D, i: int) -> void:
+	var flags := GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_VELOCITY | GPUParticles3D.EMIT_FLAG_COLOR
+	var at := Transform3D(Basis(), Vector3((i % 12 - 5.5) * 0.3, 1.6 - (i / 12) * 0.28, 0.0))
+	if i % 13 == 5:
+		flags &= ~GPUParticles3D.EMIT_FLAG_COLOR
+	if i % 29 == 7:
+		flags &= ~GPUParticles3D.EMIT_FLAG_POSITION
+	if i % 7 == 3:
+		flags |= GPUParticles3D.EMIT_FLAG_ROTATION_SCALE
+		at.basis = Basis(Vector3(0, 0, 1), 0.6).scaled(Vector3(1.4, 0.6, 1.0))
+	var color := Color.from_hsv(fmod(i * 0.618034, 1.0), 0.8, 1.0)
+	node.emit_particle(at, Vector3(0.3, 0.0, 0.0), color, Color(0, 0, 0, 0), flags)
+
+
+func _emit_2d(node: GPUParticles2D, i: int) -> void:
+	var at := Transform2D(0.0, Vector2(320 + (i % 12 - 5.5) * 44.0, 30 + (i / 12) * 30.0))
+	var color := Color.from_hsv(fmod(i * 0.618034, 1.0), 0.8, 1.0)
+	node.emit_particle(at, Vector2.ZERO, color, Color(0, 0, 0, 0),
+			GPUParticles2D.EMIT_FLAG_POSITION | GPUParticles2D.EMIT_FLAG_COLOR)
+
+
+func _wait(frames: int) -> void:
+	for i in frames:
+		await get_tree().process_frame
+
+
+func _picture(name: String) -> void:
+	var image := get_viewport().get_texture().get_image()
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("(window.__shots ||= {})['%s'] = '%s'" % [name, Marshalls.raw_to_base64(image.save_png_to_buffer())])
+	else:
+		image.save_png(OS.get_environment("SHOTDIR").path_join("%s_%s.png" % [case_name, name]))
+
+
+func _finish() -> void:
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.__ready = true")
+	else:
+		get_tree().quit()
+
+
+func _shoot() -> void:
+	for node in nodes:
+		# GPUParticles2D gives no way to step its particles without turning emitting on: they run on time, so nothing moves.
+		node.speed_scale = 1.0 if node is GPUParticles2D else 0.0
+	await _wait(5)
+	match case_name:
+		"field", "sdf":
+			# Started again now that the attractors and colliders are paired with it, then stepped all at once.
+			for node in nodes:
+				node.preprocess = 2.0 if case_name == "field" else 3.0
+				node.restart(true)
+				node.speed_scale = 0.0
+		"emit", "emit2d":
+			# Every renderer past the system's first step: Forward+ takes one on a cleared system even at speed 0.
+			if case_name == "emit":
+				RenderingServer.particles_request_process_time(nodes[0].get_base(), 0.1)
+				await _wait(3)
+			# Two batches: more than the particles left the second time, so 100 of the 120 are made.
+			for batch in 2:
+				for i in 60:
+					if case_name == "emit":
+						_emit(nodes[0], batch * 60 + i)
+					else:
+						_emit_2d(nodes[0], batch * 60 + i)
+				await _wait(3)
+				if case_name == "emit2d":
+					# Steps on time: long enough for one between the batches.
+					await get_tree().create_timer(0.4).timeout
+					continue
+				# Not the node's request_particles_process(), which turns emitting on and so drops what was asked for.
+				RenderingServer.particles_request_process_time(nodes[0].get_base(), 0.3)
+				await _wait(3)
+		"interp":
+			# Restarted and stepped in one frame: Forward+ would otherwise step a cleared system once by itself.
+			nodes[0].restart(true)
+			nodes[0].request_particles_process(0.1)
+			await _wait(3)
+			for i in 9:
+				nodes[0].position.x += 0.5
+				await _wait(2)
+				nodes[0].request_particles_process(0.1)
+				await _wait(2)
+	await _wait(10)
+	await RenderingServer.frame_post_draw
+	_picture("a")
+	_finish()
+
+
+func _record() -> void:
+	for node in nodes:
+		if node is GPUParticles3D:
+			node.fixed_fps = 30
+	await _wait(5)
+	if case_name == "field" or case_name == "sdf":
+		for node in nodes:
+			node.restart(true)
+	for i in 100:
+		if case_name == "emit" or case_name == "emit2d":
+			for k in 2:
+				var next := (i * 2 + k) % 120
+				if case_name == "emit":
+					_emit(nodes[0], next)
+				else:
+					_emit_2d(nodes[0], next)
+		elif case_name == "interp":
+			nodes[0].position.x = sin(i * 0.12) * 2.4
+		# The same pace on every renderer.
+		await get_tree().create_timer(0.066).timeout
+		await RenderingServer.frame_post_draw
+		_picture("%03d" % i)
+	_finish()
+
+
+func _process(_delta: float) -> void:
+	if mode == "shot" or mode == "frames":
+		return
+	frame += 1
+	# Steady work, the same every frame.
+	if frame > 5:
+		for node in nodes:
+			if case_name == "emit":
+				for k in 4:
+					_emit(node, emitted % 100)
+					emitted += 1
+			elif case_name == "interp":
+				node.position.x = sin(frame * 0.05) * 2.4
+	if mode == "count" and frame == 30 and OS.has_feature("web"):
+		JavaScriptBridge.eval("window.__ready = true")
+	if mode == "bench":
+		if OS.has_feature("web"):
+			if frame == 60:
+				JavaScriptBridge.eval("window.__ready = true")
+		elif frame > 60:
+			if bench_frames == 0:
+				bench_start = Time.get_ticks_usec()
+			var rid := get_viewport().get_viewport_rid()
+			bench_cpu += RenderingServer.viewport_get_measured_render_time_cpu(rid) + RenderingServer.get_frame_setup_time_cpu()
+			bench_gpu += RenderingServer.viewport_get_measured_render_time_gpu(rid)
+			bench_frames += 1
+			if bench_frames == 600:
+				print("BENCH ", JSON.stringify({"cpu": bench_cpu / 600, "gpu": bench_gpu / 600,
+						"frame": (Time.get_ticks_usec() - bench_start) / 599000.0, "adapter": RenderingServer.get_video_adapter_name()}))
+				get_tree().quit()

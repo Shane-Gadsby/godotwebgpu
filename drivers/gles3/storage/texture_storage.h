@@ -271,7 +271,7 @@ struct Texture {
 		GLenum pmin = GL_NEAREST;
 		GLenum pmag = GL_NEAREST;
 		GLfloat anisotropy = 1.0f;
-		if (!_get_filter_params(p_filter, pmin, pmag, anisotropy)) {
+		if (!_get_filter_params(p_filter, mipmaps > 1, pmin, pmag, anisotropy)) {
 			return;
 		}
 		glTexParameteri(target, GL_TEXTURE_MIN_FILTER, pmin);
@@ -316,10 +316,34 @@ struct Texture {
 				state_claimed = true;
 			}
 			if (is_proxy || _without_mipmaps(p_filter) != _without_mipmaps(state_filter) || p_repeat != state_repeat) {
-				sampler = _get_sampler(_without_mipmaps(p_filter), p_repeat);
+				sampler = gl_get_sampler(_without_mipmaps(p_filter), p_repeat, mipmaps > 1);
 			}
 		}
 		GLSamplers::set(GLSamplers::state.active_unit, sampler);
+	}
+
+	// A sampler object for a filter and repeat, made on first use.
+	static GLuint gl_get_sampler(RSE::CanvasItemTextureFilter p_filter, RSE::CanvasItemTextureRepeat p_repeat, bool p_use_mipmaps) {
+		GLenum pmin = GL_NEAREST;
+		GLenum pmag = GL_NEAREST;
+		GLenum prep = GL_CLAMP_TO_EDGE;
+		GLfloat anisotropy = 1.0f;
+		if (!_get_filter_params(p_filter, p_use_mipmaps, pmin, pmag, anisotropy) || !_get_repeat_param(p_repeat, prep)) {
+			return 0;
+		}
+		GLuint &sampler = GLSamplers::state.objects[p_filter][p_repeat][p_use_mipmaps ? 1 : 0];
+		if (sampler == 0) {
+			glGenSamplers(1, &sampler);
+			glSamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER, pmin);
+			glSamplerParameteri(sampler, GL_TEXTURE_MAG_FILTER, pmag);
+			glSamplerParameteri(sampler, GL_TEXTURE_WRAP_S, prep);
+			glSamplerParameteri(sampler, GL_TEXTURE_WRAP_T, prep);
+			glSamplerParameteri(sampler, GL_TEXTURE_WRAP_R, prep);
+			if (Config::get_singleton()->support_anisotropic_filter) {
+				glSamplerParameterf(sampler, _GL_TEXTURE_MAX_ANISOTROPY_EXT, anisotropy);
+			}
+		}
+		return sampler;
 	}
 
 private:
@@ -340,9 +364,8 @@ private:
 		return p_filter;
 	}
 
-	bool _get_filter_params(RSE::CanvasItemTextureFilter p_filter, GLenum &r_min, GLenum &r_mag, GLfloat &r_anisotropy) const {
+	static bool _get_filter_params(RSE::CanvasItemTextureFilter p_filter, bool p_use_mipmaps, GLenum &r_min, GLenum &r_mag, GLfloat &r_anisotropy) {
 		const Config *config = Config::get_singleton();
-		bool use_mipmaps = mipmaps > 1;
 		r_anisotropy = 1.0f;
 		switch (p_filter) {
 			case RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST: {
@@ -357,7 +380,7 @@ private:
 				[[fallthrough]];
 			case RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS: {
 				r_mag = GL_NEAREST;
-				r_min = !use_mipmaps ? GL_NEAREST : (config->use_nearest_mip_filter ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST_MIPMAP_LINEAR);
+				r_min = !p_use_mipmaps ? GL_NEAREST : (config->use_nearest_mip_filter ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST_MIPMAP_LINEAR);
 			} break;
 			case RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC: {
 				r_anisotropy = config->anisotropic_level;
@@ -365,7 +388,7 @@ private:
 				[[fallthrough]];
 			case RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS: {
 				r_mag = GL_LINEAR;
-				r_min = !use_mipmaps ? GL_LINEAR : (config->use_nearest_mip_filter ? GL_LINEAR_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR);
+				r_min = !p_use_mipmaps ? GL_LINEAR : (config->use_nearest_mip_filter ? GL_LINEAR_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR);
 			} break;
 			default: {
 				return false;
@@ -390,29 +413,6 @@ private:
 			} break;
 		}
 		return true;
-	}
-
-	GLuint _get_sampler(RSE::CanvasItemTextureFilter p_filter, RSE::CanvasItemTextureRepeat p_repeat) const {
-		GLenum pmin = GL_NEAREST;
-		GLenum pmag = GL_NEAREST;
-		GLenum prep = GL_CLAMP_TO_EDGE;
-		GLfloat anisotropy = 1.0f;
-		if (!_get_filter_params(p_filter, pmin, pmag, anisotropy) || !_get_repeat_param(p_repeat, prep)) {
-			return 0;
-		}
-		GLuint &sampler = GLSamplers::state.objects[p_filter][p_repeat][mipmaps > 1 ? 1 : 0];
-		if (sampler == 0) {
-			glGenSamplers(1, &sampler);
-			glSamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER, pmin);
-			glSamplerParameteri(sampler, GL_TEXTURE_MAG_FILTER, pmag);
-			glSamplerParameteri(sampler, GL_TEXTURE_WRAP_S, prep);
-			glSamplerParameteri(sampler, GL_TEXTURE_WRAP_T, prep);
-			glSamplerParameteri(sampler, GL_TEXTURE_WRAP_R, prep);
-			if (Config::get_singleton()->support_anisotropic_filter) {
-				glSamplerParameterf(sampler, _GL_TEXTURE_MAX_ANISOTROPY_EXT, anisotropy);
-			}
-		}
-		return sampler;
 	}
 };
 
@@ -556,6 +556,8 @@ private:
 		struct Texture {
 			int users;
 			Rect2 uv_rect;
+			// Omni light projectors among the users: the atlas then holds the panorama as a dual paraboloid.
+			int panorama_to_dp_users = 0;
 		};
 
 		struct SortItem {
@@ -591,12 +593,13 @@ private:
 	struct DecalIDAllocator {
 		LocalVector<bool> allocations;
 		LocalVector<uint8_t> map;
-		LocalVector<uint64_t> last_pass;
+		LocalVector<uint64_t> view_stamp; // The last view whose buffer held the decal.
 	} decal_id_allocator;
+	uint64_t decal_view_stamp = 0; // One per update_decal_buffer() call.
 
 	int32_t allocate_decal_id();
 	void free_decal_id(int32_t p_id);
-	void map_decal_id(int32_t p_id, uint32_t p_index, uint64_t p_last_pass);
+	void map_decal_id(int32_t p_id, uint32_t p_index);
 
 	mutable RID_Owner<DecalInstance> decal_instance_owner;
 
@@ -930,8 +933,9 @@ public:
 		di->cull_mask = p_cull_mask;
 	}
 
-	_FORCE_INLINE_ uint64_t get_decal_last_pass(int32_t p_decal_id) {
-		return decal_id_allocator.last_pass[p_decal_id];
+	// Whether the last update_decal_buffer() put the decal in the buffer, at get_decal_map().
+	_FORCE_INLINE_ bool is_decal_in_view(int32_t p_decal_id) const {
+		return decal_id_allocator.view_stamp[p_decal_id] == decal_view_stamp;
 	}
 
 	_FORCE_INLINE_ uint8_t get_decal_map(int32_t p_decal_id) {
@@ -967,6 +971,9 @@ public:
 	virtual bool render_target_get_transparent(RID p_render_target) const override;
 	virtual void render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen) override;
 	virtual bool render_target_get_direct_to_screen(RID p_render_target) const override;
+	// A direct-to-screen target is the window itself, so it must be drawn the way up the screen shows it, not upside down as
+	// a texture is. If it is, returns true, with the target's lower left corner in the window.
+	bool render_target_get_screen_upright(RID p_render_target, Point2i &r_origin) const;
 	virtual bool render_target_was_used(RID p_render_target) const override;
 	void render_target_clear_used(RID p_render_target);
 	virtual void render_target_set_msaa(RID p_render_target, RSE::ViewportMSAA p_msaa) override;

@@ -39,6 +39,11 @@ MaterialStorage *MaterialStorage::singleton = nullptr;
 MaterialStorage::MaterialStorage() {
 	singleton = this;
 	ShaderCompiler::DefaultIdentifierActions actions;
+	// The compiler looks up a sampler for every built-in texture a shader hands to a function (see the canvas renderers). Nothing is
+	// built from the code here, so the names are never used, but a missing one logs an error.
+	for (const char *texture : { "TEXTURE", "NORMAL_TEXTURE", "SPECULAR_SHININESS_TEXTURE", "EMISSION_TEXTURE" }) {
+		actions.custom_samplers[texture] = "texture_sampler";
+	}
 	dummy_compiler.initialize(actions);
 }
 

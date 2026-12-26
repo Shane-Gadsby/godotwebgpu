@@ -27,7 +27,7 @@ check() { # <probes> <mode> <places in the atlas> <most bytes the probes may add
 	printf '[rendering]\n\nreflections/reflection_atlas/reflection_count=%d\ngl_compatibility/reflection_probes/faces_per_frame=%d\n' \
 		"$places" "$faces" >"$tmp/project/override.cfg"
 	echo "== $probes probes, $mode, $faces faces a frame"
-	timeout 180 "${run[@]}" "$bin" --path "$tmp/project" --rendering-method gl_compatibility --rendering-driver opengl3 \
+	timeout 180 "${run[@]}" "$bin" --path "$tmp/project" --rendering-method gl_compatibility --rendering-driver opengl3 --audio-driver Dummy \
 		-- "$probes" "$mode" "$out/${probes}_${mode}_$faces.png" >"$log" 2>&1 || status=1
 	grep -E "^RATLAS|OpenGL API" "$log" || true
 	grep -q "^RATLAS done, 0 failed" "$log" || status=1

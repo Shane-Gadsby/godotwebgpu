@@ -9,6 +9,7 @@
 import { serve, arg, flag, sleep } from '../gl_perf/gl_lib.mjs';
 import { launchChrome, launchFirefox } from '../lib/launch.mjs';
 import { decodePng } from '../screenshot_comparison/png.mjs';
+import { PROBES, RECT, checkProbes, compare } from './checks.mjs';
 
 const which = arg('browser', 'chrome');
 const { server, url } = await serve(arg('dir'));
@@ -61,13 +62,16 @@ const PICTURES = {
 	disable: [[160, 180, RED], [480, 180, GREEN], [15, 15, BLUE]],
 	lowproc: [[160, 180, RED], [480, 180, GREEN], [15, 15, BLUE]],
 	offscreen: [[160, 180, RED], [480, 180, GREEN], [15, 15, BLUE]],
-	// Direct to screen is not flipped for the screen in Compatibility (nothing presents it outside the web), so no top-left
-	// probe here: only that the picture shows at all.
-	direct2d: [[160, 180, RED], [480, 180, GREEN]],
-	// The near red box covers the middle, the far green one shows beside it.
-	direct3d: [[320, 180, RED], [270, 180, GREEN]],
+	// Each direct mode is compared with the ordinary one before it, which draws the same scene.
+	normal2d: PROBES.direct2d,
+	direct2d: PROBES.direct2d,
+	normal3d: PROBES.direct3d,
+	direct3d: PROBES.direct3d,
+	normalrect: PROBES.directrect,
+	directrect: PROBES.directrect,
 };
 
+const shots = {};
 for (const [mode, probes] of Object.entries(PICTURES)) {
 	const page = await browser.newPage({ viewport: { width: 640, height: 360 }, deviceScaleFactor: 1 });
 	const errors = [];
@@ -112,10 +116,10 @@ for (const [mode, probes] of Object.entries(PICTURES)) {
 		await sleep(100);
 	}
 	const shot = decodePng(await page.screenshot());
-	for (const [x, y, want] of probes) {
-		const i = (y * shot.width + x) * 4;
-		const got = [shot.data[i], shot.data[i + 1], shot.data[i + 2]];
-		check(got.every((v, k) => Math.abs(v - want[k]) < 40), `${mode}: pixel ${x},${y} is ${got} (want ${want})`);
+	shots[mode] = shot;
+	checkProbes(check, mode, shot, probes);
+	if (mode.startsWith('direct')) {
+		compare(check, `${mode} against ${mode.replace('direct', 'normal')}`, shot, shots[mode.replace('direct', 'normal')], mode === 'directrect' ? RECT : null);
 	}
 	check(errors.length === 0, `${mode}: no console errors ${errors.slice(0, 3).join(' | ')}`);
 	await page.close();
