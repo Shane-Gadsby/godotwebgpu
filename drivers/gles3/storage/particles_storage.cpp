@@ -1543,7 +1543,7 @@ void ParticlesStorage::update_particles() {
 		}
 
 #ifndef WEB_ENABLED
-		// Before this update writes: keep what was last drawn from, to sort a frame from now.
+		// Before this update writes: keep the newest positions, to sort by them a frame from now.
 		if (particles->draw_order == RSE::PARTICLES_DRAW_ORDER_VIEW_DEPTH && particles->mode == RSE::PARTICLES_MODE_3D && particles->instance_buffer != 0) {
 			_particles_copy_history(particles);
 		}

@@ -242,6 +242,7 @@ private:
 		bool sort_buffer_filled = false;
 		bool history_read = false; // `sort_positions` already holds what is in `sort_buffer`.
 #endif // !WEB_ENABLED
+
 		// View depth order. The positions are a frame or more old: on the web see `PositionReadback`.
 		LocalVector<float> sort_positions; // The newest that arrived, three a particle.
 		uint64_t sort_positions_version = 0;
