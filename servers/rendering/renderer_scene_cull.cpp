@@ -4821,6 +4821,8 @@ bool RendererSceneCull::free(RID p_rid) {
 }
 
 TypedArray<Image> RendererSceneCull::bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) {
+	// A material that no frame has drawn yet still waits for its uniforms and textures to be uploaded.
+	update_dirty_instances();
 	return scene_render->bake_render_uv2(p_base, p_material_overrides, p_image_size);
 }
 
