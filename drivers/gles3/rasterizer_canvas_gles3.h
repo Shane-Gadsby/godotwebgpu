@@ -86,6 +86,8 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 		BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED = (1 << 9),
 		BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED = (1 << 10),
 		BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED = (1 << 11), // CanvasTexture.emission_texture (board task 542).
+		BATCH_FLAGS_TEXTURE_SRGB = (1 << 12), // Its texels are sRGB-encoded colors: HDR 2D decodes them.
+		BATCH_FLAGS_EMISSION_SRGB = (1 << 13),
 	};
 
 	enum {
@@ -425,6 +427,7 @@ public:
 		uint32_t tiled_items = 0; // Recorded this canvas_render_items(), for --verbose.
 		CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
 		CanvasLighting2D::LightGrid light_grid; // the positional lights of this canvas_render_items(), for light selection
+		bool linear_colors = false; // The render target being drawn blends in linear light (HDR 2D).
 		bool gi_warned = false; // 2D global illumination needs float color buffers (board task 919): warned once without them
 
 		// 2D global illumination (board task 919). While the capture of the items with a gi_mode is being drawn: the pass
@@ -465,6 +468,11 @@ public:
 		RSE::CanvasItemTextureFilter default_filter = RSE::CANVAS_ITEM_TEXTURE_FILTER_DEFAULT;
 		RSE::CanvasItemTextureRepeat default_repeat = RSE::CANVAS_ITEM_TEXTURE_REPEAT_DEFAULT;
 	} state;
+
+	// A color as the current render target takes it: HDR 2D blends in linear light.
+	_FORCE_INLINE_ Color _canvas_color(const Color &p_color) const {
+		return state.linear_colors ? p_color.srgb_to_linear() : p_color;
+	}
 
 	LocalVector<Item *> items; // The items gathered for `_render_items()`; grows up to `MAX_RENDER_ITEMS`.
 	_FORCE_INLINE_ void _gather_item(Item *p_item, int &r_count) {

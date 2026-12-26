@@ -37,6 +37,7 @@
 #include "core/templates/paged_array.h"
 #include "core/templates/rb_map.h"
 #include "core/templates/rid_owner.h"
+#include "drivers/gles3/effects/scratch_buffers.h"
 #include "drivers/gles3/shaders/canvas_sdf.glsl.gen.h"
 #include "drivers/gles3/storage/config.h"
 #include "servers/rendering/rendering_server_enums.h"
@@ -478,6 +479,12 @@ struct RenderTarget {
 	Size2i velocity_target_size;
 
 	bool hdr = false; // For Compatibility this effects both 2D and 3D rendering!
+	// HDR 2D (board task 920): a float target that 2D draws into in linear light, as the RenderingDevice renderers do.
+	bool linear_capable = false;
+	// What the colour texture holds now. 3D writes sRGB-encoded colour and leaves it so: it is converted only when 2D
+	// draws over it, so a viewport with only 3D in it costs what it did.
+	bool holds_linear = false;
+	Ref<ScratchBuffers> convert_buffers;
 	GLuint color_internal_format = GL_RGBA8;
 	GLuint color_format = GL_RGBA;
 	GLuint color_type = GL_UNSIGNED_BYTE;
@@ -983,6 +990,12 @@ public:
 	virtual void render_target_do_msaa_resolve(RID p_render_target) override {}
 	virtual void render_target_set_use_hdr(RID p_render_target, bool p_use_hdr_2d) override;
 	virtual bool render_target_is_using_hdr(RID p_render_target) const override;
+	// Converts the colour texture to linear light or to sRGB encoding, if the target blends 2D in linear light and holds the other.
+	void render_target_set_color_linear(RID p_render_target, bool p_linear);
+	// How many render targets blend 2D in linear light: while there are none, nothing needs to ask about a texture.
+	uint32_t linear_render_target_count = 0;
+	// Whether a texture's texels are sRGB-encoded colors: what Forward+ has an sRGB format for.
+	static bool texture_holds_srgb(const Texture &p_texture);
 	virtual void render_target_set_use_debanding(RID p_render_target, bool p_use_debanding) override {}
 	virtual bool render_target_is_using_debanding(RID p_render_target) const override { return false; }
 

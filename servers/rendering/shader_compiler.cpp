@@ -317,6 +317,9 @@ String ShaderCompiler::_source_color_flag(const SL::Node *p_sampler) const {
 	} else {
 		return "false";
 	}
+	if (const String *builtin = actions.source_color_builtins.getptr(name)) {
+		return *builtin;
+	}
 	if (shader->uniforms.has(name)) {
 		const SL::ShaderNode::Uniform &u = shader->uniforms[name];
 		if (u.use_color && u.texture_order >= 0 && u.texture_order < 32) {

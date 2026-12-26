@@ -20,6 +20,7 @@ USE_CAMERA_LUT = false
 USE_COLOR_GRADING = false
 USE_CAMERA_EFFECTS = false
 USE_LIGHT_SHAFTS = false
+USE_AUTO_EXPOSURE = false
 USE_FXAA = false
 USE_DEBANDING = false
 SOURCE_FINISHED = false
@@ -120,6 +121,11 @@ vec3 camera_lens_encode(vec3 p_linear) {
 
 #ifdef USE_UPSCALE_SHARPEN
 #include "upscale_sharpen_inc.glsl"
+#endif
+
+#ifdef USE_AUTO_EXPOSURE
+uniform highp sampler2D source_luminance; // texunit:3
+uniform float auto_exposure_scale;
 #endif
 
 #ifdef USE_GLOW
@@ -282,6 +288,13 @@ void main() {
 	color.rgb = mix(pow((color.rgb + 0.055) / 1.055, vec3(2.4)), color.rgb / 12.92, lessThan(color.rgb, vec3(0.04045)));
 #endif
 
+	// Auto exposure (GLES3::AutoExposure), before the glow, which was made from the frame exposed the same way.
+	float auto_exposure_gain = 1.0;
+#ifdef USE_AUTO_EXPOSURE
+	auto_exposure_gain = auto_exposure_scale / max(texelFetch(source_luminance, ivec2(0), 0).r, 0.000001);
+	color.rgb *= auto_exposure_gain;
+#endif
+
 #ifdef USE_GLOW
 	// Glow blends as in the other renderers, in linear light (soft light after tonemapping).
 	vec3 glow = get_glow_color(lens_uv, uv_interp);
@@ -300,7 +313,7 @@ void main() {
 
 #ifdef USE_LIGHT_SHAFTS
 	// Scattered sunlight, in scene-linear light like the frame here; in the air in front of everything.
-	color.rgb += textureLod(light_shafts_color, lens_uv, 0.0).rgb * light_shafts_scale;
+	color.rgb += textureLod(light_shafts_color, lens_uv, 0.0).rgb * light_shafts_scale * auto_exposure_gain;
 #endif
 
 #ifdef USE_CAMERA_EFFECTS
@@ -310,9 +323,9 @@ void main() {
 	}
 #endif
 
-	// Grain, in scene-referred light before the tone curve. Compatibility has no auto exposure.
+	// Grain, in scene-referred light before the tone curve.
 	if (grain != 0u) {
-		color.rgb = apply_camera_grain(color.rgb, gl_FragCoord.xy, grain, 1.0, uint(view));
+		color.rgb = apply_camera_grain(color.rgb, gl_FragCoord.xy, grain, auto_exposure_gain, uint(view));
 	}
 
 #ifdef USE_CAMERA_LUT

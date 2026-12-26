@@ -1779,6 +1779,11 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	}
 #endif
 
+	// An HDR 2D viewport reads back as linear light, as in the other renderers, also with only 3D in it.
+	if (texture->render_target && texture->render_target->linear_capable) {
+		const_cast<TextureStorage *>(this)->render_target_set_color_linear(texture->render_target->self, true);
+	}
+
 	Ref<Image> image;
 #ifdef GL_API_ENABLED
 	if (RasterizerUtilGLES3::is_gles_over_gl()) {
@@ -3744,6 +3749,13 @@ void TextureStorage::_update_render_target_color(RenderTarget *rt) {
 	glClearColor(0, 0, 0, 0);
 	glClear(GL_COLOR_BUFFER_BIT);
 	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+
+	// An override (XR) is the headset's texture, sRGB encoded, and a layered target is XR's: neither blends in linear light.
+	rt->linear_capable = hdr_float && rt->overridden.color.is_null() && rt->view_count == 1;
+	rt->holds_linear = rt->linear_capable; // Black is black in both.
+	if (rt->linear_capable) {
+		linear_render_target_count++;
+	}
 }
 
 void TextureStorage::_update_render_target_velocity(RenderTarget *rt) {
@@ -3876,6 +3888,13 @@ void TextureStorage::_clear_render_target(RenderTarget *rt) {
 	// there is nothing else to clear when DIRECT_TO_SCREEN is used
 	if (rt->direct_to_screen) {
 		return;
+	}
+
+	if (rt->linear_capable) {
+		linear_render_target_count--;
+		rt->linear_capable = false;
+		rt->holds_linear = false;
+		rt->convert_buffers.unref();
 	}
 
 	for (KeyValue<uint32_t, GLuint> &E : rt->overridden.velocity_fbo_cache) {
@@ -4372,9 +4391,72 @@ void TextureStorage::render_target_do_clear_request(RID p_render_target) {
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
 
-	glClearBufferfv(GL_COLOR, 0, rt->clear_color.as_float4_buffer());
+	const Color clear_color = rt->linear_capable ? rt->clear_color.srgb_to_linear() : rt->clear_color;
+	glClearBufferfv(GL_COLOR, 0, clear_color.as_float4_buffer());
+	rt->holds_linear = rt->linear_capable;
 	rt->clear_requested = false;
 	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+}
+
+void TextureStorage::render_target_set_color_linear(RID p_render_target, bool p_linear) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL(rt);
+	if (!rt->linear_capable || rt->holds_linear == p_linear || rt->fbo == 0) {
+		return;
+	}
+	rt->holds_linear = p_linear;
+
+	// A pass can't read the texture it draws into, so it goes by way of a copy.
+	if (rt->convert_buffers.is_null() || !rt->convert_buffers->matches("HDR 2D conversion", rt->size, rt->color_internal_format)) {
+		rt->convert_buffers = ScratchBuffers::acquire("HDR 2D conversion", 1, rt->size, rt->color_internal_format, rt->color_format, rt->color_type, rt->color_format_size);
+		ERR_FAIL_COND(rt->convert_buffers.is_null());
+	}
+	glDisable(GL_SCISSOR_TEST); // It clips a blit too.
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, rt->fbo);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rt->convert_buffers->fbos[0]);
+	glBlitFramebuffer(0, 0, rt->size.x, rt->size.y, 0, 0, rt->size.x, rt->size.y, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
+
+	glViewport(0, 0, rt->size.x, rt->size.y);
+	glDisable(GL_BLEND);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_CULL_FACE);
+	glDisable(GL_STENCIL_TEST);
+	glDepthMask(GL_FALSE);
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, rt->convert_buffers->textures[0]);
+	CopyEffects::get_singleton()->copy_to_rect(Rect2(0, 0, 1, 1), !p_linear, p_linear);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glDepthMask(GL_TRUE);
+	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+}
+
+bool TextureStorage::texture_holds_srgb(const Texture &p_texture) {
+	if (p_texture.render_target) {
+		// A viewport: an HDR one with 2D in it holds linear light.
+		return !p_texture.render_target->holds_linear;
+	}
+	switch (p_texture.format) {
+		case Image::FORMAT_RGB8:
+		case Image::FORMAT_RGBA8:
+		case Image::FORMAT_DXT1:
+		case Image::FORMAT_DXT3:
+		case Image::FORMAT_DXT5:
+		case Image::FORMAT_DXT5_RA_AS_RG:
+		case Image::FORMAT_BPTC_RGBA:
+		case Image::FORMAT_ETC:
+		case Image::FORMAT_ETC2_RGB8:
+		case Image::FORMAT_ETC2_RGBA8:
+		case Image::FORMAT_ETC2_RGB8A1:
+		case Image::FORMAT_ETC2_RA_AS_RG:
+		case Image::FORMAT_ASTC_4x4:
+		case Image::FORMAT_ASTC_6x6:
+		case Image::FORMAT_ASTC_8x8:
+			return true;
+		default:
+			return false;
+	}
 }
 
 GLuint TextureStorage::render_target_get_fbo(RID p_render_target) const {
