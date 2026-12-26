@@ -11,6 +11,7 @@ USE_NINEPATCH = false
 USE_PRIMITIVE = false
 USE_ATTRIBUTES = false
 USE_POLYGON_UNIFORMS = false
+USE_INSTANCE_TEXTURE = false
 USE_INSTANCING = false
 USE_AMBIENT_OCCLUSION = false
 USE_CONTACT_SHADOWS = false
@@ -54,6 +55,24 @@ uniform highp uvec4 polygon_data_u[2];
 #define attrib_D vec4(0.0) // The ninepatch margins.
 #define attrib_G polygon_data_u[0]
 #define attrib_H polygon_data_u[1]
+#elif defined(USE_INSTANCE_TEXTURE)
+// Prototype (task 945): the `InstanceData` of every instance in a texture, 8 texels each, so that a batch of rects says
+// where its instances start with one uniform instead of 8 attribute pointers. `main()` reads them.
+uniform highp usampler2D instance_data_texture; //texunit:-10
+uniform highp int instance_data_start;
+
+highp vec4 attrib_A;
+highp vec4 attrib_B;
+highp vec4 attrib_C;
+highp vec4 attrib_D;
+highp vec4 attrib_E;
+#ifdef USE_PRIMITIVE
+highp uvec4 attrib_F;
+#else
+highp vec4 attrib_F;
+#endif
+highp uvec4 attrib_G;
+highp uvec4 attrib_H;
 #else
 layout(location = 8) in highp vec4 attrib_A;
 layout(location = 9) in highp vec4 attrib_B;
@@ -146,6 +165,24 @@ out vec2 pixel_size_interp;
 #GLOBALS
 
 void main() {
+#ifdef USE_INSTANCE_TEXTURE
+	// 2048 texels to a row, which 8 divides, so an instance is on one row.
+	int texel = (gl_InstanceID + instance_data_start) * 8;
+	ivec2 at = ivec2(texel & 2047, texel >> 11);
+	attrib_A = uintBitsToFloat(texelFetch(instance_data_texture, at, 0));
+	attrib_B = uintBitsToFloat(texelFetch(instance_data_texture, at + ivec2(1, 0), 0));
+	attrib_C = uintBitsToFloat(texelFetch(instance_data_texture, at + ivec2(2, 0), 0));
+	attrib_D = uintBitsToFloat(texelFetch(instance_data_texture, at + ivec2(3, 0), 0));
+	attrib_E = uintBitsToFloat(texelFetch(instance_data_texture, at + ivec2(4, 0), 0));
+#ifdef USE_PRIMITIVE
+	attrib_F = texelFetch(instance_data_texture, at + ivec2(5, 0), 0);
+#else
+	attrib_F = uintBitsToFloat(texelFetch(instance_data_texture, at + ivec2(5, 0), 0));
+#endif
+	attrib_G = texelFetch(instance_data_texture, at + ivec2(6, 0), 0);
+	attrib_H = texelFetch(instance_data_texture, at + ivec2(7, 0), 0);
+#endif // USE_INSTANCE_TEXTURE
+
 	varying_A = vec4(read_draw_data_world_x, read_draw_data_world_y);
 	varying_B = read_draw_data_color_texture_pixel_size;
 #ifndef USE_PRIMITIVE
