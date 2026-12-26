@@ -101,6 +101,11 @@ webgpu_tests/gl_fog/run.sh
 # the Compatibility renderer as in Forward+, at two exposures and with ACES (board task 887). Run after a change to the
 # sky, radiance or probe code of drivers/gles3. Needs a Vulkan card; ~40 s. OUT=<dir> keeps the pictures, MOBILE=1:
 webgpu_tests/gl_radiance/run.sh
+# Which two reflection probes light an object in the Compatibility renderer and how they blend, as in Forward+, with 1
+# to 4 probes around it; that a probe takes the atlas slot of one out of view; and that a capture is spread over frames
+# (board task 892). Run after a change to the probe code of drivers/gles3 or the probe steps of renderer_scene_cull.cpp.
+# Needs a Vulkan card; ~1 min. OUT=<dir> keeps the pictures, MOBILE=1:
+webgpu_tests/gl_reflection_probes/run.sh
 # Rough reflections are blurred alike in the Compatibility renderer and in Forward+: metal spheres of roughness 0 to 1
 # under a checkered sky, at radiance sizes 32 to 512, from the sky and from a reflection probe, with 8 and with 2
 # roughness_layers (board task 889). Run after a change to the radiance filtering or lookups of drivers/gles3. Needs a
@@ -111,6 +116,12 @@ webgpu_tests/gl_roughness/run.sh
 # very bright skies against Forward+ (board task 871). Run after a change to the sky or ambient code of drivers/gles3.
 # Needs a Vulkan card; ~40 s. OUT=<dir> keeps the pictures, MOBILE=1:
 webgpu_tests/gl_sky_ambient/run.sh
+
+# The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
+# places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
+# rendering of drivers/gles3. ~30 s. OUT=<dir> keeps the pictures. run_web.mjs does the same in a WebGL 2 export, also
+# with the RGBA16F fallback (--template <web zip>).
+webgpu_tests/gl_reflection_atlas/run.sh
 
 # The HTML/CSS language server (--html-language-server) over stdio by a scripted LSP client: every method, bad input, the
 # lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:
@@ -174,6 +185,12 @@ webgpu_tests/gl_samplers/run.sh
 # holds with MSAA and glow (~1 min under Xvfb; after a change to drivers/gles3's ssao.glsl, SSAO effect or scene.glsl's ambient light; a second
 # argument forward_plus prints the same numbers to compare). count.mjs counts its passes and texels in a WebGL 2 export that takes ?mode=:
 webgpu_tests/gl_ssao/run.sh
+
+# Camera noise reduction and sharpening in the Compatibility renderer (task 897): against the square kernels worked out
+# on the CPU, in all three render target formats (~1 min under Xvfb; after a change to camera_finish*.glsl or its pass;
+# OUT=<dir> keeps the pictures, METHOD=forward_plus draws them with Vulkan, REF=<dir> compares). count.mjs counts its
+# fetches per pixel and copies in a WebGL 2 export of ./web:
+webgpu_tests/gl_camera_finish/run.sh
 
 # Compatibility draws runs of one mesh as one instanced draw (task 842): each case with a shared mesh and with a copy per instance, pictures
 # equal and draw calls showing which merge (~20 s under Xvfb; after a change to drivers/gles3's draw loop or its scene shader):

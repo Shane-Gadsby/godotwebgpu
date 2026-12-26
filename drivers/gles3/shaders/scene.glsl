@@ -1161,7 +1161,6 @@ uniform bool refprobe1_use_box_project;
 uniform highp vec3 refprobe1_box_extents;
 uniform vec3 refprobe1_box_offset;
 uniform highp mat4 refprobe1_local_matrix;
-uniform bool refprobe1_exterior;
 uniform float refprobe1_intensity;
 uniform float refprobe1_blend_distance;
 uniform int refprobe1_ambient_mode;
@@ -1175,7 +1174,6 @@ uniform bool refprobe2_use_box_project;
 uniform highp vec3 refprobe2_box_extents;
 uniform vec3 refprobe2_box_offset;
 uniform highp mat4 refprobe2_local_matrix;
-uniform bool refprobe2_exterior;
 uniform float refprobe2_intensity;
 uniform float refprobe2_blend_distance;
 uniform int refprobe2_ambient_mode;
@@ -2171,15 +2169,15 @@ vec4 fog_process(vec3 vertex) {
 #define REFLECTION_AMBIENT_ENVIRONMENT 1
 #define REFLECTION_AMBIENT_COLOR 2
 
+// Accumulates one probe front to back, as Forward+ and Mobile do: what the probes before it left uncovered is
+// all it may fill, and a covered pixel reads nothing more.
 void reflection_process(samplerCube reflection_map,
-		vec3 normal, vec3 vertex,
+		vec3 ref_vec, vec3 normal, vec3 vertex,
 		mat4 local_matrix,
 		bool use_box_project, vec3 box_extents, vec3 box_offset,
-		bool exterior, float intensity, float blend_distance, int ref_ambient_mode, vec4 ref_ambient_color,
-		float roughness, vec3 ambient, vec3 skybox,
+		float intensity, float blend_distance, int ref_ambient_mode, vec4 ref_ambient_color,
+		float roughness,
 		inout highp vec4 reflection_accum, inout highp vec4 ambient_accum) {
-	vec4 reflection;
-
 	vec3 local_pos = (local_matrix * vec4(vertex, 1.0)).xyz;
 
 	if (any(greaterThan(abs(local_pos), box_extents))) { //out of the reflection box
@@ -2196,56 +2194,44 @@ void reflection_process(samplerCube reflection_map,
 		blend = pow(blend_axes.x * blend_axes.y * blend_axes.z, 2.0);
 	}
 
-	//reflect and make local
-	vec3 ref_normal = normalize(reflect(vertex, normal));
-	ref_normal = (local_matrix * vec4(ref_normal, 0.0)).xyz;
+	if (intensity > 0.0 && reflection_accum.a < 1.0) {
+		//make local
+		vec3 ref_normal = (local_matrix * vec4(ref_vec, 0.0)).xyz;
 
-	if (use_box_project) { //box project
+		if (use_box_project) { //box project
 
-		vec3 nrdir = normalize(ref_normal);
-		vec3 rbmax = (box_extents - local_pos) / nrdir;
-		vec3 rbmin = (-box_extents - local_pos) / nrdir;
+			vec3 nrdir = normalize(ref_normal);
+			vec3 rbmax = (box_extents - local_pos) / nrdir;
+			vec3 rbmin = (-box_extents - local_pos) / nrdir;
 
-		vec3 rbminmax = mix(rbmin, rbmax, vec3(greaterThan(nrdir, vec3(0.0, 0.0, 0.0))));
+			vec3 rbminmax = mix(rbmin, rbmax, vec3(greaterThan(nrdir, vec3(0.0, 0.0, 0.0))));
 
-		float fa = min(min(rbminmax.x, rbminmax.y), rbminmax.z);
-		vec3 posonbox = local_pos + nrdir * fa;
-		ref_normal = posonbox - box_offset.xyz;
+			float fa = min(min(rbminmax.x, rbminmax.y), rbminmax.z);
+			vec3 posonbox = local_pos + nrdir * fa;
+			ref_normal = posonbox - box_offset.xyz;
+		}
+
+		vec4 reflection;
+		reflection.rgb = radiance_decode(textureLod(reflection_map, ref_normal, sqrt(roughness) * PROBE_ROUGHNESS_MAX_LOD).rgb);
+		reflection.a = max(0.0, blend - reflection_accum.a) * intensity;
+		reflection.rgb *= reflection.a;
+		reflection_accum += reflection;
 	}
-
-	reflection.rgb = radiance_decode(textureLod(reflection_map, ref_normal, sqrt(roughness) * PROBE_ROUGHNESS_MAX_LOD).rgb);
-
-	if (exterior) {
-		reflection.rgb = mix(skybox, reflection.rgb, blend);
-	}
-	reflection.a = blend * intensity;
-	reflection.rgb *= reflection.a;
-	reflection_accum += reflection;
 
 #ifndef USE_LIGHTMAP
-	if (ref_ambient_mode == REFLECTION_AMBIENT_ENVIRONMENT) {
-		vec4 ambient_out;
-		vec3 amb_normal = (local_matrix * vec4(normal, 0.0)).xyz;
-
-		ambient_out.rgb = radiance_decode(textureLod(reflection_map, amb_normal, PROBE_ROUGHNESS_MAX_LOD).rgb);
-		if (exterior) {
-			ambient_out.rgb = mix(ambient, ambient_out.rgb, blend);
-		}
-
-		ambient_out.a = blend * intensity;
-		ambient_out.rgb *= ambient_out.a;
-		ambient_accum += ambient_out;
-	} else if (ref_ambient_mode == REFLECTION_AMBIENT_COLOR) {
-		vec4 ambient_out;
-		ambient_out.rgb = ref_ambient_color.rgb;
-		if (exterior) {
-			ambient_out.rgb = mix(ambient, ambient_out.rgb, blend);
-		}
-
-		ambient_out.a = blend * intensity;
-		ambient_out.rgb *= ambient_out.a;
-		ambient_accum += ambient_out;
+	if (ambient_accum.a >= 1.0 || ref_ambient_mode == REFLECTION_AMBIENT_DISABLED) {
+		return;
 	}
+	vec4 ambient_out;
+	if (ref_ambient_mode == REFLECTION_AMBIENT_ENVIRONMENT) {
+		vec3 amb_normal = (local_matrix * vec4(normal, 0.0)).xyz;
+		ambient_out.rgb = radiance_decode(textureLod(reflection_map, amb_normal, PROBE_ROUGHNESS_MAX_LOD).rgb);
+	} else {
+		ambient_out.rgb = ref_ambient_color.rgb;
+	}
+	ambient_out.a = max(0.0, blend - ambient_accum.a) * intensity;
+	ambient_out.rgb *= ambient_out.a;
+	ambient_accum += ambient_out;
 #endif // USE_LIGHTMAP
 }
 
@@ -2768,22 +2754,26 @@ void main() {
 	{
 		vec4 reflection_accum = vec4(0.0);
 
-		reflection_process(refprobe1_texture, indirect_normal, vertex_interp, refprobe1_local_matrix,
+		vec3 probe_ref_vec = reflect(-view, indirect_normal);
+		probe_ref_vec = normalize(mix(probe_ref_vec, indirect_normal, roughness * roughness * roughness * roughness));
+
+		reflection_process(refprobe1_texture, probe_ref_vec, indirect_normal, vertex_interp, refprobe1_local_matrix,
 				refprobe1_use_box_project, refprobe1_box_extents, refprobe1_box_offset,
-				refprobe1_exterior, refprobe1_intensity, refprobe1_blend_distance, refprobe1_ambient_mode, refprobe1_ambient_color,
-				roughness, ambient_light, specular_light, reflection_accum, ambient_accum);
+				refprobe1_intensity, refprobe1_blend_distance, refprobe1_ambient_mode, refprobe1_ambient_color,
+				roughness, reflection_accum, ambient_accum);
 
 #ifdef SECOND_REFLECTION_PROBE
 
-		reflection_process(refprobe2_texture, indirect_normal, vertex_interp, refprobe2_local_matrix,
+		reflection_process(refprobe2_texture, probe_ref_vec, indirect_normal, vertex_interp, refprobe2_local_matrix,
 				refprobe2_use_box_project, refprobe2_box_extents, refprobe2_box_offset,
-				refprobe2_exterior, refprobe2_intensity, refprobe2_blend_distance, refprobe2_ambient_mode, refprobe2_ambient_color,
-				roughness, ambient_light, specular_light, reflection_accum, ambient_accum);
+				refprobe2_intensity, refprobe2_blend_distance, refprobe2_ambient_mode, refprobe2_ambient_color,
+				roughness, reflection_accum, ambient_accum);
 
 #endif // SECOND_REFLECTION_PROBE
 
 		if (reflection_accum.a > 0.0) {
-			specular_light = mix(specular_light, reflection_accum.rgb / reflection_accum.a, reflection_accum.a);
+			// What the probes leave uncovered is the sky's.
+			specular_light = reflection_accum.rgb + specular_light * max(0.0, 1.0 - reflection_accum.a);
 		}
 	}
 #endif // DISABLE_REFLECTION_PROBE
@@ -2815,13 +2805,13 @@ void main() {
 			ambient_light = mix(ambient_light, cubemap_ambient * scene_data_block.data.ambient_light_color_energy.a, scene_data_block.data.ambient_color_sky_mix);
 		}
 #endif // USE_RADIANCE_MAP
+	}
 
 #ifndef DISABLE_REFLECTION_PROBE
-		if (ambient_accum.a > 0.0) {
-			ambient_light = mix(ambient_light, (ambient_accum.rgb / ambient_accum.a) * scene_data_block.data.ambient_light_color_energy.a, ambient_accum.a);
-		}
-#endif // DISABLE_REFLECTION_PROBE
+	if (ambient_accum.a > 0.0) {
+		ambient_light = ambient_accum.rgb + ambient_light * max(0.0, 1.0 - ambient_accum.a);
 	}
+#endif // DISABLE_REFLECTION_PROBE
 #endif // !USE_LIGHTMAP && !USE_LIGHTMAP_CAPTURE
 
 #if defined(CUSTOM_IRRADIANCE_USED)
