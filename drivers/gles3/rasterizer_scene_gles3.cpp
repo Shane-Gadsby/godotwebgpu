@@ -4443,6 +4443,14 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 	const bool internal_depth_read = rt_depth_read || shafts_enabled;
 	const bool resolve_depth = fbo_int != 0 ? internal_depth_read : rt_depth_read;
 
+	// A tile-based GPU stores the depth of a pass when it ends. Say now, while the 3D pass is still the last one, that
+	// nobody reads it, unless someone was just found above. The same framebuffer may get 2D drawn into it afterwards.
+	const GLuint fbo_3d = fbo_msaa_3d != 0 ? fbo_msaa_3d : (fbo_int != 0 ? fbo_int : fbo_rt);
+	if (!resolve_depth && fbo_3d != GLES3::TextureStorage::system_fbo) {
+		glBindFramebuffer(GL_FRAMEBUFFER, fbo_3d);
+		RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT);
+	}
+
 	if (view_count == 1) {
 		// Resolve if needed.
 		if (fbo_msaa_3d != 0 && msaa3d_needs_resolve) {
@@ -4455,7 +4463,13 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 			} else {
 				glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_rt);
 			}
+			if (fbo_int != 0 || fbo_rt != GLES3::TextureStorage::system_fbo) {
+				// The blit writes every pixel, so there is nothing to load first.
+				RasterizerUtilGLES3::invalidate_framebuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
+			}
 			glBlitFramebuffer(0, 0, internal_size.x, internal_size.y, 0, 0, internal_size.x, internal_size.y, GL_COLOR_BUFFER_BIT | (resolve_depth ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
+			// The multisample buffers have been read for the last time.
+			RasterizerUtilGLES3::invalidate_framebuffer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, resolve_depth ? GL_DEPTH_STENCIL_ATTACHMENT : 0);
 		}
 
 		// Rendered to intermediate buffer, must copy to our render target
@@ -4533,6 +4547,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 					glFramebufferTextureLayer(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, write_depth, 0, v);
 				}
 				glBlitFramebuffer(0, 0, internal_size.x, internal_size.y, 0, 0, internal_size.x, internal_size.y, GL_COLOR_BUFFER_BIT | (resolve_depth ? GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT : 0), GL_NEAREST);
+				RasterizerUtilGLES3::invalidate_framebuffer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, resolve_depth ? GL_DEPTH_STENCIL_ATTACHMENT : 0);
 			}
 		}
 

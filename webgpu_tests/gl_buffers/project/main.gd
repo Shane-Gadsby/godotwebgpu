@@ -26,6 +26,9 @@ func _ready() -> void:
 			shown.scale = Vector2(0.5, 0.5)
 			add_child(shown)
 		return
+	if mode == "shadows2d":
+		_shadows_2d()
+		return
 	if mode == "views3d_finish":
 		# Two viewports of different size that share the camera finish pass.
 		var sizes: Array[Vector2i] = [Vector2i(320, 180), Vector2i(256, 144)]
@@ -57,6 +60,34 @@ func _ready() -> void:
 		var attributes := CameraAttributesPractical.new()
 		attributes.sharpening_enabled = true
 		camera.attributes = attributes
+
+
+# A point and a directional light, each with a shadow, on one occluder.
+func _shadows_2d() -> void:
+	_rect(self, Rect2(0, 0, 640, 360), Color(0.5, 0.5, 0.5))
+	var light := PointLight2D.new()
+	var gradient := GradientTexture2D.new()
+	gradient.width = 512
+	gradient.height = 512
+	gradient.fill = GradientTexture2D.FILL_RADIAL
+	gradient.fill_from = Vector2(0.5, 0.5)
+	gradient.fill_to = Vector2(1.0, 0.5)
+	gradient.gradient = Gradient.new()
+	gradient.gradient.colors = PackedColorArray([Color.WHITE, Color.BLACK])
+	light.texture = gradient
+	light.position = Vector2(200, 180)
+	light.shadow_enabled = true
+	add_child(light)
+	var sun_2d := DirectionalLight2D.new()
+	sun_2d.rotation_degrees = 45
+	sun_2d.energy = 0.5
+	sun_2d.shadow_enabled = true
+	add_child(sun_2d)
+	var occluder := LightOccluder2D.new()
+	occluder.occluder = OccluderPolygon2D.new()
+	occluder.occluder.polygon = PackedVector2Array([Vector2(-30, -30), Vector2(30, -30), Vector2(30, 30), Vector2(-30, 30)])
+	occluder.position = Vector2(320, 180)
+	add_child(occluder)
 
 
 func _sub_viewport(size: Vector2i) -> SubViewport:

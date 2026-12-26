@@ -799,7 +799,10 @@ bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*
 # What a WebGL 2 export allocates and copies (task 880): a render target gets a depth buffer only when 3D is drawn straight into it, depth is
 # resolved and copied only for a reader (screen/depth textures, SSAO, light shafts, XR), and glow, light shafts and camera finish buffers go
 # when the effect is off (two viewports of different size rebuild nothing). Counts from the page's GL context; real-GPU Chrome, hidden display
-# (~1 min). Run after any change to the Compatibility render targets, render buffers or post chain; --shots <dir> saves the pictures:
+# (~1 min). Run after any change to the Compatibility render targets, render buffers or post chain; --shots <dir> saves the pictures.
+# Also what is told unread with glInvalidateFramebuffer (task 834): nothing on desktop; with an Android user agent, the calls a frame and what
+# each covers, and each scene again with whatever was invalidated cleared to garbage, as a phone's GPU may leave it, which must not change the
+# picture (--mutate proves that check can fail):
 webgpu_tests/gl_buffers/run.sh <webgl template zip> <work dir> [editor]
 
 # Skinned meshes on the Compatibility renderer (task 876): each skinned pose (4 and 8 weights, normal maps with mirrored tangents, no tangents, blend shapes, 2D) equals the

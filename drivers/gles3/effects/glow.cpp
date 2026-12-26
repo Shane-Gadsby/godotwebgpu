@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/config.h"
 #include "drivers/gles3/storage/texture_storage.h"
 
@@ -86,6 +87,8 @@ Glow::~Glow() {
 
 void Glow::_draw_pass(const Level &p_level, GLuint p_source) {
 	glBindFramebuffer(GL_FRAMEBUFFER, p_level.fbo);
+	// Each glow pass writes its whole level, so there is nothing to load first.
+	RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 	glViewport(0, 0, p_level.size.x, p_level.size.y);
 	glBindTexture(GL_TEXTURE_2D, p_source);
 	glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -136,6 +139,7 @@ Glow::Result Glow::process_glow(GLuint p_source_color, Size2i p_size, const Glow
 		GLOW_UNIFORM(LUMINANCE_MULTIPLIER, MODE_FILTER, specialization, luminance_multiplier);
 		GLOW_UNIFORM(GLOW_LUMINANCE_CAP, MODE_FILTER, specialization, glow_hdr_luminance_cap);
 		glBindFramebuffer(GL_FRAMEBUFFER, levels[0].fbo);
+		RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 		glViewport(0, 0, levels[0].size.x, levels[0].size.y);
 		glBindTexture(p_use_multiview ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D, p_source_color);
 		glDrawArrays(GL_TRIANGLES, 0, 3);
