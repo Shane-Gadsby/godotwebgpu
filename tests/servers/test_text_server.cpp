@@ -1015,6 +1015,118 @@ TEST_SUITE("[TextServer]") {
 			}
 		}
 	}
+
+	TEST_CASE("[TextServer] Character and line breaks away from the start of a buffer") {
+		for (int i = 0; i < TextServerManager::get_singleton()->get_interface_count(); i++) {
+			Ref<TextServer> ts = TextServerManager::get_singleton()->get_interface(i);
+			CHECK_FALSE_MESSAGE(ts.is_null(), "Invalid TS interface.");
+
+			if (!ts->has_feature(TextServer::FEATURE_FONT_DYNAMIC) || !ts->has_feature(TextServer::FEATURE_SIMPLE_LAYOUT)) {
+				continue;
+			}
+
+			RID font1 = ts->create_font();
+			ts->font_set_data_ptr(font1, _font_Inter_Regular, _font_Inter_Regular_size);
+			ts->font_set_allow_system_fallback(font1, false);
+			Array font = { font1 };
+
+			// Every space, and only a space, may be broken after.
+			auto check_soft_breaks = [&](const RID &p_shaped, const String &p_text) {
+				ts->shaped_text_update_breaks(p_shaped);
+				const Vector2i range = ts->shaped_text_get_range(p_shaped);
+				const Glyph *glyphs = ts->shaped_text_get_glyphs(p_shaped);
+				const int glyph_count = ts->shaped_text_get_glyph_count(p_shaped);
+				int spaces = 0;
+				for (int j = 0; j < glyph_count; j++) {
+					if ((glyphs[j].flags & TextServer::GRAPHEME_IS_VIRTUAL) || glyphs[j].count == 0) {
+						continue;
+					}
+					const bool space = p_text[glyphs[j].start] == ' ';
+					const bool soft = glyphs[j].flags & TextServer::GRAPHEME_IS_BREAK_SOFT;
+					CHECK_MESSAGE(soft == space, vformat("%s: wrong break at %d (of %d to %d).", ts->get_name(), glyphs[j].start, range.x, range.y));
+					spaces += space;
+				}
+				CHECK(spaces > 0);
+			};
+
+			{
+				// A line cut from a paragraph and then copied keeps paragraph positions, but holds only its own text.
+				const String text = U"aa bbb cccc d eeeee ff ggg hhhh i jjjjj kk lll mmmm n ooooo pp ";
+				RID ctx = ts->create_shaped_text();
+				ts->shaped_text_add_string(ctx, text, font, 16);
+				RID line = ts->shaped_text_substr(ctx, 30, 25);
+				ts->shaped_text_set_spacing(line, TextServer::SPACING_GLYPH, 1);
+				check_soft_breaks(line, text);
+				ts->free_rid(line);
+
+				// The same, when its character breaks were read before the copy.
+				line = ts->shaped_text_substr(ctx, 30, 25);
+				CHECK(ts->shaped_text_get_character_breaks(line).size() == 25);
+				ts->shaped_text_set_spacing(line, TextServer::SPACING_GLYPH, 1);
+				CHECK(ts->shaped_text_get_glyph_count(line) == 25);
+				check_soft_breaks(line, text);
+				CHECK(ts->shaped_text_get_character_breaks(line).size() == 25);
+				ts->free_rid(line);
+				ts->free_rid(ctx);
+			}
+
+			{
+				// Nothing asked of a line cut may leave the paragraph's spans in it, as a later copy would add to them.
+				const String text = U"aa bbb cccc d eeeee ff ggg hhhh i jjjjj kk lll mmmm n ooooo pp ";
+				RID ctx = ts->create_shaped_text();
+				ts->shaped_text_add_string(ctx, text, font, 16);
+				ts->shaped_text_add_object(ctx, "key", Size2(10, 10));
+				for (int op = 0; op < 3; op++) {
+					RID line = ts->shaped_text_substr(ctx, 30, text.length() + 1 - 30);
+					if (op == 0) {
+						ts->shaped_text_overrun_trim_to_width(line, 100, TextServer::OVERRUN_TRIM);
+					} else if (op == 1) {
+						ts->shaped_text_fit_to_width(line, 10000, TextServer::JUSTIFICATION_NONE);
+					} else {
+						CHECK(ts->shaped_text_resize_object(line, "key", Size2(12, 12)));
+					}
+					ts->shaped_text_set_spacing(line, TextServer::SPACING_GLYPH, 1);
+					CHECK(ts->shaped_text_get_glyph_count(line) == text.length() + 1 - 30);
+					check_soft_breaks(line, text);
+					ts->free_rid(line);
+				}
+				ts->free_rid(ctx);
+			}
+
+			if (ts->has_feature(TextServer::FEATURE_BREAK_ITERATORS)) {
+				// Characters outside the BMP take two UTF-16 units, in the spans before and in the span being broken.
+				const String firsts[2] = { U"\U0001F600 \U0001F600 \U0001F600 \U0001F600 \U0001F600 \U0001F600 ", U"aaaa aaaa " };
+				const String second = U"aa \U0001F600 bbb cc dddd ";
+				for (const String &first : firsts) {
+					const String text = first + second;
+					RID ctx = ts->create_shaped_text();
+					ts->shaped_text_add_string(ctx, first, font, 16, Dictionary(), "en");
+					ts->shaped_text_add_string(ctx, second, font, 16, Dictionary(), "fr");
+
+					const PackedInt32Array chars = ts->shaped_text_get_character_breaks(ctx);
+					CHECK(chars.size() == text.length());
+					for (int j = 0; j < MIN(chars.size(), text.length()); j++) {
+						CHECK(chars[j] == j + 1);
+					}
+					check_soft_breaks(ctx, text);
+
+					// A copied line cut, cut again.
+					const int from = 4;
+					RID line = ts->shaped_text_substr(ctx, from, text.length() - from);
+					ts->shaped_text_set_spacing(line, TextServer::SPACING_GLYPH, 1);
+					check_soft_breaks(line, text);
+					RID again = ts->shaped_text_substr(line, from + 4, text.length() - from - 4);
+					CHECK(ts->shaped_text_get_glyph_count(again) > 0);
+					check_soft_breaks(again, text);
+					ts->free_rid(again);
+					ts->free_rid(line);
+					ts->free_rid(ctx);
+				}
+			}
+
+			ts->free_rid(font1);
+		}
+	}
 }
 
 } // namespace TestTextServer
