@@ -15,6 +15,9 @@ USERDATA6_USED = false
 FIELD_TEXTURES = false
 MANUAL_EMISSION = false
 INTERPOLATE_EMISSION = false
+SUB_EMITTER = false
+SUB_EMIT_PASS = false
+SUB_EMIT_CHILD = false
 
 #[vertex]
 
@@ -196,6 +199,12 @@ vec4 sample_field(uint p_index, vec3 p_uvw) {
 }
 #endif
 
+#define EMISSION_FLAG_HAS_POSITION uint(1)
+#define EMISSION_FLAG_HAS_ROTATION_SCALE uint(2)
+#define EMISSION_FLAG_HAS_VELOCITY uint(4)
+#define EMISSION_FLAG_HAS_COLOR uint(8)
+#define EMISSION_FLAG_HAS_CUSTOM uint(16)
+
 #ifdef MANUAL_EMISSION
 // What `emit_particle()` asked for: seven texels a request. Transform feedback has no atomics to hand them out with, so
 // request `k` of this step is offered to particle `emission_start + k`, which takes it if it is not active.
@@ -204,12 +213,6 @@ uniform uint emission_start;
 uniform uint emission_count;
 
 #define EMISSION_REQUEST_TEXELS 7
-#define EMISSION_FLAG_HAS_POSITION uint(1)
-#define EMISSION_FLAG_HAS_ROTATION_SCALE uint(2)
-#define EMISSION_FLAG_HAS_VELOCITY uint(4)
-#define EMISSION_FLAG_HAS_COLOR uint(8)
-#define EMISSION_FLAG_HAS_CUSTOM uint(16)
-
 vec4 emission_texel(uint p_request, int p_texel) {
 	int per_row = textureSize(emission_requests, 0).x / EMISSION_REQUEST_TEXELS;
 	int request = int(p_request);
@@ -219,6 +222,121 @@ vec4 emission_texel(uint p_request, int p_texel) {
 
 #ifdef INTERPOLATE_EMISSION
 uniform vec3 emission_motion;
+#endif
+
+#ifdef SUB_EMIT_CHILD
+// Spawned by a parent system's `emit_subparticle()`. There are no atomics to hand its requests out with, so two pyramids of
+// sums (see particles_pyramid.glsl) do it: the k-th free particle of this system takes the k-th request.
+// The parent's requests, one record a parent particle, laid out as a process buffer.
+uniform highp usampler2D sub_records;
+// Sums of the requests each parent particle made.
+uniform highp usampler2D sub_requests;
+// Sums of this system's free particles.
+uniform highp usampler2D sub_free;
+// The parent's amount.
+uniform uint sub_record_count;
+uniform uint sub_record_stride;
+uniform uint sub_record_per_row;
+
+#define SUB_MAX_LEVELS 12
+
+uint sub_sum(highp usampler2D p_pyramid, int p_row, uint p_index) {
+	uint width = uint(textureSize(p_pyramid, 0).x);
+	return texelFetch(p_pyramid, ivec2(int(p_index % width), p_row + int(p_index / width)), 0).r;
+}
+
+// The number of free particles before this one.
+uint sub_free_rank(uint p_index, uint p_count) {
+	uint width = uint(textureSize(sub_free, 0).x);
+	uint rank = 0u;
+	uint index = p_index;
+	uint size = p_count;
+	int row = 0;
+	for (int level = 0; level < SUB_MAX_LEVELS && size > 1u; level++) {
+		for (uint i = index & ~3u; i < index; i++) {
+			rank += sub_sum(sub_free, row, i);
+		}
+		row += int((size + width - 1u) / width);
+		size = (size + 3u) / 4u;
+		index /= 4u;
+	}
+	return rank;
+}
+
+// The parent particle that made request `p_request`, or `sub_record_count` if there were not that many.
+uint sub_find_request(uint p_request) {
+	uint width = uint(textureSize(sub_requests, 0).x);
+	int rows[SUB_MAX_LEVELS];
+	uint sizes[SUB_MAX_LEVELS];
+	int top = 0;
+	int row = 0;
+	uint size = sub_record_count;
+	for (int level = 0; level < SUB_MAX_LEVELS; level++) {
+		rows[level] = row;
+		sizes[level] = size;
+		top = level;
+		if (size <= 1u) {
+			break;
+		}
+		row += int((size + width - 1u) / width);
+		size = (size + 3u) / 4u;
+	}
+	uint left = p_request;
+	if (left >= sub_sum(sub_requests, rows[top], 0u)) {
+		return sub_record_count;
+	}
+	uint index = 0u;
+	for (int level = top - 1; level >= 0; level--) {
+		index *= 4u;
+		for (int i = 0; i < 3 && index + 1u < sizes[level]; i++) {
+			uint sum = sub_sum(sub_requests, rows[level], index);
+			if (left < sum) {
+				break;
+			}
+			left -= sum;
+			index++;
+		}
+	}
+	return index;
+}
+
+vec4 sub_record(uint p_index, int p_attribute) {
+	ivec2 at = ivec2(int((p_index % sub_record_per_row) * sub_record_stride) + p_attribute, int(p_index / sub_record_per_row));
+	return uintBitsToFloat(texelFetch(sub_records, at, 0));
+}
+#endif // SUB_EMIT_CHILD
+
+#ifdef SUB_EMIT_PASS
+// What this particle asked a sub-emitter for in this step. Written out instead of the particle: see the end of `main()`.
+// Every request of one step takes the first one's values (`ParticleProcessMaterial` only ever repeats them).
+uint sub_emit_count = 0u;
+uint sub_emit_flags = 0u;
+mat4 sub_emit_xform = mat4(1.0);
+vec3 sub_emit_velocity = vec3(0.0);
+vec4 sub_emit_color = vec4(0.0);
+vec4 sub_emit_custom = vec4(0.0);
+#endif // SUB_EMIT_PASS
+
+bool emit_subparticle(mat4 p_xform, vec3 p_velocity, vec4 p_color, vec4 p_custom, uint p_flags) {
+#ifdef SUB_EMIT_PASS
+	if (sub_emit_count == 0u) {
+		sub_emit_flags = p_flags & 31u;
+		sub_emit_xform = p_xform;
+		sub_emit_velocity = p_velocity;
+		sub_emit_color = p_color;
+		sub_emit_custom = p_custom;
+	}
+	sub_emit_count = min(sub_emit_count + 1u, 65536u);
+#endif // SUB_EMIT_PASS
+#ifdef SUB_EMITTER
+	return true;
+#else
+	return false;
+#endif
+}
+
+#if defined(MANUAL_EMISSION) || defined(SUB_EMIT_CHILD)
+#define TAKES_REQUESTS
 #endif
 
 uint hash(uint x) {
@@ -312,16 +430,50 @@ void main() {
 	}
 #endif
 	uint index = uint(gl_VertexID);
-#ifdef MANUAL_EMISSION
+#ifdef TAKES_REQUESTS
+	bool taken = false;
+	uint emit_flags = 0u;
+	mat4 asked = mat4(1.0);
+	vec3 asked_velocity = vec3(0.0);
+	vec4 asked_color = vec4(1.0);
+	vec4 asked_custom = vec4(0.0);
+#ifdef SUB_EMIT_CHILD
+	if (!bool(flags & PARTICLE_FLAG_ACTIVE)) {
+		// After a clear every particle is free, whatever the buffer holds.
+		uint rank = clear ? index : sub_free_rank(index, total_particles);
+		uint parent = sub_find_request(rank);
+		if (parent < sub_record_count) {
+			taken = true;
+			vec4 velocity_and_flags = sub_record(parent, 1);
+			emit_flags = uint(velocity_and_flags.w) % 32u;
+			asked_velocity = velocity_and_flags.xyz;
+			asked_color = sub_record(parent, 0);
+			asked_custom = sub_record(parent, 2);
+#ifdef MODE_3D
+			vec4 third = sub_record(parent, 5);
+#else
+			vec4 third = vec4(0.0, 0.0, 1.0, 0.0);
+#endif
+			asked = transpose(mat4(sub_record(parent, 3), sub_record(parent, 4), third, vec4(0.0, 0.0, 0.0, 1.0)));
+		}
+	}
+#else
 	// Offered from the last back, so that when too few particles are free the ones asked for last are made, as in Forward+.
 	uint offset = (index + total_particles - emission_start) % total_particles;
 	uint request = emission_count - uint(1) - offset;
 	if (!bool(flags & PARTICLE_FLAG_ACTIVE) && offset < emission_count) {
+		taken = true;
+		vec4 velocity_and_flags = emission_texel(request, 4);
+		emit_flags = uint(velocity_and_flags.w);
+		asked_velocity = velocity_and_flags.xyz;
+		asked = mat4(emission_texel(request, 0), emission_texel(request, 1), emission_texel(request, 2), emission_texel(request, 3));
+		asked_color = emission_texel(request, 5);
+		asked_custom = emission_texel(request, 6);
+	}
+#endif // SUB_EMIT_CHILD
+	if (taken) {
 		flags = PARTICLE_FLAG_ACTIVE | PARTICLE_FLAG_STARTED | (cycle << PARTICLE_FRAME_SHIFT);
 		restart = true;
-		vec4 velocity_and_flags = emission_texel(request, 4);
-		uint emit_flags = uint(velocity_and_flags.w);
-		mat4 asked = mat4(emission_texel(request, 0), emission_texel(request, 1), emission_texel(request, 2), emission_texel(request, 3));
 
 		if (bool(emit_flags & EMISSION_FLAG_HAS_POSITION)) {
 			xform[3] = asked[3];
@@ -340,19 +492,19 @@ void main() {
 			restart_rotation_scale = true;
 		}
 		if (bool(emit_flags & EMISSION_FLAG_HAS_VELOCITY)) {
-			out_velocity_flags.xyz = velocity_and_flags.xyz;
+			out_velocity_flags.xyz = asked_velocity;
 		} else {
 			out_velocity_flags.xyz = vec3(0.0);
 			restart_velocity = true;
 		}
 		if (bool(emit_flags & EMISSION_FLAG_HAS_COLOR)) {
-			out_color = emission_texel(request, 5);
+			out_color = asked_color;
 		} else {
 			out_color = vec4(1.0);
 			restart_color = true;
 		}
 		if (bool(emit_flags & EMISSION_FLAG_HAS_CUSTOM)) {
-			out_custom = emission_texel(request, 6);
+			out_custom = asked_custom;
 		} else {
 			out_custom = vec4(0.0);
 			restart_custom = true;
@@ -409,7 +561,7 @@ void main() {
 			restart_custom = true;
 		}
 	}
-#endif // MANUAL_EMISSION
+#endif // TAKES_REQUESTS
 
 	bool particle_active = bool(flags & PARTICLE_FLAG_ACTIVE);
 
@@ -649,6 +801,20 @@ void main() {
 	out_xform_3 = xform[2];
 #endif
 	out_velocity_flags.w = uintBitsToFloat(flags);
+
+#ifdef SUB_EMIT_PASS
+	// The request, where the particle's own color, velocity, custom and transform go: the same layout, so it is copied to a
+	// texture the same way. The count shares a component with the flags, as a number (they are small), not as bits.
+	mat4 rows = transpose(sub_emit_xform);
+	out_color = sub_emit_color;
+	out_velocity_flags = vec4(sub_emit_velocity, float(sub_emit_flags + 32u * sub_emit_count));
+	out_custom = sub_emit_custom;
+	out_xform_1 = rows[0];
+	out_xform_2 = rows[1];
+#ifdef MODE_3D
+	out_xform_3 = rows[2];
+#endif
+#endif // SUB_EMIT_PASS
 }
 
 /* clang-format off */
