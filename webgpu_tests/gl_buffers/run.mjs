@@ -2,10 +2,10 @@
 // drawn straight into it, depth is resolved and copied only for a reader, and an effect's buffers go when it is off.
 //
 //
-// And what it tells the GPU nobody reads (task 834, glInvalidateFramebuffer): the calls a frame and what each covers. A
-// desktop GPU ignores the hint, so a wrong one would show only on a phone. Each mode is therefore loaded a second time with
-// the wrapper clearing whatever is invalidated to garbage (magenta, depth that hides everything), as a tile-based GPU is
-// free to leave it, and the picture must not change.
+// And what it tells the GPU nobody reads (task 834, glInvalidateFramebuffer): only a phone or tablet is told, so a desktop
+// load must make no call. Each mode is loaded again with an Android user agent for the calls a frame and what each covers,
+// and once more with the wrapper clearing whatever is invalidated to garbage (magenta, depth that hides everything), as a
+// tile-based GPU is free to leave it: the picture must not change.
 //
 //   run.sh <webgl template zip> <work dir> [editor]      (exports ./project, then runs this under xvfb-run)
 //   node run.mjs --dir <site> [--counts-only] [--shots <dir>] [--only <mode>] [--mutate]
@@ -153,7 +153,7 @@ const init = ({ poison, mutate }) => {
 
 const RT = 640 * 360 * 4; // One full-size depth buffer.
 const SUB = 320 * 180 * 4;
-// depth: live depth bytes; depthBlits and texImages: per frame once steady. inval: invalidate calls a frame by what they cover.
+// depth: live depth bytes; depthBlits and texImages: per frame once steady. inval: invalidate calls a frame on a phone, by what they cover.
 const DS = 'depth_stencil';
 const RESOLVE = { 'draw color': 1, 'read color': 1 }; // Nothing to load into, then the multisample buffers are done with.
 const RESOLVE_D = { 'draw color': 1, 'read color+depth_stencil': 1 };
@@ -178,8 +178,10 @@ const MODES = {
 	views3d_finish: { texImages: 0, depth: SUB + 256 * 144 * 4, inval: { [DS]: 2, 'draw color': 2, color: 2 } },
 };
 
-async function load(mode, poison) {
-	const page = await browser.newPage({ viewport: { width: 640, height: 360 }, deviceScaleFactor: 1 });
+const PHONE = 'Mozilla/5.0 (Linux; Android 16; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36';
+
+async function load(mode, poison, phone = false) {
+	const page = await browser.newPage({ viewport: { width: 640, height: 360 }, deviceScaleFactor: 1, ...(phone ? { userAgent: PHONE } : {}) });
 	const errors = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	page.on('console', (m) => {
@@ -191,6 +193,12 @@ async function load(mode, poison) {
 	await page.goto(`${url}index.html?mode=${mode}`);
 	return { page, errors };
 }
+
+// The invalidate calls a frame between two samples. A frame may straddle either, so round to the nearest tenth and drop
+// what rounds to nothing.
+const perFrame = (a, b) => Object.fromEntries(Object.keys(b.inval).sort()
+		.map((k) => [k, Math.round((b.inval[k] - (a.inval[k] || 0)) / Math.max(b.frames - a.frames, 1) * 10) / 10])
+		.filter(([, n]) => n > 0));
 
 const failures = [];
 const check = (ok, what) => {
@@ -221,11 +229,7 @@ for (const [mode, want] of Object.entries(MODES)) {
 	if (flag('list')) {
 		console.log(`  depth buffers: ${b.alloc.list.join(', ')}`);
 	}
-	const r = { total: b.alloc.total, depth: b.alloc.depth, blits: per('blit'), depthBlits: per('depthBlit'), texImages: per('texImage') };
-	// A frame may straddle either sample, so round to the nearest tenth and drop what rounds to nothing.
-	r.inval = Object.fromEntries(Object.keys(b.inval).sort()
-			.map((k) => [k, Math.round((b.inval[k] - (a.inval[k] || 0)) / frames * 10) / 10])
-			.filter(([, n]) => n > 0));
+	const r = { inval: perFrame(a, b), total: b.alloc.total, depth: b.alloc.depth, blits: per('blit'), depthBlits: per('depthBlit'), texImages: per('texImage') };
 	results[mode] = r;
 	console.log(`${mode}: ${JSON.stringify(r)}`);
 	const png = await page.screenshot();
@@ -246,20 +250,33 @@ for (const [mode, want] of Object.entries(MODES)) {
 	}
 	check(errors.length === 0, `${mode}: no console errors ${errors.slice(0, 3).join(' | ')}`);
 	await page.close();
+	const phone = await load(mode, false, true);
+	await phone.page.waitForFunction(() => window.glState === 'ready', null, { timeout: 120000 });
+	await sleep(1500);
+	const sample = () => phone.page.evaluate(() => ({ frames: window.__frames, inval: { ...window.__inval }, invalErrors: window.__invalErrors }));
+	const c = await sample();
+	await sleep(2000);
+	const d = await sample();
+	r.phoneInval = perFrame(c, d);
+	console.log(`${mode} on a phone: ${JSON.stringify(r.phoneInval)}`);
 	if (!flag('counts-only')) {
 		const sorted = (o) => JSON.stringify(Object.fromEntries(Object.entries(o).sort()));
-		check(sorted(r.inval) === sorted(want.inval), `${mode}: invalidates ${sorted(r.inval)} a frame (want ${sorted(want.inval)})`);
-		check(b.invalErrors === 0, `${mode}: no GL error from an invalidation (${b.invalErrors})`);
-		const spoiled = await load(mode, true);
+		check(sorted(r.inval) === '{}', `${mode}: a desktop GPU is told nothing (${sorted(r.inval)})`);
+		check(sorted(r.phoneInval) === sorted(want.inval), `${mode}: invalidates ${sorted(r.phoneInval)} a frame (want ${sorted(want.inval)})`);
+		check(d.invalErrors === 0, `${mode}: no GL error from an invalidation (${d.invalErrors})`);
+		const kept = decodePng(await phone.page.screenshot());
+		const spoiled = await load(mode, true, true);
 		await spoiled.page.waitForFunction(() => window.glState === 'ready', null, { timeout: 120000 });
 		await sleep(1500);
 		const image = await spoiled.page.screenshot();
 		if (shots) {
 			writeFileSync(`${shots}/${mode}.spoiled.png`, image);
 		}
-		check(Buffer.compare(Buffer.from(decodePng(image).data), Buffer.from(pictures[mode].data)) === 0, `${mode}: same picture with everything invalidated spoiled`);
+		check(Buffer.compare(Buffer.from(decodePng(image).data), Buffer.from(kept.data)) === 0, `${mode}: same picture with everything invalidated spoiled`);
 		await spoiled.page.close();
 	}
+	check(phone.errors.length === 0, `${mode}: no console errors on a phone ${phone.errors.slice(0, 3).join(' | ')}`);
+	await phone.page.close();
 }
 if (shots) {
 	writeFileSync(`${shots}/results.json`, JSON.stringify(results, null, '\t'));

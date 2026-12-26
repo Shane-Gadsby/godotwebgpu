@@ -33,6 +33,7 @@
 #include <platform_gl.h>
 
 bool RasterizerUtilGLES3::gles_over_gl = true;
+bool RasterizerUtilGLES3::tile_based_gpu = false;
 
 void RasterizerUtilGLES3::clear_depth(float p_depth) {
 #ifdef GL_API_ENABLED
@@ -52,8 +53,11 @@ void RasterizerUtilGLES3::clear_stencil(int32_t p_stencil) {
 }
 
 void RasterizerUtilGLES3::invalidate_framebuffer(uint32_t p_target, uint32_t p_attachment, uint32_t p_second_attachment) {
+	if (!tile_based_gpu) {
+		return;
+	}
 #ifdef GLAD_ENABLED
-	if (!glInvalidateFramebuffer) { // glad loads it for OpenGL ES only, which is what tile-based GPUs run.
+	if (!glInvalidateFramebuffer) { // glad loads it for OpenGL ES only.
 		return;
 	}
 #endif // GLAD_ENABLED

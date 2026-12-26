@@ -37,6 +37,7 @@
 class RasterizerUtilGLES3 {
 private:
 	static bool gles_over_gl;
+	static bool tile_based_gpu;
 
 public:
 	static void set_gles_over_gl(bool p_gles_over_gl) {
@@ -46,11 +47,17 @@ public:
 		return gles_over_gl;
 	}
 
+	// Whether this is a phone or a tablet, whose GPU renders in tiles. invalidate_framebuffer() does nothing elsewhere.
+	static void set_tile_based_gpu(bool p_tile_based_gpu) {
+		tile_based_gpu = p_tile_based_gpu;
+	}
+
 	static void clear_depth(float p_depth);
 	static void clear_stencil(int32_t p_stencil);
 
-	// Tells the GPU that nobody will read these attachments of the framebuffer bound to p_target, so a tile-based GPU need
-	// not store them (after their last reader) or load them (before a pass that writes every pixel). Only a hint: desktop
-	// GPUs ignore it. Attachment enums are the ones for a framebuffer object, not for the default framebuffer.
+	// Tells a tile-based GPU that nobody will read these attachments of the framebuffer bound to p_target, so it need not
+	// store them (after their last reader) or load them (before a pass that writes every pixel). Skipped on other GPUs: they
+	// have no tiles to save, and the hint costs them time (up to 7% of a frame in Chrome on a GTX 1080).
+	// Attachment enums are the ones for a framebuffer object, not for the default framebuffer.
 	static void invalidate_framebuffer(uint32_t p_target, uint32_t p_attachment, uint32_t p_second_attachment = 0);
 };

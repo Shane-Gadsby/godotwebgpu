@@ -54,6 +54,13 @@ Config *Config::singleton = nullptr;
 Config::Config() {
 	singleton = this;
 
+	// Phones and tablets have tile-based GPUs, which are worth telling what nobody reads (RasterizerUtilGLES3).
+#if defined(ANDROID_ENABLED) || defined(IOS_ENABLED)
+	RasterizerUtilGLES3::set_tile_based_gpu(true);
+#elif defined(WEB_ENABLED)
+	RasterizerUtilGLES3::set_tile_based_gpu(OS::get_singleton()->has_feature("web_android") || OS::get_singleton()->has_feature("web_ios"));
+#endif
+
 #ifdef WEB_ENABLED
 	// Starting with Emscripten 3.1.51, glGetStringi(GL_EXTENSIONS, i) will only ever return
 	// a fixed list of extensions, regardless of what additional extensions are enabled. This

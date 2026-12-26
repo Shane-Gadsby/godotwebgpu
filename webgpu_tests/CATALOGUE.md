@@ -461,8 +461,9 @@ bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*
 # resolved and copied only for a reader (screen/depth textures, SSAO, light shafts, XR), and glow, light shafts and camera finish buffers go
 # when the effect is off (two viewports of different size rebuild nothing). Counts from the page's GL context; real-GPU Chrome, hidden display
 # (~1 min). Run after any change to the Compatibility render targets, render buffers or post chain; --shots <dir> saves the pictures.
-# Also what is told unread with glInvalidateFramebuffer (task 834): the calls a frame and what each covers, and each scene again with whatever
-# was invalidated cleared to garbage, as a phone's GPU may leave it, which must not change the picture (--mutate proves that check can fail):
+# Also what is told unread with glInvalidateFramebuffer (task 834): nothing on desktop; with an Android user agent, the calls a frame and what
+# each covers, and each scene again with whatever was invalidated cleared to garbage, as a phone's GPU may leave it, which must not change the
+# picture (--mutate proves that check can fail):
 webgpu_tests/gl_buffers/run.sh <webgl template zip> <work dir> [editor]
 
 # 2D GI radiance-cascade probe and cost gate (task 544, TASKS.md 2.93 phase 7): RenderingDevice compute on native Vulkan, the web export
