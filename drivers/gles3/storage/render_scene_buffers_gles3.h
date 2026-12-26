@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/effects/depth_of_field.h"
 #include "drivers/gles3/effects/glow.h"
 #include "drivers/gles3/effects/scratch_buffers.h"
 #include "servers/rendering/storage/render_scene_buffers.h"
@@ -106,6 +107,7 @@ public:
 	Ref<GLES3::ScratchBuffers> light_shafts_buffers;
 	Ref<GLES3::ScratchBuffers> camera_finish_buffers;
 	Ref<GLES3::ScratchBuffers> ssao_buffers;
+	GLES3::DepthOfField::Buffers dof_buffers;
 
 private:
 	void _check_render_buffers();
