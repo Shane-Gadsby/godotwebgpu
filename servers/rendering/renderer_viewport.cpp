@@ -1582,6 +1582,9 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 					}
 					blits->push_back(blit);
 				}
+			} else if (vp->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID && RSG::rasterizer->is_opengl()) {
+				// Direct to screen: already drawn into the window, which still has to be presented.
+				RSG::rasterizer->gl_end_frame(p_swap_buffers);
 			}
 		}
 

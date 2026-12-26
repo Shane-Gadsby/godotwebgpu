@@ -570,8 +570,12 @@ With Tint gone there is no second converter to compare against, so the interface
 webgpu_tests/gl_perf/deferred_compile.sh <webgl template zip> <work dir> [editor] --max-boot-reads 10
 
 # How the WebGL 2 export presents its frame (task 831): no kept drawing buffer or canvas depth buffer, no copy of the canvas per frame, the
-# picture kept on frames that draw nothing, direct-to-screen viewports; real-GPU Chrome, hidden display (~1 min). --browser firefox, --mutate.
+# picture kept on frames that draw nothing, direct-to-screen viewports against ordinary ones; real-GPU Chrome, hidden display (~1 min). --browser firefox, --mutate.
 webgpu_tests/web_present/run.sh <webgl template zip> <work dir> [editor]
+
+# The same direct-to-screen pictures natively (task 941): a direct-to-screen viewport must be presented, and be the picture the
+# ordinary path draws (2D with a clip rect, SCREEN_UV and FRAGCOORD; 3D under it); Compatibility, hidden display (~1 min).
+webgpu_tests/web_present/native.sh <work dir> [editor]
 
 # A lost WebGL context in the WebGL 2 export (task 835): no alert, the game keeps running and can save, the page reloads once on
 # restore and draws the same 2D and 3D picture, a second loss offers a button, a cancelled event keeps the page; real-GPU Chrome,

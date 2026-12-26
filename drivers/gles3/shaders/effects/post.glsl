@@ -19,6 +19,7 @@ USE_CAMERA_LUT = false
 USE_COLOR_GRADING = false
 USE_CAMERA_EFFECTS = false
 USE_LIGHT_SHAFTS = false
+FLIP_Y = false
 
 #[vertex]
 layout(location = 0) in vec2 vertex_attrib;
@@ -29,6 +30,10 @@ out vec2 uv_interp;
 
 void main() {
 	uv_interp = vertex_attrib * 0.5 + 0.5;
+#ifdef FLIP_Y
+	// Into the window for a direct-to-screen viewport: everything sampled with uv_interp comes out the right way up.
+	uv_interp.y = 1.0 - uv_interp.y;
+#endif
 	gl_Position = vec4(vertex_attrib, 1.0, 1.0);
 }
 

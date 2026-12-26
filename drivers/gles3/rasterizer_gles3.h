@@ -125,6 +125,22 @@ public:
 	}
 #endif
 
+	// For what draws into the window without the blit (direct-to-screen viewports).
+	static bool is_screen_flipped_y() {
+#ifdef WINDOWS_ENABLED
+		return screen_flipped_y;
+#else
+		return false;
+#endif
+	}
+	static int get_screen_y_offset() {
+#ifdef WINDOWS_ENABLED
+		return screen_y_offset;
+#else
+		return 0;
+#endif
+	}
+
 	_ALWAYS_INLINE_ uint64_t get_frame_number() const { return frame; }
 	_ALWAYS_INLINE_ double get_frame_delta_time() const { return delta; }
 	_ALWAYS_INLINE_ double get_total_time() const { return time_total; }

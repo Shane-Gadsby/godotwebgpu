@@ -213,6 +213,8 @@ public:
 		uint32_t pad2;
 
 		float ambient_occlusion[4]; // Radius, intensity and power of LightingEnvironment2D's ambient occlusion.
+
+		float frag_coord_transform[4]; // Offset (xy) and Y sign (z) from gl_FragCoord to FRAGCOORD.
 	};
 
 	static_assert(sizeof(StateBuffer) % 16 == 0, "2D state UBO size must be a multiple of 16 bytes");

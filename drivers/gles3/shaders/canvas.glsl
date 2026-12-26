@@ -306,6 +306,9 @@ void main() {
 #include "canvas_uniforms_inc.glsl"
 #include "stdlib_inc.glsl"
 
+// FRAGCOORD: gl_FragCoord as in the upside-down render target, whichever way up this one is drawn.
+#define canvas_frag_coord vec4(gl_FragCoord.xy *vec2(1.0, frag_coord_transform.z) + frag_coord_transform.xy, gl_FragCoord.zw)
+
 in vec2 uv_interp;
 in vec2 vertex_interp;
 in vec4 color_interp;
@@ -757,7 +760,7 @@ void main() {
 	}
 
 #if defined(SCREEN_UV_USED)
-	vec2 screen_uv = gl_FragCoord.xy * screen_pixel_size;
+	vec2 screen_uv = canvas_frag_coord.xy * screen_pixel_size;
 #else
 	vec2 screen_uv = vec2(0.0);
 #endif

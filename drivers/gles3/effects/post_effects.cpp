@@ -90,13 +90,13 @@ void PostEffects::_draw_screen_triangle() {
 void PostEffects::post_copy(
 		GLuint p_dest_framebuffer, Size2i p_dest_size, GLuint p_source_color,
 		Size2i p_source_size, float p_luminance_multiplier, const GlowSettings *p_glow,
-		float p_srgb_white, uint32_t p_view, bool p_use_multiview, uint64_t p_spec_constants, bool p_bilinear_filtering) {
+		float p_srgb_white, uint32_t p_view, bool p_use_multiview, uint64_t p_spec_constants, bool p_bilinear_filtering, const Point2i &p_dest_origin, bool p_flip_y) {
 	glDisable(GL_DEPTH_TEST);
 	glDepthMask(GL_FALSE);
 	glDisable(GL_BLEND);
 
 	glBindFramebuffer(GL_FRAMEBUFFER, p_dest_framebuffer);
-	glViewport(0, 0, p_dest_size.x, p_dest_size.y);
+	glViewport(p_dest_origin.x, p_dest_origin.y, p_dest_size.x, p_dest_size.y);
 
 	PostShaderGLES3::ShaderVariant mode = PostShaderGLES3::MODE_DEFAULT;
 	uint64_t flags = p_spec_constants;
@@ -130,6 +130,10 @@ void PostEffects::post_copy(
 	}
 	if (light_shafts_texture != 0 && !p_use_multiview) {
 		flags |= PostShaderGLES3::USE_LIGHT_SHAFTS;
+	}
+
+	if (p_flip_y) {
+		flags |= PostShaderGLES3::FLIP_Y;
 	}
 
 	bool success = post.shader.version_bind_shader(post.shader_version, mode, flags);

@@ -352,7 +352,14 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		// If we've overridden the render target's color texture, then we need
 		// to invert the Y axis, so 2D texture appear right side up.
 		// We're probably rendering directly to an XR device.
-		float y_scale = texture_storage->render_target_get_override_color(p_to_render_target).is_valid() ? -2.0f : 2.0f;
+		Point2i screen_origin;
+		const bool upright = texture_storage->render_target_get_screen_upright(p_to_render_target, screen_origin);
+		float y_scale = upright || texture_storage->render_target_get_override_color(p_to_render_target).is_valid() ? -2.0f : 2.0f;
+
+		state_buffer.frag_coord_transform[0] = upright ? -screen_origin.x : 0.0f;
+		state_buffer.frag_coord_transform[1] = upright ? screen_origin.y + ssize.height : 0.0f;
+		state_buffer.frag_coord_transform[2] = upright ? -1.0f : 1.0f;
+		state_buffer.frag_coord_transform[3] = 0.0f;
 
 		Transform3D screen_transform;
 		screen_transform.translate_local(-(ssize.width / 2.0f), -(ssize.height / 2.0f), 0.0f);
@@ -424,7 +431,9 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 	}
 
 	Size2 render_target_size = texture_storage->render_target_get_size(p_to_render_target);
-	glViewport(0, 0, render_target_size.x, render_target_size.y);
+	Point2i screen_origin; // Stays at (0, 0) unless the viewport is drawn straight into the window.
+	texture_storage->render_target_get_screen_upright(p_to_render_target, screen_origin);
+	glViewport(screen_origin.x, screen_origin.y, render_target_size.x, render_target_size.y);
 
 	r_sdf_used = false;
 	int item_count = 0;
@@ -817,6 +826,11 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 		return;
 	}
 
+	// For the clip rects: a direct-to-screen viewport is drawn the right way up, at its place in the window.
+	Point2i screen_origin;
+	const bool upright = GLES3::TextureStorage::get_singleton()->render_target_get_screen_upright(p_to_render_target, screen_origin);
+	const int target_height = GLES3::TextureStorage::get_singleton()->render_target_get_size(p_to_render_target).y;
+
 	uint32_t index = 0;
 	Item *current_clip = nullptr;
 	GLES3::CanvasShaderData *shader_data_cache = nullptr;
@@ -941,7 +955,9 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 			current_clip = state.canvas_instance_batches[i].clip;
 			if (current_clip) {
 				glEnable(GL_SCISSOR_TEST);
-				glScissor(current_clip->final_clip_rect.position.x, current_clip->final_clip_rect.position.y, current_clip->final_clip_rect.size.x, current_clip->final_clip_rect.size.y);
+				const Rect2 &clip_rect = current_clip->final_clip_rect;
+				const int clip_y = upright ? screen_origin.y + target_height - int(clip_rect.get_end().y) : int(clip_rect.position.y);
+				glScissor(screen_origin.x + int(clip_rect.position.x), clip_y, clip_rect.size.x, clip_rect.size.y);
 			} else {
 				glDisable(GL_SCISSOR_TEST);
 			}
