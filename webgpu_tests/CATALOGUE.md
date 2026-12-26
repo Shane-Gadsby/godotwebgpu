@@ -106,6 +106,11 @@ webgpu_tests/gl_radiance/run.sh
 # (board task 892). Run after a change to the probe code of drivers/gles3 or the probe steps of renderer_scene_cull.cpp.
 # Needs a Vulkan card; ~1 min. OUT=<dir> keeps the pictures, MOBILE=1:
 webgpu_tests/gl_reflection_probes/run.sh
+# What the Compatibility renderer reflects and is lit by with a plain background color and no sky, and in a viewport with
+# no environment, against Forward+: mirror, rough metal and matte spheres, with and without a reflection probe, and probe
+# captures with no environment (board task 890). Run after a change to the ambient or reflection setup of drivers/gles3.
+# Needs a Vulkan card; under 1 min. OUT=<dir> keeps the pictures:
+webgpu_tests/gl_environment/run.sh
 # Rough reflections are blurred alike in the Compatibility renderer and in Forward+: metal spheres of roughness 0 to 1
 # under a checkered sky, at radiance sizes 32 to 512, from the sky and from a reflection probe, with 8 and with 2
 # roughness_layers (board task 889). Run after a change to the radiance filtering or lookups of drivers/gles3. Needs a
