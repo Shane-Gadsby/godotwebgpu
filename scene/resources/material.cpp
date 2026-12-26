@@ -885,6 +885,11 @@ void BaseMaterial3D::_update_shader() {
 	if (flags[FLAG_DISABLE_SPECULAR_OCCLUSION]) {
 		code += ", specular_occlusion_disabled";
 	}
+	// Refraction adds the screen to EMISSION, so it needs this too.
+	const bool linear_emission = features[FEATURE_EMISSION] || features[FEATURE_REFRACTION];
+	if (linear_emission) {
+		code += ", emission_linear";
+	}
 	if (transparency == TRANSPARENCY_ALPHA_DEPTH_PRE_PASS) {
 		code += ", depth_prepass_alpha";
 	}
@@ -1778,13 +1783,24 @@ void fragment() {)";
 			}
 		}
 
+		// The same approximation of the sRGB curve as the Compatibility renderer's srgb_to_linear().
+		code += R"(	vec3 emission_color = emission.rgb;
+	// The Compatibility renderer reads colors sRGB-encoded. Combine them in linear light, as Forward+ and Mobile do.
+	if (OUTPUT_IS_SRGB) {
+		emission_color *= max(emission_color * (emission_color * 0.305306011 + 0.682171111) + 0.012522878,
+				max(emission_color * 0.63 + 0.039, vec3(0.081)));
+		emission_tex *= max(emission_tex * (emission_tex * 0.305306011 + 0.682171111) + 0.012522878,
+				max(emission_tex * 0.63 + 0.039, vec3(0.081)));
+	}
+)";
+
 		if (emission_op == EMISSION_OP_ADD) {
 			code += R"(	// Emission Operator: Add
-	EMISSION = (emission.rgb + emission_tex) * emission_energy;
+	EMISSION = (emission_color + emission_tex) * emission_energy;
 )";
 		} else {
 			code += R"(	// Emission Operator: Multiply
-	EMISSION = (emission.rgb * emission_tex) * emission_energy;
+	EMISSION = (emission_color * emission_tex) * emission_energy;
 )";
 		}
 	}
@@ -1822,7 +1838,12 @@ void fragment() {)";
 
 	// If the depth buffer is lower then the model's Z position, use the refracted UV, otherwise use the normal screen UV.
 	// At low depth differences, decrease refraction intensity to avoid sudden discontinuities.
-	EMISSION += textureLod(screen_texture, mix(SCREEN_UV, ref_ofs, smoothstep(0.0, 1.0, VERTEX.z - refraction_view_pos.z)), ROUGHNESS * 8.0).rgb * ref_amount * EXPOSURE;
+	vec3 refraction_color = textureLod(screen_texture, mix(SCREEN_UV, ref_ofs, smoothstep(0.0, 1.0, VERTEX.z - refraction_view_pos.z)), ROUGHNESS * 8.0).rgb;
+	if (OUTPUT_IS_SRGB) {
+		refraction_color *= max(refraction_color * (refraction_color * 0.305306011 + 0.682171111) + 0.012522878,
+				max(refraction_color * 0.63 + 0.039, vec3(0.081)));
+	}
+	EMISSION += refraction_color * ref_amount * EXPOSURE;
 	ALBEDO *= 1.0 - ref_amount;
 	// Force transparency on the material (required for refraction).
 	ALPHA = 1.0;

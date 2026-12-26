@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Backgrounds, sky shaders and dark gradients have the same colors in the Compatibility renderer as in Forward+ (tasks
-# 947, 960, 961). Usage: webgpu_tests/gl_colour/run.sh [editor binary]
+# Backgrounds, sky shaders, dark gradients and emissive materials have the same colors in the Compatibility renderer as in Forward+ (tasks
+# 947, 960, 961, 969). Usage: webgpu_tests/gl_colour/run.sh [editor binary]
 # It draws the variants with Forward+ (native Vulkan) first, then with the Compatibility renderer, which is judged against
 # them. OUT=<dir> keeps the pictures.
 set -eu

@@ -1,4 +1,4 @@
-## Draws plain color backgrounds, sky shaders, the built-in sky materials and dark gradients into a 960x540 viewport and
+## Draws plain color backgrounds, sky shaders, the built-in sky materials, dark gradients and emissive materials into a 960x540 viewport and
 ## saves the pictures to the folder after "--". With a second folder (the same pictures drawn by Forward+), it checks that
 ## the Compatibility renderer gives the same colors.
 extends Node
@@ -39,12 +39,19 @@ var _variants := {
 	"physical": [3.0, "physical", {}],
 	"fog_sun": [3.0, "literal", {"fog_enabled": true, "fog_sky_affect": 0.5, "fog_sun_scatter": 1.0, "fog_light_color": Color(0.4, 0.5, 0.6)}],
 	"gradient_dark": [2.0, "gradient", {}],
+	# Emission (task 969). The low exposure shows the values above 1 that the others clip.
+	"emission": [3.0, "emission", {}],
+	"emission_low_exposure": [3.0, "emission", {"tonemap_exposure": 0.125}],
+	"emission_aces": [3.0, "emission", {"tonemap_mode": Environment.TONE_MAPPER_ACES, "tonemap_exposure": 0.5}],
+	"emission_refraction": [3.0, "emission_refraction", {}],
 }
 
 var _viewport: SubViewport
 var _world_environment: WorldEnvironment
 var _quad: MeshInstance3D
 var _sun: DirectionalLight3D
+var _emitters: Node3D
+var _refractors: Node3D
 var _images := {}
 var _failures := 0
 
@@ -56,6 +63,8 @@ func _ready() -> void:
 	for variant in _variants:
 		var settings: Array = _variants[variant]
 		_quad.visible = settings[1] == "gradient"
+		_emitters.visible = settings[1] == "emission"
+		_refractors.visible = settings[1] == "emission_refraction"
 		_world_environment.environment = _environment(settings[1], settings[2])
 		for i in 8:
 			await RenderingServer.frame_post_draw
@@ -96,9 +105,12 @@ func _environment(p_background: String, p_settings: Dictionary) -> Environment:
 	var ldr := [Color(0.08, 0.04, 0.02), Color(0.25, 0.3, 0.5), Color(0.5, 0.5, 0.5), Color(0.9, 0.7, 0.3)]
 	var hdr := [Color(0.01, 0.005, 0.02), Color(0.2, 0.1, 0.05), Color(0.6, 0.5, 0.4), Color(1.6, 1.0, 0.7)]
 	match p_background:
-		"color", "dark_color", "gradient":
+		"emission":
 			environment.background_mode = Environment.BG_COLOR
-			environment.background_color = Color(0.5, 0.35, 0.15) if p_background == "color" else Color(0.06, 0.035, 0.02)
+			environment.background_color = Color(0, 0, 0)
+		"color", "dark_color", "gradient", "emission_refraction":
+			environment.background_mode = Environment.BG_COLOR
+			environment.background_color = Color(0.5, 0.35, 0.15) if p_background != "dark_color" and p_background != "gradient" else Color(0.06, 0.035, 0.02)
 		"literal":
 			environment.sky.sky_material = _shader("void sky() { COLOR = floor(SCREEN_UV.x * 12.0) / 12.0 * vec3(1.0, 0.7, 0.4) + vec3(0.02); }")
 		"dark_sky":
@@ -198,6 +210,89 @@ func _build() -> void:
 	_quad.material_override = material
 	camera.add_child(_quad)
 	_quad.position = Vector3(0, 0, -4)
+
+	_emitters = _cells(camera, _emitter)
+	_refractors = _cells(camera, _refractor)
+
+
+# One quad over each of the patches _check() samples.
+func _cells(p_camera: Camera3D, p_material: Callable) -> Node3D:
+	var cells := Node3D.new()
+	p_camera.add_child(cells)
+	var height := 2.0 * 4.0 * tan(deg_to_rad(35.0))
+	var cell := Vector2(height * SIZE.x / SIZE.y / COLUMNS, height / ROWS)
+	var mesh := QuadMesh.new()
+	mesh.size = cell * 0.8
+	for row in ROWS:
+		for column in COLUMNS:
+			var quad := MeshInstance3D.new()
+			quad.mesh = mesh
+			quad.material_override = p_material.call(row, column)
+			cells.add_child(quad)
+			quad.position = Vector3((column + 0.5 - COLUMNS * 0.5) * cell.x, (ROWS * 0.5 - row - 0.5) * cell.y, -4)
+	return cells
+
+
+func _solid(p_color: Color) -> ImageTexture:
+	var image := Image.create_empty(4, 4, false, Image.FORMAT_RGB8)
+	image.fill(p_color)
+	return ImageTexture.create_from_image(image)
+
+
+# A material with no light response, so that the pixel is its emission alone.
+func _emissive(p_material: BaseMaterial3D, p_color: Color, p_energy: float) -> BaseMaterial3D:
+	p_material.albedo_color = Color(0, 0, 0)
+	p_material.metallic_specular = 0.0
+	p_material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	p_material.emission_enabled = true
+	p_material.emission = p_color
+	p_material.emission_energy_multiplier = p_energy
+	return p_material
+
+
+# Rows: a color; a color added to a texture; a color times a texture; a dim color in an ORMMaterial3D; a spatial shader
+# that says its EMISSION is linear. Columns: the energy.
+func _emitter(p_row: int, p_column: int) -> Material:
+	var energy: float = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0][p_column]
+	match p_row:
+		0:
+			return _emissive(StandardMaterial3D.new(), Color(0.8, 0.5, 0.25), energy)
+		1:
+			var material := _emissive(StandardMaterial3D.new(), Color(0.3, 0.2, 0.1), energy)
+			material.emission_texture = _solid(Color(0.1, 0.3, 0.5))
+			return material
+		2:
+			var material := _emissive(StandardMaterial3D.new(), Color(0.9, 0.7, 0.5), energy)
+			material.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+			material.emission_texture = _solid(Color(0.5, 0.6, 0.7))
+			return material
+		3:
+			return _emissive(ORMMaterial3D.new(), Color(0.2, 0.12, 0.06), energy * 2.0)
+	var shader := Shader.new()
+	shader.code = """shader_type spatial;
+render_mode emission_linear, specular_disabled;
+uniform float energy;
+void fragment() {
+	ALBEDO = vec3(0.0);
+	SPECULAR = 0.0;
+	EMISSION = vec3(0.2, 0.1, 0.05) * energy;
+}
+"""
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	material.set_shader_parameter("energy", energy)
+	return material
+
+
+# Emission added to what refraction reads from the screen.
+func _refractor(p_row: int, p_column: int) -> Material:
+	var material := _emissive(StandardMaterial3D.new(), Color(0.1 * p_row, 0.3, 0.6), 0.25 * (p_column + 1))
+	material.albedo_color = Color(0, 0, 0, 0.5)
+	material.refraction_enabled = true
+	material.refraction_scale = 0.0
+	# The last row refracts with no emission of its own.
+	material.emission_enabled = p_row < ROWS - 1
+	return material
 
 
 func _mean(p_image: Image, p_at: Vector2i) -> Vector3:

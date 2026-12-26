@@ -93,8 +93,9 @@ webgpu_tests/compat_ignored_settings/run.sh
 webgpu_tests/gl_glow/run.sh
 
 # Plain color backgrounds (exposure, tone curves, white balance), sky shaders (COLOR, uniforms, textures, the built-in sky
-# materials) and dark gradients have the same colors in the Compatibility renderer as in Forward+ (tasks 947, 960, 961).
-# Run after any change to drivers/gles3's sRGB conversions, sky shader or material uniforms. Draws Forward+ first, so it
+# materials), dark gradients and emissive materials (with refraction) have the same colors in the Compatibility renderer as in
+# Forward+ (tasks 947, 960, 961, 969). Run after any change to drivers/gles3's sRGB conversions, sky shader or material
+# uniforms, or to the emission or refraction code BaseMaterial3D writes. Draws Forward+ first, so it
 # needs a Vulkan card; native, on a hidden display, ~40 s with the editor built. OUT=<dir> keeps the pictures:
 webgpu_tests/gl_colour/run.sh
 
