@@ -4826,6 +4826,12 @@ TypedArray<Image> RendererSceneCull::bake_render_uv2(RID p_base, const TypedArra
 	return scene_render->bake_render_uv2(p_base, p_material_overrides, p_image_size);
 }
 
+void RendererSceneCull::bake_render_uv2_async(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size, const Callable &p_callback) {
+	ERR_FAIL_COND_MSG(!p_callback.is_valid(), "bake_render_uv2_async() needs a valid callback.");
+	update_dirty_instances();
+	scene_render->bake_render_uv2_async(p_base, p_material_overrides, p_image_size, p_callback);
+}
+
 PackedByteArray RendererSceneCull::bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps) {
 	return scene_render->bake_render_area_light_atlas(p_area_light_textures, p_area_light_atlas_texture_rects, p_size, p_mipmaps);
 }
