@@ -77,7 +77,7 @@ public:
 		return p_settings.camera.noise_reduction || p_settings.camera.sharpening || p_settings.monitoring.zebras || p_settings.monitoring.zebras_second || p_settings.monitoring.focus_peaking || p_settings.monitoring.false_color || p_settings.monitoring.clean_texture.is_valid();
 	}
 
-	// r_scratch: two copies of the render target, ping-ponged by the passes (the viewport's, see ScratchBuffers).
+	// r_scratch: two targets like the render target that the passes draw between (the viewport's, see ScratchBuffers).
 	void process(RID p_render_target, const Settings &p_settings, Ref<ScratchBuffers> &r_scratch);
 	// Frees a camera's clean frame (the camera was freed, or stopped asking for it).
 	void free_camera_clean_frame(RID p_camera);

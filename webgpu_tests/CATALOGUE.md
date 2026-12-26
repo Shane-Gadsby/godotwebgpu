@@ -175,6 +175,12 @@ webgpu_tests/gl_samplers/run.sh
 # argument forward_plus prints the same numbers to compare). count.mjs counts its passes and texels in a WebGL 2 export that takes ?mode=:
 webgpu_tests/gl_ssao/run.sh
 
+# Camera noise reduction and sharpening in the Compatibility renderer (task 897): against the square kernels worked out
+# on the CPU, in all three render target formats (~1 min under Xvfb; after a change to camera_finish*.glsl or its pass;
+# OUT=<dir> keeps the pictures, METHOD=forward_plus draws them with Vulkan, REF=<dir> compares). count.mjs counts its
+# fetches per pixel and copies in a WebGL 2 export of ./web:
+webgpu_tests/gl_camera_finish/run.sh
+
 # Compatibility draws runs of one mesh as one instanced draw (task 842): each case with a shared mesh and with a copy per instance, pictures
 # equal and draw calls showing which merge (~20 s under Xvfb; after a change to drivers/gles3's draw loop or its scene shader):
 webgpu_tests/gl_draw_runs/run.sh
