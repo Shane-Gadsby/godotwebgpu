@@ -623,6 +623,7 @@ def main():
     ap.add_argument("--web", action="store_true")
     ap.add_argument("--mutate", default="")
     ap.add_argument("--only", default="")
+    ap.add_argument("--parity", default="", help="another renderer's references the shadow runs must match (task 1013)")
     args = ap.parse_args()
 
     names = [f[:-4] for f in sorted(os.listdir(args.render)) if f.endswith(".png")]
@@ -1096,6 +1097,21 @@ def main():
             "contact filter changes the picture",
             f"the room under the contact filter differs from PCF13 by up to {d.max()} (> 20)",
         )
+
+    # --- parity: the shadow runs must be the other renderer's picture. The stored references alone would follow this renderer
+    # wherever it went when they were last recorded.
+    if args.parity:
+        for n in sorted(img):
+            path = os.path.join(args.parity, n + ".png")
+            if not n.startswith(("contact_", "shadows", "beam_wall")) or not os.path.exists(path):
+                continue
+            image = img[n]
+            if n == "contact_scene" and args.mutate == "parity":  # one texel off, as a different filter would be
+                image = np.roll(image, 1, axis=1)
+            d = diff(image, load(args.parity, n))
+            report(d.max() <= 3, "parity " + n, f"differs from {os.path.basename(args.parity)} by up to {d.max()} (<= 3)")
+    if args.mutate == "parity":
+        expect_fail = "parity contact_scene"
 
     # --- stats
     for n, s in sorted(stats.items()):
