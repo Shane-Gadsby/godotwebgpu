@@ -3491,6 +3491,8 @@
 		</member>
 		<member name="rendering/driver/depth_prepass/disable_for_vendors" type="String" setter="" getter="" default="&quot;PowerVR,Mali,Adreno,Apple&quot;">
 			Disables [member rendering/driver/depth_prepass/enable] conditionally for certain vendors. By default, disables the depth prepass for mobile devices as mobile devices do not benefit from the depth prepass due to their unique architecture.
+			The names are looked for in the GPU name the graphics driver reports. On the web they are looked for in the GPU name behind the [code]WEBGL_debug_renderer_info[/code] extension, where the browser otherwise gives no real name.
+			[b]Note:[/b] With the Compatibility rendering method the depth prepass is still performed, whatever this setting says, while something needs it: screen-space ambient occlusion, an opaque material that writes the stencil buffer, or a screen depth texture that is read while a material with [code]depth_prepass_alpha[/code] is in view.
 		</member>
 		<member name="rendering/driver/depth_prepass/enable" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], performs a previous depth pass before rendering 3D materials. This increases performance significantly in scenes with high overdraw, when complex materials and lighting are used. However, in scenes with few occluded surfaces, the depth prepass may reduce performance. If your game is viewed from a fixed angle that makes it easy to avoid overdraw (such as top-down or side-scrolling perspective), consider disabling the depth prepass to improve performance. This setting can be changed at run-time to optimize performance depending on the scene currently being viewed.
@@ -3667,6 +3669,12 @@
 		<member name="rendering/gl_compatibility/nvidia_disable_threaded_optimization" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], disables the threaded optimization feature from the NVIDIA drivers, which are known to cause stuttering in most OpenGL applications.
 			[b]Note:[/b] This setting only works on Windows, as threaded optimization is disabled by default on other platforms.
+		</member>
+		<member name="rendering/gl_compatibility/reflection_probes/faces_per_frame" type="int" setter="" getter="" default="6">
+			How many of the six faces of a [ReflectionProbe] the Compatibility renderer renders in one frame. With fewer than [code]6[/code] the capture is spread over several frames, so a probe does not render the scene six times in one of them: a probe set to [constant ReflectionProbe.UPDATE_ONCE] appears a few frames later, and one set to [constant ReflectionProbe.UPDATE_ALWAYS] updates less often (every 6 frames at [code]1[/code]).
+		</member>
+		<member name="rendering/gl_compatibility/reflection_probes/faces_per_frame.web" type="int" setter="" getter="" default="1">
+			Override for [member rendering/gl_compatibility/reflection_probes/faces_per_frame] on the web.
 		</member>
 		<member name="rendering/gl_compatibility/skip_unchanged_frames" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the Compatibility renderer does not draw or present a frame whose picture would be the same as the last one: nothing was changed through the [RenderingServer], no visible shader uses [code]TIME[/code] and no particles are active. The last picture stays on screen, and the main loop keeps running every frame. It is enabled by default on the web. Unlike [member application/run/low_processor_mode], it does not add a sleep between frames. It has no effect in the editor or with other rendering methods.

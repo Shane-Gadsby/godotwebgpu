@@ -182,10 +182,14 @@ private:
 		RID default_shader;
 		RID overdraw_material;
 		RID overdraw_shader;
+		// Made the first time the "PSSM splits" debug view is used.
+		RID shadow_splits_material;
+		RID shadow_splits_shader;
 	} scene_globals;
 
 	GLES3::SceneMaterialData *default_material_data_ptr = nullptr;
 	GLES3::SceneMaterialData *overdraw_material_data_ptr = nullptr;
+	GLES3::SceneMaterialData *shadow_splits_material_data_ptr = nullptr;
 
 	struct LTC {
 		RID lut1_texture;
@@ -265,6 +269,8 @@ private:
 			FLAG_PASS_OPAQUE = 2,
 			FLAG_PASS_ALPHA = 4,
 			FLAG_PASS_SHADOW = 8,
+			// The depth pre-pass may draw it with the default material too: see _get_depth_shader().
+			FLAG_USES_SHARED_DEPTH_MATERIAL = 16,
 			FLAG_USES_SHARED_SHADOW_MATERIAL = 128,
 			FLAG_USES_SCREEN_TEXTURE = 2048,
 			FLAG_USES_DEPTH_TEXTURE = 4096,
@@ -286,10 +292,8 @@ private:
 
 				uint64_t material_id_hi : 16;
 				uint64_t shader_id : 32;
-				uint64_t uses_softshadow : 1;
-				uint64_t uses_projector : 1;
-				uint64_t uses_forward_gi : 1;
-				uint64_t uses_lightmap : 1;
+				// What of the object picks the color program: see _get_program_key(). Zero without a depth pre-pass.
+				uint64_t program_key : 4;
 				uint64_t depth_layer : 4;
 				uint64_t priority : 8;
 			};
@@ -387,6 +391,7 @@ private:
 
 		virtual void clear_light_instances() override;
 		virtual void pair_light_instance(const RID p_light_instance, RSE::LightType light_type, uint32_t placement_idx) override;
+		virtual void set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) override;
 		virtual void pair_reflection_probe_instances(const RID *p_reflection_probe_instances, uint32_t p_reflection_probe_instance_count) override;
 		virtual void pair_decal_instances(const RID *p_decal_instances, uint32_t p_decal_instance_count) override;
 		virtual void pair_voxel_gi_instances(const RID *p_voxel_gi_instances, uint32_t p_voxel_gi_instance_count) override {}
@@ -428,6 +433,9 @@ private:
 	void _update_dirty_geometry_instances();
 
 	struct SceneState {
+		// The `object_data` words of the draw being sent, sized for the most lights a draw can have.
+		LocalVector<uint32_t> object_data;
+
 		struct UBO {
 			float projection_matrix[16];
 			float inv_projection_matrix[16];
@@ -718,6 +726,7 @@ private:
 		bool used_normal_texture = false;
 		bool used_depth_texture = false;
 		bool used_opaque_stencil = false;
+		bool used_prepass_alpha = false; // A surface of the transparent pass that the depth pre-pass draws too.
 
 		LightData *omni_lights = nullptr;
 		LightData *spot_lights = nullptr;
@@ -839,6 +848,7 @@ private:
 	static bool _uniform_data_changed(LocalVector<uint8_t> &r_sent, const void *p_data, uint32_t p_size);
 	void _setup_environment(const RenderDataGLES3 *p_render_data, bool p_no_fog, const Size2i &p_screen_size, bool p_flip_y, const Color &p_default_bg_color, bool p_pancake_shadows, float p_shadow_bias = 0.0);
 	void _cap_light_passes(GeometryInstanceGLES3 *p_instance);
+	void _select_reflection_probes(GeometryInstanceGLES3 *p_instance);
 	void _fill_render_list(RenderListType p_render_list, const RenderDataGLES3 *p_render_data, PassMode p_pass_mode, bool p_append = false);
 	void _render_shadows(const RenderDataGLES3 *p_render_data, const Size2i &p_viewport_size = Size2i(1, 1));
 	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
@@ -857,6 +867,9 @@ private:
 	};
 	HashMap<RID, ColorGradingLUT> color_grading_luts;
 	GLuint _get_color_grading_lut(RID p_environment);
+
+	// Rows of `object_data` before the light indices, see object_data_inc.glsl.
+	static constexpr uint32_t OBJECT_DATA_HEADER_ROWS = 7;
 
 	// Size of the DrawDataBlock array in scene.glsl: 16000 bytes, within the 16384 every driver gives a uniform block.
 	static constexpr uint32_t MULTI_DRAW_MAX_DRAWS = 200;
@@ -920,6 +933,20 @@ private:
 	LocalVector<DrawRun> draw_runs;
 	LocalVector<float> draw_run_transforms;
 	GLuint draw_run_buffer = 0;
+
+	// The depth pre-pass in its own order: a run or a single surface per unit.
+	struct DepthOrderUnit {
+		uint32_t key = 0;
+		uint32_t first = 0;
+		uint32_t count = 1;
+		int32_t run = -1;
+	};
+	LocalVector<DepthOrderUnit> depth_order;
+	LocalVector<DrawRun> depth_runs;
+	LocalVector<GeometryInstanceSurface *> depth_elements;
+	static uint32_t _get_program_key(const GeometryInstanceGLES3 *p_instance);
+	void _order_near_to_far(RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
+	_FORCE_INLINE_ const GLES3::SceneShaderData *_get_depth_shader(const GeometryInstanceSurface *p_surf, const GLES3::SceneShaderData *p_shader) const;
 
 	template <PassMode p_pass_mode>
 	_FORCE_INLINE_ void _get_surface_pass_data(const GeometryInstanceSurface *p_surf, GLES3::SceneShaderData *&r_shader, GLES3::SceneMaterialData *&r_material_data, void *&r_mesh_surface) const;
@@ -1065,6 +1092,13 @@ protected:
 public:
 	static RasterizerSceneGLES3 *get_singleton() { return singleton; }
 
+	// No depth test, culling or blending: for filtering a radiance map outside a sky or scene pass.
+	void reset_gl_state_for_cubemap_filter() {
+		scene_state.reset_gl_state();
+		scene_state.set_gl_cull_mode(RSE::CULL_MODE_DISABLED);
+		scene_state.enable_gl_blend(false);
+	}
+
 	RasterizerCanvasGLES3 *canvas = nullptr;
 
 	RenderGeometryInstance *geometry_instance_create(RID p_base) override;
@@ -1075,7 +1109,10 @@ public:
 	/* PIPELINES */
 
 	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) override {}
-	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override { return 0; }
+	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override {
+		// The canvas renderer answers for canvas programs.
+		return p_source == RSE::PIPELINE_SOURCE_CANVAS ? 0 : ShaderGLES3::compilations[p_source];
+	}
 
 	/* SDFGI UPDATE */
 

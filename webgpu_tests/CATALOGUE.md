@@ -84,7 +84,8 @@ webgpu_tests/gdscript_rider_format/run.sh
 webgpu_tests/doc_xml/run.sh
 
 # Settings the Compatibility renderer ignores warn once and stay quiet at their defaults; is_dof_blur_supported() and
-# is_ssr_supported() (board task 885). Native GL on a hidden display, ~15 s with the editor built:
+# is_ssr_supported() (board task 885); CompositorEffects warn once, naming the node (898). Native GL on a hidden display, ~20 s
+# with the editor built:
 webgpu_tests/compat_ignored_settings/run.sh
 
 # Glow follows its settings in the Compatibility renderer (levels, strength, blend modes, mix, glow map; board task 894).
@@ -100,6 +101,11 @@ webgpu_tests/gl_fog/run.sh
 # the Compatibility renderer as in Forward+, at two exposures and with ACES (board task 887). Run after a change to the
 # sky, radiance or probe code of drivers/gles3. Needs a Vulkan card; ~40 s. OUT=<dir> keeps the pictures, MOBILE=1:
 webgpu_tests/gl_radiance/run.sh
+# Which two reflection probes light an object in the Compatibility renderer and how they blend, as in Forward+, with 1
+# to 4 probes around it; that a probe takes the atlas slot of one out of view; and that a capture is spread over frames
+# (board task 892). Run after a change to the probe code of drivers/gles3 or the probe steps of renderer_scene_cull.cpp.
+# Needs a Vulkan card; ~1 min. OUT=<dir> keeps the pictures, MOBILE=1:
+webgpu_tests/gl_reflection_probes/run.sh
 # Rough reflections are blurred alike in the Compatibility renderer and in Forward+: metal spheres of roughness 0 to 1
 # under a checkered sky, at radiance sizes 32 to 512, from the sky and from a reflection probe, with 8 and with 2
 # roughness_layers (board task 889). Run after a change to the radiance filtering or lookups of drivers/gles3. Needs a
@@ -120,6 +126,12 @@ webgpu_tests/gl_sky_realtime/run.sh <work dir> [webgl template zip]
 # WebGL 2 template, the sky's draws and pixels a frame at 1920x1080 and 3840x2160. Run after a change to the sky code of
 # drivers/gles3. Needs a Vulkan card; ~1 min, ~3 min with the template. OUT=<dir> keeps the native pictures:
 webgpu_tests/gl_sky_passes/run.sh <work dir> [webgl template zip]
+
+# The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
+# places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
+# rendering of drivers/gles3. ~30 s. OUT=<dir> keeps the pictures. run_web.mjs does the same in a WebGL 2 export, also
+# with the RGBA16F fallback (--template <web zip>).
+webgpu_tests/gl_reflection_atlas/run.sh
 
 # The HTML/CSS language server (--html-language-server) over stdio by a scripted LSP client: every method, bad input, the
 # lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:
@@ -184,6 +196,12 @@ webgpu_tests/gl_samplers/run.sh
 # argument forward_plus prints the same numbers to compare). count.mjs counts its passes and texels in a WebGL 2 export that takes ?mode=:
 webgpu_tests/gl_ssao/run.sh
 
+# Camera noise reduction and sharpening in the Compatibility renderer (task 897): against the square kernels worked out
+# on the CPU, in all three render target formats (~1 min under Xvfb; after a change to camera_finish*.glsl or its pass;
+# OUT=<dir> keeps the pictures, METHOD=forward_plus draws them with Vulkan, REF=<dir> compares). count.mjs counts its
+# fetches per pixel and copies in a WebGL 2 export of ./web:
+webgpu_tests/gl_camera_finish/run.sh
+
 # Compatibility draws runs of one mesh as one instanced draw (task 842): each case with a shared mesh and with a copy per instance, pictures
 # equal and draw calls showing which merge (~20 s under Xvfb; after a change to drivers/gles3's draw loop or its scene shader):
 webgpu_tests/gl_draw_runs/run.sh
@@ -192,6 +210,16 @@ webgpu_tests/gl_draw_runs/run.sh
 # hidden, pictures equal and call counts showing the path (~40 s under Xvfb, card and a WebGL 2 template; after a change to drivers/gles3's
 # shadow pass, mesh storage or multi_draw_arena):
 webgpu_tests/gl_multi_draw/run.sh
+
+# The web Compatibility renderer sends what a draw needs of its object (transform, mesh box, light indices) in one uniform call (task 844):
+# a mesh per instance and shared meshes drawn as runs, pictures equal and about one glUniform*() a draw (~40 s under Xvfb, card and a WebGL 2
+# template; after a change to drivers/gles3's draw loop, object_data_inc.glsl or the scene shader):
+webgpu_tests/gl_object_data/run.sh
+
+# The web Compatibility renderer's depth pre-pass (task 843): one shared material and near to far, left out on a browser that reports a tile-based
+# GPU unless something needs its depth, the same picture with and without it, and the color pass sorted by state (~1 min under Xvfb, card and a
+# WebGL 2 template; after a change to drivers/gles3's render list, sort, depth pre-pass or the depth vendor test):
+webgpu_tests/gl_depth_prepass/run.sh
 
 # The pixel harness (every fixture against a Chrome 159 shot, tolerances in tolerances.json and tolerances/<fixture>.json) on each renderer
 # (task 619): forward_plus (the default), mobile (Vulkan Forward Mobile) and gl_compatibility (OpenGL 3, what a WebGL 2 export runs). A renderer is
@@ -316,11 +344,23 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node webgpu_tests/gl_readback/run_web.mj
 # GLES3::Texture's filter state. --bench times update() every frame (media-bench only):
 xvfb-run -a -s "-screen 0 1920x1080x24" node webgpu_tests/gl_texture_update/run.mjs [--template <zip>]
 
+# Compatibility compressed textures on the web (task 882): a WebGL 2 export with a pack per texture family, loaded in software
+# Chrome with extensions hidden to play other devices: which pack is fetched, what stays compressed, the texture memory monitor
+# against the GL allocations, and the pixels. After a change to Engine.pickTexturePack(), the web exporter's texture packs or
+# the GLES3 compressed format choice. --gpu adds the real card:
+xvfb-run -a -s "-screen 0 1920x1080x24" node webgpu_tests/gl_compressed_textures/run.mjs [--template <webgl zip>] [--gpu]
+
 # Compatibility material and global shader parameters (task 858): each kind of parameter changed one at a time and read back as pixels, the global
 # storage grown past its first 1,024 slots, and no memory cost for an unused larger buffer_size. After a change to the GLES3 material storage.
 # The web run counts the uniform bytes uploaded a frame (4 a changed float) and the global texture's size:
 webgpu_tests/gl_material_params/run.sh [editor binary]
 xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_material_params/run_web.mjs [--template <zip>]
+
+# What the Compatibility renderer says about itself (task 840): the pipeline compilation monitors, the PSSM splits, decal atlas and canvas redraw
+# debug views (native), and on a WebGL 2 export the GPU time of a measured viewport, dynamic resolution steering by it, and no query call when
+# nothing measures. After a change to GLES3 timestamps, shader compiling or the debug draw modes:
+webgpu_tests/gl_observability/run.sh [editor binary]
+webgpu_tests/gl_observability/run_web.sh <webgl template zip> <work dir> [editor]
 
 # The user-agent sheet's build-time snapshot (task 556, TASKS.md 4.160): the embedded file is current, it reads back equal to a fresh parse rule
 # by rule, damaged bytes are refused, a page styles the same from either. Run after any change to ua_stylesheet.css, ua_media.css,
@@ -623,6 +663,12 @@ webgpu_tests/gl_skinning/run.sh <webgl template zip> <work dir> [editor]
 # leave no more vertex arrays alive; real-GPU Chrome and native GL, hidden display (~2 min). Run after any change to instance
 # buffers, mesh vertex arrays or the draw loop's instanced path; --shots <dir> and --compare <dir> as for gl_skinning:
 webgpu_tests/gl_instance_arrays/run.sh <webgl template zip> <work dir> [editor]
+
+# What the Compatibility renderer uploads for particles and MultiMeshes (task 879): a particle step uploads only the attractors and
+# colliders in use, nothing uploads zeros to a new buffer on the web, a MultiMesh buffer given twice is dynamic; attractor, collider, 2D SDF
+# and MultiMesh buffer pictures, changed after the first steps, match ones built that way; real-GPU Chrome, hidden display (~2 min).
+# Run after any change to particles_storage.cpp's step or MultiMesh buffers; --shots <dir> and --compare <dir> as for gl_skinning:
+webgpu_tests/gl_instance_uploads/run.sh <webgl template zip> <work dir> [editor]
 
 # Blend shapes on the Compatibility renderer (task 875): poses against the same ones computed on the CPU, mesh readback,
 # and the skinning pass's passes, GL calls and bytes with 1, 8 and 32 shapes, weights changing and still (~1 min):

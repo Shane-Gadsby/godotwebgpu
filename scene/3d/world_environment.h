@@ -45,6 +45,7 @@ class WorldEnvironment : public Node {
 	void _update_current_environment();
 	void _update_current_camera_attributes();
 	void _update_current_compositor();
+	void _compositor_changed();
 
 protected:
 	void _notification(int p_what);

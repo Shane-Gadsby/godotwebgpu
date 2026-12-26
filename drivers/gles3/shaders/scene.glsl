@@ -267,8 +267,8 @@ struct DrawData {
 	highp vec4 world_row0;
 	highp vec4 world_row1;
 	highp vec4 world_row2;
-	highp vec4 compressed_aabb_position;
-	highp vec4 compressed_aabb_size;
+	highp vec4 aabb_position;
+	highp vec4 aabb_size;
 };
 
 layout(std140) uniform DrawDataBlock { // ubo:17
@@ -388,30 +388,18 @@ struct LightData { // This structure needs to be as packed as possible.
 layout(std140) uniform OmniLightData { // ubo:5
 	LightData omni_lights[MAX_LIGHT_DATA_STRUCTS];
 };
-#ifdef BASE_PASS
-uniform uint omni_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint omni_light_count;
-#endif // BASE_PASS
 #endif // DISABLE_LIGHT_OMNI
 
 #if !defined(DISABLE_LIGHT_SPOT) || defined(ADDITIVE_SPOT)
 layout(std140) uniform SpotLightData { // ubo:6
 	LightData spot_lights[MAX_LIGHT_DATA_STRUCTS];
 };
-#ifdef BASE_PASS
-uniform uint spot_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint spot_light_count;
-#endif // BASE_PASS
 #endif // DISABLE_LIGHT_SPOT
 
 #if !defined(DISABLE_LIGHT_AREA)
 layout(std140) uniform AreaLightData { // ubo:7
 	LightData area_lights[MAX_LIGHT_DATA_STRUCTS];
 };
-#if defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
-uniform uint area_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint area_light_count;
-#endif // defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
 #endif // !defined(DISABLE_LIGHT_AREA)
 
 #endif // !defined(DISABLE_LIGHT_OMNI) || !defined(DISABLE_LIGHT_SPOT) || (!defined(DISABLE_LIGHT_AREA) || defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT) && defined(USE_ADDITIVE_LIGHTING))
@@ -543,18 +531,11 @@ prev_multiview_data_block;
 
 #endif // USE_MULTIVIEW
 
-uniform highp mat4 world_transform;
-uniform highp vec3 compressed_aabb_position;
-uniform highp vec3 compressed_aabb_size;
-uniform highp vec4 uv_scale;
-uniform highp uint instance_offset;
-uniform highp uint layer_mask;
+#include "object_data_inc.glsl"
 
 #if defined(RENDER_MOTION_VECTORS)
 uniform highp mat4 prev_world_transform;
 #endif
-
-uniform highp uint model_flags;
 
 #ifdef RENDER_MATERIAL
 uniform mediump vec2 uv_offset;
@@ -916,14 +897,14 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 
 #ifndef DISABLE_LIGHT_OMNI
 	for (uint i = 0u; i < omni_light_count; i++) {
-		light_process_omni(omni_light_indices[i], vertex_interp, view, normal_interp, roughness,
+		light_process_omni(object_light_index(i), vertex_interp, view, normal_interp, roughness,
 				diffuse_light_interp.rgb, specular_light_interp.rgb);
 	}
 #endif // !DISABLE_LIGHT_OMNI
 
 #ifndef DISABLE_LIGHT_SPOT
 	for (uint i = 0u; i < spot_light_count; i++) {
-		light_process_spot(spot_light_indices[i], vertex_interp, view, normal_interp, roughness,
+		light_process_spot(object_light_index(object_data[6].y + i), vertex_interp, view, normal_interp, roughness,
 				diffuse_light_interp.rgb, specular_light_interp.rgb);
 	}
 #endif // !DISABLE_LIGHT_SPOT
@@ -1020,8 +1001,8 @@ void main() {
 
 	vertex_shader(vertex_angle_attrib,
 #ifdef USE_MULTI_DRAW
-			draw.compressed_aabb_size.xyz,
-			draw.compressed_aabb_position.xyz,
+			draw.aabb_size.xyz,
+			draw.aabb_position.xyz,
 			draw_transform,
 #else
 			compressed_aabb_size,
@@ -1180,7 +1161,6 @@ uniform bool refprobe1_use_box_project;
 uniform highp vec3 refprobe1_box_extents;
 uniform vec3 refprobe1_box_offset;
 uniform highp mat4 refprobe1_local_matrix;
-uniform bool refprobe1_exterior;
 uniform float refprobe1_intensity;
 uniform float refprobe1_blend_distance;
 uniform int refprobe1_ambient_mode;
@@ -1194,7 +1174,6 @@ uniform bool refprobe2_use_box_project;
 uniform highp vec3 refprobe2_box_extents;
 uniform vec3 refprobe2_box_offset;
 uniform highp mat4 refprobe2_local_matrix;
-uniform bool refprobe2_exterior;
 uniform float refprobe2_intensity;
 uniform float refprobe2_blend_distance;
 uniform int refprobe2_ambient_mode;
@@ -1350,10 +1329,7 @@ multiview_data_block;
 #endif
 #endif
 
-uniform highp mat4 world_transform;
-uniform highp uint instance_offset;
-uniform highp uint layer_mask;
-uniform highp uint model_flags;
+#include "object_data_inc.glsl"
 
 #define DIRECTIONAL_LIGHT_ENABLED uint(1 << 0)
 #define DIRECTIONAL_LIGHT_BAKE_STATIC uint(1 << 1)
@@ -1424,20 +1400,12 @@ struct LightData { // This structure needs to be as packed as possible.
 layout(std140) uniform OmniLightData { // ubo:5
 	LightData omni_lights[MAX_LIGHT_DATA_STRUCTS];
 };
-#if defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
-uniform uint omni_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint omni_light_count;
-#endif // defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
 #endif // !defined(DISABLE_LIGHT_OMNI) || defined(ADDITIVE_OMNI)
 
 #if !defined(DISABLE_LIGHT_SPOT) || defined(ADDITIVE_SPOT)
 layout(std140) uniform SpotLightData { // ubo:6
 	LightData spot_lights[MAX_LIGHT_DATA_STRUCTS];
 };
-#if defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
-uniform uint spot_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint spot_light_count;
-#endif // defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
 #endif // !defined(DISABLE_LIGHT_SPOT) || defined(ADDITIVE_SPOT)
 
 #if !defined(DISABLE_LIGHT_AREA)
@@ -1447,10 +1415,6 @@ layout(std140) uniform AreaLightData { // ubo:7
 uniform highp sampler2D ltc_lut1; // texunit:-10
 uniform highp sampler2D ltc_lut2; // texunit:-11
 
-#if defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
-uniform uint area_light_indices[MAX_FORWARD_LIGHTS];
-uniform uint area_light_count;
-#endif // defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING)
 #endif // !defined(DISABLE_LIGHT_AREA)
 
 #endif // !defined(DISABLE_LIGHT_OMNI) || !defined(DISABLE_LIGHT_SPOT) || !defined(DISABLE_LIGHT_AREA) || defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT)
@@ -2173,15 +2137,15 @@ vec4 fog_process(vec3 vertex) {
 #define REFLECTION_AMBIENT_ENVIRONMENT 1
 #define REFLECTION_AMBIENT_COLOR 2
 
+// Accumulates one probe front to back, as Forward+ and Mobile do: what the probes before it left uncovered is
+// all it may fill, and a covered pixel reads nothing more.
 void reflection_process(samplerCube reflection_map,
-		vec3 normal, vec3 vertex,
+		vec3 ref_vec, vec3 normal, vec3 vertex,
 		mat4 local_matrix,
 		bool use_box_project, vec3 box_extents, vec3 box_offset,
-		bool exterior, float intensity, float blend_distance, int ref_ambient_mode, vec4 ref_ambient_color,
-		float roughness, vec3 ambient, vec3 skybox,
+		float intensity, float blend_distance, int ref_ambient_mode, vec4 ref_ambient_color,
+		float roughness,
 		inout highp vec4 reflection_accum, inout highp vec4 ambient_accum) {
-	vec4 reflection;
-
 	vec3 local_pos = (local_matrix * vec4(vertex, 1.0)).xyz;
 
 	if (any(greaterThan(abs(local_pos), box_extents))) { //out of the reflection box
@@ -2198,56 +2162,44 @@ void reflection_process(samplerCube reflection_map,
 		blend = pow(blend_axes.x * blend_axes.y * blend_axes.z, 2.0);
 	}
 
-	//reflect and make local
-	vec3 ref_normal = normalize(reflect(vertex, normal));
-	ref_normal = (local_matrix * vec4(ref_normal, 0.0)).xyz;
+	if (intensity > 0.0 && reflection_accum.a < 1.0) {
+		//make local
+		vec3 ref_normal = (local_matrix * vec4(ref_vec, 0.0)).xyz;
 
-	if (use_box_project) { //box project
+		if (use_box_project) { //box project
 
-		vec3 nrdir = normalize(ref_normal);
-		vec3 rbmax = (box_extents - local_pos) / nrdir;
-		vec3 rbmin = (-box_extents - local_pos) / nrdir;
+			vec3 nrdir = normalize(ref_normal);
+			vec3 rbmax = (box_extents - local_pos) / nrdir;
+			vec3 rbmin = (-box_extents - local_pos) / nrdir;
 
-		vec3 rbminmax = mix(rbmin, rbmax, vec3(greaterThan(nrdir, vec3(0.0, 0.0, 0.0))));
+			vec3 rbminmax = mix(rbmin, rbmax, vec3(greaterThan(nrdir, vec3(0.0, 0.0, 0.0))));
 
-		float fa = min(min(rbminmax.x, rbminmax.y), rbminmax.z);
-		vec3 posonbox = local_pos + nrdir * fa;
-		ref_normal = posonbox - box_offset.xyz;
+			float fa = min(min(rbminmax.x, rbminmax.y), rbminmax.z);
+			vec3 posonbox = local_pos + nrdir * fa;
+			ref_normal = posonbox - box_offset.xyz;
+		}
+
+		vec4 reflection;
+		reflection.rgb = radiance_decode(textureLod(reflection_map, ref_normal, sqrt(roughness) * PROBE_ROUGHNESS_MAX_LOD).rgb);
+		reflection.a = max(0.0, blend - reflection_accum.a) * intensity;
+		reflection.rgb *= reflection.a;
+		reflection_accum += reflection;
 	}
-
-	reflection.rgb = radiance_decode(textureLod(reflection_map, ref_normal, sqrt(roughness) * PROBE_ROUGHNESS_MAX_LOD).rgb);
-
-	if (exterior) {
-		reflection.rgb = mix(skybox, reflection.rgb, blend);
-	}
-	reflection.a = blend * intensity;
-	reflection.rgb *= reflection.a;
-	reflection_accum += reflection;
 
 #ifndef USE_LIGHTMAP
-	if (ref_ambient_mode == REFLECTION_AMBIENT_ENVIRONMENT) {
-		vec4 ambient_out;
-		vec3 amb_normal = (local_matrix * vec4(normal, 0.0)).xyz;
-
-		ambient_out.rgb = radiance_decode(textureLod(reflection_map, amb_normal, PROBE_ROUGHNESS_MAX_LOD).rgb);
-		if (exterior) {
-			ambient_out.rgb = mix(ambient, ambient_out.rgb, blend);
-		}
-
-		ambient_out.a = blend * intensity;
-		ambient_out.rgb *= ambient_out.a;
-		ambient_accum += ambient_out;
-	} else if (ref_ambient_mode == REFLECTION_AMBIENT_COLOR) {
-		vec4 ambient_out;
-		ambient_out.rgb = ref_ambient_color.rgb;
-		if (exterior) {
-			ambient_out.rgb = mix(ambient, ambient_out.rgb, blend);
-		}
-
-		ambient_out.a = blend * intensity;
-		ambient_out.rgb *= ambient_out.a;
-		ambient_accum += ambient_out;
+	if (ambient_accum.a >= 1.0 || ref_ambient_mode == REFLECTION_AMBIENT_DISABLED) {
+		return;
 	}
+	vec4 ambient_out;
+	if (ref_ambient_mode == REFLECTION_AMBIENT_ENVIRONMENT) {
+		vec3 amb_normal = (local_matrix * vec4(normal, 0.0)).xyz;
+		ambient_out.rgb = radiance_decode(textureLod(reflection_map, amb_normal, PROBE_ROUGHNESS_MAX_LOD).rgb);
+	} else {
+		ambient_out.rgb = ref_ambient_color.rgb;
+	}
+	ambient_out.a = max(0.0, blend - ambient_accum.a) * intensity;
+	ambient_out.rgb *= ambient_out.a;
+	ambient_accum += ambient_out;
 #endif // USE_LIGHTMAP
 }
 
@@ -2770,22 +2722,26 @@ void main() {
 	{
 		vec4 reflection_accum = vec4(0.0);
 
-		reflection_process(refprobe1_texture, indirect_normal, vertex_interp, refprobe1_local_matrix,
+		vec3 probe_ref_vec = reflect(-view, indirect_normal);
+		probe_ref_vec = normalize(mix(probe_ref_vec, indirect_normal, roughness * roughness * roughness * roughness));
+
+		reflection_process(refprobe1_texture, probe_ref_vec, indirect_normal, vertex_interp, refprobe1_local_matrix,
 				refprobe1_use_box_project, refprobe1_box_extents, refprobe1_box_offset,
-				refprobe1_exterior, refprobe1_intensity, refprobe1_blend_distance, refprobe1_ambient_mode, refprobe1_ambient_color,
-				roughness, ambient_light, specular_light, reflection_accum, ambient_accum);
+				refprobe1_intensity, refprobe1_blend_distance, refprobe1_ambient_mode, refprobe1_ambient_color,
+				roughness, reflection_accum, ambient_accum);
 
 #ifdef SECOND_REFLECTION_PROBE
 
-		reflection_process(refprobe2_texture, indirect_normal, vertex_interp, refprobe2_local_matrix,
+		reflection_process(refprobe2_texture, probe_ref_vec, indirect_normal, vertex_interp, refprobe2_local_matrix,
 				refprobe2_use_box_project, refprobe2_box_extents, refprobe2_box_offset,
-				refprobe2_exterior, refprobe2_intensity, refprobe2_blend_distance, refprobe2_ambient_mode, refprobe2_ambient_color,
-				roughness, ambient_light, specular_light, reflection_accum, ambient_accum);
+				refprobe2_intensity, refprobe2_blend_distance, refprobe2_ambient_mode, refprobe2_ambient_color,
+				roughness, reflection_accum, ambient_accum);
 
 #endif // SECOND_REFLECTION_PROBE
 
 		if (reflection_accum.a > 0.0) {
-			specular_light = mix(specular_light, reflection_accum.rgb / reflection_accum.a, reflection_accum.a);
+			// What the probes leave uncovered is the sky's.
+			specular_light = reflection_accum.rgb + specular_light * max(0.0, 1.0 - reflection_accum.a);
 		}
 	}
 #endif // DISABLE_REFLECTION_PROBE
@@ -2817,13 +2773,13 @@ void main() {
 			ambient_light = mix(ambient_light, cubemap_ambient * scene_data_block.data.ambient_light_color_energy.a, scene_data_block.data.ambient_color_sky_mix);
 		}
 #endif // USE_RADIANCE_MAP
+	}
 
 #ifndef DISABLE_REFLECTION_PROBE
-		if (ambient_accum.a > 0.0) {
-			ambient_light = mix(ambient_light, (ambient_accum.rgb / ambient_accum.a) * scene_data_block.data.ambient_light_color_energy.a, ambient_accum.a);
-		}
-#endif // DISABLE_REFLECTION_PROBE
+	if (ambient_accum.a > 0.0) {
+		ambient_light = ambient_accum.rgb + ambient_light * max(0.0, 1.0 - ambient_accum.a);
 	}
+#endif // DISABLE_REFLECTION_PROBE
 #endif // !USE_LIGHTMAP && !USE_LIGHTMAP_CAPTURE
 
 #if defined(CUSTOM_IRRADIANCE_USED)
@@ -3039,7 +2995,7 @@ void main() {
 			break;
 		}
 
-		light_process_omni(omni_light_indices[i], vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
+		light_process_omni(object_light_index(i), vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
@@ -3063,7 +3019,7 @@ void main() {
 			break;
 		}
 
-		light_process_spot(spot_light_indices[i], vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
+		light_process_spot(object_light_index(object_data[6].y + i), vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
@@ -3087,7 +3043,7 @@ void main() {
 			break;
 		}
 
-		light_process_area(area_light_indices[i], vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
+		light_process_area(object_light_index(object_data[6].y + object_data[6].z + i), vertex, view, normal, f0, roughness, metallic, 1.0, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
@@ -3370,6 +3326,21 @@ void main() {
 	}
 #endif
 
+#if defined(DEBUG_DRAW_PSSM_SPLITS) && !defined(SHADOWS_DISABLED)
+	// The "PSSM splits" debug view, as the RenderingDevice renderers draw it: where this light is shadowed, the colour of
+	// the split which shadows it.
+	vec3 split_tint = vec3(1.0, 1.0, 0.0);
+	if (-vertex.z < directional_shadows[directional_shadow_index].shadow_split_offsets.x) {
+		split_tint = vec3(1.0, 0.0, 0.0);
+	} else if (-vertex.z < directional_shadows[directional_shadow_index].shadow_split_offsets.y) {
+		split_tint = vec3(0.0, 1.0, 0.0);
+	} else if (-vertex.z < directional_shadows[directional_shadow_index].shadow_split_offsets.z) {
+		split_tint = vec3(0.0, 0.0, 1.0);
+	}
+	split_tint = mix(split_tint, vec3(1.0), directional_shadow);
+	directional_shadow = 1.0;
+#endif
+
 #ifndef USE_VERTEX_LIGHTING
 	if (bool(directional_lights[directional_shadow_index].mask & layer_mask)) {
 		light_compute(normal, normalize(directional_lights[directional_shadow_index].direction), normalize(view), directional_lights[directional_shadow_index].size, directional_lights[directional_shadow_index].color * directional_lights[directional_shadow_index].energy, true, directional_shadow, f0, roughness, metallic, directional_lights[directional_shadow_index].specular, albedo, alpha, screen_uv,
@@ -3396,6 +3367,10 @@ void main() {
 #ifndef USE_VERTEX_LIGHTING
 	}
 #endif // !USE_VERTEX_LIGHTING
+#if defined(DEBUG_DRAW_PSSM_SPLITS) && !defined(SHADOWS_DISABLED)
+	diffuse_light *= split_tint;
+	specular_light *= split_tint;
+#endif
 #endif // !defined(ADDITIVE_OMNI) && !defined(ADDITIVE_SPOT)
 
 #ifdef ADDITIVE_OMNI

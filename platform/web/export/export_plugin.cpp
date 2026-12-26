@@ -298,9 +298,10 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
 		config["shaderPack"] = p_name + ".shaders.pck";
 	}
 	// Present only when _save_texture_packs() wrote them: one pack per VRAM
-	// compression family, keyed by family. The shell fetches the one the device
-	// samples (or "bc" when it samples none, which the engine then decompresses)
-	// as <main pack>.textures.pck, which the engine mounts beside the main pack.
+	// compression family, keyed by family, plus "bytes": what each format in them would take decompressed.
+	// The shell fetches the one that leaves the device the least to decompress
+	// (Engine.pickTexturePack) as <main pack>.textures.pck, which the engine
+	// mounts beside the main pack.
 	if (!p_texture_packs.is_empty()) {
 		config["texturePacks"] = p_texture_packs;
 	}
@@ -1193,6 +1194,9 @@ Error EditorExportPlatformWeb::_save_shader_pack(const Ref<EditorExportPreset> &
 struct WebTexturePackFiles {
 	Vector<ShaderBakerExportPlugin::SeparatePackFile> bc;
 	Vector<ShaderBakerExportPlugin::SeparatePackFile> etc2_astc;
+	// What the packs' files of each family would take decompressed (roughly), for the page to pick the pack
+	// that leaves the device the least of that. HDR ASTC is a family of its own: a device can sample ASTC without it.
+	HashMap<String, int64_t> family_bytes;
 };
 static WebTexturePackFiles *web_texture_pack_files = nullptr;
 
@@ -1220,6 +1224,20 @@ Error EditorExportPlatformWeb::_save_pack_file_split_textures(const Ref<EditorEx
 				file.path = path;
 				file.data = p_data;
 				target->push_back(file);
+				// An imported file is named "<source file>-<hash>.<family>.<type>".
+				const String source = path.get_file().get_basename().get_basename();
+				const String source_extension = source.substr(0, source.rfind_char('-')).get_extension().to_lower();
+				const bool hdr = source_extension == "hdr" || source_extension == "exr";
+				// BC7, DXT, ETC2 and ASTC 4x4 decode to 4 times their size, BC6H to 8 times and HDR ASTC (8x8 blocks) to 32.
+				int64_t decoded_scale = 4;
+				String counted_as = family;
+				if (hdr && family == "bptc") {
+					decoded_scale = 8;
+				} else if (hdr && family == "astc") {
+					decoded_scale = 32;
+					counted_as = "astc_hdr";
+				}
+				web_texture_pack_files->family_bytes[counted_as] += p_data.size() * decoded_scale;
 				return OK;
 			}
 		}
@@ -1264,6 +1282,13 @@ Error EditorExportPlatformWeb::_save_texture_packs(const String &p_base_path, Di
 		}
 		r_texture_packs[family.key] = pack_path.get_file();
 		print_verbose(vformat("Web export: wrote %d imported textures to '%s'.", family.files->size(), pack_path));
+	}
+	if (!r_texture_packs.is_empty()) {
+		Dictionary bytes;
+		for (const KeyValue<String, int64_t> &E : web_texture_pack_files->family_bytes) {
+			bytes[E.key] = E.value;
+		}
+		r_texture_packs["bytes"] = bytes;
 	}
 	return OK;
 }
@@ -1827,6 +1852,9 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 		}
 	}
 	for (const Variant &texture_pack : texture_packs.values()) {
+		if (texture_pack.get_type() != Variant::STRING) {
+			continue; // The "bytes" per family, not a file.
+		}
 		f = FileAccess::open(base_dir.path_join(texture_pack), FileAccess::READ);
 		if (f.is_valid()) {
 			file_sizes[texture_pack] = (uint64_t)f->get_length();

@@ -5,6 +5,7 @@
 	</brief_description>
 	<description>
 		The compositor resource stores attributes used to customize how a [Viewport] is rendered.
+		[b]Note:[/b] The Compatibility renderer ignores it, see [CompositorEffect].
 	</description>
 	<tutorials>
 		<link title="The Compositor">$DOCS_URL/tutorials/rendering/compositor.html</link>

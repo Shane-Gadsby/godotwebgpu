@@ -5,6 +5,7 @@
 	</brief_description>
 	<description>
 		This resource defines a custom rendering effect that can be applied to [Viewport]s through the viewports' [Environment]. You can implement a callback that is called during rendering at a given stage of the rendering pipeline and allows you to insert additional passes. Note that this callback happens on the rendering thread. CompositorEffect is an abstract base class and must be extended to implement specific rendering logic.
+		[b]Note:[/b] Compositor effects only run in the Forward+ and Mobile renderers. The Compatibility renderer has no [RenderingDevice], so it never calls [method _render_callback], and [method RenderingServer.get_rendering_device] returns [code]null[/code] there. Check for [code]null[/code] before using it. The WebGL 2 web template has no [RenderingDevice] support at all, so it does not have that method: a script that calls it directly fails to parse there. If the effect must load in such a build, call it with [code]RenderingServer.call("get_rendering_device")[/code] after checking [method Object.has_method]. A [Camera3D] or [WorldEnvironment] whose [Compositor] has effects prints a warning once in that renderer.
 	</description>
 	<tutorials>
 		<link title="The Compositor">$DOCS_URL/tutorials/rendering/compositor.html</link>

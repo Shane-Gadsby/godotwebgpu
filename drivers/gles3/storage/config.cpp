@@ -89,6 +89,9 @@ Config::Config() {
 	astc_hdr_supported = astc_3d_supported || extensions.has("GL_KHR_texture_compression_astc_hdr");
 	astc_layered_supported = astc_hdr_supported || extensions.has("GL_KHR_texture_compression_astc_sliced_3d");
 	astc_supported = astc_layered_supported || extensions.has("GL_KHR_texture_compression_astc_ldr") || extensions.has("WEBGL_compressed_texture_astc");
+#ifdef WEB_ENABLED
+	astc_hdr_supported = astc_hdr_supported || (astc_supported && godot_webgl2_astc_hdr_supported());
+#endif
 
 	if (RasterizerUtilGLES3::is_gles_over_gl()) {
 		float_texture_supported = true;
@@ -176,6 +179,8 @@ Config::Config() {
 	// The browser lists what it supports, but a WebGL extension only works once the context has asked for it.
 	parallel_shader_compile_supported = extensions.has("GL_KHR_parallel_shader_compile") && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "KHR_parallel_shader_compile");
 	multi_draw_supported = extensions.has("WEBGL_multi_draw") && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "WEBGL_multi_draw");
+	gpu_timer_supported = extensions.has("GL_EXT_disjoint_timer_query_webgl2") && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "EXT_disjoint_timer_query_webgl2");
+	print_verbose(vformat("WebGL: GPU timestamps %s.", gpu_timer_supported ? "enabled (EXT_disjoint_timer_query_webgl2)" : "unavailable (no EXT_disjoint_timer_query_webgl2), GPU times read 0"));
 #endif
 
 #ifdef ANDROID_ENABLED
@@ -229,7 +234,17 @@ Config::Config() {
 	if (use_depth_prepass) {
 		String vendors = GLOBAL_GET("rendering/driver/depth_prepass/disable_for_vendors");
 		Vector<String> vendor_match = vendors.split(",");
-		const String &renderer = String::utf8((const char *)glGetString(GL_RENDERER));
+		String renderer = String::utf8((const char *)glGetString(GL_RENDERER));
+#ifdef WEB_ENABLED
+		// Chrome and Safari answer "WebKit WebGL" and keep the GPU's name behind an extension. Firefox gives it straight
+		// away and warns when the extension is asked for.
+		if (renderer == "WebKit WebGL" && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "WEBGL_debug_renderer_info")) {
+			const char *unmasked = (const char *)glGetString(0x9246); // UNMASKED_RENDERER_WEBGL
+			if (unmasked) {
+				renderer = String::utf8(unmasked);
+			}
+		}
+#endif
 		for (int i = 0; i < vendor_match.size(); i++) {
 			String v = vendor_match[i].strip_edges();
 			if (v == String()) {

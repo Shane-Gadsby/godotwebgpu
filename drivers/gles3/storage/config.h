@@ -118,6 +118,8 @@ public:
 	bool parallel_shader_compile_supported = false;
 	// WEBGL_multi_draw: many indexed draws in one call, with gl_DrawID. Web only.
 	bool multi_draw_supported = false;
+	// Web only: `EXT_disjoint_timer_query_webgl2`, for the GPU times of the profiler and of measured viewports.
+	bool gpu_timer_supported = false;
 
 	// Adreno 3XX compatibility.
 	bool disable_particles_workaround = false; // Set to 'true' to disable 'GPUParticles'.
