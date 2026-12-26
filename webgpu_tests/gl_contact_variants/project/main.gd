@@ -2,6 +2,8 @@
 # The top half is lit by a shadowed PCF13 light or not at all; the floor in the bottom half is where the contact light goes.
 extends Node2D
 
+const FIXED_EDGE := "rendering/gl_compatibility/fixed_2d_contact_shadow_edge"
+
 var failed := 0
 var light_texture: GradientTexture2D
 
@@ -58,10 +60,22 @@ func _ready() -> void:
 	contact.shadow_enabled = false
 	var unshadowed := await _count()
 	_check(unshadowed == settled, "a contact light without shadows compiles nothing (%d)" % (unshadowed - settled))
+	# With the fixed edge setting (board task 1003) the contact light is drawn as a PCF13 one: nothing more to compile.
+	ProjectSettings.set_setting(FIXED_EDGE, true)
 	contact.shadow_enabled = true
+	var fixed := await _count()
+	_check(fixed == unshadowed, "with the fixed edge setting a contact shadow compiles no canvas program (%d)" % (fixed - unshadowed))
+	var fixed_image := get_viewport().get_texture().get_image()
+	contact.shadow_filter = Light2D.SHADOW_FILTER_PCF13
+	await _count()
+	var pcf13_image := get_viewport().get_texture().get_image()
+	_check(fixed_image.get_data() == pcf13_image.get_data(), "and draws the same picture as a PCF13 light")
+	contact.shadow_filter = Light2D.SHADOW_FILTER_CONTACT
+	ProjectSettings.set_setting(FIXED_EDGE, false)
 	var shadowed := await _count()
 	_check(shadowed - unshadowed == 1, "a contact light over one rect compiles one canvas program (%d)" % (shadowed - unshadowed))
 	var image := get_viewport().get_texture().get_image()
+	_check(image.get_data() != fixed_image.get_data(), "and without the setting its edge is not the PCF13 one")
 	_check(image.get_pixel(320, 320).r < image.get_pixel(350, 250).r - 0.2, "and the floor behind the occluder is in shadow")
 	# It moves over a polygon which the other light lights already: that one program more.
 	contact.position = Vector2(80, 60)

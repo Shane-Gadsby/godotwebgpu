@@ -208,6 +208,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 	{
 		Light *l = p_light_list;
 		uint32_t index = light_count;
+		const bool fixed_contact_edge = GLOBAL_GET_CACHED(bool, "rendering/gl_compatibility/fixed_2d_contact_shadow_edge");
 
 		while (l) {
 			if (index == data.max_lights_per_render) {
@@ -247,9 +248,16 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 			state.light_uniforms[index].color[3] *= l->energy; //use alpha for energy, so base color can go separate
 
+			// Weak GPUs can give up the contact-hardening edge for PCF13's fixed one (board task 1003): the light is then a PCF13 light
+			// to the shader, and no batch compiles the contact code.
+			RSE::CanvasLightShadowFilter shadow_filter = l->shadow_filter;
+			if (shadow_filter == RSE::CANVAS_LIGHT_FILTER_CONTACT && fixed_contact_edge) {
+				shadow_filter = RSE::CANVAS_LIGHT_FILTER_PCF13;
+			}
+
 			if (state.shadow_fb != 0) {
 				state.light_uniforms[index].shadow_pixel_size = (1.0 / state.shadow_texture_size) * (1.0 + l->shadow_smooth);
-				if (l->shadow_filter == RSE::CANVAS_LIGHT_FILTER_CONTACT) {
+				if (shadow_filter == RSE::CANVAS_LIGHT_FILTER_CONTACT) {
 					state.light_uniforms[index].shadow_pixel_size = CanvasLighting2D::pack_contact_shadow_params(l);
 				}
 				state.light_uniforms[index].shadow_z_far_inv = 1.0 / clight->shadow.z_far;
@@ -261,8 +269,8 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 			}
 
 			state.light_uniforms[index].flags = l->blend_mode << LIGHT_FLAGS_BLEND_SHIFT;
-			state.light_uniforms[index].flags |= l->shadow_filter << LIGHT_FLAGS_FILTER_SHIFT;
-			if (l->shadow_filter == RSE::CANVAS_LIGHT_FILTER_CONTACT && clight->shadow.enabled) {
+			state.light_uniforms[index].flags |= shadow_filter << LIGHT_FLAGS_FILTER_SHIFT;
+			if (shadow_filter == RSE::CANVAS_LIGHT_FILTER_CONTACT && clight->shadow.enabled) {
 				state.contact_shadow_lights[index >> 5] |= 1u << (index & 31);
 				state.using_contact_shadows = true;
 			}

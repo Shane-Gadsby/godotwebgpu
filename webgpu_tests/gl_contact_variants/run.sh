@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The Compatibility renderer compiles the contact-hardening 2D shadow code only for what a contact light's shadow reaches
-# (board task 905): counts the canvas programs compiled, natively on OpenGL 3.
+# (board task 905): counts the canvas programs compiled, natively on OpenGL 3. It also checks that the setting for a fixed soft
+# edge (board task 1003) compiles none of it and draws as a PCF13 light does.
 #
 #   run.sh [editor binary]
 set -uo pipefail
