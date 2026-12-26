@@ -171,6 +171,7 @@ bool ParticlesStorage::particles_get_emitting(RID p_particles) {
 
 void ParticlesStorage::_particles_free_data(Particles *particles) {
 	particles->userdata_count = 0;
+	particles->userdata_mask = 0;
 	particles->instance_buffer_size_cache = 0;
 	particles->instance_buffer_stride_cache = 0;
 	particles->num_attrib_arrays_cache = 0;
@@ -1142,18 +1143,42 @@ void ParticlesStorage::particles_set_view_axis(RID p_particles, const Vector3 &p
 	glDisable(GL_RASTERIZER_DISCARD);
 }
 
+// The process shader's inputs, for the process buffer bound as the array buffer. Particle data is at locations 0 to 5,
+// `USERDATAn` at 5 + n, whatever the buffer holds before it: without a location of their own, userdata inputs could be
+// given the location of an input the compiler found unused (NVIDIA: `color`, when the shader overwrites `COLOR`) and then
+// read it (task 1000).
+void ParticlesStorage::_particles_set_process_attributes(const Particles *particles) {
+	uint32_t userdata = 0;
+	const uint32_t first_userdata = particles->num_attrib_arrays_cache - particles->userdata_count;
+	for (uint32_t j = 0; j < particles->num_attrib_arrays_cache; j++) {
+		uint32_t location = j;
+		if (j >= first_userdata) {
+			while (!(particles->userdata_mask & (1 << userdata))) {
+				userdata++;
+			}
+			location = 6 + userdata++;
+		}
+		glEnableVertexAttribArray(location);
+		glVertexAttribPointer(location, 4, GL_FLOAT, GL_FALSE, particles->process_buffer_stride_cache, CAST_INT_TO_UCHAR_PTR(sizeof(float) * 4 * j));
+	}
+}
+
 void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 	GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
 	uint32_t userdata_count = 0;
+	uint32_t userdata_mask = 0; // Which of `USERDATA1` to `USERDATA6` the shader uses.
 
 	if (particles->process_material.is_valid()) {
 		GLES3::ParticleProcessMaterialData *material_data = static_cast<GLES3::ParticleProcessMaterialData *>(material_storage->material_get_data(particles->process_material, RSE::SHADER_PARTICLES));
 		if (material_data && material_data->shader_data->version.is_valid() && material_data->shader_data->valid) {
 			userdata_count = material_data->shader_data->userdata_count;
+			for (uint32_t i = 0; i < PARTICLES_MAX_USERDATAS; i++) {
+				userdata_mask |= uint32_t(material_data->shader_data->userdatas_used[i]) << i;
+			}
 		}
 	}
 
-	if (userdata_count != particles->userdata_count) {
+	if (userdata_mask != particles->userdata_mask) {
 		// Mismatch userdata, re-create buffers. What `emit_particle()` asked for so far is still wanted.
 		LocalVector<EmissionRequest> requests(particles->emission_requests);
 		_particles_free_data(particles);
@@ -1165,6 +1190,7 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 		int total_amount = particles->amount;
 
 		particles->userdata_count = userdata_count;
+		particles->userdata_mask = userdata_mask;
 
 		uint32_t xform_size = particles->mode == RSE::PARTICLES_MODE_2D ? 2 : 3;
 		particles->instance_buffer_stride_cache = sizeof(float) * 4 * (xform_size + 1);
@@ -1194,10 +1220,7 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 			glBindBuffer(GL_ARRAY_BUFFER, particles->front_process_buffer);
 			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->front_process_buffer, particles->process_buffer_stride_cache * total_amount, process_zeros, GL_DYNAMIC_COPY, "Particles front process buffer");
 
-			for (uint32_t j = 0; j < particles->num_attrib_arrays_cache; j++) {
-				glEnableVertexAttribArray(j);
-				glVertexAttribPointer(j, 4, GL_FLOAT, GL_FALSE, particles->process_buffer_stride_cache, CAST_INT_TO_UCHAR_PTR(sizeof(float) * 4 * j));
-			}
+			_particles_set_process_attributes(particles);
 			glBindVertexArray(0);
 
 			glBindBuffer(GL_ARRAY_BUFFER, particles->instance_buffer);
@@ -1212,10 +1235,7 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 			glBindBuffer(GL_ARRAY_BUFFER, particles->back_process_buffer);
 			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->back_process_buffer, particles->process_buffer_stride_cache * total_amount, process_zeros, GL_DYNAMIC_COPY, "Particles back process buffer");
 
-			for (uint32_t j = 0; j < particles->num_attrib_arrays_cache; j++) {
-				glEnableVertexAttribArray(j);
-				glVertexAttribPointer(j, 4, GL_FLOAT, GL_FALSE, particles->process_buffer_stride_cache, CAST_INT_TO_UCHAR_PTR(sizeof(float) * 4 * j));
-			}
+			_particles_set_process_attributes(particles);
 			glBindVertexArray(0);
 		}
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
