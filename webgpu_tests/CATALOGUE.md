@@ -742,6 +742,13 @@ webgpu_tests/gl_perf/light_lists.sh <webgl template zip> <work dir> [editor]
 # renderer's polygon draws or canvas.glsl's draw data:
 webgpu_tests/gl_polygons/run.sh <webgl template zip> <work dir> [editor]
 
+# Runs of 2D polygons on WebGL 2 (task 943): consecutive polygons of one texture and material are one draw (GL calls a
+# polygon for Polygon2D with one texture, per-vertex colours, two textures turn about and Line2D), and the cases picture is
+# the same as with each polygon on its own (strips, instance uniforms, VERTEX_ID, lights, clipping, a polygon too large to
+# copy); real-GPU Chrome, hidden display, under the gpu lock (~1 min). Run after a change to the canvas renderer's polygon
+# draws or canvas.glsl's draw data:
+webgpu_tests/gl_polygon_runs/run.sh <webgl template zip> <work dir> [editor]
+
 # 2D rect batches in the Compatibility renderer (task 900): a batch sets its 8 instance attribute pointers and draws, without
 # a vertex array bind, enable or divisor, and rects in shared batches draw the same pixels as rects each in a batch of its
 # own (nine-patches, primitives, meshes, multimesh, lights, clipping, more rects than one instance buffer); real-GPU Chrome,

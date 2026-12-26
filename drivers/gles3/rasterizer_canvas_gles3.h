@@ -226,6 +226,17 @@ public:
 		int count = 0;
 		bool color_disabled = false;
 		Color color = Color(1.0, 1.0, 1.0, 1.0);
+		// A small polygon also keeps its vertices, so that a run of polygons can be drawn as one (task 943).
+		LocalVector<float> run_vertices; // Position, colour and UV: POLYGON_RUN_SOURCE_FLOATS a vertex. Empty if it is never part of a run.
+		LocalVector<uint16_t> run_indices; // Empty without an index buffer.
+	};
+
+	enum {
+		POLYGON_RUN_MAX = 32, // Polygons in a run: the length of the uniform arrays in canvas.glsl.
+		POLYGON_RUN_MAX_VERTICES = 256, // A larger polygon is not copied and draws on its own.
+		POLYGON_RUN_MAX_INDICES = 768,
+		POLYGON_RUN_SOURCE_FLOATS = 8,
+		POLYGON_RUN_FLOATS = POLYGON_RUN_SOURCE_FLOATS + 1, // And the polygon's place in the run.
 	};
 
 	struct {
@@ -273,6 +284,10 @@ public:
 		GLuint indexed_quad_buffer;
 		GLuint indexed_quad_array;
 
+		// The vertices and indices of the polygon runs of one `_render_items()`.
+		GLuint polygon_run_buffers[2] = {};
+		GLuint polygon_run_array = 0;
+
 		RID canvas_shader_default_version;
 
 		uint32_t max_lights_per_render = 256;
@@ -302,7 +317,11 @@ public:
 		uint64_t specialization = 0;
 
 		const Item::Command *command = nullptr;
-		uint32_t polygon_data_index = 0; // Into `State::polygon_draw_data`, or `State::mesh_draw_data` for a mesh.
+		uint32_t polygon_data_index = 0; // Into `State::polygon_draw_data` (and `State::polygon_commands`), or `State::mesh_draw_data` for a mesh.
+		// A polygon batch of `instance_count` polygons drawn as one, from `run_index_start` of the run index buffer.
+		bool polygon_run = false; // More polygons may join.
+		uint32_t run_index_start = 0;
+		uint32_t run_index_count = 0;
 		Item::Command::Type command_type = Item::Command::TYPE_ANIMATION_SLICE; // Can default to any type that doesn't form a batch.
 		uint32_t primitive_points = 0;
 
@@ -336,6 +355,9 @@ public:
 		// which is reused when a frame fills an instance buffer.
 		LocalVector<InstanceData> polygon_draw_data;
 		LocalVector<InstanceData> mesh_draw_data; // The same for mesh batches (not multimeshes or particles).
+		LocalVector<const Item::CommandPolygon *> polygon_commands; // One for each of `polygon_draw_data`.
+		LocalVector<float> polygon_run_vertices;
+		LocalVector<uint32_t> polygon_run_indices;
 		uint32_t current_data_buffer_index = 0;
 		uint32_t current_instance_buffer_index = 0;
 		uint32_t current_batch_index = 0;
@@ -443,6 +465,8 @@ public:
 	void _add_to_batch(uint32_t &r_index, bool &r_batch_broken);
 	void _allocate_instance_data_buffer();
 	void _allocate_instance_buffer();
+	void _upload_polygon_runs();
+	void _render_polygon_run(const Batch &p_batch, int p_polygon_data_f, int p_polygon_data_u, RenderingServerTypes::RenderInfo *r_render_info);
 	void _enable_instance_attributes(uint32_t p_rate);
 	void _set_instance_attribute_pointers(uint32_t p_start, bool p_primitive);
 
