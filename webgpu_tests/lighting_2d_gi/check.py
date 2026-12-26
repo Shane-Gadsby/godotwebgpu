@@ -29,7 +29,7 @@ exits 0 only if the check that guards it fails: it proves the check can. KIND is
 fix_same, fix_info, surface, capture_mode, capture_bounce, passes, layout, off_info, off_pixels, off_on, empty, and for the
 consumption c_formula, c_physics, c_strength, c_zero, c_off, c_offhash, c_mask1, c_mask3, c_wall, c_tiles, c_z, c_normal, c_normal_left, c_leak,
 and for the lights and occluders (board task 592) l_none, l_energy, l_size, l_sub, l_off, l_shadow, o_wall, o_line, o_alpha0,
-o_mask0, o_light, o_texel.
+o_mask0, o_light, o_texel, o_draws, o_uploads, o_stale.
 
 Compatibility has no GI: --renderer compatibility only checks that nothing ran and the pictures are the same.
 """
@@ -504,8 +504,37 @@ def check_occluders(rep, R, mutate):
         )
     else:
         rep.check("occluder capture", False, "the capture was not read back")
+    check_occluder_batch(rep, R, mutate)
     a, b = probe_sum(R["light_wall"]), probe_sum(R["light_wall_open"])
     rep.check("light behind an occluder", b > 0.01 and a <= b * 0.2, f"{a:.4f} behind the wall, {b:.4f} without")
+
+
+# The occluders' one draw and the uploads of their buffer (board task 928). Each changed run changes its occluder mid run: the
+# light must end up as with the occluder that was there from the start, after exactly one more upload.
+def check_occluder_batch(rep, R, mutate):
+    R = dict(R)
+    if mutate == "o_stale":
+        R["occ_moved"] = R["occ_open"]
+    for name, uploads in (
+        ("occ_many", 1),
+        ("occ_moved", 2),
+        ("occ_reshaped", 2),
+        ("occ_recolor", 2),
+        ("occ_camera", 1),
+    ):
+        info = R[name]["info"]
+        got = (info.get("occluder_draws"), R[name].get("uploads"))
+        want = (22 if mutate == "o_draws" else 1, uploads + (1 if mutate == "o_uploads" else 0))
+        rep.check(f"{name} counts", got == want, f"{got[0]} draws and {got[1]} uploads (want {want[0]} and {want[1]})")
+        if name != "occ_many":
+            check_leak(rep, f"{name} light", R[name], R["occ_open"], 0.20, (0.80, 1.25))
+    t = R["occ_recolor"].get("texels", [])
+    got = t[0][2:6] if len(t) == 1 else []
+    rep.check(
+        "occluder over another",
+        len(got) == 4 and max(abs(got[i] - [BOUNCE, BOUNCE, BOUNCE, 1.0][i]) for i in range(4)) <= 0.006,
+        f"got {[round(v, 4) for v in got]} (the later one's white, times the bounce)",
+    )
 
 
 # ------------------------------------------------------------------------------ consumption (phase 9)

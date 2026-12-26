@@ -63,11 +63,12 @@ public:
 
 	// A LightOccluder2D to draw into the capture (board task 592): a closed polygon's triangles, or an open one's lines.
 	struct Occluder {
-		Transform2D transform; // occluder to viewport pixels
-		Color color; // premultiplied radiance it sends back and its opacity, in the capture's color space
-		RID vertex_array;
-		RID index_array;
-		const Vector<Vector2> *segments = nullptr; // pairs of line ends; null or empty: draw the triangles
+		uint64_t shape_version = 0; // changes whenever the polygon's points do.
+		Transform2D transform; // occluder to canvas
+		Color gi_color; // LightOccluder2D.gi_color
+		const Vector<Vector2> *points = nullptr; // the triangles' points
+		const Vector<int> *triangles = nullptr;
+		const Vector<Vector2> *segments = nullptr; // both ends of each line
 	};
 
 	CanvasGI();
@@ -75,7 +76,7 @@ public:
 
 	// Draws the occluders into the capture of p_render_target (after prepare(), before the items). p_vertex_format is the format of
 	// the triangles' vertex arrays.
-	void draw_occluders(RID p_render_target, const LocalVector<Occluder> &p_occluders, RD::VertexFormatID p_vertex_format);
+	void draw_occluders(RID p_render_target, const LocalVector<Occluder> &p_occluders, const Transform2D &p_canvas_transform, float p_bounce);
 
 	// Makes (or resizes, or keeps) the targets of a viewport's render target and returns the one to draw the capture into, cleared
 	// by the first draw that reaches it. False when the passes cannot run.
@@ -111,6 +112,20 @@ private:
 	};
 	static_assert(sizeof(PushConstant) <= 128, "WebGPU emulates at most 128 bytes of push constants.");
 
+	// What an occluder's vertices are made from: compared every frame to the occluders in the buffer.
+	struct OccluderState {
+		uint64_t shape_version = 0;
+		Transform2D transform;
+		Color gi_color;
+	};
+
+	struct OccluderVertex {
+		float position[2]; // canvas space; a line's first end
+		float other[2]; // a line's second end
+		float color[4]; // premultiplied radiance it sends back and its opacity, in the capture's color space
+		float corner; // a line quad's corner, 0 to 3; -1 for a triangle's vertex
+	};
+
 	struct Targets {
 		RID capture_render_target;
 		RID jfa[2];
@@ -119,10 +134,24 @@ private:
 		CanvasGI2D::Settings settings;
 		bool ran = false; // trace() ran for the last frame that asked for GI.
 		uint32_t passes = 0; // compute passes of the last trace.
+		uint32_t occluder_draws = 0; // draw calls the occluders took in the last capture.
+		uint32_t occluder_uploads = 0; // times the occluders' vertices were built and uploaded since the targets were made.
+		// The occluders in the capture, merged in canvas space into one buffer drawn with one call (board task 928). Kept until
+		// an occluder, its shape or the bounce changes; the camera moves through the push constant alone.
+		LocalVector<OccluderState> occluder_state;
+		float occluder_bounce = 0.0f;
+		LocalVector<uint32_t> occluder_indices;
+		uint32_t occluder_vertex_count = 0;
+		RID occluder_vertex_buffer;
+		RID occluder_vertex_array;
+		RID occluder_index_buffer;
+		RID occluder_index_array;
 		uint64_t frame = UINT64_MAX; // the frame of the last trace.
 	};
 
 	void _free_targets(Targets &r_targets);
+	void _free_occluder_buffers(Targets &r_targets);
+	void _update_occluders(Targets &r_targets, const LocalVector<Occluder> &p_occluders, float p_bounce);
 	RID _create_texture(const Size2i &p_size) const;
 	void _ensure_pipelines();
 
@@ -134,13 +163,11 @@ private:
 	RID cascade_pipeline;
 	CanvasGiOccluderShaderRD occluder_shader;
 	RID occluder_shader_version;
-	PipelineCacheRD occluder_pipelines[2]; // triangles, line quads
-	bool occluder_pipelines_ready = false;
+	PipelineCacheRD occluder_pipeline;
+	RD::VertexFormatID occluder_vertex_format = RD::INVALID_ID;
 
 	struct OccluderPushConstant {
-		float modelview[8];
-		float color[4];
-		float segment[4];
+		float modelview[8]; // canvas to clip space
 		float width[2];
 		float pad[2];
 	};

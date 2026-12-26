@@ -191,23 +191,20 @@ void RendererCanvasRenderRD::_gi_draw_occluders(RID p_to_render_target, const Tr
 		if (!polygon) {
 			continue;
 		}
-		Transform2D xform = instance->xform_curr;
-		if (RSG::canvas->_interpolation_data.interpolation_enabled && instance->interpolated) {
-			TransformInterpolator::interpolate_transform_2d(instance->xform_prev, instance->xform_curr, xform, Engine::get_singleton()->get_physics_interpolation_fraction());
-		}
 		RendererRD::CanvasGI::Occluder occluder;
-		occluder.transform = p_canvas_transform * xform;
-		// Premultiplied, in the capture's linear color, sending back the same share of its color as an occluding item does.
-		const float alpha = MIN(instance->gi_color.a, 1.0f);
-		const Color linear = instance->gi_color.srgb_to_linear();
-		const float back = gi_capture_bounce * alpha;
-		occluder.color = Color(linear.r * back, linear.g * back, linear.b * back, alpha);
-		occluder.vertex_array = polygon->sdf_vertex_array;
-		occluder.index_array = polygon->sdf_index_array;
+		occluder.transform = instance->xform_curr;
+		// An occluder at rest keeps its exact transform, so that the capture's cache sees no change.
+		if (RSG::canvas->_interpolation_data.interpolation_enabled && instance->interpolated && instance->xform_prev != instance->xform_curr) {
+			TransformInterpolator::interpolate_transform_2d(instance->xform_prev, instance->xform_curr, occluder.transform, Engine::get_singleton()->get_physics_interpolation_fraction());
+		}
+		occluder.shape_version = polygon->gi_version;
+		occluder.gi_color = instance->gi_color;
+		occluder.points = &polygon->gi_points;
+		occluder.triangles = &polygon->gi_triangles;
 		occluder.segments = &polygon->gi_segments;
 		occluders.push_back(occluder);
 	}
-	canvas_gi->draw_occluders(p_to_render_target, occluders, shadow_render.sdf_vertex_format);
+	canvas_gi->draw_occluders(p_to_render_target, occluders, p_canvas_transform, gi_capture_bounce);
 }
 
 Dictionary RendererCanvasRenderRD::canvas_gi_get_info(RID p_render_target) {
