@@ -57,6 +57,8 @@ preset() { # <index> <name> <platform>
 		printf 'binary_format/architecture="x86_64"\nbinary_format/embed_pck=false\ntexture_format/s3tc_bptc=true\ntexture_format/etc2_astc=false\n'
 	else
 		printf 'vram_texture_compression/for_desktop=false\nvram_texture_compression/for_mobile=false\n'
+		# Exported with --headless, which has no GPU device to bake shaders with.
+		printf 'shader_baker/allow_unbaked=true\n'
 	fi
 }
 { preset 0 vram Linux; preset 1 none Web; } > "$P/export_presets.cfg"

@@ -28,9 +28,10 @@ default target; WebGL 2 (Compatibility) is the fallback. It is complete enough t
 4. **A synchronous GPU readback returns nothing on the web.** `Texture2D.get_image()` of a viewport or `Texture2DRD` returns `null`;
    `RenderingDevice.texture_get_data()` and `buffer_get_data()` return an empty array. Use the awaitable and async variants, which
    work on every platform (section 5).
-5. **Export from a window, not `--headless`, or the shaders are not baked.** A headless editor has no rendering device, bakes
-   nothing, writes no `.shaders.pck` and exits successfully, with one warning in the log. The game then converts shaders in the
-   browser at first use (about 5 s to the first frame in a small game, against 1.6 s baked).
+5. **Export from a window, not `--headless`: a WebGPU export that bakes no shaders is refused.** A headless editor has no
+   rendering device (nor has a Compatibility one), so the export fails with a non-zero exit code. Setting
+   `shader_baker/allow_unbaked=true` in the preset lets it through with a warning; the game then converts shaders in the browser at
+   first use (about 5 s to the first frame in a small game, against 1.6 s baked). Do that only for checks, not for a release.
 6. **Editor and templates come from the same build.** A baked shader cache is keyed on the shader sources and the converter. Templates
    from another build make the export warn and the game convert in the browser; a template older than the separate shader pack loads
    no baked shaders at all.
@@ -118,7 +119,7 @@ Box3D 0.25 MB; build your own template without a module you do not use if size m
 ### 2.3 From the command line
 
 ```bash
-# A window is required for baking: use a virtual display. `--headless` exports without baking.
+# A window is required for baking: use a virtual display. A `--headless` export is refused.
 xvfb-run -a -s "-screen 0 1920x1080x24" \
   godot --path my_game --rendering-driver vulkan --export-release "Web" build/web/index.html
 ls build/web   # index.html  index.js  index.wasm  index.pck  index.shaders.pck  index.shaders_extra.bin  ...

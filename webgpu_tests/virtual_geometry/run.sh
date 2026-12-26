@@ -179,7 +179,7 @@ if want export; then
 echo "== export: the page file where it is needed, and not on the web"
 vg_scene_project "$WORK/ex_proj"
 "$EDITOR" --headless --path "$WORK/ex_proj" --import >/dev/null 2>&1 || true
-printf '[preset.0]\n\nname="Web"\nplatform="Web"\nrunnable=true\nadvanced_options=false\ndedicated_server=false\ncustom_features=""\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\nexport_path=""\n\n[preset.0.options]\n\n[preset.1]\n\nname="Linux"\nplatform="Linux"\nrunnable=true\nadvanced_options=false\ndedicated_server=false\ncustom_features=""\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\nexport_path=""\n\n[preset.1.options]\n' >"$WORK/ex_proj/export_presets.cfg"
+printf '[preset.0]\n\nname="Web"\nplatform="Web"\nrunnable=true\nadvanced_options=false\ndedicated_server=false\ncustom_features=""\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\nexport_path=""\n\n[preset.0.options]\n\nshader_baker/allow_unbaked=true\n\n[preset.1]\n\nname="Linux"\nplatform="Linux"\nrunnable=true\nadvanced_options=false\ndedicated_server=false\ncustom_features=""\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\nexport_path=""\n\n[preset.1.options]\n' >"$WORK/ex_proj/export_presets.cfg"
 "$EDITOR" --headless --path "$WORK/ex_proj" --export-pack "Web" "$WORK/ex_web.pck" >"$WORK/ex_web.log" 2>&1 || true
 "$EDITOR" --headless --path "$WORK/ex_proj" --export-pack "Linux" "$WORK/ex_linux.pck" >"$WORK/ex_linux.log" 2>&1 || true
 web_sz="$(stat -c %s "$WORK/ex_web.pck" 2>/dev/null || echo 0)"
