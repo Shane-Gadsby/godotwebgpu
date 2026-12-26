@@ -486,9 +486,9 @@ webgpu_tests/gl_material_params/run.sh [editor binary]
 xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_material_params/run_web.mjs [--template <zip>]
 
 # User shaders that write a matrix component and then store the matrix whole draw it moved, on the Compatibility renderer natively (tasks
-# 1023, 1030: NVIDIA's compiler lost such writes in spatial and canvas item shaders; sky and fog are controls). Uses the NVIDIA GPU where
+# 1023, 1030, 1033: NVIDIA's compiler lost such writes in spatial, canvas item, sky and fog shaders). Uses the NVIDIA GPU where
 # there is one; hidden display (~20 s). Run after any change to the GLES3 material compilers, matrix_store_inc.glsl or how
-# ShaderCompiler emits matrix assignments:
+# ShaderCompiler emits matrix assignments and functions with matrix `out` or `inout` parameters (task 1033):
 webgpu_tests/gl_matrix_store/run.sh [editor binary]
 # The same in a WebGL 2 export, with Chrome's ANGLE on OpenGL (the card's own GLSL compiler; set the NVIDIA GLX variables):
 xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_matrix_store/run_web.mjs [--template <zip>] [--editor <binary>]
@@ -926,8 +926,9 @@ webgpu_tests/gl_instance_uploads/run.sh <webgl template zip> <work dir> [editor]
 webgpu_tests/gl_particle_order/run.sh <webgl template zip> <work dir> [editor]
 
 # Particle features on the Compatibility renderer (tasks 878 and 967): vector field attractors, SDF colliders, emit_particle() (3D and
-# 2D), emission interpolation and sub-emitters (constant, at end, at collision, 2D) draw as native Forward+ does, in real-GPU Chrome and natively, with the GL calls a frame printed; hidden
-# display (~2 min). The native Compatibility runs use the NVIDIA GPU where there is one (its compiler has miscompiled the particle
+# 2D), emission interpolation and sub-emitters (constant, at end, at collision, 2D) draw as native Forward+ does, in real-GPU Chrome (ANGLE on
+# Vulkan, then on OpenGL, whose GLSL compiler is the card's own) and natively, with the GL calls a frame printed; hidden
+# display (~3 min). The native Compatibility runs use the NVIDIA GPU where there is one (its compiler has miscompiled the particle
 # shader where llvmpipe did not, task 1000) and print the device; GL_PARTICLE_FEATURES_SOFTWARE=1 keeps llvmpipe.
 # Run after any change to particles_storage.cpp's process side, particles.glsl or particles_pyramid.glsl:
 webgpu_tests/gl_particle_features/run.sh <webgl template zip> <work dir> [editor]

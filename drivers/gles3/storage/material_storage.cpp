@@ -1617,6 +1617,8 @@ MaterialStorage::MaterialStorage() {
 		actions.global_buffer_array_variable = "global_shader_uniforms";
 		actions.global_buffer_array_is_texture = true;
 		actions.source_color_decode_function = "source_color_decode";
+		// In matrix_store_inc.glsl: NVIDIA loses writes through whole matrix copies (task 1033).
+		actions.matrix_store_function = "godot_matrix_store";
 
 		shaders.compiler_fog.initialize(actions);
 	}
@@ -1676,6 +1678,8 @@ MaterialStorage::MaterialStorage() {
 		// As in Forward+, a sky shader works in linear light: its source_color uniforms are written linear and its
 		// source_color textures are decoded after sampling.
 		actions.source_color_decode_function = "source_color_decode";
+		// In matrix_store_inc.glsl: NVIDIA loses writes through whole matrix copies (task 1033).
+		actions.matrix_store_function = "godot_matrix_store";
 
 		shaders.compiler_sky.initialize(actions);
 	}

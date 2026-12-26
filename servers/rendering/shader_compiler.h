@@ -117,8 +117,9 @@ public:
 		uint32_t base_varying_index = 0;
 		bool apply_luminance_multiplier = false;
 		bool check_multiview_samplers = false;
-		// When set, a matrix stored whole (an assignment, an initialiser, an element of an array constructor) is passed
-		// through this function, for a driver whose compiler loses writes through whole-matrix copies.
+		// When set, a matrix stored whole (an assignment, an initialiser, an element of an array constructor, the copy back
+		// from an `out` or `inout` parameter) is passed through this function, for a driver whose compiler loses writes
+		// through whole-matrix copies.
 		String matrix_store_function;
 	};
 
@@ -130,6 +131,9 @@ private:
 	bool dumping_constant = false; // A constant expression cannot call `matrix_store_function`.
 
 	String _wrap_matrix_store(const ShaderLanguage::Node *p_value, ShaderLanguage::DataType p_type, const String &p_code) const;
+	bool _is_matrix_copy_out(const ShaderLanguage::FunctionNode::Argument &p_argument) const;
+	String _matrix_copy_out_stores(const ShaderLanguage::FunctionNode *p_function, int p_level) const;
+	String _wrap_matrix_copy_out(const ShaderLanguage::FunctionNode *p_function, const String &p_body, int p_level) const;
 	String _source_color_flag(const ShaderLanguage::Node *p_sampler) const;
 
 	void _dump_function_deps(const ShaderLanguage::ShaderNode *p_node, const StringName &p_for_func, const HashMap<StringName, String> &p_func_code, String &r_to_add, HashSet<StringName> &added);

@@ -9,7 +9,13 @@ import { launchChrome } from '../lib/launch.mjs';
 import { decodePng } from '../screenshot_comparison/png.mjs';
 
 const { server, url } = await serve(arg('dir'));
-const browser = await launchChrome({ mode: 'real', headless: false, webglOnGpu: true });
+// `--angle gl` is the second run: ANGLE on OpenGL, so the card's own GLSL compiler builds the shaders, which ANGLE on Vulkan
+// does not use (tasks 1023, 1030). It takes the pictures only.
+const onGL = arg('angle') === 'gl';
+const browser = await launchChrome(onGL
+	? { mode: 'real', headless: false, args: ['--use-angle=gl', '--disable-gpu-shader-disk-cache'] }
+	: { mode: 'real', headless: false, webglOnGpu: true });
+const label = onGL ? 'WebGL 2 on OpenGL' : 'WebGL 2';
 
 const init = () => {
 	const c = window.__gl = { frames: 0, passes: 0, draws: 0, buffer: 0, texture: 0, uniforms: 0, reads: 0 };
@@ -75,8 +81,16 @@ const shots = arg('shots');
 if (shots) {
 	mkdirSync(shots, { recursive: true });
 }
+{
+	const page = await browser.newPage();
+	console.log(`${label} on: ` + await page.evaluate(() => {
+		const gl = document.createElement('canvas').getContext('webgl2');
+		return gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL);
+	}));
+	await page.close();
+}
 
-for (const name of ['plain', 'field', 'sdf', 'emit', 'interp', 'sub_constant']) {
+for (const name of onGL ? [] : ['plain', 'field', 'sdf', 'emit', 'interp', 'sub_constant']) {
 	const page = await open(`mode=count&case=${name}`);
 	await sleep(1000);
 	const a = await page.evaluate(() => ({ ...window.__gl }));
@@ -127,10 +141,14 @@ if (!flag('counts-only')) {
 		const png = Buffer.from(await page.evaluate(() => window.__shots.a), 'base64');
 		await page.close();
 		if (shots) {
-			writeFileSync(`${shots}/${name}_a.png`, png);
+			writeFileSync(`${shots}/${name}_a${onGL ? '_gl' : ''}.png`, png);
 		}
 		const native = `${arg('native-gl')}/${name}_a.png`;
-		for (const [where, picture] of [['WebGL 2', decodePng(png)], ['native', existsSync(native) && decodePng(readFileSync(native))]]) {
+		const pictures = [[label, decodePng(png)]];
+		if (!onGL) {
+			pictures.push(['native', existsSync(native) && decodePng(readFileSync(native))]);
+		}
+		for (const [where, picture] of pictures) {
 			// The fountains' children are added together, three to a request: Forward+ adds in linear light and Compatibility
 			// in sRGB, so only where they are is compared with it, and how bright with what three of them should make.
 			const added = name === 'sub_end' || name === 'sub_collision';
@@ -151,5 +169,5 @@ check(errors.length === 0, `no GL or engine errors${errors.length ? `: ${errors.
 
 await browser.close();
 server.close();
-console.log(failed ? `gl_particle_features: ${failed} FAILED` : 'gl_particle_features: passed');
+console.log(failed ? `gl_particle_features ${label}: ${failed} FAILED` : `gl_particle_features ${label}: passed`);
 process.exit(failed ? 1 : 0);

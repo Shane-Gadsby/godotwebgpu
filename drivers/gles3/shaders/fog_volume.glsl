@@ -65,6 +65,7 @@ layout(std140) uniform MaterialUniforms { // ubo:3
 #endif
 /* clang-format on */
 
+#include "matrix_store_inc.glsl"
 #GLOBALS
 
 layout(location = 0) out highp vec4 frag_scattering;
