@@ -604,9 +604,12 @@ bool ShaderWarmupGLES3::step(double p_budget_ms) {
 	const uint64_t begin = OS::get_singleton()->get_ticks_usec();
 	const uint64_t budget_usec = uint64_t(p_budget_ms * 1000.0);
 
-	// Collect what the browser has finished, oldest first. Reading a finished program still waits on the browser's GPU
-	// process (its link tables, its uniforms), and many finish together: one step reads for `FINISH_BUDGET_MS` at most.
-	const uint64_t finish_budget_usec = MAX(budget_usec, uint64_t(FINISH_BUDGET_MS * 1000.0));
+	// What a step costs is mostly the browser's GPU process: it translates and links what was queued, and reading a
+	// finished program waits on it too. Both are waited for here, so the budget sees them and no later step pays for
+	// several of them at once.
+	const uint64_t step_budget_usec = MAX(budget_usec, uint64_t(STEP_BUDGET_MS * 1000.0));
+
+	// Collect what the browser has finished, oldest first.
 	uint32_t finished = 0;
 	for (uint32_t i = 0; i < in_flight.size();) {
 		InFlight &f = in_flight[i];
@@ -616,7 +619,7 @@ bool ShaderWarmupGLES3::step(double p_budget_ms) {
 			continue;
 		}
 		if (sh) {
-			if (finished > 0 && OS::get_singleton()->get_ticks_usec() - begin >= finish_budget_usec) {
+			if (finished > 0 && OS::get_singleton()->get_ticks_usec() - begin >= step_budget_usec) {
 				break;
 			}
 			_finish_job(f);
@@ -626,12 +629,10 @@ bool ShaderWarmupGLES3::step(double p_budget_ms) {
 		in_flight.remove_at(i);
 	}
 
-	// Start more until the budget is spent, and as many as were read in any case, so reading does not let the compiler
-	// run dry. Without a way to ask whether a program is done, each is read at once.
-	// The budget does not see what a start costs: the browser's GPU process translates and links it later, on the thread
-	// that answers the next step's first question, which waits for all of it. So few are queued in one step.
+	// Start more until the budget is spent, and one in any case after reading some, so the compiler does not run dry.
+	// Without a way to ask whether a program is done, each is read at once.
 	uint32_t queued = 0;
-	while (next_job < jobs.size() && in_flight.size() < max_in_flight && queued < MAX_QUEUED_PER_STEP && (queued < finished || OS::get_singleton()->get_ticks_usec() - begin < budget_usec)) {
+	while (next_job < jobs.size() && in_flight.size() < max_in_flight && ((queued == 0 && finished > 0) || OS::get_singleton()->get_ticks_usec() - begin < step_budget_usec)) {
 		const Job &job = jobs[next_job];
 		const uint32_t index = next_job++;
 		ShaderGLES3 *sh = job.shader;
@@ -658,13 +659,11 @@ bool ShaderWarmupGLES3::step(double p_budget_ms) {
 			in_flight.remove_at(in_flight.size() - 1);
 		} else {
 			queued++;
+			// A question the browser has to answer, so that it works through the program now. Sending the calls
+			// (`glFlush()`) is not enough: while the page is redrawing, its GPU process leaves them waiting, and a later
+			// step then waits for all of them.
+			glGetError();
 		}
-	}
-	if (queued > 0) {
-		// A question the browser has to answer, so that it works through what was just queued before this step ends.
-		// Sending it (`glFlush()`) is not enough: while the page is redrawing, the GPU process leaves the calls waiting,
-		// and the step that reads the first finished program then waits for several steps' worth of them.
-		glGetError();
 	}
 
 	longest_step_usec = MAX(longest_step_usec, OS::get_singleton()->get_ticks_usec() - begin);

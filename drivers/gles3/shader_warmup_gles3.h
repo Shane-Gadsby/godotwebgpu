@@ -85,10 +85,9 @@ public:
 	// (`--gl-shader-warmup-inflight`, `--gl-shader-warmup-budget`, for measuring).
 	static inline uint32_t max_in_flight = 16;
 	static inline double frame_budget_ms = 6.0;
-	// How long one step may spend reading finished programs before it leaves the rest to later frames.
-	static constexpr double FINISH_BUDGET_MS = 20.0;
-	// How many programs one step may leave compiling in the browser.
-	static constexpr uint32_t MAX_QUEUED_PER_STEP = 3;
+	// How long one step that waits on the browser may take, reading and starting programs, before it leaves the rest to
+	// later frames. One program can take it past that.
+	static constexpr double STEP_BUDGET_MS = 20.0;
 	// Compiles for about `p_budget_ms`, then returns whether everything is done.
 	static bool step(double p_budget_ms);
 	static int get_total();
