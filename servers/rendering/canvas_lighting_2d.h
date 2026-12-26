@@ -117,6 +117,9 @@ private:
 // With p_grid, built from p_lights, only the lights near the item are tested.
 uint32_t select_item_lights(const RendererCanvasRender::Item *p_item, RendererCanvasRender::Light *p_lights, LightSelection p_selection, uint32_t p_max_lights, uint8_t *r_render_index, uint16_t &r_shadow_mask, uint32_t &r_candidates, LightGrid *p_grid = nullptr);
 
+// Whether any light of the render reaches the item, for tiled lights, where the shader picks the lights itself.
+bool item_has_light(const RendererCanvasRender::Item *p_item, const RendererCanvasRender::Light *p_lights, LightGrid *p_grid = nullptr);
+
 // Contact-hardening shadows (phase 3, board task 541): a light with SHADOW_FILTER_CONTACT grows its penumbra with the gap between
 // the occluder and the lit surface, from its source size (the light's radius, in the light's local units).
 // A directional light has no such filter (its shadow is one orthographic strip with no distance to the source), PCF13 stands in.
