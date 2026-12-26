@@ -592,10 +592,11 @@ void RasterizerSceneGLES3::_geometry_instance_update(RenderGeometryInstance *p_g
 
 	ginstance->store_transform_cache = store_transform;
 
-	// GPU particles move on the card, and a vertex shader or TIME can move or cut out a shadow by itself.
+	// GPU particles move on the card, and a shader that shapes its own shadow (VERTEX, POSITION, POINT_SIZE) or cuts it
+	// out by TIME can change it by itself.
 	ginstance->shadow_animated = ginstance->data->base_type == RSE::INSTANCE_PARTICLES;
 	for (GeometryInstanceSurface *surf = ginstance->surface_caches; surf; surf = surf->next) {
-		if (surf->shader_shadow && (surf->shader_shadow->uses_vertex || surf->shader_shadow->is_animated())) {
+		if (surf->shader_shadow && (surf->shader_shadow->uses_vertex || surf->shader_shadow->uses_position || surf->shader_shadow->uses_point_size || surf->shader_shadow->is_animated())) {
 			ginstance->shadow_animated = true;
 		}
 	}

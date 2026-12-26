@@ -20,7 +20,7 @@ func _ready() -> void:
 	add_child(env)
 	camera = Camera3D.new()
 	add_child(camera)
-	for case in ["split_passes", "split_pictures", "split_moving", "split_saving", "two_views", "omni_passes", "omni_pictures", "omni_animated"]:
+	for case in ["split_passes", "split_pictures", "split_moving", "split_saving", "split_own_position", "two_views", "omni_passes", "omni_pictures", "omni_animated"]:
 		stage = Node3D.new()
 		add_child(stage)
 		ProjectSettings.set_setting(STAGGER, true)
@@ -289,6 +289,30 @@ func case_split_saving() -> void:
 			triangles += shadow_triangles()
 		drawn.append(triangles)
 	expect("splits_saved_with_still_casters", drawn[1] < drawn[0] * 0.5, "%d shadow triangles against %d drawing every split" % [drawn[1], drawn[0]])
+
+
+# A shader that writes POSITION or POINT_SIZE casts with its own program (task 968), so TIME in it moves the shadow
+# although VERTEX is never touched: a split with such a caster has to be drawn every frame.
+func case_split_own_position() -> void:
+	camera.position = Vector3(0, 4, 0)
+	camera.rotation_degrees = Vector3(-10, 0, 0)
+	var light := sun()
+	light.rotation_degrees = Vector3(-90, 0, 0)
+	var roof := plane(Vector3(0, 30, 0), 600.0, true)
+	plane(Vector3.ZERO, 300.0, false)
+	var writes := {
+		"position": "vec3 v = vec3(UV.x - 0.5, 0.0, UV.y - 0.5) * 600.0; v.x += sin(TIME); POSITION = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(v, 1.0);",
+		"point_size": "POINT_SIZE = 2.0 + sin(TIME);",
+	}
+	for builtin: String in writes:
+		var shader := Shader.new()
+		shader.code = "shader_type spatial;\nrender_mode cull_disabled;\nvoid vertex() { %s }" % writes[builtin]
+		var material := ShaderMaterial.new()
+		material.shader = shader
+		roof.material_override = material
+		await frames(8)
+		var drawn: Array = await counts(8)
+		expect("splits_redrawn_with_%s_and_time" % builtin, drawn.all(func(c): return c == 8), "triangles a frame %s, 4 passes of 2 expected" % [drawn])
 
 
 func case_two_views() -> void:
