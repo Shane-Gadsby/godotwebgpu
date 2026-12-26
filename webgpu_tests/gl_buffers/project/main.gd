@@ -9,6 +9,7 @@ var frame := 0
 var env: Environment
 var camera: Camera3D
 var sun: DirectionalLight3D
+var occluder: LightOccluder2D
 
 
 func _ready() -> void:
@@ -83,7 +84,7 @@ func _shadows_2d() -> void:
 	sun_2d.energy = 0.5
 	sun_2d.shadow_enabled = true
 	add_child(sun_2d)
-	var occluder := LightOccluder2D.new()
+	occluder = LightOccluder2D.new()
 	occluder.occluder = OccluderPolygon2D.new()
 	occluder.occluder.polygon = PackedVector2Array([Vector2(-30, -30), Vector2(30, -30), Vector2(30, 30), Vector2(-30, 30)])
 	occluder.position = Vector2(320, 180)
@@ -165,6 +166,9 @@ void fragment() {
 
 func _process(_delta: float) -> void:
 	frame += 1
+	if occluder:
+		# A shadow is only drawn again when something changed: move too little to see.
+		occluder.position.x = 320.0 + 0.001 * (frame % 2)
 	if frame == FRAMES / 2 and mode.ends_with("_off"):
 		env.glow_enabled = false
 		env.light_shafts_enabled = false

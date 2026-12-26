@@ -157,7 +157,8 @@ const SUB = 320 * 180 * 4;
 const DS = 'depth_stencil';
 const RESOLVE = { 'draw color': 1, 'read color': 1 }; // Nothing to load into, then the multisample buffers are done with.
 const RESOLVE_D = { 'draw color': 1, 'read color+depth_stencil': 1 };
-const GLOW = 7; // One level from the image, three down, three up.
+// Default levels (2 to 4): three passes for the first level, two for each of the three below it, two up.
+const GLOW = 11;
 const PLAIN = { [DS]: 1 };
 const MODES = {
 	views2d: { depth: 0, depthBlits: 0, inval: {} },
@@ -168,9 +169,9 @@ const MODES = {
 	glow_off: { depth: RT, depthBlits: 0, same: 'plain', inval: PLAIN },
 	msaa: { depthBlits: 0, inval: { [DS]: 1, ...RESOLVE } },
 	msaa_glow: { depthBlits: 0, inval: { [DS]: 1, ...RESOLVE, color: GLOW + 1 } },
-	msaa_ssao: { depthBlits: 1, inval: { ...RESOLVE_D, color: 1 } }, // The resolve SSAO reads.
+	msaa_ssao: { depthBlits: 1, inval: { [DS]: 1, ...RESOLVE } }, // SSAO reads the pre-pass, before the 3D pass ends.
 	msaa_shafts: { depthBlits: 1, inval: { ...RESOLVE_D, color: 4 } }, // And the light shafts, three passes.
-	ssao: { depth: RT, depthBlits: 0, inval: { color: 1 } },
+	ssao: { depth: RT, depthBlits: 0, inval: PLAIN }, // No post pass, and nobody reads the depth after the 3D pass.
 	shafts: { depthBlits: 0, inval: { color: 4 } },
 	shafts_off: { depth: RT, depthBlits: 0, same: 'plain', inval: PLAIN },
 	finish: { inval: { [DS]: 1, 'draw color': 1, color: 1 } },
