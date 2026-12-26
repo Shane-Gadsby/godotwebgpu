@@ -61,7 +61,8 @@ cd "$SCRIPT_DIR"
 
 # Defaults
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-JOBS=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+# Leaves one core for the OS.
+JOBS=$(( $(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 5) - 1 ))
 
 # Parse args
 NO_SAFARI=false
