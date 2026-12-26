@@ -333,6 +333,11 @@ public:
 
 		int last_shadow_filter = -1;
 
+		// The textures bound in the gi_dependent_sets that can be replaced without the set becoming invalid: a default
+		// stands in until the real one exists (the shadow atlases are only created once a light casts a shadow).
+		static constexpr uint32_t BOUND_TEXTURE_COUNT = 4 + RendererRD::GI::MAX_VOXEL_GI_INSTANCES;
+		RID bound_textures[BOUND_TEXTURE_COUNT];
+
 		// If the device doesn't support image atomics, use storage buffers instead.
 		RD::UniformType atomic_type = RD::UNIFORM_TYPE_IMAGE;
 

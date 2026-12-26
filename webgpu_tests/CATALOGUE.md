@@ -164,6 +164,11 @@ node webgpu_tests/gl_auto_exposure/web.mjs --dir <export>/site --native <OUT>
 # needs a Vulkan card; native, on a hidden display, ~40 s with the editor built. OUT=<dir> keeps the pictures:
 webgpu_tests/gl_colour/run.sh
 
+# Forward+ volumetric fog receives omni, spot and sun shadows, also when the fog was drawn before anything cast one (task 1022).
+# Run after a change to volumetric_fog_process.glsl or the fog's uniform sets. Native Vulkan on a hidden display, ~30 s with the
+# editor built. OUT=<dir> keeps the pictures:
+webgpu_tests/fog_shadows/run.sh
+
 # Fog follows its settings in the Compatibility renderer as in Forward+: aerial perspective, sun scatter, sky affect,
 # height and depth fog, a plain color behind fog (board task 872). Draws Forward+ first, so it needs a Vulkan card;
 # native, on a hidden display, ~40 s with the editor built. OUT=<dir> keeps the pictures, MOBILE=1 adds Mobile's:
