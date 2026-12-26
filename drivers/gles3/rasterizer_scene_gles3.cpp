@@ -295,14 +295,11 @@ void RasterizerSceneGLES3::_geometry_instance_add_surface_with_material(Geometry
 
 	GLES3::SceneMaterialData *material_shadow = nullptr;
 	void *surface_shadow = nullptr;
-	if (!p_material->shader_data->uses_particle_trails && !p_material->shader_data->writes_modelview_or_projection && !p_material->shader_data->uses_vertex && !p_material->shader_data->uses_discard && !p_material->shader_data->uses_depth_prepass_alpha && !p_material->shader_data->uses_alpha_clip && !p_material->shader_data->uses_alpha_antialiasing && !p_material->shader_data->uses_world_coordinates && !p_material->shader_data->wireframe) {
+	if (p_material->shader_data->uses_shared_depth_material()) {
 		flags |= GeometryInstanceSurface::FLAG_USES_SHARED_SHADOW_MATERIAL;
 		material_shadow = static_cast<GLES3::SceneMaterialData *>(GLES3::MaterialStorage::get_singleton()->material_get_data(scene_globals.default_material, RSE::SHADER_SPATIAL));
 
-		// The color pass tests against the pre-pass to the bit, so a surface keeps its own program there when the default
-		// one would not arrive at the same depth. Shadows are not tested that way.
-		const GLES3::SceneShaderData *s = p_material->shader_data;
-		if ((flags & GeometryInstanceSurface::FLAG_PASS_OPAQUE) && !s->uses_position && !s->uses_point_size && !s->writes_depth && !s->writes_z_clip_scale && !s->uses_skip_vertex_transform) {
+		if (flags & GeometryInstanceSurface::FLAG_PASS_OPAQUE) {
 			flags |= GeometryInstanceSurface::FLAG_USES_SHARED_DEPTH_MATERIAL;
 		}
 

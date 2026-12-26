@@ -363,6 +363,12 @@ struct SceneShaderData : public ShaderData {
 	uint64_t vertex_input_mask;
 
 	virtual void set_code(const String &p_Code);
+
+	// Whether a surface's shadow and depth pre-pass may be drawn with the default material, which arrives at the same
+	// pixels and depths only while the shader leaves the shape of what it draws alone.
+	_FORCE_INLINE_ bool uses_shared_depth_material() const {
+		return !uses_particle_trails && !writes_modelview_or_projection && !uses_vertex && !uses_position && !uses_point_size && !writes_depth && !writes_z_clip_scale && !uses_skip_vertex_transform && !uses_discard && !uses_depth_prepass_alpha && !uses_alpha_clip && !uses_alpha_antialiasing && !uses_world_coordinates && !wireframe;
+	}
 	virtual bool is_animated() const;
 	virtual bool casts_shadows() const;
 	virtual RenderingServerTypes::ShaderNativeSourceCode get_native_source_code() const;
