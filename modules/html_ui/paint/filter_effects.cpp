@@ -468,7 +468,8 @@ vec4 gauss(vec2 uv0, vec2 suv0, vec2 px, vec2 p, float s, int first, int count, 
 		return one * clip_cov((uv0 + to_uv * p) * rect_px, kc);
 	}
 	// The kernel: n fetches along x and along y. Each fetch's weight and offset are worked out where it is read, never kept in arrays: with four
-	// float[13] the shader cost 2.4 ms more for a full 1080p blur on a GTX 1080, for the same fetches (task 809).
+	// float[13] the shader cost 2.4 ms more for a full 1080p blur on a GTX 1080, for the same fetches (task 809), and Microsoft's shader compiler
+	// (every browser's WebGL 2 on Windows) unrolled the loops around them and took two minutes to link the program (task 983; 0.4 s without).
 	int n;
 	int pairs = 0; // of texels each side of the centre, on the compute path: radius 3 sl
 	float inv2 = 0.5 / (sl * sl);
