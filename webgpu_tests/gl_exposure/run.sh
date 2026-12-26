@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Camera exposure in the Compatibility renderer looks as in Forward+: emission, sky reflections and sky ambient
-# follow CameraAttributes, with and without physical light units (task 873).
+# Camera exposure reaches sky reflections and sky ambient once in every renderer (a mirror looks like the sky; task
+# 1019), and emission, sky light and lightmap captures follow it, with and without physical light units (task 873).
 # Usage: webgpu_tests/gl_exposure/run.sh [editor binary]
-# It draws the variants with Forward+ (native Vulkan) and with the Compatibility renderer, which is judged against
-# them. OUT=<dir> keeps the pictures; MOBILE=1 also draws them with Forward Mobile, for a look.
+# It draws the variants with Forward+, Forward Mobile (also with HDR 2D) and the Compatibility renderer; the last is
+# also judged against Forward+. OUT=<dir> keeps the pictures.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 bin="${1:-$here/../../bin/godot.linuxbsd.editor.x86_64}"
@@ -27,12 +27,10 @@ for units in plain physical; do
 	if [ "$units" = physical ]; then
 		printf '[rendering]\n\nlights_and_shadows/use_physical_light_units=true\n' >"$tmp/project/override.cfg"
 	fi
-	mkdir -p "$out/$units/forward_plus" "$out/$units/gl_compatibility"
-	draw forward_plus vulkan "$out/$units/forward_plus"
-	if [ -n "${MOBILE:-}" ]; then
-		mkdir -p "$out/$units/mobile"
-		draw mobile vulkan "$out/$units/mobile"
-	fi
+	mkdir -p "$out/$units"/{forward_plus,mobile,mobile_hdr2d,gl_compatibility}
+	draw forward_plus vulkan "$out/$units/forward_plus" || status=1
+	draw mobile vulkan "$out/$units/mobile" || status=1
+	draw mobile vulkan "$out/$units/mobile_hdr2d" hdr2d || status=1
 	# The real card under Xvfb, where there is an NVIDIA one; llvmpipe otherwise.
 	(
 		if command -v nvidia-smi >/dev/null; then

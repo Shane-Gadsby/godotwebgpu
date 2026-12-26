@@ -143,9 +143,11 @@ webgpu_tests/gl_glow/run.sh
 # hidden display, ~30 s with the editor built. OUT=<dir> keeps the pictures:
 webgpu_tests/gl_linear_blend/run.sh
 
-# Camera attributes' exposure reaches emission, sky reflections and sky ambient in the Compatibility renderer as in
-# Forward+, with and without physical light units (board task 873). Run after a change to the exposure or ambient code of
-# drivers/gles3. Needs a Vulkan card; native, on a hidden display, ~30 s with the editor built. OUT=<dir> keeps the pictures:
+# Camera attributes' exposure reaches sky reflections and sky ambient once in Forward+, Forward Mobile (with and without
+# HDR 2D) and Compatibility, so a mirror looks like the sky, and emission, sky light and lightmap captures follow it, with
+# and without physical light units (board tasks 873, 1019). Run after a change to the exposure, sky radiance, ambient or
+# lightmap capture code of a renderer. Needs a Vulkan card; native, on a hidden display, ~1 min with the editor built.
+# OUT=<dir> keeps the pictures:
 webgpu_tests/gl_exposure/run.sh
 # CameraAttributes auto exposure in the Compatibility renderer adapts as Forward+ does: frames after a cut from a bright
 # wall to a dark one and back, with tonemap exposure, log-average metering, limits, glow, a scaled multisampled viewport and

@@ -1221,7 +1221,7 @@ bool RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, 
 	return true;
 }
 
-void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier) {
+void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_baked_exposure) {
 	GLES3::CubemapFilter *cubemap_filter = GLES3::CubemapFilter::get_singleton();
 	ERR_FAIL_COND(p_env.is_null());
 
@@ -1367,7 +1367,7 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 		sky->changing = sky->bake_frame != 0 && frame - sky->bake_frame <= 2;
 		sky->bake_frame = frame;
 		sky->step_frame = frame;
-		sky->baked_exposure = p_sky_energy_multiplier;
+		sky->baked_exposure = p_baked_exposure;
 		sky->reflection_dirty = false;
 	} else {
 		if (sky_mode == RSE::SKY_MODE_INCREMENTAL && sky->processing_layer < max_processing_layer) {
@@ -2107,6 +2107,21 @@ bool RasterizerSceneGLES3::_uniform_data_changed(LocalVector<uint8_t> &r_sent, c
 	return true;
 }
 
+// The sky radiance holds the background intensity and exposure it was drawn with. This only corrects for a change since
+// then, so that exposure reaches sky reflections and sky ambient once, as in the RD renderers.
+float RasterizerSceneGLES3::_get_ibl_exposure_normalization(RID p_env, float p_exposure) const {
+	if (is_environment(p_env)) {
+		RID sky_rid = environment_get_sky(p_env);
+		if (sky_rid.is_valid()) {
+			float baked_exposure = sky_get_baked_exposure(sky_rid);
+			if (baked_exposure > 0.0) {
+				return p_exposure * environment_get_bg_intensity(p_env) / baked_exposure;
+			}
+		}
+	}
+	return 1.0;
+}
+
 // Needs to be called after _setup_lights so that directional_light_count is accurate.
 void RasterizerSceneGLES3::_setup_environment(const RenderDataGLES3 *p_render_data, bool p_no_fog, const Size2i &p_screen_size, bool p_flip_y, const Color &p_default_bg_color, bool p_pancake_shadows, float p_shadow_bias) {
 	Projection correction;
@@ -2274,22 +2289,16 @@ void RasterizerSceneGLES3::_setup_environment(const RenderDataGLES3 *p_render_da
 		scene_state.data.fog_enabled = false;
 	}
 
-	if (p_render_data->camera_attributes.is_valid()) {
-		scene_state.data.emissive_exposure_normalization = RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
-		scene_state.data.IBL_exposure_normalization = 1.0;
-		if (is_environment(p_render_data->environment)) {
-			if (environment_get_sky(p_render_data->environment).is_valid()) {
-				// As Forward+ and Mobile do it: over the energy, intensity and exposure the sky was drawn with.
-				scene_state.data.IBL_exposure_normalization = scene_state.data.emissive_exposure_normalization * environment_get_bg_intensity(p_render_data->environment);
-			}
-		}
-	} else if (scene_state.data.emissive_exposure_normalization > 0.0) {
+	if (p_render_data->camera_attributes.is_null() && scene_state.data.emissive_exposure_normalization > 0.0) {
 		// This branch is triggered when using render_material().
 		// Emissive is set outside the function, so don't set it.
 		// IBL isn't used don't set it.
 	} else {
 		scene_state.data.emissive_exposure_normalization = 1.0;
-		scene_state.data.IBL_exposure_normalization = 1.0;
+		if (p_render_data->camera_attributes.is_valid()) {
+			scene_state.data.emissive_exposure_normalization = RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
+		}
+		scene_state.data.IBL_exposure_normalization = _get_ibl_exposure_normalization(p_render_data->environment, scene_state.data.emissive_exposure_normalization);
 	}
 
 	_update_scene_ubo(scene_state.ubo_buffer, SCENE_DATA_UNIFORM_LOCATION, sizeof(SceneState::UBO), &scene_state.data, "Scene state UBO");
@@ -3781,7 +3790,19 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 
 			if (environment_get_sky(render_data.environment).is_valid()) {
 				if (sky_reflections || sky_ambient || sky_fog) {
-					_update_sky_radiance(render_data.environment, projection, render_data.cam_transform, sky_energy_multiplier);
+					float exposure = 1.0;
+					if (render_data.camera_attributes.is_valid()) {
+						exposure = RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(render_data.camera_attributes);
+					}
+					_update_sky_radiance(render_data.environment, projection, render_data.cam_transform, sky_energy_multiplier, environment_get_bg_intensity(render_data.environment) * exposure);
+					// _setup_environment() ran before the sky was drawn again.
+					const float ibl_exposure = _get_ibl_exposure_normalization(render_data.environment, exposure);
+					if (ibl_exposure != scene_state.data.IBL_exposure_normalization) {
+						scene_state.data.IBL_exposure_normalization = ibl_exposure;
+						glBindBuffer(GL_UNIFORM_BUFFER, scene_state.ubo_buffer);
+						glBufferSubData(GL_UNIFORM_BUFFER, offsetof(SceneState::UBO, IBL_exposure_normalization), sizeof(float), &ibl_exposure);
+						glBindBuffer(GL_UNIFORM_BUFFER, 0);
+					}
 				}
 				const Sky *sky = sky_owner.get_or_null(environment_get_sky(render_data.environment));
 				if (scene_state.data.use_ambient_cubemap && sky && sky->irradiance_sh_buffer != 0) {
@@ -6119,7 +6140,12 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 						}
 
 					} else if (inst->lightmap_sh) {
-						glUniform4fv(material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::LIGHTMAP_CAPTURES, shader->version, instance_variant, spec_constants), 9, reinterpret_cast<const GLfloat *>(inst->lightmap_sh->sh));
+						// The captures are at exposure 1, so that the camera's applies once.
+						Color captures[9];
+						for (int j = 0; j < 9; j++) {
+							captures[j] = inst->lightmap_sh->sh[j] * scene_state.data.emissive_exposure_normalization;
+						}
+						glUniform4fv(material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::LIGHTMAP_CAPTURES, shader->version, instance_variant, spec_constants), 9, reinterpret_cast<const GLfloat *>(captures));
 					}
 					prev_inst = inst;
 				}

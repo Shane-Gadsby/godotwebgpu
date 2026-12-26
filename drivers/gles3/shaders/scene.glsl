@@ -3303,15 +3303,14 @@ void main() {
 		const float c4 = 0.429043; // l2p2				sqrt(15.0/(16.0*PI))* PI*1.0/4.0
 
 		ambient_light += (c0 * lightmap_captures[0].rgb +
-								 c1 * lightmap_captures[1].rgb * wnormal.y +
-								 c1 * lightmap_captures[2].rgb * wnormal.z +
-								 c1 * lightmap_captures[3].rgb * wnormal.x +
-								 c2 * lightmap_captures[4].rgb * wnormal.x * wnormal.y +
-								 c2 * lightmap_captures[5].rgb * wnormal.y * wnormal.z +
-								 c3 * lightmap_captures[6].rgb * (3.0 * wnormal.z * wnormal.z - 1.0) +
-								 c2 * lightmap_captures[7].rgb * wnormal.x * wnormal.z +
-								 c4 * lightmap_captures[8].rgb * (wnormal.x * wnormal.x - wnormal.y * wnormal.y)) *
-				scene_data_block.data.IBL_exposure_normalization;
+				c1 * lightmap_captures[1].rgb * wnormal.y +
+				c1 * lightmap_captures[2].rgb * wnormal.z +
+				c1 * lightmap_captures[3].rgb * wnormal.x +
+				c2 * lightmap_captures[4].rgb * wnormal.x * wnormal.y +
+				c2 * lightmap_captures[5].rgb * wnormal.y * wnormal.z +
+				c3 * lightmap_captures[6].rgb * (3.0 * wnormal.z * wnormal.z - 1.0) +
+				c2 * lightmap_captures[7].rgb * wnormal.x * wnormal.z +
+				c4 * lightmap_captures[8].rgb * (wnormal.x * wnormal.x - wnormal.y * wnormal.y));
 	}
 #else
 #ifdef USE_LIGHTMAP
