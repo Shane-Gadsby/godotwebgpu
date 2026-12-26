@@ -12,12 +12,10 @@ mode_reduce = #define MODE_REDUCE
 // Sums over particles, four to one a level, so a sub-emitter's shader can find the k-th free particle and the k-th request
 // without atomics. A level is some rows of the target; the viewport is set to them.
 
-		/* clang-format on */
-		void main() {
+void main() {
 	gl_Position = vec4(vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0, 0.0, 1.0);
 }
 
-/* clang-format off */
 #[fragment]
 
 uniform highp usampler2D source; //texunit:0
