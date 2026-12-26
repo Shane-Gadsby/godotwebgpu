@@ -121,7 +121,7 @@ const dimmest = (a) => {
 
 if (!flag('counts-only')) {
 	const percent = (v) => `${(v * 100).toFixed(2)}%`;
-	for (const name of ['field', 'sdf', 'emit', 'emit2d', 'interp', 'sub_constant', 'sub_end', 'sub_collision', 'sub2d']) {
+	for (const name of ['field', 'sdf', 'emit', 'emit2d', 'interp', 'sub_constant', 'sub_end', 'sub_collision', 'sub2d', 'sub2d_start', 'sub2d_twice']) {
 		const reference = decodePng(readFileSync(`${arg('reference')}/${name}_a.png`));
 		const page = await open(`mode=shot&case=${name}`);
 		const png = Buffer.from(await page.evaluate(() => window.__shots.a), 'base64');

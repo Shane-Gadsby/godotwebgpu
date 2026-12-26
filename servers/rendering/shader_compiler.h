@@ -117,6 +117,9 @@ public:
 		uint32_t base_varying_index = 0;
 		bool apply_luminance_multiplier = false;
 		bool check_multiview_samplers = false;
+		// When set, a matrix stored whole (an assignment, an initialiser, an element of an array constructor) is passed
+		// through this function, for a driver whose compiler loses writes through whole-matrix copies.
+		String matrix_store_function;
 	};
 
 private:
@@ -124,6 +127,9 @@ private:
 
 	String _get_sampler_name(ShaderLanguage::TextureFilter p_filter, ShaderLanguage::TextureRepeat p_repeat);
 
+	bool dumping_constant = false; // A constant expression cannot call `matrix_store_function`.
+
+	String _wrap_matrix_store(const ShaderLanguage::Node *p_value, ShaderLanguage::DataType p_type, const String &p_code) const;
 	String _source_color_flag(const ShaderLanguage::Node *p_sampler) const;
 
 	void _dump_function_deps(const ShaderLanguage::ShaderNode *p_node, const StringName &p_for_func, const HashMap<StringName, String> &p_func_code, String &r_to_add, HashSet<StringName> &added);
