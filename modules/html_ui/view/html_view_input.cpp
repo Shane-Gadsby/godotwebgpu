@@ -1383,7 +1383,9 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			if (f != INVALID_NODE) {
 				// The layout above is the one the hit test and _focusable_ancestor() used: when no listener changed the page since,
 				// the :active the press set needs no pass before the click (it is drawn by the next frame's, as before).
-				_focus_node(f, false, dom.get_content_version() != content_before);
+				// (a click on what already has the focus and shows its ring leaves it, as in Chrome)
+				const bool ringed = _alive(focused) && focused.id == f && (dom.get(f).state & STATE_FOCUS_VISIBLE);
+				_focus_node(f, ringed, dom.get_content_version() != content_before);
 			} else if (_alive(focused)) {
 				_set_focus(INVALID_NODE, false);
 			}
@@ -2154,6 +2156,15 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 	queue_update();
 }
 
+void HtmlView::_show_focus_ring() {
+	if (!_alive(focused) || (dom.get(focused.id).state & STATE_FOCUS_VISIBLE)) {
+		return;
+	}
+	_set_focus(focused.id, true);
+	dom.set_state(focused.id, STATE_GAMEPAD, active_player != 0 || HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD);
+	queue_update();
+}
+
 void HtmlView::focus_node(NodeId p_node, bool p_focus_visible) {
 	_focus_node(p_node, p_focus_visible, true);
 }
@@ -2739,7 +2750,14 @@ bool HtmlView::_access_key(const Ref<InputEventKey> &p_event) {
 
 void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 	_update_if_pending(); // (not update_now(): a key press is no reason to run the whole pass again)
-	keyboard_modality = true;
+	// Like Chrome: a key that is not a shortcut's (nothing held with Ctrl, Alt or Meta, nor one of them) is the keyboard in use, and what has
+	// the focus shows its ring from here on, however it got it. A Tab with nowhere to go (a page of one element) is such a key.
+	const Key pressed_key = p_event->get_keycode();
+	if (p_event->is_pressed() && !p_event->is_ctrl_pressed() && !p_event->is_alt_pressed() && !p_event->is_meta_pressed() &&
+			pressed_key != Key::CTRL && pressed_key != Key::ALT && pressed_key != Key::META) {
+		keyboard_modality = true;
+		_show_focus_ring();
+	}
 	NodeId target = _alive(focused) ? focused.id : dom.get_body();
 	if (target == INVALID_NODE) {
 		target = _root_element();
@@ -3000,7 +3018,11 @@ bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
 		}
 	}
 	bool trapped = false;
-	return _spatial_impl(NAV_DIRS[dir].direction, trapped) || trapped;
+	if (_spatial_impl(NAV_DIRS[dir].direction, trapped)) {
+		return true;
+	}
+	_show_focus_ring(); // nowhere to go (a page of one element): the push still shows where the focus is
+	return trapped;
 }
 
 void HtmlView::gui_input(const Ref<InputEvent> &p_event) {

@@ -199,10 +199,14 @@ func _apply_states(view: Control) -> void:
 				e.focus()
 				e.set_selection_range(0, 100000)
 			"focusvisible":
-				# Focus reached from the keyboard: a step forward and one back (Tab, Shift+Tab) ends on the element with the ring showing.
+				# Focus with the keyboard in use: Shift on the focused element, which shows its ring (chrome_shot.mjs presses Shift, then focuses;
+				# here the view hears keys only once focus() has given it Godot's focus). A step of Tab has nowhere to go on a page of one element.
 				e.focus()
-				view.call("focus_next_element", false)
-				view.call("focus_next_element", true)
+				for pressed in [true, false]:
+					var shift := InputEventKey.new()
+					shift.keycode = KEY_SHIFT
+					shift.pressed = pressed
+					Input.parse_input_event(shift)
 	# Transitions the state starts (a switch's thumb slides in 150 ms) are over before the shot: the Chrome shot is of the settled page.
 	await create_timer(0.4).timeout
 	for k in 4:
