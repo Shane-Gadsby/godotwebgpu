@@ -5263,6 +5263,7 @@
 				[code]capture_texture[/code] ([RID]): the RGBA16F texture the items were drawn into, premultiplied radiance in rgb and opacity in alpha. [code]jump_flood_texture[/code] ([RID]): the nearest-surface field the sphere tracing steps by.
 				[code]size[/code] and [code]content[/code] ([Vector2i]): the size of all these textures, and the part of them the viewport covers (the rest is padding so that every cascade tiles the texture).
 				[code]cascades[/code], [code]resolution_divisor[/code], [code]trace_iterations[/code] ([int]), [code]bilinear_fix[/code] ([bool]), [code]interval_length[/code] ([int], cascade 0's ray interval in GI pixels), [code]passes[/code] ([int]): the settings in use and how many compute passes the last trace took.
+				[code]occluder_draws[/code] ([int]): the draw calls the [LightOccluder2D]s took in the last capture, one for all of them together. [code]occluder_uploads[/code] ([int]): how many times their merged vertex buffer was built and uploaded since the textures were made, which happens when an occluder, its transform, its shape, its [member LightOccluder2D.gi_color] or the bounce changes, not when the camera moves.
 			</description>
 		</method>
 		<method name="viewport_get_measured_render_time_cpu" qualifiers="const">

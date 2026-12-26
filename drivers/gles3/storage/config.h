@@ -61,6 +61,13 @@ public:
 
 	GLint max_vertex_texture_image_units = 0;
 	GLint max_texture_image_units = 0;
+	// The renderer's own textures are on the units counted down from this one. Above max_texture_image_units, which only
+	// limits how many a stage samples, so that they stay clear of the materials' units (from 0 up).
+	GLint renderer_texture_unit_end = 0;
+	// How many textures a program which leaves out what does not fit may sample in one stage (see material_units_inc.glsl).
+	// One under the limit of 16 unit devices: Chrome on Windows (ANGLE D3D11, seen on WARP) loses the context drawing
+	// some scene programs which sample all 16.
+	GLint texture_sample_budget = 0;
 	GLint max_texture_size = 0;
 	GLint max_viewport_size[2] = { 0, 0 };
 	GLint max_vertex_attribs = 0;
@@ -82,6 +89,10 @@ public:
 
 	bool float_texture_supported = false;
 	bool float_texture_linear_supported = false;
+	// The 2D shadow atlas is sampled with linear filtering: without it for floats, depth is packed in RGBA8.
+	bool shadow_atlas_2d_float = false;
+	// RGBA16F can be a colour attachment (HDR 2D). Without it, HDR 2D keeps the 8 and 10 bit formats.
+	bool half_float_color_buffer_supported = false;
 
 	// The format of the sky radiance cubemaps and the reflection probes, which hold linear light above 1.0: a small
 	// float format where the device can render to one, or else 10 bits encoded by radiance_inc.glsl.

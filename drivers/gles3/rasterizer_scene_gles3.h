@@ -577,6 +577,7 @@ private:
 
 		// Environment.ssao_light_affect and ssao_ao_channel_affect, for the USE_SSAO programs of this frame.
 		float ssao_light_affect = 0.0f;
+		bool area_lights_were_used = false; // Set for good by the first view with one.
 		bool ssao_was_used = false; // Set for good by the first frame with ambient occlusion.
 		float ssao_ao_channel_affect = 0.0f;
 
@@ -742,6 +743,7 @@ private:
 
 		bool texscreen_copied = false;
 		bool used_screen_texture = false;
+
 		bool used_screen_texture_mipmaps = false; // By a visible material, so the copy's levels are drawn.
 		bool screen_texture_has_mipmaps = false; // The bound copy has levels to sample.
 		bool used_normal_texture = false;
@@ -867,6 +869,7 @@ private:
 
 	void _setup_lights(const RenderDataGLES3 *p_render_data, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_omni_light_count, uint32_t &r_spot_light_count, uint32_t &r_area_light_count, uint32_t &r_directional_shadow_count);
 	void _bind_global_shader_parameters();
+	void _bind_pass_texture(int p_from_last, GLenum p_target, GLuint p_texture);
 	static bool _uniform_data_changed(LocalVector<uint8_t> &r_sent, const void *p_data, uint32_t p_size);
 	void _setup_environment(const RenderDataGLES3 *p_render_data, bool p_no_fog, const Size2i &p_screen_size, bool p_flip_y, const Color &p_default_bg_color, bool p_pancake_shadows, float p_shadow_bias = 0.0);
 	void _cap_light_passes(GeometryInstanceGLES3 *p_instance);
@@ -1150,7 +1153,7 @@ protected:
 	void _update_sky_radiance(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier);
 	Color _get_plain_background_color(RID p_env, const Color &p_color, float p_bg_energy_multiplier, float p_exposure, bool p_fog) const;
 	// `p_pass_spec` draws the half or quarter resolution pass instead of the sky itself. False if nothing was drawn.
-	bool _draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_color_adjustments_in_post, bool p_output_linear, const Ref<RenderSceneBuffersGLES3> &p_render_buffers, uint64_t p_pass_spec = 0, bool p_hold = false);
+	bool _draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_color_adjustments_in_post, bool p_output_linear, bool p_linear_scene, const Ref<RenderSceneBuffersGLES3> &p_render_buffers, uint64_t p_pass_spec = 0, bool p_hold = false);
 	// The half and quarter resolution passes the sky shader asks for, into the render buffers. False if a shader is still
 	// compiling: the sky then waits for it.
 	bool _draw_sky_passes(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, const Ref<RenderSceneBuffersGLES3> &p_render_buffers, bool p_flip_y);

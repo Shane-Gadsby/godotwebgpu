@@ -52,6 +52,9 @@ try {
 	if (!result) {
 		throw new Error('no BENCH_RESULT within 30 minutes');
 	}
+	if (result.failed) {
+		throw new Error(`the bench failed: ${result.failed}`);
+	}
 	const method = result.meta?.renderer ?? result.method;
 	if (method === 'gl_compatibility' && /llvmpipe|swiftshader|software|^none$/i.test(webgl)) {
 		throw new Error(`software WebGL 2: ${webgl}`);

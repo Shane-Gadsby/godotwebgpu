@@ -34,6 +34,7 @@
 
 #include "core/object/ref_counted.h"
 #include "core/templates/local_vector.h"
+#include "core/templates/safe_refcount.h"
 #include "core/templates/vector.h"
 
 // CSS syntax (CSS Syntax Level 3) tokens, the stylesheet AST and parsed selectors.
@@ -596,6 +597,9 @@ struct CssDroppedRule {
 	bool at_rule = false;
 	StringName at_name; // "media", ... for an at-rule.
 };
+
+// Numbers every parse of a sheet, and so moves on whenever any sheet was edited (CssStyleSheetData::revision).
+inline SafeNumeric<uint64_t> css_sheet_revisions;
 
 // A parsed stylesheet. Top-level rules are listed in `top_level`; every rule (nested included) lives in `rules`.
 // The text of the built-in sheet that a CssStyleSheetData::ua_source names (1 the standard one, 2 the quirks one): made when a tool asks.

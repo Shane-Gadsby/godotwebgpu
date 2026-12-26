@@ -109,7 +109,6 @@ protected:
 
 public:
 	// The units after the first that `bind_uniforms()` may take.
-	int get_texture_unit_count() const { return texture_cache.size(); }
 
 private:
 	// The parameters to write over the block already uploaded; null to rebuild all of it.
@@ -169,6 +168,8 @@ struct CanvasShaderData : public ShaderData {
 	RID version;
 
 	Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
+	int texture_units = 0; // Units the textures take, from unit 1.
+	int sampled_units = 0; // With the screen, depth and global uniform textures the code reads.
 
 	Vector<uint32_t> ubo_offsets;
 	uint32_t ubo_size;
@@ -184,6 +185,7 @@ struct CanvasShaderData : public ShaderData {
 	bool uses_custom0;
 	bool uses_custom1;
 	bool uses_vertex_id = false;
+	bool unshaded; // No light touches what it draws.
 
 	uint64_t vertex_input_mask;
 
@@ -315,6 +317,8 @@ struct SceneShaderData : public ShaderData {
 	RID version;
 
 	Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
+	int texture_units = 0; // Units the textures take, from unit 0.
+	int sampled_units = 0; // With the renderer's textures the code reads: screen, depth and global uniforms.
 
 	Vector<uint32_t> ubo_offsets;
 	uint32_t ubo_size;

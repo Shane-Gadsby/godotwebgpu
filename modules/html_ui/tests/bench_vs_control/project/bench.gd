@@ -50,7 +50,8 @@ func _args() -> Dictionary:
 		var s := String(a).trim_prefix("--")
 		var kv := s.split("=", true, 1)
 		if kv.size() == 2:
-			out[kv[0]] = kv[1]
+			# A URL query arrives percent-encoded ("0%2C200" for "0,200").
+			out[kv[0].uri_decode()] = kv[1].uri_decode()
 	return out
 
 func _ready() -> void:

@@ -1,0 +1,20 @@
+; Fixture for webgpu_tests/gl_canvas_pool: the memory of the Compatibility renderer's 2D instance data pool (task 903).
+config_version=5
+
+[application]
+
+config/name="GL canvas pool"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=640
+window/size/viewport_height=360
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.web="gl_compatibility"
+; Every frame must be drawn, also of a still scene (task 833 skips unchanged ones on the web).
+gl_compatibility/skip_unchanged_frames.web=false
+environment/defaults/default_clear_color=Color(0.1, 0.1, 0.1, 1)

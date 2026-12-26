@@ -411,6 +411,8 @@ jobs:
           # Packing/exporting itself doesn't need a real RenderingDevice, so
           # --headless is fine here (unlike the shader-compiling run above).
           # See the note on the same pattern in the SPIR-V dump step above.
+          # --headless also bakes no shaders, which the export refuses unless the
+          # preset says so: test_project's presets set shader_baker/allow_unbaked.
           GODOT_EXIT=0
           timeout 120 \
             stdbuf -oL -eL \

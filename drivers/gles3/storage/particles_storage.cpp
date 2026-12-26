@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/config.h"
 #include "drivers/gles3/storage/material_storage.h"
 #include "drivers/gles3/storage/mesh_storage.h"
@@ -87,7 +88,7 @@ void process() {
 		glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &units);
 		particles_shader.field_texture_unit = units - 1;
 		particles_shader.request_texture_unit = units - 1 - ParticlesFrameParams::MAX_3D_TEXTURES;
-		const GLint globals_unit = GLES3::Config::get_singleton()->max_texture_image_units - 2;
+		const GLint globals_unit = GLES3::Config::get_singleton()->renderer_texture_unit_end - 2;
 		if (globals_unit >= particles_shader.request_texture_unit - 3) {
 			particles_shader.field_texture_unit = globals_unit - 1;
 			particles_shader.request_texture_unit = globals_unit - 1 - ParticlesFrameParams::MAX_3D_TEXTURES;
@@ -1724,7 +1725,7 @@ void ParticlesStorage::update_particles() {
 	glEnable(GL_RASTERIZER_DISCARD);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::get_feedback_fbo());
 
-	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 2);
+	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - 2);
 	glBindTexture(GL_TEXTURE_2D, GLES3::MaterialStorage::get_singleton()->global_shader_parameters_get_texture());
 
 	while (particle_update_list.first()) {
@@ -1946,8 +1947,11 @@ GLuint ParticlesStorage::particles_collision_get_heightfield_framebuffer(RID p_p
 		glBindTexture(GL_TEXTURE_2D, particles_collision->heightfield_texture);
 		glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, size.x, size.y, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
 
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		// OpenGL ES calls a depth texture with linear filtering and no compare mode incomplete (it reads 0), so it is
+		// filtered in particles.glsl there instead.
+		const GLint filter = RasterizerUtilGLES3::is_gles_over_gl() ? GL_LINEAR : GL_NEAREST;
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);

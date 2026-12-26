@@ -2767,6 +2767,35 @@ LocalVector<ShaderGLES3::TextureUniformData> get_texture_uniform_data(const Vect
 	return texture_uniform_data;
 }
 
+// How many texture units a material's textures take: units 1 and up in a canvas item, 0 and up in 3D.
+static int _texture_unit_count(const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms) {
+	int count = 0;
+	for (const ShaderCompiler::GeneratedCode::Texture &texture : p_texture_uniforms) {
+		count += MAX(1, texture.array_size);
+	}
+	return count;
+}
+
+// The textures a material's code reads: its own, and the renderer's ones it asks for.
+static int _sampled_unit_count(const ShaderCompiler::GeneratedCode &p_code, int p_material_units) {
+	bool uses_globals = false;
+	for (const KeyValue<String, String> &code : p_code.code) {
+		uses_globals = uses_globals || code.value.contains("global_shader_uniforms");
+	}
+	return p_material_units + int(p_code.uses_screen_texture) + int(p_code.uses_depth_texture) + int(uses_globals);
+}
+
+// A material with so many textures that they and the renderer's may be more than a shader stage samples (16 in some
+// browsers) is told how many it has, and the shader leaves out what does not fit (see material_units_inc.glsl and
+// canvas_uniforms_inc.glsl). p_renderer_units is the most the renderer's can be.
+static void _add_texture_unit_defines(Vector<String> &r_defines, int p_material_units, int p_renderer_units) {
+	const int max_units = Config::get_singleton()->texture_sample_budget;
+	if (p_material_units > max_units - p_renderer_units) {
+		r_defines.push_back("#define MATERIAL_TEXTURE_UNITS " + itos(p_material_units) + "\n");
+		r_defines.push_back("#define MAX_TEXTURE_UNITS " + itos(max_units) + "\n");
+	}
+}
+
 /* Canvas Shader Data */
 
 void CanvasShaderData::set_code(const String &p_code) {
@@ -2785,6 +2814,7 @@ void CanvasShaderData::set_code(const String &p_code) {
 	uses_custom0 = false;
 	uses_custom1 = false;
 	uses_vertex_id = false;
+	unshaded = false;
 
 	if (code.is_empty()) {
 		return; // Just invalid, but no error.
@@ -2806,6 +2836,8 @@ void CanvasShaderData::set_code(const String &p_code) {
 	actions.render_mode_values["blend_mul"] = Pair<int *, int>(&blend_modei, BLEND_MODE_MUL);
 	actions.render_mode_values["blend_premul_alpha"] = Pair<int *, int>(&blend_modei, BLEND_MODE_PMALPHA);
 	actions.render_mode_values["blend_disabled"] = Pair<int *, int>(&blend_modei, BLEND_MODE_DISABLED);
+
+	actions.render_mode_flags["unshaded"] = &unshaded;
 
 	actions.usage_flag_pointers["texture_sdf"] = &uses_sdf;
 	actions.usage_flag_pointers["texture_sdf_normal"] = &uses_sdf;
@@ -2845,6 +2877,10 @@ void CanvasShaderData::set_code(const String &p_code) {
 #endif
 
 	LocalVector<ShaderGLES3::TextureUniformData> texture_uniform_data = get_texture_uniform_data(gen_code.texture_uniforms);
+
+	texture_units = _texture_unit_count(gen_code.texture_uniforms);
+	sampled_units = _sampled_unit_count(gen_code, texture_units) + int(uses_sdf);
+	_add_texture_unit_defines(gen_code.defines, sampled_units, 6); // Colour, both atlases, three maps.
 
 	MaterialStorage::get_singleton()->shaders.canvas_shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines, texture_uniform_data);
 	ERR_FAIL_COND(!MaterialStorage::get_singleton()->shaders.canvas_shader.version_is_valid(version));
@@ -3387,6 +3423,10 @@ void SceneShaderData::set_code(const String &p_code) {
 #endif
 
 	LocalVector<ShaderGLES3::TextureUniformData> texture_uniform_data = get_texture_uniform_data(gen_code.texture_uniforms);
+
+	texture_units = _texture_unit_count(gen_code.texture_uniforms);
+	sampled_units = _sampled_unit_count(gen_code, texture_units);
+	_add_texture_unit_defines(gen_code.defines, sampled_units, 12);
 
 	MaterialStorage::get_singleton()->shaders.scene_shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines, texture_uniform_data);
 	ERR_FAIL_COND(!MaterialStorage::get_singleton()->shaders.scene_shader.version_is_valid(version));

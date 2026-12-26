@@ -61,6 +61,14 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 		INSTANCE_FLAGS_NINEPATCH_V_MODE_SHIFT = 11,
 
 		INSTANCE_FLAGS_SHADOW_MASKED_SHIFT = 13, // 16 bits.
+		// Tiled lights (task 918): the item takes its lights from the screen tile lists; lights[1] is its light mask and lights[2] its z.
+		INSTANCE_FLAGS_TILED = (1 << 29),
+	};
+
+	enum {
+		TILED_TEXTURE_UNIT = 11, // Counted down from Config::renderer_texture_unit_end, as `texunit:-11` in canvas.glsl.
+		TILED_TEXTURE_WIDTH = 256, // Texels.
+		TILED_RENDERER_UNITS = 7, // What a tiled program samples of the renderer's: colour, both atlases, three maps and the lists.
 	};
 
 	enum {
@@ -88,6 +96,8 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 
 	enum {
 		MAX_RENDER_ITEMS = 256 * 1024,
+		MIN_INSTANCES = 1024, // The size the instance data pool starts at.
+		SHRINK_AFTER_FRAMES = 600,
 		MAX_LIGHT_TEXTURES = 1024,
 		MAX_LIGHTS_PER_ITEM = 16,
 		DEFAULT_MAX_LIGHTS_PER_RENDER = 256,
@@ -292,8 +302,7 @@ public:
 
 		uint32_t max_lights_per_render = 256;
 		uint32_t max_lights_per_item = 16;
-		uint32_t max_instances_per_buffer = 16384;
-		uint32_t max_instance_buffer_size = 16384 * 128;
+		uint32_t max_instances_per_buffer = 16384; // The most one instance buffer grows to (`item_buffer_size`).
 	} data;
 
 	struct Batch {
@@ -337,16 +346,20 @@ public:
 		bool lights_disabled = false;
 	};
 
+	struct InstanceBuffer {
+		GLuint id = 0;
+		GLuint texture = 0; // Prototype: the same data as a texture, made at its first upload.
+		uint32_t capacity = 0; // In instances.
+	};
+
 	// DataBuffer contains our per-frame data. I.e. the resources that are updated each frame.
-	// We track them and ensure that they don't get reused until at least 2 frames have passed
-	// to avoid the GPU stalling to wait for a resource to become available.
+	// There is one for each of the three frames that may be in flight, shared by every canvas and viewport of a frame, which
+	// write their instances one after the other.
 	struct DataBuffer {
-		Vector<GLuint> instance_buffers;
-		Vector<GLuint> instance_textures; // Prototype: the same data as a texture, one for each buffer used.
+		LocalVector<InstanceBuffer> instance_buffers; // More than one when a frame filled the first.
 		GLuint light_ubo = 0;
 		GLuint state_ubo = 0;
-		uint64_t last_frame_used = -3;
-		GLsync fence = GLsync();
+		GLsync fence = GLsync(); // Native only: WebGL orders the writes itself.
 	};
 
 	struct State {
@@ -364,7 +377,18 @@ public:
 		uint32_t current_batch_index = 0;
 		uint32_t last_item_index = 0;
 
+		// The instances being recorded, before they are uploaded. Grows as far as one instance buffer holds.
 		InstanceData *instance_data_array = nullptr;
+		uint32_t instance_data_array_size = 0;
+
+		// The instance data pool starts small, grows with what a frame draws and shrinks after a long idle. All in instances.
+		uint64_t instance_frame = UINT64_MAX; // The frame `current_data_buffer_index` belongs to.
+		uint32_t instance_buffer_capacity = 0; // Of the buffer being written.
+		uint32_t instances_in_full_buffers = 0; // Written this frame before that buffer.
+		uint32_t instances_wanted = 0; // What a frame's buffers are sized for.
+		uint32_t instances_peak = 0; // The most of a frame since `instances_peak_frame`.
+		uint64_t instances_peak_frame = 0;
+		bool light_ubo_written = false; // This frame.
 
 		LightUniform *light_uniforms = nullptr;
 
@@ -374,7 +398,17 @@ public:
 		int shadow_texture_size = 2048;
 
 		bool using_directional_lights = false;
-		bool using_contact_shadows = false; // A point light of this frame uses the contact-hardening shadow filter.
+		// The point lights of this render with a contact-hardening shadow, a bit per render index, and whether there are any.
+		uint32_t contact_shadow_lights[DEFAULT_MAX_LIGHTS_PER_RENDER / 32] = {};
+		bool using_contact_shadows = false;
+		bool item_contact_shadows = false; // One of them shadows the item being recorded.
+		// Tiled lights (rendering/2d/lighting/tiled_lights, task 918): only for items which more lights reach than they can
+		// hold, so the lists are built and uploaded when a render first has one.
+		CanvasLighting2D::TileLists tiled_lists;
+		GLuint tiled_texture = 0; // The lists, four words to a RGBA32UI texel, TILED_TEXTURE_WIDTH texels to a row.
+		bool tiled_uploaded = false; // This render's.
+		bool item_tiled = false; // The item being recorded.
+		uint32_t tiled_items = 0; // Recorded this canvas_render_items(), for --verbose.
 		CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
 		CanvasLighting2D::LightGrid light_grid; // the positional lights of this canvas_render_items(), for light selection
 		bool gi_warned = false; // the Compatibility renderer has no 2D global illumination (task 545): warned once
@@ -408,7 +442,13 @@ public:
 		RSE::CanvasItemTextureRepeat default_repeat = RSE::CANVAS_ITEM_TEXTURE_REPEAT_DEFAULT;
 	} state;
 
-	Item *items[MAX_RENDER_ITEMS];
+	LocalVector<Item *> items; // The items gathered for `_render_items()`; grows up to `MAX_RENDER_ITEMS`.
+	_FORCE_INLINE_ void _gather_item(Item *p_item, int &r_count) {
+		if (unlikely(r_count == int(items.size()))) {
+			items.resize(MAX(256u, items.size() * 2));
+		}
+		items[r_count++] = p_item;
+	}
 
 	RID default_canvas_texture;
 	RID default_canvas_group_material;
@@ -465,9 +505,15 @@ public:
 	void _render_batch(Light *p_lights, uint32_t p_index, int p_polygon_data_f, int p_polygon_data_u, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	bool _bind_material(GLES3::CanvasMaterialData *p_material_data, CanvasShaderGLES3::ShaderVariant p_variant, uint64_t p_specialization);
 	void _upload_instance_texture(uint32_t p_count);
+	void _upload_tiled_lights(const Light *p_lights, const Size2i &p_target_size);
 	void _new_batch(bool &r_batch_broken);
 	void _add_to_batch(uint32_t &r_index, bool &r_batch_broken);
-	void _allocate_instance_data_buffer();
+	void _next_instance_frame(uint64_t p_frame);
+	InstanceBuffer _create_instance_buffer(uint32_t p_capacity);
+	void _free_instance_buffer(const InstanceBuffer &p_buffer);
+	uint32_t _instances_to_allocate(uint32_t p_used) const;
+	void _upload_instances(uint32_t p_count);
+	void _resize_instance_data_array(uint32_t p_size);
 	void _allocate_instance_buffer();
 	void _upload_polygon_runs();
 	void _render_polygon_run(const Batch &p_batch, int p_polygon_data_f, int p_polygon_data_u, RenderingServerTypes::RenderInfo *r_render_info);

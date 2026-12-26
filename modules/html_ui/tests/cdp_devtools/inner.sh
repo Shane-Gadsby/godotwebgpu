@@ -112,6 +112,7 @@ script_export_mode=2
 
 [preset.0.options]
 
+shader_baker/allow_unbaked=true
 custom_template/release="$ZIP"
 variant/extensions_support=true
 variant/thread_support=false

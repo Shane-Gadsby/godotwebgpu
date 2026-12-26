@@ -166,6 +166,23 @@ out highp vec4 out_userdata6; //tfb:USERDATA6_USED
 
 uniform sampler2D height_field_texture; //texunit:0
 
+// The collision heightfield, linearly filtered. OpenGL ES cannot filter a depth texture, so it is done here there.
+float height_field(vec2 p_uv) {
+#ifdef USE_GLES_OVER_GL
+	return texture(height_field_texture, p_uv).r;
+#else
+	ivec2 size = textureSize(height_field_texture, 0);
+	vec2 at = p_uv * vec2(size) - 0.5;
+	ivec2 base = ivec2(floor(at));
+	vec2 weight = fract(at);
+	ivec2 low = clamp(base, ivec2(0), size - 1);
+	ivec2 high = clamp(base + 1, ivec2(0), size - 1);
+	float top = mix(texelFetch(height_field_texture, low, 0).r, texelFetch(height_field_texture, ivec2(high.x, low.y), 0).r, weight.x);
+	float bottom = mix(texelFetch(height_field_texture, ivec2(low.x, high.y), 0).r, texelFetch(height_field_texture, high, 0).r, weight.x);
+	return mix(top, bottom, weight.y);
+#endif
+}
+
 uniform float lifetime;
 uniform bool clear;
 uniform uint total_particles;
@@ -763,14 +780,14 @@ void main() {
 
 					vec3 uvw_pos = vec3(local_pos_bottom / colliders[i].extents.xyz) * 0.5 + 0.5;
 
-					float y = texture(height_field_texture, uvw_pos.xz).r;
+					float y = height_field(uvw_pos.xz);
 
 					if (y + EPSILON > uvw_pos.y) {
 						//inside heightfield
 
 						vec3 pos1 = (vec3(uvw_pos.x, y, uvw_pos.z) * 2.0 - 1.0) * colliders[i].extents.xyz;
-						vec3 pos2 = (vec3(uvw_pos.x + DELTA, texture(height_field_texture, uvw_pos.xz + vec2(DELTA, 0)).r, uvw_pos.z) * 2.0 - 1.0) * colliders[i].extents.xyz;
-						vec3 pos3 = (vec3(uvw_pos.x, texture(height_field_texture, uvw_pos.xz + vec2(0, DELTA)).r, uvw_pos.z + DELTA) * 2.0 - 1.0) * colliders[i].extents.xyz;
+						vec3 pos2 = (vec3(uvw_pos.x + DELTA, height_field(uvw_pos.xz + vec2(DELTA, 0)), uvw_pos.z) * 2.0 - 1.0) * colliders[i].extents.xyz;
+						vec3 pos3 = (vec3(uvw_pos.x, height_field(uvw_pos.xz + vec2(0, DELTA)), uvw_pos.z + DELTA) * 2.0 - 1.0) * colliders[i].extents.xyz;
 
 						normal = normalize(cross(pos1 - pos2, pos1 - pos3));
 						float local_y = (vec3(local_pos / colliders[i].extents.xyz) * 0.5 + 0.5).y;

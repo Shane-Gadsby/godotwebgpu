@@ -403,13 +403,6 @@ void build_tile_lists(const RendererCanvasRender::Light *p_lights, const Size2i 
 	lists.item_checks = !items_all_pass;
 }
 
-void FrameState::warn_tiled_lights_unsupported() {
-	if (settings.tiled_lights && !warned_tiled_unsupported) {
-		warned_tiled_unsupported = true;
-		WARN_PRINT("2D lighting: rendering/2d/lighting/tiled_lights is on, but the Compatibility renderer does not support tiled lights. It keeps drawing at most 15 lights per canvas item. Use Forward+ or Mobile (or the web export) for tiled lights.");
-	}
-}
-
 void FrameState::note_tile_overflow(uint32_t p_pairs) {
 	lights_dropped += p_pairs;
 	if (!warned_tile_limit) {

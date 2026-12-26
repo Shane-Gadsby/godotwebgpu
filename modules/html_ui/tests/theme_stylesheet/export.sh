@@ -43,6 +43,7 @@ script_export_mode=2
 
 [preset.0.options]
 
+shader_baker/allow_unbaked=true
 custom_template/debug="$TEMPLATE"
 custom_template/release="$TEMPLATE"
 variant/extensions_support=false

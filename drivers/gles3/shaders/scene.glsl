@@ -67,6 +67,8 @@ USE_LIGHT_EXTRAS = false
 
 #[vertex]
 
+#include "material_units_inc.glsl"
+
 #define M_PI 3.14159265359
 
 #define SHADER_IS_SRGB true
@@ -649,6 +651,11 @@ out highp vec4 clip_position;
 out highp vec4 prev_clip_position;
 #endif
 
+#if defined(OUTPUT_LINEAR) && !defined(APPLY_TONEMAPPING)
+#include "srgb_inc.glsl"
+#endif
+#include "screen_texture_inc.glsl"
+
 #GLOBALS
 
 /* clang-format on */
@@ -1083,6 +1090,8 @@ void main() {
 /* clang-format off */
 #[fragment]
 
+#include "material_units_inc.glsl"
+
 // Default to SPECULAR_SCHLICK_GGX.
 #if !defined(SPECULAR_DISABLED) && !defined(SPECULAR_SCHLICK_GGX) && !defined(SPECULAR_TOON)
 #define SPECULAR_SCHLICK_GGX
@@ -1155,7 +1164,7 @@ void main() {
 #define SUN_SHADOW_USED
 #endif
 
-/* texture unit usage, N is max_texture_unit-N
+/* texture unit usage, N is Config::renderer_texture_unit_end-N
 
 1-color correction // In tonemap_inc.glsl
 2-radiance
@@ -1923,6 +1932,8 @@ layout(location = 0) out vec4 motion_vectors;
 #endif // !RENDER_MATERIAL
 
 /* clang-format off */
+
+#include "screen_texture_inc.glsl"
 
 #GLOBALS
 
@@ -3942,18 +3953,21 @@ void main() {
 	frag_color.rgb = mix(frag_color.rgb, fog.rgb, fog.a);
 #endif // !FOG_DISABLED
 
-#ifdef OUTPUT_LINEAR
+#if defined(OUTPUT_LINEAR) && defined(APPLY_TONEMAPPING)
 	// A reflection probe: the light as it is.
 	frag_color.rgb = radiance_encode(frag_color.rgb);
 #else
-	// Tonemap before writing as we are writing to an sRGB framebuffer
 	frag_color.rgb *= exposure;
 	frag_color.rgb = apply_white_balance(frag_color.rgb);
+	// OUTPUT_LINEAR alone: the frame stays in linear light, and the post pass tonemaps and encodes it.
+#ifndef OUTPUT_LINEAR
+	// Tonemap before writing as we are writing to an sRGB framebuffer
 #ifdef APPLY_TONEMAPPING
 	frag_color.rgb = apply_tonemapping(frag_color.rgb);
 #endif
 	frag_color.rgb = linear_to_srgb(frag_color.rgb);
-#endif // OUTPUT_LINEAR
+#endif // !OUTPUT_LINEAR
+#endif // OUTPUT_LINEAR && APPLY_TONEMAPPING
 
 #else // !BASE_PASS
 	frag_color = vec4(0.0, 0.0, 0.0, alpha);
@@ -3981,17 +3995,19 @@ void main() {
 	additive_light_color *= (1.0 - fog.a);
 #endif // !FOG_DISABLED
 
-#ifdef OUTPUT_LINEAR
+#if defined(OUTPUT_LINEAR) && defined(APPLY_TONEMAPPING)
 	additive_light_color = radiance_encode(additive_light_color);
 #else
-	// Tonemap before writing as we are writing to an sRGB framebuffer
 	additive_light_color *= exposure;
 	additive_light_color = apply_white_balance(additive_light_color);
+#ifndef OUTPUT_LINEAR
+	// Tonemap before writing as we are writing to an sRGB framebuffer
 #ifdef APPLY_TONEMAPPING
 	additive_light_color = apply_tonemapping(additive_light_color);
 #endif
 	additive_light_color = linear_to_srgb(additive_light_color);
-#endif // OUTPUT_LINEAR
+#endif // !OUTPUT_LINEAR
+#endif // OUTPUT_LINEAR && APPLY_TONEMAPPING
 
 	frag_color.rgb += additive_light_color;
 #endif // USE_ADDITIVE_LIGHTING

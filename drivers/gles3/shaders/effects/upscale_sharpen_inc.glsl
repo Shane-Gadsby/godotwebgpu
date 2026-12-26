@@ -16,7 +16,7 @@ vec3 upscale_sharpen_fetch(vec2 p_uv) {
 #ifdef USE_LUMINANCE_MULTIPLIER
 	c /= luminance_multiplier;
 #endif
-	return c;
+	return ENCODE_SOURCE(c);
 }
 
 vec3 upscale_sharpen_delta(vec2 p_uv, vec3 e) {

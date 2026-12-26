@@ -145,7 +145,7 @@ autoAddDeps(GodotConfig, '$GodotConfig');
 mergeInto(LibraryManager.library, GodotConfig);
 
 const GodotFS = {
-	$GodotFS__deps: ['$FS', '$IDBFS', '$GodotRuntime'],
+	$GodotFS__deps: ['$FS', '$IDBFS', '$MEMFS', '$GodotRuntime'],
 	$GodotFS__postset: [
 		'Module["initFS"] = GodotFS.init;',
 		'Module["copyToFS"] = GodotFS.copy_to_fs;',
@@ -229,6 +229,10 @@ const GodotFS = {
 			GodotFS._mount_points = [];
 			GodotFS._idbfs = false;
 			GodotFS._syncing = false;
+			if (GodotFS._writer) {
+				GodotFS._writer.terminate();
+				GodotFS._writer = null;
+			}
 		},
 
 		sync: function () {
@@ -237,13 +241,342 @@ const GodotFS = {
 				return Promise.resolve();
 			}
 			GodotFS._syncing = true;
-			return new Promise(function (resolve, reject) {
-				FS.syncfs(false, function (error) {
-					if (error) {
-						GodotRuntime.error(`Failed to save IDB file system: ${error.message}`);
+			return GodotFS._mount_points.reduce(function (chain, path) {
+				return chain.then(function (previous) {
+					return GodotFS._persist(path).then(function (error) {
+						return previous || error;
+					});
+				});
+			}, Promise.resolve(null)).then(function (error) {
+				if (error) {
+					GodotRuntime.error(`Failed to save IDB file system: ${error.message || error}`);
+				}
+				GodotFS._syncing = false;
+				return error;
+			});
+		},
+
+		// Saving. IDBFS puts every changed file into IndexedDB from one task, and the structured clone each `put()` makes
+		// there holds the main thread for about a millisecond per MiB. So a large save is copied out of MEMFS in pieces,
+		// one a task, and the copy is transferred to a small worker which writes it. It is still one transaction, so
+		// IndexedDB holds the whole old state or the whole new one. Small saves, and any browser that refuses the worker,
+		// take IDBFS's own path.
+		_WORKER_BYTES: 1024 * 1024, // Changed bytes from which the worker is used.
+		_COPY_BYTES: 2 * 1024 * 1024, // Copied per task.
+		_writer: null, // The worker, once it has answered.
+		_writer_failed: false,
+
+		// Runs in the worker. Only quoted names cross the boundary (Closure).
+		_WRITER_SOURCE: [
+			'onmessage = function (event) {',
+			'  const job = event.data;',
+			'  const fail = function (error) { postMessage({ "error": String((error && error.message) || error) }); };',
+			'  try {',
+			'    const open = indexedDB.open(job["db"], job["version"]);',
+			'    open.onerror = function () { fail(open.error); };',
+			'    open.onsuccess = function () {',
+			'      const db = open.result;',
+			'      try {',
+			'        const transaction = db.transaction([job["store"]], "readwrite");',
+			'        const store = transaction.objectStore(job["store"]);',
+			'        transaction.oncomplete = function () { db.close(); postMessage({}); };',
+			'        transaction.onabort = function () { db.close(); fail(transaction.error); };',
+			'        job["puts"].forEach(function (put) { store.put(put["entry"], put["path"]); });',
+			'        job["deletes"].forEach(function (path) { store.delete(path); });',
+			'      } catch (error) {',
+			'        db.close();',
+			'        fail(error);',
+			'      }',
+			'    };',
+			'  } catch (error) {',
+			'    fail(error);',
+			'  }',
+			'};',
+			'postMessage({});',
+		].join('\n'),
+
+		_get_writer: function () {
+			if (GodotFS._writer) {
+				return Promise.resolve(GodotFS._writer);
+			}
+			if (GodotFS._writer_failed || typeof Worker === 'undefined') {
+				return Promise.resolve(null);
+			}
+			return new Promise(function (resolve) {
+				const failed = function () {
+					GodotFS._writer_failed = true;
+					resolve(null);
+				};
+				try {
+					const url = URL.createObjectURL(new Blob([GodotFS._WRITER_SOURCE], { type: 'text/javascript' }));
+					const worker = new Worker(url);
+					worker.onerror = function (event) {
+						event.preventDefault();
+						worker.terminate();
+						URL.revokeObjectURL(url);
+						failed();
+					};
+					worker.onmessage = function () {
+						URL.revokeObjectURL(url);
+						GodotFS._writer = worker;
+						resolve(worker);
+					};
+				} catch (e) {
+					failed(); // A content security policy without `blob:` workers, for one.
+				}
+			});
+		},
+
+		// What IDBFS.reconcile() would write and remove.
+		_diff: function (local, remote) {
+			const create = Object.keys(local.entries).filter(function (path) {
+				const other = remote.entries[path];
+				return !other || other['timestamp'].getTime() !== local.entries[path]['timestamp'].getTime();
+			});
+			const remove = Object.keys(remote.entries).filter(function (path) {
+				return !local.entries[path];
+			});
+			return { create: create, remove: remove };
+		},
+
+		// Takes a consistent copy of everything the save has to write, then calls `done(job)` (null when there is too little
+		// to bother the worker with). `limit` is the bytes copied per task; Infinity copies it all before returning.
+		_snapshot: function (mount, remote, limit, attempt, done) {
+			const started = Date.now();
+			let local = null;
+			IDBFS.getLocalSet(mount, function (err, set) {
+				local = set;
+			});
+			if (!local) {
+				done(null);
+				return;
+			}
+			const diff = GodotFS._diff(local, remote);
+			const puts = [];
+			const files = [];
+			const buffers = [];
+			let total = 0;
+			try {
+				diff.create.forEach(function (path) {
+					const stat = FS.lstat(path);
+					const entry = { 'timestamp': stat.mtime, 'mode': stat.mode };
+					if (FS.isLink(stat.mode)) {
+						entry['link'] = FS.readlink(path);
+					} else if (FS.isFile(stat.mode)) {
+						const node = FS.lookupPath(path).node;
+						const copy = new Uint8Array(stat.size);
+						entry['contents'] = copy;
+						buffers.push(copy.buffer);
+						files.push({ path: path, node: node, copy: copy, offset: 0 });
+						total += stat.size;
 					}
-					GodotFS._syncing = false;
-					resolve(error);
+					puts.push({ 'path': path, 'entry': entry });
+				});
+			} catch (e) {
+				done(null);
+				return;
+			}
+			if (total < GodotFS._WORKER_BYTES) {
+				done(null);
+				return;
+			}
+
+			// Whether the file system still is what the copy was started from. A file written since has a new mtime.
+			const unchanged = function () {
+				let now = null;
+				IDBFS.getLocalSet(mount, function (err, set) {
+					now = set;
+				});
+				return !!now && Object.keys(now.entries).length === Object.keys(local.entries).length
+					&& Object.keys(now.entries).every(function (path) {
+						return !!local.entries[path] && local.entries[path]['timestamp'].getTime() === now.entries[path]['timestamp'].getTime();
+					})
+					&& files.every(function (file) {
+						const mtime = now.entries[file.path]['timestamp'].getTime();
+						return mtime < started && FS.lstat(file.path).size === file.copy.length && FS.lookupPath(file.path).node === file.node;
+					});
+			};
+
+			let index = 0;
+			let yielded = false;
+			const step = function () {
+				let budget = limit;
+				while (index < files.length && budget > 0) {
+					const file = files[index];
+					const length = Math.min(budget, file.copy.length - file.offset);
+					const data = MEMFS.getFileDataAsTypedArray(file.node);
+					file.copy.set(data.subarray(file.offset, file.offset + length), file.offset);
+					file.offset += length;
+					budget -= length;
+					if (file.offset >= file.copy.length) {
+						index++;
+					}
+				}
+				if (index < files.length) {
+					yielded = true;
+					GodotFS._yield(step);
+				} else if (yielded && !unchanged()) {
+					// The game wrote while the copy was being made. Try again, and after a few goes copy it all at once.
+					GodotFS._snapshot(mount, remote, attempt < 2 ? limit : Infinity, attempt + 1, done);
+				} else {
+					done({ puts: puts, deletes: diff.remove, buffers: buffers });
+				}
+			};
+			step();
+		},
+
+		// A new task. Unlike setTimeout() it is not slowed down in a background tab.
+		_yield: function (func) {
+			const channel = new MessageChannel();
+			channel.port1.onmessage = function () {
+				channel.port1.close();
+				func();
+			};
+			channel.port2.postMessage(0);
+		},
+
+		// Writes one mount point to IndexedDB, resolving with the error if there was one.
+		_persist: function (mountpoint) {
+			return new Promise(function (resolve) {
+				let mount;
+				try {
+					mount = FS.lookupPath(mountpoint, { follow_mount: true }).node.mount;
+				} catch (e) {
+					resolve(e);
+					return;
+				}
+				IDBFS.getRemoteSet(mount, function (err, remote) {
+					if (err) {
+						resolve(err);
+						return;
+					}
+					let finished = false;
+					let unwatch = function () {};
+					const finish = function (error) {
+						if (!finished) {
+							finished = true;
+							unwatch();
+							resolve(error);
+						}
+					};
+					// IDBFS's own way: everything from this task.
+					const direct = function () {
+						IDBFS.getLocalSet(mount, function (error, local) {
+							if (error) {
+								finish(error);
+								return;
+							}
+							IDBFS.reconcile(local, remote, finish);
+						});
+					};
+					let size = 0;
+					let local = null;
+					IDBFS.getLocalSet(mount, function (error, set) {
+						local = set;
+					});
+					if (local) {
+						GodotFS._diff(local, remote).create.forEach(function (path) {
+							const stat = FS.lstat(path);
+							size += FS.isFile(stat.mode) ? stat.size : 0;
+						});
+					}
+					if (size < GodotFS._WORKER_BYTES) {
+						direct();
+						return;
+					}
+					// A page being closed or put away may not get another task: copy and put it all from this one, and commit
+					// now, because the success events IndexedDB would otherwise wait for may never be delivered.
+					const urgent = function () {
+						if (finished) {
+							return;
+						}
+						GodotFS._snapshot(mount, remote, Infinity, 0, function (job) {
+							if (!job) {
+								direct();
+								return;
+							}
+							try {
+								const transaction = remote.db.transaction([IDBFS.DB_STORE_NAME], 'readwrite');
+								const store = transaction.objectStore(IDBFS.DB_STORE_NAME);
+								transaction.oncomplete = function () {
+									finish(null);
+								};
+								transaction.onabort = function () {
+									finish(transaction.error);
+								};
+								job.puts.forEach(function (put) {
+									store.put(put['entry'], put['path']);
+								});
+								job.deletes.forEach(function (path) {
+									store.delete(path);
+								});
+								if (transaction.commit) {
+									transaction.commit();
+								}
+							} catch (e) {
+								finish(e);
+							}
+						});
+					};
+					const hidden = function () {
+						if (document.visibilityState === 'hidden') {
+							urgent();
+						}
+					};
+					if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+						window.addEventListener('pagehide', urgent);
+						document.addEventListener('visibilitychange', hidden);
+						unwatch = function () {
+							window.removeEventListener('pagehide', urgent);
+							document.removeEventListener('visibilitychange', hidden);
+						};
+					}
+					GodotFS._get_writer().then(function (writer) {
+						if (finished) {
+							return;
+						}
+						if (!writer || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) {
+							direct();
+							return;
+						}
+						GodotFS._snapshot(mount, remote, GodotFS._COPY_BYTES, 0, function (job) {
+							if (finished) {
+								return;
+							}
+							if (!job) {
+								direct();
+								return;
+							}
+							const give_up = function () {
+								GodotFS._writer_failed = true;
+								GodotFS._writer = null;
+								writer.terminate();
+								direct();
+							};
+							writer.onmessage = function (event) {
+								if (event.data['error']) {
+									give_up();
+								} else {
+									finish(null);
+								}
+							};
+							writer.onerror = function (event) {
+								event.preventDefault();
+								give_up();
+							};
+							try {
+								writer.postMessage({
+									'db': mount.mountpoint,
+									'version': IDBFS.DB_VERSION,
+									'store': IDBFS.DB_STORE_NAME,
+									'puts': job.puts,
+									'deletes': job.deletes,
+								}, job.buffers);
+							} catch (e) {
+								give_up();
+							}
+						});
+					});
 				});
 			});
 		},

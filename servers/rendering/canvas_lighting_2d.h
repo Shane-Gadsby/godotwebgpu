@@ -73,7 +73,7 @@ struct Settings {
 	LightSelection light_selection = LIGHT_SELECTION_IMPORTANCE;
 	bool order_independent_blend = false;
 	bool directional_item_mask = false;
-	bool tiled_lights = false; // lights come from a per-tile list, with no per-item limit (Forward+ and Mobile only)
+	bool tiled_lights = false; // lights come from a per-tile list, with no per-item limit
 };
 
 // Registers rendering/2d/lighting/* (called where the other rendering/2d settings are).
@@ -165,8 +165,6 @@ struct FrameState {
 	uint32_t directional_exclude_bits(const RendererCanvasRender::Item *p_item) const;
 	// An item reached p_candidates lights and drew p_used of them (call when p_used < p_candidates).
 	void note_dropped(const RendererCanvasRender::Item *p_item, uint32_t p_candidates, uint32_t p_used);
-	// For a renderer without tiled lights (Compatibility): warns once when the project setting is on and does nothing else.
-	void warn_tiled_lights_unsupported();
 	// Lights a tile could not hold (see TileLists), added to the dropped count.
 	void note_tile_overflow(uint32_t p_pairs);
 	// A light that is over the per-render limit and does nothing.
@@ -181,7 +179,6 @@ private:
 	bool warned_item_limit = false;
 	bool warned_render_limit = false;
 	bool warned_tile_limit = false;
-	bool warned_tiled_unsupported = false;
 };
 
 } // namespace CanvasLighting2D
