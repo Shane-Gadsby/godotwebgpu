@@ -299,13 +299,21 @@ void main() {
 #else
 	frag_color = vec4(color, alpha);
 #endif
-#elif defined(USE_CUBEMAP_PASS) || defined(OUTPUT_LINEAR)
+#elif defined(USE_CUBEMAP_PASS) || (defined(OUTPUT_LINEAR) && defined(APPLY_TONEMAPPING))
 	// A radiance cubemap or a reflection probe: the light as it is.
 	frag_color.rgb = radiance_encode(color);
 	frag_color.a = alpha;
 #else
 	color *= exposure;
 	color = apply_white_balance(color);
+#ifdef OUTPUT_LINEAR
+	// The frame stays in linear light (the post pass tonemaps it). The dither is still half a step of 8 bits, encoded.
+#ifdef USE_DEBANDING
+	color = srgb_to_linear(max(linear_to_srgb(max(color, vec3(0.0))) + interleaved_gradient_noise(gl_FragCoord.xy) * sky_energy_multiplier, vec3(0.0)));
+#endif
+	frag_color.rgb = color;
+	frag_color.a = alpha;
+#else
 #ifdef APPLY_TONEMAPPING
 	color = apply_tonemapping(color);
 #endif
@@ -317,5 +325,6 @@ void main() {
 #ifdef USE_DEBANDING
 	frag_color.rgb += interleaved_gradient_noise(gl_FragCoord.xy) * sky_energy_multiplier * luminance_multiplier;
 #endif
+#endif // OUTPUT_LINEAR
 #endif
 }

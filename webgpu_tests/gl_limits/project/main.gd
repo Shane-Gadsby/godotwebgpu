@@ -9,13 +9,20 @@ var failed := 0
 
 func _ready() -> void:
 	var cases := ["shadow2d_none", "shadow2d_pcf5", "shadow2d_pcf13", "hdr2d_canvas", "hdr2d_3d", "skin_notangent", "blend_notangent",
-			"heightfield", "textures3d_4", "textures3d_6", "textures3d_8", "textures3d_10", "textures3d_12", "after3d_6", "after3d_12", "textures2d_8", "textures2d_12"]
+			"heightfield", "float_rf", "float_rgf", "float_rgbf", "float_rgbaf", "textures3d_4", "textures3d_6", "textures3d_8", "textures3d_10", "textures3d_12", "after3d_6", "after3d_12", "textures2d_8", "textures2d_12",
+			"decal_12", "projector_12", "arealight_12", "probe_12", "probes_12", "lightmap_12", "shadows_13", "shadows_15",
+			"screendepth_12", "screen2d_12", "sky_12", "maps2d_9"]
+	# The second export (run.sh) draws canvas items from the prototype's instance data texture: only they are of interest.
+	if ProjectSettings.get_setting("rendering/gl_compatibility/prototype_canvas_instance_texture", false):
+		cases = Array(cases).filter(func(c: String) -> bool: return c.contains("2d_"))
 	for case in cases:
 		var holder := Node2D.new()
 		add_child(holder)
 		var parts: PackedStringArray = case.rsplit("_", true, 1)
 		var problem: String
-		if case.begins_with("textures") or case.begins_with("after"):
+		if case.begins_with("float"):
+			problem = await case_float(holder, case)
+		elif parts[0] in ["textures3d", "textures2d", "after3d", "decal", "projector", "arealight", "probe", "probes", "lightmap", "shadows", "screendepth", "screen2d", "sky", "maps2d"]:
 			problem = await call("case_" + parts[0], holder, case, int(parts[1]))
 		elif case.begins_with("shadow2d"):
 			problem = await case_shadow2d(holder, case, ["none", "pcf5", "pcf13"].find(parts[1]))
@@ -34,6 +41,11 @@ func _ready() -> void:
 func frames(count := 6) -> void:
 	for i in count:
 		await RenderingServer.frame_post_draw
+	# A browser drawing on the CPU compiles for seconds, during which a surface may not be drawn yet.
+	if OS.has_feature("web_software_gl"):
+		await get_tree().create_timer(3.0).timeout
+		for i in count:
+			await RenderingServer.frame_post_draw
 
 
 # Prints the samples of a case (run.mjs compares them between restrictions) and returns them.
@@ -301,6 +313,12 @@ func texture_code(shader_type: String, count: int) -> String:
 	return code
 
 
+func flat_color(color: Color) -> ImageTexture:
+	var image := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
+	image.fill(color)
+	return ImageTexture.create_from_image(image)
+
+
 func texture_material(shader_type: String, count: int) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = Shader.new()
@@ -407,4 +425,300 @@ func case_textures2d(holder: Node, case: String, count: int) -> String:
 	for i in 2:
 		if c[i].r < 0.6:
 			return "the item is not drawn as it should be: %s" % c[i]
+	return ""
+
+
+# The cases below give one of the renderer's features alone to a lit surface with many textures, which 16 units used to
+# take away (tasks 906 and 1009). Each checks that the feature shows.
+func feature_world(holder: Node, count: int, box_position := Vector3.ZERO) -> SubViewport:
+	var viewport := sub_viewport(holder, Vector2i(200, 100), true)
+	var world := WorldEnvironment.new()
+	world.environment = Environment.new()
+	world.environment.background_mode = Environment.BG_COLOR
+	world.environment.background_color = Color.BLACK
+	world.environment.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	viewport.add_child(world)
+	camera(viewport, Vector3(0, 0, 5))
+	var box := BoxMesh.new()
+	box.size = Vector3(3, 3, 0.5)
+	box.add_uv2 = true
+	var material := texture_material("spatial", count)
+	material.shader.code = material.shader.code.replace("ALBEDO = vec3(0.0);\n\tEMISSION = vec3(v, v * 0.75, v * 0.5);", "ALBEDO = vec3(v);")
+	mesh_instance(viewport, box, material, box_position).name = "Surface"
+	return viewport
+
+
+func dim_sun(viewport: Node, energy := 0.3) -> void:
+	var sun := DirectionalLight3D.new()
+	sun.light_energy = energy
+	viewport.add_child(sun)
+
+
+func case_decal(holder: Node, case: String, count: int) -> String:
+	var viewport := feature_world(holder, count)
+	dim_sun(viewport, 1.0)
+	var decal := Decal.new()
+	decal.texture_albedo = flat_color(Color(1, 0, 0))
+	decal.size = Vector3(1, 1, 1)
+	decal.position = Vector3(0, 0, 0.25)
+	decal.rotation = Vector3(PI / 2, 0, 0)
+	viewport.add_child(decal)
+	await frames(12)
+	var c := sample(case, viewport, [Vector2i(100, 50), Vector2i(125, 50)])
+	return "" if c[1].g > 0.3 and c[0].g < c[1].g - 0.2 else "no decal: %s beside %s" % [c[0], c[1]]
+
+
+func case_projector(holder: Node, case: String, count: int) -> String:
+	var viewport := feature_world(holder, count)
+	var omni := OmniLight3D.new()
+	omni.position = Vector3(0, 0, 2)
+	omni.omni_range = 8.0
+	omni.light_energy = 2.0
+	omni.light_projector = flat_color(Color(1, 0, 0))
+	viewport.add_child(omni)
+	await frames(12)
+	var c := sample(case, viewport, [Vector2i(100, 50), Vector2i(120, 40)])
+	return "" if c[0].r > 0.2 and c[0].g < c[0].r * 0.5 else "no projector: %s" % c[0]
+
+
+func case_arealight(holder: Node, case: String, count: int) -> String:
+	var viewport := feature_world(holder, count)
+	var area := AreaLight3D.new()
+	area.position = Vector3(0, 0, 1.5)
+	area.light_color = Color(0, 1, 0)
+	area.light_energy = 4.0
+	viewport.add_child(area)
+	await frames(12)
+	var c := sample(case, viewport, [Vector2i(100, 50), Vector2i(120, 40)])
+	return "" if c[0].g > 0.2 else "no area light: %s" % c[0]
+
+
+func interior_probe(viewport: Node, position: Vector3, color: Color) -> ReflectionProbe:
+	var probe := ReflectionProbe.new()
+	probe.position = position
+	probe.size = Vector3(4, 4, 4)
+	probe.interior = true
+	probe.ambient_mode = ReflectionProbe.AMBIENT_COLOR
+	probe.ambient_color = color
+	probe.ambient_color_energy = 1.0
+	viewport.add_child(probe)
+	return probe
+
+
+func case_probe(holder: Node, case: String, count: int) -> String:
+	var viewport := feature_world(holder, count)
+	interior_probe(viewport, Vector3.ZERO, Color(0, 1, 0))
+	await frames(20)
+	var c := sample(case, viewport, [Vector2i(100, 50), Vector2i(120, 40)])
+	return "" if c[0].g > 0.2 else "no reflection probe: %s" % c[0]
+
+
+func case_probes(holder: Node, case: String, count: int) -> String:
+	var viewport := feature_world(holder, count)
+	# Blending over more than the surface's distance to their walls, so that neither takes it all.
+	interior_probe(viewport, Vector3(-0.2, 0, 0), Color(0, 1, 0)).blend_distance = 4.0
+	interior_probe(viewport, Vector3(0.2, 0, 0), Color(1, 0, 0)).blend_distance = 4.0
+	await frames(30)
+	var c := sample(case, viewport, [Vector2i(100, 50), Vector2i(120, 40)])
+	return "" if c[0].g > 0.15 and c[0].r > 0.08 else "not both reflection probes: %s" % c[0]
+
+
+func case_lightmap(holder: Node, case: String, count: int) -> String:
+	var viewport := feature_world(holder, count)
+	var image := Image.create_empty(4, 4, false, Image.FORMAT_RGBAH)
+	image.fill(Color(0, 0, 1))
+	var layers := Texture2DArray.new()
+	layers.create_from_images([image])
+	var data := LightmapGIData.new()
+	data.lightmap_textures = [layers]
+	data.add_user(NodePath("../Surface"), Rect2(0, 0, 1, 1), 0, -1)
+	var lightmap := LightmapGI.new()
+	lightmap.light_data = data
+	viewport.add_child(lightmap)
+	await frames(12)
+	var c := sample(case, viewport, [Vector2i(100, 50), Vector2i(120, 40)])
+	return "" if c[0].b > 0.3 and c[0].r < 0.2 else "no lightmap: %s" % c[0]
+
+
+# 13 and 15 textures: the sun's and an omni light's shadow maps still have units.
+func case_shadows(holder: Node, case: String, count: int) -> String:
+	var viewport := feature_world(holder, count)
+	var sun := DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.light_energy = 0.5
+	viewport.add_child(sun)
+	var omni := OmniLight3D.new()
+	omni.shadow_enabled = true
+	omni.position = Vector3(1.2, 0, 2)
+	omni.light_energy = 0.5
+	viewport.add_child(omni)
+	var blocker := BoxMesh.new()
+	blocker.size = Vector3(0.6, 0.6, 0.1)
+	mesh_instance(viewport, blocker, unshaded(Color.BLACK), Vector3(0, 0, 1.0))
+	await frames(20)
+	var c := sample(case, viewport, [Vector2i(68, 50), Vector2i(125, 20), Vector2i(85, 50)])
+	return "" if c[0].r > 0.2 and c[1].r > 0.2 else "the surface is not lit: %s %s" % [c[0], c[1]]
+
+
+# A surface reading what is behind it and its depth, with many textures of its own.
+func case_screendepth(holder: Node, case: String, count: int) -> String:
+	var viewport := feature_world(holder, 1, Vector3(0, 0, -1))
+	dim_sun(viewport, 1.0)
+	var code := texture_code("spatial", count)
+	code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode unshaded;\nuniform sampler2D screen : hint_screen_texture, filter_nearest;\nuniform sampler2D depth : hint_depth_texture, filter_nearest;")
+	code = code.replace("ALBEDO = vec3(0.0);\n\tEMISSION = vec3(v, v * 0.75, v * 0.5);\n\tSPECULAR = 0.0;\n\tROUGHNESS = 1.0;", "ALBEDO = vec3(v * 0.5, texture(screen, SCREEN_UV).r, step(0.0001, texture(depth, SCREEN_UV).r) * 0.5);\n\tALPHA = 1.0;")
+	var material := texture_material("spatial", count)
+	material.shader.code = code
+	var box := BoxMesh.new()
+	box.size = Vector3(1, 1, 0.1)
+	mesh_instance(viewport, box, material, Vector3(0, 0, 1))
+	await frames(12)
+	var c := sample(case, viewport, [Vector2i(100, 50), Vector2i(125, 50)])
+	return "" if c[0].r > 0.2 and c[0].g > 0.2 and c[0].b > 0.3 else "the screen or depth texture is not read: %s" % c[0]
+
+
+func case_screen2d(holder: Node, case: String, count: int) -> String:
+	var viewport := sub_viewport(holder)
+	rect(viewport, Rect2(0, 0, 200, 100), Color(0.2, 0.9, 0.4))
+	var copy := BackBufferCopy.new()
+	copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+	viewport.add_child(copy)
+	var material := texture_material("canvas_item", count)
+	material.shader.code = material.shader.code.replace("shader_type canvas_item;", "shader_type canvas_item;\nuniform sampler2D screen : hint_screen_texture, filter_nearest;").replace("COLOR = vec4(v, v * 0.75, v * 0.5, 1.0);", "COLOR = vec4(v, texture(screen, SCREEN_UV).g, 0.0, 1.0);")
+	rect(viewport, Rect2(50, 0, 100, 100)).material = material
+	await frames()
+	var c := sample(case, viewport, [Vector2i(100, 50), Vector2i(20, 50)])
+	return "" if c[0].r > 0.6 and c[0].g > 0.6 else "the screen texture is not read: %s" % c[0]
+
+
+func case_sky(holder: Node, case: String, count: int) -> String:
+	var viewport := sub_viewport(holder, Vector2i(200, 100), true)
+	# Read in both the half resolution pass and the full one, which also reads the former's result.
+	var code := "shader_type sky;\nrender_mode use_half_res_pass;\n"
+	var sum := ""
+	for i in count:
+		code += "uniform sampler2D t%d : filter_nearest;\n" % i
+		sum += "\tv += texture(t%d, vec2(0.5)).r;\n" % i
+	code += "void sky() {\n\tfloat v = 0.0;\n" + sum + "\tv /= %d.0;\n" % count
+	code += "\tif (AT_HALF_RES_PASS) {\n\t\tCOLOR = vec3(v);\n\t} else {\n\t\tCOLOR = vec3(v, v * 0.75, HALF_RES_COLOR.b * 0.5);\n\t}\n}\n"
+	var world := WorldEnvironment.new()
+	world.environment = Environment.new()
+	world.environment.background_mode = Environment.BG_SKY
+	world.environment.sky = Sky.new()
+	var material := texture_material("canvas_item", count)
+	material.shader = Shader.new()
+	material.shader.code = code
+	world.environment.sky.sky_material = material
+	viewport.add_child(world)
+	camera(viewport, Vector3(0, 0, 5)).projection = Camera3D.PROJECTION_PERSPECTIVE
+	await frames(12)
+	var c := sample(case, viewport, [Vector2i(100, 50), Vector2i(30, 20)])
+	return "" if c[0].r > 0.5 and c[0].b > 0.2 and c[0].b < c[0].r else "the sky is not drawn: %s" % c[0]
+
+
+# A canvas item with a normal and an emission map, lit, and a material with textures of its own.
+func case_maps2d(holder: Node, case: String, count: int) -> String:
+	var viewport := sub_viewport(holder)
+	var texture := CanvasTexture.new()
+	texture.diffuse_texture = flat_color(Color.WHITE)
+	texture.normal_texture = flat_color(Color(0.5, 0.5, 1.0))
+	texture.specular_texture = flat_color(Color.BLACK)
+	texture.emission_texture = flat_color(Color(0, 0, 0.6))
+	var item := TextureRect.new()
+	item.texture = texture
+	item.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	item.size = Vector2(200, 100)
+	var material := texture_material("canvas_item", count)
+	material.shader.code = material.shader.code.replace("COLOR = vec4(v, v * 0.75, v * 0.5, 1.0);", "COLOR *= vec4(v * 0.5, v * 0.5, 0.0, 1.0);")
+	item.material = material
+	viewport.add_child(item)
+	var light := PointLight2D.new()
+	var gradient := GradientTexture2D.new()
+	gradient.width = 512
+	gradient.height = 512
+	gradient.gradient = Gradient.new()
+	gradient.gradient.colors = PackedColorArray([Color(0.2, 0.2, 0.2), Color(0.2, 0.2, 0.2)])
+	light.texture = gradient
+	light.position = Vector2(20, 50)
+	viewport.add_child(light)
+	await frames()
+	var c := sample(case, viewport, [Vector2i(100, 50), Vector2i(40, 30)])
+	return "" if c[0].b > 0.4 else "no emission map: %s" % c[0]
+
+
+const FLOAT_FORMATS := {"rf": Image.FORMAT_RF, "rgf": Image.FORMAT_RGF, "rgbf": Image.FORMAT_RGBF, "rgbaf": Image.FORMAT_RGBAF}
+
+
+# Two texels, 0.2 and 0.8, so that linear filtering gives 0.5 halfway and a texture that cannot be filtered gives black.
+func float_image(format: Image.Format, left: float, right: float) -> Image:
+	var image := Image.create_empty(2, 1, false, format)
+	image.set_pixel(0, 0, Color(left, left, left, 1))
+	image.set_pixel(1, 0, Color(right, right, right, 1))
+	return image
+
+
+func float_material(sampler: String, texture: Texture, spatial := false) -> ShaderMaterial:
+	var coords: String = {"sampler2D": "UV", "sampler2DArray": "vec3(UV, 0.0)", "sampler3D": "vec3(UV, 0.5)"}[sampler]
+	var code := "shader_type %s;\n" % ("spatial" if spatial else "canvas_item")
+	if spatial:
+		code += "render_mode unshaded;\n"
+	code += "uniform %s t : filter_linear, repeat_disable;\nvoid fragment() {\n\tfloat v = texture(t, %s).r;\n" % [sampler, coords]
+	code += "\tALBEDO = vec3(v);\n}\n" if spatial else "\tCOLOR = vec4(v, v, v, 1.0);\n}\n"
+	var material := ShaderMaterial.new()
+	material.shader = Shader.new()
+	material.shader.code = code
+	material.set_shader_parameter("t", texture)
+	return material
+
+
+# A user's 32-bit float textures sampled with linear filtering (task 1010): 2D, array and 3D textures in a canvas item and a 2D
+# one on a 3D surface, then the same Image objects changed and uploaded again, which needs them left in their own format.
+func case_float(holder: Node, case: String) -> String:
+	var format: Image.Format = FLOAT_FORMATS[case.trim_prefix("float_")]
+	var plain := float_image(format, 0.2, 0.8)
+	var layer := float_image(format, 0.2, 0.8)
+	var slice := float_image(format, 0.2, 0.8)
+	var texture := ImageTexture.create_from_image(plain)
+	var array := Texture2DArray.new()
+	array.create_from_images([layer])
+	var volume := ImageTexture3D.new()
+	volume.create(format, 2, 1, 1, false, [slice])
+
+	var viewport := sub_viewport(holder)
+	var materials := [float_material("sampler2D", texture), float_material("sampler2DArray", array), float_material("sampler3D", volume)]
+	for i in 3:
+		rect(viewport, Rect2(0, i * 30, 200, 30)).material = materials[i]
+	var world := sub_viewport(holder, Vector2i(200, 100), true)
+	environment(world)
+	var cam := camera(world, Vector3(0, 0, 5))
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam.size = 2.0
+	var quad_mesh := QuadMesh.new()
+	quad_mesh.size = Vector2(4, 2)
+	mesh_instance(world, quad_mesh, float_material("sampler2D", texture, true))
+
+	await frames()
+	var points := [Vector2i(10, 15), Vector2i(100, 15), Vector2i(190, 15), Vector2i(100, 45), Vector2i(100, 75)]
+	var c := sample(case, viewport, points)
+	var d := sample(case + "_3d", world, [Vector2i(10, 50), Vector2i(100, 50), Vector2i(190, 50)])
+	if absf(c[0].r - 0.2) > 0.05 or absf(c[2].r - 0.8) > 0.05:
+		return "the 2D texture does not show its texels: %s %s" % [c[0], c[2]]
+	for i in [1, 3, 4]:
+		if absf(c[i].r - 0.5) > 0.05:
+			return "not linearly filtered at point %d: %s" % [i, c[i]]
+	if d[0].r < 0.1 or d[1].r < d[0].r + 0.1 or d[2].r < d[1].r + 0.1:
+		return "not linearly filtered on the 3D surface: %s %s %s" % [d[0], d[1], d[2]]
+
+	for image in [plain, layer, slice]:
+		if image.get_format() != format:
+			return "uploading changed the caller's Image from format %d to %d" % [format, image.get_format()]
+		image.fill(Color(0.8, 0.8, 0.8, 1))
+	texture.update(plain)
+	array.update_layer(layer, 0)
+	volume.update([slice])
+	await frames()
+	c = sample(case + "_updated", viewport, points)
+	for i in c.size():
+		if absf(c[i].r - 0.8) > 0.05:
+			return "the update did not arrive at point %d: %s" % [i, c[i]]
 	return ""

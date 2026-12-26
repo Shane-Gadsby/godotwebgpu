@@ -14,6 +14,7 @@ mode_upsample = #define MODE_UPSAMPLE
 
 USE_MULTIVIEW = false
 ENCODED_BUFFERS = false
+SOURCE_LINEAR = false
 
 #[vertex]
 layout(location = 0) in vec2 vertex_attrib;
@@ -93,8 +94,8 @@ vec3 level_fetch(sampler2D p_source, vec2 p_uv) {
 }
 
 #ifdef MODE_FILTER
-// The scene is sRGB-encoded, and above 1.0 where it is brighter than white: decode it as it was encoded, or the bright
-// values that make the glow would be off.
+// With SOURCE_LINEAR the scene is linear light. Otherwise it is sRGB-encoded, and above 1.0 where it is brighter than
+// white: decode it as it was encoded, or the bright values that make the glow would be off.
 vec3 scene_fetch(ivec2 p_pos) {
 #ifdef USE_MULTIVIEW
 	vec3 color = texelFetch(source_color, ivec3(p_pos, int(view)), 0).rgb;
@@ -102,7 +103,11 @@ vec3 scene_fetch(ivec2 p_pos) {
 	vec3 color = texelFetch(source_color, p_pos, 0).rgb;
 #endif
 	color = max(color / luminance_multiplier, vec3(0.0));
+#ifdef SOURCE_LINEAR
+	return color;
+#else
 	return mix(pow((color + 0.055) / 1.055, vec3(2.4)), color / 12.92, lessThan(color, vec3(0.04045)));
+#endif
 }
 #endif // MODE_FILTER
 

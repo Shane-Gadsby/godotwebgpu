@@ -125,7 +125,10 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 	DisplayServerEnums::ScreenOrientation _get_orientation(const Ref<EditorExportPreset> &p_preset, bool *r_overrides_project = nullptr) const;
 
 	Error _export_project(const Ref<EditorExportPreset> &p_preset, int p_debug_flags);
-	// WebGPU fork: why this preset's export is refused for baking nothing (get_wgsl_converter_problem() and
+	// WebGPU fork: why this editor would bake no shaders (no wgsl_convert_cli, or no RenderingDevice renderer as with
+	// --headless), or an empty string.
+	static String _get_unbaked_problem();
+	// WebGPU fork: why this preset's export is refused for baking nothing (_get_unbaked_problem() and
 	// shader_baker/allow_unbaked off), or an empty string. _refuse_unbaked_export() also adds it as an export error.
 	String _get_unbaked_export_error(const Ref<EditorExportPreset> &p_preset) const;
 	bool _refuse_unbaked_export(const Ref<EditorExportPreset> &p_preset);

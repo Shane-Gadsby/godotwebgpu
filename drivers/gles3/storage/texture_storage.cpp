@@ -33,6 +33,7 @@
 #ifdef GLES3_ENABLED
 
 #include "core/config/engine.h"
+#include "core/templates/safe_refcount.h"
 #include "core/variant/typed_array.h"
 #include "drivers/gles3/effects/copy_effects.h"
 #include "drivers/gles3/rasterizer_gles3.h"
@@ -756,6 +757,15 @@ static inline Error _get_gl_uncompressed_format(const Ref<Image> &p_image, Image
 	return OK;
 }
 
+// Once for each format, not for each upload.
+static void _warn_format_conversion(Image::Format p_from, Image::Format p_to) {
+	static SafeFlag warned[Image::FORMAT_MAX];
+	if (!warned[p_from].is_set()) {
+		warned[p_from].set();
+		WARN_PRINT(vformat("Image format %s not supported by hardware, converting to %s.", Image::get_format_name(p_from), Image::get_format_name(p_to)));
+	}
+}
+
 Ref<Image> TextureStorage::_get_gl_image_and_format(const Ref<Image> &p_image, Image::Format p_format, Image::Format &r_real_format, GLenum &r_gl_format, GLenum &r_gl_internal_format, GLenum &r_gl_type, bool &r_compressed, bool p_force_decompress) const {
 	Config *config = Config::get_singleton();
 	r_gl_format = 0;
@@ -764,14 +774,21 @@ Ref<Image> TextureStorage::_get_gl_image_and_format(const Ref<Image> &p_image, I
 	r_real_format = p_format;
 
 	if (!Image::is_format_compressed(p_format)) {
-		Error err = _get_gl_uncompressed_format(p_image, p_format, r_real_format, r_gl_format, r_gl_internal_format, r_gl_type);
+		// Without an image this only picks the formats.
+		Error err = _get_gl_uncompressed_format(Ref<Image>(), p_format, r_real_format, r_gl_format, r_gl_internal_format, r_gl_type);
 		ERR_FAIL_COND_V_MSG(err != OK, Ref<Image>(), vformat("The image format %d is not supported by the Compatibility renderer.", p_format));
 
 		if (p_format != r_real_format) {
-			WARN_PRINT(vformat("Image format %s not supported by hardware, converting to %s.", Image::get_format_name(p_format), Image::get_format_name(r_real_format)));
+			_warn_format_conversion(p_format, r_real_format);
+			if (image.is_valid()) {
+				// The conversion is done in place, and the caller's image keeps its format (32-bit float without
+				// OES_texture_float_linear, 16-bit unorm without EXT_texture_norm16).
+				image = image->duplicate();
+				_get_gl_uncompressed_format(image, p_format, r_real_format, r_gl_format, r_gl_internal_format, r_gl_type);
+			}
 		}
 
-		return p_image;
+		return image;
 	}
 
 	// For compressed images, some formats may not be supported by the current device and will require decompression.
@@ -1033,7 +1050,7 @@ Ref<Image> TextureStorage::_get_gl_image_and_format(const Ref<Image> &p_image, I
 			r_compressed = false;
 
 			if (p_format != image->get_format()) {
-				WARN_PRINT(vformat("Image format %s not supported by hardware, converting to %s.", Image::get_format_name(p_format), Image::get_format_name(image->get_format())));
+				_warn_format_conversion(p_format, image->get_format());
 			}
 		}
 
@@ -1466,7 +1483,7 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 		version = m->shader_data->version;
 	}
 
-	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 4);
+	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - 4);
 	glBindTexture(GL_TEXTURE_2D, GLES3::MaterialStorage::get_singleton()->global_shader_parameters_get_texture());
 
 	glBindFramebuffer(GL_FRAMEBUFFER, tex_blit_fbo);
@@ -1504,7 +1521,7 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 		} else {
 			src_textures[i] = get_texture(default_gl_textures[DEFAULT_GL_TEXTURE_WHITE]);
 		}
-		int shift = i == 0 ? 0 : GLES3::Config::get_singleton()->max_texture_image_units - i;
+		int shift = i == 0 ? 0 : GLES3::Config::get_singleton()->renderer_texture_unit_end - i;
 		glActiveTexture(GL_TEXTURE0 + shift);
 		glBindTexture(GL_TEXTURE_2D, src_textures[i]->tex_id);
 
@@ -2336,7 +2353,7 @@ void TextureStorage::_texture_set_3d_data(RID p_texture, const Vector<Ref<Image>
 		}
 		images.write[i] = image;
 
-		// A copy, as the conversion of an uncompressed format is done in place.
+		// A copy, as decompressing is done in place.
 		Ref<Image> upload = image->duplicate();
 		if (upload->is_compressed()) {
 			upload->decompress();

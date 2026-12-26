@@ -6698,8 +6698,10 @@ class Builder {
 				text_shadow_on = false;
 			}
 			walk_inline(p_id);
-			if (own_outlines) {
-				// What is inside the box is clipped by its clips, as Blink clips it; the box's own outline is not (it is emitted below, outside).
+			if (own_outlines || clip) {
+				// What is inside the box is clipped by its clips, as Blink clips it; the box's own outline is not (it is emitted below, outside,
+				// or left for the layer it belongs to). A clip that is no layer of its own draws the outlines of what is inside it here (task
+				// 1012): deferred to the layer's list they would escape the clip and its scrolling.
 				const int from = clip ? own_outline_end : 0;
 				for (int i = from; i < outline_ops.size(); i++) {
 					emit(outline_ops[i]);

@@ -2776,11 +2776,21 @@ static int _texture_unit_count(const Vector<ShaderCompiler::GeneratedCode::Textu
 	return count;
 }
 
-// The renderer's own textures are on the last units. A material with enough textures to reach them is compiled without what
-// reads them (see material_units_inc.glsl and canvas.glsl), so that it draws with its own textures.
-static void _add_texture_unit_defines(Vector<String> &r_defines, int p_material_units, int p_first_reached) {
-	const int max_units = Config::get_singleton()->max_texture_image_units;
-	if (p_material_units > max_units - p_first_reached) {
+// The textures a material's code reads: its own, and the renderer's ones it asks for.
+static int _sampled_unit_count(const ShaderCompiler::GeneratedCode &p_code, int p_material_units) {
+	bool uses_globals = false;
+	for (const KeyValue<String, String> &code : p_code.code) {
+		uses_globals = uses_globals || code.value.contains("global_shader_uniforms");
+	}
+	return p_material_units + int(p_code.uses_screen_texture) + int(p_code.uses_depth_texture) + int(uses_globals);
+}
+
+// A material with so many textures that they and the renderer's may be more than a shader stage samples (16 in some
+// browsers) is told how many it has, and the shader leaves out what does not fit (see material_units_inc.glsl and
+// canvas_uniforms_inc.glsl). p_renderer_units is the most the renderer's can be.
+static void _add_texture_unit_defines(Vector<String> &r_defines, int p_material_units, int p_renderer_units) {
+	const int max_units = Config::get_singleton()->texture_sample_budget;
+	if (p_material_units > max_units - p_renderer_units) {
 		r_defines.push_back("#define MATERIAL_TEXTURE_UNITS " + itos(p_material_units) + "\n");
 		r_defines.push_back("#define MAX_TEXTURE_UNITS " + itos(max_units) + "\n");
 	}
@@ -2869,7 +2879,8 @@ void CanvasShaderData::set_code(const String &p_code) {
 	LocalVector<ShaderGLES3::TextureUniformData> texture_uniform_data = get_texture_uniform_data(gen_code.texture_uniforms);
 
 	texture_units = _texture_unit_count(gen_code.texture_uniforms);
-	_add_texture_unit_defines(gen_code.defines, texture_units, 10);
+	sampled_units = _sampled_unit_count(gen_code, texture_units) + int(uses_sdf);
+	_add_texture_unit_defines(gen_code.defines, sampled_units, 6); // Colour, both atlases, three maps.
 
 	MaterialStorage::get_singleton()->shaders.canvas_shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines, texture_uniform_data);
 	ERR_FAIL_COND(!MaterialStorage::get_singleton()->shaders.canvas_shader.version_is_valid(version));
@@ -3414,7 +3425,8 @@ void SceneShaderData::set_code(const String &p_code) {
 	LocalVector<ShaderGLES3::TextureUniformData> texture_uniform_data = get_texture_uniform_data(gen_code.texture_uniforms);
 
 	texture_units = _texture_unit_count(gen_code.texture_uniforms);
-	_add_texture_unit_defines(gen_code.defines, texture_units, 12);
+	sampled_units = _sampled_unit_count(gen_code, texture_units);
+	_add_texture_unit_defines(gen_code.defines, sampled_units, 12);
 
 	MaterialStorage::get_singleton()->shaders.scene_shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines, texture_uniform_data);
 	ERR_FAIL_COND(!MaterialStorage::get_singleton()->shaders.scene_shader.version_is_valid(version));

@@ -973,11 +973,30 @@ String EditorExportPlatformWeb::get_wgsl_converter_problem() {
 #endif
 }
 
+// WebGPU fork: the baker also needs the editor's own RenderingDevice renderer (ShaderBakerExportPlugin::_is_active()).
+// `--headless` has no GPU device to make one with, and a Compatibility editor has none either. Such an export bakes
+// nothing and everything else about it works, so the game translates every shader on the player's machine (about 5 s
+// against 1.6 s on the Tuckr fixture, board task 511).
+String EditorExportPlatformWeb::_get_unbaked_problem() {
+	const String converter_problem = get_wgsl_converter_problem();
+	if (!converter_problem.is_empty()) {
+		return converter_problem;
+	}
+	if (RendererSceneRenderRD::get_singleton() != nullptr && RendererRD::MaterialStorage::get_singleton() != nullptr) {
+		return String();
+	}
+	return TTR("This editor has no RenderingDevice renderer to bake shaders with, so no shaders can be baked.") + "\n" +
+			TTR("It was started with --headless, which has no GPU device, or it runs Compatibility.") + "\n" +
+			TTR("Without them the game converts every shader in the browser and starts several seconds slower.") + "\n" +
+			TTR("Export from an editor with a display (without one: xvfb-run and --rendering-driver vulkan).") + "\n" +
+			TTR("To export unbaked on purpose, turn \"shader_baker/allow_unbaked\" on (or \"shader_baker/enabled\" off).");
+}
+
 String EditorExportPlatformWeb::_get_unbaked_export_error(const Ref<EditorExportPreset> &p_preset) const {
 	if (!bool(p_preset->get("shader_baker/enabled")) || bool(p_preset->get("shader_baker/allow_unbaked")) || !_get_renderer_plan(p_preset).webgpu_shader_files) {
 		return String();
 	}
-	return get_wgsl_converter_problem();
+	return _get_unbaked_problem();
 }
 
 bool EditorExportPlatformWeb::_refuse_unbaked_export(const Ref<EditorExportPreset> &p_preset) {
@@ -1007,7 +1026,7 @@ Error EditorExportPlatformWeb::export_zip_patch(const Ref<EditorExportPreset> &p
 
 String EditorExportPlatformWeb::get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const {
 	if (p_name == "shader_baker/enabled" && bool(p_preset->get("shader_baker/enabled")) && WebRenderer::get_plan(p_preset->get("variant/renderer")).webgpu_shader_files) {
-		return get_wgsl_converter_problem();
+		return _get_unbaked_problem();
 	}
 	return String();
 }
@@ -1148,20 +1167,13 @@ bool EditorExportPlatformWeb::has_valid_project_configuration(const Ref<EditorEx
 		// Shader.new() + set_code().
 		if (!p_preset->get("shader_baker/enabled").operator bool()) {
 			err += TTR("\"Shader Baker\" (shader_baker/enabled) is disabled. Exported WebGPU games will do significant shader-compilation work on the player's machine at load time, which can look like a freeze on first launch. Enabling it moves most of that work to export time instead.") + "\n";
-		} else if (RendererSceneRenderRD::get_singleton() == nullptr) {
-			// ShaderBakerExportPlugin::_is_active() silently requires the *editor's own
-			// currently running* renderer to be RD-based (Vulkan/Metal/D3D12) -- if the
-			// editor itself is running under GL Compatibility, exporting bakes zero
-			// shaders with no error at all (see webgpu_notes/TASKS.md's shader baking
-			// task for how easy this was to hit and how confusing the silent failure was).
-			err += TTR("\"Shader Baker\" is enabled, but the editor is not currently running with a RenderingDevice-based renderer (Vulkan/Metal/D3D12). Baking will silently produce zero baked shaders. Restart the editor with --rendering-driver vulkan (or switch Advanced Settings > Rendering > Renderer to Forward+/Mobile) before exporting.") + "\n";
 		}
-		// Without the converter the export is refused (has_valid_export_configuration()); this is the warning left
-		// when the preset allows it.
+		// An export that cannot bake is refused (has_valid_export_configuration()); this is the warning left when the
+		// preset allows it.
 		if (p_preset->get("shader_baker/enabled").operator bool() && p_preset->get("shader_baker/allow_unbaked").operator bool() && renderer_plan.webgpu_shader_files) {
-			const String converter_problem = get_wgsl_converter_problem();
-			if (!converter_problem.is_empty()) {
-				err += converter_problem + "\n";
+			const String unbaked_problem = _get_unbaked_problem();
+			if (!unbaked_problem.is_empty()) {
+				err += unbaked_problem + "\n";
 			}
 		}
 	}
@@ -1818,22 +1830,12 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 		}
 	}
 
-	// WebGPU fork: the shader baker needs the editor's own RenderingDevice renderer (ShaderBakerExportPlugin::_is_active()).
-	// An export from `--headless` has none, so nothing is baked and nothing fails: the pck is small, there is no
-	// shaders.pck, and the game translates every shader on the player's machine at load (about 5 s against 1.6 s on the
-	// Tuckr fixture, board task 511). Say so in the export log, where a command-line export prints it too. A warning,
-	// not an error: a headless CI export that does not want baking must still work (turn shader_baker/enabled off to
-	// silence it).
-	if (renderer_plan.webgpu_shader_files && bool(p_preset->get("shader_baker/enabled")) && (RendererSceneRenderRD::get_singleton() == nullptr || RendererRD::MaterialStorage::get_singleton() == nullptr)) {
-		add_message(EXPORT_MESSAGE_WARNING, TTR("Shader Baker"), TTR("shader_baker/enabled is on, but this editor has no RenderingDevice renderer (it was started with --headless, or runs Compatibility), so NO shaders are baked: there will be no .shaders.pck, and the exported game translates every shader at load, a start-up several seconds slower. Export from a window, or under xvfb-run with --rendering-driver vulkan (a software Vulkan device such as lavapipe is enough). To export without baking on purpose, turn \"shader_baker/enabled\" off."));
-	}
-
-	// WebGPU fork: no wgsl_convert_cli beside the editor means nothing is baked. Only reached with
-	// shader_baker/allow_unbaked on (see _refuse_unbaked_export() above).
+	// WebGPU fork: an export that bakes nothing is only reached with shader_baker/allow_unbaked on (see
+	// _refuse_unbaked_export() above). Say so in the export log, where a command-line export prints it too.
 	if (renderer_plan.webgpu_shader_files && bool(p_preset->get("shader_baker/enabled"))) {
-		const String converter_problem = get_wgsl_converter_problem();
-		if (!converter_problem.is_empty()) {
-			add_message(EXPORT_MESSAGE_WARNING, TTR("Shader Baker"), converter_problem);
+		const String unbaked_problem = _get_unbaked_problem();
+		if (!unbaked_problem.is_empty()) {
+			add_message(EXPORT_MESSAGE_WARNING, TTR("Shader Baker"), unbaked_problem);
 		}
 	}
 

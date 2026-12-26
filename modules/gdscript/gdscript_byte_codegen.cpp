@@ -282,6 +282,21 @@ static bool _has_callable(const Variant &p_value) {
 	}
 }
 
+int GDScriptByteCodeGenerator::safe_members_of_operand(int p_address, int p_stack_size, int p_constant_count) {
+	const uint32_t type = uint32_t(p_address) >> GDScriptFunction::ADDR_BITS;
+	const int index = p_address & GDScriptFunction::ADDR_MASK;
+	switch (type) {
+		case GDScriptFunction::ADDR_TYPE_STACK:
+			return index < p_stack_size ? 0 : -1;
+		case GDScriptFunction::ADDR_TYPE_CONSTANT:
+			return index < p_constant_count ? 0 : -1;
+		case GDScriptFunction::ADDR_TYPE_MEMBER:
+			return index + 1;
+		default:
+			return -1;
+	}
+}
+
 GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 #ifdef DEBUG_ENABLED
 	if (!used_temporaries.is_empty()) {
@@ -518,6 +533,19 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 	}
 	function->_stack_size = GDScriptFunction::FIXED_ADDRESSES_MAX + max_locals + temporaries.size();
 	function->_instruction_args_size = instr_args_max;
+
+	// The release VM runs a safe function without looking at each operand (gdscript_vm.cpp), so look here, once.
+	if (safe_offset) {
+		for (const int position : safe_address_positions) {
+			const int needed = safe_members_of_operand(opcodes[position], function->_stack_size, function->_constant_count);
+			if (needed < 0 || (needed > 0 && function->_static)) {
+				ERR_PRINT(vformat(R"(Safe mode: "%s" was compiled wrong and will not run. Please report it.)", function->name));
+				function->_safe_members_needed = INT32_MAX;
+				break;
+			}
+			function->_safe_members_needed = MAX(function->_safe_members_needed, needed);
+		}
+	}
 
 #ifdef DEBUG_ENABLED
 	function->operator_names = operator_names;

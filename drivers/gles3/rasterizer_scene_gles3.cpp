@@ -932,7 +932,7 @@ void RasterizerSceneGLES3::_setup_sky(const RenderDataGLES3 *p_render_data, cons
 	bool sun_scatter_enabled = environment_get_fog_enabled(p_render_data->environment) && environment_get_fog_sun_scatter(p_render_data->environment) > 0.001;
 	glBindBufferBase(GL_UNIFORM_BUFFER, SKY_DIRECTIONAL_LIGHT_UNIFORM_LOCATION, sky_globals.directional_light_buffer);
 
-	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 4);
+	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - 4);
 	glBindTexture(GL_TEXTURE_2D, GLES3::MaterialStorage::get_singleton()->global_shader_parameters_get_texture());
 	if (shader_data->uses_light || sun_scatter_enabled) {
 		sky_globals.directional_light_count = 0;
@@ -1062,7 +1062,7 @@ void RasterizerSceneGLES3::_bind_sky_pass_textures(const GLES3::SkyShaderData *p
 		if (!used[i]) {
 			continue;
 		}
-		glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - units[i]);
+		glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - units[i]);
 		glBindTexture(p_target, p_passes[i] != 0 ? p_passes[i] : fallback->tex_id);
 	}
 }
@@ -1107,7 +1107,7 @@ bool RasterizerSceneGLES3::_draw_sky_passes(RID p_env, const Projection &p_proje
 				scene_state.multiview_data.view_index = layer;
 				_update_scene_ubo(scene_state.multiview_buffer, SCENE_MULTIVIEW_UNIFORM_LOCATION, sizeof(SceneState::MultiviewUBO), &scene_state.multiview_data, "Multiview UBO");
 			}
-			drawn = _draw_sky(p_env, p_projection, p_transform, p_sky_energy_multiplier, 1.0, multiview, p_flip_y, true, false, p_render_buffers, pass_specs[pass]) && drawn;
+			drawn = _draw_sky(p_env, p_projection, p_transform, p_sky_energy_multiplier, 1.0, multiview, p_flip_y, true, false, false, p_render_buffers, pass_specs[pass]) && drawn;
 		}
 	}
 
@@ -1118,7 +1118,7 @@ bool RasterizerSceneGLES3::_draw_sky_passes(RID p_env, const Projection &p_proje
 	return drawn;
 }
 
-bool RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_environment_effects_in_post, bool p_output_linear, const Ref<RenderSceneBuffersGLES3> &p_render_buffers, uint64_t p_pass_spec, bool p_hold) {
+bool RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_environment_effects_in_post, bool p_output_linear, bool p_linear_scene, const Ref<RenderSceneBuffersGLES3> &p_render_buffers, uint64_t p_pass_spec, bool p_hold) {
 	ERR_FAIL_COND_V(p_env.is_null(), false);
 
 	RSE::EnvironmentBG background = environment_get_background(p_env);
@@ -1133,10 +1133,11 @@ bool RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, 
 	if (p_flip_y) {
 		spec_constants |= SkyShaderGLES3::USE_INVERTED_Y;
 	}
-	if (!p_apply_environment_effects_in_post) {
+	// OUTPUT_LINEAR with APPLY_TONEMAPPING is a reflection probe's light as it is, without it a linear scene frame.
+	if (!p_apply_environment_effects_in_post || p_output_linear) {
 		spec_constants |= SkyShaderGLES3::APPLY_TONEMAPPING;
 	}
-	if (p_output_linear) {
+	if (p_output_linear || p_linear_scene) {
 		spec_constants |= SkyShaderGLES3::OUTPUT_LINEAR;
 	}
 	if (p_pass_spec != 0) {
@@ -1200,7 +1201,7 @@ bool RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, 
 	}
 
 	// Global shader uniforms: what the scene's draws left on this unit is something else.
-	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 4);
+	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - 4);
 	glBindTexture(GL_TEXTURE_2D, material_storage->global_shader_parameters_get_texture());
 
 	// The quarter resolution pass reads neither, the half resolution one the quarter's.
@@ -2086,20 +2087,8 @@ void RasterizerSceneGLES3::_update_scene_ubo(GLuint &p_ubo_buffer, GLuint p_inde
 }
 
 void RasterizerSceneGLES3::_bind_pass_texture(int p_from_last, GLenum p_target, GLuint p_texture) {
-	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - p_from_last);
+	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - p_from_last);
 	glBindTexture(p_target, p_texture);
-	scene_state.pass_textures[p_from_last] = p_texture;
-	scene_state.pass_targets[p_from_last] = p_target;
-}
-
-// A material's textures take units 0 and up, over whatever of these they reach.
-void RasterizerSceneGLES3::_restore_pass_textures(int p_material_units) {
-	const int last = GLES3::Config::get_singleton()->max_texture_image_units;
-	for (int i = 1; i < 13; i++) {
-		if (last - i < p_material_units && scene_state.pass_textures[i] != 0) {
-			_bind_pass_texture(i, scene_state.pass_targets[i], scene_state.pass_textures[i]);
-		}
-	}
 }
 
 void RasterizerSceneGLES3::_bind_global_shader_parameters() {
@@ -3406,10 +3395,6 @@ GLuint RasterizerSceneGLES3::_get_color_grading_lut(RID p_environment) {
 }
 
 void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_buffers, const CameraData *p_camera_data, const CameraData *p_prev_camera_data, const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const PagedArray<RID> &p_reflection_probes, const PagedArray<RID> &p_voxel_gi_instances, const PagedArray<RID> &p_decals, const PagedArray<RID> &p_lightmaps, const PagedArray<RID> &p_fog_volumes, RID p_environment, RID p_camera_attributes, RID p_compositor, RID p_shadow_atlas, RID p_occluder_debug_tex, RID p_reflection_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, const RenderShadowData *p_render_shadows, int p_render_shadow_count, const RenderSDFGIData *p_render_sdfgi_regions, int p_render_sdfgi_region_count, float p_window_output_max_value, const RenderSDFGIUpdateData *p_sdfgi_update_data, RenderingServerTypes::RenderInfo *r_render_info) {
-	for (GLuint &texture : scene_state.pass_textures) {
-		texture = 0;
-	}
-
 	// A reflection probe's faces are rendered once and kept, so nothing may be left out of them.
 	struct HoldScope {
 		const bool was = ShaderGLES3::hold_draws;
@@ -3476,6 +3461,13 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		apply_environment_effects_in_post = true;
 	}
 
+	// Where the post pass tonemaps, the scene is drawn in linear light into a float frame, so that blending happens as in
+	// the other renderers and nothing is clipped before the tone curve. Without a float color buffer it stays sRGB
+	// encoded in the render target's format, as it does for the camera feed (which is drawn encoded) and debug views.
+	const bool linear_scene = apply_environment_effects_in_post && !is_reflection_probe && config->float_texture_supported &&
+			get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED &&
+			!(p_environment.is_valid() && environment_get_background(p_environment) == RSE::ENV_BG_CAMERA_FEED);
+
 	// Assign render data
 	// Use the format from rendererRD
 	RenderDataGLES3 render_data;
@@ -3521,7 +3513,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		// this should be the same for all cameras..
 		render_data.lod_distance_multiplier = p_camera_data->main_projection.get_lod_multiplier();
 
-		if (rt != nullptr && rt->color_type == GL_UNSIGNED_INT_2_10_10_10_REV && (glow_enabled || light_shafts_enabled)) {
+		if (!linear_scene && rt != nullptr && rt->color_type == GL_UNSIGNED_INT_2_10_10_10_REV && (glow_enabled || light_shafts_enabled)) {
 			// As our output is in sRGB and we're using 10bit color space, we can fake a little HDR to do glow...
 			render_data.luminance_multiplier = 0.25;
 		} else {
@@ -3857,6 +3849,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			fbo = GLES3::LightStorage::get_singleton()->reflection_probe_instance_get_framebuffer(render_data.reflection_probe, render_data.reflection_probe_pass);
 		} else {
 			rb->set_apply_environment_effects_in_post(apply_environment_effects_in_post);
+			rb->set_linear_scene(linear_scene);
 			rb->set_apply_canvas_bg_exposure(apply_canvas_bg_exposure);
 			fbo = rb->get_render_fbo(rb->emulate_multiview ? (int)eye : -1);
 		}
@@ -3884,11 +3877,12 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 				spec_constant_base_flags |= SceneShaderGLES3::USE_FOG_AERIAL_PERSPECTIVE;
 			}
 
-			if (!apply_environment_effects_in_post) {
+			// OUTPUT_LINEAR with APPLY_TONEMAPPING is a reflection probe's light as it is, without it a linear scene frame.
+			if (!apply_environment_effects_in_post || is_reflection_probe) {
 				spec_constant_base_flags |= SceneShaderGLES3::APPLY_TONEMAPPING;
 			}
 
-			if (is_reflection_probe) {
+			if (is_reflection_probe || linear_scene) {
 				spec_constant_base_flags |= SceneShaderGLES3::OUTPUT_LINEAR;
 			}
 
@@ -3999,7 +3993,9 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		// a) We explicitly request not to (i.e. ENV_BG_KEEP).
 		// b) We are rendering to a non-intermediate framebuffer with ENV_BG_CANVAS (shared between 2D and 3D).
 		if (!keep_color && (!draw_canvas || (rt && fbo != rt->fbo))) {
-			if (is_reflection_probe) {
+			if (linear_scene) {
+				clear_color = clear_color.srgb_to_linear();
+			} else if (is_reflection_probe) {
 				// A probe's faces hold linear light (radiance_inc.glsl).
 				clear_color = clear_color.srgb_to_linear();
 				if (config->radiance.encoded) {
@@ -4022,7 +4018,9 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			glActiveTexture(GL_TEXTURE0);
 			glBindTexture(target, rt->color);
 
-			if (apply_canvas_bg_exposure) {
+			if (linear_scene) {
+				copy_effects->copy_with_exposure(apply_canvas_bg_exposure ? tonemap_ubo.exposure : 1.0f, 1.0f, true);
+			} else if (apply_canvas_bg_exposure) {
 				copy_effects->copy_with_exposure(tonemap_ubo.exposure, render_data.luminance_multiplier);
 			} else {
 				copy_effects->copy_screen(render_data.luminance_multiplier);
@@ -4087,7 +4085,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			Transform3D transform = render_data.cam_transform;
 			Projection projection = render_data.cam_projection;
 
-			_draw_sky(render_data.environment, projection, transform, sky_energy_multiplier, render_data.luminance_multiplier, p_camera_data->view_count > 1, flip_y, apply_environment_effects_in_post, is_reflection_probe, rb, 0, !sky_passes_drawn);
+			_draw_sky(render_data.environment, projection, transform, sky_energy_multiplier, render_data.luminance_multiplier, p_camera_data->view_count > 1, flip_y, apply_environment_effects_in_post, is_reflection_probe, linear_scene, rb, 0, !sky_passes_drawn);
 		}
 
 		if (scene_state.used_screen_texture || scene_state.used_depth_texture) {
@@ -4126,7 +4124,8 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 					scene_state.enable_gl_blend(false);
 					scene_state.set_gl_cull_mode(RSE::CULL_MODE_DISABLED);
 					const bool one_eye = rb->emulate_multiview;
-					rb->generate_backbuffer_mipmaps(one_eye ? eye : 0, one_eye ? 1 : rb->get_view_count(), render_data.luminance_multiplier);
+					// A value scale of 0: the frame is linear.
+					rb->generate_backbuffer_mipmaps(one_eye ? eye : 0, one_eye ? 1 : rb->get_view_count(), linear_scene ? 0.0f : render_data.luminance_multiplier);
 					scene_state.enable_gl_depth_test(true);
 					glViewport(0, 0, size.x, size.y);
 				}
@@ -4205,6 +4204,7 @@ void RasterizerSceneGLES3::_render_light_shafts(const RenderDataGLES3 *p_render_
 		params.depth = p_depth;
 		params.color_size = internal_size;
 		params.luminance_multiplier = p_render_data->luminance_multiplier;
+		params.source_linear = rb->is_scene_linear();
 		params.settings = settings;
 		// The 3D image is stored upside down unless the render target's color is overridden (see render_scene()).
 		GLES3::RenderTarget *rt = GLES3::TextureStorage::get_singleton()->get_render_target(rb->get_render_target());
@@ -4419,6 +4419,9 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 	if (p_render_data->render_buffers->is_source_finished()) {
 		bcs_spec_constants |= PostShaderGLES3::SOURCE_FINISHED;
 	}
+	if (rb->is_scene_linear()) {
+		bcs_spec_constants |= PostShaderGLES3::SOURCE_LINEAR;
+	}
 
 	// The Environment's color grading, before the color correction LUT (render_scene() forced this pass for it).
 	if (p_render_data->environment.is_valid() && get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED) {
@@ -4525,6 +4528,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 				glow_buffers = rb->get_glow_buffers();
 
 				glow->set_luminance_multiplier(p_render_data->luminance_multiplier);
+				glow->set_source_linear(rb->is_scene_linear());
 
 				glow->set_intensity(glow_intensity);
 				glow->set_glow_bloom(glow_bloom);
@@ -4603,6 +4607,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 				glow_buffers = rb->get_glow_buffers();
 
 				glow->set_luminance_multiplier(p_render_data->luminance_multiplier);
+				glow->set_source_linear(rb->is_scene_linear());
 
 				glow->set_intensity(glow_intensity);
 				glow->set_glow_bloom(glow_bloom);
@@ -4946,12 +4951,13 @@ void RasterizerSceneGLES3::_plan_base_pass_shadows(const GeometryInstanceGLES3 *
 	}
 
 	// A positional shadow map is a texture of its own, so each needs a texture unit that neither the material nor the rest
-	// of the program samples. Units are counted down from the last one, where the renderer keeps its own textures.
+	// of the program samples. Units are counted down from the
+	// end where the renderer keeps its own textures (Config::renderer_texture_unit_end), above the materials' units.
 	int material_units = 0;
 	for (const ShaderCompiler::GeneratedCode::Texture &texture : p_shader->texture_uniforms) {
 		material_units += MAX(1, texture.array_size);
 	}
-	const int last = config->max_texture_image_units;
+	const int last = config->renderer_texture_unit_end;
 	// Offsets from the end of the units. 1 and 2 are the global uniforms and the radiance map, 6 and 7 the screen and depth.
 	uint64_t used = (1 << 1) | (1 << 2);
 	if (p_shader->uses_screen_texture || p_shader->uses_depth_texture) {
@@ -4981,6 +4987,18 @@ void RasterizerSceneGLES3::_plan_base_pass_shadows(const GeometryInstanceGLES3 *
 		used |= 1 << 12;
 	}
 
+	// A stage also has a limit on how many textures it samples: the shadow maps get what this object's program leaves of
+	// it. (`used` above holds more: units other programs, which may stand in for this one, keep to themselves.)
+	int units_left = config->texture_sample_budget - p_shader->sampled_units;
+	const Sky *sky = p_render_data->environment.is_valid() ? sky_owner.get_or_null(environment_get_sky(p_render_data->environment)) : nullptr;
+	units_left -= sky && sky->radiance != 0 ? 1 : 0;
+	units_left -= scene_state.color_pass_specialization & SceneShaderGLES3::USE_SSAO ? 1 : 0;
+	units_left -= inst->uses_lightmap ? 2 : 0;
+	units_left -= MIN(int(inst->reflection_probe_rid_cache.size()), 2);
+	units_left -= inst->area_light_gl_cache.is_empty() ? 0 : 2;
+	units_left -= inst->decals_count > 0 || scene_state.using_light_projectors ? 1 : 0;
+	units_left -= p_render_data->directional_shadow_count > 0 ? 1 : 0;
+
 	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
 	for (int32_t i = 0; i < p_light_passes && r_plan.omni_count + r_plan.spot_count < BasePassShadows::MAX_LIGHTS; i++) {
 		const GeometryInstanceGLES3::LightPass &light = inst->light_passes[i];
@@ -4995,7 +5013,7 @@ void RasterizerSceneGLES3::_plan_base_pass_shadows(const GeometryInstanceGLES3 *
 		for (int candidate : order) {
 			const bool taken = used & (uint64_t(1) << candidate);
 			const bool bound_2d = candidate == 6 || candidate == 7 || (candidate >= 10 && candidate <= 12);
-			if (!taken && candidate <= last && last - candidate >= material_units && (light.is_omni || !bound_2d)) {
+			if (!taken && units_left > 0 && candidate <= last && last - candidate >= material_units && (light.is_omni || !bound_2d)) {
 				offset = candidate;
 				break;
 			}
@@ -5004,6 +5022,7 @@ void RasterizerSceneGLES3::_plan_base_pass_shadows(const GeometryInstanceGLES3 *
 			break; // Out of units: this light and the ones after it keep a pass each.
 		}
 		used |= uint64_t(1) << offset;
+		units_left--;
 		if (light.is_omni) {
 			r_plan.omni_units[r_plan.omni_count] = last - offset;
 			r_plan.omni[r_plan.omni_count++] = i;
@@ -5321,8 +5340,6 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 	SceneShaderGLES3::ShaderVariant shader_variant = SceneShaderGLES3::MODE_COLOR; // Assigned to silence wrong -Wmaybe-initialized
 	uint64_t prev_spec_constants = 0;
 	GLint object_data_location = -1;
-	// Units the bound material's textures take, when they reach the renderer's own (16 unit devices), else 0.
-	int reaching_units = 0;
 	RID sent_probes[2]; // The probes the bound program and the two probe texture units hold.
 	bool white_ssao_bound = false;
 	Vector3i sent_probe_slots = Vector3i(-1, -1, -1); // The places the bound program holds, with more than two probes.
@@ -5379,7 +5396,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				// The filter is the texture's own state and these two are used nowhere else: set it once.
 				const RID luts[2] = { ltc.lut1_texture, ltc.lut2_texture };
 				for (int i = 0; i < 2; i++) {
-					glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 10 - i);
+					glActiveTexture(GL_TEXTURE0 + config->renderer_texture_unit_end - 10 - i);
 					glBindTexture(GL_TEXTURE_2D, GLES3::TextureStorage::get_singleton()->texture_get_texid(luts[i]));
 					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -5765,20 +5782,11 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 			}
 
 			if (prev_material_data != material_data) {
-				if (reaching_units) {
-					// The last material took some of the renderer's units.
-					_restore_pass_textures(reaching_units);
-					sent_probes[0] = RID();
-					sent_probes[1] = RID();
-					sent_probe_slots = Vector3i(-1, -1, -1);
-					white_ssao_bound = false;
-				}
 				material_data->bind_uniforms();
 				prev_material_data = material_data;
-				reaching_units = shader->texture_units > config->max_texture_image_units - 12 ? shader->texture_units : 0;
 				if constexpr (p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
 					if (shader->uses_screen_texture) {
-						GLSamplers::set(config->max_texture_image_units - 6, GLES3::Texture::gl_get_sampler(shader->screen_texture_filter, shader->screen_texture_repeat, scene_state.screen_texture_has_mipmaps));
+						GLSamplers::set(config->renderer_texture_unit_end - 6, GLES3::Texture::gl_get_sampler(shader->screen_texture_filter, shader->screen_texture_repeat, scene_state.screen_texture_has_mipmaps));
 					}
 				}
 			}
@@ -5836,7 +5844,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 					const bool stand_in = !(base_spec_constants & SceneShaderGLES3::USE_SSAO);
 					if (stand_in && !white_ssao_bound) {
 						GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
-						glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 7);
+						glActiveTexture(GL_TEXTURE0 + config->renderer_texture_unit_end - 7);
 						glBindTexture(GL_TEXTURE_2D, texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_WHITE))->tex_id);
 						white_ssao_bound = true;
 					}
@@ -5852,7 +5860,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::DIRECTIONAL_SHADOW_INDEX, shadow_id, shader->version, instance_variant, spec_constants);
 
 					GLuint tex = GLES3::LightStorage::get_singleton()->directional_shadow_get_texture();
-					glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 3);
+					glActiveTexture(GL_TEXTURE0 + config->renderer_texture_unit_end - 3);
 					glBindTexture(GL_TEXTURE_2D, tex);
 
 					if (inst->uses_lightmap) {
@@ -5881,7 +5889,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 							tex = GLES3::TextureStorage::get_singleton()->texture_get_texid(GLES3::TextureStorage::get_singleton()->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_2D_ARRAY_WHITE));
 						}
 
-						glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 5);
+						glActiveTexture(GL_TEXTURE0 + config->renderer_texture_unit_end - 5);
 						glBindTexture(GL_TEXTURE_2D_ARRAY, tex);
 					}
 				};
@@ -5918,7 +5926,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 							material_storage->shaders.scene_shader.version_set_uniform(uniform_name, uint32_t(light_id), shader->version, instance_variant, spec_constants);
 							material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::POSITIONAL_SHADOW_INDEX, uint32_t(shadow_id), shader->version, instance_variant, spec_constants);
 
-							glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 3);
+							glActiveTexture(GL_TEXTURE0 + config->renderer_texture_unit_end - 3);
 							RID light_instance_rid = inst->light_passes[item].light_instance_rid;
 
 							GLuint tex = GLES3::LightStorage::get_singleton()->light_instance_get_shadow_texture(light_instance_rid, p_render_data->shadow_atlas);
@@ -5940,7 +5948,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 						GLES3::Lightmap *lm = GLES3::LightStorage::get_singleton()->get_lightmap(li->lightmap);
 
 						GLuint tex = GLES3::TextureStorage::get_singleton()->texture_get_texid(lm->light_texture);
-						glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 4);
+						glActiveTexture(GL_TEXTURE0 + config->renderer_texture_unit_end - 4);
 						glBindTexture(GL_TEXTURE_2D_ARRAY, tex);
 
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::LIGHTMAP_SLICE, inst->lightmap_slice_index, shader->version, instance_variant, spec_constants);
@@ -6005,7 +6013,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 						if (slots != sent_probe_slots) {
 							sent_probe_slots = slots;
 							glUniform3ui(material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::REFPROBE_SLOTS, shader->version, instance_variant, spec_constants), packed[0], packed[1], count);
-							glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 8);
+							glActiveTexture(GL_TEXTURE0 + config->renderer_texture_unit_end - 8);
 							glBindTexture(GL_TEXTURE_2D_ARRAY, GLES3::LightStorage::get_singleton()->reflection_atlas_get_array(p_render_data->reflection_atlas));
 						}
 					}
@@ -6028,7 +6036,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_LOCAL_MATRIX, light_storage->reflection_probe_instance_get_view_matrix(inst->reflection_probe_rid_cache[0], scene_state.view_stamp, p_render_data->inv_cam_transform), shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE1_BLEND_DISTANCE, probe->blend_distance, shader->version, instance_variant, spec_constants);
 
-						glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 8);
+						glActiveTexture(GL_TEXTURE0 + config->renderer_texture_unit_end - 8);
 						glBindTexture(GL_TEXTURE_CUBE_MAP, light_storage->reflection_probe_instance_get_texture(inst->reflection_probe_rid_cache[0]));
 					}
 
@@ -6046,7 +6054,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_LOCAL_MATRIX, light_storage->reflection_probe_instance_get_view_matrix(inst->reflection_probe_rid_cache[1], scene_state.view_stamp, p_render_data->inv_cam_transform), shader->version, instance_variant, spec_constants);
 						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE2_BLEND_DISTANCE, probe->blend_distance, shader->version, instance_variant, spec_constants);
 
-						glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 9);
+						glActiveTexture(GL_TEXTURE0 + config->renderer_texture_unit_end - 9);
 						glBindTexture(GL_TEXTURE_CUBE_MAP, light_storage->reflection_probe_instance_get_texture(inst->reflection_probe_rid_cache[1]));
 					}
 				}
@@ -6076,7 +6084,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 						GLES3::Texture *tex = texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_WHITE));
 						decal_atlas = tex->tex_id;
 					}
-					glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 12);
+					glActiveTexture(GL_TEXTURE0 + config->renderer_texture_unit_end - 12);
 					glBindTexture(GL_TEXTURE_2D, decal_atlas);
 					texture_storage->decal_atlas_set_filter(scene_state.atlas_filter);
 
@@ -6163,11 +6171,6 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				}
 			}
 
-			if (reaching_units) {
-				// What this surface bound above may have gone over the material's textures. Its shader reads none of it.
-				material_data->bind_uniforms();
-			}
-
 			if (inst->instance_count > 0) {
 				// Using MultiMesh or Particles.
 				if (!instance_buffers_ready) {
@@ -6233,10 +6236,6 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 	if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
 		scene_state.enable_gl_alpha_to_coverage(false);
-	}
-
-	if (reaching_units) {
-		_restore_pass_textures(reaching_units);
 	}
 
 	// Make the actual redraw request

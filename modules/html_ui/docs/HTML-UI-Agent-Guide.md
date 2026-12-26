@@ -637,7 +637,7 @@ a player typed first, or build the line with `create_element()` and `text_conten
   clip and the opacity, transform and filter around it. See Recipes.
 - Device and state: `:-godot-device(gamepad)` as an ancestor (`:-godot-device(touch) .hint`), `:-godot-gamepad` on the focused element,
   `:-godot-inert`, `:-godot-drop-target`, `:-godot-dragging`, `@media (input: gamepad)`.
-- Focus ring: a keyboard- or pad-focused element gets the user agent's `:focus-visible { outline: 2px solid ... }`. `outline: none` (or `0`) removes it, as in a
+- Focus ring: a keyboard- or pad-focused element gets the user agent's `:focus-visible { outline: 2px solid ... }`. `outline: none` (or `0`) removes it, as in a An outline, the ring included, is cut off by an ancestor with `overflow` other than `visible`, as in a browser: give a control at the edge of such a box room, or draw the ring inside it (`outline-offset: -2px`).
   browser, and nothing else draws one, so give the element another focus look (a border, a background) when you do. Hiding the ring does not stop focus moving; it
   stops a keyboard or pad player seeing where it is, so keep some focus look. The UI kit's rings are a `box-shadow` that a game restyles or hides from its own sheet
   (tokens `--ui-focus-ring`, `--ui-focus-ring-inset`, `--ui-focus-ring-danger`, `--dlg-focus-ring`, plain rules of the same weight, an outline over the top): `kits/game_ui/ui_kit/README.md`, "Focus rings".
