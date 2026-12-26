@@ -662,6 +662,78 @@ TEST_CASE("[Modules][GDScript][SafeMode] A revoked grant, or a freed object, lea
 	}
 }
 
+TEST_CASE("[Modules][GDScript][SafeMode] A granted method is looked at on every call from one place") {
+	const Ref<GDScript> first_script = _plain_script("extends RefCounted\nfunc ping():\n\treturn \"first\"\nfunc _secret():\n\treturn \"secret\"\n");
+	const Ref<GDScript> second_script = _plain_script("extends RefCounted\nfunc other():\n\treturn \"second\"\n");
+	const Ref<GDScript> changed_script = _plain_script("extends RefCounted\nfunc added():\n\treturn \"added\"\nfunc _secret():\n\treturn \"secret\"\n");
+	Ref<RefCounted> first;
+	first.instantiate();
+	first->set_script(first_script);
+	Ref<RefCounted> second;
+	second.instantiate();
+	second->set_script(second_script);
+
+	GrantedRun run(
+			"extends RefCounted\n"
+			"var api\n"
+			"func ping(o):\n\treturn o.ping()\n"
+			"func added(o):\n\treturn o.added()\n"
+			"func secret(o):\n\treturn o._secret()\n",
+			first.ptr());
+	REQUIRE(run.grants->grant("second", second.ptr()) == OK);
+	const Variant stand_in = run.grants->get_proxy("api");
+	const Variant second_stand_in = run.grants->get_proxy("second");
+	const Ref<GDScriptSafeProxy> proxy = run.grants->get_proxy("api");
+
+	CHECK(run.call("ping", stand_in) == "first");
+	// What one object was allowed says nothing of another at the same place.
+	CHECK(run.call("ping", second_stand_in).get_type() == Variant::NIL);
+	CHECK_FALSE(run.grants->get_proxy("second")->has_granted_method("ping"));
+	CHECK(run.call("ping", stand_in) == "first");
+	CHECK(run.call("secret", stand_in).get_type() == Variant::NIL);
+	CHECK_FALSE(proxy->has_granted_method("_secret"));
+
+	// The object's script is changed while it is granted: what it no longer declares is refused, what it gained is not.
+	const Callable taken = proxy->get("ping");
+	CHECK(taken.is_valid());
+	first->set_script(changed_script);
+	CHECK(run.call("ping", stand_in).get_type() == Variant::NIL);
+	CHECK_FALSE(proxy->has_granted_method("ping"));
+	CHECK_FALSE(taken.is_valid());
+	CHECK(run.call("added", stand_in) == "added");
+	CHECK(run.call("secret", stand_in).get_type() == Variant::NIL);
+	CHECK_FALSE(proxy->has_granted_method("_secret"));
+	first->set_script(first_script);
+	CHECK(run.call("ping", stand_in) == "first");
+
+	// Revoked: the same place, with the stand-in the script was allowed to call a moment ago.
+	run.grants->revoke("api");
+	CHECK(run.call("ping", stand_in).get_type() == Variant::NIL);
+	CHECK_FALSE(proxy->has_granted_method("ping"));
+}
+
+TEST_CASE("[Modules][GDScript][SafeMode] Arguments that are not plain values are still converted") {
+	const Ref<GDScript> script = _plain_script(
+			"extends RefCounted\n"
+			"func add(n, bytes):\n"
+			"\tbytes.append(n)\n"
+			"func is_me(n, me):\n"
+			"\treturn me == self\n");
+	Ref<RefCounted> object;
+	object.instantiate();
+	object->set_script(script);
+	// The first argument of each call is a plain value, the second is not.
+	GrantedRun run(
+			"extends RefCounted\n"
+			"var api\n"
+			"func run():\n"
+			"\tvar mine = PackedByteArray([1])\n"
+			"\tapi.add(2, mine)\n"
+			"\treturn [api.is_me(2, api), mine.size()]\n",
+			object.ptr());
+	CHECK(run.call("run") == Variant(Array{ true, 1 }));
+}
+
 TEST_CASE("[Modules][GDScript][SafeMode] A grant belongs to the scripts it was given to") {
 	LeakyApi api;
 	const String source =
