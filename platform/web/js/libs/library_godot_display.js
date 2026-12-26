@@ -453,14 +453,12 @@ const GodotDisplayScreen = {
 			let csw = '';
 			let csh = '';
 			if (isFullscreen || wantsFullWindow) {
-				// We need to match screen size.
-				width = Math.floor(window.innerWidth * scale);
-				height = Math.floor(window.innerHeight * scale);
-				if (scale < (GodotDisplayScreen.hidpi ? window.devicePixelRatio || 1 : 1)) {
-					// Under a ceiling the picture is stretched over the window; dividing back could leave a pixel uncovered.
-					csw = `${window.innerWidth}px`;
-					csh = `${window.innerHeight}px`;
-				}
+				// We need to match screen size. The canvas covers the window exactly: its CSS size is the window's, not the backing
+				// store divided by the scale, which rounds down and leaves a line of the page showing at 125% or 150%.
+				width = Math.round(window.innerWidth * scale);
+				height = Math.round(window.innerHeight * scale);
+				csw = `${window.innerWidth}px`;
+				csh = `${window.innerHeight}px`;
 			}
 			csw ||= `${Math.floor(width / scale)}px`;
 			csh ||= `${Math.floor(height / scale)}px`;

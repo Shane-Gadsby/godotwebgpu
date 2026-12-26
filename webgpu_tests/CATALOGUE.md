@@ -741,6 +741,18 @@ webgpu_tests/gl_rect_batches/run.sh <webgl template zip> <work dir> [editor]
 # (~1 min). Run after a change to the canvas renderer's mesh draws, batch splits or blend state:
 webgpu_tests/gl_item_state/run.sh <webgl template zip> <work dir> [editor]
 
+# Windows browsers (task 984): a LOCAL tier, on the PC with the Windows 11 VM only. A WebGL 2 export of the html_ui pixel pages
+# (filter, backdrop, mask, blend, gradient, text effects, 3D) in the VM's Chrome and Firefox (ANGLE on Direct3D 11, WARP): fails
+# on a main thread stall over 5 s, a lost context, a console error, a failed link, or a program that takes over 2 s to link on
+# its own. --site <folder> shows any other export instead. It fails on the shader Tuckr was published with (84 s):
+# --extra <VM folder>/evidence/tuckr-2026-12-26/programs. ~6 min plus the export. Run after a change to a Compatibility or
+# html_ui shader, and once before a release:
+webgpu_tests/windows_browsers/run.sh [--template <webgl template zip>] [fixture ...]
+
+# A canvas material whose program does not link is left off, not the item (task 983): a CanvasGroup still shows its children,
+# native OpenGL 3 on a hidden display (~20 s). Run after a change to the Compatibility canvas renderer's binds or groups:
+webgpu_tests/gl_failed_material/run.sh [editor]
+
 # Canvas groups in the Compatibility renderer (task 901): groups apart from each other (opacity, clip-only, HtmlView) share one
 # pass into the back buffer and one on the target, and clear their own area, not the screen; counts on WebGL 2 in real-GPU
 # Chrome, then identical native (OpenGL 3) pictures with and without GODOT_NO_CANVAS_GROUP_RUNS=1 (~2 min). Run after a

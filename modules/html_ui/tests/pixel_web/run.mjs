@@ -4,6 +4,7 @@
 // the Chrome shot of the same fixture.
 //
 //   xvfb-run -a -s "-screen 0 1280x720x24" node run.mjs --template <godot.web.template_release...zip> --renderer webgpu|webgl [--out <dir>] [fixture ...]
+// --export-only stops after the export (<out>/site), for a harness that shows it elsewhere (webgpu_tests/windows_browsers).
 //
 // PLAYWRIGHT_DIR=<node_modules> as for the other harnesses. EDITOR_BIN overrides the editor. Without fixture names, the list in fixtures.txt.
 
@@ -35,7 +36,9 @@ if (!["webgpu", "webgl"].includes(renderer)) {
 }
 const positional = [];
 for (let i = 0; i < argv.length; i++) {
-	if (argv[i].startsWith("--")) {
+	if (argv[i] === "--export-only") {
+		continue;
+	} else if (argv[i].startsWith("--")) {
 		i++;
 	} else {
 		positional.push(argv[i].replace(/\.html$/, ""));
@@ -56,7 +59,7 @@ fs.mkdirSync(path.join(project, "fixtures"), {recursive: true});
 for (const f of ["project.godot", "main.gd", "main.tscn"]) {
 	fs.copyFileSync(path.join(HERE, f), path.join(project, f));
 }
-for (const dir of ["art", "shaders"]) {
+for (const dir of ["art", "shaders", "fonts"]) {
 	fs.cpSync(path.join(PIXEL, dir), path.join(project, dir), {recursive: true});
 }
 for (const f of fixtures) {
@@ -107,6 +110,11 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 
+if (argv.includes("--export-only")) {
+	server.close();
+	console.log("exported to " + work);
+	process.exit(0);
+}
 const pw = createRequire(path.join(findPlaywright(), "x.js"))("playwright");
 const browser = await launchChrome({mode: "real", headless: false, webglOnGpu: renderer === "webgl", pw});
 const page = await browser.newPage({viewport: {width: 400, height: 300}, deviceScaleFactor: 1});

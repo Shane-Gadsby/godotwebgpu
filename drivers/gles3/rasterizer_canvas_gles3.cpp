@@ -855,6 +855,13 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 
 		RID material = ci->material_owner == nullptr ? ci->material : ci->material_owner->material;
 		if (ci->use_canvas_group) {
+			if (material.is_valid()) {
+				// A material whose program did not link shows the group without it: the group's own shader, as if it had none.
+				const GLES3::CanvasMaterialData *group_data = static_cast<GLES3::CanvasMaterialData *>(material_storage->material_get_data(material, RSE::SHADER_CANVAS_ITEM));
+				if (group_data && group_data->shader_data->link_failed) {
+					material = RID();
+				}
+			}
 			if (ci->canvas_group->mode == RSE::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
 				material = default_clip_children_material;
 			} else {
@@ -874,6 +881,9 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 			GLES3::CanvasMaterialData *material_data = nullptr;
 			if (material.is_valid()) {
 				material_data = static_cast<GLES3::CanvasMaterialData *>(material_storage->material_get_data(material, RSE::SHADER_CANVAS_ITEM));
+			}
+			if (material_data && material_data->shader_data->link_failed) {
+				material_data = nullptr; // Drawn without the material.
 			}
 			shader_data_cache = nullptr;
 			if (material_data) {
@@ -990,6 +1000,12 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 		};
 		bool success = material_storage->shaders.canvas_shader.version_bind_or_hold(shader_version, variant, specialization, &fallback);
 		if (!success) {
+			// Not one still compiling but one that will never link: from the next frame its items are drawn without the material,
+			// rather than not at all.
+			if (material_data && shader_version == material_data->shader_data->version && material_storage->shaders.canvas_shader.version_has_failed(shader_version, variant, specialization)) {
+				material_data->shader_data->link_failed = true;
+				RenderingServerDefault::redraw_request();
+			}
 			continue;
 		}
 
