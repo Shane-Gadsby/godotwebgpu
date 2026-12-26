@@ -342,6 +342,7 @@ void HtmlView::_sync_theme_variables() {
 		}
 		StyleSheetEntry e;
 		e.sheet = &theme_variables_sheet->get_data();
+		e.owner = theme_variables_sheet->get_data_owner();
 		e.origin = ORIGIN_USER_AGENT;
 		e.order = -1;
 		sheet_entries.push_back(e);
@@ -355,6 +356,7 @@ void HtmlView::_sync_theme_variables() {
 		}
 		StyleSheetEntry e;
 		e.sheet = &style_overrides_sheet->get_data();
+		e.owner = style_overrides_sheet->get_data_owner();
 		e.origin = ORIGIN_AUTHOR;
 		e.order = 1 << 30;
 		sheet_entries.push_back(e);

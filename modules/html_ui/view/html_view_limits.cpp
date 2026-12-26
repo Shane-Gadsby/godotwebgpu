@@ -454,6 +454,7 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 	}
 	StyleSheetEntry e;
 	e.sheet = &sheet_data;
+	e.owner = p_sheet->get_data_owner();
 	e.origin = ORIGIN_AUTHOR;
 	e.order = r_order++;
 	e.in_layer = p_in_layer;
