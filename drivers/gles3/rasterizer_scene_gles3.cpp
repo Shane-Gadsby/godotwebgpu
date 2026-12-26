@@ -2278,10 +2278,9 @@ void RasterizerSceneGLES3::_setup_environment(const RenderDataGLES3 *p_render_da
 		scene_state.data.emissive_exposure_normalization = RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
 		scene_state.data.IBL_exposure_normalization = 1.0;
 		if (is_environment(p_render_data->environment)) {
-			RID sky_rid = environment_get_sky(p_render_data->environment);
-			if (sky_rid.is_valid()) {
-				float current_exposure = RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes) * environment_get_bg_intensity(p_render_data->environment);
-				scene_state.data.IBL_exposure_normalization = current_exposure / MAX(0.001, sky_get_baked_exposure(sky_rid));
+			if (environment_get_sky(p_render_data->environment).is_valid()) {
+				// As Forward+ and Mobile do it: over the energy, intensity and exposure the sky was drawn with.
+				scene_state.data.IBL_exposure_normalization = scene_state.data.emissive_exposure_normalization * environment_get_bg_intensity(p_render_data->environment);
 			}
 		}
 	} else if (scene_state.data.emissive_exposure_normalization > 0.0) {

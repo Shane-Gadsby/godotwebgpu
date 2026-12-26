@@ -112,9 +112,6 @@ func shot(name: String) -> void:
 func judge(name: String, image: Image) -> void:
 	var expected := Image.load_from_file(reference.path_join(name + ".png"))
 	for point: String in POINTS:
-		# With exposure above 1 the screen texture holds the exposed color here and not in Forward+ (not this test's).
-		if name == "post_aces" and point == "screen_dim":
-			continue
 		var at := Vector2i(Vector2(320, 180) + POINTS[point] * Vector2(40, -40))
 		var a := expected.get_pixelv(at)
 		var b := image.get_pixelv(at)
