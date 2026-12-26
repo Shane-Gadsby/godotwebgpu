@@ -278,7 +278,11 @@ TEST_CASE("[HtmlUI][Messages] a handler that names no method, and one the engine
 	view->get_element_by_id("lis")->add_event_listener("click", Callable(view, "two"));
 	view->get_element_by_id("lis")->click();
 	const String listener = messages.find("listener of 'click' on button#lis");
+#ifdef TOOLS_ENABLED
 	CHECK(listener.begins_with("HtmlView: res://messages_handlers.gd:4:"));
+#else
+	CHECK(listener.begins_with("HtmlView: res://messages_handlers.gd: ")); // GDScript keeps method lines in editor builds only
+#endif
 	CHECK(listener.contains("calling two failed"));
 	CHECK(listener.contains("the HtmlEvent as its one argument, or none"));
 	memdelete(view);
@@ -296,6 +300,8 @@ static Ref<GDScript> make_script(const String &p_source, const String &p_path) {
 }
 
 // Task 637: a handler no receiver has is told when the page is loaded, not when the first player clicks it.
+// The load check is for authors, so it is only in debug builds (editor runs and debug exports): a release build says nothing until the
+// handler runs. The tests below expect each build's own behaviour.
 TEST_CASE("[HtmlUI][Messages][HandlerCheck] a misspelt on:click method is told at load, with the nearest name, once") {
 	ScriptingOn scripting;
 	Messages messages;
@@ -307,6 +313,7 @@ TEST_CASE("[HtmlUI][Messages][HandlerCheck] a misspelt on:click method is told a
 	CHECK(messages.count("no such method") == 0); // (nothing is told before the page has been through an update)
 	view->update_now();
 	view->update_now();
+#ifdef DEBUG_ENABLED
 	CHECK(messages.count("no such method 'buy_item'") == 0);
 	REQUIRE(messages.count("no such method 'buy_itme'") == 1);
 	const String typo = messages.find("no such method 'buy_itme'");
@@ -330,6 +337,13 @@ TEST_CASE("[HtmlUI][Messages][HandlerCheck] a misspelt on:click method is told a
 	view->load_html_string("<body>\n<button on:click='buy_itme'>b</button>\n</body>", "res://messages_check.html");
 	view->update_now();
 	CHECK(messages.count("no such method 'buy_itme'") == 2);
+#else
+	CHECK(messages.count("no such method") == 0); // nothing is looked at when the page loads
+	view->get_element_by_id("typo")->click();
+	view->get_element_by_id("typo")->click();
+	CHECK(messages.count("no such method 'buy_itme'") == 1); // the first click tells it, once
+	CHECK(messages.count("no such method") == 1);
+#endif
 	memdelete(view);
 	script.unref();
 }
@@ -339,7 +353,7 @@ TEST_CASE("[HtmlUI][Messages][HandlerCheck] a receiver that comes later is not a
 	Messages messages;
 	Ref<GDScript> model_script = make_script("extends RefCounted\nvar gold := 5\nfunc go():\n\tpass\n", "res://messages_check_model.gd");
 	// A plain view has no script, no scene owner and no model: nothing the handler could be on is known, so nothing is told.
-	HtmlView *view = make_view("<body>\n<button on:click='go'>a</button>\n<button on:click='gone'>b</button>\n</body>", "res://messages_check_later.html");
+	HtmlView *view = make_view("<body>\n<button on:click='go'>a</button>\n<button id='gone' on:click='gone'>b</button>\n</body>", "res://messages_check_later.html");
 	CHECK(messages.count("no such method") == 0);
 	CHECK_FALSE(view->has_rare_state());
 	// The model is set from script: `go` is on it. `gone` is on nothing, and now that there is a receiver it is told.
@@ -349,12 +363,18 @@ TEST_CASE("[HtmlUI][Messages][HandlerCheck] a receiver that comes later is not a
 	view->set_model(model);
 	view->update_now();
 	CHECK(messages.count("no such method 'go'") == 0);
+#ifdef DEBUG_ENABLED
 	REQUIRE(messages.count("no such method 'gone'") == 1);
 	CHECK(messages.find("no such method 'gone'").begins_with("HtmlView: res://messages_check_later.html:3:"));
 	// The model set again tells nothing twice.
 	view->set_model(model);
 	view->update_now();
 	CHECK(messages.count("no such method 'gone'") == 1);
+#else
+	CHECK(messages.count("no such method 'gone'") == 0); // no load check in a release build
+	view->get_element_by_id("gone")->click();
+	CHECK(messages.count("no such method 'gone'") == 1);
+#endif
 	memdelete(view);
 	model.unref();
 	model_script.unref();
