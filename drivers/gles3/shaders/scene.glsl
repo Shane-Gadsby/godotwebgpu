@@ -63,6 +63,8 @@ USE_SSAO = false
 // rolling shutter.
 USE_LIGHT_PROJECTOR = false
 USE_LIGHT_EXTRAS = false
+// A source_color texture bound is an HDR 2D viewport, which holds linear light.
+USE_LINEAR_TEXTURES = false
 
 
 #[vertex]
@@ -655,6 +657,7 @@ out highp vec4 prev_clip_position;
 #include "srgb_inc.glsl"
 #endif
 #include "screen_texture_inc.glsl"
+#include "linear_texture_inc.glsl"
 
 #GLOBALS
 
@@ -1936,6 +1939,7 @@ layout(location = 0) out vec4 motion_vectors;
 // The fragment stage has TonemapData.
 #define SCREEN_TEXTURE_UNEXPOSE
 #include "screen_texture_inc.glsl"
+#include "linear_texture_inc.glsl"
 
 #GLOBALS
 

@@ -822,6 +822,12 @@ webgpu_tests/gl_failed_material/run.sh [editor]
 # change to the canvas renderer's groups, back buffer or item loop:
 webgpu_tests/gl_canvas_groups/run.sh <webgl template zip> <work dir> [editor]
 
+# HDR 2D blended in linear light in the Compatibility renderer (task 920): sprites, blend modes, polygons, a CanvasGroup, a 2D
+# light, shader colours, screen reads, 3D with a 2D background, glow of bright 2D and HDR viewports on 3D, cell by cell against
+# Forward+ on OpenGL 3 and, with TEMPLATE naming a WebGL 2 template, in real-GPU Chrome (~1 min). After a change to the GLES3
+# canvas colours, render target formats, the blit to the screen or how 3D and 2D share a render target:
+webgpu_tests/gl_hdr_2d/run.sh [editor] [work dir]
+
 # CPU work per 2D canvas command in the Compatibility renderer (task 904): textures looked up once a batch, lights tested near
 # each item, a material and the three map units bound once, counted from the renderer's `--verbose` line, and the same picture
 # with a texture change at every command; native editor on a hidden display (~20 s). Run after a change to the canvas renderer's

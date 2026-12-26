@@ -121,6 +121,16 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		WARN_PRINT("2D global illumination (rendering/2d/gi/enabled, LightingEnvironment2D.gi_enabled) is not supported by the Compatibility renderer and does nothing.");
 	}
 
+	// HDR 2D blends in linear light, as in the RenderingDevice renderers: colors and sRGB textures are decoded on the way in,
+	// and the blit encodes. A target 3D drew into holds encoded colour, converted before 2D goes over it (a clear replaces it).
+	state.linear_colors = false;
+	if (GLES3::RenderTarget *rt = texture_storage->get_render_target(p_to_render_target)) {
+		state.linear_colors = rt->linear_capable;
+		if (rt->linear_capable && !rt->clear_requested && p_item_list) {
+			texture_storage->render_target_set_color_linear(p_to_render_target, true);
+		}
+	}
+
 	// Clear out any state that may have been left from the 3D pass.
 	reset_canvas();
 
@@ -369,10 +379,11 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		normal_transform.columns[2] = Vector2();
 		_update_transform_2d_to_mat4(normal_transform, state_buffer.canvas_normal_transform);
 
-		state_buffer.canvas_modulate[0] = p_modulate.r;
-		state_buffer.canvas_modulate[1] = p_modulate.g;
-		state_buffer.canvas_modulate[2] = p_modulate.b;
-		state_buffer.canvas_modulate[3] = p_modulate.a;
+		const Color modulate = _canvas_color(p_modulate);
+		state_buffer.canvas_modulate[0] = modulate.r;
+		state_buffer.canvas_modulate[1] = modulate.g;
+		state_buffer.canvas_modulate[2] = modulate.b;
+		state_buffer.canvas_modulate[3] = modulate.a;
 
 		Size2 render_target_size = texture_storage->render_target_get_size(p_to_render_target);
 		state_buffer.screen_pixel_size[0] = 1.0 / render_target_size.x;
@@ -949,6 +960,9 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 	const GLES3::CanvasMaterialData *bound_material = nullptr;
 
 	uint64_t base_specialization = GLES3::Config::get_singleton()->shadow_atlas_2d_float ? 0 : (uint64_t)CanvasShaderGLES3::USE_RGBA_SHADOWS;
+	if (state.linear_colors) {
+		base_specialization |= (uint64_t)CanvasShaderGLES3::USE_LINEAR_COLORS;
+	}
 	if (is_ambient_occlusion_active()) {
 		base_specialization |= (uint64_t)CanvasShaderGLES3::USE_AMBIENT_OCCLUSION; // LightingEnvironment2D (board task 543)
 	}
@@ -983,6 +997,9 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 				// Bind uniform buffer and textures
 				if (material_data != bound_material) {
 					material_data->bind_uniforms();
+					if (state.linear_colors) {
+						material_data->bind_linear_colors();
+					}
 					bound_material = material_data;
 					state.stats.material_binds++;
 				}
@@ -998,7 +1015,7 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 
 		// A program that is still compiling: a finished one for the same vertex format and no more features stands in.
 		const ShaderGLES3::Fallback fallback = {
-			CanvasShaderGLES3::USE_NINEPATCH | CanvasShaderGLES3::USE_PRIMITIVE | CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_INSTANCING | CanvasShaderGLES3::USE_RGBA_SHADOWS | CanvasShaderGLES3::USE_INSTANCE_TEXTURE,
+			CanvasShaderGLES3::USE_NINEPATCH | CanvasShaderGLES3::USE_PRIMITIVE | CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_INSTANCING | CanvasShaderGLES3::USE_RGBA_SHADOWS | CanvasShaderGLES3::USE_INSTANCE_TEXTURE | CanvasShaderGLES3::USE_LINEAR_COLORS,
 			CanvasShaderGLES3::USE_AMBIENT_OCCLUSION | CanvasShaderGLES3::USE_CONTACT_SHADOWS | CanvasShaderGLES3::USE_TILED_LIGHTS,
 			CanvasShaderGLES3::DISABLE_LIGHTING,
 		};
@@ -1017,6 +1034,10 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 		material_storage->shaders.canvas_shader.version_set_uniform(CanvasShaderGLES3::BATCH_FLAGS, state.canvas_instance_batches[i].flags, shader_version, variant, specialization);
 		material_storage->shaders.canvas_shader.version_set_uniform(CanvasShaderGLES3::SPECULAR_SHININESS_IN, state.canvas_instance_batches[i].specular_shininess, shader_version, variant, specialization);
 		material_storage->shaders.canvas_shader.version_set_uniform(CanvasShaderGLES3::EMISSION_ENERGY_IN, state.canvas_instance_batches[i].emission_energy, shader_version, variant, specialization);
+		if (state.linear_colors) {
+			const uint32_t source_color_mask = material_data && shader_version == material_data->shader_data->version ? material_data->source_color_mask : 0;
+			material_storage->shaders.canvas_shader.version_set_uniform(CanvasShaderGLES3::SOURCE_COLOR_MASK, source_color_mask, shader_version, variant, specialization);
+		}
 
 		GLES3::CanvasShaderData::BlendMode blend_mode = state.canvas_instance_batches[i].blend_mode;
 		Color blend_color = state.canvas_instance_batches[i].blend_color;
@@ -1250,7 +1271,7 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 			const Item::CommandRect *rect = static_cast<const Item::CommandRect *>(c);
 			if (rect->flags & CANVAS_RECT_LCD) {
 				blend_mode = GLES3::CanvasShaderData::BLEND_MODE_LCD;
-				blend_color = rect->modulate * base_color;
+				blend_color = _canvas_color(rect->modulate * base_color);
 			}
 
 			if (rect->flags & CANVAS_RECT_TILE) {
@@ -1340,10 +1361,11 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 					state.instance_data_array[r_index].flags |= INSTANCE_FLAGS_USE_LCD;
 				}
 
-				state.instance_data_array[r_index].modulation[0] = rect->modulate.r * base_color.r;
-				state.instance_data_array[r_index].modulation[1] = rect->modulate.g * base_color.g;
-				state.instance_data_array[r_index].modulation[2] = rect->modulate.b * base_color.b;
-				state.instance_data_array[r_index].modulation[3] = rect->modulate.a * base_color.a;
+				const Color modulated = _canvas_color(rect->modulate * base_color);
+				state.instance_data_array[r_index].modulation[0] = modulated.r;
+				state.instance_data_array[r_index].modulation[1] = modulated.g;
+				state.instance_data_array[r_index].modulation[2] = modulated.b;
+				state.instance_data_array[r_index].modulation[3] = modulated.a;
 
 				state.instance_data_array[r_index].src_rect[0] = src_rect.position.x;
 				state.instance_data_array[r_index].src_rect[1] = src_rect.position.y;
@@ -1392,10 +1414,11 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 					}
 				}
 
-				state.instance_data_array[r_index].modulation[0] = np->color.r * base_color.r;
-				state.instance_data_array[r_index].modulation[1] = np->color.g * base_color.g;
-				state.instance_data_array[r_index].modulation[2] = np->color.b * base_color.b;
-				state.instance_data_array[r_index].modulation[3] = np->color.a * base_color.a;
+				const Color modulated = _canvas_color(np->color * base_color);
+				state.instance_data_array[r_index].modulation[0] = modulated.r;
+				state.instance_data_array[r_index].modulation[1] = modulated.g;
+				state.instance_data_array[r_index].modulation[2] = modulated.b;
+				state.instance_data_array[r_index].modulation[3] = modulated.a;
 
 				state.instance_data_array[r_index].src_rect[0] = src_rect.position.x;
 				state.instance_data_array[r_index].src_rect[1] = src_rect.position.y;
@@ -1456,10 +1479,11 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 
 				_prepare_canvas_texture(polygon->texture, state.canvas_instance_batches[state.current_batch_index].filter, state.canvas_instance_batches[state.current_batch_index].repeat, r_index, texpixel_size);
 
-				state.instance_data_array[r_index].modulation[0] = base_color.r;
-				state.instance_data_array[r_index].modulation[1] = base_color.g;
-				state.instance_data_array[r_index].modulation[2] = base_color.b;
-				state.instance_data_array[r_index].modulation[3] = base_color.a;
+				const Color modulated = _canvas_color(base_color);
+				state.instance_data_array[r_index].modulation[0] = modulated.r;
+				state.instance_data_array[r_index].modulation[1] = modulated.g;
+				state.instance_data_array[r_index].modulation[2] = modulated.b;
+				state.instance_data_array[r_index].modulation[3] = modulated.a;
 
 				for (int j = 0; j < 4; j++) {
 					state.instance_data_array[r_index].src_rect[j] = 0;
@@ -1495,7 +1519,7 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 					state.instance_data_array[r_index].points[j * 2 + 1] = primitive->points[j].y;
 					state.instance_data_array[r_index].uvs[j * 2 + 0] = primitive->uvs[j].x;
 					state.instance_data_array[r_index].uvs[j * 2 + 1] = primitive->uvs[j].y;
-					Color col = primitive->colors[j] * base_color;
+					const Color col = _canvas_color(primitive->colors[j] * base_color);
 					state.instance_data_array[r_index].colors[j * 2 + 0] = (uint32_t(Math::make_half_float(col.g)) << 16) | Math::make_half_float(col.r);
 					state.instance_data_array[r_index].colors[j * 2 + 1] = (uint32_t(Math::make_half_float(col.a)) << 16) | Math::make_half_float(col.b);
 				}
@@ -1520,7 +1544,7 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 						state.instance_data_array[r_index].points[j * 2 + 1] = primitive->points[j + offset].y;
 						state.instance_data_array[r_index].uvs[j * 2 + 0] = primitive->uvs[j + offset].x;
 						state.instance_data_array[r_index].uvs[j * 2 + 1] = primitive->uvs[j + offset].y;
-						Color col = primitive->colors[j + offset] * base_color;
+						const Color col = _canvas_color(primitive->colors[j + offset] * base_color);
 						state.instance_data_array[r_index].colors[j * 2 + 0] = (uint32_t(Math::make_half_float(col.g)) << 16) | Math::make_half_float(col.r);
 						state.instance_data_array[r_index].colors[j * 2 + 1] = (uint32_t(Math::make_half_float(col.a)) << 16) | Math::make_half_float(col.b);
 					}
@@ -1596,10 +1620,11 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 
 				_prepare_canvas_texture(state.canvas_instance_batches[state.current_batch_index].tex, state.canvas_instance_batches[state.current_batch_index].filter, state.canvas_instance_batches[state.current_batch_index].repeat, r_index, texpixel_size);
 
-				state.instance_data_array[r_index].modulation[0] = base_color.r * modulate.r;
-				state.instance_data_array[r_index].modulation[1] = base_color.g * modulate.g;
-				state.instance_data_array[r_index].modulation[2] = base_color.b * modulate.b;
-				state.instance_data_array[r_index].modulation[3] = base_color.a * modulate.a;
+				const Color modulated = _canvas_color(base_color * modulate);
+				state.instance_data_array[r_index].modulation[0] = modulated.r;
+				state.instance_data_array[r_index].modulation[1] = modulated.g;
+				state.instance_data_array[r_index].modulation[2] = modulated.b;
+				state.instance_data_array[r_index].modulation[3] = modulated.a;
 
 				for (int j = 0; j < 4; j++) {
 					state.instance_data_array[r_index].src_rect[j] = 0;
@@ -1690,7 +1715,7 @@ void RasterizerCanvasGLES3::_record_redraw_overlay(const Item *p_item, const Tra
 	_prepare_canvas_texture(RID(), state.canvas_instance_batches[state.current_batch_index].filter, state.canvas_instance_batches[state.current_batch_index].repeat, r_index, texpixel_size);
 	_update_transform_2d_to_mat2x3(p_transform, instance.world);
 
-	const Color color = debug_redraw_color;
+	const Color color = _canvas_color(debug_redraw_color);
 	instance.modulation[0] = color.r;
 	instance.modulation[1] = color.g;
 	instance.modulation[2] = color.b;
@@ -1771,10 +1796,11 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 			InstanceData &draw_data = state.polygon_draw_data[state.canvas_instance_batches[p_index].polygon_data_index];
 			if (pb->color_disabled) {
 				// One colour for the whole polygon: the colour attribute keeps its white default and the modulation carries it.
-				draw_data.modulation[0] *= pb->color.r;
-				draw_data.modulation[1] *= pb->color.g;
-				draw_data.modulation[2] *= pb->color.b;
-				draw_data.modulation[3] *= pb->color.a;
+				const Color color = _canvas_color(pb->color);
+				draw_data.modulation[0] *= color.r;
+				draw_data.modulation[1] *= color.g;
+				draw_data.modulation[2] *= color.b;
+				draw_data.modulation[3] *= color.a;
 			}
 			glUniform4fv(p_polygon_data_f, 3, draw_data.world);
 			// The last two vectors of the data: two unused words, the flags, the instance uniform offset and the lights.
@@ -2017,10 +2043,11 @@ void RasterizerCanvasGLES3::_upload_polygon_runs() {
 			if (pb->color_disabled) {
 				// As for a polygon on its own: the modulation carries the one colour.
 				InstanceData &draw_data = state.polygon_draw_data[batch.polygon_data_index + j];
-				draw_data.modulation[0] *= pb->color.r;
-				draw_data.modulation[1] *= pb->color.g;
-				draw_data.modulation[2] *= pb->color.b;
-				draw_data.modulation[3] *= pb->color.a;
+				const Color color = _canvas_color(pb->color);
+				draw_data.modulation[0] *= color.r;
+				draw_data.modulation[1] *= color.g;
+				draw_data.modulation[2] *= color.b;
+				draw_data.modulation[3] *= color.a;
 			}
 
 			const uint32_t base = state.polygon_run_vertices.size() / POLYGON_RUN_FLOATS;
@@ -3019,7 +3046,8 @@ void RasterizerCanvasGLES3::canvas_begin(RID p_to_render_target, bool p_to_backb
 	}
 
 	if (render_target && render_target->clear_requested) {
-		const Color &col = render_target->clear_color;
+		const Color col = render_target->linear_capable ? render_target->clear_color.srgb_to_linear() : render_target->clear_color;
+		render_target->holds_linear = render_target->linear_capable;
 		glClearColor(col.r, col.g, col.b, render_target->is_transparent ? col.a : 1.0f);
 
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
@@ -3224,10 +3252,22 @@ void RasterizerCanvasGLES3::_resolve_canvas_texture(RID p_texture, Batch &r_batc
 		r_batch.flags &= ~BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED;
 	}
 
-	if (texture_storage->get_texture(ct->emission_map)) {
+	const GLES3::Texture *emission_map = texture_storage->get_texture(ct->emission_map);
+	if (emission_map) {
 		r_batch.flags |= BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED;
 	} else {
 		r_batch.flags &= ~BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED;
+	}
+
+	// Which of the two hold sRGB-encoded colors: only a shader drawing into a linear (HDR 2D) target reads these.
+	r_batch.flags &= ~(BATCH_FLAGS_TEXTURE_SRGB | BATCH_FLAGS_EMISSION_SRGB);
+	if (state.linear_colors) {
+		if (texture && GLES3::TextureStorage::texture_holds_srgb(*texture)) {
+			r_batch.flags |= BATCH_FLAGS_TEXTURE_SRGB;
+		}
+		if (emission_map && GLES3::TextureStorage::texture_holds_srgb(*emission_map)) {
+			r_batch.flags |= BATCH_FLAGS_EMISSION_SRGB;
+		}
 	}
 	r_batch.emission_energy = ct->emission_energy;
 

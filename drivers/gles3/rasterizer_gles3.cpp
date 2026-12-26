@@ -444,6 +444,10 @@ void RasterizerGLES3::_blit_render_target_to_screen(DisplayServerEnums::WindowID
 		// track this.
 		linear_to_srgb = true;
 	}
+	if (rt->holds_linear) {
+		// HDR 2D: the target blends in linear light, as in the other renderers, and is encoded here.
+		linear_to_srgb = true;
+	}
 
 #ifdef WINDOWS_ENABLED
 	if (screen_flipped_y) {
