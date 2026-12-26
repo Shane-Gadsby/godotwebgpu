@@ -805,8 +805,32 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		RD::get_singleton()->compute_list_end();
 	}
 
-	bool gi_dependent_sets_valid = fog->sync_gi_dependent_sets_validity();
+	RID shadow_atlas_depth = p_settings.shadow_atlas_depth.is_valid() ? p_settings.shadow_atlas_depth : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	RID directional_shadow_depth = p_settings.directional_shadow_depth.is_valid() ? p_settings.directional_shadow_depth : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	RID area_light_atlas = p_settings.area_light_atlas.is_valid() ? p_settings.area_light_atlas : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	RID sky_radiance;
+	if (RendererSceneRenderRD::get_singleton()->environment_get_sky(p_settings.env).is_valid()) {
+		sky_radiance = p_settings.sky->sky_get_radiance_texture_rd(RendererSceneRenderRD::get_singleton()->environment_get_sky(p_settings.env));
+	}
+	if (sky_radiance.is_null()) {
+		sky_radiance = texture_storage->texture_rd_get_default(p_settings.is_using_radiance_octmap_array ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	}
+
+	// Rebuild the sets when one of these is a different texture than the one bound.
+	RID textures[VolumetricFog::BOUND_TEXTURE_COUNT] = { shadow_atlas_depth, directional_shadow_depth, area_light_atlas, sky_radiance };
+	for (int i = 0; i < RendererRD::GI::MAX_VOXEL_GI_INSTANCES; i++) {
+		textures[4 + i] = p_settings.rbgi->voxel_gi_textures[i];
+	}
+	bool textures_changed = false;
+	for (uint32_t i = 0; i < VolumetricFog::BOUND_TEXTURE_COUNT; i++) {
+		textures_changed = textures_changed || textures[i] != fog->bound_textures[i];
+	}
+
+	bool gi_dependent_sets_valid = fog->sync_gi_dependent_sets_validity(textures_changed);
 	if (!gi_dependent_sets_valid) {
+		for (uint32_t i = 0; i < VolumetricFog::BOUND_TEXTURE_COUNT; i++) {
+			fog->bound_textures[i] = textures[i];
+		}
 		//re create uniform set if needed
 		Vector<RD::Uniform> uniforms;
 		int source_uniform_idx = -1;
@@ -817,12 +841,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 			RD::Uniform u;
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			u.binding = 1;
-			if (p_settings.shadow_atlas_depth.is_null()) {
-				u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
-			} else {
-				u.append_id(p_settings.shadow_atlas_depth);
-			}
-
+			u.append_id(shadow_atlas_depth);
 			uniforms.push_back(u);
 		}
 
@@ -830,11 +849,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 			RD::Uniform u;
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			u.binding = 2;
-			if (p_settings.directional_shadow_depth.is_valid()) {
-				u.append_id(p_settings.directional_shadow_depth);
-			} else {
-				u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
-			}
+			u.append_id(directional_shadow_depth);
 			uniforms.push_back(u);
 		}
 
@@ -967,9 +982,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 			RD::Uniform u;
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			u.binding = 20;
-			RID radiance_texture = texture_storage->texture_rd_get_default(p_settings.is_using_radiance_octmap_array ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-			RID sky_texture = RendererSceneRenderRD::get_singleton()->environment_get_sky(p_settings.env).is_valid() ? p_settings.sky->sky_get_radiance_texture_rd(RendererSceneRenderRD::get_singleton()->environment_get_sky(p_settings.env)) : RID();
-			u.append_id(sky_texture.is_valid() ? sky_texture : radiance_texture);
+			u.append_id(sky_radiance);
 			uniforms.push_back(u);
 		}
 
@@ -977,12 +990,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 			RD::Uniform u;
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			u.binding = 21;
-			if (p_settings.area_light_atlas.is_null()) {
-				u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
-			} else {
-				u.append_id(p_settings.area_light_atlas);
-			}
-
+			u.append_id(area_light_atlas);
 			uniforms.push_back(u);
 		}
 
