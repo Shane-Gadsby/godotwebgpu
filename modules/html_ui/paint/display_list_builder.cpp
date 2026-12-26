@@ -2567,6 +2567,8 @@ class Builder {
 		emit_outline(p_id, b, *st);
 	}
 
+	static constexpr float FOCUS_RING_WIDTH = 2.0f;
+
 	// The outline of a box, with the geometry of p_geometry (the box itself, or one line's fragment of an inline box). The default focus ring is
 	// the user agent sheet's `:focus-visible` outline, so `outline: none` (or 0) on a page removes it, as in a browser: nothing is painted here for
 	// a box with no outline.
@@ -2574,12 +2576,24 @@ class Builder {
 		const ComputedStyle *st = &p_style;
 		if (st->outline_style != BORDER_NONE && st->outline_width > 0.0f) {
 			const RoundedRect border = make_border_shape(p_geometry, *st);
+			float width = st->outline_width;
+			float offset = st->outline_offset;
+			if (st->outline_auto) {
+				// Chrome's focus ring: its own width whatever outline-width says, outline-offset kept, the outer edge at offset + 1 less
+				// up to 1px of the box's thinnest border. The native check box's border is its drawn edge, which Chrome does not count.
+				float inside = MIN(1.0f, MIN(MIN(p_geometry.border.top, p_geometry.border.bottom), MIN(p_geometry.border.left, p_geometry.border.right)));
+				if (dom && is_native_check_box(*dom, p_geometry.node, *st)) {
+					inside = 0.0f;
+				}
+				width = FOCUS_RING_WIDTH;
+				offset += 1.0f - inside - FOCUS_RING_WIDTH;
+			}
 			PaintOp op;
 			op.type = PAINT_OUTLINE;
 			op.box = p_id;
-			op.shape = grow_shape(border, st->outline_offset + st->outline_width);
+			op.shape = grow_shape(border, offset + width);
 			for (int i = 0; i < 4; i++) {
-				op.border_widths[i] = st->outline_width;
+				op.border_widths[i] = width;
 				op.border_colors[i] = st->outline_color;
 				op.border_styles[i] = st->outline_style == BORDER_HIDDEN ? BORDER_SOLID : st->outline_style;
 			}

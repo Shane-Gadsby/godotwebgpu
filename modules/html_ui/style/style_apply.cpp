@@ -1858,7 +1858,8 @@ _NO_INLINE_ int css_apply_longhand_group0(CssProp p, TokenReader &r, const Style
 			return true;
 		}
 		case CSS_PROP_OUTLINE_STYLE:
-			if (r.accept_ident("auto")) {
+			s.outline_auto = r.accept_ident("auto");
+			if (s.outline_auto) {
 				s.outline_style = BORDER_SOLID;
 				return r.at_end();
 			}

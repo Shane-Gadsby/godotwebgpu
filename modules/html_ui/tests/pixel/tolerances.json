@@ -4,6 +4,11 @@
   "off": 0.01,
   "mean": 1.5
  },
+ "focus_outline_*": {
+  "channel": 40,
+  "off": 0.002,
+  "why": "task 1024: corners only, at most 0.17%: Chrome draws an author outline on a native control square, ours follows the control's UA border-radius. A ring 1px off is 0.3% or more"
+ },
  "sb_*": {
   "channel": 36,
   "off": 2e-05,

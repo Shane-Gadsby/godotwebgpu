@@ -134,6 +134,8 @@ TEST_CASE("[HtmlUI][Frameworks] -webkit-focus-ring-color is Chrome's focus ring 
 	CHECK_EQ(count_kind(view, "invalid_value"), 0);
 	CHECK_EQ(style_of(view, "a", "outline-color"), "rgb(16, 16, 16)"); // Chrome 159 on Linux, light scheme
 	CHECK_EQ(style_of(view, "a", "outline-width"), "5px");
+	CHECK_EQ(style_of(view, "a", "outline-style"), "auto");
+	CHECK_EQ(style_of(view, "b", "outline-style"), "solid");
 	CHECK_EQ(style_of(view, "b", "outline-color"), "rgb(16, 16, 16)");
 	memdelete(view);
 	view = make_view("<style>html { color-scheme: dark; } p { outline: 1px solid -webkit-focus-ring-color; }</style><p id=a>a</p>");
