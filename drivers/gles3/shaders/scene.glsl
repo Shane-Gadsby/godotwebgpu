@@ -91,6 +91,7 @@ USE_LINEAR_TEXTURES = false
 #endif
 
 #include "stdlib_inc.glsl"
+#include "matrix_store_inc.glsl"
 
 #if !defined(MODE_RENDER_DEPTH) || defined(TANGENT_USED) || defined(NORMAL_MAP_USED) || defined(BENT_NORMAL_MAP_USED) || defined(LIGHT_ANISOTROPY_USED) || defined(LIGHT_CLEARCOAT_USED)
 #ifndef NORMAL_USED
@@ -1125,6 +1126,7 @@ void main() {
 #include "radiance_inc.glsl"
 #endif
 #include "stdlib_inc.glsl"
+#include "matrix_store_inc.glsl"
 
 #ifdef BASE_OMNI_SHADOWS_1
 #define BASE_OMNI_1 1

@@ -480,6 +480,14 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node webgpu_tests/gl_compressed_textures
 webgpu_tests/gl_material_params/run.sh [editor binary]
 xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_material_params/run_web.mjs [--template <zip>]
 
+# User shaders that write a matrix component and then store the matrix whole draw it moved, on the Compatibility renderer natively (tasks
+# 1023, 1030: NVIDIA's compiler lost such writes in spatial and canvas item shaders; sky and fog are controls). Uses the NVIDIA GPU where
+# there is one; hidden display (~20 s). Run after any change to the GLES3 material compilers, matrix_store_inc.glsl or how
+# ShaderCompiler emits matrix assignments:
+webgpu_tests/gl_matrix_store/run.sh [editor binary]
+# The same in a WebGL 2 export, with Chrome's ANGLE on OpenGL (the card's own GLSL compiler; set the NVIDIA GLX variables):
+xvfb-run -a -s "-screen 0 1280x720x24" node webgpu_tests/gl_matrix_store/run_web.mjs [--template <zip>] [--editor <binary>]
+
 # What the Compatibility renderer says about itself (task 840): the pipeline compilation monitors, the PSSM splits, decal atlas and canvas redraw
 # debug views (native), and on a WebGL 2 export the GPU time of a measured viewport, dynamic resolution steering by it, and no query call when
 # nothing measures. After a change to GLES3 timestamps, shader compiling or the debug draw modes:

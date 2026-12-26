@@ -323,31 +323,7 @@ vec4 sub_record(uint p_index, int p_attribute) {
 }
 #endif // SUB_EMIT_CHILD
 
-// NVIDIA's GLSL compiler (620.73, desktop GL and GLSL ES alike) can lose writes to a matrix that is stored whole: in
-// `mat4 m = TRANSFORM; m[3].x += 1.0; TRANSFORM = m;` the add may disappear, depending on the rest of the shader. So every
-// whole matrix store goes through here, one column at a time: the engine's below, and the material's, which the shader
-// compiler wraps (tasks 1000, 1023). Compilers inline it, to the same moves.
-mat2 godot_matrix_store(mat2 p_from) {
-	mat2 to;
-	to[0] = p_from[0];
-	to[1] = p_from[1];
-	return to;
-}
-mat3 godot_matrix_store(mat3 p_from) {
-	mat3 to;
-	to[0] = p_from[0];
-	to[1] = p_from[1];
-	to[2] = p_from[2];
-	return to;
-}
-mat4 godot_matrix_store(mat4 p_from) {
-	mat4 to;
-	to[0] = p_from[0];
-	to[1] = p_from[1];
-	to[2] = p_from[2];
-	to[3] = p_from[3];
-	return to;
-}
+#include "matrix_store_inc.glsl"
 
 #ifdef SUB_EMIT_PASS
 // What this particle asked a sub-emitter for in this step. Written out instead of the particle: see the end of `main()`.
