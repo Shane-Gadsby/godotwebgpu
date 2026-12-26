@@ -5341,6 +5341,8 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 }
 
 void RasterizerSceneGLES3::render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) {
+	// Nothing calls this: VoxelGI, its only user, is in the RD renderers and calls their own _render_material().
+	// bake_render_uv2() below does its material pass in _render_uv2().
 }
 
 void RasterizerSceneGLES3::render_particle_collider_heightfield(RID p_collider, const Transform3D &p_transform, const PagedArray<RenderGeometryInstance *> &p_instances) {

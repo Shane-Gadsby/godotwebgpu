@@ -34,6 +34,7 @@
 			<param index="2" name="image_size" type="Vector2i" />
 			<description>
 				Bakes the material data of the Mesh passed in the [param base] parameter with optional [param material_overrides] to a set of [Image]s of size [param image_size]. Returns an array of [Image]s containing material properties as specified in [enum BakeChannels].
+				[b]Note:[/b] The Compatibility renderer takes a material's [code]ALBEDO[/code] and [code]EMISSION[/code] as sRGB values, as it does when it draws them, and converts them to linear for the images. A plain number written by a custom shader therefore bakes darker or brighter than in the Forward+ and Mobile renderers, and so does a [BaseMaterial3D] with an [member BaseMaterial3D.emission_energy_multiplier] other than [code]1.0[/code].
 			</description>
 		</method>
 		<method name="call_on_render_thread">

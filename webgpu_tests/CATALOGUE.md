@@ -88,6 +88,10 @@ webgpu_tests/doc_xml/run.sh
 # with the editor built:
 webgpu_tests/compat_ignored_settings/run.sh
 
+# RenderingServer.bake_render_uv2() in the Compatibility renderer against Forward+ (albedo, normal, ORM and emission baked to
+# UV2; board task 966). Native GL and Vulkan on a hidden display, under a minute with the editor built; KEEP=<dir> keeps the images:
+webgpu_tests/compat_bake_uv2/run.sh
+
 # Glow follows its settings in the Compatibility renderer (levels, strength, blend modes, mix, glow map; board task 894).
 # Native GL on a hidden display, ~20 s with the editor built; OUT=<dir> keeps the pictures, METHOD=mobile or forward_plus
 # draws the same ones with Vulkan to compare:

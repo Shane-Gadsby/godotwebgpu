@@ -3122,7 +3122,8 @@ void main() {
 	orm_output_buffer.r = ao;
 	orm_output_buffer.g = roughness;
 	orm_output_buffer.b = metallic;
-	orm_output_buffer.a = 1.0;
+	// RenderingServer.BAKE_CHANNEL_ORM: what Forward+ and Mobile put here.
+	orm_output_buffer.a = sss_strength;
 
 	emission_output_buffer.rgb = emission;
 	emission_output_buffer.a = 0.0;
