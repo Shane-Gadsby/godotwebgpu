@@ -593,12 +593,13 @@ private:
 	struct DecalIDAllocator {
 		LocalVector<bool> allocations;
 		LocalVector<uint8_t> map;
-		LocalVector<uint64_t> last_pass;
+		LocalVector<uint64_t> view_stamp; // The last view whose buffer held the decal.
 	} decal_id_allocator;
+	uint64_t decal_view_stamp = 0; // One per update_decal_buffer() call.
 
 	int32_t allocate_decal_id();
 	void free_decal_id(int32_t p_id);
-	void map_decal_id(int32_t p_id, uint32_t p_index, uint64_t p_last_pass);
+	void map_decal_id(int32_t p_id, uint32_t p_index);
 
 	mutable RID_Owner<DecalInstance> decal_instance_owner;
 
@@ -932,8 +933,9 @@ public:
 		di->cull_mask = p_cull_mask;
 	}
 
-	_FORCE_INLINE_ uint64_t get_decal_last_pass(int32_t p_decal_id) {
-		return decal_id_allocator.last_pass[p_decal_id];
+	// Whether the last update_decal_buffer() put the decal in the buffer, at get_decal_map().
+	_FORCE_INLINE_ bool is_decal_in_view(int32_t p_decal_id) const {
+		return decal_id_allocator.view_stamp[p_decal_id] == decal_view_stamp;
 	}
 
 	_FORCE_INLINE_ uint8_t get_decal_map(int32_t p_decal_id) {

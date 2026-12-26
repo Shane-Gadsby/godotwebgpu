@@ -594,6 +594,12 @@ webgpu_tests/shadow_memory/run.sh [webgl template zip] [editor binary]
 # minute, after a change to shadow filtering or shadow bias in drivers/gles3:
 webgpu_tests/shadow_filter_quality/run.sh
 
+# Several views of one world in the Compatibility renderer (task 869): a lamp left out of one view's buffers takes no other view's place in them,
+# a reflection probe without shadows samples none, a decal one camera leaves out stays out (pixels against Forward+, draws per view). --web adds
+# the WebGL 2 export. About a minute:
+webgpu_tests/gl_view_state/run.sh
+webgpu_tests/gl_view_state/run.sh --web bin/godot.web.template_release.wasm32.nothreads.webgl.zip
+
 # OmniLight3D dual paraboloid shadows in the Compatibility renderer, which draws them as cube shadows (task 867): the shadow is there, no
 # error, and the shadowed pixels match native Vulkan's (Forward+ reference; Mobile and Compatibility within 1% of the picture). --web adds
 # the WebGL 2 export in headed Chrome. Under Xvfb on the real card, ~1 min:

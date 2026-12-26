@@ -3212,7 +3212,7 @@ int32_t TextureStorage::allocate_decal_id() {
 		index = decal_id_allocator.allocations.size();
 		decal_id_allocator.allocations.push_back(true);
 		decal_id_allocator.map.push_back(0xFF);
-		decal_id_allocator.last_pass.push_back(0);
+		decal_id_allocator.view_stamp.push_back(0);
 	} else {
 		decal_id_allocator.allocations[index] = true;
 	}
@@ -3225,9 +3225,9 @@ void TextureStorage::free_decal_id(int32_t p_id) {
 	decal_id_allocator.allocations[p_id] = false;
 }
 
-void TextureStorage::map_decal_id(int32_t p_id, uint32_t p_index, uint64_t p_last_pass) {
+void TextureStorage::map_decal_id(int32_t p_id, uint32_t p_index) {
 	decal_id_allocator.map[p_id] = p_index;
-	decal_id_allocator.last_pass[p_id] = p_last_pass;
+	decal_id_allocator.view_stamp[p_id] = decal_view_stamp;
 }
 
 RID TextureStorage::decal_instance_create(RID p_decal) {
@@ -3294,6 +3294,8 @@ void TextureStorage::update_decal_buffer(const PagedArray<RID> &p_decals, const 
 	uint32_t decals_size = p_decals.size();
 
 	decal_count = 0;
+	// Not the frame number: several views, each with its own buffer, are drawn in one frame.
+	decal_view_stamp++;
 
 	for (uint32_t i = 0; i < decals_size; i++) {
 		if (decal_count == max_decals) {
@@ -3336,7 +3338,7 @@ void TextureStorage::update_decal_buffer(const PagedArray<RID> &p_decals, const 
 		DecalInstance *decal_instance = decal_sort[i].decal_instance;
 		Decal *decal = decal_sort[i].decal;
 
-		map_decal_id(decal_instance->decal_id, i, RSG::rasterizer->get_frame_number());
+		map_decal_id(decal_instance->decal_id, i);
 
 		decal_instance->cull_mask = decal->cull_mask;
 
