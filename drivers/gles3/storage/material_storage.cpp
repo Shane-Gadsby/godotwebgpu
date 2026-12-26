@@ -1554,14 +1554,13 @@ MaterialStorage::MaterialStorage() {
 		actions.renames["EMITTER_VELOCITY"] = "emitter_velocity";
 		actions.renames["INTERPOLATE_TO_END"] = "interp_to_end";
 
-		// These are unsupported, but may be used by users. To avoid compile time overhead, we add the stub only when used.
+		// `emit_subparticle()` is in particles.glsl.
 		actions.renames["FLAG_EMIT_POSITION"] = "uint(1)";
 		actions.renames["FLAG_EMIT_ROT_SCALE"] = "uint(2)";
 		actions.renames["FLAG_EMIT_VELOCITY"] = "uint(4)";
 		actions.renames["FLAG_EMIT_COLOR"] = "uint(8)";
 		actions.renames["FLAG_EMIT_CUSTOM"] = "uint(16)";
 		actions.renames["emit_subparticle"] = "emit_subparticle";
-		actions.usage_defines["emit_subparticle"] = "\nbool emit_subparticle(mat4 p_xform, vec3 p_velocity, vec4 p_color, vec4 p_custom, uint p_flags) {\n\treturn false;\n}\n";
 
 		actions.render_mode_defines["disable_force"] = "#define DISABLE_FORCE\n";
 		actions.render_mode_defines["disable_velocity"] = "#define DISABLE_VELOCITY\n";

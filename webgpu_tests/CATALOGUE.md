@@ -818,9 +818,9 @@ webgpu_tests/gl_instance_uploads/run.sh <webgl template zip> <work dir> [editor]
 # display (~2 min). Run after any change to particles_storage.cpp's draw side or particles_copy.glsl:
 webgpu_tests/gl_particle_order/run.sh <webgl template zip> <work dir> [editor]
 
-# Particle features on the Compatibility renderer (task 878): vector field attractors, SDF colliders, emit_particle() (3D and 2D) and
-# emission interpolation draw as native Forward+ does, in real-GPU Chrome and natively, with the GL calls a frame printed; hidden
-# display (~2 min). Run after any change to particles_storage.cpp's process side or particles.glsl:
+# Particle features on the Compatibility renderer (tasks 878 and 967): vector field attractors, SDF colliders, emit_particle() (3D and
+# 2D), emission interpolation and sub-emitters (constant, at end, at collision, 2D) draw as native Forward+ does, in real-GPU Chrome and natively, with the GL calls a frame printed; hidden
+# display (~2 min). Run after any change to particles_storage.cpp's process side, particles.glsl or particles_pyramid.glsl:
 webgpu_tests/gl_particle_features/run.sh <webgl template zip> <work dir> [editor]
 
 # Blend shapes on the Compatibility renderer (task 875): poses against the same ones computed on the CPU, mesh readback,

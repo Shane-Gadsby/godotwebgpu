@@ -35,6 +35,7 @@
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "drivers/gles3/shaders/particles_copy.glsl.gen.h"
+#include "drivers/gles3/shaders/particles_pyramid.glsl.gen.h"
 #include "drivers/gles3/shaders/particles_sort_keys.glsl.gen.h"
 #include "servers/rendering/storage/particles_storage.h"
 #include "servers/rendering/storage/utilities.h"
@@ -179,6 +180,15 @@ private:
 	};
 	static constexpr int POSITION_READBACKS = 2;
 
+	// Sums over particles, four to one a level, in the rows of one R32UI texture (see particles_pyramid.glsl).
+	struct SumPyramid {
+		GLuint texture = 0;
+		GLuint framebuffer = 0;
+		GLuint scratch_texture = 0; // Levels are summed here: a texture cannot be drawn to while it is read.
+		GLuint scratch_framebuffer = 0;
+		uint32_t count = 0; // The particles summed.
+	};
+
 	struct Particles {
 		RID self;
 		RSE::ParticlesMode mode = RSE::PARTICLES_MODE_3D;
@@ -282,6 +292,18 @@ private:
 		bool clear = true;
 
 		// `emit_particle()`: while not emitting, particles start only on request. Each request is offered to one particle, in turn.
+		// Sub-emitter, parent side: the system `emit_subparticle()` spawns in, and what the newest step asked of it, one
+		// record a particle, in the process buffer's layout.
+		RID sub_emitter;
+		GLuint sub_record_buffer = 0;
+		GLuint sub_record_texture = 0;
+		bool sub_record_stale = true;
+		// Child side: the parent whose newest requests are waiting, and the sums that hand them to free particles.
+		RID sub_parent;
+		bool sub_pending = false;
+		SumPyramid sub_requests;
+		SumPyramid sub_free;
+
 		LocalVector<EmissionRequest> emission_requests; // Since the last step, at most `amount`.
 		uint32_t emission_cursor = 0; // The particle the next request goes to.
 		GLuint emission_texture = 0;
@@ -311,6 +333,10 @@ private:
 	void _particles_update_buffers(Particles *particles);
 	void _particles_update_instance_buffer(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
 	bool _particles_need_camera(const Particles *particles) const;
+	uint32_t _particles_records_per_row(const Particles *particles) const;
+	void _particles_copy_records(const Particles *particles, GLuint p_buffer, GLuint &r_texture, const char *p_name);
+	void _particles_build_pyramid(SumPyramid &r_pyramid, ParticlesPyramidShaderGLES3::ShaderVariant p_first, GLuint p_records, uint32_t p_stride, uint32_t p_per_row, uint32_t p_count);
+	void _particles_free_pyramid(SumPyramid &r_pyramid);
 	void _particles_copy_to_source_texture(Particles *particles);
 #ifdef WEB_ENABLED
 	void _particles_request_positions();
@@ -331,6 +357,9 @@ private:
 
 		ParticlesCopyShaderGLES3 copy_shader;
 		RID copy_shader_version;
+		ParticlesPyramidShaderGLES3 pyramid_shader;
+		RID pyramid_shader_version;
+		GLint sub_record_unit = 0; // The request pyramid and the free pyramid take the two units below.
 		ParticlesSortKeysShaderGLES3 sort_keys_shader;
 		RID sort_keys_shader_version;
 		GLint field_texture_unit = 0; // The highest of the units the 3D field textures bind to.
@@ -418,6 +447,7 @@ public:
 	virtual void particles_set_emission_interpolation(RID p_particles, bool p_enabled) override;
 	virtual void particles_set_fractional_delta(RID p_particles, bool p_enable) override;
 	virtual void particles_set_subemitter(RID p_particles, RID p_subemitter_particles) override;
+	virtual void particles_set_lights(RID p_particles, int p_count, float p_range, float p_energy, const Color &p_color) override;
 	virtual void particles_set_view_axis(RID p_particles, const Vector3 &p_axis, const Vector3 &p_up_axis) override;
 	virtual void particles_set_collision_base_size(RID p_particles, real_t p_size) override;
 
