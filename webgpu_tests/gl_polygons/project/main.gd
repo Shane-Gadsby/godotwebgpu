@@ -2,7 +2,7 @@
 #   n=<N> [tex=1]     N static polygons, each a command of its own, for counting GL calls.
 #   cases [mesh]      polygons in the states that matter (colours, texture, modulate, material, lights, clipping, other
 #                     commands in between). With `mesh` every polygon is drawn as a mesh with the same vertices instead,
-#                     which takes the renderer's per-attribute path: the two pictures must be identical.
+#                     whose vertices live in a mesh's buffers instead: the two pictures must be identical.
 extends Node2D
 
 var as_mesh := false

@@ -597,6 +597,12 @@ webgpu_tests/gl_polygons/run.sh <webgl template zip> <work dir> [editor]
 # hidden display, under the gpu lock (~1 min). Run after a change to the canvas renderer's batches or instance attributes:
 webgpu_tests/gl_rect_batches/run.sh <webgl template zip> <work dir> [editor]
 
+# What a canvas item costs by its state in the Compatibility renderer (tasks 951, 952): a Polygon2D (a mesh command) costs at
+# most 8 GL calls a frame, and 1,000 rects whose modulate changes every 4 are one draw; the same pixels as through the
+# per-attribute path (multimeshes) and with every rect its own batch; real-GPU Chrome, hidden display, under the gpu lock
+# (~1 min). Run after a change to the canvas renderer's mesh draws, batch splits or blend state:
+webgpu_tests/gl_item_state/run.sh <webgl template zip> <work dir> [editor]
+
 # Canvas groups in the Compatibility renderer (task 901): groups apart from each other (opacity, clip-only, HtmlView) share one
 # pass into the back buffer and one on the target, and clear their own area, not the screen; counts on WebGL 2 in real-GPU
 # Chrome, then identical native (OpenGL 3) pictures with and without GODOT_NO_CANVAS_GROUP_RUNS=1 (~2 min). Run after a

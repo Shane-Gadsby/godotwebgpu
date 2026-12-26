@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 2D polygons on WebGL 2 (task 899): a polygon costs 4 GL calls (vertex array, two uniform arrays, draw), and draws the
-# same pixels as a mesh with the same vertices, which takes the per-attribute path. Exports ./project from a WebGL 2
+# same pixels as a mesh with the same vertices. Exports ./project from a WebGL 2
 # template and loads it in real-GPU Chrome on a hidden display (~1 min). Fails on a template from before task 899.
 #   webgpu_tests/gl_polygons/run.sh <webgl template zip> <work dir> [editor binary] [--counts-only]
 set -uo pipefail
