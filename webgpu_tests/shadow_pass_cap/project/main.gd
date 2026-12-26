@@ -59,13 +59,19 @@ func top_down(height: float, size: float) -> void:
 	camera.rotation = Vector3(-PI / 2, 0, 0)
 
 
-func plane(size: Vector2, at: Vector3) -> MeshInstance3D:
+# A per-vertex lit surface keeps one pass for every shadowed light (task 845 lights per-pixel ones in the base pass), so draw
+# calls still count the lights that have a shadow.
+func plane(size: Vector2, at: Vector3, per_vertex := false) -> MeshInstance3D:
 	var m := MeshInstance3D.new()
 	m.mesh = PlaneMesh.new()
 	m.mesh.size = size
 	m.position = at
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.5, 0.5, 0.5)
+	if per_vertex:
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
+		m.mesh.subdivide_width = 63
+		m.mesh.subdivide_depth = 63
 	m.material_override = mat
 	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	stage.add_child(m)
@@ -96,7 +102,7 @@ func sun(mask := 0xFFFFF) -> DirectionalLight3D:
 # A floor under eight shadowed lamps and a sun: one pass per lamp up to the cap, then one for the sun.
 func case_floor(cap: int) -> void:
 	top_down(8.0, 8.0)
-	plane(Vector2(8, 8), Vector3.ZERO)
+	plane(Vector2(8, 8), Vector3.ZERO, true)
 	for i in 8:
 		spot(Vector3(cos(i * TAU / 8), 4.0, sin(i * TAU / 8)) * Vector3(2, 1, 2))
 	sun()
@@ -130,7 +136,7 @@ func case_nearest_shadow(cap: int) -> void:
 # A shadowed sun whose cull mask leaves the floor out adds no pass to it; one that takes it in still lights it.
 func case_sun_mask(_cap: int) -> void:
 	top_down(8.0, 8.0)
-	plane(Vector2(4, 4), Vector3.ZERO)
+	plane(Vector2(4, 4), Vector3.ZERO, true)
 	spot(Vector3(0, 3, 0))
 	var excluded := sun(2)
 	await frames(8)
@@ -146,7 +152,7 @@ func case_sun_mask(_cap: int) -> void:
 # Lamps whose shadows have faded out go back into the base pass, also after they had a shadow.
 func case_shadow_fade(_cap: int) -> void:
 	top_down(3.0, 8.0)
-	plane(Vector2(8, 8), Vector3.ZERO)
+	plane(Vector2(8, 8), Vector3.ZERO, true)
 	for x in [-1.0, 1.0]:
 		var l := spot(Vector3(x, 1, 0))
 		l.distance_fade_enabled = true

@@ -3089,6 +3089,8 @@ void SceneShaderData::set_code(const String &p_code) {
 	wireframe = false;
 
 	unshaded = false;
+	uses_vertex_lighting = false;
+	uses_shadow_to_opacity = false;
 	uses_vertex = false;
 	uses_per_draw_builtins = false;
 	uses_position = false;
@@ -3336,6 +3338,8 @@ void SceneShaderData::set_code(const String &p_code) {
 	}
 	// The hash is taken in object space, so these read the object's transform in the fragment shader.
 	uses_per_draw_builtins = uses_per_draw_builtins || gen_code.defines.has("#define ALPHA_HASH_USED\n");
+	uses_vertex_lighting = gen_code.defines.has("#define USE_VERTEX_LIGHTING\n");
+	uses_shadow_to_opacity = gen_code.defines.has("#define USE_SHADOW_TO_OPACITY\n");
 
 	if (blend_mode == BLEND_MODE_ADD || blend_mode == BLEND_MODE_SUB || blend_mode == BLEND_MODE_MUL) {
 		uses_blend_alpha = true; // Force alpha used because of blend.

@@ -540,6 +540,11 @@ webgpu_tests/release_preflight.sh --task <board id>
 # faded shadow, and the nearest lamps kept past max_renderable_lights (draw calls and pixels). --web adds the WebGL 2 export. A few seconds:
 webgpu_tests/shadow_pass_cap/run.sh
 webgpu_tests/shadow_pass_cap/run.sh --web bin/godot.web.template_release.wasm32.nothreads.webgl.zip
+# Compatibility lights every shadowed light in the one base pass (task 845): 200 objects, 1 to 8 shadowed lamps and a sun,
+# one draw each, pictures against Forward+'s, and a material with too many textures keeping passes. After a change to the
+# light passes, scene.glsl's shadow or light code, or a texture unit the scene renderer takes. Under a minute:
+webgpu_tests/base_pass_shadows/run.sh
+webgpu_tests/base_pass_shadows/run.sh --web bin/godot.web.template_release.wasm32.nothreads.webgl.zip
 
 # Compatibility renderer, which shadow passes are redrawn (task 864): a sun's far splits every second or fourth frame, and only the cube
 # faces of an omni light that something changed in; shadow triangle counts, and pictures against a full redraw, also frame by frame while

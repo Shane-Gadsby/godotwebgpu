@@ -151,13 +151,6 @@ void RasterizerSceneGLES3::GeometryInstanceGLES3::pair_light_instance(
 	}
 }
 
-void RasterizerSceneGLES3::GeometryInstanceGLES3::set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) {
-	RenderGeometryInstanceBase::set_transform(p_transform, p_aabb, p_transformed_aabb);
-	if (paired_reflection_probes.size() > 2) {
-		probe_list_key = 0; // Which two are the nearest may have changed.
-	}
-}
-
 void RasterizerSceneGLES3::GeometryInstanceGLES3::pair_reflection_probe_instances(const RID *p_reflection_probe_instances, uint32_t p_reflection_probe_instance_count) {
 	paired_reflection_probes.clear();
 	probe_list_key = 0;
@@ -192,6 +185,9 @@ void RasterizerSceneGLES3::GeometryInstanceGLES3::set_transform(const Transform3
 	// Also how moved bones, blend shapes and multimesh bounds arrive. The first call only places the instance.
 	shadow_changed_since_made = shadow_change != 0;
 	shadow_change = ++RasterizerSceneGLES3::get_singleton()->shadow_change_count;
+	if (paired_reflection_probes.size() > 2) {
+		probe_list_key = 0; // Which two are the nearest may have changed.
+	}
 }
 
 // A number that differs when the casters of a split that have ever changed are others, or changed again: moved, hidden, freed or
@@ -2567,11 +2563,11 @@ void RasterizerSceneGLES3::_render_shadows(const RenderDataGLES3 *p_render_data,
 					continue;
 				}
 			}
-			const uint64_t held_before = ShaderGLES3::held_count;
+			const uint64_t held_before_split = ShaderGLES3::held_count;
 			_render_shadow_pass(shadow.light, p_render_data->shadow_atlas, shadow.pass, shadow.instances, lod_distance_multiplier, p_render_data->screen_mesh_lod_threshold, p_render_data->render_info, p_viewport_size, p_render_data->cam_transform, stagger);
+			// A split drawn without a caster whose program is still compiling is not kept.
+			casters_keepable = casters_keepable && ShaderGLES3::held_count == held_before_split;
 			if (stagger) {
-				// A split that left out a caster whose shader was still compiling is not one to keep.
-				casters_keepable = casters_keepable && ShaderGLES3::held_count == held_before;
 				light_storage->light_instance_directional_split_drawn(shadow.light, shadow.pass, p_render_data->cam_transform, casters, casters_keepable);
 			}
 		}
@@ -2947,6 +2943,8 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 		spec_constant_base_flags |= SceneShaderGLES3::RENDER_SHADOWS_LINEAR;
 	}
 
+	const uint64_t held_before = ShaderGLES3::held_count;
+
 	// False without WEBGL_multi_draw, and so outside the web.
 	if (GLES3::Config::get_singleton()->multi_draw_supported) {
 		_collect_shadow_multi_draws(&render_data, reverse_cull);
@@ -2955,12 +2953,11 @@ void RasterizerSceneGLES3::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 
 	RenderListParameters render_list_params(render_list[RENDER_LIST_SECONDARY].elements.ptr(), render_list[RENDER_LIST_SECONDARY].elements.size(), reverse_cull, spec_constant_base_flags, false);
 
-	const uint64_t held_before = ShaderGLES3::held_count;
 	_render_list_template<PASS_MODE_SHADOW>(&render_list_params, &render_data, 0, render_list[RENDER_LIST_SECONDARY].elements.size());
 	// A positional light's shadow is kept until something moves: draw it again when a caster was left out of it.
 	// (A directional split that may be kept is seen to by _render_shadows().)
 	if (ShaderGLES3::held_count != held_before && light_storage->light_get_type(base) != RSE::LIGHT_DIRECTIONAL) {
-		light_storage->shadow_atlas_redraw_light(p_shadow_atlas, p_light, p_pass);
+		light_storage->shadow_atlas_redraw_light(p_shadow_atlas, p_light);
 	}
 }
 
@@ -4451,7 +4448,112 @@ static _FORCE_INLINE_ uint32_t _float_bits(float p_value) {
 	return bits;
 }
 
-uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *shader, int32_t pass, int32_t p_light_passes, bool uses_additive_lighting, const RenderDataGLES3 *p_render_data) const {
+uint64_t RasterizerSceneGLES3::_get_sun_shadow_specialization(uint32_t p_shadow_id) const {
+	uint64_t spec_constants = 0;
+	const DirectionalShadowData &sun = scene_state.directional_shadows[p_shadow_id];
+	if (sun.shadow_split_offsets[0] == sun.shadow_split_offsets[1]) {
+		// Orthogonal, do nothing.
+	} else if (sun.shadow_split_offsets[1] == sun.shadow_split_offsets[2]) {
+		spec_constants |= SceneShaderGLES3::LIGHT_USE_PSSM2;
+	} else {
+		spec_constants |= SceneShaderGLES3::LIGHT_USE_PSSM4;
+	}
+
+	if (sun.blend_splits) {
+		spec_constants |= SceneShaderGLES3::LIGHT_USE_PSSM_BLEND;
+	}
+
+	if (scene_state.directional_shadow_quality >= RSE::SHADOW_QUALITY_SOFT_MEDIUM) {
+		spec_constants |= SceneShaderGLES3::SUN_SHADOW_PCF_9;
+	} else if (scene_state.directional_shadow_quality >= RSE::SHADOW_QUALITY_SOFT_VERY_LOW) {
+		spec_constants |= SceneShaderGLES3::SUN_SHADOW_PCF_4;
+	}
+	return spec_constants;
+}
+
+void RasterizerSceneGLES3::_plan_base_pass_shadows(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int32_t p_light_passes, const RenderDataGLES3 *p_render_data, BasePassShadows &r_plan) const {
+	r_plan = BasePassShadows();
+	const GLES3::Config *config = GLES3::Config::get_singleton();
+	// A vertex lit material takes one light's vertex lighting per pass, and shadow to opacity one light's alpha.
+	if (p_shader->unshaded || p_shader->uses_vertex_lighting || config->force_vertex_shading || p_shader->uses_shadow_to_opacity || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+		return;
+	}
+
+	if (p_render_data->directional_shadow_count > 0) {
+		const DirectionalLightData &sun = scene_state.directional_lights[MAX_DIRECTIONAL_LIGHTS - 1];
+		r_plan.sun = (sun.mask & inst->layer_mask) && !(inst->uses_lightmap && sun.bake_mode == RSE::LIGHT_BAKE_STATIC);
+	}
+
+	if (p_light_passes == 0) {
+		return;
+	}
+
+	// A positional shadow map is a texture of its own, so each needs a texture unit that neither the material nor the rest
+	// of the program samples. Units are counted down from the last one, where the renderer keeps its own textures.
+	int material_units = 0;
+	for (const ShaderCompiler::GeneratedCode::Texture &texture : p_shader->texture_uniforms) {
+		material_units += MAX(1, texture.array_size);
+	}
+	const int last = config->max_texture_image_units;
+	// Offsets from the end of the units. 1 and 2 are the global uniforms and the radiance map, 6 and 7 the screen and depth.
+	uint64_t used = (1 << 1) | (1 << 2);
+	if (p_shader->uses_screen_texture || p_shader->uses_depth_texture) {
+		used |= (1 << 6) | (1 << 7);
+	}
+	if (scene_state.color_pass_specialization & SceneShaderGLES3::USE_SSAO) {
+		used |= 1 << 7;
+	}
+	if (p_render_data->directional_shadow_count > 0) {
+		used |= 1 << 3; // The sun's shadow.
+	}
+	if (inst->uses_lightmap) {
+		used |= (1 << 4) | (1 << 5);
+	}
+	if (!inst->reflection_probe_rid_cache.is_empty()) {
+		used |= (1 << 8) | (1 << 9);
+	}
+	if (!inst->area_light_gl_cache.is_empty()) {
+		used |= (1 << 10) | (1 << 11);
+	}
+	if (inst->decals_count > 0) {
+		used |= 1 << 12;
+	}
+
+	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
+	for (int32_t i = 0; i < p_light_passes && r_plan.omni_count + r_plan.spot_count < BasePassShadows::MAX_LIGHTS; i++) {
+		const GeometryInstanceGLES3::LightPass &light = inst->light_passes[i];
+		if (!light_storage->light_instance_has_shadow_atlas(light.light_instance_rid, p_render_data->shadow_atlas)) {
+			r_plan.positional_end = i + 1; // No shadow map: it has no pass either.
+			continue;
+		}
+		// Cube maps first take the units of the area light tables, the decals and the screen and depth textures, which are
+		// 2D textures and stay bound for the whole view. A shadow map which is 2D too must not take their place.
+		static const int order[] = { 6, 7, 10, 11, 12, 4, 5, 8, 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 3 };
+		int offset = 0;
+		for (int candidate : order) {
+			const bool taken = used & (uint64_t(1) << candidate);
+			const bool bound_2d = candidate == 6 || candidate == 7 || (candidate >= 10 && candidate <= 12);
+			if (!taken && candidate <= last && last - candidate >= material_units && (light.is_omni || !bound_2d)) {
+				offset = candidate;
+				break;
+			}
+		}
+		if (offset == 0) {
+			break; // Out of units: this light and the ones after it keep a pass each.
+		}
+		used |= uint64_t(1) << offset;
+		if (light.is_omni) {
+			r_plan.omni_units[r_plan.omni_count] = last - offset;
+			r_plan.omni[r_plan.omni_count++] = i;
+		} else {
+			r_plan.spot_units[r_plan.spot_count] = last - offset;
+			r_plan.spot[r_plan.spot_count++] = i;
+		}
+		r_plan.positional_end = i + 1;
+	}
+}
+
+uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *shader, int32_t pass, int32_t p_item, int32_t p_light_passes, bool uses_additive_lighting, const BasePassShadows &p_base_shadows, const RenderDataGLES3 *p_render_data) const {
 	uint64_t spec_constants = p_base;
 
 	if (pass == 0) {
@@ -4528,7 +4630,7 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 		bool disable_lightmaps = true;
 
 		// Additive directional passes may use shadowmasks, so enable lightmaps for them.
-		if (pass >= p_light_passes && inst->uses_lightmap) {
+		if (p_item >= p_light_passes && inst->uses_lightmap) {
 			GLES3::LightmapInstance *li = GLES3::LightStorage::get_singleton()->get_lightmap_instance(inst->lightmap_instance);
 			GLES3::Lightmap *lm = GLES3::LightStorage::get_singleton()->get_lightmap(li->lightmap);
 
@@ -4554,9 +4656,9 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 	if (uses_additive_lighting) {
 		spec_constants |= SceneShaderGLES3::USE_ADDITIVE_LIGHTING;
 
-		if (pass < p_light_passes) {
+		if (p_item < p_light_passes) {
 			// Rendering positional lights.
-			if (inst->light_passes[pass].is_omni) {
+			if (inst->light_passes[p_item].is_omni) {
 				spec_constants |= SceneShaderGLES3::ADDITIVE_OMNI;
 			} else {
 				spec_constants |= SceneShaderGLES3::ADDITIVE_SPOT;
@@ -4570,32 +4672,38 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 		} else {
 			// Render directional lights.
 
-			uint32_t shadow_id = MAX_DIRECTIONAL_LIGHTS - 1 - (pass - p_light_passes);
+			uint32_t shadow_id = MAX_DIRECTIONAL_LIGHTS - 1 - (p_item - p_light_passes);
 			if (!(scene_state.directional_lights[shadow_id].mask & inst->layer_mask)) {
 				// Disable additive lighting when masks are not overlapping.
 				spec_constants &= ~SceneShaderGLES3::USE_ADDITIVE_LIGHTING;
 			}
-			if (pass == 0 && inst->uses_lightmap && scene_state.directional_lights[shadow_id].bake_mode == RSE::LIGHT_BAKE_STATIC) {
+			if (p_item == 0 && inst->uses_lightmap && scene_state.directional_lights[shadow_id].bake_mode == RSE::LIGHT_BAKE_STATIC) {
 				// Disable additive lighting with a static light and a lightmap.
 				spec_constants &= ~SceneShaderGLES3::USE_ADDITIVE_LIGHTING;
 			}
-			if (scene_state.directional_shadows[shadow_id].shadow_split_offsets[0] == scene_state.directional_shadows[shadow_id].shadow_split_offsets[1]) {
-				// Orthogonal, do nothing.
-			} else if (scene_state.directional_shadows[shadow_id].shadow_split_offsets[1] == scene_state.directional_shadows[shadow_id].shadow_split_offsets[2]) {
-				spec_constants |= SceneShaderGLES3::LIGHT_USE_PSSM2;
-			} else {
-				spec_constants |= SceneShaderGLES3::LIGHT_USE_PSSM4;
-			}
+			spec_constants |= _get_sun_shadow_specialization(shadow_id);
+		}
+	}
 
-			if (scene_state.directional_shadows[shadow_id].blend_splits) {
-				spec_constants |= SceneShaderGLES3::LIGHT_USE_PSSM_BLEND;
+	if (pass == 0 && !p_base_shadows.is_empty()) {
+		for (uint32_t bit = 0; bit < 4; bit++) {
+			if (p_base_shadows.omni_count & (1 << bit)) {
+				spec_constants |= uint64_t(SceneShaderGLES3::BASE_OMNI_SHADOWS_1) << bit;
 			}
-
-			if (scene_state.directional_shadow_quality >= RSE::SHADOW_QUALITY_SOFT_MEDIUM) {
+			if (p_base_shadows.spot_count & (1 << bit)) {
+				spec_constants |= uint64_t(SceneShaderGLES3::BASE_SPOT_SHADOWS_1) << bit;
+			}
+		}
+		if (p_base_shadows.omni_count + p_base_shadows.spot_count > 0) {
+			if (scene_state.positional_shadow_quality >= RSE::SHADOW_QUALITY_SOFT_MEDIUM) {
 				spec_constants |= SceneShaderGLES3::SHADOW_MODE_PCF_9;
-			} else if (scene_state.directional_shadow_quality >= RSE::SHADOW_QUALITY_SOFT_VERY_LOW) {
+			} else if (scene_state.positional_shadow_quality >= RSE::SHADOW_QUALITY_SOFT_VERY_LOW) {
 				spec_constants |= SceneShaderGLES3::SHADOW_MODE_PCF_4;
 			}
+		}
+		if (p_base_shadows.sun) {
+			spec_constants |= SceneShaderGLES3::BASE_SHADOW_SUN;
+			spec_constants |= _get_sun_shadow_specialization(MAX_DIRECTIONAL_LIGHTS - 1);
 		}
 	}
 
@@ -4615,7 +4723,9 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 // what is on screen does not lose a light it had. A later light's pass only differs in fog.
 static const ShaderGLES3::Fallback BASE_PASS_FALLBACK = {
 	SceneShaderGLES3::BASE_PASS | SceneShaderGLES3::APPLY_TONEMAPPING | SceneShaderGLES3::OUTPUT_LINEAR | SceneShaderGLES3::USE_MULTIVIEW | SceneShaderGLES3::RENDER_MOTION_VECTORS | SceneShaderGLES3::RENDER_MATERIAL | SceneShaderGLES3::USE_LIGHTMAP | SceneShaderGLES3::USE_SH_LIGHTMAP | SceneShaderGLES3::USE_LIGHTMAP_CAPTURE |
-			SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::ADDITIVE_OMNI | SceneShaderGLES3::ADDITIVE_SPOT | SceneShaderGLES3::LIGHT_USE_PSSM2 | SceneShaderGLES3::LIGHT_USE_PSSM4,
+			SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::ADDITIVE_OMNI | SceneShaderGLES3::ADDITIVE_SPOT | SceneShaderGLES3::LIGHT_USE_PSSM2 | SceneShaderGLES3::LIGHT_USE_PSSM4 |
+			SceneShaderGLES3::BASE_SHADOW_SUN | SceneShaderGLES3::BASE_OMNI_SHADOWS_1 | SceneShaderGLES3::BASE_OMNI_SHADOWS_2 | SceneShaderGLES3::BASE_OMNI_SHADOWS_4 | SceneShaderGLES3::BASE_OMNI_SHADOWS_8 |
+			SceneShaderGLES3::BASE_SPOT_SHADOWS_1 | SceneShaderGLES3::BASE_SPOT_SHADOWS_2 | SceneShaderGLES3::BASE_SPOT_SHADOWS_4 | SceneShaderGLES3::BASE_SPOT_SHADOWS_8,
 	// A program with ambient occlusion stands in only for a draw that has it: others leave its texture unbound.
 	SceneShaderGLES3::USE_DECALS | SceneShaderGLES3::USE_DECAL_MIPMAPS | SceneShaderGLES3::SECOND_REFLECTION_PROBE | SceneShaderGLES3::USE_SSAO,
 	SceneShaderGLES3::DISABLE_REFLECTION_PROBE,
@@ -4632,40 +4742,61 @@ static uint32_t _on_screen_variants(int p_instance_count) {
 	return p_instance_count > 0 ? 1u << SceneShaderGLES3::MODE_COLOR_INSTANCING : UINT32_MAX;
 }
 
-// How many of the instance's positional lights get a pass of their own this frame, or -1 to leave the surface out. A shadowed
-// light that has just reached something on screen waits for the programs of its passes, and the surface is drawn without it
-// (and those after it) until they are there. A pass that only has a new fog has a stand-in, so it stays. Something not on
-// screen yet waits for all of them, so that it appears whole and no pass of it waits after its first was drawn.
-int32_t RasterizerSceneGLES3::_get_light_pass_count(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data) const {
-	const int32_t count = inst->light_passes.size();
-	if (!ShaderGLES3::hold_draws || p_shader->unshaded || count + int32_t(p_render_data->directional_shadow_count) < 2) {
-		return count; // At most one pass, which its bind looks after.
-	}
+// Whether every program that lights the instance with its first `p_light_passes` positional lights is there, and the
+// plan of its base pass.
+bool RasterizerSceneGLES3::_light_programs_ready(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int p_variant_offset, int32_t p_light_passes, const RenderDataGLES3 *p_render_data, BasePassShadows &r_plan) const {
 	SceneShaderGLES3 &scene_shader = GLES3::MaterialStorage::get_singleton()->shaders.scene_shader;
-	int32_t ready = count;
-	bool all_ready = true;
+	_plan_base_pass_shadows(inst, p_shader, p_light_passes, p_render_data, r_plan);
+	const bool in_base = !r_plan.is_empty();
+	const int32_t items = p_light_passes + p_render_data->directional_shadow_count;
+	bool ready = true;
 	// Every one is asked for, so that all start at once.
-	for (int32_t pass = 0; pass < count + int32_t(p_render_data->directional_shadow_count); pass++) {
-		const uint64_t spec = _get_color_specialization(scene_state.color_pass_specialization, inst, p_shader, pass, count, true, p_render_data);
-		if (!scene_shader.version_is_ready(p_shader->version, SceneShaderGLES3::MODE_COLOR + p_variant_offset, spec, pass == 0 ? &BASE_PASS_FALLBACK : &LIGHT_PASS_FALLBACK)) {
-			all_ready = false;
-			// A directional light's pass is one of its own only while a positional light has the base pass.
-			ready = MIN(ready, pass < count ? pass : 0);
+	for (int32_t pass = 0; pass < (in_base ? items + 1 : MAX(1, items)); pass++) {
+		const int32_t item = in_base ? pass - 1 : pass;
+		if (in_base && pass > 0 && r_plan.covers(item, p_light_passes)) {
+			continue;
 		}
-	}
-	if (!all_ready && !scene_shader.version_was_drawn(p_shader->version, _on_screen_variants(inst->instance_count))) {
-		return -1;
+		const bool additive = !in_base || pass > 0;
+		const uint64_t spec = _get_color_specialization(scene_state.color_pass_specialization, inst, p_shader, pass, item, p_light_passes, additive && items > 0, r_plan, p_render_data);
+		ready = scene_shader.version_is_ready(p_shader->version, SceneShaderGLES3::MODE_COLOR + p_variant_offset, spec, pass == 0 ? &BASE_PASS_FALLBACK : &LIGHT_PASS_FALLBACK) && ready;
 	}
 	return ready;
+}
+
+// How many of the instance's positional lights light it this frame, or -1 to leave the surface out. A shadowed light that
+// has just reached something on screen waits for its programs, and the surface is drawn without it (and those after it)
+// until they are there. A pass that only has a new fog has a stand-in, so it stays. Something not on screen yet waits for
+// all of them, so that it appears whole.
+int32_t RasterizerSceneGLES3::_get_light_pass_count(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data, BasePassShadows &r_plan) const {
+	const int32_t count = inst->light_passes.size();
+	_plan_base_pass_shadows(inst, p_shader, count, p_render_data, r_plan);
+	if (!ShaderGLES3::hold_draws || p_shader->unshaded || (r_plan.is_empty() && count + int32_t(p_render_data->directional_shadow_count) < 2)) {
+		return count; // At most one pass without a light in the base pass, which its bind looks after.
+	}
+	if (_light_programs_ready(inst, p_shader, p_variant_offset, count, p_render_data, r_plan)) {
+		return count;
+	}
+	SceneShaderGLES3 &scene_shader = GLES3::MaterialStorage::get_singleton()->shaders.scene_shader;
+	if (!scene_shader.version_was_drawn(p_shader->version, _on_screen_variants(inst->instance_count))) {
+		return -1;
+	}
+	for (int32_t fewer = count - 1; fewer > 0; fewer--) {
+		if (_light_programs_ready(inst, p_shader, p_variant_offset, fewer, p_render_data, r_plan)) {
+			return fewer;
+		}
+	}
+	_plan_base_pass_shadows(inst, p_shader, 0, p_render_data, r_plan);
+	return 0;
 }
 
 // The depth pre-pass and the opaque colour pass leave the same surfaces out: depth without colour would be a hole.
 bool RasterizerSceneGLES3::_can_draw_both_passes(const GeometryInstanceSurface *p_surf, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data) const {
 	SceneShaderGLES3 &scene_shader = GLES3::MaterialStorage::get_singleton()->shaders.scene_shader;
 	const GeometryInstanceGLES3 *inst = p_surf->owner;
-	const int32_t light_passes = _get_light_pass_count(inst, p_shader, p_variant_offset, p_render_data);
-	const bool uses_additive_lighting = (light_passes + p_render_data->directional_shadow_count) > 0 && !p_shader->unshaded;
-	const uint64_t color = _get_color_specialization(scene_state.color_pass_specialization, inst, p_shader, 0, light_passes, uses_additive_lighting, p_render_data);
+	BasePassShadows plan;
+	const int32_t light_passes = _get_light_pass_count(inst, p_shader, p_variant_offset, p_render_data, plan);
+	const bool in_base = !plan.is_empty();
+	const bool uses_additive_lighting = !in_base && (light_passes + p_render_data->directional_shadow_count) > 0 && !p_shader->unshaded;
 	const GLES3::SceneShaderData *depth_shader = p_shader;
 	if (p_surf->flags & GeometryInstanceSurface::FLAG_USES_SHARED_DEPTH_MATERIAL) {
 		depth_shader = _get_depth_shader(p_surf, p_shader);
@@ -4674,6 +4805,7 @@ bool RasterizerSceneGLES3::_can_draw_both_passes(const GeometryInstanceSurface *
 	if (light_passes < 0) {
 		return false;
 	}
+	const uint64_t color = _get_color_specialization(scene_state.color_pass_specialization, inst, p_shader, 0, in_base ? -1 : 0, light_passes, uses_additive_lighting, plan, p_render_data);
 	// Both are asked, so that both start at once.
 	const bool color_ready = scene_shader.version_can_draw(p_shader->version, SceneShaderGLES3::MODE_COLOR + p_variant_offset, color, &BASE_PASS_FALLBACK, _on_screen_variants(inst->instance_count));
 	return depth_ready && color_ready;
@@ -4851,9 +4983,10 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 		}
 
 		int32_t light_pass_count = inst->light_passes.size();
+		BasePassShadows base_shadows;
 		if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
 			const int variant_offset = (inst->instance_count > 0 || run) ? 1 : 0;
-			light_pass_count = _get_light_pass_count(inst, shader, variant_offset, p_render_data);
+			light_pass_count = _get_light_pass_count(inst, shader, variant_offset, p_render_data, base_shadows);
 		}
 		const bool leave_out = light_pass_count < 0;
 		light_pass_count = MAX(light_pass_count, 0);
@@ -4867,7 +5000,16 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 		 * Disable depth draw
 		 */
 
-		for (int32_t pass = 0; pass < MAX(1, int32_t(light_pass_count + p_render_data->directional_shadow_count)); pass++) {
+		// With lights in the base pass it carries no light of its own, and the passes after it are one light's each.
+		const bool in_base = !base_shadows.is_empty();
+		const int32_t items = light_pass_count + p_render_data->directional_shadow_count;
+
+		for (int32_t pass = 0; pass < (in_base ? items + 1 : MAX(1, items)); pass++) {
+			const int32_t item = in_base ? pass - 1 : pass; // The light: positional ones first, then directional.
+			const bool additive = in_base ? pass > 0 : uses_additive_lighting;
+			if (in_base && pass > 0 && base_shadows.covers(item, light_pass_count)) {
+				continue;
+			}
 			if (leave_out) {
 				break;
 			}
@@ -4919,22 +5061,24 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 			}
 
 			if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
-				if (!uses_additive_lighting && pass == 1) {
+				if (!additive && pass > 0) {
 					// Don't render additive passes if not using additive lighting.
 					break;
 				}
-				if (uses_additive_lighting && pass == 1 && !p_render_data->transparent_bg) {
+				if (additive && pass > 0 && !p_render_data->transparent_bg) {
 					// Enable blending if in opaque pass and not already enabled.
 					scene_state.enable_gl_blend(true);
 				}
-				if (pass < light_pass_count) {
-					RID light_instance_rid = inst->light_passes[pass].light_instance_rid;
+				if (in_base && pass == 0) {
+					// Its lights are all in the plan.
+				} else if (item < light_pass_count) {
+					RID light_instance_rid = inst->light_passes[item].light_instance_rid;
 					if (!GLES3::LightStorage::get_singleton()->light_instance_has_shadow_atlas(light_instance_rid, p_render_data->shadow_atlas)) {
 						// Shadow wasn't able to get a spot on the atlas. So skip it.
 						continue;
 					}
 				} else if (pass > 0) {
-					uint32_t shadow_id = MAX_DIRECTIONAL_LIGHTS - 1 - (pass - light_pass_count);
+					uint32_t shadow_id = MAX_DIRECTIONAL_LIGHTS - 1 - (item - light_pass_count);
 					if (inst->uses_lightmap && scene_state.directional_lights[shadow_id].bake_mode == RSE::LIGHT_BAKE_STATIC) {
 						// Skip shadows for static lights on meshes with a lightmap.
 						continue;
@@ -5142,7 +5286,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 			if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
 				// Only check during color passes as light shader code is compiled out during depth-only pass anyway.
 
-				spec_constants = _get_color_specialization(base_spec_constants, inst, shader, pass, light_pass_count, uses_additive_lighting, p_render_data);
+				spec_constants = _get_color_specialization(base_spec_constants, inst, shader, pass, item, light_pass_count, additive, base_shadows, p_render_data);
 			}
 
 			if constexpr (p_pass_mode == PASS_MODE_DEPTH || p_pass_mode == PASS_MODE_COLOR) {
@@ -5184,18 +5328,78 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 			// Pass in lighting uniforms.
 			if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
 				// Pass light and shadow index and bind shadow texture.
-				if (uses_additive_lighting) {
-					if (pass < light_pass_count) {
-						int32_t shadow_id = inst->light_passes[pass].shadow_id;
+				auto bind_sun_shadow = [&](uint32_t shadow_id) {
+					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::DIRECTIONAL_SHADOW_INDEX, shadow_id, shader->version, instance_variant, spec_constants);
+
+					GLuint tex = GLES3::LightStorage::get_singleton()->directional_shadow_get_texture();
+					glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 3);
+					glBindTexture(GL_TEXTURE_2D, tex);
+
+					if (inst->uses_lightmap) {
+						// Use shadowmasks for directional light passes.
+						GLES3::LightmapInstance *li = GLES3::LightStorage::get_singleton()->get_lightmap_instance(inst->lightmap_instance);
+						GLES3::Lightmap *lm = GLES3::LightStorage::get_singleton()->get_lightmap(li->lightmap);
+
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::LIGHTMAP_SLICE, inst->lightmap_slice_index, shader->version, instance_variant, spec_constants);
+
+						Vector4 uv_scale(inst->lightmap_uv_scale.position.x, inst->lightmap_uv_scale.position.y, inst->lightmap_uv_scale.size.x, inst->lightmap_uv_scale.size.y);
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::LIGHTMAP_UV_SCALE, uv_scale, shader->version, instance_variant, spec_constants);
+
+						if (lightmap_bicubic_upscale) {
+							Vector2 light_texture_size(lm->light_texture_size.x, lm->light_texture_size.y);
+							material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::LIGHTMAP_TEXTURE_SIZE, light_texture_size, shader->version, instance_variant, spec_constants);
+						}
+
+						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::LIGHTMAP_SHADOWMASK_MODE, (uint32_t)lm->shadowmask_mode, shader->version, instance_variant, spec_constants);
+						if (spec_constants & SceneShaderGLES3::USE_LIGHTMAP_SPECULAR) {
+							material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::LIGHTMAP_SPECULAR_INTENSITY, lm->specular_intensity, shader->version, instance_variant, spec_constants);
+						}
+
+						if (lm->shadow_texture.is_valid()) {
+							tex = GLES3::TextureStorage::get_singleton()->texture_get_texid(lm->shadow_texture);
+						} else {
+							tex = GLES3::TextureStorage::get_singleton()->texture_get_texid(GLES3::TextureStorage::get_singleton()->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_2D_ARRAY_WHITE));
+						}
+
+						glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 5);
+						glBindTexture(GL_TEXTURE_2D_ARRAY, tex);
+					}
+				};
+				if (in_base && pass == 0) {
+					const bool rebind = prev_inst != inst || prev_shader != shader || prev_variant != instance_variant || prev_spec_constants != spec_constants;
+					for (int kind = 0; kind < 2; kind++) {
+						const bool omni = kind == 0;
+						const uint32_t count = omni ? base_shadows.omni_count : base_shadows.spot_count;
+						GLuint indices[BasePassShadows::MAX_LIGHTS * 2] = {};
+						for (uint32_t slot = 0; slot < count; slot++) {
+							const GeometryInstanceGLES3::LightPass &light = inst->light_passes[omni ? base_shadows.omni[slot] : base_shadows.spot[slot]];
+							indices[slot * 2] = light.light_id;
+							indices[slot * 2 + 1] = light.shadow_id;
+							const int unit = omni ? base_shadows.omni_units[slot] : base_shadows.spot_units[slot];
+							const SceneShaderGLES3::Uniforms sampler = SceneShaderGLES3::Uniforms((omni ? SceneShaderGLES3::BASE_OMNI_SHADOW_0 : SceneShaderGLES3::BASE_SPOT_SHADOW_0) + slot);
+							material_storage->shaders.scene_shader.version_set_uniform(sampler, unit, shader->version, instance_variant, spec_constants);
+							glActiveTexture(GL_TEXTURE0 + unit);
+							glBindTexture(omni ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, GLES3::LightStorage::get_singleton()->light_instance_get_shadow_texture(light.light_instance_rid, p_render_data->shadow_atlas));
+						}
+						if (count > 0 && rebind) {
+							glUniform2uiv(material_storage->shaders.scene_shader.version_get_uniform(omni ? SceneShaderGLES3::BASE_OMNI_SHADOW_LIGHTS : SceneShaderGLES3::BASE_SPOT_SHADOW_LIGHTS, shader->version, instance_variant, spec_constants), count, indices);
+						}
+					}
+					if (base_shadows.sun) {
+						bind_sun_shadow(MAX_DIRECTIONAL_LIGHTS - 1);
+					}
+				} else if (additive) {
+					if (item < light_pass_count) {
+						int32_t shadow_id = inst->light_passes[item].shadow_id;
 						if (shadow_id >= 0) {
-							uint32_t light_id = inst->light_passes[pass].light_id;
-							bool is_omni = inst->light_passes[pass].is_omni;
+							uint32_t light_id = inst->light_passes[item].light_id;
+							bool is_omni = inst->light_passes[item].is_omni;
 							SceneShaderGLES3::Uniforms uniform_name = is_omni ? SceneShaderGLES3::OMNI_LIGHT_INDEX : SceneShaderGLES3::SPOT_LIGHT_INDEX;
 							material_storage->shaders.scene_shader.version_set_uniform(uniform_name, uint32_t(light_id), shader->version, instance_variant, spec_constants);
 							material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::POSITIONAL_SHADOW_INDEX, uint32_t(shadow_id), shader->version, instance_variant, spec_constants);
 
 							glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 3);
-							RID light_instance_rid = inst->light_passes[pass].light_instance_rid;
+							RID light_instance_rid = inst->light_passes[item].light_instance_rid;
 
 							GLuint tex = GLES3::LightStorage::get_singleton()->light_instance_get_shadow_texture(light_instance_rid, p_render_data->shadow_atlas);
 							if (is_omni) {
@@ -5205,42 +5409,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 							}
 						}
 					} else {
-						uint32_t shadow_id = MAX_DIRECTIONAL_LIGHTS - 1 - (pass - light_pass_count);
-						material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::DIRECTIONAL_SHADOW_INDEX, shadow_id, shader->version, instance_variant, spec_constants);
-
-						GLuint tex = GLES3::LightStorage::get_singleton()->directional_shadow_get_texture();
-						glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 3);
-						glBindTexture(GL_TEXTURE_2D, tex);
-
-						if (inst->uses_lightmap) {
-							// Use shadowmasks for directional light passes.
-							GLES3::LightmapInstance *li = GLES3::LightStorage::get_singleton()->get_lightmap_instance(inst->lightmap_instance);
-							GLES3::Lightmap *lm = GLES3::LightStorage::get_singleton()->get_lightmap(li->lightmap);
-
-							material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::LIGHTMAP_SLICE, inst->lightmap_slice_index, shader->version, instance_variant, spec_constants);
-
-							Vector4 uv_scale(inst->lightmap_uv_scale.position.x, inst->lightmap_uv_scale.position.y, inst->lightmap_uv_scale.size.x, inst->lightmap_uv_scale.size.y);
-							material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::LIGHTMAP_UV_SCALE, uv_scale, shader->version, instance_variant, spec_constants);
-
-							if (lightmap_bicubic_upscale) {
-								Vector2 light_texture_size(lm->light_texture_size.x, lm->light_texture_size.y);
-								material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::LIGHTMAP_TEXTURE_SIZE, light_texture_size, shader->version, instance_variant, spec_constants);
-							}
-
-							material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::LIGHTMAP_SHADOWMASK_MODE, (uint32_t)lm->shadowmask_mode, shader->version, instance_variant, spec_constants);
-							if (spec_constants & SceneShaderGLES3::USE_LIGHTMAP_SPECULAR) {
-								material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::LIGHTMAP_SPECULAR_INTENSITY, lm->specular_intensity, shader->version, instance_variant, spec_constants);
-							}
-
-							if (lm->shadow_texture.is_valid()) {
-								tex = GLES3::TextureStorage::get_singleton()->texture_get_texid(lm->shadow_texture);
-							} else {
-								tex = GLES3::TextureStorage::get_singleton()->texture_get_texid(GLES3::TextureStorage::get_singleton()->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_2D_ARRAY_WHITE));
-							}
-
-							glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 5);
-							glBindTexture(GL_TEXTURE_2D_ARRAY, tex);
-						}
+						bind_sun_shadow(MAX_DIRECTIONAL_LIGHTS - 1 - (item - light_pass_count));
 					}
 				}
 

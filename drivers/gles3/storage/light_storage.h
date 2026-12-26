@@ -885,9 +885,8 @@ public:
 	virtual bool shadow_atlas_update_light(RID p_atlas, RID p_light_instance, float p_coverage, uint64_t p_light_version) override;
 	virtual uint8_t shadow_atlas_get_stale_faces(RID p_atlas, RID p_light_instance, const uint64_t *p_face_versions, uint8_t &r_only_culled) override;
 	virtual void shadow_atlas_set_drawn_face(RID p_atlas, RID p_light_instance, int p_face, uint64_t p_version) override;
-	// Has the next `shadow_atlas_update_light()` ask for this light's shadow again, and this face of an omni light's
-	// cube be drawn then.
-	void shadow_atlas_redraw_light(RID p_atlas, RID p_light_instance, int p_face);
+	// Has the next `shadow_atlas_update_light()` ask for this light's shadow again.
+	void shadow_atlas_redraw_light(RID p_atlas, RID p_light_instance);
 
 	_FORCE_INLINE_ bool shadow_atlas_owns_light_instance(RID p_atlas, RID p_light_instance) {
 		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);

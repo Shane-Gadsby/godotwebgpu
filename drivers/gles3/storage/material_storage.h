@@ -328,6 +328,8 @@ struct SceneShaderData : public ShaderData {
 	bool wireframe;
 
 	bool unshaded;
+	bool uses_vertex_lighting;
+	bool uses_shadow_to_opacity;
 	bool uses_vertex;
 	bool uses_position;
 	bool writes_depth;

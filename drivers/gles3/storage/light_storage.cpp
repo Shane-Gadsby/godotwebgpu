@@ -1577,14 +1577,16 @@ void LightStorage::shadow_atlas_set_quadrant_subdivision(RID p_atlas, int p_quad
 	} while (swaps > 0);
 }
 
-void LightStorage::shadow_atlas_redraw_light(RID p_atlas, RID p_light_instance, int p_face) {
+void LightStorage::shadow_atlas_redraw_light(RID p_atlas, RID p_light_instance) {
 	ShadowAtlas *shadow_atlas = shadow_atlas_owner.get_or_null(p_atlas);
 	ERR_FAIL_NULL(shadow_atlas);
 	const uint32_t *key = shadow_atlas->shadow_owners.getptr(p_light_instance);
 	if (key) {
 		ShadowAtlas::Quadrant::Shadow &shadow = shadow_atlas->quadrants[(*key >> QUADRANT_SHIFT) & 0x3].shadows.write[*key & SHADOW_INDEX_MASK];
 		shadow.version = UINT64_MAX;
-		shadow.drawn_faces[p_face] = 0;
+		for (uint64_t &face : shadow.drawn_faces) {
+			face = 0; // Or an omni light would keep the faces drawn without it.
+		}
 	}
 }
 
