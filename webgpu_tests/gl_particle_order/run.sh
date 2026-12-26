@@ -16,12 +16,12 @@ rm -rf "$W/native" && cp -r "$HERE/project" "$W/native"
 for c in depth reverse reverse2d align cams; do
 	XDG_DATA_HOME="$W/xdg/data" XDG_CONFIG_HOME="$W/xdg/config" XDG_CACHE_HOME="$W/xdg/cache" \
 		Q="mode=shot&case=$c" SHOTDIR="$W/reference" timeout 120 xvfb-run -a -s "-screen 0 1280x720x24" \
-		"$EDITOR" --path "$W/native" --rendering-method forward_plus --rendering-driver vulkan >"$W/reference/$c.log" 2>&1
+		"$EDITOR" --path "$W/native" --audio-driver Dummy --rendering-method forward_plus --rendering-driver vulkan >"$W/reference/$c.log" 2>&1
 	grep -q "Forward+" "$W/reference/$c.log" || { echo "reference $c did not run on Forward+, see $W/reference/$c.log"; exit 1; }
 	# The same natively on the Compatibility renderer (desktop OpenGL maps the read-back buffer instead).
 	XDG_DATA_HOME="$W/xdg/data" XDG_CONFIG_HOME="$W/xdg/config" XDG_CACHE_HOME="$W/xdg/cache" \
 		Q="mode=shot&case=$c" SHOTDIR="$W/native_gl" timeout 200 xvfb-run -a -s "-screen 0 1280x720x24" \
-		"$EDITOR" --path "$W/native" --rendering-method gl_compatibility --rendering-driver opengl3 >"$W/native_gl/$c.log" 2>&1 ||
+		"$EDITOR" --path "$W/native" --audio-driver Dummy --rendering-method gl_compatibility --rendering-driver opengl3 >"$W/native_gl/$c.log" 2>&1 ||
 		echo "native Compatibility $c failed, see $W/native_gl/$c.log"
 done
 PROJECT_DIR="$HERE/project" "$HERE/../gl_perf/export.sh" "$TEMPLATE" "$W/export" "$EDITOR" | tail -1 || exit 1
