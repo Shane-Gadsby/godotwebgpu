@@ -1,8 +1,8 @@
 ## Draws one scene with volumetric fog under each setting in VARIANTS into a 960x540 viewport and saves the pictures to
 ## the folder after "--". With a second folder (the same pictures drawn by Forward+), it checks that over a grid of
 ## patches each setting changes the Compatibility picture as it changes the Forward+ one.
-## Shadows are not judged against Forward+, whose volumetric fog shows little or nothing of an omni light's shadow (a
-## light shut in a closed box still lights it): each shadowed light must darken the fog at a point its occluder shades.
+## Each shadowed light must also darken the fog at a point its occluder shades, and an off-centre camera (in both
+## renderers) must show what a wider centred one shows there.
 ## The surfaces are dark, so that what differs between the variants is mostly the fog. They are shaded, as Forward+
 ## draws no directional shadow into the fog of a scene of unshaded materials.
 extends Node
@@ -33,11 +33,12 @@ const VARIANTS := {
 	"dark": ["fog", 0.0, {"nodes": []}],
 	# One thing at a time.
 	"sun": ["fog", 8.0, {"nodes": ["Sun"]}],
-	"sun_shadowed": ["sun", 0.0, {"nodes": ["SunShadowed"]}],
-	"omni": ["fog", 8.0, {"nodes": ["Omni"]}],
-	"omni_shadowed": ["omni", 0.0, {"nodes": ["OmniShadowed"]}],
+	"sun_shadowed": ["sun", 8.0, {"nodes": ["SunShadowed"]}],
+	# The same as "fog", which draws the omni light already: only the base of the shadowed one.
+	"omni": ["fog", 0.0, {"nodes": ["Omni"]}],
+	"omni_shadowed": ["omni", 8.0, {"nodes": ["OmniShadowed"]}],
 	"spot": ["fog", 8.0, {"nodes": ["Spot"]}],
-	"spot_shadowed": ["spot", 0.0, {"nodes": ["SpotShadowed"]}],
+	"spot_shadowed": ["spot", 8.0, {"nodes": ["SpotShadowed"]}],
 	# FogVolumes, in a scene with no global fog but the enabled effect.
 	"volume_base": ["off", 0.0, {"volumetric_fog_enabled": true, "volumetric_fog_density": 0.0, "nodes": ["Omni"]}],
 	"box": ["volume_base", 8.0, {"nodes": ["Omni", "Box"]}],
@@ -61,11 +62,14 @@ const VARIANTS := {
 	"many": ["fog", 8.0, {"nodes": ["Sun", "Omni", "Spot", "Area", "AreaSide"]}],
 	# Two shadowed lights of different kinds together, against the same two without shadows.
 	"pair": ["fog", 8.0, {"nodes": ["Omni", "Spot"]}],
-	"pair_shadowed": ["pair", 0.0, {"nodes": ["OmniShadowed", "SpotShadowed"]}],
+	"pair_shadowed": ["pair", 8.0, {"nodes": ["OmniShadowed", "SpotShadowed"]}],
 	# An off-centre camera, checked against a wider centred one whose picture holds its own.
 	# One lamp is out to the side, where only they see it.
 	"wide": ["fog", 0.0, {"nodes": ["Omni", "Spot", "Area", "SideLamp"], "wide": true}],
 	"off_centre": ["fog", 0.0, {"nodes": ["Omni", "Spot", "Area", "SideLamp"], "off_centre": true}],
+	# The same with fog volumes, one of them out to the side.
+	"wide_volumes": ["fog", 0.0, {"nodes": ["Omni", "SideLamp", "Box", "SideVolume"], "wide": true}],
+	"off_centre_volumes": ["fog", 0.0, {"nodes": ["Omni", "SideLamp", "Box", "SideVolume"], "off_centre": true}],
 }
 
 # The off-centre camera's view is moved by these shares of its picture, right and up: left and down here, where the lamps
@@ -254,6 +258,9 @@ func _build() -> void:
 	_volume("Cone", RenderingServer.FOG_VOLUME_SHAPE_CONE, _fog_material(0.5, Color(0.9, 0.9, 0.9)))
 	_volume("Cylinder", RenderingServer.FOG_VOLUME_SHAPE_CYLINDER, _fog_material(0.5, Color(0.9, 0.9, 0.9)))
 	_volume("World", RenderingServer.FOG_VOLUME_SHAPE_WORLD, _fog_material(0.06, Color(0.9, 0.9, 0.9)))
+	# Outside what the centred camera sees.
+	_volume("SideVolume", RenderingServer.FOG_VOLUME_SHAPE_BOX, _fog_material(0.5, Color(0.9, 0.5, 0.2)))
+	_nodes["SideVolume"].position = Vector3(-12.5, 1.5, -6.0)
 	var material := _fog_material(0.8, Color(0.3, 0.8, 0.4))
 	material.height_falloff = 1.0
 	# Bright enough for Forward+, which packs a cell's emission into 8 and 9 bits.
@@ -379,6 +386,11 @@ func _check_pair() -> void:
 # The wide camera's picture holds the off-centre one's, smaller. The fog, the lamps in it and the sky behind must agree,
 # to the edges of the off-centre picture, which lie outside what a centred camera sees.
 func _check_off_centre(p_references: Dictionary) -> void:
+	for variant in ["off_centre", "off_centre_volumes"]:
+		_check_against_wide(p_references, variant, variant.replace("off_centre", "wide"))
+
+
+func _check_against_wide(p_references: Dictionary, p_variant: String, p_wide: String) -> void:
 	var middle := Vector2(SIZE) / 2.0
 	var shift := Vector2(SIZE) * Vector2(OFF_CENTRE.x, -OFF_CENTRE.y)
 	for renderer in [["Compatibility", _images], ["Forward+", p_references]]:
@@ -391,14 +403,11 @@ func _check_off_centre(p_references: Dictionary) -> void:
 			for x in range(60, SIZE.x, 60):
 				var at := Vector2i(x, y)
 				var in_wide := Vector2i(middle + (Vector2(at) + shift - middle) / WIDE)
-				var difference := _largest(_mean(images["off_centre"], at) - _mean(images["wide"], in_wide))
+				var difference := _largest(_mean(images[p_variant], at) - _mean(images[p_wide], in_wide))
 				total += difference
 				patches += 1
 				if difference > worst:
 					worst = difference
 					worst_patch = at
-		if renderer[0] == "Forward+":
-			print("note Forward+ off-centre against centred: worst %.1f at %s, mean %.1f" % [worst, worst_patch, total / patches])
-			continue
-		_expect(worst <= 16.0, "off_centre: matches the centred camera, worst at %s" % worst_patch, worst)
-		_expect(total / patches <= 3.0, "off_centre: and on average", total / patches)
+		_expect(worst <= 16.0, "%s: %s matches the centred camera, worst at %s" % [p_variant, renderer[0], worst_patch], worst)
+		_expect(total / patches <= 3.0, "%s: %s, and on average" % [p_variant, renderer[0]], total / patches)

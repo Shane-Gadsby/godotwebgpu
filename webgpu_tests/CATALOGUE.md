@@ -176,6 +176,8 @@ webgpu_tests/gl_fog/run.sh
 # Volumetric fog and FogVolume in the Compatibility renderer as in Forward+: density, albedo, emission, ambient light,
 # the three kinds of light with and without shadows, the volume shapes and fog shaders (board task 911). Run after a
 # change to drivers/gles3's volumetric fog, its use in the scene and sky shaders, or the light and shadow data it reads.
+# It also checks both renderers' fog under an off-centre camera (frustum offset, XR) against a wider centred one (board
+# tasks 1026, 1031), so run it after a change to the froxel grid in renderer_rd's fog.cpp or volumetric_fog*.glsl too.
 # Draws Forward+ first, so it needs a Vulkan card; native, on a hidden display, a few minutes. OUT=<dir> keeps pictures:
 webgpu_tests/gl_volumetric_fog/run.sh
 # Forward+ and Forward Mobile: fog aerial perspective as the sky's only reader follows the camera, and a reflection probe
