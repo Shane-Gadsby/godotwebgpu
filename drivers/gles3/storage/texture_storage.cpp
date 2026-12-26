@@ -1824,7 +1824,20 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	}
 #endif // GL_API_ENABLED
 #ifdef GLES_API_ENABLED
-	if (!RasterizerUtilGLES3::is_gles_over_gl()) {
+	if (!RasterizerUtilGLES3::is_gles_over_gl() && texture->is_from_native_handle && texture->real_format == Image::FORMAT_RGBAF && texture->type == Texture::TYPE_2D) {
+		// A float texture the renderer made (the 2D global illumination's, board task 919): its values, not clipped to 8 bits.
+		Vector<uint8_t> data;
+		data.resize(Image::get_image_data_size(texture->alloc_width, texture->alloc_height, Image::FORMAT_RGBAF, false));
+		GLuint framebuffer = 0;
+		glGenFramebuffers(1, &framebuffer);
+		glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture->tex_id, 0);
+		glPixelStorei(GL_PACK_ALIGNMENT, 4);
+		glReadPixels(0, 0, texture->alloc_width, texture->alloc_height, GL_RGBA, GL_FLOAT, data.ptrw());
+		glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+		glDeleteFramebuffers(1, &framebuffer);
+		image = Image::create_from_data(texture->alloc_width, texture->alloc_height, false, Image::FORMAT_RGBAF, data);
+	} else if (!RasterizerUtilGLES3::is_gles_over_gl()) {
 		// On web and mobile we always read an RGBA8 image with no mipmaps.
 		const Texture *source = _texture_2d_read_source(p_texture, texture);
 		Vector<uint8_t> data;

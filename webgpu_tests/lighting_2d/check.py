@@ -603,6 +603,8 @@ def main():
     ap.add_argument("--refs", required=True)
     ap.add_argument("--tol", type=int, default=1)
     ap.add_argument("--web", action="store_true")
+    # WebGL 2 (ANGLE) rounds by one level over large areas against native OpenGL: run_web.sh WEBGL=1 allows a mean of 1.
+    ap.add_argument("--web-mean", type=float, default=0.5)
     ap.add_argument("--mutate", default="")
     ap.add_argument("--only", default="")
     args = ap.parse_args()
@@ -773,8 +775,8 @@ def main():
             continue
         d = diff(img[n], ref)
         if args.web:
-            ok = d.mean() <= 0.5 and d.max() <= 8
-            report(ok, label, f"mean {d.mean():.3f} max {d.max()} (web: mean <= 0.5, max <= 8)")
+            ok = d.mean() <= args.web_mean and d.max() <= 8
+            report(ok, label, f"mean {d.mean():.3f} max {d.max()} (web: mean <= {args.web_mean}, max <= 8)")
         else:
             report(
                 d.max() <= args.tol,

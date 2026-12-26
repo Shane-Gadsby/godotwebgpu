@@ -8,8 +8,7 @@
 #
 # Opens windows: it runs under xvfb-run -a on a hidden display itself without a DISPLAY, never on the user's desktop. Hold the gpu
 # lock (pb lock gpu --max 10m) around it: it renders for about half a minute per renderer. Exit 0 when every check passes.
-# Forward+ and Mobile run the passes; Compatibility has none, so it only checks that nothing runs, that the pictures do not change
-# and (here) that the warning is printed once.
+# Forward+ and Mobile run the passes as compute shaders, Compatibility as fragment ones (board task 919): all three are checked alike.
 set -uo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -43,16 +42,15 @@ for renderer in ${RENDERERS:-forward_plus mobile compatibility}; do
 		continue
 	fi
 	python3 -I "$HERE/check.py" "$dir/result.json" --renderer "$renderer" || status=1
-	if [[ "$renderer" == compatibility ]]; then
-		# The Compatibility renderer warns once that it has no 2D GI, however many frames ask for it.
-		warned=$(grep -c "2D global illumination .* not supported by the Compatibility renderer" "$OUT/$renderer.log" || true)
-		if [[ "$warned" == 1 ]]; then echo "PASS compatibility warning: printed once"; else echo "FAIL compatibility warning: printed $warned times (want 1)"; status=1; fi
-	fi
-	if [[ -n "${MUTATE:-}" && "$renderer" != compatibility ]]; then
+	if [[ -n "${MUTATE:-}" ]]; then
 		for kind in falloff surface energy quarter leak gap fix_same fix_info capture_mode capture_bounce passes layout off_info off_pixels off_on empty c_formula c_physics c_strength c_zero c_off c_offhash c_mask1 c_mask3 c_wall c_tiles c_z c_normal c_normal_left l_none l_energy l_size l_sub l_off l_shadow o_wall o_line o_alpha0 o_mask0 o_light o_texel o_draws o_uploads o_stale c_leak; do
 			python3 -I "$HERE/check.py" "$dir/result.json" --renderer "$renderer" --mutate "$kind" | tail -1 || status=1
 		done
 	fi
 done
+# Compatibility's passes against Forward+'s, probe for probe and lit pixel for lit pixel (board task 919).
+if [[ -f "$OUT/forward_plus/result.json" && -f "$OUT/compatibility/result.json" ]]; then
+	python3 -I "$HERE/parity.py" "$OUT/forward_plus/result.json" "$OUT/compatibility/result.json" --what "Compatibility against Forward+" || status=1
+fi
 echo "renders and logs in $OUT"
 exit $status

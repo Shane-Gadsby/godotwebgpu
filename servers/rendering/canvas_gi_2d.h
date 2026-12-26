@@ -34,7 +34,7 @@
 #include "core/templates/vector.h"
 
 // Settings and layout math of the fork's 2D global illumination (webgpu_site/LIGHTING_2D_DESIGN.md section 6.5, board task 545),
-// shared by the canvas renderers: the RD renderer runs the passes (RendererRD::CanvasGI), the GLES3 one warns once and does nothing.
+// shared by the canvas renderers: the RD renderer runs the passes as compute (RendererRD::CanvasGI), the GLES3 one as fragment passes (GLES3::CanvasGI).
 namespace CanvasGI2D {
 
 enum Resolution {

@@ -15,6 +15,12 @@ OUT="${OUT:-$(mktemp -d)}"
 [[ -f "$TEMPLATE" ]] || { echo "no template at $TEMPLATE" >&2; exit 1; }
 rm -rf "$OUT/export" "$OUT/render" "$OUT/project" && mkdir -p "$OUT/export" "$OUT/config" "$OUT/data" "$OUT/cache"
 cp -r "$HERE/project" "$OUT/project"
+# WEBGL=1: the Compatibility renderer (WebGL 2), from a template built with opengl3=yes, against its own native references.
+refs=forward_plus
+if [[ -n "${WEBGL:-}" ]]; then
+	refs=compatibility
+	printf '\n[rendering]\n\nrenderer/rendering_method.web="gl_compatibility"\n' >>"$OUT/project/project.godot"
+fi
 cat > "$OUT/project/export_presets.cfg" <<PRESET
 [preset.0]
 
@@ -31,6 +37,7 @@ script_export_mode=2
 
 custom_template/debug="$TEMPLATE"
 custom_template/release="$TEMPLATE"
+$( [[ -z "${WEBGL:-}" ]] || printf 'custom_template/webgl_debug="%s"\ncustom_template/webgl_release="%s"\nvariant/renderer=1' "$TEMPLATE" "$TEMPLATE" )
 variant/extensions_support=false
 variant/thread_support=false
 vram_texture_compression/for_desktop=true
@@ -44,7 +51,7 @@ xvfb-run -a -s "-screen 0 1280x720x24" "$EDITOR" --rendering-driver vulkan --pat
 [[ -f "$OUT/export/index.html" ]] || { echo "export produced no index.html (see $OUT/export.log)" >&2; exit 1; }
 cd "$HERE" && EXPORT_DIR="$OUT/export" RENDER_DIR="$OUT/render" xvfb-run -a -s "-screen 0 1280x720x24" node run_web.mjs || { echo "FAIL the page rendered with console errors"; exit 1; }
 status=0
-python3 -I "$HERE/check.py" "$OUT/render" --refs "$HERE/refs/forward_plus" --web || status=1
+python3 -I "$HERE/check.py" "$OUT/render" --refs "$HERE/refs/$refs" --web ${WEBGL:+--web-mean 1.0} || status=1
 if [[ -z "${ONLY:-}" ]]; then
 	warned=$(python3 -I -c "import json,sys; print(len(json.load(open('$OUT/render/console.json'))['warnings']))")
 	if [[ "$warned" == 1 ]]; then echo "PASS dropped-light warning: printed once"; else echo "FAIL dropped-light warning: printed $warned times (want 1)"; status=1; fi

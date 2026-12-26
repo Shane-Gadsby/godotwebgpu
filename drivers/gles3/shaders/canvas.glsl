@@ -16,6 +16,8 @@ USE_INSTANCING = false
 USE_AMBIENT_OCCLUSION = false
 USE_CONTACT_SHADOWS = false
 USE_TILED_LIGHTS = false
+USE_GI = false
+USE_GI_CAPTURE = false
 
 #[vertex]
 
@@ -411,6 +413,13 @@ uvec4 tiled_texel(uint p_texel) {
 }
 #endif
 
+// 2D global illumination (board task 919): cascade 0 of the radiance cascades. A material whose textures leave no unit for it
+// gets none.
+#if defined(USE_GI) && !defined(NO_GI_UNIT)
+#define GI_LIT
+uniform highp sampler2D gi_texture; //texunit:-12
+#endif
+
 uniform mediump uint batch_flags;
 uniform highp uint specular_shininess_in;
 uniform highp float emission_energy_in;
@@ -687,6 +696,37 @@ float ambient_occlusion_factor(vec2 p_screen_pos) {
 }
 #endif
 
+#ifdef GI_LIT
+// The indirect light from the 2D global illumination at a screen position, as in the Forward+ canvas shader: cascade 0 holds
+// four direction bins per probe, one per quarter turn, in four tiles of the texture, with hardware bilinear between the probes
+// of one tile. Without a normal the bins average; with one each bin is weighed by the normal against a light direction at 45
+// degrees of height, scaled so that a flat normal gives the average.
+vec3 gi_irradiance(vec2 p_screen_pos, vec3 p_normal, bool p_normal_used) {
+	vec2 gi_size = vec2(textureSize(gi_texture, 0));
+	vec2 probes = gi_size * 0.5;
+	vec2 pp = clamp(p_screen_pos * (gi_params.y * 0.5), vec2(0.5), probes - 0.5);
+	vec3 sum = vec3(0.0);
+	for (int j = 0; j < 4; j++) {
+		vec2 tile = vec2(float(j & 1), float(j >> 1));
+		vec3 bin = textureLod(gi_texture, (tile * probes + pp) / gi_size, 0.0).rgb;
+		float w = 0.25;
+		if (p_normal_used) {
+			vec2 sign_xy = vec2((j == 1 || j == 2) ? -0.5 : 0.5, j >= 2 ? -0.5 : 0.5);
+			w = max(dot(p_normal, vec3(sign_xy, 0.70710678)), 0.0) * 0.35355339;
+		}
+		sum += bin * w;
+	}
+	return sum;
+}
+#endif
+
+#if defined(USE_GI_CAPTURE) && !defined(USE_LINEAR_COLORS)
+// The capture is in linear light, as in the RenderingDevice renderers, whose colors come in linear there.
+vec3 gi_to_linear(vec3 p_color) {
+	return mix(pow((p_color + vec3(0.055)) * (1.0 / 1.055), vec3(2.4)), p_color * (1.0 / 12.92), lessThan(p_color, vec3(0.04045)));
+}
+#endif
+
 float msdf_median(float r, float g, float b) {
 	return max(min(r, g), min(max(r, g), b));
 }
@@ -760,6 +800,15 @@ void main() {
 	}
 
 	uint light_count = read_draw_data_flags & uint(0xF); // Max 16 lights.
+#ifdef USE_GI_CAPTURE
+	// In the 2D global illumination capture the light count's bits are the item's gi_mode. The one lit item is the one that
+	// stands for a light with gi_contribute, lit by that light alone.
+#ifdef DISABLE_LIGHTING
+	light_count = 0u;
+#else
+	light_count = 1u;
+#endif
+#endif
 	bool using_light = light_count > 0u || directional_light_count > 0u;
 #ifdef USE_TILED_LIGHTS
 	// More lights reach this item than it can hold: it takes those of its screen tile, and tests each against itself.
@@ -775,7 +824,14 @@ void main() {
 	bool normal_used = false;
 #endif
 
-	if (normal_used || (using_light && bool(batch_flags & BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED))) {
+	// An item that takes global illumination reads its normal map too (the GI bins are weighed by it), lit or not.
+#ifdef GI_LIT
+	bool gi_item = bool(read_draw_data_flags & INSTANCE_FLAGS_GI);
+#else
+	bool gi_item = false;
+#endif
+
+	if (normal_used || ((using_light || gi_item) && bool(batch_flags & BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED))) {
 #ifdef NO_NORMAL_MAP_UNIT
 		normal.xy = vec2(0.0);
 #else
@@ -821,6 +877,9 @@ void main() {
 #ifndef NO_EMISSION_MAP_UNIT
 	if (bool(batch_flags & BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED)) {
 		emission = texture(emission_texture, uv).rgb * emission_energy_in;
+#if defined(USE_GI_CAPTURE) && !defined(USE_LINEAR_COLORS)
+		emission = gi_to_linear(texture(emission_texture, uv).rgb) * emission_energy_in;
+#endif
 	}
 #endif
 
@@ -858,6 +917,10 @@ void main() {
 	}
 
 	vec4 base_color = color;
+#if defined(USE_GI_CAPTURE) && !defined(DISABLE_LIGHTING)
+	// What the light adds over black (and over a white surface) is what it sends into the capture.
+	color.rgb = vec3(0.0);
+#endif
 
 #ifdef MODE_LIGHT_ONLY
 	float light_only_alpha = 0.0;
@@ -1059,6 +1122,48 @@ void main() {
 	}
 
 	light_blend_resolve(color.rgb, lighten_acc, mix_acc);
+#endif
+
+#if defined(GI_LIT) && !defined(MODE_UNSHADED) && !defined(MODE_LIGHT_ONLY)
+	if (gi_item) {
+		// Indirect light from the 2D global illumination, added like a light: the item's color times what arrives (gi_params.x
+		// is LightingEnvironment2D's gi_bounce_strength).
+		color.rgb += base_color.rgb * gi_irradiance(vertex, normal, normal_used) * gi_params.x;
+	}
+#endif
+
+#ifdef USE_GI_CAPTURE
+	// The 2D global illumination capture: rgb is the premultiplied radiance the item sends back, a how much of the light behind
+	// it the item blocks. See servers/rendering/renderer_rd/shaders/canvas.glsl, whose formula this is.
+	{
+		uint gi_mode = read_draw_data_flags & 3u;
+#ifndef DISABLE_LIGHTING
+		// The item of a light: an emitter of its color (the light's, over white), already as the light draws it.
+		vec3 gi_color = color.rgb;
+#elif !defined(USE_LINEAR_COLORS)
+		vec3 gi_color = gi_to_linear(max(color.rgb, vec3(0.0)));
+#else
+	vec3 gi_color = color.rgb;
+#endif
+		vec3 gi_radiance = vec3(0.0);
+		float gi_opacity = 0.0;
+		if ((gi_mode & 1u) != 0u) {
+			// An emitter that does not block is a thin glowing medium, its light per viewport pixel of path (ambient_occlusion.x:
+			// viewport pixels per GI pixel). One that blocks too is a surface.
+			float gi_medium = (gi_mode & 2u) != 0u ? 1.0 : ambient_occlusion.x;
+			vec3 gi_emit = emission;
+			if ((read_draw_data_flags & INSTANCE_FLAGS_GI_EMIT_COLOR) != 0u) {
+				gi_emit += gi_color;
+			}
+			gi_radiance += gi_emit * uintBitsToFloat(read_draw_data_lights.y) * (color.a * gi_medium);
+		}
+		if ((gi_mode & 2u) != 0u) {
+			gi_opacity = color.a;
+			gi_radiance += gi_color * (color.a * ambient_occlusion.w);
+		}
+		frag_color = vec4(gi_radiance, gi_opacity);
+		return;
+	}
 #endif
 
 #ifdef MODE_LIGHT_ONLY

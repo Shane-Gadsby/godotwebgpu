@@ -22,7 +22,7 @@ var results := {}
 var stage: Node2D
 var items: Array[RID] = []
 var shaders: Array[RID] = []
-var rd: RenderingDevice
+var rd: Object  # RenderingDevice, untyped: a WebGL 2 template has no such class.
 var view := Vector2(640, 360)
 var readbacks := {}
 
@@ -42,7 +42,7 @@ func _ready() -> void:
 		JavaScriptBridge.eval("window.__gi_done = false; window.__gi_result = '';")
 	else:
 		DirAccess.make_dir_recursive_absolute(out_dir)
-	rd = RenderingServer.get_rendering_device()
+	rd = RenderingServer.call("get_rendering_device") if RenderingServer.has_method("get_rendering_device") else null
 	view = get_viewport().get_visible_rect().size
 	stage = Node2D.new()
 	add_child(stage)
@@ -137,7 +137,7 @@ func _run(run_name: String, cfg: Dictionary, build: Callable, samples: Array = [
 		else:
 			res["info"][key] = v
 	var data := {}
-	if rd != null and info.get("ran", false):
+	if info.get("ran", false):
 		var want: Array = []
 		if samples.size() > 0 or pixels.size() > 0:
 			want.append(["texture", info["texture"]])
@@ -189,6 +189,14 @@ func _run(run_name: String, cfg: Dictionary, build: Callable, samples: Array = [
 # Reads textures of the renderer's device back, waiting for the asynchronous readbacks (the web returns them some frames late).
 func _read(want: Array) -> Dictionary:
 	var out := {}
+	if rd == null:
+		# The Compatibility renderer: its textures are read through the rendering server, as half floats like Forward+'s.
+		for w in want:
+			var img := RenderingServer.texture_2d_get(w[1])
+			if img != null:
+				img.convert(Image.FORMAT_RGBAH)
+			out[w[0]] = img.get_data() if img != null else PackedByteArray()
+		return out
 	readbacks.clear()
 	var done := func(bytes: PackedByteArray, key: String) -> void:
 		readbacks[key] = bytes

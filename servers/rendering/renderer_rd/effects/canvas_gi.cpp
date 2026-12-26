@@ -165,62 +165,13 @@ bool CanvasGI::prepare(RID p_render_target, const Size2i &p_viewport_size, const
 }
 
 void CanvasGI::_update_occluders(Targets &r_targets, const LocalVector<Occluder> &p_occluders, float p_bounce) {
-	bool same = r_targets.occluder_bounce == p_bounce && r_targets.occluder_state.size() == p_occluders.size();
-	for (uint32_t i = 0; same && i < p_occluders.size(); i++) {
-		const OccluderState &state = r_targets.occluder_state[i];
-		const Occluder &occluder = p_occluders[i];
-		same = state.shape_version == occluder.shape_version && state.transform == occluder.transform && state.gi_color == occluder.gi_color;
-	}
-	if (same) {
+	if (!CanvasGI2D::update_occluder_state(p_occluders, p_bounce, r_targets.occluder_state, r_targets.occluder_bounce)) {
 		return;
 	}
-	r_targets.occluder_bounce = p_bounce;
-	r_targets.occluder_state.resize(p_occluders.size());
 
 	LocalVector<OccluderVertex> vertices;
 	LocalVector<uint32_t> indices;
-	for (uint32_t i = 0; i < p_occluders.size(); i++) {
-		const Occluder &occluder = p_occluders[i];
-		r_targets.occluder_state[i] = { occluder.shape_version, occluder.transform, occluder.gi_color };
-
-		// Premultiplied, in the capture's linear color, sending back the same share of its color as an occluding item does.
-		const float alpha = MIN(occluder.gi_color.a, 1.0f);
-		const Color linear = occluder.gi_color.srgb_to_linear();
-		const float back = p_bounce * alpha;
-		OccluderVertex vertex = { {}, {}, { linear.r * back, linear.g * back, linear.b * back, alpha }, -1.0f };
-
-		// Occluders are appended in order, so where two overlap the later one covers as it did in a draw of its own.
-		if (!occluder.segments->is_empty()) {
-			const Vector2 *ends = occluder.segments->ptr();
-			for (int j = 0; j + 1 < occluder.segments->size(); j += 2) {
-				const Vector2 a = occluder.transform.xform(ends[j]);
-				const Vector2 b = occluder.transform.xform(ends[j + 1]);
-				const uint32_t base = vertices.size();
-				vertex.position[0] = a.x;
-				vertex.position[1] = a.y;
-				vertex.other[0] = b.x;
-				vertex.other[1] = b.y;
-				for (int corner = 0; corner < 4; corner++) {
-					vertex.corner = corner;
-					vertices.push_back(vertex);
-				}
-				for (uint32_t corner : { 0, 1, 2, 2, 1, 3 }) {
-					indices.push_back(base + corner);
-				}
-			}
-		} else {
-			const uint32_t base = vertices.size();
-			for (const Vector2 &point : *occluder.points) {
-				const Vector2 position = occluder.transform.xform(point);
-				vertex.position[0] = position.x;
-				vertex.position[1] = position.y;
-				vertices.push_back(vertex);
-			}
-			for (int index : *occluder.triangles) {
-				indices.push_back(base + index);
-			}
-		}
-	}
+	CanvasGI2D::build_occluder_geometry(p_occluders, p_bounce, vertices, indices);
 
 	if (indices.is_empty()) {
 		// Nothing with a shape: no draw, and no buffers to keep.

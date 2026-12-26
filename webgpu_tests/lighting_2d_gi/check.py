@@ -31,7 +31,7 @@ consumption c_formula, c_physics, c_strength, c_zero, c_off, c_offhash, c_mask1,
 and for the lights and occluders (board task 592) l_none, l_energy, l_size, l_sub, l_off, l_shadow, o_wall, o_line, o_alpha0,
 o_mask0, o_light, o_texel, o_draws, o_uploads, o_stale.
 
-Compatibility has no GI: --renderer compatibility only checks that nothing ran and the pictures are the same.
+Compatibility runs the same passes as fragment shaders (board task 919), so it is checked the same way.
 """
 
 import argparse
@@ -202,27 +202,6 @@ def run_checks(res, mutate, renderer):
     view = env["view"]
     center = (view[0] / 2.0, view[1] / 2.0)
     R = dict(res)
-
-    if renderer == "compatibility":
-        # No GI on the Compatibility renderer: nothing runs, the picture does not change.
-        for name in ("single", "wall", "modes", "empty", "off_unmarked", "off_marked", "on_marked"):
-            if name in R:
-                rep.check(f"{name} no info", R[name]["info"] == {}, "the renderer has no GI passes")
-        if "light_gi_off" in R:
-            rep.check(
-                "light nothing",
-                R["light_gi"]["info"] == {} and R["light_gi"]["hash"] == R["light_plain"]["hash"],
-                "Compatibility draws a light with gi_contribute as one without",
-            )
-        hashes = {R[n]["hash"] for n in ("off_unmarked", "off_marked", "on_marked") if n in R}
-        rep.check("off identical", len(hashes) == 1, f"{len(hashes)} different pictures")
-        if "consume_single" in R and "consume_plain" in R:
-            rep.check(
-                "consume nothing",
-                R["consume_single"]["hash"] == R["consume_plain"]["hash"],
-                "Compatibility draws the consume scene as the one with nothing marked",
-            )
-        return rep
 
     # Mutations: swap the run a check reads for one that must fail it.
     if mutate == "energy":

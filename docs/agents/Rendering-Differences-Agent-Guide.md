@@ -46,7 +46,7 @@ dynamic resolution, spatial audio, and performance. Keep to what you can act on.
 | 3D particle lights | `is_particle_lights_supported()` | yes | yes | no effect | no effect |
 | Physical atmosphere, clouds, wet surfaces, water | `is_atmosphere_supported()`, `is_volumetric_clouds_supported()`, `is_weather_supported()`, `is_water_supported()` | yes | yes | no (flat water plane) | no |
 | Terrain | `is_terrain_supported()` | yes | yes | draws, untested | draws, untested |
-| 2D global illumination | (no query; see the 2D guide) | yes | yes | yes (not phones by default) | no |
+| 2D global illumination | (no query; see the 2D guide) | yes | yes | yes (not phones by default) | yes (not phones by default; needs float color buffers) |
 
 A software WebGPU adapter runs Mobile, so everything in the Forward+ rows reads "no" there.
 

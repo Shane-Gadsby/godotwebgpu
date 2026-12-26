@@ -371,7 +371,7 @@ to the canvas items of its quadrants). Checked against the code on 2026-12-22, t
 | desktop, Forward+ or Mobile renderer | off | runs | Half, 5, Medium (project settings) |
 | web, desktop browser, WebGPU | off | runs; same cost as native | same |
 | phone: the `mobile` feature, or a web export with `web_android` or `web_ios` | off | nothing unless `rendering/2d/gi/allow_on_mobile` | the same defaults; the opt-in user sets Eighth |
-| Compatibility, web without WebGPU | off | nothing, one warning | none |
+| Compatibility, web without WebGPU | off | runs as fragment passes (task 919); without float colour buffers nothing, one warning | same |
 
 Differences from what this section planned: GI is off by default **everywhere**, not only on mobile (it is a feature a project turns
 on); there is no per-tier default resolution (Half on every tier, Eighth is advice for the phone opt-in, since the phone tier is
@@ -407,8 +407,8 @@ snapped to world, the same trick as `texture_sdf`'s oversize), and a one-frame l
 transforms (it does not: same frame, same item list).
 
 **Compatibility**: the passes are fragment passes on `RGBA16F`, which WebGL2 supports with `EXT_color_buffer_half_float`;
-the port is real work (a GLES3 version of the capture variant and the cascade shader) and is **cut from v1**: `gi_enabled`
-warns and does nothing on `gl_compatibility`.
+the port is real work (a GLES3 version of the capture variant and the cascade shader), was cut from v1 and was built for task
+919: a pass-for-pass copy of the compute passes (`drivers/gles3/effects/canvas_gi.cpp`), the same numbers as Forward+.
 
 ### 6.6 Tiled lights (phase 11, optional)
 
@@ -568,6 +568,7 @@ cost in §7 is an estimate from tap counts and published numbers.
 | 2026-12-22 | Phase 9 (task 545): items take GI in `canvas.glsl` (`sc_use_gi`, binding 10); `gi_mode` on `CanvasItem`; user approved the look "a glowing sprite lights the walls and floor". `Light2D.gi_contribute` not built: it needs a capture-only item in the canvas shader, which task 588 is changing. |
 | 2026-12-22 | Phase 10 (task 545): GI is off by default on every tier, and a phone needs `allow_on_mobile` (checked against the code); no per-tier default resolution; a `TileMapLayer` passes `gi_mode` to its tile items (found by writing the authoring guide: a tile map set to Occluder blocked nothing); the manual gets its own page, `tutorials/2d/2d_global_illumination.rst`. Phone run taken (4.7 ms at eighth: still opt-in only). Open: `gi_contribute`, `LightOccluder2D` as a GI occluder, more than one canvas. |
 | 2026-12-25 | Task 592: `gi_contribute` and occluders in GI built; occluders block by default (`gi_color.a` opts out). Open: more than one canvas. |
+| 2026-12-27 | Task 919: GI on Compatibility and WebGL 2, as fragment passes (not a probe grid, so the look matches). |
 
 
 ## 14. References

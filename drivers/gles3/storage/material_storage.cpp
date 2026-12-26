@@ -2880,7 +2880,7 @@ void CanvasShaderData::set_code(const String &p_code) {
 
 	texture_units = _texture_unit_count(gen_code.texture_uniforms);
 	sampled_units = _sampled_unit_count(gen_code, texture_units) + int(uses_sdf);
-	_add_texture_unit_defines(gen_code.defines, sampled_units, 6); // Colour, both atlases, three maps.
+	_add_texture_unit_defines(gen_code.defines, sampled_units, 7); // Colour, both atlases, three maps, 2D global illumination.
 
 	MaterialStorage::get_singleton()->shaders.canvas_shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines, texture_uniform_data);
 	ERR_FAIL_COND(!MaterialStorage::get_singleton()->shaders.canvas_shader.version_is_valid(version));

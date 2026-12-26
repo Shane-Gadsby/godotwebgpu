@@ -26,7 +26,7 @@ await new Promise((resolve) => {
 	server.listen(0, '127.0.0.1', resolve);
 });
 
-const browser = await launchChrome({ mode: 'real', headless: false });
+const browser = await launchChrome({ mode: 'real', headless: false, webglOnGpu: !!process.env.WEBGL });
 const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
 const errors = [];
 page.on('console', (msg) => {
@@ -37,11 +37,18 @@ page.on('console', (msg) => {
 });
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
 await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
-const adapter = await page.evaluate(async () => {
+const webgl = !!process.env.WEBGL;
+const adapter = await page.evaluate(async (useWebgl) => {
+	if (useWebgl) {
+		const gl = document.createElement('canvas').getContext('webgl2');
+		const info = gl.getExtension('WEBGL_debug_renderer_info');
+		const renderer = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+		return { renderer, isFallbackAdapter: /swiftshader|llvmpipe|software/i.test(renderer) };
+	}
 	const a = await navigator.gpu.requestAdapter();
 	const i = a.info;
 	return { vendor: i.vendor, architecture: i.architecture, isFallbackAdapter: i.isFallbackAdapter ?? a.isFallbackAdapter };
-});
+}, webgl);
 let timedOut = false;
 try {
 	await page.waitForFunction(() => window.__gi_done === true, null, { timeout: 300000, polling: 250 });

@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/effects/canvas_gi.h"
 #include "drivers/gles3/shaders/canvas.glsl.gen.h"
 #include "drivers/gles3/shaders/canvas_occlusion.glsl.gen.h"
 #include "drivers/gles3/storage/material_storage.h"
@@ -63,9 +64,15 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 		INSTANCE_FLAGS_SHADOW_MASKED_SHIFT = 13, // 16 bits.
 		// Tiled lights (task 918): the item takes its lights from the screen tile lists; lights[1] is its light mask and lights[2] its z.
 		INSTANCE_FLAGS_TILED = (1 << 29),
+		// 2D global illumination (board task 919): the item receives it (its light mask meets the environment's gi_item_mask).
+		INSTANCE_FLAGS_GI = (1 << 30),
+		// In the GI capture, bits 0 and 1 of the flags are the item's gi_mode, this one whether an emitter also sends out its own
+		// color, and lights[1] its emission energy.
+		INSTANCE_FLAGS_GI_EMIT_COLOR = (1 << 2),
 	};
 
 	enum {
+		GI_TEXTURE_UNIT = 12, // 2D global illumination's cascade 0, `texunit:-12` in canvas.glsl.
 		TILED_TEXTURE_UNIT = 11, // Counted down from Config::renderer_texture_unit_end, as `texunit:-11` in canvas.glsl.
 		TILED_TEXTURE_WIDTH = 256, // Texels.
 		TILED_RENDERER_UNITS = 7, // What a tiled program samples of the renderer's: colour, both atlases, three maps and the lists.
@@ -128,6 +135,11 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 
 		// A new number at each change of the lines above, so that a shadow atlas row drawn from the old ones is drawn again.
 		uint64_t shape_version = 0;
+
+		// The shape for the 2D global illumination capture (board task 919): a closed polygon's triangles, or lines.
+		Vector<Vector2> gi_points;
+		Vector<int> gi_triangles;
+		Vector<Vector2> gi_segments;
 
 		int sdf_point_count = 0;
 		int sdf_index_count = 0;
@@ -225,6 +237,8 @@ public:
 		float ambient_occlusion[4]; // Radius, intensity and power of LightingEnvironment2D's ambient occlusion.
 
 		float frag_coord_transform[4]; // Offset (xy) and Y sign (z) from gl_FragCoord to FRAGCOORD.
+
+		float gi_params[4]; // 2D global illumination: LightingEnvironment2D's gi_bounce_strength, GI pixels per viewport pixel.
 	};
 
 	static_assert(sizeof(StateBuffer) % 16 == 0, "2D state UBO size must be a multiple of 16 bytes");
@@ -411,7 +425,17 @@ public:
 		uint32_t tiled_items = 0; // Recorded this canvas_render_items(), for --verbose.
 		CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
 		CanvasLighting2D::LightGrid light_grid; // the positional lights of this canvas_render_items(), for light selection
-		bool gi_warned = false; // the Compatibility renderer has no 2D global illumination (task 545): warned once
+		bool gi_warned = false; // 2D global illumination needs float color buffers (board task 919): warned once without them
+
+		// 2D global illumination (board task 919). While the capture of the items with a gi_mode is being drawn: the pass
+		// flag, the occluder bounce and the GI pixels per viewport pixel. While a canvas with GI is drawn: cascade 0, the item
+		// mask that takes it and the same scale.
+		bool gi_capture_pass = false;
+		float gi_capture_bounce = 0.0f;
+		float gi_capture_scale = 1.0f;
+		GLuint gi_texture = 0;
+		uint32_t gi_item_mask = 0;
+		float gi_scale = 1.0f;
 
 		// Work counted over one `canvas_render_items()`, printed with `--verbose` (webgpu_tests/gl_canvas_cpu).
 		struct Stats {
@@ -458,6 +482,12 @@ public:
 
 	typedef void Texture;
 
+	// 2D global illumination (board task 919): made at the first use.
+	GLES3::CanvasGI *canvas_gi = nullptr;
+	LocalVector<Item *> gi_light_items; // The items that stand for the lights in the capture.
+	void _gi_update(RID p_to_render_target, Item *p_item_list, Light *p_light_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel);
+	void _gi_draw_occluders(RID p_to_render_target, const Transform2D &p_canvas_transform);
+
 	void canvas_begin(RID p_to_render_target, bool p_to_backbuffer, bool p_backbuffer_has_mipmaps);
 
 	//virtual void draw_window_margins(int *black_margin, RID *black_image) override;
@@ -471,6 +501,7 @@ public:
 	void light_update_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_near, float p_far, LightOccluderInstance *p_occluders, const Rect2 &p_light_rect, float p_filter_reach) override;
 	void light_shadow_reserve(int p_rows) override;
 	void light_update_directional_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_cull_distance, const Rect2 &p_clip_rect, LightOccluderInstance *p_occluders) override;
+	Dictionary canvas_gi_get_info(RID p_render_target) override;
 
 	void render_sdf(RID p_render_target, LightOccluderInstance *p_occluders) override;
 	RID occluder_polygon_create() override;

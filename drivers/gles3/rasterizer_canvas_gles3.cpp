@@ -114,12 +114,19 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 	Transform2D canvas_transform_inverse = p_canvas_transform.affine_inverse();
 
-	// 2D global illumination (board task 545) is not ported to Compatibility (webgpu_site/LIGHTING_2D_DESIGN.md section 6.5): it
-	// warns once and does nothing.
-	if (unlikely(!state.gi_warned) && (get_lighting_environment().gi_enabled || GLOBAL_GET_CACHED(bool, "rendering/2d/gi/enabled"))) {
-		state.gi_warned = true;
-		WARN_PRINT("2D global illumination (rendering/2d/gi/enabled, LightingEnvironment2D.gi_enabled) is not supported by the Compatibility renderer and does nothing.");
+	// 2D global illumination (board task 919): draws the items with a gi_mode into the GI target and traces it, before anything
+	// of this canvas is drawn. Nothing happens, and nothing is read but one setting, when no viewport asks for it.
+	if (!state.gi_capture_pass) {
+		_gi_update(p_to_render_target, p_item_list, p_light_list, p_canvas_transform, p_default_filter, p_default_repeat, p_snap_2d_vertices_to_pixel);
+		// The items add the GI light when the viewport's passes ran for this frame.
+		state.gi_texture = 0;
+		if (canvas_gi && canvas_gi->has_targets()) {
+			state.gi_texture = canvas_gi->get_texture(p_to_render_target);
+			state.gi_item_mask = get_lighting_environment().gi_item_mask;
+			state.gi_scale = 1.0f / float(canvas_gi->get_divisor(p_to_render_target));
+		}
 	}
+	const GLuint gi_texture = state.gi_capture_pass ? 0 : state.gi_texture;
 
 	// Clear out any state that may have been left from the 3D pass.
 	reset_canvas();
@@ -344,6 +351,10 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		StateBuffer state_buffer;
 
 		Size2i ssize = texture_storage->render_target_get_size(p_to_render_target);
+		if (state.gi_capture_pass) {
+			// The GI capture draws the viewport's pixels into a smaller target: the screen transform maps the whole viewport onto it.
+			ssize = Size2i(Math::round(ssize.width / state.gi_capture_scale), Math::round(ssize.height / state.gi_capture_scale));
+		}
 
 		// If we've overridden the render target's color texture, then we need
 		// to invert the Y axis, so 2D texture appear right side up.
@@ -408,6 +419,14 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		state_buffer.ambient_occlusion[1] = canvas_environment.ambient_occlusion_intensity;
 		state_buffer.ambient_occlusion[2] = canvas_environment.ambient_occlusion_power;
 		state_buffer.ambient_occlusion[3] = 0.0f;
+		state_buffer.gi_params[0] = canvas_environment.gi_bounce_strength;
+		state_buffer.gi_params[1] = state.gi_scale;
+		state_buffer.gi_params[2] = 0.0f;
+		state_buffer.gi_params[3] = 0.0f;
+		if (state.gi_capture_pass) {
+			state_buffer.ambient_occlusion[0] = 1.0f / state.gi_capture_scale; // Viewport pixels per GI pixel (the emitter's radiance).
+			state_buffer.ambient_occlusion[3] = state.gi_capture_bounce;
+		}
 
 		glBindBufferBase(GL_UNIFORM_BUFFER, BASE_UNIFORM_LOCATION, state.canvas_instance_data_buffers[state.current_data_buffer_index].state_ubo);
 		glBufferData(GL_UNIFORM_BUFFER, sizeof(StateBuffer), &state_buffer, GL_STREAM_DRAW);
@@ -420,6 +439,10 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - 5);
 	glBindTexture(GL_TEXTURE_2D, texture_storage->render_target_get_sdf_texture(p_to_render_target));
+	if (gi_texture != 0) {
+		glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - GI_TEXTURE_UNIT);
+		glBindTexture(GL_TEXTURE_2D, gi_texture);
+	}
 
 	{
 		state.default_filter = p_default_filter;
@@ -689,6 +712,13 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		glActiveTexture(GL_TEXTURE0);
 	}
 
+	if (gi_texture != 0) {
+		// Not left where the next capture and trace write it.
+		glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - GI_TEXTURE_UNIT);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		glActiveTexture(GL_TEXTURE0);
+	}
+
 	state.lighting_2d.end(r_render_info);
 	if (unlikely(OS::get_singleton()->is_stdout_verbose())) {
 		_print_stats();
@@ -949,8 +979,15 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 	const GLES3::CanvasMaterialData *bound_material = nullptr;
 
 	uint64_t base_specialization = GLES3::Config::get_singleton()->shadow_atlas_2d_float ? 0 : (uint64_t)CanvasShaderGLES3::USE_RGBA_SHADOWS;
-	if (is_ambient_occlusion_active()) {
-		base_specialization |= (uint64_t)CanvasShaderGLES3::USE_AMBIENT_OCCLUSION; // LightingEnvironment2D (board task 543)
+	if (state.gi_capture_pass) {
+		base_specialization |= (uint64_t)CanvasShaderGLES3::USE_GI_CAPTURE; // 2D global illumination (board task 919)
+	} else {
+		if (is_ambient_occlusion_active()) {
+			base_specialization |= (uint64_t)CanvasShaderGLES3::USE_AMBIENT_OCCLUSION; // LightingEnvironment2D (board task 543)
+		}
+		if (state.gi_texture != 0) {
+			base_specialization |= (uint64_t)CanvasShaderGLES3::USE_GI;
+		}
 	}
 
 	for (uint32_t i = 0; i <= state.current_batch_index; i++) {
@@ -998,8 +1035,8 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 
 		// A program that is still compiling: a finished one for the same vertex format and no more features stands in.
 		const ShaderGLES3::Fallback fallback = {
-			CanvasShaderGLES3::USE_NINEPATCH | CanvasShaderGLES3::USE_PRIMITIVE | CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_INSTANCING | CanvasShaderGLES3::USE_RGBA_SHADOWS | CanvasShaderGLES3::USE_INSTANCE_TEXTURE,
-			CanvasShaderGLES3::USE_AMBIENT_OCCLUSION | CanvasShaderGLES3::USE_CONTACT_SHADOWS | CanvasShaderGLES3::USE_TILED_LIGHTS,
+			CanvasShaderGLES3::USE_NINEPATCH | CanvasShaderGLES3::USE_PRIMITIVE | CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_INSTANCING | CanvasShaderGLES3::USE_RGBA_SHADOWS | CanvasShaderGLES3::USE_INSTANCE_TEXTURE | CanvasShaderGLES3::USE_GI_CAPTURE,
+			CanvasShaderGLES3::USE_AMBIENT_OCCLUSION | CanvasShaderGLES3::USE_CONTACT_SHADOWS | CanvasShaderGLES3::USE_TILED_LIGHTS | CanvasShaderGLES3::USE_GI,
 			CanvasShaderGLES3::DISABLE_LIGHTING,
 		};
 		bool success = material_storage->shaders.canvas_shader.version_bind_or_hold(shader_version, variant, specialization, &fallback);
@@ -1021,7 +1058,12 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 		GLES3::CanvasShaderData::BlendMode blend_mode = state.canvas_instance_batches[i].blend_mode;
 		Color blend_color = state.canvas_instance_batches[i].blend_color;
 
-		if (last_blend_mode != blend_mode || last_blend_color != blend_color) {
+		if (state.gi_capture_pass) {
+			// The GI capture holds premultiplied radiance and opacity: emitters (alpha 0) add, occluders cover.
+			glEnable(GL_BLEND);
+			glBlendEquation(GL_FUNC_ADD);
+			glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+		} else if (last_blend_mode != blend_mode || last_blend_color != blend_color) {
 			if (last_blend_mode == GLES3::CanvasShaderData::BLEND_MODE_DISABLED) {
 				// re-enable it
 				glEnable(GL_BLEND);
@@ -1167,7 +1209,7 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 		if (candidates > light_count) {
 			const GLES3::CanvasMaterialData *material_data = state.canvas_instance_batches[state.current_batch_index].material_data;
 			const bool can_tile = !material_data || !material_data->shader_data->valid ||
-					(!material_data->shader_data->unshaded && material_data->shader_data->sampled_units + TILED_RENDERER_UNITS <= GLES3::Config::get_singleton()->texture_sample_budget);
+					(!material_data->shader_data->unshaded && material_data->shader_data->sampled_units + TILED_RENDERER_UNITS + int(state.gi_texture != 0 && !state.gi_capture_pass) <= GLES3::Config::get_singleton()->texture_sample_budget);
 			state.item_tiled = state.lighting_2d.settings.tiled_lights && can_tile;
 			if (state.item_tiled) {
 				if (!state.tiled_uploaded) {
@@ -1200,6 +1242,23 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 				break;
 			}
 		}
+	}
+
+	// 2D global illumination (board task 919).
+	if (state.gi_capture_pass) {
+		if (!p_item->beam_light) {
+			// No light is drawn on the items in the capture: the light count's bits say what the item does in GI, and lights[1] is
+			// its emission energy.
+			base_flags |= uint32_t(p_item->gi_mode) & 3u;
+			base_flags |= p_item->gi_emit_color ? uint32_t(INSTANCE_FLAGS_GI_EMIT_COLOR) : 0u;
+		} else {
+			// A light's own capture item: an emitter that sends its color (the shader sets the light count to 1).
+			base_flags &= ~uint32_t(15u);
+			base_flags |= uint32_t(RSE::CANVAS_ITEM_GI_MODE_EMITTER) | uint32_t(INSTANCE_FLAGS_GI_EMIT_COLOR);
+		}
+		memcpy(&lights[1], &p_item->gi_emission_energy, sizeof(uint32_t));
+	} else if (state.gi_texture != 0 && (p_item->light_mask & state.gi_item_mask)) {
+		base_flags |= INSTANCE_FLAGS_GI;
 	}
 
 	bool lights_disabled = light_count == 0 && !state.item_tiled && !state.using_directional_lights;
@@ -2918,6 +2977,12 @@ void RasterizerCanvasGLES3::occluder_polygon_set_shape(RID p_occluder, const Vec
 		oc->sdf_point_count = p_points.size();
 	}
 
+	// The GI capture draws a closed polygon's triangles, and lines for an open one or one that does not triangulate.
+	const bool gi_triangles = p_closed && !sdf_indices.is_empty();
+	oc->gi_points = gi_triangles ? p_points : Vector<Vector2>();
+	oc->gi_triangles = gi_triangles ? sdf_indices : Vector<int>();
+	oc->gi_segments = gi_triangles ? Vector<Vector2>() : lines;
+
 	if (sdf_indices.size()) {
 		if (oc->sdf_vertex_array == 0) {
 			oc->sdf_index_count = sdf_indices.size();
@@ -3708,6 +3773,15 @@ void fragment() {
 }
 
 RasterizerCanvasGLES3::~RasterizerCanvasGLES3() {
+	for (Item *item : gi_light_items) {
+		memdelete(item);
+	}
+	gi_light_items.clear();
+	if (canvas_gi) {
+		memdelete(canvas_gi);
+		canvas_gi = nullptr;
+	}
+
 	singleton = nullptr;
 
 	GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
