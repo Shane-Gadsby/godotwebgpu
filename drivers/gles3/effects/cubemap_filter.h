@@ -75,7 +75,7 @@ public:
 	// filtered for the perceptual roughness i / (n - 1) and read at sqrt(roughness) * (n - 1), as in the other renderers.
 	int get_roughness_levels(int p_mipmap_count) const { return CLAMP(roughness_layers, 1, MAX(p_mipmap_count, 1)); }
 
-	void filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubemap, GLuint p_dest_framebuffer, int p_source_size, int p_level_count, int p_layer);
+	void filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubemap, GLuint p_dest_framebuffer, int p_source_size, int p_level_count, int p_layer, bool p_fast = false);
 
 	// A buffer of IRRADIANCE_SH_COUNT vec4, zeroed, for project_irradiance() to write.
 	GLuint create_irradiance_buffer();

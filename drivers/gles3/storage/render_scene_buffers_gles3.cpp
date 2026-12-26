@@ -771,6 +771,71 @@ void RenderSceneBuffersGLES3::free_render_buffer_data() {
 	ssao_buffers.unref();
 	clear_ssao_depth_buffer();
 	camera_finish_buffers.unref();
+	clear_sky_pass_buffers();
+}
+
+GLuint RenderSceneBuffersGLES3::ensure_sky_pass_fbo(int p_pass) {
+	SKY_PASS &pass = sky_passes[p_pass];
+	if (pass.color != 0) {
+		return pass.fbo;
+	}
+
+	// Half float for the alpha and for colors over 1. Without a float target, 8 bits of what the screen shows.
+	const bool hdr = !GLES3::Config::get_singleton()->radiance.encoded;
+	const GLenum internal_format = hdr ? GL_RGBA16F : GL_RGBA8;
+	const GLenum type = hdr ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE;
+	const Size2i size = get_sky_pass_size(p_pass);
+	const GLenum target = view_count > 1 ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
+
+	glActiveTexture(GL_TEXTURE0);
+	glGenTextures(1, &pass.color);
+	glBindTexture(target, pass.color);
+	if (view_count > 1) {
+		glTexImage3D(target, 0, internal_format, size.x, size.y, view_count, 0, GL_RGBA, type, nullptr);
+	} else {
+		glTexImage2D(target, 0, internal_format, size.x, size.y, 0, GL_RGBA, type, nullptr);
+	}
+	glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, 0);
+	GLES3::Utilities::get_singleton()->texture_allocated_data(pass.color, size.x * size.y * view_count * (hdr ? 8 : 4), p_pass == 0 ? "Sky half resolution texture" : "Sky quarter resolution texture");
+	glBindTexture(target, 0);
+
+	glGenFramebuffers(1, &pass.fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, pass.fbo);
+	if (view_count == 1) {
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, pass.color, 0);
+	} else if (!emulate_multiview) {
+#ifndef IOS_ENABLED
+		glFramebufferTextureMultiviewOVR(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, pass.color, 0, 0, view_count);
+#endif
+	} else {
+		// Each view's layer is attached as it is drawn.
+		glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, pass.color, 0, 0);
+	}
+	const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+	if (status != GL_FRAMEBUFFER_COMPLETE) {
+		WARN_PRINT_ONCE("Sky resolution pass framebuffer is incomplete.");
+		glDeleteFramebuffers(1, &pass.fbo);
+		pass.fbo = 0;
+	}
+	return pass.fbo;
+}
+
+void RenderSceneBuffersGLES3::clear_sky_pass_buffers() {
+	for (SKY_PASS &pass : sky_passes) {
+		if (pass.color != 0) {
+			GLES3::Utilities::get_singleton()->texture_free_data(pass.color);
+			pass.color = 0;
+		}
+		if (pass.fbo != 0) {
+			glDeleteFramebuffers(1, &pass.fbo);
+			pass.fbo = 0;
+		}
+	}
 }
 
 GLuint RenderSceneBuffersGLES3::get_ssao_depth_buffer() {

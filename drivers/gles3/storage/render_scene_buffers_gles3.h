@@ -91,6 +91,12 @@ public:
 	FBDEF ssao_depth; // the depth pre-pass of multisampled render buffers, resolved for SSAO
 
 	// Buffers for our glow implementation
+	// A sky shader's half and quarter resolution passes, seen from this viewport. Allocated on first use.
+	struct SKY_PASS {
+		GLuint color = 0; // A 2D texture, or a 2D array with a layer for each view.
+		GLuint fbo = 0;
+	} sky_passes[2];
+
 	struct GLOW {
 		GLES3::Glow::Level levels[GLES3::Glow::BUFFER_COUNT];
 	} glow;
@@ -129,6 +135,12 @@ public:
 	bool has_backbuffer_mipmaps() const { return backbuffer3d_levels > 1; }
 	void check_glow_buffers(); // Check if we need to initialize our glow buffers.
 	void clear_glow_buffers();
+
+	// Pass 0 is the half resolution one, pass 1 the quarter resolution one.
+	Size2i get_sky_pass_size(int p_pass) const { return Size2i(MAX(internal_size.x >> (p_pass + 1), 1), MAX(internal_size.y >> (p_pass + 1), 1)); }
+	GLuint get_sky_pass_texture(int p_pass) const { return sky_passes[p_pass].color; }
+	GLuint ensure_sky_pass_fbo(int p_pass); // 0 if it can't be made.
+	void clear_sky_pass_buffers();
 
 	GLuint get_ssao_depth_buffer(); // Allocated on first use.
 	GLuint get_ssao_depth_fbo() const { return ssao_depth.fbo; }

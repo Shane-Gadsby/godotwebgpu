@@ -44,14 +44,14 @@ in vec2 uv_interp;
 
 uniform samplerCube radiance; //texunit:-2
 #ifdef USE_CUBEMAP_PASS
-uniform samplerCube half_res; //texunit:-2
-uniform samplerCube quarter_res; //texunit:-3
+uniform samplerCube half_res; //texunit:-3
+uniform samplerCube quarter_res; //texunit:-5
 #elif defined(USE_MULTIVIEW)
-uniform sampler2DArray half_res; //texunit:-2
-uniform sampler2DArray quarter_res; //texunit:-3
+uniform sampler2DArray half_res; //texunit:-3
+uniform sampler2DArray quarter_res; //texunit:-5
 #else
-uniform sampler2D half_res; //texunit:-2
-uniform sampler2D quarter_res; //texunit:-3
+uniform sampler2D half_res; //texunit:-3
+uniform sampler2D quarter_res; //texunit:-5
 #endif
 
 uniform highp sampler2D global_shader_parameters_texture; //texunit:-4
@@ -265,6 +265,7 @@ void main() {
 	}
 
 	// COLOR is linear, as in Forward+: the source_color uniforms, textures and lights arrive decoded.
+
 	color *= sky_energy_multiplier;
 
 #if !defined(DISABLE_FOG)
@@ -281,7 +282,11 @@ void main() {
 
 #endif // DISABLE_FOG
 
-#if defined(USE_CUBEMAP_PASS) || defined(OUTPUT_LINEAR)
+#if defined(USE_HALF_RES_PASS) || defined(USE_QUARTER_RES_PASS)
+	// These passes keep COLOR, linear, for a later one to read as HALF_RES_COLOR or QUARTER_RES_COLOR. The energy and the
+	// fog go in here as well as in the pass that reads it, as in the other renderers.
+	frag_color = vec4(color, alpha);
+#elif defined(USE_CUBEMAP_PASS) || defined(OUTPUT_LINEAR)
 	// A radiance cubemap or a reflection probe: the light as it is.
 	frag_color.rgb = radiance_encode(color);
 	frag_color.a = alpha;
@@ -299,5 +304,5 @@ void main() {
 #ifdef USE_DEBANDING
 	frag_color.rgb += interleaved_gradient_noise(gl_FragCoord.xy) * sky_energy_multiplier * luminance_multiplier;
 #endif
-#endif // USE_CUBEMAP_PASS || OUTPUT_LINEAR
+#endif
 }

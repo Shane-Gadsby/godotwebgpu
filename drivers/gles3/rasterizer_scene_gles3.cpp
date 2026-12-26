@@ -621,6 +621,12 @@ void RasterizerSceneGLES3::_free_sky_data(Sky *p_sky) {
 		p_sky->radiance_framebuffer = 0;
 		GLES3::Utilities::get_singleton()->buffer_free_data(p_sky->irradiance_sh_buffer);
 		p_sky->irradiance_sh_buffer = 0;
+		for (GLuint &texture : p_sky->pass_radiance) {
+			if (texture != 0) {
+				GLES3::Utilities::get_singleton()->texture_free_data(texture);
+				texture = 0;
+			}
+		}
 	}
 }
 
@@ -717,6 +723,27 @@ GLuint _init_radiance_texture(int p_size, int p_mipmaps, String p_name) {
 
 	GLES3::Utilities::get_singleton()->texture_allocated_data(radiance_id, Image::get_image_data_size(p_size, p_size, config->radiance.pixel_size == 8 ? Image::FORMAT_RGBAH : Image::FORMAT_RGBA8, true), p_name);
 	return radiance_id;
+}
+
+// A cubemap a sky shader's half or quarter resolution pass is kept in, for the radiance map. It holds the color as
+// the shader wrote it, with the alpha.
+static GLuint _init_sky_pass_radiance_texture(int p_size, const String &p_name) {
+	const bool hdr = !GLES3::Config::get_singleton()->radiance.encoded;
+	GLuint texture = 0;
+
+	glGenTextures(1, &texture);
+	glBindTexture(GL_TEXTURE_CUBE_MAP, texture);
+	for (int i = 0; i < 6; i++) {
+		glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, hdr ? GL_RGBA16F : GL_RGBA8, p_size, p_size, 0, GL_RGBA, hdr ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, nullptr);
+	}
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAX_LEVEL, 0);
+
+	GLES3::Utilities::get_singleton()->texture_allocated_data(texture, p_size * p_size * 6 * (hdr ? 8 : 4), p_name);
+	return texture;
 }
 
 void RasterizerSceneGLES3::_update_dirty_skys() {
@@ -1013,16 +1040,81 @@ Color RasterizerSceneGLES3::_get_plain_background_color(RID p_env, const Color &
 	return result;
 }
 
-void RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_environment_effects_in_post, bool p_output_linear) {
-	ERR_FAIL_COND(p_env.is_null());
+void RasterizerSceneGLES3::_bind_sky_pass_textures(const GLES3::SkyShaderData *p_shader_data, const GLuint *p_passes, GLenum p_target, GLES3::DefaultGLTexture p_default) {
+	const bool used[2] = { p_shader_data->uses_half_res_color, p_shader_data->uses_quarter_res_color };
+	const int units[2] = { 3, 5 }; // Below the last unit, as sky.glsl has them.
+	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+	const GLES3::Texture *fallback = texture_storage->get_texture(texture_storage->texture_gl_get_default(p_default));
+	for (int i = 0; i < 2; i++) {
+		if (!used[i]) {
+			continue;
+		}
+		glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - units[i]);
+		glBindTexture(p_target, p_passes[i] != 0 ? p_passes[i] : fallback->tex_id);
+	}
+}
+
+bool RasterizerSceneGLES3::_draw_sky_passes(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, const Ref<RenderSceneBuffersGLES3> &p_render_buffers, bool p_flip_y) {
+	GLES3::SkyMaterialData *material_data = _get_sky_material_data(p_env);
+	ERR_FAIL_NULL_V(material_data, true);
+	const GLES3::SkyShaderData *shader_data = material_data->shader_data;
+	ERR_FAIL_NULL_V(shader_data, true);
+
+	const bool uses[2] = { shader_data->uses_half_res, shader_data->uses_quarter_res };
+	if (!uses[0] && !uses[1]) {
+		return true;
+	}
+
+	const bool multiview = p_render_buffers->get_view_count() > 1;
+	const uint32_t layers = p_render_buffers->emulate_multiview ? p_render_buffers->get_view_count() : 1;
+	const uint64_t pass_specs[2] = { SkyShaderGLES3::USE_HALF_RES_PASS, SkyShaderGLES3::USE_QUARTER_RES_PASS };
+	bool drawn = true;
+
+	scene_state.reset_gl_state();
+	scene_state.enable_gl_depth_test(false);
+	scene_state.enable_gl_blend(false);
+	scene_state.enable_gl_scissor_test(false);
+	scene_state.set_gl_cull_mode(RSE::CULL_MODE_DISABLED);
+
+	// The quarter resolution pass first: the half resolution one may read it.
+	for (int pass = 1; pass >= 0; pass--) {
+		if (!uses[pass]) {
+			continue;
+		}
+		const GLuint fbo = p_render_buffers->ensure_sky_pass_fbo(pass);
+		if (fbo == 0) {
+			continue;
+		}
+		const Size2i size = p_render_buffers->get_sky_pass_size(pass);
+		glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+		glViewport(0, 0, size.x, size.y);
+		for (uint32_t layer = 0; layer < layers; layer++) {
+			if (p_render_buffers->emulate_multiview) {
+				glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, p_render_buffers->get_sky_pass_texture(pass), 0, layer);
+				scene_state.multiview_data.view_index = layer;
+				_update_scene_ubo(scene_state.multiview_buffer, SCENE_MULTIVIEW_UNIFORM_LOCATION, sizeof(SceneState::MultiviewUBO), &scene_state.multiview_data, "Multiview UBO");
+			}
+			drawn = _draw_sky(p_env, p_projection, p_transform, p_sky_energy_multiplier, 1.0, multiview, p_flip_y, true, false, p_render_buffers, pass_specs[pass]) && drawn;
+		}
+	}
+
+	if (p_render_buffers->emulate_multiview) {
+		scene_state.multiview_data.view_index = 0;
+		_update_scene_ubo(scene_state.multiview_buffer, SCENE_MULTIVIEW_UNIFORM_LOCATION, sizeof(SceneState::MultiviewUBO), &scene_state.multiview_data, "Multiview UBO");
+	}
+	return drawn;
+}
+
+bool RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_environment_effects_in_post, bool p_output_linear, const Ref<RenderSceneBuffersGLES3> &p_render_buffers, uint64_t p_pass_spec, bool p_hold) {
+	ERR_FAIL_COND_V(p_env.is_null(), false);
 
 	RSE::EnvironmentBG background = environment_get_background(p_env);
 	GLES3::SkyMaterialData *material_data = (background == RSE::ENV_BG_CLEAR_COLOR || background == RSE::ENV_BG_COLOR) ? _get_flat_color_sky_material_data(p_env) : _get_sky_material_data(p_env);
-	ERR_FAIL_NULL(material_data);
+	ERR_FAIL_NULL_V(material_data, false);
 	material_data->bind_uniforms();
 
 	GLES3::SkyShaderData *shader_data = material_data->shader_data;
-	ERR_FAIL_NULL(shader_data);
+	ERR_FAIL_NULL_V(shader_data, false);
 
 	uint64_t spec_constants = p_use_multiview ? (uint64_t)SkyShaderGLES3::USE_MULTIVIEW : 0;
 	if (p_flip_y) {
@@ -1033,6 +1125,11 @@ void RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, 
 	}
 	if (p_output_linear) {
 		spec_constants |= SkyShaderGLES3::OUTPUT_LINEAR;
+	}
+	if (p_pass_spec != 0) {
+		// These passes keep the color as written: one program whatever the output is.
+		spec_constants &= ~uint64_t(SkyShaderGLES3::APPLY_TONEMAPPING | SkyShaderGLES3::OUTPUT_LINEAR);
+		spec_constants |= p_pass_spec;
 	}
 
 	// Camera
@@ -1057,9 +1154,14 @@ void RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, 
 	sky_transform = sky_transform * p_transform.basis;
 
 	GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
+	if (p_hold) {
+		// Not drawn without its passes, but compiled alongside them.
+		material_storage->shaders.sky_shader.version_is_ready(shader_data->version, SkyShaderGLES3::MODE_BACKGROUND, spec_constants);
+		return false;
+	}
 	bool success = material_storage->shaders.sky_shader.version_bind_or_hold(shader_data->version, SkyShaderGLES3::MODE_BACKGROUND, spec_constants);
 	if (!success) {
-		return;
+		return false;
 	}
 
 	material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::ORIENTATION, sky_transform, shader_data->version, SkyShaderGLES3::MODE_BACKGROUND, spec_constants);
@@ -1084,8 +1186,25 @@ void RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, 
 		glBindBuffer(GL_UNIFORM_BUFFER, 0);
 	}
 
+	// Global shader uniforms: what the scene's draws left on this unit is something else.
+	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 4);
+	glBindTexture(GL_TEXTURE_2D, material_storage->global_shader_parameters_get_texture());
+
+	// The quarter resolution pass reads neither, the half resolution one the quarter's.
+	GLuint passes[2] = {};
+	if (p_render_buffers.is_valid()) {
+		if (p_pass_spec == 0 && shader_data->uses_half_res) {
+			passes[0] = p_render_buffers->get_sky_pass_texture(0);
+		}
+		if ((p_pass_spec & SkyShaderGLES3::USE_QUARTER_RES_PASS) == 0 && shader_data->uses_quarter_res) {
+			passes[1] = p_render_buffers->get_sky_pass_texture(1);
+		}
+	}
+	_bind_sky_pass_textures(shader_data, passes, p_use_multiview ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D, p_use_multiview ? GLES3::DEFAULT_GL_TEXTURE_2D_ARRAY_WHITE : GLES3::DEFAULT_GL_TEXTURE_WHITE);
+
 	glBindVertexArray(sky_globals.screen_triangle_array);
 	glDrawArrays(GL_TRIANGLES, 0, 3);
+	return true;
 }
 
 void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier) {
@@ -1138,46 +1257,75 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 		cm = correction * cm;
 
 		GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
-		bool success = material_storage->shaders.sky_shader.version_bind_shader(shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
-		if (!success) {
-			return;
-		}
+		const uint64_t face_spec = SkyShaderGLES3::USE_INVERTED_Y | SkyShaderGLES3::APPLY_TONEMAPPING;
+		// HALF_RES_COLOR and QUARTER_RES_COLOR in the faces: the passes of the same directions, black without one.
+		GLuint passes[2] = {};
+		const bool uses_pass[2] = { shader_data->uses_half_res, shader_data->uses_quarter_res };
 
-		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::POSITION, p_transform.origin, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
-		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::TIME, time, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
-		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::PROJECTION, cm.columns[2][0], cm.columns[0][0], cm.columns[2][1], cm.columns[1][1], shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
-		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::SKY_ENERGY_MULTIPLIER, p_sky_energy_multiplier, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
-		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::LUMINANCE_MULTIPLIER, 1.0, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
-		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::SOURCE_COLOR_MASK, material_data->source_color_mask, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
+		// The six faces, with one of the shader's passes, into a cubemap.
+		auto draw_faces = [&](uint64_t spec, GLuint p_texture, int p_size) -> bool {
+			if (!material_storage->shaders.sky_shader.version_bind_shader(shader_data->version, SkyShaderGLES3::MODE_CUBEMAP, spec)) {
+				return false;
+			}
 
-		Color fog_color = environment_get_fog_light_color(p_env).srgb_to_linear() * environment_get_fog_light_energy(p_env);
-		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::FOG_ENABLED, environment_get_fog_enabled(p_env), shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
-		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::FOG_AERIAL_PERSPECTIVE, environment_get_fog_aerial_perspective(p_env), shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
-		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::FOG_LIGHT_COLOR, fog_color, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
-		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::FOG_SUN_SCATTER, environment_get_fog_sun_scatter(p_env), shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
-		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::FOG_DENSITY, environment_get_fog_density(p_env), shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
-		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::FOG_SKY_AFFECT, environment_get_fog_sky_affect(p_env), shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
-		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::DIRECTIONAL_LIGHT_COUNT, sky_globals.directional_light_count, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
+			material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::POSITION, p_transform.origin, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP, spec);
+			material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::TIME, time, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP, spec);
+			material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::PROJECTION, cm.columns[2][0], cm.columns[0][0], cm.columns[2][1], cm.columns[1][1], shader_data->version, SkyShaderGLES3::MODE_CUBEMAP, spec);
+			material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::SKY_ENERGY_MULTIPLIER, p_sky_energy_multiplier, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP, spec);
+			material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::LUMINANCE_MULTIPLIER, 1.0, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP, spec);
+			material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::SOURCE_COLOR_MASK, material_data->source_color_mask, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP, spec);
 
-		glBindVertexArray(sky_globals.screen_triangle_array);
+			Color fog_color = environment_get_fog_light_color(p_env).srgb_to_linear() * environment_get_fog_light_energy(p_env);
+			material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::FOG_ENABLED, environment_get_fog_enabled(p_env), shader_data->version, SkyShaderGLES3::MODE_CUBEMAP, spec);
+			material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::FOG_AERIAL_PERSPECTIVE, environment_get_fog_aerial_perspective(p_env), shader_data->version, SkyShaderGLES3::MODE_CUBEMAP, spec);
+			material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::FOG_LIGHT_COLOR, fog_color, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP, spec);
+			material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::FOG_SUN_SCATTER, environment_get_fog_sun_scatter(p_env), shader_data->version, SkyShaderGLES3::MODE_CUBEMAP, spec);
+			material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::FOG_DENSITY, environment_get_fog_density(p_env), shader_data->version, SkyShaderGLES3::MODE_CUBEMAP, spec);
+			material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::FOG_SKY_AFFECT, environment_get_fog_sky_affect(p_env), shader_data->version, SkyShaderGLES3::MODE_CUBEMAP, spec);
+			material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::DIRECTIONAL_LIGHT_COUNT, sky_globals.directional_light_count, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP, spec);
 
-		glViewport(0, 0, sky->radiance_size, sky->radiance_size);
-		glBindFramebuffer(GL_FRAMEBUFFER, sky->radiance_framebuffer);
+			_bind_sky_pass_textures(shader_data, passes, GL_TEXTURE_CUBE_MAP, GLES3::DEFAULT_GL_TEXTURE_CUBEMAP_BLACK);
+
+			glBindVertexArray(sky_globals.screen_triangle_array);
+			glViewport(0, 0, p_size, p_size);
+			glBindFramebuffer(GL_FRAMEBUFFER, sky->radiance_framebuffer);
+			for (int i = 0; i < 6; i++) {
+				Basis local_view = Basis::looking_at(view_normals[i], view_up[i]);
+				material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::ORIENTATION, local_view, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP, spec);
+				glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, p_texture, 0);
+				glDrawArrays(GL_TRIANGLES, 0, 3);
+			}
+			return true;
+		};
 
 		scene_state.reset_gl_state();
 		scene_state.set_gl_cull_mode(RSE::CULL_MODE_DISABLED);
 		scene_state.enable_gl_blend(false);
 
-		for (int i = 0; i < 6; i++) {
-			Basis local_view = Basis::looking_at(view_normals[i], view_up[i]);
-			material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::ORIENTATION, local_view, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
-			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, sky->raw_radiance, 0);
-			glDrawArrays(GL_TRIANGLES, 0, 3);
+		// The quarter resolution pass first: the half resolution one may read it.
+		for (int pass = 1; pass >= 0; pass--) {
+			if (!uses_pass[pass]) {
+				continue;
+			}
+			const int size = MAX(sky->radiance_size >> (pass + 1), 1);
+			if (sky->pass_radiance[pass] == 0) {
+				sky->pass_radiance[pass] = _init_sky_pass_radiance_texture(size, pass == 0 ? "Sky half resolution radiance" : "Sky quarter resolution radiance");
+			}
+			if (!draw_faces(face_spec | (pass == 0 ? SkyShaderGLES3::USE_HALF_RES_PASS : SkyShaderGLES3::USE_QUARTER_RES_PASS), sky->pass_radiance[pass], size)) {
+				return;
+			}
+			passes[pass] = sky->pass_radiance[pass];
+		}
+
+		if (!draw_faces(face_spec, sky->raw_radiance, sky->radiance_size)) {
+			return;
 		}
 
 		if (update_single_frame) {
+			// A real-time sky is filtered again every frame: with fewer samples, unless the project asks for all of them.
+			const bool fast = sky_mode == RSE::SKY_MODE_REALTIME && !GLOBAL_GET_CACHED(bool, "rendering/reflections/sky_reflections/fast_filter_high_quality");
 			for (int i = 0; i < max_processing_layer; i++) {
-				cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, roughness_levels, i);
+				cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, roughness_levels, i, fast);
 			}
 		} else {
 			cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, roughness_levels, 0); // Just copy over the first mipmap.
@@ -1201,7 +1349,6 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 		// The other layers are filtered one a frame.
 		RenderingServerDefault::redraw_request();
 	}
-	glViewport(0, 0, sky->screen_size.x, sky->screen_size.y);
 }
 
 Ref<Image> RasterizerSceneGLES3::sky_bake_panorama(RID p_sky, float p_energy, bool p_bake_irradiance, const Size2i &p_size) {
@@ -3396,6 +3543,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 
 	bool draw_sky = false;
 	bool draw_flat_color_sky = false;
+	bool sky_passes_drawn = true;
 	bool keep_color = false;
 	bool draw_canvas = false;
 	bool draw_feed = false;
@@ -3492,6 +3640,10 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 					glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, offsetof(SceneState::UBO, sky_ambient_sh), sizeof(SceneState::UBO::sky_ambient_sh));
 					glBindBuffer(GL_COPY_READ_BUFFER, 0);
 					glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+				}
+				if (draw_sky && rb.is_valid()) {
+					// The sky shader's half and quarter resolution passes, before the scene is drawn.
+					sky_passes_drawn = _draw_sky_passes(render_data.environment, projection, render_data.cam_transform, sky_energy_multiplier, rb, flip_y);
 				}
 			} else {
 				// do not try to draw sky if invalid
@@ -3802,7 +3954,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			Transform3D transform = render_data.cam_transform;
 			Projection projection = render_data.cam_projection;
 
-			_draw_sky(render_data.environment, projection, transform, sky_energy_multiplier, render_data.luminance_multiplier, p_camera_data->view_count > 1, flip_y, apply_environment_effects_in_post, is_reflection_probe);
+			_draw_sky(render_data.environment, projection, transform, sky_energy_multiplier, render_data.luminance_multiplier, p_camera_data->view_count > 1, flip_y, apply_environment_effects_in_post, is_reflection_probe, rb, 0, !sky_passes_drawn);
 		}
 
 		if (scene_state.used_screen_texture || scene_state.used_depth_texture) {

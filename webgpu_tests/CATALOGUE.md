@@ -168,6 +168,16 @@ webgpu_tests/gl_roughness/run.sh
 # very bright skies against Forward+ (board task 871). Run after a change to the sky or ambient code of drivers/gles3.
 # Needs a Vulkan card; ~40 s. OUT=<dir> keeps the pictures, MOBILE=1:
 webgpu_tests/gl_sky_ambient/run.sh
+# An animated sky's radiance map in the Compatibility renderer follows it every frame with half the filter's texture reads
+# (board task 888): pictures of the real-time map against the fully sampled one and against Forward+, and, with a WebGL 2
+# template, sky and filter draws and texture reads a frame in each process_mode. Run after a change to the sky or radiance
+# code of drivers/gles3. Needs a Vulkan card; ~1 min, ~3 min with the template. OUT=<dir> keeps the native pictures:
+webgpu_tests/gl_sky_realtime/run.sh <work dir> [webgl template zip]
+# Half and quarter resolution sky passes in the Compatibility renderer (board task 893): pictures of a cloud sky that uses
+# them (with energy and fog, and the sky's reflections) and of what each pass stores, against Forward+, and, with a
+# WebGL 2 template, the sky's draws and pixels a frame at 1920x1080 and 3840x2160. Run after a change to the sky code of
+# drivers/gles3. Needs a Vulkan card; ~1 min, ~3 min with the template. OUT=<dir> keeps the native pictures:
+webgpu_tests/gl_sky_passes/run.sh <work dir> [webgl template zip]
 
 # The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
 # places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
