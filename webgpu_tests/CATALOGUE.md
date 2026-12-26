@@ -226,6 +226,9 @@ modules/html_ui/tests/gpu_paint/run.sh bin/godot.linuxbsd.editor.x86_64 gl_compa
 # and blur() and backdrop-filter blur() of 1.5 to 20 px against the radius squared as Chrome draws it (fails on Compatibility without the
 # region fix of drivers/gles3/effects/copy_effects.cpp; MUTATE=1 proves both checks can fail):
 modules/html_ui/tests/blur_table/run.sh
+# A blur of exactly 8 px draws as one of 7.99 px does (no stripes where the mip level steps, task 979); the second argument is
+# gl_compatibility (default) or mobile. A few seconds under Xvfb:
+modules/html_ui/tests/blur_steps/run.sh
 # The same fixtures exported to the web and shown in headed Chrome on the real card, compared with the Chrome shots (WebGPU is Forward+, WebGL 2 is
 # Compatibility; needs the web templates of the tree, bin/godot.web.template_release.wasm32.nothreads.dlink[.webgl].zip; MUTATE=1 proves the
 # comparison can fail; ~20 s a renderer after the export):
