@@ -4,6 +4,84 @@
 > table is generated from it). The older fps matrix (`benchmark/run_matrix.sh`, `webgpu_notes/TASKS.md` §2.17) could not
 > compare WebGPU with WebGL: every web column, WebGL's included, sat at the 165 Hz display cap.
 
+## Scoreboard: web against native at `pre-webgl-overhaul` (26 December, task 939)
+
+Tag `pre-webgl-overhaul` (`d2d0b614418`). Media server, GTX 1080, its own X display (the private headless desktop failed to
+start in every job), Chrome. Each web renderer is compared with the same renderer natively: WebGPU Forward+ with Vulkan
+Forward+, WebGPU Mobile with Vulkan Mobile, WebGL 2 with native Compatibility. 95% intervals in brackets.
+
+**Formula.** Speed change = native time / web time - 1, so "25% slower" means a web frame takes 1.33 times as long. For load ramps
+it is web load held / native load held - 1. The average game is the geometric mean of the per-project frame time ratios, equal
+weights.
+
+**Headline.** For the average game, WebGPU Forward+ is **25% slower** than native, WebGPU Mobile **34% slower**, the fork's
+WebGL 2 **15% slower** and stock 4.8 WebGL 2 **46% slower** (stock lacks camera-sim).
+
+Read the frame times with care: most scenes draw a frame in 1 to 2 ms, where the browser's fixed cost per frame is most of the
+difference. The load ramps show what each can carry.
+
+### Average game
+
+|  | WebGPU Forward+ | WebGPU Mobile | WebGL 2 (fork) | WebGL 2 (stock 4.8) |
+|---|---|---|---|---|
+| **Average game, 11 projects** | 25% slower (24 to 26) | 34% slower (33 to 35) | 15% slower (14 to 16) | 46% slower (46 to 47) [10 of 11] |
+| Median project, 11 projects | 28% slower | 37% slower | 21% slower | 43% slower (10 projects) |
+| Without camera-sim (10 scenes) | 29% slower (28 to 30) | 38% slower (37 to 39) | 20% slower (19 to 21) | 46% slower (46 to 47) |
+
+### Per area
+
+|  | WebGPU Forward+ | WebGPU Mobile | WebGL 2 (fork) | WebGL 2 (stock 4.8) |
+|---|---|---|---|---|
+| Rendering CPU per draw (load ramps) | 22% slower (21 to 22) | 26% slower (23 to 28) | 14% slower (10 to 18) | 43% slower (42 to 44) |
+| GPU fill (load ramp) | 34% slower (34 to 35) | 33% slower (33 to 34) | not measured | not measured |
+| Lighting and shadows (load ramp) | 9% faster (9 to 10) | 31% faster (29 to 32) | 30% slower (28 to 31) | 47% slower (42 to 51) |
+| Particles (load ramp) | 6% slower (2 to 10) | 9% slower (8 to 9) | 5% slower (4 to 5) | 5% slower (4 to 5) |
+| Scripting (GDScript) | 25% slower (22 to 28) | 27% slower (26 to 28) | 26% slower (24 to 28) | 27% slower (25 to 28) |
+| Physics (Box3D; stock column: stock's own GodotPhysics) | 61% slower (56 to 65) | 60% slower (57 to 63) | 61% slower (59 to 62) | 85% slower (84 to 86) |
+| HTML UI (update time) | 13% slower (12 to 14) | 12% slower (9 to 14) | 4% slower (7 slower to 0 faster) | not measured |
+| Start-up, cold, time to first frame | 85% faster (81 to 88) | 70% slower (69 to 72) | 130% faster (78 to 196) | 116% faster (49 to 214) [10 of 11] |
+| Memory, process tree PSS | 49% more (44 to 55) | 63% more (61 to 65) | 206% more (205 to 208) | 199% more (197 to 201) [10 of 11] |
+| Download size, gzip, all 11 projects | 45% smaller | 42% smaller | 63% smaller | 74% smaller (10 projects) |
+| Audio | not measured | not measured | not measured | not measured |
+
+### Per project (frame time)
+
+|  | WebGPU Forward+ | WebGPU Mobile | WebGL 2 (fork) | WebGL 2 (stock 4.8) |
+|---|---|---|---|---|
+| camera-sim | 30% faster (27 to 34) | 26% faster (25 to 27) | 65% faster (64 to 65) | not measured |
+| a_sprites | 39% slower (33 to 44) | 37% slower (25 to 48) | 39% slower (36 to 41) | 61% slower (60 to 62) |
+| b_pbr | 29% slower (28 to 29) | 45% slower (43 to 46) | 24% faster (21 to 26) | 28% slower (26 to 30) |
+| c_instances | 50% slower (49 to 51) | 50% slower (49 to 51) | 2% slower (0 to 4) | 55% slower (54 to 56) |
+| d_particles | 57% slower (55 to 58) | 61% slower (60 to 63) | 12% slower (10 to 13) | 44% slower (42 to 46) |
+| e_animated | 47% slower (47 to 48) | 51% slower (49 to 53) | 15% faster (9 to 21) | 34% slower (32 to 36) |
+| f_postfx | 10% faster (6 to 13) | 8% slower (16 slower to 1 faster) | 27% slower (25 to 29) | 34% slower (33 to 35) |
+| g_shadows | 28% slower (27 to 29) | 41% slower (40 to 42) | 21% slower (13 to 28) | 43% slower (42 to 44) |
+| h_batching | 22% slower (21 to 23) | 2% slower (5 slower to 0 faster) | 27% slower (26 to 27) | 41% slower (39 to 42) |
+| i_forward_plus_heavy | 4% slower (3 to 6) | 28% slower (27 to 30) | 41% slower (39 to 44) | 55% slower (55 to 56) |
+| j_forward_plus_depth | 15% faster (12 to 19) | 30% slower (28 to 31) | 43% slower (40 to 46) | 57% slower (55 to 58) |
+
+### What these numbers do not say
+
+- **camera-sim is faster on the web than natively** on all three renderers (WebGL 2: 2.49 against 4.09 ms). The cause is not
+  known; check it before quoting it. The "without camera-sim" row is there for that reason.
+- **Start-up** is native process start with an empty shader cache against web page load from a local server, so download time is
+  not in it. The mix is wide (WebGPU Mobile 70% slower, others faster).
+- **WebGPU Mobile is slow to its first frame:** 5.2 s for the sprites scene and 26 s for camera-sim, against 1.4 s and 7.3 s for
+  WebGPU Forward+ and 1.3 s and 6.1 s for native Mobile, with Mobile shaders baked. Cause not looked into.
+- **GPU fill on WebGL 2 is not measured:** in both the fork and stock, frame time stops following the load above 256 layers.
+- **Memory** is the whole browser process tree against the one native process.
+- The fork's WebGL build skips drawing unchanged frames. Rerunning it with that off changed no project by more than 7% and the
+  ramps not at all, so the figures here are with the shipped default.
+- Ramps and the start-up and Mobile reruns have three rounds; everything else five. GPU clocks moved between 1657 and 1936 MHz.
+- Audio has no harness.
+
+Jobs: 2654 (projects, CPU bench), 2656 (HTML UI), 2657 (native ramps), 2871 (web ramps), 2935 (WebGL ramps), 2792 (native
+start-up and memory), 2936 (Mobile legs), 2964 (WebGL drawing every frame).
+
+**HTML UI** (job 2656): update CPU is 20 to 30% lower than before the HTML UI overhaul (`ff4b3547910`, 23 December 10:17) and
+31 to 39% lower than the same screens built from Control nodes in stock 4.8. Page ready is 23 to 34% lower than before and 54 to
+62% lower than stock. One case got worse: 200 views all updating every frame takes 8 to 11% longer.
+
 ## The Core Problem
 
 WebGPU on the web runs inside a browser sandbox where every GPU API call crosses an inter-process communication (IPC) boundary. The cost structure:
