@@ -234,7 +234,17 @@ Config::Config() {
 	if (use_depth_prepass) {
 		String vendors = GLOBAL_GET("rendering/driver/depth_prepass/disable_for_vendors");
 		Vector<String> vendor_match = vendors.split(",");
-		const String &renderer = String::utf8((const char *)glGetString(GL_RENDERER));
+		String renderer = String::utf8((const char *)glGetString(GL_RENDERER));
+#ifdef WEB_ENABLED
+		// Chrome and Safari answer "WebKit WebGL" and keep the GPU's name behind an extension. Firefox gives it straight
+		// away and warns when the extension is asked for.
+		if (renderer == "WebKit WebGL" && emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "WEBGL_debug_renderer_info")) {
+			const char *unmasked = (const char *)glGetString(0x9246); // UNMASKED_RENDERER_WEBGL
+			if (unmasked) {
+				renderer = String::utf8(unmasked);
+			}
+		}
+#endif
 		for (int i = 0; i < vendor_match.size(); i++) {
 			String v = vendor_match[i].strip_edges();
 			if (v == String()) {

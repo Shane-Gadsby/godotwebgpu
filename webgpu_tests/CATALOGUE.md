@@ -84,7 +84,8 @@ webgpu_tests/gdscript_rider_format/run.sh
 webgpu_tests/doc_xml/run.sh
 
 # Settings the Compatibility renderer ignores warn once and stay quiet at their defaults; is_dof_blur_supported() and
-# is_ssr_supported() (board task 885). Native GL on a hidden display, ~15 s with the editor built:
+# is_ssr_supported() (board task 885); CompositorEffects warn once, naming the node (898). Native GL on a hidden display, ~20 s
+# with the editor built:
 webgpu_tests/compat_ignored_settings/run.sh
 
 # Glow follows its settings in the Compatibility renderer (levels, strength, blend modes, mix, glow map; board task 894).
@@ -96,6 +97,11 @@ webgpu_tests/gl_glow/run.sh
 # height and depth fog, a plain color behind fog (board task 872). Draws Forward+ first, so it needs a Vulkan card;
 # native, on a hidden display, ~40 s with the editor built. OUT=<dir> keeps the pictures, MOBILE=1 adds Mobile's:
 webgpu_tests/gl_fog/run.sh
+# Forward+ and Forward Mobile: fog aerial perspective as the sky's only reader follows the camera, and a reflection probe
+# under a sky brighter than 1 comes out in Forward Mobile as in Forward+ (board tasks 946, 950). Run after a change to the
+# sky's scene uniforms, the reflection atlas or luminance multipliers in renderer_rd. Native Vulkan on a hidden display,
+# ~15 s with the editor built; OUT=<dir> keeps the pictures:
+webgpu_tests/rd_sky_readers/run.sh
 # Sky reflections, sky ambient, aerial perspective and a reflection probe under a sky brighter than 1 are as bright in
 # the Compatibility renderer as in Forward+, at two exposures and with ACES (board task 887). Run after a change to the
 # sky, radiance or probe code of drivers/gles3. Needs a Vulkan card; ~40 s. OUT=<dir> keeps the pictures, MOBILE=1:
@@ -188,6 +194,16 @@ webgpu_tests/gl_draw_runs/run.sh
 # hidden, pictures equal and call counts showing the path (~40 s under Xvfb, card and a WebGL 2 template; after a change to drivers/gles3's
 # shadow pass, mesh storage or multi_draw_arena):
 webgpu_tests/gl_multi_draw/run.sh
+
+# The web Compatibility renderer sends what a draw needs of its object (transform, mesh box, light indices) in one uniform call (task 844):
+# a mesh per instance and shared meshes drawn as runs, pictures equal and about one glUniform*() a draw (~40 s under Xvfb, card and a WebGL 2
+# template; after a change to drivers/gles3's draw loop, object_data_inc.glsl or the scene shader):
+webgpu_tests/gl_object_data/run.sh
+
+# The web Compatibility renderer's depth pre-pass (task 843): one shared material and near to far, left out on a browser that reports a tile-based
+# GPU unless something needs its depth, the same picture with and without it, and the color pass sorted by state (~1 min under Xvfb, card and a
+# WebGL 2 template; after a change to drivers/gles3's render list, sort, depth pre-pass or the depth vendor test):
+webgpu_tests/gl_depth_prepass/run.sh
 
 # The pixel harness (every fixture against a Chrome 159 shot, tolerances in tolerances.json and tolerances/<fixture>.json) on each renderer
 # (task 619): forward_plus (the default), mobile (Vulkan Forward Mobile) and gl_compatibility (OpenGL 3, what a WebGL 2 export runs). A renderer is

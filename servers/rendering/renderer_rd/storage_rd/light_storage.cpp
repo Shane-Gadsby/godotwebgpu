@@ -1794,6 +1794,9 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 
 	if (atlas->render_buffers.is_null()) {
 		atlas->render_buffers.instantiate();
+		// As for a viewport's buffers. Forward Mobile draws the faces at half brightness into its UNORM atlas, and this
+		// is how it knows to (the default, true, is a luminance multiplier of 1).
+		atlas->render_buffers->set_can_be_storage(RendererSceneRenderRD::get_singleton()->_render_buffers_can_be_storage());
 	}
 
 	RD::get_singleton()->draw_command_begin_label("Reflection Probe Render");
