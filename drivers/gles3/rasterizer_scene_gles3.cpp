@@ -615,8 +615,10 @@ void RasterizerSceneGLES3::_free_sky_data(Sky *p_sky) {
 	if (p_sky->radiance != 0) {
 		GLES3::Utilities::get_singleton()->texture_free_data(p_sky->radiance);
 		p_sky->radiance = 0;
-		GLES3::Utilities::get_singleton()->texture_free_data(p_sky->raw_radiance);
-		p_sky->raw_radiance = 0;
+		if (p_sky->raw_radiance != 0) {
+			GLES3::Utilities::get_singleton()->texture_free_data(p_sky->raw_radiance);
+			p_sky->raw_radiance = 0;
+		}
 		glDeleteFramebuffers(1, &p_sky->radiance_framebuffer);
 		p_sky->radiance_framebuffer = 0;
 		GLES3::Utilities::get_singleton()->buffer_free_data(p_sky->irradiance_sh_buffer);
@@ -755,7 +757,6 @@ void RasterizerSceneGLES3::_update_dirty_skys() {
 			// Left uninitialized, will attach a texture at render time
 			glGenFramebuffers(1, &sky->radiance_framebuffer);
 			sky->radiance = _init_radiance_texture(sky->radiance_size, sky->mipmap_count, "Sky radiance texture");
-			sky->raw_radiance = _init_radiance_texture(sky->radiance_size, sky->mipmap_count, "Sky raw radiance texture");
 			sky->irradiance_sh_buffer = GLES3::CubemapFilter::get_singleton()->create_irradiance_buffer();
 		}
 
@@ -815,6 +816,26 @@ GLES3::SkyMaterialData *RasterizerSceneGLES3::_get_sky_material_data(RID p_env) 
 	}
 
 	return material_data;
+}
+
+bool RasterizerSceneGLES3::_sky_lights_differ(const DirectionalLightData *p_a, uint32_t p_a_count, const DirectionalLightData *p_b, uint32_t p_b_count) {
+	if (p_a_count != p_b_count) {
+		return true;
+	}
+	for (uint32_t i = 0; i < p_a_count; i++) {
+		if (p_a[i].direction[0] != p_b[i].direction[0] ||
+				p_a[i].direction[1] != p_b[i].direction[1] ||
+				p_a[i].direction[2] != p_b[i].direction[2] ||
+				p_a[i].energy != p_b[i].energy ||
+				p_a[i].color[0] != p_b[i].color[0] ||
+				p_a[i].color[1] != p_b[i].color[1] ||
+				p_a[i].color[2] != p_b[i].color[2] ||
+				p_a[i].enabled != p_b[i].enabled ||
+				p_a[i].size != p_b[i].size) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void RasterizerSceneGLES3::_setup_sky(const RenderDataGLES3 *p_render_data, const PagedArray<RID> &p_lights, const Projection &p_projection, const Transform3D &p_transform, const Size2i p_screen_size) {
@@ -974,22 +995,17 @@ void RasterizerSceneGLES3::_setup_sky(const RenderDataGLES3 *p_render_data, cons
 			}
 		}
 
-		if (!light_data_dirty) {
+		// The buffer holds the lights of the last view, whichever sky it had. Whether this sky changed is another matter:
+		// compare with the lights it was baked for, or views with different lights make each other's skies bake again.
+		if (sky && _sky_lights_differ(sky->lights, sky->light_count, sky_globals.directional_lights, sky_globals.directional_light_count)) {
 			for (uint32_t i = 0; i < sky_globals.directional_light_count; i++) {
-				if (sky_globals.directional_lights[i].direction[0] != sky_globals.last_frame_directional_lights[i].direction[0] ||
-						sky_globals.directional_lights[i].direction[1] != sky_globals.last_frame_directional_lights[i].direction[1] ||
-						sky_globals.directional_lights[i].direction[2] != sky_globals.last_frame_directional_lights[i].direction[2] ||
-						sky_globals.directional_lights[i].energy != sky_globals.last_frame_directional_lights[i].energy ||
-						sky_globals.directional_lights[i].color[0] != sky_globals.last_frame_directional_lights[i].color[0] ||
-						sky_globals.directional_lights[i].color[1] != sky_globals.last_frame_directional_lights[i].color[1] ||
-						sky_globals.directional_lights[i].color[2] != sky_globals.last_frame_directional_lights[i].color[2] ||
-						sky_globals.directional_lights[i].enabled != sky_globals.last_frame_directional_lights[i].enabled ||
-						sky_globals.directional_lights[i].size != sky_globals.last_frame_directional_lights[i].size) {
-					light_data_dirty = true;
-					break;
-				}
+				sky->lights[i] = sky_globals.directional_lights[i];
 			}
+			sky->light_count = sky_globals.directional_light_count;
+			sky->reflection_dirty = true;
 		}
+
+		light_data_dirty = light_data_dirty || _sky_lights_differ(sky_globals.last_frame_directional_lights, sky_globals.last_frame_directional_light_count, sky_globals.directional_lights, sky_globals.directional_light_count);
 
 		if (light_data_dirty) {
 			glBufferData(GL_UNIFORM_BUFFER, sizeof(DirectionalLightData) * sky_globals.max_directional_lights, sky_globals.directional_lights, GL_STREAM_DRAW);
@@ -999,9 +1015,6 @@ void RasterizerSceneGLES3::_setup_sky(const RenderDataGLES3 *p_render_data, cons
 			sky_globals.last_frame_directional_lights = sky_globals.directional_lights;
 			sky_globals.directional_lights = temp;
 			sky_globals.last_frame_directional_light_count = sky_globals.directional_light_count;
-			if (sky) {
-				sky->reflection_dirty = true;
-			}
 		}
 	}
 
@@ -1211,6 +1224,14 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 	GLES3::CubemapFilter *cubemap_filter = GLES3::CubemapFilter::get_singleton();
 	ERR_FAIL_COND(p_env.is_null());
 
+	Sky *sky = sky_owner.get_or_null(environment_get_sky(p_env));
+	ERR_FAIL_NULL(sky);
+	if (sky->reflection_dirty && sky->raw_radiance == 0) {
+		// Before the material binds its textures.
+		glActiveTexture(GL_TEXTURE0);
+		sky->raw_radiance = _init_radiance_texture(sky->radiance_size, sky->mipmap_count, "Sky raw radiance texture");
+	}
+
 	GLES3::SkyMaterialData *material_data = _get_sky_material_data(p_env);
 	ERR_FAIL_NULL(material_data);
 	material_data->bind_uniforms();
@@ -1218,7 +1239,6 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 	GLES3::SkyShaderData *shader_data = material_data->shader_data;
 	ERR_FAIL_NULL(shader_data);
 
-	Sky *sky = sky_owner.get_or_null(environment_get_sky(p_env));
 	RSE::SkyMode sky_mode = sky->internal_mode;
 	bool update_single_frame = sky_mode == RSE::SKY_MODE_REALTIME || sky_mode == RSE::SKY_MODE_QUALITY;
 
@@ -1230,6 +1250,15 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 
 	const int roughness_levels = cubemap_filter->get_roughness_levels(sky->mipmap_count);
 	int max_processing_layer = roughness_levels;
+
+	// Every view that shows the sky comes here. An incremental one takes one step a frame, not one a view.
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (sky_mode == RSE::SKY_MODE_INCREMENTAL && sky->step_frame == frame) {
+		if (sky->processing_layer < max_processing_layer) {
+			RenderingServerDefault::redraw_request();
+		}
+		return;
+	}
 
 	// Update radiance cubemap
 	if (sky->reflection_dirty && (sky->processing_layer >= max_processing_layer || update_single_frame)) {
@@ -1332,7 +1361,11 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 		}
 		// The ambient light follows at once, from the mipmaps the filtering made.
 		cubemap_filter->project_irradiance(sky->raw_radiance, sky->radiance_size, sky->irradiance_sh_buffer);
-		sky->processing_layer = 1;
+		// An incremental sky has only copied level 0: the others follow.
+		sky->processing_layer = update_single_frame ? max_processing_layer : 1;
+		sky->changing = sky->bake_frame != 0 && frame - sky->bake_frame <= 2;
+		sky->bake_frame = frame;
+		sky->step_frame = frame;
 		sky->baked_exposure = p_sky_energy_multiplier;
 		sky->reflection_dirty = false;
 	} else {
@@ -1343,7 +1376,13 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 
 			cubemap_filter->filter_radiance(sky->raw_radiance, sky->radiance, sky->radiance_framebuffer, sky->radiance_size, roughness_levels, sky->processing_layer);
 			sky->processing_layer++;
+			sky->step_frame = frame;
 		}
+	}
+	// The filter's source is as big as the radiance map: freed once a sky that does not keep changing is filtered.
+	if (sky->raw_radiance != 0 && sky->processing_layer >= max_processing_layer && !sky->reflection_dirty && sky_mode != RSE::SKY_MODE_REALTIME && (!sky->changing || frame - sky->bake_frame > 2)) {
+		GLES3::Utilities::get_singleton()->texture_free_data(sky->raw_radiance);
+		sky->raw_radiance = 0;
 	}
 	if (sky_mode == RSE::SKY_MODE_INCREMENTAL && sky->processing_layer < max_processing_layer) {
 		// The other layers are filtered one a frame.

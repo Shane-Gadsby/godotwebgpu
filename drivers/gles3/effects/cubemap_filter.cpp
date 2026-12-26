@@ -140,6 +140,47 @@ Vector2 hammersley(uint32_t i, uint32_t N) {
 	return Vector2(float(i) / float(N), radical_inverse_vdC(i));
 }
 
+void CubemapFilter::_fill_sample_table(SampleTable &r_table, int p_source_size, int p_level_count, int p_layer, int p_level, uint32_t p_sample_count) {
+	float roughness = float(p_layer) / (p_level_count - 1);
+	roughness *= roughness; // Convert to non-perceptual roughness.
+	float roughness4 = roughness * roughness;
+	roughness4 *= roughness4;
+
+	float solid_angle_texel = 4.0 * Math::PI / float(6 * p_source_size * p_source_size);
+
+	r_table.directions.resize(4 * p_sample_count);
+
+	uint32_t index = 0;
+	float weight = 0.0;
+	for (uint32_t i = 0; i < p_sample_count; i++) {
+		Vector2 xi = hammersley(i, p_sample_count);
+		Vector3 dir = importance_sample_GGX(xi, roughness4);
+		Vector3 light_vec = (2.0 * dir.z * dir - Vector3(0.0, 0.0, 1.0));
+
+		if (light_vec.z <= 0.0) {
+			continue;
+		}
+
+		r_table.directions[index * 4] = light_vec.x;
+		r_table.directions[index * 4 + 1] = light_vec.y;
+		r_table.directions[index * 4 + 2] = light_vec.z;
+
+		float D = distribution_GGX(dir.z, roughness4);
+		float pdf = D * dir.z / (4.0 * dir.z) + 0.0001;
+
+		float solid_angle_sample = 1.0 / (float(p_sample_count) * pdf + 0.0001);
+
+		float mip_level = MAX(0.5 * std::log2(solid_angle_sample / solid_angle_texel) + float(MAX(1, p_level - 3)), 1.0);
+
+		r_table.directions[index * 4 + 3] = mip_level;
+		weight += light_vec.z;
+		index++;
+	}
+
+	r_table.weight = weight;
+	r_table.count = index;
+}
+
 void CubemapFilter::_set_filter_uniforms(CubemapFilterShaderGLES3::ShaderVariant p_mode, int p_source_size, int p_level_count, int p_layer, bool p_fast) {
 	const uint32_t sample_counts[5] = { 1, ggx_samples / 16, ggx_samples / 8, ggx_samples / 4, ggx_samples };
 	// The level of the default 8 this roughness falls on: fewer levels must not mean fewer samples for a wide filter.
@@ -152,46 +193,16 @@ void CubemapFilter::_set_filter_uniforms(CubemapFilterShaderGLES3::ShaderVariant
 		sample_count = MIN(sample_count, MAX(4u, fast_counts[MIN(4, level)]));
 	}
 
-	float roughness = float(p_layer) / (p_level_count - 1);
-	roughness *= roughness; // Convert to non-perceptual roughness.
-	float roughness4 = roughness * roughness;
-	roughness4 *= roughness4;
-
-	float solid_angle_texel = 4.0 * Math::PI / float(6 * p_source_size * p_source_size);
-
-	LocalVector<float> sample_directions;
-	sample_directions.resize(4 * sample_count);
-
-	uint32_t index = 0;
-	float weight = 0.0;
-	for (uint32_t i = 0; i < sample_count; i++) {
-		Vector2 xi = hammersley(i, sample_count);
-		Vector3 dir = importance_sample_GGX(xi, roughness4);
-		Vector3 light_vec = (2.0 * dir.z * dir - Vector3(0.0, 0.0, 1.0));
-
-		if (light_vec.z <= 0.0) {
-			continue;
-		}
-
-		sample_directions[index * 4] = light_vec.x;
-		sample_directions[index * 4 + 1] = light_vec.y;
-		sample_directions[index * 4 + 2] = light_vec.z;
-
-		float D = distribution_GGX(dir.z, roughness4);
-		float pdf = D * dir.z / (4.0 * dir.z) + 0.0001;
-
-		float solid_angle_sample = 1.0 / (float(sample_count) * pdf + 0.0001);
-
-		float mip_level = MAX(0.5 * std::log2(solid_angle_sample / solid_angle_texel) + float(MAX(1, level - 3)), 1.0);
-
-		sample_directions[index * 4 + 3] = mip_level;
-		weight += light_vec.z;
-		index++;
+	const uint64_t key = uint64_t(p_source_size) << 32 | uint64_t(p_level_count) << 24 | uint64_t(p_layer) << 16 | sample_count;
+	SampleTable *table = sample_tables.getptr(key);
+	if (!table) {
+		table = &sample_tables.insert(key, SampleTable())->value;
+		_fill_sample_table(*table, p_source_size, p_level_count, p_layer, level, sample_count);
 	}
 
-	glUniform4fv(cubemap_filter.shader.version_get_uniform(CubemapFilterShaderGLES3::SAMPLE_DIRECTIONS_MIP, cubemap_filter.shader_version, p_mode), sample_count, sample_directions.ptr());
-	cubemap_filter.shader.version_set_uniform(CubemapFilterShaderGLES3::WEIGHT, weight, cubemap_filter.shader_version, p_mode);
-	cubemap_filter.shader.version_set_uniform(CubemapFilterShaderGLES3::SAMPLE_COUNT, index, cubemap_filter.shader_version, p_mode);
+	glUniform4fv(cubemap_filter.shader.version_get_uniform(CubemapFilterShaderGLES3::SAMPLE_DIRECTIONS_MIP, cubemap_filter.shader_version, p_mode), sample_count, table->directions.ptr());
+	cubemap_filter.shader.version_set_uniform(CubemapFilterShaderGLES3::WEIGHT, table->weight, cubemap_filter.shader_version, p_mode);
+	cubemap_filter.shader.version_set_uniform(CubemapFilterShaderGLES3::SAMPLE_COUNT, table->count, cubemap_filter.shader_version, p_mode);
 }
 
 void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubemap, GLuint p_dest_framebuffer, int p_source_size, int p_level_count, int p_layer, bool p_fast) {

@@ -32,6 +32,8 @@
 
 #ifdef GLES3_ENABLED
 
+#include "core/templates/hash_map.h"
+#include "core/templates/local_vector.h"
 #include "drivers/gles3/shaders/effects/cubemap_filter.glsl.gen.h"
 #include "drivers/gles3/shaders/effects/sky_irradiance.glsl.gen.h"
 
@@ -61,6 +63,16 @@ private:
 	int roughness_layers = 8;
 
 	void _set_filter_uniforms(CubemapFilterShaderGLES3::ShaderVariant p_mode, int p_source_size, int p_level_count, int p_layer, bool p_fast);
+
+	// The samples of one roughness level. They follow from the key alone, so they are worked out once and kept: a sky
+	// that is filtered every frame only uploads them.
+	struct SampleTable {
+		LocalVector<float> directions; // Four floats a sample: the direction and the source mipmap.
+		float weight = 0.0;
+		uint32_t count = 0; // Samples above the horizon.
+	};
+	HashMap<uint64_t, SampleTable> sample_tables;
+	static void _fill_sample_table(SampleTable &r_table, int p_source_size, int p_level_count, int p_layer, int p_level, uint32_t p_sample_count);
 
 public:
 	// Spherical harmonics of the first three bands, a vec4 each.

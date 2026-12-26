@@ -1,7 +1,8 @@
 ## Metal spheres of several roughnesses under a sky whose shader reads TIME (task 888).
 ## On the web the page's query picks the case: still=1 stops the sky's clouds and sun (the shader still reads TIME),
 ## plain=1 uses a sky that does not read TIME, mode=0..3 is Sky.process_mode, hq=1 sets fast_filter_high_quality,
-## size=N the radiance size. window.__ready is set once the sky has been drawn.
+## size=N the radiance size, views=N that many views of the one world (split screen), worlds=1 a second world in a
+## SubViewport with a sky and a sun of its own (both skies read the sun). window.__ready is set once the sky has been drawn.
 ## Natively it saves pictures of a stopped sky to the folder after "--"; with a second folder (Forward+'s pictures) it
 ## checks that the real-time radiance map reflects about as the fully sampled one does, and as brightly as in Forward+.
 extends Node3D
@@ -28,6 +29,13 @@ void sky() {
 	COLOR = color;
 }"""
 
+# Reads the sun, and nothing that changes by itself: baked again only when the sun moves.
+const LIT_CODE := """shader_type sky;
+void sky() {
+	COLOR = mix(vec3(0.35, 0.3, 0.25), vec3(0.3, 0.45, 0.8), step(0.0, EYEDIR.y));
+	COLOR += vec3(1.0) * pow(max(dot(EYEDIR, LIGHT0_DIRECTION), 0.0), 32.0);
+}"""
+
 const PLAIN_CODE := """shader_type sky;
 void sky() {
 	COLOR = mix(vec3(0.35, 0.3, 0.25), vec3(0.3, 0.45, 0.8), step(0.0, EYEDIR.y));
@@ -51,6 +59,9 @@ func _ready() -> void:
 	ProjectSettings.set_setting(HQ, query.get("hq", "0") == "1")
 	_set_sky(int(query.get("mode", "0")), int(query.get("size", "256")), query.get("plain", "0") == "1",
 			0.0 if query.get("still", "0") == "1" else 1.0)
+	_add_views(int(query.get("views", "1")) - 1)
+	if query.get("worlds", "0") == "1":
+		_add_world()
 	for i in 30:
 		await RenderingServer.frame_post_draw
 	JavaScriptBridge.eval("window.__ready = true", true)
@@ -78,6 +89,59 @@ func _build() -> void:
 	var world := WorldEnvironment.new()
 	world.environment = _environment
 	add_child(world)
+
+
+## Views of the main world, as split screen has them.
+func _add_views(count: int) -> void:
+	for i in count:
+		var viewport := _add_viewport(false)
+		var camera := Camera3D.new()
+		camera.position = _camera.position
+		camera.fov = _camera.fov
+		viewport.add_child(camera)
+
+
+## A second world with a sky and a sun of its own, beside the main one with its own. Both suns stand still.
+func _add_world() -> void:
+	_environment.sky = _lit_sky()
+	add_child(_sun(Vector3(-40, 30, 0)))
+	var viewport := _add_viewport(true)
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_SKY
+	environment.sky = _lit_sky()
+	var world := WorldEnvironment.new()
+	world.environment = environment
+	viewport.add_child(world)
+	viewport.add_child(_sun(Vector3(-60, -50, 0)))
+	var camera := Camera3D.new()
+	camera.position = _camera.position
+	viewport.add_child(camera)
+
+
+func _add_viewport(own_world: bool) -> SubViewport:
+	var viewport := SubViewport.new()
+	viewport.size = SIZE / 2
+	viewport.own_world_3d = own_world
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(viewport)
+	return viewport
+
+
+func _sun(degrees: Vector3) -> DirectionalLight3D:
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = degrees
+	return sun
+
+
+func _lit_sky() -> Sky:
+	var shader := Shader.new()
+	shader.code = LIT_CODE
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	var sky := Sky.new()
+	sky.sky_material = material
+	sky.radiance_size = Sky.RADIANCE_SIZE_256
+	return sky
 
 
 func _set_sky(mode: int, size: int, plain: bool, speed: float) -> void:
