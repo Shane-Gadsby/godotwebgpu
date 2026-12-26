@@ -1595,8 +1595,10 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return same ? box4_text(h) : box4_text(h) + " / " + box4_text(v);
 		}
+		case CSS_PROP_OUTLINE_STYLE:
+			return s.outline_auto ? String("auto") : css_keyword_name(s.outline_style, kw_border_style);
 		case CSS_PROP_OUTLINE:
-			return px(s.outline_width) + " " + css_keyword_name(s.outline_style, kw_border_style) + " " + css_serialize_color(s.outline_color);
+			return px(s.outline_width) + " " + (s.outline_auto ? String("auto") : css_keyword_name(s.outline_style, kw_border_style)) + " " + css_serialize_color(s.outline_color);
 		case CSS_PROP_COLUMN_RULE:
 			return px(s.column_rule_width) + " " + css_keyword_name(s.column_rule_style, kw_border_style) + " " + css_serialize_color(s.column_rule_color);
 		case CSS_PROP_COLUMNS:

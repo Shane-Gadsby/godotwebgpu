@@ -38,7 +38,7 @@
 {"name": "border-bottom-right-radius", "inherited": 0, "initial": "0px", "anim": "radius", "fields": ["border_radius[2]"], "copy": "plain", "diff": "paint", "serialize": "custom", "apply": "custom"},
 {"name": "border-bottom-left-radius", "inherited": 0, "initial": "0px", "anim": "radius", "fields": ["border_radius[3]"], "copy": "plain", "diff": "paint", "serialize": "custom", "apply": "custom"},
 {"name": "outline-width", "inherited": 0, "initial": "3px", "anim": "length", "fields": ["outline_width"], "copy": "plain", "diff": "paint", "serialize": "px", "access": "float", "apply": "border-width"},
-{"name": "outline-style", "inherited": 0, "initial": "none", "anim": "discrete", "fields": ["outline_style"], "copy": "plain", "diff": "paint", "serialize": "kw:kw_border_style", "apply": "custom"},
+{"name": "outline-style", "inherited": 0, "initial": "none", "anim": "discrete", "fields": ["outline_style", "outline_auto"], "copy": "plain", "diff": "paint", "serialize": "custom", "apply": "custom"},
 {"name": "outline-color", "inherited": 0, "initial": "currentcolor", "anim": "color", "fields": ["outline_color"], "copy": "custom", "diff": "paint", "serialize": "color", "access": "color", "apply": "color"},
 {"name": "outline-offset", "inherited": 0, "initial": "0px", "anim": "length", "fields": ["outline_offset"], "copy": "plain", "diff": "paint", "serialize": "px", "access": "float", "apply": "length"},
 {"name": "overflow-x", "inherited": 0, "initial": "visible", "anim": "discrete", "fields": ["overflow_x"], "copy": "plain", "diff": "layout", "serialize": "custom", "apply": "custom"},

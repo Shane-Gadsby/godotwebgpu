@@ -389,17 +389,55 @@ TEST_CASE("[HtmlUI][Paint] an inline box has an outline round each line it is on
 	memdelete(view);
 }
 
-// Chrome draws its focus ring (outline: auto) straddling the box edge moved out by the offset, so 2px wide it covers the pixel inside
-// the edge and the one outside; a link's offset is 1px. The UA stylesheet's solid outline lies outside the edge: offsets one less.
-TEST_CASE("[HtmlUI][Paint] the default focus ring lies where Chrome's does") {
-	HtmlView *view = make_view("<body><div id='d' tabindex='0'>d</div><a id='a' href='#'>a</a></body>");
-	view->navigate_tab(false);
-	view->update_now();
-	CHECK(view->get_element_by_id("d")->get_computed_style("outline-offset") == "-1px");
-	view->navigate_tab(false);
-	view->update_now();
-	CHECK(view->get_element_by_id("a")->get_computed_style("outline-offset") == "0px");
-	memdelete(view);
+// The outer edge of the outline of `p_id`, as pixels outside its border box, and its width.
+static Vector2 outline_reach_of(HtmlView *p_view, const String &p_id) {
+	const NodeId node = p_view->get_element_by_id(p_id)->get_node();
+	for (const PaintOp &op : p_view->get_display_list().ops) {
+		if (op.type == PAINT_OUTLINE && p_view->get_layout_tree().boxes[op.box].node == node) {
+			const Rect2 border = p_view->get_layout_tree().boxes[op.box].border_rect;
+			return Vector2((op.shape.rect.size.x - border.size.x) * 0.5f, op.border_widths[0]);
+		}
+	}
+	return Vector2(-1000, -1000);
+}
+
+// Chrome's ring (outline: auto) is 2px of colour whatever outline-width says, its outer edge at outline-offset + 1 less up to 1px of the
+// box's thinnest border. The offsets are Chrome's: 0, 1 on a link, 2 on a check box. An author's outline sits at those (task 1024).
+TEST_CASE("[HtmlUI][Paint] the focus ring and an author's focus outline lie where Chrome's do") {
+	struct Case {
+		const char *element;
+		const char *css;
+		const char *offset;
+		float reach;
+		float width;
+	};
+	const Case cases[] = {
+		{ "<div id='a' tabindex='0'>d</div>", "", "0px", 1, 2 },
+		{ "<div id='a' tabindex='0' style='border: 4px solid'>d</div>", "", "0px", 0, 2 },
+		{ "<a id='a' href='#'>a</a>", "", "1px", 2, 2 },
+		{ "<button id='a'>b</button>", "", "0px", 0, 2 },
+		{ "<input id='a'>", "", "0px", 0, 2 },
+		{ "<input id='a' type='checkbox'>", "", "2px", 3, 2 },
+		{ "<button id='a'>b</button>", "#a:focus-visible { outline: 8px solid red }", "0px", 8, 8 },
+		{ "<input id='a'>", "#a:focus { outline: 8px solid red }", "0px", 8, 8 },
+		{ "<a id='a' href='#'>a</a>", "#a:focus-visible { outline: 8px solid red }", "1px", 9, 8 },
+		{ "<input id='a' type='checkbox'>", "#a:focus-visible { outline: 8px solid red }", "2px", 10, 8 },
+		{ "<button id='a'>b</button>", "#a:focus-visible { outline: 3px solid red; outline-offset: 5px }", "5px", 8, 3 },
+		{ "<button id='a'>b</button>", "#a:focus-visible { outline-offset: 5px }", "5px", 5, 2 },
+		{ "<div id='a' tabindex='0'>d</div>", "#a:focus-visible { outline-width: 12px }", "0px", 1, 2 },
+	};
+	for (const Case &c : cases) {
+		CAPTURE(c.element);
+		CAPTURE(c.css);
+		HtmlView *view = make_view(String("<style>") + c.css + "</style><body>" + c.element + "</body>");
+		view->navigate_tab(false);
+		view->update_now();
+		CHECK(view->get_element_by_id("a")->get_computed_style("outline-offset") == c.offset);
+		const Vector2 reach = outline_reach_of(view, "a");
+		CHECK(reach.x == doctest::Approx(c.reach));
+		CHECK(reach.y == doctest::Approx(c.width));
+		memdelete(view);
+	}
 }
 // Task 586: `outline: none` (or 0) on a focused control removes the default focus ring, as in a browser: the ring is the UA stylesheet's own
 // outline, and the painter added a second one whenever the outline was none.
@@ -421,7 +459,7 @@ TEST_CASE("[HtmlUI][Paint] outline: none and outline: 0 draw no focus ring; an u
 		view->update_now();
 		CHECK((view->get_dom().get(view->get_element_by_id("b")->get_node()).state & STATE_FOCUS_VISIBLE) != 0);
 		if (i == 0) {
-			CHECK(view->get_element_by_id("b")->get_computed_style("outline-style") == "solid");
+			CHECK(view->get_element_by_id("b")->get_computed_style("outline-style") == "auto");
 			CHECK(outline_ops_of(view, "b") >= 1);
 		} else {
 			CHECK_MESSAGE(outline_ops_of(view, "b") == 0, rules[i]);

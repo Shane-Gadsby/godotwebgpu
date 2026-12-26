@@ -162,12 +162,12 @@ TEST_CASE("[HtmlUI][FormDefaults] a text field is as wide as Blink makes it: siz
 	memdelete(view);
 }
 
-TEST_CASE("[HtmlUI][FormDefaults] every focus ring of a themed control sits inside it, a checkbox's outside, and select takes the ring on any focus") {
+TEST_CASE("[HtmlUI][FormDefaults] focus rings have Chrome's computed offsets and widths, and select takes the ring on any focus") {
 	HtmlView *view = make_view("<input id='t'><input id='c' type='checkbox'><select id='s'><option>One</option></select><button id='b'>Go</button><div id='d' tabindex='0'>x</div>");
 	view->get_element_by_id("t")->focus();
 	view->update_now();
 	CHECK(view->get_element_by_id("t")->matches(":focus-visible"));
-	CHECK(view->get_element_by_id("t")->get_computed_style("outline-offset") == "-2px");
+	CHECK(view->get_element_by_id("t")->get_computed_style("outline-offset") == "0px");
 	view->get_element_by_id("s")->focus();
 	CHECK(view->get_element_by_id("s")->matches(":focus-visible"));
 	view->get_element_by_id("b")->focus();
@@ -176,8 +176,8 @@ TEST_CASE("[HtmlUI][FormDefaults] every focus ring of a themed control sits insi
 	view->navigate_tab(false);
 	view->navigate_tab(true);
 	CHECK(view->get_element_by_id("c")->matches(":focus-visible"));
-	CHECK(view->get_element_by_id("c")->get_computed_style("outline-offset") == "1px");
-	CHECK(view->get_element_by_id("c")->get_computed_style("outline-width") == "2px");
+	CHECK(view->get_element_by_id("c")->get_computed_style("outline-offset") == "2px");
+	CHECK(view->get_element_by_id("c")->get_computed_style("outline-width") == "1px");
 	memdelete(view);
 }
 
