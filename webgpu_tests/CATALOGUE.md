@@ -592,7 +592,8 @@ webgpu_tests/gl_instance_uploads/run.sh <webgl template zip> <work dir> [editor]
 
 # Particle draw order and camera alignment on the Compatibility renderer (task 877): view depth order reads positions back
 # once a frame for all systems, nothing the GPU is still writing and no console warning (1 and 200 systems), and still particles (2D, rotated emitter, userdata,
-# camera-aligned, two cameras) draw as native Forward+ does, also on the first frame after a camera jump; real-GPU Chrome, hidden
+# camera-aligned, two cameras) draw as native Forward+ does, in WebGL 2 and native Compatibility, also on the first frame after
+# a camera jump and while the camera turns every frame (task 964); real-GPU Chrome, hidden
 # display (~2 min). Run after any change to particles_storage.cpp's draw side or particles_copy.glsl:
 webgpu_tests/gl_particle_order/run.sh <webgl template zip> <work dir> [editor]
 
