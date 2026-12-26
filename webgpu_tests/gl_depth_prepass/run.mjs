@@ -75,6 +75,21 @@ async function render(mode, phone) {
 				f.depths.push(Math.hypot(data[at + 12], data[at + 13], 10 - data[at + 14]));
 			}
 		});
+		// Since 844 the world transform goes in the object data block (object_data_inc.glsl): three rows of four float
+		// bits, the origin in each row's last word.
+		wrap('uniform4uiv', (f, a) => {
+			if (!rec.inPrepass) {
+				return;
+			}
+			const words = a[1], at = a[2] || 0;
+			if (!words || words.length < at + 12) {
+				return;
+			}
+			const bits = new Float32Array(new Uint32Array([words[at + 3], words[at + 7], words[at + 11]]).buffer);
+			if (bits[0] !== 0 || bits[1] !== 0 || bits[2] !== 0) {
+				f.depths.push(Math.hypot(bits[0], bits[1], 10 - bits[2]));
+			}
+		});
 		window.__frame = () => new Promise((resolve) => requestAnimationFrame(() => {
 			rec.frame = fresh();
 			rec.inPrepass = false;
