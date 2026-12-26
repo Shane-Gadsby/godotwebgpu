@@ -1,0 +1,263 @@
+## Draws one scene with volumetric fog under each setting in VARIANTS into a 960x540 viewport and saves the pictures to
+## the folder after "--". With a second folder (the same pictures drawn by Forward+), it checks that over a grid of
+## patches each setting changes the Compatibility picture as it changes the Forward+ one.
+## Shadows are not judged against Forward+, whose volumetric fog shows little or nothing of an omni light's shadow (a
+## light shut in a closed box still lights it): each shadowed light must darken the fog at a point its occluder shades.
+## The surfaces are dark, so that what differs between the variants is mostly the fog. They are shaded, as Forward+
+## draws no directional shadow into the fog of a scene of unshaded materials.
+extends Node
+
+const SIZE := Vector2i(960, 540)
+const PATCH := 12 # Half size of a sampled square, in pixels.
+# Where on screen each shadowed light's fog is shaded, and how much of the unshadowed light may remain.
+const SHADED := {"sun_shadowed": [Vector2i(420, 225), 0.5], "omni_shadowed": [Vector2i(420, 225), 0.5],
+		"spot_shadowed": [Vector2i(540, 315), 0.75]}
+const FRAMES := 40 # For temporal reprojection to settle, and for shaders to compile.
+
+# name -> [base variant, tolerance in 8-bit steps, changes]. The changes are on top of the base's.
+const VARIANTS := {
+	"off": ["", 0.0, {"volumetric_fog_enabled": false}],
+	# Global fog, lit by the unshadowed lights.
+	"fog": ["off", 8.0, {"volumetric_fog_enabled": true}],
+	"dense": ["fog", 8.0, {"volumetric_fog_density": 0.12}],
+	"albedo": ["fog", 8.0, {"volumetric_fog_albedo": Color(0.2, 0.9, 0.3)}],
+	"emission": ["fog", 8.0, {"volumetric_fog_emission": Color(0.1, 0.05, 0.3), "volumetric_fog_emission_energy": 2.0}],
+	"anisotropy": ["fog", 8.0, {"volumetric_fog_anisotropy": 0.8}],
+	"length": ["fog", 8.0, {"volumetric_fog_length": 24.0}],
+	"spread": ["off", 8.0, {"volumetric_fog_enabled": true, "volumetric_fog_detail_spread": 0.6}],
+	"ambient": ["fog", 8.0, {"volumetric_fog_ambient_inject": 0.3, "ambient_light_energy": 2.0, "ambient_light_color": Color(1, 1, 1)}],
+	"no_temporal": ["off", 10.0, {"volumetric_fog_enabled": true, "volumetric_fog_temporal_reprojection_enabled": false}],
+	"sky_affect": ["fog", 8.0, {"volumetric_fog_sky_affect": 0.3}],
+	"with_depth_fog": ["fog", 8.0, {"fog_enabled": true, "fog_density": 0.02, "fog_light_color": Color(0.6, 0.1, 0.1)}],
+	# No light at all, for the shadow checks.
+	"dark": ["fog", 0.0, {"nodes": []}],
+	# One thing at a time.
+	"sun": ["fog", 8.0, {"nodes": ["Sun"]}],
+	"sun_shadowed": ["sun", 0.0, {"nodes": ["SunShadowed"]}],
+	"omni": ["fog", 8.0, {"nodes": ["Omni"]}],
+	"omni_shadowed": ["omni", 0.0, {"nodes": ["OmniShadowed"]}],
+	"spot": ["fog", 8.0, {"nodes": ["Spot"]}],
+	"spot_shadowed": ["spot", 0.0, {"nodes": ["SpotShadowed"]}],
+	# FogVolumes, in a scene with no global fog but the enabled effect.
+	"volume_base": ["off", 0.0, {"volumetric_fog_enabled": true, "volumetric_fog_density": 0.0, "nodes": ["Omni"]}],
+	"box": ["volume_base", 8.0, {"nodes": ["Omni", "Box"]}],
+	"ellipsoid": ["volume_base", 8.0, {"nodes": ["Omni", "Ellipsoid"]}],
+	"cone": ["volume_base", 8.0, {"nodes": ["Omni", "Cone"]}],
+	"cylinder": ["volume_base", 8.0, {"nodes": ["Omni", "Cylinder"]}],
+	"world": ["volume_base", 8.0, {"nodes": ["Omni", "World"]}],
+	"material": ["volume_base", 8.0, {"nodes": ["Omni", "Material"]}],
+	"shader": ["volume_base", 8.0, {"nodes": ["Omni", "Shader"]}],
+}
+
+var _viewport: SubViewport
+var _world_environment: WorldEnvironment
+var _camera: Camera3D
+var _nodes := {}
+var _images := {}
+var _failures := 0
+
+
+func _ready() -> void:
+	_build()
+	var args := OS.get_cmdline_user_args()
+	var out: String = args[0] if not args.is_empty() else "user://"
+	for variant in VARIANTS:
+		var settings := _settings(variant)
+		for name in _nodes:
+			_nodes[name].visible = name in settings.get("nodes", ["Omni"])
+		_world_environment.environment = _environment(settings)
+		for i in FRAMES:
+			await RenderingServer.frame_post_draw
+		var image := _viewport.get_texture().get_image()
+		image.convert(Image.FORMAT_RGB8)
+		image.save_png(out.path_join(variant + ".png"))
+		_images[variant] = image
+	if args.size() > 1:
+		_check(args[1])
+		print("gl_volumetric_fog: %s" % ("PASS" if _failures == 0 else "FAIL (%d)" % _failures))
+	get_tree().quit(1 if _failures > 0 else 0)
+
+
+func _settings(p_variant: String) -> Dictionary:
+	var base: String = VARIANTS[p_variant][0]
+	var settings := _settings(base) if base != "" else {}
+	settings.merge(VARIANTS[p_variant][2], true)
+	return settings
+
+
+func _environment(p_settings: Dictionary) -> Environment:
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color(0.25, 0.3, 0.4)
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.3, 0.3, 0.5)
+	environment.volumetric_fog_density = 0.04
+	environment.volumetric_fog_ambient_inject = 0.0
+	environment.ambient_light_sky_contribution = 0.0
+	for property in p_settings:
+		if property != "nodes":
+			environment.set(property, p_settings[property])
+	return environment
+
+
+func _box(p_size: Vector3, p_at: Vector3, p_color: Color) -> void:
+	var box := MeshInstance3D.new()
+	box.mesh = BoxMesh.new()
+	box.mesh.size = p_size
+	box.position = p_at
+	var material := StandardMaterial3D.new()
+	material.albedo_color = p_color
+	box.material_override = material
+	_viewport.add_child(box)
+
+
+func _add(p_name: String, p_node: Node3D, p_at: Vector3) -> Node3D:
+	p_node.position = p_at
+	_viewport.add_child(p_node)
+	_nodes[p_name] = p_node
+	return p_node
+
+
+func _volume(p_name: String, p_shape: RenderingServer.FogVolumeShape, p_material: Material) -> void:
+	var volume := FogVolume.new()
+	volume.shape = p_shape
+	volume.size = Vector3(5, 4, 5)
+	volume.material = p_material
+	_add(p_name, volume, Vector3(-1.0, 2.0, -9.0))
+
+
+func _fog_material(p_density: float, p_albedo: Color) -> FogMaterial:
+	var material := FogMaterial.new()
+	material.density = p_density
+	material.albedo = p_albedo
+	return material
+
+
+func _build() -> void:
+	_viewport = SubViewport.new()
+	_viewport.size = SIZE
+	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_viewport.positional_shadow_atlas_size = 2048
+	add_child(_viewport)
+	_world_environment = WorldEnvironment.new()
+	_viewport.add_child(_world_environment)
+	_camera = Camera3D.new()
+	_camera.position = Vector3(0, 2.5, 2)
+	_camera.fov = 70
+	_viewport.add_child(_camera)
+	_camera.make_current()
+
+	# A floor, a back wall with sky above it, and pillars to shade the lights.
+	_box(Vector3(40, 0.2, 40), Vector3(0, -0.1, -14), Color(0.08, 0.08, 0.08))
+	_box(Vector3(40, 7, 0.2), Vector3(0, 3.5, -26), Color(0.15, 0.1, 0.08))
+	for x in [-4.0, 0.0, 4.0]:
+		_box(Vector3(1.0, 4.0, 1.0), Vector3(x, 2.0, -12), Color(0.05, 0.05, 0.05))
+
+	# Occluders for the shadowed lights: a roof for the sun, a slab by the omni light and a board in the spot's cone.
+	_box(Vector3(20, 0.3, 36), Vector3(5, 12, -26), Color(0.05, 0.05, 0.05))
+	_box(Vector3(0.2, 7, 8), Vector3(-4.4, 3, -14.5), Color(0.05, 0.05, 0.05))
+	_box(Vector3(1.4, 1.4, 0.2), Vector3(2.55, 4.3, -6.8), Color(0.05, 0.05, 0.05))
+
+	for shadowed in [false, true]:
+		var suffix := "Shadowed" if shadowed else ""
+		var sun := DirectionalLight3D.new()
+		sun.rotation = Vector3(-0.5, 2.3, 0)
+		sun.light_color = Color(1.0, 0.85, 0.6)
+		sun.light_energy = 0.6
+		sun.shadow_enabled = shadowed
+		_add("Sun" + suffix, sun, Vector3.ZERO)
+		var omni := OmniLight3D.new()
+		omni.light_color = Color(1.0, 0.2, 0.1)
+		omni.light_energy = 10.0
+		omni.omni_range = 10.0
+		omni.shadow_enabled = shadowed
+		_add("Omni" + suffix, omni, Vector3(-5.0, 3.0, -14.5))
+		var spot := SpotLight3D.new()
+		spot.light_color = Color(0.2, 0.4, 1.0)
+		spot.light_energy = 60.0
+		spot.spot_range = 18.0
+		spot.spot_angle = 30.0
+		spot.rotation = Vector3(-0.35, 0.25, 0)
+		spot.shadow_enabled = shadowed
+		_add("Spot" + suffix, spot, Vector3(3.0, 5.0, -5.0))
+
+	_volume("Box", RenderingServer.FOG_VOLUME_SHAPE_BOX, _fog_material(0.5, Color(0.9, 0.9, 0.9)))
+	_volume("Ellipsoid", RenderingServer.FOG_VOLUME_SHAPE_ELLIPSOID, _fog_material(0.5, Color(0.9, 0.9, 0.9)))
+	_volume("Cone", RenderingServer.FOG_VOLUME_SHAPE_CONE, _fog_material(0.5, Color(0.9, 0.9, 0.9)))
+	_volume("Cylinder", RenderingServer.FOG_VOLUME_SHAPE_CYLINDER, _fog_material(0.5, Color(0.9, 0.9, 0.9)))
+	_volume("World", RenderingServer.FOG_VOLUME_SHAPE_WORLD, _fog_material(0.06, Color(0.9, 0.9, 0.9)))
+	var material := _fog_material(0.8, Color(0.3, 0.8, 0.4))
+	material.height_falloff = 1.0
+	# Bright enough for Forward+, which packs a cell's emission into 8 and 9 bits.
+	material.emission = Color(0.3, 0.0, 0.5)
+	_volume("Material", RenderingServer.FOG_VOLUME_SHAPE_BOX, material)
+	var shader := Shader.new()
+	shader.code = """shader_type fog;
+uniform vec3 tint : source_color = vec3(0.9, 0.6, 0.2);
+void fog() {
+	DENSITY = step(0.5, fract(WORLD_POSITION.x * 0.5)) * (1.0 - UVW.y);
+	ALBEDO = tint;
+	EMISSION = vec3(0.0, 0.02, 0.0);
+}"""
+	var shader_material := ShaderMaterial.new()
+	shader_material.shader = shader
+	_volume("Shader", RenderingServer.FOG_VOLUME_SHAPE_BOX, shader_material)
+
+
+func _mean(p_image: Image, p_at: Vector2i) -> Vector3:
+	var sum := Vector3.ZERO
+	for y in range(-PATCH, PATCH):
+		for x in range(-PATCH, PATCH):
+			var color := p_image.get_pixelv(p_at + Vector2i(x, y))
+			sum += Vector3(color.r, color.g, color.b)
+	return sum * (255.0 / (4 * PATCH * PATCH))
+
+
+func _largest(p_vector: Vector3) -> float:
+	return maxf(absf(p_vector.x), maxf(absf(p_vector.y), absf(p_vector.z)))
+
+
+func _expect(p_ok: bool, p_what: String, p_value: float) -> void:
+	print("%s %s (%.1f)" % ["ok  " if p_ok else "FAIL", p_what, p_value])
+	if not p_ok:
+		_failures += 1
+
+
+func _check(p_reference: String) -> void:
+	var references := {}
+	for variant in VARIANTS:
+		references[variant] = Image.load_from_file(p_reference.path_join(variant + ".png"))
+	for variant in SHADED:
+		var at: Vector2i = SHADED[variant][0]
+		var base: String = VARIANTS[variant][0]
+		# What the light adds to the fog, over the fog without it.
+		var lit := _largest(_mean(_images[base], at) - _mean(_images["dark"], at))
+		var left := _largest(_mean(_images[variant], at) - _mean(_images["dark"], at))
+		_expect(lit > 8.0, "%s: the unshadowed light reaches %s" % [variant, at], lit)
+		_expect(left <= lit * SHADED[variant][1], "%s: the shadow takes it away" % variant, left)
+	for variant in VARIANTS:
+		var base: String = VARIANTS[variant][0]
+		var tolerance: float = VARIANTS[variant][1]
+		if tolerance == 0.0:
+			continue
+		var worst := 0.0
+		var worst_patch := Vector2i()
+		var total := 0.0
+		var changed := 0.0
+		var patches := 0
+		for y in range(45, SIZE.y, 90):
+			for x in range(60, SIZE.x, 120):
+				var at := Vector2i(x, y)
+				var ours := _mean(_images[variant], at) - _mean(_images[base], at)
+				var theirs := _mean(references[variant], at) - _mean(references[base], at)
+				changed = maxf(changed, _largest(theirs))
+				total += _largest(ours - theirs)
+				patches += 1
+				if _largest(ours - theirs) > worst:
+					worst = _largest(ours - theirs)
+					worst_patch = at
+		_expect(changed > tolerance, "%s: Forward+ changes from %s" % [variant, base], changed)
+		# A grid cell covers many pixels, and where a shadow's or a volume's edge crosses a patch the two renderers may
+		# round it differently: the worst patch gets twice the room of the mean.
+		_expect(worst <= tolerance * 2.0, "%s: changes from %s as in Forward+, worst at %s" % [variant, base, worst_patch], worst)
+		_expect(total / patches <= tolerance * 0.5, "%s: and on average" % variant, total / patches)

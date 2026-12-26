@@ -63,6 +63,8 @@ USE_SSAO = false
 // rolling shutter.
 USE_LIGHT_PROJECTOR = false
 USE_LIGHT_EXTRAS = false
+// Environment volumetric fog, from GLES3::VolumetricFog's atlas.
+USE_VOLUMETRIC_FOG = false
 // A source_color texture bound is an HDR 2D viewport, which holds linear light.
 USE_LINEAR_TEXTURES = false
 
@@ -321,6 +323,12 @@ struct SceneData {
 
 	// The sky's ambient light as spherical harmonics (effects/sky_irradiance.glsl), in the sky's space.
 	vec4 sky_ambient_sh[9];
+
+	// Volumetric fog: the froxel grid's half extents at the camera (xy) and at its end (zw), its cells (width, height,
+	// depth, tiles to a row of the atlas), and one over its length and over its detail spread.
+	vec4 volumetric_fog_frustum;
+	vec4 volumetric_fog_grid;
+	vec4 volumetric_fog_z;
 };
 
 // The containing data block is for historic reasons.
@@ -1427,6 +1435,11 @@ struct SceneData {
 
 	// The sky's ambient light as spherical harmonics (effects/sky_irradiance.glsl), in the sky's space.
 	vec4 sky_ambient_sh[9];
+
+	// As in the vertex stage.
+	vec4 volumetric_fog_frustum;
+	vec4 volumetric_fog_grid;
+	vec4 volumetric_fog_z;
 };
 
 layout(std140) uniform SceneDataBlock { // ubo:2
@@ -1927,6 +1940,30 @@ layout(location = 3) out vec4 emission_output_buffer;
 
 #ifndef RENDER_MOTION_VECTORS
 // Normal color rendering.
+#ifdef USE_VOLUMETRIC_FOG
+uniform highp sampler2D volumetric_fog_atlas; // texunit:-13
+
+// The volumetric fog between the camera and a point in view space: its light (rgb), and the share of the light from
+// behind that still arrives (a). Two filtered reads of the atlas, one for each of the nearest depth slices.
+vec4 volumetric_fog_process(vec3 p_vertex) {
+	float depth = -p_vertex.z * scene_data_block.data.volumetric_fog_z.x;
+	if (depth < 0.0) {
+		return vec4(0.0, 0.0, 0.0, 1.0);
+	}
+	vec3 grid = scene_data_block.data.volumetric_fog_grid.xyz;
+	int cols = int(scene_data_block.data.volumetric_fog_grid.w);
+	vec2 extent = mix(scene_data_block.data.volumetric_fog_frustum.xy, scene_data_block.data.volumetric_fog_frustum.zw, vec2(depth));
+	vec2 cell = clamp((p_vertex.xy / extent * 0.5 + 0.5) * grid.xy, vec2(0.5), grid.xy - 0.5);
+	float z = clamp(pow(depth, scene_data_block.data.volumetric_fog_z.y) * grid.z - 0.5, 0.0, grid.z - 1.0);
+	int z0 = int(z);
+	int z1 = min(z0 + 1, int(grid.z) - 1);
+	vec2 texel_size = 1.0 / vec2(textureSize(volumetric_fog_atlas, 0));
+	vec4 near_slice = textureLod(volumetric_fog_atlas, (cell + vec2(z0 % cols, z0 / cols) * grid.xy) * texel_size, 0.0);
+	vec4 far_slice = textureLod(volumetric_fog_atlas, (cell + vec2(z1 % cols, z1 / cols) * grid.xy) * texel_size, 0.0);
+	return mix(near_slice, far_slice, z - float(z0));
+}
+#endif // USE_VOLUMETRIC_FOG
+
 layout(location = 0) out vec4 frag_color;
 #else
 layout(location = 0) out vec4 motion_vectors;
@@ -3958,6 +3995,12 @@ void main() {
 #endif // !CUSTOM_FOG_USED && !DISABLE_FOG
 
 	frag_color.rgb = mix(frag_color.rgb, fog.rgb, fog.a);
+#if defined(USE_VOLUMETRIC_FOG) && !defined(CUSTOM_FOG_USED)
+	{
+		vec4 volumetric = volumetric_fog_process(vertex);
+		frag_color.rgb = frag_color.rgb * volumetric.a + volumetric.rgb;
+	}
+#endif
 #endif // !FOG_DISABLED
 
 #if defined(OUTPUT_LINEAR) && defined(APPLY_TONEMAPPING)
@@ -4000,6 +4043,9 @@ void main() {
 #endif // !CUSTOM_FOG_USED && !DISABLE_FOG
 
 	additive_light_color *= (1.0 - fog.a);
+#if defined(USE_VOLUMETRIC_FOG) && !defined(CUSTOM_FOG_USED)
+	additive_light_color *= volumetric_fog_process(vertex).a;
+#endif
 #endif // !FOG_DISABLED
 
 #if defined(OUTPUT_LINEAR) && defined(APPLY_TONEMAPPING)

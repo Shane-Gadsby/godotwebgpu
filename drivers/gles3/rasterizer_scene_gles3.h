@@ -42,6 +42,7 @@
 #include "drivers/gles3/effects/depth_of_field.h"
 #include "drivers/gles3/effects/light_shafts.h"
 #include "drivers/gles3/effects/ssao.h"
+#include "drivers/gles3/effects/volumetric_fog.h"
 #include "drivers/gles3/storage/light_storage.h"
 #include "drivers/gles3/storage/material_storage.h"
 #include "drivers/gles3/storage/multi_draw_arena.h"
@@ -513,6 +514,10 @@ private:
 
 			// The sky's ambient light as spherical harmonics. Zero here: copied in on the GPU from the sky's buffer.
 			float sky_ambient_sh[GLES3::CubemapFilter::IRRADIANCE_SH_COUNT][4] = {};
+
+			float volumetric_fog_frustum[4] = {};
+			float volumetric_fog_grid[4] = {};
+			float volumetric_fog_z[4] = {};
 		};
 		static_assert(sizeof(UBO) % 16 == 0, "Scene UBO size must be a multiple of 16 bytes");
 		static_assert(sizeof(UBO) < 16384, "Scene UBO size must be 16384 bytes or smaller");
@@ -581,6 +586,10 @@ private:
 
 		// Environment.ssao_light_affect and ssao_ao_channel_affect, for the USE_SSAO programs of this frame.
 		float ssao_light_affect = 0.0f;
+		// This view's volumetric fog atlas (0 without), for the scene and sky programs.
+		GLuint volumetric_fog_texture = 0;
+		bool volumetric_fog_was_used = false; // Set for good by the first frame with it, as with ambient occlusion.
+		float directional_fog_energy[RendererSceneRender::MAX_DIRECTIONAL_LIGHTS] = {};
 		bool area_lights_were_used = false; // Set for good by the first view with one.
 		bool ssao_was_used = false; // Set for good by the first frame with ambient occlusion.
 		float ssao_ao_channel_affect = 0.0f;
@@ -1042,6 +1051,31 @@ protected:
 	GLES3::CameraFinish *camera_finish = nullptr; // CameraAttributes NR/sharpening, Camera3D monitoring overlays.
 	GLES3::LightShafts *light_shafts = nullptr; // Environment.light_shafts_*; created on first use.
 	GLES3::SSAO *ssao = nullptr; // Environment.ssao_*; created on first use.
+
+	// Environment.volumetric_fog_* and FogVolume nodes (GLES3::VolumetricFog); the effect is created on first use.
+	GLES3::VolumetricFog *volumetric_fog = nullptr;
+	int volumetric_fog_size = 64;
+	int volumetric_fog_depth = 64;
+	bool volumetric_fog_filter = true;
+
+	struct FogVolumeInstance {
+		RID volume;
+		Transform3D transform;
+		bool active = false;
+	};
+	mutable RID_Owner<FogVolumeInstance> fog_volume_instance_owner;
+	struct {
+		RID shader;
+		RID material;
+	} fog_volume_defaults;
+
+	LocalVector<GLES3::VolumetricFog::Light> fog_omni_lights;
+	LocalVector<GLES3::VolumetricFog::Light> fog_spot_lights;
+	LocalVector<GLES3::VolumetricFog::ShadowedLight> fog_shadowed_lights;
+	LocalVector<GLES3::VolumetricFog::Volume> fog_volumes;
+
+	bool _has_volumetric_fog(const RenderDataGLES3 *p_render_data) const;
+	void _update_volumetric_fog(const RenderDataGLES3 *p_render_data, const PagedArray<RID> &p_fog_volumes);
 
 	bool screen_space_roughness_limiter = false;
 	float screen_space_roughness_limiter_amount = 0.25;

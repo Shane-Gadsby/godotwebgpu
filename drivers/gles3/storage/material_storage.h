@@ -36,6 +36,7 @@
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "drivers/gles3/shaders/canvas.glsl.gen.h"
+#include "drivers/gles3/shaders/fog_volume.glsl.gen.h"
 #include "drivers/gles3/shaders/particles.glsl.gen.h"
 #include "drivers/gles3/shaders/scene.glsl.gen.h"
 #include "drivers/gles3/shaders/sky.glsl.gen.h"
@@ -273,6 +274,46 @@ struct SkyMaterialData : public MaterialData {
 };
 
 MaterialData *_create_sky_material_func(ShaderData *p_shader);
+
+/* Fog Materials (FogVolume) */
+
+struct FogShaderData : public ShaderData {
+	// All these members are (re)initialized in `set_code`.
+	bool valid = false;
+	RID version;
+
+	Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
+
+	Vector<uint32_t> ubo_offsets;
+	uint32_t ubo_size = 0;
+
+	String code;
+
+	bool uses_time = false;
+
+	virtual void set_code(const String &p_code);
+	virtual bool is_animated() const;
+	virtual bool casts_shadows() const;
+	virtual RenderingServerTypes::ShaderNativeSourceCode get_native_source_code() const;
+	virtual ~FogShaderData();
+};
+
+ShaderData *_create_fog_shader_func();
+
+struct FogMaterialData : public MaterialData {
+	FogShaderData *shader_data = nullptr;
+	// Set by bind_uniforms(), for the shader's uniform of that name.
+	uint32_t source_color_mask = 0;
+
+	FogMaterialData() { linear_color = true; }
+
+	virtual void set_render_priority(int p_priority) {}
+	virtual void set_next_pass(RID p_pass) {}
+	virtual void update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty);
+	virtual void bind_uniforms();
+};
+
+MaterialData *_create_fog_material_func(ShaderData *p_shader);
 
 /* Scene Materials */
 
@@ -672,6 +713,7 @@ public:
 	struct Shaders {
 		CanvasShaderGLES3 canvas_shader;
 		SkyShaderGLES3 sky_shader;
+		FogVolumeShaderGLES3 fog_volume_shader;
 		SceneShaderGLES3 scene_shader;
 		ParticlesShaderGLES3 particles_process_shader;
 		TexBlitShaderGLES3 tex_blit_shader;
@@ -680,6 +722,7 @@ public:
 		ShaderCompiler compiler_scene;
 		ShaderCompiler compiler_particles;
 		ShaderCompiler compiler_sky;
+		ShaderCompiler compiler_fog;
 		ShaderCompiler compiler_tex_blit;
 	} shaders;
 

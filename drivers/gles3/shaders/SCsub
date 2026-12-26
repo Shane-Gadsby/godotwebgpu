@@ -29,6 +29,7 @@ if "GLES3_GLSL" in env["BUILDERS"]:
     env.GLES3_GLSL("particles_sort_keys.glsl")
     env.GLES3_GLSL("skeleton.glsl")
     env.GLES3_GLSL("tex_blit.glsl")
+    env.GLES3_GLSL("fog_volume.glsl")
 
     # once we finish conversion we can introduce this to cover all files:
     # for glsl_file in glsl_files:

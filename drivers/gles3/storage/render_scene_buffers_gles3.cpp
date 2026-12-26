@@ -813,6 +813,7 @@ void RenderSceneBuffersGLES3::free_render_buffer_data() {
 	dof_buffers.unref();
 	ssao_buffers.unref();
 	clear_ssao_depth_buffer();
+	volumetric_fog_buffers.unref();
 	camera_finish_buffers.unref();
 	clear_sky_pass_buffers();
 }

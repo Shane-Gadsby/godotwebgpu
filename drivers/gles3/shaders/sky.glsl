@@ -12,6 +12,7 @@ APPLY_TONEMAPPING = true
 USE_QUARTER_RES_PASS = false
 USE_HALF_RES_PASS = false
 OUTPUT_LINEAR = false
+USE_VOLUMETRIC_FOG = false
 
 #[vertex]
 
@@ -90,6 +91,14 @@ uniform bool fog_enabled;
 uniform float fog_density;
 uniform float fog_sky_affect;
 uniform uint directional_light_count;
+
+#ifdef USE_VOLUMETRIC_FOG
+uniform highp sampler2D volumetric_fog_atlas; // texunit:-13
+// Half extents at its end, its length, and the sky's share.
+uniform highp vec4 volumetric_fog_end;
+// Cells: width, height, depth, and tiles to a row of the atlas.
+uniform highp vec4 volumetric_fog_grid;
+#endif
 
 // A bit for each texture uniform: set when a source_color one holds sRGB-encoded texels (an HDR one holds linear).
 uniform highp uint source_color_mask;
@@ -217,6 +226,9 @@ void main() {
 	cube_normal.x = (uv_interp.x + projection.x) / projection.y;
 	cube_normal.y = (uv_interp.y + projection.z) / projection.w;
 #endif
+#ifdef USE_VOLUMETRIC_FOG
+	vec3 view_ray = cube_normal;
+#endif
 	cube_normal = mat3(orientation) * cube_normal;
 	cube_normal = normalize(cube_normal);
 
@@ -283,6 +295,18 @@ void main() {
 		vec4 fog = fog_process(cube_normal, color.rgb);
 		color.rgb = mix(color.rgb, fog.rgb, fog.a * fog_sky_affect);
 	}
+
+#ifdef USE_VOLUMETRIC_FOG
+	{
+		// The grid's last slice stands for all that is beyond it.
+		vec2 cells = volumetric_fog_grid.xy;
+		int cols = int(volumetric_fog_grid.w);
+		int last = int(volumetric_fog_grid.z) - 1;
+		vec2 cell = clamp((view_ray.xy / -view_ray.z * volumetric_fog_end.z / volumetric_fog_end.xy * 0.5 + 0.5) * cells, vec2(0.5), cells - 0.5);
+		vec4 fog = textureLod(volumetric_fog_atlas, (cell + vec2(last % cols, last / cols) * cells) / vec2(textureSize(volumetric_fog_atlas, 0)), 0.0);
+		color.rgb = mix(color.rgb, color.rgb * fog.a + fog.rgb, volumetric_fog_end.w);
+	}
+#endif
 
 	if (custom_fog.a > 0.0) {
 		color.rgb = mix(color.rgb, custom_fog.rgb, custom_fog.a);

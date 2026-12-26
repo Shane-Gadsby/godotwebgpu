@@ -109,8 +109,16 @@
 #define UNITS_6 UNITS_5
 #endif
 
+// Volumetric fog.
+#if defined(USE_VOLUMETRIC_FOG) && UNITS_6 < MAX_TEXTURE_UNITS
+#define UNITS_7 (UNITS_6 + 1)
+#else
+#undef USE_VOLUMETRIC_FOG
+#define UNITS_7 UNITS_6
+#endif
+
 // Decals and light projectors, which share the decal atlas.
-#if UNITS_6 >= MAX_TEXTURE_UNITS
+#if UNITS_7 >= MAX_TEXTURE_UNITS
 #undef USE_DECALS
 #undef USE_DECAL_MIPMAPS
 #undef USE_LIGHT_PROJECTOR
