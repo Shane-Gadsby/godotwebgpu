@@ -3,7 +3,8 @@ extends Node3D
 # pass), reads the shader compile counter and saves each case's picture, which ../compare.py holds against Forward+'s.
 # `-- --cases=<name,...> [--out=<dir>]`; a case is <lamps>[s][t]: lamps (omni and spot by turns), s a sun, t a material with
 # many textures (--textures), which leaves too few texture units for every lamp, k an area light, a reflection probe, a decal and a
-# vertex lit and a transparent box besides, p every lamp an omni but the last, a spot with a projector texture.
+# vertex lit and a transparent box besides, p every lamp an omni but the last, a spot with a projector texture, n the sun
+# without its shadow.
 
 const BOXES := 199 # And the floor: 200 objects.
 
@@ -32,6 +33,9 @@ func _ready() -> void:
 	camera = Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 12.0
+	# With an orthogonal camera a sun's shadow map covers everything from near to far, and the light's max distance is
+	# ignored: at the default far of 4000 a texel is about a metre and these boxes cast no visible shadow (task 1032).
+	camera.far = 30.0
 	camera.position = Vector3(0, 10, 0)
 	camera.rotation = Vector3(-PI / 2, 0, 0)
 	add_child(camera)
@@ -42,6 +46,9 @@ func _ready() -> void:
 		build(int(case), case.contains("s"), textures if case.contains("t") else 0, case.contains("p"))
 		if case.contains("k"):
 			extras()
+		if case.contains("n"):
+			for sun_light in stage.find_children("*", "DirectionalLight3D", false, false):
+				sun_light.shadow_enabled = false
 		await frames(20)
 		print("case %s: draws %d compiles %d" % [case, draws(), compiles()])
 		if out:
@@ -147,7 +154,6 @@ func build(lamps: int, sun: bool, textures: int, projector: bool) -> void:
 		d.light_energy = 0.5
 		d.shadow_enabled = true
 		d.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-		d.directional_shadow_max_distance = 30.0
 		stage.add_child(d)
 
 
