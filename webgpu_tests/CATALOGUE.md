@@ -64,6 +64,9 @@ LATE_SHADER=1 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgp
 # stage's fog; SSAO=pixels turns only it off and compares that frame, drawn with the stand-in program, with a later one:
 SSAO=1 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off,on --runs 1 --expect-no-wait
 SSAO=pixels OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off,on --runs 1 --expect-no-wait --expect-same-pixels
+# The loading screen is not redrawn every frame while the programs compile (task 981): counts the compositor's frames
+# during the warm-up and checks that the count and the spinner still move. Needs the card:
+OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1920x1080x24" node overlay_redraws.mjs --dir <exports>
 
 # Shadow defaults of the Compatibility renderer on the web (board task 863): exports a shadowed scene with a WebGL 2
 # template (defaults, hand-set values, .web overrides) and reads atlas sizes and the PCF filter from the page's GL calls.
