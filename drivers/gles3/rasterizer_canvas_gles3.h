@@ -342,6 +342,7 @@ public:
 	// to avoid the GPU stalling to wait for a resource to become available.
 	struct DataBuffer {
 		Vector<GLuint> instance_buffers;
+		Vector<GLuint> instance_textures; // Prototype: the same data as a texture, one for each buffer used.
 		GLuint light_ubo = 0;
 		GLuint state_ubo = 0;
 		uint64_t last_frame_used = -3;
@@ -392,6 +393,8 @@ public:
 			DEFAULT_EMISSION_BOUND = 1 << 2,
 		};
 		uint32_t default_maps_bound = 0;
+		// Prototype (task 945): rect and primitive batches read their instance data from a texture.
+		bool instance_data_from_texture = false;
 
 		RID current_tex;
 		RSE::CanvasItemTextureFilter current_filter_mode = RSE::CANVAS_ITEM_TEXTURE_FILTER_MAX;
@@ -461,6 +464,7 @@ public:
 	void _record_item_commands(const Item *p_item, RID p_render_target, const Transform2D &p_canvas_transform_inverse, Item *&current_clip, GLES3::CanvasShaderData::BlendMode p_blend_mode, Light *p_lights, uint32_t &r_index, bool &r_break_batch, bool &r_sdf_used, const Point2 &p_repeat_offset);
 	void _render_batch(Light *p_lights, uint32_t p_index, int p_polygon_data_f, int p_polygon_data_u, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	bool _bind_material(GLES3::CanvasMaterialData *p_material_data, CanvasShaderGLES3::ShaderVariant p_variant, uint64_t p_specialization);
+	void _upload_instance_texture(uint32_t p_count);
 	void _new_batch(bool &r_batch_broken);
 	void _add_to_batch(uint32_t &r_index, bool &r_batch_broken);
 	void _allocate_instance_data_buffer();

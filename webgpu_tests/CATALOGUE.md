@@ -752,7 +752,8 @@ webgpu_tests/gl_polygon_runs/run.sh <webgl template zip> <work dir> [editor]
 # 2D rect batches in the Compatibility renderer (task 900): a batch sets its 8 instance attribute pointers and draws, without
 # a vertex array bind, enable or divisor, and rects in shared batches draw the same pixels as rects each in a batch of its
 # own (nine-patches, primitives, meshes, multimesh, lights, clipping, more rects than one instance buffer); real-GPU Chrome,
-# hidden display, under the gpu lock (~1 min). Run after a change to the canvas renderer's batches or instance attributes:
+# hidden display, under the gpu lock (~1 min). Then native: the normal, specular and emission maps stay bound across materials
+# (task 945). Run after a change to the canvas renderer's batches, instance attributes or material and map binds:
 webgpu_tests/gl_rect_batches/run.sh <webgl template zip> <work dir> [editor]
 
 # What a canvas item costs by its state in the Compatibility renderer (tasks 951, 952): a Polygon2D (a mesh command) costs at
