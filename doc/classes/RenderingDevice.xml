@@ -96,6 +96,7 @@
 
 				rd.buffer_get_data_async(buffer, _buffer_get_data_callback)
 				[/codeblock]
+				The callback also arrives while nothing is being redrawn (for example with [member ProjectSettings.application/run/low_processor_mode]): until then, main loop iterations that draw nothing still submit frames to the GPU. This applies to the main [RenderingDevice] only, not to a local one.
 			</description>
 		</method>
 		<method name="buffer_get_device_address">
@@ -1208,6 +1209,7 @@
 
 				rd.texture_get_data_async(texture, 0, _texture_get_data_callback)
 				[/codeblock]
+				The callback also arrives while nothing is being redrawn (for example with [member ProjectSettings.application/run/low_processor_mode]): until then, main loop iterations that draw nothing still submit frames to the GPU. This applies to the main [RenderingDevice] only, not to a local one.
 			</description>
 		</method>
 		<method name="texture_get_format">

@@ -94,6 +94,12 @@ webgpu_tests/doc_xml/run.sh
 webgpu_tests/rd_bake_uv2/run.sh
 webgpu_tests/rd_bake_uv2/run.sh --web
 
+# Asynchronous readbacks (RenderingDevice buffer and texture, texture_2d_get_async, bake_render_uv2_async) with
+# low_processor_mode on and a still screen (board task 975): each calls back within a few iterations and nothing is drawn.
+# Native Forward+, Mobile and Compatibility on a hidden display, under a minute. --web: a Forward+ web export (as above):
+webgpu_tests/rd_async_readback/run.sh
+webgpu_tests/rd_async_readback/run.sh --web
+
 # Settings the Compatibility renderer ignores warn once and stay quiet at their defaults; is_dof_blur_supported() and
 # is_ssr_supported() (board task 885); CompositorEffects warn once, naming the node (898). Native GL on a hidden display, ~20 s
 # with the editor built:
