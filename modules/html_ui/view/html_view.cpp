@@ -3737,6 +3737,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_script_handlers_enabled"), &HtmlView::get_script_handlers_enabled);
 	ClassDB::bind_method(D_METHOD("set_focus_on_click", "enabled"), &HtmlView::set_focus_on_click);
 	ClassDB::bind_method(D_METHOD("is_focus_on_click"), &HtmlView::get_focus_on_click);
+	ClassDB::bind_method(D_METHOD("set_focus_visible_keys", "keys"), &HtmlView::set_focus_visible_keys);
+	ClassDB::bind_method(D_METHOD("get_focus_visible_keys"), &HtmlView::get_focus_visible_keys);
 	ClassDB::bind_method(D_METHOD("set_mouse_passthrough_empty", "enabled"), &HtmlView::set_mouse_passthrough_empty);
 	ClassDB::bind_method(D_METHOD("is_mouse_passthrough_empty"), &HtmlView::get_mouse_passthrough_empty);
 	ClassDB::bind_method(D_METHOD("set_fit_content", "enabled"), &HtmlView::set_content_minimum_size);
@@ -3759,6 +3761,7 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "stylesheets", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("CssStyleSheet")), "set_stylesheets", "get_stylesheets");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "user_agent_stylesheet"), "set_user_agent_stylesheet", "is_user_agent_stylesheet");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "focus_on_click"), "set_focus_on_click", "is_focus_on_click");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "focus_visible_keys", PROPERTY_HINT_ENUM, "Any,Navigation"), "set_focus_visible_keys", "get_focus_visible_keys");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "script_handlers_enabled"), "set_script_handlers_enabled", "is_script_handlers_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_passthrough_empty"), "set_mouse_passthrough_empty", "is_mouse_passthrough_empty");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "fit_content"), "set_fit_content", "is_fit_content");
@@ -3934,6 +3937,8 @@ void HtmlView::_bind_methods() {
 	BIND_ENUM_CONSTANT(SCROLLBAR_STYLE_AUTO);
 	BIND_ENUM_CONSTANT(SCROLLBAR_STYLE_OVERLAY);
 	BIND_ENUM_CONSTANT(SCROLLBAR_STYLE_CLASSIC);
+	BIND_ENUM_CONSTANT(FOCUS_VISIBLE_KEYS_ANY);
+	BIND_ENUM_CONSTANT(FOCUS_VISIBLE_KEYS_NAVIGATION);
 	BIND_ENUM_CONSTANT(SCROLL_BEHAVIOR_AUTO);
 	BIND_ENUM_CONSTANT(SCROLL_BEHAVIOR_INSTANT);
 	BIND_ENUM_CONSTANT(SCROLL_BEHAVIOR_SMOOTH);

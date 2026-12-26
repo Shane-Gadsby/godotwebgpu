@@ -443,6 +443,109 @@ TEST_CASE("[SceneTree][HtmlUI][View] a key shows the focus ring on the element t
 	memdelete(view);
 }
 
+TEST_CASE("[SceneTree][HtmlUI][View] focus_visible_keys limits the focus ring to navigation keys (1016)") {
+	HtmlView *view = make_view("<button id='a' style='width:100px;height:40px'>a</button><div style='height:100px'></div>");
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	Recorder rec;
+	a->add_event_listener("click", callable_mp(&rec, &Recorder::on).bind("click"), false);
+	const auto ringed = [&]() { return (view->get_dom().get(a->get_node()).state & STATE_FOCUS_VISIBLE) != 0; };
+	// Focus by a mouse click: no ring yet, and the keyboard is not in use.
+	const auto click_a = [&]() {
+		view->blur_node(a->get_node());
+		const Vector2 at = a->get_bounding_rect().get_center();
+		for (const bool pressed : { true, false }) {
+			Ref<InputEventMouseButton> mb;
+			mb.instantiate();
+			mb->set_button_index(MouseButton::LEFT);
+			mb->set_button_mask(pressed ? MouseButtonMask::LEFT : MouseButtonMask::NONE);
+			mb->set_position(at);
+			mb->set_global_position(at);
+			mb->set_pressed(pressed);
+			view->gui_input(mb);
+		}
+		CHECK_FALSE(ringed());
+	};
+	// (a test run may have no default joypad events)
+	InputMap *map = InputMap::get_singleton();
+	const auto pad = [](JoyButton p_button) {
+		Ref<InputEventJoypadButton> jb;
+		jb.instantiate();
+		jb->set_button_index(p_button);
+		jb->set_pressed(true);
+		return jb;
+	};
+	const bool had_action = map->has_action("ui_down");
+	if (!had_action) {
+		map->add_action("ui_down");
+	}
+	const Ref<InputEventJoypadButton> down = pad(JoyButton::DPAD_DOWN);
+	const bool had_event = map->action_has_event("ui_down", down);
+	if (!had_event) {
+		map->action_add_event("ui_down", down);
+	}
+
+	CHECK(view->get_focus_visible_keys() == HtmlView::FOCUS_VISIBLE_KEYS_ANY);
+	for (const HtmlView::FocusVisibleKeys mode : { HtmlView::FOCUS_VISIBLE_KEYS_ANY, HtmlView::FOCUS_VISIBLE_KEYS_NAVIGATION }) {
+		CAPTURE(mode);
+		view->set("focus_visible_keys", mode);
+		CHECK(view->get_focus_visible_keys() == mode);
+		const bool any = mode == HtmlView::FOCUS_VISIBLE_KEYS_ANY;
+
+		// A game's keys.
+		for (const Key k : { Key::W, Key::SPACE, Key::KEY_1, Key::SHIFT, Key::F5 }) {
+			CAPTURE(k);
+			click_a();
+			rec.log.clear();
+			view->gui_input(key(k));
+			CHECK(ringed() == any);
+			CHECK(rec.log.size() == (k == Key::SPACE ? 1 : 0)); // Space presses the button either way
+			// Nor do they count as the keyboard for a script's focus() later.
+			view->blur_node(a->get_node());
+			a->focus();
+			CHECK(ringed() == any);
+		}
+
+		for (const Key k : { Key::TAB, Key::UP, Key::DOWN, Key::LEFT, Key::RIGHT, Key::ENTER, Key::KP_ENTER, Key::ESCAPE, Key::HOME, Key::END }) {
+			CAPTURE(k);
+			click_a();
+			view->gui_input(key(k));
+			CHECK(ringed());
+		}
+		click_a();
+		view->gui_input(key(Key::TAB, true));
+		CHECK(ringed());
+
+		// Shortcuts stay out of it in both.
+		click_a();
+		Ref<InputEventKey> word = key(Key::HOME);
+		word->set_ctrl_pressed(true);
+		view->gui_input(word);
+		CHECK_FALSE(ringed());
+
+		// A pad: a direction with nowhere to go, and the confirm button.
+		click_a();
+		view->gui_input(down);
+		CHECK(ringed());
+		Ref<InputEventJoypadButton> up = pad(JoyButton::DPAD_DOWN);
+		up->set_pressed(false);
+		view->gui_input(up); // (a direction still held is not a new push)
+		click_a();
+		rec.log.clear();
+		view->gui_input(pad(JoyButton::A));
+		CHECK(ringed());
+		CHECK(rec.log.size() == 1);
+		Input::get_singleton()->release_pressed_events();
+	}
+
+	if (!had_event) {
+		map->action_erase_event("ui_down", down);
+	}
+	if (!had_action) {
+		map->erase_action("ui_down");
+	}
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][View] focus and blur events fire in order") {
 	HtmlView *view = make_view("<div id='w'><button id='a'>a</button><button id='b'>b</button></div>");
 	Recorder rec;

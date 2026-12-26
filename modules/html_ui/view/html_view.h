@@ -104,6 +104,12 @@ public:
 		SCROLLBAR_STYLE_CLASSIC,
 	};
 
+	// Which key presses show the :focus-visible ring of what has the focus already (focus moved by a key shows it either way).
+	enum FocusVisibleKeys {
+		FOCUS_VISIBLE_KEYS_ANY, // Chrome's rule: any key not held with Ctrl, Alt or Meta
+		FOCUS_VISIBLE_KEYS_NAVIGATION, // only Tab, the arrows, Enter, Escape, Home and End: a game's other keys leave it alone
+	};
+
 	// How a scripted scroll moves: instantly, with an animation, or as the container's scroll-behavior says.
 	enum ScrollBehavior {
 		SCROLL_BEHAVIOR_AUTO,
@@ -239,6 +245,7 @@ private:
 	bool mod_page_next_confined = false;
 	bool user_agent_stylesheet = true;
 	bool focus_on_click = true;
+	FocusVisibleKeys focus_visible_keys = FOCUS_VISIBLE_KEYS_ANY;
 	bool script_handlers_enabled = true;
 	String base_path;
 
@@ -1105,6 +1112,7 @@ private:
 	void _update_if_pending();
 	bool _is_settled(bool p_measure_only) const;
 	bool _sync_inputs_moved() const;
+	bool _key_shows_focus_ring(const Ref<InputEventKey> &p_event) const; // whether a press shows the ring (focus_visible_keys)
 	void _key_event(const Ref<InputEventKey> &p_event);
 	void _touch_event(const Ref<InputEvent> &p_event);
 	bool _handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key = false);
@@ -1196,6 +1204,8 @@ public:
 	void set_user_agent_stylesheet(bool p_enabled);
 	bool get_user_agent_stylesheet() const { return user_agent_stylesheet; }
 	void set_focus_on_click(bool p_enabled) { focus_on_click = p_enabled; }
+	void set_focus_visible_keys(FocusVisibleKeys p_keys) { focus_visible_keys = p_keys; }
+	FocusVisibleKeys get_focus_visible_keys() const { return focus_visible_keys; }
 	void set_mouse_passthrough_empty(bool p_enabled) { mouse_passthrough_empty = p_enabled; }
 	bool get_mouse_passthrough_empty() const { return mouse_passthrough_empty; }
 	void set_content_minimum_size(bool p_enabled);
@@ -2125,6 +2135,7 @@ public:
 };
 
 VARIANT_ENUM_CAST(HtmlView::Direction);
+VARIANT_ENUM_CAST(HtmlView::FocusVisibleKeys);
 VARIANT_ENUM_CAST(HtmlView::TextRendering);
 VARIANT_ENUM_CAST(HtmlView::ScrollBehavior);
 VARIANT_ENUM_CAST(HtmlView::ScrollbarStyle);

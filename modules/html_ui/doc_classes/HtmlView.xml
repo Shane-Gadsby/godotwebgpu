@@ -1145,6 +1145,10 @@
 		<member name="focus_on_click" type="bool" setter="set_focus_on_click" getter="is_focus_on_click" default="true">
 			Whether clicking an element takes Godot focus for the view. A view whose [member Control.focus_mode] is [constant Control.FOCUS_NONE] never takes it: its elements still get the click, quietly, as with any other [Control] (a HUD of buttons that must not take the keyboard).
 		</member>
+		<member name="focus_visible_keys" type="int" setter="set_focus_visible_keys" getter="get_focus_visible_keys" enum="HtmlView.FocusVisibleKeys" default="0">
+			Which key presses show the [code]:focus-visible[/code] ring of the element that already has the focus, for example a button the player has just clicked. [constant FOCUS_VISIBLE_KEYS_ANY] (the default) is the rule browsers follow. A game whose own keys (W, Space) should leave a clicked button alone sets [constant FOCUS_VISIBLE_KEYS_NAVIGATION].
+			A key or pad push that moves the focus shows the ring where it lands with either value, as does a script's [code]focus()[/code] once the keyboard is in use.
+		</member>
 		<member name="font_load_delay" type="float" setter="set_font_load_delay" getter="get_font_load_delay" default="0.0" experimental="">
 			Milliseconds every [code]@font-face[/code] font is held back (a debug setting). Faces load off the main thread ([ResourceLoader] threaded loads, else a worker task) and the text that uses one is measured and drawn again when it arrives, and no other text is; at [code]0[/code] that is as soon as the file is read, which on a local disk is a frame or two, and [method update_now] waits for it. With a delay (a slow disk, or a test, or the project setting [code]html_ui/debug/font_load_delay[/code]) the periods run as in Chrome: text set in a face that is not there is invisible for [code]font-display: block[/code] (and [code]auto[/code]) for 3 s and for [code]fallback[/code] and [code]optional[/code] for 100 ms, in the fallback font after that and with [code]swap[/code] from the start; the font swaps in when it arrives, except for [code]fallback[/code] after 3 s and [code]optional[/code] after 100 ms.
 		</member>
@@ -1470,6 +1474,12 @@
 		</constant>
 		<constant name="SCROLLBAR_STYLE_CLASSIC" value="2" enum="ScrollbarStyle" experimental="">
 			Scrollbars take room beside the content, as in a desktop browser.
+		</constant>
+		<constant name="FOCUS_VISIBLE_KEYS_ANY" value="0" enum="FocusVisibleKeys">
+			Any key press that is not held with Ctrl, Alt or Meta (nor is one of them) shows the ring, as in Chrome. So do the pad's directions and its confirm button (A, Cross).
+		</constant>
+		<constant name="FOCUS_VISIBLE_KEYS_NAVIGATION" value="1" enum="FocusVisibleKeys">
+			Only navigation keys show the ring: Tab and Shift+Tab, the arrows, Enter (the keypad's too), Escape, Home and End, and the pad's directions and confirm button. Letters, digits, Shift and Space do not. Space still presses the focused button, but does not count as using the keyboard. Keys that move the focus, such as Alt with an [code]accesskey[/code] or type-ahead in a menu, still show the ring where the focus lands.
 		</constant>
 		<constant name="SCROLL_BEHAVIOR_AUTO" value="0" enum="ScrollBehavior" experimental="">
 			The container's [code]scroll-behavior[/code] decides: [code]smooth[/code] animates, [code]auto[/code] jumps. Snapping containers always ease to the snap position.
