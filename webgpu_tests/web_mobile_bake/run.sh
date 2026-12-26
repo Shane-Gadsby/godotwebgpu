@@ -6,7 +6,8 @@
 # Exports a small Mobile 3D project (lit box, shadow, glow, a label), loads it in real-GPU Chrome under Xvfb and requires
 # the page to run Forward Mobile with godotWebGPUShaderStats.translated == 0. An export whose baker cannot convert still
 # draws, but converts every shader while the player waits, which multiplies the time to the first frame. So a command line
-# export from an editor without wgsl_convert_cli beside it must fail and say so (task 1001); that is checked first.
+# export from an editor without wgsl_convert_cli beside it (task 1001), or started with --headless, which has no GPU
+# device to bake with (task 1005), must fail and say so, unless shader_baker/allow_unbaked is on; those are checked first.
 # Playwright is the forward_plus tier's (npm install in ../forward_plus).
 # Environment: EDITOR_BIN, TEMPLATE (a WebGPU nothreads web template whose shader toolchain id is the editor's; default this
 # tree's bin/godot.web.template_release.wasm32.nothreads.zip), KEEP=1 keeps the scratch folder, MUTATE=1 makes the
@@ -62,6 +63,32 @@ if [[ $CODE == 0 || $CODE == 124 || -f "$WORK/export/index.html" ]] || ! grep -q
 	exit 1
 fi
 echo "PASS -- an export without wgsl_convert_cli fails (exit $CODE)"
+# With the converter but --headless there is no GPU device to bake with: the same refusal, unless the preset allows it.
+[[ -x "$(dirname "$EDITOR")/wgsl_convert_cli" ]] || { echo "FAIL -- no wgsl_convert_cli beside $EDITOR"; exit 1; }
+timeout 900 "$EDITOR" --headless --path "$WORK/project" --export-release "WebGPU" "$WORK/export/index.html" \
+	> "$WORK/headless.log" 2>&1
+CODE=$?
+if [[ $CODE == 0 || $CODE == 124 || -f "$WORK/export/index.html" ]] || ! grep -q -- '--headless, which has no GPU device' "$WORK/headless.log" ||
+		! grep -q 'shader_baker/allow_unbaked' "$WORK/headless.log"; then
+	echo "FAIL -- a --headless export bakes nothing, so it must fail and say why (exit $CODE, log: KEEP=1 $0)"
+	tail -5 "$WORK/headless.log"
+	exit 1
+fi
+echo "PASS -- a --headless export fails (exit $CODE)"
+mkdir -p "$WORK/unbaked"
+sed 's/^shader_baker\/allow_unbaked=false/shader_baker\/allow_unbaked=true/' "$WORK/project/export_presets.cfg" > "$WORK/allow.cfg"
+cp "$WORK/project/export_presets.cfg" "$WORK/refuse.cfg"
+cp "$WORK/allow.cfg" "$WORK/project/export_presets.cfg"
+timeout 900 "$EDITOR" --headless --path "$WORK/project" --export-release "WebGPU" "$WORK/unbaked/index.html" \
+	> "$WORK/unbaked.log" 2>&1
+CODE=$?
+cp "$WORK/refuse.cfg" "$WORK/project/export_presets.cfg"
+if [[ $CODE != 0 || ! -f "$WORK/unbaked/index.html" ]] || ! grep -q -- '--headless, which has no GPU device' "$WORK/unbaked.log"; then
+	echo "FAIL -- with shader_baker/allow_unbaked a --headless export must succeed with a warning (exit $CODE, log: KEEP=1 $0)"
+	tail -5 "$WORK/unbaked.log"
+	exit 1
+fi
+echo "PASS -- with shader_baker/allow_unbaked a --headless export warns and succeeds"
 if [[ "${MUTATE:-0}" == 1 ]]; then
 	EDITOR="$WORK/nocli/editor"
 	sed -i 's/^shader_baker\/allow_unbaked=false/shader_baker\/allow_unbaked=true/' "$WORK/project/export_presets.cfg"

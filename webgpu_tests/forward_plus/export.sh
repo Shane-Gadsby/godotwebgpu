@@ -35,6 +35,8 @@ script_export_mode=1
 
 [preset.0.options]
 
+shader_baker/allow_unbaked=$([[ "${BAKE:-0}" == 1 ]] && echo false || echo true)
+
 custom_template/debug=""
 custom_template/release="$TEMPLATE"
 variant/extensions_support=false
