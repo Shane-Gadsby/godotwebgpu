@@ -95,7 +95,7 @@ CameraFinish::~CameraFinish() {
 	histogram_shader.version_free(histogram_shader_version);
 }
 
-void CameraFinish::_draw(RID p_source, RID p_dest_framebuffer, RID p_histogram_buffer, const FinishPushConstant &p_push_constant) {
+void CameraFinish::_draw(RID p_source, RID p_pass_h, RID p_dest_framebuffer, RID p_histogram_buffer, const FinishPushConstant &p_push_constant) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	RID sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -105,10 +105,14 @@ void CameraFinish::_draw(RID p_source, RID p_dest_framebuffer, RID p_histogram_b
 
 	RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, p_source }));
 	RD::Uniform u_histogram(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_histogram_buffer);
+	if (p_pass_h.is_null()) {
+		p_pass_h = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+	}
+	RD::Uniform u_pass_h(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ sampler, p_pass_h }));
 
 	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_dest_framebuffer, RD::DRAW_IGNORE_ALL);
 	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, finish_pipeline.get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(p_dest_framebuffer)));
-	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source, u_histogram), 0);
+	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source, u_histogram, u_pass_h), 0);
 	RD::get_singleton()->draw_list_set_push_constant(draw_list, &p_push_constant, sizeof(FinishPushConstant));
 	RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
 	RD::get_singleton()->draw_list_end();
@@ -287,12 +291,17 @@ void CameraFinish::process(Ref<RenderSceneBuffersRD> p_render_buffers, const Set
 	const bool count_histogram = readback_due || (monitoring.histogram && camera_histogram);
 	const RID histogram_dest = camera_histogram ? camera_histogram->buffer : histogram_buffer;
 
+	// The effects in order. A separable one is drawn as a horizontal pass into an intermediate and a vertical pass: taps
+	// per side as cf_taps() in camera_finish_inc.glsl, and the square kernel where that is one.
+	auto taps = [](float p_sigma) { return CLAMP(int(Math::ceil(2.0f * p_sigma)), 1, 4); };
+	const bool separable_noise_reduction = taps(MAX(camera.nr_spatial_sigma_px, 0.1f)) > 1;
+	const bool separable_sharpening = taps(MAX(camera.sharpen_sigma_px, 0.1f)) > 1;
 	LocalVector<Mode> passes;
 	if (camera.noise_reduction) {
-		passes.push_back(MODE_NOISE_REDUCTION);
+		passes.push_back(separable_noise_reduction ? MODE_NOISE_REDUCTION_V : MODE_NOISE_REDUCTION);
 	}
 	if (camera.sharpening) {
-		passes.push_back(MODE_SHARPEN);
+		passes.push_back(separable_sharpening ? MODE_SHARPEN_V : MODE_SHARPEN);
 	}
 	if (monitoring.is_overlay_active()) {
 		passes.push_back(MODE_OVERLAY);
@@ -327,7 +336,7 @@ void CameraFinish::process(Ref<RenderSceneBuffersRD> p_render_buffers, const Set
 		return;
 	}
 
-	// Two scratch copies of the render target, ping-ponged by the passes; the last pass writes the render target.
+	// Two scratch textures like the render target, ping-ponged by the passes; the last pass writes the render target.
 	const StringName context = SNAME("camera_finish");
 	if (p_render_buffers->has_texture(context, SNAME("a"))) {
 		const RD::TextureFormat scratch_format = RD::get_singleton()->texture_get_format(p_render_buffers->get_texture(context, SNAME("a")));
@@ -342,8 +351,22 @@ void CameraFinish::process(Ref<RenderSceneBuffersRD> p_render_buffers, const Set
 		p_render_buffers->create_texture(context, SNAME("b"), format, usage, RD::TEXTURE_SAMPLES_1, size, 1, 1, true);
 	}
 	RID scratch[2] = { p_render_buffers->get_texture(context, SNAME("a")), p_render_buffers->get_texture(context, SNAME("b")) };
+	// The horizontal blur of luma between the two sharpening passes.
+	RID sharpen_blur;
+	if (camera.sharpening && separable_sharpening) {
+		if (!p_render_buffers->has_texture(context, SNAME("sharpen_blur"))) {
+			const uint32_t usage = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
+			p_render_buffers->create_texture(context, SNAME("sharpen_blur"), RD::DATA_FORMAT_R16_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, size, 1, 1, true);
+		}
+		sharpen_blur = p_render_buffers->get_texture(context, SNAME("sharpen_blur"));
+	}
 
-	RD::get_singleton()->texture_copy(rt_texture, scratch[0], Vector3(), Vector3(), Vector3(size.x, size.y, 1), 0, 0, 0, 0);
+	// One pass cannot read what it writes, so a single one reads a copy. With more, the first reads the render target.
+	RID current = rt_texture;
+	if (passes.size() == 1) {
+		RD::get_singleton()->texture_copy(rt_texture, scratch[0], Vector3(), Vector3(), Vector3(size.x, size.y, 1), 0, 0, 0, 0);
+		current = scratch[0];
+	}
 
 	FinishPushConstant push_constant = {};
 	push_constant.pixel_size[0] = 1.0f / size.x;
@@ -358,10 +381,12 @@ void CameraFinish::process(Ref<RenderSceneBuffersRD> p_render_buffers, const Set
 		push_constant.flags |= FLAG_NR_CHROMA_ONLY;
 	}
 
-	int current = 0;
 	for (uint32_t i = 0; i < passes.size(); i++) {
 		const bool last = i == passes.size() - 1;
-		RID dest_framebuffer = last ? rt_framebuffer : FramebufferCacheRD::get_singleton()->get_cache(scratch[current ^ 1]);
+		// Two passes over the render target itself (more effects follow) need both scratch textures.
+		const RID noise_h = current == scratch[0] ? scratch[1] : scratch[0];
+		const RID dest_texture = passes[i] == MODE_NOISE_REDUCTION_V && current == rt_texture ? scratch[1] : noise_h;
+		RID dest_framebuffer = last ? rt_framebuffer : FramebufferCacheRD::get_singleton()->get_cache(dest_texture);
 		push_constant.mode = passes[i];
 
 		if (passes[i] == MODE_OVERLAY) {
@@ -419,16 +444,28 @@ void CameraFinish::process(Ref<RenderSceneBuffersRD> p_render_buffers, const Set
 			}
 			if (count_histogram) {
 				// Counted on the image as it is before the overlays, drawn histogram or readback alike.
-				_compute_histogram(scratch[current], size, linear_input, histogram_dest, monitoring.histogram);
+				_compute_histogram(current, size, linear_input, histogram_dest, monitoring.histogram);
 			}
 			if (clean_frame) {
 				// The overlays are the last pass: what it reads is the finished image without them.
-				_copy_clean_frame(monitoring, scratch[current], render_target, size, format);
+				_copy_clean_frame(monitoring, current, render_target, size, format);
 			}
 		}
 
-		_draw(scratch[current], dest_framebuffer, histogram_dest, push_constant);
-		current ^= 1;
+		RID pass_h;
+		if (passes[i] == MODE_SHARPEN_V) {
+			push_constant.mode = MODE_SHARPEN_H;
+			_draw(current, RID(), FramebufferCacheRD::get_singleton()->get_cache(sharpen_blur), histogram_dest, push_constant);
+			push_constant.mode = passes[i];
+			pass_h = sharpen_blur;
+		} else if (passes[i] == MODE_NOISE_REDUCTION_V) {
+			push_constant.mode = MODE_NOISE_REDUCTION_H;
+			_draw(current, RID(), FramebufferCacheRD::get_singleton()->get_cache(noise_h), histogram_dest, push_constant);
+			push_constant.mode = passes[i];
+			pass_h = noise_h;
+		}
+		_draw(current, pass_h, dest_framebuffer, histogram_dest, push_constant);
+		current = dest_texture;
 	}
 
 	if (count_histogram && !monitoring.is_overlay_active()) {

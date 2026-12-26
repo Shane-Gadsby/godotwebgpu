@@ -48,7 +48,8 @@ using namespace GLES3;
 ///////////////////////////////////////////////////////////////////////////
 // UBI helper functions
 
-static void _fill_std140_variant_ubo_value(ShaderLanguage::DataType type, int p_array_size, const Variant &value, uint8_t *data) {
+// p_linear_color: a Color is written as linear light, as Forward+ writes it for a 3D material.
+static void _fill_std140_variant_ubo_value(ShaderLanguage::DataType type, int p_array_size, const Variant &value, uint8_t *data, bool p_linear_color = false) {
 	switch (type) {
 		case ShaderLanguage::TYPE_BOOL: {
 			uint32_t *gui = (uint32_t *)data;
@@ -239,10 +240,10 @@ static void _fill_std140_variant_ubo_value(ShaderLanguage::DataType type, int p_
 			float *gui = (float *)data;
 
 			if (p_array_size > 0) {
-				const PackedFloat32Array &a = convert_array_std140<Vector3, float>(value);
+				const PackedFloat32Array &a = convert_array_std140<Vector3, float>(value, p_linear_color);
 				write_array_std140<Vector3>(a, gui, p_array_size, 4);
 			} else {
-				Vector3 v = convert_to_vector<Vector3>(value);
+				Vector3 v = convert_to_vector<Vector3>(value, p_linear_color);
 				gui[0] = v.x;
 				gui[1] = v.y;
 				gui[2] = v.z;
@@ -252,10 +253,10 @@ static void _fill_std140_variant_ubo_value(ShaderLanguage::DataType type, int p_
 			float *gui = (float *)data;
 
 			if (p_array_size > 0) {
-				const PackedFloat32Array &a = convert_array_std140<Vector4, float>(value);
+				const PackedFloat32Array &a = convert_array_std140<Vector4, float>(value, p_linear_color);
 				write_array_std140<Vector4>(a, gui, p_array_size, 4);
 			} else {
-				Vector4 v = convert_to_vector<Vector4>(value);
+				Vector4 v = convert_to_vector<Vector4>(value, p_linear_color);
 				gui[0] = v.x;
 				gui[1] = v.y;
 				gui[2] = v.z;
@@ -350,7 +351,7 @@ static void _fill_std140_variant_ubo_value(ShaderLanguage::DataType type, int p_
 	}
 }
 
-_FORCE_INLINE_ static void _fill_std140_ubo_value(ShaderLanguage::DataType type, const Vector<ShaderLanguage::Scalar> &value, uint8_t *data) {
+_FORCE_INLINE_ static void _fill_std140_ubo_value(ShaderLanguage::DataType type, const Vector<ShaderLanguage::Scalar> &value, uint8_t *data, bool p_linear_color = false) {
 	switch (type) {
 		case ShaderLanguage::TYPE_BOOL: {
 			uint32_t *gui = (uint32_t *)data;
@@ -447,18 +448,25 @@ _FORCE_INLINE_ static void _fill_std140_ubo_value(ShaderLanguage::DataType type,
 
 		} break;
 		case ShaderLanguage::TYPE_VEC3: {
-			float *gui = (float *)data;
+			Color c(value[0].real, value[1].real, value[2].real);
+			if (p_linear_color) {
+				c = c.srgb_to_linear();
+			}
+			float *gui = reinterpret_cast<float *>(data);
 
 			for (int i = 0; i < 3; i++) {
-				gui[i] = value[i].real;
+				gui[i] = c[i];
 			}
-
 		} break;
 		case ShaderLanguage::TYPE_VEC4: {
-			float *gui = (float *)data;
+			Color c(value[0].real, value[1].real, value[2].real, value[3].real);
+			if (p_linear_color) {
+				c = c.srgb_to_linear();
+			}
+			float *gui = reinterpret_cast<float *>(data);
 
 			for (int i = 0; i < 4; i++) {
-				gui[i] = value[i].real;
+				gui[i] = c[i];
 			}
 		} break;
 		case ShaderLanguage::TYPE_MAT2: {
@@ -714,7 +722,7 @@ static const RSE::CanvasItemTextureFilter filter_from_uniform_canvas[ShaderLangu
 };
 
 // Writes one value into a uniform block, or its default when p_value is null.
-static void _fill_material_uniform(const ShaderLanguage::ShaderNode::Uniform &p_uniform, const Variant *p_value, const uint32_t *p_uniform_offsets, uint8_t *p_buffer, uint32_t p_buffer_size) {
+static void _fill_material_uniform(const ShaderLanguage::ShaderNode::Uniform &p_uniform, const Variant *p_value, const uint32_t *p_uniform_offsets, uint8_t *p_buffer, uint32_t p_buffer_size, bool p_linear_color) {
 	uint32_t offset = p_uniform_offsets[p_uniform.order];
 #ifdef DEBUG_ENABLED
 	uint32_t size = 0U;
@@ -734,11 +742,12 @@ static void _fill_material_uniform(const ShaderLanguage::ShaderNode::Uniform &p_
 
 	if (p_value) {
 		//user provided
-		_fill_std140_variant_ubo_value(p_uniform.type, p_uniform.array_size, *p_value, data);
+		const bool linear = p_linear_color && p_uniform.hint != ShaderLanguage::ShaderNode::Uniform::HINT_COLOR_CONVERSION_DISABLED;
+		_fill_std140_variant_ubo_value(p_uniform.type, p_uniform.array_size, *p_value, data, linear);
 
 	} else if (p_uniform.default_value.size()) {
 		//default value
-		_fill_std140_ubo_value(p_uniform.type, p_uniform.default_value, data);
+		_fill_std140_ubo_value(p_uniform.type, p_uniform.default_value, data, p_linear_color && p_uniform.hint == ShaderLanguage::ShaderNode::Uniform::HINT_SOURCE_COLOR);
 		//value=p_uniform.default_value;
 	} else {
 		//zero because it was not provided
@@ -794,7 +803,7 @@ void MaterialData::update_uniform_buffer(const HashMap<StringName, ShaderLanguag
 
 		//regular uniform
 		HashMap<StringName, Variant>::ConstIterator V = p_parameters.find(E.key);
-		_fill_material_uniform(E.value, V ? &V->value : nullptr, p_uniform_offsets, p_buffer, p_buffer_size);
+		_fill_material_uniform(E.value, V ? &V->value : nullptr, p_uniform_offsets, p_buffer, p_buffer_size, linear_color);
 	}
 
 	if (uses_global_buffer != (global_buffer_E != nullptr)) {
@@ -823,7 +832,7 @@ void MaterialData::_update_changed_uniforms(const HashMap<StringName, ShaderLang
 		memcpy(previous, buffer + offset, size);
 
 		HashMap<StringName, Variant>::ConstIterator V = p_parameters.find(name);
-		_fill_material_uniform(*uniform, V ? &V->value : nullptr, p_uniform_offsets, buffer, ubo_data.size());
+		_fill_material_uniform(*uniform, V ? &V->value : nullptr, p_uniform_offsets, buffer, ubo_data.size(), linear_color);
 
 		if (memcmp(previous, buffer + offset, size) != 0) {
 			begin = MIN(begin, offset);
@@ -1254,7 +1263,7 @@ MaterialStorage::MaterialStorage() {
 		actions.renames["SCREEN_UV"] = "screen_uv";
 		actions.renames["REGION_RECT"] = "region_rect";
 		actions.renames["SCREEN_PIXEL_SIZE"] = "screen_pixel_size";
-		actions.renames["FRAGCOORD"] = "gl_FragCoord";
+		actions.renames["FRAGCOORD"] = "canvas_frag_coord";
 		actions.renames["POINT_COORD"] = "gl_PointCoord";
 		actions.renames["INSTANCE_ID"] = "gl_InstanceID";
 		actions.renames["VERTEX_ID"] = "gl_VertexID";
@@ -1490,6 +1499,7 @@ MaterialStorage::MaterialStorage() {
 		actions.render_mode_defines["debug_shadow_splits"] = "#define DEBUG_DRAW_PSSM_SPLITS\n";
 
 		actions.render_mode_defines["specular_occlusion_disabled"] = "#define SPECULAR_OCCLUSION_DISABLED\n";
+		actions.render_mode_defines["emission_linear"] = "#define EMISSION_LINEAR\n";
 
 		actions.default_filter = ShaderLanguage::FILTER_LINEAR_MIPMAP;
 		actions.default_repeat = ShaderLanguage::REPEAT_ENABLE;
@@ -1619,6 +1629,9 @@ MaterialStorage::MaterialStorage() {
 
 		actions.global_buffer_array_variable = "global_shader_uniforms";
 		actions.global_buffer_array_is_texture = true;
+		// As in Forward+, a sky shader works in linear light: its source_color uniforms are written linear and its
+		// source_color textures are decoded after sampling.
+		actions.source_color_decode_function = "source_color_decode";
 
 		shaders.compiler_sky.initialize(actions);
 	}
@@ -2762,6 +2775,7 @@ void CanvasShaderData::set_code(const String &p_code) {
 
 	code = p_code;
 	valid = false;
+	link_failed = false;
 	ubo_size = 0;
 	uniforms.clear();
 
@@ -2859,6 +2873,7 @@ RenderingServerTypes::ShaderNativeSourceCode CanvasShaderData::get_native_source
 
 CanvasShaderData::CanvasShaderData() {
 	valid = false;
+	link_failed = false;
 	uses_screen_texture = false;
 	uses_sdf = false;
 }
@@ -2938,6 +2953,8 @@ void SkyShaderData::set_code(const String &p_code) {
 	uses_position = false;
 	uses_half_res = false;
 	uses_quarter_res = false;
+	uses_half_res_color = false;
+	uses_quarter_res_color = false;
 	uses_light = false;
 
 	if (code.is_empty()) {
@@ -2953,6 +2970,8 @@ void SkyShaderData::set_code(const String &p_code) {
 	actions.render_mode_flags["use_quarter_res_pass"] = &uses_quarter_res;
 
 	actions.usage_flag_pointers["TIME"] = &uses_time;
+	actions.usage_flag_pointers["HALF_RES_COLOR"] = &uses_half_res_color;
+	actions.usage_flag_pointers["QUARTER_RES_COLOR"] = &uses_quarter_res_color;
 	actions.usage_flag_pointers["POSITION"] = &uses_position;
 	actions.usage_flag_pointers["LIGHT0_ENABLED"] = &uses_light;
 	actions.usage_flag_pointers["LIGHT0_ENERGY"] = &uses_light;
@@ -3058,11 +3077,52 @@ GLES3::MaterialData *GLES3::_create_sky_material_func(ShaderData *p_shader) {
 	return material_data;
 }
 
+// Whether a texture's texels are sRGB-encoded colors: what Forward+ has an sRGB format for.
+static bool _holds_srgb(const Texture &p_texture) {
+	if (p_texture.render_target) {
+		return !p_texture.render_target->hdr;
+	}
+	switch (p_texture.format) {
+		case Image::FORMAT_RGB8:
+		case Image::FORMAT_RGBA8:
+		case Image::FORMAT_DXT1:
+		case Image::FORMAT_DXT3:
+		case Image::FORMAT_DXT5:
+		case Image::FORMAT_DXT5_RA_AS_RG:
+		case Image::FORMAT_BPTC_RGBA:
+		case Image::FORMAT_ETC:
+		case Image::FORMAT_ETC2_RGB8:
+		case Image::FORMAT_ETC2_RGBA8:
+		case Image::FORMAT_ETC2_RGB8A1:
+		case Image::FORMAT_ETC2_RA_AS_RG:
+		case Image::FORMAT_ASTC_4x4:
+		case Image::FORMAT_ASTC_6x6:
+		case Image::FORMAT_ASTC_8x8:
+			return true;
+		default:
+			return false;
+	}
+}
+
 void SkyMaterialData::bind_uniforms() {
 	// Bind Material Uniforms
 	glBindBufferBase(GL_UNIFORM_BUFFER, SKY_MATERIAL_UNIFORM_LOCATION, uniform_buffer);
 
 	bind_uniforms_generic(texture_cache, shader_data->texture_uniforms);
+
+	// Which of the source_color textures bound hold sRGB-encoded texels. Looked at here and not with the parameters,
+	// because a texture can change under the material (a viewport switching to HDR, a replaced image).
+	source_color_mask = 0;
+	const Vector<ShaderCompiler::GeneratedCode::Texture> &uniforms = shader_data->texture_uniforms;
+	for (int i = 0, first = 0; i < uniforms.size(); first += MAX(1, uniforms[i].array_size), i++) {
+		if (i >= 32 || !uniforms[i].use_color || first >= texture_cache.size()) {
+			continue;
+		}
+		const Texture *texture = TextureStorage::get_singleton()->get_texture(texture_cache[first]);
+		if (texture && _holds_srgb(*texture)) {
+			source_color_mask |= 1u << i;
+		}
+	}
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -3089,6 +3149,8 @@ void SceneShaderData::set_code(const String &p_code) {
 	wireframe = false;
 
 	unshaded = false;
+	uses_vertex_lighting = false;
+	uses_shadow_to_opacity = false;
 	uses_vertex = false;
 	uses_per_draw_builtins = false;
 	uses_position = false;
@@ -3275,6 +3337,8 @@ void SceneShaderData::set_code(const String &p_code) {
 
 	uses_screen_texture = gen_code.uses_screen_texture;
 	uses_screen_texture_mipmaps = gen_code.uses_screen_texture_mipmaps;
+	screen_texture_filter = filter_from_uniform[gen_code.screen_texture_filter];
+	screen_texture_repeat = repeat_from_uniform[gen_code.screen_texture_repeat];
 	uses_depth_texture = gen_code.uses_depth_texture;
 	uses_normal_texture = gen_code.uses_normal_roughness_texture;
 	uses_vertex_time = gen_code.uses_vertex_time;
@@ -3336,6 +3400,8 @@ void SceneShaderData::set_code(const String &p_code) {
 	}
 	// The hash is taken in object space, so these read the object's transform in the fragment shader.
 	uses_per_draw_builtins = uses_per_draw_builtins || gen_code.defines.has("#define ALPHA_HASH_USED\n");
+	uses_vertex_lighting = gen_code.defines.has("#define USE_VERTEX_LIGHTING\n");
+	uses_shadow_to_opacity = gen_code.defines.has("#define USE_SHADOW_TO_OPACITY\n");
 
 	if (blend_mode == BLEND_MODE_ADD || blend_mode == BLEND_MODE_SUB || blend_mode == BLEND_MODE_MUL) {
 		uses_blend_alpha = true; // Force alpha used because of blend.

@@ -1,0 +1,20 @@
+; Particle draw order and camera alignment in the Compatibility renderer, and what they read back (../run.mjs).
+config_version=5
+
+[application]
+
+config/name="GL particle order"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=640
+window/size/viewport_height=360
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.web="gl_compatibility"
+; The counts are per drawn frame of a still scene, so every frame must be drawn (task 833 skips unchanged ones on the web).
+gl_compatibility/skip_unchanged_frames.web=false
+environment/defaults/default_clear_color=Color(0.1, 0.1, 0.1, 1)

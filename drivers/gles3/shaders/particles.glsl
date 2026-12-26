@@ -12,6 +12,9 @@ USERDATA3_USED = false
 USERDATA4_USED = false
 USERDATA5_USED = false
 USERDATA6_USED = false
+FIELD_TEXTURES = false
+MANUAL_EMISSION = false
+INTERPOLATE_EMISSION = false
 
 #[vertex]
 
@@ -41,7 +44,7 @@ layout(std140) uniform MaterialUniforms{ //ubo:1
 
 struct Attractor {
 	mat4 transform;
-	vec4 extents; // Extents or radius. w-channel is padding.
+	vec4 extents; // Extents or radius. w-channel is the texture index of a vector field.
 
 	uint type;
 	float strength;
@@ -63,7 +66,7 @@ struct Collider {
 
 	uint type;
 	float scale;
-	float pad0;
+	uint texture_index;
 	float pad1;
 };
 
@@ -165,6 +168,59 @@ uniform bool clear;
 uniform uint total_particles;
 uniform bool use_fractional_delta;
 
+#ifdef FIELD_TEXTURES
+// Vector fields and SDF colliders. Seven samplers, as a sampler array can only be indexed by a constant.
+uniform highp sampler3D field_texture_0;
+uniform highp sampler3D field_texture_1;
+uniform highp sampler3D field_texture_2;
+uniform highp sampler3D field_texture_3;
+uniform highp sampler3D field_texture_4;
+uniform highp sampler3D field_texture_5;
+uniform highp sampler3D field_texture_6;
+
+vec4 sample_field(uint p_index, vec3 p_uvw) {
+	if (p_index == 0u) {
+		return textureLod(field_texture_0, p_uvw, 0.0);
+	} else if (p_index == 1u) {
+		return textureLod(field_texture_1, p_uvw, 0.0);
+	} else if (p_index == 2u) {
+		return textureLod(field_texture_2, p_uvw, 0.0);
+	} else if (p_index == 3u) {
+		return textureLod(field_texture_3, p_uvw, 0.0);
+	} else if (p_index == 4u) {
+		return textureLod(field_texture_4, p_uvw, 0.0);
+	} else if (p_index == 5u) {
+		return textureLod(field_texture_5, p_uvw, 0.0);
+	}
+	return textureLod(field_texture_6, p_uvw, 0.0);
+}
+#endif
+
+#ifdef MANUAL_EMISSION
+// What `emit_particle()` asked for: seven texels a request. Transform feedback has no atomics to hand them out with, so
+// request `k` of this step is offered to particle `emission_start + k`, which takes it if it is not active.
+uniform highp sampler2D emission_requests;
+uniform uint emission_start;
+uniform uint emission_count;
+
+#define EMISSION_REQUEST_TEXELS 7
+#define EMISSION_FLAG_HAS_POSITION uint(1)
+#define EMISSION_FLAG_HAS_ROTATION_SCALE uint(2)
+#define EMISSION_FLAG_HAS_VELOCITY uint(4)
+#define EMISSION_FLAG_HAS_COLOR uint(8)
+#define EMISSION_FLAG_HAS_CUSTOM uint(16)
+
+vec4 emission_texel(uint p_request, int p_texel) {
+	int per_row = textureSize(emission_requests, 0).x / EMISSION_REQUEST_TEXELS;
+	int request = int(p_request);
+	return texelFetch(emission_requests, ivec2((request % per_row) * EMISSION_REQUEST_TEXELS + p_texel, request / per_row), 0);
+}
+#endif
+
+#ifdef INTERPOLATE_EMISSION
+uniform vec3 emission_motion;
+#endif
+
 uint hash(uint x) {
 	x = ((x >> uint(16)) ^ x) * uint(0x45d9f3b);
 	x = ((x >> uint(16)) ^ x) * uint(0x45d9f3b);
@@ -256,6 +312,53 @@ void main() {
 	}
 #endif
 	uint index = uint(gl_VertexID);
+#ifdef MANUAL_EMISSION
+	// Offered from the last back, so that when too few particles are free the ones asked for last are made, as in Forward+.
+	uint offset = (index + total_particles - emission_start) % total_particles;
+	uint request = emission_count - uint(1) - offset;
+	if (!bool(flags & PARTICLE_FLAG_ACTIVE) && offset < emission_count) {
+		flags = PARTICLE_FLAG_ACTIVE | PARTICLE_FLAG_STARTED | (cycle << PARTICLE_FRAME_SHIFT);
+		restart = true;
+		vec4 velocity_and_flags = emission_texel(request, 4);
+		uint emit_flags = uint(velocity_and_flags.w);
+		mat4 asked = mat4(emission_texel(request, 0), emission_texel(request, 1), emission_texel(request, 2), emission_texel(request, 3));
+
+		if (bool(emit_flags & EMISSION_FLAG_HAS_POSITION)) {
+			xform[3] = asked[3];
+		} else {
+			xform[3] = vec4(0.0, 0.0, 0.0, 1.0);
+			restart_position = true;
+		}
+		if (bool(emit_flags & EMISSION_FLAG_HAS_ROTATION_SCALE)) {
+			xform[0] = asked[0];
+			xform[1] = asked[1];
+			xform[2] = asked[2];
+		} else {
+			xform[0] = vec4(1.0, 0.0, 0.0, 0.0);
+			xform[1] = vec4(0.0, 1.0, 0.0, 0.0);
+			xform[2] = vec4(0.0, 0.0, 1.0, 0.0);
+			restart_rotation_scale = true;
+		}
+		if (bool(emit_flags & EMISSION_FLAG_HAS_VELOCITY)) {
+			out_velocity_flags.xyz = velocity_and_flags.xyz;
+		} else {
+			out_velocity_flags.xyz = vec3(0.0);
+			restart_velocity = true;
+		}
+		if (bool(emit_flags & EMISSION_FLAG_HAS_COLOR)) {
+			out_color = emission_texel(request, 5);
+		} else {
+			out_color = vec4(1.0);
+			restart_color = true;
+		}
+		if (bool(emit_flags & EMISSION_FLAG_HAS_CUSTOM)) {
+			out_custom = emission_texel(request, 6);
+		} else {
+			out_custom = vec4(0.0);
+			restart_custom = true;
+		}
+	}
+#else
 	if (emitting) {
 		float restart_phase = float(index) / float(total_particles);
 
@@ -306,6 +409,7 @@ void main() {
 			restart_custom = true;
 		}
 	}
+#endif // MANUAL_EMISSION
 
 	bool particle_active = bool(flags & PARTICLE_FLAG_ACTIVE);
 
@@ -313,6 +417,11 @@ void main() {
 
 	if (restart && particle_active) {
 #CODE : START
+#ifdef INTERPOLATE_EMISSION
+		// START put the particle at the emitter's position at the end of the step, but it was born `local_delta` seconds
+		// earlier, when the emitter was further back along its path.
+		xform[3].xyz -= emission_motion * local_delta;
+#endif
 	}
 
 	if (particle_active) {
@@ -339,6 +448,15 @@ void main() {
 				}
 				amount = max(0.0, 1.0 - d);
 			} else if (attractors[i].type == ATTRACTOR_TYPE_VECTOR_FIELD) {
+#ifdef FIELD_TEXTURES
+				vec3 uvw_pos = (local_pos / attractors[i].extents.xyz + 1.0) * 0.5;
+				if (any(lessThan(uvw_pos, vec3(0.0))) || any(greaterThan(uvw_pos, vec3(1.0)))) {
+					continue;
+				}
+				vec3 s = sample_field(uint(attractors[i].extents.w), uvw_pos).xyz * -2.0 + 1.0;
+				dir = mat3(attractors[i].transform) * safe_normalize(s); //revert direction
+				amount = length(s);
+#endif
 			}
 			mediump float attractor_attenuation = attractors[i].attenuation;
 			amount = pow(amount, attractor_attenuation);
@@ -443,6 +561,34 @@ void main() {
 						normal = mat3(colliders[i].transform) * (normal * sgn_pos);
 					}
 				} else if (colliders[i].type == COLLIDER_TYPE_SDF) {
+#ifdef FIELD_TEXTURES
+					vec3 apos = abs(local_pos);
+					float extra_dist = 0.0;
+					if (any(greaterThan(apos, colliders[i].extents.xyz))) { //outside
+						vec3 mpos = min(apos, colliders[i].extents.xyz);
+						extra_dist = distance(mpos, apos);
+					}
+
+					if (extra_dist > particle_size) {
+						continue;
+					}
+
+					vec3 uvw_pos = (local_pos / colliders[i].extents.xyz) * 0.5 + 0.5;
+					uint field = colliders[i].texture_index;
+					float s = sample_field(field, uvw_pos).r;
+					s *= colliders[i].scale;
+					s += extra_dist;
+					if (s <= particle_size + EPSILON) {
+						col = true;
+						depth = particle_size - s;
+
+						normal = mat3(colliders[i].transform) *
+								normalize(vec3(
+										sample_field(field, uvw_pos + vec3(EPSILON, 0.0, 0.0)).r - sample_field(field, uvw_pos - vec3(EPSILON, 0.0, 0.0)).r,
+										sample_field(field, uvw_pos + vec3(0.0, EPSILON, 0.0)).r - sample_field(field, uvw_pos - vec3(0.0, EPSILON, 0.0)).r,
+										sample_field(field, uvw_pos + vec3(0.0, 0.0, EPSILON)).r - sample_field(field, uvw_pos - vec3(0.0, 0.0, EPSILON)).r));
+					}
+#endif
 				} else if (colliders[i].type == COLLIDER_TYPE_HEIGHT_FIELD) {
 					vec3 local_pos_bottom = local_pos;
 					local_pos_bottom.y -= particle_size;

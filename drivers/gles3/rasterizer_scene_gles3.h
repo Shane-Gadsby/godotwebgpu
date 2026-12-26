@@ -213,10 +213,12 @@ private:
 		float specular_amount;
 		float shadow_opacity;
 
-		float pad[3];
+		float flicker[3]; // Omni and spot only, for a rolling shutter: swing, phase, phase across the frame.
 		uint32_t bake_mode;
 
-		float area_width[4]; // 4th is padding
+		// Area lights: the sides (4th is padding). Omni and spot lights: the projector's rect in the decal atlas, then
+		// the light's right axis in view space and its specular size.
+		float area_width[4];
 		float area_height[4];
 	};
 	static_assert(sizeof(LightData) % 16 == 0, "LightData size must be a multiple of 16 bytes");
@@ -243,13 +245,13 @@ private:
 		float shadow_normal_bias;
 
 		float pad[3];
-		float shadow_atlas_pixel_size;
+		float shadow_filter_step; // In UV of the shadow map, or on the face of an omni light's cube.
 	};
 	static_assert(sizeof(ShadowData) % 16 == 0, "ShadowData size must be a multiple of 16 bytes");
 
 	struct DirectionalShadowData {
 		float direction[3];
-		float shadow_atlas_pixel_size;
+		float shadow_filter_step; // In UV of the shadow map, or on the face of an omni light's cube.
 		float shadow_normal_bias[4];
 		float shadow_split_offsets[4];
 		float shadow_matrices[4][16];
@@ -328,6 +330,11 @@ private:
 		//used during rendering
 		bool store_transform_cache = true;
 
+		// For a sun's kept far splits, which must be drawn again when a caster in them changes.
+		uint64_t shadow_change = 0; // Unique to the last change.
+		bool shadow_changed_since_made = false;
+		bool shadow_animated = false; // Its shadow can change without the instance being told.
+
 		// Used for generating motion vectors.
 		Transform3D prev_transform;
 		bool is_prev_transform_stored = false;
@@ -386,12 +393,12 @@ private:
 				dirty_list_element(this) {}
 
 		virtual void _mark_dirty() override;
+		virtual void set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) override;
 		virtual void set_use_lightmap(RID p_lightmap_instance, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice_index) override;
 		virtual void set_lightmap_capture(const Color *p_sh9) override;
 
 		virtual void clear_light_instances() override;
 		virtual void pair_light_instance(const RID p_light_instance, RSE::LightType light_type, uint32_t placement_idx) override;
-		virtual void set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) override;
 		virtual void pair_reflection_probe_instances(const RID *p_reflection_probe_instances, uint32_t p_reflection_probe_instance_count) override;
 		virtual void pair_decal_instances(const RID *p_decal_instances, uint32_t p_decal_instance_count) override;
 		virtual void pair_voxel_gi_instances(const RID *p_voxel_gi_instances, uint32_t p_voxel_gi_instance_count) override {}
@@ -415,6 +422,8 @@ private:
 		INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D = 1 << 13,
 		INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR = 1 << 14,
 		INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA = 1 << 15,
+		// How much of the object a fade takes away, so one that isn't fading keeps the flags it had. scene.glsl reads it.
+		INSTANCE_DATA_FLAGS_FADE_SHIFT = 24,
 	};
 
 	static void _geometry_instance_dependency_changed(Dependency::DependencyChangedNotification p_notification, DependencyTracker *p_tracker);
@@ -556,9 +565,17 @@ private:
 		// What this frame's depth pre-pass and base colour passes are specialised with before anything of an instance.
 		uint64_t depth_pass_specialization = 0;
 		uint64_t color_pass_specialization = 0;
+		// Set by _setup_lights() for the view: an omni or spot light in it has a projector texture, and one has a specular
+		// size or a flicker seen by a rolling shutter.
+		bool using_light_projectors = false;
+		bool light_projectors_were_used = false; // Set for good by the first view with one.
+		bool using_light_extras = false;
+		// The decal atlas holds the projectors too: with decals in the view their filter is used, else the projectors'.
+		RSE::DecalFilter atlas_filter = RSE::DECAL_FILTER_LINEAR_MIPMAPS;
 
 		// Environment.ssao_light_affect and ssao_ao_channel_affect, for the USE_SSAO programs of this frame.
 		float ssao_light_affect = 0.0f;
+		bool ssao_was_used = false; // Set for good by the first frame with ambient occlusion.
 		float ssao_ao_channel_affect = 0.0f;
 
 		GLES3::SceneShaderData::BlendMode current_blend_mode = GLES3::SceneShaderData::BLEND_MODE_MIX;
@@ -723,6 +740,8 @@ private:
 
 		bool texscreen_copied = false;
 		bool used_screen_texture = false;
+		bool used_screen_texture_mipmaps = false; // By a visible material, so the copy's levels are drawn.
+		bool screen_texture_has_mipmaps = false; // The bound copy has levels to sample.
 		bool used_normal_texture = false;
 		bool used_depth_texture = false;
 		bool used_opaque_stencil = false;
@@ -840,6 +859,7 @@ private:
 	RenderList render_list[RENDER_LIST_MAX];
 
 	RSE::DecalFilter decals_filter = RSE::DECAL_FILTER_LINEAR_MIPMAPS;
+	RSE::LightProjectorFilter light_projector_filter = RSE::LIGHT_PROJECTOR_FILTER_LINEAR_MIPMAPS;
 
 	void _update_scene_ubo(GLuint &p_ubo_buffer, GLuint p_index, uint32_t p_size, const void *p_source_data, String p_name = "");
 
@@ -851,7 +871,7 @@ private:
 	void _select_reflection_probes(GeometryInstanceGLES3 *p_instance);
 	void _fill_render_list(RenderListType p_render_list, const RenderDataGLES3 *p_render_data, PassMode p_pass_mode, bool p_append = false);
 	void _render_shadows(const RenderDataGLES3 *p_render_data, const Size2i &p_viewport_size = Size2i(1, 1));
-	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
+	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D(), bool p_clear_split = false);
 	void _render_post_processing(const RenderDataGLES3 *p_render_data);
 	void _render_light_shafts(const RenderDataGLES3 *p_render_data, GLuint p_color, GLuint p_depth);
 	// Computes the occlusion of one view (p_eye when multiview is emulated, else every view) from the depth pre-pass, and
@@ -912,8 +932,28 @@ private:
 	void _collect_shadow_multi_draws(const RenderDataGLES3 *p_render_data, bool p_reverse_cull);
 	void _render_shadow_multi_draws(uint64_t p_spec_constants, RenderingServerTypes::RenderInfo *p_render_info);
 
-	uint64_t _get_color_specialization(uint64_t p_base, const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *shader, int32_t pass, int32_t p_light_passes, bool uses_additive_lighting, const RenderDataGLES3 *p_render_data) const;
-	int32_t _get_light_pass_count(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data) const;
+	// The shadowed lights an object is lit by in its base pass. Any others get an additive pass each, as all of them did
+	// before (vertex lit and shadow to opacity materials, a second sun, or more lights than there are texture units for).
+	struct BasePassShadows {
+		static constexpr uint32_t MAX_LIGHTS = 8;
+		int32_t positional_end = 0; // None of `light_passes` before this one has a pass of its own.
+		uint32_t omni_count = 0;
+		uint32_t spot_count = 0;
+		bool sun = false; // The first shadowed directional light.
+		uint32_t omni[MAX_LIGHTS] = {}; // Indices into `light_passes`.
+		uint32_t spot[MAX_LIGHTS] = {};
+		int omni_units[MAX_LIGHTS] = {}; // The texture unit each shadow map is bound to.
+		int spot_units[MAX_LIGHTS] = {};
+
+		bool is_empty() const { return !sun && omni_count == 0 && spot_count == 0; }
+		// Whether the light of pass `p_item` (positional lights first, then directional ones) is lit by the base pass.
+		bool covers(int32_t p_item, int32_t p_light_passes) const { return p_item < positional_end || (sun && p_item == p_light_passes); }
+	};
+	void _plan_base_pass_shadows(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int32_t p_light_passes, const RenderDataGLES3 *p_render_data, BasePassShadows &r_plan) const;
+	uint64_t _get_sun_shadow_specialization(uint32_t p_shadow_id) const;
+	uint64_t _get_color_specialization(uint64_t p_base, const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *shader, int32_t pass, int32_t p_item, int32_t p_light_passes, bool uses_additive_lighting, const BasePassShadows &p_base_shadows, const RenderDataGLES3 *p_render_data) const;
+	bool _light_programs_ready(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int p_variant_offset, int32_t p_light_passes, const RenderDataGLES3 *p_render_data, bool p_opaque, BasePassShadows &r_plan) const;
+	int32_t _get_light_pass_count(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data, bool p_opaque, BasePassShadows &r_plan) const;
 	bool _can_draw_both_passes(const GeometryInstanceSurface *p_surf, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data) const;
 
 	template <PassMode p_pass_mode>
@@ -1031,19 +1071,14 @@ protected:
 	}
 
 	struct Sky {
-		// Screen Buffers
-		GLuint half_res_pass = 0;
-		GLuint half_res_framebuffer = 0;
-		GLuint quarter_res_pass = 0;
-		GLuint quarter_res_framebuffer = 0;
-		Size2i screen_size = Size2i(0, 0);
-
 		// Radiance Cubemap
 		GLuint radiance = 0;
 		GLuint radiance_framebuffer = 0;
 		GLuint raw_radiance = 0;
 		// The spherical harmonics of raw_radiance's ambient light (CubemapFilter::project_irradiance()).
 		GLuint irradiance_sh_buffer = 0;
+		// The half [0] and quarter [1] resolution passes of the radiance cubemap. Made when the shader asks for them.
+		GLuint pass_radiance[2] = {};
 
 		RID material;
 		GLuint uniform_buffer;
@@ -1083,8 +1118,15 @@ protected:
 	void _invalidate_sky(Sky *p_sky);
 	void _update_dirty_skys();
 	void _update_sky_radiance(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier);
-	Color _get_plain_background_fog_color(RID p_env, const Color &p_color, float p_bg_energy_multiplier, float p_exposure) const;
-	void _draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_color_adjustments_in_post, bool p_output_linear);
+	Color _get_plain_background_color(RID p_env, const Color &p_color, float p_bg_energy_multiplier, float p_exposure, bool p_fog) const;
+	// `p_pass_spec` draws the half or quarter resolution pass instead of the sky itself. False if nothing was drawn.
+	bool _draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_color_adjustments_in_post, bool p_output_linear, const Ref<RenderSceneBuffersGLES3> &p_render_buffers, uint64_t p_pass_spec = 0, bool p_hold = false);
+	// The half and quarter resolution passes the sky shader asks for, into the render buffers. False if a shader is still
+	// compiling: the sky then waits for it.
+	bool _draw_sky_passes(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, const Ref<RenderSceneBuffersGLES3> &p_render_buffers, bool p_flip_y);
+	// What HALF_RES_COLOR and QUARTER_RES_COLOR read in a pass. `p_passes` holds the textures of the passes it may read,
+	// 0 for one that has none.
+	void _bind_sky_pass_textures(const GLES3::SkyShaderData *p_shader_data, const GLuint *p_passes, GLenum p_target, GLES3::DefaultGLTexture p_default);
 	void _free_sky_data(Sky *p_sky);
 
 	// Needed for a single argument calls (material and uv2).
@@ -1179,6 +1221,13 @@ public:
 
 	void voxel_gi_set_quality(RSE::VoxelGIQuality) override;
 
+	real_t shadow_split_reuse_margin(RID p_light_instance = RID(), int p_split = 0) const override;
+
+private:
+	uint64_t shadow_change_count = 0;
+	bool _shadow_casters_signature(const PagedArray<RenderGeometryInstance *> &p_instances, uint64_t &r_signature) const;
+
+public:
 	void render_scene(const Ref<RenderSceneBuffers> &p_render_buffers, const CameraData *p_camera_data, const CameraData *p_prev_camera_data, const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const PagedArray<RID> &p_reflection_probes, const PagedArray<RID> &p_voxel_gi_instances, const PagedArray<RID> &p_decals, const PagedArray<RID> &p_lightmaps, const PagedArray<RID> &p_fog_volumes, RID p_environment, RID p_camera_attributes, RID p_compositor, RID p_shadow_atlas, RID p_occluder_debug_tex, RID p_reflection_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, const RenderShadowData *p_render_shadows, int p_render_shadow_count, const RenderSDFGIData *p_render_sdfgi_regions, int p_render_sdfgi_region_count, float p_window_output_max_value, const RenderSDFGIUpdateData *p_sdfgi_update_data = nullptr, RenderingServerTypes::RenderInfo *r_render_info = nullptr) override;
 	void render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) override;
 	void render_particle_collider_heightfield(RID p_collider, const Transform3D &p_transform, const PagedArray<RenderGeometryInstance *> &p_instances) override;

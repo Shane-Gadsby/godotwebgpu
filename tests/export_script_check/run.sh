@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The export's script check (board task 476): a script that does not parse, or preloads something missing, fails the
 # export with its file and line, .gd, .gdb and built into a scene alike; turned off in the preset it only warns; a script
-# that needs something the preset leaves out warns; a sound project exports. Headless, four exports at once, ~10 s.
+# that needs something the preset leaves out warns; a sound project exports. Every copy is a project never opened before,
+# with an autoload saved as a UID that two scripts depend on (board task 995: they did not compile on the first export). Headless, four exports at once, ~10 s.
 # EDITOR_BIN overrides the editor (it needs gdscript_braces=yes, the default).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -34,6 +35,7 @@ check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; status=1; fi; 
 code() { cat "$WORK/$1.code"; }
 says() { grep -qF -- "$2" "$WORK/$1.log"; }
 check "a sound project exports" '[[ "$(code good)" == 0 && -s "$WORK/good.pck" ]]'
+check "an autoload saved as a UID has its type on a first export" '! grep -qE "Scripts: res://ok/(uses_autoload|child)" "$WORK/good.log"'
 check "a preload the preset leaves out is a warning" 'says good "res://ok/uses_left_out.gd: needs res://addons/left_out/tool.gd"'
 check "nothing else is reported" '! grep -E "ERROR|WARNING" "$WORK/good.log" | grep -q fine.gd'
 for name in broken text; do

@@ -16,6 +16,7 @@
 #
 # Not here: MSVC, macOS, iOS, Android, the clang and thread sanitizer editors, web templates (webgpu_tests/local_ci.sh and
 # build-linux.sh do those), the C# assemblies, godot-cpp, the GDExtension checks, the project export tests.
+# Also once before a release, by hand, on the PC with the Windows test VM: webgpu_tests/windows_browsers/run.sh (task 984).
 #
 # Usage:
 #   webgpu_tests/release_preflight.sh [--only a,b] [--base <ref>] [--out <dir>] [--jobs N] [--timeout 120m] [--task <board id>] [--no-bq]
@@ -220,5 +221,6 @@ failed=0
 	if [[ -f "$out/clang-uninit.txt" ]]; then
 		echo "clang -Wconditional-uninitialized / -Wsometimes-uninitialized: $(head -1 "$out/clang-uninit.txt") (details in clang-uninit.txt)"
 	fi
+	echo "not run here: webgpu_tests/windows_browsers/run.sh (Windows Chrome and Firefox, once before a release; needs the WebGL 2 template)"
 } | tee "$out/summary.txt"
 exit $failed

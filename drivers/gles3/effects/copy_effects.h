@@ -64,10 +64,13 @@ public:
 
 	// These functions assume that a framebuffer and texture are bound already. They only manage the shader, uniforms, and vertex array.
 	void copy_to_rect(const Rect2 &p_rect, bool p_linear_to_srgb = false);
+	void copy_panorama_to_dp(const Rect2 &p_rect);
 	void copy_to_rect_3d(const Rect2 &p_rect, float p_layer, int p_type, float p_lod = 0.0f, bool p_linear_to_srgb = false);
 	void copy_with_lens_distortion(const Rect2 &p_rect, float p_layer, const Vector2 &p_eye_center, float p_k1, float p_k2, float p_upscale, float p_aspect_ration, bool p_linear_to_srgb = false);
 	void copy_to_and_from_rect(const Rect2 &p_rect);
 	void copy_screen(float p_multiply = 1.0);
+	// Draws one level of the 3D screen texture from the texture on unit 0, whose base level is the level above.
+	void linear_mipmap(bool p_array, int p_layer, float p_value_scale);
 	void copy_with_exposure(float p_exposure, float p_multiply);
 	void copy_cube_to_rect(const Rect2 &p_rect);
 	void copy_cube_to_panorama(float p_mip_level);

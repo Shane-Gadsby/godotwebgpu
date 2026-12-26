@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Camera noise reduction and sharpening in the Compatibility renderer (task 897): the pictures against the square kernels
-# worked out on the CPU. Usage: webgpu_tests/gl_camera_finish/run.sh [editor binary]
-# OUT=<dir> keeps the pictures; METHOD=forward_plus or mobile draws the same ones with that renderer (no checks);
-# REF=<dir of such pictures> also prints the mean difference from them. count.mjs counts the fetches in a web export.
+# Camera noise reduction and sharpening (tasks 897 and 958): the pictures against the square kernels worked out on the
+# CPU. Usage: webgpu_tests/gl_camera_finish/run.sh [editor binary]
+# Draws with Compatibility; METHOD=forward_plus or mobile draws and checks the same ones with that renderer.
+# OUT=<dir> keeps the pictures; REF=<dir of such pictures> also prints the mean difference from them.
+# count.mjs counts Compatibility's fetches in a web export.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 bin="${1:-$here/../../bin/godot.linuxbsd.editor.x86_64}"

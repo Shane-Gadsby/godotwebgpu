@@ -273,6 +273,37 @@ TEST_CASE("[Modules][GDScript] Reloading scripts leaves those exported without s
 }
 #endif // DEBUG_ENABLED
 
+// `member_default_values_cache` holds the exported `Array[Self]` default, which holds the script.
+TEST_CASE("[Modules][GDScript] A script typing exported containers with itself is released") {
+	GDScriptLanguage::get_singleton()->init();
+	for (const String extension : { "gd", "gdb" }) {
+		const String path = TestUtils::get_temp_path("gdscript_self_typed." + extension);
+		{
+			Ref<FileAccess> file = FileAccess::open(path, FileAccess::WRITE);
+			REQUIRE(file.is_valid());
+			file->store_string(vformat("extends Resource\nconst Me = preload(\"gdscript_self_typed.%s\")\n@export var items: Array[Me]\n@export var others: Array[Me] = []\n@export var table: Dictionary[String, Me]\n", extension));
+		}
+
+		ObjectID id;
+		{
+			Ref<GDScript> script = ResourceLoader::load(path, "Script", ResourceFormatLoader::CACHE_MODE_IGNORE);
+			REQUIRE(script.is_valid());
+			REQUIRE(script->is_script_valid());
+			id = script->get_instance_id();
+#ifdef TOOLS_ENABLED
+			script->update_exports();
+			Variant default_value;
+			REQUIRE(script->get_property_default_value("items", default_value));
+			REQUIRE(Array(default_value).get_typed_script() == Variant(script));
+#endif
+			// What the language does with every script that is left at exit.
+			script->clear();
+			GDScriptCache::remove_script(path);
+		}
+		CHECK_MESSAGE(ObjectDB::get_instance(id) == nullptr, "A .", extension, " script holds itself.");
+	}
+}
+
 TEST_CASE("[Modules][GDScript] Validate built-in API") {
 	GDScriptLanguage *lang = GDScriptLanguage::get_singleton();
 

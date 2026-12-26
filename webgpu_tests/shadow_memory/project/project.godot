@@ -1,0 +1,20 @@
+; The fixture of webgpu_tests/shadow_memory: shadowed lights made, hidden and freed, exported as "WebGL 2 (Compatibility)".
+config_version=5
+
+[application]
+
+config/name="shadow_memory"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.web="gl_compatibility"
+gl_compatibility/skip_unchanged_frames=false
+gl_compatibility/skip_unchanged_frames.web=false
+limits/opengl/max_lights_per_object=32

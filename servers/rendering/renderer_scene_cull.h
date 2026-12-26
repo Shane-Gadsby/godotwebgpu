@@ -749,7 +749,19 @@ public:
 
 	public:
 		bool is_shadow_dirty() const { return shadow_dirty_count != 0; }
-		void make_shadow_dirty() { shadow_dirty_count = light_intersects_multiple_cameras ? 1 : 2; }
+		// What each face of an omni light's cube shadow holds: a face is drawn again when its number changed.
+		uint64_t shadow_face_versions[6] = { 1, 1, 1, 1, 1, 1 };
+		uint8_t shadow_animated_faces = 0; // Faces with a caster that changes on its own, drawn every frame.
+
+		void make_shadow_dirty_faces(uint8_t p_faces) {
+			shadow_dirty_count = light_intersects_multiple_cameras ? 1 : 2;
+			for (int i = 0; i < 6; i++) {
+				if (p_faces & (1 << i)) {
+					shadow_face_versions[i]++;
+				}
+			}
+		}
+		void make_shadow_dirty() { make_shadow_dirty_faces(0x3f); }
 		void detect_light_intersects_multiple_cameras(uint32_t p_frame_id) {
 			// We need to detect the case where shadow updates are occurring
 			// more than once per frame. In this case, we need to turn off
@@ -1236,6 +1248,7 @@ public:
 	virtual void render_probes();
 
 	TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size);
+	void bake_render_uv2_async(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size, const Callable &p_callback);
 	PackedByteArray bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps);
 
 	//pass to scene render

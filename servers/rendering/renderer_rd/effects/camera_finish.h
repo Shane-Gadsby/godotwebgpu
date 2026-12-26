@@ -49,6 +49,10 @@ private:
 		MODE_NOISE_REDUCTION,
 		MODE_SHARPEN,
 		MODE_OVERLAY,
+		MODE_SHARPEN_H,
+		MODE_SHARPEN_V,
+		MODE_NOISE_REDUCTION_H,
+		MODE_NOISE_REDUCTION_V,
 	};
 
 	enum Flags {
@@ -156,7 +160,7 @@ private:
 
 	void _copy_clean_frame(const RendererSceneRender::CameraMonitoring &p_monitoring, RID p_source, RID p_render_target, Size2i p_size, RD::DataFormat p_format);
 
-	void _draw(RID p_source, RID p_dest_framebuffer, RID p_histogram_buffer, const FinishPushConstant &p_push_constant);
+	void _draw(RID p_source, RID p_pass_h, RID p_dest_framebuffer, RID p_histogram_buffer, const FinishPushConstant &p_push_constant);
 	void _compute_histogram(RID p_source, Size2i p_size, bool p_linear_input, RID p_histogram_buffer, bool p_for_drawing);
 
 public:

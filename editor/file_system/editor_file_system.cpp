@@ -360,6 +360,10 @@ void EditorFileSystem::_first_scan_filesystem() {
 	// This is done after loading the global class names because autoloads and plugins can use
 	// global class names.
 	ep.step(TTR("Creating autoload scripts..."), 3, true);
+	// An autoload saved as a UID has no path yet in a project with no UID cache (never opened, as on a first export from
+	// the command line): the startup call came before UIDs could be scanned for. Without this, scripts naming it have
+	// no type for it and do not compile.
+	ProjectSettings::get_singleton()->fix_autoload_paths();
 	ProjectSettingsEditor::get_singleton()->init_autoloads();
 
 	ep.step(TTR("Initializing plugins..."), 4, true);
