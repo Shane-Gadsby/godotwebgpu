@@ -604,10 +604,15 @@ bool ShaderWarmupGLES3::step(double p_budget_ms) {
 	const uint64_t begin = OS::get_singleton()->get_ticks_usec();
 	const uint64_t budget_usec = uint64_t(p_budget_ms * 1000.0);
 
-	// What a step costs is mostly the browser's GPU process: it translates and links what was queued, and reading a
-	// finished program waits on it too. Both are waited for here, so the budget sees them and no later step pays for
-	// several of them at once.
-	const uint64_t step_budget_usec = MAX(budget_usec, uint64_t(STEP_BUDGET_MS * 1000.0));
+	uint64_t step_budget_usec = budget_usec;
+#ifdef WEB_ENABLED
+	// With parallel compiling, what a step costs is mostly the browser's GPU process: it translates and links what was
+	// queued, and reading a finished program waits on it too. Both are waited for here, so the budget sees them and no
+	// later step pays for several of them at once. Waiting takes longer than queueing did, so the budget is larger.
+	if (GLES3::Config::get_singleton()->parallel_shader_compile_supported) {
+		step_budget_usec = MAX(budget_usec, uint64_t(STEP_BUDGET_MS * 1000.0));
+	}
+#endif
 
 	// Collect what the browser has finished, oldest first.
 	uint32_t finished = 0;
