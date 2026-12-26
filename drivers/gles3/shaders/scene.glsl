@@ -67,6 +67,8 @@ USE_LIGHT_EXTRAS = false
 
 #[vertex]
 
+#include "material_units_inc.glsl"
+
 #define M_PI 3.14159265359
 
 #define SHADER_IS_SRGB true
@@ -1082,6 +1084,8 @@ void main() {
 
 /* clang-format off */
 #[fragment]
+
+#include "material_units_inc.glsl"
 
 // Default to SPECULAR_SCHLICK_GGX.
 #if !defined(SPECULAR_DISABLED) && !defined(SPECULAR_SCHLICK_GGX) && !defined(SPECULAR_TOON)

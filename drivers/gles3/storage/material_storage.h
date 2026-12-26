@@ -169,6 +169,7 @@ struct CanvasShaderData : public ShaderData {
 	RID version;
 
 	Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
+	int texture_units = 0; // Units the textures take, from unit 1.
 
 	Vector<uint32_t> ubo_offsets;
 	uint32_t ubo_size;
@@ -316,6 +317,7 @@ struct SceneShaderData : public ShaderData {
 	RID version;
 
 	Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
+	int texture_units = 0; // Units the textures take, from unit 0.
 
 	Vector<uint32_t> ubo_offsets;
 	uint32_t ubo_size;

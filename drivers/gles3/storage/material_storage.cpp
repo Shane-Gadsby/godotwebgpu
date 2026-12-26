@@ -2767,6 +2767,25 @@ LocalVector<ShaderGLES3::TextureUniformData> get_texture_uniform_data(const Vect
 	return texture_uniform_data;
 }
 
+// How many texture units a material's textures take: units 1 and up in a canvas item, 0 and up in 3D.
+static int _texture_unit_count(const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms) {
+	int count = 0;
+	for (const ShaderCompiler::GeneratedCode::Texture &texture : p_texture_uniforms) {
+		count += MAX(1, texture.array_size);
+	}
+	return count;
+}
+
+// The renderer's own textures are on the last units. A material with enough textures to reach them is compiled without what
+// reads them (see material_units_inc.glsl and canvas.glsl), so that it draws with its own textures.
+static void _add_texture_unit_defines(Vector<String> &r_defines, int p_material_units, int p_first_reached) {
+	const int max_units = Config::get_singleton()->max_texture_image_units;
+	if (p_material_units > max_units - p_first_reached) {
+		r_defines.push_back("#define MATERIAL_TEXTURE_UNITS " + itos(p_material_units) + "\n");
+		r_defines.push_back("#define MAX_TEXTURE_UNITS " + itos(max_units) + "\n");
+	}
+}
+
 /* Canvas Shader Data */
 
 void CanvasShaderData::set_code(const String &p_code) {
@@ -2848,6 +2867,9 @@ void CanvasShaderData::set_code(const String &p_code) {
 #endif
 
 	LocalVector<ShaderGLES3::TextureUniformData> texture_uniform_data = get_texture_uniform_data(gen_code.texture_uniforms);
+
+	texture_units = _texture_unit_count(gen_code.texture_uniforms);
+	_add_texture_unit_defines(gen_code.defines, texture_units, 10);
 
 	MaterialStorage::get_singleton()->shaders.canvas_shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines, texture_uniform_data);
 	ERR_FAIL_COND(!MaterialStorage::get_singleton()->shaders.canvas_shader.version_is_valid(version));
@@ -3390,6 +3412,9 @@ void SceneShaderData::set_code(const String &p_code) {
 #endif
 
 	LocalVector<ShaderGLES3::TextureUniformData> texture_uniform_data = get_texture_uniform_data(gen_code.texture_uniforms);
+
+	texture_units = _texture_unit_count(gen_code.texture_uniforms);
+	_add_texture_unit_defines(gen_code.defines, texture_units, 12);
 
 	MaterialStorage::get_singleton()->shaders.scene_shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines, texture_uniform_data);
 	ERR_FAIL_COND(!MaterialStorage::get_singleton()->shaders.scene_shader.version_is_valid(version));

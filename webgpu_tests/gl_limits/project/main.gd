@@ -1,0 +1,410 @@
+extends Node2D
+
+# What WebGL 2 refuses, or a weak device lacks (board task 906). Each case draws into a SubViewport, reads a few pixels back and
+# prints "LIM <case> <r,g,b> ..." and, when a pixel is not what a correct renderer gives, "LIMFAIL <case> <detail>". The last
+# line is "LIM done". run.mjs loads the export once unrestricted and once per restriction, and also compares the samples.
+
+var failed := 0
+
+
+func _ready() -> void:
+	var cases := ["shadow2d_none", "shadow2d_pcf5", "shadow2d_pcf13", "hdr2d_canvas", "hdr2d_3d", "skin_notangent", "blend_notangent",
+			"heightfield", "textures3d_4", "textures3d_6", "textures3d_8", "textures3d_10", "textures3d_12", "after3d_6", "after3d_12", "textures2d_8", "textures2d_12"]
+	for case in cases:
+		var holder := Node2D.new()
+		add_child(holder)
+		var parts: PackedStringArray = case.rsplit("_", true, 1)
+		var problem: String
+		if case.begins_with("textures") or case.begins_with("after"):
+			problem = await call("case_" + parts[0], holder, case, int(parts[1]))
+		elif case.begins_with("shadow2d"):
+			problem = await case_shadow2d(holder, case, ["none", "pcf5", "pcf13"].find(parts[1]))
+		else:
+			problem = await call("case_" + case, holder, case)
+		holder.queue_free()
+		await get_tree().process_frame
+		if not problem.is_empty():
+			failed += 1
+			print("LIMFAIL %s %s" % [case, problem])
+	print("LIM done, %d failed" % failed)
+	if not OS.has_feature("web"):
+		get_tree().quit(1 if failed else 0)
+
+
+func frames(count := 6) -> void:
+	for i in count:
+		await RenderingServer.frame_post_draw
+
+
+# Prints the samples of a case (run.mjs compares them between restrictions) and returns them.
+func sample(case: String, viewport: Viewport, points: Array) -> Array[Color]:
+	var image := viewport.get_texture().get_image()
+	var out: Array[Color] = []
+	var text := PackedStringArray()
+	for p: Vector2i in points:
+		var c := image.get_pixelv(p)
+		out.append(c)
+		text.append("%.3f,%.3f,%.3f" % [c.r, c.g, c.b])
+	print("LIM %s %s" % [case, " ".join(text)])
+	return out
+
+
+func sub_viewport(holder: Node, size := Vector2i(200, 100), world_3d := false) -> SubViewport:
+	var viewport := SubViewport.new()
+	viewport.size = size
+	viewport.own_world_3d = world_3d
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	holder.add_child(viewport)
+	return viewport
+
+
+func rect(parent: Node, r: Rect2, color := Color.WHITE) -> ColorRect:
+	var node := ColorRect.new()
+	node.position = r.position
+	node.size = r.size
+	node.color = color
+	parent.add_child(node)
+	return node
+
+
+func case_shadow2d(holder: Node, case: String, filter: int) -> String:
+	var viewport := sub_viewport(holder)
+	rect(viewport, Rect2(0, 0, 200, 100), Color(0.6, 0.6, 0.6))
+	var dim := CanvasModulate.new()
+	dim.color = Color(0.25, 0.25, 0.25)
+	viewport.add_child(dim)
+	var light := PointLight2D.new()
+	var texture := GradientTexture2D.new()
+	texture.width = 512
+	texture.height = 512
+	texture.gradient = Gradient.new()
+	texture.gradient.colors = PackedColorArray([Color.WHITE, Color.WHITE])
+	light.texture = texture
+	light.position = Vector2(20, 50)
+	light.shadow_enabled = true
+	light.shadow_filter = filter as Light2D.ShadowFilter
+	viewport.add_child(light)
+	var occluder := LightOccluder2D.new()
+	var polygon := OccluderPolygon2D.new()
+	polygon.polygon = PackedVector2Array([Vector2(60, 35), Vector2(70, 35), Vector2(70, 65), Vector2(60, 65)])
+	occluder.occluder = polygon
+	viewport.add_child(occluder)
+	await frames()
+	var c := sample(case, viewport, [Vector2i(40, 50), Vector2i(120, 10), Vector2i(150, 50)])
+	if c[0].r < 0.5 or c[1].r < 0.5:
+		return "the lit area is not lit: %s %s" % [c[0], c[1]]
+	if c[2].r > 0.3:
+		return "no shadow behind the occluder: %s" % c[2]
+	return ""
+
+
+func case_hdr2d_canvas(holder: Node, case: String) -> String:
+	var viewport := sub_viewport(holder)
+	viewport.use_hdr_2d = true
+	rect(viewport, Rect2(0, 0, 200, 100), Color(0.8, 0.4, 0.2))
+	# Shown through a plain viewport, which is what the screen does with it.
+	var shown := sub_viewport(holder)
+	var view := TextureRect.new()
+	view.texture = viewport.get_texture()
+	shown.add_child(view)
+	await frames()
+	var c := sample(case, shown, [Vector2i(100, 50)])
+	return "" if c[0].r > 0.5 else "black HDR 2D viewport: %s" % c[0]
+
+
+func camera(viewport: Node, position: Vector3) -> Camera3D:
+	var node := Camera3D.new()
+	node.projection = Camera3D.PROJECTION_ORTHOGONAL
+	node.size = 4.0
+	node.position = position
+	viewport.add_child(node)
+	return node
+
+
+func environment(viewport: Node) -> void:
+	var node := WorldEnvironment.new()
+	node.environment = Environment.new()
+	node.environment.background_mode = Environment.BG_COLOR
+	node.environment.background_color = Color(0, 0, 0.2)
+	node.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	node.environment.ambient_light_color = Color.WHITE
+	node.environment.ambient_light_energy = 0.3
+	viewport.add_child(node)
+
+
+func unshaded(color: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = color
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return material
+
+
+func mesh_instance(parent: Node, mesh: Mesh, material: Material, position := Vector3.ZERO) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.material_override = material
+	node.position = position
+	parent.add_child(node)
+	return node
+
+
+func case_hdr2d_3d(holder: Node, case: String) -> String:
+	var viewport := sub_viewport(holder, Vector2i(200, 100), true)
+	viewport.use_hdr_2d = true
+	environment(viewport)
+	camera(viewport, Vector3(0, 0, 5))
+	var box := BoxMesh.new()
+	mesh_instance(viewport, box, unshaded(Color(0.8, 0.4, 0.2)))
+	var shown := sub_viewport(holder)
+	var view := TextureRect.new()
+	view.texture = viewport.get_texture()
+	shown.add_child(view)
+	await frames()
+	var c := sample(case, shown, [Vector2i(100, 50), Vector2i(10, 10)])
+	return "" if c[0].r > 0.5 else "black HDR 3D viewport: %s" % c[0]
+
+
+# A quad with normals and no tangents, weighted to one bone or with one blend shape.
+func quad(blend: bool) -> ArrayMesh:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	var positions := PackedVector3Array([Vector3(-1, -1, 0), Vector3(-1, 1, 0), Vector3(1, 1, 0), Vector3(1, -1, 0)])
+	var normals := PackedVector3Array([Vector3.BACK, Vector3.BACK, Vector3.BACK, Vector3.BACK])
+	arrays[Mesh.ARRAY_VERTEX] = positions
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, 3])
+	var mesh := ArrayMesh.new()
+	if blend:
+		mesh.add_blend_shape("same")
+		var shape := []
+		shape.resize(Mesh.ARRAY_MAX)
+		shape[Mesh.ARRAY_VERTEX] = positions
+		shape[Mesh.ARRAY_NORMAL] = normals
+		mesh.blend_shape_mode = Mesh.BLEND_SHAPE_MODE_NORMALIZED
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [shape])
+	else:
+		var bones := PackedInt32Array()
+		var weights := PackedFloat32Array()
+		for i in 4:
+			bones.append_array([0, 0, 0, 0])
+			weights.append_array([1, 0, 0, 0])
+		arrays[Mesh.ARRAY_BONES] = bones
+		arrays[Mesh.ARRAY_WEIGHTS] = weights
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+func deformed(holder: Node, case: String, blend: bool) -> String:
+	var viewport := sub_viewport(holder, Vector2i(200, 100), true)
+	environment(viewport)
+	camera(viewport, Vector3(0, 0, 5))
+	var sun := DirectionalLight3D.new()
+	viewport.add_child(sun)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.8, 0.6, 0.4)
+	var parent: Node = viewport
+	if not blend:
+		var skeleton := Skeleton3D.new()
+		skeleton.add_bone("root")
+		viewport.add_child(skeleton)
+		parent = skeleton
+	var node := mesh_instance(parent, quad(blend), material)
+	if blend:
+		node.set_blend_shape_value(0, 0.5)
+	else:
+		node.skin = (parent as Skeleton3D).create_skin_from_rest_transforms()
+		node.skeleton = NodePath("..")
+	await frames()
+	var c := sample(case, viewport, [Vector2i(100, 50), Vector2i(115, 40), Vector2i(85, 60)])
+	for i in 3:
+		if c[i].r < 0.4:
+			return "the mesh is not drawn: %s" % c[i]
+	return ""
+
+
+func case_skin_notangent(holder: Node, case: String) -> String:
+	return await deformed(holder, case, false)
+
+
+func case_blend_notangent(holder: Node, case: String) -> String:
+	return await deformed(holder, case, true)
+
+
+func case_heightfield(holder: Node, case: String) -> String:
+	var viewport := sub_viewport(holder, Vector2i(200, 100), true)
+	environment(viewport)
+	var cam := camera(viewport, Vector3(0, 0, 8))
+	cam.cull_mask = 1
+	# Only the heightfield sees the floor, so that it hides nothing from the camera.
+	var floor_mesh := BoxMesh.new()
+	floor_mesh.size = Vector3(10, 0.2, 10)
+	var floor_node := mesh_instance(viewport, floor_mesh, unshaded(Color(0, 1, 0)), Vector3(0, -0.1, 0))
+	floor_node.layers = 2
+	var field := GPUParticlesCollisionHeightField3D.new()
+	field.size = Vector3(8, 4, 8)
+	field.update_mode = GPUParticlesCollisionHeightField3D.UPDATE_MODE_ALWAYS
+	viewport.add_child(field)
+	var particles := GPUParticles3D.new()
+	particles.amount = 64
+	particles.lifetime = 60.0
+	particles.one_shot = true
+	particles.explosiveness = 1.0
+	particles.collision_base_size = 0.1
+	particles.position = Vector3(0, 1.5, 0)
+	particles.visibility_aabb = AABB(Vector3(-20, -40, -20), Vector3(40, 80, 40))
+	var process := ParticleProcessMaterial.new()
+	process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	process.emission_box_extents = Vector3(1.5, 0.1, 0.1)
+	process.gravity = Vector3(0, -9.8, 0)
+	process.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
+	process.collision_bounce = 0.0
+	particles.process_material = process
+	var quad_mesh := QuadMesh.new()
+	quad_mesh.size = Vector2(0.3, 0.3)
+	quad_mesh.material = unshaded(Color(1, 0, 0))
+	particles.draw_pass_1 = quad_mesh
+	viewport.add_child(particles)
+	var start := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - start < 2500:
+		await RenderingServer.frame_post_draw
+	var image := viewport.get_texture().get_image()
+	var resting := 0
+	for y in range(35, 65):
+		for x in range(40, 160):
+			var c := image.get_pixel(x, y)
+			if c.r > 0.6 and c.g < 0.3:
+				resting += 1
+	print("LIM %s %d" % [case, 1 if resting > 100 else 0])
+	return "" if resting > 100 else "the particles fell through the heightfield (%d red pixels on the floor)" % resting
+
+
+func flat_texture(value: float) -> ImageTexture:
+	var image := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
+	image.fill(Color(value, value, value, 1))
+	return ImageTexture.create_from_image(image)
+
+
+# The shader reads `count` textures and uses all of them; their mean is 0.8, so every one has to be the right one.
+func texture_code(shader_type: String, count: int) -> String:
+	var code := "shader_type %s;\n" % shader_type
+	if shader_type == "spatial":
+		# Lights add nothing to what it writes, so dropping one of them on 16 units does not change the picture.
+		code += "render_mode specular_disabled;\n"
+	for i in count:
+		code += "uniform sampler2D t%d : filter_nearest;\n" % i
+	code += "void fragment() {\n\tfloat v = 0.0;\n"
+	for i in count:
+		code += "\tv += texture(t%d, UV).r;\n" % i
+	code += "\tv /= %d.0;\n" % count
+	code += "\tCOLOR = vec4(v, v * 0.75, v * 0.5, 1.0);\n}\n" if shader_type == "canvas_item" else "\tALBEDO = vec3(0.0);\n\tEMISSION = vec3(v, v * 0.75, v * 0.5);\n\tSPECULAR = 0.0;\n\tROUGHNESS = 1.0;\n}\n"
+	return code
+
+
+func texture_material(shader_type: String, count: int) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = Shader.new()
+	material.shader.code = texture_code(shader_type, count)
+	for i in count:
+		# 0.7 and 0.9 by turns (the mean is 0.8 for an even count).
+		material.set_shader_parameter("t%d" % i, flat_texture(0.7 if i % 2 == 0 else 0.9))
+	return material
+
+
+# Everything that takes one of the renderer's own texture units: the sky's radiance, a shadowed sun and omni light, two
+# reflection probes, a decal and an area light.
+func lit_world(holder: Node) -> SubViewport:
+	var viewport := sub_viewport(holder, Vector2i(200, 100), true)
+	var world := WorldEnvironment.new()
+	world.environment = Environment.new()
+	world.environment.background_mode = Environment.BG_SKY
+	world.environment.sky = Sky.new()
+	var sky := ProceduralSkyMaterial.new()
+	world.environment.sky.sky_material = sky
+	viewport.add_child(world)
+	var cam := camera(viewport, Vector3(0, 0, 5))
+	var sun := DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.rotation = Vector3(-0.6, 0.4, 0)
+	viewport.add_child(sun)
+	var omni := OmniLight3D.new()
+	omni.shadow_enabled = true
+	omni.position = Vector3(1, 1, 2)
+	omni.light_energy = 0.3
+	viewport.add_child(omni)
+	for x in [-1.0, 1.0]:
+		var probe := ReflectionProbe.new()
+		probe.position = Vector3(x, 0, 0)
+		probe.size = Vector3(4, 4, 4)
+		viewport.add_child(probe)
+	var decal := Decal.new()
+	decal.texture_albedo = flat_texture(0.2)
+	decal.size = Vector3(0.6, 0.6, 0.6)
+	decal.position = Vector3(0.8, 0, 0)
+	decal.rotation = Vector3(PI / 2, 0, 0)
+	viewport.add_child(decal)
+	var area := AreaLight3D.new()
+	area.position = Vector3(0.8, 0, 1)
+	area.light_energy = 1.0
+	viewport.add_child(area)
+	cam.make_current()
+	return viewport
+
+
+# A surface with many textures under all of that. It reads its textures into its emission, which nothing else adds to.
+func case_textures3d(holder: Node, case: String, count: int) -> String:
+	var viewport := lit_world(holder)
+	var box := BoxMesh.new()
+	box.size = Vector3(3, 3, 0.5)
+	mesh_instance(viewport, box, texture_material("spatial", count))
+	await frames(12)
+	var c := sample(case, viewport, [Vector2i(100, 50), Vector2i(70, 40), Vector2i(120, 50)])
+	for i in 3:
+		if c[i].r < 0.3 or c[i].g < 0.2:
+			return "the surface is not drawn: %s" % c[i]
+	return ""
+
+
+# A surface with many textures drawn first, then an ordinary one, which must still get the decal, the lights and the probes.
+func case_after3d(holder: Node, case: String, count: int) -> String:
+	var viewport := lit_world(holder)
+	var box := BoxMesh.new()
+	box.size = Vector3(1.5, 3, 0.5)
+	var many := texture_material("spatial", count)
+	many.render_priority = -1
+	mesh_instance(viewport, box, many, Vector3(-0.8, 0, 0))
+	var plain := StandardMaterial3D.new()
+	plain.albedo_color = Color(0.8, 0.8, 0.8)
+	plain.roughness = 0.3
+	mesh_instance(viewport, box, plain, Vector3(0.8, 0, 0))
+	await frames(12)
+	var c := sample(case, viewport, [Vector2i(80, 50), Vector2i(120, 50), Vector2i(130, 30)])
+	for i in 3:
+		if c[i].r < 0.2:
+			return "a surface is not drawn: %s" % c[i]
+	return ""
+
+
+func case_textures2d(holder: Node, case: String, count: int) -> String:
+	var viewport := sub_viewport(holder)
+	var background := rect(viewport, Rect2(0, 0, 200, 100), Color.WHITE)
+	background.material = texture_material("canvas_item", count)
+	var copy := BackBufferCopy.new()
+	copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+	viewport.add_child(copy)
+	var light := PointLight2D.new()
+	var texture := GradientTexture2D.new()
+	texture.width = 512
+	texture.height = 512
+	texture.gradient = Gradient.new()
+	texture.gradient.colors = PackedColorArray([Color(0.2, 0.2, 0.2), Color(0.2, 0.2, 0.2)])
+	light.texture = texture
+	light.position = Vector2(20, 50)
+	light.shadow_enabled = true
+	viewport.add_child(light)
+	await frames()
+	var c := sample(case, viewport, [Vector2i(100, 50), Vector2i(40, 30)])
+	for i in 2:
+		if c[i].r < 0.6:
+			return "the item is not drawn as it should be: %s" % c[i]
+	return ""

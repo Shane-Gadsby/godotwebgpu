@@ -960,8 +960,9 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 	state.default_maps_bound = 0;
 	// The material whose uniform block and textures are bound: batches of one material in a row bind them once.
 	const GLES3::CanvasMaterialData *bound_material = nullptr;
+	state.reaching_material = nullptr;
 
-	uint64_t base_specialization = GLES3::Config::get_singleton()->float_texture_supported ? 0 : (uint64_t)CanvasShaderGLES3::USE_RGBA_SHADOWS;
+	uint64_t base_specialization = GLES3::Config::get_singleton()->shadow_atlas_2d_float ? 0 : (uint64_t)CanvasShaderGLES3::USE_RGBA_SHADOWS;
 	if (is_ambient_occlusion_active()) {
 		base_specialization |= (uint64_t)CanvasShaderGLES3::USE_AMBIENT_OCCLUSION; // LightingEnvironment2D (board task 543)
 	}
@@ -991,6 +992,11 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 		specialization |= base_specialization;
 		RID shader_version = data.canvas_shader_default_version;
 
+		if (state.reaching_material && state.reaching_material != material_data) {
+			_restore_canvas_textures(p_to_render_target);
+			bound_material = nullptr;
+		}
+
 		if (material_data) {
 			if (material_data->shader_data->version.is_valid() && material_data->shader_data->valid) {
 				// Bind uniform buffer and textures
@@ -1001,6 +1007,7 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 					// they had unless it has enough of them to reach there.
 					if (material_data->get_texture_unit_count() >= int(GLES3::Config::get_singleton()->max_texture_image_units) - 9) {
 						state.default_maps_bound = 0;
+						state.reaching_material = material_data;
 					}
 					state.stats.material_binds++;
 				}
@@ -1127,6 +1134,10 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 		_render_batch(p_lights, i, polygon_data_f, polygon_data_u, r_render_info);
 	}
 
+	if (state.reaching_material) {
+		_restore_canvas_textures(p_to_render_target);
+	}
+
 	glBindVertexArray(0); // A polygon batch leaves its own bound.
 	glDisable(GL_SCISSOR_TEST);
 	state.current_batch_index = 0;
@@ -1135,6 +1146,25 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 	state.mesh_draw_data.clear();
 	state.polygon_commands.clear();
 	state.last_item_index += index;
+}
+
+// Puts back what the canvas binds once for all its batches, on units that the last material's textures took.
+void RasterizerCanvasGLES3::_restore_canvas_textures(RID p_to_render_target) {
+	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+	const int last = GLES3::Config::get_singleton()->max_texture_image_units;
+	state.reaching_material = nullptr;
+	state.default_maps_bound = 0;
+
+	glActiveTexture(GL_TEXTURE0 + last - 8);
+	glBindTexture(GL_TEXTURE_2D, GLES3::MaterialStorage::get_singleton()->global_shader_parameters_get_texture());
+	glActiveTexture(GL_TEXTURE0 + last - 5);
+	glBindTexture(GL_TEXTURE_2D, texture_storage->render_target_get_sdf_texture(p_to_render_target));
+	const GLuint white = texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_WHITE))->tex_id;
+	const GLuint atlas = texture_storage->texture_atlas_get_texture();
+	glActiveTexture(GL_TEXTURE0 + last - 2);
+	glBindTexture(GL_TEXTURE_2D, atlas ? atlas : white);
+	glActiveTexture(GL_TEXTURE0 + last - 3);
+	glBindTexture(GL_TEXTURE_2D, state.shadow_texture ? state.shadow_texture : white);
 }
 
 void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_render_target, const Transform2D &p_canvas_transform_inverse, Item *&current_clip, GLES3::CanvasShaderData::BlendMode p_blend_mode, Light *p_lights, uint32_t &r_index, bool &r_batch_broken, bool &r_sdf_used, const Point2 &p_repeat_offset) {
@@ -1726,6 +1756,11 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 	static const GLenum prim[5] = { GL_POINTS, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP };
 
 	_bind_canvas_texture(state.canvas_instance_batches[p_index].tex, state.canvas_instance_batches[p_index].filter, state.canvas_instance_batches[p_index].repeat);
+	if (state.reaching_material) {
+		// The batch's maps may have gone over the material's textures. Its shader reads none of them.
+		state.reaching_material->bind_uniforms();
+		state.default_maps_bound = 0;
+	}
 
 	switch (state.canvas_instance_batches[p_index].command_type) {
 		case Item::Command::TYPE_RECT:
@@ -2415,7 +2450,7 @@ void RasterizerCanvasGLES3::light_update_shadow(RID p_rid, int p_shadow_index, c
 	glDisable(GL_CULL_FACE);
 	RSE::CanvasOccluderPolygonCullMode cull_mode = RSE::CANVAS_OCCLUDER_POLYGON_CULL_DISABLED;
 
-	CanvasOcclusionShaderGLES3::ShaderVariant variant = config->float_texture_supported ? CanvasOcclusionShaderGLES3::MODE_SHADOW : CanvasOcclusionShaderGLES3::MODE_SHADOW_RGBA;
+	CanvasOcclusionShaderGLES3::ShaderVariant variant = config->shadow_atlas_2d_float ? CanvasOcclusionShaderGLES3::MODE_SHADOW : CanvasOcclusionShaderGLES3::MODE_SHADOW_RGBA;
 	bool success = shadow_render.shader.version_bind_shader(shadow_render.shader_version, variant);
 	if (!success) {
 		return;
@@ -2554,7 +2589,7 @@ void RasterizerCanvasGLES3::light_update_directional_shadow(RID p_rid, int p_sha
 	glDisable(GL_CULL_FACE);
 	RSE::CanvasOccluderPolygonCullMode cull_mode = RSE::CANVAS_OCCLUDER_POLYGON_CULL_DISABLED;
 
-	CanvasOcclusionShaderGLES3::ShaderVariant variant = config->float_texture_supported ? CanvasOcclusionShaderGLES3::MODE_SHADOW : CanvasOcclusionShaderGLES3::MODE_SHADOW_RGBA;
+	CanvasOcclusionShaderGLES3::ShaderVariant variant = config->shadow_atlas_2d_float ? CanvasOcclusionShaderGLES3::MODE_SHADOW : CanvasOcclusionShaderGLES3::MODE_SHADOW_RGBA;
 	bool success = shadow_render.shader.version_bind_shader(shadow_render.shader_version, variant);
 	if (!success) {
 		return;
@@ -2619,7 +2654,7 @@ void RasterizerCanvasGLES3::_update_shadow_atlas() {
 
 		glGenTextures(1, &state.shadow_texture);
 		glBindTexture(GL_TEXTURE_2D, state.shadow_texture);
-		if (config->float_texture_supported) {
+		if (config->shadow_atlas_2d_float) {
 			glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, state.shadow_texture_size, height, 0, GL_RED, GL_FLOAT, nullptr);
 		} else {
 			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, state.shadow_texture_size, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);

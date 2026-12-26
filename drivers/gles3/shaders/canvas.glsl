@@ -760,8 +760,19 @@ void main() {
 	bool normal_used = false;
 #endif
 
+	// A material with enough textures to take a map's unit (see material_units_inc.glsl) is drawn without that map.
+#if defined(MATERIAL_TEXTURE_UNITS) && MATERIAL_TEXTURE_UNITS >= MAX_TEXTURE_UNITS - 6
+#define NO_NORMAL_MAP_UNIT
+#endif
+#if defined(MATERIAL_TEXTURE_UNITS) && MATERIAL_TEXTURE_UNITS >= MAX_TEXTURE_UNITS - 7
+#define NO_SPECULAR_MAP_UNIT
+#endif
 	if (normal_used || (using_light && bool(batch_flags & BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED))) {
+#ifdef NO_NORMAL_MAP_UNIT
+		normal.xy = vec2(0.0);
+#else
 		normal.xy = texture(normal_texture, uv).xy * vec2(2.0, -2.0) - vec2(1.0, -1.0);
+#endif
 
 #if !defined(USE_ATTRIBUTES) && !defined(USE_PRIMITIVE)
 		if (bool(read_draw_data_flags & INSTANCE_FLAGS_TRANSPOSE_RECT)) {
@@ -786,7 +797,11 @@ void main() {
 #endif
 
 	if (specular_shininess_used || (using_light && normal_used && bool(batch_flags & BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED))) {
+#ifdef NO_SPECULAR_MAP_UNIT
+		specular_shininess = vec4(1.0);
+#else
 		specular_shininess = texture(specular_texture, uv);
+#endif
 		specular_shininess *= godot_unpackUnorm4x8(specular_shininess_in);
 		specular_shininess_used = true;
 	} else {
@@ -795,9 +810,11 @@ void main() {
 
 	// Emission (board task 542): see servers/rendering/renderer_rd/shaders/canvas.glsl.
 	vec3 emission = vec3(0.0);
+#if !defined(MATERIAL_TEXTURE_UNITS) || MATERIAL_TEXTURE_UNITS < MAX_TEXTURE_UNITS - 9
 	if (bool(batch_flags & BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED)) {
 		emission = texture(emission_texture, uv).rgb * emission_energy_in;
 	}
+#endif
 
 #if defined(SCREEN_UV_USED)
 	vec2 screen_uv = canvas_frag_coord.xy * screen_pixel_size;
