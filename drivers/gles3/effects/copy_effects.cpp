@@ -45,7 +45,7 @@ CopyEffects *CopyEffects::get_singleton() {
 CopyEffects::CopyEffects() {
 	singleton = this;
 
-	copy.shader.initialize();
+	copy.shader.initialize(GLES3::Config::get_singleton()->radiance.encoded ? "\n#define RADIANCE_ENCODED\n" : "");
 	copy.shader_version = copy.shader.version_create();
 	copy.shader.version_initialize(copy.shader_version, CopyShaderGLES3::MODE_COPY_SECTION);
 

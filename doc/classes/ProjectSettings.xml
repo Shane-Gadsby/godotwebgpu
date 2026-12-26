@@ -3465,7 +3465,7 @@
 		</member>
 		<member name="rendering/anti_aliasing/screen_space_roughness_limiter/enabled" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], enables a spatial filter to limit roughness in areas with high-frequency detail. This can help reduce specular aliasing to an extent, though not as much as enabling [member rendering/anti_aliasing/quality/use_taa]. This filter has a small performance cost, so consider disabling it if it doesn't benefit your scene noticeably.
-			[b]Note:[/b] The screen-space roughness limiter is only supported in the Forward+ and Mobile rendering methods, not Compatibility.
+			[b]Note:[/b] In the Compatibility rendering method, the limiter applies to what is shaded per pixel: with per-vertex shading it only changes reflections.
 			[b]Note:[/b] This property is only read when the project starts. To control the screen-space roughness limiter at runtime, call [method RenderingServer.screen_space_roughness_limiter_set_active] instead.
 		</member>
 		<member name="rendering/anti_aliasing/screen_space_roughness_limiter/limit" type="float" setter="" getter="" default="0.18">
@@ -3491,6 +3491,8 @@
 		</member>
 		<member name="rendering/driver/depth_prepass/disable_for_vendors" type="String" setter="" getter="" default="&quot;PowerVR,Mali,Adreno,Apple&quot;">
 			Disables [member rendering/driver/depth_prepass/enable] conditionally for certain vendors. By default, disables the depth prepass for mobile devices as mobile devices do not benefit from the depth prepass due to their unique architecture.
+			The names are looked for in the GPU name the graphics driver reports. On the web they are looked for in the GPU name behind the [code]WEBGL_debug_renderer_info[/code] extension, where the browser otherwise gives no real name.
+			[b]Note:[/b] With the Compatibility rendering method the depth prepass is still performed, whatever this setting says, while something needs it: screen-space ambient occlusion, an opaque material that writes the stencil buffer, or a screen depth texture that is read while a material with [code]depth_prepass_alpha[/code] is in view.
 		</member>
 		<member name="rendering/driver/depth_prepass/enable" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], performs a previous depth pass before rendering 3D materials. This increases performance significantly in scenes with high overdraw, when complex materials and lighting are used. However, in scenes with few occluded surfaces, the depth prepass may reduce performance. If your game is viewed from a fixed angle that makes it easy to avoid overdraw (such as top-down or side-scrolling perspective), consider disabling the depth prepass to improve performance. This setting can be changed at run-time to optimize performance depending on the scene currently being viewed.
@@ -3526,9 +3528,11 @@
 		</member>
 		<member name="rendering/environment/ssao/adaptive_target" type="float" setter="" getter="" default="0.5">
 			Quality target to use when [member rendering/environment/ssao/quality] is set to [code]Ultra[/code]. A value of [code]0.0[/code] provides a quality and speed similar to [code]Medium[/code] while a value of [code]1.0[/code] provides much higher quality than any of the other settings at the cost of performance.
+			In the Compatibility renderer it chooses [code]Ultra[/code]'s number of samples, from 8 to 20.
 		</member>
 		<member name="rendering/environment/ssao/blur_passes" type="int" setter="" getter="" default="2">
 			Number of blur passes to use when computing screen-space ambient occlusion. A higher number will result in a smoother look, but will be slower to compute and will have less high-frequency detail.
+			In the Compatibility renderer each pass blurs in one direction, alternating horizontal and vertical.
 		</member>
 		<member name="rendering/environment/ssao/fadeout_from" type="float" setter="" getter="" default="50.0">
 			Distance at which the screen-space ambient occlusion effect starts to fade out. Use this hide ambient occlusion from far away.
@@ -3548,6 +3552,7 @@
 		</member>
 		<member name="rendering/environment/ssao/quality" type="int" setter="" getter="" default="2">
 			Sets the quality of the screen-space ambient occlusion effect. Higher values take more samples and so will result in better quality, at the cost of performance. Setting to [code]Ultra[/code] will use the [member rendering/environment/ssao/adaptive_target] setting.
+			In the Compatibility renderer it chooses the number of depth samples of each pixel: 4, 6, 8 or 12 for [code]Very Low[/code] to [code]High[/code] (see [member rendering/environment/ssao/adaptive_target] for [code]Ultra[/code]).
 		</member>
 		<member name="rendering/environment/ssil/adaptive_target" type="float" setter="" getter="" default="0.5">
 			Quality target to use when [member rendering/environment/ssil/quality] is set to [code]Ultra[/code]. A value of [code]0.0[/code] provides a quality and speed similar to [code]Medium[/code] while a value of [code]1.0[/code] provides much higher quality than any of the other settings at the cost of performance. When using the adaptive target, the performance cost scales with the complexity of the scene.
@@ -3679,6 +3684,11 @@
 		</member>
 		<member name="rendering/gl_compatibility/stagger_far_shadow_splits.web" type="bool" setter="" getter="" default="true">
 			Web override for [member rendering/gl_compatibility/stagger_far_shadow_splits].
+		</member>
+		<member name="rendering/gl_compatibility/wait_for_shaders" type="bool" setter="" getter="" default="false">
+			Only affects Compatibility exports for the web, in a browser that compiles shaders in parallel ([code]KHR_parallel_shader_compile[/code]). If [code]false[/code], a draw whose shader program is still compiling does not wait for it: something not yet on screen (a new material) is left out until the program is done, so it can appear a few frames late. Something already on screen is never taken off it: it is drawn with a finished program of the same material that lights it the same way, so a light that has just reached it, or fog that was just turned on, can show a few frames late. Where there is no such program the draw waits, for example when the first shadow of a [DirectionalLight3D] is turned on. Shadows can also appear a few frames late.
+			If [code]true[/code], every draw waits for its program, so every frame is complete.
+			The game's first frame, viewports which are not drawn and cleared every frame (see [enum SubViewport.UpdateMode] and [enum SubViewport.ClearMode]) and reflection probes always wait. So do the engine's own passes whose result is kept or which simulate: particles, skeletons and sky radiance.
 		</member>
 		<member name="rendering/global_illumination/gi/use_half_resolution" type="bool" setter="" getter="" default="false" keywords="size">
 			If [code]true[/code], renders [VoxelGI] and SDFGI ([member Environment.sdfgi_enabled]) buffers at halved resolution (e.g. 960×540 when the viewport size is 1920×1080). This improves performance significantly when VoxelGI or SDFGI is enabled, at the cost of artifacts that may be visible on polygon edges. The loss in quality becomes less noticeable as the viewport resolution increases. [LightmapGI] rendering is not affected by this setting.
@@ -3952,6 +3962,7 @@
 		</member>
 		<member name="rendering/reflections/sky_reflections/roughness_layers" type="int" setter="" getter="" default="8">
 			Limits the number of layers to use in radiance maps when using importance sampling. A lower number will be slightly faster and take up less VRAM.
+			The Compatibility renderer keeps the layers in the mipmaps of one cubemap, so a small radiance size or reflection size holds fewer of them (4 at 32, 7 at 256).
 		</member>
 		<member name="rendering/reflections/sky_reflections/texture_array_reflections" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], uses texture arrays instead of mipmaps for reflection probes and panorama backgrounds (sky). This reduces jitter noise and upscaling artifacts on reflections, but is significantly slower to compute and uses [member rendering/reflections/sky_reflections/roughness_layers] times more memory.

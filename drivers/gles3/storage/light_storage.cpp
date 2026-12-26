@@ -762,6 +762,19 @@ int LightStorage::reflection_atlas_get_size(RID p_ref_atlas) const {
 	return ra->size;
 }
 
+int LightStorage::reflection_atlas_get_mipmap_count(int p_size) {
+	// No more than 8, the size of ReflectionAtlas::mipmap_size.
+	return CLAMP(Image::get_image_required_mipmaps(p_size, p_size, Image::FORMAT_RGBAH) - 1, 1, 8);
+}
+
+float LightStorage::reflection_atlas_get_roughness_max_lod(RID p_ref_atlas) const {
+	const ReflectionAtlas *atlas = reflection_atlas_owner.get_or_null(p_ref_atlas);
+	if (!atlas) {
+		return 0.0;
+	}
+	return GLES3::CubemapFilter::get_singleton()->get_roughness_levels(reflection_atlas_get_mipmap_count(atlas->size)) - 1;
+}
+
 void LightStorage::reflection_atlas_set_size(RID p_ref_atlas, int p_reflection_size, int p_reflection_count) {
 	ReflectionAtlas *ra = reflection_atlas_owner.get_or_null(p_ref_atlas);
 	ERR_FAIL_NULL(ra);
@@ -913,10 +926,11 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 	// Not making an exception for update_mode = REFLECTION_PROBE_UPDATE_ALWAYS, we are using
 	// the same render techniques regardless of realtime or update once (for now).
 
+	const GLES3::Config *config = GLES3::Config::get_singleton();
+
 	if (atlas->depth == 0) {
 		// We need to create our textures
-		atlas->mipmap_count = Image::get_image_required_mipmaps(atlas->size, atlas->size, Image::FORMAT_RGBAH) - 1;
-		atlas->mipmap_count = MIN(atlas->mipmap_count, 8); // No more than 8 please..
+		atlas->mipmap_count = reflection_atlas_get_mipmap_count(atlas->size);
 
 		glActiveTexture(GL_TEXTURE0);
 
@@ -943,14 +957,14 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 #ifdef GL_API_ENABLED
 			if (RasterizerUtilGLES3::is_gles_over_gl()) {
 				for (int s = 0; s < 6; s++) {
-					glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + s, 0, GL_RGB10_A2, atlas->size, atlas->size, 0, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, nullptr);
+					glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + s, 0, config->radiance.internal_format, atlas->size, atlas->size, 0, config->radiance.format, config->radiance.type, nullptr);
 				}
 				glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
 			}
 #endif
 #ifdef GLES_API_ENABLED
 			if (!RasterizerUtilGLES3::is_gles_over_gl()) {
-				glTexStorage2D(GL_TEXTURE_CUBE_MAP, atlas->mipmap_count, GL_RGB10_A2, atlas->size, atlas->size);
+				glTexStorage2D(GL_TEXTURE_CUBE_MAP, atlas->mipmap_count, config->radiance.internal_format, atlas->size, atlas->size);
 			}
 #endif // GLES_API_ENABLED
 
@@ -966,7 +980,7 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 			uint32_t data_size = 0;
 			for (int m = 0; m < atlas->mipmap_count; m++) {
 				atlas->mipmap_size[m] = mipmap_size;
-				data_size += mipmap_size * mipmap_size * 6 * 4;
+				data_size += mipmap_size * mipmap_size * 6 * config->radiance.pixel_size;
 				mipmap_size = MAX(mipmap_size >> 1, 1);
 			}
 
@@ -981,14 +995,14 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 #ifdef GL_API_ENABLED
 			if (RasterizerUtilGLES3::is_gles_over_gl()) {
 				for (int s = 0; s < 6; s++) {
-					glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + s, 0, GL_RGB10_A2, atlas->size, atlas->size, 0, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, nullptr);
+					glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + s, 0, config->radiance.internal_format, atlas->size, atlas->size, 0, config->radiance.format, config->radiance.type, nullptr);
 				}
 				glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
 			}
 #endif
 #ifdef GLES_API_ENABLED
 			if (!RasterizerUtilGLES3::is_gles_over_gl()) {
-				glTexStorage2D(GL_TEXTURE_CUBE_MAP, atlas->mipmap_count, GL_RGB10_A2, atlas->size, atlas->size);
+				glTexStorage2D(GL_TEXTURE_CUBE_MAP, atlas->mipmap_count, config->radiance.internal_format, atlas->size, atlas->size);
 			}
 #endif // GLES_API_ENABLED
 
@@ -1101,11 +1115,13 @@ bool LightStorage::reflection_probe_instance_postprocess_step(RID p_instance) {
 		return false;
 	}
 
+	const int roughness_levels = cubemap_filter->get_roughness_levels(atlas->mipmap_count);
+
 	if (LightStorage::get_singleton()->reflection_probe_get_update_mode(rpi->probe) == RSE::REFLECTION_PROBE_UPDATE_ALWAYS) {
 		// Using real time reflections, all roughness is done in one step
-		for (int m = 0; m < atlas->mipmap_count; m++) {
+		for (int m = 0; m < roughness_levels; m++) {
 			const GLES3::ReflectionAtlas::Reflection &reflection = atlas->reflections[rpi->atlas_index];
-			cubemap_filter->filter_radiance(reflection.color, reflection.radiance, reflection.fbos[6], atlas->size, atlas->mipmap_count, m);
+			cubemap_filter->filter_radiance(reflection.color, reflection.radiance, reflection.fbos[6], atlas->size, roughness_levels, m);
 		}
 
 		rpi->rendering = false;
@@ -1113,10 +1129,10 @@ bool LightStorage::reflection_probe_instance_postprocess_step(RID p_instance) {
 		return true;
 	} else {
 		const GLES3::ReflectionAtlas::Reflection &reflection = atlas->reflections[rpi->atlas_index];
-		cubemap_filter->filter_radiance(reflection.color, reflection.radiance, reflection.fbos[6], atlas->size, atlas->mipmap_count, rpi->processing_layer);
+		cubemap_filter->filter_radiance(reflection.color, reflection.radiance, reflection.fbos[6], atlas->size, roughness_levels, rpi->processing_layer);
 
 		rpi->processing_layer++;
-		if (rpi->processing_layer == atlas->mipmap_count) {
+		if (rpi->processing_layer >= roughness_levels) {
 			rpi->rendering = false;
 			rpi->processing_layer = 0;
 			return true;
@@ -1488,6 +1504,17 @@ void LightStorage::shadow_atlas_set_quadrant_subdivision(RID p_atlas, int p_quad
 			}
 		}
 	} while (swaps > 0);
+}
+
+void LightStorage::shadow_atlas_redraw_light(RID p_atlas, RID p_light_instance, int p_face) {
+	ShadowAtlas *shadow_atlas = shadow_atlas_owner.get_or_null(p_atlas);
+	ERR_FAIL_NULL(shadow_atlas);
+	const uint32_t *key = shadow_atlas->shadow_owners.getptr(p_light_instance);
+	if (key) {
+		ShadowAtlas::Quadrant::Shadow &shadow = shadow_atlas->quadrants[(*key >> QUADRANT_SHIFT) & 0x3].shadows.write[*key & SHADOW_INDEX_MASK];
+		shadow.version = UINT64_MAX;
+		shadow.drawn_faces[p_face] = 0;
+	}
 }
 
 bool LightStorage::shadow_atlas_update_light(RID p_atlas, RID p_light_instance, float p_coverage, uint64_t p_light_version) {

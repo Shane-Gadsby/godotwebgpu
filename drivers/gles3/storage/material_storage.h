@@ -253,8 +253,7 @@ struct SceneShaderData : public ShaderData {
 		BLEND_MODE_ADD,
 		BLEND_MODE_SUB,
 		BLEND_MODE_MUL,
-		BLEND_MODE_PREMULT_ALPHA,
-		BLEND_MODE_ALPHA_TO_COVERAGE
+		BLEND_MODE_PREMULT_ALPHA
 	};
 
 	enum DepthDraw {
@@ -319,6 +318,7 @@ struct SceneShaderData : public ShaderData {
 	bool uses_point_size;
 	bool uses_alpha;
 	bool uses_alpha_clip;
+	bool uses_alpha_antialiasing;
 	bool uses_blend_alpha;
 	bool uses_depth_prepass_alpha;
 	bool uses_discard;
@@ -330,6 +330,9 @@ struct SceneShaderData : public ShaderData {
 	bool unshaded;
 	bool uses_vertex;
 	bool uses_position;
+	bool writes_depth;
+	bool writes_z_clip_scale;
+	bool uses_skip_vertex_transform;
 	// The code reads a built-in that differs between a draw of one mesh and an instanced draw of many
 	// (INSTANCE_ID, or a model matrix outside the vertex stage), so its surfaces are never merged.
 	bool uses_per_draw_builtins;

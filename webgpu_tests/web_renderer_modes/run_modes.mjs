@@ -132,7 +132,14 @@ async function runScenario(server, scenario) {
 	} else if (scenario.software) {
 		browser = await launchChrome({ mode: 'software', headless: true });
 	} else {
-		browser = await launchChrome({ mode: 'real', webglOnGpu: scenario.webglOnGpu !== false, args: scenario.chromeArgs || [] });
+		const webglOnGpu = scenario.webglOnGpu !== false;
+		// Without the GPU, a PRIME offload set by the caller would still put WebGL on the NVIDIA card, not llvmpipe.
+		const env = { ...process.env };
+		if (!webglOnGpu) {
+			delete env.__GLX_VENDOR_LIBRARY_NAME;
+			delete env.__NV_PRIME_RENDER_OFFLOAD;
+		}
+		browser = await launchChrome({ mode: 'real', webglOnGpu, args: scenario.chromeArgs || [], launchOptions: { env } });
 	}
 	const result = { id: scenario.id, ok: true, notes: [] };
 	const fail = (message) => {

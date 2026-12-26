@@ -4940,7 +4940,7 @@
 				var texture = ImageTexture.create_from_image(RenderingServer.texture_2d_get(texture_rid))
 				$Sprite2D.texture = texture
 				[/codeblock]
-				[b]Note:[/b] On the web, a read from the GPU cannot wait for the data: the first call for a texture returns [code]null[/code], and a later call returns what the previous call copied. Use [method texture_2d_get_async] or [method texture_2d_get_awaitable], which behave the same on every platform. In a debug build, the first [code]null[/code] for each texture prints a warning saying so.
+				[b]Note:[/b] On the web with the WebGPU renderer, a read from the GPU cannot wait for the data: the first call for a texture returns [code]null[/code], and a later call returns what the previous call copied. In a debug build, the first [code]null[/code] for each texture prints a warning saying so. With the Compatibility renderer (WebGL 2) the call returns the pixels, but stops the main thread until the GPU has caught up. Use [method texture_2d_get_async] or [method texture_2d_get_awaitable], which behave the same on every platform and do not stop it.
 			</description>
 		</method>
 		<method name="texture_2d_get_async">
@@ -5264,6 +5264,7 @@
 				[b]Note:[/b] Requires measurements to be enabled on the specified [param viewport] using [method viewport_set_measure_render_time]. Otherwise, this method returns [code]0.0[/code].
 				[b]Note:[/b] When GPU utilization is low enough during a certain period of time, GPUs will decrease their power state (which in turn decreases core and memory clock speeds). This can cause the reported GPU time to increase if GPU utilization is kept low enough by a framerate cap (compared to what it would be at the GPU's highest power state). Keep this in mind when benchmarking using [method viewport_get_measured_render_time_gpu]. This behavior can be overridden in the graphics driver settings at the cost of higher power usage.
 				[b]Note:[/b] On the web with WebGPU, GPU times need the browser's [code]timestamp-query[/code] feature (this method returns [code]0.0[/code] without it) and describe a frame drawn a few frames earlier, since the browser returns the measurement asynchronously.
+				[b]Note:[/b] On the web with the Compatibility rendering method (WebGL 2), GPU times need the browser's [code]EXT_disjoint_timer_query_webgl2[/code] extension, which Chrome offers on desktop and many browsers do not (this method returns [code]0.0[/code] without it). They describe a frame drawn a few frames earlier.
 			</description>
 		</method>
 		<method name="viewport_get_render_info">
@@ -7311,11 +7312,10 @@
 		<constant name="VIEWPORT_DEBUG_DRAW_PSSM_SPLITS" value="14" enum="ViewportDebugDraw">
 			Colors each PSSM split for the [DirectionalLight3D]s in the scene a different color so you can see where the splits are. In order (from closest to furthest from the camera), they are colored red, green, blue, and yellow.
 			[b]Note:[/b] When using this debug draw mode, custom shaders are ignored since all materials in the scene temporarily use a debug material. This means the result from custom shader functions (such as vertex displacement) won't be visible anymore when using this debug draw mode.
-			[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering methods.
+			[b]Note:[/b] With the Compatibility rendering method, only the lights which cast shadows are colored.
 		</constant>
 		<constant name="VIEWPORT_DEBUG_DRAW_DECAL_ATLAS" value="15" enum="ViewportDebugDraw">
 			Draws the decal atlas that stores decal textures from [Decal]s.
-			[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering methods.
 		</constant>
 		<constant name="VIEWPORT_DEBUG_DRAW_SDFGI" value="16" enum="ViewportDebugDraw">
 			Draws SDFGI cascade data. This is the data structure that is used to bounce lighting against and create reflections.
@@ -8135,6 +8135,7 @@
 		</constant>
 		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS" value="6" enum="RenderingInfo">
 			Number of pipeline compilations that were triggered by the 2D canvas renderer.
+			[b]Note:[/b] With the Compatibility rendering method, the five compilation counters count shader programs built from source, each once: canvas programs as canvas, those a draw stopped to build as draw, and those started ahead of the draw which needs them (in a browser which compiles in parallel) as specialization. Surface counts programs built as a material is loaded (not on the web), and mesh stays [code]0[/code].
 		</constant>
 		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_MESH" value="7" enum="RenderingInfo">
 			Number of pipeline compilations that were triggered by loading meshes. These compilations will show up as longer loading times the first time a user runs the game and the pipeline is required.

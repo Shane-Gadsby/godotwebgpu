@@ -79,12 +79,38 @@ The tag (`d2d0b614418`) marks the tree before the Compatibility renderer overhau
 - **Train 2:** shadow defaults (§4.426), sampler objects (§4.427), no unused depth or effect buffers (§4.428), present without
   extra canvas copies (§4.429), unchanged frames not drawn (§4.430), instanced runs of one mesh (§4.431), per-frame fixed costs
   (§4.432), and the two fixes after the merge (§4.433).
+- **Train 3:** cheaper light passes (§4.434), light lists and light buffers kept between frames (§4.435), material and global
+  parameters uploaded only where they change (§4.436), cheaper shader builds (§4.437), 2D polygons in 4 GL calls (§4.438).
+- **Train 4:** glow follows its settings (§4.439).
+- **Train 5:** skinning (§4.440) and blend shapes (§4.441) set up once per surface, rect batches keep the vertex array (§4.442),
+  only bound programs compiled (§4.443).
+- **Train 6:** canvas groups without a screen clear each (§4.444), a canvas pixel ceiling (§4.445), MultiMesh and particle
+  attributes set up once (§4.446), shadows drawn with `WEBGL_multi_draw` (§4.447).
+- **Train 7:** a lost WebGL context reloads the page (§4.448), a lighter start for the WebGL 2 fallback (§4.449), less CPU per
+  canvas command (§4.450), 2D shadows redrawn only on change (§4.451), read-back that does not stall (§4.452).
+- **Train 8:** no draw waits on a shader compile (§4.453), alpha hash, alpha antialiasing and the roughness limiter
+  (§4.454), fog aerial perspective and cheaper fog (§4.455), linear sky radiance and reflection probes (§4.456), one
+  roughness-to-mip mapping (§4.457), sky ambient from spherical harmonics (§4.458), texture updates in place (§4.459),
+  SSAO on ambient light at half resolution (§4.460).
+- **Train 9:** smaller particle and MultiMesh uploads (§4.461), GPU time, compile counters and three debug views
+  (§4.462), the texture pack the browser can sample (§4.463).
+- **Train 10:** each draw's object data in one call (§4.464), a warning for `CompositorEffect`s (§4.465), a depth pre-pass
+  with one material (§4.466).
 - **Defaults that changed:** `rendering/gl_compatibility/skip_unchanged_frames.web` is on; shadow settings a project has not
   changed are lighter on web Compatibility (2048 atlases, Hard filter); shaders compile in parallel on the web where the
-  browser can; builds without threads no longer use `preserveDrawingBuffer`.
+  browser can; builds without threads no longer use `preserveDrawingBuffer`. Since trains 3 to 7: at most 4 shadowed omni and
+  spot lamps an object (`rendering/limits/opengl/max_shadowed_lights_per_object`); a WebGL 2 canvas that follows the window has
+  at most 2 canvas pixels per CSS pixel and 2073600 in all; Compatibility glow obeys its settings; a lost WebGL context reloads
+  the page; a fallback export's glue is in `<name>.webgpu.js` and `<name>.webgl.js`; a web `get_image_async()` callback arrives a
+  frame or two later. Since trains 8 to 10: web Compatibility shows a new material a few frames late instead of waiting
+  for its program (`rendering/gl_compatibility/wait_for_shaders`, default off); alpha hash, alpha antialiasing and the
+  screen-space roughness limiter (on by default) take effect; SSAO darkens ambient light only; fog aerial perspective
+  works; sky radiance and probes are linear, and rough reflections are blurrier at most sizes; a web export downloads the
+  texture pack that leaves the least to decompress; tile-based GPUs on the web get no depth pre-pass unless an effect
+  needs it.
 - **Caveat (831):** page JavaScript that reads the canvas outside the engine's frame (`canvas.toDataURL()`, `drawImage()`)
-  may read it blank. WebGL 2 export templates need rebuilding.
-- Left open: §2.95.
+  may read it blank. WebGL 2 export templates need rebuilding, and for §4.449 the WebGPU ones too.
+- Left open, and the timing jobs still to be read: §2.95.
 
 ### Verified tiers
 
@@ -8848,7 +8874,7 @@ owner wants them (they are project-wide now); the web export of the importance p
 - Upstream commits left for the next full sync: `d8486336e84`, `4343bcc57e1`, script editor changes, completion and GDScript compiler commits (from task 810)
 - A windowed editor aborting when it imports a CSV whose header cells are not locales is probably an engine bug, not chased (from dialogue-merge)
 
-### 2.95 WebGL 2 overhaul: left open after trains 1 and 2 `OPEN` *(board task 830)*
+### 2.95 WebGL 2 overhaul: left open after trains 1 to 10 `OPEN` *(board task 830)*
 
 - **940:** single holds of the main thread during the parallel warm-up reach 0.6 s with 16 programs in flight (§4.422).
 - **941:** a viewport rendering direct to screen is upside down in Compatibility, and natively is never presented (§4.429).
@@ -8856,6 +8882,44 @@ owner wants them (they are project-wide now); the web export of the importance p
   dependent); the train 2 check was 287/288 for it.
 - **842's surface pointer precheck is untimed:** it builds and `gl_draw_runs` is 9/9 (bq 2190), but its effect on the CPU
   cost of a scene where nothing merges has not been measured (§4.431).
+- **Timing jobs still to be read** (`bq show <id>`, rows go in the board doc `performance-overview`): 2224 (§4.437), 2247
+  (§4.438), 2251 (§4.439), 2262 and 2268 (§4.440), 2288 and 2289 (§4.441), 2272 (§4.442), 2278 (§4.443), 2303 (§4.444), 2310
+  (§4.446), 2338 (§4.449), 2361 (§4.450), 2377 (§4.451), 2389 (§4.452).
+- **948:** three shared meshes cost 3.9% more render CPU since multi-draw shadows (§4.447).
+- **879:** particle draw order by view depth or reverse lifetime makes Chrome warn every frame that the sort buffer is written
+  again before it was read back (seen in §4.446, older than it).
+- **Not shared or not done:** nested, clip-and-draw, material clip-only, mipmapped and overlapping canvas groups (§4.444);
+  merging runs of small polygons (§4.438); multi-draw in the colour pass and depth pre-pass (§4.447); the light grid on Forward+
+  and Mobile (§4.450); the canvas SDF is still redrawn every frame a shader reads it (§4.451); the availability probe's context
+  is not yet the engine's own (§4.449); HDR 2D read-back is clamped to 8 bits on WebGL 2 (§4.452); `renderer_scene_cull` still
+  pairs only from the first `max_renderable_lights` lights touching an object (§4.434).
+- **Not tried:** Safari and threaded builds for skinning and blend shapes (§4.440, §4.441), Firefox and a threaded export for
+  multi-draw (§4.447), a phone or weak GPU. A compressed skinned surface's tangent is left as before (§4.440).
+
+- **Timing jobs from trains 8 to 10 still to be read** (rows go in the board doc `performance-overview`): 2375 (§4.453),
+  2422 (§4.454), 2322 (§4.456), 2419 (§4.458), 2432 (§4.459), 2282 (§4.460), 2449 (§4.461), 2461 (§4.463), 2592 (§4.466).
+  §4.457 has no GPU timing.
+- **Still waiting or unpredicted (§4.453):** canvas SDF, glow, cubemap filter and skeleton variants are asked for one at
+  a time at first bind, particles, skeletons and sky radiance wait, nothing predicts programs from mesh or surface
+  creation, and the compile-while-loading list is not carried on during play. The long frames left have no waiting GL call
+  (the browser appears to hold the frame while it compiles: inferred, not traced). Turning SSAO or a tone mapping effect
+  off while the game runs can wait for one compile (§4.460).
+- **Sky, probes and fog:** Forward+ and Mobile set `radiance_inverse_xform` only when ambient light or reflections read
+  the sky, so aerial perspective alone reads the cubemap with a stale transform there (§4.455). In Compatibility a plain
+  colour background ignores tonemap exposure, the sky background is brighter than Forward+'s with a
+  `ProceduralSkyMaterial` at energy 1.6, and added light passes blend in sRGB (up to 4 steps off in fog) (§4.455,
+  §4.456). Forward Mobile draws probe reflections grey under the `gl_roughness` sky (§4.457). Environment-mode probe
+  ambient still reads the probe's cube map, and the sky ambient buffer copy was not tried on ANGLE Direct3D 11 (§4.458).
+- **Also not done in trains 8 to 10:** particle and MultiMesh GPU memory (GEO-16, GEO-17; §4.461); texture decompression
+  is still on the main thread, and no real HDR ASTC device has drawn one (§4.463); lightmap, decal and additive pass
+  uniforms are still set one by one, and `gl_perf/frame_costs.sh` counts 11 `bufferData` of uniforms against at most 9
+  (§4.464); the shared shadow material is still used for materials that write `POSITION`, `DEPTH`, `Z_CLIP_SCALE` or
+  `POINT_SIZE` (§4.466); `RasterizerSceneGLES3::render_material()` is empty (PAR-18, §4.465); no normal buffer, luminance,
+  SSAO/SSIL, motion vector, internal buffer, occluder or area light atlas debug views, and no 2D particle trails (§4.462).
+- **Seen by §4.459:** a native `template_release` with `dev_mode=yes` does not build (GCC `-Werror=maybe-uninitialized`
+  on `RendererCanvasRenderRD::OccluderPolygon::sdf_is_lines`).
+- **942 again:** `image_rendering_nearest` is still listed in `_known` although it passes in a full run (§4.454, §4.456).
+- **Not tried:** multiview SSAO on either kind of device (§4.460); the tile GPU vendor list on a phone (§4.466, task 385).
 
 ## 3. Traps and lessons: read before debugging
 
@@ -10456,6 +10520,13 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 306. **A headed-Chrome tier run through `bq` needs `xvfb-run` inside the job**, not around the `bq` call: the job has no display of its own. *(December 2026, WebGL trains)*
 307. **`git rerere` replays conflict resolutions recorded in other worktrees**: `rerere.enabled` is on and every worktree shares `.git/rr-cache`. After a merge that says it used a previous resolution, read the result and build it before committing. *(December 2026, WebGL trains)*
 308. **ANGLE on Vulkan does not expose `KHR_parallel_shader_compile`.** A runner that forces it can only skip a parallel compile test, which is how the web detection stayed inside `#ifdef ANDROID_ENABLED` unnoticed. `web_shader_warmup` now defaults to ANGLE on OpenGL, and its numbers do not compare with older Vulkan ones. *(December 2026, task 851)*
+309. **A GL call counter that wraps only the context misses multi-draws.** `multiDrawElementsWEBGL` is on the `WEBGL_multi_draw` extension object, not on `WebGL2RenderingContext.prototype`, so such a counter reports the `USE_MULTI_DRAW` programs as linked and never drawn with and leaves the draws out of its totals. Wrap `getExtension` too, as `webgpu_tests/web_shader_warmup/gl_counters.js` does (`gl_perf/frame_costs/run.mjs` does not: its counts hold no multi-draws). *(December 2026, task 839)*
+310. **`__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia` in a job script puts a "no GPU" Chrome on the NVIDIA card.** Under `xvfb-run` with no `--use-angle` it is then not llvmpipe, a software GL check reports `software_gl=false`, and it looks like a regression in software detection. Compare the environment of the passing and failing runs, or read `UNMASKED_RENDERER_WEBGL`, before blaming code. `web_renderer_modes/run_modes.mjs` now drops both for its `webglOnGpu: false` scenarios. *(December 2026, WebGL train 7)*
+311. **The GLES3 shader builder takes a trailing comment on a `uniform` line as part of the name.** Put the comment on its own line. *(December 2026, task 876)*
+312. **A test of skinned normal maps needs mirrored tangents too.** Without them a tangent sign read wrongly stays hidden. *(December 2026, task 876)*
+313. **Work that is only issued in a drawn frame never happens once unchanged frames are skipped.** `get_image_async()` callbacks on WebGL 2 never ran while nothing on screen changed (`skip_unchanged_frames.web`, on by default). Anything queued behind a frame has to be served in `RenderingServerDefault::_advance_time()` and counted by `has_changed()`. *(December 2026, task 881)*
+314. **The "PSSM splits" debug view colours only what a light shadows.** Lit surfaces stay white in the RenderingDevice renderers, whatever the class reference says about colouring the splits, and Compatibility now does the same. *(December 2026, task 840)*
+315. **`canvas_item_set_debug_redraw` is not bound for scripts.** A test turns the redraw tint on with `--debug-canvas-item-redraw`. *(December 2026, task 840)*
 
 ## 4. Archive: completed work
 
@@ -17776,6 +17847,240 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - `b83dca6a93c`: `advance_time()` was the only `override` in `rasterizer_gles3.h`, which failed the web template under `werror` (§3 trap 304). Without threads `GL.resizeOffscreenFramebuffer` is no longer linked since 831, and `_updateGL()` called it on every canvas resize, so the page threw and stopped drawing (found by task 832); the call is now guarded.
 - `595922fed05`: the `gl_buffers` project turns `skip_unchanged_frames.web` off (§3 trap 305).
 - Merge check (bq 2200, 2208, 2220): editor `werror`, unit 3294/3294, `doc_xml`, both web templates with `werror`, the train's tiers, pixel `gl_compatibility` 287/288 (task 942), `pixel_web` WebGL 2 and WebGPU 14/14.
+
+### 4.434 846: Cheap protections for the Compatibility light passes (December 2026) *(board task 846)*
+
+- Was: nothing capped the shadowed lamps on an object (a floor under 8 lamps and a sun took 9 draws); a sun whose cull mask left an object out, and a lamp that had faded or lost its shadow place, still got an extra pass (the floor could come out black); past `max_renderable_lights` the first lights the cull returned were kept, not the nearest.
+- New `rendering/limits/opengl/max_shadowed_lights_per_object` (default 4, chosen by the user; restart): the nearest lamps for their range and energy keep a shadow pass, the rest go into the base pass unshadowed (`_cap_light_passes`; for a very large mesh "nearest" is to its centre). Additive passes no longer write depth; the lights nearest the camera are kept.
+- Native draws a frame: floor under 8 lamps and a sun 9 to 5, benchmark scene G 523 to 521. Media job 2207 (GTX 1080, native GL, 10 pairs): floor GPU -17.1% (-17.1 to -17.0), CPU -4.3% (-5.6 to -3.0); scene G GPU -7.7% (-7.7 to -7.6), CPU +0.9% (unclear); 400 lamps GPU +72.2% and CPU +8.3%, not like for like (before, the near lamps were dropped and the floor was unlit; the CPU rise was not profiled).
+- Test: `shadow_pass_cap/run.sh` (`--web <template>` for WebGL 2). For card 845: delete `_cap_light_passes`, its call, `LightPass::score` and the setting.
+
+### 4.435 849: Light lists, probe lists and light buffers kept between frames (December 2026) *(board task 849)*
+
+- Was: every colour pass rebuilt every object's light and probe lists (a matrix inverse per object per probe) and wrote the light and shadow blocks whether or not they had changed.
+- Light lists are rebuilt on new pairs or when the view's lights change; probe lists on new pairs, atlas slot, reflection mask or layer changes; each block is written only when its bytes differ. A light now counts for an object only if this view has it (it used to if any earlier view of the frame did, taking the wrong place in the buffer).
+- 500 boxes, 8 omnis, 2 probes, still: light list rebuilds 500 to 0, probe inverses 560 to 2, uniform uploads of a WebGL 2 frame 10 calls and 7040 bytes to 6 and 3008.
+- Media job 2222 (8 pairs kept, 4 discarded): web still 2.9025 to 2.8025 ms (-3.0%, -5.8 to -0.0), web moving -2.0% (-3.7 to -0.4), native still -2.8% (-4.5 to -1.1), native moving -2.1% (-3.5 to -0.6), GPU still -4.4% (-6.2 to -2.5), GPU moving -3.6% (-5.1 to -2.1).
+- Test: `gl_perf/light_lists.sh`. Not done: orphaning the light buffers (a still frame writes nothing), one light block for three.
+
+### 4.436 858: Material and global parameters uploaded where they change (December 2026) *(board task 858)*
+
+- Was: one changed material parameter converted and uploaded the whole block; the global parameter storage took 1.25 MiB and a 1 MiB texture at start whether or not anything used it.
+- Single values are written over the copy of the block and only their range is uploaded (arrays, more than 16 changes, shader or global changes still rebuild). The global storage starts at 1,024 slots and doubles up to the setting.
+- 1,000 materials changing one float: 160,000 to 4,000 bytes a frame (-97.5%); unused storage 1.29 MB to 0.
+- Media job 2212: no CPU difference, all rows unclear. The gain is bytes and memory.
+- Test: `gl_material_params/` (`run.sh`, `run_web.mjs`).
+
+### 4.437 857: Cheaper shader program builds in Compatibility (December 2026) *(board task 857)*
+
+- Was: every program sent its whole source through two UTF-32 copies, comments and all, asked three status questions and kept both shaders; materials with the same GLSL but different render state built their own programs, so the warm-up only reached one of them.
+- One reference-counted set of programs per code key; comments and indentation dropped at build time (325 to 239 KB); only the link status is read; shaders deleted after linking; the native program cache is written once a frame.
+- `web_shader_warmup` (85 programs): source to the browser 18.00 to 14.16 MB, status queries 272 to 0, shader objects kept 310 to 38; with five state-only materials added, programs linked 210 to 155.
+- Timing: media job 2224 pending. No speed gain is claimed yet.
+- Test: `run_browser.mjs --expect-cheap-builds` with a `STATE_VARIANTS=1` export. Not done: lazy uniform look-ups (tried, hardly moved), fewer `glGetUniformBlockIndex` calls, native parallel compile.
+
+### 4.438 899: A 2D polygon costs 4 GL calls, not 29 (December 2026) *(board task 899)*
+
+- Was: each polygon (Polygon2D, `draw_polygon`, `StyleBoxFlat`, wide lines) passed its draw data as eight instanced attributes of one instance.
+- New `USE_POLYGON_UNIFORMS` canvas variant (one more program per canvas material) reads it from two uniform arrays. Pictures identical, web and native.
+- GL calls a frame, 1,000 polygons: 29,052 to 4,053. Timing: media job 2247 pending.
+- Test: `gl_polygons/run.sh`. Not done: merging runs of small polygons into one draw (weeks of work).
+
+### 4.439 894: Compatibility glow follows its settings, in fewer fetches (December 2026) *(board task 894)*
+
+- Was: four fixed mips, each upsample overwriting the level below, so one blur radius whatever the settings; levels, strength, blend mode, mix and glow map ignored.
+- A half resolution threshold buffer and one buffer per glow level, weights by constant-colour blending; the post pass reads one texel. Screen still blends on the sRGB-encoded scene; bicubic `upscale_mode` is still ignored.
+- Fetches per full resolution pixel at default levels 12.3 to 3.3. Against Vulkan Mobile (mean difference of the glow layer, 8-bit steps): level 1 1.87 to 0.38, soft light 1.87 to 0.10, replace 22.19 to 6.31, default 1.37 to 1.23.
+- Timing: media job 2251 (4K) pending. Look: `webgl-2-glow-now-follows-its-settings-task-894-i`. Test: `gl_glow/run.sh` (12 of 14 fail before).
+
+### 4.440 876: Compatibility skinning set up once per surface (December 2026) *(board task 876)*
+
+- Was: about 13 GL calls a skinned surface, a `glTexImage2D` for every changed skeleton and a 28 byte output vertex.
+- A vertex array per surface, one 256 wide texture for all skeletons (runs of changed rows uploaded together), a 20 byte output vertex. Blend shape buffers keep the old layout.
+- Also fixed: skinned and blend shape tangents were wrong on Compatibility (the tangent attribute was never enabled, and the stored sign was read as [-1, 1]), 5 to 10% of the picture on normal mapped meshes. Probably upstream's too (not checked).
+- 100 characters: GL calls 1315 to 604, uploads 100 to 1, bytes 716,800 to 401,408. Timing: media jobs 2262 (web) and 2268 (native) pending.
+- Test: `gl_skinning/`. Traps 311 and 312.
+
+### 4.441 875: Compatibility blend shapes in one pass, only when a weight changed (December 2026) *(board task 875)*
+
+- Was: one transform feedback pass for each weighted shape, plus two, about 11 calls a pass; setting a weight to the value it had still redid it all.
+- A surface's shapes are one `RGBA32UI` texture; base, shapes and skeleton are one pass; an unchanged weight marks nothing.
+- Also fixed: with hundreds of active shapes the old passes lost normals and tangents (16% of pixels in the 400 shape test).
+- 4 meshes with 32 changing shapes: passes 132 to 4, GL calls 1419 to 26; still, 0. A mesh whose shapes do not fit `max_texture_size` squared now errors.
+- Timing: media jobs 2288 (web) and 2289 (native) pending. Test: `gl_blend_shapes/`.
+
+### 4.442 900: Rect batches keep the vertex array bound (December 2026) *(board task 900)*
+
+- The quad vertex arrays enable their instance attributes once; a batch only sets the pointers, and the vertex array stays bound to the last batch.
+- Calls a rect batch: WebGL 2 12 to 10, native 28 to 11. 1,000 sprites as a batch each: 12,068 to 10,054 calls a frame. Pictures identical.
+- Timing: media job 2272 pending. Test: `gl_rect_batches/run.sh`. Not built: instance data from a texture (measure its vertex fetches first).
+
+### 4.443 852: Compile only the programs a pass will bind (December 2026) *(board task 852)*
+
+- Was: the first bind of a material built every variant of its shader before the one asked for, and the engine's own shaders did the same at start.
+- A program is built when a pass first binds it. `web_shader_warmup` without a list: programs linked 212 to 135, never drawn with 77 to 0; source 20.3 to 13.5 MB. This also fixes the tier's old "1 program compiled on the spot" failure.
+- Shaders whose variants are all used together (canvas SDF, glow, cubemap filter, skeleton) now ask for each at its first bind, so a browser cannot compile them side by side (for cards 24 and 25).
+- Timing: media job 2278 pending. Test: `run_browser.mjs --expect-only-bound`.
+
+### 4.444 901: Canvas groups without a screen clear and two switches each (December 2026) *(board task 901)*
+
+- Was: every transparent group (CanvasGroup, HtmlView opacity and filters) cleared the whole back buffer and switched framebuffer twice. A region clear of the back buffer also cleared nothing (blending was on; nobody passed a region).
+- A group clears only its rectangle, and groups that do not overlap share one pass into the back buffer and one on the target, clip-only ones included. `GODOT_NO_CANVAS_GROUP_RUNS=1` draws each on its own.
+- 50 groups: framebuffer changes 102 to 4, screens cleared 51 to 1.68. HtmlView, 30 opacity boxes and 10 rounded clips: 62 to 4 and 31 to 1.32.
+- Timing: media job 2303 pending. Test: `gl_canvas_groups/run.sh`. Left unshared: §2.95; invalidation is task 834.
+
+### 4.445 832: A canvas pixel ceiling, and no DOM poll on resize (December 2026) *(board task 832)*
+
+- Was: a canvas following the window was CSS size times device pixel ratio (8.3 million pixels at ratio 3), its size was read from the DOM every frame and one resize allocated it twice.
+- Export options `html/canvas_max_pixel_ratio` and `html/canvas_max_pixels` (`-1` automatic, `0` none). Automatic is 2 and 2073600 on WebGL 2 and no limit on WebGPU. The size is looked at only after a resize, fullscreen, orientation, resolution or canvas attribute event.
+- Media job 2216 (GTX 1080, WebGL 2, 10 pairs): fill of 32 quads at ratio 3 27.9 to 12.6 ms (-70.0%, -81.9 to -50.3), at ratio 2 -43.8%; main thread CPU unclear. The card's clock was not steady.
+- A 1920x1200 fullscreen window is now drawn at 0.949 of its size (the budget is 1080p's). Found on the way: the `resizeOffscreenFramebuffer` crash of §4.433. Test: `web_canvas_size/run.sh`.
+
+### 4.446 848: MultiMesh and particle instance attributes set up once (December 2026) *(board task 848)*
+
+- One more vertex array per mesh surface and instance buffer, deleted with either (native GL hands a freed name to the next buffer).
+- About 11 calls fewer an instanced draw: 500 still MultiMeshes under two shadowed lights 41,591 to 10,889 GL calls a frame. Pictures identical.
+- Timing: media job 2310 pending. Test: `gl_instance_arrays/run.sh`. The motion vector path (XR only) is not covered; the 2D renderer still sets these up each draw.
+
+### 4.447 839: Shadows of different meshes drawn with `WEBGL_multi_draw` on the web (December 2026) *(board task 839)*
+
+- Static meshes drawing with the shared shadow material are copied into shared buffers (`storage/multi_draw_arena.*`), up to 200 draws a call. Indices stay in CPU memory until a surface first casts a shadow, and casters are held twice on the GPU (64 MiB a buffer, never shrunk).
+- 200 different meshes: draw calls 920 to 404, GL calls 3882 to 1824. Pictures identical.
+- Media job 2226 (GTX 1080, WebGL 2, 2000 meshes, 10 pairs, against §4.431): a copy of the mesh per instance, render CPU 24.72 to 6.09 ms (-75.3%, -75.7 to -74.9), frame -16.3% (-17.8 to -14.7), draw calls -58.3%; three shared meshes render CPU +3.9% (+0.8 to +7.1, worse, task 948; probably the run test on both neighbours of each element, not profiled); nothing merges, no difference.
+- After the merge: the block was uploaded once per sun split every frame in a different order; the last 16 uploads now keep their own buffers and a held batch is bound, not uploaded.
+- Test: `gl_multi_draw/run.sh` (9/9).
+
+### 4.448 835: A lost WebGL context reloads the page (December 2026) *(board task 835)*
+
+- Was: a blocking `alert()`, the game running on into a dead context and a black canvas after the restore.
+- The engine stops drawing, game logic goes on, a cancelable `godot-webgl-context-lost` event fires on `window`, then the `onWebGLContextLost(willReload)` hook; on restore the page reloads after 1 s, never twice in a minute. Nothing is recreated in place.
+- On threaded builds `preventDefault()` from GDScript comes too late, because the callback is deferred off the main thread.
+- Test: `web_context_lost/run.sh`. No cost per frame.
+
+### 4.449 837: A lighter start for the WebGL 2 fallback (December 2026) *(board task 837)*
+
+- Was: three throwaway WebGL contexts before the engine's (two never released), and a fallback export's `<name>.js` carried the WebGPU glue as well.
+- `Features.probeWebGL2()` is the only probe and releases its context; a fallback export's `<name>.js` is the `Engine` class with `<name>.webgpu.js` and `<name>.webgl.js` beside it; WebGL links without the WebGL 1 paths. WebGPU-only and WebGL-only layouts are unchanged.
+- Script before the first frame on a WebGL 2 fallback: 4,400,531 to 2,217,930 bytes (-50%). The fallback on WebGPU makes one more request.
+- Timing: media job 2338 pending. Test: `web_light_start/run.sh`. Left: make the probe's context the engine's (one to two days).
+
+### 4.450 904: Less CPU per canvas command in Compatibility (December 2026) *(board task 904)*
+
+- Canvas texture facts are looked up once a batch; lights are binned over 16 x 9 cells from 9 lights up (`CanvasLighting2D::LightGrid`); a material's block and textures are bound once a run of batches; unread particle quad and nine-patch buffers and a double delete at shutdown are gone.
+- In one frame: texture look-ups 451 to 32, material binds 12 to 2, map unit binds 60 to 13, lights tested 3,320 to 310. Pictures identical.
+- Timing: media job 2361 pending. Test: `gl_canvas_cpu`.
+
+### 4.451 902: 2D shadows redrawn only for what a light reaches and only on change (December 2026) *(board task 902)*
+
+- Was: every shadowed PointLight2D drew every occluder in the union of all light rectangles, four times, every frame.
+- A light skips occluders that cannot reach it, each atlas row remembers what it was drawn from, and the atlas has as many rows as lights in use.
+- 8 lights, 500 occluders: GL calls 48,923 to 73 still and 304 with one light moving; atlas 8 MiB to 256 KiB.
+- Pictures differ by 130 to 230 pixels of 230,400 at shadow edges (linear filtering of the atlas). A shader moving `SHADOW_VERTEX` outside the light's rectangle now reads unshadowed, as on Forward+ and Mobile.
+- Timing: media job 2377 pending. Test: `gl_shadows_2d/run.sh`.
+
+### 4.452 881: Texture read-back that does not stall the frame (December 2026) *(board task 881)*
+
+- Was: `get_image_async()` on WebGL 2 was a blocking `glReadPixels`, and with unchanged frames skipped its callback never ran while nothing changed (trap 313).
+- It reads into a pixel pack buffer, polls a fence once an iteration and completes in order, a frame or two later. Skipped iterations serve reads too. `get_image()` is unchanged.
+- A transparent viewport is read straight from its framebuffer; opaque (`RGB10_A2`) ones keep the draw, as reading 10-bit colour as bytes cuts the low bits.
+- Timing: media job 2389 pending; no large gain per call is expected, it helps when the GPU is behind. Test: `gl_readback/run_web.mjs`.
+
+### 4.453 853: No draw waits on a shader compile on web Compatibility (December 2026) *(board task 853)*
+
+- Was: the first draw that needed a program compiled it there and waited (118 draws after the first frame in the warm-up fixture with "compile while loading" off, 92 with it on).
+- With `KHR_parallel_shader_compile`, in a viewport drawn every frame (never the first frame): something not yet on screen is left out until its programs are done; something on screen uses a finished stand-in lit the same way (in practice without the new fog, or without the light that has just reached it). A shader set on a material starts the programs other materials used lately, and a held shadow caster marks its atlas entry dirty. `rendering/gl_compatibility/wait_for_shaders` (default off) puts the waiting back.
+- After the merge with multi-draw shadows (§4.447) the multi-draw program could be bound while still compiling, so casters are now drawn one by one until it is built (`f654234bff6`).
+- Draws that waited: 118 and 92 to 0. Untimed preliminary runs, not a result: worst frame 2.3 to 3.9 s down to about 1.1 s, first frame with the list on possibly slower.
+- Timing: media job 2375 pending. Tests: `web_shader_warmup --expect-no-wait` and, with `LATE_SHADER=1`, `--expect-compile-ahead`.
+
+### 4.454 874: Alpha hash, alpha antialiasing and the roughness limiter in Compatibility (December 2026) *(board task 874)*
+
+- Was: all three did nothing. Hashed materials drew solid and cast solid shadows.
+- The hash discard, alpha edge and limiter come from the RenderingDevice shaders; the limiter's two values take two padding words of the scene data block. Antialiased materials go to the transparent pass with alpha to coverage and depth writes. WebGL 2 has no alpha to one, so with MSAA they draw unblended (in a transparent viewport the edge keeps the material's alpha, and additive passes are still weighted by it).
+- The limiter is on by default, so glossy normal-mapped surfaces in existing projects sparkle less. The WebGL 2 hash stipple is pixel-identical to Forward+; desktop OpenGL differs in about 16% of a half-transparent quad's pixels (`sin()` rounding), coverage within 0.2%.
+- No new variants or specialisation constants.
+- Timing: media job 2422 pending. Test: `compat_material_settings/run.sh`.
+
+### 4.455 872: Fog aerial perspective restored, and less fog work per pixel in Compatibility (December 2026) *(board task 872)*
+
+- Was: `fog_aerial_perspective` did nothing on geometry; fog was worked out before lighting, packed and unpacked; a plain colour background with fog drew a full-screen sky pass for one colour.
+- Aerial perspective is back behind a per-view specialisation constant; fog is worked out where it is mixed in, added passes work out the amount only, and the plain background is cleared to the fogged colour unless sun scatter, white balance or a non-linear tone curve needs the pass. Height fog 28 + 5 to 6 + 5 ALU.
+- Media job 2297 (GTX 1080, 3840x2160 WebGL 2, 10 pairs, clocks not steady): frame 1.306 to 1.297 ms, -0.6% (-1.5 to +0.3); exponential +0.2%; depth fog +1.5% (+1.2 to +1.7); additive +1.5%, unclear; plain colour background 1.040 to 0.985 ms, **-5.4%** (-6.5 to -4.2); aerial perspective on 1.102 to 1.173 ms, +6.7% (+5.9 to +7.5), the cost of the restored feature. Look approved.
+- Test: `gl_fog/run.sh`.
+
+### 4.456 887: Sky radiance and reflection probes hold linear light in Compatibility (December 2026) *(board task 887)*
+
+- Was: both went through exposure, white balance and the tone curve, clamped to 1, and the scene shader applied exposure and the curve again. Under a bright sky, reflections and sky ambient came out dim and grey.
+- Both are linear now: `R11F_G11F_B10F` with `EXT_color_buffer_float`, `RGBA16F` with only half float (twice the memory: about 537 against 268 MB for the default probe atlas), otherwise `RGB10_A2` holding `sqrt(colour / 16)` (nothing above 16). Probe passes use an `OUTPUT_LINEAR` specialisation; the panorama bake returns linear light.
+- Worst patch against Forward+: up to 131 steps before, 8 to 34 after.
+- Timing: media job 2322 pending. Test: `gl_radiance/run.sh` (both fallbacks forced once, neither run on such a device).
+
+### 4.457 889: One roughness-to-mip mapping for sky and probes in Compatibility (December 2026) *(board task 889)*
+
+- Was: sky radiance was written for one mapping and read with another (right only at size 128), probes were read linearly, and `roughness_layers` did nothing.
+- `min(roughness_layers, mipmaps)` levels are filtered and every read is `sqrt(roughness) * (n - 1)`. Existing projects get blurrier probes, and blurrier sky reflections at radiance size 256 and up.
+- Blur against Forward+ (roughness 0.2 to 1): 33.0 and 34.7 before, 5.8 and 3.2 after.
+- Cost from counts: the same texture reads, a `sqrt` more for each probe; filtering per full sky update rises at small sizes (size 32: 21.5k to 86k fetches). Untimed. Test: `gl_roughness/run.sh`; `gl_radiance`'s rough sphere tolerance is now 27.
+
+### 4.458 871: Sky ambient light without a second cube map read in Compatibility (December 2026) *(board task 871)*
+
+- Was: every lit pixel read the radiance cube map twice, once for reflection and once for ambient light.
+- A nine vertex transform feedback pass reduces the sky to nine spherical harmonic coefficients after it is drawn, copied into the scene data block. Where the light is concentrated the directional bands are scaled down (to 0.86) to stop ringing.
+- Radiance reads per lit pixel 2 to 1. The sunny sky test went from 36 of 255 away from Forward+ to 29; a WebGL 2 export differs from before by at most 3.
+- Timing: media job 2419 pending. Test: `gl_sky_ambient/run.sh`.
+
+### 4.459 883: Texture updates written into the storage already there (December 2026) *(board task 883)*
+
+- Was: `texture_2d_update()` remade every mip level with `glTexImage2D` and reset filter, repeat and swizzle.
+- An update of the same shape uses `glTexSubImage2D` or its compressed form and leaves the sampling state alone. `glTexStorage2D` was not used: it changes allocation only, needs a fallback and would break code that re-specifies through `texture_get_native_handle()`.
+- A same-size RGBA8 update: 1 `texImage2D` and 16 `texParameter` calls to 1 `texSubImage2D`; with mips, 9 of each to 9. Pictures byte-identical.
+- Timing: media job 2432 pending. Test: `gl_texture_update/run.mjs`.
+
+### 4.460 870: SSAO on ambient light, at half resolution, in Compatibility (December 2026) *(board task 870)*
+
+- Was: SSAO ran in the post pass at full resolution and darkened the finished colour (direct light, emission, transparency and glow too), reading only intensity, radius and quality.
+- `effects/ssao.glsl` works from the depth pre-pass (forced while SSAO is on), at half resolution unless `half_size` is off, with a depth-aware blur; the opaque pass combines it with material AO as Forward+ does. Every `Environment` and project setting works, and SSAO no longer forces the post pass.
+- 3840x2160, Medium: one pass of 8.29 M texels at 13 depth fetches to 2.07 M occlusion texels, two 2.07 M blur passes and one fetch per opaque pixel.
+- Timing: media job 2282 pending. Test: `gl_ssao/run.sh`. Multiview SSAO not tested.
+
+### 4.461 879: Smaller particle and MultiMesh uploads in Compatibility (December 2026) *(board task 879)*
+
+- Particle steps upload the header plus the attractors and colliders in use (200 systems: 1,257,600 to 28,800 bytes a frame); on the web new particle and MultiMesh buffers are made without data (24 to 32 MB of zeros to 0 for 500 MultiMeshes); `multimesh_set_buffer()` packs straight into the cache, and a second upload is declared dynamic; a 312-byte unread table left `Mesh::Surface::Version`.
+- GPU memory is unchanged: one instance buffer without motion vectors needs card 877 (GEO-8) first, and a shared scratch array would make the getters read back.
+- Timing: media job 2449 pending. Test: `gl_instance_uploads/run.sh`.
+
+### 4.462 840: What the Compatibility renderer says about itself (December 2026) *(board task 840)*
+
+- GPU time on WebGL 2 through `EXT_disjoint_timer_query_webgl2` (Chrome desktop), for the profiler, viewport GPU time and dynamic resolution; with nothing measuring there is no query call. The `PIPELINE_COMPILATIONS_*` monitors count programs built from source. Debug draw gains PSSM splits and decal atlas (trap 314), and `--debug-canvas-item-redraw` works in debug builds (trap 315).
+- Tests: `gl_observability/run.sh` and `run_web.sh`.
+
+### 4.463 882: The texture pack the browser can sample, and HDR ASTC found (December 2026) *(board task 882)*
+
+- Was: the pack was chosen on S3TC and ETC/ASTC alone, HDR ASTC was never found in a browser, and the texture memory monitor counted decompressed textures at their compressed size.
+- The exporter writes each family's decompressed bytes (`texturePacks.bytes`) and the page takes the pack leaving the least to decompress (BC wins a tie); `getSupportedProfiles()` is asked for `hdr`; the monitor records what was uploaded.
+- Four 1024 textures: no BPTC 2 to 1 decompressed (16.1 to 14.7 MB), HDR ASTC phone 1 to 0 (14.7 to 3.8 MB, `load()` about 35 to 5 ms, single runs, indicative). Devices other than the RTX 4080 were SwiftShader with extensions hidden.
+- Timing: media job 2461 pending. Test: `gl_compressed_textures`.
+
+### 4.464 844: Each draw's object data in one call in Compatibility (December 2026) *(board task 844)*
+
+- Was: transform, mesh box, UV scale, flags and light lists each had a uniform call, and each draw with probes set about twenty more.
+- One `uvec4 object_data[]` array (`object_data_inc.glsl`) holds them, sent as far as used with one `glUniform4uiv()`; probes are sent only when they change. Light lists take a quarter of the uniform vectors. Uniform data per draw grows from 64 to 112 to 128 bytes.
+- 1,000 compressed meshes, 2 omni lights: uniform calls 6,996 to 2,000, all GL calls 11,091 to 6,095 (-45%). Pictures identical.
+- Media job 2343 (GTX 1080, 10 pairs, clocks steady): lit scene web render CPU 2.34 to 1.33 ms, **-42.9%** (-44.0 to -41.8), frame -2.2%; probe scene web CPU 4.95 to 1.36 ms, **-72.5%**, frame -3.1%; native CPU -16.6% and -29.6%. Control (no lights) web CPU +1.5% (+0.1 to +3.1), frame unclear.
+- Test: `gl_object_data/run.sh`.
+
+### 4.465 898: A warning for CompositorEffects, which Compatibility cannot run (December 2026) *(board task 898)*
+
+- Was: silent. No callback ran and `RenderingServer.get_rendering_device()` was `null`; on a WebGL 2 template a script calling it failed to parse.
+- One warning a process naming the `Camera3D` or `WorldEnvironment`, also when effects are added later, and the same as a configuration warning. No new API: an effect is RenderingDevice compute, so a GL callback would be a second API nothing uses. A compositor set straight through `RenderingServer` is not covered.
+- Tests: `compat_ignored_settings/run.sh`, `*[Camera3D]*`.
+
+### 4.466 843: The Compatibility depth pre-pass with one material, near to far (December 2026) *(board task 843)*
+
+- Was: every surface drew with its own material in the colour pass's order, the colour pass still sorted by depth layers, and the tile GPU vendor test never matched on the web.
+- Opaque surfaces whose depth the default material arrives at use its program; the pre-pass is drawn near to far, moving instanced runs whole; with a pre-pass the colour list sorts by state. Chrome and Safari read the unmasked renderer name; tile GPUs keep the pre-pass for SSAO, opaque stencil writes and screen depth reads with a `depth_prepass_alpha` surface in view.
+- 600 boxes, 48 materials: pre-pass program switches 46 to 1, material and texture binds to 0; colour pass program switches 96 to 10. One local run: heavy frame 1.98 to 1.31 ms (indicative).
+- Timing: media job 2592 pending. Test: `gl_depth_prepass/run.sh` (its transform check follows §4.464, `9a1b28874e9`).
 
 ## 5. References: retired docs
 

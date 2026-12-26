@@ -157,14 +157,9 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 		RSG::viewport->draw_viewports(p_swap_buffers);
 	}
 
-	if (!texture_readbacks.is_empty()) {
-		// After the viewports, so a readback requested during this frame sees what this frame drew.
-		GodotProfileZoneGrouped(_profile_zone, "texture_storage->texture_2d_get_async");
-		for (const TextureReadback &readback : texture_readbacks) {
-			RSG::texture_storage->texture_2d_get_async(readback.texture, readback.callback);
-		}
-		texture_readbacks.clear();
-	}
+	// After the viewports, so a readback requested during this frame sees what this frame drew.
+	GodotProfileZoneGrouped(_profile_zone, "texture_storage->texture_2d_get_async");
+	_process_texture_readbacks();
 
 	GodotProfileZoneGrouped(_profile_zone, "canvas_render->update");
 	RSG::canvas_render->update();
@@ -282,6 +277,15 @@ void RenderingServerDefault::_texture_2d_get_async(RID p_texture, const Callable
 	texture_readbacks.push_back({ p_texture, p_callback });
 }
 
+void RenderingServerDefault::_process_texture_readbacks() {
+	// Polled first: a read issued now cannot have finished.
+	RSG::texture_storage->texture_readbacks_poll();
+	for (const TextureReadback &readback : texture_readbacks) {
+		RSG::texture_storage->texture_2d_get_async(readback.texture, readback.callback);
+	}
+	texture_readbacks.clear();
+}
+
 void RenderingServerDefault::_run_post_draw_steps() {
 	while (frame_drawn_callbacks.front()) {
 		Callable c = frame_drawn_callbacks.front()->get();
@@ -304,7 +308,8 @@ double RenderingServerDefault::get_frame_setup_time_cpu() const {
 }
 
 bool RenderingServerDefault::has_changed() const {
-	return changes > 0;
+	// A read that is still to come back needs frames to be collected in (Compatibility on the web).
+	return changes > 0 || RSG::texture_storage->texture_readbacks_pending();
 }
 
 void RenderingServerDefault::_init() {
@@ -683,6 +688,8 @@ bool RenderingServerDefault::draw_if_changed(bool p_present, double p_frame_step
 
 void RenderingServerDefault::_advance_time(double p_frame_step) {
 	RSG::rasterizer->advance_time(p_frame_step);
+	// Nothing changed, so the render targets already hold what a read asks for: issue and collect without drawing.
+	_process_texture_readbacks();
 }
 
 void RenderingServerDefault::_push_draw(bool p_present, double frame_step) {

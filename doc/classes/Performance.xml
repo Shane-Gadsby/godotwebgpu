@@ -234,6 +234,7 @@
 		</constant>
 		<constant name="PIPELINE_COMPILATIONS_CANVAS" value="34" enum="Monitor">
 			Number of pipeline compilations that were triggered by the 2D canvas renderer.
+			[b]Note:[/b] With the Compatibility rendering method, the pipeline compilation monitors count shader programs, as described in [constant RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS].
 		</constant>
 		<constant name="PIPELINE_COMPILATIONS_MESH" value="35" enum="Monitor">
 			Number of pipeline compilations that were triggered by loading meshes. These compilations will show up as longer loading times the first time a user runs the game and the pipeline is required.
