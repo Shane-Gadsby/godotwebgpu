@@ -78,6 +78,7 @@
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "scene/main/scene_tree.h"
 #include "scene/theme/theme_db.h"
 
 #ifdef TOOLS_ENABLED
@@ -217,6 +218,9 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/gamepad_repeat_interval", PROPERTY_HINT_RANGE, "20,1000,1,suffix:ms"), 140.0f);
 	// UI sounds (view/html_view_sound.cpp): the bus every HtmlView plays them on ("UI" when the project has such a bus, else Master)
 	// and the HtmlSoundTheme that names them.
+	// Task 1004: a view with nothing to do leaves the process list. Off: every view is processed every frame, as before.
+	GLOBAL_DEF("html_ui/performance/idle_views_sleep", true);
+	SceneTree::add_idle_callback(&HtmlView::_sweep_sleepers);
 	GLOBAL_DEF("html_ui/audio/bus", "UI");
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/audio/sound_theme", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");

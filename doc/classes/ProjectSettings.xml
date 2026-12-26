@@ -1730,6 +1730,9 @@
 		<member name="html_ui/mods/sandbox/memory_limit_mb" type="int" setter="" getter="" default="64">
 			The memory, in MiB, the variables of a sandboxed mod's scripts may hold, and one call may build up, both estimated. Above it the mod is switched off or the call refused.
 		</member>
+		<member name="html_ui/performance/idle_views_sleep" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], an [HtmlView] with nothing changed and nothing timed for a few frames stops being processed. One check after each frame's processing looks at all of them and brings an update in the same frame as a change. Turn it off to process every view every frame, if a page is ever seen to stop updating (and please report it).
+		</member>
 		<member name="html_ui/scrollbars/style" type="int" setter="" getter="" default="0">
 			Whether scrollbars take room beside the content or float over it: [code]0[/code] is Overlay (a slim thumb and nothing else), [code]1[/code] Classic (a track and a thumb). A view's [member HtmlView.scrollbar_style] takes precedence.
 		</member>

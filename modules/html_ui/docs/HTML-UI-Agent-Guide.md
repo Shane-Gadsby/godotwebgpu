@@ -1060,6 +1060,9 @@ about 1 us a view a frame natively and 3.5 us on the web), so many small views a
 them to the views that need them: a focused element or a modal dialog, a running CSS or Lottie animation or a video, `bind_poll` (and, in a
 debug build, any binding, for the unnotified-change warning), text effects and typewriters, `<godot-input>` prompts, a virtual cursor or player focus, an HDR 2D
 viewport, and a screen reader.
+After 8 frames with nothing to do a view also leaves the process list (`is_processing_internal()` is false); one check after each
+frame's processing looks at all of them and runs the update of a changed one in the same frame, so there is nothing to call. The project
+setting `html_ui/performance/idle_views_sleep` (default on) turns it off.
 
 ### Known cliffs (not fixed yet)
 
