@@ -294,10 +294,11 @@ void CameraFinish::process(Ref<RenderSceneBuffersRD> p_render_buffers, const Set
 	// The effects in order. A separable one is drawn as a horizontal pass into an intermediate and a vertical pass: taps
 	// per side as cf_taps() in camera_finish_inc.glsl, and the square kernel where that is one.
 	auto taps = [](float p_sigma) { return CLAMP(int(Math::ceil(2.0f * p_sigma)), 1, 4); };
+	const bool separable_noise_reduction = taps(MAX(camera.nr_spatial_sigma_px, 0.1f)) > 1;
 	const bool separable_sharpening = taps(MAX(camera.sharpen_sigma_px, 0.1f)) > 1;
 	LocalVector<Mode> passes;
 	if (camera.noise_reduction) {
-		passes.push_back(MODE_NOISE_REDUCTION);
+		passes.push_back(separable_noise_reduction ? MODE_NOISE_REDUCTION_V : MODE_NOISE_REDUCTION);
 	}
 	if (camera.sharpening) {
 		passes.push_back(separable_sharpening ? MODE_SHARPEN_V : MODE_SHARPEN);
@@ -382,7 +383,9 @@ void CameraFinish::process(Ref<RenderSceneBuffersRD> p_render_buffers, const Set
 
 	for (uint32_t i = 0; i < passes.size(); i++) {
 		const bool last = i == passes.size() - 1;
-		const RID dest_texture = current == scratch[0] ? scratch[1] : scratch[0];
+		// Two passes over the render target itself (more effects follow) need both scratch textures.
+		const RID noise_h = current == scratch[0] ? scratch[1] : scratch[0];
+		const RID dest_texture = passes[i] == MODE_NOISE_REDUCTION_V && current == rt_texture ? scratch[1] : noise_h;
 		RID dest_framebuffer = last ? rt_framebuffer : FramebufferCacheRD::get_singleton()->get_cache(dest_texture);
 		push_constant.mode = passes[i];
 
@@ -455,6 +458,11 @@ void CameraFinish::process(Ref<RenderSceneBuffersRD> p_render_buffers, const Set
 			_draw(current, RID(), FramebufferCacheRD::get_singleton()->get_cache(sharpen_blur), histogram_dest, push_constant);
 			push_constant.mode = passes[i];
 			pass_h = sharpen_blur;
+		} else if (passes[i] == MODE_NOISE_REDUCTION_V) {
+			push_constant.mode = MODE_NOISE_REDUCTION_H;
+			_draw(current, RID(), FramebufferCacheRD::get_singleton()->get_cache(noise_h), histogram_dest, push_constant);
+			push_constant.mode = passes[i];
+			pass_h = noise_h;
 		}
 		_draw(current, pass_h, dest_framebuffer, histogram_dest, push_constant);
 		current = dest_texture;

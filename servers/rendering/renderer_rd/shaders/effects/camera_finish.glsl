@@ -21,6 +21,8 @@ void main() {
 #define MODE_OVERLAY 2
 #define MODE_SHARPEN_H 3
 #define MODE_SHARPEN_V 4
+#define MODE_NOISE_REDUCTION_H 5
+#define MODE_NOISE_REDUCTION_V 6
 
 #define FLAG_LINEAR_INPUT (1 << 0)
 #define FLAG_NR_CHROMA_ONLY (1 << 1)
@@ -122,6 +124,47 @@ vec3 cf_sharpen_v(vec3 p_center, vec2 p_pos, float p_amount, float p_sigma, floa
 	return p_center + vec3(sharpened - y);
 }
 
+// A bilateral filter does not separate exactly. The second pass filters the first pass's result and measures its range
+// differences against the unfiltered center, with a narrower range sigma to make up for the values it sees being less
+// noisy than the square kernel's. CF_NR_V_RANGE is the factor that came closest to the square kernel (task 897).
+#define CF_NR_V_RANGE 0.8
+// pass_h holds Y'CbCr with the chroma moved into [0, 1], so an unsigned target keeps it.
+const vec3 CF_CHROMA_BIAS = vec3(0.0, 0.5, 0.5);
+
+// p_first: the horizontal pass over the image; otherwise the vertical one over pass_h.
+vec3 cf_bilateral_1d(vec3 p_center, vec2 p_pos, vec2 p_axis, float p_spatial_sigma, float p_range_sigma, bool p_chroma_only, bool p_first) {
+	int taps = cf_taps(p_spatial_sigma);
+	float step_px = 2.0 * p_spatial_sigma / float(taps);
+	float inv_2ss = 1.0 / (2.0 * p_spatial_sigma * p_spatial_sigma);
+	float inv_2rl = 1.0 / (2.0 * p_range_sigma * p_range_sigma);
+	float inv_2rc = inv_2rl * 0.25; // Chroma range sigma is twice the luma's.
+
+	float luma_sum = 0.0;
+	float luma_weight = 0.0;
+	vec2 chroma_sum = vec2(0.0);
+	float chroma_weight = 0.0;
+	for (int i = -taps; i <= taps; i++) {
+		float offset = float(i) * step_px;
+		vec3 tap;
+		if (!p_first) {
+			tap = textureLod(pass_h, (p_pos + p_axis * offset) * CF_PIXEL_SIZE, 0.0).rgb - CF_CHROMA_BIAS;
+		} else if (i == 0) {
+			tap = p_center; // Already fetched.
+		} else {
+			tap = cf_rgb_to_ycc(cf_fetch(p_pos + p_axis * offset));
+		}
+		vec3 d = tap - p_center;
+		float ws = exp(-offset * offset * inv_2ss);
+		float wl = ws * exp(-d.x * d.x * inv_2rl);
+		float wc = ws * exp(-dot(d, d) * inv_2rc);
+		luma_sum += tap.x * wl;
+		luma_weight += wl;
+		chroma_sum += tap.yz * wc;
+		chroma_weight += wc;
+	}
+	return vec3(p_chroma_only ? p_center.x : luma_sum / luma_weight, chroma_sum / chroma_weight);
+}
+
 void main() {
 	vec2 pos = gl_FragCoord.xy;
 	vec4 source = textureLod(source_color, pos * params.pixel_size, 0.0);
@@ -143,6 +186,18 @@ void main() {
 	}
 	if (params.mode == MODE_SHARPEN_V) {
 		vec3 c = cf_sharpen_v(cf_to_display(source.rgb), pos, params.sharpen_amount, params.sharpen_sigma, params.sharpen_halo);
+		frag_color = vec4(cf_from_display(c), source.a);
+		return;
+	}
+
+	if (params.mode == MODE_NOISE_REDUCTION_H) {
+		vec3 center = cf_rgb_to_ycc(cf_to_display(source.rgb));
+		frag_color = vec4(cf_bilateral_1d(center, pos, vec2(1.0, 0.0), params.nr_spatial_sigma, params.nr_range_sigma, bool(params.flags & FLAG_NR_CHROMA_ONLY), true) + CF_CHROMA_BIAS, 1.0);
+		return;
+	}
+	if (params.mode == MODE_NOISE_REDUCTION_V) {
+		vec3 center = cf_rgb_to_ycc(cf_to_display(source.rgb));
+		vec3 c = cf_ycc_to_rgb(cf_bilateral_1d(center, pos, vec2(0.0, 1.0), params.nr_spatial_sigma, params.nr_range_sigma * CF_NR_V_RANGE, bool(params.flags & FLAG_NR_CHROMA_ONLY), false));
 		frag_color = vec4(cf_from_display(c), source.a);
 		return;
 	}

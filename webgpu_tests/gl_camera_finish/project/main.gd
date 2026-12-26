@@ -1,6 +1,6 @@
-## Draws one noisy scene with sharpening and noise reduction at several sizes into a 1920x1080 viewport. In the
-## Compatibility renderer it then compares a crop of each with the square kernels of camera_finish_inc.glsl worked out
-## here from the picture without them: the sharpening has to match, the two-pass noise reduction to come close.
+## Draws one noisy scene with sharpening and noise reduction at several sizes into a 1920x1080 viewport, then compares a
+## crop of each with the kernels worked out here from the picture without them: the sharpening has to match the square
+## kernel of camera_finish_inc.glsl, the two-pass noise reduction to come close to it and to match its own two passes.
 extends Node
 
 const SIZE := Vector2i(1920, 1080)
@@ -189,9 +189,63 @@ static func _rgb(p_ycc: Vector3) -> Vector3:
 	return Vector3(r, (p_ycc.x - 0.2126 * r - 0.0722 * b) / 0.7152, b)
 
 
+# The two passes noise reduction is drawn as, the first one rounded to the 8 bits its target keeps.
+var _first_pass := {}
+
+
+func _reduced_two_pass(p_x: float, p_y: float, p_strength: float, p_chroma_only: bool) -> Vector3:
+	var center := _ycc(_fetch(p_x, p_y))
+	var sigma := 1.0 + 0.5 * p_strength
+	var taps := _taps(sigma)
+	var step := 2.0 * sigma / taps
+	var values: Array[Vector3] = []
+	for i in range(-taps, taps + 1):
+		# The pass reads between two rows of the first one.
+		var y := p_y + i * step - 0.5
+		var y0 := floori(y)
+		values.append(_horizontal(p_x, y0 + 0.5, p_strength, p_chroma_only).lerp(_horizontal(p_x, y0 + 1.5, p_strength, p_chroma_only), y - y0))
+	return _rgb(_bilateral(center, values, step, sigma, 0.04 * p_strength * 0.8, p_chroma_only))
+
+
+func _horizontal(p_x: float, p_y: float, p_strength: float, p_chroma_only: bool) -> Vector3:
+	var key := Vector4(p_x, p_y, p_strength, float(p_chroma_only))
+	if not _first_pass.has(key):
+		var sigma := 1.0 + 0.5 * p_strength
+		var taps := _taps(sigma)
+		var step := 2.0 * sigma / taps
+		var values: Array[Vector3] = []
+		for i in range(-taps, taps + 1):
+			values.append(_ycc(_fetch(p_x + i * step, p_y)))
+		var out := _bilateral(values[taps], values, step, sigma, 0.04 * p_strength, p_chroma_only)
+		var bias := Vector3(0.0, 0.5, 0.5)
+		_first_pass[key] = ((out + bias).clamp(Vector3.ZERO, Vector3.ONE) * 255.0).round() / 255.0 - bias
+	return _first_pass[key]
+
+
+static func _bilateral(p_center: Vector3, p_taps: Array[Vector3], p_step: float, p_sigma: float, p_range_sigma: float, p_chroma_only: bool) -> Vector3:
+	var luma := 0.0
+	var luma_weight := 0.0
+	var chroma := Vector2.ZERO
+	var chroma_weight := 0.0
+	var reach := p_taps.size() / 2
+	for i in p_taps.size():
+		var offset := (i - reach) * p_step
+		var d := p_taps[i] - p_center
+		var ws := exp(-offset * offset / (2.0 * p_sigma * p_sigma))
+		var wl := ws * exp(-d.x * d.x / (2.0 * p_range_sigma * p_range_sigma))
+		var wc := ws * exp(-d.length_squared() / (8.0 * p_range_sigma * p_range_sigma))
+		luma += p_taps[i].x * wl
+		luma_weight += wl
+		chroma += Vector2(p_taps[i].y, p_taps[i].z) * wc
+		chroma_weight += wc
+	chroma /= chroma_weight
+	return Vector3(p_center.x if p_chroma_only else luma / luma_weight, chroma.x, chroma.y)
+
+
 # cf_sharpen() and cf_noise_reduction() on the crop of an image.
 func _oracle(p_input: Image, p_kernel: Callable) -> Image:
 	_data = p_input.get_data()
+	_first_pass.clear()
 	var result := p_input.duplicate() as Image
 	for y in range(CROP.position.y, CROP.end.y):
 		for x in range(CROP.position.x, CROP.end.x):
@@ -254,7 +308,7 @@ func _reduced(p_x: float, p_y: float, p_strength: float, p_chroma_only: bool) ->
 func _against(p_name: String, p_input: String, p_kernel: Callable, p_mean: float, p_largest: int) -> void:
 	var expected := _oracle(_images[p_input], p_kernel)
 	var value := _difference(_images[p_name], expected, CROP)
-	_expect(value.x <= p_mean and value.y <= p_largest, "%s is the square kernel of %s" % [p_name, p_input], value)
+	_expect(value.x <= p_mean and value.y <= p_largest, "%s is %s of %s" % [p_name, "the two passes" if p_kernel.get_method() == &"_reduced_two_pass" else "the square kernel", p_input], value)
 
 
 func _check() -> void:
@@ -267,6 +321,9 @@ func _check() -> void:
 	_against("nr_s1", "off", _reduced.bind(1.0, false), 0.8, 10)
 	_against("nr_s4", "off", _reduced.bind(4.0, false), 1.2, 14)
 	_against("nr_chroma", "off", _reduced.bind(2.0, true), 0.8, 10)
+	_against("nr_s1", "off", _reduced_two_pass.bind(1.0, false), 0.5, 2)
+	_against("nr_s4", "off", _reduced_two_pass.bind(4.0, false), 0.5, 2)
+	_against("nr_chroma", "off", _reduced_two_pass.bind(2.0, true), 0.5, 2)
 	# Chained: the sharpening of the picture noise reduction made.
 	_against("both", "nr_s1", _sharpened.bind(1.0), 0.35, 2)
 	var clean := _difference(_images["clean"], _images["both"], whole)
