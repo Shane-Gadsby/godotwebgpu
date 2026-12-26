@@ -81,6 +81,12 @@ public:
 	void unshare();
 	// The parsed sheet. The reference stays valid until the source changes (the engine is told through `changed`).
 	const HtmlUI::CssStyleSheetData &get_data() const;
+	// What get_data() lives in. A list of a view's sheets holds it (StyleSheetEntry::owner) rather than the resource: a file
+	// that is dropped and loaded again must be read again, not found in the resource cache.
+	Ref<RefCounted> get_data_owner() const {
+		get_data();
+		return parsed;
+	}
 	PackedStringArray get_errors() const;
 
 	Ref<RefCounted> get_theme_cache() const { return theme_cache; }

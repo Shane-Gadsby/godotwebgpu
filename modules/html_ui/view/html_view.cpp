@@ -541,6 +541,7 @@ void HtmlView::_rebuild_sheet_entries() {
 		// The user agent rules of a running view transition's pseudo-elements: below every author rule that styles them.
 		StyleSheetEntry e;
 		e.sheet = &transition_sheet->get_data();
+		e.owner = transition_sheet->get_data_owner();
 		e.origin = ORIGIN_USER_AGENT;
 		e.order = order++;
 		sheet_entries.push_back(e);

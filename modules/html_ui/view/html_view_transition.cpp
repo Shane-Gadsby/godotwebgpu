@@ -594,6 +594,7 @@ void ViewTransitions::_install_sheet(HtmlView &p_view) {
 		}
 		StyleSheetEntry e;
 		e.sheet = &sheet->get_data();
+		e.owner = sheet->get_data_owner();
 		e.origin = ORIGIN_USER_AGENT;
 		for (const StyleSheetEntry &o : p_view.sheet_entries) {
 			e.order = MAX(e.order, o.order + 1);

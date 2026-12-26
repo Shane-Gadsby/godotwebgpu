@@ -33,6 +33,7 @@
 #include "computed_style.h"
 
 #include "core/math/vector2.h"
+#include "core/object/ref_counted.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/pair.h"
@@ -81,7 +82,10 @@ struct MediaEnvironment {
 };
 
 struct StyleSheetEntry {
-	const CssStyleSheetData *sheet = nullptr; // Not owned. Must outlive the engine's use of it.
+	const CssStyleSheetData *sheet = nullptr; // Not owned: `owner`, or the caller, keeps it for as long as this entry is.
+	// What `sheet` lives in (CssStyleSheet::get_data_owner()). A view that drops a sheet reads its list again before the list is made
+	// anew (HtmlView.get_theme_variants(), the engine's check for edited sheets), so the list holds the parse until then.
+	Ref<RefCounted> owner;
 	CascadeOrigin origin = ORIGIN_AUTHOR;
 	int order = 0; // Document order among sheets of the same origin.
 	// A sheet pulled in by `@import url(...) layer(name)`: all its rules sit in that layer (dotted name, "" with in_layer: an anonymous
