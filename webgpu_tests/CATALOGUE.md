@@ -828,6 +828,11 @@ webgpu_tests/gl_shadows_2d/run.sh <webgl template zip> <work dir> [editor]
 # target formats, engine texture units, scene.glsl or canvas.glsl samplers, or particle collision:
 webgpu_tests/gl_limits/run.sh <webgl template zip> <work dir> [editor]
 
+# More than 15 lights on a 2D item in the Compatibility renderer (rendering/2d/lighting/tiled_lights, task 918): 16, 32 and
+# 64 lights against Forward+, 12 lights the same with the setting on as off, and with a WebGL 2 template the same pictures
+# in real-GPU Chrome and no extra draw (~3 min). After a change to the GLES3 canvas light loop or CanvasLighting2D's tile lists:
+webgpu_tests/gl_tiled_lights/run.sh <work dir> [editor binary] [webgl template zip]
+
 # A contact-hardening 2D light compiles its shadow code only into the programs of what it shadows (task 905): counts the canvas
 # programs compiled on OpenGL 3. It also checks that the setting rendering/gl_compatibility/fixed_2d_contact_shadow_edge (task
 # 1003) compiles no contact code and draws as a PCF13 light does. After a change to GLES3 canvas batching or specializations:
