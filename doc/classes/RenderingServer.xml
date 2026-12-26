@@ -2912,7 +2912,7 @@
 		<method name="is_dof_blur_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] if the renderer in use draws depth of field ([CameraAttributes]): Forward+ or Mobile. When it returns [code]false[/code] (Compatibility), the depth of field settings do nothing.
+				Returns [code]true[/code] if the renderer in use draws depth of field ([CameraAttributes]): Forward+, Mobile or Compatibility. When it returns [code]false[/code] (a headless or dummy renderer), the depth of field settings do nothing.
 			</description>
 		</method>
 		<method name="is_fsr3_frame_generation_supported" qualifiers="const">

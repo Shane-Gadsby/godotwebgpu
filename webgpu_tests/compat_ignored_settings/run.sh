@@ -48,7 +48,7 @@ for text in "Debanding has no effect" "Screen-space AA is only available" "FSR s
 	cat "$work/set.log" "$work/defaults.log" | grep -q "$text" && { echo "FAIL: '$text' printed"; fail=1; }
 done
 for log in set defaults; do
-	grep -q "^dof false ssr false$" "$work/$log.log" || { echo "FAIL: $log: is_dof_blur_supported()/is_ssr_supported() not false"; fail=1; }
+	grep -q "^dof true ssr false$" "$work/$log.log" || { echo "FAIL: $log: is_dof_blur_supported() (true) or is_ssr_supported() (false) is wrong"; fail=1; }
 done
-[ $fail = 0 ] && echo "OK: ignored settings warn once, defaults are quiet, the support queries answer false"
+[ $fail = 0 ] && echo "OK: ignored settings warn once, defaults are quiet, the support queries answer"
 exit $fail

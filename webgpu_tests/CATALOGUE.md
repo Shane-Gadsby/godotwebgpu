@@ -108,6 +108,11 @@ webgpu_tests/rd_async_readback/run.sh --web
 # with the editor built:
 webgpu_tests/compat_ignored_settings/run.sh
 
+# Depth of field (CameraAttributes) in the Compatibility renderer against Forward+ (board task 914): near and far, each
+# bokeh shape and quality, the physical camera and its aperture, MSAA, 3D scaling, orthogonal, a transparent viewport, and
+# no buffers with it off. Native GL and Vulkan on a hidden display, ~1 min with the editor built:
+webgpu_tests/gl_dof/run.sh
+
 # FXAA and debanding in the Compatibility renderer against Forward+ (board task 895): edges, the levels of a dark
 # gradient, and every post pass combination. Native GL and Vulkan on a hidden display, ~1 min with the editor built;
 # count.mjs counts passes and fetches in a WebGL 2 export.

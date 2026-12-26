@@ -38,6 +38,7 @@
 #include "core/templates/self_list.h"
 #include "drivers/gles3/effects/camera_finish.h"
 #include "drivers/gles3/effects/cubemap_filter.h"
+#include "drivers/gles3/effects/depth_of_field.h"
 #include "drivers/gles3/effects/light_shafts.h"
 #include "drivers/gles3/effects/ssao.h"
 #include "drivers/gles3/storage/light_storage.h"
@@ -113,6 +114,7 @@ enum SkyUniformLocation {
 struct RenderDataGLES3 {
 	Ref<RenderSceneBuffersGLES3> render_buffers;
 	bool transparent_bg = false;
+	bool use_dof = false;
 	Rect2i render_region;
 
 	Transform3D cam_transform;
@@ -1031,6 +1033,8 @@ protected:
 	double time;
 	double time_step = 0;
 
+	GLES3::DepthOfField *depth_of_field = nullptr; // Made on first use.
+	void _render_dof(const RenderDataGLES3 *p_render_data, GLuint p_color, GLuint p_depth, uint32_t p_view);
 	GLES3::CameraFinish *camera_finish = nullptr; // CameraAttributes NR/sharpening, Camera3D monitoring overlays.
 	GLES3::LightShafts *light_shafts = nullptr; // Environment.light_shafts_*; created on first use.
 	GLES3::SSAO *ssao = nullptr; // Environment.ssao_*; created on first use.

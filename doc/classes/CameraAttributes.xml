@@ -21,7 +21,6 @@
 		<member name="aperture_enabled" type="bool" setter="set_aperture_enabled" getter="is_aperture_enabled" default="false">
 			If [code]true[/code], depth of field draws its bokeh in the shape of this camera's aperture ([member aperture_blade_count], [member aperture_blade_curvature], [member aperture_rotation]) instead of [member ProjectSettings.rendering/camera/depth_of_field/depth_of_field_bokeh_shape]. Defocused points then show the polygon a real lens's diaphragm makes. The aperture is drawn with the circular bokeh's gather, whatever the project's shape, so its cost follows [member ProjectSettings.rendering/camera/depth_of_field/depth_of_field_bokeh_quality] as the circle's does. With [member CameraAttributesPhysical.dof_physical_blur_size] its reach is the circle's too: at most 3% of the image's height.
 			The blade count and rotation also shape [member starburst_enabled]'s spikes, whether or not this is on.
-			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility has no depth of field.
 		</member>
 		<member name="aperture_rotation" type="float" setter="set_aperture_rotation" getter="get_aperture_rotation" default="0.0">
 			Rotation of the aperture polygon in degrees, counterclockwise on screen. At [code]0.0[/code] a corner points right.
@@ -60,7 +59,6 @@
 		</member>
 		<member name="cats_eye_enabled" type="bool" setter="set_cats_eye_enabled" getter="is_cats_eye_enabled" default="false">
 			If [code]true[/code], bokeh toward the frame's edges is clipped by the lens barrel into the "cat's eye" (lemon) shape fast lenses give wide open: the overlap of the aperture with the barrel's opening, elongated along the circle around the frame's center. With [CameraAttributesPhysical] it follows the lens: it is strongest at [member CameraAttributesPhysical.lens_max_aperture] and gone two stops down, the same optical vignetting [member vignetting_enabled] darkens the corners with. With [CameraAttributesPractical] it is drawn as a lens wide open.
-			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility has no depth of field.
 		</member>
 		<member name="cats_eye_strength" type="float" setter="set_cats_eye_strength" getter="get_cats_eye_strength" default="1.0">
 			Scales how far the barrel's opening is offset at a given position: [code]1.0[/code] is the physical model, [code]2.0[/code] the most it allows.
@@ -160,7 +158,7 @@
 		<member name="longitudinal_chromatic_aberration_enabled" type="bool" setter="set_longitudinal_chromatic_aberration_enabled" getter="is_longitudinal_chromatic_aberration_enabled" default="false">
 			If [code]true[/code], out-of-focus parts of the image get the colored fringes of longitudinal (axial) chromatic aberration, the "bokeh fringing" of fast lenses: the lens focuses red and blue slightly behind green, so edges behind the plane of focus get a green fringe and edges in front of it a magenta (purple) one. It is drawn by the depth of field, so it only shows where depth of field blurs the image.
 			With [CameraAttributesPhysical], the fringe follows the lens: red and blue focus 1/2200 of the focal length behind green (the secondary spectrum of an ordinary achromat), so the fringe narrows as the aperture closes and grows with the focus distance relative to the focal length. With [CameraAttributesPractical], which has no lens, red and blue blur 2.7% more than green in front of the focus and 2.7% less behind it, keeping the in-focus band sharp.
-			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility has no depth of field. In Mobile, the full-resolution and blurred images are blended with one amount for all three channels, so with [CameraAttributesPhysical] the in-focus area is blended slightly toward the half-resolution blur. Lateral chromatic aberration, which does not depend on focus, is [member chromatic_aberration_enabled].
+			[b]Note:[/b] In Mobile, the full-resolution and blurred images are blended with one amount for all three channels, so with [CameraAttributesPhysical] the in-focus area is blended slightly toward the half-resolution blur. Lateral chromatic aberration, which does not depend on focus, is [member chromatic_aberration_enabled].
 		</member>
 		<member name="longitudinal_chromatic_aberration_strength" type="float" setter="set_longitudinal_chromatic_aberration_strength" getter="get_longitudinal_chromatic_aberration_strength" default="1.0">
 			Multiplies the longitudinal chromatic aberration. [code]1.0[/code] is the paraxial secondary spectrum of an ordinary achromat, a fringe a few percent of the blur's size. Fast lenses wide open often show several times that (spherochromatism), so values from [code]3.0[/code] to [code]10.0[/code] give the strong fringing of fast primes; apochromatic lenses are below [code]1.0[/code].
