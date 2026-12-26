@@ -444,6 +444,9 @@ vec2 pair_tap(int j, float inv2) {
 //
 // Level 0 is the picture itself, for a blur the first level overshoots.
 vec4 gauss(vec2 uv0, vec2 suv0, vec2 px, vec2 p, float s, int first, int count, mat2 to_uv, mat2 to_px, vec2 rect_px, float k) {
+	// k comes from derivatives and is 1 only to within a few parts in 10^7: without this a blur of exactly 8 or 12 px took one level in
+	// some columns and another in the next, in stripes. Just below a step, so such a blur reads the finer level.
+	s = round(s * 64.0) / 64.0 - 1.0 / 128.0;
 	if (s < 0.25) {
 		return grade(textureLod(screen_texture, spos(uv0, suv0, px, p, to_uv, to_px), 0.0), first, count) * clip_cov((uv0 + to_uv * p) * rect_px, k);
 	}
