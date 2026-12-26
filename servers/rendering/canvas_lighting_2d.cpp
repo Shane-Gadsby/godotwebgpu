@@ -152,6 +152,33 @@ uint32_t LightGrid::gather(const Rect2 &p_rect, const RendererCanvasRender::Ligh
 	return found;
 }
 
+static _FORCE_INLINE_ bool _light_reaches(const RendererCanvasRender::Item *p_item, const RendererCanvasRender::Light *p_light) {
+	return p_light->render_index_cache >= 0 && p_item->light_mask & p_light->item_mask && p_item->z_final >= p_light->z_min && p_item->z_final <= p_light->z_max && p_item->global_rect_cache.intersects(p_light->rect_cache);
+}
+
+bool item_has_light(const RendererCanvasRender::Item *p_item, const RendererCanvasRender::Light *p_lights, LightGrid *p_grid) {
+	if (p_grid && p_grid->is_active()) {
+		const RendererCanvasRender::Light *near[LightGrid::MAX_LIGHTS];
+		const uint32_t near_count = p_grid->gather(p_item->global_rect_cache, near);
+		for (uint32_t i = 0; i < near_count; i++) {
+			p_grid->tests++;
+			if (_light_reaches(p_item, near[i])) {
+				return true;
+			}
+		}
+		return false;
+	}
+	for (const RendererCanvasRender::Light *light = p_lights; light; light = light->next_ptr) {
+		if (p_grid) {
+			p_grid->tests++;
+		}
+		if (_light_reaches(p_item, light)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 uint32_t select_item_lights(const RendererCanvasRender::Item *p_item, RendererCanvasRender::Light *p_lights, LightSelection p_selection, uint32_t p_max_lights, uint8_t *r_render_index, uint16_t &r_shadow_mask, uint32_t &r_candidates, LightGrid *p_grid) {
 	typedef RendererCanvasRender::Light Light;
 	const uint32_t max_lights = MIN(p_max_lights, uint32_t(MAX_ITEM_LIGHTS));
@@ -178,7 +205,7 @@ uint32_t select_item_lights(const RendererCanvasRender::Item *p_item, RendererCa
 	}
 
 	const auto test = [&](const Light *p_light) {
-		if (p_light->render_index_cache >= 0 && p_item->light_mask & p_light->item_mask && p_item->z_final >= p_light->z_min && p_item->z_final <= p_light->z_max && p_item->global_rect_cache.intersects(p_light->rect_cache)) {
+		if (_light_reaches(p_item, p_light)) {
 			candidates_total++;
 			if (candidate_count < MAX_CANDIDATES) {
 				candidates[candidate_count++] = p_light;

@@ -648,6 +648,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		RID tiled_lights_buffer; // the screen tile light lists (tiled lights, task 546), grown when a larger render needs it
 		uint32_t tiled_lights_buffer_words = 0;
 		CanvasLighting2D::TileLists tiled_lists;
+		CanvasLighting2D::LightGrid light_grid; // the render's positional lights by where they are, built with the light buffer (task 949)
 		RID canvas_state_buffer;
 		RID shadow_sampler;
 		RID shadow_texture;
@@ -676,6 +677,8 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	LocalVector<Vector2i> items_shift; // parallel to items[]: for a run's items, the shift of their group; all zero outside a _render_batch_items() call
 	bool items_shifted = false;
 	uint32_t record_group_shift = 0; // for _record_item_commands(): the shift of the item it records, packed (lights[0] of its instances)
+	int light_stats_printed = 0;
+	String last_light_stats;
 	CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
 	bool lighting_tiled_item_checks = false; // with lighting_tiled_lights: the shader must check each light against the item's light mask and z (task 588)
 	bool lighting_tiled_lights = false; // this canvas_render_items() reads its lights from the screen tile lists (task 546)
