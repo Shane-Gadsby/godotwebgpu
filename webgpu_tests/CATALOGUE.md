@@ -60,6 +60,10 @@ OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_sh
 # only; the second needs the fixture's late shader:
 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off,on --runs 1 --expect-no-wait
 LATE_SHADER=1 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off --runs 1 --expect-compile-ahead
+# Turning ambient occlusion off while the game runs does not wait either (task 954). SSAO=1 turns it off with the last
+# stage's fog; SSAO=pixels turns only it off and compares that frame, drawn with the stand-in program, with a later one:
+SSAO=1 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off,on --runs 1 --expect-no-wait
+SSAO=pixels OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off,on --runs 1 --expect-no-wait --expect-same-pixels
 
 # Shadow defaults of the Compatibility renderer on the web (board task 863): exports a shadowed scene with a WebGL 2
 # template (defaults, hand-set values, .web overrides) and reads atlas sizes and the PCF filter from the page's GL calls.
