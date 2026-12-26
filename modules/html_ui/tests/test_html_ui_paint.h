@@ -772,7 +772,8 @@ TEST_CASE("[HtmlUI][Paint] a run follows its element from the simple shader to t
 // A rounded overflow clip whose content stays out of its corners is a scissor, not a clip-mode canvas group (task 203).
 static int square_clips_of(const String &p_html) {
 	HtmlView *view = make_digest_view(p_html);
-	const int n = view->get_painter().get_stats().square_clips;
+	// One that also cuts nothing on any side is left out altogether (task 1011), so it is counted there.
+	const int n = view->get_painter().get_stats().square_clips + int(view->get_paint_stats()["idle_scissor_clips"]);
 	String error;
 	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
 	memdelete(view);
@@ -788,7 +789,7 @@ TEST_CASE("[HtmlUI][Paint] a rounded clip is a scissor when its content stays ou
 	CHECK(square_clips_of("<div style='" + clip + "'><span style='margin-left:12px;text-shadow:1px 1px #000'>text</span></div>") == 0); // a shadow is unbounded
 	CHECK(square_clips_of("<div style='" + clip + "'><div style='margin-left:12px;width:40px;height:24px;opacity:.5;background:#246'></div></div>") == 0); // a layer
 	CHECK(square_clips_of("<div style='" + clip + "'><div style='margin-left:6px;width:40px;height:24px;box-shadow:0 0 8px #000'></div></div>") == 0); // a shadow spreads
-	CHECK(square_clips_of("<div style='width:120px;height:24px;overflow:hidden'><span>text</span></div>") == 0); // no corner: a scissor already, not counted
+	CHECK(square_clips_of("<div style='width:120px;height:24px;overflow:hidden'><span style='text-shadow:1px 1px #000'>text</span></div>") == 0); // no corner: a scissor already, not counted
 }
 
 // A build takes a small box that nothing flagged, moved or changed around from the last list (task 203): an inventory that changes a few

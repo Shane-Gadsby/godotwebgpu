@@ -84,7 +84,6 @@ public:
 		int freed = 0; // canvas items freed by the last replay
 		int simple_runs = 0; // of the nodes recorded by the last replay, the runs drawn by the simple variant of the painter's shader (_simple_eligible())
 		int square_clips = 0; // of the nodes recorded by the last replay, the rounded clips drawn as a scissor because their content never reaches a corner (_find_square_clips())
-		int idle_clips = 0; // of the nodes recorded by the last replay, the scissors left off because nothing inside reaches past them (task 933)
 		int fill_runs = 0; // of the nodes recorded by the last replay, the runs of plain rectangles drawn without the painter's shader (_fill_eligible())
 		int interior_runs = 0; // of the nodes recorded by the last replay, the runs of box interiors drawn as plain rectangles beside the shader run that draws their rings (_box_interior())
 		int rows_rewritten = 0; // runs whose op rows were rewritten in place (same canvas commands, other numbers): no item touched, no server call
@@ -156,8 +155,6 @@ private:
 		uint64_t kids = 0; // VIEWPORT: what is drawn into its viewport (the keys of everything below), apart from the node's own spec
 		int vp_width = 0; // VIEWPORT, projected: the size its viewport was last given (a new size is a new texture, which is empty)
 		int vp_height = 0;
-		bool idle = false; // CLIP drawn as a scissor: nothing inside it reaches past it, so its item does not clip (task 933)
-		Rect2 clip_rect; // CLIP drawn as a scissor: its rectangle (_apply_clip())
 		bool vp_static = false; // its viewport renders once per change (UPDATE_ONCE), not every frame
 		bool nested_viewport = false; // VIEWPORT: another VIEWPORT node is below it (then it renders every frame: _set_viewport_update())
 		LocalVector<int32_t> run_order; // RUN: the order its ops were drawn in when it is not paint order (_plan_run()), each counted from the first op of the run; empty: paint order
@@ -202,7 +199,6 @@ private:
 		uint64_t extra = 0; // groups: what changes the node without changing its key (the uniforms of a -godot-material)
 		bool nearest = false; // RUN: its images sample with nearest filtering
 		bool square = false; // CLIP: a rounded clip whose content stays out of its corners, drawn as a scissor (_find_square_clips())
-		bool idle = false; // CLIP: a scissor that would cut nothing, so it is left off (_find_square_clips())
 		bool simple = false; // RUN: drawn by the simple variant of the shader (_simple_eligible())
 		bool fill = false; // RUN: plain rectangles drawn by the default canvas shader, no op rows (_fill_eligible())
 		bool interiors = false; // RUN, with fill: the interiors _build_specs() hoisted out of the shader runs in [op_begin, op_end) (the runs of one span), drawn before the first of them
@@ -350,14 +346,42 @@ private:
 	Node *root = nullptr;
 	LocalVector<Spec> specs;
 	static constexpr uint8_t CLIP_SQUARE = 1; // a rounded PUSH_CLIP drawn as a scissor
-	static constexpr uint8_t CLIP_IDLE = 2; // a scissor PUSH_CLIP with nothing reaching past it: its item does not clip
+	static constexpr uint8_t CLIP_IDLE = 2; // a scissor PUSH_CLIP with nothing reaching past it, and its POP_CLIP: both are left out
 	LocalVector<uint8_t> square_clips; // per op of the display list: the CLIP_* bits of a PUSH_CLIP
 	LocalVector<uint8_t> hoisted; // per op of the display list: a PAINT_BOX whose interior is drawn by the run of interiors before its run (_box_interior())
 	bool split_boxes = true;
 	bool order_by_texture = _env_on("GODOT_HTML_UI_ORDER"); // _plan_run(): a run draws its ops grouped by texture where their ink does not overlap
 	bool shadow_rings = _env_on("GODOT_HTML_UI_SHADOW_RING"); // _draw_shadow(): an outer shadow is drawn as the frame around the part of its box that hides it
 	bool quiet_layers = _env_on("GODOT_HTML_UI_QUIET_LAYERS"); // _set_viewport_update(): a layer whose content stands still renders once per change, not every frame
-	bool idle_clips = _env_on("GODOT_HTML_UI_IDLE_CLIP"); // a scissor that cuts nothing is left off (task 933)
+	bool idle_clips = _env_on("GODOT_HTML_UI_IDLE_CLIP"); // a scissor that cuts nothing is left off (tasks 933, 1011)
+
+	// What the dropped clips of a chunk's box were, and the chunk without them (_chunk()).
+	struct ElidedChunk {
+		LocalVector<uint32_t> pushes; // which PUSH_CLIP of the chunk's ops (0 the first)
+		LocalVector<RoundedRect> shapes; // their shapes when they were left out
+		const DisplayChunk *source = nullptr;
+		uint64_t source_version = 0;
+		DisplayChunk copy;
+		~ElidedChunk() { copy.tables = nullptr; } // the source's
+	};
+	// What a chunk inside clips that were left out must keep to.
+	struct ClipHold {
+		Rect2 rect;
+		LocalVector<Rect2> corners; // the rounded corners of those clips
+	};
+	HashMap<BoxId, ElidedChunk *> elided_chunks;
+	HashMap<BoxId, ClipHold> clip_holds;
+	int elided_clips = 0; // left out by the last grouping
+
+	static bool _hold_admits(const ClipHold &p_hold, const Rect2 &p_ink);
+	static ClipHold _hold_inside(const ClipHold *p_hold, const RoundedRect &p_shape);
+	const DisplayChunk *_chunk(const DisplayList &p_list, BoxId p_box) const;
+	void _filter_chunk(ElidedChunk &r_elided, const DisplayChunk *p_c) const;
+	void _clear_elided();
+	bool _note_idle_clips();
+	bool _check_clips(const DisplayList &p_list, BoxId p_box, const ClipHold *p_hold, bool p_check, bool p_deep);
+	bool _left_out_clip_changed(const DisplayList &p_list, BoxId p_box) const;
+	bool _idle_clips_still_hold(const DisplayList &p_list);
 	bool shader_clips = _env_on("GODOT_HTML_UI_SHADER_CLIP"); // _wants_ambient(): a rounded clip with only runs in it is drawn by their shader, not as a canvas group (PNT-4)
 	bool fold_filters = _env_on("GODOT_HTML_UI_FOLD_FILTER"); // _wants_ambient(): a colour-only filter on runs is folded into their shader (PNT-16)
 	Transform2D world; // where the view's canvas item is in its canvas: a clip drawn by shader is placed by it (set_world())
@@ -422,7 +446,7 @@ private:
 	bool _patch_chunk_layer(BoxId p_chunk, const DisplayList &p_list);
 	LocalVector<ChunkClip> chunk_clips;
 	LocalVector<int32_t> chunk_to_clip; // by box id: the chunk_clips entry, or -1
-	static void _walk_chunk(const DisplayList &p_list, const DisplayChunk *p_chunk, LocalVector<ChunkOpRef> &r_ops);
+	void _walk_chunk(const DisplayList &p_list, const DisplayChunk *p_chunk, LocalVector<ChunkOpRef> &r_ops);
 	static int _clip_chunk_lead(const DisplayChunk *p_c);
 	uint64_t _clip_chunk_layout(const DisplayChunk *p_c, int p_lead) const;
 	bool _update_chunk_clip(ChunkClip &r_clip, const DisplayList &p_list);
@@ -553,8 +577,6 @@ private:
 	bool _ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const;
 	bool _clip_ink(const PaintOp &p_op, Rect2 &r_ink) const;
 	static bool _clip_holds(const Rect2 &p_clip, const Rect2 &p_ink);
-	void _set_clip_idle(Node *p_node, bool p_idle);
-	void _keep_idle_clips_around(Node *p_node, int p_ops);
 	bool _simple_eligible(const PaintOp &p_op) const;
 	void _record_fill_run(Node *p_node, const Spec &p_spec);
 	static constexpr float FILL_MIN_AREA = 16384.0f; // px^2 of layout: 128 x 128

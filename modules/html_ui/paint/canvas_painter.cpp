@@ -1327,6 +1327,7 @@ void CanvasPainter::_clear_tree() {
 	chunk_to_layer.clear();
 	chunk_layers.clear();
 	non_bucket_chunk_hash.clear();
+	_clear_elided();
 	last_list_ptr = nullptr;
 	last_list_serial = 0;
 }
@@ -4362,31 +4363,288 @@ bool CanvasPainter::_clip_holds(const Rect2 &p_clip, const Rect2 &p_ink) {
 	return !p_ink.has_area() || snap_box_rect(p_clip).grow(0.01f).encloses(p_ink);
 }
 
-void CanvasPainter::_set_clip_idle(Node *p_node, bool p_idle) {
-	if (p_node->idle != p_idle) {
-		p_node->idle = p_idle;
-		RenderingServer::get_singleton()->canvas_item_set_clip(p_node->item, !p_idle);
-	}
+static void clip_corners(const RoundedRect &p_shape, Rect2 *r_corners) {
+	const Rect2 rect = p_shape.rect;
+	const Vector2 *r = p_shape.radii; // top left, top right, bottom right, bottom left
+	r_corners[0] = Rect2(rect.position, r[0]);
+	r_corners[1] = Rect2(Vector2(rect.position.x + rect.size.x - r[1].x, rect.position.y), r[1]);
+	r_corners[2] = Rect2(Vector2(rect.position.x + rect.size.x - r[2].x, rect.position.y + rect.size.y - r[2].y), r[2]);
+	r_corners[3] = Rect2(Vector2(rect.position.x, rect.position.y + rect.size.y - r[3].y), r[3]);
 }
 
-// The fast path redraws a bucket without looking at the clips around it again: a clip that was left off and no longer holds the bucket's ink
-// is turned on. It stays on until the page is recorded again, which costs a scissor and cuts nothing that should show.
-void CanvasPainter::_keep_idle_clips_around(Node *p_node, int p_ops) {
-	for (Node *n = p_node; n; n = n->parent) {
-		if (n->kind != Node::CLIP || !n->idle) {
-			continue;
+// The ink stays inside the rectangle of every clip in the hold and out of their rounded corners.
+bool CanvasPainter::_hold_admits(const ClipHold &p_hold, const Rect2 &p_ink) {
+	if (!_clip_holds(p_hold.rect, p_ink)) {
+		return false;
+	}
+	for (const Rect2 &corner : p_hold.corners) {
+		if (corner.has_area() && p_ink.has_area() && p_ink.intersects(corner)) {
+			return false;
 		}
-		for (int i = 0; i < p_ops; i++) {
-			_select_tables(i);
-			Rect2 ink;
-			if (!_clip_ink(_op_at(i), ink) || !_clip_holds(n->clip_rect, ink)) {
-				_set_clip_idle(n, false);
-				n->params = 0; // the next full record applies it again
-				_invalidate_ancestors_and_viewports(n);
-				break;
+	}
+	return true;
+}
+
+// The hold inside one more clip that was left out.
+CanvasPainter::ClipHold CanvasPainter::_hold_inside(const ClipHold *p_hold, const RoundedRect &p_shape) {
+	ClipHold h;
+	if (p_hold) {
+		h = *p_hold;
+		h.rect = h.rect.intersection(p_shape.rect);
+	} else {
+		h.rect = p_shape.rect;
+	}
+	if (p_shape.is_rounded()) {
+		Rect2 corners[4];
+		clip_corners(p_shape, corners);
+		for (int i = 0; i < 4; i++) {
+			if (corners[i].has_area()) {
+				h.corners.push_back(corners[i]);
 			}
 		}
 	}
+	return h;
+}
+
+// The chunk as it is painted: without the idle clips of its box (a copy, made again when the chunk is), else the chunk itself.
+const DisplayChunk *CanvasPainter::_chunk(const DisplayList &p_list, BoxId p_box) const {
+	const DisplayChunk *c = p_box < p_list.chunks.size() ? p_list.chunks[p_box] : nullptr;
+	if (c && !elided_chunks.is_empty()) {
+		ElidedChunk *const *found = elided_chunks.getptr(p_box);
+		if (found) {
+			ElidedChunk *e = *found;
+			if (e->source != c || e->source_version != c->version) {
+				_filter_chunk(*e, c);
+			}
+			return &e->copy;
+		}
+	}
+	return c;
+}
+
+void CanvasPainter::_filter_chunk(ElidedChunk &r_elided, const DisplayChunk *p_c) const {
+	DisplayChunk &copy = r_elided.copy;
+	r_elided.source = p_c;
+	r_elided.source_version = p_c->version;
+	copy.box = p_c->box;
+	copy.parent_chunk = p_c->parent_chunk;
+	copy.child_chunk_count = p_c->child_chunk_count;
+	copy.mounted = p_c->mounted;
+	copy.tables = p_c->tables; // shared: ElidedChunk takes it back before the copy is destroyed
+	uint64_t version = hmix(p_c->version, 0x1D1EULL);
+	for (uint32_t ordinal : r_elided.pushes) {
+		version = hmix(version, ordinal);
+	}
+	copy.version = version | (1ULL << 63); // never that of the chunk as built
+	copy.subtree_version = copy.version;
+	copy.ops.clear();
+	copy.items.clear();
+	LocalVector<bool> open; // per clip open: left out
+	uint32_t ordinal = 0;
+	for (const ChunkItem &it : p_c->items) {
+		if (it.kind != ChunkItem::OPS) {
+			copy.items.push_back(it);
+			continue;
+		}
+		const uint32_t begin = copy.ops.size();
+		for (uint32_t i = it.begin; i < it.end; i++) {
+			const PaintOp &op = p_c->ops[i];
+			if (op.type == PAINT_PUSH_CLIP) {
+				const bool out = r_elided.pushes.has(ordinal++);
+				open.push_back(out);
+				if (out) {
+					continue;
+				}
+			} else if (op.type == PAINT_POP_CLIP && !open.is_empty()) {
+				const bool out = open[open.size() - 1];
+				open.resize(open.size() - 1);
+				if (out) {
+					continue;
+				}
+			}
+			copy.ops.push_back(op);
+		}
+		if (copy.ops.size() > begin) {
+			ChunkItem kept = it;
+			kept.begin = begin;
+			kept.end = copy.ops.size();
+			copy.items.push_back(kept);
+		}
+	}
+}
+
+void CanvasPainter::_clear_elided() {
+	for (const KeyValue<BoxId, ElidedChunk *> &kv : elided_chunks) {
+		memdelete(kv.value);
+	}
+	elided_chunks.clear();
+	clip_holds.clear();
+}
+
+// Notes the idle clips of the walk in chunk_ops (_find_square_clips()) as left out of their chunks. True when there is one.
+bool CanvasPainter::_note_idle_clips() {
+	const int n = _op_count();
+	for (int i = 0; i < n; i++) {
+		if (!(square_clips[i] & CLIP_IDLE) || _op_at(i).type != PAINT_PUSH_CLIP) {
+			continue;
+		}
+		const ChunkOpRef &ref = chunk_ops[i];
+		uint32_t ordinal = 0;
+		for (uint32_t k = 0; k < ref.op_index; k++) {
+			ordinal += ref.chunk->ops[k].type == PAINT_PUSH_CLIP ? 1 : 0;
+		}
+		ElidedChunk **found = elided_chunks.getptr(ref.chunk_id);
+		ElidedChunk *e = found ? *found : nullptr;
+		if (!e) {
+			e = memnew(ElidedChunk);
+			elided_chunks.insert(ref.chunk_id, e);
+		}
+		e->pushes.push_back(ordinal);
+		e->shapes.push_back(_op_at(i).shape);
+		elided_clips++;
+	}
+	return elided_clips > 0;
+}
+
+// The chunk of a box and the clips that were left out around and in it: what the chunks below must keep inside (clip_holds), and with
+// p_check, whether what is in it still does. A real clip inside such a clip lies within it (_find_square_clips()), so nothing is asked
+// of what is inside the real one. p_deep goes down into the chunks below, else only the chunk's own ops are looked at.
+bool CanvasPainter::_check_clips(const DisplayList &p_list, BoxId p_box, const ClipHold *p_hold, bool p_check, bool p_deep) {
+	const DisplayChunk *c = p_box < p_list.chunks.size() ? p_list.chunks[p_box] : nullptr;
+	if (!c) {
+		return !p_check;
+	}
+	ElidedChunk *const *found = elided_chunks.getptr(p_box);
+	ElidedChunk *e = found ? *found : nullptr;
+	struct HoldLevel {
+		ClipHold hold;
+		bool has = false;
+	};
+	LocalVector<HoldLevel> levels;
+	HoldLevel cur;
+	if (p_hold) {
+		cur.hold = *p_hold;
+		cur.has = true;
+	}
+	uint32_t ordinal = 0;
+	uint32_t seen = 0;
+	for (const ChunkItem &it : c->items) {
+		if (it.kind == ChunkItem::CHILD) {
+			if (!p_deep) {
+				continue;
+			}
+			if (cur.has) {
+				clip_holds.insert(it.begin, cur.hold);
+			} else {
+				clip_holds.erase(it.begin);
+			}
+			if (!_check_clips(p_list, it.begin, cur.has ? &cur.hold : nullptr, p_check, true)) {
+				return false;
+			}
+			continue;
+		}
+		for (uint32_t i = it.begin; i < it.end; i++) {
+			const PaintOp &op = c->ops[i];
+			if (op.type == PAINT_PUSH_CLIP) {
+				levels.push_back(cur);
+				const int64_t k = e ? e->pushes.find(ordinal) : -1;
+				ordinal++;
+				if (k >= 0) {
+					if (p_check && (op.force_mask || op.x().polygon_index >= 0)) {
+						return false;
+					}
+					e->shapes[k] = op.shape;
+					cur.hold = _hold_inside(cur.has ? &cur.hold : nullptr, op.shape);
+					cur.has = true;
+					seen++;
+				} else {
+					if (p_check && cur.has && (op.force_mask || op.x().polygon_index >= 0 || !_hold_admits(cur.hold, snap_box_rect(op.shape.rect)))) {
+						return false;
+					}
+					cur.has = false;
+				}
+			} else if (op.type == PAINT_POP_CLIP) {
+				if (!levels.is_empty()) {
+					cur = levels[levels.size() - 1];
+					levels.resize(levels.size() - 1);
+				}
+			} else if (p_check && cur.has) {
+				active_tables = c->tables;
+				Rect2 ink;
+				if (!_clip_ink(op, ink) || !_hold_admits(cur.hold, ink)) {
+					return false;
+				}
+			}
+		}
+	}
+	return !p_check || !e || seen == e->pushes.size();
+}
+
+// True when a clip of the box's chunk that was left out has another shape now.
+bool CanvasPainter::_left_out_clip_changed(const DisplayList &p_list, BoxId p_box) const {
+	ElidedChunk *const *found = elided_chunks.getptr(p_box);
+	const DisplayChunk *c = p_box < p_list.chunks.size() ? p_list.chunks[p_box] : nullptr;
+	if (!found || !c) {
+		return false;
+	}
+	uint32_t ordinal = 0;
+	for (const PaintOp &op : c->ops) {
+		if (op.type == PAINT_PUSH_CLIP) {
+			const int64_t k = (*found)->pushes.find(ordinal++);
+			if (k >= 0 && memcmp(&(*found)->shapes[k], &op.shape, sizeof(RoundedRect)) != 0) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// The fast path draws the changed chunks without looking at the clips around them again. False when a clip that was left out would now
+// have to cut something (content grown past it, its box shrunk over it, an outline or a layer inside): the page is recorded again.
+// A clip that changed its shape (a bar's fill, a box that moved) is checked against all that is inside it, and stays left out when
+// that still fits: the outermost such clip around a changed chunk is looked at once, for everything below it.
+bool CanvasPainter::_idle_clips_still_hold(const DisplayList &p_list) {
+	if (elided_chunks.is_empty()) {
+		return true;
+	}
+	HashSet<BoxId> moved; // chunks with a left out clip of another shape
+	for (BoxId cid : p_list.changed_chunks) {
+		if (_left_out_clip_changed(p_list, cid)) {
+			moved.insert(cid);
+		}
+	}
+	HashSet<BoxId> looked; // deep looks made
+	const ChunkTables *saved_tables = active_tables;
+	bool ok = true;
+	for (uint32_t i = 0; i < p_list.changed_chunks.size() && ok; i++) {
+		const BoxId cid = p_list.changed_chunks[i];
+		BoxId top = INVALID_BOX;
+		if (!moved.is_empty()) {
+			for (BoxId b = cid; b != INVALID_BOX && b < p_list.chunks.size() && p_list.chunks[b]; b = p_list.chunks[b]->parent_chunk) {
+				if (moved.has(b)) {
+					top = b;
+				}
+				if (b == 0) {
+					break;
+				}
+			}
+		}
+		const BoxId box = top == INVALID_BOX ? cid : top;
+		if (top != INVALID_BOX) {
+			if (looked.has(top)) {
+				continue;
+			}
+			looked.insert(top);
+		}
+		const ClipHold *hold = clip_holds.getptr(box);
+		if (!hold && !elided_chunks.has(box)) {
+			continue;
+		}
+		const ClipHold around = hold ? *hold : ClipHold(); // (the map may move under the pointer)
+		ok = _check_clips(p_list, box, hold ? &around : nullptr, true, top != INVALID_BOX);
+	}
+	active_tables = saved_tables;
+	return ok;
 }
 
 // True unless the environment variable is set to 0: the A/B switches of the painter's speed-ups (GODOT_HTML_UI_ORDER, GODOT_HTML_UI_SHADOW_RING,
@@ -4768,12 +5026,8 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 			if (p_spec.square) {
 				stats.square_clips++;
 			}
-			if (p_spec.idle) {
-				stats.idle_clips++;
-			}
-			// A scissor: the item has no commands of its own, so its clip rectangle is given explicitly. One that would cut nothing is left off.
-			p_node->idle = p_spec.idle;
-			rs->canvas_item_set_clip(p_node->item, !p_spec.idle);
+			// A scissor: the item has no commands of its own, so its clip rectangle is given explicitly.
+			rs->canvas_item_set_clip(p_node->item, true);
 			_apply_clip(p_node, op);
 			return;
 		}
@@ -4894,7 +5148,6 @@ bool CanvasPainter::_clip_is_scissor(const PaintOp &p_op, bool p_square) const {
 
 // A scissor clip's rectangle changed (and nothing else about it): give the item the new one.
 void CanvasPainter::_apply_clip(Node *p_node, const PaintOp &p_op) {
-	p_node->clip_rect = p_op.shape.rect;
 	RenderingServer::get_singleton()->canvas_item_set_custom_rect(p_node->item, true, p_op.shape.rect);
 	if (record_digest) {
 		p_node->digest = hbytes(0x5C155ULL, &p_op.shape.rect, sizeof(Rect2));
@@ -5775,7 +6028,8 @@ void CanvasPainter::count_groups(int &r_clip_groups, int &r_filter_groups, int &
 }
 
 void CanvasPainter::count_scissors(int &r_scissors, int &r_idle) const {
-	r_scissors = r_idle = 0;
+	r_scissors = 0;
+	r_idle = root ? elided_clips : 0;
 	LocalVector<const Node *> todo;
 	if (root) {
 		todo.push_back(root);
@@ -5784,7 +6038,7 @@ void CanvasPainter::count_scissors(int &r_scissors, int &r_idle) const {
 		const Node *n = todo[todo.size() - 1];
 		todo.remove_at(todo.size() - 1);
 		if (n->kind == Node::CLIP && !n->is_group && !n->amb) {
-			(n->idle ? r_idle : r_scissors)++;
+			r_scissors++;
 		}
 		for (const Node *c : n->children) {
 			todo.push_back(c);
@@ -6056,7 +6310,6 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 			if (spec.kind == Node::CLIP && node->params != spec.params) {
 				_select_tables(spec.op_begin);
 				_apply_clip(node, _op_at(spec.op_begin));
-				_set_clip_idle(node, spec.idle);
 				node->params = spec.params;
 				node->key = spec.key;
 			}
@@ -6241,20 +6494,21 @@ void CanvasPainter::_find_square_clips() {
 				bool square = o.bounded && push.shape.is_rounded();
 				if (square && o.has_ink) {
 					const Rect2 ink = o.ink.intersection(rect);
-					const Vector2 *r = push.shape.radii; // top left, top right, bottom right, bottom left
-					const Rect2 corners[4] = {
-						Rect2(rect.position, r[0]),
-						Rect2(Vector2(rect.position.x + rect.size.x - r[1].x, rect.position.y), r[1]),
-						Rect2(Vector2(rect.position.x + rect.size.x - r[2].x, rect.position.y + rect.size.y - r[2].y), r[2]),
-						Rect2(Vector2(rect.position.x, rect.position.y + rect.size.y - r[3].y), r[3]),
-					};
+					Rect2 corners[4];
+					clip_corners(push.shape, corners);
 					for (int c = 0; c < 4 && square; c++) {
-						square = !(r[c].x > 0.0f && r[c].y > 0.0f && ink.size.x > 0.0f && ink.size.y > 0.0f && ink.intersects(corners[c]));
+						square = !(corners[c].has_area() && ink.has_area() && ink.intersects(corners[c]));
 					}
 				}
 				const bool idle = idle_clips && o.bounded && o.holds && (square || !push.shape.is_rounded());
 				square_clips[o.op] = (square ? CLIP_SQUARE : 0) | (idle ? CLIP_IDLE : 0);
+				square_clips[i] = idle ? CLIP_IDLE : 0;
 				if (!open.is_empty()) {
+					// A scissor that stays must lie within a clip around it that is left out, clear of its corners, as what changes inside
+					// it later is not looked at against that one.
+					if (idle_clips && !idle && !_hold_admits(_hold_inside(nullptr, _op_at(open[open.size() - 1].op).shape), snap_box_rect(rect))) {
+						open[open.size() - 1].holds = false;
+					}
 					open[open.size() - 1].bounded = open[open.size() - 1].bounded && o.bounded;
 					add(o.has_ink ? o.ink.intersection(rect) : Rect2());
 					// What shows of the inside stays in this clip's rectangle, whether this scissor is left off or not.
@@ -6327,6 +6581,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 	tree = &p_tree;
 	list = &p_list;
 	_find_square_clips();
+	elided_clips = 0;
 	hot_runs = 0;
 	_track_ops();
 	hoisted.resize(p_list.ops.size());
@@ -6420,6 +6675,11 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 
 	for (int i = 0; i < p_list.ops.size(); i++) {
 		const PaintOp &op = p_list.ops[i];
+		if ((square_clips[i] & CLIP_IDLE) && (op.type == PAINT_PUSH_CLIP || op.type == PAINT_POP_CLIP)) {
+			// Left out: the run goes on across it (a run records nothing for a clip op, as for the empty pair after an <img>).
+			elided_clips += op.type == PAINT_PUSH_CLIP ? 1 : 0;
+			continue;
+		}
 		switch (op.type) {
 			case PAINT_SLOT:
 				break;
@@ -6440,10 +6700,6 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 					// as a layer's transform is (_apply_clip()).
 					group.loose = hmix(hmix(0x5C155D0ULL, (uint64_t)group.kind), group.square ? 0x5C1A5ULL : 0);
 					group.params = hbytes(0x5C155ULL, &op.shape.rect, sizeof(Rect2));
-					group.idle = (square_clips[i] & CLIP_IDLE) != 0;
-					if (group.idle) {
-						group.params = hmix(group.params, 0x1D1EULL);
-					}
 				}
 				if (op.type == PAINT_PUSH_LAYER) {
 					group.params = _layer_params(op);
@@ -6681,8 +6937,9 @@ void CanvasPainter::_walk_chunk(const DisplayList &p_list, const DisplayChunk *p
 			}
 		} else {
 			const BoxId cid = it.begin;
-			if (cid < p_list.chunks.size() && p_list.chunks[cid]) {
-				walk.push_back({ p_list.chunks[cid], 0 });
+			const DisplayChunk *child = _chunk(p_list, cid);
+			if (child) {
+				walk.push_back({ child, 0 });
 			}
 		}
 	}
@@ -7296,10 +7553,6 @@ void CanvasPainter::_specs_plain_op(SpecsFold &s, int i, const DisplayList &p_li
 			if (op.type == PAINT_PUSH_CLIP && _clip_is_scissor(op, group.square)) {
 				group.loose = hmix(hmix(0x5C155D0ULL, (uint64_t)group.kind), group.square ? 0x5C1A5ULL : 0);
 				group.params = hbytes(0x5C155ULL, &op.shape.rect, sizeof(Rect2));
-				group.idle = (square_clips[i] & CLIP_IDLE) != 0;
-				if (group.idle) {
-					group.params = hmix(group.params, 0x1D1EULL);
-				}
 			}
 			if (op.type == PAINT_PUSH_LAYER) {
 				group.params = _layer_params(op);
@@ -7404,7 +7657,7 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 			bool same = b.valid && b.run_node && b.part == ChunkBucket::PART_CHUNK && !b.wrapped_layer && !b.inside_rounded_clip && !b.has_prior_ink && (!b.has_interiors || b.interior_node);
 			for (uint32_t i = 0; same && i < b.slices.size(); i++) {
 				const BucketSlice &s = b.slices[i];
-				same = s.drawn != 0 && s.chunk < p_list.chunks.size() && p_list.chunks[s.chunk] && p_list.chunks[s.chunk]->version == s.drawn;
+				same = s.drawn != 0 && s.chunk < p_list.chunks.size() && _chunk(p_list, s.chunk) && _chunk(p_list, s.chunk)->version == s.drawn;
 			}
 			old_unchanged[k] = same ? 1 : 0;
 		}
@@ -7417,13 +7670,22 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 	if (p_list.total_ops > 0) {
 		chunk_ops.reserve(p_list.total_ops);
 	}
+	_clear_elided();
+	elided_clips = 0;
 	if (!p_list.chunks.is_empty() && p_list.chunks[0]) {
 		_walk_chunk(p_list, p_list.chunks[0], chunk_ops);
+	}
+	_find_square_clips();
+	// Clips that cut nothing are left out of their chunks (their PUSH_CLIP and POP_CLIP), so runs and buckets go across them.
+	if (_note_idle_clips()) {
+		_check_clips(p_list, 0, nullptr, false, true);
+		chunk_ops.clear();
+		_walk_chunk(p_list, _chunk(p_list, 0), chunk_ops);
+		_find_square_clips();
 	}
 
 	SpecsFold s;
 	s.n = (int)chunk_ops.size();
-	_find_square_clips();
 	hot_runs = 0;
 	_track_ops();
 	hoisted.resize(s.n);
@@ -7571,7 +7833,7 @@ void CanvasPainter::_rebuild_chunk_to_bucket(const DisplayList &p_list) {
 	for (uint32_t k = 0; k < chunk_layers.size(); k++) {
 		ChunkLayer &cl = chunk_layers[k];
 		if (cl.node && cl.chunk < box_count && p_list.chunks[cl.chunk]) {
-			cl.shape = _hash_chunk_own_ops(p_list.chunks[cl.chunk], false);
+			cl.shape = _hash_chunk_own_ops(_chunk(p_list, cl.chunk), false);
 			chunk_to_layer[cl.chunk] = (int32_t)k;
 		}
 	}
@@ -7591,7 +7853,7 @@ void CanvasPainter::_rebuild_chunk_to_bucket(const DisplayList &p_list) {
 	}
 	for (uint32_t cid = 0; cid < box_count; cid++) {
 		if ((chunk_to_bucket[cid] < 0 || chunk_to_clip[cid] >= 0) && p_list.chunks[cid]) {
-			non_bucket_chunk_hash[cid] = _hash_chunk_own_ops(p_list.chunks[cid]);
+			non_bucket_chunk_hash[cid] = _hash_chunk_own_ops(_chunk(p_list, cid));
 		}
 	}
 }
@@ -7599,7 +7861,7 @@ void CanvasPainter::_rebuild_chunk_to_bucket(const DisplayList &p_list) {
 // The clip of a clipping box, or what is inside a rounded one, changed: gives the clip its new rectangle. False when it has to be made again:
 // the box is not laid out as it was, or a rounded clip now needs its mask (something inside reaches a corner).
 bool CanvasPainter::_update_chunk_clip(ChunkClip &r_clip, const DisplayList &p_list) {
-	const DisplayChunk *c = r_clip.chunk < p_list.chunks.size() ? p_list.chunks[r_clip.chunk] : nullptr;
+	const DisplayChunk *c = _chunk(p_list, r_clip.chunk);
 	const int lead = _clip_chunk_lead(c);
 	if (lead < 0 || !r_clip.node || _clip_chunk_layout(c, lead) != r_clip.layout) {
 		return false;
@@ -7627,9 +7889,7 @@ bool CanvasPainter::_update_chunk_clip(ChunkClip &r_clip, const DisplayList &p_l
 		key = hmix(key, 0x5C1A5ULL);
 	}
 	if (key != r_clip.node->key) {
-		if (push.shape.rect != r_clip.node->clip_rect) {
-			// What is inside was looked at against the old rectangle: a clip that was left off is turned on.
-			_set_clip_idle(r_clip.node, false);
+		if (params != r_clip.node->params) {
 			_apply_clip(r_clip.node, push);
 			r_clip.node->params = params;
 		}
@@ -7660,7 +7920,7 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 		if (s.chunk >= p_list.chunks.size() || !p_list.chunks[s.chunk]) {
 			return false;
 		}
-		const DisplayChunk *c = p_list.chunks[s.chunk];
+		const DisplayChunk *c = _chunk(p_list, s.chunk);
 		uint32_t op_begin = r_bucket.wrapped_layer ? 1 : 0;
 		uint32_t op_end = c->ops.size() - op_begin;
 		if (r_bucket.part == ChunkBucket::PART_PIECE) {
@@ -7787,7 +8047,6 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 			key = hmix(key, cmd_h);
 		}
 	}
-	_keep_idle_clips_around(r_bucket.run_node, n);
 	if (run_hoists != r_bucket.has_interiors) {
 		return false; // interior companion node must be added or removed via reconcile
 	}
@@ -7820,7 +8079,7 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 	bool changed = false;
 	if (r_bucket.wrapped_layer) {
 		// An element that fades or moves: the same layer with another opacity or transform.
-		const DisplayChunk *c = p_list.chunks[r_bucket.slices[0].chunk];
+		const DisplayChunk *c = _chunk(p_list, r_bucket.slices[0].chunk);
 		Node *layer = r_bucket.parent;
 		active_tables = c->tables;
 		const PaintOp &push = c->ops[0];
@@ -7918,7 +8177,7 @@ void CanvasPainter::_note_lone_change(ChunkBucket &r_bucket, const DisplayList &
 			return; // cannot be told
 		}
 		if (s.drawn == s.version && !still_text) {
-			for (const PaintOp &op : p_list.chunks[s.chunk]->ops) {
+			for (const PaintOp &op : _chunk(p_list, s.chunk)->ops) {
 				still_text = still_text || op.type == PAINT_TEXT;
 			}
 		}
@@ -7955,7 +8214,7 @@ bool CanvasPainter::_swap_chunk(BoxId p_gone, BoxId p_came, const DisplayList &p
 	if (b.part != ChunkBucket::PART_CHUNK) {
 		return false;
 	}
-	const DisplayChunk *c = p_list.chunks[p_came];
+	const DisplayChunk *c = _chunk(p_list, p_came);
 	const uint32_t edge = b.wrapped_layer ? 1 : 0;
 	if (c->ops.size() <= edge * 2) {
 		return false;
@@ -7984,7 +8243,7 @@ bool CanvasPainter::_swap_chunk(BoxId p_gone, BoxId p_came, const DisplayList &p
 // opacity: the layer's item takes them in place. False when anything else about the chunk differs (the caller records the page again).
 bool CanvasPainter::_patch_chunk_layer(BoxId p_chunk, const DisplayList &p_list) {
 	const ChunkLayer &cl = chunk_layers[chunk_to_layer[p_chunk]];
-	const DisplayChunk *c = p_chunk < p_list.chunks.size() ? p_list.chunks[p_chunk] : nullptr;
+	const DisplayChunk *c = _chunk(p_list, p_chunk);
 	if (!cl.node || cl.node->kind != Node::LAYER || !c || !c->mounted || c->ops.is_empty() || c->ops[0].type != PAINT_PUSH_LAYER) {
 		return false;
 	}
@@ -8039,9 +8298,24 @@ PaintReplayReason CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_
 		}
 	}
 	for (const DisplayList::SwappedChunk &swap : p_list.swapped_chunks) {
+		// A chunk with a clip of its own left out is not swapped; the chunk that takes another's place answers to the same clips.
+		if (elided_chunks.has(swap.gone)) {
+			return PAINT_REPLAY_SWAP_FAILED;
+		}
+		const ClipHold *gone_hold = clip_holds.getptr(swap.gone);
+		if (gone_hold) {
+			const ClipHold hold = *gone_hold;
+			clip_holds.insert(swap.came, hold);
+			if (!_check_clips(p_list, swap.came, &hold, true, false)) {
+				return PAINT_REPLAY_CLIP_NOT_UPDATABLE;
+			}
+		}
 		if (!_swap_chunk(swap.gone, swap.came, p_list)) {
 			return PAINT_REPLAY_SWAP_FAILED;
 		}
+	}
+	if (!_idle_clips_still_hold(p_list)) {
+		return PAINT_REPLAY_CLIP_NOT_UPDATABLE;
 	}
 	for (BoxId cid : p_list.changed_chunks) {
 		if (cid >= chunk_to_bucket.size()) {
@@ -8052,7 +8326,7 @@ PaintReplayReason CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_
 		// A clipping box is in the list too when only something inside it changed: what it draws itself is left alone then.
 		uint64_t own_ops = 0;
 		if (own_clip >= 0) {
-			own_ops = cid < p_list.chunks.size() ? _hash_chunk_own_ops(p_list.chunks[cid]) : 0;
+			own_ops = cid < p_list.chunks.size() ? _hash_chunk_own_ops(_chunk(p_list, cid)) : 0;
 			if (own_ops != 0 && own_ops == non_bucket_chunk_hash[cid] && !chunk_clips[own_clip].rounded) {
 				continue;
 			}
@@ -8080,7 +8354,7 @@ PaintReplayReason CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_
 			if (cid >= non_bucket_chunk_hash.size() || non_bucket_chunk_hash[cid] == 0 || cid >= p_list.chunks.size() || !p_list.chunks[cid]) {
 				return PAINT_REPLAY_CONTAINER_UNHASHED;
 			}
-			if (_hash_chunk_own_ops(p_list.chunks[cid]) != non_bucket_chunk_hash[cid]) {
+			if (_hash_chunk_own_ops(_chunk(p_list, cid)) != non_bucket_chunk_hash[cid]) {
 				if (cid < chunk_to_layer.size() && chunk_to_layer[cid] >= 0 && _patch_chunk_layer(cid, p_list)) {
 					layers_patched++;
 					continue;
@@ -8196,6 +8470,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		chunk_to_layer.clear();
 		chunk_layers.clear();
 		non_bucket_chunk_hash.clear();
+		_clear_elided();
 		_build_specs(p_tree, p_list);
 	}
 	stats = Stats();

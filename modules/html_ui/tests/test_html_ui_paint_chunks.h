@@ -1224,7 +1224,7 @@ TEST_CASE("[HtmlUI][Paint][ChunkPainter] rounded clip corner transition inside c
 	view->get_painter().set_hot_cuts(false);
 	view->load_html_string(html);
 	view->update_now();
-	CHECK(view->get_painter().get_stats().square_clips == 1);
+	CHECK(int(view->get_paint_stats()["idle_scissor_clips"]) == 1); // no mask, and nothing to cut
 	check_painter_equiv(view, "rounded clip initial");
 
 	// 1. Colour-only edit inside the rounded clip stays on the chunk fast path (geometry did not enter any corner).
@@ -1238,19 +1238,20 @@ TEST_CASE("[HtmlUI][Paint][ChunkPainter] rounded clip corner transition inside c
 	}
 	check_painter_equiv(view, "rounded clip border-color edit");
 
-	// 2. Grow card #a into the top-left rounded corner: must fall back and drop square_clips to 0.
+	// 2. Grow card #a into the top-left rounded corner: must fall back to the mask.
 	view->get_element_by_id("a")->set_style("margin-top", "-24px");
 	view->get_element_by_id("a")->set_style("margin-left", "-24px");
 	view->update_now();
 	CHECK_FALSE(view->get_painter().get_stats().chunk_fast_path);
 	CHECK(view->get_painter().get_stats().square_clips == 0);
+	CHECK(int(view->get_paint_stats()["idle_scissor_clips"]) == 0);
 	check_painter_equiv(view, "rounded clip card enters corner");
 
-	// 3. Move card #a back inside the safe inset: square_clips returns to 1.
+	// 3. Move card #a back inside the safe inset: the clip is left out again.
 	view->get_element_by_id("a")->set_style("margin-top", "0");
 	view->get_element_by_id("a")->set_style("margin-left", "0");
 	view->update_now();
-	CHECK(view->get_painter().get_stats().square_clips == 1);
+	CHECK(int(view->get_paint_stats()["idle_scissor_clips"]) == 1); // no mask, and nothing to cut
 	check_painter_equiv(view, "rounded clip card leaves corner");
 
 	memdelete(view);
@@ -2921,6 +2922,181 @@ TEST_CASE("[HtmlUI][Paint][ChunkPainter] a scissor left off comes back when its 
 	CHECK(int(view->get_paint_stats()["scissor_clips"]) == 2);
 	CHECK(int(view->get_paint_stats()["idle_scissor_clips"]) == 0);
 	check_painter_equiv(view, "idle clip shrunk");
+	memdelete(view);
+}
+
+// A clip that cuts nothing does not cut the runs apart either: the page is the items of the same one with overflow: visible (task 1011).
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] a clip that cuts nothing does not cut the runs apart") {
+	for (const char *radius : { "0", "6px" }) {
+		String cards;
+		for (int i = 0; i < 40; i++) {
+			cards += "<div class='c'><div class='b'></div>Card</div>";
+		}
+		const String css = String("<style>body{margin:0;font-size:12px;display:flex;flex-wrap:wrap;gap:2px}.c{width:54px;height:34px;padding:8px;background:#123;border-radius:") + radius +
+				"}.b{width:30px;height:8px;margin:0 8px;background:#456}";
+		const Dictionary visible = clip_stats(css + "</style>" + cards);
+		const Dictionary hidden = clip_stats(css + ".c{overflow:hidden}</style>" + cards);
+		CHECK(int(hidden["idle_scissor_clips"]) == 40);
+		CHECK(int(hidden["scissor_clips"]) == 0);
+		CHECK_MESSAGE(int(hidden["items"]) == int(visible["items"]), "radius ", radius, ": ", int(hidden["items"]), " items against ", int(visible["items"]));
+	}
+}
+
+static HtmlView *make_clip_view(const String &p_html) {
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(400, 400));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(p_html);
+	view->update_now();
+	return view;
+}
+
+static void check_clips(HtmlView *p_view, int p_scissors, int p_idle, const String &p_label) {
+	const Dictionary stats = p_view->get_paint_stats();
+	CHECK_MESSAGE(int(stats["scissor_clips"]) == p_scissors, p_label, ": ", int(stats["scissor_clips"]), " scissors");
+	CHECK_MESSAGE(int(stats["idle_scissor_clips"]) == p_idle, p_label, ": ", int(stats["idle_scissor_clips"]), " left out");
+	check_painter_equiv(p_view, p_label);
+}
+
+// The changed-chunks fast path keeps to the clips that were left out: what stays inside is set in place, what would now be cut brings the
+// clip back in the same update.
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] a clip left out comes back in the update that needs it") {
+	const String css = "<style>body{margin:0;font-size:12px}.c{width:200px;height:60px;overflow:hidden;background:#123;padding:4px;margin:2px}"
+					   ".b{width:40px;height:8px;background:#456}</style>";
+	const String html = css + "<div class='c' id='card'><div class='b' id='a'></div><div id='w'><div class='b' id='deep'></div></div><span id='t'>text</span></div>"
+							  "<div class='c'><div class='b'></div></div>";
+	struct Case {
+		const char *label;
+		const char *id;
+		const char *property;
+		const char *value;
+		int scissors;
+		int groups;
+	};
+	const Case cases[] = {
+		{ "a colour inside", "a", "background", "#f00", 0, 0 },
+		{ "a wider bar that still fits", "deep", "width", "190px", 0, 0 },
+		{ "a bar past the box", "a", "width", "300px", 1, 0 },
+		{ "a deeper bar past the box", "deep", "width", "300px", 1, 0 },
+		{ "a shadow past the box", "a", "box-shadow", "0 0 90px #f00", 1, 0 },
+		{ "a moved bar", "deep", "transform", "translateX(300px)", 1, 0 },
+		{ "a faded bar", "deep", "opacity", "0.5", 1, 0 },
+		{ "an outline inside", "deep", "outline", "2px solid red", 1, 0 },
+		{ "a smaller box", "card", "height", "12px", 1, 0 },
+		{ "larger text", "t", "font-size", "80px", 1, 0 },
+		{ "a real clip inside that sticks out", "w", "overflow", "hidden", 0, 0 },
+	};
+	for (const Case &c : cases) {
+		HtmlView *view = make_clip_view(html);
+		check_clips(view, 0, 2, String(c.label) + " (before)");
+		view->get_element_by_id(c.id)->set_style(c.property, c.value);
+		view->update_now();
+		if (String(c.id) == "w") {
+			check_clips(view, 0, 3, c.label);
+		} else {
+			check_clips(view, c.scissors, 2 - c.scissors, c.label);
+		}
+		memdelete(view);
+	}
+
+	// The box moves to another size: left out again where its content fits, and the runs follow the next full record.
+	HtmlView *view = make_clip_view(html);
+	view->get_element_by_id("card")->set_style("width", "260px");
+	view->update_now();
+	check_clips(view, 0, 2, "a larger box");
+	view->get_element_by_id("a")->set_style("width", "250px");
+	view->update_now();
+	check_clips(view, 0, 2, "a bar that fits the larger box only");
+	view->get_element_by_id("card")->set_style("width", "200px");
+	view->update_now();
+	check_clips(view, 1, 1, "the box back to its size");
+	memdelete(view);
+
+	// A text that changes in place, in a box that draws it itself.
+	view = make_clip_view(css + "<div class='c' id='only'>short</div>");
+	check_clips(view, 0, 1, "text (before)");
+	view->get_element_by_id("only")->set_text_content("other");
+	view->update_now();
+	check_clips(view, 0, 1, "text that still fits");
+	view->get_element_by_id("only")->set_text_content("a much longer line of text that cannot wrap_________________________________________");
+	view->update_now();
+	check_clips(view, 1, 0, "text past the box");
+	memdelete(view);
+}
+
+// A rounded box asks more: what moves into one of its corners needs the mask.
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] content that reaches a corner of a rounded clip left out brings the mask back") {
+	HtmlView *view = make_clip_view("<style>body{margin:0}.c{width:200px;height:60px;overflow:hidden;background:#123;border-radius:16px}</style>"
+									"<div class='c'><div id='a' style='width:40px;height:8px;margin:20px 30px;background:#456'></div></div>");
+	check_clips(view, 0, 1, "rounded (before)");
+	view->get_element_by_id("a")->set_style("margin", "0");
+	view->update_now();
+	// Drawn by its mask again: a canvas group, or the shader that does the same.
+	CHECK(int(view->get_paint_stats()["clip_groups"]) + int(view->get_paint_stats()["shader_clips"]) == 1);
+	check_clips(view, 0, 0, "into the corner");
+	memdelete(view);
+}
+
+// A box that could scroll but has nothing to scroll is left out too, and comes back with its scroller.
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] a scroller with nothing to scroll") {
+	HtmlView *view = make_clip_view("<style>body{margin:0}#s{width:200px;height:60px;overflow:auto;background:#123}.r{height:10px;margin:2px;background:#456}</style>"
+									"<div id='s'><div class='r'></div><div class='r' id='last'></div></div>");
+	check_clips(view, 0, 1, "nothing to scroll");
+	view->get_element_by_id("last")->set_style("height", "200px");
+	view->update_now();
+	CHECK(int(view->get_paint_stats()["idle_scissor_clips"]) == 0);
+	view->get_element_by_id("s")->scroll_to(Vector2(0, 40), 1);
+	view->update_now();
+	CHECK(int(view->get_paint_stats()["idle_scissor_clips"]) == 0);
+	check_painter_equiv(view, "scrolled");
+	memdelete(view);
+}
+
+// A positioned box is painted by a chunk above the box that clips it, which clips it again there: that clip is left out and comes back too.
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] a positioned box inside a clip left out") {
+	HtmlView *view = make_clip_view("<style>body{margin:0}.c{width:200px;height:60px;overflow:hidden;position:relative;background:#123}</style>"
+									"<div style='overflow:hidden;width:200px;height:60px'><div id='p' style='position:relative;width:40px;height:8px;background:#456'></div></div>");
+	const int left_out = int(view->get_paint_stats()["idle_scissor_clips"]);
+	CHECK(left_out >= 1);
+	check_clips(view, 0, left_out, "positioned (before)");
+	view->get_element_by_id("p")->set_style("width", "300px");
+	view->update_now();
+	CHECK(int(view->get_paint_stats()["idle_scissor_clips"]) == 0);
+	CHECK(int(view->get_paint_stats()["scissor_clips"]) >= 1);
+	check_painter_equiv(view, "positioned past the box");
+	memdelete(view);
+}
+
+// A box that moves or grows with what is in it keeps its clips left out, on the changed-chunks fast path.
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] a box with a clip left out moves and resizes in place") {
+	HtmlView *view = make_clip_view("<style>body{margin:0;font-size:12px}#outer{overflow:hidden;width:300px;height:200px}.c{width:200px;height:60px;overflow:hidden;background:#123;padding:4px}"
+									".f{width:50%;height:20px;overflow:hidden;background:#d33;padding:3px 4px}.b{width:40px;height:8px;background:#456}</style>"
+									"<div id='outer'><div class='c' id='card'><div class='f' id='fill'><span>HP</span></div><div class='b' id='a'></div></div></div>");
+	const int left_out = int(view->get_paint_stats()["idle_scissor_clips"]);
+	check_clips(view, 0, left_out, "before");
+	const char *steps[][3] = {
+		{ "card", "margin-top", "20px" },
+		{ "fill", "width", "80%" },
+		{ "fill", "width", "30%" },
+		{ "card", "width", "240px" },
+		{ "card", "margin-left", "30px" },
+	};
+	int i = 0;
+	for (const char *const(&step)[3] : steps) {
+		view->get_element_by_id(step[0])->set_style(step[1], step[2]);
+		view->update_now();
+		// (A box whose width or left margin changes records the page again, with overflow: visible too.)
+		if (i++ < 3) {
+			CHECK_MESSAGE(view->get_painter().get_stats().chunk_fast_path, step[0], " ", step[1], " ", step[2]);
+		}
+		check_clips(view, 0, left_out, String(step[0]) + " " + step[1] + " " + step[2]);
+	}
+	view->get_element_by_id("fill")->set_style("width", "4px"); // narrower than its text
+	view->update_now();
+	CHECK(int(view->get_paint_stats()["scissor_clips"]) == 1);
+	check_painter_equiv(view, "a fill narrower than its text");
 	memdelete(view);
 }
 
