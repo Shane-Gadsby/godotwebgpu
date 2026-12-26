@@ -63,8 +63,7 @@ func _ready() -> void:
 			if other:
 				other.convert(Image.FORMAT_RGB8)
 				print("ref  %s mean %.3f" % [name, _difference(_images[name], other, Rect2i(Vector2i.ZERO, SIZE)).x])
-	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
-		_check()
+	_check()
 	print("gl_camera_finish: %s" % ("PASS" if _failures == 0 else "FAIL (%d)" % _failures))
 	get_tree().quit(1 if _failures > 0 else 0)
 

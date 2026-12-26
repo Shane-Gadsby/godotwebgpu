@@ -19,6 +19,8 @@ void main() {
 #define MODE_NOISE_REDUCTION 0
 #define MODE_SHARPEN 1
 #define MODE_OVERLAY 2
+#define MODE_SHARPEN_H 3
+#define MODE_SHARPEN_V 4
 
 #define FLAG_LINEAR_INPUT (1 << 0)
 #define FLAG_NR_CHROMA_ONLY (1 << 1)
@@ -65,6 +67,9 @@ layout(set = 0, binding = 1, std430) restrict readonly buffer Histogram {
 }
 histogram;
 
+// The first of a separable effect's two passes, read by the second. A white texture in the other modes.
+layout(set = 0, binding = 2) uniform sampler2D pass_h;
+
 layout(location = 0) out vec4 frag_color;
 
 #define CF_SOURCE source_color
@@ -72,6 +77,50 @@ layout(location = 0) out vec4 frag_color;
 #define CF_LINEAR_INPUT bool(params.flags & FLAG_LINEAR_INPUT)
 
 #include "camera_finish_inc.glsl"
+
+// The square kernels of camera_finish_inc.glsl are used at one tap per side (9 fetches). Wider ones are drawn as a
+// horizontal pass into pass_h and a vertical pass over it, with the same taps (cf_taps and the spacing), as
+// Compatibility does (drivers/gles3/shaders/effects/camera_finish.glsl).
+
+// The unsharp mask's Gaussian separates exactly: exp(-(x^2 + y^2)) = exp(-x^2) exp(-y^2). The first pass keeps the
+// horizontal blur of luma in a float target (R16F); the second blurs that vertically.
+float cf_blur_1d(sampler2D p_source, vec2 p_pos, vec2 p_axis, float p_sigma, bool p_luma_in_red) {
+	int taps = cf_taps(p_sigma);
+	float step_px = 2.0 * p_sigma / float(taps);
+	float inv_2ss = 1.0 / (2.0 * p_sigma * p_sigma);
+	float sum = 0.0;
+	float weight = 0.0;
+	for (int i = -taps; i <= taps; i++) {
+		float offset = float(i) * step_px;
+		float w = exp(-offset * offset * inv_2ss);
+		vec4 tap = textureLod(p_source, (p_pos + p_axis * offset) * CF_PIXEL_SIZE, 0.0);
+		sum += (p_luma_in_red ? tap.r : dot(cf_to_display(tap.rgb), CF_LUMA_709)) * w;
+		weight += w;
+	}
+	return sum / weight;
+}
+
+// cf_sharpen(), with the blur's second half from pass_h and the center shared with the 3x3 neighborhood.
+vec3 cf_sharpen_v(vec3 p_center, vec2 p_pos, float p_amount, float p_sigma, float p_halo) {
+	float y = dot(p_center, CF_LUMA_709);
+	float blur = cf_blur_1d(pass_h, p_pos, vec2(0.0, 1.0), p_sigma, true);
+	float reach = max(1.0, p_sigma);
+	float lo = y;
+	float hi = y;
+	for (int j = -1; j <= 1; j++) {
+		for (int i = -1; i <= 1; i++) {
+			if (i == 0 && j == 0) {
+				continue;
+			}
+			float n = dot(cf_fetch(p_pos + vec2(float(i), float(j)) * reach), CF_LUMA_709);
+			lo = min(lo, n);
+			hi = max(hi, n);
+		}
+	}
+	float range = hi - lo;
+	float sharpened = clamp(y + p_amount * (y - blur), lo - p_halo * range, hi + p_halo * range);
+	return p_center + vec3(sharpened - y);
+}
 
 void main() {
 	vec2 pos = gl_FragCoord.xy;
@@ -84,6 +133,16 @@ void main() {
 	}
 	if (params.mode == MODE_SHARPEN) {
 		vec3 c = cf_sharpen(pos, params.sharpen_amount, params.sharpen_sigma, params.sharpen_halo);
+		frag_color = vec4(cf_from_display(c), source.a);
+		return;
+	}
+
+	if (params.mode == MODE_SHARPEN_H) {
+		frag_color = vec4(cf_blur_1d(source_color, pos, vec2(1.0, 0.0), params.sharpen_sigma, false), 0.0, 0.0, 1.0);
+		return;
+	}
+	if (params.mode == MODE_SHARPEN_V) {
+		vec3 c = cf_sharpen_v(cf_to_display(source.rgb), pos, params.sharpen_amount, params.sharpen_sigma, params.sharpen_halo);
 		frag_color = vec4(cf_from_display(c), source.a);
 		return;
 	}
