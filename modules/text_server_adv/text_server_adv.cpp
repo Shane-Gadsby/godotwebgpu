@@ -5359,9 +5359,6 @@ void TextServerAdvanced::full_copy(ShapedTextDataAdvanced *p_shaped) {
 	p_shaped->first_span = 0;
 	p_shaped->last_span = 0;
 
-	// A cut has no spans, so break positions looked for while it was one are empty.
-	p_shaped->break_ops_valid = false;
-
 	p_shaped->parent = RID();
 }
 
@@ -7573,23 +7570,38 @@ bool TextServerAdvanced::_shaped_text_update_breaks(const RID &p_shaped) {
 		sd->break_inserts = 0;
 		UErrorCode err = U_ZERO_ERROR;
 		int i = 0;
+		// A line cut has no spans of its own until it is copied, it uses those of its paragraph which cover it.
+		const Vector<ShapedTextDataAdvanced::Span> *spans_ptr = &sd->spans;
 		int span_size = sd->spans.size();
+		if (sd->parent != RID()) {
+			const ShapedTextDataAdvanced *parent_sd = shaped_owner.get_or_null(sd->parent);
+			if (parent_sd && parent_sd->valid.is_set()) {
+				spans_ptr = &parent_sd->spans;
+				i = MAX(0, sd->first_span);
+				span_size = MIN(sd->last_span + 1, parent_sd->spans.size());
+			}
+		}
+		const Vector<ShapedTextDataAdvanced::Span> &spans = *spans_ptr;
 		while (i < span_size) {
-			bool start_with_obj = sd->spans[i].embedded_key != Variant();
-			String language = sd->spans[i].language;
-			int r_start = sd->spans[i].start;
-			if (r_start == sd->spans[i].end) {
+			bool start_with_obj = spans[i].embedded_key != Variant();
+			String language = spans[i].language;
+			int r_start = MAX(spans[i].start, sd->start);
+			if (spans[i].start == spans[i].end) {
 				i++;
 				continue;
 			}
-			while (i + 1 < span_size && (language == sd->spans[i + 1].language || start_with_obj || sd->spans[i + 1].embedded_key != Variant() || sd->spans[i + 1].start == sd->spans[i + 1].end)) {
-				if (start_with_obj && sd->spans[i + 1].embedded_key == Variant()) {
-					language = sd->spans[i + 1].language;
+			while (i + 1 < span_size && (language == spans[i + 1].language || start_with_obj || spans[i + 1].embedded_key != Variant() || spans[i + 1].start == spans[i + 1].end)) {
+				if (start_with_obj && spans[i + 1].embedded_key == Variant()) {
+					language = spans[i + 1].language;
 					start_with_obj = false;
 				}
 				i++;
 			}
-			int r_end = sd->spans[i].end;
+			int r_end = MIN(spans[i].end, sd->end);
+			if (r_start >= r_end) { // An empty cut.
+				i++;
+				continue;
+			}
 			// Span positions are those of the paragraph, the text of a copied line starts at "sd->start".
 			const int u_start = _convert_pos_inv(sd, r_start - sd->start);
 			const int u_end = _convert_pos_inv(sd, r_end - sd->start);
