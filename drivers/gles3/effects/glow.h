@@ -54,8 +54,8 @@ private:
 	float glow_hdr_bleed_scale = 2.0;
 	float glow_hdr_luminance_cap = 12.0;
 	float glow_strength = 1.0;
-	// Weight of each level, as Environment.glow_levels. Level 0 is quarter resolution, as in the Mobile renderer, and
-	// each next one half again.
+	// Weight of each level, as Environment.glow_levels. Level 0 is half resolution, as in Forward+, and each next one
+	// half again.
 	float glow_levels[RSE::MAX_GLOW_LEVELS] = {};
 
 	// Use for full-screen effects. Slightly more efficient than screen_quad as this eliminates pixel overdraw along the diagonal.
@@ -63,8 +63,8 @@ private:
 	GLuint screen_triangle_array = 0;
 
 public:
-	// The half resolution buffer the threshold pass draws into, then one for each of Environment.glow_levels.
-	static constexpr int BUFFER_COUNT = RSE::MAX_GLOW_LEVELS + 1;
+	// One buffer for each of Environment.glow_levels, then a second of each size for the separable blur and the sums.
+	static constexpr int BUFFER_COUNT = RSE::MAX_GLOW_LEVELS * 2;
 
 	struct Level {
 		Size2i size;
@@ -72,6 +72,10 @@ public:
 		GLuint fbo = 0;
 	};
 
+private:
+	void _draw_pass(const Level &p_level, GLuint p_source);
+
+public:
 	// What the post pass reads: one texture, times scale.
 	struct Result {
 		GLuint color = 0;
@@ -97,7 +101,8 @@ public:
 		}
 	}
 
-	// p_glow_buffers holds BUFFER_COUNT buffers.
+	// p_glow_buffers holds BUFFER_COUNT buffers, float or (without a renderable float format)
+	// encoded, as RenderSceneBuffersGLES3::check_glow_buffers() makes them.
 	Result process_glow(GLuint p_source_color, Size2i p_size, const Level *p_glow_buffers, uint32_t p_view = 0, bool p_use_multiview = false);
 };
 

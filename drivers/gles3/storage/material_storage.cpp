@@ -1554,14 +1554,13 @@ MaterialStorage::MaterialStorage() {
 		actions.renames["EMITTER_VELOCITY"] = "emitter_velocity";
 		actions.renames["INTERPOLATE_TO_END"] = "interp_to_end";
 
-		// These are unsupported, but may be used by users. To avoid compile time overhead, we add the stub only when used.
+		// `emit_subparticle()` is in particles.glsl.
 		actions.renames["FLAG_EMIT_POSITION"] = "uint(1)";
 		actions.renames["FLAG_EMIT_ROT_SCALE"] = "uint(2)";
 		actions.renames["FLAG_EMIT_VELOCITY"] = "uint(4)";
 		actions.renames["FLAG_EMIT_COLOR"] = "uint(8)";
 		actions.renames["FLAG_EMIT_CUSTOM"] = "uint(16)";
 		actions.renames["emit_subparticle"] = "emit_subparticle";
-		actions.usage_defines["emit_subparticle"] = "\nbool emit_subparticle(mat4 p_xform, vec3 p_velocity, vec4 p_color, vec4 p_custom, uint p_flags) {\n\treturn false;\n}\n";
 
 		actions.render_mode_defines["disable_force"] = "#define DISABLE_FORCE\n";
 		actions.render_mode_defines["disable_velocity"] = "#define DISABLE_VELOCITY\n";
@@ -2785,6 +2784,8 @@ void CanvasShaderData::set_code(const String &p_code) {
 	uses_time = false;
 	uses_custom0 = false;
 	uses_custom1 = false;
+	uses_vertex_id = false;
+	unshaded = false;
 
 	if (code.is_empty()) {
 		return; // Just invalid, but no error.
@@ -2807,11 +2808,14 @@ void CanvasShaderData::set_code(const String &p_code) {
 	actions.render_mode_values["blend_premul_alpha"] = Pair<int *, int>(&blend_modei, BLEND_MODE_PMALPHA);
 	actions.render_mode_values["blend_disabled"] = Pair<int *, int>(&blend_modei, BLEND_MODE_DISABLED);
 
+	actions.render_mode_flags["unshaded"] = &unshaded;
+
 	actions.usage_flag_pointers["texture_sdf"] = &uses_sdf;
 	actions.usage_flag_pointers["texture_sdf_normal"] = &uses_sdf;
 	actions.usage_flag_pointers["TIME"] = &uses_time;
 	actions.usage_flag_pointers["CUSTOM0"] = &uses_custom0;
 	actions.usage_flag_pointers["CUSTOM1"] = &uses_custom1;
+	actions.usage_flag_pointers["VERTEX_ID"] = &uses_vertex_id;
 
 	actions.uniforms = &uniforms;
 	Error err = MaterialStorage::get_singleton()->shaders.compiler_canvas.compile(RSE::SHADER_CANVAS_ITEM, code, &actions, path, gen_code);

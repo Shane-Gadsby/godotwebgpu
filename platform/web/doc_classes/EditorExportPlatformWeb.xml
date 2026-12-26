@@ -344,6 +344,9 @@
 		<member name="rendering/occlusion_culling" type="bool" setter="" getter="">
 			If [code]true[/code], the export uses occlusion culling as the project sets it ([member ProjectSettings.rendering/occlusion_culling/use_occlusion_culling]): objects hidden behind [OccluderInstance3D] occluders are not drawn, as on desktop platforms. If [code]false[/code], occlusion culling is turned off for this export only, which saves its CPU cost in scenes where little is hidden. The web export templates include the raycast module either way, so this does not change the download size.
 		</member>
+		<member name="shader_baker/allow_unbaked" type="bool" setter="" getter="">
+			Lets the export go ahead when [member shader_baker/enabled] is on but the editor cannot bake, because the [code]wgsl_convert_cli[/code] tool is not beside the editor executable. If [code]false[/code], such an export fails: the export dialog shows a configuration error, and a command line export ends with a non-zero exit code. If [code]true[/code], it exports with a warning, and the game translates every shader in the browser when it starts.
+		</member>
 		<member name="shader_baker/enabled" type="bool" setter="" getter="">
 			If [code]true[/code], precompiles WebGPU shaders to WGSL at export time and ships them in the exported [code].pck[/code], instead of leaving the browser to translate SPIR-V to WGSL at load time. Only takes effect when the project's [code]rendering/rendering_device/driver.web[/code] setting is [code]webgpu[/code]; otherwise this option is a harmless no-op. Requires an editor built with WebGPU support, as the released editors are. With an editor that lacks it, the export proceeds without baking, and the shaders are translated when the project runs.
 			[b]Note:[/b] Leaving this disabled means exported WebGPU games do significant shader-compilation work on the player's machine at load time, which can look like a freeze on first launch.

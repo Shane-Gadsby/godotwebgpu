@@ -32,3 +32,8 @@ if command -v nvidia-smi >/dev/null; then
 	export __GLX_VENDOR_LIBRARY_NAME=nvidia __NV_PRIME_RENDER_OFFLOAD=1
 fi
 draw gl_compatibility opengl3 "$out/gl_compatibility" "$out/forward_plus"
+# Again with more than two probes per object: the probes are then octahedral maps in one array, and the many_ pictures
+# are judged. MAX_PER_OBJECT=2 shows the many_ ones failing.
+printf '[rendering]\n\ngl_compatibility/reflection_probes/max_per_object=%s\n' "${MAX_PER_OBJECT:-8}" >"$tmp/project/override.cfg"
+mkdir -p "$out/probe_array"
+draw gl_compatibility opengl3 "$out/probe_array" "$out/forward_plus" "$out/gl_compatibility"

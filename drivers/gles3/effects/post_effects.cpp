@@ -30,8 +30,11 @@
 
 #include "post_effects.h"
 
+#include "drivers/gles3/storage/config.h"
+
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/texture_storage.h"
 
 using namespace GLES3;
@@ -90,7 +93,7 @@ void PostEffects::_draw_screen_triangle() {
 void PostEffects::post_copy(
 		GLuint p_dest_framebuffer, Size2i p_dest_size, GLuint p_source_color,
 		Size2i p_source_size, float p_luminance_multiplier, const GlowSettings *p_glow,
-		float p_srgb_white, uint32_t p_view, bool p_use_multiview, uint64_t p_spec_constants, bool p_bilinear_filtering, float p_upscale_sharpness, const Point2i &p_dest_origin, bool p_flip_y) {
+		float p_glow_white, uint32_t p_view, bool p_use_multiview, uint64_t p_spec_constants, bool p_bilinear_filtering, float p_upscale_sharpness, const Point2i &p_dest_origin, bool p_flip_y) {
 	glDisable(GL_DEPTH_TEST);
 	glDepthMask(GL_FALSE);
 	glDisable(GL_BLEND);
@@ -124,6 +127,9 @@ void PostEffects::post_copy(
 		if (p_glow->map != 0) {
 			flags |= PostShaderGLES3::USE_GLOW_MAP;
 		}
+		if (Config::get_singleton()->radiance.encoded) {
+			flags |= PostShaderGLES3::USE_ENCODED_GLOW;
+		}
 	}
 	if (p_luminance_multiplier != 1.0) {
 		flags |= PostShaderGLES3::USE_LUMINANCE_MULTIPLIER;
@@ -143,6 +149,10 @@ void PostEffects::post_copy(
 	bool success = post.shader.version_bind_shader(post.shader_version, mode, flags);
 	if (!success) {
 		return;
+	}
+	if (p_dest_framebuffer != GLES3::TextureStorage::system_fbo) {
+		// Every pixel is written below, so there is nothing to load first.
+		RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 	}
 
 	GLenum texture_target = p_use_multiview ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
@@ -165,7 +175,7 @@ void PostEffects::post_copy(
 
 		post.shader.version_set_uniform(PostShaderGLES3::GLOW_SCALE, p_glow->glow.scale, post.shader_version, mode, flags);
 		post.shader.version_set_uniform(PostShaderGLES3::GLOW_INTENSITY, p_glow->intensity, post.shader_version, mode, flags);
-		post.shader.version_set_uniform(PostShaderGLES3::SRGB_WHITE, p_srgb_white, post.shader_version, mode, flags);
+		post.shader.version_set_uniform(PostShaderGLES3::GLOW_WHITE, p_glow_white, post.shader_version, mode, flags);
 	}
 
 	if (flags & PostShaderGLES3::USE_LIGHT_SHAFTS) {

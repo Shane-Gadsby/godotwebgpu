@@ -51,7 +51,7 @@ const count = (query) => load(query, async (page) => {
 });
 
 const all = {};
-for (const q of ['n=100', 'n=1000', 'n=1000&group=250', 'text=1', 'panels=1', 'ui=1']) all[q] = await count(q);
+for (const q of ['n=100', 'n=1000', 'n=1000&group=250', 'text=1', 'panels=1', 'ui=1', 'mats=100', 'mats=1000']) all[q] = await count(q);
 for (const [q, c] of Object.entries(all)) console.log(`${q}: ${c.total.toFixed(0)} GL calls a frame, ${(c.drawElementsInstanced || 0).toFixed(0)} instanced draws`);
 // 900 more sprites, each a batch of its own.
 const [a, b] = [all['n=100'], all['n=1000']];
@@ -63,6 +63,11 @@ check(per('bindVertexArray') < 0.01, `${per('bindVertexArray').toFixed(2)} verte
 check(per('enableVertexAttribArray') + per('vertexAttribDivisor') < 0.01, 'no attribute enables or divisors a batch');
 const pointers = per('vertexAttribPointer') + per('vertexAttribIPointer');
 check(pointers < 8.01, `${pointers.toFixed(2)} attribute pointers a batch (at most 8)`);
+// Sprites with 4 materials in turn: a batch binds its texture and the material's own (every other material has one), and
+// the three map units only for the texture with maps of its own (1 sprite in 7: twice each, to it and back).
+const maps = ((all['mats=1000'].bindTexture || 0) - (all['mats=100'].bindTexture || 0)) / 900;
+console.log(`mats: ${all['mats=1000'].bindTexture.toFixed(0)} bindTexture a frame with 1000 sprites, ${maps.toFixed(2)} a batch`);
+check(maps < 2.6, `${maps.toFixed(2)} texture binds a batch across materials (the default maps stay bound)`);
 writeFileSync(join(out, 'counts.json'), JSON.stringify(all, null, 1));
 
 if (!flag('counts-only')) {
@@ -88,6 +93,8 @@ if (!flag('counts-only')) {
 		}
 		return [differing, drawn];
 	}, [joined, apart]));
+	await shot('mats=200');
+	await shot('mats=200&big=1');
 	check(differing === 0 && drawn > 20000, `cases: ${differing} pixels differ between shared and separate batches (${drawn} drawn)`);
 }
 process.exit(failed ? 1 : 0);

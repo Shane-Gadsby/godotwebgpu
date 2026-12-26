@@ -5374,6 +5374,7 @@ bool Main::iteration() {
 	if (low_latency) {
 		low_latency->render_submit_begin();
 	}
+	const uint64_t frames_drawn_before = Engine::get_singleton()->get_frames_drawn();
 	if (wants_present || has_pending_resources_for_processing) {
 		wants_present |= force_redraw_requested;
 		if ((!force_redraw_requested) && skip_unchanged_frames) {
@@ -5390,6 +5391,11 @@ bool Main::iteration() {
 			Engine::get_singleton()->increment_frames_drawn();
 			force_redraw_requested = false;
 		}
+	}
+	// Nothing was drawn (low processor mode with a still screen, or no window to draw): an asynchronous GPU readback
+	// still needs frames submitted to arrive.
+	if (Engine::get_singleton()->get_frames_drawn() == frames_drawn_before) {
+		RenderingServer::get_singleton()->collect_readbacks();
 	}
 	if (low_latency) {
 		low_latency->render_submit_end();

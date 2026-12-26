@@ -182,6 +182,14 @@ struct ReflectionAtlas {
 	Capture captures[CAPTURE_SHARED_MAX];
 	GLuint filter_fbo = 0; // Attached to the radiance map level being filtered.
 
+	// With more than two probes per object, the radiance maps are octahedral maps in the layers of one 2D array instead
+	// of a cube map per place. It holds the places used so far and grows by doubling.
+	GLuint array = 0;
+	int array_layers = 0;
+	int array_size = 0; // Side of a layer, with its border.
+	int array_levels = 0;
+	float array_border = 0.0; // Border of a layer, as a fraction of its side.
+
 	struct Reflection {
 		RID owner;
 		GLuint radiance = 0; // Created when a probe first takes the place.
@@ -215,6 +223,7 @@ struct ReflectionProbeInstance {
 	// View space to probe space, for the scene renderer's view `view_stamp`.
 	Transform3D view_matrix;
 	uint64_t view_stamp = 0;
+	uint64_t data_stamp = 0; // The view whose probe uniform block holds it.
 };
 
 /* LIGHTMAP */
@@ -276,6 +285,9 @@ private:
 	/* REFLECTION ATLAS */
 	mutable RID_Owner<ReflectionAtlas> reflection_atlas_owner;
 	static GLuint _reflection_cubemap_create(const ReflectionAtlas *p_atlas, const String &p_name);
+	static GLuint _reflection_array_create(const ReflectionAtlas *p_atlas, int p_layers);
+	static void _reflection_array_reserve(ReflectionAtlas *p_atlas, int p_layers);
+	static void _reflection_filter(ReflectionAtlas *p_atlas, const ReflectionProbeInstance *p_instance, int p_level_count, int p_level);
 	static ReflectionAtlas::Capture &_reflection_atlas_get_capture(ReflectionAtlas *p_atlas, int p_index, ReflectionAtlas::CaptureType p_type);
 	static void _reflection_capture_free(ReflectionAtlas::Capture &r_capture);
 
@@ -814,6 +826,24 @@ public:
 		}
 		return rpi->view_matrix;
 	}
+
+	// Whether the view's probe block still lacks this probe, which it holds at the returned place in the array.
+	_FORCE_INLINE_ bool reflection_probe_instance_claim_data(RID p_instance, uint64_t p_view_stamp, int &r_slot) {
+		ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_instance);
+		ERR_FAIL_NULL_V(rpi, false);
+		r_slot = rpi->atlas_index;
+		if (rpi->data_stamp == p_view_stamp) {
+			return false;
+		}
+		rpi->data_stamp = p_view_stamp;
+		return true;
+	}
+	_FORCE_INLINE_ int reflection_probe_instance_get_slot(RID p_instance) const {
+		const ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_instance);
+		ERR_FAIL_NULL_V(rpi, 0);
+		return rpi->atlas_index;
+	}
+	GLuint reflection_atlas_get_array(RID p_ref_atlas) const;
 
 	_FORCE_INLINE_ RID reflection_probe_instance_get_probe(RID p_instance) {
 		ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_instance);

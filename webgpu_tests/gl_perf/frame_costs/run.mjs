@@ -5,7 +5,7 @@ import { open, arg, sleep } from '../gl_lib.mjs';
 
 const init = () => {
 	const counts = (window.__calls = { on: false, frames: 0, n: {} });
-	const add = (k) => { counts.n[k] = (counts.n[k] || 0) + 1; };
+	const add = (k, by = 1) => { counts.n[k] = (counts.n[k] || 0) + by; };
 	const P = WebGL2RenderingContext.prototype;
 	for (const name of Object.getOwnPropertyNames(P)) {
 		const d = Object.getOwnPropertyDescriptor(P, name);
@@ -22,6 +22,31 @@ const init = () => {
 			return o.apply(this, a);
 		};
 	}
+	// WEBGL_multi_draw's calls are on the extension object, not on the context. "multiDraw draws" is what one call a draw
+	// would have taken, and "multiDraw instances" the instances those draw.
+	const sum = (list, from, n) => { let total = 0; for (let i = 0; i < n; i++) total += list[from + i]; return total; };
+	const getExtension = P.getExtension;
+	P.getExtension = function (name) {
+		const ext = getExtension.call(this, name);
+		if (name === 'WEBGL_multi_draw' && ext && !ext.__counted) {
+			ext.__counted = true;
+			for (const fn of ['multiDrawElementsWEBGL', 'multiDrawElementsInstancedWEBGL']) {
+				const o = ext[fn];
+				ext[fn] = function (...a) {
+					if (counts.on) {
+						const draws = a[a.length - 1];
+						const instanced = fn === 'multiDrawElementsInstancedWEBGL';
+						add('total');
+						add(fn);
+						add('multiDraw draws', draws);
+						add('multiDraw instances', instanced ? sum(a[6], a[7], draws) : draws);
+					}
+					return o.apply(this, a);
+				};
+			}
+		}
+		return ext;
+	};
 	const raf = window.requestAnimationFrame.bind(window);
 	window.requestAnimationFrame = (cb) => raf((t) => { if (counts.on) counts.frames++; cb(t); });
 };

@@ -4207,6 +4207,7 @@ class Builder {
 		}
 		if (!kept) {
 			kept = memnew(SubtreeScan);
+			out.has_scans = true;
 			kept->node = b.node;
 			kept->own_visibility = (uint8_t)b.style->visibility;
 			// A pseudo-element of the box paints from the box's own style: a change of that is a change below it.
@@ -4232,9 +4233,10 @@ class Builder {
 	// The incremental pass tells the scans where something changed: the boxes above p_box (and p_box itself when p_inclusive) lose what they kept of
 	// the subtree below them.
 	void drop_scans_above(BoxId p_box, bool p_inclusive) {
-		if (p_box == INVALID_BOX || p_box >= tree.boxes.size() || PaintCache::test_no_scan_drop) {
-			return;
+		if (!out.has_scans || p_box == INVALID_BOX || p_box >= tree.boxes.size() || PaintCache::test_no_scan_drop) {
+			return; // (a page no scan was ever made for, which is most of them, walks nowhere)
 		}
+		HtmlUI::FixedWork::scan_drop_walks++;
 		for (BoxId a = p_inclusive ? p_box : box(p_box).parent; a != INVALID_BOX; a = box(a).parent) {
 			if (a < out.chunks.size() && out.chunks[a] && out.chunks[a]->scan) {
 				memdelete(out.chunks[a]->scan);
@@ -9091,6 +9093,7 @@ DisplayList &DisplayList::operator=(const DisplayList &p_other) {
 
 	chunks_valid = p_other.chunks_valid;
 	structure_changed = p_other.structure_changed;
+	has_scans = p_other.has_scans;
 	changed_chunks = p_other.changed_chunks;
 	swapped_chunks = p_other.swapped_chunks;
 	next_chunk_version = p_other.next_chunk_version;
@@ -9146,6 +9149,7 @@ DisplayList &DisplayList::operator=(DisplayList &&p_other) noexcept {
 	p_other.chunks.clear();
 	chunks_valid = p_other.chunks_valid;
 	structure_changed = p_other.structure_changed;
+	has_scans = p_other.has_scans;
 	changed_chunks = std::move(p_other.changed_chunks);
 	swapped_chunks = std::move(p_other.swapped_chunks);
 	next_chunk_version = p_other.next_chunk_version;

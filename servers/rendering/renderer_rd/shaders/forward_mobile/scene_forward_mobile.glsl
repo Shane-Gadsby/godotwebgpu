@@ -1958,6 +1958,9 @@ void main() {
 
 	//this saves some VGPRs
 	hvec3 f0 = F0(metallic, specular, albedo);
+	// Multiple scattering compensation of the lights' highlights. Stays 1 where Forward+ has none (toon diffuse, ambient
+	// light disabled, a lightmap's specular).
+	hvec3 energy_compensation = hvec3(1.0);
 
 #ifdef LIGHT_CLEARCOAT_USED
 	// The base layer's f0 is computed assuming an interface from air to an IOR
@@ -1985,7 +1988,16 @@ void main() {
 		half a004 = min(r.x * r.x, exp2(half(-9.28) * ndotv)) * r.x + r.y;
 		hvec2 env = hvec2(-1.04, 1.04) * a004 + r.zw;
 
-		indirect_specular_light *= env.x * f0 + env.y * clamp(half(50.0) * f0.g, metallic, half(1.0));
+		// Multiple scattering compensation, as Forward+, which divides by what a white surface reflects with one bounce
+		// alone (p_ess) as read from its DFG table. Here that is the sum of the same approximation, so that white metal
+		// cancels exactly.
+		// https://google.github.io/filament/Filament.html#listing_energycompensationimpl
+		indirect_specular_light *= (half(1.0) + f0 * (half(1.0) / (env.x + env.y) - half(1.0))) * (env.x * f0 + env.y * clamp(half(50.0) * f0.g, metallic, half(1.0)));
+
+		// A light's highlight: the sum above is up to 0.14 from the integral, so p_ess is a closer fit of Forward+'s table
+		// (within 9% for N.V of 0.3 and more), as the Compatibility renderer.
+		half p_ess = half(1.0) + roughness * (half(-1.1454) + ndotv * (half(1.718) - half(0.4043) * ndotv)) + roughness * roughness * (half(0.8478) + ndotv * (half(-2.5133) + half(0.7876) * ndotv));
+		energy_compensation = half(1.0) + f0 * (half(1.0) / p_ess - half(1.0));
 
 #ifdef LIGHT_CLEARCOAT_USED
 		half geo_NdotV = max(dot(geo_normal, view), half(0.0001)); // We want to use geometric normal, not normal_map
@@ -2230,7 +2242,7 @@ void main() {
 			light_compute(normal, hvec3(directional_lights.data[i].direction), view, saturateHalf(size_A),
 					hvec3(directional_lights.data[i].color * directional_lights.data[i].energy * tint),
 					true, shadow, f0, roughness, metallic, half(directional_lights.data[i].specular), albedo, alpha,
-					screen_uv, hvec3(1.0),
+					screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 					backlight,
 #endif
@@ -2266,7 +2278,7 @@ void main() {
 			break;
 		}
 
-		light_process_omni(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
+		light_process_omni(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
@@ -2298,7 +2310,7 @@ void main() {
 			break;
 		}
 
-		light_process_spot(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
+		light_process_spot(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
@@ -2330,7 +2342,7 @@ void main() {
 			break;
 		}
 
-		light_process_area(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
+		light_process_area(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif

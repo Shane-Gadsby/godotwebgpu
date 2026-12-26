@@ -78,6 +78,8 @@ void process() {
 		particles_shader.copy_shader_version = particles_shader.copy_shader.version_create();
 		particles_shader.sort_keys_shader.initialize();
 		particles_shader.sort_keys_shader_version = particles_shader.sort_keys_shader.version_create();
+		particles_shader.pyramid_shader.initialize();
+		particles_shader.pyramid_shader_version = particles_shader.pyramid_shader.version_create();
 		glGenVertexArrays(1, &particles_shader.fetch_vertex_array);
 
 		// Above every unit a material's textures or the globals use.
@@ -86,10 +88,11 @@ void process() {
 		particles_shader.field_texture_unit = units - 1;
 		particles_shader.request_texture_unit = units - 1 - ParticlesFrameParams::MAX_3D_TEXTURES;
 		const GLint globals_unit = GLES3::Config::get_singleton()->max_texture_image_units - 2;
-		if (globals_unit >= particles_shader.request_texture_unit) {
+		if (globals_unit >= particles_shader.request_texture_unit - 3) {
 			particles_shader.field_texture_unit = globals_unit - 1;
 			particles_shader.request_texture_unit = globals_unit - 1 - ParticlesFrameParams::MAX_3D_TEXTURES;
 		}
+		particles_shader.sub_record_unit = particles_shader.request_texture_unit - 1;
 	}
 }
 
@@ -101,6 +104,7 @@ ParticlesStorage::~ParticlesStorage() {
 	material_storage->shader_free(particles_shader.default_shader);
 	particles_shader.copy_shader.version_free(particles_shader.copy_shader_version);
 	particles_shader.sort_keys_shader.version_free(particles_shader.sort_keys_shader_version);
+	particles_shader.pyramid_shader.version_free(particles_shader.pyramid_shader_version);
 	glDeleteVertexArrays(1, &particles_shader.fetch_vertex_array);
 	for (PositionReadback &readback : position_readbacks) {
 		if (readback.fence) {
@@ -173,6 +177,16 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 	particles->process_buffer_stride_cache = 0;
 	particles->emission_requests.reset();
 	particles->emission_cursor = 0;
+	if (particles->sub_record_buffer != 0) {
+		GLES3::Utilities::get_singleton()->buffer_free_data(particles->sub_record_buffer);
+		particles->sub_record_buffer = 0;
+	}
+	if (particles->sub_record_texture != 0) {
+		GLES3::Utilities::get_singleton()->texture_free_data(particles->sub_record_texture);
+		particles->sub_record_texture = 0;
+	}
+	_particles_free_pyramid(particles->sub_requests);
+	_particles_free_pyramid(particles->sub_free);
 	if (particles->emission_texture != 0) {
 		GLES3::Utilities::get_singleton()->texture_free_data(particles->emission_texture);
 		particles->emission_texture = 0;
@@ -441,8 +455,15 @@ void ParticlesStorage::particles_restart(RID p_particles) {
 }
 
 void ParticlesStorage::particles_set_subemitter(RID p_particles, RID p_subemitter_particles) {
-	if (p_subemitter_particles.is_valid()) {
-		WARN_PRINT_ONCE_ED("The Compatibility renderer does not support particle sub-emitters.");
+	Particles *particles = particles_owner.get_or_null(p_particles);
+	ERR_FAIL_NULL(particles);
+	ERR_FAIL_COND(p_particles == p_subemitter_particles);
+	particles->sub_emitter = p_subemitter_particles;
+}
+
+void ParticlesStorage::particles_set_lights(RID p_particles, int p_count, float p_range, float p_energy, const Color &p_color) {
+	if (p_count > 0) {
+		WARN_PRINT_ONCE("The Compatibility renderer does not support particle lights: only Forward+ does.");
 	}
 }
 
@@ -645,6 +666,18 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 	//update current frame
 	ParticlesFrameParams frame_params;
 
+	// Sub-emitter. As in Forward+, a system with a parent only spawns what the parent asks for.
+	Particles *sub_emitter = particles_owner.get_or_null(p_particles->sub_emitter);
+	const bool spawns = sub_emitter && sub_emitter != p_particles && sub_emitter->amount > 0 && sub_emitter->mode == p_particles->mode;
+	if (spawns) {
+		if (sub_emitter->emitting) {
+			sub_emitter->emitting = false;
+			sub_emitter->clear = true;
+		}
+		sub_emitter->inactive = false;
+		sub_emitter->inactive_time = 0;
+	}
+
 	if (p_particles->clear) {
 		p_particles->cycle_number = 0;
 	} else if (new_phase < p_particles->phase) {
@@ -700,6 +733,7 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 	frame_params.emitter_velocity[2] = p_particles->emitter_velocity.z;
 
 	uint32_t field_texture_count = 0;
+	GLuint heightmap = 0;
 
 	{ //collision and attractors
 
@@ -879,7 +913,7 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 		}
 
 		// Bind heightmap or SDF texture.
-		GLuint heightmap = collision_heightmap_texture;
+		heightmap = collision_heightmap_texture;
 		if (heightmap == 0) {
 			GLES3::Texture *tex = texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_BLACK));
 			heightmap = tex->tex_id;
@@ -934,10 +968,21 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 	if (field_texture_count > 0) {
 		specialization |= ParticlesShaderGLES3::FIELD_TEXTURES;
 	}
+	// What a parent asked for, once. Forward+ keeps what did not fit until the parent's next step replaces it; here a
+	// system takes from one set of requests in one step.
+	Particles *parent = p_particles->sub_pending ? particles_owner.get_or_null(p_particles->sub_parent) : nullptr;
+	const bool takes = !frame_params.emitting && parent && parent->sub_emitter == p_particles->self && parent->sub_record_buffer != 0 && parent->mode == p_particles->mode;
+	p_particles->sub_pending = false;
 	// As in Forward+, requests are only taken while not emitting.
-	const bool manual = !frame_params.emitting && !p_particles->emission_requests.is_empty();
+	const bool manual = !takes && !frame_params.emitting && !p_particles->emission_requests.is_empty();
 	if (manual) {
 		specialization |= ParticlesShaderGLES3::MANUAL_EMISSION;
+	}
+	if (takes) {
+		specialization |= ParticlesShaderGLES3::SUB_EMIT_CHILD;
+	}
+	if (spawns) {
+		specialization |= ParticlesShaderGLES3::SUB_EMITTER;
 	}
 	const bool interpolating = p_particles->fractional_delta && frame_params.emitting && !emission_motion.is_zero_approx();
 	if (interpolating) {
@@ -951,36 +996,79 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 		version = m->shader_data->version;
 	}
 
-	bool success = material_storage->shaders.particles_process_shader.version_bind_shader(version, variant, specialization);
-	if (!success) {
+	if (takes) {
+		if (parent->sub_record_stale) {
+			_particles_copy_records(parent, parent->sub_record_buffer, parent->sub_record_texture, "Particles sub-emitter records");
+			parent->sub_record_stale = false;
+		}
+		const uint32_t stride = parent->num_attrib_arrays_cache;
+		const uint32_t per_row = _particles_records_per_row(parent);
+		_particles_build_pyramid(p_particles->sub_requests, ParticlesPyramidShaderGLES3::MODE_REQUESTS, parent->sub_record_texture, stride, per_row, parent->amount);
+		if (!p_particles->clear) {
+			_particles_copy_to_source_texture(p_particles);
+			_particles_build_pyramid(p_particles->sub_free, ParticlesPyramidShaderGLES3::MODE_FREE, p_particles->source_texture, p_particles->num_attrib_arrays_cache, p_particles->source_per_row, p_particles->amount);
+		}
+		glActiveTexture(GL_TEXTURE0 + particles_shader.sub_record_unit);
+		glBindTexture(GL_TEXTURE_2D, parent->sub_record_texture);
+		glActiveTexture(GL_TEXTURE0 + particles_shader.sub_record_unit - 1);
+		glBindTexture(GL_TEXTURE_2D, p_particles->sub_requests.texture);
+		glActiveTexture(GL_TEXTURE0 + particles_shader.sub_record_unit - 2);
+		// Not read after a clear, but it must be an unsigned integer texture for the draw to be allowed.
+		glBindTexture(GL_TEXTURE_2D, p_particles->sub_free.texture != 0 ? p_particles->sub_free.texture : p_particles->sub_requests.texture);
+		// Building the pyramids used texture unit 0: the heightfield or SDF goes back on it.
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, heightmap);
+	}
+
+	const uint32_t manual_count = manual ? p_particles->emission_requests.size() : 0;
+	const uint32_t manual_start = p_particles->emission_cursor;
+	if (manual) {
+		_particles_upload_emission_requests(p_particles);
+		p_particles->emission_cursor = (p_particles->emission_cursor + manual_count) % uint32_t(p_particles->amount);
+	}
+	if (!takes) {
+		p_particles->emission_requests.clear();
+	}
+
+	// Binds the step's shader variant and sets its uniforms.
+	auto bind_shader = [&](uint32_t p_specialization) {
+		if (!material_storage->shaders.particles_process_shader.version_bind_shader(version, variant, p_specialization)) {
+			return false;
+		}
+		ParticlesShaderGLES3 &shader = material_storage->shaders.particles_process_shader;
+		shader.version_set_uniform(ParticlesShaderGLES3::LIFETIME, p_particles->lifetime, version, variant, p_specialization);
+		shader.version_set_uniform(ParticlesShaderGLES3::CLEAR, p_particles->clear, version, variant, p_specialization);
+		shader.version_set_uniform(ParticlesShaderGLES3::TOTAL_PARTICLES, uint32_t(p_particles->amount), version, variant, p_specialization);
+		shader.version_set_uniform(ParticlesShaderGLES3::USE_FRACTIONAL_DELTA, p_particles->fractional_delta, version, variant, p_specialization);
+
+		if (field_texture_count > 0) {
+			// All of them: one left on unit 0 would share it with the 2D heightfield, which WebGL rejects the draw for.
+			for (uint32_t i = 0; i < ParticlesFrameParams::MAX_3D_TEXTURES; i++) {
+				shader.version_set_uniform(ParticlesShaderGLES3::Uniforms(ParticlesShaderGLES3::FIELD_TEXTURE_0 + i), int(particles_shader.field_texture_unit - i), version, variant, p_specialization);
+			}
+		}
+		if (interpolating) {
+			shader.version_set_uniform(ParticlesShaderGLES3::EMISSION_MOTION, emission_motion, version, variant, p_specialization);
+		}
+		if (manual) {
+			shader.version_set_uniform(ParticlesShaderGLES3::EMISSION_REQUESTS, int(particles_shader.request_texture_unit), version, variant, p_specialization);
+			shader.version_set_uniform(ParticlesShaderGLES3::EMISSION_START, manual_start, version, variant, p_specialization);
+			shader.version_set_uniform(ParticlesShaderGLES3::EMISSION_COUNT, manual_count, version, variant, p_specialization);
+		}
+		if (takes) {
+			shader.version_set_uniform(ParticlesShaderGLES3::SUB_RECORDS, int(particles_shader.sub_record_unit), version, variant, p_specialization);
+			shader.version_set_uniform(ParticlesShaderGLES3::SUB_REQUESTS, int(particles_shader.sub_record_unit - 1), version, variant, p_specialization);
+			shader.version_set_uniform(ParticlesShaderGLES3::SUB_FREE, int(particles_shader.sub_record_unit - 2), version, variant, p_specialization);
+			shader.version_set_uniform(ParticlesShaderGLES3::SUB_RECORD_COUNT, uint32_t(parent->amount), version, variant, p_specialization);
+			shader.version_set_uniform(ParticlesShaderGLES3::SUB_RECORD_STRIDE, parent->num_attrib_arrays_cache, version, variant, p_specialization);
+			shader.version_set_uniform(ParticlesShaderGLES3::SUB_RECORD_PER_ROW, _particles_records_per_row(parent), version, variant, p_specialization);
+		}
+		return true;
+	};
+
+	if (!bind_shader(specialization)) {
 		return;
 	}
-
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::LIFETIME, p_particles->lifetime, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::CLEAR, p_particles->clear, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::TOTAL_PARTICLES, uint32_t(p_particles->amount), version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::USE_FRACTIONAL_DELTA, p_particles->fractional_delta, version, variant, specialization);
-
-	if (field_texture_count > 0) {
-		// All of them: one left on unit 0 would share it with the 2D heightfield, which WebGL rejects the draw for.
-		for (uint32_t i = 0; i < ParticlesFrameParams::MAX_3D_TEXTURES; i++) {
-			material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::Uniforms(ParticlesShaderGLES3::FIELD_TEXTURE_0 + i), int(particles_shader.field_texture_unit - i), version, variant, specialization);
-		}
-	}
-	if (interpolating) {
-		material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::EMISSION_MOTION, emission_motion, version, variant, specialization);
-	}
-	if (manual) {
-		const uint32_t count = p_particles->emission_requests.size();
-		_particles_upload_emission_requests(p_particles);
-		material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::EMISSION_REQUESTS, int(particles_shader.request_texture_unit), version, variant, specialization);
-		material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::EMISSION_START, p_particles->emission_cursor, version, variant, specialization);
-		material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES3::EMISSION_COUNT, count, version, variant, specialization);
-		p_particles->emission_cursor = (p_particles->emission_cursor + count) % uint32_t(p_particles->amount);
-	}
-	p_particles->emission_requests.clear();
-
-	p_particles->clear = false;
 
 	p_particles->has_collision_cache = m->shader_data->uses_collision;
 
@@ -994,6 +1082,28 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 
 	glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
 	glBindVertexArray(0);
+
+	// The same step again, writing what each particle asks of the sub-emitter instead of the particle.
+	if (spawns && bind_shader(specialization | ParticlesShaderGLES3::SUB_EMIT_PASS)) {
+		if (p_particles->sub_record_buffer == 0) {
+			const uint32_t size = p_particles->process_buffer_stride_cache * p_particles->amount;
+			glGenBuffers(1, &p_particles->sub_record_buffer);
+			glBindBuffer(GL_ARRAY_BUFFER, p_particles->sub_record_buffer);
+			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, p_particles->sub_record_buffer, size, nullptr, GL_STREAM_COPY, "Particles sub-emitter buffer");
+			glBindBuffer(GL_ARRAY_BUFFER, 0);
+		}
+		glBindVertexArray(p_particles->back_vertex_array);
+		glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, p_particles->sub_record_buffer);
+		glBeginTransformFeedback(GL_POINTS);
+		glDrawArrays(GL_POINTS, 0, p_particles->amount);
+		glEndTransformFeedback();
+		glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
+		glBindVertexArray(0);
+		p_particles->sub_record_stale = true;
+		sub_emitter->sub_parent = p_particles->self;
+		sub_emitter->sub_pending = true;
+	}
+	p_particles->clear = false;
 
 	SWAP(p_particles->front_process_buffer, p_particles->back_process_buffer);
 	SWAP(p_particles->front_vertex_array, p_particles->back_vertex_array);
@@ -1136,17 +1246,22 @@ GLuint ParticlesStorage::particles_get_prev_gl_buffer(RID p_particles) {
 	return particles->prev_instance_buffer;
 }
 
-void ParticlesStorage::_particles_copy_to_source_texture(Particles *particles) {
+uint32_t ParticlesStorage::_particles_records_per_row(const Particles *particles) const {
+	return MIN(256u, uint32_t(GLES3::Config::get_singleton()->max_texture_size) / particles->num_attrib_arrays_cache);
+}
+
+// Copies a buffer of process records into `r_texture`, made on first use, on the GPU. Binds texture unit 0.
+void ParticlesStorage::_particles_copy_records(const Particles *particles, GLuint p_buffer, GLuint &r_texture, const char *p_name) {
 	const uint32_t stride = particles->num_attrib_arrays_cache;
 	const uint32_t amount = particles->amount;
+	const uint32_t per_row = _particles_records_per_row(particles);
 
 	glActiveTexture(GL_TEXTURE0);
-	if (particles->source_texture == 0) {
-		particles->source_per_row = MIN(256u, uint32_t(GLES3::Config::get_singleton()->max_texture_size) / stride);
-		const uint32_t width = particles->source_per_row * stride;
-		const uint32_t height = Math::division_round_up(amount, particles->source_per_row);
-		glGenTextures(1, &particles->source_texture);
-		glBindTexture(GL_TEXTURE_2D, particles->source_texture);
+	if (r_texture == 0) {
+		const uint32_t width = per_row * stride;
+		const uint32_t height = Math::division_round_up(amount, per_row);
+		glGenTextures(1, &r_texture);
+		glBindTexture(GL_TEXTURE_2D, r_texture);
 #ifdef WEB_ENABLED
 		// Immutable, so the browser has the image before the first upload and copies that on the GPU too.
 		glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA32UI, width, height);
@@ -1156,27 +1271,133 @@ void ParticlesStorage::_particles_copy_to_source_texture(Particles *particles) {
 #endif
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		GLES3::Utilities::get_singleton()->texture_allocated_data(particles->source_texture, width * height * sizeof(uint32_t) * 4, "Particles source texture");
-		particles->source_stale = true;
+		GLES3::Utilities::get_singleton()->texture_allocated_data(r_texture, width * height * sizeof(uint32_t) * 4, p_name);
 	} else {
-		glBindTexture(GL_TEXTURE_2D, particles->source_texture);
+		glBindTexture(GL_TEXTURE_2D, r_texture);
 	}
 
-	if (!particles->source_stale) {
-		return;
-	}
-	// A copy on the GPU: the buffer's records fill whole rows, then part of one.
-	glBindBuffer(GL_PIXEL_UNPACK_BUFFER, particles->back_process_buffer);
-	const uint32_t full_rows = amount / particles->source_per_row;
-	const uint32_t rest = amount % particles->source_per_row;
+	// The buffer's records fill whole rows, then part of one.
+	glBindBuffer(GL_PIXEL_UNPACK_BUFFER, p_buffer);
+	const uint32_t full_rows = amount / per_row;
+	const uint32_t rest = amount % per_row;
 	if (full_rows > 0) {
-		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, particles->source_per_row * stride, full_rows, GL_RGBA_INTEGER, GL_UNSIGNED_INT, nullptr);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, per_row * stride, full_rows, GL_RGBA_INTEGER, GL_UNSIGNED_INT, nullptr);
 	}
 	if (rest > 0) {
-		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, full_rows, rest * stride, 1, GL_RGBA_INTEGER, GL_UNSIGNED_INT, CAST_INT_TO_UCHAR_PTR(full_rows * particles->source_per_row * particles->process_buffer_stride_cache));
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, full_rows, rest * stride, 1, GL_RGBA_INTEGER, GL_UNSIGNED_INT, CAST_INT_TO_UCHAR_PTR(full_rows * per_row * particles->process_buffer_stride_cache));
 	}
 	glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+}
+
+void ParticlesStorage::_particles_copy_to_source_texture(Particles *particles) {
+	particles->source_per_row = _particles_records_per_row(particles);
+	if (particles->source_texture != 0 && !particles->source_stale) {
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, particles->source_texture);
+		return;
+	}
+	_particles_copy_records(particles, particles->back_process_buffer, particles->source_texture, "Particles source texture");
 	particles->source_stale = false;
+}
+
+// Sums `p_count` particles' values, four to one a level, down to one: each level is some rows of one texture, the first at
+// the top. `p_first` says what a particle's value is, from its record in `p_records`. Leaves the framebuffer and the
+// rasterizer as transform feedback passes want them, and binds texture unit 0.
+void ParticlesStorage::_particles_build_pyramid(SumPyramid &r_pyramid, ParticlesPyramidShaderGLES3::ShaderVariant p_first, GLuint p_records, uint32_t p_stride, uint32_t p_per_row, uint32_t p_count) {
+	const uint32_t width = MIN(uint32_t(1024), Math::next_power_of_2(p_count));
+
+	glActiveTexture(GL_TEXTURE0);
+	if (r_pyramid.count != p_count) {
+		_particles_free_pyramid(r_pyramid);
+		r_pyramid.count = p_count;
+
+		uint32_t rows = 0;
+		uint32_t scratch_rows = 1;
+		for (uint32_t size = p_count; true; size = (size + 3) / 4) {
+			const uint32_t level_rows = Math::division_round_up(size, width);
+			if (rows > 0) {
+				scratch_rows = MAX(scratch_rows, level_rows);
+			}
+			rows += level_rows;
+			if (size <= 1) {
+				break;
+			}
+		}
+
+		const uint32_t heights[2] = { rows, scratch_rows };
+		GLuint *textures[2] = { &r_pyramid.texture, &r_pyramid.scratch_texture };
+		GLuint *framebuffers[2] = { &r_pyramid.framebuffer, &r_pyramid.scratch_framebuffer };
+		for (int i = 0; i < 2; i++) {
+			glGenTextures(1, textures[i]);
+			glBindTexture(GL_TEXTURE_2D, *textures[i]);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_R32UI, width, heights[i], 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			GLES3::Utilities::get_singleton()->texture_allocated_data(*textures[i], width * heights[i] * sizeof(uint32_t), "Particles sub-emitter sums");
+			glGenFramebuffers(1, framebuffers[i]);
+			glBindFramebuffer(GL_FRAMEBUFFER, *framebuffers[i]);
+			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *textures[i], 0);
+		}
+	}
+
+	glDisable(GL_RASTERIZER_DISCARD);
+	glDisable(GL_BLEND);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_CULL_FACE);
+	glDisable(GL_SCISSOR_TEST);
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+	glBindVertexArray(particles_shader.fetch_vertex_array);
+
+	uint32_t size = p_count;
+	int row = 0; // Where the level of `size` values is.
+	ParticlesPyramidShaderGLES3::ShaderVariant variant = p_first;
+	RID version = particles_shader.pyramid_shader_version;
+	ParticlesPyramidShaderGLES3 &shader = particles_shader.pyramid_shader;
+	if (shader.version_bind_shader(version, variant)) {
+		shader.version_set_uniform(ParticlesPyramidShaderGLES3::COUNT, p_count, version, variant);
+		shader.version_set_uniform(ParticlesPyramidShaderGLES3::TARGET_WIDTH, width, version, variant);
+		shader.version_set_uniform(ParticlesPyramidShaderGLES3::RECORD_STRIDE, p_stride, version, variant);
+		shader.version_set_uniform(ParticlesPyramidShaderGLES3::RECORDS_PER_ROW, p_per_row, version, variant);
+		shader.version_set_uniform(ParticlesPyramidShaderGLES3::TARGET_ROW, 0, version, variant);
+		glBindFramebuffer(GL_FRAMEBUFFER, r_pyramid.framebuffer);
+		glViewport(0, 0, width, Math::division_round_up(size, width));
+		glBindTexture(GL_TEXTURE_2D, p_records);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+	}
+
+	variant = ParticlesPyramidShaderGLES3::MODE_REDUCE;
+	if (size > 1 && shader.version_bind_shader(version, variant)) {
+		shader.version_set_uniform(ParticlesPyramidShaderGLES3::TARGET_WIDTH, width, version, variant);
+		shader.version_set_uniform(ParticlesPyramidShaderGLES3::TARGET_ROW, 0, version, variant);
+		glBindFramebuffer(GL_FRAMEBUFFER, r_pyramid.scratch_framebuffer);
+		glBindTexture(GL_TEXTURE_2D, r_pyramid.texture);
+		while (size > 1) {
+			const int next_row = row + Math::division_round_up(size, width);
+			const uint32_t next_size = (size + 3) / 4;
+			const uint32_t next_rows = Math::division_round_up(next_size, width);
+			shader.version_set_uniform(ParticlesPyramidShaderGLES3::COUNT, size, version, variant);
+			shader.version_set_uniform(ParticlesPyramidShaderGLES3::SOURCE_ROW, row, version, variant);
+			glViewport(0, 0, width, next_rows);
+			glDrawArrays(GL_TRIANGLES, 0, 3);
+			glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, next_row, 0, 0, width, next_rows);
+			size = next_size;
+			row = next_row;
+		}
+	}
+
+	glBindVertexArray(0);
+	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::get_feedback_fbo());
+	glEnable(GL_RASTERIZER_DISCARD);
+}
+
+void ParticlesStorage::_particles_free_pyramid(SumPyramid &r_pyramid) {
+	if (r_pyramid.texture != 0) {
+		glDeleteFramebuffers(1, &r_pyramid.framebuffer);
+		glDeleteFramebuffers(1, &r_pyramid.scratch_framebuffer);
+		GLES3::Utilities::get_singleton()->texture_free_data(r_pyramid.texture);
+		GLES3::Utilities::get_singleton()->texture_free_data(r_pyramid.scratch_texture);
+	}
+	r_pyramid = SumPyramid();
 }
 
 // View depth order is sorted on the CPU (there are no compute shaders). On the web a mapped or read back buffer costs a
@@ -1598,7 +1819,9 @@ void ParticlesStorage::update_particles() {
 			}
 			double todo = particles->frame_remainder + delta * time_scale;
 
-			while (todo >= frame_time) {
+			// As in Forward+, a new sub-emitter takes a step with its parent's first requests: left until its own time, the
+			// parent's next step would have replaced them.
+			while (todo >= frame_time || (particles->clear && particles->sub_pending)) {
 				_particles_process(particles, frame_time);
 				todo -= frame_time;
 			}

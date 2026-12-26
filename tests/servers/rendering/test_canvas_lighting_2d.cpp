@@ -273,6 +273,9 @@ TEST_CASE("[CanvasLighting2D] The light grid chooses the same lights as testing 
 				count[g] = CanvasLighting2D::select_item_lights(&f.item, f.head, CanvasLighting2D::LIGHT_SELECTION_IMPORTANCE, CanvasLighting2D::MAX_ITEM_LIGHTS, index[g], shadows[g], candidates[g], g ? &grid : nullptr);
 			}
 			found += candidates[0];
+			if (CanvasLighting2D::item_has_light(&f.item, f.head, &grid) != (candidates[0] > 0)) {
+				differences++;
+			}
 			if (count[0] != count[1] || candidates[0] != candidates[1] || shadows[0] != shadows[1] || memcmp(index[0], index[1], sizeof(index[0])) != 0) {
 				differences++;
 			}
