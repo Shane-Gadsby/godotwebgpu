@@ -1686,6 +1686,12 @@ void GDScript::clear() {
 		static_initializer = nullptr;
 	}
 
+#ifdef TOOLS_ENABLED
+	// The default of a variable typed `Array[Self]` or `Dictionary[..., Self]` is a container that holds this script.
+	member_default_values.clear();
+	member_default_values_cache.clear();
+#endif
+
 	_save_orphaned_subclasses();
 
 #ifdef TOOLS_ENABLED
