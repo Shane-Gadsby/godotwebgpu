@@ -1107,7 +1107,7 @@ bool RasterizerSceneGLES3::_draw_sky_passes(RID p_env, const Projection &p_proje
 				scene_state.multiview_data.view_index = layer;
 				_update_scene_ubo(scene_state.multiview_buffer, SCENE_MULTIVIEW_UNIFORM_LOCATION, sizeof(SceneState::MultiviewUBO), &scene_state.multiview_data, "Multiview UBO");
 			}
-			drawn = _draw_sky(p_env, p_projection, p_transform, p_sky_energy_multiplier, 1.0, multiview, p_flip_y, true, false, p_render_buffers, pass_specs[pass]) && drawn;
+			drawn = _draw_sky(p_env, p_projection, p_transform, p_sky_energy_multiplier, 1.0, multiview, p_flip_y, true, false, false, p_render_buffers, pass_specs[pass]) && drawn;
 		}
 	}
 
@@ -1118,7 +1118,7 @@ bool RasterizerSceneGLES3::_draw_sky_passes(RID p_env, const Projection &p_proje
 	return drawn;
 }
 
-bool RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_environment_effects_in_post, bool p_output_linear, const Ref<RenderSceneBuffersGLES3> &p_render_buffers, uint64_t p_pass_spec, bool p_hold) {
+bool RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_environment_effects_in_post, bool p_output_linear, bool p_linear_scene, const Ref<RenderSceneBuffersGLES3> &p_render_buffers, uint64_t p_pass_spec, bool p_hold) {
 	ERR_FAIL_COND_V(p_env.is_null(), false);
 
 	RSE::EnvironmentBG background = environment_get_background(p_env);
@@ -1133,10 +1133,11 @@ bool RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, 
 	if (p_flip_y) {
 		spec_constants |= SkyShaderGLES3::USE_INVERTED_Y;
 	}
-	if (!p_apply_environment_effects_in_post) {
+	// OUTPUT_LINEAR with APPLY_TONEMAPPING is a reflection probe's light as it is, without it a linear scene frame.
+	if (!p_apply_environment_effects_in_post || p_output_linear) {
 		spec_constants |= SkyShaderGLES3::APPLY_TONEMAPPING;
 	}
-	if (p_output_linear) {
+	if (p_output_linear || p_linear_scene) {
 		spec_constants |= SkyShaderGLES3::OUTPUT_LINEAR;
 	}
 	if (p_pass_spec != 0) {
@@ -3460,6 +3461,13 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		apply_environment_effects_in_post = true;
 	}
 
+	// Where the post pass tonemaps, the scene is drawn in linear light into a float frame, so that blending happens as in
+	// the other renderers and nothing is clipped before the tone curve. Without a float color buffer it stays sRGB
+	// encoded in the render target's format, as it does for the camera feed (which is drawn encoded) and debug views.
+	const bool linear_scene = apply_environment_effects_in_post && !is_reflection_probe && config->float_texture_supported &&
+			get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED &&
+			!(p_environment.is_valid() && environment_get_background(p_environment) == RSE::ENV_BG_CAMERA_FEED);
+
 	// Assign render data
 	// Use the format from rendererRD
 	RenderDataGLES3 render_data;
@@ -3505,7 +3513,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		// this should be the same for all cameras..
 		render_data.lod_distance_multiplier = p_camera_data->main_projection.get_lod_multiplier();
 
-		if (rt != nullptr && rt->color_type == GL_UNSIGNED_INT_2_10_10_10_REV && (glow_enabled || light_shafts_enabled)) {
+		if (!linear_scene && rt != nullptr && rt->color_type == GL_UNSIGNED_INT_2_10_10_10_REV && (glow_enabled || light_shafts_enabled)) {
 			// As our output is in sRGB and we're using 10bit color space, we can fake a little HDR to do glow...
 			render_data.luminance_multiplier = 0.25;
 		} else {
@@ -3841,6 +3849,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			fbo = GLES3::LightStorage::get_singleton()->reflection_probe_instance_get_framebuffer(render_data.reflection_probe, render_data.reflection_probe_pass);
 		} else {
 			rb->set_apply_environment_effects_in_post(apply_environment_effects_in_post);
+			rb->set_linear_scene(linear_scene);
 			rb->set_apply_canvas_bg_exposure(apply_canvas_bg_exposure);
 			fbo = rb->get_render_fbo(rb->emulate_multiview ? (int)eye : -1);
 		}
@@ -3868,11 +3877,12 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 				spec_constant_base_flags |= SceneShaderGLES3::USE_FOG_AERIAL_PERSPECTIVE;
 			}
 
-			if (!apply_environment_effects_in_post) {
+			// OUTPUT_LINEAR with APPLY_TONEMAPPING is a reflection probe's light as it is, without it a linear scene frame.
+			if (!apply_environment_effects_in_post || is_reflection_probe) {
 				spec_constant_base_flags |= SceneShaderGLES3::APPLY_TONEMAPPING;
 			}
 
-			if (is_reflection_probe) {
+			if (is_reflection_probe || linear_scene) {
 				spec_constant_base_flags |= SceneShaderGLES3::OUTPUT_LINEAR;
 			}
 
@@ -3983,7 +3993,9 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		// a) We explicitly request not to (i.e. ENV_BG_KEEP).
 		// b) We are rendering to a non-intermediate framebuffer with ENV_BG_CANVAS (shared between 2D and 3D).
 		if (!keep_color && (!draw_canvas || (rt && fbo != rt->fbo))) {
-			if (is_reflection_probe) {
+			if (linear_scene) {
+				clear_color = clear_color.srgb_to_linear();
+			} else if (is_reflection_probe) {
 				// A probe's faces hold linear light (radiance_inc.glsl).
 				clear_color = clear_color.srgb_to_linear();
 				if (config->radiance.encoded) {
@@ -4006,7 +4018,9 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			glActiveTexture(GL_TEXTURE0);
 			glBindTexture(target, rt->color);
 
-			if (apply_canvas_bg_exposure) {
+			if (linear_scene) {
+				copy_effects->copy_with_exposure(apply_canvas_bg_exposure ? tonemap_ubo.exposure : 1.0f, 1.0f, true);
+			} else if (apply_canvas_bg_exposure) {
 				copy_effects->copy_with_exposure(tonemap_ubo.exposure, render_data.luminance_multiplier);
 			} else {
 				copy_effects->copy_screen(render_data.luminance_multiplier);
@@ -4071,7 +4085,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			Transform3D transform = render_data.cam_transform;
 			Projection projection = render_data.cam_projection;
 
-			_draw_sky(render_data.environment, projection, transform, sky_energy_multiplier, render_data.luminance_multiplier, p_camera_data->view_count > 1, flip_y, apply_environment_effects_in_post, is_reflection_probe, rb, 0, !sky_passes_drawn);
+			_draw_sky(render_data.environment, projection, transform, sky_energy_multiplier, render_data.luminance_multiplier, p_camera_data->view_count > 1, flip_y, apply_environment_effects_in_post, is_reflection_probe, linear_scene, rb, 0, !sky_passes_drawn);
 		}
 
 		if (scene_state.used_screen_texture || scene_state.used_depth_texture) {
@@ -4110,7 +4124,8 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 					scene_state.enable_gl_blend(false);
 					scene_state.set_gl_cull_mode(RSE::CULL_MODE_DISABLED);
 					const bool one_eye = rb->emulate_multiview;
-					rb->generate_backbuffer_mipmaps(one_eye ? eye : 0, one_eye ? 1 : rb->get_view_count(), render_data.luminance_multiplier);
+					// A value scale of 0: the frame is linear.
+					rb->generate_backbuffer_mipmaps(one_eye ? eye : 0, one_eye ? 1 : rb->get_view_count(), linear_scene ? 0.0f : render_data.luminance_multiplier);
 					scene_state.enable_gl_depth_test(true);
 					glViewport(0, 0, size.x, size.y);
 				}
@@ -4189,6 +4204,7 @@ void RasterizerSceneGLES3::_render_light_shafts(const RenderDataGLES3 *p_render_
 		params.depth = p_depth;
 		params.color_size = internal_size;
 		params.luminance_multiplier = p_render_data->luminance_multiplier;
+		params.source_linear = rb->is_scene_linear();
 		params.settings = settings;
 		// The 3D image is stored upside down unless the render target's color is overridden (see render_scene()).
 		GLES3::RenderTarget *rt = GLES3::TextureStorage::get_singleton()->get_render_target(rb->get_render_target());
@@ -4403,6 +4419,9 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 	if (p_render_data->render_buffers->is_source_finished()) {
 		bcs_spec_constants |= PostShaderGLES3::SOURCE_FINISHED;
 	}
+	if (rb->is_scene_linear()) {
+		bcs_spec_constants |= PostShaderGLES3::SOURCE_LINEAR;
+	}
 
 	// The Environment's color grading, before the color correction LUT (render_scene() forced this pass for it).
 	if (p_render_data->environment.is_valid() && get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED) {
@@ -4509,6 +4528,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 				glow_buffers = rb->get_glow_buffers();
 
 				glow->set_luminance_multiplier(p_render_data->luminance_multiplier);
+				glow->set_source_linear(rb->is_scene_linear());
 
 				glow->set_intensity(glow_intensity);
 				glow->set_glow_bloom(glow_bloom);
@@ -4587,6 +4607,7 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 				glow_buffers = rb->get_glow_buffers();
 
 				glow->set_luminance_multiplier(p_render_data->luminance_multiplier);
+				glow->set_source_linear(rb->is_scene_linear());
 
 				glow->set_intensity(glow_intensity);
 				glow->set_glow_bloom(glow_bloom);

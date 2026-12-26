@@ -71,7 +71,8 @@ public:
 	void copy_screen(float p_multiply = 1.0);
 	// Draws one level of the 3D screen texture from the texture on unit 0, whose base level is the level above.
 	void linear_mipmap(bool p_array, int p_layer, float p_value_scale);
-	void copy_with_exposure(float p_exposure, float p_multiply);
+	// p_linear_output: leave the result in linear light.
+	void copy_with_exposure(float p_exposure, float p_multiply, bool p_linear_output = false);
 	void copy_cube_to_rect(const Rect2 &p_rect);
 	void copy_cube_to_panorama(float p_mip_level);
 	void bilinear_blur(GLuint p_source_texture, int p_mipmap_count, const Rect2i &p_region);

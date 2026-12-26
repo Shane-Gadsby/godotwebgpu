@@ -217,14 +217,15 @@ void CopyEffects::copy_screen(float p_multiply) {
 	draw_screen_triangle();
 }
 
-void CopyEffects::copy_with_exposure(float p_exposure, float p_multiply) {
-	bool success = copy.shader.version_bind_shader(copy.shader_version, CopyShaderGLES3::MODE_APPLY_LINEAR_EXPOSURE_TO_SRGB);
+void CopyEffects::copy_with_exposure(float p_exposure, float p_multiply, bool p_linear_output) {
+	const CopyShaderGLES3::ShaderVariant variant = p_linear_output ? CopyShaderGLES3::MODE_APPLY_LINEAR_EXPOSURE_TO_LINEAR : CopyShaderGLES3::MODE_APPLY_LINEAR_EXPOSURE_TO_SRGB;
+	bool success = copy.shader.version_bind_shader(copy.shader_version, variant);
 	if (!success) {
 		return;
 	}
 
-	copy.shader.version_set_uniform(CopyShaderGLES3::EXPOSURE, p_exposure, copy.shader_version, CopyShaderGLES3::MODE_APPLY_LINEAR_EXPOSURE_TO_SRGB);
-	copy.shader.version_set_uniform(CopyShaderGLES3::MULTIPLY, p_multiply, copy.shader_version, CopyShaderGLES3::MODE_APPLY_LINEAR_EXPOSURE_TO_SRGB);
+	copy.shader.version_set_uniform(CopyShaderGLES3::EXPOSURE, p_exposure, copy.shader_version, variant);
+	copy.shader.version_set_uniform(CopyShaderGLES3::MULTIPLY, p_multiply, copy.shader_version, variant);
 
 	draw_screen_triangle();
 }
