@@ -149,6 +149,10 @@ Config::Config() {
 
 	glGetIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &max_vertex_texture_image_units);
 	glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &max_texture_image_units);
+	GLint combined_texture_units = 0;
+	glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &combined_texture_units); // At least 32.
+	renderer_texture_unit_end = MAX(max_texture_image_units, MIN(combined_texture_units, 64));
+	texture_sample_budget = max_texture_image_units > 16 ? max_texture_image_units : max_texture_image_units - 1;
 	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture_size);
 	glGetIntegerv(GL_MAX_VIEWPORT_DIMS, max_viewport_size);
 	glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &max_vertex_attribs);

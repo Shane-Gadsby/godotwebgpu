@@ -744,10 +744,6 @@ private:
 		bool texscreen_copied = false;
 		bool used_screen_texture = false;
 
-		// What the renderer bound for a whole view or pass, by units from the last one, to put back after a material
-		// with enough textures to reach those units.
-		GLuint pass_textures[13] = {};
-		GLenum pass_targets[13] = {};
 		bool used_screen_texture_mipmaps = false; // By a visible material, so the copy's levels are drawn.
 		bool screen_texture_has_mipmaps = false; // The bound copy has levels to sample.
 		bool used_normal_texture = false;
@@ -874,7 +870,6 @@ private:
 	void _setup_lights(const RenderDataGLES3 *p_render_data, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_omni_light_count, uint32_t &r_spot_light_count, uint32_t &r_area_light_count, uint32_t &r_directional_shadow_count);
 	void _bind_global_shader_parameters();
 	void _bind_pass_texture(int p_from_last, GLenum p_target, GLuint p_texture);
-	void _restore_pass_textures(int p_material_units);
 	static bool _uniform_data_changed(LocalVector<uint8_t> &r_sent, const void *p_data, uint32_t p_size);
 	void _setup_environment(const RenderDataGLES3 *p_render_data, bool p_no_fog, const Size2i &p_screen_size, bool p_flip_y, const Color &p_default_bg_color, bool p_pancake_shadows, float p_shadow_bias = 0.0);
 	void _cap_light_passes(GeometryInstanceGLES3 *p_instance);

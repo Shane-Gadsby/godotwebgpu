@@ -760,13 +760,6 @@ void main() {
 	bool normal_used = false;
 #endif
 
-	// A material with enough textures to take a map's unit (see material_units_inc.glsl) is drawn without that map.
-#if defined(MATERIAL_TEXTURE_UNITS) && MATERIAL_TEXTURE_UNITS >= MAX_TEXTURE_UNITS - 6
-#define NO_NORMAL_MAP_UNIT
-#endif
-#if defined(MATERIAL_TEXTURE_UNITS) && MATERIAL_TEXTURE_UNITS >= MAX_TEXTURE_UNITS - 7
-#define NO_SPECULAR_MAP_UNIT
-#endif
 	if (normal_used || (using_light && bool(batch_flags & BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED))) {
 #ifdef NO_NORMAL_MAP_UNIT
 		normal.xy = vec2(0.0);
@@ -810,7 +803,7 @@ void main() {
 
 	// Emission (board task 542): see servers/rendering/renderer_rd/shaders/canvas.glsl.
 	vec3 emission = vec3(0.0);
-#if !defined(MATERIAL_TEXTURE_UNITS) || MATERIAL_TEXTURE_UNITS < MAX_TEXTURE_UNITS - 9
+#ifndef NO_EMISSION_MAP_UNIT
 	if (bool(batch_flags & BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED)) {
 		emission = texture(emission_texture, uv).rgb * emission_energy_in;
 	}

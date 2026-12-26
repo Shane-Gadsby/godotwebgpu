@@ -88,7 +88,7 @@ void process() {
 		glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &units);
 		particles_shader.field_texture_unit = units - 1;
 		particles_shader.request_texture_unit = units - 1 - ParticlesFrameParams::MAX_3D_TEXTURES;
-		const GLint globals_unit = GLES3::Config::get_singleton()->max_texture_image_units - 2;
+		const GLint globals_unit = GLES3::Config::get_singleton()->renderer_texture_unit_end - 2;
 		if (globals_unit >= particles_shader.request_texture_unit - 3) {
 			particles_shader.field_texture_unit = globals_unit - 1;
 			particles_shader.request_texture_unit = globals_unit - 1 - ParticlesFrameParams::MAX_3D_TEXTURES;
@@ -1705,7 +1705,7 @@ void ParticlesStorage::update_particles() {
 	glEnable(GL_RASTERIZER_DISCARD);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::get_feedback_fbo());
 
-	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 2);
+	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - 2);
 	glBindTexture(GL_TEXTURE_2D, GLES3::MaterialStorage::get_singleton()->global_shader_parameters_get_texture());
 
 	while (particle_update_list.first()) {
