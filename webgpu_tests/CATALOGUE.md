@@ -530,8 +530,9 @@ webgpu_tests/bake_key/run.sh
 webgpu_tests/web_shader_extras/run.sh
 
 # Forward Mobile web export is baked (board task 999): exports a small Mobile 3D project and requires 0 shaders converted to
-# WGSL in the page (an editor without wgsl_convert_cli beside it exports unbaked and starts far slower). Real-GPU Chrome
-# under Xvfb, ~1 min; MUTATE=1 exports with such an editor and the check must then fail:
+# WGSL in the page, and first that a command line export from an editor without wgsl_convert_cli beside it fails (task
+# 1001). Real-GPU Chrome under Xvfb, ~1 min; MUTATE=1 exports with such an editor and shader_baker/allow_unbaked on, and
+# the check must then fail:
 webgpu_tests/web_mobile_bake/run.sh
 
 # NaN containment: one NaN pixel through every bokeh DOF mode, glow, SSR and auto exposure, natively on Forward+ and

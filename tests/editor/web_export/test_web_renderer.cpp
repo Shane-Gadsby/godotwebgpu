@@ -156,6 +156,7 @@ TEST_CASE("[WebExport] A missing wgsl_convert_cli is reported, naming the path i
 	CHECK(missing.contains("wgsl_cli/build.sh"));
 	CHECK(missing.contains("in the browser"));
 	CHECK(missing.contains("shader_baker/enabled"));
+	CHECK(missing.contains("shader_baker/allow_unbaked"));
 
 	// Present: nothing to say.
 	Ref<FileAccess> f = FileAccess::open(tool, FileAccess::WRITE);
