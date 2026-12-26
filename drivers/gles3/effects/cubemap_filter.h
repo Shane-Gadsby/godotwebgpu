@@ -60,6 +60,8 @@ private:
 	uint32_t ggx_samples = 128;
 	int roughness_layers = 8;
 
+	void _set_filter_uniforms(CubemapFilterShaderGLES3::ShaderVariant p_mode, int p_source_size, int p_level_count, int p_layer, bool p_fast);
+
 public:
 	// Spherical harmonics of the first three bands, a vec4 each.
 	static constexpr int IRRADIANCE_SH_COUNT = 9;
@@ -76,6 +78,8 @@ public:
 	int get_roughness_levels(int p_mipmap_count) const { return CLAMP(roughness_layers, 1, MAX(p_mipmap_count, 1)); }
 
 	void filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubemap, GLuint p_dest_framebuffer, int p_source_size, int p_level_count, int p_layer, bool p_fast = false);
+	// The same filter into level p_layer of an octahedral map, layer p_dest_layer of a 2D array.
+	void filter_radiance_octahedral(GLuint p_source_cubemap, GLuint p_dest_array, int p_dest_layer, int p_dest_size, float p_border, GLuint p_dest_framebuffer, int p_source_size, int p_level_count, int p_layer);
 
 	// A buffer of IRRADIANCE_SH_COUNT vec4, zeroed, for project_irradiance() to write.
 	GLuint create_irradiance_buffer();

@@ -818,6 +818,12 @@ void LightStorage::reflection_atlas_set_size(RID p_ref_atlas, int p_reflection_s
 		glDeleteFramebuffers(1, &ra->filter_fbo);
 		ra->filter_fbo = 0;
 
+		if (ra->array != 0) {
+			GLES3::Utilities::get_singleton()->texture_free_data(ra->array);
+			ra->array = 0;
+			ra->array_layers = 0;
+		}
+
 		GLES3::Utilities::get_singleton()->texture_free_data(ra->depth);
 		ra->depth = 0;
 	}
@@ -861,6 +867,64 @@ GLuint LightStorage::_reflection_cubemap_create(const ReflectionAtlas *p_atlas, 
 	GLES3::Utilities::get_singleton()->texture_allocated_data(texture, data_size, p_name);
 
 	return texture;
+}
+
+GLuint LightStorage::_reflection_array_create(const ReflectionAtlas *p_atlas, int p_layers) {
+	const GLES3::Config *config = GLES3::Config::get_singleton();
+
+	GLuint texture = 0;
+	glGenTextures(1, &texture);
+	glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
+
+	uint32_t data_size = 0;
+	for (int m = 0; m < p_atlas->array_levels; m++) {
+		const int size = p_atlas->array_size >> m;
+		glTexImage3D(GL_TEXTURE_2D_ARRAY, m, config->radiance.internal_format, size, size, p_layers, 0, config->radiance.format, config->radiance.type, nullptr);
+		data_size += size * size * p_layers * config->radiance.pixel_size;
+	}
+
+	glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_BASE_LEVEL, 0);
+	glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, p_atlas->array_levels - 1);
+	glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+	GLES3::Utilities::get_singleton()->texture_allocated_data(texture, data_size, "Reflection probe atlas (octahedral array)");
+
+	return texture;
+}
+
+// Makes the array hold at least p_layers, keeping what the layers it had hold.
+void LightStorage::_reflection_array_reserve(ReflectionAtlas *p_atlas, int p_layers) {
+	if (p_layers <= p_atlas->array_layers) {
+		return;
+	}
+	const int layers = MIN(int(Math::next_power_of_2(uint32_t(p_layers))), int(p_atlas->reflections.size()));
+
+	glActiveTexture(GL_TEXTURE0);
+	const GLuint array = _reflection_array_create(p_atlas, layers);
+	if (p_atlas->array != 0) {
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, p_atlas->filter_fbo);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, array);
+		for (int m = 0; m < p_atlas->array_levels; m++) {
+			const int size = p_atlas->array_size >> m;
+			for (int l = 0; l < p_atlas->array_layers; l++) {
+				glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, p_atlas->array, m, l);
+				glCopyTexSubImage3D(GL_TEXTURE_2D_ARRAY, m, 0, 0, l, 0, 0, size, size);
+			}
+		}
+		glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+		GLES3::Utilities::get_singleton()->texture_free_data(p_atlas->array);
+	}
+	p_atlas->array = array;
+	p_atlas->array_layers = layers;
+}
+
+GLuint LightStorage::reflection_atlas_get_array(RID p_ref_atlas) const {
+	const ReflectionAtlas *atlas = reflection_atlas_owner.get_or_null(p_ref_atlas);
+	return atlas ? atlas->array : 0;
 }
 
 ReflectionAtlas::Capture &LightStorage::_reflection_atlas_get_capture(ReflectionAtlas *p_atlas, int p_index, ReflectionAtlas::CaptureType p_type) {
@@ -1054,7 +1118,15 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 		}
 
 		// Make room for our atlas entries
-		atlas->reflections.resize(atlas->count);
+		const bool use_array = GLES3::Config::get_singleton()->max_reflection_probes_per_object > 2;
+		atlas->reflections.resize(use_array ? MIN(atlas->count, GLES3::Config::MAX_REFLECTION_ARRAY_PROBES) : atlas->count);
+		if (use_array) {
+			// Twice the side of a cube face, as Forward+ has it, and a border one texel wide at the roughest level.
+			atlas->array_levels = GLES3::CubemapFilter::get_singleton()->get_roughness_levels(atlas->mipmap_count);
+			const int border = 1 << (atlas->array_levels - 1);
+			atlas->array_size = atlas->size * 2 + border * 2;
+			atlas->array_border = float(border) / atlas->array_size;
+		}
 
 		// The framebuffer for building our radiance.
 		glGenFramebuffers(1, &atlas->filter_fbo);
@@ -1103,7 +1175,11 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 	} else {
 		rpi->capture = reflection_probe_get_faces_per_step() >= 6 ? ReflectionAtlas::CAPTURE_ALWAYS : ReflectionAtlas::CAPTURE_PLACE;
 	}
-	GLuint radiance = atlas->reflections[rpi->atlas_index].radiance;
+	const bool use_array = GLES3::Config::get_singleton()->max_reflection_probes_per_object > 2;
+	if (use_array) {
+		_reflection_array_reserve(atlas, rpi->atlas_index + 1);
+	}
+	const GLuint radiance = use_array ? atlas->array : atlas->reflections[rpi->atlas_index].radiance;
 	ReflectionAtlas::Capture &capture = _reflection_atlas_get_capture(atlas, rpi->atlas_index, rpi->capture);
 	if (radiance == 0 || capture.color == 0) {
 		glActiveTexture(GL_TEXTURE0);
@@ -1166,6 +1242,16 @@ void LightStorage::_reflection_probe_instance_set_ready(ReflectionProbeInstance 
 	}
 }
 
+void LightStorage::_reflection_filter(ReflectionAtlas *p_atlas, const ReflectionProbeInstance *p_instance, int p_level_count, int p_level) {
+	GLES3::CubemapFilter *cubemap_filter = GLES3::CubemapFilter::get_singleton();
+	const GLuint source = _reflection_atlas_get_capture(p_atlas, p_instance->atlas_index, p_instance->capture).color;
+	if (GLES3::Config::get_singleton()->max_reflection_probes_per_object > 2) {
+		cubemap_filter->filter_radiance_octahedral(source, p_atlas->array, p_instance->atlas_index, p_atlas->array_size, p_atlas->array_border, p_atlas->filter_fbo, p_atlas->size, p_level_count, p_level);
+	} else {
+		cubemap_filter->filter_radiance(source, p_atlas->reflections[p_instance->atlas_index].radiance, p_atlas->filter_fbo, p_atlas->size, p_level_count, p_level);
+	}
+}
+
 bool LightStorage::reflection_probe_instance_postprocess_step(RID p_instance) {
 	GLES3::CubemapFilter *cubemap_filter = GLES3::CubemapFilter::get_singleton();
 	ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_instance);
@@ -1189,8 +1275,7 @@ bool LightStorage::reflection_probe_instance_postprocess_step(RID p_instance) {
 	if (LightStorage::get_singleton()->reflection_probe_get_update_mode(rpi->probe) == RSE::REFLECTION_PROBE_UPDATE_ALWAYS) {
 		// Using real time reflections, all roughness is done in one step
 		for (int m = 0; m < roughness_levels; m++) {
-			const GLES3::ReflectionAtlas::Reflection &reflection = atlas->reflections[rpi->atlas_index];
-			cubemap_filter->filter_radiance(_reflection_atlas_get_capture(atlas, rpi->atlas_index, rpi->capture).color, reflection.radiance, atlas->filter_fbo, atlas->size, roughness_levels, m);
+			_reflection_filter(atlas, rpi, roughness_levels, m);
 		}
 
 		rpi->rendering = false;
@@ -1198,8 +1283,7 @@ bool LightStorage::reflection_probe_instance_postprocess_step(RID p_instance) {
 		_reflection_probe_instance_set_ready(rpi);
 		return true;
 	} else {
-		const GLES3::ReflectionAtlas::Reflection &reflection = atlas->reflections[rpi->atlas_index];
-		cubemap_filter->filter_radiance(_reflection_atlas_get_capture(atlas, rpi->atlas_index, rpi->capture).color, reflection.radiance, atlas->filter_fbo, atlas->size, roughness_levels, rpi->processing_layer);
+		_reflection_filter(atlas, rpi, roughness_levels, rpi->processing_layer);
 
 		rpi->processing_layer++;
 		if (rpi->processing_layer >= roughness_levels) {

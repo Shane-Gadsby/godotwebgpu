@@ -1618,8 +1618,8 @@ uint32_t RasterizerSceneGLES3::_get_program_key(const GeometryInstanceGLES3 *p_i
 			uint32_t(p_instance->uses_lightmap || p_instance->lightmap_sh != nullptr) << 3;
 }
 
-// An object blends two probes. Forward+ and Mobile blend all of them per pixel, the smallest first, each filling what
-// the ones before left uncovered: the two taken here are those that would add the most to that at the object's centre.
+// An object blends two probes, or up to "max_per_object". Forward+ and Mobile blend them per pixel, the smallest first,
+// each filling what the ones before left uncovered: those taken here are those that would add the most to that at the object's centre.
 // Among probes that add nothing there, the one with the most weight of its own, then the nearest, then the smallest: it
 // fills in where the other one thins out, away from the centre.
 void RasterizerSceneGLES3::_select_reflection_probes(GeometryInstanceGLES3 *p_instance) {
@@ -1663,32 +1663,75 @@ void RasterizerSceneGLES3::_select_reflection_probes(GeometryInstanceGLES3 *p_in
 	}
 	candidates.sort();
 
-	if (candidates.size() > 2) {
+	const int max_probes = GLES3::Config::get_singleton()->max_reflection_probes_per_object;
+	if (int(candidates.size()) > max_probes) {
 		// What each probe adds after the smaller ones.
 		real_t covered = 0.0;
 		for (Candidate &candidate : candidates) {
 			candidate.added = MAX(real_t(0.0), candidate.weight - covered) * candidate.intensity;
 			covered += candidate.added;
 		}
-		int best[2] = { -1, -1 };
-		for (int i = 0; i < 2; i++) {
+		LocalVector<bool> taken;
+		taken.resize_initialized(candidates.size());
+		for (int i = 0; i < max_probes; i++) {
+			int best = -1;
 			for (int j = 0; j < int(candidates.size()); j++) {
-				if (j == best[0]) {
-					continue;
-				}
-				if (best[i] == -1 || candidates[j].fills_more_than(candidates[best[i]])) {
-					best[i] = j;
+				if (!taken[j] && (best == -1 || candidates[j].fills_more_than(candidates[best]))) {
+					best = j;
 				}
 			}
+			taken[best] = true;
 		}
-		p_instance->reflection_probe_rid_cache.push_back(candidates[MIN(best[0], best[1])].instance);
-		p_instance->reflection_probe_rid_cache.push_back(candidates[MAX(best[0], best[1])].instance);
+		for (uint32_t i = 0; i < candidates.size(); i++) {
+			if (taken[i]) {
+				p_instance->reflection_probe_rid_cache.push_back(candidates[i].instance);
+			}
+		}
 		return;
 	}
 
 	for (const Candidate &candidate : candidates) {
 		p_instance->reflection_probe_rid_cache.push_back(candidate.instance);
 	}
+}
+
+void RasterizerSceneGLES3::_add_reflection_probe_data(const RID &p_probe_instance, const Transform3D &p_inv_cam_transform) {
+	GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
+	int slot = 0;
+	if (!light_storage->reflection_probe_instance_claim_data(p_probe_instance, scene_state.view_stamp, slot)) {
+		return;
+	}
+	ERR_FAIL_INDEX(slot, GLES3::Config::MAX_REFLECTION_ARRAY_PROBES);
+	const GLES3::ReflectionProbe *probe = light_storage->get_reflection_probe(light_storage->reflection_probe_instance_get_probe(p_probe_instance));
+
+	ReflectionProbeData &data = reflection_probe_data[slot];
+	GLES3::MaterialStorage::store_transform(light_storage->reflection_probe_instance_get_view_matrix(p_probe_instance, scene_state.view_stamp, p_inv_cam_transform), data.local_matrix);
+	const Vector3 extents = probe->size * 0.5;
+	const Color ambient = probe->ambient_color.srgb_to_linear() * probe->ambient_color_energy;
+	for (int i = 0; i < 3; i++) {
+		data.box_extents[i] = extents[i];
+		data.box_offset[i] = probe->origin_offset[i];
+		data.ambient_color[i] = ambient[i];
+	}
+	data.intensity = probe->intensity;
+	data.blend_distance = probe->blend_distance;
+	data.ambient_mode = float(probe->ambient_mode);
+	data.box_project = probe->box_projection ? 1.0 : 0.0;
+	reflection_probe_data_count = MAX(reflection_probe_data_count, uint32_t(slot) + 1);
+}
+
+void RasterizerSceneGLES3::_upload_reflection_probe_data() {
+	const uint32_t buffer_size = GLES3::Config::MAX_REFLECTION_ARRAY_PROBES * sizeof(ReflectionProbeData);
+	if (reflection_probe_buffer == 0) {
+		glGenBuffers(1, &reflection_probe_buffer);
+		glBindBuffer(GL_UNIFORM_BUFFER, reflection_probe_buffer);
+		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, reflection_probe_buffer, buffer_size, nullptr, GL_STREAM_DRAW, "Reflection probe UBO");
+	}
+	glBindBufferBase(GL_UNIFORM_BUFFER, REFLECTION_PROBE_UNIFORM_LOCATION, reflection_probe_buffer);
+	if (reflection_probe_data_count > 0) {
+		glBufferSubData(GL_UNIFORM_BUFFER, 0, reflection_probe_data_count * sizeof(ReflectionProbeData), reflection_probe_data.ptr());
+	}
+	glBindBuffer(GL_UNIFORM_BUFFER, 0);
 }
 
 void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const RenderDataGLES3 *p_render_data, PassMode p_pass_mode, bool p_append) {
@@ -1875,6 +1918,11 @@ void RasterizerSceneGLES3::_fill_render_list(RenderListType p_render_list, const
 				}
 				inst->probe_list_key = probe_key;
 				inst->probe_list_layer_mask = inst->layer_mask;
+			}
+			if (GLES3::Config::get_singleton()->max_reflection_probes_per_object > 2) {
+				for (const RID &probe_instance : inst->reflection_probe_rid_cache) {
+					_add_reflection_probe_data(probe_instance, p_render_data->inv_cam_transform);
+				}
 			}
 		}
 
@@ -3517,7 +3565,11 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	_setup_lights(&render_data, using_shadows, render_data.directional_light_count, render_data.omni_light_count, render_data.spot_light_count, render_data.area_light_count, render_data.directional_shadow_count);
 	_setup_environment(&render_data, is_reflection_probe, screen_size, flip_y, clear_color, false);
 
+	reflection_probe_data_count = 0;
 	_fill_render_list(RENDER_LIST_OPAQUE, &render_data, PASS_MODE_COLOR);
+	if (GLES3::Config::get_singleton()->max_reflection_probes_per_object > 2) {
+		_upload_reflection_probe_data();
+	}
 
 	// Screen space ambient occlusion, computed from the depth pre-pass. Reflection probes and the debug views that show no
 	// lighting go without.
@@ -4890,7 +4942,7 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 			if (inst->reflection_probe_rid_cache.is_empty()) {
 				// We don't have any probes.
 				spec_constants |= SceneShaderGLES3::DISABLE_REFLECTION_PROBE;
-			} else if (inst->reflection_probe_rid_cache.size() > 1) {
+			} else if (inst->reflection_probe_rid_cache.size() > 1 && GLES3::Config::get_singleton()->max_reflection_probes_per_object <= 2) {
 				// We have a second probe.
 				spec_constants |= SceneShaderGLES3::SECOND_REFLECTION_PROBE;
 			}
@@ -5165,6 +5217,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 	GLint object_data_location = -1;
 	RID sent_probes[2]; // The probes the bound program and the two probe texture units hold.
 	bool white_ssao_bound = false;
+	Vector3i sent_probe_slots = Vector3i(-1, -1, -1); // The places the bound program holds, with more than two probes.
 
 	// Specializations constants used by all instances in the scene.
 	uint64_t base_spec_constants = p_params->spec_constant_base_flags;
@@ -5662,6 +5715,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				object_data_location = material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::OBJECT_DATA, program_shader->version, instance_variant, spec_constants);
 				sent_probes[0] = RID();
 				sent_probes[1] = RID();
+				sent_probe_slots = Vector3i(-1, -1, -1);
 				// Here, when the program is bound: the scene data block has no words to spare for these.
 				if (spec_constants & SceneShaderGLES3::USE_SSAO) {
 					// A stand-in for a draw without ambient occlusion (only the opaque pass takes one): white, and no
@@ -5826,7 +5880,23 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 			// Pass in reflection probe data
 			if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
-				if (pass == 0 && !(spec_constants & SceneShaderGLES3::DISABLE_REFLECTION_PROBE) && inst->reflection_probe_rid_cache.size() > 0 && (sent_probes[0] != inst->reflection_probe_rid_cache[0] || sent_probes[1] != (inst->reflection_probe_rid_cache.size() > 1 ? inst->reflection_probe_rid_cache[1] : RID()))) {
+				if (config->max_reflection_probes_per_object > 2) {
+					if (pass == 0 && !(spec_constants & SceneShaderGLES3::DISABLE_REFLECTION_PROBE) && inst->reflection_probe_rid_cache.size() > 0) {
+						// The places of its probes, a byte each, and their number. The probes are in the view's block.
+						uint32_t packed[2] = {};
+						const uint32_t count = MIN(inst->reflection_probe_rid_cache.size(), 8u);
+						for (uint32_t j = 0; j < count; j++) {
+							packed[j >> 2] |= uint32_t(GLES3::LightStorage::get_singleton()->reflection_probe_instance_get_slot(inst->reflection_probe_rid_cache[j])) << ((j & 3) * 8);
+						}
+						const Vector3i slots(packed[0], packed[1], count);
+						if (slots != sent_probe_slots) {
+							sent_probe_slots = slots;
+							glUniform3ui(material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES3::REFPROBE_SLOTS, shader->version, instance_variant, spec_constants), packed[0], packed[1], count);
+							glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 8);
+							glBindTexture(GL_TEXTURE_2D_ARRAY, GLES3::LightStorage::get_singleton()->reflection_atlas_get_array(p_render_data->reflection_atlas));
+						}
+					}
+				} else if (pass == 0 && !(spec_constants & SceneShaderGLES3::DISABLE_REFLECTION_PROBE) && inst->reflection_probe_rid_cache.size() > 0 && (sent_probes[0] != inst->reflection_probe_rid_cache[0] || sent_probes[1] != (inst->reflection_probe_rid_cache.size() > 1 ? inst->reflection_probe_rid_cache[1] : RID()))) {
 					GLES3::LightStorage *light_storage = GLES3::LightStorage::get_singleton();
 					sent_probes[0] = inst->reflection_probe_rid_cache[0];
 					sent_probes[1] = inst->reflection_probe_rid_cache.size() > 1 ? inst->reflection_probe_rid_cache[1] : RID();
@@ -6606,6 +6676,7 @@ void RasterizerSceneGLES3::material_set_use_debanding(bool p_enable) {
 
 RasterizerSceneGLES3::RasterizerSceneGLES3() {
 	singleton = this;
+	reflection_probe_data.resize_initialized(GLES3::Config::MAX_REFLECTION_ARRAY_PROBES);
 	camera_finish = memnew(GLES3::CameraFinish);
 
 	GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
@@ -6693,6 +6764,10 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
 		global_defines += "\n#define MAX_FORWARD_LIGHTS " + itos(config->max_lights_per_object) + "u\n";
 		scene_state.object_data.resize((OBJECT_DATA_HEADER_ROWS + (3 * config->max_lights_per_object + 3) / 4) * 4);
 		global_defines += "\n#define MAX_DECALS " + itos(config->max_decals) + "\n";
+		if (config->max_reflection_probes_per_object > 2) {
+			global_defines += "\n#define REFLECTION_PROBE_ARRAY\n";
+			global_defines += "\n#define MAX_REFLECTION_ARRAY_PROBES " + itos(GLES3::Config::MAX_REFLECTION_ARRAY_PROBES) + "\n";
+		}
 
 		if (config->force_vertex_shading) {
 			global_defines += "\n#define USE_VERTEX_LIGHTING\n";
@@ -6921,6 +6996,9 @@ RasterizerSceneGLES3::~RasterizerSceneGLES3() {
 		GLES3::Utilities::get_singleton()->buffer_free_data(scene_state.prev_multiview_buffer);
 	}
 
+	if (reflection_probe_buffer != 0) {
+		GLES3::Utilities::get_singleton()->buffer_free_data(reflection_probe_buffer);
+	}
 	if (scene_state.camera_effects_buffer != 0) {
 		GLES3::Utilities::get_singleton()->buffer_free_data(scene_state.camera_effects_buffer);
 	}

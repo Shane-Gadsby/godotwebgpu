@@ -72,6 +72,9 @@ public:
 	int64_t max_renderable_lights = 0;
 	int64_t max_lights_per_object = 0;
 	int64_t max_shadowed_lights_per_object = 0;
+	// Above 2, reflection probes are kept as octahedral maps in one 2D array and each object blends that many.
+	int max_reflection_probes_per_object = 2;
+	static constexpr int MAX_REFLECTION_ARRAY_PROBES = 128; // Each takes 128 bytes of a 16 KB uniform block.
 
 	bool generate_wireframes = false;
 
