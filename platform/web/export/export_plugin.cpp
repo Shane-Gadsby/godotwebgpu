@@ -775,6 +775,8 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) 
 	// option. Presets created before this default changed therefore keep their
 	// stored `false` — the export warning below is what tells their owner.
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_baker/enabled"), true));
+	// Off: an editor without wgsl_convert_cli beside it refuses the export rather than ship unbaked shaders.
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_baker/allow_unbaked"), false));
 	// Ship the baked cache as <name>.shaders.pck instead of inside <name>.pck.
 	// The shader cache is two thirds of a baked pck and changes only when the
 	// shaders do, so a deploy that uploads whole files (scp, S3, a zip) then
@@ -831,7 +833,7 @@ bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPre
 		return p_preset->get("vram_texture_compression/for_desktop").operator bool() && p_preset->get("vram_texture_compression/for_mobile").operator bool();
 	}
 
-	if (p_option == "shader_baker/separate_pack" || p_option == "shader_baker/variant_pruning") {
+	if (p_option == "shader_baker/allow_unbaked" || p_option == "shader_baker/separate_pack" || p_option == "shader_baker/variant_pruning") {
 		return p_preset->get("shader_baker/enabled").operator bool();
 	}
 
@@ -936,10 +938,10 @@ Ref<Texture2D> EditorExportPlatformWeb::get_logo() const {
 	return logo;
 }
 
-// WebGPU fork: the baker shells out to wgsl_convert_cli, which it looks for beside the editor executable. Without it the
-// export still works, but nothing is baked and the game converts every shader in the browser (237 stages: 3.9 s to the
-// first frame against 1.4 s baked, board task 791). The one WARNING line the baker printed was lost in a long log, so
-// the dialog and the export log say it too.
+// WebGPU fork: the baker shells out to wgsl_convert_cli, which it looks for beside the editor executable. Without it
+// nothing is baked and the game converts every shader in the browser (237 stages: 3.9 s to the first frame against 1.4 s
+// baked, board task 791). Warnings about that went unread (task 1001), so the export is refused unless the preset turns
+// shader_baker/allow_unbaked on.
 String EditorExportPlatformWeb::get_wgsl_converter_problem(const String &p_search_dir) {
 #ifdef WEBGPU_SHADER_BAKER_ENABLED
 	// The same place and name as _find_wgsl_convert_cli() in drivers/webgpu/wgsl_bake_subprocess.cpp. That file is an input of
@@ -952,7 +954,12 @@ String EditorExportPlatformWeb::get_wgsl_converter_problem(const String &p_searc
 	if (FileAccess::exists(looked_for)) {
 		return String();
 	}
-	return vformat(TTR("The shader baker's tool \"wgsl_convert_cli\" was not found. It looked for \"%s\" (the folder of the editor executable is the only place it looks). Without it no shaders are baked, and the exported game converts every shader in the browser when it starts, several seconds slower. Get the tool from the release archive of this editor, or build it with drivers/webgpu/wgsl_cli/build.sh, put it in that folder and restart the editor. To export without baking on purpose, turn \"shader_baker/enabled\" off."), looked_for);
+	// Short lines: the export dialog shows each as its own item and trims what does not fit.
+	return TTR("The shader baker's tool \"wgsl_convert_cli\" was not found, so no shaders can be baked.") + "\n" +
+			TTR("Without them the game converts every shader in the browser and starts several seconds slower.") + "\n" +
+			vformat(TTR("It must be beside the editor executable: \"%s\""), looked_for) + "\n" +
+			TTR("Get it from this editor's release archive, or build it with drivers/webgpu/wgsl_cli/build.sh.") + "\n" +
+			TTR("To export unbaked on purpose, turn \"shader_baker/allow_unbaked\" on (or \"shader_baker/enabled\" off).");
 #else
 	return String();
 #endif
@@ -964,6 +971,38 @@ String EditorExportPlatformWeb::get_wgsl_converter_problem() {
 #else
 	return String();
 #endif
+}
+
+String EditorExportPlatformWeb::_get_unbaked_export_error(const Ref<EditorExportPreset> &p_preset) const {
+	if (!bool(p_preset->get("shader_baker/enabled")) || bool(p_preset->get("shader_baker/allow_unbaked")) || !_get_renderer_plan(p_preset).webgpu_shader_files) {
+		return String();
+	}
+	return get_wgsl_converter_problem();
+}
+
+bool EditorExportPlatformWeb::_refuse_unbaked_export(const Ref<EditorExportPreset> &p_preset) {
+	const String problem = _get_unbaked_export_error(p_preset);
+	if (problem.is_empty()) {
+		return false;
+	}
+	add_message(EXPORT_MESSAGE_ERROR, TTR("Shader Baker"), problem);
+	return true;
+}
+
+Error EditorExportPlatformWeb::export_pack(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags) {
+	return _refuse_unbaked_export(p_preset) ? ERR_UNCONFIGURED : EditorExportPlatform::export_pack(p_preset, p_debug, p_path, p_flags);
+}
+
+Error EditorExportPlatformWeb::export_zip(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags) {
+	return _refuse_unbaked_export(p_preset) ? ERR_UNCONFIGURED : EditorExportPlatform::export_zip(p_preset, p_debug, p_path, p_flags);
+}
+
+Error EditorExportPlatformWeb::export_pack_patch(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, const Vector<String> &p_patches, BitField<EditorExportPlatform::DebugFlags> p_flags) {
+	return _refuse_unbaked_export(p_preset) ? ERR_UNCONFIGURED : EditorExportPlatform::export_pack_patch(p_preset, p_debug, p_path, p_patches, p_flags);
+}
+
+Error EditorExportPlatformWeb::export_zip_patch(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, const Vector<String> &p_patches, BitField<EditorExportPlatform::DebugFlags> p_flags) {
+	return _refuse_unbaked_export(p_preset) ? ERR_UNCONFIGURED : EditorExportPlatform::export_zip_patch(p_preset, p_debug, p_path, p_patches, p_flags);
 }
 
 String EditorExportPlatformWeb::get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const {
@@ -1029,6 +1068,11 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
 	valid = dvalid || rvalid;
 	r_missing_templates = !valid;
 
+	const String unbaked_error = _get_unbaked_export_error(p_preset);
+	if (!unbaked_error.is_empty()) {
+		err += unbaked_error + "\n";
+	}
+
 	// WebGPU fork: the shader baker keys its cache on the editor's commit, so a template from any other commit
 	// (an editor updated without its templates, or templates from another local build) finds none of the baked
 	// shaders and compiles every one at load: 60-100 s instead of a few. Exporting still works, so this is a
@@ -1056,7 +1100,7 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
 		r_error = err;
 	}
 
-	return valid;
+	return valid && unbaked_error.is_empty();
 #endif // !MODULE_MONO_ENABLED
 }
 
@@ -1112,7 +1156,9 @@ bool EditorExportPlatformWeb::has_valid_project_configuration(const Ref<EditorEx
 			// task for how easy this was to hit and how confusing the silent failure was).
 			err += TTR("\"Shader Baker\" is enabled, but the editor is not currently running with a RenderingDevice-based renderer (Vulkan/Metal/D3D12). Baking will silently produce zero baked shaders. Restart the editor with --rendering-driver vulkan (or switch Advanced Settings > Rendering > Renderer to Forward+/Mobile) before exporting.") + "\n";
 		}
-		if (p_preset->get("shader_baker/enabled").operator bool() && renderer_plan.webgpu_shader_files) {
+		// Without the converter the export is refused (has_valid_export_configuration()); this is the warning left
+		// when the preset allows it.
+		if (p_preset->get("shader_baker/enabled").operator bool() && p_preset->get("shader_baker/allow_unbaked").operator bool() && renderer_plan.webgpu_shader_files) {
 			const String converter_problem = get_wgsl_converter_problem();
 			if (!converter_problem.is_empty()) {
 				err += converter_problem + "\n";
@@ -1644,6 +1690,11 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 		return ERR_FILE_BAD_PATH;
 	}
 
+	// Also here, for the callers that do not ask can_export() first (Run in Browser, scripts).
+	if (_refuse_unbaked_export(p_preset)) {
+		return ERR_UNCONFIGURED;
+	}
+
 	// Find the correct template
 	const WebRenderer::Plan renderer_plan = _get_renderer_plan(p_preset);
 	const bool extensions_support = (bool)p_preset->get("variant/extensions_support");
@@ -1777,15 +1828,12 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 		add_message(EXPORT_MESSAGE_WARNING, TTR("Shader Baker"), TTR("shader_baker/enabled is on, but this editor has no RenderingDevice renderer (it was started with --headless, or runs Compatibility), so NO shaders are baked: there will be no .shaders.pck, and the exported game translates every shader at load, a start-up several seconds slower. Export from a window, or under xvfb-run with --rendering-driver vulkan (a software Vulkan device such as lavapipe is enough). To export without baking on purpose, turn \"shader_baker/enabled\" off."));
 	}
 
-	// WebGPU fork: no wgsl_convert_cli beside the editor means nothing is baked (see get_wgsl_converter_problem()). The
-	// export does not fail: an export without the tool works, only slower to start. The dialog's log gets a warning
-	// (an error message there would show the finished export as failed), and the console and a command-line export an
-	// error-severity line.
+	// WebGPU fork: no wgsl_convert_cli beside the editor means nothing is baked. Only reached with
+	// shader_baker/allow_unbaked on (see _refuse_unbaked_export() above).
 	if (renderer_plan.webgpu_shader_files && bool(p_preset->get("shader_baker/enabled"))) {
 		const String converter_problem = get_wgsl_converter_problem();
 		if (!converter_problem.is_empty()) {
 			add_message(EXPORT_MESSAGE_WARNING, TTR("Shader Baker"), converter_problem);
-			ERR_PRINT("Shader Baker: wgsl_convert_cli is missing, so this export bakes no shaders. The exported game will convert every shader in the browser and start slower.");
 		}
 	}
 
