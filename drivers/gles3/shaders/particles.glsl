@@ -119,22 +119,22 @@ layout(location = 4) in highp vec4 xform_2;
 layout(location = 5) in highp vec4 xform_3;
 #endif
 #ifdef USERDATA1_USED
-in highp vec4 userdata1;
+layout(location = 6) in highp vec4 userdata1;
 #endif
 #ifdef USERDATA2_USED
-in highp vec4 userdata2;
+layout(location = 7) in highp vec4 userdata2;
 #endif
 #ifdef USERDATA3_USED
-in highp vec4 userdata3;
+layout(location = 8) in highp vec4 userdata3;
 #endif
 #ifdef USERDATA4_USED
-in highp vec4 userdata4;
+layout(location = 9) in highp vec4 userdata4;
 #endif
 #ifdef USERDATA5_USED
-in highp vec4 userdata5;
+layout(location = 10) in highp vec4 userdata5;
 #endif
 #ifdef USERDATA6_USED
-in highp vec4 userdata6;
+layout(location = 11) in highp vec4 userdata6;
 #endif
 
 out highp vec4 out_color; //tfb:
@@ -338,7 +338,12 @@ bool emit_subparticle(mat4 p_xform, vec3 p_velocity, vec4 p_color, vec4 p_custom
 #ifdef SUB_EMIT_PASS
 	if (sub_emit_count == 0u) {
 		sub_emit_flags = p_flags & 31u;
-		sub_emit_xform = p_xform;
+		// Column by column, for the same compiler bug as `xform` in `main()`: assigned whole, the request kept the parent's
+		// transform and lost what its shader had changed in the copy it passed.
+		sub_emit_xform[0] = p_xform[0];
+		sub_emit_xform[1] = p_xform[1];
+		sub_emit_xform[2] = p_xform[2];
+		sub_emit_xform[3] = p_xform[3];
 		sub_emit_velocity = p_velocity;
 		sub_emit_color = p_color;
 		sub_emit_custom = p_custom;
@@ -393,7 +398,13 @@ void main() {
 	bool restart_color = false;
 	bool restart_custom = false;
 
-	mat4 xform = mat4(1.0);
+	// One column at a time, never `mat4(...)`: NVIDIA's desktop GLSL compiler (620.73) otherwise loses a later write to one
+	// component of a copy of this matrix (`mat4 m = TRANSFORM; m[3].y += 16.0;`) (task 1000).
+	mat4 xform;
+	xform[0] = vec4(1.0, 0.0, 0.0, 0.0);
+	xform[1] = vec4(0.0, 1.0, 0.0, 0.0);
+	xform[2] = vec4(0.0, 0.0, 1.0, 0.0);
+	xform[3] = vec4(0.0, 0.0, 0.0, 1.0);
 	uint flags = 0u;
 
 	if (clear) {

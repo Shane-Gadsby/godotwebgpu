@@ -10,6 +10,11 @@ TEMPLATE="${1:?template zip}"; W="${2:?work dir}"; shift 2
 EDITOR=""
 [[ $# -gt 0 && "$1" != --* ]] && { EDITOR="$1"; shift; }
 [[ -n "$EDITOR" ]] || EDITOR="$HERE/../../bin/godot.linuxbsd.editor.x86_64"
+# The real GPU where there is an NVIDIA one: its compiler miscompiled the particle shader where llvmpipe and ANGLE did not
+# (task 1000). GL_PARTICLE_FEATURES_SOFTWARE=1 keeps the default GL (llvmpipe under xvfb).
+if [[ -z "${GL_PARTICLE_FEATURES_SOFTWARE:-}" ]] && command -v nvidia-smi >/dev/null; then
+	export __GLX_VENDOR_LIBRARY_NAME=nvidia __NV_PRIME_RENDER_OFFLOAD=1
+fi
 rm -rf "$W/native_gl" "$W/reference"
 mkdir -p "$W/reference" "$W/native_gl" "$W/xdg"
 W="$(cd "$W" && pwd)"
@@ -26,5 +31,6 @@ for c in field sdf emit emit2d interp sub_constant sub_end sub_collision sub2d; 
 		"$EDITOR" --path "$W/native" --audio-driver Dummy --rendering-method gl_compatibility --rendering-driver opengl3 >"$W/native_gl/$c.log" 2>&1 ||
 		echo "native Compatibility $c failed, see $W/native_gl/$c.log"
 done
+echo "native Compatibility ran on: $(grep -h -o 'Using Device: .*' "$W"/native_gl/*.log | sort -u | paste -sd ';')"
 PROJECT_DIR="$HERE/project" "$HERE/../gl_perf/export.sh" "$TEMPLATE" "$W/export" "$EDITOR" | tail -1 || exit 1
 xvfb-run -a -s "-screen 0 1280x720x24" node "$HERE/run.mjs" --dir "$W/export/site" --reference "$W/reference" --native-gl "$W/native_gl" "$@"

@@ -270,6 +270,7 @@ private:
 		Vector3 sorted_axis;
 
 		uint32_t userdata_count = 0;
+		uint32_t userdata_mask = 0;
 
 		bool dirty = false;
 		SelfList<Particles> update_list;
@@ -330,6 +331,7 @@ private:
 	void _particles_process(Particles *p_particles, double p_delta);
 	void _particles_upload_emission_requests(Particles *particles);
 	void _particles_free_data(Particles *particles);
+	void _particles_set_process_attributes(const Particles *particles);
 	void _particles_update_buffers(Particles *particles);
 	void _particles_update_instance_buffer(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
 	bool _particles_need_camera(const Particles *particles) const;

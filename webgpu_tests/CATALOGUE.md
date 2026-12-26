@@ -906,7 +906,9 @@ webgpu_tests/gl_particle_order/run.sh <webgl template zip> <work dir> [editor]
 
 # Particle features on the Compatibility renderer (tasks 878 and 967): vector field attractors, SDF colliders, emit_particle() (3D and
 # 2D), emission interpolation and sub-emitters (constant, at end, at collision, 2D) draw as native Forward+ does, in real-GPU Chrome and natively, with the GL calls a frame printed; hidden
-# display (~2 min). Run after any change to particles_storage.cpp's process side, particles.glsl or particles_pyramid.glsl:
+# display (~2 min). The native Compatibility runs use the NVIDIA GPU where there is one (its compiler has miscompiled the particle
+# shader where llvmpipe did not, task 1000) and print the device; GL_PARTICLE_FEATURES_SOFTWARE=1 keeps llvmpipe.
+# Run after any change to particles_storage.cpp's process side, particles.glsl or particles_pyramid.glsl:
 webgpu_tests/gl_particle_features/run.sh <webgl template zip> <work dir> [editor]
 
 # Blend shapes on the Compatibility renderer (task 875): poses against the same ones computed on the CPU, mesh readback,

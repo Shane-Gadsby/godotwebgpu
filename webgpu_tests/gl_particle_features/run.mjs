@@ -135,8 +135,8 @@ if (!flag('counts-only')) {
 			// in sRGB, so only where they are is compared with it, and how bright with what three of them should make.
 			const added = name === 'sub_end' || name === 'sub_collision';
 			const d = picture && diff(picture, reference, added);
-			// Of the pixels drawn, at most one in twenty may differ: edges. The native run is on llvmpipe, whose filtering of
-			// the 3D textures moves a few colliding particles.
+			// Of the pixels drawn, at most one in twenty may differ: edges. The native run may be on llvmpipe, whose filtering
+			// of the 3D textures moves a few colliding particles.
 			check(d && d.drawn > (added ? 0.004 : 0.01) && d.off < d.drawn * (where === 'native' ? 0.12 : 0.05),
 					`${name} ${where}: ${d ? `as Forward+ draws it (${percent(d.off)} of pixels differ, ${percent(d.drawn)} drawn)` : 'no picture'}`);
 			if (added) {
