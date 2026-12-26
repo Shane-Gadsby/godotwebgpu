@@ -98,6 +98,11 @@ for (const name of Object.keys(RESTRICTIONS)) {
 	const bad = r.logs.filter((l) => /PAGEERROR|SCRIPT ERROR|^ERROR|SHADER ERROR|link failed|compilation failed/i.test(l));
 	check(bad.length === 0, `${name}: no errors${bad.length ? ': ' + bad.slice(0, 4).join(' | ') : ''}`);
 	check(Object.keys(r.errors).length === 0, `${name}: no draw rejected by WebGL ${JSON.stringify(r.errors)}`);
+	// A format the device cannot take as it is gets converted, which is said once for each format, not once for each upload.
+	const converted = r.logs.filter((l) => l.includes('not supported by hardware, converting'));
+	check(new Set(converted).size === converted.length, `${name}: each format conversion is warned once (${converted.length} warnings, ${new Set(converted).size} different)`);
+	const floats = converted.filter((l) => /format (RFloat|RGFloat|RGBFloat|RGBAFloat) /.test(l));
+	check(floats.length === (name === 'no-float-linear' ? 4 : 0), `${name}: ${floats.length} 32-bit float formats converted`);
 	const got = samples(r.logs);
 	if (name === 'none') {
 		reference = got;
