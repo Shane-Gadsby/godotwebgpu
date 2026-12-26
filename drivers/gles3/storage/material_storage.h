@@ -87,6 +87,9 @@ struct Shader {
 
 struct MaterialData {
 	void update_uniform_buffer(const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters, uint8_t *p_buffer, uint32_t p_buffer_size);
+	// Sky materials: Colors are written to the uniform block as linear light.
+	bool linear_color = false;
+
 	void update_textures(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, HashMap<int, RID>> &p_default_textures, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, RID *p_textures, bool p_use_linear_color);
 	RID get_default_texture_id(ShaderLanguage::DataType p_type, ShaderLanguage::ShaderNode::Uniform::Hint p_hint);
 
@@ -234,6 +237,11 @@ ShaderData *_create_sky_shader_func();
 
 struct SkyMaterialData : public MaterialData {
 	SkyShaderData *shader_data = nullptr;
+	// Set by bind_uniforms(), for the shader's uniform of that name.
+	uint32_t source_color_mask = 0;
+
+	SkyMaterialData() { linear_color = true; }
+
 	bool uniform_set_updated = false;
 
 	virtual void set_render_priority(int p_priority) {}

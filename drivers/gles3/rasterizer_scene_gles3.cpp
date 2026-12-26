@@ -920,10 +920,11 @@ void RasterizerSceneGLES3::_setup_sky(const RenderDataGLES3 *p_render_data, cons
 					sky_light_data.energy *= RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
 				}
 
-				Color srgb_col = light_storage->light_get_color(base);
-				sky_light_data.color[0] = srgb_col.r;
-				sky_light_data.color[1] = srgb_col.g;
-				sky_light_data.color[2] = srgb_col.b;
+				// LIGHTn_COLOR is linear, as in Forward+.
+				Color linear_col = light_storage->light_get_color(base).srgb_to_linear();
+				sky_light_data.color[0] = linear_col.r;
+				sky_light_data.color[1] = linear_col.g;
+				sky_light_data.color[2] = linear_col.b;
 
 				sky_light_data.enabled = true;
 
@@ -990,26 +991,27 @@ void RasterizerSceneGLES3::_setup_sky(const RenderDataGLES3 *p_render_data, cons
 	}
 }
 
-// What the sky pass would write for a plain color background behind fog without sun scatter (sky.glsl),
-// so that the clear can write it instead. p_color is the background color, sRGB encoded.
-Color RasterizerSceneGLES3::_get_plain_background_fog_color(RID p_env, const Color &p_color, float p_bg_energy_multiplier, float p_exposure) const {
-	// srgb_to_linear() as tonemap_inc.glsl has it, then the background energy.
-	Color color;
+// What the Compatibility renderer stores for a plain color background (sRGB encoded, before the luminance multiplier),
+// so that the clear can write it: the color as linear light with the background energy, behind fog without sun scatter
+// (sky.glsl) if p_fog, and with the exposure. A tone curve or white balance is left to the sky pass. p_color is the
+// background color, sRGB encoded.
+Color RasterizerSceneGLES3::_get_plain_background_color(RID p_env, const Color &p_color, float p_bg_energy_multiplier, float p_exposure, bool p_fog) const {
+	Color color = p_color.srgb_to_linear();
 	for (int i = 0; i < 3; i++) {
-		const float c = p_color[i];
-		color[i] = c * (c * (c * 0.305306011f + 0.682171111f) + 0.012522878f) * p_bg_energy_multiplier;
+		color[i] *= p_bg_energy_multiplier;
 	}
 
-	const Color light_color = environment_get_fog_light_color(p_env).srgb_to_linear() * environment_get_fog_light_energy(p_env);
-	const Color fog_color = light_color.lerp(color, environment_get_fog_aerial_perspective(p_env));
-	color = color.lerp(fog_color, environment_get_fog_sky_affect(p_env));
-
-	// linear_to_srgb() as tonemap_inc.glsl has it, after the exposure.
-	Color result;
-	for (int i = 0; i < 3; i++) {
-		result[i] = MAX(1.055f * Math::pow(MAX(color[i] * p_exposure, 0.0f), 0.416666667f) - 0.055f, 0.0f);
+	if (p_fog) {
+		const Color light_color = environment_get_fog_light_color(p_env).srgb_to_linear() * environment_get_fog_light_energy(p_env);
+		const Color fog_color = light_color.lerp(color, environment_get_fog_aerial_perspective(p_env));
+		color = color.lerp(fog_color, environment_get_fog_sky_affect(p_env));
 	}
-	result.a = 1.0;
+
+	for (int i = 0; i < 3; i++) {
+		color[i] = MAX(color[i] * p_exposure, 0.0f);
+	}
+	Color result = color.linear_to_srgb();
+	result.a = p_color.a;
 	return result;
 }
 
@@ -1068,6 +1070,7 @@ void RasterizerSceneGLES3::_draw_sky(RID p_env, const Projection &p_projection, 
 	material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::TIME, time, shader_data->version, SkyShaderGLES3::MODE_BACKGROUND, spec_constants);
 	material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::SKY_ENERGY_MULTIPLIER, p_sky_energy_multiplier, shader_data->version, SkyShaderGLES3::MODE_BACKGROUND, spec_constants);
 	material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::LUMINANCE_MULTIPLIER, p_luminance_multiplier, shader_data->version, SkyShaderGLES3::MODE_BACKGROUND, spec_constants);
+	material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::SOURCE_COLOR_MASK, material_data->source_color_mask, shader_data->version, SkyShaderGLES3::MODE_BACKGROUND, spec_constants);
 
 	Color fog_color = environment_get_fog_light_color(p_env).srgb_to_linear() * environment_get_fog_light_energy(p_env);
 	material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::FOG_ENABLED, environment_get_fog_enabled(p_env), shader_data->version, SkyShaderGLES3::MODE_BACKGROUND, spec_constants);
@@ -1147,6 +1150,7 @@ void RasterizerSceneGLES3::_update_sky_radiance(RID p_env, const Projection &p_p
 		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::PROJECTION, cm.columns[2][0], cm.columns[0][0], cm.columns[2][1], cm.columns[1][1], shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
 		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::SKY_ENERGY_MULTIPLIER, p_sky_energy_multiplier, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
 		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::LUMINANCE_MULTIPLIER, 1.0, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
+		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::SOURCE_COLOR_MASK, material_data->source_color_mask, shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
 
 		Color fog_color = environment_get_fog_light_color(p_env).srgb_to_linear() * environment_get_fog_light_energy(p_env);
 		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES3::FOG_ENABLED, environment_get_fog_enabled(p_env), shader_data->version, SkyShaderGLES3::MODE_CUBEMAP);
@@ -3394,7 +3398,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
 
 	bool draw_sky = false;
-	bool draw_sky_fog_only = false;
+	bool draw_flat_color_sky = false;
 	bool keep_color = false;
 	bool draw_canvas = false;
 	bool draw_feed = false;
@@ -3422,34 +3426,26 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 					clear_color = environment_get_bg_color(render_data.environment);
 				}
 
-				Color plain_fog_color;
-				bool plain_fog = false;
-				if (!render_data.transparent_bg && environment_get_fog_enabled(render_data.environment)) {
-					// A plain color behind fog is one color all over, so it can be cleared to. The sky pass is only
-					// needed when the sun scatters into it, or the tone curve or white balance have to be applied here. A
-					// reflection probe holds linear light, which the sky pass writes.
-					const bool tonemap_is_linear = apply_environment_effects_in_post || environment_get_tone_mapper(render_data.environment) == RSE::ENV_TONE_MAPPER_LINEAR;
-					if (!is_reflection_probe && environment_get_fog_sun_scatter(render_data.environment) <= 0.001 && tonemap_is_linear && tonemap_ubo.white_balance[3] <= 0.0f && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) {
-						plain_fog = true;
-						plain_fog_color = _get_plain_background_fog_color(render_data.environment, clear_color, bg_energy_multiplier, tonemap_ubo.exposure) * render_data.luminance_multiplier;
-					} else {
-						draw_sky_fog_only = true;
-						GLES3::MaterialStorage::get_singleton()->material_set_param(sky_globals.fog_material, "clear_color", Variant(clear_color));
-					}
+				// A plain color is one color all over, behind fog too, so it can be cleared to. The sky pass is only needed
+				// when the sun scatters into the fog, or for a tone curve or white balance. As in the scene and sky
+				// shaders, the exposure and white balance are applied here and the tone curve too, unless the post pass
+				// applies it. A reflection probe holds linear light without them, which the clear below converts to, or
+				// the sky pass writes behind fog.
+				const bool fog = !render_data.transparent_bg && environment_get_fog_enabled(render_data.environment);
+				const bool curve_here = !apply_environment_effects_in_post && environment_get_tone_mapper(render_data.environment) != RSE::ENV_TONE_MAPPER_LINEAR;
+				const bool needs_curve = !is_reflection_probe && (curve_here || tonemap_ubo.white_balance[3] > 0.0f);
+				const bool needs_sky_pass = fog ? (is_reflection_probe || needs_curve || environment_get_fog_sun_scatter(render_data.environment) > 0.001 || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) : (needs_curve && !render_data.transparent_bg && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED);
+				if (needs_sky_pass) {
+					draw_flat_color_sky = true;
+					GLES3::MaterialStorage::get_singleton()->material_set_param(sky_globals.fog_material, "clear_color", Variant(clear_color));
+					// Now, not at the next frame: another viewport's color may be in the material.
+					GLES3::MaterialStorage::get_singleton()->_update_queued_materials();
 				}
 
+				clear_color = _get_plain_background_color(render_data.environment, clear_color, bg_energy_multiplier, is_reflection_probe ? 1.0f : tonemap_ubo.exposure, fog && !needs_sky_pass);
 				clear_color.r *= render_data.luminance_multiplier;
 				clear_color.g *= render_data.luminance_multiplier;
 				clear_color.b *= render_data.luminance_multiplier;
-
-				clear_color = clear_color.srgb_to_linear();
-				clear_color.r *= bg_energy_multiplier;
-				clear_color.g *= bg_energy_multiplier;
-				clear_color.b *= bg_energy_multiplier;
-				clear_color = clear_color.linear_to_srgb();
-				if (plain_fog) {
-					clear_color = plain_fog_color;
-				}
 			} break;
 			case RSE::ENV_BG_SKY: {
 				draw_sky = !render_data.transparent_bg;
@@ -3479,7 +3475,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		const bool sky_fog = environment_get_fog_enabled(render_data.environment) && environment_get_fog_aerial_perspective(render_data.environment) > 0.0;
 
 		// setup sky if used for ambient, reflections, fog, or background
-		if (draw_sky || draw_sky_fog_only || sky_reflections || sky_ambient || sky_fog) {
+		if (draw_sky || draw_flat_color_sky || sky_reflections || sky_ambient || sky_fog) {
 			RENDER_TIMESTAMP("Setup Sky");
 			Projection projection = render_data.cam_projection;
 
@@ -3797,7 +3793,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		scene_state.enable_gl_depth_draw(false);
 		scene_state.enable_gl_stencil_test(false);
 
-		if (draw_sky || draw_sky_fog_only) {
+		if (draw_sky || draw_flat_color_sky) {
 			RENDER_TIMESTAMP("Render Sky");
 
 			scene_state.enable_gl_depth_test(true);

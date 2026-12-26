@@ -44,10 +44,8 @@ uniform vec2 pixel_size;
 uniform float luminance_multiplier;
 uniform float threshold;
 
-// The same approximation as tonemap_inc.glsl's, which post.glsl decodes the frame with.
-vec3 srgb_to_linear(vec3 color) {
-	return color * (color * (color * 0.305306011 + 0.682171111) + 0.012522878);
-}
+// The frame is decoded as post.glsl decodes it.
+#include "../srgb_inc.glsl"
 
 void main() {
 	vec3 mask = vec3(0.0);

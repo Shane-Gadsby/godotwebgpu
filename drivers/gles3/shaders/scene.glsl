@@ -3018,7 +3018,9 @@ void main() {
 
 	// Convert colors to linear
 	albedo = srgb_to_linear(albedo);
+#ifndef EMISSION_LINEAR
 	emission = srgb_to_linear(emission);
+#endif // EMISSION_LINEAR
 
 #ifdef USE_DECALS
 
