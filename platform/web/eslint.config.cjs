@@ -20,6 +20,7 @@ const emscriptenGlobals = {
 	'HEAPU8': true,
 	'HEAPU32': true,
 	'IDBFS': true,
+	'MEMFS': true,
 	'LibraryManager': true,
 	'MainLoop': true,
 	'Module': true,

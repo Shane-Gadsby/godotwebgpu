@@ -366,6 +366,11 @@ webgpu_tests/html_pointer_3d_xr/run.sh
 # CONTROL=1 cuts the fix out of the exported JS and expects failures):
 webgpu_tests/web_touch_mouse/run.sh
 
+# Web user:// saves to IndexedDB (platform/web/js/libs/library_godot_os.js, IDBFS persistence, filesystem sync, board 931): a 4 MB and
+# a 32 MB save make no long task and no large main-thread put, survive a reload, and a page left or a browser killed mid-save
+# keeps the whole old or new file; Chrome and Firefox (~3 min; needs the single-threaded WebGL 2 template):
+webgpu_tests/web_userfs_sync/run.sh
+
 # Node2D width, height, the align button and anchor presets (TASKS.md 4.135): real clicks and a handle drag in a windowed editor under Xvfb
 # (SHOTS=<dir> screenshots, ~20 s); the rules are in the [Node2D] unit tests:
 tests/node_2d_layout/run.sh
