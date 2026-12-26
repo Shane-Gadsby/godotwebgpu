@@ -10,6 +10,10 @@ draw mode), which have their own Shader resources and the same GLSL (board task 
 program list stays as it was.
 LATE_SHADER=1 adds a material whose shader is written by the script and whose mesh shows LATE_WAIT frames later (board
 task 853): its programs can be started from the frame the code is set.
+SSAO=1 switches ambient occlusion on, so that the last stage turns it off as it turns fog on (board task 954: the frame
+waited for a compile). SSAO=pixels does the same, but the last stage only turns it off, with the picture stood still and
+the readout hidden: the frame drawn with the stand-in program is compared with one drawn seconds later with its own
+(printed as SSAOPIXELS, checked by run_browser.mjs --expect-same-pixels).
 usage: make_project.py <dir>
 """
 
@@ -18,6 +22,7 @@ import sys
 
 out = sys.argv[1]
 os.makedirs(out + "/shaders", exist_ok=True)
+SSAO = os.environ.get("SSAO", "")
 
 NOISE = """
 float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -31,6 +36,8 @@ float fbm(vec3 p) { float a = 0.5; float v = 0.0; for (int i = 0; i < %d; i++) {
 
 
 def spatial(n):
+    # A material occlusion of its own, which the SSAO affects would change if a stand-in were given them.
+    ao = "AO = 0.5; AO_LIGHT_AFFECT = 0.0;" if SSAO and n == 1 else ""
     return (
         "shader_type spatial;\n"
         + NOISE % (6 + n % 3, n)
@@ -43,6 +50,7 @@ void fragment() {{
 	ROUGHNESS = 0.3 + 0.5 * f; METALLIC = f > 0.5 ? 0.8 : 0.1;
 	{"EMISSION = vec3(f * 0.3);" if n % 2 else ""}
 	{"ALPHA = 0.7 + 0.3 * f;" if n % 3 == 0 else ""}
+	{ao}
 }}
 """
     )
@@ -117,7 +125,12 @@ sky_mat = sub_res("ProceduralSkyMaterial", "")
 sky = sub_res("Sky", f'sky_material = SubResource("{sky_mat}")')
 env = sub_res(
     "Environment",
-    f'background_mode = 2\nsky = SubResource("{sky}")\nglow_enabled = true\ntonemap_mode = 3\nadjustment_enabled = true\nadjustment_contrast = 1.05',
+    f'background_mode = 2\nsky = SubResource("{sky}")\nglow_enabled = true\ntonemap_mode = 3\nadjustment_enabled = true\nadjustment_contrast = 1.05'
+    + (
+        "\nssao_enabled = true\nssao_light_affect = 1.0\nssao_ao_channel_affect = 1.0\nssao_radius = 2.0\nssao_intensity = 8.0"
+        if SSAO
+        else ""
+    ),
 )
 node("WorldEnvironment", "WorldEnvironment", props=f'environment = SubResource("{env}")')
 node("Floor", "MeshInstance3D", props=f'mesh = SubResource("{plane}")')
@@ -261,6 +274,28 @@ if os.environ.get("STATE_VARIANTS") == "1":
             f'transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, {-4 + 1.4 * i}, 3.4, 0)\nmesh = SubResource("{sphere}")\nmaterial_override = SubResource("{m}")',
         )
 
+if SSAO:
+    # Both draw in the transparent pass, after the opaque one that took the stand-in: a surface reading the depth texture,
+    # whose unit the SSAO texture shares, and a faded copy of an opaque material, whose shader has an SSAO program.
+    open(f"{out}/shaders/depth_read.gdshader", "w").write(
+        "shader_type spatial;\nrender_mode unshaded;\nuniform sampler2D depth_tex : hint_depth_texture, filter_nearest;\n"
+        "void fragment() { ALBEDO = vec3(fract(texture(depth_tex, SCREEN_UV).r * 200.0), 0.3, 0.6); ALPHA = 0.8; }\n"
+    )
+    depth_shader = ext_res("Shader", "shaders/depth_read.gdshader")
+    depth_mat = sub_res("ShaderMaterial", f'shader = ExtResource("{depth_shader}")')
+    node(
+        "DepthRead",
+        "MeshInstance3D",
+        props=f'transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, -5, 1.2, 3)\nmesh = SubResource("{quad}")\nmaterial_override = SubResource("{depth_mat}")',
+    )
+    faded = sub_res("StandardMaterial3D", "albedo_color = Color(0.8, 0.3, 0.2, 1)")
+    for name, x_pos, extra in [("Solid", 4.0, ""), ("Faded", 5.4, "\ntransparency = 0.5")]:
+        node(
+            name,
+            "MeshInstance3D",
+            props=f'transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, {x_pos}, 0.5, 3)\nmesh = SubResource("{sphere}")\nmaterial_override = SubResource("{faded}"){extra}',
+        )
+
 tscn = f"[gd_scene load_steps={len(ext) + len(sub) + 1} format=3]\n\n"
 tscn += "\n".join(ext) + "\n\n" + "\n\n".join(sub) + "\n\n" + "\n\n".join(nodes) + "\n"
 open(out + "/main.tscn", "w").write(tscn)
@@ -286,7 +321,8 @@ textures/vram_compression/import_s3tc_bptc=true
 textures/vram_compression/import_etc2_astc=true
 """)
 
-main_gd = """extends Node3D
+main_gd = (
+    """extends Node3D
 ## Shows one stage every STEP frames and times every frame. The last stage changes the Environment from code, which no
 ## scene file declares.
 
@@ -297,6 +333,7 @@ const STEADY := 300
 
 const LATE_SHADER := __LATE_SHADER__
 const LATE_WAIT := 12
+const SSAO_PIXELS := __SSAO_PIXELS__
 var _late: MeshInstance3D
 var _frame := 0
 var _last := 0
@@ -331,10 +368,20 @@ func _process(_delta: float) -> void:
 	elif _frame == STAGES.size() * STEP:
 		# Not in any scene file: only a recording of the run knows these programs.
 		var env: Environment = $WorldEnvironment.environment
-		env.fog_enabled = true
-		env.fog_density = 0.02
-		env.ssao_enabled = false
+		if SSAO_PIXELS:
+			env.ssao_enabled = false
+			_compare_ssao_off()
+		else:
+			env.fog_enabled = true
+			env.fog_density = 0.02
+			env.ssao_enabled = false
 		_stage_frames[STAGES.size()] = _frame
+	if SSAO_PIXELS and _frame == STAGES.size() * STEP - 6:
+		# Nothing moves from here on, so that two frames can be compared.
+		Engine.time_scale = 0.0
+		$Hud.visible = false
+	elif SSAO_PIXELS and _frame == STAGES.size() * STEP - 1:
+		_capture_ssao_on()
 	if LATE_SHADER and _frame == STAGES.size() * STEP + 4:
 		var shader := Shader.new()
 		shader.code = "shader_type spatial;\\nuniform float late_shader_mark = 0.5;\\nvoid fragment() { ALBEDO = vec3(late_shader_mark, fract(UV.x * 7.0), 0.2); }"
@@ -349,13 +396,45 @@ func _process(_delta: float) -> void:
 	elif LATE_SHADER and _frame == STAGES.size() * STEP + 4 + LATE_WAIT:
 		_late.visible = true
 	_frame += 1
-	if _frame > STAGES.size() * STEP + TAIL and not _reported:
+	if _frame > STAGES.size() * STEP + TAIL and not _reported and not (SSAO_PIXELS and not _compared):
 		_reported = true
 		_report()
 	elif _reported and _times.size() > 0:
 		_steady.append(_times[_times.size() - 1])
 		if _steady.size() >= STEADY:
 			_steady_report()
+
+var _picture_on: Image
+var _compared := false
+
+func _picture() -> Image:
+	await RenderingServer.frame_post_draw
+	return get_viewport().get_texture().get_image()
+
+func _capture_ssao_on() -> void:
+	_picture_on = await _picture()
+
+func _compare_ssao_off() -> void:
+	var first := await _picture() # The frame that turned it off: drawn with the stand-in.
+	var first_frame := _frame
+	await get_tree().create_timer(5.0, true, false, true).timeout
+	var late := await _picture()
+	print("SSAOPIXELS ", JSON.stringify({
+		"on_vs_late": _differing(_picture_on, late), "off_vs_late": _differing(first, late),
+		"size": [late.get_width(), late.get_height()], "frames_between": _frame - first_frame,
+	}))
+	_compared = true
+
+# Pixels with a channel more than 2/255 apart.
+func _differing(a: Image, b: Image) -> int:
+	var x := a.get_data()
+	var y := b.get_data()
+	var channels := x.size() / (a.get_width() * a.get_height())
+	var count := 0
+	for i in range(0, x.size(), channels):
+		if absi(x[i] - y[i]) > 2 or absi(x[i + 1] - y[i + 1]) > 2 or absi(x[i + 2] - y[i + 2]) > 2:
+			count += 1
+	return count
 
 var _hud_worst := 0.0
 func _hud(now: float) -> void:
@@ -401,8 +480,10 @@ func _report() -> void:
 		"frames": _times.size(), "median_ms": median, "worst_ms": worst, "hitches": hitches, "hitch_excess_ms": first_hitch,
 		"times": _times, "stage_frames": _stage_frames, "stages": STAGES,
 	}))
-""".replace("__LATE_SHADER__", "true" if os.environ.get("LATE_SHADER") == "1" else "false").replace(
-    "__STAGES__", "[" + ", ".join(f'"{s}"' for s in stages) + "]"
+"""
+    .replace("__SSAO_PIXELS__", "true" if SSAO == "pixels" else "false")
+    .replace("__LATE_SHADER__", "true" if os.environ.get("LATE_SHADER") == "1" else "false")
+    .replace("__STAGES__", "[" + ", ".join(f'"{s}"' for s in stages) + "]")
 )
 open(out + "/main.gd", "w").write(main_gd)
 print("wrote", out, "with", len(stages), "stages")

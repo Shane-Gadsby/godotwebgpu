@@ -3626,6 +3626,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			}
 			if (use_ssao) {
 				scene_state.color_pass_specialization |= SceneShaderGLES3::USE_SSAO; // Opaque only: cleared after that pass.
+				scene_state.ssao_was_used = true;
 			}
 		}
 
@@ -4638,7 +4639,9 @@ void RasterizerSceneGLES3::_plan_base_pass_shadows(const GeometryInstanceGLES3 *
 	if (p_shader->uses_screen_texture || p_shader->uses_depth_texture) {
 		used |= (1 << 6) | (1 << 7);
 	}
-	if (scene_state.color_pass_specialization & SceneShaderGLES3::USE_SSAO) {
+	// The occlusion texture's unit stays set aside once it has been on: with it off again, a USE_SSAO program stands in
+	// until the other is compiled (_color_fallback()), and its 2D sampler there cannot share the unit with a cube map.
+	if (scene_state.ssao_was_used) {
 		used |= 1 << 7;
 	}
 	if (p_render_data->directional_shadow_count > 0) {
@@ -4870,7 +4873,7 @@ static const ShaderGLES3::Fallback BASE_PASS_FALLBACK = {
 			SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::ADDITIVE_OMNI | SceneShaderGLES3::ADDITIVE_SPOT | SceneShaderGLES3::LIGHT_USE_PSSM2 | SceneShaderGLES3::LIGHT_USE_PSSM4 |
 			SceneShaderGLES3::BASE_SHADOW_SUN | SceneShaderGLES3::BASE_OMNI_SHADOWS_1 | SceneShaderGLES3::BASE_OMNI_SHADOWS_2 | SceneShaderGLES3::BASE_OMNI_SHADOWS_4 | SceneShaderGLES3::BASE_OMNI_SHADOWS_8 |
 			SceneShaderGLES3::BASE_SPOT_SHADOWS_1 | SceneShaderGLES3::BASE_SPOT_SHADOWS_2 | SceneShaderGLES3::BASE_SPOT_SHADOWS_4 | SceneShaderGLES3::BASE_SPOT_SHADOWS_8,
-	// A program with ambient occlusion stands in only for a draw that has it: others leave its texture unbound.
+	// A program with ambient occlusion stands in only for a draw that has it (but see the opaque pass's below).
 	SceneShaderGLES3::USE_DECALS | SceneShaderGLES3::USE_DECAL_MIPMAPS | SceneShaderGLES3::SECOND_REFLECTION_PROBE | SceneShaderGLES3::USE_SSAO,
 	SceneShaderGLES3::DISABLE_REFLECTION_PROBE,
 };
@@ -4879,6 +4882,27 @@ static const ShaderGLES3::Fallback LIGHT_PASS_FALLBACK = {
 	0,
 	0,
 };
+// In the opaque pass a program with ambient occlusion also stands in for a draw without it, so that turning it off does not
+// wait: the draw binds white for the occlusion and zeroes the affects, which changes nothing in the result. The texture
+// shares its unit with the depth texture transparent materials read, and no opaque one does (such a material is drawn in
+// the transparent pass), so the transparent pass, which keeps the lists above, is not touched.
+static const ShaderGLES3::Fallback OPAQUE_BASE_PASS_FALLBACK = {
+	BASE_PASS_FALLBACK.must_match,
+	BASE_PASS_FALLBACK.not_added & ~uint64_t(SceneShaderGLES3::USE_SSAO),
+	BASE_PASS_FALLBACK.not_removed,
+};
+static const ShaderGLES3::Fallback OPAQUE_LIGHT_PASS_FALLBACK = {
+	LIGHT_PASS_FALLBACK.must_match & ~uint64_t(SceneShaderGLES3::USE_SSAO),
+	0,
+	0,
+};
+
+static const ShaderGLES3::Fallback *_color_fallback(int32_t p_pass, bool p_opaque) {
+	if (p_pass == 0) {
+		return p_opaque ? &OPAQUE_BASE_PASS_FALLBACK : &BASE_PASS_FALLBACK;
+	}
+	return p_opaque ? &OPAQUE_LIGHT_PASS_FALLBACK : &LIGHT_PASS_FALLBACK;
+}
 
 // The variants which, once drawn with a shader, mean an instance using it may be on screen already. A MultiMesh or particles
 // are only ever drawn instanced, so theirs can be left out although the shader is on screen on a plain mesh.
@@ -4888,7 +4912,7 @@ static uint32_t _on_screen_variants(int p_instance_count) {
 
 // Whether every program that lights the instance with its first `p_light_passes` positional lights is there, and the
 // plan of its base pass.
-bool RasterizerSceneGLES3::_light_programs_ready(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int p_variant_offset, int32_t p_light_passes, const RenderDataGLES3 *p_render_data, BasePassShadows &r_plan) const {
+bool RasterizerSceneGLES3::_light_programs_ready(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int p_variant_offset, int32_t p_light_passes, const RenderDataGLES3 *p_render_data, bool p_opaque, BasePassShadows &r_plan) const {
 	SceneShaderGLES3 &scene_shader = GLES3::MaterialStorage::get_singleton()->shaders.scene_shader;
 	_plan_base_pass_shadows(inst, p_shader, p_light_passes, p_render_data, r_plan);
 	const bool in_base = !r_plan.is_empty();
@@ -4902,7 +4926,7 @@ bool RasterizerSceneGLES3::_light_programs_ready(const GeometryInstanceGLES3 *in
 		}
 		const bool additive = !in_base || pass > 0;
 		const uint64_t spec = _get_color_specialization(scene_state.color_pass_specialization, inst, p_shader, pass, item, p_light_passes, additive && items > 0, r_plan, p_render_data);
-		ready = scene_shader.version_is_ready(p_shader->version, SceneShaderGLES3::MODE_COLOR + p_variant_offset, spec, pass == 0 ? &BASE_PASS_FALLBACK : &LIGHT_PASS_FALLBACK) && ready;
+		ready = scene_shader.version_is_ready(p_shader->version, SceneShaderGLES3::MODE_COLOR + p_variant_offset, spec, _color_fallback(pass, p_opaque)) && ready;
 	}
 	return ready;
 }
@@ -4911,13 +4935,13 @@ bool RasterizerSceneGLES3::_light_programs_ready(const GeometryInstanceGLES3 *in
 // has just reached something on screen waits for its programs, and the surface is drawn without it (and those after it)
 // until they are there. A pass that only has a new fog has a stand-in, so it stays. Something not on screen yet waits for
 // all of them, so that it appears whole.
-int32_t RasterizerSceneGLES3::_get_light_pass_count(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data, BasePassShadows &r_plan) const {
+int32_t RasterizerSceneGLES3::_get_light_pass_count(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data, bool p_opaque, BasePassShadows &r_plan) const {
 	const int32_t count = inst->light_passes.size();
 	_plan_base_pass_shadows(inst, p_shader, count, p_render_data, r_plan);
 	if (!ShaderGLES3::hold_draws || p_shader->unshaded || (r_plan.is_empty() && count + int32_t(p_render_data->directional_shadow_count) < 2)) {
 		return count; // At most one pass without a light in the base pass, which its bind looks after.
 	}
-	if (_light_programs_ready(inst, p_shader, p_variant_offset, count, p_render_data, r_plan)) {
+	if (_light_programs_ready(inst, p_shader, p_variant_offset, count, p_render_data, p_opaque, r_plan)) {
 		return count;
 	}
 	SceneShaderGLES3 &scene_shader = GLES3::MaterialStorage::get_singleton()->shaders.scene_shader;
@@ -4925,7 +4949,7 @@ int32_t RasterizerSceneGLES3::_get_light_pass_count(const GeometryInstanceGLES3 
 		return -1;
 	}
 	for (int32_t fewer = count - 1; fewer > 0; fewer--) {
-		if (_light_programs_ready(inst, p_shader, p_variant_offset, fewer, p_render_data, r_plan)) {
+		if (_light_programs_ready(inst, p_shader, p_variant_offset, fewer, p_render_data, p_opaque, r_plan)) {
 			return fewer;
 		}
 	}
@@ -4937,8 +4961,10 @@ int32_t RasterizerSceneGLES3::_get_light_pass_count(const GeometryInstanceGLES3 
 bool RasterizerSceneGLES3::_can_draw_both_passes(const GeometryInstanceSurface *p_surf, const GLES3::SceneShaderData *p_shader, int p_variant_offset, const RenderDataGLES3 *p_render_data) const {
 	SceneShaderGLES3 &scene_shader = GLES3::MaterialStorage::get_singleton()->shaders.scene_shader;
 	const GeometryInstanceGLES3 *inst = p_surf->owner;
+	// A surface with a depth pre-pass of its own is in this list, but its colour is drawn in the transparent pass.
+	const bool opaque = p_surf->flags & GeometryInstanceSurface::FLAG_PASS_OPAQUE;
 	BasePassShadows plan;
-	const int32_t light_passes = _get_light_pass_count(inst, p_shader, p_variant_offset, p_render_data, plan);
+	const int32_t light_passes = _get_light_pass_count(inst, p_shader, p_variant_offset, p_render_data, opaque, plan);
 	const bool in_base = !plan.is_empty();
 	const bool uses_additive_lighting = !in_base && (light_passes + p_render_data->directional_shadow_count) > 0 && !p_shader->unshaded;
 	const GLES3::SceneShaderData *depth_shader = p_shader;
@@ -4951,7 +4977,7 @@ bool RasterizerSceneGLES3::_can_draw_both_passes(const GeometryInstanceSurface *
 	}
 	const uint64_t color = _get_color_specialization(scene_state.color_pass_specialization, inst, p_shader, 0, in_base ? -1 : 0, light_passes, uses_additive_lighting, plan, p_render_data);
 	// Both are asked, so that both start at once.
-	const bool color_ready = scene_shader.version_can_draw(p_shader->version, SceneShaderGLES3::MODE_COLOR + p_variant_offset, color, &BASE_PASS_FALLBACK, _on_screen_variants(inst->instance_count));
+	const bool color_ready = scene_shader.version_can_draw(p_shader->version, SceneShaderGLES3::MODE_COLOR + p_variant_offset, color, _color_fallback(0, opaque), _on_screen_variants(inst->instance_count));
 	return depth_ready && color_ready;
 }
 
@@ -4973,6 +4999,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 	uint64_t prev_spec_constants = 0;
 	GLint object_data_location = -1;
 	RID sent_probes[2]; // The probes the bound program and the two probe texture units hold.
+	bool white_ssao_bound = false;
 
 	// Specializations constants used by all instances in the scene.
 	uint64_t base_spec_constants = p_params->spec_constant_base_flags;
@@ -5137,7 +5164,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 		BasePassShadows base_shadows;
 		if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT) {
 			const int variant_offset = (inst->instance_count > 0 || run) ? 1 : 0;
-			light_pass_count = _get_light_pass_count(inst, shader, variant_offset, p_render_data, base_shadows);
+			light_pass_count = _get_light_pass_count(inst, shader, variant_offset, p_render_data, p_pass_mode == PASS_MODE_COLOR, base_shadows);
 		}
 		const bool leave_out = light_pass_count < 0;
 		light_pass_count = MAX(light_pass_count, 0);
@@ -5447,7 +5474,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 
 			if (prev_shader != program_shader || prev_variant != instance_variant || spec_constants != prev_spec_constants) {
 				const bool stands_in = p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_COLOR_TRANSPARENT;
-				const ShaderGLES3::Fallback *fallback = stands_in ? (pass == 0 ? &BASE_PASS_FALLBACK : &LIGHT_PASS_FALLBACK) : nullptr;
+				const ShaderGLES3::Fallback *fallback = stands_in ? _color_fallback(pass, p_pass_mode == PASS_MODE_COLOR) : nullptr;
 				bool success = material_storage->shaders.scene_shader.version_bind_or_hold(program_shader->version, instance_variant, spec_constants, fallback, _on_screen_variants(inst->instance_count));
 				if (!success) {
 					// A later light's pass can be drawn without this one, but not without the base pass.
@@ -5470,8 +5497,17 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				sent_probes[1] = RID();
 				// Here, when the program is bound: the scene data block has no words to spare for these.
 				if (spec_constants & SceneShaderGLES3::USE_SSAO) {
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::SSAO_LIGHT_AFFECT, scene_state.ssao_light_affect, shader->version, instance_variant, spec_constants);
-					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::SSAO_AO_CHANNEL_AFFECT, scene_state.ssao_ao_channel_affect, shader->version, instance_variant, spec_constants);
+					// A stand-in for a draw without ambient occlusion (only the opaque pass takes one): white, and no
+					// affect on direct light, leave the material's own occlusion as it is.
+					const bool stand_in = !(base_spec_constants & SceneShaderGLES3::USE_SSAO);
+					if (stand_in && !white_ssao_bound) {
+						GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+						glActiveTexture(GL_TEXTURE0 + config->max_texture_image_units - 7);
+						glBindTexture(GL_TEXTURE_2D, texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_WHITE))->tex_id);
+						white_ssao_bound = true;
+					}
+					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::SSAO_LIGHT_AFFECT, stand_in ? 0.0f : scene_state.ssao_light_affect, program_shader->version, instance_variant, spec_constants);
+					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::SSAO_AO_CHANNEL_AFFECT, stand_in ? 0.0f : scene_state.ssao_ao_channel_affect, program_shader->version, instance_variant, spec_constants);
 				}
 			}
 
