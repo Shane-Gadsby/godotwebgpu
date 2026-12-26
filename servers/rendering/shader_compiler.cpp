@@ -335,6 +335,23 @@ String ShaderCompiler::_source_color_flag(const SL::Node *p_sampler) const {
 	return "false";
 }
 
+static bool _is_matrix_type(SL::DataType p_type) {
+	return p_type == SL::TYPE_MAT2 || p_type == SL::TYPE_MAT3 || p_type == SL::TYPE_MAT4;
+}
+
+static String _return_typestr(const SL::FunctionNode *p_function) {
+	String type = p_function->return_type == SL::TYPE_STRUCT ? _mkid(p_function->return_struct_name) : _typestr(p_function->return_type);
+	if (p_function->return_array_size > 0) {
+		type += "[" + itos(p_function->return_array_size) + "]";
+	}
+	return type;
+}
+
+// The parameter's name in the signature; the body keeps the user's name for a local copy of it.
+static String _matrix_ref_name(const StringName &p_name) {
+	return "godot_ref_" + _mkid(p_name);
+}
+
 void ShaderCompiler::_dump_function_deps(const SL::ShaderNode *p_node, const StringName &p_for_func, const HashMap<StringName, String> &p_func_code, String &r_to_add, HashSet<StringName> &added) {
 	int fidx = -1;
 
@@ -374,19 +391,7 @@ void ShaderCompiler::_dump_function_deps(const SL::ShaderNode *p_node, const Str
 
 		r_to_add += "\n";
 
-		String header;
-		if (fnode->return_type == SL::TYPE_STRUCT) {
-			header = _mkid(fnode->return_struct_name);
-		} else {
-			header = _typestr(fnode->return_type);
-		}
-
-		if (fnode->return_array_size > 0) {
-			header += "[";
-			header += itos(fnode->return_array_size);
-			header += "]";
-		}
-
+		String header = _return_typestr(fnode);
 		header += " ";
 		header += _mkid(fnode->rname);
 		header += "(";
@@ -399,7 +404,8 @@ void ShaderCompiler::_dump_function_deps(const SL::ShaderNode *p_node, const Str
 			if (fnode->arguments[i].type == SL::TYPE_STRUCT) {
 				header += _qualstr(fnode->arguments[i].qualifier) + _mkid(fnode->arguments[i].struct_name) + " " + _mkid(fnode->arguments[i].name);
 			} else {
-				header += _qualstr(fnode->arguments[i].qualifier) + _prestr(fnode->arguments[i].precision) + _typestr(fnode->arguments[i].type) + " " + _mkid(fnode->arguments[i].name);
+				const String name = _is_matrix_copy_out(fnode->arguments[i]) ? _matrix_ref_name(fnode->arguments[i].name) : _mkid(fnode->arguments[i].name);
+				header += _qualstr(fnode->arguments[i].qualifier) + _prestr(fnode->arguments[i].precision) + _typestr(fnode->arguments[i].type) + " " + name;
 			}
 			if (fnode->arguments[i].array_size > 0) {
 				header += "[";
@@ -417,6 +423,41 @@ void ShaderCompiler::_dump_function_deps(const SL::ShaderNode *p_node, const Str
 
 		added.insert(uses_functions[k]);
 	}
+}
+
+// GLSL copies an `out` or `inout` argument back to the caller by itself, so no `matrix_store_function` call can be put
+// around that store. The function works on a local copy instead, and stores it into the parameter through the function
+// before it returns.
+bool ShaderCompiler::_is_matrix_copy_out(const SL::FunctionNode::Argument &p_argument) const {
+	return !actions.matrix_store_function.is_empty() && p_argument.qualifier != SL::ARGUMENT_QUALIFIER_IN && _is_matrix_type(p_argument.type) && p_argument.array_size == 0;
+}
+
+String ShaderCompiler::_matrix_copy_out_stores(const SL::FunctionNode *p_function, int p_level) const {
+	String code;
+	for (const SL::FunctionNode::Argument &argument : p_function->arguments) {
+		if (_is_matrix_copy_out(argument)) {
+			code += _mktab(p_level) + _matrix_ref_name(argument.name) + "=" + actions.matrix_store_function + "(" + _mkid(argument.name) + ");\n";
+		}
+	}
+	return code;
+}
+
+String ShaderCompiler::_wrap_matrix_copy_out(const SL::FunctionNode *p_function, const String &p_body, int p_level) const {
+	const String stores = _matrix_copy_out_stores(p_function, p_level);
+	if (stores.is_empty()) {
+		return p_body;
+	}
+	String code = _mktab(p_level - 1) + "{\n";
+	for (const SL::FunctionNode::Argument &argument : p_function->arguments) {
+		if (_is_matrix_copy_out(argument)) {
+			code += _mktab(p_level) + _prestr(argument.precision) + _typestr(argument.type) + " " + _mkid(argument.name);
+			if (argument.qualifier == SL::ARGUMENT_QUALIFIER_INOUT) {
+				code += "=" + actions.matrix_store_function + "(" + _matrix_ref_name(argument.name) + ")";
+			}
+			code += ";\n";
+		}
+	}
+	return code + p_body + stores + _mktab(p_level - 1) + "}\n";
 }
 
 static String _get_global_shader_uniform_from_type_and_index(const String &p_buffer, const String &p_index, ShaderLanguage::DataType p_type, bool p_function_access) {
@@ -497,8 +538,7 @@ static String _get_global_shader_uniform_from_type_and_index(const String &p_buf
 }
 
 String ShaderCompiler::_wrap_matrix_store(const SL::Node *p_value, SL::DataType p_type, const String &p_code) const {
-	const bool is_matrix = p_type == SL::TYPE_MAT2 || p_type == SL::TYPE_MAT3 || p_type == SL::TYPE_MAT4;
-	if (actions.matrix_store_function.is_empty() || dumping_constant || !is_matrix || p_value->get_array_size() > 0) {
+	if (actions.matrix_store_function.is_empty() || dumping_constant || !_is_matrix_type(p_type) || p_value->get_array_size() > 0) {
 		return p_code;
 	}
 	return actions.matrix_store_function + "(" + p_code + ")";
@@ -842,7 +882,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 				SL::FunctionNode *fnode = pnode->vfunctions[i].function;
 				function = fnode;
 				current_func_name = fnode->name;
-				function_code[fnode->name] = _dump_node_code(fnode->body, p_level + 1, r_gen_code, p_actions, p_default_actions, p_assigning);
+				const String body = _dump_node_code(fnode->body, p_level + 1, r_gen_code, p_actions, p_default_actions, p_assigning);
+				function_code[fnode->name] = _wrap_matrix_copy_out(fnode, body, p_level + 1);
 				function = nullptr;
 			}
 
@@ -1586,10 +1627,18 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 				code += _dump_node_code(cfnode->blocks[3], p_level + 1, r_gen_code, p_actions, p_default_actions, p_assigning);
 
 			} else if (cfnode->flow_op == SL::FLOW_OP_RETURN) {
+				const String stores = function ? _matrix_copy_out_stores(function, p_level) : String();
 				if (cfnode->expressions.size()) {
-					code = "return " + _dump_node_code(cfnode->expressions[0], p_level, r_gen_code, p_actions, p_default_actions, p_assigning) + ";";
+					String value = _dump_node_code(cfnode->expressions[0], p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+					if (stores.is_empty()) {
+						code = "return " + value + ";";
+					} else {
+						// The value first: it may still change the matrix.
+						value = _wrap_matrix_store(cfnode->expressions[0], function->return_type, value);
+						code = "{\n" + _mktab(p_level) + _return_typestr(function) + " godot_return=" + value + ";\n" + stores + _mktab(p_level) + "return godot_return;\n" + _mktab(p_level) + "}\n";
+					}
 				} else {
-					code = "return;";
+					code = stores.is_empty() ? String("return;") : "{\n" + stores + _mktab(p_level) + "return;\n" + _mktab(p_level) + "}\n";
 				}
 			} else if (cfnode->flow_op == SL::FLOW_OP_DISCARD) {
 				if (p_default_actions.usage_defines.has("DISCARD") && !used_name_defines.has("DISCARD")) {

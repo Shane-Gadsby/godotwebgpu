@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # User shaders that write a component of a matrix and then store it whole, in the Compatibility renderer, natively (tasks
-# 1023, 1030): spatial and canvas item shaders, with sky and fog shaders as controls. On the NVIDIA GPU where there is one,
+# 1023, 1030): spatial, canvas item, sky and fog shaders. On the NVIDIA GPU where there is one,
 # whose compiler lost such writes; GL_MATRIX_STORE_SOFTWARE=1 keeps the default GL (llvmpipe under xvfb), which never did.
 # Particle shaders have their cases in ../gl_particle_features (sub2d_start, sub2d_twice). ~20 s.
 #

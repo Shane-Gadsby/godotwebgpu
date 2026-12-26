@@ -119,6 +119,7 @@ layout(std140) uniform MaterialUniforms{ //ubo:3
 };
 #endif
 /* clang-format on */
+#include "matrix_store_inc.glsl"
 #GLOBALS
 
 #ifdef USE_CUBEMAP_PASS

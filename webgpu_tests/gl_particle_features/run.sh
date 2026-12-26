@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Particle features of the Compatibility renderer (tasks 878 and 967): vector field attractors, SDF colliders,
 # emit_particle(), emission interpolation and sub-emitters. Draws the reference pictures with native Forward+ and Compatibility, exports ./project from a
-# WebGL 2 template and, in real-GPU Chrome on a hidden display, counts the WebGL calls a frame and compares the pictures.
-# ~2 min. Arguments after the editor go to run.mjs.
+# WebGL 2 template and, in real-GPU Chrome on a hidden display, counts the WebGL calls a frame and compares the pictures, with
+# Chrome's ANGLE on Vulkan and then on OpenGL (pictures only). ~3 min. Arguments after the editor go to run.mjs.
 #   webgpu_tests/gl_particle_features/run.sh <webgl template zip> <work dir> [editor binary] [--counts-only|--shots <dir>]
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -33,4 +33,9 @@ for c in field sdf emit emit2d interp sub_constant sub_end sub_collision sub2d s
 done
 echo "native Compatibility ran on: $(grep -h -o 'Using Device: .*' "$W"/native_gl/*.log | sort -u | paste -sd ';')"
 PROJECT_DIR="$HERE/project" "$HERE/../gl_perf/export.sh" "$TEMPLATE" "$W/export" "$EDITOR" | tail -1 || exit 1
-xvfb-run -a -s "-screen 0 1280x720x24" node "$HERE/run.mjs" --dir "$W/export/site" --reference "$W/reference" --native-gl "$W/native_gl" "$@"
+# Chrome's ANGLE on Vulkan, then on OpenGL, whose GLSL compiler is the card's own.
+status=0
+for angle in vulkan gl; do
+	xvfb-run -a -s "-screen 0 1280x720x24" node "$HERE/run.mjs" --dir "$W/export/site" --reference "$W/reference" --native-gl "$W/native_gl" --angle "$angle" "$@" || status=1
+done
+exit $status

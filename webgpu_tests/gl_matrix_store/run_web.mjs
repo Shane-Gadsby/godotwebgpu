@@ -2,7 +2,7 @@
 // the card's own GLSL compiler builds the shaders (ANGLE on Vulkan, which the other tiers use, never lost the writes).
 //
 //   __GLX_VENDOR_LIBRARY_NAME=nvidia __NV_PRIME_RENDER_OFFLOAD=1 xvfb-run -a -s "-screen 0 1280x720x24" \
-//       node webgpu_tests/gl_matrix_store/run_web.mjs --template <godot.web.template_release...webgl.zip>
+//       node webgpu_tests/gl_matrix_store/run_web.mjs --template <godot.web.template_release...webgl.zip> [--angle vulkan]
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,7 +20,8 @@ execFileSync(join(here, '../gl_perf/export.sh'), [template, work, ...(arg('edito
 });
 
 const { server, url } = await serve(join(work, 'site'));
-const browser = await launchChrome({ mode: 'real', headless: false, args: ['--use-angle=gl', '--disable-gpu-shader-disk-cache'] });
+// `--angle vulkan` is the other back end, which never lost the writes.
+const browser = await launchChrome({ mode: 'real', headless: false, args: [`--use-angle=${arg('angle') || 'gl'}`, '--disable-gpu-shader-disk-cache'] });
 const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
 const lines = [];
 const done = new Promise((resolve) => {
