@@ -98,6 +98,11 @@ webgpu_tests/gl_antialiasing/run.sh
 # and Vulkan on a hidden display, ~1 min; web/ counts its cost with gl_antialiasing/count.mjs in a WebGL 2 export.
 webgpu_tests/gl_upscale/run.sh
 
+# Light projectors (spot and omni), light_specular_size and the rolling shutter's flicker rows in the Compatibility
+# renderer, held against Forward+ (board task 868). Native Vulkan and GL on a hidden display, ~1 min with the editor built;
+# KEEP=<dir> keeps the pictures:
+webgpu_tests/compat_light_features/run.sh
+
 # Glow follows its settings in the Compatibility renderer (levels, strength, blend modes, mix, glow map; board task 894).
 # Native GL on a hidden display, ~20 s with the editor built; OUT=<dir> keeps the pictures, METHOD=mobile or forward_plus
 # draws the same ones with Vulkan to compare:

@@ -14,6 +14,7 @@ mode_simple_color = #define MODE_SIMPLE_COLOR \n#define USE_COPY_SECTION
 mode_cube_to_octahedral = #define CUBE_TO_OCTAHEDRAL \n#define USE_COPY_SECTION
 mode_cube_to_panorama = #define CUBE_TO_PANORAMA
 mode_apply_linear_exposure_to_srgb = #define MODE_SIMPLE_COPY \n#define MODE_MULTIPLY \n#define APPLY_LINEAR_EXPOSURE_TO_SRGB
+mode_panorama_to_dp = #define USE_COPY_SECTION \n#define MODE_PANORAMA_TO_DP
 
 mode_linear_mipmap = #define MODE_LINEAR_MIPMAP
 mode_linear_mipmap_2d_array = #define MODE_LINEAR_MIPMAP \n#define USE_TEXTURE_2D_ARRAY
@@ -223,6 +224,28 @@ void main() {
 
 #ifdef MODE_SIMPLE_COLOR
 	frag_color = color_in;
+#endif
+
+#ifdef MODE_PANORAMA_TO_DP
+	// The two halves of a dual paraboloid, one above the other, read from a panorama (as copy_to_fb.glsl of Forward+).
+	const float PI = 3.14159265359;
+	vec2 dp = uv_interp;
+	float side = floor(dp.y * 2.0);
+	dp.y = dp.y * 2.0 - side;
+	side = side * 2.0 - 1.0;
+	vec3 normal = vec3(dp * 2.0 - 1.0, 0.0);
+	normal.z = 0.5 - 0.5 * ((normal.x * normal.x) + (normal.y * normal.y));
+	normal *= -side;
+	normal = normalize(normal);
+	vec2 st = vec2(atan(normal.x, normal.z), acos(normal.y));
+	if (st.x < 0.0) {
+		st.x += PI * 2.0;
+	}
+	st /= vec2(PI * 2.0, PI);
+	if (side < 0.0) {
+		st = 1.0 - st;
+	}
+	frag_color = textureLod(source, st, 0.0);
 #endif
 
 // Efficient box filter from Jimenez: http://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare

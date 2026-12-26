@@ -4253,7 +4253,7 @@
 		</member>
 		<member name="rendering/textures/light_projectors/filter" type="int" setter="" getter="" default="3" keywords="nearest, linear, anisotropic">
 			The filtering quality to use for [OmniLight3D] and [SpotLight3D] projectors. When using one of the anisotropic filtering modes, the anisotropic filtering level is controlled by [member rendering/textures/default_filters/anisotropic_filtering_level].
-			[b]Note:[/b] Light projectors are not supported by the Compatibility renderer, so this setting does nothing there.
+			[b]Note:[/b] The Compatibility renderer keeps projectors and decals in one texture, so while a [Decal] is in view projectors are filtered as [member rendering/textures/decals/filter] says.
 		</member>
 		<member name="rendering/textures/lossless_compression/force_png" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the texture importer will import lossless textures using the PNG format. Otherwise, it will default to using WebP.

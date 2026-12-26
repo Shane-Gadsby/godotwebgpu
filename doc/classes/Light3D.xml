@@ -105,7 +105,7 @@
 		<member name="light_projector" type="Texture2D" setter="set_projector" getter="get_projector" keywords="cookie, gobo">
 			[Texture2D] projected by light. [member shadow_enabled] must be on for the projector to work. Light projectors make the light appear as if it is shining through a colored but transparent object, almost like light shining through stained-glass.
 			[b]Note:[/b] Unlike [BaseMaterial3D] whose filter mode can be adjusted on a per-material basis, the filter mode for light projector textures is set globally with [member ProjectSettings.rendering/textures/light_projectors/filter].
-			[b]Note:[/b] Light projector textures are only supported in the Forward+ and Mobile rendering methods, not Compatibility.
+			[b]Note:[/b] In the Compatibility rendering method, materials with per-vertex shading show no projector, and projectors are filtered as decals are while a decal is in view.
 		</member>
 		<member name="light_size" type="float" setter="set_param" getter="get_param" default="0.0" keywords="pcss">
 			The simulated size of the light in Godot units, affecting shading and shadows. For [OmniLight3D]s and [SpotLight3D]s, increasing this value simulates a spherical area light, expanding the size of specular highlights. If shadows are enabled, a penumbra is rendered, making shadows appear blurrier. For [AreaLight3D]s, only the shadows are affected. Penumbras are simulated with percentage-closer soft shadows, or PCSS, which has a noticeable performance cost for values above [code]0.0[/code].
@@ -116,7 +116,7 @@
 			The intensity of the specular blob in objects affected by the light. At [code]0[/code], the light becomes a pure diffuse light. When not baking emission, this can be used to avoid unrealistic reflections when placing lights above an emissive surface.
 		</member>
 		<member name="light_specular_size" type="float" setter="set_param" getter="get_param" default="0.0">
-			The size of the light, in meters, as its specular highlight sees it ([OmniLight3D] and [SpotLight3D] only). A glossy surface reflects the light as a highlight of about that size at its distance instead of a point: a key light set to a softbox's size gives a softbox-sized catchlight in a character's eyes that shrinks as the light moves away, and a near-mirror no longer shows a clipped, flickering point. Unlike [member light_size], it changes nothing else: no soft shadows (PCSS) and no wrapped diffuse lighting. [code]0[/code] is a point. Forward+ and Mobile only; the Compatibility renderer ignores it.
+			The size of the light, in meters, as its specular highlight sees it ([OmniLight3D] and [SpotLight3D] only). A glossy surface reflects the light as a highlight of about that size at its distance instead of a point: a key light set to a softbox's size gives a softbox-sized catchlight in a character's eyes that shrinks as the light moves away, and a near-mirror no longer shows a clipped, flickering point. Unlike [member light_size], it changes nothing else: no soft shadows (PCSS) and no wrapped diffuse lighting. [code]0[/code] is a point. Materials with per-vertex shading ignore it.
 		</member>
 		<member name="light_temperature" type="float" setter="set_temperature" getter="get_temperature">
 			Sets the color temperature of the light source, measured in Kelvin. This is used to calculate a correlated color temperature which tints the [member light_color].

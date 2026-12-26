@@ -59,6 +59,10 @@ RENDER_MOTION_VECTORS = false
 USE_LIGHTMAP_SPECULAR = false
 USE_MULTI_DRAW = false
 USE_SSAO = false
+// Set for a view with a projector texture on an omni or spot light, and one with a specular size or a flicker seen by a
+// rolling shutter.
+USE_LIGHT_PROJECTOR = false
+USE_LIGHT_EXTRAS = false
 
 
 #[vertex]
@@ -453,11 +457,14 @@ struct LightData { // This structure needs to be as packed as possible.
 	mediump float specular_amount;
 	mediump float shadow_opacity;
 
-	lowp vec3 pad;
+	// Omni and spot lights: brightness swing, phase and change over the frame's height of a flicker seen by a rolling shutter.
+	highp vec3 flicker;
 	lowp uint bake_mode;
 
-	mediump vec4 area_width;
-	mediump vec4 area_height;
+	// Area lights: the sides. Omni and spot lights: the projector's atlas rect (zero size: none), and then the light's
+	// right axis in view space with its specular size in w.
+	highp vec4 area_width;
+	highp vec4 area_height;
 };
 
 #if !defined(DISABLE_LIGHT_OMNI) || defined(ADDITIVE_OMNI)
@@ -1339,9 +1346,12 @@ uniform samplerCube refprobe2_texture; // texunit:-9
 
 #endif // DISABLE_REFLECTION_PROBE
 
-#ifdef USE_DECALS
+#if defined(USE_DECALS) || defined(USE_LIGHT_PROJECTOR)
+// Also holds the light projector textures.
 uniform sampler2D decal_atlas; // texunit:-12
+#endif
 
+#ifdef USE_DECALS
 uniform uint decal_count;
 uniform uint decals0;
 uniform uint decals1;
@@ -1543,11 +1553,14 @@ struct LightData { // This structure needs to be as packed as possible.
 	mediump float specular_amount;
 	mediump float shadow_opacity;
 
-	lowp vec3 pad;
+	// Omni and spot lights: brightness swing, phase and change over the frame's height of a flicker seen by a rolling shutter.
+	highp vec3 flicker;
 	lowp uint bake_mode;
 
-	mediump vec4 area_width;
-	mediump vec4 area_height;
+	// Area lights: the sides. Omni and spot lights: the projector's atlas rect (zero size: none), and then the light's
+	// right axis in view space with its specular size in w.
+	highp vec4 area_width;
+	highp vec4 area_height;
 };
 
 #if !defined(DISABLE_LIGHT_OMNI) || defined(ADDITIVE_OMNI) || BASE_OMNI_SHADOW_COUNT > 0
@@ -1973,6 +1986,36 @@ vec3 F0(float metallic, float specular, vec3 albedo) {
 #if !defined(USE_VERTEX_LIGHTING) || defined(USE_SH_LIGHTMAP)
 #if !defined(DISABLE_LIGHT_DIRECTIONAL) || !defined(DISABLE_LIGHT_OMNI) || !defined(DISABLE_LIGHT_SPOT) || !defined(DISABLE_LIGHT_AREA) || defined(USE_ADDITIVE_LIGHTING) || defined(USE_SH_LIGHTMAP) || defined(BASE_SHADOW_SUN) || BASE_OMNI_SHADOW_COUNT > 0 || BASE_SPOT_SHADOW_COUNT > 0
 
+#ifdef USE_LIGHT_EXTRAS
+// Added to the GGX alpha by light_compute(): an omni or spot light with a specular size (meters) widens its highlight to
+// about that angular size (alpha + size / 2d, as Forward+). Zero between lights.
+float light_specular_alpha_widen = 0.0;
+
+// The brightness of a light flickering on AC mains in the row of a rolling shutter at p_screen_uv: p_flicker holds the
+// swing averaged over the exposure, the phase of the middle row and the change of phase over the frame's height.
+float light_flicker_row(highp vec3 p_flicker, highp vec2 p_screen_uv) {
+	return max(0.0, 1.0 + p_flicker.x * cos(p_flicker.y + p_flicker.z * (p_screen_uv.y - 0.5)));
+}
+#endif // USE_LIGHT_EXTRAS
+
+#ifdef USE_LIGHT_PROJECTOR
+// The view space position's screen derivatives, taken outside the light loops, where derivatives are defined.
+highp vec3 light_projector_ddx;
+highp vec3 light_projector_ddy;
+
+// Where a direction from the light (in its own axes, -Z ahead as p_axes.z) lands in a spot light's projector.
+highp vec2 light_projector_spot_uv(highp vec3 p_axes, float p_cone_cos) {
+	float tan_angle = sqrt(max(1.0 - p_cone_cos * p_cone_cos, 0.0)) / max(p_cone_cos, 1e-4);
+	return p_axes.xy / (max(p_axes.z, 1e-4) * tan_angle) * 0.5 + 0.5;
+}
+
+// The same for an omni light's dual paraboloid, without the offset between its halves.
+highp vec2 light_projector_omni_uv(highp vec3 p_axes) {
+	highp vec3 local = normalize(p_axes);
+	return local.xy / (1.0 + abs(local.z)) * 0.5 + 0.5;
+}
+#endif // USE_LIGHT_PROJECTOR
+
 float D_GGX(float cos_theta_m, float alpha) {
 	float a = cos_theta_m * alpha;
 	float k = alpha / (1.0 - cos_theta_m * cos_theta_m + a * a);
@@ -2135,6 +2178,9 @@ void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, bool is_di
 #elif defined(SPECULAR_SCHLICK_GGX)
 	// shlick+ggx as default
 	float alpha_ggx = roughness * roughness;
+#ifdef USE_LIGHT_EXTRAS
+	alpha_ggx = min(alpha_ggx + light_specular_alpha_widen, 1.0);
+#endif
 #if defined(LIGHT_ANISOTROPY_USED)
 	float aspect = sqrt(1.0 - anisotropy * 0.9);
 	float ax = alpha_ggx / aspect;
@@ -2205,6 +2251,31 @@ void light_process_omni(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 
 	omni_attenuation *= shadow;
 
+#ifdef USE_LIGHT_PROJECTOR
+	highp vec4 rect = omni_lights[idx].area_width;
+	if (rect.z != 0.0) {
+		highp vec3 right = omni_lights[idx].area_height.xyz;
+		highp vec3 ahead = omni_lights[idx].direction;
+		highp mat3 to_light = transpose(mat3(right, cross(right, ahead), -ahead));
+		highp vec3 local = to_light * -light_rel_vec;
+		if (local.z >= 0.0) {
+			rect.y += rect.w;
+		}
+		highp vec2 uv = light_projector_omni_uv(local) * rect.zw;
+		highp vec2 uv_ddx = light_projector_omni_uv(local + to_light * light_projector_ddx) * rect.zw - uv;
+		highp vec2 uv_ddy = light_projector_omni_uv(local + to_light * light_projector_ddy) * rect.zw - uv;
+		// Half a texel in, so that nothing bleeds in from the neighbouring textures.
+		highp vec2 half_texel = 0.5 / vec2(textureSize(decal_atlas, 0));
+		uv = clamp(uv, half_texel, rect.zw - half_texel);
+		vec4 projected = textureGrad(decal_atlas, uv + rect.xy, uv_ddx, uv_ddy);
+		color *= srgb_to_linear(projected.rgb) * projected.a;
+	}
+#endif // USE_LIGHT_PROJECTOR
+#ifdef USE_LIGHT_EXTRAS
+	light_specular_alpha_widen = omni_lights[idx].area_height.w / (2.0 * max(light_length, 0.001));
+	color *= light_flicker_row(omni_lights[idx].flicker, screen_uv);
+#endif // USE_LIGHT_EXTRAS
+
 	light_compute(normal, normalize(light_rel_vec), eye_vec, size_A, color, false, omni_attenuation, f0, roughness, metallic, omni_lights[idx].specular_amount, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 			backlight,
@@ -2220,6 +2291,9 @@ void light_process_omni(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 #endif
 			diffuse_light,
 			specular_light);
+#ifdef USE_LIGHT_EXTRAS
+	light_specular_alpha_widen = 0.0;
+#endif
 }
 #endif // !DISABLE_LIGHT_OMNI
 
@@ -2407,6 +2481,25 @@ void light_process_spot(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 
 	spot_attenuation *= shadow;
 
+#ifdef USE_LIGHT_PROJECTOR
+	highp vec4 rect = spot_lights[idx].area_width;
+	if (rect.z != 0.0) {
+		highp vec3 right = spot_lights[idx].area_height.xyz;
+		highp mat3 to_light = transpose(mat3(right, cross(right, spot_dir), spot_dir));
+		highp vec3 local = to_light * -light_rel_vec;
+		float cone_cos = spot_lights[idx].cone_angle;
+		highp vec2 uv = light_projector_spot_uv(local, cone_cos) * rect.zw;
+		highp vec2 uv_ddx = light_projector_spot_uv(local + to_light * light_projector_ddx, cone_cos) * rect.zw - uv;
+		highp vec2 uv_ddy = light_projector_spot_uv(local + to_light * light_projector_ddy, cone_cos) * rect.zw - uv;
+		vec4 projected = textureGrad(decal_atlas, uv + rect.xy, uv_ddx, uv_ddy);
+		color *= srgb_to_linear(projected.rgb) * projected.a;
+	}
+#endif // USE_LIGHT_PROJECTOR
+#ifdef USE_LIGHT_EXTRAS
+	light_specular_alpha_widen = spot_lights[idx].area_height.w / (2.0 * max(light_length, 0.001));
+	color *= light_flicker_row(spot_lights[idx].flicker, screen_uv);
+#endif // USE_LIGHT_EXTRAS
+
 	light_compute(normal, normalize(light_rel_vec), eye_vec, size_A, color, false, spot_attenuation, f0, roughness, metallic, spot_lights[idx].specular_amount, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 			backlight,
@@ -2421,6 +2514,9 @@ void light_process_spot(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 			binormal, tangent, anisotropy,
 #endif
 			diffuse_light, specular_light);
+#ifdef USE_LIGHT_EXTRAS
+	light_specular_alpha_widen = 0.0;
+#endif
 }
 #endif // !defined(DISABLE_LIGHT_SPOT) || defined(ADDITIVE_SPOT)
 
@@ -3034,6 +3130,11 @@ void main() {
 	ao = min(ao, mix(1.0, ssao, ssao_direct_affect));
 #endif // BASE_PASS
 #endif // USE_SSAO
+
+#ifdef USE_LIGHT_PROJECTOR
+	light_projector_ddx = dFdx(vertex);
+	light_projector_ddy = dFdy(vertex);
+#endif
 
 	vec3 f0 = F0(metallic, specular, albedo);
 	vec3 specular_light = vec3(0.0, 0.0, 0.0);
