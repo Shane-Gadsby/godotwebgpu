@@ -194,8 +194,8 @@ webgpu_tests/gl_object_data/run.sh
 # WebGL 2 template; after a change to drivers/gles3's render list, sort, depth pre-pass or the depth vendor test):
 webgpu_tests/gl_depth_prepass/run.sh
 
-# Which shadow program a Compatibility caster gets (task 968): materials that write POSITION, DEPTH or POINT_SIZE cast the shape the camera sees,
-# from a sun and a spot (~15 s under Xvfb and the card; --web <webgl template zip> repeats it in Chrome; after a change to
+# Which shadow program a Compatibility caster gets (task 968): as Forward+, POSITION and POINT_SIZE materials cast the shape the camera sees and
+# DEPTH ones the plain mesh, from a sun and a spot (~15 s under Xvfb and the card; --web <webgl template zip> repeats it in Chrome; after a change to
 # drivers/gles3's shadow material choice):
 webgpu_tests/gl_shadow_materials/run.sh
 

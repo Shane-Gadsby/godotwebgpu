@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Compatibility renderer (task 968): materials that write POSITION, DEPTH or POINT_SIZE cast their shadows with their own
-# program, from a sun and a spot. Reads pixels.
+# Compatibility renderer (task 968): shadows of materials that write POSITION, DEPTH or POINT_SIZE match Forward+, from a
+# sun and a spot: the first and last cast what is drawn, DEPTH casts the plain mesh. Reads pixels.
 #
 #   run.sh [--binary <godot>] [--web <web_webgl template zip>] [--method <rendering method>] [--out <dir>]
 #
 # --web also exports the project with a WebGL 2 template and runs it in system Chrome. --method forward_plus draws the same
-# scene with Vulkan, to compare the pictures (its shadows ignore DEPTH, so that check fails there).
+# scene with Vulkan, which passes the same checks.
 # Needs the real card, under Xvfb, a few seconds.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

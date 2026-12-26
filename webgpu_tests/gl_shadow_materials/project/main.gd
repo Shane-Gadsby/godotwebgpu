@@ -1,6 +1,6 @@
 extends Node3D
-# Compatibility renderer, task 968: the shadow of a material that writes POSITION, DEPTH or POINT_SIZE is drawn with that
-# material, so it is the shape the camera sees, and materials without them still share one shadow program.
+# Compatibility renderer, task 968: shadows as Forward+ casts them. A material that writes POSITION or POINT_SIZE casts
+# with its own program, so the shadow is the shape the camera sees; one that writes DEPTH casts the plain mesh.
 # `-- --shots=<dir>` saves a picture of every case. `-- --cases=a,b` chooses them.
 
 const HEAD := "shader_type spatial;\n"
@@ -13,7 +13,7 @@ void fragment() {
 	ALBEDO = vec3(0.9, 0.5, 0.1);
 }
 """
-# DEPTH 0 is the far end of the reversed depth buffer: those parts are not drawn, so they must cast nothing either.
+# DEPTH 0 is the far end of the reversed depth buffer: those parts are not drawn. Forward+ casts them all the same.
 const STRIPES := HEAD + """
 void fragment() {
 	ALBEDO = vec3(0.2, 0.6, 0.9);
@@ -174,10 +174,9 @@ func case_position(light: String) -> void:
 func case_depth(light: String) -> void:
 	caster(square(2.0), STRIPES)
 	await grab("depth_" + light)
-	# Stripes 0.5 wide from x = -1: the first is left out, the second drawn.
-	var cut := [shadowed(-0.75), shadowed(0.25)]
-	var drawn := [shadowed(-0.25), shadowed(0.75)]
-	expect("DEPTH %s shadow is striped" % light, not cut[0] and not cut[1] and drawn[0] and drawn[1], "cut %s, drawn %s" % [cut, drawn])
+	# Stripes 0.5 wide from x = -1, every other one left out of the picture but not out of the shadow.
+	var hit := [shadowed(-0.75), shadowed(-0.25), shadowed(0.25), shadowed(0.75)]
+	expect("DEPTH %s shadow is the plain mesh, as Forward+" % light, not hit.has(false), "stripes %s" % [hit])
 
 
 func case_point_size(light: String) -> void:

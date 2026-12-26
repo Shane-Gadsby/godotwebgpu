@@ -295,11 +295,11 @@ void RasterizerSceneGLES3::_geometry_instance_add_surface_with_material(Geometry
 
 	GLES3::SceneMaterialData *material_shadow = nullptr;
 	void *surface_shadow = nullptr;
-	if (p_material->shader_data->uses_shared_depth_material()) {
+	if (p_material->shader_data->uses_shared_shadow_material()) {
 		flags |= GeometryInstanceSurface::FLAG_USES_SHARED_SHADOW_MATERIAL;
 		material_shadow = static_cast<GLES3::SceneMaterialData *>(GLES3::MaterialStorage::get_singleton()->material_get_data(scene_globals.default_material, RSE::SHADER_SPATIAL));
 
-		if (flags & GeometryInstanceSurface::FLAG_PASS_OPAQUE) {
+		if ((flags & GeometryInstanceSurface::FLAG_PASS_OPAQUE) && p_material->shader_data->uses_shared_depth_material()) {
 			flags |= GeometryInstanceSurface::FLAG_USES_SHARED_DEPTH_MATERIAL;
 		}
 
