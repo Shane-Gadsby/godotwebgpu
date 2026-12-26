@@ -941,6 +941,7 @@ bool ShaderGLES3::_poll_program(Version *p_version, uint32_t p_variant, uint64_t
 	if (!spec) {
 		Version::Specialization started;
 		_compile_begin(started, p_variant, p_version, p_specialization);
+		count_compilation(RSE::PIPELINE_SOURCE_SPECIALIZATION);
 		// Not asked about before the next frame: the browser only answers once this one is over.
 		started.unready_frame = hold_frame;
 		variant.insert(p_specialization, started);
@@ -996,6 +997,17 @@ bool ShaderGLES3::_find_ready(Version *p_version, uint32_t p_variant, uint64_t &
 	return false;
 }
 
+bool ShaderGLES3::version_has_failed(RID p_version, int p_variant, uint64_t p_specialization) {
+	ERR_FAIL_INDEX_V(p_variant, variant_count, false);
+	Version *version = version_owner.get_or_null(p_version);
+	ERR_FAIL_NULL_V(version, false);
+	if (!version->programs || version->programs->variants.is_empty()) {
+		return false;
+	}
+	const Version::Specialization *spec = version->programs->variants[p_variant].getptr(p_specialization);
+	return spec && !spec->pending && !spec->ok;
+}
+
 bool ShaderGLES3::version_is_ready(RID p_version, int p_variant, uint64_t p_specialization, const Fallback *p_fallback) {
 	ERR_FAIL_INDEX_V(p_variant, variant_count, false);
 	Version *version = version_owner.get_or_null(p_version);
@@ -1044,6 +1056,7 @@ void ShaderGLES3::version_begin_compile(RID p_version, int p_variant, uint64_t p
 	// it compiles in the browser's GPU process while the engine goes on with its start-up.
 	Version::Specialization spec;
 	_compile_begin(spec, p_variant, version, p_specialization);
+	count_compilation(RSE::PIPELINE_SOURCE_SPECIALIZATION);
 	variant.insert(p_specialization, spec);
 #endif
 }
@@ -1061,6 +1074,7 @@ void ShaderGLES3::version_initialize(RID p_version, int p_variant, uint64_t p_sp
 		// Built here rather than by the bind, which would count it as a program the warm-up missed.
 		Version::Specialization spec;
 		_compile_specialization(spec, p_variant, version, p_specialization);
+		count_compilation(RSE::PIPELINE_SOURCE_SURFACE);
 		variant.insert(p_specialization, spec);
 		if (shader_cache_dir_valid) {
 			_mark_cache_dirty(version);

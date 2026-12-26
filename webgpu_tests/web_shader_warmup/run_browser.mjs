@@ -21,6 +21,8 @@
 //   [--expect-no-wait]      implies --count-gl; fail (exit 1) when, after the game's first frame, a link status is read
 //                           while the browser says the program is still compiling (board task 853). Passes whose result
 //                           is kept (sky radiance) are listed and allowed
+//   [--expect-same-pixels]  fail (exit 1) unless the frame that turned ambient occlusion off matches one drawn seconds
+//                           later, and the later one differs from the last one with it (board task 954; export with SSAO=pixels)
 //   [--expect-compile-ahead] implies --count-gl; fail (exit 1) unless the fixture's late shader (export with
 //                           LATE_SHADER=1) has a program linked at least 8 frames before it is first drawn with
 import { execFileSync, spawn } from 'node:child_process';
@@ -52,6 +54,7 @@ const EXPECT_CHEAP = args.includes('--expect-cheap-builds');
 const EXPECT_BOUND = args.includes('--expect-only-bound');
 const EXPECT_NO_WAIT = args.includes('--expect-no-wait');
 const EXPECT_AHEAD = args.includes('--expect-compile-ahead');
+const EXPECT_PIXELS = args.includes('--expect-same-pixels');
 const COUNT_GL = EXPECT_CHEAP || EXPECT_BOUND || EXPECT_NO_WAIT || EXPECT_AHEAD || args.includes('--count-gl');
 const TIMEOUT_MS = 180000;
 const KEPT_RESULT = /MODE_CUBEMAP|MODE_FILTER_RADIANCE|MODE_CUBE_TO|MODE_GAUSSIAN/;
@@ -142,7 +145,7 @@ async function runOnce(variant, record) {
 	page.on('console', (msg) => {
 		const text = msg.text();
 		lines.push(text);
-		if (text.startsWith('RESULT ') || text.startsWith('STEADY ') || text.startsWith('FIRSTFRAME') || text.includes('[ShaderWarmup]') || text.includes('OpenGL API') || text.includes('WebGL')) {
+		if (text.startsWith('RESULT ') || text.startsWith('STEADY ') || text.startsWith('SSAOPIXELS') || text.startsWith('FIRSTFRAME') || text.includes('[ShaderWarmup]') || text.includes('OpenGL API') || text.includes('WebGL')) {
 			marks.warmup.push(text.slice(0, 300));
 		}
 	});
@@ -224,6 +227,10 @@ async function runOnce(variant, record) {
 		out.steady_median_ms = d.median_ms;
 		out.steady_mean_ms = d.mean_ms;
 		out.steady_p95_ms = d.p95_ms;
+	}
+	const pixels = lines.find((l) => l.startsWith('SSAOPIXELS '));
+	if (pixels) {
+		out.ssao_pixels = JSON.parse(pixels.slice(11));
 	}
 	out.bind_errors = lines.filter((l) => /unable to bind shader|compilation failed|linking failed|GL_INVALID|Condition "!spec" is true|useProgram: /.test(l)).slice(0, 8);
 	out.log = marks.warmup.filter((l) => !l.startsWith('RESULT') && !l.startsWith('STEADY')).slice(0, 8);
@@ -314,6 +321,17 @@ if (EXPECT_NO_WAIT) {
 			if (bad.length) {
 				process.exitCode = 1;
 			}
+		}
+	}
+}
+if (EXPECT_PIXELS) {
+	for (const o of all) {
+		const p = o.ssao_pixels;
+		// on_vs_late shows that the comparison sees ambient occlusion at all.
+		const ok = p && p.off_vs_late === 0 && p.on_vs_late > 1000;
+		console.log(`${ok ? 'PASS' : 'FAIL'} same pixels (${o.variant}): ${p ? `${p.off_vs_late} pixels differ between the frame that turned SSAO off and one ${p.frames_between} frames later, ${p.on_vs_late} between the frames with and without it` : 'no SSAOPIXELS line'}`);
+		if (!ok) {
+			process.exitCode = 1;
 		}
 	}
 }

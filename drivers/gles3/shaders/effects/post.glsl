@@ -18,12 +18,12 @@ USE_1D_LUT = false
 USE_CAMERA_LUT = false
 USE_COLOR_GRADING = false
 USE_CAMERA_EFFECTS = false
-USE_SSAO_ABYSS = false
-USE_SSAO_LOW = false
-USE_SSAO_MED = false
-USE_SSAO_HIGH = false
-USE_SSAO_MEGA = false
 USE_LIGHT_SHAFTS = false
+USE_FXAA = false
+USE_DEBANDING = false
+SOURCE_FINISHED = false
+USE_UPSCALE_SHARPEN = false
+FLIP_Y = false
 
 #[vertex]
 layout(location = 0) in vec2 vertex_attrib;
@@ -34,6 +34,10 @@ out vec2 uv_interp;
 
 void main() {
 	uv_interp = vertex_attrib * 0.5 + 0.5;
+#ifdef FLIP_Y
+	// Into the window for a direct-to-screen viewport: everything sampled with uv_interp comes out the right way up.
+	uv_interp.y = 1.0 - uv_interp.y;
+#endif
 	gl_Position = vec4(vertex_attrib, 1.0, 1.0);
 }
 
@@ -78,19 +82,25 @@ vec4 camera_lens_fetch_linear(vec2 p_uv) {
 }
 #define CAMERA_LENS_FETCH(m_uv) camera_lens_fetch_linear(m_uv)
 
-// The exact inverse of srgb_to_linear() (Newton's method on its cubic, which rises monotonically), so the lens's linear
-// result comes back unchanged when the pass decodes it below. linear_to_srgb() is a different approximation: the round
-// trip through it is off by up to 7/255 near black.
+// The exact inverse of srgb_to_linear(), so the lens's linear result comes back unchanged when the pass decodes it below.
+// That is the largest of three functions which all rise, so its inverse is the smallest of their inverses; the cubic's is
+// found by Newton's method, from linear_to_srgb().
 vec3 camera_lens_encode(vec3 p_linear) {
-	vec3 y = linear_to_srgb(max(p_linear, vec3(0.0)));
+	vec3 target = max(p_linear, vec3(0.0));
+	vec3 y = linear_to_srgb(target);
 	for (int i = 0; i < 5; i++) { // From the worst start (near black), 4 steps reach 2e-5, 5 reach 1e-8.
-		vec3 f = y * (y * (y * 0.305306011 + 0.682171111) + 0.012522878) - p_linear;
+		vec3 f = y * (y * (y * 0.305306011 + 0.682171111) + 0.012522878) - target;
 		vec3 df = y * (y * 0.915918033 + 1.364342222) + 0.012522878;
 		y -= f / df;
 	}
-	return y;
+	vec3 quadratic = (sqrt(target * (4.0 * 0.63) + 0.039 * 0.039) - 0.039) / (2.0 * 0.63);
+	return min(y, min(quadratic, target / 0.081));
 }
 #include "camera_lens_inc.glsl"
+#endif
+
+#ifdef USE_UPSCALE_SHARPEN
+#include "upscale_sharpen_inc.glsl"
 #endif
 
 #ifdef USE_GLOW
@@ -148,29 +158,6 @@ vec3 apply_color_grading(vec3 color) {
 }
 #endif // USE_COLOR_GRADING
 
-#if defined(USE_SSAO_ABYSS) || defined(USE_SSAO_LOW) || defined(USE_SSAO_MED) || defined(USE_SSAO_HIGH) || defined(USE_SSAO_MEGA)
-#define USE_SOME_SSAO
-uniform float ssao_intensity;
-uniform float ssao_radius_frac;
-uniform vec2 ssao_prn_UV;
-#ifdef USE_MULTIVIEW
-// VR will have 2 depth buffers.
-uniform sampler2DArray depth_buffer_array; // texunit:3
-#else
-uniform sampler2D depth_buffer; // texunit:3
-#endif
-#if defined(USE_SSAO_ABYSS)
-// Use the tiny 2-sample version.
-#include "../s4ao_micro_inc.glsl"
-#elif defined(USE_SSAO_HIGH) || defined(USE_SSAO_MEGA)
-// Use the rings version for the higher qualities.
-#include "../s4ao_mega_inc.glsl"
-#else
-// Use the more generic NxN grid version.
-#include "../s4ao_inc.glsl"
-#endif
-#endif
-
 #ifdef USE_LIGHT_SHAFTS
 // Screen-space light shafts (GLES3::LightShafts), quarter resolution, in linear light times their buffer's encode scale.
 uniform sampler2D light_shafts_color; // texunit:6
@@ -181,6 +168,33 @@ uniform vec3 light_shafts_scale;
 in vec2 uv_interp;
 
 layout(location = 0) out vec4 frag_color;
+
+#ifdef USE_FXAA
+vec3 fxaa_fetch(vec2 p_uv) {
+#ifdef USE_MULTIVIEW
+	vec3 c = textureLod(source_color, vec3(p_uv, view), 0.0).rgb;
+#else
+	vec3 c = textureLod(source_color, p_uv, 0.0).rgb;
+#endif
+#ifdef USE_LUMINANCE_MULTIPLIER
+	c = c / luminance_multiplier;
+#endif
+	return c;
+}
+#define FXAA_FETCH(m_uv) fxaa_fetch(m_uv)
+#include "fxaa_inc.glsl"
+#endif // USE_FXAA
+
+#ifdef USE_DEBANDING
+// The other renderers' dither (tonemap.glsl's screen_space_dither()), the pass's last step: half an 8-bit step of noise,
+// which the rounding to 8 bits after this pass turns into an average of the value it would have cut off.
+// From https://alex.vlachos.com/graphics/Alex_Vlachos_Advanced_VR_Rendering_GDC2015.pdf
+vec3 screen_space_dither(vec2 p_frag_coord) {
+	vec3 dither = vec3(dot(vec2(171.0, 231.0), p_frag_coord));
+	dither = fract(dither / vec3(103.0, 71.0, 97.0));
+	return (dither - 0.5) / 255.0;
+}
+#endif // USE_DEBANDING
 
 void main() {
 #ifdef USE_MULTIVIEW
@@ -205,6 +219,38 @@ void main() {
 	}
 #endif
 
+#ifdef USE_UPSCALE_SHARPEN
+	// The source at this pixel, before anything changes it: what was read above, unless the lens read somewhere else.
+	vec3 sharpen_center = color.rgb;
+#ifdef USE_CAMERA_EFFECTS
+	if ((lens_bits & CAMERA_LENS_RESAMPLE) != 0u) {
+		sharpen_center = upscale_sharpen_fetch(lens_uv);
+	}
+#endif // USE_CAMERA_EFFECTS
+#endif // USE_UPSCALE_SHARPEN
+
+#ifdef USE_FXAA
+	// Before the glow is added, so that its soft edges stay (as in the other renderers).
+	vec2 fxaa_uv;
+	color.rgb = do_fxaa(color.rgb, lens_uv, fxaa_uv);
+#ifdef USE_CAMERA_EFFECTS
+	if ((lens_bits & (CAMERA_LENS_CHROMATIC_ABERRATION | CAMERA_LENS_DIFFRACTION)) != 0u && fxaa_uv != lens_uv) {
+		// FXAA blends across an edge by moving its read; move the lens's read the same way, so the edge keeps its color
+		// fringes and diffraction blur.
+		vec2 unused_uv;
+		color.rgb = camera_lens_encode(camera_lens_sample(uv_interp + (fxaa_uv - lens_uv), unused_uv).rgb);
+	}
+#endif // USE_CAMERA_EFFECTS
+#endif // USE_FXAA
+
+#ifdef USE_UPSCALE_SHARPEN
+	// Before the glow, as FXAA. With FXAA the change is still worked out from the source and added to its result: skipping
+	// the pixels FXAA blended would leave next to nothing sharpened, as an upscaled picture's detail is mostly "edges" to it.
+	color.rgb = max(color.rgb + upscale_sharpen_delta(lens_uv, sharpen_center), vec3(0.0));
+#endif // USE_UPSCALE_SHARPEN
+
+// SOURCE_FINISHED: the scene tonemapped itself, and this pass is only here for FXAA, debanding or the copy.
+#ifndef SOURCE_FINISHED
 #ifdef USE_GLOW
 	// The glow texture was created from the nonlinear sRGB-encoded scene. Screen, the default, blends in that encoding;
 	// the other modes blend as the other renderers do, in linear light (soft light after tonemapping).
@@ -233,13 +279,8 @@ void main() {
 	color.rgb = color.rgb * (1.0 - glow_intensity) + srgb_to_linear(glow);
 #endif
 
-#if defined(USE_SOME_SSAO)
-	// Putting SSAO after the conversion to linear color, though it might be better before the glow.
-	color.rgb *= s4ao(uv_interp); // The USE_SSAO_X controls the number of samples.
-#endif
-
 #ifdef USE_LIGHT_SHAFTS
-	// Scattered sunlight, in scene-linear light like the frame here; in the air in front of everything, so after SSAO.
+	// Scattered sunlight, in scene-linear light like the frame here; in the air in front of everything.
 	color.rgb += textureLod(light_shafts_color, lens_uv, 0.0).rgb * light_shafts_scale;
 #endif
 
@@ -308,6 +349,11 @@ void main() {
 
 #ifdef USE_COLOR_CORRECTION
 	color.rgb = apply_color_correction(color.rgb);
+#endif
+#endif // !SOURCE_FINISHED
+
+#ifdef USE_DEBANDING
+	color.rgb += screen_space_dither(gl_FragCoord.xy);
 #endif
 
 	frag_color = color;

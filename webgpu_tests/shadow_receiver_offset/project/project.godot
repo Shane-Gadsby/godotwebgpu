@@ -1,0 +1,12 @@
+; The fixture of webgpu_tests/shadow_receiver_offset: a box on a floor of one large quad under one spot or omni light.
+config_version=5
+
+[application]
+
+config/name="shadow_receiver_offset"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720

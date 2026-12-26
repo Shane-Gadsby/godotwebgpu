@@ -28,7 +28,7 @@ const Features = {
 	 *
 	 * @ignore
 	 * @param {string=} powerPreference See :js:attr:`powerPreference`.
-	 * @return {!Object} ``{available: boolean, software: boolean, renderer: string, bc: boolean, mobile: boolean}``.
+	 * @return {!Object} ``{available, software, renderer, bc, mobile, s3tc, bptc, etc2, astc, astc_hdr}``, all boolean but renderer.
 	 */
 	probeWebGL2: function (powerPreference) {
 		const preference = powerPreference || 'high-performance';
@@ -69,6 +69,13 @@ const Features = {
 			result['software'] = caveat || /swiftshader|llvmpipe|softpipe|swrast|software|basic render/i.test(renderer);
 			result['bc'] = !!gl.getExtension('WEBGL_compressed_texture_s3tc');
 			result['mobile'] = !!(gl.getExtension('WEBGL_compressed_texture_etc') || gl.getExtension('WEBGL_compressed_texture_astc'));
+			// The families the engine will find on its own context (drivers/gles3 config.cpp).
+			result['s3tc'] = result['bc'];
+			result['bptc'] = !!gl.getExtension('EXT_texture_compression_bptc');
+			result['etc2'] = !!gl.getExtension('WEBGL_compressed_texture_etc');
+			const astc = /** @type {?Object} */ (gl.getExtension('WEBGL_compressed_texture_astc'));
+			result['astc'] = !!astc;
+			result['astc_hdr'] = !!(astc && astc['getSupportedProfiles'] && astc['getSupportedProfiles']().includes('hdr'));
 			const lose = /** @type {?WEBGL_lose_context} */ (gl.getExtension('WEBGL_lose_context'));
 			if (lose) {
 				lose.loseContext();

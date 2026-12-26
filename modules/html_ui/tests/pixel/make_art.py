@@ -1,5 +1,5 @@
 """Generates the art the pixel fixtures use: art/frame48.png (a 48x48 game-UI frame with a 16 px slice: distinct corners,
-striped edges so repeat, round and space show, a dotted centre) and art/icon8.png (an 8x8 pixel-art heart and sprite sheet
+striped edges so repeat, round and space show, a dotted centre) and art/icon8.png (an 8x8 pixel-art heart; icon7.png is a 7x7 crop of it) and sprite sheet
 art/sheet32.png of four 8x8 frames). Deterministic; the PNGs are committed, this only documents where they came from.
 Run: python3 make_art.py"""
 
@@ -68,6 +68,9 @@ def icon():
             elif c == "r":
                 img.putpixel((x, y), (255, 70, 90, 255))
     img.save(os.path.join(ART, "icon8.png"))
+    # art/icon7.png: the same heart without its empty bottom row and left column, for image_rendering_nearest. 7 shares no factor with the
+    # sizes that fixture scales it to, so no pixel centre lands exactly between two texels: GPUs may round such a tie either way (task 942).
+    img.crop((1, 0, 8, 7)).save(os.path.join(ART, "icon7.png"))
     sheet = Image.new("RGBA", (32, 8), (0, 0, 0, 0))
     for f in range(4):
         for y in range(8):

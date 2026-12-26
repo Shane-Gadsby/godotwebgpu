@@ -53,6 +53,8 @@ layout(std140) uniform CanvasData { //ubo:0
 	uint pad2;
 
 	vec4 ambient_occlusion; // radius (canvas units), intensity, power. Read only with USE_AMBIENT_OCCLUSION (board task 543).
+
+	vec4 frag_coord_transform; // xy: offset, z: Y sign. A direct-to-screen viewport is not drawn upside down.
 };
 
 #ifndef DISABLE_LIGHTING

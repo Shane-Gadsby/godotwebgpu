@@ -34,6 +34,8 @@
 #include "core/object/gdvirtual.gen.h"
 #include "servers/rendering/storage/render_data.h"
 
+class Node;
+
 /* Compositor Effect */
 
 class CompositorEffect : public Resource {
@@ -113,6 +115,12 @@ protected:
 	static void _bind_methods();
 
 public:
+	// Empty unless this compositor holds effects that the current renderer never runs (Compatibility has no
+	// RenderingDevice). Not bound: the nodes that take a Compositor report it.
+	String get_renderer_warning() const;
+	// Says so once a process, naming the first node found with such a compositor.
+	void warn_if_unsupported(const Node *p_node) const;
+
 	virtual RID get_rid() const override { return compositor; }
 
 	Compositor();

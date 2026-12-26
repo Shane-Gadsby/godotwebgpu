@@ -32,6 +32,9 @@
 
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
+#include "scene/main/node.h"
+#include "scene/main/scene_tree.h"
 #include "servers/rendering/rendering_server.h"
 
 /* Compositor Effect */
@@ -247,6 +250,34 @@ void Compositor::set_compositor_effects(const TypedArray<CompositorEffect> &p_co
 	}
 
 	RenderingServer::get_singleton()->compositor_set_compositor_effects(compositor, effect_rids);
+	emit_changed();
+}
+
+String Compositor::get_renderer_warning() const {
+	if (OS::get_singleton()->get_current_rendering_method() != "gl_compatibility") {
+		return String();
+	}
+	for (const Ref<CompositorEffect> &effect : effects) {
+		if (effect.is_valid()) {
+			return RTR("CompositorEffects do not run in the Compatibility renderer (it has no RenderingDevice), so this Compositor's effects are ignored.");
+		}
+	}
+	return String();
+}
+
+void Compositor::warn_if_unsupported(const Node *p_node) const {
+	if (get_renderer_warning().is_empty()) {
+		return;
+	}
+	String path = String(p_node->get_path());
+#ifdef TOOLS_ENABLED
+	// The path inside the edited scene, not the editor's own long one.
+	if (p_node->is_part_of_edited_scene()) {
+		const Node *scene_root = p_node->get_tree()->get_edited_scene_root();
+		path = scene_root == p_node ? String(p_node->get_name()) : String(scene_root->get_name()) + "/" + String(scene_root->get_path_to(p_node));
+	}
+#endif
+	WARN_PRINT_ONCE(vformat("CompositorEffects do not run in the Compatibility renderer (it has no RenderingDevice). The effects of the Compositor on %s \"%s\" are ignored.", p_node->get_class(), path));
 }
 
 TypedArray<CompositorEffect> Compositor::get_compositor_effects() const {

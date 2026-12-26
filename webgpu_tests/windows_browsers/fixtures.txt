@@ -1,0 +1,31 @@
+# The pixel harness's pages whose shaders the Windows tier compiles: filter, backdrop, mask, blend, gradient, border,
+# shadow, clip, text effects and 3D transforms.
+filter_blur
+filter_chain
+filter_color
+filter_dropshadow
+filter_nested
+backdrop_blur
+backdrop_shapes
+backdrop_in_clip
+drop_shadow_many
+box_shadow_blur
+img_shadow
+blend_modes
+blend_alpha_context
+mask_image
+mask_with_filter
+mask_border
+mask_gradient
+gradient_kinds
+radial_sizes
+rounded_radii
+rounded_circles
+border_dash_box
+opacity_group
+opacity_group_run
+clip_path
+text_shadow
+text_stroke
+figma_effects
+t3d_blend

@@ -213,6 +213,8 @@ public:
 		uint32_t pad2;
 
 		float ambient_occlusion[4]; // Radius, intensity and power of LightingEnvironment2D's ambient occlusion.
+
+		float frag_coord_transform[4]; // Offset (xy) and Y sign (z) from gl_FragCoord to FRAGCOORD.
 	};
 
 	static_assert(sizeof(StateBuffer) % 16 == 0, "2D state UBO size must be a multiple of 16 bytes");
@@ -300,7 +302,7 @@ public:
 		uint64_t specialization = 0;
 
 		const Item::Command *command = nullptr;
-		uint32_t polygon_data_index = 0; // Into `State::polygon_draw_data`.
+		uint32_t polygon_data_index = 0; // Into `State::polygon_draw_data`, or `State::mesh_draw_data` for a mesh.
 		Item::Command::Type command_type = Item::Command::TYPE_ANIMATION_SLICE; // Can default to any type that doesn't form a batch.
 		uint32_t primitive_points = 0;
 
@@ -333,6 +335,7 @@ public:
 		// The draw data of each polygon batch, set as uniforms when it is drawn. Kept apart from `instance_data_array`,
 		// which is reused when a frame fills an instance buffer.
 		LocalVector<InstanceData> polygon_draw_data;
+		LocalVector<InstanceData> mesh_draw_data; // The same for mesh batches (not multimeshes or particles).
 		uint32_t current_data_buffer_index = 0;
 		uint32_t current_instance_buffer_index = 0;
 		uint32_t current_batch_index = 0;
@@ -446,13 +449,25 @@ public:
 	void set_time(double p_time);
 
 	virtual void set_debug_redraw(bool p_enabled, double p_time, const Color &p_color) override {
-		if (p_enabled) {
-			WARN_PRINT_ONCE("Debug CanvasItem Redraw is not available yet when using the Compatibility renderer.");
-		}
+		debug_redraw = p_enabled;
+		debug_redraw_time = p_time;
+		debug_redraw_color = p_color;
 	}
 
-	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override { return 0; }
+	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override {
+		return p_source == RSE::PIPELINE_SOURCE_CANVAS ? ShaderGLES3::compilations[p_source] : 0;
+	}
 
+private:
+	// The "draw redraws" debug option: a tint over the items whose commands changed lately (debug builds).
+	bool debug_redraw = false;
+	double debug_redraw_time = 1.0;
+	Color debug_redraw_color;
+#ifdef DEBUG_ENABLED
+	void _record_redraw_overlay(const Item *p_item, const Transform2D &p_transform, uint32_t &r_index, bool &r_batch_broken);
+#endif
+
+public:
 	static RasterizerCanvasGLES3 *get_singleton();
 	RasterizerCanvasGLES3();
 	~RasterizerCanvasGLES3();

@@ -3441,7 +3441,7 @@
 		<member name="rendering/anti_aliasing/quality/screen_space_aa" type="int" setter="" getter="" default="0" keywords="fxaa, smaa">
 			Sets the screen-space antialiasing mode for the default screen [Viewport]. Screen-space antialiasing works by selectively blurring edges in a post-process shader. It differs from MSAA which takes multiple coverage samples while rendering objects. Screen-space AA methods are typically faster than MSAA and will smooth out specular aliasing, but tend to make scenes appear blurry. The blurriness is partially counteracted by automatically using a negative mipmap LOD bias (see [member rendering/textures/default_filters/texture_mipmap_bias]).
 			Another way to combat specular aliasing is to enable [member rendering/anti_aliasing/screen_space_roughness_limiter/enabled].
-			[b]Note:[/b] Screen-space antialiasing is only supported in the Forward+ and Mobile rendering methods, not Compatibility.
+			[b]Note:[/b] The Compatibility rendering method supports FXAA only, not SMAA.
 			[b]Note:[/b] This property is only read when the project starts. To set the screen-space antialiasing mode at runtime, set [member Viewport.screen_space_aa] on the root [Viewport] instead, or use [method RenderingServer.viewport_set_screen_space_aa].
 		</member>
 		<member name="rendering/anti_aliasing/quality/smaa_edge_detection_threshold" type="float" setter="" getter="" default="0.05">
@@ -3451,8 +3451,7 @@
 		<member name="rendering/anti_aliasing/quality/use_debanding" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], uses a fast dithering filter just before transforming floating point color values to integer color values to make banding significantly less visible. Debanding is applied at different steps of the rendering process depending on the rendering method and [member rendering/viewport/hdr_2d] setting.
 			In some cases, debanding may introduce a slightly noticeable dithering pattern. It's recommended to enable debanding only when actually needed since the dithering pattern will make lossless-compressed screenshots larger.
-			[b]Note:[/b] This property is only read when the project starts and configures [method RenderingServer.material_set_use_debanding] and [member Viewport.use_debanding] of the root [Viewport]. When [member rendering/viewport/hdr_2d] is disabled, you should additionally set the [member Viewport.use_debanding] of other viewports in your project. To set debanding at run-time, the property that should be set depends on the renderer: Forward+ only uses [member Viewport.use_debanding] and Mobile uses both [method RenderingServer.material_set_use_debanding] and [member Viewport.use_debanding].
-			[b]Note:[/b] Debanding is not supported by the Compatibility renderer yet.
+			[b]Note:[/b] This property is only read when the project starts and configures [method RenderingServer.material_set_use_debanding] and [member Viewport.use_debanding] of the root [Viewport]. When [member rendering/viewport/hdr_2d] is disabled, you should additionally set the [member Viewport.use_debanding] of other viewports in your project. To set debanding at run-time, the property that should be set depends on the renderer: Forward+ and Compatibility only use [member Viewport.use_debanding] and Mobile uses both [method RenderingServer.material_set_use_debanding] and [member Viewport.use_debanding].
 		</member>
 		<member name="rendering/anti_aliasing/quality/use_taa" type="bool" setter="" getter="" default="false">
 			Enables temporal antialiasing for the default screen [Viewport]. TAA works by jittering the camera and accumulating the images of the last rendered frames, motion vector rendering is used to account for camera and object motion. Enabling TAA can make the image blurrier, which is partially counteracted by automatically using a negative mipmap LOD bias (see [member rendering/textures/default_filters/texture_mipmap_bias]).
@@ -3491,6 +3490,8 @@
 		</member>
 		<member name="rendering/driver/depth_prepass/disable_for_vendors" type="String" setter="" getter="" default="&quot;PowerVR,Mali,Adreno,Apple&quot;">
 			Disables [member rendering/driver/depth_prepass/enable] conditionally for certain vendors. By default, disables the depth prepass for mobile devices as mobile devices do not benefit from the depth prepass due to their unique architecture.
+			The names are looked for in the GPU name the graphics driver reports. On the web they are looked for in the GPU name behind the [code]WEBGL_debug_renderer_info[/code] extension, where the browser otherwise gives no real name.
+			[b]Note:[/b] With the Compatibility rendering method the depth prepass is still performed, whatever this setting says, while something needs it: screen-space ambient occlusion, an opaque material that writes the stencil buffer, or a screen depth texture that is read while a material with [code]depth_prepass_alpha[/code] is in view.
 		</member>
 		<member name="rendering/driver/depth_prepass/enable" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], performs a previous depth pass before rendering 3D materials. This increases performance significantly in scenes with high overdraw, when complex materials and lighting are used. However, in scenes with few occluded surfaces, the depth prepass may reduce performance. If your game is viewed from a fixed angle that makes it easy to avoid overdraw (such as top-down or side-scrolling perspective), consider disabling the depth prepass to improve performance. This setting can be changed at run-time to optimize performance depending on the scene currently being viewed.
@@ -3526,9 +3527,11 @@
 		</member>
 		<member name="rendering/environment/ssao/adaptive_target" type="float" setter="" getter="" default="0.5">
 			Quality target to use when [member rendering/environment/ssao/quality] is set to [code]Ultra[/code]. A value of [code]0.0[/code] provides a quality and speed similar to [code]Medium[/code] while a value of [code]1.0[/code] provides much higher quality than any of the other settings at the cost of performance.
+			In the Compatibility renderer it chooses [code]Ultra[/code]'s number of samples, from 8 to 20.
 		</member>
 		<member name="rendering/environment/ssao/blur_passes" type="int" setter="" getter="" default="2">
 			Number of blur passes to use when computing screen-space ambient occlusion. A higher number will result in a smoother look, but will be slower to compute and will have less high-frequency detail.
+			In the Compatibility renderer each pass blurs in one direction, alternating horizontal and vertical.
 		</member>
 		<member name="rendering/environment/ssao/fadeout_from" type="float" setter="" getter="" default="50.0">
 			Distance at which the screen-space ambient occlusion effect starts to fade out. Use this hide ambient occlusion from far away.
@@ -3548,6 +3551,7 @@
 		</member>
 		<member name="rendering/environment/ssao/quality" type="int" setter="" getter="" default="2">
 			Sets the quality of the screen-space ambient occlusion effect. Higher values take more samples and so will result in better quality, at the cost of performance. Setting to [code]Ultra[/code] will use the [member rendering/environment/ssao/adaptive_target] setting.
+			In the Compatibility renderer it chooses the number of depth samples of each pixel: 4, 6, 8 or 12 for [code]Very Low[/code] to [code]High[/code] (see [member rendering/environment/ssao/adaptive_target] for [code]Ultra[/code]).
 		</member>
 		<member name="rendering/environment/ssil/adaptive_target" type="float" setter="" getter="" default="0.5">
 			Quality target to use when [member rendering/environment/ssil/quality] is set to [code]Ultra[/code]. A value of [code]0.0[/code] provides a quality and speed similar to [code]Medium[/code] while a value of [code]1.0[/code] provides much higher quality than any of the other settings at the cost of performance. When using the adaptive target, the performance cost scales with the complexity of the scene.
@@ -3665,6 +3669,12 @@
 			If [code]true[/code], disables the threaded optimization feature from the NVIDIA drivers, which are known to cause stuttering in most OpenGL applications.
 			[b]Note:[/b] This setting only works on Windows, as threaded optimization is disabled by default on other platforms.
 		</member>
+		<member name="rendering/gl_compatibility/reflection_probes/faces_per_frame" type="int" setter="" getter="" default="6">
+			How many of the six faces of a [ReflectionProbe] the Compatibility renderer renders in one frame. With fewer than [code]6[/code] the capture is spread over several frames, so a probe does not render the scene six times in one of them: a probe set to [constant ReflectionProbe.UPDATE_ONCE] appears a few frames later, and one set to [constant ReflectionProbe.UPDATE_ALWAYS] updates less often (every 6 frames at [code]1[/code]).
+		</member>
+		<member name="rendering/gl_compatibility/reflection_probes/faces_per_frame.web" type="int" setter="" getter="" default="1">
+			Override for [member rendering/gl_compatibility/reflection_probes/faces_per_frame] on the web.
+		</member>
 		<member name="rendering/gl_compatibility/skip_unchanged_frames" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the Compatibility renderer does not draw or present a frame whose picture would be the same as the last one: nothing was changed through the [RenderingServer], no visible shader uses [code]TIME[/code] and no particles are active. The last picture stays on screen, and the main loop keeps running every frame. It is enabled by default on the web. Unlike [member application/run/low_processor_mode], it does not add a sleep between frames. It has no effect in the editor or with other rendering methods.
 			Frames are always drawn while [signal RenderingServer.frame_post_draw] has connections (which includes [code]await[/code]), while physics interpolation is enabled, while an XR interface is active, and while a viewport with [constant SubViewport.CLEAR_MODE_NEVER] is being updated. [method Engine.get_frames_drawn] only counts the frames which were drawn.
@@ -3672,6 +3682,13 @@
 		</member>
 		<member name="rendering/gl_compatibility/skip_unchanged_frames.web" type="bool" setter="" getter="" default="true">
 			Web override for [member rendering/gl_compatibility/skip_unchanged_frames].
+		</member>
+		<member name="rendering/gl_compatibility/stagger_far_shadow_splits" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the Compatibility renderer does not redraw every split of a [DirectionalLight3D]'s shadow every frame. The nearest split is drawn every frame; with four splits the second is drawn every second frame and the third and fourth every fourth frame, so two splits are drawn a frame instead of four; with two splits the far one is drawn every second frame. It is enabled by default on the web.
+			A split is only kept while nothing in it moves or changes. A split with a moving caster, GPU particles, or a material with a vertex function or one that changes with [code]TIME[/code] is drawn every frame, so the saving comes from the parts of the scene that are still. A split is also drawn at once when the light turns or its shadow settings change, when the camera turns or steps sideways more than a few degrees' worth, and when several viewports draw the same light. A shadow caster that never moved and is hidden or added, or a material parameter changed by a script, can take up to three frames to show far from the camera. It has no effect in the editor, in low processor mode, or with other rendering methods.
+		</member>
+		<member name="rendering/gl_compatibility/stagger_far_shadow_splits.web" type="bool" setter="" getter="" default="true">
+			Web override for [member rendering/gl_compatibility/stagger_far_shadow_splits].
 		</member>
 		<member name="rendering/gl_compatibility/wait_for_shaders" type="bool" setter="" getter="" default="false">
 			Only affects Compatibility exports for the web, in a browser that compiles shaders in parallel ([code]KHR_parallel_shader_compile[/code]). If [code]false[/code], a draw whose shader program is still compiling does not wait for it: something not yet on screen (a new material) is left out until the program is done, so it can appear a few frames late. Something already on screen is never taken off it: it is drawn with a finished program of the same material that lights it the same way, so a light that has just reached it, or fog that was just turned on, can show a few frames late. Where there is no such program the draw waits, for example when the first shadow of a [DirectionalLight3D] is turned on. Shadows can also appear a few frames late.
@@ -3798,6 +3815,7 @@
 			[b]Note:[/b] The [b]Soft Very Low[/b] option will automatically multiply all [i]constant[/i] shadow blur by [code]0.75[/code] to reduce the amount of noticeable noise. This automatic blur change only affects the constant blur factor defined in [member Light3D.shadow_blur], not the variable blur performed by [DirectionalLight3D]'s [member Light3D.light_angular_distance].
 			[b]Note:[/b] The Soft High and Soft Ultra settings will automatically multiply [i]constant[/i] shadow blur by 1.5× and 2× respectively to make better use of the increased sample count. This increased blur also improves stability of dynamic object shadows.
 			[b]Note:[/b] On the web, the Compatibility renderer uses [b]Hard[/b] unless the project sets this to something other than its default, or has a [code].web[/code] override of it.
+			[b]Note:[/b] The Compatibility renderer reads the shadow map once with [b]Hard[/b], 4 times with [b]Soft Very Low[/b] and [b]Soft Low[/b], and 9 times (5 away from shadow edges) with [b]Soft Medium[/b] and above, in a fixed pattern as wide as the other renderers' filter.
 		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile" type="int" setter="" getter="" default="0">
 			Lower-end override for [member rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality] on mobile devices, due to performance concerns or driver support.
@@ -3837,6 +3855,7 @@
 			[b]Note:[/b] The [b]Soft Very Low[/b] option will automatically multiply all [i]constant[/i] shadow blur by [code]0.75[/code] to reduce the amount of noticeable noise. This automatic blur change only affects the constant blur factor defined in [member Light3D.shadow_blur], not the variable blur performed by [DirectionalLight3D]'s [member Light3D.light_angular_distance].
 			[b]Note:[/b] The Soft High and Soft Ultra settings will automatically multiply shadow blur by 1.5× and 2× respectively to make better use of the increased sample count. This increased blur also improves stability of dynamic object shadows.
 			[b]Note:[/b] On the web, the Compatibility renderer uses [b]Hard[/b] unless the project sets this to something other than its default, or has a [code].web[/code] override of it.
+			[b]Note:[/b] The Compatibility renderer reads the shadow map once with [b]Hard[/b], 4 times with [b]Soft Very Low[/b] and [b]Soft Low[/b], and 9 times (5 away from shadow edges) with [b]Soft Medium[/b] and above, in a fixed pattern as wide as the other renderers' filter.
 		</member>
 		<member name="rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality.mobile" type="int" setter="" getter="" default="0">
 			Lower-end override for [member rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality] on mobile devices, due to performance concerns or driver support.
@@ -3875,7 +3894,7 @@
 			[b]Note:[/b] This setting is only effective when using the Compatibility rendering method, not Forward+ and Mobile.
 		</member>
 		<member name="rendering/limits/opengl/max_shadowed_lights_per_object" type="int" setter="" getter="" default="4">
-			Max number of omnilights and spotlights, counted together, whose shadows one object receives. Each of them costs the object another draw call. Above this number, the lights nearest to the object (for their range and energy) keep their shadow, and the others light it without one, so their light reaches places a wall would have shaded. Set it to [code]0[/code] to draw no omnilight or spotlight shadows on any object. Directional lights are not counted.
+			Max number of omnilights and spotlights, counted together, whose shadows one object receives. They are lit in the object's one draw, up to 8 of them and as far as there are texture units left over by its material (WebGL 2 often has 16 in all: a material with many textures, or many other features on one object, leaves fewer). Each light beyond that costs the object another draw call, as does each shadowed light on a vertex lit or [code]shadow_to_opacity[/code] material, and each shadowed directional light after the first. Above this number, the lights nearest to the object (for their range and energy) keep their shadow, and the others light it without one, so their light reaches places a wall would have shaded. Set it to [code]0[/code] to draw no omnilight or spotlight shadows on any object. Directional lights are not counted.
 			[b]Note:[/b] This setting is only effective when using the Compatibility rendering method, not Forward+ and Mobile.
 		</member>
 		<member name="rendering/limits/spatial_indexer/threaded_cull_minimum_instances" type="int" setter="" getter="" default="1000">
@@ -3939,6 +3958,7 @@
 		</member>
 		<member name="rendering/reflections/sky_reflections/fast_filter_high_quality" type="bool" setter="" getter="" default="false">
 			Use a higher quality variant of the fast filtering algorithm. Significantly slower than using default quality, but results in smoother reflections. Should only be used when the scene is especially detailed.
+			In the Compatibility renderer, enabling this filters real-time skies with as many samples as [constant Sky.PROCESS_MODE_QUALITY] does.
 		</member>
 		<member name="rendering/reflections/sky_reflections/ggx_samples" type="int" setter="" getter="" default="32">
 			Sets the number of samples to take when using importance sampling for [Sky]s and [ReflectionProbe]s. A higher value will result in smoother, higher quality reflections, but increases time to calculate radiance maps. In general, fewer samples are needed for simpler, low dynamic range environments while more samples are needed for HDR environments and environments with a high level of detail.
@@ -3948,6 +3968,7 @@
 		</member>
 		<member name="rendering/reflections/sky_reflections/roughness_layers" type="int" setter="" getter="" default="8">
 			Limits the number of layers to use in radiance maps when using importance sampling. A lower number will be slightly faster and take up less VRAM.
+			The Compatibility renderer keeps the layers in the mipmaps of one cubemap, so a small radiance size or reflection size holds fewer of them (4 at 32, 7 at 256).
 		</member>
 		<member name="rendering/reflections/sky_reflections/texture_array_reflections" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], uses texture arrays instead of mipmaps for reflection probes and panorama backgrounds (sky). This reduces jitter noise and upscaling artifacts on reflections, but is significantly slower to compute and uses [member rendering/reflections/sky_reflections/roughness_layers] times more memory.
@@ -4131,12 +4152,12 @@
 		</member>
 		<member name="rendering/scaling_3d/fsr_sharpness" type="float" setter="" getter="" default="0.2">
 			Determines how sharp the upscaled image will be when using the FSR upscaling mode. Sharpness halves with every whole number. Values go from 0.0 (sharpest) to 2.0. Values above 2.0 won't make a visible difference.
-			[b]Note:[/b] This setting does nothing in the Compatibility renderer, which does not support FSR.
+			[b]Note:[/b] The Compatibility renderer does not run FSR. With an FSR, MetalFX or DLSS scaling mode and a scale below [code]1.0[/code], it upscales with bilinear filtering and sharpens the result by this much. See [member Viewport.fsr_sharpness].
 		</member>
 		<member name="rendering/scaling_3d/mode" type="int" setter="" getter="" default="0">
 			Sets the scaling 3D mode. See [enum Viewport.Scaling3DMode] for every mode, including FSR 2.2, FSR 3.1 and DLSS. Bilinear scaling renders at different resolution to either undersample or supersample the viewport. FidelityFX Super Resolution 1.0, abbreviated to FSR, is an upscaling technology that produces high quality images at fast framerates by using a spatially-aware upscaling algorithm. FSR is slightly more expensive than bilinear, but it produces significantly higher image quality. On particularly low-end GPUs, the added cost of FSR may not be worth it (compared to using bilinear scaling with a slightly higher resolution scale to match performance).
-			[b]Note:[/b] FSR is only effective when using the Forward+ rendering method, not Mobile or Compatibility. If using an incompatible rendering method, FSR will fall back to bilinear scaling.
-			[b]Note:[/b] In Forward+, FSR 3.1 and DLSS fall back to FSR 2.2 where they are not supported. In Mobile and Compatibility, they fall back to bilinear scaling.
+			[b]Note:[/b] FSR is only effective when using the Forward+ rendering method, not Mobile or Compatibility. Mobile falls back to bilinear scaling. Compatibility upscales with bilinear filtering and sharpens the result, see [member Viewport.scaling_3d_mode].
+			[b]Note:[/b] In Forward+, FSR 3.1 and DLSS fall back to FSR 2.2 where they are not supported. In Mobile they fall back to bilinear scaling, in Compatibility to bilinear scaling with sharpening.
 		</member>
 		<member name="rendering/scaling_3d/mode.ios" type="int" setter="" getter="">
 			iOS override for [member rendering/scaling_3d/mode]. This allows selecting the MetalFX spatial and MetalFX temporal scaling modes, which are exclusive to platforms where the Metal rendering driver is used.
@@ -4233,7 +4254,7 @@
 		</member>
 		<member name="rendering/textures/light_projectors/filter" type="int" setter="" getter="" default="3" keywords="nearest, linear, anisotropic">
 			The filtering quality to use for [OmniLight3D] and [SpotLight3D] projectors. When using one of the anisotropic filtering modes, the anisotropic filtering level is controlled by [member rendering/textures/default_filters/anisotropic_filtering_level].
-			[b]Note:[/b] Light projectors are not supported by the Compatibility renderer, so this setting does nothing there.
+			[b]Note:[/b] The Compatibility renderer keeps projectors and decals in one texture, so while a [Decal] is in view projectors are filtered as [member rendering/textures/decals/filter] says.
 		</member>
 		<member name="rendering/textures/lossless_compression/force_png" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the texture importer will import lossless textures using the PNG format. Otherwise, it will default to using WebP.

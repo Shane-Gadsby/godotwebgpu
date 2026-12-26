@@ -11,6 +11,7 @@ USE_INVERTED_Y = true
 APPLY_TONEMAPPING = true
 USE_QUARTER_RES_PASS = false
 USE_HALF_RES_PASS = false
+OUTPUT_LINEAR = false
 
 #[vertex]
 
@@ -35,6 +36,7 @@ void main() {
 #define M_PI 3.14159265359
 
 #include "tonemap_inc.glsl"
+#include "radiance_inc.glsl"
 
 in vec2 uv_interp;
 
@@ -42,14 +44,14 @@ in vec2 uv_interp;
 
 uniform samplerCube radiance; //texunit:-2
 #ifdef USE_CUBEMAP_PASS
-uniform samplerCube half_res; //texunit:-2
-uniform samplerCube quarter_res; //texunit:-3
+uniform samplerCube half_res; //texunit:-3
+uniform samplerCube quarter_res; //texunit:-5
 #elif defined(USE_MULTIVIEW)
-uniform sampler2DArray half_res; //texunit:-2
-uniform sampler2DArray quarter_res; //texunit:-3
+uniform sampler2DArray half_res; //texunit:-3
+uniform sampler2DArray quarter_res; //texunit:-5
 #else
-uniform sampler2D half_res; //texunit:-2
-uniform sampler2D quarter_res; //texunit:-3
+uniform sampler2D half_res; //texunit:-3
+uniform sampler2D quarter_res; //texunit:-5
 #endif
 
 uniform highp sampler2D global_shader_parameters_texture; //texunit:-4
@@ -88,6 +90,15 @@ uniform bool fog_enabled;
 uniform float fog_density;
 uniform float fog_sky_affect;
 uniform uint directional_light_count;
+
+// A bit for each texture uniform: set when a source_color one holds sRGB-encoded texels (an HDR one holds linear).
+uniform highp uint source_color_mask;
+
+// What a sample of a source_color texture is wrapped in by the shader compiler. The texels are filtered before they are
+// decoded, where Forward+'s sRGB formats decode them first.
+vec4 source_color_decode(vec4 p_color, bool p_decode) {
+	return p_decode ? vec4(srgb_to_linear(p_color.rgb), p_color.a) : p_color;
+}
 
 /* clang-format off */
 
@@ -155,7 +166,7 @@ vec4 fog_process(vec3 view, vec3 sky_color) {
 		vec4 sun_scatter = vec4(0.0);
 		float sun_total = 0.0;
 		for (uint i = 0u; i < directional_light_count; i++) {
-			vec3 light_color = srgb_to_linear(directional_lights.data[i].color_size.xyz) * directional_lights.data[i].direction_energy.w;
+			vec3 light_color = directional_lights.data[i].color_size.xyz * directional_lights.data[i].direction_energy.w;
 			float light_amount = pow(max(dot(view, directional_lights.data[i].direction_energy.xyz), 0.0), 8.0) * M_PI;
 			fog_color += light_color * light_amount * fog_sun_scatter;
 		}
@@ -253,8 +264,7 @@ void main() {
 #CODE : SKY
 	}
 
-	// Convert to Linear for tonemapping so color matches scene shader better
-	color = srgb_to_linear(color);
+	// COLOR is linear, as in Forward+: the source_color uniforms, textures and lights arrive decoded.
 
 	color *= sky_energy_multiplier;
 
@@ -272,6 +282,15 @@ void main() {
 
 #endif // DISABLE_FOG
 
+#if defined(USE_HALF_RES_PASS) || defined(USE_QUARTER_RES_PASS)
+	// These passes keep COLOR, linear, for a later one to read as HALF_RES_COLOR or QUARTER_RES_COLOR. The energy and the
+	// fog go in here as well as in the pass that reads it, as in the other renderers.
+	frag_color = vec4(color, alpha);
+#elif defined(USE_CUBEMAP_PASS) || defined(OUTPUT_LINEAR)
+	// A radiance cubemap or a reflection probe: the light as it is.
+	frag_color.rgb = radiance_encode(color);
+	frag_color.a = alpha;
+#else
 	color *= exposure;
 	color = apply_white_balance(color);
 #ifdef APPLY_TONEMAPPING
@@ -284,5 +303,6 @@ void main() {
 
 #ifdef USE_DEBANDING
 	frag_color.rgb += interleaved_gradient_noise(gl_FragCoord.xy) * sky_energy_multiplier * luminance_multiplier;
+#endif
 #endif
 }

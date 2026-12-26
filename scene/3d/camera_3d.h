@@ -149,6 +149,7 @@ private:
 	Ref<CameraAttributes> attributes;
 	Ref<Compositor> compositor;
 	void _attributes_changed();
+	void _compositor_changed();
 
 	// void _camera_make_current(Node *p_camera);
 	friend class Viewport;
@@ -362,6 +363,7 @@ public:
 	Ref<CameraAttributes> get_attributes() const;
 
 	void set_compositor(const Ref<Compositor> &p_compositor);
+	PackedStringArray get_configuration_warnings() const override;
 	Ref<Compositor> get_compositor() const;
 
 	void set_monitoring_visible_in_output(bool p_visible);

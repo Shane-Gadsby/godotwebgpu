@@ -365,6 +365,13 @@ public:
 	bool is_using_radiance_octmap_array() const;
 
 	virtual TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) override;
+	virtual void bake_render_uv2_async(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size, const Callable &p_callback) override;
+
+private:
+	// Renders the four BakeChannels into new textures, which the caller reads and frees.
+	bool _bake_uv2_textures(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size, RID r_textures[4]);
+
+public:
 	virtual PackedByteArray bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps) override;
 
 	virtual bool free(RID p_rid) override;

@@ -3681,6 +3681,7 @@ void RenderingServer::_bind_methods() {
 	/* Bake 3D Object */
 
 	ClassDB::bind_method(D_METHOD("bake_render_uv2", "base", "material_overrides", "image_size"), &RenderingServer::bake_render_uv2);
+	ClassDB::bind_method(D_METHOD("bake_render_uv2_async", "base", "material_overrides", "image_size", "callback"), &RenderingServer::bake_render_uv2_async);
 
 	BIND_ENUM_CONSTANT(RSE::BAKE_CHANNEL_ALBEDO_ALPHA);
 	BIND_ENUM_CONSTANT(RSE::BAKE_CHANNEL_NORMAL);
@@ -4402,6 +4403,8 @@ void RenderingServer::init() {
 
 	// Number of commands that can be drawn per frame.
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/gl_compatibility/item_buffer_size", PROPERTY_HINT_RANGE, "128,1048576,1"), 16384);
+	GLOBAL_DEF("rendering/gl_compatibility/stagger_far_shadow_splits", false);
+	GLOBAL_DEF("rendering/gl_compatibility/stagger_far_shadow_splits.web", true);
 
 	GLOBAL_DEF("rendering/shader_compiler/shader_cache/enabled", true);
 	GLOBAL_DEF("rendering/shader_compiler/shader_cache/compress", true);
@@ -4418,6 +4421,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/reflections/reflection_atlas/reflection_size", PROPERTY_HINT_RANGE, "4,4096,1"), 256);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/reflections/reflection_atlas/reflection_size.mobile", PROPERTY_HINT_RANGE, "4,2048,1"), 128);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/reflections/reflection_atlas/reflection_count", PROPERTY_HINT_RANGE, "1,256,1"), 64);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gl_compatibility/reflection_probes/faces_per_frame", PROPERTY_HINT_RANGE, "1,6,1"), 6);
+	GLOBAL_DEF("rendering/gl_compatibility/reflection_probes/faces_per_frame.web", 1);
 	GLOBAL_DEF_RST("rendering/reflections/specular_occlusion/enabled", true);
 
 	GLOBAL_DEF("rendering/global_illumination/gi/use_half_resolution", false);
