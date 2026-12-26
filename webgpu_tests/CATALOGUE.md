@@ -147,6 +147,14 @@ webgpu_tests/gl_linear_blend/run.sh
 # Forward+, with and without physical light units (board task 873). Run after a change to the exposure or ambient code of
 # drivers/gles3. Needs a Vulkan card; native, on a hidden display, ~30 s with the editor built. OUT=<dir> keeps the pictures:
 webgpu_tests/gl_exposure/run.sh
+# CameraAttributes auto exposure in the Compatibility renderer adapts as Forward+ does: frames after a cut from a bright
+# wall to a dark one and back, with tonemap exposure, log-average metering, limits, glow, a scaled multisampled viewport and
+# auto exposure off (task 915). Run after a change to drivers/gles3's auto exposure, post or glow code, or to Forward+'s
+# luminance reduction. Draws Forward+ first, so it needs a Vulkan card; native, on a hidden display, ~40 s with the editor
+# built. OUT=<dir> keeps the pictures. web.mjs draws the same frames in a WebGL 2 export (--fixed-fps 60), and with
+# --no-float checks that a device without float color buffers draws them as with auto exposure off:
+webgpu_tests/gl_auto_exposure/run.sh
+node webgpu_tests/gl_auto_exposure/web.mjs --dir <export>/site --native <OUT>
 # Plain color backgrounds (exposure, tone curves, white balance), sky shaders (COLOR, uniforms, textures, the built-in sky
 # materials), dark gradients and emissive materials (with refraction) have the same colors in the Compatibility renderer as in
 # Forward+ (tasks 947, 960, 961, 969). Run after any change to drivers/gles3's sRGB conversions, sky shader or material

@@ -36,6 +36,7 @@
 #include "core/templates/paged_allocator.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
+#include "drivers/gles3/effects/auto_exposure.h"
 #include "drivers/gles3/effects/camera_finish.h"
 #include "drivers/gles3/effects/cubemap_filter.h"
 #include "drivers/gles3/effects/depth_of_field.h"
@@ -115,6 +116,7 @@ struct RenderDataGLES3 {
 	Ref<RenderSceneBuffersGLES3> render_buffers;
 	bool transparent_bg = false;
 	bool use_dof = false;
+	bool use_auto_exposure = false;
 	Rect2i render_region;
 
 	Transform3D cam_transform;
@@ -1034,6 +1036,8 @@ protected:
 	double time_step = 0;
 
 	GLES3::DepthOfField *depth_of_field = nullptr; // Made on first use.
+	GLES3::AutoExposure *auto_exposure = nullptr; // Made on first use.
+	void _render_auto_exposure(const RenderDataGLES3 *p_render_data, GLuint p_color);
 	void _render_dof(const RenderDataGLES3 *p_render_data, GLuint p_color, GLuint p_depth, uint32_t p_view);
 	GLES3::CameraFinish *camera_finish = nullptr; // CameraAttributes NR/sharpening, Camera3D monitoring overlays.
 	GLES3::LightShafts *light_shafts = nullptr; // Environment.light_shafts_*; created on first use.

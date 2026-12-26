@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/effects/auto_exposure.h"
 #include "drivers/gles3/effects/depth_of_field.h"
 #include "drivers/gles3/effects/glow.h"
 #include "drivers/gles3/effects/scratch_buffers.h"
@@ -108,6 +109,8 @@ public:
 	Ref<GLES3::ScratchBuffers> camera_finish_buffers;
 	Ref<GLES3::ScratchBuffers> ssao_buffers;
 	GLES3::DepthOfField::Buffers dof_buffers;
+	// Auto exposure and what it has adapted to, kept when the buffers are resized.
+	GLES3::AutoExposure::Buffers auto_exposure_buffers;
 
 private:
 	void _check_render_buffers();

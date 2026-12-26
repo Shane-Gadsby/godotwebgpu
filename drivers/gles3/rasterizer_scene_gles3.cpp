@@ -3461,6 +3461,19 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		apply_environment_effects_in_post = true;
 	}
 
+	// Auto exposure meters linear light above 1.0 and keeps what it adapted to in a float texel, so it needs float color
+	// buffers. The post pass applies it.
+	bool use_auto_exposure = !is_reflection_probe && get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED &&
+			rb->get_target_size().x >= 8 && rb->get_target_size().y >= 8 && RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_camera_attributes) &&
+			!(p_environment.is_valid() && environment_get_background(p_environment) == RSE::ENV_BG_CAMERA_FEED);
+	if (use_auto_exposure && !config->float_texture_supported) {
+		print_verbose("Auto exposure needs float color buffers, which this device lacks. It is not applied.");
+		use_auto_exposure = false;
+	}
+	if (use_auto_exposure) {
+		apply_environment_effects_in_post = true;
+	}
+
 	// Grain is drawn by the post pass, at the output resolution, and the camera LUT is applied there.
 	const bool use_camera_effects = !is_reflection_probe && get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
 	const bool use_grain = use_camera_effects && RSG::camera_attributes->camera_attributes_uses_grain(p_camera_attributes);
@@ -3484,6 +3497,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	{
 		render_data.render_buffers = rb;
 		render_data.use_dof = use_dof;
+		render_data.use_auto_exposure = use_auto_exposure;
 
 		if (rt) {
 			render_data.transparent_bg = rt->is_transparent;
@@ -4221,6 +4235,34 @@ void RasterizerSceneGLES3::_render_dof(const RenderDataGLES3 *p_render_data, GLu
 	depth_of_field->process(params, rb->dof_buffers);
 }
 
+void RasterizerSceneGLES3::_render_auto_exposure(const RenderDataGLES3 *p_render_data, GLuint p_color) {
+	const Ref<RenderSceneBuffersGLES3> &rb = p_render_data->render_buffers;
+	const RID camera_attributes = p_render_data->camera_attributes;
+	if (!rb->is_scene_linear()) {
+		return;
+	}
+	if (!auto_exposure) {
+		auto_exposure = memnew(GLES3::AutoExposure);
+	}
+	GLES3::AutoExposure::Parameters params;
+	params.color = p_color;
+	params.multiview = rb->get_view_count() > 1;
+	params.size = rb->get_internal_size();
+	params.min_luminance = RSG::camera_attributes->camera_attributes_get_auto_exposure_min_sensitivity(camera_attributes);
+	params.max_luminance = RSG::camera_attributes->camera_attributes_get_auto_exposure_max_sensitivity(camera_attributes);
+	params.adjust = RSG::camera_attributes->camera_attributes_get_auto_exposure_adjust_speed(camera_attributes) * time_step;
+	params.exposure = p_render_data->environment.is_valid() ? environment_get_exposure(p_render_data->environment) : 1.0f;
+	// Average metering, as Mobile does: the other metering modes are compute reductions of Forward+.
+	params.log_average = RSG::camera_attributes->camera_attributes_get_auto_exposure_metering(camera_attributes, params.size).log_average;
+	params.version = RSG::camera_attributes->camera_attributes_get_auto_exposure_version(camera_attributes);
+
+	const GLuint luminance = auto_exposure->process(params, rb->auto_exposure_buffers);
+	const float scale = RSG::camera_attributes->camera_attributes_get_auto_exposure_scale(camera_attributes);
+	GLES3::PostEffects::get_singleton()->set_auto_exposure(luminance, scale);
+	GLES3::Glow::get_singleton()->set_auto_exposure(luminance, scale);
+	RenderingServerDefault::redraw_request(); // It adapts over time, whether or not anything else changes.
+}
+
 void RasterizerSceneGLES3::_render_light_shafts(const RenderDataGLES3 *p_render_data, GLuint p_color, GLuint p_depth) {
 	// Single view only: the post pass's multiview path has no shafts (Environment.xml says so).
 	const RendererEnvironmentStorage::LightShafts settings = environment_get_light_shafts(p_render_data->environment);
@@ -4525,6 +4567,11 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 	if (!use_dof) {
 		rb->dof_buffers.unref();
 	}
+	const bool use_auto_exposure = p_render_data->use_auto_exposure;
+	if (!use_auto_exposure) {
+		rb->auto_exposure_buffers.free();
+	}
+	glow->set_auto_exposure(0, 1.0); // _render_auto_exposure() sets it for this viewport.
 	const bool internal_depth_read = rt_depth_read || shafts_enabled || use_dof;
 	const bool resolve_depth = fbo_int != 0 ? internal_depth_read : rt_depth_read;
 
@@ -4568,6 +4615,11 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 			// First of the effects: glow and light shafts see the frame as the lens formed it.
 			if (use_dof) {
 				_render_dof(p_render_data, color, depth_buffer, 0);
+			}
+
+			// Meters the frame as the lens formed it, and before the glow, which is made from the exposed frame.
+			if (use_auto_exposure) {
+				_render_auto_exposure(p_render_data, color);
 			}
 
 			const GLES3::Glow::Level *glow_buffers = nullptr;
@@ -4670,6 +4722,14 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 			for (uint32_t v = 0; v < view_count; v++) {
 				if (use_dof) {
 					_render_dof(p_render_data, source_color, read_depth, v);
+				}
+				if (use_auto_exposure) {
+					// The first eye meters for both, as in Forward+.
+					if (v == 0) {
+						_render_auto_exposure(p_render_data, source_color);
+					} else {
+						post_effects->set_auto_exposure(rb->auto_exposure_buffers.valid ? rb->auto_exposure_buffers.history[rb->auto_exposure_buffers.current] : 0, RSG::camera_attributes->camera_attributes_get_auto_exposure_scale(p_render_data->camera_attributes));
+					}
 				}
 				if (glow_enabled) {
 					glow_settings.glow = glow->process_glow(source_color, internal_size, glow_buffers, v, true);
@@ -7088,6 +7148,9 @@ void sky() {
 
 RasterizerSceneGLES3::~RasterizerSceneGLES3() {
 	memdelete(camera_finish);
+	if (auto_exposure) {
+		memdelete(auto_exposure);
+	}
 	if (light_shafts) {
 		memdelete(light_shafts);
 	}

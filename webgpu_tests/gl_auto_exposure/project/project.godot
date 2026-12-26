@@ -1,0 +1,15 @@
+config_version=5
+
+[application]
+
+config/name="gl_auto_exposure"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=960
+window/size/viewport_height=540
+
+[rendering]
+
+gl_compatibility/skip_unchanged_frames.web=false
