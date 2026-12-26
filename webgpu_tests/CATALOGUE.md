@@ -150,6 +150,12 @@ webgpu_tests/gl_sky_ambient/run.sh
 # with the RGBA16F fallback (--template <web zip>).
 webgpu_tests/gl_reflection_atlas/run.sh
 
+# Compatibility specular light against Forward+: rows of metals and dielectrics from mirror to fully rough under a sky,
+# in a reflection probe and under a directional light, with and without ambient light (board tasks 965 and 962). Run
+# after a change to the reflections, probes or GGX highlight of drivers/gles3. Needs a Vulkan card; ~60 s. OUT=<dir>
+# keeps the pictures:
+webgpu_tests/gl_specular/run.sh
+
 # The HTML/CSS language server (--html-language-server) over stdio by a scripted LSP client: every method, bad input, the
 # lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:
 webgpu_tests/html_language_server/run.sh bin/godot.linuxbsd.editor.x86_64
