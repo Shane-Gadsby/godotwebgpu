@@ -496,6 +496,14 @@ static String _get_global_shader_uniform_from_type_and_index(const String &p_buf
 	}
 }
 
+String ShaderCompiler::_wrap_matrix_store(const SL::Node *p_value, SL::DataType p_type, const String &p_code) const {
+	const bool is_matrix = p_type == SL::TYPE_MAT2 || p_type == SL::TYPE_MAT3 || p_type == SL::TYPE_MAT4;
+	if (actions.matrix_store_function.is_empty() || dumping_constant || !is_matrix || p_value->get_array_size() > 0) {
+		return p_code;
+	}
+	return actions.matrix_store_function + "(" + p_code + ")";
+}
+
 String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, GeneratedCode &r_gen_code, IdentifierActions &p_actions, const DefaultIdentifierActions &p_default_actions, bool p_assigning, bool p_use_scope) {
 	String code;
 
@@ -818,7 +826,9 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 					gcode += "]";
 				}
 				gcode += "=";
+				dumping_constant = true;
 				gcode += _dump_node_code(cnode.initializer, p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+				dumping_constant = false;
 				gcode += ";\n";
 				for (int j = 0; j < STAGE_MAX; j++) {
 					r_gen_code.stage_globals[j] += gcode;
@@ -891,6 +901,9 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 		case SL::Node::NODE_TYPE_VARIABLE_DECLARATION: {
 			SL::VariableDeclarationNode *vdnode = (SL::VariableDeclarationNode *)p_node;
 
+			const bool was_dumping_constant = dumping_constant;
+			dumping_constant = dumping_constant || vdnode->is_const;
+
 			String declaration;
 			declaration += _constr(vdnode->is_const);
 			if (vdnode->datatype == SL::TYPE_STRUCT) {
@@ -918,7 +931,9 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 				if (!is_array || vdnode->declarations[i].single_expression) {
 					if (!vdnode->declarations[i].initializer.is_empty()) {
 						declaration += "=";
-						declaration += _dump_node_code(vdnode->declarations[i].initializer[0], p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+						const SL::Node *value = vdnode->declarations[i].initializer[0];
+						const String value_code = _dump_node_code(value, p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+						declaration += is_array ? value_code : _wrap_matrix_store(value, vdnode->datatype, value_code);
 					}
 				} else {
 					int size = vdnode->declarations[i].initializer.size();
@@ -937,7 +952,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 							if (j > 0) {
 								declaration += ",";
 							}
-							declaration += _dump_node_code(vdnode->declarations[i].initializer[j], p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+							const SL::Node *value = vdnode->declarations[i].initializer[j];
+							declaration += _wrap_matrix_store(value, vdnode->datatype, _dump_node_code(value, p_level, r_gen_code, p_actions, p_default_actions, p_assigning));
 						}
 						declaration += ")";
 					}
@@ -945,6 +961,7 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 			}
 
 			code += declaration;
+			dumping_constant = was_dumping_constant;
 		} break;
 		case SL::Node::NODE_TYPE_VARIABLE: {
 			SL::VariableNode *vnode = (SL::VariableNode *)p_node;
@@ -1071,7 +1088,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 			code += "]";
 			code += "(";
 			for (int i = 0; i < sz; i++) {
-				code += _dump_node_code(acnode->initializer[i], p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+				const String value_code = _dump_node_code(acnode->initializer[i], p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+				code += _wrap_matrix_store(acnode->initializer[i], acnode->datatype, value_code);
 				if (i != sz - 1) {
 					code += ", ";
 				}
@@ -1209,7 +1227,12 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 			SL::OperatorNode *onode = (SL::OperatorNode *)p_node;
 
 			switch (onode->op) {
-				case SL::OP_ASSIGN:
+				case SL::OP_ASSIGN: {
+					const SL::Node *value = onode->arguments[1];
+					const String target_code = _dump_node_code(onode->arguments[0], p_level, r_gen_code, p_actions, p_default_actions, true);
+					const String value_code = _dump_node_code(value, p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+					code = target_code + _opstr(onode->op) + _wrap_matrix_store(value, onode->arguments[0]->get_datatype(), value_code);
+				} break;
 				case SL::OP_ASSIGN_ADD:
 				case SL::OP_ASSIGN_SUB:
 				case SL::OP_ASSIGN_MUL:

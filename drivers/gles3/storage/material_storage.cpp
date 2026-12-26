@@ -1578,6 +1578,9 @@ MaterialStorage::MaterialStorage() {
 		actions.global_buffer_array_variable = "global_shader_uniforms";
 		actions.global_buffer_array_is_texture = true;
 
+		// In particles.glsl: NVIDIA loses writes through whole matrix copies (tasks 1000, 1023).
+		actions.matrix_store_function = "godot_matrix_store";
+
 		shaders.compiler_particles.initialize(actions);
 	}
 

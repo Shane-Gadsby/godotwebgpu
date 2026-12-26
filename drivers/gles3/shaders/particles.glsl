@@ -323,12 +323,38 @@ vec4 sub_record(uint p_index, int p_attribute) {
 }
 #endif // SUB_EMIT_CHILD
 
+// NVIDIA's GLSL compiler (620.73, desktop GL and GLSL ES alike) can lose writes to a matrix that is stored whole: in
+// `mat4 m = TRANSFORM; m[3].x += 1.0; TRANSFORM = m;` the add may disappear, depending on the rest of the shader. So every
+// whole matrix store goes through here, one column at a time: the engine's below, and the material's, which the shader
+// compiler wraps (tasks 1000, 1023). Compilers inline it, to the same moves.
+mat2 godot_matrix_store(mat2 p_from) {
+	mat2 to;
+	to[0] = p_from[0];
+	to[1] = p_from[1];
+	return to;
+}
+mat3 godot_matrix_store(mat3 p_from) {
+	mat3 to;
+	to[0] = p_from[0];
+	to[1] = p_from[1];
+	to[2] = p_from[2];
+	return to;
+}
+mat4 godot_matrix_store(mat4 p_from) {
+	mat4 to;
+	to[0] = p_from[0];
+	to[1] = p_from[1];
+	to[2] = p_from[2];
+	to[3] = p_from[3];
+	return to;
+}
+
 #ifdef SUB_EMIT_PASS
 // What this particle asked a sub-emitter for in this step. Written out instead of the particle: see the end of `main()`.
 // Every request of one step takes the first one's values (`ParticleProcessMaterial` only ever repeats them).
 uint sub_emit_count = 0u;
 uint sub_emit_flags = 0u;
-mat4 sub_emit_xform = mat4(1.0);
+mat4 sub_emit_xform; // Set in `main()`: a global initialiser cannot call a function.
 vec3 sub_emit_velocity = vec3(0.0);
 vec4 sub_emit_color = vec4(0.0);
 vec4 sub_emit_custom = vec4(0.0);
@@ -338,12 +364,7 @@ bool emit_subparticle(mat4 p_xform, vec3 p_velocity, vec4 p_color, vec4 p_custom
 #ifdef SUB_EMIT_PASS
 	if (sub_emit_count == 0u) {
 		sub_emit_flags = p_flags & 31u;
-		// Column by column, for the same compiler bug as `xform` in `main()`: assigned whole, the request kept the parent's
-		// transform and lost what its shader had changed in the copy it passed.
-		sub_emit_xform[0] = p_xform[0];
-		sub_emit_xform[1] = p_xform[1];
-		sub_emit_xform[2] = p_xform[2];
-		sub_emit_xform[3] = p_xform[3];
+		sub_emit_xform = godot_matrix_store(p_xform);
 		sub_emit_velocity = p_velocity;
 		sub_emit_color = p_color;
 		sub_emit_custom = p_custom;
@@ -398,13 +419,10 @@ void main() {
 	bool restart_color = false;
 	bool restart_custom = false;
 
-	// One column at a time, never `mat4(...)`: NVIDIA's desktop GLSL compiler (620.73) otherwise loses a later write to one
-	// component of a copy of this matrix (`mat4 m = TRANSFORM; m[3].y += 16.0;`) (task 1000).
-	mat4 xform;
-	xform[0] = vec4(1.0, 0.0, 0.0, 0.0);
-	xform[1] = vec4(0.0, 1.0, 0.0, 0.0);
-	xform[2] = vec4(0.0, 0.0, 1.0, 0.0);
-	xform[3] = vec4(0.0, 0.0, 0.0, 1.0);
+	mat4 xform = godot_matrix_store(mat4(1.0));
+#ifdef SUB_EMIT_PASS
+	sub_emit_xform = godot_matrix_store(mat4(1.0));
+#endif
 	uint flags = 0u;
 
 	if (clear) {
@@ -420,7 +438,7 @@ void main() {
 #ifdef MODE_3D
 		xform[2] = xform_3;
 #endif
-		xform = transpose(xform);
+		xform = godot_matrix_store(transpose(xform));
 		flags = floatBitsToUint(velocity_flags.w);
 #ifdef USERDATA1_USED
 		out_userdata1 = userdata1;
@@ -461,7 +479,7 @@ void main() {
 #ifdef TAKES_REQUESTS
 	bool taken = false;
 	uint emit_flags = 0u;
-	mat4 asked = mat4(1.0);
+	mat4 asked = godot_matrix_store(mat4(1.0));
 	vec3 asked_velocity = vec3(0.0);
 	vec4 asked_color = vec4(1.0);
 	vec4 asked_custom = vec4(0.0);
@@ -482,7 +500,7 @@ void main() {
 #else
 			vec4 third = vec4(0.0, 0.0, 1.0, 0.0);
 #endif
-			asked = transpose(mat4(sub_record(parent, 3), sub_record(parent, 4), third, vec4(0.0, 0.0, 0.0, 1.0)));
+			asked = godot_matrix_store(transpose(mat4(sub_record(parent, 3), sub_record(parent, 4), third, vec4(0.0, 0.0, 0.0, 1.0))));
 		}
 	}
 #else
@@ -494,7 +512,7 @@ void main() {
 		vec4 velocity_and_flags = emission_texel(request, 4);
 		emit_flags = uint(velocity_and_flags.w);
 		asked_velocity = velocity_and_flags.xyz;
-		asked = mat4(emission_texel(request, 0), emission_texel(request, 1), emission_texel(request, 2), emission_texel(request, 3));
+		asked = godot_matrix_store(mat4(emission_texel(request, 0), emission_texel(request, 1), emission_texel(request, 2), emission_texel(request, 3)));
 		asked_color = emission_texel(request, 5);
 		asked_custom = emission_texel(request, 6);
 	}
@@ -822,7 +840,7 @@ void main() {
 		flags |= PARTICLE_FLAG_ACTIVE;
 	}
 
-	xform = transpose(xform);
+	xform = godot_matrix_store(transpose(xform));
 	out_xform_1 = xform[0];
 	out_xform_2 = xform[1];
 #ifdef MODE_3D
@@ -833,7 +851,7 @@ void main() {
 #ifdef SUB_EMIT_PASS
 	// The request, where the particle's own color, velocity, custom and transform go: the same layout, so it is copied to a
 	// texture the same way. The count shares a component with the flags, as a number (they are small), not as bits.
-	mat4 rows = transpose(sub_emit_xform);
+	mat4 rows = godot_matrix_store(transpose(sub_emit_xform));
 	out_color = sub_emit_color;
 	out_velocity_flags = vec4(sub_emit_velocity, float(sub_emit_flags + 32u * sub_emit_count));
 	out_custom = sub_emit_custom;

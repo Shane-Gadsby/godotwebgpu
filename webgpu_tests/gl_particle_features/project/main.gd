@@ -348,7 +348,18 @@ func _build(kind: String, index: int) -> void:
 			add_child(floor_box)
 			_sub_emitters(parent, 200, 0.16)
 			_added(nodes[1])
-		"sub2d":
+		"sub2d", "sub2d_start", "sub2d_twice":
+			# The `_start` case copies the whole transform in `start()`, writes one component of the copy and copies it back;
+			# `_twice` does that and copies it again to ask for the child (NVIDIA's compiler lost such writes, tasks 1000, 1023).
+			var copy_in_start := "" if case_name == "sub2d" else """
+		mat4 moved = TRANSFORM;
+		moved[3].x += 20.0;
+		TRANSFORM = moved;"""
+			var ask := "emit_subparticle(TRANSFORM, vec3(0.0), vec4(0.0), vec4(0.0), FLAG_EMIT_POSITION);"
+			if case_name != "sub2d_start":
+				ask = """mat4 below = TRANSFORM;
+		below[3].y += 16.0;
+		emit_subparticle(below, vec3(0.0), vec4(0.0), vec4(0.0), FLAG_EMIT_POSITION);"""
 			# Time is not stepped by hand in 2D: a burst of parents that stand still, each asking for one child that stays.
 			var nodes_2d: Array[GPUParticles2D] = []
 			for i in 2:
@@ -359,7 +370,7 @@ shader_type particles;
 void start() {
 	if (RESTART_POSITION) {
 		TRANSFORM[3].xy = vec2(float(INDEX %% 10u) * 50.0 - 225.0, float(INDEX / 10u) * 40.0 - 100.0);
-		CUSTOM.y = 0.0;
+		CUSTOM.y = 0.0;%s
 	}
 	if (RESTART_COLOR) {
 		COLOR = vec4(fract(vec3(TRANSFORM[3].x * 0.0061, TRANSFORM[3].y * 0.0137 + 0.3, 0.7)), 1.0);
@@ -372,12 +383,10 @@ void start() {
 void process() {
 	if (%s && CUSTOM.y == 0.0) {
 		CUSTOM.y = 1.0;
-		mat4 below = TRANSFORM;
-		below[3].y += 16.0;
-		emit_subparticle(below, vec3(0.0), vec4(0.0), vec4(0.0), FLAG_EMIT_POSITION);
+		%s
 	}
 }
-""" % ("true" if i == 0 else "false")
+""" % [copy_in_start, "true" if i == 0 else "false", ask]
 				var process := ShaderMaterial.new()
 				process.shader = shader
 				var node := GPUParticles2D.new()
@@ -458,7 +467,7 @@ func _shoot() -> void:
 		# GPUParticles2D gives no way to step its particles without turning emitting on: they run on time, so nothing moves.
 		node.speed_scale = 1.0 if node is GPUParticles2D else 0.0
 	await _wait(5)
-	if case_name == "sub2d":
+	if case_name.begins_with("sub2d"):
 		await get_tree().create_timer(0.8).timeout
 	match case_name:
 		"field", "sdf":
