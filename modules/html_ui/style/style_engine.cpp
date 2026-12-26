@@ -788,6 +788,27 @@ void collect_sibling_reads(const Selector &p_selector, bool p_quirks, SiblingRea
 
 } // namespace
 
+// Adds what the selectors of one index read to r_reads.
+void StyleEngine::Impl::collect_rule_sibling_reads(const RuleIndex &p_rules, bool p_quirks, SiblingReads &r_reads) {
+	// What a rule's declarations read of where the element stands: a sibling-index() follows what comes before it (the ones after a
+	// change), a sibling-count() every one of the list.
+	FixedWork::sibling_read_selectors += p_rules.selectors.size();
+	LocalVector<uint8_t> set_reads;
+	set_reads.resize(p_rules.sets.size());
+	for (uint32_t i = 0; i < p_rules.sets.size(); i++) {
+		uint8_t bits = 0;
+		for (const ExpandedDecl &d : p_rules.sets[i].decls) {
+			bits |= ((d.tree_counts & CSS_TREE_INDEX) ? SiblingReads::LATER : 0) | ((d.tree_counts & CSS_TREE_COUNT) ? SiblingReads::COUNT : 0);
+		}
+		set_reads[i] = bits;
+	}
+	for (const IndexedSelector &is : p_rules.selectors) {
+		if (is.selector) {
+			collect_sibling_reads(*is.selector, p_quirks, r_reads, is.set >= 0 && (uint32_t)is.set < set_reads.size() ? set_reads[is.set] : 0);
+		}
+	}
+}
+
 // ---- Validation helpers shared with @supports and script-set properties ----
 
 bool css_declaration_is_valid(const StringName &p_name, const CssTokenList &p_value) {
@@ -4227,6 +4248,12 @@ void StyleEngine::Impl::finalize_rule_index(RuleIndex &r_index, bool p_quirks) {
 			place(si, true);
 		}
 	}
+	SiblingReads &sibling = r_index.sibling.make();
+	sibling = SiblingReads();
+	sibling.unkeyed = 0;
+	sibling.any = 0;
+	sibling.quirks = p_quirks;
+	collect_rule_sibling_reads(r_index, p_quirks, sibling);
 	r_index.finalized = true;
 }
 
@@ -4367,21 +4394,19 @@ void StyleEngine::Impl::apply_sibling_reads(Dom &p_dom) {
 			if (!R) {
 				continue;
 			}
-			// What a rule's declarations read of where the element stands: a sibling-index() follows what comes before it (the ones after a
-			// change), a sibling-count() every one of the list.
-			LocalVector<uint8_t> set_reads;
-			set_reads.resize(R->sets.size());
-			for (uint32_t i = 0; i < R->sets.size(); i++) {
-				uint8_t bits = 0;
-				for (const ExpandedDecl &d : R->sets[i].decls) {
-					bits |= ((d.tree_counts & CSS_TREE_INDEX) ? SiblingReads::LATER : 0) | ((d.tree_counts & CSS_TREE_COUNT) ? SiblingReads::COUNT : 0);
+			if (const SiblingReads *own = R->sibling.get()) {
+				r.unkeyed |= own->unkeyed;
+				for (const KeyValue<StringName, uint8_t> &kv : own->tags) {
+					r.tags[kv.key] |= kv.value;
 				}
-				set_reads[i] = bits;
-			}
-			for (const IndexedSelector &is : R->selectors) {
-				if (is.selector) {
-					collect_sibling_reads(*is.selector, quirks_mode, r, is.set >= 0 && (uint32_t)is.set < set_reads.size() ? set_reads[is.set] : 0);
+				for (const KeyValue<StringName, uint8_t> &kv : own->classes) {
+					r.classes[kv.key] |= kv.value;
 				}
+				for (const KeyValue<StringName, uint8_t> &kv : own->ids) {
+					r.ids[kv.key] |= kv.value;
+				}
+			} else {
+				collect_rule_sibling_reads(*R, quirks_mode, r);
 			}
 		}
 		if (!scopes.is_empty()) {

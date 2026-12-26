@@ -436,6 +436,24 @@ TEST_CASE("[HtmlUI][Scale][Guard] an update skips the walks its page has no use 
 	memdelete(view);
 }
 
+// Task 998: what the built-in sheet's selectors read of siblings is worked out once, not by each view's first update.
+TEST_CASE("[HtmlUI][Scale][Guard] a second view walks its own selectors for sibling reads, not the built-in sheet's (task 998)") {
+	uint64_t walked[2];
+	HtmlView *views[2];
+	for (int i = 0; i < 2; i++) {
+		const uint64_t before = FixedWork::sibling_read_selectors;
+		views[i] = memnew(HtmlView);
+		views[i]->set_size(Size2(96, 108));
+		views[i]->set_update_budget_ms(0);
+		views[i]->load_html_string("<!DOCTYPE html><style>.a { color: red; } .b + .c { color: blue; }</style><div class='a'>HP</div>");
+		views[i]->update_now();
+		walked[i] = FixedWork::sibling_read_selectors - before;
+	}
+	CHECK_MESSAGE(walked[1] <= 2, "the second view walked ", walked[1], " selectors"); // (its own two rules at most; the built-in sheet has hundreds)
+	memdelete(views[0]);
+	memdelete(views[1]);
+}
+
 // ---- Nesting: what a page costs as it goes deeper, not wider ----
 
 // The counts before task 621, with a block between row flex levels: 2, 4, 6, 8, 10 and 12 levels laid out 17, 77, 317, 1,277, 5,117 and 20,477

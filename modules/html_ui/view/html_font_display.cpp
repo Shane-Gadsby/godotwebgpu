@@ -160,7 +160,9 @@ bool FontDisplay::first_layout_waits() {
 		return true;
 	}
 	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
-	return !pool || pool->get_thread_count() == 0 || OS::get_singleton()->get_processor_count() < 2;
+	// Asked once: every view asks at its first layout, and counting the processors is a system call (task 998).
+	static const int processors = OS::get_singleton()->get_processor_count();
+	return !pool || pool->get_thread_count() == 0 || processors < 2;
 }
 
 void FontDisplay::set_first_layout_waits(bool p_forced) {

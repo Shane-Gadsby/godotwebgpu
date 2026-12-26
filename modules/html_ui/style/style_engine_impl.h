@@ -670,12 +670,17 @@ struct StyleEngine::Impl : public StyleTextProvider {
 		};
 		bool finalized = false;
 		LazyBox<Keyed> keyed;
+		// What these rules read of an element's siblings (apply_sibling_reads()), made with `keyed`. Not worked out from the selectors by
+		// each engine: the built-in sheet's index is shared by every view, and walking its selectors was a part of each view's first
+		// update (task 998).
+		LazyBox<SiblingReads> sibling;
 		PreparedValues prepared; // what the declarations' `prepared` points into (prepare_rule_values())
 		bool values_prepared = false; // prepare_rule_values() has run on this index
 		void clear() {
 			finalized = false;
 			values_prepared = false;
 			keyed.reset();
+			sibling.reset();
 			sets.clear(); // (before the values they point into)
 			prepared.clear();
 			selectors.clear();
@@ -1301,6 +1306,7 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	// Drops the entries whose sheet was parsed again since set_sheets() (and those with `@import` rules, which point into sheets that
 	// may be the edited one), so the index never reads rules that were freed. The view sets the sheets again at its next update.
 	void drop_edited_sheets();
+	static void collect_rule_sibling_reads(const RuleIndex &p_rules, bool p_quirks, SiblingReads &r_reads);
 	void rebuild_index();
 	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare, const Vector<const CssRule *> *p_imports = nullptr);
 	bool import_conditions_match(const CssRule &p_import) const;
