@@ -8,6 +8,8 @@ extends Control
 # views.n<count>.{ready_ms, rss_kb, malloc_kb}, and per_view.<state>_us = (update_us at the largest count - at 0) / that count.
 # update_us is SceneTree.process_frame to RenderingServer.frame_pre_draw: the main thread's work before it draws. It is a mean
 # without the slowest tenth, so work done only every few frames still counts.
+# Before measuring, one card is updated twice and read back: a release export skips a call to a method that does not exist
+# without a word, so a run whose update changes nothing prints BENCH_FAILED and no result.
 
 const Base := preload("res://screens/base.gd")
 const CARD := Vector2(96, 108)
@@ -51,7 +53,7 @@ func _trimmed_mean(p_values: PackedFloat64Array) -> float:
 		total += p_values[i]
 	return total / n
 
-# One card: {"root": Control, "set": Callable(int)}.
+# One card: {"set": Callable(int), "read": Callable() -> [value text, fill width]}.
 func _control_card(p_parent: Control, p_theme: Theme, p_i: int) -> Dictionary:
 	var root := Panel.new()
 	root.theme = p_theme
@@ -84,7 +86,8 @@ func _control_card(p_parent: Control, p_theme: Theme, p_i: int) -> Dictionary:
 	p_parent.add_child(holder)
 	return {"set": func(p_frame: int):
 		value.text = "HP %d" % (p_frame % 100)
-		fill.size.x = 1 + p_frame % 75}
+		fill.size.x = 1 + p_frame % 75,
+		"read": func() -> Array: return [value.text, fill.size.x]}
 
 func _html_card(p_parent: Control, p_i: int) -> Dictionary:
 	var view := HtmlView.new()
@@ -98,7 +101,8 @@ func _html_card(p_parent: Control, p_i: int) -> Dictionary:
 	var fill := view.get_element_by_id("fill")
 	return {"set": func(p_frame: int):
 		value.text_content = "HP %d" % (p_frame % 100)
-		fill.set_style_property("width", "%dpx" % (1 + p_frame % 75))}
+		fill.set_style("width", "%dpx" % (1 + p_frame % 75)),
+		"read": func() -> Array: return [value.text_content, fill.get_style("width")]}
 
 func _make_theme() -> Theme:
 	var t: Theme = Base.new().make_theme()
@@ -126,6 +130,12 @@ func _measure(p_cards: Array, p_updating: int) -> Dictionary:
 
 var previous_start := 0
 
+func _fail(p_why: String) -> void:
+	printerr("BENCH_FAILED ", p_why)
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.BENCH_RESULT = " + JSON.stringify(JSON.stringify({"failed": p_why})) + "; window.BENCH_DONE = true;")
+	get_tree().quit(1)
+
 func _run() -> void:
 	var theme_ := _make_theme()
 	var counts: Array = []
@@ -138,6 +148,13 @@ func _run() -> void:
 	for i in 10:
 		await _frames(1)
 		first.set.call(i)
+	first.set.call(1)
+	var read_1: Variant = first.read.call()
+	first.set.call(2)
+	var read_2: Variant = first.read.call()
+	if not (read_1 is Array and read_2 is Array and read_1.size() == 2 and read_2.size() == 2 and read_1[0] != read_2[0] and read_1[1] != read_2[1]):
+		_fail("an update did not change both the text and the bar width (%s, then %s)" % [read_1, read_2])
+		return
 	warm.queue_free()
 	await _frames(5)
 	var views := {}
