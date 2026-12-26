@@ -55,6 +55,9 @@ private:
 	// Light shafts for the next post_copy() only (GLES3::LightShafts).
 	GLuint light_shafts_texture = 0;
 	Color light_shafts_scale;
+	// Auto exposure for the next post_copy() only (GLES3::AutoExposure).
+	GLuint auto_exposure_texture = 0;
+	float auto_exposure_scale = 1.0;
 
 public:
 	// The glow the post pass composites: one fetch of color (GLES3::Glow::Result), blended as the Environment says.
@@ -75,6 +78,12 @@ public:
 	void set_light_shafts(GLuint p_texture, const Color &p_scale) {
 		light_shafts_texture = p_texture;
 		light_shafts_scale = p_scale;
+	}
+
+	// The next post_copy() scales the frame by p_scale over the luminance in p_luminance; 0 for no auto exposure.
+	void set_auto_exposure(GLuint p_luminance, float p_scale) {
+		auto_exposure_texture = p_luminance;
+		auto_exposure_scale = p_scale;
 	}
 
 	// p_upscale_sharpness: fsr_sharpness, to sharpen the upscale with; negative for none.

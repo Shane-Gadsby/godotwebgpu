@@ -317,6 +317,12 @@ Variant _convert(const Variant &p_value, const Ref<GDScriptSafeScope> &p_scope, 
 	}
 }
 
+// Whether _convert() hands a value of this type over as it is, in either direction: it holds no object and nothing shared.
+_FORCE_INLINE_ bool _crosses_unchanged(Variant::Type p_type) {
+	return p_type != Variant::OBJECT && p_type != Variant::CALLABLE && p_type != Variant::SIGNAL && p_type != Variant::ARRAY &&
+			p_type != Variant::DICTIONARY && p_type != Variant::RID && (p_type < Variant::PACKED_BYTE_ARRAY || p_type >= Variant::VARIANT_MAX);
+}
+
 // A name a script may use on p_object: declared by its own script, not private and not the engine's.
 bool _is_grantable_name(const Object *p_object, const StringName &p_name) {
 	const String name = p_name;
@@ -336,6 +342,14 @@ Ref<GDScriptSafeProxy> GDScriptSafeProxy::create(const Ref<GDScriptSafeScope> &p
 		proxy->keep_alive = p_object;
 	}
 	const Ref<Script> script = p_object->get_script();
+	List<MethodInfo> methods;
+	script->get_script_method_list(&methods);
+	for (const MethodInfo &method : methods) {
+		const StringName name = method.name;
+		if (_is_grantable_name(p_object, name)) {
+			proxy->declared_methods.insert(name);
+		}
+	}
 	List<MethodInfo> signals;
 	script->get_script_signal_list(&signals);
 	for (const MethodInfo &signal : signals) {
@@ -357,10 +371,18 @@ Object *GDScriptSafeProxy::get_target() const {
 	return ObjectDB::get_instance(target);
 }
 
-bool GDScriptSafeProxy::has_granted_method(const StringName &p_name) const {
-	const Object *object = get_target();
+Object *GDScriptSafeProxy::_get_method_target(const StringName &p_name) const {
+	Object *object = get_target();
 	const ScriptInstance *instance = object ? object->get_script_instance() : nullptr;
-	return instance && _is_grantable_name(object, p_name) && instance->has_method(p_name);
+	// A name the script gained since the grant (set_script(), a reload) is looked at in full.
+	if (instance == nullptr || (!declared_methods.has(p_name) && !_is_grantable_name(object, p_name))) {
+		return nullptr;
+	}
+	return instance->has_method(p_name) ? object : nullptr;
+}
+
+bool GDScriptSafeProxy::has_granted_method(const StringName &p_name) const {
+	return _get_method_target(p_name) != nullptr;
 }
 
 bool GDScriptSafeProxy::has_granted_signal(const StringName &p_name) const {
@@ -406,25 +428,37 @@ bool GDScriptSafeProxy::_get(const StringName &p_name, Variant &r_value) const {
 
 // Nothing of `Object` is reached: only what is granted.
 Variant GDScriptSafeProxy::callp(const StringName &p_method, const Variant **p_args, int p_argcount, Callable::CallError &r_error) {
-	if (!has_granted_method(p_method)) {
+	Object *object = _get_method_target(p_method);
+	if (object == nullptr) {
 		r_error.error = get_target() ? Callable::CallError::CALL_ERROR_INVALID_METHOD : Callable::CallError::CALL_ERROR_INSTANCE_IS_NULL;
 		return Variant();
 	}
+	// Arguments are copied only if one of them has to be changed on the way: a call of plain values allocates nothing.
+	bool unchanged = true;
+	for (int i = 0; i < p_argcount && unchanged; i++) {
+		unchanged = _crosses_unchanged(p_args[i]->get_type());
+	}
 	LocalVector<Variant> values;
 	LocalVector<const Variant *> pointers;
-	values.resize(p_argcount);
-	pointers.resize(p_argcount);
-	for (int i = 0; i < p_argcount; i++) {
-		values[i] = _cross(*p_args[i], scope, TO_GAME);
-		pointers[i] = &values[i];
+	if (!unchanged) {
+		values.resize(p_argcount);
+		pointers.resize(p_argcount);
+		for (int i = 0; i < p_argcount; i++) {
+			values[i] = _cross(*p_args[i], scope, TO_GAME);
+			pointers[i] = &values[i];
+		}
+		p_args = pointers.ptr();
 	}
 	// The method may revoke this proxy and drop the last reference to it.
 	const Ref<GDScriptSafeProxy> self(this);
 	// The method is the game's code and does what it does as the game, though a script called it: what it writes into a page
 	// is not the script's. The script's own code it calls back into enters safe mode again.
 	const int previous = GDScriptSafeMode::enter_host();
-	const Variant returned = get_target()->callp(p_method, pointers.ptr(), p_argcount, r_error);
+	const Variant returned = object->callp(p_method, p_args, p_argcount, r_error);
 	GDScriptSafeMode::leave_host(previous);
+	if (_crosses_unchanged(returned.get_type())) {
+		return returned;
+	}
 	return _cross(returned, scope, TO_SCRIPT);
 }
 

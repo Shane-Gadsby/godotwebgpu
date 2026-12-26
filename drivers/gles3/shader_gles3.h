@@ -152,6 +152,8 @@ public:
 	// The browser compiles in parallel and the project has not asked to wait: programs can be started ahead.
 	static inline bool compile_ahead = false;
 	static inline uint64_t hold_frame = 1;
+	// Deletes the programs let go while linking whose link has finished. Called once a frame.
+	static void delete_linked_programs();
 	// Draws left out so far.
 	static inline uint64_t held_count = 0;
 
@@ -222,6 +224,8 @@ public:
 	// KHR_parallel_shader_compile).
 	bool _compile_is_complete(const Version::Specialization &spec) const;
 	void _delete_specialization(Version::Specialization &spec);
+	// Programs let go while the browser was still linking them, deleted once it is done (see `_delete_specialization()`).
+	static inline LocalVector<GLuint> linking_programs;
 	String _version_get_key(Version *p_version);
 	// Set while a run is recorded (`--gl-shader-record`): every program the game binds is listed.
 	static inline bool record_binds = false;

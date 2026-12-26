@@ -209,6 +209,16 @@ struct CanvasMaterialData : public MaterialData {
 	virtual void update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty);
 	virtual void bind_uniforms();
 	virtual ~CanvasMaterialData();
+
+	// HDR 2D, after bind_uniforms(): swaps in the block with the colors linear, and finds which of the source_color textures
+	// bound are sRGB encoded.
+	void bind_linear_colors();
+	uint32_t source_color_mask = 0;
+
+private:
+	const HashMap<StringName, Variant> *parameters = nullptr; // The material's own.
+	GLuint linear_uniform_buffer = 0; // Made for the first linear target that draws it.
+	bool linear_dirty = true;
 };
 
 MaterialData *_create_canvas_material_func(ShaderData *p_shader);
@@ -457,6 +467,7 @@ struct SceneMaterialData : public MaterialData {
 	uint32_t index = 0;
 	RID next_pass;
 	uint8_t priority = 0;
+	uint32_t linear_texture_mask = 0; // Found by bind_uniforms().
 	virtual void set_render_priority(int p_priority);
 	virtual void set_next_pass(RID p_pass);
 	virtual void update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty);

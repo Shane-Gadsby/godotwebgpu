@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/input/input.h"
 #include "core/input/input_event.h"
 #include "core/input/input_map.h"
 #include "core/io/dir_access.h"
@@ -362,6 +363,83 @@ TEST_CASE("[HtmlUI][View] focus order and Tab navigation") {
 	CHECK(view->get_focused_element()->get_id() == "t1");
 	view->gui_input(key(Key::TAB, true));
 	CHECK(view->get_focused_element()->get_id() == "t1"); // shift+Tab from the first stop stays: Godot moves on
+	memdelete(view);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][View] a key shows the focus ring on the element that has the focus, as in Chrome (1016)") {
+	HtmlView *view = make_view("<button id='a' style='width:100px;height:40px'>a</button><div id='rest' style='height:100px'></div>");
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	const auto ringed = [&]() { return (view->get_dom().get(a->get_node()).state & STATE_FOCUS_VISIBLE) != 0; };
+	const auto click_a = [&]() {
+		const Vector2 at = a->get_bounding_rect().get_center();
+		for (const bool pressed : { true, false }) {
+			Ref<InputEventMouseButton> mb;
+			mb.instantiate();
+			mb->set_button_index(MouseButton::LEFT);
+			mb->set_button_mask(pressed ? MouseButtonMask::LEFT : MouseButtonMask::NONE);
+			mb->set_position(at);
+			mb->set_global_position(at);
+			mb->set_pressed(pressed);
+			view->gui_input(mb);
+		}
+	};
+	click_a();
+	REQUIRE(view->get_focused_element()->get_id() == "a");
+	CHECK_FALSE(ringed());
+
+	// Tab on the only element has nowhere to go: it still shows where the focus is.
+	view->gui_input(key(Key::TAB));
+	CHECK(ringed());
+	view->blur_node(a->get_node());
+
+	// Any key that is not a shortcut's does the same; Ctrl, Alt and Meta and what is held with them do not.
+	click_a();
+	view->gui_input(key(Key::CTRL));
+	view->gui_input(key(Key::ALT));
+	view->gui_input(key(Key::META));
+	Ref<InputEventKey> copy = key(Key::C);
+	copy->set_ctrl_pressed(true);
+	view->gui_input(copy);
+	CHECK_FALSE(ringed());
+	// Nor does a script's focus() after them count as the keyboard's.
+	view->blur_node(a->get_node());
+	a->focus();
+	CHECK_FALSE(ringed());
+	view->gui_input(key(Key::SHIFT));
+	CHECK(ringed());
+
+	// A click on the element that shows its ring leaves it.
+	click_a();
+	CHECK(ringed());
+	view->blur_node(a->get_node());
+
+	// A pad's direction with nowhere to go, the same.
+	click_a();
+	CHECK_FALSE(ringed());
+	Ref<InputEventJoypadButton> down;
+	down.instantiate();
+	down->set_button_index(JoyButton::DPAD_DOWN);
+	down->set_pressed(true);
+	// (a test run may have no default joypad events)
+	InputMap *map = InputMap::get_singleton();
+	const bool had_action = map->has_action("ui_down");
+	if (!had_action) {
+		map->add_action("ui_down");
+	}
+	const bool had_event = map->action_has_event("ui_down", down);
+	if (!had_event) {
+		map->action_add_event("ui_down", down);
+	}
+	view->gui_input(down);
+	CHECK(view->get_focused_element()->get_id() == "a");
+	CHECK(ringed());
+	if (!had_event) {
+		map->action_erase_event("ui_down", down);
+	}
+	if (!had_action) {
+		map->erase_action("ui_down");
+	}
+	Input::get_singleton()->release_pressed_events();
 	memdelete(view);
 }
 

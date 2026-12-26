@@ -108,6 +108,11 @@ webgpu_tests/rd_async_readback/run.sh --web
 # with the editor built:
 webgpu_tests/compat_ignored_settings/run.sh
 
+# Depth of field (CameraAttributes) in the Compatibility renderer against Forward+ (board task 914): near and far, each
+# bokeh shape and quality, the physical camera and its aperture, MSAA, 3D scaling, orthogonal, a transparent viewport, and
+# no buffers with it off. Native GL and Vulkan on a hidden display, ~1 min with the editor built:
+webgpu_tests/gl_dof/run.sh
+
 # FXAA and debanding in the Compatibility renderer against Forward+ (board task 895): edges, the levels of a dark
 # gradient, and every post pass combination. Native GL and Vulkan on a hidden display, ~1 min with the editor built;
 # count.mjs counts passes and fetches in a WebGL 2 export.
@@ -137,6 +142,21 @@ webgpu_tests/gl_glow/run.sh
 # task 861). Run after a change to the post, glow, sky or output code of drivers/gles3. Needs a Vulkan card; native, on a
 # hidden display, ~30 s with the editor built. OUT=<dir> keeps the pictures:
 webgpu_tests/gl_linear_blend/run.sh
+
+# Camera attributes' exposure reaches sky reflections and sky ambient once in Forward+, Forward Mobile (with and without
+# HDR 2D) and Compatibility, so a mirror looks like the sky, and emission, sky light and lightmap captures follow it, with
+# and without physical light units (board tasks 873, 1019). Run after a change to the exposure, sky radiance, ambient or
+# lightmap capture code of a renderer. Needs a Vulkan card; native, on a hidden display, ~1 min with the editor built.
+# OUT=<dir> keeps the pictures:
+webgpu_tests/gl_exposure/run.sh
+# CameraAttributes auto exposure in the Compatibility renderer adapts as Forward+ does: frames after a cut from a bright
+# wall to a dark one and back, with tonemap exposure, log-average metering, limits, glow, a scaled multisampled viewport and
+# auto exposure off (task 915). Run after a change to drivers/gles3's auto exposure, post or glow code, or to Forward+'s
+# luminance reduction. Draws Forward+ first, so it needs a Vulkan card; native, on a hidden display, ~40 s with the editor
+# built. OUT=<dir> keeps the pictures. web.mjs draws the same frames in a WebGL 2 export (--fixed-fps 60), and with
+# --no-float checks that a device without float color buffers draws them as with auto exposure off:
+webgpu_tests/gl_auto_exposure/run.sh
+node webgpu_tests/gl_auto_exposure/web.mjs --dir <export>/site --native <OUT>
 # Plain color backgrounds (exposure, tone curves, white balance), sky shaders (COLOR, uniforms, textures, the built-in sky
 # materials), dark gradients and emissive materials (with refraction) have the same colors in the Compatibility renderer as in
 # Forward+ (tasks 947, 960, 961, 969). Run after any change to drivers/gles3's sRGB conversions, sky shader or material
@@ -809,6 +829,12 @@ webgpu_tests/gl_failed_material/run.sh [editor]
 # change to the canvas renderer's groups, back buffer or item loop:
 webgpu_tests/gl_canvas_groups/run.sh <webgl template zip> <work dir> [editor]
 
+# HDR 2D blended in linear light in the Compatibility renderer (task 920): sprites, blend modes, polygons, a CanvasGroup, a 2D
+# light, shader colours, screen reads, 3D with a 2D background, glow of bright 2D and HDR viewports on 3D, cell by cell against
+# Forward+ on OpenGL 3 and, with TEMPLATE naming a WebGL 2 template, in real-GPU Chrome (~1 min). After a change to the GLES3
+# canvas colours, render target formats, the blit to the screen or how 3D and 2D share a render target:
+webgpu_tests/gl_hdr_2d/run.sh [editor] [work dir]
+
 # CPU work per 2D canvas command in the Compatibility renderer (task 904): textures looked up once a batch, lights tested near
 # each item, a material and the three map units bound once, counted from the renderer's `--verbose` line, and the same picture
 # with a texture change at every command; native editor on a hidden display (~20 s). Run after a change to the canvas renderer's
@@ -887,7 +913,9 @@ webgpu_tests/gl_particle_order/run.sh <webgl template zip> <work dir> [editor]
 
 # Particle features on the Compatibility renderer (tasks 878 and 967): vector field attractors, SDF colliders, emit_particle() (3D and
 # 2D), emission interpolation and sub-emitters (constant, at end, at collision, 2D) draw as native Forward+ does, in real-GPU Chrome and natively, with the GL calls a frame printed; hidden
-# display (~2 min). Run after any change to particles_storage.cpp's process side, particles.glsl or particles_pyramid.glsl:
+# display (~2 min). The native Compatibility runs use the NVIDIA GPU where there is one (its compiler has miscompiled the particle
+# shader where llvmpipe did not, task 1000) and print the device; GL_PARTICLE_FEATURES_SOFTWARE=1 keeps llvmpipe.
+# Run after any change to particles_storage.cpp's process side, particles.glsl or particles_pyramid.glsl:
 webgpu_tests/gl_particle_features/run.sh <webgl template zip> <work dir> [editor]
 
 # Blend shapes on the Compatibility renderer (task 875): poses against the same ones computed on the CPU, mesh readback,

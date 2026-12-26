@@ -376,6 +376,7 @@ private:
 	bool _safe = false;
 	int64_t _safe_budget = 0;
 	GDScriptSafeGuard *_safe_guard = nullptr; // Held by the root script.
+	int _safe_members_needed = 0; // What its operands name, verified when it was compiled. INT32_MAX: never runs.
 	int _initial_line = 0;
 	int _argument_count = 0;
 	int _vararg_index = -1;

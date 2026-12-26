@@ -1781,6 +1781,7 @@ public:
 	void remove_listener(HtmlUI::NodeId p_node, const StringName &p_type, const Callable &p_callable, bool p_capture);
 
 	void focus_node(HtmlUI::NodeId p_node, bool p_focus_visible = false);
+	void _show_focus_ring(); // :focus-visible on what has the focus already (a key or a pad push that moved nothing)
 	void _focus_node(HtmlUI::NodeId p_node, bool p_focus_visible, bool p_update); // p_update: run the pending pass first (see _mouse_button())
 	void blur_node(HtmlUI::NodeId p_node);
 	HtmlUI::NodeId get_focused_node() const { return _alive(focused) ? focused.id : HtmlUI::INVALID_NODE; }

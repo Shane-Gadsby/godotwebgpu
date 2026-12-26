@@ -65,6 +65,8 @@ USE_LIGHT_PROJECTOR = false
 USE_LIGHT_EXTRAS = false
 // Environment volumetric fog, from GLES3::VolumetricFog's atlas.
 USE_VOLUMETRIC_FOG = false
+// A source_color texture bound is an HDR 2D viewport, which holds linear light.
+USE_LINEAR_TEXTURES = false
 
 
 #[vertex]
@@ -663,6 +665,7 @@ out highp vec4 prev_clip_position;
 #include "srgb_inc.glsl"
 #endif
 #include "screen_texture_inc.glsl"
+#include "linear_texture_inc.glsl"
 
 #GLOBALS
 
@@ -1970,7 +1973,10 @@ layout(location = 0) out vec4 motion_vectors;
 
 /* clang-format off */
 
+// The fragment stage has TonemapData.
+#define SCREEN_TEXTURE_UNEXPOSE
 #include "screen_texture_inc.glsl"
+#include "linear_texture_inc.glsl"
 
 #GLOBALS
 
@@ -3223,6 +3229,7 @@ void main() {
 		float horizon = min(1.0 + dot(ref_vec, indirect_normal), 1.0);
 		ref_vec = mat3(scene_data_block.data.radiance_inverse_xform) * ref_vec;
 		specular_light = radiance_decode(textureLod(radiance_map, ref_vec, sqrt(roughness) * SKY_ROUGHNESS_MAX_LOD).rgb);
+		specular_light *= scene_data_block.data.IBL_exposure_normalization;
 		specular_light *= horizon * horizon;
 		specular_light *= scene_data_block.data.ambient_light_color_energy.a;
 	}
@@ -3300,6 +3307,7 @@ void main() {
 					scene_data_block.data.sky_ambient_sh[8].rgb * (n.x * n.x - n.y * n.y);
 			// A small, very bright sun can make the far side ring below zero.
 			cubemap_ambient = max(cubemap_ambient, vec3(0.0));
+			cubemap_ambient *= scene_data_block.data.IBL_exposure_normalization;
 			ambient_light = mix(ambient_light, cubemap_ambient * scene_data_block.data.ambient_light_color_energy.a, scene_data_block.data.ambient_color_sky_mix);
 		}
 #endif // USE_RADIANCE_MAP
@@ -3332,15 +3340,14 @@ void main() {
 		const float c4 = 0.429043; // l2p2				sqrt(15.0/(16.0*PI))* PI*1.0/4.0
 
 		ambient_light += (c0 * lightmap_captures[0].rgb +
-								 c1 * lightmap_captures[1].rgb * wnormal.y +
-								 c1 * lightmap_captures[2].rgb * wnormal.z +
-								 c1 * lightmap_captures[3].rgb * wnormal.x +
-								 c2 * lightmap_captures[4].rgb * wnormal.x * wnormal.y +
-								 c2 * lightmap_captures[5].rgb * wnormal.y * wnormal.z +
-								 c3 * lightmap_captures[6].rgb * (3.0 * wnormal.z * wnormal.z - 1.0) +
-								 c2 * lightmap_captures[7].rgb * wnormal.x * wnormal.z +
-								 c4 * lightmap_captures[8].rgb * (wnormal.x * wnormal.x - wnormal.y * wnormal.y)) *
-				scene_data_block.data.IBL_exposure_normalization;
+				c1 * lightmap_captures[1].rgb * wnormal.y +
+				c1 * lightmap_captures[2].rgb * wnormal.z +
+				c1 * lightmap_captures[3].rgb * wnormal.x +
+				c2 * lightmap_captures[4].rgb * wnormal.x * wnormal.y +
+				c2 * lightmap_captures[5].rgb * wnormal.y * wnormal.z +
+				c3 * lightmap_captures[6].rgb * (3.0 * wnormal.z * wnormal.z - 1.0) +
+				c2 * lightmap_captures[7].rgb * wnormal.x * wnormal.z +
+				c4 * lightmap_captures[8].rgb * (wnormal.x * wnormal.x - wnormal.y * wnormal.y));
 	}
 #else
 #ifdef USE_LIGHTMAP
@@ -3977,7 +3984,7 @@ void main() {
 	ambient_light *= 1.0 - metallic;
 
 	frag_color = vec4(diffuse_light + specular_light, alpha);
-	frag_color.rgb += emission + ambient_light;
+	frag_color.rgb += emission * scene_data_block.data.emissive_exposure_normalization + ambient_light;
 #endif //!MODE_UNSHADED
 
 #ifndef FOG_DISABLED

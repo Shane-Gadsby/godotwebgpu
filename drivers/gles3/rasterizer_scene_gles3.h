@@ -36,8 +36,10 @@
 #include "core/templates/paged_allocator.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
+#include "drivers/gles3/effects/auto_exposure.h"
 #include "drivers/gles3/effects/camera_finish.h"
 #include "drivers/gles3/effects/cubemap_filter.h"
+#include "drivers/gles3/effects/depth_of_field.h"
 #include "drivers/gles3/effects/light_shafts.h"
 #include "drivers/gles3/effects/ssao.h"
 #include "drivers/gles3/effects/volumetric_fog.h"
@@ -114,6 +116,8 @@ enum SkyUniformLocation {
 struct RenderDataGLES3 {
 	Ref<RenderSceneBuffersGLES3> render_buffers;
 	bool transparent_bg = false;
+	bool use_dof = false;
+	bool use_auto_exposure = false;
 	Rect2i render_region;
 
 	Transform3D cam_transform;
@@ -1040,6 +1044,10 @@ protected:
 	double time;
 	double time_step = 0;
 
+	GLES3::DepthOfField *depth_of_field = nullptr; // Made on first use.
+	GLES3::AutoExposure *auto_exposure = nullptr; // Made on first use.
+	void _render_auto_exposure(const RenderDataGLES3 *p_render_data, GLuint p_color);
+	void _render_dof(const RenderDataGLES3 *p_render_data, GLuint p_color, GLuint p_depth, uint32_t p_view);
 	GLES3::CameraFinish *camera_finish = nullptr; // CameraAttributes NR/sharpening, Camera3D monitoring overlays.
 	GLES3::LightShafts *light_shafts = nullptr; // Environment.light_shafts_*; created on first use.
 	GLES3::SSAO *ssao = nullptr; // Environment.ssao_*; created on first use.
@@ -1184,7 +1192,10 @@ protected:
 	void _invalidate_sky(Sky *p_sky);
 	void _update_dirty_skys();
 	static bool _sky_lights_differ(const DirectionalLightData *p_a, uint32_t p_a_count, const DirectionalLightData *p_b, uint32_t p_b_count);
-	void _update_sky_radiance(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier);
+	float _get_ibl_exposure_normalization(RID p_env, float p_exposure) const;
+	// p_baked_exposure is the part of p_sky_energy_multiplier that IBL_exposure_normalization takes out again: the
+	// background intensity times the camera exposure.
+	void _update_sky_radiance(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_baked_exposure);
 	Color _get_plain_background_color(RID p_env, const Color &p_color, float p_bg_energy_multiplier, float p_exposure, bool p_fog) const;
 	// `p_pass_spec` draws the half or quarter resolution pass instead of the sky itself. False if nothing was drawn.
 	bool _draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_color_adjustments_in_post, bool p_output_linear, bool p_linear_scene, const Ref<RenderSceneBuffersGLES3> &p_render_buffers, uint64_t p_pass_spec = 0, bool p_hold = false);

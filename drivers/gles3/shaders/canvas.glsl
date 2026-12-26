@@ -16,6 +16,7 @@ USE_INSTANCING = false
 USE_AMBIENT_OCCLUSION = false
 USE_CONTACT_SHADOWS = false
 USE_TILED_LIGHTS = false
+USE_LINEAR_COLORS = false
 
 #[vertex]
 
@@ -236,7 +237,12 @@ void main() {
 
 #elif defined(USE_ATTRIBUTES)
 	vec2 vertex = vertex_attrib;
+#ifdef USE_LINEAR_COLORS
+	// HDR 2D: the modulation comes linear from the CPU, the vertex colors are decoded here.
+	vec4 color = vec4(srgb_to_linear(color_attrib.rgb), color_attrib.a) * read_draw_data_modulation;
+#else
 	vec4 color = color_attrib * read_draw_data_modulation;
+#endif
 	vec2 uv = uv_attrib;
 
 #ifdef USE_INSTANCING
@@ -522,8 +528,21 @@ vec3 light_normal_compute(vec3 light_vec, vec3 normal, vec3 base_color, vec3 lig
 
 #endif
 
+// The shadow test at (u, row, normalized depth): 1 behind an occluder. The same as the Forward+ texture_shadow(): the test is
+// made on the two texels to the left of and at u's texel, and the two results are blended by how far u is into its texel. A linear
+// filter on the depths would blend them before the test and move every edge. OpenGL ES 3.0 has no textureGather: two reads, each
+// at a texel centre, so the atlas's linear filter returns that texel alone (and wraps around the atlas's ends).
+float shadow_test(vec3 p) {
+	float width = float(textureSize(shadow_atlas_texture, 0).x);
+	float t = p.x * width;
+	float i = floor(t);
+	float left = step(SHADOW_DEPTH(vec2((i - 0.5) / width, p.y)), p.z);
+	float right = step(SHADOW_DEPTH(vec2((i + 0.5) / width, p.y)), p.z);
+	return mix(left, right, t - i);
+}
+
 /* clang-format off */
-#define SHADOW_TEST(m_uv) { highp float sd = SHADOW_DEPTH(m_uv); shadow += step(sd, shadow_uv.z / shadow_uv.w); }
+#define SHADOW_TEST(m_uv) { shadow += shadow_test(vec3((m_uv), shadow_uv.z / shadow_uv.w)); }
 /* clang-format on */
 
 #ifdef USE_CONTACT_SHADOWS
@@ -541,7 +560,10 @@ vec4 light_shadow_compute(uint light_base, vec4 light_color, vec4 shadow_uv
 	uint shadow_mode = light_array[light_base].flags & LIGHT_FLAGS_FILTER_MASK;
 
 	if (shadow_mode == LIGHT_FLAGS_SHADOW_NEAREST) {
-		SHADOW_TEST(shadow_uv.xy);
+		// One texel and no blend, the one Forward+ reads.
+		float width = float(textureSize(shadow_atlas_texture, 0).x);
+		float u = (floor(shadow_uv.x * width) + 0.5) / width;
+		shadow = step(SHADOW_DEPTH(vec2(u, shadow_uv.y)), shadow_uv.z / shadow_uv.w);
 #ifdef USE_CONTACT_SHADOWS
 	} else if (shadow_mode == LIGHT_FLAGS_SHADOW_CONTACT) {
 		shadow = contact_shadow(light_base, shadow_uv.xyz / shadow_uv.w);
@@ -746,7 +768,7 @@ void main() {
 			color.a = a * color.a;
 		}
 	} else if (bool(read_draw_data_flags & INSTANCE_FLAGS_USE_LCD)) {
-		vec4 lcd_sample = texture(color_texture, uv);
+		vec4 lcd_sample = source_color_decode(texture(color_texture, uv), COLOR_TEXTURE_IS_SRGB);
 		if (lcd_sample.a == 1.0) {
 			color.rgb = lcd_sample.rgb * color.a;
 		} else {
@@ -756,7 +778,7 @@ void main() {
 #else
 	{
 #endif
-		color *= texture(color_texture, uv);
+		color *= source_color_decode(texture(color_texture, uv), COLOR_TEXTURE_IS_SRGB);
 	}
 
 	uint light_count = read_draw_data_flags & uint(0xF); // Max 16 lights.
@@ -820,7 +842,7 @@ void main() {
 	vec3 emission = vec3(0.0);
 #ifndef NO_EMISSION_MAP_UNIT
 	if (bool(batch_flags & BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED)) {
-		emission = texture(emission_texture, uv).rgb * emission_energy_in;
+		emission = source_color_decode(texture(emission_texture, uv), bool(batch_flags & BATCH_FLAGS_EMISSION_SRGB)).rgb * emission_energy_in;
 	}
 #endif
 

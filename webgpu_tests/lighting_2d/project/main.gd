@@ -7,6 +7,9 @@ extends Node
 const W := 640
 const H := 360
 const FRAMES := 6
+# A browser compiles a shader variant in the background and draws without the light until it has it: the first run that needs
+# one (contact shadows, tiled lights) was caught in that state with 6 frames (task 1013).
+const WEB_FRAMES := 40
 
 # Which of the fork's project settings a run uses. "legacy" is Godot's behavior before the fork's 2D lighting work (so the
 # stored references of those runs were rendered by an engine that predates it); "default" leaves every setting at the
@@ -164,8 +167,9 @@ func _run_all() -> void:
 			ProjectSettings.set_setting("rendering/2d/lighting/" + key, r[2][key])
 		root = Node2D.new()
 		add_child(root)
+		RenderingServer.set_default_clear_color(ProjectSettings.get_setting("rendering/environment/defaults/default_clear_color"))
 		var after = call(r[1], r[3])
-		for f in FRAMES:
+		for f in (WEB_FRAMES if is_web else FRAMES):
 			await get_tree().process_frame
 			if f == 2 and after is Callable:
 				after.call() # a change made to the scene once it has rendered a few frames
@@ -660,7 +664,11 @@ func solid_texture(color: Color, half_left_only := false) -> ImageTexture:
 #   4 map (0.8, 0.4, 0) and a shader EMISSION = EMISSION * 0.5 + (0, 0, 0.2)   5 map (0.6, 0.6, 0.6) under diffuse alpha 0.5
 #   6 map (0.5, 0.5, 0.5) and a shader reading EMISSION_TEXTURE (EMISSION = texture * (0, 1, 1))    7 control, drawn after the rest
 # "emission": false leaves the maps off and the shaders' k at 0. "dark": no CanvasModulate color and no light.
+# The background is 76/255, not the default 0.3 (76.5 of 255, half way between two 8-bit values). Compatibility's 10-bit target
+# stores 0.3 as 307/1023, which WebGL reads back as 77 where Forward+ has 76: most of the picture one level off, over the web
+# mean bound (check.py --web, task 1020).
 func scene_emission(arg: Dictionary) -> void:
+	RenderingServer.set_default_clear_color(Color(76.0 / 255.0, 76.0 / 255.0, 76.0 / 255.0))
 	var on: bool = arg["emission"]
 	if arg["dark"]:
 		ambient(Color(0, 0, 0))

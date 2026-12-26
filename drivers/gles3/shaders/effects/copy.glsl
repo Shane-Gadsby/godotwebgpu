@@ -23,6 +23,7 @@ mode_linear_mipmap_2d_array = #define MODE_LINEAR_MIPMAP \n#define USE_TEXTURE_2
 #[specializations]
 
 CONVERT_LINEAR_TO_SRGB = false
+CONVERT_SRGB_TO_LINEAR = false
 
 #[vertex]
 
@@ -194,6 +195,10 @@ void main() {
 		// Reading from a *_SRGB texture source will have converted data to linear,
 		// but we should output in sRGB!
 		color.rgb = linear_to_srgb(color.rgb);
+#endif
+
+#ifdef CONVERT_SRGB_TO_LINEAR
+		color.rgb = srgb_to_linear(max(color.rgb, vec3(0.0)));
 #endif
 
 #ifdef APPLY_LINEAR_EXPOSURE_TO_SRGB
