@@ -848,6 +848,11 @@ enum EnvironmentToneMapper {
 	ENV_TONE_MAPPER_CUSTOM,
 };
 
+enum EnvironmentTonemapWorkingSpace {
+	ENV_TONEMAP_WORKING_SPACE_REC709,
+	ENV_TONEMAP_WORKING_SPACE_ACESCG,
+};
+
 enum EnvironmentSSRRoughnessQuality {
 	ENV_SSR_ROUGHNESS_QUALITY_DISABLED,
 	ENV_SSR_ROUGHNESS_QUALITY_LOW,
@@ -1011,6 +1016,9 @@ enum WeatherQuality {
 	WEATHER_QUALITY_HIGH,
 };
 
+// The most dry boxes RenderingServer::weather_set_dry_volumes() keeps (and the scene shader tests).
+inline constexpr int WEATHER_DRY_VOLUME_MAX = 32;
+
 // The numbers of the weather's surface term, see RenderingServer::weather_set_parameter().
 enum WeatherParameter {
 	WEATHER_PARAM_WETNESS,
@@ -1062,6 +1070,7 @@ enum CameraAttributesMeteringMode {
 	CAMERA_ATTRIBUTES_METERING_CENTER_WEIGHTED,
 	CAMERA_ATTRIBUTES_METERING_SPOT,
 	CAMERA_ATTRIBUTES_METERING_HIGHLIGHT_WEIGHTED,
+	CAMERA_ATTRIBUTES_METERING_HISTOGRAM,
 };
 
 /* INSTANCING API */

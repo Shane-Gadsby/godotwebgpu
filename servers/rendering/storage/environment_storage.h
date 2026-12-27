@@ -85,6 +85,9 @@ public:
 		Color ozone_absorption = Color(0.3455, 1.0, 0.0452); // Earth's ozone, relative to its green.
 		float rayleigh_scale_height = 8000.0; // m
 		float mie_scale_height = 1200.0; // m
+		// A uniform grey cloud deck over the sky (Environment.atmosphere_overcast), lit by the day and not by the sun's energy.
+		float overcast = 0.0;
+		float overcast_brightness = 1.0;
 		uint32_t quality = 1; // The storage's, from the project quality.
 	};
 
@@ -141,15 +144,18 @@ public:
 	// The EnvironmentEffects uniform buffer (environment_effects_inc.glsl): Environment parameters the tonemap pass reads
 	// that do not fit its push constant. std140, 256 bytes; each group of parameters owns a header word, whose bits say
 	// which of its features run, and a region. The renderers bind an all-zero buffer when nothing in it is used.
-	// - header[0], tonemap_custom[3]: the Custom tonemapper's curve (ENVIRONMENT_EFFECTS_TONEMAP_*).
-	// - header[1..3], reserved[12]: free, for later Environment post parameters (an HDR grading mode, for example).
+	// - header[0], tonemap_custom[3], tonemap_custom_grade, tonemap_custom_sweeteners: the Custom tonemapper's curve and its
+	//   ACEScg grade (ENVIRONMENT_EFFECTS_TONEMAP_*).
+	// - header[1..3], reserved[10]: free, for later Environment post parameters (an HDR grading mode, for example).
 	enum {
 		ENVIRONMENT_EFFECTS_TONEMAP_CUSTOM = 1 << 0,
 	};
 	struct EnvironmentEffectsUBO {
 		uint32_t header[4] = {};
 		float tonemap_custom[3][4] = {};
-		float reserved[12][4] = {};
+		float tonemap_custom_grade[4] = {}; // Saturation before and after the curve, blue correction, unused.
+		float tonemap_custom_sweeteners[4] = {}; // ACEScg working space, reference glow, red modifier (0 or 1).
+		float reserved[10][4] = {};
 	};
 	static_assert(sizeof(EnvironmentEffectsUBO) == 256, "EnvironmentEffectsUBO must match environment_effects_inc.glsl.");
 
@@ -194,6 +200,13 @@ private:
 		float tonemap_custom_shoulder = 0.26;
 		float tonemap_custom_black_clip = 0.0;
 		float tonemap_custom_white_clip = 0.04;
+		// The Custom curve's working space and, in ACEScg, its grade (see tonemap_custom_inc.glsl).
+		RSE::EnvironmentTonemapWorkingSpace tonemap_custom_working_space = RSE::ENV_TONEMAP_WORKING_SPACE_REC709;
+		float tonemap_custom_pre_saturation = 0.96;
+		float tonemap_custom_post_saturation = 0.93;
+		float tonemap_custom_blue_correction = 1.0;
+		bool tonemap_custom_reference_glow = true;
+		bool tonemap_custom_red_modifier = true;
 
 		// Fog
 		bool fog_enabled = false;
@@ -370,6 +383,8 @@ public:
 	};
 	static TonemapCustomCurve tonemap_custom_compute_curve(float p_slope, float p_toe, float p_shoulder, float p_black_clip, float p_white_clip);
 	void environment_set_tonemap_custom(RID p_env, float p_slope, float p_toe, float p_shoulder, float p_black_clip, float p_white_clip);
+	void environment_set_tonemap_custom_grade(RID p_env, RSE::EnvironmentTonemapWorkingSpace p_working_space, float p_pre_saturation, float p_post_saturation, float p_blue_correction, bool p_reference_glow, bool p_red_modifier);
+	RSE::EnvironmentTonemapWorkingSpace environment_get_tonemap_custom_working_space(RID p_env) const;
 	float environment_get_tonemap_custom_slope(RID p_env) const;
 	float environment_get_tonemap_custom_toe(RID p_env) const;
 	float environment_get_tonemap_custom_shoulder(RID p_env) const;
@@ -445,6 +460,7 @@ public:
 	void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale);
 	void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix);
 	void environment_set_atmosphere_sun(RID p_env, float p_angular_size, float p_limb_darkening, float p_corona, float p_corona_size, float p_shafts);
+	void environment_set_atmosphere_overcast(RID p_env, float p_overcast, float p_brightness);
 	void environment_set_atmosphere_night(RID p_env, bool p_moon_enabled, float p_moon_disc_intensity, float p_stars_intensity, float p_milky_way_intensity, const Basis &p_stars_rotation);
 	void environment_set_atmosphere_medium(RID p_env, const Color &p_mie_color, const Color &p_ozone_absorption, float p_rayleigh_scale_height, float p_mie_scale_height);
 

@@ -1,6 +1,8 @@
 // Loads the gl_rect_batches export in real-GPU Chrome. Counts the WebGL calls a frame and a rect batch costs, and checks
 // that the cases picture is the same whether neighbouring rects share a batch or each is a batch of its own.
-// node run.mjs --dir <site> --out <dir> [--counts-only]
+// And (task 916) that rects of different textures share a batch, with the same pictures as the export in `--apart`, whose
+// batches end at every change of texture.
+// node run.mjs --dir <site> --apart <site> --out <dir> [--counts-only]
 import { writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { open, arg, flag, sleep } from '../gl_perf/gl_lib.mjs';
@@ -30,8 +32,8 @@ mkdirSync(out, { recursive: true });
 let failed = false;
 const check = (ok, what) => { failed ||= !ok; console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); };
 
-async function load(query, fn) {
-	const b = await open(arg('dir'), query, { uncapped: false, size: '640x360', init });
+async function load(query, fn, dir = arg('dir')) {
+	const b = await open(dir, query, { uncapped: false, size: '640x360', init });
 	try {
 		const t0 = Date.now();
 		while (!b.logs.some((l) => l.includes('[GLRECTS] ready')) && Date.now() - t0 < 90000) await sleep(250);
@@ -51,14 +53,16 @@ const count = (query) => load(query, async (page) => {
 });
 
 const all = {};
-for (const q of ['n=100', 'n=1000', 'n=1000&group=250', 'text=1', 'panels=1', 'ui=1', 'mats=100', 'mats=1000']) all[q] = await count(q);
+for (const q of ['mix=1', 'n=100&mip', 'n=1000&mip', 'n=100', 'n=1000', 'n=1000&group=250', 'text=1', 'panels=1', 'ui=1', 'mats=100', 'mats=1000']) all[q] = await count(q);
 for (const [q, c] of Object.entries(all)) console.log(`${q}: ${c.total.toFixed(0)} GL calls a frame, ${(c.drawElementsInstanced || 0).toFixed(0)} instanced draws`);
 // 900 more sprites, each a batch of its own.
-const [a, b] = [all['n=100'], all['n=1000']];
+const [a, b] = [all['n=100&mip'], all['n=1000&mip']];
 const per = (k) => ((b[k] || 0) - (a[k] || 0)) / 900;
 const names = Object.keys(b).filter((k) => Math.abs(per(k)) > 0.001).sort((x, y) => per(y) - per(x));
 console.log('each rect batch: ' + names.map((k) => `${k} ${per(k).toFixed(2)}`).join(', '));
-check(per('drawElementsInstanced') > 0.99, `each sprite is a batch (${per('drawElementsInstanced').toFixed(2)} draws a sprite)`);
+const shared = all['n=1000'].drawElementsInstanced || 0;
+check(shared <= 2, `1000 sprites of 4 textures in turn: ${shared.toFixed(0)} draws (at most 2)`);
+check(per('drawElementsInstanced') > 0.99, `under a mipmap filter each sprite is a batch (${per('drawElementsInstanced').toFixed(2)} draws a sprite)`);
 check(per('bindVertexArray') < 0.01, `${per('bindVertexArray').toFixed(2)} vertex array binds a batch (none)`);
 check(per('enableVertexAttribArray') + per('vertexAttribDivisor') < 0.01, 'no attribute enables or divisors a batch');
 const pointers = per('vertexAttribPointer') + per('vertexAttribIPointer');
@@ -71,14 +75,14 @@ check(maps < 2.6, `${maps.toFixed(2)} texture binds a batch across materials (th
 writeFileSync(join(out, 'counts.json'), JSON.stringify(all, null, 1));
 
 if (!flag('counts-only')) {
-	const shot = async (query) => load(query, async (page) => {
+	const shot = async (query, dir, suffix = '') => load(query, async (page) => {
 		const png = await page.screenshot();
-		writeFileSync(join(out, query.replace(/[&=]/g, '_') + '.png'), png);
+		writeFileSync(join(out, query.replace(/[&=]/g, '_') + suffix + '.png'), png);
 		return png.toString('base64');
-	});
+	}, dir);
 	const joined = await shot('cases=1');
 	const apart = await shot('cases=1&split=1');
-	const [differing, drawn] = await load('n=1', (page) => page.evaluate(async ([x, y]) => {
+	const compare = (x, y) => load('n=1', (page) => page.evaluate(async ([x, y]) => {
 		const pixels = async (s) => {
 			const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + s)).blob());
 			const c = new OffscreenCanvas(image.width, image.height).getContext('2d');
@@ -92,7 +96,12 @@ if (!flag('counts-only')) {
 			if (Math.abs(a[i] - a[0]) + Math.abs(a[i + 1] - a[1]) + Math.abs(a[i + 2] - a[2]) > 8) drawn++;
 		}
 		return [differing, drawn];
-	}, [joined, apart]));
+	}, [x, y]));
+	const [differing, drawn] = await compare(joined, apart);
+	for (const q of ['mix=1', 'cases=1', 'n=1000', 'mats=200']) {
+		const [d, n] = await compare(await shot(q), await shot(q, arg('apart'), '_apart'));
+		check(d === 0 && n > 5000, `${q}: ${d} pixels differ from batches of one texture (${n} drawn)`);
+	}
 	await shot('mats=200');
 	await shot('mats=200&big=1');
 	check(differing === 0 && drawn > 20000, `cases: ${differing} pixels differ between shared and separate batches (${drawn} drawn)`);

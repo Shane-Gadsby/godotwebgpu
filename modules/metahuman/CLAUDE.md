@@ -16,13 +16,18 @@ Rules that cost time:
 - The shadows-only hair shell is drawn `HAIR_SHADOW_OFFSET` further from the light (its `shadow_offset` uniform): the closed
   volume lies on the skin at the roots, and shaded the face wherever the light's depth bias was small (short shadow distance,
   PCSS, task 1129). `webgpu_tests/shadow_penumbra/run.sh` checks it.
-- Lash strands must receive shadows: unshadowed, a sun behind the head lights them as white sparks that look like the
-  eyes glowing. The tear line was suspected and is not the source (task 1069).
+- Strands must receive shadows: unshadowed, a sun behind the head lights lashes as white sparks that look like the
+  eyes glowing (the tear line was suspected and is not the source, task 1069), and fuzz sparkles all over a shaded
+  face (task 1065).
+- Fuzz takes the skin's normal, not the hair volume's outward one, which is as good as random on it (median 92 degrees
+  off the skin).
 - Rays against head geometry (`TriangleMesh`) are cast in millimetres: in metres the ray test takes small triangles for
   parallel and passes through them.
 - Strand shaders clamp `v_coverage` before `pow()`: lash tips have width 0 and interpolate to -1e-9 (NaN on NVIDIA,
-  which the bokeh DOF used to spread into a black hexagon, trap 70). The importer's strand variants replace
-  `HAIR_STRANDS_ALPHA_LINE`; change the line and the constant together.
+  which the bokeh DOF used to spread into a black hexagon, trap 70). The importer's strand variants are `#define`
+  lines in front of `HAIR_STRANDS`; the hair lighting model (`HAIR_BSDF`) replaces `//HAIR_BSDF`.
+- Do not draw strands with alpha to coverage: in the RD renderers it is an alpha pass material that also blends with
+  the same alpha, and the hair comes out see-through (tried 2026-12-27, alpha-to-one too).
 - The shaders are baked into the imported scene, and `head.dna` never changes, so an importer or shader fix reaches an
   existing project only after a Reimport (trap 71).
 - The skin's `SSS_STRENGTH` is a radius in metres (`sss_world_radius`), weighted by the Scatter map: a few millimetres,

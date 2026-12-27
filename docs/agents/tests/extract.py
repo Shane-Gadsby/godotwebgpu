@@ -45,7 +45,7 @@ for sub in ("platform/web/export", "editor/export", "editor/shader"):
                 export_source += open(os.path.join(d, src), errors="ignore").read()
 
 # The rendering and web guides; check_engine_guides.sh checks the others.
-OWN_GUIDES = {"Web-Export", "2D-Lighting", "Water-Terrain-Weather", "Rendering-Differences"}
+OWN_GUIDES = {"Web-Export", "2D-Lighting", "Water-Terrain-Weather", "Rendering-Differences", "Texture-Streaming"}
 
 for fname in sorted(os.listdir(guides_dir)):
     if not fname.endswith("-Agent-Guide.md") or fname[: -len("-Agent-Guide.md")] not in OWN_GUIDES:

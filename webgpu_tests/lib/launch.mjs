@@ -37,8 +37,10 @@ const TESTS_DIR = resolve(HERE, '..');
 export const REAL_GPU_ARGS = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'];
 // macOS and Windows: the installed Chrome on its native backend (Metal, D3D12); the Vulkan flags are Linux-only.
 export const NATIVE_GPU_ARGS = ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'];
-// CI's software adapter.
-export const SOFTWARE_GPU_ARGS = ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer', '--use-angle=swiftshader', '--enable-gpu'];
+// CI's software adapter. --use-vulkan=swiftshader puts the compositor on the same Vulkan as WebGPU and ANGLE: without
+// it Chrome 161 loses the device at once where the system Vulkan is lavapipe ("A valid external Instance reference no
+// longer exists", board task 606).
+export const SOFTWARE_GPU_ARGS = ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer', '--use-vulkan=swiftshader', '--use-angle=swiftshader', '--enable-gpu'];
 // A headed Chrome on a hidden display throttles timers and rendering of what it thinks is a background window.
 export const ANTI_THROTTLING_ARGS = ['--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
 export const UNCAPPED_ARGS = ['--disable-frame-rate-limit', '--disable-gpu-vsync'];

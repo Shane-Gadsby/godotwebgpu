@@ -514,6 +514,22 @@ half get_omni_attenuation(float distance, float inv_range, float decay) {
 	return half(nd * pow(max(distance, 0.0001), -decay));
 }
 
+// The screen space contact shadow of an omni, spot or area light, over its shadow map's shadow. Forward+ only.
+#ifndef USING_MOBILE_RENDERER
+half positional_contact_shadow(half p_shadow, uint p_sscs_index, half p_shadow_opacity, vec2 p_screen_uv) {
+	if (p_sscs_index == 0xFFFFFFFFu || !bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS)) {
+		return p_shadow;
+	}
+#ifdef USE_MULTIVIEW
+	float layer = float(p_sscs_index * 2u + uint(ViewIndex));
+#else
+	float layer = float(p_sscs_index);
+#endif
+	half contact = half(textureLod(sampler2DArray(sscs_buffer, SAMPLER_LINEAR_CLAMP), vec3(p_screen_uv, layer), 0.0).r);
+	return min(p_shadow, mix(half(1.0), contact, p_shadow_opacity));
+}
+#endif // !USING_MOBILE_RENDERER
+
 void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3 vertex_ddx, vec3 vertex_ddy, hvec3 f0, half roughness, half metallic, float taa_frame_count, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 		hvec3 backlight,
@@ -687,6 +703,11 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		// A ray traced shadow, in place of the shadow map's.
 		half rt_value = half(textureLod(sampler2DArray(sscs_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, float(omni_lights.data[idx].rt_shadow_index)), 0.0).r);
 		shadow = mix(half(1.0), rt_value, half(omni_lights.data[idx].shadow_opacity));
+	}
+#endif
+#ifndef USING_MOBILE_RENDERER
+	if (sc_positional_contact_shadows() && omni_attenuation > HALF_FLT_MIN) {
+		shadow = positional_contact_shadow(shadow, omni_lights.data[idx].sscs_index, half(omni_lights.data[idx].shadow_opacity), screen_uv);
 	}
 #endif
 #endif
@@ -962,6 +983,11 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		shadow = mix(half(1.0), rt_value, half(spot_lights.data[idx].shadow_opacity));
 	}
 #endif
+#ifndef USING_MOBILE_RENDERER
+	if (sc_positional_contact_shadows() && spot_attenuation > HALF_FLT_MIN) {
+		shadow = positional_contact_shadow(shadow, spot_lights.data[idx].sscs_index, half(spot_lights.data[idx].shadow_opacity), screen_uv);
+	}
+#endif
 #endif // SHADOWS_DISABLED
 
 	vec3 color = spot_lights.data[idx].color;
@@ -1210,6 +1236,11 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			depth = 1.0 - depth;
 			shadow = mix(half(1.0), sample_omni_pcf_shadow(shadow_atlas, area_lights.data[idx].soft_shadow_scale / shadow_sample.z, pos, uv_rect, vec2(0), depth, taa_frame_count), half(area_lights.data[idx].shadow_opacity));
 		}
+	}
+#endif
+#if !defined(USING_MOBILE_RENDERER) && !defined(SHADOWS_DISABLED)
+	if (sc_positional_contact_shadows() && light_attenuation_raw > HALF_FLT_MIN) {
+		shadow = positional_contact_shadow(shadow, area_lights.data[idx].sscs_index, half(area_lights.data[idx].shadow_opacity), screen_uv);
 	}
 #endif
 	light_attenuation_ltc = light_attenuation_ltc * shadow;

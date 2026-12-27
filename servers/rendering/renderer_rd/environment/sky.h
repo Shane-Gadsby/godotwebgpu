@@ -197,6 +197,8 @@ public:
 			float atmosphere_moon_enabled; // 4 - 464
 			float atmosphere_night[4]; // 16 - 480
 			float atmosphere_star_rotation[12]; // 48 - 528
+			float atmosphere_overcast[4]; // 16 - 544
+			float atmosphere_overcast_ground[4]; // 16 - 560
 		};
 
 		UBO ubo;

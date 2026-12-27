@@ -50,6 +50,9 @@ OUT=<scratch folder> webgpu_tests/web_renderer_modes/run.sh [--skip-export] [--o
 # KHR_parallel_shader_compile; needs the editor and the WebGL release template):
 OUT=<scratch> webgpu_tests/web_shader_warmup/run.sh
 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants on,on_extra --runs 1 --expect-parallel
+# No step of the warm-up holds the main thread for long (task 940). The holds vary from run to run, so the worst of five is
+# judged; needs the card and an idle machine:
+OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants on,on_extra --runs 5 --max-hold 300
 # What building a program costs in WebGL calls (task 857: one status query, no comments in the source, shader objects let
 # go, one program for materials that differ only in render state). Counts only, not for timing:
 STATE_VARIANTS=1 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off,on,on_extra --runs 1 --expect-cheap-builds
@@ -151,6 +154,17 @@ webgpu_tests/gl_linear_blend/run.sh [editor binary] [webgl template zip]
 # lightmap capture code of a renderer. Needs a Vulkan card; native, on a hidden display, ~1 min with the editor built.
 # OUT=<dir> keeps the pictures:
 webgpu_tests/gl_exposure/run.sh
+# The Custom tonemapper's ACEScg working space (Environment.tonemap_custom_working_space, board task 1097): a ramp of
+# saturated and neutral HDR colours against a model of the chain (mean dE under 0.3, worst under 1.0) on Forward+, Forward
+# Mobile, Compatibility and with HDR output, and a control left at Rec. 709 that must fail. Run after a change to the
+# tonemap shaders or the Custom tonemapper's parameters. Needs a Vulkan card; native, on a hidden display, ~2 min with the
+# editor built:
+webgpu_tests/tonemap_working_space/run.sh
+# Histogram auto exposure (CameraAttributes.METERING_MODE_HISTOGRAM, board task 1100): the settled exposure of three HDR
+# frames against the trimmed-mean rule within 0.1 stop, a lamp that darkens Average but not it, and the speeds in stops
+# per second (auto_exposure_speed_up/_down) on Forward+ and Compatibility; an Average control must fail. Run after a
+# change to auto exposure's metering or adaptation. Needs a Vulkan card; native, on a hidden display, ~1 min:
+webgpu_tests/auto_exposure_histogram/run.sh
 # CameraAttributes auto exposure in the Compatibility renderer adapts as Forward+ does: frames after a cut from a bright
 # wall to a dark one and back, with tonemap exposure, log-average metering, limits, glow, a scaled multisampled viewport and
 # auto exposure off (task 915). Run after a change to drivers/gles3's auto exposure, post or glow code, or to Forward+'s
@@ -432,7 +446,9 @@ tests/editor_class_cache/run.sh
 # dropped count; natively on Forward+, Mobile and Compatibility under Xvfb (~1 min; MUTATE=1 proves each check can fail; RECORD=1 re-records), then
 # as a web export in real-GPU Chrome against the Forward+ references (~2 min). bench/ is the cost bench (run it on the media server, TASKS.md 2.93):
 webgpu_tests/lighting_2d/run_native.sh bin/godot.linuxbsd.editor.x86_64 && webgpu_tests/lighting_2d/run_web.sh
-# (run_native.sh also runs lighting_2d/particles, GPUParticles2D against the SDF, on every renderer; task 1036.)
+# (run_native.sh also renders the ambient occlusion runs on llvmpipe, which filters in 8 bits as a weak GPU may, with the SDF in a half float
+# (compatibility_software) and packed into RGBA8 (compatibility_packed, OpenGL ES without EXT_color_buffer_float), and runs lighting_2d/particles,
+# GPUParticles2D against the SDF, on every renderer; the full Compatibility pass refuses a software rasteriser; task 1036.)
 # (These also cover LightingEnvironment2D: SDF ambient occlusion against its formula, volumetric beams and their shadows, one
 # environment per viewport; MUTATE=1 has 15 kinds. Its cost benches for the media server are bench/run_media_env.sh and
 # bench/run_media_web.sh; TASKS.md 2.93 phase 6.)
@@ -553,6 +569,14 @@ xvfb-run -a -s "-screen 0 1280x720x24" node modules/html_ui/tests/slim_web/run.m
 # modules/html_ui/playground/export.sh makes the engine files from a WebGL 2 template (its header has the scons line):
 xvfb-run -a -s "-screen 0 1600x1000x24" node modules/html_ui/tests/playground/run.mjs --site <godotwebgpu-docs/_build/html>
 
+# Weather kept out of rooms (WeatherExclusion3D), the overcast sky (Environment.atmosphere_overcast) and
+# BaseMaterial3D.disable_wetness, as numbers read off native Vulkan renders under Xvfb (~1 min); [only] rooms, sky or material:
+webgpu_tests/weather_shelter/run.sh bin/godot.linuxbsd.editor.x86_64
+
+# rendering/textures/streaming/import_3d_textures_as_streamed, headless (~20 s): what each texture's .import points at with
+# the setting on and off, the opt-outs, and no reimport loop:
+webgpu_tests/texture_stream_setting/run.sh bin/godot.linuxbsd.editor.x86_64
+
 # Atmosphere phase 2 (webgpu_notes/TASKS.md 2.77): the sun's disc and its setting, shadowed shafts, a moon, stars, the atmosphere
 # without a Sky, absorption presets and the time of day helper, as checks on windowed Vulkan renders under Xvfb (~5 min);
 # bench.sh is the frame time A/B (quarter size window, trap 126):
@@ -625,8 +649,10 @@ node gpu_time.mjs --dir <export> --uncapped [--passes]
 # (no hosting or launching; written for the Web Audio AudioParam writes, --fn takes any names; usage in its header):
 node tests/web_audio_profiling.mjs --tab <url-or-title-substring> --fn setVolume,_syncPlaybackRate
 
-# The contact shadow project setting runs no pre-pass until a shadowed sun allows contact shadows (native Vulkan Forward+,
-# windowed under Xvfb, ~30 s, TASKS.md 4.126):
+# The contact shadow project setting runs no pre-pass until a shadowed light will draw them (native Vulkan Forward+,
+# windowed under Xvfb, ~30 s, TASKS.md 4.126), and omni, spot and area lights' contact shadows darken the floor beside a
+# box that casts no shadow map shadow, up to max_positional_lights of them, nearest first; blur leaves no dither and the
+# end of the ray no hard step, the edge softens away from the caster, and lamps show and save the settings (task 1084):
 webgpu_tests/contact_shadow_cost/run.sh
 
 # ShaderRD survives one variant failing to compile (a DEV_ENABLED hook fails it; TAA enables a group mid-run), native
@@ -840,7 +866,8 @@ webgpu_tests/gl_polygon_runs/run.sh <webgl template zip> <work dir> [editor]
 # a vertex array bind, enable or divisor, and rects in shared batches draw the same pixels as rects each in a batch of its
 # own (nine-patches, primitives, meshes, multimesh, lights, clipping, more rects than one instance buffer); real-GPU Chrome,
 # hidden display, under the gpu lock (~1 min). Then native: the normal, specular and emission maps stay bound across materials
-# (task 945). Run after a change to the canvas renderer's batches, instance attributes or material and map binds:
+# (task 945). Rects of different textures share a batch of up to 8 (task 916), with the pictures of an export with
+# max_batch_textures=1. Run after a change to the canvas renderer's batches, instance attributes or material and map binds:
 webgpu_tests/gl_rect_batches/run.sh <webgl template zip> <work dir> [editor]
 
 # What a canvas item costs by its state in the Compatibility renderer (tasks 951, 952): a Polygon2D (a mesh command) costs at
@@ -945,6 +972,11 @@ webgpu_tests/gl_skinning/run.sh <webgl template zip> <work dir> [editor]
 # (skeleton*.glsl, skinned_normals.cpp, MeshStorage::update_mesh_instances):
 webgpu_tests/skinned_normals/run.sh [editor]
 
+# Orthographic cameras shade along their own axis (task 1112): five identical spheres in a row shade alike on Forward+, Mobile
+# and Compatibility; lavapipe/llvmpipe, hidden display (~1 min). Run after a change to how a scene shader derives its view
+# vector:
+webgpu_tests/orthographic_view/run.sh [editor] [picture folder]
+
 # MultiMesh and particle draws on the Compatibility renderer (task 848): 1, 50 and 500 of each, still and changing, set up no
 # vertex attribute once drawn; scenes reached by freeing and reallocating instance buffers and meshes draw like fresh ones and
 # leave no more vertex arrays alive; real-GPU Chrome and native GL, hidden display (~2 min). Run after any change to instance
@@ -959,7 +991,8 @@ webgpu_tests/gl_instance_uploads/run.sh <webgl template zip> <work dir> [editor]
 
 # Particle draw order and camera alignment on the Compatibility renderer (task 877): view depth order reads positions back
 # once a frame for all systems, nothing the GPU is still writing and no console warning (1 and 200 systems), and still particles (2D, rotated emitter, userdata,
-# camera-aligned, two cameras) draw as native Forward+ does, also on the first frame after a camera jump; real-GPU Chrome, hidden
+# camera-aligned, two cameras) draw as native Forward+ does, in WebGL 2 and native Compatibility, also on the first frame after
+# a camera jump and while the camera turns every frame (task 964); real-GPU Chrome, hidden
 # display (~2 min). Run after any change to particles_storage.cpp's draw side or particles_copy.glsl:
 webgpu_tests/gl_particle_order/run.sh <webgl template zip> <work dir> [editor]
 
@@ -1017,3 +1050,10 @@ modules/html_ui/tests/pixel/texture_filter_run.sh
 # doc_xml/run.sh (task 596): fails if godot --doctool would change any tracked class XML; run after any class XML or property change.
 # sss_world_radius/run.sh [editor] (task 1041): Forward+ subsurface scattering with a radius in meters blurs the same millimetres at 0.5, 1 and 2 m, round, and
 # leaves transmittance alone; MetaHuman skin depends on it. Real GPU, hidden display, under a minute.
+
+# Alpha hash under temporal antialiasing (task 1071): a half covering quad on native Forward+. No temporal method: two frames identical.
+# TAA: under half the grain of the raw hash, which needs a threshold that moves each frame. Any Vulkan device, the CPU one too (seconds).
+# Run after any change to the alpha hash in scene_forward_aa_inc.glsl:
+webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
+# webgpu_tests/raytracing/run.sh also checks (tasks 1147, 1146, 1095): ray traced shadows leave out what visibility ranges and parents
+# hide, work without a WorldEnvironment, and an animated alpha tested mesh keeps one alpha entry.

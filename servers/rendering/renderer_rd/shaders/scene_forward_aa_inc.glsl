@@ -9,7 +9,9 @@ float hash_3d(vec3 p) {
 	return hash_2d(vec2(hash_2d(p.xy), p.z));
 }
 
-half compute_alpha_hash_threshold(vec3 pos, float hash_scale) {
+// With a temporal method (the camera is jittered then) the threshold moves every frame, by the golden ratio, so the method
+// averages the noise into the alpha. Without one it stays put, as noise that changes each frame would only boil.
+half compute_alpha_hash_threshold(vec3 pos, float hash_scale, vec2 taa_jitter, float taa_frame_count) {
 	vec3 dx = dFdx(pos);
 	vec3 dy = dFdy(pos);
 
@@ -34,6 +36,10 @@ half compute_alpha_hash_threshold(vec3 pos, float hash_scale) {
 
 	float alpha_hash_threshold =
 			(a_interp < (1.0 - min_lerp)) ? ((a_interp < min_lerp) ? cases.x : cases.y) : cases.z;
+
+	if (taa_jitter != vec2(0.0)) {
+		alpha_hash_threshold = fract(alpha_hash_threshold + taa_frame_count * 0.61803398875);
+	}
 
 	return half(clamp(alpha_hash_threshold, 0.00001, 1.0));
 }

@@ -170,7 +170,7 @@ private:
 		float flicker_depth;
 		float flicker_phase;
 		uint32_t rt_shadow_index; // Layer of the screen space shadow texture holding this light's ray traced shadow, 0xFFFFFFFF for none.
-		float pad;
+		uint32_t sscs_index; // Layer of the screen space shadow texture holding this light's contact shadow, 0xFFFFFFFF for none.
 		float atlas_rect[4]; // in omni, used for atlas uv, in spot, used for projector uv
 		float shadow_matrix[16];
 		float shadow_bias;
@@ -285,6 +285,7 @@ private:
 		int reflection_texture_size = 0;
 		float uv_border_size = 0.0;
 		bool update_always = false;
+		int mipmaps = 0;
 
 		RID reflection;
 		RID color_buffer;
@@ -552,6 +553,8 @@ public:
 
 	virtual void light_set_allow_contact_shadows(RID p_light, bool p_enable) override;
 	virtual bool light_get_allow_contact_shadows(RID p_light) const override;
+	// Whether an omni, spot or area light this far from the camera would show a contact shadow.
+	bool light_has_positional_contact_shadows(RID p_light, real_t p_distance) const;
 
 	virtual void light_omni_set_shadow_mode(RID p_light, RSE::LightOmniShadowMode p_mode) override;
 

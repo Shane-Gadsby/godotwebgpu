@@ -30,6 +30,8 @@ var raw_texture: RID
 var raw_item: RID
 var mesh_shape: Polygon2D
 var group_child: ColorRect
+var pair_first: CanvasTexture
+var pair_second: ImageTexture
 var extra: Array[Node] = []
 
 
@@ -135,6 +137,23 @@ func _build() -> void:
 	shader_rect = _color_rect(hud, Vector2(190, 110), Vector2(50, 40), Color.WHITE)
 	shader_rect.material = _shader("uniform vec4 tint : source_color = vec4(1.0, 0.0, 0.0, 1.0);\nvoid fragment() { COLOR = tint; }")
 
+	# Two textures side by side in one batch (task 916), the second one and the first one's filter changed behind their RIDs
+	# with nothing redrawn: a replay has to check every texture of a batch.
+	var fine := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+	for y in 128:
+		for x in 128:
+			fine.set_pixel(x, y, Color.WHITE if (x + y) % 2 == 0 else Color.DARK_RED)
+	fine.generate_mipmaps()
+	pair_first = CanvasTexture.new()
+	pair_first.diffuse_texture = ImageTexture.create_from_image(fine)
+	pair_second = ImageTexture.create_from_image(_image(32, Color.TEAL, Color.GOLD))
+	var pair := Node2D.new()
+	pair.position = Vector2(480, 100)
+	pair.draw.connect(func() -> void:
+		pair.draw_texture_rect(pair_first, Rect2(0, 0, 21, 21), false)
+		pair.draw_texture_rect_region(pair_second, Rect2(24, 0, 32, 32), Rect2(0, 0, 24, 24)))
+	hud.add_child(pair)
+
 	sub = SubViewport.new()
 	sub.size = Vector2i(64, 64)
 	sub.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -205,6 +224,9 @@ func _steps() -> Array:
 		["canvas_texture_diffuse", func() -> void: canvas_texture.diffuse_texture = ImageTexture.create_from_image(_image(16, Color.WHITE, Color.RED))],
 		["texture_replace", func() -> void:
 			RenderingServer.texture_replace(raw_texture, RenderingServer.texture_2d_create(_image(64, Color.ORANGE, Color.PURPLE)))],
+		["pair_update", func() -> void: pair_second.update(_image(32, Color.NAVY_BLUE, Color.PINK))],
+		["pair_resize", func() -> void: pair_second.set_image(_image(64, Color.NAVY_BLUE, Color.PINK))],
+		["pair_filter", func() -> void: pair_first.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS],
 		["group_grow", func() -> void: group_child.position += Vector2(20, 25)],
 		["group_shrink", func() -> void: group_child.position -= Vector2(15, 20)],
 		["mesh_move", func() -> void: mesh_shape.position.x += 20],

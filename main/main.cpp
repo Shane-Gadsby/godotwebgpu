@@ -667,7 +667,7 @@ void Main::print_help(const char *p_binary) {
 #ifdef GLES3_ENABLED
 	print_help_option("--gl-shader-record <path>", "Compatibility renderer: write the shader programs the run compiled to <path>, a list the Web export can compile while the game loads (\"Compile shaders while loading\").\n");
 	print_help_option("--gl-shader-record-no-autoloads", "Compatibility renderer: with --gl-shader-record, do not instantiate the project's autoloads (the Web export's recording of its scenes runs without the game's own code).\n");
-	print_help_option("--gl-shader-warmup-inflight <count>", "Compatibility renderer: how many shader programs the warm-up hands to the driver at once (default 16).\n");
+	print_help_option("--gl-shader-warmup-inflight <count>", "Compatibility renderer: how many shader programs the warm-up hands to the driver at once (default 6).\n");
 	print_help_option("--gl-shader-warmup-budget <ms>", "Compatibility renderer: how many milliseconds of each frame the warm-up spends starting programs (default 6).\n");
 	print_help_option("--gl-shader-warmup <path>", "Compatibility renderer: compile the shader programs in a list made by --gl-shader-record before the game starts (the Web build does this on its own from the export's pack).\n");
 #endif // GLES3_ENABLED
@@ -2539,6 +2539,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		GLOBAL_DEF("rendering/gl_compatibility/direct_to_screen.web", true);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/wait_for_shaders", false);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/linear_blending", false);
+		GLOBAL_DEF_RST("rendering/gl_compatibility/remember_shaders", true);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/nvidia_disable_threaded_optimization", true);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/fallback_to_angle", true);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/fallback_to_native", true);
@@ -5140,7 +5141,8 @@ int Main::start() {
 	if (!gl_shader_warmup_path.is_empty()) {
 		// Native: compile the list in one go (the web build spreads it over frames, platform/web/web_main.cpp).
 		if (ShaderWarmupGLES3::start_from_file(gl_shader_warmup_path)) {
-			while (!ShaderWarmupGLES3::step(50.0)) {
+			// Here there is no game to draw between the programs: all of them.
+			while (!ShaderWarmupGLES3::step(50.0) || !ShaderWarmupGLES3::is_complete()) {
 			}
 		} else {
 			WARN_PRINT(vformat("No shader programs to compile in \"%s\".", gl_shader_warmup_path));

@@ -157,6 +157,11 @@ public:
 		float aerial_depth_exponent = 0.5;
 		float aerial_strength = 0.0;
 		float aerial_color[4] = { 1, 1, 1, 0 }; // rgb: the hue, luminance 1; a: how far the inscatter is mixed towards it.
+		// The overcast dome (Environment.atmosphere_overcast), times the intensity: its zenith radiance and the amount in a,
+		// and what the ground below the horizon sends back. radiance_overcast is what the radiance map was last drawn with.
+		float overcast[4] = {};
+		float overcast_ground[3] = {};
+		float radiance_overcast[4] = {};
 		bool affects_sky = true;
 
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override {}

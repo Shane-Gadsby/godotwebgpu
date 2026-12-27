@@ -8,6 +8,7 @@ scene file declares: only a recording of the run (--gl-shader-record) knows it.
 STATE_VARIANTS=1 in the environment adds a stage of materials that differ only in render state (texture filter, depth
 draw mode), which have their own Shader resources and the same GLSL (board task 857). Off by default: the benchmark's
 program list stays as it was.
+MENU_FRAMES=<n> waits n frames before the first stage, as a game that shows its menu first (board task 854).
 LATE_SHADER=1 adds a material whose shader is written by the script and whose mesh shows LATE_WAIT frames later (board
 task 853): its programs can be started from the frame the code is set.
 SSAO=1 switches ambient occlusion on, so that the last stage turns it off as it turns fog on (board task 954: the frame
@@ -330,6 +331,7 @@ const STEP := 8
 const STAGES := __STAGES__
 const TAIL := 40
 const STEADY := 300
+const MENU := __MENU__
 
 const LATE_SHADER := __LATE_SHADER__
 const LATE_WAIT := 12
@@ -359,13 +361,16 @@ func _process(_delta: float) -> void:
 		_times.append(now - _last)
 	_last = now
 	_hud(now)
-	var step_index := _frame / STEP
-	if _frame % STEP == 0 and step_index < STAGES.size():
+	var played := _frame - MENU
+	var step_index := played / STEP
+	if played == 0:
+		print("STAGES")
+	if played >= 0 and played % STEP == 0 and step_index < STAGES.size():
 		var s: Node = get_node_or_null(STAGES[step_index])
 		if s:
 			s.visible = true
 		_stage_frames[step_index] = _frame
-	elif _frame == STAGES.size() * STEP:
+	elif played == STAGES.size() * STEP:
 		# Not in any scene file: only a recording of the run knows these programs.
 		var env: Environment = $WorldEnvironment.environment
 		if SSAO_PIXELS:
@@ -376,13 +381,13 @@ func _process(_delta: float) -> void:
 			env.fog_density = 0.02
 			env.ssao_enabled = false
 		_stage_frames[STAGES.size()] = _frame
-	if SSAO_PIXELS and _frame == STAGES.size() * STEP - 6:
+	if SSAO_PIXELS and played == STAGES.size() * STEP - 6:
 		# Nothing moves from here on, so that two frames can be compared.
 		Engine.time_scale = 0.0
 		$Hud.visible = false
-	elif SSAO_PIXELS and _frame == STAGES.size() * STEP - 1:
+	elif SSAO_PIXELS and played == STAGES.size() * STEP - 1:
 		_capture_ssao_on()
-	if LATE_SHADER and _frame == STAGES.size() * STEP + 4:
+	if LATE_SHADER and played == STAGES.size() * STEP + 4:
 		var shader := Shader.new()
 		shader.code = "shader_type spatial;\\nuniform float late_shader_mark = 0.5;\\nvoid fragment() { ALBEDO = vec3(late_shader_mark, fract(UV.x * 7.0), 0.2); }"
 		var material := ShaderMaterial.new()
@@ -393,10 +398,10 @@ func _process(_delta: float) -> void:
 		_late.position = Vector3(0, 3, 2)
 		_late.visible = false
 		add_child(_late)
-	elif LATE_SHADER and _frame == STAGES.size() * STEP + 4 + LATE_WAIT:
+	elif LATE_SHADER and played == STAGES.size() * STEP + 4 + LATE_WAIT:
 		_late.visible = true
 	_frame += 1
-	if _frame > STAGES.size() * STEP + TAIL and not _reported and not (SSAO_PIXELS and not _compared):
+	if played > STAGES.size() * STEP + TAIL and not _reported and not (SSAO_PIXELS and not _compared):
 		_reported = true
 		_report()
 	elif _reported and _times.size() > 0:
@@ -481,6 +486,7 @@ func _report() -> void:
 		"times": _times, "stage_frames": _stage_frames, "stages": STAGES,
 	}))
 """
+    .replace("__MENU__", str(int(os.environ.get("MENU_FRAMES", "0"))))
     .replace("__SSAO_PIXELS__", "true" if SSAO == "pixels" else "false")
     .replace("__LATE_SHADER__", "true" if os.environ.get("LATE_SHADER") == "1" else "false")
     .replace("__STAGES__", "[" + ", ".join(f'"{s}"' for s in stages) + "]")

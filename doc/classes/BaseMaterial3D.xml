@@ -198,6 +198,9 @@
 		<member name="disable_specular_occlusion" type="bool" setter="set_flag" getter="get_flag" default="false">
 			If [code]true[/code], disables specular occlusion even if [member ProjectSettings.rendering/reflections/specular_occlusion/enabled] is [code]false[/code].
 		</member>
+		<member name="disable_wetness" type="bool" setter="set_flag" getter="get_flag" default="false">
+			If [code]true[/code], the weather's wetness (see [method RenderingServer.weather_set_parameter]) does not touch surfaces with this material: they are never darkened, made shinier or given puddles. For everything indoors, see [code skip-lint]WeatherExclusion3D[/code] instead. Same as [code]render_mode no_wetness;[/code] in a shader.
+		</member>
 		<member name="distance_fade_max_distance" type="float" setter="set_distance_fade_max_distance" getter="get_distance_fade_max_distance" default="10.0">
 			Distance at which the object appears fully opaque.
 			[b]Note:[/b] If [member distance_fade_max_distance] is less than [member distance_fade_min_distance], the behavior will be reversed. The object will start to fade away at [member distance_fade_max_distance] and will fully disappear once it reaches [member distance_fade_min_distance].
@@ -596,6 +599,7 @@
 		</constant>
 		<constant name="TRANSPARENCY_ALPHA_HASH" value="3" enum="Transparency">
 			The material will cut off all values below a spatially-deterministic threshold, the rest will remain opaque. This is faster to render than alpha blending, but slower than opaque rendering. This also supports casting shadows. Alpha hashing is suited for hair rendering.
+			With a temporal method on (TAA, FSR 2, FSR 3, DLSS), the threshold also changes every frame, so that the method averages the noise into the alpha. Without one the pattern stays still.
 		</constant>
 		<constant name="TRANSPARENCY_ALPHA_DEPTH_PRE_PASS" value="4" enum="Transparency">
 			The material will use the texture's alpha value for transparency, but will discard fragments with an alpha of less than 0.99 during the depth prepass and fragments with an alpha less than 0.1 during the shadow pass. This also supports casting shadows.
@@ -786,7 +790,10 @@
 		<constant name="FLAG_USE_FOV_OVERRIDE" value="24" enum="Flags">
 			Enables using [member fov_override].
 		</constant>
-		<constant name="FLAG_MAX" value="25" enum="Flags">
+		<constant name="FLAG_DISABLE_WETNESS" value="25" enum="Flags">
+			The weather's wetness does not touch the surface. See [member disable_wetness].
+		</constant>
+		<constant name="FLAG_MAX" value="26" enum="Flags">
 			Represents the size of the [enum Flags] enum.
 		</constant>
 		<constant name="DIFFUSE_BURLEY" value="0" enum="DiffuseMode">

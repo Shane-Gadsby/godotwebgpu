@@ -25,9 +25,15 @@
 		<member name="aperture_rotation" type="float" setter="set_aperture_rotation" getter="get_aperture_rotation" default="0.0">
 			Rotation of the aperture polygon in degrees, counterclockwise on screen. At [code]0.0[/code] a corner points right.
 		</member>
+		<member name="auto_exposure_compensation" type="float" setter="set_auto_exposure_compensation" getter="get_auto_exposure_compensation" default="0.0">
+			Exposure compensation in stops on top of [member auto_exposure_scale], in every metering mode: [code]1.0[/code] makes the auto-exposed picture twice as bright, [code]-1.0[/code] half as bright.
+		</member>
 		<member name="auto_exposure_enabled" type="bool" setter="set_auto_exposure_enabled" getter="is_auto_exposure_enabled" default="false">
 			If [code]true[/code], enables the tonemapping auto exposure mode of the scene renderer. If [code]true[/code], the renderer will automatically determine the exposure setting to adapt to the scene's illumination and the observed light.
 			[b]Note:[/b] Auto-exposure is supported in the Forward+ and Compatibility rendering methods, not Mobile. In the Compatibility rendering method, enabling it enables the post-processing pass, and it meters the whole frame: [member auto_exposure_metering_mode] is ignored. It also needs floating-point color buffers there, so it is not applied on devices without them (WebGL 2 without [code]EXT_color_buffer_float[/code]).
+		</member>
+		<member name="auto_exposure_metering_high_percentile" type="float" setter="set_auto_exposure_metering_high_percentile" getter="get_auto_exposure_metering_high_percentile" default="90.0">
+			The upper percentile of [constant METERING_MODE_HISTOGRAM]: the pixels brighter than it, such as lamps and the sun, do not count.
 		</member>
 		<member name="auto_exposure_metering_highlight_percentile" type="float" setter="set_auto_exposure_metering_highlight_percentile" getter="get_auto_exposure_metering_highlight_percentile" default="99.0">
 			The percentile of the frame exposed to the clipping point when [member auto_exposure_metering_mode] is [constant METERING_MODE_HIGHLIGHT_WEIGHTED]: [code]99.0[/code] lets the brightest 1% of the pixels (light sources, specular highlights) clip and keeps everything else below it. With the default [member auto_exposure_scale] of [code]0.4[/code], that percentile comes out at [code]1.0[/code] before tonemapping; [member auto_exposure_scale] still works as exposure compensation (doubling it is one stop brighter). The percentile is found in a histogram with 1/8 EV bins.
@@ -36,12 +42,16 @@
 			If [code]true[/code], the metering modes that average ([constant METERING_MODE_AVERAGE], [constant METERING_MODE_CENTER_WEIGHTED] and [constant METERING_MODE_SPOT]) take the log-average of the frame, [code]exp(mean(log(value + 0.0001)))[/code] with the mode's weights, instead of the arithmetic mean. This is the scene's "key" of Reinhard et al.'s photographic tone reproduction (2002), the statistic many games' auto exposure uses: a few very bright pixels, such as a lamp or the sun, raise it far less than they raise the mean, so a contrasty frame is exposed brighter and its mid-tones stay where they are. Large black areas lower it a lot; [member CameraAttributesPractical.auto_exposure_max_sensitivity] (or [member CameraAttributesPhysical.auto_exposure_max_exposure_value]) limits how far that brightens the frame. [constant METERING_MODE_HIGHLIGHT_WEIGHTED] meters a percentile, which is the same either way. When [code]false[/code] (the default), the meter takes the arithmetic mean, as a light meter integrates light.
 			[b]Note:[/b] Supported in the Forward+ (including WebGPU) and Compatibility rendering methods, like auto exposure itself.
 		</member>
+		<member name="auto_exposure_metering_low_percentile" type="float" setter="set_auto_exposure_metering_low_percentile" getter="get_auto_exposure_metering_low_percentile" default="10.0">
+			The lower percentile of [constant METERING_MODE_HISTOGRAM]: the pixels darker than it do not count.
+		</member>
 		<member name="auto_exposure_metering_mode" type="int" setter="set_auto_exposure_metering_mode" getter="get_auto_exposure_metering_mode" enum="CameraAttributes.MeteringMode" default="0">
 			Where and how auto exposure meters the frame. Every mode measures the brightest channel of each pixel, in linear scene light, and sets the exposure so the metered value comes out at [member auto_exposure_scale]; the modes differ in which pixels count and how much:
 			- [constant METERING_MODE_AVERAGE] (the default) is the frame's average, with every pixel weighted alike. [b]Note:[/b] Godot's original reduction left out the right and bottom edges of the frame (the right 20% of a 1080p frame, the bottom 27% of a 720p one), because each step rounded its size down. Average now meters the whole frame, so an auto-exposed scene made with an earlier version, whose edges are brighter or darker than the rest of the frame, is exposed differently, by up to about a third of a stop.
 			- [constant METERING_MODE_CENTER_WEIGHTED] gives 75% of the weight to a central circle half the frame height across, the rest to the remainder (Nikon's definition: 75% in a 12 mm circle on a 36x24 mm frame). For a subject in the middle of a frame with a bright sky or window around it.
 			- [constant METERING_MODE_SPOT] meters only a small circle, [member auto_exposure_metering_spot_size] percent of the frame, at [member auto_exposure_metering_spot_point].
 			- [constant METERING_MODE_HIGHLIGHT_WEIGHTED] protects the highlights: the [member auto_exposure_metering_highlight_percentile]-th percentile of the frame is exposed to [code]1.0[/code] (at the default [member auto_exposure_scale] of [code]0.4[/code]), so only the brightest few percent may clip, however dark the rest of the frame gets.
+			- [constant METERING_MODE_HISTOGRAM] takes the mean Rec. 709 luminance (not the brightest channel, unlike the other modes) of the pixels between two percentiles of the frame, and exposes it to 18% gray at the default [member auto_exposure_scale] of [code]0.4[/code]. A small bright lamp or a black corner does not move it. The sensitivity limits bound that mean. Forward+ only: the other rendering methods meter the whole frame. For Unreal Engine's defaults, set [member auto_exposure_compensation] to [code]1.0[/code], [member auto_exposure_speed_up] to [code]3.0[/code] and [member auto_exposure_speed_down] to [code]1.0[/code].
 			The adaptation over time, [member auto_exposure_speed], and the sensitivity limits apply to every mode alike. The weights are relative to the frame, so the same scene meters the same at any resolution.
 			[b]Note:[/b] The modes other than Average are only supported in the Forward+ rendering method (including WebGPU). The Compatibility rendering method meters them as Average.
 		</member>
@@ -55,7 +65,13 @@
 			The scale of the auto exposure effect. Affects the intensity of auto exposure.
 		</member>
 		<member name="auto_exposure_speed" type="float" setter="set_auto_exposure_speed" getter="get_auto_exposure_speed" default="0.5">
-			The speed of the auto exposure effect. Affects the time needed for the camera to perform auto exposure.
+			The speed of the auto exposure effect. Affects the time needed for the camera to perform auto exposure: each second it closes this share of the difference to the metered value, with a time constant of [code]1 / speed[/code]. [member auto_exposure_speed_up] and [member auto_exposure_speed_down] replace it in their direction with a rate in stops per second.
+		</member>
+		<member name="auto_exposure_speed_down" type="float" setter="set_auto_exposure_speed_down" getter="get_auto_exposure_speed_down" default="0.0">
+			How fast auto exposure adapts to a darker scene (the picture brightening), in stops per second. [code]0.0[/code] (the default) uses [member auto_exposure_speed] instead. Unreal Engine's "Speed Down" is [code]1.0[/code].
+		</member>
+		<member name="auto_exposure_speed_up" type="float" setter="set_auto_exposure_speed_up" getter="get_auto_exposure_speed_up" default="0.0">
+			How fast auto exposure adapts to a brighter scene (the picture darkening), in stops per second. [code]0.0[/code] (the default) uses [member auto_exposure_speed] instead. Unreal Engine's "Speed Up" is [code]3.0[/code].
 		</member>
 		<member name="cats_eye_enabled" type="bool" setter="set_cats_eye_enabled" getter="is_cats_eye_enabled" default="false">
 			If [code]true[/code], bokeh toward the frame's edges is clipped by the lens barrel into the "cat's eye" (lemon) shape fast lenses give wide open: the overlap of the aperture with the barrel's opening, elongated along the circle around the frame's center. With [CameraAttributesPhysical] it follows the lens: it is strongest at [member CameraAttributesPhysical.lens_max_aperture] and gone two stops down, the same optical vignetting [member vignetting_enabled] darkens the corners with. With [CameraAttributesPractical] it is drawn as a lens wide open.
@@ -330,6 +346,9 @@
 		</constant>
 		<constant name="METERING_MODE_HIGHLIGHT_WEIGHTED" value="3" enum="MeteringMode">
 			Exposes the [member auto_exposure_metering_highlight_percentile]-th percentile of the frame to the clipping point, so highlights keep their detail.
+		</constant>
+		<constant name="METERING_MODE_HISTOGRAM" value="4" enum="MeteringMode">
+			Exposes the mean brightness of the pixels between [member auto_exposure_metering_low_percentile] and [member auto_exposure_metering_high_percentile] of a histogram to 18% gray (with the default [member auto_exposure_scale]), ignoring the darkest and brightest, as Unreal Engine's auto exposure does.
 		</constant>
 	</constants>
 </class>

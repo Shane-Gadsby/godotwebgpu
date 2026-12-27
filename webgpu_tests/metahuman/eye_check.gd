@@ -72,6 +72,11 @@ func without_light_function(material: ShaderMaterial) -> ShaderMaterial:
 	plain.shader.code = code.substr(0, at)
 	return plain
 
+func solid(color: Color) -> ImageTexture:
+	var image := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+	image.fill(color)
+	return ImageTexture.create_from_image(image)
+
 # The largest difference over the white, well outside the iris and clear of the silhouette.
 func sclera_difference(a: Image, b: Image) -> float:
 	var worst := 0.0
@@ -135,13 +140,25 @@ func _run() -> void:
 	instance.mesh = eye.mesh
 	viewport.add_child(instance)
 
+	# The caustic alone: a plain iris with no dish, no detail normal and no highlight, so only it can tell the
+	# sides apart under a light from the right.
 	var sun := DirectionalLight3D.new()
+	sun.light_specular = 0.0
 	set_light(sun, Vector3(sin(deg_to_rad(60.0)), 0.0, cos(deg_to_rad(60.0))) * 0.3)
-	var lit := await render(material)
-	var away := ring(lit, 0.65, Vector2.LEFT)
-	var toward := ring(lit, 0.65, Vector2.RIGHT)
-	print("INFO iris lit from the right: away %.4f, toward %.4f, ratio %.2f" % [away, toward, away / toward])
-	check(away > toward * 1.15, "the caustic: the iris is brighter away from the light (%.2f)" % (away / toward))
+	var plain_iris := material.duplicate() as ShaderMaterial
+	plain_iris.set_shader_parameter("iris_color_map", solid(Color(0.5, 0.5, 0.5)))
+	plain_iris.set_shader_parameter("iris_normal_map", solid(Color(0.5, 0.5, 1.0)))
+	plain_iris.set_shader_parameter("iris_dish", 0.0)
+	var sides := []
+	for strength in [0.0, 1.0]:
+		plain_iris.set_shader_parameter("caustic_strength", strength)
+		var lit := await render(plain_iris)
+		var away := ring(lit, 0.5, Vector2.LEFT)
+		var toward := ring(lit, 0.5, Vector2.RIGHT)
+		print("INFO iris lit from the right, caustic %.0f: away %.4f, toward %.4f, ratio %.2f" % [strength, away, toward, away / toward])
+		sides.append(away / toward)
+	check(absf(sides[0] - 1.0) < 0.05, "with no caustic both sides of the iris are lit alike (%.2f)" % sides[0])
+	check(sides[1] > sides[0] * 1.2, "the caustic: the iris is brighter away from the light (%.2f)" % sides[1])
 
 	# The albedo at 0.86 of the iris's radius, with the limbal ring and without it: the texture's own shade cancels.
 	var ringed := await render(material, true)

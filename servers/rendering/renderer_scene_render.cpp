@@ -272,6 +272,10 @@ RendererEnvironmentStorage::TonemapParameters RendererSceneRender::environment_g
 	return environment_storage.environment_get_tonemap_parameters(p_env, p_limit_agx_white, p_output_max_value);
 }
 
+void RendererSceneRender::environment_set_tonemap_custom_grade(RID p_env, RSE::EnvironmentTonemapWorkingSpace p_working_space, float p_pre_saturation, float p_post_saturation, float p_blue_correction, bool p_reference_glow, bool p_red_modifier) {
+	environment_storage.environment_set_tonemap_custom_grade(p_env, p_working_space, p_pre_saturation, p_post_saturation, p_blue_correction, p_reference_glow, p_red_modifier);
+}
+
 void RendererSceneRender::environment_set_tonemap_custom(RID p_env, float p_slope, float p_toe, float p_shoulder, float p_black_clip, float p_white_clip) {
 	environment_storage.environment_set_tonemap_custom(p_env, p_slope, p_toe, p_shoulder, p_black_clip, p_white_clip);
 }
@@ -510,6 +514,10 @@ void RendererSceneRender::environment_set_atmosphere_look(RID p_env, bool p_affe
 
 void RendererSceneRender::environment_set_atmosphere_sun(RID p_env, float p_angular_size, float p_limb_darkening, float p_corona, float p_corona_size, float p_shafts) {
 	environment_storage.environment_set_atmosphere_sun(p_env, p_angular_size, p_limb_darkening, p_corona, p_corona_size, p_shafts);
+}
+
+void RendererSceneRender::environment_set_atmosphere_overcast(RID p_env, float p_overcast, float p_brightness) {
+	environment_storage.environment_set_atmosphere_overcast(p_env, p_overcast, p_brightness);
 }
 
 void RendererSceneRender::environment_set_atmosphere_night(RID p_env, bool p_moon_enabled, float p_moon_disc_intensity, float p_stars_intensity, float p_milky_way_intensity, const Basis &p_stars_rotation) {

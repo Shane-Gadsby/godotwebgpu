@@ -14,6 +14,8 @@ layout(std140) uniform TonemapData { //ubo:0
 	int pad5;
 	int pad6;
 	vec4 tonemap_custom[3]; // The Custom tonemapper's curve (tonemap_custom_inc.glsl), with TONEMAPPER_CUSTOM.
+	vec4 tonemap_custom_grade; // Its ACEScg grade: saturation before and after, blue correction, unused.
+	vec4 tonemap_custom_sweeteners; // ACEScg working space, reference glow, red modifier (0 or 1).
 };
 
 // A von Kries adaptation in Bradford cone space. The CPU computes the three cone gains
@@ -207,6 +209,9 @@ vec3 apply_tonemapping(vec3 color) { // inputs are LINEAR
 	} else if (tonemapper == TONEMAPPER_ACES) {
 		return tonemap_aces(color);
 	} else if (tonemapper == TONEMAPPER_CUSTOM) {
+		if (tonemap_custom_sweeteners.x > 0.5) {
+			return tonemap_custom_acescg_curve(color, tonemap_custom[0], tonemap_custom[1], tonemap_custom[2], tonemap_custom_grade, tonemap_custom_sweeteners);
+		}
 		return tonemap_custom_curve(color, tonemap_custom[0], tonemap_custom[1], tonemap_custom[2]);
 	} else { // TONEMAPPER_AGX
 		return tonemap_agx(color);

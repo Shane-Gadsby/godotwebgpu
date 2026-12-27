@@ -96,6 +96,8 @@ public:
 	LocalVector<int> directional_shadows;
 	LocalVector<int> clipmap_shadows; // Passes of the shadow clipmap (RenderShadowData::clipmap_level >= 0).
 	LocalVector<int> contact_shadows;
+	// Omni, spot and area light instances given a contact shadow layer, after the directional lights' layers.
+	LocalVector<RID> positional_contact_shadows;
 
 	/* GI info */
 	const RendererSceneRender::RenderSDFGIData *render_sdfgi_regions = nullptr;
