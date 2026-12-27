@@ -5,7 +5,8 @@
 // (read through the structure's own copy of the positions and indices, by device address), the material's albedo colour
 // times its albedo texture (its average, or where the pass asks for detail, the texture itself at the hit's UV, read from
 // a small copy at a mip the ray's footprint picks), its roughness, metallic and specular, and its emission. Light: the
-// environment's ambient light (the sky's radiance at its roughest level when the ambient light comes from the sky), up to
+// environment's ambient light (the sky's radiance at its roughest level when the ambient light comes from the sky) as far
+// as it reaches the surface, which one ray of the hit's own decides (a wall in a room has no sky over it), up to
 // four directional lights and a few omni and spot lights (the nearest and brightest around the camera, chosen each frame),
 // each with a shadow ray where the pass's quality asks for one (RT_HIT_SHADOWS_*), and where the pass asks for specular,
 // each light's GGX highlight and the environment's reflection (the sky at the material's roughness, as the scene shader's
@@ -87,6 +88,7 @@ struct RTHitPositional {
 #define RT_HIT_ENABLED 1u
 #define RT_HIT_SPECULAR 2u // The lights' highlights and the environment's reflection.
 #define RT_HIT_DETAIL 4u // The albedo texture at the hit's UV instead of its average.
+#define RT_HIT_SKY_OCCLUSION 8u // The ambient light and the environment's reflection only where a ray from the hit leaves the scene.
 
 layout(set = 1, binding = 2, std140) uniform RTHitLighting {
 	vec4 ambient_color; // rgb: the environment's ambient light colour times its energy, a: how much the sky replaces it (0: no sky).
@@ -306,8 +308,10 @@ float rt_hit_omni_attenuation(float p_distance, float p_inv_range, float p_decay
 // it for a camera there. p_entry is the hit table entry (the instance's shader binding table offset), p_barycentric the
 // hit's barycentric coordinates (of vertices 1 and 2), p_cone_width the ray's footprint at the hit in metres (for the
 // texture's mip). r_shared_visibility carries each directional light's visibility from one hit of a pixel to the next
-// under RT_HIT_SHADOWS_SHARED: start it at vec4(-1.0), not traced yet.
-vec3 rt_hit_shade(uint p_entry, uint p_primitive, vec2 p_barycentric, mat4x3 p_object_to_world, vec3 p_hit_world, vec3 p_ray_direction, float p_bias, float p_cone_width, inout vec4 r_shared_visibility) {
+// under RT_HIT_SHADOWS_SHARED: start it at vec4(-1.0), not traced yet. p_sky_random (two numbers in [0, 1)),
+// p_sky_distance and p_sky_mask: the ray that says whether the environment's light reaches the hit, in the instances of
+// p_sky_mask and as far as the pass's own rays go.
+vec3 rt_hit_shade(uint p_entry, uint p_primitive, vec2 p_barycentric, mat4x3 p_object_to_world, vec3 p_hit_world, vec3 p_ray_direction, float p_bias, float p_cone_width, vec2 p_sky_random, float p_sky_distance, uint p_sky_mask, inout vec4 r_shared_visibility) {
 	RTHitEntry entry = rt_hit_table.data[p_entry];
 	if (entry.geometry.x == 0u && entry.geometry.y == 0u) {
 		return vec3(0.0);
@@ -351,8 +355,23 @@ vec3 rt_hit_shade(uint p_entry, uint p_primitive, vec2 p_barycentric, mat4x3 p_o
 		specular_light = rt_hit_reflection(ref_vec, roughness, horizon) * (f0 * env.x + f90 * env.y);
 	}
 
-	vec3 light = rt_hit_ambient(n);
 	vec3 origin = p_hit_world + n * p_bias;
+	// The environment lights the surface only where it can be seen from it. One cosine weighted ray around the normal: if
+	// it leaves the scene the environment in that direction lights the hit, else nothing does (light that bounced here off
+	// screen is not modelled). Over the pixels, samples and frames the denoiser blends, that is the share of the sky the
+	// surface sees. The reflection of the environment goes by the same ray.
+	vec3 light = vec3(0.0);
+	vec3 ambient_direction = n;
+	bool sky_reaches = true;
+	if ((options & RT_HIT_SKY_OCCLUSION) != 0u) {
+		ambient_direction = rt_basis(n) * rt_cosine_hemisphere(p_sky_random);
+		sky_reaches = rt_hit_unshadowed(origin, ambient_direction, p_sky_distance, p_sky_mask);
+	}
+	if (sky_reaches) {
+		light = rt_hit_ambient(ambient_direction);
+	} else {
+		specular_light = vec3(0.0);
+	}
 	uint shadows = rt_hit_lighting.counts.w;
 	for (uint i = 0u; i < min(rt_hit_lighting.counts.x, uint(RT_HIT_MAX_LIGHTS)); i++) {
 		vec3 l = rt_hit_lighting.lights[i].direction.xyz;

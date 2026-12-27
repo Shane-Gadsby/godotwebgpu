@@ -4,6 +4,9 @@ extends Node
 #
 # Native: args after --: <outdir> <variants,csv> <cams,csv>. Saves <variant>_<cam>.f32 (raw RGB float32, top row first,
 # the window's size) and the same picture as EXR.
+# Bench: args after --: <outdir> bench. Ray traced GI at High (the window's size, run it at 1920x1080 with --gpu-profile)
+# from the two room A cameras: prints BENCH {"gi_ms": the ray traced passes' GPU time, "frame_ms": the whole frame's}.
+# GODOT_RT_SKIP=skyocclusion in the environment gives the arm without the off screen hits' sky rays.
 # Web: the variants come from the page's query (?variants=a,b&cams=c,d), and each picture is downloaded from the page as
 # <variant>_<cam>.f32 (at half size) with window.lightingTruthDone set at the end.
 
@@ -234,6 +237,34 @@ func query(p_name: String, p_default: String) -> String:
 	var value: Variant = JavaScriptBridge.eval("new URLSearchParams(location.search).get('%s')" % p_name)
 	return p_default if value == null or str(value).is_empty() else str(value)
 
+func bench(cams: Dictionary) -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var viewport := root.get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(viewport, true)
+	var rd := RenderingServer.get_rendering_device()
+	variant("rtgi_high")
+	var pass_ms := 0.0
+	var frame_ms := 0.0
+	var frames := 0
+	for cn: String in ["a_patch", "a_away"]:
+		cam.look_at_from_position(v3(cams[cn].eye), v3(cams[cn].at), Vector3.UP)
+		await settle(120)
+		for i in 300:
+			await RenderingServer.frame_post_draw
+			var found := 0.0
+			for k in rd.get_captured_timestamps_count() - 1:
+				if rd.get_captured_timestamp_name(k).begins_with("Ray Traced"):
+					found += (rd.get_captured_timestamp_gpu_time(k + 1) - rd.get_captured_timestamp_gpu_time(k)) / 1000000.0
+			if found > 0.0:
+				pass_ms += found
+				frame_ms += RenderingServer.viewport_get_measured_render_time_gpu(viewport)
+				frames += 1
+	if frames == 0:
+		print("FAILED no ray traced pass was timed (run with --gpu-profile on a ray tracing GPU)")
+	else:
+		print("BENCH ", JSON.stringify({"gi_ms": pass_ms / frames, "frame_ms": frame_ms / frames, "frames": frames, "size": [root.size.x, root.size.y]}))
+	get_tree().quit()
+
 func run() -> void:
 	root = get_tree().root
 	var web := OS.has_feature("web")
@@ -257,6 +288,9 @@ func run() -> void:
 	var cams := {}
 	for c: Dictionary in S.cams:
 		cams[c.name] = c
+	if variants == "bench":
+		await bench(cams)
+		return
 	for vn in variants.split(","):
 		if vn.begins_with("rt") and not RenderingServer.is_raytracing_supported():
 			print("SKIP ", vn, " no hardware ray tracing")

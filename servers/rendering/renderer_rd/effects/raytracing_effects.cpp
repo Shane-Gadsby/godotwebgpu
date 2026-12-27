@@ -269,7 +269,8 @@ void RaytracingEffects::set_hit_shading(const HitShading &p_hit_shading) {
 	}
 	ubo.misc[0] = hit_shading.emission_scale;
 	// GODOT_RT_SKIP=specular and hitdetail leave off screen hits without highlights and reflections, or with their
-	// textures' average colour, as before: the controls for the tests, read every frame like offscreen.
+	// textures' average colour, and skyocclusion with the environment's light as if nothing stood over them, as before:
+	// the controls for the tests, read every frame like offscreen.
 	const Vector<String> skips = OS::get_singleton()->get_environment("GODOT_RT_SKIP").split(",");
 	if (skips.has("specular")) {
 		hit_shading.specular = false;
@@ -282,8 +283,8 @@ void RaytracingEffects::set_hit_shading(const HitShading &p_hit_shading) {
 	ubo.reflection[2] = hit_shading.reflection_color.b;
 	ubo.reflection[3] = float(hit_shading.reflection == HitShading::REFLECTION_SKY && hit_shading.sky.is_null() ? HitShading::REFLECTION_NONE : hit_shading.reflection);
 	ubo.counts[0] = MIN(hit_shading.light_count, HitShading::MAX_LIGHTS);
-	// RT_HIT_ENABLED, RT_HIT_SPECULAR and RT_HIT_DETAIL in rt_hit_inc.glsl.
-	ubo.counts[1] = hit_shading.enabled ? (1u | (hit_shading.specular ? 2u : 0u) | (hit_shading.detail ? 4u : 0u)) : 0u;
+	// RT_HIT_ENABLED, RT_HIT_SPECULAR, RT_HIT_DETAIL and RT_HIT_SKY_OCCLUSION in rt_hit_inc.glsl.
+	ubo.counts[1] = hit_shading.enabled ? (1u | (hit_shading.specular ? 2u : 0u) | (hit_shading.detail ? 4u : 0u) | (skips.has("skyocclusion") ? 0u : 8u)) : 0u;
 	ubo.counts[2] = MIN(hit_shading.positional_count, HitShading::MAX_POSITIONAL);
 	ubo.counts[3] = hit_shading.shadows;
 	for (uint32_t i = 0; i < ubo.counts[0]; i++) {
