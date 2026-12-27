@@ -269,7 +269,6 @@ uniform float uv_per_meter = 27.5;
 // How much the iris normal leans to the pupil at the iris's edge.
 uniform float iris_dish : hint_range(0.0, 1.0) = 0.25;
 uniform float caustic_strength : hint_range(0.0, 2.0) = 1.0;
-uniform float caustic_concavity : hint_range(0.0, 1.0) = 0.15;
 // The openness (COLOR.r) from which reflections fade in, and at which they are whole.
 uniform float open_start : hint_range(0.0, 1.0) = 0.1;
 uniform float open_end : hint_range(0.0, 1.0) = 0.65;
@@ -277,7 +276,6 @@ uniform float occluded_cornea : hint_range(0.0, 1.0) = 0.15;
 
 varying vec3 v_cornea_normal;
 varying vec3 v_iris_normal;
-varying vec3 v_caustic_normal;
 // How far the direct light is the iris's, and the openness.
 varying vec2 v_eye;
 
@@ -326,9 +324,6 @@ void fragment() {
 	vec2 detail = iris_normal.xy * 2.0 - 1.0;
 	detail -= vec2(d.x, -d.y) / iris_uv_radius * iris_dish;
 	v_iris_normal = normalize(axis + along_u * detail.x + along_v * detail.y);
-	// Unreal's caustic normal: toward the back of the cornea, more so toward the limbus.
-	float distance_in = pow(clamp(r, 0.0, 1.0) * caustic_concavity, 0.35);
-	v_caustic_normal = normalize(mix(axis, -NORMAL, iris_lit * distance_in));
 }
 
 void light() {
@@ -336,8 +331,8 @@ void light() {
 	float n_dot_v = max(dot(NORMAL, VIEW), 1e-4);
 	float coat = mix(occluded_cornea, 1.0, v_eye.y);
 	float iris_n_l = max(dot(v_iris_normal, LIGHT), 0.0);
-	float power = mix(12.0, 1.0, iris_n_l);
-	float caustic = mix(1.0, 0.8 + 0.2 * (power + 1.0) * pow(max(dot(v_caustic_normal, LIGHT), 0.0), power), caustic_strength);
+	// The caustic goes here (1139).
+	float caustic = 1.0;
 	float coat_alpha = mix(0.001, 0.1, cornea_roughness);
 	if (LIGHT_IS_AREA) {
 		// The cornea mirrors the light as a disc of its solid angle: light() is not given its corners.
