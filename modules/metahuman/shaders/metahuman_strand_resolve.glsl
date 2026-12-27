@@ -185,7 +185,8 @@ void main() {
 		return;
 	}
 	uint pixel = uint(pix.y * params.size.x + pix.x);
-	if (front.data[pixel] == 0u) {
+	// The front run walks half the strands: a pixel may hold others only, all in the first slice.
+	if (front.data[pixel] == 0u && layers.data[pixel * uint(SLICES * 2)] == 0u) {
 		return;
 	}
 	vec2 ndc = vec2((float(pix.x) + 0.5) / float(params.size.x) * 2.0 - 1.0, 1.0 - (float(pix.y) + 0.5) / float(params.size.y) * 2.0);

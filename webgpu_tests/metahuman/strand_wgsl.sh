@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every variant of the strand hair pass's two compute shaders compiles to SPIR-V and converts to WGSL.
+# Every variant of the strand hair pass's compute shaders compiles to SPIR-V and converts to WGSL.
 #
 #   ./strand_wgsl.sh [shader folder]
 #
@@ -14,7 +14,7 @@ OUT="$(mktemp -d)"
 trap 'rm -r "$OUT"' EXIT
 
 failures=0
-for variant in raster:MODE_FRONT raster:MODE_NEAR raster:MODE_FAR resolve:; do
+for variant in raster:MODE_FRONT raster:MODE_NEAR raster:MODE_FAR solid: resolve:; do
     name="${variant%:*}"
     define="${variant#*:}"
     source="$SHADERS/metahuman_strand_$name.glsl"

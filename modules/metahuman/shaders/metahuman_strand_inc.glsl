@@ -1,6 +1,8 @@
 // Shared by the strand raster and resolve shaders (MetaHumanStrandEffect, which fills these).
 
 #define SLICES 4
+// Near coverage that hides what is behind it: 1 - exp(-4.6) is 99%, in steps of 1 / 4096 of a pixel.
+#define SOLID_COVERAGE 18842u
 
 // One head's hair on screen.
 struct Instance {

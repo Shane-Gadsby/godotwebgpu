@@ -37,6 +37,7 @@
 #ifdef RD_ENABLED
 #include "shaders/metahuman_strand_raster.glsl.gen.h"
 #include "shaders/metahuman_strand_resolve.glsl.gen.h"
+#include "shaders/metahuman_strand_solid.glsl.gen.h"
 
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
@@ -98,6 +99,12 @@ struct RasterPush {
 	float slices[4];
 };
 
+struct SolidPush {
+	uint32_t pixels;
+	uint32_t row;
+	uint32_t pad[2];
+};
+
 struct ResolvePush {
 	float world_from_clip[16];
 	float camera_position[4];
@@ -139,6 +146,10 @@ struct MetaHumanStrandGPU {
 	RID raster_pipelines[RASTER_MODE_MAX];
 	RID resolve_shader_rid;
 	RID resolve_pipeline;
+	MetahumanStrandSolidShaderRD solid_shader;
+	RID solid_version;
+	RID solid_shader_rid;
+	RID solid_pipeline;
 	RID nearest_sampler;
 	RID linear_sampler;
 
@@ -162,6 +173,7 @@ struct MetaHumanStrandGPU {
 	Size2i screen_size;
 	RID front;
 	RID layers;
+	RID solid; // A bit a pixel: the near slices hide what is behind.
 
 	MetaHumanStrandGPU() {
 		RenderingDevice *rd = RD::get_singleton();
@@ -185,6 +197,14 @@ struct MetaHumanStrandGPU {
 		if (resolve_shader_rid.is_valid()) {
 			resolve_pipeline = rd->compute_pipeline_create(resolve_shader_rid);
 		}
+		Vector<String> solid_modes;
+		solid_modes.push_back("");
+		solid_shader.initialize(solid_modes);
+		solid_version = solid_shader.version_create();
+		solid_shader_rid = solid_shader.version_get_shader(solid_version, 0);
+		if (solid_shader_rid.is_valid()) {
+			solid_pipeline = rd->compute_pipeline_create(solid_shader_rid);
+		}
 		RD::SamplerState state;
 		nearest_sampler = rd->sampler_create(state);
 		state.mag_filter = RD::SAMPLER_FILTER_LINEAR;
@@ -198,7 +218,7 @@ struct MetaHumanStrandGPU {
 	}
 
 	bool is_valid() const {
-		return raster_pipelines[RASTER_FRONT].is_valid() && raster_pipelines[RASTER_NEAR].is_valid() && raster_pipelines[RASTER_FAR].is_valid() && resolve_pipeline.is_valid();
+		return raster_pipelines[RASTER_FRONT].is_valid() && raster_pipelines[RASTER_NEAR].is_valid() && raster_pipelines[RASTER_FAR].is_valid() && solid_pipeline.is_valid() && resolve_pipeline.is_valid();
 	}
 
 	void _free(RID &r_rid) {
@@ -216,11 +236,13 @@ struct MetaHumanStrandGPU {
 		_free(lights);
 		_free(front);
 		_free(layers);
+		_free(solid);
 		_free(nearest_sampler);
 		_free(linear_sampler);
 		// The pipelines go with their shaders.
 		raster_shader.version_free(raster_version);
 		resolve_shader.version_free(resolve_version);
+		solid_shader.version_free(solid_version);
 	}
 
 	const Groom *find(const Ref<MetaHumanStrandData> &p_data) const {
@@ -316,9 +338,11 @@ struct MetaHumanStrandGPU {
 		}
 		_free(front);
 		_free(layers);
+		_free(solid);
 		screen_size = p_size;
 		front = RD::get_singleton()->storage_buffer_create(p_size.x * p_size.y * 4);
 		layers = RD::get_singleton()->storage_buffer_create(p_size.x * p_size.y * 4 * SLICES * 2);
+		solid = RD::get_singleton()->storage_buffer_create((p_size.x * p_size.y + 31) / 32 * 4);
 	}
 };
 
@@ -519,13 +543,34 @@ void MetaHumanStrandEffect::_render(int p_callback_type, const RenderData *p_ren
 	static const char *mode_names[RASTER_MODE_MAX] = { "MetaHuman strands: front", "MetaHuman strands: near", "MetaHuman strands: far" };
 	for (int mode = 0; mode < RASTER_MODE_MAX; mode++) {
 		rd->capture_timestamp(mode_names[mode]);
+		if (mode == RASTER_FAR) {
+			// Every word is written, so nothing to clear.
+			const LocalVector<RD::Uniform> solid_uniforms = { RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, gpu->layers), RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, gpu->solid) };
+			const SolidPush solid_push = { uint32_t(size.x * size.y), RASTER_ROW_GROUPS * 64, {} };
+			const uint32_t groups = Math::division_round_up(Math::division_round_up(solid_push.pixels, 32u), 64u);
+			const RD::ComputeListID solid_list = rd->compute_list_begin();
+			rd->compute_list_bind_compute_pipeline(solid_list, gpu->solid_pipeline);
+			rd->compute_list_bind_uniform_set(solid_list, UniformSetCacheRD::get_singleton()->get_cache_vec(gpu->solid_shader_rid, 0, solid_uniforms), 0);
+			rd->compute_list_set_push_constant(solid_list, &solid_push, sizeof(SolidPush));
+			rd->compute_list_dispatch(solid_list, MIN(groups, uint32_t(RASTER_ROW_GROUPS)), Math::division_round_up(groups, uint32_t(RASTER_ROW_GROUPS)), 1);
+			rd->compute_list_end();
+		}
+		LocalVector<RD::Uniform> uniforms;
+		for (const RD::Uniform &uniform : raster_uniforms) {
+			uniforms.push_back(uniform);
+		}
+		if (mode == RASTER_FAR) {
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, gpu->solid));
+		}
 		const RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, gpu->raster_pipelines[mode]);
-		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(gpu->raster_shaders[mode], 0, raster_uniforms), 0);
+		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(gpu->raster_shaders[mode], 0, uniforms), 0);
 		for (uint32_t i = 0; i < instances.size(); i++) {
 			push.instance = i;
 			// The far slices' run draws half the strands (see COVERAGE_WEIGHT in the shader).
-			push.count = mode == RASTER_FAR ? (counts[i] + 1) / 2 : counts[i];
+			// Fewer strands for the front depth and, fewer still, for the far slices: a prefix of the points is
+			// spread over the head, and the far run weighs its strands up.
+			push.count = mode == RASTER_NEAR ? counts[i] : Math::division_round_up(counts[i], mode == RASTER_FRONT ? 2u : 4u);
 			const uint32_t groups = Math::division_round_up(push.count, 64u);
 			rd->compute_list_set_push_constant(list, &push, sizeof(RasterPush));
 			rd->compute_list_dispatch(list, MIN(groups, uint32_t(RASTER_ROW_GROUPS)), Math::division_round_up(groups, uint32_t(RASTER_ROW_GROUPS)), 1);

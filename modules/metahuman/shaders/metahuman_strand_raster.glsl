@@ -7,9 +7,12 @@
 // Draws hair strands at their true width in compute. One thread takes one segment, walks the pixels it
 // crosses along its longer axis and adds the share of each pixel the strand covers to storage buffers
 // with atomics (WebGPU has no atomics on textures). Three runs:
-//   MODE_FRONT  the nearest hair depth of each pixel;
+//   MODE_FRONT  the nearest hair depth of each pixel, from every other strand;
 //   MODE_NEAR   coverage and the nearest segment in the two depth slices just behind it;
-//   MODE_FAR    the same for the two deeper slices, skipping what the near ones already made solid.
+//   MODE_FAR    the same for the two deeper slices, from every fourth strand, skipping what the near ones
+//               already made solid.
+// Close to the camera these runs are bound by their atomics, which the thinner runs cut without a visible
+// change (card 1121).
 
 #include "metahuman_strand_inc.glsl"
 
@@ -18,15 +21,14 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define MAX_STEPS 768
 // Coverage is fixed point with this many steps to a pixel.
 #define COVERAGE_ONE 4096.0
-// The far slices are seen through the near ones only, so their run walks every other strand (the caller
-// halves its points; the strands are sorted so that a prefix is spread over the head) at double weight.
+// The far slices are seen through the near ones only, so their run walks every fourth strand (the caller
+// quarters its points; the strands are sorted so that a prefix is spread over the head) at four times the
+// weight.
 #ifdef MODE_FAR
-#define COVERAGE_WEIGHT 2.0
+#define COVERAGE_WEIGHT 4.0
 #else
 #define COVERAGE_WEIGHT 1.0
 #endif
-// Near coverage that hides what is behind it: 1 - exp(-4.6) is 99%.
-#define SOLID_COVERAGE 18842u
 
 layout(set = 0, binding = 0, std430) restrict readonly buffer Points {
 	vec4 data[]; // Position, width.
@@ -40,7 +42,13 @@ layout(set = 0, binding = 2, std430) restrict readonly buffer Instances {
 	Instance data[];
 }
 instances;
-layout(set = 0, binding = 3, std430) restrict buffer Front {
+// Written by the front run alone. The other runs declare it read only, which lets the card cache it: that took a
+// sixth off the far run.
+layout(set = 0, binding = 3, std430) restrict
+#ifndef MODE_FRONT
+		readonly
+#endif
+		buffer Front {
 	uint data[];
 }
 front;
@@ -49,6 +57,13 @@ layout(set = 0, binding = 4, std430) restrict buffer Layers {
 }
 layers;
 layout(set = 0, binding = 5) uniform sampler2D scene_depth;
+#ifdef MODE_FAR
+// A bit a pixel whose near slices are solid (metahuman_strand_solid.glsl).
+layout(set = 0, binding = 6, std430) restrict readonly buffer Solid {
+	uint data[];
+}
+solid_bits;
+#endif
 
 layout(push_constant, std430) uniform Params {
 	uint instance;
@@ -70,11 +85,13 @@ uint hash(uint x) {
 	return x;
 }
 
-#ifndef MODE_FRONT
+#ifdef MODE_FAR
 bool solid(uint pixel) {
-	return layers.data[pixel * uint(SLICES * 2)] + layers.data[pixel * uint(SLICES * 2) + 2u] >= SOLID_COVERAGE;
+	return (solid_bits.data[pixel >> 5u] & (1u << (pixel & 31u))) != 0u;
 }
+#endif
 
+#ifndef MODE_FRONT
 // Whether the point at screen position s with nearness q can add anything to the slices of this run.
 bool may_contribute(vec2 s, float q, float slice_scale) {
 	ivec2 p = clamp(ivec2(floor(s)), ivec2(0), params.size - 1);
