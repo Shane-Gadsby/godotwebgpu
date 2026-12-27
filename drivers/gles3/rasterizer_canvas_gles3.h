@@ -76,6 +76,7 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 		TILED_TEXTURE_UNIT = 11, // Counted down from Config::renderer_texture_unit_end, as `texunit:-11` in canvas.glsl.
 		TILED_TEXTURE_WIDTH = 256, // Texels.
 		TILED_RENDERER_UNITS = 7, // What a tiled program samples of the renderer's: colour, both atlases, three maps and the lists.
+		BATCH_TEXTURE_SLOTS = 8, // `color_texture` and `color_texture_1` to `_7` in canvas.glsl (board task 916).
 	};
 
 	enum {
@@ -319,6 +320,7 @@ public:
 		uint32_t max_lights_per_render = 256;
 		uint32_t max_lights_per_item = 16;
 		uint32_t max_instances_per_buffer = 16384; // The most one instance buffer grows to (`item_buffer_size`).
+		uint32_t batch_texture_slots = 1; // Textures a rect batch may hold.
 	} data;
 
 	struct Batch {
@@ -360,6 +362,13 @@ public:
 		Size2 texpixel_size;
 
 		bool lights_disabled = false;
+
+		// Rects of more than one texture (board task 916): `texture_count` of them in `State::batch_textures` from
+		// `textures_start`, the first being `tex`, and each instance's slot in `State::batch_slots` from `slots_start`.
+		// 0 for a batch of `tex` alone.
+		uint32_t texture_count = 0;
+		uint32_t textures_start = 0;
+		uint32_t slots_start = 0;
 	};
 
 	struct InstanceBuffer {
@@ -386,6 +395,11 @@ public:
 		LocalVector<InstanceData> polygon_draw_data;
 		LocalVector<InstanceData> mesh_draw_data; // The same for mesh batches (not multimeshes or particles).
 		LocalVector<const Item::CommandPolygon *> polygon_commands; // One for each of `polygon_draw_data`.
+		// The batches of several textures (`Batch::texture_count`): their textures, the pixel size of each, and the slot of
+		// every instance.
+		LocalVector<RID> batch_textures;
+		LocalVector<Size2> batch_texpixel_sizes;
+		LocalVector<uint8_t> batch_slots;
 		LocalVector<float> polygon_run_vertices;
 		LocalVector<uint32_t> polygon_run_indices;
 		uint32_t current_data_buffer_index = 0;
@@ -523,6 +537,10 @@ public:
 	void _bind_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat);
 	void _prepare_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat, uint32_t &r_index, Size2 &r_texpixel_size);
 	void _resolve_canvas_texture(RID p_texture, Batch &r_batch);
+	bool _can_share_batch(RID p_texture, const Batch &p_batch, Size2 &r_texpixel_size);
+	int _join_batch_texture(Batch &r_batch, RID p_texture);
+	void _bind_batch_texture(uint32_t p_slot, RID p_texture, RSE::CanvasItemTextureFilter p_filter, RSE::CanvasItemTextureRepeat p_repeat);
+	void _draw_texture_runs(const Batch &p_batch, RenderingServerTypes::RenderInfo *r_render_info);
 	void _print_stats();
 	String last_stats;
 	uint32_t stats_printed = 0;
@@ -541,7 +559,7 @@ public:
 
 	void _render_items(RID p_to_render_target, int p_item_count, const Transform2D &p_canvas_transform_inverse, Light *p_lights, bool &r_sdf_used, bool p_to_backbuffer = false, RenderingServerTypes::RenderInfo *r_render_info = nullptr, bool p_backbuffer_has_mipmaps = false);
 	void _record_item_commands(const Item *p_item, RID p_render_target, const Transform2D &p_canvas_transform_inverse, Item *&current_clip, GLES3::CanvasShaderData::BlendMode p_blend_mode, Light *p_lights, uint32_t &r_index, bool &r_break_batch, bool &r_sdf_used, const Point2 &p_repeat_offset);
-	void _render_batch(Light *p_lights, uint32_t p_index, int p_polygon_data_f, int p_polygon_data_u, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
+	void _render_batch(Light *p_lights, uint32_t p_index, int p_polygon_data_f, int p_polygon_data_u, bool p_split_textures, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	bool _bind_material(GLES3::CanvasMaterialData *p_material_data, CanvasShaderGLES3::ShaderVariant p_variant, uint64_t p_specialization);
 	void _upload_instance_texture(uint32_t p_count);
 	void _upload_tiled_lights(const Light *p_lights, const Size2i &p_target_size);

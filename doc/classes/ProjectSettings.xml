@@ -3674,6 +3674,10 @@
 		<member name="rendering/gl_compatibility/item_buffer_size" type="int" setter="" getter="" default="16384">
 			The most draw instances (one for each rect, glyph or primitive) that one 2D instance buffer of the Compatibility renderer grows to, at 128 bytes each. The buffers start at 1,024 instances, grow with what a frame draws and shrink again after 600 frames of drawing less. All the canvases and viewports of a frame share them, and a frame that draws more than this uses several buffers, at the cost of an extra draw call where it moves to the next one. Decreasing this limit may help on bandwidth limited devices.
 		</member>
+		<member name="rendering/gl_compatibility/max_batch_textures" type="int" setter="" getter="" default="8">
+			The most textures the 2D rectangles of one draw call can use in the Compatibility renderer (sprites, [TextureRect]s, [ColorRect]s and font glyphs). Rectangles that differ only in their texture are then drawn together, which costs less CPU and more work per pixel. [code]1[/code] ends a draw call at every change of texture.
+			Only rectangles without a material and without a normal, specular or emission map share a draw call this way, under the Nearest and Linear texture filters (not the mipmap ones). MSDF and subpixel (LCD) text do not.
+		</member>
 		<member name="rendering/gl_compatibility/nvidia_disable_threaded_optimization" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], disables the threaded optimization feature from the NVIDIA drivers, which are known to cause stuttering in most OpenGL applications.
 			[b]Note:[/b] This setting only works on Windows, as threaded optimization is disabled by default on other platforms.

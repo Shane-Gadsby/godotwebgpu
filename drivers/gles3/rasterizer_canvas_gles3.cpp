@@ -1052,11 +1052,20 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 
 		// A program that is still compiling: a finished one for the same vertex format and no more features stands in.
 		const ShaderGLES3::Fallback fallback = {
-			CanvasShaderGLES3::USE_NINEPATCH | CanvasShaderGLES3::USE_PRIMITIVE | CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_INSTANCING | CanvasShaderGLES3::USE_RGBA_SHADOWS | CanvasShaderGLES3::USE_INSTANCE_TEXTURE | CanvasShaderGLES3::USE_LINEAR_COLORS | CanvasShaderGLES3::USE_GI_CAPTURE,
+			CanvasShaderGLES3::USE_NINEPATCH | CanvasShaderGLES3::USE_PRIMITIVE | CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_INSTANCING | CanvasShaderGLES3::USE_RGBA_SHADOWS | CanvasShaderGLES3::USE_INSTANCE_TEXTURE | CanvasShaderGLES3::USE_LINEAR_COLORS | CanvasShaderGLES3::USE_GI_CAPTURE | CanvasShaderGLES3::USE_MULTI_TEXTURE,
 			CanvasShaderGLES3::USE_AMBIENT_OCCLUSION | CanvasShaderGLES3::USE_CONTACT_SHADOWS | CanvasShaderGLES3::USE_TILED_LIGHTS | CanvasShaderGLES3::USE_GI,
 			CanvasShaderGLES3::DISABLE_LIGHTING,
 		};
+		const uint64_t wanted_specialization = specialization;
 		bool success = material_storage->shaders.canvas_shader.version_bind_or_hold(shader_version, variant, specialization, &fallback);
+		// The program for several textures is not there yet (or never will be): the batch is drawn with the one for a single
+		// texture, a draw for each run of instances of one texture.
+		bool split_textures = false;
+		if (!success && (wanted_specialization & CanvasShaderGLES3::USE_MULTI_TEXTURE)) {
+			specialization = wanted_specialization & ~uint64_t(CanvasShaderGLES3::USE_MULTI_TEXTURE);
+			success = material_storage->shaders.canvas_shader.version_bind_or_hold(shader_version, variant, specialization, &fallback);
+			split_textures = true;
+		}
 		if (!success) {
 			// Not one still compiling but one that will never link: from the next frame its items are drawn without the material,
 			// rather than not at all.
@@ -1168,13 +1177,17 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 			polygon_data_u = material_storage->shaders.canvas_shader.version_get_uniform(CanvasShaderGLES3::POLYGON_DATA_U, shader_version, variant, specialization);
 		}
 
+		if (specialization & CanvasShaderGLES3::USE_MULTI_TEXTURE) {
+			bound_material = nullptr; // Its textures' units are about to hold the batch's.
+		}
+
 		if (from_texture) {
 			glUniform1i(material_storage->shaders.canvas_shader.version_get_uniform(CanvasShaderGLES3::INSTANCE_DATA_START, shader_version, variant, specialization), state.canvas_instance_batches[i].start);
 			glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - 10);
 			glBindTexture(GL_TEXTURE_2D, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[i].instance_buffer_index].texture);
 		}
 
-		_render_batch(p_lights, i, polygon_data_f, polygon_data_u, r_render_info);
+		_render_batch(p_lights, i, polygon_data_f, polygon_data_u, split_textures, r_render_info);
 	}
 
 	glBindVertexArray(0); // A polygon batch leaves its own bound.
@@ -1184,6 +1197,9 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 	state.polygon_draw_data.clear();
 	state.mesh_draw_data.clear();
 	state.polygon_commands.clear();
+	state.batch_textures.clear();
+	state.batch_texpixel_sizes.clear();
+	state.batch_slots.clear();
 	state.last_item_index += index;
 }
 
@@ -1351,7 +1367,20 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 		switch (c->type) {
 			case Item::Command::TYPE_RECT: {
 				const Item::CommandRect *rect = static_cast<const Item::CommandRect *>(c);
-				if (rect->texture != state.canvas_instance_batches[state.current_batch_index].tex || state.canvas_instance_batches[state.current_batch_index].command_type != Item::Command::TYPE_RECT) {
+				// The default material's rects share a batch across textures (board task 916). Not MSDF or LCD text, whose
+				// shader reads the first one.
+				int slot = 0;
+				bool joined = false;
+				{
+					Batch &batch = state.canvas_instance_batches[state.current_batch_index];
+					if (rect->texture != batch.tex && batch.command_type == Item::Command::TYPE_RECT && batch.instance_count > 0 && !batch.material_data && !(rect->flags & (CANVAS_RECT_MSDF | CANVAS_RECT_LCD))) {
+						slot = _join_batch_texture(batch, rect->texture);
+						joined = slot >= 0;
+						slot = MAX(slot, 0);
+					}
+				}
+
+				if (!joined && (rect->texture != state.canvas_instance_batches[state.current_batch_index].tex || state.canvas_instance_batches[state.current_batch_index].command_type != Item::Command::TYPE_RECT)) {
 					_new_batch(r_batch_broken);
 					state.canvas_instance_batches[state.current_batch_index].tex = rect->texture;
 					state.canvas_instance_batches[state.current_batch_index].command_type = Item::Command::TYPE_RECT;
@@ -1361,7 +1390,17 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 					state.canvas_instance_batches[state.current_batch_index].texture_prepared = false; // The flags it set are gone.
 				}
 
-				_prepare_canvas_texture(rect->texture, state.canvas_instance_batches[state.current_batch_index].filter, state.canvas_instance_batches[state.current_batch_index].repeat, r_index, texpixel_size);
+				if (state.canvas_instance_batches[state.current_batch_index].texture_count > 0) {
+					texpixel_size = state.batch_texpixel_sizes[state.canvas_instance_batches[state.current_batch_index].textures_start + slot];
+					state.instance_data_array[r_index].color_texture_pixel_size[0] = texpixel_size.x;
+					state.instance_data_array[r_index].color_texture_pixel_size[1] = texpixel_size.y;
+					state.batch_slots.push_back(slot);
+				} else {
+					_prepare_canvas_texture(rect->texture, state.canvas_instance_batches[state.current_batch_index].filter, state.canvas_instance_batches[state.current_batch_index].repeat, r_index, texpixel_size);
+				}
+				if (!state.canvas_instance_batches[state.current_batch_index].material_data) {
+					state.instance_data_array[r_index].instance_uniforms_ofs = slot; // For `USE_MULTI_TEXTURE`.
+				}
 
 				Rect2 src_rect;
 				Rect2 dst_rect;
@@ -1798,6 +1837,8 @@ void RasterizerCanvasGLES3::_record_redraw_overlay(const Item *p_item, const Tra
 	batch.start = start;
 	batch.instance_buffer_index = instance_buffer_index;
 	batch.instance_count = 0;
+	batch.texture_count = 0; // As in `_new_batch()`.
+	batch.specialization &= ~uint64_t(CanvasShaderGLES3::USE_MULTI_TEXTURE);
 	r_batch_broken = false;
 
 	p_item->debug_redraw_time -= RSG::rasterizer->get_frame_delta_time();
@@ -1811,7 +1852,7 @@ _FORCE_INLINE_ static uint32_t _indices_to_primitives(RSE::PrimitiveType p_primi
 	return (p_indices - subtractor[p_primitive]) / divisor[p_primitive];
 }
 
-void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int p_polygon_data_f, int p_polygon_data_u, RenderingServerTypes::RenderInfo *r_render_info) {
+void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int p_polygon_data_f, int p_polygon_data_u, bool p_split_textures, RenderingServerTypes::RenderInfo *r_render_info) {
 	ERR_FAIL_NULL(state.canvas_instance_batches[state.current_batch_index].command);
 
 	// Used by Polygon and Mesh.
@@ -1822,6 +1863,14 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 		case Item::Command::TYPE_RECT:
 		case Item::Command::TYPE_NINEPATCH: {
 			glBindVertexArray(data.indexed_quad_array);
+			const Batch &batch = state.canvas_instance_batches[p_index];
+			if (batch.texture_count > 0 && p_split_textures) {
+				_draw_texture_runs(batch, r_render_info);
+				break;
+			}
+			for (uint32_t slot = 1; slot < batch.texture_count; slot++) {
+				_bind_batch_texture(slot, state.batch_textures[batch.textures_start + slot], batch.filter, batch.repeat);
+			}
 			if (!state.instance_data_from_texture) {
 				glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[state.canvas_instance_batches[p_index].instance_buffer_index].id);
 				uint32_t range_start = state.canvas_instance_batches[p_index].start * sizeof(InstanceData);
@@ -2302,7 +2351,8 @@ void RasterizerCanvasGLES3::_new_batch(bool &r_batch_broken) {
 	// Copy the properties of the current batch, we will manually update the things that changed.
 	Batch new_batch = state.canvas_instance_batches[state.current_batch_index];
 	new_batch.instance_count = 0;
-	new_batch.specialization &= ~uint64_t(CanvasShaderGLES3::USE_CONTACT_SHADOWS | CanvasShaderGLES3::USE_TILED_LIGHTS); // Its own items decide.
+	new_batch.texture_count = 0;
+	new_batch.specialization &= ~uint64_t(CanvasShaderGLES3::USE_CONTACT_SHADOWS | CanvasShaderGLES3::USE_TILED_LIGHTS | CanvasShaderGLES3::USE_MULTI_TEXTURE); // Its own items decide.
 	new_batch.start = state.canvas_instance_batches[state.current_batch_index].start + state.canvas_instance_batches[state.current_batch_index].instance_count;
 	new_batch.instance_buffer_index = state.current_instance_buffer_index;
 	state.current_batch_index++;
@@ -3344,6 +3394,107 @@ void RasterizerCanvasGLES3::_resolve_canvas_texture(RID p_texture, Batch &r_batc
 	r_batch.texpixel_size = Size2(1.0 / float(size_cache.x), 1.0 / float(size_cache.y));
 }
 
+// Whether `p_texture` can be one of the several textures of `p_batch`: what it puts in the batch is what every slot has
+// (no maps of its own, the same shininess and color space), and it is sampled as the batch is, without mipmaps.
+bool RasterizerCanvasGLES3::_can_share_batch(RID p_texture, const Batch &p_batch, Size2 &r_texpixel_size) {
+	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+
+	if (p_texture != RID()) {
+		GLES3::Texture *t = texture_storage->get_texture(p_texture);
+		GLES3::CanvasTexture *ct = t ? t->canvas_texture : texture_storage->get_canvas_texture(p_texture);
+		if (!t && !ct) {
+			return false;
+		}
+		if (ct && (ct->texture_filter != RSE::CANVAS_ITEM_TEXTURE_FILTER_DEFAULT || ct->texture_repeat != RSE::CANVAS_ITEM_TEXTURE_REPEAT_DEFAULT)) {
+			return false;
+		}
+	}
+
+	Batch resolved;
+	_resolve_canvas_texture(p_texture, resolved);
+	r_texpixel_size = resolved.texpixel_size;
+	const uint32_t maps = BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED | BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED;
+	return !(resolved.flags & maps) && resolved.flags == p_batch.flags && resolved.specular_shininess == p_batch.specular_shininess;
+}
+
+// The slot `p_texture` has in the current batch, which takes it on if it can; -1 if it cannot.
+int RasterizerCanvasGLES3::_join_batch_texture(Batch &r_batch, RID p_texture) {
+	if (data.batch_texture_slots < 2 || (r_batch.filter != RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST && r_batch.filter != RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR)) {
+		return -1;
+	}
+	for (uint32_t i = 0; i < r_batch.texture_count; i++) {
+		if (state.batch_textures[r_batch.textures_start + i] == p_texture) {
+			return i;
+		}
+	}
+	if (r_batch.texture_count >= data.batch_texture_slots) {
+		return -1;
+	}
+	Size2 first_size;
+	Size2 size;
+	if ((r_batch.texture_count == 0 && !_can_share_batch(r_batch.tex, r_batch, first_size)) || !_can_share_batch(p_texture, r_batch, size)) {
+		return -1;
+	}
+	if (r_batch.texture_count == 0) {
+		r_batch.textures_start = state.batch_textures.size();
+		r_batch.slots_start = state.batch_slots.size();
+		state.batch_textures.push_back(r_batch.tex);
+		state.batch_texpixel_sizes.push_back(first_size);
+		for (uint32_t i = 0; i < r_batch.instance_count; i++) {
+			state.batch_slots.push_back(0);
+		}
+		r_batch.texture_count = 1;
+		r_batch.specialization |= CanvasShaderGLES3::USE_MULTI_TEXTURE;
+	}
+	state.batch_textures.push_back(p_texture);
+	state.batch_texpixel_sizes.push_back(size);
+	return r_batch.texture_count++;
+}
+
+// Puts a batch's texture of slot 1 or above on the unit of the same number (`texunit` in canvas.glsl). Those units are a
+// material's, which `_render_items()` binds again after such a batch.
+void RasterizerCanvasGLES3::_bind_batch_texture(uint32_t p_slot, RID p_texture, RSE::CanvasItemTextureFilter p_filter, RSE::CanvasItemTextureRepeat p_repeat) {
+	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+	if (p_texture == RID()) {
+		p_texture = default_canvas_texture;
+	}
+	GLES3::Texture *t = texture_storage->get_texture(p_texture);
+	GLES3::CanvasTexture *ct = t ? t->canvas_texture : texture_storage->get_canvas_texture(p_texture);
+	ERR_FAIL_NULL(ct);
+	GLES3::Texture *texture = texture_storage->get_texture(ct->diffuse);
+	glActiveTexture(GL_TEXTURE0 + p_slot);
+	if (texture) {
+		texture->gl_bind(GL_TEXTURE_2D, p_filter, p_repeat);
+		if (texture->render_target) {
+			texture->render_target->used_in_frame = true;
+		}
+	} else {
+		glBindTexture(GL_TEXTURE_2D, texture_storage->get_texture(texture_storage->texture_gl_get_default(GLES3::DEFAULT_GL_TEXTURE_WHITE))->tex_id);
+	}
+}
+
+// A batch of several textures without its program: a draw for each run of instances of one texture, bound as the only one.
+void RasterizerCanvasGLES3::_draw_texture_runs(const Batch &p_batch, RenderingServerTypes::RenderInfo *r_render_info) {
+	glBindBuffer(GL_ARRAY_BUFFER, state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[p_batch.instance_buffer_index].id);
+	uint32_t first = 0;
+	while (first < p_batch.instance_count) {
+		const uint8_t slot = state.batch_slots[p_batch.slots_start + first];
+		uint32_t end = first + 1;
+		while (end < p_batch.instance_count && state.batch_slots[p_batch.slots_start + end] == slot) {
+			end++;
+		}
+		_bind_canvas_texture(state.batch_textures[p_batch.textures_start + slot], p_batch.filter, p_batch.repeat);
+		_set_instance_attribute_pointers((p_batch.start + first) * sizeof(InstanceData), false);
+		glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr, end - first);
+		if (r_render_info) {
+			r_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += end - first;
+			r_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += 2 * (end - first);
+			r_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
+		}
+		first = end;
+	}
+}
+
 // With `--verbose`, what a canvas cost to record, each time it changes and no more than 32 times in a run.
 void RasterizerCanvasGLES3::_print_stats() {
 	if (stats_printed >= 32 || state.stats.texture_resolves == 0) {
@@ -3678,6 +3829,10 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 
 	// Reserve 3 Uniform Buffers for instance data Frame N, N+1 and N+2
 	data.max_instances_per_buffer = uint32_t(GLOBAL_GET("rendering/gl_compatibility/item_buffer_size"));
+	// Textures to a batch (board task 916). A program samples up to 7 of the renderer's own besides (both light atlases,
+	// three default maps, the tiled light lists and GI), within the device's budget. Not with the instance texture prototype,
+	// whose draws say where they start by a uniform.
+	data.batch_texture_slots = state.instance_data_from_texture ? 1 : uint32_t(CLAMP(MIN(int(GLOBAL_GET("rendering/gl_compatibility/max_batch_textures")), GLES3::Config::get_singleton()->texture_sample_budget - TILED_RENDERER_UNITS), 1, int(BATCH_TEXTURE_SLOTS)));
 	state.instances_wanted = MIN_INSTANCES;
 	state.canvas_instance_data_buffers.resize(3);
 	state.canvas_instance_batches.reserve(200);
