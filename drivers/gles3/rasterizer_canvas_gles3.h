@@ -91,6 +91,9 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 		BATCH_FLAGS_EMISSION_SRGB = (1 << 13),
 	};
 
+	// The bits of a batch's flags which its texture decides.
+	static constexpr uint32_t REPLAY_TEXTURE_FLAGS = BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED | BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED | BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED | BATCH_FLAGS_TEXTURE_SRGB | BATCH_FLAGS_EMISSION_SRGB;
+
 	enum {
 		LIGHT_FLAGS_TEXTURE_MASK = 0xFFFF,
 		LIGHT_FLAGS_BLEND_SHIFT = 16,
@@ -380,6 +383,36 @@ public:
 	// DataBuffer contains our per-frame data. I.e. the resources that are updated each frame.
 	// There is one for each of the three frames that may be in flight, shared by every canvas and viewport of a frame, which
 	// write their instances one after the other.
+	// Replay of an unchanged canvas (task 917): what one `_render_items()` recorded is kept, in buffers of its own, when the
+	// next frame gathers the same items in the same state, and drawn again from there for as long as they stay the same.
+	struct ReplayTexture { // What a texture put into a batch and its instances.
+		RID texture;
+		uint32_t flags = 0;
+		uint32_t specular_shininess = 0;
+		float emission_energy = 1.0;
+		Size2 texpixel_size;
+		bool shared = false; // One of a batch of several (task 916).
+	};
+
+	struct ReplaySlot {
+		uint64_t signature = 0;
+		uint64_t frame = UINT64_MAX; // The last one that drew it.
+		bool captured = false;
+		bool never = false; // These items draw something that has to be recorded each time.
+		GLuint instance_buffer = 0;
+		GLuint run_array = 0; // The polygon runs, if there are any.
+		GLuint run_buffers[2] = {};
+		LocalVector<Batch> batches;
+		LocalVector<InstanceData> polygon_draw_data;
+		LocalVector<InstanceData> mesh_draw_data;
+		LocalVector<RID> batch_textures; // As `State`'s, for the batches of several textures.
+		LocalVector<Size2> batch_texpixel_sizes;
+		LocalVector<uint8_t> batch_slots;
+		LocalVector<ReplayTexture> textures;
+	};
+
+	HashMap<uint64_t, ReplaySlot> replay_slots; // By render target, first item and target of the call.
+
 	struct DataBuffer {
 		LocalVector<InstanceBuffer> instance_buffers; // More than one when a frame filled the first.
 		GLuint light_ubo = 0;
@@ -459,6 +492,12 @@ public:
 			uint32_t texture_resolves = 0; // canvas textures looked up to record commands
 			uint32_t material_binds = 0;
 			uint32_t map_binds = 0; // normal, specular and emission units bound
+			// Printed with GODOT_CANVAS_WORK_LOG=1.
+			uint32_t items = 0; // gathered for drawing
+			uint32_t recorded_items = 0; // whose commands were turned into batches (not replayed)
+			uint32_t batches = 0; // built
+			uint32_t upload_bytes = 0; // instance and polygon run data given to GL
+			uint32_t replayed = 0; // `_render_items()` calls that drew the batches of an earlier frame
 		} stats;
 
 		// Which of the three map units hold the default texture.
@@ -468,6 +507,11 @@ public:
 			DEFAULT_EMISSION_BOUND = 1 << 2,
 		};
 		uint32_t default_maps_bound = 0;
+
+		// Set while the draw loop of a replayed `_render_items()` runs, instead of the frame's own buffers.
+		GLuint replay_instance_buffer = 0;
+		GLuint polygon_run_array = 0; // The one to draw runs from.
+		ReplaySlot *replay_capture = nullptr; // The slot being recorded for.
 		// Prototype (task 945): rect and primitive batches read their instance data from a texture.
 		bool instance_data_from_texture = false;
 
@@ -537,10 +581,20 @@ public:
 	void _bind_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat);
 	void _prepare_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat, uint32_t &r_index, Size2 &r_texpixel_size);
 	void _resolve_canvas_texture(RID p_texture, Batch &r_batch);
+	bool _can_keep_sharing(RID p_texture) const;
 	bool _can_share_batch(RID p_texture, const Batch &p_batch, Size2 &r_texpixel_size);
 	int _join_batch_texture(Batch &r_batch, RID p_texture);
 	void _bind_batch_texture(uint32_t p_slot, RID p_texture, RSE::CanvasItemTextureFilter p_filter, RSE::CanvasItemTextureRepeat p_repeat);
 	void _draw_texture_runs(const Batch &p_batch, RenderingServerTypes::RenderInfo *r_render_info);
+	uint64_t _replay_signature(int p_item_count, const Transform2D &p_canvas_transform_inverse, bool p_to_backbuffer) const;
+	bool _replay_textures_current(const ReplaySlot &p_slot);
+	void _replay_release(ReplaySlot &p_slot);
+	void _replay_keep(ReplaySlot &p_slot, int p_item_count, uint32_t p_instance_count, uint32_t p_first_instance);
+	void _replay_free_unused(uint64_t p_frame);
+	_FORCE_INLINE_ GLuint _batch_instance_buffer(const Batch &p_batch) const {
+		return state.replay_instance_buffer != 0 ? state.replay_instance_buffer : state.canvas_instance_data_buffers[state.current_data_buffer_index].instance_buffers[p_batch.instance_buffer_index].id;
+	}
+	void _setup_polygon_run_array(GLuint &r_array, GLuint *r_buffers);
 	void _print_stats();
 	String last_stats;
 	uint32_t stats_printed = 0;

@@ -12,7 +12,7 @@ var shot := ""
 ## Where the 2D scene goes: this node, or in the "rect" modes a SubViewport attached to part of the window.
 var scene: Node = self
 
-## In window coordinates, which Compatibility measures from the bottom: the picture starts 10 px from the top.
+## In window coordinates, from the top left, as in every renderer.
 const RECT := Rect2(40, 30, 560, 320)
 
 
@@ -149,6 +149,9 @@ func _process(delta: float) -> void:
 			RenderingServer.viewport_set_update_mode(get_viewport().get_viewport_rid(), RenderingServer.VIEWPORT_UPDATE_DISABLED)
 		if mode == "lowproc":
 			OS.low_processor_usage_mode = true
+	# The window grows under an attached viewport, which must stay where it was put, counted from the top.
+	if frame == FRAMES and mode == "normalresizerect":
+		DisplayServer.window_set_size(DisplayServer.window_get_size() + Vector2i(0, 60))
 	if frame == FRAMES * 2:
 		if OS.has_feature("web"):
 			JavaScriptBridge.eval("window.presentState = 'ready'")

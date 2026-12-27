@@ -503,6 +503,10 @@ struct RenderTarget {
 
 	bool is_transparent = false;
 	bool direct_to_screen = false;
+	int window_height = 0; // Zero: not shown in a window, or not known.
+
+	// The GL row a screen rectangle starts at: GL counts up from the window's bottom, the rectangle is given from its top.
+	int get_screen_gl_y(int p_top, int p_height) const;
 
 	bool used_in_frame = false;
 	RSE::ViewportMSAA msaa = RSE::VIEWPORT_MSAA_DISABLED;
@@ -970,6 +974,7 @@ public:
 
 	virtual void render_target_set_position(RID p_render_target, int p_x, int p_y) override;
 	virtual Point2i render_target_get_position(RID p_render_target) const override;
+	virtual void render_target_set_window_height(RID p_render_target, int p_height) override;
 	virtual void render_target_set_size(RID p_render_target, int p_width, int p_height, uint32_t p_view_count) override;
 	virtual Size2i render_target_get_size(RID p_render_target) const override;
 	virtual void render_target_set_transparent(RID p_render_target, bool p_is_transparent) override;

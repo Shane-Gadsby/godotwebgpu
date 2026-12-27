@@ -10,7 +10,7 @@ rm -rf "$W"
 mkdir -p "$W/xdg/data" "$W/xdg/config" "$W/xdg/cache"
 cp -r "$HERE/project" "$W/project"
 export XDG_DATA_HOME="$W/xdg/data" XDG_CONFIG_HOME="$W/xdg/config" XDG_CACHE_HOME="$W/xdg/cache"
-for mode in normal2d direct2d normal3d direct3d normalrect directrect; do
+for mode in normal2d direct2d normal3d direct3d normalrect directrect normalresizerect; do
 	xvfb-run -a -s "-screen 0 1280x720x24" timeout 120 "$GODOT" --path "$W/project" --audio-driver Dummy \
 		--rendering-driver opengl3 --display-driver x11 -- "mode=$mode" "shot=$W/$mode.png" >"$W/$mode.log" 2>&1
 	[[ -f "$W/$mode.png" ]] || { echo "FAIL $mode: no screenshot, see $W/$mode.log"; exit 1; }

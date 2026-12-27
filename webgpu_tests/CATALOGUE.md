@@ -697,7 +697,8 @@ webgpu_tests/shadow_pass_cap/run.sh
 webgpu_tests/shadow_pass_cap/run.sh --web bin/godot.web.template_release.wasm32.nothreads.webgl.zip
 # Compatibility lights every shadowed light in the one base pass (task 845): 200 objects, 1 to 8 shadowed lamps and a sun,
 # one draw each, pictures against Forward+'s, and a material with too many textures keeping passes; the sun's shadow under
-# the orthogonal camera in Forward+, Forward Mobile and Compatibility (task 1032). After a change to the
+# the orthogonal camera in Forward+, Forward Mobile and Compatibility (task 1032). Vertex lit, the sun and its shadow are
+# summed before the encode: no pixel brighter with the shadow on, and Forward+'s picture (task 860). After a change to the
 # light passes, scene.glsl's shadow or light code, or a texture unit the scene renderer takes. Under a minute:
 webgpu_tests/base_pass_shadows/run.sh
 webgpu_tests/base_pass_shadows/run.sh --web bin/godot.web.template_release.wasm32.nothreads.webgl.zip
@@ -770,6 +771,7 @@ webgpu_tests/web_present/run.sh <webgl template zip> <work dir> [editor]
 
 # The same direct-to-screen pictures natively (task 941): a direct-to-screen viewport must be presented, and be the picture the
 # ordinary path draws (2D with a clip rect, SCREEN_UV and FRAGCOORD; 3D under it); Compatibility, hidden display (~1 min).
+# Also where a viewport attached to part of the window lands, from the top left, also after the window grows (task 977).
 webgpu_tests/web_present/native.sh <work dir> [editor]
 
 # A lost WebGL context in the WebGL 2 export (task 835): no alert, the game keeps running and can save, the page reloads once on
@@ -857,6 +859,14 @@ webgpu_tests/gl_hdr_2d/run.sh [editor] [work dir]
 # with a texture change at every command; native editor on a hidden display (~20 s). Run after a change to the canvas renderer's
 # command recording, light selection or batch binds:
 webgpu_tests/gl_canvas_cpu/run.sh [editor] [work dir]
+
+# The Compatibility renderer draws an unchanged canvas from the batches it recorded before (task 917): a HUD with polygons,
+# meshes, text, textures, materials, a SubViewport, lights and HtmlView is changed one thing at a time, and every picture,
+# the frame right after each change and a settled one, must match the run with GODOT_NO_CANVAS_REPLAY=1. Run after any change
+# to what rasterizer_canvas_gles3.cpp records from an item. GODOT_CANVAS_WORK_LOG=1 prints what each canvas recorded or replayed:
+webgpu_tests/gl_canvas_replay/run.sh [editor] [work dir]
+# The same on WebGL 2 (a web export in headed system Chrome on the card; PLAYWRIGHT_DIR, `pb lock gpu` first):
+WEB_TEMPLATE=<webgl web template zip> webgpu_tests/gl_canvas_replay/run.sh [editor] [work dir]
 
 # The memory of the Compatibility renderer's 2D instance data pool (task 903): under 2 MiB of buffers at start, six more canvases
 # and eight viewports add under 1 MiB, a frame that grows the pool draws the same picture, and it is given back after an idle.
