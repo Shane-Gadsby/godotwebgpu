@@ -153,7 +153,7 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/hair/strand_pass` | bool | `false` | Also draws the scalp hair strand by strand at its true width in a running Forward+ game (below) |
 | `metahuman/hair/eyebrows` | None, Strands | Strands | Eyebrow groom |
 | `metahuman/hair/eyelashes` | DNA Cards, Strands | Strands | The groom, or the DNA's cards |
-| `metahuman/hair/fuzz` | None, Strands | None | Fine facial hair groom: lit as the skin under it, so it shows mostly against the light |
+| `metahuman/hair/fuzz` | None, Strands | None | Fine facial hair groom: lit as the skin under it, so it shows mostly against the light. About 445,000 triangles a character, drawn up to 1.5 m (scaled by lens and picture height) |
 | `metahuman/hair/beard` | None, Strands | Strands | Beards, moustaches and grooms of other names |
 | `metahuman/hair/strand_fraction` | float 0.05-1 | `1.0` | Fraction of eyebrow, eyelash and fuzz strands kept |
 | `metahuman/hair/shell_voxel_size_mm` | float 1-10 | `3.0` | Voxel size of the hair shell |
@@ -228,6 +228,8 @@ for close-up cutscenes on a tight frame budget.
   masks) are still imported by the editor: leave `Maps/` files you do not use out of the export preset's filter.
 - The DNA's head and body meshes are authored LODs, so the importer turns Godot's automatic mesh LODs off for them
   (a per-mesh `generate/lods = Enable` in Advanced Import Settings turns them back on). Clothing keeps automatic LODs.
+- Peach fuzz (`metahuman/hair/fuzz`, off by default) added 0.85 ms of GPU time for one character at 1 m on a GTX 1080
+  (1920x1080, MSAA 2x, fov 40, native Vulkan).
 
 ## What does not work, and traps
 

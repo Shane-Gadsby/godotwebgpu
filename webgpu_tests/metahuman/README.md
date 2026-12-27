@@ -15,6 +15,9 @@ sanity (the eye meshes sit on their eye joints), that the face rig moves the jaw
 that bending the left elbow moves the body rig's corrective joints, and that the scalp hair simulator keeps idle hair
 on its groomed shape, moves it on a head turn and brings it to rest.
 
+`strand_shadow_check.gd` (always run) checks that brows, lashes and fuzz take shadows and that fuzz hardly changes the
+face, and that lit from behind at 0.35 m the fuzz shows past the cheek's outline (task 1120).
+
 `eye_check.gd` (always run, offscreen like `nan_check.gd`) renders one eyeball alone: lit from one side the iris is
 brighter on the other (the caustic), the limbal ring darkens its edge, the pupil refracts under the cornea at 30 degrees,
 and the eye's `light()` draws the white, and an area light's catch light, as the built-in lighting does. A hard
