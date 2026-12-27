@@ -55,6 +55,7 @@ fi
 if [[ -n "${MH_WRINKLE_MASKS:-}" ]]; then
     mkdir -p "$PROJECT/metahuman_wrinkle_masks"
     cp "$MH_WRINKLE_MASKS"/T_head_wm*.png "$PROJECT/metahuman_wrinkle_masks/"
+    cp "$MH_WRINKLE_MASKS"/T_Pores_*.png "$PROJECT/metahuman_wrinkle_masks/" 2>/dev/null || true
     # Read as files by the importer: no texture import of their own.
     touch "$PROJECT/metahuman_wrinkle_masks/.gdignore"
     rm -rf "$PROJECT/.godot/imported"
