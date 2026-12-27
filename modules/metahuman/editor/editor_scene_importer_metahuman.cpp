@@ -47,6 +47,7 @@
 #include "core/io/image.h"
 #include "core/io/json.h"
 #include "core/io/resource_loader.h"
+#include "core/math/triangle_mesh.h"
 #include "editor/file_system/editor_file_system.h"
 #include "scene/3d/importer_mesh_instance_3d.h"
 #include "scene/3d/skeleton_3d.h"
@@ -144,6 +145,8 @@ struct Context {
 
 	// Head LOD 0, which groom roots bind to.
 	MetaHumanSkinSurface head_surface;
+	// The LOD 0 head, in millimetres, for the rays that find what of an eyeball the lids leave open.
+	Ref<TriangleMesh> head_occluder;
 	// The groom eyelashes replace the DNA's eyelash cards.
 	bool groom_eyelashes = false;
 	// Head LOD 0 positions, for fitting the hair colliders.
@@ -291,12 +294,21 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 		code = MetaHumanShaders::WET;
 	} else if (p_kind == "teeth") {
 		code = MetaHumanShaders::TEETH;
+		if (!p_ctx.option("metahuman/materials/subsurface_scattering", true)) {
+			code = code.replace(MetaHumanShaders::TEETH_SSS_LINE, "");
+			file = p_kind + "_no_subsurface";
+		}
 	} else if (p_kind == "eyelashes") {
 		code = MetaHumanShaders::EYELASHES;
 	} else if (p_kind == "cloth") {
 		code = MetaHumanShaders::CLOTH;
 	} else if (p_kind == "hair_strands") {
 		code = MetaHumanShaders::HAIR_STRANDS;
+	} else if (p_kind == "hair_strands_lash") {
+		// Lashes receive shadows: a sun behind the head otherwise lights them through it, as white
+		// sparks along the lid. Brows and fuzz stay unshadowed, lying too close to the skin.
+		code = String(MetaHumanShaders::HAIR_STRANDS)
+					   .replace("specular_schlick_ggx, shadows_disabled;", "specular_schlick_ggx;");
 	} else if (p_kind == "hair_shell") {
 		code = MetaHumanShaders::HAIR_SHELL;
 	} else if (p_kind == "hair_strands_opaque") {
@@ -784,6 +796,80 @@ void _fit_skin_detail(Context &p_ctx, const Ref<Material> &p_material, const Arr
 	}
 }
 
+// The head occluder's units per metre: the ray test takes a triangle under a few millimetres for parallel
+// to every ray, so in metres the rays pass through the lids.
+constexpr float OCCLUDER_SCALE = 1000.0f;
+
+// How much of the surroundings each vertex sees past the head, in COLOR.r: the eye and tear line shaders
+// take their reflections down by it, or they mirror the whole sky through the lids and the socket. Rays
+// over the hemisphere of the vertex normal, those from above counting for more, as a lid hides the sky.
+// Baked at rest, so it turns with the eyeball; the gaze moves the lids' edge little across it.
+void _bake_openness(const Ref<TriangleMesh> &p_occluder, Array &r_arrays) {
+	const PackedVector3Array vertices = r_arrays[Mesh::ARRAY_VERTEX];
+	const PackedVector3Array normals = r_arrays[Mesh::ARRAY_NORMAL];
+	if (p_occluder.is_null() || normals.size() != vertices.size()) {
+		return;
+	}
+	constexpr int DIRECTIONS = 192;
+	Vector3 directions[DIRECTIONS];
+	for (int i = 0; i < DIRECTIONS; i++) {
+		// A Fibonacci sphere: even, and the same at every import.
+		const real_t y = 1.0 - 2.0 * (i + 0.5) / DIRECTIONS;
+		const real_t radius = Math::sqrt(1.0 - y * y);
+		const real_t angle = i * 2.399963229728653;
+		directions[i] = Vector3(Math::cos(angle) * radius, y, Math::sin(angle) * radius);
+	}
+	PackedColorArray colors;
+	colors.resize(vertices.size());
+	Color *out = colors.ptrw();
+	for (int v = 0; v < vertices.size(); v++) {
+		const Vector3 normal = normals[v].normalized();
+		const Vector3 start = (vertices[v] + normal * 0.0002) * OCCLUDER_SCALE;
+		real_t open = 0.0;
+		real_t total = 0.0;
+		for (const Vector3 &direction : directions) {
+			const real_t facing = direction.dot(normal);
+			if (facing <= 0.05) {
+				continue;
+			}
+			const real_t weight = facing * (1.0 + 1.5 * MAX(direction.y, (real_t)0.0));
+			total += weight;
+			Vector3 point, hit_normal;
+			if (!p_occluder->intersect_ray(start, direction, point, hit_normal)) {
+				open += weight;
+			}
+		}
+		const float openness = total > 0.0 ? open / total : 0.0;
+		out[v] = Color(openness, openness, openness);
+	}
+	r_arrays[Mesh::ARRAY_COLOR] = colors;
+}
+
+// The shade of the lips and cheeks on the teeth, gums and tongue, in COLOR.r: darker towards the mouth
+// corners, and away from where the teeth meet, under the lips. Teeth mask 002 has the depth into the
+// mouth; no shadow map resolves either at this size.
+void _bake_mouth_shade(Array &r_arrays) {
+	const PackedVector3Array vertices = r_arrays[Mesh::ARRAY_VERTEX];
+	if (vertices.is_empty()) {
+		return;
+	}
+	AABB bounds(vertices[0], Vector3());
+	for (const Vector3 &v : vertices) {
+		bounds.expand_to(v);
+	}
+	const Vector3 center = bounds.get_center();
+	PackedColorArray colors;
+	colors.resize(vertices.size());
+	Color *out = colors.ptrw();
+	for (int i = 0; i < vertices.size(); i++) {
+		const float under_lip = 1.0f - 0.45f * Math::smoothstep(0.004f, 0.012f, (float)Math::abs(vertices[i].y - center.y));
+		const float corner = 1.0f - 0.6f * Math::smoothstep(0.006f, 0.026f, (float)Math::abs(vertices[i].x - center.x));
+		const float shade = under_lip * corner;
+		out[i] = Color(shade, shade, shade);
+	}
+	r_arrays[Mesh::ARRAY_COLOR] = colors;
+}
+
 void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_role, const float *p_default_distances, int p_default_distance_count, int p_max_lods) {
 	const dna::BinaryStreamReader *r = p_dna.reader.get();
 	const HashMap<int, MeshInfo> infos = _mesh_infos(p_ctx, p_role);
@@ -820,10 +906,24 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 			}
 			if (dna_name == "head_lod0_mesh") {
 				p_ctx.head_surface.set_from_arrays(arrays);
+				const PackedVector3Array positions = arrays[Mesh::ARRAY_VERTEX];
+				const PackedInt32Array indices = arrays[Mesh::ARRAY_INDEX];
+				Vector<Vector3> faces;
+				faces.resize(indices.size());
+				for (int i = 0; i < indices.size(); i++) {
+					faces.write[i] = positions[indices[i]] * OCCLUDER_SCALE;
+				}
+				p_ctx.head_occluder.instantiate();
+				p_ctx.head_occluder->create(faces);
 				const PackedVector3Array head_vertices = arrays[Mesh::ARRAY_VERTEX];
 				for (const Vector3 &v : head_vertices) {
 					p_ctx.head_vertices.push_back(v);
 				}
+			}
+			if (info.material_type == "eye_ball" || info.material_type == "eye_edge") {
+				_bake_openness(p_ctx.head_occluder, arrays);
+			} else if (info.material_type == "teeth") {
+				_bake_mouth_shade(arrays);
 			}
 			const String material_id = info.material_id.is_empty() ? dna_name : info.material_id;
 			Ref<Material> material = _material(p_ctx, material_id, dna_name.trim_suffix("_mesh"));
@@ -996,7 +1096,8 @@ Ref<Material> _hair_material(Context &p_ctx, const GroomSource &p_source, bool p
 	Ref<ShaderMaterial> material;
 	material.instantiate();
 	material->set_name(String(p_source.material.get("display_name", p_source.path.get_file().get_basename())) + (p_shell ? "_Shell" : "_Strands"));
-	material->set_shader(_shader(p_ctx, p_shell ? "hair_shell" : "hair_strands"));
+	material->set_shader(_shader(p_ctx, p_shell ? "hair_shell" : p_source.kind == GROOM_EYELASHES ? "hair_strands_lash"
+																								  : "hair_strands"));
 	// Unreal's hair roughness drives a Marschner model; under Godot's GGX the same number gives a
 	// harsh, plastic highlight. Keep it from going below 0.5.
 	material->set_shader_parameter("roughness", MAX((float)hair_color.get("roughness", 0.4), p_shell ? 0.7f : 0.5f));

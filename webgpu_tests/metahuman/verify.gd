@@ -262,15 +262,38 @@ func _initialize() -> void:
 
 	# The eyes: a smooth cornea over a matte iris (clear coat), and the export's veins.
 	var eye := shader_material(skel, "eyeLeft_lod0")
-	check(eye != null and eye.shader.code.contains("CLEARCOAT = 1.0;"), "the eye has a cornea (clear coat)")
+	check(eye != null and eye.shader.code.contains("CLEARCOAT = mix("), "the eye has a cornea (clear coat)")
 	check(shader_param(skel, "eyeLeft_lod0", "veins_map") != null, "the eye has its veins map")
 
 	# The eye shell is the lids' shadow on the eyeball, not a second wet mirror.
 	var shell := shader_material(skel, "eyeshell_lod0")
 	check(shell != null and shell.shader.resource_path.ends_with("/eye_occlusion.gdshader"), "the eye shell is the lid shadow")
 
+	# Lashes are shadowed by the head, or a sun behind it lights them as white sparks on the lids.
+	var lashes := 0
+	for mesh: MeshInstance3D in skel.find_children("*eyelashes*", "MeshInstance3D", false, false):
+		var mat := mesh.get_active_material(0) as ShaderMaterial
+		if mat and mat.shader.code.contains("uniform float shadow_width_scale"):
+			lashes += 1
+			check(not render_modes(mat).has("shadows_disabled"), "%s receives shadows" % mesh.name)
+	check(lashes > 0, "found the groom lashes")
+
+	# What the lids and lips hide, baked in the vertex colors (tasks 1079, 1082). Exposed cornea and
+	# sclera are open, the back of the eyeball in its socket is not.
+	var open_eye := vertex_openness(skel, "eyeLeft_lod0")
+	check(open_eye.size() == 2 and open_eye[0] < 0.02 and open_eye[1] > 0.5, "the eyeball knows what the lids leave open (%s)" % [open_eye])
+	var open_edge := vertex_openness(skel, "eyeEdge_lod0")
+	check(open_edge.size() == 2 and open_edge[1] > 0.3 and open_edge[0] < 0.3, "the tear line knows what the lids leave open (%s)" % [open_edge])
+	var mouth := vertex_openness(skel, "teeth_lod0")
+	check(mouth.size() == 2 and mouth[0] < 0.4 and mouth[1] > 0.95, "the teeth are shaded towards the corners and under the lips (%s)" % [mouth])
+
 	# Teeth, gums and tongue are told apart by the first mouth mask.
 	check(shader_param(skel, "teeth_lod0", "mouth_mask_map") != null, "the mouth has its mask of teeth and tongue")
+	var teeth := shader_material(skel, "teeth_lod0")
+	check(teeth != null and render_modes(teeth).has("sss_world_radius") and teeth.shader.code.contains("SSS_STRENGTH ="), "teeth and gums scatter, at a radius in metres")
+	if teeth:
+		var radius := uniform_value(teeth, "subsurface_radius")
+		check(radius > 0.001 and radius < 0.003, "the mouth's scatter radius is about 2 mm (%.4f m)" % radius)
 
 	print("DONE failures=", failures)
 	quit(failures)
@@ -283,6 +306,21 @@ func _files(folder: String, suffix: String) -> Array:
 		if file.ends_with(suffix):
 			found.append(folder.path_join(file))
 	return found
+
+# The least and greatest COLOR.r of a mesh, or nothing when it has no vertex colors.
+func vertex_openness(skel: Skeleton3D, mesh_name: String) -> Array:
+	var mesh: MeshInstance3D = skel.find_child(mesh_name, false, false)
+	if not mesh:
+		return []
+	var arrays := mesh.mesh.surface_get_arrays(0)
+	if arrays[Mesh.ARRAY_COLOR] == null or arrays[Mesh.ARRAY_COLOR].is_empty():
+		return []
+	var low := 1.0
+	var high := 0.0
+	for color: Color in arrays[Mesh.ARRAY_COLOR]:
+		low = minf(low, color.r)
+		high = maxf(high, color.r)
+	return [low, high]
 
 func shader_param(skel: Skeleton3D, mesh_name: String, uniform: String) -> Variant:
 	var material := shader_material(skel, mesh_name)
