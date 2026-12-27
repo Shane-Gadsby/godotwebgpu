@@ -55,6 +55,9 @@ ParticlesStorage::ParticlesStorage() {
 	{
 		String global_defines;
 		global_defines += "#define GLOBAL_SHADER_UNIFORM_TEXTURE_WIDTH_SHIFT " + itos(GLES3::GlobalShaderUniforms::TEXTURE_WIDTH_SHIFT) + "\n";
+		if (!GLES3::Config::get_singleton()->float_texture_supported) {
+			global_defines += "#define SDF_PACKED\n"; // See sdf_inc.glsl.
+		}
 		material_storage->shaders.particles_process_shader.initialize(global_defines, 1);
 	}
 	{

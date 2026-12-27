@@ -165,7 +165,7 @@ out highp vec4 out_userdata5; //tfb:USERDATA5_USED
 out highp vec4 out_userdata6; //tfb:USERDATA6_USED
 #endif
 
-uniform sampler2D height_field_texture; //texunit:0
+uniform highp sampler2D height_field_texture; //texunit:0
 
 // The collision heightfield, linearly filtered. OpenGL ES cannot filter a depth texture, so it is done here there.
 float height_field(vec2 p_uv) {
@@ -389,10 +389,7 @@ vec3 safe_normalize(vec3 direction) {
 	return normalize(direction);
 }
 
-// Needed whenever 2D sdf texture is read from as it is packed in RGBA8.
-float vec4_to_float(vec4 p_vec) {
-	return dot(p_vec, vec4(1.0 / (255.0 * 255.0 * 255.0), 1.0 / (255.0 * 255.0), 1.0 / 255.0, 1.0)) * 2.0 - 1.0;
-}
+#include "sdf_inc.glsl"
 
 #GLOBALS
 
@@ -746,7 +743,7 @@ void main() {
 				vec2 sdf_pos2 = vec2(dot(vec4(pos2, 0, 1), to_sdf_x), dot(vec4(pos2, 0, 1), to_sdf_y));
 				float sdf_particle_size = distance(sdf_pos, sdf_pos2);
 
-				float d = vec4_to_float(texture(height_field_texture, uv_pos)) * SDF_MAX_LENGTH;
+				float d = sample_sdf(height_field_texture, uv_pos) * SDF_MAX_LENGTH;
 
 				d -= sdf_particle_size;
 
@@ -755,8 +752,8 @@ void main() {
 				if (d < 0.0) {
 					const float EPSILON = 0.001;
 					vec2 n = normalize(vec2(
-							vec4_to_float(texture(height_field_texture, uv_pos + vec2(EPSILON, 0.0))) - vec4_to_float(texture(height_field_texture, uv_pos - vec2(EPSILON, 0.0))),
-							vec4_to_float(texture(height_field_texture, uv_pos + vec2(0.0, EPSILON))) - vec4_to_float(texture(height_field_texture, uv_pos - vec2(0.0, EPSILON)))));
+							sample_sdf(height_field_texture, uv_pos + vec2(EPSILON, 0.0)) - sample_sdf(height_field_texture, uv_pos - vec2(EPSILON, 0.0)),
+							sample_sdf(height_field_texture, uv_pos + vec2(0.0, EPSILON)) - sample_sdf(height_field_texture, uv_pos - vec2(0.0, EPSILON))));
 
 					collided = true;
 					sdf_pos2 = sdf_pos + n * d;
