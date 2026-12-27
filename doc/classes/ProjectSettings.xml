@@ -3690,6 +3690,10 @@
 			If [code]true[/code], the Compatibility renderer draws the 3D scene in linear light and tonemaps it in a post-processing pass even when no post effect is on, so transparent and additive surfaces blend as they do in the Forward+ and Mobile renderers (a 50% opaque white surface over black comes out as [code]188[/code] of 255 instead of [code]127[/code]). Scenes with a post effect such as glow or adjustments already do this.
 			This costs one full-screen pass and a second color and depth buffer for every viewport drawing 3D, each frame, which matters most on phones and on WebGL 2. It does nothing on a device with no floating-point color buffers, nor to reflection probes, camera feed backgrounds and debug draw views.
 		</member>
+		<member name="rendering/gl_compatibility/max_batch_textures" type="int" setter="" getter="" default="8">
+			The most textures the 2D rectangles of one draw call can use in the Compatibility renderer (sprites, [TextureRect]s, [ColorRect]s and font glyphs). Rectangles that differ only in their texture are then drawn together, which costs less CPU and more work per pixel. [code]1[/code] ends a draw call at every change of texture.
+			Only rectangles without a material and without a normal, specular or emission map share a draw call this way, under the Nearest and Linear texture filters (not the mipmap ones). MSDF and subpixel (LCD) text do not.
+		</member>
 		<member name="rendering/gl_compatibility/nvidia_disable_threaded_optimization" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], disables the threaded optimization feature from the NVIDIA drivers, which are known to cause stuttering in most OpenGL applications.
 			[b]Note:[/b] This setting only works on Windows, as threaded optimization is disabled by default on other platforms.

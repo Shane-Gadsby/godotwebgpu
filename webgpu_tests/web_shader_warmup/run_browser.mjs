@@ -14,6 +14,8 @@
 //                           the remembered programs are built before the first stage)
 //   [--expect-parallel]     fail (exit 1) when a warm-up variant (on, on_extra) had only one program compiling at a time
 //                           in a browser that has KHR_parallel_shader_compile (board task 851); SKIP where it has not
+//   [--max-hold <ms>]       fail (exit 1) when a warm-up variant's longest hold of the main thread by one step is over <ms>
+//                           (board task 940; the holds vary from run to run, so give --runs 5 and judge the worst)
 //   [--count-gl]            count the WebGL calls that build programs (gl_counters.js); not for timing, it costs time
 //   [--expect-cheap-builds] implies --count-gl; fail (exit 1) when building a program asks more than the link status, sends
 //                           comments, keeps its shader objects, or builds the same pair of sources twice (board task 857;
@@ -54,6 +56,7 @@ if (BROWSER === 'chrome' && ANGLE === 'gl' && existsSync('/proc/driver/nvidia'))
 	process.env.__NV_PRIME_RENDER_OFFLOAD = '1';
 }
 const EXPECT_PARALLEL = args.includes('--expect-parallel');
+const MAX_HOLD = parseFloat(arg('max-hold', '0'));
 const EXPECT_CHEAP = args.includes('--expect-cheap-builds');
 const EXPECT_BOUND = args.includes('--expect-only-bound');
 const EXPECT_NO_WAIT = args.includes('--expect-no-wait');
@@ -359,7 +362,19 @@ if (EXPECT_PARALLEL) {
 	} else {
 		const low = warm.filter((o) => o.peak_in_flight <= 1);
 		console.log(`${low.length ? 'FAIL' : 'PASS'} parallel compile: at most ${warm.map((o) => o.peak_in_flight).join(', ')} programs at once`);
-		process.exitCode = low.length ? 1 : 0;
+		if (low.length) {
+			process.exitCode = 1;
+		}
+	}
+}
+if (MAX_HOLD > 0) {
+	for (const variant of VARIANTS.filter((v) => v.startsWith('on'))) {
+		const holds = all.filter((o) => o.variant === variant).map((o) => o.longest_hold_ms);
+		const bad = !holds.length || holds.some((h) => h === undefined || h > MAX_HOLD);
+		console.log(`${bad ? 'FAIL' : 'PASS'} longest hold (${variant}): ${holds.map((h) => `${h} ms`).join(', ') || 'none reported'} (limit ${MAX_HOLD} ms)`);
+		if (bad) {
+			process.exitCode = 1;
+		}
 	}
 }
 if (EXPECT_CHEAP) {

@@ -50,6 +50,9 @@ OUT=<scratch folder> webgpu_tests/web_renderer_modes/run.sh [--skip-export] [--o
 # KHR_parallel_shader_compile; needs the editor and the WebGL release template):
 OUT=<scratch> webgpu_tests/web_shader_warmup/run.sh
 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants on,on_extra --runs 1 --expect-parallel
+# No step of the warm-up holds the main thread for long (task 940). The holds vary from run to run, so the worst of five is
+# judged; needs the card and an idle machine:
+OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants on,on_extra --runs 5 --max-hold 300
 # What building a program costs in WebGL calls (task 857: one status query, no comments in the source, shader objects let
 # go, one program for materials that differ only in render state). Counts only, not for timing:
 STATE_VARIANTS=1 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off,on,on_extra --runs 1 --expect-cheap-builds
@@ -858,7 +861,8 @@ webgpu_tests/gl_polygon_runs/run.sh <webgl template zip> <work dir> [editor]
 # a vertex array bind, enable or divisor, and rects in shared batches draw the same pixels as rects each in a batch of its
 # own (nine-patches, primitives, meshes, multimesh, lights, clipping, more rects than one instance buffer); real-GPU Chrome,
 # hidden display, under the gpu lock (~1 min). Then native: the normal, specular and emission maps stay bound across materials
-# (task 945). Run after a change to the canvas renderer's batches, instance attributes or material and map binds:
+# (task 945). Rects of different textures share a batch of up to 8 (task 916), with the pictures of an export with
+# max_batch_textures=1. Run after a change to the canvas renderer's batches, instance attributes or material and map binds:
 webgpu_tests/gl_rect_batches/run.sh <webgl template zip> <work dir> [editor]
 
 # What a canvas item costs by its state in the Compatibility renderer (tasks 951, 952): a Polygon2D (a mesh command) costs at
