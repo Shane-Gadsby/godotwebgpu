@@ -217,7 +217,7 @@ reimport keeps its old `Skin`: copy it again.
 - **Pores and lips** need Unreal's pore mask and four pore maps, which the same script writes into the same folder.
   With them the head (not the body, whose UVs the masks do not fit) shows neutral pores on most of the face, vertical
   lines on the lips, horizontal creases on the upper lids and larger pores on the nose, as Unreal's Scalable Normals
-  material does, and the lips' roughness is multiplied by `lip_roughness_scale` (0.75) and their specular by
+  material does, and the lips' roughness is multiplied by `lip_roughness_scale` (1.0, as in Unreal; lower it for glossier lips) and their specular by
   `lip_specular_scale` (1.0), both on the head's `ShaderMaterial`. Without them one pore map covers head and body,
   lips included.
 - **Wrinkle maps** (creases and blood flow, face LOD 0) need Unreal's ten region masks, which no export carries. Run

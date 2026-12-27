@@ -189,7 +189,7 @@ uniform sampler2D pore_horizontal_map : filter_linear_mipmap_anisotropic, repeat
 uniform vec3 pore_tiling = vec3(2.0, 2.0, 3.0);
 uniform vec3 pore_strength = vec3(1.0, 1.0, 1.5);
 // What the lips multiply the map's roughness and specular by.
-uniform float lip_roughness_scale : hint_range(0.0, 2.0) = 0.75;
+uniform float lip_roughness_scale : hint_range(0.0, 2.0) = 1.0;
 uniform float lip_specular_scale : hint_range(0.0, 2.0) = 1.0;
 
 )";
