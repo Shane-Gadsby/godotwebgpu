@@ -144,6 +144,9 @@ struct Context {
 
 	Ref<Texture2D> wrinkle_masks;
 	bool wrinkle_masks_loaded = false;
+	// Unreal's pore mask and four pore normal maps (`PORE_MAPS`), empty without them.
+	Vector<Ref<Texture2D>> pore_maps;
+	bool pore_maps_loaded = false;
 
 	// Head LOD 0, which groom roots bind to.
 	MetaHumanSkinSurface head_surface;
@@ -275,9 +278,18 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 	String code;
 	// The file the shader is shared through: options that change the source get a file of their own.
 	String file = p_kind;
-	if (p_kind == "skin" || p_kind == "skin_wrinkles") {
+	if (p_kind.begins_with("skin")) {
 		code = MetaHumanShaders::SKIN;
-		if (p_kind == "skin_wrinkles") {
+		if (p_kind.contains("_pores")) {
+			const int fragment = code.find("void fragment()");
+			const int detail = code.find(MetaHumanShaders::SKIN_DETAIL_LINE);
+			const int metallic = code.find(MetaHumanShaders::SKIN_METALLIC_LINE);
+			ERR_FAIL_COND_V_MSG(fragment < 0 || detail < 0 || metallic < 0, Ref<Shader>(), "MetaHuman: SKIN no longer has the places the pore code goes.");
+			code = code.insert(metallic, MetaHumanShaders::SKIN_LIP_FRAGMENT);
+			code = code.replace(MetaHumanShaders::SKIN_DETAIL_LINE, MetaHumanShaders::SKIN_PORE_FRAGMENT);
+			code = code.insert(fragment, MetaHumanShaders::SKIN_PORE_UNIFORMS);
+		}
+		if (p_kind.begins_with("skin_wrinkles")) {
 			const int fragment = code.find("void fragment()");
 			const int detail = code.find(MetaHumanShaders::SKIN_DETAIL_Z_LINE);
 			ERR_FAIL_COND_V_MSG(fragment < 0 || detail < 0, Ref<Shader>(), "MetaHuman: SKIN no longer has the places the wrinkle code goes.");
@@ -426,6 +438,71 @@ Ref<Texture2D> _wrinkle_masks(Context &p_ctx) {
 
 // A copy of the face's skin material that also draws the wrinkle and blood flow maps, or null if the export
 // has none or the region masks are missing.
+// Unreal's pore mask and pore normal maps, from the same folder as the wrinkle masks (misc/export_wrinkle_masks.py
+// writes both). The mask first, then the normal maps in the order neutral, vertical, nose, horizontal.
+const char *const PORE_MAPS[] = {
+	"T_Pores_PoreMask",
+	"T_Pores_Neutral_Normal3C",
+	"T_Pores_Vertical_Normal3C",
+	"T_Pores_Nose_Normal3C",
+	"T_Pores_Horizontal_Normal3C",
+};
+constexpr int PORE_MAP_SIZE = 512;
+// Repeats of the neutral pore map per UV unit of a MetaHuman head, at the default `skin_detail_size`: Unreal's
+// Scalable Normals material tiles its coordinates 15 times, and every region's scale is 1.5.
+constexpr float PORE_TILING = 22.5f;
+
+const Vector<Ref<Texture2D>> &_pore_maps(Context &p_ctx) {
+	if (p_ctx.pore_maps_loaded) {
+		return p_ctx.pore_maps;
+	}
+	p_ctx.pore_maps_loaded = true;
+
+	const String folder = p_ctx.option("metahuman/materials/wrinkle_masks", String());
+	if (!p_ctx.option("metahuman/materials/region_pores", true) || folder.is_empty() || !DirAccess::dir_exists_absolute(folder)) {
+		return p_ctx.pore_maps;
+	}
+	Vector<Ref<Texture2D>> maps;
+	for (const char *name : PORE_MAPS) {
+		const String path = folder.path_join(String(name) + ".png");
+		Ref<Image> image = memnew(Image);
+		if (!FileAccess::exists(path) || image->load_png_from_buffer(FileAccess::get_file_as_bytes(path)) != OK) {
+			print_line(vformat("MetaHuman: '%s' has no %s.png, so the face gets one pore map all over. Run misc/export_wrinkle_masks.py again for the region pores.", folder, name));
+			return p_ctx.pore_maps;
+		}
+		image->convert(Image::FORMAT_RGBA8);
+		image->resize(PORE_MAP_SIZE, PORE_MAP_SIZE, Image::INTERPOLATE_BILINEAR);
+		if (!maps.is_empty()) {
+			// A normal map: keep x and y, and turn Unreal's green-down y into Godot's.
+			PackedByteArray data = image->get_data();
+			uint8_t *bytes = data.ptrw();
+			for (int i = 0; i < data.size(); i += 4) {
+				bytes[i + 1] = 255 - bytes[i + 1];
+			}
+			image->set_data(PORE_MAP_SIZE, PORE_MAP_SIZE, false, Image::FORMAT_RGBA8, data);
+			image->convert(Image::FORMAT_RG8);
+		}
+		image->generate_mipmaps();
+		maps.push_back(ImageTexture::create_from_image(image));
+	}
+	p_ctx.pore_maps = maps;
+	return p_ctx.pore_maps;
+}
+
+// Turns a head's skin material into the region pore one, if the maps are there.
+void _apply_region_pores(Context &p_ctx, const Ref<ShaderMaterial> &p_material) {
+	const Vector<Ref<Texture2D>> &maps = _pore_maps(p_ctx);
+	if (maps.is_empty()) {
+		return;
+	}
+	p_material->set_shader(_shader(p_ctx, "skin_pores"));
+	p_material->set_shader_parameter("pore_type_mask", maps[0]);
+	p_material->set_shader_parameter("detail_normal_map", maps[1]);
+	p_material->set_shader_parameter("pore_vertical_map", maps[2]);
+	p_material->set_shader_parameter("pore_nose_map", maps[3]);
+	p_material->set_shader_parameter("pore_horizontal_map", maps[4]);
+}
+
 Ref<ShaderMaterial> _wrinkle_material(Context &p_ctx, const Ref<Material> &p_material, const Dictionary &p_def) {
 	Ref<ShaderMaterial> source = p_material;
 	if (source.is_null()) {
@@ -457,7 +534,8 @@ Ref<ShaderMaterial> _wrinkle_material(Context &p_ctx, const Ref<Material> &p_mat
 		return Ref<ShaderMaterial>();
 	}
 	Ref<ShaderMaterial> material = source->duplicate();
-	material->set_shader(_shader(p_ctx, "skin_wrinkles"));
+	const bool region_pores = source->get_shader_parameter("pore_type_mask").get_type() != Variant::NIL;
+	material->set_shader(_shader(p_ctx, region_pores ? "skin_wrinkles_pores" : "skin_wrinkles"));
 	for (const auto &role : ROLES) {
 		// Data, also the colour ones: they are deltas around grey.
 		_bind_texture(p_ctx, material, p_def, role[0], role[1], TEXTURE_DELTA);
@@ -489,6 +567,9 @@ Ref<Material> _material(Context &p_ctx, const String &p_id, const String &p_fall
 		_bind_texture(p_ctx, material, def, "srmf", "srmf_map", TEXTURE_DATA);
 		_bind_texture(p_ctx, material, def, "scatter", "scatter_map", TEXTURE_DATA);
 		_bind_texture(p_ctx, material, def, "detail_normal", "detail_normal_map", TEXTURE_NORMAL);
+		if (type == "head") {
+			_apply_region_pores(p_ctx, material);
+		}
 	} else if (type == "eye_ball") {
 		material->set_shader(_shader(p_ctx, "eye"));
 		_bind_texture(p_ctx, material, def, "sclera_base_color", "sclera_color_map", TEXTURE_COLOR);
@@ -872,7 +953,9 @@ void _fit_skin_detail(Context &p_ctx, const Ref<Material> &p_material, const Arr
 	densities.sort();
 	const float meters_per_uv = densities[densities.size() / 2];
 	const float detail_size = MAX(0.001f, p_ctx.option("metahuman/materials/skin_detail_size", 0.012f));
-	material->set_shader_parameter("detail_normal_tiling", meters_per_uv / detail_size);
+	// The region pores keep Unreal's tiling of the head's UVs; `skin_detail_size` scales it all the same.
+	const bool region_pores = material->get_shader_parameter("pore_type_mask").get_type() != Variant::NIL;
+	material->set_shader_parameter("detail_normal_tiling", region_pores ? PORE_TILING * 0.012f / detail_size : meters_per_uv / detail_size);
 	if (p_lod0_end > 0.0f) {
 		material->set_shader_parameter("detail_fade_begin", p_lod0_end * 0.5f);
 		material->set_shader_parameter("detail_fade_end", p_lod0_end);
@@ -2022,6 +2105,7 @@ void EditorSceneFormatImporterMetaHuman::get_import_options(const String &p_path
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/materials/subsurface_scattering"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/materials/skin_detail_size", PROPERTY_HINT_RANGE, "0.002,0.05,0.0005,suffix:m"), 0.012));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::STRING, "metahuman/materials/wrinkle_masks", PROPERTY_HINT_DIR), "res://metahuman_wrinkle_masks"));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/materials/region_pores"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp", PROPERTY_HINT_ENUM, "None,Shell,Strands"), SCALP_STRANDS));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/scalp_strand_fraction", PROPERTY_HINT_RANGE, "0.02,1,0.01"), 0.2));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp_strand_points", PROPERTY_HINT_RANGE, "4,64,1"), 10));

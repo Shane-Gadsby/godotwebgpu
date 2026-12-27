@@ -48,6 +48,29 @@ func check_skin_materials(p_skel: Node) -> void:
 		check(render_modes(mat).has("sss_mode_skin"), "%s: red scatters further than green and blue" % mat.resource_name)
 
 # Wrinkle maps (task 1050), when the run has Unreal's region masks (MH_WRINKLE_MASKS to run.sh).
+# With Unreal's pore maps the head (not the body) shows pores by region, and the lips are told apart.
+func check_region_pores(p_skel: Node) -> void:
+	if not FileAccess.file_exists("res://metahuman_wrinkle_masks/T_Pores_PoreMask.png"):
+		print("SKIP region pores: no pore maps")
+		return
+	for lod in ["head_lod0", "head_lod1"]:
+		var mat := shader_material(p_skel, lod)
+		var mask := mat.get_shader_parameter("pore_type_mask") as Texture2D
+		check(mask != null and mat.shader.code.contains("pore_types"), "%s: pores by region" % lod)
+		if not mask:
+			return
+		for uniform: String in ["pore_vertical_map", "pore_nose_map", "pore_horizontal_map"]:
+			check(mat.get_shader_parameter(uniform) != null, "%s: %s is bound" % [lod, uniform])
+		check(absf(mat.get_shader_parameter("detail_normal_tiling") - 22.5) < 0.1, "%s: Unreal's pore tiling" % lod)
+		# The head's UVs are every MetaHuman's: the lower lip, then the cheek.
+		var image := mask.get_image()
+		var lip := image.get_pixelv(Vector2i(Vector2(0.5, 0.6) * Vector2(image.get_size())))
+		var cheek := image.get_pixelv(Vector2i(Vector2(0.37, 0.49) * Vector2(image.get_size())))
+		check(lip.r < 0.1 and lip.g - lip.b > 0.2, "%s: the lower lip has lines, no cheek pores %s" % [lod, lip])
+		check(cheek.r > 0.5 and cheek.g - cheek.b < 0.05, "%s: the cheek has pores and is no lip %s" % [lod, cheek])
+	var body := shader_material(p_skel, "body_lod0")
+	check(body != null and not body.shader.code.contains("pore_types"), "the body keeps one pore map")
+
 func check_wrinkles(p_skel: Node, p_rig: MetaHumanRig) -> void:
 	if not DirAccess.dir_exists_absolute("res://metahuman_wrinkle_masks"):
 		print("SKIP wrinkle maps: no region masks")
@@ -193,6 +216,7 @@ func _initialize() -> void:
 	check(skins.size() == 1, "every mesh shares one Skin (%d)" % skins.size())
 
 	check_skin_materials(skel)
+	check_region_pores(skel)
 
 	await check_wrinkles(skel, rig)
 	await check_corrective_normals(skel, rig)

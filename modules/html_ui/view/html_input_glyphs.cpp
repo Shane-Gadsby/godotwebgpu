@@ -487,9 +487,27 @@ static const char *mouse_labels[][2] = {
 	{ "mouse_wheel_down", "Wheel Down" },
 };
 
+// The character a punctuation key has on its cap, for the engine's name of it (the token stays the name: "BracketLeft" is "[").
+// Any other token is returned as it is.
+static String key_cap(const String &p_token) {
+	static const HashMap<String, String> caps = [] {
+		static const Key punctuation[] = { Key::EXCLAM, Key::QUOTEDBL, Key::NUMBERSIGN, Key::DOLLAR, Key::PERCENT, Key::AMPERSAND, Key::APOSTROPHE,
+			Key::PARENLEFT, Key::PARENRIGHT, Key::ASTERISK, Key::PLUS, Key::COMMA, Key::MINUS, Key::PERIOD, Key::SLASH, Key::COLON, Key::SEMICOLON,
+			Key::LESS, Key::EQUAL, Key::GREATER, Key::QUESTION, Key::AT, Key::BRACKETLEFT, Key::BACKSLASH, Key::BRACKETRIGHT, Key::ASCIICIRCUM,
+			Key::UNDERSCORE, Key::QUOTELEFT, Key::BRACELEFT, Key::BAR, Key::BRACERIGHT, Key::ASCIITILDE };
+		HashMap<String, String> m;
+		for (Key k : punctuation) {
+			m[keycode_get_string(k)] = String::chr((char32_t)k); // a printable key's code is its character
+		}
+		return m;
+	}();
+	const String *cap = caps.getptr(p_token);
+	return cap ? *cap : p_token;
+}
+
 String HtmlInputGlyphs::builtin_label(const String &p_family, const String &p_token) {
 	if (p_family == "keyboard") {
-		return p_token; // key names are the label
+		return key_cap(p_token); // key names are the label, punctuation is its character
 	}
 	if (p_family == "mouse") {
 		for (const auto &m : mouse_labels) {
@@ -864,7 +882,7 @@ String HtmlInputGlyphs::builtin_svg(const String &p_family, const String &p_toke
 		return m;
 	}();
 	// A pad that is none of the three families (SDL's standard layout, named after the Xbox one) draws the Xbox art.
-	HashMap<String, int>::ConstIterator it = index.find((p_family == "generic" ? String("xbox") : p_family) + "/" + p_token);
+	HashMap<String, int>::ConstIterator it = index.find((p_family == "generic" ? String("xbox") : p_family) + "/" + (p_family == "keyboard" ? key_cap(p_token) : p_token));
 	if (!it) {
 		return String();
 	}

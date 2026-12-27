@@ -1745,7 +1745,7 @@ bool css_value_is_context_free(CssProp p_prop, const CssToken *p_tokens, int p_c
 				item_has_colour = true;
 				break;
 			case CSS_TOKEN_DIMENSION:
-				if (!unit_is_absolute(t.value)) {
+				if (p_prop == CSS_PROP_LINE_HEIGHT || !unit_is_absolute(t.value)) { // (a fixed line height takes the view's text scale)
 					return false;
 				}
 				break;
@@ -2094,8 +2094,12 @@ _NO_INLINE_ int css_apply_longhand_group4(CssProp p, TokenReader &r, const Style
 				}
 				r = save;
 			}
+			// The text scale multiplies a fixed line height as it does a fixed font size (a browser's text-only zoom: the absolute
+			// and viewport units, not the font-relative ones and percentages, which follow the scaled font). Spacing and boxes stay.
+			StyleContext lctx = ctx;
+			lctx.absolute_scale = ctx.text_scale;
 			Length l;
-			if (!css_parse_length_percentage(r, ctx, l, LP_NON_NEGATIVE) || !r.at_end()) {
+			if (!css_parse_length_percentage(r, lctx, l, LP_NON_NEGATIVE) || !r.at_end()) {
 				return false;
 			}
 			s.line_height.kind = LineHeight::LENGTH;

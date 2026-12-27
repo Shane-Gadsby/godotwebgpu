@@ -1496,13 +1496,27 @@ void Window::_update_viewport_size() {
 	notification(NOTIFICATION_WM_SIZE_CHANGED);
 
 	if (embedder && !is_xr) {
-		float scale = MIN(embedder->stretch_transform.get_scale().width, embedder->stretch_transform.get_scale().height);
+		const float scale = _get_embedded_render_scale().x;
 		Viewport::set_oversampling_override(scale);
 		Size2 s = Size2(final_size.width * scale, final_size.height * scale).ceil();
 		RS::get_singleton()->viewport_set_global_canvas_transform(get_viewport_rid(), global_canvas_transform * scale * content_scale_factor);
 		RS::get_singleton()->viewport_set_size(get_viewport_rid(), s.width, s.height, 1);
 		embedder->_sub_window_update(this);
 	}
+}
+
+// An embedded window renders at the scale of the stretch its embedder draws it with, so its picture is that much larger than `size`.
+Size2 Window::_get_embedded_render_scale() const {
+	const Size2 scale = embedder->stretch_transform.get_scale();
+	return Size2(1, 1) * MIN(scale.width, scale.height);
+}
+
+Size2i Window::_get_texture_size() const {
+	const Size2i own = Viewport::_get_texture_size();
+	if (!embedder || is_using_xr()) {
+		return own;
+	}
+	return Size2i((Size2(own) * _get_embedded_render_scale()).ceil());
 }
 
 void Window::_update_window_callbacks() {

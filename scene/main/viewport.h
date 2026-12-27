@@ -332,6 +332,10 @@ public:
 private:
 	friend class ViewportTexture;
 
+	// The size of the picture the viewport renders into, which its texture reports. (`size` under a stretch is already in those
+	// pixels: multiplying it by the stretch again, as upstream does, reports the stretch applied twice, godotengine/godot#110922.)
+	virtual Size2i _get_texture_size() const { return size; }
+
 	Viewport *parent = nullptr;
 	Viewport *gui_parent = nullptr; // Whose gui.tooltip_popup it is.
 

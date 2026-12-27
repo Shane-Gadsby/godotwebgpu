@@ -141,6 +141,7 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/materials/subsurface_scattering` | bool | `true` | Subsurface scattering in the skin material. The radius is in metres (the skin shader's `subsurface_radius`, 0.016, weighted by the Scatter map), the same at every distance whatever the project settings; Forward+ only. Light also comes through thin parts (`transmittance_color`, `transmittance_amount`; the light behind needs shadows). Highlights use two specular lobes (`specular_lobe_roughness`, `specular_lobe_mix`: Unreal's MetaHuman profile). Teeth, gums and tongue scatter too (the teeth shader's `subsurface_radius`, 0.002) |
 | `metahuman/materials/skin_detail_size` | float 0.002-0.05 m | `0.012` | Skin one repeat of the pore normal map covers; scaled to each mesh's UV density |
 | `metahuman/materials/wrinkle_masks` | folder | `res://metahuman_wrinkle_masks` | Unreal's ten wrinkle region masks. With them the face's LOD 0 creases and flushes as the rig moves; without them it does not (see "Wrinkle maps") |
+| `metahuman/materials/region_pores` | bool | `true` | With Unreal's pore maps in the `wrinkle_masks` folder, the head shows different pores by region and glossier lips (see "Pores and lips") |
 | `metahuman/hair/scalp` | None, Shell, Strands | Strands | Strands up close, cross-faded to a baked opaque shell; Shell is the shell alone |
 | `metahuman/hair/scalp_strand_fraction` | float 0.02-1 | `0.2` | Fraction of scalp strands kept |
 | `metahuman/hair/scalp_strand_points` | int 4-64 | `10` | Points per scalp strand |
@@ -166,7 +167,7 @@ mesh by setting its `MeshInstance3D.skeleton` to the character's `Skeleton3D`. A
 reimport keeps its old `Skin`: copy it again.
 
 <!-- check:source -->
-`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/materials/wrinkle_masks` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size` `metahuman/textures/high_quality_color`
+`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/materials/wrinkle_masks` `metahuman/materials/region_pores` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size` `metahuman/textures/high_quality_color`
 `modules/metahuman/editor/metahuman_clothing_binds.cpp` `metahuman/bind_to_dna`
 
 ## The runtime classes
@@ -213,6 +214,12 @@ reimport keeps its old `Skin`: copy it again.
   face LODs 0 and 1 carry four blend shapes (`normals_eyeBlinkL`/`R`, `normals_eyeLookDownL`/`R`) with the normals of those
   poses; `MetaHumanRig` drives them. Leave them alone, and keep them on a mesh you replace or process. Other expressions
   still shade with bone-skinned normals. A scene imported before this needs a Reimport of `head.dna`.
+- **Pores and lips** need Unreal's pore mask and four pore maps, which the same script writes into the same folder.
+  With them the head (not the body, whose UVs the masks do not fit) shows neutral pores on most of the face, vertical
+  lines on the lips, horizontal creases on the upper lids and larger pores on the nose, as Unreal's Scalable Normals
+  material does, and the lips' roughness is multiplied by `lip_roughness_scale` (1.0, as in Unreal; lower it for glossier lips) and their specular by
+  `lip_specular_scale` (1.0), both on the head's `ShaderMaterial`. Without them one pore map covers head and body,
+  lips included.
 - **Wrinkle maps** (creases and blood flow, face LOD 0) need Unreal's ten region masks, which no export carries. Run
   `modules/metahuman/misc/export_wrinkle_masks.py` in your Unreal install (its head comment has the command) to
   write them to `res://metahuman_wrinkle_masks`, then reimport. `MetaHumanRig.get_animated_map_weights()` reads the
