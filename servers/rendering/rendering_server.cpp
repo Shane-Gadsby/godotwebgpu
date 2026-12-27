@@ -3551,6 +3551,8 @@ void RenderingServer::_bind_methods() {
 	/* Exposure automation */
 	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_exposure_metering", "camera_attributes", "mode", "spot_size", "spot_point", "highlight_percentile"), &RenderingServer::camera_attributes_set_auto_exposure_metering);
 	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_exposure_metering_log_average", "camera_attributes", "enable"), &RenderingServer::camera_attributes_set_auto_exposure_metering_log_average);
+	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_exposure_metering_percentiles", "camera_attributes", "low_percentile", "high_percentile"), &RenderingServer::camera_attributes_set_auto_exposure_metering_percentiles);
+	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_exposure_speed_stops", "camera_attributes", "speed_up", "speed_down"), &RenderingServer::camera_attributes_set_auto_exposure_speed_stops);
 	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_white_balance", "camera_attributes", "enable", "speed", "min_temperature", "max_temperature"), &RenderingServer::camera_attributes_set_auto_white_balance);
 
 	/* Lens optics */
@@ -3600,6 +3602,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::CAMERA_ATTRIBUTES_METERING_CENTER_WEIGHTED);
 	BIND_ENUM_CONSTANT(RSE::CAMERA_ATTRIBUTES_METERING_SPOT);
 	BIND_ENUM_CONSTANT(RSE::CAMERA_ATTRIBUTES_METERING_HIGHLIGHT_WEIGHTED);
+	BIND_ENUM_CONSTANT(RSE::CAMERA_ATTRIBUTES_METERING_HISTOGRAM);
 
 	/* SCENARIO */
 

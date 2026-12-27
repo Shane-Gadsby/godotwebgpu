@@ -865,6 +865,8 @@ public:
 	/* Exposure automation */
 	virtual void camera_attributes_set_auto_exposure_metering(RID p_camera_attributes, RSE::CameraAttributesMeteringMode p_mode, float p_spot_size, const Vector2 &p_spot_point, float p_highlight_percentile) = 0;
 	virtual void camera_attributes_set_auto_exposure_metering_log_average(RID p_camera_attributes, bool p_enable) = 0;
+	virtual void camera_attributes_set_auto_exposure_metering_percentiles(RID p_camera_attributes, float p_low, float p_high) = 0;
+	virtual void camera_attributes_set_auto_exposure_speed_stops(RID p_camera_attributes, float p_up, float p_down) = 0;
 	virtual void camera_attributes_set_auto_white_balance(RID p_camera_attributes, bool p_enable, float p_speed, float p_min_temperature, float p_max_temperature) = 0;
 
 	/* Lens optics */

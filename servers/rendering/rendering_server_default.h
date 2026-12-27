@@ -1121,6 +1121,8 @@ public:
 	/* Exposure automation */
 	FUNC5(camera_attributes_set_auto_exposure_metering, RID, RSE::CameraAttributesMeteringMode, float, const Vector2 &, float)
 	FUNC2(camera_attributes_set_auto_exposure_metering_log_average, RID, bool)
+	FUNC3(camera_attributes_set_auto_exposure_metering_percentiles, RID, float, float)
+	FUNC3(camera_attributes_set_auto_exposure_speed_stops, RID, float, float)
 	FUNC5(camera_attributes_set_auto_white_balance, RID, bool, float, float, float)
 
 	/* Lens optics */

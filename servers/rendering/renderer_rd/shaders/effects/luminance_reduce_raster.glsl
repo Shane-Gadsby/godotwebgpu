@@ -35,6 +35,8 @@ layout(set = 0, binding = 0) uniform sampler2D source_exposure;
 layout(set = 1, binding = 0) uniform sampler2D prev_luminance;
 #endif
 
+#include "auto_exposure_adapt_inc.glsl"
+
 layout(location = 0) out highp float luminance;
 
 void main() {
@@ -75,6 +77,6 @@ void main() {
 
 	// Now smooth to our transition
 	highp float prev_lum = texelFetch(prev_luminance, ivec2(0, 0), 0).r; //1 pixel previous luminance
-	luminance = prev_lum + (luminance - prev_lum) * clamp(settings.exposure_adjust, 0.0, 1.0);
+	luminance = auto_exposure_adapt(prev_lum, luminance, clamp(settings.exposure_adjust, 0.0, 1.0), settings.up_stops, settings.down_stops);
 #endif
 }

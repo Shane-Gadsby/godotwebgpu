@@ -846,6 +846,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		rb->set_auto_exposure_version(auto_exposure_version);
 
 		double step = RSG::camera_attributes->camera_attributes_get_auto_exposure_adjust_speed(p_render_data->camera_attributes) * time_step;
+		const Vector2 stops = RSG::camera_attributes->camera_attributes_get_auto_exposure_stop_steps(p_render_data->camera_attributes, time_step);
 		float auto_exposure_min_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_min_sensitivity(p_render_data->camera_attributes);
 		float auto_exposure_max_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_max_sensitivity(p_render_data->camera_attributes);
 		// Metering modes other than Average are compute reductions of their own (CameraMetering), writing the same
@@ -861,9 +862,10 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			metering_settings.max_luminance = auto_exposure_max_sensitivity;
 			metering_settings.adjust = step;
 			metering_settings.set = set_immediate;
+			metering_settings.stops = stops;
 			camera_metering->meter_exposure(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, camera_metering->get_buffers(rb), metering_settings);
 		} else {
-			luminance->luminance_reduction(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate, metering.log_average);
+			luminance->luminance_reduction(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate, metering.log_average, stops);
 		}
 
 		// Swap final reduce with prev luminance.

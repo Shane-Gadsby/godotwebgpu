@@ -157,6 +157,11 @@ webgpu_tests/gl_exposure/run.sh
 # tonemap shaders or the Custom tonemapper's parameters. Needs a Vulkan card; native, on a hidden display, ~2 min with the
 # editor built:
 webgpu_tests/tonemap_working_space/run.sh
+# Histogram auto exposure (CameraAttributes.METERING_MODE_HISTOGRAM, board task 1100): the settled exposure of three HDR
+# frames against the trimmed-mean rule within 0.1 stop, a lamp that darkens Average but not it, and the speeds in stops
+# per second (auto_exposure_speed_up/_down) on Forward+ and Compatibility; an Average control must fail. Run after a
+# change to auto exposure's metering or adaptation. Needs a Vulkan card; native, on a hidden display, ~1 min:
+webgpu_tests/auto_exposure_histogram/run.sh
 # CameraAttributes auto exposure in the Compatibility renderer adapts as Forward+ does: frames after a cut from a bright
 # wall to a dark one and back, with tonemap exposure, log-average metering, limits, glow, a scaled multisampled viewport and
 # auto exposure off (task 915). Run after a change to drivers/gles3's auto exposure, post or glow code, or to Forward+'s

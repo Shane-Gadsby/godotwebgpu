@@ -4553,6 +4553,7 @@ void RasterizerSceneGLES3::_render_auto_exposure(const RenderDataGLES3 *p_render
 	params.min_luminance = RSG::camera_attributes->camera_attributes_get_auto_exposure_min_sensitivity(camera_attributes);
 	params.max_luminance = RSG::camera_attributes->camera_attributes_get_auto_exposure_max_sensitivity(camera_attributes);
 	params.adjust = RSG::camera_attributes->camera_attributes_get_auto_exposure_adjust_speed(camera_attributes) * time_step;
+	params.stops = RSG::camera_attributes->camera_attributes_get_auto_exposure_stop_steps(camera_attributes, time_step);
 	params.exposure = p_render_data->environment.is_valid() ? environment_get_exposure(p_render_data->environment) : 1.0f;
 	// Average metering, as Mobile does: the other metering modes are compute reductions of Forward+.
 	params.log_average = RSG::camera_attributes->camera_attributes_get_auto_exposure_metering(camera_attributes, params.size).log_average;

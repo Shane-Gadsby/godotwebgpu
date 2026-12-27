@@ -110,6 +110,24 @@
 				If [param enable] is [code]true[/code], auto exposure meters the log-average of the frame instead of its arithmetic mean. See [member CameraAttributes.auto_exposure_metering_log_average].
 			</description>
 		</method>
+		<method name="camera_attributes_set_auto_exposure_metering_percentiles">
+			<return type="void" />
+			<param index="0" name="camera_attributes" type="RID" />
+			<param index="1" name="low_percentile" type="float" />
+			<param index="2" name="high_percentile" type="float" />
+			<description>
+				Sets the percentiles between which [constant CAMERA_ATTRIBUTES_METERING_HISTOGRAM] takes the mean. See [member CameraAttributes.auto_exposure_metering_low_percentile] and [member CameraAttributes.auto_exposure_metering_high_percentile].
+			</description>
+		</method>
+		<method name="camera_attributes_set_auto_exposure_speed_stops">
+			<return type="void" />
+			<param index="0" name="camera_attributes" type="RID" />
+			<param index="1" name="speed_up" type="float" />
+			<param index="2" name="speed_down" type="float" />
+			<description>
+				Sets the auto exposure adaptation speeds in stops per second toward a brighter and a darker scene; [code]0.0[/code] follows the speed set with [method camera_attributes_set_auto_exposure]. See [member CameraAttributes.auto_exposure_speed_up] and [member CameraAttributes.auto_exposure_speed_down].
+			</description>
+		</method>
 		<method name="camera_attributes_set_auto_white_balance">
 			<return type="void" />
 			<param index="0" name="camera_attributes" type="RID" />
@@ -7839,6 +7857,9 @@
 		</constant>
 		<constant name="CAMERA_ATTRIBUTES_METERING_HIGHLIGHT_WEIGHTED" value="3" enum="CameraAttributesMeteringMode">
 			Auto exposure exposes a high percentile of the frame to the clipping point.
+		</constant>
+		<constant name="CAMERA_ATTRIBUTES_METERING_HISTOGRAM" value="4" enum="CameraAttributesMeteringMode">
+			The mean between two percentiles of a luminance histogram. See [constant CameraAttributes.METERING_MODE_HISTOGRAM].
 		</constant>
 		<constant name="INSTANCE_NONE" value="0" enum="InstanceType">
 			The instance does not have a type.
