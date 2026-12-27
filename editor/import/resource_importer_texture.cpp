@@ -294,6 +294,7 @@ void ResourceImporterTexture::get_import_options(const String &p_path, List<Impo
 	// Maximum bound is the highest allowed value for lossy compression (the lowest common denominator).
 	r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "process/size_limit", PROPERTY_HINT_RANGE, "0,16383,1"), 0));
 
+	r_options->push_back(ImportOption(PropertyInfo(Variant::BOOL, "streaming/never_stream"), false));
 	r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "detect_3d/compress_to", PROPERTY_HINT_ENUM, "Disabled,VRAM Compressed,Basis Universal"), (p_preset == PRESET_DETECT) ? 1 : 0));
 
 	// Do path based customization only if a path was passed.
@@ -1038,8 +1039,44 @@ const char *ResourceImporterTexture::compression_formats[] = {
 	nullptr
 };
 
+bool ResourceImporterTexture::is_streaming_by_setting() {
+	return ProjectSettings::get_singleton()->has_setting("rendering/textures/streaming/import_3d_textures_as_streamed") && bool(GLOBAL_GET("rendering/textures/streaming/import_3d_textures_as_streamed"));
+}
+
+bool ResourceImporterTexture::can_stream(const String &p_path, const HashMap<StringName, Variant> &p_options) {
+	const auto option = [&p_options](const char *p_name, const Variant &p_default) {
+		const HashMap<StringName, Variant>::ConstIterator E = p_options.find(p_name);
+		return E ? E->value : p_default;
+	};
+	// Only what the editor imports for 3D: VRAM compressed, with mipmaps.
+	if (int(option("compress/mode", 0)) != COMPRESS_VRAM_COMPRESSED || !bool(option("mipmaps/generate", false)) || bool(option("streaming/never_stream", false))) {
+		return false;
+	}
+	// Panoramas and other HDR images feed skies, which report no streaming feedback, and an SVG's scale is this importer's.
+	const String extension = p_path.get_extension().to_lower();
+	if (extension == "hdr" || extension == "exr" || extension == "svg") {
+		return false;
+	}
+	// Options the streamed importer does not apply: a file that uses one keeps its normal import.
+	for (const char *name : { "process/premult_alpha", "process/normal_map_invert_y", "process/hdr_as_srgb", "process/hdr_clamp_exposure", "mipmaps/preserve_alpha_test_coverage", "editor/scale_with_editor_scale", "editor/convert_colors_with_editor_theme" }) {
+		if (bool(option(name, false))) {
+			return false;
+		}
+	}
+	const char *channels[4] = { "process/channel_remap/red", "process/channel_remap/green", "process/channel_remap/blue", "process/channel_remap/alpha" };
+	for (int i = 0; i < 4; i++) {
+		if (int(option(channels[i], i)) != i) {
+			return false;
+		}
+	}
+	return int(option("process/size_limit", 0)) == 0 && int(option("mipmaps/limit", -1)) < 0;
+}
+
 String ResourceImporterTexture::get_import_settings_string() const {
 	String s;
+	if (is_streaming_by_setting()) {
+		s += "streamed3d";
+	}
 
 	int index = 0;
 	while (compression_formats[index]) {
@@ -1079,6 +1116,17 @@ bool ResourceImporterTexture::are_import_settings_valid(const String &p_path, co
 
 	if (!bool(p_meta["vram_texture"])) {
 		return true; // Do not care about non-VRAM.
+	}
+
+	// The streaming setting: reimport what it streamed once it is off, and what it can stream once it is on ("streamable"
+	// is missing from imports made before the setting existed, so those are imported once to find out).
+	const bool streamed = bool(p_meta.get("streamed_by_setting", false));
+	if (is_streaming_by_setting()) {
+		if (!streamed && bool(p_meta.get("streamable", true))) {
+			return false;
+		}
+	} else if (streamed) {
+		return false;
 	}
 
 	// Will become invalid if formats are missing to import.

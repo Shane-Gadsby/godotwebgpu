@@ -1011,6 +1011,9 @@ enum WeatherQuality {
 	WEATHER_QUALITY_HIGH,
 };
 
+// The most dry boxes RenderingServer::weather_set_dry_volumes() keeps (and the scene shader tests).
+inline constexpr int WEATHER_DRY_VOLUME_MAX = 32;
+
 // The numbers of the weather's surface term, see RenderingServer::weather_set_parameter().
 enum WeatherParameter {
 	WEATHER_PARAM_WETNESS,

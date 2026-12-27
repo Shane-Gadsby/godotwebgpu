@@ -419,6 +419,9 @@ void Atmosphere::prepare(RenderDataRD *p_render_data) {
 	};
 	SkyLight sun_light;
 	SkyLight moon_light;
+	// The overcast's time of day when no light has any energy: the first one that shows in the sky (45 degrees up with none).
+	Vector3 day_direction = Vector3(0, 0.7071, 0.7071);
+	bool day_direction_found = false;
 	const float exposure = p_render_data->camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes) : 1.0f;
 	if (p_render_data->lights) {
 		const PagedArray<RID> &lights = *p_render_data->lights;
@@ -439,6 +442,10 @@ void Atmosphere::prepare(RenderDataRD *p_render_data) {
 			}
 			if (sky_mode == RSE::LIGHT_DIRECTIONAL_SKY_MODE_LIGHT_ONLY || light_storage->light_is_negative(base)) {
 				continue;
+			}
+			if (!day_direction_found) {
+				day_direction = light_storage->light_instance_get_base_transform(lights[i]).basis.xform(Vector3(0, 0, 1)).normalized();
+				day_direction_found = true;
 			}
 			float energy = light_storage->light_get_param(base, RSE::LIGHT_PARAM_ENERGY);
 			// Energies as the light buffers upload them: pi unless the project uses physical light units.
@@ -552,6 +559,23 @@ void Atmosphere::prepare(RenderDataRD *p_render_data) {
 	data->aerial_color[2] = settings.aerial_color.b;
 	data->aerial_color[3] = settings.aerial_color_mix;
 	data->affects_sky = settings.affects_sky;
+
+	// The overcast: a CIE overcast sky lit by the day, whatever the sun's energy. Its brightness is set against a sun of
+	// energy 1 (100,000 lux with physical light units).
+	{
+		const float height = sun_light.score > 0.0f ? sun_direction.y : day_direction.y;
+		const float day = float(Math::smoothstep(-0.12, 0.1, double(height))) * (0.3f + 0.7f * Math::sqrt(MAX(height, 0.0f)));
+		const float reference = (scene->is_using_physical_light_units() ? 100000.0f : float(Math::PI)) * exposure;
+		const float zenith = 0.125f * reference * day * settings.overcast_brightness * settings.intensity;
+		const float tint[3] = { 0.95f, 0.99f, 1.07f };
+		const Color albedo = settings.ground_albedo.srgb_to_linear();
+		for (int c = 0; c < 3; c++) {
+			data->overcast[c] = zenith * tint[c];
+			// The dome's light on flat ground (7 / 9 of a uniform one's), reflected.
+			data->overcast_ground[c] = data->overcast[c] * albedo[c] * (7.0f / 9.0f);
+		}
+		data->overcast[3] = settings.overcast;
+	}
 
 	// The moon: the second brightest light, with its own look-up textures, shown as a disc whose phase follows the sun.
 	data->moon_active = settings.moon_enabled && moon_light.score > 0.0f;
@@ -675,6 +699,20 @@ void Atmosphere::dispatch(RenderDataRD *p_render_data) {
 		if (model_changed || data->radiance_sun_direction.dot(sun) < 0.99995f || Math::abs(data->radiance_camera_radius - frame.sun[3]) > 0.05f) {
 			data->radiance_sun_direction = sun;
 			data->radiance_camera_radius = frame.sun[3];
+			data->sky_revision++;
+		}
+	}
+
+	// The overcast is drawn straight into the sky shader, so the radiance map wants a redraw when it changes.
+	{
+		bool changed = Math::abs(data->overcast[3] - data->radiance_overcast[3]) > 0.002f;
+		if (data->overcast[3] > 0.0f) {
+			for (int c = 0; c < 3; c++) {
+				changed = changed || Math::abs(data->overcast[c] - data->radiance_overcast[c]) > 0.01f * MAX(data->radiance_overcast[c], 1e-6f);
+			}
+		}
+		if (changed) {
+			memcpy(data->radiance_overcast, data->overcast, sizeof(data->overcast));
 			data->sky_revision++;
 		}
 	}

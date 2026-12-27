@@ -32,6 +32,7 @@
 
 #include "weather_3d.h"
 
+#include "weather_exclusion_3d.h"
 #include "weather_shaders.h"
 
 #include "core/config/engine.h"
@@ -41,6 +42,7 @@
 #include "scene/3d/multimesh_instance_3d.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/3d/primitive_meshes.h"
+#include "scene/resources/3d/world_3d.h"
 #include "scene/resources/material.h"
 #include "scene/resources/mesh.h"
 #include "scene/resources/multimesh.h"
@@ -280,6 +282,41 @@ void Weather3D::_update_camera(double p_delta) {
 	camera_speed_smooth = Math::lerp(camera_speed_smooth, (float)camera_velocity.length(), 1.0f - Math::exp(-float(p_delta) * 4.0f));
 }
 
+void Weather3D::_collect_exclusions() {
+	exclusion_transforms.clear();
+	exclusion_fades.clear();
+	camera_excluded = false;
+
+	Camera3D *camera = _get_camera();
+	const Vector3 eye = camera != nullptr ? camera->get_global_position() : Vector3();
+	const Ref<World3D> world = get_world_3d();
+
+	struct Candidate {
+		float distance = 0.0f;
+		WeatherExclusion3D *volume = nullptr;
+		bool operator<(const Candidate &p_other) const { return distance < p_other.distance; }
+	};
+	LocalVector<Candidate> candidates;
+	for (WeatherExclusion3D *volume : WeatherExclusion3D::get_instances()) {
+		if (volume->get_world_3d() != world) {
+			continue;
+		}
+		const Transform3D t = volume->get_volume_transform();
+		// Roughly the distance to the box: to its centre, less the half diagonal.
+		const float radius = (t.basis.get_column(0) + t.basis.get_column(1) + t.basis.get_column(2)).length();
+		candidates.push_back({ float(t.origin.distance_to(eye)) - radius, volume });
+		camera_excluded = camera_excluded || (camera != nullptr && volume->has_point(eye));
+	}
+	if (candidates.size() > uint32_t(WeatherExclusion3D::MAX_VOLUMES)) {
+		candidates.sort();
+		candidates.resize(WeatherExclusion3D::MAX_VOLUMES);
+	}
+	for (const Candidate &c : candidates) {
+		exclusion_transforms.push_back(c.volume->get_volume_transform());
+		exclusion_fades.push_back(c.volume->get_edge_fade());
+	}
+}
+
 void Weather3D::_update_rain() {
 	if (rain_instance == nullptr) {
 		return;
@@ -300,6 +337,23 @@ void Weather3D::_update_rain() {
 	m->set_shader_parameter("drop_width", rain_drop_width);
 	m->set_shader_parameter("rain_color", Vector3(rain_color.r, rain_color.g, rain_color.b));
 	m->set_shader_parameter("opacity", rain_opacity * current.rain_brightness);
+
+	PackedVector4Array boxes;
+	boxes.resize_initialized(WeatherExclusion3D::MAX_VOLUMES * 4);
+	Vector4 *w = boxes.ptrw();
+	for (uint32_t i = 0; i < exclusion_transforms.size(); i++) {
+		const Transform3D &t = exclusion_transforms[i];
+		Vector3 half_size;
+		for (int axis = 0; axis < 3; axis++) {
+			const Vector3 column = t.basis.get_column(axis);
+			const Vector3 n = column.normalized();
+			half_size[axis] = column.length();
+			w[i * 4 + axis] = Vector4(n.x, n.y, n.z, -n.dot(t.origin));
+		}
+		w[i * 4 + 3] = Vector4(half_size.x, half_size.y, half_size.z, 0.0f);
+	}
+	m->set_shader_parameter("exclusion_boxes", boxes);
+	m->set_shader_parameter("exclusion_count", int(exclusion_transforms.size()));
 }
 
 void Weather3D::_update_lens(double p_delta) {
@@ -341,6 +395,13 @@ void Weather3D::_publish_surface() {
 	rs->weather_set_parameter(RSE::WEATHER_PARAM_DARKENING, wetness_darkening);
 	rs->weather_set_parameter(RSE::WEATHER_PARAM_PUDDLE_SIZE, puddle_size);
 	rs->weather_set_dry_layers(dry_layers);
+	TypedArray<Transform3D> volumes;
+	PackedFloat32Array fades;
+	for (uint32_t i = 0; i < exclusion_transforms.size(); i++) {
+		volumes.push_back(exclusion_transforms[i]);
+		fades.push_back(exclusion_fades[i]);
+	}
+	rs->weather_set_dry_volumes(volumes, fades);
 	rs->weather_set_puddle_mask(puddle_mask.is_valid() ? puddle_mask->get_rid() : RID(), puddle_mask_rect);
 }
 
@@ -383,7 +444,10 @@ void Weather3D::_update(double p_delta) {
 	const float wet_down = 1.0f / MAX(drying_time, 0.01f);
 	current.wetness = _slew(current.wetness, target.wetness, wet_up, wet_down, delta);
 	current.puddles = _slew(current.puddles, target.puddles, wet_up / 1.5f, wet_down * 1.25f, delta);
-	current.lens_drops = _slew(current.lens_drops, target.lens_drops, 0.25f, 1.0f / MAX(lens_drying_time, 0.01f), delta);
+	_collect_exclusions();
+	// No drops land on a lens that is indoors: they dry off as they do when the rain stops.
+	const float lens_target = camera_excluded ? 0.0f : target.lens_drops;
+	current.lens_drops = _slew(current.lens_drops, lens_target, 0.25f, 1.0f / MAX(lens_drying_time, 0.01f), delta);
 
 	_update_camera(p_delta);
 	_update_rain();
@@ -413,6 +477,7 @@ void Weather3D::_notification(int p_what) {
 			if (rs != nullptr && !Engine::get_singleton()->is_editor_hint()) {
 				// The scene leaves, and so does the weather it had put on the surfaces.
 				rs->weather_set_enabled(false);
+				rs->weather_set_dry_volumes(TypedArray<Transform3D>(), PackedFloat32Array());
 				if (globals_registered) {
 					rs->global_shader_parameter_set("weather_rain", 0.0f);
 					rs->global_shader_parameter_set("weather_wetness", 0.0f);

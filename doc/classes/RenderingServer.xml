@@ -1816,6 +1816,15 @@
 				Sets the moon, the stars and the Milky Way of the atmosphere. See [member Environment.atmosphere_moon_enabled], [member Environment.atmosphere_moon_disc_intensity], [member Environment.atmosphere_stars_intensity], [member Environment.atmosphere_milky_way_intensity] and [member Environment.atmosphere_stars_rotation].
 			</description>
 		</method>
+		<method name="environment_set_atmosphere_overcast">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="overcast" type="float" />
+			<param index="2" name="brightness" type="float" />
+			<description>
+				Sets the atmosphere's overcast. See [member Environment.atmosphere_overcast] and [member Environment.atmosphere_overcast_brightness].
+			</description>
+		</method>
 		<method name="environment_set_atmosphere_quality">
 			<return type="void" />
 			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentAtmosphereQuality" />
@@ -6138,6 +6147,14 @@
 			<param index="0" name="layers" type="int" />
 			<description>
 				Instances on any of the render layers in [param layers] (the bits of [member VisualInstance3D.layers]) are not made wet. A material can opt out by itself with [code]render_mode no_wetness;[/code].
+			</description>
+		</method>
+		<method name="weather_set_dry_volumes">
+			<return type="void" />
+			<param index="0" name="volumes" type="Transform3D[]" />
+			<param index="1" name="fades" type="PackedFloat32Array" default="PackedFloat32Array()" />
+			<description>
+				Surfaces inside any of the boxes in [param volumes] are not made wet (32 at most). Each transform takes the cube from [code]-1[/code] to [code]1[/code] to a box in the world; it must not shear. [param fades] gives each box's edge fade in meters, [code]0[/code] where the array is shorter. [Weather3D] sets this every frame from the [WeatherExclusion3D] nodes of its world, so call it only when you drive the weather yourself.
 			</description>
 		</method>
 		<method name="weather_set_enabled">

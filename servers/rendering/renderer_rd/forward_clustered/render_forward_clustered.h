@@ -438,12 +438,15 @@ private:
 			uint32_t weather_dry_layers;
 			uint32_t weather_mask_enabled;
 			uint32_t weather_debug;
-			uint32_t weather_pad1;
+			uint32_t weather_volume_count;
 
 			float weather_mask_rect[4];
 
+			float weather_volumes[RSE::WEATHER_DRY_VOLUME_MAX * 16];
+
 			// After everything a web build's shader reads: only the native atmosphere's shaders declare it.
 			float atmosphere_moon_illumination[4];
+			float atmosphere_overcast[4];
 		};
 
 		struct PushConstantUbershader {

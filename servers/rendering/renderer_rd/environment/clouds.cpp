@@ -458,6 +458,7 @@ void Clouds::prepare(RenderDataRD *p_render_data, float p_time) {
 	ubo.ambient[1] = settings.ambient_color.g * settings.ambient_energy;
 	ubo.ambient[2] = settings.ambient_color.b * settings.ambient_energy;
 	ubo.ambient[3] = flat_ambient ? 1.0f : 0.0f;
+	memcpy(ubo.overcast, atmosphere->overcast, sizeof(ubo.overcast));
 	for (int c = 0; c < 4; c++) {
 		ubo.aerial_hue[c] = atmosphere->aerial_color[c];
 	}

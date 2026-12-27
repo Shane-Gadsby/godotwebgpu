@@ -81,6 +81,9 @@ class RenderingServer : public Object {
 	RID weather_puddle_mask;
 	Rect2 weather_puddle_mask_rect;
 	uint32_t weather_dry_layers = 0;
+	// Fixed storage: the render thread reads it while the main thread writes, and a torn box is one frame of a wrong one.
+	float weather_dry_volumes[RSE::WEATHER_DRY_VOLUME_MAX * 16] = {};
+	int weather_dry_volume_count = 0;
 
 	int mm_policy = 0;
 	bool render_loop_enabled = true;
@@ -777,6 +780,7 @@ public:
 	virtual void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale) = 0;
 	virtual void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix) = 0;
 	virtual void environment_set_atmosphere_sun(RID p_env, float p_angular_size, float p_limb_darkening, float p_corona, float p_corona_size, float p_shafts) = 0;
+	virtual void environment_set_atmosphere_overcast(RID p_env, float p_overcast, float p_brightness) = 0;
 	virtual void environment_set_atmosphere_night(RID p_env, bool p_moon_enabled, float p_moon_disc_intensity, float p_stars_intensity, float p_milky_way_intensity, const Basis &p_stars_rotation) = 0;
 	virtual void environment_set_atmosphere_medium(RID p_env, const Color &p_mie_color, const Color &p_ozone_absorption, float p_rayleigh_scale_height, float p_mie_scale_height) = 0;
 
@@ -1305,6 +1309,11 @@ public:
 	Rect2 weather_get_puddle_mask_rect() const;
 	void weather_set_dry_layers(uint32_t p_layers);
 	uint32_t weather_get_dry_layers() const;
+	// Boxes that stay dry. Each transform takes the unit cube (-1 to 1) to the world (no shear); a box's edge fades over
+	// its entry in p_fades, in metres (0 where the array is shorter).
+	void weather_set_dry_volumes(const TypedArray<Transform3D> &p_volumes, const PackedFloat32Array &p_fades);
+	int weather_get_dry_volume_count() const { return weather_dry_volume_count; }
+	const float *weather_get_dry_volume_data() const { return weather_dry_volumes; }
 
 	bool streaming_is_supported() const;
 	void streaming_set_quality(RSE::StreamingQuality p_quality);
