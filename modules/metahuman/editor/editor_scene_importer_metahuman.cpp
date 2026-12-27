@@ -335,6 +335,10 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 		}
 	} else if (p_kind == "eye") {
 		code = MetaHumanShaders::EYE;
+		if (!p_ctx.option("metahuman/materials/subsurface_scattering", true) || !p_ctx.option("metahuman/materials/eye_scatter", true)) {
+			code = code.replace(MetaHumanShaders::EYE_SSS_LINE, "");
+			file = p_kind + "_no_subsurface";
+		}
 	} else if (p_kind == "eye_occlusion") {
 		code = MetaHumanShaders::EYE_OCCLUSION;
 		if (p_ctx.option("metahuman/hair/skin_occlusion", true)) {
@@ -2361,6 +2365,7 @@ void EditorSceneFormatImporterMetaHuman::get_import_options(const String &p_path
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/lods/body_lod_count", PROPERTY_HINT_RANGE, "1,4,1"), 4));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/lods/distance_scale", PROPERTY_HINT_RANGE, "0.1,10,0.01"), 1.0));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/materials/subsurface_scattering"), true));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/materials/eye_scatter"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/materials/skin_detail_size", PROPERTY_HINT_RANGE, "0.002,0.05,0.0005,suffix:m"), 0.012));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::STRING, "metahuman/materials/wrinkle_masks", PROPERTY_HINT_DIR), "res://metahuman_wrinkle_masks"));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/materials/region_pores"), true));

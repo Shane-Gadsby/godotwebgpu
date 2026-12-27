@@ -139,6 +139,7 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/lods/body_lod_count` | int 1-4 | `4` | Body LODs |
 | `metahuman/lods/distance_scale` | float 0.1-10 | `1.0` | Scales the LOD switch distances |
 | `metahuman/materials/subsurface_scattering` | bool | `true` | Subsurface scattering in the skin material. The radius is in metres (the skin shader's `subsurface_radius`, 0.016, weighted by the Scatter map), the same at every distance whatever the project settings; Forward+ only. The blur is of the light only: the base colour is applied afterwards, so freckles and lip edges stay sharp. Light also comes through thin parts (`transmittance_color`, `transmittance_amount`; the light behind needs shadows). Highlights use two specular lobes (`specular_lobe_roughness`, `specular_lobe_mix`: Unreal's MetaHuman profile). Teeth, gums and tongue scatter too (the teeth shader's `subsurface_radius`, 0.002) |
+| `metahuman/materials/eye_scatter` | bool | `true` | The white of the eye scatters light (the eye shader's `subsurface_radius`, 0.0015) in the skin's mode, so lid skin and white blend at the lid margin; the iris stays sharp. Needs `subsurface_scattering` and Forward+ |
 | `metahuman/materials/skin_detail_size` | float 0.002-0.05 m | `0.012` | Skin one repeat of the pore normal map covers; scaled to each mesh's UV density |
 | `metahuman/materials/wrinkle_masks` | folder | `res://metahuman_wrinkle_masks` | Unreal's ten wrinkle region masks. With them the face's LOD 0 creases and flushes as the rig moves; without them it does not (see "Wrinkle maps") |
 | `metahuman/materials/region_pores` | bool | `true` | With Unreal's pore maps in the `wrinkle_masks` folder, the head shows different pores by region and glossier lips (see "Pores and lips") |
@@ -157,7 +158,7 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/hair/scalp_mask` | bool | `true` | The head's skin is darker and less glossy where scalp and brow strands grow |
 | `metahuman/hair/eyebrows` | None, Strands | Strands | Eyebrow groom |
 | `metahuman/hair/eyelashes` | DNA Cards, Strands | Strands | The groom, or the DNA's cards |
-| `metahuman/hair/fuzz` | None, Strands | None | Fine facial hair groom: lit as the skin under it, so it shows mostly against the light |
+| `metahuman/hair/fuzz` | None, Strands | None | Fine facial hair groom: lit as the skin under it, so it shows mostly against the light. About 445,000 triangles a character, drawn up to 1.5 m (scaled by lens and picture height) |
 | `metahuman/hair/beard` | None, Strands | Strands | Beards, moustaches and grooms of other names |
 | `metahuman/hair/strand_fraction` | float 0.05-1 | `1.0` | Fraction of eyebrow, eyelash and fuzz strands kept |
 | `metahuman/hair/shell_voxel_size_mm` | float 1-10 | `3.0` | Voxel size of the hair shell |
@@ -174,7 +175,7 @@ mesh by setting its `MeshInstance3D.skeleton` to the character's `Skeleton3D`. A
 reimport keeps its old `Skin`: copy it again.
 
 <!-- check:source -->
-`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/materials/wrinkle_masks` `metahuman/materials/region_pores` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/strand_pass` `metahuman/hair/density_shadow` `metahuman/hair/skin_occlusion` `metahuman/hair/skin_occlusion_density` `metahuman/hair/skin_occlusion_light` `metahuman/hair/scalp_mask` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/beard` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size` `metahuman/textures/high_quality_color`
+`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/materials/wrinkle_masks` `metahuman/materials/region_pores` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/strand_pass` `metahuman/hair/density_shadow` `metahuman/hair/skin_occlusion` `metahuman/hair/skin_occlusion_density` `metahuman/hair/skin_occlusion_light` `metahuman/hair/scalp_mask` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/beard` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size` `metahuman/textures/high_quality_color` `metahuman/materials/eye_scatter`
 `modules/metahuman/editor/metahuman_clothing_binds.cpp` `metahuman/bind_to_dna`
 
 ## The runtime classes
@@ -254,6 +255,8 @@ for close-up cutscenes on a tight frame budget.
   masks) are still imported by the editor: leave `Maps/` files you do not use out of the export preset's filter.
 - The DNA's head and body meshes are authored LODs, so the importer turns Godot's automatic mesh LODs off for them
   (a per-mesh `generate/lods = Enable` in Advanced Import Settings turns them back on). Clothing keeps automatic LODs.
+- Peach fuzz (`metahuman/hair/fuzz`, off by default) added 0.85 ms of GPU time for one character at 1 m on a GTX 1080
+  (1920x1080, MSAA 2x, fov 40, native Vulkan).
 
 ## What does not work, and traps
 
@@ -281,7 +284,8 @@ for close-up cutscenes on a tight frame budget.
   (`specular` 0). Reimport to bring an older project up to date.
 - **Eyes** (`eye_ball` materials): the iris is refracted under the cornea (`cornea_ior` 1.41, `iris_depth` 2.5 mm), with a
   limbal ring (`limbus_darkness`, `limbus_width`, `limbus_tint`), a dished iris normal (`iris_dish`) and the cornea's caustic
-  from each light (`caustic_strength`, 0 turns it off; it follows `cornea_ior`). The eye shader has its own `light()`: a replacement material gets
+  from each light (`caustic_strength`, 0 turns it off; it follows `cornea_ior`). The white scatters light
+  (`subsurface_radius`, 1.5 mm, fading out over the limbus; import option `metahuman/materials/eye_scatter`). The eye shader has its own `light()`: a replacement material gets
   Godot's lighting and no caustic. The eyeball's vertex colors green and blue hold its axis in tangent space, and
   `uv_per_meter` is measured from the mesh at import, so keep both if you edit the mesh.
 - **Vertex colors hold baked occlusion.** Red is the share of the surroundings a vertex sees: on the face (every head LOD),

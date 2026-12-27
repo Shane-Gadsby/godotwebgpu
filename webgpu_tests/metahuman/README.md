@@ -19,9 +19,14 @@ on its groomed shape, moves it on a head turn and brings it to rest.
 with the head turned; a tight shadow bias changes the hair by under 5%; the forehead under the hairline is at least 25%
 darker for the hair above it and a cheek away from hair is unchanged; the scalp mask's dense part is under 40% of bare skin.
 
+`strand_shadow_check.gd` (always run) checks that brows, lashes and fuzz take shadows and that fuzz hardly changes the
+face, and that lit from behind at 0.35 m the fuzz shows past the cheek's outline (task 1120).
+
 `eye_check.gd` (always run, offscreen like `nan_check.gd`) renders one eyeball alone: lit from one side the iris is
 brighter on the other (the caustic), the limbal ring darkens its edge, the pupil refracts under the cornea at 30 degrees,
-and the eye's `light()` draws the white, and an area light's catch light, as the built-in lighting does.
+and the eye's `light()` draws the white, and an area light's catch light, as the built-in lighting does. A hard
+shadow edge across the white, seen at 0.5 m, spreads over more pixels than with the eye's `subsurface_radius` at 0
+(it scatters light, task 1117), while the iris keeps its contrast.
 
 `nan_check.gd` (always run, offscreen on lavapipe under Xvfb) renders the brows and lashes with every strand's coverage
 forced to -1e-9 and counts non-finite pixels in the scene colour with a read-only `CompositorEffect` (`nan_probe.gd`):
