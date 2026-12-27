@@ -33,3 +33,6 @@ Rules that cost time:
   normals pointing inwards (a dark red band, task 1087). Head LODs 0 and 1 carry corrective normal blend shapes
   (`editor/metahuman_corrective_normals.cpp`, `normals_<control>`, normalized mode: relative mode drops a normal's
   length), which `MetaHumanRig` drives. It was not the 8-influence cut: 0.11 mm on the closed lid.
+- The eye shader's `light()` repeats the built-in clear coat, Burley and GGX terms so the white lights as before: a change to
+  `light_compute()` in `scene_forward_lights_inc.glsl` may need copying, and `eye_check.gd` compares the two. On the eyeball
+  BINORMAL points against UV.y (the old parallax had its vertical offset backwards).
