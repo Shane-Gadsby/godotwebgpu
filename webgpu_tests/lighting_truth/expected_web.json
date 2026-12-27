@@ -36,6 +36,18 @@
 			"a_patch/head_mid": {"ratio": [4.65, 6.3], "error": 5.39},
 			"b_in/roomB": {"ratio": [93.74, 126.83], "error": 131.17},
 			"b_in/head_b": {"ratio": [41.56, 56.24], "error": 57.51}
+		},
+		"preset": {
+			"a_away/roomA_shade": {"ratio": [0.80, 1.30], "error": 0.44},
+			"a_away/roomB": {"ratio": [0.46, 0.62], "error": 0.62},
+			"a_away/head_mid": {"ratio": [0.75, 1.01], "error": 0.39},
+			"a_patch/sunlit": {"ratio": [0.86, 1.16], "error": 0.03},
+			"a_patch/roomA_shade": {"ratio": [0.80, 1.30], "error": 0.29},
+			"a_patch/roomB": {"ratio": [1.20, 1.62], "error": 1.03},
+			"a_patch/head_red": {"ratio": [0.77, 1.03], "error": 0.22},
+			"a_patch/head_mid": {"ratio": [0.77, 1.03], "error": 0.4},
+			"b_in/roomB": {"ratio": [0.45, 0.61], "error": 0.95},
+			"b_in/head_b": {"ratio": [0.24, 0.32], "error": 0.94}
 		}
 	}
 }
