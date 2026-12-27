@@ -552,6 +552,10 @@ xvfb-run -a -s "-screen 0 1600x1000x24" node modules/html_ui/tests/playground/ru
 # BaseMaterial3D.disable_wetness, as numbers read off native Vulkan renders under Xvfb (~1 min); [only] rooms, sky or material:
 webgpu_tests/weather_shelter/run.sh bin/godot.linuxbsd.editor.x86_64
 
+# rendering/textures/streaming/import_3d_textures_as_streamed, headless (~20 s): what each texture's .import points at with
+# the setting on and off, the opt-outs, and no reimport loop:
+webgpu_tests/texture_stream_setting/run.sh bin/godot.linuxbsd.editor.x86_64
+
 # Atmosphere phase 2 (webgpu_notes/TASKS.md 2.77): the sun's disc and its setting, shadowed shafts, a moon, stars, the atmosphere
 # without a Sky, absorption presets and the time of day helper, as checks on windowed Vulkan renders under Xvfb (~5 min);
 # bench.sh is the frame time A/B (quarter size window, trap 126):
