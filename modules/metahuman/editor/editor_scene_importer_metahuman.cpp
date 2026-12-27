@@ -1967,7 +1967,7 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 			MetaHumanHairSimulator *simulator = memnew(MetaHumanHairSimulator);
 			// Past the distance where strands give way to the shell (and its fade), the hair is too
 			// small for its sway to show.
-			simulator->set_simulation_distance((float(p_ctx.option("metahuman/hair/scalp_strand_distance", 3.0f)) + 0.5f) * float(p_ctx.option("metahuman/lods/distance_scale", 1.0f)));
+			simulator->set_simulation_distance((float(p_ctx.option("metahuman/hair/scalp_strand_distance", 6.0f)) + 0.5f) * float(p_ctx.option("metahuman/lods/distance_scale", 1.0f)));
 			simulator->set_name(source.path.get_file().get_basename().capitalize().replace(" ", "") + "Simulator");
 			simulator->set_simulation(dynamics.simulation);
 			TypedArray<NodePath> meshes;
