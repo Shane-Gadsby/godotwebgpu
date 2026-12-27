@@ -221,8 +221,11 @@ reimport keeps its old `Skin`: copy it again.
 - **Hashed strand coverage needs TAA.** Solid is the default.
 - **Groom lashes receive shadows** (`hair_strands_lash`), so a light behind the head does not reach them. Brows and fuzz do
   not: they lie within a fraction of a millimetre of the skin.
-- **Vertex color red is baked occlusion** on the eyeball and tear line (what the lids leave open) and on the teeth mesh (the
-  lips' shade). The shaders read it from `COLOR.r`; a replacement material should too.
+- **Vertex colors hold baked occlusion.** Red is the share of the surroundings a vertex sees: on the face (every head LOD),
+  the eyeball and the tear line (what the lids leave open) and the teeth mesh (the lips' shade). On the face,
+  green and blue are the tangent space XY of the bent normal (0.5 is none) and alpha 0 says so: a mesh without vertex colors
+  reads as white and gets no bend. A replacement material should read them. The skin shader's `occlusion_power` (1.0),
+  `occlusion_floor` (0.2) and `occlusion_light_affect` (0.1) tune the face's.
 - **Hair shaders** branch on `IN_SHADOW_PASS` and `abs(PROJECTION_MATRIX[1][1])` (the projection may flip Y), and clamp
   `v_coverage` before `pow()`: lash tips have width 0 and interpolate to -1e-9, which was NaN on NVIDIA and, spread by the
   bokeh DOF, a black hexagon over the face. If you change the strand line (`HAIR_STRANDS_ALPHA_LINE`), change the constant with it.
