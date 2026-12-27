@@ -4,6 +4,8 @@ extends SceneTree
 # a black groom stays black apart from its highlight, and a light behind the head lights the hair's
 # outline (light through the strands). Only the strand hair is drawn, with no ambient light, so the
 # numbers are the model's own.
+# The eyebrows are then drawn alone from 3 m, where their sub-pixel strands must not add up to
+# solid bars.
 #
 #   godot --path <project> --rendering-driver vulkan -s hair_check.gd
 
@@ -49,12 +51,15 @@ func run() -> void:
 	var ava: Node3D = (load("res://Ava/head.dna") as PackedScene).instantiate()
 	vp.add_child(ava)
 	var found := 0
+	var brows: MeshInstance3D
 	for mi: MeshInstance3D in ava.find_children("*", "MeshInstance3D", true, false):
 		if mi.name == &"hair_strands":
 			found += 1
 			mi.visibility_range_end = 0.0
 		else:
 			mi.visible = false
+			if mi.name == &"eyebrows_strands":
+				brows = mi
 	_report(found == 1, "found the scalp strands")
 	var cam := Camera3D.new()
 	cam.fov = 24
@@ -93,6 +98,28 @@ func run() -> void:
 	_report(middle < 0.01 and highlight > 0.03, "lit from 45 degrees, the median is %.4f linear (under 0.01) and the highlight %.4f (over 0.03)" % [middle, highlight])
 	var rim := 100.0 * lit_edge / maxf(edge, 1.0)
 	_report(rim > 10.0, "lit from behind, %.1f%% of the outline is above 0.02 linear (over 10%%)" % rim)
+
+	for mi: MeshInstance3D in ava.find_children("hair_strands*", "MeshInstance3D", true, false):
+		mi.visible = false
+	brows.visible = true
+	cam.look_at_from_position(Vector3(0.0, 1.62, 3.0), Vector3(0, 1.62, 0.0))
+	cam.fov = 8
+	for i in 30:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var far := vp.get_texture().get_image()
+	var covered := 0
+	var solid := 0
+	for y in SIZE.y:
+		for x in SIZE.x:
+			var alpha := far.get_pixel(x, y).a
+			if alpha > 0.1:
+				covered += 1
+				if alpha > 0.85:
+					solid += 1
+	var bars := 100.0 * solid / maxf(covered, 1.0)
+	_report(covered > 200, "the eyebrows cover %d pixels from 3 m" % covered)
+	_report(bars < 20.0, "from 3 m, %.1f%% of the eyebrows' pixels are all but opaque (under 20%%)" % bars)
 	if OS.get_cmdline_user_args().size() > 0:
 		front.save_png(OS.get_cmdline_user_args()[0] + "_front.png")
 		images[1].save_png(OS.get_cmdline_user_args()[0] + "_back.png")

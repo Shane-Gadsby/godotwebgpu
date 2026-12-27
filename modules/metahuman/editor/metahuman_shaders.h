@@ -645,7 +645,7 @@ uniform float max_width = 0.0001;
 uniform float width_scale = 1.0;
 uniform float root_scale = 1.0;
 uniform float tip_scale = 0.5;
-uniform float min_pixel_width = 2.0;
+uniform float min_pixel_width = 1.0;
 uniform vec3 hair_color : source_color = vec3(0.02, 0.015, 0.01);
 uniform vec3 root_color : source_color = vec3(0.02, 0.015, 0.01);
 uniform vec3 tip_color : source_color = vec3(0.02, 0.015, 0.01);
@@ -663,7 +663,7 @@ uniform float opacity : hint_range(0.0, 1.0) = 1.0;
 // Coverage of a sub-pixel strand is width / pixel; raised to this power. 1 is physically right, but
 // one blended pass of strands that thin reads far lighter than the groom does with temporal
 // accumulation, so brows and lashes default to 0.5.
-uniform float coverage_exponent : hint_range(0.1, 1.0) = 0.5;
+uniform float coverage_exponent : hint_range(0.1, 1.0) = 0.6;
 // Brows and lashes lie within a fraction of a millimeter of the skin; pulled this far toward the
 // camera they stop depth-fighting it (seen as stipple at portrait distance).
 uniform float depth_offset = 0.0005;
