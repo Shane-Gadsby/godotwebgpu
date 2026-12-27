@@ -352,6 +352,21 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 		}
 		code += String(MetaHumanShaders::HAIR_STRANDS).replace("//HAIR_BSDF", MetaHumanShaders::HAIR_BSDF);
 		code = "shader_type spatial;\n" + code;
+		// Fuzz is lit as the skin under it, so hair darkens it as it does that skin: else it sparkles there.
+		if (p_kind == "hair_strands_fuzz" && bool(p_ctx.option("metahuman/hair/skin_occlusion", true))) {
+			const String at_end = "\tSPECULAR = specular;\n";
+			ERR_FAIL_COND_V_MSG(!code.contains(at_end), Ref<Shader>(), "MetaHuman: HAIR_STRANDS no longer has the place the hair occlusion goes.");
+			// Counted from 2 mm in, about where the skin under the strand is: fuzz stands off it.
+			const String occlusion = String(MetaHumanShaders::SKIN_HAIR_OCCLUSION_FRAGMENT)
+											 .replace("(NORMAL + TANGENT * bend.x + BINORMAL * bend.y)", "NORMAL")
+											 .replace("//HAIR_GRID_FRAGMENT", String(MetaHumanShaders::HAIR_GRID_FRAGMENT) + "\t\tgrid_point -= normalize(view_to_grid * NORMAL) * 0.002;\n");
+			// And it fades out where the hair hides the skin: a strand left lit over skin gone dark is a speck.
+			const String after_alpha = "* (1.0 - 0.6 * smoothstep(0.7, 1.0, v_t));\n";
+			ERR_FAIL_COND_V_MSG(!code.contains(after_alpha), Ref<Shader>(), "MetaHuman: HAIR_STRANDS no longer has the place the fuzz's fade goes.");
+			code = code.replace(after_alpha, after_alpha + "\tALPHA *= smoothstep(0.9, 1.0, AO / max(root_light, 1e-4));\n");
+			code = code.replace(at_end, at_end + occlusion);
+			code = code.insert(code.find("void fragment() {"), String(MetaHumanShaders::HAIR_GRID) + MetaHumanShaders::SKIN_HAIR_OCCLUSION_UNIFORMS);
+		}
 	} else if (p_kind == "hair_shell") {
 		code = "shader_type spatial;\n" + String(MetaHumanShaders::HAIR_SHELL).replace("//HAIR_BSDF", MetaHumanShaders::HAIR_BSDF);
 	}
@@ -1461,6 +1476,7 @@ Ref<Material> _hair_material(Context &p_ctx, const GroomSource &p_source, bool p
 			material->set_shader_parameter("coverage_exponent", 1.0);
 			material->set_shader_parameter("specular", 0.0);
 			material->set_shader_parameter("surface_light", 1.0);
+			material->set_shader(_shader(p_ctx, "hair_strands_fuzz"));
 		}
 	}
 	return material;
@@ -2019,7 +2035,10 @@ void _add_hair_shadows(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 			}
 			if (code.contains("uniform float hair_occlusion_density")) {
 				skin_meshes.push_back(path);
-				material->set_shader_parameter("hair_occlusion_density", p_ctx.option("metahuman/hair/skin_occlusion_density", 3.0f));
+				// Fuzz counts three times over: it has none of the skin's baked occlusion or bent normal, and must not
+				// stay lit in a crevice the skin around it has gone dark in.
+				const float denser = code.contains("uniform float surface_light") ? 3.0f : 1.0f;
+				material->set_shader_parameter("hair_occlusion_density", denser * float(p_ctx.option("metahuman/hair/skin_occlusion_density", 3.0f)));
 				material->set_shader_parameter("hair_occlusion_light", p_ctx.option("metahuman/hair/skin_occlusion_light", 0.7f));
 			}
 			// The mask is in the head's UVs: the other skin keeps its black default.

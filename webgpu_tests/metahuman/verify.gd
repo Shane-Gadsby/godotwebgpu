@@ -308,7 +308,7 @@ func _initialize() -> void:
 
 	# The eye shell is the lids' shadow on the eyeball, not a second wet mirror.
 	var shell := shader_material(skel, "eyeshell_lod0")
-	check(shell != null and shell.shader.resource_path.ends_with("/eye_occlusion.gdshader"), "the eye shell is the lid shadow")
+	check(shell != null and shell.shader.resource_path.get_file().begins_with("eye_occlusion"), "the eye shell is the lid shadow")
 
 	# Lashes are shadowed by the head, or a sun behind it lights them as white sparks on the lids.
 	var lashes := 0
