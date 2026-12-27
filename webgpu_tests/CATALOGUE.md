@@ -1012,3 +1012,9 @@ modules/html_ui/tests/pixel/texture_filter_run.sh
 # doc_xml/run.sh (task 596): fails if godot --doctool would change any tracked class XML; run after any class XML or property change.
 # sss_world_radius/run.sh [editor] (task 1041): Forward+ subsurface scattering with a radius in meters blurs the same millimetres at 0.5, 1 and 2 m, round, and
 # leaves transmittance alone; MetaHuman skin depends on it. Real GPU, hidden display, under a minute.
+
+# lighting_truth (tasks 1124, 1125): two rooms (window, doorway, windowless room, props, head-sized spheres) against a path traced picture,
+# brightness and error by region (sunlit floor, sunlit room's shade, windowless room, heads) for no GI, SDFGI, VoxelGI and ray traced GI
+# (rtgi rows SKIP without ray queries). Judge every bounce light or sky occlusion change with it. Ranges in expected.json; truth/ is Cycles
+# (truth.py). Takes the gpu lock itself; about three minutes on the 4080. --web: SDFGI and VoxelGI in a real-GPU Chrome export:
+webgpu_tests/lighting_truth/run.sh <editor binary> [out dir]   # VARIANTS=base,rtgi_high for some; --web <editor binary> [out dir]
