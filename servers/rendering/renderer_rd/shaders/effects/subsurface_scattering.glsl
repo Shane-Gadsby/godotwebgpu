@@ -100,13 +100,16 @@ layout(push_constant, std430) uniform Params {
 	float depth_scale;
 	// Height of the projection over its width (P11 / P00): what makes the kernel round on screen.
 	float aspect;
-	uint pad[2];
+	// Set when source_albedo holds the frame's base colour, which sss_world_radius pixels keep out of the blur.
+	bool use_albedo;
+	uint pad;
 }
 params;
 
 layout(set = 0, binding = 0) uniform sampler2D source_image;
 layout(rgba16f, set = 1, binding = 0) uniform restrict writeonly image2D dest_image;
 layout(set = 2, binding = 0) uniform sampler2D source_depth;
+layout(set = 2, binding = 1) uniform sampler2D source_albedo;
 
 // A material with render_mode sss_world_radius stores its radius in micrometres, so any alpha above this is one.
 // Strengths of other materials stay within it.
@@ -118,6 +121,12 @@ float linear_depth(vec2 p_uv) {
 		return -(depth * (params.camera_z_far - params.camera_z_near) - (params.camera_z_far + params.camera_z_near)) / 2.0;
 	}
 	return 2.0 * params.camera_z_near * params.camera_z_far / (params.camera_z_far + params.camera_z_near + depth * (params.camera_z_far - params.camera_z_near));
+}
+
+// The base colour of a sss_world_radius pixel: what the blur divides out, and multiplies back afterwards, so only the
+// light scatters and freckles stay sharp. The floor keeps a near black pixel's fog or emission from being blown up.
+vec3 albedo_at(vec2 p_uv) {
+	return params.use_albedo ? max(textureLod(source_albedo, p_uv, 0.0).rgb, vec3(0.02)) : vec3(1.0);
 }
 
 // p_world_radius is the radius in metres of a sss_world_radius pixel, 0 for any other.
@@ -135,6 +144,7 @@ void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, b
 			if (abs(color.a) <= WORLD_RADIUS_THRESHOLD || (color.a < 0.0) != p_skin || abs(linear_depth(offset) - p_depth) > 2.0 * p_world_radius) {
 				continue;
 			}
+			color.rgb /= albedo_at(offset);
 		} else if (abs(color.a) < 0.00001) {
 			break; //mix no more
 		}
@@ -199,12 +209,13 @@ void main() {
 			divisor = vec3(kernel[0].x);
 		}
 
-		vec3 color = base_color.rgb * divisor;
+		vec3 albedo = world_radius > 0.0 ? albedo_at(uv) : vec3(1.0);
+		vec3 color = base_color.rgb / albedo * divisor;
 
 		do_filter(color, divisor, uv, step, skin, world_radius, depth);
 		do_filter(color, divisor, uv, -step, skin, world_radius, depth);
 
-		base_color.rgb = color / divisor;
+		base_color.rgb = color / divisor * albedo;
 		if (world_radius > 0.0 && params.vertical) {
 			// The radius has done its work: leave an alpha of ordinary size in the colour buffer.
 			base_color.a = sign(base_color.a) * world_radius;
