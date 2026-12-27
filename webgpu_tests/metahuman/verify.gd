@@ -86,82 +86,16 @@ func check_wrinkles(p_skel: Node, p_rig: MetaHumanRig) -> void:
 	for i in 3:
 		await process_frame
 
-# Corrective normals: with the eyes shut the skinned normals of the unfolded lid are far off the surface, and the
-# corrective blend shapes bring them back.
-func check_corrective_normals(p_skel: Skeleton3D, p_rig: MetaHumanRig) -> void:
-	var head: MeshInstance3D = p_skel.find_child("head_lod0", false, false)
-	if head == null:
-		return
-	var mesh := head.mesh as ArrayMesh
-	check(mesh.get_blend_shape_count() == 4, "head LOD 0 has the eyelid normal shapes (%d)" % mesh.get_blend_shape_count())
-	if mesh.get_blend_shape_count() != 4:
-		return
-	p_rig.face_lod = 0
-	for control: String in ["eyeBlinkL", "eyeBlinkR", "eyeLookDownL", "eyeLookDownR"]:
-		p_rig.reset_controls()
-		p_rig.set_control("CTRL_expressions." + control, 1.0)
-		var pose: Array[Transform3D] = []
-		var read := func():
-			if pose.is_empty():
-				for i in p_skel.get_bone_count():
-					pose.append(p_skel.get_bone_global_pose(i) * p_skel.get_bone_global_rest(i).affine_inverse())
-		p_rig.modification_processed.connect(read)
-		for i in 3:
-			await process_frame
-		p_rig.modification_processed.disconnect(read)
-		var shape := -1
-		for i in mesh.get_blend_shape_count():
-			if mesh.get_blend_shape_name(i) == "normals_" + control:
-				shape = i
-		var arrays := mesh.surface_get_arrays(0)
-		var shaped: PackedVector3Array = mesh.surface_get_blend_shape_arrays(0)[shape][Mesh.ARRAY_NORMAL]
-		var before := wrong_normals(arrays, arrays[Mesh.ARRAY_NORMAL], pose)
-		var after := wrong_normals(arrays, shaped, pose)
-		check(before > 100 and after * 5 < before, "%s: vertices with normals over 60 degrees off, %d skinned, %d corrected" % [control, before, after])
-	p_rig.reset_controls()
-	p_rig.face_lod = -1
-	for i in 3:
-		await process_frame
-
-# How many vertices have a skinned normal more than 60 degrees from the posed surface's own.
-func wrong_normals(p_arrays: Array, p_normals: PackedVector3Array, p_pose: Array[Transform3D]) -> int:
-	var rest: PackedVector3Array = p_arrays[Mesh.ARRAY_VERTEX]
-	var bones: PackedInt32Array = p_arrays[Mesh.ARRAY_BONES]
-	var weights: PackedFloat32Array = p_arrays[Mesh.ARRAY_WEIGHTS]
-	var indices: PackedInt32Array = p_arrays[Mesh.ARRAY_INDEX]
-	var influences := bones.size() / rest.size()
-	var first := {}
-	var welded := PackedInt32Array()
-	welded.resize(rest.size())
-	var posed := PackedVector3Array()
-	posed.resize(rest.size())
-	var normals := PackedVector3Array()
-	normals.resize(rest.size())
-	for i in rest.size():
-		welded[i] = first.get_or_add(rest[i], i)
-		var position := Vector3()
-		var normal := Vector3()
-		for k in influences:
-			var weight := weights[i * influences + k]
-			if weight > 0.0:
-				var bone: Transform3D = p_pose[bones[i * influences + k]]
-				position += (bone * rest[i]) * weight
-				normal += (bone.basis * p_normals[i]) * weight
-		posed[i] = position
-		normals[i] = normal.normalized()
-	var surface := PackedVector3Array()
-	surface.resize(rest.size())
-	for f in range(0, indices.size(), 3):
-		var cross := (posed[indices[f + 2]] - posed[indices[f]]).cross(posed[indices[f + 1]] - posed[indices[f]])
-		for k in 3:
-			surface[welded[indices[f + k]]] += cross
-	var wrong := 0
-	for i in rest.size():
-		var sum := surface[welded[i]]
-		# Not normalized(): millimeter triangles fall under its threshold.
-		if sum.length() > 0.0 and normals[i].dot(sum / sum.length()) < 0.5:
-			wrong += 1
-	return wrong
+# The head's normals are recomputed after skinning (the GPU result is judged by normals_check.gd).
+func check_recompute_flag(p_skel: Skeleton3D) -> void:
+	var heads := 0
+	var flagged := 0
+	for mi: MeshInstance3D in p_skel.find_children("head_lod*", "MeshInstance3D", false, false):
+		heads += 1
+		var mesh := mi.mesh as ArrayMesh
+		if mesh.surface_get_format(0) & Mesh.ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS:
+			flagged += 1
+	check(heads > 0 and flagged == heads, "%d of %d head meshes recompute their normals after skinning" % [flagged, heads])
 
 func _initialize() -> void:
 	var scene: PackedScene = load("res://Ava/head.dna")
@@ -195,7 +129,7 @@ func _initialize() -> void:
 	check_skin_materials(skel)
 
 	await check_wrinkles(skel, rig)
-	await check_corrective_normals(skel, rig)
+	check_recompute_flag(skel)
 
 	# Bind sanity: the left eye mesh should be centered on the left eye joint at rest.
 	var eye_bone := skel.find_bone("FACIAL_L_Eye")

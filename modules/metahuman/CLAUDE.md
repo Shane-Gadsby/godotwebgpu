@@ -27,6 +27,6 @@ Rules that cost time:
 - The skin's pore normal tiles in UV space, and body UVs are 3.4x coarser than the face's: scale the tiling from the
   mesh (`metahuman/materials/skin_detail_size`), never with a constant (§2.33). Normal maps sample blue as 0 (trap 72).
 - Skinning only turns normals with the bones, and the face moves by joint translation: an unfolding lid ends up with
-  normals pointing inwards (a dark red band, task 1087). Head LODs 0 and 1 carry corrective normal blend shapes
-  (`editor/metahuman_corrective_normals.cpp`, `normals_<control>`, normalized mode: relative mode drops a normal's
-  length), which `MetaHumanRig` drives. It was not the 8-influence cut: 0.11 mm on the closed lid.
+  normals pointing inwards (a dark red band, task 1087). Head meshes carry `ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS` (a second
+  compute pass after skinning, task 1091; it replaced 1087's corrective blend shapes). It was not the 8-influence cut: 0.11 mm
+  on the closed lid.
