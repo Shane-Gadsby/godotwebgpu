@@ -5722,6 +5722,14 @@
 				Sets the frame rate dynamic 3D resolution tries to hold for [param viewport]. See [member Viewport.scaling_3d_dynamic_target_fps].
 			</description>
 		</method>
+		<method name="viewport_set_scaling_3d_history_scale">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="scale" type="float" />
+			<description>
+				Sets the size of the viewport's temporal upscaler history over its own size, from [code]1.0[/code] to [code]2.0[/code]. Used by FSR 2 and FSR 3. Equivalent to [member Viewport.scaling_3d_history_scale].
+			</description>
+		</method>
 		<method name="viewport_set_scaling_3d_mode">
 			<return type="void" />
 			<param index="0" name="viewport" type="RID" />

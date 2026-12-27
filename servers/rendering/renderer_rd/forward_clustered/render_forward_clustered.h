@@ -35,6 +35,7 @@
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
 #include "servers/rendering/renderer_rd/effects/fsr2.h"
 #include "servers/rendering/renderer_rd/effects/fsr3/fsr3.h"
+#include "servers/rendering/renderer_rd/effects/history_resolve.h"
 #ifdef DLSS_ENABLED
 #include "drivers/vulkan/dlss_vulkan.h"
 #endif
@@ -968,6 +969,7 @@ private:
 	RendererRD::FSR2Effect *fsr2_effect = nullptr;
 	// Made the first time a viewport asks for FSR 3, so its shaders compile only for a game that uses it.
 	RendererRD::FSR3Effect *fsr3_effect = nullptr;
+	RendererRD::HistoryResolve *history_resolve = nullptr;
 	RendererRD::SSEffects *ss_effects = nullptr;
 
 #ifdef METAL_MFXTEMPORAL_ENABLED

@@ -632,6 +632,7 @@ public:
 
 	virtual void viewport_set_scaling_3d_mode(RID p_viewport, RSE::ViewportScaling3DMode p_scaling_3d_mode) = 0;
 	virtual void viewport_set_scaling_3d_scale(RID p_viewport, float p_scaling_3d_scale) = 0;
+	virtual void viewport_set_scaling_3d_history_scale(RID p_viewport, float p_history_scale) = 0;
 	virtual void viewport_set_scaling_3d_dynamic(RID p_viewport, bool p_enabled) = 0;
 	virtual void viewport_set_scaling_3d_dynamic_target_fps(RID p_viewport, float p_fps) = 0;
 	virtual void viewport_set_scaling_3d_dynamic_min_scale(RID p_viewport, float p_scale) = 0;
