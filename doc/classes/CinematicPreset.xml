@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="CinematicPreset" inherits="Object" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		One call that gives a 3D scene a filmic starting look: temporal anti-aliasing, film tone curve, bloom, exposure, vignette and motion blur.
+	</brief_description>
+	<description>
+		A new project leaves post-processing and anti-aliasing off. [CinematicPreset] switches on a set of them, made only of settings the engine already has. Nothing is applied unless you ask: call [method apply] in a game, use [b]Project &gt; Tools &gt; Apply Cinematic Preset...[/b] in the editor, or tick [b]Cinematic look[/b] when creating a project, which also sets [member ProjectSettings.rendering/environment/defaults/default_environment] and [member ProjectSettings.rendering/environment/defaults/default_camera_attributes].
+		[codeblocks]
+		[gdscript]
+		func _ready():
+			CinematicPreset.apply(get_viewport(), $WorldEnvironment.environment, $Camera3D)
+		[/gdscript]
+		[/codeblocks]
+		There are two tiers. The standard one is the default. The top tier, for high-end desktop GPUs, uses FSR 2 with [member Viewport.scaling_3d_history_scale] at [code]2.0[/code]. The preset does not choose the tier from the GPU: offer it in your game's settings menu.
+		[b]Note:[/b] Forward+ is assumed. On the Mobile and Compatibility renderers, the temporal upscalers are not available and several effects are ignored.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="apply" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="viewport" type="Viewport" />
+			<param index="1" name="environment" type="Environment" />
+			<param index="2" name="camera" type="Camera3D" />
+			<param index="3" name="top_tier" type="bool" default="false" />
+			<description>
+				Calls [method apply_viewport], [method apply_environment] and [method apply_camera_attributes]. Any of [param viewport], [param environment] and [param camera] can be [code]null[/code] to leave it alone. If [param camera] has no [member Camera3D.attributes], a [CameraAttributesPractical] is created for it, which then takes the place of the [member WorldEnvironment.camera_attributes].
+			</description>
+		</method>
+		<method name="apply_camera_attributes" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="attributes" type="CameraAttributes" />
+			<param index="1" name="auto_exposure" type="bool" default="true" />
+			<param index="2" name="motion_blur" type="bool" default="true" />
+			<description>
+				Switches on vignetting (1 stop at the corners), local exposure (highlight contrast 0.6, shadow contrast 0.8), auto exposure (histogram metering from the 10th to the 90th percentile, scale 0.4, compensation 1 stop, adapting 3 stops a second up and 1 down) and motion blur (a 180 degree shutter on a 30 fps camera, 1/60 s). Pass [code]false[/code] to [param auto_exposure] or [param motion_blur] to switch that one off, for example from a settings menu.
+			</description>
+		</method>
+		<method name="apply_environment" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="environment" type="Environment" />
+			<description>
+				Sets the tone mapper to [constant Environment.TONE_MAPPER_CUSTOM] with its film curve in the ACEScg working space, and glow as a wide, faint lens bloom: additive, no HDR threshold, seven levels of [code]0.015[/code] each. Other properties are not changed.
+			</description>
+		</method>
+		<method name="apply_viewport" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="viewport" type="Viewport" />
+			<param index="1" name="top_tier" type="bool" default="false" />
+			<description>
+				Switches on debanding and 16x anisotropic filtering, turns MSAA and TAA off, sets the 3D scale to [code]1.0[/code] and picks temporal anti-aliasing at the window's resolution: DLAA (only in builds made with DLSS), else FSR 3 at native resolution, else FSR 2 (the web). With [param top_tier] it takes FSR 2 rather than FSR 3, which gains more from an oversized history, and sets the history scale to [code]2.0[/code] (DLAA ignores it); without, the history scale is [code]1.0[/code].
+			</description>
+		</method>
+		<method name="get_project_settings" qualifiers="static">
+			<return type="Dictionary" />
+			<description>
+				Returns the project settings [method write_project_settings] writes, by name: debanding, anisotropic filtering, FSR 3 at native resolution, circular depth of field at high quality with jitter, GPU-driven rendering and multi-bounce ambient occlusion.
+			</description>
+		</method>
+		<method name="write_project_settings" qualifiers="static">
+			<return type="int" enum="Error" />
+			<description>
+				Writes [method get_project_settings] into the project and saves it. Some of them need a restart. For use from the editor: an exported project cannot save its settings.
+			</description>
+		</method>
+	</methods>
+</class>

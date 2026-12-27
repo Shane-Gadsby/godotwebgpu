@@ -884,6 +884,7 @@ public:
 
 	FUNC2(viewport_set_scaling_3d_mode, RID, RSE::ViewportScaling3DMode)
 	FUNC2(viewport_set_scaling_3d_scale, RID, float)
+	FUNC2(viewport_set_scaling_3d_history_scale, RID, float)
 	FUNC2(viewport_set_scaling_3d_dynamic, RID, bool)
 	FUNC2(viewport_set_scaling_3d_dynamic_target_fps, RID, float)
 	FUNC2(viewport_set_scaling_3d_dynamic_min_scale, RID, float)
