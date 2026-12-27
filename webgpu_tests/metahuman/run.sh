@@ -125,7 +125,7 @@ sed -i '/^metahuman\/hair\/strand_pass=/d; s#^\[params\]$#[params]\n\nmetahuman/
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a \
     "$EDITOR" --path "$STRANDS" --resolution 320x240 -s strand_check.gd >"$WORK/strands.log" 2>&1 || true
 grep -E "^(PASS|FAIL|SKIP|DONE|strand_check)" "$WORK/strands.log" || true
-if grep -A3 -m3 -E "SHADER ERROR|SCRIPT ERROR" "$WORK/strands_import.log" "$WORK/strands.log"; then exit 1; fi
+if grep -A3 -m3 -E "SHADER ERROR|SCRIPT ERROR|Error compiling" "$WORK/strands_import.log" "$WORK/strands.log"; then exit 1; fi
 grep -q "DONE failures=0" "$WORK/strands.log"
 
 echo "== nan"
