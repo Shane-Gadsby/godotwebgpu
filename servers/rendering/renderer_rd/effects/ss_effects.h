@@ -33,6 +33,7 @@
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/effects/gtao.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_contact_shadows.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/screen_space_contact_shadows_filter.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_reflection.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_reflection_downsample.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_reflection_filter.glsl.gen.h"
@@ -72,6 +73,8 @@
 #define RB_MIP_LEVEL SNAME("mip_level")
 
 #define RB_SSCS SNAME("sscs")
+#define RB_SSCS_RAW SNAME("sscs_raw")
+#define RB_SSCS_RESOLVED SNAME("sscs_resolved")
 
 class RenderSceneBuffersRD;
 
@@ -197,7 +200,7 @@ public:
 	};
 
 	void sscs_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSCSRenderBuffers &p_sscs_buffers, uint32_t p_contact_shadow_count);
-	void screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_buffers, SSCSRenderBuffers &p_sscs_buffers, const SSCSSettings &p_settings, const Projection *p_projections, Vector3 p_light_direction, uint32_t p_light_index, float p_blur, float p_taa_frame_count);
+	void screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_buffers, SSCSRenderBuffers &p_sscs_buffers, const SSCSSettings &p_settings, const Projection *p_projections, const Vector4 &p_light, uint32_t p_light_index, float p_blur, float p_taa_frame_count);
 
 private:
 	/* Settings */
@@ -617,10 +620,19 @@ private:
 	struct ScreenSpaceContactShadows {
 		ScreenSpaceContactShadowsShaderRD sscs_shader;
 		RID sscs_shader_version;
-		PipelineDeferredRD sscs_pipelines[SCREEN_SPACE_CONTACT_SHADOWS_MAX];
+		PipelineDeferredRD sscs_pipelines[SCREEN_SPACE_CONTACT_SHADOWS_MAX * 2]; // The second half writes for the filter.
 		RID border_sampler;
 
+		ScreenSpaceContactShadowsFilterShaderRD filter_shader;
+		RID filter_shader_version;
+		PipelineDeferredRD filter_pipelines[2]; // Resolve, soften.
 	} sscs;
+
+	struct ScreenSpaceContactShadowsFilterPushConstant {
+		int32_t screen_size[2];
+		float surface_thickness;
+		float blur;
+	};
 
 	struct ScreenSpaceContactShadowsPushConstant {
 		int32_t screen_size[2];

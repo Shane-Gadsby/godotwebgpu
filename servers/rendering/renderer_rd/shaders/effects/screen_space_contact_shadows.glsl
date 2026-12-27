@@ -21,7 +21,13 @@ float read_depth(vec2 p_uv) {
 	return textureLod(depth_buffer, p_uv, 0.0).x;
 }
 
+// With WRITE_OCCLUDER_DISTANCE the result goes to the filter (screen_space_contact_shadows_filter.glsl): the shadow in
+// red, and in green how far along the ray the first occluder was, in pixels / 255, which sets how soft the filter makes it.
+#ifdef WRITE_OCCLUDER_DISTANCE
+layout(rgba8, set = 0, binding = 1) uniform restrict writeonly image2D output_shadow;
+#else
 layout(r8, set = 0, binding = 1) uniform restrict writeonly image2D output_shadow;
+#endif
 
 layout(push_constant, std430) uniform Params {
 	ivec2 screen_size;
@@ -39,7 +45,9 @@ params;
 #endif
 #define SAMPLE_COUNT ((READ_COUNT - 1) * WAVE_SIZE - 1)
 #define HARD_SHADOW_SAMPLES 4
-#define FADE_OUT_SAMPLES 8
+// The second half of the ray fades to lit. A short fade left a hard edge where the ray ran out, most visible as wedges
+// and combs under hair.
+#define FADE_OUT_SAMPLES ((SAMPLE_COUNT + 1) / 2)
 
 // Reverse-Z
 #define DEPTH_NEAR 1.0
@@ -220,23 +228,33 @@ void main() {
 	int sample_index = thread_id + 1;
 	vec4 shadow_value = vec4(1.0);
 	float hard_shadow = 1.0;
+	int occluder = 0; // Samples (pixels) to the first one that shadows, 0 if none does.
 
 	for (int i = 0; i < HARD_SHADOW_SAMPLES; i++) {
 		float depth_delta = abs(start_depth - DepthData[sample_index + i] * depth_scale);
 		hard_shadow = min(hard_shadow, depth_delta);
+		if (occluder == 0 && depth_delta < 1.0) {
+			occluder = i + 1;
+		}
 	}
 
 	// Main averaged samples — accumulated into 4 buckets to soften aliasing
 	for (int i = HARD_SHADOW_SAMPLES; i < SAMPLE_COUNT - FADE_OUT_SAMPLES; i++) {
 		float depth_delta = abs(start_depth - DepthData[sample_index + i] * depth_scale);
 		shadow_value[i & 3] = min(shadow_value[i & 3], depth_delta);
+		if (occluder == 0 && depth_delta < 1.0) {
+			occluder = i + 1;
+		}
 	}
 
 	// Fade out samples — push distant shadow edge toward lit
 	for (int i = SAMPLE_COUNT - FADE_OUT_SAMPLES; i < SAMPLE_COUNT; i++) {
 		float depth_delta = abs(start_depth - DepthData[sample_index + i] * depth_scale);
-		float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) / float(FADE_OUT_SAMPLES + 1) * 0.75;
+		float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) / float(FADE_OUT_SAMPLES + 1);
 		shadow_value[i & 3] = min(shadow_value[i & 3], depth_delta + fade_out);
+		if (occluder == 0 && depth_delta + fade_out < 1.0) {
+			occluder = i + 1;
+		}
 	}
 
 	// Increase base shadow contrast
@@ -245,5 +263,5 @@ void main() {
 
 	// Average the 4 buckets, then take the harder of hard_shadow and averaged result
 	float shadow = min(hard_shadow, dot(shadow_value, vec4(0.25)));
-	imageStore(output_shadow, write_xy, vec4(shadow, 0.0, 0.0, 0.0));
+	imageStore(output_shadow, write_xy, vec4(shadow, min(float(occluder) / 255.0, 1.0), 0.0, 0.0));
 }

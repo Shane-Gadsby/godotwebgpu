@@ -169,6 +169,11 @@ bool sc_light_extras() {
 	return ((sc_packed_1() >> 8) & 1U) != 0;
 }
 
+// Some omni, spot or area light has a contact shadow layer this frame. A constant for the same reason.
+bool sc_positional_contact_shadows() {
+	return ((sc_packed_1() >> 9) & 1U) != 0;
+}
+
 float sc_luminance_multiplier() {
 	// Not used in clustered renderer but we share some code with the mobile renderer that requires this.
 	return 1.0;
