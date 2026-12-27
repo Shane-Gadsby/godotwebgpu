@@ -37,6 +37,7 @@
 #include "core/templates/self_list.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/shaders/skeleton.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/skeleton_normals.glsl.gen.h"
 #include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/storage/mesh_storage.h"
 #include "servers/rendering/storage/utilities.h"
@@ -161,6 +162,12 @@ private:
 
 			RID uniform_set;
 
+			// ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS: each vertex's rest normal and surrounding triangles
+			// (see SkinnedNormals), and the second skinning pass's uniform set for them.
+			RID normals_buffer;
+			RID normals_uniform_set;
+			bool normals_packed_neighbors = false;
+
 			// Virtualized geometry: the serialized cluster DAG, and the renderer's GPU copy of it (made on first use,
 			// owned by RendererRD::VirtualGeometry, freed with the surface).
 			Vector<uint8_t> virtual_geometry;
@@ -222,6 +229,7 @@ private:
 		struct Surface {
 			RID vertex_buffer[2];
 			RID uniform_set[2];
+			RID normals_uniform_set[2]; // Only with Mesh::Surface::normals_buffer.
 			uint32_t current_buffer = 0;
 			uint32_t previous_buffer = 0;
 			uint64_t last_change = 0;
@@ -382,6 +390,28 @@ private:
 
 		RID default_skeleton_uniform_set;
 	} skeleton_shader;
+
+	// The second skinning pass, for surfaces with ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS. Made on first use.
+	struct SkeletonNormalsShader {
+		struct PushConstant {
+			uint32_t vertex_count;
+			uint32_t skin_stride;
+			uint32_t skin_weight_offset;
+			uint32_t bone_offset;
+
+			uint32_t normal_tangent_stride;
+			uint32_t has_tangent;
+			uint32_t has_skeleton;
+			uint32_t packed_neighbors;
+		};
+
+		SkeletonNormalsShaderRD shader;
+		RID version;
+		RID version_shader;
+		RID pipeline;
+	} skeleton_normals_shader;
+
+	void _skinned_normals_surface_setup(Mesh::Surface *s, const RenderingServerTypes::SurfaceData &p_surface);
 
 	struct Skeleton {
 		bool use_2d = false;

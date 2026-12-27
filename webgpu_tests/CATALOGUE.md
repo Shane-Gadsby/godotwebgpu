@@ -778,7 +778,8 @@ With Tint gone there is no second converter to compare against, so the interface
 webgpu_tests/gl_perf/deferred_compile.sh <webgl template zip> <work dir> [editor] --max-boot-reads 10
 
 # How the WebGL 2 export presents its frame (task 831): no kept drawing buffer or canvas depth buffer, no copy of the canvas per frame, the
-# picture kept on frames that draw nothing, direct-to-screen viewports against ordinary ones; real-GPU Chrome, hidden display (~1 min). --browser firefox, --mutate.
+# picture kept on frames that draw nothing, direct-to-screen viewports against ordinary ones (web exports have it on by default, so the
+# ordinary modes force it off; the autoX ones are the default); real-GPU Chrome, hidden display (~1 min). --browser firefox, --mutate.
 webgpu_tests/web_present/run.sh <webgl template zip> <work dir> [editor]
 
 # The same direct-to-screen pictures natively (task 941): a direct-to-screen viewport must be presented, and be the picture the
@@ -940,6 +941,12 @@ webgpu_tests/gl_buffers/run.sh <webgl template zip> <work dir> [editor]
 # characters); real-GPU Chrome, hidden display (~1 min). Run after any change to mesh instances, skeletons or skeleton.glsl;
 # --shots <dir> and --compare <dir> check the pictures against another template's:
 webgpu_tests/gl_skinning/run.sh <webgl template zip> <work dir> [editor]
+
+# Normals recomputed after skinning (ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS, task 1091): bent meshes (4 and 8 weights, a blend
+# shape, a UV-split seam, over 65536 vertices) rendered by Forward+ and Mobile match a static mesh with worked-out normals and
+# tangents, and without the flag they do not; lavapipe, hidden display (~1 min). Run after a change to the skinning passes
+# (skeleton*.glsl, skinned_normals.cpp, MeshStorage::update_mesh_instances):
+webgpu_tests/skinned_normals/run.sh [editor]
 
 # MultiMesh and particle draws on the Compatibility renderer (task 848): 1, 50 and 500 of each, still and changing, set up no
 # vertex attribute once drawn; scenes reached by freeing and reallocating instance buffers and meshes draw like fresh ones and

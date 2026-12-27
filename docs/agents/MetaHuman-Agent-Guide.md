@@ -210,10 +210,12 @@ reimport keeps its old `Skin`: copy it again.
 
 ## What does not work, and traps
 
-- **Closed eyelids.** The face is moved by joints only, and Godot skins normals by the bones alone, so the head meshes of
-  face LODs 0 and 1 carry four blend shapes (`normals_eyeBlinkL`/`R`, `normals_eyeLookDownL`/`R`) with the normals of those
-  poses; `MetaHumanRig` drives them. Leave them alone, and keep them on a mesh you replace or process. Other expressions
-  still shade with bone-skinned normals. A scene imported before this needs a Reimport of `head.dna`.
+- **Expression shading.** The face is moved by joints only, and a skinned normal only turns with its bones, so the head
+  meshes carry `Mesh.ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS`: their normals and tangents are turned after skinning to follow
+  the posed triangles (Forward+ and Mobile; the Compatibility renderer ignores it, and a blink there shades the lid dark).
+  Keep the flag on a head mesh you rebuild or replace. A scene imported before this needs a Reimport of `head.dna`.
+- **Skin weights.** Head vertices have up to 12 joint influences and Godot keeps 8. The importer picks the head's LOD 0
+  and 1 weights to follow all of them over the rig's face controls. Reimport `head.dna` to get this in an older project.
 - **Pores and lips** need Unreal's pore mask and four pore maps, which the same script writes into the same folder.
   With them the head (not the body, whose UVs the masks do not fit) shows neutral pores on most of the face, vertical
   lines on the lips, horizontal creases on the upper lids and larger pores on the nose, as Unreal's Scalable Normals

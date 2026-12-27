@@ -32,10 +32,16 @@ func _ready() -> void:
 				shot = a.trim_prefix("shot=")
 	var direct := mode.begins_with("direct")
 	if mode.begins_with("auto"):
+		# Natively. A web export has it on already (the .web override), which is what these measure there.
 		ProjectSettings.set_setting("rendering/gl_compatibility/direct_to_screen", true)
 		mode_key = mode.trim_prefix("auto")
 	elif mode.begins_with("normal"):
 		mode_key = mode.trim_prefix("normal")
+	# What autoX is measured against, and "direct" by hand: the offscreen path, which a web export no longer takes by
+	# default. "disable", "lowproc" and "offscreen" stay on the default, as a game gets them.
+	if mode == "steady" or mode.begins_with("normal") or direct:
+		ProjectSettings.set_setting("rendering/gl_compatibility/direct_to_screen", false)
+		ProjectSettings.set_setting("rendering/gl_compatibility/direct_to_screen.web", false)
 	var auto := not mode_key.is_empty() and mode.begins_with("auto")
 	var vp: Viewport = get_viewport()
 	if mode.ends_with("rect"):

@@ -280,6 +280,8 @@ TEST_CASE("[HtmlUI][Gallery][EditorTools] a cell puts its state, look, scheme an
 TEST_CASE("[HtmlUI][Gallery][EditorTools] compare_cell writes, matches and mismatches a golden under the cell's own id") {
 	const String root = make_kit("compare");
 	const String golden_dir = make_folder("compare_golden");
+	// The first compare wants no golden, and an earlier run that used the same user:// folder left one.
+	REQUIRE(DirAccess::open(golden_dir)->erase_contents_recursive() == OK);
 	HtmlUIGallery *g = memnew(HtmlUIGallery);
 	g->scan(root);
 	g->set_output_dir(make_folder("compare_out"));

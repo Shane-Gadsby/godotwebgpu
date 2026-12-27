@@ -10,7 +10,7 @@
 #   never    = 2: what the export held before
 #   always   = 1
 #   auto     = 0, on a project that uses HtmlView (the default)
-#   auto3d   = 0, on a project that names HtmlView3D in code (the baker's scan skips comments)
+#   auto3d   = 0, on a project that names HtmlView3D in code (the baker's scan skips comments) and one -godot-effect
 #   control  = 0, on a project that does not
 # and check_html_bake_packs.py compares their shader packs (the entries always adds are the painter's). Then, in headed system Chrome on the
 # real GPU (the browser-gpu procedure's harness, under xvfb-run), the never and always exports run the page and report the time
@@ -50,6 +50,8 @@ export_variant() { # <name> <bake_shaders setting> <project: html|html3d|plain>
 	if [[ "$kind" == html3d ]]; then
 		# Code, not a comment: the baker's scan skips comment lines, and it is what takes the project for 3D (task 802).
 		printf '\nfunc _unused_3d() -> void:\n\tvar _quad := HtmlView3D.new()\n' >> "$proj/main.gd"
+		# And one of the five -godot-effect names: an export bakes only the named ones (task 818).
+		printf '\nvar _effect := "-godot-effect: glow"\n' >> "$proj/main.gd"
 	fi
 	if [[ "$kind" == plain ]]; then
 		printf 'extends Control\n\nfunc _ready() -> void:\n\tpass\n' > "$proj/main.gd"

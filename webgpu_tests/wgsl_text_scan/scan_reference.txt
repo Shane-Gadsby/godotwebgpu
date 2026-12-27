@@ -560,8 +560,8 @@ M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_hex_frag.w
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_hex_frag.wgsl --keep-rw 0,35,58,147,155,268,283,452
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_hex_vert.wgsl 0
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_hex_vert.wgsl --keep-rw 0
-M servers_rendering_renderer_rd_shaders_effects_camera_finish.glsl_default_frag.wgsl 0,35,147,155,178,452
-M servers_rendering_renderer_rd_shaders_effects_camera_finish.glsl_default_frag.wgsl --keep-rw 0,35,147,155,178,452
+M servers_rendering_renderer_rd_shaders_effects_camera_finish.glsl_default_frag.wgsl 0,35,52,147,155,178,238,249,452
+M servers_rendering_renderer_rd_shaders_effects_camera_finish.glsl_default_frag.wgsl --keep-rw 0,35,52,147,155,178,238,249,452
 M servers_rendering_renderer_rd_shaders_effects_camera_finish.glsl_default_vert.wgsl 0
 M servers_rendering_renderer_rd_shaders_effects_camera_finish.glsl_default_vert.wgsl --keep-rw 0
 M servers_rendering_renderer_rd_shaders_effects_camera_histogram.glsl_count_comp.wgsl 0,147,155,179,452

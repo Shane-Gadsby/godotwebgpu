@@ -435,6 +435,10 @@ SHADER_REGISTRY = [
      GENERAL_DEFINES_NONE, [
         ("default", "", [COMP]),
     ]),
+    ("servers/rendering/renderer_rd/shaders/skeleton_normals.glsl",
+     GENERAL_DEFINES_NONE, [
+        ("default", "", [COMP]),
+    ]),
 
     # ── Particles (particles_storage.cpp:56) ────────────────────────
     ("servers/rendering/renderer_rd/shaders/particles.glsl",
