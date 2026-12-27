@@ -1113,7 +1113,7 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 
 		// A program that is still compiling: a finished one for the same vertex format and no more features stands in.
 		const ShaderGLES3::Fallback fallback = {
-			CanvasShaderGLES3::USE_NINEPATCH | CanvasShaderGLES3::USE_PRIMITIVE | CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_INSTANCING | CanvasShaderGLES3::USE_RGBA_SHADOWS | CanvasShaderGLES3::USE_INSTANCE_TEXTURE | CanvasShaderGLES3::USE_LINEAR_COLORS | CanvasShaderGLES3::USE_GI_CAPTURE,
+			CanvasShaderGLES3::USE_NINEPATCH | CanvasShaderGLES3::USE_PRIMITIVE | CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_INSTANCING | CanvasShaderGLES3::USE_PARTICLE_TRAILS | CanvasShaderGLES3::USE_RGBA_SHADOWS | CanvasShaderGLES3::USE_INSTANCE_TEXTURE | CanvasShaderGLES3::USE_LINEAR_COLORS | CanvasShaderGLES3::USE_GI_CAPTURE,
 			CanvasShaderGLES3::USE_AMBIENT_OCCLUSION | CanvasShaderGLES3::USE_CONTACT_SHADOWS | CanvasShaderGLES3::USE_TILED_LIGHTS | CanvasShaderGLES3::USE_GI,
 			CanvasShaderGLES3::DISABLE_LIGHTING,
 		};
@@ -1229,6 +1229,20 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 			polygon_data_u = material_storage->shaders.canvas_shader.version_get_uniform(CanvasShaderGLES3::POLYGON_DATA_U, shader_version, variant, specialization);
 		}
 
+		if (specialization & CanvasShaderGLES3::USE_PARTICLE_TRAILS) {
+			// The trail mesh's vertex shader blends the particle's segments, which are in a texture.
+			const Item::CommandParticles *pt = static_cast<const Item::CommandParticles *>(state.canvas_instance_batches[i].command);
+			GLuint trail_texture = 0;
+			uint32_t trail_amount = 0;
+			uint32_t trail_per_row = 0;
+			if (GLES3::ParticlesStorage::get_singleton()->particles_get_trail_data(pt->particles, trail_texture, trail_amount, trail_per_row)) {
+				glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - 14);
+				glBindTexture(GL_TEXTURE_2D, trail_texture);
+				material_storage->shaders.canvas_shader.version_set_uniform(CanvasShaderGLES3::PARTICLE_TRAIL_PER_ROW, trail_per_row, shader_version, variant, specialization);
+			}
+			material_storage->shaders.canvas_shader.version_set_uniform(CanvasShaderGLES3::PARTICLE_TRAIL_AMOUNT, trail_amount, shader_version, variant, specialization);
+		}
+
 		if (from_texture) {
 			glUniform1i(material_storage->shaders.canvas_shader.version_get_uniform(CanvasShaderGLES3::INSTANCE_DATA_START, shader_version, variant, specialization), state.canvas_instance_batches[i].start);
 			glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - 10);
@@ -1251,7 +1265,7 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 
 void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_render_target, const Transform2D &p_canvas_transform_inverse, Item *&current_clip, GLES3::CanvasShaderData::BlendMode p_blend_mode, Light *p_lights, uint32_t &r_index, bool &r_batch_broken, bool &r_sdf_used, const Point2 &p_repeat_offset) {
 	RSE::CanvasItemTextureFilter texture_filter = p_item->texture_filter == RSE::CANVAS_ITEM_TEXTURE_FILTER_DEFAULT ? state.default_filter : p_item->texture_filter;
-	const uint64_t specialization_command_mask = ~(CanvasShaderGLES3::USE_NINEPATCH | CanvasShaderGLES3::USE_PRIMITIVE | CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_POLYGON_UNIFORMS | CanvasShaderGLES3::USE_INSTANCING);
+	const uint64_t specialization_command_mask = ~(CanvasShaderGLES3::USE_NINEPATCH | CanvasShaderGLES3::USE_PRIMITIVE | CanvasShaderGLES3::USE_ATTRIBUTES | CanvasShaderGLES3::USE_POLYGON_UNIFORMS | CanvasShaderGLES3::USE_INSTANCING | CanvasShaderGLES3::USE_PARTICLE_TRAILS);
 
 	if (texture_filter != state.canvas_instance_batches[state.current_batch_index].filter) {
 		_new_batch(r_batch_broken);
@@ -1714,6 +1728,10 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 					state.canvas_instance_batches[state.current_batch_index].specialization |= CanvasShaderGLES3::USE_INSTANCING;
 					state.canvas_instance_batches[state.current_batch_index].flags |= BATCH_FLAGS_INSTANCING_HAS_COLORS;
 					state.canvas_instance_batches[state.current_batch_index].flags |= BATCH_FLAGS_INSTANCING_HAS_CUSTOM_DATA;
+					if (particles_storage->particles_get_trail_size(particles) > 1) {
+						// The draw data in uniforms, as a mesh's: the trail mesh's bones take those attribute locations.
+						state.canvas_instance_batches[state.current_batch_index].specialization |= CanvasShaderGLES3::USE_PARTICLE_TRAILS | CanvasShaderGLES3::USE_POLYGON_UNIFORMS;
+					}
 
 					if (particles_storage->particles_has_collision(particles) && texture_storage->render_target_is_sdf_enabled(p_render_target)) {
 						// Pass collision information.
@@ -1752,7 +1770,7 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 					state.instance_data_array[r_index].dst_rect[j] = 0;
 					state.instance_data_array[r_index].ninepatch_margins[j] = 0;
 				}
-				if (c->type == Item::Command::TYPE_MESH) {
+				if (state.canvas_instance_batches[state.current_batch_index].specialization & CanvasShaderGLES3::USE_POLYGON_UNIFORMS) {
 					state.canvas_instance_batches[state.current_batch_index].polygon_data_index = state.mesh_draw_data.size();
 					state.mesh_draw_data.push_back(state.instance_data_array[r_index]);
 				}
@@ -2036,7 +2054,9 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 			ERR_FAIL_COND(mesh.is_null());
 
 			// A mesh of its own (not a multimesh or particles) reads its draw data from uniforms, set once for its surfaces.
-			const bool uniform_draw_data = state.canvas_instance_batches[p_index].command_type == Item::Command::TYPE_MESH;
+			// Particle trails too: their bones need the attribute locations.
+			const bool trails = state.canvas_instance_batches[p_index].specialization & CanvasShaderGLES3::USE_PARTICLE_TRAILS;
+			const bool uniform_draw_data = state.canvas_instance_batches[p_index].command_type == Item::Command::TYPE_MESH || trails;
 			if (uniform_draw_data) {
 				const InstanceData &draw_data = state.mesh_draw_data[state.canvas_instance_batches[p_index].polygon_data_index];
 				glUniform4fv(p_polygon_data_f, 3, draw_data.world);
@@ -2055,6 +2075,9 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 				GLuint index_array_gl = 0;
 
 				uint64_t vertex_input_mask = state.canvas_instance_batches[p_index].vertex_input_mask;
+				if (trails) {
+					vertex_input_mask |= RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS;
+				}
 
 				if (mesh_instance.is_valid()) {
 					mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(mesh_instance, j, vertex_input_mask, false, vertex_array_gl);
@@ -2123,9 +2146,11 @@ void RasterizerCanvasGLES3::_render_batch(Light *p_lights, uint32_t p_index, int
 					glDisableVertexAttribArray(1);
 					glDisableVertexAttribArray(2);
 					glDisableVertexAttribArray(5);
-					glDisableVertexAttribArray(8);
-					glDisableVertexAttribArray(9);
-					glDisableVertexAttribArray(10);
+					if (!trails) { // Attribute 10 is a trail mesh's bones.
+						glDisableVertexAttribArray(8);
+						glDisableVertexAttribArray(9);
+						glDisableVertexAttribArray(10);
+					}
 				}
 				if (r_render_info) {
 					// Meshes, Particles, and MultiMesh are always just one object with one draw call.

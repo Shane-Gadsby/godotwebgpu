@@ -18,6 +18,7 @@ INTERPOLATE_EMISSION = false
 SUB_EMITTER = false
 SUB_EMIT_PASS = false
 SUB_EMIT_CHILD = false
+TRAIL_SEGMENT = false
 
 #[vertex]
 
@@ -215,6 +216,21 @@ vec4 sample_field(uint p_index, vec3 p_uvw) {
 	return textureLod(field_texture_6, p_uvw, 0.0);
 }
 #endif
+
+#ifdef TRAIL_SEGMENT
+// A step of one trail segment: a particle that replays what its head (segment 0) did, some steps ago. The segments are
+// run one at a time after the heads, each with the frame parameters of its age (the trail_frame is the newest step's).
+// The heads' records as this step left them, laid out as a process buffer.
+uniform highp usampler2D trail_heads;
+uniform uint trail_head_stride;
+uniform uint trail_head_per_row;
+uniform uint trail_frame;
+
+uvec4 trail_head(uint p_index, int p_attribute) {
+	ivec2 at = ivec2(int((p_index % trail_head_per_row) * trail_head_stride) + p_attribute, int(p_index / trail_head_per_row));
+	return texelFetch(trail_heads, at, 0);
+}
+#endif // TRAIL_SEGMENT
 
 #define EMISSION_FLAG_HAS_POSITION uint(1)
 #define EMISSION_FLAG_HAS_ROTATION_SCALE uint(2)
@@ -436,8 +452,71 @@ void main() {
 #endif
 	}
 
+#ifdef TRAIL_SEGMENT
+	// As Forward+'s second dispatch.
+	uint head_index = uint(gl_VertexID) % total_particles;
+	uvec4 head_velocity_flags = trail_head(head_index, 1);
+	uint head_flags = head_velocity_flags.w;
+	bool trail_step_done = false;
+	if (bool(head_flags & PARTICLE_FLAG_STARTED)) {
+		// Keep where the head started, and the frame it did.
+		out_color = uintBitsToFloat(trail_head(head_index, 0));
+		out_custom = uintBitsToFloat(trail_head(head_index, 2));
+		out_velocity_flags.xyz = uintBitsToFloat(head_velocity_flags.xyz);
+		flags = PARTICLE_FLAG_TRAILED | ((trail_frame & PARTICLE_FRAME_MASK) << PARTICLE_FRAME_SHIFT);
+		xform[0] = uintBitsToFloat(trail_head(head_index, 3));
+		xform[1] = uintBitsToFloat(trail_head(head_index, 4));
+#ifdef MODE_3D
+		xform[2] = uintBitsToFloat(trail_head(head_index, 5));
+		int userdata_at = 6;
+#else
+		xform[2] = vec4(0.0, 0.0, 1.0, 0.0);
+		int userdata_at = 5;
+#endif
+		xform[3] = vec4(0.0, 0.0, 0.0, 1.0);
+		xform = godot_matrix_store(transpose(xform));
+#ifdef USERDATA1_USED
+		out_userdata1 = uintBitsToFloat(trail_head(head_index, userdata_at++));
+#endif
+#ifdef USERDATA2_USED
+		out_userdata2 = uintBitsToFloat(trail_head(head_index, userdata_at++));
+#endif
+#ifdef USERDATA3_USED
+		out_userdata3 = uintBitsToFloat(trail_head(head_index, userdata_at++));
+#endif
+#ifdef USERDATA4_USED
+		out_userdata4 = uintBitsToFloat(trail_head(head_index, userdata_at++));
+#endif
+#ifdef USERDATA5_USED
+		out_userdata5 = uintBitsToFloat(trail_head(head_index, userdata_at++));
+#endif
+#ifdef USERDATA6_USED
+		out_userdata6 = uintBitsToFloat(trail_head(head_index, userdata_at++));
+#endif
+	}
+	if (!bool(head_flags & PARTICLE_FLAG_ACTIVE)) {
+		// The whole trail goes with its head.
+		flags = 0u;
+		trail_step_done = true;
+	} else if (bool(flags & PARTICLE_FLAG_TRAILED) && (flags >> PARTICLE_FRAME_SHIFT) == (frame & PARTICLE_FRAME_MASK)) {
+		// This segment is now as old as its trail's start: from here on it does what the head did.
+		flags = PARTICLE_FLAG_ACTIVE | (head_flags & (PARTICLE_FRAME_MASK << PARTICLE_FRAME_SHIFT));
+		trail_step_done = true;
+	}
+	if (trail_step_done) {
+		xform = godot_matrix_store(transpose(xform));
+		out_xform_1 = xform[0];
+		out_xform_2 = xform[1];
+#ifdef MODE_3D
+		out_xform_3 = xform[2];
+#endif
+		out_velocity_flags.w = uintBitsToFloat(flags);
+		return;
+	}
+#else
 	//clear started flag if set
 	flags &= ~PARTICLE_FLAG_STARTED;
+#endif // TRAIL_SEGMENT
 
 	bool collided = false;
 	vec3 collision_normal = vec3(0.0);
@@ -451,7 +530,11 @@ void main() {
 		xform[3].xyz += out_velocity_flags.xyz * local_delta;
 	}
 #endif
+#ifdef TRAIL_SEGMENT
+	uint index = head_index;
+#else
 	uint index = uint(gl_VertexID);
+#endif
 #ifdef TAKES_REQUESTS
 	bool taken = false;
 	uint emit_flags = 0u;
@@ -532,7 +615,7 @@ void main() {
 			restart_custom = true;
 		}
 	}
-#else
+#elif !defined(TRAIL_SEGMENT)
 	if (emitting) {
 		float restart_phase = float(index) / float(total_particles);
 

@@ -80,6 +80,10 @@ private:
 		}
 	};
 
+	static constexpr uint32_t MAX_TRAIL_BIND_POSES = 256; // As in particles_copy.glsl.
+	static constexpr GLuint TRAIL_BIND_POSES_UNIFORM_LOCATION = 20;
+	static constexpr int TRAIL_FPS = 60; // Of a trail system without a fixed FPS.
+
 	struct ParticlesFrameParams {
 		enum {
 			MAX_ATTRACTORS = 32,
@@ -314,6 +318,20 @@ private:
 		bool prev_emission_origin_valid = false;
 		Vector3 prev_emission_origin;
 
+		// Trails: every particle is followed by `trail_size - 1` segments, which replay what it did some steps ago. The
+		// buffers hold all the particles (the trails' heads) first, then each segment's.
+		bool trails_enabled = false;
+		double trail_lifetime = 0.3;
+		Vector<Transform3D> trail_bind_poses;
+		bool trail_bind_poses_dirty = false;
+		GLuint trail_bind_pose_buffer = 0;
+		uint32_t trail_size = 1; // Of the buffers as they are now.
+		LocalVector<ParticlesFrameParams> frame_history; // The last `trail_lifetime` of steps, a ring.
+		uint32_t history_newest = 0;
+		GLuint trail_head_texture = 0; // A copy of the heads' records, for the segments' passes.
+		GLuint trail_data_texture = 0; // A copy of the instance buffer, for the trail mesh's vertex shader.
+		uint32_t trail_data_per_row = 0;
+
 		Transform3D emission_transform;
 		Vector3 emitter_velocity;
 		float interp_to_end = 0.0;
@@ -336,18 +354,19 @@ private:
 	void _particles_update_instance_buffer(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
 	bool _particles_need_camera(const Particles *particles) const;
 	uint32_t _particles_records_per_row(const Particles *particles) const;
-	void _particles_copy_records(const Particles *particles, GLuint p_buffer, GLuint &r_texture, const char *p_name);
+	void _particles_copy_records(GLuint p_buffer, uint32_t p_stride, uint32_t p_count, GLuint &r_texture, const char *p_name);
+	uint32_t _particles_get_wanted_trail_size(const Particles *particles) const;
 	void _particles_build_pyramid(SumPyramid &r_pyramid, ParticlesPyramidShaderGLES3::ShaderVariant p_first, GLuint p_records, uint32_t p_stride, uint32_t p_per_row, uint32_t p_count);
 	void _particles_free_pyramid(SumPyramid &r_pyramid);
 	void _particles_copy_to_source_texture(Particles *particles);
 #ifdef WEB_ENABLED
 	void _particles_request_positions();
 	void _particles_poll_positions();
-	void _particles_sort_by_depth(Particles *particles, const Vector3 &p_axis);
 #else
 	void _particles_copy_history(Particles *particles);
 	void _particles_sort_history(Particles *particles, const Vector3 &p_axis);
 #endif // WEB_ENABLED
+	void _particles_sort_by_depth(Particles *particles, const Vector3 &p_axis);
 
 	template <typename T>
 	void _particles_reverse_lifetime_sort(Particles *particles);
@@ -362,6 +381,7 @@ private:
 		ParticlesPyramidShaderGLES3 pyramid_shader;
 		RID pyramid_shader_version;
 		GLint sub_record_unit = 0; // The request pyramid and the free pyramid take the two units below.
+		GLint trail_head_unit = 0;
 		ParticlesSortKeysShaderGLES3 sort_keys_shader;
 		RID sort_keys_shader_version;
 		GLint field_texture_unit = 0; // The highest of the units the 3D field textures bind to.
@@ -502,11 +522,27 @@ public:
 		return particles->amount;
 	}
 
+	// The segments each particle is drawn with: 1 without trails.
+	uint32_t particles_get_trail_size(RID p_particles) const;
+
+	// For the trail mesh's vertex shader. Returns whether the system draws trails: then `r_texture` holds the instances,
+	// all of the particles' for each segment in turn, `r_per_row` to a row.
+	_FORCE_INLINE_ bool particles_get_trail_data(RID p_particles, GLuint &r_texture, uint32_t &r_amount, uint32_t &r_per_row) {
+		Particles *particles = particles_owner.get_or_null(p_particles);
+		if (!particles || particles->trail_size <= 1 || particles->trail_data_texture == 0) {
+			return false;
+		}
+		r_texture = particles->trail_data_texture;
+		r_amount = particles->amount;
+		r_per_row = particles->trail_data_per_row;
+		return true;
+	}
+
 	_FORCE_INLINE_ GLuint particles_get_gl_buffer(RID p_particles) {
 		Particles *particles = particles_owner.get_or_null(p_particles);
 
 #ifndef WEB_ENABLED
-		if (particles->draw_order == RSE::PARTICLES_DRAW_ORDER_VIEW_DEPTH && particles->sort_buffer_filled) {
+		if (particles->draw_order == RSE::PARTICLES_DRAW_ORDER_VIEW_DEPTH && particles->sort_buffer_filled && particles->trail_size <= 1) {
 			return particles->sort_buffer;
 		}
 #endif // !WEB_ENABLED
