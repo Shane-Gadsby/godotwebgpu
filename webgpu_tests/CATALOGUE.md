@@ -1064,3 +1064,10 @@ modules/html_ui/tests/pixel/texture_filter_run.sh
 webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
 # webgpu_tests/raytracing/run.sh also checks (tasks 1147, 1146, 1095): ray traced shadows leave out what visibility ranges and parents
 # hide, work without a WorldEnvironment, and an animated alpha tested mesh keeps one alpha entry.
+
+# lighting_truth (tasks 1124, 1125): two rooms (window, doorway, windowless room, props, head-sized spheres) against a path traced picture,
+# brightness and error by region (sunlit floor, sunlit room's shade, windowless room, heads) for no GI, SDFGI, VoxelGI, ray traced GI
+# and CinematicPreset's lighting tiers (preset, preset_rt: room A shade 0.8 to 1.3 of truth, board task 1126)
+# (rtgi rows SKIP without ray queries). Judge every bounce light or sky occlusion change with it. Ranges in expected.json; truth/ is Cycles
+# (truth.py). Takes the gpu lock itself; about three minutes on the 4080. --web: SDFGI and VoxelGI in a real-GPU Chrome export:
+webgpu_tests/lighting_truth/run.sh <editor binary> [out dir]   # VARIANTS=base,rtgi_high for some; --web <editor binary> [out dir]

@@ -39,9 +39,11 @@
 #include "scene/gui/check_box.h"
 #include "scene/gui/label.h"
 #include "scene/main/cinematic_preset.h"
+#include "servers/rendering/rendering_server.h"
 
 #ifndef _3D_DISABLED
 #include "scene/3d/camera_3d.h"
+#include "scene/3d/light_3d.h"
 #include "scene/3d/world_environment.h"
 
 // Records, as one do and undo step per property, what makes p_target equal to p_wanted (a changed copy of it).
@@ -92,7 +94,9 @@ void CinematicPresetDialog::_apply_to_scene(Node *p_root) {
 	if (!camera) {
 		camera = _find_first<Camera3D>(p_root);
 	}
-	if (!world_environment && !camera) {
+	DirectionalLight3D *sun = CinematicPreset::find_sun(p_root);
+	const CinematicPreset::LightingTier tier = CinematicPreset::get_lighting_tier();
+	if (!world_environment && !camera && !sun) {
 		return;
 	}
 
@@ -105,11 +109,15 @@ void CinematicPresetDialog::_apply_to_scene(Node *p_root) {
 			Ref<Environment> created;
 			created.instantiate();
 			CinematicPreset::apply_environment(created);
+			CinematicPreset::apply_lighting(nullptr, created, nullptr, tier);
+			CinematicPreset::apply_sky(created, sun, tier != CinematicPreset::LIGHTING_TIER_NONE && RS::get_singleton()->is_atmosphere_supported());
 			undo_redo->add_do_property(world_environment, "environment", created);
 			undo_redo->add_undo_property(world_environment, "environment", Variant());
 		} else {
 			Ref<Environment> wanted = environment->duplicate();
 			CinematicPreset::apply_environment(wanted);
+			CinematicPreset::apply_lighting(nullptr, wanted, nullptr, tier);
+			CinematicPreset::apply_sky(wanted, sun, tier != CinematicPreset::LIGHTING_TIER_NONE && RS::get_singleton()->is_atmosphere_supported());
 			_add_changed_properties(undo_redo, environment.ptr(), wanted.ptr());
 		}
 	}
@@ -130,7 +138,9 @@ void CinematicPresetDialog::_apply_to_scene(Node *p_root) {
 		owner = world_environment;
 		property = "camera_attributes";
 	}
-	if (owner) {
+	if (!camera && !world_environment) {
+		// Only a sun to change.
+	} else if (owner) {
 		Ref<CameraAttributesPractical> created;
 		created.instantiate();
 		CinematicPreset::apply_camera_attributes(created);
@@ -140,6 +150,14 @@ void CinematicPresetDialog::_apply_to_scene(Node *p_root) {
 		Ref<CameraAttributes> wanted = attributes->duplicate();
 		CinematicPreset::apply_camera_attributes(wanted);
 		_add_changed_properties(undo_redo, attributes.ptr(), wanted.ptr());
+	}
+
+	if (sun) {
+		const Dictionary sun_properties = CinematicPreset::get_lighting_sun_properties(tier);
+		for (const KeyValue<Variant, Variant> &kv : sun_properties) {
+			undo_redo->add_do_property(sun, kv.key, kv.value);
+			undo_redo->add_undo_property(sun, kv.key, sun->get(kv.key));
+		}
 	}
 
 	undo_redo->commit_action();
@@ -164,12 +182,28 @@ void CinematicPresetDialog::popup_dialog() {
 	apply_to_scene->set_disabled(EditorInterface::get_singleton()->get_edited_scene_root() == nullptr);
 	String text = TTR("These project settings will be written (restart the editor to see all of them):") + "\n";
 #ifndef _3D_DISABLED
-	const Dictionary settings = CinematicPreset::get_project_settings();
+	const Dictionary settings = CinematicPreset::get_project_settings(CinematicPreset::LIGHTING_TIER_NONE);
 	for (const KeyValue<Variant, Variant> &kv : settings) {
 		text += "\n" + String(kv.key) + " = " + kv.value.get_construct_string();
 	}
-#endif // _3D_DISABLED
 	text += "\n\n" + TTR("Applied to the open scene: the film tone curve, bloom, vignette, local and auto exposure and motion blur, on its WorldEnvironment and current Camera3D (undo works).");
+
+	const CinematicPreset::LightingTier tier = CinematicPreset::get_lighting_tier();
+	String tier_name = TTR("none: Mobile and Compatibility renderers are left alone");
+	if (tier == CinematicPreset::LIGHTING_TIER_RAY_TRACING) {
+		tier_name = TTR("ray tracing");
+	} else if (tier == CinematicPreset::LIGHTING_TIER_RASTER) {
+		tier_name = TTR("no ray tracing");
+	}
+	text += "\n\n" + vformat(TTR("Lighting (tier detected on this machine: %s)"), tier_name);
+	const Dictionary lighting = CinematicPreset::get_lighting_project_settings(tier);
+	for (const KeyValue<Variant, Variant> &kv : lighting) {
+		text += "\n" + String(kv.key) + " = " + kv.value.get_construct_string();
+	}
+	if (tier != CinematicPreset::LIGHTING_TIER_NONE) {
+		text += "\n\n" + TTR("Applied to the open scene: SDFGI, SSAO and SSR on its WorldEnvironment, the physical atmosphere if the scene has a sun and no sky of its own, and shadows with close-up cascade splits on the brightest DirectionalLight3D.");
+	}
+#endif // _3D_DISABLED
 	changes->set_text(text);
 	popup_centered(Size2(620, 0) * EDSCALE);
 }

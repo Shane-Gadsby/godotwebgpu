@@ -1,0 +1,319 @@
+extends Node
+# The lighting truth tier's scene (webgpu_tests/lighting_truth): two rooms, a window, a doorway, props and head-sized
+# spheres from scene.json, rendered with one bounce light method per variant and camera and saved linear.
+#
+# Native: args after --: <outdir> <variants,csv> <cams,csv>. Saves <variant>_<cam>.f32 (raw RGB float32, top row first,
+# the window's size) and the same picture as EXR.
+# Web: the variants come from the page's query (?variants=a,b&cams=c,d), and each picture is downloaded from the page as
+# <variant>_<cam>.f32 (at half size) with window.lightingTruthDone set at the end.
+
+var S: Dictionary
+var env: Environment
+var cam: Camera3D
+var sun: DirectionalLight3D
+var world: Node3D
+var voxel: VoxelGI
+var mirror: MeshInstance3D
+var outdir := ""
+var root: Window
+
+func lin(c: Array) -> Color:
+	return Color(c[0], c[1], c[2]).linear_to_srgb()
+
+func mat(c: Array) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = lin(c)
+	m.roughness = 1.0
+	m.metallic_specular = 0.0
+	m.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
+	return m
+
+func v3(a: Array) -> Vector3:
+	return Vector3(a[0], a[1], a[2])
+
+func build() -> void:
+	world = Node3D.new()
+	add_child(world)
+	env = Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = lin(S.sky.color)
+	env.background_energy_multiplier = S.sky.energy
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_BG
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_BG
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	var we := WorldEnvironment.new()
+	we.environment = env
+	world.add_child(we)
+	sun = DirectionalLight3D.new()
+	sun.light_color = lin(S.sun.color)
+	sun.light_energy = S.sun.energy
+	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 30.0
+	sun.light_angular_distance = 0.0
+	sun.shadow_bias = 0.03
+	sun.shadow_normal_bias = 1.0
+	world.add_child(sun)
+	var d := v3(S.sun.dir_to_light).normalized()
+	sun.look_at_from_position(d * 20.0, Vector3.ZERO, Vector3.UP)
+	for b: Dictionary in S.boxes:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = v3(b.size)
+		bm.material = mat(b.color)
+		mi.mesh = bm
+		mi.position = v3(b.center)
+		mi.rotation_degrees.y = b.rot_y
+		mi.name = b.name
+		mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
+		world.add_child(mi)
+	for s: Dictionary in S.spheres:
+		var mi := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = s.radius
+		sm.height = s.radius * 2.0
+		sm.radial_segments = 64
+		sm.rings = 32
+		sm.material = mat(s.color)
+		mi.mesh = sm
+		mi.position = v3(s.center)
+		mi.name = s.name
+		mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
+		world.add_child(mi)
+	cam = Camera3D.new()
+	cam.fov = S.vfov
+	cam.near = 0.05
+	cam.far = 100.0
+	world.add_child(cam)
+	cam.make_current()
+
+# What the preset variants change that the other variants assume: put back before each variant.
+const PRESET_PROJECT_SETTINGS := ["rendering/lights_and_shadows/contact_shadow/enabled"]
+
+func reset() -> void:
+	for setting: String in PRESET_PROJECT_SETTINGS:
+		ProjectSettings.set_setting(setting, false)
+	root.shadow_clipmap_quality = Viewport.SHADOW_CLIPMAP_QUALITY_OFF
+	root.positional_shadow_atlas_size = 4096
+	root.set_positional_shadow_atlas_quadrant_subdiv(0, Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_4)
+	RenderingServer.environment_set_ssao_method(RenderingServer.ENV_SSAO_METHOD_ASSAO)
+	RenderingServer.directional_shadow_atlas_set_size(4096, true)
+	sun.directional_shadow_split_1 = 0.1
+	sun.directional_shadow_split_2 = 0.2
+	sun.directional_shadow_split_3 = 0.5
+	sun.shadow_enabled = true
+	env.sdfgi_read_sky_light = true
+	env.sdfgi_min_cell_size = 0.2
+	env.sdfgi_use_occlusion = false
+	env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
+	env.ssao_enabled = false
+	env.ssil_enabled = false
+	env.sdfgi_enabled = false
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_BG
+	env.ambient_light_energy = 1.0
+	env.ssao_radius = 1.0
+	env.ssao_intensity = 2.0
+	env.ssil_radius = 5.0
+	env.ssil_intensity = 1.0
+	sun.visible = true
+	sun.light_indirect_energy = 1.0
+	root.raytracing_global_illumination = Viewport.RAYTRACING_QUALITY_OFF
+	root.raytracing_ambient_occlusion = Viewport.RAYTRACING_QUALITY_OFF
+	root.raytracing_shadows = Viewport.RAYTRACING_QUALITY_OFF
+	root.raytracing_reflections = Viewport.RAYTRACING_QUALITY_OFF
+	env.ssr_enabled = false
+	if mirror:
+		world.remove_child(mirror)
+		mirror.queue_free()
+		mirror = null
+	if voxel:
+		voxel.visible = false
+
+func rt(q: int, ao: bool) -> void:
+	env.ssil_enabled = true
+	root.raytracing_global_illumination = q
+	if ao:
+		env.ssao_enabled = true
+		root.raytracing_ambient_occlusion = q
+
+func variant(n: String) -> int:
+	# Returns the number of frames to settle.
+	reset()
+	match n:
+		"direct":  # calibration: sun only, no ambient
+			env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+			return 20
+		"skyonly":  # calibration: unoccluded sky ambient, no sun
+			sun.visible = false
+			return 20
+		"preset", "preset_rt":
+			# The lighting half of CinematicPreset alone (the truth is scene referred: no tone curve, bloom or exposure).
+			var tier := CinematicPreset.LIGHTING_TIER_RASTER if n == "preset" else CinematicPreset.LIGHTING_TIER_RAY_TRACING
+			CinematicPreset.apply_lighting(root, env, sun, tier)
+			return 600
+		"base":
+			return 20
+		"ssao":
+			env.ssao_enabled = true
+			return 40
+		"ssil":
+			env.ssao_enabled = true
+			env.ssil_enabled = true
+			return 60
+		"sdfgi", "sdfgi_fine", "sdfgi_occ":
+			env.sdfgi_enabled = true
+			env.sdfgi_cascades = 4
+			env.sdfgi_min_cell_size = 0.2 if n == "sdfgi" else 0.1
+			env.sdfgi_use_occlusion = n != "sdfgi"
+			env.sdfgi_read_sky_light = true
+			env.sdfgi_bounce_feedback = 0.5
+			env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_100_PERCENT
+			return 600
+		"sdfgi_occ02", "sdfgi_fine_noocc":
+			env.sdfgi_enabled = true
+			env.sdfgi_cascades = 4
+			env.sdfgi_min_cell_size = 0.2 if n == "sdfgi_occ02" else 0.1
+			env.sdfgi_use_occlusion = n == "sdfgi_occ02"
+			env.sdfgi_read_sky_light = true
+			env.sdfgi_bounce_feedback = 0.5
+			env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_100_PERCENT
+			return 600
+		"sdfgi_ssao":
+			env.sdfgi_enabled = true
+			env.sdfgi_min_cell_size = 0.1
+			env.sdfgi_use_occlusion = true
+			env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_100_PERCENT
+			env.ssao_enabled = true
+			return 600
+		"voxelgi", "voxelgi_ssao", "voxelgi_interior":
+			if voxel == null:
+				voxel = VoxelGI.new()
+				voxel.subdiv = VoxelGI.SUBDIV_256
+				voxel.size = Vector3(11.2, 3.6, 4.8)
+				voxel.position = Vector3(-2.1, 1.5, 0.0)
+				world.add_child(voxel)
+				voxel.bake(world)
+				print("VOXEL baked")
+			if voxel.data == null:
+				return -1
+			voxel.visible = true
+			voxel.data.interior = n == "voxelgi_interior"
+			env.ssao_enabled = n == "voxelgi_ssao"
+			return 60
+		"rtrefl":  # Ray traced reflections alone, in a mirror that shows what is behind the camera.
+			var m := StandardMaterial3D.new()
+			m.albedo_color = Color.WHITE
+			m.metallic = 1.0
+			m.roughness = 0.0
+			var box := BoxMesh.new()
+			box.size = Vector3(S.mirror.size[0], S.mirror.size[1], 0.01)
+			box.material = m
+			mirror = MeshInstance3D.new()
+			mirror.mesh = box
+			world.add_child(mirror)
+			var normal := v3(S.mirror.normal)
+			var center := v3(S.mirror.center) - normal * 0.005
+			mirror.look_at_from_position(center, center + normal, Vector3.UP)
+			env.ssr_enabled = true
+			root.raytracing_reflections = Viewport.RAYTRACING_QUALITY_HIGH
+			return 300
+		"rtgi_low":
+			rt(Viewport.RAYTRACING_QUALITY_LOW, false)
+			return 300
+		"rtgi_medium":
+			rt(Viewport.RAYTRACING_QUALITY_MEDIUM, false)
+			return 300
+		"rtgi_high":
+			rt(Viewport.RAYTRACING_QUALITY_HIGH, false)
+			return 300
+		"rtgi_ultra":
+			rt(Viewport.RAYTRACING_QUALITY_ULTRA, false)
+			return 300
+		"rtgi_ultra_ao":
+			rt(Viewport.RAYTRACING_QUALITY_ULTRA, true)
+			return 300
+		"rtgi_high_ao":
+			rt(Viewport.RAYTRACING_QUALITY_HIGH, true)
+			return 300
+	push_error("unknown variant " + n)
+	return 20
+
+func settle(n: int) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+func _ready() -> void:
+	run.call_deferred()
+
+# The picture as the window holds it: scene-referred linear RGB float.
+func capture() -> Image:
+	await RenderingServer.frame_post_draw
+	if OS.has_feature("web"):
+		var image: Image = await RenderingServer.texture_2d_get_awaitable(root.get_texture().get_rid())
+		return image
+	return root.get_texture().get_image()
+
+func query(p_name: String, p_default: String) -> String:
+	var value: Variant = JavaScriptBridge.eval("new URLSearchParams(location.search).get('%s')" % p_name)
+	return p_default if value == null or str(value).is_empty() else str(value)
+
+func run() -> void:
+	root = get_tree().root
+	var web := OS.has_feature("web")
+	var variants: String
+	var camera_names: String
+	if web:
+		variants = query("variants", "sdfgi,sdfgi_occ,voxelgi")
+		camera_names = query("cams", "a_patch,a_away,b_in")
+	else:
+		var args := OS.get_cmdline_user_args()
+		outdir = args[0]
+		variants = args[1]
+		camera_names = args[2]
+		DirAccess.make_dir_recursive_absolute(outdir)
+	S = JSON.parse_string(FileAccess.get_file_as_string("res://scene.json"))
+	root.use_hdr_2d = true
+	root.msaa_3d = Viewport.MSAA_DISABLED
+	build()
+	print("ADAPTER ", RenderingServer.get_video_adapter_name(), " rt=", RenderingServer.is_raytracing_supported(), " size=", root.size)
+	await settle(10)
+	var cams := {}
+	for c: Dictionary in S.cams:
+		cams[c.name] = c
+	for vn in variants.split(","):
+		if (vn.begins_with("rt") or vn.ends_with("_rt")) and not RenderingServer.is_raytracing_supported():
+			print("SKIP ", vn, " no hardware ray tracing")
+			continue
+		var frames := variant(vn)
+		if frames < 0:
+			print("SKIP ", vn, " the engine could not bake it")
+			continue
+		# The mirror has its own camera.
+		for cn: String in (PackedStringArray(["mirror"]) if vn == "rtrefl" else camera_names.split(",")):
+			var c: Dictionary = S.mirror if cn == "mirror" else cams[cn]
+			cam.look_at_from_position(v3(c.eye), v3(c.at), Vector3.UP)
+			await settle(frames)
+			var img: Image = await capture()
+			if img == null or img.is_empty():
+				print("FAILED ", vn, "_", cn, " no picture")
+				continue
+			if not web:
+				img.save_exr(outdir.path_join("%s_%s.exr" % [vn, cn]))
+			img.convert(Image.FORMAT_RGBF)
+			if web:
+				# Half size (each pixel the mean of four), a quarter of the download and of the page's memory.
+				img.resize(img.get_width() / 2, img.get_height() / 2, Image.INTERPOLATE_BILINEAR)
+			var name_f32 := "%s_%s.f32" % [vn, cn]
+			if web:
+				JavaScriptBridge.download_buffer(img.get_data(), name_f32)
+				await settle(2)
+			else:
+				var file := FileAccess.open(outdir.path_join(name_f32), FileAccess.WRITE)
+				file.store_buffer(img.get_data())
+				file.close()
+			print("SHOT ", name_f32, " ", img.get_width(), "x", img.get_height())
+	print("LIGHTING_TRUTH_DONE")
+	if web:
+		JavaScriptBridge.eval("window.lightingTruthDone = true")
+	else:
+		get_tree().quit()
