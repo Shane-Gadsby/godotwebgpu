@@ -764,7 +764,9 @@ void vertex() {
 	// What is left of a strand the thinning is taking out: 0 collapses it to nothing.
 	float presence = 1.0;
 #ifdef HAIR_SCALP
-	if (thin_end > thin_begin) {
+	// Not in a shadow pass, whose camera is the light's: the ribbons cast only for the strand pass
+	// (MetaHumanStrandHair), and then as the whole set.
+	if (thin_end > thin_begin && !IN_SHADOW_PASS) {
 		float set_distance = distance(CAMERA_POSITION_WORLD, (MODEL_MATRIX * vec4(thin_center + thin_view.xyz, 1.0)).xyz) * thin_view.w;
 		float thinned = clamp((set_distance - thin_begin) / (thin_end - thin_begin), 0.0, 1.0);
 		float limit = mix(1.0 + THIN_SHRINK, thin_keep, thinned);
