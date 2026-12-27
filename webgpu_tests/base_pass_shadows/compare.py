@@ -6,6 +6,8 @@
 # only makes it brighter, so run.sh's draw count is what catches that.
 # <case><<other> holds no picture against Forward+: both are the got dir's, and <case> has to be darker than <other> on
 # at least DARKER percent of the pixels, which is the sun's shadow (task 1032).
+# <case>!<<other>: <case> is <other> with a shadow, so no pixel of it may be brighter: light and shadow summed after the
+# encode came out brighter where the light fell (task 860).
 import sys
 
 from PIL import Image, ImageChops, ImageStat
@@ -15,6 +17,7 @@ FAR = 24  # A pixel is far off past this difference in a channel.
 # it differs by with one shadow off (task 1032). Shadow edges are what the two filter differently.
 LIMITS = {
     "0s": (0.5, 0.5),  # 0.05, 0.07%; 6.64, 7.56%.
+    "0sv": (0.8, 0.8),
     "1s": (1.6, 2.5),  # 0.79, 1.20%; 4.80, 8.34%.
     "2s": (1.0, 1.0),  # 0.50, 0.33%; 2.36, 4.23%.
     "4s": (0.8, 0.4),  # 0.49, 0.10%; 1.38, 0.90%.
@@ -27,6 +30,8 @@ LIMITS = {
 MEAN = 4.0
 SHARE = 8.0
 DARKER = 4.0  # The sun's shadow darkens 7.56% of the pixels.
+BRIGHTER = 3  # Of 255: what a pixel may gain by the shadow flag, and the share of pixels that may gain more.
+BRIGHTER_SHARE = 0.1
 
 
 def measure(diff):
@@ -43,6 +48,19 @@ def load(path):
 failed = False
 got_dir, want_dir = sys.argv[1:3]
 for case in sys.argv[3:]:
+    if "!<" in case:
+        dark, light = case.split("!<")
+        r, g, b = ImageChops.subtract(load(f"{got_dir}/{dark}.png"), load(f"{got_dir}/{light}.png")).split()
+        worst = ImageChops.lighter(ImageChops.lighter(r, g), b)
+        brighter_share = 100.0 * sum(worst.histogram()[BRIGHTER + 1 :]) / (worst.width * worst.height)
+        ok = brighter_share <= BRIGHTER_SHARE
+        failed = failed or not ok
+        print(
+            "check {} no brighter than {}: {} ({:.2f}% of pixels brighter)".format(
+                dark, light, "ok" if ok else "BAD", brighter_share
+            )
+        )
+        continue
     if "<" in case:
         dark, light = case.split("<")
         share = measure(ImageChops.subtract(load(f"{got_dir}/{light}.png"), load(f"{got_dir}/{dark}.png")))[1]
