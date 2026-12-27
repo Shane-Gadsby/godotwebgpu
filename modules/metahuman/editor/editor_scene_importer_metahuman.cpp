@@ -366,6 +366,11 @@ Ref<Material> _material(Context &p_ctx, const String &p_id, const String &p_fall
 		_bind_texture(p_ctx, material, def, "normal", "normal_map", TEXTURE_NORMAL);
 		_bind_texture(p_ctx, material, def, "micro_normal", "micro_normal_map", TEXTURE_NORMAL);
 		const Dictionary fabric = def.get("fabric", Dictionary());
+		_bind_texture(p_ctx, material, def, "macro_variation", "macro_variation_map", TEXTURE_DATA);
+		if (material->get_shader_parameter("macro_variation_map").get_type() != Variant::NIL) {
+			material->set_shader_parameter("macro_variation_strength", 0.35);
+			material->set_shader_parameter("macro_scale", fabric.get("macro_scale", 10.0));
+		}
 		material->set_shader_parameter("fabric_color", _color(fabric.get("color", Variant()), Color(0.59, 0.59, 0.59)));
 		material->set_shader_parameter("stitch_color", _color(fabric.get("stitch_color", Variant()), Color(0.59, 0.59, 0.59)));
 		material->set_shader_parameter("micro_scale", fabric.get("micro_scale", 80.0));

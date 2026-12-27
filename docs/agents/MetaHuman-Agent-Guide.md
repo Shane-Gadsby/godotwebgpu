@@ -196,9 +196,7 @@ reimport keeps its old `Skin`: copy it again.
 
 ## What does not work, and traps
 
-- **Not done:** wrinkle maps (the export has the textures but not the region masks), so the pore detail also covers the lips;
-  clothing normal maps lose their z (the cloth shader reads blue, which Godot's normal map compression sets to 0, so clothing
-  detail does not render as authored); no ARKit or Live Link input mapping (you drive the controls); HDF5 Alembic files.
+- **Not done:** wrinkle maps (the export has the textures but not the region masks), so the pore detail also covers the lips; no ARKit or Live Link input mapping (you drive the controls); HDF5 Alembic files.
 - **Hashed strand coverage needs TAA.** Solid is the default.
 - **Hair shaders** branch on `IN_SHADOW_PASS` and `abs(PROJECTION_MATRIX[1][1])` (the projection may flip Y), and clamp
   `v_coverage` before `pow()`: lash tips have width 0 and interpolate to -1e-9, which was NaN on NVIDIA and, spread by the
