@@ -757,7 +757,7 @@
 			<param index="0" name="direction" type="int" enum="HtmlView.Direction" />
 			<param index="1" name="player" type="int" default="0" />
 			<description>
-				Moves focus to the nearest focusable element in a [enum Direction], or to the element the focused one's [code]nav-up[/code], [code]nav-down[/code], [code]nav-left[/code] or [code]nav-right[/code] names for it. [param player] is the player whose focus moves (see [method set_player_device]); the default is the first player, the keyboard and mouse.
+				Moves focus to the nearest focusable element in a [enum Direction], or to the element the focused one's [code]nav-up[/code], [code]nav-down[/code], [code]nav-left[/code] or [code]nav-right[/code] names for it. Inside a scrolling panel ([code]overflow: auto[/code] or [code]scroll[/code]) the panel's own elements come first and are scrolled into view; where the next is far past the edge, or none is left that way, the panel scrolls by 40 px, and the focus leaves it only at its end. Outside it, elements that show come before ones scrolled out of a panel. Arrow keys and the D-pad move the same way. [param player] is the player whose focus moves (see [method set_player_device]); the default is the first player, the keyboard and mouse.
 			</description>
 		</method>
 		<method name="notify_changed">

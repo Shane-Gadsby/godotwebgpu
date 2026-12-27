@@ -107,4 +107,78 @@ div { letter-spacing: 2px; word-spacing: 3px; text-indent: 4px; }
 	memdelete(plain);
 }
 
+static String focused_id(HtmlView *p_view) {
+	Ref<HtmlElement> f = p_view->get_focused_element();
+	return f.is_valid() ? String(f->get_id()) : String();
+}
+
+static float scroll_top(HtmlView *p_view, const char *p_id) {
+	return p_view->get_element_by_id(p_id)->get_scroll_position().y;
+}
+
+static const char *PANEL_STYLE = "<style>body{margin:0} button{display:block;width:200px;height:30px;margin:0;border:0;padding:0}"
+								 " #panel{height:100px;width:300px;overflow:auto} p{margin:0;height:90px}</style>";
+
+TEST_CASE("[SceneTree][HtmlUI][Library1089] arrow keys walk the rows of a scrolling panel and leave it at its end") {
+	HtmlView *v = make_view(String(PANEL_STYLE) + "<button id='tab'>tab</button><div id='panel'><button id='r0'>0</button><p></p><button id='r1'>1</button><p></p><button id='r2'>2</button><p></p></div><button id='back'>back</button>");
+	v->get_element_by_id("r0")->focus();
+	CHECK(v->move_focus_for_player(HtmlView::DIR_DOWN, 0));
+	CHECK(focused_id(v) == "r1"); // not the button below the panel, which is nearer
+	const float at_r1 = scroll_top(v, "panel");
+	CHECK(at_r1 > 0);
+	v->move_focus_for_player(HtmlView::DIR_DOWN, 0);
+	CHECK(focused_id(v) == "r2");
+	const float at_r2 = scroll_top(v, "panel");
+	CHECK(at_r2 > at_r1);
+	// What follows the last row is scrolled to before the focus leaves.
+	int presses = 0;
+	while (focused_id(v) == "r2" && presses < 10) {
+		v->move_focus_for_player(HtmlView::DIR_DOWN, 0);
+		presses++;
+	}
+	CHECK(focused_id(v) == "back");
+	CHECK(presses > 1);
+	const Ref<HtmlElement> panel = v->get_element_by_id("panel");
+	CHECK(scroll_top(v, "panel") == doctest::Approx(panel->get_scroll_size().y - panel->get_client_size().y));
+	// And back up: into the panel at what shows, then row by row, then out of the top.
+	v->move_focus_for_player(HtmlView::DIR_UP, 0);
+	CHECK(focused_id(v) == "r2");
+	v->move_focus_for_player(HtmlView::DIR_UP, 0);
+	CHECK(focused_id(v) == "r1");
+	v->move_focus_for_player(HtmlView::DIR_UP, 0);
+	CHECK(focused_id(v) == "r0");
+	presses = 0;
+	while (focused_id(v) == "r0" && presses < 10) {
+		v->move_focus_for_player(HtmlView::DIR_UP, 0);
+		presses++;
+	}
+	CHECK(focused_id(v) == "tab");
+	CHECK(scroll_top(v, "panel") == 0);
+	memdelete(v);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][Library1089] from outside a scrolling panel its rows that do not show are not nearer than those that do") {
+	HtmlView *v = make_view(String(PANEL_STYLE) + "<div id='panel'><button id='r0'>0</button><p></p><button id='r1'>1</button><p></p><button id='r2'>2</button></div><button id='back' style='margin-top:300px'>back</button>");
+	v->get_element_by_id("back")->focus();
+	v->move_focus_for_player(HtmlView::DIR_UP, 0);
+	CHECK(focused_id(v) == "r0");
+	CHECK(scroll_top(v, "panel") == 0);
+	memdelete(v);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][Library1089] a panel that scrolls sideways is walked before it is left") {
+	HtmlView *v = make_view("<style>body{margin:0;display:flex} #panel{display:flex;width:100px;height:60px;overflow:auto;flex:none} button{flex:none;width:60px;height:30px;margin:0 60px 0 0;border:0;padding:0}</style>"
+							"<div id='panel'><button id='a'>a</button><button id='b'>b</button></div><button id='out'>o</button>");
+	v->get_element_by_id("a")->focus();
+	v->move_focus_for_player(HtmlView::DIR_RIGHT, 0);
+	CHECK(focused_id(v) == "b");
+	int presses = 0;
+	while (focused_id(v) == "b" && presses < 10) {
+		v->move_focus_for_player(HtmlView::DIR_RIGHT, 0);
+		presses++;
+	}
+	CHECK(focused_id(v) == "out");
+	memdelete(v);
+}
+
 } // namespace TestHtmlUILibrary1089

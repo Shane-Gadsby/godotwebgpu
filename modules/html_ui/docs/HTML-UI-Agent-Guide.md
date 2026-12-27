@@ -644,6 +644,9 @@ a player typed first, or build the line with `create_element()` and `text_conten
   (tokens `--ui-focus-ring`, `--ui-focus-ring-inset`, `--ui-focus-ring-danger`, `--dlg-focus-ring`, plain rules of the same weight, an outline over the top): `kits/game_ui/ui_kit/README.md`, "Focus rings".
 - Focus: arrows and D-pad move spatially with no set-up. The one exception is a focused widget of section 7 (a tab, a menu item, a grabbed splitter), which takes the arrows along its own axis; the shoulder buttons scroll a page, except where a tab list is in reach (they change tab). `-godot-focus-group: group up down` keeps the arrows inside except in the listed
   directions and remembers the last child; `-godot-focus-wrap: wrap` wraps. Anything else focusable needs `tabindex="0"`.
+- Scrolling panels (`overflow: auto`) are walked by the arrows and the D-pad: no script needed. From inside one, its own rows come first, scrolled into
+  view; where the next is more than a panel's height (or width) past the edge, or nothing focusable is left that way (text after the last row), a
+  press scrolls 40 px, and the focus leaves only once the panel is at its end. From outside, the rows that show come before the ones scrolled away.
 - Large print: `view.text_scale` (and the project's `html_ui/accessibility/text_scale`) multiplies font sizes and fixed line heights (`24px`, `12pt`,
   `vh`), as a browser's text-only zoom does: no second style sheet for them. Widths, heights, padding and letter spacing in px stay; write the ones
   that must grow with the text in `em`, `rem`, `ch` or `lh`.
