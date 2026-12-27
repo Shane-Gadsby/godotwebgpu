@@ -4,7 +4,8 @@ extends SceneTree
 # - lit from one side, the strands on the far side are dark (the density grid marched towards the light), and the
 #   same with the head turned and the light turned with it (the grid stays on the head);
 # - the scene's shadow bias doesn't black the strands out, though they lie inside their own shadow caster;
-# - the skin under the hairline is darker for the hair above it, a cheek away from any hair is not.
+# - the skin under the hairline is darker for the hair above it, a cheek away from any hair is not;
+# - the scalp under the roots is darker than without the mask, the cheek is not.
 #
 #   godot --path <project> --rendering-driver vulkan -s hair_shadow_check.gd [-- <picture prefix>]
 
@@ -194,6 +195,7 @@ func run() -> void:
 	key.shadow_enabled = false
 	key.look_at_from_position(Vector3.ZERO, Vector3(0, -0.3, -1).normalized())
 	_show_hair(false)
+	_set_skin(&"scalp_darkening", 0.0)
 	_set_skin(&"hair_occlusion_density", 0.0)
 	var open := await _shot("skin_without")
 	_set_skin(&"hair_occlusion_density", null)
@@ -234,6 +236,44 @@ func run() -> void:
 				cheek_count += 1
 	cheek /= maxi(cheek_count, 1)
 	_report(cheek_count > 20 and absf(cheek.x - cheek.y) < 0.02 * cheek.y, "a cheek 4 cm from any hair is %.4f with and %.4f without (%d samples; under 2%%)" % [cheek.x, cheek.y, cheek_count])
+
+	# The scalp mask, seen from above.
+	cam.look_at_from_position(CENTER + Vector3(0, 1.0, 1.0), CENTER)
+	_set_skin(&"hair_occlusion_density", 0.0)
+	_set_skin(&"scalp_darkening", 0.0)
+	var plain := await _shot("scalp_without")
+	_set_skin(&"scalp_darkening", null)
+	var masked := await _shot("scalp_with")
+	_set_skin(&"hair_occlusion_density", null)
+	# Where the mask is dense: drawn by itself.
+	var show := Shader.new()
+	show.code = "shader_type spatial;\nrender_mode unshaded;\nuniform sampler2D scalp_mask : hint_default_black;\nvoid fragment() { ALBEDO = vec3(0.0, step(0.8, textureLod(scalp_mask, UV, 0.0).r), 0.0); }"
+	var overridden: Array = []
+	for mi: MeshInstance3D in _meshes():
+		if not String(mi.name).begins_with("head_lod"):
+			continue
+		var m := mi.get_active_material(0) as ShaderMaterial
+		if m and m.shader.code.contains("sampler2D scalp_mask") and m.get_shader_parameter("scalp_mask"):
+			var shown := ShaderMaterial.new()
+			shown.shader = show
+			shown.set_shader_parameter("scalp_mask", m.get_shader_parameter("scalp_mask"))
+			mi.material_override = shown
+			overridden.append(mi)
+	var dense := await _shot("scalp_mask")
+	for mi: MeshInstance3D in overridden:
+		mi.material_override = null
+	var inside := PackedByteArray()
+	inside.resize(SIZE.x * SIZE.y)
+	var inside_count := 0
+	for y in SIZE.y:
+		for x in SIZE.x:
+			var c := dense.get_pixel(x, y)
+			if c.a > 0.9 and c.g > 0.9 and c.r < 0.1:
+				inside[y * SIZE.x + x] = 1
+				inside_count += 1
+	var under := _mean(masked, inside)
+	var bare := _mean(plain, inside)
+	_report(inside_count > 1000 and under < 0.4 * bare, "the scalp under the roots is %.4f against %.4f without the mask (%d pixels; under 40%%)" % [under, bare, inside_count])
 
 	print("DONE failures=%d" % failures)
 	quit(1 if failures > 0 else 0)

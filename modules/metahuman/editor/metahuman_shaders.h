@@ -254,6 +254,26 @@ inline constexpr const char *EYE_HAIR_OCCLUSION_FRAGMENT = R"(	{
 	}
 )";
 
+// The scalp under the hair (metahuman/hair/scalp_mask): where strands grow, the head's skin is darker and less
+// glossy. The mask is baked from the grooms' roots into the head's UVs; black (no effect) on every other mesh.
+inline constexpr const char *SKIN_SCALP_UNIFORMS = R"(// R the scalp's roots, G the brows', 1 where they grow as thickly as most do.
+uniform sampler2D scalp_mask : hint_default_black, filter_linear_mipmap, repeat_disable;
+// What the skin's color is multiplied by under dense hair: the importer gives the square root of the hair's
+// color, about what light that went through hair and back keeps.
+uniform vec3 scalp_tint : source_color = vec3(0.45, 0.35, 0.28);
+uniform float scalp_darkening : hint_range(0.0, 1.0) = 0.7;
+
+)";
+
+inline constexpr const char *SKIN_SCALP_FRAGMENT = R"(	{
+		vec2 roots = texture(scalp_mask, UV).rg;
+		float covered = max(roots.r, roots.g) * scalp_darkening;
+		ALBEDO *= mix(vec3(1.0), scalp_tint, covered);
+		ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), covered);
+		SPECULAR *= 1.0 - 0.5 * covered;
+	}
+)";
+
 // Writing SSS_STRENGTH at all turns on Forward+'s screen-space scattering pass for the material, and
 // writing the transmittance costs a shadow map read a light, so the importer drops these lines when
 // subsurface scattering is off.

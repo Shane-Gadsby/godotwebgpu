@@ -17,7 +17,7 @@ on its groomed shape, moves it on a head turn and brings it to rest.
 
 `hair_shadow_check.gd` (always run): lit from one side the far side of the hair is under 40% of the near one, the same
 with the head turned; a tight shadow bias changes the hair by under 5%; the forehead under the hairline is at least 25%
-darker for the hair above it and a cheek away from hair is unchanged.
+darker for the hair above it and a cheek away from hair is unchanged; the scalp mask's dense part is under 40% of bare skin.
 
 `eye_check.gd` (always run, offscreen like `nan_check.gd`) renders one eyeball alone: lit from one side the iris is
 brighter on the other (the caustic), the limbal ring darkens its edge, the pupil refracts under the cornea at 30 degrees,

@@ -154,6 +154,7 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/hair/skin_occlusion` | bool | `true` | Skin and eye shells are darker near hair, brows and lashes |
 | `metahuman/hair/skin_occlusion_density` | float 0-10 | `3.0` | How fast that darkening grows with the hair above |
 | `metahuman/hair/skin_occlusion_light` | float 0-1 | `0.7` | How much of it direct light takes too |
+| `metahuman/hair/scalp_mask` | bool | `true` | The head's skin is darker and less glossy where scalp and brow strands grow |
 | `metahuman/hair/eyebrows` | None, Strands | Strands | Eyebrow groom |
 | `metahuman/hair/eyelashes` | DNA Cards, Strands | Strands | The groom, or the DNA's cards |
 | `metahuman/hair/fuzz` | None, Strands | None | Fine facial hair groom: lit as the skin under it, so it shows mostly against the light |
@@ -173,7 +174,7 @@ mesh by setting its `MeshInstance3D.skeleton` to the character's `Skeleton3D`. A
 reimport keeps its old `Skin`: copy it again.
 
 <!-- check:source -->
-`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/materials/wrinkle_masks` `metahuman/materials/region_pores` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/strand_pass` `metahuman/hair/density_shadow` `metahuman/hair/skin_occlusion` `metahuman/hair/skin_occlusion_density` `metahuman/hair/skin_occlusion_light` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/beard` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size` `metahuman/textures/high_quality_color`
+`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/materials/wrinkle_masks` `metahuman/materials/region_pores` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/strand_pass` `metahuman/hair/density_shadow` `metahuman/hair/skin_occlusion` `metahuman/hair/skin_occlusion_density` `metahuman/hair/skin_occlusion_light` `metahuman/hair/scalp_mask` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/beard` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size` `metahuman/textures/high_quality_color`
 `modules/metahuman/editor/metahuman_clothing_binds.cpp` `metahuman/bind_to_dna`
 
 ## The runtime classes
@@ -207,6 +208,8 @@ renderer and need no light or shadow settings.
   `shadow_receive_offset` (0.03 m) outside themselves so it doesn't black them out.
 - **On the skin** (`skin_occlusion`): the same march from the skin along its bent normal, through a grid of every groom
   without the head. `hair_occlusion_density` and `hair_occlusion_light` are uniforms of the skin and eye shell materials.
+- **On the scalp** (`scalp_mask`): a mask of the strand roots in the head's UVs. `scalp_darkening` (0.7) and `scalp_tint`
+  on the head's skin material.
 
 The grids are rigid with the head bone, so long hair lying on the shoulders is shadowed as if it moved with the head. A
 material you put on a hair or skin mesh gets the grid by itself if its shader declares `hair_density`,

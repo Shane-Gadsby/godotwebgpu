@@ -33,7 +33,9 @@
 #include "../metahuman_strand_data.h"
 #include "metahuman_groom.h"
 
-// What the importer makes of the grooms for hair shadows: the density grids.
+#include "core/io/image.h"
+
+// What the importer makes of the grooms for hair shadows: density grids and the scalp mask.
 namespace MetaHumanHairShadowImport {
 
 // Grooms gathered into the arrays MetaHumanHairDensity::build() takes.
@@ -48,5 +50,9 @@ struct Strands {
 
 // p_head, its vertices p_head_scale times meters, fills the head in; null leaves it empty.
 Ref<MetaHumanHairDensity> build_density(const Strands &p_strands, const Ref<TriangleMesh> &p_head, float p_head_scale);
+
+// How thickly strands grow from each texel of the head's UV layout: R the scalp's, G the brows', 1 where
+// they are as dense as most of the groom is. p_arrays are a triangle mesh's (vertices, UVs, indices).
+Ref<Image> bake_root_mask(const Array &p_arrays, const LocalVector<Vector3> &p_scalp_roots, const LocalVector<Vector3> &p_brow_roots, int p_size);
 
 } // namespace MetaHumanHairShadowImport

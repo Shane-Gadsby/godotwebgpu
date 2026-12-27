@@ -36,6 +36,7 @@
 #include "../editor/metahuman_hair_shadow_import.h"
 #endif
 
+#include "scene/resources/mesh.h"
 #include "tests/test_macros.h"
 
 namespace TestMetaHumanHairShadow {
@@ -52,6 +53,31 @@ TEST_CASE("[MetaHuman] Hair shadows: a posed point goes back to where it was wit
 }
 
 #ifdef TOOLS_ENABLED
+
+TEST_CASE("[MetaHuman] Hair shadows: the scalp mask is 1 where strands grow and 0 elsewhere") {
+	// A 10 cm square in the XY plane, its UVs along X and Y, with hair rooted every millimeter on its left half.
+	PackedVector3Array vertices = { Vector3(0, 0, 0), Vector3(0.1, 0, 0), Vector3(0.1, 0.1, 0), Vector3(0, 0.1, 0) };
+	PackedVector2Array uvs = { Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1) };
+	PackedInt32Array indices = { 0, 1, 2, 0, 2, 3 };
+	Array arrays;
+	arrays.resize(Mesh::ARRAY_MAX);
+	arrays[Mesh::ARRAY_VERTEX] = vertices;
+	arrays[Mesh::ARRAY_TEX_UV] = uvs;
+	arrays[Mesh::ARRAY_INDEX] = indices;
+	LocalVector<Vector3> roots;
+	for (int y = 0; y < 100; y++) {
+		for (int x = 0; x < 50; x++) {
+			roots.push_back(Vector3(x, y, 0) * 0.001);
+		}
+	}
+	const Ref<Image> mask = MetaHumanHairShadowImport::bake_root_mask(arrays, roots, LocalVector<Vector3>(), 64);
+	REQUIRE(mask.is_valid());
+	CHECK(mask->get_format() == Image::FORMAT_RG8);
+	CHECK(mask->get_pixel(16, 32).r > 0.95);
+	CHECK(mask->get_pixel(48, 32).r < 0.01);
+	// No brow roots, so nothing in G.
+	CHECK(mask->get_pixel(16, 32).g == 0.0f);
+}
 
 TEST_CASE("[MetaHuman] Hair shadows: a groom's strands fill the grid") {
 	// A 2 cm square bundle of 0.1 mm strands, 4 cm long along Z, one every millimeter.
