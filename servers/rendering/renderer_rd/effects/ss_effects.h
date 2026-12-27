@@ -186,7 +186,7 @@ public:
 	RSE::SubSurfaceScatteringQuality sss_get_quality() const;
 	void sss_set_scale(float p_scale, float p_depth_scale);
 
-	void sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, const Projection &p_camera, const Size2i &p_screen_size);
+	void sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, RID p_albedo, const Projection &p_camera, const Size2i &p_screen_size);
 
 	/* Screen Space Shadows */
 	struct SSCSRenderBuffers {
@@ -664,7 +664,8 @@ private:
 
 		float depth_scale;
 		float aspect;
-		uint32_t pad[2];
+		uint32_t use_albedo;
+		uint32_t pad;
 	};
 
 	struct SubSurfaceScattering {

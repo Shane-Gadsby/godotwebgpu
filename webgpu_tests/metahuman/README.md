@@ -4,7 +4,7 @@ Checks for `modules/metahuman` (the `.dna` scene importer and `MetaHumanRig`, `w
 real MetaHuman export. None ships here: MetaHumans are not ours to redistribute, so pass your own.
 
 ```bash
-./run.sh ~/Downloads/Ava.zip            # import + verify.gd (headless) + nan_check.gd (lavapipe, Xvfb)
+./run.sh ~/Downloads/Ava.zip            # import + verify.gd (headless) + the render checks (lavapipe, Xvfb)
 ./run.sh ~/Downloads/Ava.zip --shots    # also render work/shots/*.png (lavapipe under Xvfb, no window)
 ./run.sh ~/Downloads/Ava.zip --export   # also export bench.tscn for the web (needs the WebGPU template)
 node ../perf_guard/gpu_time.mjs --dir work/export --uncapped
@@ -14,6 +14,10 @@ node ../perf_guard/gpu_time.mjs --dir work/export --uncapped
 sanity (the eye meshes sit on their eye joints), that the face rig moves the jaw for `CTRL_expressions.jawOpen`, and
 that bending the left elbow moves the body rig's corrective joints, and that the scalp hair simulator keeps idle hair
 on its groomed shape, moves it on a head turn and brings it to rest.
+
+`eye_check.gd` (always run, offscreen like `nan_check.gd`) renders one eyeball alone: lit from one side the iris is
+brighter on the other (the caustic), the limbal ring darkens its edge, the pupil refracts under the cornea at 30 degrees,
+and the eye's `light()` draws the white, and an area light's catch light, as the built-in lighting does.
 
 `nan_check.gd` (always run, offscreen on lavapipe under Xvfb) renders the brows and lashes with every strand's coverage
 forced to -1e-9 and counts non-finite pixels in the scene colour with a read-only `CompositorEffect` (`nan_probe.gd`):

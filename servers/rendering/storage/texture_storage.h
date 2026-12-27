@@ -92,6 +92,9 @@ public:
 	// Reads the texture back and calls p_callback deferred, on the main thread, with the Image, or with null when the
 	// texture is invalid, freed before the data arrives, or the readback fails. Never calls back synchronously.
 	virtual void texture_2d_get_async(RID p_texture, const Callable &p_callback) = 0;
+	// Told when an asynchronous read is asked for, before the frame which will serve it is drawn. True if that frame has to
+	// be drawn even though nothing changed (Compatibility's direct_to_screen: the picture was never kept in a texture).
+	virtual bool texture_2d_get_async_requested(RID p_texture) { return false; }
 	// For a renderer that collects the results of texture_2d_get_async() itself (Compatibility on the web): called once an
 	// iteration, whether or not a frame is drawn, and pending() says whether a result is still to come.
 	virtual void texture_readbacks_poll() {}

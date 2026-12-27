@@ -541,10 +541,10 @@ void vertex_shader(vec3 vertex_input,
 	specular_light_interp = vec4(0.0);
 
 #ifdef USE_MULTIVIEW
-	vec3 view = -normalize(vertex_interp - eye_offset);
+	vec3 view = scene_view_vector(projection_matrix, vertex_interp, eye_offset);
 	vec2 clip_pos = clamp((combined_projected.xy / combined_projected.w) * 0.5 + 0.5, 0.0, 1.0);
 #else
-	vec3 view = -normalize(vertex_interp);
+	vec3 view = scene_view_vector(projection_matrix, vertex_interp, vec3(0.0));
 	vec2 clip_pos = clamp((gl_Position.xy / gl_Position.w) * 0.5 + 0.5, 0.0, 1.0);
 #endif
 
@@ -1048,6 +1048,10 @@ layout(location = 0) out vec4 dummy_color_attachment;
 
 layout(location = 0) out vec4 diffuse_buffer; //diffuse (rgb) and roughness
 layout(location = 1) out vec4 specular_buffer; //specular and SSS (subsurface scatter)
+#ifdef SSS_MODE_WORLD_RADIUS
+// The base colour, so the scattering pass can blur the light without it. Ignored when the framebuffer has no attachment here.
+layout(location = 3) out vec4 sss_albedo_buffer;
+#endif
 #else
 
 layout(location = 0) out vec4 frag_color;
@@ -1250,6 +1254,23 @@ vec2 weather_ripples(vec2 p_xz, float p_rain, float p_time) {
 	return grad;
 }
 
+// How dry a point is from the boxes that keep the weather out: 1 inside one, 0 outside them all.
+float weather_dry_volume(vec3 p_world) {
+	float dry = 0.0;
+	for (uint i = 0u; i < implementation_data.weather_volume_count; i++) {
+		uint k = i * 4u;
+		vec4 ax = implementation_data.weather_volumes[k];
+		vec4 ay = implementation_data.weather_volumes[k + 1u];
+		vec4 az = implementation_data.weather_volumes[k + 2u];
+		vec4 half_size = implementation_data.weather_volumes[k + 3u];
+		vec3 local = vec3(dot(ax.xyz, p_world) + ax.w, dot(ay.xyz, p_world) + ay.w, dot(az.xyz, p_world) + az.w);
+		vec3 q = abs(local) - half_size.xyz;
+		float outside = max(q.x, max(q.y, q.z));
+		dry = max(dry, half_size.w > 0.0 ? 1.0 - smoothstep(0.0, half_size.w, outside) : step(outside, 0.0));
+	}
+	return dry;
+}
+
 void weather_apply(inout vec3 p_albedo, inout float p_roughness, inout float p_metallic, inout float p_specular, inout vec3 p_normal, vec3 p_geo_normal, vec3 p_vertex, mat4 p_inv_view, mat4 p_view) {
 	float wetness = implementation_data.weather_wetness;
 	float quality = float(implementation_data.weather_quality);
@@ -1345,6 +1366,7 @@ vec4 atmosphere_aerial_process(vec2 screen_uv, float z) {
 	vec4 tint = implementation_data.atmosphere_aerial_color;
 	aerial.rgb = mix(aerial.rgb, tint.rgb * dot(aerial.rgb, vec3(0.2126, 0.7152, 0.0722)), tint.a);
 	aerial.a = mix(1.0, aerial.a, fade * strength);
+	aerial.rgb = mix(aerial.rgb, implementation_data.atmosphere_overcast.rgb * (1.0 - aerial.a), implementation_data.atmosphere_overcast.a);
 	return aerial;
 }
 #endif // ATMOSPHERE_ENABLED
@@ -1392,7 +1414,7 @@ vec4 fog_process(vec3 vertex) {
 	if (scene_data_block.data.fog_sun_scatter > 0.001) {
 		vec4 sun_scatter = vec4(0.0);
 		float sun_total = 0.0;
-		vec3 view = normalize(vertex);
+		vec3 view = -scene_view_vector(scene_data_block.data, vertex);
 
 		for (uint i = 0; i < scene_data_block.data.directional_light_count; i++) {
 			vec3 light_color = directional_lights.data[i].color * directional_lights.data[i].energy;
@@ -1481,14 +1503,14 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 vertex = vertex_interp;
 #ifdef USE_MULTIVIEW
 	vec3 eye_offset = scene_data.eye_offset[ViewIndex].xyz;
-	vec3 view_highp = -normalize(vertex_interp - eye_offset);
+	vec3 view_highp = scene_view_vector(projection_matrix, vertex_interp, eye_offset);
 
 	// UV in our combined frustum space is used for certain screen uv processes where it's
 	// overkill to render separate left and right eye views
 	vec2 combined_uv = (combined_projected.xy / combined_projected.w) * 0.5 + 0.5;
 #else
 	vec3 eye_offset = vec3(0.0, 0.0, 0.0);
-	vec3 view_highp = -normalize(vertex_interp);
+	vec3 view_highp = scene_view_vector(projection_matrix, vertex_interp, vec3(0.0));
 #endif
 	vec3 albedo_highp = vec3(1.0);
 	vec3 backlight = vec3(0.0);
@@ -1643,9 +1665,9 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef LIGHT_VERTEX_USED
 	vertex = light_vertex;
 #ifdef USE_MULTIVIEW
-	vec3 view = -normalize(vertex - eye_offset);
+	vec3 view = scene_view_vector(projection_matrix, vertex, eye_offset);
 #else
-	vec3 view = -normalize(vertex);
+	vec3 view = scene_view_vector(projection_matrix, vertex, vec3(0.0));
 #endif //USE_MULTIVIEW
 #else
 	vec3 view = view_highp;
@@ -1992,6 +2014,9 @@ void fragment_shader(in SceneData scene_data) {
 		vec3 wet_normal = normal;
 		weather_apply(wet_albedo, wet_roughness, wet_metallic, wet_specular, wet_normal, geo_normal, vertex, inv_view_matrix, read_view_matrix);
 		float wet_weight = smoothstep(0.9, 1.0, alpha);
+		if (implementation_data.weather_volume_count > 0u) {
+			wet_weight *= 1.0 - weather_dry_volume((inv_view_matrix * vec4(vertex, 1.0)).xyz);
+		}
 		albedo = mix(albedo, wet_albedo, wet_weight);
 		roughness = mix(roughness, wet_roughness, wet_weight);
 		metallic = mix(metallic, wet_metallic, wet_weight);
@@ -3567,6 +3592,10 @@ void fragment_shader(in SceneData scene_data) {
 #endif //!FOG_DISABLED
 
 #ifdef MODE_SEPARATE_SPECULAR
+
+#ifdef SSS_MODE_WORLD_RADIUS
+	sss_albedo_buffer = vec4(albedo.rgb, 1.0);
+#endif
 
 #ifdef MODE_UNSHADED
 	diffuse_buffer = vec4(albedo.rgb, 0.0);

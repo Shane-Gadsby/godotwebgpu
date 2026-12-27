@@ -165,6 +165,20 @@ bool PackedData::has_delta_patches(const String &p_path) const {
 	return !E->value.is_empty();
 }
 
+uint64_t PackedData::get_content_fingerprint() const {
+	uint64_t sum = 0;
+	for (const KeyValue<PathMD5, PackedFile> &E : files) {
+		uint64_t md5[2];
+		memcpy(md5, E.value.md5, sizeof(md5));
+		uint64_t h = hash_djb2_one_64(E.key.a);
+		h = hash_djb2_one_64(E.key.b, h);
+		h = hash_djb2_one_64(md5[0], h);
+		h = hash_djb2_one_64(md5[1], h);
+		sum += hash_djb2_one_64(E.value.size, h);
+	}
+	return sum;
+}
+
 HashSet<String> PackedData::get_file_paths() const {
 	HashSet<String> file_paths;
 	_get_file_paths(root, root->name, file_paths);

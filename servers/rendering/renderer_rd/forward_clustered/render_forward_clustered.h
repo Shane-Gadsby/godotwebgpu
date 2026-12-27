@@ -62,6 +62,8 @@
 
 #define RB_TEX_SPECULAR SNAME("specular")
 #define RB_TEX_SPECULAR_MSAA SNAME("specular_msaa")
+#define RB_TEX_SSS_ALBEDO SNAME("sss_albedo")
+#define RB_TEX_SSS_ALBEDO_MSAA SNAME("sss_albedo_msaa")
 #define RB_TEX_NORMAL_ROUGHNESS SNAME("normal_roughness")
 #define RB_TEX_NORMAL_ROUGHNESS_MSAA SNAME("normal_roughness_msaa")
 #define RB_TEX_VOXEL_GI SNAME("voxel_gi")
@@ -154,6 +156,11 @@ public:
 		RID get_specular(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SPECULAR, p_layer, 0); }
 		RID get_specular_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SPECULAR_MSAA, p_layer, 0); }
 
+		void ensure_sss_albedo();
+		bool has_sss_albedo() const { return render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SSS_ALBEDO); }
+		RID get_sss_albedo(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SSS_ALBEDO, p_layer, 0); }
+		RID get_sss_albedo_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SSS_ALBEDO_MSAA, p_layer, 0); }
+
 		void ensure_normal_roughness_texture();
 		bool has_normal_roughness() const { return render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_NORMAL_ROUGHNESS); }
 		RID get_normal_roughness() const { return render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_NORMAL_ROUGHNESS); }
@@ -196,7 +203,7 @@ public:
 #endif
 
 		RID get_color_only_fb();
-		RID get_color_pass_fb(uint32_t p_color_pass_flags);
+		RID get_color_pass_fb(uint32_t p_color_pass_flags, bool p_sss_albedo = false);
 		RID get_depth_fb(DepthFrameBufferType p_type = DEPTH_FB);
 		RID get_specular_only_fb();
 		RID get_velocity_only_fb();
@@ -208,6 +215,8 @@ public:
 
 		static RD::DataFormat get_specular_format();
 		static uint32_t get_specular_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
+		static RD::DataFormat get_sss_albedo_format();
+		static uint32_t get_sss_albedo_usage_bits(bool p_resolve, bool p_msaa);
 		static RD::DataFormat get_normal_roughness_format();
 		static uint32_t get_normal_roughness_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 		static RD::DataFormat get_rr_guide_format();
@@ -429,12 +438,15 @@ private:
 			uint32_t weather_dry_layers;
 			uint32_t weather_mask_enabled;
 			uint32_t weather_debug;
-			uint32_t weather_pad1;
+			uint32_t weather_volume_count;
 
 			float weather_mask_rect[4];
 
+			float weather_volumes[RSE::WEATHER_DRY_VOLUME_MAX * 16];
+
 			// After everything a web build's shader reads: only the native atmosphere's shaders declare it.
 			float atmosphere_moon_illumination[4];
+			float atmosphere_overcast[4];
 		};
 
 		struct PushConstantUbershader {
@@ -792,6 +804,7 @@ private:
 				uint32_t use_shadow_cubemaps : 1;
 				uint32_t use_shadow_dual_paraboloid : 1;
 				uint32_t use_rr_guide : 1;
+				uint32_t use_sss_albedo : 1;
 			};
 		};
 	};
@@ -819,6 +832,7 @@ private:
 		bool normal_texture_used = false;
 		bool depth_texture_used = false;
 		bool sss_used = false;
+		bool sss_world_radius_used = false;
 	} global_surface_data;
 
 	/* Render List */
@@ -991,7 +1005,7 @@ private:
 	void _process_sscs(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection *p_projections, const Transform3D &p_transform, const LocalVector<int> &p_contact_shadows, const LocalVector<RID> &p_positional_contact_shadows, const RenderShadowData *p_render_shadows, float p_taa_frame_count);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
 	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices);
-	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera);
+	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, bool p_sss_albedo);
 
 	/* Hardware ray tracing (native Vulkan ray queries), all in render_forward_clustered_raytracing.cpp. */
 	struct RaytracingState {

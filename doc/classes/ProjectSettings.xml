@@ -3588,7 +3588,7 @@
 		</member>
 		<member name="rendering/environment/subsurface_scattering/subsurface_scattering_scale" type="float" setter="" getter="" default="0.05">
 			Scales the distance over which samples are taken for subsurface scattering effect. Changing this does not impact performance, but higher values will result in significant artifacts as the samples will become obviously spread out. A lower value results in a smaller spread of scattered light. See also [member rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale].
-			This share of the screen covers a different size on a surface at each distance. For a size in meters, such as a few millimeters for skin, use [code]render_mode sss_world_radius;[/code] in a spatial shader: [code]SSS_STRENGTH[/code] is then the radius in meters, up to [code]0.06[/code], and it does not scale [code]SSS_TRANSMITTANCE_COLOR[/code]. Light is only exchanged between pixels of the same kind of radius: those with [code]render_mode sss_mode_skin;[/code] and those without do not blur into each other. Forward+ only.
+			This share of the screen covers a different size on a surface at each distance. For a size in meters, such as a few millimeters for skin, use [code]render_mode sss_world_radius;[/code] in a spatial shader: [code]SSS_STRENGTH[/code] is then the radius in meters, up to [code]0.06[/code], and it does not scale [code]SSS_TRANSMITTANCE_COLOR[/code]. It blurs the light and not the base color, so that freckles and lip edges stay sharp, where a plain strength blurs both. Light is only exchanged between pixels of the same kind of radius: those with [code]render_mode sss_mode_skin;[/code] and those without do not blur into each other. Forward+ only.
 			[b]Note:[/b] This property is only read when the project starts. To set the subsurface scattering scale at runtime, call [method RenderingServer.sub_surface_scattering_set_scale] instead.
 		</member>
 		<member name="rendering/environment/volumetric_clouds/quality" type="int" setter="" getter="" default="2">
@@ -3612,11 +3612,12 @@
 		<member name="rendering/gl_compatibility/direct_to_screen" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the Compatibility renderer draws a [Window]'s viewport straight into the window, without a texture of its own and the full-screen copy at the end of the frame, for as long as nothing needs that texture. It only helps 2D: it is not done for a viewport which draws 3D or has [constant Environment.BG_CANVAS], nor with [member Viewport.transparent_bg], [member Viewport.use_hdr_2d], 2D MSAA, a clear mode other than [constant SubViewport.CLEAR_MODE_ALWAYS], a stretched or offset picture (such as [member display/window/stretch/mode] [code]viewport[/code], or black bars), another viewport drawn into the same window, in the editor, while recording a movie, or while [signal RenderingServer.frame_post_draw] has connections (which includes [code]await[/code]).
 			Something that reads the screen ends it for that viewport from then on, without changing the picture: a shader with [code]hint_screen_texture[/code], a [BackBufferCopy], a [CanvasGroup] or 2D global illumination.
-			[b]Note:[/b] Reading the viewport's own texture ([method Viewport.get_texture]) also ends it, but the first read or draw of that texture can be black, as the picture was never kept. To take a screenshot, [code]await RenderingServer.frame_post_draw[/code] first.
+			Reading the viewport's own texture ([method Viewport.get_texture]) also ends it. [method Texture2D.get_image_awaitable] and [method Texture2D.get_image_async] give the right picture the first time with nothing else to do: the next frame is drawn into a texture and read from there.
+			[b]Note:[/b] The first [method Texture2D.get_image] or draw of that texture can be black, as the picture was never kept. To take a screenshot with [method Texture2D.get_image], [code]await RenderingServer.frame_post_draw[/code] first.
 		</member>
 		<member name="rendering/gl_compatibility/direct_to_screen.web" type="bool" setter="" getter="" default="true">
 			Override for [member rendering/gl_compatibility/direct_to_screen] in web exports, where WebGL 2 gains most from skipping the full-screen copy and the screen-sized texture. Enabled by default.
-			[b]Note:[/b] To read a viewport's own texture for the first time (a screenshot, for example), [code]await RenderingServer.frame_post_draw[/code] first, or the first read can be black.
+			[b]Note:[/b] As described there, a screenshot taken with [method Texture2D.get_image_awaitable] needs nothing else, but one taken with [method Texture2D.get_image] needs [code]await RenderingServer.frame_post_draw[/code] first, or the first one can be black.
 		</member>
 		<member name="rendering/gl_compatibility/driver" type="String" setter="" getter="" default="&quot;opengl3&quot;">
 			Sets the driver to be used by the renderer when using the Compatibility renderer. Editing this property has no effect in the default configuration, as first-party platforms each have platform-specific overrides. Use those overrides to configure the driver for each platform.
@@ -3661,10 +3662,6 @@
 			- [code]opengl3[/code] (default), OpenGL 3.3 from native drivers. If [member rendering/gl_compatibility/fallback_to_native] is enabled, this is used as a fallback if ANGLE is configured as the preferred driver but not supported.
 			- [code]opengl3_angle[/code], OpenGL ES 3.0 using the ANGLE compatibility layer over native Direct3D 11 drivers. If [member rendering/gl_compatibility/fallback_to_angle] is enabled, this is used as a fallback if OpenGL 3.3 is not supported. By default, ANGLE is used as the default driver for some devices listed in [member rendering/gl_compatibility/force_angle_on_devices].
 		</member>
-		<member name="rendering/gl_compatibility/fixed_2d_contact_shadow_edge" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], the Compatibility renderer draws 2D lights that use [constant Light2D.SHADOW_FILTER_CONTACT] as [constant Light2D.SHADOW_FILTER_PCF13] ones: a soft edge of one width everywhere, with 13 filtered samples (26 shadow map reads) for each pixel and light instead of up to 112 reads. [member Light2D.shadow_source_size] and [member Light2D.shadow_softness_max] then have no effect; [member Light2D.shadow_filter_smooth] widens the edge, as for a PCF13 light (the inspector hides it for a contact-hardening light, so set it from code or while the filter is PCF13). Meant for weak GPUs.
-			If [code]false[/code] (default), contact-hardening shadows look as they do in Forward+ and Mobile, which this setting does not change.
-		</member>
 		<member name="rendering/gl_compatibility/fallback_to_angle" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the Compatibility renderer will fall back to ANGLE if native OpenGL is not supported or the device is listed in [member rendering/gl_compatibility/force_angle_on_devices].
 			[b]Note:[/b] This setting is implemented only on Windows.
@@ -3676,6 +3673,10 @@
 		<member name="rendering/gl_compatibility/fallback_to_native" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the Compatibility renderer will fall back to native OpenGL if ANGLE is not supported, or ANGLE dynamic libraries aren't found.
 			[b]Note:[/b] This setting is implemented on macOS and Windows.
+		</member>
+		<member name="rendering/gl_compatibility/fixed_2d_contact_shadow_edge" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the Compatibility renderer draws 2D lights that use [constant Light2D.SHADOW_FILTER_CONTACT] as [constant Light2D.SHADOW_FILTER_PCF13] ones: a soft edge of one width everywhere, with 13 filtered samples (26 shadow map reads) for each pixel and light instead of up to 112 reads. [member Light2D.shadow_source_size] and [member Light2D.shadow_softness_max] then have no effect; [member Light2D.shadow_filter_smooth] widens the edge, as for a PCF13 light (the inspector hides it for a contact-hardening light, so set it from code or while the filter is PCF13). Meant for weak GPUs.
+			If [code]false[/code] (default), contact-hardening shadows look as they do in Forward+ and Mobile, which this setting does not change.
 		</member>
 		<member name="rendering/gl_compatibility/force_angle_on_devices" type="Array" setter="" getter="">
 			An [Array] of devices which should always use the ANGLE renderer.
@@ -3702,6 +3703,10 @@
 		<member name="rendering/gl_compatibility/reflection_probes/max_per_object" type="int" setter="" getter="" default="2">
 			How many [ReflectionProbe]s the Compatibility renderer blends on one object. At [code]2[/code], each probe is a cube map, and an object takes the two that add the most at its center: a large floor or wall spanning more rooms than that shows the sky where the others should be.
 			Above [code]2[/code], the probes are kept as octahedral maps in one texture array and each object blends up to this many, as the Forward+ and Mobile renderers do. A probe takes about as much memory as before, but the array grows by doubling, so up to twice that may be allocated. Each probe over a pixel costs one more texture read, and [member rendering/reflections/reflection_atlas/reflection_count] is limited to [code]128[/code].
+		</member>
+		<member name="rendering/gl_compatibility/remember_shaders" type="bool" setter="" getter="" default="true">
+			Only affects Compatibility exports for the web, in a browser that compiles shaders in parallel ([code]KHR_parallel_shader_compile[/code]). If [code]true[/code], the game writes down the shader programs it had to compile while it ran, and the next start on the same device compiles them a few at a time behind the game, so they are ready when they are needed again. It adds to what the export's [code]shader_warmup/compile_shaders_while_loading[/code] lists, and works without it. The game does not wait for them before it starts.
+			The list is kept in [code]user://gl_shader_memory.bin[/code], holds at most 256 programs in 512 KiB (the oldest go first), and is discarded when the engine build, the GPU or the content of the project's packs changes. Nothing is remembered where [code]user://[/code] is not kept between visits, such as in some private windows. Delete the file to forget the list.
 		</member>
 		<member name="rendering/gl_compatibility/skip_unchanged_frames" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the Compatibility renderer does not draw or present a frame whose picture would be the same as the last one: nothing was changed through the [RenderingServer], no visible shader uses [code]TIME[/code] and no particles are active. The last picture stays on screen, and the main loop keeps running every frame. It is enabled by default on the web. Unlike [member application/run/low_processor_mode], it does not add a sleep between frames. It has no effect in the editor or with other rendering methods.
@@ -4293,6 +4298,11 @@
 		</member>
 		<member name="rendering/textures/streaming/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], enables texture streaming. This system dynamically loads and unloads texture mipmaps based on visibility, reducing VRAM usage. Useful for projects with many large textures.
+		</member>
+		<member name="rendering/textures/streaming/import_3d_textures_as_streamed" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the [code skip-lint]Texture2D[/code] importer writes a [StreamedTexture2D] for every texture it imports as [b]VRAM Compressed[/b] with mipmaps, which is what the editor makes of a texture it sees used in 3D. No [code].import[/code] file changes importer, and turning the setting off imports them as before. Textures are reimported when the project is next opened or imported with [code]--import[/code]. Streaming also needs [member rendering/textures/streaming/enabled].
+			A file is left as it is when it is an HDR or SVG image, has [member ResourceImporterTexture.streaming/never_stream] on, or uses an option the streamed importer does not have: a size or mipmap limit, premultiplied alpha, an inverted normal map Y, a channel remap, alpha test coverage, or an HDR or editor option.
+			Only 3D materials tell the streaming system which mipmaps they need. Turn [member ResourceImporterTexture.streaming/never_stream] on for a texture also used in 2D, by a [Decal], a light projector or a sky.
 		</member>
 		<member name="rendering/textures/streaming/inactivity_decay_rate_ms" type="int" setter="" getter="" default="5000">
 			The time (in milliseconds) per mipmap level of quality decay for textures that are no longer visible. When a streamed texture is not requested by the feedback system (e.g., it's off-screen or occluded), its resolution will gradually decrease by one mipmap level for each interval of this duration.

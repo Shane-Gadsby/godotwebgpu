@@ -48,6 +48,29 @@ func check_skin_materials(p_skel: Node) -> void:
 		check(render_modes(mat).has("sss_mode_skin"), "%s: red scatters further than green and blue" % mat.resource_name)
 
 # Wrinkle maps (task 1050), when the run has Unreal's region masks (MH_WRINKLE_MASKS to run.sh).
+# With Unreal's pore maps the head (not the body) shows pores by region, and the lips are told apart.
+func check_region_pores(p_skel: Node) -> void:
+	if not FileAccess.file_exists("res://metahuman_wrinkle_masks/T_Pores_PoreMask.png"):
+		print("SKIP region pores: no pore maps")
+		return
+	for lod in ["head_lod0", "head_lod1"]:
+		var mat := shader_material(p_skel, lod)
+		var mask := mat.get_shader_parameter("pore_type_mask") as Texture2D
+		check(mask != null and mat.shader.code.contains("pore_types"), "%s: pores by region" % lod)
+		if not mask:
+			return
+		for uniform: String in ["pore_vertical_map", "pore_nose_map", "pore_horizontal_map"]:
+			check(mat.get_shader_parameter(uniform) != null, "%s: %s is bound" % [lod, uniform])
+		check(absf(mat.get_shader_parameter("detail_normal_tiling") - 22.5) < 0.1, "%s: Unreal's pore tiling" % lod)
+		# The head's UVs are every MetaHuman's: the lower lip, then the cheek.
+		var image := mask.get_image()
+		var lip := image.get_pixelv(Vector2i(Vector2(0.5, 0.6) * Vector2(image.get_size())))
+		var cheek := image.get_pixelv(Vector2i(Vector2(0.37, 0.49) * Vector2(image.get_size())))
+		check(lip.r < 0.1 and lip.g - lip.b > 0.2, "%s: the lower lip has lines, no cheek pores %s" % [lod, lip])
+		check(cheek.r > 0.5 and cheek.g - cheek.b < 0.05, "%s: the cheek has pores and is no lip %s" % [lod, cheek])
+	var body := shader_material(p_skel, "body_lod0")
+	check(body != null and not body.shader.code.contains("pore_types"), "the body keeps one pore map")
+
 func check_wrinkles(p_skel: Node, p_rig: MetaHumanRig) -> void:
 	if not DirAccess.dir_exists_absolute("res://metahuman_wrinkle_masks"):
 		print("SKIP wrinkle maps: no region masks")
@@ -86,82 +109,16 @@ func check_wrinkles(p_skel: Node, p_rig: MetaHumanRig) -> void:
 	for i in 3:
 		await process_frame
 
-# Corrective normals: with the eyes shut the skinned normals of the unfolded lid are far off the surface, and the
-# corrective blend shapes bring them back.
-func check_corrective_normals(p_skel: Skeleton3D, p_rig: MetaHumanRig) -> void:
-	var head: MeshInstance3D = p_skel.find_child("head_lod0", false, false)
-	if head == null:
-		return
-	var mesh := head.mesh as ArrayMesh
-	check(mesh.get_blend_shape_count() == 4, "head LOD 0 has the eyelid normal shapes (%d)" % mesh.get_blend_shape_count())
-	if mesh.get_blend_shape_count() != 4:
-		return
-	p_rig.face_lod = 0
-	for control: String in ["eyeBlinkL", "eyeBlinkR", "eyeLookDownL", "eyeLookDownR"]:
-		p_rig.reset_controls()
-		p_rig.set_control("CTRL_expressions." + control, 1.0)
-		var pose: Array[Transform3D] = []
-		var read := func():
-			if pose.is_empty():
-				for i in p_skel.get_bone_count():
-					pose.append(p_skel.get_bone_global_pose(i) * p_skel.get_bone_global_rest(i).affine_inverse())
-		p_rig.modification_processed.connect(read)
-		for i in 3:
-			await process_frame
-		p_rig.modification_processed.disconnect(read)
-		var shape := -1
-		for i in mesh.get_blend_shape_count():
-			if mesh.get_blend_shape_name(i) == "normals_" + control:
-				shape = i
-		var arrays := mesh.surface_get_arrays(0)
-		var shaped: PackedVector3Array = mesh.surface_get_blend_shape_arrays(0)[shape][Mesh.ARRAY_NORMAL]
-		var before := wrong_normals(arrays, arrays[Mesh.ARRAY_NORMAL], pose)
-		var after := wrong_normals(arrays, shaped, pose)
-		check(before > 100 and after * 5 < before, "%s: vertices with normals over 60 degrees off, %d skinned, %d corrected" % [control, before, after])
-	p_rig.reset_controls()
-	p_rig.face_lod = -1
-	for i in 3:
-		await process_frame
-
-# How many vertices have a skinned normal more than 60 degrees from the posed surface's own.
-func wrong_normals(p_arrays: Array, p_normals: PackedVector3Array, p_pose: Array[Transform3D]) -> int:
-	var rest: PackedVector3Array = p_arrays[Mesh.ARRAY_VERTEX]
-	var bones: PackedInt32Array = p_arrays[Mesh.ARRAY_BONES]
-	var weights: PackedFloat32Array = p_arrays[Mesh.ARRAY_WEIGHTS]
-	var indices: PackedInt32Array = p_arrays[Mesh.ARRAY_INDEX]
-	var influences := bones.size() / rest.size()
-	var first := {}
-	var welded := PackedInt32Array()
-	welded.resize(rest.size())
-	var posed := PackedVector3Array()
-	posed.resize(rest.size())
-	var normals := PackedVector3Array()
-	normals.resize(rest.size())
-	for i in rest.size():
-		welded[i] = first.get_or_add(rest[i], i)
-		var position := Vector3()
-		var normal := Vector3()
-		for k in influences:
-			var weight := weights[i * influences + k]
-			if weight > 0.0:
-				var bone: Transform3D = p_pose[bones[i * influences + k]]
-				position += (bone * rest[i]) * weight
-				normal += (bone.basis * p_normals[i]) * weight
-		posed[i] = position
-		normals[i] = normal.normalized()
-	var surface := PackedVector3Array()
-	surface.resize(rest.size())
-	for f in range(0, indices.size(), 3):
-		var cross := (posed[indices[f + 2]] - posed[indices[f]]).cross(posed[indices[f + 1]] - posed[indices[f]])
-		for k in 3:
-			surface[welded[indices[f + k]]] += cross
-	var wrong := 0
-	for i in rest.size():
-		var sum := surface[welded[i]]
-		# Not normalized(): millimeter triangles fall under its threshold.
-		if sum.length() > 0.0 and normals[i].dot(sum / sum.length()) < 0.5:
-			wrong += 1
-	return wrong
+# The head's normals are recomputed after skinning (the GPU result is judged by normals_check.gd).
+func check_recompute_flag(p_skel: Skeleton3D) -> void:
+	var heads := 0
+	var flagged := 0
+	for mi: MeshInstance3D in p_skel.find_children("head_lod*", "MeshInstance3D", false, false):
+		heads += 1
+		var mesh := mi.mesh as ArrayMesh
+		if mesh.surface_get_format(0) & Mesh.ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS:
+			flagged += 1
+	check(heads > 0 and flagged == heads, "%d of %d head meshes recompute their normals after skinning" % [flagged, heads])
 
 func _initialize() -> void:
 	var scene: PackedScene = load("res://Ava/head.dna")
@@ -193,9 +150,10 @@ func _initialize() -> void:
 	check(skins.size() == 1, "every mesh shares one Skin (%d)" % skins.size())
 
 	check_skin_materials(skel)
+	check_region_pores(skel)
 
 	await check_wrinkles(skel, rig)
-	await check_corrective_normals(skel, rig)
+	check_recompute_flag(skel)
 
 	# Bind sanity: the left eye mesh should be centered on the left eye joint at rest.
 	var eye_bone := skel.find_bone("FACIAL_L_Eye")
@@ -369,6 +327,33 @@ func _initialize() -> void:
 	check(open_edge.size() == 2 and open_edge[1] > 0.3 and open_edge[0] < 0.3, "the tear line knows what the lids leave open (%s)" % [open_edge])
 	var mouth := vertex_openness(skel, "teeth_lod0")
 	check(mouth.size() == 2 and mouth[0] < 0.4 and mouth[1] > 0.95, "the teeth are shaded towards the corners and under the lips (%s)" % [mouth])
+
+	# The face's own ambient occlusion and bent normal, baked per head LOD (task 1080): creases and nostrils are
+	# occluded, the front of the nose is open, and the alpha says the colors are a bake.
+	for lod in ["head_lod0", "head_lod3"]:
+		var mesh: MeshInstance3D = skel.find_child(lod, false, false)
+		if not mesh:
+			continue
+		var arrays := mesh.mesh.surface_get_arrays(0)
+		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+		var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var occluded := 0
+		var open := 0
+		var bent := 0
+		var nose := 0
+		for i in colors.size():
+			occluded += int(colors[i].r < 0.3)
+			open += int(colors[i].r > 0.9)
+			bent += int(Vector2(colors[i].g - 0.5, colors[i].b - 0.5).length() > 0.2)
+			if positions[i].z > positions[nose].z:
+				nose = i
+		var total := maxi(colors.size(), 1)
+		check(colors.size() == positions.size() and occluded > total / 20 and open > total / 3 and bent > total / 20,
+				"%s has occlusion and bent normals baked (occluded %d, open %d, bent %d of %d)" % [lod, occluded, open, bent, colors.size()])
+		if colors.size() == positions.size():
+			check(colors[nose].r > 0.9 and colors[nose].a < 0.01, "%s: the tip of the nose sees the sky (%.2f)" % [lod, colors[nose].r])
+	var skin := shader_material(skel, "head_lod0")
+	check(skin != null and skin.shader.code.contains("AO = ") and skin.shader.code.contains("BENT_NORMAL_MAP ="), "the skin shader writes the occlusion and the bent normal")
 
 	# Teeth, gums and tongue are told apart by the first mouth mask.
 	check(shader_param(skel, "teeth_lod0", "mouth_mask_map") != null, "the mouth has its mask of teeth and tongue")

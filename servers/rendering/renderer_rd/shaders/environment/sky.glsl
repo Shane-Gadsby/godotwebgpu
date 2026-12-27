@@ -111,6 +111,8 @@ layout(set = 0, binding = 2, std140) uniform SkySceneData {
 	float atmosphere_moon_enabled;
 	vec4 atmosphere_night; // x: stars, y: Milky Way, z: the moon disc's intensity.
 	vec4 atmosphere_star_rotation[3]; // The celestial sphere's rotation, the rows of a mat3.
+	vec4 atmosphere_overcast; // rgb: the overcast dome's zenith radiance, a: how much of the sky it is.
+	vec4 atmosphere_overcast_ground; // rgb: the ground's radiance under it.
 #endif
 }
 sky_scene_data;
@@ -531,6 +533,14 @@ void main() {
 				float disc = 1.0 - smoothstep(0.96, 1.04, s);
 				color += radiance * atmosphere_moon_disc(cube_normal, min(s, 1.0), moon_dir, sun_dir) * disc;
 			}
+		}
+
+		// Overcast: a grey dome (CIE's, brightest overhead) over all of it, the sun, the moon and the stars included.
+		float overcast = sky_scene_data.atmosphere_overcast.a;
+		if (overcast > 0.0) {
+			vec3 dome = sky_scene_data.atmosphere_overcast.rgb * (1.0 + 2.0 * max(cube_normal.y, 0.0)) / 3.0;
+			dome = mix(dome, sky_scene_data.atmosphere_overcast_ground.rgb, smoothstep(0.0, 0.06, -cube_normal.y));
+			color = mix(color, dome, overcast);
 		}
 	}
 #endif

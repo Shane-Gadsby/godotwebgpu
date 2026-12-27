@@ -387,6 +387,36 @@ AABB _compute_aabb_from_points(const Vector3 *p_data, int p_length) {
 	return AABB(min, max - min);
 }
 
+// Packs one vertex's weights into unorm16 so that the stored weights add up to what the given ones add up to.
+// Truncating each weight loses up to one step per bone, so normalised weights added up to less than one and
+// skinning pulled the vertex toward the mesh origin. Rounding each on its own could still miss by several steps.
+template <typename T>
+static void _quantize_bone_weights(const T *p_weights, uint32_t p_count, uint16_t *r_data) {
+	double fraction[RSE::ARRAY_WEIGHTS_SIZE * 2] = {};
+	double total = 0.0;
+	int64_t stored = 0;
+	for (uint32_t i = 0; i < p_count; i++) {
+		const double value = CLAMP(double(p_weights[i]) * 65535.0, 0.0, 65535.0);
+		const double whole = Math::floor(value);
+		r_data[i] = uint16_t(whole);
+		fraction[i] = value - whole;
+		total += value;
+		stored += int64_t(whole);
+	}
+
+	// The steps still missing go to the weights that lost the most.
+	for (int64_t missing = int64_t(Math::round(total)) - stored; missing > 0; missing--) {
+		uint32_t largest = 0;
+		for (uint32_t i = 1; i < p_count; i++) {
+			if (fraction[i] > fraction[largest]) {
+				largest = i;
+			}
+		}
+		r_data[largest]++;
+		fraction[largest] = -1.0;
+	}
+}
+
 Error RenderingServer::_surface_set_data(Array p_arrays, uint64_t p_format, uint32_t *p_offsets, uint32_t p_vertex_stride, uint32_t p_normal_stride, uint32_t p_attrib_stride, uint32_t p_skin_stride, Vector<uint8_t> &r_vertex_array, Vector<uint8_t> &r_attrib_array, Vector<uint8_t> &r_skin_array, int p_vertex_array_len, Vector<uint8_t> &r_index_array, int p_index_array_len, AABB &r_aabb, Vector<AABB> &r_bone_aabb, Vector4 &r_uv_scale) {
 	uint8_t *vw = r_vertex_array.ptrw();
 	uint8_t *aw = r_attrib_array.ptrw();
@@ -868,10 +898,7 @@ Error RenderingServer::_surface_set_data(Array p_arrays, uint64_t p_format, uint
 					{
 						uint16_t data[8];
 						for (int i = 0; i < p_vertex_array_len; i++) {
-							for (uint32_t j = 0; j < bone_count; j++) {
-								data[j] = CLAMP(src[i * bone_count + j] * 65535, 0, 65535);
-							}
-
+							_quantize_bone_weights(&src[i * bone_count], bone_count, data);
 							memcpy(&sw[p_offsets[ai] + i * p_skin_stride], data, 2 * bone_count);
 						}
 					}
@@ -882,10 +909,7 @@ Error RenderingServer::_surface_set_data(Array p_arrays, uint64_t p_format, uint
 					{
 						uint16_t data[8];
 						for (int i = 0; i < p_vertex_array_len; i++) {
-							for (uint32_t j = 0; j < bone_count; j++) {
-								data[j] = CLAMP(src[i * bone_count + j] * 65535, 0, 65535);
-							}
-
+							_quantize_bone_weights(&src[i * bone_count], bone_count, data);
 							memcpy(&sw[p_offsets[ai] + i * p_skin_stride], data, 2 * bone_count);
 						}
 					}
@@ -2529,6 +2553,7 @@ void RenderingServer::_bind_methods() {
 	BIND_BITFIELD_FLAG(RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES);
 
 	BIND_BITFIELD_FLAG(RSE::ARRAY_FLAG_USE_STORAGE_BUFFER);
+	BIND_BITFIELD_FLAG(RSE::ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS);
 
 	BIND_BITFIELD_FLAG(RSE::ARRAY_FLAG_FORMAT_VERSION_BASE);
 	BIND_BITFIELD_FLAG(RSE::ARRAY_FLAG_FORMAT_VERSION_SHIFT);
@@ -3026,6 +3051,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("weather_get_puddle_mask"), &RenderingServer::weather_get_puddle_mask);
 	ClassDB::bind_method(D_METHOD("weather_get_puddle_mask_rect"), &RenderingServer::weather_get_puddle_mask_rect);
 	ClassDB::bind_method(D_METHOD("weather_set_dry_layers", "layers"), &RenderingServer::weather_set_dry_layers);
+	ClassDB::bind_method(D_METHOD("weather_set_dry_volumes", "volumes", "fades"), &RenderingServer::weather_set_dry_volumes, DEFVAL(PackedFloat32Array()));
 	ClassDB::bind_method(D_METHOD("weather_get_dry_layers"), &RenderingServer::weather_get_dry_layers);
 	ClassDB::bind_method(D_METHOD("streaming_is_supported"), &RenderingServer::streaming_is_supported);
 	ClassDB::bind_method(D_METHOD("streaming_set_quality", "quality"), &RenderingServer::streaming_set_quality);
@@ -3362,6 +3388,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_scattering", "env", "rayleigh_scattering", "rayleigh_density", "mie_density", "mie_anisotropy", "ozone_density", "aerial_perspective", "aerial_distance_scale"), &RenderingServer::environment_set_atmosphere_scattering);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_look", "env", "affects_sky", "aerial_color", "aerial_color_mix"), &RenderingServer::environment_set_atmosphere_look);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_sun", "env", "angular_size", "limb_darkening", "corona", "corona_size", "shafts"), &RenderingServer::environment_set_atmosphere_sun);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_overcast", "env", "overcast", "brightness"), &RenderingServer::environment_set_atmosphere_overcast);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_night", "env", "moon_enabled", "moon_disc_intensity", "stars_intensity", "milky_way_intensity", "stars_rotation"), &RenderingServer::environment_set_atmosphere_night);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_medium", "env", "mie_color", "ozone_absorption", "rayleigh_scale_height", "mie_scale_height"), &RenderingServer::environment_set_atmosphere_medium);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_quality", "quality"), &RenderingServer::environment_set_atmosphere_quality);
@@ -4257,6 +4284,29 @@ void RenderingServer::weather_set_dry_layers(uint32_t p_layers) {
 
 uint32_t RenderingServer::weather_get_dry_layers() const {
 	return weather_dry_layers;
+}
+
+void RenderingServer::weather_set_dry_volumes(const TypedArray<Transform3D> &p_volumes, const PackedFloat32Array &p_fades) {
+	ERR_FAIL_COND_MSG(p_volumes.size() > RSE::WEATHER_DRY_VOLUME_MAX, vformat("No more than %d dry volumes.", RSE::WEATHER_DRY_VOLUME_MAX));
+	for (int i = 0; i < p_volumes.size(); i++) {
+		const Transform3D t = p_volumes[i];
+		float *row = &weather_dry_volumes[i * 16];
+		Vector3 half_size;
+		for (int axis = 0; axis < 3; axis++) {
+			const Vector3 column = t.basis.get_column(axis);
+			const Vector3 n = column.normalized();
+			half_size[axis] = column.length();
+			row[axis * 4 + 0] = n.x;
+			row[axis * 4 + 1] = n.y;
+			row[axis * 4 + 2] = n.z;
+			row[axis * 4 + 3] = -n.dot(t.origin);
+		}
+		row[12] = half_size.x;
+		row[13] = half_size.y;
+		row[14] = half_size.z;
+		row[15] = i < p_fades.size() ? MAX(p_fades[i], 0.0f) : 0.0f;
+	}
+	weather_dry_volume_count = p_volumes.size();
 }
 
 void RenderingServer::terrain_set_quality(RSE::TerrainQuality p_quality) {

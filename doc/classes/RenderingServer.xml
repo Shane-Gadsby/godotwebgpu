@@ -1816,6 +1816,15 @@
 				Sets the moon, the stars and the Milky Way of the atmosphere. See [member Environment.atmosphere_moon_enabled], [member Environment.atmosphere_moon_disc_intensity], [member Environment.atmosphere_stars_intensity], [member Environment.atmosphere_milky_way_intensity] and [member Environment.atmosphere_stars_rotation].
 			</description>
 		</method>
+		<method name="environment_set_atmosphere_overcast">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="overcast" type="float" />
+			<param index="2" name="brightness" type="float" />
+			<description>
+				Sets the atmosphere's overcast. See [member Environment.atmosphere_overcast] and [member Environment.atmosphere_overcast_brightness].
+			</description>
+		</method>
 		<method name="environment_set_atmosphere_quality">
 			<return type="void" />
 			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentAtmosphereQuality" />
@@ -6140,6 +6149,14 @@
 				Instances on any of the render layers in [param layers] (the bits of [member VisualInstance3D.layers]) are not made wet. A material can opt out by itself with [code]render_mode no_wetness;[/code].
 			</description>
 		</method>
+		<method name="weather_set_dry_volumes">
+			<return type="void" />
+			<param index="0" name="volumes" type="Transform3D[]" />
+			<param index="1" name="fades" type="PackedFloat32Array" default="PackedFloat32Array()" />
+			<description>
+				Surfaces inside any of the boxes in [param volumes] are not made wet (32 at most). Each transform takes the cube from [code]-1[/code] to [code]1[/code] to a box in the world; it must not shear. [param fades] gives each box's edge fade in meters, [code]0[/code] where the array is shorter. [Weather3D] sets this every frame from the [WeatherExclusion3D] nodes of its world, so call it only when you drive the weather yourself.
+			</description>
+		</method>
 		<method name="weather_set_enabled">
 			<return type="void" />
 			<param index="0" name="enabled" type="bool" />
@@ -6450,6 +6467,9 @@
 		</constant>
 		<constant name="ARRAY_FLAG_USE_STORAGE_BUFFER" value="1073741824" enum="ArrayFormat" is_bitfield="true">
 			Flag used to mark that the surface's vertex, attribute, skin, and index buffers must be created with the storage-buffer usage bit so they can be bound as storage buffers in compute shaders. This is required to write into them from a compute pipeline through the [RID]s returned by [method RenderingServer.mesh_surface_get_vertex_buffer_rd_rid] and the matching methods for the attribute, skin, and index buffers. Has no effect on the OpenGL backend, which does not expose [RenderingDevice] [RID]s.
+		</constant>
+		<constant name="ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS" value="2147483648" enum="ArrayFormat" is_bitfield="true">
+			Set on a skinned or blend shaped triangle surface to turn its normals and tangents, after skinning, by as much as the posed triangles around each vertex turned. Use it where bones or blend shapes move vertices without turning them, as on a face: a skinned normal only turns with its bones. Normals are unchanged in the rest pose, and vertices at the same position (split along UV seams) turn alike. A normal authored far from the rest triangles around it (in the crease of a closed fold) is replaced by the posed triangles' own as they turn. The normals stored in blend shapes are not used. Costs a second compute pass each time the surface is re-skinned, and about 36 bytes of video memory per vertex (60 above 65536 vertices) once per mesh, however many instances it has. Forward+ and Mobile only: the Compatibility renderer ignores it.
 		</constant>
 		<constant name="ARRAY_FLAG_FORMAT_VERSION_BASE" value="35" enum="ArrayFormat" is_bitfield="true">
 			Flag used to mark the start of the bits used to store the mesh version.

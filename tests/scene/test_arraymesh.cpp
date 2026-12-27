@@ -446,6 +446,53 @@ TEST_CASE("[SceneTree][ArrayMesh] Get/Set mesh metadata and actions") {
 	}
 }
 
+TEST_CASE("[SceneTree][ArrayMesh] Stored bone weights add up to what was given") {
+	for (const uint64_t flags : { uint64_t(0), uint64_t(RSE::ARRAY_FLAG_USE_8_BONE_WEIGHTS) }) {
+		const int bone_count = flags ? 8 : 4;
+		// Weights whose steps are not whole numbers, which truncating would each lose.
+		const Vector<float> four = { 0.4f, 0.3f, 0.2f, 0.1f, 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f, 0.0f, 0.7f, 0.1f, 0.1f, 0.1f };
+		Vector<float> weights;
+		Vector<int> bones;
+		for (int v = 0; v < 3; v++) {
+			for (int j = 0; j < bone_count; j++) {
+				weights.push_back(flags ? four[v * 4 + j % 4] * 0.5f : four[v * 4 + j]);
+				bones.push_back(j);
+			}
+		}
+
+		Array arrays;
+		arrays.resize(Mesh::ARRAY_MAX);
+		arrays[Mesh::ARRAY_VERTEX] = Vector<Vector3>({ Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0) });
+		arrays[Mesh::ARRAY_BONES] = bones;
+		arrays[Mesh::ARRAY_WEIGHTS] = weights;
+
+		RenderingServerTypes::SurfaceData data;
+		REQUIRE(RS::get_singleton()->mesh_create_surface_data_from_arrays(&data, RSE::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), flags) == OK);
+		// Each vertex holds its bone indices, then its weights.
+		REQUIRE(data.skin_data.size() == 3 * bone_count * 4);
+		const uint16_t *skin = reinterpret_cast<const uint16_t *>(data.skin_data.ptr());
+		for (int v = 0; v < 3; v++) {
+			const uint16_t *stored = skin + v * bone_count * 2 + bone_count;
+			int total = 0;
+			for (int j = 0; j < bone_count; j++) {
+				CHECK(Math::abs(double(stored[j]) - double(weights[v * bone_count + j]) * 65535.0) < 1.0);
+				total += stored[j];
+			}
+			CHECK(total == 65535);
+		}
+
+		// Reading the weights back and storing them again changes nothing.
+		Ref<ArrayMesh> mesh;
+		mesh.instantiate();
+		mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), flags);
+		RenderingServerTypes::SurfaceData again;
+		REQUIRE(RS::get_singleton()->mesh_create_surface_data_from_arrays(&again, RSE::PRIMITIVE_TRIANGLES, mesh->surface_get_arrays(0), TypedArray<Array>(), Dictionary(), flags) == OK);
+		const RenderingServerTypes::SurfaceData read = RS::get_singleton()->mesh_get_surface(mesh->get_rid(), 0);
+		CHECK(read.skin_data == data.skin_data);
+		CHECK(again.skin_data == data.skin_data);
+	}
+}
+
 } // namespace TestArrayMesh
 
 #endif // _3D_DISABLED

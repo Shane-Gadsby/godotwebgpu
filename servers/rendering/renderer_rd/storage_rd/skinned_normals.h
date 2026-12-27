@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  metahuman_corrective_normals.h                                        */
+/*  skinned_normals.h                                                     */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -30,21 +30,21 @@
 
 #pragma once
 
-#include "core/math/transform_3d.h"
-#include "core/variant/array.h"
-#include "core/variant/typed_array.h"
+#include "core/templates/vector.h"
 
-// Normals for a posed face.
-//
-// A skinned normal only turns with its bones. The MetaHuman face is moved by joints alone, so where
-// a fold opens out (the upper eyelid as it closes) the joints slide neighboring vertices apart and
-// the stored normals end up pointing into the surface: the closed lid renders as a dark red band.
-// Unreal recomputes the face's normals after skinning. Here they are computed once, at import, for
-// the rig poses that need them, and stored as blend shapes that MetaHumanRig drives.
+// What skeleton_normals.glsl needs to know about a surface's triangles.
+namespace SkinnedNormals {
 
-// Returns the blend shape arrays (vertex, normal, tangent) of one pose, for a surface in
-// `Mesh::BLEND_SHAPE_MODE_NORMALIZED`: positions are the surface's own, and normals and tangents
-// are what has to go into skinning for the result to follow the posed surface. `p_arrays` is a
-// triangle surface with bones and weights, `p_pose` the skin matrix of each bone in that pose.
-// Returns an empty array for a surface it cannot read.
-Array metahuman_corrective_normals(const Array &p_arrays, const Vector<Transform3D> &p_pose);
+struct Data {
+	// Per vertex: first triangle entry, entry count, rest surface normal (octahedral). Then the entries: the other two
+	// corners of a triangle around a vertex, in winding order, as two words or (packed_neighbors) one. Vertices at the
+	// same position share their entries, so seams stay continuous. Empty if the surface is unusable.
+	Vector<uint32_t> words;
+	bool packed_neighbors = false;
+};
+
+// p_vertex_data begins with the positions, three floats each. p_index_data is 16 bit for up to 65536 vertices, else 32
+// bit, and empty for an unindexed surface.
+Data build(const Vector<uint8_t> &p_vertex_data, const Vector<uint8_t> &p_index_data, uint32_t p_vertex_count);
+
+} // namespace SkinnedNormals

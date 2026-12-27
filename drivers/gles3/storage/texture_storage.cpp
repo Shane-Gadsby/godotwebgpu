@@ -256,7 +256,8 @@ TextureStorage::TextureStorage() {
 	glBindTexture(GL_TEXTURE_2D, 0);
 
 	{
-		sdf_shader.shader.initialize();
+		// The SDF sampled by the canvas and particle shaders is a half float where one can be drawn to: see sdf_inc.glsl.
+		sdf_shader.shader.initialize(Config::get_singleton()->float_texture_supported ? String() : String("#define SDF_PACKED\n"));
 		sdf_shader.shader_version = sdf_shader.shader.version_create();
 	}
 
@@ -1769,13 +1770,32 @@ Ref<Image> TextureStorage::_texture_2d_image_from_rgba8(const Vector<uint8_t> &p
 	return image;
 }
 
+bool TextureStorage::_texture_2d_read_leaves_screen(RID p_texture) {
+	// A ViewportTexture is a proxy of the target's texture, which get_texture() follows.
+	const Texture *texture = get_texture(p_texture);
+	if (!texture || !texture->render_target || !(texture->is_render_target || texture->screen_only)) {
+		return false;
+	}
+	RenderTarget *rt = texture->render_target;
+	// A target which is read once is likely to be read again: it is not drawn straight to the screen from here on.
+	rt->screen_copy_wanted = true;
+	if (!rt->screen_auto) {
+		return false;
+	}
+	// The window still holds the frame if it has not been presented yet. Else the picture is black until the next one.
+	_render_target_leave_screen(rt, true);
+	return true;
+}
+
+bool TextureStorage::texture_2d_get_async_requested(RID p_texture) {
+	// The read comes after the next frame's viewports, so that frame has to be drawn into the texture.
+	return _texture_2d_read_leaves_screen(p_texture);
+}
+
 Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
+	const_cast<TextureStorage *>(this)->_texture_2d_read_leaves_screen(p_texture);
 	Texture *texture = texture_owner.get_or_null(p_texture);
 	ERR_FAIL_NULL_V(texture, Ref<Image>());
-	if (unlikely(texture->screen_only)) {
-		// The window still holds the frame if it has not been presented yet (read in frame_post_draw on the web).
-		const_cast<TextureStorage *>(this)->_render_target_leave_screen(texture->render_target, true);
-	}
 
 #ifdef TOOLS_ENABLED
 	if (texture->image_cache_2d.is_valid() && !texture->is_render_target) {
@@ -4729,7 +4749,8 @@ GLuint TextureStorage::render_target_get_sdf_texture(RID p_render_target) {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL_V(rt, 0);
 	if (rt->sdf_texture_read == 0) {
-		Texture *texture = texture_owner.get_or_null(default_gl_textures[DEFAULT_GL_TEXTURE_BLACK]);
+		// Far from any occluder either way: black unpacks to 1 (its alpha), a half float SDF reads the red channel.
+		Texture *texture = texture_owner.get_or_null(default_gl_textures[Config::get_singleton()->float_texture_supported ? DEFAULT_GL_TEXTURE_WHITE : DEFAULT_GL_TEXTURE_BLACK]);
 		return texture->tex_id;
 	}
 
@@ -4800,14 +4821,19 @@ void TextureStorage::_render_target_allocate_sdf(RenderTarget *rt) {
 
 	glGenTextures(1, &rt->sdf_texture_read);
 	glBindTexture(GL_TEXTURE_2D, rt->sdf_texture_read);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rt->process_size.width, rt->process_size.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	const bool sdf_float = Config::get_singleton()->float_texture_supported;
+	if (sdf_float) {
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, rt->process_size.width, rt->process_size.height, 0, GL_RED, GL_HALF_FLOAT, nullptr);
+	} else {
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rt->process_size.width, rt->process_size.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	}
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	GLES3::Utilities::get_singleton()->texture_allocated_data(rt->sdf_texture_read, rt->process_size.width * rt->process_size.height * 4, "SDF texture (read)");
+	GLES3::Utilities::get_singleton()->texture_allocated_data(rt->sdf_texture_read, rt->process_size.width * rt->process_size.height * (sdf_float ? 2 : 4), "SDF texture (read)");
 }
 
 void TextureStorage::_render_target_clear_sdf(RenderTarget *rt) {

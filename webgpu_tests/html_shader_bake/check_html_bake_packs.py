@@ -10,8 +10,10 @@ the texture blit shader's: it is only made for a project that names HtmlView3D, 
   * entries are those of the startup pack and of the deferred extras beside it (task 800), since the baker's scan (task 791) sends the
     scene shaders of a project it takes for 2D (no class named ...3D) to the extras;
   * always holds every entry of never with the same bytes, and more; its four scene shaders are in the extras (the project is 2D);
-  * auto holds the entries of always but the scene shader's four and the blit's (the project uses HtmlView and not HtmlView3D);
-  * auto3d holds the same entries as always, the four scene shaders in the startup pack (it names HtmlView3D in code, which the scan counts);
+  * auto holds the entries of always but the scene shader's four, the blit's (the project uses HtmlView and not HtmlView3D) and the
+    five -godot-effect shaders' (canvas shaders, baked only for the effects a file names, task 818);
+  * auto3d holds the entries of always but four effects' (it names glow), the four scene shaders in the startup pack (it names
+    HtmlView3D in code, which the scan counts);
   * control holds the same entries as never (the gate leaves a project without HtmlView alone).
 Prints the entries always adds. MUTATE=1 hands never as the always pack: the check must fail (it proves the check can).
 """
@@ -96,12 +98,20 @@ def main():
             f"auto3d (a project that names HtmlView3D) has {len(startup_versions)} of HtmlView3D's {len(versions)} scene shader versions in the startup pack"
         )
     quad = scene | {n for n in added if "/TexBlitShaderRD/" in n}
-    if au_all != al_all - quad:
+    # A -godot-effect shader is baked only for an effect a project file names (task 818), one canvas shader each. The auto
+    # project names none of the five, the auto3d one names glow (run.sh).
+    effects = al_all - quad - au_all
+    if len(effects) != 5 or not all("/CanvasShaderRD/" in n for n in effects) or au_all - (al_all - quad):
         failures.append(
-            f"auto (a project that uses HtmlView) differs from always without the 3D quad's shaders: {len(au_all ^ (al_all - quad))} entries"
+            "auto (a project that uses HtmlView) should be always without the 3D quad's shaders and the five effects': "
+            f"{len(effects)} canvas entries fewer expected 5, {len(au_all - (al_all - quad))} extra"
         )
-    if a3_all != al_all:
-        failures.append(f"auto3d (a project that names HtmlView3D) differs from always: {len(a3_all ^ al_all)} entries")
+    unnamed = al_all - a3_all
+    if len(unnamed) != 4 or not unnamed <= effects or a3_all - al_all:
+        failures.append(
+            "auto3d (a project that names HtmlView3D and the glow effect) should be always without the four other effects': "
+            f"{len(unnamed)} entries fewer (expected 4), {len(a3_all - al_all)} extra"
+        )
     if co_all != n_all:
         failures.append(f"control (no HtmlView) differs from never: {len(co_all ^ n_all)} entries")
     print(
@@ -114,7 +124,8 @@ def main():
             print("FAIL --", f)
         return 1
     print(
-        "PASS -- the painter's shaders are in the bake of a project that uses HtmlView (the 3D quad's only when it names HtmlView3D), and not in one that does not"
+        "PASS -- the painter's shaders are in the bake of a project that uses HtmlView (the 3D quad's only when it names HtmlView3D, "
+        "an effect's only when it names the effect), and not in one that does not"
     )
     return 0
 

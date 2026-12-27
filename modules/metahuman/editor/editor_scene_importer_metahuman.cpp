@@ -35,11 +35,11 @@
 #include "../metahuman_rig.h"
 #include "../metahuman_riglogic.h"
 #include "metahuman_clothing_binds.h"
-#include "metahuman_corrective_normals.h"
 #include "metahuman_groom.h"
 #include "metahuman_hair.h"
 #include "metahuman_shaders.h"
 #include "metahuman_shared_shader.h"
+#include "metahuman_weight_fit.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/config_file.h"
@@ -49,6 +49,7 @@
 #include "core/io/json.h"
 #include "core/io/resource_loader.h"
 #include "core/math/triangle_mesh.h"
+#include "core/object/worker_thread_pool.h"
 #include "editor/file_system/editor_file_system.h"
 #include "scene/3d/importer_mesh_instance_3d.h"
 #include "scene/3d/skeleton_3d.h"
@@ -143,6 +144,9 @@ struct Context {
 
 	Ref<Texture2D> wrinkle_masks;
 	bool wrinkle_masks_loaded = false;
+	// Unreal's pore mask and four pore normal maps (`PORE_MAPS`), empty without them.
+	Vector<Ref<Texture2D>> pore_maps;
+	bool pore_maps_loaded = false;
 
 	// Head LOD 0, which groom roots bind to.
 	MetaHumanSkinSurface head_surface;
@@ -274,9 +278,18 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 	String code;
 	// The file the shader is shared through: options that change the source get a file of their own.
 	String file = p_kind;
-	if (p_kind == "skin" || p_kind == "skin_wrinkles") {
+	if (p_kind.begins_with("skin")) {
 		code = MetaHumanShaders::SKIN;
-		if (p_kind == "skin_wrinkles") {
+		if (p_kind.contains("_pores")) {
+			const int fragment = code.find("void fragment()");
+			const int detail = code.find(MetaHumanShaders::SKIN_DETAIL_LINE);
+			const int metallic = code.find(MetaHumanShaders::SKIN_METALLIC_LINE);
+			ERR_FAIL_COND_V_MSG(fragment < 0 || detail < 0 || metallic < 0, Ref<Shader>(), "MetaHuman: SKIN no longer has the places the pore code goes.");
+			code = code.insert(metallic, MetaHumanShaders::SKIN_LIP_FRAGMENT);
+			code = code.replace(MetaHumanShaders::SKIN_DETAIL_LINE, MetaHumanShaders::SKIN_PORE_FRAGMENT);
+			code = code.insert(fragment, MetaHumanShaders::SKIN_PORE_UNIFORMS);
+		}
+		if (p_kind.begins_with("skin_wrinkles")) {
 			const int fragment = code.find("void fragment()");
 			const int detail = code.find(MetaHumanShaders::SKIN_DETAIL_Z_LINE);
 			ERR_FAIL_COND_V_MSG(fragment < 0 || detail < 0, Ref<Shader>(), "MetaHuman: SKIN no longer has the places the wrinkle code goes.");
@@ -425,6 +438,71 @@ Ref<Texture2D> _wrinkle_masks(Context &p_ctx) {
 
 // A copy of the face's skin material that also draws the wrinkle and blood flow maps, or null if the export
 // has none or the region masks are missing.
+// Unreal's pore mask and pore normal maps, from the same folder as the wrinkle masks (misc/export_wrinkle_masks.py
+// writes both). The mask first, then the normal maps in the order neutral, vertical, nose, horizontal.
+const char *const PORE_MAPS[] = {
+	"T_Pores_PoreMask",
+	"T_Pores_Neutral_Normal3C",
+	"T_Pores_Vertical_Normal3C",
+	"T_Pores_Nose_Normal3C",
+	"T_Pores_Horizontal_Normal3C",
+};
+constexpr int PORE_MAP_SIZE = 512;
+// Repeats of the neutral pore map per UV unit of a MetaHuman head, at the default `skin_detail_size`: Unreal's
+// Scalable Normals material tiles its coordinates 15 times, and every region's scale is 1.5.
+constexpr float PORE_TILING = 22.5f;
+
+const Vector<Ref<Texture2D>> &_pore_maps(Context &p_ctx) {
+	if (p_ctx.pore_maps_loaded) {
+		return p_ctx.pore_maps;
+	}
+	p_ctx.pore_maps_loaded = true;
+
+	const String folder = p_ctx.option("metahuman/materials/wrinkle_masks", String());
+	if (!p_ctx.option("metahuman/materials/region_pores", true) || folder.is_empty() || !DirAccess::dir_exists_absolute(folder)) {
+		return p_ctx.pore_maps;
+	}
+	Vector<Ref<Texture2D>> maps;
+	for (const char *name : PORE_MAPS) {
+		const String path = folder.path_join(String(name) + ".png");
+		Ref<Image> image = memnew(Image);
+		if (!FileAccess::exists(path) || image->load_png_from_buffer(FileAccess::get_file_as_bytes(path)) != OK) {
+			print_line(vformat("MetaHuman: '%s' has no %s.png, so the face gets one pore map all over. Run misc/export_wrinkle_masks.py again for the region pores.", folder, name));
+			return p_ctx.pore_maps;
+		}
+		image->convert(Image::FORMAT_RGBA8);
+		image->resize(PORE_MAP_SIZE, PORE_MAP_SIZE, Image::INTERPOLATE_BILINEAR);
+		if (!maps.is_empty()) {
+			// A normal map: keep x and y, and turn Unreal's green-down y into Godot's.
+			PackedByteArray data = image->get_data();
+			uint8_t *bytes = data.ptrw();
+			for (int i = 0; i < data.size(); i += 4) {
+				bytes[i + 1] = 255 - bytes[i + 1];
+			}
+			image->set_data(PORE_MAP_SIZE, PORE_MAP_SIZE, false, Image::FORMAT_RGBA8, data);
+			image->convert(Image::FORMAT_RG8);
+		}
+		image->generate_mipmaps();
+		maps.push_back(ImageTexture::create_from_image(image));
+	}
+	p_ctx.pore_maps = maps;
+	return p_ctx.pore_maps;
+}
+
+// Turns a head's skin material into the region pore one, if the maps are there.
+void _apply_region_pores(Context &p_ctx, const Ref<ShaderMaterial> &p_material) {
+	const Vector<Ref<Texture2D>> &maps = _pore_maps(p_ctx);
+	if (maps.is_empty()) {
+		return;
+	}
+	p_material->set_shader(_shader(p_ctx, "skin_pores"));
+	p_material->set_shader_parameter("pore_type_mask", maps[0]);
+	p_material->set_shader_parameter("detail_normal_map", maps[1]);
+	p_material->set_shader_parameter("pore_vertical_map", maps[2]);
+	p_material->set_shader_parameter("pore_nose_map", maps[3]);
+	p_material->set_shader_parameter("pore_horizontal_map", maps[4]);
+}
+
 Ref<ShaderMaterial> _wrinkle_material(Context &p_ctx, const Ref<Material> &p_material, const Dictionary &p_def) {
 	Ref<ShaderMaterial> source = p_material;
 	if (source.is_null()) {
@@ -456,7 +534,8 @@ Ref<ShaderMaterial> _wrinkle_material(Context &p_ctx, const Ref<Material> &p_mat
 		return Ref<ShaderMaterial>();
 	}
 	Ref<ShaderMaterial> material = source->duplicate();
-	material->set_shader(_shader(p_ctx, "skin_wrinkles"));
+	const bool region_pores = source->get_shader_parameter("pore_type_mask").get_type() != Variant::NIL;
+	material->set_shader(_shader(p_ctx, region_pores ? "skin_wrinkles_pores" : "skin_wrinkles"));
 	for (const auto &role : ROLES) {
 		// Data, also the colour ones: they are deltas around grey.
 		_bind_texture(p_ctx, material, p_def, role[0], role[1], TEXTURE_DELTA);
@@ -488,6 +567,9 @@ Ref<Material> _material(Context &p_ctx, const String &p_id, const String &p_fall
 		_bind_texture(p_ctx, material, def, "srmf", "srmf_map", TEXTURE_DATA);
 		_bind_texture(p_ctx, material, def, "scatter", "scatter_map", TEXTURE_DATA);
 		_bind_texture(p_ctx, material, def, "detail_normal", "detail_normal_map", TEXTURE_NORMAL);
+		if (type == "head") {
+			_apply_region_pores(p_ctx, material);
+		}
 	} else if (type == "eye_ball") {
 		material->set_shader(_shader(p_ctx, "eye"));
 		_bind_texture(p_ctx, material, def, "sclera_base_color", "sclera_color_map", TEXTURE_COLOR);
@@ -583,8 +665,64 @@ struct InfluenceStronger {
 	bool operator()(const Influence &p_a, const Influence &p_b) const { return p_a.weight > p_b.weight; }
 };
 
+// The skin matrix of every bone with each face control alone at 1, as MetaHumanRig would pose it.
+Vector<Vector<Transform3D>> _face_poses(const Context &p_ctx, const LoadedDNA &p_dna, int p_lod) {
+	const Ref<MetaHumanDNA> &dna = p_dna.runtime;
+	const PackedStringArray raw_names = dna->get_raw_control_names();
+	Skeleton3D *skeleton = p_ctx.skeleton;
+	const Vector<MetaHumanDNA::Joint> &joints = dna->get_joints();
+	const rl4::ConstArrayView<uint16_t> attributes = dna->get_riglogic()->getJointVariableAttributeIndices(p_lod);
+	rl4::RigInstance *rig = rl4::RigInstance::create(dna->get_riglogic());
+	rig->setLOD(p_lod);
+	LocalVector<Transform3D> local;
+	local.resize(skeleton->get_bone_count());
+	LocalVector<Transform3D> globals;
+	globals.resize(local.size());
+	Vector<Vector<Transform3D>> poses;
+	for (int control = 0; control < raw_names.size(); control++) {
+		if (!raw_names[control].begins_with("CTRL_expressions.")) {
+			continue;
+		}
+		rl4::ArrayView<float> raw = rig->getRawControlValues();
+		for (int i = 0; i < raw_names.size() && i < (int)raw.size(); i++) {
+			// The correctives' driver joints stay at rest: the identity quaternion.
+			raw[i] = raw_names[i].ends_with(".qw") ? 1.0f : 0.0f;
+		}
+		raw[control] = 1.0f;
+		dna->get_riglogic()->calculate(rig);
+
+		for (uint32_t i = 0; i < local.size(); i++) {
+			local[i] = skeleton->get_bone_rest(i);
+		}
+		const rl4::ConstArrayView<float> deltas = rig->getJointOutputs();
+		for (const uint16_t attribute : attributes) {
+			const int joint = attribute / MetaHumanRigLogic::JOINT_ATTRIBUTE_COUNT;
+			if (joint >= joints.size()) {
+				continue;
+			}
+			const float *d = deltas.data() + joint * MetaHumanRigLogic::JOINT_ATTRIBUTE_COUNT;
+			const MetaHumanDNA::Joint &neutral = joints[joint];
+			const Quaternion rotation = (neutral.rotation * Quaternion(d[3], d[4], d[5], d[6])).normalized();
+			const Basis basis = Basis(rotation).scaled_local(neutral.scale + Vector3(d[7], d[8], d[9]));
+			const Vector3 position = neutral.translation + Vector3(d[0], d[1], d[2]) * MetaHumanDNA::DNA_TO_GODOT_SCALE;
+			local[p_dna.joint_bones[joint]] = Transform3D(basis, position);
+		}
+		Vector<Transform3D> pose;
+		pose.resize(local.size());
+		for (uint32_t i = 0; i < local.size(); i++) {
+			// Bones are added parent first.
+			const int parent = skeleton->get_bone_parent(i);
+			globals[i] = parent >= 0 ? globals[parent] * local[i] : local[i];
+			pose.write[i] = globals[i] * p_ctx.global_rests[i].affine_inverse();
+		}
+		poses.push_back(pose);
+	}
+	rl4::RigInstance::destroy(rig);
+	return poses;
+}
+
 // Builds one DNA mesh as an 8-weight skinned surface. Returns false when it has no triangles left.
-bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh, const MeshInfo &p_info, Array &r_arrays) {
+bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh, const MeshInfo &p_info, const Vector<Vector<Transform3D>> &p_fit_poses, Array &r_arrays) {
 	const dna::BinaryStreamReader *r = p_dna.reader.get();
 
 	const rl4::ConstArrayView<float> px = r->getVertexPositionXs(p_mesh);
@@ -673,6 +811,8 @@ bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh,
 	weights.resize(vertex_count * 8);
 
 	LocalVector<Influence> influences;
+	LocalVector<int> full_bones;
+	LocalVector<float> full_weights;
 	for (int v = 0; v < vertex_count; v++) {
 		const uint32_t layout = layouts[v];
 		const uint32_t p = layout_positions[layout];
@@ -682,7 +822,7 @@ bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh,
 		normals.write[v] = Vector3(nx[n], ny[n], nz[n]).normalized();
 		uvs.write[v] = Vector2(tu[t], 1.0 - tv[t]);
 
-		// Godot skins with at most 8 influences; keep the strongest and renormalize.
+		// Godot skins with at most 8 influences (metahuman_weight_fit.h).
 		const rl4::ConstArrayView<float> w = r->getSkinWeightsValues(p_mesh, p);
 		const rl4::ConstArrayView<uint16_t> j = r->getSkinWeightsJointIndices(p_mesh, p);
 		influences.clear();
@@ -693,14 +833,22 @@ bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh,
 		}
 		influences.sort_custom<InfluenceStronger>();
 		float total = 0.0;
-		const uint32_t kept = MIN(influences.size(), 8u);
-		for (uint32_t k = 0; k < kept; k++) {
-			total += influences[k].weight;
+		for (const Influence &influence : influences) {
+			total += influence.weight;
 		}
+		full_bones.resize(influences.size());
+		full_weights.resize(influences.size());
+		for (uint32_t k = 0; k < influences.size(); k++) {
+			full_bones[k] = influences[k].bone;
+			full_weights[k] = influences[k].weight / total;
+		}
+		int fitted_bones[8] = {};
+		float fitted_weights[8] = {};
+		metahuman_fit_weights(vertices[v], full_bones.ptr(), full_weights.ptr(), influences.size(), p_fit_poses, fitted_bones, fitted_weights);
+		metahuman_quantize_weights(fitted_weights);
 		for (int k = 0; k < 8; k++) {
-			const bool used = (uint32_t)k < kept && total > 0.0f;
-			bones.write[v * 8 + k] = used ? influences[k].bone : 0;
-			weights.write[v * 8 + k] = used ? influences[k].weight / total : 0.0f;
+			bones.write[v * 8 + k] = fitted_bones[k];
+			weights.write[v * 8 + k] = fitted_weights[k];
 		}
 	}
 
@@ -715,88 +863,6 @@ bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh,
 		_generate_tangents(r_arrays);
 	}
 	return true;
-}
-
-// Corrective normals --------------------------------------------------------------------------------
-
-// The poses whose folds open far enough to need their own normals (metahuman_corrective_normals.h):
-// the eyelids closing and following the gaze down.
-const char *CORRECTIVE_CONTROLS[] = { "eyeBlinkL", "eyeBlinkR", "eyeLookDownL", "eyeLookDownR" };
-
-// The skin matrix of every bone with one face control at 1, posed as MetaHumanRig poses it.
-bool _pose_face(const Context &p_ctx, const LoadedDNA &p_dna, const String &p_control, int p_lod, Vector<Transform3D> &r_pose) {
-	const Ref<MetaHumanDNA> &dna = p_dna.runtime;
-	const PackedStringArray raw_names = dna->get_raw_control_names();
-	const int control = raw_names.find("CTRL_expressions." + p_control);
-	if (control < 0) {
-		return false;
-	}
-	rl4::RigInstance *rig = rl4::RigInstance::create(dna->get_riglogic());
-	rig->setLOD(p_lod);
-	rl4::ArrayView<float> raw = rig->getRawControlValues();
-	for (int i = 0; i < raw_names.size() && i < (int)raw.size(); i++) {
-		// The correctives' driver joints stay at rest: the identity quaternion.
-		raw[i] = raw_names[i].ends_with(".qw") ? 1.0f : 0.0f;
-	}
-	raw[control] = 1.0f;
-	dna->get_riglogic()->calculate(rig);
-
-	Skeleton3D *skeleton = p_ctx.skeleton;
-	LocalVector<Transform3D> poses;
-	poses.resize(skeleton->get_bone_count());
-	for (uint32_t i = 0; i < poses.size(); i++) {
-		poses[i] = skeleton->get_bone_rest(i);
-	}
-	const rl4::ConstArrayView<float> deltas = rig->getJointOutputs();
-	const Vector<MetaHumanDNA::Joint> &joints = dna->get_joints();
-	const rl4::ConstArrayView<uint16_t> attributes = dna->get_riglogic()->getJointVariableAttributeIndices(p_lod);
-	for (const uint16_t attribute : attributes) {
-		const int joint = attribute / MetaHumanRigLogic::JOINT_ATTRIBUTE_COUNT;
-		if (joint >= joints.size()) {
-			continue;
-		}
-		const float *d = deltas.data() + joint * MetaHumanRigLogic::JOINT_ATTRIBUTE_COUNT;
-		const MetaHumanDNA::Joint &neutral = joints[joint];
-		const Quaternion rotation = (neutral.rotation * Quaternion(d[3], d[4], d[5], d[6])).normalized();
-		const Basis basis = Basis(rotation).scaled_local(neutral.scale + Vector3(d[7], d[8], d[9]));
-		const Vector3 position = neutral.translation + Vector3(d[0], d[1], d[2]) * MetaHumanDNA::DNA_TO_GODOT_SCALE;
-		poses[p_dna.joint_bones[joint]] = Transform3D(basis, position);
-	}
-	rl4::RigInstance::destroy(rig);
-
-	r_pose.resize(poses.size());
-	LocalVector<Transform3D> globals;
-	globals.resize(poses.size());
-	for (uint32_t i = 0; i < poses.size(); i++) {
-		// Bones are added parent first.
-		const int parent = skeleton->get_bone_parent(i);
-		globals[i] = parent >= 0 ? globals[parent] * poses[i] : poses[i];
-		r_pose.write[i] = globals[i] * p_ctx.global_rests[i].affine_inverse();
-	}
-	return true;
-}
-
-// Adds the corrective normal blend shapes to a head mesh before its surface, and returns their arrays.
-TypedArray<Array> _add_corrective_shapes(const Context &p_ctx, const LoadedDNA &p_dna, int p_lod, const Array &p_arrays, const Ref<ImporterMesh> &p_mesh) {
-	TypedArray<Array> shapes;
-	for (const char *control : CORRECTIVE_CONTROLS) {
-		Vector<Transform3D> pose;
-		if (!_pose_face(p_ctx, p_dna, control, p_lod, pose)) {
-			continue;
-		}
-		const Array shape = metahuman_corrective_normals(p_arrays, pose);
-		if (shape.is_empty()) {
-			continue;
-		}
-		// MetaHumanRig drives the shapes of this prefix by the control named after it.
-		p_mesh->add_blend_shape(String("normals_") + control);
-		shapes.push_back(shape);
-	}
-	if (!shapes.is_empty()) {
-		// Absolute normals: a relative blend shape's normal loses its length, and with it the angle.
-		p_mesh->set_blend_shape_mode(Mesh::BLEND_SHAPE_MODE_NORMALIZED);
-	}
-	return shapes;
 }
 
 HashMap<int, MeshInfo> _mesh_infos(Context &p_ctx, const String &p_role) {
@@ -871,7 +937,9 @@ void _fit_skin_detail(Context &p_ctx, const Ref<Material> &p_material, const Arr
 	densities.sort();
 	const float meters_per_uv = densities[densities.size() / 2];
 	const float detail_size = MAX(0.001f, p_ctx.option("metahuman/materials/skin_detail_size", 0.012f));
-	material->set_shader_parameter("detail_normal_tiling", meters_per_uv / detail_size);
+	// The region pores keep Unreal's tiling of the head's UVs; `skin_detail_size` scales it all the same.
+	const bool region_pores = material->get_shader_parameter("pore_type_mask").get_type() != Variant::NIL;
+	material->set_shader_parameter("detail_normal_tiling", region_pores ? PORE_TILING * 0.012f / detail_size : meters_per_uv / detail_size);
 	if (p_lod0_end > 0.0f) {
 		material->set_shader_parameter("detail_fade_begin", p_lod0_end * 0.5f);
 		material->set_shader_parameter("detail_fade_end", p_lod0_end);
@@ -885,6 +953,21 @@ void _fit_skin_detail(Context &p_ctx, const Ref<Material> &p_material, const Arr
 // The head occluder's units per metre: the ray test takes a triangle under a few millimetres for parallel
 // to every ray, so in metres the rays pass through the lids.
 constexpr float OCCLUDER_SCALE = 1000.0f;
+
+// The triangles of a surface for the rays of the bakes below, in millimetres.
+Ref<TriangleMesh> _occluder(const Array &p_arrays) {
+	const PackedVector3Array positions = p_arrays[Mesh::ARRAY_VERTEX];
+	const PackedInt32Array indices = p_arrays[Mesh::ARRAY_INDEX];
+	Vector<Vector3> faces;
+	faces.resize(indices.size());
+	for (int i = 0; i < indices.size(); i++) {
+		faces.write[i] = positions[indices[i]] * OCCLUDER_SCALE;
+	}
+	Ref<TriangleMesh> occluder;
+	occluder.instantiate();
+	occluder->create(faces);
+	return occluder;
+}
 
 // How much of the surroundings each vertex sees past the head, in COLOR.r: the eye and tear line shaders
 // take their reflections down by it, or they mirror the whole sky through the lids and the socket. Rays
@@ -928,6 +1011,132 @@ void _bake_openness(const Ref<TriangleMesh> &p_occluder, Array &r_arrays) {
 		const float openness = total > 0.0 ? open / total : 0.0;
 		out[v] = Color(openness, openness, openness);
 	}
+	r_arrays[Mesh::ARRAY_COLOR] = colors;
+}
+
+// The eyeball's axis, out through the pupil, in each vertex's tangent space, in COLOR.gb: the eye shader bends
+// its view ray and dishes its iris about it, and it turns with the eyeball. It is the mean normal about the
+// middle of the UV, where the iris sits. Returns the UV units in a meter of eyeball there, or 0.
+float _bake_eye_axis(Array &r_arrays) {
+	const PackedVector3Array vertices = r_arrays[Mesh::ARRAY_VERTEX];
+	const PackedVector3Array normals = r_arrays[Mesh::ARRAY_NORMAL];
+	const PackedFloat32Array tangents = r_arrays[Mesh::ARRAY_TANGENT];
+	const PackedVector2Array uvs = r_arrays[Mesh::ARRAY_TEX_UV];
+	PackedColorArray colors = r_arrays[Mesh::ARRAY_COLOR];
+	if (vertices.is_empty() || normals.size() != vertices.size() || uvs.size() != vertices.size() || tangents.size() != vertices.size() * 4 || colors.size() != vertices.size()) {
+		return 0.0f;
+	}
+	const Vector2 middle(0.5, 0.5);
+	int apex = 0;
+	Vector3 axis;
+	for (int v = 0; v < vertices.size(); v++) {
+		if (uvs[v].distance_squared_to(middle) < uvs[apex].distance_squared_to(middle)) {
+			apex = v;
+		}
+		if (uvs[v].distance_to(middle) < 0.08) {
+			axis += normals[v].normalized();
+		}
+	}
+	if (axis.is_zero_approx()) {
+		axis = normals[apex];
+	}
+	axis.normalize();
+	double uv_total = 0.0;
+	double meter_total = 0.0;
+	Color *out = colors.ptrw();
+	for (int v = 0; v < vertices.size(); v++) {
+		const Vector3 normal = normals[v].normalized();
+		const Vector3 tangent(tangents[v * 4], tangents[v * 4 + 1], tangents[v * 4 + 2]);
+		const Vector3 binormal = normal.cross(tangent) * tangents[v * 4 + 3];
+		out[v].g = 0.5 + 0.5 * axis.dot(tangent);
+		out[v].b = 0.5 + 0.5 * axis.dot(binormal);
+		// Over the iris, not the pole itself, where the UV distance is noise.
+		const float uv_distance = uvs[v].distance_to(middle);
+		if (uv_distance > 0.05 && uv_distance < 0.15) {
+			const Vector3 from_apex = vertices[v] - vertices[apex];
+			uv_total += uvs[v].distance_to(uvs[apex]);
+			meter_total += (from_apex - axis * from_apex.dot(axis)).length();
+		}
+	}
+	r_arrays[Mesh::ARRAY_COLOR] = colors;
+	return meter_total > 0.0 ? float(uv_total / meter_total) : 0.0f;
+}
+
+// The skin's ambient occlusion and bent normal, as Unreal's head material takes from
+// T_MH_BentNormal_AO, but cast from this head's own shape. COLOR.r is the share of the sky a vertex sees past
+// the head (cosine-weighted), COLOR.gb the tangent space XY of the mean direction it sees it in, and COLOR.a is
+// 0 to say so: a mesh without vertex colors reads as white, which the shader takes for no bend.
+// Within `LID_REACH` of an eye joint the occlusion stops at `LID_FLOOR`: the lids fold under themselves with
+// the eyes open, and a blink brings the folds out, which would be dark bands. Unreal's map is that light there.
+constexpr float LID_REACH = 0.017f;
+constexpr float LID_FADE = 0.004f;
+constexpr float LID_FLOOR = 0.5f;
+
+struct SkinOcclusionBake {
+	static constexpr int RAYS = 128;
+
+	const TriangleMesh *occluder = nullptr;
+	const Vector3 *vertices = nullptr;
+	const Vector3 *normals = nullptr;
+	const float *tangents = nullptr;
+	const Vector<Vector3> *eyes = nullptr;
+	Color *out = nullptr;
+	Vector3 rays[RAYS];
+
+	void bake_vertex(uint32_t p_vertex, void *) {
+		const Vector3 normal = normals[p_vertex].normalized();
+		const Vector3 tangent = Vector3(tangents[p_vertex * 4], tangents[p_vertex * 4 + 1], tangents[p_vertex * 4 + 2]).normalized();
+		// The binormal the renderer builds from the same two.
+		const Vector3 binormal = normal.cross(tangent) * tangents[p_vertex * 4 + 3];
+		const Vector3 side = Math::abs(normal.x) < 0.9 ? Vector3(1, 0, 0) : Vector3(0, 1, 0);
+		const Vector3 axis_x = side.cross(normal).normalized();
+		const Vector3 axis_y = normal.cross(axis_x);
+		const Vector3 start = (vertices[p_vertex] + normal * 0.0002) * OCCLUDER_SCALE;
+		int open = 0;
+		Vector3 seen;
+		for (const Vector3 &ray : rays) {
+			const Vector3 direction = axis_x * ray.x + axis_y * ray.y + normal * ray.z;
+			Vector3 point, hit_normal;
+			if (!occluder->intersect_ray(start, direction, point, hit_normal)) {
+				open++;
+				seen += direction;
+			}
+		}
+		const Vector3 bent = open > 0 ? seen.normalized() : normal;
+		float occlusion = float(open) / RAYS;
+		for (const Vector3 &eye : *eyes) {
+			const float reach = CLAMP((LID_REACH + LID_FADE - float(vertices[p_vertex].distance_to(eye))) / LID_FADE, 0.0f, 1.0f);
+			occlusion = MAX(occlusion, LID_FLOOR * reach);
+		}
+		out[p_vertex] = Color(occlusion, 0.5f + 0.5f * float(bent.dot(tangent)), 0.5f + 0.5f * float(bent.dot(binormal)), 0.0f);
+	}
+};
+
+void _bake_skin_occlusion(const Ref<TriangleMesh> &p_occluder, const Vector<Vector3> &p_eyes, Array &r_arrays) {
+	const PackedVector3Array vertices = r_arrays[Mesh::ARRAY_VERTEX];
+	const PackedVector3Array normals = r_arrays[Mesh::ARRAY_NORMAL];
+	const PackedFloat32Array tangents = r_arrays[Mesh::ARRAY_TANGENT];
+	if (p_occluder.is_null() || normals.size() != vertices.size() || tangents.size() != vertices.size() * 4) {
+		return;
+	}
+	PackedColorArray colors;
+	colors.resize(vertices.size());
+	SkinOcclusionBake bake;
+	bake.occluder = p_occluder.ptr();
+	bake.vertices = vertices.ptr();
+	bake.normals = normals.ptr();
+	bake.tangents = tangents.ptr();
+	bake.eyes = &p_eyes;
+	bake.out = colors.ptrw();
+	// Cosine-weighted over the hemisphere around +Z, from a Fibonacci spiral: even, and the same at every import.
+	for (int i = 0; i < SkinOcclusionBake::RAYS; i++) {
+		const real_t u = (i + 0.5) / SkinOcclusionBake::RAYS;
+		const real_t radius = Math::sqrt(u);
+		const real_t angle = i * 2.399963229728653;
+		bake.rays[i] = Vector3(Math::cos(angle) * radius, Math::sin(angle) * radius, Math::sqrt(1.0 - u));
+	}
+	WorkerThreadPool::GroupID group = WorkerThreadPool::get_singleton()->add_template_group_task(&bake, &SkinOcclusionBake::bake_vertex, (void *)nullptr, vertices.size(), -1, true, "MetaHumanSkinOcclusion");
+	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group);
 	r_arrays[Mesh::ARRAY_COLOR] = colors;
 }
 
@@ -986,28 +1195,36 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 			if (info.hidden || (info.material_type == "eyelashes" && p_ctx.groom_eyelashes)) {
 				continue;
 			}
+			float eye_uv_per_meter = 0.0f;
 			Array arrays;
-			if (!_build_dna_surface(p_ctx, p_dna, mesh_index, info, arrays)) {
+			// The head's expressions are what losing influences spoils; its near LODs are what show it.
+			const Vector<Vector<Transform3D>> fit_poses = info.material_type == "head" && lod < 2 ? _face_poses(p_ctx, p_dna, lod) : Vector<Vector<Transform3D>>();
+			if (!_build_dna_surface(p_ctx, p_dna, mesh_index, info, fit_poses, arrays)) {
 				continue;
 			}
 			if (dna_name == "head_lod0_mesh") {
 				p_ctx.head_surface.set_from_arrays(arrays);
-				const PackedVector3Array positions = arrays[Mesh::ARRAY_VERTEX];
-				const PackedInt32Array indices = arrays[Mesh::ARRAY_INDEX];
-				Vector<Vector3> faces;
-				faces.resize(indices.size());
-				for (int i = 0; i < indices.size(); i++) {
-					faces.write[i] = positions[indices[i]] * OCCLUDER_SCALE;
-				}
-				p_ctx.head_occluder.instantiate();
-				p_ctx.head_occluder->create(faces);
+				p_ctx.head_occluder = _occluder(arrays);
 				const PackedVector3Array head_vertices = arrays[Mesh::ARRAY_VERTEX];
 				for (const Vector3 &v : head_vertices) {
 					p_ctx.head_vertices.push_back(v);
 				}
 			}
-			if (info.material_type == "eye_ball" || info.material_type == "eye_edge") {
+			if (info.material_type == "head") {
+				// Each LOD against its own surface: a coarser one dips under LOD 0's.
+				Vector<Vector3> eyes;
+				for (const char *joint : { "FACIAL_L_Eye", "FACIAL_R_Eye" }) {
+					const int bone = p_ctx.skeleton->find_bone(joint);
+					if (bone >= 0) {
+						eyes.push_back(p_ctx.skeleton->get_bone_global_rest(bone).origin);
+					}
+				}
+				_bake_skin_occlusion(dna_name == "head_lod0_mesh" ? p_ctx.head_occluder : _occluder(arrays), eyes, arrays);
+			} else if (info.material_type == "eye_ball" || info.material_type == "eye_edge") {
 				_bake_openness(p_ctx.head_occluder, arrays);
+				if (info.material_type == "eye_ball") {
+					eye_uv_per_meter = _bake_eye_axis(arrays);
+				}
 			} else if (info.material_type == "teeth") {
 				_bake_mouth_shade(arrays);
 			}
@@ -1015,6 +1232,10 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 			Ref<Material> material = _material(p_ctx, material_id, dna_name.trim_suffix("_mesh"));
 			if (lod == 0 && (info.material_type == "head" || info.material_type == "body")) {
 				_fit_skin_detail(p_ctx, material, arrays, end);
+			}
+			const Ref<ShaderMaterial> eye_material = material;
+			if (lod == 0 && eye_uv_per_meter > 0.0f && eye_material.is_valid()) {
+				eye_material->set_shader_parameter("uv_per_meter", eye_uv_per_meter);
 			}
 			bool wrinkles = false;
 			if (lod == 0 && info.material_type == "head" && p_ctx.material_defs.has(material_id)) {
@@ -1031,8 +1252,10 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 			mesh->set_meta("_authored_lods", true);
 			mesh->set_name(dna_name.trim_suffix("_mesh"));
 			// Past LOD 1 the lids are a few pixels.
-			const TypedArray<Array> shapes = info.material_type == "head" && lod < 2 ? _add_corrective_shapes(p_ctx, p_dna, lod, arrays, mesh) : TypedArray<Array>();
-			mesh->add_surface(Mesh::PRIMITIVE_TRIANGLES, arrays, shapes, Dictionary(), material, material.is_valid() ? material->get_name() : String(), Mesh::ARRAY_FLAG_USE_8_BONE_WEIGHTS);
+			// The face moves by joint translation, and a skinned normal only turns with its bones: the head's are
+			// recomputed after skinning, as Unreal does.
+			const uint64_t recompute = info.material_type == "head" ? (uint64_t)Mesh::ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS : 0;
+			mesh->add_surface(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), material, material.is_valid() ? material->get_name() : String(), Mesh::ARRAY_FLAG_USE_8_BONE_WEIGHTS | recompute);
 
 			ImporterMeshInstance3D *instance = memnew(ImporterMeshInstance3D);
 			instance->set_name(dna_name.trim_suffix("_mesh"));
@@ -1870,6 +2093,7 @@ void EditorSceneFormatImporterMetaHuman::get_import_options(const String &p_path
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/materials/subsurface_scattering"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/materials/skin_detail_size", PROPERTY_HINT_RANGE, "0.002,0.05,0.0005,suffix:m"), 0.012));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::STRING, "metahuman/materials/wrinkle_masks", PROPERTY_HINT_DIR), "res://metahuman_wrinkle_masks"));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/materials/region_pores"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp", PROPERTY_HINT_ENUM, "None,Shell,Strands"), SCALP_STRANDS));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/scalp_strand_fraction", PROPERTY_HINT_RANGE, "0.02,1,0.01"), 0.2));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp_strand_points", PROPERTY_HINT_RANGE, "4,64,1"), 10));

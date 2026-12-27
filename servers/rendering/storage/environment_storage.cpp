@@ -903,6 +903,13 @@ void RendererEnvironmentStorage::environment_set_atmosphere_night(RID p_env, boo
 	env->atmosphere.stars_rotation = p_stars_rotation.orthonormalized();
 }
 
+void RendererEnvironmentStorage::environment_set_atmosphere_overcast(RID p_env, float p_overcast, float p_brightness) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->atmosphere.overcast = CLAMP(p_overcast, 0.0f, 1.0f);
+	env->atmosphere.overcast_brightness = MAX(p_brightness, 0.0f);
+}
+
 void RendererEnvironmentStorage::environment_set_atmosphere_medium(RID p_env, const Color &p_mie_color, const Color &p_ozone_absorption, float p_rayleigh_scale_height, float p_mie_scale_height) {
 	Environment *env = environment_owner.get_or_null(p_env);
 	ERR_FAIL_NULL(env);
