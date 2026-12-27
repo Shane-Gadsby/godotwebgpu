@@ -276,6 +276,10 @@ TEST_CASE("[Modules][GDScript] Reloading scripts leaves those exported without s
 // `member_default_values_cache` holds the exported `Array[Self]` default, which holds the script.
 TEST_CASE("[Modules][GDScript] A script typing exported containers with itself is released") {
 	GDScriptLanguage::get_singleton()->init();
+	// Started a second time, as after the script tests above: the cache finish() closed must be usable again, or the script is
+	// never removed from it and nothing below can be released.
+	GDScriptLanguage::get_singleton()->finish();
+	GDScriptLanguage::get_singleton()->init();
 	for (const String extension : { "gd", "gdb" }) {
 		const String path = TestUtils::get_temp_path("gdscript_self_typed." + extension);
 		{

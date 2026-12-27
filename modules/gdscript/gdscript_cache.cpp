@@ -496,6 +496,15 @@ void GDScriptCache::clear() {
 	singleton->static_gdscript_cache.clear();
 }
 
+void GDScriptCache::reopen() {
+	if (singleton == nullptr) {
+		return;
+	}
+
+	MutexLock lock(singleton->mutex);
+	singleton->cleared = false;
+}
+
 GDScriptCache::GDScriptCache() {
 	singleton = this;
 }
