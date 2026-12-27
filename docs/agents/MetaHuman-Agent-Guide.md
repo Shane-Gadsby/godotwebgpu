@@ -142,16 +142,17 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/materials/skin_detail_size` | float 0.002-0.05 m | `0.012` | Skin one repeat of the pore normal map covers; scaled to each mesh's UV density |
 | `metahuman/materials/wrinkle_masks` | folder | `res://metahuman_wrinkle_masks` | Unreal's ten wrinkle region masks. With them the face's LOD 0 creases and flushes as the rig moves; without them it does not (see "Wrinkle maps") |
 | `metahuman/materials/region_pores` | bool | `true` | With Unreal's pore maps in the `wrinkle_masks` folder, the head shows different pores by region and glossier lips (see "Pores and lips") |
-| `metahuman/hair/scalp` | None, Shell, Strands | Strands | Strands up close, cross-faded to a baked opaque shell; Shell is the shell alone |
-| `metahuman/hair/scalp_strand_fraction` | float 0.02-1 | `0.2` | Fraction of scalp strands kept |
-| `metahuman/hair/scalp_strand_points` | int 4-64 | `10` | Points per scalp strand |
-| `metahuman/hair/scalp_strand_distance` | float 0.5-20 m | `3.0` | Distance beyond which the shell replaces strands |
+| `metahuman/hair/scalp` | None, Shell, Strands | Strands | Strands up close in three distance steps, cross-faded to a baked opaque shell; Shell is the shell alone |
+| `metahuman/hair/scalp_strand_fraction` | float 0.02-1 | `0.4` | Fraction of scalp strands kept up close (half of it from 1.5 m, a quarter from 3 m) |
+| `metahuman/hair/scalp_strand_points` | int 4-64 | `10` | Average points per scalp strand: curly strands get more, straight ones fewer |
+| `metahuman/hair/scalp_strand_distance` | float 0.5-20 m | `6.0` | Distance beyond which the shell replaces strands |
 | `metahuman/hair/scalp_strand_coverage` | Solid, Hashed (needs TAA) | Solid | How strand coverage is drawn |
 | `metahuman/hair/dynamic` | bool | `true` | Adds a `MetaHumanHairSimulator` for the scalp hair, unless the export's manifest says Unreal does not simulate that groom |
 | `metahuman/hair/guide_points` | int 4-64 | `16` | Points per simulated guide |
 | `metahuman/hair/eyebrows` | None, Strands | Strands | Eyebrow groom |
 | `metahuman/hair/eyelashes` | DNA Cards, Strands | Strands | The groom, or the DNA's cards |
 | `metahuman/hair/fuzz` | None, Strands | None | Fine facial hair groom |
+| `metahuman/hair/beard` | None, Strands | Strands | Beards, moustaches and grooms of other names |
 | `metahuman/hair/strand_fraction` | float 0.05-1 | `1.0` | Fraction of eyebrow, eyelash and fuzz strands kept |
 | `metahuman/hair/shell_voxel_size_mm` | float 1-10 | `3.0` | Voxel size of the hair shell |
 | `metahuman/hair/shell_triangles` | int 500-100000 | `8000` | Triangles the shell is simplified to |
@@ -167,7 +168,7 @@ mesh by setting its `MeshInstance3D.skeleton` to the character's `Skeleton3D`. A
 reimport keeps its old `Skin`: copy it again.
 
 <!-- check:source -->
-`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/materials/wrinkle_masks` `metahuman/materials/region_pores` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size` `metahuman/textures/high_quality_color`
+`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/materials/wrinkle_masks` `metahuman/materials/region_pores` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/beard` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size` `metahuman/textures/high_quality_color`
 `modules/metahuman/editor/metahuman_clothing_binds.cpp` `metahuman/bind_to_dna`
 
 ## The runtime classes
@@ -227,7 +228,8 @@ reimport keeps its old `Skin`: copy it again.
   write them to `res://metahuman_wrinkle_masks`, then reimport. `MetaHumanRig.get_animated_map_weights()` reads the
   weights.
 - **Not done:** the lips get pores (no lip mask exported), so the pore detail also covers the lips; no ARKit or Live Link input mapping (you drive the controls); HDF5 Alembic files.
-- **Hashed strand coverage needs TAA.** Solid is the default.
+- **Scalp strands are opaque.** Use MSAA or TAA; `scalp_strand_coverage` Hashed needs TAA. Do not draw them with alpha to
+  coverage: the material goes to the alpha pass and comes out see-through.
 - **Groom lashes receive shadows** (`hair_strands_lash`), so a light behind the head does not reach them. Brows and fuzz do
   not: they lie within a fraction of a millimetre of the skin.
 - **Eyes** (`eye_ball` materials): the iris is refracted under the cornea (`cornea_ior` 1.41, `iris_depth` 2.5 mm), with a
@@ -240,9 +242,12 @@ reimport keeps its old `Skin`: copy it again.
   green and blue are the tangent space XY of the bent normal (0.5 is none) and alpha 0 says so: a mesh without vertex colors
   reads as white and gets no bend. A replacement material should read them. The skin shader's `occlusion_power` (1.0),
   `occlusion_floor` (0.2) and `occlusion_light_affect` (0.1) tune the face's.
-- **Hair shaders** branch on `IN_SHADOW_PASS` and `abs(PROJECTION_MATRIX[1][1])` (the projection may flip Y), and clamp
-  `v_coverage` before `pow()`: lash tips have width 0 and interpolate to -1e-9, which was NaN on NVIDIA and, spread by the
-  bokeh DOF, a black hexagon over the face. If you change the strand line (`HAIR_STRANDS_ALPHA_LINE`), change the constant with it.
+- **Hair shaders** share one source with `#define` variants; scalp strands and the shell are lit by a `light()` function
+  (after Marschner et al. 2003 and Karis 2016), so `ALBEDO` there is only for ambient light. They branch on `IN_SHADOW_PASS` and
+  `abs(PROJECTION_MATRIX[1][1])` (the projection may flip Y), and clamp `v_coverage` before `pow()`: lash tips have width 0
+  and interpolate to -1e-9, which was NaN on NVIDIA and, spread by the bokeh DOF, a black hexagon over the face.
+- **Old `.import` files keep the old hair options.** Delete the `metahuman/hair/*` lines (or set them in the Import dock)
+  and reimport to get the current defaults.
 - **A software adapter** (swiftshader, lavapipe) runs Forward Mobile, not Forward+; judge looks on a real GPU.
 - **Reimport after every engine update** that touched the importer or its shaders (rule 4).
 - **Skin pores** tile in UV space and body UVs are 3.4 times coarser than the face's: scale from the mesh
