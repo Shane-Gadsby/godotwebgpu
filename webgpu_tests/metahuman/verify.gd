@@ -11,6 +11,39 @@ func check(cond: bool, what: String) -> void:
 		print("FAIL ", what)
 		failures += 1
 
+# The skin materials by their Scatter map (face and body).
+func skin_materials(p_root: Node) -> Array:
+	var found := []
+	for mi: MeshInstance3D in p_root.find_children("*", "MeshInstance3D", true, false):
+		for s in mi.mesh.get_surface_count():
+			var mat := mi.mesh.surface_get_material(s) as ShaderMaterial
+			if mat and mat.shader.code.contains("uniform sampler2D scatter_map") and not found.has(mat):
+				found.append(mat)
+	return found
+
+# A uniform's value: the material's, else the default written in the shader (a headless run has no
+# renderer to ask).
+func uniform_value(p_mat: ShaderMaterial, p_name: String) -> float:
+	var value: Variant = p_mat.get_shader_parameter(p_name)
+	if value != null:
+		return value
+	var found := RegEx.create_from_string("uniform float %s\\b[^=;]*=\\s*([0-9.]+)" % p_name).search(p_mat.shader.code)
+	return float(found.get_string(1)) if found else -1.0
+
+func render_modes(p_mat: ShaderMaterial) -> PackedStringArray:
+	var line := p_mat.shader.code.get_slice("render_mode ", 1).get_slice(";", 0)
+	return line.replace(" ", "").split(",")
+
+func check_skin_materials(p_skel: Node) -> void:
+	var skins := skin_materials(p_skel)
+	check(skins.size() >= 2, "face and body skin materials (%d)" % skins.size())
+	for mat: ShaderMaterial in skins:
+		# The reach of the screen-space blur, not a 0 to 1 amount: at the Scatter map's raw 0.65 the face
+		# is blurred 2.5% of the screen's width to each side.
+		var strength := uniform_value(mat, "subsurface_strength")
+		check(strength > 0.0 and strength <= 0.02, "%s: the scatter blur reaches millimetres (strength %.4f)" % [mat.resource_name, strength])
+		check(render_modes(mat).has("sss_mode_skin"), "%s: red scatters further than green and blue" % mat.resource_name)
+
 func _initialize() -> void:
 	var scene: PackedScene = load("res://Ava/head.dna")
 	check(scene != null, "head.dna imports as a scene")
@@ -39,6 +72,8 @@ func _initialize() -> void:
 			print("  mesh %-24s verts %6d  surfaces %d  range %.1f..%.1f  material %s" % [mi.name, v, mi.mesh.get_surface_count(), mi.visibility_range_begin, mi.visibility_range_end, mi.mesh.surface_get_material(0).resource_name if mi.mesh.surface_get_material(0) else "-"])
 	print("total verts (all LODs): ", total_verts)
 	check(skins.size() == 1, "every mesh shares one Skin (%d)" % skins.size())
+
+	check_skin_materials(skel)
 
 	# Bind sanity: the left eye mesh should be centered on the left eye joint at rest.
 	var eye_bone := skel.find_bone("FACIAL_L_Eye")

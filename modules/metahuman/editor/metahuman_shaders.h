@@ -38,7 +38,7 @@ namespace MetaHumanShaders {
 
 // Head and body skin. SRMF: R specular, G roughness, B metallic (always 0 on skin), A unused.
 inline constexpr const char *SKIN = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx, sss_mode_skin;
 
 uniform sampler2D base_color_map : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -55,7 +55,10 @@ uniform float detail_fade_begin = 0.75;
 uniform float detail_fade_end = 1.5;
 uniform float specular_scale : hint_range(0.0, 2.0) = 1.0;
 uniform float roughness_scale : hint_range(0.0, 2.0) = 1.0;
-uniform float subsurface_strength : hint_range(0.0, 1.0) = 1.0;
+// The Scatter map says how much each part of the skin scatters (0.6 to 0.7 on a face): it weights this.
+// SSS_STRENGTH is the reach of a blur over the lit skin, not an amount, so it has to stay tiny: skin
+// spreads light by millimetres.
+uniform float subsurface_strength : hint_range(0.0, 1.0, 0.0001) = 0.008;
 
 void fragment() {
 	vec4 srmf = texture(srmf_map, UV);
