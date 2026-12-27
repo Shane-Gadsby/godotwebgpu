@@ -40,6 +40,8 @@ namespace rl4 {
 class RigInstance;
 } // namespace rl4
 
+class Camera3D;
+
 // Evaluates a MetaHuman's body and face rigs with RigLogic and poses the skeleton.
 //
 // The body rig only adds correctives (RBF, twist and swing joints) driven by the pose animation
@@ -78,11 +80,21 @@ private:
 		// Where LOD distance is measured from: the bone nearest the center of the rig's meshes, which is
 		// where their visibility ranges measure from (the center of their AABB).
 		int lod_reference_bone = -1;
+		// From that bone to the center of the rig's LOD 0 mesh, in the bone's space.
+		Vector3 lod_offset;
+		// Per entry of `lod_distances`: whether the camera is past it, with hysteresis.
+		LocalVector<bool> lod_passed;
 		bool bound = false;
 	};
 
 	Rig body;
 	Rig face;
+	bool lod_by_screen_size = true;
+	// The meshes under the skeleton that have a visibility range, which the rig rescales.
+	LocalVector<ObjectID> lod_meshes;
+	int lod_child_count = -1;
+	float lod_screen_factor = 1.0;
+	bool lod_ranges_dirty = true;
 	ControlMode control_mode = CONTROL_MODE_EXPRESSIONS;
 
 	// Face control values, by raw control index (expressions) and GUI control index (face board).
@@ -102,6 +114,11 @@ private:
 	void _unbind_rigs();
 	void _rebuild_control_names();
 	int _pick_lod(const Rig &p_rig) const;
+	float _get_screen_factor(const Camera3D *p_camera) const;
+	void _update_lod_state(Rig &r_rig, const Vector3 &p_camera_position);
+	void _find_lod_meshes(Skeleton3D *p_skeleton);
+	void _apply_lod_ranges();
+	void _update_lods(Skeleton3D *p_skeleton);
 	void _evaluate_rig(Rig &r_rig, Skeleton3D *p_skeleton, bool p_face);
 	void _controls_changed();
 
@@ -126,6 +143,8 @@ public:
 	void set_control_mode(ControlMode p_mode);
 	ControlMode get_control_mode() const;
 
+	void set_lod_by_screen_size(bool p_enabled);
+	bool is_lod_by_screen_size() const;
 	void set_body_lod(int p_lod);
 	int get_body_lod() const;
 	void set_face_lod(int p_lod);
