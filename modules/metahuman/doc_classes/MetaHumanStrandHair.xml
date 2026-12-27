@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MetaHumanStrandHair" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Draws a MetaHuman's scalp hair with the strand hair pass.
+	</brief_description>
+	<description>
+		Added to the skeleton of a character imported with [code]metahuman/hair/strand_pass[/code] on. In a running game, under the Forward+ renderer with a perspective camera, it draws [member strand_data] with a [MetaHumanStrandEffect] and makes the ribbon meshes in [member fallback_meshes] shadow casters only. Otherwise (the editor, the other renderers, XR, or with this node hidden) the ribbons draw as before. The groom follows the head bone; it does not move with [MetaHumanHairSimulator] yet.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_strand_transform" qualifiers="const">
+			<return type="Transform3D" />
+			<description>
+				World transform of the groom: the skeleton's, moved with the head bone.
+			</description>
+		</method>
+		<method name="is_strand_pass_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the strand pass draws this groom now.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="fallback_meshes" type="NodePath[]" setter="set_fallback_meshes" getter="get_fallback_meshes" default="[]">
+			The ribbon and shell meshes this groom replaces, relative to this node. While the pass is active, those that cast shadows cast shadows only, and the others are hidden.
+		</member>
+		<member name="head_bone" type="StringName" setter="set_head_bone" getter="get_head_bone" default="&amp;&quot;head&quot;">
+			The bone the groom follows.
+		</member>
+		<member name="skeleton_path" type="NodePath" setter="set_skeleton_path" getter="get_skeleton_path" default="NodePath(&quot;..&quot;)">
+			The [Skeleton3D] whose head the groom is on.
+		</member>
+		<member name="strand_data" type="MetaHumanStrandData" setter="set_strand_data" getter="get_strand_data">
+			The strands to draw.
+		</member>
+	</members>
+</class>
