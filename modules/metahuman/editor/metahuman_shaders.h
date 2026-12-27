@@ -552,43 +552,160 @@ void fragment() {
 }
 )";
 
-// Groom strands (eyebrows, groom eyelashes, fuzz) as camera-facing ribbons; see
-// MetaHumanHair::build_strands() for the vertex layout. Each ribbon is at least min_pixel_width wide
-// and its alpha drops by the widening, so thin strands thin out at distance instead of flickering.
-inline constexpr const char *HAIR_STRANDS = R"(shader_type spatial;
+// A hair fibre shading model (R, TT, TRT and multiple scattering), written from the published papers:
+//   Marschner et al., "Light Scattering from Human Hair Fibers", SIGGRAPH 2003 (the factored model,
+//     its equations and the lobe shifts and widths of table 1),
+//   d'Eon et al., "An Energy-Conserving Hair Reflectance Model", EGSR 2011 (background; we use a plain
+//     Gaussian for M_p),
+//   Karis, "Physically Based Hair Shading in Unreal", SIGGRAPH 2016 course notes (the closed form
+//     azimuthal terms and the multiple scattering approximation).
+// The strand and shell shaders take it where they say //HAIR_BSDF.
+// Strands cast no shadow (cost), so the light lost inside the hair comes from two baked terms: hair_light,
+// how deep the point lies under the outer hair, and hair_outward, which turns it away from lights behind.
+inline constexpr const char *HAIR_BSDF = R"(
+uniform float roughness : hint_range(0.0, 1.0) = 0.4;
+// Strength of the first highlight and of the ambient reflection, set by eye: the groom shadows itself far
+// more than our two baked terms take away.
+uniform float specular : hint_range(0.0, 1.0) = 0.5;
+uniform float scatter : hint_range(0.0, 1.0) = 0.35; // Strength of the multiple scattering term.
+
+varying vec3 hair_base;
+varying vec3 hair_tangent; // Root to tip, as Marschner's u.
+varying vec3 hair_outward;
+varying float hair_light;
+
+// Marschner's M_p: a normalised Gaussian of the half angle about the lobe's shift.
+float longitudinal(float theta_h, float shift, float width) {
+	float x = (theta_h - shift) / width;
+	return exp(-0.5 * x * x) / (width * sqrt(2.0 * PI));
+}
+
+// Schlick's Fresnel for an index of refraction of 1.55.
+float fresnel(float cosine) {
+	const float f0 = 0.04652;
+	float m = 1.0 - clamp(cosine, 0.0, 1.0);
+	return f0 + (1.0 - f0) * m * m * m * m * m;
+}
+
+void light() {
+	vec3 u = hair_tangent;
+	float sin_i = clamp(dot(u, LIGHT), -1.0, 1.0);
+	float sin_r = clamp(dot(u, VIEW), -1.0, 1.0);
+	float theta_i = asin(sin_i);
+	float theta_r = asin(sin_r);
+	float theta_h = 0.5 * (theta_i + theta_r);
+	float cos_d = max(cos(0.5 * (theta_r - theta_i)), 0.1);
+	// The relative azimuth, from both directions projected on the normal plane.
+	vec3 across_i = LIGHT - sin_i * u;
+	vec3 across_r = VIEW - sin_r * u;
+	float cos_phi = clamp(dot(across_i, across_r) / sqrt(max(dot(across_i, across_i) * dot(across_r, across_r), 1e-6)), -1.0, 1.0);
+	float cos_half_phi = sqrt(0.5 + 0.5 * cos_phi);
+
+	// Marschner table 1: R shifts 5 to 10 degrees to the root and is 5 to 10 wide; TT shifts by minus
+	// half of that and is half as wide; TRT by minus three halves and is twice as wide.
+	float shift = radians(-7.5);
+	float width = radians(mix(5.0, 10.0, clamp(roughness, 0.0, 1.0)));
+	float m_r = longitudinal(theta_h, shift, width);
+	float m_tt = longitudinal(theta_h, -0.5 * shift, 0.5 * width);
+	float m_trt = longitudinal(theta_h, -1.5 * shift, 2.0 * width);
+
+	vec3 color = max(hair_base, vec3(1e-5));
+
+	// R (Karis, slide 20).
+	float n_r = 0.25 * cos_half_phi * fresnel(sqrt(clamp(0.5 + 0.5 * dot(LIGHT, VIEW), 0.0, 1.0)));
+
+	// TT (Karis, slides 25 to 29).
+	float eta_prime = 1.19 / cos_d + 0.36 * cos_d;
+	float a = 1.0 / eta_prime;
+	float h_tt = (1.0 + a * (0.6 - 0.8 * cos_phi)) * cos_half_phi;
+	float f_tt = fresnel(cos_d * sqrt(clamp(1.0 - h_tt * h_tt, 0.0, 1.0)));
+	vec3 t_tt = pow(color, vec3(sqrt(clamp(1.0 - h_tt * h_tt * a * a, 0.0, 1.0)) / (2.0 * cos_d)));
+	vec3 n_tt = (1.0 - f_tt) * (1.0 - f_tt) * exp(-3.65 * cos_phi - 3.98) * t_tt;
+
+	// TRT (Karis, slide 32).
+	const float h_trt = 0.8660254;
+	float f_trt = fresnel(cos_d * sqrt(1.0 - h_trt * h_trt));
+	vec3 n_trt = (1.0 - f_trt) * (1.0 - f_trt) * f_trt * exp(17.0 * cos_phi - 16.78) * pow(color, vec3(0.8 / cos_d));
+
+	// Marschner's equations 1 and 8: the lobes over cos^2 theta_d, under the light's cos theta_i.
+	float projected = cos(theta_i) / (cos_d * cos_d);
+	vec3 r = vec3(m_r * n_r * projected * clamp(SPECULAR_AMOUNT, 0.0, 1.0) * specular * 0.8);
+	vec3 tt = m_tt * n_tt * projected;
+	vec3 trt = m_trt * n_trt * projected;
+
+	// Multiple scattering (Karis, slide 39): a normal made up from the view and the strand, and the
+	// colour saturating as less light gets through.
+	vec3 n = VIEW - u * sin_r;
+	n *= inversesqrt(max(dot(n, n), 1e-8));
+	float luma = max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 1e-5);
+	vec3 multiple = sqrt(color) * max(dot(n, LIGHT) + 1.0, 0.0) / (4.0 * PI) *
+			pow(color / luma, vec3(1.0 - clamp(hair_light, 0.0, 0.999))) * scatter;
+
+	// Our own stand-in for the groom shadowing itself: a light behind the head reaches the strands
+	// facing away from it only through the hair. TT is that light, so it is left alone.
+	float facing = mix(0.2, 1.0, smoothstep(-0.6, 0.6, dot(hair_outward, LIGHT)));
+	SPECULAR_LIGHT += ((r + trt + multiple) * facing + tt) * LIGHT_COLOR * ATTENUATION * hair_light;
+}
+)";
+
+// Groom strands as camera-facing ribbons; see MetaHumanHair::build_strands() for the vertex layout. Each
+// ribbon is at least min_pixel_width wide, and its coverage is the true width over the drawn width.
+// The importer builds its variants by putting #define lines in front of the render modes:
+//   (none)        blended: brows, lashes, fuzz and short face grooms; Godot's standard lighting.
+//   HAIR_SCALP    the hair model, opaque; with HAIR_HASHED hashed alpha (for TAA), else solid.
+inline constexpr const char *HAIR_STRANDS = R"(
+#ifndef HAIR_SCALP
 render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx, shadows_disabled;
+#else
+render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx;
+#endif
 
 uniform float max_width = 0.0001;
 uniform float width_scale = 1.0;
 uniform float root_scale = 1.0;
 uniform float tip_scale = 0.5;
-// Below ~2 px a ribbon covers pixel centers only now and then and breaks into dots.
-uniform float min_pixel_width = 2.0;
+uniform float min_pixel_width = 1.0;
+uniform vec3 hair_color : source_color = vec3(0.02, 0.015, 0.01);
 uniform vec3 root_color : source_color = vec3(0.02, 0.015, 0.01);
 uniform vec3 tip_color : source_color = vec3(0.02, 0.015, 0.01);
-// Per-channel factors on the root-to-tip color, picked per strand.
-uniform vec3 variation_a = vec3(1.0);
-uniform vec3 variation_b = vec3(1.0);
+// The two ends of the manifest's variation ramp, picked per strand, as colours around hair_color.
+uniform vec3 variation_a : source_color = vec3(0.02, 0.015, 0.01);
+uniform vec3 variation_b : source_color = vec3(0.02, 0.015, 0.01);
+// Ramps with stops between their ends: row 0 root to tip, row 1 variation, linear colour.
+uniform sampler2D ramp_map : filter_linear, repeat_disable;
+uniform bool use_ramp_map = false;
+// MetaHuman greys hair by giving this share of the strands the white colour.
+uniform float white_amount : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 white_color : source_color = vec3(0.5, 0.48, 0.45);
 uniform float use_groom_color = 0.0;
-uniform float roughness : hint_range(0.0, 1.0) = 0.4;
 uniform float opacity : hint_range(0.0, 1.0) = 1.0;
 // Coverage of a sub-pixel strand is width / pixel; raised to this power. 1 is physically right, but
 // one blended pass of strands that thin reads far lighter than the groom does with temporal
 // accumulation, so brows and lashes default to 0.5.
-uniform float coverage_exponent : hint_range(0.1, 1.0) = 0.5;
+uniform float coverage_exponent : hint_range(0.1, 1.0) = 0.6;
 // Brows and lashes lie within a fraction of a millimeter of the skin; pulled this far toward the
 // camera they stop depth-fighting it (seen as stipple at portrait distance).
 uniform float depth_offset = 0.0005;
 // Strands in the shadow map are drawn this much wider than they are, standing in for the clumped
 // strands a decimated groom leaves out.
 uniform float shadow_width_scale = 2.0;
-uniform float specular : hint_range(0.0, 1.0) = 0.3;
 uniform float root_darkening : hint_range(0.0, 1.0) = 1.0;
 
+// How much deeper the hair's own shadow is than the baked depth gives.
+uniform float self_shadow : hint_range(0.5, 4.0) = 2.0;
 varying float v_coverage;
 varying float v_t;
 varying float v_seed;
+varying float v_depth_light;
 varying vec3 v_groom_color;
+varying vec3 v_outward;
+
+#ifdef HAIR_SCALP
+//HAIR_BSDF
+#else
+uniform float roughness : hint_range(0.0, 1.0) = 0.4;
+uniform float specular : hint_range(0.0, 1.0) = 0.3;
+#endif
 
 // Hair simulation (MetaHumanHairSimulator): per guide point, how far it moved from where skinning
 // puts it, in skeleton space; CUSTOM0 = (guide a, guide b, weight of a, position along the guide).
@@ -613,6 +730,8 @@ vec3 simulated_offset(vec4 p_binding) {
 
 void vertex() {
 	VERTEX += simulated_offset(CUSTOM0);
+	// The mesh's normal is the way out of the hair at this point (not the ribbon's facing).
+	v_outward = NORMAL;
 	// Worked in world space (camera facing, pixel width), applied in model space: VERTEX here is the
 	// skinned point, relative to the skeleton.
 	mat3 to_world = mat3(MODEL_MATRIX);
@@ -639,49 +758,77 @@ void vertex() {
 	BINORMAL = normalize(to_model * side);
 	v_t = UV.y;
 	v_seed = UV2.y;
+	v_depth_light = COLOR.a;
 	v_groom_color = COLOR.rgb;
 }
 
+vec3 strand_color(float p_t, float p_seed) {
+	vec3 base = mix(root_color, tip_color, p_t);
+	vec3 variation = mix(variation_a, variation_b, p_seed);
+	if (use_ramp_map) {
+		base = textureLod(ramp_map, vec2(p_t * (63.0 / 64.0) + 0.5 / 64.0, 0.25), 0.0).rgb;
+		variation = textureLod(ramp_map, vec2(p_seed * (63.0 / 64.0) + 0.5 / 64.0, 0.75), 0.0).rgb;
+	}
+	base = max(base + variation - hair_color, vec3(0.0));
+	// A second random per strand, so greying does not follow the variation ramp.
+	if (fract(p_seed * 617.0 + 0.37) < white_amount) {
+		base = white_color;
+	}
+	return mix(base, v_groom_color, use_groom_color);
+}
+
 void fragment() {
-	vec3 base = mix(root_color, tip_color, v_t) * mix(variation_a, variation_b, v_seed);
+	vec3 base = strand_color(v_t, v_seed);
 	// Strands near the scalp sit under the rest of the hair and get less light.
 	float root_light = mix(root_darkening, 1.0, smoothstep(0.0, 0.35, v_t));
-	ALBEDO = mix(base, v_groom_color, use_groom_color) * root_light;
-	AO = root_light;
+#ifdef HAIR_SCALP
+	hair_base = base;
+	hair_tangent = normalize(TANGENT);
+	hair_outward = normalize((VIEW_MATRIX * (MODEL_MATRIX * vec4(v_outward, 0.0))).xyz);
+	hair_light = pow(v_depth_light, self_shadow) * root_light;
+	// Ambient light sees the square root of the colour, as the multiple scattering term does.
+	ALBEDO = sqrt(base) * scatter;
+	AO = hair_light;
 	ROUGHNESS = roughness;
+	SPECULAR = specular * 0.4 * v_depth_light;
+#else
+	ALBEDO = base * root_light;
+	AO = root_light;
+	ROUGHNESS = max(roughness, 0.5);
 	SPECULAR = specular;
+#endif
 	ANISOTROPY = 0.6;
+#ifndef HAIR_SCALP
 	// clamp() before pow(): grooms taper to a width of exactly 0 at the tip (Ava's eyelashes do), so
 	// v_coverage is 0 at those vertices and interpolates to about -1e-9 at some pixels beside them.
 	// pow() of a negative is undefined; NVIDIA computes NaN, and one NaN pixel turns into a black
 	// hexagon the size of the DOF blur (webgpu_notes/TASKS.md §3).
 	ALPHA = pow(clamp(v_coverage, 0.0, 1.0), coverage_exponent) * opacity * (1.0 - 0.6 * smoothstep(0.7, 1.0, v_t));
+#elif defined(HAIR_HASHED)
+	ALPHA = pow(clamp(v_coverage, 0.0, 1.0), coverage_exponent);
+	ALPHA_HASH_SCALE = 1.0;
+#endif
 }
 )";
 
-// The strand shader's ALPHA line, which the importer's opaque and hashed variants of HAIR_STRANDS
-// replace; it must match the line above character for character.
-inline constexpr const char *HAIR_STRANDS_ALPHA_LINE = "\tALPHA = pow(clamp(v_coverage, 0.0, 1.0), coverage_exponent) * opacity * (1.0 - 0.6 * smoothstep(0.7, 1.0, v_t));\n";
+// A groom baked to one opaque mesh (MetaHumanHair::build_shell): TANGENT follows the strands, lit by the
+// same hair model as the strands; a fine noise across the flow draws strands.
+inline constexpr const char *HAIR_SHELL = R"(
+render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx;
 
-// A groom baked to one opaque mesh (MetaHumanHair::build_shell): TANGENT follows the strands, which
-// Godot's anisotropic GGX stretches the highlight along; a fine noise across the flow draws strands.
-inline constexpr const char *HAIR_SHELL = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert_wrap, specular_schlick_ggx;
-
-uniform vec3 hair_color : source_color = vec3(0.1, 0.07, 0.05);
+uniform vec3 hair_color : source_color = vec3(0.02, 0.015, 0.01);
+uniform float white_amount : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 white_color : source_color = vec3(0.5, 0.48, 0.45);
 uniform float use_groom_color = 0.0;
-uniform float roughness : hint_range(0.0, 1.0) = 0.7;
-uniform float specular : hint_range(0.0, 1.0) = 0.2;
-uniform float anisotropy : hint_range(-1.0, 1.0) = 0.8;
 uniform float strand_frequency = 350.0;
 uniform float strand_contrast : hint_range(0.0, 1.0) = 0.2;
-// How far the strand noise tilts the normal across the flow, breaking the highlight into streaks.
-uniform float strand_tilt : hint_range(0.0, 1.0) = 0.12;
+// The light the shell gives back against the strands' average: they shade each other, a surface does not.
+uniform float shell_light : hint_range(0.0, 1.0) = 0.4;
 
 varying vec3 v_position;
 varying vec3 v_binormal;
 varying vec3 v_groom_color;
-
+//HAIR_BSDF
 float hash(float p) {
 	return fract(sin(p * 12.9898) * 43758.5453);
 }
@@ -730,14 +877,20 @@ void fragment() {
 	float fine = mix(0.5, strand_noise(across), fine_detail);
 	float coarse = strand_noise(across * 0.17 + 31.0);
 	float strands = mix(fine, coarse, 0.4);
-	vec3 base = mix(hair_color, v_groom_color, use_groom_color);
-	ALBEDO = base * (1.0 - strand_contrast + strand_contrast * 2.0 * strands);
-	// Tilt the normal across the strands (tangent space: x along the flow, y across it).
-	NORMAL_MAP = normalize(vec3(0.0, (strands - 0.5) * 2.0 * strand_tilt, 1.0)) * 0.5 + 0.5;
-	ROUGHNESS = clamp(roughness + (0.5 - fine) * 0.2, 0.0, 1.0);
-	SPECULAR = specular;
-	ANISOTROPY = anisotropy;
-	AO = 0.55 + 0.45 * strands;
+	vec3 base = mix(mix(hair_color, white_color, white_amount), v_groom_color, use_groom_color);
+	hair_base = base * (1.0 - strand_contrast + strand_contrast * 2.0 * strands);
+	// The back face, seen through a gap at the hairline, is lit like the front one.
+	vec3 outward = FRONT_FACING ? NORMAL : -NORMAL;
+	NORMAL = outward;
+	hair_outward = outward;
+	hair_tangent = normalize(TANGENT);
+	// The noise stays out of the light's direction: on a lumpy surface it drew zigzags.
+	hair_light = shell_light * (0.85 + 0.3 * coarse);
+	ALBEDO = sqrt(hair_base) * scatter;
+	AO = hair_light;
+	// A surface gathers into one patch what thousands of strands spread out.
+	ROUGHNESS = max(roughness, 0.55);
+	SPECULAR = specular * 0.2;
 }
 )";
 

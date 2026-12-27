@@ -55,19 +55,63 @@ public:
 
 namespace MetaHumanHair {
 
+// What the importer draws a groom as, from the manifest component's name and its material's type.
+enum GroomKind {
+	GROOM_UNKNOWN,
+	GROOM_SCALP,
+	GROOM_EYEBROWS,
+	GROOM_EYELASHES,
+	GROOM_FUZZ,
+	GROOM_BEARD,
+	GROOM_MUSTACHE,
+};
+GroomKind groom_kind(const String &p_name, const String &p_material_type);
+
+// Whether the groom file's per point groom_color can be painted as the hair's colour. MetaHuman stores
+// masks or coordinates there (red and green from 0 to 1, blue 0; plain white on brows and lashes), which
+// is not a colour.
+bool groom_color_is_color(const MetaHumanGroom &p_groom);
+
+// How much hair there is where, for the light lost inside it: the groom's strands in a voxel grid.
+class HairVolume {
+	Vector3i size;
+	Vector3 origin;
+	float voxel = 0.004;
+	Vector3 center;
+	LocalVector<float> field;
+
+	float _sample(const Vector3 &p_point) const;
+
+public:
+	void build(const MetaHumanGroom &p_groom);
+	bool is_empty() const { return field.is_empty(); }
+	// The way out of the hair from p_point (a unit vector).
+	Vector3 outward(const Vector3 &p_point) const;
+	// The light that reaches p_point through the hair around it, 1 on the outside.
+	float light_at(const Vector3 &p_point, const Vector3 &p_outward) const;
+};
+
+// Curve p_curve with a point count following how much it bends, p_average being the count a moderately
+// curved strand gets: straight strands take fewer, curls more (at most twice p_average).
+void resample_strand(const MetaHumanGroom &p_groom, uint32_t p_curve, int p_average, LocalVector<Vector3> &r_points, LocalVector<float> &r_widths, LocalVector<Color> &r_colors);
+
 struct StrandSettings {
 	// Fraction of the rendered (non-guide) curves to keep, picked evenly.
 	float strand_fraction = 1.0;
-	// Curves are resampled to at most this many points (0 keeps them as they are).
+	// The average points per curve after resample_strand() (0 keeps the curves as they are).
 	int max_points = 0;
+	// The hair around the strands: their normals point out of it and their alpha is the light that reaches
+	// them. Without one the normals are arbitrary and the alpha 1.
+	const HairVolume *volume = nullptr;
 	// Writes CUSTOM0 = (guide a, guide b, weight of a, position along the curve) from the groom's guide
 	// interpolation, for MetaHumanHairSimulator's offsets.
 	bool with_guides = false;
 };
 
 // Builds camera-facing ribbons, two vertices per curve point: VERTEX the curve point, TANGENT its
-// direction, TEX_UV (side, position along the curve), TEX_UV2 (width / r_max_width, a per-curve
-// random), COLOR the groom color. Every vertex takes the skin weights of the scalp or skin vertex
+// direction, NORMAL the way out of the hair, TEX_UV (side, position along the curve), TEX_UV2
+// (width / r_max_width, a per-curve random), COLOR the groom color and, in alpha, the light that
+// reaches the point. Every vertex takes the skin weights of the scalp or skin vertex
 // nearest its curve's root, so the strands follow the face joints with ordinary skinning.
 bool build_strands(const MetaHumanGroom &p_groom, const MetaHumanSkinSurface &p_surface, const StrandSettings &p_settings, Array &r_arrays, float &r_max_width);
 
@@ -84,7 +128,7 @@ struct ShellSettings {
 	// Passes of smoothing over the flow tangents.
 	int flow_smoothing = 8;
 	// Isosurface level in the smoothed 0..1 occupancy.
-	float iso_level = 0.22;
+	float iso_level = 0.34;
 	// When set (guide_count * guide_point_count points), each vertex follows its nearest guide point:
 	// CUSTOM0 = (guide, guide, 1, position along it).
 	const LocalVector<Vector3> *guide_points = nullptr;
