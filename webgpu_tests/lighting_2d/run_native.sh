@@ -13,8 +13,10 @@
 # Compatibility's references are the NVIDIA driver's (under Xvfb GLX is llvmpipe, which rounds otherwise), so with an NVIDIA
 # card the Compatibility pass asks for it by the two offload variables, and it refuses a software rasteriser: llvmpipe's
 # blending rounds by up to 4 levels, and two contact shadow runs place a step of the shadow map's aliasing a row apart (task
-# 1036). The ambient occlusion runs do match on llvmpipe, and are also rendered on it (compatibility_software): it filters in
-# 8 bits, as a weak GPU may, which put rings in them while the packed SDF was filtered by the sampler (task 1036).
+# 1036). The ambient occlusion runs do match on llvmpipe, and are also rendered on it, twice (task 1036):
+# compatibility_software with the SDF in a half float texture, and compatibility_packed on OpenGL ES without
+# EXT_color_buffer_float, where the SDF is packed into RGBA8. llvmpipe filters in 8 bits, as a weak GPU may, which puts rings
+# in them if the packed SDF is filtered by the sampler.
 #
 # Opens windows: run it under xvfb-run -a -s "-screen 0 1280x720x24" (it does that itself without a DISPLAY), never on the
 # user's desktop. Exit 0 when every check passes.
@@ -37,7 +39,7 @@ status=0
 renderers="${RENDERERS:-forward_plus mobile compatibility}"
 # Only with the whole fixture: ONLY narrows what is rendered already, and RECORD writes the references.
 if [[ " $renderers " == *" compatibility "* && -z "${ONLY:-}${RECORD:-}" ]]; then
-	renderers="$renderers compatibility_software"
+	renderers="$renderers compatibility_software compatibility_packed"
 fi
 SOFTWARE_RUNS=env_base,lit,ao_on,ao_lit,ao_zoom,ao_two,ao_two_removed,ao_subviewport,ao_hud,tiled_ao
 for renderer in $renderers; do
@@ -53,12 +55,17 @@ for renderer in $renderers; do
 	if [[ "$renderer" == compatibility ]] && nvidia-smi -L >/dev/null 2>&1; then
 		gl_env=(env __GLX_VENDOR_LIBRARY_NAME=nvidia __NV_PRIME_RENDER_OFFLOAD=1)
 	fi
-	if [[ "$renderer" == compatibility_software ]]; then
+	if [[ "$renderer" == compatibility_software || "$renderer" == compatibility_packed ]]; then
 		driver=opengl3
 		method=gl_compatibility
 		only=$SOFTWARE_RUNS
 		refs="$HERE/refs/compatibility"
 		gl_env=(env __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1)
+	fi
+	if [[ "$renderer" == compatibility_packed ]]; then
+		driver=opengl3_es
+		gl_env+=(__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+			"MESA_EXTENSION_OVERRIDE=-GL_EXT_color_buffer_float -GL_EXT_color_buffer_half_float")
 	fi
 	echo "== $renderer"
 	dir="$OUT/$renderer"
@@ -76,7 +83,7 @@ for renderer in $renderers; do
 		status=1
 		continue
 	fi
-	if [[ "$renderer" == compatibility_software && "$software" == 0 ]]; then
+	if [[ "$renderer" == compatibility_software || "$renderer" == compatibility_packed ]] && [[ "$software" == 0 ]]; then
 		echo "SKIP $renderer: no software OpenGL here (see $OUT/$renderer.log)"
 		continue
 	fi

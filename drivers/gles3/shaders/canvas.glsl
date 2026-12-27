@@ -455,7 +455,7 @@ vec2 screen_uv_to_sdf(vec2 p_uv) {
 
 float texture_sdf(vec2 p_sdf) {
 	vec2 uv = p_sdf * sdf_to_tex.xy + sdf_to_tex.zw;
-	float d = sample_packed_sdf(sdf_texture, uv);
+	float d = sample_sdf(sdf_texture, uv);
 	d *= SDF_MAX_LENGTH;
 	return d * tex_to_sdf;
 }
@@ -465,8 +465,8 @@ vec2 texture_sdf_normal(vec2 p_sdf) {
 
 	const float EPSILON = 0.001;
 	return normalize(vec2(
-			sample_packed_sdf(sdf_texture, uv + vec2(EPSILON, 0.0)) - sample_packed_sdf(sdf_texture, uv - vec2(EPSILON, 0.0)),
-			sample_packed_sdf(sdf_texture, uv + vec2(0.0, EPSILON)) - sample_packed_sdf(sdf_texture, uv - vec2(0.0, EPSILON))));
+			sample_sdf(sdf_texture, uv + vec2(EPSILON, 0.0)) - sample_sdf(sdf_texture, uv - vec2(EPSILON, 0.0)),
+			sample_sdf(sdf_texture, uv + vec2(0.0, EPSILON)) - sample_sdf(sdf_texture, uv - vec2(0.0, EPSILON))));
 }
 
 vec2 sdf_to_screen_uv(vec2 p_sdf) {

@@ -256,7 +256,8 @@ TextureStorage::TextureStorage() {
 	glBindTexture(GL_TEXTURE_2D, 0);
 
 	{
-		sdf_shader.shader.initialize();
+		// The SDF sampled by the canvas and particle shaders is a half float where one can be drawn to: see sdf_inc.glsl.
+		sdf_shader.shader.initialize(Config::get_singleton()->float_texture_supported ? String() : String("#define SDF_PACKED\n"));
 		sdf_shader.shader_version = sdf_shader.shader.version_create();
 	}
 
@@ -4643,7 +4644,8 @@ GLuint TextureStorage::render_target_get_sdf_texture(RID p_render_target) {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL_V(rt, 0);
 	if (rt->sdf_texture_read == 0) {
-		Texture *texture = texture_owner.get_or_null(default_gl_textures[DEFAULT_GL_TEXTURE_BLACK]);
+		// Far from any occluder either way: black unpacks to 1 (its alpha), a half float SDF reads the red channel.
+		Texture *texture = texture_owner.get_or_null(default_gl_textures[Config::get_singleton()->float_texture_supported ? DEFAULT_GL_TEXTURE_WHITE : DEFAULT_GL_TEXTURE_BLACK]);
 		return texture->tex_id;
 	}
 
@@ -4714,14 +4716,19 @@ void TextureStorage::_render_target_allocate_sdf(RenderTarget *rt) {
 
 	glGenTextures(1, &rt->sdf_texture_read);
 	glBindTexture(GL_TEXTURE_2D, rt->sdf_texture_read);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rt->process_size.width, rt->process_size.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	const bool sdf_float = Config::get_singleton()->float_texture_supported;
+	if (sdf_float) {
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, rt->process_size.width, rt->process_size.height, 0, GL_RED, GL_HALF_FLOAT, nullptr);
+	} else {
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rt->process_size.width, rt->process_size.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	}
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	GLES3::Utilities::get_singleton()->texture_allocated_data(rt->sdf_texture_read, rt->process_size.width * rt->process_size.height * 4, "SDF texture (read)");
+	GLES3::Utilities::get_singleton()->texture_allocated_data(rt->sdf_texture_read, rt->process_size.width * rt->process_size.height * (sdf_float ? 2 : 4), "SDF texture (read)");
 }
 
 void TextureStorage::_render_target_clear_sdf(RenderTarget *rt) {

@@ -660,7 +660,7 @@ void main() {
 				vec2 sdf_pos2 = vec2(dot(vec4(pos2, 0, 1), to_sdf_x), dot(vec4(pos2, 0, 1), to_sdf_y));
 				float sdf_particle_size = distance(sdf_pos, sdf_pos2);
 
-				float d = sample_packed_sdf(height_field_texture, uv_pos) * SDF_MAX_LENGTH;
+				float d = sample_sdf(height_field_texture, uv_pos) * SDF_MAX_LENGTH;
 
 				d -= sdf_particle_size;
 
@@ -669,8 +669,8 @@ void main() {
 				if (d < 0.0) {
 					const float EPSILON = 0.001;
 					vec2 n = normalize(vec2(
-							sample_packed_sdf(height_field_texture, uv_pos + vec2(EPSILON, 0.0)) - sample_packed_sdf(height_field_texture, uv_pos - vec2(EPSILON, 0.0)),
-							sample_packed_sdf(height_field_texture, uv_pos + vec2(0.0, EPSILON)) - sample_packed_sdf(height_field_texture, uv_pos - vec2(0.0, EPSILON))));
+							sample_sdf(height_field_texture, uv_pos + vec2(EPSILON, 0.0)) - sample_sdf(height_field_texture, uv_pos - vec2(EPSILON, 0.0)),
+							sample_sdf(height_field_texture, uv_pos + vec2(0.0, EPSILON)) - sample_sdf(height_field_texture, uv_pos - vec2(0.0, EPSILON))));
 
 					collided = true;
 					sdf_pos2 = sdf_pos + n * d;
