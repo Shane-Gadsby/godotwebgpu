@@ -524,8 +524,9 @@ void MetaHumanStrandEffect::_render(int p_callback_type, const RenderData *p_ren
 		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(gpu->raster_shaders[mode], 0, raster_uniforms), 0);
 		for (uint32_t i = 0; i < instances.size(); i++) {
 			push.instance = i;
-			push.count = counts[i];
-			const uint32_t groups = Math::division_round_up(counts[i], 64u);
+			// The far slices' run draws half the strands (see COVERAGE_WEIGHT in the shader).
+			push.count = mode == RASTER_FAR ? (counts[i] + 1) / 2 : counts[i];
+			const uint32_t groups = Math::division_round_up(push.count, 64u);
 			rd->compute_list_set_push_constant(list, &push, sizeof(RasterPush));
 			rd->compute_list_dispatch(list, MIN(groups, uint32_t(RASTER_ROW_GROUPS)), Math::division_round_up(groups, uint32_t(RASTER_ROW_GROUPS)), 1);
 		}

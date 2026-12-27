@@ -18,6 +18,13 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define MAX_STEPS 768
 // Coverage is fixed point with this many steps to a pixel.
 #define COVERAGE_ONE 4096.0
+// The far slices are seen through the near ones only, so their run walks every other strand (the caller
+// halves its points; the strands are sorted so that a prefix is spread over the head) at double weight.
+#ifdef MODE_FAR
+#define COVERAGE_WEIGHT 2.0
+#else
+#define COVERAGE_WEIGHT 1.0
+#endif
 // Near coverage that hides what is behind it: 1 - exp(-4.6) is 99%.
 #define SOLID_COVERAGE 18842u
 
@@ -167,11 +174,18 @@ void main() {
 			if (any(lessThan(pix, ivec2(0))) || any(greaterThanEqual(pix, params.size))) {
 				continue;
 			}
+			uint pixel = uint(pix.y * params.size.x + pix.x);
+#ifdef MODE_FAR
+			// Cheapest rejection first. (MODE_FRONT must not read the buffer it writes before its atomic:
+			// that made its run 70% slower on an RTX 4080.)
+			if (solid(pixel)) {
+				continue;
+			}
+#endif
 			// Behind the opaque scene (reverse depth: nearer is larger).
 			if (q <= (texelFetch(scene_depth, pix, 0).r + params.depth_ab.x) / params.depth_ab.y) {
 				continue;
 			}
-			uint pixel = uint(pix.y * params.size.x + pix.x);
 #ifdef MODE_FRONT
 			atomicMax(front.data[pixel], floatBitsToUint(q));
 #else
@@ -183,13 +197,13 @@ void main() {
 				continue;
 			}
 #else
-			if (k < 2 || solid(pixel)) {
+			if (k < 2) {
 				continue;
 			}
 #endif
 			// Dithered rounding, so that thin coverage adds up to the right total.
 			random = hash(random);
-			uint fixed_coverage = uint(coverage * COVERAGE_ONE + float(random & 0xffffu) / 65536.0);
+			uint fixed_coverage = uint(coverage * COVERAGE_WEIGHT * COVERAGE_ONE + float(random & 0xffffu) / 65536.0);
 			if (fixed_coverage == 0u) {
 				continue;
 			}
