@@ -138,7 +138,7 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/lods/face_lod_count` | int 1-8 | `8` | Head LODs, switched by visibility ranges |
 | `metahuman/lods/body_lod_count` | int 1-4 | `4` | Body LODs |
 | `metahuman/lods/distance_scale` | float 0.1-10 | `1.0` | Scales the LOD switch distances |
-| `metahuman/materials/subsurface_scattering` | bool | `true` | Subsurface scattering in the skin material. The radius is in metres (the skin shader's `subsurface_radius`, 0.016, weighted by the Scatter map), the same at every distance whatever the project settings; Forward+ only. Light also comes through thin parts (`transmittance_color`, `transmittance_amount`; the light behind needs shadows). Highlights use two specular lobes (`specular_lobe_roughness`, `specular_lobe_mix`: Unreal's MetaHuman profile) |
+| `metahuman/materials/subsurface_scattering` | bool | `true` | Subsurface scattering in the skin material. The radius is in metres (the skin shader's `subsurface_radius`, 0.016, weighted by the Scatter map), the same at every distance whatever the project settings; Forward+ only. Light also comes through thin parts (`transmittance_color`, `transmittance_amount`; the light behind needs shadows). Highlights use two specular lobes (`specular_lobe_roughness`, `specular_lobe_mix`: Unreal's MetaHuman profile). Teeth, gums and tongue scatter too (the teeth shader's `subsurface_radius`, 0.002) |
 | `metahuman/materials/skin_detail_size` | float 0.002-0.05 m | `0.012` | Skin one repeat of the pore normal map covers; scaled to each mesh's UV density |
 | `metahuman/materials/wrinkle_masks` | folder | `res://metahuman_wrinkle_masks` | Unreal's ten wrinkle region masks. With them the face's LOD 0 creases and flushes as the rig moves; without them it does not (see "Wrinkle maps") |
 | `metahuman/hair/scalp` | None, Shell, Strands | Strands | Strands up close, cross-faded to a baked opaque shell; Shell is the shell alone |
@@ -205,12 +205,20 @@ reimport keeps its old `Skin`: copy it again.
 
 ## What does not work, and traps
 
+- **Closed eyelids.** The face is moved by joints only, and Godot skins normals by the bones alone, so the head meshes of
+  face LODs 0 and 1 carry four blend shapes (`normals_eyeBlinkL`/`R`, `normals_eyeLookDownL`/`R`) with the normals of those
+  poses; `MetaHumanRig` drives them. Leave them alone, and keep them on a mesh you replace or process. Other expressions
+  still shade with bone-skinned normals. A scene imported before this needs a Reimport of `head.dna`.
 - **Wrinkle maps** (creases and blood flow, face LOD 0) need Unreal's ten region masks, which no export carries. Run
   `modules/metahuman/misc/export_wrinkle_masks.py` in your Unreal install (its head comment has the command) to
   write them to `res://metahuman_wrinkle_masks`, then reimport. `MetaHumanRig.get_animated_map_weights()` reads the
   weights.
 - **Not done:** the lips get pores (no lip mask exported), so the pore detail also covers the lips; no ARKit or Live Link input mapping (you drive the controls); HDF5 Alembic files.
 - **Hashed strand coverage needs TAA.** Solid is the default.
+- **Groom lashes receive shadows** (`hair_strands_lash`), so a light behind the head does not reach them. Brows and fuzz do
+  not: they lie within a fraction of a millimetre of the skin.
+- **Vertex color red is baked occlusion** on the eyeball and tear line (what the lids leave open) and on the teeth mesh (the
+  lips' shade). The shaders read it from `COLOR.r`; a replacement material should too.
 - **Hair shaders** branch on `IN_SHADOW_PASS` and `abs(PROJECTION_MATRIX[1][1])` (the projection may flip Y), and clamp
   `v_coverage` before `pow()`: lash tips have width 0 and interpolate to -1e-9, which was NaN on NVIDIA and, spread by the
   bokeh DOF, a black hexagon over the face. If you change the strand line (`HAIR_STRANDS_ALPHA_LINE`), change the constant with it.

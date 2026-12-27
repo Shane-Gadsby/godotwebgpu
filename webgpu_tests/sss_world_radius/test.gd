@@ -3,7 +3,7 @@ extends SceneTree
 # Forward+ subsurface scattering with render_mode sss_world_radius (task 1041). A dark 4 mm line on a lit
 # plane must be blurred over the same millimetres at every distance, and as much across as down. The plain
 # strength mode, a share of the screen, is the control: it must not. Then light through a thin slab, which
-# a small radius must not turn off.
+# a small radius must not turn off. And the two kinds of radius, skin and not, must not mix.
 
 const FOV := 30.0
 const RADIUS := 0.02
@@ -113,6 +113,45 @@ void fragment() {
 	check(absf(same - 1.0) < 0.03, "two equal lobes look like one (%.3f times)" % same)
 	check(absf(two - 1.562) < 0.08, "lobes at 0.8 and 1.1 of the roughness raise the peak 1.56 times (%.3f)" % two)
 
+# Two quads side by side, a dark skin one and a lit one. The light the dark one picks up beside the edge is
+# the lit one's, which it takes only when both are skin, or neither: teeth behind a lip must not light it
+# (task 1069).
+func check_modes(p_plane: MeshInstance3D) -> void:
+	cam.position = Vector3(0, 0, 0.5)
+	sun.rotation = Vector3.ZERO
+	sun.shadow_enabled = false
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1, 2)
+	p_plane.mesh = quad
+	p_plane.position = Vector3(-0.5, 0, 0)
+	var other := MeshInstance3D.new()
+	other.mesh = quad
+	other.position = Vector3(0.5, 0, 0)
+	p_plane.get_parent().add_child(other)
+	var leaks := []
+	for mode: String in ["sss_mode_skin, sss_world_radius", "sss_world_radius"]:
+		for side: Array in [[p_plane, "sss_mode_skin, sss_world_radius", 0.0], [other, mode, 0.5]]:
+			var shader := Shader.new()
+			shader.code = """shader_type spatial;
+render_mode %s, diffuse_lambert, specular_disabled, ambient_light_disabled;
+void fragment() {
+	ALBEDO = vec3(%f);
+	ROUGHNESS = 1.0;
+	SSS_STRENGTH = 0.02;
+}
+""" % [side[1], side[2]]
+			var mat := ShaderMaterial.new()
+			mat.shader = shader
+			side[0].material_override = mat
+		var img := await shoot()
+		# 3 mm into the dark side.
+		var px_per_m := img.get_height() / (2.0 * cam.position.z * tan(deg_to_rad(FOV * 0.5)))
+		leaks.append(img.get_pixel(img.get_width() / 2 - int(0.003 * px_per_m), img.get_height() / 2).srgb_to_linear().r)
+	check(leaks[0] > 0.02, "control: skin takes light from the skin beside it (%.3f)" % leaks[0])
+	check(leaks[1] < leaks[0] * 0.2, "skin takes no light from a radius of the other mode (%.3f, %.3f from skin)" % [leaks[1], leaks[0]])
+	other.queue_free()
+	p_plane.position = Vector3.ZERO
+
 func _initialize() -> void:
 	run.call_deferred()
 
@@ -178,6 +217,7 @@ void fragment() {
 		levels.append(img.get_pixel(img.get_width() / 2, img.get_height() / 2).r)
 	check(levels[1] > levels[0] + 0.1, "light comes through a thin slab with a 1 cm radius (%.3f, %.3f without)" % [levels[1], levels[0]])
 
+	await check_modes(plane)
 	await check_lobes(plane)
 
 	print("DONE failures=", failures)

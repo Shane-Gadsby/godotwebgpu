@@ -13,6 +13,10 @@ Rules that cost time:
 - Match DNA meshes to materials by mesh name: the manifest's per-mesh list is wrong past LOD 2 (§3 trap 48).
 - DNA is Y-up centimetres; grooms are (x, z, y) centimetres.
 - Hair shaders branch on `IN_SHADOW_PASS` and `abs(PROJECTION_MATRIX[1][1])` (traps 50, 51).
+- Lash strands must receive shadows: unshadowed, a sun behind the head lights them as white sparks that look like the
+  eyes glowing. The tear line was suspected and is not the source (task 1069).
+- Rays against head geometry (`TriangleMesh`) are cast in millimetres: in metres the ray test takes small triangles for
+  parallel and passes through them.
 - Strand shaders clamp `v_coverage` before `pow()`: lash tips have width 0 and interpolate to -1e-9 (NaN on NVIDIA,
   which the bokeh DOF used to spread into a black hexagon, trap 70). The importer's strand variants replace
   `HAIR_STRANDS_ALPHA_LINE`; change the line and the constant together.
@@ -22,3 +26,7 @@ Rules that cost time:
   never the map's raw value (task 1040).
 - The skin's pore normal tiles in UV space, and body UVs are 3.4x coarser than the face's: scale the tiling from the
   mesh (`metahuman/materials/skin_detail_size`), never with a constant (§2.33). Normal maps sample blue as 0 (trap 72).
+- Skinning only turns normals with the bones, and the face moves by joint translation: an unfolding lid ends up with
+  normals pointing inwards (a dark red band, task 1087). Head LODs 0 and 1 carry corrective normal blend shapes
+  (`editor/metahuman_corrective_normals.cpp`, `normals_<control>`, normalized mode: relative mode drops a normal's
+  length), which `MetaHumanRig` drives. It was not the 8-influence cut: 0.11 mm on the closed lid.

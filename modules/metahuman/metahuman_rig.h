@@ -116,6 +116,17 @@ private:
 	LocalVector<StringName> expression_names;
 	LocalVector<StringName> face_board_names;
 
+	// A blend shape holding a pose's corrective normals, driven by that pose's face control.
+	struct CorrectiveShape {
+		ObjectID mesh;
+		int shape = 0;
+		int control = -1;
+		// A control that replaces this one as it rises (a blink over a downward gaze), or -1.
+		int suppressed_by = -1;
+		float weight = 0.0f;
+	};
+	LocalVector<CorrectiveShape> corrective_shapes;
+
 	void _set_rig_dna(Rig &r_rig, const Ref<MetaHumanDNA> &p_dna);
 	void _release_rig(Rig &r_rig);
 	void _bind_rig(Rig &r_rig, Skeleton3D *p_skeleton, bool p_face);
@@ -131,6 +142,8 @@ private:
 	void _controls_changed();
 	void _bind_wrinkles(Skeleton3D *p_skeleton);
 	void _update_wrinkles(bool p_force);
+	void _bind_corrective_shapes(Skeleton3D *p_skeleton);
+	void _update_corrective_shapes(bool p_force);
 
 protected:
 	static void _bind_methods();
