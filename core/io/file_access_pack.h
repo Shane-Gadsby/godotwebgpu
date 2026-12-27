@@ -137,6 +137,8 @@ public:
 	Vector<PackedFile> get_delta_patches(const String &p_path) const;
 	bool has_delta_patches(const String &p_path) const;
 	HashSet<String> get_file_paths() const;
+	// Changes with the content of the loaded packs, whatever the order they list their files in.
+	uint64_t get_content_fingerprint() const;
 
 	void set_disabled(bool p_disabled) { disabled = p_disabled; }
 	_FORCE_INLINE_ bool is_disabled() const { return disabled; }

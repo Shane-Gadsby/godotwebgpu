@@ -950,6 +950,11 @@ webgpu_tests/gl_skinning/run.sh <webgl template zip> <work dir> [editor]
 # (skeleton*.glsl, skinned_normals.cpp, MeshStorage::update_mesh_instances):
 webgpu_tests/skinned_normals/run.sh [editor]
 
+# Orthographic cameras shade along their own axis (task 1112): five identical spheres in a row shade alike on Forward+, Mobile
+# and Compatibility; lavapipe/llvmpipe, hidden display (~1 min). Run after a change to how a scene shader derives its view
+# vector:
+webgpu_tests/orthographic_view/run.sh [editor] [picture folder]
+
 # MultiMesh and particle draws on the Compatibility renderer (task 848): 1, 50 and 500 of each, still and changing, set up no
 # vertex attribute once drawn; scenes reached by freeing and reallocating instance buffers and meshes draw like fresh ones and
 # leave no more vertex arrays alive; real-GPU Chrome and native GL, hidden display (~2 min). Run after any change to instance
@@ -964,7 +969,8 @@ webgpu_tests/gl_instance_uploads/run.sh <webgl template zip> <work dir> [editor]
 
 # Particle draw order and camera alignment on the Compatibility renderer (task 877): view depth order reads positions back
 # once a frame for all systems, nothing the GPU is still writing and no console warning (1 and 200 systems), and still particles (2D, rotated emitter, userdata,
-# camera-aligned, two cameras) draw as native Forward+ does, also on the first frame after a camera jump; real-GPU Chrome, hidden
+# camera-aligned, two cameras) draw as native Forward+ does, in WebGL 2 and native Compatibility, also on the first frame after
+# a camera jump and while the camera turns every frame (task 964); real-GPU Chrome, hidden
 # display (~2 min). Run after any change to particles_storage.cpp's draw side or particles_copy.glsl:
 webgpu_tests/gl_particle_order/run.sh <webgl template zip> <work dir> [editor]
 

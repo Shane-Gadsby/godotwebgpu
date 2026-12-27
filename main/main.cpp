@@ -2539,6 +2539,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		GLOBAL_DEF("rendering/gl_compatibility/direct_to_screen.web", true);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/wait_for_shaders", false);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/linear_blending", false);
+		GLOBAL_DEF_RST("rendering/gl_compatibility/remember_shaders", true);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/nvidia_disable_threaded_optimization", true);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/fallback_to_angle", true);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/fallback_to_native", true);
@@ -5140,7 +5141,8 @@ int Main::start() {
 	if (!gl_shader_warmup_path.is_empty()) {
 		// Native: compile the list in one go (the web build spreads it over frames, platform/web/web_main.cpp).
 		if (ShaderWarmupGLES3::start_from_file(gl_shader_warmup_path)) {
-			while (!ShaderWarmupGLES3::step(50.0)) {
+			// Here there is no game to draw between the programs: all of them.
+			while (!ShaderWarmupGLES3::step(50.0) || !ShaderWarmupGLES3::is_complete()) {
 			}
 		} else {
 			WARN_PRINT(vformat("No shader programs to compile in \"%s\".", gl_shader_warmup_path));
