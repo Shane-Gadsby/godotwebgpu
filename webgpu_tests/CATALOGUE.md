@@ -784,6 +784,11 @@ webgpu_tests/web_present/native.sh <work dir> [editor]
 # web_present/run.sh has the same on WebGL 2, with the GL call counts.
 webgpu_tests/web_present/auto.sh <work dir> [editor]
 
+# The first read of the root viewport's texture in a WebGL 2 export with the default settings (direct_to_screen on, card 1092):
+# get_image_awaitable() before the first frame, on an idle scene and after frame_post_draw, and get_image(); real-GPU Chrome,
+# hidden display (~30 s).
+webgpu_tests/web_first_read/run.sh <webgl template zip> <work dir> [editor]
+
 # A lost WebGL context in the WebGL 2 export (task 835): no alert, the game keeps running and can save, the page reloads once on
 # restore and draws the same 2D and 3D picture, a second loss offers a button, a cancelled event keeps the page; real-GPU Chrome,
 # hidden display (~1 min).
@@ -928,6 +933,12 @@ webgpu_tests/gl_buffers/run.sh <webgl template zip> <work dir> [editor]
 # characters); real-GPU Chrome, hidden display (~1 min). Run after any change to mesh instances, skeletons or skeleton.glsl;
 # --shots <dir> and --compare <dir> check the pictures against another template's:
 webgpu_tests/gl_skinning/run.sh <webgl template zip> <work dir> [editor]
+
+# Normals recomputed after skinning (ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS, task 1091): bent meshes (4 and 8 weights, a blend
+# shape, a UV-split seam, over 65536 vertices) rendered by Forward+ and Mobile match a static mesh with worked-out normals and
+# tangents, and without the flag they do not; lavapipe, hidden display (~1 min). Run after a change to the skinning passes
+# (skeleton*.glsl, skinned_normals.cpp, MeshStorage::update_mesh_instances):
+webgpu_tests/skinned_normals/run.sh [editor]
 
 # MultiMesh and particle draws on the Compatibility renderer (task 848): 1, 50 and 500 of each, still and changing, set up no
 # vertex attribute once drawn; scenes reached by freeing and reallocating instance buffers and meshes draw like fresh ones and

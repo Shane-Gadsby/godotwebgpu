@@ -276,6 +276,9 @@ void RenderingServerDefault::_texture_2d_get_async(RID p_texture, const Callable
 	ERR_FAIL_COND_MSG(!p_callback.is_valid(), "texture_2d_get_async() needs a valid callback.");
 	texture_readbacks.push_back({ p_texture, p_callback });
 	texture_readbacks_queued.increment();
+	if (RSG::texture_storage->texture_2d_get_async_requested(p_texture)) {
+		redraw_request();
+	}
 }
 
 void RenderingServerDefault::_process_texture_readbacks() {

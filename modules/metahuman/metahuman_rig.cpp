@@ -415,60 +415,6 @@ void MetaHumanRig::_update_wrinkles(bool p_force) {
 	}
 }
 
-void MetaHumanRig::_bind_corrective_shapes(Skeleton3D *p_skeleton) {
-	corrective_shapes.clear();
-	if (face.dna.is_null()) {
-		return;
-	}
-	const PackedStringArray raw_names = face.dna->get_raw_control_names();
-	for (int i = 0; i < p_skeleton->get_child_count(); i++) {
-		const MeshInstance3D *mesh = Object::cast_to<MeshInstance3D>(p_skeleton->get_child(i));
-		if (!mesh || mesh->get_mesh().is_null()) {
-			continue;
-		}
-		for (int shape = 0; shape < mesh->get_blend_shape_count(); shape++) {
-			const String name = mesh->get_mesh()->get_blend_shape_name(shape);
-			if (!name.begins_with("normals_")) {
-				continue;
-			}
-			const String control = "CTRL_expressions." + name.trim_prefix("normals_");
-			CorrectiveShape corrective;
-			corrective.mesh = mesh->get_instance_id();
-			corrective.shape = shape;
-			corrective.control = raw_names.find(control);
-			if (control.contains("eyeLookDown")) {
-				corrective.suppressed_by = raw_names.find(control.replace("eyeLookDown", "eyeBlink"));
-			}
-			if (corrective.control >= 0) {
-				corrective_shapes.push_back(corrective);
-			}
-		}
-	}
-}
-
-// Through the rendering server, like the wrinkle weights, so that they are never saved in the scene.
-void MetaHumanRig::_update_corrective_shapes(bool p_force) {
-	if (!face.instance || corrective_shapes.is_empty()) {
-		return;
-	}
-	// Raw controls hold the face board's mapping too.
-	const rl4::ArrayView<float> raw = face.instance->getRawControlValues();
-	for (CorrectiveShape &corrective : corrective_shapes) {
-		float weight = corrective.control < (int)raw.size() ? CLAMP(raw[corrective.control], 0.0f, 1.0f) : 0.0f;
-		if (corrective.suppressed_by >= 0 && corrective.suppressed_by < (int)raw.size()) {
-			weight *= 1.0f - CLAMP(raw[corrective.suppressed_by], 0.0f, 1.0f);
-		}
-		if (!p_force && weight == corrective.weight) {
-			continue;
-		}
-		corrective.weight = weight;
-		const MeshInstance3D *mesh = ObjectDB::get_instance<MeshInstance3D>(corrective.mesh);
-		if (mesh) {
-			RS::get_singleton()->instance_set_blend_shape_weight(mesh->get_instance(), corrective.shape, weight);
-		}
-	}
-}
-
 PackedFloat32Array MetaHumanRig::get_animated_map_weights() const {
 	PackedFloat32Array weights;
 	if (face.instance) {
@@ -576,10 +522,8 @@ void MetaHumanRig::_process_modification(double p_delta) {
 	_evaluate_rig(face, skeleton, true);
 	if (bind_wrinkles) {
 		_bind_wrinkles(skeleton);
-		_bind_corrective_shapes(skeleton);
 	}
 	_update_wrinkles(bind_wrinkles);
-	_update_corrective_shapes(bind_wrinkles);
 }
 
 void MetaHumanRig::_controls_changed() {
