@@ -253,8 +253,21 @@ inline constexpr const char *TEETH_SSS_LINE = "	SSS_STRENGTH = subsurface_radius
 //   E = 0.400 + 0.903 c - 0.808 q^2 + u (0.679 q - 0.521) - 1.473 q c u^2
 // against the trace (0 to 75 degrees): iris mean within 5%, RMS 0.12. The caustic is E over the c a flat iris
 // would get, and follows cornea_ior by (1 - 1/ior), so an ior of 1 has none.
+//
+// The white scatters light: SSS_STRENGTH on the sclera, none on the iris, rising across the limbus, so the iris stays
+// sharp. It takes the skin's scattering mode, so the lid's skin and the white bleed into each other at the lid
+// margin (the screen-space pass mixes only pixels of one mode); the kernel's per-channel shape is therefore the
+// skin's (Jimenez et al., "Separable Subsurface Scattering", Computer Graphics Forum 34(6), 2015), red reaching
+// furthest, which suits a sclera that passes red far better than blue (Vogel et al., "Optical properties of human
+// sclera", Lasers Surg Med 11(4), 1991). The radius is where the kernel ends, well past where most light lands: at
+// the default (medium) quality red spreads with an RMS of 0.135 times the radius per axis (worked out from the
+// kernel in subsurface_scattering.glsl). The front of the sclera is about half a millimeter thick (0.53 mm at the
+// limbus, 0.39 mm at the equator: Olsen et al., "Human sclera: thickness and surface area", Am J Ophthalmol 125(2),
+// 1998) over the dark choroid, so light cannot travel far sideways in it: 1.5 mm is a tail of three thicknesses and
+// a red RMS of 0.2 mm. No published sclera radius for this kind of kernel was found; between 1.5 and 6 mm the value
+// was chosen by eye, the wider ones showing the kernel's taps as steps along the lids in a close-up.
 inline constexpr const char *EYE = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx, sss_mode_skin, sss_world_radius;
 
 uniform sampler2D sclera_color_map : source_color, filter_linear_mipmap_anisotropic;
 uniform sampler2D iris_color_map : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
@@ -283,6 +296,8 @@ uniform float caustic_strength : hint_range(0.0, 2.0) = 1.0;
 uniform float open_start : hint_range(0.0, 1.0) = 0.1;
 uniform float open_end : hint_range(0.0, 1.0) = 0.65;
 uniform float occluded_cornea : hint_range(0.0, 1.0) = 0.15;
+// How far the white spreads light, in meters (sss_world_radius).
+uniform float subsurface_radius : hint_range(0.0, 0.01, 0.0001) = 0.0015;
 
 varying vec3 v_cornea_normal;
 varying vec3 v_iris_normal;
@@ -318,6 +333,7 @@ void fragment() {
 	sclera *= mix(vec3(1.0), limbus_tint, limbus);
 	vec3 iris_color = texture(iris_color_map, iris_uv).rgb * (1.0 - ring * limbus_darkness);
 	ALBEDO = mix(sclera, iris_color, iris);
+	SSS_STRENGTH = subsurface_radius * (1.0 - limbus);
 	vec3 sclera_normal = mix(vec3(0.5, 0.5, 1.0), texture(sclera_normal_map, UV).rgb, sclera_normal_strength);
 	vec3 iris_normal = texture(iris_normal_map, iris_uv).rgb;
 	NORMAL_MAP = mix(sclera_normal, iris_normal, iris);
@@ -394,6 +410,9 @@ void light() {
 	}
 }
 )";
+
+// The line of EYE the importer drops, like SKIN_SSS_LINES, when the white is not to scatter.
+inline constexpr const char *EYE_SSS_LINE = "	SSS_STRENGTH = subsurface_radius * (1.0 - limbus);\n";
 
 // The eye shell, Unreal's eye occlusion mesh: a soft unlit shadow where the lids meet the eyeball,
 // which a shadow map cannot resolve. UV.y runs from the upper lid (0) to the lower lid (1).
