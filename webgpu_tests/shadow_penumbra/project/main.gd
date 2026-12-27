@@ -73,13 +73,21 @@ func penumbra_width(c: PackedFloat32Array, lit: float) -> float:
 		return INF
 	return (hi - lo) * VIEW_HEIGHT / 360.0
 
+# The text of one of the header's raw string literals.
+func literal(text: String, name: String) -> String:
+	var begin := text.find(name + " = R\"(")
+	if begin < 0:
+		return ""
+	begin += (name + " = R\"(").length()
+	return text.substr(begin, text.find(")\";", begin) - begin)
+
+# The shell's shader, put together as the importer does it.
 func shell_material(header: String) -> ShaderMaterial:
 	var text := FileAccess.get_file_as_string(header)
-	var begin := text.find("HAIR_SHELL = R\"(")
-	assert(begin >= 0, "HAIR_SHELL not found in " + header)
-	begin += "HAIR_SHELL = R\"(".length()
 	var shader := Shader.new()
-	shader.code = text.substr(begin, text.find(")\";", begin) - begin)
+	shader.code = "shader_type spatial;\n" + literal(text, "HAIR_SHELL").replace("//HAIR_BSDF", literal(text, "HAIR_BSDF"))
+	# A shader that does not compile casts its shadow with the default material: say so rather than measure that.
+	check(not shader.get_shader_uniform_list().is_empty(), "the hair shell shader compiles")
 	var material := ShaderMaterial.new()
 	material.shader = shader
 	var regex := RegEx.create_from_string("HAIR_SHADOW_OFFSET = ([0-9.]+)f")
