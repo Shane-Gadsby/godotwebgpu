@@ -29,4 +29,5 @@ Rules that cost time:
 - Skinning only turns normals with the bones, and the face moves by joint translation: an unfolding lid ends up with
   normals pointing inwards (a dark red band, task 1087). Head meshes carry `ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS` (a second
   compute pass after skinning, task 1091; it replaced 1087's corrective blend shapes). It was not the 8-influence cut: 0.11 mm
-  on the closed lid.
+  on the closed lid. Some DNA normals in the fold's crease are over 90 degrees from their own triangles: the pass goes
+  over to the triangles' normal there, or they show as dark and bright hexagons on the closed lid.

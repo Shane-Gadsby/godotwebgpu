@@ -128,16 +128,23 @@ void main() {
 		return;
 	}
 	expected = normalize(expected);
-	vec3 normal = normalize((vec4(decode_uint_oct_to_norm(src_vertices.data[src_normal]), 0.0) * m).xyz);
+	vec3 authored = decode_uint_oct_to_norm(src_vertices.data[src_normal]);
+	vec3 normal = normalize((vec4(authored, 0.0) * m).xyz);
 	// Half a turn has no axis of its own.
 	bool reversed = dot(expected, posed_surface) < -0.999;
 	normal = reversed ? posed_surface : normalize(turn(normal, expected, posed_surface));
+	// An authored normal far from its own triangles (in the crease of a closed fold) says nothing about the surface
+	// once that opens out: go over to the triangles' normal there as they turn (fully from about 30 degrees).
+	float unrelated = 1.0 - smoothstep(0.7, 0.9, dot(authored, rest_surface));
+	float turned = clamp((1.0 - dot(expected, posed_surface)) * 8.0, 0.0, 1.0);
+	normal = normalize(mix(normal, posed_surface, unrelated * turned));
 	dst_vertices.data[dst_normal] = encode_norm_to_uint_oct(normal);
 
 	if (params.has_tangent) {
 		vec4 tangent = decode_uint_oct_to_tang(src_vertices.data[src_normal + 1]);
 		vec3 t = normalize((vec4(tangent.xyz, 0.0) * m).xyz);
-		t = reversed ? t - normal * dot(t, normal) : turn(t, expected, posed_surface);
+		t = reversed ? t : turn(t, expected, posed_surface);
+		t -= normal * dot(t, normal) * max(unrelated * turned, float(reversed));
 		dst_vertices.data[dst_normal + 1] = encode_tang_to_uint_oct(vec4(normalize(t), tangent.w));
 	}
 }

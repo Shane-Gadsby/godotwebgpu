@@ -86,6 +86,11 @@ func tilted(n: Vector3) -> Vector3:
 	return n.rotated(Vector3.UP, AUTHORED_TILT)
 
 
+# A column in the middle of the bend whose authored normals have nothing to do with the surface.
+func unrelated(p: Vector3) -> bool:
+	return absf(p.x) < 0.03
+
+
 func material(show_tangent: bool) -> ShaderMaterial:
 	if materials.has(show_tangent):
 		return materials[show_tangent]
@@ -103,15 +108,15 @@ void fragment() {
 
 
 # The bent grid as a skinned or blend shaped mesh, ready to render.
-func deforming(cells: int, flag: int, blend: bool, eight: bool) -> MeshInstance3D:
+func deforming(cells: int, flag: int, blend: bool, eight: bool, stray: bool) -> MeshInstance3D:
 	var g := grid(cells)
 	var positions: PackedVector3Array = g.positions
 	var indices: PackedInt32Array = g.indices
 	var normals := PackedVector3Array()
 	var tangents := PackedVector3Array()
 	for p in positions:
-		normals.push_back(tilted(Vector3.BACK))
-		tangents.push_back(tilted(Vector3.RIGHT))
+		normals.push_back(Vector3.FORWARD if stray and unrelated(p) else tilted(Vector3.BACK))
+		tangents.push_back(Vector3.RIGHT if stray and unrelated(p) else tilted(Vector3.RIGHT))
 	var arrays := arrays_of(positions, indices, normals, tangents)
 	var mesh := ArrayMesh.new()
 	var node := MeshInstance3D.new()
@@ -164,7 +169,7 @@ func deforming(cells: int, flag: int, blend: bool, eight: bool) -> MeshInstance3
 
 
 # The same surface, standing still, with the normals the flag should give. p_bend scales the pose.
-func reference(cells: int, bend: float) -> MeshInstance3D:
+func reference(cells: int, bend: float, stray: bool) -> MeshInstance3D:
 	var g := grid(cells)
 	var rest: PackedVector3Array = g.positions
 	var indices: PackedInt32Array = g.indices
@@ -177,6 +182,13 @@ func reference(cells: int, bend: float) -> MeshInstance3D:
 	var tangents := PackedVector3Array()
 	for i in rest.size():
 		var turn := Quaternion(rest_surface[i], posed_surface[i])
+		if stray and unrelated(rest[i]):
+			# Authored in the rest pose, the triangles' own normal once those have turned.
+			var normal: Vector3 = posed_surface[i] if bend > 0.0 else Vector3.FORWARD
+			var tangent := turn * Vector3.RIGHT
+			normals.push_back(normal)
+			tangents.push_back(tangent - normal * tangent.dot(normal))
+			continue
 		normals.push_back(turn * tilted(Vector3.BACK))
 		tangents.push_back(turn * tilted(Vector3.RIGHT))
 	var mesh := ArrayMesh.new()
@@ -214,8 +226,8 @@ func pose(node: Node3D, amount: float) -> void:
 		(node as MeshInstance3D).set_blend_shape_value(0, amount)
 
 
-func case_of(label: String, cells: int, blend: bool, eight: bool, flag: int, expect_match: bool) -> void:
-	var mesh_node := deforming(cells, flag, blend, eight)
+func case_of(label: String, cells: int, blend: bool, eight: bool, flag: int, expect_match: bool, stray := false) -> void:
+	var mesh_node := deforming(cells, flag, blend, eight, stray)
 	var node: Node3D = mesh_node if blend else mesh_node.get_parent()
 	for amount: float in [0.0, 1.0]:
 		root.add_child(node)
@@ -224,7 +236,7 @@ func case_of(label: String, cells: int, blend: bool, eight: bool, flag: int, exp
 			var what := "%s, %s, %s" % [label, "bent" if amount > 0 else "at rest", "tangents" if show_tangent else "normals"]
 			var got := await render(node, show_tangent)
 			root.remove_child(node)
-			var want_node := reference(cells, amount)
+			var want_node := reference(cells, amount, stray)
 			root.add_child(want_node)
 			var want := await render(want_node, show_tangent)
 			root.remove_child(want_node)
@@ -264,6 +276,7 @@ func run() -> void:
 	await case_of("skinned, 8 weights", 40, false, true, flag, true)
 	await case_of("blend shape", 40, true, false, flag, true)
 	await case_of("over 65536 vertices", 300, false, false, flag, true)
+	await case_of("normals unrelated to the surface", 40, false, false, flag, true, true)
 	await case_of("control, no flag", 40, false, false, 0, false)
 	print("DONE failures=", failures)
 	quit(1 if failures else 0)
