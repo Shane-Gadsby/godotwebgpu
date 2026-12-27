@@ -93,6 +93,73 @@ void fragment() {
 }
 )";
 
+// The wrinkle and blood flow additions to SKIN, for the face's LOD 0 when the region masks are there (see
+// `metahuman/materials/wrinkle_masks`). The maps are Unreal's deltas, grey for no change: a wrinkle map adds
+// (value - grey) x 4 to the tangent normal, a blood flow map (value - grey) x 0.5 to the sRGB base colour,
+// each by how much its regions' masks and weights say. MetaHumanRig writes the weights per character.
+inline constexpr const char *SKIN_WRINKLE_UNIFORMS = R"(// The ten region masks (slices 0 to 9 of Unreal's T_head_wm_msk_Array) in an atlas of 4 x 3 tiles. One plain
+// texture, not a texture array, because an array cannot be saved by a headless import.
+uniform sampler2D wrinkle_masks : filter_linear_mipmap, repeat_disable;
+uniform sampler2D wrinkle_normal_1 : filter_linear_mipmap_anisotropic;
+uniform sampler2D wrinkle_normal_2 : filter_linear_mipmap_anisotropic;
+uniform sampler2D wrinkle_normal_3 : filter_linear_mipmap_anisotropic;
+uniform sampler2D wrinkle_color_1 : filter_linear_mipmap_anisotropic;
+uniform sampler2D wrinkle_color_2 : filter_linear_mipmap_anisotropic;
+uniform sampler2D wrinkle_color_3 : filter_linear_mipmap_anisotropic;
+// One weight per mask channel: slots 0-3 and 4 (the lips) are map 1, 5-7 map 2, 8-10 (the lips again) map 3.
+instance uniform vec4 wrinkle_0;
+instance uniform vec4 wrinkle_1;
+instance uniform vec4 wrinkle_2;
+instance uniform vec4 wrinkle_3;
+instance uniform vec4 wrinkle_4;
+instance uniform vec4 wrinkle_5;
+instance uniform vec4 wrinkle_6;
+instance uniform vec4 wrinkle_7;
+instance uniform vec4 wrinkle_8;
+instance uniform vec4 wrinkle_9;
+instance uniform vec4 wrinkle_10;
+
+)";
+
+// Goes before the pore blend, which it feeds: `base_xy` and `base_z` are the baked normal.
+inline constexpr const char *SKIN_WRINKLE_FRAGMENT = R"(	{
+		vec4 weights[11] = { wrinkle_0, wrinkle_1, wrinkle_2, wrinkle_3, wrinkle_4, wrinkle_5, wrinkle_6, wrinkle_7,
+			wrinkle_8, wrinkle_9, wrinkle_10 };
+		const int slices[11] = { 0, 1, 2, 3, 9, 4, 5, 6, 7, 8, 9 };
+		const int maps[11] = { 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2 };
+		// Taken here: the samples below are only made where a weight is set, so an idle face pays nothing.
+		vec2 ddx = dFdx(UV);
+		vec2 ddy = dFdy(UV);
+		vec2 tile = clamp(UV, vec2(0.002), vec2(0.998));
+		vec3 amount = vec3(0.0);
+		for (int i = 0; i < 11; i++) {
+			if (dot(weights[i], vec4(1.0)) > 0.0) {
+				amount[maps[i]] += dot(weights[i], textureGrad(wrinkle_masks,
+						(tile + vec2(float(slices[i] % 4), float(slices[i] / 4))) * vec2(0.25, 1.0 / 3.0),
+						ddx * vec2(0.25, 1.0 / 3.0), ddy * vec2(0.25, 1.0 / 3.0)));
+			}
+		}
+		if (amount.x + amount.y + amount.z > 0.0) {
+			const float GREY = 127.0 / 255.0;
+			vec3 bend = (textureGrad(wrinkle_normal_1, UV, ddx, ddy).rgb - GREY) * amount.x +
+					(textureGrad(wrinkle_normal_2, UV, ddx, ddy).rgb - GREY) * amount.y +
+					(textureGrad(wrinkle_normal_3, UV, ddx, ddy).rgb - GREY) * amount.z;
+			vec3 blood = (textureGrad(wrinkle_color_1, UV, ddx, ddy).rgb - GREY) * amount.x +
+					(textureGrad(wrinkle_color_2, UV, ddx, ddy).rgb - GREY) * amount.y +
+					(textureGrad(wrinkle_color_3, UV, ddx, ddy).rgb - GREY) * amount.z;
+			// The deltas are in DirectX tangent space, green down.
+			vec3 bent = normalize(vec3(base_xy, base_z) + bend * vec3(4.0, -4.0, 4.0));
+			base_xy = bent.xy;
+			base_z = bent.z;
+			vec3 srgb = pow(ALBEDO, vec3(1.0 / 2.2)) + blood * 0.5;
+			ALBEDO = pow(clamp(srgb, vec3(0.0), vec3(1.0)), vec3(2.2));
+		}
+	}
+)";
+
+// The line of SKIN that SKIN_WRINKLE_FRAGMENT goes before.
+inline constexpr const char *SKIN_DETAIL_Z_LINE = "	float detail_z = ";
+
 // Writing SSS_STRENGTH at all turns on Forward+'s screen-space scattering pass for the material, and
 // writing the transmittance costs a shadow map read a light, so the importer drops these lines when
 // subsurface scattering is off.

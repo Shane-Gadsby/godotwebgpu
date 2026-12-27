@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # MetaHuman importer checks (webgpu_notes/TASKS.md §2.33) against a real MetaHuman export.
 #
-#   ./run.sh <export.zip | export dir> [--shots] [--export]
+#   [MH_WRINKLE_MASKS=<folder>] ./run.sh <export.zip | export dir> [--shots] [--export]
 #
 # Builds a throwaway project from the export, imports it with the editor, and runs verify.gd:
 # skeleton, one shared skin, LOD ranges, eyes on their joints, the face rig moving the jaw and the
@@ -49,6 +49,15 @@ if [[ ! -f "$PROJECT/MH/head.dna" ]]; then
     cp -r "$SOURCE"/. "$PROJECT/MH/"
 fi
 
+# Unreal's wrinkle region masks (modules/metahuman/misc/export_wrinkle_masks.py), if this machine has them.
+if [[ -n "${MH_WRINKLE_MASKS:-}" ]]; then
+    mkdir -p "$PROJECT/metahuman_wrinkle_masks"
+    cp "$MH_WRINKLE_MASKS"/T_head_wm*.png "$PROJECT/metahuman_wrinkle_masks/"
+    # Read as files by the importer: no texture import of their own.
+    touch "$PROJECT/metahuman_wrinkle_masks/.gdignore"
+    rm -rf "$PROJECT/.godot/imported"
+fi
+
 cp "$HERE/verify.gd" "$HERE/shot.gd" "$HERE/bench.gd" "$HERE/nan_check.gd" "$HERE/nan_probe.gd" "$PROJECT/"
 sed -i 's#res://Ava/#res://MH/#g' "$PROJECT"/*.gd
 cat > "$PROJECT/project.godot" <<'PROJECT_GODOT'
@@ -87,7 +96,7 @@ grep -E "MetaHuman" "$WORK/import.log" || true
 if grep -A3 -m3 "SHADER ERROR" "$WORK/import.log"; then exit 1; fi
 
 echo "== verify"
-"$EDITOR" --headless --path "$PROJECT" -s verify.gd 2>&1 | grep -E "^(PASS|FAIL|DONE)" | tee "$WORK/verify.log"
+"$EDITOR" --headless --path "$PROJECT" -s verify.gd 2>&1 | grep -E "^(PASS|FAIL|SKIP|DONE)" | tee "$WORK/verify.log"
 grep -q "DONE failures=0" "$WORK/verify.log"
 
 echo "== nan"

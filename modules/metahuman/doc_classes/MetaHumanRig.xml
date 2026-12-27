@@ -19,6 +19,12 @@
 				Returns the value of the face control [param name], an expression ([code]CTRL_expressions.jawOpen[/code]) or a face board control ([code]CTRL_C_jaw.ty[/code]).
 			</description>
 		</method>
+		<method name="get_animated_map_weights" qualifiers="const">
+			<return type="PackedFloat32Array" />
+			<description>
+				Returns the face rig's wrinkle and blood flow weights from its last evaluation, in the order of [method MetaHumanDNA.get_animated_map_names]. The rig writes them to the instance uniforms of the face mesh whose skin the importer gave wrinkle maps. Empty before the face rig has run.
+			</description>
+		</method>
 		<method name="get_control_names" qualifiers="const">
 			<return type="PackedStringArray" />
 			<description>

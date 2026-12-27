@@ -47,6 +47,45 @@ func check_skin_materials(p_skel: Node) -> void:
 		check(mat.shader.code.contains("SSS_TRANSMITTANCE_COLOR ="), "%s: light comes through thin parts" % mat.resource_name)
 		check(render_modes(mat).has("sss_mode_skin"), "%s: red scatters further than green and blue" % mat.resource_name)
 
+# Wrinkle maps (task 1050), when the run has Unreal's region masks (MH_WRINKLE_MASKS to run.sh).
+func check_wrinkles(p_skel: Node, p_rig: MetaHumanRig) -> void:
+	if not DirAccess.dir_exists_absolute("res://metahuman_wrinkle_masks"):
+		print("SKIP wrinkle maps: no region masks")
+		return
+	var face: MeshInstance3D = p_skel.find_child("head_lod0", false, false)
+	var mat := face.mesh.surface_get_material(0) as ShaderMaterial
+	check(face.has_meta("metahuman_wrinkles") and mat.shader.code.contains("wrinkle_masks"), "the face's LOD 0 draws the wrinkle maps")
+	var masks := mat.get_shader_parameter("wrinkle_masks") as Texture2D
+	var atlas := masks.get_image() if masks else null
+	check(atlas != null and atlas.get_size() == Vector2i(2048, 1536), "the atlas of region masks survives the import")
+	for uniform: String in ["wrinkle_normal_1", "wrinkle_normal_2", "wrinkle_normal_3", "wrinkle_color_1", "wrinkle_color_2", "wrinkle_color_3"]:
+		check(mat.get_shader_parameter(uniform) != null, "%s is bound" % uniform)
+	var other: MeshInstance3D = p_skel.find_child("head_lod1", false, false)
+	check(other == null or not other.has_meta("metahuman_wrinkles"), "further LODs do not")
+	p_rig.face_lod = 0
+	var names := p_rig.face_dna.get_animated_map_names()
+	for control in p_rig.get_control_names():
+		p_rig.set_control(control, 1.0)
+	for i in 3:
+		await process_frame
+	var weights := p_rig.get_animated_map_weights()
+	check(weights.size() == names.size(), "a weight for every animated map (%d of %d)" % [weights.size(), names.size()])
+	# Each region has a blood flow channel beside its wrinkle channel: the shader takes one weight for both.
+	var differs := 0.0
+	var on := 0
+	for i in weights.size():
+		var map: String = names[i].get_slice(".", 0)
+		if map.ends_with("_normal"):
+			var twin := map.replace("head_wm", "head_cm").replace("_normal", "_color") + "." + names[i].get_slice(".", 1)
+			var at := names.find(twin)
+			differs = 1.0 if at < 0 else maxf(differs, absf(weights[i] - weights[at]))
+			on += 1 if weights[i] > 0.0 else 0
+	check(differs < 0.001 and on > 30, "%d regions wrinkle, each with the same blood flow weight" % on)
+	p_rig.reset_controls()
+	p_rig.face_lod = -1
+	for i in 3:
+		await process_frame
+
 func _initialize() -> void:
 	var scene: PackedScene = load("res://Ava/head.dna")
 	check(scene != null, "head.dna imports as a scene")
@@ -77,6 +116,8 @@ func _initialize() -> void:
 	check(skins.size() == 1, "every mesh shares one Skin (%d)" % skins.size())
 
 	check_skin_materials(skel)
+
+	await check_wrinkles(skel, rig)
 
 	# Bind sanity: the left eye mesh should be centered on the left eye joint at rest.
 	var eye_bone := skel.find_bone("FACIAL_L_Eye")
