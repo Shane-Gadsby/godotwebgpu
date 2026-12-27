@@ -789,6 +789,7 @@ public:
 	virtual void environment_set_tonemap(RID p_env, RSE::EnvironmentToneMapper p_tone_mapper, float p_exposure, float p_white) = 0;
 	virtual void environment_set_tonemap_agx_contrast(RID p_env, float p_agx_contrast) = 0;
 	virtual void environment_set_tonemap_custom(RID p_env, float p_slope, float p_toe, float p_shoulder, float p_black_clip, float p_white_clip) = 0;
+	virtual void environment_set_tonemap_custom_grade(RID p_env, RSE::EnvironmentTonemapWorkingSpace p_working_space, float p_pre_saturation, float p_post_saturation, float p_blue_correction, bool p_reference_glow, bool p_red_modifier) = 0;
 	virtual void environment_set_adjustment(RID p_env, bool p_enable, float p_brightness, float p_contrast, float p_saturation, bool p_use_1d_color_correction, RID p_color_correction) = 0;
 
 	/* Color grading */
@@ -1449,6 +1450,7 @@ VARIANT_ENUM_CAST_EXT(RSE::EnvironmentReflectionSource, RenderingServer::Environ
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentGlowBlendMode, RenderingServer::EnvironmentGlowBlendMode);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentFogMode, RenderingServer::EnvironmentFogMode);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentToneMapper, RenderingServer::EnvironmentToneMapper);
+VARIANT_ENUM_CAST_EXT(RSE::EnvironmentTonemapWorkingSpace, RenderingServer::EnvironmentTonemapWorkingSpace);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentSSRRoughnessQuality, RenderingServer::EnvironmentSSRRoughnessQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentSSAOQuality, RenderingServer::EnvironmentSSAOQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentSSAOMethod, RenderingServer::EnvironmentSSAOMethod);

@@ -843,6 +843,11 @@ enum EnvironmentToneMapper {
 	ENV_TONE_MAPPER_CUSTOM,
 };
 
+enum EnvironmentTonemapWorkingSpace {
+	ENV_TONEMAP_WORKING_SPACE_REC709,
+	ENV_TONEMAP_WORKING_SPACE_ACESCG,
+};
+
 enum EnvironmentSSRRoughnessQuality {
 	ENV_SSR_ROUGHNESS_QUALITY_DISABLED,
 	ENV_SSR_ROUGHNESS_QUALITY_LOW,

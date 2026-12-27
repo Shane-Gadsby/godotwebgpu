@@ -443,6 +443,23 @@ void RendererEnvironmentStorage::environment_set_tonemap_custom(RID p_env, float
 	env->tonemap_custom_white_clip = p_white_clip;
 }
 
+void RendererEnvironmentStorage::environment_set_tonemap_custom_grade(RID p_env, RSE::EnvironmentTonemapWorkingSpace p_working_space, float p_pre_saturation, float p_post_saturation, float p_blue_correction, bool p_reference_glow, bool p_red_modifier) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->tonemap_custom_working_space = p_working_space;
+	env->tonemap_custom_pre_saturation = p_pre_saturation;
+	env->tonemap_custom_post_saturation = p_post_saturation;
+	env->tonemap_custom_blue_correction = p_blue_correction;
+	env->tonemap_custom_reference_glow = p_reference_glow;
+	env->tonemap_custom_red_modifier = p_red_modifier;
+}
+
+RSE::EnvironmentTonemapWorkingSpace RendererEnvironmentStorage::environment_get_tonemap_custom_working_space(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, RSE::ENV_TONEMAP_WORKING_SPACE_REC709);
+	return env->tonemap_custom_working_space;
+}
+
 float RendererEnvironmentStorage::environment_get_tonemap_custom_slope(RID p_env) const {
 	Environment *env = environment_owner.get_or_null(p_env);
 	ERR_FAIL_NULL_V(env, 0.88);
@@ -484,6 +501,13 @@ bool RendererEnvironmentStorage::environment_fill_effects_buffer(RID p_env, Envi
 		const TonemapCustomCurve curve = tonemap_custom_compute_curve(env->tonemap_custom_slope, env->tonemap_custom_toe, env->tonemap_custom_shoulder, env->tonemap_custom_black_clip, env->tonemap_custom_white_clip);
 		r_ubo.header[0] |= ENVIRONMENT_EFFECTS_TONEMAP_CUSTOM;
 		memcpy(r_ubo.tonemap_custom, curve.params, sizeof(r_ubo.tonemap_custom));
+		r_ubo.tonemap_custom_grade[0] = env->tonemap_custom_pre_saturation;
+		r_ubo.tonemap_custom_grade[1] = env->tonemap_custom_post_saturation;
+		r_ubo.tonemap_custom_grade[2] = env->tonemap_custom_blue_correction;
+		r_ubo.tonemap_custom_grade[3] = 0.0f;
+		r_ubo.tonemap_custom_sweeteners[0] = env->tonemap_custom_working_space == RSE::ENV_TONEMAP_WORKING_SPACE_ACESCG ? 1.0f : 0.0f;
+		r_ubo.tonemap_custom_sweeteners[1] = env->tonemap_custom_reference_glow ? 1.0f : 0.0f;
+		r_ubo.tonemap_custom_sweeteners[2] = env->tonemap_custom_red_modifier ? 1.0f : 0.0f;
 		used = true;
 	}
 	return used;

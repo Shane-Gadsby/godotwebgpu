@@ -2214,6 +2214,19 @@
 				Sets the curve of the [constant ENV_TONE_MAPPER_CUSTOM] tonemapper. See [member Environment.tonemap_custom_slope], [member Environment.tonemap_custom_toe], [member Environment.tonemap_custom_shoulder], [member Environment.tonemap_custom_black_clip] and [member Environment.tonemap_custom_white_clip] for more details.
 			</description>
 		</method>
+		<method name="environment_set_tonemap_custom_grade">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="working_space" type="int" enum="RenderingServer.EnvironmentTonemapWorkingSpace" />
+			<param index="2" name="pre_saturation" type="float" />
+			<param index="3" name="post_saturation" type="float" />
+			<param index="4" name="blue_correction" type="float" />
+			<param index="5" name="reference_glow" type="bool" />
+			<param index="6" name="red_modifier" type="bool" />
+			<description>
+				Sets the working space of the [constant ENV_TONE_MAPPER_CUSTOM] curve and, in ACEScg, its saturation, blue correction and ACES sweeteners. See [member Environment.tonemap_custom_working_space] and the [code]tonemap_custom_*[/code] properties after it.
+			</description>
+		</method>
 		<method name="environment_set_veiling_glare">
 			<return type="void" />
 			<param index="0" name="env" type="RID" />
@@ -7544,6 +7557,12 @@
 		</constant>
 		<constant name="ENV_TONE_MAPPER_CUSTOM" value="5" enum="EnvironmentToneMapper">
 			A film-like tonemapping curve with adjustable slope, toe, shoulder, black clip and white clip (the parameters of Unreal Engine's Film tonemapper), set with [method environment_set_tonemap_custom]. See [constant Environment.TONE_MAPPER_CUSTOM].
+		</constant>
+		<constant name="ENV_TONEMAP_WORKING_SPACE_REC709" value="0" enum="EnvironmentTonemapWorkingSpace">
+			The custom tonemapping curve runs in linear Rec. 709. See [constant Environment.TONEMAP_WORKING_SPACE_REC709].
+		</constant>
+		<constant name="ENV_TONEMAP_WORKING_SPACE_ACESCG" value="1" enum="EnvironmentTonemapWorkingSpace">
+			The custom tonemapping curve runs in ACEScg. See [constant Environment.TONEMAP_WORKING_SPACE_ACESCG].
 		</constant>
 		<constant name="ENV_SSR_ROUGHNESS_QUALITY_DISABLED" value="0" enum="EnvironmentSSRRoughnessQuality">
 			Lowest quality of roughness filter for screen-space reflections. Rough materials will not have blurrier screen-space reflections compared to smooth (non-rough) materials. This is the fastest option.

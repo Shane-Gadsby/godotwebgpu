@@ -73,6 +73,11 @@ public:
 		TONE_MAPPER_CUSTOM,
 	};
 
+	enum TonemapWorkingSpace {
+		TONEMAP_WORKING_SPACE_REC709,
+		TONEMAP_WORKING_SPACE_ACESCG,
+	};
+
 	enum SDFGIYScale {
 		SDFGI_Y_SCALE_50_PERCENT,
 		SDFGI_Y_SCALE_75_PERCENT,
@@ -135,6 +140,13 @@ private:
 	float tonemap_custom_black_clip = 0.0;
 	float tonemap_custom_white_clip = 0.04;
 	void _update_tonemap_custom();
+	TonemapWorkingSpace tonemap_custom_working_space = TONEMAP_WORKING_SPACE_REC709;
+	float tonemap_custom_pre_saturation = 0.96;
+	float tonemap_custom_post_saturation = 0.93;
+	float tonemap_custom_blue_correction = 0.6;
+	bool tonemap_custom_reference_glow = true;
+	bool tonemap_custom_red_modifier = true;
+	void _update_tonemap_custom_grade();
 
 	// SSR
 	bool ssr_enabled = false;
@@ -427,6 +439,18 @@ public:
 	float get_tonemap_custom_black_clip() const;
 	void set_tonemap_custom_white_clip(float p_white_clip);
 	float get_tonemap_custom_white_clip() const;
+	void set_tonemap_custom_working_space(TonemapWorkingSpace p_working_space);
+	TonemapWorkingSpace get_tonemap_custom_working_space() const;
+	void set_tonemap_custom_pre_saturation(float p_pre_saturation);
+	float get_tonemap_custom_pre_saturation() const;
+	void set_tonemap_custom_post_saturation(float p_post_saturation);
+	float get_tonemap_custom_post_saturation() const;
+	void set_tonemap_custom_blue_correction(float p_blue_correction);
+	float get_tonemap_custom_blue_correction() const;
+	void set_tonemap_custom_reference_glow(bool p_enabled);
+	bool is_tonemap_custom_reference_glow_enabled() const;
+	void set_tonemap_custom_red_modifier(bool p_enabled);
+	bool is_tonemap_custom_red_modifier_enabled() const;
 
 	// SSR
 	void set_ssr_enabled(bool p_enabled);
@@ -810,6 +834,7 @@ VARIANT_ENUM_CAST(Environment::BGMode)
 VARIANT_ENUM_CAST(Environment::AmbientSource)
 VARIANT_ENUM_CAST(Environment::ReflectionSource)
 VARIANT_ENUM_CAST(Environment::ToneMapper)
+VARIANT_ENUM_CAST(Environment::TonemapWorkingSpace)
 VARIANT_ENUM_CAST(Environment::SDFGIYScale)
 VARIANT_ENUM_CAST(Environment::GlowBlendMode)
 VARIANT_ENUM_CAST(Environment::FogMode)

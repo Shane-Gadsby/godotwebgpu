@@ -552,6 +552,8 @@ private:
 			int32_t pad6 = 0;
 			// The Custom tonemapper's curve (RendererEnvironmentStorage::tonemap_custom_compute_curve()).
 			float tonemap_custom[3][4] = {};
+			float tonemap_custom_grade[4] = {};
+			float tonemap_custom_sweeteners[4] = {};
 		};
 		static_assert(sizeof(TonemapUBO) % 16 == 0, "Tonemap UBO size must be a multiple of 16 bytes");
 

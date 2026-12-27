@@ -1096,6 +1096,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			float max_value = using_hdr ? p_render_data->window_output_max_value : 1.0;
 
 			tonemap.tonemap_mode = environment_get_tone_mapper(p_render_data->environment);
+			tonemap.tonemap_custom_acescg = RendererEnvironmentStorage::get_singleton()->environment_get_tonemap_custom_working_space(p_render_data->environment) == RSE::ENV_TONEMAP_WORKING_SPACE_ACESCG;
 			RendererEnvironmentStorage::TonemapParameters params = environment_get_tonemap_parameters(p_render_data->environment, limit_agx_white, max_value);
 			tonemap.tonemapper_params[0] = params.tonemapper_params[0];
 			tonemap.tonemapper_params[1] = params.tonemapper_params[1];
@@ -1355,6 +1356,7 @@ void RendererSceneRenderRD::_post_process_subpass(RID p_source_texture, RID p_fr
 		float max_value = using_hdr ? p_render_data->window_output_max_value : 1.0;
 
 		tonemap.tonemap_mode = environment_get_tone_mapper(p_render_data->environment);
+		tonemap.tonemap_custom_acescg = RendererEnvironmentStorage::get_singleton()->environment_get_tonemap_custom_working_space(p_render_data->environment) == RSE::ENV_TONEMAP_WORKING_SPACE_ACESCG;
 		RendererEnvironmentStorage::TonemapParameters params = environment_get_tonemap_parameters(p_render_data->environment, limit_agx_white, max_value);
 		tonemap.tonemapper_params[0] = params.tonemapper_params[0];
 		tonemap.tonemapper_params[1] = params.tonemapper_params[1];

@@ -66,7 +66,7 @@ const FEATURES := [
 	# GTAO (engine addition, project setting rendering/environment/ssao/method).
 	"gtao",
 	# Custom tonemapper (engine addition, Environment.TONE_MAPPER_CUSTOM: the EnvironmentEffects buffer, set 3 binding 2).
-	"tonemap_custom",
+	"tonemap_custom", "tonemap_custom_acescg",
 	# CameraAttributes local exposure (engine addition, work task 57): the bilateral grid and its slicing.
 	"local_exposure",
 ]
@@ -1159,6 +1159,7 @@ func _reset() -> void:
 	env.ambient_light_energy = 1.0
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 1.0
+	env.tonemap_custom_working_space = Environment.TONEMAP_WORKING_SPACE_REC709
 	env.ssao_enabled = false
 	# GTAO: the method is a renderer-wide setting, so every arm but "gtao" runs ASSAO.
 	RenderingServer.environment_set_ssao_method(RenderingServer.ENV_SSAO_METHOD_ASSAO)
@@ -1368,6 +1369,13 @@ func _apply(id: String, on: bool) -> bool:
 				env.tonemap_custom_shoulder = 0.45
 				env.tonemap_custom_black_clip = 0.02
 				env.tonemap_custom_white_clip = 0.1
+		"tonemap_custom_acescg":
+			# Off is the fixture's Filmic; on is the Custom curve in ACEScg, pushed two stops over so the lit surfaces reach
+			# the shoulder, where the desaturation and sweeteners show.
+			if on:
+				env.tonemap_mode = Environment.TONE_MAPPER_CUSTOM
+				env.tonemap_exposure = 4.0
+				env.tonemap_custom_working_space = Environment.TONEMAP_WORKING_SPACE_ACESCG
 		"gtao":
 			# The ssao arm's settings with GTAO computing the AO: off is no AO at all.
 			env.ssao_enabled = on

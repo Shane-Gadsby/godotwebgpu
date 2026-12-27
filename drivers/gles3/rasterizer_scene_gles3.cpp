@@ -3860,6 +3860,8 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		RendererEnvironmentStorage::EnvironmentEffectsUBO environment_effects;
 		if (environment_fill_effects_buffer(render_data.environment, environment_effects)) {
 			memcpy(tonemap_ubo.tonemap_custom, environment_effects.tonemap_custom, sizeof(tonemap_ubo.tonemap_custom));
+			memcpy(tonemap_ubo.tonemap_custom_grade, environment_effects.tonemap_custom_grade, sizeof(tonemap_ubo.tonemap_custom_grade));
+			memcpy(tonemap_ubo.tonemap_custom_sweeteners, environment_effects.tonemap_custom_sweeteners, sizeof(tonemap_ubo.tonemap_custom_sweeteners));
 		}
 	}
 	if (RSG::camera_attributes->camera_attributes_uses_white_balance(render_data.camera_attributes)) {
