@@ -12,7 +12,7 @@ import { launchBrowser, assertRealAdapter } from '../lib/launch.mjs';
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i !== -1 ? process.argv[i + 1] : d; };
 const DIR = resolve(arg('dir'));
 const OUT = resolve(arg('out'));
-const VARIANTS = arg('variants', 'sdfgi,sdfgi_occ,voxelgi');
+const VARIANTS = arg('variants', 'sdfgi,sdfgi_occ,sdfgi_y75,sdfgi_occ_r16,voxelgi');
 mkdirSync(OUT, { recursive: true });
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.pck': 'application/octet-stream', '.png': 'image/png' };
