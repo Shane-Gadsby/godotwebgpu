@@ -5633,6 +5633,14 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 				output_mask |= 1 << i;
 			}
 		}
+		// An attachment the pipeline does not write (every channel masked off) needs no shader output, so that only
+		// some of the shaders drawn into a framebuffer have to fill it.
+		for (int i = 0; i < pass.color_attachments.size() && i < p_blend_state.attachments.size(); i++) {
+			const PipelineColorBlendState::Attachment &blend = p_blend_state.attachments[i];
+			if (!(shader->fragment_output_mask & (1 << i)) && !blend.write_r && !blend.write_g && !blend.write_b && !blend.write_a) {
+				output_mask &= ~(1 << i);
+			}
+		}
 		ERR_FAIL_COND_V_MSG(shader->fragment_output_mask != output_mask, RID(),
 				"Mismatch fragment shader output mask (" + itos(shader->fragment_output_mask) + ") and framebuffer color output mask (" + itos(output_mask) + ") when binding both in render pipeline.");
 	}
