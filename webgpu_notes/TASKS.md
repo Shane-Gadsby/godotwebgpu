@@ -8920,7 +8920,7 @@ owner wants them (they are project-wide now); the web export of the importance p
   SSAO/SSIL, motion vector, internal buffer, occluder or area light atlas debug views, and no 2D particle trails (§4.462).
 - **Not tried:** multiview SSAO on either kind of device (§4.460); the tile GPU vendor list on a phone (§4.466, task 385).
 - End of the round: board task 1006 (hand-off with the overall gain over stock 4.8 WebGL 2; rerun 939's projects, with the WebGPU Mobile start-up rows of job 3007, which never ran).
-- Still to be timed again after lost jobs: 1009, 918 and 999 (old display check, §4.1018) and 855 and 896 (jobs 2521 and 2538, lost to the library-game loop on media).
+- Still to be timed again after lost jobs: 1009, 918 and 999 (old display check, §4.559) and 855 and 896 (jobs 2521 and 2538, lost to the library-game loop on media).
 - 970 and 973 were merged before jobs 2658 and 2684 landed: check both.
 - `gl_view_state --web` expects 2 passes for shadowed strips since 845 draws one shadowed lamp in the base pass: not rerun. `gl_specular`'s `sun_shadow` white margin is thin (7.9 against 8).
 - camera-sim runs faster on web than native in 939's figures: unexplained, check before quoting. One variant of job 2654 changed the media server's dconf user file (IBus unchanged), writer unknown.
@@ -8929,17 +8929,16 @@ owner wants them (they are project-wide now); the web export of the importance p
 - **From the later trains** (board task numbers; entries in §4):
   - 834: the gain of the invalidate calls on a tile-based phone GPU is not measured; Android multisampled-render-to-texture, XR and multiview not tried; iPad desktop mode, ARM Linux boards and Apple Silicon Macs are not detected.
   - 845: timing job 2574 to read. 865: GPU timing job 2467 (check per-round values of the Ultra row); 862 job 2382; 877 jobs 2531 and 2532; 868 job 2551; 850 job 2543; 861 job 3125; 873 job 3178.
-  - 861: a scene with no post effect still blends transparency in sRGB (question for the user: going linear means a post pass for every transparent scene). A `vertex()` screen texture read still gets exposure twice, and without a post pass every screen texture read does; white balance is applied twice to one.
+  - 861: a scene with no post effect still blends transparency in sRGB (question for the user: going linear means a post pass for every transparent scene). A `vertex()` screen texture read still gets exposure twice (873 fixed fragment shaders), and without a post pass every screen texture read does; white balance is applied twice to one.
   - 864: keeping still casters' depth and drawing only movers would save work in moving scenes; hidden or added static casters and script material changes can be three frames late in a far split; omni faces could each have a framebuffer.
   - 865: PCSS off; spot and omni shadows with default normal bias sit further from casters than Forward+'s.
-  - 868: Forward+ with a projector and shadows off draws the light black (spot) or tinted (omni); mirrored lights are not mirrored in projectors.
-  - 869: an `UPDATE_ALWAYS` reflection probe reflected black natively (recheck after §4 892); with ambient source disabled every reflection is black.
-  - 873: Forward+ and Mobile gave sky reflections and ambient the exposure twice (task 1019; Compatibility matches, change together).
-  - 878: sub-emitters and particle lights still ignored; Forward+ steps a cleared system once at `speed_scale` 0, Compatibility does not.
+  - 868: mirrored lights are not mirrored in Compatibility projectors.
+  - 869: with the environment's ambient source disabled a sky's reflections are black (Forward+ too, specular occlusion; see 965).
+  - 878: particle lights are still ignored; Forward+ steps a cleared system once at `speed_scale` 0, Compatibility does not.
   - 884: filtering between texels or levels blends sRGB values (128 against 188 at a hard edge); XR and desktop GL ES not run; job 2516.
-  - 886 and 892: more than two probes per object wants octahedral maps in a 2D array (1 to 2 weeks); `UPDATE_ALWAYS` probes run the full GGX filter in one frame; the RD `light_storage.cpp` has the same dead least-recently-used search (`last_pass < 0`); a sky shader's `COLOR` is sRGB in Compatibility and linear in Forward+ (upstream).
-  - 888: two views that differ can make each other re-bake a sky (ENV-17); each sky keeps a second full cube and rebuilds the sample table per filter (ENV-18). Direct lights in Compatibility and everything in Forward Mobile have no multiple scattering compensation.
-  - 895: debanding cannot help with glow or light shafts on (the frame is already 8 bits of precision); Compatibility's `linear_to_srgb()` and `srgb_to_linear()` do not invert near black; SMAA, TAA and 2D MSAA not implemented. 896: no EASU, no mipmap bias. 897: Forward+ and Mobile still draw square camera finish kernels.
+  - 886 and 892: more than two probes per object wants octahedral maps in a 2D array (1 to 2 weeks); `UPDATE_ALWAYS` probes run the full GGX filter in one frame; the RD `light_storage.cpp` has the same dead least-recently-used search (`last_pass < 0`).
+  - 888: two views that differ can make each other re-bake a sky (ENV-17); each sky keeps a second full cube and rebuilds the sample table per filter (ENV-18).
+  - 895: debanding cannot help with glow or light shafts on (the frame is already 8 bits of precision); SMAA, TAA and 2D MSAA not implemented. 896: no EASU, no mipmap bias. 897: Forward+ and Mobile still draw square camera finish kernels.
   - 884 to 915 timing jobs still to read: 2485, 2493, 2498, 2515, 2516, 2519, 2538, 2710, 3004, 3042, 3125, 3158, 3204, 3234.
   - 905: the card's fixed-width PCF13 fallback for contact shadows (112 reads to 13 a light and pixel) changes the look and needs a decision.
   - 906: not covered on 16 units: 14 or more textures in 3D, screen or depth textures with many textures, sky shaders with 11 or more; not tried on a real weak device.
