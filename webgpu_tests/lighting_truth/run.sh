@@ -8,8 +8,9 @@
 #   run.sh --web <godot editor binary> [out dir]  the methods WebGPU has (SDFGI, VoxelGI) in a web export, real GPU Chrome
 #
 # Variants: direct (sun only: the calibration row), base (no GI), sdfgi (defaults), sdfgi_occ (0.1 m cells, occlusion),
-# voxelgi, rtgi_low, rtgi_high, rtrefl (ray traced reflections of what is behind the camera, in a mirror; the three need
-# hardware ray tracing and SKIP without). Each region's brightness over the truth and its mean
+# voxelgi, rtgi_low, rtgi_high, rtrefl (ray traced reflections of what is behind the camera, in a mirror), preset and
+# preset_rt (CinematicPreset's lighting half, the tier without and with ray tracing). rtgi_*, rtrefl and preset_rt need
+# hardware ray tracing and SKIP without. Each region's brightness over the truth and its mean
 # absolute error must be inside expected.json. Sheets (truth first) are written to <out>/sheets.
 # Takes `pb lock gpu` for the render when pb is on the PATH (PB=/path/to/pb to pick one, PB= for none).
 # Exit 0 all rows in range, 1 a row out of range or a capture that failed.
@@ -37,7 +38,7 @@ mkdir -p "$XDG/config" "$XDG/data" "$XDG/cache"
 isolated() { XDG_CONFIG_HOME=$XDG/config XDG_DATA_HOME=$XDG/data XDG_CACHE_HOME=$XDG/cache "$@"; }
 
 if [[ $WEB == 1 ]]; then
-	VARIANTS=${VARIANTS:-sdfgi,sdfgi_occ,voxelgi}
+	VARIANTS=${VARIANTS:-sdfgi,sdfgi_occ,voxelgi,preset}
 	TEMPLATE=$HERE/../../bin/godot.web.template_release.wasm32.nothreads.zip
 	[[ -f "$TEMPLATE" ]] || { echo "SKIP $VARIANTS (web): no $TEMPLATE"; exit 0; }
 	# Exported from a throwaway copy, so another build's baked shaders never come along.
@@ -55,7 +56,7 @@ if [[ $WEB == 1 ]]; then
 	LOG=$OUT/web.log
 	EXPECTED=$HERE/expected_web.json
 else
-	VARIANTS=${VARIANTS:-direct,base,sdfgi,sdfgi_occ,voxelgi,rtgi_low,rtgi_high,rtrefl}
+	VARIANTS=${VARIANTS:-direct,base,sdfgi,sdfgi_occ,voxelgi,rtgi_low,rtgi_high,rtrefl,preset,preset_rt}
 	WORK=$(mktemp -d)
 	cp -r "$HERE/project/." "$WORK/"
 	rm -rf "$WORK/.godot"

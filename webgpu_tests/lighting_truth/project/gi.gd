@@ -87,7 +87,25 @@ func build() -> void:
 	world.add_child(cam)
 	cam.make_current()
 
+# What the preset variants change that the other variants assume: put back before each variant.
+const PRESET_PROJECT_SETTINGS := ["rendering/lights_and_shadows/contact_shadow/enabled"]
+
 func reset() -> void:
+	for setting: String in PRESET_PROJECT_SETTINGS:
+		ProjectSettings.set_setting(setting, false)
+	root.shadow_clipmap_quality = Viewport.SHADOW_CLIPMAP_QUALITY_OFF
+	root.positional_shadow_atlas_size = 4096
+	root.set_positional_shadow_atlas_quadrant_subdiv(0, Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_4)
+	RenderingServer.environment_set_ssao_method(RenderingServer.ENV_SSAO_METHOD_ASSAO)
+	RenderingServer.directional_shadow_atlas_set_size(4096, true)
+	sun.directional_shadow_split_1 = 0.1
+	sun.directional_shadow_split_2 = 0.2
+	sun.directional_shadow_split_3 = 0.5
+	sun.shadow_enabled = true
+	env.sdfgi_read_sky_light = true
+	env.sdfgi_min_cell_size = 0.2
+	env.sdfgi_use_occlusion = false
+	env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
 	env.ssao_enabled = false
 	env.ssil_enabled = false
 	env.sdfgi_enabled = false
@@ -128,6 +146,11 @@ func variant(n: String) -> int:
 		"skyonly":  # calibration: unoccluded sky ambient, no sun
 			sun.visible = false
 			return 20
+		"preset", "preset_rt":
+			# The lighting half of CinematicPreset alone (the truth is scene referred: no tone curve, bloom or exposure).
+			var tier := CinematicPreset.LIGHTING_TIER_RASTER if n == "preset" else CinematicPreset.LIGHTING_TIER_RAY_TRACING
+			CinematicPreset.apply_lighting(root, env, sun, tier)
+			return 600
 		"base":
 			return 20
 		"ssao":
@@ -258,7 +281,7 @@ func run() -> void:
 	for c: Dictionary in S.cams:
 		cams[c.name] = c
 	for vn in variants.split(","):
-		if vn.begins_with("rt") and not RenderingServer.is_raytracing_supported():
+		if (vn.begins_with("rt") or vn.ends_with("_rt")) and not RenderingServer.is_raytracing_supported():
 			print("SKIP ", vn, " no hardware ray tracing")
 			continue
 		var frames := variant(vn)

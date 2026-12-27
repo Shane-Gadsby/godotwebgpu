@@ -57,6 +57,11 @@ const SceneFeatureMarker scene_feature_markers[] = {
 	{ "weather_set_enabled", SceneFeatureTextures::WEATHER },
 	{ "weather_set_parameter", SceneFeatureTextures::WEATHER },
 	{ "shadow_clipmap_quality", SceneFeatureTextures::SHADOW_CLIPMAP },
+	// The preset's lighting half turns both on from code.
+	{ "CinematicPreset.apply(", SceneFeatureTextures::SHADOW_CLIPMAP },
+	{ "CinematicPreset.apply(", SceneFeatureTextures::AERIAL_PERSPECTIVE },
+	{ "CinematicPreset.apply_lighting(", SceneFeatureTextures::SHADOW_CLIPMAP },
+	{ "CinematicPreset.apply_lighting(", SceneFeatureTextures::AERIAL_PERSPECTIVE },
 };
 
 bool bytes_contain(const Vector<uint8_t> &p_bytes, const char *p_needle) {

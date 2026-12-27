@@ -123,7 +123,8 @@ func apply(mode: String) -> void:
 			vp.fsr3_quality = Viewport.FSR3_QUALITY_NATIVE_AA
 			vp.scaling_3d_history_scale = 2.0 if mode == "fsr3_h2" else 1.0
 		"preset", "preset_top":
-			CinematicPreset.apply(vp, env, camera, mode == "preset_top")
+			# The post half only: the lighting half is judged by webgpu_tests/lighting_truth.
+			CinematicPreset.apply(vp, env, camera, mode == "preset_top", CinematicPreset.LIGHTING_TIER_NONE)
 
 # Returns the frames of the mode once it has settled.
 func capture(mode: String) -> Array[Image]:
