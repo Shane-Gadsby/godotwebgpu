@@ -547,7 +547,9 @@ void fragment() {
 // how deep the point lies under the outer hair, and hair_outward, which turns it away from lights behind.
 inline constexpr const char *HAIR_BSDF = R"(
 uniform float roughness : hint_range(0.0, 1.0) = 0.4;
-uniform float specular : hint_range(0.0, 1.0) = 0.5; // Ambient light only.
+// Strength of the first highlight and of the ambient reflection, set by eye: the groom shadows itself far
+// more than our two baked terms take away.
+uniform float specular : hint_range(0.0, 1.0) = 0.5;
 uniform float scatter : hint_range(0.0, 1.0) = 0.35; // Strength of the multiple scattering term.
 
 varying vec3 hair_base;
@@ -610,7 +612,7 @@ void light() {
 
 	// Marschner's equations 1 and 8: the lobes over cos^2 theta_d, under the light's cos theta_i.
 	float projected = cos(theta_i) / (cos_d * cos_d);
-	vec3 r = vec3(m_r * n_r * projected * clamp(SPECULAR_AMOUNT, 0.0, 1.0));
+	vec3 r = vec3(m_r * n_r * projected * clamp(SPECULAR_AMOUNT, 0.0, 1.0) * specular * 0.8);
 	vec3 tt = m_tt * n_tt * projected;
 	vec3 trt = m_trt * n_trt * projected;
 
@@ -771,7 +773,7 @@ void fragment() {
 	ALBEDO = sqrt(base) * scatter;
 	AO = hair_light;
 	ROUGHNESS = roughness;
-	SPECULAR = specular * 0.6 * v_depth_light;
+	SPECULAR = specular * 0.4 * v_depth_light;
 #else
 	ALBEDO = base * root_light;
 	AO = root_light;
@@ -871,7 +873,7 @@ void fragment() {
 	AO = hair_light;
 	// A surface gathers into one patch what thousands of strands spread out.
 	ROUGHNESS = max(roughness, 0.55);
-	SPECULAR = specular * 0.3;
+	SPECULAR = specular * 0.2;
 }
 )";
 
