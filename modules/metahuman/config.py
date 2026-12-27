@@ -12,6 +12,7 @@ def get_doc_classes():
         "EditorSceneFormatImporterMetaHuman",
         "MetaHumanDNA",
         "MetaHumanHairDensity",
+        "MetaHumanHairShadow",
         "MetaHumanHairSimulation",
         "MetaHumanHairSimulator",
         "MetaHumanRig",

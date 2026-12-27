@@ -31,6 +31,7 @@
 #include "register_types.h"
 
 #include "metahuman_dna.h"
+#include "metahuman_hair_shadow.h"
 #include "metahuman_hair_simulator.h"
 #include "metahuman_rig.h"
 #include "metahuman_strand_data.h"
@@ -62,6 +63,7 @@ void initialize_metahuman_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(MetaHumanHairSimulation);
 		GDREGISTER_CLASS(MetaHumanHairSimulator);
 		GDREGISTER_CLASS(MetaHumanHairDensity);
+		GDREGISTER_CLASS(MetaHumanHairShadow);
 		GDREGISTER_CLASS(MetaHumanStrandData);
 		GDREGISTER_CLASS(MetaHumanStrandEffect);
 		GDREGISTER_CLASS(MetaHumanStrandHair);

@@ -559,6 +559,47 @@ void fragment() {
 //     Gaussian for M_p),
 //   Karis, "Physically Based Hair Shading in Unreal", SIGGRAPH 2016 course notes (the closed form
 //     azimuthal terms and the multiple scattering approximation).
+// Reading a groom's density grid (MetaHumanHairDensity): fibre area per unit volume (1/m), so its integral along
+// a ray is the number of hairs the ray crosses. The grid is in the skeleton's rest space and rigid with the
+// head; MetaHumanHairShadow gives each mesh the matrix that takes a posed point back there. Takes the place
+// of //HAIR_GRID.
+inline constexpr const char *HAIR_GRID = R"(
+uniform sampler3D hair_density : filter_linear, repeat_disable, hint_default_black;
+uniform vec3 hair_grid_origin;
+uniform vec3 hair_grid_extent;
+instance uniform vec4 hair_head_x = vec4(1.0, 0.0, 0.0, 0.0);
+instance uniform vec4 hair_head_y = vec4(0.0, 1.0, 0.0, 0.0);
+instance uniform vec4 hair_head_z = vec4(0.0, 0.0, 1.0, 0.0);
+
+// Hairs crossed from a point (relative to the grid's corner) along a direction: ten steps from 3 mm out, the
+// first 4 mm long and each 1.3 times the one before (17 cm in all), stopping once there are `enough`.
+float hairs_crossed(vec3 from, vec3 direction, float enough) {
+	float count = 0.0;
+	float step_length = 0.004;
+	float t = 0.003;
+	for (int i = 0; i < 10; i++) {
+		vec3 local = from + direction * (t + 0.5 * step_length);
+		if (all(greaterThan(local, vec3(0.0))) && all(lessThan(local, hair_grid_extent))) {
+			count += textureLod(hair_density, local / hair_grid_extent, 0.0).r * step_length;
+			if (count > enough) {
+				break;
+			}
+		}
+		t += step_length;
+		step_length *= 1.3;
+	}
+	return count;
+}
+)";
+
+// This fragment's point and the way from view directions into the grid's space. Needs HAIR_GRID, goes in
+// fragment() (as //HAIR_GRID_FRAGMENT), and declares grid_point and view_to_grid.
+inline constexpr const char *HAIR_GRID_FRAGMENT = R"(	mat3 grid_to_model = inverse(mat3(MODEL_MATRIX));
+	vec4 grid_posed = vec4(grid_to_model * ((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz - MODEL_MATRIX[3].xyz), 1.0);
+	vec3 grid_point = vec3(dot(hair_head_x, grid_posed), dot(hair_head_y, grid_posed), dot(hair_head_z, grid_posed)) - hair_grid_origin;
+	mat3 view_to_grid = transpose(mat3(hair_head_x.xyz, hair_head_y.xyz, hair_head_z.xyz)) * (grid_to_model * mat3(INV_VIEW_MATRIX));
+)";
+
 // The strand and shell shaders take it where they say //HAIR_BSDF.
 // Strands cast no shadow (cost), so the light lost inside the hair comes from two baked terms: hair_light,
 // how deep the point lies under the outer hair, and hair_outward, which turns it away from lights behind.
@@ -573,6 +614,20 @@ varying vec3 hair_base;
 varying vec3 hair_tangent; // Root to tip, as Marschner's u.
 varying vec3 hair_outward;
 varying float hair_light;
+#ifdef HAIR_DENSITY_SHADOW
+//HAIR_GRID
+// The light left after the hairs it crosses is exp(-this x their number) (Lokovic and Veach, Deep Shadow Maps,
+// 2000: what gets through many thin occluders falls off exponentially).
+uniform float self_shadow_density : hint_range(0.0, 4.0) = 1.0;
+varying vec3 hair_grid_point;
+varying mat3 hair_view_to_grid;
+varying float hair_direct; // The share of direct light a surface standing in for many strands gives back.
+
+// Hairs between this fragment and the light.
+float hair_count_towards_light(vec3 light) {
+	return hairs_crossed(hair_grid_point, normalize(hair_view_to_grid * light), 8.0 / max(self_shadow_density, 0.01));
+}
+#endif
 
 // Marschner's M_p: a normalised Gaussian of the half angle about the lobe's shift.
 float longitudinal(float theta_h, float shift, float width) {
@@ -633,18 +688,28 @@ void light() {
 	vec3 tt = m_tt * n_tt * projected;
 	vec3 trt = m_trt * n_trt * projected;
 
+#ifdef HAIR_DENSITY_SHADOW
+	float shadow = exp(-self_shadow_density * hair_count_towards_light(LIGHT));
+#else
+	float shadow = hair_light;
+#endif
 	// Multiple scattering (Karis, slide 39): a normal made up from the view and the strand, and the
 	// colour saturating as less light gets through.
 	vec3 n = VIEW - u * sin_r;
 	n *= inversesqrt(max(dot(n, n), 1e-8));
 	float luma = max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 1e-5);
 	vec3 multiple = sqrt(color) * max(dot(n, LIGHT) + 1.0, 0.0) / (4.0 * PI) *
-			pow(color / luma, vec3(1.0 - clamp(hair_light, 0.0, 0.999))) * scatter;
+			pow(color / luma, vec3(1.0 - clamp(shadow, 0.0, 0.999))) * scatter;
 
+#ifdef HAIR_DENSITY_SHADOW
+	// The grid holds the groom and the head, so it says what each light loses on the way, TT included.
+	SPECULAR_LIGHT += (r + trt + multiple + tt) * LIGHT_COLOR * ATTENUATION * shadow * hair_direct;
+#else
 	// Our own stand-in for the groom shadowing itself: a light behind the head reaches the strands
 	// facing away from it only through the hair. TT is that light, so it is left alone.
 	float facing = mix(0.2, 1.0, smoothstep(-0.6, 0.6, dot(hair_outward, LIGHT)));
 	SPECULAR_LIGHT += ((r + trt + multiple) * facing + tt) * LIGHT_COLOR * ATTENUATION * hair_light;
+#endif
 }
 )";
 
@@ -690,6 +755,11 @@ uniform float depth_offset = 0.0005;
 // strands a decimated groom leaves out.
 uniform float shadow_width_scale = 2.0;
 uniform float root_darkening : hint_range(0.0, 1.0) = 1.0;
+#ifdef HAIR_DENSITY_SHADOW
+// How far out of the hair the scene's shadow maps are looked up, so that the shell casting the hair's shadow
+// (which every strand lies inside) doesn't black the strands out: the grid does the hair's own shadow.
+uniform float shadow_receive_offset : hint_range(0.0, 0.1, 0.001) = 0.03;
+#endif
 
 // How much deeper the hair's own shadow is than the baked depth gives.
 uniform float self_shadow : hint_range(0.5, 4.0) = 2.0;
@@ -793,6 +863,13 @@ void fragment() {
 	AO = hair_light;
 	ROUGHNESS = roughness;
 	SPECULAR = specular * 0.4 * v_depth_light;
+#ifdef HAIR_DENSITY_SHADOW
+	//HAIR_GRID_FRAGMENT
+	hair_grid_point = grid_point;
+	hair_view_to_grid = view_to_grid;
+	hair_direct = 1.0;
+	LIGHT_VERTEX = VERTEX + hair_outward * shadow_receive_offset;
+#endif
 #else
 	if (surface_light > 0.0) {
 		NORMAL = normalize(mix(NORMAL, normalize((VIEW_MATRIX * (MODEL_MATRIX * vec4(v_outward, 0.0))).xyz), surface_light));
@@ -829,6 +906,10 @@ uniform float strand_frequency = 350.0;
 uniform float strand_contrast : hint_range(0.0, 1.0) = 0.2;
 // The light the shell gives back against the strands' average: they shade each other, a surface does not.
 uniform float shell_light : hint_range(0.0, 1.0) = 0.4;
+#ifdef HAIR_DENSITY_SHADOW
+// The same for direct light, over what the grid lets through to the shell.
+uniform float shell_direct_light : hint_range(0.0, 2.0) = 0.7;
+#endif
 
 varying vec3 v_position;
 varying vec3 v_binormal;
@@ -893,6 +974,13 @@ void fragment() {
 	hair_light = shell_light * (0.85 + 0.3 * coarse);
 	ALBEDO = sqrt(hair_base) * scatter;
 	AO = hair_light;
+#ifdef HAIR_DENSITY_SHADOW
+	//HAIR_GRID_FRAGMENT
+	// The shell lies a little inside the hair's outline: count from just outside it.
+	hair_grid_point = grid_point + view_to_grid * outward * 0.006;
+	hair_view_to_grid = view_to_grid;
+	hair_direct = shell_direct_light * (0.85 + 0.3 * coarse);
+#endif
 	// A surface gathers into one patch what thousands of strands spread out.
 	ROUGHNESS = max(roughness, 0.55);
 	SPECULAR = specular * 0.2;

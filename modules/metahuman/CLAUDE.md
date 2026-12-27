@@ -47,3 +47,5 @@ Rules that cost time:
 - The eye shader's `light()` repeats the built-in clear coat, Burley and GGX terms so the white lights as before: a change to
   `light_compute()` in `scene_forward_lights_inc.glsl` may need copying, and `eye_check.gd` compares the two. On the eyeball
   BINORMAL points against UV.y (the old parallax had its vertical offset backwards).
+- Hair shadows (§1115) come from two `MetaHumanHairDensity` grids kept on the head by `MetaHumanHairShadow`. It sets the
+  maps as server parameters and looks for replaced materials every update: `MetaHumanHairSimulator` copies the hair's.
