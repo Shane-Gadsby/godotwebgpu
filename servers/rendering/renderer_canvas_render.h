@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/safe_refcount.h"
 #include "servers/rendering/canvas_lighting_environment_2d.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -176,6 +177,11 @@ public:
 		//commands are allocated in blocks of 4k to improve performance
 		//and cache coherence.
 		//blocks always grow but never shrink.
+
+		// Changes whenever the commands do, and is never the same for two items: a renderer that keeps what it made of an
+		// item's commands compares it (the replay of an unchanged canvas in the Compatibility renderer).
+		static inline SafeNumeric<uint64_t> commands_versions{ 0 };
+		uint64_t commands_version = commands_versions.increment();
 
 		struct CommandBlock {
 			enum {
@@ -445,10 +451,12 @@ public:
 			}
 
 			rect_dirty = true;
+			commands_version = commands_versions.increment();
 			return command;
 		}
 
 		void clear() {
+			commands_version = commands_versions.increment();
 			// The first one is always allocated on heap
 			// the rest go in the blocks
 			Command *c = commands;

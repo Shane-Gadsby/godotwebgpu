@@ -1,0 +1,19 @@
+; Engine configuration file.
+; Fixture for webgpu_tests/gl_canvas_replay/run.sh: an unchanged canvas is replayed, and any change to it is not (task 917).
+config_version=5
+
+[application]
+
+config/name="GL canvas replay"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.6", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=640
+window/size/viewport_height=360
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.1, 0.1, 0.1, 1)

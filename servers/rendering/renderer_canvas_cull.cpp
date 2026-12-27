@@ -224,20 +224,31 @@ void RendererCanvasCull::_attach_canvas_item_for_draw(RendererCanvasCull::Item *
 			// If nothing has been drawn, we just take it over and draw it ourselves.
 			if (ci->canvas_group->fit_empty && (ci->commands == nullptr || (ci->commands->next == nullptr && ci->commands->type == RendererCanvasCull::Item::Command::TYPE_RECT && (static_cast<RendererCanvasCull::Item::CommandRect *>(ci->commands)->flags & RendererCanvasRender::CANVAS_RECT_IS_GROUP)))) {
 				// No commands, or sole command is the one used to draw, so we (re)create the draw command.
-				ci->clear();
-
 				if (rect_accum == Rect2()) {
 					rect_accum.size = Size2(1, 1);
 				}
 
 				rect_accum = rect_accum.grow(ci->canvas_group->fit_margin);
 
-				//draw it?
-				RendererCanvasRender::Item::CommandRect *crect = ci->alloc_command<RendererCanvasRender::Item::CommandRect>();
+				const Rect2 rect = p_transform.affine_inverse().xform(rect_accum);
+				const RendererCanvasRender::Item::CommandRect *drawn = static_cast<const RendererCanvasRender::Item::CommandRect *>(ci->commands);
+				if (drawn && drawn->rect == rect && drawn->flags == RendererCanvasRender::CANVAS_RECT_IS_GROUP && drawn->modulate == Color(1, 1, 1, 1) && drawn->texture.is_null()) {
+					// Already that: the command is left as it is, so a renderer which keeps what it made of it still can.
+					// The rest of what clear() resets is reset all the same.
+					ci->clip = false;
+					ci->final_clip_owner = nullptr;
+					ci->material_owner = nullptr;
+					ci->light_masked = false;
+				} else {
+					ci->clear();
 
-				crect->flags = RendererCanvasRender::CANVAS_RECT_IS_GROUP; // so we can recognize it later
-				crect->rect = p_transform.affine_inverse().xform(rect_accum);
-				crect->modulate = Color(1, 1, 1, 1);
+					//draw it?
+					RendererCanvasRender::Item::CommandRect *crect = ci->alloc_command<RendererCanvasRender::Item::CommandRect>();
+
+					crect->flags = RendererCanvasRender::CANVAS_RECT_IS_GROUP; // so we can recognize it later
+					crect->rect = rect;
+					crect->modulate = Color(1, 1, 1, 1);
+				}
 
 				//the global rect is used to do the copying, so update it
 				p_global_rect = rect_accum.grow(ci->canvas_group->clear_margin); //grow again by clear margin

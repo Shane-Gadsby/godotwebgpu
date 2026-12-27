@@ -859,6 +859,14 @@ webgpu_tests/gl_hdr_2d/run.sh [editor] [work dir]
 # command recording, light selection or batch binds:
 webgpu_tests/gl_canvas_cpu/run.sh [editor] [work dir]
 
+# The Compatibility renderer draws an unchanged canvas from the batches it recorded before (task 917): a HUD with polygons,
+# meshes, text, textures, materials, a SubViewport, lights and HtmlView is changed one thing at a time, and every picture,
+# the frame right after each change and a settled one, must match the run with GODOT_NO_CANVAS_REPLAY=1. Run after any change
+# to what rasterizer_canvas_gles3.cpp records from an item. GODOT_CANVAS_WORK_LOG=1 prints what each canvas recorded or replayed:
+webgpu_tests/gl_canvas_replay/run.sh [editor] [work dir]
+# The same on WebGL 2 (a web export in headed system Chrome on the card; PLAYWRIGHT_DIR, `pb lock gpu` first):
+WEB_TEMPLATE=<webgl web template zip> webgpu_tests/gl_canvas_replay/run.sh [editor] [work dir]
+
 # The memory of the Compatibility renderer's 2D instance data pool (task 903): under 2 MiB of buffers at start, six more canvases
 # and eight viewports add under 1 MiB, a frame that grows the pool draws the same picture, and it is given back after an idle.
 # Native OpenGL 3 (also with item_buffer_size 128 and with the instance data textures of task 945) and, with a template, WebGL 2 in
