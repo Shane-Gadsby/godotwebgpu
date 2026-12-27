@@ -262,12 +262,15 @@ uniform sampler2D scalp_mask : hint_default_black, filter_linear_mipmap, repeat_
 // color, about what light that went through hair and back keeps.
 uniform vec3 scalp_tint : source_color = vec3(0.45, 0.35, 0.28);
 uniform float scalp_darkening : hint_range(0.0, 1.0) = 0.7;
+// How much of that the skin under the brows gets: their strands are drawn over it and thin, and at full strength
+// each brow read as a painted block.
+uniform float scalp_brow_share : hint_range(0.0, 1.0) = 0.2;
 
 )";
 
 inline constexpr const char *SKIN_SCALP_FRAGMENT = R"(	{
 		vec2 roots = texture(scalp_mask, UV).rg;
-		float covered = max(roots.r, roots.g) * scalp_darkening;
+		float covered = max(roots.r, roots.g * scalp_brow_share) * scalp_darkening;
 		ALBEDO *= mix(vec3(1.0), scalp_tint, covered);
 		ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), covered);
 		SPECULAR *= 1.0 - 0.5 * covered;

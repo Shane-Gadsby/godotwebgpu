@@ -209,8 +209,8 @@ renderer and need no light or shadow settings.
 - **On the skin** (`skin_occlusion`): the same march from the skin along its bent normal, through a grid of every groom
   without the head. `hair_occlusion_density` and `hair_occlusion_light` are uniforms of the skin and eye shell materials.
   Fuzz takes it too, three times as dense, and fades out where hair hides the skin, or it would sparkle there.
-- **On the scalp** (`scalp_mask`): a mask of the strand roots in the head's UVs. `scalp_darkening` (0.7) and `scalp_tint`
-  on the head's skin material.
+- **On the scalp** (`scalp_mask`): a mask of the strand roots in the head's UVs. `scalp_darkening` (0.7), `scalp_tint` and
+  `scalp_brow_share` (0.2, the brows' part of it) on the head's skin material.
 
 The grids are rigid with the head bone, so long hair lying on the shoulders is shadowed as if it moved with the head. A
 material you put on a hair or skin mesh gets the grid by itself if its shader declares `hair_density`,
