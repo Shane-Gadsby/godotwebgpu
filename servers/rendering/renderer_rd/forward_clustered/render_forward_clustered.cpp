@@ -2349,6 +2349,11 @@ bool RenderForwardClustered::_virtual_geometry_candidate(const GeometryInstanceS
 	if (!p_surface->surface || p_surface->primitive != RSE::PRIMITIVE_TRIANGLES || (p_surface->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS)) {
 		return false;
 	}
+	// A surface that writes its depth in the prepass but takes its colour in the alpha pass (alpha scissor or hash with alpha
+	// antialiasing, a depth prepass) is drawn whole there, so coarser clusters in the prepass would punch holes in it.
+	if (p_surface->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) {
+		return false;
+	}
 	const GeometryInstanceForwardClustered *owner = p_surface->owner;
 	if (owner->instance_count > 1 || (owner->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES))) {
 		return false;
