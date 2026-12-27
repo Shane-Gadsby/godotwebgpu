@@ -194,6 +194,10 @@ uniform float limbus_width = 0.012;
 uniform float limbus_darkness : hint_range(0.0, 1.0) = 0.6;
 // How deep the iris sits under the cornea, in UV units.
 uniform float iris_depth = 0.02;
+// The openness (COLOR.r) from which reflections fade in, and at which they are whole.
+uniform float open_start : hint_range(0.0, 1.0) = 0.1;
+uniform float open_end : hint_range(0.0, 1.0) = 0.65;
+uniform float occluded_cornea : hint_range(0.0, 1.0) = 0.15;
 
 void fragment() {
 	// The iris sits behind the cornea: offset its lookup against the view, in tangent space, for the
@@ -213,8 +217,11 @@ void fragment() {
 	vec3 sclera_normal = mix(vec3(0.5, 0.5, 1.0), texture(sclera_normal_map, UV).rgb, sclera_normal_strength);
 	NORMAL_MAP = mix(sclera_normal, texture(iris_normal_map, iris_uv).rgb, iris);
 	ROUGHNESS = mix(0.45, 0.6, iris);
-	SPECULAR = 0.3;
-	CLEARCOAT = 1.0;
+	// COLOR.r is what the lids and socket leave open, baked at import: reflections stop with it, or the
+	// cornea mirrors the whole sky.
+	float open = smoothstep(open_start, open_end, COLOR.r);
+	SPECULAR = 0.3 * open;
+	CLEARCOAT = mix(occluded_cornea, 1.0, open);
 	CLEARCOAT_ROUGHNESS = cornea_roughness;
 }
 )";
@@ -246,13 +253,15 @@ void fragment() {
 inline constexpr const char *WET = R"(shader_type spatial;
 render_mode blend_premul_alpha, depth_draw_never, cull_back, specular_schlick_ggx, shadows_disabled;
 
-uniform float roughness : hint_range(0.0, 1.0) = 0.04;
+uniform float roughness : hint_range(0.0, 1.0) = 0.2;
+uniform float specular : hint_range(0.0, 1.0) = 0.25;
 
 void fragment() {
 	ALBEDO = vec3(0.0);
 	ALPHA = 0.0;
 	ROUGHNESS = roughness;
-	SPECULAR = 0.5;
+	// COLOR.r is what the lids and socket leave open, as on the eyeball.
+	SPECULAR = specular * smoothstep(0.1, 0.65, COLOR.r);
 }
 )";
 

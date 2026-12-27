@@ -47,6 +47,7 @@
 #include "core/io/image.h"
 #include "core/io/json.h"
 #include "core/io/resource_loader.h"
+#include "core/math/triangle_mesh.h"
 #include "editor/file_system/editor_file_system.h"
 #include "scene/3d/importer_mesh_instance_3d.h"
 #include "scene/3d/skeleton_3d.h"
@@ -144,6 +145,8 @@ struct Context {
 
 	// Head LOD 0, which groom roots bind to.
 	MetaHumanSkinSurface head_surface;
+	// The LOD 0 head, in millimetres, for the rays that find what of an eyeball the lids leave open.
+	Ref<TriangleMesh> head_occluder;
 	// The groom eyelashes replace the DNA's eyelash cards.
 	bool groom_eyelashes = false;
 	// Head LOD 0 positions, for fitting the hair colliders.
@@ -793,6 +796,55 @@ void _fit_skin_detail(Context &p_ctx, const Ref<Material> &p_material, const Arr
 	}
 }
 
+// The head occluder's units per metre: the ray test takes a triangle under a few millimetres for parallel
+// to every ray, so in metres the rays pass through the lids.
+constexpr float OCCLUDER_SCALE = 1000.0f;
+
+// How much of the surroundings each vertex sees past the head, in COLOR.r: the eye and tear line shaders
+// take their reflections down by it, or they mirror the whole sky through the lids and the socket. Rays
+// over the hemisphere of the vertex normal, those from above counting for more, as a lid hides the sky.
+// Baked at rest, so it turns with the eyeball; the gaze moves the lids' edge little across it.
+void _bake_openness(const Ref<TriangleMesh> &p_occluder, Array &r_arrays) {
+	const PackedVector3Array vertices = r_arrays[Mesh::ARRAY_VERTEX];
+	const PackedVector3Array normals = r_arrays[Mesh::ARRAY_NORMAL];
+	if (p_occluder.is_null() || normals.size() != vertices.size()) {
+		return;
+	}
+	constexpr int DIRECTIONS = 192;
+	Vector3 directions[DIRECTIONS];
+	for (int i = 0; i < DIRECTIONS; i++) {
+		// A Fibonacci sphere: even, and the same at every import.
+		const real_t y = 1.0 - 2.0 * (i + 0.5) / DIRECTIONS;
+		const real_t radius = Math::sqrt(1.0 - y * y);
+		const real_t angle = i * 2.399963229728653;
+		directions[i] = Vector3(Math::cos(angle) * radius, y, Math::sin(angle) * radius);
+	}
+	PackedColorArray colors;
+	colors.resize(vertices.size());
+	Color *out = colors.ptrw();
+	for (int v = 0; v < vertices.size(); v++) {
+		const Vector3 normal = normals[v].normalized();
+		const Vector3 start = (vertices[v] + normal * 0.0002) * OCCLUDER_SCALE;
+		real_t open = 0.0;
+		real_t total = 0.0;
+		for (const Vector3 &direction : directions) {
+			const real_t facing = direction.dot(normal);
+			if (facing <= 0.05) {
+				continue;
+			}
+			const real_t weight = facing * (1.0 + 1.5 * MAX(direction.y, (real_t)0.0));
+			total += weight;
+			Vector3 point, hit_normal;
+			if (!p_occluder->intersect_ray(start, direction, point, hit_normal)) {
+				open += weight;
+			}
+		}
+		const float openness = total > 0.0 ? open / total : 0.0;
+		out[v] = Color(openness, openness, openness);
+	}
+	r_arrays[Mesh::ARRAY_COLOR] = colors;
+}
+
 void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_role, const float *p_default_distances, int p_default_distance_count, int p_max_lods) {
 	const dna::BinaryStreamReader *r = p_dna.reader.get();
 	const HashMap<int, MeshInfo> infos = _mesh_infos(p_ctx, p_role);
@@ -829,10 +881,22 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 			}
 			if (dna_name == "head_lod0_mesh") {
 				p_ctx.head_surface.set_from_arrays(arrays);
+				const PackedVector3Array positions = arrays[Mesh::ARRAY_VERTEX];
+				const PackedInt32Array indices = arrays[Mesh::ARRAY_INDEX];
+				Vector<Vector3> faces;
+				faces.resize(indices.size());
+				for (int i = 0; i < indices.size(); i++) {
+					faces.write[i] = positions[indices[i]] * OCCLUDER_SCALE;
+				}
+				p_ctx.head_occluder.instantiate();
+				p_ctx.head_occluder->create(faces);
 				const PackedVector3Array head_vertices = arrays[Mesh::ARRAY_VERTEX];
 				for (const Vector3 &v : head_vertices) {
 					p_ctx.head_vertices.push_back(v);
 				}
+			}
+			if (info.material_type == "eye_ball" || info.material_type == "eye_edge") {
+				_bake_openness(p_ctx.head_occluder, arrays);
 			}
 			const String material_id = info.material_id.is_empty() ? dna_name : info.material_id;
 			Ref<Material> material = _material(p_ctx, material_id, dna_name.trim_suffix("_mesh"));

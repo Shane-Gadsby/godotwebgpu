@@ -213,6 +213,7 @@ reimport keeps its old `Skin`: copy it again.
 - **Hashed strand coverage needs TAA.** Solid is the default.
 - **Groom lashes receive shadows** (`hair_strands_lash`), so a light behind the head does not reach them. Brows and fuzz do
   not: they lie within a fraction of a millimetre of the skin.
+- **Vertex color red is baked occlusion** on the eyeball and tear line (what the lids leave open). The shaders read it from `COLOR.r`; a replacement material should too.
 - **Hair shaders** branch on `IN_SHADOW_PASS` and `abs(PROJECTION_MATRIX[1][1])` (the projection may flip Y), and clamp
   `v_coverage` before `pow()`: lash tips have width 0 and interpolate to -1e-9, which was NaN on NVIDIA and, spread by the
   bokeh DOF, a black hexagon over the face. If you change the strand line (`HAIR_STRANDS_ALPHA_LINE`), change the constant with it.

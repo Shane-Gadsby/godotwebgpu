@@ -15,6 +15,8 @@ Rules that cost time:
 - Hair shaders branch on `IN_SHADOW_PASS` and `abs(PROJECTION_MATRIX[1][1])` (traps 50, 51).
 - Lash strands must receive shadows: unshadowed, a sun behind the head lights them as white sparks that look like the
   eyes glowing. The tear line was suspected and is not the source (task 1069).
+- Rays against head geometry (`TriangleMesh`) are cast in millimetres: in metres the ray test takes small triangles for
+  parallel and passes through them.
 - Strand shaders clamp `v_coverage` before `pow()`: lash tips have width 0 and interpolate to -1e-9 (NaN on NVIDIA,
   which the bokeh DOF used to spread into a black hexagon, trap 70). The importer's strand variants replace
   `HAIR_STRANDS_ALPHA_LINE`; change the line and the constant together.
