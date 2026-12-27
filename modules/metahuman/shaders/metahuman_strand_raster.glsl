@@ -175,13 +175,6 @@ void main() {
 				continue;
 			}
 			uint pixel = uint(pix.y * params.size.x + pix.x);
-#ifdef MODE_FAR
-			// Cheapest rejection first. (MODE_FRONT must not read the buffer it writes before its atomic:
-			// that made its run 70% slower on an RTX 4080.)
-			if (solid(pixel)) {
-				continue;
-			}
-#endif
 			// Behind the opaque scene (reverse depth: nearer is larger).
 			if (q <= (texelFetch(scene_depth, pix, 0).r + params.depth_ab.x) / params.depth_ab.y) {
 				continue;
@@ -197,7 +190,7 @@ void main() {
 				continue;
 			}
 #else
-			if (k < 2) {
+			if (k < 2 || solid(pixel)) {
 				continue;
 			}
 #endif
