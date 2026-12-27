@@ -3,7 +3,8 @@ extends SceneTree
 # Forward+ subsurface scattering with render_mode sss_world_radius (task 1041). A dark 4 mm line on a lit
 # plane must be blurred over the same millimetres at every distance, and as much across as down. The plain
 # strength mode, a share of the screen, is the control: it must not. Then light through a thin slab, which
-# a small radius must not turn off. And the two kinds of radius, skin and not, must not mix.
+# a small radius must not turn off. And the two kinds of radius, skin and not, must not mix. The lines are
+# shade (AO), since a metres radius blurs the light and not the base colour, whose detail must stay (task 1085).
 
 const FOV := 30.0
 const RADIUS := 0.02
@@ -27,7 +28,9 @@ void vertex() {
 	at = VERTEX.xy;
 }
 void fragment() {
-	ALBEDO = vec3(min(abs(at.x), abs(at.y)) < 0.002 ? 0.0 : 0.5);
+	ALBEDO = vec3(0.5);
+	AO = min(abs(at.x), abs(at.y)) < 0.002 ? 0.0 : 1.0;
+	AO_LIGHT_AFFECT = 1.0;
 	ROUGHNESS = 1.0;
 	SSS_STRENGTH = strength;
 }
@@ -130,12 +133,14 @@ func check_modes(p_plane: MeshInstance3D) -> void:
 	p_plane.get_parent().add_child(other)
 	var leaks := []
 	for mode: String in ["sss_mode_skin, sss_world_radius", "sss_world_radius"]:
-		for side: Array in [[p_plane, "sss_mode_skin, sss_world_radius", 0.0], [other, mode, 0.5]]:
+		for side: Array in [[p_plane, "sss_mode_skin, sss_world_radius", 0.0], [other, mode, 1.0]]:
 			var shader := Shader.new()
 			shader.code = """shader_type spatial;
 render_mode %s, diffuse_lambert, specular_disabled, ambient_light_disabled;
 void fragment() {
-	ALBEDO = vec3(%f);
+	ALBEDO = vec3(0.5);
+	AO = %f;
+	AO_LIGHT_AFFECT = 1.0;
 	ROUGHNESS = 1.0;
 	SSS_STRENGTH = 0.02;
 }
@@ -151,6 +156,47 @@ void fragment() {
 	check(leaks[1] < leaks[0] * 0.2, "skin takes no light from a radius of the other mode (%.3f, %.3f from skin)" % [leaks[1], leaks[0]])
 	other.queue_free()
 	p_plane.position = Vector3.ZERO
+
+# Freckles: 2 mm stripes of two base colours under even light, a four to one contrast. A radius in metres
+# must leave it as it is, and a plain strength, as in official Godot, blurs it with the light.
+func check_freckles(p_plane: MeshInstance3D) -> void:
+	p_plane.mesh = QuadMesh.new()
+	p_plane.mesh.size = Vector2(4, 4)
+	cam.position = Vector3(0, 0, 0.5)
+	sun.rotation = Vector3.ZERO
+	sun.shadow_enabled = false
+	for msaa: Viewport.MSAA in [Viewport.MSAA_DISABLED, Viewport.MSAA_2X]:
+		root.msaa_3d = msaa
+		var ratios := []
+		for setup: Array in [["", 0.0], [", sss_world_radius", 0.02], [", sss_mode_skin, sss_world_radius", 0.02], ["", 0.3]]:
+			var shader := Shader.new()
+			shader.code = """shader_type spatial;
+render_mode diffuse_lambert, specular_disabled, ambient_light_disabled%s;
+varying vec2 at;
+void vertex() {
+	at = VERTEX.xy;
+}
+void fragment() {
+	ALBEDO = vec3(fract(at.x / 0.004) < 0.5 ? 0.15 : 0.6);
+	ROUGHNESS = 1.0;
+	SSS_STRENGTH = %f;
+}
+""" % setup
+			var mat := ShaderMaterial.new()
+			mat.shader = shader
+			p_plane.material_override = mat
+			var img := await shoot()
+			var px_per_m := img.get_height() / (2.0 * cam.position.z * tan(deg_to_rad(FOV * 0.5)))
+			var y := img.get_height() / 2
+			# The middles of a dark stripe and of the light one beside it.
+			var dark := img.get_pixel(img.get_width() / 2 + int(0.001 * px_per_m), y).srgb_to_linear().r
+			var light := img.get_pixel(img.get_width() / 2 + int(0.003 * px_per_m), y).srgb_to_linear().r
+			ratios.append(dark / maxf(light, 0.001))
+		print("  freckle contrast, msaa %d: sharp %.3f, metres %.3f, metres skin %.3f, strength %.3f" % ([msaa] + ratios))
+		check(ratios[0] < 0.3, "control: the stripes are four to one without scattering (%.3f)" % ratios[0])
+		check(absf(ratios[1] - ratios[0]) < 0.05 and absf(ratios[2] - ratios[0]) < 0.05, "a radius in metres keeps the base colour sharp (%.3f, skin %.3f)" % [ratios[1], ratios[2]])
+		check(ratios[3] > ratios[0] + 0.2, "control: a plain strength blurs the base colour, as before (%.3f)" % ratios[3])
+	root.msaa_3d = Viewport.MSAA_DISABLED
 
 func _initialize() -> void:
 	run.call_deferred()
@@ -219,6 +265,7 @@ void fragment() {
 
 	await check_modes(plane)
 	await check_lobes(plane)
+	await check_freckles(plane)
 
 	print("DONE failures=", failures)
 	quit(failures)
