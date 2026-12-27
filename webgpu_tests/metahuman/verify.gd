@@ -154,6 +154,10 @@ func _initialize() -> void:
 	check(eye != null and eye.shader.code.contains("CLEARCOAT = 1.0;"), "the eye has a cornea (clear coat)")
 	check(shader_param(skel, "eyeLeft_lod0", "veins_map") != null, "the eye has its veins map")
 
+	# The eye shell is the lids' shadow on the eyeball, not a second wet mirror.
+	var shell := shader_material(skel, "eyeshell_lod0")
+	check(shell != null and shell.shader.resource_name == "MetaHuman_eye_occlusion", "the eye shell is the lid shadow")
+
 	print("DONE failures=", failures)
 	quit(failures)
 

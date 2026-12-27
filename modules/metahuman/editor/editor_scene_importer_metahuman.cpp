@@ -263,6 +263,8 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 		}
 	} else if (p_kind == "eye") {
 		code = MetaHumanShaders::EYE;
+	} else if (p_kind == "eye_occlusion") {
+		code = MetaHumanShaders::EYE_OCCLUSION;
 	} else if (p_kind == "wet") {
 		code = MetaHumanShaders::WET;
 	} else if (p_kind == "teeth") {
@@ -358,7 +360,9 @@ Ref<Material> _material(Context &p_ctx, const String &p_id, const String &p_fall
 		_bind_texture(p_ctx, material, def, "sclera_normal", "sclera_normal_map", TEXTURE_NORMAL);
 		_bind_texture(p_ctx, material, def, "iris_normal", "iris_normal_map", TEXTURE_NORMAL);
 		_bind_texture(p_ctx, material, def, "veins", "veins_map", TEXTURE_COLOR);
-	} else if (type == "eye_shell" || type == "eye_edge") {
+	} else if (type == "eye_shell") {
+		material->set_shader(_shader(p_ctx, "eye_occlusion"));
+	} else if (type == "eye_edge") {
 		material->set_shader(_shader(p_ctx, "wet"));
 	} else if (type == "teeth") {
 		material->set_shader(_shader(p_ctx, "teeth"));

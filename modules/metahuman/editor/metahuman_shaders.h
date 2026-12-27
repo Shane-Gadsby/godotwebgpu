@@ -126,7 +126,30 @@ void fragment() {
 }
 )";
 
-// The eye shell and the lacrimal edge: a wet layer that only adds a specular reflection.
+// The eye shell, Unreal's eye occlusion mesh: a soft unlit shadow where the lids meet the eyeball,
+// which a shadow map cannot resolve. UV.y runs from the upper lid (0) to the lower lid (1).
+inline constexpr const char *EYE_OCCLUSION = R"(shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_back, unshaded, shadows_disabled;
+
+uniform vec3 shadow_color : source_color = vec3(0.035, 0.012, 0.008);
+// Where in UV.y the shadow fades out below the upper lid and builds up towards the lower one. The lid
+// margins are near 0.25 and 0.75; the mesh continues under the lids and over the lower lid's rim.
+uniform float top_start : hint_range(0.0, 1.0) = 0.22;
+uniform float top_end : hint_range(0.0, 1.0) = 0.55;
+uniform float bottom_start : hint_range(0.0, 1.0) = 0.62;
+uniform float bottom_end : hint_range(0.0, 1.0) = 0.8;
+uniform float opacity : hint_range(0.0, 1.0) = 0.8;
+
+void fragment() {
+	float top = 1.0 - smoothstep(top_start, top_end, UV.y);
+	// Faded out again over the lower lid's skin, or it draws a dark line there.
+	float bottom = smoothstep(bottom_start, bottom_end, UV.y) * (1.0 - smoothstep(bottom_end, 0.95, UV.y));
+	ALBEDO = shadow_color;
+	ALPHA = max(top, 0.45 * bottom) * opacity;
+}
+)";
+
+// The lacrimal edge (the tear line): a wet layer that only adds a specular reflection.
 inline constexpr const char *WET = R"(shader_type spatial;
 render_mode blend_premul_alpha, depth_draw_never, cull_back, specular_schlick_ggx, shadows_disabled;
 
