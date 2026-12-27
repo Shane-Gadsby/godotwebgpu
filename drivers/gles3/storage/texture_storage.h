@@ -676,6 +676,8 @@ private:
 	void _clear_render_target(RenderTarget *rt);
 	void _update_render_target_color(RenderTarget *rt);
 	void _render_target_leave_screen(RenderTarget *rt, bool p_keep_picture);
+	// Before p_texture is read: a viewport's own texture keeps the picture from now on. True if it was not keeping it.
+	bool _texture_2d_read_leaves_screen(RID p_texture);
 	static void _render_target_create_depth(RenderTarget *rt);
 	static void _render_target_attach_depth(RenderTarget *rt);
 	void _update_render_target_velocity(RenderTarget *rt);
@@ -813,6 +815,7 @@ public:
 
 	virtual Ref<Image> texture_2d_get(RID p_texture) const override;
 	virtual void texture_2d_get_async(RID p_texture, const Callable &p_callback) override;
+	virtual bool texture_2d_get_async_requested(RID p_texture) override;
 #ifdef WEB_ENABLED
 	virtual void texture_readbacks_poll() override;
 	virtual bool texture_readbacks_pending() const override { return readback_count.get() > 0; }
