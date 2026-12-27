@@ -38,6 +38,7 @@
 #include "metahuman_groom.h"
 #include "metahuman_hair.h"
 #include "metahuman_shaders.h"
+#include "metahuman_shared_shader.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/config_file.h"
@@ -66,6 +67,9 @@ namespace {
 // Marks the texture import settings this importer chose, so it applies them once and never
 // overwrites what a user changed afterwards.
 const String TEXTURE_GENERATOR_KEY = "metahuman_importer";
+
+// Where the shaders every imported character shares are written (metahuman_shared_shader.h).
+const String SHARED_SHADER_FOLDER = "res://metahuman_shaders";
 
 // Default LOD switch distances in meters, scaled by the `lods/distance_scale` option. The face
 // changes LOD sooner than the body: its LOD 0 alone is 840 joints and 24 k vertices.
@@ -244,10 +248,13 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 		return *existing;
 	}
 	String code;
+	// The file the shader is shared through: options that change the source get a file of their own.
+	String file = p_kind;
 	if (p_kind == "skin") {
 		code = MetaHumanShaders::SKIN;
 		if (!p_ctx.option("metahuman/materials/subsurface_scattering", true)) {
 			code = code.replace(MetaHumanShaders::SKIN_SSS_LINE, "");
+			file = "skin_no_subsurface";
 		}
 	} else if (p_kind == "eye") {
 		code = MetaHumanShaders::EYE;
@@ -285,9 +292,7 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 	}
 	Ref<Shader> shader;
 	if (!code.is_empty()) {
-		shader.instantiate();
-		shader->set_code(code);
-		shader->set_name("MetaHuman_" + p_kind);
+		shader = metahuman_shared_shader(SHARED_SHADER_FOLDER, file, code);
 	}
 	p_ctx.shaders.insert(p_kind, shader);
 	return shader;

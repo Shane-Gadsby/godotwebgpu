@@ -24,9 +24,12 @@ For an AI coding agent that imports an Epic MetaHuman export into a Godot WebGPU
    (a `SkeletonModifier3D`) that runs after animation and before skinning. The body rig adds the corrective joints for you. The
    face is driven by `rig.set_control("CTRL_expressions.jawOpen", 0.5)` or by animation tracks on `expressions/...` and
    `face_board/...` properties.
-4. **A fix to the importer or its shaders reaches an existing project only after Reimport.** The shaders and materials are baked
-   into the imported scene, and `head.dna` never changes. Select `head.dna` in the FileSystem dock and press **Reimport**
-   (headless: `godot --headless --path <project> --import` after the file changed or the editor is newer).
+4. **A fix to the importer reaches an existing project only after Reimport**; `head.dna` never changes, so select it in the
+   FileSystem dock and press **Reimport** (headless: `godot --headless --path <project> --import` after the file changed or the
+   editor is newer). The **shaders** are not baked into each character: every imported MetaHuman references one file per shader
+   in `res://metahuman_shaders/`, so reimporting any one of them brings them all up to date. Commit that folder with the
+   project. A file you edit there is kept (and warned about once it differs from the editor's); delete it to get the editor's
+   back.
 5. **Only Alembic files in the Ogawa format are read** (not HDF5), and the importer has been tested with a single MetaHuman.
    Do not promise another export imports.
 6. **Match DNA meshes to materials by mesh name** if you touch the importer. The manifest's per-mesh list is wrong from LOD 3 down.

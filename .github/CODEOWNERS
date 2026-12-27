@@ -214,6 +214,7 @@
 /modules/metahuman/**/SCsub                   @godotengine/asset-pipeline @godotengine/animation @godotengine/buildsystem
 /modules/metahuman/doc_classes/               @godotengine/asset-pipeline @godotengine/animation @godotengine/documentation
 /modules/metahuman/editor/                    @godotengine/asset-pipeline @godotengine/editor
+/modules/metahuman/tests/                     @godotengine/asset-pipeline @godotengine/animation @godotengine/tests
 /modules/ktx/**/*.py                          @godotengine/asset-pipeline @godotengine/buildsystem
 /modules/ktx/**/SCsub                         @godotengine/asset-pipeline @godotengine/buildsystem
 /modules/svg/                                 @godotengine/asset-pipeline
