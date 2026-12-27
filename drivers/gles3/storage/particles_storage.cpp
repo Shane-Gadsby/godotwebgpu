@@ -89,11 +89,12 @@ void process() {
 		particles_shader.field_texture_unit = units - 1;
 		particles_shader.request_texture_unit = units - 1 - ParticlesFrameParams::MAX_3D_TEXTURES;
 		const GLint globals_unit = GLES3::Config::get_singleton()->renderer_texture_unit_end - 2;
-		if (globals_unit >= particles_shader.request_texture_unit - 3) {
+		if (globals_unit >= particles_shader.request_texture_unit - 4) {
 			particles_shader.field_texture_unit = globals_unit - 1;
 			particles_shader.request_texture_unit = globals_unit - 1 - ParticlesFrameParams::MAX_3D_TEXTURES;
 		}
 		particles_shader.sub_record_unit = particles_shader.request_texture_unit - 1;
+		particles_shader.trail_head_unit = particles_shader.sub_record_unit - 3;
 	}
 }
 
@@ -179,6 +180,19 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 	particles->process_buffer_stride_cache = 0;
 	particles->emission_requests.reset();
 	particles->emission_cursor = 0;
+	particles->trail_size = 1;
+	particles->frame_history.reset();
+	particles->history_newest = 0;
+	for (GLuint *texture : { &particles->trail_head_texture, &particles->trail_data_texture }) {
+		if (*texture != 0) {
+			GLES3::Utilities::get_singleton()->texture_free_data(*texture);
+			*texture = 0;
+		}
+	}
+	if (particles->trail_bind_pose_buffer != 0) {
+		GLES3::Utilities::get_singleton()->buffer_free_data(particles->trail_bind_pose_buffer);
+		particles->trail_bind_pose_buffer = 0;
+	}
 	if (particles->sub_record_buffer != 0) {
 		GLES3::Utilities::get_singleton()->buffer_free_data(particles->sub_record_buffer);
 		particles->sub_record_buffer = 0;
@@ -373,15 +387,62 @@ void ParticlesStorage::particles_set_fractional_delta(RID p_particles, bool p_en
 }
 
 void ParticlesStorage::particles_set_trails(RID p_particles, bool p_enable, double p_length) {
-	if (p_enable) {
-		WARN_PRINT_ONCE_ED("The Compatibility renderer does not support particle trails.");
+	Particles *particles = particles_owner.get_or_null(p_particles);
+	ERR_FAIL_NULL(particles);
+	ERR_FAIL_COND(p_length < 0.01 - CMP_EPSILON);
+
+	const bool had_trails = particles->trails_enabled;
+	particles->trails_enabled = p_enable;
+	particles->trail_lifetime = MIN(10.0, p_length);
+	if (!had_trails && !p_enable) {
+		return; // Nothing changes for a system without trails.
 	}
+
+	// As Forward+, which starts the system again.
+	_particles_free_data(particles);
+	particles->prev_ticks = 0;
+	particles->phase = 0;
+	particles->prev_phase = 0;
+	particles->clear = true;
+
+	particles->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_PARTICLES);
 }
 
 void ParticlesStorage::particles_set_trail_bind_poses(RID p_particles, const Vector<Transform3D> &p_bind_poses) {
-	if (p_bind_poses.size() != 0) {
-		WARN_PRINT_ONCE_ED("The Compatibility renderer does not support particle trails.");
+	Particles *particles = particles_owner.get_or_null(p_particles);
+	ERR_FAIL_NULL(particles);
+	if (particles->trail_bind_poses == p_bind_poses) {
+		return;
 	}
+	particles->trail_bind_poses = p_bind_poses;
+	particles->trail_bind_poses_dirty = true; // A different number of them is seen by _particles_update_buffers().
+	particles->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_PARTICLES);
+}
+
+uint32_t ParticlesStorage::particles_get_trail_size(RID p_particles) const {
+	const Particles *particles = particles_owner.get_or_null(p_particles);
+	ERR_FAIL_NULL_V(particles, 1);
+	return _particles_get_wanted_trail_size(particles);
+}
+
+// The segments a particle should be drawn with: 1 without trails. As in Forward+, one for each bind pose of the trail mesh.
+uint32_t ParticlesStorage::_particles_get_wanted_trail_size(const Particles *particles) const {
+	const uint32_t poses = particles->trail_bind_poses.size();
+	if (!particles->trails_enabled || poses <= 1 || particles->amount <= 0) {
+		return 1;
+	}
+	if (poses > MAX_TRAIL_BIND_POSES) {
+		WARN_PRINT_ONCE("The Compatibility renderer draws particle trails of at most 256 bind poses (trail mesh sections).");
+		return 1;
+	}
+	// The records are also held in textures.
+	const uint32_t max_texture_size = GLES3::Config::get_singleton()->max_texture_size;
+	const uint32_t max_records = MIN(256u, max_texture_size / 12u) * max_texture_size;
+	if (uint64_t(particles->amount) * poses > max_records) {
+		WARN_PRINT_ONCE("Too many particles and trail sections for the Compatibility renderer on this device: drawn without trails.");
+		return 1;
+	}
+	return poses;
 }
 
 void ParticlesStorage::particles_set_collision_base_size(RID p_particles, real_t p_size) {
@@ -549,7 +610,7 @@ AABB ParticlesStorage::particles_get_current_aabb(RID p_particles) {
 	const Particles *particles = particles_owner.get_or_null(p_particles);
 	ERR_FAIL_NULL_V(particles, AABB());
 
-	int total_amount = particles->amount;
+	int total_amount = particles->amount * particles->trail_size;
 
 	Vector<uint8_t> buffer = Utilities::buffer_get_data(GL_ARRAY_BUFFER, particles->instance_buffer, total_amount * sizeof(ParticleInstanceData3D));
 	ERR_FAIL_COND_V(buffer.size() != (int)(total_amount * sizeof(ParticleInstanceData3D)), AABB());
@@ -933,6 +994,32 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 		}
 	}
 
+	const uint32_t trail_size = p_particles->trail_size;
+	if (trail_size > 1) {
+		const int fps = p_particles->fixed_fps > 0 ? p_particles->fixed_fps : TRAIL_FPS;
+		const uint32_t history_size = MAX(1, int(p_particles->trail_lifetime * fps));
+		if (p_particles->frame_history.size() != history_size) {
+			p_particles->frame_history.resize(history_size);
+			memset((void *)p_particles->frame_history.ptr(), 0, sizeof(ParticlesFrameParams) * history_size);
+			// A step that has not happened must not look like step 0.
+			for (ParticlesFrameParams &past : p_particles->frame_history) {
+				past.frame = UINT32_MAX;
+			}
+			p_particles->history_newest = 0;
+		}
+		p_particles->history_newest = (p_particles->history_newest + history_size - 1) % history_size;
+		p_particles->frame_history[p_particles->history_newest] = frame_params;
+		// The canvas' SDF moves with the screen: every age collides with the one there is now, as in Forward+.
+		if (p_particles->has_sdf_collision && frame_params.collider_count > 0 && frame_params.colliders[0].type == ParticlesFrameParams::COLLISION_TYPE_2D_SDF) {
+			for (ParticlesFrameParams &past : p_particles->frame_history) {
+				if (past.frame != UINT32_MAX) {
+					past.collider_count = 1;
+					past.colliders[0] = frame_params.colliders[0];
+				}
+			}
+		}
+	}
+
 	if (p_particles->frame_params_ubo == 0) {
 		glGenBuffers(1, &p_particles->frame_params_ubo);
 		glBindBufferBase(GL_UNIFORM_BUFFER, PARTICLES_FRAME_UNIFORM_LOCATION, p_particles->frame_params_ubo);
@@ -1000,7 +1087,7 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 
 	if (takes) {
 		if (parent->sub_record_stale) {
-			_particles_copy_records(parent, parent->sub_record_buffer, parent->sub_record_texture, "Particles sub-emitter records");
+			_particles_copy_records(parent->sub_record_buffer, parent->num_attrib_arrays_cache, parent->amount, parent->sub_record_texture, "Particles sub-emitter records");
 			parent->sub_record_stale = false;
 		}
 		const uint32_t stride = parent->num_attrib_arrays_cache;
@@ -1105,6 +1192,47 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 		sub_emitter->sub_parent = p_particles->self;
 		sub_emitter->sub_pending = true;
 	}
+
+	// The trails' segments, one after the other: each reads the heads as just written (from a copy of them in a texture,
+	// there being no storage buffers) and its own last step, with the frame parameters of its age.
+	if (trail_size > 1) {
+		const uint32_t amount = p_particles->amount;
+		_particles_copy_records(p_particles->front_process_buffer, p_particles->num_attrib_arrays_cache, amount, p_particles->trail_head_texture, "Particles trail heads");
+		glActiveTexture(GL_TEXTURE0 + particles_shader.trail_head_unit);
+		glBindTexture(GL_TEXTURE_2D, p_particles->trail_head_texture);
+		// The copy used texture unit 0: the heightfield or SDF goes back on it.
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, heightmap);
+
+		const uint32_t segment_specialization = (specialization & ~(ParticlesShaderGLES3::MANUAL_EMISSION | ParticlesShaderGLES3::SUB_EMIT_CHILD | ParticlesShaderGLES3::INTERPOLATE_EMISSION)) | ParticlesShaderGLES3::TRAIL_SEGMENT;
+		if (bind_shader(segment_specialization)) {
+			ParticlesShaderGLES3 &shader = material_storage->shaders.particles_process_shader;
+			shader.version_set_uniform(ParticlesShaderGLES3::TRAIL_HEADS, int(particles_shader.trail_head_unit), version, variant, segment_specialization);
+			shader.version_set_uniform(ParticlesShaderGLES3::TRAIL_HEAD_STRIDE, p_particles->num_attrib_arrays_cache, version, variant, segment_specialization);
+			shader.version_set_uniform(ParticlesShaderGLES3::TRAIL_HEAD_PER_ROW, _particles_records_per_row(p_particles), version, variant, segment_specialization);
+			shader.version_set_uniform(ParticlesShaderGLES3::TRAIL_FRAME, frame_params.frame, version, variant, segment_specialization);
+
+			glBindVertexArray(p_particles->back_vertex_array);
+			const uint32_t history_size = p_particles->frame_history.size();
+			const GLsizeiptr segment_bytes = GLsizeiptr(p_particles->process_buffer_stride_cache) * amount;
+			for (uint32_t segment = 1; segment < trail_size; segment++) {
+				// A stopped system's trails stop too.
+				const uint32_t age = p_particles->speed_scale <= 0.0 ? 0 : segment * history_size / trail_size;
+				const ParticlesFrameParams &past = p_particles->frame_history[(p_particles->history_newest + age) % history_size];
+				glBindBuffer(GL_UNIFORM_BUFFER, p_particles->frame_params_ubo);
+				glBufferSubData(GL_UNIFORM_BUFFER, 0, offsetof(ParticlesFrameParams, attractors) + past.attractor_count * sizeof(ParticlesFrameParams::Attractor), &past);
+				if (past.collider_count > 0) {
+					glBufferSubData(GL_UNIFORM_BUFFER, offsetof(ParticlesFrameParams, colliders), past.collider_count * sizeof(ParticlesFrameParams::Collider), past.colliders);
+				}
+				glBindBufferRange(GL_TRANSFORM_FEEDBACK_BUFFER, 0, p_particles->front_process_buffer, segment_bytes * segment, segment_bytes);
+				glBeginTransformFeedback(GL_POINTS);
+				glDrawArrays(GL_POINTS, amount * segment, amount);
+				glEndTransformFeedback();
+			}
+			glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
+			glBindVertexArray(0);
+		}
+	}
 	p_particles->clear = false;
 
 	SWAP(p_particles->front_process_buffer, p_particles->back_process_buffer);
@@ -1179,8 +1307,9 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 		}
 	}
 
-	if (userdata_mask != particles->userdata_mask) {
-		// Mismatch userdata, re-create buffers. What `emit_particle()` asked for so far is still wanted.
+	const uint32_t trail_size = _particles_get_wanted_trail_size(particles);
+	if (userdata_mask != particles->userdata_mask || (particles->front_process_buffer != 0 && trail_size != particles->trail_size)) {
+		// Mismatch userdata or trail, re-create buffers. What `emit_particle()` asked for so far is still wanted.
 		LocalVector<EmissionRequest> requests(particles->emission_requests);
 		_particles_free_data(particles);
 		particles->emission_requests = requests;
@@ -1188,7 +1317,8 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 	}
 
 	if (particles->amount > 0 && particles->front_process_buffer == 0) {
-		int total_amount = particles->amount;
+		particles->trail_size = trail_size;
+		int total_amount = particles->amount * trail_size;
 
 		particles->userdata_count = userdata_count;
 		particles->userdata_mask = userdata_mask;
@@ -1272,10 +1402,10 @@ uint32_t ParticlesStorage::_particles_records_per_row(const Particles *particles
 }
 
 // Copies a buffer of process records into `r_texture`, made on first use, on the GPU. Binds texture unit 0.
-void ParticlesStorage::_particles_copy_records(const Particles *particles, GLuint p_buffer, GLuint &r_texture, const char *p_name) {
-	const uint32_t stride = particles->num_attrib_arrays_cache;
-	const uint32_t amount = particles->amount;
-	const uint32_t per_row = _particles_records_per_row(particles);
+void ParticlesStorage::_particles_copy_records(GLuint p_buffer, uint32_t p_stride, uint32_t p_count, GLuint &r_texture, const char *p_name) {
+	const uint32_t stride = p_stride;
+	const uint32_t amount = p_count;
+	const uint32_t per_row = MIN(256u, uint32_t(GLES3::Config::get_singleton()->max_texture_size) / stride);
 
 	glActiveTexture(GL_TEXTURE0);
 	if (r_texture == 0) {
@@ -1305,7 +1435,7 @@ void ParticlesStorage::_particles_copy_records(const Particles *particles, GLuin
 		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, per_row * stride, full_rows, GL_RGBA_INTEGER, GL_UNSIGNED_INT, nullptr);
 	}
 	if (rest > 0) {
-		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, full_rows, rest * stride, 1, GL_RGBA_INTEGER, GL_UNSIGNED_INT, CAST_INT_TO_UCHAR_PTR(full_rows * per_row * particles->process_buffer_stride_cache));
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, full_rows, rest * stride, 1, GL_RGBA_INTEGER, GL_UNSIGNED_INT, CAST_INT_TO_UCHAR_PTR(full_rows * per_row * stride * sizeof(float) * 4));
 	}
 	glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
 }
@@ -1317,7 +1447,7 @@ void ParticlesStorage::_particles_copy_to_source_texture(Particles *particles) {
 		glBindTexture(GL_TEXTURE_2D, particles->source_texture);
 		return;
 	}
-	_particles_copy_records(particles, particles->back_process_buffer, particles->source_texture, "Particles source texture");
+	_particles_copy_records(particles->back_process_buffer, particles->num_attrib_arrays_cache, particles->amount * particles->trail_size, particles->source_texture, "Particles source texture");
 	particles->source_stale = false;
 }
 
@@ -1421,6 +1551,45 @@ void ParticlesStorage::_particles_free_pyramid(SumPyramid &r_pyramid) {
 	r_pyramid = SumPyramid();
 }
 
+// Orders the particles by the depth of `sort_positions` along `p_axis`, into `sort_index_buffer`.
+void ParticlesStorage::_particles_sort_by_depth(Particles *particles, const Vector3 &p_axis) {
+	const uint32_t amount = particles->amount;
+	if (particles->sort_positions.size() != amount * 3) {
+		return; // Nothing has arrived yet: drawn in index order.
+	}
+	if (particles->sorted_version == particles->sort_positions_version && particles->sorted_axis == p_axis) {
+		return;
+	}
+
+	LocalVector<ParticleSortKey> &keys = particles_shader.sort_keys;
+	LocalVector<uint32_t> &order = particles_shader.sort_order;
+	keys.resize(amount);
+	order.resize(amount);
+	const float *position = particles->sort_positions.ptr();
+	const float axis[3] = { float(p_axis.x), float(p_axis.y), float(p_axis.z) };
+	for (uint32_t i = 0; i < amount; i++) {
+		const float depth = position[i * 3] * axis[0] + position[i * 3 + 1] * axis[1] + position[i * 3 + 2] * axis[2];
+		keys[i] = { Math::is_nan(depth) ? 0.0f : depth, i };
+	}
+	SortArray<ParticleSortKey> sorter;
+	sorter.sort(keys.ptr(), amount);
+	for (uint32_t i = 0; i < amount; i++) {
+		order[i] = keys[i].index;
+	}
+
+	if (particles->sort_index_buffer == 0) {
+		glGenBuffers(1, &particles->sort_index_buffer);
+		glBindBuffer(GL_ARRAY_BUFFER, particles->sort_index_buffer);
+		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->sort_index_buffer, amount * sizeof(uint32_t), order.ptr(), GL_STREAM_DRAW, "Particles draw order");
+	} else {
+		glBindBuffer(GL_ARRAY_BUFFER, particles->sort_index_buffer);
+		glBufferSubData(GL_ARRAY_BUFFER, 0, amount * sizeof(uint32_t), order.ptr());
+	}
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	particles->sorted_version = particles->sort_positions_version;
+	particles->sorted_axis = p_axis;
+}
+
 // View depth order is sorted on the CPU (there are no compute shaders). On the web a mapped or read back buffer costs a
 // round trip to the browser's GPU process, so only positions come back, once a frame for all systems. Native GL maps a
 // copy of the instance data instead, which was measured cheaper there than a second pass and a texture copy per system.
@@ -1464,7 +1633,8 @@ void ParticlesStorage::_particles_request_positions() {
 		glBindVertexArray(position_requests[i]->back_vertex_array);
 		glBindBufferRange(GL_TRANSFORM_FEEDBACK_BUFFER, 0, readback.buffer, entry.offset * stride, entry.amount * stride);
 		glBeginTransformFeedback(GL_POINTS);
-		glDrawArrays(GL_POINTS, 0, entry.amount);
+		// A trail is sorted by its middle segment, as in Forward+.
+		glDrawArrays(GL_POINTS, entry.amount * (position_requests[i]->trail_size / 2), entry.amount);
 		glEndTransformFeedback();
 	}
 	glBindBufferRange(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0, 0, 0);
@@ -1506,50 +1676,17 @@ void ParticlesStorage::_particles_poll_positions() {
 	}
 }
 
-void ParticlesStorage::_particles_sort_by_depth(Particles *particles, const Vector3 &p_axis) {
-	const uint32_t amount = particles->amount;
-	if (particles->sort_positions.size() != amount * 3) {
-		return; // Nothing has arrived yet: drawn in index order.
-	}
-	if (particles->sorted_version == particles->sort_positions_version && particles->sorted_axis == p_axis) {
-		return;
-	}
-
-	LocalVector<ParticleSortKey> &keys = particles_shader.sort_keys;
-	LocalVector<uint32_t> &order = particles_shader.sort_order;
-	keys.resize(amount);
-	order.resize(amount);
-	const float *position = particles->sort_positions.ptr();
-	const float axis[3] = { float(p_axis.x), float(p_axis.y), float(p_axis.z) };
-	for (uint32_t i = 0; i < amount; i++) {
-		const float depth = position[i * 3] * axis[0] + position[i * 3 + 1] * axis[1] + position[i * 3 + 2] * axis[2];
-		keys[i] = { Math::is_nan(depth) ? 0.0f : depth, i };
-	}
-	SortArray<ParticleSortKey> sorter;
-	sorter.sort(keys.ptr(), amount);
-	for (uint32_t i = 0; i < amount; i++) {
-		order[i] = keys[i].index;
-	}
-
-	if (particles->sort_index_buffer == 0) {
-		glGenBuffers(1, &particles->sort_index_buffer);
-		glBindBuffer(GL_ARRAY_BUFFER, particles->sort_index_buffer);
-		GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->sort_index_buffer, amount * sizeof(uint32_t), order.ptr(), GL_STREAM_DRAW, "Particles draw order");
-	} else {
-		glBindBuffer(GL_ARRAY_BUFFER, particles->sort_index_buffer);
-		glBufferSubData(GL_ARRAY_BUFFER, 0, amount * sizeof(uint32_t), order.ptr());
-	}
-	glBindBuffer(GL_ARRAY_BUFFER, 0);
-	particles->sorted_version = particles->sort_positions_version;
-	particles->sorted_axis = p_axis;
-}
 #else
 void ParticlesStorage::_particles_copy_history(Particles *particles) {
+	// With trails the order is one of particles, not of instance records: what is kept is the process records of the
+	// middle segment, which are in particle order.
+	const bool trails = particles->trail_size > 1;
+	const GLsizeiptr size = trails ? GLsizeiptr(particles->process_buffer_stride_cache) * particles->amount : GLsizeiptr(particles->instance_buffer_size_cache);
 	if (particles->sort_buffer == 0) {
 		for (GLuint *buffer : { &particles->last_frame_buffer, &particles->sort_buffer }) {
 			glGenBuffers(1, buffer);
 			glBindBuffer(GL_ARRAY_BUFFER, *buffer);
-			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, *buffer, particles->instance_buffer_size_cache, nullptr, GL_DYNAMIC_READ, "Particles sort buffer");
+			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, *buffer, size, nullptr, GL_DYNAMIC_READ, "Particles sort buffer");
 		}
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 		particles->sort_buffer_filled = false;
@@ -1557,9 +1694,9 @@ void ParticlesStorage::_particles_copy_history(Particles *particles) {
 	}
 
 	SWAP(particles->last_frame_buffer, particles->sort_buffer);
-	glBindBuffer(GL_COPY_READ_BUFFER, particles->instance_buffer);
+	glBindBuffer(GL_COPY_READ_BUFFER, trails ? particles->back_process_buffer : particles->instance_buffer);
 	glBindBuffer(GL_COPY_WRITE_BUFFER, particles->last_frame_buffer);
-	glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0, particles->instance_buffer_size_cache);
+	glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, trails ? size * (particles->trail_size / 2) : 0, 0, size);
 	glBindBuffer(GL_COPY_READ_BUFFER, 0);
 	glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
 	particles->sort_buffer_filled = particles->last_frame_buffer_filled;
@@ -1571,6 +1708,23 @@ void ParticlesStorage::_particles_sort_history(Particles *particles, const Vecto
 		return;
 	}
 	glBindBuffer(GL_ARRAY_BUFFER, particles->sort_buffer);
+	if (particles->trail_size > 1) {
+		const uint32_t stride = particles->process_buffer_stride_cache / sizeof(float);
+		const float *records = static_cast<const float *>(glMapBufferRange(GL_ARRAY_BUFFER, 0, GLsizeiptr(particles->process_buffer_stride_cache) * particles->amount, GL_MAP_READ_BIT));
+		ERR_FAIL_NULL(records);
+		particles->sort_positions.resize(particles->amount * 3);
+		for (int i = 0; i < particles->amount; i++) {
+			// The origin is the last column of the transform's three rows, which start at the record's fourth vec4.
+			for (int axis = 0; axis < 3; axis++) {
+				particles->sort_positions[i * 3 + axis] = records[i * stride + 15 + axis * 4];
+			}
+		}
+		glUnmapBuffer(GL_ARRAY_BUFFER);
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
+		particles->sort_positions_version++;
+		_particles_sort_by_depth(particles, p_axis);
+		return;
+	}
 	ParticleInstanceData3D *particle_array = static_cast<ParticleInstanceData3D *>(glMapBufferRange(GL_ARRAY_BUFFER, 0, particles->amount * sizeof(ParticleInstanceData3D), GL_MAP_READ_BIT | GL_MAP_WRITE_BIT));
 	ERR_FAIL_NULL(particle_array);
 	SortArray<ParticleInstanceData3D, ParticlesViewSort> sorter;
@@ -1597,7 +1751,11 @@ void ParticlesStorage::_particles_update_instance_buffer(Particles *particles, c
 	particles->last_change = frame;
 
 	const bool sorted = particles->draw_order == RSE::PARTICLES_DRAW_ORDER_VIEW_DEPTH && particles->mode == RSE::PARTICLES_MODE_3D && particles->sorted_version != 0;
-	const bool fetch = sorted || particles->draw_order == RSE::PARTICLES_DRAW_ORDER_REVERSE_LIFETIME;
+	const uint32_t trail_size = particles->trail_size;
+	const bool fetch = trail_size > 1 || sorted || particles->draw_order == RSE::PARTICLES_DRAW_ORDER_REVERSE_LIFETIME;
+	if (trail_size > 1) {
+		specialization |= ParticlesCopyShaderGLES3::TRAILS;
+	}
 	if (fetch) {
 		specialization |= ParticlesCopyShaderGLES3::FETCH_SOURCE;
 		if (sorted) {
@@ -1654,9 +1812,47 @@ void ParticlesStorage::_particles_update_instance_buffer(Particles *particles, c
 		glBindVertexArray(particles->back_vertex_array);
 	}
 	glBindBufferRange(GL_TRANSFORM_FEEDBACK_BUFFER, 0, particles->instance_buffer, 0, particles->instance_buffer_size_cache);
-	glBeginTransformFeedback(GL_POINTS);
 
-	if (particles->draw_order == RSE::PARTICLES_DRAW_ORDER_LIFETIME) {
+	if (trail_size > 1) {
+		if (particles->trail_bind_pose_buffer == 0) {
+			glGenBuffers(1, &particles->trail_bind_pose_buffer);
+			glBindBuffer(GL_UNIFORM_BUFFER, particles->trail_bind_pose_buffer);
+			// The whole block, which WebGL wants backed even where the shader reads nothing.
+			GLES3::Utilities::get_singleton()->buffer_allocate_data(GL_UNIFORM_BUFFER, particles->trail_bind_pose_buffer, MAX_TRAIL_BIND_POSES * 16 * sizeof(float), nullptr, GL_DYNAMIC_DRAW, "Particles trail bind poses");
+			particles->trail_bind_poses_dirty = true;
+		}
+		glBindBufferBase(GL_UNIFORM_BUFFER, TRAIL_BIND_POSES_UNIFORM_LOCATION, particles->trail_bind_pose_buffer);
+		if (particles->trail_bind_poses_dirty) {
+			LocalVector<float> poses;
+			poses.resize(trail_size * 16);
+			for (uint32_t i = 0; i < trail_size; i++) {
+				GLES3::MaterialStorage::store_transform(particles->trail_bind_poses[i], &poses[i * 16]);
+			}
+			glBufferSubData(GL_UNIFORM_BUFFER, 0, poses.size() * sizeof(float), poses.ptr());
+			particles->trail_bind_poses_dirty = false;
+		}
+
+		ParticlesCopyShaderGLES3 &shader = particles_shader.copy_shader;
+		uint32_t order = 0;
+		if (particles->draw_order == RSE::PARTICLES_DRAW_ORDER_REVERSE_LIFETIME) {
+			order = 1;
+		} else if (particles->draw_order == RSE::PARTICLES_DRAW_ORDER_LIFETIME) {
+			order = 2;
+		}
+		shader.version_set_uniform(ParticlesCopyShaderGLES3::TRAIL_ORDER, order, particles_shader.copy_shader_version, variant, specialization);
+
+		// The segments' ages do not fall exactly on the history's steps: each is moved back by what is left over.
+		const int fps = particles->fixed_fps > 0 ? particles->fixed_fps : TRAIL_FPS;
+		const uint32_t history_size = particles->frame_history.size();
+		glBeginTransformFeedback(GL_POINTS);
+		for (uint32_t segment = 0; segment < trail_size; segment++) {
+			const float steps = float(segment) / float(trail_size) * float(history_size);
+			shader.version_set_uniform(ParticlesCopyShaderGLES3::TRAIL_SEGMENT, segment, particles_shader.copy_shader_version, variant, specialization);
+			shader.version_set_uniform(ParticlesCopyShaderGLES3::TRAIL_LAG, (steps - Math::floor(steps)) / float(fps), particles_shader.copy_shader_version, variant, specialization);
+			glDrawArrays(GL_POINTS, 0, particles->amount);
+		}
+	} else if (particles->draw_order == RSE::PARTICLES_DRAW_ORDER_LIFETIME) {
+		glBeginTransformFeedback(GL_POINTS);
 		uint32_t lifetime_split = (MIN(int(particles->amount * particles->phase), particles->amount - 1) + 1) % particles->amount;
 		uint32_t stride = particles->process_buffer_stride_cache;
 
@@ -1698,6 +1894,7 @@ void ParticlesStorage::_particles_update_instance_buffer(Particles *particles, c
 			glDrawArrays(GL_POINTS, 0, lifetime_split);
 		}
 	} else {
+		glBeginTransformFeedback(GL_POINTS);
 		glDrawArrays(GL_POINTS, 0, particles->amount);
 	}
 
@@ -1707,6 +1904,13 @@ void ParticlesStorage::_particles_update_instance_buffer(Particles *particles, c
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	if (fetch) {
 		glBindTexture(GL_TEXTURE_2D, 0); // An integer texture: not left for another shader's sampler.
+	}
+	if (trail_size > 1) {
+		// The trail mesh's vertex shader blends between segments, so it fetches them from a texture.
+		const uint32_t stride = particles->instance_buffer_stride_cache / (sizeof(float) * 4);
+		particles->trail_data_per_row = MIN(256u, uint32_t(GLES3::Config::get_singleton()->max_texture_size) / stride);
+		_particles_copy_records(particles->instance_buffer, stride, particles->amount * trail_size, particles->trail_data_texture, "Particles trail instances");
+		glBindTexture(GL_TEXTURE_2D, 0);
 	}
 }
 
@@ -1780,6 +1984,8 @@ void ParticlesStorage::update_particles() {
 		int fixed_fps = 0;
 		if (particles->fixed_fps > 0) {
 			fixed_fps = particles->fixed_fps;
+		} else if (particles->trail_size > 1) {
+			fixed_fps = TRAIL_FPS; // As Forward+: a trail's history is counted in steps.
 		}
 
 		// Request process and pre-process block

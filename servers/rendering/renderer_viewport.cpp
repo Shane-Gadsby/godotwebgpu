@@ -42,6 +42,7 @@
 #include "servers/rendering/renderer_scene_occlusion_cull.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_method.h"
+#include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_globals.h"
 #ifdef RD_ENABLED
 #include "servers/rendering/renderer_rd/effects/fsr3_frame_generation.h"
@@ -806,6 +807,47 @@ void RendererViewport::_draw_3d(Viewport *p_viewport) {
 #endif // _3D_DISABLED
 }
 
+// What rendering/gl_compatibility/direct_to_screen asks of a viewport before it may be drawn straight into its window. The
+// render target and the canvas renderer add their own conditions.
+bool RendererViewport::_viewport_can_draw_to_screen(Viewport *p_viewport, bool p_swap_buffers) const {
+	if (!GLOBAL_GET_CACHED(bool, "rendering/gl_compatibility/direct_to_screen")) {
+		return false;
+	}
+	const DisplayServerEnums::WindowID screen = p_viewport->viewport_to_screen;
+	if (screen == DisplayServerEnums::INVALID_WINDOW_ID || !p_swap_buffers || Engine::get_singleton()->is_editor_hint() || !Engine::get_singleton()->get_write_movie_path().is_empty()) {
+		return false;
+	}
+	// The window keeps nothing from one frame to the next.
+	if (p_viewport->clear_mode != RSE::VIEWPORT_CLEAR_ALWAYS || p_viewport->update_mode == RSE::VIEWPORT_UPDATE_ONCE) {
+		return false;
+	}
+	// Scaled or moved inside the window.
+	if (p_viewport->viewport_to_screen_rect != Rect2() && p_viewport->viewport_to_screen_rect != Rect2(Point2(), p_viewport->size)) {
+		return false;
+	}
+	// 3D is drawn in buffers of its own and copied anyway, and a canvas background draws 2D as a part of 3D.
+	if (!p_viewport->disable_3d && RSG::scene->is_camera(p_viewport->camera)) {
+		return false;
+	}
+	if (RSG::scene->is_scenario(p_viewport->scenario)) {
+		const RID environment = RSG::scene->scenario_get_environment(p_viewport->scenario);
+		if (RSG::scene->is_environment(environment) && RSG::scene->environment_get_background(environment) == RSE::ENV_BG_CANVAS) {
+			return false;
+		}
+	}
+	// Somebody is waiting to read the frame (`await RenderingServer.frame_post_draw`, a screenshot).
+	if (RenderingServer::get_singleton()->has_connections(SNAME("frame_post_draw"))) {
+		return false;
+	}
+	// Another viewport in the same window is copied over it.
+	for (const Viewport *other : active_viewports) {
+		if (other != p_viewport && other->viewport_to_screen == screen) {
+			return false;
+		}
+	}
+	return true;
+}
+
 void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 	RSG::rasterizer->set_draws_repeat(p_viewport->clear_mode == RSE::VIEWPORT_CLEAR_ALWAYS && p_viewport->update_mode != RSE::VIEWPORT_UPDATE_ONCE);
 	struct DrawsRepeatEnd {
@@ -1554,6 +1596,10 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 			RendererRD::FSR3FrameGeneration::set_requested(vp->render_target, vp->viewport_to_screen, fsr3_frame_generation);
 #endif
 
+			if (RSG::rasterizer->is_opengl() && !vp->viewport_render_direct_to_screen) {
+				RSG::texture_storage->render_target_set_screen_if_possible(vp->render_target, _viewport_can_draw_to_screen(vp, p_swap_buffers));
+			}
+
 			// render standard mono camera
 			_draw_viewport(vp);
 
@@ -1570,7 +1616,10 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 			}
 #endif
 
-			if (vp->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID && (!vp->viewport_render_direct_to_screen || !RSG::rasterizer->is_low_end())) {
+			// Asked after drawing: an item which needed the target's texture ends the automatic kind during the frame.
+			const bool drawn_to_screen = RSG::rasterizer->is_low_end() && (vp->viewport_render_direct_to_screen || (RSG::rasterizer->is_opengl() && RSG::texture_storage->render_target_get_direct_to_screen(vp->render_target)));
+
+			if (vp->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID && !drawn_to_screen) {
 				//copy to screen if set as such
 				RenderingServerTypes::BlitToScreen blit;
 				blit.render_target = vp->render_target;

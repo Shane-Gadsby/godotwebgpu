@@ -211,11 +211,11 @@ layout(location = 8) in vec4 custom2_attrib;
 layout(location = 9) in vec4 custom3_attrib;
 #endif
 
-#if defined(BONES_USED)
+#if defined(BONES_USED) || (defined(USE_INSTANCING) && defined(USE_PARTICLE_TRAILS))
 layout(location = 10) in uvec4 bone_attrib;
 #endif
 
-#if defined(WEIGHTS_USED)
+#if defined(WEIGHTS_USED) || (defined(USE_INSTANCING) && defined(USE_PARTICLE_TRAILS))
 layout(location = 11) in vec4 weight_attrib;
 #endif
 
@@ -1001,7 +1001,58 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 #endif // RENDER_MOTION_VECTORS
 }
 
+#if defined(USE_INSTANCING) && defined(USE_PARTICLE_TRAILS)
+// GPU particle trails: the mesh's vertices are blended between the particle's segments, which its bone weights name. The
+// instances of all the particles are in this texture, every head first, then each further segment's. The amount is of
+// particles, 0 when what is drawn has no trails.
+uniform highp usampler2D particle_trail_data; // texunit:-14
+uniform highp uint particle_trail_amount;
+uniform highp uint particle_trail_per_row;
+
+uvec4 particle_trail_texel(uint p_segment, int p_column) {
+	uint record = p_segment * particle_trail_amount + uint(gl_InstanceID);
+	ivec2 at = ivec2(int(record % particle_trail_per_row) * 4 + p_column, int(record / particle_trail_per_row));
+	return texelFetch(particle_trail_data, at, 0);
+}
+
+// Replaces the instance's own transform and color with the blend of its segments', as Forward+.
+void particle_trail_instance(inout highp vec4 r_xform0, inout highp vec4 r_xform1, inout highp vec4 r_xform2, inout highp uvec4 r_color_custom) {
+	if (particle_trail_amount == 0u) {
+		return;
+	}
+	highp vec4 xform0 = vec4(0.0);
+	highp vec4 xform1 = vec4(0.0);
+	highp vec4 xform2 = vec4(0.0);
+	vec4 color = vec4(0.0);
+	for (int i = 0; i < 4; i++) {
+		float weight = weight_attrib[i];
+		if (i > 0 && weight <= 0.001) {
+			continue;
+		}
+		uint segment = bone_attrib[i];
+		xform0 += uintBitsToFloat(particle_trail_texel(segment, 0)) * weight;
+		xform1 += uintBitsToFloat(particle_trail_texel(segment, 1)) * weight;
+		xform2 += uintBitsToFloat(particle_trail_texel(segment, 2)) * weight;
+		uvec4 color_texel = particle_trail_texel(segment, 3);
+		color += vec4(unpackHalf2x16(color_texel.x), unpackHalf2x16(color_texel.y)) * weight;
+	}
+	r_xform0 = xform0;
+	r_xform1 = xform1;
+	r_xform2 = xform2;
+	// The custom data is the head's.
+	uvec4 head = particle_trail_texel(0u, 3);
+	r_color_custom = uvec4(packHalf2x16(color.rg), packHalf2x16(color.ba), head.z, head.w);
+}
+#endif // USE_INSTANCING && USE_PARTICLE_TRAILS
+
 void main() {
+#if defined(USE_INSTANCING) && defined(USE_PARTICLE_TRAILS)
+	highp vec4 drawn_xform0 = instance_xform0;
+	highp vec4 drawn_xform1 = instance_xform1;
+	highp vec4 drawn_xform2 = instance_xform2;
+	highp uvec4 drawn_color_custom_data = instance_color_custom_data;
+	particle_trail_instance(drawn_xform0, drawn_xform1, drawn_xform2, drawn_color_custom_data);
+#endif
 #if defined(RENDER_MOTION_VECTORS)
 
 #ifdef USE_INSTANCING
@@ -1021,6 +1072,10 @@ void main() {
 		input_instance_xform2 = prev_instance_xform2;
 		input_instance_color_custom_data = prev_instance_color_custom_data;
 	}
+#ifdef USE_PARTICLE_TRAILS
+	// No history of the segments is kept: a trail has no motion of its own.
+	particle_trail_instance(input_instance_xform0, input_instance_xform1, input_instance_xform2, input_instance_color_custom_data);
+#endif
 #endif
 
 	vertex_shader(prev_vertex_attrib,
@@ -1073,7 +1128,10 @@ void main() {
 #endif
 			model_flags,
 			scene_data_block.data,
-#ifdef USE_INSTANCING
+#if defined(USE_INSTANCING) && defined(USE_PARTICLE_TRAILS)
+			drawn_xform0, drawn_xform1, drawn_xform2,
+			drawn_color_custom_data,
+#elif defined(USE_INSTANCING)
 			instance_xform0, instance_xform1, instance_xform2,
 			instance_color_custom_data,
 #endif

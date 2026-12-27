@@ -19,6 +19,7 @@ USE_TILED_LIGHTS = false
 USE_LINEAR_COLORS = false
 USE_GI = false
 USE_GI_CAPTURE = false
+USE_PARTICLE_TRAILS = false
 
 #[vertex]
 
@@ -32,6 +33,23 @@ layout(location = 4) in vec2 uv_attrib;
 layout(location = 1) in highp vec4 instance_xform0;
 layout(location = 2) in highp vec4 instance_xform1;
 layout(location = 5) in highp uvec4 instance_color_custom_data; // Color packed into xy, custom_data packed into zw for compatibility with 3D
+
+#ifdef USE_PARTICLE_TRAILS
+// GPU particle trails: the mesh's vertices are blended between the particle's segments, which its bone weights name. The
+// instances of all the particles are in this texture, every head first, then each further segment's. Trails are drawn with
+// the draw data in uniforms, which leaves the bones their locations.
+layout(location = 10) in uvec4 bone_attrib;
+layout(location = 11) in vec4 weight_attrib;
+uniform highp usampler2D particle_trail_data; // texunit:-14
+uniform highp uint particle_trail_amount;
+uniform highp uint particle_trail_per_row;
+
+uvec4 particle_trail_texel(uint p_segment, int p_column) {
+	uint record = p_segment * particle_trail_amount + uint(gl_InstanceID);
+	ivec2 at = ivec2(int(record % particle_trail_per_row) * 3 + p_column, int(record / particle_trail_per_row));
+	return texelFetch(particle_trail_data, at, 0);
+}
+#endif // USE_PARTICLE_TRAILS
 
 #endif // USE_INSTANCING
 
@@ -55,7 +73,11 @@ layout(location = 7) in highp vec4 custom1_attrib;
 // own leaves the attribute disabled, at 0.
 uniform highp vec4 polygon_data_f[96];
 uniform highp uvec4 polygon_data_u[64];
+#ifdef USE_INSTANCING
+#define polygon_index 0.0 // Trails: there is one, and location 1 is the instances'.
+#else
 layout(location = 1) in highp float polygon_index;
+#endif
 
 #define attrib_A polygon_data_f[int(polygon_index) * 3]
 #define attrib_B polygon_data_f[int(polygon_index) * 3 + 1]
@@ -249,15 +271,41 @@ void main() {
 	vec2 uv = uv_attrib;
 
 #ifdef USE_INSTANCING
+	highp vec4 drawn_xform0 = instance_xform0;
+	highp vec4 drawn_xform1 = instance_xform1;
+	highp uvec4 drawn_color_custom_data = instance_color_custom_data;
+#ifdef USE_PARTICLE_TRAILS
+	if (particle_trail_amount > 0u) {
+		highp vec4 xform0 = vec4(0.0);
+		highp vec4 xform1 = vec4(0.0);
+		vec4 blended = vec4(0.0);
+		for (int i = 0; i < 4; i++) {
+			float weight = weight_attrib[i];
+			if (i > 0 && weight <= 0.001) {
+				continue;
+			}
+			uint segment = bone_attrib[i];
+			xform0 += uintBitsToFloat(particle_trail_texel(segment, 0)) * weight;
+			xform1 += uintBitsToFloat(particle_trail_texel(segment, 1)) * weight;
+			uvec4 color_texel = particle_trail_texel(segment, 2);
+			blended += vec4(unpackHalf2x16(color_texel.x), unpackHalf2x16(color_texel.y)) * weight;
+		}
+		drawn_xform0 = xform0;
+		drawn_xform1 = xform1;
+		// The custom data is the head's.
+		uvec4 head = particle_trail_texel(0u, 2);
+		drawn_color_custom_data = uvec4(packHalf2x16(blended.rg), packHalf2x16(blended.ba), head.z, head.w);
+	}
+#endif // USE_PARTICLE_TRAILS
 	if (bool(batch_flags & BATCH_FLAGS_INSTANCING_HAS_COLORS)) {
 		vec4 instance_color;
-		instance_color.xy = unpackHalf2x16(uint(instance_color_custom_data.x));
-		instance_color.zw = unpackHalf2x16(uint(instance_color_custom_data.y));
+		instance_color.xy = unpackHalf2x16(uint(drawn_color_custom_data.x));
+		instance_color.zw = unpackHalf2x16(uint(drawn_color_custom_data.y));
 		color *= instance_color;
 	}
 	if (bool(batch_flags & BATCH_FLAGS_INSTANCING_HAS_CUSTOM_DATA)) {
-		instance_custom.xy = unpackHalf2x16(instance_color_custom_data.z);
-		instance_custom.zw = unpackHalf2x16(instance_color_custom_data.w);
+		instance_custom.xy = unpackHalf2x16(drawn_color_custom_data.z);
+		instance_custom.zw = unpackHalf2x16(drawn_color_custom_data.w);
 	}
 #endif // !USE_INSTANCING
 
@@ -306,7 +354,7 @@ void main() {
 	mat4 model_matrix = mat4(vec4(read_draw_data_world_x, 0.0, 0.0), vec4(read_draw_data_world_y, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(read_draw_data_world_ofs, 0.0, 1.0));
 
 #ifdef USE_INSTANCING
-	model_matrix = model_matrix * transpose(mat4(instance_xform0, instance_xform1, vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0)));
+	model_matrix = model_matrix * transpose(mat4(drawn_xform0, drawn_xform1, vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0)));
 #endif // USE_INSTANCING
 
 	vec2 color_texture_pixel_size = read_draw_data_color_texture_pixel_size;
