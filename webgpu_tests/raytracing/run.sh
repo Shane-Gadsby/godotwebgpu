@@ -7,6 +7,8 @@
 #                                                     (rt_pass_ms: the ray traced passes alone; compare arms within a round)
 #
 # Checks, each against a control run in the same process (so each can fail):
+#   visrange   A box over the floor: hidden by its visibility range or a visibility parent it casts no ray traced shadow,
+#              and it does again when the parent is out of range.
 #   noenv      Ray traced shadows in a world with no WorldEnvironment: the shadow is there and no error is printed.
 #   particles  GPUParticles3D.raytracing_enabled: the floor under the cloud is darker with the particles in the ray
 #              traced scene than without (ray traced shadows replace the shadow map, which does have them).
@@ -85,6 +87,33 @@ run() { # log name, then the arguments after --
 metric() { grep -E "^METRIC $1 $2 " "$OUT/$1.log" | awk '{print $4}'; }
 # gimetric <metrics file> <arm> <still|motion|flicker|edge>
 gimetric() { grep -E "^GIMETRIC arm=$2 " "$1" | tr ' ' '\n' | grep "^$3=" | cut -d= -f2; }
+
+# A box over the floor under a sun: hidden by a visibility range or a visibility parent, it must cast no ray traced shadow.
+run visrange --case visrange --mode shots
+open=$(metric visrange open)
+shown=$(metric visrange shown)
+echo "visrange: floor luminance with no box $open, with the box $shown"
+if [ -n "$open" ] && awk -v s="$shown" -v o="$open" 'BEGIN { exit !(s < o * 0.6) }'; then
+	for arm in near far parent nested; do
+		v=$(metric visrange $arm)
+		if [ -n "$v" ] && awk -v a="$v" -v o="$open" 'BEGIN { exit !(a > o * 0.9) }'; then
+			echo "PASS a box hidden by '$arm' casts no ray traced shadow ($v)"
+		else
+			echo "FAIL visrange: a box hidden by '$arm' still shades the floor: $v, no box $open"
+			fail=1
+		fi
+	done
+	v=$(metric visrange parentgone)
+	if [ -n "$v" ] && awk -v a="$v" -v o="$open" 'BEGIN { exit !(a < o * 0.6) }'; then
+		echo "PASS a box whose visibility parent is out of range shades the floor again ($v)"
+	else
+		echo "FAIL visrange: parentgone $v not shaded, no box $open"
+		fail=1
+	fi
+else
+	echo "FAIL visrange: the box does not shade the floor"
+	fail=1
+fi
 
 # Ray traced shadows in a world with no WorldEnvironment: the shadow is there, and nothing is printed every frame.
 run noenv --case noenv --mode shots
