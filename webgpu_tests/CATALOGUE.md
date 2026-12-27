@@ -430,7 +430,8 @@ tests/editor_class_cache/run.sh
 # dropped count; natively on Forward+, Mobile and Compatibility under Xvfb (~1 min; MUTATE=1 proves each check can fail; RECORD=1 re-records), then
 # as a web export in real-GPU Chrome against the Forward+ references (~2 min). bench/ is the cost bench (run it on the media server, TASKS.md 2.93):
 webgpu_tests/lighting_2d/run_native.sh bin/godot.linuxbsd.editor.x86_64 && webgpu_tests/lighting_2d/run_web.sh
-# (run_native.sh also runs lighting_2d/particles, GPUParticles2D against the SDF, on every renderer; task 1036.)
+# (run_native.sh also renders the ambient occlusion runs on llvmpipe, compatibility_software, which filters in 8 bits as a weak GPU may, and runs
+# lighting_2d/particles, GPUParticles2D against the SDF, on every renderer; the full Compatibility pass refuses a software rasteriser; task 1036.)
 # (These also cover LightingEnvironment2D: SDF ambient occlusion against its formula, volumetric beams and their shadows, one
 # environment per viewport; MUTATE=1 has 15 kinds. Its cost benches for the media server are bench/run_media_env.sh and
 # bench/run_media_web.sh; TASKS.md 2.93 phase 6.)

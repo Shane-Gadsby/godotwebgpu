@@ -11,7 +11,10 @@
 #                                     you mean to keep, and read them first)
 #
 # Compatibility's references are the NVIDIA driver's (under Xvfb GLX is llvmpipe, which rounds otherwise), so with an NVIDIA
-# card the Compatibility pass asks for it by the two offload variables.
+# card the Compatibility pass asks for it by the two offload variables, and it refuses a software rasteriser: llvmpipe's
+# blending rounds by up to 4 levels, and two contact shadow runs place a step of the shadow map's aliasing a row apart (task
+# 1036). The ambient occlusion runs do match on llvmpipe, and are also rendered on it (compatibility_software): it filters in
+# 8 bits, as a weak GPU may, which put rings in them while the packed SDF was filtered by the sampler (task 1036).
 #
 # Opens windows: run it under xvfb-run -a -s "-screen 0 1280x720x24" (it does that itself without a DISPLAY), never on the
 # user's desktop. Exit 0 when every check passes.
@@ -31,25 +34,50 @@ rm -rf "$OUT/project" "$OUT/particles" && cp -r "$HERE/project" "$OUT/project" &
 "$EDITOR" --headless --path "$OUT/project" --import >/dev/null 2>&1 || true
 "$EDITOR" --headless --path "$OUT/particles" --import >/dev/null 2>&1 || true
 status=0
-for renderer in ${RENDERERS:-forward_plus mobile compatibility}; do
+renderers="${RENDERERS:-forward_plus mobile compatibility}"
+# Only with the whole fixture: ONLY narrows what is rendered already, and RECORD writes the references.
+if [[ " $renderers " == *" compatibility "* && -z "${ONLY:-}${RECORD:-}" ]]; then
+	renderers="$renderers compatibility_software"
+fi
+SOFTWARE_RUNS=env_base,lit,ao_on,ao_lit,ao_zoom,ao_two,ao_two_removed,ao_subviewport,ao_hud,tiled_ao
+for renderer in $renderers; do
 	driver=vulkan
 	method=$renderer
 	if [[ "$renderer" == compatibility ]]; then
 		driver=opengl3
 		method=gl_compatibility
 	fi
+	only="${ONLY:-}"
+	refs="$HERE/refs/$renderer"
 	gl_env=()
 	if [[ "$renderer" == compatibility ]] && nvidia-smi -L >/dev/null 2>&1; then
 		gl_env=(env __GLX_VENDOR_LIBRARY_NAME=nvidia __NV_PRIME_RENDER_OFFLOAD=1)
+	fi
+	if [[ "$renderer" == compatibility_software ]]; then
+		driver=opengl3
+		method=gl_compatibility
+		only=$SOFTWARE_RUNS
+		refs="$HERE/refs/compatibility"
+		gl_env=(env __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1)
 	fi
 	echo "== $renderer"
 	dir="$OUT/$renderer"
 	rm -rf "$dir"
 	"${gl_env[@]}" "$EDITOR" --path "$OUT/project" --rendering-driver "$driver" --rendering-method "$method" --resolution 640x360 --audio-driver Dummy \
-		-- --out "$dir" ${ONLY:+--only "$ONLY"} >"$OUT/$renderer.log" 2>&1
+		-- --out "$dir" ${only:+--only "$only"} >"$OUT/$renderer.log" 2>&1
 	if [[ ! -f "$dir/stats.json" ]]; then
 		echo "FAIL $renderer: the fixture wrote no stats.json (see $OUT/$renderer.log)"
 		status=1
+		continue
+	fi
+	software=$(grep -c -i -m1 "Using Device:.*\(llvmpipe\|softpipe\|swrast\)" "$OUT/$renderer.log" || true)
+	if [[ "$renderer" == compatibility && "$software" != 0 ]]; then
+		echo "FAIL $renderer: OpenGL ran on a software rasteriser, whose renders the references cannot be compared with (task 1036). Run it on a GPU: with NVIDIA, __GLX_VENDOR_LIBRARY_NAME=nvidia __NV_PRIME_RENDER_OFFLOAD=1 (this script sets them when nvidia-smi works)"
+		status=1
+		continue
+	fi
+	if [[ "$renderer" == compatibility_software && "$software" == 0 ]]; then
+		echo "SKIP $renderer: no software OpenGL here (see $OUT/$renderer.log)"
 		continue
 	fi
 	if [[ -n "${RECORD:-}" ]]; then
@@ -60,7 +88,7 @@ for renderer in ${RENDERERS:-forward_plus mobile compatibility}; do
 	fi
 	parity=()
 	[[ "$renderer" == compatibility ]] && parity=(--parity "$HERE/refs/forward_plus")
-	python3 -I "$HERE/check.py" "$dir" --refs "$HERE/refs/$renderer" "${parity[@]}" ${ONLY:+--only "$ONLY"} || status=1
+	python3 -I "$HERE/check.py" "$dir" --refs "$refs" "${parity[@]}" ${only:+--only "$only"} || status=1
 	# GPUParticles2D against the 2D SDF (task 1036), in its own project: it asserts for itself, without references.
 	if [[ -z "${ONLY:-}" ]]; then
 		if ! "${gl_env[@]}" timeout 120 "$EDITOR" --path "$OUT/particles" --rendering-driver "$driver" --rendering-method "$method" --resolution 640x360 --audio-driver Dummy --fixed-fps 60 \
@@ -72,14 +100,14 @@ for renderer in ${RENDERERS:-forward_plus mobile compatibility}; do
 	fi
 	# The warning for lights dropped past the per-item limit is printed once, however many frames drop some.
 	warned=$(grep -c "2D lighting: a canvas item" "$OUT/$renderer.log" || true)
-	if [[ -z "${ONLY:-}" ]]; then
+	if [[ -z "$only" ]]; then
 		if [[ "$warned" == 1 ]]; then echo "PASS dropped-light warning: printed once"; else echo "FAIL dropped-light warning: printed $warned times (want 1)"; status=1; fi
 	fi
-	if [[ -z "${ONLY:-}" ]]; then
+	if [[ -z "$only" ]]; then
 		tile_warned=$(grep -c "2D lighting: a screen tile" "$OUT/$renderer.log" || true)
 		if [[ "$tile_warned" == 1 ]]; then echo "PASS tile-overflow warning: printed once"; else echo "FAIL tile-overflow warning: printed $tile_warned times (want 1)"; status=1; fi
 	fi
-	if [[ -n "${MUTATE:-}" && -z "${ONLY:-}" ]]; then
+	if [[ -n "${MUTATE:-}" && -z "$only" ]]; then
 		for kind in ref order cap directional lighten stats single_mix ao punch nearest subviewport beam shadow dust beam_shape beam_off beam_energy beam_energy_leak contact_width contact_fixed contact_leak contact_post contact_noise contact_steps contact_seam contact_directional emission_energy emission_texel emission_shader emission_tex emission_alpha emission_leak emission_lit tiled_scene tiled_mask tiled_z tiled_stats tiled_off tiled_drop tiled_nodrop tiled_cap; do
 			python3 -I "$HERE/check.py" "$dir" --refs "$HERE/refs/$renderer" --mutate "$kind" | tail -1 || status=1
 		done
