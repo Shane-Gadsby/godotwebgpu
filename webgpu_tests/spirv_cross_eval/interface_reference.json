@@ -1,4 +1,4 @@
-{"source": "refreshed for 2D GI phase 9: canvas gi_texture at set 0 binding 10 (board task 545)",
+{"source": "camera_finish default frag samples pass_h: separable camera sharpening and noise reduction (board task 958)",
  "modules": {
   "servers_rendering_renderer_rd_shaders_blit.glsl_default_frag.wgsl": {"bindings": [[0, 0, "sampler"], [0, 1, "texture_2d"], [3, 120, "<storage,read>"]], "overrides": []},
   "servers_rendering_renderer_rd_shaders_blit.glsl_default_vert.wgsl": {"bindings": [[3, 120, "<storage,read>"]], "overrides": []},
@@ -50,7 +50,7 @@
   "servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_gen_blur_vert.wgsl": {"bindings": [], "overrides": []},
   "servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_hex_frag.wgsl": {"bindings": [[0, 0, "sampler"], [0, 1, "texture_2d"], [1, 0, "sampler"], [1, 1, "texture_2d"], [3, 120, "<storage,read>"]], "overrides": []},
   "servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_hex_vert.wgsl": {"bindings": [], "overrides": []},
-  "servers_rendering_renderer_rd_shaders_effects_camera_finish.glsl_default_frag.wgsl": {"bindings": [[0, 0, "sampler"], [0, 1, "texture_2d"], [0, 2, "<storage,read>"], [3, 120, "<storage,read>"]], "overrides": []},
+  "servers_rendering_renderer_rd_shaders_effects_camera_finish.glsl_default_frag.wgsl": {"bindings": [[0, 0, "sampler"], [0, 1, "texture_2d"], [0, 2, "<storage,read>"], [0, 4, "sampler"], [0, 5, "texture_2d"], [3, 120, "<storage,read>"]], "overrides": []},
   "servers_rendering_renderer_rd_shaders_effects_camera_finish.glsl_default_vert.wgsl": {"bindings": [], "overrides": []},
   "servers_rendering_renderer_rd_shaders_effects_camera_histogram.glsl_count_comp.wgsl": {"bindings": [[0, 0, "sampler"], [0, 1, "texture_2d"], [0, 2, "<storage,read_write>"], [3, 120, "<storage,read>"]], "overrides": []},
   "servers_rendering_renderer_rd_shaders_effects_camera_histogram.glsl_max_comp.wgsl": {"bindings": [[0, 2, "<storage,read_write>"]], "overrides": []},
