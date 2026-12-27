@@ -247,7 +247,7 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 	if (p_kind == "skin") {
 		code = MetaHumanShaders::SKIN;
 		if (!p_ctx.option("metahuman/materials/subsurface_scattering", true)) {
-			code = code.replace(MetaHumanShaders::SKIN_SSS_LINE, "");
+			code = code.replace(MetaHumanShaders::SKIN_SSS_LINES, "");
 		}
 	} else if (p_kind == "eye") {
 		code = MetaHumanShaders::EYE;

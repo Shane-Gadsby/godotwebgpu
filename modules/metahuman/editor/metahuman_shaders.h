@@ -62,6 +62,11 @@ uniform float specular_lobe_mix : hint_range(0.0, 1.0) = 0.5;
 // How far skin spreads light, in metres (sss_world_radius): the same millimetres at every distance. The
 // Scatter map (0.6 to 0.7 on a face) says how much of it each part of the skin gets.
 uniform float subsurface_radius : hint_range(0.0, 0.05, 0.0001) = 0.016;
+// Transmission: how red light through thin skin is, how much of it, and the depth (m) it fades over (a 4 mm
+// ear glows, a 3 cm nose hardly does). The amount is near that of Unreal's MetaHuman profile.
+uniform vec3 transmittance_color : source_color = vec3(1.0, 0.22, 0.12);
+uniform float transmittance_amount : hint_range(0.0, 1.0) = 0.6;
+uniform float transmittance_depth : hint_range(0.001, 0.2, 0.001) = 0.05;
 
 void fragment() {
 	vec4 srmf = texture(srmf_map, UV);
@@ -80,13 +85,23 @@ void fragment() {
 	SPECULAR = clamp(sqrt(0.5 * srmf.r) * specular_scale, 0.0, 1.0);
 	SPECULAR_LOBES = vec3(specular_lobe_roughness, specular_lobe_mix);
 	METALLIC = 0.0;
-	SSS_STRENGTH = texture(scatter_map, UV).r * subsurface_radius;
+	float scatter = texture(scatter_map, UV).r;
+	SSS_STRENGTH = scatter * subsurface_radius;
+	// Light through thin parts (ears, nostrils, fingers) from shadowed lights behind them.
+	SSS_TRANSMITTANCE_COLOR = vec4(transmittance_color, transmittance_amount * scatter);
+	SSS_TRANSMITTANCE_DEPTH = transmittance_depth;
 }
 )";
 
-// Writing SSS_STRENGTH at all turns on Forward+'s screen-space scattering pass for the material,
-// so the importer drops this line when subsurface scattering is off.
-inline constexpr const char *SKIN_SSS_LINE = "\tSSS_STRENGTH = texture(scatter_map, UV).r * subsurface_radius;\n";
+// Writing SSS_STRENGTH at all turns on Forward+'s screen-space scattering pass for the material, and
+// writing the transmittance costs a shadow map read a light, so the importer drops these lines when
+// subsurface scattering is off.
+inline constexpr const char *SKIN_SSS_LINES =
+		"	float scatter = texture(scatter_map, UV).r;\n"
+		"	SSS_STRENGTH = scatter * subsurface_radius;\n"
+		"	// Light through thin parts (ears, nostrils, fingers) from shadowed lights behind them.\n"
+		"	SSS_TRANSMITTANCE_COLOR = vec4(transmittance_color, transmittance_amount * scatter);\n"
+		"	SSS_TRANSMITTANCE_DEPTH = transmittance_depth;\n";
 
 // Eyeball: sclera everywhere, the iris texture scaled into the disc around the front of the UV.
 inline constexpr const char *EYE = R"(shader_type spatial;

@@ -44,6 +44,7 @@ func check_skin_materials(p_skel: Node) -> void:
 		check(render_modes(mat).has("sss_world_radius"), "%s: the radius is in metres at any distance" % mat.resource_name)
 		check(mat.shader.code.contains("SPECULAR = clamp(sqrt(0.5 * srmf.r)"), "%s: the map's specular gives Unreal's reflectance" % mat.resource_name)
 		check(mat.shader.code.contains("SPECULAR_LOBES ="), "%s: two specular lobes" % mat.resource_name)
+		check(mat.shader.code.contains("SSS_TRANSMITTANCE_COLOR ="), "%s: light comes through thin parts" % mat.resource_name)
 		check(render_modes(mat).has("sss_mode_skin"), "%s: red scatters further than green and blue" % mat.resource_name)
 
 func _initialize() -> void:

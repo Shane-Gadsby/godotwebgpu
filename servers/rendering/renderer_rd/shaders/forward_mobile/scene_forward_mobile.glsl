@@ -1827,6 +1827,9 @@ void main() {
 #ifdef LIGHT_BACKLIGHT_USED
 								backlight,
 #endif
+#ifdef LIGHT_TRANSMITTANCE_USED
+								transmittance_color, transmittance_depth, transmittance_boost, transmittance_depth,
+#endif
 #ifdef LIGHT_RIM_USED
 								rim, rim_tint,
 #endif
@@ -2253,14 +2256,14 @@ void main() {
 #ifdef LIGHT_BACKLIGHT_USED
 					backlight,
 #endif
-/* not supported here
 #ifdef LIGHT_TRANSMITTANCE_USED
+					// No thickness from the shadow map for directional lights here: as deep as the material says, so
+					// next to nothing comes through.
 					transmittance_color,
 					transmittance_depth,
 					transmittance_boost,
-					transmittance_z,
+					transmittance_depth,
 #endif
-*/
 #ifdef LIGHT_RIM_USED
 					rim, rim_tint,
 #endif
@@ -2289,13 +2292,11 @@ void main() {
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
-/*
 #ifdef LIGHT_TRANSMITTANCE_USED
 				transmittance_color,
 				transmittance_depth,
 				transmittance_boost,
 #endif
-*/
 #ifdef LIGHT_RIM_USED
 				rim,
 				rim_tint,
@@ -2321,13 +2322,11 @@ void main() {
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
-/*
 #ifdef LIGHT_TRANSMITTANCE_USED
 				transmittance_color,
 				transmittance_depth,
 				transmittance_boost,
 #endif
-*/
 #ifdef LIGHT_RIM_USED
 				rim,
 				rim_tint,
@@ -2353,13 +2352,11 @@ void main() {
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
-/*
 #ifdef LIGHT_TRANSMITTANCE_USED
 				transmittance_color,
 				transmittance_depth,
 				transmittance_boost,
 #endif
-*/
 #ifdef LIGHT_RIM_USED
 				rim,
 				rim_tint,
