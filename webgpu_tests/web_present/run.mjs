@@ -81,7 +81,8 @@ const PICTURES = {
 	direct3d: PROBES.direct3d,
 	normalrect: PROBES.directrect,
 	directrect: PROBES.directrect,
-	// rendering/gl_compatibility/direct_to_screen (task 856): autoX against normalX, which is the same with it off.
+	// rendering/gl_compatibility/direct_to_screen (task 856), on by default in web exports: autoX is the default, against
+	// normalX (and "steady") which main.gd forces to the offscreen path.
 	autosteady: [[160, 120, RED], [480, 120, GREEN], [15, 15, BLUE]],
 	auto2d: PROBES.direct2d,
 	normalscreen: [],
