@@ -2,7 +2,8 @@ extends Node2D
 # A HUD over a world that always moves. The HUD stays still for a few frames, then one thing about it changes, and the frame
 # right after the change and a settled frame are saved. run.sh draws all of it twice, with and without canvas replay, and
 # the pictures have to be identical. Prints "STEP <name>" before each change.
-# Arguments after --: out=<folder>, only=<step name> (a step on its own, for bisecting).
+# Arguments after --: out=<folder>. In a web export (web.mjs) the pictures go to window.shots, and ?no_replay in the page's
+# address turns replay off, as GODOT_NO_CANVAS_REPLAY=1 does natively.
 
 const SETTLE := 5
 
@@ -244,7 +245,24 @@ func _steps() -> Array:
 
 func _save(p_name: String) -> void:
 	await RenderingServer.frame_post_draw
-	get_viewport().get_texture().get_image().save_png(out.path_join(p_name + ".png"))
+	var image := get_viewport().get_texture().get_image()
+	if OS.has_feature("web"):
+		_blank_clocked(image)
+		JavaScriptBridge.eval("window.shots.push(['%s', '%s'])" % [p_name, Marshalls.raw_to_base64(image.save_png_to_buffer())])
+	else:
+		image.save_png(out.path_join(p_name + ".png"))
+
+
+# What a browser run draws by the clock is not the same from one load of the page to the next (the engine draws a varying
+# number of frames while it starts): those two rects are painted over, and the first one's colour printed so that run.sh
+# can see that TIME still moved it in replayed frames.
+func _blank_clocked(p_image: Image) -> void:
+	if time_rect.material:
+		var rect := Rect2i(time_rect.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, time_rect.size))
+		print("TIME_PIXEL ", p_image.get_pixelv(rect.get_center()).r8)
+		p_image.fill_rect(rect, Color.BLACK)
+	if drawn.get_meta("state").sliced:
+		p_image.fill_rect(Rect2i(drawn.get_global_transform_with_canvas() * Rect2(90, 0, 20, 20)), Color.BLACK)
 
 
 func _process(_delta: float) -> void:
@@ -256,6 +274,12 @@ func _ready() -> void:
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("out="):
 			out = argument.substr(4)
+	if OS.has_feature("web"):
+		# Read at the first canvas drawn, which is after this.
+		OS.set_environment("GODOT_CANVAS_WORK_LOG", "1")
+		if str(JavaScriptBridge.eval("location.search")).contains("no_replay"):
+			OS.set_environment("GODOT_NO_CANVAS_REPLAY", "1")
+		JavaScriptBridge.eval("window.shots = []")
 	_build()
 	for i in 20:
 		await get_tree().process_frame
@@ -273,4 +297,5 @@ func _ready() -> void:
 	print("DONE")
 	RenderingServer.free_rid(raw_item)
 	RenderingServer.free_rid(raw_texture)
-	get_tree().quit()
+	if not OS.has_feature("web"):
+		get_tree().quit()

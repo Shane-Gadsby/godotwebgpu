@@ -3,6 +3,8 @@
 # display with and without that (GODOT_NO_CANVAS_REPLAY=1): every picture must be identical, the unchanged HUD must have been
 # replayed, and the frame after every change must have been recorded again.
 #   webgpu_tests/gl_canvas_replay/run.sh [editor binary] [work dir]
+# WEB_TEMPLATE=<WebGL 2 web template zip> draws both runs as a web export in headed system Chrome on the card instead
+# (web.mjs; PLAYWRIGHT_DIR as for the other harnesses; take `pb lock gpu` first).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 GODOT="${1:-$HERE/../../bin/godot.linuxbsd.editor.x86_64}"
@@ -18,8 +20,12 @@ run() { # <name> <env...>
 	env "$@" GODOT_CANVAS_WORK_LOG=1 xvfb-run -a -s "-screen 0 1280x720x24" timeout 300 "$GODOT" --path "$W/project" \
 		--rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 -- "out=$W/$name" >"$W/$name.log" 2>&1
 }
-run on
-run off GODOT_NO_CANVAS_REPLAY=1
+if [[ -n "${WEB_TEMPLATE:-}" ]]; then
+	xvfb-run -a -s "-screen 0 1280x720x24" node "$HERE/web.mjs" "$GODOT" "$WEB_TEMPLATE" "$W" || exit 1
+else
+	run on
+	run off GODOT_NO_CANVAS_REPLAY=1
+fi
 
 fail=0
 say() {
@@ -47,5 +53,13 @@ if [[ $(replayed off) -eq 0 && $(replayed on) -gt 100 ]]; then
 	say "PASS $(replayed on) canvas renders were replayed, none with GODOT_NO_CANVAS_REPLAY"
 else
 	say "FAIL replayed canvas renders: $(replayed on) with replay, $(replayed off) without"
+fi
+if [[ -n "${WEB_TEMPLATE:-}" ]]; then
+	times=$(grep "^TIME_PIXEL" "$W/on.log" | sort -u | wc -l)
+	if [[ $times -gt 3 ]]; then
+		say "PASS the TIME shader showed $times colours with replay on"
+	else
+		say "FAIL the TIME shader showed $times colours with replay on"
+	fi
 fi
 exit $fail
