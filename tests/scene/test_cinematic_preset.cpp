@@ -175,6 +175,7 @@ static void check_lighting_tier(bool p_ray_tracing) {
 
 	CHECK(environment->is_sdfgi_enabled());
 	CHECK(environment->get_sdfgi_min_cell_size() == doctest::Approx(0.1));
+	CHECK(environment->get_sdfgi_cascades() == 5);
 	CHECK(environment->is_sdfgi_using_occlusion());
 	CHECK(environment->is_sdfgi_reading_sky_light());
 	CHECK(environment->is_ssao_enabled());
@@ -226,6 +227,38 @@ TEST_CASE("[SceneTree][CinematicPreset] Each lighting tier set every listed prop
 	}
 	SUBCASE("With ray tracing") {
 		check_lighting_tier(true);
+	}
+}
+
+TEST_CASE("[CinematicPreset] SDFGI's smaller cells keep the environment's reach") {
+	struct Case {
+		float cell_size;
+		int cascades;
+		float wanted_cell_size;
+		int wanted_cascades;
+	};
+	const Case cases[] = {
+		{ 0.2, 4, 0.1, 5 }, // A new environment.
+		{ 0.4, 6, 0.1, 8 },
+		{ 1.0, 6, 0.25, 8 }, // Out of reach of 0.1 m cells: 4096 m with 8 cascades.
+		{ 0.2, 7, 0.1, 8 },
+		{ 0.05, 6, 0.1, 6 }, // Cascades are never taken away.
+	};
+	for (const Case &c : cases) {
+		CAPTURE(c.cell_size);
+		CAPTURE(c.cascades);
+		Ref<Environment> environment;
+		environment.instantiate();
+		environment->set_sdfgi_min_cell_size(c.cell_size);
+		environment->set_sdfgi_cascades(c.cascades);
+		const float reach = environment->get_sdfgi_max_distance();
+		// Twice: the second time changes nothing.
+		for (int i = 0; i < 2; i++) {
+			CinematicPreset::apply_lighting(nullptr, environment, nullptr, CinematicPreset::LIGHTING_TIER_RASTER);
+			CHECK(environment->get_sdfgi_min_cell_size() == doctest::Approx(c.wanted_cell_size));
+			CHECK(environment->get_sdfgi_cascades() == c.wanted_cascades);
+			CHECK(environment->get_sdfgi_max_distance() >= reach * 0.999f);
+		}
 	}
 }
 
@@ -311,6 +344,7 @@ TEST_CASE("[CinematicPreset] Project settings and default resources") {
 	CHECK(environment->is_glow_enabled());
 	CHECK(environment->is_sdfgi_enabled());
 	CHECK(environment->get_sdfgi_min_cell_size() == doctest::Approx(0.1));
+	CHECK(environment->get_sdfgi_cascades() == 5);
 	CHECK(environment->is_ssr_enabled());
 	CHECK_FALSE(environment->is_atmosphere_enabled());
 	Ref<CameraAttributes> attributes = ResourceLoader::load(dir.path_join("default_camera_attributes.tres"), "", ResourceFormatLoader::CACHE_MODE_IGNORE);

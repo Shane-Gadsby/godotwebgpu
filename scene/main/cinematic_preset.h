@@ -73,7 +73,8 @@ public:
 	static void apply_lighting(Viewport *p_viewport, const Ref<Environment> &p_environment, DirectionalLight3D *p_sun, LightingTier p_tier = LIGHTING_TIER_AUTO);
 	// The lighting half's lists, by property or setting name, for apply_lighting() and the editor dialog.
 	static Dictionary get_lighting_project_settings(LightingTier p_tier);
-	static Dictionary get_lighting_environment_properties(LightingTier p_tier);
+	// What depends on the environment (the SDFGI cascade count, to keep its reach) is worked out from p_environment.
+	static Dictionary get_lighting_environment_properties(LightingTier p_tier, const Ref<Environment> &p_environment);
 	static Dictionary get_lighting_sun_properties(LightingTier p_tier);
 	// The physical atmosphere as the sky, for a scene with a sun and no sky of its own.
 	static void apply_sky(const Ref<Environment> &p_environment, const DirectionalLight3D *p_sun, bool p_atmosphere_supported);

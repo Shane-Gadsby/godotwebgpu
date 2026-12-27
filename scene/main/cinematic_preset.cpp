@@ -182,7 +182,8 @@ Dictionary CinematicPreset::get_lighting_project_settings(LightingTier p_tier) {
 	return settings;
 }
 
-Dictionary CinematicPreset::get_lighting_environment_properties(LightingTier p_tier) {
+Dictionary CinematicPreset::get_lighting_environment_properties(LightingTier p_tier, const Ref<Environment> &p_environment) {
+	ERR_FAIL_COND_V(p_environment.is_null(), Dictionary());
 	const LightingTier tier = p_tier == LIGHTING_TIER_AUTO ? get_lighting_tier() : p_tier;
 	Dictionary properties;
 	if (tier == LIGHTING_TIER_NONE) {
@@ -191,7 +192,19 @@ Dictionary CinematicPreset::get_lighting_environment_properties(LightingTier p_t
 	const bool rt_gi = RAY_TRACED_GI && tier == LIGHTING_TIER_RAY_TRACING;
 	// Bounce light and sky occlusion. These are the preset's values: the engine's defaults are unchanged.
 	properties["sdfgi_enabled"] = !rt_gi;
-	properties["sdfgi_min_cell_size"] = 0.1;
+	// Smaller cells, the same reach (cell size * 64 * 2^cascades): more cascades, never fewer, up to SDFGI's 8; and
+	// where 8 are not enough, the smallest cells that reach as far with 8.
+	const float reach = p_environment->get_sdfgi_max_distance() * 0.9999f; // Rounding must not add a cascade.
+	float cell_size = 0.1f;
+	int cascades = p_environment->get_sdfgi_cascades();
+	while (cascades < 8 && cell_size * 64.0f * float(1 << cascades) < reach) {
+		cascades++;
+	}
+	if (cell_size * 64.0f * float(1 << cascades) < reach) {
+		cell_size = p_environment->get_sdfgi_max_distance() / (64.0f * float(1 << cascades));
+	}
+	properties["sdfgi_cascades"] = cascades;
+	properties["sdfgi_min_cell_size"] = cell_size;
 	properties["sdfgi_use_occlusion"] = true;
 	properties["sdfgi_read_sky_light"] = true;
 	if (rt_gi) {
@@ -278,7 +291,7 @@ void CinematicPreset::apply_lighting(Viewport *p_viewport, const Ref<Environment
 		p_viewport->set_raytracing_quality(Viewport::RAYTRACING_GLOBAL_ILLUMINATION, Viewport::RaytracingQuality(int(settings["rendering/raytracing/global_illumination/quality"])));
 	}
 	if (p_environment.is_valid()) {
-		_set_properties(p_environment.ptr(), get_lighting_environment_properties(tier));
+		_set_properties(p_environment.ptr(), get_lighting_environment_properties(tier, p_environment));
 		apply_sky(p_environment, p_sun, RS::get_singleton()->is_atmosphere_supported());
 	}
 	if (p_sun) {
@@ -317,7 +330,7 @@ Error CinematicPreset::save_default_resources(const String &p_dir) {
 	environment.instantiate();
 	apply_environment(environment);
 	// New projects get the portable tier's bounce light, ambient occlusion and reflections. No sky: it takes a sun.
-	_set_properties(environment.ptr(), get_lighting_environment_properties(LIGHTING_TIER_RASTER));
+	_set_properties(environment.ptr(), get_lighting_environment_properties(LIGHTING_TIER_RASTER, environment));
 	Error err = ResourceSaver::save(environment, p_dir.path_join("default_environment.tres"));
 	ERR_FAIL_COND_V(err != OK, err);
 
