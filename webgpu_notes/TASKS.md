@@ -8929,7 +8929,7 @@ owner wants them (they are project-wide now); the web export of the importance p
 - **From the later trains** (board task numbers; entries in §4):
   - 834: the gain of the invalidate calls on a tile-based phone GPU is not measured; Android multisampled-render-to-texture, XR and multiview not tried; iPad desktop mode, ARM Linux boards and Apple Silicon Macs are not detected.
   - 845: timing job 2574 to read. 865: GPU timing job 2467 (check per-round values of the Ultra row); 862 job 2382; 877 jobs 2531 and 2532; 868 job 2551; 850 job 2543; 861 job 3125; 873 job 3178.
-  - 861: a scene with no post effect still blends transparency in sRGB (question for the user: going linear means a post pass for every transparent scene). A `vertex()` screen texture read still gets exposure twice (873 fixed fragment shaders), and without a post pass every screen texture read does; white balance is applied twice to one.
+  - 861: a scene with no post effect still blends transparency in sRGB (the user chose a project setting, stock by default, H1014: task 1037). A `vertex()` screen texture read still gets exposure twice (873 fixed fragment shaders), and without a post pass every screen texture read does; white balance is applied twice to one.
   - 864: keeping still casters' depth and drawing only movers would save work in moving scenes; hidden or added static casters and script material changes can be three frames late in a far split; omni faces could each have a framebuffer.
   - 865: PCSS off; spot and omni shadows with default normal bias sit further from casters than Forward+'s.
   - 868: mirrored lights are not mirrored in Compatibility projectors.
@@ -8940,7 +8940,7 @@ owner wants them (they are project-wide now); the web export of the importance p
   - 888: two views that differ can make each other re-bake a sky (ENV-17); each sky keeps a second full cube and rebuilds the sample table per filter (ENV-18).
   - 895: debanding cannot help with glow or light shafts on (the frame is already 8 bits of precision); SMAA, TAA and 2D MSAA not implemented. 896: no EASU, no mipmap bias. 897: Forward+ and Mobile still draw square camera finish kernels.
   - 884 to 915 timing jobs still to read: 2485, 2493, 2498, 2515, 2516, 2519, 2538, 2710, 3004, 3042, 3125, 3158, 3204, 3234.
-  - 905: the card's fixed-width PCF13 fallback for contact shadows (112 reads to 13 a light and pixel) changes the look and needs a decision.
+  - 905: the fixed-width PCF13 fallback for contact shadows (112 reads to 13 a light and pixel) became a project setting, off by default (task 1003).
   - 906: not covered on 16 units: 14 or more textures in 3D, screen or depth textures with many textures, sky shaders with 11 or more; not tried on a real weak device.
   - 911: XR and off-centre projections of the Compatibility fog grid unchecked.
   - 914 and 915: XR not run.
