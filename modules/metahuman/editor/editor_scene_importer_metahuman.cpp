@@ -1472,7 +1472,8 @@ struct GroomRepresentation {
 	float width_scale = 1.0; // Strands only: wider, to keep the mass of the strands left out.
 	float strand_fraction = 1.0;
 	int max_points = 0;
-	float crossfade = 0.0; // Meters of dithered fade at either end of the range.
+	float crossfade_from = 0.0; // Meters of dithered fade either side of visible_from.
+	float crossfade_to = 0.0; // The same around visible_to.
 	bool shadows_only = false; // Shell only: casts the hair's shadow for strands, which cast none.
 };
 
@@ -1753,10 +1754,10 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 	instance->set_skeleton_path(NodePath(".."));
 	instance->set_visibility_range_begin(p_rep.visible_from * distance_scale);
 	instance->set_visibility_range_end(p_rep.visible_to * distance_scale);
-	if (p_rep.crossfade > 0.0) {
+	if (p_rep.crossfade_from > 0.0 || p_rep.crossfade_to > 0.0) {
 		// Dither from one representation to the next instead of popping.
-		instance->set_visibility_range_begin_margin(p_rep.visible_from > 0.0 ? p_rep.crossfade * distance_scale : 0.0);
-		instance->set_visibility_range_end_margin(p_rep.visible_to > 0.0 ? p_rep.crossfade * distance_scale : 0.0);
+		instance->set_visibility_range_begin_margin(p_rep.visible_from > 0.0 ? p_rep.crossfade_from * distance_scale : 0.0);
+		instance->set_visibility_range_end_margin(p_rep.visible_to > 0.0 ? p_rep.crossfade_to * distance_scale : 0.0);
 		instance->set_visibility_range_fade_mode(GeometryInstance3D::VISIBILITY_RANGE_FADE_SELF);
 	}
 	if (!p_rep.shell) {
@@ -1814,7 +1815,10 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 						strands.max_points = MAX(4, (int)Math::round(points * tier_points[tier]));
 						strands.visible_from = from;
 						strands.visible_to = tier_end[tier] > 0.0f ? MIN(tier_end[tier], switch_distance) : switch_distance;
-						strands.crossfade = 0.2;
+						// Both sets are drawn while they fade, so keep the band between two strand sets narrow.
+						// They look alike; the shell does not, and gets a longer fade.
+						strands.crossfade_from = 0.05f;
+						strands.crossfade_to = strands.visible_to < switch_distance ? 0.05f : 0.2f;
 						add(strands, tier_suffix[tier]);
 						from = strands.visible_to;
 					}
@@ -1828,7 +1832,7 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 					GroomRepresentation shell;
 					shell.shell = true;
 					shell.visible_from = mode == SCALP_STRANDS ? switch_distance : 0.0f;
-					shell.crossfade = mode == SCALP_STRANDS ? 0.2f : 0.0f;
+					shell.crossfade_from = mode == SCALP_STRANDS ? 0.2f : 0.0f;
 					add(shell);
 				}
 			} break;
