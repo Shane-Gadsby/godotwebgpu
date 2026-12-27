@@ -9,6 +9,9 @@
 #                                     renders into refs/ instead of checking them (do that only with an editor whose renders
 #                                     you mean to keep, and read them first)
 #
+# Compatibility's references are the NVIDIA driver's (under Xvfb GLX is llvmpipe, which rounds otherwise), so with an NVIDIA
+# card the Compatibility pass asks for it by the two offload variables.
+#
 # Opens windows: run it under xvfb-run -a -s "-screen 0 1280x720x24" (it does that itself without a DISPLAY), never on the
 # user's desktop. Exit 0 when every check passes.
 set -uo pipefail
@@ -33,10 +36,14 @@ for renderer in ${RENDERERS:-forward_plus mobile compatibility}; do
 		driver=opengl3
 		method=gl_compatibility
 	fi
+	gl_env=()
+	if [[ "$renderer" == compatibility ]] && nvidia-smi -L >/dev/null 2>&1; then
+		gl_env=(env __GLX_VENDOR_LIBRARY_NAME=nvidia __NV_PRIME_RENDER_OFFLOAD=1)
+	fi
 	echo "== $renderer"
 	dir="$OUT/$renderer"
 	rm -rf "$dir"
-	"$EDITOR" --path "$OUT/project" --rendering-driver "$driver" --rendering-method "$method" --resolution 640x360 --audio-driver Dummy \
+	"${gl_env[@]}" "$EDITOR" --path "$OUT/project" --rendering-driver "$driver" --rendering-method "$method" --resolution 640x360 --audio-driver Dummy \
 		-- --out "$dir" ${ONLY:+--only "$ONLY"} >"$OUT/$renderer.log" 2>&1
 	if [[ ! -f "$dir/stats.json" ]]; then
 		echo "FAIL $renderer: the fixture wrote no stats.json (see $OUT/$renderer.log)"
@@ -66,7 +73,9 @@ for renderer in ${RENDERERS:-forward_plus mobile compatibility}; do
 			python3 -I "$HERE/check.py" "$dir" --refs "$HERE/refs/$renderer" --mutate "$kind" | tail -1 || status=1
 		done
 		if [[ $renderer == compatibility ]]; then
-			python3 -I "$HERE/check.py" "$dir" "${parity[@]}" --refs "$HERE/refs/$renderer" --mutate parity | tail -1 || status=1
+			for kind in parity bias; do
+				python3 -I "$HERE/check.py" "$dir" "${parity[@]}" --refs "$HERE/refs/$renderer" --mutate "$kind" | tail -1 || status=1
+			done
 		fi
 	fi
 done

@@ -1702,7 +1702,7 @@ const Texture *TextureStorage::_texture_2d_read_source(RID p_texture, const Text
 void TextureStorage::_texture_2d_read_rgba8(const Texture *p_texture, uint8_t *r_pixels) const {
 #ifdef WEB_ENABLED
 	// An RGBA8 (transparent) render target already has a framebuffer to read from. The others are drawn into RGBA8 first:
-	// reading 10 bit colors as bytes cuts the low bits off instead of rounding, HDR (float) cannot be read as bytes, and an
+	// reading 10 bit colors as bytes can cut the low bits off instead of rounding, HDR (float) cannot be read as bytes, and an
 	// overridden or multiview color is not simply the framebuffer's attachment.
 	const RenderTarget *rt = p_texture->is_render_target ? p_texture->render_target : nullptr;
 	if (rt && rt->fbo != 0 && rt->fbo != system_fbo && rt->color == p_texture->tex_id && rt->overridden.color.is_null() && rt->view_count == 1 && rt->color_internal_format == GL_RGBA8) {
@@ -1786,7 +1786,18 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 
 	Ref<Image> image;
 #ifdef GL_API_ENABLED
-	if (RasterizerUtilGLES3::is_gles_over_gl()) {
+	// 10 bit colors (an opaque viewport) read as bytes: glGetTexImage cuts the low bits off on some drivers (NVIDIA), which
+	// reads about half the pixels one level darker than the screen shows them. Drawing into RGBA8 first rounds, as on the web.
+	const bool ten_bit_as_bytes = texture->gl_internal_format_cache == GL_RGB10_A2 && texture->real_format == Image::FORMAT_RGBA8 && texture->target == GL_TEXTURE_2D;
+	if (RasterizerUtilGLES3::is_gles_over_gl() && ten_bit_as_bytes) {
+		Vector<uint8_t> data;
+		data.resize(Image::get_image_data_size(texture->alloc_width, texture->alloc_height, Image::FORMAT_RGBA8, false));
+		_texture_2d_read_rgba8(texture, data.ptrw());
+		image = _texture_2d_image_from_rgba8(data, Size2i(texture->alloc_width, texture->alloc_height), texture->format, texture->mipmaps > 1, texture->path);
+		if (image.is_null()) {
+			return Ref<Image>();
+		}
+	} else if (RasterizerUtilGLES3::is_gles_over_gl()) {
 		// OpenGL 3.3 supports glGetTexImage which is faster and simpler than glReadPixels.
 		// It also allows for reading compressed textures, mipmaps, and more formats.
 		Vector<uint8_t> data;
