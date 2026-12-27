@@ -4,7 +4,7 @@ extends Node3D
 # `-- --cases=<name,...> [--out=<dir>]`; a case is <lamps>[s][t]: lamps (omni and spot by turns), s a sun, t a material with
 # many textures (--textures), which leaves too few texture units for every lamp, k an area light, a reflection probe, a decal and a
 # vertex lit and a transparent box besides, p every lamp an omni but the last, a spot with a projector texture, n the sun
-# without its shadow.
+# without its shadow, v everything vertex lit, which keeps the one light of the first pass apart in the shader (task 860).
 
 const BOXES := 199 # And the floor: 200 objects.
 
@@ -14,7 +14,7 @@ var stage: Node3D
 
 func _ready() -> void:
 	var out := ""
-	var cases := "1s,2s,4s,8s,4,4st"
+	var cases := "0sv,0snv,1s,2s,4s,8s,4,4st"
 	var textures := 12
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--cases="):
@@ -43,7 +43,7 @@ func _ready() -> void:
 	for case in cases.split(",", false):
 		stage = Node3D.new()
 		add_child(stage)
-		build(int(case), case.contains("s"), textures if case.contains("t") else 0, case.contains("p"))
+		build(int(case), case.contains("s"), textures if case.contains("t") else 0, case.contains("p"), case.contains("v"))
 		if case.contains("k"):
 			extras()
 		if case.contains("n"):
@@ -107,8 +107,10 @@ func box(size: Vector3, at: Vector3, mat: Material) -> void:
 
 
 # Every lamp reaches every object, so each object is lit by all of them.
-func build(lamps: int, sun: bool, textures: int, projector: bool) -> void:
+func build(lamps: int, sun: bool, textures: int, projector: bool, vertex_lit: bool) -> void:
 	var mat := material(textures, Color(0.6, 0.6, 0.6))
+	if vertex_lit:
+		(mat as StandardMaterial3D).shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
 	box(Vector3(24, 0.2, 14), Vector3(0, -0.1, 0), mat)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 845

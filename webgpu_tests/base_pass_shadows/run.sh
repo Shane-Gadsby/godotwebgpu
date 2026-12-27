@@ -61,10 +61,10 @@ draws() {
 }
 "$binary" --headless --path "$project" --import >/dev/null 2>&1
 
-cases=0s,0sn,1s,2s,4s,8s,4,4st
+cases=0s,0sn,0sv,0snv,1s,2s,4s,8s,4,4st
 run compatibility gl_compatibility opengl3 $cases
 run forward_plus forward_plus vulkan $cases,8p
-run mobile mobile vulkan 0s,0sn
+run mobile mobile vulkan 0s,0sn,0sv,0snv
 # With a sun, its 200 shadow casters are counted too.
 for case in 0s 1s 2s 4s 8s; do draws compatibility $case 400; done
 draws compatibility 4 200
@@ -75,8 +75,13 @@ for renderer in compatibility forward_plus mobile; do
 	echo "== $renderer: the sun's shadow"
 	python3 "$here/compare.py" "$out/$renderer" "$out/forward_plus" "0s<0sn" || failed=1
 done
-python3 "$here/compare.py" "$out/mobile" "$out/forward_plus" 0s || failed=1
-python3 "$here/compare.py" "$out/compatibility" "$out/forward_plus" 0s 1s 2s 4s 4 4st || failed=1
+python3 "$here/compare.py" "$out/mobile" "$out/forward_plus" 0s 0sv || failed=1
+# Vertex lit: the sun and its shadow share the first pass, and are summed there before the encode (task 860).
+for renderer in compatibility forward_plus mobile; do
+	echo "== $renderer: the sun's shadow, vertex lit"
+	python3 "$here/compare.py" "$out/$renderer" "$out/forward_plus" "0sv!<0snv" || failed=1
+done
+python3 "$here/compare.py" "$out/compatibility" "$out/forward_plus" 0s 0sv 1s 2s 4s 4 4st || failed=1
 # 29 leave room for two of them: the others keep a pass of 200 draws each (600 or 400 if a lamp's or the sun's shadow is
 # lost). The textures are white, so Forward+'s picture holds.
 run many_textures gl_compatibility opengl3 4st 29
@@ -91,7 +96,7 @@ rm "$project/override.cfg"
 if [ -n "$web" ]; then
 	echo "== web (WebGL 2)"
 	xvfb-run -a -s "-screen 0 1280x720x24" node "$here/run_web.mjs" --editor "$binary" --template "$web" --project "$project" --out "$out/web" || failed=1
-	python3 "$here/compare.py" "$out/web" "$out/forward_plus" 1s 2s 4s 4 4st || failed=1
+	python3 "$here/compare.py" "$out/web" "$out/forward_plus" "0sv!<0snv" 0sv 1s 2s 4s 4 4st || failed=1
 fi
 [ $failed -eq 0 ] && echo "RESULT PASS" || echo "RESULT FAIL"
 exit $failed
