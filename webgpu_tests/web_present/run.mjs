@@ -17,7 +17,7 @@ const browser = which === 'firefox'
 	? await launchFirefox({ headless: false, webgpu: false })
 	: await launchChrome({ mode: 'real', headless: false, webglOnGpu: true });
 
-const COUNTED = ['blitFramebuffer', 'getParameter', 'bindFramebuffer'];
+const COUNTED = ['blitFramebuffer', 'getParameter', 'bindFramebuffer', 'drawArrays', 'drawArraysInstanced'];
 const init = (names) => {
 	const c = window.__calls = {};
 	for (const n of names) {
@@ -27,6 +27,18 @@ const init = (names) => {
 			c[n]++;
 			return real.apply(this, a);
 		};
+	}
+	// And every call of any kind.
+	c.total = 0;
+	const proto = WebGL2RenderingContext.prototype;
+	for (const n of Object.getOwnPropertyNames(proto)) {
+		const real = Object.getOwnPropertyDescriptor(proto, n).value;
+		if (typeof real === 'function' && n !== 'constructor') {
+			proto[n] = function (...a) {
+				c.total++;
+				return real.apply(this, a);
+			};
+		}
 	}
 	const get = HTMLCanvasElement.prototype.getContext;
 	HTMLCanvasElement.prototype.getContext = function (...a) {
@@ -69,14 +81,26 @@ const PICTURES = {
 	direct3d: PROBES.direct3d,
 	normalrect: PROBES.directrect,
 	directrect: PROBES.directrect,
+	// rendering/gl_compatibility/direct_to_screen (task 856): autoX against normalX, which is the same with it off.
+	autosteady: [[160, 120, RED], [480, 120, GREEN], [15, 15, BLUE]],
+	auto2d: PROBES.direct2d,
+	normalscreen: [],
+	autoscreen: [],
+	normalgroup: [],
+	autogroup: [],
 };
 
 const shots = {};
+const counts = {};
+const memory = {};
 for (const [mode, probes] of Object.entries(PICTURES)) {
 	const page = await browser.newPage({ viewport: { width: 640, height: 360 }, deviceScaleFactor: 1 });
 	const errors = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	page.on('console', (m) => {
+		if (m.text().startsWith('texture_memory=')) {
+			memory[mode] = Number(m.text().split('=')[1]);
+		}
 		if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) {
 			errors.push(m.text());
 		}
@@ -89,7 +113,8 @@ for (const [mode, probes] of Object.entries(PICTURES)) {
 	await sleep(2000);
 	const b = await page.evaluate(() => ({ calls: { ...window.__calls }, frames: window.__frames }));
 	const frames = Math.max(b.frames - a.frames, 1);
-	const per = Object.fromEntries(COUNTED.map((n) => [n, +((b.calls[n] - a.calls[n]) / frames).toFixed(2)]));
+	const per = Object.fromEntries([...COUNTED, 'total'].map((n) => [n, +((b.calls[n] - a.calls[n]) / frames).toFixed(2)]));
+	counts[mode] = per;
 	console.log(`${mode}: ${frames} frames, per frame ${JSON.stringify(per)}`);
 	if (mode === 'steady') {
 		console.log(`  context ${JSON.stringify(a.attrs)}`);
@@ -120,6 +145,18 @@ for (const [mode, probes] of Object.entries(PICTURES)) {
 	checkProbes(check, mode, shot, probes);
 	if (mode.startsWith('direct')) {
 		compare(check, `${mode} against ${mode.replace('direct', 'normal')}`, shot, shots[mode.replace('direct', 'normal')], mode === 'directrect' ? RECT : null);
+	}
+	if (mode.startsWith('auto') && mode !== 'autosteady') {
+		compare(check, `${mode} against ${mode.replace('auto', 'normal')}`, shot, shots[mode.replace('auto', 'normal')]);
+	}
+	if (mode === 'autosteady' && !flag('counts-only')) {
+		// The copy into the window: its draw and its share of the calls.
+		const draws = (m) => counts[m].drawArrays + counts[m].drawArraysInstanced;
+		check(draws('autosteady') === draws('steady') - 1, `one draw less a frame (${draws('steady')} to ${draws('autosteady')})`);
+		check(counts.autosteady.total < counts.steady.total, `fewer calls a frame (${counts.steady.total} to ${counts.autosteady.total})`);
+	}
+	if (mode === 'auto2d' && !flag('counts-only')) {
+		check(memory.normal2d - memory.auto2d >= 640 * 360 * 4, `the viewport's texture is gone (${memory.normal2d} to ${memory.auto2d})`);
 	}
 	check(errors.length === 0, `${mode}: no console errors ${errors.slice(0, 3).join(' | ')}`);
 	await page.close();

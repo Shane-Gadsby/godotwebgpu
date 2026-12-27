@@ -3507,8 +3507,8 @@ void SceneShaderData::set_code(const String &p_code) {
 	vertex_input_mask |= uses_custom1 << RSE::ARRAY_CUSTOM1;
 	vertex_input_mask |= uses_custom2 << RSE::ARRAY_CUSTOM2;
 	vertex_input_mask |= uses_custom3 << RSE::ARRAY_CUSTOM3;
-	vertex_input_mask |= uses_bones << RSE::ARRAY_BONES;
-	vertex_input_mask |= uses_weights << RSE::ARRAY_WEIGHTS;
+	vertex_input_mask |= (uses_bones || uses_particle_trails) << RSE::ARRAY_BONES;
+	vertex_input_mask |= (uses_weights || uses_particle_trails) << RSE::ARRAY_WEIGHTS;
 
 	uses_screen_texture = gen_code.uses_screen_texture;
 	uses_screen_texture_mipmaps = gen_code.uses_screen_texture_mipmaps;
@@ -3525,9 +3525,6 @@ void SceneShaderData::set_code(const String &p_code) {
 	stencil_reference = stencil_referencei;
 
 #ifdef DEBUG_ENABLED
-	if (uses_particle_trails) {
-		WARN_PRINT_ONCE_ED("Particle trails are only available when using the Forward+ or Mobile renderer.");
-	}
 
 	if (uses_sss) {
 		WARN_PRINT_ONCE_ED("Subsurface scattering is only available when using the Forward+ renderer.");

@@ -117,7 +117,8 @@ void main() {
 #ifdef USE_SORT_BUFFER
 
 	if (params.trail_size > 1) {
-		particle = uint(sort_buffer.data[particle / params.trail_size].y) + (particle % params.trail_size);
+		// The sorted entries are particles, each of which is `trail_size` records.
+		particle = uint(sort_buffer.data[particle / params.trail_size].y) * params.trail_size + (particle % params.trail_size);
 	} else {
 		particle = uint(sort_buffer.data[particle].y); //use index from sort buffer
 	}

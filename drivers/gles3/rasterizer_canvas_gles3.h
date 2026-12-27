@@ -533,6 +533,8 @@ public:
 	// 2D global illumination (board task 919): made at the first use.
 	GLES3::CanvasGI *canvas_gi = nullptr;
 	LocalVector<Item *> gi_light_items; // The items that stand for the lights in the capture.
+	// Whether drawing these items reads the target back (screen texture, BackBufferCopy, CanvasGroup, 2D GI).
+	bool _canvas_needs_target_texture(RID p_to_render_target, const Item *p_item_list) const;
 	void _gi_update(RID p_to_render_target, Item *p_item_list, Light *p_light_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel);
 	void _gi_draw_occluders(RID p_to_render_target, const Transform2D &p_canvas_transform);
 
