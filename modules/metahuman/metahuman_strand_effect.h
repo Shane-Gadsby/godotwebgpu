@@ -44,42 +44,26 @@ struct MetaHumanStrandGPU;
 
 // Draws MetaHumanStrandData grooms: every strand at its true width, rasterised in compute with coverage
 // below a pixel and shaded, for Forward+ to lay over the opaque scene (RendererRD::StrandHairSource). One a
-// viewport: its MetaHumanStrandHair nodes hand it their heads and the scene's lights each frame.
+// viewport: its MetaHumanStrandHair nodes hand it their heads each frame; lights come with the draw.
 class MetaHumanStrandEffect : public RefCounted {
 	GDCLASS(MetaHumanStrandEffect, RefCounted);
 
 public:
 	static constexpr int MAX_INSTANCES = 64;
-	static constexpr int MAX_DIRECTIONAL_LIGHTS = 4;
-	static constexpr int MAX_LOCAL_LIGHTS = 8;
 
 	struct Instance {
 		Ref<MetaHumanStrandData> data;
 		Transform3D transform; // World from the groom's space.
 		Transform3D previous_transform; // The same, last frame.
-	};
-
-	enum LightType {
-		LIGHT_DIRECTIONAL,
-		LIGHT_OMNI,
-		LIGHT_SPOT,
-	};
-
-	struct Light {
-		LightType type = LIGHT_DIRECTIONAL;
-		Color color; // Linear, energy included.
-		Vector3 position;
-		Vector3 direction; // Towards a directional light, a spot's axis.
-		float range = 0.0;
-		float decay = 1.0;
-		float spot_angle = 45.0; // Degrees.
-		float spot_attenuation = 1.0;
+		// What the simulator's guides have moved, in the groom's space: guide_points a guide, this frame
+		// and last. Empty for hair that is not simulated.
+		PackedVector3Array guide_offsets;
+		PackedVector3Array previous_guide_offsets;
+		int guide_points = 0;
 	};
 
 	struct Frame {
 		LocalVector<Instance> instances;
-		LocalVector<Light> lights;
-		Color ambient; // Linear.
 	};
 
 private:
@@ -109,7 +93,7 @@ public:
 	float get_decimation_pixel_size() const { return decimation_pixel_size; }
 	void set_decimation_minimum(float p_share) { decimation_minimum = p_share; }
 	float get_decimation_minimum() const { return decimation_minimum; }
-	// What the last frame drew: instances, segments, lights.
+	// What the last frame drew: instances, segments, directional lights.
 	Dictionary get_statistics();
 
 	// The share of strands to draw where a pixel covers p_pixel_size meters.

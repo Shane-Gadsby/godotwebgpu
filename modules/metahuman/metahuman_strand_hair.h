@@ -45,6 +45,7 @@ class MetaHumanStrandHair : public Node3D {
 	Ref<MetaHumanStrandData> strand_data;
 	NodePath skeleton_path = NodePath("..");
 	StringName head_bone = "head";
+	NodePath simulator_path;
 	TypedArray<NodePath> fallback_meshes;
 
 	// The head bone's pose against its rest, as skinning applies it: the groom is in the skeleton's space.
@@ -60,6 +61,7 @@ class MetaHumanStrandHair : public Node3D {
 	// Where the groom was, and the frame that may use it, for its motion vectors.
 	Transform3D previous_transform;
 	uint64_t previous_frame = 0;
+	PackedVector3Array previous_guides;
 
 	void _update_head();
 	void _connect_skeleton();
@@ -76,6 +78,8 @@ public:
 	NodePath get_skeleton_path() const { return skeleton_path; }
 	void set_head_bone(const StringName &p_bone) { head_bone = p_bone; }
 	StringName get_head_bone() const { return head_bone; }
+	void set_simulator_path(const NodePath &p_path) { simulator_path = p_path; }
+	NodePath get_simulator_path() const { return simulator_path; }
 	void set_fallback_meshes(const TypedArray<NodePath> &p_meshes);
 	TypedArray<NodePath> get_fallback_meshes() const { return fallback_meshes; }
 
@@ -83,6 +87,9 @@ public:
 	Transform3D get_strand_transform() const;
 	Transform3D get_previous_strand_transform(const Transform3D &p_current) const;
 	void remember_strand_transform();
+	// How far the simulator's guides have moved their hair, in the groom's space, r_points a guide; empty
+	// without a simulator. r_previous is what get_guide_offsets() gave the frame before.
+	PackedVector3Array get_guide_offsets(int &r_points, PackedVector3Array &r_previous);
 	// Whether the strand pass draws this groom now (the ribbons are then shadow casters only).
 	bool is_strand_pass_active() const { return active; }
 	void set_strand_pass_active(bool p_active);

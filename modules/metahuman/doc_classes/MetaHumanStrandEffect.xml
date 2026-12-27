@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		Rasterizes [MetaHumanStrandData] grooms at their true width, with coverage below a pixel, and shades them, for Forward+ to lay over the opaque scene. [MetaHumanStrandHair] nodes create one a viewport; there is nothing to set up. It runs when [member ProjectSettings.rendering/hair/strand_pass] is on.
-		Hair is drawn after the opaque pass and the sky and before anything transparent, so transparent surfaces in front of it cover it and it hides those behind it. It writes motion vectors, and depth where it covers more than half a pixel, so depth of field, TAA, FSR 2 and DLSS see it. Lights: up to 4 directional lights and the 8 strongest omni and spot lights. Hair takes no shadows from the scene's shadow maps (the groom and the head shadow it through the density grid) and gets no fog. Only perspective cameras with one view are supported.
+		Hair is drawn after the opaque pass and the sky and before anything transparent, so transparent surfaces in front of it cover it and it hides those behind it. It writes motion vectors, and depth where it covers more than half a pixel, so depth of field, TAA, FSR 2 and DLSS see it. Hair is lit by the frame's directional, omni and spot lights (not area lights) with their shadows, by the environment's ambient light (the sky's included, not reflection probes), and takes depth, height and volumetric fog. It shadows itself through the density grid. Only perspective cameras with one view are supported.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -13,7 +13,7 @@
 		<method name="get_statistics">
 			<return type="Dictionary" />
 			<description>
-				What the last frame drew: [code]instances[/code] (heads), [code]segments[/code] (about how many strand segments) and [code]lights[/code]. Empty if no head was on screen.
+				What the last frame drew: [code]instances[/code] (heads), [code]segments[/code] (about how many strand segments) and [code]directional_lights[/code]. Empty if no head was on screen.
 			</description>
 		</method>
 	</methods>

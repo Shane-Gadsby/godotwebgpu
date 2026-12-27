@@ -7,7 +7,7 @@
 // One head's hair on screen.
 struct Instance {
 	mat4 clip_from_object; // Y up, w the view depth.
-	mat4 world_from_object;
+	mat4 view_from_object;
 	mat4 motion_from_object; // Clip without the jitter, Y up, this frame and last.
 	mat4 previous_motion_from_object;
 	uvec4 ids; // First point of its groom, first segment id, points drawn, points of the groom.
@@ -23,4 +23,29 @@ struct Instance {
 	vec4 variation_b;
 	vec4 hair_color;
 	vec4 white_color;
+	// Simulation: first row of the guide texture this frame and last, points a guide (0: none), and where the
+	// groom's guide words are after its attributes.
+	uvec4 guides;
 };
+
+#ifdef GUIDE_BINDING
+// Per guide (row) and point, how far MetaHumanHairSimulator has moved it, in the groom's space.
+layout(set = 0, binding = GUIDE_BINDING) uniform sampler2D guide_offsets;
+
+vec3 one_guide_offset(uint row, int points, float t) {
+	float x = clamp(t, 0.0, 1.0) * float(points - 1);
+	int i = int(x);
+	vec3 a = texelFetch(guide_offsets, ivec2(i, int(row)), 0).xyz;
+	vec3 b = texelFetch(guide_offsets, ivec2(min(i + 1, points - 1), int(row)), 0).xyz;
+	return mix(a, b, x - float(i));
+}
+
+// What moves the point t along a strand with guide word "word" (two guides of 12 bits, the first one's
+// share in 8), as the ribbons' shader has it. first_row: guides.x, or .y for last frame's.
+vec3 guide_offset(uvec4 guides, uint word, float t, uint first_row) {
+	int points = int(guides.z);
+	vec3 a = one_guide_offset(first_row + (word & 0xfffu), points, t);
+	vec3 b = one_guide_offset(first_row + ((word >> 12u) & 0xfffu), points, t);
+	return mix(b, a, float(word >> 24u) / 255.0);
+}
+#endif

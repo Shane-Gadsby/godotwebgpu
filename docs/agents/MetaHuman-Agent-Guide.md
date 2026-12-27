@@ -201,9 +201,10 @@ with the node hidden, the ribbons draw as before. Nothing has to be added to the
 The strands are drawn after the opaque pass and the sky, before anything transparent, with motion vectors and, where they
 cover more than half a pixel, depth: depth of field, TAA, FSR 2, DLSS and materials that read the screen see them.
 
-Limits: hair takes no shadows from the scene's shadow maps, gets no fog, follows the head bone but does not move with
-`MetaHumanHairSimulator`, and is lit by up to 4 directional lights and the 8 strongest omni and spot lights (no area
-lights). Ambient light under a sky other than a procedural one is a mid grey.
+Lights: the frame's directional, omni and spot lights with the scene's shadows, ambient light from the environment (sky
+included) and depth, height and volumetric fog. Scalp hair with `metahuman/hair/dynamic` sways with its
+`MetaHumanHairSimulator` (`MetaHumanStrandHair.simulator_path`, set by the importer; grooms imported before need a
+reimport). Limits: no area lights, no reflection probes, perspective cameras and one view only.
 
 Cost, one head on an RTX 4080 at 1080p (whole viewport, pass on against ribbons): at 1 m about 3.3 ms against 1.7; filling
 the screen about 7 ms against 3; twelve characters in one view about 3 ms against 11. Use it for a few near characters, not

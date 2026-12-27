@@ -19,8 +19,17 @@
 //     multiple scattering as a forward part, from the number of hairs the light has crossed, and a local
 //     backscattering part.
 // The hair count towards a light comes from a march through the groom's density grid, which also holds the
-// head, so nothing here reads a shadow map.
+// head. The scene's lights are the renderer's: the directional lights, and the omni and spot lights of the
+// pixel's cluster, as volumetric_fog_process.glsl walks them. Their shadow maps tell about everything outside
+// the grid's box: the lookup starts where the way to the light leaves it, so the groom does not shadow itself
+// twice (the ribbons it replaces are in the shadow maps). Fog is scene_forward_clustered.glsl's.
 
+#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS 8
+
+#include "../../../servers/rendering/renderer_rd/shaders/cluster_data_inc.glsl"
+#include "../../../servers/rendering/renderer_rd/shaders/light_data_inc.glsl"
+#define GUIDE_BINDING 17
+#include "../../../servers/rendering/renderer_rd/shaders/oct_inc.glsl"
 #include "metahuman_strand_inc.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -32,13 +41,11 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 // Zinke's forward and backward scattering density factors.
 #define DENSITY_FORWARD 0.7
 #define DENSITY_BACKWARD 0.7
-
-struct Light {
-	vec4 position_inv_range;
-	vec4 direction_type; // Towards a directional light, a spot's axis; w: 0 directional, 1 omni, 2 spot.
-	vec4 color_decay; // Linear, energy included.
-	vec4 spot; // Cosine of the cone angle, cone attenuation.
-};
+// How fast a shadow map's shadow comes in behind its caster, per meter: hair shadows are sharper than fog's.
+#define SHADOW_FADE 200.0
+#define FLAG_FOG 1u
+#define FLAG_DEPTH_FOG 2u
+#define FLAG_VOLUMETRIC_FOG 4u
 
 layout(set = 0, binding = 0, std430) restrict readonly buffer Points {
 	vec4 data[];
@@ -60,24 +67,53 @@ layout(set = 0, binding = 4, std430) restrict readonly buffer Layers {
 	uint data[];
 }
 layers;
-layout(set = 0, binding = 5, std430) restrict readonly buffer Lights {
-	Light data[];
+layout(set = 0, binding = 5, std430) restrict readonly buffer OmniLights {
+	LightData data[];
 }
-lights;
-layout(set = 0, binding = 6, rgba16f) uniform restrict writeonly image2D color_image;
-layout(set = 0, binding = 7) uniform sampler3D density_atlas;
-layout(set = 0, binding = 8, rgba32f) uniform restrict writeonly image2D surface_image;
-
-layout(push_constant, std430) uniform Params {
-	mat4 world_from_clip;
-	vec4 camera_position;
-	vec4 ambient; // Linear.
+omni_lights;
+layout(set = 0, binding = 6, std430) restrict readonly buffer SpotLights {
+	LightData data[];
+}
+spot_lights;
+layout(set = 0, binding = 7, std430) restrict readonly buffer ClusterBuffer {
+	uint data[];
+}
+cluster_buffer;
+layout(set = 0, binding = 8, std140) uniform DirectionalLights {
+	DirectionalLightData data[MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS];
+}
+directional_lights;
+// Everything here is in view space, as the lights are.
+layout(set = 0, binding = 9, std140) uniform Frame {
+	mat4 view_from_clip; // Clip space Y up, as drawn.
+	mat4 world_from_view;
+	vec4 ambient; // Linear; a: how much of it the sky gives.
 	ivec2 size;
 	uint instance_count;
-	uint light_count;
+	uint directional_light_count;
 	vec2 depth_ab; // Scene depth d to 1 / w: (d + a) / b.
+	uint cluster_shift;
+	uint cluster_width;
+	uint cluster_type_size;
+	uint max_cluster_element_count_div_32;
+	float inv_z_far;
+	uint flags;
+	vec4 fog_color_density; // Linear, energy included; a: density.
+	vec4 fog_height; // Height, height density, depth fog begin and end.
+	vec4 fog_shape; // Depth fog curve, sun scatter, volumetric fog's inverse length and detail spread.
+	mat4 sky_from_view;
+	vec4 sky; // Radiance energy, octahedral border.
 }
 params;
+layout(set = 0, binding = 10, rgba16f) uniform restrict writeonly image2D color_image;
+layout(set = 0, binding = 11, rgba32f) uniform restrict writeonly image2D surface_image;
+layout(set = 0, binding = 12) uniform sampler3D density_atlas;
+// "depth" in the names, and read through textureGather only: what lets the WebGPU driver bind depth textures.
+layout(set = 0, binding = 13) uniform texture2D shadow_depth_atlas;
+layout(set = 0, binding = 14) uniform texture2D directional_shadow_depth_atlas;
+layout(set = 0, binding = 15) uniform sampler depth_sampler;
+layout(set = 0, binding = 16) uniform sampler3D volumetric_fog;
+layout(set = 0, binding = 18) uniform sampler2D sky_radiance; // The roughest level.
 
 // Hairs crossed from obj_pos towards obj_dir, at most max_distance away.
 float hair_count(Instance inst, vec3 obj_pos, vec3 obj_dir, float max_distance, float jitter) {
@@ -182,6 +218,222 @@ float omni_attenuation(float distance, float inv_range, float decay) {
 	return nd * pow(max(distance, 0.0001), -decay);
 }
 
+// The four texels around p_uv and where p_uv lies between them: x = (u0, v1), y = (u1, v1), z = (u1, v0),
+// w = (u0, v0).
+vec4 shadow_texels(texture2D p_depth, vec2 p_uv, out vec2 r_between) {
+	r_between = fract(p_uv * vec2(textureSize(sampler2D(p_depth, depth_sampler), 0)) - 0.5);
+	return textureGather(sampler2D(p_depth, depth_sampler), p_uv, 0);
+}
+
+float between_texels(vec4 p_values, vec2 p_between) {
+	return mix(mix(p_values.w, p_values.z, p_between.x), mix(p_values.x, p_values.y, p_between.x), p_between.y);
+}
+
+// Lit share at p_uv: of the four texels around it, those whose caster is not nearer the light than
+// p_reference (shadow maps are reversed: larger is nearer), fading over the distance behind it, which
+// p_scale turns into meters.
+float shadow_lit(texture2D p_depth, vec2 p_uv, float p_reference, float p_scale) {
+	vec2 between;
+	vec4 g = shadow_texels(p_depth, p_uv, between);
+	return between_texels(exp(min(vec4(0.0), (vec4(p_reference) - g) * p_scale * SHADOW_FADE)), between);
+}
+
+// How far along obj_dir from obj_pos the density grid's box ends.
+float grid_exit(Instance inst, vec3 obj_pos, vec3 obj_dir) {
+	vec3 local = obj_pos - inst.grid_origin.xyz;
+	vec3 dir = mix(obj_dir, vec3(1e-6), lessThan(abs(obj_dir), vec3(1e-6)));
+	vec3 exits = max(-local / dir, (inst.grid_extent.xyz - local) / dir);
+	return max(min(exits.x, min(exits.y, exits.z)), 0.0);
+}
+
+float directional_shadow(uint i, vec3 view_pos) {
+	float depth_z = -view_pos.z;
+	mat4 split_matrix;
+	float z_range;
+	if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
+		split_matrix = directional_lights.data[i].shadow_matrix1;
+		z_range = directional_lights.data[i].shadow_z_range.x;
+	} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y) {
+		split_matrix = directional_lights.data[i].shadow_matrix2;
+		z_range = directional_lights.data[i].shadow_z_range.y;
+	} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z) {
+		split_matrix = directional_lights.data[i].shadow_matrix3;
+		z_range = directional_lights.data[i].shadow_z_range.z;
+	} else {
+		split_matrix = directional_lights.data[i].shadow_matrix4;
+		z_range = directional_lights.data[i].shadow_z_range.w;
+	}
+	vec4 coord = split_matrix * vec4(view_pos, 1.0);
+	coord /= coord.w;
+	float shadow = shadow_lit(directional_shadow_depth_atlas, coord.xy, coord.z, z_range);
+	shadow = mix(shadow, 1.0, smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, view_pos.z));
+	return mix(1.0 - directional_lights.data[i].shadow_opacity, 1.0, shadow);
+}
+
+float omni_shadow(LightData light, vec3 view_pos) {
+	vec4 uv_rect = light.atlas_rect;
+	vec3 local = (light.shadow_matrix * vec4(view_pos, 1.0)).xyz;
+	float len = max(length(local), 1e-6);
+	vec3 sample_dir = local / len;
+	// Two paraboloids side by side.
+	if (sample_dir.z >= 0.0) {
+		uv_rect.xy += light.direction.xy;
+	}
+	sample_dir.z = 1.0 + abs(sample_dir.z);
+	vec2 uv = uv_rect.xy + (sample_dir.xy / sample_dir.z * 0.5 + 0.5) * uv_rect.zw;
+	float reference = 1.0 - (len - light.shadow_bias) * light.inv_radius;
+	return mix(1.0 - light.shadow_opacity, 1.0, shadow_lit(shadow_depth_atlas, uv, reference, 1.0 / light.inv_radius));
+}
+
+// The distance along a spot light's axis of a depth in its (reversed) shadow map, as the fog has it.
+float spot_shadow_distance(float depth, float inv_range) {
+	float range = 1.0 / inv_range;
+	float near = min(0.025, range);
+	return near * range / max(depth * (range - near) + near, 1e-6);
+}
+
+float spot_shadow(LightData light, vec3 view_pos) {
+	vec4 plane = light.shadow_matrix * vec4(view_pos, 1.0);
+	plane.z += light.shadow_bias;
+	plane /= abs(plane.w) > 1e-6 ? plane.w : (plane.w >= 0.0 ? 1e-6 : -1e-6);
+	vec2 uv = plane.xy * light.atlas_rect.zw + light.atlas_rect.xy;
+	vec2 between;
+	vec4 g = shadow_texels(shadow_depth_atlas, uv, between);
+	float behind = spot_shadow_distance(between_texels(g, between), light.inv_radius) - spot_shadow_distance(plane.z, light.inv_radius);
+	return mix(1.0 - light.shadow_opacity, 1.0, exp(min(0.0, behind) * SHADOW_FADE));
+}
+
+// Ambient light from view_dir, as the scene's surfaces take it from their normal.
+vec3 ambient_light(vec3 view_dir) {
+	if (params.ambient.a <= 0.0) {
+		return params.ambient.rgb;
+	}
+	vec3 direction = mat3(params.sky_from_view) * view_dir;
+	vec2 uv = vec3_to_oct_with_border(direction, vec2(params.sky.y, 1.0 - params.sky.y * 2.0));
+	return mix(params.ambient.rgb, textureLod(sky_radiance, uv, 0.0).rgb * params.sky.x, params.ambient.a);
+}
+
+// One strand sample, lit by one light: l towards it, max_distance away, energy its light there.
+struct Strand {
+	vec3 view_pos;
+	vec3 obj_pos;
+	vec3 tangent;
+	vec3 to_camera;
+	vec3 color;
+	float root_light;
+	float jitter;
+};
+
+vec3 light_strand(Instance inst, mat3 object_from_view, Strand strand, vec3 l, float max_distance, vec3 energy) {
+	vec3 obj_light = normalize(object_from_view * l);
+	float n = hair_count(inst, strand.obj_pos, obj_light, max_distance, strand.jitter);
+	return hair_light(strand.tangent, l, strand.to_camera, strand.color, inst.grid_origin.w, inst.atlas_scale.w, n) * energy * mix(1.0, strand.root_light, 1.0 - exp(-n));
+}
+
+// Where the shadow maps are read for a strand sample: out of the groom's box, short of the light.
+vec3 shadow_start(Instance inst, mat3 object_from_view, Strand strand, vec3 l, float max_distance) {
+	vec3 obj_light = normalize(object_from_view * l);
+	// The box is in object units; instance scales are uniform.
+	float scale = length(inst.view_from_object[0].xyz);
+	return strand.view_pos + l * min(grid_exit(inst, strand.obj_pos, obj_light) * scale, max_distance * 0.9);
+}
+
+void cluster_get_item_range(uint p_offset, out uint item_min, out uint item_max, out uint item_from, out uint item_to) {
+	uint item_min_max = cluster_buffer.data[p_offset];
+	item_min = item_min_max & 0xFFFFu;
+	item_max = item_min_max >> 16;
+	item_from = item_min >> 5;
+	item_to = (item_max == 0) ? 0 : ((item_max - 1) >> 5) + 1;
+}
+
+uint cluster_get_range_clip_mask(uint i, uint z_min, uint z_max) {
+	int local_min = clamp(int(z_min) - int(i) * 32, 0, 31);
+	int mask_width = min(int(z_max) - int(z_min), 32 - local_min);
+	return bitfieldInsert(uint(0), uint(0xFFFFFFFF), local_min, mask_width);
+}
+
+vec3 light_local(Instance inst, mat3 object_from_view, Strand strand, LightData light, bool is_spot) {
+	vec3 relative = light.position - strand.view_pos;
+	float distance = max(length(relative), 1e-4);
+	if (distance * light.inv_radius >= 1.0) {
+		return vec3(0.0);
+	}
+	vec3 l = relative / distance;
+	vec3 energy = light.color * omni_attenuation(distance, light.inv_radius, light.attenuation);
+	if (is_spot) {
+		float cone = max(dot(-l, light.direction), light.cone_angle);
+		energy *= 1.0 - pow(max(1e-4, (1.0 - cone) / (1.0 - light.cone_angle)), light.cone_attenuation);
+	}
+	if (max(energy.r, max(energy.g, energy.b)) <= 1e-4) {
+		return vec3(0.0);
+	}
+	if (light.shadow_opacity > 0.001) {
+		vec3 from = shadow_start(inst, object_from_view, strand, l, distance);
+		energy *= is_spot ? spot_shadow(light, from) : omni_shadow(light, from);
+	}
+	return light_strand(inst, object_from_view, strand, l, distance, energy);
+}
+
+vec3 light_cluster(Instance inst, mat3 object_from_view, Strand strand, uint cluster_offset, uint cluster_z, bool is_spot) {
+	uint offset = cluster_offset + (is_spot ? params.cluster_type_size : 0u);
+	uint item_min;
+	uint item_max;
+	uint item_from;
+	uint item_to;
+	cluster_get_item_range(offset + params.max_cluster_element_count_div_32 + cluster_z, item_min, item_max, item_from, item_to);
+	vec3 sum = vec3(0.0);
+	for (uint i = item_from; i < item_to; i++) {
+		uint mask = cluster_buffer.data[offset + i] & cluster_get_range_clip_mask(i, item_min, item_max);
+		while (mask != 0u) {
+			uint bit = uint(findMSB(mask));
+			mask &= ~(1u << bit);
+			uint index = 32u * i + bit;
+			if (is_spot) {
+				sum += light_local(inst, object_from_view, strand, spot_lights.data[index], true);
+			} else {
+				sum += light_local(inst, object_from_view, strand, omni_lights.data[index], false);
+			}
+		}
+	}
+	return sum;
+}
+
+// The fog between the camera and view_pos: its light (rgb) and what it lets through (a).
+vec4 fog_at(vec3 view_pos, vec2 screen_uv) {
+	vec4 fog = vec4(0.0, 0.0, 0.0, 1.0);
+	if ((params.flags & FLAG_FOG) != 0u) {
+		vec3 color = params.fog_color_density.rgb;
+		if (params.fog_shape.y > 0.001) {
+			vec3 view = normalize(view_pos);
+			for (uint i = 0u; i < params.directional_light_count; i++) {
+				color += directional_lights.data[i].color * directional_lights.data[i].energy * pow(max(dot(view, directional_lights.data[i].direction), 0.0), 8.0) * params.fog_shape.y;
+			}
+		}
+		float amount;
+		if ((params.flags & FLAG_DEPTH_FOG) != 0u) {
+			amount = pow(smoothstep(params.fog_height.z, params.fog_height.w, length(view_pos)), params.fog_shape.x) * params.fog_color_density.a;
+		} else {
+			amount = 1.0 - exp(min(0.0, -length(view_pos) * params.fog_color_density.a));
+		}
+		if (abs(params.fog_height.y) >= 0.0001) {
+			float height = (params.world_from_view * vec4(view_pos, 1.0)).y - params.fog_height.x;
+			amount = max(1.0 - exp(min(0.0, height * params.fog_height.y)), amount);
+		}
+		fog = vec4(color * amount, 1.0 - amount);
+	}
+	if ((params.flags & FLAG_VOLUMETRIC_FOG) != 0u) {
+		vec3 at = vec3(screen_uv, -view_pos.z * params.fog_shape.z);
+		if (at.z >= 0.0) {
+			if (at.z < 1.0) {
+				at.z = pow(at.z, params.fog_shape.w);
+			}
+			vec4 volume = textureLod(volumetric_fog, at, 0.0);
+			fog = vec4(fog.rgb * volume.a + volume.rgb, fog.a * volume.a);
+		}
+	}
+	return fog;
+}
+
 void main() {
 	ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
 	if (pix.x >= params.size.x || pix.y >= params.size.y) {
@@ -194,9 +446,9 @@ void main() {
 		return;
 	}
 	vec2 ndc = vec2((float(pix.x) + 0.5) / float(params.size.x) * 2.0 - 1.0, 1.0 - (float(pix.y) + 0.5) / float(params.size.y) * 2.0);
-	vec4 unprojected = params.world_from_clip * vec4(ndc, 0.5, 1.0);
-	vec3 camera = params.camera_position.xyz;
-	vec3 ray = normalize(unprojected.xyz / unprojected.w - camera);
+	vec4 unprojected = params.view_from_clip * vec4(ndc, 0.5, 1.0);
+	// The camera is the origin.
+	vec3 ray = normalize(unprojected.xyz / unprojected.w);
 	float jitter = 0.25 * fract(52.9829189 * fract(dot(vec2(pix), vec2(0.06711056, 0.00583715))));
 
 	vec3 sum = vec3(0.0);
@@ -205,6 +457,9 @@ void main() {
 	vec2 motion = vec2(0.0);
 	float nearness = uintBitsToFloat(front.data[pixel]);
 	bool surface_found = false;
+	vec3 surface_pos = vec3(0.0);
+	uvec2 cluster_pos = uvec2(pix) >> params.cluster_shift;
+	uint cluster_offset = (params.cluster_width * cluster_pos.y + cluster_pos.x) * (params.max_cluster_element_count_div_32 + 32u);
 	for (int k = 0; k < SLICES; k++) {
 		uint base = (pixel * uint(SLICES) + uint(k)) * 2u;
 		float coverage = float(layers.data[base]) / 4096.0;
@@ -228,21 +483,38 @@ void main() {
 		uint j = inst.ids.x + (id - inst.ids.y);
 		vec3 a = points.data[j].xyz;
 		vec3 b = points.data[j + 1u].xyz;
-		vec3 world_a = (inst.world_from_object * vec4(a, 1.0)).xyz;
-		vec3 world_b = (inst.world_from_object * vec4(b, 1.0)).xyz;
+		// Where the simulation has moved the segment, and where it had it last frame.
+		vec3 moved_a = vec3(0.0);
+		vec3 moved_b = vec3(0.0);
+		vec3 before_a = vec3(0.0);
+		vec3 before_b = vec3(0.0);
+		if (inst.guides.z > 1u) {
+			float t_a = float(attributes.data[j] & 0xfffu) / 4095.0;
+			float t_b = float(attributes.data[j + 1u] & 0xfffu) / 4095.0;
+			uint word_a = attributes.data[j + inst.guides.w];
+			uint word_b = attributes.data[j + 1u + inst.guides.w];
+			moved_a = guide_offset(inst.guides, word_a, t_a, inst.guides.x);
+			moved_b = guide_offset(inst.guides, word_b, t_b, inst.guides.x);
+			before_a = guide_offset(inst.guides, word_a, t_a, inst.guides.y);
+			before_b = guide_offset(inst.guides, word_b, t_b, inst.guides.y);
+			a += moved_a;
+			b += moved_b;
+		}
+		vec3 view_a = (inst.view_from_object * vec4(a, 1.0)).xyz;
+		vec3 view_b = (inst.view_from_object * vec4(b, 1.0)).xyz;
 		// The point of the segment nearest the view ray.
-		vec3 segment = world_b - world_a;
-		vec3 to_a = world_a - camera;
+		vec3 segment = view_b - view_a;
 		float along_ray = dot(segment, ray);
 		float length_squared = dot(segment, segment);
 		float denominator = length_squared - along_ray * along_ray;
-		float s = denominator > 1e-12 ? clamp((along_ray * dot(to_a, ray) - dot(segment, to_a)) / denominator, 0.0, 1.0) : 0.5;
-		vec3 world = world_a + segment * s;
+		float s = denominator > 1e-12 ? clamp((along_ray * dot(view_a, ray) - dot(segment, view_a)) / denominator, 0.0, 1.0) : 0.5;
+		vec3 view_pos = view_a + segment * s;
 		vec3 obj_pos = mix(a, b, s);
 		if (!surface_found) {
 			surface_found = true;
+			surface_pos = view_pos;
 			vec4 now = inst.motion_from_object * vec4(obj_pos, 1.0);
-			vec4 before = inst.previous_motion_from_object * vec4(obj_pos, 1.0);
+			vec4 before = inst.previous_motion_from_object * vec4(obj_pos + mix(before_a - moved_a, before_b - moved_b, s), 1.0);
 			motion = (before.xy / before.w - now.xy / now.w) * vec2(0.5, -0.5);
 			if (nearness <= 0.0) {
 				nearness = 1.0 / (inst.clip_from_object * vec4(obj_pos, 1.0)).w;
@@ -260,37 +532,27 @@ void main() {
 		color = max(color, vec3(1e-5));
 		float root_light = mix(inst.atlas_offset.w, 1.0, smoothstep(0.0, 0.35, t));
 		vec3 tangent = length_squared > 1e-14 ? segment * inversesqrt(length_squared) : vec3(0.0, -1.0, 0.0);
-		mat3 object_from_world = transpose(mat3(inst.world_from_object));
+		mat3 object_from_view = transpose(mat3(inst.view_from_object));
 		float scatter = inst.atlas_scale.w;
+		Strand strand = Strand(view_pos, obj_pos, tangent, -ray, color, root_light, jitter);
 
 		// Ambient light, dimmed by the hair between the point and the outside of the head.
 		vec3 outward = obj_pos - inst.head_center.xyz;
 		outward = dot(outward, outward) > 1e-10 ? normalize(outward) : vec3(0.0, 1.0, 0.0);
 		float occlusion = exp(-0.25 * hair_count(inst, obj_pos, outward, 1.0, jitter));
-		vec3 lit = sqrt(color) * scatter * params.ambient.rgb * occlusion * root_light;
+		vec3 lit = sqrt(color) * scatter * ambient_light(normalize(mat3(inst.view_from_object) * outward)) * occlusion * root_light;
 
-		for (uint l = 0u; l < params.light_count; l++) {
-			Light light = lights.data[l];
-			vec3 to_light = light.direction_type.xyz;
-			vec3 energy = light.color_decay.rgb;
-			float distance = 1.0;
-			if (light.direction_type.w > 0.5) {
-				vec3 relative = light.position_inv_range.xyz - world;
-				distance = max(length(relative), 1e-4);
-				to_light = relative / distance;
-				energy *= omni_attenuation(distance, light.position_inv_range.w, light.color_decay.w);
-				if (light.direction_type.w > 1.5) {
-					float cone = max(dot(-to_light, light.direction_type.xyz), light.spot.x);
-					energy *= 1.0 - pow(max(1e-4, (1.0 - cone) / (1.0 - light.spot.x)), light.spot.y);
-				}
+		for (uint l = 0u; l < params.directional_light_count; l++) {
+			vec3 to_light = directional_lights.data[l].direction;
+			vec3 energy = directional_lights.data[l].color * directional_lights.data[l].energy;
+			if (directional_lights.data[l].shadow_opacity > 0.001) {
+				energy *= directional_shadow(l, shadow_start(inst, object_from_view, strand, to_light, 1000.0));
 			}
-			if (max(energy.r, max(energy.g, energy.b)) <= 1e-4) {
-				continue;
-			}
-			vec3 obj_light = normalize(object_from_world * to_light);
-			float n = hair_count(inst, obj_pos, obj_light, light.direction_type.w > 0.5 ? distance : 1.0, jitter);
-			lit += hair_light(tangent, to_light, -ray, color, inst.grid_origin.w, scatter, n) * energy * mix(1.0, root_light, 1.0 - exp(-n));
+			lit += light_strand(inst, object_from_view, strand, to_light, 1.0, energy);
 		}
+		uint cluster_z = uint(clamp(-view_pos.z * params.inv_z_far * 32.0, 0.0, 31.0));
+		lit += light_cluster(inst, object_from_view, strand, cluster_offset, cluster_z, false);
+		lit += light_cluster(inst, object_from_view, strand, cluster_offset, cluster_z, true);
 
 		sum += transmittance * alpha * lit;
 		transmittance *= 1.0 - alpha;
@@ -299,6 +561,12 @@ void main() {
 			break;
 		}
 	}
-	imageStore(color_image, pix, vec4(sum, 1.0 - transmittance));
+	// Fog at the frontmost hair, for all of the pixel's hair.
+	float alpha = 1.0 - transmittance;
+	if (surface_found) {
+		vec4 fog = fog_at(surface_pos, (vec2(pix) + 0.5) / vec2(params.size));
+		sum = sum * fog.a + fog.rgb * alpha;
+	}
+	imageStore(color_image, pix, vec4(sum, alpha));
 	imageStore(surface_image, pix, vec4(motion, nearness * params.depth_ab.y - params.depth_ab.x, 0.0));
 }

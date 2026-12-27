@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/math/basis.h"
+#include "core/math/color.h"
 #include "core/math/projection.h"
 #include "core/math/transform_3d.h"
 #include "core/math/vector2i.h"
@@ -55,6 +57,43 @@ public:
 		Projection view_projection_unjittered; // World to clip, Y up.
 		Projection previous_view_projection_unjittered;
 		Transform3D camera;
+
+		// The frame's lights and their shadow maps, as the scene shaders read them.
+		RID cluster_buffer;
+		uint32_t cluster_size = 0;
+		uint32_t cluster_max_elements = 0;
+		float z_far = 0.0;
+		RID omni_lights;
+		RID spot_lights;
+		RID directional_lights; // A uniform buffer.
+		uint32_t directional_light_count = 0;
+		RID shadow_atlas_depth; // Invalid without one.
+		RID directional_shadow_depth;
+
+		// Fog, as the scene shaders apply it.
+		bool fog_enabled = false;
+		bool depth_fog = false;
+		Color fog_color; // Linear, energy included.
+		float fog_density = 0.0;
+		float fog_height = 0.0;
+		float fog_height_density = 0.0;
+		float fog_depth_begin = 0.0;
+		float fog_depth_end = 0.0;
+		float fog_depth_curve = 1.0;
+		float fog_sun_scatter = 0.0;
+		RID volumetric_fog; // Invalid without it.
+		float volumetric_fog_inv_length = 0.0;
+		float volumetric_fog_detail_spread = 1.0;
+
+		// Ambient light, as the scene shaders have it: ambient_color mixed with the sky's roughest radiance.
+		Color ambient_color; // Linear, energy included.
+		float ambient_sky_mix = 0.0;
+		float ambient_sky_energy = 1.0;
+		RID sky_radiance; // Octahedral, roughness in its mipmaps or layers. Invalid without a sky.
+		bool sky_radiance_array = false;
+		uint32_t sky_radiance_roughest = 0; // The mipmap or layer to read.
+		float sky_radiance_border = 0.0;
+		Basis sky_from_view;
 	};
 
 	struct Output {

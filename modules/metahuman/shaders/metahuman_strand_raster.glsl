@@ -14,6 +14,7 @@
 // Close to the camera these runs are bound by their atomics, which the thinner runs cut without a visible
 // change (card 1121).
 
+#define GUIDE_BINDING 7
 #include "metahuman_strand_inc.glsl"
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
@@ -123,6 +124,10 @@ void main() {
 	uint a1 = attributes.data[j + 1u];
 	vec4 p0 = points.data[j];
 	vec4 p1 = points.data[j + 1u];
+	if (inst.guides.z > 1u) {
+		p0.xyz += guide_offset(inst.guides, attributes.data[j + inst.guides.w], float(a0 & 0xfffu) / 4095.0, inst.guides.x);
+		p1.xyz += guide_offset(inst.guides, attributes.data[j + 1u + inst.guides.w], float(a1 & 0xfffu) / 4095.0, inst.guides.x);
+	}
 	vec4 c0 = inst.clip_from_object * vec4(p0.xyz, 1.0);
 	vec4 c1 = inst.clip_from_object * vec4(p1.xyz, 1.0);
 	const float near = 0.02;

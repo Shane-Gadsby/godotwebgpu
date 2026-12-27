@@ -151,6 +151,9 @@ Ref<MetaHumanStrandData> _build(const MetaHumanGroom &p_groom, const Ref<Triangl
 	LocalVector<int32_t> attribute_values;
 	PackedInt32Array bindings;
 	bindings.resize(curves.size() * 2);
+	// The simulation guides each strand follows, as the ribbons have them.
+	const bool guided = p_groom.sim_curve_a.size() == p_groom.get_curve_count() && p_groom.sim_weight_a.size() == p_groom.get_curve_count();
+	PackedInt32Array guides;
 	int32_t *bound = bindings.ptrw();
 	LocalVector<int> kept;
 	LocalVector<float> along;
@@ -186,6 +189,11 @@ Ref<MetaHumanStrandData> _build(const MetaHumanGroom &p_groom, const Ref<Triangl
 		binding.bind(p_groom.points[first], triangle, barycentrics);
 		*bound++ = triangle;
 		*bound++ = int32_t(barycentrics);
+		if (guided) {
+			const int a = MAX(p_groom.sim_curve_a[curve], 0);
+			const bool second = curve < p_groom.sim_curve_b.size() && p_groom.sim_curve_b[curve] >= 0;
+			guides.push_back(int32_t(MetaHumanStrandData::pack_guides(a, second ? p_groom.sim_curve_b[curve] : a, p_groom.sim_curve_b.is_empty() ? 1.0f : p_groom.sim_weight_a[curve])));
+		}
 	}
 	PackedFloat32Array points;
 	points.resize(point_values.size());
@@ -199,6 +207,7 @@ Ref<MetaHumanStrandData> _build(const MetaHumanGroom &p_groom, const Ref<Triangl
 	data->set_points(points);
 	data->set_attributes(attributes);
 	data->set_root_bindings(bindings);
+	data->set_guide_bindings(guides);
 	data->set_density(MetaHumanHairDensity::build(points, attributes, p_head, p_head_scale, DENSITY_VOXEL));
 	return data;
 }
@@ -249,7 +258,7 @@ void _copy_material(const Ref<ShaderMaterial> &p_material, const Ref<MetaHumanSt
 
 } // namespace
 
-void MetaHumanStrandImport::add(Skeleton3D *p_skeleton, const String &p_groom_path, const Ref<TriangleMesh> &p_head, float p_head_scale) {
+void MetaHumanStrandImport::add(Skeleton3D *p_skeleton, const String &p_groom_path, const Ref<TriangleMesh> &p_head, float p_head_scale, const NodePath &p_simulator) {
 	ERR_FAIL_NULL(p_skeleton);
 	ERR_FAIL_COND_MSG(p_head.is_null(), "MetaHuman: no head LOD 0 to bind the strand hair to.");
 	const String basename = p_groom_path.get_file().get_basename();
@@ -288,6 +297,7 @@ void MetaHumanStrandImport::add(Skeleton3D *p_skeleton, const String &p_groom_pa
 	hair->set_name(basename + "_strand_pass");
 	hair->set_strand_data(data);
 	hair->set_fallback_meshes(meshes);
+	hair->set_simulator_path(p_simulator);
 	p_skeleton->add_child(hair, true);
 	hair->set_owner(p_skeleton->get_owner());
 	print_verbose(vformat("MetaHuman: groom '%s': %d strands, %d points for the strand pass.", p_groom_path, data->get_strand_count(), data->get_point_count()));
