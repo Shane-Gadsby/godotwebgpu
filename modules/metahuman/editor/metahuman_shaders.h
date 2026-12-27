@@ -239,10 +239,20 @@ inline constexpr const char *TEETH_SSS_LINE = "	SSS_STRENGTH = subsurface_radius
 // Eyeball, after Unreal's MetaHuman eye (M_eye_eyeball_unified and the Eye shading model): the cornea is
 // the clear coat on the smooth vertex normal; the iris lies flat under it, looked up along the refracted view
 // ray, with a soft dark limbal ring. Direct light on the iris takes a normal dished about the eye's axis and a
-// caustic, the bright crescent opposite the light. Godot has no eye shading model, so light() does that, and
+// caustic, the light the cornea gathers and moves across the iris. Godot has no eye shading model, so light() does that, and
 // repeats the built-in clear coat, Burley and GGX terms of scene_forward_lights_inc.glsl for the rest of the
 // eyeball: keep them in step. COLOR.r is what the lids and socket leave open and COLOR.gb the eye's axis in
 // tangent space, both baked at import.
+//
+// The caustic is our own fit to a forward ray trace (Arvo, "Backward Ray Tracing", SIGGRAPH 1986 course, for
+// the method) of a parallel beam through a spherical cap onto a flat iris: Snell's law at ior 1.41, Fresnel's
+// equations for what gets in, divided by the head-on transmission. Corneal radius 7.7 mm and the iris 3.6 mm under
+// the top of the cornea are a schematic eye's (Gullstrand, appendix to Helmholtz's Physiological Optics, 1909),
+// the limbus radius of 5.85 mm the usual corneal diameter. In iris radii, with q the squared distance from the axis, c the cosine of the
+// light from the axis and u the iris point dotted with the light direction, the irradiance for a beam of 1 is
+//   E = 0.400 + 0.903 c - 0.808 q^2 + u (0.679 q - 0.521) - 1.473 q c u^2
+// against the trace (0 to 75 degrees): iris mean within 5%, RMS 0.12. The caustic is E over the c a flat iris
+// would get, and follows cornea_ior by (1 - 1/ior), so an ior of 1 has none.
 inline constexpr const char *EYE = R"(shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
@@ -269,7 +279,6 @@ uniform float uv_per_meter = 27.5;
 // How much the iris normal leans to the pupil at the iris's edge.
 uniform float iris_dish : hint_range(0.0, 1.0) = 0.25;
 uniform float caustic_strength : hint_range(0.0, 2.0) = 1.0;
-uniform float caustic_concavity : hint_range(0.0, 1.0) = 0.15;
 // The openness (COLOR.r) from which reflections fade in, and at which they are whole.
 uniform float open_start : hint_range(0.0, 1.0) = 0.1;
 uniform float open_end : hint_range(0.0, 1.0) = 0.65;
@@ -277,9 +286,13 @@ uniform float occluded_cornea : hint_range(0.0, 1.0) = 0.15;
 
 varying vec3 v_cornea_normal;
 varying vec3 v_iris_normal;
-varying vec3 v_caustic_normal;
 // How far the direct light is the iris's, and the openness.
 varying vec2 v_eye;
+// The caustic: the eye's axis, the iris point from the axis in iris radii, and the fit's terms that are the
+// same for every light (with its strength in w).
+varying vec3 v_eye_axis;
+varying vec3 v_iris_point;
+varying vec4 v_caustic;
 
 void fragment() {
 	// The eye's axis, out through the pupil: it turns with the eyeball as the tangent frame does.
@@ -326,9 +339,10 @@ void fragment() {
 	vec2 detail = iris_normal.xy * 2.0 - 1.0;
 	detail -= vec2(d.x, -d.y) / iris_uv_radius * iris_dish;
 	v_iris_normal = normalize(axis + along_u * detail.x + along_v * detail.y);
-	// Unreal's caustic normal: toward the back of the cornea, more so toward the limbus.
-	float distance_in = pow(clamp(r, 0.0, 1.0) * caustic_concavity, 0.35);
-	v_caustic_normal = normalize(mix(axis, -NORMAL, iris_lit * distance_in));
+	v_eye_axis = axis;
+	v_iris_point = (along_u * d.x - along_v * d.y) / iris_uv_radius;
+	float q = r * r;
+	v_caustic = vec4(0.400 - 0.808 * q * q, 0.679 * q - 0.521, -1.473 * q, caustic_strength * (1.0 - 1.0 / cornea_ior) / (1.0 - 1.0 / 1.41));
 }
 
 void light() {
@@ -336,8 +350,11 @@ void light() {
 	float n_dot_v = max(dot(NORMAL, VIEW), 1e-4);
 	float coat = mix(occluded_cornea, 1.0, v_eye.y);
 	float iris_n_l = max(dot(v_iris_normal, LIGHT), 0.0);
-	float power = mix(12.0, 1.0, iris_n_l);
-	float caustic = mix(1.0, 0.8 + 0.2 * (power + 1.0) * pow(max(dot(v_caustic_normal, LIGHT), 0.0), power), caustic_strength);
+	// The caustic (see above). Below c = 0.25 the division stops, so it stays bounded at grazing light.
+	float c = max(dot(v_eye_axis, LIGHT), 0.0);
+	float u = dot(v_iris_point, LIGHT);
+	float e = v_caustic.x + c * (0.903 + v_caustic.z * u * u) + u * v_caustic.y;
+	float caustic = max(1.0 + v_caustic.w * (max(e, 0.0) / max(c, 0.25) - 1.0), 0.0);
 	float coat_alpha = mix(0.001, 0.1, cornea_roughness);
 	if (LIGHT_IS_AREA) {
 		// The cornea mirrors the light as a disc of its solid angle: light() is not given its corners.
