@@ -2816,7 +2816,9 @@ Node *ResourceImporterScene::_generate_meshes(Node *p_node, const Dictionary &p_
 			if (!importer_mesh->has_mesh()) {
 				//do mesh processing
 
-				bool generate_lods = p_generate_lods;
+				// An importer whose meshes already are authored LODs sets this; the mesh's own
+				// `generate/lods` setting still overrides it.
+				bool generate_lods = p_generate_lods && !importer_mesh->has_meta("_authored_lods");
 				bool virtual_geometry = false;
 				float merge_angle = 20.0f;
 				bool create_shadow_meshes = p_create_shadow_meshes;

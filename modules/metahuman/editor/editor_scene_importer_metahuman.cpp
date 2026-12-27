@@ -693,6 +693,8 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 
 			Ref<ImporterMesh> mesh;
 			mesh.instantiate();
+			// The DNA carries its own LODs, each with a matching rig LOD.
+			mesh->set_meta("_authored_lods", true);
 			mesh->set_name(dna_name.trim_suffix("_mesh"));
 			mesh->add_surface(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), material, material.is_valid() ? material->get_name() : String(), Mesh::ARRAY_FLAG_USE_8_BONE_WEIGHTS);
 
