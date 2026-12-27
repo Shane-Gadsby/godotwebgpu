@@ -3020,12 +3020,15 @@ Error EditorFileSystem::_reimport_file(const String &p_file, const HashMap<Strin
 		generator_parameters = *p_generator_parameters;
 	}
 
+	Vector<String> old_dest_files;
 	if (FileAccess::exists(p_file + ".import")) {
 		//use existing
 		Ref<ConfigFile> cf;
 		cf.instantiate();
 		Error err = cf->load(p_file + ".import");
 		if (err == OK) {
+			old_dest_files = cf->get_value("deps", "dest_files", Vector<String>());
+
 			if (cf->has_section("params")) {
 				Vector<String> sk = cf->get_section_keys("params");
 				for (const String &E : sk) {
@@ -3219,6 +3222,17 @@ Error EditorFileSystem::_reimport_file(const String &p_file, const HashMap<Strin
 			String value;
 			VariantWriter::write_to_string(params[base], value, true);
 			f->store_line(base + "=" + value);
+		}
+	}
+
+	// Changed settings can change the names of the imported files (`.ctex` to `.s3tc.ctex`): nothing
+	// refers to the old ones any more, and nothing else would ever delete them.
+	if (err == OK) {
+		const String imported_dir = ProjectSettings::get_singleton()->get_imported_files_path() + "/";
+		for (const String &old : old_dest_files) {
+			if (old.begins_with(imported_dir) && !dest_paths.has(old) && FileAccess::exists(old)) {
+				DirAccess::remove_absolute(old);
+			}
 		}
 	}
 
