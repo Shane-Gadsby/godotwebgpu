@@ -7,7 +7,7 @@
 		Simulates a groom's guide curves every frame and moves the hair meshes in [member hair_meshes] with them. It writes how far every guide point is from where skinning alone would put it into a small texture, which the hair materials' vertex shaders read: every rendered strand, and the hair shell, follows its two guides, so the cost is that of the guides (about 20 000 particles for a MetaHuman) however dense the hair is drawn.
 		The solver runs on the [WorkerThreadPool]. Each frame hands it the bone transforms and takes the result of the run before, so the main thread does not wait for it, and the hair shown is one frame behind the head. On a web export without threads it runs on the main thread.
 		It does no work for hair that nobody can see (every hair mesh hidden, the current [Camera3D] of its viewport farther than [member simulation_distance], or, with [member cull_off_screen], the hair outside that camera's view), and none for hair that has come to rest on a character that is not moving. Hair that is shown again starts from its groomed shape. Only the viewport's current camera counts: a mirror or a second view of the same [World3D] sees the hair still if that camera does not see it.
-		The solver is position-based and steps at a fixed rate of [code]60 * substeps[/code] steps per second, so it behaves the same at any frame rate from 60 frames a second up. At most 1/60 s is caught up in one frame: below 60 frames a second the hair moves a little slower rather than costing more. It keeps segment lengths, pulls toward the groomed shape (from [member root_stiffness] at the root to [member tip_stiffness] at the tip, so the style holds while the ends move), and pushes the hair out of the [MetaHumanHairSimulation]'s colliders. The groom was styled under gravity, so offsets are measured from where the hair rests under it: idle hair keeps exactly its groomed shape.
+		The solver is position-based and steps at a fixed rate of [code]60 * substeps[/code] steps per second, so it behaves the same at any frame rate from 60 frames a second up. At most 1/60 s is caught up in one frame: below 60 frames a second the hair moves a little slower rather than costing more. It keeps segment lengths, pulls toward the groomed shape (from [member root_stiffness] at the root to [member tip_stiffness] at the tip, so the style holds while the ends move), and pushes the hair out of the [MetaHumanHairSimulation]'s colliders. A groom is modeled as it hangs, so gravity is already part of its shape: what moves the hair is the difference between [member gravity] now and gravity of the same strength pointing down the head's own -Y axis. An upright character's idle hair keeps exactly its groomed shape, and on a tilted head it swings toward the world's down.
 		A character that moves farther than [member teleport_distance] or turns more than [member teleport_angle] in one update takes its hair with it.
 		Each hair mesh gets its own copy of its materials, so several instances of a character move their hair independently. A material the game puts on a hair mesh later (an override of the mesh or of a surface) is copied in the same way; after changing a parameter on a material that has already been copied, call [method rebind_materials]. The shader must declare [code]guide_offsets[/code] and [code]guide_point_count[/code], as the importer's hair shaders do, for the hair to move.
 		The MetaHuman importer creates this node for the scalp hair when [code]metahuman/hair/dynamic[/code] is on.
@@ -15,6 +15,12 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="get_guide_offsets" qualifiers="const">
+			<return type="PackedVector3Array" />
+			<description>
+				Returns how far each guide point is drawn from where skinning alone would put it, in skeleton space, laid out as [member MetaHumanHairSimulation.rest_points]. These are the values the hair shaders read, so they are one run behind. Empty before the first update.
+			</description>
+		</method>
 		<method name="get_max_offset" qualifiers="const">
 			<return type="float" />
 			<description>
@@ -66,7 +72,7 @@
 			Fraction of velocity lost per step.
 		</member>
 		<member name="gravity" type="Vector3" setter="set_gravity" getter="get_gravity" default="Vector3(0, -9.8, 0)">
-			Gravity, in world space.
+			Gravity, in world space. Its strength is also what the groomed shape is taken to have been styled under, so changing only its direction makes the hair hang that way.
 		</member>
 		<member name="hair_meshes" type="NodePath[]" setter="set_hair_meshes" getter="get_hair_meshes" default="[]">
 			The [MeshInstance3D]s whose hair materials read the simulation (paths from this node).

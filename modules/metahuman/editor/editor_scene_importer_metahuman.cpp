@@ -1216,7 +1216,10 @@ void _add_colliders(const Context &p_ctx, const Ref<MetaHumanHairSimulation> &p_
 	}
 	const int spine = p_ctx.skeleton->find_bone("spine_04");
 	if (spine >= 0 && neck >= 0) {
-		add(spine, origin(spine), origin(neck), _fit_radius(p_body_vertices, { "spine_04", "spine_05" }, origin(spine), origin(neck), 0.1));
+		const float radius = _fit_radius(p_body_vertices, { "spine_04", "spine_05" }, origin(spine), origin(neck), 0.1);
+		// The capsule's round end stops at the neck joint. Centred there, a ball as thick as the chest
+		// reaches the ears and throws the hair out sideways when the head tilts into it (task 1086).
+		add(spine, origin(spine), origin(neck).move_toward(origin(spine), radius), radius);
 	}
 	for (const char *side : { "l", "r" }) {
 		const String clavicle_name = String("clavicle_") + side;
@@ -1275,8 +1278,6 @@ bool _build_dynamics(Context &p_ctx, const MetaHumanGroom &p_groom, float p_coll
 	// Unreal's radius is for its own solver and bodies (Ava's hair says 5 cm); here it is a margin around
 	// colliders fitted to the skin and the clothes, so more than a centimetre only holds hair off them.
 	r_dynamics.simulation->set_collision_margin(MIN(p_collision_radius, 0.01f));
-	// The rest sag, found here once rather than by every copy of the character at run time.
-	r_dynamics.simulation->bake_equilibrium(p_ctx.global_rests);
 	return true;
 }
 

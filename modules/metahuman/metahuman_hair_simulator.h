@@ -32,7 +32,6 @@
 
 #include "core/io/resource.h"
 #include "core/object/worker_thread_pool.h"
-#include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "scene/3d/skeleton_modifier_3d.h"
 #include "scene/resources/image_texture.h"
@@ -41,7 +40,7 @@
 class Image;
 class MeshInstance3D;
 
-// What the solver is run with. The rest sag of the hair depends on all of it but the wind.
+// What the solver is run with.
 struct MetaHumanHairSolverSettings {
 	Vector3 gravity = Vector3(0, -9.8, 0);
 	float damping = 0.1;
@@ -78,11 +77,6 @@ class MetaHumanHairSimulation : public Resource {
 	PackedVector3Array collider_tails; // The capsule's other end, same space; empty for spheres.
 	PackedFloat32Array collider_radii;
 	float collision_margin = 0.0;
-	// Where each point hangs at rest under gravity, from its rest position, in skeleton space.
-	PackedVector3Array equilibrium;
-	int64_t equilibrium_key = 0;
-	// Equilibria found at run time for other settings, so only the first copy pays for them.
-	HashMap<int64_t, PackedVector3Array> equilibrium_cache;
 
 protected:
 	static void _bind_methods();
@@ -107,19 +101,6 @@ public:
 	PackedFloat32Array get_collider_radii() const;
 	void set_collision_margin(float p_margin);
 	float get_collision_margin() const;
-	void set_equilibrium(const PackedVector3Array &p_equilibrium);
-	PackedVector3Array get_equilibrium() const;
-	void set_equilibrium_key(int64_t p_key);
-	int64_t get_equilibrium_key() const;
-
-	// Everything the equilibrium depends on, as one number.
-	int64_t compute_equilibrium_key(const MetaHumanHairSolverSettings &p_settings) const;
-	// The stored or cached equilibrium for a key, or an empty array.
-	PackedVector3Array find_equilibrium(int64_t p_key) const;
-	void cache_equilibrium(int64_t p_key, const PackedVector3Array &p_equilibrium);
-	// Finds the equilibrium for the default settings and stores it (done at import).
-	// p_bone_rests are the skeleton's global bone rests.
-	void bake_equilibrium(const Vector<Transform3D> &p_bone_rests);
 };
 
 // Simulates a groom's guides every frame and hands the hair meshes how far each guide point moved
@@ -156,8 +137,7 @@ public:
 		float margin = 0.0;
 		int steps = 0;
 		bool simulating = true;
-		bool restore = false; // Put the points back at their equilibrium.
-		bool settle = false; // Find the equilibrium first (slow: only with none stored).
+		bool restore = false; // Put the points back in their groomed shape.
 		bool carry = false; // The character jumped: move the points with it.
 		Transform3D carry_transform;
 		// State.
@@ -165,7 +145,7 @@ public:
 		LocalVector<Vector3> previous;
 		LocalVector<Vector3> targets;
 		LocalVector<Transform3D> guide_transforms; // World space.
-		PackedVector3Array equilibrium;
+		LocalVector<Vector3> accelerations; // One per guide.
 		// Results.
 		PackedByteArray offsets; // The texture's texels.
 		float max_offset = 0.0;
@@ -202,7 +182,6 @@ private:
 	bool unseen = false;
 	int still_runs = 0;
 	float accumulated = 0.0;
-	int64_t equilibrium_key = 0;
 	uint64_t steps_run = 0;
 	uint64_t uploads = 0;
 	// The bones `Job::skin` holds, and their inverse rests.
@@ -285,6 +264,8 @@ public:
 	float get_max_offset() const;
 	// The mean of the same over all guide points.
 	float get_mean_offset() const;
+	// The offsets the hair meshes are drawn with, point_count per guide, in skeleton space.
+	PackedVector3Array get_guide_offsets() const;
 
 	~MetaHumanHairSimulator();
 };
