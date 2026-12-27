@@ -698,7 +698,8 @@ webgpu_tests/shadow_pass_cap/run.sh --web bin/godot.web.template_release.wasm32.
 # Compatibility lights every shadowed light in the one base pass (task 845): 200 objects, 1 to 8 shadowed lamps and a sun,
 # one draw each, pictures against Forward+'s, and a material with too many textures keeping passes; the sun's shadow under
 # the orthogonal camera in Forward+, Forward Mobile and Compatibility (task 1032). Vertex lit, the sun and its shadow are
-# summed before the encode: no pixel brighter with the shadow on, and Forward+'s picture (task 860). After a change to the
+# summed before the encode: no pixel brighter with the shadow on, and Forward+'s picture (task 860). A shadow to opacity
+# floor over a background is as clear and as opaque as Forward+'s, under a sun, a lamp and both (task 1038). After a change to the
 # light passes, scene.glsl's shadow or light code, or a texture unit the scene renderer takes. Under a minute:
 webgpu_tests/base_pass_shadows/run.sh
 webgpu_tests/base_pass_shadows/run.sh --web bin/godot.web.template_release.wasm32.nothreads.webgl.zip

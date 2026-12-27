@@ -61,13 +61,16 @@ draws() {
 }
 "$binary" --headless --path "$project" --import >/dev/null 2>&1
 
-cases=0s,0sn,0sv,0snv,1s,2s,4s,8s,4,4st
+# a: shadow to opacity floors, red where shadowed (task 1038). 1atr's lamp finds no texture unit, so keeps a pass of its own.
+cases=0s,0sn,0sv,0snv,1s,2s,4s,8s,4,4st,0sa,1a,1sa,1atr
 run compatibility gl_compatibility opengl3 $cases
 run forward_plus forward_plus vulkan $cases,8p
 run mobile mobile vulkan 0s,0sn,0sv,0snv
 # With a sun, its 200 shadow casters are counted too.
 for case in 0s 1s 2s 4s 8s; do draws compatibility $case 400; done
 draws compatibility 4 200
+# The shadow to opacity floor casts no shadow, and is one draw under both the sun and the lamp.
+draws compatibility 1sa 399
 # Desktop GL samples 32 textures in a stage: 27 and the sun's shadow map leave room for all four lamps (task 1009).
 draws compatibility 4st 400
 # Above the default cap of four lamps an object's further ones are unshadowed, which Forward+ does not do.
@@ -81,7 +84,7 @@ for renderer in compatibility forward_plus mobile; do
 	echo "== $renderer: the sun's shadow, vertex lit"
 	python3 "$here/compare.py" "$out/$renderer" "$out/forward_plus" "0sv!<0snv" || failed=1
 done
-python3 "$here/compare.py" "$out/compatibility" "$out/forward_plus" 0s 0sv 1s 2s 4s 4 4st || failed=1
+python3 "$here/compare.py" "$out/compatibility" "$out/forward_plus" 0s 0sv 1s 2s 4s 4 4st 0sa 1a 1sa 1atr || failed=1
 # 29 leave room for two of them: the others keep a pass of 200 draws each (600 or 400 if a lamp's or the sun's shadow is
 # lost). The textures are white, so Forward+'s picture holds.
 run many_textures gl_compatibility opengl3 4st 29
@@ -96,7 +99,7 @@ rm "$project/override.cfg"
 if [ -n "$web" ]; then
 	echo "== web (WebGL 2)"
 	xvfb-run -a -s "-screen 0 1280x720x24" node "$here/run_web.mjs" --editor "$binary" --template "$web" --project "$project" --out "$out/web" || failed=1
-	python3 "$here/compare.py" "$out/web" "$out/forward_plus" "0sv!<0snv" 0sv 1s 2s 4s 4 4st || failed=1
+	python3 "$here/compare.py" "$out/web" "$out/forward_plus" "0sv!<0snv" 0sv 1s 2s 4s 4 4st 0sa 1a 1sa 1atr || failed=1
 fi
 [ $failed -eq 0 ] && echo "RESULT PASS" || echo "RESULT FAIL"
 exit $failed

@@ -4,7 +4,9 @@ extends Node3D
 # `-- --cases=<name,...> [--out=<dir>]`; a case is <lamps>[s][t]: lamps (omni and spot by turns), s a sun, t a material with
 # many textures (--textures), which leaves too few texture units for every lamp, k an area light, a reflection probe, a decal and a
 # vertex lit and a transparent box besides, p every lamp an omni but the last, a spot with a projector texture, n the sun
-# without its shadow, v everything vertex lit, which keeps the one light of the first pass apart in the shader (task 860).
+# without its shadow, v everything vertex lit, which keeps the one light of the first pass apart in the shader (task 860),
+# r a reflection probe which changes nothing but takes a texture unit,
+# a a shadow_to_opacity floor which writes ALPHA, so it is blended: the blue background shows where no shadow falls (task 1038).
 
 const BOXES := 199 # And the floor: 200 objects.
 
@@ -14,7 +16,7 @@ var stage: Node3D
 
 func _ready() -> void:
 	var out := ""
-	var cases := "0sv,0snv,1s,2s,4s,8s,4,4st"
+	var cases := "0sv,0snv,1s,2s,4s,8s,4,4st,0sa,1a,1sa,1atr"
 	var textures := 12
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--cases="):
@@ -43,9 +45,21 @@ func _ready() -> void:
 	for case in cases.split(",", false):
 		stage = Node3D.new()
 		add_child(stage)
+		# Something for a shadow catcher to let through, and the light which colours its shadows.
+		env.environment.background_color = Color(0.35, 0.45, 0.6) if case.contains("a") else Color.BLACK
+		env.environment.ambient_light_color = Color.WHITE if case.contains("a") else Color(0.15, 0.15, 0.15)
 		build(int(case), case.contains("s"), textures if case.contains("t") else 0, case.contains("p"), case.contains("v"))
+		if case.contains("a"):
+			shadow_floor(31 if case.contains("t") else 0)
 		if case.contains("k"):
 			extras()
+		if case.contains("r"):
+			# It only takes the last texture unit of the floor with textures.
+			var spare := ReflectionProbe.new()
+			spare.size = Vector3(30, 10, 20)
+			spare.intensity = 0.0
+			spare.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
+			stage.add_child(spare)
 		if case.contains("n"):
 			for sun_light in stage.find_children("*", "DirectionalLight3D", false, false):
 				sun_light.shadow_enabled = false
@@ -157,6 +171,22 @@ func build(lamps: int, sun: bool, textures: int, projector: bool, vertex_lit: bo
 		d.shadow_enabled = true
 		d.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 		stage.add_child(d)
+
+
+# The floor, which is the first box built, as a shadow catcher: red where shadowed, clear where lit. Red and white
+# ambient light, so the opacity in a shadow (at most the ambient light on the albedo) is 1. With textures it leaves
+# no texture unit for a lamp's shadow map, and the lamp keeps a pass to itself.
+func shadow_floor(textures: int) -> void:
+	var shader := Shader.new()
+	var sum := "1.0"
+	var uniforms := ""
+	for i in textures:
+		uniforms += "uniform sampler2D t%d : hint_default_white;\n" % i
+		sum += " * texture(t%d, UV).r" % i
+	shader.code = "shader_type spatial;\nrender_mode shadow_to_opacity;\n%svoid fragment() { ALBEDO = vec3(%s, 0.0, 0.0); ALPHA = 1.0; }\n" % [uniforms, sum]
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	(stage.get_child(0) as MeshInstance3D).material_override = material
 
 
 # What else takes texture units or a path of its own, to catch a clash (which GL reports as an error).

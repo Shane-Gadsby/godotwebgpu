@@ -25,6 +25,13 @@ LIMITS = {
     "4st": (0.8, 0.4),  # 0.46, 0.10%; 1.33, 0.89%.
     "8s": (0.85, 0.4),  # 0.67, 0.11%; 1.06, 0.12%: the mean is what catches these.
     "8p": (2.4, 2.0),  # 1.94, 1.26%; 2.96, 3.02%.
+    # Shadow to opacity (task 1038): as it matches, and with the floor's alpha taken from before its lights (112 and up) or,
+    # 1sa, from the first pass's light alone (30). A lamp's falloff leaves the floor faintly red, which Compatibility
+    # blends encoded and Forward+ linear.
+    "0sa": (1.0, 1.5),  # 0.42, 0.83%.
+    "1a": (7.0, 13.0),  # 5.17, 10.74%.
+    "1sa": (1.0, 1.5),  # 0.49, 0.82%.
+    "1atr": (7.0, 13.0),  # 5.17, 10.74%.
 }
 # For a <case>+: 4st with two lamps in passes of their own.
 MEAN = 4.0

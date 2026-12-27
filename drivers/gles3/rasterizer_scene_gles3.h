@@ -971,7 +971,7 @@ private:
 	void _render_shadow_multi_draws(uint64_t p_spec_constants, RenderingServerTypes::RenderInfo *p_render_info);
 
 	// The shadowed lights an object is lit by in its base pass. Any others get an additive pass each, as all of them did
-	// before (vertex lit and shadow to opacity materials, a second sun, or more lights than there are texture units for).
+	// before (vertex lit materials, a second sun, or more lights than there are texture units for).
 	struct BasePassShadows {
 		static constexpr uint32_t MAX_LIGHTS = 8;
 		int32_t positional_end = 0; // None of `light_passes` before this one has a pass of its own.
