@@ -170,7 +170,9 @@ inline constexpr const char *SKIN_SSS_LINES =
 		"	SSS_TRANSMITTANCE_COLOR = vec4(transmittance_color, transmittance_amount * scatter);\n"
 		"	SSS_TRANSMITTANCE_DEPTH = transmittance_depth;\n";
 
-// Eyeball: sclera everywhere, the iris texture scaled into the disc around the front of the UV.
+// Eyeball: sclera everywhere, the iris texture scaled into the disc around the front of the UV. The
+// cornea and the tear film are the clear coat, which lights the smooth vertex normal, so there is one
+// clean highlight over a matte iris and white, as Unreal's Eye shading model draws.
 inline constexpr const char *EYE = R"(shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
@@ -178,6 +180,11 @@ uniform sampler2D sclera_color_map : source_color, filter_linear_mipmap_anisotro
 uniform sampler2D iris_color_map : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D sclera_normal_map : hint_normal, filter_linear_mipmap;
 uniform sampler2D iris_normal_map : hint_normal, filter_linear_mipmap, repeat_disable;
+uniform sampler2D veins_map : source_color, hint_default_white, filter_linear_mipmap;
+uniform float veins_strength : hint_range(0.0, 1.0) = 0.6;
+// Unreal flattens the sclera normal (FlattenNormal); at full strength the white reads as crumpled foil.
+uniform float sclera_normal_strength : hint_range(0.0, 1.0) = 0.3;
+uniform float cornea_roughness : hint_range(0.0, 1.0) = 0.25;
 uniform vec2 iris_center = vec2(0.5, 0.5);
 uniform float iris_uv_radius = 0.15;
 uniform float limbus_width = 0.012;
@@ -196,18 +203,43 @@ void fragment() {
 	float r = length(d);
 	vec2 iris_uv = d / (2.0 * iris_uv_radius) + vec2(0.5);
 	float iris = 1.0 - smoothstep(iris_uv_radius - limbus_width, iris_uv_radius, r);
-	vec3 sclera = texture(sclera_color_map, UV).rgb;
+	vec3 sclera = texture(sclera_color_map, UV).rgb * mix(vec3(1.0), texture(veins_map, UV).rgb, veins_strength);
 	vec3 iris_color = texture(iris_color_map, iris_uv).rgb;
 	float limbus = smoothstep(iris_uv_radius - 2.0 * limbus_width, iris_uv_radius, r) * (1.0 - smoothstep(iris_uv_radius, iris_uv_radius + limbus_width, r));
 	ALBEDO = mix(sclera, iris_color, iris) * (1.0 - limbus * limbus_darkness);
-	vec3 n = mix(texture(sclera_normal_map, UV).rgb, texture(iris_normal_map, iris_uv).rgb, iris);
-	NORMAL_MAP = n;
-	ROUGHNESS = mix(0.25, 0.4, iris);
-	SPECULAR = 0.5;
+	vec3 sclera_normal = mix(vec3(0.5, 0.5, 1.0), texture(sclera_normal_map, UV).rgb, sclera_normal_strength);
+	NORMAL_MAP = mix(sclera_normal, texture(iris_normal_map, iris_uv).rgb, iris);
+	ROUGHNESS = mix(0.45, 0.6, iris);
+	SPECULAR = 0.3;
+	CLEARCOAT = 1.0;
+	CLEARCOAT_ROUGHNESS = cornea_roughness;
 }
 )";
 
-// The eye shell and the lacrimal edge: a wet layer that only adds a specular reflection.
+// The eye shell, Unreal's eye occlusion mesh: a soft unlit shadow where the lids meet the eyeball,
+// which a shadow map cannot resolve. UV.y runs from the upper lid (0) to the lower lid (1).
+inline constexpr const char *EYE_OCCLUSION = R"(shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_back, unshaded, shadows_disabled;
+
+uniform vec3 shadow_color : source_color = vec3(0.035, 0.012, 0.008);
+// Where in UV.y the shadow fades out below the upper lid and builds up towards the lower one. The lid
+// margins are near 0.25 and 0.75; the mesh continues under the lids and over the lower lid's rim.
+uniform float top_start : hint_range(0.0, 1.0) = 0.22;
+uniform float top_end : hint_range(0.0, 1.0) = 0.55;
+uniform float bottom_start : hint_range(0.0, 1.0) = 0.62;
+uniform float bottom_end : hint_range(0.0, 1.0) = 0.8;
+uniform float opacity : hint_range(0.0, 1.0) = 0.8;
+
+void fragment() {
+	float top = 1.0 - smoothstep(top_start, top_end, UV.y);
+	// Faded out again over the lower lid's skin, or it draws a dark line there.
+	float bottom = smoothstep(bottom_start, bottom_end, UV.y) * (1.0 - smoothstep(bottom_end, 0.95, UV.y));
+	ALBEDO = shadow_color;
+	ALPHA = max(top, 0.45 * bottom) * opacity;
+}
+)";
+
+// The lacrimal edge (the tear line): a wet layer that only adds a specular reflection.
 inline constexpr const char *WET = R"(shader_type spatial;
 render_mode blend_premul_alpha, depth_draw_never, cull_back, specular_schlick_ggx, shadows_disabled;
 
@@ -221,23 +253,29 @@ void fragment() {
 }
 )";
 
+// Teeth, gums and tongue, one mesh and one material. Teeth mask 001 tells them apart: red covers the
+// teeth, alpha the tongue, and blue is the tongue's papillae; the rest is gum and mouth lining.
 inline constexpr const char *TEETH = R"(shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
 uniform sampler2D base_color_map : source_color, filter_linear_mipmap_anisotropic;
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap;
+uniform sampler2D mouth_mask_map : hint_default_transparent, filter_linear_mipmap;
 // Teeth mask 002, red: depth into the mouth, 1 at the front teeth, 0 down the throat.
 uniform sampler2D mouth_depth_map : hint_default_white, filter_linear_mipmap;
-uniform float roughness : hint_range(0.0, 1.0) = 0.35;
+uniform float enamel_roughness : hint_range(0.0, 1.0) = 0.17;
+uniform float gum_roughness : hint_range(0.0, 1.0) = 0.25;
+uniform float tongue_roughness : hint_range(0.0, 1.0) = 0.45;
 uniform float mouth_darkening : hint_range(0.0, 1.0) = 0.85;
 
 void fragment() {
 	float depth = texture(mouth_depth_map, UV).r;
 	// The inside of the mouth gets little light; no shadow map resolves that at mouth scale.
 	float occlusion = mix(1.0 - mouth_darkening, 1.0, depth * depth);
+	vec4 mask = texture(mouth_mask_map, UV);
 	ALBEDO = texture(base_color_map, UV).rgb * occlusion;
 	NORMAL_MAP = texture(normal_map, UV).rgb;
-	ROUGHNESS = roughness;
+	ROUGHNESS = mix(mix(gum_roughness, enamel_roughness, mask.r), tongue_roughness + 0.1 * mask.b, mask.a);
 	SPECULAR = 0.5 * occlusion;
 	AO = occlusion;
 }
