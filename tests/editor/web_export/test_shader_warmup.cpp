@@ -35,6 +35,9 @@ TEST_FORCE_LINK(test_shader_warmup)
 #if defined(TOOLS_ENABLED) && defined(GLES3_ENABLED)
 
 #include "drivers/gles3/shader_warmup_gles3.h"
+#include "drivers/gles3/shaders/canvas.glsl.gen.h"
+#include "drivers/gles3/shaders/scene.glsl.gen.h"
+#include "servers/rendering/rendering_server_enums.h"
 
 #include "platform/web/export/web_renderer.h"
 
@@ -108,6 +111,56 @@ TEST_CASE("[WebExport][ShaderWarmup] Merging lists joins what a recording of the
 	CHECK(String(Dictionary(read[1])["shader"]) == "SkyShaderGLES3");
 }
 
+TEST_CASE("[WebExport][ShaderWarmup] A mark of the first frames survives a merge, and \"wait for all\" marks everything") {
+	Array scenes;
+	Dictionary first = version("SceneShaderGLES3", "aaa", { 0, 95, 0, 7 });
+	first["start"] = PackedByteArray({ 0, 1 });
+	scenes.push_back(first);
+	Array played;
+	Dictionary second = version("SceneShaderGLES3", "aaa", { 0, 95 });
+	second["start"] = PackedByteArray({ 1 });
+	played.push_back(second);
+	played.push_back(version("SkyShaderGLES3", "ccc", { 0, 2 })); // No marks: a list made before there were any.
+
+	Vector<PackedByteArray> lists;
+	lists.push_back(ShaderWarmupGLES3::make_list(scenes));
+	lists.push_back(ShaderWarmupGLES3::make_list(played));
+	const PackedByteArray merged = ShaderWarmupGLES3::merge_lists(lists);
+	CHECK(ShaderWarmupGLES3::count_programs(merged) == 3);
+	CHECK(ShaderWarmupGLES3::count_start_programs(merged) == 2);
+	CHECK(ShaderWarmupGLES3::count_start_programs(ShaderWarmupGLES3::merge_lists(lists, true)) == 3);
+}
+
+TEST_CASE("[WebExport][ShaderWarmup] A listed program is adjusted to the device that replays it") {
+	ShaderWarmupGLES3::DeviceTraits phone;
+	phone.depth_prepass = false;
+	phone.float_textures = false;
+	phone.positional_shadow_quality = RSE::SHADOW_QUALITY_HARD;
+	phone.directional_shadow_quality = RSE::SHADOW_QUALITY_SOFT_HIGH;
+
+	uint64_t canvas = CanvasShaderGLES3::DISABLE_LIGHTING;
+	CHECK(ShaderWarmupGLES3::filter_program("CanvasShaderGLES3", CanvasShaderGLES3::MODE_DEFAULT, canvas, phone));
+	CHECK(canvas == (CanvasShaderGLES3::DISABLE_LIGHTING | CanvasShaderGLES3::USE_RGBA_SHADOWS));
+	CHECK(ShaderWarmupGLES3::filter_program("CanvasShaderGLES3", CanvasShaderGLES3::MODE_DEFAULT, canvas, ShaderWarmupGLES3::DeviceTraits()));
+	CHECK(canvas == CanvasShaderGLES3::DISABLE_LIGHTING);
+
+	// The depth pre-pass goes where there is none; shadow casting stays.
+	uint64_t depth = SceneShaderGLES3::DISABLE_FOG;
+	CHECK_FALSE(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_DEPTH, depth, phone));
+	CHECK_FALSE(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_DEPTH_INSTANCING, depth, phone));
+	CHECK(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_DEPTH, depth, ShaderWarmupGLES3::DeviceTraits()));
+	uint64_t shadow = SceneShaderGLES3::RENDER_SHADOWS;
+	CHECK(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_DEPTH, shadow, phone));
+
+	// The shadow filter is this device's: omni and spot by the positional setting, the sun by the directional one.
+	uint64_t omni = SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::ADDITIVE_OMNI | SceneShaderGLES3::SHADOW_MODE_PCF_5;
+	CHECK(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_COLOR, omni, phone));
+	CHECK(omni == (SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::ADDITIVE_OMNI));
+	uint64_t sun = SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::SHADOW_MODE_PCF_5;
+	CHECK(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_COLOR, sun, phone));
+	CHECK(sun == (SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::SHADOW_MODE_PCF_13));
+}
+
 TEST_CASE("[WebExport][ShaderWarmup] Bytes that are not a list hold no programs") {
 	PackedByteArray garbage;
 	garbage.resize(40);
@@ -128,6 +181,40 @@ TEST_CASE("[WebExport][ShaderWarmup] Bytes that are not a list hold no programs"
 	Vector<PackedByteArray> lists;
 	lists.push_back(garbage);
 	CHECK(ShaderWarmupGLES3::merge_lists(lists).is_empty());
+}
+
+TEST_CASE("[WebExport][ShaderWarmup] The remembered programs are read back only for the engine and project they were written for") {
+	Array versions;
+	versions.push_back(version("SceneShaderGLES3", "aaa", { 0, 95, 2, 7 }));
+	const PackedByteArray list = ShaderWarmupGLES3::make_list(versions);
+	PackedByteArray file = ShaderWarmupGLES3::encode_memory("engine and project", list);
+	CHECK(ShaderWarmupGLES3::count_programs(ShaderWarmupGLES3::decode_memory("engine and project", file)) == 2);
+	CHECK(ShaderWarmupGLES3::decode_memory("engine and projecT", file).is_empty());
+	CHECK(ShaderWarmupGLES3::decode_memory("another key", file).is_empty());
+	CHECK(ShaderWarmupGLES3::decode_memory("engine and project", PackedByteArray()).is_empty());
+	CHECK(ShaderWarmupGLES3::decode_memory("engine and project", file.slice(0, 8)).is_empty());
+	// Cut short, the list in it is not one.
+	CHECK(ShaderWarmupGLES3::count_programs(ShaderWarmupGLES3::decode_memory("engine and project", file.slice(0, file.size() - 5))) == 0);
+	// Larger than anything this writes: not read.
+	file.resize(file.size() + ShaderWarmupGLES3::MEMORY_MAX_BYTES);
+	CHECK(ShaderWarmupGLES3::decode_memory("engine and project", file).is_empty());
+}
+
+TEST_CASE("[WebExport][ShaderWarmup] The remembered programs are capped, the oldest going first") {
+	Array versions;
+	versions.push_back(version("SceneShaderGLES3", "old", { 0, 1, 0, 2 }));
+	versions.push_back(version("SceneShaderGLES3", "middle", { 0, 3 }));
+	versions.push_back(version("SceneShaderGLES3", "new", { 0, 4, 0, 5 }));
+	const PackedByteArray list = ShaderWarmupGLES3::make_list(versions);
+	CHECK(ShaderWarmupGLES3::count_programs(ShaderWarmupGLES3::cap_list(list, 5, 1 << 20)) == 5);
+	const Array capped = ShaderWarmupGLES3::read_list(ShaderWarmupGLES3::cap_list(list, 4, 1 << 20));
+	REQUIRE(capped.size() == 2);
+	CHECK(String(Dictionary(capped[0])["key"]) == "middle");
+	CHECK(String(Dictionary(capped[1])["key"]) == "new");
+	const PackedByteArray small = ShaderWarmupGLES3::cap_list(list, 100, list.size() - 1);
+	CHECK(small.size() < list.size());
+	CHECK(String(Dictionary(ShaderWarmupGLES3::read_list(small)[0])["key"]) != "old");
+	CHECK(ShaderWarmupGLES3::cap_list(list, 100, 4).is_empty());
 }
 
 TEST_CASE("[WebExport][ShaderWarmup] Only a WebGL 2 build compiles shaders while loading") {

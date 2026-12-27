@@ -5,6 +5,8 @@
 		createShader: 0, deleteShader: 0, detachShader: 0, compileShader: 0, linkProgram: 0, sourceBytes: 0, commentLines: 0,
 		shaderStatus: 0, linkStatus: 0, completionStatus: 0, getUniformLocation: 0, getUniformBlockIndex: 0,
 		duplicatePrograms: 0, linkedSourceBytes: 0,
+		// Programs linked after the game's first frame, and after the fixture showed its first stage (board task 855).
+		linkedInPlay: 0, linkedInStages: 0,
 	};
 	const sources = new WeakMap(); // shader -> source
 	const attached = new WeakMap(); // program -> sources
@@ -36,6 +38,7 @@
 	// counted from the game's first one (its `FIRSTFRAME` line), which is drawn behind the loading screen.
 	let frame = 0;
 	let firstFrame = -1;
+	let staged = false;
 	const tick = () => {
 		frame++;
 		requestAnimationFrame(tick);
@@ -45,6 +48,9 @@
 	console.log = function (...args) {
 		if (firstFrame < 0 && String(args[0]).startsWith('FIRSTFRAME')) {
 			firstFrame = frame;
+		}
+		if (args[0] === 'STAGES') {
+			staged = true;
 		}
 		return log.apply(this, args);
 	};
@@ -94,6 +100,8 @@
 	wrap(p, 'transformFeedbackVaryings', (program) => feedback.add(program));
 	wrap(p, 'linkProgram', (program) => {
 		c.linkProgram++;
+		c.linkedInPlay += firstFrame >= 0 && frame > firstFrame + 1 ? 1 : 0;
+		c.linkedInStages += staged ? 1 : 0;
 		linked.set(program, label(attached.get(program) || []));
 		if ((attached.get(program) || []).some((source) => source.includes('late_shader_mark'))) {
 			late.set(program, { name: linked.get(program), linked: frame, drawn: -1 });
@@ -153,6 +161,7 @@
 		}
 		return extension;
 	};
+	window.__glLinked = () => [...linked.values()];
 	window.__glNeverDrawn = () => [...linked].filter(([program]) => !drawn.has(program)).map(([, name]) => name);
 	window.__glCounts = () => ({ ...c, liveShaders: c.createShader - c.deleteShader });
 })();
