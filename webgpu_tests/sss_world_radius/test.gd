@@ -83,6 +83,36 @@ func measure(p_plane: MeshInstance3D, p_mode: String, p_strength: float) -> Arra
 		spreads.append_array([across, down])
 	return spreads
 
+# SPECULAR_LOBES (task 1049), seen and lit head-on, where the highlight's height is the mix of the two lobes' GGX
+# peaks over the single one's: 0.5 / 0.8^4 + 0.5 / 1.1^4 = 1.562.
+func check_lobes(p_plane: MeshInstance3D) -> void:
+	p_plane.mesh = QuadMesh.new()
+	p_plane.mesh.size = Vector2(4, 4)
+	cam.position = Vector3(0, 0, 1)
+	sun.rotation = Vector3.ZERO
+	sun.shadow_enabled = false
+	var peaks := []
+	for lines: String in ["", "SPECULAR_LOBES = vec3(1.0, 1.0, 0.5);", "SPECULAR_LOBES = vec3(0.8, 1.1, 0.5);"]:
+		var shader := Shader.new()
+		shader.code = """shader_type spatial;
+render_mode ambient_light_disabled, specular_schlick_ggx;
+void fragment() {
+	ALBEDO = vec3(0.0);
+	ROUGHNESS = 0.5;
+	SPECULAR = 0.5;
+	%s
+}
+""" % lines
+		var mat := ShaderMaterial.new()
+		mat.shader = shader
+		p_plane.material_override = mat
+		var img := await shoot()
+		peaks.append(img.get_pixel(img.get_width() / 2, img.get_height() / 2).srgb_to_linear().g)
+	var same: float = peaks[1] / peaks[0]
+	var two: float = peaks[2] / peaks[0]
+	check(absf(same - 1.0) < 0.03, "two equal lobes look like one (%.3f times)" % same)
+	check(absf(two - 1.562) < 0.08, "lobes at 0.8 and 1.1 of the roughness raise the peak 1.56 times (%.3f)" % two)
+
 func _initialize() -> void:
 	run.call_deferred()
 
@@ -147,6 +177,8 @@ void fragment() {
 		var img := await shoot()
 		levels.append(img.get_pixel(img.get_width() / 2, img.get_height() / 2).r)
 	check(levels[1] > levels[0] + 0.1, "light comes through a thin slab with a 1 cm radius (%.3f, %.3f without)" % [levels[1], levels[0]])
+
+	await check_lobes(plane)
 
 	print("DONE failures=", failures)
 	quit(failures)

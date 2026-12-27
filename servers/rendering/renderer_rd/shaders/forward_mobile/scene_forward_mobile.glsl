@@ -1202,6 +1202,9 @@ void main() {
 	vec2 screen_uv = gl_FragCoord.xy * scene_data.screen_pixel_size;
 
 	float sss_strength_highp = 0.0;
+#ifdef SPECULAR_LOBES_USED
+	vec3 specular_lobes = vec3(1.0, 1.0, 0.0);
+#endif
 
 #ifdef ALPHA_SCISSOR_USED
 	float alpha_scissor_threshold_highp = 1.0;
@@ -1258,6 +1261,10 @@ void main() {
 	{
 #CODE : FRAGMENT
 	}
+
+#if defined(SPECULAR_LOBES_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && !defined(USE_VERTEX_LIGHTING)
+	light_specular_lobes = hvec3(specular_lobes);
+#endif
 
 	// Store variables in half precision after user shader code is run.
 	hvec3 view = hvec3(view_highp);

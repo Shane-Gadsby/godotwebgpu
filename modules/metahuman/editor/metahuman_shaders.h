@@ -36,7 +36,7 @@
 
 namespace MetaHumanShaders {
 
-// Head and body skin. SRMF: R specular, G roughness, B metallic (always 0 on skin), A unused.
+// Head and body skin. SRMF: R specular (Unreal's scale), G roughness, B metallic (always 0 on skin), A peach fuzz (unused).
 inline constexpr const char *SKIN = R"(shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx, sss_mode_skin, sss_world_radius;
 
@@ -55,6 +55,10 @@ uniform float detail_fade_begin = 0.75;
 uniform float detail_fade_end = 1.5;
 uniform float specular_scale : hint_range(0.0, 2.0) = 1.0;
 uniform float roughness_scale : hint_range(0.0, 2.0) = 1.0;
+// The two specular lobes of Unreal's MetaHuman skin profile (SSP_skin_unified): the map's roughness times
+// each of these, mixed half and half.
+uniform vec2 specular_lobe_roughness = vec2(0.8, 1.1);
+uniform float specular_lobe_mix : hint_range(0.0, 1.0) = 0.5;
 // How far skin spreads light, in metres (sss_world_radius): the same millimetres at every distance. The
 // Scatter map (0.6 to 0.7 on a face) says how much of it each part of the skin gets.
 uniform float subsurface_radius : hint_range(0.0, 0.05, 0.0001) = 0.016;
@@ -72,7 +76,9 @@ void fragment() {
 	vec3 n = normalize(vec3(base_xy + detail_xy, base_z * detail_z));
 	NORMAL_MAP = n * 0.5 + 0.5;
 	ROUGHNESS = clamp(srmf.g * roughness_scale, 0.0, 1.0);
-	SPECULAR = clamp(srmf.r * specular_scale, 0.0, 1.0);
+	// Unreal's F0 is 0.08 times its specular, Godot's 0.16 times SPECULAR squared.
+	SPECULAR = clamp(sqrt(0.5 * srmf.r) * specular_scale, 0.0, 1.0);
+	SPECULAR_LOBES = vec3(specular_lobe_roughness, specular_lobe_mix);
 	METALLIC = 0.0;
 	SSS_STRENGTH = texture(scatter_map, UV).r * subsurface_radius;
 }
