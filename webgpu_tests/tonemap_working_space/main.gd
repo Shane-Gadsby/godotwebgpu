@@ -191,7 +191,7 @@ func _run(space: String) -> void:
 	for level: float in LEVELS:
 		for colour: Vector3 in COLOURS:
 			ramp.append(colour * level)
-	var grade := { "pre": 0.96, "post": 0.93, "blue": 0.0, "glow": true, "red": true }
+	var grade := { "pre": 0.96, "post": 0.93, "blue": 1.0, "glow": true, "red": true }
 	await _compare("defaults", grade, ramp)
 
 	# The point of the change: a red lamp far over white rolls to a pale tint, it does not stay a flat saturated red.
@@ -205,7 +205,7 @@ func _run(space: String) -> void:
 			few.append(colour * level)
 	var changes := [
 		["tonemap_custom_pre_saturation", "pre", 0.5], ["tonemap_custom_post_saturation", "post", 1.2],
-		["tonemap_custom_blue_correction", "blue", 1.0],
+		["tonemap_custom_blue_correction", "blue", 0.0],
 		["tonemap_custom_reference_glow", "glow", false], ["tonemap_custom_red_modifier", "red", false],
 	]
 	for change: Array in changes:

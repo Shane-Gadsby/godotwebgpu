@@ -143,7 +143,7 @@ private:
 	TonemapWorkingSpace tonemap_custom_working_space = TONEMAP_WORKING_SPACE_REC709;
 	float tonemap_custom_pre_saturation = 0.96;
 	float tonemap_custom_post_saturation = 0.93;
-	float tonemap_custom_blue_correction = 0.0;
+	float tonemap_custom_blue_correction = 1.0;
 	bool tonemap_custom_reference_glow = true;
 	bool tonemap_custom_red_modifier = true;
 	void _update_tonemap_custom_grade();

@@ -47,8 +47,7 @@ vec3 tonemap_custom_curve(vec3 x, vec4 p0, vec4 p1, vec4 p2, float p_max) {
 //   and red modifier apply; AP1; saturation before the curve; the curve per channel; saturation after it;
 //   linear sRGB, clamped to the output's range.
 // Sources, all public: the Academy's ACES reference implementation (aces-dev: the AP0/AP1 matrices, RRT.ctl's glow module,
-// red modifier and saturation factors 0.96/0.93, LMT.Academy.BlueLightArtifactFix.ctl's matrix, here in AP1,
-// an optional look there and so off by default here); Rec.709/D65
+// red modifier and saturation factors 0.96/0.93, LMT.Academy.BlueLightArtifactFix.ctl's matrix, here in AP1); Rec.709/D65
 // to AP1/D60 by Bradford adaptation.
 // p_grade = (saturation before, saturation after, blue correction, unused), p_sweeteners = (on, glow, red).
 const mat3 TONEMAP_SRGB_AP1 = mat3(

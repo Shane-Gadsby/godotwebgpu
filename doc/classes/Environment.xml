@@ -559,7 +559,7 @@
 		<member name="tonemap_custom_black_clip" type="float" setter="set_tonemap_custom_black_clip" getter="get_tonemap_custom_black_clip" default="0.0">
 			Where the toe of the [constant TONE_MAPPER_CUSTOM] curve ends up at the dark end: at [code]0.0[/code] it approaches black without reaching it, above [code]0.0[/code] it aims below black, so the darkest values become pure black (crushed) at a finite brightness. Small values (up to about [code]0.05[/code]) are typical. Same as Unreal Engine's Film "Black Clip".
 		</member>
-		<member name="tonemap_custom_blue_correction" type="float" setter="set_tonemap_custom_blue_correction" getter="get_tonemap_custom_blue_correction" default="0.0">
+		<member name="tonemap_custom_blue_correction" type="float" setter="set_tonemap_custom_blue_correction" getter="get_tonemap_custom_blue_correction" default="1.0">
 			How much of the Academy's blue light correction the [constant TONE_MAPPER_CUSTOM] curve applies, which keeps very bright pure blues from turning purple on the way to white. It is applied before the curve and makes all blues a little less saturated. [code]0.0[/code] is off, [code]1.0[/code] is the Academy's full correction. Only used when [member tonemap_custom_working_space] is [constant TONEMAP_WORKING_SPACE_ACESCG].
 		</member>
 		<member name="tonemap_custom_post_saturation" type="float" setter="set_tonemap_custom_post_saturation" getter="get_tonemap_custom_post_saturation" default="0.93">
