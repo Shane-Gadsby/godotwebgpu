@@ -1,0 +1,211 @@
+/**************************************************************************/
+/*  test_metahuman_strands.h                                              */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "../metahuman_strand_data.h"
+#include "../metahuman_strand_effect.h"
+#include "../metahuman_strand_hair.h"
+
+#include "core/math/triangle_mesh.h"
+#include "scene/3d/mesh_instance_3d.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
+#include "tests/test_macros.h"
+
+namespace TestMetaHumanStrands {
+
+constexpr float WIDTH = 0.0001f;
+constexpr float SPACING = 0.001f;
+constexpr int ACROSS = 20;
+
+// A block of parallel strands along Z, ACROSS by ACROSS of them, SPACING apart, 6 cm long.
+inline void make_block(PackedFloat32Array &r_points, PackedInt32Array &r_attributes) {
+	for (int y = 0; y < ACROSS; y++) {
+		for (int x = 0; x < ACROSS; x++) {
+			for (int i = 0; i < 2; i++) {
+				r_points.push_back((x + 0.5f) * SPACING);
+				r_points.push_back((y + 0.5f) * SPACING);
+				r_points.push_back(i * 0.06f);
+				r_points.push_back(WIDTH);
+				r_attributes.push_back(int32_t(MetaHumanStrandData::pack_attribute(i, 0.5f, i == 1)));
+			}
+		}
+	}
+}
+
+TEST_CASE("[MetaHuman] The density grid counts the hairs a ray crosses, and the head is solid") {
+	PackedFloat32Array points;
+	PackedInt32Array attributes;
+	make_block(points, attributes);
+	const Ref<MetaHumanHairDensity> density = MetaHumanHairDensity::build(points, attributes, Ref<TriangleMesh>(), 1.0f, 0.002f);
+	REQUIRE(density.is_valid());
+	REQUIRE(density->is_valid());
+
+	// ACROSS strands of WIDTH every SPACING: a ray through the block along X crosses ACROSS * WIDTH / SPACING.
+	float hairs = 0.0f;
+	const float step = 0.00025f;
+	for (float x = -0.01f; x < 0.03f; x += step) {
+		hairs += density->sample(Vector3(x, 0.01f, 0.03f)) * step;
+	}
+	CHECK(hairs == doctest::Approx(ACROSS * WIDTH / SPACING).epsilon(0.1));
+	CHECK(density->sample(Vector3(1.0f, 0.01f, 0.03f)) == 0.0f);
+
+	// A head (in millimetres, as the importer's) filling the middle of the block.
+	Vector<Vector3> faces;
+	const Vector3 low(2.0f, 2.0f, 10.0f);
+	const Vector3 high(18.0f, 18.0f, 50.0f);
+	const int quads[6][4] = { { 0, 1, 3, 2 }, { 4, 6, 7, 5 }, { 0, 4, 5, 1 }, { 2, 3, 7, 6 }, { 0, 2, 6, 4 }, { 1, 5, 7, 3 } };
+	for (const int *quad : quads) {
+		for (const int corner : { 0, 1, 2, 0, 2, 3 }) {
+			const int k = quad[corner];
+			faces.push_back(Vector3((k & 1) ? high.x : low.x, (k & 2) ? high.y : low.y, (k & 4) ? high.z : low.z));
+		}
+	}
+	Ref<TriangleMesh> head;
+	head.instantiate();
+	head->create(faces);
+	const Ref<MetaHumanHairDensity> with_head = MetaHumanHairDensity::build(points, attributes, head, 1000.0f, 0.002f);
+	CHECK(with_head->sample(Vector3(0.01f, 0.01f, 0.03f)) == doctest::Approx(MetaHumanHairDensity::HEAD_DENSITY).epsilon(0.01));
+	// Outside the head the hair is as it was.
+	CHECK(with_head->sample(Vector3(0.001f, 0.001f, 0.055f)) == doctest::Approx(density->sample(Vector3(0.001f, 0.001f, 0.055f))));
+}
+
+TEST_CASE("[MetaHuman] A strand keeps only the points its shape needs") {
+	// A straight centimetre in 1 mm steps, then a quarter turn of radius 5 mm.
+	LocalVector<Vector3> curve;
+	for (int i = 0; i <= 10; i++) {
+		curve.push_back(Vector3(i * 0.001f, 0, 0));
+	}
+	for (int i = 1; i <= 20; i++) {
+		const float angle = i * (Math::PI / 40.0f);
+		curve.push_back(Vector3(0.01f + 0.005f * Math::sin(angle), 0.005f * (1.0f - Math::cos(angle)), 0));
+	}
+	LocalVector<int> kept;
+	MetaHumanStrandData::reduce_strand(curve.ptr(), curve.size(), 0.00025f, 0.02f, kept);
+	REQUIRE(kept.size() >= 3);
+	CHECK(kept[0] == 0);
+	CHECK(kept[kept.size() - 1] == int(curve.size()) - 1);
+	CHECK(kept.size() < 10);
+	// Every dropped point is within the tolerance of the segment that replaced it.
+	float worst = 0.0f;
+	for (uint32_t k = 0; k + 1 < kept.size(); k++) {
+		const Vector3 a = curve[kept[k]];
+		const Vector3 chord = curve[kept[k + 1]] - a;
+		for (int i = kept[k] + 1; i < kept[k + 1]; i++) {
+			const float t = CLAMP((curve[i] - a).dot(chord) / chord.length_squared(), 0.0f, 1.0f);
+			worst = MAX(worst, float((curve[i] - a - chord * t).length()));
+		}
+	}
+	CHECK(worst <= 0.00025f);
+	// A long straight strand is still cut to the longest segment allowed.
+	const Vector3 straight[5] = { Vector3(0, 0, 0), Vector3(0.015f, 0, 0), Vector3(0.03f, 0, 0), Vector3(0.045f, 0, 0), Vector3(0.06f, 0, 0) };
+	MetaHumanStrandData::reduce_strand(straight, 5, 0.00025f, 0.02f, kept);
+	CHECK(kept.size() == 5);
+}
+
+TEST_CASE("[MetaHuman] Decimation draws a prefix of the strands, spread over the head") {
+	// Roots on a line, so that "spread" can be judged by position.
+	LocalVector<Vector3> roots;
+	for (int i = 0; i < 6400; i++) {
+		roots.push_back(Vector3(i * 0.00001f, 0, 0));
+	}
+	LocalVector<uint32_t> order;
+	MetaHumanStrandData::sort_strands(roots, order);
+	REQUIRE(order.size() == roots.size());
+	// The first eighth of the order covers the whole line, about evenly in each half of it.
+	int low_half = 0;
+	for (int i = 0; i < 800; i++) {
+		low_half += order[i] < 3200 ? 1 : 0;
+	}
+	CHECK(low_half > 320);
+	CHECK(low_half < 480);
+
+	PackedFloat32Array points;
+	PackedInt32Array attributes;
+	make_block(points, attributes);
+	Ref<MetaHumanStrandData> data;
+	data.instantiate();
+	data->set_points(points);
+	data->set_attributes(attributes);
+	CHECK(data->get_strand_count() == ACROSS * ACROSS);
+	float share = 0.0f;
+	CHECK(data->get_point_count_for_share(1.0f, &share) == data->get_point_count());
+	CHECK(share == 1.0f);
+	// Whole random classes of 1/64: a quarter is 100 strands of 400, two points each.
+	CHECK(data->get_point_count_for_share(0.25f, &share) == 200);
+	CHECK(share == doctest::Approx(0.25f));
+
+	// Full detail up to 0.6 mm a pixel, then in proportion, never under the minimum.
+	CHECK(MetaHumanStrandEffect::decimation_share(0.0003f, 0.0006f, 0.04f) == 1.0f);
+	CHECK(MetaHumanStrandEffect::decimation_share(0.0024f, 0.0006f, 0.04f) == doctest::Approx(0.25f));
+	CHECK(MetaHumanStrandEffect::decimation_share(1.0f, 0.0006f, 0.04f) == doctest::Approx(0.04f));
+}
+
+TEST_CASE("[SceneTree][MetaHuman] The strand pass stands the ribbons down and puts them back") {
+	Node3D *character = memnew(Node3D);
+	MeshInstance3D *strands = memnew(MeshInstance3D);
+	strands->set_name("strands");
+	strands->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	MeshInstance3D *shell = memnew(MeshInstance3D);
+	shell->set_name("shell");
+	character->add_child(strands);
+	character->add_child(shell);
+	MetaHumanStrandHair *hair = memnew(MetaHumanStrandHair);
+	TypedArray<NodePath> meshes;
+	meshes.push_back(NodePath("../strands"));
+	meshes.push_back(NodePath("../shell"));
+	hair->set_fallback_meshes(meshes);
+	character->add_child(hair);
+	SceneTree::get_singleton()->get_root()->add_child(character);
+
+	// The tests' renderer cannot run the pass, so entering the tree leaves the ribbons alone.
+	CHECK_FALSE(hair->is_strand_pass_active());
+	CHECK(strands->is_visible());
+
+	hair->set_strand_pass_active(true);
+	CHECK_FALSE(strands->is_visible());
+	CHECK(shell->is_visible());
+	CHECK(shell->get_cast_shadows_setting() == GeometryInstance3D::SHADOW_CASTING_SETTING_SHADOWS_ONLY);
+	hair->set_strand_pass_active(false);
+	CHECK(strands->is_visible());
+	CHECK(shell->get_cast_shadows_setting() == GeometryInstance3D::SHADOW_CASTING_SETTING_ON);
+
+	// Leaving the tree while active restores them too.
+	hair->set_strand_pass_active(true);
+	character->remove_child(hair);
+	CHECK(strands->is_visible());
+	CHECK(shell->get_cast_shadows_setting() == GeometryInstance3D::SHADOW_CASTING_SETTING_ON);
+
+	memdelete(hair);
+	memdelete(character);
+}
+
+} // namespace TestMetaHumanStrands

@@ -7,7 +7,8 @@
 # skeleton, one shared skin, LOD ranges, eyes on their joints, the face rig moving the jaw and the
 # body rig's correctives following an elbow bend; then nan_check.gd renders the groom strands with
 # their coverage forced below zero and checks the scene color holds no NaN; cloth_check.gd reads the garments'
-# base color face on and toward the rim; normals_check.gd compares the head's normals in
+# base color face on and toward the rim; strand_check.gd imports
+# a second copy with the strand hair pass on and compares it with the ribbons; normals_check.gd compares the head's normals in
 # three expressions with the posed triangles; eye_check.gd the eyeball's caustic, limbal ring and
 # refraction. --shots also renders shots/ (offscreen, lavapipe
 # under Xvfb, so no window opens). --export exports bench.tscn for the web with the WebGPU template,
@@ -103,6 +104,29 @@ if grep -A3 -m3 "SHADER ERROR" "$WORK/import.log"; then exit 1; fi
 echo "== verify"
 "$EDITOR" --headless --path "$PROJECT" -s verify.gd 2>&1 | grep -E "^(PASS|FAIL|SKIP|DONE)" | tee "$WORK/verify.log"
 grep -q "DONE failures=0" "$WORK/verify.log"
+
+echo "== strands"
+# Both of the pass's shaders convert for the web.
+if [[ -x "$REPO/bin/wgsl_convert_cli" ]] && command -v glslangValidator >/dev/null; then
+    "$HERE/strand_wgsl.sh"
+else
+    echo "SKIP strand shaders to WGSL: no bin/wgsl_convert_cli or glslangValidator"
+fi
+# The strand hair pass (strand_check.gd), on the same scene imported with metahuman/hair/strand_pass on, in
+# its own copy of the project so that the other checks see the ribbons. lavapipe, as for nan.
+STRANDS="$WORK/strands"
+rm -rf "$STRANDS"
+mkdir -p "$STRANDS"
+cp -r "$PROJECT"/. "$STRANDS/"
+rm -rf "$STRANDS/.godot/imported"
+cp "$HERE/strand_check.gd" "$STRANDS/"
+sed -i '/^metahuman\/hair\/strand_pass=/d; s#^\[params\]$#[params]\n\nmetahuman/hair/strand_pass=true#' "$STRANDS/MH/head.dna.import"
+"$EDITOR" --headless --path "$STRANDS" --import >"$WORK/strands_import.log" 2>&1 || true
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a \
+    "$EDITOR" --path "$STRANDS" --resolution 320x240 -s strand_check.gd >"$WORK/strands.log" 2>&1 || true
+grep -E "^(PASS|FAIL|SKIP|DONE|strand_check)" "$WORK/strands.log" || true
+if grep -A3 -m3 -E "SHADER ERROR|SCRIPT ERROR|Error compiling" "$WORK/strands_import.log" "$WORK/strands.log"; then exit 1; fi
+grep -q "DONE failures=0" "$WORK/strands.log"
 
 echo "== nan"
 # Strands whose coverage dips below zero must write no NaN (nan_check.gd). Rendered offscreen on

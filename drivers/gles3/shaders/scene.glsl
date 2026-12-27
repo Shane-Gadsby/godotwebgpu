@@ -933,10 +933,11 @@ void vertex_shader(vec4 vertex_angle_attrib_input,
 #ifndef RENDER_MOTION_VECTORS
 #ifdef USE_VERTEX_LIGHTING
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	// An orthographic camera sees every point along its own axis, not from its position.
 #ifdef USE_MULTIVIEW
-	vec3 view = -normalize(vertex_interp - eye_offset);
+	vec3 view = projection_matrix[3][3] == 1.0 ? vec3(0.0, 0.0, 1.0) : -normalize(vertex_interp - eye_offset);
 #else
-	vec3 view = -normalize(vertex_interp);
+	vec3 view = projection_matrix[3][3] == 1.0 ? vec3(0.0, 0.0, 1.0) : -normalize(vertex_interp);
 #endif
 	diffuse_light_interp = vec3(0.0);
 	specular_light_interp = vec3(0.0);
@@ -2675,7 +2676,7 @@ vec4 fog_process(vec3 vertex) {
 #endif // USE_RADIANCE_MAP && USE_FOG_AERIAL_PERSPECTIVE
 
 #ifdef USE_SUN_SCATTER
-	vec3 view = vertex / fog_distance;
+	vec3 view = scene_data_block.data.projection_matrix[3][3] == 1.0 ? vec3(0.0, 0.0, -1.0) : vertex / fog_distance;
 	for (uint i = uint(0); i < scene_data_block.data.directional_light_count; i++) {
 		fog_color += fog_sun_scatter_process(view, i);
 	}
@@ -2905,14 +2906,15 @@ void main() {
 	vec3 vertex = vertex_interp;
 #ifdef USE_MULTIVIEW
 	vec3 eye_offset = multiview_data_block.data.eye_offset[ViewIndex].xyz;
-	vec3 view = -normalize(vertex_interp - eye_offset);
 	mat4 projection_matrix = multiview_data_block.data.projection_matrix_view[ViewIndex];
 	mat4 inv_projection_matrix = multiview_data_block.data.inv_projection_matrix_view[ViewIndex];
+	// An orthographic camera sees every point along its own axis, not from its position.
+	vec3 view = projection_matrix[3][3] == 1.0 ? vec3(0.0, 0.0, 1.0) : -normalize(vertex_interp - eye_offset);
 #else
 	vec3 eye_offset = vec3(0.0, 0.0, 0.0);
-	vec3 view = -normalize(vertex_interp);
 	mat4 projection_matrix = scene_data_block.data.projection_matrix;
 	mat4 inv_projection_matrix = scene_data_block.data.inv_projection_matrix;
+	vec3 view = projection_matrix[3][3] == 1.0 ? vec3(0.0, 0.0, 1.0) : -normalize(vertex_interp);
 #endif
 	highp mat4 model_matrix = world_transform;
 	vec3 albedo = vec3(1.0);
@@ -3036,9 +3038,9 @@ void main() {
 #ifdef LIGHT_VERTEX_USED
 	vertex = light_vertex;
 #ifdef USE_MULTIVIEW
-	view = -normalize(vertex - eye_offset);
+	view = projection_matrix[3][3] == 1.0 ? vec3(0.0, 0.0, 1.0) : -normalize(vertex - eye_offset);
 #else
-	view = -normalize(vertex);
+	view = projection_matrix[3][3] == 1.0 ? vec3(0.0, 0.0, 1.0) : -normalize(vertex);
 #endif //USE_MULTIVIEW
 #endif //LIGHT_VERTEX_USED
 

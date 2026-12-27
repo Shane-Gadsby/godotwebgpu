@@ -427,9 +427,6 @@ void Light3D::_validate_property(PropertyInfo &p_property) const {
 		p_property.usage = PROPERTY_USAGE_NONE;
 	} else if (get_light_type() == RSE::LIGHT_AREA && p_property.name == "light_projector") {
 		p_property.usage = PROPERTY_USAGE_NONE;
-	} else if (get_light_type() != RSE::LIGHT_DIRECTIONAL && (p_property.name == "shadow_contact_shadows_allow" || p_property.name == "shadow_contact_shadows_blur")) {
-		// Contact shadows are currently only supported on DirectionalLight3D.
-		p_property.usage = PROPERTY_USAGE_NONE;
 	}
 }
 
@@ -625,7 +622,7 @@ Light3D::Light3D(RSE::LightType p_type) {
 	set_param(PARAM_SHADOW_NORMAL_BIAS, 1.0);
 	set_param(PARAM_TRANSMITTANCE_BIAS, 0.05);
 	set_param(PARAM_SHADOW_FADE_START, 1);
-	set_param(PARAM_CONTACT_SHADOW_BLUR, 1.0);
+	set_param(PARAM_CONTACT_SHADOW_BLUR, 2.0);
 	set_param(PARAM_SPECULAR_SIZE, 0.0);
 	// For OmniLight3D and SpotLight3D, specified in Lumens.
 	set_param(PARAM_INTENSITY, 1000.0);

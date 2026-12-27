@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MetaHumanHairDensity" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Voxel grid of how much hair surrounds each point of a groom, with the head filled in.
+	</brief_description>
+	<description>
+		A groom's fibre area per volume (1/m) on a voxel grid, with the inside of the head marked as solid. Integrating it along a ray gives about the number of hairs the ray crosses, which is what self shadowing needs. The MetaHuman importer writes one for the strand hair pass ([MetaHumanStrandData]); [method get_texture] lets other materials sample the same grid.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_texture" qualifiers="const">
+			<return type="ImageTexture3D" />
+			<description>
+				The grid as a 3D texture of half floats, made on first use. It covers [member origin] to [member origin] + [member extent].
+			</description>
+		</method>
+		<method name="sample" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="point" type="Vector3" />
+			<description>
+				The density at [param point] (the groom's space), trilinearly filtered; 0 outside the grid.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="data" type="PackedByteArray" setter="set_data" getter="get_data" default="PackedByteArray()">
+			Half floats, x fastest, then y, then z.
+		</member>
+		<member name="extent" type="Vector3" setter="set_extent" getter="get_extent" default="Vector3(0, 0, 0)">
+			The grid's size.
+		</member>
+		<member name="origin" type="Vector3" setter="set_origin" getter="get_origin" default="Vector3(0, 0, 0)">
+			The grid's corner, in the groom's space.
+		</member>
+		<member name="size" type="Vector3i" setter="set_size" getter="get_size" default="Vector3i(0, 0, 0)">
+			Voxels along each axis.
+		</member>
+	</members>
+</class>

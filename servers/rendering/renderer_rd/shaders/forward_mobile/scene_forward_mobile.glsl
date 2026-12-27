@@ -534,9 +534,9 @@ void vertex_shader(in vec3 vertex,
 	hvec3 normal = hvec3(normal_interp);
 
 #ifdef USE_MULTIVIEW
-	hvec3 view = hvec3(-normalize(vertex_interp - eye_offset));
+	hvec3 view = hvec3(scene_view_vector(projection_matrix, vertex_interp, eye_offset));
 #else
-	hvec3 view = hvec3(-normalize(vertex_interp));
+	hvec3 view = hvec3(scene_view_vector(projection_matrix, vertex_interp, vec3(0.0)));
 #endif
 
 	hvec4 diffuse_light = hvec4(0.0);
@@ -1062,7 +1062,7 @@ hvec4 fog_process(vec3 vertex) {
 	if (sc_use_fog_sun_scatter()) {
 		vec4 sun_scatter = vec4(0.0);
 		float sun_total = 0.0;
-		vec3 view = normalize(vertex);
+		vec3 view = -scene_view_vector(scene_data_block.data, vertex);
 
 		uint directional_lights_count = sc_directional_lights(scene_data.directional_light_count);
 		for (uint i = 0; i < directional_lights_count; i++) {
@@ -1122,10 +1122,10 @@ void main() {
 	vec3 vertex = vertex_interp;
 #ifdef USE_MULTIVIEW
 	vec3 eye_offset = scene_data.eye_offset[ViewIndex].xyz;
-	vec3 view_highp = -normalize(vertex_interp - eye_offset);
+	vec3 view_highp = scene_view_vector(projection_matrix, vertex_interp, eye_offset);
 #else
 	vec3 eye_offset = vec3(0.0, 0.0, 0.0);
-	vec3 view_highp = -normalize(vertex_interp);
+	vec3 view_highp = scene_view_vector(projection_matrix, vertex_interp, vec3(0.0));
 #endif
 	vec3 albedo_highp = vec3(1.0);
 	vec3 backlight_highp = vec3(0.0);
@@ -1330,9 +1330,9 @@ void main() {
 #ifdef LIGHT_VERTEX_USED
 	vertex = light_vertex;
 #ifdef USE_MULTIVIEW
-	view = hvec3(-normalize(vertex - eye_offset));
+	view = hvec3(scene_view_vector(projection_matrix, vertex, eye_offset));
 #else
-	view = hvec3(-normalize(vertex));
+	view = hvec3(scene_view_vector(projection_matrix, vertex, vec3(0.0)));
 #endif //USE_MULTIVIEW
 #endif //LIGHT_VERTEX_USED
 

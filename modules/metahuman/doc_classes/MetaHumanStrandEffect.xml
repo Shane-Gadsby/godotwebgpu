@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MetaHumanStrandEffect" inherits="CompositorEffect" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Draws hair strands in compute (Forward+ only).
+	</brief_description>
+	<description>
+		A [CompositorEffect] that rasterizes [MetaHumanStrandData] grooms at their true width, with coverage below a pixel, shades them and lays them over the scene after transparent objects. [MetaHumanStrandHair] nodes create it and put it on their viewport's camera; there is no need to add it to a [Compositor] yourself.
+		Lights: up to 4 directional lights and the 8 strongest omni and spot lights. Hair takes no shadows from the scene's shadow maps (the groom and the head shadow it through the density grid), writes no depth or motion vectors, and gets no fog. Only perspective cameras with one view are supported.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_statistics">
+			<return type="Dictionary" />
+			<description>
+				What the last frame drew: [code]instances[/code] (heads), [code]segments[/code] (about how many strand segments) and [code]lights[/code]. Empty if no head was on screen.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="decimation_minimum" type="float" setter="set_decimation_minimum" getter="get_decimation_minimum" default="0.04">
+			The smallest share of strands drawn, however far the head is.
+		</member>
+		<member name="decimation_pixel_size" type="float" setter="set_decimation_pixel_size" getter="get_decimation_pixel_size" default="0.0006">
+			All strands are drawn while a pixel covers less than this at the head. Farther away, the share drawn falls with the pixel size and the drawn strands widen to match.
+		</member>
+	</members>
+</class>
