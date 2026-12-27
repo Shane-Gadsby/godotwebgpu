@@ -24,9 +24,12 @@ For an AI coding agent that imports an Epic MetaHuman export into a Godot WebGPU
    (a `SkeletonModifier3D`) that runs after animation and before skinning. The body rig adds the corrective joints for you. The
    face is driven by `rig.set_control("CTRL_expressions.jawOpen", 0.5)` or by animation tracks on `expressions/...` and
    `face_board/...` properties.
-4. **A fix to the importer or its shaders reaches an existing project only after Reimport.** The shaders and materials are baked
-   into the imported scene, and `head.dna` never changes. Select `head.dna` in the FileSystem dock and press **Reimport**
-   (headless: `godot --headless --path <project> --import` after the file changed or the editor is newer).
+4. **A fix to the importer reaches an existing project only after Reimport**; `head.dna` never changes, so select it in the
+   FileSystem dock and press **Reimport** (headless: `godot --headless --path <project> --import` after the file changed or the
+   editor is newer). The **shaders** are not baked into each character: every imported MetaHuman references one file per shader
+   in `res://metahuman_shaders/`, so reimporting any one of them brings them all up to date. Commit that folder with the
+   project. A file you edit there is kept (and warned about once it differs from the editor's); delete it to get the editor's
+   back.
 5. **Only Alembic files in the Ogawa format are read** (not HDF5), and the importer has been tested with a single MetaHuman.
    Do not promise another export imports.
 6. **Match DNA meshes to materials by mesh name** if you touch the importer. The manifest's per-mesh list is wrong from LOD 3 down.
@@ -170,13 +173,13 @@ reimport keeps its old `Skin`: copy it again.
 
 | Class | Purpose and key API |
 |---|---|
-| `MetaHumanRig` (`SkeletonModifier3D`) | Evaluates both rigs with RigLogic after animation. `body_dna`, `face_dna` (`MetaHumanDNA`), `control_mode` (`CONTROL_MODE_EXPRESSIONS` = 0 raw `expressions/*`, `CONTROL_MODE_FACE_BOARD` = 1 `face_board/*`), `set_control(name, value)` (expressions 0 to 1), `get_control(name)`, `get_control_names()`, `reset_controls()`, `body_lod` / `face_lod` (-1 = by camera distance, else fixed), `body_lod_distances`, `face_lod_distances`, `get_current_body_lod()`, `get_current_face_lod()`. Face controls are also properties (`expressions/CTRL_expressions.*`, `face_board/*`) that animation tracks can key. Names of driver inputs such as `head.qx` are not in `get_control_names()`: the rig reads them from the skeleton. |
+| `MetaHumanRig` (`SkeletonModifier3D`) | Evaluates both rigs with RigLogic after animation. `body_dna`, `face_dna` (`MetaHumanDNA`), `control_mode` (`CONTROL_MODE_EXPRESSIONS` = 0 raw `expressions/*`, `CONTROL_MODE_FACE_BOARD` = 1 `face_board/*`), `set_control(name, value)` (expressions 0 to 1), `get_control(name)`, `get_control_names()`, `reset_controls()`, `body_lod` / `face_lod` (-1 = by camera distance, else fixed), `body_lod_distances`, `face_lod_distances`, `lod_by_screen_size` (default true: the distances are for a 75 degree lens at 1080 lines; the rig rescales the meshes' visibility ranges for other lenses and resolutions, with 10% hysteresis, using its own viewport's camera), `get_current_body_lod()`, `get_current_face_lod()`. Face controls are also properties (`expressions/CTRL_expressions.*`, `face_board/*`) that animation tracks can key. Names of driver inputs such as `head.qx` are not in `get_control_names()`: the rig reads them from the skeleton. |
 | `MetaHumanDNA` (`Resource`) | The rig data without geometry. `data` (bytes from `strip_geometry()`), `is_valid()`, `get_joint_count()`, `get_joint_name(i)`, `get_lod_count()`, `get_gui_control_names()`, `get_raw_control_names()`, `get_animated_map_names()` (wrinkle and blood flow channels, in the order of `MetaHumanRig.get_animated_map_weights()`), static `strip_geometry(full_dna)`. RigLogic compiles on first use and every rig using the resource shares it. |
 | `MetaHumanHairSimulator` (`SkeletonModifier3D`) | Position-based guide simulation at a fixed 60 x `substeps` steps per second. `simulation`, `hair_meshes` (NodePaths of `MeshInstance3D`), `simulating` (false holds the rest shape and follows the head rigidly), `gravity` (0, -9.8, 0), `wind`, `damping` 0.1, `root_stiffness` 0.6, `tip_stiffness` 0.02, `substeps` 2, `iterations` 3, `simulation_distance` 3.5, `cull_off_screen` true, `teleport_distance` 0.3 and `teleport_angle` 60°, `teleport()`, `reset()` (groomed shape, free), `rebind_materials()`, `get_max_offset()`, `get_mean_offset()` in metres. Each hair mesh gets its own material copy, so several characters move independently. |
 | `MetaHumanHairSimulation` (`Resource`) | The guides: `point_count` 16, `rest_points` (guide `g`, point `p` at `g * point_count + p`; point 0 is the root), `root_bones` (four per guide), `root_weights`, `collider_bones`, `collider_offsets`, `collider_radii`, `get_guide_count()`. The importer builds it. |
 
 <!-- check:api -->
-`MetaHumanRig` `body_dna` `face_dna` `control_mode` `body_lod` `face_lod` `body_lod_distances` `face_lod_distances` `set_control` `get_control` `get_control_names` `reset_controls` `get_current_body_lod` `get_current_face_lod` `CONTROL_MODE_EXPRESSIONS` `CONTROL_MODE_FACE_BOARD`
+`MetaHumanRig` `body_dna` `face_dna` `control_mode` `body_lod` `face_lod` `body_lod_distances` `face_lod_distances` `lod_by_screen_size` `set_control` `get_control` `get_control_names` `reset_controls` `get_current_body_lod` `get_current_face_lod` `CONTROL_MODE_EXPRESSIONS` `CONTROL_MODE_FACE_BOARD`
 `MetaHumanDNA` `data` `is_valid` `get_joint_count` `get_joint_name` `get_lod_count` `get_gui_control_names` `get_raw_control_names` `get_animated_map_names` `strip_geometry`
 `MetaHumanHairSimulator` `simulation` `hair_meshes` `simulating` `gravity` `wind` `damping` `root_stiffness` `tip_stiffness` `substeps` `iterations` `simulation_distance` `cull_off_screen` `teleport_distance` `teleport_angle` `reset` `teleport` `rebind_materials` `get_max_offset` `get_mean_offset` `get_steps_run` `get_uploads`
 `MetaHumanHairSimulation` `point_count` `rest_points` `root_bones` `root_weights` `collider_bones` `collider_offsets` `collider_radii` `get_guide_count`
@@ -195,7 +198,10 @@ reimport keeps its old `Skin`: copy it again.
 - The hair simulation costs that of its guides (about 20 000 particles for a MetaHuman), however dense the strands are drawn.
   Lower `metahuman/hair/guide_points` or turn off `metahuman/hair/dynamic` to save it.
 - `metahuman/lods/face_lod_count` and `body_lod_count` of 8 and 4 import every LOD; fewer shrinks the scene.
-- Textures come in at 2048 pixels, VRAM compressed, on first use.
+- Textures come in at 2048 pixels, VRAM compressed, on first use. Maps no material binds (veins, the animated wrinkle maps,
+  micro height, masks) are still imported by the editor: leave `Maps/` files you do not use out of the export preset's filter.
+- The DNA's head and body meshes are authored LODs, so the importer turns Godot's automatic mesh LODs off for them
+  (a per-mesh `generate/lods = Enable` in Advanced Import Settings turns them back on). Clothing keeps automatic LODs.
 
 ## What does not work, and traps
 
@@ -203,9 +209,7 @@ reimport keeps its old `Skin`: copy it again.
   `modules/metahuman/misc/export_wrinkle_masks.py` in your Unreal install (its head comment has the command) to
   write them to `res://metahuman_wrinkle_masks`, then reimport. `MetaHumanRig.get_animated_map_weights()` reads the
   weights.
-- **Not done:** the lips get pores (no lip mask exported), so the pore detail also covers the lips;
-  clothing normal maps lose their z (the cloth shader reads blue, which Godot's normal map compression sets to 0, so clothing
-  detail does not render as authored); no ARKit or Live Link input mapping (you drive the controls); HDF5 Alembic files.
+- **Not done:** the lips get pores (no lip mask exported), so the pore detail also covers the lips; no ARKit or Live Link input mapping (you drive the controls); HDF5 Alembic files.
 - **Hashed strand coverage needs TAA.** Solid is the default.
 - **Hair shaders** branch on `IN_SHADOW_PASS` and `abs(PROJECTION_MATRIX[1][1])` (the projection may flip Y), and clamp
   `v_coverage` before `pow()`: lash tips have width 0 and interpolate to -1e-9, which was NaN on NVIDIA and, spread by the

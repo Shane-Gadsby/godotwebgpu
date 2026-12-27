@@ -66,7 +66,7 @@
 			The body rig's LOD, or [code]-1[/code] to pick it from [member body_lod_distances] and the distance to the current camera.
 		</member>
 		<member name="body_lod_distances" type="PackedFloat32Array" setter="set_body_lod_distances" getter="get_body_lod_distances" default="PackedFloat32Array()">
-			With [member body_lod] at [code]-1[/code], the camera distance below which each LOD is used: LOD [code]i[/code] up to [code]body_lod_distances[i][/code], the last LOD beyond. The importer matches these to the body meshes' visibility ranges.
+			With [member body_lod] at [code]-1[/code], the camera distance below which each LOD is used: LOD [code]i[/code] up to [code]body_lod_distances[i][/code], the last LOD beyond. The importer matches these to the body meshes' visibility ranges. See also [member lod_by_screen_size].
 		</member>
 		<member name="control_mode" type="int" setter="set_control_mode" getter="get_control_mode" enum="MetaHumanRig.ControlMode" default="0">
 			Which face controls drive the face rig.
@@ -78,7 +78,10 @@
 			The face rig's LOD, or [code]-1[/code] to pick it from [member face_lod_distances] and the distance to the current camera.
 		</member>
 		<member name="face_lod_distances" type="PackedFloat32Array" setter="set_face_lod_distances" getter="get_face_lod_distances" default="PackedFloat32Array()">
-			With [member face_lod] at [code]-1[/code], the camera distance below which each LOD is used. The importer matches these to the head meshes' visibility ranges.
+			With [member face_lod] at [code]-1[/code], the camera distance below which each LOD is used. The importer matches these to the head meshes' visibility ranges. See also [member lod_by_screen_size].
+		</member>
+		<member name="lod_by_screen_size" type="bool" setter="set_lod_by_screen_size" getter="is_lod_by_screen_size" default="true">
+			Scales the LOD distances by how large things appear: they are meant for a 75 degree vertical lens in a view 1080 pixels high, so a narrower lens or a higher resolution switches LODs further away. The rig rescales the visibility ranges of the meshes under its skeleton (face, body and hair) to match, using the camera of its own viewport. Rig and meshes also switch with 10% of hysteresis, so a character standing on a threshold does not flicker between two LODs.
 		</member>
 	</members>
 	<constants>

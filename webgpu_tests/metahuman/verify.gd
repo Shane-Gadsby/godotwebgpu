@@ -221,6 +221,38 @@ func _initialize() -> void:
 		# The turn also tilts the head, so the hair comes to rest in a new shape; it must stop moving.
 		check(absf(settled - late) < 0.0005, "the hair comes to rest after the turn (%.5f m in the last 40 frames)" % absf(settled - late))
 
+	# Every character shares one Shader file per source, the DNA's own LODs get no automatic ones on
+	# top, and a reimport leaves no imported file behind.
+	var own_shaders := []
+	var thinned := []
+	var cloth_varies := false
+	for mi: MeshInstance3D in skel.find_children("*", "MeshInstance3D", false, false):
+		for s in mi.mesh.get_surface_count():
+			var mat := mi.mesh.surface_get_material(s) as ShaderMaterial
+			if mat:
+				if not mat.shader.resource_path.begins_with("res://metahuman_shaders/"):
+					own_shaders.append(mat.shader.resource_path)
+				cloth_varies = cloth_varies or mat.get_shader_parameter("macro_variation_strength") != null
+		if String(mi.name).begins_with("head_lod") or String(mi.name).begins_with("body_lod"):
+			for surface: Dictionary in mi.mesh.get("_surfaces"):
+				if surface.get("lods", []).size() > 0:
+					thinned.append(mi.name)
+	check(own_shaders.is_empty(), "every material uses a shared shader file (%s)" % [own_shaders.slice(0, 3)])
+	check(thinned.is_empty(), "authored LOD meshes have no automatic LODs (%s)" % [thinned.slice(0, 3)])
+	check(cloth_varies, "a garment with a macro variation map uses it")
+
+	var kept := {}
+	for file in _files("res://MH", ".import"):
+		var config := ConfigFile.new()
+		if config.load(file) == OK:
+			for dest: String in config.get_value("deps", "dest_files", []):
+				kept[dest.get_file()] = true
+	var orphans := []
+	for file in _files("res://.godot/imported", ".ctex"):
+		if not kept.has(file.get_file()):
+			orphans.append(file.get_file())
+	check(not kept.is_empty() and orphans.is_empty(), "no unused imported texture is left (%d: %s)" % [orphans.size(), orphans.slice(0, 3)])
+
 	# Color maps are not BC1, whose 4x4 blocks show in skin (the importer asks for high quality).
 	for mesh_name in ["head_lod0", "body_lod0", "eyeLeft_lod0", "teeth_lod0"]:
 		var color_uniform := "sclera_color_map" if mesh_name.begins_with("eye") else "base_color_map"
@@ -235,13 +267,22 @@ func _initialize() -> void:
 
 	# The eye shell is the lids' shadow on the eyeball, not a second wet mirror.
 	var shell := shader_material(skel, "eyeshell_lod0")
-	check(shell != null and shell.shader.resource_name == "MetaHuman_eye_occlusion", "the eye shell is the lid shadow")
+	check(shell != null and shell.shader.resource_path.ends_with("/eye_occlusion.gdshader"), "the eye shell is the lid shadow")
 
 	# Teeth, gums and tongue are told apart by the first mouth mask.
 	check(shader_param(skel, "teeth_lod0", "mouth_mask_map") != null, "the mouth has its mask of teeth and tongue")
 
 	print("DONE failures=", failures)
 	quit(failures)
+
+func _files(folder: String, suffix: String) -> Array:
+	var found := []
+	for dir in DirAccess.get_directories_at(folder):
+		found.append_array(_files(folder.path_join(dir), suffix))
+	for file in DirAccess.get_files_at(folder):
+		if file.ends_with(suffix):
+			found.append(folder.path_join(file))
+	return found
 
 func shader_param(skel: Skeleton3D, mesh_name: String, uniform: String) -> Variant:
 	var material := shader_material(skel, mesh_name)

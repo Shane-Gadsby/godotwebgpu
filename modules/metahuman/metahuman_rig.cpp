@@ -32,10 +32,12 @@
 
 #include "metahuman_riglogic.h"
 
+#include "core/config/engine.h"
 #include "core/object/class_db.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/skeleton_3d.h"
+#include "scene/3d/visual_instance_3d.h"
 #include "scene/main/viewport.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -87,6 +89,10 @@ void MetaHumanRig::_set_rig_dna(Rig &r_rig, const Ref<MetaHumanDNA> &p_dna) {
 
 void MetaHumanRig::_bind_rig(Rig &r_rig, Skeleton3D *p_skeleton, bool p_face) {
 	r_rig.bound = true;
+	r_rig.lod_reference_bone = p_skeleton->find_bone(p_face ? "head" : "pelvis");
+	r_rig.lod_passed.clear();
+	// The mesh offsets depend on the bones.
+	lod_child_count = -1;
 	if (!r_rig.instance) {
 		return;
 	}
@@ -95,7 +101,6 @@ void MetaHumanRig::_bind_rig(Rig &r_rig, Skeleton3D *p_skeleton, bool p_face) {
 	for (int i = 0; i < joints.size(); i++) {
 		r_rig.joint_bones[i] = p_skeleton->find_bone(joints[i].name);
 	}
-	r_rig.lod_reference_bone = p_skeleton->find_bone(p_face ? "head" : "pelvis");
 
 	// Drivers: one per joint with `.qx` .. `.qw` raw controls.
 	const PackedStringArray raw_names = r_rig.dna->get_raw_control_names();
@@ -204,25 +209,124 @@ int MetaHumanRig::_pick_lod(const Rig &p_rig) const {
 	if (p_rig.lod >= 0) {
 		return MIN(p_rig.lod, lod_count - 1);
 	}
-	if (p_rig.lod_distances.is_empty() || !is_inside_tree()) {
-		return 0;
+	int lod = 0;
+	while (lod < (int)p_rig.lod_passed.size() && p_rig.lod_passed[lod]) {
+		lod++;
 	}
-	const Camera3D *camera = get_viewport() ? get_viewport()->get_camera_3d() : nullptr;
-	if (!camera) {
-		return 0;
+	return MIN(lod, lod_count - 1);
+}
+
+// LOD distances are meant for a 75 degree vertical lens in a view 1080 pixels high. Another lens or
+// resolution makes a head cover another number of pixels at the same distance.
+float MetaHumanRig::_get_screen_factor(const Camera3D *p_camera) const {
+	if (!lod_by_screen_size || p_camera->get_projection() != Camera3D::PROJECTION_PERSPECTIVE) {
+		return 1.0;
 	}
+	const real_t height = get_viewport()->get_camera_rect_size().height;
+	const real_t focal = p_camera->get_camera_projection().columns[1][1];
+	if (height <= 0 || focal <= 0) {
+		return 1.0;
+	}
+	return (1.0 / focal) / Math::tan(Math::deg_to_rad(37.5)) * (1080.0 / height);
+}
+
+void MetaHumanRig::_update_lod_state(Rig &r_rig, const Vector3 &p_camera_position) {
 	const Skeleton3D *skeleton = get_skeleton();
-	Vector3 origin = skeleton ? skeleton->get_global_position() : get_global_position();
-	if (skeleton && p_rig.lod_reference_bone >= 0) {
-		origin = skeleton->get_global_transform().xform(skeleton->get_bone_global_pose(p_rig.lod_reference_bone).origin);
+	Transform3D origin = skeleton->get_global_transform();
+	if (r_rig.lod_reference_bone >= 0) {
+		origin *= skeleton->get_bone_global_pose(r_rig.lod_reference_bone);
 	}
-	const real_t distance = camera->get_global_position().distance_to(origin);
-	for (int i = 0; i < p_rig.lod_distances.size() && i < lod_count; i++) {
-		if (distance < p_rig.lod_distances[i]) {
-			return i;
+	const real_t distance = p_camera_position.distance_to(origin.xform(r_rig.lod_offset)) * lod_screen_factor;
+
+	const bool first = r_rig.lod_passed.size() != (uint32_t)r_rig.lod_distances.size();
+	r_rig.lod_passed.resize(r_rig.lod_distances.size());
+	for (int i = 0; i < r_rig.lod_distances.size(); i++) {
+		// 10% of hysteresis either way, so that standing on a threshold does not flicker.
+		const float threshold = r_rig.lod_distances[i] * (first ? 1.0f : (r_rig.lod_passed[i] ? 0.9f : 1.1f));
+		const bool passed = distance > threshold;
+		if (first || passed != r_rig.lod_passed[i]) {
+			r_rig.lod_passed[i] = passed;
+			lod_ranges_dirty = true;
 		}
 	}
-	return MIN(p_rig.lod_distances.size(), lod_count - 1);
+}
+
+void MetaHumanRig::_find_lod_meshes(Skeleton3D *p_skeleton) {
+	lod_meshes.clear();
+	lod_child_count = p_skeleton->get_child_count();
+	for (int i = 0; i < lod_child_count; i++) {
+		GeometryInstance3D *geometry = Object::cast_to<GeometryInstance3D>(p_skeleton->get_child(i));
+		if (!geometry) {
+			continue;
+		}
+		const String name = geometry->get_name();
+		if (name == "head_lod0" || name == "body_lod0") {
+			Rig &rig = name == "head_lod0" ? face : body;
+			if (rig.lod_reference_bone >= 0) {
+				const Vector3 center = geometry->get_transform().xform(geometry->get_aabb().get_center());
+				rig.lod_offset = p_skeleton->get_bone_global_rest(rig.lod_reference_bone).affine_inverse().xform(center);
+			}
+		}
+		if (geometry->get_visibility_range_begin() > 0.0f || geometry->get_visibility_range_end() > 0.0f) {
+			// The authored ranges, kept on the node so that a duplicate of a rescaled character starts
+			// from them too.
+			if (!geometry->has_meta("_metahuman_lod_range")) {
+				geometry->set_meta("_metahuman_lod_range", Vector4(geometry->get_visibility_range_begin(), geometry->get_visibility_range_end(), geometry->get_visibility_range_begin_margin(), geometry->get_visibility_range_end_margin()));
+			}
+			lod_meshes.push_back(geometry->get_instance_id());
+		}
+	}
+	lod_ranges_dirty = true;
+}
+
+// Rescales the meshes' visibility ranges by the screen factor, and shifts the boundaries the rig is
+// past so that meshes and rig switch at the same distance.
+void MetaHumanRig::_apply_lod_ranges() {
+	for (const ObjectID &id : lod_meshes) {
+		GeometryInstance3D *geometry = ObjectDB::get_instance<GeometryInstance3D>(id);
+		if (!geometry) {
+			continue;
+		}
+		const Vector4 base = geometry->get_meta("_metahuman_lod_range", Vector4());
+		const Rig &rig = String(geometry->get_name()).begins_with("body") ? body : face;
+		// Dithered representations (hair) cross-fade already.
+		const bool hysteresis = geometry->get_visibility_range_fade_mode() == GeometryInstance3D::VISIBILITY_RANGE_FADE_DISABLED;
+		const auto scaled = [&](float p_distance) {
+			for (uint32_t i = 0; hysteresis && i < rig.lod_passed.size(); i++) {
+				if (Math::is_equal_approx(rig.lod_distances[i], p_distance)) {
+					return p_distance * (rig.lod_passed[i] ? 0.9f : 1.1f) / lod_screen_factor;
+				}
+			}
+			return p_distance / lod_screen_factor;
+		};
+		geometry->set_visibility_range_begin(scaled(base.x));
+		geometry->set_visibility_range_end(scaled(base.y));
+		geometry->set_visibility_range_begin_margin(base.z / lod_screen_factor);
+		geometry->set_visibility_range_end_margin(base.w / lod_screen_factor);
+	}
+	lod_ranges_dirty = false;
+}
+
+void MetaHumanRig::_update_lods(Skeleton3D *p_skeleton) {
+	const Camera3D *camera = is_inside_tree() && get_viewport() ? get_viewport()->get_camera_3d() : nullptr;
+	if (!camera) {
+		return;
+	}
+	if (p_skeleton->get_child_count() != lod_child_count) {
+		_find_lod_meshes(p_skeleton);
+	}
+	const float factor = _get_screen_factor(camera);
+	if (!Math::is_equal_approx(factor, lod_screen_factor, lod_screen_factor * 0.01f)) {
+		lod_screen_factor = factor;
+		lod_ranges_dirty = true;
+	}
+	const Vector3 position = camera->get_global_position();
+	_update_lod_state(body, position);
+	_update_lod_state(face, position);
+	// The editor's camera must not end up in the saved ranges.
+	if (lod_ranges_dirty && !Engine::get_singleton()->is_editor_hint()) {
+		_apply_lod_ranges();
+	}
 }
 
 // Where the skin shader's `wrinkle_weights` hold one animated map: the slot (a mask slice for one of the
@@ -326,9 +430,6 @@ void MetaHumanRig::_evaluate_rig(Rig &r_rig, Skeleton3D *p_skeleton, bool p_face
 	if (!r_rig.instance) {
 		return;
 	}
-	if (!r_rig.bound) {
-		_bind_rig(r_rig, p_skeleton, p_face);
-	}
 	const rl4::RigLogic *rl = r_rig.dna->get_riglogic();
 	rl4::RigInstance *instance = r_rig.instance;
 
@@ -409,9 +510,15 @@ void MetaHumanRig::_process_modification(double p_delta) {
 	if (!skeleton) {
 		return;
 	}
+	const bool bind_wrinkles = face.instance && !face.bound;
+	for (Rig *rig : { &body, &face }) {
+		if (!rig->bound) {
+			_bind_rig(*rig, skeleton, rig == &face);
+		}
+	}
+	_update_lods(skeleton);
 	// Body first: the face reads the neck and head the body's animation posed.
 	_evaluate_rig(body, skeleton, false);
-	const bool bind_wrinkles = face.instance && !face.bound;
 	_evaluate_rig(face, skeleton, true);
 	if (bind_wrinkles) {
 		_bind_wrinkles(skeleton);
@@ -455,6 +562,14 @@ MetaHumanRig::ControlMode MetaHumanRig::get_control_mode() const {
 	return control_mode;
 }
 
+void MetaHumanRig::set_lod_by_screen_size(bool p_enabled) {
+	lod_by_screen_size = p_enabled;
+}
+
+bool MetaHumanRig::is_lod_by_screen_size() const {
+	return lod_by_screen_size;
+}
+
 void MetaHumanRig::set_body_lod(int p_lod) {
 	body.lod = p_lod;
 }
@@ -473,6 +588,7 @@ int MetaHumanRig::get_face_lod() const {
 
 void MetaHumanRig::set_body_lod_distances(const PackedFloat32Array &p_distances) {
 	body.lod_distances = p_distances;
+	body.lod_passed.clear();
 }
 
 PackedFloat32Array MetaHumanRig::get_body_lod_distances() const {
@@ -481,6 +597,7 @@ PackedFloat32Array MetaHumanRig::get_body_lod_distances() const {
 
 void MetaHumanRig::set_face_lod_distances(const PackedFloat32Array &p_distances) {
 	face.lod_distances = p_distances;
+	face.lod_passed.clear();
 }
 
 PackedFloat32Array MetaHumanRig::get_face_lod_distances() const {
@@ -608,6 +725,8 @@ void MetaHumanRig::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_face_dna"), &MetaHumanRig::get_face_dna);
 	ClassDB::bind_method(D_METHOD("set_control_mode", "mode"), &MetaHumanRig::set_control_mode);
 	ClassDB::bind_method(D_METHOD("get_control_mode"), &MetaHumanRig::get_control_mode);
+	ClassDB::bind_method(D_METHOD("set_lod_by_screen_size", "enabled"), &MetaHumanRig::set_lod_by_screen_size);
+	ClassDB::bind_method(D_METHOD("is_lod_by_screen_size"), &MetaHumanRig::is_lod_by_screen_size);
 	ClassDB::bind_method(D_METHOD("set_body_lod", "lod"), &MetaHumanRig::set_body_lod);
 	ClassDB::bind_method(D_METHOD("get_body_lod"), &MetaHumanRig::get_body_lod);
 	ClassDB::bind_method(D_METHOD("set_face_lod", "lod"), &MetaHumanRig::set_face_lod);
@@ -628,6 +747,7 @@ void MetaHumanRig::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "face_dna", PROPERTY_HINT_RESOURCE_TYPE, MetaHumanDNA::get_class_static()), "set_face_dna", "get_face_dna");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "control_mode", PROPERTY_HINT_ENUM, "Expressions,Face Board"), "set_control_mode", "get_control_mode");
 	ADD_GROUP("LOD", "");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lod_by_screen_size"), "set_lod_by_screen_size", "is_lod_by_screen_size");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "body_lod", PROPERTY_HINT_RANGE, "-1,7,1"), "set_body_lod", "get_body_lod");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "body_lod_distances", PROPERTY_HINT_NONE, "suffix:m"), "set_body_lod_distances", "get_body_lod_distances");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "face_lod", PROPERTY_HINT_RANGE, "-1,7,1"), "set_face_lod", "get_face_lod");

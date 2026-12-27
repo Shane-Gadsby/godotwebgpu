@@ -38,6 +38,7 @@
 #include "metahuman_groom.h"
 #include "metahuman_hair.h"
 #include "metahuman_shaders.h"
+#include "metahuman_shared_shader.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/config_file.h"
@@ -71,6 +72,9 @@ namespace {
 const String TEXTURE_GENERATOR_KEY = "metahuman_importer";
 // Version of those settings. 2 added high quality compression for color maps.
 const int TEXTURE_GENERATOR_VERSION = 2;
+
+// Where the shaders every imported character shares are written (metahuman_shared_shader.h).
+const String SHARED_SHADER_FOLDER = "res://metahuman_shaders";
 
 // Default LOD switch distances in meters, scaled by the `lods/distance_scale` option. The face
 // changes LOD sooner than the body: its LOD 0 alone is 840 joints and 24 k vertices.
@@ -264,6 +268,8 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 		return *existing;
 	}
 	String code;
+	// The file the shader is shared through: options that change the source get a file of their own.
+	String file = p_kind;
 	if (p_kind == "skin" || p_kind == "skin_wrinkles") {
 		code = MetaHumanShaders::SKIN;
 		if (p_kind == "skin_wrinkles") {
@@ -275,6 +281,7 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 		}
 		if (!p_ctx.option("metahuman/materials/subsurface_scattering", true)) {
 			code = code.replace(MetaHumanShaders::SKIN_SSS_LINES, "");
+			file = p_kind + "_no_subsurface";
 		}
 	} else if (p_kind == "eye") {
 		code = MetaHumanShaders::EYE;
@@ -314,9 +321,7 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 	}
 	Ref<Shader> shader;
 	if (!code.is_empty()) {
-		shader.instantiate();
-		shader->set_code(code);
-		shader->set_name("MetaHuman_" + p_kind);
+		shader = metahuman_shared_shader(SHARED_SHADER_FOLDER, file, code);
 	}
 	p_ctx.shaders.insert(p_kind, shader);
 	return shader;
@@ -496,6 +501,11 @@ Ref<Material> _material(Context &p_ctx, const String &p_id, const String &p_fall
 		_bind_texture(p_ctx, material, def, "normal", "normal_map", TEXTURE_NORMAL);
 		_bind_texture(p_ctx, material, def, "micro_normal", "micro_normal_map", TEXTURE_NORMAL);
 		const Dictionary fabric = def.get("fabric", Dictionary());
+		_bind_texture(p_ctx, material, def, "macro_variation", "macro_variation_map", TEXTURE_DATA);
+		if (material->get_shader_parameter("macro_variation_map").get_type() != Variant::NIL) {
+			material->set_shader_parameter("macro_variation_strength", 0.35);
+			material->set_shader_parameter("macro_scale", fabric.get("macro_scale", 10.0));
+		}
 		material->set_shader_parameter("fabric_color", _color(fabric.get("color", Variant()), Color(0.59, 0.59, 0.59)));
 		material->set_shader_parameter("stitch_color", _color(fabric.get("stitch_color", Variant()), Color(0.59, 0.59, 0.59)));
 		material->set_shader_parameter("micro_scale", fabric.get("micro_scale", 80.0));
@@ -831,6 +841,8 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 
 			Ref<ImporterMesh> mesh;
 			mesh.instantiate();
+			// The DNA carries its own LODs, each with a matching rig LOD.
+			mesh->set_meta("_authored_lods", true);
 			mesh->set_name(dna_name.trim_suffix("_mesh"));
 			mesh->add_surface(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), material, material.is_valid() ? material->get_name() : String(), Mesh::ARRAY_FLAG_USE_8_BONE_WEIGHTS);
 

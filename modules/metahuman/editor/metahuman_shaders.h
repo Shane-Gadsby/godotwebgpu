@@ -318,6 +318,10 @@ uniform sampler2D ambient_occlusion_map : hint_default_white, filter_linear_mipm
 uniform sampler2D stitch_mask_map : hint_default_black, filter_linear_mipmap;
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap_anisotropic;
 uniform sampler2D micro_normal_map : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D macro_variation_map : filter_linear_mipmap, repeat_enable;
+// Zero without a map: the large-scale unevenness of the cloth, repeated `macro_scale` times.
+uniform float macro_variation_strength = 0.0;
+uniform float macro_scale = 10.0;
 uniform float micro_scale = 80.0;
 uniform float normal_strength = 1.0;
 uniform float micro_normal_strength = 1.0;
@@ -326,12 +330,15 @@ uniform float roughness : hint_range(0.0, 1.0) = 0.85;
 void fragment() {
 	float ao = texture(ambient_occlusion_map, UV).r;
 	float stitches = texture(stitch_mask_map, UV).r;
-	ALBEDO = mix(fabric_color, stitch_color, stitches);
-	vec3 base_n = texture(normal_map, UV).rgb * 2.0 - 1.0;
-	vec3 micro_n = texture(micro_normal_map, UV * micro_scale).rgb * 2.0 - 1.0;
-	vec3 n = normalize(vec3(base_n.xy * normal_strength + micro_n.xy * micro_normal_strength, base_n.z));
+	float macro = (texture(macro_variation_map, UV * macro_scale).r * 2.0 - 1.0) * macro_variation_strength;
+	ALBEDO = mix(fabric_color, stitch_color, stitches) * (1.0 + macro);
+	// Compressed normal maps sample blue as 0, so z is rebuilt from x and y.
+	vec2 base_xy = texture(normal_map, UV).rg * 2.0 - 1.0;
+	vec2 micro_xy = texture(micro_normal_map, UV * micro_scale).rg * 2.0 - 1.0;
+	float base_z = sqrt(max(1.0 - dot(base_xy, base_xy), 0.0));
+	vec3 n = normalize(vec3(base_xy * normal_strength + micro_xy * micro_normal_strength, base_z));
 	NORMAL_MAP = n * 0.5 + 0.5;
-	ROUGHNESS = roughness;
+	ROUGHNESS = clamp(roughness * (1.0 - macro * 0.5), 0.0, 1.0);
 	SPECULAR = 0.35;
 	AO = ao;
 }
