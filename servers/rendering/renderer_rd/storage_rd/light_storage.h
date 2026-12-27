@@ -285,6 +285,7 @@ private:
 		int reflection_texture_size = 0;
 		float uv_border_size = 0.0;
 		bool update_always = false;
+		int mipmaps = 0;
 
 		RID reflection;
 		RID color_buffer;

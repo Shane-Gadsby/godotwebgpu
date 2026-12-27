@@ -1826,7 +1826,7 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 	// quality levels being used simultaneously.
 	const int required_real_time_mipmaps = 7;
 	const bool switched_to_real_time = !atlas->update_always && update_always && atlas->reflection.is_valid();
-	const bool real_time_mipmaps_different = update_always && atlas->reflection.is_valid() && atlas->reflections[0].data.layers[0].mipmaps.size() != required_real_time_mipmaps;
+	const bool real_time_mipmaps_different = update_always && atlas->reflection.is_valid() && atlas->mipmaps != required_real_time_mipmaps;
 	if (switched_to_real_time || real_time_mipmaps_different) {
 		_reflection_atlas_clear(atlas);
 	}
@@ -1873,10 +1873,9 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 			tf.usage_bits = get_reflection_probe_depth_usage_bits();
 			atlas->depth_buffer = RD::get_singleton()->texture_create(tf, RD::TextureView());
 		}
+		// Each slot's own data (views, and a filtering texture a quarter of the slot's size) waits for a probe to take it.
 		atlas->reflections.resize(atlas->count);
-		for (int i = 0; i < atlas->count; i++) {
-			atlas->reflections.write[i].data.update_reflection_data(atlas->reflection_texture_size, mipmaps, false, atlas->reflection, i, update_always, RendererSceneRenderRD::get_singleton()->get_sky()->roughness_layers, RendererSceneRenderRD::get_singleton()->_render_buffers_get_preferred_color_format(), atlas->uv_border_size);
-		}
+		atlas->mipmaps = mipmaps;
 
 		for (int i = 0; i < 6; i++) {
 			atlas->color_views[i] = RD::get_singleton()->texture_create_shared_from_slice(RD::TextureView(), atlas->color_buffer, i, 0);
@@ -1915,6 +1914,11 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 
 	if (rpi->atlas_index != -1) { // should we fail if this is still -1 ?
 		atlas->reflections.write[rpi->atlas_index].owner = p_instance;
+
+		RendererRD::SkyRD::ReflectionData &data = atlas->reflections.write[rpi->atlas_index].data;
+		if (data.layers.is_empty()) {
+			data.update_reflection_data(atlas->reflection_texture_size, atlas->mipmaps, false, atlas->reflection, rpi->atlas_index, atlas->update_always, RendererSceneRenderRD::get_singleton()->get_sky()->roughness_layers, RendererSceneRenderRD::get_singleton()->_render_buffers_get_preferred_color_format(), atlas->uv_border_size);
+		}
 	}
 
 	rpi->atlas = p_reflection_atlas;
