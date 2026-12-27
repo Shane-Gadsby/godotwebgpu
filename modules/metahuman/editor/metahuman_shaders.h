@@ -701,6 +701,21 @@ varying vec3 v_groom_color;
 varying vec3 v_outward;
 
 #ifdef HAIR_SCALP
+// Thinning with distance, after the stochastic simplification of R. Cook, J. Halstead, M. Planck and D. Ryu,
+// "Stochastic simplification of aggregate detail", ACM Transactions on Graphics 26(3), SIGGRAPH 2007:
+// elements are left out in a fixed random order, the ones that stay are scaled up by the share left out to
+// keep the covered area, and each one shrinks away instead of vanishing. From thin_begin to thin_end this set
+// goes down to the thin_keep of its strands that make up the next, further set, which then takes over unseen.
+// Distances are as the visibility ranges are authored; CUSTOM1.x is the strand's place in the order.
+uniform float thin_begin = 0.0;
+uniform float thin_end = 0.0;
+uniform float thin_keep = 1.0;
+uniform vec3 thin_center = vec3(0.0);
+// From MetaHumanRig: xyz how far the head has carried thin_center from rest (skeleton space), w the factor
+// its ranges are divided by (the screen's size).
+instance uniform vec4 thin_view = vec4(0.0, 0.0, 0.0, 1.0);
+const float THIN_SHRINK = 0.05;
+
 //HAIR_BSDF
 #else
 uniform float roughness : hint_range(0.0, 1.0) = 0.4;
@@ -746,13 +761,25 @@ void vertex() {
 	float side_length = length(side);
 	side = side_length > 1e-5 ? side / side_length : normalize(cross(t, vec3(0.0, 1.0, 0.0)));
 	float width = UV2.x * max_width * width_scale * mix(root_scale, tip_scale, UV.y);
+	// What is left of a strand the thinning is taking out: 0 collapses it to nothing.
+	float presence = 1.0;
+#ifdef HAIR_SCALP
+	if (thin_end > thin_begin) {
+		float set_distance = distance(CAMERA_POSITION_WORLD, (MODEL_MATRIX * vec4(thin_center + thin_view.xyz, 1.0)).xyz) * thin_view.w;
+		float thinned = clamp((set_distance - thin_begin) / (thin_end - thin_begin), 0.0, 1.0);
+		float limit = mix(1.0 + THIN_SHRINK, thin_keep, thinned);
+		presence = CUSTOM1.x < thin_keep ? 1.0 : clamp((limit - CUSTOM1.x) / THIN_SHRINK, 0.0, 1.0);
+		// thin_keep 0 is the handover to the shell, which covers for the strands that go.
+		width /= thin_keep > 0.0 ? mix(1.0, thin_keep, thinned) : 1.0;
+	}
+#endif
 	float depth = max(distance(CAMERA_POSITION_WORLD, world), 1e-3);
 	// abs(): the projection's Y can be flipped, making [1][1] negative.
 	float pixel = depth * 2.0 / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
 	float drawn = IN_SHADOW_PASS ? width * shadow_width_scale : max(width, pixel * min_pixel_width);
 	v_coverage = clamp(width / drawn, 0.0, 1.0);
 	mat3 to_model = inverse(to_world);
-	VERTEX += to_model * (side * (UV.x - 0.5) * drawn + to_camera * depth_offset);
+	VERTEX += to_model * (side * (UV.x - 0.5) * drawn * presence + to_camera * depth_offset);
 	vec3 n = normalize(cross(side, t));
 	n = dot(n, to_camera) < 0.0 ? -n : n;
 	NORMAL = normalize(to_model * n);
@@ -829,7 +856,16 @@ uniform float strand_frequency = 350.0;
 uniform float strand_contrast : hint_range(0.0, 1.0) = 0.2;
 // The light the shell gives back against the strands' average: they shade each other, a surface does not.
 uniform float shell_light : hint_range(0.0, 1.0) = 0.4;
+// Where the shell takes over from the strands it appears lock by lock, between these distances (measured as
+// the strand thinning in HAIR_STRANDS measures them; the same stochastic coverage, here by discarding). Cut
+// out rather than faded, so that it stays in the depth prepass.
+uniform float appear_begin = 0.0;
+uniform float appear_end = 0.0;
+uniform vec3 thin_center = vec3(0.0);
+instance uniform vec4 thin_view = vec4(0.0, 0.0, 0.0, 1.0);
 
+varying float v_appear;
+varying vec3 v_lock;
 varying vec3 v_position;
 varying vec3 v_binormal;
 varying vec3 v_groom_color;
@@ -841,6 +877,12 @@ float hash(float p) {
 float strand_noise(float x) {
 	float i = floor(x);
 	return mix(hash(i), hash(i + 1.0), smoothstep(0.0, 1.0, fract(x)));
+}
+
+// An even number from 0 to 1 per clump.
+float lock_hash(vec3 p) {
+	vec3 cell = mod(floor(p), 289.0);
+	return fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
 }
 
 // Hair simulation (MetaHumanHairSimulator): per guide point, how far it moved from where skinning
@@ -867,11 +909,22 @@ vec3 simulated_offset(vec4 p_binding) {
 void vertex() {
 	VERTEX += simulated_offset(CUSTOM0);
 	v_position = VERTEX;
+	v_appear = 1.0;
+	if (appear_end > appear_begin) {
+		float set_distance = distance(CAMERA_POSITION_WORLD, (MODEL_MATRIX * vec4(thin_center + thin_view.xyz, 1.0)).xyz) * thin_view.w;
+		v_appear = clamp((set_distance - appear_begin) / (appear_end - appear_begin), 0.0, 1.0);
+	}
+	// Clumps about 8 mm across and three times as long, hanging as hair does.
+	v_lock = (VERTEX - thin_view.xyz) * vec3(125.0, 40.0, 125.0);
 	v_binormal = cross(NORMAL, TANGENT.xyz);
 	v_groom_color = COLOR.rgb;
 }
 
 void fragment() {
+	// Never in a shadow: the shadows are those of the whole shell.
+	if (v_appear < 1.0 && !IN_SHADOW_PASS && lock_hash(v_lock) >= v_appear) {
+		discard;
+	}
 	// The across-the-strands coordinate is taken per fragment: per vertex it changes by many strands
 	// across a triangle and interpolates into a maze.
 	// Not normalize(): a vertex whose TANGENT runs along its NORMAL has no binormal, and normalize() of a

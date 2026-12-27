@@ -110,6 +110,40 @@ func check_wrinkles(p_skel: Node, p_rig: MetaHumanRig) -> void:
 		await process_frame
 
 # The head's normals are recomputed after skinning (the GPU result is judged by normals_check.gd).
+# The scalp's strand sets hand over by thinning (task 1151): nothing fades, since a fading mesh is drawn
+# blended with no depth prepass. Each set thins to what takes over before it goes: the next set, or, for the
+# last one, nothing, with the shell already appearing behind it.
+func check_hair_thinning(p_skel: Node) -> void:
+	var sets: Array = []
+	var shell: MeshInstance3D = null
+	for mi: MeshInstance3D in p_skel.find_children("*", "MeshInstance3D", false, false):
+		var mat := mi.mesh.surface_get_material(0) as ShaderMaterial
+		if not mat:
+			continue
+		if mat.shader.code.contains("#define HAIR_SCALP") and p_skel.find_child(String(mi.name).split("_strands")[0] + "_shell*", false, false):
+			sets.append(mi)
+		elif String(mi.name).contains("_shell") and mat.shader.code.contains("strand_frequency"):
+			shell = mi
+	if sets.is_empty() or not shell:
+		return
+	sets.sort_custom(func(a: MeshInstance3D, b: MeshInstance3D) -> bool: return a.visibility_range_begin < b.visibility_range_begin)
+	for i in sets.size():
+		var near: MeshInstance3D = sets[i]
+		var far: MeshInstance3D = sets[i + 1] if i + 1 < sets.size() else shell
+		var mat := near.mesh.surface_get_material(0) as ShaderMaterial
+		var keep: Variant = mat.get_shader_parameter("thin_keep")
+		var end: Variant = mat.get_shader_parameter("thin_end")
+		check(near.visibility_range_end_margin == 0.0 and far.visibility_range_begin_margin == 0.0, "%s: no fade into %s" % [near.name, far.name])
+		check(near.mesh.surface_get_format(0) & Mesh.ARRAY_FORMAT_CUSTOM1 != 0, "%s: its strands are numbered" % near.name)
+		if far != shell:
+			check(keep == 0.5 and end != null and end < far.visibility_range_begin and near.visibility_range_end > far.visibility_range_begin,
+					"%s: thinned to half before %.2f m and gone after it (keep %s, by %s, to %.2f)" % [near.name, far.visibility_range_begin, keep, end, near.visibility_range_end])
+		else:
+			var appear_end: Variant = (shell.mesh.surface_get_material(0) as ShaderMaterial).get_shader_parameter("appear_end")
+			check(keep == 0.0 and end != null and end <= near.visibility_range_end and appear_end != null and shell.visibility_range_begin < near.visibility_range_end,
+					"%s: thinned away (keep %s, by %s, to %.2f) as the shell appears from %.2f (by %s)" % [near.name, keep, end, near.visibility_range_end, shell.visibility_range_begin, appear_end])
+
+
 func check_recompute_flag(p_skel: Skeleton3D) -> void:
 	var heads := 0
 	var flagged := 0
@@ -154,6 +188,7 @@ func _initialize() -> void:
 
 	await check_wrinkles(skel, rig)
 	check_recompute_flag(skel)
+	check_hair_thinning(skel)
 
 	# Bind sanity: the left eye mesh should be centered on the left eye joint at rest.
 	var eye_bone := skel.find_bone("FACIAL_L_Eye")

@@ -126,6 +126,7 @@ private:
 	void _update_lod_state(Rig &r_rig, const Vector3 &p_camera_position);
 	void _find_lod_meshes(Skeleton3D *p_skeleton);
 	void _apply_lod_ranges();
+	void _update_thinning(Skeleton3D *p_skeleton);
 	void _update_lods(Skeleton3D *p_skeleton);
 	void _evaluate_rig(Rig &r_rig, Skeleton3D *p_skeleton, bool p_face);
 	void _controls_changed();
