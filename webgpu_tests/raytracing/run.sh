@@ -10,6 +10,7 @@
 #   visrange   A box over the floor: hidden by its visibility range or a visibility parent it casts no ray traced shadow,
 #              and it does again when the parent is out of range.
 #   noenv      Ray traced shadows in a world with no WorldEnvironment: the shadow is there and no error is printed.
+#   alphaleak  An alpha scissored mesh moved by a blend shape every frame: the buffers in use do not grow.
 #   particles  GPUParticles3D.raytracing_enabled: the floor under the cloud is darker with the particles in the ray
 #              traced scene than without (ray traced shadows replace the shadow map, which does have them).
 #   offscreen  A red slab above the top of the picture: the mirror floor reflects it red with off screen hit shading,
@@ -124,6 +125,16 @@ if [ -n "$shown" ] && awk -v s="$shown" -v o="$open" 'BEGIN { exit !(s < o * 0.6
 	echo "PASS ray traced shadows without a WorldEnvironment"
 else
 	echo "FAIL noenv: no shadow, or errors ($(grep -c has_normal_roughness "$OUT/noenv.log") has_normal_roughness lines)"
+	fail=1
+fi
+
+# An animated alpha tested mesh must not take more video memory for every frame it moves.
+run alphaleak --case alphaleak --mode shots
+grown=$(metric alphaleak grown)
+if [ -n "$grown" ] && [ "$grown" -lt 4000000 ]; then
+	echo "PASS an animated alpha tested mesh keeps one alpha entry ($grown bytes of buffers in 120 frames)"
+else
+	echo "FAIL alphaleak: buffers grew by $grown bytes in 120 frames"
 	fail=1
 fi
 

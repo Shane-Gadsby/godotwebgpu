@@ -1027,3 +1027,5 @@ modules/html_ui/tests/pixel/texture_filter_run.sh
 # TAA: under half the grain of the raw hash, which needs a threshold that moves each frame. Any Vulkan device, the CPU one too (seconds).
 # Run after any change to the alpha hash in scene_forward_aa_inc.glsl:
 webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
+# webgpu_tests/raytracing/run.sh also checks (tasks 1147, 1146, 1095): ray traced shadows leave out what visibility ranges and parents
+# hide, work without a WorldEnvironment, and an animated alpha tested mesh keeps one alpha entry.
