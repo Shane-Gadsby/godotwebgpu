@@ -1,0 +1,6 @@
+config_version=5
+
+[application]
+
+config/name="lighting_2d particles SDF collision"
+run/main_scene="res://main.tscn"

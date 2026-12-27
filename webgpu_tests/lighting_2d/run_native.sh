@@ -2,6 +2,7 @@
 # 2D lighting pixel tests, natively (board tasks 538 and 537, webgpu_site/LIGHTING_2D_DESIGN.md): project/main.gd renders every
 # run of the fixture (point lights, shadows, normal maps, blend modes, a directional light, more lights than an item can draw,
 # the Lighten blend) and check.py compares the images with refs/<renderer>/, with each other, and the lights-dropped count.
+# particles/ is a second project: GPUParticles2D colliding with the SDF (task 1036).
 # Compatibility's shadow runs must also match refs/forward_plus to within 3 levels (--parity, task 1013).
 #
 #   run_native.sh [editor binary]     RENDERERS="forward_plus mobile compatibility" (default: all three), ONLY=run,run narrows it,
@@ -26,8 +27,9 @@ if [[ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
 fi
 mkdir -p "$OUT/config" "$OUT/data" "$OUT/cache"
 export XDG_CONFIG_HOME="$OUT/config" XDG_DATA_HOME="$OUT/data" XDG_CACHE_HOME="$OUT/cache"
-rm -rf "$OUT/project" && cp -r "$HERE/project" "$OUT/project"
+rm -rf "$OUT/project" "$OUT/particles" && cp -r "$HERE/project" "$OUT/project" && cp -r "$HERE/particles" "$OUT/particles"
 "$EDITOR" --headless --path "$OUT/project" --import >/dev/null 2>&1 || true
+"$EDITOR" --headless --path "$OUT/particles" --import >/dev/null 2>&1 || true
 status=0
 for renderer in ${RENDERERS:-forward_plus mobile compatibility}; do
 	driver=vulkan
@@ -59,6 +61,15 @@ for renderer in ${RENDERERS:-forward_plus mobile compatibility}; do
 	parity=()
 	[[ "$renderer" == compatibility ]] && parity=(--parity "$HERE/refs/forward_plus")
 	python3 -I "$HERE/check.py" "$dir" --refs "$HERE/refs/$renderer" "${parity[@]}" ${ONLY:+--only "$ONLY"} || status=1
+	# GPUParticles2D against the 2D SDF (task 1036), in its own project: it asserts for itself, without references.
+	if [[ -z "${ONLY:-}" ]]; then
+		if ! "${gl_env[@]}" timeout 120 "$EDITOR" --path "$OUT/particles" --rendering-driver "$driver" --rendering-method "$method" --resolution 640x360 --audio-driver Dummy --fixed-fps 60 \
+			>"$OUT/$renderer-particles.log" 2>&1; then
+			status=1
+			grep -q "^FAIL particles" "$OUT/$renderer-particles.log" || echo "FAIL $renderer: the particles scene did not finish (see $OUT/$renderer-particles.log)"
+		fi
+		grep "^PASS particles\|^FAIL particles" "$OUT/$renderer-particles.log" || true
+	fi
 	# The warning for lights dropped past the per-item limit is printed once, however many frames drop some.
 	warned=$(grep -c "2D lighting: a canvas item" "$OUT/$renderer.log" || true)
 	if [[ -z "${ONLY:-}" ]]; then

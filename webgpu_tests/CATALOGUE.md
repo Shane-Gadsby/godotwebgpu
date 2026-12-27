@@ -139,9 +139,11 @@ webgpu_tests/gl_glow/run.sh
 
 # Transparent and additive surfaces, bright highlights, a screen texture read, canvas and color backgrounds are the same in the
 # Compatibility renderer as in Forward+ wherever a post pass runs (the frame is linear and floating point there; board
-# task 861). Run after a change to the post, glow, sky or output code of drivers/gles3. Needs a Vulkan card; native, on a
-# hidden display, ~30 s with the editor built. OUT=<dir> keeps the pictures:
-webgpu_tests/gl_linear_blend/run.sh
+# task 861), and with rendering/gl_compatibility/linear_blending also with no post effect (task 1037; without the setting
+# those stay stock). Run after a change to the post, glow, sky or output code of drivers/gles3. Needs a Vulkan card; native,
+# on a hidden display, ~1 min with the editor built. OUT=<dir> keeps the pictures. With a WebGL 2 template zip the setting
+# is checked in a web export in Chrome on the card too:
+webgpu_tests/gl_linear_blend/run.sh [editor binary] [webgl template zip]
 
 # Camera attributes' exposure reaches sky reflections and sky ambient once in Forward+, Forward Mobile (with and without
 # HDR 2D) and Compatibility, so a mirror looks like the sky, and emission, sky light and lightmap captures follow it, with
@@ -430,6 +432,7 @@ tests/editor_class_cache/run.sh
 # dropped count; natively on Forward+, Mobile and Compatibility under Xvfb (~1 min; MUTATE=1 proves each check can fail; RECORD=1 re-records), then
 # as a web export in real-GPU Chrome against the Forward+ references (~2 min). bench/ is the cost bench (run it on the media server, TASKS.md 2.93):
 webgpu_tests/lighting_2d/run_native.sh bin/godot.linuxbsd.editor.x86_64 && webgpu_tests/lighting_2d/run_web.sh
+# (run_native.sh also runs lighting_2d/particles, GPUParticles2D against the SDF, on every renderer; task 1036.)
 # (These also cover LightingEnvironment2D: SDF ambient occlusion against its formula, volumetric beams and their shadows, one
 # environment per viewport; MUTATE=1 has 15 kinds. Its cost benches for the media server are bench/run_media_env.sh and
 # bench/run_media_web.sh; TASKS.md 2.93 phase 6.)
@@ -863,6 +866,14 @@ webgpu_tests/gl_hdr_2d/run.sh [editor] [work dir]
 # with a texture change at every command; native editor on a hidden display (~20 s). Run after a change to the canvas renderer's
 # command recording, light selection or batch binds:
 webgpu_tests/gl_canvas_cpu/run.sh [editor] [work dir]
+
+# The Compatibility renderer draws an unchanged canvas from the batches it recorded before (task 917): a HUD with polygons,
+# meshes, text, textures, materials, a SubViewport, lights and HtmlView is changed one thing at a time, and every picture,
+# the frame right after each change and a settled one, must match the run with GODOT_NO_CANVAS_REPLAY=1. Run after any change
+# to what rasterizer_canvas_gles3.cpp records from an item. GODOT_CANVAS_WORK_LOG=1 prints what each canvas recorded or replayed:
+webgpu_tests/gl_canvas_replay/run.sh [editor] [work dir]
+# The same on WebGL 2 (a web export in headed system Chrome on the card; PLAYWRIGHT_DIR, `pb lock gpu` first):
+WEB_TEMPLATE=<webgl web template zip> webgpu_tests/gl_canvas_replay/run.sh [editor] [work dir]
 
 # The memory of the Compatibility renderer's 2D instance data pool (task 903): under 2 MiB of buffers at start, six more canvases
 # and eight viewports add under 1 MiB, a frame that grows the pool draws the same picture, and it is given back after an idle.
