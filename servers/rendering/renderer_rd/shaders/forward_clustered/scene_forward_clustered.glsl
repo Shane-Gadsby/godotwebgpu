@@ -1628,7 +1628,8 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 normal = normal_highp;
 #endif
 
-#ifdef LIGHT_TRANSMITTANCE_USED
+#if defined(LIGHT_TRANSMITTANCE_USED) && !defined(SSS_MODE_WORLD_RADIUS)
+	// With a radius in metres the strength is a length, not an amount: it leaves transmittance alone.
 	transmittance_color.a *= sss_strength;
 #endif
 
@@ -3566,6 +3567,14 @@ void fragment_shader(in SceneData scene_data) {
 
 #else
 
+#ifdef SSS_MODE_WORLD_RADIUS
+	// Stored in micrometres, which the scattering pass tells from a strength by its size. Without the pass, nothing.
+	if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSS) && sss_strength > 2e-6) {
+		sss_strength = min(sss_strength, 0.06) * 1e6;
+	} else {
+		sss_strength = 0.0;
+	}
+#endif
 #ifdef SSS_MODE_SKIN
 	sss_strength = -sss_strength;
 #endif

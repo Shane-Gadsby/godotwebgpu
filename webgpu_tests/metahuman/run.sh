@@ -83,6 +83,8 @@ fi
 "$EDITOR" --headless --path "$PROJECT" --import >"$WORK/import.log" 2>&1 || true
 echo "$EDITOR" >"$WORK/import.stamp"
 grep -E "MetaHuman" "$WORK/import.log" || true
+# The importer writes its shaders: one that does not parse only says so here.
+if grep -A3 -m3 "SHADER ERROR" "$WORK/import.log"; then exit 1; fi
 
 echo "== verify"
 "$EDITOR" --headless --path "$PROJECT" -s verify.gd 2>&1 | grep -E "^(PASS|FAIL|DONE)" | tee "$WORK/verify.log"

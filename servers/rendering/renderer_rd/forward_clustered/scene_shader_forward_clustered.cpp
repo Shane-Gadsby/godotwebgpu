@@ -1001,6 +1001,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.render_mode_defines["diffuse_toon"] = "#define DIFFUSE_TOON\n";
 
 		actions.render_mode_defines["sss_mode_skin"] = "#define SSS_MODE_SKIN\n";
+		actions.render_mode_defines["sss_world_radius"] = "#define SSS_MODE_WORLD_RADIUS\n";
 
 		actions.render_mode_defines["specular_schlick_ggx"] = "#define SPECULAR_SCHLICK_GGX\n";
 

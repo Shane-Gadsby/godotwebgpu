@@ -1333,7 +1333,8 @@ void main() {
 	hvec3 geo_normal = normalize(normal);
 #endif // NORMAL_USED
 
-#ifdef LIGHT_TRANSMITTANCE_USED
+// With a radius in metres (sss_world_radius) the strength is a length, not an amount: it leaves transmittance alone.
+#if defined(LIGHT_TRANSMITTANCE_USED) && !defined(SSS_MODE_WORLD_RADIUS)
 #ifdef SSS_MODE_SKIN
 	transmittance_color.a = sss_strength;
 #else

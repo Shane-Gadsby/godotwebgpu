@@ -38,10 +38,10 @@ func check_skin_materials(p_skel: Node) -> void:
 	var skins := skin_materials(p_skel)
 	check(skins.size() >= 2, "face and body skin materials (%d)" % skins.size())
 	for mat: ShaderMaterial in skins:
-		# The reach of the screen-space blur, not a 0 to 1 amount: at the Scatter map's raw 0.65 the face
-		# is blurred 2.5% of the screen's width to each side.
-		var strength := uniform_value(mat, "subsurface_strength")
-		check(strength > 0.0 and strength <= 0.02, "%s: the scatter blur reaches millimetres (strength %.4f)" % [mat.resource_name, strength])
+		# A radius in metres: a strength without sss_world_radius is a share of the screen.
+		var radius := uniform_value(mat, "subsurface_radius")
+		check(radius > 0.0 and radius <= 0.03, "%s: the scatter reaches millimetres (radius %.4f m)" % [mat.resource_name, radius])
+		check(render_modes(mat).has("sss_world_radius"), "%s: the radius is in metres at any distance" % mat.resource_name)
 		check(render_modes(mat).has("sss_mode_skin"), "%s: red scatters further than green and blue" % mat.resource_name)
 
 func _initialize() -> void:

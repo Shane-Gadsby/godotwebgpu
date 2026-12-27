@@ -38,7 +38,7 @@ namespace MetaHumanShaders {
 
 // Head and body skin. SRMF: R specular, G roughness, B metallic (always 0 on skin), A unused.
 inline constexpr const char *SKIN = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx, sss_mode_skin;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx, sss_mode_skin, sss_world_radius;
 
 uniform sampler2D base_color_map : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -55,10 +55,9 @@ uniform float detail_fade_begin = 0.75;
 uniform float detail_fade_end = 1.5;
 uniform float specular_scale : hint_range(0.0, 2.0) = 1.0;
 uniform float roughness_scale : hint_range(0.0, 2.0) = 1.0;
-// The Scatter map says how much each part of the skin scatters (0.6 to 0.7 on a face): it weights this.
-// SSS_STRENGTH is the reach of a blur over the lit skin, not an amount, so it has to stay tiny: skin
-// spreads light by millimetres.
-uniform float subsurface_strength : hint_range(0.0, 1.0, 0.0001) = 0.008;
+// How far skin spreads light, in metres (sss_world_radius): the same millimetres at every distance. The
+// Scatter map (0.6 to 0.7 on a face) says how much of it each part of the skin gets.
+uniform float subsurface_radius : hint_range(0.0, 0.05, 0.0001) = 0.016;
 
 void fragment() {
 	vec4 srmf = texture(srmf_map, UV);
@@ -75,13 +74,13 @@ void fragment() {
 	ROUGHNESS = clamp(srmf.g * roughness_scale, 0.0, 1.0);
 	SPECULAR = clamp(srmf.r * specular_scale, 0.0, 1.0);
 	METALLIC = 0.0;
-	SSS_STRENGTH = texture(scatter_map, UV).r * subsurface_strength;
+	SSS_STRENGTH = texture(scatter_map, UV).r * subsurface_radius;
 }
 )";
 
 // Writing SSS_STRENGTH at all turns on Forward+'s screen-space scattering pass for the material,
 // so the importer drops this line when subsurface scattering is off.
-inline constexpr const char *SKIN_SSS_LINE = "\tSSS_STRENGTH = texture(scatter_map, UV).r * subsurface_strength;\n";
+inline constexpr const char *SKIN_SSS_LINE = "\tSSS_STRENGTH = texture(scatter_map, UV).r * subsurface_radius;\n";
 
 // Eyeball: sclera everywhere, the iris texture scaled into the disc around the front of the UV.
 inline constexpr const char *EYE = R"(shader_type spatial;

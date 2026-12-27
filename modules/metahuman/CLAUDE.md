@@ -18,5 +18,7 @@ Rules that cost time:
   `HAIR_STRANDS_ALPHA_LINE`; change the line and the constant together.
 - The shaders are baked into the imported scene, and `head.dna` never changes, so an importer or shader fix reaches an
   existing project only after a Reimport (trap 71).
+- The skin's `SSS_STRENGTH` is a radius in metres (`sss_world_radius`), weighted by the Scatter map: a few millimetres,
+  never the map's raw value (task 1040).
 - The skin's pore normal tiles in UV space, and body UVs are 3.4x coarser than the face's: scale the tiling from the
   mesh (`metahuman/materials/skin_detail_size`), never with a constant (§2.33). Normal maps sample blue as 0 (trap 72).
