@@ -181,4 +181,76 @@ TEST_CASE("[SceneTree][HtmlUI][Library1089] a panel that scrolls sideways is wal
 	memdelete(v);
 }
 
+struct KeyAction {
+	const StringName name = "library_1089_key";
+	KeyAction(Key p_key) {
+		InputMap::get_singleton()->add_action(name);
+		Ref<InputEventKey> k;
+		k.instantiate();
+		k->set_keycode(p_key);
+		InputMap::get_singleton()->action_add_event(name, k);
+	}
+	~KeyAction() {
+		InputMap::get_singleton()->erase_action(name);
+	}
+};
+
+TEST_CASE("[SceneTree][HtmlUI][Library1089] punctuation keys have their key cap, not the engine's name for them") {
+	const struct {
+		Key key;
+		const char *cap;
+		bool art;
+	} keys[] = {
+		{ Key::BRACKETLEFT, "[", true },
+		{ Key::BRACKETRIGHT, "]", true },
+		{ Key::COMMA, ",", true },
+		{ Key::PERIOD, ".", true },
+		{ Key::SLASH, "/", true },
+		{ Key::BACKSLASH, "\\", true },
+		{ Key::SEMICOLON, ";", true },
+		{ Key::APOSTROPHE, "'", true },
+		{ Key::MINUS, "-", true },
+		{ Key::EQUAL, "=", true },
+		{ Key::QUOTELEFT, "`", true },
+		{ Key::PLUS, "+", true },
+		{ Key::ASTERISK, "*", true },
+		{ Key::COLON, ":", true },
+		{ Key::EXCLAM, "!", true },
+		{ Key::QUESTION, "?", true },
+		{ Key::UNDERSCORE, "_", true },
+		{ Key::LESS, "<", true },
+		{ Key::GREATER, ">", true },
+		{ Key::ASCIICIRCUM, "^", true },
+		{ Key::QUOTEDBL, "\"", true },
+		{ Key::NUMBERSIGN, "#", false },
+		{ Key::DOLLAR, "$", false },
+		{ Key::PERCENT, "%", false },
+		{ Key::AMPERSAND, "&", false },
+		{ Key::PARENLEFT, "(", false },
+		{ Key::PARENRIGHT, ")", false },
+		{ Key::AT, "@", false },
+		{ Key::BRACELEFT, "{", false },
+		{ Key::BAR, "|", false },
+		{ Key::BRACERIGHT, "}", false },
+		{ Key::ASCIITILDE, "~", false },
+	};
+	Ref<HtmlInputGlyphs> glyphs;
+	glyphs.instantiate();
+	for (const auto &k : keys) {
+		KeyAction action(k.key);
+		INFO(k.cap);
+		const Dictionary d = glyphs->describe_action(action.name, "keyboard", "generic");
+		CHECK(String(d["label"]) == k.cap);
+		if (HtmlInputGlyphs::has_builtin_glyphs()) {
+			CHECK(String(d["kind"]) == (k.art ? "svg" : "text"));
+		}
+	}
+	// The token stays the engine's name, so a set of the game's own keyed by it is still found.
+	KeyAction action(Key::BRACKETLEFT);
+	glyphs->set_label("keyboard", "BracketLeft", "Open");
+	const Dictionary d = glyphs->describe_action(action.name, "keyboard", "generic");
+	CHECK(String(d["token"]) == "BracketLeft");
+	CHECK(String(d["label"]) == "Open");
+}
+
 } // namespace TestHtmlUILibrary1089
