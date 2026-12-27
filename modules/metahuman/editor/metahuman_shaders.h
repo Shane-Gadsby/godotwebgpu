@@ -174,6 +174,55 @@ inline constexpr const char *SKIN_WRINKLE_FRAGMENT = R"(	{
 // The line of SKIN that SKIN_WRINKLE_FRAGMENT goes before.
 inline constexpr const char *SKIN_DETAIL_Z_LINE = "	float detail_z = ";
 
+// The region pores for SKIN, on the head when Unreal's pore maps are there (see `metahuman/materials/region_pores`),
+// after its Scalable Normals material: which of four pore maps each part of the face shows, at what size. The
+// neutral map replaces the export's own micro normal in `detail_normal_map`. The head's UVs are the same for
+// every MetaHuman, so the masks fit any of them; the body's are not, and it keeps the single pore map.
+inline constexpr const char *SKIN_PORE_UNIFORMS = R"(// Unreal's T_Pores_PoreMask: R neutral pores, G vertical (the lips and nose bridge), B horizontal (the upper
+// lids and nose bridge), 1 - A the nose's. Lips are what is vertical but not horizontal.
+uniform sampler2D pore_type_mask : filter_linear_mipmap, repeat_disable;
+uniform sampler2D pore_vertical_map : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D pore_nose_map : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D pore_horizontal_map : filter_linear_mipmap_anisotropic, repeat_enable;
+// Each map's repeats against the neutral map's (`detail_normal_tiling`) and its strength against
+// `detail_normal_strength`, in the order vertical, nose, horizontal. Unreal's defaults.
+uniform vec3 pore_tiling = vec3(2.0, 2.0, 3.0);
+uniform vec3 pore_strength = vec3(1.0, 1.0, 1.5);
+// What the lips multiply the map's roughness and specular by.
+uniform float lip_roughness_scale : hint_range(0.0, 2.0) = 0.75;
+uniform float lip_specular_scale : hint_range(0.0, 2.0) = 1.0;
+
+)";
+
+// Takes the place of SKIN_DETAIL_LINE. One read of the mask and one of the neutral map everywhere, and one
+// more where another pore map applies (two on the nose bridge).
+inline constexpr const char *SKIN_PORE_FRAGMENT = R"(	vec4 pore_types = texture(pore_type_mask, UV);
+	vec3 pore_weights = vec3(pore_types.g * pore_types.a, 1.0 - pore_types.a, pore_types.b * pore_types.a) * pore_strength;
+	float lip = clamp((pore_types.g - pore_types.b) * 2.0, 0.0, 1.0);
+	vec2 pore_uv = UV * detail_normal_tiling;
+	vec2 pore_ddx = dFdx(pore_uv);
+	vec2 pore_ddy = dFdy(pore_uv);
+	vec2 detail_xy = (texture(detail_normal_map, pore_uv).rg * 2.0 - 1.0) * pore_types.r * pore_types.a;
+	if (pore_weights.x > 0.004) {
+		detail_xy += (textureGrad(pore_vertical_map, pore_uv * pore_tiling.x, pore_ddx * pore_tiling.x, pore_ddy * pore_tiling.x).rg * 2.0 - 1.0) * pore_weights.x;
+	}
+	if (pore_weights.y > 0.004) {
+		detail_xy += (textureGrad(pore_nose_map, pore_uv * pore_tiling.y, pore_ddx * pore_tiling.y, pore_ddy * pore_tiling.y).rg * 2.0 - 1.0) * pore_weights.y;
+	}
+	if (pore_weights.z > 0.004) {
+		detail_xy += (textureGrad(pore_horizontal_map, pore_uv * pore_tiling.z, pore_ddx * pore_tiling.z, pore_ddy * pore_tiling.z).rg * 2.0 - 1.0) * pore_weights.z;
+	}
+)";
+
+// Goes before SKIN_METALLIC_LINE, after ROUGHNESS and SPECULAR are set.
+inline constexpr const char *SKIN_LIP_FRAGMENT = R"(	ROUGHNESS = clamp(ROUGHNESS * mix(1.0, lip_roughness_scale, lip), 0.0, 1.0);
+	SPECULAR = clamp(SPECULAR * mix(1.0, lip_specular_scale, lip), 0.0, 1.0);
+)";
+
+// The lines of SKIN the region pore code replaces and goes before.
+inline constexpr const char *SKIN_DETAIL_LINE = "	vec2 detail_xy = texture(detail_normal_map, UV * detail_normal_tiling).rg * 2.0 - 1.0;\n";
+inline constexpr const char *SKIN_METALLIC_LINE = "	METALLIC = 0.0;\n";
+
 // Writing SSS_STRENGTH at all turns on Forward+'s screen-space scattering pass for the material, and
 // writing the transmittance costs a shadow map read a light, so the importer drops these lines when
 // subsurface scattering is off.
