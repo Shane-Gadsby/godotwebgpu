@@ -866,8 +866,7 @@ uniform float appear_end = 0.0;
 uniform vec3 thin_center = vec3(0.0);
 instance uniform vec4 thin_view = vec4(0.0, 0.0, 0.0, 1.0);
 
-varying float v_appear;
-varying vec3 v_lock;
+// No varyings of its own: the shell and the ribbons are at WebGPU's limit with the hair's shadows.
 varying vec3 v_position;
 varying vec3 v_binormal;
 varying vec3 v_groom_color;
@@ -911,21 +910,19 @@ vec3 simulated_offset(vec4 p_binding) {
 void vertex() {
 	VERTEX += simulated_offset(CUSTOM0);
 	v_position = VERTEX;
-	v_appear = 1.0;
-	if (appear_end > appear_begin) {
-		float set_distance = distance(CAMERA_POSITION_WORLD, (MODEL_MATRIX * vec4(thin_center + thin_view.xyz, 1.0)).xyz) * thin_view.w;
-		v_appear = clamp((set_distance - appear_begin) / (appear_end - appear_begin), 0.0, 1.0);
-	}
-	// Clumps about 8 mm across and three times as long, hanging as hair does.
-	v_lock = (VERTEX - thin_view.xyz) * vec3(125.0, 40.0, 125.0);
 	v_binormal = cross(NORMAL, TANGENT.xyz);
 	v_groom_color = COLOR.rgb;
 }
 
 void fragment() {
 	// Never in a shadow: the shadows are those of the whole shell.
-	if (v_appear < 1.0 && !IN_SHADOW_PASS && lock_hash(v_lock) >= v_appear) {
-		discard;
+	if (appear_end > appear_begin && !IN_SHADOW_PASS) {
+		float set_distance = distance(CAMERA_POSITION_WORLD, (MODEL_MATRIX * vec4(thin_center + thin_view.xyz, 1.0)).xyz) * thin_view.w;
+		float appear = clamp((set_distance - appear_begin) / (appear_end - appear_begin), 0.0, 1.0);
+		// Clumps about 8 mm across and three times as long, hanging as hair does.
+		if (appear < 1.0 && lock_hash((v_position - thin_view.xyz) * vec3(125.0, 40.0, 125.0)) >= appear) {
+			discard;
+		}
 	}
 	// The across-the-strands coordinate is taken per fragment: per vertex it changes by many strands
 	// across a triangle and interpolates into a maze.
