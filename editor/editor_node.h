@@ -108,6 +108,7 @@ class ProjectExportDialog;
 class ProjectSettingsEditor;
 class SceneImportSettingsDialog;
 class ProjectUpgradeTool;
+class CinematicPresetDialog;
 
 #ifdef ANDROID_ENABLED
 class TouchActionsPanel;
@@ -187,6 +188,7 @@ public:
 		TOOLS_BUILD_PROFILE_MANAGER,
 		TOOLS_PROJECT_UPGRADE,
 		TOOLS_CLEAR_PROJECT_CACHE,
+		TOOLS_CINEMATIC_PRESET,
 		TOOLS_CUSTOM,
 
 		VCS_METADATA,
@@ -518,6 +520,7 @@ private:
 	ProjectUpgradeTool *project_upgrade_tool = nullptr;
 	bool run_project_upgrade_tool = false;
 	ConfirmationDialog *clear_cache_dialog = nullptr;
+	CinematicPresetDialog *cinematic_preset_dialog = nullptr;
 
 	LocalVector<String> files_to_delete_on_exit;
 

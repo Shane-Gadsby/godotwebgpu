@@ -41,6 +41,7 @@ private:
 
 	Size2i internal_size;
 	Size2i target_size;
+	Size2i history_size; // Not bound: the temporal upscaler's output when it is larger than the target (Viewport.scaling_3d_history_scale); (0, 0) means the target size.
 	uint32_t view_count = 1;
 
 	RSE::ViewportScaling3DMode scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_OFF;
@@ -69,6 +70,9 @@ public:
 
 	Size2i get_target_size() const { return target_size; }
 	void set_target_size(Size2i p_target_size) { target_size = p_target_size; }
+
+	Size2i get_history_size() const { return history_size == Size2i() ? target_size : history_size; }
+	void set_history_size(Size2i p_history_size) { history_size = p_history_size; }
 
 	uint32_t get_view_count() const { return view_count; }
 	void set_view_count(uint32_t p_view_count) { view_count = p_view_count; }

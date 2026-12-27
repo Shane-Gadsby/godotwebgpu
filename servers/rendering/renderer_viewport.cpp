@@ -334,11 +334,20 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 					break;
 			}
 
+			// FSR 2 and FSR 3 can keep their history larger than the window (and it is filtered down before the post chain).
+			// To them it is their display: the jitter and the mip bias follow the render size to history size ratio.
+			float history_scale = 1.0;
+			Size2i history_size = Size2i(target_width, target_height);
+			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR3) {
+				history_size = Size2i(Math::round(target_width * p_viewport->scaling_3d_history_scale), Math::round(target_height * p_viewport->scaling_3d_history_scale)).mini(16384).max(history_size);
+				history_scale = float(history_size.x) / MAX(target_width, 1);
+			}
+
 			uint32_t jitter_phase_count = 0;
 			if (scaling_type == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL) {
 				// Implementation has been copied from ffxFsr2GetJitterPhaseCount.
 				// Also used for MetalFX Temporal scaling.
-				jitter_phase_count = uint32_t(8.0f * std::pow(float(target_width) / render_width, 2.0f));
+				jitter_phase_count = uint32_t(8.0f * std::pow(float(history_size.x) / render_width, 2.0f));
 				if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS && p_viewport->dlss_ray_reconstruction) {
 					// NVIDIA's Ray Reconstruction guide (3.6): no reason to limit the jitter positions, at least 32 is recommended.
 					jitter_phase_count = MAX(jitter_phase_count, 32u);
@@ -353,7 +362,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 
 			// At resolution scales lower than 1.0, use negative texture mipmap bias
 			// to compensate for the loss of sharpness.
-			float texture_mipmap_bias = std::log2(MIN(scaling_3d_scale, 1.0)) + p_viewport->texture_mipmap_bias;
+			float texture_mipmap_bias = std::log2(MIN(scaling_3d_scale, 1.0) / history_scale) + p_viewport->texture_mipmap_bias;
 			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS) {
 				// NVIDIA's rule (DLSS Programming Guide 3.5): log2(render / display) - 1 + epsilon, the bias the model was trained with.
 				texture_mipmap_bias += -1.0f + 0.001f;
@@ -366,6 +375,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			rb_config.set_render_target(p_viewport->render_target);
 			rb_config.set_internal_size(Size2i(render_width, render_height));
 			rb_config.set_target_size(Size2(target_width, target_height));
+			rb_config.set_history_size(history_size);
 			rb_config.set_view_count(p_viewport->view_count);
 			rb_config.set_scaling_3d_mode(scaling_3d_mode);
 			rb_config.set_msaa_3d(msaa_3d);
@@ -1925,6 +1935,19 @@ void RendererViewport::viewport_set_scaling_3d_scale(RID p_viewport, float p_sca
 		_dynamic_scale_restart(viewport, false);
 	}
 	_dynamic_scale_publish(viewport);
+	_configure_3d_render_buffers(viewport);
+}
+
+void RendererViewport::viewport_set_scaling_3d_history_scale(RID p_viewport, float p_history_scale) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	const float history_scale = CLAMP(p_history_scale, 1.0f, 2.0f);
+	if (viewport->scaling_3d_history_scale == history_scale) {
+		return;
+	}
+
+	viewport->scaling_3d_history_scale = history_scale;
 	_configure_3d_render_buffers(viewport);
 }
 
