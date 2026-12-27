@@ -30,7 +30,6 @@ const AP1_SRGB := [Vector3(1.7050509927, -0.6217921207, -0.0832588720), Vector3(
 const AP1_AP0 := [Vector3(0.6954522414, 0.1406786965, 0.1638690622), Vector3(0.0447945634, 0.8596711185, 0.0955343182), Vector3(-0.0055258826, 0.0040252103, 1.0015006723)]
 const AP0_AP1 := [Vector3(1.4514393161, -0.2365107469, -0.2149285693), Vector3(-0.0765537734, 1.1762296998, -0.0996759264), Vector3(0.0083161484, -0.0060324498, 0.9977163014)]
 const BLUE := [Vector3(0.9386393778, 0.0, 0.0613606221), Vector3(0.0, 0.8307941329, 0.1692058671), Vector3(0.0, 0.0, 1.0)]
-const BLUE_INV := [Vector3(1.0653718815, 0.0, -0.0653718814), Vector3(0.0, 1.2036676240, -0.2036676240), Vector3(0.0, 0.0, 1.0)]
 const AP1_Y := Vector3(0.2722287168, 0.6740817658, 0.0536895174)
 
 var env: Environment
@@ -153,7 +152,6 @@ func _model(c: Vector3, grade: Dictionary) -> Vector3:
 	ap1 = (Vector3.ONE * ap1.dot(AP1_Y)).lerp(ap1, grade.pre).maxf(0.0)
 	var y := Vector3(_curve(ap1.x), _curve(ap1.y), _curve(ap1.z))
 	y = (Vector3.ONE * y.dot(AP1_Y)).lerp(y, grade.post).maxf(0.0)
-	y = y.lerp(_mul(BLUE_INV, y), grade.blue)
 	return _mul(AP1_SRGB, y).clamp(Vector3.ZERO, Vector3.ONE * max_value)
 
 
@@ -193,7 +191,7 @@ func _run(space: String) -> void:
 	for level: float in LEVELS:
 		for colour: Vector3 in COLOURS:
 			ramp.append(colour * level)
-	var grade := { "pre": 0.96, "post": 0.93, "blue": 0.6, "glow": true, "red": true }
+	var grade := { "pre": 0.96, "post": 0.93, "blue": 0.0, "glow": true, "red": true }
 	await _compare("defaults", grade, ramp)
 
 	# The point of the change: a red lamp far over white rolls to a pale tint, it does not stay a flat saturated red.
@@ -207,7 +205,7 @@ func _run(space: String) -> void:
 			few.append(colour * level)
 	var changes := [
 		["tonemap_custom_pre_saturation", "pre", 0.5], ["tonemap_custom_post_saturation", "post", 1.2],
-		["tonemap_custom_blue_correction", "blue", 0.0],
+		["tonemap_custom_blue_correction", "blue", 1.0],
 		["tonemap_custom_reference_glow", "glow", false], ["tonemap_custom_red_modifier", "red", false],
 	]
 	for change: Array in changes:

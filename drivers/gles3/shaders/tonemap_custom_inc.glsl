@@ -23,10 +23,11 @@ vec3 tonemap_custom_curve(vec3 x, vec4 p0, vec4 p1, vec4 p2) {
 // The curve in ACEScg (AP1), the working space the film curve was designed in, so that over-bright coloured light rolls to
 // a pale tint of its colour instead of staying a flat saturated shape. The chain, per pixel:
 //   linear sRGB -> AP1; blue correction; AP0, where the ACES Reference Rendering Transform's glow module
-//   and red modifier apply; AP1; saturation before the curve; the curve per channel; saturation after it; inverse blue
-//   correction; linear sRGB, clamped to the output's range.
+//   and red modifier apply; AP1; saturation before the curve; the curve per channel; saturation after it;
+//   linear sRGB, clamped to the output's range.
 // Sources, all public: the Academy's ACES reference implementation (aces-dev: the AP0/AP1 matrices, RRT.ctl's glow module,
-// red modifier and saturation factors 0.96/0.93, LMT.Academy.BlueLightArtifactFix.ctl's matrix, here in AP1); Rec.709/D65
+// red modifier and saturation factors 0.96/0.93, LMT.Academy.BlueLightArtifactFix.ctl's matrix, here in AP1,
+// an optional look there and so off by default here); Rec.709/D65
 // to AP1/D60 by Bradford adaptation.
 // p_grade = (saturation before, saturation after, blue correction, unused), p_sweeteners = (on, glow, red).
 const mat3 TONEMAP_SRGB_AP1 = mat3(
@@ -49,10 +50,6 @@ const mat3 TONEMAP_BLUE_AP1 = mat3(
 		vec3(0.9386393778, 0.0, 0.0),
 		vec3(0.0, 0.8307941329, 0.0),
 		vec3(0.0613606221, 0.1692058671, 1.0));
-const mat3 TONEMAP_BLUE_AP1_INV = mat3(
-		vec3(1.0653718815, 0.0, 0.0),
-		vec3(0.0, 1.2036676240, 0.0),
-		vec3(-0.0653718814, -0.2036676240, 1.0));
 const vec3 TONEMAP_AP1_LUMINANCE = vec3(0.2722287168, 0.6740817658, 0.0536895174);
 
 // ACES rgb_2_saturation().
@@ -122,6 +119,5 @@ vec3 tonemap_custom_acescg_curve(vec3 x, vec4 p0, vec4 p1, vec4 p2, vec4 p_grade
 	ap1 = max(mix(vec3(dot(ap1, TONEMAP_AP1_LUMINANCE)), ap1, p_grade.x), vec3(0.0));
 	vec3 y = tonemap_custom_curve(ap1, p0, p1, p2);
 	y = max(mix(vec3(dot(y, TONEMAP_AP1_LUMINANCE)), y, p_grade.y), vec3(0.0));
-	y = mix(y, TONEMAP_BLUE_AP1_INV * y, p_grade.z);
 	return clamp(TONEMAP_AP1_SRGB * y, vec3(0.0), vec3(1.0));
 }
