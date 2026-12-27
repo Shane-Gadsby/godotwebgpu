@@ -665,10 +665,12 @@ void main() {
 
 				float d = vec4_to_float(texture(height_field_texture, uv_pos)) * SDF_MAX_LENGTH;
 
-				// Allowing for a small epsilon to allow particle just touching colliders to count as collided
-				const float EPSILON = 0.001;
 				d -= sdf_particle_size;
-				if (d < EPSILON) {
+
+				// Only a particle inside, as in Forward+: the normal below is the direction it was pushed out in, which has no
+				// length for a particle exactly touching (d == 0), and normalizing that loses the particle.
+				if (d < 0.0) {
+					const float EPSILON = 0.001;
 					vec2 n = normalize(vec2(
 							vec4_to_float(texture(height_field_texture, uv_pos + vec2(EPSILON, 0.0))) - vec4_to_float(texture(height_field_texture, uv_pos - vec2(EPSILON, 0.0))),
 							vec4_to_float(texture(height_field_texture, uv_pos + vec2(0.0, EPSILON))) - vec4_to_float(texture(height_field_texture, uv_pos - vec2(0.0, EPSILON)))));
