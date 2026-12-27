@@ -50,6 +50,9 @@ OUT=<scratch folder> webgpu_tests/web_renderer_modes/run.sh [--skip-export] [--o
 # KHR_parallel_shader_compile; needs the editor and the WebGL release template):
 OUT=<scratch> webgpu_tests/web_shader_warmup/run.sh
 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants on,on_extra --runs 1 --expect-parallel
+# No step of the warm-up holds the main thread for long (task 940). The holds vary from run to run, so the worst of five is
+# judged; needs the card and an idle machine:
+OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants on,on_extra --runs 5 --max-hold 300
 # What building a program costs in WebGL calls (task 857: one status query, no comments in the source, shader objects let
 # go, one program for materials that differ only in render state). Counts only, not for timing:
 STATE_VARIANTS=1 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off,on,on_extra --runs 1 --expect-cheap-builds
@@ -123,6 +126,13 @@ webgpu_tests/gl_antialiasing/run.sh
 # and Vulkan on a hidden display, ~1 min; web/ counts its cost with gl_antialiasing/count.mjs in a WebGL 2 export.
 webgpu_tests/gl_upscale/run.sh
 
+# Oversized temporal upscaler history (Viewport.scaling_3d_history_scale, FSR 2 and 3) and CinematicPreset (board tasks
+# 1098, 1096): flicker and PSNR at history 1.0, 1.5 and 2.0 on detail thinner than a pixel, and the preset's two tiers.
+# Native Vulkan Forward+ on the real GPU, ~1 min; web.sh is the same scene in a WebGPU export (dlink nothreads template).
+# Hold the GPU lock:
+webgpu_tests/history_scale/run.sh
+webgpu_tests/history_scale/web.sh
+
 # Light projectors (spot and omni), light_specular_size and the rolling shutter's flicker rows in the Compatibility
 # renderer, held against Forward+ (board task 868). Native Vulkan and GL on a hidden display, ~1 min with the editor built;
 # KEEP=<dir> keeps the pictures:
@@ -151,6 +161,17 @@ webgpu_tests/gl_linear_blend/run.sh [editor binary] [webgl template zip]
 # lightmap capture code of a renderer. Needs a Vulkan card; native, on a hidden display, ~1 min with the editor built.
 # OUT=<dir> keeps the pictures:
 webgpu_tests/gl_exposure/run.sh
+# The Custom tonemapper's ACEScg working space (Environment.tonemap_custom_working_space, board task 1097): a ramp of
+# saturated and neutral HDR colours against a model of the chain (mean dE under 0.3, worst under 1.0) on Forward+, Forward
+# Mobile, Compatibility and with HDR output, and a control left at Rec. 709 that must fail. Run after a change to the
+# tonemap shaders or the Custom tonemapper's parameters. Needs a Vulkan card; native, on a hidden display, ~2 min with the
+# editor built:
+webgpu_tests/tonemap_working_space/run.sh
+# Histogram auto exposure (CameraAttributes.METERING_MODE_HISTOGRAM, board task 1100): the settled exposure of three HDR
+# frames against the trimmed-mean rule within 0.1 stop, a lamp that darkens Average but not it, and the speeds in stops
+# per second (auto_exposure_speed_up/_down) on Forward+ and Compatibility; an Average control must fail. Run after a
+# change to auto exposure's metering or adaptation. Needs a Vulkan card; native, on a hidden display, ~1 min:
+webgpu_tests/auto_exposure_histogram/run.sh
 # CameraAttributes auto exposure in the Compatibility renderer adapts as Forward+ does: frames after a cut from a bright
 # wall to a dark one and back, with tonemap exposure, log-average metering, limits, glow, a scaled multisampled viewport and
 # auto exposure off (task 915). Run after a change to drivers/gles3's auto exposure, post or glow code, or to Forward+'s
@@ -847,7 +868,8 @@ webgpu_tests/gl_polygon_runs/run.sh <webgl template zip> <work dir> [editor]
 # a vertex array bind, enable or divisor, and rects in shared batches draw the same pixels as rects each in a batch of its
 # own (nine-patches, primitives, meshes, multimesh, lights, clipping, more rects than one instance buffer); real-GPU Chrome,
 # hidden display, under the gpu lock (~1 min). Then native: the normal, specular and emission maps stay bound across materials
-# (task 945). Run after a change to the canvas renderer's batches, instance attributes or material and map binds:
+# (task 945). Rects of different textures share a batch of up to 8 (task 916), with the pictures of an export with
+# max_batch_textures=1. Run after a change to the canvas renderer's batches, instance attributes or material and map binds:
 webgpu_tests/gl_rect_batches/run.sh <webgl template zip> <work dir> [editor]
 
 # What a canvas item costs by its state in the Compatibility renderer (tasks 951, 952): a Polygon2D (a mesh command) costs at

@@ -3001,6 +3001,7 @@ void RenderingServer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("viewport_set_scaling_3d_mode", "viewport", "scaling_3d_mode"), &RenderingServer::viewport_set_scaling_3d_mode);
 	ClassDB::bind_method(D_METHOD("viewport_set_scaling_3d_scale", "viewport", "scale"), &RenderingServer::viewport_set_scaling_3d_scale);
+	ClassDB::bind_method(D_METHOD("viewport_set_scaling_3d_history_scale", "viewport", "scale"), &RenderingServer::viewport_set_scaling_3d_history_scale);
 	ClassDB::bind_method(D_METHOD("viewport_set_scaling_3d_dynamic", "viewport", "enabled"), &RenderingServer::viewport_set_scaling_3d_dynamic);
 	ClassDB::bind_method(D_METHOD("viewport_set_scaling_3d_dynamic_target_fps", "viewport", "fps"), &RenderingServer::viewport_set_scaling_3d_dynamic_target_fps);
 	ClassDB::bind_method(D_METHOD("viewport_set_scaling_3d_dynamic_min_scale", "viewport", "scale"), &RenderingServer::viewport_set_scaling_3d_dynamic_min_scale);
@@ -3401,6 +3402,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap", "env", "tone_mapper", "exposure", "white"), &RenderingServer::environment_set_tonemap);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_agx_contrast", "env", "agx_contrast"), &RenderingServer::environment_set_tonemap_agx_contrast);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_custom", "env", "slope", "toe", "shoulder", "black_clip", "white_clip"), &RenderingServer::environment_set_tonemap_custom);
+	ClassDB::bind_method(D_METHOD("environment_set_tonemap_custom_grade", "env", "working_space", "pre_saturation", "post_saturation", "blue_correction", "reference_glow", "red_modifier"), &RenderingServer::environment_set_tonemap_custom_grade);
 	ClassDB::bind_method(D_METHOD("environment_set_adjustment", "env", "enable", "brightness", "contrast", "saturation", "use_1d_color_correction", "color_correction"), &RenderingServer::environment_set_adjustment);
 	ClassDB::bind_method(D_METHOD("environment_set_color_grading", "env", "enable", "color_filter", "hue_shift", "vibrance", "lift", "gamma", "gain"), &RenderingServer::environment_set_color_grading);
 	ClassDB::bind_method(D_METHOD("environment_set_color_grading_shadows_midtones_highlights", "env", "shadows", "midtones", "highlights", "shadows_start", "shadows_end", "highlights_start", "highlights_end"), &RenderingServer::environment_set_color_grading_shadows_midtones_highlights);
@@ -3465,6 +3467,9 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::ENV_TONE_MAPPER_ACES);
 	BIND_ENUM_CONSTANT(RSE::ENV_TONE_MAPPER_AGX);
 	BIND_ENUM_CONSTANT(RSE::ENV_TONE_MAPPER_CUSTOM);
+
+	BIND_ENUM_CONSTANT(RSE::ENV_TONEMAP_WORKING_SPACE_REC709);
+	BIND_ENUM_CONSTANT(RSE::ENV_TONEMAP_WORKING_SPACE_ACESCG);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_SSR_ROUGHNESS_QUALITY_DISABLED);
 	BIND_ENUM_CONSTANT(RSE::ENV_SSR_ROUGHNESS_QUALITY_LOW);
@@ -3574,6 +3579,8 @@ void RenderingServer::_bind_methods() {
 	/* Exposure automation */
 	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_exposure_metering", "camera_attributes", "mode", "spot_size", "spot_point", "highlight_percentile"), &RenderingServer::camera_attributes_set_auto_exposure_metering);
 	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_exposure_metering_log_average", "camera_attributes", "enable"), &RenderingServer::camera_attributes_set_auto_exposure_metering_log_average);
+	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_exposure_metering_percentiles", "camera_attributes", "low_percentile", "high_percentile"), &RenderingServer::camera_attributes_set_auto_exposure_metering_percentiles);
+	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_exposure_speed_stops", "camera_attributes", "speed_up", "speed_down"), &RenderingServer::camera_attributes_set_auto_exposure_speed_stops);
 	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_white_balance", "camera_attributes", "enable", "speed", "min_temperature", "max_temperature"), &RenderingServer::camera_attributes_set_auto_white_balance);
 
 	/* Lens optics */
@@ -3623,6 +3630,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::CAMERA_ATTRIBUTES_METERING_CENTER_WEIGHTED);
 	BIND_ENUM_CONSTANT(RSE::CAMERA_ATTRIBUTES_METERING_SPOT);
 	BIND_ENUM_CONSTANT(RSE::CAMERA_ATTRIBUTES_METERING_HIGHLIGHT_WEIGHTED);
+	BIND_ENUM_CONSTANT(RSE::CAMERA_ATTRIBUTES_METERING_HISTOGRAM);
 
 	/* SCENARIO */
 
@@ -4455,6 +4463,7 @@ void RenderingServer::init() {
 	// Number of commands that can be drawn per frame.
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/gl_compatibility/item_buffer_size", PROPERTY_HINT_RANGE, "128,1048576,1"), 16384);
 	GLOBAL_DEF("rendering/gl_compatibility/fixed_2d_contact_shadow_edge", false);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/gl_compatibility/max_batch_textures", PROPERTY_HINT_RANGE, "1,8,1"), 8);
 
 	GLOBAL_DEF("rendering/gl_compatibility/stagger_far_shadow_splits", false);
 	GLOBAL_DEF("rendering/gl_compatibility/stagger_far_shadow_splits.web", true);
@@ -4571,6 +4580,7 @@ void RenderingServer::init() {
 		GLOBAL_DEF_NOVAL(PropertyInfo(Variant::INT, "rendering/scaling_3d/mode.macos", PROPERTY_HINT_ENUM, mode_hints_metal), 0);
 	}
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.0001"), 1.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/history_scale", PROPERTY_HINT_RANGE, "1.0,2.0,0.01"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr_sharpness", PROPERTY_HINT_RANGE, "0,2,0.01"), 0.2f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/dlss_quality", PROPERTY_HINT_ENUM, "DLAA:0,Quality:1,Balanced:2,Performance:3,Ultra Performance:4"), RSE::VIEWPORT_DLSS_QUALITY_QUALITY);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/fsr3_quality", PROPERTY_HINT_ENUM, "Native AA:0,Quality:1,Balanced:2,Performance:3,Ultra Performance:4"), RSE::VIEWPORT_FSR3_QUALITY_QUALITY);

@@ -131,7 +131,7 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(Rende
 		// It keeps the largest size the viewport has used, so this happens at most once per new largest size.
 		const Size2i max_render_size = p_effect->get_max_render_size(fsr2_context);
 		if (internal_size.x > max_render_size.x || internal_size.y > max_render_size.y) {
-			RendererRD::FSR2Context *grown = p_effect->create_context(internal_size.max(max_render_size), render_buffers->get_target_size());
+			RendererRD::FSR2Context *grown = p_effect->create_context(internal_size.max(max_render_size), render_buffers->get_history_size());
 			if (grown != nullptr) {
 				p_effect->transfer_history(fsr2_context, grown);
 			}
@@ -140,7 +140,7 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(Rende
 		}
 	}
 	if (fsr2_context == nullptr) {
-		fsr2_context = p_effect->create_context(internal_size, render_buffers->get_target_size());
+		fsr2_context = p_effect->create_context(internal_size, render_buffers->get_history_size());
 	}
 }
 
@@ -153,12 +153,12 @@ bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr3(Rende
 		if (internal_size.x > max_render_size.x || internal_size.y > max_render_size.y) {
 			RendererRD::FSR3Effect::destroy_context(fsr3_context);
 			fsr3_context = nullptr;
-			fsr3_context = p_effect->create_context(internal_size.max(max_render_size), render_buffers->get_target_size());
+			fsr3_context = p_effect->create_context(internal_size.max(max_render_size), render_buffers->get_history_size());
 			created = true;
 		}
 	}
 	if (fsr3_context == nullptr) {
-		fsr3_context = p_effect->create_context(internal_size, render_buffers->get_target_size());
+		fsr3_context = p_effect->create_context(internal_size, render_buffers->get_history_size());
 		created = true;
 	}
 	if (fsr3_context == nullptr) {
@@ -296,13 +296,13 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::configure(RenderS
 	// FSR 2's history is at the target size and its context accepts any render size up to the one it was made with
 	// (ensure_fsr2() grows it), so a new 3D scale keeps it: a scale change no longer restarts accumulation. A new
 	// target size, or no FSR 2 any more, ends it.
-	if (fsr2_context != nullptr && (render_buffers->get_scaling_3d_mode() != RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || RendererRD::FSR2Effect::get_display_size(fsr2_context) != render_buffers->get_target_size())) {
+	if (fsr2_context != nullptr && (render_buffers->get_scaling_3d_mode() != RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || RendererRD::FSR2Effect::get_display_size(fsr2_context) != render_buffers->get_history_size())) {
 		memdelete(fsr2_context);
 		fsr2_context = nullptr;
 	}
 
 	// And FSR 3's: it keeps its history over a reconfigure until the display size or the mode changes.
-	if (fsr3_context != nullptr && (render_buffers->get_scaling_3d_mode() != RSE::VIEWPORT_SCALING_3D_MODE_FSR3 || RendererRD::FSR3Effect::get_display_size(fsr3_context) != render_buffers->get_target_size())) {
+	if (fsr3_context != nullptr && (render_buffers->get_scaling_3d_mode() != RSE::VIEWPORT_SCALING_3D_MODE_FSR3 || RendererRD::FSR3Effect::get_display_size(fsr3_context) != render_buffers->get_history_size())) {
 		RendererRD::FSR3Effect::destroy_context(fsr3_context);
 		fsr3_context = nullptr;
 	}
@@ -2402,6 +2402,11 @@ bool RenderForwardClustered::_virtual_geometry_candidate(const GeometryInstanceS
 	if (!p_surface->surface || p_surface->primitive != RSE::PRIMITIVE_TRIANGLES || (p_surface->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS)) {
 		return false;
 	}
+	// A surface that writes its depth in the prepass but takes its colour in the alpha pass (alpha scissor or hash with alpha
+	// antialiasing, a depth prepass) is drawn whole there, so coarser clusters in the prepass would punch holes in it.
+	if (p_surface->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) {
+		return false;
+	}
 	const GeometryInstanceForwardClustered *owner = p_surface->owner;
 	if (owner->instance_count > 1 || (owner->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES))) {
 		return false;
@@ -3647,7 +3652,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				// the scene's own color made every pixel reactive.
 				params.reactive = rb->get_internal_texture(v);
 				params.exposure = exposure;
-				params.output = rb->get_upscaled_texture(v);
+				params.output = rb->get_upscaler_output(v);
 				params.z_near = p_render_data->scene_data->z_near;
 				params.z_far = p_render_data->scene_data->z_far;
 				params.fovy = fovy;
@@ -3696,7 +3701,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					RendererRD::FSR3Effect::Parameters params;
 					params.context = rb_data->get_fsr3_context();
 					params.internal_size = rb->get_internal_size();
-					params.target_size = rb->get_target_size();
+					params.target_size = rb->get_history_size();
 					params.sharpness = CLAMP(1.0f - (rb->get_fsr_sharpness() / 2.0f), 0.0f, 1.0f);
 					params.color = rb->get_internal_texture(v);
 					// The reactivity is in the colour's alpha, as for FSR 2.
@@ -3704,7 +3709,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					params.depth = rb->get_depth_texture(v);
 					params.velocity = rb->get_velocity_buffer(false, v);
 					params.exposure = exposure;
-					params.output = rb->get_upscaled_texture(v);
+					params.output = rb->get_upscaler_output(v);
 					params.z_near = p_render_data->scene_data->z_near;
 					params.z_far = p_render_data->scene_data->z_far;
 					params.fovy = fovy;
@@ -3839,6 +3844,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			RENDER_TIMESTAMP("TAA");
 			taa->process(rb, rb->get_base_data_format(), p_render_data->scene_data->z_near, p_render_data->scene_data->z_far);
 			RD::get_singleton()->draw_command_end_label();
+		}
+
+		// An oversized history (FSR 2, FSR 3) is filtered down to the window here, so the post chain runs at its size.
+		if (using_upscaling && rb->has_oversized_history()) {
+			RENDER_TIMESTAMP("History Resolve");
+			history_resolve->process(rb);
 		}
 	}
 
@@ -7018,6 +7029,7 @@ RenderForwardClustered::RenderForwardClustered() {
 
 	taa = memnew(RendererRD::TAA);
 	fsr2_effect = memnew(RendererRD::FSR2Effect);
+	history_resolve = memnew(RendererRD::HistoryResolve);
 	ss_effects = memnew(RendererRD::SSEffects);
 #if defined(METAL_MFXTEMPORAL_ENABLED) || defined(DLSS_ENABLED)
 	// Dense motion vectors for the vendor temporal upscalers (MetalFX, DLSS).
@@ -7072,6 +7084,11 @@ RenderForwardClustered::~RenderForwardClustered() {
 	if (taa != nullptr) {
 		memdelete(taa);
 		taa = nullptr;
+	}
+
+	if (history_resolve) {
+		memdelete(history_resolve);
+		history_resolve = nullptr;
 	}
 
 	if (fsr2_effect) {

@@ -57,7 +57,8 @@ private:
 		float exposure_adjust;
 		float inv_pixel_count;
 		uint32_t flags;
-		float pad;
+		float up_stops; // auto_exposure_adapt_inc.glsl: -1 moves by exposure_adjust instead.
+		float down_stops;
 	};
 
 	enum {
@@ -83,7 +84,8 @@ private:
 		float exposure_adjust;
 		float min_luminance;
 		float max_luminance;
-		uint32_t pad1;
+		float up_stops;
+		float down_stops;
 	};
 
 	struct LuminanceReduceFragment {
@@ -114,7 +116,7 @@ public:
 
 	Ref<LuminanceBuffers> get_luminance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers);
 	RID get_current_luminance_buffer(Ref<RenderSceneBuffersRD> p_render_buffers);
-	void luminance_reduction(RID p_source_texture, const Size2i p_source_size, Ref<LuminanceBuffers> p_luminance_buffers, float p_min_luminance, float p_max_luminance, float p_adjust, bool p_set = false, bool p_log_average = false);
+	void luminance_reduction(RID p_source_texture, const Size2i p_source_size, Ref<LuminanceBuffers> p_luminance_buffers, float p_min_luminance, float p_max_luminance, float p_adjust, bool p_set = false, bool p_log_average = false, const Vector2 &p_stops = Vector2(-1.0, -1.0));
 
 	Luminance(bool p_prefer_raster_effects);
 	~Luminance();

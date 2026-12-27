@@ -453,6 +453,12 @@ Vector<CharString> get_required_device_extensions(VkInstance p_instance, VkPhysi
 }
 
 void initialize(VkInstance p_instance, VkPhysicalDevice p_physical_device, VkDevice p_device) {
+	// NGX belongs to the first device, the one that draws. A local RenderingDevice (texture compression, a bake) makes a
+	// device of its own: starting NGX again for it, and stopping NGX with it, left the first device's NGX running and the
+	// process segfaulted on the way out.
+	if (ngx_initialized) {
+		return;
+	}
 	fill_common_info();
 	NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_Init_with_ProjectID(common->project.get_data(), NVSDK_NGX_ENGINE_TYPE_CUSTOM, GODOT_VERSION_FULL_BUILD, common->data_path.ptr(), p_instance, p_physical_device, p_device, vkGetInstanceProcAddr, vkGetDeviceProcAddr, &common->info, NVSDK_NGX_Version_API);
 	if (NVSDK_NGX_FAILED(r)) {
@@ -512,9 +518,13 @@ void initialize(VkInstance p_instance, VkPhysicalDevice p_physical_device, VkDev
 }
 
 void shutdown(VkDevice p_device) {
+	if (ngx_initialized && p_device != ngx_device) {
+		return; // A local device: NGX is not on it.
+	}
 	if (ngx_initialized) {
 		NVSDK_NGX_VULKAN_Shutdown1(p_device);
 		ngx_initialized = false;
+		ngx_device = VK_NULL_HANDLE;
 	}
 	ngx_ready = false;
 	dlss_available = false;

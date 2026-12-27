@@ -548,6 +548,11 @@
 		<member name="scaling_3d_dynamic_target_fps" type="float" setter="set_scaling_3d_dynamic_target_fps" getter="get_scaling_3d_dynamic_target_fps" default="60.0">
 			The frame rate [member scaling_3d_dynamic] tries to hold. With a display refresh rate at or below the target, frame time cannot show headroom: without GPU time the scale only goes up by trying a step and reverting if it misses.
 		</member>
+		<member name="scaling_3d_history_scale" type="float" setter="set_scaling_3d_history_scale" getter="get_scaling_3d_history_scale" default="1.0">
+			The size of the temporal upscaler's history over the viewport's size, per axis, from [code]1.0[/code] to [code]2.0[/code]. Above [code]1.0[/code], FSR 2 and FSR 3 resolve into an image larger than the viewport, which an area average then brings down to the viewport's size before the rest of the post-processing. Fine detail (leaves, wires, fences, hair) flickers much less when nothing moves and is less over-sharpened, for extra GPU time and video memory: at [code]2.0[/code] the upscaler works on four times the pixels.
+			Only [constant SCALING_3D_MODE_FSR2] and [constant SCALING_3D_MODE_FSR3] use it, on the Forward+ renderer (including the web). It does nothing in other scaling modes, or with [member use_taa]. FSR 2 gains more from it than FSR 3.
+			To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/history_scale] project setting. See also [CinematicPreset], whose top tier sets [code]2.0[/code].
+		</member>
 		<member name="scaling_3d_mode" type="int" setter="set_scaling_3d_mode" getter="get_scaling_3d_mode" enum="Viewport.Scaling3DMode" default="0">
 			Sets scaling 3D mode. Bilinear scaling renders at different resolution to either undersample or supersample the viewport. FidelityFX Super Resolution 1.0, abbreviated to FSR, is an upscaling technology that produces high quality images at fast framerates by using a spatially aware upscaling algorithm. FSR is slightly more expensive than bilinear, but it produces significantly higher image quality. FSR should be used where possible.
 			The temporal modes, such as [constant SCALING_3D_MODE_FSR2], [constant SCALING_3D_MODE_FSR3] and [constant SCALING_3D_MODE_DLSS], give a better image than FSR 1.0 and also replace antialiasing, at a higher cost.

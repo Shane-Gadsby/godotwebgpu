@@ -166,6 +166,16 @@ void CameraMetering::meter_exposure(RID p_source, const Size2i &p_source_size, R
 	push_constant.highlight_key = p_settings.metering.highlight_key;
 	push_constant.center[0] = p_settings.metering.center.x;
 	push_constant.center[1] = p_settings.metering.center.y;
+	push_constant.up_stops = p_settings.stops.x;
+	push_constant.down_stops = p_settings.stops.y;
+	if (p_settings.metering.mode == RSE::CAMERA_ATTRIBUTES_METERING_HISTOGRAM) {
+		push_constant.flags |= FLAG_TRIMMED_MEAN;
+		push_constant.center[0] = p_settings.metering.low_percentile;
+		push_constant.center[1] = p_settings.metering.high_percentile;
+		// The shader limits the value after the key has scaled it; the limits bound the mean, as they do Average's.
+		push_constant.min_luminance *= p_settings.metering.highlight_key;
+		push_constant.max_luminance *= p_settings.metering.highlight_key;
+	}
 	push_constant.radius = p_settings.metering.radius;
 	push_constant.inner_weight = p_settings.metering.inner_weight;
 	push_constant.outer_weight = p_settings.metering.outer_weight;
@@ -177,7 +187,7 @@ void CameraMetering::meter_exposure(RID p_source, const Size2i &p_source_size, R
 	RD::Uniform u_prev_luminance(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ sampler, p_luminance->current }));
 	RD::Uniform u_dest_luminance(RD::UNIFORM_TYPE_IMAGE, 0, dest);
 
-	const bool histogram = p_settings.metering.mode == RSE::CAMERA_ATTRIBUTES_METERING_HIGHLIGHT_WEIGHTED;
+	const bool histogram = p_settings.metering.mode == RSE::CAMERA_ATTRIBUTES_METERING_HIGHLIGHT_WEIGHTED || p_settings.metering.mode == RSE::CAMERA_ATTRIBUTES_METERING_HISTOGRAM;
 	if (histogram) {
 		if (p_buffers->histogram.is_null()) {
 			p_buffers->histogram = RD::get_singleton()->storage_buffer_create(HISTOGRAM_BINS * sizeof(uint32_t));

@@ -667,7 +667,7 @@ void Main::print_help(const char *p_binary) {
 #ifdef GLES3_ENABLED
 	print_help_option("--gl-shader-record <path>", "Compatibility renderer: write the shader programs the run compiled to <path>, a list the Web export can compile while the game loads (\"Compile shaders while loading\").\n");
 	print_help_option("--gl-shader-record-no-autoloads", "Compatibility renderer: with --gl-shader-record, do not instantiate the project's autoloads (the Web export's recording of its scenes runs without the game's own code).\n");
-	print_help_option("--gl-shader-warmup-inflight <count>", "Compatibility renderer: how many shader programs the warm-up hands to the driver at once (default 16).\n");
+	print_help_option("--gl-shader-warmup-inflight <count>", "Compatibility renderer: how many shader programs the warm-up hands to the driver at once (default 6).\n");
 	print_help_option("--gl-shader-warmup-budget <ms>", "Compatibility renderer: how many milliseconds of each frame the warm-up spends starting programs (default 6).\n");
 	print_help_option("--gl-shader-warmup <path>", "Compatibility renderer: compile the shader programs in a list made by --gl-shader-record before the game starts (the Web build does this on its own from the export's pack).\n");
 #endif // GLES3_ENABLED
