@@ -195,7 +195,7 @@ func run() -> void:
 			clear.append(i)
 	check(solid.size() > 200, "there are solid hair pixels against the background (%d)" % solid.size())
 	await check_order(camera, center, solid, clear, grey)
-	await check_taa(character, grey)
+	await check_taa(character, strand_mask, grey)
 	await check_simulation(hair, grey)
 	await check_shadows(center, solid, grey)
 	await check_environment(solid, grey)
@@ -243,7 +243,7 @@ func check_order(camera: Camera3D, center: Vector3, solid: PackedInt32Array, cle
 	var on_hair := mean(with_front, solid, 1) - mean(plain, solid, 1)
 	check(on_hair > 0.25, "a transparent quad in front of the hair covers it (green +%.3f on the hair)" % on_hair)
 
-func check_taa(character: Node3D, grey: Color) -> void:
+func check_taa(character: Node3D, hair_mask: PackedByteArray, grey: Color) -> void:
 	viewport.use_taa = true
 	# The guides lag behind a moving head, which is sway and not a trail.
 	var simulators := character.find_children("*", "MetaHumanHairSimulator", true, false)
@@ -268,16 +268,19 @@ func check_taa(character: Node3D, grey: Color) -> void:
 		simulator.simulating = true
 	moving.save_png("res://strand_shots/taa_moving.png")
 	still.save_png("res://strand_shots/taa_still.png")
+	# On the hair's pixels (hair_mask is this camera's). With the hair's motion vectors about 6% of them
+	# differ visibly from a still head's, without them about 15%.
 	var changed := 0
 	var total := 0
 	var a := still.get_data().to_float32_array()
 	var b := moving.get_data().to_float32_array()
-	for i in SIZE.x * SIZE.y:
-		var d := maxf(absf(a[i * 3] - b[i * 3]), maxf(absf(a[i * 3 + 1] - b[i * 3 + 1]), absf(a[i * 3 + 2] - b[i * 3 + 2])))
-		changed += 1 if d > 0.12 else 0
-		total += 1 if absf(a[i * 3 + 1] - grey.g) > HAIR else 0
+	for i in hair_mask.size():
+		if hair_mask[i]:
+			var d := maxf(absf(a[i * 3] - b[i * 3]), maxf(absf(a[i * 3 + 1] - b[i * 3 + 1]), absf(a[i * 3 + 2] - b[i * 3 + 2])))
+			changed += 1 if d > 0.06 else 0
+			total += 1
 	var share := float(changed) / maxf(total, 1)
-	check(share < 0.08, "a head moving under TAA looks as a still one does, without a trail (%.3f of %d pixels differ)" % [share, total])
+	check(share < 0.1, "a head moving under TAA looks as a still one does, without a trail (%.3f of %d hair pixels differ)" % [share, total])
 
 func check_simulation(hair: MetaHumanStrandHair, grey: Color) -> void:
 	var simulator := hair.get_node_or_null(hair.simulator_path) as MetaHumanHairSimulator
