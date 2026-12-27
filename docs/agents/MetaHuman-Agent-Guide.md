@@ -205,6 +205,10 @@ reimport keeps its old `Skin`: copy it again.
 
 ## What does not work, and traps
 
+- **Closed eyelids.** The face is moved by joints only, and Godot skins normals by the bones alone, so the head meshes of
+  face LODs 0 and 1 carry four blend shapes (`normals_eyeBlinkL`/`R`, `normals_eyeLookDownL`/`R`) with the normals of those
+  poses; `MetaHumanRig` drives them. Leave them alone, and keep them on a mesh you replace or process. Other expressions
+  still shade with bone-skinned normals. A scene imported before this needs a Reimport of `head.dna`.
 - **Wrinkle maps** (creases and blood flow, face LOD 0) need Unreal's ten region masks, which no export carries. Run
   `modules/metahuman/misc/export_wrinkle_masks.py` in your Unreal install (its head comment has the command) to
   write them to `res://metahuman_wrinkle_masks`, then reimport. `MetaHumanRig.get_animated_map_weights()` reads the
