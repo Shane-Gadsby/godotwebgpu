@@ -48,6 +48,7 @@
 #include "core/io/json.h"
 #include "core/io/resource_loader.h"
 #include "core/math/triangle_mesh.h"
+#include "core/object/worker_thread_pool.h"
 #include "editor/file_system/editor_file_system.h"
 #include "scene/3d/importer_mesh_instance_3d.h"
 #include "scene/3d/skeleton_3d.h"
@@ -800,6 +801,21 @@ void _fit_skin_detail(Context &p_ctx, const Ref<Material> &p_material, const Arr
 // to every ray, so in metres the rays pass through the lids.
 constexpr float OCCLUDER_SCALE = 1000.0f;
 
+// The triangles of a surface for the rays of the bakes below, in millimetres.
+Ref<TriangleMesh> _occluder(const Array &p_arrays) {
+	const PackedVector3Array positions = p_arrays[Mesh::ARRAY_VERTEX];
+	const PackedInt32Array indices = p_arrays[Mesh::ARRAY_INDEX];
+	Vector<Vector3> faces;
+	faces.resize(indices.size());
+	for (int i = 0; i < indices.size(); i++) {
+		faces.write[i] = positions[indices[i]] * OCCLUDER_SCALE;
+	}
+	Ref<TriangleMesh> occluder;
+	occluder.instantiate();
+	occluder->create(faces);
+	return occluder;
+}
+
 // How much of the surroundings each vertex sees past the head, in COLOR.r: the eye and tear line shaders
 // take their reflections down by it, or they mirror the whole sky through the lids and the socket. Rays
 // over the hemisphere of the vertex normal, those from above counting for more, as a lid hides the sky.
@@ -842,6 +858,84 @@ void _bake_openness(const Ref<TriangleMesh> &p_occluder, Array &r_arrays) {
 		const float openness = total > 0.0 ? open / total : 0.0;
 		out[v] = Color(openness, openness, openness);
 	}
+	r_arrays[Mesh::ARRAY_COLOR] = colors;
+}
+
+// The skin's ambient occlusion and bent normal, as Unreal's head material takes from
+// T_MH_BentNormal_AO, but cast from this head's own shape. COLOR.r is the share of the sky a vertex sees past
+// the head (cosine-weighted), COLOR.gb the tangent space XY of the mean direction it sees it in, and COLOR.a is
+// 0 to say so: a mesh without vertex colors reads as white, which the shader takes for no bend.
+// Within `LID_REACH` of an eye joint the occlusion stops at `LID_FLOOR`: the lids fold under themselves with
+// the eyes open, and a blink brings the folds out, which would be dark bands. Unreal's map is that light there.
+constexpr float LID_REACH = 0.017f;
+constexpr float LID_FADE = 0.004f;
+constexpr float LID_FLOOR = 0.5f;
+
+struct SkinOcclusionBake {
+	static constexpr int RAYS = 128;
+
+	const TriangleMesh *occluder = nullptr;
+	const Vector3 *vertices = nullptr;
+	const Vector3 *normals = nullptr;
+	const float *tangents = nullptr;
+	const Vector<Vector3> *eyes = nullptr;
+	Color *out = nullptr;
+	Vector3 rays[RAYS];
+
+	void bake_vertex(uint32_t p_vertex, void *) {
+		const Vector3 normal = normals[p_vertex].normalized();
+		const Vector3 tangent = Vector3(tangents[p_vertex * 4], tangents[p_vertex * 4 + 1], tangents[p_vertex * 4 + 2]).normalized();
+		// The binormal the renderer builds from the same two.
+		const Vector3 binormal = normal.cross(tangent) * tangents[p_vertex * 4 + 3];
+		const Vector3 side = Math::abs(normal.x) < 0.9 ? Vector3(1, 0, 0) : Vector3(0, 1, 0);
+		const Vector3 axis_x = side.cross(normal).normalized();
+		const Vector3 axis_y = normal.cross(axis_x);
+		const Vector3 start = (vertices[p_vertex] + normal * 0.0002) * OCCLUDER_SCALE;
+		int open = 0;
+		Vector3 seen;
+		for (const Vector3 &ray : rays) {
+			const Vector3 direction = axis_x * ray.x + axis_y * ray.y + normal * ray.z;
+			Vector3 point, hit_normal;
+			if (!occluder->intersect_ray(start, direction, point, hit_normal)) {
+				open++;
+				seen += direction;
+			}
+		}
+		const Vector3 bent = open > 0 ? seen.normalized() : normal;
+		float occlusion = float(open) / RAYS;
+		for (const Vector3 &eye : *eyes) {
+			const float reach = CLAMP((LID_REACH + LID_FADE - float(vertices[p_vertex].distance_to(eye))) / LID_FADE, 0.0f, 1.0f);
+			occlusion = MAX(occlusion, LID_FLOOR * reach);
+		}
+		out[p_vertex] = Color(occlusion, 0.5f + 0.5f * float(bent.dot(tangent)), 0.5f + 0.5f * float(bent.dot(binormal)), 0.0f);
+	}
+};
+
+void _bake_skin_occlusion(const Ref<TriangleMesh> &p_occluder, const Vector<Vector3> &p_eyes, Array &r_arrays) {
+	const PackedVector3Array vertices = r_arrays[Mesh::ARRAY_VERTEX];
+	const PackedVector3Array normals = r_arrays[Mesh::ARRAY_NORMAL];
+	const PackedFloat32Array tangents = r_arrays[Mesh::ARRAY_TANGENT];
+	if (p_occluder.is_null() || normals.size() != vertices.size() || tangents.size() != vertices.size() * 4) {
+		return;
+	}
+	PackedColorArray colors;
+	colors.resize(vertices.size());
+	SkinOcclusionBake bake;
+	bake.occluder = p_occluder.ptr();
+	bake.vertices = vertices.ptr();
+	bake.normals = normals.ptr();
+	bake.tangents = tangents.ptr();
+	bake.eyes = &p_eyes;
+	bake.out = colors.ptrw();
+	// Cosine-weighted over the hemisphere around +Z, from a Fibonacci spiral: even, and the same at every import.
+	for (int i = 0; i < SkinOcclusionBake::RAYS; i++) {
+		const real_t u = (i + 0.5) / SkinOcclusionBake::RAYS;
+		const real_t radius = Math::sqrt(u);
+		const real_t angle = i * 2.399963229728653;
+		bake.rays[i] = Vector3(Math::cos(angle) * radius, Math::sin(angle) * radius, Math::sqrt(1.0 - u));
+	}
+	WorkerThreadPool::GroupID group = WorkerThreadPool::get_singleton()->add_template_group_task(&bake, &SkinOcclusionBake::bake_vertex, (void *)nullptr, vertices.size(), -1, true, "MetaHumanSkinOcclusion");
+	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group);
 	r_arrays[Mesh::ARRAY_COLOR] = colors;
 }
 
@@ -906,21 +1000,23 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 			}
 			if (dna_name == "head_lod0_mesh") {
 				p_ctx.head_surface.set_from_arrays(arrays);
-				const PackedVector3Array positions = arrays[Mesh::ARRAY_VERTEX];
-				const PackedInt32Array indices = arrays[Mesh::ARRAY_INDEX];
-				Vector<Vector3> faces;
-				faces.resize(indices.size());
-				for (int i = 0; i < indices.size(); i++) {
-					faces.write[i] = positions[indices[i]] * OCCLUDER_SCALE;
-				}
-				p_ctx.head_occluder.instantiate();
-				p_ctx.head_occluder->create(faces);
+				p_ctx.head_occluder = _occluder(arrays);
 				const PackedVector3Array head_vertices = arrays[Mesh::ARRAY_VERTEX];
 				for (const Vector3 &v : head_vertices) {
 					p_ctx.head_vertices.push_back(v);
 				}
 			}
-			if (info.material_type == "eye_ball" || info.material_type == "eye_edge") {
+			if (info.material_type == "head") {
+				// Each LOD against its own surface: a coarser one dips under LOD 0's.
+				Vector<Vector3> eyes;
+				for (const char *joint : { "FACIAL_L_Eye", "FACIAL_R_Eye" }) {
+					const int bone = p_ctx.skeleton->find_bone(joint);
+					if (bone >= 0) {
+						eyes.push_back(p_ctx.skeleton->get_bone_global_rest(bone).origin);
+					}
+				}
+				_bake_skin_occlusion(dna_name == "head_lod0_mesh" ? p_ctx.head_occluder : _occluder(arrays), eyes, arrays);
+			} else if (info.material_type == "eye_ball" || info.material_type == "eye_edge") {
 				_bake_openness(p_ctx.head_occluder, arrays);
 			} else if (info.material_type == "teeth") {
 				_bake_mouth_shade(arrays);

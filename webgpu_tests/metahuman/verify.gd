@@ -287,6 +287,33 @@ func _initialize() -> void:
 	var mouth := vertex_openness(skel, "teeth_lod0")
 	check(mouth.size() == 2 and mouth[0] < 0.4 and mouth[1] > 0.95, "the teeth are shaded towards the corners and under the lips (%s)" % [mouth])
 
+	# The face's own ambient occlusion and bent normal, baked per head LOD (task 1080): creases and nostrils are
+	# occluded, the front of the nose is open, and the alpha says the colors are a bake.
+	for lod in ["head_lod0", "head_lod3"]:
+		var mesh: MeshInstance3D = skel.find_child(lod, false, false)
+		if not mesh:
+			continue
+		var arrays := mesh.mesh.surface_get_arrays(0)
+		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+		var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var occluded := 0
+		var open := 0
+		var bent := 0
+		var nose := 0
+		for i in colors.size():
+			occluded += int(colors[i].r < 0.3)
+			open += int(colors[i].r > 0.9)
+			bent += int(Vector2(colors[i].g - 0.5, colors[i].b - 0.5).length() > 0.2)
+			if positions[i].z > positions[nose].z:
+				nose = i
+		var total := maxi(colors.size(), 1)
+		check(colors.size() == positions.size() and occluded > total / 20 and open > total / 3 and bent > total / 20,
+				"%s has occlusion and bent normals baked (occluded %d, open %d, bent %d of %d)" % [lod, occluded, open, bent, colors.size()])
+		if colors.size() == positions.size():
+			check(colors[nose].r > 0.9 and colors[nose].a < 0.01, "%s: the tip of the nose sees the sky (%.2f)" % [lod, colors[nose].r])
+	var skin := shader_material(skel, "head_lod0")
+	check(skin != null and skin.shader.code.contains("AO = ") and skin.shader.code.contains("BENT_NORMAL_MAP ="), "the skin shader writes the occlusion and the bent normal")
+
 	# Teeth, gums and tongue are told apart by the first mouth mask.
 	check(shader_param(skel, "teeth_lod0", "mouth_mask_map") != null, "the mouth has its mask of teeth and tongue")
 	var teeth := shader_material(skel, "teeth_lod0")

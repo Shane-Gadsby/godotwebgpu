@@ -67,6 +67,12 @@ uniform float subsurface_radius : hint_range(0.0, 0.05, 0.0001) = 0.016;
 uniform vec3 transmittance_color : source_color = vec3(1.0, 0.22, 0.12);
 uniform float transmittance_amount : hint_range(0.0, 1.0) = 0.6;
 uniform float transmittance_depth : hint_range(0.001, 0.2, 0.001) = 0.05;
+// The ambient and specular occlusion baked into the face's vertex colors at import (Unreal's "Material AO
+// Power"), what it never falls below (the inside of the lips shows when the jaw opens), and how much of it
+// direct light takes too.
+uniform float occlusion_power : hint_range(0.0, 4.0) = 1.0;
+uniform float occlusion_floor : hint_range(0.0, 1.0) = 0.2;
+uniform float occlusion_light_affect : hint_range(0.0, 1.0) = 0.1;
 
 void fragment() {
 	vec4 srmf = texture(srmf_map, UV);
@@ -80,6 +86,14 @@ void fragment() {
 	float detail_z = sqrt(max(0.0, 1.0 - dot(detail_xy, detail_xy)));
 	vec3 n = normalize(vec3(base_xy + detail_xy, base_z * detail_z));
 	NORMAL_MAP = n * 0.5 + 0.5;
+	// COLOR.r is the occlusion, COLOR.gb the bend of the unoccluded direction (0 for a mesh with no vertex
+	// colors, which read as white). The bent normal takes the pores and wrinkles along, and with AO it makes
+	// Forward+ occlude reflections too.
+	// Clamped: interpolation takes a fully occluded vertex a hair below 0, and pow() of that is NaN.
+	AO = mix(occlusion_floor, 1.0, pow(clamp(COLOR.r, 0.0, 1.0), occlusion_power));
+	AO_LIGHT_AFFECT = occlusion_light_affect;
+	vec2 bend = (COLOR.gb * 2.0 - 1.0) * (1.0 - COLOR.a);
+	BENT_NORMAL_MAP = normalize(vec3(n.xy + bend, n.z)) * 0.5 + 0.5;
 	ROUGHNESS = clamp(srmf.g * roughness_scale, 0.0, 1.0);
 	// Unreal's F0 is 0.08 times its specular, Godot's 0.16 times SPECULAR squared.
 	SPECULAR = clamp(sqrt(0.5 * srmf.r) * specular_scale, 0.0, 1.0);

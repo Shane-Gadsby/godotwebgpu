@@ -26,3 +26,6 @@ Rules that cost time:
   never the map's raw value (task 1040).
 - The skin's pore normal tiles in UV space, and body UVs are 3.4x coarser than the face's: scale the tiling from the
   mesh (`metahuman/materials/skin_detail_size`), never with a constant (§2.33). Normal maps sample blue as 0 (trap 72).
+- Head LOD vertex colors: occlusion in R, tangent space bent normal XY in GB, A 0 (`_bake_skin_occlusion`, checked against
+  Unreal's `T_MH_BentNormal_AO`: correlation 0.94). Interpolated 0 comes out a hair negative, so clamp before `pow()`: the NaN
+  spreads through the scatter blur as black blocks.
