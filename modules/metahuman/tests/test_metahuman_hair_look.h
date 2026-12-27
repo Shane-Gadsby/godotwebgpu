@@ -115,6 +115,67 @@ TEST_CASE("[MetaHuman] Strands carry the way out of the hair and the light that 
 	CHECK(middle_light < front_light * 0.6f);
 }
 
+TEST_CASE("[MetaHuman] The strand sets are nested in the order the strands are thinned in") {
+	MetaHumanGroom groom;
+	for (int i = 0; i < 2000; i++) {
+		add_curve(groom, 4, [i](float t) { return Vector3(i * 0.0001, -0.05 * t, 0); });
+	}
+	Array skin;
+	skin.resize(Mesh::ARRAY_MAX);
+	skin[Mesh::ARRAY_VERTEX] = PackedVector3Array({ Vector3(0, 0, 0), Vector3(0.2, 0, 0), Vector3(0, 0, 0.1) });
+	skin[Mesh::ARRAY_NORMAL] = PackedVector3Array({ Vector3(0, 1, 0), Vector3(0, 1, 0), Vector3(0, 1, 0) });
+	// Eight influences a vertex, as the DNA meshes come.
+	PackedInt32Array skin_bones;
+	PackedFloat32Array skin_weights;
+	for (int i = 0; i < 24; i++) {
+		skin_bones.push_back(0);
+		skin_weights.push_back(i % 8 == 0 ? 1.0f : 0.0f);
+	}
+	skin[Mesh::ARRAY_BONES] = skin_bones;
+	skin[Mesh::ARRAY_WEIGHTS] = skin_weights;
+	MetaHumanSkinSurface surface;
+	surface.set_from_arrays(skin);
+	REQUIRE_FALSE(surface.is_empty());
+
+	// The roots' X of a set's strands, and each strand's rank.
+	const auto build = [&](float p_fraction, LocalVector<float> &r_roots, LocalVector<float> &r_ranks) {
+		MetaHumanHair::StrandSettings settings;
+		settings.strand_fraction = p_fraction;
+		settings.with_rank = true;
+		Array arrays;
+		float max_width = 0.0f;
+		REQUIRE(MetaHumanHair::build_strands(groom, surface, settings, arrays, max_width));
+		const PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+		const PackedVector2Array uvs = arrays[Mesh::ARRAY_TEX_UV];
+		const PackedFloat32Array ranks = arrays[Mesh::ARRAY_CUSTOM1];
+		REQUIRE(ranks.size() == vertices.size());
+		for (int i = 0; i < vertices.size(); i++) {
+			if (uvs[i] == Vector2(0, 0)) {
+				r_roots.push_back(vertices[i].x);
+				r_ranks.push_back(ranks[i]);
+			}
+		}
+	};
+	LocalVector<float> full_roots, full_ranks, half_roots, half_ranks;
+	build(0.4f, full_roots, full_ranks);
+	build(0.2f, half_roots, half_ranks);
+	// The strands of rank under one half, in order, are exactly the half set: what thinning to 0.5 leaves.
+	uint32_t next = 0;
+	for (uint32_t i = 0; i < full_roots.size(); i++) {
+		CHECK(full_ranks[i] >= 0.0f);
+		CHECK(full_ranks[i] < 1.0f);
+		if (full_ranks[i] < 0.5f) {
+			REQUIRE(next < half_roots.size());
+			CHECK(full_roots[i] == half_roots[next]);
+			next++;
+		}
+	}
+	CHECK(next == half_roots.size());
+	// And about half of them, spread over the order.
+	CHECK(half_roots.size() > full_roots.size() * 0.45);
+	CHECK(half_roots.size() < full_roots.size() * 0.55);
+}
+
 } // namespace TestMetaHumanHairLook
 
 #endif // TOOLS_ENABLED

@@ -43,6 +43,7 @@
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"
 #include "scene/resources/3d/primitive_meshes.h"
+#include "scene/resources/material.h"
 
 namespace TestMetaHumanRigLod {
 
@@ -132,6 +133,39 @@ TEST_CASE("[MetaHuman][SceneTree] LODs switch on the size on screen, with hyster
 	scene.camera->set_fov(20);
 	scene.look_from(1.0);
 	CHECK(scene.lod0->get_visibility_range_end() == doctest::Approx(3.3));
+}
+
+TEST_CASE("[MetaHuman][SceneTree] Thinning strand sets are told the screen factor and where the head has gone") {
+	LodScene scene;
+	Ref<BoxMesh> box;
+	box.instantiate();
+	Ref<ShaderMaterial> material;
+	material.instantiate();
+	Ref<Shader> shader;
+	shader.instantiate();
+	shader->set_code("shader_type spatial; uniform vec3 thin_center; instance uniform vec4 thin_view = vec4(0.0, 0.0, 0.0, 1.0);");
+	material->set_shader(shader);
+	const Vector3 center(0, 1.6, 0);
+	material->set_shader_parameter("thin_center", center);
+	box->set_material(material);
+	MeshInstance3D *strands = memnew(MeshInstance3D);
+	strands->set_mesh(box);
+	strands->set_visibility_range_end(3.0);
+	scene.skeleton->add_child(strands);
+
+	// Half the focal length's worth of the reference lens: everything measured at half.
+	scene.camera->set_fov(75);
+	scene.viewport->set_size(Size2i(3840, 2160));
+	scene.look_from(4.0);
+	Vector4 view = strands->get_instance_shader_parameter("thin_view");
+	CHECK(view.w == doctest::Approx(0.5));
+	CHECK(Vector3(view.x, view.y, view.z).length() < 0.001);
+
+	// The head walks 2 m off through its bone, with the node where it was.
+	scene.skeleton->set_bone_pose_position(0, Vector3(2, 0, 0));
+	scene.look_from(4.0);
+	view = strands->get_instance_shader_parameter("thin_view");
+	CHECK(Vector3(view.x, view.y, view.z).is_equal_approx(Vector3(2, 0, 0)));
 }
 
 } // namespace TestMetaHumanRigLod

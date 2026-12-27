@@ -142,10 +142,10 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/materials/skin_detail_size` | float 0.002-0.05 m | `0.012` | Skin one repeat of the pore normal map covers; scaled to each mesh's UV density |
 | `metahuman/materials/wrinkle_masks` | folder | `res://metahuman_wrinkle_masks` | Unreal's ten wrinkle region masks. With them the face's LOD 0 creases and flushes as the rig moves; without them it does not (see "Wrinkle maps") |
 | `metahuman/materials/region_pores` | bool | `true` | With Unreal's pore maps in the `wrinkle_masks` folder, the head shows different pores by region and glossier lips (see "Pores and lips") |
-| `metahuman/hair/scalp` | None, Shell, Strands | Strands | Strands up close in three distance steps, cross-faded to a baked opaque shell; Shell is the shell alone |
+| `metahuman/hair/scalp` | None, Shell, Strands | Strands | Strands up close in up to three distance steps, then a baked opaque shell; Shell is the shell alone |
 | `metahuman/hair/scalp_strand_fraction` | float 0.02-1 | `0.4` | Fraction of scalp strands kept up close (half of it from 1.5 m, a quarter from 3 m) |
 | `metahuman/hair/scalp_strand_points` | int 4-64 | `10` | Average points per scalp strand: curly strands get more, straight ones fewer |
-| `metahuman/hair/scalp_strand_distance` | float 0.5-20 m | `6.0` | Distance beyond which the shell replaces strands. The strands thin out at 1.5 m and 3 m on the way |
+| `metahuman/hair/scalp_strand_distance` | float 0.5-20 m | `6.0` | Distance at which the shell takes over from the strands (it appears lock by lock from 0.9 of it, and the strands are gone by 1.15 of it). Before 1.5 m and 3 m the strands thin, one by one, to half as many of twice the width. Nothing fades, so hair stays in the depth prepass at every distance. All as for a 1080 line view at 75 degrees: a narrower lens or a taller picture pushes them out (`MetaHumanRig.lod_by_screen_size`). A character imported before this needs a Reimport |
 | `metahuman/hair/scalp_strand_coverage` | Solid, Hashed (needs TAA) | Solid | How strand coverage is drawn |
 | `metahuman/hair/dynamic` | bool | `true` | Adds a `MetaHumanHairSimulator` for the scalp hair, unless the export's manifest says Unreal does not simulate that groom |
 | `metahuman/hair/guide_points` | int 4-64 | `16` | Points per simulated guide |

@@ -39,6 +39,7 @@
 #include "scene/3d/skeleton_3d.h"
 #include "scene/3d/visual_instance_3d.h"
 #include "scene/main/viewport.h"
+#include "scene/resources/material.h"
 #include "servers/rendering/rendering_server.h"
 
 namespace {
@@ -307,6 +308,35 @@ void MetaHumanRig::_apply_lod_ranges() {
 	lod_ranges_dirty = false;
 }
 
+// The thinning strand sets measure their own distance in the vertex shader: give them what the ranges above
+// are made with, and how far the head has carried the point they measure to.
+void MetaHumanRig::_update_thinning(Skeleton3D *p_skeleton) {
+	const int bone = face.lod_reference_bone;
+	const Transform3D moved = bone >= 0 ? p_skeleton->get_bone_global_pose(bone) * p_skeleton->get_bone_global_rest(bone).affine_inverse() : Transform3D();
+	for (const ObjectID &id : lod_meshes) {
+		MeshInstance3D *mesh = ObjectDB::get_instance<MeshInstance3D>(id);
+		if (!mesh || mesh->get_mesh().is_null() || mesh->get_mesh()->get_surface_count() == 0) {
+			continue;
+		}
+		const Ref<ShaderMaterial> material = mesh->get_active_material(0);
+		if (material.is_null()) {
+			continue;
+		}
+		const Variant center = material->get_shader_parameter("thin_center");
+		if (center.get_type() != Variant::VECTOR3) {
+			continue;
+		}
+		const Vector3 shift = moved.xform(Vector3(center)) - Vector3(center);
+		const Vector4 view(shift.x, shift.y, shift.z, lod_screen_factor);
+		const Variant current = mesh->get_instance_shader_parameter("thin_view");
+		const Vector4 last = current.get_type() == Variant::VECTOR4 ? Vector4(current) : Vector4(0, 0, 0, 1);
+		// A change of a few millimeters is not worth telling the renderer.
+		if (Vector3(view.x - last.x, view.y - last.y, view.z - last.z).length_squared() > 0.000025f || !Math::is_equal_approx(view.w, last.w)) {
+			mesh->set_instance_shader_parameter("thin_view", view);
+		}
+	}
+}
+
 void MetaHumanRig::_update_lods(Skeleton3D *p_skeleton) {
 	const Camera3D *camera = is_inside_tree() && get_viewport() ? get_viewport()->get_camera_3d() : nullptr;
 	if (!camera) {
@@ -326,6 +356,9 @@ void MetaHumanRig::_update_lods(Skeleton3D *p_skeleton) {
 	// The editor's camera must not end up in the saved ranges.
 	if (lod_ranges_dirty && !Engine::get_singleton()->is_editor_hint()) {
 		_apply_lod_ranges();
+	}
+	if (!Engine::get_singleton()->is_editor_hint()) {
+		_update_thinning(p_skeleton);
 	}
 }
 

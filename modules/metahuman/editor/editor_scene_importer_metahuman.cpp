@@ -82,6 +82,18 @@ const int TEXTURE_GENERATOR_VERSION = 2;
 // Where the shaders every imported character shares are written (metahuman_shared_shader.h).
 const String SHARED_SHADER_FOLDER = "res://metahuman_shaders";
 
+// Where a scalp strand set thins to the next one, as shares of the handover distance: it starts, it has
+// finished (short of the handover, since the shader's distance is not quite the renderer's), and the set is
+// taken away, a little past where the next one appears.
+const float THIN_FROM = 0.8f;
+const float THIN_TO = 0.97f;
+const float THIN_OVERLAP = 1.02f;
+// The same for the handover into the shell, at the switch distance: the shell appears across it, and the last
+// strand set thins to nothing from the switch distance on.
+const float SHELL_APPEAR_FROM = 0.9f;
+const float SHELL_APPEAR_TO = 1.05f;
+const float SHELL_STRANDS_GONE = 1.15f;
+
 // Default LOD switch distances in meters, scaled by the `lods/distance_scale` option. The face
 // changes LOD sooner than the body: its LOD 0 alone is 840 joints and 24 k vertices.
 const float FACE_LOD_DISTANCES[] = { 1.5, 3.0, 5.0, 8.0, 12.0, 18.0, 26.0 };
@@ -1521,9 +1533,15 @@ struct GroomRepresentation {
 	float width_scale = 1.0; // Strands only: wider, to keep the mass of the strands left out.
 	float strand_fraction = 1.0;
 	int max_points = 0;
-	float crossfade_from = 0.0; // Meters of dithered fade either side of visible_from.
-	float crossfade_to = 0.0; // The same around visible_to.
 	bool shadows_only = false; // Shell only: casts the hair's shadow for strands, which cast none.
+	// Strands only: from thin_from to thin_to the set leaves out its strands one by one until thin_keep of
+	// them are left: the next set, or none where the shell takes over. 1 keeps them all.
+	float thin_from = 0.0;
+	float thin_to = 0.0;
+	float thin_keep = 1.0;
+	// Shell only: it appears lock by lock from appear_from to appear_to.
+	float appear_from = 0.0;
+	float appear_to = 0.0;
 };
 
 // A groom's simulation, built once and shared by its representations.
@@ -1755,6 +1773,7 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 		settings.strand_fraction = p_rep.strand_fraction;
 		settings.max_points = p_rep.max_points;
 		settings.with_guides = p_dynamics != nullptr;
+		settings.with_rank = p_rep.thin_keep < 1.0f;
 		settings.volume = p_volume.is_empty() ? nullptr : &p_volume;
 		settings.skin_normals = p_source.kind == MetaHumanHair::GROOM_FUZZ;
 		built = MetaHumanHair::build_strands(p_groom, p_ctx.head_surface, settings, arrays, max_width);
@@ -1787,13 +1806,38 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 			material->set_shader_parameter("root_darkening", 0.5);
 			material->set_shader_parameter("min_pixel_width", 0.75);
 		}
+		if (p_rep.thin_keep < 1.0f) {
+			material->set_shader_parameter("thin_begin", p_rep.thin_from * distance_scale);
+			material->set_shader_parameter("thin_end", p_rep.thin_to * distance_scale);
+			material->set_shader_parameter("thin_keep", p_rep.thin_keep);
+		}
 	}
 	const String name = p_source.path.get_file().get_basename() + (p_rep.shell ? (p_rep.shadows_only ? "_shadow" : "_shell") : "_strands") + p_suffix;
 	Ref<ImporterMesh> mesh;
 	mesh.instantiate();
 	mesh->set_name(name);
 	const bool has_guides = arrays[Mesh::ARRAY_CUSTOM0].get_type() == Variant::PACKED_FLOAT32_ARRAY;
-	const uint64_t format = has_guides ? (uint64_t(Mesh::ARRAY_CUSTOM_RGBA_FLOAT) << Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT) : 0;
+	uint64_t format = has_guides ? (uint64_t(Mesh::ARRAY_CUSTOM_RGBA_FLOAT) << Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT) : 0;
+	if (arrays[Mesh::ARRAY_CUSTOM1].get_type() == Variant::PACKED_FLOAT32_ARRAY) {
+		format |= uint64_t(Mesh::ARRAY_CUSTOM_R_FLOAT) << Mesh::ARRAY_FORMAT_CUSTOM1_SHIFT;
+	}
+	if (p_rep.appear_to > p_rep.appear_from) {
+		material->set_shader_parameter("appear_begin", p_rep.appear_from * distance_scale);
+		material->set_shader_parameter("appear_end", p_rep.appear_to * distance_scale);
+	}
+	if (p_rep.thin_keep < 1.0f || p_rep.appear_to > p_rep.appear_from) {
+		// The point the renderer measures the visibility range to, for the shader to measure to as well.
+		AABB bounds;
+		const PackedVector3Array points = arrays[Mesh::ARRAY_VERTEX];
+		for (int i = 0; i < points.size(); i++) {
+			if (i == 0) {
+				bounds.position = points[i];
+			} else {
+				bounds.expand_to(points[i]);
+			}
+		}
+		material->set_shader_parameter("thin_center", bounds.get_center());
+	}
 	mesh->add_surface(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), material, material->get_name(), format);
 	if (has_guides && p_dynamics) {
 		p_dynamics->mesh_names.push_back(name);
@@ -1806,10 +1850,10 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 	instance->set_skeleton_path(NodePath(".."));
 	instance->set_visibility_range_begin(p_rep.visible_from * distance_scale);
 	instance->set_visibility_range_end(p_rep.visible_to * distance_scale);
-	if (p_rep.crossfade_from > 0.0 || p_rep.crossfade_to > 0.0) {
-		// Dither from one representation to the next instead of popping.
-		instance->set_visibility_range_begin_margin(p_rep.visible_from > 0.0 ? p_rep.crossfade_from * distance_scale : 0.0);
-		instance->set_visibility_range_end_margin(p_rep.visible_to > 0.0 ? p_rep.crossfade_to * distance_scale : 0.0);
+	// Representations that thin or appear hand over at hard edges, with no margin, but are in fade mode all
+	// the same: MetaHumanRig gives the meshes that are not a hysteresis, which would move an edge away from
+	// where the thinning has finished.
+	if (p_rep.thin_keep < 1.0f || p_rep.appear_to > p_rep.appear_from) {
 		instance->set_visibility_range_fade_mode(GeometryInstance3D::VISIBILITY_RANGE_FADE_SELF);
 	}
 	if (!p_rep.shell) {
@@ -1866,13 +1910,27 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 						strands.width_scale = 1.0f / tier_share[tier];
 						strands.max_points = MAX(4, (int)Math::round(points * tier_points[tier]));
 						strands.visible_from = from;
-						strands.visible_to = tier_end[tier] > 0.0f ? MIN(tier_end[tier], switch_distance) : switch_distance;
-						// Both sets are drawn while they fade, so keep the band between two strand sets narrow.
-						// They look alike; the shell does not, and gets a longer fade.
-						strands.crossfade_from = 0.05f;
-						strands.crossfade_to = strands.visible_to < switch_distance ? 0.05f : 0.2f;
+						const float to = tier_end[tier] > 0.0f ? MIN(tier_end[tier], switch_distance) : switch_distance;
+						strands.visible_to = to;
+						// Nothing fades: a fading mesh is drawn blended, with no depth prepass, and every strand behind
+						// another is shaded. The set thins to what takes over from it instead.
+						if (to < switch_distance) {
+							// Into the next strand set, which is half of this one: thinned to it just short of the
+							// handover, then both are drawn for a few centimetres (they are the same strands, so
+							// the overlap costs little and no distance leaves a gap).
+							strands.thin_from = to * THIN_FROM;
+							strands.thin_to = to * THIN_TO;
+							strands.thin_keep = tier_share[tier + 1] / tier_share[tier];
+							strands.visible_to = to * THIN_OVERLAP;
+						} else {
+							// Into the shell: the strands go while it is already there behind them.
+							strands.thin_from = to;
+							strands.thin_to = to * SHELL_STRANDS_GONE;
+							strands.thin_keep = 0.0f;
+							strands.visible_to = to * SHELL_STRANDS_GONE * THIN_OVERLAP;
+						}
 						add(strands, tier_suffix[tier]);
-						from = strands.visible_to;
+						from = to;
 					}
 					GroomRepresentation shadow;
 					shadow.shell = true;
@@ -1884,7 +1942,11 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 					GroomRepresentation shell;
 					shell.shell = true;
 					shell.visible_from = mode == SCALP_STRANDS ? switch_distance : 0.0f;
-					shell.crossfade_from = mode == SCALP_STRANDS ? 0.2f : 0.0f;
+					if (mode == SCALP_STRANDS) {
+						shell.visible_from = switch_distance * SHELL_APPEAR_FROM;
+						shell.appear_from = switch_distance * SHELL_APPEAR_FROM;
+						shell.appear_to = switch_distance * SHELL_APPEAR_TO;
+					}
 					add(shell);
 				}
 			} break;
@@ -1970,7 +2032,8 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 			MetaHumanHairSimulator *simulator = memnew(MetaHumanHairSimulator);
 			// Past the distance where strands give way to the shell (and its fade), the hair is too
 			// small for its sway to show.
-			simulator->set_simulation_distance((float(p_ctx.option("metahuman/hair/scalp_strand_distance", 6.0f)) + 0.5f) * float(p_ctx.option("metahuman/lods/distance_scale", 1.0f)));
+			const float shell_distance = p_ctx.option("metahuman/hair/scalp_strand_distance", 6.0f);
+			simulator->set_simulation_distance(MAX(shell_distance + 0.5f, shell_distance * SHELL_STRANDS_GONE * THIN_OVERLAP) * float(p_ctx.option("metahuman/lods/distance_scale", 1.0f)));
 			simulator->set_name(source.path.get_file().get_basename().capitalize().replace(" ", "") + "Simulator");
 			simulator->set_simulation(dynamics.simulation);
 			TypedArray<NodePath> meshes;
