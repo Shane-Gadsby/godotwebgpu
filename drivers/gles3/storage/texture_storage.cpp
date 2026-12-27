@@ -4023,6 +4023,21 @@ void TextureStorage::render_target_set_position(RID p_render_target, int p_x, in
 	rt->position = Point2i(p_x, p_y);
 }
 
+void TextureStorage::render_target_set_window_height(RID p_render_target, int p_height) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL(rt);
+
+	rt->window_height = p_height;
+}
+
+int RenderTarget::get_screen_gl_y(int p_top, int p_height) const {
+	// A screen that is itself flipped (ANGLE on Windows) already counts from the top.
+	if (window_height <= 0 || RasterizerGLES3::is_screen_flipped_y()) {
+		return p_top;
+	}
+	return window_height - p_top - p_height;
+}
+
 bool TextureStorage::render_target_get_screen_upright(RID p_render_target, Point2i &r_origin) const {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL_V(rt, false);
@@ -4032,7 +4047,7 @@ bool TextureStorage::render_target_get_screen_upright(RID p_render_target, Point
 		return false;
 	}
 	// The same place the blit of an ordinary viewport would put it.
-	r_origin = rt->position + Point2i(0, RasterizerGLES3::get_screen_y_offset());
+	r_origin = Point2i(rt->position.x, rt->get_screen_gl_y(rt->position.y, rt->size.y) + RasterizerGLES3::get_screen_y_offset());
 	return true;
 }
 

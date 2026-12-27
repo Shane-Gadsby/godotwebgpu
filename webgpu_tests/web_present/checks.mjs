@@ -25,7 +25,7 @@ export const PROBES = {
 	direct2d: [[160, 180, RED], [480, 180, GREEN], ...SCREEN_SPACE],
 };
 // The same 2D scene in a viewport on part of the window (main.gd's RECT), 40 px right and 10 px down.
-export const RECT = { x: 40, y: 10, width: 560, height: 320 };
+export const RECT = { x: 40, y: 30, width: 560, height: 320 };
 PROBES.directrect = PROBES.direct2d.map(([x, y, c]) => [x + RECT.x, y + RECT.y, c]);
 
 export function checkProbes(check, label, shot, probes) {

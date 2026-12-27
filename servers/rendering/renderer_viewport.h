@@ -268,6 +268,9 @@ public:
 
 	HashMap<String, RID> timestamp_vp_map;
 
+	// Compatibility only: OpenGL counts a window's rows from the bottom, a screen rectangle counts them from the top.
+	HashMap<DisplayServerEnums::WindowID, int> window_heights;
+
 	uint64_t draw_viewports_pass = 0;
 
 	mutable RID_Owner<Viewport, true> viewport_owner;
@@ -334,6 +337,7 @@ public:
 
 	void viewport_attach_to_screen(RID p_viewport, const Rect2 &p_rect = Rect2(), DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID);
 	void viewport_set_render_direct_to_screen(RID p_viewport, bool p_enable);
+	void set_window_height(DisplayServerEnums::WindowID p_window, int p_height);
 
 	void viewport_set_active(RID p_viewport, bool p_active);
 	void viewport_set_parent_viewport(RID p_viewport, RID p_parent_viewport);

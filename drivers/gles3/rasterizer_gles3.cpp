@@ -470,6 +470,7 @@ void RasterizerGLES3::_blit_render_target_to_screen(DisplayServerEnums::WindowID
 	}
 
 	Rect2i dst_rect = p_blit.dst_rect;
+	dst_rect.position.y = rt->get_screen_gl_y(dst_rect.position.y, dst_rect.size.y);
 #ifdef WINDOWS_ENABLED
 	if (!screen_flipped_y) {
 		dst_rect.position.y += screen_y_offset;

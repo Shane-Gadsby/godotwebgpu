@@ -771,6 +771,7 @@ webgpu_tests/web_present/run.sh <webgl template zip> <work dir> [editor]
 
 # The same direct-to-screen pictures natively (task 941): a direct-to-screen viewport must be presented, and be the picture the
 # ordinary path draws (2D with a clip rect, SCREEN_UV and FRAGCOORD; 3D under it); Compatibility, hidden display (~1 min).
+# Also where a viewport attached to part of the window lands, from the top left, also after the window grows (task 977).
 webgpu_tests/web_present/native.sh <work dir> [editor]
 
 # A lost WebGL context in the WebGL 2 export (task 835): no alert, the game keeps running and can save, the page reloads once on

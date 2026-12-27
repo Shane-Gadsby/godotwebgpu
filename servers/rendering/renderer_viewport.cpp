@@ -823,6 +823,9 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 	if (RSG::rasterizer->is_opengl()) {
 		// This is currently needed for GLES to keep the current window being rendered to up to date
 		DisplayServer::get_singleton()->gl_window_make_current(p_viewport->viewport_to_screen);
+		// For drawing straight to the screen and for the copy to it after. Zero (unknown) where there is no window.
+		const HashMap<DisplayServerEnums::WindowID, int>::ConstIterator height = window_heights.find(p_viewport->viewport_to_screen);
+		RSG::texture_storage->render_target_set_window_height(p_viewport->render_target, height ? height->value : 0);
 	}
 
 	/* Camera should always be BEFORE any other 3D */
@@ -2051,6 +2054,10 @@ void RendererViewport::viewport_attach_to_screen(RID p_viewport, const Rect2 &p_
 		viewport->viewport_to_screen_rect = Rect2();
 		viewport->viewport_to_screen = DisplayServerEnums::INVALID_WINDOW_ID;
 	}
+}
+
+void RendererViewport::set_window_height(DisplayServerEnums::WindowID p_window, int p_height) {
+	window_heights[p_window] = p_height;
 }
 
 void RendererViewport::viewport_set_render_direct_to_screen(RID p_viewport, bool p_enable) {
