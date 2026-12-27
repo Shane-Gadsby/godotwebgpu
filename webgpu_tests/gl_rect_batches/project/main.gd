@@ -2,6 +2,7 @@
 #   sprites n=<N> [group=<G>] [mip]  N sprites in 4 textures, the texture changing every G sprites (default 1). They share
 #                              batches (task 916); with `mip` their filter has mipmaps, which keeps each in a batch of its own.
 #   mix                        see `_build_mix()`.
+#   sprites ... move          the sprites move every frame, so that the canvas is recorded and not replayed (task 917).
 #   fill=<N>                   N large overlapping sprites, 8 textures in turn: the cost per pixel of picking a texture.
 #   text                       60 labels.
 #   panels                     300 rounded StyleBoxFlat panels (polygons).
@@ -22,6 +23,7 @@ var textures: Array[ImageTexture] = []
 var keep: Array[Resource] = []
 var shot := ""
 var measure := false
+var move := false
 var cpu_ms: Array[float] = []
 var gpu_ms: Array[float] = []
 var frame_usec := 0
@@ -38,6 +40,7 @@ func _ready() -> void:
 	shot = query.get("shot", "")
 
 	measure = query.has("measure")
+	move = query.has("move")
 	if measure:
 		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 
@@ -305,6 +308,8 @@ func _white(i: int) -> Texture2D:
 
 func _process(_delta: float) -> void:
 	frames += 1
+	if move:
+		position.x = float(frames % 2)
 	if measure and frames > 120:
 		var rid := get_viewport().get_viewport_rid()
 		if frames == 121:
