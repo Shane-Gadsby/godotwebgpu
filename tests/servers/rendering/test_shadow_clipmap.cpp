@@ -246,4 +246,113 @@ TEST_CASE("[ShadowClipmap] The data for the shader says where the camera is and 
 	}
 }
 
+TEST_CASE("[ShadowClipmap] High and Ultra add four near levels, the finest about a millimeter a texel") {
+	for (RSE::ViewportShadowClipmapQuality quality : { RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH, RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_ULTRA }) {
+		Fixture f;
+		f.quality = quality;
+		f.fill();
+		const Dictionary info = f.map.get_info();
+		const Array radii = info["radii"];
+		const Array texels = info["texel_sizes"];
+		CHECK(int(info["near_levels"]) == 4);
+		CHECK(double(radii[0]) == doctest::Approx(1.0));
+		CHECK(double(texels[0]) < 0.0012);
+		// The old first level is where it was: 16 m.
+		CHECK(double(radii[4]) == doctest::Approx(16.0));
+		CHECK(int(info["pages_invalid"]) == 0);
+	}
+	for (RSE::ViewportShadowClipmapQuality quality : { RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_LOW, RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_MEDIUM }) {
+		CHECK(ShadowClipmap::get_settings(quality).near_levels == 0);
+		CHECK(ShadowClipmap::get_settings(quality).inner_radius == 32.0);
+		CHECK_FALSE(ShadowClipmap::get_settings(quality).zoom);
+	}
+}
+
+TEST_CASE("[ShadowClipmap] Ultra's near levels are the four quadrants of one layer, static and moving") {
+	Fixture f;
+	f.quality = RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_ULTRA;
+	const ShadowClipmap::Settings settings = ShadowClipmap::get_settings(f.quality);
+	const uint32_t levels = ShadowClipmap::get_level_count_for(settings, f.params.max_distance);
+	const uint32_t dynamic = MIN(ShadowClipmap::get_dynamic_levels(settings), levels);
+	// One layer for the four, one per far level, and the same again for the dynamic ones.
+	CHECK(ShadowClipmap::get_layer_count(settings, levels) == 1 + (levels - 4) + 1 + (dynamic - 4));
+	// High's near levels are as large as its others: a layer each.
+	const ShadowClipmap::Settings high = ShadowClipmap::get_settings(RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH);
+	CHECK(ShadowClipmap::get_layer_count(high, levels) == levels + dynamic);
+
+	LocalVector<AABB> moving;
+	moving.push_back(AABB(f.params.camera_position - Vector3(0.5, 0.5, 0.5), Vector3(1, 1, 1)));
+	bool seen[2][4] = {};
+	// The cold start draws two levels whole a frame.
+	for (int i = 0; i < 40; i++) {
+		f.update(f.none, moving);
+		for (const ShadowClipmap::Pass &pass : f.passes) {
+			if (pass.level >= 4) {
+				continue;
+			}
+			CHECK(pass.layer == (pass.dynamic ? 1 + (levels - 4) : 0));
+			const Rect2i quadrant(Point2i(pass.level % 2, pass.level / 2) * 2048, Size2i(2048, 2048));
+			CHECK(quadrant.encloses(pass.texels));
+			seen[pass.dynamic ? 1 : 0][pass.level] = true;
+		}
+	}
+	for (int l = 0; l < 4; l++) {
+		CHECK(seen[0][l]);
+		CHECK(seen[1][l]);
+	}
+}
+
+TEST_CASE("[ShadowClipmap] A near level is centered ahead of the camera, a far one on it") {
+	Fixture f;
+	f.quality = RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH;
+	f.params.camera_basis = Basis(Vector3(0, 1, 0), Math::deg_to_rad(30.0));
+	f.fill();
+	ShadowClipmap::GPUData data;
+	f.map.fill_gpu_data(data);
+	const Vector3 forward = -f.params.camera_basis.get_column(2);
+	const Basis &light = f.map.get_basis();
+	const Array radii = f.map.get_info()["radii"];
+	for (int l = 0; l < 5; l++) {
+		// The window snaps to pages, a page being a fourteenth of the reach or so.
+		const double page = double(radii[l]) / ShadowClipmap::NOMINAL_PAGES;
+		const double ahead = l < 4 ? 0.6 * double(radii[l]) : 0.0;
+		CHECK(Math::abs(data.levels[l].window[0] - ahead * double(light.get_column(0).dot(forward))) <= page);
+		CHECK(Math::abs(data.levels[l].window[1] - ahead * double(light.get_column(1).dot(forward))) <= page);
+	}
+}
+
+TEST_CASE("[ShadowClipmap] A narrow lens counts distances as shorter, a wide one as they are") {
+	Fixture f;
+	f.quality = RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH;
+	ShadowClipmap::GPUData data;
+	const double reference = Math::tan(Math::deg_to_rad(35.0));
+	f.params.tan_half_fov = float(Math::tan(Math::deg_to_rad(11.0)));
+	f.update(f.none, f.none);
+	f.map.fill_gpu_data(data);
+	CHECK(data.header2[1] == doctest::Approx(Math::tan(Math::deg_to_rad(11.0)) / reference));
+	f.params.tan_half_fov = float(Math::tan(Math::deg_to_rad(50.0)));
+	f.update(f.none, f.none);
+	f.map.fill_gpu_data(data);
+	CHECK(data.header2[1] == 1.0f);
+	f.params.tan_half_fov = 0.0f; // Orthogonal.
+	f.update(f.none, f.none);
+	f.map.fill_gpu_data(data);
+	CHECK(data.header2[1] == 1.0f);
+}
+
+TEST_CASE("[ShadowClipmap] A near level's depth bias is a cascade's, a far level's a share of its width") {
+	Fixture f;
+	f.quality = RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH;
+	f.params.bias = 0.1f;
+	f.params.pancake_size = 20.0f;
+	f.fill();
+	ShadowClipmap::GPUData data;
+	f.map.fill_gpu_data(data);
+	const Array radii = f.map.get_info()["radii"];
+	for (int l = 0; l < 4; l++) {
+		CHECK(data.levels[l].bias[0] == doctest::Approx(0.001 * (20.0 + 2.0 * double(radii[l]))));
+	}
+	CHECK(data.levels[4].bias[0] == doctest::Approx(0.001 * f.map.get_texel_size(4) * 2048.0));
+}
+
 } // namespace TestShadowClipmap

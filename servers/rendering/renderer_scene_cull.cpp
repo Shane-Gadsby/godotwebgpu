@@ -5107,6 +5107,8 @@ void RendererSceneCull::_shadow_clipmap_update(Scenario *p_scenario, RID p_viewp
 	params.camera_basis = p_camera_data->main_transform.basis.orthonormalized();
 	params.light_basis = p_light->transform.basis;
 	params.max_distance = p_max_distance;
+	params.pancake_size = RSG::light_storage->light_get_param(p_light->base, RSE::LIGHT_PARAM_SHADOW_PANCAKE_SIZE);
+	params.tan_half_fov = p_camera_data->is_orthogonal ? 0.0f : float(1.0 / Math::abs(p_camera_data->main_projection.columns[1][1]));
 	params.bias = RSG::light_storage->light_get_param(p_light->base, RSE::LIGHT_PARAM_SHADOW_BIAS);
 	params.normal_bias = RSG::light_storage->light_get_param(p_light->base, RSE::LIGHT_PARAM_SHADOW_NORMAL_BIAS);
 	params.transmittance_bias = RSG::light_storage->light_get_param(p_light->base, RSE::LIGHT_PARAM_TRANSMITTANCE_BIAS);
@@ -5158,7 +5160,8 @@ void RendererSceneCull::_shadow_clipmap_update(Scenario *p_scenario, RID p_viewp
 		RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
 		shadow_data.light = light->instance;
 		shadow_data.pass = 0;
-		shadow_data.clipmap_level = int(pass.level);
+		// Which detail meshes take goes by how much coarser than the old first level this one is: the near ones count as it.
+		shadow_data.clipmap_level = MAX(0, int(pass.level) - int(state.map.get_settings().near_levels));
 		shadow_data.clipmap_layer = int(pass.layer);
 		shadow_data.clipmap_rect = pass.texels;
 		Projection ortho;
@@ -5181,7 +5184,7 @@ void RendererSceneCull::_shadow_clipmap_update(Scenario *p_scenario, RID p_viewp
 			const InstanceGeometryData *caster = static_cast<InstanceGeometryData *>(instance->base_data);
 			// Which layer a caster belongs to: the dynamic one if it moves or animates (and the level has one), the
 			// static one otherwise; a swaying caster is dynamic in the nearest levels only.
-			const bool dynamic_caster = !far_level && (caster->shadow_clipmap_mover || caster->shadow_clipmap_animated || (caster->shadow_clipmap_swaying && pass.level < ShadowClipmap::SWAYING_LEVELS));
+			const bool dynamic_caster = !far_level && (caster->shadow_clipmap_mover || caster->shadow_clipmap_animated || (caster->shadow_clipmap_swaying && pass.level < ShadowClipmap::get_swaying_levels(state.map.get_settings())));
 			if (pass.dynamic != dynamic_caster) {
 				continue;
 			}

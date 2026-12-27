@@ -46,6 +46,10 @@ func _ready() -> void:
 			get_tree().quit(2)
 			return
 		get_viewport().set("shadow_clipmap_quality", quality)
+	if str(arg("mode", "edge")) == "floor":
+		await _run_floor()
+		get_tree().quit()
+		return
 	_build()
 	await get_tree().process_frame
 	match str(arg("mode", "edge")):
@@ -530,3 +534,75 @@ func _run_cmp() -> void:
 			if d > 0.03:
 				count += 1
 	print("CMP %s vs %s: mean |luma difference| = %.5f, pixels differing by more than 0.03 = %d" % [str(arg("a", "")).get_file(), str(arg("b", "")).get_file(), sum / float(a.get_width() * a.get_height()), count])
+
+
+# A plain floor under the sun with nothing to cast on it: whatever the sun's shadow takes away from it is the floor
+# shadowing itself. Each case is the picture with the sun's shadow against the same picture without it, at several sun
+# heights, with the light's default biases and with the low ones a small room wants (0.03, 1.0).
+func _run_floor() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.0, 0.0, 0.0)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	sun = DirectionalLight3D.new()
+	sun.light_energy = 1.0
+	sun.directional_shadow_max_distance = arg("maxdist", 30.0)
+	add_child(sun)
+	var white := StandardMaterial3D.new()
+	white.albedo_color = Color(0.8, 0.8, 0.8)
+	white.roughness = 1.0
+	white.metallic_specular = 0.0
+	var slab := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(80, 0.2, 80)
+	box.material = white
+	slab.mesh = box
+	slab.position.y = -0.1
+	add_child(slab)
+	cam = Camera3D.new()
+	cam.fov = 60.0
+	add_child(cam)
+	cam.make_current()
+	var bias_sets := {"default": [0.1, 2.0], "room": [0.03, 1.0]}
+	var views := {"near": [Vector3(0.3, 1.6, 0.4), Vector3(-0.8, 0.0, -1.2)], "far": [Vector3(0.3, 1.6, 0.4), Vector3(-5.0, 0.0, -8.0)]}
+	for elevation: float in [15.0, 30.0, 44.0, 70.0]:
+		var e := deg_to_rad(elevation)
+		sun.look_at_from_position(Vector3.ZERO, Vector3(-cos(e) * 0.958, -sin(e), cos(e) * 0.287), Vector3.UP)
+		for view: String in views:
+			cam.look_at_from_position(views[view][0], views[view][1], Vector3.UP)
+			sun.shadow_enabled = false
+			for i in 8:
+				await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			var plain := get_viewport().get_texture().get_image()
+			sun.shadow_enabled = true
+			for set_name: String in bias_sets:
+				sun.shadow_bias = bias_sets[set_name][0]
+				sun.shadow_normal_bias = bias_sets[set_name][1]
+				for i in int(arg("warmup", 90)):
+					await get_tree().process_frame
+				await RenderingServer.frame_post_draw
+				var img := get_viewport().get_texture().get_image()
+				var sum_plain := 0.0
+				var sum := 0.0
+				var bad := 0
+				var total := 0
+				for y in range(0, img.get_height(), 2):
+					for x in range(0, img.get_width(), 2):
+						var a := plain.get_pixel(x, y).srgb_to_linear().get_luminance()
+						if a < 0.02:
+							continue # Above the horizon.
+						var b := img.get_pixel(x, y).srgb_to_linear().get_luminance()
+						total += 1
+						sum_plain += a
+						sum += b
+						if b < a * 0.95:
+							bad += 1
+				print("FLOOR quality=%d elevation=%.0f view=%s bias=%s brightness=%.4f bad=%.3f%% pixels=%d" % [arg("quality", 0), elevation, view, set_name, sum / maxf(sum_plain, 1e-6), 100.0 * bad / maxf(total, 1), total])
+				if args.has("out"):
+					DirAccess.make_dir_recursive_absolute(args["out"])
+					img.save_png(str(args["out"]).path_join("floor_q%d_e%d_%s_%s.png" % [arg("quality", 0), int(elevation), view, set_name]))
