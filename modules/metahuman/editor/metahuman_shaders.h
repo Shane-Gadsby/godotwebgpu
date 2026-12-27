@@ -646,6 +646,9 @@ void fragment() {
 // replace; it must match the line above character for character.
 inline constexpr const char *HAIR_STRANDS_ALPHA_LINE = "\tALPHA = pow(clamp(v_coverage, 0.0, 1.0), coverage_exponent) * opacity * (1.0 - 0.6 * smoothstep(0.7, 1.0, v_t));\n";
 
+// shadow_offset of the shadows-only hair shell (below), in meters. webgpu_tests/shadow_penumbra reads it.
+inline constexpr float HAIR_SHADOW_OFFSET = 0.03f;
+
 // A groom baked to one opaque mesh (MetaHumanHair::build_shell): TANGENT follows the strands, which
 // Godot's anisotropic GGX stretches the highlight along; a fine noise across the flow draws strands.
 inline constexpr const char *HAIR_SHELL = R"(shader_type spatial;
@@ -695,11 +698,22 @@ vec3 simulated_offset(vec4 p_binding) {
 	return mix(guide_offset(p_binding.y, p_binding.w), guide_offset(p_binding.x, p_binding.w), p_binding.z);
 }
 
+// Meters away from the light that the shell is drawn in shadow passes. The importer sets it on the
+// shadows-only copy that casts the strands' shadow: the closed volume lies right on the skin at the roots,
+// and without this it shades the face wherever the light's depth bias is small (a short shadow distance).
+uniform float shadow_offset = 0.0;
+
 void vertex() {
 	VERTEX += simulated_offset(CUSTOM0);
 	v_position = VERTEX;
 	v_binormal = cross(NORMAL, TANGENT.xyz);
 	v_groom_color = COLOR.rgb;
+	if (IN_SHADOW_PASS && shadow_offset > 0.0) {
+		// The sun's shadow camera is orthographic: every ray runs along its view axis.
+		vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+		vec3 to_light = PROJECTION_MATRIX[3][3] > 0.5 ? INV_VIEW_MATRIX[2].xyz : CAMERA_POSITION_WORLD - world;
+		VERTEX -= inverse(mat3(MODEL_MATRIX)) * normalize(to_light) * shadow_offset;
+	}
 }
 
 void fragment() {

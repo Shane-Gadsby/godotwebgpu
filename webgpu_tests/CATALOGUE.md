@@ -460,6 +460,11 @@ webgpu_tests/lighting_2d/run_all.sh [--web] [editor binary]
 # lights than every item against every light (native, under Xvfb, ~20 s). The same project's `sweep` argument is the CPU bench:
 webgpu_tests/canvas_light_grid/run.sh [editor binary]
 
+# Soft sun shadows (PCSS) at a short shadow distance (task 1129): the penumbra of casters 1, 15 and 30 m up at 5 and 100 m against
+# height x sun size, and the MetaHuman importer's shadows-only hair shell 4 cm over a surface against no shell (8-bit steps).
+# Native Forward+ under Xvfb, a few seconds; run after a change to sample_directional_soft_shadow() or the HAIR_SHELL shader:
+webgpu_tests/shadow_penumbra/run.sh [editor binary] [metahuman_shaders.h]
+
 # Eight small Compatibility (OpenGL 3 / WebGL 2) bugs (task 907), one case each: PREMUL_ALPHA_FACTOR, a triangle array with bones, 2D blend
 # shapes, unshaded debug draw with two reflection probes, a compressed Texture3D, the RGBA16 half-float fallback, a compressed Texture2DArray and
 # a screen texture outside a BackBufferCopy rectangle. Run after a change to drivers/gles3 textures, canvas or the scene draw loop. The web run

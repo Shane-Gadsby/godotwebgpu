@@ -1721,6 +1721,9 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 	_reduce_to_four_weights(arrays);
 
 	Ref<Material> material = _hair_material(p_ctx, p_source, p_rep.shell, max_width, !p_groom.colors.is_empty());
+	if (p_rep.shadows_only) {
+		Ref<ShaderMaterial>(material)->set_shader_parameter("shadow_offset", MetaHumanShaders::HAIR_SHADOW_OFFSET);
+	}
 	if (!p_rep.shell && p_rep.opaque) {
 		Ref<ShaderMaterial> strands = material;
 		const bool hashed = p_ctx.option("metahuman/hair/scalp_strand_coverage", (int)SCALP_COVERAGE_SOLID) == SCALP_COVERAGE_HASHED;

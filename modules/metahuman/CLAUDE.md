@@ -13,6 +13,9 @@ Rules that cost time:
 - Match DNA meshes to materials by mesh name: the manifest's per-mesh list is wrong past LOD 2 (§3 trap 48).
 - DNA is Y-up centimetres; grooms are (x, z, y) centimetres.
 - Hair shaders branch on `IN_SHADOW_PASS` and `abs(PROJECTION_MATRIX[1][1])` (traps 50, 51).
+- The shadows-only hair shell is drawn `HAIR_SHADOW_OFFSET` further from the light (its `shadow_offset` uniform): the closed
+  volume lies on the skin at the roots, and shaded the face wherever the light's depth bias was small (short shadow distance,
+  PCSS, task 1129). `webgpu_tests/shadow_penumbra/run.sh` checks it.
 - Lash strands must receive shadows: unshadowed, a sun behind the head lights them as white sparks that look like the
   eyes glowing. The tear line was suspected and is not the source (task 1069).
 - Rays against head geometry (`TriangleMesh`) are cast in millimetres: in metres the ray test takes small triangles for
