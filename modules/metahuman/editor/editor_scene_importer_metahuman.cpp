@@ -371,7 +371,7 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 		code = "shader_type spatial;\n" + String(MetaHumanShaders::HAIR_SHELL).replace("//HAIR_BSDF", MetaHumanShaders::HAIR_BSDF);
 	}
 	// The hair model's shaders (the scalp's strands and the shell) march the groom's density grid towards each light.
-	if (code.contains("float hair_direct") && bool(p_ctx.option("metahuman/hair/density_shadow", true)) &&
+	if (code.contains("float hair_count_towards_light") && bool(p_ctx.option("metahuman/hair/density_shadow", true)) &&
 			(p_kind == "hair_shell" || code.contains("#define HAIR_SCALP"))) {
 		code = code.replace("//HAIR_GRID_FRAGMENT", MetaHumanShaders::HAIR_GRID_FRAGMENT).replace("//HAIR_GRID\n", MetaHumanShaders::HAIR_GRID);
 		code = code.replace_first("shader_type spatial;\n", "shader_type spatial;\n#define HAIR_DENSITY_SHADOW\n");

@@ -5,13 +5,15 @@ extends SceneTree
 #   same with the head turned and the light turned with it (the grid stays on the head);
 # - the scene's shadow bias doesn't black the strands out, though they lie inside their own shadow caster;
 # - the skin under the hairline is darker for the hair above it, a cheek away from any hair is not;
-# - the scalp under the roots is darker than without the mask, the cheek is not.
+# - the scalp under the roots is darker than without the mask, the cheek is not;
+# - the hair shaders have no more varyings than the web can hold.
 #
 #   godot --path <project> --rendering-driver vulkan -s hair_shadow_check.gd [-- <picture prefix>]
 
 const SIZE := Vector2i(640, 800)
 const FRAME := 0.32 # Meters of the orthogonal camera's height.
 const CENTER := Vector3(0, 1.62, 0)
+const WEB_VARYINGS := 13 # Chrome's 28 less the 15 the engine's own scene shader uses.
 
 var failures := 0
 var vp: SubViewport
@@ -274,6 +276,19 @@ func run() -> void:
 	var under := _mean(masked, inside)
 	var bare := _mean(plain, inside)
 	_report(inside_count > 1000 and under < 0.4 * bare, "the scalp under the roots is %.4f against %.4f without the mask (%d pixels; under 40%%)" % [under, bare, inside_count])
+
+	# The web's limit: a shader with more varyings than it has room for doesn't compile there, and only there.
+	var most := 0
+	var layout := RegEx.create_from_string("(?m)^(?:flat )?varying (\\w+) ")
+	for mi: MeshInstance3D in _meshes():
+		for s in mi.mesh.get_surface_count():
+			var m := mi.get_active_material(s) as ShaderMaterial
+			if m and m.shader.code.contains("#define HAIR_DENSITY_SHADOW"):
+				var used := 0
+				for found in layout.search_all(m.shader.code):
+					used += {"mat2": 2, "mat3": 3, "mat4": 4}.get(found.get_string(1), 1)
+				most = maxi(most, used)
+	_report(most > 0 and most <= WEB_VARYINGS, "the hair shaders declare %d vectors of varyings (the web has room for %d)" % [most, WEB_VARYINGS])
 
 	print("DONE failures=%d" % failures)
 	quit(1 if failures > 0 else 0)

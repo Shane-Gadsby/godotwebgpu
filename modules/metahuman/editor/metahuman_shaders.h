@@ -674,12 +674,16 @@ varying float hair_light;
 // 2000: what gets through many thin occluders falls off exponentially).
 uniform float self_shadow_density : hint_range(0.0, 4.0) = 1.0;
 varying vec3 hair_grid_point;
-varying mat3 hair_view_to_grid;
-varying float hair_direct; // The share of direct light a surface standing in for many strands gives back.
+// The view to grid matrix as its first two columns: it only turns and scales evenly, so the third follows. The web
+// has room for 28 vectors of varyings, the engine's own included, and these shaders use them all. For the same
+// reason hair_light carries here the share of direct light a surface standing in for many strands gives back.
+varying vec3 hair_grid_x;
+varying vec3 hair_grid_y;
 
 // Hairs between this fragment and the light.
 float hair_count_towards_light(vec3 light) {
-	return hairs_crossed(hair_grid_point, normalize(hair_view_to_grid * light), 8.0 / max(self_shadow_density, 0.01));
+	vec3 in_grid = mat3(hair_grid_x, hair_grid_y, cross(hair_grid_x, hair_grid_y) * inversesqrt(dot(hair_grid_x, hair_grid_x))) * light;
+	return hairs_crossed(hair_grid_point, normalize(in_grid), 8.0 / max(self_shadow_density, 0.01));
 }
 #endif
 
@@ -757,7 +761,7 @@ void light() {
 
 #ifdef HAIR_DENSITY_SHADOW
 	// The grid holds the groom and the head, so it says what each light loses on the way, TT included.
-	SPECULAR_LIGHT += (r + trt + multiple + tt) * LIGHT_COLOR * ATTENUATION * shadow * hair_direct;
+	SPECULAR_LIGHT += (r + trt + multiple + tt) * LIGHT_COLOR * ATTENUATION * shadow * hair_light;
 #else
 	// Our own stand-in for the groom shadowing itself: a light behind the head reaches the strands
 	// facing away from it only through the hair. TT is that light, so it is left alone.
@@ -920,8 +924,9 @@ void fragment() {
 #ifdef HAIR_DENSITY_SHADOW
 	//HAIR_GRID_FRAGMENT
 	hair_grid_point = grid_point;
-	hair_view_to_grid = view_to_grid;
-	hair_direct = 1.0;
+	hair_grid_x = view_to_grid[0];
+	hair_grid_y = view_to_grid[1];
+	hair_light = 1.0;
 	LIGHT_VERTEX = VERTEX + hair_outward * shadow_receive_offset;
 #endif
 #else
@@ -1032,8 +1037,9 @@ void fragment() {
 	//HAIR_GRID_FRAGMENT
 	// The shell lies a little inside the hair's outline: count from just outside it.
 	hair_grid_point = grid_point + view_to_grid * outward * 0.006;
-	hair_view_to_grid = view_to_grid;
-	hair_direct = shell_direct_light * (0.85 + 0.3 * coarse);
+	hair_grid_x = view_to_grid[0];
+	hair_grid_y = view_to_grid[1];
+	hair_light = shell_direct_light * (0.85 + 0.3 * coarse);
 #endif
 	// A surface gathers into one patch what thousands of strands spread out.
 	ROUGHNESS = max(roughness, 0.55);
