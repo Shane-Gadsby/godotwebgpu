@@ -38,6 +38,17 @@ func mask(p_image: Image, p_base: Image) -> PackedByteArray:
 		out[i] = 1 if d > HAIR else 0
 	return out
 
+# p_mask grown by p_radius pixels.
+func grown(p_mask: PackedByteArray, radius: int) -> PackedByteArray:
+	var out := p_mask.duplicate()
+	for y in SIZE.y:
+		for x in SIZE.x:
+			if p_mask[y * SIZE.x + x]:
+				for dy in range(maxi(y - radius, 0), mini(y + radius + 1, SIZE.y)):
+					for dx in range(maxi(x - radius, 0), mini(x + radius + 1, SIZE.x)):
+						out[dy * SIZE.x + dx] = 1
+	return out
+
 # How many pixels the outline against the background takes to go from covered to clear: partly covered
 # pixels for each pixel of the half-covered edge. Coverage comes from the same picture over black and
 # over white.
@@ -84,6 +95,8 @@ func run() -> void:
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color(0.5, 0.5, 0.5)
 	environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	# The background changes between shots: it must not light the hair.
+	environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	var world := WorldEnvironment.new()
 	world.environment = environment
 	viewport.add_child(world)
@@ -144,20 +157,25 @@ func run() -> void:
 
 	var ribbon_mask := mask(ribbons, bald)
 	var strand_mask := mask(strand_shot, bald)
+	# Ribbons are drawn at least a pixel or two wider than the strands they stand for, so a ribbon pixel
+	# counts as covered with strand hair within 2 px of it.
+	var near_strands := grown(strand_mask, 2)
 	var both := 0
+	var near := 0
 	var ribbon_count := 0
 	var strand_count := 0
 	for i in ribbon_mask.size():
 		ribbon_count += ribbon_mask[i]
 		strand_count += strand_mask[i]
 		both += ribbon_mask[i] & strand_mask[i]
-	var overlap := float(both) / maxf(ribbon_count, 1)
+		near += ribbon_mask[i] & near_strands[i]
+	var covered := float(near) / maxf(ribbon_count, 1)
 	var precision := float(both) / maxf(strand_count, 1)
-	check(overlap > 0.85 and precision > 0.85, "strands cover the pixels the ribbons did (%d of %d ribbon pixels, %.3f; %.3f of %d strand pixels are on ribbons)" % [both, ribbon_count, overlap, precision, strand_count])
+	check(covered > 0.85 and precision > 0.85, "strands cover the pixels the ribbons did (%.3f of %d ribbon pixels within 2 px, %.3f exactly; %.3f of %d strand pixels are on ribbons)" % [covered, ribbon_count, float(both) / maxf(ribbon_count, 1), precision, strand_count])
 
 	var ribbon_edge := outline_width(ribbons_black, ribbons_white, bald_black, bald_white)
 	var strand_edge := outline_width(strands_black, strands_white, bald_black, bald_white)
-	check(strand_edge > 1.0, "the strands' outline is wider than one pixel (%.2f; ribbons %.2f)" % [strand_edge, ribbon_edge])
+	check(strand_edge > 1.0 and ribbon_edge < 1.0, "the strands' outline is wider than one pixel (%.2f; ribbons %.2f)" % [strand_edge, ribbon_edge])
 	finish()
 
 func finish() -> void:
