@@ -202,6 +202,10 @@ fog and TAA treat hair pixels as what is behind them), is drawn after transparen
 bone but does not move with `MetaHumanHairSimulator`, and is lit by up to 4 directional lights and the 8 strongest omni and
 spot lights (no area lights). Ambient light under a sky other than a procedural one is a mid grey.
 
+Cost, one head on an RTX 4080 at 1080p (whole viewport, pass on against ribbons): at 1 m about 3.3 ms against 1.7; filling
+the screen about 7 ms against 3; twelve characters in one view about 3 ms against 11. Use it for a few near characters, not
+for close-up cutscenes on a tight frame budget.
+
 ## Costs
 
 - One character at the highest LOD with an animated face, arms and head and dynamic hair renders in about 1.5 ms a frame on an
