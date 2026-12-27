@@ -550,41 +550,150 @@ bool HtmlView::_spatial_impl(Direction p_direction, bool &r_trapped) {
 		}
 	}
 	const Rect2 cur = rotate_for_direction(p_direction, _focus_rect(f));
-	// The best candidate in the direction of travel: the smallest distance along it, plus a penalty for sideways offset, minus a
-	// bonus for overlapping the current element's extent. p_inside limits the search to a subtree, p_outside leaves one out.
+	const int axis = (p_direction == DIR_LEFT || p_direction == DIR_RIGHT) ? 0 : 1;
+	const float sign = (p_direction == DIR_RIGHT || p_direction == DIR_DOWN) ? 1.0f : -1.0f;
+	// A box the player scrolls (overflow: auto or scroll with something to scroll to): what it does not show is not in sight.
+	auto is_scroller = [&](BoxId b) {
+		const Box &box = layout_tree.boxes[b];
+		if (!box.style || box.anonymous) {
+			return false;
+		}
+		const Vector2 max_scroll = _max_scroll(b);
+		return (max_scroll.x > 0.0f && (box.style->overflow_x == OVERFLOW_AUTO || box.style->overflow_x == OVERFLOW_SCROLL)) ||
+				(max_scroll.y > 0.0f && (box.style->overflow_y == OVERFLOW_AUTO || box.style->overflow_y == OVERFLOW_SCROLL));
+	};
+	auto box_of = [&](NodeId n) {
+		NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(n);
+		return it ? it->value : INVALID_BOX;
+	};
+	auto port_of = [&](BoxId b) {
+		Rect2 r = layout_tree.boxes[b].scrollport_rect();
+		r.position -= _scroll_of_ancestors(b);
+		return r;
+	};
+	// Whether a candidate shows in every scroll container between it and p_stop (which is left out).
+	auto shows = [&](NodeId n, BoxId p_stop) {
+		const BoxId own = box_of(n);
+		if (own == INVALID_BOX) {
+			return true;
+		}
+		const Rect2 r = _focus_rect(n);
+		for (BoxId b = layout_tree.boxes[own].parent; b != INVALID_BOX && b != 0 && b != p_stop; b = layout_tree.boxes[b].parent) {
+			if (is_scroller(b) && !port_of(b).intersects(r)) {
+				return false;
+			}
+		}
+		return true;
+	};
+	// The score of a candidate that lies in the direction of travel: the smallest distance along it, plus a penalty for sideways
+	// offset, minus a bonus for overlapping the current element's extent. False when it does not lie that way.
+	auto score_of = [&](NodeId n, float &r_score) {
+		if (n == f || dom.is_inclusive_ancestor(n, f) || dom.is_inclusive_ancestor(f, n)) {
+			return false;
+		}
+		const Rect2 c = rotate_for_direction(p_direction, _focus_rect(n));
+		if (c.size.x <= 0.0f || c.size.y <= 0.0f) {
+			return false;
+		}
+		const float cur_end = cur.position.x + cur.size.x;
+		const float c_end = c.position.x + c.size.x;
+		if (!(c.position.x + c.size.x * 0.5f > cur.position.x + cur.size.x * 0.5f + 0.5f) || c_end <= cur_end - 0.5f) {
+			return false;
+		}
+		const float along = MAX(0.0f, c.position.x - cur_end);
+		const float gap = MAX(0.0f, MAX(c.position.y - (cur.position.y + cur.size.y), cur.position.y - (c.position.y + c.size.y)));
+		const float overlap = MAX(0.0f, MIN(c.position.y + c.size.y, cur.position.y + cur.size.y) - MAX(c.position.y, cur.position.y));
+		const float center_dy = Math::abs((c.position.y + c.size.y * 0.5f) - (cur.position.y + cur.size.y * 0.5f));
+		r_score = along + gap * 3.0f + center_dy * 0.5f - overlap * 0.25f;
+		return true;
+	};
+	// A scroll container that must be scrolled a line before anything else happens (set by pick()).
+	BoxId scroll_box = INVALID_BOX;
+	// The best candidate in the direction of travel. p_inside limits the search to a subtree, p_outside leaves one out.
+	// The scroll containers around the focus come first, innermost outwards (the CSS Spatial Navigation order): their own
+	// elements, scrolled to when need be, and they are left only once they are at their end.
 	auto pick = [&](NodeId p_inside, NodeId p_outside) {
+		scroll_box = INVALID_BOX;
+		auto allowed = [&](NodeId n) {
+			return (p_inside == INVALID_NODE || dom.is_inclusive_ancestor(p_inside, n)) && (p_outside == INVALID_NODE || !dom.is_inclusive_ancestor(p_outside, n));
+		};
+		const BoxId focus_box = box_of(f);
+		for (BoxId b = focus_box == INVALID_BOX ? INVALID_BOX : layout_tree.boxes[focus_box].parent; b != INVALID_BOX && b != 0; b = layout_tree.boxes[b].parent) {
+			const NodeId container = layout_tree.boxes[b].node;
+			if (container == INVALID_NODE || !is_scroller(b) || _max_scroll(b)[axis] <= 0.0f) {
+				continue; // (it does not scroll that way: it is no edge to stop at)
+			}
+			NodeId best = INVALID_NODE;
+			float best_score = 0.0f;
+			bool best_shows = false;
+			bool any = false;
+			for (NodeId n : candidates) {
+				float score = 0.0f;
+				if (!dom.is_inclusive_ancestor(container, n) || !score_of(n, score)) {
+					continue;
+				}
+				any = true;
+				const bool in_sight = shows(n, b);
+				if (allowed(n) && (best == INVALID_NODE || (in_sight && !best_shows) || (in_sight == best_shows && score < best_score))) {
+					best = n;
+					best_score = score;
+					best_shows = in_sight;
+				}
+			}
+			const uint8_t overflow = axis == 0 ? layout_tree.boxes[b].style->overflow_x : layout_tree.boxes[b].style->overflow_y;
+			const float at = scroller.destination(*this, b)[axis];
+			const bool more = (overflow == OVERFLOW_AUTO || overflow == OVERFLOW_SCROLL) && (sign > 0.0f ? at < _max_scroll(b)[axis] - 0.5f : at > 0.5f);
+			if (best != INVALID_NODE) {
+				// More than a screenful of the container past its edge: read towards it, do not jump.
+				const Rect2 port = rotate_for_direction(p_direction, port_of(b));
+				if (more && rotate_for_direction(p_direction, _focus_rect(best)).position.x > port.position.x + port.size.x * 2.0f) {
+					scroll_box = b;
+					return INVALID_NODE;
+				}
+				return best;
+			}
+			if (more && !any) {
+				scroll_box = b;
+				return INVALID_NODE;
+			}
+		}
+		// Outside them: what shows before what is scrolled out of a panel. A panel that shows none of its elements still offers
+		// them, or they could not be reached from this side.
 		NodeId best = INVALID_NODE;
 		float best_score = 0.0f;
+		bool best_shows = false;
 		for (NodeId n : candidates) {
-			if (n == f || dom.is_inclusive_ancestor(n, f) || dom.is_inclusive_ancestor(f, n)) {
+			float score = 0.0f;
+			if (!allowed(n) || !score_of(n, score)) {
 				continue;
 			}
-			if (p_inside != INVALID_NODE && !dom.is_inclusive_ancestor(p_inside, n)) {
-				continue;
+			bool in_sight = shows(n, INVALID_BOX);
+			if (!in_sight) {
+				const BoxId own = box_of(n);
+				BoxId panel = layout_tree.boxes[own].parent;
+				while (panel != INVALID_BOX && panel != 0 && !(is_scroller(panel) && !port_of(panel).intersects(_focus_rect(n)))) {
+					panel = layout_tree.boxes[panel].parent;
+				}
+				bool offers_another = false;
+				const NodeId container = panel == INVALID_BOX || panel == 0 ? INVALID_NODE : layout_tree.boxes[panel].node;
+				for (uint32_t i = 0; container != INVALID_NODE && !offers_another && i < candidates.size(); i++) {
+					offers_another = dom.is_inclusive_ancestor(container, candidates[i]) && shows(candidates[i], INVALID_BOX);
+				}
+				in_sight = !offers_another;
 			}
-			if (p_outside != INVALID_NODE && dom.is_inclusive_ancestor(p_outside, n)) {
-				continue;
-			}
-			const Rect2 c = rotate_for_direction(p_direction, _focus_rect(n));
-			if (c.size.x <= 0.0f || c.size.y <= 0.0f) {
-				continue;
-			}
-			const float cur_end = cur.position.x + cur.size.x;
-			const float c_end = c.position.x + c.size.x;
-			if (!(c.position.x + c.size.x * 0.5f > cur.position.x + cur.size.x * 0.5f + 0.5f) || c_end <= cur_end - 0.5f) {
-				continue;
-			}
-			const float along = MAX(0.0f, c.position.x - cur_end);
-			const float gap = MAX(0.0f, MAX(c.position.y - (cur.position.y + cur.size.y), cur.position.y - (c.position.y + c.size.y)));
-			const float overlap = MAX(0.0f, MIN(c.position.y + c.size.y, cur.position.y + cur.size.y) - MAX(c.position.y, cur.position.y));
-			const float center_dy = Math::abs((c.position.y + c.size.y * 0.5f) - (cur.position.y + cur.size.y * 0.5f));
-			const float score = along + gap * 3.0f + center_dy * 0.5f - overlap * 0.25f;
-			if (best == INVALID_NODE || score < best_score) {
+			if (best == INVALID_NODE || (in_sight && !best_shows) || (in_sight == best_shows && score < best_score)) {
 				best = n;
 				best_score = score;
+				best_shows = in_sight;
 			}
 		}
 		return best;
+	};
+	auto scroll_a_line = [&]() {
+		Vector2 delta;
+		delta[axis] = sign * 40.0f; // Chrome's line step, as the arrow keys scroll
+		scroller.scroll_by(*this, scroll_box, delta, HtmlUI::ScrollController::SOURCE_KEY);
+		return true;
 	};
 
 	NodeId best = INVALID_NODE;
@@ -592,6 +701,9 @@ bool HtmlView::_spatial_impl(Direction p_direction, bool &r_trapped) {
 	bool group_trapped = false;
 	if (group != INVALID_NODE) {
 		best = pick(group, INVALID_NODE);
+		if (scroll_box != INVALID_BOX) {
+			return scroll_a_line();
+		}
 		if (best == INVALID_NODE) {
 			const ComputedStyle *gs = _style_of(group);
 			const uint8_t exit_bit = p_direction == DIR_UP ? ComputedStyle::FOCUS_GROUP_EXIT_UP : (p_direction == DIR_DOWN ? ComputedStyle::FOCUS_GROUP_EXIT_DOWN : (p_direction == DIR_LEFT ? ComputedStyle::FOCUS_GROUP_EXIT_LEFT : ComputedStyle::FOCUS_GROUP_EXIT_RIGHT));
@@ -603,6 +715,9 @@ bool HtmlView::_spatial_impl(Direction p_direction, bool &r_trapped) {
 		}
 	} else {
 		best = pick(INVALID_NODE, INVALID_NODE);
+	}
+	if (scroll_box != INVALID_BOX) {
+		return scroll_a_line();
 	}
 	r_trapped = group_trapped;
 

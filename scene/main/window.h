@@ -187,6 +187,8 @@ private:
 	Size2i _clamp_window_size(const Size2i &p_size);
 	void _validate_limit_size();
 	void _update_viewport_size();
+	Size2 _get_embedded_render_scale() const;
+	virtual Size2i _get_texture_size() const override;
 	void _update_window_size();
 
 	void _propagate_window_notification(Node *p_node, int p_notification);
