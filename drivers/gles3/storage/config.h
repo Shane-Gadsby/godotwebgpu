@@ -93,6 +93,8 @@ public:
 	bool shadow_atlas_2d_float = false;
 	// RGBA16F can be a colour attachment (HDR 2D). Without it, HDR 2D keeps the 8 and 10 bit formats.
 	bool half_float_color_buffer_supported = false;
+	// The 3D scene is kept linear until the post pass, run for it even with no effect on (project setting).
+	bool linear_blending = false;
 
 	// The format of the sky radiance cubemaps and the reflection probes, which hold linear light above 1.0: a small
 	// float format where the device can render to one, or else 10 bits encoded by radiance_inc.glsl.

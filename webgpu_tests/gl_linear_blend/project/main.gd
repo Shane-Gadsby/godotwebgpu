@@ -2,7 +2,10 @@ extends Node3D
 
 # Transparency, additive blending and highlights where the Compatibility renderer's post pass runs, against Forward+
 # (board task 861). Forward+ draws first; the Compatibility run gets its folder as the second argument and is judged.
-# Every variant but direct_linear has a post effect on. direct_linear has none and keeps sRGB blending.
+# The direct_* variants have no post effect: the stock renderer keeps sRGB blending there and they are not judged,
+# with rendering/gl_compatibility/linear_blending they are (board task 1037).
+# Arguments: <out dir> [reference dir [judge]]. With "judge" nothing is drawn: the pictures in <out dir> are judged
+# (web.mjs takes them from a WebGL 2 export, which prints them to the console).
 
 # Centers of the quads, in world units of the orthogonal camera.
 const POINTS := {"white50": Vector2(-6, 3), "red25": Vector2(-4, 3), "add": Vector2(-2, 3), "add3": Vector2(0, 3),
@@ -17,6 +20,8 @@ var reference := ""
 var failures := 0
 var out := ""
 var env := Environment.new()
+var linear_blending := bool(ProjectSettings.get_setting("rendering/gl_compatibility/linear_blending", false))
+var world: WorldEnvironment
 
 func mat(color: Color, mode := 0, emission := 0.0, ecolor := Color.WHITE, shaded := false) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -45,9 +50,23 @@ func quad(x: float, y: float, z: float, w: float, h: float, m: Material) -> void
 	add_child(mi)
 
 func _ready() -> void:
-	out = OS.get_cmdline_user_args()[0]
-	if OS.get_cmdline_user_args().size() > 1:
-		reference = OS.get_cmdline_user_args()[1]
+	var args := OS.get_cmdline_user_args()
+	if OS.has_feature("web"):
+		# The page's console takes the pictures.
+		out = "user://"
+	else:
+		out = args[0]
+	if args.size() > 1:
+		reference = args[1]
+	if args.size() > 2 and args[2] == "judge":
+		var names := Array(DirAccess.get_files_at(out))
+		for file: String in names:
+			judge_shot(file.get_basename(), Image.load_from_file(out.path_join(file)))
+		if names.size() < 20:
+			failures += 1
+			printerr("only %d pictures" % names.size())
+		finish()
+		return
 	var cam := Camera3D.new()
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	cam.size = 9.0
@@ -56,9 +75,9 @@ func _ready() -> void:
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color.BLACK
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
-	var we := WorldEnvironment.new()
-	we.environment = env
-	add_child(we)
+	world = WorldEnvironment.new()
+	world.environment = env
+	add_child(world)
 	# Row 1: 50% white, 25% red over green, additive over grey, three additive layers.
 	quad(-6, 3, 0, 1.6, 1.6, mat(Color(1, 1, 1, 0.5)))
 	quad(-4, 3, -1, 1.6, 1.6, mat(Color(0, 1, 0)))
@@ -96,8 +115,14 @@ func _ready() -> void:
 	sp.position = Vector3(5, -3, 0)
 	add_child(sp)
 	await run()
+	if OS.has_feature("web"):
+		print("SHOTS_DONE")
+		return
+	finish()
+
+func finish() -> void:
 	if reference:
-		print("gl_linear_blend: ", "FAILED, %d colors" % failures if failures else "passed")
+		print("gl_linear_blend (linear_blending %s): " % linear_blending, "FAILED, %d colors" % failures if failures else "passed")
 	get_tree().quit(1 if failures else 0)
 
 func shot(name: String) -> void:
@@ -105,16 +130,31 @@ func shot(name: String) -> void:
 		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
 	var image := get_viewport().get_texture().get_image()
+	if OS.has_feature("web"):
+		print("SHOT %s %s" % [name, Marshalls.raw_to_base64(image.save_png_to_buffer())])
+		return
 	image.save_png(out.path_join(name + ".png"))
-	if reference and name != "direct_linear" and name != "shafts":
+	if reference:
+		judge_shot(name, image)
+
+func pixel(image: Image, point: String) -> Color:
+	return image.get_pixelv(Vector2i(Vector2(320, 180) + POINTS[point] * Vector2(40, -40)))
+
+func judge_shot(name: String, image: Image) -> void:
+	if name == "shafts":
+		return
+	if not name.begins_with("direct_") or linear_blending:
 		judge(name, image)
+	elif name == "direct_linear" and absi(pixel(image, "white50").r8 - 127) > 2:
+		# The stock renderer: 50% white over black blends in sRGB.
+		failures += 1
+		printerr("direct_linear white50 without linear_blending: %d, not 127" % pixel(image, "white50").r8)
 
 func judge(name: String, image: Image) -> void:
 	var expected := Image.load_from_file(reference.path_join(name + ".png"))
 	for point: String in POINTS:
-		var at := Vector2i(Vector2(320, 180) + POINTS[point] * Vector2(40, -40))
-		var a := expected.get_pixelv(at)
-		var b := image.get_pixelv(at)
+		var a := pixel(expected, point)
+		var b := pixel(image, point)
 		var difference := int(round(255.0 * maxf(maxf(absf(a.r - b.r), absf(a.g - b.g)), absf(a.b - b.b))))
 		if difference > TOLERANCE:
 			failures += 1
@@ -123,6 +163,19 @@ func judge(name: String, image: Image) -> void:
 func run() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	await shot("direct_linear")
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	await shot("direct_agx")
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	get_viewport().msaa_3d = Viewport.MSAA_4X
+	await shot("direct_msaa")
+	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+	get_viewport().transparent_bg = true
+	await shot("direct_transparent")
+	get_viewport().transparent_bg = false
+	# No Environment at all.
+	world.environment = null
+	await shot("direct_no_environment")
+	world.environment = env
 	env.adjustment_enabled = true
 	await shot("post_linear")
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
@@ -156,6 +209,9 @@ func run() -> void:
 	sky.sky_material = ProceduralSkyMaterial.new()
 	env.sky = sky
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.adjustment_enabled = false
+	await shot("direct_sky")
+	env.adjustment_enabled = true
 	await shot("post_sky")
 	# Sharpened upscale.
 	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
@@ -198,7 +254,11 @@ func run() -> void:
 	env.background_canvas_max_layer = -1
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	await shot("canvas_bg")
+	env.adjustment_enabled = false
+	await shot("direct_canvas_bg")
 	env.background_mode = Environment.BG_KEEP
+	await shot("direct_keep_bg")
+	env.adjustment_enabled = true
 	await shot("keep_bg")
 	layer.queue_free()
 	env.background_mode = Environment.BG_COLOR

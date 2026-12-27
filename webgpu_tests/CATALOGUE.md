@@ -139,9 +139,11 @@ webgpu_tests/gl_glow/run.sh
 
 # Transparent and additive surfaces, bright highlights, a screen texture read, canvas and color backgrounds are the same in the
 # Compatibility renderer as in Forward+ wherever a post pass runs (the frame is linear and floating point there; board
-# task 861). Run after a change to the post, glow, sky or output code of drivers/gles3. Needs a Vulkan card; native, on a
-# hidden display, ~30 s with the editor built. OUT=<dir> keeps the pictures:
-webgpu_tests/gl_linear_blend/run.sh
+# task 861), and with rendering/gl_compatibility/linear_blending also with no post effect (task 1037; without the setting
+# those stay stock). Run after a change to the post, glow, sky or output code of drivers/gles3. Needs a Vulkan card; native,
+# on a hidden display, ~1 min with the editor built. OUT=<dir> keeps the pictures. With a WebGL 2 template zip the setting
+# is checked in a web export in Chrome on the card too:
+webgpu_tests/gl_linear_blend/run.sh [editor binary] [webgl template zip]
 
 # Camera attributes' exposure reaches sky reflections and sky ambient once in Forward+, Forward Mobile (with and without
 # HDR 2D) and Compatibility, so a mirror looks like the sky, and emission, sky light and lightmap captures follow it, with

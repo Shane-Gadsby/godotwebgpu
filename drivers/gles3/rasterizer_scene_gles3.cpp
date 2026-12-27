@@ -3737,12 +3737,21 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		apply_environment_effects_in_post = true;
 	}
 
-	// Where the post pass tonemaps, the scene is drawn in linear light into a float frame, so that blending happens as in
-	// the other renderers and nothing is clipped before the tone curve. Without a float color buffer it stays sRGB
-	// encoded in the render target's format, as it does for the camera feed (which is drawn encoded) and debug views.
-	const bool linear_scene = apply_environment_effects_in_post && !is_reflection_probe && config->float_texture_supported &&
+	// The sRGB encoded frame is kept for a reflection probe, the camera feed (which is drawn encoded) and debug views,
+	// and without a float color buffer.
+	const bool can_be_linear = !is_reflection_probe && config->float_texture_supported &&
 			get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED &&
 			!(p_environment.is_valid() && environment_get_background(p_environment) == RSE::ENV_BG_CAMERA_FEED);
+
+	// rendering/gl_compatibility/linear_blending runs the post pass for the linear frame alone.
+	if (config->linear_blending && can_be_linear) {
+		apply_environment_effects_in_post = true;
+	}
+
+	// Where the post pass tonemaps, the scene is drawn in linear light into a float frame, so that blending happens as in
+	// the other renderers and nothing is clipped before the tone curve. Otherwise it stays sRGB encoded in the render
+	// target's format.
+	const bool linear_scene = apply_environment_effects_in_post && can_be_linear;
 
 	// Assign render data
 	// Use the format from rendererRD

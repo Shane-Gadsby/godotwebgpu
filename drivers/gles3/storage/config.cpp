@@ -277,6 +277,7 @@ Config::Config() {
 	max_lights_per_object = GLOBAL_GET("rendering/limits/opengl/max_lights_per_object");
 	max_shadowed_lights_per_object = GLOBAL_GET("rendering/limits/opengl/max_shadowed_lights_per_object");
 	max_reflection_probes_per_object = CLAMP(int(GLOBAL_GET("rendering/gl_compatibility/reflection_probes/max_per_object")), 2, 8);
+	linear_blending = float_texture_supported && bool(GLOBAL_GET("rendering/gl_compatibility/linear_blending"));
 
 	//Adreno 3xx Compatibility
 	const String rendering_device_name = String::utf8((const char *)glGetString(GL_RENDERER));
