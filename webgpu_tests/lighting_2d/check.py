@@ -14,7 +14,7 @@ The render dir holds <run>.png for every run of project/main.gd and stats.json. 
 * stats: the count of lights dropped per frame.
 
 --mutate KIND breaks one input on purpose and exits 0 only if the check that guards it fails: it proves the check can.
-KIND is one of ref, order, cap, directional, lighten, stats, single_mix, ao, punch, nearest, subviewport, beam, shadow,
+KIND is one of bias (with --parity), ref, order, cap, directional, lighten, stats, single_mix, ao, punch, nearest, subviewport, beam, shadow,
 dust, beam_shape, beam_off, beam_energy, beam_energy_leak, contact_width, contact_fixed, contact_leak, contact_post, contact_noise, contact_steps, contact_seam,
 contact_directional, emission_energy, emission_texel, emission_shader, emission_tex, emission_alpha, emission_leak,
 emission_lit, tiled_off, tiled_drop, tiled_nodrop, tiled_cap, tiled_scene, tiled_mask, tiled_z, tiled_stats.
@@ -70,6 +70,10 @@ SAME_AS = {
     "tiled_ao": "ao_lit",
     "tiled_beam": "beam_wall",
 }
+# Lit runs whose mean signed difference from --parity's references is bounded (in 8 bit levels). Not the blend modes and
+# Lighten: there RGB10_A2 itself differs from RGBA8 by up to +0.16.
+BIAS_RUNS = ("lights12", "normal", "shadows")
+BIAS = 0.1
 # A run's expected count of lights dropped (everything else: 0). One item reached by 24 lights drops 9.
 DROPPED = {"over_cap_list": 9, "over_cap": 9, "dense_off": 25, "overflow_off": 55}
 # With tiled lights nothing drops past the per-item limit: the dense scene drops none, and the overflow scene (70 lights on
@@ -774,8 +778,10 @@ def main():
             continue
         d = diff(img[n], ref)
         if args.web:
-            ok = d.mean() <= 0.5 and d.max() <= 8
-            report(ok, label, f"mean {d.mean():.3f} max {d.max()} (web: mean <= 0.5, max <= 8)")
+            # Strictly below 0.5: one level off on half of the pixels, which a 10 bit target read back by cutting the low bits
+            # off gave (task 1028), is exactly 0.5.
+            ok = d.mean() < 0.5 and d.max() <= 8
+            report(ok, label, f"mean {d.mean():.3f} max {d.max()} (web: mean < 0.5, max <= 8)")
         else:
             report(
                 d.max() <= args.tol,
@@ -1091,6 +1097,28 @@ def main():
             )
     if args.mutate == "parity":
         expect_fail = "parity contact_scene"
+
+    # --- bias: a picture that reads one level low (or high) on a large part of its pixels passes every per pixel bound of 1,
+    # so the lit runs' mean signed difference from the other renderer is bounded too. A 10 bit viewport read back by cutting
+    # the low bits off (task 1028) was -0.25 to -0.48 here; rounded it is within 0.05 of nothing.
+    if args.parity:
+        for n in BIAS_RUNS:
+            path = os.path.join(args.parity, n + ".png")
+            if n not in img or not os.path.exists(path):
+                continue
+            image = img[n]
+            if n == "lights12" and args.mutate == "bias":  # one level low on every other pixel
+                image = image.copy().astype(int)
+                image[::2] -= 1
+                image = np.clip(image, 0, 255)
+            bias = float((image.astype(int) - load(args.parity, n).astype(int)).mean())
+            report(
+                abs(bias) <= BIAS,
+                "bias " + n,
+                f"mean signed difference from {n}.png of --parity {bias:+.3f} (within {BIAS})",
+            )
+    if args.mutate == "bias":
+        expect_fail = "bias lights12"
 
     # --- stats
     for n, s in sorted(stats.items()):
