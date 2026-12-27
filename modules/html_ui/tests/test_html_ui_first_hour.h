@@ -432,6 +432,10 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][FirstHour] the empty screen has a Cr
 	HtmlView *view = memnew(HtmlView);
 	view->set_name("MainMenu");
 	const String dir = scratch_dir("create");
+	// The pages are made here, so none may be left from an earlier run that used the same user:// folder.
+	Ref<DirAccess> left = DirAccess::open(dir);
+	REQUIRE(left.is_valid());
+	REQUIRE(left->erase_contents_recursive() == OK);
 	const String page = dir + "main_menu.html";
 	DirAccess::remove_absolute(page);
 	DirAccess::remove_absolute(dir + "main_menu.css");

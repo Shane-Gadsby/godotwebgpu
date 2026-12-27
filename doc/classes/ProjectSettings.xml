@@ -3662,10 +3662,6 @@
 			- [code]opengl3[/code] (default), OpenGL 3.3 from native drivers. If [member rendering/gl_compatibility/fallback_to_native] is enabled, this is used as a fallback if ANGLE is configured as the preferred driver but not supported.
 			- [code]opengl3_angle[/code], OpenGL ES 3.0 using the ANGLE compatibility layer over native Direct3D 11 drivers. If [member rendering/gl_compatibility/fallback_to_angle] is enabled, this is used as a fallback if OpenGL 3.3 is not supported. By default, ANGLE is used as the default driver for some devices listed in [member rendering/gl_compatibility/force_angle_on_devices].
 		</member>
-		<member name="rendering/gl_compatibility/fixed_2d_contact_shadow_edge" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], the Compatibility renderer draws 2D lights that use [constant Light2D.SHADOW_FILTER_CONTACT] as [constant Light2D.SHADOW_FILTER_PCF13] ones: a soft edge of one width everywhere, with 13 filtered samples (26 shadow map reads) for each pixel and light instead of up to 112 reads. [member Light2D.shadow_source_size] and [member Light2D.shadow_softness_max] then have no effect; [member Light2D.shadow_filter_smooth] widens the edge, as for a PCF13 light (the inspector hides it for a contact-hardening light, so set it from code or while the filter is PCF13). Meant for weak GPUs.
-			If [code]false[/code] (default), contact-hardening shadows look as they do in Forward+ and Mobile, which this setting does not change.
-		</member>
 		<member name="rendering/gl_compatibility/fallback_to_angle" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the Compatibility renderer will fall back to ANGLE if native OpenGL is not supported or the device is listed in [member rendering/gl_compatibility/force_angle_on_devices].
 			[b]Note:[/b] This setting is implemented only on Windows.
@@ -3677,6 +3673,10 @@
 		<member name="rendering/gl_compatibility/fallback_to_native" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the Compatibility renderer will fall back to native OpenGL if ANGLE is not supported, or ANGLE dynamic libraries aren't found.
 			[b]Note:[/b] This setting is implemented on macOS and Windows.
+		</member>
+		<member name="rendering/gl_compatibility/fixed_2d_contact_shadow_edge" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the Compatibility renderer draws 2D lights that use [constant Light2D.SHADOW_FILTER_CONTACT] as [constant Light2D.SHADOW_FILTER_PCF13] ones: a soft edge of one width everywhere, with 13 filtered samples (26 shadow map reads) for each pixel and light instead of up to 112 reads. [member Light2D.shadow_source_size] and [member Light2D.shadow_softness_max] then have no effect; [member Light2D.shadow_filter_smooth] widens the edge, as for a PCF13 light (the inspector hides it for a contact-hardening light, so set it from code or while the filter is PCF13). Meant for weak GPUs.
+			If [code]false[/code] (default), contact-hardening shadows look as they do in Forward+ and Mobile, which this setting does not change.
 		</member>
 		<member name="rendering/gl_compatibility/force_angle_on_devices" type="Array" setter="" getter="">
 			An [Array] of devices which should always use the ANGLE renderer.
