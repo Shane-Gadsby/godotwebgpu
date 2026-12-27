@@ -1404,13 +1404,13 @@ void main() {
 #ifdef ALPHA_HASH_USED
 	vec3 object_pos = (inverse(read_model_matrix) * inv_view_matrix * vec4(vertex, 1.0)).xyz;
 #ifdef MODE_RENDER_MATERIAL
-	if (alpha < compute_alpha_hash_threshold(object_pos, alpha_hash_scale)) {
+	if (alpha < compute_alpha_hash_threshold(object_pos, alpha_hash_scale, scene_data.taa_jitter, scene_data.taa_frame_count)) {
 		alpha = half(0.0);
 	} else {
 		alpha = half(1.0);
 	}
 #else
-	if (alpha < compute_alpha_hash_threshold(object_pos, alpha_hash_scale)) {
+	if (alpha < compute_alpha_hash_threshold(object_pos, alpha_hash_scale, scene_data.taa_jitter, scene_data.taa_frame_count)) {
 		discard;
 	}
 #endif // MODE_RENDER_MATERIAL
