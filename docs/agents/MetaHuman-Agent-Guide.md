@@ -135,8 +135,9 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/lods/face_lod_count` | int 1-8 | `8` | Head LODs, switched by visibility ranges |
 | `metahuman/lods/body_lod_count` | int 1-4 | `4` | Body LODs |
 | `metahuman/lods/distance_scale` | float 0.1-10 | `1.0` | Scales the LOD switch distances |
-| `metahuman/materials/subsurface_scattering` | bool | `true` | Subsurface scattering in the skin material |
+| `metahuman/materials/subsurface_scattering` | bool | `true` | Subsurface scattering in the skin material. The radius is in metres (the skin shader's `subsurface_radius`, 0.016, weighted by the Scatter map), the same at every distance whatever the project settings; Forward+ only. Light also comes through thin parts (`transmittance_color`, `transmittance_amount`; the light behind needs shadows). Highlights use two specular lobes (`specular_lobe_roughness`, `specular_lobe_mix`: Unreal's MetaHuman profile) |
 | `metahuman/materials/skin_detail_size` | float 0.002-0.05 m | `0.012` | Skin one repeat of the pore normal map covers; scaled to each mesh's UV density |
+| `metahuman/materials/wrinkle_masks` | folder | `res://metahuman_wrinkle_masks` | Unreal's ten wrinkle region masks. With them the face's LOD 0 creases and flushes as the rig moves; without them it does not (see "Wrinkle maps") |
 | `metahuman/hair/scalp` | None, Shell, Strands | Strands | Strands up close, cross-faded to a baked opaque shell; Shell is the shell alone |
 | `metahuman/hair/scalp_strand_fraction` | float 0.02-1 | `0.2` | Fraction of scalp strands kept |
 | `metahuman/hair/scalp_strand_points` | int 4-64 | `10` | Points per scalp strand |
@@ -152,6 +153,7 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/hair/shell_triangles` | int 500-100000 | `8000` | Triangles the shell is simplified to |
 | `metahuman/textures/configure_import` | bool | `true` | First use only: VRAM compressed, size limited, normal maps flagged and converted from DirectX. Your later changes are kept. |
 | `metahuman/textures/max_size` | No Limit, 512 to 8192 | `2048` | The size limit `configure_import` applies |
+| `metahuman/textures/high_quality_color` | bool | `true` | `configure_import` compresses color and wrinkle maps as BC7 (ASTC on mobile), about twice the size of BC1 and without its colored blocks. A project imported by an older version gets it on the next Reimport |
 
 A separate option on an **FBX** (for clothing you instance yourself under the character's `Skeleton3D`): `metahuman/bind_to_dna`,
 a path to the character's `head.dna`, empty by default. The import then matches every skin bind to the DNA bones: equal names
@@ -161,7 +163,7 @@ mesh by setting its `MeshInstance3D.skeleton` to the character's `Skeleton3D`. A
 reimport keeps its old `Skin`: copy it again.
 
 <!-- check:source -->
-`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size`
+`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/materials/wrinkle_masks` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size` `metahuman/textures/high_quality_color`
 `modules/metahuman/editor/metahuman_clothing_binds.cpp` `metahuman/bind_to_dna`
 
 ## The runtime classes
@@ -169,7 +171,7 @@ reimport keeps its old `Skin`: copy it again.
 | Class | Purpose and key API |
 |---|---|
 | `MetaHumanRig` (`SkeletonModifier3D`) | Evaluates both rigs with RigLogic after animation. `body_dna`, `face_dna` (`MetaHumanDNA`), `control_mode` (`CONTROL_MODE_EXPRESSIONS` = 0 raw `expressions/*`, `CONTROL_MODE_FACE_BOARD` = 1 `face_board/*`), `set_control(name, value)` (expressions 0 to 1), `get_control(name)`, `get_control_names()`, `reset_controls()`, `body_lod` / `face_lod` (-1 = by camera distance, else fixed), `body_lod_distances`, `face_lod_distances`, `get_current_body_lod()`, `get_current_face_lod()`. Face controls are also properties (`expressions/CTRL_expressions.*`, `face_board/*`) that animation tracks can key. Names of driver inputs such as `head.qx` are not in `get_control_names()`: the rig reads them from the skeleton. |
-| `MetaHumanDNA` (`Resource`) | The rig data without geometry. `data` (bytes from `strip_geometry()`), `is_valid()`, `get_joint_count()`, `get_joint_name(i)`, `get_lod_count()`, `get_gui_control_names()`, `get_raw_control_names()`, `get_animated_map_names()` (wrinkle map channels), static `strip_geometry(full_dna)`. RigLogic compiles on first use and every rig using the resource shares it. |
+| `MetaHumanDNA` (`Resource`) | The rig data without geometry. `data` (bytes from `strip_geometry()`), `is_valid()`, `get_joint_count()`, `get_joint_name(i)`, `get_lod_count()`, `get_gui_control_names()`, `get_raw_control_names()`, `get_animated_map_names()` (wrinkle and blood flow channels, in the order of `MetaHumanRig.get_animated_map_weights()`), static `strip_geometry(full_dna)`. RigLogic compiles on first use and every rig using the resource shares it. |
 | `MetaHumanHairSimulator` (`SkeletonModifier3D`) | Position-based guide simulation at a fixed 60 x `substeps` steps per second. `simulation`, `hair_meshes` (NodePaths of `MeshInstance3D`), `simulating` (false holds the rest shape and follows the head rigidly), `gravity` (0, -9.8, 0), `wind`, `damping` 0.1, `root_stiffness` 0.6, `tip_stiffness` 0.02, `substeps` 2, `iterations` 3, `simulation_distance` 3.5, `cull_off_screen` true, `teleport_distance` 0.3 and `teleport_angle` 60°, `teleport()`, `reset()` (groomed shape, free), `rebind_materials()`, `get_max_offset()`, `get_mean_offset()` in metres. Each hair mesh gets its own material copy, so several characters move independently. |
 | `MetaHumanHairSimulation` (`Resource`) | The guides: `point_count` 16, `rest_points` (guide `g`, point `p` at `g * point_count + p`; point 0 is the root), `root_bones` (four per guide), `root_weights`, `collider_bones`, `collider_offsets`, `collider_radii`, `get_guide_count()`. The importer builds it. |
 
@@ -197,7 +199,11 @@ reimport keeps its old `Skin`: copy it again.
 
 ## What does not work, and traps
 
-- **Not done:** wrinkle maps (the export has the textures but not the region masks), so the pore detail also covers the lips;
+- **Wrinkle maps** (creases and blood flow, face LOD 0) need Unreal's ten region masks, which no export carries. Run
+  `modules/metahuman/misc/export_wrinkle_masks.py` in your Unreal install (its head comment has the command) to
+  write them to `res://metahuman_wrinkle_masks`, then reimport. `MetaHumanRig.get_animated_map_weights()` reads the
+  weights.
+- **Not done:** the lips get pores (no lip mask exported), so the pore detail also covers the lips;
   clothing normal maps lose their z (the cloth shader reads blue, which Godot's normal map compression sets to 0, so clothing
   detail does not render as authored); no ARKit or Live Link input mapping (you drive the controls); HDF5 Alembic files.
 - **Hashed strand coverage needs TAA.** Solid is the default.

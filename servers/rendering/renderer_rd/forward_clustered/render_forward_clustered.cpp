@@ -1157,6 +1157,10 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 		scene_state.ubo.ss_effects_flags |= SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS;
 	}
 
+	if (p_opaque_render_buffers && scene_state.sss_pass_runs) {
+		scene_state.ubo.ss_effects_flags |= SCREEN_SPACE_EFFECTS_FLAGS_USE_SSS;
+	}
+
 	if (uniform_buffer_index >= scene_state.implementation_uniform_buffers.size()) {
 		uint32_t from = scene_state.implementation_uniform_buffers.size();
 		scene_state.implementation_uniform_buffers.resize(uniform_buffer_index + 1);
@@ -2885,6 +2889,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		WARN_PRINT_ONCE("Sub-surface scattering is not supported in viewports with a transparent background. Disabling SSS in transparent viewport.");
 		using_sss = false;
 	}
+	scene_state.sss_pass_runs = using_sss;
 
 	if ((using_sss || ce_needs_separate_specular) && !using_separate_specular) {
 		using_separate_specular = true;

@@ -117,6 +117,11 @@ hvec3 f0_Clear_Coat_To_Surface(hvec3 f0) {
 // GGX's own normalization lowers the peak as the lobe widens, so a near-mirror no longer shows a clipped point.
 half light_specular_alpha_widen = half(0.0);
 
+#ifdef SPECULAR_LOBES_USED
+// SPECULAR_LOBES: two GGX lobes instead of one, at ROUGHNESS times x and times y, z being how much of the second.
+hvec3 light_specular_lobes = hvec3(1.0, 1.0, 0.0);
+#endif
+
 // A light flickering on AC mains, seen by the row of a rolling shutter that exposes from p_time for p_exposure seconds:
 // 1 + depth * cos(2 pi * pulse * t + phase) averaged over the exposure, as RendererLightStorage::light_flicker_factor().
 float light_flicker_row(float p_pulse_frequency, float p_depth, float p_phase, float p_time, float p_exposure) {
@@ -311,8 +316,17 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 		half D = D_GGX_anisotropic(cNdotH, ax, ay, XdotH, YdotH);
 		half G = V_GGX_anisotropic(ax, ay, dot(T, V), dot(T, L), dot(B, V), dot(B, L), cNdotV, cNdotL);
 #else // LIGHT_ANISOTROPY_USED
+#ifdef SPECULAR_LOBES_USED
+		hvec2 lobe_roughness = clamp(roughness * light_specular_lobes.xy, hvec2(0.02), hvec2(1.0));
+		hvec2 lobe_alpha = min(lobe_roughness * lobe_roughness + hvec2(light_specular_alpha_widen), hvec2(1.0));
+		half D = mix(D_GGX(cNdotH, lobe_alpha.x, N, H), D_GGX(cNdotH, lobe_alpha.y, N, H), light_specular_lobes.z);
+		// One visibility term, at the mean roughness, is close enough for both.
+		half mean_roughness = mix(lobe_roughness.x, lobe_roughness.y, light_specular_lobes.z);
+		half G = V_GGX(cNdotL, cNdotV, mean_roughness * mean_roughness);
+#else
 		half D = D_GGX(cNdotH, alpha_ggx, N, H);
 		half G = V_GGX(cNdotL, cNdotV, alpha_ggx);
+#endif // SPECULAR_LOBES_USED
 #endif // LIGHT_ANISOTROPY_USED
 	   // F
 #if !defined(LIGHT_CLEARCOAT_USED)

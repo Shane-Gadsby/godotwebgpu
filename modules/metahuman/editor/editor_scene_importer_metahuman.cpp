@@ -41,7 +41,9 @@
 
 #include "core/config/project_settings.h"
 #include "core/io/config_file.h"
+#include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/image.h"
 #include "core/io/json.h"
 #include "core/io/resource_loader.h"
 #include "editor/file_system/editor_file_system.h"
@@ -49,6 +51,7 @@
 #include "scene/3d/skeleton_3d.h"
 #include "scene/resources/3d/importer_mesh.h"
 #include "scene/resources/3d/skin.h"
+#include "scene/resources/image_texture.h"
 #include "scene/resources/material.h"
 #include "scene/resources/surface_tool.h"
 
@@ -66,6 +69,8 @@ namespace {
 // Marks the texture import settings this importer chose, so it applies them once and never
 // overwrites what a user changed afterwards.
 const String TEXTURE_GENERATOR_KEY = "metahuman_importer";
+// Version of those settings. 2 added high quality compression for color maps.
+const int TEXTURE_GENERATOR_VERSION = 2;
 
 // Default LOD switch distances in meters, scaled by the `lods/distance_scale` option. The face
 // changes LOD sooner than the body: its LOD 0 alone is 840 joints and 24 k vertices.
@@ -130,6 +135,9 @@ struct Context {
 	Ref<Skin> skin;
 	Vector<Transform3D> global_rests;
 
+	Ref<Texture2D> wrinkle_masks;
+	bool wrinkle_masks_loaded = false;
+
 	// Head LOD 0, which groom roots bind to.
 	MetaHumanSkinSurface head_surface;
 	// The groom eyelashes replace the DNA's eyelash cards.
@@ -193,6 +201,8 @@ enum TextureKind {
 	TEXTURE_COLOR,
 	TEXTURE_DATA,
 	TEXTURE_NORMAL,
+	// Data the shader multiplies up (the wrinkle maps), where block noise shows as much as in color.
+	TEXTURE_DELTA,
 };
 
 Ref<Texture2D> _texture(Context &p_ctx, const String &p_relative_path, TextureKind p_kind) {
@@ -207,15 +217,17 @@ Ref<Texture2D> _texture(Context &p_ctx, const String &p_relative_path, TextureKi
 	}
 
 	if (p_ctx.option("metahuman/textures/configure_import", true) && EditorFileSystem::get_singleton()) {
-		bool configured = false;
+		int configured = 0; // Version of the settings the importer applied, 0 for none.
 		Ref<ConfigFile> config;
 		config.instantiate();
 		if (config->load(path + ".import") == OK && config->has_section_key("remap", "generator_parameters")) {
 			const Dictionary generator = config->get_value("remap", "generator_parameters");
-			configured = generator.has(TEXTURE_GENERATOR_KEY);
+			configured = generator.get(TEXTURE_GENERATOR_KEY, 0);
 		}
-		if (!configured) {
-			HashMap<StringName, Variant> settings;
+		// BC1 (and its like) leaves 4x4 pixel blocks of color noise in smooth skin.
+		const bool high_quality = (p_kind == TEXTURE_COLOR || p_kind == TEXTURE_DELTA) && bool(p_ctx.option("metahuman/textures/high_quality_color", true));
+		HashMap<StringName, Variant> settings;
+		if (configured == 0) {
 			settings[SNAME("compress/mode")] = 2; // VRAM Compressed.
 			settings[SNAME("mipmaps/generate")] = true;
 			settings[SNAME("process/size_limit")] = p_ctx.option("metahuman/textures/max_size", 2048);
@@ -224,8 +236,16 @@ Ref<Texture2D> _texture(Context &p_ctx, const String &p_relative_path, TextureKi
 				// Unreal's normal maps are in DirectX convention.
 				settings[SNAME("process/normal_map_invert_y")] = true;
 			}
+			if (high_quality) {
+				settings[SNAME("compress/high_quality")] = true;
+			}
+		} else if (configured < TEXTURE_GENERATOR_VERSION && high_quality) {
+			// Imported by an older version: add only what is new, the rest is kept.
+			settings[SNAME("compress/high_quality")] = true;
+		}
+		if (!settings.is_empty()) {
 			Dictionary generator;
-			generator[TEXTURE_GENERATOR_KEY] = 1;
+			generator[TEXTURE_GENERATOR_KEY] = TEXTURE_GENERATOR_VERSION;
 			EditorFileSystem::get_singleton()->update_file(path);
 			EditorFileSystem::get_singleton()->reimport_append(path, settings, String(), generator);
 		}
@@ -244,13 +264,22 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 		return *existing;
 	}
 	String code;
-	if (p_kind == "skin") {
+	if (p_kind == "skin" || p_kind == "skin_wrinkles") {
 		code = MetaHumanShaders::SKIN;
+		if (p_kind == "skin_wrinkles") {
+			const int fragment = code.find("void fragment()");
+			const int detail = code.find(MetaHumanShaders::SKIN_DETAIL_Z_LINE);
+			ERR_FAIL_COND_V_MSG(fragment < 0 || detail < 0, Ref<Shader>(), "MetaHuman: SKIN no longer has the places the wrinkle code goes.");
+			code = code.substr(0, fragment) + MetaHumanShaders::SKIN_WRINKLE_UNIFORMS + code.substr(fragment, detail - fragment) +
+					MetaHumanShaders::SKIN_WRINKLE_FRAGMENT + code.substr(detail);
+		}
 		if (!p_ctx.option("metahuman/materials/subsurface_scattering", true)) {
-			code = code.replace(MetaHumanShaders::SKIN_SSS_LINE, "");
+			code = code.replace(MetaHumanShaders::SKIN_SSS_LINES, "");
 		}
 	} else if (p_kind == "eye") {
 		code = MetaHumanShaders::EYE;
+	} else if (p_kind == "eye_occlusion") {
+		code = MetaHumanShaders::EYE_OCCLUSION;
 	} else if (p_kind == "wet") {
 		code = MetaHumanShaders::WET;
 	} else if (p_kind == "teeth") {
@@ -316,6 +345,108 @@ void _bind_texture(Context &p_ctx, const Ref<ShaderMaterial> &p_material, const 
 	}
 }
 
+// Unreal's ten wrinkle region masks, in the order of its T_head_wm_msk_Array (the slices SKIN_WRINKLE_FRAGMENT
+// reads). misc/export_wrinkle_masks.py writes them out of an Unreal install.
+const char *const WRINKLE_MASKS[] = {
+	"T_head_wm1_msk_01",
+	"T_head_wm1_msk_02",
+	"T_head_wm1_msk_03",
+	"T_head_wm1_msk_04a",
+	"T_head_wm2_msk_01",
+	"T_head_wm2_msk_02",
+	"T_head_wm2_msk_03a",
+	"T_head_wm3_msk_01",
+	"T_head_wm3_msk_02",
+	"T_head_wm13_msk_01",
+};
+// The masks are soft blobs: this is plenty, and the atlas is stored in the scene.
+constexpr int WRINKLE_MASK_SIZE = 512;
+
+Ref<Texture2D> _wrinkle_masks(Context &p_ctx) {
+	if (p_ctx.wrinkle_masks_loaded) {
+		return p_ctx.wrinkle_masks;
+	}
+	p_ctx.wrinkle_masks_loaded = true;
+
+	const String folder = p_ctx.option("metahuman/materials/wrinkle_masks", String());
+	if (folder.is_empty()) {
+		return Ref<Texture2D>();
+	}
+	Vector<Ref<Image>> slices;
+	for (const char *name : WRINKLE_MASKS) {
+		const String path = folder.path_join(String(name) + ".png");
+		if (!FileAccess::exists(path)) {
+			break;
+		}
+		// Read as a file: they need not be imported textures.
+		Ref<Image> image = memnew(Image);
+		if (image->load_png_from_buffer(FileAccess::get_file_as_bytes(path)) != OK) {
+			break;
+		}
+		image->convert(Image::FORMAT_RGBA8);
+		image->resize(WRINKLE_MASK_SIZE, WRINKLE_MASK_SIZE, Image::INTERPOLATE_BILINEAR);
+		slices.push_back(image);
+	}
+	if (slices.size() != (int)std::size(WRINKLE_MASKS)) {
+		if (slices.is_empty() && !DirAccess::dir_exists_absolute(folder)) {
+			print_line(vformat("MetaHuman: no wrinkle region masks in '%s', so the face gets no wrinkle or blood flow maps (see the MetaHuman guide).", folder));
+		} else {
+			WARN_PRINT(vformat("MetaHuman: '%s' lacks some of the ten wrinkle region masks (from %s.png); the face gets no wrinkle maps.", folder, WRINKLE_MASKS[slices.size()]));
+		}
+		return Ref<Texture2D>();
+	}
+	// Four tiles by three, as SKIN_WRINKLE_FRAGMENT reads them.
+	Ref<Image> atlas = Image::create_empty(WRINKLE_MASK_SIZE * 4, WRINKLE_MASK_SIZE * 3, false, Image::FORMAT_RGBA8);
+	for (int i = 0; i < slices.size(); i++) {
+		atlas->blit_rect(slices[i], Rect2i(0, 0, WRINKLE_MASK_SIZE, WRINKLE_MASK_SIZE), Point2i(i % 4, i / 4) * WRINKLE_MASK_SIZE);
+	}
+	atlas->generate_mipmaps();
+	p_ctx.wrinkle_masks = ImageTexture::create_from_image(atlas);
+	return p_ctx.wrinkle_masks;
+}
+
+// A copy of the face's skin material that also draws the wrinkle and blood flow maps, or null if the export
+// has none or the region masks are missing.
+Ref<ShaderMaterial> _wrinkle_material(Context &p_ctx, const Ref<Material> &p_material, const Dictionary &p_def) {
+	Ref<ShaderMaterial> source = p_material;
+	if (source.is_null()) {
+		return Ref<ShaderMaterial>();
+	}
+	static const char *ROLES[][2] = {
+		{ "normal_animated_wm1", "wrinkle_normal_1" },
+		{ "normal_animated_wm2", "wrinkle_normal_2" },
+		{ "normal_animated_wm3", "wrinkle_normal_3" },
+		{ "base_color_animated_cm1", "wrinkle_color_1" },
+		{ "base_color_animated_cm2", "wrinkle_color_2" },
+		{ "base_color_animated_cm3", "wrinkle_color_3" },
+	};
+	int found = 0;
+	const Array textures = p_def.get("textures", Array());
+	for (int i = 0; i < textures.size(); i++) {
+		const Dictionary texture = textures[i];
+		for (const auto &role : ROLES) {
+			if (String(texture.get("role", "")) == role[0]) {
+				found++;
+			}
+		}
+	}
+	if (found != (int)std::size(ROLES)) {
+		return Ref<ShaderMaterial>();
+	}
+	const Ref<Texture2D> masks = _wrinkle_masks(p_ctx);
+	if (masks.is_null()) {
+		return Ref<ShaderMaterial>();
+	}
+	Ref<ShaderMaterial> material = source->duplicate();
+	material->set_shader(_shader(p_ctx, "skin_wrinkles"));
+	for (const auto &role : ROLES) {
+		// Data, also the colour ones: they are deltas around grey.
+		_bind_texture(p_ctx, material, p_def, role[0], role[1], TEXTURE_DELTA);
+	}
+	material->set_shader_parameter("wrinkle_masks", masks);
+	return material;
+}
+
 // True for the slots Unreal hides (`M_Hide`): saliva and the ear cartilage.
 bool _is_hidden_material(const Dictionary &p_def) {
 	return String(p_def.get("display_name", "")) == "M_Hide";
@@ -345,12 +476,16 @@ Ref<Material> _material(Context &p_ctx, const String &p_id, const String &p_fall
 		_bind_texture(p_ctx, material, def, "iris_base_color", "iris_color_map", TEXTURE_COLOR);
 		_bind_texture(p_ctx, material, def, "sclera_normal", "sclera_normal_map", TEXTURE_NORMAL);
 		_bind_texture(p_ctx, material, def, "iris_normal", "iris_normal_map", TEXTURE_NORMAL);
-	} else if (type == "eye_shell" || type == "eye_edge") {
+		_bind_texture(p_ctx, material, def, "veins", "veins_map", TEXTURE_COLOR);
+	} else if (type == "eye_shell") {
+		material->set_shader(_shader(p_ctx, "eye_occlusion"));
+	} else if (type == "eye_edge") {
 		material->set_shader(_shader(p_ctx, "wet"));
 	} else if (type == "teeth") {
 		material->set_shader(_shader(p_ctx, "teeth"));
 		_bind_texture(p_ctx, material, def, "base_color", "base_color_map", TEXTURE_COLOR);
 		_bind_texture(p_ctx, material, def, "normal", "normal_map", TEXTURE_NORMAL);
+		_bind_texture(p_ctx, material, def, "teeth_mask_001", "mouth_mask_map", TEXTURE_DATA);
 		_bind_texture(p_ctx, material, def, "teeth_mask_002", "mouth_depth_map", TEXTURE_DATA);
 	} else if (type == "eyelashes") {
 		material->set_shader(_shader(p_ctx, "eyelashes"));
@@ -681,9 +816,17 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 				}
 			}
 			const String material_id = info.material_id.is_empty() ? dna_name : info.material_id;
-			const Ref<Material> material = _material(p_ctx, material_id, dna_name.trim_suffix("_mesh"));
+			Ref<Material> material = _material(p_ctx, material_id, dna_name.trim_suffix("_mesh"));
 			if (lod == 0 && (info.material_type == "head" || info.material_type == "body")) {
 				_fit_skin_detail(p_ctx, material, arrays, end);
+			}
+			bool wrinkles = false;
+			if (lod == 0 && info.material_type == "head" && p_ctx.material_defs.has(material_id)) {
+				const Ref<ShaderMaterial> wrinkled = _wrinkle_material(p_ctx, material, p_ctx.material_defs[material_id]);
+				if (wrinkled.is_valid()) {
+					material = wrinkled;
+					wrinkles = true;
+				}
 			}
 
 			Ref<ImporterMesh> mesh;
@@ -701,6 +844,10 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 			if (info.material_type == "eye_shell" || info.material_type == "eye_edge" || info.material_type == "eyelashes" || info.material_type == "teeth") {
 				// Small, inside or transparent: their shadows cost a draw each for nothing visible.
 				instance->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+			}
+			if (wrinkles) {
+				// Where MetaHumanRig writes the face's wrinkle weights.
+				instance->set_meta("metahuman_wrinkles", true);
 			}
 			p_ctx.skeleton->add_child(instance, true);
 			instance->set_owner(p_ctx.skeleton->get_owner());
@@ -1520,6 +1667,7 @@ void EditorSceneFormatImporterMetaHuman::get_import_options(const String &p_path
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/lods/distance_scale", PROPERTY_HINT_RANGE, "0.1,10,0.01"), 1.0));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/materials/subsurface_scattering"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/materials/skin_detail_size", PROPERTY_HINT_RANGE, "0.002,0.05,0.0005,suffix:m"), 0.012));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::STRING, "metahuman/materials/wrinkle_masks", PROPERTY_HINT_DIR), "res://metahuman_wrinkle_masks"));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp", PROPERTY_HINT_ENUM, "None,Shell,Strands"), SCALP_STRANDS));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/scalp_strand_fraction", PROPERTY_HINT_RANGE, "0.02,1,0.01"), 0.2));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp_strand_points", PROPERTY_HINT_RANGE, "4,64,1"), 10));
@@ -1535,6 +1683,7 @@ void EditorSceneFormatImporterMetaHuman::get_import_options(const String &p_path
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/shell_triangles", PROPERTY_HINT_RANGE, "500,100000,100"), 8000));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/textures/configure_import"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/textures/max_size", PROPERTY_HINT_ENUM, "No Limit:0,512:512,1024:1024,2048:2048,4096:4096,8192:8192"), 2048));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/textures/high_quality_color"), true));
 }
 
 Variant EditorSceneFormatImporterMetaHuman::get_option_visibility(const String &p_path, const String &p_scene_import_type, const String &p_option, const HashMap<StringName, Variant> &p_options) {

@@ -3578,6 +3578,7 @@
 		</member>
 		<member name="rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale" type="float" setter="" getter="" default="0.01">
 			Scales the depth over which the subsurface scattering effect is applied. A high value may allow light to scatter into a part of the mesh or another mesh that is close in screen space but far in depth. See also [member rendering/environment/subsurface_scattering/subsurface_scattering_scale].
+			Spatial shaders with [code]render_mode sss_world_radius;[/code] ignore this setting and the scale: their [code]SSS_STRENGTH[/code] is the scattering radius in meters.
 			[b]Note:[/b] This property is only read when the project starts. To set the subsurface scattering depth scale at runtime, call [method RenderingServer.sub_surface_scattering_set_scale] instead.
 		</member>
 		<member name="rendering/environment/subsurface_scattering/subsurface_scattering_quality" type="int" setter="" getter="" default="1">
@@ -3587,6 +3588,7 @@
 		</member>
 		<member name="rendering/environment/subsurface_scattering/subsurface_scattering_scale" type="float" setter="" getter="" default="0.05">
 			Scales the distance over which samples are taken for subsurface scattering effect. Changing this does not impact performance, but higher values will result in significant artifacts as the samples will become obviously spread out. A lower value results in a smaller spread of scattered light. See also [member rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale].
+			This share of the screen covers a different size on a surface at each distance. For a size in meters, such as a few millimeters for skin, use [code]render_mode sss_world_radius;[/code] in a spatial shader: [code]SSS_STRENGTH[/code] is then the radius in meters, up to [code]0.06[/code], and it does not scale [code]SSS_TRANSMITTANCE_COLOR[/code]. Forward+ only.
 			[b]Note:[/b] This property is only read when the project starts. To set the subsurface scattering scale at runtime, call [method RenderingServer.sub_surface_scattering_set_scale] instead.
 		</member>
 		<member name="rendering/environment/volumetric_clouds/quality" type="int" setter="" getter="" default="2">
@@ -3611,6 +3613,10 @@
 			If [code]true[/code], the Compatibility renderer draws a [Window]'s viewport straight into the window, without a texture of its own and the full-screen copy at the end of the frame, for as long as nothing needs that texture. It only helps 2D: it is not done for a viewport which draws 3D or has [constant Environment.BG_CANVAS], nor with [member Viewport.transparent_bg], [member Viewport.use_hdr_2d], 2D MSAA, a clear mode other than [constant SubViewport.CLEAR_MODE_ALWAYS], a stretched or offset picture (such as [member display/window/stretch/mode] [code]viewport[/code], or black bars), another viewport drawn into the same window, in the editor, while recording a movie, or while [signal RenderingServer.frame_post_draw] has connections (which includes [code]await[/code]).
 			Something that reads the screen ends it for that viewport from then on, without changing the picture: a shader with [code]hint_screen_texture[/code], a [BackBufferCopy], a [CanvasGroup] or 2D global illumination.
 			[b]Note:[/b] Reading the viewport's own texture ([method Viewport.get_texture]) also ends it, but the first read or draw of that texture can be black, as the picture was never kept. To take a screenshot, [code]await RenderingServer.frame_post_draw[/code] first.
+		</member>
+		<member name="rendering/gl_compatibility/direct_to_screen.web" type="bool" setter="" getter="" default="true">
+			Override for [member rendering/gl_compatibility/direct_to_screen] in web exports, where WebGL 2 gains most from skipping the full-screen copy and the screen-sized texture. Enabled by default.
+			[b]Note:[/b] To read a viewport's own texture for the first time (a screenshot, for example), [code]await RenderingServer.frame_post_draw[/code] first, or the first read can be black.
 		</member>
 		<member name="rendering/gl_compatibility/driver" type="String" setter="" getter="" default="&quot;opengl3&quot;">
 			Sets the driver to be used by the renderer when using the Compatibility renderer. Editing this property has no effect in the default configuration, as first-party platforms each have platform-specific overrides. Use those overrides to configure the driver for each platform.

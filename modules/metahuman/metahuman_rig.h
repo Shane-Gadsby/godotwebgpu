@@ -85,6 +85,14 @@ private:
 	Rig face;
 	ControlMode control_mode = CONTROL_MODE_EXPRESSIONS;
 
+	// The wrinkle and blood flow weights of the face (a region has one weight for both), packed as the skin shader reads them (see
+	// `wrinkle_slot()`), and the meshes that show them.
+	static constexpr int WRINKLE_SLOTS = 11;
+	LocalVector<ObjectID> wrinkle_meshes;
+	// Per animated map of the face DNA: slot * 4 + channel, -1 for one that is not read.
+	LocalVector<int> wrinkle_targets;
+	Vector4 wrinkle_values[WRINKLE_SLOTS];
+
 	// Face control values, by raw control index (expressions) and GUI control index (face board).
 	LocalVector<float> expression_values;
 	LocalVector<float> face_board_values;
@@ -104,6 +112,8 @@ private:
 	int _pick_lod(const Rig &p_rig) const;
 	void _evaluate_rig(Rig &r_rig, Skeleton3D *p_skeleton, bool p_face);
 	void _controls_changed();
+	void _bind_wrinkles(Skeleton3D *p_skeleton);
+	void _update_wrinkles(bool p_force);
 
 protected:
 	static void _bind_methods();
@@ -136,6 +146,7 @@ public:
 	PackedFloat32Array get_face_lod_distances() const;
 
 	PackedStringArray get_control_names() const;
+	PackedFloat32Array get_animated_map_weights() const;
 	void set_control(const StringName &p_name, float p_value);
 	float get_control(const StringName &p_name) const;
 	void reset_controls();

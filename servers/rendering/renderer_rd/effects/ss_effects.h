@@ -651,7 +651,8 @@ private:
 		float scale;
 
 		float depth_scale;
-		uint32_t pad[3];
+		float aspect;
+		uint32_t pad[2];
 	};
 
 	struct SubSurfaceScattering {
