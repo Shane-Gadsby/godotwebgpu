@@ -66,6 +66,8 @@ namespace {
 // Marks the texture import settings this importer chose, so it applies them once and never
 // overwrites what a user changed afterwards.
 const String TEXTURE_GENERATOR_KEY = "metahuman_importer";
+// Version of those settings. 2 added high quality compression for color maps.
+const int TEXTURE_GENERATOR_VERSION = 2;
 
 // Default LOD switch distances in meters, scaled by the `lods/distance_scale` option. The face
 // changes LOD sooner than the body: its LOD 0 alone is 840 joints and 24 k vertices.
@@ -207,15 +209,17 @@ Ref<Texture2D> _texture(Context &p_ctx, const String &p_relative_path, TextureKi
 	}
 
 	if (p_ctx.option("metahuman/textures/configure_import", true) && EditorFileSystem::get_singleton()) {
-		bool configured = false;
+		int configured = 0; // Version of the settings the importer applied, 0 for none.
 		Ref<ConfigFile> config;
 		config.instantiate();
 		if (config->load(path + ".import") == OK && config->has_section_key("remap", "generator_parameters")) {
 			const Dictionary generator = config->get_value("remap", "generator_parameters");
-			configured = generator.has(TEXTURE_GENERATOR_KEY);
+			configured = generator.get(TEXTURE_GENERATOR_KEY, 0);
 		}
-		if (!configured) {
-			HashMap<StringName, Variant> settings;
+		// BC1 (and its like) leaves 4x4 pixel blocks of color noise in smooth skin.
+		const bool high_quality = p_kind == TEXTURE_COLOR && bool(p_ctx.option("metahuman/textures/high_quality_color", true));
+		HashMap<StringName, Variant> settings;
+		if (configured == 0) {
 			settings[SNAME("compress/mode")] = 2; // VRAM Compressed.
 			settings[SNAME("mipmaps/generate")] = true;
 			settings[SNAME("process/size_limit")] = p_ctx.option("metahuman/textures/max_size", 2048);
@@ -224,8 +228,16 @@ Ref<Texture2D> _texture(Context &p_ctx, const String &p_relative_path, TextureKi
 				// Unreal's normal maps are in DirectX convention.
 				settings[SNAME("process/normal_map_invert_y")] = true;
 			}
+			if (high_quality) {
+				settings[SNAME("compress/high_quality")] = true;
+			}
+		} else if (configured < TEXTURE_GENERATOR_VERSION && high_quality) {
+			// Imported by an older version: add only what is new, the rest is kept.
+			settings[SNAME("compress/high_quality")] = true;
+		}
+		if (!settings.is_empty()) {
 			Dictionary generator;
-			generator[TEXTURE_GENERATOR_KEY] = 1;
+			generator[TEXTURE_GENERATOR_KEY] = TEXTURE_GENERATOR_VERSION;
 			EditorFileSystem::get_singleton()->update_file(path);
 			EditorFileSystem::get_singleton()->reimport_append(path, settings, String(), generator);
 		}
@@ -1415,6 +1427,7 @@ void EditorSceneFormatImporterMetaHuman::get_import_options(const String &p_path
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/shell_triangles", PROPERTY_HINT_RANGE, "500,100000,100"), 8000));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/textures/configure_import"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/textures/max_size", PROPERTY_HINT_ENUM, "No Limit:0,512:512,1024:1024,2048:2048,4096:4096,8192:8192"), 2048));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/textures/high_quality_color"), true));
 }
 
 Variant EditorSceneFormatImporterMetaHuman::get_option_visibility(const String &p_path, const String &p_scene_import_type, const String &p_option, const HashMap<StringName, Variant> &p_options) {
