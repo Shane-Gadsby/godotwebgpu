@@ -20,6 +20,7 @@ USE_LINEAR_COLORS = false
 USE_GI = false
 USE_GI_CAPTURE = false
 USE_PARTICLE_TRAILS = false
+USE_MULTI_TEXTURE = false
 
 #[vertex]
 
@@ -459,6 +460,33 @@ uniform sampler2D specular_texture; //texunit:-7
 uniform sampler2D emission_texture; //texunit:-9
 
 uniform sampler2D color_texture; //texunit:0
+#ifdef USE_MULTI_TEXTURE
+// Rects of the default material in one batch with up to 8 textures (board task 916), `color_texture` being slot 0; an
+// instance says its own in the place of the instance uniform offset, which only a material's program reads.
+uniform sampler2D color_texture_1; //texunit:1
+uniform sampler2D color_texture_2; //texunit:2
+uniform sampler2D color_texture_3; //texunit:3
+uniform sampler2D color_texture_4; //texunit:4
+uniform sampler2D color_texture_5; //texunit:5
+uniform sampler2D color_texture_6; //texunit:6
+uniform sampler2D color_texture_7; //texunit:7
+
+// Level 0 by name, so that no sample needs derivatives inside a branch: a batch shares textures only under a filter
+// without mipmaps, where every level of detail reads the same.
+vec4 sample_batch_texture(vec2 p_uv) {
+	uint slot = read_draw_data_instance_offset;
+	if (slot < 4u) {
+		if (slot < 2u) {
+			return slot == 0u ? textureLod(color_texture, p_uv, 0.0) : textureLod(color_texture_1, p_uv, 0.0);
+		}
+		return slot == 2u ? textureLod(color_texture_2, p_uv, 0.0) : textureLod(color_texture_3, p_uv, 0.0);
+	}
+	if (slot < 6u) {
+		return slot == 4u ? textureLod(color_texture_4, p_uv, 0.0) : textureLod(color_texture_5, p_uv, 0.0);
+	}
+	return slot == 6u ? textureLod(color_texture_6, p_uv, 0.0) : textureLod(color_texture_7, p_uv, 0.0);
+}
+#endif // USE_MULTI_TEXTURE
 #ifdef USE_TILED_LIGHTS
 // Tiled lights (board task 918): the screen tile light lists the RenderingDevice renderers read from a buffer
 // (CanvasLighting2D::build_tile_lists()), four of its words to a texel, 256 texels to a row.
@@ -861,7 +889,11 @@ void main() {
 #else
 	{
 #endif
+#ifdef USE_MULTI_TEXTURE
+		color *= source_color_decode(sample_batch_texture(uv), COLOR_TEXTURE_IS_SRGB);
+#else
 		color *= source_color_decode(texture(color_texture, uv), COLOR_TEXTURE_IS_SRGB);
+#endif
 	}
 
 	uint light_count = read_draw_data_flags & uint(0xF); // Max 16 lights.
