@@ -1,5 +1,6 @@
 extends Node
 ## Page query (or `-- mode=... shot=<png>` natively): steady|disable|lowproc|offscreen|direct2d|direct3d|normal2d|normal3d
+## The auto* and normal* pairs are for rendering/gl_compatibility/direct_to_screen (task 856): autoX is normalX with it on.
 ## (see ../run.mjs and ../native.sh). After FRAMES frames the page's
 ## window.presentState is "ready"; from then on "disable" and "offscreen" draw nothing into the canvas.
 
@@ -9,6 +10,8 @@ var mode := "steady"
 var frame := 0
 var spinner: Polygon2D
 var shot := ""
+## The mode without its "auto" or "normal".
+var mode_key := ""
 ## Where the 2D scene goes: this node, or in the "rect" modes a SubViewport attached to part of the window.
 var scene: Node = self
 
@@ -28,6 +31,12 @@ func _ready() -> void:
 			elif a.begins_with("shot="):
 				shot = a.trim_prefix("shot=")
 	var direct := mode.begins_with("direct")
+	if mode.begins_with("auto"):
+		ProjectSettings.set_setting("rendering/gl_compatibility/direct_to_screen", true)
+		mode_key = mode.trim_prefix("auto")
+	elif mode.begins_with("normal"):
+		mode_key = mode.trim_prefix("normal")
+	var auto := not mode_key.is_empty() and mode.begins_with("auto")
 	var vp: Viewport = get_viewport()
 	if mode.ends_with("rect"):
 		var sv := SubViewport.new()
@@ -39,10 +48,17 @@ func _ready() -> void:
 		vp = sv
 		scene = sv
 		RenderingServer.viewport_attach_to_screen(vp.get_viewport_rid(), RECT)
-	if direct or mode.begins_with("normal"):
+	match mode_key:
+		"transparent":
+			vp.transparent_bg = true
+		"hdr":
+			vp.use_hdr_2d = true
+	if direct or auto and mode_key != "steady" or mode.begins_with("normal") and mode_key != "steady":
 		# "direct2d" and "normal2d" (and 3d) draw the same scene, so the direct-to-screen picture must match the ordinary one.
-		if mode.ends_with("3d"):
-			_build_3d()
+		if mode_key == "3d" or (direct and mode.ends_with("3d")):
+			# For auto3d the camera comes later, so that 3D has to take the viewport back.
+			if not auto:
+				_build_3d()
 		else:
 			_rect(Rect2(40, 40, 240, 280), Color(1, 0, 0))
 			_rect(Rect2(360, 40, 240, 280), Color(0, 1, 0))
@@ -54,12 +70,12 @@ func _ready() -> void:
 		if scene == self:
 			RenderingServer.viewport_attach_to_screen(rid, Rect2(Vector2(), Vector2(get_window().size)))
 		RenderingServer.viewport_set_render_direct_to_screen(rid, true)
-	elif not mode.begins_with("normal"):
+	elif mode_key.is_empty() or mode_key == "steady":
 		_rect(Rect2(40, 40, 240, 280), Color(1, 0, 0))
 		_rect(Rect2(360, 40, 240, 280), Color(0, 1, 0))
 		# Top left only, so an upside-down picture does not pass.
 		_rect(Rect2(0, 0, 30, 30), Color(0, 0, 1))
-	if mode == "steady":
+	if mode == "steady" or mode_key == "steady":
 		spinner = Polygon2D.new()
 		spinner.polygon = PackedVector2Array([Vector2(-20, -20), Vector2(20, -20), Vector2(0, 30)])
 		spinner.position = Vector2(320, 180)
@@ -76,6 +92,34 @@ func _ready() -> void:
 		p.amount = 64
 		p.position = Vector2(64, 64)
 		sv.add_child(p)
+
+
+## The items which read the screen back, in a layer of their own, so that the first layer is already in the window when
+## they are reached.
+func _build_readers(group: bool) -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	if group:
+		var copy := BackBufferCopy.new()
+		copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+		layer.add_child(copy)
+		var cg := CanvasGroup.new()
+		cg.self_modulate = Color(1, 1, 1, 0.5)
+		layer.add_child(cg)
+		var cr := ColorRect.new()
+		cr.position = Vector2(100, 100)
+		cr.size = Vector2(200, 100)
+		cr.color = Color(1, 1, 0)
+		cg.add_child(cr)
+	var sc := ColorRect.new()
+	sc.position = Vector2(300, 220)
+	sc.size = Vector2(200, 100)
+	var sh := Shader.new()
+	sh.code = "shader_type canvas_item;\nuniform sampler2D screen : hint_screen_texture, filter_nearest;\nvoid fragment() {\n\tCOLOR = texture(screen, SCREEN_UV - vec2(0.3125, 0.25));\n}"
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	sc.material = mat
+	layer.add_child(sc)
 
 
 func _rect(r: Rect2, c: Color) -> void:
@@ -145,6 +189,13 @@ func _process(delta: float) -> void:
 	if spinner:
 		spinner.rotation += delta * 3.0
 	if frame == FRAMES:
+		if mode_key == "3d":
+			_build_3d()
+		if mode_key == "read":
+			# The screenshot without waiting for the frame: ends direct drawing, and this first one may be black.
+			get_viewport().get_texture().get_image()
+		if mode_key == "resize":
+			get_window().size = Vector2i(800, 450)
 		if mode == "disable" or mode == "offscreen":
 			RenderingServer.viewport_set_update_mode(get_viewport().get_viewport_rid(), RenderingServer.VIEWPORT_UPDATE_DISABLED)
 		if mode == "lowproc":
@@ -152,8 +203,12 @@ func _process(delta: float) -> void:
 	# The window grows under an attached viewport, which must stay where it was put, counted from the top.
 	if frame == FRAMES and mode == "normalresizerect":
 		DisplayServer.window_set_size(DisplayServer.window_get_size() + Vector2i(0, 60))
+	# One frame before the shot, so the picture is of the very frame which first meets them.
+	if frame == FRAMES * 2 - 1 and (mode_key == "screen" or mode_key == "group"):
+		_build_readers(mode_key == "group")
 	if frame == FRAMES * 2:
 		if OS.has_feature("web"):
+			print("texture_memory=%d" % Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED))
 			JavaScriptBridge.eval("window.presentState = 'ready'")
 		elif not shot.is_empty():
 			_save_shot()
@@ -161,6 +216,16 @@ func _process(delta: float) -> void:
 
 ## Natively (native.sh): the window as the X server has it, which is only what was presented.
 func _save_shot() -> void:
-	var img := DisplayServer.screen_get_image(DisplayServer.window_get_current_screen())
-	img.get_region(Rect2i(DisplayServer.window_get_position(), DisplayServer.window_get_size())).save_png(shot)
+	# What the render targets and textures take, which the window's own picture does not.
+	print("texture_memory=%d" % Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED))
+	var img: Image
+	if mode_key == "await":
+		await RenderingServer.frame_post_draw
+		img = get_viewport().get_texture().get_image()
+	elif mode_key == "read":
+		img = get_viewport().get_texture().get_image()
+	else:
+		img = DisplayServer.screen_get_image(DisplayServer.window_get_current_screen())
+		img = img.get_region(Rect2i(DisplayServer.window_get_position(), DisplayServer.window_get_size()))
+	img.save_png(shot)
 	get_tree().quit()

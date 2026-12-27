@@ -1772,6 +1772,10 @@ Ref<Image> TextureStorage::_texture_2d_image_from_rgba8(const Vector<uint8_t> &p
 Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	Texture *texture = texture_owner.get_or_null(p_texture);
 	ERR_FAIL_NULL_V(texture, Ref<Image>());
+	if (unlikely(texture->screen_only)) {
+		// The window still holds the frame if it has not been presented yet (read in frame_post_draw on the web).
+		const_cast<TextureStorage *>(this)->_render_target_leave_screen(texture->render_target, true);
+	}
 
 #ifdef TOOLS_ENABLED
 	if (texture->image_cache_2d.is_valid() && !texture->is_render_target) {
@@ -4003,6 +4007,7 @@ RID TextureStorage::render_target_create() {
 
 void TextureStorage::render_target_free(RID p_rid) {
 	RenderTarget *rt = render_target_owner.get_or_null(p_rid);
+	_render_target_leave_screen(rt, false);
 	_clear_render_target(rt);
 
 	Texture *t = get_texture(rt->texture);
@@ -4061,6 +4066,7 @@ Point2i TextureStorage::render_target_get_position(RID p_render_target) const {
 void TextureStorage::render_target_set_size(RID p_render_target, int p_width, int p_height, uint32_t p_view_count) {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL(rt);
+	_render_target_leave_screen(rt, false);
 
 	if (p_width == rt->size.x && p_height == rt->size.y && p_view_count == rt->view_count) {
 		return;
@@ -4088,6 +4094,7 @@ Size2i TextureStorage::render_target_get_size(RID p_render_target) const {
 void TextureStorage::render_target_set_override(RID p_render_target, RID p_color_texture, RID p_depth_texture, RID p_velocity_texture, RID p_velocity_depth_texture) {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL(rt);
+	_render_target_leave_screen(rt, false);
 	ERR_FAIL_COND(rt->direct_to_screen);
 
 	// Remember what our current color output is.
@@ -4278,6 +4285,8 @@ void TextureStorage::render_target_set_direct_to_screen(RID p_render_target, boo
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL(rt);
 
+	// The project's own setting takes over from the automatic one.
+	_render_target_leave_screen(rt, false);
 	if (p_direct_to_screen == rt->direct_to_screen) {
 		return;
 	}
@@ -4292,6 +4301,66 @@ void TextureStorage::render_target_set_direct_to_screen(RID p_render_target, boo
 		rt->overridden.velocity_depth = RID();
 	}
 	_update_render_target_color(rt);
+}
+
+bool TextureStorage::render_target_set_screen_if_possible(RID p_render_target, bool p_possible) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL_V(rt, false);
+
+	if (rt->direct_to_screen && !rt->screen_auto) {
+		return true; // The project asked for it.
+	}
+	// HDR 2D has to be encoded on the way to the window, a transparent window keeps what is under it, and a screen which is
+	// flipped itself (ANGLE on Windows) could not be copied from.
+	const bool possible = p_possible && !rt->screen_copy_wanted && !rt->hdr && !rt->is_transparent && rt->msaa == RSE::VIEWPORT_MSAA_DISABLED &&
+			rt->view_count == 1 && rt->overridden.color.is_null() && rt->size.x > 0 && rt->size.y > 0 && !RasterizerGLES3::is_screen_flipped_y();
+	if (!possible) {
+		_render_target_leave_screen(rt, false);
+	} else if (!rt->screen_auto) {
+		render_target_set_direct_to_screen(p_render_target, true);
+		rt->screen_auto = true;
+
+		Texture *texture = texture_owner.get_or_null(rt->texture);
+		ERR_FAIL_NULL_V(texture, true);
+		texture->render_target = rt;
+		texture->screen_only = true;
+		// Its size stays that of the target.
+		texture->width = texture->alloc_width = rt->size.x;
+		texture->height = texture->alloc_height = rt->size.y;
+	}
+	return rt->screen_auto;
+}
+
+void TextureStorage::render_target_leave_screen(RID p_render_target, bool p_keep_picture) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL(rt);
+	if (rt->screen_auto) {
+		rt->screen_copy_wanted = true;
+		_render_target_leave_screen(rt, p_keep_picture);
+	}
+}
+
+void TextureStorage::_render_target_leave_screen(RenderTarget *rt, bool p_keep_picture) {
+	if (!rt->screen_auto) {
+		return;
+	}
+	Texture *texture = texture_owner.get_or_null(rt->texture);
+	ERR_FAIL_NULL(texture);
+	texture->screen_only = false;
+	rt->screen_auto = false;
+	rt->direct_to_screen = false;
+	rt->fbo = 0; // It was the window's.
+	_update_render_target_color(rt);
+
+	if (p_keep_picture && rt->fbo != 0) {
+		// The window is the right way up and a render target is not, so the rows are turned over.
+		const Point2i from(rt->position.x, rt->get_screen_gl_y(rt->position.y, rt->size.y) + RasterizerGLES3::get_screen_y_offset());
+		glDisable(GL_SCISSOR_TEST);
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, system_fbo);
+		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rt->fbo);
+		glBlitFramebuffer(from.x, from.y, from.x + rt->size.x, from.y + rt->size.y, 0, rt->size.y, rt->size.x, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+	}
 }
 
 bool TextureStorage::render_target_get_direct_to_screen(RID p_render_target) const {
@@ -4318,6 +4387,7 @@ void TextureStorage::render_target_clear_used(RID p_render_target) {
 void TextureStorage::render_target_set_msaa(RID p_render_target, RSE::ViewportMSAA p_msaa) {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL(rt);
+	_render_target_leave_screen(rt, false);
 	ERR_FAIL_COND(rt->direct_to_screen);
 	if (p_msaa == rt->msaa) {
 		return;
@@ -4338,6 +4408,7 @@ RSE::ViewportMSAA TextureStorage::render_target_get_msaa(RID p_render_target) co
 void TextureStorage::render_target_set_use_hdr(RID p_render_target, bool p_use_hdr_2d) {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL(rt);
+	_render_target_leave_screen(rt, false);
 	ERR_FAIL_COND(rt->direct_to_screen);
 	if (p_use_hdr_2d == rt->hdr) {
 		return;

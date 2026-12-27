@@ -778,6 +778,11 @@ webgpu_tests/web_present/run.sh <webgl template zip> <work dir> [editor]
 # Also where a viewport attached to part of the window lands, from the top left, also after the window grows (task 977).
 webgpu_tests/web_present/native.sh <work dir> [editor]
 
+# rendering/gl_compatibility/direct_to_screen natively (task 856): the main viewport drawn straight into the window takes no texture,
+# and looks the same when a screen texture, CanvasGroup, 3D, HDR 2D, transparency, a resize or a screenshot takes it back (~2 min).
+# web_present/run.sh has the same on WebGL 2, with the GL call counts.
+webgpu_tests/web_present/auto.sh <work dir> [editor]
+
 # A lost WebGL context in the WebGL 2 export (task 835): no alert, the game keeps running and can save, the page reloads once on
 # restore and draws the same 2D and 3D picture, a second loss offers a button, a cancelled event keeps the page; real-GPU Chrome,
 # hidden display (~1 min).

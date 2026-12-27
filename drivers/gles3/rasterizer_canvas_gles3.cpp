@@ -106,6 +106,32 @@ void RasterizerCanvasGLES3::_update_transform_to_mat4(const Transform3D &p_trans
 	p_mat4[15] = 1;
 }
 
+bool RasterizerCanvasGLES3::_canvas_needs_target_texture(RID p_to_render_target, const Item *p_item_list) const {
+	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
+	const GLES3::RenderTarget *rt = texture_storage->get_render_target(p_to_render_target);
+	if (!rt || !rt->screen_auto) {
+		return false;
+	}
+	// 2D global illumination puts its own passes between the clear and the items.
+	if (GLOBAL_GET_CACHED(bool, "rendering/2d/gi/enabled") || get_lighting_environment().gi_enabled) {
+		return true;
+	}
+	GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
+	for (const Item *ci = p_item_list; ci; ci = ci->next) {
+		if (ci->copy_back_buffer || ci->canvas_group || ci->canvas_group_owner) {
+			return true;
+		}
+		const RID material = ci->material_owner == nullptr ? ci->material : ci->material_owner->material;
+		if (material.is_valid()) {
+			const GLES3::CanvasMaterialData *md = static_cast<GLES3::CanvasMaterialData *>(material_storage->material_get_data(material, RSE::SHADER_CANVAS_ITEM));
+			if (md && md->shader_data->valid && md->shader_data->uses_screen_texture) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_item_list, const Color &p_modulate, Light *p_light_list, Light *p_directional_light_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel, bool &r_sdf_used, RenderingServerTypes::RenderInfo *r_render_info) {
 	GLSamplers::Scope samplers; // Release any this pass bound.
 	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
@@ -113,6 +139,11 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 	GLES3::MeshStorage *mesh_storage = GLES3::MeshStorage::get_singleton();
 
 	Transform2D canvas_transform_inverse = p_canvas_transform.affine_inverse();
+
+	// A viewport drawn straight into the window by itself has no texture: before an item which needs one, it gets one back.
+	if (!state.gi_capture_pass && _canvas_needs_target_texture(p_to_render_target, p_item_list)) {
+		texture_storage->render_target_leave_screen(p_to_render_target, true);
+	}
 
 	// 2D global illumination (board task 919): draws the items with a gi_mode into the GI target and traces it, before anything
 	// of this canvas is drawn. Nothing happens, and nothing is read but one setting, when no viewport asks for it.
