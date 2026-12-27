@@ -211,6 +211,8 @@ reimport keeps its old `Skin`: copy it again.
   weights.
 - **Not done:** the lips get pores (no lip mask exported), so the pore detail also covers the lips; no ARKit or Live Link input mapping (you drive the controls); HDF5 Alembic files.
 - **Hashed strand coverage needs TAA.** Solid is the default.
+- **Groom lashes receive shadows** (`hair_strands_lash`), so a light behind the head does not reach them. Brows and fuzz do
+  not: they lie within a fraction of a millimetre of the skin.
 - **Hair shaders** branch on `IN_SHADOW_PASS` and `abs(PROJECTION_MATRIX[1][1])` (the projection may flip Y), and clamp
   `v_coverage` before `pow()`: lash tips have width 0 and interpolate to -1e-9, which was NaN on NVIDIA and, spread by the
   bokeh DOF, a black hexagon over the face. If you change the strand line (`HAIR_STRANDS_ALPHA_LINE`), change the constant with it.

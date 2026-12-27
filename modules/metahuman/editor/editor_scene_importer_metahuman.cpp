@@ -297,6 +297,11 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 		code = MetaHumanShaders::CLOTH;
 	} else if (p_kind == "hair_strands") {
 		code = MetaHumanShaders::HAIR_STRANDS;
+	} else if (p_kind == "hair_strands_lash") {
+		// Lashes receive shadows: a sun behind the head otherwise lights them through it, as white
+		// sparks along the lid. Brows and fuzz stay unshadowed, lying too close to the skin.
+		code = String(MetaHumanShaders::HAIR_STRANDS)
+					   .replace("specular_schlick_ggx, shadows_disabled;", "specular_schlick_ggx;");
 	} else if (p_kind == "hair_shell") {
 		code = MetaHumanShaders::HAIR_SHELL;
 	} else if (p_kind == "hair_strands_opaque") {
@@ -996,7 +1001,8 @@ Ref<Material> _hair_material(Context &p_ctx, const GroomSource &p_source, bool p
 	Ref<ShaderMaterial> material;
 	material.instantiate();
 	material->set_name(String(p_source.material.get("display_name", p_source.path.get_file().get_basename())) + (p_shell ? "_Shell" : "_Strands"));
-	material->set_shader(_shader(p_ctx, p_shell ? "hair_shell" : "hair_strands"));
+	material->set_shader(_shader(p_ctx, p_shell ? "hair_shell" : p_source.kind == GROOM_EYELASHES ? "hair_strands_lash"
+																								  : "hair_strands"));
 	// Unreal's hair roughness drives a Marschner model; under Godot's GGX the same number gives a
 	// harsh, plastic highlight. Keep it from going below 0.5.
 	material->set_shader_parameter("roughness", MAX((float)hair_color.get("roughness", 0.4), p_shell ? 0.7f : 0.5f));

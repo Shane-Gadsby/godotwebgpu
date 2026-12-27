@@ -269,6 +269,15 @@ func _initialize() -> void:
 	var shell := shader_material(skel, "eyeshell_lod0")
 	check(shell != null and shell.shader.resource_path.ends_with("/eye_occlusion.gdshader"), "the eye shell is the lid shadow")
 
+	# Lashes are shadowed by the head, or a sun behind it lights them as white sparks on the lids.
+	var lashes := 0
+	for mesh: MeshInstance3D in skel.find_children("*eyelashes*", "MeshInstance3D", false, false):
+		var mat := mesh.get_active_material(0) as ShaderMaterial
+		if mat and mat.shader.code.contains("uniform float shadow_width_scale"):
+			lashes += 1
+			check(not render_modes(mat).has("shadows_disabled"), "%s receives shadows" % mesh.name)
+	check(lashes > 0, "found the groom lashes")
+
 	# Teeth, gums and tongue are told apart by the first mouth mask.
 	check(shader_param(skel, "teeth_lod0", "mouth_mask_map") != null, "the mouth has its mask of teeth and tongue")
 
