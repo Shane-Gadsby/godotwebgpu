@@ -5,7 +5,8 @@
 #VERSION_DEFINES
 
 // Shades the strands the raster runs found, up to four samples a pixel (one a depth slice, front to back),
-// and lays them over the scene color with alpha = 1 - exp(-coverage).
+// into the hair's color (premultiplied, alpha = 1 - exp(-coverage)) and its surface (motion vector and depth),
+// which the renderer composites over the scene.
 //
 // The hair model is written from the published papers:
 //   Marschner et al., "Light Scattering from Human Hair Fibers", SIGGRAPH 2003: the factored R, TT and TRT
@@ -63,8 +64,9 @@ layout(set = 0, binding = 5, std430) restrict readonly buffer Lights {
 	Light data[];
 }
 lights;
-layout(set = 0, binding = 6, rgba16f) uniform restrict image2D color_image;
+layout(set = 0, binding = 6, rgba16f) uniform restrict writeonly image2D color_image;
 layout(set = 0, binding = 7) uniform sampler3D density_atlas;
+layout(set = 0, binding = 8, rgba32f) uniform restrict writeonly image2D surface_image;
 
 layout(push_constant, std430) uniform Params {
 	mat4 world_from_clip;
@@ -73,6 +75,7 @@ layout(push_constant, std430) uniform Params {
 	ivec2 size;
 	uint instance_count;
 	uint light_count;
+	vec2 depth_ab; // Scene depth d to 1 / w: (d + a) / b.
 }
 params;
 
@@ -187,6 +190,7 @@ void main() {
 	uint pixel = uint(pix.y * params.size.x + pix.x);
 	// The front run walks half the strands: a pixel may hold others only, all in the first slice.
 	if (front.data[pixel] == 0u && layers.data[pixel * uint(SLICES * 2)] == 0u) {
+		imageStore(color_image, pix, vec4(0.0));
 		return;
 	}
 	vec2 ndc = vec2((float(pix.x) + 0.5) / float(params.size.x) * 2.0 - 1.0, 1.0 - (float(pix.y) + 0.5) / float(params.size.y) * 2.0);
@@ -197,6 +201,10 @@ void main() {
 
 	vec3 sum = vec3(0.0);
 	float transmittance = 1.0;
+	// Where the frontmost hair was last frame, and its nearness.
+	vec2 motion = vec2(0.0);
+	float nearness = uintBitsToFloat(front.data[pixel]);
+	bool surface_found = false;
 	for (int k = 0; k < SLICES; k++) {
 		uint base = (pixel * uint(SLICES) + uint(k)) * 2u;
 		float coverage = float(layers.data[base]) / 4096.0;
@@ -231,6 +239,15 @@ void main() {
 		float s = denominator > 1e-12 ? clamp((along_ray * dot(to_a, ray) - dot(segment, to_a)) / denominator, 0.0, 1.0) : 0.5;
 		vec3 world = world_a + segment * s;
 		vec3 obj_pos = mix(a, b, s);
+		if (!surface_found) {
+			surface_found = true;
+			vec4 now = inst.motion_from_object * vec4(obj_pos, 1.0);
+			vec4 before = inst.previous_motion_from_object * vec4(obj_pos, 1.0);
+			motion = (before.xy / before.w - now.xy / now.w) * vec2(0.5, -0.5);
+			if (nearness <= 0.0) {
+				nearness = 1.0 / (inst.clip_from_object * vec4(obj_pos, 1.0)).w;
+			}
+		}
 		uint a0 = attributes.data[j];
 		float t = mix(float(a0 & 0xfffu), float(attributes.data[j + 1u] & 0xfffu), s) / 4095.0;
 		float seed = float((a0 >> 12u) & 1023u) / 1023.0;
@@ -282,6 +299,6 @@ void main() {
 			break;
 		}
 	}
-	vec4 scene = imageLoad(color_image, pix);
-	imageStore(color_image, pix, vec4(sum + scene.rgb * transmittance, scene.a));
+	imageStore(color_image, pix, vec4(sum, 1.0 - transmittance));
+	imageStore(surface_image, pix, vec4(motion, nearness * params.depth_ab.y - params.depth_ab.x, 0.0));
 }

@@ -8,6 +8,8 @@
 struct Instance {
 	mat4 clip_from_object; // Y up, w the view depth.
 	mat4 world_from_object;
+	mat4 motion_from_object; // Clip without the jitter, Y up, this frame and last.
+	mat4 previous_motion_from_object;
 	uvec4 ids; // First point of its groom, first segment id, points drawn, points of the groom.
 	vec4 shape; // Width scale (decimation included), slice depth scale, root width scale, tip width scale.
 	vec4 atlas_offset; // Density atlas uvw of the grid's origin; w: root darkening.

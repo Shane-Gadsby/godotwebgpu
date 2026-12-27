@@ -32,6 +32,7 @@
 
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/templates/hash_map.h"
 #include "servers/rendering/rendering_server.h"
 
 #ifdef RD_ENABLED
@@ -39,11 +40,8 @@
 #include "shaders/metahuman_strand_resolve.glsl.gen.h"
 #include "shaders/metahuman_strand_solid.glsl.gen.h"
 
-#include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
-#include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_device.h"
-#include "servers/rendering/storage/render_scene_data.h"
 
 namespace {
 
@@ -66,6 +64,8 @@ enum RasterMode {
 struct GPUInstance {
 	float clip_from_object[16];
 	float world_from_object[16];
+	float motion_from_object[16]; // Clip without the jitter, this frame and last.
+	float previous_motion_from_object[16];
 	uint32_t ids[4];
 	float shape[4];
 	float atlas_offset[4];
@@ -80,7 +80,7 @@ struct GPUInstance {
 	float hair_color[4];
 	float white_color[4];
 };
-static_assert(sizeof(GPUInstance) == 336);
+static_assert(sizeof(GPUInstance) == 464);
 
 struct GPULight {
 	float position_inv_range[4];
@@ -112,6 +112,7 @@ struct ResolvePush {
 	int32_t size[2];
 	uint32_t instance_count;
 	uint32_t light_count;
+	float depth_ab[2];
 };
 
 void _store(const Projection &p_projection, float *r_out) {
@@ -174,6 +175,8 @@ struct MetaHumanStrandGPU {
 	RID front;
 	RID layers;
 	RID solid; // A bit a pixel: the near slices hide what is behind.
+	RID color; // What the renderer composites (RendererRD::StrandHairSource::Output).
+	RID surface;
 
 	MetaHumanStrandGPU() {
 		RenderingDevice *rd = RD::get_singleton();
@@ -237,6 +240,8 @@ struct MetaHumanStrandGPU {
 		_free(front);
 		_free(layers);
 		_free(solid);
+		_free(color);
+		_free(surface);
 		_free(nearest_sampler);
 		_free(linear_sampler);
 		// The pipelines go with their shaders.
@@ -339,7 +344,17 @@ struct MetaHumanStrandGPU {
 		_free(front);
 		_free(layers);
 		_free(solid);
+		_free(color);
+		_free(surface);
 		screen_size = p_size;
+		RD::TextureFormat format;
+		format.width = p_size.x;
+		format.height = p_size.y;
+		format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+		format.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+		color = RD::get_singleton()->texture_create(format, RD::TextureView());
+		format.format = RD::DATA_FORMAT_R32G32B32A32_SFLOAT;
+		surface = RD::get_singleton()->texture_create(format, RD::TextureView());
 		front = RD::get_singleton()->storage_buffer_create(p_size.x * p_size.y * 4);
 		layers = RD::get_singleton()->storage_buffer_create(p_size.x * p_size.y * 4 * SLICES * 2);
 		solid = RD::get_singleton()->storage_buffer_create((p_size.x * p_size.y + 31) / 32 * 4);
@@ -369,31 +384,22 @@ Dictionary MetaHumanStrandEffect::get_statistics() {
 	return statistics.duplicate();
 }
 
-void MetaHumanStrandEffect::_render(int p_callback_type, const RenderData *p_render_data) {
 #ifdef RD_ENABLED
+bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_input, RendererRD::StrandHairSource::Output &r_output) {
 	RenderingDevice *rd = RD::get_singleton();
-	if (!rd || !p_render_data) {
-		return;
-	}
-	Ref<RenderSceneBuffersRD> buffers = p_render_data->get_render_scene_buffers();
-	const RenderSceneData *scene_data = p_render_data->get_render_scene_data();
-	// One view only: stereo keeps the ribbons (MetaHumanStrandHair).
-	if (buffers.is_null() || !scene_data || scene_data->get_view_count() != 1) {
-		return;
-	}
-	const Size2i size = buffers->get_internal_size();
+	const Size2i size = p_input.size;
 	if (size.x <= 0 || size.y <= 0) {
-		return;
+		return false;
 	}
 	Frame current;
 	{
 		MutexLock lock(mutex);
 		current = frame;
 	}
-	Projection projection = scene_data->get_cam_projection();
+	Projection projection = p_input.projection;
 	// Perspective only.
 	if (projection.columns[2][3] == 0.0) {
-		return;
+		return false;
 	}
 	if (projection.columns[1][1] < 0.0) {
 		// The renderer's projection is flipped for Vulkan; the shaders take Y up.
@@ -401,7 +407,7 @@ void MetaHumanStrandEffect::_render(int p_callback_type, const RenderData *p_ren
 		flip.columns[1][1] = -1.0;
 		projection = flip * projection;
 	}
-	const Transform3D camera = scene_data->get_cam_transform();
+	const Transform3D camera = p_input.camera;
 	const Projection clip_from_world = projection * Projection(camera.affine_inverse());
 	const float pixels_per_meter = projection.columns[1][1] * 0.5f * size.y;
 
@@ -436,14 +442,14 @@ void MetaHumanStrandEffect::_render(int p_callback_type, const RenderData *p_ren
 	if (visible.is_empty()) {
 		MutexLock lock(mutex);
 		statistics.clear();
-		return;
+		return false;
 	}
 
 	if (!gpu) {
 		gpu = memnew(MetaHumanStrandGPU);
 	}
 	if (!gpu->is_valid()) {
-		return;
+		return false;
 	}
 	LocalVector<Instance> drawn_instances;
 	for (const Visible &v : visible) {
@@ -460,7 +466,7 @@ void MetaHumanStrandEffect::_render(int p_callback_type, const RenderData *p_ren
 		const Instance &instance = drawn_instances[i];
 		const Ref<MetaHumanStrandData> &data = instance.data;
 		const MetaHumanStrandGPU::Groom *groom = gpu->find(data);
-		ERR_FAIL_NULL(groom);
+		ERR_FAIL_NULL_V(groom, false);
 		const float pixel = MAX(visible[i].distance - visible[i].radius, 0.05f) / pixels_per_meter;
 		float share = 1.0f;
 		const int count = data->get_point_count_for_share(decimation_share(pixel, decimation_pixel_size, decimation_minimum), &share);
@@ -470,6 +476,8 @@ void MetaHumanStrandEffect::_render(int p_callback_type, const RenderData *p_ren
 		GPUInstance out = {};
 		_store(clip_from_world * Projection(instance.transform), out.clip_from_object);
 		_store(Projection(instance.transform), out.world_from_object);
+		_store(p_input.view_projection_unjittered * Projection(instance.transform), out.motion_from_object);
+		_store(p_input.previous_view_projection_unjittered * Projection(instance.previous_transform), out.previous_motion_from_object);
 		out.ids[0] = groom->first_point;
 		out.ids[1] = next_id;
 		out.ids[2] = count;
@@ -493,7 +501,7 @@ void MetaHumanStrandEffect::_render(int p_callback_type, const RenderData *p_ren
 		segments += count - int64_t(share * data->get_strand_count());
 	}
 	if (instances.is_empty()) {
-		return;
+		return false;
 	}
 	rd->buffer_update(gpu->instances, 0, instances.size() * sizeof(GPUInstance), instances.ptr());
 
@@ -516,8 +524,7 @@ void MetaHumanStrandEffect::_render(int p_callback_type, const RenderData *p_ren
 	rd->buffer_clear(gpu->front, 0, size.x * size.y * 4);
 	rd->buffer_clear(gpu->layers, 0, size.x * size.y * 4 * SLICES * 2);
 
-	const RID depth = buffers->get_depth_texture(0);
-	const RID color = buffers->get_internal_texture(0);
+	const RID depth = p_input.depth;
 
 	LocalVector<RD::Uniform> raster_uniforms;
 	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, gpu->points));
@@ -586,14 +593,17 @@ void MetaHumanStrandEffect::_render(int p_callback_type, const RenderData *p_ren
 	resolve.size[1] = size.y;
 	resolve.instance_count = instances.size();
 	resolve.light_count = lights.size();
+	resolve.depth_ab[0] = push.depth_ab[0];
+	resolve.depth_ab[1] = push.depth_ab[1];
 
 	LocalVector<RD::Uniform> resolve_uniforms;
 	for (int i = 0; i < 5; i++) {
 		resolve_uniforms.push_back(raster_uniforms[i]);
 	}
 	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, gpu->lights));
-	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, color));
+	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, gpu->color));
 	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>({ gpu->linear_sampler, gpu->density_atlas })));
+	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 8, gpu->surface));
 
 	rd->capture_timestamp("MetaHuman strands: resolve");
 	const RD::ComputeListID list = rd->compute_list_begin();
@@ -604,11 +614,64 @@ void MetaHumanStrandEffect::_render(int p_callback_type, const RenderData *p_ren
 	rd->compute_list_end();
 	rd->capture_timestamp("MetaHuman strands: end");
 
+	r_output.color = gpu->color;
+	r_output.surface = gpu->surface;
+
 	MutexLock lock(mutex);
 	statistics["instances"] = instances.size();
 	statistics["segments"] = segments;
 	statistics["lights"] = lights.size();
+	return true;
+}
+
+namespace {
+
+// The renderer's view of the effects: which one draws each render target.
+class StrandSource : public RendererRD::StrandHairSource {
+	Mutex mutex;
+	HashMap<RID, Ref<MetaHumanStrandEffect>> effects;
+
+	Ref<MetaHumanStrandEffect> _find(RID p_render_target) {
+		MutexLock lock(mutex);
+		const Ref<MetaHumanStrandEffect> *effect = effects.getptr(p_render_target);
+		return effect ? *effect : Ref<MetaHumanStrandEffect>();
+	}
+
+public:
+	void attach(RID p_render_target, const Ref<MetaHumanStrandEffect> &p_effect) {
+		MutexLock lock(mutex);
+		if (p_effect.is_valid()) {
+			effects[p_render_target] = p_effect;
+		} else {
+			effects.erase(p_render_target);
+		}
+	}
+
+	virtual bool has_hair(RID p_render_target) override { return _find(p_render_target).is_valid(); }
+
+	virtual bool draw(const Input &p_input, Output &r_output) override {
+		const Ref<MetaHumanStrandEffect> effect = _find(p_input.render_target);
+		return effect.is_valid() && effect->draw(p_input, r_output);
+	}
+
+	~StrandSource() {
+		if (get_singleton() == this) {
+			set_singleton(nullptr);
+		}
+	}
+};
+
+} // namespace
 #endif // RD_ENABLED
+
+void MetaHumanStrandEffect::attach(RID p_render_target, const Ref<MetaHumanStrandEffect> &p_effect) {
+#ifdef RD_ENABLED
+	static StrandSource source;
+	source.attach(p_render_target, p_effect);
+	if (p_effect.is_valid()) {
+		RendererRD::StrandHairSource::set_singleton(&source);
+	}
+#endif
 }
 
 void MetaHumanStrandEffect::_bind_methods() {
@@ -622,13 +685,6 @@ void MetaHumanStrandEffect::_bind_methods() {
 }
 
 MetaHumanStrandEffect::MetaHumanStrandEffect() {
-	set_access_resolved_color(true);
-	set_access_resolved_depth(true);
-	// The base class calls a script's _render_callback(); this effect takes the callback itself.
-	RenderingServer *rs = RenderingServer::get_singleton();
-	if (rs) {
-		rs->compositor_effect_set_callback(get_rid(), RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, callable_mp(this, &MetaHumanStrandEffect::_render));
-	}
 }
 
 MetaHumanStrandEffect::~MetaHumanStrandEffect() {

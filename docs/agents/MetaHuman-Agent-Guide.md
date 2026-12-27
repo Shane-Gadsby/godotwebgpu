@@ -191,17 +191,19 @@ reimport keeps its old `Skin`: copy it again.
 
 ## The strand hair pass
 
-Off by default. With `metahuman/hair/strand_pass` on, the importer adds a `MetaHumanStrandHair` node per scalp groom under
-the skeleton, holding a `MetaHumanStrandData` resource (every strand and a density grid, `MetaHumanHairDensity`). In a
-running game under Forward+ with a perspective camera, the node draws the groom with a `MetaHumanStrandEffect` on the
-viewport's camera and leaves the ribbons casting shadows only. In the editor, under Mobile or Compatibility, in XR, or with
-the node hidden, the ribbons draw as before. Nothing has to be added to the scene or to a `Compositor`; compositor effects
-already on the camera or the `WorldEnvironment` keep running.
+Off by default, twice: the import option writes the strands, and the project setting `rendering/hair/strand_pass`
+draws them. With the option on, the importer adds a `MetaHumanStrandHair` node per scalp groom under the skeleton,
+holding a `MetaHumanStrandData` resource (every strand and a density grid, `MetaHumanHairDensity`). In a running game with
+the setting on, under Forward+ with a perspective camera, the node has the renderer draw the groom strand by strand and
+leaves the ribbons casting shadows only. With the setting off, in the editor, under Mobile or Compatibility, in XR, or
+with the node hidden, the ribbons draw as before. Nothing has to be added to the scene.
 
-Limits (phase 1): hair takes no shadows from the scene's shadow maps, writes no depth or motion vectors (depth of field,
-fog and TAA treat hair pixels as what is behind them), is drawn after transparent objects, gets no fog, follows the head
-bone but does not move with `MetaHumanHairSimulator`, and is lit by up to 4 directional lights and the 8 strongest omni and
-spot lights (no area lights). Ambient light under a sky other than a procedural one is a mid grey.
+The strands are drawn after the opaque pass and the sky, before anything transparent, with motion vectors and, where they
+cover more than half a pixel, depth: depth of field, TAA, FSR 2, DLSS and materials that read the screen see them.
+
+Limits: hair takes no shadows from the scene's shadow maps, gets no fog, follows the head bone but does not move with
+`MetaHumanHairSimulator`, and is lit by up to 4 directional lights and the 8 strongest omni and spot lights (no area
+lights). Ambient light under a sky other than a procedural one is a mid grey.
 
 Cost, one head on an RTX 4080 at 1080p (whole viewport, pass on against ribbons): at 1 m about 3.3 ms against 1.7; filling
 the screen about 7 ms against 3; twelve characters in one view about 3 ms against 11. Use it for a few near characters, not

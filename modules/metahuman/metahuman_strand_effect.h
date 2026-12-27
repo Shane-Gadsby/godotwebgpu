@@ -33,17 +33,20 @@
 #include "metahuman_strand_data.h"
 
 #include "core/math/projection.h"
+#include "core/object/ref_counted.h"
 #include "core/os/mutex.h"
-#include "scene/resources/compositor.h"
 
-class RenderData;
+#ifdef RD_ENABLED
+#include "servers/rendering/renderer_rd/effects/strand_hair.h"
+#endif
+
 struct MetaHumanStrandGPU;
 
 // Draws MetaHumanStrandData grooms: every strand at its true width, rasterised in compute with coverage
-// below a pixel, shaded and laid over the scene after transparent objects (Forward+ only). The
-// MetaHumanStrandHair nodes of a viewport hand it their heads and the scene's lights each frame.
-class MetaHumanStrandEffect : public CompositorEffect {
-	GDCLASS(MetaHumanStrandEffect, CompositorEffect);
+// below a pixel and shaded, for Forward+ to lay over the opaque scene (RendererRD::StrandHairSource). One a
+// viewport: its MetaHumanStrandHair nodes hand it their heads and the scene's lights each frame.
+class MetaHumanStrandEffect : public RefCounted {
+	GDCLASS(MetaHumanStrandEffect, RefCounted);
 
 public:
 	static constexpr int MAX_INSTANCES = 64;
@@ -53,6 +56,7 @@ public:
 	struct Instance {
 		Ref<MetaHumanStrandData> data;
 		Transform3D transform; // World from the groom's space.
+		Transform3D previous_transform; // The same, last frame.
 	};
 
 	enum LightType {
@@ -89,13 +93,17 @@ private:
 
 	Dictionary statistics;
 
-	void _render(int p_callback_type, const RenderData *p_render_data);
-
 protected:
 	static void _bind_methods();
 
 public:
 	void set_frame(const Frame &p_frame);
+#ifdef RD_ENABLED
+	// Draws the frame's hair into p_output's textures; on the render thread.
+	bool draw(const RendererRD::StrandHairSource::Input &p_input, RendererRD::StrandHairSource::Output &r_output);
+#endif
+	// Makes p_effect what the renderer draws for the render target, or, when null, stops drawing there.
+	static void attach(RID p_render_target, const Ref<MetaHumanStrandEffect> &p_effect);
 
 	void set_decimation_pixel_size(float p_size) { decimation_pixel_size = p_size; }
 	float get_decimation_pixel_size() const { return decimation_pixel_size; }

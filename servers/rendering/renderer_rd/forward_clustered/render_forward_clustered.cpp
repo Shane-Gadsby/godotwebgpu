@@ -3496,6 +3496,44 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_list_end();
 	}
 
+	// Strand hair, over the opaque scene and before the screen and depth copies and anything transparent.
+	RendererRD::StrandHairSource *strand_hair = RendererRD::StrandHairSource::get_singleton();
+	if (strand_hair != nullptr && rb_data.is_valid() && !is_reflection_probe && rb->get_view_count() == 1 && strand_hair->has_hair(rb->get_render_target())) {
+		RENDER_TIMESTAMP("Strand Hair");
+		if (use_msaa) {
+			resolve_effects->resolve_depth(rb->get_depth_msaa(0), rb->get_depth_texture(0), rb->get_internal_size(), texture_multisamples[msaa]);
+		}
+		const RenderSceneDataRD *scene_data = p_render_data->scene_data;
+		RendererRD::StrandHairSource::Input input;
+		input.render_target = rb->get_render_target();
+		input.depth = rb->get_depth_texture(0);
+		input.size = rb->get_internal_size();
+		input.projection = scene_data->get_cam_projection();
+		input.view_projection_unjittered = scene_data->cam_projection * Projection(scene_data->cam_transform.affine_inverse());
+		input.previous_view_projection_unjittered = scene_data->prev_cam_projection * Projection(scene_data->prev_cam_transform.affine_inverse());
+		input.camera = scene_data->cam_transform;
+		RendererRD::StrandHairSource::Output hair;
+		if (strand_hair->draw(input, hair)) {
+			if (strand_hair_composite == nullptr) {
+				strand_hair_composite = memnew(RendererRD::StrandHairComposite);
+			}
+			const bool needs_velocity = (using_taa || using_upscaling || using_shutter_motion || using_fsr3_frame_generation || ce_needs_motion_vectors) && rb->has_velocity_buffer(use_msaa);
+			strand_hair_composite->composite(hair,
+					use_msaa ? rb->get_color_msaa(0) : rb->get_internal_texture(0),
+					use_msaa ? rb->get_depth_msaa(0) : rb->get_depth_texture(0),
+					needs_velocity ? rb->get_velocity_buffer(use_msaa, 0) : RID());
+			// The copies and effects before the transparent pass read the resolved buffers.
+			if (use_msaa) {
+				if (scene_state.used_screen_texture || ce_pre_transparent_resolved_color) {
+					RD::get_singleton()->texture_resolve_multisample(rb->get_color_msaa(0), rb->get_internal_texture(0));
+				}
+				if (scene_state.used_depth_texture || ce_pre_transparent_resolved_depth) {
+					resolve_effects->resolve_depth(rb->get_depth_msaa(0), rb->get_depth_texture(0), rb->get_internal_size(), texture_multisamples[msaa]);
+				}
+			}
+		}
+	}
+
 	if (rb_data.is_valid() && using_upscaling) {
 		// Make sure the upscaled texture is initialized, but not necessarily filled, before running screen copies
 		// so it properly detect if a dedicated copy texture should be used.
@@ -7109,6 +7147,10 @@ RenderForwardClustered::~RenderForwardClustered() {
 	}
 #endif
 	// Made with MetalFX or DLSS, or the first time FSR 3 needs dense motion vectors.
+	if (strand_hair_composite) {
+		memdelete(strand_hair_composite);
+		strand_hair_composite = nullptr;
+	}
 	if (motion_vectors_store) {
 		memdelete(motion_vectors_store);
 		motion_vectors_store = nullptr;

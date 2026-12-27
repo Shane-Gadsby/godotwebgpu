@@ -59,13 +59,11 @@
 namespace {
 
 // Gathers, once a frame, what each viewport's effect needs: its heads, the lights and the ambient light; and
-// puts the effect on the viewport's camera beside whatever compositor effects the project has there.
+// hands the effect to the renderer for the viewport's render target.
 class StrandHairManager : public Object {
 	struct ViewportState {
 		Ref<MetaHumanStrandEffect> effect;
-		RID compositor;
-		ObjectID camera;
-		Vector<RID> effects;
+		RID render_target;
 	};
 
 	HashSet<MetaHumanStrandHair *> hairs;
@@ -87,24 +85,6 @@ class StrandHairManager : public Object {
 		_node_added(p_node);
 		for (int i = 0; i < p_node->get_child_count(true); i++) {
 			_find_lights(p_node->get_child(i, true));
-		}
-	}
-
-	// Puts the camera's own compositor back.
-	void _release(ViewportState &p_state) {
-		Camera3D *camera = ObjectDB::get_instance<Camera3D>(p_state.camera);
-		RenderingServer *rs = RenderingServer::get_singleton();
-		if (camera) {
-			const Ref<Compositor> own = camera->get_compositor();
-			rs->camera_set_compositor(camera->get_camera(), own.is_valid() ? own->get_rid() : RID());
-		}
-		p_state.camera = ObjectID();
-	}
-
-	void _free_state(ViewportState &p_state) {
-		_release(p_state);
-		if (p_state.compositor.is_valid()) {
-			RenderingServer::get_singleton()->free_rid(p_state.compositor);
 		}
 	}
 
@@ -216,11 +196,12 @@ class StrandHairManager : public Object {
 
 	void _update() {
 		RenderingServer *rs = RenderingServer::get_singleton();
+		const bool enabled = GLOBAL_GET_CACHED(bool, "rendering/hair/strand_pass");
 		HashMap<ObjectID, LocalVector<MetaHumanStrandHair *>> by_viewport;
 		for (MetaHumanStrandHair *hair : hairs) {
 			Viewport *viewport = hair->get_viewport();
 			Camera3D *camera = viewport ? viewport->get_camera_3d() : nullptr;
-			const bool active = camera && camera->get_projection() == Camera3D::PROJECTION_PERSPECTIVE && !viewport->is_using_xr() &&
+			const bool active = enabled && camera && camera->get_projection() == Camera3D::PROJECTION_PERSPECTIVE && !viewport->is_using_xr() &&
 					hair->is_visible_in_tree() && hair->get_strand_data().is_valid() && hair->get_strand_data()->is_valid();
 			hair->set_strand_pass_active(active);
 			if (active) {
@@ -228,7 +209,7 @@ class StrandHairManager : public Object {
 			}
 		}
 
-		// Viewports with nothing left to draw give their cameras back.
+		// Viewports with nothing left to draw.
 		LocalVector<ObjectID> gone;
 		for (const KeyValue<ObjectID, ViewportState> &E : viewports) {
 			if (!by_viewport.has(E.key)) {
@@ -236,7 +217,7 @@ class StrandHairManager : public Object {
 			}
 		}
 		for (const ObjectID &id : gone) {
-			_free_state(viewports[id]);
+			MetaHumanStrandEffect::attach(viewports[id].render_target, Ref<MetaHumanStrandEffect>());
 			viewports.erase(id);
 		}
 
@@ -247,7 +228,8 @@ class StrandHairManager : public Object {
 			ViewportState &state = viewports[E.key];
 			if (state.effect.is_null()) {
 				state.effect.instantiate();
-				state.compositor = rs->compositor_create();
+				state.render_target = rs->viewport_get_render_target(viewport->get_viewport_rid());
+				MetaHumanStrandEffect::attach(state.render_target, state.effect);
 			}
 
 			MetaHumanStrandEffect::Frame frame;
@@ -256,6 +238,7 @@ class StrandHairManager : public Object {
 				MetaHumanStrandEffect::Instance instance;
 				instance.data = hair->get_strand_data();
 				instance.transform = hair->get_strand_transform();
+				instance.previous_transform = hair->get_previous_strand_transform(instance.transform);
 				heads.push_back(instance.transform.xform(instance.data->get_aabb().get_center()));
 				frame.instances.push_back(instance);
 			}
@@ -266,37 +249,10 @@ class StrandHairManager : public Object {
 			}
 			frame.ambient = _ambient(environment);
 			state.effect->set_frame(frame);
-
-			// The camera's compositor, or else the world's, and this effect after its effects.
-			Ref<Compositor> base = camera->get_compositor();
-			if (base.is_null() && world.is_valid()) {
-				base = world->get_compositor();
-			}
-			Vector<RID> effects;
-			if (base.is_valid()) {
-				const TypedArray<CompositorEffect> own = base->get_compositor_effects();
-				for (int i = 0; i < own.size(); i++) {
-					const Ref<CompositorEffect> effect = own[i];
-					if (effect.is_valid()) {
-						effects.push_back(effect->get_rid());
-					}
-				}
-			}
-			effects.push_back(state.effect->get_rid());
-			if (effects != state.effects) {
-				state.effects = effects;
-				TypedArray<RID> list;
-				for (const RID &rid : effects) {
-					list.push_back(rid);
-				}
-				rs->compositor_set_compositor_effects(state.compositor, list);
-			}
-			if (state.camera != camera->get_instance_id()) {
-				_release(state);
-				state.camera = camera->get_instance_id();
-			}
-			// Every frame: the camera sets its own again whenever its compositor property changes.
-			rs->camera_set_compositor(camera->get_camera(), state.compositor);
+		}
+		// After every viewport has read them: what this frame drew is next frame's past.
+		for (MetaHumanStrandHair *hair : hairs) {
+			hair->remember_strand_transform();
 		}
 	}
 
@@ -324,8 +280,8 @@ public:
 			scene_tree->disconnect("node_added", callable_mp(this, &StrandHairManager::_node_added));
 			scene_tree->disconnect("node_removed", callable_mp(this, &StrandHairManager::_node_removed));
 		}
-		for (KeyValue<ObjectID, ViewportState> &E : viewports) {
-			_free_state(E.value);
+		for (const KeyValue<ObjectID, ViewportState> &E : viewports) {
+			MetaHumanStrandEffect::attach(E.value.render_target, Ref<MetaHumanStrandEffect>());
 		}
 		viewports.clear();
 		lights.clear();
@@ -397,6 +353,16 @@ void MetaHumanStrandHair::_disconnect_skeleton() {
 Transform3D MetaHumanStrandHair::get_strand_transform() const {
 	const Skeleton3D *skeleton = ObjectDB::get_instance<Skeleton3D>(skeleton_id);
 	return skeleton ? skeleton->get_global_transform() * head_offset : get_global_transform();
+}
+
+Transform3D MetaHumanStrandHair::get_previous_strand_transform(const Transform3D &p_current) const {
+	// A frame after a gap has no past: what it shows has not moved from anywhere.
+	return previous_frame == Engine::get_singleton()->get_frames_drawn() ? previous_transform : p_current;
+}
+
+void MetaHumanStrandHair::remember_strand_transform() {
+	previous_transform = get_strand_transform();
+	previous_frame = Engine::get_singleton()->get_frames_drawn() + 1;
 }
 
 void MetaHumanStrandHair::set_strand_pass_active(bool p_active) {

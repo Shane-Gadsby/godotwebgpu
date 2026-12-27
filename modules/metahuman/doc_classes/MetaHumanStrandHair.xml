@@ -4,7 +4,7 @@
 		Draws a MetaHuman's scalp hair with the strand hair pass.
 	</brief_description>
 	<description>
-		Added to the skeleton of a character imported with [code]metahuman/hair/strand_pass[/code] on. In a running game, under the Forward+ renderer with a perspective camera, it draws [member strand_data] with a [MetaHumanStrandEffect] and makes the ribbon meshes in [member fallback_meshes] shadow casters only. Otherwise (the editor, the other renderers, XR, or with this node hidden) the ribbons draw as before. The groom follows the head bone; it does not move with [MetaHumanHairSimulator] yet.
+		Added to the skeleton of a character imported with [code]metahuman/hair/strand_pass[/code] on. In a running game with [member ProjectSettings.rendering/hair/strand_pass] on, under the Forward+ renderer with a perspective camera, it draws [member strand_data] with a [MetaHumanStrandEffect] and makes the ribbon meshes in [member fallback_meshes] shadow casters only. Otherwise (the setting off, the editor, the other renderers, XR, or with this node hidden) the ribbons draw as before. The groom follows the head bone; it does not move with [MetaHumanHairSimulator] yet.
 	</description>
 	<tutorials>
 	</tutorials>

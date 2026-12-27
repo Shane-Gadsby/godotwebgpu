@@ -36,9 +36,9 @@
 
 class Skeleton3D;
 
-// Puts a MetaHumanStrandData groom on a character's head. While it is visible and the renderer is
-// Forward+, it hands the groom to a MetaHumanStrandEffect on the viewport's camera each frame and turns the
-// ribbon meshes it replaces into shadow casters only; otherwise the ribbons draw as before.
+// Puts a MetaHumanStrandData groom on a character's head. While it is visible, the renderer is Forward+ and
+// rendering/hair/strand_pass is on, it hands the groom to its viewport's MetaHumanStrandEffect each frame and
+// turns the ribbon meshes it replaces into shadow casters only; otherwise the ribbons draw as before.
 class MetaHumanStrandHair : public Node3D {
 	GDCLASS(MetaHumanStrandHair, Node3D);
 
@@ -57,6 +57,9 @@ class MetaHumanStrandHair : public Node3D {
 		int cast_shadow = 0;
 	};
 	LocalVector<Hidden> hidden;
+	// Where the groom was, and the frame that may use it, for its motion vectors.
+	Transform3D previous_transform;
+	uint64_t previous_frame = 0;
 
 	void _update_head();
 	void _connect_skeleton();
@@ -78,6 +81,8 @@ public:
 
 	// World from the groom's space.
 	Transform3D get_strand_transform() const;
+	Transform3D get_previous_strand_transform(const Transform3D &p_current) const;
+	void remember_strand_transform();
 	// Whether the strand pass draws this groom now (the ribbons are then shadow casters only).
 	bool is_strand_pass_active() const { return active; }
 	void set_strand_pass_active(bool p_active);
