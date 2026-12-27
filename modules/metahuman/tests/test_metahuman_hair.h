@@ -118,51 +118,69 @@ struct Character {
 	}
 };
 
-TEST_CASE("[SceneTree][MetaHuman] Hair simulation: the stored equilibrium, the step cap and resting") {
-	Ref<MetaHumanHairSimulation> simulation = make_simulation();
-	simulation->bake_equilibrium(bone_rests());
-	CHECK(simulation->get_equilibrium().size() == GUIDES * POINTS);
-	CHECK_MESSAGE(simulation->get_equilibrium()[POINTS - 1].y < -0.001, "The tips sag under gravity.");
-
-	{
-		Character character(simulation);
-		character.run(3);
-		CHECK_MESSAGE(character.hair->get_max_offset() < 0.001, "Idle hair keeps its groomed shape.");
-		// Hair at rest on a character that does not move stops being stepped and uploaded.
-		character.run(20);
-		const uint64_t steps = character.hair->get_steps_run();
-		const uint64_t uploads = character.hair->get_uploads();
-		character.run(20);
-		CHECK(character.hair->get_steps_run() == steps);
-		CHECK(character.hair->get_uploads() == uploads);
-		// It wakes when the head moves, and a long frame owes no more than a sixtieth of a second.
-		character.skeleton->set_bone_pose_rotation(0, Quaternion(Vector3(0, 1, 0), 0.3));
-		// (The pose change and the frame's time each update the skeleton; the second frame takes what
-		// the first could not.)
-		character.run(1, 0.5);
-		character.run(1, 0.0);
-		CHECK(character.hair->get_steps_run() == steps + 2);
-		CHECK(character.hair->get_max_offset() > 0.001);
-	}
-
-	// The stored equilibrium is what is used, not one found again: with a wrong one stored under the
-	// same key, idle hair falls away from the shape it believes is at rest.
-	PackedVector3Array wrong;
-	wrong.resize_initialized(GUIDES * POINTS);
-	simulation->set_equilibrium(wrong);
-	Character character(simulation);
+TEST_CASE("[SceneTree][MetaHuman] Hair simulation: the groomed shape at rest, the step cap and resting") {
+	Character character(make_simulation());
+	// The guides stick out level, so gravity would bend them: the groom already includes it.
+	character.run(3);
+	CHECK_MESSAGE(character.hair->get_max_offset() < 0.001, "Idle hair keeps its groomed shape.");
+	// Hair at rest on a character that does not move stops being stepped and uploaded.
+	character.run(20);
+	const uint64_t steps = character.hair->get_steps_run();
+	const uint64_t uploads = character.hair->get_uploads();
+	character.run(20);
+	CHECK(character.hair->get_steps_run() == steps);
+	CHECK(character.hair->get_uploads() == uploads);
+	// It wakes when the head tilts, and a long frame owes no more than a sixtieth of a second.
+	character.skeleton->set_bone_pose_rotation(0, Quaternion(Vector3(1, 0, 0), 0.6));
+	// (The pose change and the frame's time each update the skeleton; the second frame takes what
+	// the first could not.)
+	character.run(1, 0.5);
+	character.run(1, 0.0);
+	CHECK(character.hair->get_steps_run() == steps + 2);
 	character.run(60);
 	CHECK(character.hair->get_max_offset() > 0.001);
 }
 
-TEST_CASE("[SceneTree][MetaHuman] Hair simulation: an equilibrium found at run time is kept") {
-	Ref<MetaHumanHairSimulation> simulation = make_simulation();
-	const int64_t key = simulation->compute_equilibrium_key(MetaHumanHairSolverSettings());
-	CHECK(simulation->find_equilibrium(key).is_empty());
+// What the hair meshes are drawn with must be a shape the solver could have made: the segments keep
+// their lengths, and the hair goes toward the world's down, not out sideways as a fan (task 1086).
+TEST_CASE("[SceneTree][MetaHuman] Hair simulation: a tilted head swings the hair without stretching it") {
+	const Ref<MetaHumanHairSimulation> simulation = make_simulation();
+	const PackedVector3Array rest = simulation->get_rest_points();
 	Character character(simulation);
 	character.run(3);
-	CHECK(simulation->find_equilibrium(key).size() == GUIDES * POINTS);
-	CHECK(character.hair->get_max_offset() < 0.001);
+	const Vector3 axes[] = { Vector3(1, 0, 0), Vector3(0, 0, 1) };
+	for (const Vector3 &axis : axes) {
+		for (const float angle : { -0.6f, 0.6f }) {
+			character.skeleton->set_bone_pose_rotation(0, Quaternion(axis, angle));
+			character.run(180);
+			const PackedVector3Array offsets = character.hair->get_guide_offsets();
+			REQUIRE(offsets.size() == GUIDES * POINTS);
+			const Transform3D skin = character.skeleton->get_bone_global_pose(0) * bone_rests()[0].affine_inverse();
+			float shortest = 1.0;
+			float longest = 1.0;
+			// The groom's own down, turned with the head: what moves hair is the world's down less it.
+			const Vector3 pull = Vector3(0, -1, 0) - skin.basis.xform(Vector3(0, -1, 0));
+			float least_swing = 1.0;
+			for (int i = 0; i < offsets.size(); i++) {
+				if (i % POINTS == 0) {
+					continue;
+				}
+				const Vector3 shown = skin.xform(rest[i]) + offsets[i];
+				const Vector3 above = skin.xform(rest[i - 1]) + offsets[i - 1];
+				const float ratio = shown.distance_to(above) / rest[i].distance_to(rest[i - 1]);
+				shortest = MIN(shortest, ratio);
+				longest = MAX(longest, ratio);
+				if (i % POINTS == POINTS - 1) {
+					least_swing = MIN(least_swing, (float)offsets[i].dot(pull.normalized()));
+				}
+			}
+			INFO("axis ", String(axis), " angle ", angle, " segments ", shortest, " to ", longest, " swing ", least_swing);
+			CHECK(shortest > 0.95);
+			CHECK(longest < 1.05);
+			// The guides along the pitch axis' plane swing; none swings against the pull.
+			CHECK(least_swing > -0.001);
+		}
+	}
 }
 
 TEST_CASE("[SceneTree][MetaHuman] Hair simulation: nothing is stepped for hair nobody can see") {
@@ -209,9 +227,7 @@ TEST_CASE("[SceneTree][MetaHuman] Hair simulation: nothing is stepped for hair n
 }
 
 TEST_CASE("[SceneTree][MetaHuman] Hair simulation: a jump carries the hair, and reset() is free") {
-	Ref<MetaHumanHairSimulation> simulation = make_simulation();
-	simulation->bake_equilibrium(bone_rests());
-	Character character(simulation);
+	Character character(make_simulation());
 	character.run(5);
 
 	character.root->set_position(Vector3(5, 0, 0));
@@ -290,7 +306,6 @@ inline float windblown_offset(bool p_collider, float p_radius) {
 		simulation->set_collider_tails(b);
 		simulation->set_collider_radii(radii);
 	}
-	simulation->bake_equilibrium(bone_rests());
 	Character character(simulation);
 	character.run(2);
 	character.hair->set_wind(Vector3(0, -30, 0));
