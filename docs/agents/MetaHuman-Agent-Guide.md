@@ -206,9 +206,19 @@ included) and depth, height and volumetric fog. Scalp hair with `metahuman/hair/
 `MetaHumanHairSimulator` (`MetaHumanStrandHair.simulator_path`, set by the importer; grooms imported before need a
 reimport). Limits: no area lights, no reflection probes, perspective cameras and one view only.
 
-Cost, one head on an RTX 4080 at 1080p (whole viewport, pass on against ribbons): at 1 m about 3.3 ms against 1.7; filling
-the screen about 7 ms against 3; twelve characters in one view about 3 ms against 11. Use it for a few near characters, not
-for close-up cutscenes on a tight frame budget.
+Cost on an RTX 4080 SUPER at 1080p, GPU time of the whole viewport:
+
+| View | Strand pass | Ribbons | No hair |
+|---|---|---|---|
+| One head at 3 m | 1.1 ms | 1.7 ms | 0.5 ms |
+| Twelve characters | 4.2 ms | 7.5 ms | 0.9 ms |
+| One head at 1 m | 2.4 ms | 1.7 ms | 0.4 ms |
+| One head at 0.6 m | 3.8 ms | 2.4 ms | 0.5 ms |
+| Head filling the screen | 5.0 ms | 3.1 ms | 0.5 ms |
+
+The strand pass is cheaper while hair is small on screen (crowds, mid distance) and dearer than ribbons for a near head,
+where its thin strands and edges are worth the time. Its shaders are not baked into a web export yet, so they compile
+when the first strand character appears.
 
 ## Costs
 
