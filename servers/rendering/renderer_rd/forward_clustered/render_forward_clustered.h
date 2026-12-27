@@ -542,7 +542,7 @@ private:
 
 		bool used_screen_texture = false;
 		bool used_normal_texture = false;
-		// The contact shadow setting is on and a shadowed directional light allows them (_contact_shadows_wanted()).
+		// The contact shadow setting is on and some light will draw them (_contact_shadows_wanted(), _select_positional_contact_shadows()).
 		bool contact_shadows_used = false;
 		bool used_depth_texture = false;
 		bool used_sss = false;
@@ -988,7 +988,7 @@ private:
 	void _process_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, float p_taa_frame_count); // GTAO
 	void _process_ssil(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, const Transform3D &p_transform);
 	void _process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform);
-	void _process_sscs(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection *p_projections, const Transform3D &p_transform, const LocalVector<int> &p_contact_shadows, const RenderShadowData *p_render_shadows, float p_taa_frame_count);
+	void _process_sscs(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection *p_projections, const Transform3D &p_transform, const LocalVector<int> &p_contact_shadows, const LocalVector<RID> &p_positional_contact_shadows, const RenderShadowData *p_render_shadows, float p_taa_frame_count);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
 	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices);
 	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera);
@@ -1020,6 +1020,7 @@ private:
 	void _raytracing_ensure_created();
 	void _raytracing_collect_surfaces(const RaytracingInstance &p_instance, LocalVector<RendererRD::RaytracingScene::Surface> &r_surfaces);
 	bool _contact_shadows_wanted(const RenderDataRD *p_render_data) const;
+	void _select_positional_contact_shadows(RenderDataRD *p_render_data) const;
 	bool _raytracing_shadows_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_SHADOWS] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
 	void _raytracing_process_shadows(RenderDataRD *p_render_data, const LocalVector<int> &p_directional_shadows);
 	void _raytracing_process_ao(RenderDataRD *p_render_data, RID p_normal_roughness);

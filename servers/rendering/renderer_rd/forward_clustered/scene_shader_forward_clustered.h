@@ -134,6 +134,7 @@ public:
 				uint32_t use_lightmap_specular : 1;
 				uint32_t material_feedback : 1;
 				uint32_t light_extras : 1; // LightStorage::get_positional_light_extras_used(): specular size, flicker per row.
+				uint32_t positional_contact_shadows : 1; // RenderDataRD::positional_contact_shadows is not empty.
 			};
 		};
 
