@@ -7,6 +7,7 @@
 #                                                     (rt_pass_ms: the ray traced passes alone; compare arms within a round)
 #
 # Checks, each against a control run in the same process (so each can fail):
+#   noenv      Ray traced shadows in a world with no WorldEnvironment: the shadow is there and no error is printed.
 #   particles  GPUParticles3D.raytracing_enabled: the floor under the cloud is darker with the particles in the ray
 #              traced scene than without (ray traced shadows replace the shadow map, which does have them).
 #   offscreen  A red slab above the top of the picture: the mirror floor reflects it red with off screen hit shading,
@@ -84,6 +85,18 @@ run() { # log name, then the arguments after --
 metric() { grep -E "^METRIC $1 $2 " "$OUT/$1.log" | awk '{print $4}'; }
 # gimetric <metrics file> <arm> <still|motion|flicker|edge>
 gimetric() { grep -E "^GIMETRIC arm=$2 " "$1" | tr ' ' '\n' | grep "^$3=" | cut -d= -f2; }
+
+# Ray traced shadows in a world with no WorldEnvironment: the shadow is there, and nothing is printed every frame.
+run noenv --case noenv --mode shots
+open=$(metric noenv open)
+shown=$(metric noenv shown)
+echo "noenv: floor luminance with no box $open, with the box $shown"
+if [ -n "$shown" ] && awk -v s="$shown" -v o="$open" 'BEGIN { exit !(s < o * 0.6) }' && ! grep -q has_normal_roughness "$OUT/noenv.log"; then
+	echo "PASS ray traced shadows without a WorldEnvironment"
+else
+	echo "FAIL noenv: no shadow, or errors ($(grep -c has_normal_roughness "$OUT/noenv.log") has_normal_roughness lines)"
+	fail=1
+fi
 
 run particles --case particles --mode shots --count 10000
 on=$(metric particles on)

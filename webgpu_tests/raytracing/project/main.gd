@@ -2,7 +2,10 @@ extends Node3D
 # Hardware ray tracing tier (native Vulkan Forward+, TASKS.md 2.71): GPU particles in the ray traced scene, the colour
 # reflections and global illumination give a surface the last frame did not show, alpha tested leaves in reflections,
 # omni and spot lights on off screen hits, and what the off screen hits' shadow rays cost. Arguments after "--":
-#   --case particles|offscreen|foliage|night|nightspec|sunspec|hittex|gishadow|gi|ao|refl   which scene
+#   --case particles|offscreen|foliage|night|nightspec|sunspec|hittex|gishadow|gi|ao|refl|visrange|noenv
+#                                which scene
+#                                (visrange: which hidden casters ray traced shadows leave out; noenv: ray traced
+#                                shadows in a world with no WorldEnvironment)
 #   --roughness R|gradient       refl case: the floor's roughness (default 0.2), or a gradient from 0 at x = -4 m to 1 at
 #                                x = 4 m (repeating every 8 m), for seams where a filter switches by roughness. An arm of
 #                                quality "rmap" (put it last) then renders the floor unshaded with its roughness as grey and
@@ -47,6 +50,8 @@ var block := 60
 var camera: Camera3D
 var particles: GPUParticles3D
 var arms: PackedStringArray = []
+var occluder: MeshInstance3D # visrange and noenv: the box over the floor.
+var occluder_parent: MeshInstance3D
 var metric_rect := Rect2()
 var floor_node: MeshInstance3D
 var gi_arms := {} # gi case: arm name -> [quality, GODOT_RT_TUNE_GI value].
@@ -135,7 +140,13 @@ func _ready() -> void:
 		else:
 			_gi_shots()
 		return
-	if case_name == "particles":
+	if case_name == "visrange" or case_name == "noenv":
+		_occluder_scene()
+		if case_name == "noenv":
+			arms = ["open", "shown"]
+		else:
+			arms = ["open", "shown", "near", "far", "parent", "nested", "parentgone"]
+	elif case_name == "particles":
 		_particles_scene()
 		arms = ["off", "on"] if mode == "bench" else ["raster", "off", "on"]
 	elif case_name == "gishadow":
@@ -194,11 +205,50 @@ func _environment() -> void:
 	env.ssr_enabled = true
 	env.ssil_enabled = true
 	we.environment = env
-	add_child(we)
-	world_env = we
+	if case_name == "noenv":
+		we.free()
+	else:
+		add_child(we)
+		world_env = we
 	camera = Camera3D.new()
 	camera.fov = 70.0
 	add_child(camera)
+
+
+# A box between a sun that shines straight down and the floor. The camera sees the floor under it, not through it.
+func _occluder_scene() -> void:
+	var floor_mesh := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(40, 40)
+	floor_mesh.mesh = pm
+	floor_mesh.material_override = _mat(Color(0.75, 0.75, 0.75), 1.0)
+	add_child(floor_mesh)
+
+	var sun := DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.light_energy = 1.5
+	sun.rotation_degrees = Vector3(-90, 0, 0)
+	add_child(sun)
+
+	camera.position = Vector3(0, 5, 8)
+	camera.look_at(Vector3.ZERO)
+
+	# The visibility parent of some arms, under the floor where it neither shows nor shades.
+	occluder_parent = _box(Vector3(0, -5, 0), Vector3.ONE, _mat(Color.WHITE, 1.0))
+	occluder = _box(Vector3(0, 3, 0), Vector3(3, 0.2, 3), _mat(Color.WHITE, 1.0))
+	metric_rect = _screen_rect([Vector3(-0.7, 0, -0.7), Vector3(0.7, 0, -0.7), Vector3(-0.7, 0, 0.7), Vector3(0.7, 0, 0.7)])
+
+
+# open: no box. shown: the box. near, far: the box outside its visibility range (the camera is about 9 m away).
+# parent, nested: hidden by a visibility parent that is shown (nested: with a range of its own too). parentgone: the parent
+# is too close to show, so the box is back and must shade.
+func _apply_occluder_arm(arm: String) -> void:
+	occluder.visible = arm != "open"
+	occluder.visibility_range_begin = 100.0 if arm == "near" else 0.0
+	occluder.visibility_range_end = 2.0 if arm == "far" else (1000.0 if arm == "nested" else 0.0)
+	occluder_parent.visibility_range_begin = 100.0 if arm == "parentgone" else 2.0
+	var under := arm == "parent" or arm == "nested" or arm == "parentgone"
+	occluder.visibility_parent = occluder.get_path_to(occluder_parent) if under else NodePath()
 
 
 func _particles_scene() -> void:
@@ -687,7 +737,10 @@ func _apply_arm(arm: String) -> void:
 	var vp := get_viewport()
 	for f in [Viewport.RAYTRACING_SHADOWS, Viewport.RAYTRACING_AMBIENT_OCCLUSION, Viewport.RAYTRACING_REFLECTIONS, Viewport.RAYTRACING_GLOBAL_ILLUMINATION]:
 		vp.set_raytracing_quality(f, Viewport.RAYTRACING_QUALITY_OFF)
-	if case_name == "particles":
+	if case_name == "visrange" or case_name == "noenv":
+		vp.set_raytracing_quality(Viewport.RAYTRACING_SHADOWS, Viewport.RAYTRACING_QUALITY_HIGH)
+		_apply_occluder_arm(arm)
+	elif case_name == "particles":
 		if arm != "raster":
 			vp.set_raytracing_quality(Viewport.RAYTRACING_SHADOWS, Viewport.RAYTRACING_QUALITY_HIGH)
 		particles.raytracing_enabled = arm == "on"
@@ -726,7 +779,7 @@ func _metric(img: Image) -> float:
 		for x in range(r.position.x, r.end.x, 4):
 			var c := img.get_pixel(x, y)
 			match case_name:
-				"particles":
+				"particles", "visrange", "noenv":
 					sum += c.get_luminance()
 				"foliage":
 					sum += c.g - 0.5 * (c.r + c.b)
