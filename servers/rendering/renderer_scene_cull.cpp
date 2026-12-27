@@ -3152,11 +3152,11 @@ int RendererSceneCull::_visibility_range_check(InstanceVisibilityData &r_vis_dat
 	}
 }
 
-bool RendererSceneCull::_visibility_parent_check(const CullData &p_cull_data, const InstanceData &p_instance_data) {
+bool RendererSceneCull::_visibility_parent_check(const Scenario *p_scenario, const InstanceData &p_instance_data) {
 	if (p_instance_data.parent_array_index == -1) {
 		return true;
 	}
-	const uint32_t &parent_flags = p_cull_data.scenario->instance_data[p_instance_data.parent_array_index].flags;
+	const uint32_t &parent_flags = p_scenario->instance_data[p_instance_data.parent_array_index].flags;
 	return ((parent_flags & InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK) == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) || (parent_flags & InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
 }
 
@@ -3202,7 +3202,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 #define LAYER_CHECK (cull_data.visible_layers & idata.layer_mask)
 #define IN_FRUSTUM(f) (cull_data.scenario->instance_aabbs[i].in_frustum(f))
 #define VIS_RANGE_CHECK ((idata.visibility_index == -1) || _visibility_range_check<false>(cull_data.scenario->instance_visibility[idata.visibility_index], cull_data.cam_transform.origin, cull_data.visibility_viewport_mask) == 0)
-#define VIS_PARENT_CHECK (_visibility_parent_check(cull_data, idata))
+#define VIS_PARENT_CHECK (_visibility_parent_check(cull_data.scenario, idata))
 #define VIS_CHECK (visibility_check < 0 ? (visibility_check = (visibility_flags != InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK || (VIS_RANGE_CHECK && VIS_PARENT_CHECK))) : visibility_check)
 #define OCCLUSION_CULLED (cull_data.occlusion_buffer != nullptr && (cull_data.scenario->instance_data[i].flags & InstanceData::FLAG_IGNORE_OCCLUSION_CULLING) == 0 && cull_data.occlusion_buffer->is_occluded(cull_data.scenario->instance_aabbs[i].bounds, cull_data.cam_transform.origin, inv_cam_transform, *cull_data.camera_matrix, z_near, is_orthogonal, cull_data.scenario->instance_data[i].occlusion_timeout))
 
@@ -4030,7 +4030,8 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	}
 
 	if (p_viewport.is_valid() && p_reflection_probe.is_null() && scene_render->raytracing_wants_scene(p_viewport)) {
-		_gather_raytracing_instances(scenario);
+		const uint64_t viewport_mask = scenario->viewport_visibility_masks.has(p_viewport) ? scenario->viewport_visibility_masks[p_viewport] : 0;
+		_gather_raytracing_instances(scenario, camera_position, viewport_mask);
 		scene_render->raytracing_set_scene(p_scenario, p_viewport, raytracing_instances_scratch.ptr(), raytracing_instances_scratch.size(), raytracing_lights_scratch.ptr(), raytracing_lights_scratch.size());
 	}
 
@@ -4111,9 +4112,33 @@ void RendererSceneCull::render_empty_scene(const Ref<RenderSceneBuffers> &p_rend
 #endif
 }
 
+// The test _scene_cull() makes of a mesh's visibility range and visibility parents, for meshes it did not look at too. What
+// they hide must not be hit by a ray: a hidden level of detail or far stand-in would shade the mesh it stands in for.
+bool RendererSceneCull::_raytracing_hidden_by_visibility_range(Scenario *p_scenario, const Instance *p_instance, const Vector3 &p_camera_position, uint64_t p_viewport_mask) {
+	if (p_instance->array_index < 0) {
+		return false;
+	}
+	const InstanceData &idata = p_scenario->instance_data[p_instance->array_index];
+	if (idata.flags & InstanceData::FLAG_IGNORE_ALL_CULLING) {
+		return false;
+	}
+	const uint32_t flags = idata.flags & (InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE | InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN | InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
+	if (flags == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE || flags == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN) {
+		return true; // Decided by _visibility_cull(), which ran for this camera.
+	}
+	if (flags != InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK) {
+		return false;
+	}
+	if (idata.visibility_index != -1 && _visibility_range_check<false>(p_scenario->instance_visibility[idata.visibility_index], p_camera_position, p_viewport_mask) != 0) {
+		return true;
+	}
+	return !_visibility_parent_check(p_scenario, idata);
+}
+
 // Every mesh of the scenario, not only the ones the camera sees: a ray tracing shadow caster or reflected object is often off screen.
-// Particle systems too; the renderer keeps only those that opted in (GPUParticles3D.raytracing_enabled).
-void RendererSceneCull::_gather_raytracing_instances(Scenario *p_scenario) {
+// Meshes the camera's visibility ranges hide are left out. Particle systems too; the renderer keeps only those that opted in
+// (GPUParticles3D.raytracing_enabled).
+void RendererSceneCull::_gather_raytracing_instances(Scenario *p_scenario, const Vector3 &p_camera_position, uint64_t p_viewport_mask) {
 	raytracing_instances_scratch.clear();
 	raytracing_lights_scratch.clear();
 	for (SelfList<Instance> *E = p_scenario->instances.first(); E; E = E->next()) {
@@ -4129,7 +4154,7 @@ void RendererSceneCull::_gather_raytracing_instances(Scenario *p_scenario) {
 			continue;
 		}
 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
-		if (geom->geometry_instance == nullptr) {
+		if (geom->geometry_instance == nullptr || _raytracing_hidden_by_visibility_range(p_scenario, instance, p_camera_position, p_viewport_mask)) {
 			continue;
 		}
 		RendererSceneRender::RaytracingInstance rt_instance;

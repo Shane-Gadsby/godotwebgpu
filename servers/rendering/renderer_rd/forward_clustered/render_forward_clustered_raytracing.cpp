@@ -471,7 +471,9 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 				continue;
 			}
 			request.vertex_buffer = mesh_storage->mesh_surface_get_vertex_buffer_rd_rid(mesh, surface_index);
-			request.version = surface.version;
+			// The mesh's own version, not surface.version, which moves every time a skinned or blend shaped instance is
+			// deformed: the entry holds indices and attributes, which deforming does not change.
+			request.version = mesh_storage->mesh_surface_get_geometry_version(sd->surface);
 			request.index_buffer = surface.index_buffer;
 			request.index_count = surface.index_count;
 			request.indices_16 = surface.vertex_count <= 65536;

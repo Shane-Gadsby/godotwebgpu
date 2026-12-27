@@ -165,7 +165,7 @@ void LightStorage::_light_initialize(RID p_light, RSE::LightType p_type) {
 	light.param[RSE::LIGHT_PARAM_SHADOW_PANCAKE_SIZE] = 20.0;
 	light.param[RSE::LIGHT_PARAM_TRANSMITTANCE_BIAS] = 0.05;
 	light.param[RSE::LIGHT_PARAM_INTENSITY] = p_type == RSE::LIGHT_DIRECTIONAL ? 100000.0 : 1000.0;
-	light.param[RSE::LIGHT_PARAM_CONTACT_SHADOW_BLUR] = 1.0;
+	light.param[RSE::LIGHT_PARAM_CONTACT_SHADOW_BLUR] = 2.0;
 	light.param[RSE::LIGHT_PARAM_SPECULAR_SIZE] = 0.0;
 
 	light_owner.initialize_rid(p_light, light);
@@ -383,6 +383,20 @@ bool LightStorage::light_get_allow_contact_shadows(RID p_light) const {
 	ERR_FAIL_NULL_V(light, true);
 
 	return light->allow_contact_shadows;
+}
+
+bool LightStorage::light_has_positional_contact_shadows(RID p_light, real_t p_distance) const {
+	const Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL_V(light, false);
+
+	if (!light->shadow || !light->allow_contact_shadows || light->param[RSE::LIGHT_PARAM_SHADOW_OPACITY] <= 0.001 || light->param[RSE::LIGHT_PARAM_ENERGY] == 0.0) {
+		return false;
+	}
+	// Past these distances update_light_buffers() drops the light or its shadow.
+	if (light->distance_fade && (p_distance > light->distance_fade_begin + light->distance_fade_length || p_distance > light->distance_fade_shadow + light->distance_fade_length)) {
+		return false;
+	}
+	return true;
 }
 
 void LightStorage::light_omni_set_shadow_mode(RID p_light, RSE::LightOmniShadowMode p_mode) {
@@ -1073,6 +1087,8 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 
 		light_data.attenuation = light->param[RSE::LIGHT_PARAM_ATTENUATION];
 		light_data.rt_shadow_index = 0xFFFFFFFF;
+		const int64_t contact_shadow = p_render_data->positional_contact_shadows.find(light_instance->self);
+		light_data.sscs_index = contact_shadow >= 0 ? uint32_t(p_render_data->contact_shadows.size() + contact_shadow) : 0xFFFFFFFF;
 
 		// Reuse fade begin, fade length and distance for shadow LOD determination later.
 		float fade_begin = 0.0;

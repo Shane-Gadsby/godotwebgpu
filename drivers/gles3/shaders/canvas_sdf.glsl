@@ -52,6 +52,15 @@ vec4 float_to_vec4(float p_float) {
 	return comp;
 }
 
+// The distance, in [-1, 1], as sample_sdf() in sdf_inc.glsl reads it back.
+vec4 store_distance(float p_distance) {
+#ifdef SDF_PACKED
+	return float_to_vec4(p_distance * 0.5 + 0.5);
+#else
+	return vec4(p_distance, 0.0, 0.0, 1.0);
+#endif
+}
+
 void main() {
 	ivec2 pos = ivec2(gl_FragCoord.xy);
 
@@ -175,7 +184,7 @@ void main() {
 
 	d /= SDF_MAX_LENGTH;
 	d = clamp(d, -1.0, 1.0);
-	distance_field = float_to_vec4(d*0.5+0.5);
+	distance_field = store_distance(d);
 
 #endif
 
@@ -199,7 +208,7 @@ void main() {
 	}
 	d /= SDF_MAX_LENGTH;
 	d = clamp(d, -1.0, 1.0);
-	distance_field = float_to_vec4(d*0.5+0.5);
+	distance_field = store_distance(d);
 
 #endif
 }

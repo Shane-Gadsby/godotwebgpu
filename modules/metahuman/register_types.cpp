@@ -33,6 +33,9 @@
 #include "metahuman_dna.h"
 #include "metahuman_hair_simulator.h"
 #include "metahuman_rig.h"
+#include "metahuman_strand_data.h"
+#include "metahuman_strand_effect.h"
+#include "metahuman_strand_hair.h"
 
 #include "core/object/class_db.h"
 
@@ -58,6 +61,10 @@ void initialize_metahuman_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(MetaHumanRig);
 		GDREGISTER_CLASS(MetaHumanHairSimulation);
 		GDREGISTER_CLASS(MetaHumanHairSimulator);
+		GDREGISTER_CLASS(MetaHumanHairDensity);
+		GDREGISTER_CLASS(MetaHumanStrandData);
+		GDREGISTER_CLASS(MetaHumanStrandEffect);
+		GDREGISTER_CLASS(MetaHumanStrandHair);
 	}
 
 #ifdef TOOLS_ENABLED
@@ -69,4 +76,7 @@ void initialize_metahuman_module(ModuleInitializationLevel p_level) {
 }
 
 void uninitialize_metahuman_module(ModuleInitializationLevel p_level) {
+	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		MetaHumanStrandHair::cleanup();
+	}
 }
