@@ -2992,6 +2992,11 @@ void main() {
 
 	float sss_strength = 0.0;
 
+#ifdef SPECULAR_LOBES_USED
+	// Forward+ and Mobile draw two specular lobes from this; here there is one, at ROUGHNESS.
+	vec3 specular_lobes = vec3(1.0, 1.0, 0.0);
+#endif
+
 #ifdef STREAMING_LOD_USED
 	// Not used, but needed so shaders that write STREAMING_LOD still compile.
 	float streaming_lod = 0.0;

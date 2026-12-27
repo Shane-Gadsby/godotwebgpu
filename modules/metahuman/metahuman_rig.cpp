@@ -35,9 +35,11 @@
 #include "core/config/engine.h"
 #include "core/object/class_db.h"
 #include "scene/3d/camera_3d.h"
+#include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/skeleton_3d.h"
 #include "scene/3d/visual_instance_3d.h"
 #include "scene/main/viewport.h"
+#include "servers/rendering/rendering_server.h"
 
 namespace {
 
@@ -327,6 +329,103 @@ void MetaHumanRig::_update_lods(Skeleton3D *p_skeleton) {
 	}
 }
 
+// Where the skin shader's `wrinkle_weights` hold one animated map: the slot (a mask slice for one of the
+// three maps) times 4 plus the mask's channel. Names are "head_wm1_normal.head_wm1_blink_L"; the regions and
+// their mask channels are those of Unreal's MF_HeadMask material functions. Each region also has a blood
+// flow channel ("head_cm1_color.head_wm1_blink_L") whose weight is always the same, so it is not read. -1
+// for that and for an unknown name.
+static int _wrinkle_target(const String &p_name) {
+	static const char *REGIONS[] = {
+		// Map 1, mask slices 0 to 3, then the lips (slice 9).
+		"wm1_blink_L", "wm1_blink_R", "wm1_browsRaiseInner_L", "wm1_browsRaiseInner_R",
+		"wm1_browsRaiseOuter_L", "wm1_browsRaiseOuter_R", "wm1_chinRaise_L", "wm1_chinRaise_R",
+		"wm1_jawOpen", "wm1_purse_DL", "wm1_purse_DR", "wm1_purse_UL",
+		"wm1_purse_UR", "wm1_squintInner_L", "wm1_squintInner_R", "",
+		"wm13_lips_DL", "wm13_lips_DR", "wm13_lips_UL", "wm13_lips_UR",
+		// Map 2, slices 4 to 6.
+		"wm2_browsDown_L", "wm2_browsDown_R", "wm2_browsLateral_L", "wm2_browsLateral_R",
+		"wm2_mouthStretch_L", "wm2_mouthStretch_R", "wm2_neckStretch_L", "wm2_neckStretch_R",
+		"wm2_noseWrinkler_L", "wm2_noseWrinkler_R", "", "",
+		// Map 3, slices 7 and 8, then the lips again.
+		"wm3_cheekRaiseInner_L", "wm3_cheekRaiseInner_R", "wm3_cheekRaiseOuter_L", "wm3_cheekRaiseOuter_R",
+		"wm3_cheekRaiseUpper_L", "wm3_cheekRaiseUpper_R", "wm3_smile_L", "wm3_smile_R",
+		"wm13_lips_DL", "wm13_lips_DR", "wm13_lips_UL", "wm13_lips_UR"
+	};
+	static constexpr int MAP_1_END = 20;
+	static constexpr int MAP_2_END = 32;
+
+	const String map = p_name.get_slice(".", 0);
+	const int map_number = map.length() > 7 ? map.substr(7, 1).to_int() : 0; // After "head_wm" or "head_cm".
+	const String region = p_name.get_slice(".", 1).trim_prefix("head_");
+	const int begin = map_number == 1 ? 0 : (map_number == 2 ? MAP_1_END : MAP_2_END);
+	const int end = map_number == 1 ? MAP_1_END : (map_number == 2 ? MAP_2_END : (int)std_size(REGIONS));
+	if (!map.ends_with("_normal") || map_number < 1 || map_number > 3 || region.is_empty()) {
+		return -1;
+	}
+	for (int i = begin; i < end; i++) {
+		if (region == REGIONS[i]) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void MetaHumanRig::_bind_wrinkles(Skeleton3D *p_skeleton) {
+	wrinkle_meshes.clear();
+	wrinkle_targets.clear();
+	for (int i = 0; i < p_skeleton->get_child_count(); i++) {
+		const MeshInstance3D *mesh = Object::cast_to<MeshInstance3D>(p_skeleton->get_child(i));
+		if (mesh && mesh->has_meta(SNAME("metahuman_wrinkles"))) {
+			wrinkle_meshes.push_back(mesh->get_instance_id());
+		}
+	}
+	const PackedStringArray names = face.dna.is_valid() ? face.dna->get_animated_map_names() : PackedStringArray();
+	for (int i = 0; i < names.size(); i++) {
+		wrinkle_targets.push_back(_wrinkle_target(names[i]));
+	}
+}
+
+// Writes the weights to the meshes' instance uniforms, through the rendering server so that they are
+// never saved in the scene.
+void MetaHumanRig::_update_wrinkles(bool p_force) {
+	if (!face.instance || wrinkle_meshes.is_empty()) {
+		return;
+	}
+	Vector4 values[WRINKLE_SLOTS];
+	const rl4::ConstArrayView<float> outputs = face.instance->getAnimatedMapOutputs();
+	const uint32_t count = MIN((uint32_t)outputs.size(), wrinkle_targets.size());
+	for (uint32_t i = 0; i < count; i++) {
+		const int target = wrinkle_targets[i];
+		if (target >= 0) {
+			values[target / 4][target % 4] = CLAMP(outputs[i], 0.0f, 1.0f);
+		}
+	}
+	for (int slot = 0; slot < WRINKLE_SLOTS; slot++) {
+		if (!p_force && values[slot] == wrinkle_values[slot]) {
+			continue;
+		}
+		wrinkle_values[slot] = values[slot];
+		const StringName uniform = vformat("wrinkle_%d", slot);
+		for (const ObjectID &id : wrinkle_meshes) {
+			const MeshInstance3D *mesh = ObjectDB::get_instance<MeshInstance3D>(id);
+			if (mesh) {
+				RS::get_singleton()->instance_geometry_set_shader_parameter(mesh->get_instance(), uniform, values[slot]);
+			}
+		}
+	}
+}
+
+PackedFloat32Array MetaHumanRig::get_animated_map_weights() const {
+	PackedFloat32Array weights;
+	if (face.instance) {
+		const rl4::ConstArrayView<float> outputs = face.instance->getAnimatedMapOutputs();
+		for (float value : outputs) {
+			weights.push_back(value);
+		}
+	}
+	return weights;
+}
+
 void MetaHumanRig::_evaluate_rig(Rig &r_rig, Skeleton3D *p_skeleton, bool p_face) {
 	if (!r_rig.instance) {
 		return;
@@ -411,15 +510,20 @@ void MetaHumanRig::_process_modification(double p_delta) {
 	if (!skeleton) {
 		return;
 	}
-	// Body first: the face reads the neck and head the body's animation posed.
+	const bool bind_wrinkles = face.instance && !face.bound;
 	for (Rig *rig : { &body, &face }) {
 		if (!rig->bound) {
 			_bind_rig(*rig, skeleton, rig == &face);
 		}
 	}
 	_update_lods(skeleton);
+	// Body first: the face reads the neck and head the body's animation posed.
 	_evaluate_rig(body, skeleton, false);
 	_evaluate_rig(face, skeleton, true);
+	if (bind_wrinkles) {
+		_bind_wrinkles(skeleton);
+	}
+	_update_wrinkles(bind_wrinkles);
 }
 
 void MetaHumanRig::_controls_changed() {
@@ -632,6 +736,7 @@ void MetaHumanRig::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_face_lod_distances", "distances"), &MetaHumanRig::set_face_lod_distances);
 	ClassDB::bind_method(D_METHOD("get_face_lod_distances"), &MetaHumanRig::get_face_lod_distances);
 	ClassDB::bind_method(D_METHOD("get_control_names"), &MetaHumanRig::get_control_names);
+	ClassDB::bind_method(D_METHOD("get_animated_map_weights"), &MetaHumanRig::get_animated_map_weights);
 	ClassDB::bind_method(D_METHOD("set_control", "name", "value"), &MetaHumanRig::set_control);
 	ClassDB::bind_method(D_METHOD("get_control", "name"), &MetaHumanRig::get_control);
 	ClassDB::bind_method(D_METHOD("reset_controls"), &MetaHumanRig::reset_controls);

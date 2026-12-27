@@ -705,6 +705,7 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.renames["CLEARCOAT_ROUGHNESS"] = "clearcoat_roughness_highp";
 		actions.renames["ANISOTROPY"] = "anisotropy_highp";
 		actions.renames["ANISOTROPY_FLOW"] = "anisotropy_flow_highp";
+		actions.renames["SPECULAR_LOBES"] = "specular_lobes";
 		actions.renames["SSS_STRENGTH"] = "sss_strength_highp";
 		actions.renames["SSS_TRANSMITTANCE_COLOR"] = "transmittance_color_highp";
 		actions.renames["SSS_TRANSMITTANCE_DEPTH"] = "transmittance_depth_highp";
@@ -790,6 +791,7 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.usage_defines["ALPHA_TEXTURE_COORDINATE"] = "@ALPHA_ANTIALIASING_EDGE";
 		actions.usage_defines["PREMUL_ALPHA_FACTOR"] = "#define PREMUL_ALPHA_USED";
 
+		actions.usage_defines["SPECULAR_LOBES"] = "#define SPECULAR_LOBES_USED\n";
 		actions.usage_defines["SSS_STRENGTH"] = "#define ENABLE_SSS\n";
 		actions.usage_defines["SSS_TRANSMITTANCE_DEPTH"] = "#define ENABLE_TRANSMITTANCE\n";
 		actions.usage_defines["BACKLIGHT"] = "#define LIGHT_BACKLIGHT_USED\n";
@@ -832,6 +834,7 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.render_mode_defines["diffuse_toon"] = "#define DIFFUSE_TOON\n";
 
 		actions.render_mode_defines["sss_mode_skin"] = "#define SSS_MODE_SKIN\n";
+		actions.render_mode_defines["sss_world_radius"] = "#define SSS_MODE_WORLD_RADIUS\n";
 
 		actions.render_mode_defines["specular_schlick_ggx"] = "#define SPECULAR_SCHLICK_GGX\n";
 

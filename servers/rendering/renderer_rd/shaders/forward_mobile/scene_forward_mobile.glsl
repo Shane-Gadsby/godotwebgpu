@@ -1202,6 +1202,9 @@ void main() {
 	vec2 screen_uv = gl_FragCoord.xy * scene_data.screen_pixel_size;
 
 	float sss_strength_highp = 0.0;
+#ifdef SPECULAR_LOBES_USED
+	vec3 specular_lobes = vec3(1.0, 1.0, 0.0);
+#endif
 
 #ifdef ALPHA_SCISSOR_USED
 	float alpha_scissor_threshold_highp = 1.0;
@@ -1258,6 +1261,10 @@ void main() {
 	{
 #CODE : FRAGMENT
 	}
+
+#if defined(SPECULAR_LOBES_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && !defined(USE_VERTEX_LIGHTING)
+	light_specular_lobes = hvec3(specular_lobes);
+#endif
 
 	// Store variables in half precision after user shader code is run.
 	hvec3 view = hvec3(view_highp);
@@ -1333,7 +1340,8 @@ void main() {
 	hvec3 geo_normal = normalize(normal);
 #endif // NORMAL_USED
 
-#ifdef LIGHT_TRANSMITTANCE_USED
+// With a radius in metres (sss_world_radius) the strength is a length, not an amount: it leaves transmittance alone.
+#if defined(LIGHT_TRANSMITTANCE_USED) && !defined(SSS_MODE_WORLD_RADIUS)
 #ifdef SSS_MODE_SKIN
 	transmittance_color.a = sss_strength;
 #else
@@ -1819,6 +1827,9 @@ void main() {
 #ifdef LIGHT_BACKLIGHT_USED
 								backlight,
 #endif
+#ifdef LIGHT_TRANSMITTANCE_USED
+								transmittance_color, transmittance_depth, transmittance_boost, transmittance_depth,
+#endif
 #ifdef LIGHT_RIM_USED
 								rim, rim_tint,
 #endif
@@ -2245,14 +2256,14 @@ void main() {
 #ifdef LIGHT_BACKLIGHT_USED
 					backlight,
 #endif
-/* not supported here
 #ifdef LIGHT_TRANSMITTANCE_USED
+					// No thickness from the shadow map for directional lights here: as deep as the material says, so
+					// next to nothing comes through.
 					transmittance_color,
 					transmittance_depth,
 					transmittance_boost,
-					transmittance_z,
+					transmittance_depth,
 #endif
-*/
 #ifdef LIGHT_RIM_USED
 					rim, rim_tint,
 #endif
@@ -2281,13 +2292,11 @@ void main() {
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
-/*
 #ifdef LIGHT_TRANSMITTANCE_USED
 				transmittance_color,
 				transmittance_depth,
 				transmittance_boost,
 #endif
-*/
 #ifdef LIGHT_RIM_USED
 				rim,
 				rim_tint,
@@ -2313,13 +2322,11 @@ void main() {
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
-/*
 #ifdef LIGHT_TRANSMITTANCE_USED
 				transmittance_color,
 				transmittance_depth,
 				transmittance_boost,
 #endif
-*/
 #ifdef LIGHT_RIM_USED
 				rim,
 				rim_tint,
@@ -2345,13 +2352,11 @@ void main() {
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
-/*
 #ifdef LIGHT_TRANSMITTANCE_USED
 				transmittance_color,
 				transmittance_depth,
 				transmittance_boost,
 #endif
-*/
 #ifdef LIGHT_RIM_USED
 				rim,
 				rim_tint,

@@ -1563,6 +1563,9 @@ void fragment_shader(in SceneData scene_data) {
 	vec2 screen_uv = gl_FragCoord.xy * scene_data.screen_pixel_size;
 
 	float sss_strength = 0.0;
+#ifdef SPECULAR_LOBES_USED
+	vec3 specular_lobes = vec3(1.0, 1.0, 0.0);
+#endif
 
 #ifdef ALPHA_SCISSOR_USED
 	float alpha_scissor_threshold = 1.0;
@@ -1620,6 +1623,10 @@ void fragment_shader(in SceneData scene_data) {
 #CODE : FRAGMENT
 	}
 
+#if defined(SPECULAR_LOBES_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && !defined(USE_VERTEX_LIGHTING)
+	light_specular_lobes = hvec3(specular_lobes);
+#endif
+
 	float roughness = roughness_highp;
 	float metallic = metallic_highp;
 	vec3 albedo = albedo_highp;
@@ -1628,7 +1635,8 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 normal = normal_highp;
 #endif
 
-#ifdef LIGHT_TRANSMITTANCE_USED
+#if defined(LIGHT_TRANSMITTANCE_USED) && !defined(SSS_MODE_WORLD_RADIUS)
+	// With a radius in metres the strength is a length, not an amount: it leaves transmittance alone.
 	transmittance_color.a *= sss_strength;
 #endif
 
@@ -3566,6 +3574,14 @@ void fragment_shader(in SceneData scene_data) {
 
 #else
 
+#ifdef SSS_MODE_WORLD_RADIUS
+	// Stored in micrometres, which the scattering pass tells from a strength by its size. Without the pass, nothing.
+	if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSS) && sss_strength > 2e-6) {
+		sss_strength = min(sss_strength, 0.06) * 1e6;
+	} else {
+		sss_strength = 0.0;
+	}
+#endif
 #ifdef SSS_MODE_SKIN
 	sss_strength = -sss_strength;
 #endif

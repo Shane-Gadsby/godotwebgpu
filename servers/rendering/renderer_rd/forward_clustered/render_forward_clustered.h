@@ -359,6 +359,7 @@ private:
 		SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR = (1 << 2),
 		SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR = (1 << 3),
 		SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS = (1 << 4),
+		SCREEN_SPACE_EFFECTS_FLAGS_USE_SSS = (1 << 5),
 	};
 
 	void _setup_weather_ubo();
@@ -545,6 +546,7 @@ private:
 		bool contact_shadows_used = false;
 		bool used_depth_texture = false;
 		bool used_sss = false;
+		bool sss_pass_runs = false; // The opaque pass' output goes through sub surface scattering.
 		bool used_lightmap = false;
 		bool used_opaque_stencil = false;
 

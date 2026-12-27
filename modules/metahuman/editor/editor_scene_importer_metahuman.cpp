@@ -42,7 +42,9 @@
 
 #include "core/config/project_settings.h"
 #include "core/io/config_file.h"
+#include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/image.h"
 #include "core/io/json.h"
 #include "core/io/resource_loader.h"
 #include "editor/file_system/editor_file_system.h"
@@ -50,6 +52,7 @@
 #include "scene/3d/skeleton_3d.h"
 #include "scene/resources/3d/importer_mesh.h"
 #include "scene/resources/3d/skin.h"
+#include "scene/resources/image_texture.h"
 #include "scene/resources/material.h"
 #include "scene/resources/surface_tool.h"
 
@@ -67,6 +70,8 @@ namespace {
 // Marks the texture import settings this importer chose, so it applies them once and never
 // overwrites what a user changed afterwards.
 const String TEXTURE_GENERATOR_KEY = "metahuman_importer";
+// Version of those settings. 2 added high quality compression for color maps.
+const int TEXTURE_GENERATOR_VERSION = 2;
 
 // Where the shaders every imported character shares are written (metahuman_shared_shader.h).
 const String SHARED_SHADER_FOLDER = "res://metahuman_shaders";
@@ -134,6 +139,9 @@ struct Context {
 	Ref<Skin> skin;
 	Vector<Transform3D> global_rests;
 
+	Ref<Texture2D> wrinkle_masks;
+	bool wrinkle_masks_loaded = false;
+
 	// Head LOD 0, which groom roots bind to.
 	MetaHumanSkinSurface head_surface;
 	// The groom eyelashes replace the DNA's eyelash cards.
@@ -197,6 +205,8 @@ enum TextureKind {
 	TEXTURE_COLOR,
 	TEXTURE_DATA,
 	TEXTURE_NORMAL,
+	// Data the shader multiplies up (the wrinkle maps), where block noise shows as much as in color.
+	TEXTURE_DELTA,
 };
 
 Ref<Texture2D> _texture(Context &p_ctx, const String &p_relative_path, TextureKind p_kind) {
@@ -211,15 +221,17 @@ Ref<Texture2D> _texture(Context &p_ctx, const String &p_relative_path, TextureKi
 	}
 
 	if (p_ctx.option("metahuman/textures/configure_import", true) && EditorFileSystem::get_singleton()) {
-		bool configured = false;
+		int configured = 0; // Version of the settings the importer applied, 0 for none.
 		Ref<ConfigFile> config;
 		config.instantiate();
 		if (config->load(path + ".import") == OK && config->has_section_key("remap", "generator_parameters")) {
 			const Dictionary generator = config->get_value("remap", "generator_parameters");
-			configured = generator.has(TEXTURE_GENERATOR_KEY);
+			configured = generator.get(TEXTURE_GENERATOR_KEY, 0);
 		}
-		if (!configured) {
-			HashMap<StringName, Variant> settings;
+		// BC1 (and its like) leaves 4x4 pixel blocks of color noise in smooth skin.
+		const bool high_quality = (p_kind == TEXTURE_COLOR || p_kind == TEXTURE_DELTA) && bool(p_ctx.option("metahuman/textures/high_quality_color", true));
+		HashMap<StringName, Variant> settings;
+		if (configured == 0) {
 			settings[SNAME("compress/mode")] = 2; // VRAM Compressed.
 			settings[SNAME("mipmaps/generate")] = true;
 			settings[SNAME("process/size_limit")] = p_ctx.option("metahuman/textures/max_size", 2048);
@@ -228,8 +240,16 @@ Ref<Texture2D> _texture(Context &p_ctx, const String &p_relative_path, TextureKi
 				// Unreal's normal maps are in DirectX convention.
 				settings[SNAME("process/normal_map_invert_y")] = true;
 			}
+			if (high_quality) {
+				settings[SNAME("compress/high_quality")] = true;
+			}
+		} else if (configured < TEXTURE_GENERATOR_VERSION && high_quality) {
+			// Imported by an older version: add only what is new, the rest is kept.
+			settings[SNAME("compress/high_quality")] = true;
+		}
+		if (!settings.is_empty()) {
 			Dictionary generator;
-			generator[TEXTURE_GENERATOR_KEY] = 1;
+			generator[TEXTURE_GENERATOR_KEY] = TEXTURE_GENERATOR_VERSION;
 			EditorFileSystem::get_singleton()->update_file(path);
 			EditorFileSystem::get_singleton()->reimport_append(path, settings, String(), generator);
 		}
@@ -250,14 +270,23 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 	String code;
 	// The file the shader is shared through: options that change the source get a file of their own.
 	String file = p_kind;
-	if (p_kind == "skin") {
+	if (p_kind == "skin" || p_kind == "skin_wrinkles") {
 		code = MetaHumanShaders::SKIN;
+		if (p_kind == "skin_wrinkles") {
+			const int fragment = code.find("void fragment()");
+			const int detail = code.find(MetaHumanShaders::SKIN_DETAIL_Z_LINE);
+			ERR_FAIL_COND_V_MSG(fragment < 0 || detail < 0, Ref<Shader>(), "MetaHuman: SKIN no longer has the places the wrinkle code goes.");
+			code = code.substr(0, fragment) + MetaHumanShaders::SKIN_WRINKLE_UNIFORMS + code.substr(fragment, detail - fragment) +
+					MetaHumanShaders::SKIN_WRINKLE_FRAGMENT + code.substr(detail);
+		}
 		if (!p_ctx.option("metahuman/materials/subsurface_scattering", true)) {
-			code = code.replace(MetaHumanShaders::SKIN_SSS_LINE, "");
-			file = "skin_no_subsurface";
+			code = code.replace(MetaHumanShaders::SKIN_SSS_LINES, "");
+			file = p_kind + "_no_subsurface";
 		}
 	} else if (p_kind == "eye") {
 		code = MetaHumanShaders::EYE;
+	} else if (p_kind == "eye_occlusion") {
+		code = MetaHumanShaders::EYE_OCCLUSION;
 	} else if (p_kind == "wet") {
 		code = MetaHumanShaders::WET;
 	} else if (p_kind == "teeth") {
@@ -321,6 +350,108 @@ void _bind_texture(Context &p_ctx, const Ref<ShaderMaterial> &p_material, const 
 	}
 }
 
+// Unreal's ten wrinkle region masks, in the order of its T_head_wm_msk_Array (the slices SKIN_WRINKLE_FRAGMENT
+// reads). misc/export_wrinkle_masks.py writes them out of an Unreal install.
+const char *const WRINKLE_MASKS[] = {
+	"T_head_wm1_msk_01",
+	"T_head_wm1_msk_02",
+	"T_head_wm1_msk_03",
+	"T_head_wm1_msk_04a",
+	"T_head_wm2_msk_01",
+	"T_head_wm2_msk_02",
+	"T_head_wm2_msk_03a",
+	"T_head_wm3_msk_01",
+	"T_head_wm3_msk_02",
+	"T_head_wm13_msk_01",
+};
+// The masks are soft blobs: this is plenty, and the atlas is stored in the scene.
+constexpr int WRINKLE_MASK_SIZE = 512;
+
+Ref<Texture2D> _wrinkle_masks(Context &p_ctx) {
+	if (p_ctx.wrinkle_masks_loaded) {
+		return p_ctx.wrinkle_masks;
+	}
+	p_ctx.wrinkle_masks_loaded = true;
+
+	const String folder = p_ctx.option("metahuman/materials/wrinkle_masks", String());
+	if (folder.is_empty()) {
+		return Ref<Texture2D>();
+	}
+	Vector<Ref<Image>> slices;
+	for (const char *name : WRINKLE_MASKS) {
+		const String path = folder.path_join(String(name) + ".png");
+		if (!FileAccess::exists(path)) {
+			break;
+		}
+		// Read as a file: they need not be imported textures.
+		Ref<Image> image = memnew(Image);
+		if (image->load_png_from_buffer(FileAccess::get_file_as_bytes(path)) != OK) {
+			break;
+		}
+		image->convert(Image::FORMAT_RGBA8);
+		image->resize(WRINKLE_MASK_SIZE, WRINKLE_MASK_SIZE, Image::INTERPOLATE_BILINEAR);
+		slices.push_back(image);
+	}
+	if (slices.size() != (int)std::size(WRINKLE_MASKS)) {
+		if (slices.is_empty() && !DirAccess::dir_exists_absolute(folder)) {
+			print_line(vformat("MetaHuman: no wrinkle region masks in '%s', so the face gets no wrinkle or blood flow maps (see the MetaHuman guide).", folder));
+		} else {
+			WARN_PRINT(vformat("MetaHuman: '%s' lacks some of the ten wrinkle region masks (from %s.png); the face gets no wrinkle maps.", folder, WRINKLE_MASKS[slices.size()]));
+		}
+		return Ref<Texture2D>();
+	}
+	// Four tiles by three, as SKIN_WRINKLE_FRAGMENT reads them.
+	Ref<Image> atlas = Image::create_empty(WRINKLE_MASK_SIZE * 4, WRINKLE_MASK_SIZE * 3, false, Image::FORMAT_RGBA8);
+	for (int i = 0; i < slices.size(); i++) {
+		atlas->blit_rect(slices[i], Rect2i(0, 0, WRINKLE_MASK_SIZE, WRINKLE_MASK_SIZE), Point2i(i % 4, i / 4) * WRINKLE_MASK_SIZE);
+	}
+	atlas->generate_mipmaps();
+	p_ctx.wrinkle_masks = ImageTexture::create_from_image(atlas);
+	return p_ctx.wrinkle_masks;
+}
+
+// A copy of the face's skin material that also draws the wrinkle and blood flow maps, or null if the export
+// has none or the region masks are missing.
+Ref<ShaderMaterial> _wrinkle_material(Context &p_ctx, const Ref<Material> &p_material, const Dictionary &p_def) {
+	Ref<ShaderMaterial> source = p_material;
+	if (source.is_null()) {
+		return Ref<ShaderMaterial>();
+	}
+	static const char *ROLES[][2] = {
+		{ "normal_animated_wm1", "wrinkle_normal_1" },
+		{ "normal_animated_wm2", "wrinkle_normal_2" },
+		{ "normal_animated_wm3", "wrinkle_normal_3" },
+		{ "base_color_animated_cm1", "wrinkle_color_1" },
+		{ "base_color_animated_cm2", "wrinkle_color_2" },
+		{ "base_color_animated_cm3", "wrinkle_color_3" },
+	};
+	int found = 0;
+	const Array textures = p_def.get("textures", Array());
+	for (int i = 0; i < textures.size(); i++) {
+		const Dictionary texture = textures[i];
+		for (const auto &role : ROLES) {
+			if (String(texture.get("role", "")) == role[0]) {
+				found++;
+			}
+		}
+	}
+	if (found != (int)std::size(ROLES)) {
+		return Ref<ShaderMaterial>();
+	}
+	const Ref<Texture2D> masks = _wrinkle_masks(p_ctx);
+	if (masks.is_null()) {
+		return Ref<ShaderMaterial>();
+	}
+	Ref<ShaderMaterial> material = source->duplicate();
+	material->set_shader(_shader(p_ctx, "skin_wrinkles"));
+	for (const auto &role : ROLES) {
+		// Data, also the colour ones: they are deltas around grey.
+		_bind_texture(p_ctx, material, p_def, role[0], role[1], TEXTURE_DELTA);
+	}
+	material->set_shader_parameter("wrinkle_masks", masks);
+	return material;
+}
+
 // True for the slots Unreal hides (`M_Hide`): saliva and the ear cartilage.
 bool _is_hidden_material(const Dictionary &p_def) {
 	return String(p_def.get("display_name", "")) == "M_Hide";
@@ -350,12 +481,16 @@ Ref<Material> _material(Context &p_ctx, const String &p_id, const String &p_fall
 		_bind_texture(p_ctx, material, def, "iris_base_color", "iris_color_map", TEXTURE_COLOR);
 		_bind_texture(p_ctx, material, def, "sclera_normal", "sclera_normal_map", TEXTURE_NORMAL);
 		_bind_texture(p_ctx, material, def, "iris_normal", "iris_normal_map", TEXTURE_NORMAL);
-	} else if (type == "eye_shell" || type == "eye_edge") {
+		_bind_texture(p_ctx, material, def, "veins", "veins_map", TEXTURE_COLOR);
+	} else if (type == "eye_shell") {
+		material->set_shader(_shader(p_ctx, "eye_occlusion"));
+	} else if (type == "eye_edge") {
 		material->set_shader(_shader(p_ctx, "wet"));
 	} else if (type == "teeth") {
 		material->set_shader(_shader(p_ctx, "teeth"));
 		_bind_texture(p_ctx, material, def, "base_color", "base_color_map", TEXTURE_COLOR);
 		_bind_texture(p_ctx, material, def, "normal", "normal_map", TEXTURE_NORMAL);
+		_bind_texture(p_ctx, material, def, "teeth_mask_001", "mouth_mask_map", TEXTURE_DATA);
 		_bind_texture(p_ctx, material, def, "teeth_mask_002", "mouth_depth_map", TEXTURE_DATA);
 	} else if (type == "eyelashes") {
 		material->set_shader(_shader(p_ctx, "eyelashes"));
@@ -691,9 +826,17 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 				}
 			}
 			const String material_id = info.material_id.is_empty() ? dna_name : info.material_id;
-			const Ref<Material> material = _material(p_ctx, material_id, dna_name.trim_suffix("_mesh"));
+			Ref<Material> material = _material(p_ctx, material_id, dna_name.trim_suffix("_mesh"));
 			if (lod == 0 && (info.material_type == "head" || info.material_type == "body")) {
 				_fit_skin_detail(p_ctx, material, arrays, end);
+			}
+			bool wrinkles = false;
+			if (lod == 0 && info.material_type == "head" && p_ctx.material_defs.has(material_id)) {
+				const Ref<ShaderMaterial> wrinkled = _wrinkle_material(p_ctx, material, p_ctx.material_defs[material_id]);
+				if (wrinkled.is_valid()) {
+					material = wrinkled;
+					wrinkles = true;
+				}
 			}
 
 			Ref<ImporterMesh> mesh;
@@ -713,6 +856,10 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 			if (info.material_type == "eye_shell" || info.material_type == "eye_edge" || info.material_type == "eyelashes" || info.material_type == "teeth") {
 				// Small, inside or transparent: their shadows cost a draw each for nothing visible.
 				instance->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+			}
+			if (wrinkles) {
+				// Where MetaHumanRig writes the face's wrinkle weights.
+				instance->set_meta("metahuman_wrinkles", true);
 			}
 			p_ctx.skeleton->add_child(instance, true);
 			instance->set_owner(p_ctx.skeleton->get_owner());
@@ -757,6 +904,10 @@ struct GroomSource {
 	GroomKind kind = GROOM_UNKNOWN;
 	Dictionary material; // The manifest's material, with hair_color.
 	Dictionary settings; // The component's groom settings (root_scale, tip_scale, ...).
+	// From the manifest's groom_groups[].physics: whether Unreal simulates this groom at all, and how
+	// far its strands keep from the body.
+	bool simulate = true;
+	float collision_radius = 0.0; // Meters.
 };
 
 GroomKind _groom_kind(const String &p_name, const String &p_material_type) {
@@ -789,6 +940,18 @@ Vector<GroomSource> _groom_sources(const Context &p_ctx) {
 		GroomSource source;
 		source.path = p_ctx.folder.path_join(String(component.get("path", "")));
 		source.settings = component.get("groom", Dictionary());
+		const Array groups = component.get("groom_groups", Array());
+		bool any_physics = false;
+		bool any_simulates = false;
+		for (int g = 0; g < groups.size(); g++) {
+			const Dictionary physics = Dictionary(groups[g]).get("physics", Dictionary());
+			if (physics.has("simulate")) {
+				any_physics = true;
+				any_simulates = any_simulates || bool(physics["simulate"]);
+			}
+			source.collision_radius = MAX(source.collision_radius, float(physics.get("collision_radius", 0.0)) * 0.01f);
+		}
+		source.simulate = !any_physics || any_simulates;
 		const Array materials = component.get("materials", Array());
 		if (!materials.is_empty()) {
 			const String id = Dictionary(materials[0]).get("name", "");
@@ -916,19 +1079,108 @@ struct GroomDynamics {
 	PackedStringArray mesh_names;
 };
 
-// Collider spheres for the scalp groom: the skull, fitted to the head's vertices above the head joint,
-// then the neck, the upper spine and the shoulders.
-void _add_colliders(const Context &p_ctx, const Ref<MetaHumanHairSimulation> &p_simulation, const LocalVector<Vector3> &p_head_vertices) {
+// The bones that carry a collider, or end one: a body vertex counts for the nearest of these above
+// the bone it is weighted to most (which gathers the correctives and twist bones in).
+const char *const COLLIDER_BONES[] = { "head", "neck_01", "neck_02", "spine_03", "spine_04", "spine_05",
+	"clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r" };
+
+// The rest positions of the body's and the clothing's vertices (LOD 0), by collider bone.
+typedef HashMap<String, LocalVector<Vector3>> ColliderVertices;
+
+ColliderVertices _collider_vertices(const Context &p_ctx) {
+	ColliderVertices result;
+	const int bone_count = p_ctx.skeleton->get_bone_count();
+	LocalVector<int> group;
+	group.resize(bone_count);
+	for (int i = 0; i < bone_count; i++) {
+		group[i] = -1;
+		for (int b = i; b >= 0 && group[i] < 0; b = p_ctx.skeleton->get_bone_parent(b)) {
+			const String name = p_ctx.skeleton->get_bone_name(b);
+			for (const char *collider_bone : COLLIDER_BONES) {
+				if (name == collider_bone) {
+					group[i] = b;
+					break;
+				}
+			}
+		}
+	}
+	for (int i = 0; i < p_ctx.skeleton->get_child_count(); i++) {
+		ImporterMeshInstance3D *instance = Object::cast_to<ImporterMeshInstance3D>(p_ctx.skeleton->get_child(i));
+		// Coarser LODs begin farther away; grooms are not the body.
+		if (!instance || instance->get_mesh().is_null() || instance->get_visibility_range_begin() > 0.0f) {
+			continue;
+		}
+		const String instance_name = instance->get_name();
+		if (instance_name.ends_with("_strands") || instance_name.ends_with("_shell") || instance_name.ends_with("_shadow")) {
+			continue;
+		}
+		const Ref<ImporterMesh> mesh = instance->get_mesh();
+		for (int s = 0; s < mesh->get_surface_count(); s++) {
+			const Array arrays = mesh->get_surface_arrays(s);
+			const PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+			const PackedInt32Array bones = arrays[Mesh::ARRAY_BONES];
+			const PackedFloat32Array weights = arrays[Mesh::ARRAY_WEIGHTS];
+			if (vertices.is_empty() || bones.size() != weights.size()) {
+				continue;
+			}
+			const int per_vertex = bones.size() / vertices.size();
+			for (int v = 0; v < vertices.size(); v++) {
+				int bone = -1;
+				float best = 0.0;
+				for (int k = 0; k < per_vertex; k++) {
+					if (weights[v * per_vertex + k] > best) {
+						best = weights[v * per_vertex + k];
+						bone = bones[v * per_vertex + k];
+					}
+				}
+				// The importer's Skin binds bone i at index i.
+				if (bone >= 0 && bone < bone_count && group[bone] >= 0) {
+					result[p_ctx.skeleton->get_bone_name(group[bone])].push_back(vertices[v]);
+				}
+			}
+		}
+	}
+	return result;
+}
+
+// The radius of a capsule around the segment a-b, fitted to the vertices of the given bones that lie
+// beside it, or p_fallback when there are too few to tell.
+float _fit_radius(const ColliderVertices &p_vertices, std::initializer_list<String> p_bones, const Vector3 &p_a, const Vector3 &p_b, float p_fallback) {
+	const Vector3 axis = p_b - p_a;
+	const float length_squared = axis.length_squared();
+	LocalVector<float> distances;
+	for (const String &bone : p_bones) {
+		const LocalVector<Vector3> *vertices = p_vertices.getptr(bone);
+		if (!vertices) {
+			continue;
+		}
+		for (const Vector3 &v : *vertices) {
+			const float t = length_squared > 1e-8f ? (float)(v - p_a).dot(axis) / length_squared : 0.0f;
+			if (t >= 0.0f && t <= 1.0f) {
+				distances.push_back(v.distance_to(p_a + axis * t));
+			}
+		}
+	}
+	if (distances.size() < 16) {
+		return p_fallback;
+	}
+	distances.sort();
+	return CLAMP(distances[distances.size() * 3 / 4], p_fallback * 0.5f, p_fallback * 1.8f);
+}
+
+// Colliders for the scalp groom: a sphere for the skull, fitted to the head's vertices above the head
+// joint, then capsules for the neck, the upper back and each shoulder, as thick as the body and the
+// clothes there.
+void _add_colliders(const Context &p_ctx, const Ref<MetaHumanHairSimulation> &p_simulation, const LocalVector<Vector3> &p_head_vertices, const ColliderVertices &p_body_vertices) {
 	PackedInt32Array bones;
 	PackedVector3Array offsets;
+	PackedVector3Array tails;
 	PackedFloat32Array radii;
-	const auto add = [&](const String &p_bone, const Vector3 &p_center, float p_radius) {
-		const int bone = p_ctx.skeleton->find_bone(p_bone);
-		if (bone < 0) {
-			return;
-		}
-		bones.push_back(bone);
-		offsets.push_back(p_ctx.global_rests[bone].affine_inverse().xform(p_center));
+	const auto add = [&](int p_bone, const Vector3 &p_a, const Vector3 &p_b, float p_radius) {
+		const Transform3D inverse = p_ctx.global_rests[p_bone].affine_inverse();
+		bones.push_back(p_bone);
+		offsets.push_back(inverse.xform(p_a));
+		tails.push_back(inverse.xform(p_b));
 		radii.push_back(p_radius);
 	};
 	const int head = p_ctx.skeleton->find_bone("head");
@@ -951,32 +1203,37 @@ void _add_colliders(const Context &p_ctx, const Ref<MetaHumanHairSimulation> &p_
 				}
 			}
 			// The mean distance overstates the radius where the skull is narrow; hair sits on it.
-			add("head", center, distance / count * 0.85);
+			add(head, center, center, distance / count * 0.85);
 		}
 	}
-	for (const char *neck : { "neck_01", "neck_02" }) {
-		const int bone = p_ctx.skeleton->find_bone(neck);
-		if (bone >= 0) {
-			add(neck, p_ctx.global_rests[bone].origin, 0.055);
-		}
+	const auto origin = [&](int p_bone) { return p_ctx.global_rests[p_bone].origin; };
+	const int neck = p_ctx.skeleton->find_bone("neck_01");
+	if (head < 0 || neck < 0) {
+		WARN_PRINT("MetaHuman: the skeleton has no 'head' or 'neck_01' bone, so the hair will pass through the head or the neck.");
 	}
-	const int spine = p_ctx.skeleton->find_bone("spine_05");
-	if (spine >= 0) {
-		add("spine_05", p_ctx.global_rests[spine].origin, 0.1);
+	if (neck >= 0 && head >= 0) {
+		add(neck, origin(neck), origin(head), _fit_radius(p_body_vertices, { "neck_01", "neck_02" }, origin(neck), origin(head), 0.055));
+	}
+	const int spine = p_ctx.skeleton->find_bone("spine_04");
+	if (spine >= 0 && neck >= 0) {
+		add(spine, origin(spine), origin(neck), _fit_radius(p_body_vertices, { "spine_04", "spine_05" }, origin(spine), origin(neck), 0.1));
 	}
 	for (const char *side : { "l", "r" }) {
-		const int clavicle = p_ctx.skeleton->find_bone(String("clavicle_") + side);
-		const int upperarm = p_ctx.skeleton->find_bone(String("upperarm_") + side);
+		const String clavicle_name = String("clavicle_") + side;
+		const String upperarm_name = String("upperarm_") + side;
+		const int clavicle = p_ctx.skeleton->find_bone(clavicle_name);
+		const int upperarm = p_ctx.skeleton->find_bone(upperarm_name);
 		if (clavicle >= 0 && upperarm >= 0) {
-			add(String("clavicle_") + side, p_ctx.global_rests[clavicle].origin.lerp(p_ctx.global_rests[upperarm].origin, 0.6), 0.065);
+			add(clavicle, origin(clavicle), origin(upperarm), _fit_radius(p_body_vertices, { clavicle_name, upperarm_name }, origin(clavicle), origin(upperarm), 0.065));
 		}
 	}
 	p_simulation->set_collider_bones(bones);
 	p_simulation->set_collider_offsets(offsets);
+	p_simulation->set_collider_tails(tails);
 	p_simulation->set_collider_radii(radii);
 }
 
-bool _build_dynamics(Context &p_ctx, const MetaHumanGroom &p_groom, GroomDynamics &r_dynamics) {
+bool _build_dynamics(Context &p_ctx, const MetaHumanGroom &p_groom, float p_collision_radius, const ColliderVertices &p_body_vertices, GroomDynamics &r_dynamics) {
 	const int point_count = p_ctx.option("metahuman/hair/guide_points", 16);
 	PackedVector3Array rest;
 	PackedInt32Array root_bones;
@@ -1014,7 +1271,12 @@ bool _build_dynamics(Context &p_ctx, const MetaHumanGroom &p_groom, GroomDynamic
 	r_dynamics.simulation->set_rest_points(rest);
 	r_dynamics.simulation->set_root_bones(root_bones);
 	r_dynamics.simulation->set_root_weights(root_weights);
-	_add_colliders(p_ctx, r_dynamics.simulation, p_ctx.head_vertices);
+	_add_colliders(p_ctx, r_dynamics.simulation, p_ctx.head_vertices, p_body_vertices);
+	// Unreal's radius is for its own solver and bodies (Ava's hair says 5 cm); here it is a margin around
+	// colliders fitted to the skin and the clothes, so more than a centimetre only holds hair off them.
+	r_dynamics.simulation->set_collision_margin(MIN(p_collision_radius, 0.01f));
+	// The rest sag, found here once rather than by every copy of the character at run time.
+	r_dynamics.simulation->bake_equilibrium(p_ctx.global_rests);
 	return true;
 }
 
@@ -1093,6 +1355,7 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 	ERR_FAIL_COND_MSG(p_ctx.head_surface.is_empty(), "MetaHuman: no head LOD 0 to bind the grooms to.");
 	const float strand_fraction = p_ctx.option("metahuman/hair/strand_fraction", 1.0f);
+	const ColliderVertices body_vertices = _collider_vertices(p_ctx);
 	for (const GroomSource &source : p_sources) {
 		Vector<GroomRepresentation> reps;
 		switch (source.kind) {
@@ -1159,12 +1422,16 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 			continue;
 		}
 		GroomDynamics dynamics;
-		const bool dynamic = source.kind == GROOM_SCALP && p_ctx.option("metahuman/hair/dynamic", true) && _build_dynamics(p_ctx, groom, dynamics);
+		const bool dynamic = source.kind == GROOM_SCALP && source.simulate && p_ctx.option("metahuman/hair/dynamic", true) &&
+				_build_dynamics(p_ctx, groom, source.collision_radius, body_vertices, dynamics);
 		for (const GroomRepresentation &rep : reps) {
 			_add_groom_instance(p_ctx, source, groom, rep, dynamic ? &dynamics : nullptr);
 		}
 		if (dynamic && !dynamics.mesh_names.is_empty()) {
 			MetaHumanHairSimulator *simulator = memnew(MetaHumanHairSimulator);
+			// Past the distance where strands give way to the shell (and its fade), the hair is too
+			// small for its sway to show.
+			simulator->set_simulation_distance((float(p_ctx.option("metahuman/hair/scalp_strand_distance", 3.0f)) + 0.5f) * float(p_ctx.option("metahuman/lods/distance_scale", 1.0f)));
 			simulator->set_name(source.path.get_file().get_basename().capitalize().replace(" ", "") + "Simulator");
 			simulator->set_simulation(dynamics.simulation);
 			TypedArray<NodePath> meshes;
@@ -1412,6 +1679,7 @@ void EditorSceneFormatImporterMetaHuman::get_import_options(const String &p_path
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/lods/distance_scale", PROPERTY_HINT_RANGE, "0.1,10,0.01"), 1.0));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/materials/subsurface_scattering"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/materials/skin_detail_size", PROPERTY_HINT_RANGE, "0.002,0.05,0.0005,suffix:m"), 0.012));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::STRING, "metahuman/materials/wrinkle_masks", PROPERTY_HINT_DIR), "res://metahuman_wrinkle_masks"));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp", PROPERTY_HINT_ENUM, "None,Shell,Strands"), SCALP_STRANDS));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/scalp_strand_fraction", PROPERTY_HINT_RANGE, "0.02,1,0.01"), 0.2));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp_strand_points", PROPERTY_HINT_RANGE, "4,64,1"), 10));
@@ -1427,6 +1695,7 @@ void EditorSceneFormatImporterMetaHuman::get_import_options(const String &p_path
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/shell_triangles", PROPERTY_HINT_RANGE, "500,100000,100"), 8000));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/textures/configure_import"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/textures/max_size", PROPERTY_HINT_ENUM, "No Limit:0,512:512,1024:1024,2048:2048,4096:4096,8192:8192"), 2048));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/textures/high_quality_color"), true));
 }
 
 Variant EditorSceneFormatImporterMetaHuman::get_option_visibility(const String &p_path, const String &p_scene_import_type, const String &p_option, const HashMap<StringName, Variant> &p_options) {
@@ -1500,7 +1769,6 @@ Node *EditorSceneFormatImporterMetaHuman::import_scene(const String &p_path, uin
 			}
 		}
 		_add_dna_meshes(ctx, face_dna, "head", FACE_LOD_DISTANCES, (int)std::size(FACE_LOD_DISTANCES), ctx.option("metahuman/lods/face_lod_count", 8));
-		_add_grooms(ctx, grooms);
 	}
 
 #ifdef MODULE_FBX_ENABLED
@@ -1514,6 +1782,10 @@ Node *EditorSceneFormatImporterMetaHuman::import_scene(const String &p_path, uin
 		}
 	}
 #endif
+	// After the clothing, which the hair's colliders are fitted to as well as the body.
+	if (want_face) {
+		_add_grooms(ctx, grooms);
+	}
 
 	MetaHumanRig *rig = memnew(MetaHumanRig);
 	rig->set_name("MetaHumanRig");

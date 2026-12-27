@@ -11,6 +11,81 @@ func check(cond: bool, what: String) -> void:
 		print("FAIL ", what)
 		failures += 1
 
+# The skin materials by their Scatter map (face and body).
+func skin_materials(p_root: Node) -> Array:
+	var found := []
+	for mi: MeshInstance3D in p_root.find_children("*", "MeshInstance3D", true, false):
+		for s in mi.mesh.get_surface_count():
+			var mat := mi.mesh.surface_get_material(s) as ShaderMaterial
+			if mat and mat.shader.code.contains("uniform sampler2D scatter_map") and not found.has(mat):
+				found.append(mat)
+	return found
+
+# A uniform's value: the material's, else the default written in the shader (a headless run has no
+# renderer to ask).
+func uniform_value(p_mat: ShaderMaterial, p_name: String) -> float:
+	var value: Variant = p_mat.get_shader_parameter(p_name)
+	if value != null:
+		return value
+	var found := RegEx.create_from_string("uniform float %s\\b[^=;]*=\\s*([0-9.]+)" % p_name).search(p_mat.shader.code)
+	return float(found.get_string(1)) if found else -1.0
+
+func render_modes(p_mat: ShaderMaterial) -> PackedStringArray:
+	var line := p_mat.shader.code.get_slice("render_mode ", 1).get_slice(";", 0)
+	return line.replace(" ", "").split(",")
+
+func check_skin_materials(p_skel: Node) -> void:
+	var skins := skin_materials(p_skel)
+	check(skins.size() >= 2, "face and body skin materials (%d)" % skins.size())
+	for mat: ShaderMaterial in skins:
+		# A radius in metres: a strength without sss_world_radius is a share of the screen.
+		var radius := uniform_value(mat, "subsurface_radius")
+		check(radius > 0.0 and radius <= 0.03, "%s: the scatter reaches millimetres (radius %.4f m)" % [mat.resource_name, radius])
+		check(render_modes(mat).has("sss_world_radius"), "%s: the radius is in metres at any distance" % mat.resource_name)
+		check(mat.shader.code.contains("SPECULAR = clamp(sqrt(0.5 * srmf.r)"), "%s: the map's specular gives Unreal's reflectance" % mat.resource_name)
+		check(mat.shader.code.contains("SPECULAR_LOBES ="), "%s: two specular lobes" % mat.resource_name)
+		check(mat.shader.code.contains("SSS_TRANSMITTANCE_COLOR ="), "%s: light comes through thin parts" % mat.resource_name)
+		check(render_modes(mat).has("sss_mode_skin"), "%s: red scatters further than green and blue" % mat.resource_name)
+
+# Wrinkle maps (task 1050), when the run has Unreal's region masks (MH_WRINKLE_MASKS to run.sh).
+func check_wrinkles(p_skel: Node, p_rig: MetaHumanRig) -> void:
+	if not DirAccess.dir_exists_absolute("res://metahuman_wrinkle_masks"):
+		print("SKIP wrinkle maps: no region masks")
+		return
+	var face: MeshInstance3D = p_skel.find_child("head_lod0", false, false)
+	var mat := face.mesh.surface_get_material(0) as ShaderMaterial
+	check(face.has_meta("metahuman_wrinkles") and mat.shader.code.contains("wrinkle_masks"), "the face's LOD 0 draws the wrinkle maps")
+	var masks := mat.get_shader_parameter("wrinkle_masks") as Texture2D
+	var atlas := masks.get_image() if masks else null
+	check(atlas != null and atlas.get_size() == Vector2i(2048, 1536), "the atlas of region masks survives the import")
+	for uniform: String in ["wrinkle_normal_1", "wrinkle_normal_2", "wrinkle_normal_3", "wrinkle_color_1", "wrinkle_color_2", "wrinkle_color_3"]:
+		check(mat.get_shader_parameter(uniform) != null, "%s is bound" % uniform)
+	var other: MeshInstance3D = p_skel.find_child("head_lod1", false, false)
+	check(other == null or not other.has_meta("metahuman_wrinkles"), "further LODs do not")
+	p_rig.face_lod = 0
+	var names := p_rig.face_dna.get_animated_map_names()
+	for control in p_rig.get_control_names():
+		p_rig.set_control(control, 1.0)
+	for i in 3:
+		await process_frame
+	var weights := p_rig.get_animated_map_weights()
+	check(weights.size() == names.size(), "a weight for every animated map (%d of %d)" % [weights.size(), names.size()])
+	# Each region has a blood flow channel beside its wrinkle channel: the shader takes one weight for both.
+	var differs := 0.0
+	var on := 0
+	for i in weights.size():
+		var map: String = names[i].get_slice(".", 0)
+		if map.ends_with("_normal"):
+			var twin := map.replace("head_wm", "head_cm").replace("_normal", "_color") + "." + names[i].get_slice(".", 1)
+			var at := names.find(twin)
+			differs = 1.0 if at < 0 else maxf(differs, absf(weights[i] - weights[at]))
+			on += 1 if weights[i] > 0.0 else 0
+	check(differs < 0.001 and on > 30, "%d regions wrinkle, each with the same blood flow weight" % on)
+	p_rig.reset_controls()
+	p_rig.face_lod = -1
+	for i in 3:
+		await process_frame
+
 func _initialize() -> void:
 	var scene: PackedScene = load("res://Ava/head.dna")
 	check(scene != null, "head.dna imports as a scene")
@@ -39,6 +114,10 @@ func _initialize() -> void:
 			print("  mesh %-24s verts %6d  surfaces %d  range %.1f..%.1f  material %s" % [mi.name, v, mi.mesh.get_surface_count(), mi.visibility_range_begin, mi.visibility_range_end, mi.mesh.surface_get_material(0).resource_name if mi.mesh.surface_get_material(0) else "-"])
 	print("total verts (all LODs): ", total_verts)
 	check(skins.size() == 1, "every mesh shares one Skin (%d)" % skins.size())
+
+	check_skin_materials(skel)
+
+	await check_wrinkles(skel, rig)
 
 	# Bind sanity: the left eye mesh should be centered on the left eye joint at rest.
 	var eye_bone := skel.find_bone("FACIAL_L_Eye")
@@ -174,6 +253,25 @@ func _initialize() -> void:
 			orphans.append(file.get_file())
 	check(not kept.is_empty() and orphans.is_empty(), "no unused imported texture is left (%d: %s)" % [orphans.size(), orphans.slice(0, 3)])
 
+	# Color maps are not BC1, whose 4x4 blocks show in skin (the importer asks for high quality).
+	for mesh_name in ["head_lod0", "body_lod0", "eyeLeft_lod0", "teeth_lod0"]:
+		var color_uniform := "sclera_color_map" if mesh_name.begins_with("eye") else "base_color_map"
+		var map: Texture2D = shader_param(skel, mesh_name, color_uniform)
+		var format := map.get_image().get_format() if map else -1
+		check(format in [Image.FORMAT_BPTC_RGBA, Image.FORMAT_ASTC_4x4], "%s %s is BC7 or ASTC (format %d)" % [mesh_name, color_uniform, format])
+
+	# The eyes: a smooth cornea over a matte iris (clear coat), and the export's veins.
+	var eye := shader_material(skel, "eyeLeft_lod0")
+	check(eye != null and eye.shader.code.contains("CLEARCOAT = 1.0;"), "the eye has a cornea (clear coat)")
+	check(shader_param(skel, "eyeLeft_lod0", "veins_map") != null, "the eye has its veins map")
+
+	# The eye shell is the lids' shadow on the eyeball, not a second wet mirror.
+	var shell := shader_material(skel, "eyeshell_lod0")
+	check(shell != null and shell.shader.resource_path.ends_with("/eye_occlusion.gdshader"), "the eye shell is the lid shadow")
+
+	# Teeth, gums and tongue are told apart by the first mouth mask.
+	check(shader_param(skel, "teeth_lod0", "mouth_mask_map") != null, "the mouth has its mask of teeth and tongue")
+
 	print("DONE failures=", failures)
 	quit(failures)
 
@@ -185,3 +283,11 @@ func _files(folder: String, suffix: String) -> Array:
 		if file.ends_with(suffix):
 			found.append(folder.path_join(file))
 	return found
+
+func shader_param(skel: Skeleton3D, mesh_name: String, uniform: String) -> Variant:
+	var material := shader_material(skel, mesh_name)
+	return material.get_shader_parameter(uniform) if material else null
+
+func shader_material(skel: Skeleton3D, mesh_name: String) -> ShaderMaterial:
+	var mi: MeshInstance3D = skel.find_child(mesh_name, false, false)
+	return mi.mesh.surface_get_material(0) as ShaderMaterial if mi else null
