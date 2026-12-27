@@ -63,8 +63,10 @@ func use_face_board() -> void:
 
 
 func after_teleport() -> void:
+	# A jump of more than teleport_distance (0.3 m) or a turn past teleport_angle carries the hair by
+	# itself; this is for smaller ones that should not swing it.
 	for simulator in hair:
-		simulator.reset()
+		simulator.teleport()
 ```
 
 The rig and the hair classes also work on a skeleton you build yourself. This script runs headless and needs no export:
@@ -140,7 +142,7 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/hair/scalp_strand_points` | int 4-64 | `10` | Points per scalp strand |
 | `metahuman/hair/scalp_strand_distance` | float 0.5-20 m | `3.0` | Distance beyond which the shell replaces strands |
 | `metahuman/hair/scalp_strand_coverage` | Solid, Hashed (needs TAA) | Solid | How strand coverage is drawn |
-| `metahuman/hair/dynamic` | bool | `true` | Adds a `MetaHumanHairSimulator` for the scalp hair |
+| `metahuman/hair/dynamic` | bool | `true` | Adds a `MetaHumanHairSimulator` for the scalp hair, unless the export's manifest says Unreal does not simulate that groom |
 | `metahuman/hair/guide_points` | int 4-64 | `16` | Points per simulated guide |
 | `metahuman/hair/eyebrows` | None, Strands | Strands | Eyebrow groom |
 | `metahuman/hair/eyelashes` | DNA Cards, Strands | Strands | The groom, or the DNA's cards |
@@ -168,13 +170,13 @@ reimport keeps its old `Skin`: copy it again.
 |---|---|
 | `MetaHumanRig` (`SkeletonModifier3D`) | Evaluates both rigs with RigLogic after animation. `body_dna`, `face_dna` (`MetaHumanDNA`), `control_mode` (`CONTROL_MODE_EXPRESSIONS` = 0 raw `expressions/*`, `CONTROL_MODE_FACE_BOARD` = 1 `face_board/*`), `set_control(name, value)` (expressions 0 to 1), `get_control(name)`, `get_control_names()`, `reset_controls()`, `body_lod` / `face_lod` (-1 = by camera distance, else fixed), `body_lod_distances`, `face_lod_distances`, `get_current_body_lod()`, `get_current_face_lod()`. Face controls are also properties (`expressions/CTRL_expressions.*`, `face_board/*`) that animation tracks can key. Names of driver inputs such as `head.qx` are not in `get_control_names()`: the rig reads them from the skeleton. |
 | `MetaHumanDNA` (`Resource`) | The rig data without geometry. `data` (bytes from `strip_geometry()`), `is_valid()`, `get_joint_count()`, `get_joint_name(i)`, `get_lod_count()`, `get_gui_control_names()`, `get_raw_control_names()`, `get_animated_map_names()` (wrinkle map channels), static `strip_geometry(full_dna)`. RigLogic compiles on first use and every rig using the resource shares it. |
-| `MetaHumanHairSimulator` (`SkeletonModifier3D`) | Position-based guide simulation at a fixed 60 x `substeps` steps per second. `simulation`, `hair_meshes` (NodePaths of `MeshInstance3D`), `simulating` (false holds the rest shape and follows the head rigidly), `gravity` (0, -9.8, 0), `wind`, `damping` 0.1, `root_stiffness` 0.6, `tip_stiffness` 0.02, `substeps` 2, `iterations` 3, `reset()` (after teleporting), `get_max_offset()`, `get_mean_offset()` in metres. Each hair mesh gets its own material copy, so several characters move independently. |
+| `MetaHumanHairSimulator` (`SkeletonModifier3D`) | Position-based guide simulation at a fixed 60 x `substeps` steps per second. `simulation`, `hair_meshes` (NodePaths of `MeshInstance3D`), `simulating` (false holds the rest shape and follows the head rigidly), `gravity` (0, -9.8, 0), `wind`, `damping` 0.1, `root_stiffness` 0.6, `tip_stiffness` 0.02, `substeps` 2, `iterations` 3, `simulation_distance` 3.5, `cull_off_screen` true, `teleport_distance` 0.3 and `teleport_angle` 60°, `teleport()`, `reset()` (groomed shape, free), `rebind_materials()`, `get_max_offset()`, `get_mean_offset()` in metres. Each hair mesh gets its own material copy, so several characters move independently. |
 | `MetaHumanHairSimulation` (`Resource`) | The guides: `point_count` 16, `rest_points` (guide `g`, point `p` at `g * point_count + p`; point 0 is the root), `root_bones` (four per guide), `root_weights`, `collider_bones`, `collider_offsets`, `collider_radii`, `get_guide_count()`. The importer builds it. |
 
 <!-- check:api -->
 `MetaHumanRig` `body_dna` `face_dna` `control_mode` `body_lod` `face_lod` `body_lod_distances` `face_lod_distances` `set_control` `get_control` `get_control_names` `reset_controls` `get_current_body_lod` `get_current_face_lod` `CONTROL_MODE_EXPRESSIONS` `CONTROL_MODE_FACE_BOARD`
 `MetaHumanDNA` `data` `is_valid` `get_joint_count` `get_joint_name` `get_lod_count` `get_gui_control_names` `get_raw_control_names` `get_animated_map_names` `strip_geometry`
-`MetaHumanHairSimulator` `simulation` `hair_meshes` `simulating` `gravity` `wind` `damping` `root_stiffness` `tip_stiffness` `substeps` `iterations` `reset` `get_max_offset` `get_mean_offset`
+`MetaHumanHairSimulator` `simulation` `hair_meshes` `simulating` `gravity` `wind` `damping` `root_stiffness` `tip_stiffness` `substeps` `iterations` `simulation_distance` `cull_off_screen` `teleport_distance` `teleport_angle` `reset` `teleport` `rebind_materials` `get_max_offset` `get_mean_offset` `get_steps_run` `get_uploads`
 `MetaHumanHairSimulation` `point_count` `rest_points` `root_bones` `root_weights` `collider_bones` `collider_offsets` `collider_radii` `get_guide_count`
 `SkeletonModifier3D`
 `EditorSceneFormatImporterMetaHuman`
@@ -183,6 +185,11 @@ reimport keeps its old `Skin`: copy it again.
 
 - One character at the highest LOD with an animated face, arms and head and dynamic hair renders in about 1.5 ms a frame on an
   RTX 4080 SUPER in a WebGPU export. Nothing is measured on weaker hardware.
+- Hair is simulated on worker threads, and not at all beyond `simulation_distance` (3.5 m), outside the current camera's
+  view (`cull_off_screen`), or once at rest on a still character, so a room of people costs little. It runs a frame behind
+  the head. Only the viewport's current camera counts: set `cull_off_screen = false` if a mirror or a second view needs it.
+- After changing a parameter on a hair material already in use, call `rebind_materials()`; a material you put on a hair mesh
+  is picked up by itself (its shader needs `guide_offsets` and `guide_point_count`).
 - The hair simulation costs that of its guides (about 20 000 particles for a MetaHuman), however dense the strands are drawn.
   Lower `metahuman/hair/guide_points` or turn off `metahuman/hair/dynamic` to save it.
 - `metahuman/lods/face_lod_count` and `body_lod_count` of 8 and 4 import every LOD; fewer shrinks the scene.
