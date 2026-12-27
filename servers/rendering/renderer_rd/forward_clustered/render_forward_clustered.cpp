@@ -1090,6 +1090,10 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 					scene_state.ubo.atmosphere_moon_illumination[i] = atmosphere_data->moon_illumination[i] * atmosphere_data->intensity;
 				}
 				scene_state.ubo.atmosphere_moon_illumination[3] = atmosphere_data->moon_active ? 1.0f : 0.0f;
+				for (int i = 0; i < 4; i++) {
+					// The haze takes the overcast's horizon, a third of its zenith.
+					scene_state.ubo.atmosphere_overcast[i] = i < 3 ? atmosphere_data->overcast[i] / 3.0f : atmosphere_data->overcast[3];
+				}
 			}
 		}
 

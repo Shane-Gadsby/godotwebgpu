@@ -548,6 +548,10 @@ xvfb-run -a -s "-screen 0 1280x720x24" node modules/html_ui/tests/slim_web/run.m
 # modules/html_ui/playground/export.sh makes the engine files from a WebGL 2 template (its header has the scons line):
 xvfb-run -a -s "-screen 0 1600x1000x24" node modules/html_ui/tests/playground/run.mjs --site <godotwebgpu-docs/_build/html>
 
+# Weather kept out of rooms (WeatherExclusion3D), the overcast sky (Environment.atmosphere_overcast) and
+# BaseMaterial3D.disable_wetness, as numbers read off native Vulkan renders under Xvfb (~1 min); [only] rooms, sky or material:
+webgpu_tests/weather_shelter/run.sh bin/godot.linuxbsd.editor.x86_64
+
 # Atmosphere phase 2 (webgpu_notes/TASKS.md 2.77): the sun's disc and its setting, shadowed shafts, a moon, stars, the atmosphere
 # without a Sky, absorption presets and the time of day helper, as checks on windowed Vulkan renders under Xvfb (~5 min);
 # bench.sh is the frame time A/B (quarter size window, trap 126):

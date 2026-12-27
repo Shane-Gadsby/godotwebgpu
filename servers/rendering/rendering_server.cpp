@@ -3363,6 +3363,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_scattering", "env", "rayleigh_scattering", "rayleigh_density", "mie_density", "mie_anisotropy", "ozone_density", "aerial_perspective", "aerial_distance_scale"), &RenderingServer::environment_set_atmosphere_scattering);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_look", "env", "affects_sky", "aerial_color", "aerial_color_mix"), &RenderingServer::environment_set_atmosphere_look);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_sun", "env", "angular_size", "limb_darkening", "corona", "corona_size", "shafts"), &RenderingServer::environment_set_atmosphere_sun);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_overcast", "env", "overcast", "brightness"), &RenderingServer::environment_set_atmosphere_overcast);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_night", "env", "moon_enabled", "moon_disc_intensity", "stars_intensity", "milky_way_intensity", "stars_rotation"), &RenderingServer::environment_set_atmosphere_night);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_medium", "env", "mie_color", "ozone_absorption", "rayleigh_scale_height", "mie_scale_height"), &RenderingServer::environment_set_atmosphere_medium);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_quality", "quality"), &RenderingServer::environment_set_atmosphere_quality);
@@ -4260,7 +4261,6 @@ uint32_t RenderingServer::weather_get_dry_layers() const {
 	return weather_dry_layers;
 }
 
-void RenderingServer::terrain_set_quality(RSE::TerrainQuality p_quality) {
 void RenderingServer::weather_set_dry_volumes(const TypedArray<Transform3D> &p_volumes, const PackedFloat32Array &p_fades) {
 	ERR_FAIL_COND_MSG(p_volumes.size() > RSE::WEATHER_DRY_VOLUME_MAX, vformat("No more than %d dry volumes.", RSE::WEATHER_DRY_VOLUME_MAX));
 	for (int i = 0; i < p_volumes.size(); i++) {
@@ -4284,6 +4284,7 @@ void RenderingServer::weather_set_dry_volumes(const TypedArray<Transform3D> &p_v
 	weather_dry_volume_count = p_volumes.size();
 }
 
+void RenderingServer::terrain_set_quality(RSE::TerrainQuality p_quality) {
 	ERR_FAIL_INDEX(int(p_quality), int(RSE::TERRAIN_QUALITY_ULTRA) + 1);
 	terrain_quality = p_quality;
 }

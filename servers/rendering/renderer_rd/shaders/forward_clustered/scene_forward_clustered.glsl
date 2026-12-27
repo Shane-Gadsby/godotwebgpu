@@ -1362,6 +1362,7 @@ vec4 atmosphere_aerial_process(vec2 screen_uv, float z) {
 	vec4 tint = implementation_data.atmosphere_aerial_color;
 	aerial.rgb = mix(aerial.rgb, tint.rgb * dot(aerial.rgb, vec3(0.2126, 0.7152, 0.0722)), tint.a);
 	aerial.a = mix(1.0, aerial.a, fade * strength);
+	aerial.rgb = mix(aerial.rgb, implementation_data.atmosphere_overcast.rgb * (1.0 - aerial.a), implementation_data.atmosphere_overcast.a);
 	return aerial;
 }
 #endif // ATMOSPHERE_ENABLED
@@ -2009,10 +2010,10 @@ void fragment_shader(in SceneData scene_data) {
 		vec3 wet_normal = normal;
 		weather_apply(wet_albedo, wet_roughness, wet_metallic, wet_specular, wet_normal, geo_normal, vertex, inv_view_matrix, read_view_matrix);
 		float wet_weight = smoothstep(0.9, 1.0, alpha);
-		albedo = mix(albedo, wet_albedo, wet_weight);
 		if (implementation_data.weather_volume_count > 0u) {
 			wet_weight *= 1.0 - weather_dry_volume((inv_view_matrix * vec4(vertex, 1.0)).xyz);
 		}
+		albedo = mix(albedo, wet_albedo, wet_weight);
 		roughness = mix(roughness, wet_roughness, wet_weight);
 		metallic = mix(metallic, wet_metallic, wet_weight);
 		specular = mix(specular, wet_specular, wet_weight);

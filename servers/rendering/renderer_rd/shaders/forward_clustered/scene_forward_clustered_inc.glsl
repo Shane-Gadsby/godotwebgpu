@@ -416,6 +416,7 @@ struct ImplementationData {
 
 #ifdef ATMOSPHERE_ENABLED
 	vec4 atmosphere_moon_illumination; // rgb: the moon's light times the intensity, a: 1 when there is a moon.
+	vec4 atmosphere_overcast; // rgb: the overcast's horizon radiance, a: how far the inscatter is mixed to it.
 #endif
 };
 

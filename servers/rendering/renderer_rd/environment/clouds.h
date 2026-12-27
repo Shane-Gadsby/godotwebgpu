@@ -98,6 +98,7 @@ public:
 		float ambient[4];
 		float aerial_hue[4];
 		float trace2[4];
+		float overcast[4];
 		float view_inv_projection[16];
 		float reproject[16];
 	};
