@@ -165,6 +165,8 @@ struct Texture {
 	bool is_proxy = false;
 	bool is_from_native_handle = false;
 	bool is_render_target = false;
+	// The texture of a render target which is drawn straight into the window, so it has no picture (see get_texture()).
+	bool screen_only = false;
 
 	RID proxy_to;
 	LocalVector<RID> proxies;
@@ -507,6 +509,8 @@ struct RenderTarget {
 
 	// The GL row a screen rectangle starts at: GL counts up from the window's bottom, the rectangle is given from its top.
 	int get_screen_gl_y(int p_top, int p_height) const;
+	bool screen_auto = false; // direct_to_screen was set by render_target_set_screen_if_possible(), not by the project.
+	bool screen_copy_wanted = false; // Something needed the picture as a texture: this target keeps its own from then on.
 
 	bool used_in_frame = false;
 	RSE::ViewportMSAA msaa = RSE::VIEWPORT_MSAA_DISABLED;
@@ -671,6 +675,7 @@ private:
 
 	void _clear_render_target(RenderTarget *rt);
 	void _update_render_target_color(RenderTarget *rt);
+	void _render_target_leave_screen(RenderTarget *rt, bool p_keep_picture);
 	static void _render_target_create_depth(RenderTarget *rt);
 	static void _render_target_attach_depth(RenderTarget *rt);
 	void _update_render_target_velocity(RenderTarget *rt);
@@ -761,7 +766,11 @@ public:
 	Texture *get_texture(RID p_rid) const {
 		Texture *texture = texture_owner.get_or_null(p_rid);
 		if (texture && texture->is_proxy) {
-			return texture_owner.get_or_null(texture->proxy_to);
+			texture = texture_owner.get_or_null(texture->proxy_to);
+		}
+		// Whatever asks for it wants the picture, so from the next frame the target is drawn into a texture again.
+		if (texture && unlikely(texture->screen_only)) {
+			texture->render_target->screen_copy_wanted = true;
 		}
 		return texture;
 	}
@@ -983,6 +992,10 @@ public:
 	virtual bool render_target_get_transparent(RID p_render_target) const override;
 	virtual void render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen) override;
 	virtual bool render_target_get_direct_to_screen(RID p_render_target) const override;
+	virtual bool render_target_set_screen_if_possible(RID p_render_target, bool p_possible) override;
+	// Ends what render_target_set_screen_if_possible() started (nothing if it did not), before something which needs the
+	// target's texture. With p_keep_picture, what the window holds is copied into it, so this frame goes on as it was.
+	void render_target_leave_screen(RID p_render_target, bool p_keep_picture);
 	// A direct-to-screen target is the window itself, so it must be drawn the way up the screen shows it, not upside down as
 	// a texture is. If it is, returns true, with the target's lower left corner in the window.
 	bool render_target_get_screen_upright(RID p_render_target, Point2i &r_origin) const;

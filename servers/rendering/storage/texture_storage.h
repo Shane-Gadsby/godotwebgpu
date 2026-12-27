@@ -173,6 +173,9 @@ public:
 	virtual bool render_target_get_transparent(RID p_render_target) const = 0;
 	virtual void render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen) = 0;
 	virtual bool render_target_get_direct_to_screen(RID p_render_target) const = 0;
+	// Asked once a frame for a viewport on a window: draws it straight into the window while p_possible and nothing has needed
+	// its texture (rendering/gl_compatibility/direct_to_screen). Returns whether it draws there. Only the backends that can.
+	virtual bool render_target_set_screen_if_possible(RID p_render_target, bool p_possible) { return false; }
 	virtual bool render_target_was_used(RID p_render_target) const = 0;
 	virtual void render_target_set_as_unused(RID p_render_target) = 0;
 	virtual void render_target_set_msaa(RID p_render_target, RSE::ViewportMSAA p_msaa) = 0;

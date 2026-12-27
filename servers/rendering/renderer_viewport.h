@@ -311,6 +311,7 @@ private:
 	void _dynamic_scale_update_all();
 	void _draw_3d(Viewport *p_viewport);
 	void _draw_viewport(Viewport *p_viewport);
+	bool _viewport_can_draw_to_screen(Viewport *p_viewport, bool p_swap_buffers) const;
 	DisplayServerEnums::WindowID _get_containing_window(Viewport *p_viewport);
 
 	// The canvases of the viewport being drawn, in layer order. A member, so that a frame reuses its memory.
