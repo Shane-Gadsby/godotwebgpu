@@ -1350,6 +1350,8 @@ uniform highp uvec3 refprobe_slots;
 uniform mediump sampler2DArray refprobe_atlas; // texunit:-8
 
 #else
+// How many of the two probes this object is in: the program is chosen for the view.
+uniform uint refprobe_count;
 
 uniform bool refprobe1_use_box_project;
 uniform highp vec3 refprobe1_box_extents;
@@ -3331,17 +3333,21 @@ void main() {
 					roughness, reflection_accum, ambient_accum);
 		}
 #else
-		reflection_process(refprobe1_texture, probe_ref_vec, indirect_normal, vertex_interp, refprobe1_local_matrix,
-				refprobe1_use_box_project, refprobe1_box_extents, refprobe1_box_offset,
-				refprobe1_intensity, refprobe1_blend_distance, refprobe1_ambient_mode, refprobe1_ambient_color,
-				roughness, reflection_accum, ambient_accum);
+		if (refprobe_count > 0u) {
+			reflection_process(refprobe1_texture, probe_ref_vec, indirect_normal, vertex_interp, refprobe1_local_matrix,
+					refprobe1_use_box_project, refprobe1_box_extents, refprobe1_box_offset,
+					refprobe1_intensity, refprobe1_blend_distance, refprobe1_ambient_mode, refprobe1_ambient_color,
+					roughness, reflection_accum, ambient_accum);
+		}
 
 #ifdef SECOND_REFLECTION_PROBE
 
-		reflection_process(refprobe2_texture, probe_ref_vec, indirect_normal, vertex_interp, refprobe2_local_matrix,
-				refprobe2_use_box_project, refprobe2_box_extents, refprobe2_box_offset,
-				refprobe2_intensity, refprobe2_blend_distance, refprobe2_ambient_mode, refprobe2_ambient_color,
-				roughness, reflection_accum, ambient_accum);
+		if (refprobe_count > 1u) {
+			reflection_process(refprobe2_texture, probe_ref_vec, indirect_normal, vertex_interp, refprobe2_local_matrix,
+					refprobe2_use_box_project, refprobe2_box_extents, refprobe2_box_offset,
+					refprobe2_intensity, refprobe2_blend_distance, refprobe2_ambient_mode, refprobe2_ambient_color,
+					roughness, reflection_accum, ambient_accum);
+		}
 
 #endif // SECOND_REFLECTION_PROBE
 #endif // REFLECTION_PROBE_ARRAY

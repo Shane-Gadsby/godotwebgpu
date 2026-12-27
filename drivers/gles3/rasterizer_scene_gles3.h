@@ -302,6 +302,7 @@ private:
 				uint64_t material_id_hi : 16;
 				uint64_t shader_id : 32;
 				// What of the object picks the color program: see _get_program_key(). Zero without a depth pre-pass.
+				// SortByKey compares it last.
 				uint64_t program_key : 4;
 				uint64_t depth_layer : 4;
 				uint64_t priority : 8;
@@ -782,6 +783,9 @@ private:
 		uint32_t omni_light_count = 0;
 		uint32_t spot_light_count = 0;
 		uint32_t area_light_count = 0;
+		// Whether the view being drawn has omni and spot lights that the base pass loops over (area lights always are).
+		bool base_pass_has_omni = false;
+		bool base_pass_has_spot = false;
 		RSE::ShadowQuality positional_shadow_quality = RSE::ShadowQuality::SHADOW_QUALITY_SOFT_LOW;
 
 		DirectionalLightData *directional_lights = nullptr;
@@ -833,7 +837,15 @@ private:
 
 		struct SortByKey {
 			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurface *A, const GeometryInstanceSurface *B) const {
-				return (A->sort.sort_key2 == B->sort.sort_key2) ? (A->sort.sort_key1 < B->sort.sort_key1) : (A->sort.sort_key2 < B->sort.sort_key2);
+				// The program key comes last: what it tells apart is the object, and objects with the same mesh and material
+				// stay next to each other, where _build_draw_runs() looks for them.
+				const uint64_t mask = ~(uint64_t(0xF) << 48); // sort.program_key.
+				const uint64_t a2 = A->sort.sort_key2 & mask;
+				const uint64_t b2 = B->sort.sort_key2 & mask;
+				if (a2 != b2) {
+					return a2 < b2;
+				}
+				return (A->sort.sort_key1 == B->sort.sort_key1) ? (A->sort.program_key < B->sort.program_key) : (A->sort.sort_key1 < B->sort.sort_key1);
 			}
 		};
 
@@ -1013,6 +1025,9 @@ private:
 	LocalVector<DrawRun> draw_runs;
 	// Set when draw_runs already holds the runs of the list about to be drawn, for _build_draw_runs() to use once.
 	bool draw_runs_found = false;
+	// Per element being drawn: whether it has a neighbour it could merge with. Such an element takes the instanced
+	// program even when it is drawn alone, so that a light moving onto part of a run needs no other program.
+	LocalVector<bool> draw_run_candidates;
 	LocalVector<float> draw_run_transforms;
 	GLuint draw_run_buffer = 0;
 
