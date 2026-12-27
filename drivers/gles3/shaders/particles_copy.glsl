@@ -8,6 +8,7 @@ mode_default =
 MODE_3D = false
 FETCH_SOURCE = false
 SORTED_INDEX = false
+TRAILS = false
 
 #[vertex]
 
@@ -26,6 +27,20 @@ uniform highp uint source_stride;
 uniform highp uint source_total;
 // Reverse lifetime order: newest first, from this one down.
 uniform highp uint lifetime_split;
+#ifdef TRAILS
+// The process buffer holds `source_total` particles once for every trail segment, all the heads first. One draw writes one
+// segment's instances, in the draw order of the particles.
+#define MAX_TRAIL_BIND_POSES 256
+layout(std140) uniform TrailBindPoses { //ubo:20
+	highp mat4 trail_bind_poses[MAX_TRAIL_BIND_POSES];
+};
+uniform highp uint trail_segment;
+// TRAIL_ORDER_*, unless the order is by view depth. Then how far back along its velocity this segment belongs, in seconds.
+uniform highp uint trail_order;
+uniform highp float trail_lag;
+#define TRAIL_ORDER_REVERSE uint(1)
+#define TRAIL_ORDER_LIFETIME uint(2)
+#endif // TRAILS
 #else
 // ParticleData
 layout(location = 0) in highp vec4 color;
@@ -74,6 +89,7 @@ uniform uint align_axis;
 #define ALIGN_AXIS_Z uint(2)
 
 #define PARTICLE_FLAG_ACTIVE uint(1)
+#define PARTICLE_FLAG_TRAILED uint(4)
 
 #define FLT_MAX float(3.402823466e+38)
 
@@ -83,7 +99,19 @@ void main() {
 	uint source = sorted_index;
 #else
 	uint id = uint(gl_VertexID);
+#ifdef TRAILS
+	uint source = id;
+	if (trail_order == TRAIL_ORDER_REVERSE) {
+		source = id < lifetime_split ? lifetime_split - 1u - id : source_total - 1u - (id - lifetime_split);
+	} else if (trail_order == TRAIL_ORDER_LIFETIME) {
+		source = (lifetime_split + id) % source_total;
+	}
+#else
 	uint source = id < lifetime_split ? lifetime_split - 1u - id : source_total - 1u - (id - lifetime_split);
+#endif // TRAILS
+#endif
+#ifdef TRAILS
+	source += trail_segment * source_total;
 #endif
 	ivec2 at = ivec2(int((source % source_per_row) * source_stride), int(source / source_per_row));
 	// The texture holds the bits: flags would not survive a float texture.
@@ -104,11 +132,21 @@ void main() {
 	// Set scale to zero and translate to -INF so particle will be invisible
 	// even for materials that ignore rotation/scale (i.e. billboards).
 	mat4 txform = mat4(vec4(0.0), vec4(0.0), vec4(0.0), vec4(-FLT_MAX, -FLT_MAX, -FLT_MAX, 0.0));
+#ifdef TRAILS
+	// Segments that are waiting to start are drawn where the trail began.
+	if (bool(particle_flags & (PARTICLE_FLAG_ACTIVE | PARTICLE_FLAG_TRAILED))) {
+#else
 	if (bool(particle_flags & PARTICLE_FLAG_ACTIVE)) {
+#endif
 #ifdef MODE_3D
 		txform = transpose(mat4(xform_1, xform_2, xform_3, vec4(0.0, 0.0, 0.0, 1.0)));
 #else
 		txform = transpose(mat4(xform_1, xform_2, vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0)));
+#endif
+
+#ifdef TRAILS
+		// The steps do not fall exactly on the history's frames.
+		txform[3].xyz -= velocity_flags.xyz * trail_lag;
 #endif
 
 		if (align_mode == ALIGN_DISABLED) {
@@ -208,6 +246,9 @@ void main() {
 		}
 
 		txform[3].xyz += velocity_flags.xyz * frame_remainder;
+#ifdef TRAILS
+		txform = txform * trail_bind_poses[trail_segment];
+#endif
 
 #ifndef MODE_3D
 		// In global mode, bring 2D particles to local coordinates
