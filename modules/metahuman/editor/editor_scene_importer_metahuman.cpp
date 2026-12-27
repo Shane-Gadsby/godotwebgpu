@@ -35,6 +35,7 @@
 #include "../metahuman_rig.h"
 #include "../metahuman_riglogic.h"
 #include "metahuman_clothing_binds.h"
+#include "metahuman_corrective_normals.h"
 #include "metahuman_groom.h"
 #include "metahuman_hair.h"
 #include "metahuman_shaders.h"
@@ -514,13 +515,16 @@ Ref<Material> _material(Context &p_ctx, const String &p_id, const String &p_fall
 		_bind_texture(p_ctx, material, def, "normal", "normal_map", TEXTURE_NORMAL);
 		_bind_texture(p_ctx, material, def, "micro_normal", "micro_normal_map", TEXTURE_NORMAL);
 		const Dictionary fabric = def.get("fabric", Dictionary());
-		_bind_texture(p_ctx, material, def, "macro_variation", "macro_variation_map", TEXTURE_DATA);
-		if (material->get_shader_parameter("macro_variation_map").get_type() != Variant::NIL) {
-			material->set_shader_parameter("macro_variation_strength", 0.35);
-			material->set_shader_parameter("macro_scale", fabric.get("macro_scale", 10.0));
+		_bind_texture(p_ctx, material, def, "micro_height", "micro_height_map", TEXTURE_DATA);
+		_bind_texture(p_ctx, material, def, "macro_variation", "heather_map", TEXTURE_DATA);
+		if (material->get_shader_parameter("heather_map").get_type() != Variant::NIL) {
+			// Unreal's default shirt shows 93 % plain color over it (detailColor_txOverlay).
+			material->set_shader_parameter("heather_strength", 0.07);
 		}
-		material->set_shader_parameter("fabric_color", _color(fabric.get("color", Variant()), Color(0.59, 0.59, 0.59)));
-		material->set_shader_parameter("stitch_color", _color(fabric.get("stitch_color", Variant()), Color(0.59, 0.59, 0.59)));
+		// The manifest's colors are linear; source_color uniforms take sRGB.
+		const Color grey(0.59, 0.59, 0.59);
+		material->set_shader_parameter("fabric_color", _color(fabric.get("color", Variant()), grey).linear_to_srgb());
+		material->set_shader_parameter("stitch_color", _color(fabric.get("stitch_color", Variant()), grey).linear_to_srgb());
 		material->set_shader_parameter("micro_scale", fabric.get("micro_scale", 80.0));
 		material->set_shader_parameter("normal_strength", fabric.get("normal_strength", 1.0));
 		material->set_shader_parameter("micro_normal_strength", fabric.get("micro_normal_strength", 1.0));
@@ -712,6 +716,88 @@ bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh,
 		_generate_tangents(r_arrays);
 	}
 	return true;
+}
+
+// Corrective normals --------------------------------------------------------------------------------
+
+// The poses whose folds open far enough to need their own normals (metahuman_corrective_normals.h):
+// the eyelids closing and following the gaze down.
+const char *CORRECTIVE_CONTROLS[] = { "eyeBlinkL", "eyeBlinkR", "eyeLookDownL", "eyeLookDownR" };
+
+// The skin matrix of every bone with one face control at 1, posed as MetaHumanRig poses it.
+bool _pose_face(const Context &p_ctx, const LoadedDNA &p_dna, const String &p_control, int p_lod, Vector<Transform3D> &r_pose) {
+	const Ref<MetaHumanDNA> &dna = p_dna.runtime;
+	const PackedStringArray raw_names = dna->get_raw_control_names();
+	const int control = raw_names.find("CTRL_expressions." + p_control);
+	if (control < 0) {
+		return false;
+	}
+	rl4::RigInstance *rig = rl4::RigInstance::create(dna->get_riglogic());
+	rig->setLOD(p_lod);
+	rl4::ArrayView<float> raw = rig->getRawControlValues();
+	for (int i = 0; i < raw_names.size() && i < (int)raw.size(); i++) {
+		// The correctives' driver joints stay at rest: the identity quaternion.
+		raw[i] = raw_names[i].ends_with(".qw") ? 1.0f : 0.0f;
+	}
+	raw[control] = 1.0f;
+	dna->get_riglogic()->calculate(rig);
+
+	Skeleton3D *skeleton = p_ctx.skeleton;
+	LocalVector<Transform3D> poses;
+	poses.resize(skeleton->get_bone_count());
+	for (uint32_t i = 0; i < poses.size(); i++) {
+		poses[i] = skeleton->get_bone_rest(i);
+	}
+	const rl4::ConstArrayView<float> deltas = rig->getJointOutputs();
+	const Vector<MetaHumanDNA::Joint> &joints = dna->get_joints();
+	const rl4::ConstArrayView<uint16_t> attributes = dna->get_riglogic()->getJointVariableAttributeIndices(p_lod);
+	for (const uint16_t attribute : attributes) {
+		const int joint = attribute / MetaHumanRigLogic::JOINT_ATTRIBUTE_COUNT;
+		if (joint >= joints.size()) {
+			continue;
+		}
+		const float *d = deltas.data() + joint * MetaHumanRigLogic::JOINT_ATTRIBUTE_COUNT;
+		const MetaHumanDNA::Joint &neutral = joints[joint];
+		const Quaternion rotation = (neutral.rotation * Quaternion(d[3], d[4], d[5], d[6])).normalized();
+		const Basis basis = Basis(rotation).scaled_local(neutral.scale + Vector3(d[7], d[8], d[9]));
+		const Vector3 position = neutral.translation + Vector3(d[0], d[1], d[2]) * MetaHumanDNA::DNA_TO_GODOT_SCALE;
+		poses[p_dna.joint_bones[joint]] = Transform3D(basis, position);
+	}
+	rl4::RigInstance::destroy(rig);
+
+	r_pose.resize(poses.size());
+	LocalVector<Transform3D> globals;
+	globals.resize(poses.size());
+	for (uint32_t i = 0; i < poses.size(); i++) {
+		// Bones are added parent first.
+		const int parent = skeleton->get_bone_parent(i);
+		globals[i] = parent >= 0 ? globals[parent] * poses[i] : poses[i];
+		r_pose.write[i] = globals[i] * p_ctx.global_rests[i].affine_inverse();
+	}
+	return true;
+}
+
+// Adds the corrective normal blend shapes to a head mesh before its surface, and returns their arrays.
+TypedArray<Array> _add_corrective_shapes(const Context &p_ctx, const LoadedDNA &p_dna, int p_lod, const Array &p_arrays, const Ref<ImporterMesh> &p_mesh) {
+	TypedArray<Array> shapes;
+	for (const char *control : CORRECTIVE_CONTROLS) {
+		Vector<Transform3D> pose;
+		if (!_pose_face(p_ctx, p_dna, control, p_lod, pose)) {
+			continue;
+		}
+		const Array shape = metahuman_corrective_normals(p_arrays, pose);
+		if (shape.is_empty()) {
+			continue;
+		}
+		// MetaHumanRig drives the shapes of this prefix by the control named after it.
+		p_mesh->add_blend_shape(String("normals_") + control);
+		shapes.push_back(shape);
+	}
+	if (!shapes.is_empty()) {
+		// Absolute normals: a relative blend shape's normal loses its length, and with it the angle.
+		p_mesh->set_blend_shape_mode(Mesh::BLEND_SHAPE_MODE_NORMALIZED);
+	}
+	return shapes;
 }
 
 HashMap<int, MeshInfo> _mesh_infos(Context &p_ctx, const String &p_role) {
@@ -1040,7 +1126,9 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 			// The DNA carries its own LODs, each with a matching rig LOD.
 			mesh->set_meta("_authored_lods", true);
 			mesh->set_name(dna_name.trim_suffix("_mesh"));
-			mesh->add_surface(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), material, material.is_valid() ? material->get_name() : String(), Mesh::ARRAY_FLAG_USE_8_BONE_WEIGHTS);
+			// Past LOD 1 the lids are a few pixels.
+			const TypedArray<Array> shapes = info.material_type == "head" && lod < 2 ? _add_corrective_shapes(p_ctx, p_dna, lod, arrays, mesh) : TypedArray<Array>();
+			mesh->add_surface(Mesh::PRIMITIVE_TRIANGLES, arrays, shapes, Dictionary(), material, material.is_valid() ? material->get_name() : String(), Mesh::ARRAY_FLAG_USE_8_BONE_WEIGHTS);
 
 			ImporterMeshInstance3D *instance = memnew(ImporterMeshInstance3D);
 			instance->set_name(dna_name.trim_suffix("_mesh"));
@@ -1413,7 +1501,10 @@ void _add_colliders(const Context &p_ctx, const Ref<MetaHumanHairSimulation> &p_
 	}
 	const int spine = p_ctx.skeleton->find_bone("spine_04");
 	if (spine >= 0 && neck >= 0) {
-		add(spine, origin(spine), origin(neck), _fit_radius(p_body_vertices, { "spine_04", "spine_05" }, origin(spine), origin(neck), 0.1));
+		const float radius = _fit_radius(p_body_vertices, { "spine_04", "spine_05" }, origin(spine), origin(neck), 0.1);
+		// The capsule's round end stops at the neck joint. Centred there, a ball as thick as the chest
+		// reaches the ears and throws the hair out sideways when the head tilts into it (task 1086).
+		add(spine, origin(spine), origin(neck).move_toward(origin(spine), radius), radius);
 	}
 	for (const char *side : { "l", "r" }) {
 		const String clavicle_name = String("clavicle_") + side;
@@ -1472,8 +1563,6 @@ bool _build_dynamics(Context &p_ctx, const MetaHumanGroom &p_groom, float p_coll
 	// Unreal's radius is for its own solver and bodies (Ava's hair says 5 cm); here it is a margin around
 	// colliders fitted to the skin and the clothes, so more than a centimetre only holds hair off them.
 	r_dynamics.simulation->set_collision_margin(MIN(p_collision_radius, 0.01f));
-	// The rest sag, found here once rather than by every copy of the character at run time.
-	r_dynamics.simulation->bake_equilibrium(p_ctx.global_rests);
 	return true;
 }
 

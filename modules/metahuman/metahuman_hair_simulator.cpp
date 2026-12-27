@@ -34,7 +34,6 @@
 #include "core/io/image.h"
 #include "core/math/math_funcs.h"
 #include "core/object/class_db.h"
-#include "core/templates/hashfuncs.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/skeleton_3d.h"
@@ -55,13 +54,13 @@ _FORCE_INLINE_ Vector3 _closest_on_segment(const Vector3 &p_point, const Vector3
 	return p_a + axis * CLAMP((float)(p_point - p_a).dot(axis) / length_squared, 0.0f, 1.0f);
 }
 
-void _step(const MetaHumanHairSolverSettings &p_settings, const Vector3 &p_wind, int p_point_count,
+// p_accelerations is one per guide: what moves it away from its groomed shape.
+void _step(const MetaHumanHairSolverSettings &p_settings, const LocalVector<Vector3> &p_accelerations, int p_point_count,
 		const LocalVector<Vector3> &p_targets, const LocalVector<float> &p_segment_lengths, const Vector3 *p_rest, float p_scale,
 		const LocalVector<MetaHumanHairCapsule> &p_colliders, float p_margin, LocalVector<Vector3> &r_positions, LocalVector<Vector3> &r_previous) {
 	const float step = p_settings.get_step();
 	const int total = r_positions.size();
 	const int guide_count = total / p_point_count;
-	const Vector3 acceleration = (p_settings.gravity + p_wind) * step * step;
 	const float keep = 1.0f - CLAMP(p_settings.damping, 0.0f, 1.0f);
 	for (int i = 0; i < total; i++) {
 		if (i % p_point_count == 0) {
@@ -71,7 +70,7 @@ void _step(const MetaHumanHairSolverSettings &p_settings, const Vector3 &p_wind,
 		}
 		const Vector3 velocity = (r_positions[i] - r_previous[i]) * keep;
 		r_previous[i] = r_positions[i];
-		r_positions[i] += velocity + acceleration;
+		r_positions[i] += velocity + p_accelerations[i / p_point_count] * step * step;
 	}
 	for (int it = 0; it < p_settings.iterations; it++) {
 		for (int g = 0; g < guide_count; g++) {
@@ -119,45 +118,6 @@ void _step(const MetaHumanHairSolverSettings &p_settings, const Vector3 &p_wind,
 			}
 		}
 	}
-}
-
-// Steps the hair in its rest pose, placed in the world by p_frame, until it stops sagging, and
-// returns how far each point ends up from its rest position (skeleton space).
-PackedVector3Array _settle(const MetaHumanHairSolverSettings &p_settings, int p_point_count, const PackedVector3Array &p_rest,
-		const LocalVector<float> &p_segment_lengths, const Transform3D &p_frame, const LocalVector<MetaHumanHairCapsule> &p_colliders, float p_margin) {
-	const int total = p_rest.size();
-	const Vector3 *rest = p_rest.ptr();
-	LocalVector<Vector3> targets;
-	targets.resize(total);
-	for (int i = 0; i < total; i++) {
-		targets[i] = p_frame.xform(rest[i]);
-	}
-	LocalVector<MetaHumanHairCapsule> colliders;
-	for (MetaHumanHairCapsule collider : p_colliders) {
-		collider.a = p_frame.xform(collider.rest_a);
-		collider.b = p_frame.xform(collider.rest_b);
-		colliders.push_back(collider);
-	}
-	LocalVector<Vector3> positions;
-	LocalVector<Vector3> previous;
-	positions.resize(total);
-	previous.resize(total);
-	for (int i = 0; i < total; i++) {
-		positions[i] = targets[i];
-		previous[i] = targets[i];
-	}
-	const float scale = Math::pow(Math::abs((float)p_frame.basis.determinant()), 1.0f / 3.0f);
-	for (int i = 0; i < 400; i++) {
-		_step(p_settings, Vector3(), p_point_count, targets, p_segment_lengths, rest, scale, colliders, p_margin, positions, previous);
-	}
-	PackedVector3Array result;
-	result.resize(total);
-	Vector3 *out = result.ptrw();
-	const Basis inverse = p_frame.basis.inverse();
-	for (int i = 0; i < total; i++) {
-		out[i] = inverse.xform(positions[i] - targets[i]);
-	}
-	return result;
 }
 
 void _segment_lengths(const PackedVector3Array &p_rest, int p_point_count, LocalVector<float> &r_lengths) {
@@ -277,57 +237,6 @@ float MetaHumanHairSimulation::get_collision_margin() const {
 	return collision_margin;
 }
 
-void MetaHumanHairSimulation::set_equilibrium(const PackedVector3Array &p_equilibrium) {
-	equilibrium = p_equilibrium;
-}
-
-PackedVector3Array MetaHumanHairSimulation::get_equilibrium() const {
-	return equilibrium;
-}
-
-void MetaHumanHairSimulation::set_equilibrium_key(int64_t p_key) {
-	equilibrium_key = p_key;
-}
-
-int64_t MetaHumanHairSimulation::get_equilibrium_key() const {
-	return equilibrium_key;
-}
-
-int64_t MetaHumanHairSimulation::compute_equilibrium_key(const MetaHumanHairSolverSettings &p_settings) const {
-	const float values[] = {
-		(float)p_settings.gravity.x, (float)p_settings.gravity.y, (float)p_settings.gravity.z, p_settings.damping,
-		p_settings.root_stiffness, p_settings.tip_stiffness, (float)p_settings.substeps, (float)p_settings.iterations,
-		(float)point_count, collision_margin
-	};
-	uint32_t hash = hash_murmur3_buffer(values, sizeof(values));
-	hash = hash_murmur3_buffer(rest_points.ptr(), rest_points.size() * sizeof(Vector3), hash);
-	hash = hash_murmur3_buffer(collider_bones.ptr(), collider_bones.size() * sizeof(int32_t), hash);
-	hash = hash_murmur3_buffer(collider_offsets.ptr(), collider_offsets.size() * sizeof(Vector3), hash);
-	hash = hash_murmur3_buffer(collider_tails.ptr(), collider_tails.size() * sizeof(Vector3), hash);
-	hash = hash_murmur3_buffer(collider_radii.ptr(), collider_radii.size() * sizeof(float), hash);
-	return int64_t(hash) + 1; // Never 0, which is "none stored".
-}
-
-PackedVector3Array MetaHumanHairSimulation::find_equilibrium(int64_t p_key) const {
-	if (p_key == equilibrium_key && equilibrium.size() == rest_points.size()) {
-		return equilibrium;
-	}
-	const PackedVector3Array *cached = equilibrium_cache.getptr(p_key);
-	return cached ? *cached : PackedVector3Array();
-}
-
-void MetaHumanHairSimulation::cache_equilibrium(int64_t p_key, const PackedVector3Array &p_equilibrium) {
-	equilibrium_cache.insert(p_key, p_equilibrium);
-}
-
-void MetaHumanHairSimulation::bake_equilibrium(const Vector<Transform3D> &p_bone_rests) {
-	const MetaHumanHairSolverSettings settings;
-	LocalVector<float> lengths;
-	_segment_lengths(rest_points, point_count, lengths);
-	equilibrium = _settle(settings, point_count, rest_points, lengths, Transform3D(), _rest_colliders(*this, p_bone_rests), collision_margin);
-	equilibrium_key = compute_equilibrium_key(settings);
-}
-
 void MetaHumanHairSimulation::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_point_count", "count"), &MetaHumanHairSimulation::set_point_count);
 	ClassDB::bind_method(D_METHOD("get_point_count"), &MetaHumanHairSimulation::get_point_count);
@@ -346,10 +255,6 @@ void MetaHumanHairSimulation::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_collider_tails"), &MetaHumanHairSimulation::get_collider_tails);
 	ClassDB::bind_method(D_METHOD("set_collision_margin", "margin"), &MetaHumanHairSimulation::set_collision_margin);
 	ClassDB::bind_method(D_METHOD("get_collision_margin"), &MetaHumanHairSimulation::get_collision_margin);
-	ClassDB::bind_method(D_METHOD("set_equilibrium", "equilibrium"), &MetaHumanHairSimulation::set_equilibrium);
-	ClassDB::bind_method(D_METHOD("get_equilibrium"), &MetaHumanHairSimulation::get_equilibrium);
-	ClassDB::bind_method(D_METHOD("set_equilibrium_key", "key"), &MetaHumanHairSimulation::set_equilibrium_key);
-	ClassDB::bind_method(D_METHOD("get_equilibrium_key"), &MetaHumanHairSimulation::get_equilibrium_key);
 	ClassDB::bind_method(D_METHOD("set_collider_radii", "radii"), &MetaHumanHairSimulation::set_collider_radii);
 	ClassDB::bind_method(D_METHOD("get_collider_radii"), &MetaHumanHairSimulation::get_collider_radii);
 
@@ -362,8 +267,6 @@ void MetaHumanHairSimulation::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_VECTOR3_ARRAY, "collider_tails"), "set_collider_tails", "get_collider_tails");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "collider_radii", PROPERTY_HINT_NONE, "suffix:m"), "set_collider_radii", "get_collider_radii");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "collision_margin", PROPERTY_HINT_RANGE, "0,0.1,0.001,suffix:m"), "set_collision_margin", "get_collision_margin");
-	ADD_PROPERTY(PropertyInfo(Variant::PACKED_VECTOR3_ARRAY, "equilibrium", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_equilibrium", "get_equilibrium");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "equilibrium_key", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_equilibrium_key", "get_equilibrium_key");
 }
 
 // Simulator ------------------------------------------------------------------------------------------
@@ -402,19 +305,21 @@ void MetaHumanHairSimulator::_run_job(void *p_job) {
 		}
 	}
 
-	if (j.settle) {
-		j.equilibrium = _settle(j.settings, point_count, j.rest, j.segment_lengths, j.skeleton_global, j.colliders, j.margin);
+	// A groom is modeled as it hangs, so gravity is already in its shape: only the difference between
+	// the gravity now and the gravity it was groomed under (down, in the space of the guide's root)
+	// moves it. At rest that is nothing; tilted, the hair swings toward the world's down.
+	const real_t gravity = j.settings.gravity.length();
+	j.accelerations.resize(j.guide_count);
+	for (int g = 0; g < j.guide_count; g++) {
+		const Vector3 groomed_down = j.guide_transforms[g].basis.xform(Vector3(0, -1, 0)).normalized();
+		j.accelerations[g] = j.settings.gravity - groomed_down * gravity + j.wind;
 	}
-	const Vector3 *equilibrium = j.equilibrium.ptr();
-	const auto settled = [&](int p_index) {
-		return j.targets[p_index] + j.guide_transforms[p_index / point_count].basis.xform(equilibrium[p_index]);
-	};
 
 	if (j.restore || j.positions.size() != (uint32_t)total) {
 		j.positions.resize(total);
 		j.previous.resize(total);
 		for (int i = 0; i < total; i++) {
-			j.positions[i] = settled(i);
+			j.positions[i] = j.targets[i];
 			j.previous[i] = j.positions[i];
 		}
 	} else if (j.carry) {
@@ -428,14 +333,14 @@ void MetaHumanHairSimulator::_run_job(void *p_job) {
 	if (j.simulating) {
 		const float scale = Math::pow(Math::abs((float)j.skeleton_global.basis.determinant()), 1.0f / 3.0f);
 		for (int s = 0; s < j.steps; s++) {
-			_step(j.settings, j.wind, point_count, j.targets, j.segment_lengths, rest, scale, j.colliders, j.margin, j.positions, j.previous);
+			_step(j.settings, j.accelerations, point_count, j.targets, j.segment_lengths, rest, scale, j.colliders, j.margin, j.positions, j.previous);
 		}
 		for (int i = 0; i < total; i++) {
 			movement_squared = MAX(movement_squared, (float)j.positions[i].distance_squared_to(j.previous[i]));
 		}
 	} else {
 		for (int i = 0; i < total; i++) {
-			j.positions[i] = settled(i);
+			j.positions[i] = j.targets[i];
 			j.previous[i] = j.positions[i];
 		}
 	}
@@ -452,7 +357,7 @@ void MetaHumanHairSimulator::_run_job(void *p_job) {
 	for (int i = 0; i < total; i++) {
 		const int texel = (i / point_count) * width + i % point_count;
 		// The offset in skeleton space: that is the space the meshes' VERTEX is in.
-		const Vector3 offset = to_skeleton.xform(j.positions[i] - settled(i));
+		const Vector3 offset = to_skeleton.xform(j.positions[i] - j.targets[i]);
 		const float length = offset.length();
 		max_offset = MAX(max_offset, length);
 		sum += length;
@@ -555,13 +460,9 @@ void MetaHumanHairSimulator::_finish_task() {
 	}
 }
 
-// Takes the finished run's result: the texture, and an equilibrium if it had to find one.
+// Takes the finished run's result: the texture.
 void MetaHumanHairSimulator::_collect() {
 	_finish_task();
-	if (simulation.is_valid() && job.settle) {
-		simulation->cache_equilibrium(equilibrium_key, job.equilibrium);
-		job.settle = false;
-	}
 	if (job.offsets.ptr() != uploaded.ptr() && job.offsets != uploaded) {
 		_upload(job.offsets);
 	}
@@ -711,7 +612,7 @@ void MetaHumanHairSimulator::_process_modification(double p_delta) {
 	const float fixed_step = settings.get_step();
 	if (simulating) {
 		// A fixed step: the solver's rest sag depends on the step size (gravity enters as step²), so a
-		// varying one would drift from the equilibrium and behave differently per frame rate. At most
+		// varying one would drift from the groomed shape and behave differently per frame rate. At most
 		// one sixtieth of a second is caught up a frame: what a slow frame or a hitch owes beyond that
 		// is dropped, so that the hair never makes the next frame slower.
 		accumulated = MIN(accumulated + (float)p_delta, fixed_step * settings.substeps);
@@ -815,12 +716,6 @@ void MetaHumanHairSimulator::_process_modification(double p_delta) {
 	if (carry) {
 		job.carry_transform = center * submitted_center.affine_inverse();
 	}
-	if (job.equilibrium.size() != job.rest.size() || restore_pending) {
-		equilibrium_key = simulation->compute_equilibrium_key(settings);
-		job.equilibrium = simulation->find_equilibrium(equilibrium_key);
-		job.settle = job.equilibrium.size() != job.rest.size();
-	}
-
 	submitted_center = center;
 	submitted_skeleton = skeleton_global;
 	submitted_skin = skin;
@@ -842,10 +737,6 @@ void MetaHumanHairSimulator::_reset_state() {
 
 void MetaHumanHairSimulator::reset() {
 	_finish_task();
-	if (simulation.is_valid() && job.settle) {
-		simulation->cache_equilibrium(equilibrium_key, job.equilibrium);
-		job.settle = false;
-	}
 	restore_pending = true;
 	accumulated = 0.0;
 	// The groomed shape now, not after the next run.
@@ -1008,6 +899,26 @@ float MetaHumanHairSimulator::get_teleport_angle() const {
 	return teleport_angle;
 }
 
+PackedVector3Array MetaHumanHairSimulator::get_guide_offsets() const {
+	PackedVector3Array offsets;
+	if (!initialized || simulation.is_null()) {
+		return offsets;
+	}
+	const int point_count = job.point_count;
+	const int width = _texture_width(point_count);
+	if (uploaded.size() != width * job.guide_count * 8) {
+		return offsets;
+	}
+	offsets.resize(point_count * job.guide_count);
+	Vector3 *out = offsets.ptrw();
+	const uint16_t *texels = reinterpret_cast<const uint16_t *>(uploaded.ptr());
+	for (int i = 0; i < offsets.size(); i++) {
+		const uint16_t *texel = texels + ((i / point_count) * width + i % point_count) * 4;
+		out[i] = Vector3(Math::half_to_float(texel[0]), Math::half_to_float(texel[1]), Math::half_to_float(texel[2]));
+	}
+	return offsets;
+}
+
 void MetaHumanHairSimulator::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_simulation", "simulation"), &MetaHumanHairSimulator::set_simulation);
 	ClassDB::bind_method(D_METHOD("get_simulation"), &MetaHumanHairSimulator::get_simulation);
@@ -1044,6 +955,7 @@ void MetaHumanHairSimulator::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("reset"), &MetaHumanHairSimulator::reset);
 	ClassDB::bind_method(D_METHOD("get_max_offset"), &MetaHumanHairSimulator::get_max_offset);
 	ClassDB::bind_method(D_METHOD("get_mean_offset"), &MetaHumanHairSimulator::get_mean_offset);
+	ClassDB::bind_method(D_METHOD("get_guide_offsets"), &MetaHumanHairSimulator::get_guide_offsets);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "simulation", PROPERTY_HINT_RESOURCE_TYPE, MetaHumanHairSimulation::get_class_static()), "set_simulation", "get_simulation");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "hair_meshes", PROPERTY_HINT_ARRAY_TYPE, "NodePath"), "set_hair_meshes", "get_hair_meshes");
