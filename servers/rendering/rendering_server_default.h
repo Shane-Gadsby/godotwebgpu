@@ -1054,6 +1054,7 @@ public:
 	FUNC4(environment_set_tonemap, RID, RSE::EnvironmentToneMapper, float, float)
 	FUNC2(environment_set_tonemap_agx_contrast, RID, float)
 	FUNC6(environment_set_tonemap_custom, RID, float, float, float, float, float)
+	FUNC7(environment_set_tonemap_custom_grade, RID, RSE::EnvironmentTonemapWorkingSpace, float, float, float, bool, bool)
 
 	FUNC7(environment_set_adjustment, RID, bool, float, float, float, bool, RID)
 
@@ -1121,6 +1122,8 @@ public:
 	/* Exposure automation */
 	FUNC5(camera_attributes_set_auto_exposure_metering, RID, RSE::CameraAttributesMeteringMode, float, const Vector2 &, float)
 	FUNC2(camera_attributes_set_auto_exposure_metering_log_average, RID, bool)
+	FUNC3(camera_attributes_set_auto_exposure_metering_percentiles, RID, float, float)
+	FUNC3(camera_attributes_set_auto_exposure_speed_stops, RID, float, float)
 	FUNC5(camera_attributes_set_auto_white_balance, RID, bool, float, float, float)
 
 	/* Lens optics */

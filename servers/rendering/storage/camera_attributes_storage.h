@@ -141,6 +141,7 @@ private:
 		float auto_exposure_min_sensitivity = 50.0;
 		float auto_exposure_max_sensitivity = 800.0;
 		float auto_exposure_adjust_speed = 1.0;
+		Vector2 auto_exposure_speed_stops; // Stops per second up and down; 0 follows auto_exposure_adjust_speed.
 		float auto_exposure_scale = 1.0;
 		uint64_t auto_exposure_version = 0;
 
@@ -227,6 +228,8 @@ private:
 		float auto_exposure_metering_spot_size = 2.5; // Percent of the frame's area.
 		Vector2 auto_exposure_metering_spot_point = Vector2(0.5, 0.5); // In UV, (0, 0) the top left.
 		float auto_exposure_metering_highlight_percentile = 99.0; // Percent.
+		float auto_exposure_metering_low_percentile = 10.0; // Percent, histogram mode.
+		float auto_exposure_metering_high_percentile = 90.0;
 		bool auto_exposure_metering_log_average = false; // The (weighted) log-average instead of the mean.
 		bool auto_white_balance_enabled = false;
 		float auto_white_balance_speed = 1.0; // 1 / time constant, in 1/s.
@@ -337,6 +340,9 @@ public:
 	float camera_attributes_get_auto_exposure_min_sensitivity(RID p_camera_attributes);
 	float camera_attributes_get_auto_exposure_max_sensitivity(RID p_camera_attributes);
 	float camera_attributes_get_auto_exposure_adjust_speed(RID p_camera_attributes);
+	void camera_attributes_set_auto_exposure_speed_stops(RID p_camera_attributes, float p_up, float p_down);
+	// The stops auto exposure may move up and down in p_time_step seconds; -1 where it follows the adjust speed.
+	Vector2 camera_attributes_get_auto_exposure_stop_steps(RID p_camera_attributes, double p_time_step);
 	float camera_attributes_get_auto_exposure_scale(RID p_camera_attributes);
 	uint64_t camera_attributes_get_auto_exposure_version(RID p_camera_attributes);
 
@@ -455,6 +461,8 @@ public:
 		float inner_weight = 1.0; // Weight of a pixel inside the circle,
 		float outer_weight = 1.0; // and outside it.
 		float highlight_percentile = 0.99; // Fraction of the pixels at or below the metered value (highlight mode).
+		float low_percentile = 0.1; // Fractions: the histogram mode's mean is taken between them.
+		float high_percentile = 0.9;
 		float highlight_key = 0.4; // The highlight mode reports percentile * key.
 		bool log_average = false; // Every mean above is a log-average, exp(mean(log(v + delta))), instead.
 	};
@@ -468,6 +476,7 @@ public:
 	};
 
 	void camera_attributes_set_auto_exposure_metering(RID p_camera_attributes, RSE::CameraAttributesMeteringMode p_mode, float p_spot_size, const Vector2 &p_spot_point, float p_highlight_percentile);
+	void camera_attributes_set_auto_exposure_metering_percentiles(RID p_camera_attributes, float p_low, float p_high);
 	AutoExposureMetering camera_attributes_get_auto_exposure_metering(RID p_camera_attributes, const Size2i &p_frame_size);
 	void camera_attributes_set_auto_exposure_metering_log_average(RID p_camera_attributes, bool p_enable);
 	void camera_attributes_set_auto_white_balance(RID p_camera_attributes, bool p_enable, float p_speed, float p_min_temperature, float p_max_temperature);

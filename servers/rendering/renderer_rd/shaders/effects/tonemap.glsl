@@ -346,6 +346,9 @@ vec3 apply_tonemapping(vec3 color) { // inputs are LINEAR
 	} else if (params.tonemapper == TONEMAPPER_ACES) {
 		return tonemap_aces(color);
 	} else if (params.tonemapper == TONEMAPPER_CUSTOM) {
+		if (environment_effects.tonemap_custom_sweeteners.x > 0.5) {
+			return tonemap_custom_acescg_curve(color, environment_effects.tonemap_custom[0], environment_effects.tonemap_custom[1], environment_effects.tonemap_custom[2], environment_effects.tonemap_custom_grade, environment_effects.tonemap_custom_sweeteners, params.output_max_value);
+		}
 		return tonemap_custom_curve(color, environment_effects.tonemap_custom[0], environment_effects.tonemap_custom[1], environment_effects.tonemap_custom[2], params.output_max_value);
 	} else { // TONEMAPPER_AGX
 		return tonemap_agx(color);

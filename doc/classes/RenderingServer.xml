@@ -110,6 +110,24 @@
 				If [param enable] is [code]true[/code], auto exposure meters the log-average of the frame instead of its arithmetic mean. See [member CameraAttributes.auto_exposure_metering_log_average].
 			</description>
 		</method>
+		<method name="camera_attributes_set_auto_exposure_metering_percentiles">
+			<return type="void" />
+			<param index="0" name="camera_attributes" type="RID" />
+			<param index="1" name="low_percentile" type="float" />
+			<param index="2" name="high_percentile" type="float" />
+			<description>
+				Sets the percentiles between which [constant CAMERA_ATTRIBUTES_METERING_HISTOGRAM] takes the mean. See [member CameraAttributes.auto_exposure_metering_low_percentile] and [member CameraAttributes.auto_exposure_metering_high_percentile].
+			</description>
+		</method>
+		<method name="camera_attributes_set_auto_exposure_speed_stops">
+			<return type="void" />
+			<param index="0" name="camera_attributes" type="RID" />
+			<param index="1" name="speed_up" type="float" />
+			<param index="2" name="speed_down" type="float" />
+			<description>
+				Sets the auto exposure adaptation speeds in stops per second toward a brighter and a darker scene; [code]0.0[/code] follows the speed set with [method camera_attributes_set_auto_exposure]. See [member CameraAttributes.auto_exposure_speed_up] and [member CameraAttributes.auto_exposure_speed_down].
+			</description>
+		</method>
 		<method name="camera_attributes_set_auto_white_balance">
 			<return type="void" />
 			<param index="0" name="camera_attributes" type="RID" />
@@ -2221,6 +2239,19 @@
 			<param index="5" name="white_clip" type="float" />
 			<description>
 				Sets the curve of the [constant ENV_TONE_MAPPER_CUSTOM] tonemapper. See [member Environment.tonemap_custom_slope], [member Environment.tonemap_custom_toe], [member Environment.tonemap_custom_shoulder], [member Environment.tonemap_custom_black_clip] and [member Environment.tonemap_custom_white_clip] for more details.
+			</description>
+		</method>
+		<method name="environment_set_tonemap_custom_grade">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="working_space" type="int" enum="RenderingServer.EnvironmentTonemapWorkingSpace" />
+			<param index="2" name="pre_saturation" type="float" />
+			<param index="3" name="post_saturation" type="float" />
+			<param index="4" name="blue_correction" type="float" />
+			<param index="5" name="reference_glow" type="bool" />
+			<param index="6" name="red_modifier" type="bool" />
+			<description>
+				Sets the working space of the [constant ENV_TONE_MAPPER_CUSTOM] curve and, in ACEScg, its saturation, blue correction and ACES sweeteners. See [member Environment.tonemap_custom_working_space] and the [code]tonemap_custom_*[/code] properties after it.
 			</description>
 		</method>
 		<method name="environment_set_veiling_glare">
@@ -7565,6 +7596,12 @@
 		<constant name="ENV_TONE_MAPPER_CUSTOM" value="5" enum="EnvironmentToneMapper">
 			A film-like tonemapping curve with adjustable slope, toe, shoulder, black clip and white clip (the parameters of Unreal Engine's Film tonemapper), set with [method environment_set_tonemap_custom]. See [constant Environment.TONE_MAPPER_CUSTOM].
 		</constant>
+		<constant name="ENV_TONEMAP_WORKING_SPACE_REC709" value="0" enum="EnvironmentTonemapWorkingSpace">
+			The custom tonemapping curve runs in linear Rec. 709. See [constant Environment.TONEMAP_WORKING_SPACE_REC709].
+		</constant>
+		<constant name="ENV_TONEMAP_WORKING_SPACE_ACESCG" value="1" enum="EnvironmentTonemapWorkingSpace">
+			The custom tonemapping curve runs in ACEScg. See [constant Environment.TONEMAP_WORKING_SPACE_ACESCG].
+		</constant>
 		<constant name="ENV_SSR_ROUGHNESS_QUALITY_DISABLED" value="0" enum="EnvironmentSSRRoughnessQuality">
 			Lowest quality of roughness filter for screen-space reflections. Rough materials will not have blurrier screen-space reflections compared to smooth (non-rough) materials. This is the fastest option.
 		</constant>
@@ -7840,6 +7877,9 @@
 		</constant>
 		<constant name="CAMERA_ATTRIBUTES_METERING_HIGHLIGHT_WEIGHTED" value="3" enum="CameraAttributesMeteringMode">
 			Auto exposure exposes a high percentile of the frame to the clipping point.
+		</constant>
+		<constant name="CAMERA_ATTRIBUTES_METERING_HISTOGRAM" value="4" enum="CameraAttributesMeteringMode">
+			The mean between two percentiles of a luminance histogram. See [constant CameraAttributes.METERING_MODE_HISTOGRAM].
 		</constant>
 		<constant name="INSTANCE_NONE" value="0" enum="InstanceType">
 			The instance does not have a type.

@@ -185,6 +185,8 @@ GLuint AutoExposure::process(const Parameters &p_params, Buffers &r_buffers) {
 	shader.version_set_uniform(AutoExposureShaderGLES3::MAX_LUMINANCE, p_params.max_luminance, shader_version, AutoExposureShaderGLES3::MODE_ADAPT, specialization);
 	// Forward+ does not limit it, but past 1.0 the adaptation overshoots what it moves to.
 	shader.version_set_uniform(AutoExposureShaderGLES3::ADJUST, CLAMP(p_params.adjust, 0.0f, 1.0f), shader_version, AutoExposureShaderGLES3::MODE_ADAPT, specialization);
+	shader.version_set_uniform(AutoExposureShaderGLES3::UP_STOPS, p_params.stops.x, shader_version, AutoExposureShaderGLES3::MODE_ADAPT, specialization);
+	shader.version_set_uniform(AutoExposureShaderGLES3::DOWN_STOPS, p_params.stops.y, shader_version, AutoExposureShaderGLES3::MODE_ADAPT, specialization);
 	shader.version_set_uniform(AutoExposureShaderGLES3::EXPOSURE, p_params.exposure, shader_version, AutoExposureShaderGLES3::MODE_ADAPT, specialization);
 	shader.version_set_uniform(AutoExposureShaderGLES3::IMMEDIATE, immediate ? 1.0f : 0.0f, shader_version, AutoExposureShaderGLES3::MODE_ADAPT, specialization);
 	glBindFramebuffer(GL_FRAMEBUFFER, r_buffers.history_fbos[next]);

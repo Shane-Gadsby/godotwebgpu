@@ -272,6 +272,10 @@ RendererEnvironmentStorage::TonemapParameters RendererSceneRender::environment_g
 	return environment_storage.environment_get_tonemap_parameters(p_env, p_limit_agx_white, p_output_max_value);
 }
 
+void RendererSceneRender::environment_set_tonemap_custom_grade(RID p_env, RSE::EnvironmentTonemapWorkingSpace p_working_space, float p_pre_saturation, float p_post_saturation, float p_blue_correction, bool p_reference_glow, bool p_red_modifier) {
+	environment_storage.environment_set_tonemap_custom_grade(p_env, p_working_space, p_pre_saturation, p_post_saturation, p_blue_correction, p_reference_glow, p_red_modifier);
+}
+
 void RendererSceneRender::environment_set_tonemap_custom(RID p_env, float p_slope, float p_toe, float p_shoulder, float p_black_clip, float p_white_clip) {
 	environment_storage.environment_set_tonemap_custom(p_env, p_slope, p_toe, p_shoulder, p_black_clip, p_white_clip);
 }

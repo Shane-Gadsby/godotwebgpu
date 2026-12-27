@@ -38,6 +38,8 @@ uniform highp sampler2D previous; // texunit:1
 uniform highp float min_luminance;
 uniform highp float max_luminance;
 uniform highp float adjust;
+uniform highp float up_stops;
+uniform highp float down_stops;
 // The exposure is in the frame already, and is not part of what is metered.
 uniform highp float exposure;
 uniform float immediate;
@@ -107,7 +109,14 @@ void main() {
 	highp float last = texelFetch(previous, ivec2(0), 0).r;
 	// As Forward+: the first frame takes what it sees, later ones move towards it and stay inside the limits.
 	if (immediate < 0.5 && last >= 0.0 && last < 1e30) {
-		average = clamp(last + (average - last) * adjust, min_luminance, max_luminance);
+		// auto_exposure_adapt(): see servers/rendering/renderer_rd/shaders/effects/auto_exposure_adapt_inc.glsl.
+		highp float limit = average > last ? up_stops : down_stops;
+		highp float next = last + (average - last) * adjust;
+		if (limit >= 0.0) {
+			highp float from = max(last, 2.44140625e-4);
+			next = from * exp2(clamp(log2(max(average, 2.44140625e-4) / from), -limit, limit));
+		}
+		average = clamp(next, min_luminance, max_luminance);
 	}
 #endif // MODE_ADAPT
 
