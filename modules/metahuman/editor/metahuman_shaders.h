@@ -328,40 +328,58 @@ void fragment() {
 }
 )";
 
-// Clothing: Unreal's default garment. A flat fabric color with AO and stitches, and a tiling micro
-// normal over the baked one.
+// Unreal's default MetaHuman garment material (M_fabric_simpler) as the instances of the default
+// shirt and shorts set it up: a knit detail normal over the garment's own, the heathered color,
+// roughness from the AO map's green channel, specular that follows the knit's height, and "fuzz",
+// which lifts the base color where the cloth turns away from the camera.
 inline constexpr const char *CLOTH = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx;
 
-uniform vec3 fabric_color : source_color = vec3(0.59);
-uniform vec3 stitch_color : source_color = vec3(0.59);
-uniform sampler2D ambient_occlusion_map : hint_default_white, filter_linear_mipmap;
+uniform vec3 fabric_color : source_color = vec3(0.79);
+uniform vec3 stitch_color : source_color = vec3(0.79);
+// Red: occlusion. Green: roughness (white in the default garment).
+uniform sampler2D ambient_occlusion_map : hint_default_white, filter_linear_mipmap_anisotropic;
 uniform sampler2D stitch_mask_map : hint_default_black, filter_linear_mipmap;
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap_anisotropic;
 uniform sampler2D micro_normal_map : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D macro_variation_map : filter_linear_mipmap, repeat_enable;
-// Zero without a map: the large-scale unevenness of the cloth, repeated `macro_scale` times.
-uniform float macro_variation_strength = 0.0;
-uniform float macro_scale = 10.0;
+uniform sampler2D micro_height_map : hint_default_black, filter_linear_mipmap_anisotropic, repeat_enable;
+// The exporter's "macro_variation" map: the color texture of the yarn (heather), tiled with the knit.
+uniform sampler2D heather_map : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+// Zero without a map. Unreal's default shirt blends it to a faint 0.07.
+uniform float heather_strength : hint_range(0.0, 1.0) = 0.0;
 uniform float micro_scale = 80.0;
 uniform float normal_strength = 1.0;
 uniform float micro_normal_strength = 1.0;
-uniform float roughness : hint_range(0.0, 1.0) = 0.85;
+uniform float roughness : hint_range(0.0, 1.0) = 1.0;
+uniform float fuzz_amount : hint_range(0.0, 1.0) = 1.0;
+uniform float fuzz_power = 1.8;
+uniform float fuzz_exponent = 0.6;
 
 void fragment() {
-	float ao = texture(ambient_occlusion_map, UV).r;
+	vec2 detail_uv = UV * micro_scale;
+	vec2 ao = texture(ambient_occlusion_map, UV).rg;
 	float stitches = texture(stitch_mask_map, UV).r;
-	float macro = (texture(macro_variation_map, UV * macro_scale).r * 2.0 - 1.0) * macro_variation_strength;
-	ALBEDO = mix(fabric_color, stitch_color, stitches) * (1.0 + macro);
-	// Compressed normal maps sample blue as 0, so z is rebuilt from x and y.
-	vec2 base_xy = texture(normal_map, UV).rg * 2.0 - 1.0;
-	vec2 micro_xy = texture(micro_normal_map, UV * micro_scale).rg * 2.0 - 1.0;
-	float base_z = sqrt(max(1.0 - dot(base_xy, base_xy), 0.0));
-	vec3 n = normalize(vec3(base_xy * normal_strength + micro_xy * micro_normal_strength, base_z));
+	// The yarn's color relative to its own average (the smallest mip), so the fabric color holds.
+	float yarn = (texture(heather_map, detail_uv).r + 0.0001) / (textureLod(heather_map, vec2(0.5), 16.0).r + 0.0001);
+	vec3 color = mix(fabric_color * mix(1.0, yarn, heather_strength), stitch_color, stitches);
+
+	// Compressed normal maps sample blue as 0, so z is rebuilt from x and y. The knit is laid over
+	// the garment's normal with reoriented normal mapping, as Unreal does.
+	vec2 base_xy = (texture(normal_map, UV).rg * 2.0 - 1.0) * normal_strength;
+	vec2 micro_xy = (texture(micro_normal_map, detail_uv).rg * 2.0 - 1.0) * micro_normal_strength;
+	vec3 t = vec3(base_xy, sqrt(max(1.0 - dot(base_xy, base_xy), 0.0)) + 1.0);
+	vec3 u = vec3(-micro_xy, sqrt(max(1.0 - dot(micro_xy, micro_xy), 0.0)));
+	vec3 n = normalize(t * (dot(t, u) / max(t.z, 0.001)) - u);
 	NORMAL_MAP = n * 0.5 + 0.5;
-	ROUGHNESS = clamp(roughness * (1.0 - macro * 0.5), 0.0, 1.0);
-	SPECULAR = 0.35;
-	AO = ao;
+
+	vec3 bent = normalize(TANGENT * n.x + BINORMAL * n.y + NORMAL * n.z);
+	float grazing = 0.04 + 0.96 * pow(1.0 - clamp(dot(bent, VIEW), 0.0, 1.0), fuzz_power);
+	ALBEDO = mix(color, pow(color, vec3(fuzz_exponent)), fuzz_amount * grazing);
+
+	ROUGHNESS = clamp(roughness * ao.g, 0.3, 1.0);
+	// Unreal's specular 0.25 to 0.5 by the knit's height (F0 0.02 to 0.04), on Godot's scale.
+	SPECULAR = mix(0.354, 0.5, texture(micro_height_map, detail_uv).r);
+	AO = ao.r;
 }
 )";
 

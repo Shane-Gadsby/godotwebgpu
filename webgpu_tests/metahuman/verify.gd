@@ -303,21 +303,26 @@ func _initialize() -> void:
 	# top, and a reimport leaves no imported file behind.
 	var own_shaders := []
 	var thinned := []
-	var cloth_varies := false
+	var cloth_knit := false
+	var cloth_heather := false
 	for mi: MeshInstance3D in skel.find_children("*", "MeshInstance3D", false, false):
 		for s in mi.mesh.get_surface_count():
 			var mat := mi.mesh.surface_get_material(s) as ShaderMaterial
 			if mat:
 				if not mat.shader.resource_path.begins_with("res://metahuman_shaders/"):
 					own_shaders.append(mat.shader.resource_path)
-				cloth_varies = cloth_varies or mat.get_shader_parameter("macro_variation_strength") != null
+				if mat.get_shader_parameter("micro_height_map") != null:
+					cloth_knit = true
+				if mat.get_shader_parameter("heather_map") != null and mat.get_shader_parameter("heather_strength") > 0.0:
+					cloth_heather = true
 		if String(mi.name).begins_with("head_lod") or String(mi.name).begins_with("body_lod"):
 			for surface: Dictionary in mi.mesh.get("_surfaces"):
 				if surface.get("lods", []).size() > 0:
 					thinned.append(mi.name)
 	check(own_shaders.is_empty(), "every material uses a shared shader file (%s)" % [own_shaders.slice(0, 3)])
 	check(thinned.is_empty(), "authored LOD meshes have no automatic LODs (%s)" % [thinned.slice(0, 3)])
-	check(cloth_varies, "a garment with a macro variation map uses it")
+	check(cloth_knit, "a garment with a knit height map uses it")
+	check(cloth_heather, "a garment with a color (heather) map uses it")
 
 	var kept := {}
 	for file in _files("res://MH", ".import"):

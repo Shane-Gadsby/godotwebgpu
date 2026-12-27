@@ -198,8 +198,12 @@ reimport keeps its old `Skin`: copy it again.
 - The hair simulation costs that of its guides (about 20 000 particles for a MetaHuman), however dense the strands are drawn.
   Lower `metahuman/hair/guide_points` or turn off `metahuman/hair/dynamic` to save it.
 - `metahuman/lods/face_lod_count` and `body_lod_count` of 8 and 4 import every LOD; fewer shrinks the scene.
+- Garment materials (`cloth.gdshader`) follow Unreal's default MetaHuman T-shirt and shorts: the knit normal
+  (`micro_scale`), roughness from the AO map's green channel, specular by the knit's height, a faint heather from the
+  export's `macro_variation` map (`heather_strength`), and `fuzz_amount`/`fuzz_power`/`fuzz_exponent`, which lift the
+  color where the cloth turns away. Unreal's wrinkle, wear and pilling maps are not in an export.
 - Textures come in at 2048 pixels, VRAM compressed, on first use. Maps no material binds (veins, the animated wrinkle maps,
-  micro height, masks) are still imported by the editor: leave `Maps/` files you do not use out of the export preset's filter.
+  masks) are still imported by the editor: leave `Maps/` files you do not use out of the export preset's filter.
 - The DNA's head and body meshes are authored LODs, so the importer turns Godot's automatic mesh LODs off for them
   (a per-mesh `generate/lods = Enable` in Advanced Import Settings turns them back on). Clothing keeps automatic LODs.
 
