@@ -44,6 +44,7 @@
 #include "drivers/gles3/shaders/canvas.glsl.gen.h"
 #include "drivers/gles3/shaders/scene.glsl.gen.h"
 #include "drivers/gles3/storage/config.h"
+#include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_enums.h"
 
 namespace {
@@ -436,6 +437,19 @@ bool ShaderWarmupGLES3::_finish_job(uint32_t p_job) {
 	return true;
 }
 
+// Swaps the filter of a program that has one for the one `p_quality` asks for, as RasterizerSceneGLES3 picks it.
+static void _set_shadow_filter(uint64_t &r_specialization, int p_quality, uint64_t p_pcf_4, uint64_t p_pcf_9) {
+	if (!(r_specialization & (p_pcf_4 | p_pcf_9))) {
+		return;
+	}
+	r_specialization &= ~(p_pcf_4 | p_pcf_9);
+	if (p_quality >= RSE::SHADOW_QUALITY_SOFT_MEDIUM) {
+		r_specialization |= p_pcf_9;
+	} else if (p_quality >= RSE::SHADOW_QUALITY_SOFT_VERY_LOW) {
+		r_specialization |= p_pcf_4;
+	}
+}
+
 bool ShaderWarmupGLES3::filter_program(const String &p_shader, uint32_t p_variant, uint64_t &r_specialization, const DeviceTraits &p_device) {
 	if (p_shader == "CanvasShaderGLES3") {
 		// Without float colour buffers, 2D shadows are packed into RGBA.
@@ -452,18 +466,10 @@ bool ShaderWarmupGLES3::filter_program(const String &p_shader, uint32_t p_varian
 	if (depth && !p_device.depth_prepass && !(r_specialization & (SceneShaderGLES3::RENDER_SHADOWS | SceneShaderGLES3::RENDER_MATERIAL))) {
 		return false; // A depth pre-pass program, on a GPU that draws none.
 	}
-	const uint64_t pcf = SceneShaderGLES3::SHADOW_MODE_PCF_5 | SceneShaderGLES3::SHADOW_MODE_PCF_13;
-	if (r_specialization & pcf) {
-		// The shadow filter follows a project setting, which may differ on this device.
-		const bool positional = r_specialization & (SceneShaderGLES3::ADDITIVE_OMNI | SceneShaderGLES3::ADDITIVE_SPOT);
-		const int quality = positional ? p_device.positional_shadow_quality : p_device.directional_shadow_quality;
-		r_specialization &= ~pcf;
-		if (quality >= RSE::SHADOW_QUALITY_SOFT_HIGH) {
-			r_specialization |= SceneShaderGLES3::SHADOW_MODE_PCF_13;
-		} else if (quality >= RSE::SHADOW_QUALITY_SOFT_LOW) {
-			r_specialization |= SceneShaderGLES3::SHADOW_MODE_PCF_5;
-		}
-	}
+	// The shadow filters follow project settings, which may differ on this device: omni and spot lights take the
+	// positional one, the sun the directional one. One program can have both.
+	_set_shadow_filter(r_specialization, p_device.positional_shadow_quality, SceneShaderGLES3::SHADOW_MODE_PCF_4, SceneShaderGLES3::SHADOW_MODE_PCF_9);
+	_set_shadow_filter(r_specialization, p_device.directional_shadow_quality, SceneShaderGLES3::SUN_SHADOW_PCF_4, SceneShaderGLES3::SUN_SHADOW_PCF_9);
 	return true;
 }
 
@@ -821,8 +827,8 @@ bool ShaderWarmupGLES3::start(const PackedByteArray &p_list, const PackedByteArr
 	const GLES3::Config *config = GLES3::Config::get_singleton();
 	device.depth_prepass = config->use_depth_prepass;
 	device.float_textures = config->float_texture_supported;
-	device.positional_shadow_quality = GLOBAL_GET("rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality");
-	device.directional_shadow_quality = GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality");
+	device.positional_shadow_quality = RenderingServer::get_shadow_setting("rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality", RSE::SHADOW_QUALITY_HARD);
+	device.directional_shadow_quality = RenderingServer::get_shadow_setting("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality", RSE::SHADOW_QUALITY_HARD);
 	LocalVector<Job> later;
 	LocalVector<Job> remembered_jobs;
 

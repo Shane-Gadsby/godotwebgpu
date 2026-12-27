@@ -153,12 +153,16 @@ TEST_CASE("[WebExport][ShaderWarmup] A listed program is adjusted to the device 
 	CHECK(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_DEPTH, shadow, phone));
 
 	// The shadow filter is this device's: omni and spot by the positional setting, the sun by the directional one.
-	uint64_t omni = SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::ADDITIVE_OMNI | SceneShaderGLES3::SHADOW_MODE_PCF_5;
+	uint64_t omni = SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::ADDITIVE_OMNI | SceneShaderGLES3::SHADOW_MODE_PCF_9;
 	CHECK(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_COLOR, omni, phone));
 	CHECK(omni == (SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::ADDITIVE_OMNI));
-	uint64_t sun = SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::SHADOW_MODE_PCF_5;
+	uint64_t sun = SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::SUN_SHADOW_PCF_4;
 	CHECK(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_COLOR, sun, phone));
-	CHECK(sun == (SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::SHADOW_MODE_PCF_13));
+	CHECK(sun == (SceneShaderGLES3::USE_ADDITIVE_LIGHTING | SceneShaderGLES3::SUN_SHADOW_PCF_9));
+	// A base pass with a shadowed lamp and a shadowed sun takes each from its own setting.
+	uint64_t both = SceneShaderGLES3::BASE_OMNI_SHADOWS_1 | SceneShaderGLES3::SHADOW_MODE_PCF_4 | SceneShaderGLES3::BASE_SHADOW_SUN | SceneShaderGLES3::SUN_SHADOW_PCF_4;
+	CHECK(ShaderWarmupGLES3::filter_program("SceneShaderGLES3", SceneShaderGLES3::MODE_COLOR, both, phone));
+	CHECK(both == (SceneShaderGLES3::BASE_OMNI_SHADOWS_1 | SceneShaderGLES3::BASE_SHADOW_SUN | SceneShaderGLES3::SUN_SHADOW_PCF_9));
 }
 
 TEST_CASE("[WebExport][ShaderWarmup] Bytes that are not a list hold no programs") {
