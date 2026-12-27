@@ -527,6 +527,10 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 	// sdfgi_debug*.glsl, volumetric_fog_process.glsl) already just samples a plain float
 	// texture and needs no changes either way. See webgpu_notes/TASKS.md Task 9.5 Round 21.
 	bool shareable_formats_supported = RD::get_singleton()->has_feature(RD::SUPPORTS_SHAREABLE_TEXTURE_FORMATS);
+	// The preprocess shader's SDFGI_NATIVE_STORAGE_FORMAT path reads some of these as
+	// textures and writes others one per dispatch, to stay within a browser's storage
+	// images per stage.
+	const bool sampled_inputs = !shareable_formats_supported;
 
 	RD::TextureFormat tf_occlusion = tf_sdf;
 	if (shareable_formats_supported) {
@@ -686,7 +690,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 			}
 			{
 				RD::Uniform u;
-				u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
+				u.uniform_type = sampled_inputs ? RD::UNIFORM_TYPE_TEXTURE : RD::UNIFORM_TYPE_IMAGE;
 				u.binding = 3;
 				for (int j = 0; j < 8; j++) {
 					u.append_id(render_occlusion[j]);
@@ -794,14 +798,19 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 
 			cascade.scroll_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_SCROLL), 0);
 		}
-		{
+		// One set with all 8 images, or one per image where the shader writes one per dispatch.
+		for (int set = 0; set < (sampled_inputs ? 8 : 1); set++) {
 			Vector<RD::Uniform> uniforms;
 			{
 				RD::Uniform u;
 				u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
 				u.binding = 1;
-				for (int j = 0; j < 8; j++) {
-					u.append_id(render_occlusion[j]);
+				if (sampled_inputs) {
+					u.append_id(render_occlusion[set]);
+				} else {
+					for (int j = 0; j < 8; j++) {
+						u.append_id(render_occlusion[j]);
+					}
 				}
 				uniforms.push_back(u);
 			}
@@ -813,7 +822,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 				uniforms.push_back(u);
 			}
 
-			cascade.scroll_occlusion_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_SCROLL_OCCLUSION), 0);
+			cascade.scroll_occlusion_uniform_sets[set] = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_SCROLL_OCCLUSION), 0);
 		}
 	}
 
@@ -1034,8 +1043,8 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 		sdf_upscale_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_JUMP_FLOOD_UPSCALE), 0);
 	}
 
-	//occlusion uniform set
-	{
+	//occlusion uniform sets: one with all 8 images, or one per image
+	for (int set = 0; set < (sampled_inputs ? 8 : 1); set++) {
 		Vector<RD::Uniform> uniforms;
 		{
 			RD::Uniform u;
@@ -1048,8 +1057,12 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 			RD::Uniform u;
 			u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
 			u.binding = 2;
-			for (int i = 0; i < 8; i++) {
-				u.append_id(render_occlusion[i]);
+			if (sampled_inputs) {
+				u.append_id(render_occlusion[set]);
+			} else {
+				for (int i = 0; i < 8; i++) {
+					u.append_id(render_occlusion[i]);
+				}
 			}
 			uniforms.push_back(u);
 		}
@@ -1061,7 +1074,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 			uniforms.push_back(u);
 		}
 
-		occlusion_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_OCCLUSION), 0);
+		occlusion_uniform_sets[set] = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_OCCLUSION), 0);
 	}
 
 	for (uint32_t i = 0; i < cascades.size(); i++) {
@@ -2149,7 +2162,6 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
 			// no barrier do all together
 
 			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gi->sdfgi_shader.preprocess_pipeline[SDFGIShader::PRE_PROCESS_SCROLL_OCCLUSION].get_rid());
-			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, cascades[cascade].scroll_occlusion_uniform_set, 0);
 
 			Vector3i dirty = cascades[cascade].dirty_regions;
 			Vector3i groups;
@@ -2157,8 +2169,16 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
 			groups.y = cascade_size - Math::abs(dirty.y);
 			groups.z = cascade_size - Math::abs(dirty.z);
 
-			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(SDFGIShader::PreprocessPushConstant));
-			RD::get_singleton()->compute_list_dispatch_threads(compute_list, groups.x, groups.y, groups.z);
+			for (int i = 0; i < 8; i++) {
+				const RID occlusion_set = cascades[cascade].scroll_occlusion_uniform_sets[i];
+				if (occlusion_set.is_null()) {
+					break; // The first set bound all 8 images.
+				}
+				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, occlusion_set, 0);
+				push_constant.occlusion_index = i;
+				RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(SDFGIShader::PreprocessPushConstant));
+				RD::get_singleton()->compute_list_dispatch_threads(compute_list, groups.x, groups.y, groups.z);
+			}
 
 			//no barrier, continue together
 
@@ -2368,8 +2388,10 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
 			Vector3i probe_global_pos = cascades[cascade].position / probe_size;
 
 			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gi->sdfgi_shader.preprocess_pipeline[SDFGIShader::PRE_PROCESS_OCCLUSION].get_rid());
-			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, occlusion_uniform_set, 0);
 			for (int i = 0; i < 8; i++) {
+				// One set serves all 8, or each image has its own (see create()).
+				RID occlusion_set = occlusion_uniform_sets[i].is_valid() ? occlusion_uniform_sets[i] : occlusion_uniform_sets[0];
+				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, occlusion_set, 0);
 				//dispatch all at once for performance
 				Vector3i offset(i & 1, (i >> 1) & 1, (i >> 2) & 1);
 
