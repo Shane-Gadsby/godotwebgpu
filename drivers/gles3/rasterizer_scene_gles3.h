@@ -301,7 +301,7 @@ private:
 
 				uint64_t material_id_hi : 16;
 				uint64_t shader_id : 32;
-				// What of the object picks the color program: see _get_program_key(). Zero without a depth pre-pass.
+				// What touches the object: see _get_program_key(). Zero without a depth pre-pass.
 				// SortByKey compares it last.
 				uint64_t program_key : 4;
 				uint64_t depth_layer : 4;
@@ -837,8 +837,8 @@ private:
 
 		struct SortByKey {
 			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurface *A, const GeometryInstanceSurface *B) const {
-				// The program key comes last: what it tells apart is the object, and objects with the same mesh and material
-				// stay next to each other, where _build_draw_runs() looks for them.
+				// The program key comes last: objects with the same mesh and material stay next to each other, where
+				// _build_draw_runs() looks for them, and among them those lit alike.
 				const uint64_t mask = ~(uint64_t(0xF) << 48); // sort.program_key.
 				const uint64_t a2 = A->sort.sort_key2 & mask;
 				const uint64_t b2 = B->sort.sort_key2 & mask;

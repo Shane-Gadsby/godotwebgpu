@@ -1867,10 +1867,14 @@ void RasterizerSceneGLES3::_cap_light_passes(GeometryInstanceGLES3 *p_instance) 
 	passes.resize(cap);
 }
 
-// The part of _get_color_specialization() that differs from one object to the next: lights, probes and decals are chosen
-// for the view. SortByKey puts it after the mesh, so that it does not part a mesh from its neighbours.
+// Which kinds of light touch the object, and its lightmap. Objects with the same ones can be merged into a draw run (their
+// light lists may be equal), so SortByKey orders them together among the objects of one mesh. It comes after the mesh there:
+// lights, probes and decals are chosen for the view, and a mesh is not parted from its neighbours for them.
 uint32_t RasterizerSceneGLES3::_get_program_key(const GeometryInstanceGLES3 *p_instance) {
-	return uint32_t(p_instance->uses_lightmap || p_instance->lightmap_sh != nullptr);
+	return uint32_t(!p_instance->omni_light_gl_cache.is_empty()) |
+			uint32_t(!p_instance->spot_light_gl_cache.is_empty() || !p_instance->area_light_gl_cache.is_empty()) << 1 |
+			uint32_t(!p_instance->reflection_probe_rid_cache.is_empty()) << 2 |
+			uint32_t(p_instance->uses_lightmap || p_instance->lightmap_sh != nullptr) << 3;
 }
 
 // An object blends two probes, or up to "max_per_object". Forward+ and Mobile blend them per pixel, the smallest first,

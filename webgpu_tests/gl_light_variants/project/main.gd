@@ -5,6 +5,8 @@
 #   on     lights and decals moved onto objects, objects moved into the probe: no program may be built;
 #   sweep  the lights orbit: no program may be built;
 #   back   as "away": no program may be built, and the picture must equal "none" (no counts left over from another object).
+#   order  two rows of one mesh, one of them lit, added in turn: each row must stay one draw per pass, so the sort keeps
+#          the objects lit alike together although it no longer puts what is lit before the mesh.
 # "-- --out=<dir>" saves the pictures.
 # With "--bench" (web: ?bench) the lights wait away from the objects for 4 s, then orbit among them for ever, for timing.
 # ?bench&fill stays still instead, with a floor under it all that fills the screen and that nothing touches: what an
@@ -213,6 +215,36 @@ func _check(ok: bool, what: String) -> void:
 	failures += 0 if ok else 1
 
 
+func _draws() -> int:
+	await _frames(5)
+	await RenderingServer.frame_post_draw
+	return get_viewport().get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)
+
+
+func _check_order() -> void:
+	_show(false)
+	for child in get_children():
+		if child is MeshInstance3D:
+			child.visible = false
+	var empty := await _draws()
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.2
+	mesh.height = 0.4
+	var material := _material(0)
+	for i in 80:
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.material_override = material
+		mi.position = Vector3((i / 2 - 20) * 0.15, 0, -4.0 if i % 2 else 4.0)
+		add_child(mi)
+	var lamp := OmniLight3D.new()
+	lamp.position = Vector3(0, 1, -4)
+	lamp.omni_range = 4.5
+	add_child(lamp)
+	var rows := await _draws() - empty
+	_check(rows > 0 and rows <= 4, "two rows of one mesh, one lit, draw in %d calls (at most 2 per pass, 4)" % rows)
+
+
 func _run() -> void:
 	_place(false)
 	_show(false)
@@ -251,6 +283,7 @@ func _run() -> void:
 	_check(untouched == 0, "in view but touching nothing: %d pixels differ from none (0)" % untouched)
 	var left_over := _differing(none, back)
 	_check(left_over == 0, "after moving off: %d pixels differ from none (0)" % left_over)
+	await _check_order()
 	print("programs built in all: %d" % _compiled())
 	print("RESULT: %d failed" % failures)
 	get_tree().quit(1 if failures else 0)
