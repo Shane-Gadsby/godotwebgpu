@@ -1048,6 +1048,10 @@ layout(location = 0) out vec4 dummy_color_attachment;
 
 layout(location = 0) out vec4 diffuse_buffer; //diffuse (rgb) and roughness
 layout(location = 1) out vec4 specular_buffer; //specular and SSS (subsurface scatter)
+#ifdef SSS_MODE_WORLD_RADIUS
+// The base colour, so the scattering pass can blur the light without it. Ignored when the framebuffer has no attachment here.
+layout(location = 3) out vec4 sss_albedo_buffer;
+#endif
 #else
 
 layout(location = 0) out vec4 frag_color;
@@ -3588,6 +3592,10 @@ void fragment_shader(in SceneData scene_data) {
 #endif //!FOG_DISABLED
 
 #ifdef MODE_SEPARATE_SPECULAR
+
+#ifdef SSS_MODE_WORLD_RADIUS
+	sss_albedo_buffer = vec4(albedo.rgb, 1.0);
+#endif
 
 #ifdef MODE_UNSHADED
 	diffuse_buffer = vec4(albedo.rgb, 0.0);

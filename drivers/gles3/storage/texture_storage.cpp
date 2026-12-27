@@ -1769,13 +1769,32 @@ Ref<Image> TextureStorage::_texture_2d_image_from_rgba8(const Vector<uint8_t> &p
 	return image;
 }
 
+bool TextureStorage::_texture_2d_read_leaves_screen(RID p_texture) {
+	// A ViewportTexture is a proxy of the target's texture, which get_texture() follows.
+	const Texture *texture = get_texture(p_texture);
+	if (!texture || !texture->render_target || !(texture->is_render_target || texture->screen_only)) {
+		return false;
+	}
+	RenderTarget *rt = texture->render_target;
+	// A target which is read once is likely to be read again: it is not drawn straight to the screen from here on.
+	rt->screen_copy_wanted = true;
+	if (!rt->screen_auto) {
+		return false;
+	}
+	// The window still holds the frame if it has not been presented yet. Else the picture is black until the next one.
+	_render_target_leave_screen(rt, true);
+	return true;
+}
+
+bool TextureStorage::texture_2d_get_async_requested(RID p_texture) {
+	// The read comes after the next frame's viewports, so that frame has to be drawn into the texture.
+	return _texture_2d_read_leaves_screen(p_texture);
+}
+
 Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
+	const_cast<TextureStorage *>(this)->_texture_2d_read_leaves_screen(p_texture);
 	Texture *texture = texture_owner.get_or_null(p_texture);
 	ERR_FAIL_NULL_V(texture, Ref<Image>());
-	if (unlikely(texture->screen_only)) {
-		// The window still holds the frame if it has not been presented yet (read in frame_post_draw on the web).
-		const_cast<TextureStorage *>(this)->_render_target_leave_screen(texture->render_target, true);
-	}
 
 #ifdef TOOLS_ENABLED
 	if (texture->image_cache_2d.is_valid() && !texture->is_render_target) {
