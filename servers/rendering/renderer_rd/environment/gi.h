@@ -623,7 +623,7 @@ public:
 			RID sdf_direct_light_static_uniform_set;
 			RID sdf_direct_light_dynamic_uniform_set;
 			RID scroll_uniform_set;
-			RID scroll_occlusion_uniform_set;
+			RID scroll_occlusion_uniform_sets[8]; // Only the first is used where one set binds all 8 images.
 			RID integrate_uniform_set;
 			RID lights_buffer;
 
@@ -652,7 +652,7 @@ public:
 		RID jump_flood_half_uniform_set[2];
 		RID sdf_upscale_uniform_set;
 		int upscale_jfa_uniform_set_index;
-		RID occlusion_uniform_set;
+		RID occlusion_uniform_sets[8]; // Only the first is used where one set binds all 8 images.
 
 		uint32_t cascade_size = 128;
 
