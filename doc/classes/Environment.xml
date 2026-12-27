@@ -559,6 +559,21 @@
 		<member name="tonemap_custom_black_clip" type="float" setter="set_tonemap_custom_black_clip" getter="get_tonemap_custom_black_clip" default="0.0">
 			Where the toe of the [constant TONE_MAPPER_CUSTOM] curve ends up at the dark end: at [code]0.0[/code] it approaches black without reaching it, above [code]0.0[/code] it aims below black, so the darkest values become pure black (crushed) at a finite brightness. Small values (up to about [code]0.05[/code]) are typical. Same as Unreal Engine's Film "Black Clip".
 		</member>
+		<member name="tonemap_custom_blue_correction" type="float" setter="set_tonemap_custom_blue_correction" getter="get_tonemap_custom_blue_correction" default="1.0">
+			How much of the Academy's blue light correction the [constant TONE_MAPPER_CUSTOM] curve applies, which keeps very bright pure blues from turning purple on the way to white. It is applied before the curve and makes all blues a little less saturated. [code]0.0[/code] is off, [code]1.0[/code] is the Academy's full correction. Only used when [member tonemap_custom_working_space] is [constant TONEMAP_WORKING_SPACE_ACESCG].
+		</member>
+		<member name="tonemap_custom_post_saturation" type="float" setter="set_tonemap_custom_post_saturation" getter="get_tonemap_custom_post_saturation" default="0.93">
+			Saturation applied after the [constant TONE_MAPPER_CUSTOM] curve, in the working space. The default is the saturation factor of the ACES output transform. [code]1.0[/code] changes nothing. Only used when [member tonemap_custom_working_space] is [constant TONEMAP_WORKING_SPACE_ACESCG].
+		</member>
+		<member name="tonemap_custom_pre_saturation" type="float" setter="set_tonemap_custom_pre_saturation" getter="get_tonemap_custom_pre_saturation" default="0.96">
+			Saturation applied before the [constant TONE_MAPPER_CUSTOM] curve, in the working space. The default is the saturation factor of the ACES reference rendering transform. [code]1.0[/code] changes nothing. Only used when [member tonemap_custom_working_space] is [constant TONEMAP_WORKING_SPACE_ACESCG].
+		</member>
+		<member name="tonemap_custom_red_modifier" type="bool" setter="set_tonemap_custom_red_modifier" getter="is_tonemap_custom_red_modifier_enabled" default="true">
+			Applies the red modifier of the ACES reference rendering transform, which compresses very saturated, bright reds slightly. Only used when [member tonemap_custom_working_space] is [constant TONEMAP_WORKING_SPACE_ACESCG].
+		</member>
+		<member name="tonemap_custom_reference_glow" type="bool" setter="set_tonemap_custom_reference_glow" getter="is_tonemap_custom_reference_glow_enabled" default="true">
+			Applies the glow module of the ACES reference rendering transform, which lifts very saturated, dim colors by up to 5 percent. It has nothing to do with [member glow_enabled]. Only used when [member tonemap_custom_working_space] is [constant TONEMAP_WORKING_SPACE_ACESCG].
+		</member>
 		<member name="tonemap_custom_shoulder" type="float" setter="set_tonemap_custom_shoulder" getter="get_tonemap_custom_shoulder" default="0.26">
 			The highlight compression of the [constant TONE_MAPPER_CUSTOM] curve: the output level at which the shoulder takes over from the straight part of the curve. Higher values keep highlights linear for longer and make them reach white sooner (brighter, more clipped highlights); lower values roll them off earlier and more gently. Very low values also start to pull mid gray down. Same as Unreal Engine's Film "Shoulder".
 		</member>
@@ -570,6 +585,9 @@
 		</member>
 		<member name="tonemap_custom_white_clip" type="float" setter="set_tonemap_custom_white_clip" getter="get_tonemap_custom_white_clip" default="0.04">
 			Where the shoulder of the [constant TONE_MAPPER_CUSTOM] curve ends up at the bright end: at [code]0.0[/code] it approaches white without reaching it, above [code]0.0[/code] it aims past white, so bright values become pure white at a finite brightness (about [code]10.0[/code] with the defaults). Same as Unreal Engine's Film "White Clip".
+		</member>
+		<member name="tonemap_custom_working_space" type="int" setter="set_tonemap_custom_working_space" getter="get_tonemap_custom_working_space" enum="Environment.TonemapWorkingSpace" default="0">
+			The color space the [constant TONE_MAPPER_CUSTOM] curve runs in. Rec. 709 applies the curve to each of the renderer's own channels, so a very bright colored light stays a flat saturated shape. ACEScg is the space film curves are designed for: the curve runs on AP1 primaries together with the settings below, and very bright colored lights roll to a pale tint of their color, as in Unreal Engine. Ordinary surfaces look almost the same in both.
 		</member>
 		<member name="tonemap_exposure" type="float" setter="set_tonemap_exposure" getter="get_tonemap_exposure" default="1.0">
 			Adjusts the brightness of values before they are provided to the tonemapper. Higher [member tonemap_exposure] values result in a brighter image. See also [member tonemap_white].
@@ -758,8 +776,14 @@
 			Uses an adjustable film-like tonemapping curve and desaturates bright values for a more realistic appearance. Better than other tonemappers at maintaining the hue of colors as they become brighter. The slowest tonemapping option.
 		</constant>
 		<constant name="TONE_MAPPER_CUSTOM" value="5" enum="ToneMapper">
-			A film-like curve shaped by [member tonemap_custom_slope], [member tonemap_custom_toe], [member tonemap_custom_shoulder], [member tonemap_custom_black_clip] and [member tonemap_custom_white_clip]: a straight line in logarithmic brightness joined to a smooth toe in the shadows and a shoulder in the highlights, which always maps mid gray ([code]0.18[/code]) to [code]0.18[/code]. The parameters are those of Unreal Engine's Film tonemapper, so its values can be carried over, and the defaults are its defaults, which match the ACES film curve. It is applied to each color channel, like [constant TONE_MAPPER_FILMIC], and does not use [member tonemap_white]. On a standard dynamic range output its result is clipped to [code]1.0[/code]. With HDR output (see [member Window.hdr_output_requested]) the curve is unchanged up to half of white, and above that the rest of its range is stretched to the display's peak, so highlights climb past [code]1.0[/code] instead of being capped at SDR white.
+			A film-like curve shaped by [member tonemap_custom_slope], [member tonemap_custom_toe], [member tonemap_custom_shoulder], [member tonemap_custom_black_clip] and [member tonemap_custom_white_clip]: a straight line in logarithmic brightness joined to a smooth toe in the shadows and a shoulder in the highlights, which always maps mid gray ([code]0.18[/code]) to [code]0.18[/code]. The parameters are those of Unreal Engine's Film tonemapper, so its values can be carried over, and the defaults are its defaults, which match the ACES film curve. It is applied to each color channel, like [constant TONE_MAPPER_FILMIC], and does not use [member tonemap_white]; [member tonemap_custom_working_space] chooses whose channels. On a standard dynamic range output its result is clipped to [code]1.0[/code]. With HDR output (see [member Window.hdr_output_requested]) the curve is unchanged up to half of white, and above that the rest of its range is stretched to the display's peak, so highlights climb past [code]1.0[/code] instead of being capped at SDR white.
 			[b]Note:[/b] In the Mobile renderer, the scene is stored with values up to [code]2.0[/code], so the shoulder sees nothing brighter than that (about [code]0.86[/code] output with the defaults). In the Compatibility renderer, it is applied like the other tonemappers: see [member tonemap_mode].
+		</constant>
+		<constant name="TONEMAP_WORKING_SPACE_REC709" value="0" enum="TonemapWorkingSpace">
+			The [constant TONE_MAPPER_CUSTOM] curve runs on each channel of the renderer's linear Rec. 709 (sRGB primaries) color. See [member tonemap_custom_working_space].
+		</constant>
+		<constant name="TONEMAP_WORKING_SPACE_ACESCG" value="1" enum="TonemapWorkingSpace">
+			The [constant TONE_MAPPER_CUSTOM] curve runs in ACEScg (AP1 primaries), with the saturation, blue correction and ACES sweetener settings. See [member tonemap_custom_working_space].
 		</constant>
 		<constant name="GLOW_BLEND_MODE_ADDITIVE" value="0" enum="GlowBlendMode">
 			Adds the glow effect to the scene.

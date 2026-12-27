@@ -62,6 +62,7 @@ public:
 		float min_luminance = 0.0;
 		float max_luminance = 0.0;
 		float adjust = 0.0; // The adaptation speed times the frame's time step.
+		Vector2 stops = Vector2(-1.0, -1.0); // Stops up and down this frame (auto_exposure_speed_up/_down); -1 moves by adjust.
 		float exposure = 1.0; // The Environment's exposure, which the buffer already has in it.
 		bool log_average = false;
 		uint64_t version = 0; // Changes when auto exposure is turned on: the first frame then adapts at once.

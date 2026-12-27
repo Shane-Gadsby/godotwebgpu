@@ -121,6 +121,7 @@ layout(constant_id = 16) const bool glow_mode_replace = false;
 layout(constant_id = 17) const bool glow_mode_mix = false;
 layout(constant_id = 18) const bool use_white_balance = false;
 layout(constant_id = 19) const bool tonemapper_custom = false;
+layout(constant_id = 20) const bool tonemapper_custom_acescg = false;
 
 #include "camera_grain_inc.glsl"
 
@@ -343,6 +344,9 @@ vec3 apply_tonemapping(vec3 color) { // inputs are LINEAR
 	} else if (tonemapper_aces) {
 		return tonemap_aces(color);
 	} else if (tonemapper_custom) {
+		if (tonemapper_custom_acescg) {
+			return tonemap_custom_acescg_curve(color, environment_effects.tonemap_custom[0], environment_effects.tonemap_custom[1], environment_effects.tonemap_custom[2], environment_effects.tonemap_custom_grade, environment_effects.tonemap_custom_sweeteners, params.output_max_value);
+		}
 		return tonemap_custom_curve(color, environment_effects.tonemap_custom[0], environment_effects.tonemap_custom[1], environment_effects.tonemap_custom[2], params.output_max_value);
 	} else { // tonemapper_agx
 		return tonemap_agx(color);

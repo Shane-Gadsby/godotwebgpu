@@ -24,7 +24,7 @@ trap 'rm -rf "$WORK"' EXIT
 export XDG_DATA_HOME="$WORK/data" XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
 run() { "$EDITOR" --path "$HERE" --rendering-driver vulkan --resolution 1280x720 "$@"; }
 fail=0
-# ONLY=hierarchy,streaming (a comma list of: import importscene importskin headless export field shadows moving skinned hierarchy payload streaming) runs just those sections.
+# ONLY=hierarchy,streaming (a comma list of: import importscene importskin alpha headless export field shadows moving skinned hierarchy payload streaming) runs just those sections.
 want() { [[ -z "${ONLY:-}" || ",$ONLY," == *",$1,"* ]]; }
 check() { if [[ "$2" == "ok" ]]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 cmp_rmse() { run -s res://compare.gd -- "$1" "$2" 2>&1 | sed -n 's/^VGCOMPARE rmse=\([0-9.]*\).*/\1/p'; }
@@ -104,6 +104,14 @@ skin_normal="$(sed -n 's/^SKINSCENE normal_prims=\([0-9]*\)$/\1/p' <<<"$skin_out
 skin_drawn="$(sed -n 's/^SKINSCENE prims=\([0-9]*\)$/\1/p' <<<"$skin_out" | tail -1)"
 # The importer made mesh LODs too, so the normal path is already coarse out here: what shows the cull drew it is a count that is not the normal path's.
 awk "BEGIN{exit !(${skin_drawn:-0} > 0 && ${skin_normal:-0} > 0 && ${skin_drawn:-0} != ${skin_normal:-0})}" && r=ok || r=bad; check "the posed scene draws through the cull (${skin_drawn:-?} triangles against the normal path's ${skin_normal:-?})" $r
+fi
+if want alpha; then
+# A surface whose colour comes from the alpha pass (alpha scissor with alpha antialiasing) after its depth from the prepass:
+# coarser clusters in the prepass leave holes in it, so it must draw as it does without virtual geometry.
+echo "== a surface of the alpha pass"
+alpha="$(run -s res://scene_check_alpha.gd 2>&1 || true)"
+alpha_diff="$(sed -n 's/^VGALPHA diff=\([0-9]*\)$/\1/p' <<<"$alpha" | tail -1)"
+[[ -n "$alpha_diff" && "$alpha_diff" -le 20 ]] && r=ok || r=bad; check "an alpha antialiased surface has no holes (${alpha_diff:-?} pixels differ)" $r
 fi
 # A scratch project with a glTF sphere marked for virtual geometry, its import file fixed (uid included, so two imports of it
 # can be compared byte for byte).
