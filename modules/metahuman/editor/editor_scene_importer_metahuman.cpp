@@ -526,7 +526,10 @@ Ref<ShaderMaterial> _wrinkle_material(Context &p_ctx, const Ref<Material> &p_mat
 	const bool region_pores = source->get_shader_parameter("pore_type_mask").get_type() != Variant::NIL;
 	material->set_shader(_shader(p_ctx, region_pores ? "skin_wrinkles_pores" : "skin_wrinkles"));
 	for (const auto &role : ROLES) {
-		// Data, also the colour ones: they are deltas around grey.
+		// Data, also the colour ones: they are deltas around grey, under either name an export gives them
+		// (`*_WM1.png` up to Poly Hammer 0.2.1, `*_WM1_Delta.png` from 0.4.0, beside full maps the manifest
+		// does not name). Measured against 0.4.0's full maps: normals are 0.5 x (map - neutral) + 127.5, colors
+		// 2 x (map - neutral) + 127.5, which SKIN_WRINKLE_FRAGMENT's x4 and x0.5 undo (task 1143).
 		_bind_texture(p_ctx, material, p_def, role[0], role[1], TEXTURE_DELTA);
 	}
 	material->set_shader_parameter("wrinkle_masks", masks);
@@ -1412,7 +1415,7 @@ Ref<Material> _hair_material(Context &p_ctx, const GroomSource &p_source, bool p
 	material.instantiate();
 	material->set_name(String(p_source.material.get("display_name", p_source.path.get_file().get_basename())) + (p_shell ? "_Shell" : "_Strands"));
 	material->set_shader(_shader(p_ctx, p_shell ? "hair_shell" : p_source.kind == MetaHumanHair::GROOM_EYELASHES ? "hair_strands_lash"
-																								  : "hair_strands"));
+																												 : "hair_strands"));
 	material->set_shader_parameter("roughness", CLAMP((float)hair_color.get("roughness", 0.4), 0.1f, 1.0f));
 	const bool use_groom_color = p_has_groom_color && hair_color.is_empty();
 	if (hair_color.is_empty() && !use_groom_color && !p_shell) {
