@@ -123,6 +123,13 @@ webgpu_tests/gl_antialiasing/run.sh
 # and Vulkan on a hidden display, ~1 min; web/ counts its cost with gl_antialiasing/count.mjs in a WebGL 2 export.
 webgpu_tests/gl_upscale/run.sh
 
+# Oversized temporal upscaler history (Viewport.scaling_3d_history_scale, FSR 2 and 3) and CinematicPreset (board tasks
+# 1098, 1096): flicker and PSNR at history 1.0, 1.5 and 2.0 on detail thinner than a pixel, and the preset's two tiers.
+# Native Vulkan Forward+ on the real GPU, ~1 min; web.sh is the same scene in a WebGPU export (dlink nothreads template).
+# Hold the GPU lock:
+webgpu_tests/history_scale/run.sh
+webgpu_tests/history_scale/web.sh
+
 # Light projectors (spot and omni), light_specular_size and the rolling shutter's flicker rows in the Compatibility
 # renderer, held against Forward+ (board task 868). Native Vulkan and GL on a hidden display, ~1 min with the editor built;
 # KEEP=<dir> keeps the pictures:

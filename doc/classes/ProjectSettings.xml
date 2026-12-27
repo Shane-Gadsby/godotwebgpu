@@ -3508,6 +3508,9 @@
 		<member name="rendering/environment/atmosphere/quality" type="int" setter="" getter="" default="1">
 			The quality of the physically based atmosphere ([member Environment.atmosphere_enabled]): the resolution and step count of the sky-view texture and the aerial perspective volume. 0 is Low, 1 Medium, 2 High, 3 Ultra; see [enum RenderingServer.EnvironmentAtmosphereQuality]. Change it at run time with [method RenderingServer.environment_set_atmosphere_quality].
 		</member>
+		<member name="rendering/environment/defaults/default_camera_attributes" type="String" setter="" getter="" default="&quot;&quot;">
+			[CameraAttributes] used when neither the [Camera3D] nor a [WorldEnvironment] sets its own: exposure, local exposure, vignetting, motion blur and depth of field for every scene in the project. Loaded into [member World3D.fallback_camera_attributes] of the root viewport's world. The new project dialog's [b]Cinematic look[/b] sets it (see [CinematicPreset]).
+		</member>
 		<member name="rendering/environment/defaults/default_clear_color" type="Color" setter="" getter="" default="Color(0.3, 0.3, 0.3, 1)">
 			Default background clear color. Overridable per [Viewport] using its [Environment]. See [member Environment.background_mode] and [member Environment.background_color] in particular. To change this default color programmatically, use [method RenderingServer.set_default_clear_color].
 		</member>

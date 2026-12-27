@@ -128,11 +128,21 @@ Ref<Environment> World3D::get_fallback_environment() const {
 
 void World3D::set_camera_attributes(const Ref<CameraAttributes> &p_camera_attributes) {
 	camera_attributes = p_camera_attributes;
-	if (camera_attributes.is_valid()) {
-		RS::get_singleton()->scenario_set_camera_attributes(scenario, camera_attributes->get_rid());
-	} else {
-		RS::get_singleton()->scenario_set_camera_attributes(scenario, RID());
-	}
+	_update_camera_attributes();
+}
+
+void World3D::set_fallback_camera_attributes(const Ref<CameraAttributes> &p_camera_attributes) {
+	fallback_camera_attributes = p_camera_attributes;
+	_update_camera_attributes();
+}
+
+Ref<CameraAttributes> World3D::get_fallback_camera_attributes() const {
+	return fallback_camera_attributes;
+}
+
+void World3D::_update_camera_attributes() {
+	const Ref<CameraAttributes> &used = camera_attributes.is_valid() ? camera_attributes : fallback_camera_attributes;
+	RS::get_singleton()->scenario_set_camera_attributes(scenario, used.is_valid() ? used->get_rid() : RID());
 }
 
 Ref<CameraAttributes> World3D::get_camera_attributes() const {
@@ -170,12 +180,15 @@ void World3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_fallback_environment"), &World3D::get_fallback_environment);
 	ClassDB::bind_method(D_METHOD("set_camera_attributes", "attributes"), &World3D::set_camera_attributes);
 	ClassDB::bind_method(D_METHOD("get_camera_attributes"), &World3D::get_camera_attributes);
+	ClassDB::bind_method(D_METHOD("set_fallback_camera_attributes", "attributes"), &World3D::set_fallback_camera_attributes);
+	ClassDB::bind_method(D_METHOD("get_fallback_camera_attributes"), &World3D::get_fallback_camera_attributes);
 #ifndef PHYSICS_3D_DISABLED
 	ClassDB::bind_method(D_METHOD("get_direct_space_state"), &World3D::get_direct_space_state);
 #endif // PHYSICS_3D_DISABLED
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "environment", PROPERTY_HINT_RESOURCE_TYPE, Environment::get_class_static()), "set_environment", "get_environment");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "fallback_environment", PROPERTY_HINT_RESOURCE_TYPE, Environment::get_class_static()), "set_fallback_environment", "get_fallback_environment");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "camera_attributes", PROPERTY_HINT_RESOURCE_TYPE, "CameraAttributesPractical,CameraAttributesPhysical"), "set_camera_attributes", "get_camera_attributes");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "fallback_camera_attributes", PROPERTY_HINT_RESOURCE_TYPE, "CameraAttributesPractical,CameraAttributesPhysical"), "set_fallback_camera_attributes", "get_fallback_camera_attributes");
 	ADD_PROPERTY(PropertyInfo(Variant::RID, "space", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "", "get_space");
 #ifndef NAVIGATION_3D_DISABLED
 	ADD_PROPERTY(PropertyInfo(Variant::RID, "navigation_map", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "", "get_navigation_map");
