@@ -13,7 +13,7 @@ rm -rf "$W/native_gl"
 mkdir -p "$W/reference" "$W/native_gl" "$W/xdg"
 W="$(cd "$W" && pwd)"
 rm -rf "$W/native" && cp -r "$HERE/project" "$W/native"
-for c in depth reverse reverse2d align cams; do
+for c in depth reverse reverse2d align cams turning; do
 	XDG_DATA_HOME="$W/xdg/data" XDG_CONFIG_HOME="$W/xdg/config" XDG_CACHE_HOME="$W/xdg/cache" \
 		Q="mode=shot&case=$c" SHOTDIR="$W/reference" timeout 120 xvfb-run -a -s "-screen 0 1280x720x24" \
 		"$EDITOR" --path "$W/native" --audio-driver Dummy --rendering-method forward_plus --rendering-driver vulkan >"$W/reference/$c.log" 2>&1

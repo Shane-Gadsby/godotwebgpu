@@ -4010,12 +4010,16 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 	global_defines += "#define TILED_TILES_BASE " + itos(CanvasLighting2D::TILED_TILES_BASE) + "u\n";
 	global_defines += "#define TILED_TILE_STRIDE " + itos(CanvasLighting2D::TILED_TILE_STRIDE) + "u\n";
 	global_defines += "#define TILED_MAX_LIGHTS_PER_TILE " + itos(CanvasLighting2D::TILED_MAX_LIGHTS_PER_TILE) + "u\n";
+	if (!GLES3::Config::get_singleton()->float_texture_supported) {
+		global_defines += "#define SDF_PACKED\n"; // See sdf_inc.glsl.
+	}
 
 	GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.initialize(global_defines, 1);
 	GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.canvas_programs = true;
 	data.canvas_shader_default_version = GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.version_create();
 	// Every 2D game draws with it: on the web the browser compiles it while the rest of the engine starts.
-	GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.version_begin_compile(data.canvas_shader_default_version, CanvasShaderGLES3::MODE_DEFAULT, CanvasShaderGLES3::DISABLE_LIGHTING);
+	const uint64_t float_shadows = GLES3::Config::get_singleton()->float_texture_supported ? 0 : uint64_t(CanvasShaderGLES3::USE_RGBA_SHADOWS);
+	GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.version_begin_compile(data.canvas_shader_default_version, CanvasShaderGLES3::MODE_DEFAULT, CanvasShaderGLES3::DISABLE_LIGHTING | float_shadows);
 
 	state.shadow_texture_size = GLOBAL_GET("rendering/2d/shadow_atlas/size");
 	shadow_render.shader.initialize();

@@ -1,0 +1,13 @@
+config_version=5
+
+[application]
+
+config/name="Orthographic view vector test"
+
+[display]
+
+window/vsync/vsync_mode=0
+
+[rendering]
+
+anti_aliasing/quality/use_debanding=false

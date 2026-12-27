@@ -91,3 +91,19 @@ struct SceneData {
 	// z readout time (top row to bottom one), w unused.
 	vec4 flicker_timing;
 };
+
+// The view vector, in view space: from a point towards the eye. An orthographic camera sees every point along its
+// own axis, not from its position. Dual paraboloid shadows pass an identity projection, which is no camera's.
+vec3 scene_view_vector(mat4 p_projection, vec3 p_vertex, vec3 p_eye_offset) {
+#ifndef MODE_DUAL_PARABOLOID
+	if (p_projection[3][3] == 1.0) {
+		return vec3(0.0, 0.0, 1.0);
+	}
+#endif
+	return -normalize(p_vertex - p_eye_offset);
+}
+
+// For code after the shader's `projection_matrix` macro, which cannot name the member itself.
+vec3 scene_view_vector(SceneData p_scene_data, vec3 p_vertex) {
+	return scene_view_vector(p_scene_data.projection_matrix, p_vertex, vec3(0.0));
+}
