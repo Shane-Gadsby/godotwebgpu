@@ -704,7 +704,9 @@ func _build_trails() -> void:
 	trail_particles.seed = 20261026
 	trail_particles.fixed_fps = 30
 	trail_particles.interpolate = false
-	trail_particles.preprocess = 0.4
+	# A whole lifetime, so the stream is full at the capture however little time the settle frames took. With less, the delta
+	# against the rigid ribbons followed the frame rate (2.3 to 5 in baked runs, which have no compile stalls).
+	trail_particles.preprocess = 1.2
 	trail_particles.transform = Transform3D(Basis(), Vector3(-2.6, 0.3, 2.2))
 	trail_particles.visible = false
 	trail_particles.emitting = false

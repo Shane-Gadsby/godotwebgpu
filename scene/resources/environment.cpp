@@ -1215,6 +1215,24 @@ float Environment::get_atmosphere_sun_corona_size() const {
 	return atmosphere_sun_corona_size;
 }
 
+void Environment::set_atmosphere_overcast(float p_value) {
+	atmosphere_overcast = p_value;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_overcast() const {
+	return atmosphere_overcast;
+}
+
+void Environment::set_atmosphere_overcast_brightness(float p_value) {
+	atmosphere_overcast_brightness = p_value;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_overcast_brightness() const {
+	return atmosphere_overcast_brightness;
+}
+
 void Environment::set_atmosphere_shafts(float p_value) {
 	atmosphere_shafts = p_value;
 	_update_atmosphere();
@@ -1355,6 +1373,7 @@ void Environment::_update_atmosphere() {
 	RS::get_singleton()->environment_set_atmosphere_scattering(environment, rayleigh_scattering, rayleigh_density, mie_density, mie_anisotropy, ozone_density, atmosphere_aerial_perspective, atmosphere_aerial_distance_scale);
 	RS::get_singleton()->environment_set_atmosphere_look(environment, atmosphere_affects_sky, atmosphere_aerial_color, atmosphere_aerial_color_mix);
 	RS::get_singleton()->environment_set_atmosphere_sun(environment, atmosphere_sun_angular_size, atmosphere_sun_limb_darkening, atmosphere_sun_corona, atmosphere_sun_corona_size, atmosphere_shafts);
+	RS::get_singleton()->environment_set_atmosphere_overcast(environment, atmosphere_overcast, atmosphere_overcast_brightness);
 	RS::get_singleton()->environment_set_atmosphere_night(environment, atmosphere_moon_enabled, atmosphere_moon_disc_intensity, atmosphere_stars_intensity, atmosphere_milky_way_intensity, Basis::from_euler(atmosphere_stars_rotation));
 	RS::get_singleton()->environment_set_atmosphere_medium(environment, mie_color, ozone_absorption, rayleigh_scale_height, mie_scale_height);
 }
@@ -2796,6 +2815,10 @@ void Environment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_atmosphere_sun_corona"), &Environment::get_atmosphere_sun_corona);
 	ClassDB::bind_method(D_METHOD("set_atmosphere_sun_corona_size", "value"), &Environment::set_atmosphere_sun_corona_size);
 	ClassDB::bind_method(D_METHOD("get_atmosphere_sun_corona_size"), &Environment::get_atmosphere_sun_corona_size);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_overcast", "value"), &Environment::set_atmosphere_overcast);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_overcast"), &Environment::get_atmosphere_overcast);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_overcast_brightness", "value"), &Environment::set_atmosphere_overcast_brightness);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_overcast_brightness"), &Environment::get_atmosphere_overcast_brightness);
 	ClassDB::bind_method(D_METHOD("set_atmosphere_shafts", "value"), &Environment::set_atmosphere_shafts);
 	ClassDB::bind_method(D_METHOD("get_atmosphere_shafts"), &Environment::get_atmosphere_shafts);
 	ClassDB::bind_method(D_METHOD("set_atmosphere_moon_enabled", "value"), &Environment::set_atmosphere_moon_enabled);
@@ -2864,6 +2887,8 @@ void Environment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_sun_limb_darkening", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_atmosphere_sun_limb_darkening", "get_atmosphere_sun_limb_darkening");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_sun_corona", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_atmosphere_sun_corona", "get_atmosphere_sun_corona");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_sun_corona_size", PROPERTY_HINT_RANGE, "1,64,0.1,or_greater"), "set_atmosphere_sun_corona_size", "get_atmosphere_sun_corona_size");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_overcast", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_atmosphere_overcast", "get_atmosphere_overcast");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_overcast_brightness", PROPERTY_HINT_RANGE, "0,2,0.01,or_greater"), "set_atmosphere_overcast_brightness", "get_atmosphere_overcast_brightness");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_shafts", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_atmosphere_shafts", "get_atmosphere_shafts");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "atmosphere_moon_enabled", PROPERTY_HINT_NONE, ""), "set_atmosphere_moon_enabled", "is_atmosphere_moon_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_moon_disc_intensity", PROPERTY_HINT_RANGE, "0,100,0.01,or_greater"), "set_atmosphere_moon_disc_intensity", "get_atmosphere_moon_disc_intensity");

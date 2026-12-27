@@ -263,12 +263,19 @@ with `get_rain_intensity()`, `get_wetness()`, `get_puddles()`, `get_wind()`, `ge
   puddle ripples and the authored `puddle_mask`. The project default is `rendering/environment/weather/quality` (1). Wetness itself
   costs 0.005 to 0.023 ms on a high-end GPU; the cost to watch is that smoother surfaces give SSR more pixels to trace.
   `rendering/environment/weather/enabled = false` turns wet surfaces off for the project (read at startup).
-- **Opt a surface out** with `dry_layers` (render layers that stay dry), e.g. an interior.
+- **Indoors: add a `WeatherExclusion3D` per room, porch or tunnel.** It is a box (`size`, turned and scaled with the node).
+  In it no rain is drawn (a streak that would cross it is dropped, so none pokes through a wall), surfaces stay dry and no
+  drops land on a lens inside. Make it reach the middle of the walls, so inner faces are dry and outer faces wet, and a
+  little below the floor. `edge_fade` (metres) softens the dry edge outside the box. At most 32 boxes a world, the nearest
+  to the camera. Nothing is detected for you: a roof without a box lets rain through. The box has no editor gizmo.
+  Tell the game code with `has_point(position)` (rain sound, for example).
+- **Opt a surface out** with `BaseMaterial3D.disable_wetness` (a shader's `render_mode no_wetness;`), or a whole set of
+  meshes with `Weather3D.dry_layers` (render layers).
 - **Your own shaders** can read the global shader parameters `weather_wind`, `weather_rain` and `weather_wetness`.
 - **Vehicle spray**: add a `VehicleSpray3D` (a `GPUParticles3D`) to each wheel; it emits by speed (`speed_threshold` 8 m/s, `full_speed`
   60 m/s) and by how wet the ground is. Call `set_vehicle_velocity()` when a physics engine moves the vehicle without moving the node.
 - **Limits**: skinned and translucent materials get no special wet look; no splashes where rain lands on dry ground; rain is not
-  blocked by roofs and bridges. Rain and drops draw only in the camera of the node's viewport.
+  blocked by roofs and bridges unless they have a `WeatherExclusion3D`. Rain and drops draw only in the camera of the node's viewport.
 
 ## 6. Atmosphere, time of day and clouds
 
@@ -276,6 +283,12 @@ with `get_rain_intensity()`, `get_wetness()`, `get_puddles()`, `get_wind()`, `ge
   `DirectionalLight3D` as the sun (a light whose sky mode is Light Only does not count; without a sun the sky is black). One
   physical model gives the sky, the sunlight color and the distance haze together. Forward+ only; orthogonal and XR cameras use the
   environment's own sky. One sun and one moon.
+- **Overcast and storms use the same sky.** `Environment.atmosphere_overcast` (0 to 1) turns the clear sky into a grey
+  dome, brighter overhead, that the clouds, the sky's ambient light and the haze take too. It is lit by the day, not by the
+  sun's energy: with the sun at energy 0 it is still grey and lit, and it goes dark at night.
+  `atmosphere_overcast_brightness` is about 1 for a bright cloudy day and 0.3 for a heavy storm. From fair to storm, move
+  `volumetric_clouds_coverage` to 1, `atmosphere_overcast` to 1, the brightness down and the sun's `light_energy` to 0
+  together. Do not hide the sun light or set its sky mode to Light Only: its height is the time of day.
 - **`AtmospherePreset`** (a resource) holds what makes a planet's sky: radius, scattering colors, aerosols, ozone. Built in:
   `AtmospherePreset.PRESET_EARTH`, `PRESET_MARS_DUST`, `PRESET_ALIEN_GREEN`; `load_preset(preset)` fills it, then tweak; assign it
   to `Environment.atmosphere_preset` or copy it into one environment with `apply_to(environment)`.
@@ -360,7 +373,7 @@ it again with `Spotlight.forget(id)`; ask with `Spotlight.was_seen(id)`. The key
 ## 10. API index and defaults
 
 Classes: `WaterSurface3D`, `Buoyancy3D`, `ShipPropulsion3D`, `Swimmer3D`, `SandMaterial3D`, `HeightmapTerrain3D`, `TerrainLayer`,
-`Weather3D`, `WeatherPreset`, `VehicleSpray3D`, `AtmospherePreset`, `AtmosphereTimeOfDay`, `Spotlight`, `ResourceImporterCubeLUT`,
+`Weather3D`, `WeatherPreset`, `WeatherExclusion3D`, `VehicleSpray3D`, `AtmospherePreset`, `AtmosphereTimeOfDay`, `Spotlight`, `ResourceImporterCubeLUT`,
 `Environment`, `CameraAttributes`, `RenderingServer`.
 
 ```defaults
@@ -396,11 +409,16 @@ Weather3D.rain_quality = 1
 Weather3D.wetting_time = 90.0
 Weather3D.drying_time = 600.0
 WeatherPreset.rain_intensity = 0.0
+WeatherExclusion3D.size = Vector3(4, 3, 4)
+WeatherExclusion3D.edge_fade = 0.0
 AtmosphereTimeOfDay.latitude = 45.0
 AtmosphereTimeOfDay.hour = 12.0
 AtmosphereTimeOfDay.moon_light_energy = 0.15
 Environment.atmosphere_enabled = false
 Environment.atmosphere_moon_enabled = false
+Environment.atmosphere_overcast = 0.0
+Environment.atmosphere_overcast_brightness = 1.0
+StandardMaterial3D.disable_wetness = false
 CameraAttributes.lut_enabled = false
 CameraAttributes.lut_strength = 1.0
 rendering/water/enabled = true

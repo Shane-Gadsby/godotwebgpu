@@ -259,6 +259,8 @@ private:
 	float atmosphere_sun_corona = 0.0;
 	float atmosphere_sun_corona_size = 4.0;
 	float atmosphere_shafts = 0.0;
+	float atmosphere_overcast = 0.0;
+	float atmosphere_overcast_brightness = 1.0;
 	bool atmosphere_moon_enabled = false;
 	float atmosphere_moon_disc_intensity = 1.0;
 	float atmosphere_stars_intensity = 0.0;
@@ -677,6 +679,10 @@ public:
 	float get_atmosphere_sun_corona_size() const;
 	void set_atmosphere_shafts(float p_value);
 	float get_atmosphere_shafts() const;
+	void set_atmosphere_overcast(float p_value);
+	float get_atmosphere_overcast() const;
+	void set_atmosphere_overcast_brightness(float p_value);
+	float get_atmosphere_overcast_brightness() const;
 	void set_atmosphere_moon_enabled(bool p_value);
 	bool is_atmosphere_moon_enabled() const;
 	void set_atmosphere_moon_disc_intensity(float p_value);

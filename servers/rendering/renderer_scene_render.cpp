@@ -516,6 +516,10 @@ void RendererSceneRender::environment_set_atmosphere_sun(RID p_env, float p_angu
 	environment_storage.environment_set_atmosphere_sun(p_env, p_angular_size, p_limb_darkening, p_corona, p_corona_size, p_shafts);
 }
 
+void RendererSceneRender::environment_set_atmosphere_overcast(RID p_env, float p_overcast, float p_brightness) {
+	environment_storage.environment_set_atmosphere_overcast(p_env, p_overcast, p_brightness);
+}
+
 void RendererSceneRender::environment_set_atmosphere_night(RID p_env, bool p_moon_enabled, float p_moon_disc_intensity, float p_stars_intensity, float p_milky_way_intensity, const Basis &p_stars_rotation) {
 	environment_storage.environment_set_atmosphere_night(p_env, p_moon_enabled, p_moon_disc_intensity, p_stars_intensity, p_milky_way_intensity, p_stars_rotation);
 }

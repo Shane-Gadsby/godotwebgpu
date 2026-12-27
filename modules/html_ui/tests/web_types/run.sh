@@ -44,7 +44,19 @@ echo "$SECOND" | grep -q "^wrote" && fail "an unchanged project was written agai
 
 echo "== standard output"
 STDOUT="$(run --html-ui-web-types -)" || fail "- failed"
-[ "$STDOUT" = "$(cat "$OUT/project/.godot/html_ui/web-types.json")" ] || fail "standard output and the file differ"
+# A component's "source" is a path from the folder of the Web-Types file (task 307), which a stream does not have: the file has
+# them, standard output has none, and the rest is the same.
+printf '%s' "$STDOUT" | $PY -I -c "
+import json, sys
+piped = json.load(sys.stdin)
+written = json.load(open(sys.argv[1]))
+elements = written['contributions']['html']['elements']
+assert any('source' in e for e in elements), 'the file names no component source'
+assert not any('source' in e for e in piped['contributions']['html']['elements']), 'standard output has a source'
+for e in elements:
+    e.pop('source', None)
+assert piped == written, 'they differ by more than the sources'
+" "$OUT/project/.godot/html_ui/web-types.json" || fail "standard output and the file differ"
 
 echo "== the fixture's own names"
 for needle in '"name": "inventory-slot"' '"name": "godot-slot"' '"name": "bind:text"' '"name": "on:click"' '"name": "-godot-stylebox"' '"name": "-godot-gamepad"' '"name": "-godot-device"' '"name": "-godot-select-text"'; do

@@ -3588,7 +3588,7 @@
 		</member>
 		<member name="rendering/environment/subsurface_scattering/subsurface_scattering_scale" type="float" setter="" getter="" default="0.05">
 			Scales the distance over which samples are taken for subsurface scattering effect. Changing this does not impact performance, but higher values will result in significant artifacts as the samples will become obviously spread out. A lower value results in a smaller spread of scattered light. See also [member rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale].
-			This share of the screen covers a different size on a surface at each distance. For a size in meters, such as a few millimeters for skin, use [code]render_mode sss_world_radius;[/code] in a spatial shader: [code]SSS_STRENGTH[/code] is then the radius in meters, up to [code]0.06[/code], and it does not scale [code]SSS_TRANSMITTANCE_COLOR[/code]. Light is only exchanged between pixels of the same kind of radius: those with [code]render_mode sss_mode_skin;[/code] and those without do not blur into each other. Forward+ only.
+			This share of the screen covers a different size on a surface at each distance. For a size in meters, such as a few millimeters for skin, use [code]render_mode sss_world_radius;[/code] in a spatial shader: [code]SSS_STRENGTH[/code] is then the radius in meters, up to [code]0.06[/code], and it does not scale [code]SSS_TRANSMITTANCE_COLOR[/code]. It blurs the light and not the base color, so that freckles and lip edges stay sharp, where a plain strength blurs both. Light is only exchanged between pixels of the same kind of radius: those with [code]render_mode sss_mode_skin;[/code] and those without do not blur into each other. Forward+ only.
 			[b]Note:[/b] This property is only read when the project starts. To set the subsurface scattering scale at runtime, call [method RenderingServer.sub_surface_scattering_set_scale] instead.
 		</member>
 		<member name="rendering/environment/volumetric_clouds/quality" type="int" setter="" getter="" default="2">
@@ -3662,10 +3662,6 @@
 			- [code]opengl3[/code] (default), OpenGL 3.3 from native drivers. If [member rendering/gl_compatibility/fallback_to_native] is enabled, this is used as a fallback if ANGLE is configured as the preferred driver but not supported.
 			- [code]opengl3_angle[/code], OpenGL ES 3.0 using the ANGLE compatibility layer over native Direct3D 11 drivers. If [member rendering/gl_compatibility/fallback_to_angle] is enabled, this is used as a fallback if OpenGL 3.3 is not supported. By default, ANGLE is used as the default driver for some devices listed in [member rendering/gl_compatibility/force_angle_on_devices].
 		</member>
-		<member name="rendering/gl_compatibility/fixed_2d_contact_shadow_edge" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], the Compatibility renderer draws 2D lights that use [constant Light2D.SHADOW_FILTER_CONTACT] as [constant Light2D.SHADOW_FILTER_PCF13] ones: a soft edge of one width everywhere, with 13 filtered samples (26 shadow map reads) for each pixel and light instead of up to 112 reads. [member Light2D.shadow_source_size] and [member Light2D.shadow_softness_max] then have no effect; [member Light2D.shadow_filter_smooth] widens the edge, as for a PCF13 light (the inspector hides it for a contact-hardening light, so set it from code or while the filter is PCF13). Meant for weak GPUs.
-			If [code]false[/code] (default), contact-hardening shadows look as they do in Forward+ and Mobile, which this setting does not change.
-		</member>
 		<member name="rendering/gl_compatibility/fallback_to_angle" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the Compatibility renderer will fall back to ANGLE if native OpenGL is not supported or the device is listed in [member rendering/gl_compatibility/force_angle_on_devices].
 			[b]Note:[/b] This setting is implemented only on Windows.
@@ -3677,6 +3673,10 @@
 		<member name="rendering/gl_compatibility/fallback_to_native" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the Compatibility renderer will fall back to native OpenGL if ANGLE is not supported, or ANGLE dynamic libraries aren't found.
 			[b]Note:[/b] This setting is implemented on macOS and Windows.
+		</member>
+		<member name="rendering/gl_compatibility/fixed_2d_contact_shadow_edge" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the Compatibility renderer draws 2D lights that use [constant Light2D.SHADOW_FILTER_CONTACT] as [constant Light2D.SHADOW_FILTER_PCF13] ones: a soft edge of one width everywhere, with 13 filtered samples (26 shadow map reads) for each pixel and light instead of up to 112 reads. [member Light2D.shadow_source_size] and [member Light2D.shadow_softness_max] then have no effect; [member Light2D.shadow_filter_smooth] widens the edge, as for a PCF13 light (the inspector hides it for a contact-hardening light, so set it from code or while the filter is PCF13). Meant for weak GPUs.
+			If [code]false[/code] (default), contact-hardening shadows look as they do in Forward+ and Mobile, which this setting does not change.
 		</member>
 		<member name="rendering/gl_compatibility/force_angle_on_devices" type="Array" setter="" getter="">
 			An [Array] of devices which should always use the ANGLE renderer.
@@ -4290,6 +4290,11 @@
 		</member>
 		<member name="rendering/textures/streaming/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], enables texture streaming. This system dynamically loads and unloads texture mipmaps based on visibility, reducing VRAM usage. Useful for projects with many large textures.
+		</member>
+		<member name="rendering/textures/streaming/import_3d_textures_as_streamed" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the [code skip-lint]Texture2D[/code] importer writes a [StreamedTexture2D] for every texture it imports as [b]VRAM Compressed[/b] with mipmaps, which is what the editor makes of a texture it sees used in 3D. No [code].import[/code] file changes importer, and turning the setting off imports them as before. Textures are reimported when the project is next opened or imported with [code]--import[/code]. Streaming also needs [member rendering/textures/streaming/enabled].
+			A file is left as it is when it is an HDR or SVG image, has [member ResourceImporterTexture.streaming/never_stream] on, or uses an option the streamed importer does not have: a size or mipmap limit, premultiplied alpha, an inverted normal map Y, a channel remap, alpha test coverage, or an HDR or editor option.
+			Only 3D materials tell the streaming system which mipmaps they need. Turn [member ResourceImporterTexture.streaming/never_stream] on for a texture also used in 2D, by a [Decal], a light projector or a sky.
 		</member>
 		<member name="rendering/textures/streaming/inactivity_decay_rate_ms" type="int" setter="" getter="" default="5000">
 			The time (in milliseconds) per mipmap level of quality decay for textures that are no longer visible. When a streamed texture is not requested by the feedback system (e.g., it's off-screen or occluded), its resolution will gradually decrease by one mipmap level for each interval of this duration.

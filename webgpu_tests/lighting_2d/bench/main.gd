@@ -9,6 +9,10 @@ extends Node2D
 # without phase 5 runs emit_none only (run_emission_media.sh).
 # Two more, for the shadow filter's cost (board task 541): filter (0 None, 1 PCF5 (the default), 2 PCF13, 3 Contact) and the source
 # size of Contact lights (px).
+# Three words anywhere in the arguments, for the SDF's cost (board task 1036): "vp4k" renders a 3840x2160 viewport whatever the
+# window is, with a camera zoom of 2 so the scene covers it; "sdfp" adds 100,000 GPUParticles2D colliding with the 2D SDF and
+# measures 600 frames after the first 120; "forever" never quits (a web page timed from outside). A web export takes the
+# arguments from the page's query, comma separated: ?a=4,0,60,0,1,1,0,ao,vp4k,sdfp,forever
 var n := 0
 var shadow := false
 var n_occ := 0
@@ -25,9 +29,19 @@ var frames := 0
 var cpu: Array = []
 var gpu: Array = []
 var t0 := 0
+var particles_sdf := false
+var forever := false
 
 func _ready() -> void:
 	var a := OS.get_cmdline_user_args()
+	if a.is_empty() and OS.has_feature("web"):
+		a = str(JavaScriptBridge.eval("new URLSearchParams(location.search).get('a') || ''")).split(",", false)
+	var vp4k := a.has("vp4k")
+	particles_sdf = a.has("sdfp")
+	forever = a.has("forever")
+	for word in ["vp4k", "sdfp", "forever"]:
+		if a.has(word):
+			a.remove_at(a.find(word))
 	# "tiled" anywhere in the arguments turns rendering/2d/lighting/tiled_lights on (phase 11, board task 546; an engine without it ignores it).
 	var at := a.find("tiled")
 	if at >= 0:
@@ -147,17 +161,53 @@ func _ready() -> void:
 		var cm := CanvasModulate.new()
 		cm.color = Color(0.6, 0.6, 0.6)
 		add_child(cm)
+	if vp4k:
+		get_window().content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+		get_window().content_scale_size = Vector2i(3840, 2160)
+		var camera := Camera2D.new()
+		camera.anchor_mode = Camera2D.ANCHOR_MODE_FIXED_TOP_LEFT
+		camera.zoom = Vector2(2, 2)
+		add_child(camera)
+	if particles_sdf:
+		add_particles()
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	t0 = Time.get_ticks_usec()
 
+# Falling over the whole scene and landing on the occluders, one step of the particle shader a frame.
+func add_particles() -> void:
+	var material := ParticleProcessMaterial.new()
+	material.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	material.emission_box_extents = Vector3(960, 540, 0)
+	material.gravity = Vector3(0, 200, 0)
+	material.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
+	material.collision_friction = 0.2
+	var particles := GPUParticles2D.new()
+	particles.process_material = material
+	particles.amount = 100000
+	particles.lifetime = 2.0
+	particles.preprocess = 2.0
+	particles.fixed_fps = 0
+	particles.use_fixed_seed = true
+	particles.seed = 7
+	particles.collision_base_size = 2.0
+	particles.visibility_rect = Rect2(-1920, -1080, 3840, 2160)
+	particles.position = Vector2(960, 540)
+	add_child(particles)
+
 func _process(_d: float) -> void:
 	frames += 1
-	if frames > 60:
+	var first := 120 if particles_sdf else 60
+	var last := 720 if particles_sdf else 360
+	if particles_sdf and frames == first:
+		t0 = Time.get_ticks_usec()
+	if forever:
+		return
+	if frames > first:
 		var vp := get_viewport().get_viewport_rid()
 		cpu.append(RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu())
 		gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(vp))
-	if frames == 360:
+	if frames == last:
 		var dt := (Time.get_ticks_usec() - t0) / 1000.0
 		cpu.sort(); gpu.sort()
-		print("RESULT lights=%d shadow=%s occ=%d normal=%s scale=%.1f sel=%d oi=%s env=%s filter=%d tiled=%s frame_ms=%.2f cpu_med=%.2f gpu_med=%.2f dropped=%d" % [n, shadow, n_occ, use_normal, light_scale, selection, oi, env if emit == "" else emit, filter, tiled, dt / 360.0, cpu[cpu.size() / 2], gpu[gpu.size() / 2], int(RenderingServer.get_rendering_info(12 as RenderingServer.RenderingInfo))])
+		print("RESULT lights=%d shadow=%s occ=%d normal=%s scale=%.1f sel=%d oi=%s env=%s filter=%d tiled=%s frame_ms=%.2f cpu_med=%.2f gpu_med=%.2f dropped=%d" % [n, shadow, n_occ, use_normal, light_scale, selection, oi, env if emit == "" else emit, filter, tiled, dt / (last - first if particles_sdf else last), cpu[cpu.size() / 2], gpu[gpu.size() / 2], int(RenderingServer.get_rendering_info(12 as RenderingServer.RenderingInfo))])
 		get_tree().quit()

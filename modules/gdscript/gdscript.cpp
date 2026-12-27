@@ -2354,6 +2354,10 @@ void GDScriptLanguage::remove_named_global_constant(const StringName &p_name) {
 }
 
 void GDScriptLanguage::init() {
+	// finish() closes the cache. Started again (the script tests do), a cache left closed would still take scripts in but
+	// never remove one, so nothing loaded from then on would be released.
+	GDScriptCache::reopen();
+
 	// Populate core constants.
 	int gcc = CoreConstants::get_global_constant_count();
 	for (int i = 0; i < gcc; i++) {

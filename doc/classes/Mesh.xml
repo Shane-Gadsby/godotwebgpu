@@ -374,6 +374,9 @@
 		<constant name="ARRAY_FLAG_USE_STORAGE_BUFFER" value="1073741824" enum="ArrayFormat" is_bitfield="true">
 			Flag used to mark that the surface's vertex, attribute, skin, and index buffers must be created with the storage-buffer usage bit so they can be bound as storage buffers in compute shaders. This is required to write into them from a compute pipeline through the [RID]s returned by [method RenderingServer.mesh_surface_get_vertex_buffer_rd_rid] and the matching methods for the attribute, skin, and index buffers. Has no effect on the OpenGL backend, which does not expose [RenderingDevice] [RID]s.
 		</constant>
+		<constant name="ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS" value="2147483648" enum="ArrayFormat" is_bitfield="true">
+			Set on a skinned or blend shaped triangle surface to turn its normals and tangents, after skinning, by as much as the posed triangles around each vertex turned. Use it where bones or blend shapes move vertices without turning them, as on a face: a skinned normal only turns with its bones. Normals are unchanged in the rest pose, and vertices at the same position (split along UV seams) turn alike. A normal authored far from the rest triangles around it (in the crease of a closed fold) is replaced by the posed triangles' own as they turn. The normals stored in blend shapes are not used. Costs a second compute pass each time the surface is re-skinned, and about 36 bytes of video memory per vertex (60 above 65536 vertices) once per mesh, however many instances it has. Forward+ and Mobile only: the Compatibility renderer ignores it.
+		</constant>
 		<constant name="BLEND_SHAPE_MODE_NORMALIZED" value="0" enum="BlendShapeMode">
 			Blend shapes are normalized.
 		</constant>

@@ -406,12 +406,17 @@ struct ImplementationData {
 	uint weather_dry_layers;
 	bool weather_mask_enabled;
 	uint weather_debug; // 1: no pixel-footprint fade (GODOT_WEATHER_NO_FOOTPRINT_FADE), to show what the fade is for.
-	uint weather_pad1;
+	uint weather_volume_count;
 
 	vec4 weather_mask_rect; // x, z of the mask's corner and its size in x and z, in the world's metres.
 
+	// Boxes that stay dry (WeatherExclusion3D): four vec4 each, three axes (xyz, w: minus the centre along it), then the
+	// half size (w: the edge's fade in metres). 32 boxes.
+	vec4 weather_volumes[128];
+
 #ifdef ATMOSPHERE_ENABLED
 	vec4 atmosphere_moon_illumination; // rgb: the moon's light times the intensity, a: 1 when there is a moon.
+	vec4 atmosphere_overcast; // rgb: the overcast's horizon radiance, a: how far the inscatter is mixed to it.
 #endif
 };
 

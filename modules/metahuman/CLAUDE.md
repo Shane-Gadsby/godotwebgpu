@@ -30,9 +30,15 @@ Rules that cost time:
   Unreal's `T_MH_BentNormal_AO`: correlation 0.94). Interpolated 0 comes out a hair negative, so clamp before `pow()`: the NaN
   spreads through the scatter blur as black blocks.
 - Skinning only turns normals with the bones, and the face moves by joint translation: an unfolding lid ends up with
-  normals pointing inwards (a dark red band, task 1087). Head LODs 0 and 1 carry corrective normal blend shapes
-  (`editor/metahuman_corrective_normals.cpp`, `normals_<control>`, normalized mode: relative mode drops a normal's
-  length), which `MetaHumanRig` drives. It was not the 8-influence cut: 0.11 mm on the closed lid.
+  normals pointing inwards (a dark red band, task 1087). Head meshes carry `ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS` (a second
+  compute pass after skinning, task 1091; it replaced 1087's corrective blend shapes). It was not the 8-influence cut: 0.11 mm
+  on the closed lid. Some DNA normals in the fold's crease are over 90 degrees from their own triangles: the pass goes
+  over to the triangles' normal there, or they show as dark and bright hexagons on the closed lid.
+- Godot skins with 8 influences and head vertices have up to 12. Keeping the strongest 8 left neighbours up to 2.2 mm apart
+  around an open mouth (a crumpled surface once the normals were right). Head LOD 0 and 1 weights are fitted over every
+  face control's RigLogic pose (`editor/metahuman_weight_fit.cpp`: 1.1 mm at worst). Every DNA mesh's weights are also
+  quantized so the stored 16-bit integers sum to 65535: the server rounds down, the lost sum moved vertices up to 0.2 mm
+  and tilted eyelid triangles.
 - The eye shader's `light()` repeats the built-in clear coat, Burley and GGX terms so the white lights as before: a change to
   `light_compute()` in `scene_forward_lights_inc.glsl` may need copying, and `eye_check.gd` compares the two. On the eyeball
   BINORMAL points against UV.y (the old parallax had its vertical offset backwards).

@@ -241,6 +241,8 @@ RID TextureStreaming::material_set_textures(RID p_feedback_rid, const Vector<RID
 void TextureStreaming::register_project_settings() {
 	// Global settings
 	GLOBAL_DEF_RST("rendering/textures/streaming/enabled", false);
+	// Read by the editor's Texture2D importer: imports the textures used in 3D as StreamedTexture2D.
+	GLOBAL_DEF_RST("rendering/textures/streaming/import_3d_textures_as_streamed", false);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "rendering/textures/streaming/memory_budget_enabled"), false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/memory_budget_mb"), 512);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/max_ops_per_second"), 200);

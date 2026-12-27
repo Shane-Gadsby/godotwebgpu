@@ -118,6 +118,13 @@
 		<member name="atmosphere_moon_enabled" type="bool" setter="set_atmosphere_moon_enabled" getter="is_atmosphere_moon_enabled" default="false">
 			If [code]true[/code], the second brightest [DirectionalLight3D] whose [member DirectionalLight3D.sky_mode] is not Light Only is a moon. Its light is scattered by the air as the sun's is (a bluish night sky and haze), it is drawn as a disc in the sky whose phase follows where the sun is, and, like any directional light, it is dimmed by the air and gone below the horizon. Set the light's color and energy for the moon; [AtmosphereTimeOfDay] moves it and scales its energy by the phase.
 		</member>
+		<member name="atmosphere_overcast" type="float" setter="set_atmosphere_overcast" getter="get_atmosphere_overcast" default="0.0">
+			How much of the sky is a grey overcast. From [code]0.0[/code] (the clear sky) to [code]1.0[/code], the atmosphere's sky, its sun, moon and stars are replaced by an even grey dome, brighter overhead than at the horizon, and the volumetric clouds and the haze on distant geometry take the same grey. It is lit by the day and not by the sun's energy, so it stays grey and lit with the sun's [member Light3D.light_energy] at [code]0[/code], and it goes dark as the sun goes below the horizon. The time of day is the height of the brightest [DirectionalLight3D], or of the first one if none has any energy.
+			It lights the scene through the sky's ambient and reflected light. Change it together with [member volumetric_clouds_coverage] and the sun's energy to go from a fair day to a storm with one sky.
+		</member>
+		<member name="atmosphere_overcast_brightness" type="float" setter="set_atmosphere_overcast_brightness" getter="get_atmosphere_overcast_brightness" default="1.0">
+			The brightness of the overcast sky (see [member atmosphere_overcast]). Around [code]1.0[/code] is a bright cloudy day, around [code]0.3[/code] a heavy storm. It is scaled by [member atmosphere_intensity] too.
+		</member>
 		<member name="atmosphere_ozone_absorption" type="Color" setter="set_atmosphere_ozone_absorption" getter="get_atmosphere_ozone_absorption" default="Color(0.3455, 1, 0.0452, 1)">
 			The color the ozone layer absorbs, relative to its strongest channel, with [member atmosphere_ozone_density] as the amount. Earth's absorbs mostly green and red, which keeps twilight blue. Another absorber, another twilight.
 		</member>

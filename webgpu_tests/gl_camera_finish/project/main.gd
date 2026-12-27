@@ -72,7 +72,8 @@ func _shoot(p_variant: String, p_out: String, p_suffix := "") -> void:
 	for i in 4:
 		await RenderingServer.frame_post_draw
 	var image := _viewport.get_texture().get_image()
-	if _viewport.use_hdr_2d and RenderingServer.get_current_rendering_method() != "gl_compatibility":
+	# An HDR 2D target holds linear light in every renderer, Compatibility too since it blends in linear (task 920).
+	if _viewport.use_hdr_2d:
 		image.convert(Image.FORMAT_RGBAH)
 		image.linear_to_srgb()
 	image.convert(Image.FORMAT_RGB8)

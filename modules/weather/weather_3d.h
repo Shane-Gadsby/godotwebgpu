@@ -32,6 +32,7 @@
 
 #include "weather_preset.h"
 
+#include "core/templates/local_vector.h"
 #include "scene/3d/node_3d.h"
 
 class MeshInstance3D;
@@ -95,6 +96,11 @@ private:
 	Rect2 puddle_mask_rect = Rect2(-512, -512, 1024, 1024);
 	uint32_t dry_layers = 0;
 
+	// The WeatherExclusion3D boxes of this world, nearest the camera first (refreshed every frame).
+	LocalVector<Transform3D> exclusion_transforms;
+	LocalVector<float> exclusion_fades;
+	bool camera_excluded = false;
+
 	// The lens.
 	bool lens_drops_enabled = true;
 	float lens_drop_scale = 1.0f;
@@ -130,6 +136,7 @@ private:
 	int _compute_drop_count() const;
 	void _update(double p_delta);
 	void _update_camera(double p_delta);
+	void _collect_exclusions();
 	void _update_rain();
 	void _update_lens(double p_delta);
 	void _publish_surface();
