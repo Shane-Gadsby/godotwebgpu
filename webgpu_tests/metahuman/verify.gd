@@ -158,6 +158,9 @@ func _initialize() -> void:
 	var shell := shader_material(skel, "eyeshell_lod0")
 	check(shell != null and shell.shader.resource_name == "MetaHuman_eye_occlusion", "the eye shell is the lid shadow")
 
+	# Teeth, gums and tongue are told apart by the first mouth mask.
+	check(shader_param(skel, "teeth_lod0", "mouth_mask_map") != null, "the mouth has its mask of teeth and tongue")
+
 	print("DONE failures=", failures)
 	quit(failures)
 

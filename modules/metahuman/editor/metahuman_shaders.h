@@ -163,23 +163,29 @@ void fragment() {
 }
 )";
 
+// Teeth, gums and tongue, one mesh and one material. Teeth mask 001 tells them apart: red covers the
+// teeth, alpha the tongue, and blue is the tongue's papillae; the rest is gum and mouth lining.
 inline constexpr const char *TEETH = R"(shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
 uniform sampler2D base_color_map : source_color, filter_linear_mipmap_anisotropic;
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap;
+uniform sampler2D mouth_mask_map : hint_default_transparent, filter_linear_mipmap;
 // Teeth mask 002, red: depth into the mouth, 1 at the front teeth, 0 down the throat.
 uniform sampler2D mouth_depth_map : hint_default_white, filter_linear_mipmap;
-uniform float roughness : hint_range(0.0, 1.0) = 0.35;
+uniform float enamel_roughness : hint_range(0.0, 1.0) = 0.17;
+uniform float gum_roughness : hint_range(0.0, 1.0) = 0.25;
+uniform float tongue_roughness : hint_range(0.0, 1.0) = 0.45;
 uniform float mouth_darkening : hint_range(0.0, 1.0) = 0.85;
 
 void fragment() {
 	float depth = texture(mouth_depth_map, UV).r;
 	// The inside of the mouth gets little light; no shadow map resolves that at mouth scale.
 	float occlusion = mix(1.0 - mouth_darkening, 1.0, depth * depth);
+	vec4 mask = texture(mouth_mask_map, UV);
 	ALBEDO = texture(base_color_map, UV).rgb * occlusion;
 	NORMAL_MAP = texture(normal_map, UV).rgb;
-	ROUGHNESS = roughness;
+	ROUGHNESS = mix(mix(gum_roughness, enamel_roughness, mask.r), tongue_roughness + 0.1 * mask.b, mask.a);
 	SPECULAR = 0.5 * occlusion;
 	AO = occlusion;
 }

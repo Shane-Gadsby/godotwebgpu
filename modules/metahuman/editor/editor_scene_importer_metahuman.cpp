@@ -368,6 +368,7 @@ Ref<Material> _material(Context &p_ctx, const String &p_id, const String &p_fall
 		material->set_shader(_shader(p_ctx, "teeth"));
 		_bind_texture(p_ctx, material, def, "base_color", "base_color_map", TEXTURE_COLOR);
 		_bind_texture(p_ctx, material, def, "normal", "normal_map", TEXTURE_NORMAL);
+		_bind_texture(p_ctx, material, def, "teeth_mask_001", "mouth_mask_map", TEXTURE_DATA);
 		_bind_texture(p_ctx, material, def, "teeth_mask_002", "mouth_depth_map", TEXTURE_DATA);
 	} else if (type == "eyelashes") {
 		material->set_shader(_shader(p_ctx, "eyelashes"));
