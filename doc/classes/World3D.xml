@@ -19,6 +19,9 @@
 		<member name="environment" type="Environment" setter="set_environment" getter="get_environment">
 			The World3D's [Environment].
 		</member>
+		<member name="fallback_camera_attributes" type="CameraAttributes" setter="set_fallback_camera_attributes" getter="get_fallback_camera_attributes">
+			Used while [member camera_attributes] is [code]null[/code]. The root viewport's world gets it from [member ProjectSettings.rendering/environment/defaults/default_camera_attributes].
+		</member>
 		<member name="fallback_environment" type="Environment" setter="set_fallback_environment" getter="get_fallback_environment">
 			The World3D's fallback environment will be used if [member environment] fails or is missing.
 		</member>

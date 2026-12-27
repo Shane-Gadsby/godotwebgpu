@@ -50,6 +50,7 @@
 #include "scene/gui/option_button.h"
 #include "scene/gui/separator.h"
 #include "scene/gui/texture_rect.h"
+#include "scene/main/cinematic_preset.h"
 #include "servers/display/display_server.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -598,6 +599,20 @@ void ProjectDialog::ok_pressed() {
 		initial_settings["application/config/features"] = project_features;
 		initial_settings["application/config/name"] = project_name->get_text().strip_edges();
 		initial_settings["application/config/icon"] = "res://icon.svg";
+#ifndef _3D_DISABLED
+		if (cinematic_check_box->is_pressed()) {
+			const Dictionary preset = CinematicPreset::get_project_settings();
+			for (const KeyValue<Variant, Variant> &kv : preset) {
+				initial_settings[kv.key] = kv.value;
+			}
+			if (CinematicPreset::save_default_resources(path) != OK) {
+				_set_message(TTRC("Couldn't create the cinematic environment in the project path."), MESSAGE_ERROR);
+				return;
+			}
+			initial_settings["rendering/environment/defaults/default_environment"] = "res://default_environment.tres";
+			initial_settings["rendering/environment/defaults/default_camera_attributes"] = "res://default_camera_attributes.tres";
+		}
+#endif // _3D_DISABLED
 		ProjectSettings::CustomMap extra_settings = EditorNode::get_initial_settings();
 		for (const KeyValue<String, Variant> &extra_setting : extra_settings) {
 			// Merge with other initial settings defined above.
@@ -874,6 +889,7 @@ void ProjectDialog::show_dialog(bool p_reset_name, bool p_is_confirmed) {
 		name_container->show();
 		install_path_container->hide();
 		renderer_container->hide();
+		cinematic_check_box->hide();
 		default_files_container->hide();
 
 		callable_mp((Control *)project_name, &Control::grab_focus).call_deferred(false);
@@ -915,6 +931,7 @@ void ProjectDialog::show_dialog(bool p_reset_name, bool p_is_confirmed) {
 			name_container->hide();
 			install_path_container->hide();
 			renderer_container->hide();
+			cinematic_check_box->hide();
 			default_files_container->hide();
 			edit_check_box->show();
 
@@ -943,6 +960,7 @@ void ProjectDialog::show_dialog(bool p_reset_name, bool p_is_confirmed) {
 			name_container->show();
 			install_path_container->hide();
 			renderer_container->show();
+			cinematic_check_box->show();
 			default_files_container->show();
 			edit_check_box->hide();
 
@@ -957,6 +975,7 @@ void ProjectDialog::show_dialog(bool p_reset_name, bool p_is_confirmed) {
 			name_container->show();
 			install_path_container->hide();
 			renderer_container->hide();
+			cinematic_check_box->hide();
 			default_files_container->hide();
 			edit_check_box->show();
 
@@ -968,6 +987,7 @@ void ProjectDialog::show_dialog(bool p_reset_name, bool p_is_confirmed) {
 			name_container->show();
 			install_path_container->hide();
 			renderer_container->hide();
+			cinematic_check_box->hide();
 			default_files_container->hide();
 			edit_check_box->set_visible(duplicate_can_edit);
 
@@ -1203,6 +1223,11 @@ ProjectDialog::ProjectDialog() {
 	l->set_vertical_alignment(VERTICAL_ALIGNMENT_CENTER);
 	l->set_modulate(Color(1, 1, 1, 0.7));
 	renderer_container->add_child(l);
+
+	cinematic_check_box = memnew(CheckBox);
+	cinematic_check_box->set_text(TTRC("Cinematic look"));
+	cinematic_check_box->set_tooltip_text(TTRC("Starts the project with the cinematic preset: temporal anti-aliasing, a film tone curve, bloom, auto and local exposure, vignette, motion blur and debanding (CinematicPreset)."));
+	vb->add_child(cinematic_check_box);
 
 	default_files_container = memnew(HBoxContainer);
 	vb->add_child(default_files_container);

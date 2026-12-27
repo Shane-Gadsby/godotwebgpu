@@ -56,6 +56,8 @@ private:
 	Ref<Environment> environment;
 	Ref<Environment> fallback_environment;
 	Ref<CameraAttributes> camera_attributes;
+	Ref<CameraAttributes> fallback_camera_attributes;
+	void _update_camera_attributes();
 	Ref<Compositor> compositor;
 
 	HashSet<Camera3D *> cameras;
@@ -83,6 +85,9 @@ public:
 
 	void set_camera_attributes(const Ref<CameraAttributes> &p_camera_attributes);
 	Ref<CameraAttributes> get_camera_attributes() const;
+
+	void set_fallback_camera_attributes(const Ref<CameraAttributes> &p_camera_attributes);
+	Ref<CameraAttributes> get_fallback_camera_attributes() const;
 
 	void set_compositor(const Ref<Compositor> &p_compositor);
 	Ref<Compositor> get_compositor() const;
