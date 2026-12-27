@@ -318,6 +318,7 @@
   "servers_rendering_renderer_rd_shaders_particles.glsl_default_comp.wgsl": {"bindings": [[0, 8, "sampler"], [1, 0, "<storage,read>"], [1, 2, "<storage,read_write>"], [1, 4, "<storage,read_write>"], [2, 0, "texture_3d"], [2, 400, "texture_3d"], [2, 401, "texture_3d"], [2, 402, "texture_3d"], [2, 403, "texture_3d"], [2, 404, "texture_3d"], [2, 405, "texture_3d"], [3, 120, "<storage,read>"]], "overrides": []},
   "servers_rendering_renderer_rd_shaders_particles_copy.glsl_default_comp.wgsl": {"bindings": [], "overrides": []},
   "servers_rendering_renderer_rd_shaders_skeleton.glsl_default_comp.wgsl": {"bindings": [[0, 2, "<storage,read_write>"], [0, 4, "<storage,read>"], [1, 0, "<storage,read>"], [1, 2, "<storage,read>"], [1, 4, "<storage,read>"], [2, 0, "<storage,read>"], [3, 120, "<storage,read>"]], "overrides": []},
+  "servers_rendering_renderer_rd_shaders_skeleton_normals.glsl_default_comp.wgsl": {"bindings": [[0, 0, "<storage,read_write>"], [1, 0, "<storage,read>"], [1, 2, "<storage,read>"], [1, 4, "<storage,read>"], [2, 0, "<storage,read>"], [3, 120, "<storage,read>"]], "overrides": []},
   "servers_rendering_renderer_rd_shaders_tex_blit.glsl_out1_frag.wgsl": {"bindings": [[3, 120, "<storage,read>"]], "overrides": []},
   "servers_rendering_renderer_rd_shaders_tex_blit.glsl_out1_vert.wgsl": {"bindings": [[3, 120, "<storage,read>"]], "overrides": []},
   "servers_rendering_renderer_rd_shaders_tex_blit.glsl_out2_frag.wgsl": {"bindings": [[3, 120, "<storage,read>"]], "overrides": []},

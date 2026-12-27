@@ -215,7 +215,12 @@ enum ArrayFormat : uint64_t {
 	// compute shaders. Required to write into them from a compute pipeline through the RIDs
 	// returned by `mesh_surface_get_vertex_buffer_rd_rid` and friends.
 	ARRAY_FLAG_USE_STORAGE_BUFFER = 1 << (ARRAY_COMPRESS_FLAGS_BASE + 5),
-	// We leave enough room for up to 4 more compression flags.
+
+	// When set on a skinned or blend shaped triangle surface, the normals and tangents are turned
+	// after skinning by as much as the posed triangles turned (RenderingDevice renderers only).
+	// Unsigned: this is bit 31, past the range of the `int` the other flags are computed in.
+	ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS = 1ULL << (ARRAY_COMPRESS_FLAGS_BASE + 6),
+	// We leave enough room for up to 3 more compression flags.
 
 	ARRAY_FLAG_FORMAT_VERSION_BASE = ARRAY_COMPRESS_FLAGS_BASE + 10,
 	ARRAY_FLAG_FORMAT_VERSION_SHIFT = ARRAY_FLAG_FORMAT_VERSION_BASE,
