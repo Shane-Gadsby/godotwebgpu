@@ -142,5 +142,32 @@ func _initialize() -> void:
 		# The turn also tilts the head, so the hair comes to rest in a new shape; it must stop moving.
 		check(absf(settled - late) < 0.0005, "the hair comes to rest after the turn (%.5f m in the last 40 frames)" % absf(settled - late))
 
+	# Color maps are not BC1, whose 4x4 blocks show in skin (the importer asks for high quality).
+	for mesh_name in ["head_lod0", "body_lod0", "eyeLeft_lod0", "teeth_lod0"]:
+		var color_uniform := "sclera_color_map" if mesh_name.begins_with("eye") else "base_color_map"
+		var map: Texture2D = shader_param(skel, mesh_name, color_uniform)
+		var format := map.get_image().get_format() if map else -1
+		check(format in [Image.FORMAT_BPTC_RGBA, Image.FORMAT_ASTC_4x4], "%s %s is BC7 or ASTC (format %d)" % [mesh_name, color_uniform, format])
+
+	# The eyes: a smooth cornea over a matte iris (clear coat), and the export's veins.
+	var eye := shader_material(skel, "eyeLeft_lod0")
+	check(eye != null and eye.shader.code.contains("CLEARCOAT = 1.0;"), "the eye has a cornea (clear coat)")
+	check(shader_param(skel, "eyeLeft_lod0", "veins_map") != null, "the eye has its veins map")
+
+	# The eye shell is the lids' shadow on the eyeball, not a second wet mirror.
+	var shell := shader_material(skel, "eyeshell_lod0")
+	check(shell != null and shell.shader.resource_name == "MetaHuman_eye_occlusion", "the eye shell is the lid shadow")
+
+	# Teeth, gums and tongue are told apart by the first mouth mask.
+	check(shader_param(skel, "teeth_lod0", "mouth_mask_map") != null, "the mouth has its mask of teeth and tongue")
+
 	print("DONE failures=", failures)
 	quit(failures)
+
+func shader_param(skel: Skeleton3D, mesh_name: String, uniform: String) -> Variant:
+	var material := shader_material(skel, mesh_name)
+	return material.get_shader_parameter(uniform) if material else null
+
+func shader_material(skel: Skeleton3D, mesh_name: String) -> ShaderMaterial:
+	var mi: MeshInstance3D = skel.find_child(mesh_name, false, false)
+	return mi.mesh.surface_get_material(0) as ShaderMaterial if mi else null

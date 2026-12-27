@@ -150,6 +150,7 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/hair/shell_triangles` | int 500-100000 | `8000` | Triangles the shell is simplified to |
 | `metahuman/textures/configure_import` | bool | `true` | First use only: VRAM compressed, size limited, normal maps flagged and converted from DirectX. Your later changes are kept. |
 | `metahuman/textures/max_size` | No Limit, 512 to 8192 | `2048` | The size limit `configure_import` applies |
+| `metahuman/textures/high_quality_color` | bool | `true` | `configure_import` compresses color maps as BC7 (ASTC on mobile), about twice the size of BC1 and without its colored blocks. A project imported by an older version gets it on the next Reimport |
 
 A separate option on an **FBX** (for clothing you instance yourself under the character's `Skeleton3D`): `metahuman/bind_to_dna`,
 a path to the character's `head.dna`, empty by default. The import then matches every skin bind to the DNA bones: equal names
@@ -159,7 +160,7 @@ mesh by setting its `MeshInstance3D.skeleton` to the character's `Skeleton3D`. A
 reimport keeps its old `Skin`: copy it again.
 
 <!-- check:source -->
-`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size`
+`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size` `metahuman/textures/high_quality_color`
 `modules/metahuman/editor/metahuman_clothing_binds.cpp` `metahuman/bind_to_dna`
 
 ## The runtime classes
