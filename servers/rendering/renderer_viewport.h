@@ -62,6 +62,7 @@ public:
 
 		RSE::ViewportScaling3DMode scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
 		float scaling_3d_scale = 1.0;
+		float scaling_3d_history_scale = 1.0; // FSR 2 and FSR 3 only: the upscaler's output over the window size.
 		float fsr_sharpness = 0.2f;
 		RSE::ViewportDLSSQuality dlss_quality = RSE::VIEWPORT_DLSS_QUALITY_QUALITY;
 		RSE::ViewportFSR3Quality fsr3_quality = RSE::VIEWPORT_FSR3_QUALITY_QUALITY;
@@ -345,6 +346,7 @@ public:
 
 	void viewport_set_scaling_3d_mode(RID p_viewport, RSE::ViewportScaling3DMode p_mode);
 	void viewport_set_scaling_3d_scale(RID p_viewport, float p_scaling_3d_scale);
+	void viewport_set_scaling_3d_history_scale(RID p_viewport, float p_history_scale);
 	void viewport_set_scaling_3d_dynamic(RID p_viewport, bool p_enabled);
 	void viewport_set_scaling_3d_dynamic_target_fps(RID p_viewport, float p_fps);
 	void viewport_set_scaling_3d_dynamic_min_scale(RID p_viewport, float p_scale);

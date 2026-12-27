@@ -173,6 +173,7 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 
 	target_size = p_config->get_target_size();
 	internal_size = p_config->get_internal_size();
+	history_size = p_config->get_history_size();
 	max_internal_size = p_config->get_max_internal_size();
 	view_count = p_config->get_view_count();
 
@@ -299,6 +300,7 @@ void RenderSceneBuffersRD::configure_for_reflections(const Size2i p_reflection_s
 
 	target_size = p_reflection_size;
 	internal_size = p_reflection_size;
+	history_size = p_reflection_size;
 	render_target = RID();
 	scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_OFF;
 	fsr_sharpness = 0.0;
@@ -804,6 +806,9 @@ void RenderSceneBuffersRD::ensure_upscaled() {
 		uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | (can_be_storage ? RD::TEXTURE_USAGE_STORAGE_BIT : 0) | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
 		usage_bits |= RD::TEXTURE_USAGE_INPUT_ATTACHMENT_BIT;
 		create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_UPSCALED, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, target_size);
+		if (has_oversized_history()) {
+			create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_OVERSIZED, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, history_size);
+		}
 	}
 }
 

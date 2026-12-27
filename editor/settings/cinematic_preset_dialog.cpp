@@ -1,0 +1,194 @@
+/**************************************************************************/
+/*  cinematic_preset_dialog.cpp                                           */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "cinematic_preset_dialog.h"
+
+#include "core/config/project_settings.h"
+#include "editor/editor_interface.h"
+#include "editor/editor_node.h"
+#include "editor/editor_undo_redo_manager.h"
+#include "editor/themes/editor_scale.h"
+#include "scene/gui/box_container.h"
+#include "scene/gui/check_box.h"
+#include "scene/gui/label.h"
+#include "scene/main/cinematic_preset.h"
+
+#ifndef _3D_DISABLED
+#include "scene/3d/camera_3d.h"
+#include "scene/3d/world_environment.h"
+
+// Records, as one do and undo step per property, what makes p_target equal to p_wanted (a changed copy of it).
+static void _add_changed_properties(EditorUndoRedoManager *p_undo_redo, Object *p_target, const Object *p_wanted) {
+	List<PropertyInfo> properties;
+	p_wanted->get_property_list(&properties);
+	for (const PropertyInfo &property : properties) {
+		if (!(property.usage & PROPERTY_USAGE_STORAGE) || property.name == CoreStringName(script)) {
+			continue;
+		}
+		const Variant wanted = p_wanted->get(property.name);
+		const Variant current = p_target->get(property.name);
+		if (wanted != current && property.type != Variant::OBJECT) {
+			p_undo_redo->add_do_property(p_target, property.name, wanted);
+			p_undo_redo->add_undo_property(p_target, property.name, current);
+		}
+	}
+}
+
+template <typename T>
+static T *_find_first(Node *p_root) {
+	T *found = Object::cast_to<T>(p_root);
+	for (int i = 0; !found && i < p_root->get_child_count(); i++) {
+		found = _find_first<T>(p_root->get_child(i));
+	}
+	return found;
+}
+
+static Camera3D *_find_current_camera(Node *p_root) {
+	Camera3D *camera = Object::cast_to<Camera3D>(p_root);
+	if (camera && camera->is_current()) {
+		return camera;
+	}
+	for (int i = 0; i < p_root->get_child_count(); i++) {
+		Camera3D *found = _find_current_camera(p_root->get_child(i));
+		if (found) {
+			return found;
+		}
+	}
+	return nullptr;
+}
+#endif // _3D_DISABLED
+
+void CinematicPresetDialog::_apply_to_scene(Node *p_root) {
+#ifndef _3D_DISABLED
+	WorldEnvironment *world_environment = _find_first<WorldEnvironment>(p_root);
+	Camera3D *camera = _find_current_camera(p_root);
+	if (!camera) {
+		camera = _find_first<Camera3D>(p_root);
+	}
+	if (!world_environment && !camera) {
+		return;
+	}
+
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	undo_redo->create_action(TTR("Apply Cinematic Preset"), UndoRedo::MERGE_DISABLE, p_root);
+
+	if (world_environment) {
+		Ref<Environment> environment = world_environment->get_environment();
+		if (environment.is_null()) {
+			Ref<Environment> created;
+			created.instantiate();
+			CinematicPreset::apply_environment(created);
+			undo_redo->add_do_property(world_environment, "environment", created);
+			undo_redo->add_undo_property(world_environment, "environment", Variant());
+		} else {
+			Ref<Environment> wanted = environment->duplicate();
+			CinematicPreset::apply_environment(wanted);
+			_add_changed_properties(undo_redo, environment.ptr(), wanted.ptr());
+		}
+	}
+
+	// The WorldEnvironment's camera attributes apply to every camera that has none of its own: use them when they
+	// exist, and the camera's otherwise.
+	Ref<CameraAttributes> attributes;
+	Object *owner = nullptr;
+	StringName property;
+	if (camera && camera->get_attributes().is_valid()) {
+		attributes = camera->get_attributes();
+	} else if (world_environment && world_environment->get_camera_attributes().is_valid()) {
+		attributes = world_environment->get_camera_attributes();
+	} else if (camera) {
+		owner = camera;
+		property = "attributes";
+	} else {
+		owner = world_environment;
+		property = "camera_attributes";
+	}
+	if (owner) {
+		Ref<CameraAttributesPractical> created;
+		created.instantiate();
+		CinematicPreset::apply_camera_attributes(created);
+		undo_redo->add_do_property(owner, property, created);
+		undo_redo->add_undo_property(owner, property, Variant());
+	} else {
+		Ref<CameraAttributes> wanted = attributes->duplicate();
+		CinematicPreset::apply_camera_attributes(wanted);
+		_add_changed_properties(undo_redo, attributes.ptr(), wanted.ptr());
+	}
+
+	undo_redo->commit_action();
+#endif // _3D_DISABLED
+}
+
+void CinematicPresetDialog::ok_pressed() {
+#ifndef _3D_DISABLED
+	const Error err = CinematicPreset::write_project_settings();
+	if (err != OK) {
+		EditorNode::get_singleton()->show_warning(TTR("Couldn't save the project settings."));
+		return;
+	}
+	Node *root = EditorInterface::get_singleton()->get_edited_scene_root();
+	if (root && apply_to_scene->is_pressed()) {
+		_apply_to_scene(root);
+	}
+#endif // _3D_DISABLED
+}
+
+void CinematicPresetDialog::popup_dialog() {
+	apply_to_scene->set_disabled(EditorInterface::get_singleton()->get_edited_scene_root() == nullptr);
+	String text = TTR("These project settings will be written (restart the editor to see all of them):") + "\n";
+#ifndef _3D_DISABLED
+	const Dictionary settings = CinematicPreset::get_project_settings();
+	for (const KeyValue<Variant, Variant> &kv : settings) {
+		text += "\n" + String(kv.key) + " = " + kv.value.get_construct_string();
+	}
+#endif // _3D_DISABLED
+	text += "\n\n" + TTR("Applied to the open scene: the film tone curve, bloom, vignette, local and auto exposure and motion blur, on its WorldEnvironment and current Camera3D (undo works).");
+	changes->set_text(text);
+	popup_centered(Size2(620, 0) * EDSCALE);
+}
+
+CinematicPresetDialog::CinematicPresetDialog() {
+	set_title(TTRC("Apply Cinematic Preset"));
+	set_ok_button_text(TTRC("Apply"));
+
+	VBoxContainer *vbox = memnew(VBoxContainer);
+	add_child(vbox);
+
+	changes = memnew(Label);
+	changes->set_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
+	changes->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+	changes->set_custom_minimum_size(Size2(580, 0) * EDSCALE);
+	vbox->add_child(changes);
+
+	apply_to_scene = memnew(CheckBox);
+	apply_to_scene->set_text(TTRC("Also apply to the open scene"));
+	apply_to_scene->set_pressed(true);
+	vbox->add_child(apply_to_scene);
+}
