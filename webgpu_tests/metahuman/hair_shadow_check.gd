@@ -1,9 +1,10 @@
 extends SceneTree
 
-# The hair's shadow on itself:
+# The hair's shadows, on itself and on the skin:
 # - lit from one side, the strands on the far side are dark (the density grid marched towards the light), and the
 #   same with the head turned and the light turned with it (the grid stays on the head);
-# - the scene's shadow bias doesn't black the strands out, though they lie inside their own shadow caster.
+# - the scene's shadow bias doesn't black the strands out, though they lie inside their own shadow caster;
+# - the skin under the hairline is darker for the hair above it, a cheek away from any hair is not.
 #
 #   godot --path <project> --rendering-driver vulkan -s hair_shadow_check.gd [-- <picture prefix>]
 
@@ -17,6 +18,7 @@ var cam: Camera3D
 var key: DirectionalLight3D
 var env: Environment
 var ava: Node3D
+var skin_materials: Array[ShaderMaterial] = []
 
 
 func _report(ok: bool, what: String) -> void:
@@ -85,6 +87,17 @@ func _mean(image: Image, mask: PackedByteArray, from: int = 0, to: int = SIZE.x)
 	return sum / maxi(count, 1)
 
 
+func _show_hair(visible: bool) -> void:
+	for mi: MeshInstance3D in _meshes():
+		if _is_hair(mi):
+			mi.visible = visible
+
+
+func _set_skin(parameter: StringName, value: Variant) -> void:
+	for m in skin_materials:
+		m.set_shader_parameter(parameter, value)
+
+
 func run() -> void:
 	vp = SubViewport.new()
 	vp.size = SIZE
@@ -116,6 +129,10 @@ func run() -> void:
 			if String(mi.name).ends_with("_shell") or String(mi.name).ends_with("_mid") or String(mi.name).ends_with("_far"):
 				mi.name = "off_" + mi.name
 				mi.visible = false
+		for s in mi.mesh.get_surface_count():
+			var m := mi.get_active_material(s) as ShaderMaterial
+			if m and m.shader.code.contains("uniform float hair_occlusion_density") and not skin_materials.has(m):
+				skin_materials.append(m)
 	cam = Camera3D.new()
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	cam.size = FRAME
@@ -172,6 +189,51 @@ func run() -> void:
 	key.shadow_bias = 0.1
 	key.shadow_normal_bias = 2.0
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+
+	# The skin under the hairline, lit from the front with the hair itself hidden (and no scene shadows).
+	key.shadow_enabled = false
+	key.look_at_from_position(Vector3.ZERO, Vector3(0, -0.3, -1).normalized())
+	_show_hair(false)
+	_set_skin(&"hair_occlusion_density", 0.0)
+	var open := await _shot("skin_without")
+	_set_skin(&"hair_occlusion_density", null)
+	var shaded := await _shot("skin_with")
+	var pixels_per_cm := SIZE.y / (FRAME * 100.0)
+	var strip := Vector2.ZERO # with, without
+	var strip_count := 0
+	for x in range(half - 100, half + 100):
+		# The hairline: the lowest hair above the brows in this column.
+		for y in range(int(SIZE.y / 2 - pixels_per_cm * 6.0), 0, -1):
+			if mask[y * SIZE.x + x]:
+				for below in range(3, int(pixels_per_cm) + 3):
+					var i := (y + below) * SIZE.x + x
+					if not mask[i] and open.get_pixel(x, y + below).a > 0.5:
+						strip += Vector2(_lum(shaded.get_pixel(x, y + below)), _lum(open.get_pixel(x, y + below)))
+						strip_count += 1
+				break
+	strip /= maxi(strip_count, 1)
+	_report(strip_count > 500 and strip.x < 0.75 * strip.y, "a centimeter of forehead under the hairline is %.4f with the hair's shadow and %.4f without (%d pixels; at least 25%% lower)" % [strip.x, strip.y, strip_count])
+	# Cheek: skin 4 cm or more from any hair.
+	var reach := int(pixels_per_cm * 4.0)
+	var cheek := Vector2.ZERO
+	var cheek_count := 0
+	for y in range(SIZE.y / 2, SIZE.y / 2 + 150, 4):
+		for x in range(half - 120, half + 120, 4):
+			if open.get_pixel(x, y).a < 0.5:
+				continue
+			var clear := true
+			for dy in range(-reach, reach + 1, 4):
+				for dx in range(-reach, reach + 1, 4):
+					if dx * dx + dy * dy <= reach * reach and mask[clampi(y + dy, 0, SIZE.y - 1) * SIZE.x + clampi(x + dx, 0, SIZE.x - 1)]:
+						clear = false
+						break
+				if not clear:
+					break
+			if clear:
+				cheek += Vector2(_lum(shaded.get_pixel(x, y)), _lum(open.get_pixel(x, y)))
+				cheek_count += 1
+	cheek /= maxi(cheek_count, 1)
+	_report(cheek_count > 20 and absf(cheek.x - cheek.y) < 0.02 * cheek.y, "a cheek 4 cm from any hair is %.4f with and %.4f without (%d samples; under 2%%)" % [cheek.x, cheek.y, cheek_count])
 
 	print("DONE failures=%d" % failures)
 	quit(1 if failures > 0 else 0)

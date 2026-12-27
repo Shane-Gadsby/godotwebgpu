@@ -223,6 +223,37 @@ inline constexpr const char *SKIN_LIP_FRAGMENT = R"(	ROUGHNESS = clamp(ROUGHNESS
 inline constexpr const char *SKIN_DETAIL_LINE = "	vec2 detail_xy = texture(detail_normal_map, UV * detail_normal_tiling).rg * 2.0 - 1.0;\n";
 inline constexpr const char *SKIN_METALLIC_LINE = "	METALLIC = 0.0;\n";
 
+// Hair darkens the skin near it (metahuman/hair/skin_occlusion): the hairs crossed from the skin along its bent
+// normal, in a grid of every groom but without the head, whose own occlusion is baked into COLOR.r. The
+// uniforms go with HAIR_GRID, the lines before SKIN_METALLIC_LINE.
+inline constexpr const char *SKIN_HAIR_OCCLUSION_UNIFORMS = R"(// What is left of the light is exp(-this x the number of hairs).
+uniform float hair_occlusion_density : hint_range(0.0, 10.0) = 3.0;
+// How much of that direct light takes too; ambient light takes it all.
+uniform float hair_occlusion_light : hint_range(0.0, 1.0) = 0.7;
+
+)";
+
+inline constexpr const char *SKIN_HAIR_OCCLUSION_FRAGMENT = R"(	{
+		//HAIR_GRID_FRAGMENT
+		vec3 up = normalize(view_to_grid * (NORMAL + TANGENT * bend.x + BINORMAL * bend.y));
+		float unhidden = exp(-hair_occlusion_density * hairs_crossed(grid_point, up, 8.0 / max(hair_occlusion_density, 0.01)));
+		// AO and AO_LIGHT_AFFECT hold both this and the baked occlusion: direct light keeps the product of
+		// what it kept of each.
+		float direct = mix(1.0, AO, AO_LIGHT_AFFECT) * mix(1.0, unhidden, hair_occlusion_light);
+		AO *= unhidden;
+		AO_LIGHT_AFFECT = clamp((1.0 - direct) / max(1.0 - AO, 1e-4), 0.0, 1.0);
+	}
+)";
+
+// The same for the eye shell, which is unlit: the hair above deepens its shadow.
+inline constexpr const char *EYE_HAIR_OCCLUSION_FRAGMENT = R"(	{
+		//HAIR_GRID_FRAGMENT
+		vec3 up = normalize(view_to_grid * NORMAL);
+		float unhidden = exp(-hair_occlusion_density * hairs_crossed(grid_point, up, 8.0 / max(hair_occlusion_density, 0.01)));
+		ALPHA = 1.0 - (1.0 - ALPHA) * mix(1.0, unhidden, hair_occlusion_light);
+	}
+)";
+
 // Writing SSS_STRENGTH at all turns on Forward+'s screen-space scattering pass for the material, and
 // writing the transmittance costs a shadow map read a light, so the importer drops these lines when
 // subsurface scattering is off.

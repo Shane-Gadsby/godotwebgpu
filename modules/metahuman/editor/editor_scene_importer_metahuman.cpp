@@ -159,8 +159,9 @@ struct Context {
 	bool groom_eyelashes = false;
 	// Head LOD 0 positions, for fitting the hair colliders.
 	LocalVector<Vector3> head_vertices;
-	// The drawn scalp strands, for the hair's shadow on itself.
+	// The drawn grooms' strands, for the hair shadows: the scalp's, and all of them.
 	MetaHumanHairShadowImport::Strands scalp_strands;
+	MetaHumanHairShadowImport::Strands all_strands;
 	// Modifiers to add under the skeleton after MetaHumanRig.
 	LocalVector<Node *> pending_modifiers;
 
@@ -305,10 +306,21 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 			code = code.replace(MetaHumanShaders::SKIN_SSS_LINES, "");
 			file = p_kind + "_no_subsurface";
 		}
+		if (p_ctx.option("metahuman/hair/skin_occlusion", true)) {
+			ERR_FAIL_COND_V_MSG(!code.contains(MetaHumanShaders::SKIN_METALLIC_LINE), Ref<Shader>(), "MetaHuman: SKIN no longer has the place the hair occlusion goes.");
+			code = code.insert(code.find(MetaHumanShaders::SKIN_METALLIC_LINE), String(MetaHumanShaders::SKIN_HAIR_OCCLUSION_FRAGMENT).replace("//HAIR_GRID_FRAGMENT", MetaHumanShaders::HAIR_GRID_FRAGMENT));
+			code = code.insert(code.find("void fragment() {"), String(MetaHumanShaders::HAIR_GRID) + MetaHumanShaders::SKIN_HAIR_OCCLUSION_UNIFORMS);
+			file += "_hair";
+		}
 	} else if (p_kind == "eye") {
 		code = MetaHumanShaders::EYE;
 	} else if (p_kind == "eye_occlusion") {
 		code = MetaHumanShaders::EYE_OCCLUSION;
+		if (p_ctx.option("metahuman/hair/skin_occlusion", true)) {
+			code = code.insert(code.rfind("}"), String(MetaHumanShaders::EYE_HAIR_OCCLUSION_FRAGMENT).replace("//HAIR_GRID_FRAGMENT", MetaHumanShaders::HAIR_GRID_FRAGMENT));
+			code = code.insert(code.find("void fragment() {"), String(MetaHumanShaders::HAIR_GRID) + MetaHumanShaders::SKIN_HAIR_OCCLUSION_UNIFORMS);
+			file += "_hair";
+		}
 	} else if (p_kind == "wet") {
 		code = MetaHumanShaders::WET;
 	} else if (p_kind == "teeth") {
@@ -1894,9 +1906,12 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 		if (reps.is_empty() || !load()) {
 			continue;
 		}
-		// What is drawn also shadows itself.
+		// What is drawn also shadows: itself and the skin.
 		if (source.kind == GROOM_SCALP) {
 			p_ctx.scalp_strands.append(groom);
+		}
+		if (source.kind != GROOM_FUZZ && source.kind != GROOM_UNKNOWN) {
+			p_ctx.all_strands.append(groom);
 		}
 		HairVolume volume;
 		for (const GroomRepresentation &rep : reps) {
@@ -1929,14 +1944,18 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 	}
 }
 
-// Hair shadows: the density grid and the node that keeps it on the head.
+// Hair shadows: the density grids and the node that keeps the grids on the head.
 void _add_hair_shadows(Context &p_ctx) {
 	using namespace MetaHumanHairShadowImport;
 	const Ref<MetaHumanHairDensity> hair_density = p_ctx.option("metahuman/hair/density_shadow", true)
 			? build_density(p_ctx.scalp_strands, p_ctx.head_occluder, OCCLUDER_SCALE)
 			: Ref<MetaHumanHairDensity>();
+	const Ref<MetaHumanHairDensity> skin_density = p_ctx.option("metahuman/hair/skin_occlusion", true)
+			? build_density(p_ctx.all_strands, Ref<TriangleMesh>(), 1.0f)
+			: Ref<MetaHumanHairDensity>();
 
 	TypedArray<NodePath> hair_meshes;
+	TypedArray<NodePath> skin_meshes;
 	for (int i = 0; i < p_ctx.skeleton->get_child_count(); i++) {
 		ImporterMeshInstance3D *instance = Object::cast_to<ImporterMeshInstance3D>(p_ctx.skeleton->get_child(i));
 		if (!instance || instance->get_mesh().is_null()) {
@@ -1953,16 +1972,23 @@ void _add_hair_shadows(Context &p_ctx) {
 			if (code.contains("#define HAIR_DENSITY_SHADOW")) {
 				hair_meshes.push_back(path);
 			}
+			if (code.contains("uniform float hair_occlusion_density")) {
+				skin_meshes.push_back(path);
+				material->set_shader_parameter("hair_occlusion_density", p_ctx.option("metahuman/hair/skin_occlusion_density", 3.0f));
+				material->set_shader_parameter("hair_occlusion_light", p_ctx.option("metahuman/hair/skin_occlusion_light", 0.7f));
+			}
 			break;
 		}
 	}
-	if (hair_density.is_null() || hair_meshes.is_empty()) {
+	if ((hair_density.is_null() || hair_meshes.is_empty()) && (skin_density.is_null() || skin_meshes.is_empty())) {
 		return;
 	}
 	MetaHumanHairShadow *shadow = memnew(MetaHumanHairShadow);
 	shadow->set_name("HairShadow");
 	shadow->set_hair_density(hair_density);
+	shadow->set_skin_density(skin_density);
 	shadow->set_hair_meshes(hair_meshes);
+	shadow->set_skin_meshes(skin_meshes);
 	// After the rig, which poses the head.
 	p_ctx.pending_modifiers.push_back(shadow);
 }
@@ -2212,6 +2238,9 @@ void EditorSceneFormatImporterMetaHuman::get_import_options(const String &p_path
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/guide_points", PROPERTY_HINT_RANGE, "4,64,1"), 16));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/hair/strand_pass"), false));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/hair/density_shadow"), true));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/hair/skin_occlusion"), true));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/skin_occlusion_density", PROPERTY_HINT_RANGE, "0,10,0.1"), 3.0));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/skin_occlusion_light", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.7));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/eyebrows", PROPERTY_HINT_ENUM, "None,Strands"), STRANDS_ON));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/eyelashes", PROPERTY_HINT_ENUM, "DNA Cards,Strands"), EYELASHES_STRANDS));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/beard", PROPERTY_HINT_ENUM, "None,Strands"), STRANDS_ON));
