@@ -130,7 +130,9 @@ void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, b
 
 		if (p_world_radius > 0.0) {
 			// Skin only takes light from skin near it in depth: not the background, or a hand in front of a face.
-			if (abs(color.a) <= WORLD_RADIUS_THRESHOLD || abs(linear_depth(offset) - p_depth) > 2.0 * p_world_radius) {
+			// Nor from sss_world_radius pixels of the other mode (negative alpha is skin): teeth scattering
+			// behind a lip would otherwise brighten the lip's edge.
+			if (abs(color.a) <= WORLD_RADIUS_THRESHOLD || (color.a < 0.0) != p_skin || abs(linear_depth(offset) - p_depth) > 2.0 * p_world_radius) {
 				continue;
 			}
 		} else if (abs(color.a) < 0.00001) {

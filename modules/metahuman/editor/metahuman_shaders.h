@@ -170,6 +170,9 @@ inline constexpr const char *SKIN_SSS_LINES =
 		"	SSS_TRANSMITTANCE_COLOR = vec4(transmittance_color, transmittance_amount * scatter);\n"
 		"	SSS_TRANSMITTANCE_DEPTH = transmittance_depth;\n";
 
+// The line of TEETH the importer drops, like SKIN_SSS_LINES, when subsurface scattering is off.
+inline constexpr const char *TEETH_SSS_LINE = "	SSS_STRENGTH = subsurface_radius;\n";
+
 // Eyeball: sclera everywhere, the iris texture scaled into the disc around the front of the UV. The
 // cornea and the tear film are the clear coat, which lights the smooth vertex normal, so there is one
 // clean highlight over a matte iris and white, as Unreal's Eye shading model draws.
@@ -191,6 +194,10 @@ uniform float limbus_width = 0.012;
 uniform float limbus_darkness : hint_range(0.0, 1.0) = 0.6;
 // How deep the iris sits under the cornea, in UV units.
 uniform float iris_depth = 0.02;
+// The openness (COLOR.r) from which reflections fade in, and at which they are whole.
+uniform float open_start : hint_range(0.0, 1.0) = 0.1;
+uniform float open_end : hint_range(0.0, 1.0) = 0.65;
+uniform float occluded_cornea : hint_range(0.0, 1.0) = 0.15;
 
 void fragment() {
 	// The iris sits behind the cornea: offset its lookup against the view, in tangent space, for the
@@ -210,8 +217,11 @@ void fragment() {
 	vec3 sclera_normal = mix(vec3(0.5, 0.5, 1.0), texture(sclera_normal_map, UV).rgb, sclera_normal_strength);
 	NORMAL_MAP = mix(sclera_normal, texture(iris_normal_map, iris_uv).rgb, iris);
 	ROUGHNESS = mix(0.45, 0.6, iris);
-	SPECULAR = 0.3;
-	CLEARCOAT = 1.0;
+	// COLOR.r is what the lids and socket leave open, baked at import: reflections stop with it, or the
+	// cornea mirrors the whole sky.
+	float open = smoothstep(open_start, open_end, COLOR.r);
+	SPECULAR = 0.3 * open;
+	CLEARCOAT = mix(occluded_cornea, 1.0, open);
 	CLEARCOAT_ROUGHNESS = cornea_roughness;
 }
 )";
@@ -243,40 +253,51 @@ void fragment() {
 inline constexpr const char *WET = R"(shader_type spatial;
 render_mode blend_premul_alpha, depth_draw_never, cull_back, specular_schlick_ggx, shadows_disabled;
 
-uniform float roughness : hint_range(0.0, 1.0) = 0.04;
+uniform float roughness : hint_range(0.0, 1.0) = 0.2;
+uniform float specular : hint_range(0.0, 1.0) = 0.25;
 
 void fragment() {
 	ALBEDO = vec3(0.0);
 	ALPHA = 0.0;
 	ROUGHNESS = roughness;
-	SPECULAR = 0.5;
+	// COLOR.r is what the lids and socket leave open, as on the eyeball.
+	SPECULAR = specular * smoothstep(0.1, 0.65, COLOR.r);
 }
 )";
 
 // Teeth, gums and tongue, one mesh and one material. Teeth mask 001 tells them apart: red covers the
 // teeth, alpha the tongue, and blue is the tongue's papillae; the rest is gum and mouth lining.
 inline constexpr const char *TEETH = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx, sss_world_radius;
 
 uniform sampler2D base_color_map : source_color, filter_linear_mipmap_anisotropic;
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap;
 uniform sampler2D mouth_mask_map : hint_default_transparent, filter_linear_mipmap;
 // Teeth mask 002, red: depth into the mouth, 1 at the front teeth, 0 down the throat.
 uniform sampler2D mouth_depth_map : hint_default_white, filter_linear_mipmap;
-uniform float enamel_roughness : hint_range(0.0, 1.0) = 0.17;
+uniform float enamel_roughness : hint_range(0.0, 1.0) = 0.25;
+uniform float enamel_specular : hint_range(0.0, 1.0) = 0.35;
+// How much of the baked shade of the lips and cheeks (COLOR.r) is applied.
+uniform float lip_shade : hint_range(0.0, 1.0) = 1.0;
 uniform float gum_roughness : hint_range(0.0, 1.0) = 0.25;
 uniform float tongue_roughness : hint_range(0.0, 1.0) = 0.45;
 uniform float mouth_darkening : hint_range(0.0, 1.0) = 0.85;
+// The radius light scatters under the enamel and gums, in metres.
+uniform float subsurface_radius : hint_range(0.0, 0.01, 0.0001) = 0.002;
 
 void fragment() {
 	float depth = texture(mouth_depth_map, UV).r;
 	// The inside of the mouth gets little light; no shadow map resolves that at mouth scale.
 	float occlusion = mix(1.0 - mouth_darkening, 1.0, depth * depth);
 	vec4 mask = texture(mouth_mask_map, UV);
+	// The lips and cheeks shade the teeth towards the corners and under their edges (COLOR.r, baked).
+	float shade = mix(1.0, COLOR.r, lip_shade);
+	occlusion *= shade;
 	ALBEDO = texture(base_color_map, UV).rgb * occlusion;
 	NORMAL_MAP = texture(normal_map, UV).rgb;
+	SSS_STRENGTH = subsurface_radius;
 	ROUGHNESS = mix(mix(gum_roughness, enamel_roughness, mask.r), tongue_roughness + 0.1 * mask.b, mask.a);
-	SPECULAR = 0.5 * occlusion;
+	SPECULAR = enamel_specular * occlusion;
 	AO = occlusion;
 }
 )";
