@@ -1,0 +1,41 @@
+{
+	"about": "The web export (run.sh --web), same shape as expected.json. sdfgi_occ is today's value, not the right one: its occlusion is wrong on WebGPU (webgpu_notes/pending/1124.md).",
+	"variants": {
+		"sdfgi": {
+			"a_away/roomA_shade": {"ratio": [2.41, 3.26], "error": 2.33},
+			"a_away/roomB": {"ratio": [7.63, 10.33], "error": 9.61},
+			"a_away/head_mid": {"ratio": [2.29, 3.11], "error": 2.41},
+			"a_patch/sunlit": {"ratio": [0.85, 1.15], "error": 0.03},
+			"a_patch/roomA_shade": {"ratio": [1.23, 1.67], "error": 1.0},
+			"a_patch/roomB": {"ratio": [14.98, 20.27], "error": 19.97},
+			"a_patch/head_red": {"ratio": [1.23, 1.67], "error": 0.79},
+			"a_patch/head_mid": {"ratio": [1.85, 2.51], "error": 1.69},
+			"b_in/roomB": {"ratio": [25.19, 34.08], "error": 34.39},
+			"b_in/head_b": {"ratio": [11.58, 15.67], "error": 15.21}
+		},
+		"sdfgi_occ": {
+			"a_away/roomA_shade": {"ratio": [1.48, 2.01], "error": 1.29},
+			"a_away/roomB": {"ratio": [6.08, 8.23], "error": 7.91},
+			"a_away/head_mid": {"ratio": [0.69, 0.94], "error": 0.46},
+			"a_patch/sunlit": {"ratio": [0.84, 1.14], "error": 0.04},
+			"a_patch/roomA_shade": {"ratio": [1.07, 1.45], "error": 0.83},
+			"a_patch/roomB": {"ratio": [12.89, 17.45], "error": 17.03},
+			"a_patch/head_red": {"ratio": [0.73, 0.99], "error": 0.28},
+			"a_patch/head_mid": {"ratio": [0.7, 0.95], "error": 0.49},
+			"b_in/roomB": {"ratio": [7.83, 10.6], "error": 10.65},
+			"b_in/head_b": {"ratio": [0.39, 0.53], "error": 0.71}
+		},
+		"voxelgi": {
+			"a_away/roomA_shade": {"ratio": [8.22, 11.13], "error": 10.43},
+			"a_away/roomB": {"ratio": [43.41, 58.74], "error": 60.11},
+			"a_away/head_mid": {"ratio": [4.89, 6.62], "error": 5.73},
+			"a_patch/sunlit": {"ratio": [1.06, 1.44], "error": 0.33},
+			"a_patch/roomA_shade": {"ratio": [5.13, 6.95], "error": 6.08},
+			"a_patch/roomB": {"ratio": [58.27, 78.84], "error": 81.09},
+			"a_patch/head_red": {"ratio": [3.22, 4.36], "error": 3.38},
+			"a_patch/head_mid": {"ratio": [4.65, 6.3], "error": 5.39},
+			"b_in/roomB": {"ratio": [93.74, 126.83], "error": 131.17},
+			"b_in/head_b": {"ratio": [41.56, 56.24], "error": 57.51}
+		}
+	}
+}
