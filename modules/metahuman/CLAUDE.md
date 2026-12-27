@@ -34,3 +34,8 @@ Rules that cost time:
   compute pass after skinning, task 1091; it replaced 1087's corrective blend shapes). It was not the 8-influence cut: 0.11 mm
   on the closed lid. Some DNA normals in the fold's crease are over 90 degrees from their own triangles: the pass goes
   over to the triangles' normal there, or they show as dark and bright hexagons on the closed lid.
+- Godot skins with 8 influences and head vertices have up to 12. Keeping the strongest 8 left neighbours up to 2.2 mm apart
+  around an open mouth (a crumpled surface once the normals were right). Head LOD 0 and 1 weights are fitted over every
+  face control's RigLogic pose (`editor/metahuman_weight_fit.cpp`: 1.1 mm at worst). Every DNA mesh's weights are also
+  quantized so the stored 16-bit integers sum to 65535: the server rounds down, the lost sum moved vertices up to 0.2 mm
+  and tilted eyelid triangles.

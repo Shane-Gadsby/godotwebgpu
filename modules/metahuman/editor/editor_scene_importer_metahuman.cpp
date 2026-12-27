@@ -39,6 +39,7 @@
 #include "metahuman_hair.h"
 #include "metahuman_shaders.h"
 #include "metahuman_shared_shader.h"
+#include "metahuman_weight_fit.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/config_file.h"
@@ -664,8 +665,64 @@ struct InfluenceStronger {
 	bool operator()(const Influence &p_a, const Influence &p_b) const { return p_a.weight > p_b.weight; }
 };
 
+// The skin matrix of every bone with each face control alone at 1, as MetaHumanRig would pose it.
+Vector<Vector<Transform3D>> _face_poses(const Context &p_ctx, const LoadedDNA &p_dna, int p_lod) {
+	const Ref<MetaHumanDNA> &dna = p_dna.runtime;
+	const PackedStringArray raw_names = dna->get_raw_control_names();
+	Skeleton3D *skeleton = p_ctx.skeleton;
+	const Vector<MetaHumanDNA::Joint> &joints = dna->get_joints();
+	const rl4::ConstArrayView<uint16_t> attributes = dna->get_riglogic()->getJointVariableAttributeIndices(p_lod);
+	rl4::RigInstance *rig = rl4::RigInstance::create(dna->get_riglogic());
+	rig->setLOD(p_lod);
+	LocalVector<Transform3D> local;
+	local.resize(skeleton->get_bone_count());
+	LocalVector<Transform3D> globals;
+	globals.resize(local.size());
+	Vector<Vector<Transform3D>> poses;
+	for (int control = 0; control < raw_names.size(); control++) {
+		if (!raw_names[control].begins_with("CTRL_expressions.")) {
+			continue;
+		}
+		rl4::ArrayView<float> raw = rig->getRawControlValues();
+		for (int i = 0; i < raw_names.size() && i < (int)raw.size(); i++) {
+			// The correctives' driver joints stay at rest: the identity quaternion.
+			raw[i] = raw_names[i].ends_with(".qw") ? 1.0f : 0.0f;
+		}
+		raw[control] = 1.0f;
+		dna->get_riglogic()->calculate(rig);
+
+		for (uint32_t i = 0; i < local.size(); i++) {
+			local[i] = skeleton->get_bone_rest(i);
+		}
+		const rl4::ConstArrayView<float> deltas = rig->getJointOutputs();
+		for (const uint16_t attribute : attributes) {
+			const int joint = attribute / MetaHumanRigLogic::JOINT_ATTRIBUTE_COUNT;
+			if (joint >= joints.size()) {
+				continue;
+			}
+			const float *d = deltas.data() + joint * MetaHumanRigLogic::JOINT_ATTRIBUTE_COUNT;
+			const MetaHumanDNA::Joint &neutral = joints[joint];
+			const Quaternion rotation = (neutral.rotation * Quaternion(d[3], d[4], d[5], d[6])).normalized();
+			const Basis basis = Basis(rotation).scaled_local(neutral.scale + Vector3(d[7], d[8], d[9]));
+			const Vector3 position = neutral.translation + Vector3(d[0], d[1], d[2]) * MetaHumanDNA::DNA_TO_GODOT_SCALE;
+			local[p_dna.joint_bones[joint]] = Transform3D(basis, position);
+		}
+		Vector<Transform3D> pose;
+		pose.resize(local.size());
+		for (uint32_t i = 0; i < local.size(); i++) {
+			// Bones are added parent first.
+			const int parent = skeleton->get_bone_parent(i);
+			globals[i] = parent >= 0 ? globals[parent] * local[i] : local[i];
+			pose.write[i] = globals[i] * p_ctx.global_rests[i].affine_inverse();
+		}
+		poses.push_back(pose);
+	}
+	rl4::RigInstance::destroy(rig);
+	return poses;
+}
+
 // Builds one DNA mesh as an 8-weight skinned surface. Returns false when it has no triangles left.
-bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh, const MeshInfo &p_info, Array &r_arrays) {
+bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh, const MeshInfo &p_info, const Vector<Vector<Transform3D>> &p_fit_poses, Array &r_arrays) {
 	const dna::BinaryStreamReader *r = p_dna.reader.get();
 
 	const rl4::ConstArrayView<float> px = r->getVertexPositionXs(p_mesh);
@@ -754,6 +811,8 @@ bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh,
 	weights.resize(vertex_count * 8);
 
 	LocalVector<Influence> influences;
+	LocalVector<int> full_bones;
+	LocalVector<float> full_weights;
 	for (int v = 0; v < vertex_count; v++) {
 		const uint32_t layout = layouts[v];
 		const uint32_t p = layout_positions[layout];
@@ -763,7 +822,7 @@ bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh,
 		normals.write[v] = Vector3(nx[n], ny[n], nz[n]).normalized();
 		uvs.write[v] = Vector2(tu[t], 1.0 - tv[t]);
 
-		// Godot skins with at most 8 influences; keep the strongest and renormalize.
+		// Godot skins with at most 8 influences (metahuman_weight_fit.h).
 		const rl4::ConstArrayView<float> w = r->getSkinWeightsValues(p_mesh, p);
 		const rl4::ConstArrayView<uint16_t> j = r->getSkinWeightsJointIndices(p_mesh, p);
 		influences.clear();
@@ -774,14 +833,22 @@ bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh,
 		}
 		influences.sort_custom<InfluenceStronger>();
 		float total = 0.0;
-		const uint32_t kept = MIN(influences.size(), 8u);
-		for (uint32_t k = 0; k < kept; k++) {
-			total += influences[k].weight;
+		for (const Influence &influence : influences) {
+			total += influence.weight;
 		}
+		full_bones.resize(influences.size());
+		full_weights.resize(influences.size());
+		for (uint32_t k = 0; k < influences.size(); k++) {
+			full_bones[k] = influences[k].bone;
+			full_weights[k] = influences[k].weight / total;
+		}
+		int fitted_bones[8] = {};
+		float fitted_weights[8] = {};
+		metahuman_fit_weights(vertices[v], full_bones.ptr(), full_weights.ptr(), influences.size(), p_fit_poses, fitted_bones, fitted_weights);
+		metahuman_quantize_weights(fitted_weights);
 		for (int k = 0; k < 8; k++) {
-			const bool used = (uint32_t)k < kept && total > 0.0f;
-			bones.write[v * 8 + k] = used ? influences[k].bone : 0;
-			weights.write[v * 8 + k] = used ? influences[k].weight / total : 0.0f;
+			bones.write[v * 8 + k] = fitted_bones[k];
+			weights.write[v * 8 + k] = fitted_weights[k];
 		}
 	}
 
@@ -1081,7 +1148,9 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 				continue;
 			}
 			Array arrays;
-			if (!_build_dna_surface(p_ctx, p_dna, mesh_index, info, arrays)) {
+			// The head's expressions are what losing influences spoils; its near LODs are what show it.
+			const Vector<Vector<Transform3D>> fit_poses = info.material_type == "head" && lod < 2 ? _face_poses(p_ctx, p_dna, lod) : Vector<Vector<Transform3D>>();
+			if (!_build_dna_surface(p_ctx, p_dna, mesh_index, info, fit_poses, arrays)) {
 				continue;
 			}
 			if (dna_name == "head_lod0_mesh") {
