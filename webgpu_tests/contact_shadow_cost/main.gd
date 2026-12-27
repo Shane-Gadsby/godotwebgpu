@@ -1,7 +1,7 @@
 extends SceneTree
 # One arm of run.sh: a lit scene with the contact shadow project setting and the sun's contact shadows as given, then
 # prints whether the normal-roughness pre-pass ran and the average GPU time of a frame.
-#   godot --path <project> -s main.gd -- allow=<0|1> sun_shadow=<0|1>
+#   godot --path <project> -s main.gd -- allow=<0|1> sun_shadow=<0|1> [max_positional=<n>]   (n adds a shadowed omni light)
 
 const WARMUP := 60
 const MEASURED := 240
@@ -34,6 +34,16 @@ func _initialize() -> void:
 	sun.shadow_enabled = _arg("sun_shadow", "1") == "1"
 	sun.shadow_contact_shadows_allow = _arg("allow", "0") == "1"
 	root3d.add_child(sun)
+
+	# A shadowed lamp, which only costs the pre-pass when positional lights may cast contact shadows (task 1084).
+	var max_positional := _arg("max_positional", "")
+	if max_positional != "":
+		ProjectSettings.set_setting("rendering/lights_and_shadows/contact_shadow/max_positional_lights", int(max_positional))
+		var lamp := OmniLight3D.new()
+		lamp.position = Vector3(0, 3, -6)
+		lamp.omni_range = 12.0
+		lamp.shadow_enabled = true
+		root3d.add_child(lamp)
 
 	# Enough detailed geometry for the extra pass to show in the GPU time: normal-mapped spheres over a floor.
 	var mat := StandardMaterial3D.new()

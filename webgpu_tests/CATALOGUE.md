@@ -630,8 +630,10 @@ node gpu_time.mjs --dir <export> --uncapped [--passes]
 # (no hosting or launching; written for the Web Audio AudioParam writes, --fn takes any names; usage in its header):
 node tests/web_audio_profiling.mjs --tab <url-or-title-substring> --fn setVolume,_syncPlaybackRate
 
-# The contact shadow project setting runs no pre-pass until a shadowed sun allows contact shadows (native Vulkan Forward+,
-# windowed under Xvfb, ~30 s, TASKS.md 4.126):
+# The contact shadow project setting runs no pre-pass until a shadowed light will draw them (native Vulkan Forward+,
+# windowed under Xvfb, ~30 s, TASKS.md 4.126), and omni, spot and area lights' contact shadows darken the floor beside a
+# box that casts no shadow map shadow, up to max_positional_lights of them, nearest first; blur leaves no dither and the
+# end of the ray no hard step, the edge softens away from the caster, and lamps show and save the settings (task 1084):
 webgpu_tests/contact_shadow_cost/run.sh
 
 # ShaderRD survives one variant failing to compile (a DEV_ENABLED hook fails it; TAA enables a group mid-run), native
