@@ -723,6 +723,18 @@ void RenderingServerDefault::_collect_readbacks() {
 
 void RenderingServerDefault::_push_draw(bool p_present, double frame_step) {
 	changes = 0;
+	if (p_present && RSG::rasterizer->is_opengl()) {
+		// Compatibility places a viewport's screen rectangle from the window's height. Asked here, on the main thread: the render
+		// thread asking the DisplayServer can deadlock.
+		for (const DisplayServerEnums::WindowID window : DisplayServer::get_singleton()->get_window_list()) {
+			const int height = DisplayServer::get_singleton()->window_get_size(window).y;
+			if (create_thread) {
+				command_queue.push(RSG::viewport, &RendererViewport::set_window_height, window, height);
+			} else {
+				RSG::viewport->set_window_height(window, height);
+			}
+		}
+	}
 	if (create_thread) {
 		if (external_render_thread_start) {
 			external_draws_pushed.fetch_add(1);

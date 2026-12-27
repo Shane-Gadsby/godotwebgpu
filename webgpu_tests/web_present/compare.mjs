@@ -18,5 +18,6 @@ for (const kind of ['2d', '3d', 'rect']) {
 	checkProbes(check, `direct${kind}`, direct, PROBES[`direct${kind}`]);
 	compare(check, `direct${kind} against normal${kind}`, direct, normal, kind === 'rect' ? RECT : null);
 }
+checkProbes(check, 'normalresizerect', decodePng(readFileSync(`${dir}/normalresizerect.png`)), PROBES.directrect);
 console.log(failures.length ? `gl present: ${failures.length} FAILED` : 'gl present: passed');
 process.exit(failures.length ? 1 : 0);

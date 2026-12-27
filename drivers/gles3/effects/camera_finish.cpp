@@ -137,7 +137,7 @@ void CameraFinish::process(RID p_render_target, const Settings &p_settings, Ref<
 	if (rt->view_count > 1 || rt->fbo == 0) {
 		return; // Single view only, as in the RD renderers.
 	}
-	if (rt->direct_to_screen && rt->position != Point2i()) {
+	if (rt->direct_to_screen && (rt->position.x != 0 || rt->get_screen_gl_y(rt->position.y, rt->size.y) != 0)) {
 		return; // The passes work from the window's corner: a direct-to-screen viewport placed elsewhere is left as drawn.
 	}
 	const Size2i size = rt->size;
