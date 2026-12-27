@@ -491,8 +491,9 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 		// imageAtomicOr() only in its non-NO_IMAGE_ATOMICS variant; the
 		// NO_IMAGE_ATOMICS variant selected when RD reports no
 		// SUPPORTS_IMAGE_ATOMIC_32_BIT (WebGPU, which has no texture atomics
-		// at all) does a plain imageLoad/imageStore read-modify-write instead,
-		// so the atomic usage bit buys nothing there -- and requesting it is
+		// at all) stores one texel per facing bit in a texture six times as wide,
+		// which a compute pass then ORs together (see below), so the atomic
+		// usage bit buys nothing there -- and requesting it is
 		// fatal, since texture_create() rejects any format whose driver does
 		// not report TEXTURE_USAGE_STORAGE_ATOMIC_BIT, taking the whole SDFGI
 		// setup (and every uniform set built from it) down with it.
@@ -501,6 +502,13 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 		}
 		render_geom_facing = create_clear_texture(tf_render, "SDFGI Render Geometry Facing");
 		tf_render.usage_bits &= ~RD::TEXTURE_USAGE_STORAGE_ATOMIC_BIT;
+		// Without atomics, fragments writing different facing bits of one voxel would overwrite each other's bits, a
+		// different set every run. A plain store of its own texel per bit cannot lose one.
+		if (!RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT)) {
+			RD::TextureFormat tf_texels = tf_render;
+			tf_texels.width *= 6;
+			render_geom_facing_texels = create_clear_texture(tf_texels, "SDFGI Render Geometry Facing Texels");
+		}
 
 		tf_render.format = RD::DATA_FORMAT_R8G8B8A8_UINT;
 		render_sdf[0] = create_clear_texture(tf_render, "SDFGI Render SDF 0");
@@ -1225,6 +1233,9 @@ GI::SDFGI::~SDFGI() {
 	}
 
 	RD::get_singleton()->free_rid(render_geom_facing);
+	if (render_geom_facing_texels.is_valid()) {
+		RD::get_singleton()->free_rid(render_geom_facing_texels);
+	}
 
 	RD::get_singleton()->free_rid(lightprobe_data);
 	RD::get_singleton()->free_rid(lightprobe_history_scroll);
@@ -2111,13 +2122,32 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
 		RD::get_singleton()->texture_clear(render_emission, Color(0, 0, 0, 0), 0, 1, 0, 1);
 		RD::get_singleton()->texture_clear(render_emission_aniso, Color(0, 0, 0, 0), 0, 1, 0, 1);
 		RD::get_singleton()->texture_clear(render_geom_facing, Color(0, 0, 0, 0), 0, 1, 0, 1);
+		if (render_geom_facing_texels.is_valid()) {
+			RD::get_singleton()->texture_clear(render_geom_facing_texels, Color(0, 0, 0, 0), 0, 1, 0, 1);
+		}
 	}
 
 	//print_line("rendering cascade " + itos(p_region) + " objects: " + itos(p_cull_count) + " bounds: " + bounds + " from: " + from + " size: " + size + " cell size: " + rtos(cascades[cascade].cell_size));
-	RendererSceneRenderRD::get_singleton()->_render_sdfgi(p_render_buffers, from, size, bounds, p_instances, render_albedo, render_emission, render_emission_aniso, render_geom_facing, p_exposure_normalization);
+	RendererSceneRenderRD::get_singleton()->_render_sdfgi(p_render_buffers, from, size, bounds, p_instances, render_albedo, render_emission, render_emission_aniso, render_geom_facing_texels.is_valid() ? render_geom_facing_texels : render_geom_facing, p_exposure_normalization);
 
 	if (cascade_next != cascade) {
 		RD::get_singleton()->draw_command_begin_label("SDFGI Pre-Process Cascade");
+
+		if (render_geom_facing_texels.is_valid()) {
+			if (resolve_facing_uniform_set.is_null() || !RD::get_singleton()->uniform_set_is_valid(resolve_facing_uniform_set)) {
+				Vector<RD::Uniform> uniforms;
+				uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 1, render_geom_facing_texels));
+				uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, render_geom_facing));
+				resolve_facing_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_RESOLVE_FACING), 0);
+			}
+			SDFGIShader::PreprocessPushConstant resolve_push_constant = {};
+			RD::ComputeListID resolve_list = RD::get_singleton()->compute_list_begin();
+			RD::get_singleton()->compute_list_bind_compute_pipeline(resolve_list, gi->sdfgi_shader.preprocess_pipeline[SDFGIShader::PRE_PROCESS_RESOLVE_FACING].get_rid());
+			RD::get_singleton()->compute_list_bind_uniform_set(resolve_list, resolve_facing_uniform_set, 0);
+			RD::get_singleton()->compute_list_set_push_constant(resolve_list, &resolve_push_constant, sizeof(SDFGIShader::PreprocessPushConstant));
+			RD::get_singleton()->compute_list_dispatch_threads(resolve_list, cascade_size, cascade_size, cascade_size);
+			RD::get_singleton()->compute_list_end();
+		}
 
 		RENDER_TIMESTAMP("> SDFGI Update SDF");
 		//done rendering! must update SDF
@@ -3742,6 +3772,7 @@ void GI::init(SkyRD *p_sky) {
 		preprocess_modes.push_back("\n#define MODE_UPSCALE_JUMP_FLOOD\n");
 		preprocess_modes.push_back("\n#define MODE_OCCLUSION\n");
 		preprocess_modes.push_back("\n#define MODE_STORE\n");
+		preprocess_modes.push_back("\n#define MODE_RESOLVE_FACING\n");
 		sdfgi_shader.preprocess.initialize(preprocess_modes, _sdfgi_preprocess_defines());
 		sdfgi_shader.preprocess_shader = sdfgi_shader.preprocess.version_create();
 		for (int i = 0; i < SDFGIShader::PRE_PROCESS_MAX; i++) {

@@ -251,7 +251,11 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 			occ_pos *= sdfgi.occlusion_renormalize;
 			float occlusion = dot(textureLod(sampler3D(occlusion_texture, linear_sampler), occ_pos, 0.0), occ_mask);
 
-			weight *= max(occlusion, 0.01);
+			// The floor only keeps the weights from all being zero. It has to be tiny: where walls meet, the one probe the
+			// point can see often has a very small trilinear weight, and a 1% floor let the hidden probes outside (some
+			// hundreds of times brighter than a closed room) draw a bright seam. DDGI floors its weight at 1e-6 for the same
+			// reason: Majercik et al., "Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields", JCGT 2019.
+			weight *= max(occlusion, 0.000001);
 		}
 
 		// Compute lightprobe texture position

@@ -845,7 +845,8 @@ void main() {
 						occ_pos *= sdfgi.occlusion_renormalize;
 						float occlusion = dot(textureLod(sampler3D(sdfgi_occlusion_texture, linear_sampler), occ_pos, 0.0), occ_mask);
 
-						weight *= max(occlusion, 0.01);
+						// A tiny floor, so probes the point cannot see do not leak in; see gi.glsl.
+						weight *= max(occlusion, 0.000001);
 					}
 
 					// Compute ambient texture position
