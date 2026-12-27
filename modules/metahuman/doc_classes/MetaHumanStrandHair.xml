@@ -4,7 +4,7 @@
 		Draws a MetaHuman's scalp hair with the strand hair pass.
 	</brief_description>
 	<description>
-		Added to the skeleton of a character imported with [code]metahuman/hair/strand_pass[/code] on. In a running game, under the Forward+ renderer with a perspective camera, it draws [member strand_data] with a [MetaHumanStrandEffect] and makes the ribbon meshes in [member fallback_meshes] shadow casters only. Otherwise (the editor, the other renderers, XR, or with this node hidden) the ribbons draw as before. The groom follows the head bone; it does not move with [MetaHumanHairSimulator] yet.
+		Added to the skeleton of a character imported with [code]metahuman/hair/strand_pass[/code] on. In a running game with [member ProjectSettings.rendering/hair/strand_pass] on, under the Forward+ renderer with a perspective camera, it draws [member strand_data] with a [MetaHumanStrandEffect] and makes the ribbon meshes in [member fallback_meshes] shadow casters only. Otherwise (the setting off, the editor, the other renderers, XR, or with this node hidden) the ribbons draw as before. The groom follows the head bone; it does not move with [MetaHumanHairSimulator] yet.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -28,6 +28,9 @@
 		</member>
 		<member name="head_bone" type="StringName" setter="set_head_bone" getter="get_head_bone" default="&amp;&quot;head&quot;">
 			The bone the groom follows.
+		</member>
+		<member name="simulator_path" type="NodePath" setter="set_simulator_path" getter="get_simulator_path" default="NodePath(&quot;&quot;)">
+			The [MetaHumanHairSimulator] whose guides move the strands. Empty, or with a [member strand_data] that names no guides, the hair follows the head bone only. The importer sets it.
 		</member>
 		<member name="skeleton_path" type="NodePath" setter="set_skeleton_path" getter="get_skeleton_path" default="NodePath(&quot;..&quot;)">
 			The [Skeleton3D] whose head the groom is on.

@@ -219,21 +219,34 @@ material you put on a hair or skin mesh gets the grid by itself if its shader de
 
 ## The strand hair pass
 
-Off by default. With `metahuman/hair/strand_pass` on, the importer adds a `MetaHumanStrandHair` node per scalp groom under
-the skeleton, holding a `MetaHumanStrandData` resource (every strand and a density grid, `MetaHumanHairDensity`). In a
-running game under Forward+ with a perspective camera, the node draws the groom with a `MetaHumanStrandEffect` on the
-viewport's camera and leaves the ribbons casting shadows only. In the editor, under Mobile or Compatibility, in XR, or with
-the node hidden, the ribbons draw as before. Nothing has to be added to the scene or to a `Compositor`; compositor effects
-already on the camera or the `WorldEnvironment` keep running.
+Off by default, twice: the import option writes the strands, and the project setting `rendering/hair/strand_pass`
+draws them. With the option on, the importer adds a `MetaHumanStrandHair` node per scalp groom under the skeleton,
+holding a `MetaHumanStrandData` resource (every strand and a density grid, `MetaHumanHairDensity`). In a running game with
+the setting on, under Forward+ with a perspective camera, the node has the renderer draw the groom strand by strand and
+leaves the ribbons casting shadows only. With the setting off, in the editor, under Mobile or Compatibility, in XR, or
+with the node hidden, the ribbons draw as before. Nothing has to be added to the scene.
 
-Limits (phase 1): hair takes no shadows from the scene's shadow maps, writes no depth or motion vectors (depth of field,
-fog and TAA treat hair pixels as what is behind them), is drawn after transparent objects, gets no fog, follows the head
-bone but does not move with `MetaHumanHairSimulator`, and is lit by up to 4 directional lights and the 8 strongest omni and
-spot lights (no area lights). Ambient light under a sky other than a procedural one is a mid grey.
+The strands are drawn after the opaque pass and the sky, before anything transparent, with motion vectors and, where they
+cover more than half a pixel, depth: depth of field, TAA, FSR 2, DLSS and materials that read the screen see them.
 
-Cost, one head on an RTX 4080 at 1080p (whole viewport, pass on against ribbons): at 1 m about 3.3 ms against 1.7; filling
-the screen about 7 ms against 3; twelve characters in one view about 3 ms against 11. Use it for a few near characters, not
-for close-up cutscenes on a tight frame budget.
+Lights: the frame's directional, omni and spot lights with the scene's shadows, ambient light from the environment (sky
+included) and depth, height and volumetric fog. Scalp hair with `metahuman/hair/dynamic` sways with its
+`MetaHumanHairSimulator` (`MetaHumanStrandHair.simulator_path`, set by the importer; grooms imported before need a
+reimport). Limits: no area lights, no reflection probes, perspective cameras and one view only.
+
+Cost on an RTX 4080 SUPER at 1080p, GPU time of the whole viewport:
+
+| View | Strand pass | Ribbons | No hair |
+|---|---|---|---|
+| One head at 3 m | 1.1 ms | 1.7 ms | 0.5 ms |
+| Twelve characters | 4.2 ms | 7.5 ms | 0.9 ms |
+| One head at 1 m | 2.4 ms | 1.7 ms | 0.4 ms |
+| One head at 0.6 m | 3.8 ms | 2.4 ms | 0.5 ms |
+| Head filling the screen | 5.0 ms | 3.1 ms | 0.5 ms |
+
+The strand pass is cheaper while hair is small on screen (crowds, mid distance) and dearer than ribbons for a near head,
+where its thin strands and edges are worth the time. Its shaders are not baked into a web export yet, so they compile
+when the first strand character appears.
 
 ## Costs
 

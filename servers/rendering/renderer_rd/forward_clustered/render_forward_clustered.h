@@ -44,6 +44,7 @@
 #include "servers/rendering/renderer_rd/effects/raytracing_scene.h"
 #include "servers/rendering/renderer_rd/effects/shadow_clipmap_rd.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
+#include "servers/rendering/renderer_rd/effects/strand_hair.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
 #include "servers/rendering/renderer_rd/environment/atmosphere.h"
 #include "servers/rendering/renderer_rd/environment/clouds.h"
@@ -976,6 +977,8 @@ private:
 	RendererRD::MFXTemporalEffect *mfx_temporal_effect = nullptr;
 #endif
 	RendererRD::MotionVectorsStore *motion_vectors_store = nullptr;
+	// Made the first time a frame has strand hair.
+	RendererRD::StrandHairComposite *strand_hair_composite = nullptr;
 
 	/* Cluster builder */
 
@@ -1007,6 +1010,8 @@ private:
 	void _process_sscs(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection *p_projections, const Transform3D &p_transform, const LocalVector<int> &p_contact_shadows, const LocalVector<RID> &p_positional_contact_shadows, const RenderShadowData *p_render_shadows, float p_taa_frame_count);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
 	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices);
+	// The lights, shadow maps and fog the strand hair is shaded with.
+	void _setup_strand_hair_input(const RenderDataRD *p_render_data, RendererRD::StrandHairSource::Input &r_input);
 	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, bool p_sss_albedo);
 
 	/* Hardware ray tracing (native Vulkan ray queries), all in render_forward_clustered_raytracing.cpp. */

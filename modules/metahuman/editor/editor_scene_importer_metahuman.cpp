@@ -2486,7 +2486,15 @@ Node *EditorSceneFormatImporterMetaHuman::import_scene(const String &p_path, uin
 		if (ctx.option("metahuman/hair/strand_pass", false)) {
 			for (const GroomSource &source : grooms) {
 				if (source.kind == MetaHumanHair::GROOM_SCALP) {
-					MetaHumanStrandImport::add(ctx.skeleton, source.path, ctx.head_occluder, OCCLUDER_SCALE);
+					// The groom's simulator, if _add_grooms() made one: it joins the skeleton later.
+					const String simulator_name = source.path.get_file().get_basename().capitalize().replace(" ", "") + "Simulator";
+					NodePath simulator;
+					for (const Node *modifier : ctx.pending_modifiers) {
+						if (modifier->get_name() == StringName(simulator_name)) {
+							simulator = NodePath("../" + simulator_name);
+						}
+					}
+					MetaHumanStrandImport::add(ctx.skeleton, source.path, ctx.head_occluder, OCCLUDER_SCALE, simulator);
 				}
 			}
 		}

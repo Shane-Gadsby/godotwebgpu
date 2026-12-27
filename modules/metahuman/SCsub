@@ -52,7 +52,7 @@ module_obj = []
 if "RD_GLSL" in env["BUILDERS"]:
     # The strand hair pass (MetaHumanStrandEffect).
     strand_include = "shaders/metahuman_strand_inc.glsl"
-    for name in ["shaders/metahuman_strand_raster.glsl", "shaders/metahuman_strand_resolve.glsl"]:
+    for name in ["shaders/metahuman_strand_" + stage + ".glsl" for stage in ["raster", "resolve", "solid"]]:
         env.Depends(env_metahuman.RD_GLSL(name), strand_include)
 
 env_metahuman.add_source_files(module_obj, "*.cpp")

@@ -38,6 +38,7 @@
 #include "metahuman_strand_effect.h"
 #include "metahuman_strand_hair.h"
 
+#include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 
 #ifdef TOOLS_ENABLED
@@ -67,6 +68,8 @@ void initialize_metahuman_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(MetaHumanStrandData);
 		GDREGISTER_CLASS(MetaHumanStrandEffect);
 		GDREGISTER_CLASS(MetaHumanStrandHair);
+		// The strand hair pass in Forward+, for the characters imported with metahuman/hair/strand_pass.
+		GLOBAL_DEF_BASIC("rendering/hair/strand_pass", false);
 	}
 
 #ifdef TOOLS_ENABLED

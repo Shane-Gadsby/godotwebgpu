@@ -129,6 +129,7 @@ mkdir -p "$STRANDS"
 cp -r "$PROJECT"/. "$STRANDS/"
 rm -rf "$STRANDS/.godot/imported"
 cp "$HERE/strand_check.gd" "$STRANDS/"
+sed -i 's#^\[rendering\]$#[rendering]\n\nhair/strand_pass=true#' "$STRANDS/project.godot"
 sed -i '/^metahuman\/hair\/strand_pass=/d; s#^\[params\]$#[params]\n\nmetahuman/hair/strand_pass=true#' "$STRANDS/MH/head.dna.import"
 "$EDITOR" --headless --path "$STRANDS" --import >"$WORK/strands_import.log" 2>&1 || true
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a \
