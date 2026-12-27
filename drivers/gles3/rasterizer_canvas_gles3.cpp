@@ -4010,6 +4010,9 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 	global_defines += "#define TILED_TILES_BASE " + itos(CanvasLighting2D::TILED_TILES_BASE) + "u\n";
 	global_defines += "#define TILED_TILE_STRIDE " + itos(CanvasLighting2D::TILED_TILE_STRIDE) + "u\n";
 	global_defines += "#define TILED_MAX_LIGHTS_PER_TILE " + itos(CanvasLighting2D::TILED_MAX_LIGHTS_PER_TILE) + "u\n";
+	if (!GLES3::Config::get_singleton()->float_texture_supported) {
+		global_defines += "#define SDF_PACKED\n"; // See sdf_inc.glsl.
+	}
 
 	GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.initialize(global_defines, 1);
 	GLES3::MaterialStorage::get_singleton()->shaders.canvas_shader.canvas_programs = true;
