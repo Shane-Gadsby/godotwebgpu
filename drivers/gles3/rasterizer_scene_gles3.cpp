@@ -5346,8 +5346,9 @@ uint64_t RasterizerSceneGLES3::_get_sun_shadow_specialization(uint32_t p_shadow_
 void RasterizerSceneGLES3::_plan_base_pass_shadows(const GeometryInstanceGLES3 *inst, const GLES3::SceneShaderData *p_shader, int32_t p_light_passes, const RenderDataGLES3 *p_render_data, BasePassShadows &r_plan) const {
 	r_plan = BasePassShadows();
 	const GLES3::Config *config = GLES3::Config::get_singleton();
-	// A vertex lit material takes one light's vertex lighting per pass, and shadow to opacity one light's alpha.
-	if (p_shader->unshaded || p_shader->uses_vertex_lighting || config->force_vertex_shading || p_shader->uses_shadow_to_opacity || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+	// A vertex lit material takes one light's vertex lighting per pass. A shadow to opacity one wants all its lights here:
+	// its alpha is the least any of them leaves, which a later pass cannot take out of what this one has blended.
+	if (p_shader->unshaded || p_shader->uses_vertex_lighting || config->force_vertex_shading || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) {
 		return;
 	}
 

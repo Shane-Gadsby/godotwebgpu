@@ -3658,8 +3658,8 @@ void main() {
 #else // !RENDER_MATERIAL
 /* SHADOWED LIGHTS */
 // Every light of a pass is summed in linear light, before its one tone map and encode. With one light to a pass (vertex lit
-// and shadow to opacity materials, and lights past the base pass's texture units) it is computed aside, as its shadow
-// scales a vertex lit sum and its alpha is its own: the first pass adds it back below, a later one outputs it alone.
+// materials, and lights past the base pass's texture units) it is computed aside, as its shadow
+// scales a vertex lit sum: the first pass adds it back below, a later one outputs it alone, without its alpha.
 #ifdef USE_ADDITIVE_LIGHTING
 	vec3 unshadowed_diffuse = diffuse_light;
 	vec3 unshadowed_specular = specular_light;
@@ -3974,11 +3974,13 @@ void main() {
 	vec3 additive_specular = specular_light;
 	diffuse_light = unshadowed_diffuse;
 	specular_light = unshadowed_specular;
-	alpha = unshadowed_alpha;
 #ifdef BASE_PASS
-	// Added after the tone map and encode, a shadowed light came out brighter than it is.
+	// Added after the tone map and encode, a shadowed light came out brighter than it is. Its shadow to opacity alpha
+	// stays too, as this pass writes the surface's.
 	diffuse_light += additive_diffuse;
 	specular_light += additive_specular;
+#else
+	alpha = unshadowed_alpha;
 #endif // BASE_PASS
 #endif // USE_ADDITIVE_LIGHTING
 
