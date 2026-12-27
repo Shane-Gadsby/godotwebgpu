@@ -187,9 +187,13 @@ inline constexpr const char *SKIN_SSS_LINES =
 // The line of TEETH the importer drops, like SKIN_SSS_LINES, when subsurface scattering is off.
 inline constexpr const char *TEETH_SSS_LINE = "	SSS_STRENGTH = subsurface_radius;\n";
 
-// Eyeball: sclera everywhere, the iris texture scaled into the disc around the front of the UV. The
-// cornea and the tear film are the clear coat, which lights the smooth vertex normal, so there is one
-// clean highlight over a matte iris and white, as Unreal's Eye shading model draws.
+// Eyeball, after Unreal's MetaHuman eye (M_eye_eyeball_unified and the Eye shading model): the cornea is
+// the clear coat on the smooth vertex normal; the iris lies flat under it, looked up along the refracted view
+// ray, with a soft dark limbal ring. Direct light on the iris takes a normal dished about the eye's axis and a
+// caustic, the bright crescent opposite the light. Godot has no eye shading model, so light() does that, and
+// repeats the built-in clear coat, Burley and GGX terms of scene_forward_lights_inc.glsl for the rest of the
+// eyeball: keep them in step. COLOR.r is what the lids and socket leave open and COLOR.gb the eye's axis in
+// tangent space, both baked at import.
 inline constexpr const char *EYE = R"(shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
@@ -204,39 +208,124 @@ uniform float sclera_normal_strength : hint_range(0.0, 1.0) = 0.3;
 uniform float cornea_roughness : hint_range(0.0, 1.0) = 0.25;
 uniform vec2 iris_center = vec2(0.5, 0.5);
 uniform float iris_uv_radius = 0.15;
-uniform float limbus_width = 0.012;
-uniform float limbus_darkness : hint_range(0.0, 1.0) = 0.6;
-// How deep the iris sits under the cornea, in UV units.
-uniform float iris_depth = 0.02;
+// Half the width of the blend from iris to sclera, and of the dark ring inside the iris, in UV units.
+uniform float limbus_width = 0.018;
+uniform float limbus_darkness : hint_range(0.0, 1.0) = 0.42;
+// The cornea's edge over the white, bluish where it starts to clear.
+uniform vec3 limbus_tint : source_color = vec3(0.93, 0.95, 1.0);
+uniform float cornea_ior : hint_range(1.0, 2.0) = 1.41;
+// How far the iris lies under the top of the cornea, in meters, and the UV units in a meter of eyeball.
+uniform float iris_depth : hint_range(0.0, 0.005, 0.0001) = 0.0025;
+uniform float uv_per_meter = 27.5;
+// How much the iris normal leans to the pupil at the iris's edge.
+uniform float iris_dish : hint_range(0.0, 1.0) = 0.25;
+uniform float caustic_strength : hint_range(0.0, 2.0) = 1.0;
+uniform float caustic_concavity : hint_range(0.0, 1.0) = 0.15;
 // The openness (COLOR.r) from which reflections fade in, and at which they are whole.
 uniform float open_start : hint_range(0.0, 1.0) = 0.1;
 uniform float open_end : hint_range(0.0, 1.0) = 0.65;
 uniform float occluded_cornea : hint_range(0.0, 1.0) = 0.15;
 
+varying vec3 v_cornea_normal;
+varying vec3 v_iris_normal;
+varying vec3 v_caustic_normal;
+// How far the direct light is the iris's, and the openness.
+varying vec2 v_eye;
+
 void fragment() {
-	// The iris sits behind the cornea: offset its lookup against the view, in tangent space, for the
-	// parallax Unreal gets from refraction.
-	vec3 view_ts = vec3(dot(VIEW, TANGENT), dot(VIEW, BINORMAL), dot(VIEW, NORMAL));
-	vec2 parallax = view_ts.xy / max(view_ts.z, 0.25) * iris_depth;
+	// The eye's axis, out through the pupil: it turns with the eyeball as the tangent frame does.
+	vec2 axis_xy = COLOR.gb * 2.0 - 1.0;
+	vec3 axis = normalize(TANGENT * axis_xy.x + BINORMAL * axis_xy.y + NORMAL * sqrt(max(1.0 - dot(axis_xy, axis_xy), 0.0)));
+	// The view ray bends at the cornea (Snell) and runs on to the flat iris under it.
 	vec2 d0 = UV - iris_center;
-	float iris_area = 1.0 - smoothstep(iris_uv_radius * 0.9, iris_uv_radius * 1.2, length(d0));
-	vec2 d = d0 - parallax * iris_area;
-	float r = length(d);
+	float r0 = length(d0);
+	float dome = max(1.0 - r0 * r0 / (iris_uv_radius * iris_uv_radius), 0.0);
+	vec3 ray = refract(-VIEW, NORMAL, 1.0 / cornea_ior);
+	vec3 lateral = ray - axis * dot(ray, axis);
+	// BINORMAL points against UV.y on the eyeball.
+	vec2 refraction = vec2(dot(lateral, TANGENT), -dot(lateral, BINORMAL)) / max(-dot(ray, axis), 0.35);
+	vec2 d = d0 + refraction * (iris_depth * uv_per_meter * dome);
+	float r = length(d) / iris_uv_radius;
 	vec2 iris_uv = d / (2.0 * iris_uv_radius) + vec2(0.5);
-	float iris = 1.0 - smoothstep(iris_uv_radius - limbus_width, iris_uv_radius, r);
+
+	float softness = limbus_width / iris_uv_radius;
+	float iris = 1.0 - smoothstep(1.0 - softness, 1.0 + softness, r0 / iris_uv_radius);
+	float ring = smoothstep(0.66, 0.66 + 1.7 * softness, r);
+	float limbus = 1.0 - smoothstep(1.0, 1.0 + 3.0 * softness, r0 / iris_uv_radius);
 	vec3 sclera = texture(sclera_color_map, UV).rgb * mix(vec3(1.0), texture(veins_map, UV).rgb, veins_strength);
-	vec3 iris_color = texture(iris_color_map, iris_uv).rgb;
-	float limbus = smoothstep(iris_uv_radius - 2.0 * limbus_width, iris_uv_radius, r) * (1.0 - smoothstep(iris_uv_radius, iris_uv_radius + limbus_width, r));
-	ALBEDO = mix(sclera, iris_color, iris) * (1.0 - limbus * limbus_darkness);
+	sclera *= mix(vec3(1.0), limbus_tint, limbus);
+	vec3 iris_color = texture(iris_color_map, iris_uv).rgb * (1.0 - ring * limbus_darkness);
+	ALBEDO = mix(sclera, iris_color, iris);
 	vec3 sclera_normal = mix(vec3(0.5, 0.5, 1.0), texture(sclera_normal_map, UV).rgb, sclera_normal_strength);
-	NORMAL_MAP = mix(sclera_normal, texture(iris_normal_map, iris_uv).rgb, iris);
+	vec3 iris_normal = texture(iris_normal_map, iris_uv).rgb;
+	NORMAL_MAP = mix(sclera_normal, iris_normal, iris);
 	ROUGHNESS = mix(0.45, 0.6, iris);
-	// COLOR.r is what the lids and socket leave open, baked at import: reflections stop with it, or the
-	// cornea mirrors the whole sky.
+	// Reflections stop where the lids hide them, or the cornea mirrors the whole sky.
 	float open = smoothstep(open_start, open_end, COLOR.r);
 	SPECULAR = 0.3 * open;
 	CLEARCOAT = mix(occluded_cornea, 1.0, open);
 	CLEARCOAT_ROUGHNESS = cornea_roughness;
+
+	// Direct light takes the iris's side of the eye only well inside its edge: blended out to the white, the
+	// caustic lights the white's color and rings the iris.
+	float iris_lit = 1.0 - smoothstep(1.0 - 2.0 * softness, 1.0, r0 / iris_uv_radius);
+	v_eye = vec2(iris_lit, open);
+	v_cornea_normal = NORMAL;
+	// Direct light: the iris's own detail on its flat plane, leaning in to the pupil.
+	vec3 along_u = normalize(TANGENT - axis * dot(TANGENT, axis));
+	vec3 along_v = normalize(BINORMAL - axis * dot(BINORMAL, axis));
+	vec2 detail = iris_normal.xy * 2.0 - 1.0;
+	detail -= vec2(d.x, -d.y) / iris_uv_radius * iris_dish;
+	v_iris_normal = normalize(axis + along_u * detail.x + along_v * detail.y);
+	// Unreal's caustic normal: toward the back of the cornea, more so toward the limbus.
+	float distance_in = pow(clamp(r, 0.0, 1.0) * caustic_concavity, 0.35);
+	v_caustic_normal = normalize(mix(axis, -NORMAL, iris_lit * distance_in));
+}
+
+void light() {
+	float n_dot_l = max(dot(NORMAL, LIGHT), 0.0);
+	float n_dot_v = max(dot(NORMAL, VIEW), 1e-4);
+	float coat = mix(occluded_cornea, 1.0, v_eye.y);
+	float iris_n_l = max(dot(v_iris_normal, LIGHT), 0.0);
+	float power = mix(12.0, 1.0, iris_n_l);
+	float caustic = mix(1.0, 0.8 + 0.2 * (power + 1.0) * pow(max(dot(v_caustic_normal, LIGHT), 0.0), power), caustic_strength);
+	float coat_alpha = mix(0.001, 0.1, cornea_roughness);
+	if (LIGHT_IS_AREA) {
+		// The cornea mirrors the light as a disc of its solid angle: light() is not given its corners.
+		float coat_n_v = max(dot(v_cornea_normal, VIEW), 0.0);
+		float coat_fresnel = mix(0.04, 1.0, pow(1.0 - coat_n_v, 5.0)) * coat;
+		float radius = sqrt(LIGHT_AREA_DIFFUSE_MULTIPLIER.g / max(n_dot_l, 0.1));
+		float off = acos(clamp(dot(reflect(-VIEW, v_cornea_normal), LIGHT), -1.0, 1.0));
+		float edge = 2.0 * coat_alpha;
+		SPECULAR_LIGHT += (1.0 - smoothstep(radius - edge, radius + edge, off)) * coat_fresnel * LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT;
+		SPECULAR_LIGHT += LIGHT_AREA_SPECULAR_MULTIPLIER * LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT * (1.0 - coat_fresnel);
+		DIFFUSE_LIGHT += LIGHT_AREA_DIFFUSE_MULTIPLIER * LIGHT_COLOR * ATTENUATION * (1.0 - coat_fresnel) * mix(1.0, caustic, v_eye.x);
+	} else {
+		vec3 h = normalize(VIEW + LIGHT);
+		float l_dot_h = clamp(dot(LIGHT, h), 0.0, 1.0);
+		// The clear coat, on the smooth cornea.
+		float coat_n_h = clamp(dot(v_cornea_normal, h), 0.0, 1.0);
+		float coat_fresnel = mix(0.04, 1.0, pow(1.0 - l_dot_h, 5.0)) * coat;
+		float k = coat_alpha / (1.0 - coat_n_h * coat_n_h + coat_n_h * coat_n_h * coat_alpha * coat_alpha);
+		float coat_brdf = k * k / PI * min(0.25 / (l_dot_h * l_dot_h + 1e-4), 65504.0) * coat_fresnel;
+		SPECULAR_LIGHT += coat_brdf * max(dot(v_cornea_normal, LIGHT), 0.0) * LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT;
+		// Burley diffuse; on the iris from its own normal, with the caustic.
+		float fd90 = 2.0 * l_dot_h * l_dot_h * ROUGHNESS - 0.5;
+		float fd_v = 1.0 + fd90 * pow(1.0 - n_dot_v, 5.0);
+		float sclera = fd_v * (1.0 + fd90 * pow(1.0 - n_dot_l, 5.0)) * n_dot_l;
+		float iris = fd_v * (1.0 + fd90 * pow(1.0 - iris_n_l, 5.0)) * iris_n_l * caustic;
+		DIFFUSE_LIGHT += LIGHT_COLOR * (mix(sclera, iris, v_eye.x) / PI) * ATTENUATION * (1.0 - coat_fresnel);
+		// The matte surface's own highlight, which the clear coat all but takes away where the eye is open.
+		float dielectric = 0.16 * 0.09 * v_eye.y * v_eye.y;
+		float under_coat = clamp(dielectric * (dielectric * (0.941892 - 0.263008 * dielectric) + 0.346479) - 0.0285998, 0.0, 1.0);
+		float f0 = mix(dielectric, under_coat, coat);
+		float alpha = ROUGHNESS * ROUGHNESS;
+		float n_h = clamp(dot(NORMAL, h), 0.0, 1.0);
+		float kd = alpha / (1.0 - n_h * n_h + n_h * n_h * alpha * alpha);
+		float visibility = 0.5 / mix(2.0 * n_dot_l * n_dot_v, n_dot_l + n_dot_v, alpha);
+		float fresnel = f0 + (clamp(f0 * 49.5, 0.0, 1.0) - f0) * pow(1.0 - l_dot_h, 5.0);
+		SPECULAR_LIGHT += kd * kd / PI * visibility * fresnel * n_dot_l * LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT * (1.0 - coat_fresnel);
+	}
 }
 )";
 
