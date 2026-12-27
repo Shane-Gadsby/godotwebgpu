@@ -892,6 +892,10 @@ struct GroomSource {
 	GroomKind kind = GROOM_UNKNOWN;
 	Dictionary material; // The manifest's material, with hair_color.
 	Dictionary settings; // The component's groom settings (root_scale, tip_scale, ...).
+	// From the manifest's groom_groups[].physics: whether Unreal simulates this groom at all, and how
+	// far its strands keep from the body.
+	bool simulate = true;
+	float collision_radius = 0.0; // Meters.
 };
 
 GroomKind _groom_kind(const String &p_name, const String &p_material_type) {
@@ -924,6 +928,18 @@ Vector<GroomSource> _groom_sources(const Context &p_ctx) {
 		GroomSource source;
 		source.path = p_ctx.folder.path_join(String(component.get("path", "")));
 		source.settings = component.get("groom", Dictionary());
+		const Array groups = component.get("groom_groups", Array());
+		bool any_physics = false;
+		bool any_simulates = false;
+		for (int g = 0; g < groups.size(); g++) {
+			const Dictionary physics = Dictionary(groups[g]).get("physics", Dictionary());
+			if (physics.has("simulate")) {
+				any_physics = true;
+				any_simulates = any_simulates || bool(physics["simulate"]);
+			}
+			source.collision_radius = MAX(source.collision_radius, float(physics.get("collision_radius", 0.0)) * 0.01f);
+		}
+		source.simulate = !any_physics || any_simulates;
 		const Array materials = component.get("materials", Array());
 		if (!materials.is_empty()) {
 			const String id = Dictionary(materials[0]).get("name", "");
@@ -1051,19 +1067,108 @@ struct GroomDynamics {
 	PackedStringArray mesh_names;
 };
 
-// Collider spheres for the scalp groom: the skull, fitted to the head's vertices above the head joint,
-// then the neck, the upper spine and the shoulders.
-void _add_colliders(const Context &p_ctx, const Ref<MetaHumanHairSimulation> &p_simulation, const LocalVector<Vector3> &p_head_vertices) {
+// The bones that carry a collider, or end one: a body vertex counts for the nearest of these above
+// the bone it is weighted to most (which gathers the correctives and twist bones in).
+const char *const COLLIDER_BONES[] = { "head", "neck_01", "neck_02", "spine_03", "spine_04", "spine_05",
+	"clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r" };
+
+// The rest positions of the body's and the clothing's vertices (LOD 0), by collider bone.
+typedef HashMap<String, LocalVector<Vector3>> ColliderVertices;
+
+ColliderVertices _collider_vertices(const Context &p_ctx) {
+	ColliderVertices result;
+	const int bone_count = p_ctx.skeleton->get_bone_count();
+	LocalVector<int> group;
+	group.resize(bone_count);
+	for (int i = 0; i < bone_count; i++) {
+		group[i] = -1;
+		for (int b = i; b >= 0 && group[i] < 0; b = p_ctx.skeleton->get_bone_parent(b)) {
+			const String name = p_ctx.skeleton->get_bone_name(b);
+			for (const char *collider_bone : COLLIDER_BONES) {
+				if (name == collider_bone) {
+					group[i] = b;
+					break;
+				}
+			}
+		}
+	}
+	for (int i = 0; i < p_ctx.skeleton->get_child_count(); i++) {
+		ImporterMeshInstance3D *instance = Object::cast_to<ImporterMeshInstance3D>(p_ctx.skeleton->get_child(i));
+		// Coarser LODs begin farther away; grooms are not the body.
+		if (!instance || instance->get_mesh().is_null() || instance->get_visibility_range_begin() > 0.0f) {
+			continue;
+		}
+		const String instance_name = instance->get_name();
+		if (instance_name.ends_with("_strands") || instance_name.ends_with("_shell") || instance_name.ends_with("_shadow")) {
+			continue;
+		}
+		const Ref<ImporterMesh> mesh = instance->get_mesh();
+		for (int s = 0; s < mesh->get_surface_count(); s++) {
+			const Array arrays = mesh->get_surface_arrays(s);
+			const PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+			const PackedInt32Array bones = arrays[Mesh::ARRAY_BONES];
+			const PackedFloat32Array weights = arrays[Mesh::ARRAY_WEIGHTS];
+			if (vertices.is_empty() || bones.size() != weights.size()) {
+				continue;
+			}
+			const int per_vertex = bones.size() / vertices.size();
+			for (int v = 0; v < vertices.size(); v++) {
+				int bone = -1;
+				float best = 0.0;
+				for (int k = 0; k < per_vertex; k++) {
+					if (weights[v * per_vertex + k] > best) {
+						best = weights[v * per_vertex + k];
+						bone = bones[v * per_vertex + k];
+					}
+				}
+				// The importer's Skin binds bone i at index i.
+				if (bone >= 0 && bone < bone_count && group[bone] >= 0) {
+					result[p_ctx.skeleton->get_bone_name(group[bone])].push_back(vertices[v]);
+				}
+			}
+		}
+	}
+	return result;
+}
+
+// The radius of a capsule around the segment a-b, fitted to the vertices of the given bones that lie
+// beside it, or p_fallback when there are too few to tell.
+float _fit_radius(const ColliderVertices &p_vertices, std::initializer_list<String> p_bones, const Vector3 &p_a, const Vector3 &p_b, float p_fallback) {
+	const Vector3 axis = p_b - p_a;
+	const float length_squared = axis.length_squared();
+	LocalVector<float> distances;
+	for (const String &bone : p_bones) {
+		const LocalVector<Vector3> *vertices = p_vertices.getptr(bone);
+		if (!vertices) {
+			continue;
+		}
+		for (const Vector3 &v : *vertices) {
+			const float t = length_squared > 1e-8f ? (float)(v - p_a).dot(axis) / length_squared : 0.0f;
+			if (t >= 0.0f && t <= 1.0f) {
+				distances.push_back(v.distance_to(p_a + axis * t));
+			}
+		}
+	}
+	if (distances.size() < 16) {
+		return p_fallback;
+	}
+	distances.sort();
+	return CLAMP(distances[distances.size() * 3 / 4], p_fallback * 0.5f, p_fallback * 1.8f);
+}
+
+// Colliders for the scalp groom: a sphere for the skull, fitted to the head's vertices above the head
+// joint, then capsules for the neck, the upper back and each shoulder, as thick as the body and the
+// clothes there.
+void _add_colliders(const Context &p_ctx, const Ref<MetaHumanHairSimulation> &p_simulation, const LocalVector<Vector3> &p_head_vertices, const ColliderVertices &p_body_vertices) {
 	PackedInt32Array bones;
 	PackedVector3Array offsets;
+	PackedVector3Array tails;
 	PackedFloat32Array radii;
-	const auto add = [&](const String &p_bone, const Vector3 &p_center, float p_radius) {
-		const int bone = p_ctx.skeleton->find_bone(p_bone);
-		if (bone < 0) {
-			return;
-		}
-		bones.push_back(bone);
-		offsets.push_back(p_ctx.global_rests[bone].affine_inverse().xform(p_center));
+	const auto add = [&](int p_bone, const Vector3 &p_a, const Vector3 &p_b, float p_radius) {
+		const Transform3D inverse = p_ctx.global_rests[p_bone].affine_inverse();
+		bones.push_back(p_bone);
+		offsets.push_back(inverse.xform(p_a));
+		tails.push_back(inverse.xform(p_b));
 		radii.push_back(p_radius);
 	};
 	const int head = p_ctx.skeleton->find_bone("head");
@@ -1086,32 +1191,37 @@ void _add_colliders(const Context &p_ctx, const Ref<MetaHumanHairSimulation> &p_
 				}
 			}
 			// The mean distance overstates the radius where the skull is narrow; hair sits on it.
-			add("head", center, distance / count * 0.85);
+			add(head, center, center, distance / count * 0.85);
 		}
 	}
-	for (const char *neck : { "neck_01", "neck_02" }) {
-		const int bone = p_ctx.skeleton->find_bone(neck);
-		if (bone >= 0) {
-			add(neck, p_ctx.global_rests[bone].origin, 0.055);
-		}
+	const auto origin = [&](int p_bone) { return p_ctx.global_rests[p_bone].origin; };
+	const int neck = p_ctx.skeleton->find_bone("neck_01");
+	if (head < 0 || neck < 0) {
+		WARN_PRINT("MetaHuman: the skeleton has no 'head' or 'neck_01' bone, so the hair will pass through the head or the neck.");
 	}
-	const int spine = p_ctx.skeleton->find_bone("spine_05");
-	if (spine >= 0) {
-		add("spine_05", p_ctx.global_rests[spine].origin, 0.1);
+	if (neck >= 0 && head >= 0) {
+		add(neck, origin(neck), origin(head), _fit_radius(p_body_vertices, { "neck_01", "neck_02" }, origin(neck), origin(head), 0.055));
+	}
+	const int spine = p_ctx.skeleton->find_bone("spine_04");
+	if (spine >= 0 && neck >= 0) {
+		add(spine, origin(spine), origin(neck), _fit_radius(p_body_vertices, { "spine_04", "spine_05" }, origin(spine), origin(neck), 0.1));
 	}
 	for (const char *side : { "l", "r" }) {
-		const int clavicle = p_ctx.skeleton->find_bone(String("clavicle_") + side);
-		const int upperarm = p_ctx.skeleton->find_bone(String("upperarm_") + side);
+		const String clavicle_name = String("clavicle_") + side;
+		const String upperarm_name = String("upperarm_") + side;
+		const int clavicle = p_ctx.skeleton->find_bone(clavicle_name);
+		const int upperarm = p_ctx.skeleton->find_bone(upperarm_name);
 		if (clavicle >= 0 && upperarm >= 0) {
-			add(String("clavicle_") + side, p_ctx.global_rests[clavicle].origin.lerp(p_ctx.global_rests[upperarm].origin, 0.6), 0.065);
+			add(clavicle, origin(clavicle), origin(upperarm), _fit_radius(p_body_vertices, { clavicle_name, upperarm_name }, origin(clavicle), origin(upperarm), 0.065));
 		}
 	}
 	p_simulation->set_collider_bones(bones);
 	p_simulation->set_collider_offsets(offsets);
+	p_simulation->set_collider_tails(tails);
 	p_simulation->set_collider_radii(radii);
 }
 
-bool _build_dynamics(Context &p_ctx, const MetaHumanGroom &p_groom, GroomDynamics &r_dynamics) {
+bool _build_dynamics(Context &p_ctx, const MetaHumanGroom &p_groom, float p_collision_radius, const ColliderVertices &p_body_vertices, GroomDynamics &r_dynamics) {
 	const int point_count = p_ctx.option("metahuman/hair/guide_points", 16);
 	PackedVector3Array rest;
 	PackedInt32Array root_bones;
@@ -1149,7 +1259,12 @@ bool _build_dynamics(Context &p_ctx, const MetaHumanGroom &p_groom, GroomDynamic
 	r_dynamics.simulation->set_rest_points(rest);
 	r_dynamics.simulation->set_root_bones(root_bones);
 	r_dynamics.simulation->set_root_weights(root_weights);
-	_add_colliders(p_ctx, r_dynamics.simulation, p_ctx.head_vertices);
+	_add_colliders(p_ctx, r_dynamics.simulation, p_ctx.head_vertices, p_body_vertices);
+	// Unreal's radius is for its own solver and bodies (Ava's hair says 5 cm); here it is a margin around
+	// colliders fitted to the skin and the clothes, so more than a centimetre only holds hair off them.
+	r_dynamics.simulation->set_collision_margin(MIN(p_collision_radius, 0.01f));
+	// The rest sag, found here once rather than by every copy of the character at run time.
+	r_dynamics.simulation->bake_equilibrium(p_ctx.global_rests);
 	return true;
 }
 
@@ -1228,6 +1343,7 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 	ERR_FAIL_COND_MSG(p_ctx.head_surface.is_empty(), "MetaHuman: no head LOD 0 to bind the grooms to.");
 	const float strand_fraction = p_ctx.option("metahuman/hair/strand_fraction", 1.0f);
+	const ColliderVertices body_vertices = _collider_vertices(p_ctx);
 	for (const GroomSource &source : p_sources) {
 		Vector<GroomRepresentation> reps;
 		switch (source.kind) {
@@ -1294,12 +1410,16 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 			continue;
 		}
 		GroomDynamics dynamics;
-		const bool dynamic = source.kind == GROOM_SCALP && p_ctx.option("metahuman/hair/dynamic", true) && _build_dynamics(p_ctx, groom, dynamics);
+		const bool dynamic = source.kind == GROOM_SCALP && source.simulate && p_ctx.option("metahuman/hair/dynamic", true) &&
+				_build_dynamics(p_ctx, groom, source.collision_radius, body_vertices, dynamics);
 		for (const GroomRepresentation &rep : reps) {
 			_add_groom_instance(p_ctx, source, groom, rep, dynamic ? &dynamics : nullptr);
 		}
 		if (dynamic && !dynamics.mesh_names.is_empty()) {
 			MetaHumanHairSimulator *simulator = memnew(MetaHumanHairSimulator);
+			// Past the distance where strands give way to the shell (and its fade), the hair is too
+			// small for its sway to show.
+			simulator->set_simulation_distance((float(p_ctx.option("metahuman/hair/scalp_strand_distance", 3.0f)) + 0.5f) * float(p_ctx.option("metahuman/lods/distance_scale", 1.0f)));
 			simulator->set_name(source.path.get_file().get_basename().capitalize().replace(" ", "") + "Simulator");
 			simulator->set_simulation(dynamics.simulation);
 			TypedArray<NodePath> meshes;
@@ -1637,7 +1757,6 @@ Node *EditorSceneFormatImporterMetaHuman::import_scene(const String &p_path, uin
 			}
 		}
 		_add_dna_meshes(ctx, face_dna, "head", FACE_LOD_DISTANCES, (int)std::size(FACE_LOD_DISTANCES), ctx.option("metahuman/lods/face_lod_count", 8));
-		_add_grooms(ctx, grooms);
 	}
 
 #ifdef MODULE_FBX_ENABLED
@@ -1651,6 +1770,10 @@ Node *EditorSceneFormatImporterMetaHuman::import_scene(const String &p_path, uin
 		}
 	}
 #endif
+	// After the clothing, which the hair's colliders are fitted to as well as the body.
+	if (want_face) {
+		_add_grooms(ctx, grooms);
+	}
 
 	MetaHumanRig *rig = memnew(MetaHumanRig);
 	rig->set_name("MetaHumanRig");
