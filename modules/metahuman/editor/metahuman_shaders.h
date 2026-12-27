@@ -275,7 +275,10 @@ uniform sampler2D normal_map : hint_normal, filter_linear_mipmap;
 uniform sampler2D mouth_mask_map : hint_default_transparent, filter_linear_mipmap;
 // Teeth mask 002, red: depth into the mouth, 1 at the front teeth, 0 down the throat.
 uniform sampler2D mouth_depth_map : hint_default_white, filter_linear_mipmap;
-uniform float enamel_roughness : hint_range(0.0, 1.0) = 0.17;
+uniform float enamel_roughness : hint_range(0.0, 1.0) = 0.25;
+uniform float enamel_specular : hint_range(0.0, 1.0) = 0.35;
+// How much of the baked shade of the lips and cheeks (COLOR.r) is applied.
+uniform float lip_shade : hint_range(0.0, 1.0) = 1.0;
 uniform float gum_roughness : hint_range(0.0, 1.0) = 0.25;
 uniform float tongue_roughness : hint_range(0.0, 1.0) = 0.45;
 uniform float mouth_darkening : hint_range(0.0, 1.0) = 0.85;
@@ -287,11 +290,14 @@ void fragment() {
 	// The inside of the mouth gets little light; no shadow map resolves that at mouth scale.
 	float occlusion = mix(1.0 - mouth_darkening, 1.0, depth * depth);
 	vec4 mask = texture(mouth_mask_map, UV);
+	// The lips and cheeks shade the teeth towards the corners and under their edges (COLOR.r, baked).
+	float shade = mix(1.0, COLOR.r, lip_shade);
+	occlusion *= shade;
 	ALBEDO = texture(base_color_map, UV).rgb * occlusion;
 	NORMAL_MAP = texture(normal_map, UV).rgb;
 	SSS_STRENGTH = subsurface_radius;
 	ROUGHNESS = mix(mix(gum_roughness, enamel_roughness, mask.r), tongue_roughness + 0.1 * mask.b, mask.a);
-	SPECULAR = 0.5 * occlusion;
+	SPECULAR = enamel_specular * occlusion;
 	AO = occlusion;
 }
 )";

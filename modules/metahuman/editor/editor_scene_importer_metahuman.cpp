@@ -845,6 +845,31 @@ void _bake_openness(const Ref<TriangleMesh> &p_occluder, Array &r_arrays) {
 	r_arrays[Mesh::ARRAY_COLOR] = colors;
 }
 
+// The shade of the lips and cheeks on the teeth, gums and tongue, in COLOR.r: darker towards the mouth
+// corners, and away from where the teeth meet, under the lips. Teeth mask 002 has the depth into the
+// mouth; no shadow map resolves either at this size.
+void _bake_mouth_shade(Array &r_arrays) {
+	const PackedVector3Array vertices = r_arrays[Mesh::ARRAY_VERTEX];
+	if (vertices.is_empty()) {
+		return;
+	}
+	AABB bounds(vertices[0], Vector3());
+	for (const Vector3 &v : vertices) {
+		bounds.expand_to(v);
+	}
+	const Vector3 center = bounds.get_center();
+	PackedColorArray colors;
+	colors.resize(vertices.size());
+	Color *out = colors.ptrw();
+	for (int i = 0; i < vertices.size(); i++) {
+		const float under_lip = 1.0f - 0.45f * Math::smoothstep(0.004f, 0.012f, (float)Math::abs(vertices[i].y - center.y));
+		const float corner = 1.0f - 0.6f * Math::smoothstep(0.006f, 0.026f, (float)Math::abs(vertices[i].x - center.x));
+		const float shade = under_lip * corner;
+		out[i] = Color(shade, shade, shade);
+	}
+	r_arrays[Mesh::ARRAY_COLOR] = colors;
+}
+
 void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_role, const float *p_default_distances, int p_default_distance_count, int p_max_lods) {
 	const dna::BinaryStreamReader *r = p_dna.reader.get();
 	const HashMap<int, MeshInfo> infos = _mesh_infos(p_ctx, p_role);
@@ -897,6 +922,8 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 			}
 			if (info.material_type == "eye_ball" || info.material_type == "eye_edge") {
 				_bake_openness(p_ctx.head_occluder, arrays);
+			} else if (info.material_type == "teeth") {
+				_bake_mouth_shade(arrays);
 			}
 			const String material_id = info.material_id.is_empty() ? dna_name : info.material_id;
 			Ref<Material> material = _material(p_ctx, material_id, dna_name.trim_suffix("_mesh"));

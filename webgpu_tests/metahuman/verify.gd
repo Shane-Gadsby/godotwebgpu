@@ -284,6 +284,8 @@ func _initialize() -> void:
 	check(open_eye.size() == 2 and open_eye[0] < 0.02 and open_eye[1] > 0.5, "the eyeball knows what the lids leave open (%s)" % [open_eye])
 	var open_edge := vertex_openness(skel, "eyeEdge_lod0")
 	check(open_edge.size() == 2 and open_edge[1] > 0.3 and open_edge[0] < 0.3, "the tear line knows what the lids leave open (%s)" % [open_edge])
+	var mouth := vertex_openness(skel, "teeth_lod0")
+	check(mouth.size() == 2 and mouth[0] < 0.4 and mouth[1] > 0.95, "the teeth are shaded towards the corners and under the lips (%s)" % [mouth])
 
 	# Teeth, gums and tongue are told apart by the first mouth mask.
 	check(shader_param(skel, "teeth_lod0", "mouth_mask_map") != null, "the mouth has its mask of teeth and tongue")
