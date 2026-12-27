@@ -1216,13 +1216,14 @@ public:
 	void _scene_cull_threaded(uint32_t p_thread, CullData *cull_data);
 	void _scene_cull(CullData &cull_data, InstanceCullResult &cull_result, uint64_t p_from, uint64_t p_to);
 	static void _scene_particles_set_view_axis(RID p_particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
-	_FORCE_INLINE_ bool _visibility_parent_check(const CullData &p_cull_data, const InstanceData &p_instance_data);
+	_FORCE_INLINE_ bool _visibility_parent_check(const Scenario *p_scenario, const InstanceData &p_instance_data);
 
 	bool _render_reflection_probe_step(Instance *p_instance, int p_step);
 
 	LocalVector<RendererSceneRender::RaytracingInstance> raytracing_instances_scratch;
 	LocalVector<RID> raytracing_lights_scratch;
-	void _gather_raytracing_instances(Scenario *p_scenario);
+	bool _raytracing_hidden_by_visibility_range(Scenario *p_scenario, const Instance *p_instance, const Vector3 &p_camera_position, uint64_t p_viewport_mask);
+	void _gather_raytracing_instances(Scenario *p_scenario, const Vector3 &p_camera_position, uint64_t p_viewport_mask);
 	virtual bool is_pipeline_precompile_supported() const { return scene_render != nullptr && scene_render->is_pipeline_precompile_supported(); }
 	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) {
 		if (scene_render != nullptr) {

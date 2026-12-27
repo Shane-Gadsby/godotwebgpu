@@ -77,6 +77,8 @@ check('software: headless by default, bundled Chromium, swiftshader', () => {
 	const { options } = buildChromeLaunch({ mode: 'software' });
 	assert.equal(options.headless, true);
 	assert.ok(options.args.includes('--use-angle=swiftshader'));
+	// Or Chrome 161 loses the device on a lavapipe system (task 606).
+	assert.ok(options.args.includes('--use-vulkan=swiftshader'));
 	assert.equal(options.executablePath, undefined);
 	assert.equal(buildChromeLaunch({ mode: 'software', headless: false }).options.headless, false);
 });

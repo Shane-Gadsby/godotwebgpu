@@ -149,6 +149,7 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/hair/scalp_strand_coverage` | Solid, Hashed (needs TAA) | Solid | How strand coverage is drawn |
 | `metahuman/hair/dynamic` | bool | `true` | Adds a `MetaHumanHairSimulator` for the scalp hair, unless the export's manifest says Unreal does not simulate that groom |
 | `metahuman/hair/guide_points` | int 4-64 | `16` | Points per simulated guide |
+| `metahuman/hair/strand_pass` | bool | `false` | Also draws the scalp hair strand by strand at its true width in a running Forward+ game (below) |
 | `metahuman/hair/eyebrows` | None, Strands | Strands | Eyebrow groom |
 | `metahuman/hair/eyelashes` | DNA Cards, Strands | Strands | The groom, or the DNA's cards |
 | `metahuman/hair/fuzz` | None, Strands | None | Fine facial hair groom: lit as the skin under it, so it shows mostly against the light |
@@ -168,7 +169,7 @@ mesh by setting its `MeshInstance3D.skeleton` to the character's `Skeleton3D`. A
 reimport keeps its old `Skin`: copy it again.
 
 <!-- check:source -->
-`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/materials/wrinkle_masks` `metahuman/materials/region_pores` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/beard` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size` `metahuman/textures/high_quality_color`
+`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/materials/wrinkle_masks` `metahuman/materials/region_pores` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/strand_pass` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/beard` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size` `metahuman/textures/high_quality_color`
 `modules/metahuman/editor/metahuman_clothing_binds.cpp` `metahuman/bind_to_dna`
 
 ## The runtime classes
@@ -187,6 +188,24 @@ reimport keeps its old `Skin`: copy it again.
 `MetaHumanHairSimulation` `point_count` `rest_points` `root_bones` `root_weights` `collider_bones` `collider_offsets` `collider_radii` `get_guide_count`
 `SkeletonModifier3D`
 `EditorSceneFormatImporterMetaHuman`
+
+## The strand hair pass
+
+Off by default. With `metahuman/hair/strand_pass` on, the importer adds a `MetaHumanStrandHair` node per scalp groom under
+the skeleton, holding a `MetaHumanStrandData` resource (every strand and a density grid, `MetaHumanHairDensity`). In a
+running game under Forward+ with a perspective camera, the node draws the groom with a `MetaHumanStrandEffect` on the
+viewport's camera and leaves the ribbons casting shadows only. In the editor, under Mobile or Compatibility, in XR, or with
+the node hidden, the ribbons draw as before. Nothing has to be added to the scene or to a `Compositor`; compositor effects
+already on the camera or the `WorldEnvironment` keep running.
+
+Limits (phase 1): hair takes no shadows from the scene's shadow maps, writes no depth or motion vectors (depth of field,
+fog and TAA treat hair pixels as what is behind them), is drawn after transparent objects, gets no fog, follows the head
+bone but does not move with `MetaHumanHairSimulator`, and is lit by up to 4 directional lights and the 8 strongest omni and
+spot lights (no area lights). Ambient light under a sky other than a procedural one is a mid grey.
+
+Cost, one head on an RTX 4080 at 1080p (whole viewport, pass on against ribbons): at 1 m about 3.3 ms against 1.7; filling
+the screen about 7 ms against 3; twelve characters in one view about 3 ms against 11. Use it for a few near characters, not
+for close-up cutscenes on a tight frame budget.
 
 ## Costs
 

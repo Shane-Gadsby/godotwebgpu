@@ -630,8 +630,10 @@ node gpu_time.mjs --dir <export> --uncapped [--passes]
 # (no hosting or launching; written for the Web Audio AudioParam writes, --fn takes any names; usage in its header):
 node tests/web_audio_profiling.mjs --tab <url-or-title-substring> --fn setVolume,_syncPlaybackRate
 
-# The contact shadow project setting runs no pre-pass until a shadowed sun allows contact shadows (native Vulkan Forward+,
-# windowed under Xvfb, ~30 s, TASKS.md 4.126):
+# The contact shadow project setting runs no pre-pass until a shadowed light will draw them (native Vulkan Forward+,
+# windowed under Xvfb, ~30 s, TASKS.md 4.126), and omni, spot and area lights' contact shadows darken the floor beside a
+# box that casts no shadow map shadow, up to max_positional_lights of them, nearest first; blur leaves no dither and the
+# end of the ray no hard step, the edge softens away from the caster, and lamps show and save the settings (task 1084):
 webgpu_tests/contact_shadow_cost/run.sh
 
 # ShaderRD survives one variant failing to compile (a DEV_ENABLED hook fails it; TAA enables a group mid-run), native
@@ -1028,3 +1030,10 @@ modules/html_ui/tests/pixel/texture_filter_run.sh
 # doc_xml/run.sh (task 596): fails if godot --doctool would change any tracked class XML; run after any class XML or property change.
 # sss_world_radius/run.sh [editor] (task 1041): Forward+ subsurface scattering with a radius in meters blurs the same millimetres at 0.5, 1 and 2 m, round, and
 # leaves transmittance alone; MetaHuman skin depends on it. Real GPU, hidden display, under a minute.
+
+# Alpha hash under temporal antialiasing (task 1071): a half covering quad on native Forward+. No temporal method: two frames identical.
+# TAA: under half the grain of the raw hash, which needs a threshold that moves each frame. Any Vulkan device, the CPU one too (seconds).
+# Run after any change to the alpha hash in scene_forward_aa_inc.glsl:
+webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
+# webgpu_tests/raytracing/run.sh also checks (tasks 1147, 1146, 1095): ray traced shadows leave out what visibility ranges and parents
+# hide, work without a WorldEnvironment, and an animated alpha tested mesh keeps one alpha entry.

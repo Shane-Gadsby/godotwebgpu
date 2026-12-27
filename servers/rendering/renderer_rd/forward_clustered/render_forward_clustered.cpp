@@ -2000,7 +2000,7 @@ void RenderForwardClustered::_process_ssr(Ref<RenderSceneBuffersRD> p_render_buf
 	ss_effects->screen_space_reflection(p_render_buffers, rb_data->ss_effects_data.ssr, p_normal_slices, environment_get_ssr_max_steps(p_environment), environment_get_ssr_fade_in(p_environment), environment_get_ssr_fade_out(p_environment), environment_get_ssr_depth_tolerance(p_environment), p_projections, reprojections, p_eye_offsets, *copy_effects);
 }
 
-void RenderForwardClustered::_process_sscs(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection *p_projections, const Transform3D &p_transform, const LocalVector<int> &p_contact_shadows, const RenderShadowData *p_render_shadows, const float p_taa_frame_count) {
+void RenderForwardClustered::_process_sscs(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection *p_projections, const Transform3D &p_transform, const LocalVector<int> &p_contact_shadows, const LocalVector<RID> &p_positional_contact_shadows, const RenderShadowData *p_render_shadows, const float p_taa_frame_count) {
 	ERR_FAIL_NULL(ss_effects);
 	ERR_FAIL_COND(p_render_buffers.is_null());
 
@@ -2017,21 +2017,31 @@ void RenderForwardClustered::_process_sscs(Ref<RenderSceneBuffersRD> p_render_bu
 
 	Transform3D inverse_transform = p_transform.affine_inverse();
 
-	ss_effects->sscs_allocate_buffers(p_render_buffers, rb_data->ss_effects_data.sscs, p_contact_shadows.size());
+	// The positional lights' layers follow the directional lights' (LightStorage::update_light_buffers()).
+	const uint32_t light_count = p_contact_shadows.size() + p_positional_contact_shadows.size();
+	ss_effects->sscs_allocate_buffers(p_render_buffers, rb_data->ss_effects_data.sscs, light_count);
 
-	for (uint32_t i = 0; i < p_contact_shadows.size(); i++) {
-		RID light_instance = p_render_shadows[p_contact_shadows[i]].light;
+	for (uint32_t i = 0; i < light_count; i++) {
+		const bool directional = i < p_contact_shadows.size();
+		RID light_instance = directional ? p_render_shadows[p_contact_shadows[i]].light : p_positional_contact_shadows[i - p_contact_shadows.size()];
 		RID base = light_storage->light_instance_get_base_light(light_instance);
 		if (!light_storage->light_get_allow_contact_shadows(base)) {
 			continue;
 		}
 
 		Transform3D light_transform = light_storage->light_instance_get_base_transform(light_instance);
-		Vector3 light_direction = inverse_transform.basis.xform(light_transform.basis.xform(Vector3(0, 0, 1))).normalized();
+		Vector4 light;
+		if (directional) {
+			const Vector3 direction = inverse_transform.basis.xform(light_transform.basis.xform(Vector3(0, 0, 1))).normalized();
+			light = Vector4(direction.x, direction.y, direction.z, 0);
+		} else {
+			const Vector3 position = inverse_transform.xform(light_transform.origin);
+			light = Vector4(position.x, position.y, position.z, 1);
+		}
 
 		float blur = light_storage->light_get_param(base, RSE::LIGHT_PARAM_CONTACT_SHADOW_BLUR);
 
-		ss_effects->screen_space_contact_shadows(p_render_buffers, rb_data->ss_effects_data.sscs, settings, p_projections, light_direction, i, blur, p_taa_frame_count);
+		ss_effects->screen_space_contact_shadows(p_render_buffers, rb_data->ss_effects_data.sscs, settings, p_projections, light, i, blur, p_taa_frame_count);
 	}
 }
 
@@ -2060,6 +2070,49 @@ bool RenderForwardClustered::_contact_shadows_wanted(const RenderDataRD *p_rende
 		}
 	}
 	return false;
+}
+
+// The omni, spot and area lights that get a contact shadow this frame: the nearest to the camera of those that allow
+// one and have a shadow, at most rendering/lights_and_shadows/contact_shadow/max_positional_lights (0 by default).
+// Each costs a screen-sized compute pass and texture layer.
+void RenderForwardClustered::_select_positional_contact_shadows(RenderDataRD *p_render_data) const {
+	p_render_data->positional_contact_shadows.clear();
+
+	if (!GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/contact_shadow/enabled")) {
+		return;
+	}
+	const int max_lights = CLAMP(GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/contact_shadow/max_positional_lights"), 0, 16);
+	if (max_lights == 0 || p_render_data->lights == nullptr) {
+		return;
+	}
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	if (!light_storage->owns_shadow_atlas(p_render_data->shadow_atlas)) {
+		return;
+	}
+
+	struct Candidate {
+		real_t distance = 0.0;
+		RID light;
+		bool operator<(const Candidate &p_other) const { return distance < p_other.distance; }
+	};
+	LocalVector<Candidate> candidates;
+
+	for (uint32_t i = 0; i < p_render_data->lights->size(); i++) {
+		RID light_instance = (*p_render_data->lights)[i];
+		RID base = light_storage->light_instance_get_base_light(light_instance);
+		if (light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL || !light_storage->shadow_atlas_owns_light_instance(p_render_data->shadow_atlas, light_instance)) {
+			continue;
+		}
+		const real_t distance = p_render_data->scene_data->cam_transform.origin.distance_to(light_storage->light_instance_get_base_transform(light_instance).origin);
+		if (light_storage->light_has_positional_contact_shadows(base, distance)) {
+			candidates.push_back({ distance, light_instance });
+		}
+	}
+
+	candidates.sort();
+	for (uint32_t i = 0; i < MIN(candidates.size(), uint32_t(max_lights)); i++) {
+		p_render_data->positional_contact_shadows.push_back(candidates[i].light);
+	}
 }
 
 void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices) {
@@ -2236,7 +2289,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			RD::AsyncComputeScope async_scope;
 			_raytracing_process_shadows(p_render_data, p_render_data->contact_shadows);
 		} else if (p_use_sscs) {
-			_process_sscs(rb, p_render_data->scene_data->view_projection, p_render_data->scene_data->cam_transform, p_render_data->contact_shadows, p_render_data->render_shadows, p_render_data->scene_data->taa_frame_count);
+			_process_sscs(rb, p_render_data->scene_data->view_projection, p_render_data->scene_data->cam_transform, p_render_data->contact_shadows, p_render_data->positional_contact_shadows, p_render_data->render_shadows, p_render_data->scene_data->taa_frame_count);
 		}
 
 		if (p_use_ssr && _raytracing_reflections_active()) {
@@ -2792,7 +2845,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		// Only when a light will draw them: the setting alone used to force the depth pre-pass and its normal-roughness
 		// output on every frame (upstream #126206, 15-20% GPU time on desktop cards with no light allowing them).
-		scene_state.contact_shadows_used = _contact_shadows_wanted(p_render_data);
+		p_render_data->positional_contact_shadows.clear();
+		if (rb_data.is_valid() && ss_effects && !_raytracing_shadows_active() && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+			_select_positional_contact_shadows(p_render_data);
+		}
+		scene_state.contact_shadows_used = !p_render_data->positional_contact_shadows.is_empty() || _contact_shadows_wanted(p_render_data);
 		if (scene_state.contact_shadows_used) {
 			using_sscs = true;
 		}
@@ -2899,7 +2956,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					scene_state.used_normal_texture) {
 				depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
 			}
-		} else if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_NORMAL_BUFFER || scene_state.used_normal_texture) {
+		} else if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_NORMAL_BUFFER || scene_state.used_normal_texture || _raytracing_shadows_active()) {
+			// Ray traced shadows work without an Environment and trace from the normal buffer.
 			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
 		}
 
@@ -3216,6 +3274,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	// Known only now: _pre_opaque_render() fills the light buffers. The depth pre-pass above does no lighting.
 	base_specialization.light_extras = RendererRD::LightStorage::get_singleton()->get_positional_light_extras_used();
+	base_specialization.positional_contact_shadows = !p_render_data->positional_contact_shadows.is_empty();
 	if (current_cluster_builder) {
 		base_specialization.cluster_has_area_light = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_AREA_LIGHT) != 0;
 	}
