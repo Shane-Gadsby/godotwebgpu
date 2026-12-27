@@ -475,7 +475,7 @@ void fragment() {
 // the card's U and thinned toward its tip along V. They are blended, not alpha-cut: strands a pixel
 // or two wide alias badly without MSAA, and the cards are few and small.
 inline constexpr const char *EYELASHES = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_burley, specular_schlick_ggx, shadows_disabled;
+render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 uniform vec3 lash_color : source_color = vec3(0.012, 0.009, 0.008);
 uniform float strand_count = 140.0;
@@ -655,7 +655,7 @@ void light() {
 //   HAIR_SCALP    the hair model, opaque; with HAIR_HASHED hashed alpha (for TAA), else solid.
 inline constexpr const char *HAIR_STRANDS = R"(
 #ifndef HAIR_SCALP
-render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx, shadows_disabled;
+render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx;
 #else
 render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx;
 #endif
@@ -705,6 +705,8 @@ varying vec3 v_outward;
 #else
 uniform float roughness : hint_range(0.0, 1.0) = 0.4;
 uniform float specular : hint_range(0.0, 1.0) = 0.3;
+// 1 lights the strand by the mesh's normal (the skin's, on fuzz) instead of the ribbon's.
+uniform float surface_light : hint_range(0.0, 1.0) = 0.0;
 #endif
 
 // Hair simulation (MetaHumanHairSimulator): per guide point, how far it moved from where skinning
@@ -792,6 +794,9 @@ void fragment() {
 	ROUGHNESS = roughness;
 	SPECULAR = specular * 0.4 * v_depth_light;
 #else
+	if (surface_light > 0.0) {
+		NORMAL = normalize(mix(NORMAL, normalize((VIEW_MATRIX * (MODEL_MATRIX * vec4(v_outward, 0.0))).xyz), surface_light));
+	}
 	ALBEDO = base * root_light;
 	AO = root_light;
 	ROUGHNESS = max(roughness, 0.5);

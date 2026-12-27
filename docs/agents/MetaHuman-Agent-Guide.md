@@ -151,7 +151,7 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/hair/guide_points` | int 4-64 | `16` | Points per simulated guide |
 | `metahuman/hair/eyebrows` | None, Strands | Strands | Eyebrow groom |
 | `metahuman/hair/eyelashes` | DNA Cards, Strands | Strands | The groom, or the DNA's cards |
-| `metahuman/hair/fuzz` | None, Strands | None | Fine facial hair groom |
+| `metahuman/hair/fuzz` | None, Strands | None | Fine facial hair groom: lit as the skin under it, so it shows mostly against the light |
 | `metahuman/hair/beard` | None, Strands | Strands | Beards, moustaches and grooms of other names |
 | `metahuman/hair/strand_fraction` | float 0.05-1 | `1.0` | Fraction of eyebrow, eyelash and fuzz strands kept |
 | `metahuman/hair/shell_voxel_size_mm` | float 1-10 | `3.0` | Voxel size of the hair shell |
@@ -230,8 +230,9 @@ reimport keeps its old `Skin`: copy it again.
 - **Not done:** the lips get pores (no lip mask exported), so the pore detail also covers the lips; no ARKit or Live Link input mapping (you drive the controls); HDF5 Alembic files.
 - **Scalp strands are opaque.** Use MSAA or TAA; `scalp_strand_coverage` Hashed needs TAA. Do not draw them with alpha to
   coverage: the material goes to the alpha pass and comes out see-through.
-- **Groom lashes receive shadows** (`hair_strands_lash`), so a light behind the head does not reach them. Brows and fuzz do
-  not: they lie within a fraction of a millimetre of the skin.
+- **Brows, lashes and fuzz receive shadows** (they cast none), so they go dark with the skin they lie on. Fuzz also takes
+  its normals from that skin (`surface_light` 1), has its true coverage (`coverage_exponent` 1) and no highlight
+  (`specular` 0). Reimport to bring an older project up to date.
 - **Eyes** (`eye_ball` materials): the iris is refracted under the cornea (`cornea_ior` 1.41, `iris_depth` 2.5 mm), with a
   limbal ring (`limbus_darkness`, `limbus_width`, `limbus_tint`), a dished iris normal (`iris_dish`) and the cornea's caustic
   from each light (`caustic_strength`, 0 turns it off; it follows `cornea_ior`). The eye shader has its own `light()`: a replacement material gets

@@ -40,6 +40,7 @@ class MetaHumanSkinSurface {
 	LocalVector<Vector3> positions;
 	LocalVector<int> bones;
 	LocalVector<float> weights;
+	LocalVector<Vector3> normals;
 	HashMap<Vector3i, LocalVector<uint32_t>> cells;
 	float cell_size = 0.01;
 
@@ -51,6 +52,8 @@ public:
 	// Index of the vertex nearest p_point, or -1.
 	int nearest(const Vector3 &p_point) const;
 	void get_weights(int p_vertex, int *r_bones, float *r_weights) const;
+	// The way out of the skin at p_vertex, zero if the surface came without normals.
+	Vector3 get_normal(int p_vertex) const { return p_vertex >= 0 && p_vertex < (int)normals.size() ? normals[p_vertex] : Vector3(); }
 };
 
 namespace MetaHumanHair {
@@ -103,6 +106,9 @@ struct StrandSettings {
 	// The hair around the strands: their normals point out of it and their alpha is the light that reaches
 	// them. Without one the normals are arbitrary and the alpha 1.
 	const HairVolume *volume = nullptr;
+	// Points the normals out of the skin under each strand's root instead, for fuzz, which is lit as that
+	// skin: among strands that lie flat, the hair's own outside says nothing.
+	bool skin_normals = false;
 	// Writes CUSTOM0 = (guide a, guide b, weight of a, position along the curve) from the groom's guide
 	// interpolation, for MetaHumanHairSimulator's offsets.
 	bool with_guides = false;

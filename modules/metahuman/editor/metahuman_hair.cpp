@@ -43,11 +43,16 @@ void MetaHumanSkinSurface::set_from_arrays(const Array &p_arrays) {
 	const PackedVector3Array vertices = p_arrays[Mesh::ARRAY_VERTEX];
 	const PackedInt32Array arr_bones = p_arrays[Mesh::ARRAY_BONES];
 	const PackedFloat32Array arr_weights = p_arrays[Mesh::ARRAY_WEIGHTS];
+	const PackedVector3Array arr_normals = p_arrays[Mesh::ARRAY_NORMAL];
 	ERR_FAIL_COND(arr_bones.size() != vertices.size() * 8 || arr_weights.size() != vertices.size() * 8);
 	positions.resize(vertices.size());
 	bones.resize(arr_bones.size());
 	weights.resize(arr_weights.size());
 	cells.clear();
+	normals.resize(arr_normals.size() == vertices.size() ? vertices.size() : 0);
+	for (uint32_t i = 0; i < normals.size(); i++) {
+		normals[i] = arr_normals[i];
+	}
 	for (int i = 0; i < vertices.size(); i++) {
 		positions[i] = vertices[i];
 		cells[_cell(vertices[i])].push_back(i);
@@ -409,11 +414,15 @@ bool MetaHumanHair::build_strands(const MetaHumanGroom &p_groom, const MetaHuman
 		resample_strand(p_groom, c, p_settings.max_points, points, widths, point_colors);
 		outwards.resize(points.size());
 		lights.resize(points.size());
+		const int root = p_surface.nearest(points[0]);
 		for (uint32_t i = 0; i < points.size(); i++) {
 			outwards[i] = p_settings.volume ? p_settings.volume->outward(points[i]) : Vector3();
 			lights[i] = p_settings.volume ? p_settings.volume->light_at(points[i], outwards[i]) : 1.0f;
+			if (p_settings.skin_normals) {
+				outwards[i] = p_surface.get_normal(root);
+			}
 		}
-		p_surface.get_weights(p_surface.nearest(points[0]), root_bones, root_weights);
+		p_surface.get_weights(root, root_bones, root_weights);
 		const float seed = float((c * 2246822519u) % 1000u) / 999.0f;
 
 		float total = 0.0;

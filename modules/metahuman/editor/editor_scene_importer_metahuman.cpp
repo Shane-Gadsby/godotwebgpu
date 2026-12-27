@@ -326,11 +326,6 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 		}
 		code += String(MetaHumanShaders::HAIR_STRANDS).replace("//HAIR_BSDF", MetaHumanShaders::HAIR_BSDF);
 		code = "shader_type spatial;\n" + code;
-		if (p_kind == "hair_strands_lash") {
-			// Lashes receive shadows: a sun behind the head otherwise lights them through it, as white
-			// sparks along the lid. Brows and fuzz stay unshadowed, lying too close to the skin.
-			code = code.replace("specular_schlick_ggx, shadows_disabled;", "specular_schlick_ggx;");
-		}
 	} else if (p_kind == "hair_shell") {
 		code = "shader_type spatial;\n" + String(MetaHumanShaders::HAIR_SHELL).replace("//HAIR_BSDF", MetaHumanShaders::HAIR_BSDF);
 	}
@@ -1414,8 +1409,7 @@ Ref<Material> _hair_material(Context &p_ctx, const GroomSource &p_source, bool p
 	Ref<ShaderMaterial> material;
 	material.instantiate();
 	material->set_name(String(p_source.material.get("display_name", p_source.path.get_file().get_basename())) + (p_shell ? "_Shell" : "_Strands"));
-	material->set_shader(_shader(p_ctx, p_shell ? "hair_shell" : p_source.kind == MetaHumanHair::GROOM_EYELASHES ? "hair_strands_lash"
-																												 : "hair_strands"));
+	material->set_shader(_shader(p_ctx, p_shell ? "hair_shell" : "hair_strands"));
 	material->set_shader_parameter("roughness", CLAMP((float)hair_color.get("roughness", 0.4), 0.1f, 1.0f));
 	const bool use_groom_color = p_has_groom_color && hair_color.is_empty();
 	if (hair_color.is_empty() && !use_groom_color && !p_shell) {
@@ -1427,6 +1421,13 @@ Ref<Material> _hair_material(Context &p_ctx, const GroomSource &p_source, bool p
 		material->set_shader_parameter("max_width", p_max_width);
 		material->set_shader_parameter("root_scale", p_source.settings.get("root_scale", 1.0));
 		material->set_shader_parameter("tip_scale", p_source.settings.get("tip_scale", 0.5));
+		if (p_source.kind == MetaHumanHair::GROOM_FUZZ) {
+			// Unreal's peach fuzz is thin and takes the scene's lighting: it shows as a soft rim against
+			// the light. So its true coverage, no highlight of its own, and lit as the skin under it.
+			material->set_shader_parameter("coverage_exponent", 1.0);
+			material->set_shader_parameter("specular", 0.0);
+			material->set_shader_parameter("surface_light", 1.0);
+		}
 	}
 	return material;
 }
@@ -1704,6 +1705,7 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 		settings.max_points = p_rep.max_points;
 		settings.with_guides = p_dynamics != nullptr;
 		settings.volume = p_volume.is_empty() ? nullptr : &p_volume;
+		settings.skin_normals = p_source.kind == MetaHumanHair::GROOM_FUZZ;
 		built = MetaHumanHair::build_strands(p_groom, p_ctx.head_surface, settings, arrays, max_width);
 	}
 	if (!built) {

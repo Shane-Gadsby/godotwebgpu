@@ -13,8 +13,11 @@ Rules that cost time:
 - Match DNA meshes to materials by mesh name: the manifest's per-mesh list is wrong past LOD 2 (§3 trap 48).
 - DNA is Y-up centimetres; grooms are (x, z, y) centimetres.
 - Hair shaders branch on `IN_SHADOW_PASS` and `abs(PROJECTION_MATRIX[1][1])` (traps 50, 51).
-- Lash strands must receive shadows: unshadowed, a sun behind the head lights them as white sparks that look like the
-  eyes glowing. The tear line was suspected and is not the source (task 1069).
+- Strands must receive shadows: unshadowed, a sun behind the head lights lashes as white sparks that look like the
+  eyes glowing (the tear line was suspected and is not the source, task 1069), and fuzz sparkles all over a shaded
+  face (task 1065).
+- Fuzz takes the skin's normal, not the hair volume's outward one, which is as good as random on it (median 92 degrees
+  off the skin).
 - Rays against head geometry (`TriangleMesh`) are cast in millimetres: in metres the ray test takes small triangles for
   parallel and passes through them.
 - Strand shaders clamp `v_coverage` before `pow()`: lash tips have width 0 and interpolate to -1e-9 (NaN on NVIDIA,

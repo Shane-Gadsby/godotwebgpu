@@ -9,7 +9,8 @@
 # their coverage forced below zero and checks the scene color holds no NaN; cloth_check.gd reads the garments'
 # base color face on and toward the rim; normals_check.gd compares the head's normals in
 # three expressions with the posed triangles; eye_check.gd the eyeball's caustic, limbal ring and
-# refraction; hair_check.gd the scalp hair's lighting. --shots also renders shots/ (offscreen, lavapipe
+# refraction; hair_check.gd the scalp hair's lighting; strand_shadow_check.gd the shadows on brows, lashes and
+# fuzz. --shots also renders shots/ (offscreen, lavapipe
 # under Xvfb, so no window opens). --export exports bench.tscn for the web with the WebGPU template,
 # for perf_guard's gpu_time.mjs / api_profile.mjs. No export ships in the repo: MetaHumans are not
 # ours to redistribute.
@@ -50,6 +51,8 @@ if [[ ! -f "$PROJECT/MH/head.dna" ]]; then
     [[ -f "$SOURCE/head.dna" ]] || { echo "no head.dna in $SOURCE"; exit 1; }
     mkdir -p "$PROJECT/MH"
     cp -r "$SOURCE"/. "$PROJECT/MH/"
+    # A source copied out of a project brings that project's import options: the checks want the ones above.
+    find "$PROJECT/MH" -name '*.import' -delete
 fi
 
 # Unreal's wrinkle region masks (modules/metahuman/misc/export_wrinkle_masks.py), if this machine has them.
@@ -63,7 +66,7 @@ if [[ -n "${MH_WRINKLE_MASKS:-}" ]]; then
 fi
 
 cp "$HERE/verify.gd" "$HERE/shot.gd" "$HERE/bench.gd" "$HERE/nan_check.gd" "$HERE/nan_probe.gd" \
-    "$HERE/cloth_check.gd" "$HERE/normals_check.gd" "$HERE/eye_check.gd" "$HERE/hair_check.gd" "$PROJECT/"
+    "$HERE/cloth_check.gd" "$HERE/normals_check.gd" "$HERE/eye_check.gd" "$HERE/hair_check.gd" "$HERE/strand_shadow_check.gd" "$PROJECT/"
 sed -i 's#res://Ava/#res://MH/#g' "$PROJECT"/*.gd
 cat > "$PROJECT/project.godot" <<'PROJECT_GODOT'
 config_version=5
@@ -78,6 +81,11 @@ window/vsync/vsync_mode=0
 
 [rendering]
 renderer/rendering_method="forward_plus"
+
+[importer_defaults]
+scene={
+"metahuman/hair/fuzz": 1
+}
 PROJECT_GODOT
 cat > "$PROJECT/bench.tscn" <<'BENCH'
 [gd_scene load_steps=2 format=3]
@@ -134,6 +142,12 @@ echo "== hair"
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a \
     "$EDITOR" --path "$PROJECT" --rendering-driver vulkan -s hair_check.gd 2>&1 | grep -E "^(PASS|FAIL|DONE)" | tee "$WORK/hair.log"
 grep -q "DONE failures=0" "$WORK/hair.log"
+
+echo "== strand shadows"
+# Brows, lashes and fuzz behind a shadow caster, and how little fuzz changes the face (strand_shadow_check.gd).
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a \
+    "$EDITOR" --path "$PROJECT" --rendering-driver vulkan -s strand_shadow_check.gd 2>&1 | grep -E "^(PASS|FAIL|INFO|SKIP|DONE)" | tee "$WORK/strand_shadow.log"
+grep -q "DONE failures=0" "$WORK/strand_shadow.log"
 
 if [[ "$SHOTS" == 1 ]]; then
     echo "== shots"
