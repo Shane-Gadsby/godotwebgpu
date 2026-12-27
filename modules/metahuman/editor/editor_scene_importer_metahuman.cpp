@@ -2260,7 +2260,7 @@ Node *EditorSceneFormatImporterMetaHuman::import_scene(const String &p_path, uin
 		// Real strands for the scalp, over the ribbons made above (opt-in).
 		if (ctx.option("metahuman/hair/strand_pass", false)) {
 			for (const GroomSource &source : grooms) {
-				if (source.kind == GROOM_SCALP) {
+				if (source.kind == MetaHumanHair::GROOM_SCALP) {
 					MetaHumanStrandImport::add(ctx.skeleton, source.path, ctx.head_occluder, OCCLUDER_SCALE);
 				}
 			}
