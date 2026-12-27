@@ -280,6 +280,11 @@ func _initialize() -> void:
 
 	# Teeth, gums and tongue are told apart by the first mouth mask.
 	check(shader_param(skel, "teeth_lod0", "mouth_mask_map") != null, "the mouth has its mask of teeth and tongue")
+	var teeth := shader_material(skel, "teeth_lod0")
+	check(teeth != null and render_modes(teeth).has("sss_world_radius") and teeth.shader.code.contains("SSS_STRENGTH ="), "teeth and gums scatter, at a radius in metres")
+	if teeth:
+		var radius := uniform_value(teeth, "subsurface_radius")
+		check(radius > 0.001 and radius < 0.003, "the mouth's scatter radius is about 2 mm (%.4f m)" % radius)
 
 	print("DONE failures=", failures)
 	quit(failures)

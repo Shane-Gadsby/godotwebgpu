@@ -170,6 +170,9 @@ inline constexpr const char *SKIN_SSS_LINES =
 		"	SSS_TRANSMITTANCE_COLOR = vec4(transmittance_color, transmittance_amount * scatter);\n"
 		"	SSS_TRANSMITTANCE_DEPTH = transmittance_depth;\n";
 
+// The line of TEETH the importer drops, like SKIN_SSS_LINES, when subsurface scattering is off.
+inline constexpr const char *TEETH_SSS_LINE = "	SSS_STRENGTH = subsurface_radius;\n";
+
 // Eyeball: sclera everywhere, the iris texture scaled into the disc around the front of the UV. The
 // cornea and the tear film are the clear coat, which lights the smooth vertex normal, so there is one
 // clean highlight over a matte iris and white, as Unreal's Eye shading model draws.
@@ -256,7 +259,7 @@ void fragment() {
 // Teeth, gums and tongue, one mesh and one material. Teeth mask 001 tells them apart: red covers the
 // teeth, alpha the tongue, and blue is the tongue's papillae; the rest is gum and mouth lining.
 inline constexpr const char *TEETH = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx, sss_world_radius;
 
 uniform sampler2D base_color_map : source_color, filter_linear_mipmap_anisotropic;
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap;
@@ -267,6 +270,8 @@ uniform float enamel_roughness : hint_range(0.0, 1.0) = 0.17;
 uniform float gum_roughness : hint_range(0.0, 1.0) = 0.25;
 uniform float tongue_roughness : hint_range(0.0, 1.0) = 0.45;
 uniform float mouth_darkening : hint_range(0.0, 1.0) = 0.85;
+// The radius light scatters under the enamel and gums, in metres.
+uniform float subsurface_radius : hint_range(0.0, 0.01, 0.0001) = 0.002;
 
 void fragment() {
 	float depth = texture(mouth_depth_map, UV).r;
@@ -275,6 +280,7 @@ void fragment() {
 	vec4 mask = texture(mouth_mask_map, UV);
 	ALBEDO = texture(base_color_map, UV).rgb * occlusion;
 	NORMAL_MAP = texture(normal_map, UV).rgb;
+	SSS_STRENGTH = subsurface_radius;
 	ROUGHNESS = mix(mix(gum_roughness, enamel_roughness, mask.r), tongue_roughness + 0.1 * mask.b, mask.a);
 	SPECULAR = 0.5 * occlusion;
 	AO = occlusion;

@@ -291,6 +291,10 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 		code = MetaHumanShaders::WET;
 	} else if (p_kind == "teeth") {
 		code = MetaHumanShaders::TEETH;
+		if (!p_ctx.option("metahuman/materials/subsurface_scattering", true)) {
+			code = code.replace(MetaHumanShaders::TEETH_SSS_LINE, "");
+			file = p_kind + "_no_subsurface";
+		}
 	} else if (p_kind == "eyelashes") {
 		code = MetaHumanShaders::EYELASHES;
 	} else if (p_kind == "cloth") {
