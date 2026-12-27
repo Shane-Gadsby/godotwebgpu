@@ -53,6 +53,7 @@ layout(set = 0, binding = 0, std140) uniform CloudData {
 	vec4 ambient; // rgb: the flat ambient light (color times energy), a: 1 if that is used and not the atmosphere's sky.
 	vec4 aerial_hue; // rgb: Environment.atmosphere_aerial_color, a: how far the haze is mixed towards it.
 	vec4 trace2; // x: a march toward the sun at every n-th sample, y: the transmittance below which a ray stops.
+	vec4 overcast; // rgb: the overcast dome's zenith radiance, a: how far the clouds take its light (Environment.atmosphere_overcast).
 	mat4 view_inv_projection;
 	mat4 reproject; // A camera-relative world position to the previous frame's clip space.
 }
@@ -542,6 +543,7 @@ void main() {
 	float transmittance = 1.0;
 	float weight_sum = 0.0;
 	float distance_sum = 0.0;
+	float shade_sum = 0.0; // For the overcast: denser cloud is darker.
 
 	if (t_out > t_in && cd.look0.x > 0.001) {
 		float thickness_km = cd.shell.w;
@@ -608,6 +610,7 @@ void main() {
 			radiance += absorbed * sun_light;
 			ambient_radiance += absorbed * ambient;
 			weight_sum += absorbed;
+			shade_sum += absorbed * (1.2 - 0.6 * clamp(density, 0.0, 1.0));
 			distance_sum += absorbed * t;
 			transmittance *= step_transmittance;
 			if (transmittance < cd.trace2.y) {
@@ -635,6 +638,12 @@ void main() {
 		aerial.rgb = mix(aerial.rgb, cd.aerial_hue.rgb * dot(aerial.rgb, vec3(0.2126, 0.7152, 0.0722)), cd.aerial_hue.a);
 		aerial.a = mix(1.0, aerial.a, fade * cd.atm.w);
 		light = light * aerial.a + aerial.rgb * opacity;
+	}
+
+	// Overcast: the clouds take the grey dome's light, so they and the sky behind them are one deck.
+	if (cd.overcast.a > 0.0 && weight_sum > 1e-4) {
+		vec3 dome = cd.overcast.rgb * (1.0 + 2.0 * max(dir.y, 0.0)) / 3.0;
+		light = mix(light, dome * (shade_sum / weight_sum) * cd.tint.rgb * opacity, cd.overcast.a);
 	}
 
 	imageStore(dest_color, px, vec4(light, transmittance));

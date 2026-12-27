@@ -4291,6 +4291,11 @@
 		<member name="rendering/textures/streaming/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], enables texture streaming. This system dynamically loads and unloads texture mipmaps based on visibility, reducing VRAM usage. Useful for projects with many large textures.
 		</member>
+		<member name="rendering/textures/streaming/import_3d_textures_as_streamed" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the [code skip-lint]Texture2D[/code] importer writes a [StreamedTexture2D] for every texture it imports as [b]VRAM Compressed[/b] with mipmaps, which is what the editor makes of a texture it sees used in 3D. No [code].import[/code] file changes importer, and turning the setting off imports them as before. Textures are reimported when the project is next opened or imported with [code]--import[/code]. Streaming also needs [member rendering/textures/streaming/enabled].
+			A file is left as it is when it is an HDR or SVG image, has [member ResourceImporterTexture.streaming/never_stream] on, or uses an option the streamed importer does not have: a size or mipmap limit, premultiplied alpha, an inverted normal map Y, a channel remap, alpha test coverage, or an HDR or editor option.
+			Only 3D materials tell the streaming system which mipmaps they need. Turn [member ResourceImporterTexture.streaming/never_stream] on for a texture also used in 2D, by a [Decal], a light projector or a sky.
+		</member>
 		<member name="rendering/textures/streaming/inactivity_decay_rate_ms" type="int" setter="" getter="" default="5000">
 			The time (in milliseconds) per mipmap level of quality decay for textures that are no longer visible. When a streamed texture is not requested by the feedback system (e.g., it's off-screen or occluded), its resolution will gradually decrease by one mipmap level for each interval of this duration.
 			For example, with the default value of [code]5000[/code] ms, a texture that hasn't been visible for 10 seconds will have its quality reduced by 2 mipmap levels.

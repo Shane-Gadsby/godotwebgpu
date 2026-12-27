@@ -432,7 +432,9 @@ tests/editor_class_cache/run.sh
 # dropped count; natively on Forward+, Mobile and Compatibility under Xvfb (~1 min; MUTATE=1 proves each check can fail; RECORD=1 re-records), then
 # as a web export in real-GPU Chrome against the Forward+ references (~2 min). bench/ is the cost bench (run it on the media server, TASKS.md 2.93):
 webgpu_tests/lighting_2d/run_native.sh bin/godot.linuxbsd.editor.x86_64 && webgpu_tests/lighting_2d/run_web.sh
-# (run_native.sh also runs lighting_2d/particles, GPUParticles2D against the SDF, on every renderer; task 1036.)
+# (run_native.sh also renders the ambient occlusion runs on llvmpipe, which filters in 8 bits as a weak GPU may, with the SDF in a half float
+# (compatibility_software) and packed into RGBA8 (compatibility_packed, OpenGL ES without EXT_color_buffer_float), and runs lighting_2d/particles,
+# GPUParticles2D against the SDF, on every renderer; the full Compatibility pass refuses a software rasteriser; task 1036.)
 # (These also cover LightingEnvironment2D: SDF ambient occlusion against its formula, volumetric beams and their shadows, one
 # environment per viewport; MUTATE=1 has 15 kinds. Its cost benches for the media server are bench/run_media_env.sh and
 # bench/run_media_web.sh; TASKS.md 2.93 phase 6.)
@@ -547,6 +549,14 @@ xvfb-run -a -s "-screen 0 1280x720x24" node modules/html_ui/tests/slim_web/run.m
 # elements (over the view's limit) and checks the engine still answers, and opens a manual example through its "Open in the playground" link.
 # modules/html_ui/playground/export.sh makes the engine files from a WebGL 2 template (its header has the scons line):
 xvfb-run -a -s "-screen 0 1600x1000x24" node modules/html_ui/tests/playground/run.mjs --site <godotwebgpu-docs/_build/html>
+
+# Weather kept out of rooms (WeatherExclusion3D), the overcast sky (Environment.atmosphere_overcast) and
+# BaseMaterial3D.disable_wetness, as numbers read off native Vulkan renders under Xvfb (~1 min); [only] rooms, sky or material:
+webgpu_tests/weather_shelter/run.sh bin/godot.linuxbsd.editor.x86_64
+
+# rendering/textures/streaming/import_3d_textures_as_streamed, headless (~20 s): what each texture's .import points at with
+# the setting on and off, the opt-outs, and no reimport loop:
+webgpu_tests/texture_stream_setting/run.sh bin/godot.linuxbsd.editor.x86_64
 
 # Atmosphere phase 2 (webgpu_notes/TASKS.md 2.77): the sun's disc and its setting, shadowed shafts, a moon, stars, the atmosphere
 # without a Sky, absorption presets and the time of day helper, as checks on windowed Vulkan renders under Xvfb (~5 min);

@@ -118,6 +118,11 @@ Error ResourceImporterStreamedTexture::import(ResourceUID::ID p_source_id, const
 
 	err = ImageLoader::load_image(p_source_file, image);
 
+	// The Texture2D importer's option, for a file it hands over (rendering/textures/streaming/import_3d_textures_as_streamed).
+	if (err == OK && image.is_valid() && p_options.has("process/fix_alpha_border") && bool(p_options["process/fix_alpha_border"])) {
+		image->fix_alpha_edges();
+	}
+
 	// Roughness.
 	const int roughness = p_options["roughness/mode"];
 	const bool detect_roughness = roughness == 0;

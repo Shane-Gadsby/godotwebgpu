@@ -1351,6 +1351,10 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 		sky_scene_state.ubo.atmosphere_night[1] = atmosphere_data->milky_way_intensity;
 		sky_scene_state.ubo.atmosphere_night[2] = atmosphere_data->moon_disc_intensity;
 		sky_scene_state.ubo.atmosphere_night[3] = 0.0f;
+		for (int i = 0; i < 4; i++) {
+			sky_scene_state.ubo.atmosphere_overcast[i] = atmosphere_data->overcast[i];
+			sky_scene_state.ubo.atmosphere_overcast_ground[i] = i < 3 ? atmosphere_data->overcast_ground[i] : 0.0f;
+		}
 		for (int row = 0; row < 3; row++) {
 			for (int col = 0; col < 3; col++) {
 				sky_scene_state.ubo.atmosphere_star_rotation[row * 4 + col] = atmosphere_data->stars_basis[row][col];

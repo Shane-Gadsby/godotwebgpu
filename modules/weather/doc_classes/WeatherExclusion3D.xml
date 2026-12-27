@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="WeatherExclusion3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A box that rain and wetness stay out of.
+	</brief_description>
+	<description>
+		A [WeatherExclusion3D] is a box of [member size] around the node, turned and scaled with it. In it [Weather3D] draws no rain (a streak that would cross the box is not drawn, so none pokes through a wall), surfaces inside stay dry (on Forward+, where wet surfaces exist) and no drops land on a camera lens that is inside. Use one for each room, porch or tunnel.
+		Make the box reach the middle of the walls: the inner faces are then dry and the outer faces wet. A floor on the box's bottom face needs the box to reach a little below it.
+		[codeblock]
+		var room = WeatherExclusion3D.new()
+		room.size = Vector3(8.2, 3.4, 6.2)
+		room.position = Vector3(0, 1.6, 0)
+		add_child(room)
+		[/codeblock]
+		At most 32 boxes per world are used at a time; with more, the nearest to the camera.
+		[b]Note:[/b] The rain itself works with any renderer. The box has no gizmo in the editor.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="has_point" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="world_position" type="Vector3" />
+			<description>
+				Returns [code]true[/code] if [param world_position] is inside the box.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="edge_fade" type="float" setter="set_edge_fade" getter="get_edge_fade" default="0.0">
+			How far outside the box, in meters, the surfaces go from dry to fully wet. At [code]0[/code] the edge is sharp. The rain itself always stops at the box.
+		</member>
+		<member name="size" type="Vector3" setter="set_size" getter="get_size" default="Vector3(4, 3, 4)">
+			The box's size in meters before the node's scale, centered on the node.
+		</member>
+	</members>
+</class>
