@@ -357,6 +357,7 @@ Ref<Material> _material(Context &p_ctx, const String &p_id, const String &p_fall
 		_bind_texture(p_ctx, material, def, "iris_base_color", "iris_color_map", TEXTURE_COLOR);
 		_bind_texture(p_ctx, material, def, "sclera_normal", "sclera_normal_map", TEXTURE_NORMAL);
 		_bind_texture(p_ctx, material, def, "iris_normal", "iris_normal_map", TEXTURE_NORMAL);
+		_bind_texture(p_ctx, material, def, "veins", "veins_map", TEXTURE_COLOR);
 	} else if (type == "eye_shell" || type == "eye_edge") {
 		material->set_shader(_shader(p_ctx, "wet"));
 	} else if (type == "teeth") {

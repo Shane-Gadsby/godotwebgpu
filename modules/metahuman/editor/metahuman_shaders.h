@@ -80,7 +80,9 @@ void fragment() {
 // so the importer drops this line when subsurface scattering is off.
 inline constexpr const char *SKIN_SSS_LINE = "\tSSS_STRENGTH = texture(scatter_map, UV).r * subsurface_strength;\n";
 
-// Eyeball: sclera everywhere, the iris texture scaled into the disc around the front of the UV.
+// Eyeball: sclera everywhere, the iris texture scaled into the disc around the front of the UV. The
+// cornea and the tear film are the clear coat, which lights the smooth vertex normal, so there is one
+// clean highlight over a matte iris and white, as Unreal's Eye shading model draws.
 inline constexpr const char *EYE = R"(shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
@@ -88,6 +90,11 @@ uniform sampler2D sclera_color_map : source_color, filter_linear_mipmap_anisotro
 uniform sampler2D iris_color_map : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D sclera_normal_map : hint_normal, filter_linear_mipmap;
 uniform sampler2D iris_normal_map : hint_normal, filter_linear_mipmap, repeat_disable;
+uniform sampler2D veins_map : source_color, hint_default_white, filter_linear_mipmap;
+uniform float veins_strength : hint_range(0.0, 1.0) = 0.6;
+// Unreal flattens the sclera normal (FlattenNormal); at full strength the white reads as crumpled foil.
+uniform float sclera_normal_strength : hint_range(0.0, 1.0) = 0.3;
+uniform float cornea_roughness : hint_range(0.0, 1.0) = 0.25;
 uniform vec2 iris_center = vec2(0.5, 0.5);
 uniform float iris_uv_radius = 0.15;
 uniform float limbus_width = 0.012;
@@ -106,14 +113,16 @@ void fragment() {
 	float r = length(d);
 	vec2 iris_uv = d / (2.0 * iris_uv_radius) + vec2(0.5);
 	float iris = 1.0 - smoothstep(iris_uv_radius - limbus_width, iris_uv_radius, r);
-	vec3 sclera = texture(sclera_color_map, UV).rgb;
+	vec3 sclera = texture(sclera_color_map, UV).rgb * mix(vec3(1.0), texture(veins_map, UV).rgb, veins_strength);
 	vec3 iris_color = texture(iris_color_map, iris_uv).rgb;
 	float limbus = smoothstep(iris_uv_radius - 2.0 * limbus_width, iris_uv_radius, r) * (1.0 - smoothstep(iris_uv_radius, iris_uv_radius + limbus_width, r));
 	ALBEDO = mix(sclera, iris_color, iris) * (1.0 - limbus * limbus_darkness);
-	vec3 n = mix(texture(sclera_normal_map, UV).rgb, texture(iris_normal_map, iris_uv).rgb, iris);
-	NORMAL_MAP = n;
-	ROUGHNESS = mix(0.25, 0.4, iris);
-	SPECULAR = 0.5;
+	vec3 sclera_normal = mix(vec3(0.5, 0.5, 1.0), texture(sclera_normal_map, UV).rgb, sclera_normal_strength);
+	NORMAL_MAP = mix(sclera_normal, texture(iris_normal_map, iris_uv).rgb, iris);
+	ROUGHNESS = mix(0.45, 0.6, iris);
+	SPECULAR = 0.3;
+	CLEARCOAT = 1.0;
+	CLEARCOAT_ROUGHNESS = cornea_roughness;
 }
 )";
 

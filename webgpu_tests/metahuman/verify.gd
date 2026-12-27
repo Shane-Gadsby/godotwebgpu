@@ -149,6 +149,11 @@ func _initialize() -> void:
 		var format := map.get_image().get_format() if map else -1
 		check(format in [Image.FORMAT_BPTC_RGBA, Image.FORMAT_ASTC_4x4], "%s %s is BC7 or ASTC (format %d)" % [mesh_name, color_uniform, format])
 
+	# The eyes: a smooth cornea over a matte iris (clear coat), and the export's veins.
+	var eye := shader_material(skel, "eyeLeft_lod0")
+	check(eye != null and eye.shader.code.contains("CLEARCOAT = 1.0;"), "the eye has a cornea (clear coat)")
+	check(shader_param(skel, "eyeLeft_lod0", "veins_map") != null, "the eye has its veins map")
+
 	print("DONE failures=", failures)
 	quit(failures)
 
