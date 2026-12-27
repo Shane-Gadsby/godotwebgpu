@@ -387,6 +387,36 @@ AABB _compute_aabb_from_points(const Vector3 *p_data, int p_length) {
 	return AABB(min, max - min);
 }
 
+// Packs one vertex's weights into unorm16 so that the stored weights add up to what the given ones add up to.
+// Truncating each weight loses up to one step per bone, so normalised weights added up to less than one and
+// skinning pulled the vertex toward the mesh origin. Rounding each on its own could still miss by several steps.
+template <typename T>
+static void _quantize_bone_weights(const T *p_weights, uint32_t p_count, uint16_t *r_data) {
+	double fraction[RSE::ARRAY_WEIGHTS_SIZE * 2] = {};
+	double total = 0.0;
+	int64_t stored = 0;
+	for (uint32_t i = 0; i < p_count; i++) {
+		const double value = CLAMP(double(p_weights[i]) * 65535.0, 0.0, 65535.0);
+		const double whole = Math::floor(value);
+		r_data[i] = uint16_t(whole);
+		fraction[i] = value - whole;
+		total += value;
+		stored += int64_t(whole);
+	}
+
+	// The steps still missing go to the weights that lost the most.
+	for (int64_t missing = int64_t(Math::round(total)) - stored; missing > 0; missing--) {
+		uint32_t largest = 0;
+		for (uint32_t i = 1; i < p_count; i++) {
+			if (fraction[i] > fraction[largest]) {
+				largest = i;
+			}
+		}
+		r_data[largest]++;
+		fraction[largest] = -1.0;
+	}
+}
+
 Error RenderingServer::_surface_set_data(Array p_arrays, uint64_t p_format, uint32_t *p_offsets, uint32_t p_vertex_stride, uint32_t p_normal_stride, uint32_t p_attrib_stride, uint32_t p_skin_stride, Vector<uint8_t> &r_vertex_array, Vector<uint8_t> &r_attrib_array, Vector<uint8_t> &r_skin_array, int p_vertex_array_len, Vector<uint8_t> &r_index_array, int p_index_array_len, AABB &r_aabb, Vector<AABB> &r_bone_aabb, Vector4 &r_uv_scale) {
 	uint8_t *vw = r_vertex_array.ptrw();
 	uint8_t *aw = r_attrib_array.ptrw();
@@ -868,10 +898,7 @@ Error RenderingServer::_surface_set_data(Array p_arrays, uint64_t p_format, uint
 					{
 						uint16_t data[8];
 						for (int i = 0; i < p_vertex_array_len; i++) {
-							for (uint32_t j = 0; j < bone_count; j++) {
-								data[j] = CLAMP(src[i * bone_count + j] * 65535, 0, 65535);
-							}
-
+							_quantize_bone_weights(&src[i * bone_count], bone_count, data);
 							memcpy(&sw[p_offsets[ai] + i * p_skin_stride], data, 2 * bone_count);
 						}
 					}
@@ -882,10 +909,7 @@ Error RenderingServer::_surface_set_data(Array p_arrays, uint64_t p_format, uint
 					{
 						uint16_t data[8];
 						for (int i = 0; i < p_vertex_array_len; i++) {
-							for (uint32_t j = 0; j < bone_count; j++) {
-								data[j] = CLAMP(src[i * bone_count + j] * 65535, 0, 65535);
-							}
-
+							_quantize_bone_weights(&src[i * bone_count], bone_count, data);
 							memcpy(&sw[p_offsets[ai] + i * p_skin_stride], data, 2 * bone_count);
 						}
 					}
@@ -4413,6 +4437,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST("rendering/lights_and_shadows/use_physical_light_units", false);
 
 	GLOBAL_DEF("rendering/lights_and_shadows/contact_shadow/enabled", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/contact_shadow/max_positional_lights", PROPERTY_HINT_RANGE, "0,16,1"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/contact_shadow/shadow_length", PROPERTY_HINT_ENUM, "Short (Fast),Medium (Average),Long (Slow)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/contact_shadow/surface_thickness", PROPERTY_HINT_RANGE, "0.001,0.1,0.001"), 0.01);
 
