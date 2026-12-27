@@ -928,6 +928,12 @@ webgpu_tests/gl_buffers/run.sh <webgl template zip> <work dir> [editor]
 # --shots <dir> and --compare <dir> check the pictures against another template's:
 webgpu_tests/gl_skinning/run.sh <webgl template zip> <work dir> [editor]
 
+# Normals recomputed after skinning (ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS, task 1091): bent meshes (4 and 8 weights, a blend
+# shape, a UV-split seam, over 65536 vertices) rendered by Forward+ and Mobile match a static mesh with worked-out normals and
+# tangents, and without the flag they do not; lavapipe, hidden display (~1 min). Run after a change to the skinning passes
+# (skeleton*.glsl, skinned_normals.cpp, MeshStorage::update_mesh_instances):
+webgpu_tests/skinned_normals/run.sh [editor]
+
 # MultiMesh and particle draws on the Compatibility renderer (task 848): 1, 50 and 500 of each, still and changing, set up no
 # vertex attribute once drawn; scenes reached by freeing and reallocating instance buffers and meshes draw like fresh ones and
 # leave no more vertex arrays alive; real-GPU Chrome and native GL, hidden display (~2 min). Run after any change to instance
