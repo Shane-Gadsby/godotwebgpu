@@ -39,3 +39,6 @@ Rules that cost time:
   face control's RigLogic pose (`editor/metahuman_weight_fit.cpp`: 1.1 mm at worst). Every DNA mesh's weights are also
   quantized so the stored 16-bit integers sum to 65535: the server rounds down, the lost sum moved vertices up to 0.2 mm
   and tilted eyelid triangles.
+- The eye shader's `light()` repeats the built-in clear coat, Burley and GGX terms so the white lights as before: a change to
+  `light_compute()` in `scene_forward_lights_inc.glsl` may need copying, and `eye_check.gd` compares the two. On the eyeball
+  BINORMAL points against UV.y (the old parallax had its vertical offset backwards).

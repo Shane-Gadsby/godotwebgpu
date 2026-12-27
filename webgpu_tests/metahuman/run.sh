@@ -8,7 +8,8 @@
 # body rig's correctives following an elbow bend; then nan_check.gd renders the groom strands with
 # their coverage forced below zero and checks the scene color holds no NaN; cloth_check.gd reads the garments'
 # base color face on and toward the rim; normals_check.gd compares the head's normals in
-# three expressions with the posed triangles. --shots also renders shots/ (offscreen, lavapipe
+# three expressions with the posed triangles; eye_check.gd the eyeball's caustic, limbal ring and
+# refraction. --shots also renders shots/ (offscreen, lavapipe
 # under Xvfb, so no window opens). --export exports bench.tscn for the web with the WebGPU template,
 # for perf_guard's gpu_time.mjs / api_profile.mjs. No export ships in the repo: MetaHumans are not
 # ours to redistribute.
@@ -62,7 +63,7 @@ if [[ -n "${MH_WRINKLE_MASKS:-}" ]]; then
 fi
 
 cp "$HERE/verify.gd" "$HERE/shot.gd" "$HERE/bench.gd" "$HERE/nan_check.gd" "$HERE/nan_probe.gd" \
-    "$HERE/cloth_check.gd" "$HERE/normals_check.gd" "$PROJECT/"
+    "$HERE/cloth_check.gd" "$HERE/normals_check.gd" "$HERE/eye_check.gd" "$PROJECT/"
 sed -i 's#res://Ava/#res://MH/#g' "$PROJECT"/*.gd
 cat > "$PROJECT/project.godot" <<'PROJECT_GODOT'
 config_version=5
@@ -121,6 +122,12 @@ echo "== normals"
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a \
     "$EDITOR" --path "$PROJECT" --rendering-driver vulkan -s normals_check.gd 2>&1 | grep -E "^(PASS|FAIL|INFO|SKIP|DONE)" | tee "$WORK/normals.log"
 grep -q "DONE failures=0" "$WORK/normals.log"
+
+echo "== eye"
+# The eyeball's caustic, limbal ring, refraction and light() (eye_check.gd), offscreen like nan_check.gd.
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a \
+    "$EDITOR" --path "$PROJECT" --rendering-driver vulkan -s eye_check.gd 2>&1 | grep -E "^(PASS|FAIL|INFO|SKIP|DONE)" | tee "$WORK/eye.log"
+grep -q "DONE failures=0" "$WORK/eye.log"
 
 if [[ "$SHOTS" == 1 ]]; then
     echo "== shots"

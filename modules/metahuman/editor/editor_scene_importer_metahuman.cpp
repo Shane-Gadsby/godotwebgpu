@@ -1014,6 +1014,54 @@ void _bake_openness(const Ref<TriangleMesh> &p_occluder, Array &r_arrays) {
 	r_arrays[Mesh::ARRAY_COLOR] = colors;
 }
 
+// The eyeball's axis, out through the pupil, in each vertex's tangent space, in COLOR.gb: the eye shader bends
+// its view ray and dishes its iris about it, and it turns with the eyeball. It is the mean normal about the
+// middle of the UV, where the iris sits. Returns the UV units in a meter of eyeball there, or 0.
+float _bake_eye_axis(Array &r_arrays) {
+	const PackedVector3Array vertices = r_arrays[Mesh::ARRAY_VERTEX];
+	const PackedVector3Array normals = r_arrays[Mesh::ARRAY_NORMAL];
+	const PackedFloat32Array tangents = r_arrays[Mesh::ARRAY_TANGENT];
+	const PackedVector2Array uvs = r_arrays[Mesh::ARRAY_TEX_UV];
+	PackedColorArray colors = r_arrays[Mesh::ARRAY_COLOR];
+	if (vertices.is_empty() || normals.size() != vertices.size() || uvs.size() != vertices.size() || tangents.size() != vertices.size() * 4 || colors.size() != vertices.size()) {
+		return 0.0f;
+	}
+	const Vector2 middle(0.5, 0.5);
+	int apex = 0;
+	Vector3 axis;
+	for (int v = 0; v < vertices.size(); v++) {
+		if (uvs[v].distance_squared_to(middle) < uvs[apex].distance_squared_to(middle)) {
+			apex = v;
+		}
+		if (uvs[v].distance_to(middle) < 0.08) {
+			axis += normals[v].normalized();
+		}
+	}
+	if (axis.is_zero_approx()) {
+		axis = normals[apex];
+	}
+	axis.normalize();
+	double uv_total = 0.0;
+	double meter_total = 0.0;
+	Color *out = colors.ptrw();
+	for (int v = 0; v < vertices.size(); v++) {
+		const Vector3 normal = normals[v].normalized();
+		const Vector3 tangent(tangents[v * 4], tangents[v * 4 + 1], tangents[v * 4 + 2]);
+		const Vector3 binormal = normal.cross(tangent) * tangents[v * 4 + 3];
+		out[v].g = 0.5 + 0.5 * axis.dot(tangent);
+		out[v].b = 0.5 + 0.5 * axis.dot(binormal);
+		// Over the iris, not the pole itself, where the UV distance is noise.
+		const float uv_distance = uvs[v].distance_to(middle);
+		if (uv_distance > 0.05 && uv_distance < 0.15) {
+			const Vector3 from_apex = vertices[v] - vertices[apex];
+			uv_total += uvs[v].distance_to(uvs[apex]);
+			meter_total += (from_apex - axis * from_apex.dot(axis)).length();
+		}
+	}
+	r_arrays[Mesh::ARRAY_COLOR] = colors;
+	return meter_total > 0.0 ? float(uv_total / meter_total) : 0.0f;
+}
+
 // The skin's ambient occlusion and bent normal, as Unreal's head material takes from
 // T_MH_BentNormal_AO, but cast from this head's own shape. COLOR.r is the share of the sky a vertex sees past
 // the head (cosine-weighted), COLOR.gb the tangent space XY of the mean direction it sees it in, and COLOR.a is
@@ -1147,6 +1195,7 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 			if (info.hidden || (info.material_type == "eyelashes" && p_ctx.groom_eyelashes)) {
 				continue;
 			}
+			float eye_uv_per_meter = 0.0f;
 			Array arrays;
 			// The head's expressions are what losing influences spoils; its near LODs are what show it.
 			const Vector<Vector<Transform3D>> fit_poses = info.material_type == "head" && lod < 2 ? _face_poses(p_ctx, p_dna, lod) : Vector<Vector<Transform3D>>();
@@ -1173,6 +1222,9 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 				_bake_skin_occlusion(dna_name == "head_lod0_mesh" ? p_ctx.head_occluder : _occluder(arrays), eyes, arrays);
 			} else if (info.material_type == "eye_ball" || info.material_type == "eye_edge") {
 				_bake_openness(p_ctx.head_occluder, arrays);
+				if (info.material_type == "eye_ball") {
+					eye_uv_per_meter = _bake_eye_axis(arrays);
+				}
 			} else if (info.material_type == "teeth") {
 				_bake_mouth_shade(arrays);
 			}
@@ -1180,6 +1232,10 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 			Ref<Material> material = _material(p_ctx, material_id, dna_name.trim_suffix("_mesh"));
 			if (lod == 0 && (info.material_type == "head" || info.material_type == "body")) {
 				_fit_skin_detail(p_ctx, material, arrays, end);
+			}
+			const Ref<ShaderMaterial> eye_material = material;
+			if (lod == 0 && eye_uv_per_meter > 0.0f && eye_material.is_valid()) {
+				eye_material->set_shader_parameter("uv_per_meter", eye_uv_per_meter);
 			}
 			bool wrinkles = false;
 			if (lod == 0 && info.material_type == "head" && p_ctx.material_defs.has(material_id)) {
