@@ -994,6 +994,12 @@ RenderingDeviceDriverWebGPU::~RenderingDeviceDriverWebGPU() {
 		clear_zero_buffer = nullptr;
 		clear_zero_buffer_size = 0;
 	}
+	for (ClearPattern &pattern : clear_patterns) {
+		if (pattern.buffer) {
+			wgpuBufferRelease(pattern.buffer);
+		}
+		pattern = ClearPattern();
+	}
 	if (aliasing_stub_buffer) {
 		wgpuBufferRelease(aliasing_stub_buffer);
 		aliasing_stub_buffer = nullptr;
@@ -7757,6 +7763,45 @@ static void _encode_clear_texel(WGPUTextureFormat p_format, const Color &p_color
 	}
 }
 
+WGPUBuffer RenderingDeviceDriverWebGPU::_get_clear_pattern_buffer(const uint8_t *p_texel, uint32_t p_bpp, uint64_t p_size) {
+	for (const ClearPattern &pattern : clear_patterns) {
+		if (pattern.buffer && pattern.bpp == p_bpp && pattern.size >= p_size && memcmp(pattern.texel, p_texel, p_bpp) == 0) {
+			return pattern.buffer;
+		}
+	}
+
+	WGPUBufferDescriptor desc = {};
+	desc.size = p_size;
+	desc.usage = WGPUBufferUsage_CopySrc;
+	desc.mappedAtCreation = true;
+	WGPUBuffer buffer = wgpuDeviceCreateBuffer(device, &desc);
+	uint8_t *ptr = (uint8_t *)wgpuBufferGetMappedRange(buffer, 0, p_size);
+	if (!ptr) {
+		wgpuBufferRelease(buffer);
+		ERR_FAIL_V_MSG(nullptr, "Cannot clear texture: failed to map the clear pattern buffer.");
+	}
+	// The texel over the whole buffer, row padding included: texel sizes divide
+	// the 256-byte row alignment, so any texture width reads it in step. Each
+	// copy doubles what is filled.
+	memcpy(ptr, p_texel, p_bpp);
+	for (uint64_t filled = p_bpp; filled < p_size; filled *= 2) {
+		memcpy(ptr + filled, ptr, MIN(filled, p_size - filled));
+	}
+	wgpuBufferUnmap(buffer);
+
+	// The command encoder holds its own reference to a buffer it still copies from.
+	ClearPattern &slot = clear_patterns[clear_pattern_next];
+	clear_pattern_next = (clear_pattern_next + 1) % CLEAR_PATTERN_COUNT;
+	if (slot.buffer) {
+		wgpuBufferRelease(slot.buffer);
+	}
+	slot.buffer = buffer;
+	slot.size = p_size;
+	slot.bpp = p_bpp;
+	memcpy(slot.texel, p_texel, p_bpp);
+	return buffer;
+}
+
 void RenderingDeviceDriverWebGPU::command_clear_color_texture(CommandBufferID p_cmd_buffer, TextureID p_texture, TextureLayout p_texture_layout, const Color &p_color, const TextureSubresourceRange &p_subresources) {
 	WGCommandBuffer *cmd = (WGCommandBuffer *)(p_cmd_buffer.id);
 	WGTexture *tex = (WGTexture *)(p_texture.id);
@@ -7851,19 +7896,9 @@ void RenderingDeviceDriverWebGPU::command_clear_color_texture(CommandBufferID p_
 			src = clear_zero_buffer;
 			wgpuBufferAddRef(src);
 		} else {
-			WGPUBufferDescriptor desc = {};
-			desc.size = slice_size;
-			desc.usage = WGPUBufferUsage_CopySrc;
-			desc.mappedAtCreation = true;
-			src = wgpuDeviceCreateBuffer(device, &desc);
-			uint8_t *ptr = (uint8_t *)wgpuBufferGetMappedRange(src, 0, slice_size);
-			ERR_FAIL_NULL_MSG(ptr, "Cannot clear texture: failed to map the clear pattern buffer.");
-			for (uint32_t y = 0; y < h0; y++) {
-				for (uint32_t x = 0; x < w0; x++) {
-					memcpy(ptr + (uint64_t)y * row_pitch0 + x * bpp, texel, bpp);
-				}
-			}
-			wgpuBufferUnmap(src);
+			src = _get_clear_pattern_buffer(texel, bpp, slice_size);
+			ERR_FAIL_NULL(src);
+			wgpuBufferAddRef(src);
 		}
 
 		for (uint32_t mip = p_subresources.base_mipmap; mip < p_subresources.base_mipmap + p_subresources.mipmap_count; mip++) {
