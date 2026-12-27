@@ -989,6 +989,7 @@ void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p
 void RenderForwardClustered::_setup_weather_ubo() {
 	scene_state.ubo.weather_enabled = false;
 	scene_state.ubo.weather_mask_enabled = false;
+	scene_state.ubo.weather_volume_count = 0;
 	scene_state.weather_mask_rd = RID();
 	RS *rs = RS::get_singleton();
 	if (rs == nullptr || !RendererRD::Weather::scene_supported() || !rs->is_weather_supported() || !rs->weather_is_enabled()) {
@@ -1009,6 +1010,9 @@ void RenderForwardClustered::_setup_weather_ubo() {
 	const RSE::WeatherQuality quality = rs->weather_get_quality();
 	scene_state.ubo.weather_quality = uint32_t(quality);
 	scene_state.ubo.weather_dry_layers = rs->weather_get_dry_layers();
+	const int volume_count = CLAMP(rs->weather_get_dry_volume_count(), 0, RSE::WEATHER_DRY_VOLUME_MAX);
+	scene_state.ubo.weather_volume_count = uint32_t(volume_count);
+	memcpy(scene_state.ubo.weather_volumes, rs->weather_get_dry_volume_data(), sizeof(float) * 16 * volume_count);
 	scene_state.ubo.weather_debug = OS::get_singleton()->has_environment("GODOT_WEATHER_NO_FOOTPRINT_FADE") ? 1u : 0u;
 	if (quality == RSE::WEATHER_QUALITY_HIGH && rs->weather_get_puddle_mask().is_valid()) {
 		RID mask = RendererRD::TextureStorage::get_singleton()->texture_get_rd_texture(rs->weather_get_puddle_mask());

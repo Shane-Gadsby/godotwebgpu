@@ -3026,6 +3026,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("weather_get_puddle_mask"), &RenderingServer::weather_get_puddle_mask);
 	ClassDB::bind_method(D_METHOD("weather_get_puddle_mask_rect"), &RenderingServer::weather_get_puddle_mask_rect);
 	ClassDB::bind_method(D_METHOD("weather_set_dry_layers", "layers"), &RenderingServer::weather_set_dry_layers);
+	ClassDB::bind_method(D_METHOD("weather_set_dry_volumes", "volumes", "fades"), &RenderingServer::weather_set_dry_volumes, DEFVAL(PackedFloat32Array()));
 	ClassDB::bind_method(D_METHOD("weather_get_dry_layers"), &RenderingServer::weather_get_dry_layers);
 	ClassDB::bind_method(D_METHOD("streaming_is_supported"), &RenderingServer::streaming_is_supported);
 	ClassDB::bind_method(D_METHOD("streaming_set_quality", "quality"), &RenderingServer::streaming_set_quality);
@@ -4260,6 +4261,29 @@ uint32_t RenderingServer::weather_get_dry_layers() const {
 }
 
 void RenderingServer::terrain_set_quality(RSE::TerrainQuality p_quality) {
+void RenderingServer::weather_set_dry_volumes(const TypedArray<Transform3D> &p_volumes, const PackedFloat32Array &p_fades) {
+	ERR_FAIL_COND_MSG(p_volumes.size() > RSE::WEATHER_DRY_VOLUME_MAX, vformat("No more than %d dry volumes.", RSE::WEATHER_DRY_VOLUME_MAX));
+	for (int i = 0; i < p_volumes.size(); i++) {
+		const Transform3D t = p_volumes[i];
+		float *row = &weather_dry_volumes[i * 16];
+		Vector3 half_size;
+		for (int axis = 0; axis < 3; axis++) {
+			const Vector3 column = t.basis.get_column(axis);
+			const Vector3 n = column.normalized();
+			half_size[axis] = column.length();
+			row[axis * 4 + 0] = n.x;
+			row[axis * 4 + 1] = n.y;
+			row[axis * 4 + 2] = n.z;
+			row[axis * 4 + 3] = -n.dot(t.origin);
+		}
+		row[12] = half_size.x;
+		row[13] = half_size.y;
+		row[14] = half_size.z;
+		row[15] = i < p_fades.size() ? MAX(p_fades[i], 0.0f) : 0.0f;
+	}
+	weather_dry_volume_count = p_volumes.size();
+}
+
 	ERR_FAIL_INDEX(int(p_quality), int(RSE::TERRAIN_QUALITY_ULTRA) + 1);
 	terrain_quality = p_quality;
 }

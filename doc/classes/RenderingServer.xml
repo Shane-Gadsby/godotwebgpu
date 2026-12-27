@@ -6149,6 +6149,14 @@
 			</description>
 		</method>
 		<method name="weather_set_parameter">
+		<method name="weather_set_dry_volumes">
+			<return type="void" />
+			<param index="0" name="volumes" type="Transform3D[]" />
+			<param index="1" name="fades" type="PackedFloat32Array" default="PackedFloat32Array()" />
+			<description>
+				Surfaces inside any of the boxes in [param volumes] are not made wet (32 at most). Each transform takes the cube from [code]-1[/code] to [code]1[/code] to a box in the world; it must not shear. [param fades] gives each box's edge fade in meters, [code]0[/code] where the array is shorter. [Weather3D] sets this every frame from the [WeatherExclusion3D] nodes of its world, so call it only when you drive the weather yourself.
+			</description>
+		</method>
 			<return type="void" />
 			<param index="0" name="parameter" type="int" enum="RenderingServer.WeatherParameter" />
 			<param index="1" name="value" type="float" />

@@ -34,6 +34,7 @@
 #ifndef _3D_DISABLED
 #include "vehicle_spray_3d.h"
 #include "weather_3d.h"
+#include "weather_exclusion_3d.h"
 #endif // _3D_DISABLED
 
 #include "core/object/class_db.h"
@@ -44,6 +45,7 @@ void initialize_weather_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(WeatherPreset);
 #ifndef _3D_DISABLED
 		GDREGISTER_CLASS(Weather3D);
+		GDREGISTER_CLASS(WeatherExclusion3D);
 		GDREGISTER_CLASS(VehicleSpray3D);
 		// The weather as global shader parameters, so a game's own shaders (a vegetation sway, a wet decal) can read it:
 		// `global uniform vec3 weather_wind;`. A Weather3D writes them every frame. Dormant, they hold zeros.

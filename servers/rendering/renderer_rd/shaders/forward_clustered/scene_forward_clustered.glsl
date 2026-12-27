@@ -1250,6 +1250,23 @@ vec2 weather_ripples(vec2 p_xz, float p_rain, float p_time) {
 	return grad;
 }
 
+// How dry a point is from the boxes that keep the weather out: 1 inside one, 0 outside them all.
+float weather_dry_volume(vec3 p_world) {
+	float dry = 0.0;
+	for (uint i = 0u; i < implementation_data.weather_volume_count; i++) {
+		uint k = i * 4u;
+		vec4 ax = implementation_data.weather_volumes[k];
+		vec4 ay = implementation_data.weather_volumes[k + 1u];
+		vec4 az = implementation_data.weather_volumes[k + 2u];
+		vec4 half_size = implementation_data.weather_volumes[k + 3u];
+		vec3 local = vec3(dot(ax.xyz, p_world) + ax.w, dot(ay.xyz, p_world) + ay.w, dot(az.xyz, p_world) + az.w);
+		vec3 q = abs(local) - half_size.xyz;
+		float outside = max(q.x, max(q.y, q.z));
+		dry = max(dry, half_size.w > 0.0 ? 1.0 - smoothstep(0.0, half_size.w, outside) : step(outside, 0.0));
+	}
+	return dry;
+}
+
 void weather_apply(inout vec3 p_albedo, inout float p_roughness, inout float p_metallic, inout float p_specular, inout vec3 p_normal, vec3 p_geo_normal, vec3 p_vertex, mat4 p_inv_view, mat4 p_view) {
 	float wetness = implementation_data.weather_wetness;
 	float quality = float(implementation_data.weather_quality);
@@ -1993,6 +2010,9 @@ void fragment_shader(in SceneData scene_data) {
 		weather_apply(wet_albedo, wet_roughness, wet_metallic, wet_specular, wet_normal, geo_normal, vertex, inv_view_matrix, read_view_matrix);
 		float wet_weight = smoothstep(0.9, 1.0, alpha);
 		albedo = mix(albedo, wet_albedo, wet_weight);
+		if (implementation_data.weather_volume_count > 0u) {
+			wet_weight *= 1.0 - weather_dry_volume((inv_view_matrix * vec4(vertex, 1.0)).xyz);
+		}
 		roughness = mix(roughness, wet_roughness, wet_weight);
 		metallic = mix(metallic, wet_metallic, wet_weight);
 		specular = mix(specular, wet_specular, wet_weight);
