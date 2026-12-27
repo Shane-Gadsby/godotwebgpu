@@ -1796,7 +1796,7 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 		switch (source.kind) {
 			case GROOM_SCALP: {
 				const int mode = p_ctx.option("metahuman/hair/scalp", (int)SCALP_STRANDS);
-				const float switch_distance = p_ctx.option("metahuman/hair/scalp_strand_distance", 6.0f);
+				const float switch_distance = p_ctx.option("metahuman/hair/scalp_strand_distance", 3.0f);
 				if (mode == SCALP_STRANDS) {
 					// Fewer and wider strands with distance: the same mass of hair for fewer triangles.
 					const float fraction = p_ctx.option("metahuman/hair/scalp_strand_fraction", 0.4f);
@@ -2153,7 +2153,7 @@ void EditorSceneFormatImporterMetaHuman::get_import_options(const String &p_path
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp", PROPERTY_HINT_ENUM, "None,Shell,Strands"), SCALP_STRANDS));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/scalp_strand_fraction", PROPERTY_HINT_RANGE, "0.02,1,0.01"), 0.4));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp_strand_points", PROPERTY_HINT_RANGE, "4,64,1"), 10));
-	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/scalp_strand_distance", PROPERTY_HINT_RANGE, "0.5,20,0.1,suffix:m"), 6.0));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/scalp_strand_distance", PROPERTY_HINT_RANGE, "0.5,20,0.1,suffix:m"), 3.0));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp_strand_coverage", PROPERTY_HINT_ENUM, "Solid,Hashed (needs TAA)"), SCALP_COVERAGE_SOLID));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/hair/dynamic"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/guide_points", PROPERTY_HINT_RANGE, "4,64,1"), 16));

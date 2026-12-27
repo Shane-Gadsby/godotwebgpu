@@ -145,7 +145,7 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/hair/scalp` | None, Shell, Strands | Strands | Strands up close in three distance steps, cross-faded to a baked opaque shell; Shell is the shell alone |
 | `metahuman/hair/scalp_strand_fraction` | float 0.02-1 | `0.4` | Fraction of scalp strands kept up close (half of it from 1.5 m, a quarter from 3 m) |
 | `metahuman/hair/scalp_strand_points` | int 4-64 | `10` | Average points per scalp strand: curly strands get more, straight ones fewer |
-| `metahuman/hair/scalp_strand_distance` | float 0.5-20 m | `6.0` | Distance beyond which the shell replaces strands |
+| `metahuman/hair/scalp_strand_distance` | float 0.5-20 m | `3.0` | Distance beyond which the shell replaces strands. `6.0` looks better between 3 and 6 m but costs several times the GPU time of the shell there |
 | `metahuman/hair/scalp_strand_coverage` | Solid, Hashed (needs TAA) | Solid | How strand coverage is drawn |
 | `metahuman/hair/dynamic` | bool | `true` | Adds a `MetaHumanHairSimulator` for the scalp hair, unless the export's manifest says Unreal does not simulate that groom |
 | `metahuman/hair/guide_points` | int 4-64 | `16` | Points per simulated guide |
