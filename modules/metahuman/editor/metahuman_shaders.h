@@ -816,7 +816,7 @@ uniform float root_darkening : hint_range(0.0, 1.0) = 1.0;
 #ifdef HAIR_DENSITY_SHADOW
 // How far out of the hair the scene's shadow maps are looked up, so that the shell casting the hair's shadow
 // (which every strand lies inside) doesn't black the strands out: the grid does the hair's own shadow.
-uniform float shadow_receive_offset : hint_range(0.0, 0.1, 0.001) = 0.03;
+uniform float shadow_receive_offset : hint_range(0.0, 0.1, 0.001) = 0.01;
 #endif
 
 // How much deeper the hair's own shadow is than the baked depth gives.

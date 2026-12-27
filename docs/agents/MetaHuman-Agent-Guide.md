@@ -205,7 +205,7 @@ renderer and need no light or shadow settings.
 - **On the hair** (`density_shadow`): scalp strands and the shell march a 3 mm grid of the groom and the head towards each
   light (10 texture reads a light a pixel). `self_shadow_density` (1.0) on the hair's `ShaderMaterial` makes it deeper or
   lighter. The shadows-only shell still casts the hair's shadow on the skin and the room; strands look shadow maps up
-  `shadow_receive_offset` (0.03 m) outside themselves so it doesn't black them out.
+  `shadow_receive_offset` (0.01 m) outside themselves so it doesn't black them out.
 - **On the skin** (`skin_occlusion`): the same march from the skin along its bent normal, through a grid of every groom
   without the head. `hair_occlusion_density` and `hair_occlusion_light` are uniforms of the skin and eye shell materials.
   Fuzz takes it too, three times as dense, and fades out where hair hides the skin, or it would sparkle there.
