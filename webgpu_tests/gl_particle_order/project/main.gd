@@ -1,6 +1,6 @@
 # Particle draw order and camera alignment. The page's query (or the Q variable) picks:
 #   mode=count&order=depth|reverse|index&n=200&amount=64   n systems stepping every frame, for the WebGL call counts.
-#   mode=shot&case=depth|reverse|reverse2d|align|cams      still particles whose colour depends on the draw order. Pictures
+#   mode=shot&case=depth|reverse|reverse2d|align|cams|turning still particles whose colour depends on the draw order. Pictures
 #                                                          "a" (at rest), "snap" (the first frame after the camera jumped)
 #                                                          and "turn" (some frames later) go to window.__shots, or SHOTDIR.
 #   mode=frames&case=...                                   every frame of the camera going once round, for the look videos.
@@ -171,8 +171,8 @@ func _build_case() -> void:
 			node.preprocess = 35.0
 			node.speed_scale = 0.0
 			add_child(node)
-		"align", "cams":
-			var node := _still_particles(120, GPUParticles3D.DRAW_ORDER_VIEW_DEPTH if case_name == "cams" else GPUParticles3D.DRAW_ORDER_INDEX, false)
+		"align", "cams", "turning":
+			var node := _still_particles(120, GPUParticles3D.DRAW_ORDER_INDEX if case_name == "align" else GPUParticles3D.DRAW_ORDER_VIEW_DEPTH, false)
 			node.transform_align = GPUParticles3D.TRANSFORM_ALIGN_Z_BILLBOARD
 			add_child(node)
 			if case_name == "cams":
@@ -201,6 +201,19 @@ func _shoot() -> void:
 		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
 	_picture("a")
+	if case_name == "turning":
+		# Pictures taken while the camera turns every frame: what is drawn must follow this frame's camera.
+		for i in 12:
+			await get_tree().process_frame
+			_orbit(camera, (i + 1) * 9.0)
+			if i == 5 or i == 11:
+				await RenderingServer.frame_post_draw
+				_picture("turning%d" % i)
+		if OS.has_feature("web"):
+			JavaScriptBridge.eval("window.__ready = true")
+		else:
+			get_tree().quit()
+		return
 	await get_tree().process_frame
 	_orbit(camera, 115.0)
 	await RenderingServer.frame_post_draw
