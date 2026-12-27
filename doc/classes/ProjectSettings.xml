@@ -3612,6 +3612,10 @@
 			Something that reads the screen ends it for that viewport from then on, without changing the picture: a shader with [code]hint_screen_texture[/code], a [BackBufferCopy], a [CanvasGroup] or 2D global illumination.
 			[b]Note:[/b] Reading the viewport's own texture ([method Viewport.get_texture]) also ends it, but the first read or draw of that texture can be black, as the picture was never kept. To take a screenshot, [code]await RenderingServer.frame_post_draw[/code] first.
 		</member>
+		<member name="rendering/gl_compatibility/direct_to_screen.web" type="bool" setter="" getter="" default="true">
+			Override for [member rendering/gl_compatibility/direct_to_screen] in web exports, where WebGL 2 gains most from skipping the full-screen copy and the screen-sized texture. Enabled by default.
+			[b]Note:[/b] To read a viewport's own texture for the first time (a screenshot, for example), [code]await RenderingServer.frame_post_draw[/code] first, or the first read can be black.
+		</member>
 		<member name="rendering/gl_compatibility/driver" type="String" setter="" getter="" default="&quot;opengl3&quot;">
 			Sets the driver to be used by the renderer when using the Compatibility renderer. Editing this property has no effect in the default configuration, as first-party platforms each have platform-specific overrides. Use those overrides to configure the driver for each platform.
 			This can be overridden using the [code]--rendering-driver &lt;driver&gt;[/code] command line argument.

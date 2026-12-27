@@ -2536,6 +2536,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		GLOBAL_DEF_RST("rendering/gl_compatibility/skip_unchanged_frames", false);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/skip_unchanged_frames.web", true);
 		GLOBAL_DEF("rendering/gl_compatibility/direct_to_screen", false);
+		GLOBAL_DEF("rendering/gl_compatibility/direct_to_screen.web", true);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/wait_for_shaders", false);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/linear_blending", false);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/nvidia_disable_threaded_optimization", true);
