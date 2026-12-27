@@ -1727,6 +1727,9 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 	}
 
 	Ref<ShaderMaterial> material = _hair_material(p_ctx, p_source, p_rep.shell, max_width, MetaHumanHair::groom_color_is_color(p_groom));
+	if (p_rep.shadows_only) {
+		material->set_shader_parameter("shadow_offset", MetaHumanShaders::HAIR_SHADOW_OFFSET);
+	}
 	if (!p_rep.shell) {
 		material->set_shader_parameter("width_scale", p_rep.width_scale);
 		if (p_rep.opaque) {
