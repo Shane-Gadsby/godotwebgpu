@@ -22,7 +22,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 EDITOR="${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}"
 TEMPLATE="${TEMPLATE_ZIP:-$ROOT/bin/godot.web.template_release.wasm32.nothreads.zip}"
-PB="${PB:-/media/media-server-storage/servers/project-boards/bin/pb}"
+PB="${PB:-pb}"
 SKIP_WEB=0
 OUT=""
 while [[ $# -gt 0 ]]; do
@@ -81,7 +81,7 @@ echo "the mutated check fails, as it must"
 [[ "$SKIP_WEB" == 1 ]] && exit 0
 
 HARNESS="$WORK/chrome/chrome-harness.mjs"
-[[ -f "$HARNESS" ]] || "$PB" proc browser-gpu --files "$WORK/chrome" > /dev/null || { echo "FAIL -- cannot fetch the browser harness with pb"; exit 1; }
+[[ -f "$HARNESS" ]] || env -u XDG_CONFIG_HOME "$PB" proc browser-gpu --files "$WORK/chrome" > /dev/null || { echo "FAIL -- cannot fetch the browser harness with pb"; exit 1; }
 for name in never always; do
 	# The verbose engine log is what names a cache miss.
 	sed -i 's/"args":\[\]/"args":["--verbose"]/' "$WORK/web_$name/index.html"
