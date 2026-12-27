@@ -937,6 +937,12 @@ webgpu_tests/gl_particle_order/run.sh <webgl template zip> <work dir> [editor]
 # Run after any change to particles_storage.cpp's process side, particles.glsl or particles_pyramid.glsl:
 webgpu_tests/gl_particle_features/run.sh <webgl template zip> <work dir> [editor]
 
+# GPUParticles trails on the Compatibility renderer (task 909): ribbon and tube trails, billboard, local coordinates, the draw
+# orders, a custom trail shader, emit_particle() and 2D trails draw as native Forward+ does, natively and in real-GPU Chrome
+# (ANGLE on Vulkan, then on OpenGL), with the GL calls a frame of a plain and two trail systems printed; hidden display (~3 min).
+# NATIVE_ONLY=1 needs no template. Run after any change to particle trails, particles.glsl, particles_copy.glsl or canvas.glsl's instancing:
+webgpu_tests/gl_particle_trails/run.sh <webgl template zip> <work dir> [editor]
+
 # Blend shapes on the Compatibility renderer (task 875): poses against the same ones computed on the CPU, mesh readback,
 # and the skinning pass's passes, GL calls and bytes with 1, 8 and 32 shapes, weights changing and still (~1 min):
 webgpu_tests/gl_blend_shapes/run.sh <webgl template zip> <work dir> [editor]

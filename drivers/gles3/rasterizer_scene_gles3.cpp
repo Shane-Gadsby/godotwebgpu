@@ -6572,6 +6572,26 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::UV_OFFSET, p_params->uv_offset, shader->version, instance_variant, spec_constants);
 			}
 
+			// Particle trails: the vertex shader blends the particle's segments, which are in a texture.
+			bool set_bone_attributes = false;
+			if (unlikely(program_shader->uses_particle_trails)) {
+				GLuint trail_texture = 0;
+				uint32_t trail_amount = 0;
+				uint32_t trail_per_row = 0;
+				if (inst->flags_cache & INSTANCE_DATA_FLAG_PARTICLES && particles_storage->particles_get_trail_data(inst->data->base, trail_texture, trail_amount, trail_per_row)) {
+					glActiveTexture(GL_TEXTURE0 + config->renderer_texture_unit_end - 14);
+					glBindTexture(GL_TEXTURE_2D, trail_texture);
+					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::PARTICLE_TRAIL_PER_ROW, trail_per_row, program_shader->version, instance_variant, spec_constants);
+				}
+				// Set every time: the same program may draw something without trails next.
+				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::PARTICLE_TRAIL_AMOUNT, trail_amount, program_shader->version, instance_variant, spec_constants);
+				// A mesh without bones leaves these inputs to the current value, whose type must be the shader's.
+				set_bone_attributes = !(reinterpret_cast<const GLES3::Mesh::Surface *>(surf->surface)->format & RSE::ARRAY_FORMAT_BONES);
+				if (set_bone_attributes) {
+					glVertexAttribI4ui(RSE::ARRAY_BONES, 0, 0, 0, 0);
+				}
+			}
+
 			// Can be index count or vertex count
 			uint32_t count = 0;
 			if (surf->lod_index > 0) {
@@ -6640,6 +6660,9 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 				}
 			}
 
+			if (unlikely(set_bone_attributes)) {
+				glVertexAttrib4f(RSE::ARRAY_BONES, 0.0f, 0.0f, 0.0f, 1.0f); // Back to what other shaders expect.
+			}
 			if (run) {
 				glDisableVertexAttribArray(12);
 				glDisableVertexAttribArray(13);
