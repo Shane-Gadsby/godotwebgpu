@@ -110,10 +110,10 @@ void MetaHumanDNA::_load() const {
 	rl4::Configuration config;
 	config.rotationType = rl4::RotationType::Quaternions;
 	config.floatingPointType = rl4::FloatingPointType::Float;
-	// No MetaHuman so far uses blend shapes for the face, and the animated maps need region masks
-	// that exports do not carry (webgpu_notes/TASKS.md §2.33).
+	// No MetaHuman so far uses blend shapes for the face.
 	config.loadBlendShapes = false;
-	config.loadAnimatedMaps = false;
+	// The wrinkle and blood flow weights the skin shader reads.
+	config.loadAnimatedMaps = true;
 	rl4::RigLogic *rl = rl4::RigLogic::create(r, config);
 	if (!rl || !rl4::Status::isOk()) {
 		ERR_PRINT(vformat("MetaHuman: RigLogic rejected the DNA in %s: %s", get_path(), rl4::Status::get().message));

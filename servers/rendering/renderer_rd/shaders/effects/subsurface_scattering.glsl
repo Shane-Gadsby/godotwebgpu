@@ -98,7 +98,9 @@ layout(push_constant, std430) uniform Params {
 	float scale;
 
 	float depth_scale;
-	uint pad[3];
+	// Height of the projection over its width (P11 / P00): what makes the kernel round on screen.
+	float aspect;
+	uint pad[2];
 }
 params;
 
@@ -106,14 +108,32 @@ layout(set = 0, binding = 0) uniform sampler2D source_image;
 layout(rgba16f, set = 1, binding = 0) uniform restrict writeonly image2D dest_image;
 layout(set = 2, binding = 0) uniform sampler2D source_depth;
 
-void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, bool p_skin) {
+// A material with render_mode sss_world_radius stores its radius in micrometres, so any alpha above this is one.
+// Strengths of other materials stay within it.
+#define WORLD_RADIUS_THRESHOLD 2.0
+
+float linear_depth(vec2 p_uv) {
+	float depth = texture(source_depth, p_uv).r * 2.0 - 1.0;
+	if (params.orthogonal) {
+		return -(depth * (params.camera_z_far - params.camera_z_near) - (params.camera_z_far + params.camera_z_near)) / 2.0;
+	}
+	return 2.0 * params.camera_z_near * params.camera_z_far / (params.camera_z_far + params.camera_z_near + depth * (params.camera_z_far - params.camera_z_near));
+}
+
+// p_world_radius is the radius in metres of a sss_world_radius pixel, 0 for any other.
+void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, bool p_skin, float p_world_radius, float p_depth) {
 	// Accumulate the other samples:
 	for (int i = 1; i < kernel_size; i++) {
 		// Fetch color and depth for current sample:
 		vec2 offset = uv + kernel[i].y * step;
 		vec4 color = texture(source_image, offset);
 
-		if (abs(color.a) < 0.001) {
+		if (p_world_radius > 0.0) {
+			// Skin only takes light from skin near it in depth: not the background, or a hand in front of a face.
+			if (abs(color.a) <= WORLD_RADIUS_THRESHOLD || abs(linear_depth(offset) - p_depth) > 2.0 * p_world_radius) {
+				continue;
+			}
+		} else if (abs(color.a) < 0.00001) {
 			break; //mix no more
 		}
 
@@ -147,24 +167,24 @@ void main() {
 	if (strength > 0.0) {
 		vec2 dir = params.vertical ? vec2(0.0, 1.0) : vec2(1.0, 0.0);
 
-		// Fetch linear depth of current pixel:
-		float depth = texture(source_depth, uv).r * 2.0 - 1.0;
-		float depth_scale;
+		float depth = linear_depth(uv);
+		// UV across the screen covered by one metre at this depth.
+		float uv_per_metre = params.orthogonal ? params.unit_size * 0.5 : params.unit_size * 0.5 / depth;
 
-		if (params.orthogonal) {
-			depth = -(depth * (params.camera_z_far - params.camera_z_near) - (params.camera_z_far + params.camera_z_near)) / 2.0;
-			depth_scale = params.unit_size; //remember depth is negative by default in OpenGL
-		} else {
-			depth = 2.0 * params.camera_z_near * params.camera_z_far / (params.camera_z_far + params.camera_z_near + depth * (params.camera_z_far - params.camera_z_near));
-			depth_scale = params.unit_size / depth; //remember depth is negative by default in OpenGL
-		}
-
-		float scale = mix(params.scale, depth_scale, params.depth_scale);
+		float world_radius = strength > WORLD_RADIUS_THRESHOLD ? strength * 1e-6 : 0.0;
 
 		// Calculate the final step to fetch the surrounding pixels:
-		vec2 step = scale * dir;
-		step *= strength;
-		step /= 3.0;
+		vec2 step = dir;
+		if (world_radius > 0.0) {
+			// The widest kernel ends 3 steps out: that is the radius.
+			step *= world_radius * uv_per_metre / 3.0;
+		} else {
+			float depth_scale = params.orthogonal ? params.unit_size : params.unit_size / depth;
+			step *= mix(params.scale, depth_scale, params.depth_scale) * strength / 3.0;
+		}
+		// The same length on screen downwards as across.
+		step.y *= params.aspect;
+
 		// Accumulate the center sample:
 
 		vec3 divisor;
@@ -179,10 +199,14 @@ void main() {
 
 		vec3 color = base_color.rgb * divisor;
 
-		do_filter(color, divisor, uv, step, skin);
-		do_filter(color, divisor, uv, -step, skin);
+		do_filter(color, divisor, uv, step, skin, world_radius, depth);
+		do_filter(color, divisor, uv, -step, skin, world_radius, depth);
 
 		base_color.rgb = color / divisor;
+		if (world_radius > 0.0 && params.vertical) {
+			// The radius has done its work: leave an alpha of ordinary size in the colour buffer.
+			base_color.a = sign(base_color.a) * world_radius;
+		}
 	}
 
 	imageStore(dest_image, ssC, base_color);

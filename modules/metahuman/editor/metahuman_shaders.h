@@ -36,9 +36,9 @@
 
 namespace MetaHumanShaders {
 
-// Head and body skin. SRMF: R specular, G roughness, B metallic (always 0 on skin), A unused.
+// Head and body skin. SRMF: R specular (Unreal's scale), G roughness, B metallic (always 0 on skin), A peach fuzz (unused).
 inline constexpr const char *SKIN = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx, sss_mode_skin, sss_world_radius;
 
 uniform sampler2D base_color_map : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -55,7 +55,18 @@ uniform float detail_fade_begin = 0.75;
 uniform float detail_fade_end = 1.5;
 uniform float specular_scale : hint_range(0.0, 2.0) = 1.0;
 uniform float roughness_scale : hint_range(0.0, 2.0) = 1.0;
-uniform float subsurface_strength : hint_range(0.0, 1.0) = 1.0;
+// The two specular lobes of Unreal's MetaHuman skin profile (SSP_skin_unified): the map's roughness times
+// each of these, mixed half and half.
+uniform vec2 specular_lobe_roughness = vec2(0.8, 1.1);
+uniform float specular_lobe_mix : hint_range(0.0, 1.0) = 0.5;
+// How far skin spreads light, in metres (sss_world_radius): the same millimetres at every distance. The
+// Scatter map (0.6 to 0.7 on a face) says how much of it each part of the skin gets.
+uniform float subsurface_radius : hint_range(0.0, 0.05, 0.0001) = 0.016;
+// Transmission: how red light through thin skin is, how much of it, and the depth (m) it fades over (a 4 mm
+// ear glows, a 3 cm nose hardly does). The amount is near that of Unreal's MetaHuman profile.
+uniform vec3 transmittance_color : source_color = vec3(1.0, 0.22, 0.12);
+uniform float transmittance_amount : hint_range(0.0, 1.0) = 0.6;
+uniform float transmittance_depth : hint_range(0.001, 0.2, 0.001) = 0.05;
 
 void fragment() {
 	vec4 srmf = texture(srmf_map, UV);
@@ -70,15 +81,94 @@ void fragment() {
 	vec3 n = normalize(vec3(base_xy + detail_xy, base_z * detail_z));
 	NORMAL_MAP = n * 0.5 + 0.5;
 	ROUGHNESS = clamp(srmf.g * roughness_scale, 0.0, 1.0);
-	SPECULAR = clamp(srmf.r * specular_scale, 0.0, 1.0);
+	// Unreal's F0 is 0.08 times its specular, Godot's 0.16 times SPECULAR squared.
+	SPECULAR = clamp(sqrt(0.5 * srmf.r) * specular_scale, 0.0, 1.0);
+	SPECULAR_LOBES = vec3(specular_lobe_roughness, specular_lobe_mix);
 	METALLIC = 0.0;
-	SSS_STRENGTH = texture(scatter_map, UV).r * subsurface_strength;
+	float scatter = texture(scatter_map, UV).r;
+	SSS_STRENGTH = scatter * subsurface_radius;
+	// Light through thin parts (ears, nostrils, fingers) from shadowed lights behind them.
+	SSS_TRANSMITTANCE_COLOR = vec4(transmittance_color, transmittance_amount * scatter);
+	SSS_TRANSMITTANCE_DEPTH = transmittance_depth;
 }
 )";
 
-// Writing SSS_STRENGTH at all turns on Forward+'s screen-space scattering pass for the material,
-// so the importer drops this line when subsurface scattering is off.
-inline constexpr const char *SKIN_SSS_LINE = "\tSSS_STRENGTH = texture(scatter_map, UV).r * subsurface_strength;\n";
+// The wrinkle and blood flow additions to SKIN, for the face's LOD 0 when the region masks are there (see
+// `metahuman/materials/wrinkle_masks`). The maps are Unreal's deltas, grey for no change: a wrinkle map adds
+// (value - grey) x 4 to the tangent normal, a blood flow map (value - grey) x 0.5 to the sRGB base colour,
+// each by how much its regions' masks and weights say. MetaHumanRig writes the weights per character.
+inline constexpr const char *SKIN_WRINKLE_UNIFORMS = R"(// The ten region masks (slices 0 to 9 of Unreal's T_head_wm_msk_Array) in an atlas of 4 x 3 tiles. One plain
+// texture, not a texture array, because an array cannot be saved by a headless import.
+uniform sampler2D wrinkle_masks : filter_linear_mipmap, repeat_disable;
+uniform sampler2D wrinkle_normal_1 : filter_linear_mipmap_anisotropic;
+uniform sampler2D wrinkle_normal_2 : filter_linear_mipmap_anisotropic;
+uniform sampler2D wrinkle_normal_3 : filter_linear_mipmap_anisotropic;
+uniform sampler2D wrinkle_color_1 : filter_linear_mipmap_anisotropic;
+uniform sampler2D wrinkle_color_2 : filter_linear_mipmap_anisotropic;
+uniform sampler2D wrinkle_color_3 : filter_linear_mipmap_anisotropic;
+// One weight per mask channel: slots 0-3 and 4 (the lips) are map 1, 5-7 map 2, 8-10 (the lips again) map 3.
+instance uniform vec4 wrinkle_0;
+instance uniform vec4 wrinkle_1;
+instance uniform vec4 wrinkle_2;
+instance uniform vec4 wrinkle_3;
+instance uniform vec4 wrinkle_4;
+instance uniform vec4 wrinkle_5;
+instance uniform vec4 wrinkle_6;
+instance uniform vec4 wrinkle_7;
+instance uniform vec4 wrinkle_8;
+instance uniform vec4 wrinkle_9;
+instance uniform vec4 wrinkle_10;
+
+)";
+
+// Goes before the pore blend, which it feeds: `base_xy` and `base_z` are the baked normal.
+inline constexpr const char *SKIN_WRINKLE_FRAGMENT = R"(	{
+		vec4 weights[11] = { wrinkle_0, wrinkle_1, wrinkle_2, wrinkle_3, wrinkle_4, wrinkle_5, wrinkle_6, wrinkle_7,
+			wrinkle_8, wrinkle_9, wrinkle_10 };
+		const int slices[11] = { 0, 1, 2, 3, 9, 4, 5, 6, 7, 8, 9 };
+		const int maps[11] = { 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2 };
+		// Taken here: the samples below are only made where a weight is set, so an idle face pays nothing.
+		vec2 ddx = dFdx(UV);
+		vec2 ddy = dFdy(UV);
+		vec2 tile = clamp(UV, vec2(0.002), vec2(0.998));
+		vec3 amount = vec3(0.0);
+		for (int i = 0; i < 11; i++) {
+			if (dot(weights[i], vec4(1.0)) > 0.0) {
+				amount[maps[i]] += dot(weights[i], textureGrad(wrinkle_masks,
+						(tile + vec2(float(slices[i] % 4), float(slices[i] / 4))) * vec2(0.25, 1.0 / 3.0),
+						ddx * vec2(0.25, 1.0 / 3.0), ddy * vec2(0.25, 1.0 / 3.0)));
+			}
+		}
+		if (amount.x + amount.y + amount.z > 0.0) {
+			const float GREY = 127.0 / 255.0;
+			vec3 bend = (textureGrad(wrinkle_normal_1, UV, ddx, ddy).rgb - GREY) * amount.x +
+					(textureGrad(wrinkle_normal_2, UV, ddx, ddy).rgb - GREY) * amount.y +
+					(textureGrad(wrinkle_normal_3, UV, ddx, ddy).rgb - GREY) * amount.z;
+			vec3 blood = (textureGrad(wrinkle_color_1, UV, ddx, ddy).rgb - GREY) * amount.x +
+					(textureGrad(wrinkle_color_2, UV, ddx, ddy).rgb - GREY) * amount.y +
+					(textureGrad(wrinkle_color_3, UV, ddx, ddy).rgb - GREY) * amount.z;
+			// The deltas are in DirectX tangent space, green down.
+			vec3 bent = normalize(vec3(base_xy, base_z) + bend * vec3(4.0, -4.0, 4.0));
+			base_xy = bent.xy;
+			base_z = bent.z;
+			vec3 srgb = pow(ALBEDO, vec3(1.0 / 2.2)) + blood * 0.5;
+			ALBEDO = pow(clamp(srgb, vec3(0.0), vec3(1.0)), vec3(2.2));
+		}
+	}
+)";
+
+// The line of SKIN that SKIN_WRINKLE_FRAGMENT goes before.
+inline constexpr const char *SKIN_DETAIL_Z_LINE = "	float detail_z = ";
+
+// Writing SSS_STRENGTH at all turns on Forward+'s screen-space scattering pass for the material, and
+// writing the transmittance costs a shadow map read a light, so the importer drops these lines when
+// subsurface scattering is off.
+inline constexpr const char *SKIN_SSS_LINES =
+		"	float scatter = texture(scatter_map, UV).r;\n"
+		"	SSS_STRENGTH = scatter * subsurface_radius;\n"
+		"	// Light through thin parts (ears, nostrils, fingers) from shadowed lights behind them.\n"
+		"	SSS_TRANSMITTANCE_COLOR = vec4(transmittance_color, transmittance_amount * scatter);\n"
+		"	SSS_TRANSMITTANCE_DEPTH = transmittance_depth;\n";
 
 // Eyeball: sclera everywhere, the iris texture scaled into the disc around the front of the UV. The
 // cornea and the tear film are the clear coat, which lights the smooth vertex normal, so there is one
