@@ -277,7 +277,7 @@ func run() -> void:
 		var args := OS.get_cmdline_user_args()
 		outdir = args[0]
 		variants = args[1]
-		camera_names = args[2]
+		camera_names = args[2] if args.size() > 2 else ""
 		DirAccess.make_dir_recursive_absolute(outdir)
 	S = JSON.parse_string(FileAccess.get_file_as_string("res://scene.json"))
 	root.use_hdr_2d = true

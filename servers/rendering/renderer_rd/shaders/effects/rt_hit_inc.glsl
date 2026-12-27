@@ -6,7 +6,9 @@
 // times its albedo texture (its average, or where the pass asks for detail, the texture itself at the hit's UV, read from
 // a small copy at a mip the ray's footprint picks), its roughness, metallic and specular, and its emission. Light: the
 // environment's ambient light (the sky's radiance at its roughest level when the ambient light comes from the sky) as far
-// as it reaches the surface, which one ray of the hit's own decides (a wall in a room has no sky over it), up to
+// as it reaches the surface, which one ray of the hit's own decides (a wall in a room has no sky over it), where that ray
+// meets a surface instead, the light that surface bounces back (its direct light, emission and, for a metal, the sky it
+// reflects: one bounce), up to
 // four directional lights and a few omni and spot lights (the nearest and brightest around the camera, chosen each frame),
 // each with a shadow ray where the pass's quality asks for one (RT_HIT_SHADOWS_*), and where the pass asks for specular,
 // each light's GGX highlight and the environment's reflection (the sky at the material's roughness, as the scene shader's
@@ -89,6 +91,7 @@ struct RTHitPositional {
 #define RT_HIT_SPECULAR 2u // The lights' highlights and the environment's reflection.
 #define RT_HIT_DETAIL 4u // The albedo texture at the hit's UV instead of its average.
 #define RT_HIT_SKY_OCCLUSION 8u // The ambient light and the environment's reflection only where a ray from the hit leaves the scene.
+#define RT_HIT_SECOND 16u // Where that ray meets a surface instead, the light that surface bounces back.
 
 layout(set = 1, binding = 2, std140) uniform RTHitLighting {
 	vec4 ambient_color; // rgb: the environment's ambient light colour times its energy, a: how much the sky replaces it (0: no sky).
@@ -304,6 +307,94 @@ float rt_hit_omni_attenuation(float p_distance, float p_inv_range, float p_decay
 	return nd * pow(max(p_distance, 0.0001), -p_decay);
 }
 
+// How much of omni or spot light i reaches p_position: its distance and cone falloff, without shadows.
+float rt_hit_positional_attenuation(uint i, float p_distance, vec3 p_l) {
+	float inv_range = rt_hit_lighting.positional[i].position.w;
+	float attenuation = rt_hit_omni_attenuation(p_distance, inv_range, rt_hit_lighting.positional[i].color.a);
+	vec4 spot = rt_hit_lighting.positional[i].direction;
+	if (spot.w > -1.5) {
+		// The scene shader's spot cone.
+		float scos = max(dot(-p_l, spot.xyz), spot.w);
+		float rim = max(1e-4, (1.0 - scos) / max(1e-4, 1.0 - spot.w));
+		attenuation *= 1.0 - pow(rim, rt_hit_lighting.positional[i].misc.x);
+	}
+	return attenuation;
+}
+
+// The triangle of p_entry that a ray hit: its vertices, its corners in world space and its geometric normal, facing back
+// along the ray (every surface is traced two sided).
+void rt_hit_triangle(RTHitEntry p_entry, uint p_primitive, mat4x3 p_object_to_world, vec3 p_ray_direction, out uvec3 r_vertices, out vec3 r_corners[3], out vec3 r_normal) {
+	r_vertices = uvec3(rt_hit_index(p_entry, p_primitive * 3u + 0u), rt_hit_index(p_entry, p_primitive * 3u + 1u), rt_hit_index(p_entry, p_primitive * 3u + 2u));
+	r_corners[0] = p_object_to_world * vec4(rt_hit_position(p_entry, r_vertices.x), 1.0);
+	r_corners[1] = p_object_to_world * vec4(rt_hit_position(p_entry, r_vertices.y), 1.0);
+	r_corners[2] = p_object_to_world * vec4(rt_hit_position(p_entry, r_vertices.z), 1.0);
+	vec3 n = cross(r_corners[1] - r_corners[0], r_corners[2] - r_corners[0]);
+	float n_length = length(n);
+	n = n_length > 0.0 ? n / n_length : -p_ray_direction;
+	r_normal = dot(n, p_ray_direction) > 0.0 ? -n : n;
+}
+
+// What the surface a hit's own ray met sends back along it: its emission, the direct light it scatters and, for a metal,
+// the sky it reflects. Every light that casts shadows gets a ray of its own here, at every quality, there is no ambient
+// light, and the sky only where a ray along the mirrored direction leaves the scene: anything else would light the inside
+// of a room. A smooth metal sends the direct light one way, not back along this ray, so it scatters a share that grows
+// with its roughness. The last frame's picture is not used, so this cannot feed back.
+vec3 rt_hit_bounce(uint p_entry, uint p_primitive, mat4x3 p_object_to_world, vec3 p_hit_world, vec3 p_ray_direction, float p_bias, float p_sky_distance, uint p_sky_mask) {
+	RTHitEntry entry = rt_hit_table.data[p_entry];
+	if (entry.geometry.x == 0u && entry.geometry.y == 0u) {
+		return vec3(0.0);
+	}
+	uvec3 vertices;
+	vec3 corners[3];
+	vec3 n;
+	rt_hit_triangle(entry, p_primitive, p_object_to_world, p_ray_direction, vertices, corners, n);
+	vec3 albedo = entry.albedo.rgb * rt_hit_textures.data[entry.info.y].rgb;
+	float roughness = clamp(entry.albedo.a, 0.0, 1.0);
+	float metallic = clamp(entry.emission.a, 0.0, 1.0);
+	vec3 origin = p_hit_world + n * p_bias;
+
+	vec3 light = vec3(0.0);
+	for (uint i = 0u; i < min(rt_hit_lighting.counts.x, uint(RT_HIT_MAX_LIGHTS)); i++) {
+		vec3 l = rt_hit_lighting.lights[i].direction.xyz;
+		float n_dot_l = dot(n, l);
+		uint shadow_mask = uint(rt_hit_lighting.lights[i].direction.w);
+		if (n_dot_l <= 0.0 || (shadow_mask != 0u && !rt_hit_unshadowed(origin, l, 10000.0, shadow_mask))) {
+			continue;
+		}
+		light += rt_hit_lighting.lights[i].color.rgb * (n_dot_l * (1.0 / 3.14159265359));
+	}
+	for (uint i = 0u; i < min(rt_hit_lighting.counts.z, uint(RT_HIT_MAX_POSITIONAL)); i++) {
+		vec3 to_light = rt_hit_lighting.positional[i].position.xyz - p_hit_world;
+		float distance = length(to_light);
+		if (distance * rt_hit_lighting.positional[i].position.w >= 1.0 || distance <= 0.0) {
+			continue;
+		}
+		vec3 l = to_light / distance;
+		float n_dot_l = dot(n, l);
+		if (n_dot_l <= 0.0) {
+			continue;
+		}
+		float attenuation = rt_hit_positional_attenuation(i, distance, l);
+		uint shadow_mask = uint(rt_hit_lighting.positional[i].misc.y);
+		if (attenuation <= 0.0 || (shadow_mask != 0u && !rt_hit_unshadowed(origin, l, max(distance - p_bias, 0.001), shadow_mask))) {
+			continue;
+		}
+		light += rt_hit_lighting.positional[i].color.rgb * (n_dot_l * attenuation * (1.0 / 3.14159265359));
+	}
+	vec3 sent = albedo * light * (1.0 - metallic * (1.0 - roughness)) + entry.emission.rgb * rt_hit_lighting.misc.x;
+
+	if (metallic > 0.0) {
+		vec3 ref_vec = normalize(mix(reflect(p_ray_direction, n), n, roughness * roughness));
+		if (rt_hit_unshadowed(origin, ref_vec, p_sky_distance, p_sky_mask)) {
+			vec2 env = rt_hit_env_brdf(roughness, clamp(dot(n, -p_ray_direction), 1e-4, 1.0));
+			float horizon = min(1.0 + dot(ref_vec, n), 1.0);
+			vec3 f0 = albedo * metallic;
+			sent += rt_hit_reflection(ref_vec, roughness, horizon) * (f0 * env.x + metallic * env.y);
+		}
+	}
+	return sent;
+}
+
 // The outgoing light of the surface at p_hit_world towards the ray's origin, as the last frame's colour buffer would hold
 // it for a camera there. p_entry is the hit table entry (the instance's shader binding table offset), p_barycentric the
 // hit's barycentric coordinates (of vertices 1 and 2), p_cone_width the ray's footprint at the hit in metres (for the
@@ -316,16 +407,10 @@ vec3 rt_hit_shade(uint p_entry, uint p_primitive, vec2 p_barycentric, mat4x3 p_o
 	if (entry.geometry.x == 0u && entry.geometry.y == 0u) {
 		return vec3(0.0);
 	}
-	uvec3 vertices = uvec3(rt_hit_index(entry, p_primitive * 3u + 0u), rt_hit_index(entry, p_primitive * 3u + 1u), rt_hit_index(entry, p_primitive * 3u + 2u));
+	uvec3 vertices;
 	vec3 corners[3];
-	corners[0] = p_object_to_world * vec4(rt_hit_position(entry, vertices.x), 1.0);
-	corners[1] = p_object_to_world * vec4(rt_hit_position(entry, vertices.y), 1.0);
-	corners[2] = p_object_to_world * vec4(rt_hit_position(entry, vertices.z), 1.0);
-	// The geometric normal, facing back along the ray (every surface is traced two sided).
-	vec3 n = cross(corners[1] - corners[0], corners[2] - corners[0]);
-	float n_length = length(n);
-	n = n_length > 0.0 ? n / n_length : -p_ray_direction;
-	n = dot(n, p_ray_direction) > 0.0 ? -n : n;
+	vec3 n;
+	rt_hit_triangle(entry, p_primitive, p_object_to_world, p_ray_direction, vertices, corners, n);
 
 	uint options = rt_hit_lighting.counts.y;
 	vec3 albedo = entry.albedo.rgb;
@@ -357,20 +442,33 @@ vec3 rt_hit_shade(uint p_entry, uint p_primitive, vec2 p_barycentric, mat4x3 p_o
 
 	vec3 origin = p_hit_world + n * p_bias;
 	// The environment lights the surface only where it can be seen from it. One cosine weighted ray around the normal: if
-	// it leaves the scene the environment in that direction lights the hit, else nothing does (light that bounced here off
-	// screen is not modelled). Over the pixels, samples and frames the denoiser blends, that is the share of the sky the
-	// surface sees. The reflection of the environment goes by the same ray.
+	// it leaves the scene the environment in that direction lights the hit, else what it meets there does (one bounce, no
+	// further). Over the pixels, samples and frames the denoiser blends, that is the share of the sky the surface sees and
+	// the light its surroundings bounce onto it. The reflection of the environment is there only where the sky is.
 	vec3 light = vec3(0.0);
-	vec3 ambient_direction = n;
-	bool sky_reaches = true;
-	if ((options & RT_HIT_SKY_OCCLUSION) != 0u) {
-		ambient_direction = rt_basis(n) * rt_cosine_hemisphere(p_sky_random);
-		sky_reaches = rt_hit_unshadowed(origin, ambient_direction, p_sky_distance, p_sky_mask);
-	}
-	if (sky_reaches) {
-		light = rt_hit_ambient(ambient_direction);
+	if ((options & RT_HIT_SKY_OCCLUSION) == 0u) {
+		light = rt_hit_ambient(n);
 	} else {
-		specular_light = vec3(0.0);
+		vec3 direction = rt_basis(n) * rt_cosine_hemisphere(p_sky_random);
+		rayQueryEXT sky_query;
+		// The nearest surface is only needed to shade it.
+		uint sky_flags = (options & RT_HIT_SECOND) != 0u ? gl_RayFlagsNoneEXT : gl_RayFlagsTerminateOnFirstHitEXT;
+		rayQueryInitializeEXT(sky_query, tlas, sky_flags, p_sky_mask, origin, 0.0, direction, p_sky_distance);
+#ifdef RT_ALPHA_TRACE
+		RT_ALPHA_TRACE(sky_query)
+#else
+		while (rayQueryProceedEXT(sky_query)) {
+		}
+#endif
+		if (rayQueryGetIntersectionTypeEXT(sky_query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
+			light = rt_hit_ambient(direction);
+		} else {
+			specular_light = vec3(0.0);
+			if ((options & RT_HIT_SECOND) != 0u) {
+				float t = rayQueryGetIntersectionTEXT(sky_query, true);
+				light = rt_hit_bounce(rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(sky_query, true), rayQueryGetIntersectionPrimitiveIndexEXT(sky_query, true), rayQueryGetIntersectionObjectToWorldEXT(sky_query, true), origin + direction * t, direction, p_bias + t * 0.001, p_sky_distance, p_sky_mask);
+			}
+		}
 	}
 	uint shadows = rt_hit_lighting.counts.w;
 	for (uint i = 0u; i < min(rt_hit_lighting.counts.x, uint(RT_HIT_MAX_LIGHTS)); i++) {
@@ -407,14 +505,7 @@ vec3 rt_hit_shade(uint p_entry, uint p_primitive, vec2 p_barycentric, mat4x3 p_o
 		if (n_dot_l <= 0.0) {
 			continue;
 		}
-		float attenuation = rt_hit_omni_attenuation(distance, inv_range, rt_hit_lighting.positional[i].color.a);
-		vec4 spot = rt_hit_lighting.positional[i].direction;
-		if (spot.w > -1.5) {
-			// The scene shader's spot cone.
-			float scos = max(dot(-l, spot.xyz), spot.w);
-			float rim = max(1e-4, (1.0 - scos) / max(1e-4, 1.0 - spot.w));
-			attenuation *= 1.0 - pow(rim, rt_hit_lighting.positional[i].misc.x);
-		}
+		float attenuation = rt_hit_positional_attenuation(i, distance, l);
 		if (attenuation <= 0.0) {
 			continue;
 		}
