@@ -93,4 +93,38 @@ TEST_CASE("[SceneTree][Window]") {
 	}
 }
 
+// A game found this (board task 1089): under the canvas_items stretch the texture of a window reported the stretch applied to the
+// picture's size once more (godotengine/godot#110922).
+TEST_CASE("[SceneTree][Window] the texture of a stretched window reports the size of its picture") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	Window *w = memnew(Window);
+	root->add_child(w);
+	w->set_size(Size2i(400, 200));
+	w->set_content_scale_size(Size2i(200, 100));
+	w->set_content_scale_mode(Window::CONTENT_SCALE_MODE_CANVAS_ITEMS);
+	REQUIRE(w->is_embedded());
+	CHECK(w->get_visible_rect().size == Size2(200, 100)); // what 2D is laid out in
+	Ref<ViewportTexture> tex = w->get_texture();
+	CHECK(tex->get_size() == Size2(400, 200));
+	CHECK(tex->get_width() == 400);
+	CHECK(tex->get_height() == 200);
+	// Smaller than the base size.
+	w->set_size(Size2i(100, 50));
+	CHECK(tex->get_size() == Size2(100, 50));
+	// The embedder's own stretch, which the embedded window renders at.
+	const Size2i root_size = root->get_size();
+	const Size2i root_base = root->get_content_scale_size();
+	const Window::ContentScaleMode root_mode = root->get_content_scale_mode();
+	root->set_size(Size2i(1000, 800));
+	root->set_content_scale_size(Size2i(500, 400));
+	root->set_content_scale_mode(Window::CONTENT_SCALE_MODE_CANVAS_ITEMS);
+	CHECK(root->get_texture()->get_size() == Size2(1000, 800)); // the case the game reported: the root's own texture
+	w->set_size(Size2i(300, 150));
+	CHECK(tex->get_size() == Size2(600, 300));
+	root->set_content_scale_mode(root_mode);
+	root->set_content_scale_size(root_base);
+	root->set_size(root_size);
+	memdelete(w);
+}
+
 } // namespace TestWindow
