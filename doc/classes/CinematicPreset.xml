@@ -11,7 +11,7 @@
 			CinematicPreset.apply(get_viewport(), $WorldEnvironment.environment, $Camera3D)
 		[/gdscript]
 		[/codeblocks]
-		[b]Lighting.[/b] The preset also switches on bounce light (SDFGI with small cells and occlusion), ambient occlusion, reflections and better sun and lamp shadows. These are the preset's values: the engine's defaults are unchanged. They come in the tiers of [enum LightingTier], picked from the device by [method get_lighting_tier]. Call [method apply] at run time to get the tier of the player's machine. On the web and on GPUs without ray tracing, the sun uses the shadow clipmap; with hardware ray tracing, shadows, ambient occlusion and reflections are ray traced. Ray traced global illumination is not used by either yet: SDFGI gives the bounce light.
+		[b]Lighting.[/b] The preset also switches on bounce light (SDFGI with small cells and occlusion), ambient occlusion, reflections and better sun and lamp shadows. These are the preset's values: the engine's defaults are unchanged. They come in the tiers of [enum LightingTier], picked from the device by [method get_lighting_tier]. Call [method apply] at run time to get the tier of the player's machine. On the web and on GPUs without ray tracing, the sun uses four cascades split for a near subject; with hardware ray tracing, shadows, ambient occlusion and reflections are ray traced. Ray traced global illumination is not used by either yet: SDFGI gives the bounce light.
 		There are also two post-processing tiers, chosen by you. The standard one is the default. The top tier, for high-end desktop GPUs, uses FSR 2 with [member Viewport.scaling_3d_history_scale] at [code]2.0[/code]. The preset does not choose the tier from the GPU: offer it in your game's settings menu.
 		[b]Note:[/b] Forward+ is assumed. On the Mobile and Compatibility renderers, the temporal upscalers are not available and several effects are ignored.
 	</description>
@@ -54,10 +54,10 @@
 			<description>
 				The lighting half of the preset. Any of [param viewport], [param environment] and [param sun] can be [code]null[/code] to leave it alone.
 				On [param environment]: SDFGI with [member Environment.sdfgi_min_cell_size] [code]0.1[/code], [member Environment.sdfgi_use_occlusion] and [member Environment.sdfgi_read_sky_light] on, SSAO and SSR. If there is a [param sun] and no sky of the scene's own (no [member Environment.sky], and [member Environment.background_mode] is Clear Color or Sky), the physical atmosphere becomes the sky ([member Environment.atmosphere_enabled]) and the ambient light comes from it. This needs [method RenderingServer.is_atmosphere_supported].
-				On [param viewport], and for the whole renderer: GTAO, the positional shadow atlas at 8192 with its first quadrant undivided, and the directional shadow atlas at 8192. In [constant LIGHTING_TIER_RASTER]: screen-space contact shadows and [member Viewport.shadow_clipmap_quality] high. In [constant LIGHTING_TIER_RAY_TRACING]: ray traced shadows, ambient occlusion and reflections at high quality, with contact shadows and the clipmap off. The matching project settings are set in memory, not saved (see [method write_project_settings]).
-				On [param sun]: shadows on, contact shadows allowed, and four cascades split at [code]0.015[/code], [code]0.06[/code] and [code]0.25[/code], which are what is used where neither the clipmap nor ray tracing runs. Lamps are not changed.
+				On [param viewport], and for the whole renderer: GTAO, the positional shadow atlas at 8192 with its first quadrant undivided, and the directional shadow atlas at 8192. [member Viewport.shadow_clipmap_quality] is turned off in both tiers. In [constant LIGHTING_TIER_RASTER]: screen-space contact shadows. In [constant LIGHTING_TIER_RAY_TRACING]: ray traced shadows, ambient occlusion and reflections at high quality, with contact shadows off. The matching project settings are set in memory, not saved (see [method write_project_settings]).
+				On [param sun]: shadows on, contact shadows allowed, and four cascades split at [code]0.015[/code], [code]0.06[/code] and [code]0.25[/code], which are what is used where ray traced shadows do not run. Lamps are not changed.
 				[b]Note:[/b] The bigger shadow atlases take more video memory, about 128 MB each.
-				[b]Note:[/b] A web export compiles the clipmap and the atmosphere's haze into the scene shader when a scene, resource or script in the project uses them; a call to [method apply] or [method apply_lighting] counts.
+				[b]Note:[/b] A web export compiles the atmosphere's haze into the scene shader when a scene, resource or script in the project uses it; a call to [method apply] or [method apply_lighting] counts.
 			</description>
 		</method>
 		<method name="apply_viewport" qualifiers="static">
@@ -78,7 +78,7 @@
 			<return type="Dictionary" />
 			<param index="0" name="lighting_tier" type="int" enum="CinematicPreset.LightingTier" default="0" />
 			<description>
-				Returns the project settings [method write_project_settings] writes, by name: debanding, anisotropic filtering, FSR 3 at native resolution, circular depth of field at high quality with jitter, GPU-driven rendering and multi-bounce ambient occlusion, then the settings of the lighting tier: the SSAO method, contact shadows, the shadow clipmap, the shadow atlas sizes and the ray tracing qualities.
+				Returns the project settings [method write_project_settings] writes, by name: debanding, anisotropic filtering, FSR 3 at native resolution, circular depth of field at high quality with jitter, GPU-driven rendering and multi-bounce ambient occlusion, then the settings of the lighting tier: the SSAO method, contact shadows, the shadow clipmap (off), the shadow atlas sizes and the ray tracing qualities.
 			</description>
 		</method>
 		<method name="write_project_settings" qualifiers="static">

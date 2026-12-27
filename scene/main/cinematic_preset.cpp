@@ -167,8 +167,10 @@ Dictionary CinematicPreset::get_lighting_project_settings(LightingTier p_tier) {
 	// Short range: GTAO (also what stands in where ray traced AO cannot run) and screen-space contact shadows.
 	settings["rendering/environment/ssao/method"] = int(RSE::ENV_SSAO_METHOD_GTAO);
 	settings["rendering/lights_and_shadows/contact_shadow/enabled"] = !rt;
-	// Sun shadows: the cached clipmap, or ray traced. The 8192 atlas is for the cascades that stand in for either.
-	settings["rendering/lights_and_shadows/directional_shadow/clipmap_quality"] = int(rt ? Viewport::SHADOW_CLIPMAP_QUALITY_OFF : Viewport::SHADOW_CLIPMAP_QUALITY_HIGH);
+	// Sun shadows: the tuned cascades (get_lighting_sun_properties()), or ray traced with the cascades standing in.
+	// The cached clipmap is off: at high quality it spoils sun patches indoors (0.83 of the path traced truth against
+	// 1.01 with the cascades, board task 1130) and loses the sun's light through thin skin (1132).
+	settings["rendering/lights_and_shadows/directional_shadow/clipmap_quality"] = int(Viewport::SHADOW_CLIPMAP_QUALITY_OFF);
 	settings["rendering/lights_and_shadows/directional_shadow/size"] = 8192;
 	// Lamp shadows: the first quadrant of an 8192 atlas is one 4096 shadow.
 	settings["rendering/lights_and_shadows/positional_shadow/atlas_size"] = 8192;
@@ -208,7 +210,7 @@ Dictionary CinematicPreset::get_lighting_sun_properties(LightingTier p_tier) {
 	}
 	properties["shadow_enabled"] = true;
 	properties["shadow_contact_shadows_allow"] = true;
-	// Cascades tuned for a near subject, used wherever neither the clipmap nor ray traced shadows run.
+	// Cascades tuned for a near subject, used wherever ray traced shadows do not run.
 	properties["directional_shadow_mode"] = int(DirectionalLight3D::SHADOW_PARALLEL_4_SPLITS);
 	properties["directional_shadow_split_1"] = 0.015;
 	properties["directional_shadow_split_2"] = 0.06;

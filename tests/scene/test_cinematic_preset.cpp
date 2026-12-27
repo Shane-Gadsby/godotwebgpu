@@ -187,7 +187,7 @@ static void check_lighting_tier(bool p_ray_tracing) {
 	CHECK(sun->get_param(Light3D::PARAM_SHADOW_SPLIT_2_OFFSET) == doctest::Approx(0.06));
 	CHECK(sun->get_param(Light3D::PARAM_SHADOW_SPLIT_3_OFFSET) == doctest::Approx(0.25));
 
-	CHECK(viewport->get_shadow_clipmap_quality() == (p_ray_tracing ? Viewport::SHADOW_CLIPMAP_QUALITY_OFF : Viewport::SHADOW_CLIPMAP_QUALITY_HIGH));
+	CHECK(viewport->get_shadow_clipmap_quality() == Viewport::SHADOW_CLIPMAP_QUALITY_OFF);
 	CHECK(viewport->get_positional_shadow_atlas_size() == 8192);
 	CHECK(viewport->get_positional_shadow_atlas_quadrant_subdiv(0) == Viewport::SHADOW_ATLAS_QUADRANT_SUBDIV_1);
 	CHECK(viewport->get_raytracing_quality(Viewport::RAYTRACING_SHADOWS) == rt);
@@ -208,7 +208,7 @@ static void check_lighting_tier(bool p_ray_tracing) {
 	CHECK(int(settings["rendering/scaling_3d/mode"]) == int(Viewport::SCALING_3D_MODE_FSR3));
 	CHECK(int(settings["rendering/environment/ssao/method"]) == 1);
 	CHECK(bool(settings["rendering/lights_and_shadows/contact_shadow/enabled"]) == !p_ray_tracing);
-	CHECK(int(settings["rendering/lights_and_shadows/directional_shadow/clipmap_quality"]) == (p_ray_tracing ? 0 : 3));
+	CHECK(int(settings["rendering/lights_and_shadows/directional_shadow/clipmap_quality"]) == 0);
 	CHECK(int(settings["rendering/lights_and_shadows/directional_shadow/size"]) == 8192);
 	CHECK(int(settings["rendering/lights_and_shadows/positional_shadow/atlas_size"]) == 8192);
 	CHECK(int(settings["rendering/lights_and_shadows/positional_shadow/atlas_quadrant_0_subdiv"]) == 1);
