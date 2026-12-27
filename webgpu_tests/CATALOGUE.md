@@ -1022,3 +1022,8 @@ modules/html_ui/tests/pixel/texture_filter_run.sh
 # doc_xml/run.sh (task 596): fails if godot --doctool would change any tracked class XML; run after any class XML or property change.
 # sss_world_radius/run.sh [editor] (task 1041): Forward+ subsurface scattering with a radius in meters blurs the same millimetres at 0.5, 1 and 2 m, round, and
 # leaves transmittance alone; MetaHuman skin depends on it. Real GPU, hidden display, under a minute.
+
+# Alpha hash under temporal antialiasing (task 1071): a half covering quad on native Forward+. No temporal method: two frames identical.
+# TAA: under half the grain of the raw hash, which needs a threshold that moves each frame. Any Vulkan device, the CPU one too (seconds).
+# Run after any change to the alpha hash in scene_forward_aa_inc.glsl:
+webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
