@@ -54,6 +54,26 @@ if [[ $(replayed off) -eq 0 && $(replayed on) -gt 100 ]]; then
 else
 	say "FAIL replayed canvas renders: $(replayed on) with replay, $(replayed off) without"
 fi
+# Of the HUD's renders (the canvas of most items) in the given PHASE of the run with replay, the number whose line matches.
+hud() { # <phase> <pattern>
+	awk -v phase="$1" '/^PHASE/ { on = ($2 == phase) } on && /Canvas \(GLES3\) work/ { split($0, f, /items=/); if (f[2] + 0 >= 15) print }' "$W/on.log" | grep -cE "$2"
+}
+# The HUD is drawn in parts, a canvas group between them; the part with the label is most of it. "items=N ... hashed=N" is a
+# frame in which all of it was looked at.
+for every in 1 2; do
+	frames=$(hud "restless$every" .)
+	looked=$(hud "restless$every" 'items=([0-9]+) .*hashed=\1$')
+	if [[ $frames -ge 100 && $looked -le 30 ]]; then
+		say "PASS a HUD changing every $every frame(s) was looked at in $looked of $frames frames"
+	else
+		say "FAIL a HUD changing every $every frame(s) was looked at in $looked of $frames frames (at most 30 of 100 or more)"
+	fi
+done
+if [[ $(hud still ' recorded=0 ') -ge 25 ]]; then
+	say "PASS the HUD was replayed again after it stopped ($(hud still ' recorded=0 ') of $(hud still .) frames)"
+else
+	say "FAIL the HUD was replayed in $(hud still ' recorded=0 ') of $(hud still .) frames after it stopped"
+fi
 if [[ -n "${WEB_TEMPLATE:-}" ]]; then
 	times=$(grep "^TIME_PIXEL" "$W/on.log" | sort -u | wc -l)
 	if [[ $times -gt 3 ]]; then
