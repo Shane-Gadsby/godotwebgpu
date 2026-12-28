@@ -276,6 +276,18 @@ void RendererSceneRender::environment_set_tonemap_custom_grade(RID p_env, RSE::E
 	environment_storage.environment_set_tonemap_custom_grade(p_env, p_working_space, p_pre_saturation, p_post_saturation, p_blue_correction, p_reference_glow, p_red_modifier);
 }
 
+void RendererSceneRender::environment_set_scene_grading(RID p_env, bool p_enable, float p_shadows_max, float p_highlights_min) {
+	environment_storage.environment_set_scene_grading(p_env, p_enable, p_shadows_max, p_highlights_min);
+}
+
+void RendererSceneRender::environment_set_scene_grading_range(RID p_env, RSE::EnvironmentSceneGradingRange p_range, const Color &p_saturation, const Color &p_contrast, const Color &p_gamma, const Color &p_gain, const Vector3 &p_offset) {
+	environment_storage.environment_set_scene_grading_range(p_env, p_range, p_saturation, p_contrast, p_gamma, p_gain, p_offset);
+}
+
+bool RendererSceneRender::environment_is_scene_grading_active(RID p_env) const {
+	return environment_storage.environment_is_scene_grading_active(p_env);
+}
+
 void RendererSceneRender::environment_set_tonemap_custom(RID p_env, float p_slope, float p_toe, float p_shoulder, float p_black_clip, float p_white_clip) {
 	environment_storage.environment_set_tonemap_custom(p_env, p_slope, p_toe, p_shoulder, p_black_clip, p_white_clip);
 }

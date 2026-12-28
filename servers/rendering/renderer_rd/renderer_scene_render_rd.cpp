@@ -1119,6 +1119,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		}
 		if (can_use_effects && p_render_data->environment.is_valid()) {
 			_setup_color_grading(tonemap, p_render_data->environment, true);
+			tonemap.use_scene_grading = environment_is_scene_grading_active(p_render_data->environment);
 		}
 
 		tonemap.luminance_multiplier = rb->get_luminance_multiplier();
@@ -1398,6 +1399,7 @@ void RendererSceneRenderRD::_post_process_subpass(RID p_source_texture, RID p_fr
 	if (can_use_effects && p_render_data->environment.is_valid()) {
 		// Inside the render pass: _update_color_grading() made the LUT before it began.
 		_setup_color_grading(tonemap, p_render_data->environment, false);
+		tonemap.use_scene_grading = environment_is_scene_grading_active(p_render_data->environment);
 	}
 
 	tonemap.texture_size = Vector2i(target_size.x, target_size.y);

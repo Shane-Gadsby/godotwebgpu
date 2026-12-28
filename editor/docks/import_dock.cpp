@@ -39,6 +39,7 @@
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/file_system/editor_file_system.h"
+#include "editor/import/3d/resource_importer_scene.h"
 #include "editor/inspector/editor_resource_preview.h"
 #include "editor/settings/editor_command_palette.h"
 #include "editor/settings/editor_settings.h"
@@ -216,6 +217,8 @@ void ImportDock::_update_options(const String &p_path, const Ref<ConfigFile> &p_
 
 	params->update();
 	_update_preset_menu();
+	virtual_geometry_source.unref();
+	_update_virtual_geometry_info();
 
 	bool was_imported = p_config.is_valid() && p_config->get_value("remap", "importer") != "skip" && p_config->get_value("remap", "importer") != "keep";
 	if (was_imported && params->importer.is_valid() && params->paths.size() == 1 && params->importer->has_advanced_options()) {
@@ -225,6 +228,25 @@ void ImportDock::_update_options(const String &p_path, const Ref<ConfigFile> &p_
 		advanced->hide();
 		advanced_spacer->hide();
 	}
+}
+
+// What reimporting the one selected 3D scene with the options shown would cost in virtual geometry data.
+void ImportDock::_update_virtual_geometry_info() {
+	String text;
+#ifndef _3D_DISABLED
+	const ResourceImporterScene *scene_importer = Object::cast_to<ResourceImporterScene>(params->importer.ptr());
+	if (scene_importer && !params->checking && params->paths.size() == 1) {
+		// The imported resource is read only when the options could turn virtual geometry on, and once per selection.
+		const Dictionary subresources = params->values.has("_subresources") ? Dictionary(params->values["_subresources"]) : Dictionary();
+		const bool by_size = params->values.has("meshes/auto_virtual_geometry") && bool(params->values["meshes/auto_virtual_geometry"]) && int64_t(GLOBAL_GET("rendering/virtual_geometry/import_above_triangles")) > 0;
+		if ((by_size || subresources.has("meshes")) && virtual_geometry_source.is_null() && ResourceLoader::is_import_valid(params->paths[0])) {
+			virtual_geometry_source = ResourceLoader::load(params->paths[0]);
+		}
+		text = ResourceImporterScene::get_virtual_geometry_summary(virtual_geometry_source, scene_importer->get_resource_type(), params->values);
+	}
+#endif // _3D_DISABLED
+	virtual_geometry_info->set_text(text);
+	virtual_geometry_info->set_visible(!text.is_empty());
 }
 
 void ImportDock::set_edit_multiple_paths(const Vector<String> &p_paths) {
@@ -274,14 +296,22 @@ void ImportDock::set_edit_multiple_paths(const Vector<String> &p_paths) {
 			continue;
 		}
 
-		Vector<String> keys = config->get_section_keys("params");
+		HashMap<StringName, Variant> file_params;
+		for (const String &key : config->get_section_keys("params")) {
+			file_params[key] = config->get_value("params", key);
+		}
+		if (params->importer.is_valid()) {
+			// What the single file view shows for a file that predates an option.
+			params->importer->handle_compatibility_options(file_params);
+		}
 
-		for (const String &E : keys) {
+		for (const KeyValue<StringName, Variant> &param : file_params) {
+			const String E = param.key;
 			if (!value_frequency.has(E)) {
 				value_frequency[E] = Dictionary();
 			}
 
-			Variant value = config->get_value("params", E);
+			Variant value = param.value;
 
 			if (value_frequency[E].has(value)) {
 				value_frequency[E][value] = int(value_frequency[E][value]) + 1;
@@ -328,6 +358,7 @@ void ImportDock::set_edit_multiple_paths(const Vector<String> &p_paths) {
 	}
 
 	params->update();
+	_update_virtual_geometry_info();
 
 	List<Ref<ResourceImporter>> importers;
 	ResourceFormatImporter::get_singleton()->get_importers_for_file(p_paths[0], &importers);
@@ -483,6 +514,7 @@ void ImportDock::_preset_selected(int p_idx) {
 				}
 			}
 			params->update();
+			_update_virtual_geometry_info();
 		} break;
 		case ITEM_CLEAR_DEFAULT: {
 			ProjectSettings::get_singleton()->set(setting_name, Variant());
@@ -504,6 +536,7 @@ void ImportDock::_preset_selected(int p_idx) {
 				}
 			}
 			params->update();
+			_update_virtual_geometry_info();
 		} break;
 	}
 
@@ -729,6 +762,7 @@ void ImportDock::_notification(int p_what) {
 
 void ImportDock::_property_edited(const StringName &p_prop) {
 	_set_dirty(true);
+	_update_virtual_geometry_info();
 }
 
 void ImportDock::_set_dirty(bool p_dirty) {
@@ -814,6 +848,13 @@ ImportDock::ImportDock() {
 	// Make it possible to display tooltips stored in the XML class reference.
 	// The object name is set when the importer changes in `_update_options()`.
 	import_opts->set_use_doc_hints(true);
+
+	virtual_geometry_info = memnew(Label);
+	virtual_geometry_info->set_focus_mode(FOCUS_ACCESSIBILITY);
+	virtual_geometry_info->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+	virtual_geometry_info->set_custom_minimum_size(Size2(120, 0) * EDSCALE);
+	virtual_geometry_info->hide();
+	content->add_child(virtual_geometry_info);
 
 	hb = memnew(HBoxContainer);
 	content->add_child(hb);

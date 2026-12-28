@@ -25,12 +25,87 @@
 				Returns the intensity of the glow level [param idx].
 			</description>
 		</method>
+		<method name="get_scene_grading_contrast" qualifiers="const">
+			<return type="Color" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<description>
+				Returns the scene grade's contrast for [param range]. See [member scene_grading_contrast].
+			</description>
+		</method>
+		<method name="get_scene_grading_gain" qualifiers="const">
+			<return type="Color" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<description>
+				Returns the scene grade's gain for [param range]. See [member scene_grading_gain].
+			</description>
+		</method>
+		<method name="get_scene_grading_gamma" qualifiers="const">
+			<return type="Color" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<description>
+				Returns the scene grade's gamma for [param range]. See [member scene_grading_gamma].
+			</description>
+		</method>
+		<method name="get_scene_grading_offset" qualifiers="const">
+			<return type="Vector3" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<description>
+				Returns the scene grade's offset for [param range]. See [member scene_grading_offset].
+			</description>
+		</method>
+		<method name="get_scene_grading_saturation" qualifiers="const">
+			<return type="Color" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<description>
+				Returns the scene grade's saturation for [param range]. See [member scene_grading_saturation].
+			</description>
+		</method>
 		<method name="set_glow_level">
 			<return type="void" />
 			<param index="0" name="idx" type="int" />
 			<param index="1" name="intensity" type="float" />
 			<description>
 				Sets the intensity of the glow level [param idx]. A value above [code]0.0[/code] enables the level. Each level relies on the previous level. This means that enabling higher glow levels will slow down the glow effect rendering, even if previous levels aren't enabled.
+			</description>
+		</method>
+		<method name="set_scene_grading_contrast">
+			<return type="void" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<param index="1" name="contrast" type="Color" />
+			<description>
+				Sets the scene grade's contrast for [param range], as the [code]scene_grading_*_contrast[/code] properties do. See [member scene_grading_contrast].
+			</description>
+		</method>
+		<method name="set_scene_grading_gain">
+			<return type="void" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<param index="1" name="gain" type="Color" />
+			<description>
+				Sets the scene grade's gain for [param range], as the [code]scene_grading_*_gain[/code] properties do. See [member scene_grading_gain].
+			</description>
+		</method>
+		<method name="set_scene_grading_gamma">
+			<return type="void" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<param index="1" name="gamma" type="Color" />
+			<description>
+				Sets the scene grade's gamma for [param range], as the [code]scene_grading_*_gamma[/code] properties do. See [member scene_grading_gamma].
+			</description>
+		</method>
+		<method name="set_scene_grading_offset">
+			<return type="void" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<param index="1" name="offset" type="Vector3" />
+			<description>
+				Sets the scene grade's offset for [param range], as the [code]scene_grading_*_offset[/code] properties do. See [member scene_grading_offset].
+			</description>
+		</method>
+		<method name="set_scene_grading_saturation">
+			<return type="void" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<param index="1" name="saturation" type="Color" />
+			<description>
+				Sets the scene grade's saturation for [param range], as the [code]scene_grading_*_saturation[/code] properties do. See [member scene_grading_saturation].
 			</description>
 		</method>
 	</methods>
@@ -435,6 +510,79 @@
 		<member name="reflected_light_source" type="int" setter="set_reflection_source" getter="get_reflection_source" enum="Environment.ReflectionSource" default="0">
 			The reflected (specular) light source.
 		</member>
+		<member name="scene_grading_contrast" type="Color" setter="set_scene_grading_contrast" getter="get_scene_grading_contrast" default="Color(1, 1, 1, 1)">
+			Contrast around 18% grey, one factor for each channel: each channel becomes [code](value / 0.18) ^ contrast * 0.18[/code]. [code]1.0[/code] leaves it unchanged. Applies to the whole image; the [code]shadows[/code], [code]midtones[/code] and [code]highlights[/code] settings act on top of it in their own range. See [member scene_grading_enabled].
+		</member>
+		<member name="scene_grading_enabled" type="bool" setter="set_scene_grading_enabled" getter="is_scene_grading_enabled" default="false">
+			If [code]true[/code], the settings of this group grade the image in scene-linear light, before the tone curve: after exposure, glow, white balance and grain, and before the tonemapper (or a camera's log input LUT). Nothing is clipped by the grade, so a grade that would crush shadows or clip highlights after the curve keeps them inside the curve's range here, and HDR output keeps its headroom.
+			The grade works in the tone curve's working space: ACEScg with [member tonemap_mode] [constant TONE_MAPPER_CUSTOM] and [member tonemap_custom_working_space] [constant TONEMAP_WORKING_SPACE_ACESCG], linear Rec. 709 otherwise. For each pixel, in order: contrast, gain, offset, gamma and saturation. The shadows, midtones and highlights settings are blended by the pixel's scene-linear luminance ([member scene_grading_shadows_max], [member scene_grading_highlights_min]).
+			This is separate from the display-referred controls, which work on the finished picture: [member adjustment_enabled] and [member grading_enabled] still apply after the curve. It is also separate from [member tonemap_custom_pre_saturation], which is part of the film curve's own look: both apply, one after the other.
+			While every setting is neutral the frame is exactly as with the group off, at no cost.
+			[b]Note:[/b] In the Compatibility renderer a grade that changes something makes the scene go through the post-processing pass, as the adjustments do.
+		</member>
+		<member name="scene_grading_gain" type="Color" setter="set_scene_grading_gain" getter="get_scene_grading_gain" default="Color(1, 1, 1, 1)">
+			A multiplier for each channel: the slope of the ASC Color Decision List. [code]1.0[/code] leaves it unchanged. Applies to the whole image; the [code]shadows[/code], [code]midtones[/code] and [code]highlights[/code] settings act on top of it in their own range. See [member scene_grading_enabled].
+		</member>
+		<member name="scene_grading_gamma" type="Color" setter="set_scene_grading_gamma" getter="get_scene_grading_gamma" default="Color(1, 1, 1, 1)">
+			Gamma for each channel: the channel is raised to the power [code]1.0 / gamma[/code], so values above [code]1.0[/code] brighten what is below [code]1.0[/code] and darken what is above it. [code]1.0[/code] leaves it unchanged. Applies to the whole image; the [code]shadows[/code], [code]midtones[/code] and [code]highlights[/code] settings act on top of it in their own range. See [member scene_grading_enabled].
+		</member>
+		<member name="scene_grading_highlights_contrast" type="Color" setter="set_scene_grading_contrast" getter="get_scene_grading_contrast" default="Color(1, 1, 1, 1)">
+			Contrast of the highlights only. Multiplies [member scene_grading_contrast]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_highlights_gain" type="Color" setter="set_scene_grading_gain" getter="get_scene_grading_gain" default="Color(1, 1, 1, 1)">
+			Gain of the highlights only. Multiplies [member scene_grading_gain]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_highlights_gamma" type="Color" setter="set_scene_grading_gamma" getter="get_scene_grading_gamma" default="Color(1, 1, 1, 1)">
+			Gamma of the highlights only. Multiplies [member scene_grading_gamma]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_highlights_min" type="float" setter="set_scene_grading_highlights_min" getter="get_scene_grading_highlights_min" default="0.5">
+			The scene-linear luminance above which pixels count as highlights: the highlights settings fade in from this value and apply fully from [code]1.0[/code]. A value of [code]1.0[/code] or more switches them on abruptly at that luminance.
+		</member>
+		<member name="scene_grading_highlights_offset" type="Vector3" setter="set_scene_grading_offset" getter="get_scene_grading_offset" default="Vector3(0, 0, 0)">
+			Offset of the highlights only. Added to [member scene_grading_offset]; [code]Vector3(0, 0, 0)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_highlights_saturation" type="Color" setter="set_scene_grading_saturation" getter="get_scene_grading_saturation" default="Color(1, 1, 1, 1)">
+			Saturation of the highlights only. Multiplies [member scene_grading_saturation]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_midtones_contrast" type="Color" setter="set_scene_grading_contrast" getter="get_scene_grading_contrast" default="Color(1, 1, 1, 1)">
+			Contrast of the midtones only. Multiplies [member scene_grading_contrast]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_midtones_gain" type="Color" setter="set_scene_grading_gain" getter="get_scene_grading_gain" default="Color(1, 1, 1, 1)">
+			Gain of the midtones only. Multiplies [member scene_grading_gain]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_midtones_gamma" type="Color" setter="set_scene_grading_gamma" getter="get_scene_grading_gamma" default="Color(1, 1, 1, 1)">
+			Gamma of the midtones only. Multiplies [member scene_grading_gamma]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_midtones_offset" type="Vector3" setter="set_scene_grading_offset" getter="get_scene_grading_offset" default="Vector3(0, 0, 0)">
+			Offset of the midtones only. Added to [member scene_grading_offset]; [code]Vector3(0, 0, 0)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_midtones_saturation" type="Color" setter="set_scene_grading_saturation" getter="get_scene_grading_saturation" default="Color(1, 1, 1, 1)">
+			Saturation of the midtones only. Multiplies [member scene_grading_saturation]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_offset" type="Vector3" setter="set_scene_grading_offset" getter="get_scene_grading_offset" default="Vector3(0, 0, 0)">
+			A value added to each channel after [code]gain[/code] (linear light, clamped at [code]0.0[/code]): negative values deepen the blacks, positive values lift them. [code]0.0[/code] leaves it unchanged. Applies to the whole image; the [code]shadows[/code], [code]midtones[/code] and [code]highlights[/code] settings act on top of it in their own range. See [member scene_grading_enabled].
+		</member>
+		<member name="scene_grading_saturation" type="Color" setter="set_scene_grading_saturation" getter="get_scene_grading_saturation" default="Color(1, 1, 1, 1)">
+			Saturation around the luminance, one factor for each channel: [code]1.0[/code] leaves the channel unchanged, [code]0.0[/code] makes it grey. Applies to the whole image; the [code]shadows[/code], [code]midtones[/code] and [code]highlights[/code] settings act on top of it in their own range. See [member scene_grading_enabled].
+		</member>
+		<member name="scene_grading_shadows_contrast" type="Color" setter="set_scene_grading_contrast" getter="get_scene_grading_contrast" default="Color(1, 1, 1, 1)">
+			Contrast of the shadows only. Multiplies [member scene_grading_contrast]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_shadows_gain" type="Color" setter="set_scene_grading_gain" getter="get_scene_grading_gain" default="Color(1, 1, 1, 1)">
+			Gain of the shadows only. Multiplies [member scene_grading_gain]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_shadows_gamma" type="Color" setter="set_scene_grading_gamma" getter="get_scene_grading_gamma" default="Color(1, 1, 1, 1)">
+			Gamma of the shadows only. Multiplies [member scene_grading_gamma]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_shadows_max" type="float" setter="set_scene_grading_shadows_max" getter="get_scene_grading_shadows_max" default="0.09">
+			The scene-linear luminance below which pixels count as shadows: the shadows settings apply fully at [code]0.0[/code] and fade out up to this value. See [member scene_grading_enabled].
+		</member>
+		<member name="scene_grading_shadows_offset" type="Vector3" setter="set_scene_grading_offset" getter="get_scene_grading_offset" default="Vector3(0, 0, 0)">
+			Offset of the shadows only. Added to [member scene_grading_offset]; [code]Vector3(0, 0, 0)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_shadows_saturation" type="Color" setter="set_scene_grading_saturation" getter="get_scene_grading_saturation" default="Color(1, 1, 1, 1)">
+			Saturation of the shadows only. Multiplies [member scene_grading_saturation]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
 		<member name="sdfgi_bounce_feedback" type="float" setter="set_sdfgi_bounce_feedback" getter="get_sdfgi_bounce_feedback" default="0.5">
 			The energy multiplier applied to light every time it bounces from a surface when using SDFGI. Values greater than [code]0.0[/code] will simulate multiple bounces, resulting in a more realistic appearance. Increasing [member sdfgi_bounce_feedback] generally has no performance impact. See also [member sdfgi_energy].
 			[b]Note:[/b] Values greater than [code]0.5[/code] can cause infinite feedback loops and should be avoided in scenes with bright materials.
@@ -784,6 +932,21 @@
 		</constant>
 		<constant name="TONEMAP_WORKING_SPACE_ACESCG" value="1" enum="TonemapWorkingSpace">
 			The [constant TONE_MAPPER_CUSTOM] curve runs in ACEScg (AP1 primaries), with the saturation, blue correction and ACES sweetener settings. See [member tonemap_custom_working_space].
+		</constant>
+		<constant name="SCENE_GRADING_RANGE_ALL" value="0" enum="SceneGradingRange">
+			The whole image.
+		</constant>
+		<constant name="SCENE_GRADING_RANGE_SHADOWS" value="1" enum="SceneGradingRange">
+			The shadows: scene-linear luminance below [member scene_grading_shadows_max].
+		</constant>
+		<constant name="SCENE_GRADING_RANGE_MIDTONES" value="2" enum="SceneGradingRange">
+			The midtones: what is neither shadows nor highlights.
+		</constant>
+		<constant name="SCENE_GRADING_RANGE_HIGHLIGHTS" value="3" enum="SceneGradingRange">
+			The highlights: scene-linear luminance above [member scene_grading_highlights_min].
+		</constant>
+		<constant name="SCENE_GRADING_RANGE_MAX" value="4" enum="SceneGradingRange">
+			Represents the size of the [enum SceneGradingRange] enum.
 		</constant>
 		<constant name="GLOW_BLEND_MODE_ADDITIVE" value="0" enum="GlowBlendMode">
 			Adds the glow effect to the scene.

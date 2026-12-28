@@ -18,6 +18,7 @@ USE_COLOR_CORRECTION = false
 USE_1D_LUT = false
 USE_CAMERA_LUT = false
 USE_COLOR_GRADING = false
+USE_SCENE_GRADING = false
 USE_CAMERA_EFFECTS = false
 USE_LIGHT_SHAFTS = false
 USE_AUTO_EXPOSURE = false
@@ -328,6 +329,11 @@ void main() {
 		color.rgb = apply_camera_grain(color.rgb, gl_FragCoord.xy, grain, auto_exposure_gain, uint(view));
 	}
 
+#ifdef USE_SCENE_GRADING
+	// The Environment's scene grade, on the finished scene-linear picture.
+	color.rgb = scene_grading_apply(color.rgb, tonemapper == TONEMAPPER_CUSTOM && tonemap_custom_sweeteners.x > 0.5, scene_grading);
+#endif
+
 #ifdef USE_CAMERA_LUT
 	color.rgb = apply_camera_tonemapping(color.rgb, camera_lut_params);
 	// The camera's display LUT: the camera's look, before the Environment's adjustments grade it.
@@ -338,6 +344,9 @@ void main() {
 
 #ifdef USE_GLOW_SOFTLIGHT
 	{
+#ifdef USE_SCENE_GRADING
+		glow = scene_grading_apply(glow, tonemapper == TONEMAPPER_CUSTOM && tonemap_custom_sweeteners.x > 0.5, scene_grading);
+#endif
 #ifdef USE_CAMERA_LUT
 		vec3 toned_glow = apply_camera_tonemapping(glow, camera_lut_params);
 #else
