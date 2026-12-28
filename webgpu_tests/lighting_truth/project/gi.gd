@@ -94,6 +94,8 @@ func reset() -> void:
 	for setting: String in PRESET_PROJECT_SETTINGS:
 		ProjectSettings.set_setting(setting, false)
 	root.shadow_clipmap_quality = Viewport.SHADOW_CLIPMAP_QUALITY_OFF
+	RenderingServer.gi_set_use_half_resolution(false)
+	env.sdfgi_cascades = 4
 	root.positional_shadow_atlas_size = 4096
 	root.set_positional_shadow_atlas_quadrant_subdiv(0, Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_4)
 	RenderingServer.environment_set_ssao_method(RenderingServer.ENV_SSAO_METHOD_ASSAO)
@@ -148,9 +150,9 @@ func variant(n: String) -> int:
 		"skyonly":  # calibration: unoccluded sky ambient, no sun
 			sun.visible = false
 			return 20
-		"preset", "preset_rt":
+		"preset", "preset_rt", "preset_lighter":
 			# The lighting half of CinematicPreset alone (the truth is scene referred: no tone curve, bloom or exposure).
-			var tier := CinematicPreset.LIGHTING_TIER_RASTER if n == "preset" else CinematicPreset.LIGHTING_TIER_RAY_TRACING
+			var tier: CinematicPreset.LightingTier = {"preset": CinematicPreset.LIGHTING_TIER_RASTER, "preset_rt": CinematicPreset.LIGHTING_TIER_RAY_TRACING, "preset_lighter": CinematicPreset.LIGHTING_TIER_LIGHTER}[n]
 			CinematicPreset.apply_lighting(root, env, sun, tier)
 			return 600
 		"base":

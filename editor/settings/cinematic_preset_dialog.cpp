@@ -31,6 +31,7 @@
 #include "cinematic_preset_dialog.h"
 
 #include "core/config/project_settings.h"
+#include "core/object/callable_mp.h"
 #include "editor/editor_interface.h"
 #include "editor/editor_node.h"
 #include "editor/editor_undo_redo_manager.h"
@@ -38,6 +39,7 @@
 #include "scene/gui/box_container.h"
 #include "scene/gui/check_box.h"
 #include "scene/gui/label.h"
+#include "scene/gui/option_button.h"
 #include "scene/main/cinematic_preset.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -87,6 +89,24 @@ static Camera3D *_find_current_camera(Node *p_root) {
 }
 #endif // _3D_DISABLED
 
+enum {
+	LIGHTING_FULL,
+	LIGHTING_LIGHTER,
+};
+
+int CinematicPresetDialog::_get_lighting_tier() const {
+#ifndef _3D_DISABLED
+	const CinematicPreset::LightingTier detected = CinematicPreset::get_lighting_tier();
+	// Mobile and Compatibility are left alone whatever the drop-down says.
+	if (detected != CinematicPreset::LIGHTING_TIER_NONE && lighting->get_selected_id() == LIGHTING_LIGHTER) {
+		return CinematicPreset::LIGHTING_TIER_LIGHTER;
+	}
+	return detected;
+#else
+	return 0;
+#endif // _3D_DISABLED
+}
+
 void CinematicPresetDialog::_apply_to_scene(Node *p_root) {
 #ifndef _3D_DISABLED
 	WorldEnvironment *world_environment = _find_first<WorldEnvironment>(p_root);
@@ -95,7 +115,7 @@ void CinematicPresetDialog::_apply_to_scene(Node *p_root) {
 		camera = _find_first<Camera3D>(p_root);
 	}
 	DirectionalLight3D *sun = CinematicPreset::find_sun(p_root);
-	const CinematicPreset::LightingTier tier = CinematicPreset::get_lighting_tier();
+	const CinematicPreset::LightingTier tier = CinematicPreset::LightingTier(_get_lighting_tier());
 	if (!world_environment && !camera && !sun) {
 		return;
 	}
@@ -166,7 +186,7 @@ void CinematicPresetDialog::_apply_to_scene(Node *p_root) {
 
 void CinematicPresetDialog::ok_pressed() {
 #ifndef _3D_DISABLED
-	const Error err = CinematicPreset::write_project_settings();
+	const Error err = CinematicPreset::write_project_settings(CinematicPreset::LightingTier(_get_lighting_tier()));
 	if (err != OK) {
 		EditorNode::get_singleton()->show_warning(TTR("Couldn't save the project settings."));
 		return;
@@ -178,8 +198,7 @@ void CinematicPresetDialog::ok_pressed() {
 #endif // _3D_DISABLED
 }
 
-void CinematicPresetDialog::popup_dialog() {
-	apply_to_scene->set_disabled(EditorInterface::get_singleton()->get_edited_scene_root() == nullptr);
+void CinematicPresetDialog::_update_changes() {
 	String text = TTR("These project settings will be written (restart the editor to see all of them):") + "\n";
 #ifndef _3D_DISABLED
 	const Dictionary settings = CinematicPreset::get_project_settings(CinematicPreset::LIGHTING_TIER_NONE);
@@ -188,23 +207,35 @@ void CinematicPresetDialog::popup_dialog() {
 	}
 	text += "\n\n" + TTR("Applied to the open scene: the film tone curve, bloom, vignette, local and auto exposure and motion blur, on its WorldEnvironment and current Camera3D (undo works).");
 
-	const CinematicPreset::LightingTier tier = CinematicPreset::get_lighting_tier();
+	const CinematicPreset::LightingTier tier = CinematicPreset::LightingTier(_get_lighting_tier());
 	String tier_name = TTR("none: Mobile and Compatibility renderers are left alone");
 	if (tier == CinematicPreset::LIGHTING_TIER_RAY_TRACING) {
-		tier_name = TTR("ray tracing");
+		tier_name = TTR("full, ray tracing");
 	} else if (tier == CinematicPreset::LIGHTING_TIER_RASTER) {
-		tier_name = TTR("no ray tracing");
+		tier_name = TTR("full, no ray tracing");
+	} else if (tier == CinematicPreset::LIGHTING_TIER_LIGHTER) {
+		tier_name = TTR("lighter, for slower graphics cards");
 	}
-	text += "\n\n" + vformat(TTR("Lighting (tier detected on this machine: %s)"), tier_name);
-	const Dictionary lighting = CinematicPreset::get_lighting_project_settings(tier);
-	for (const KeyValue<Variant, Variant> &kv : lighting) {
+	text += "\n\n" + vformat(TTR("Lighting (%s)"), tier_name);
+	const Dictionary lighting_settings = CinematicPreset::get_lighting_project_settings(tier);
+	for (const KeyValue<Variant, Variant> &kv : lighting_settings) {
 		text += "\n" + String(kv.key) + " = " + kv.value.get_construct_string();
 	}
-	if (tier != CinematicPreset::LIGHTING_TIER_NONE) {
-		text += "\n\n" + TTR("Applied to the open scene: SDFGI, SSAO and SSR on its WorldEnvironment, the physical atmosphere if the scene has a sun and no sky of its own, and shadows with close-up cascade splits on the brightest DirectionalLight3D.");
+	if (tier == CinematicPreset::LIGHTING_TIER_LIGHTER) {
+		text += "\n\n" + TTR("Applied to the open scene: SDFGI with 0.1 m cells and at most 4 cascades, so bounce light in a box 102 m across at most (the full preset keeps the scene's reach), SSAO, screen-space reflections off, the physical atmosphere if the scene has a sun and no sky of its own, and shadows with close-up cascade splits on the brightest DirectionalLight3D.");
+	} else if (tier != CinematicPreset::LIGHTING_TIER_NONE) {
+		text += "\n\n" + TTR("Applied to the open scene: SDFGI with cells of 0.1 m reaching as far as before, SSAO and SSR on its WorldEnvironment, the physical atmosphere if the scene has a sun and no sky of its own, and shadows with close-up cascade splits on the brightest DirectionalLight3D.");
 	}
 #endif // _3D_DISABLED
 	changes->set_text(text);
+}
+
+void CinematicPresetDialog::popup_dialog() {
+	apply_to_scene->set_disabled(EditorInterface::get_singleton()->get_edited_scene_root() == nullptr);
+#ifndef _3D_DISABLED
+	lighting->set_disabled(CinematicPreset::get_lighting_tier() == CinematicPreset::LIGHTING_TIER_NONE);
+#endif // _3D_DISABLED
+	_update_changes();
 	popup_centered(Size2(620, 0) * EDSCALE);
 }
 
@@ -214,6 +245,18 @@ CinematicPresetDialog::CinematicPresetDialog() {
 
 	VBoxContainer *vbox = memnew(VBoxContainer);
 	add_child(vbox);
+
+	HBoxContainer *lighting_row = memnew(HBoxContainer);
+	vbox->add_child(lighting_row);
+	Label *lighting_label = memnew(Label);
+	lighting_label->set_text(TTRC("Lighting:"));
+	lighting_row->add_child(lighting_label);
+	lighting = memnew(OptionButton);
+	lighting->set_accessibility_name(TTRC("Lighting:"));
+	lighting->add_item(TTRC("Full"), LIGHTING_FULL);
+	lighting->add_item(TTRC("Lighter (slower graphics cards)"), LIGHTING_LIGHTER);
+	lighting->connect(SceneStringName(item_selected), callable_mp(this, &CinematicPresetDialog::_update_changes).unbind(1));
+	lighting_row->add_child(lighting);
 
 	changes = memnew(Label);
 	changes->set_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
