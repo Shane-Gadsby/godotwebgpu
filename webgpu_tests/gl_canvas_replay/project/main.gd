@@ -265,6 +265,29 @@ func _steps() -> Array:
 	]
 
 
+# A HUD that changes all the time stops being looked at for a while (task 1161): every frame, then every other frame,
+# where each recording would be kept and never drawn again. run.sh counts, between the PHASE lines, how often it was looked
+# at, and checks that it is replayed again once it stays still.
+func _restless(p_number: int) -> void:
+	var at := label.position
+	for every in [1, 2]:
+		print("PHASE restless%d" % every)
+		for i in 120:
+			if i % every == 0:
+				label.position = at + Vector2((i / every) % 2 * 4, 0) # Back and forth.
+			await get_tree().process_frame
+		await _save("%02d_restless%d" % [p_number, every])
+	print("PHASE stopped")
+	label.position = at + Vector2(6, 6)
+	await _save("%02d_stopped_first" % p_number)
+	for i in 90:
+		await get_tree().process_frame
+	print("PHASE still")
+	for i in 30:
+		await get_tree().process_frame
+	await _save("%02d_stopped_settled" % p_number)
+
+
 func _save(p_name: String) -> void:
 	await RenderingServer.frame_post_draw
 	var image := get_viewport().get_texture().get_image()
@@ -316,6 +339,7 @@ func _ready() -> void:
 			await get_tree().process_frame
 		await _save("%02d_%s_settled" % [number, step[0]])
 		number += 1
+	await _restless(number)
 	print("DONE")
 	RenderingServer.free_rid(raw_item)
 	RenderingServer.free_rid(raw_texture)
