@@ -260,8 +260,8 @@ renderer and need no light or shadow settings.
   and glow when lit from behind. `scatter` (0.35) on the hair's material scales the light sent back. With less than one
   hair in the way the older stand-in term is used. Ribbons, shell and strand pass share one model
   (`modules/metahuman/shaders/metahuman_hair_model_inc.glsl`), which never gives back more light than it receives. Reimport
-  the character to get it (the strand pass changes with the engine alone). Area lights still light ribbons and shell with
-  the engine's default shading, not the hair model.
+  the character to get it (the strand pass changes with the engine alone). Area lights light ribbons, shell and strands
+  with the same model (round highlight whatever the shape); reimport an older character.
 - **On the skin** (`skin_occlusion`): the same march from the skin along its bent normal, through a grid of every groom
   without the head. `hair_occlusion_density` and `hair_occlusion_light` are uniforms of the skin and eye shell materials.
   Fuzz takes it too, three times as dense, and where its skin faces the camera it fades out under hair, or it would
@@ -277,7 +277,14 @@ material you put on a hair or skin mesh gets the grid by itself if its shader de
 
 Off by default, twice: the import option writes the strands, and the project setting `rendering/hair/strand_pass`
 draws them. With the option on, the importer adds a `MetaHumanStrandHair` node per scalp groom under the skeleton,
-holding a `MetaHumanStrandData` resource (every strand and a density grid, `MetaHumanHairDensity`). In a running game with
+holding a `MetaHumanStrandData` resource (every strand and a density grid, `MetaHumanHairDensity`). Brows, lashes,
+beard, moustache and fuzz get one each (`rendering/hair/strand_face_hair`, on; reimport an older character; at true width
+brows and lashes look paler than the ribbons). `rendering/hair/strand_quality` is Ribbons (0, default on phones), Reduced
+(1: half resolution, half the strands) or Full (2, default). `rendering/hair/strand_shadows` (on) draws the sun's shadow of
+the scalp hair from the strands; other lights and shadow clipmaps keep the ribbon caster. GTX 1080, 1080p, MSAA 2x, whole
+frame, ribbons / Reduced / Full: head at 1 m 6.1 / 10.5 / 15.2 ms, at 3 m 4.7 / 4.8 / 6.4, close up 10.3 / 39.9 / 50.7
+(the newer figures; the tables below were measured before the face hair joined). Web screens too large for WebGPU's 128 MiB
+binding draw the hair at a lower resolution. Not run on a phone. In a running game with
 the setting on, under Forward+ with a perspective camera, the node has the renderer draw the groom strand by strand and
 leaves the ribbons casting shadows only. With the setting off, in the editor, under Mobile or Compatibility, in XR, or
 with the node hidden, the ribbons draw as before. Nothing has to be added to the scene.

@@ -171,6 +171,12 @@ antialiasing (Native AA, DLAA).
 - **On the web** a viewport that asks for FSR 3 or DLSS renders with FSR 2 at the same quality's resolution, and frame generation
   does nothing. In Mobile and Compatibility such a viewport renders with bilinear scaling.
 - A Compatibility renderer ignores TAA, FSR 1 and FSR 2 (bilinear).
+- With FSR 2 or FSR 3 (Forward+, opaque viewport), alpha antialiasing on Alpha Scissor or Alpha Hash materials is drawn as a
+  plain cut-out the upscaler antialiases, so foliage does not flicker.
+  `rendering/scaling_3d/fsr3_accumulation_added_per_frame` defaults to 1.0 (AMD: 0.333).
+- FSR 2 with `rendering/scaling_3d/history_scale` 2.0 leaves a trail for a few frames behind things moving across foliage or
+  hair (FSR 2's own; FSR 3's is far smaller).
+- GTAO (`rendering/environment/ssao/method`) has `ssao/bent_normals` and `ssao/visibility_bitmask`, both off, small gain.
 - Frame generation holds each real frame back half a frame time: turn on low latency mode with it (`rendering/low_latency/mode`).
 
 ## 6. Virtual geometry, GPU-driven culling and the other native-only GPU features
@@ -224,9 +230,13 @@ func apply_audio_options() -> void:
   with Box3D, so 33 sounds at high quality use a fraction of a millisecond a frame. Reverb's convolution is 1 to 3 percent of a core.
   Use simple colliders, not detailed meshes. Measure with `AudioServer.get_occlusion_stats()` and `get_reverb_stats()`; lower a
   quality before turning a feature off.
-- **Limits:** HRTF needs stereo output (surround keeps its own panning) and `AudioWorklet` on the web. Occlusion has no diffraction
-  (a sound behind a corner is as muffled as behind a wall) and one cutoff per material (`AudioServer.set_occlusion_layer_material()`
-  sets a material per physics layer). Reverb has two frequency bands and no early reflections. On the web a bus effect on the reverb
+- **Limits:** HRTF needs stereo output (surround keeps its own panning) and `AudioWorklet` on the web. Diffraction
+  is on wherever occlusion is (sound goes round corners and through doorways); one cutoff per material (`AudioServer.set_occlusion_layer_material()`
+  sets a material per physics layer). Occlusion and reverb have three bands (below 500 Hz, to 2 kHz, above;
+  `AcousticMaterial.low_frequency_transmission` and `mid_frequency_absorption`, -1 = same as the other). Early reflections
+  are off by default (`audio/general/3d_early_reflections`, `AudioServer.early_reflections_enabled`,
+  `audio/acoustics/early_reflections_max_sounds` 16, web 8, `AudioStreamPlayer3D.use_early_reflections`): one bounce only,
+  and with reverb on the first 100 ms are counted twice. On the web a bus effect on the reverb
   bus does not reach a Sample-playback sound, because Sample playback runs no bus effects.
 - Everything on the web audio side (Sample playback by default, no bus effects, autoplay) is in `Web-Export-Agent-Guide.md`.
 

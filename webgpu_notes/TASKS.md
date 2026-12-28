@@ -8966,8 +8966,8 @@ owner wants them (they are project-wide now); the web export of the importance p
 The working notes these entries (4.577 to 4.664) were condensed from, with every table and test figure, are in the history:
 `git show e78b4b9c6b9:webgpu_notes/pending/<task>.md`.
 
-- Spatial audio (1072, 1168): bus effects do not colour the reverb; early reflections, more bands and three-bend diffraction are not built; only the `nothreads` web export was run.
-- Hair (1119): area lights light ribbons and shell with default shading (needs the light's unclipped form factor); the strand pass was not run in a browser.
+- Spatial audio (1072, 1168): bus effects do not colour the reverb; three-bend diffraction is not built; early reflections (1169) are one bounce and their web cost is unmeasured; only the `nothreads` web export was run.
+- Hair (1122, 1171): not run on a phone; `strand_web.mjs` not run; an area light behind the head leaves strand brows paler than ribbons.
 - Sun shadows (1131, 1172): the map holds one surface, so rays pass under floating casters; cheaper than 1172 needs a max height per page.
 - HTML UI (1170, 1145): a follow on a recycled `bind:virtual` row stays with the row. The GDExtension has no idle view sleeping, and blurs band on stock's Compatibility (4.672).
 - Ray tracing (1095): find which pair of commands needs the full barrier.
@@ -8980,7 +8980,7 @@ The working notes these entries (4.577 to 4.664) were condensed from, with every
 - MetaHuman (1069 to 1091): teeth shade is fixed, the body has no occlusion, grooms are not occluders; an open mouth's corner still differs a little with 8 weights against 12; fewer guides at middle distance is not built.
 - Contact shadows (1084): choose lamps by screen effect and restrict each pass to its rectangle.
 - Sprites moving in Compatibility (1161): native is about +7.7% (not split); other `srgb_to_linear()` ternaries may cost the same on the web.
-- FSR (1099): alpha to coverage writing alpha 1 under a temporal upscaler was filed as its own card; MSAA under FSR 3 needs a velocity resolve that keeps object motion.
+- FSR (1099, 1166): the FSR 2 wake at history 2.0 stays (4.675); MSAA under FSR 3 needs a velocity resolve that keeps object motion.
 - SDFGI (1128): at Y scale 75%, bright bands after walking in are fixed for occlusion only (1156); room A shade and the doorway at Y 100% miss the card's criteria.
 - Parallax (1105): timing on the RTX 4080 (job 4340) and on the web.
 
@@ -10635,6 +10635,8 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 357. **A shader that writes `DEPTH` must give the same value in the depth pre-pass and the colour pass.** Forward+ drew the pre-pass with the default material, and ANGLE rounds a written depth differently between the two programs. *(December 2026, task 1105)*
 358. **A `dot()` of two unit vectors can round above 1**, and `pow(1.0 - that, 5.0)` is then NaN, which a screen-space blur turns into a black block. Clamp on both sides. *(December 2026, task 1176)*
 359. **Check which web template file a tier picked up, not only that scons calls the flavour you built up to date.** A `dlink_enabled=yes` build leaves `godot.web.template_release.wasm32.nothreads.zip` as old as it was, and most tiers use that one by default: 1172's web pictures showed shadows from before 1131, 1105's first run showed no difference with its options on. `shadow_clipmap_web/run.sh` now compares the template's commit with the editor's and holds native against web within `NW_MAX` (0.008). *(December 2026, task 1177)*
+
+360. **Alpha 1 written to the colour buffer by a transparent-pass surface is a reactive mask to FSR 2 and FSR 3**, which then drop their history there and flicker. A surface there also writes no motion vectors, which the dropped history hides. *(December 2026, task 1166)*
 
 ## 4. Archive: completed work
 
@@ -19087,7 +19089,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 ### 4.662 1099: FSR 3.1 tuning keys against flicker (December 2026) *(board task 1099)*
 
-- `rendering/scaling_3d/fsr3_reactiveness_scale` and `fsr3_accumulation_added_per_frame` (AMD's defaults). Their gain is mostly alpha to coverage foliage writing alpha 1, which FSR reads as fully reactive. RCAS causes a fifth of the flicker. The fork turns MSAA off under FSR 3 because the motion vector store pass is overwritten by the MSAA velocity resolve, not because of a limit in AMD's code. Test: `fsr3_keys/`.
+- `rendering/scaling_3d/fsr3_reactiveness_scale` (1.0, AMD's) and `fsr3_accumulation_added_per_frame` (1.0 since H1104, not AMD's 1/3; set 0.333 for AMD's). `fsr_sharpness` stays 0.2. See 4.675. Their gain is mostly alpha to coverage foliage writing alpha 1, which FSR reads as fully reactive. RCAS causes a fifth of the flicker. The fork turns MSAA off under FSR 3 because the motion vector store pass is overwritten by the MSAA velocity resolve, not because of a limit in AMD's code. Test: `fsr3_keys/`.
 
 ### 4.663 1120: MetaHuman peach fuzz (December 2026) *(board task 1120)*
 
@@ -19118,14 +19120,14 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - New `BaseMaterial3D` options, all off (the shader text is then unchanged): `heightmap_refine_steps` (0 to 16), `heightmap_depth_offset` (writes `DEPTH`, decals follow), `heightmap_self_shadow` and `heightmap_self_shadow_steps` (16; first directional light only), `heightmap_clip_edges`. New spatial built-ins: `MAIN_LIGHT_DIRECTION`, `MAIN_LIGHT_VISIBILITY`, `DECAL_VERTEX`. Shadow maps keep the flat mesh.
 - Any shader writing `DEPTH` is fixed twice: Forward+'s pre-pass used the default material, so a pushed-back surface vanished (now the material's own shader, GREATER_OR_EQUAL); WebGL 2 showed holes (247 pixels), and the Compatibility colour pass now adds 1.2e-7 (§3 trap 357). Such a shader meant to sit exactly on a surface now sits that much in front.
 - GPU ms for a 1080p parallax plane, GTX 1080, Forward+, native (job 4339): none at 8/16/32 layers 1.16 / 1.27 / 1.43; self shadow 1.51 / 1.62 / 1.79; 5 refine steps at 8, 1.30; all three at 16, 2.05. The RTX 4080 run (job 4340) was still queued, and web export timing was not done.
-- Tests: `tests/scene/test_material_parallax.cpp`, the `parallax_relief` arm of `webgpu_tests/forward_plus` (needs a `dlink` template built with this change; RTX 4080). Look open.
+- Tests: `tests/scene/test_material_parallax.cpp`, the `parallax_relief` arm of `webgpu_tests/forward_plus` (needs a `dlink` template built with this change; RTX 4080). Look approved (29 December).
 
 ### 4.669 1108: Displacement from a height map at import (December 2026) *(board task 1108)*
 
 - Advanced Import Settings, per mesh: `generate/displacement/height_map`, `scale` (0.05 m), `mid_level` (0.5), `edge_length_mm` (5), `max_triangles` (5,000,000). The mesh is subdivided and displaced before LODs, shadow mesh and virtual geometry (`editor/import/3d/mesh_displacement.cpp`); virtual geometry under Default even with the threshold at 0.
 - A 2 m square, GTX 1080 machine (bq 4365): import 6.8 s at 5 mm against 26.8 s at 2 mm, peak memory 977 against 1,996 MB. 640,048 against 4,002,790 triangles, `.vgpages` 41.2 against 258.9 MB.
 - Limits: virtual geometry is native Vulkan only, so the web and Mobile draw a dense mesh with LODs; skinned and blend-shaped meshes and surfaces without UVs are skipped; collision and lightmap unwrap keep the base mesh; reimport after changing the height map.
-- Tests: `[MeshDisplacement]` (8 cases), `webgpu_tests/virtual_geometry/displacement.sh`. Look open.
+- Tests: `[MeshDisplacement]` (8 cases), `webgpu_tests/virtual_geometry/displacement.sh`. Look approved (29 December).
 
 ### 4.670 1113, 1073: DLSS in one's own exports (December 2026) *(board tasks 1113, 1073)*
 
@@ -19137,7 +19139,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 - One trace in the clipmap's blend band, 3 samples a ray instead of 4, rays end at twice the highest caster, an empty moving layer is not read, early way out after 3 rays. 2 degree penumbrae are 4 to 5% further from ray traced, with a little more grain.
 - GPU ms, GTX 1080, 1080p, default quality (bq 4349, card not steady), before 1131 / 1131 / now: outdoors clipmap 0.5 deg 2.34 / 5.16 / 3.65; 2 deg 2.34 / 5.27 / 3.83; face clipmap 6.73 / 13.04 / 8.48; outdoors cascades 2.49 / 3.26 / 2.77; face cascades 6.68 / 7.81 / 7.24. The targets (+1.0 ms clipmap outdoors, +1.5 face) were missed: +1.31 and +1.75. The RTX 4080 SUPER run (bq 4428) was still queued.
-- Going further needs a max-height-per-page structure. Tests: `[ShadowClipmap]` (15), `shadow_penumbra/`, `shadow_clipmap_web/`. On a web template built from the same commit (e1a99010177, RTX 4080 SUPER) native against web is 0.0026 RMSE near and 0.0001 far; the 0.011 and 0.0125 first reported came from a stale template (task 1177, §3 trap 359). Look open.
+- Going further needs a max-height-per-page structure. Tests: `[ShadowClipmap]` (15), `shadow_penumbra/`, `shadow_clipmap_web/`. On a web template built from the same commit (e1a99010177, RTX 4080 SUPER) native against web is 0.0026 RMSE near and 0.0001 far; the 0.011 and 0.0125 first reported came from a stale template (task 1177, §3 trap 359). Look approved (29 December).
 
 ### 4.672 1174, 979: The HTML UI GDExtension builds again (December 2026) *(board tasks 1174, 979)*
 
@@ -19148,7 +19150,36 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 ### 4.673 1176: Black rectangle on a MetaHuman eye (December 2026) *(board task 1176)*
 
 - The eye shader raised `1.0 - dot(normal, VIEW)` to a power; a dot rounding above 1 gave NaN, which subsurface scattering spread into a rectangle (area light branch; the sun and lamp Burley terms had the same hazard). All four dots are clamped. **Existing MetaHumans need a Reimport.**
-- Seen on lavapipe, not at the same view on an RTX 4080. `eye_check.gd` `check_finite` (166,216 non-finite pixels before, 0 after). The engine's `NORMAL` terms cannot be forced by the check. Look open.
+- Seen on lavapipe, not at the same view on an RTX 4080. `eye_check.gd` `check_finite` (166,216 non-finite pixels before, 0 after). The engine's `NORMAL` terms cannot be forced by the check. Look approved (29 December).
+
+### 4.674 1169: Three frequency bands and early reflections (December 2026) *(board task 1169)*
+
+- Occlusion and reverb have three bands (below 500 Hz, to 2 kHz or the cutoff, above). `AcousticMaterial.low_frequency_transmission` and `mid_frequency_absorption` default to -1 (same as the other), so old resources behave as before. Diffraction now fits a low shelf, so bass comes through more behind a screen. Impulse response synthesis went from 2.0 to 4.1 ms per 2 s stereo response (native, spread over frames).
+- First-order image sources, off by default: `audio/general/3d_early_reflections`, `audio/acoustics/early_reflections_max_sounds` (16, web 8), `AudioServer.early_reflections_enabled`, `AudioStreamPlayer3D.use_early_reflections`. One bounce; with reverb on the first 100 ms are counted twice; a Stream sound's echoes stop with it.
+- Cost, not through media-bench: tracer 57 us an update for 8 sounds, 79 for 16, 138 for 32 (15 a second); mixer about 0.1% of a core a sound. Web cost and the threaded export not measured.
+- Tests: `*[Audio*`, `webgpu_tests/web_audio/` (`reflections_tests.js`). The occlusion and reverb tracers only connect in the first SceneTree of a unit test run (no effect in a game).
+
+### 4.675 1166, 1099, 1106, 1077: Foliage with alpha to coverage under FSR (December 2026) *(board tasks 1166, 1099, 1106, 1077)*
+
+- Alpha antialiased materials wrote alpha 1 in the alpha pass, which FSR 2 and 3 read as fully reactive. With FSR 2 or 3, an opaque viewport and Alpha Scissor or Hash, they are now opaque cut-outs with motion vectors (`ShaderData::is_temporal_cutout()`), kept at three quarters up the soft edge. Also: alpha to coverage without MSAA drew nothing on WebGPU. FSR 3 accumulation is 1.0. RCAS (1077) causes the black dot under FSR 3; sharpness default unchanged.
+- RTX 4080 SUPER, 1080p, flicker before / after: FSR 2 1.66 / 1.13, FSR 3 1.00 / 0.51, at history 2: 0.75 / 0.28 and 0.85 / 0.42. GTX 1080 GPU time FSR 2 4.02 to 3.79 ms, FSR 3 4.35 to 4.11 (bq 4275; 4080 job 4276 still queued when written).
+- **Left as is:** FSR 2 at history 2.0 leaves a wake behind things moving across foliage (ghost 4.45 to 4.50 against 0.1 before; opaque leaves 3.14). It is FSR 2's clamp box widening with the upscale ratio; forcing it to 1 cuts the wake but raises flicker from 0.26 to 0.87.
+- 1106 (flicker analysis pass) not built: at history 2 the target was met by the fix; at history 1.0 FSR 2 still flickers about twice FSR 3. MSAA 4x under FSR 2 costs +41% (GTX 1080, bq 4127); FSR 3 turns it off because of the velocity resolve.
+- Tests: `webgpu_tests/a2c_temporal/` (`run.sh`, `web.sh`), `fsr3_keys/`.
+
+### 4.676 1134: GTAO bent normals and visibility bitmask (December 2026) *(board task 1134)*
+
+- `rendering/environment/ssao/bent_normals`, `visibility_bitmask`, `visibility_bitmask_thickness` (0.25 m), Forward+, both off. The AO texture becomes RGBA8 with bent normals; GI shader binding 20.
+- **Missed its target** (a fifth less crease error): bent normals gave 12, 6 and 0% (`lighting_truth`, SDFGI 0.1 m), because SDFGI's own level dominates. The user kept both as options.
+- Tests: `webgpu_tests/gtao_bent_normals/` (native RTX 4080 SUPER and Chrome). `sdfgi_occ` has 3 rows out of range with or without this; converter smoke reports stale interface references on webgpu-4.8.
+
+### 4.677 1122, 1171: Face hair in the strand pass, hair tiers, strand sun shadow, area lights (December 2026) *(board tasks 1122, 1171)*
+
+- Brows, lashes, beard, moustache and fuzz go through the strand pass (`rendering/hair/strand_face_hair`, on); `rendering/hair/strand_quality` Ribbons / Reduced / Full (Full; phones Ribbons); `rendering/hair/strand_shadows` (on) casts the sun's scalp shadow from the strands. Past 8192 rows the guide texture uses more columns (twelve heads drew no hair). On the web the pass lowers resolution to fit the 128 MiB binding.
+- Area lights light ribbons and shell with the hair model, through new `light()` built-ins `LIGHT_AREA_VECTOR` and `LIGHT_AREA_COLOR`.
+- **Existing MetaHumans need a Reimport.**
+- GTX 1080, 1080p, MSAA 2x, ms (bq 4393), ribbons / Full / Reduced / Full with casters: head at 1 m 6.10 / 15.22 / 10.52 / 13.82; 3 m 4.72 / 6.43 / 4.81 / 6.24; close 10.29 / 50.67 / 39.92 / 48.76. RTX 4080 job 4392 queued. Not run on a phone; `strand_web.mjs` and a WebGL 2 browser run not done. Chrome on an RTX 4080 matches native at 1080p.
+- Seen: with an area light behind the head and no shadows, strand brows are paler than ribbon brows. A second view without the pass gets no sun shadow of the scalp hair.
 
 ## 5. References: retired docs
 
