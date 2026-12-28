@@ -5217,6 +5217,7 @@ void RendererSceneCull::_shadow_clipmap_update(Scenario *p_scenario, RID p_viewp
 				any_mesh_instances = true;
 			}
 			shadow_data.instances.push_back(static_cast<InstanceGeometryData *>(instance->base_data)->geometry_instance);
+			state.map.add_caster(pass, instance->transformed_aabb);
 			caster_count++;
 		}
 	}

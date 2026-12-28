@@ -718,7 +718,7 @@ vec2 directional_receiver_gradient(mat4 p_matrix, vec3 p_normal, vec3 p_light_di
 // The map's first surface is all there is to know: what lies behind it is not stored. A ray that passes under a floating
 // caster is let through by the second read (nothing is there at its height); a caster thinner than the gaps between the
 // samples' rays can be missed.
-#define SHADOW_TRACE_STEPS 4
+#define SHADOW_TRACE_STEPS 3
 #define SHADOW_TRACE_NEAREST 0.05 // Meters up the light where the first sample along a ray is.
 #define SHADOW_TRACE_WIDEST 1.5 // The radius in meters a penumbra can grow to.
 
@@ -774,8 +774,8 @@ half sample_directional_soft_shadow(texture2D shadow, mat4 p_matrix, vec3 p_coor
 	bool seen = above > 0.0;
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0u; i < trace.rays; i++) {
-		if (i == 4u && !seen) {
-			return half(1.0); // Four rays found nothing over the receiver anywhere along their way.
+		if (i == 3u && !seen) {
+			return half(1.0); // Three rays found nothing over the receiver anywhere along their way.
 		}
 		vec2 way = shadow_trace_way(trace, i) * p_size;
 		vec2 rate = across_x * way.x + across_y * way.y; // uv per meter up the ray.
