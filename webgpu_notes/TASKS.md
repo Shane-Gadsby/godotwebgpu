@@ -8966,13 +8966,16 @@ owner wants them (they are project-wide now); the web export of the importance p
 
 ### 2.96 Left open by the 24 to 29 December 2026 rounds `OPEN`
 
+The working notes these entries (4.577 to 4.664) were condensed from, with every table and test figure, are in the history:
+`git show e78b4b9c6b9:webgpu_notes/pending/<task>.md`.
+
 - Spatial audio (1072, 1168): bus effects do not colour the reverb; early reflections, more bands and three-bend diffraction are not built; only the `nothreads` web export was run.
 - Hair (1119): area lights light ribbons and shell with default shading (needs the light's unclipped form factor); the strand pass was not run in a browser.
 - Sun shadows (1131): the clipmap's cost is task 1172; the map holds one surface, so rays pass under floating casters.
 - HTML UI (1170, 1145): a follow on a recycled `bind:virtual` row stays with the row. The GDExtension does not build against `webgpu-4.8` without the `w979` seams.
 - Ray tracing (1095): find which pair of commands needs the full barrier.
 - Shadows (1126, 1130, 1132): the preset still turns the clipmap off; the clipmap spoiled a sun patch at High before 1130's bias (re-measure `lighting_truth` before turning it on). The cascades' transmittance bias wants a board task.
-- Strand hair (1121): the strand shaders are not baked into web exports; no area lights, reflection probes or XR.
+- Strand hair (1121, 1163): no XR, orthographic cameras, VoxelGI, SDFGI or LightmapGI; no reflections from probes and no light or probe cull masks. Area lights are approximated.
 - Cinematic preset on the web and slow cards (1152, 1160): SDFGI integrate costs 2.4 ms in the racing scene on the web (cause unknown); `lighting_truth` `preset` rows need new ranges.
 - Meshes (1157): a mesh loaded from a file, or first read later, still returns nothing on the first web read.
 - Ray tracing (1146): off screen skinned meshes keep their last pose.
@@ -18726,7 +18729,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 ### 4.577 1072: Reverb send ignored the bus (December 2026) *(board task 1072)*
 
 - The send is taken per sound before the bus sum, so it now follows the volume, mute and solo of its bus and every bus that one sends to, ramped over a mix block. Bus effects still do not colour the reverb (it would need a second sum and effect chain per bus and zone).
-- Found on the way: soloing a sub-bus silenced it (upstream Godot bug, `AudioServer::_mix_step`, worth a pull request upstream) and the web Sample driver had the send order backwards. 32 sending sounds over 8 buses cost +1.5% per mix block (bq 4211). A project that scaled `reverb_send` by the bus gain itself now scales twice.
+- Found on the way: soloing a sub-bus silenced it (upstream Godot bug, `AudioServer::_mix_step`, worth a pull request upstream) and the web Sample driver had the send order backwards. 32 sending sounds over 8 buses cost +1.5% per mix block (bq 4211). A project that scaled `reverb_send` by the bus gain itself now scales twice: the library game must drop `Acoustics.busGain()` (`scripts/audio/acoustics.gdb`) and its two uses (`scripts/audio/hall_sound.gdb` and `scripts/sound.gdb`).
 - Also fixed as 1167: with `use_closure_compiler=yes` (every CI template) the web made no HRTF voices, because Closure renamed the unquoted message fields of the worklet, whose code is text.
 - Tests: `tests/servers/test_audio_bus_sends.cpp`, `test_audio_reverb_bus.cpp`, `webgpu_tests/web_audio`. Early reflections and more bands are planned, not built.
 
