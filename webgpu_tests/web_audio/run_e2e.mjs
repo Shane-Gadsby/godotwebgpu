@@ -214,6 +214,11 @@ function compare(label, native, web) {
 		failed += pass ? 0 : 1;
 		console.log(`${pass ? 'PASS' : 'FAIL'}  [${label}] ${key}: web ${w ?? '(missing)'}, native ${n}`);
 	}
+	// What only the export can check (main.gd fails its verdict when one is false), listed so that a run shows it was made.
+	for (const key of Object.keys(web.results).filter((k) => k.startsWith('reverb_sample') && !(k in native))) {
+		console.log(`${web.results[key] === 'false' ? 'FAIL' : 'PASS'}  [${label}] ${key}: web ${web.results[key]}`);
+		failed += web.results[key] === 'false' ? 1 : 0;
+	}
 	// main.gd turns HRTF on with a 3D Sample player playing: the worklet has its table and has given a voice out
 	// (the pool is 8 and is topped up when one is taken).
 	const usedWorklet = web.hrtfWorklet.table === 1 && web.hrtfWorklet.voices > 8;
