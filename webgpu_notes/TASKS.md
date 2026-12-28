@@ -8980,6 +8980,8 @@ owner wants them (they are project-wide now); the web export of the importance p
 - Meshes (1157): a mesh loaded from a file, or first read later, still returns nothing on the first web read.
 - Ray tracing (1146): off screen skinned meshes keep their last pose.
 - 2D native GL (1140): about 9% on changing sprites and text from after 903/943; the 16 vertex limit measured on a GTX 1080 only.
+- MetaHuman (1069 to 1091): teeth shade is fixed, the body has no occlusion, grooms are not occluders; an open mouth's corner still differs a little with 8 weights against 12; fewer guides at middle distance is not built.
+- Contact shadows (1084): choose lamps by screen effect and restrict each pass to its rectangle.
 
 ## 3. Traps and lessons: read before debugging
 
@@ -10620,6 +10622,10 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 346. **A depth read is typed by the shader's text, not by what is bound.** A colour (R32Float) texture holding depth, bound where a shader samples "depth", reads zero on WebGPU with no error. Run the export with `--verbose` and look for "declares a depth texture". *(December 2026, task 1159)*
 347. **A surface fading below 0.999 moves to the blended list and loses its depth prepass**, so overlapping geometry pays full overdraw while it fades. *(December 2026, task 1151)*
 348. **A distance in import options is not the distance in the scene** for MetaHumans: the rig scales ranges by picture height and field of view. *(December 2026, task 1149)*
+349. **`TriangleMesh::intersect_ray()` takes a triangle of a few millimetres, in metres, as parallel to every ray** (`is_zero_approx` on the determinant). Bake in millimetres. *(December 2026, task 1079)*
+350. **`pow()` of an interpolated vertex colour of 0 is NaN**, which the subsurface blur spreads into black blocks. Clamp first. *(December 2026, task 1080)*
+351. **A tier that sets a project setting to compare against "off" must also set the `.web` override**, or a web-only default wins. *(December 2026, task 1093)*
+352. **`MetaHumanHairSimulator` copies each hair material into a surface override**, so a test setting a parameter on `mesh.surface_get_material()` changes nothing: use `get_active_material()`. *(December 2026, task 1129)*
 
 ## 4. Archive: completed work
 
@@ -18955,6 +18961,66 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 ### 4.633 1060, 1061, 1062: MetaHuman LOD by screen size, hair colliders, material changes (December 2026) *(board tasks 1060, 1061, 1062)*
 
 - `MetaHumanRig.lod_by_screen_size` scales ranges by lens and picture height with 10% hysteresis (overrides hand-set ranges); hair collides with capsules measured from the body; material changes made after the start are picked up (`rebind_materials()`).
+
+### 4.634 1065, 1069, 1078, 1079, 1080, 1082: MetaHuman shadows, occlusion and brow coverage (December 2026) *(board tasks 1065, 1069, 1078, 1079, 1080, 1082)*
+
+- Brows, lashes and fuzz take shadows (white sparks behind the head came from unshadowed lash strands); teeth and gums scatter and skin no longer blurs into other world radius pixels; brows were solid black bars at 3 m (width floor 1 pixel, coverage 0.6); eyes, tear line, skin and teeth have occlusion baked per vertex at import (against Unreal's map: correlation 0.94). The hard line across the iris is the test sky's horizon. Reimport.
+
+### 4.635 1068: Gaze, blink and face presets (December 2026) *(board task 1068)*
+
+- `MetaHumanRig.look_target`, `blink()`/`auto_blink` and `set_preset()` (`MetaHumanFacePresets`), layered on RigLogic's raw controls at evaluation. Test: `test_metahuman_rig_face.h` on a hand-written DNA.
+
+### 4.636 1071: Alpha hash grain under TAA, FSR and DLSS (December 2026) *(board task 1071)*
+
+- The hash threshold now moves with the jitter phase (grain 0.329 to 0.140 under TAA); unjittered pictures are byte identical. It changes every alpha hash material under a temporal method. Test: `webgpu_tests/alpha_hash/`.
+
+### 4.637 1074: Virtual geometry holes on alpha antialiased meshes (December 2026) *(board task 1074)*
+
+- Not skinning: the prepass drew coarse clusters and the alpha pass the whole mesh. Surfaces in the alpha pass now draw normally. Test: `virtual_geometry/run.sh` `ONLY=alpha`.
+
+### 4.638 1075: Editor segfault on exit after an export (DLSS builds) (December 2026) *(board task 1075)*
+
+- NGX is one per process but was started for every `RenderingDevice`; a local one's shutdown stopped it. Only the device that started it stops it now. No test (needs `dlss=yes` and NVIDIA).
+
+### 4.639 1076, 1148: Reflection atlas memory (December 2026) *(board tasks 1076, 1148)*
+
+- A slot's views and filtering texture are made when a probe takes it; 1148 then grew the array itself on demand.
+
+### 4.640 1081, 1090: MetaHuman pores by region and cloth (December 2026) *(board tasks 1081, 1090)*
+
+- With Unreal's pore maps (from `export_wrinkle_masks.py`, run by the user) the face has region pores (`region_pores`). Cloth matches Unreal's albedo (the manifest colour had been written to a `source_color` uniform, halving it), tiles the knit, adds the grazing lift and reads roughness and specular from the maps: clothing error 0.21 to 0.014.
+
+### 4.641 1083: MetaHuman iris refraction and limbus (December 2026) *(board task 1083)*
+
+- The iris is refracted and dished, with a dark limbal ring and the eye's own `light()`; a `light()` area light is a disc, not the rectangle. Test: `eye_check.gd`.
+
+### 4.642 1084: Contact shadows for omni, spot and area lights (December 2026) *(board task 1084)*
+
+- `rendering/lights_and_shadows/contact_shadow/max_positional_lights` (0 to 16, default 0), after godotengine/godot#126848 (closed on policy; expect a conflict if it lands). A resolve and a soften pass remove dither and comb ends; `shadow_contact_shadows_blur` now defaults to 2 for every light, the sun included. A lamp costs about 1.2 ms on a GTX 1080, and the sun's contact shadows 0.78 ms more than before. Forward+ only. Test: `contact_shadow_cost/`.
+
+### 4.643 1085: Skin scatter no longer blurs the base colour (December 2026) *(board task 1085)*
+
+- For `sss_world_radius` materials only, through an extra `sss_albedo` attachment; `render_pipeline_create()` now allows an attachment without an output when its write mask is off. Plain SSS materials are as in official Godot. Test: `sss_world_radius/` freckle check.
+
+### 4.644 1086, 1087, 1091: MetaHuman hair tilt, eyelids and recomputed normals (December 2026) *(board tasks 1086, 1087, 1091)*
+
+- Hair was drawn as simulated position minus a stored sag, which stretched segments to 2.9 times: gravity is now taken as part of the groom. New `Mesh.ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS` (all renderers after 1135) recomputes normals and tangents after skinning, replacing 1087's corrective blend shapes; head skin weights are fitted over every face control. Tests: `skinned_normals/`, `metahuman/normals_check.gd`.
+
+### 4.645 1088: Weather, sky and streaming from the library game (December 2026) *(board task 1088)*
+
+- New `WeatherExclusion3D` (rain and wetness stay out of a box, 32 a world), `Environment.atmosphere_overcast`, `rendering/textures/streaming/import_3d_textures_as_streamed` and `BaseMaterial3D.disable_wetness`. Tests: `weather_shelter/`, `texture_stream_setting/`. No editor gizmo for the box.
+
+### 4.646 1089: HTML UI: line height scaling, arrow keys, key caps, viewport size (December 2026) *(board task 1089)*
+
+- `text_scale` multiplies fixed line heights; arrow keys walk and scroll panels; punctuation keys have caps; `ViewportTexture.get_size()` of a stretched window applied the stretch twice (upstream godotengine/godot#110922). Test: `[Library1089]`.
+
+### 4.647 1092: First read of the root viewport black on the web (December 2026) *(board task 1092)*
+
+- With Direct To Screen, an asynchronous read now tells the renderer first, and any read of a viewport's texture ends Direct To Screen for it. Test: `web_first_read/`.
+
+### 4.648 1093: End of round failures (December 2026) *(board task 1093)*
+
+- One engine fault (`GDScriptCache` stayed closed after a second language start, tests only); the rest stale tests and references.
 
 ## 5. References: retired docs
 
