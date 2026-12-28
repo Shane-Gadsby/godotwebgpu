@@ -138,6 +138,7 @@
 			<return type="ConcavePolygonShape3D" />
 			<description>
 				Calculate a [ConcavePolygonShape3D] from the mesh.
+				[b]Note:[/b] On the web (WebGPU), call this in the frame the mesh is built from arrays, or the next. For other meshes the first call has to read the mesh back from the GPU and returns [code]null[/code]; a later call returns the shape. See [method surface_get_arrays].
 			</description>
 		</method>
 		<method name="generate_triangle_mesh" qualifiers="const">
@@ -170,7 +171,7 @@
 			<param index="0" name="surf_idx" type="int" />
 			<description>
 				Returns the arrays for the vertices, normals, UVs, etc. that make up the requested surface (see [method ArrayMesh.add_surface_from_arrays]).
-				[b]Note:[/b] On the web (WebGPU), an [ArrayMesh] or [ImmediateMesh] reads its arrays back from the GPU asynchronously: a first call for a surface returns an empty array until the data has arrived, a frame or more later. A [PrimitiveMesh] builds its arrays on the CPU and returns them at once.
+				[b]Note:[/b] On the web (WebGPU), an [ArrayMesh] or [ImmediateMesh] reads its arrays back from the GPU asynchronously: a first call for a surface returns an empty array until the data has arrived, a frame or more later. A [PrimitiveMesh] builds its arrays on the CPU and returns them at once, and so does an [ArrayMesh] surface built from arrays while the game runs ([method ArrayMesh.add_surface_from_arrays], [SurfaceTool]), in the frame it is made and the next, unless it has been updated since.
 			</description>
 		</method>
 		<method name="surface_get_blend_shape_arrays" qualifiers="const">

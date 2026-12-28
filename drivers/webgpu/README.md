@@ -476,7 +476,9 @@ item is a WebGPU spec limit or has a stated reason.
   stalling staging copy that could only return zeros, `webgpu_notes/TASKS.md`
   §4.96); later reads return the previous copy, and debug builds warn once per
   resource (§4.84, §4.92). Engine code that reads a GPU buffer synchronously
-  must treat empty as "no data yet". RenderingDevice's asynchronous downloads
+  must treat empty as "no data yet". A mesh surface built from
+  arrays at run time is the exception: the RD mesh storage answers from the
+  arrays it was made from for its first two frames. RenderingDevice's asynchronous downloads
   (`texture_get_data_async`, `buffer_get_data_async`, and
   `Texture2D.get_image_async` / `get_image_awaitable` on top) wait for the
   staging buffer's `mapAsync` through `buffer_get_readback_status()`, so their
