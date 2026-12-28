@@ -299,6 +299,7 @@ private:
 			RendererRD::SkyRD::ReflectionData data;
 		};
 
+		// One entry per layer of the array, which grows as probes take slots, up to `count`.
 		Vector<Reflection> reflections;
 
 		Ref<RenderSceneBuffersRD> render_buffers; // Further render buffers used.
@@ -309,6 +310,8 @@ private:
 	mutable RID_Owner<ReflectionAtlas> reflection_atlas_owner;
 
 	void _reflection_atlas_clear(ReflectionAtlas *p_reflection_atlas);
+	RID _reflection_atlas_create_array(const ReflectionAtlas *p_reflection_atlas, int p_layers);
+	void _reflection_atlas_grow(ReflectionAtlas *p_reflection_atlas);
 
 	/* REFLECTION PROBE INSTANCE */
 
