@@ -767,7 +767,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 	}
 	static const bool log_work = !OS::get_singleton()->get_environment("GODOT_CANVAS_WORK_LOG").is_empty();
 	if (unlikely(log_work)) {
-		print_line(vformat("Canvas (GLES3) work: frame=%d rt=%d items=%d recorded=%d batches=%d upload_bytes=%d replayed=%d", uint64_t(frame), p_to_render_target.get_id(), state.stats.items, state.stats.recorded_items, state.stats.batches, state.stats.upload_bytes, state.stats.replayed));
+		print_line(vformat("Canvas (GLES3) work: frame=%d rt=%d items=%d recorded=%d batches=%d upload_bytes=%d replayed=%d hashed=%d", uint64_t(frame), p_to_render_target.get_id(), state.stats.items, state.stats.recorded_items, state.stats.batches, state.stats.upload_bytes, state.stats.replayed, state.stats.hashed));
 	}
 
 	// Clear out state used in 2D pass
@@ -921,19 +921,37 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 		key = hash_murmur3_one_64(uint64_t(uintptr_t(items[0])), key);
 		key = hash_fmix32(hash_murmur3_one_32(p_to_backbuffer, key));
 		replay = &replay_slots[key];
-		const uint64_t signature = _replay_signature(p_item_count, p_canvas_transform_inverse, p_to_backbuffer);
-		const bool same = replay->frame != UINT64_MAX && replay->signature == signature;
-		replaying = same && replay->captured && _replay_textures_current(*replay);
-		if (!replaying) {
-			_replay_release(*replay);
-			if (!same) {
-				replay->never = false;
-			} else if (!replay->never) {
-				state.replay_capture = replay;
+		replay->frame = state.instance_frame;
+		// Looking costs about a tenth of recording, which a canvas that changes every frame pays for nothing. One found
+		// changed several times with no replay in between is recorded without being looked at, for longer each time (up to
+		// about a second), so a canvas that stops moving is replayed again that much later.
+		if (state.instance_frame >= replay->sleep_until) {
+			const uint64_t signature = _replay_signature(p_item_count, p_canvas_transform_inverse, p_to_backbuffer);
+			state.stats.hashed += p_item_count;
+			const bool same = replay->signature_valid && replay->signature == signature;
+			const bool changed = replay->signature_valid && !same;
+			replaying = same && replay->captured && _replay_textures_current(*replay);
+			if (replaying) {
+				replay->misses = 0;
+			} else {
+				_replay_release(*replay);
+				if (!same) {
+					replay->never = false;
+				} else if (!replay->never) {
+					state.replay_capture = replay;
+				}
+			}
+			replay->signature = signature;
+			replay->signature_valid = true;
+			if (changed) {
+				replay->misses = MIN(replay->misses + 1, REPLAY_MISSES_MAX);
+				if (replay->misses >= REPLAY_MISSES_BEFORE_SLEEP) {
+					replay->sleep_until = state.instance_frame + (uint64_t(1) << (replay->misses - REPLAY_MISSES_BEFORE_SLEEP + 2));
+					// What it was is not compared with what it will be: a canvas that goes back and forth would seem unchanged.
+					replay->signature_valid = false;
+				}
 			}
 		}
-		replay->signature = signature;
-		replay->frame = state.instance_frame;
 	}
 
 	// Record Batches.
