@@ -758,6 +758,9 @@ webgpu_tests/video_preserve_pitch/run.sh bin/godot.linuxbsd.editor.x86_64
 # GodotPhysics3D, headless (needs the editor):
 webgpu_tests/box3d_backface/run.sh
 
+# Shape and point queries that ask for fewer results than there are bodies, on all three physics engines (task 1173):
+webgpu_tests/box3d_query_limits/run.sh
+
 # HeightmapTerrain3D (modules/terrain, TASKS.md 2.82) on native Vulkan Forward+: unit tests, collision against get_height_at()
 # on all three physics engines, ring cracks and LOD pops at speed; `bench`, `shots` and `video` as the second argument:
 webgpu_tests/terrain/run.sh bin/godot.linuxbsd.editor.dev.x86_64
