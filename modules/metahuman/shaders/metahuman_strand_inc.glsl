@@ -59,30 +59,38 @@ instances;
 // Per guide (row) and point, how far MetaHumanHairSimulator has moved it, in the groom's space.
 layout(set = 0, binding = GUIDE_BINDING) uniform sampler2D guide_offsets;
 
-vec3 one_guide_offset(uint row, int points, float t) {
+// A texture is at most 8192 rows everywhere (WebGPU's limit): the rows past that go into further blocks of
+// columns beside the first, each "block" texels wide (guides.z above its low 16 bits).
+ivec2 guide_texel(uint x, uint row, uint block) {
+	return ivec2(int(x + (row / 8192u) * block), int(row % 8192u));
+}
+
+vec3 one_guide_offset(uint row, int points, float t, uint block) {
 	float x = clamp(t, 0.0, 1.0) * float(points - 1);
 	int i = int(x);
-	vec3 a = texelFetch(guide_offsets, ivec2(i, int(row)), 0).xyz;
-	vec3 b = texelFetch(guide_offsets, ivec2(min(i + 1, points - 1), int(row)), 0).xyz;
+	vec3 a = texelFetch(guide_offsets, guide_texel(uint(i), row, block), 0).xyz;
+	vec3 b = texelFetch(guide_offsets, guide_texel(uint(min(i + 1, points - 1)), row, block), 0).xyz;
 	return mix(a, b, x - float(i));
 }
 
 // What moves the point p (rest), t along a strand with guide word "word" (two guides of 12 bits, the first
 // one's share in 8), as the ribbons' shader has it. first_row: guides.x, or .y for last frame's.
 vec3 guide_offset(uvec4 guides, uint word, float t, uint first_row, vec3 p) {
-	int points = int(guides.z);
+	int points = int(guides.z & 0xffffu);
+	uint block = guides.z >> 16u;
 	if (points == 1) {
-		// A skinned groom: the word is the strand's cluster, four texels each, 128 clusters a row
+		// A skinned groom: the word is the strand's cluster, four texels each, filling the block's width
 		// (MetaHumanStrandData::get_skin_offsets()), the cluster's root in their alphas.
-		ivec2 at = ivec2(int(word & 127u) * 4, int(first_row + (word >> 7u)));
+		uint a_row = block / 4u;
+		ivec2 at = guide_texel((word % a_row) * 4u, first_row + word / a_row, block);
 		vec4 offset = texelFetch(guide_offsets, at, 0);
 		vec4 x = texelFetch(guide_offsets, at + ivec2(1, 0), 0);
 		vec4 y = texelFetch(guide_offsets, at + ivec2(2, 0), 0);
 		vec4 z = texelFetch(guide_offsets, at + ivec2(3, 0), 0);
 		return offset.xyz + mat3(x.xyz, y.xyz, z.xyz) * (p - vec3(x.w, y.w, z.w));
 	}
-	vec3 a = one_guide_offset(first_row + (word & 0xfffu), points, t);
-	vec3 b = one_guide_offset(first_row + ((word >> 12u) & 0xfffu), points, t);
+	vec3 a = one_guide_offset(first_row + (word & 0xfffu), points, t, block);
+	vec3 b = one_guide_offset(first_row + ((word >> 12u) & 0xfffu), points, t, block);
 	return mix(b, a, float(word >> 24u) / 255.0);
 }
 #endif

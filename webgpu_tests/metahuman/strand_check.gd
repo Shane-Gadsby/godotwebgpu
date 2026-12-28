@@ -217,6 +217,7 @@ func run() -> void:
 	await check_quality(hair, camera, center, ribbon_nodes, grey)
 	await check_sun_shadow(hair, camera, center, ribbon_nodes)
 	await check_face(character, hair, face, camera, grey)
+	await check_crowd(camera, center, grey)
 	finish()
 
 # rendering/hair/strand_quality: the reduced tier (half resolution, two slices) covers what the full one does
@@ -379,6 +380,37 @@ func centroid(p_mask: PackedByteArray) -> Vector2:
 	return sum / maxf(count, 1)
 
 # The face grooms (p_face): their ribbons against their strands, open eyed and in a blink.
+# Twelve heads hold more guide rows than a texture may have (8192): all the hair must still be drawn.
+func check_crowd(camera: Camera3D, center: Vector3, grey: Color) -> void:
+	darkness()
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.8, 0.8, 0.8)
+	camera.fov = 30
+	camera.look_at_from_position(center + Vector3(0, 0, 0.9), center)
+	var alone := await shot(grey)
+	var dark := PackedInt32Array()
+	for y in alone.get_height():
+		for x in alone.get_width():
+			if alone.get_pixel(x, y).get_luminance() < 0.05:
+				dark.append(y * alone.get_width() + x)
+	var others: Array[Node3D] = []
+	for i in 11:
+		var other: Node3D = (load("res://MH/head.dna") as PackedScene).instantiate()
+		viewport.add_child(other)
+		other.position = Vector3(-1.0 + 0.4 * (i % 6), 0, -1.5 - 1.0 * (i / 6))
+		others.append(other)
+	for i in 30:
+		await process_frame
+	var crowd := await shot(grey)
+	crowd.save_png("res://strand_shots/crowd.png")
+	var kept := 0
+	for i in dark:
+		kept += int(crowd.get_pixel(i % crowd.get_width(), i / crowd.get_width()).get_luminance() < 0.1)
+	check(dark.size() > 2000 and kept > 0.95 * dark.size(), "with eleven more heads behind, the near head keeps its hair (%d of %d dark pixels)" % [kept, dark.size()])
+	for other in others:
+		other.queue_free()
+	await process_frame
+
 func check_face(character: Node3D, scalp: MetaHumanStrandHair, p_face: Array[Node], camera: Camera3D, grey: Color) -> void:
 	darkness()
 	var sun: DirectionalLight3D = viewport.find_children("*", "DirectionalLight3D", false, false)[0]

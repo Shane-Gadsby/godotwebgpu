@@ -54,8 +54,8 @@ constexpr int SLICES = 4;
 // The largest storage buffer binding every WebGPU device has.
 constexpr uint64_t WEB_MAX_BUFFER_BYTES = 128 * 1024 * 1024;
 constexpr uint32_t MAX_SEGMENT_IDS = 1 << 24;
-// Skinned clusters in one row of the guide texture, as metahuman_strand_inc.glsl has it.
-constexpr int SKIN_CLUSTERS_A_ROW = 128;
+// The most rows, and columns, a texture has on every device (WebGPU's limit).
+constexpr int GUIDE_TEXTURE_SIZE = 8192;
 constexpr int RASTER_ROW_GROUPS = 1024;
 // Depth behind a pixel's nearest hair where the first three slices end, meters.
 const float SLICE_ENDS[3] = { 0.002f, 0.008f, 0.025f };
@@ -416,31 +416,45 @@ struct MetaHumanStrandGPU {
 	// The instances' guide offsets in one texture, this frame's rows and then last frame's, and where each
 	// instance's are. Rows are padded to 256 bytes, as WebGPU copies want them.
 	void upload_guides(const LocalVector<MetaHumanStrandEffect::Instance> &p_instances, LocalVector<Vector3i> &r_rows, RID &r_texture, Size2i &r_size) {
+		// As wide as the simulated grooms' longest guide, in steps of 32. Skinned grooms fill whatever that is
+		// with four texels a cluster, so they add no padding to the rest: the texture is sent every frame.
 		int width = 32;
+		for (const MetaHumanStrandEffect::Instance &instance : p_instances) {
+			if (instance.guide_points > 1) {
+				width = MAX(width, (instance.guide_points + 31) / 32 * 32);
+			}
+		}
 		int rows = 0;
 		r_rows.clear();
 		for (const MetaHumanStrandEffect::Instance &instance : p_instances) {
 			const int per_guide = instance.guide_points;
 			const Groom *groom = find(instance.data);
 			const bool bound = groom && instance.data->get_guide_bindings().size() == instance.data->get_strand_count() && instance.previous_guide_offsets.size() == instance.guide_offsets.size();
-			// One point a guide: a skinned groom, four vectors a cluster and SKIN_CLUSTERS_A_ROW clusters a row.
+			// One point a guide: a skinned groom, four vectors a cluster.
 			const bool skinned = per_guide == 1 && instance.data->is_skinned() && instance.guide_offsets.size() == instance.data->get_skin_cluster_count() * 4;
 			int count = 0;
 			if (bound && skinned) {
-				count = Math::division_round_up(instance.data->get_skin_cluster_count(), SKIN_CLUSTERS_A_ROW);
-				width = MAX(width, SKIN_CLUSTERS_A_ROW * 4);
+				count = Math::division_round_up(instance.data->get_skin_cluster_count(), width / 4);
 			} else if (bound && per_guide > 1) {
 				count = instance.guide_offsets.size() / per_guide;
-				if (count > 0) {
-					width = MAX(width, (per_guide + 31) / 32 * 32);
-				}
 			}
 			r_rows.push_back(Vector3i(rows, rows + count, count > 0 ? per_guide : 0));
 			rows += count * 2;
 		}
-		rows = MAX(rows, 1);
+		// Many heads hold more rows than a texture may have (GUIDE_TEXTURE_SIZE, WebGPU's limit): the rows
+		// past that go into further blocks of columns (guide_texel() in metahuman_strand_inc.glsl). Grooms
+		// past what even that holds are left unmoved.
+		const int max_rows = GUIDE_TEXTURE_SIZE * (GUIDE_TEXTURE_SIZE / width);
+		for (Vector3i &row : r_rows) {
+			if (row.y + (row.y - row.x) > max_rows) {
+				row.z = 0;
+			}
+		}
+		rows = CLAMP(rows, 1, max_rows);
+		const int blocks = Math::division_round_up(rows, GUIDE_TEXTURE_SIZE);
+		const Size2i size(width * blocks, MIN(rows, GUIDE_TEXTURE_SIZE));
 		PackedByteArray texels;
-		texels.resize_initialized(int64_t(width) * rows * 8);
+		texels.resize_initialized(int64_t(size.x) * size.y * 8);
 		uint16_t *write = reinterpret_cast<uint16_t *>(texels.ptrw());
 		for (uint32_t n = 0; n < p_instances.size(); n++) {
 			const MetaHumanStrandEffect::Instance &instance = p_instances[n];
@@ -451,9 +465,11 @@ struct MetaHumanStrandGPU {
 			for (int past = 0; past < 2; past++) {
 				const PackedVector3Array &offsets = past == 0 ? instance.guide_offsets : instance.previous_guide_offsets;
 				const int first_row = past == 0 ? r_rows[n].x : r_rows[n].y;
-				const int a_row = per_guide == 1 ? SKIN_CLUSTERS_A_ROW * 4 : per_guide;
+				const int a_row = per_guide == 1 ? width : per_guide;
 				for (int i = 0; i < offsets.size() / per_guide * per_guide; i++) {
-					uint16_t *texel = write + (size_t(first_row + i / a_row) * width + i % a_row) * 4;
+					const int row = first_row + i / a_row;
+					const int column = (row / GUIDE_TEXTURE_SIZE) * width + i % a_row;
+					uint16_t *texel = write + (size_t(row % GUIDE_TEXTURE_SIZE) * size.x + column) * 4;
 					texel[0] = Math::make_half_float(offsets[i].x);
 					texel[1] = Math::make_half_float(offsets[i].y);
 					texel[2] = Math::make_half_float(offsets[i].z);
@@ -465,17 +481,23 @@ struct MetaHumanStrandGPU {
 			}
 		}
 		RenderingDevice *rd = RD::get_singleton();
-		if (r_texture.is_null() || r_size != Size2i(width, rows)) {
+		if (r_texture.is_null() || r_size != size) {
 			_free(r_texture);
 			RD::TextureFormat format;
 			format.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
-			format.width = width;
-			format.height = rows;
+			format.width = size.x;
+			format.height = size.y;
 			format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
 			r_texture = rd->texture_create(format, RD::TextureView(), Vector<Vector<uint8_t>>({ texels }));
-			r_size = Size2i(width, rows);
+			r_size = size;
 		} else {
 			rd->texture_update(r_texture, 0, texels);
+		}
+		// The shaders find the blocks by their width.
+		for (Vector3i &row : r_rows) {
+			if (row.z > 0) {
+				row.z |= width << 16;
+			}
 		}
 	}
 
