@@ -128,6 +128,18 @@ void CinematicPreset::apply_viewport(Viewport *p_viewport, bool p_top_tier) {
 	// The top tier (high-end desktop GPUs: the game's settings menu chooses it) keeps the upscaler's history at twice
 	// the window's size. DLSS has no use for it.
 	p_viewport->set_scaling_3d_history_scale(p_top_tier ? 2.0 : 1.0);
+	// The top tier's sun: the High filter quality, which also gives a sun with an angular size the finer trace of its
+	// shadow (task 1172). The filter quality is one for the whole renderer, so the other tier gives the project's own
+	// back, and only when the top tier changed it: a game's own choice is left alone.
+	static bool raised_sun_filter = false;
+	const RSE::ShadowQuality project_quality = RSE::ShadowQuality(int(GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality")));
+	if (p_top_tier) {
+		RS::get_singleton()->directional_soft_shadow_filter_set_quality(MAX(project_quality, RSE::SHADOW_QUALITY_SOFT_HIGH));
+		raised_sun_filter = true;
+	} else if (raised_sun_filter) {
+		RS::get_singleton()->directional_soft_shadow_filter_set_quality(project_quality);
+		raised_sun_filter = false;
+	}
 }
 
 void CinematicPreset::apply(Viewport *p_viewport, const Ref<Environment> &p_environment, Camera3D *p_camera, bool p_top_tier, LightingTier p_lighting_tier) {
