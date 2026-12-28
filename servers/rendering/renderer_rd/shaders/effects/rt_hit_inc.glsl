@@ -395,14 +395,56 @@ vec3 rt_hit_bounce(uint p_entry, uint p_primitive, mat4x3 p_object_to_world, vec
 	return sent;
 }
 
+// What a hit still needs from the environment, which costs a ray of the hit's own (and, where that meets a surface, the
+// rays of rt_hit_bounce()).
+struct RTHitEnvironment {
+	vec3 origin; // Where the hit's ray starts: the hit, off its surface.
+	vec3 normal;
+	float bias;
+	vec3 diffuse; // What the light arriving at the surface is scaled by (0 and 0 below: nothing to fetch).
+	vec3 specular; // The environment's reflection, there only if the ray leaves the scene.
+};
+
+// The environment's share of a hit: rgb as rt_hit_shade() would have added it. The environment lights the surface only
+// where it can be seen from it. One cosine weighted ray around the normal: if it leaves the scene the environment in that
+// direction lights the hit, else what it meets there does (one bounce, no further). Over the pixels, samples and frames the
+// denoiser blends, that is the share of the sky the surface sees and the light its surroundings bounce onto it. The
+// reflection of the environment is there only where the sky is. p_sky_random: two numbers in [0, 1); p_sky_distance and
+// p_sky_mask: the ray goes this far, in these instances.
+vec3 rt_hit_environment(RTHitEnvironment p_env, vec2 p_sky_random, float p_sky_distance, uint p_sky_mask) {
+	uint options = rt_hit_lighting.counts.y;
+	if ((options & RT_HIT_SKY_OCCLUSION) == 0u) {
+		return p_env.diffuse * rt_hit_ambient(p_env.normal) + p_env.specular;
+	}
+	vec3 direction = rt_basis(p_env.normal) * rt_cosine_hemisphere(p_sky_random);
+	rayQueryEXT sky_query;
+	// The nearest surface is only needed to shade it.
+	uint sky_flags = (options & RT_HIT_SECOND) != 0u ? gl_RayFlagsNoneEXT : gl_RayFlagsTerminateOnFirstHitEXT;
+	rayQueryInitializeEXT(sky_query, tlas, sky_flags, p_sky_mask, p_env.origin, 0.0, direction, p_sky_distance);
+#ifdef RT_ALPHA_TRACE
+	RT_ALPHA_TRACE(sky_query)
+#else
+	while (rayQueryProceedEXT(sky_query)) {
+	}
+#endif
+	if (rayQueryGetIntersectionTypeEXT(sky_query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
+		return p_env.diffuse * rt_hit_ambient(direction) + p_env.specular;
+	}
+	if ((options & RT_HIT_SECOND) == 0u) {
+		return vec3(0.0);
+	}
+	float t = rayQueryGetIntersectionTEXT(sky_query, true);
+	return p_env.diffuse * rt_hit_bounce(rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(sky_query, true), rayQueryGetIntersectionPrimitiveIndexEXT(sky_query, true), rayQueryGetIntersectionObjectToWorldEXT(sky_query, true), p_env.origin + direction * t, direction, p_env.bias + t * 0.001, p_sky_distance, p_sky_mask);
+}
+
 // The outgoing light of the surface at p_hit_world towards the ray's origin, as the last frame's colour buffer would hold
 // it for a camera there. p_entry is the hit table entry (the instance's shader binding table offset), p_barycentric the
 // hit's barycentric coordinates (of vertices 1 and 2), p_cone_width the ray's footprint at the hit in metres (for the
 // texture's mip). r_shared_visibility carries each directional light's visibility from one hit of a pixel to the next
-// under RT_HIT_SHADOWS_SHARED: start it at vec4(-1.0), not traced yet. p_sky_random (two numbers in [0, 1)),
-// p_sky_distance and p_sky_mask: the ray that says whether the environment's light reaches the hit, in the instances of
-// p_sky_mask and as far as the pass's own rays go.
-vec3 rt_hit_shade(uint p_entry, uint p_primitive, vec2 p_barycentric, mat4x3 p_object_to_world, vec3 p_hit_world, vec3 p_ray_direction, float p_bias, float p_cone_width, vec2 p_sky_random, float p_sky_distance, uint p_sky_mask, inout vec4 r_shared_visibility) {
+// under RT_HIT_SHADOWS_SHARED: start it at vec4(-1.0), not traced yet. p_sky_distance and p_sky_mask: as far as the pass's
+// own rays go, in their instances. The environment's light is not in the result: r_env says what rt_hit_environment() adds.
+vec3 rt_hit_shade_direct(uint p_entry, uint p_primitive, vec2 p_barycentric, mat4x3 p_object_to_world, vec3 p_hit_world, vec3 p_ray_direction, float p_bias, float p_cone_width, inout vec4 r_shared_visibility, out RTHitEnvironment r_env) {
+	r_env = RTHitEnvironment(vec3(0.0), vec3(0.0), 0.0, vec3(0.0), vec3(0.0));
 	RTHitEntry entry = rt_hit_table.data[p_entry];
 	if (entry.geometry.x == 0u && entry.geometry.y == 0u) {
 		return vec3(0.0);
@@ -441,35 +483,9 @@ vec3 rt_hit_shade(uint p_entry, uint p_primitive, vec2 p_barycentric, mat4x3 p_o
 	}
 
 	vec3 origin = p_hit_world + n * p_bias;
-	// The environment lights the surface only where it can be seen from it. One cosine weighted ray around the normal: if
-	// it leaves the scene the environment in that direction lights the hit, else what it meets there does (one bounce, no
-	// further). Over the pixels, samples and frames the denoiser blends, that is the share of the sky the surface sees and
-	// the light its surroundings bounce onto it. The reflection of the environment is there only where the sky is.
+	r_env = RTHitEnvironment(origin, n, p_bias, albedo * (1.0 - metallic), specular_light);
+	specular_light = vec3(0.0);
 	vec3 light = vec3(0.0);
-	if ((options & RT_HIT_SKY_OCCLUSION) == 0u) {
-		light = rt_hit_ambient(n);
-	} else {
-		vec3 direction = rt_basis(n) * rt_cosine_hemisphere(p_sky_random);
-		rayQueryEXT sky_query;
-		// The nearest surface is only needed to shade it.
-		uint sky_flags = (options & RT_HIT_SECOND) != 0u ? gl_RayFlagsNoneEXT : gl_RayFlagsTerminateOnFirstHitEXT;
-		rayQueryInitializeEXT(sky_query, tlas, sky_flags, p_sky_mask, origin, 0.0, direction, p_sky_distance);
-#ifdef RT_ALPHA_TRACE
-		RT_ALPHA_TRACE(sky_query)
-#else
-		while (rayQueryProceedEXT(sky_query)) {
-		}
-#endif
-		if (rayQueryGetIntersectionTypeEXT(sky_query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
-			light = rt_hit_ambient(direction);
-		} else {
-			specular_light = vec3(0.0);
-			if ((options & RT_HIT_SECOND) != 0u) {
-				float t = rayQueryGetIntersectionTEXT(sky_query, true);
-				light = rt_hit_bounce(rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(sky_query, true), rayQueryGetIntersectionPrimitiveIndexEXT(sky_query, true), rayQueryGetIntersectionObjectToWorldEXT(sky_query, true), origin + direction * t, direction, p_bias + t * 0.001, p_sky_distance, p_sky_mask);
-			}
-		}
-	}
 	uint shadows = rt_hit_lighting.counts.w;
 	for (uint i = 0u; i < min(rt_hit_lighting.counts.x, uint(RT_HIT_MAX_LIGHTS)); i++) {
 		vec3 l = rt_hit_lighting.lights[i].direction.xyz;
@@ -519,4 +535,14 @@ vec3 rt_hit_shade(uint p_entry, uint p_primitive, vec2 p_barycentric, mat4x3 p_o
 		}
 	}
 	return albedo * light * (1.0 - metallic) + specular_light + entry.emission.rgb * rt_hit_lighting.misc.x;
+}
+
+// The hit with its environment ray cast here: what a pass with one hit a pixel uses.
+vec3 rt_hit_shade(uint p_entry, uint p_primitive, vec2 p_barycentric, mat4x3 p_object_to_world, vec3 p_hit_world, vec3 p_ray_direction, float p_bias, float p_cone_width, vec2 p_sky_random, float p_sky_distance, uint p_sky_mask, inout vec4 r_shared_visibility) {
+	RTHitEnvironment env;
+	vec3 color = rt_hit_shade_direct(p_entry, p_primitive, p_barycentric, p_object_to_world, p_hit_world, p_ray_direction, p_bias, p_cone_width, r_shared_visibility, env);
+	if (any(greaterThan(env.diffuse + env.specular, vec3(0.0)))) {
+		color += rt_hit_environment(env, p_sky_random, p_sky_distance, p_sky_mask);
+	}
+	return color;
 }

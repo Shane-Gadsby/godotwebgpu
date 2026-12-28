@@ -278,7 +278,8 @@ private:
 		uint32_t interleave;
 		uint32_t closest_hit;
 		uint32_t alpha_test;
-		uint32_t pad[2];
+		uint32_t environment_rays;
+		uint32_t pad;
 	};
 
 	struct TemporalPushConstant {
@@ -420,6 +421,8 @@ public:
 		uint32_t samples = 1;
 		uint32_t interleave = 1;
 		bool closest_hit = false;
+		// Off screen hits of a pixel that get a ray for the environment's light, at most (rt_gi.glsl); 0: every one of them.
+		uint32_t environment_rays = 0;
 	};
 
 	static constexpr uint32_t TRACE_INTERLEAVE_COMPACT = 0x100; // RT_INTERLEAVE_COMPACT in rt_common_inc.glsl.

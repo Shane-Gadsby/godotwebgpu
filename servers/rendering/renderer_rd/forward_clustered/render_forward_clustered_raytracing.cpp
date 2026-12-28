@@ -858,6 +858,8 @@ static void _raytracing_tune(const char *p_env, uint32_t &r_samples, uint32_t &r
 			r_denoise.skip_rough_above = MAX(value.to_float(), 0.0f);
 		} else if (key == "clamp") {
 			r_denoise.clamp_history = value.to_int() != 0;
+		} else if (key == "firefly") {
+			r_denoise.firefly = MAX(value.to_float(), 0.0f);
 		}
 	}
 }
@@ -1279,6 +1281,9 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 		} break;
 		case RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH: {
 			settings.samples = 4;
+			// Two of a pixel's off screen hits fetch the environment's light, one for each pair of samples (rt_gi.glsl): a
+			// ray from all four made the pass dearer, and one for all four lets the denoiser lose some of that light.
+			settings.environment_rays = 2;
 			denoise_settings.atrous_iterations = 4;
 			denoise_settings.max_history = 32.0;
 		} break;
@@ -1300,6 +1305,12 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 	denoise_settings.normal_power = 16.0;
 	denoise_settings.firefly = 2.0;
 	_raytracing_tune("GODOT_RT_TUNE_GI", settings.samples, settings.interleave, denoise_settings);
+	// GODOT_RT_TUNE_GI's envrays=N: how many of a pixel's off screen hits fetch the environment's light (0: all).
+	for (const String &pair : OS::get_singleton()->get_environment("GODOT_RT_TUNE_GI").split(",", false)) {
+		if (pair.get_slicec('=', 0) == "envrays") {
+			settings.environment_rays = MAX(pair.get_slicec('=', 1).to_int(), 0);
+		}
+	}
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_gi(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
 	const bool rr_passthrough = rt.ray_reconstruction && !_raytracing_tune_flag("GODOT_RT_TUNE_GI", "rrfilter");

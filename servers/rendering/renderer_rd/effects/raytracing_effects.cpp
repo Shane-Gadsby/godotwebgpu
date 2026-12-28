@@ -580,6 +580,7 @@ void RaytracingEffects::trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	push_constant.interleave = trace_interleave(p_settings.interleave);
 	push_constant.closest_hit = p_settings.closest_hit ? 1 : 0;
 	push_constant.alpha_test = (frame_params.alpha != nullptr && frame_params.visible_alpha && !_alpha_rays_skipped()) ? 1 : 0;
+	push_constant.environment_rays = p_settings.environment_rays == 0 ? push_constant.samples : p_settings.environment_rays;
 
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	RID linear_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
