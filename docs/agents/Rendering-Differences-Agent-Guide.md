@@ -146,6 +146,14 @@ Set per viewport with `Viewport.raytracing_shadows`, `raytracing_ambient_occlusi
 `_LOW` (one ray per pixel), `_MEDIUM`, `_HIGH`, `_ULTRA` (4 to 8 rays). Plan it for the high end of your graphics options. A web
 export warns for each ray tracing setting the project uses. 3D particles can also be ray traced (`raytraced_particles.rst`).
 
+Surfaces the camera cannot see get sky light only where the sky can be seen from them, so closed rooms stay dark
+off screen. Two project settings:
+
+- `rendering/raytracing/global_illumination/environment_rays` (default 0, two sky rays a pixel; 1, every hit): high
+  quality only, costs more for a little less noise.
+- `rendering/raytracing/world_radiance_cache` (default `false`, experimental): adds further bounces off screen and
+  fixes dim mirrors, for 32 MiB a viewport. Mirrors can look mottled and windowless rooms come out too bright.
+
 ## 5. DLSS and FSR 3
 
 Official Godot has nearest, bilinear, FSR 1 and FSR 2.2. This fork adds FSR 3.1 and DLSS. All are temporal: they replace TAA,
@@ -248,6 +256,7 @@ These change what an existing project does with no edit. The full list is `about
 | --- | --- | --- |
 | Web renderer | `rendering/renderer/rendering_method.web` follows the project's method | Compatibility |
 | 2D lights past 15 on an item | keeps the 15 that matter most (`rendering/2d/lighting/light_selection` Importance) | the first 15 in list order |
+| Subsurface transmittance | true thickness with cascades, omni and area lights, and works with spot lights; `Light3D.shadow_transmittance_bias` only moves the lookup | the bias is taken off the thickness; spot lights let no light through |
 | 3D physics | Box3D | GodotPhysics3D (Jolt for new projects) |
 | Export template version | ends in `.webgpu` | |
 | `OS.has_environment()` on the web | always `true` | depends on the variable |
