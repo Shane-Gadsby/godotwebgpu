@@ -7,11 +7,13 @@
 #                                   the pictures must be identical. Then again with GODOT_SHADOW_CLIPMAP_DEBUG=no_invalidate,
 #                                   which must make them differ (the check can fail)
 #   run.sh [godot binary] light     the sun turns 4 degrees against a sun that started there: identical once settled
+#   run.sh [godot binary] floor     a floor with nothing over it keeps its brightness under the sun's shadow (no acne)
+#   run.sh [godot binary] near      near levels nothing on screen can use are not drawn (and are again when something can)
 #   run.sh [godot binary] climb     the edge measurement while the camera climbs 180 m/s
 #   run.sh [godot binary] fill      frames until every page of a cold start is drawn, and the worst frame on the way
 #   run.sh [godot binary] bench     GPU time p10/p50/p90 flying at 250 m/s (QUALITIES="0 2 3", INTERLEAVE=3 rounds)
 #   run.sh [godot binary] shots     stills into $OUT
-#   run.sh [godot binary] all       edge, dyn, light, climb and fill, and exits 1 if a check fails
+#   run.sh [godot binary] all       edge, dyn, light, floor, near, climb and fill, and exits 1 if a check fails
 #
 # The scene is project/main.gd: a flat ground, a thin wall along z and a sun travelling along -x, so the wall's shadow
 # has a straight far edge at a known x. The camera looks along -z 3 degrees down from 2 m, so each row of the picture
@@ -90,6 +92,27 @@ do_light() {
 	echo "differing pixels, settled against a sun that never turned: $control"
 	check "the comparison can tell a turned sun from an unturned one" "$([[ "$control" -gt 500 ]] && echo ok || echo bad)"
 }
+do_floor() {
+	local bad=0 q line
+	for q in ${FLOOR_QUALITIES:-3 4}; do
+		run -- --mode=floor --quality="$q" ${OUT:+--out="$OUT/floor"} | grep -E '^FLOOR' >"$WORK/floor.txt" || true
+		cat "$WORK/floor.txt"
+		# 16 cases a quality; each must keep 99.5% of the floor's brightness with under 0.5% of it darkened.
+		[[ "$(awk -F'[= %]+' '{ for (i = 1; i < NF; i++) { if ($i == "brightness") b = $(i + 1); if ($i == "bad") d = $(i + 1) } if (b >= 0.995 && d <= 0.5) ok++ } END { print ok + 0 }' "$WORK/floor.txt")" == 16 ]] || bad=1
+	done
+	check "a sunlit floor does not shadow itself" "$([[ $bad == 0 ]] && echo ok || echo bad)"
+}
+do_near() {
+	local msaa line
+	for msaa in 0 1; do
+		line="$(run -- --mode=near --quality=3 --msaa="$msaa" | grep -E '^NEAR' || true)"
+		echo "msaa $msaa: $line"
+		check "near levels are let go where no pixel can use them, and come back (msaa $msaa)" "$([[ "$line" == "NEAR far=0 close=2 far_again=0" ]] && echo ok || echo bad)"
+	done
+	line="$(GODOT_SHADOW_CLIPMAP_DEBUG=no_near_skip run -- --mode=near --quality=3 | grep -E '^NEAR' || true)"
+	echo "without the skip: $line"
+	check "the near level check fails with the skip switched off" "$([[ "$line" == "NEAR far=2 close=2 far_again=2" ]] && echo ok || echo bad)"
+}
 do_climb() {
 	for q in 0 2; do
 		run -- --mode=climb --quality="$q" --climb=1.5 --maxdist="${MAXDIST:-4000}" | grep -E '^CLIMB' || true
@@ -106,12 +129,16 @@ case "$MODE" in
 edge) do_edge ;;
 dyn) do_dyn ;;
 light) do_light ;;
+floor) do_floor ;;
+near) do_near ;;
 climb) do_climb ;;
 fill) do_fill ;;
 all)
 	do_edge
 	do_dyn
 	do_light
+	do_floor
+	do_near
 	do_climb
 	do_fill
 	;;

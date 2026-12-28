@@ -1056,6 +1056,8 @@ public:
 	FUNC2(environment_set_tonemap_agx_contrast, RID, float)
 	FUNC6(environment_set_tonemap_custom, RID, float, float, float, float, float)
 	FUNC7(environment_set_tonemap_custom_grade, RID, RSE::EnvironmentTonemapWorkingSpace, float, float, float, bool, bool)
+	FUNC4(environment_set_scene_grading, RID, bool, float, float)
+	FUNC7(environment_set_scene_grading_range, RID, RSE::EnvironmentSceneGradingRange, const Color &, const Color &, const Color &, const Color &, const Vector3 &)
 
 	FUNC7(environment_set_adjustment, RID, bool, float, float, float, bool, RID)
 
@@ -1198,6 +1200,7 @@ public:
 	FUNC4(instance_geometry_set_lightmap, RID, RID, const Rect2 &, int)
 	FUNC2(instance_geometry_set_lod_bias, RID, float)
 	FUNC2(instance_geometry_set_transparency, RID, float)
+	FUNC2(instance_geometry_set_dither_fade, RID, float)
 	FUNC3(instance_geometry_set_shader_parameter, RID, const StringName &, const Variant &)
 	FUNC2RC(Variant, instance_geometry_get_shader_parameter, RID, const StringName &)
 	FUNC2RC(Variant, instance_geometry_get_shader_parameter_default_value, RID, const StringName &)

@@ -169,6 +169,13 @@ webgpu_tests/gl_exposure/run.sh
 # tonemap shaders or the Custom tonemapper's parameters. Needs a Vulkan card; native, on a hidden display, ~2 min with the
 # editor built:
 webgpu_tests/tonemap_working_space/run.sh
+# Environment's scene grade, the colour grade in scene-linear light before the tone curve (board task 1109): every control,
+# whole image and per range, on a chart against a numpy model, on Forward+, Forward Mobile and Compatibility, once with HDR
+# output; neutral is bit for bit ungraded (and, with BEFORE=<an editor without it>, the same as that build); a control
+# without the grade must fail. web.sh is the chart in WebGPU and WebGL 2 exports. Run after a change to the tonemap
+# shaders, the Compatibility post pass or the scene grade. Native ~30 s with the editor built; web.sh needs the GPU lock:
+webgpu_tests/scene_grading/run.sh
+webgpu_tests/scene_grading/web.sh
 # Histogram auto exposure (CameraAttributes.METERING_MODE_HISTOGRAM, board task 1100): the settled exposure of three HDR
 # frames against the trimmed-mean rule within 0.1 stop, a lamp that darkens Average but not it, and the speeds in stops
 # per second (auto_exposure_speed_up/_down) on Forward+ and Compatibility; an Average control must fail. Run after a
@@ -266,6 +273,11 @@ webgpu_tests/reflection_atlas_growth/run.sh
 # Run after a change to the visibility range fade in the cull or in the clustered renderer. ~40 s, needs a Vulkan card.
 # run_web.mjs does the same in a WebGPU export (--template <web zip>).
 webgpu_tests/visibility_dither/run.sh
+
+# Virtual geometry turned on at import by triangle count (task 1107): real headless imports, an older .import file, the
+# per mesh option, the web export's size. Run after any change to the scene importer's mesh options or that export.
+# BEFORE=<editor without the change> also compares the imports with the setting at 0. ~1 min, no GPU.
+webgpu_tests/virtual_geometry/import_default.sh
 
 # The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
 # places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
@@ -1096,7 +1108,8 @@ modules/html_ui/tests/pixel/texture_filter_run.sh
 # headless and check every API name and default against the engine, in seconds (GUIDES=<dir> or --self-test prove they can fail).
 # doc_xml/run.sh (task 596): fails if godot --doctool would change any tracked class XML; run after any class XML or property change.
 # sss_world_radius/run.sh [editor] (task 1041): Forward+ subsurface scattering with a radius in meters blurs the same millimetres at 0.5, 1 and 2 m, round, and
-# leaves transmittance alone; MetaHuman skin depends on it. Real GPU, hidden display, under a minute.
+# leaves transmittance alone; MetaHuman skin depends on it. Also the Burley skin profile setting (task 1118): shadow edge width, a
+# 1 mm line, and the separable blur against the 2D profile. Real GPU, hidden display, under a minute.
 # msaa_depth_effects/run.sh [<scratch_dir>] (task 1159): every effect that samples the depth buffer (subsurface scattering, SSAO,
 # SSIL, SSR, contact shadows, SDFGI, DOF, DEPTH_TEXTURE) off and on at each MSAA, the web export against native Forward+, and no
 # depth binding given a blank texture. Needs a WebGPU web template and a real GPU, under two minutes. Run after a change to the

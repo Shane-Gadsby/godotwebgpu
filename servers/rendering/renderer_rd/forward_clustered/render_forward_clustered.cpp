@@ -1456,18 +1456,18 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 		// Dithered when every fade that is in progress asked for it. GeometryInstance3D.transparency always blends.
 		bool fade_is_dithered = false;
-		if (inst->force_alpha >= FADE_ALPHA_PASS_THRESHOLD && (fade_alpha < 1.0f || inst->parent_fade_alpha < 1.0f)) {
+		if (inst->force_alpha >= FADE_ALPHA_PASS_THRESHOLD && (fade_alpha < 1.0f || inst->parent_fade_alpha < 1.0f || inst->dither_fade < 1.0f)) {
 			fade_is_dithered = (fade_alpha >= 1.0f || inst->fade_dithered) && (inst->parent_fade_alpha >= 1.0f || inst->parent_fade_dithered);
 		}
 
-		fade_alpha *= inst->force_alpha * inst->parent_fade_alpha;
+		fade_alpha *= inst->force_alpha * inst->parent_fade_alpha * inst->dither_fade;
 
 		uint32_t fade_byte = uint32_t(fade_alpha * 255.0);
 		flags &= ~INSTANCE_DATA_FLAG_DITHER_INVERT;
 		if (fade_is_dithered && fade_from_near) {
 			// The shader keeps a dithered pixel whose noise, 0 to 254, is under the byte, or for a fade-in at least 255
 			// minus the byte. Rounding the byte up here makes the two halves of a cross-fade meet exactly.
-			if (inst->force_alpha * inst->parent_fade_alpha < 1.0f) {
+			if (inst->force_alpha * inst->parent_fade_alpha * inst->dither_fade < 1.0f) {
 				near_complement = 1.0f - fade_alpha;
 			}
 			fade_byte = 255 - uint32_t(near_complement * 255.0);
@@ -2098,6 +2098,19 @@ void RenderForwardClustered::_setup_strand_hair_input(const RenderDataRD *p_rend
 		r_input.shadow_atlas_depth = light_storage->shadow_atlas_get_texture(p_render_data->shadow_atlas);
 	}
 	r_input.directional_shadow_depth = light_storage->directional_shadow_get_texture();
+
+	r_input.area_lights = light_storage->get_area_light_buffer();
+	if (current_cluster_builder != nullptr) {
+		r_input.area_light_count = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_AREA_LIGHT);
+		r_input.reflection_probe_count = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_REFLECTION_PROBE);
+	}
+	r_input.area_light_atlas = RendererRD::TextureStorage::get_singleton()->area_light_atlas_get_texture();
+	r_input.reflections = light_storage->get_reflection_probe_buffer();
+	if (p_render_data->reflection_atlas.is_valid()) {
+		r_input.reflection_atlas = light_storage->reflection_atlas_get_texture(p_render_data->reflection_atlas);
+	}
+	r_input.reflection_max_lod = get_roughness_layers() - 1;
+	r_input.reflection_atlas_border = p_render_data->scene_data->reflection_atlas_border_size;
 
 	const RID environment = p_render_data->environment;
 	const Color clear_color = RSG::texture_storage->get_default_clear_color();
@@ -3388,6 +3401,17 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 		}
 	}
+	// The shadow clipmap draws its near levels only where this frame's depth says pixels can use them.
+	if (depth_pre_pass && shadow_clipmap_effect != nullptr && rb_data.is_valid()) {
+		Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(rb, false);
+		if (clipmap.is_valid() && clipmap->used_frame == RSG::rasterizer->get_frame_number()) {
+			Projection correction;
+			correction.set_depth_correction(true);
+			RENDER_TIMESTAMP("Shadow Clipmap Wanted Levels");
+			shadow_clipmap_effect->find_wanted_levels(clipmap.ptr(), use_msaa ? rb->get_depth_msaa(0) : rb->get_depth_texture(0), use_msaa, rb->get_internal_size(), correction * p_render_data->scene_data->cam_projection);
+		}
+	}
+
 	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssr, using_sscs, using_sdfgi || using_voxelgi, normal_roughness_views, voxel_gi_views);
 
 	// Known only now: _pre_opaque_render() fills the light buffers. The depth pre-pass above does no lighting.
@@ -4318,6 +4342,16 @@ void RenderForwardClustered::shadow_clipmap_set_frame(const Ref<RenderSceneBuffe
 	clipmap->light = p_light;
 	clipmap->max_distance = p_max_distance;
 	clipmap->active = true;
+	clipmap->used_frame = RSG::rasterizer->get_frame_number();
+}
+
+uint32_t RenderForwardClustered::shadow_clipmap_get_near_wanted(const Ref<RenderSceneBuffers> &p_render_buffers) {
+	Ref<RenderSceneBuffersRD> rb = p_render_buffers;
+	if (rb.is_null()) {
+		return 0xFFFFFFFF;
+	}
+	Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(rb, false);
+	return clipmap.is_null() ? 0xFFFFFFFF : clipmap->get_near_wanted(RSG::rasterizer->get_frame_number());
 }
 
 void RenderForwardClustered::_render_shadow_begin() {
@@ -6630,7 +6664,7 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 
 void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global) {
 	bool uses_alpha_pass = (p_surface_cache->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) != 0;
-	float multiplied_fade_alpha = p_surface_cache->owner->force_alpha * p_surface_cache->owner->parent_fade_alpha;
+	float multiplied_fade_alpha = p_surface_cache->owner->force_alpha * p_surface_cache->owner->parent_fade_alpha * p_surface_cache->owner->dither_fade;
 	bool uses_fade = (multiplied_fade_alpha < FADE_ALPHA_PASS_THRESHOLD) || p_surface_cache->owner->fade_near || p_surface_cache->owner->fade_far;
 	SurfacePipelineData surface;
 	surface.mesh_surface = p_surface_cache->surface;
@@ -7204,6 +7238,9 @@ RenderForwardClustered::RenderForwardClustered() {
 	fsr2_effect = memnew(RendererRD::FSR2Effect);
 	history_resolve = memnew(RendererRD::HistoryResolve);
 	ss_effects = memnew(RendererRD::SSEffects);
+	if (RendererRD::ShadowClipmapRD::scene_supported()) {
+		shadow_clipmap_effect = memnew(RendererRD::ShadowClipmapRD);
+	}
 #if defined(METAL_MFXTEMPORAL_ENABLED) || defined(DLSS_ENABLED)
 	// Dense motion vectors for the vendor temporal upscalers (MetalFX, DLSS).
 	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
@@ -7214,6 +7251,10 @@ RenderForwardClustered::RenderForwardClustered() {
 }
 
 RenderForwardClustered::~RenderForwardClustered() {
+	if (shadow_clipmap_effect != nullptr) {
+		memdelete(shadow_clipmap_effect);
+		shadow_clipmap_effect = nullptr;
+	}
 	if (shadow_clipmap_dummy_ubo.is_valid()) {
 		RD::get_singleton()->free_rid(shadow_clipmap_dummy_ubo);
 	}

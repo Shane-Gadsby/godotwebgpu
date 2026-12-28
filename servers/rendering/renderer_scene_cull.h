@@ -489,6 +489,7 @@ public:
 		HashSet<Instance *> visibility_dependencies;
 		uint32_t visibility_dependencies_depth = 0;
 		float transparency = 0.0f;
+		float dither_fade = 1.0f;
 		Scenario *scenario = nullptr;
 		SelfList<Instance> scenario_item;
 
@@ -1097,6 +1098,7 @@ public:
 	virtual void instance_set_surface_override_material(RID p_instance, int p_surface, RID p_material);
 	virtual void instance_set_visible(RID p_instance, bool p_visible);
 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency);
+	virtual void instance_geometry_set_dither_fade(RID p_instance, float p_fade);
 
 	virtual void instance_teleport(RID p_instance);
 
@@ -1331,6 +1333,8 @@ public:
 	PASS2(environment_set_tonemap_agx_contrast, RID, float)
 	PASS6(environment_set_tonemap_custom, RID, float, float, float, float, float)
 	PASS7(environment_set_tonemap_custom_grade, RID, RSE::EnvironmentTonemapWorkingSpace, float, float, float, bool, bool)
+	PASS4(environment_set_scene_grading, RID, bool, float, float)
+	PASS7(environment_set_scene_grading_range, RID, RSE::EnvironmentSceneGradingRange, const Color &, const Color &, const Color &, const Color &, const Vector3 &)
 	PASS1RC(RSE::EnvironmentToneMapper, environment_get_tone_mapper, RID)
 	PASS1RC(float, environment_get_exposure, RID)
 	PASS3RC(float, environment_get_white, RID, bool, float)

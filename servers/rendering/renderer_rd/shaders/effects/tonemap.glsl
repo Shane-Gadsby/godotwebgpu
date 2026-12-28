@@ -82,6 +82,12 @@ layout(set = 3, binding = 1) uniform sampler3D camera_lut;
 #define ENVIRONMENT_EFFECTS_BINDING 2
 #include "environment_effects_inc.glsl"
 #include "tonemap_custom_inc.glsl"
+
+// After tonemap_custom_inc.glsl, whose AP1 matrices it uses.
+#include "scene_grading_inc.glsl"
+
+// Environment scene grading: compiled out of the pipeline unless the grade changes something.
+layout(constant_id = 0) const bool use_scene_grading = false;
 // CameraAttributes local exposure: its bilateral grid, beside the exposure it refines.
 #define CAMERA_LOCAL_EXPOSURE_SET 1
 #define CAMERA_LOCAL_EXPOSURE_BINDING 3
@@ -337,7 +343,10 @@ vec3 apply_tonemapping(vec3 color) { // inputs are LINEAR
 
 	// Ensure color values passed to tonemappers are positive.
 	// They can be negative in the case of negative lights, which leads to undesired behavior.
-	color = max(vec3(0.0), color);
+	// A scene graded in ACEScg is left as it is: what is outside Rec. 709 is not negative in ACEScg, where that curve runs.
+	if (!(use_scene_grading && environment_effects.tonemap_custom_sweeteners.x > 0.5)) {
+		color = max(vec3(0.0), color);
+	}
 
 	if (params.tonemapper == TONEMAPPER_REINHARD) {
 		return tonemap_reinhard(color);
@@ -1048,6 +1057,11 @@ void main() {
 #endif
 	}
 
+	// The Environment's scene grade, on the finished scene-linear picture.
+	if (use_scene_grading) {
+		color.rgb = scene_grading_apply(color.rgb, environment_effects.tonemap_custom_sweeteners.x > 0.5, environment_effects.scene_grading);
+	}
+
 	// Tonemap to lower dynamic range.
 
 	color.rgb = apply_camera_tonemapping(color.rgb, CAMERA_LUT_PARAMS);
@@ -1064,6 +1078,9 @@ void main() {
 		}
 		if (use_white_balance) {
 			glow = apply_white_balance(glow, white_balance);
+		}
+		if (use_scene_grading) {
+			glow = scene_grading_apply(glow, environment_effects.tonemap_custom_sweeteners.x > 0.5, environment_effects.scene_grading);
 		}
 		glow = apply_camera_tonemapping(glow, CAMERA_LUT_PARAMS);
 		color.rgb = apply_glow(color.rgb, glow, params.white);

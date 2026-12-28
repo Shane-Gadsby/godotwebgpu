@@ -3405,6 +3405,8 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_agx_contrast", "env", "agx_contrast"), &RenderingServer::environment_set_tonemap_agx_contrast);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_custom", "env", "slope", "toe", "shoulder", "black_clip", "white_clip"), &RenderingServer::environment_set_tonemap_custom);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_custom_grade", "env", "working_space", "pre_saturation", "post_saturation", "blue_correction", "reference_glow", "red_modifier"), &RenderingServer::environment_set_tonemap_custom_grade);
+	ClassDB::bind_method(D_METHOD("environment_set_scene_grading", "env", "enable", "shadows_max", "highlights_min"), &RenderingServer::environment_set_scene_grading);
+	ClassDB::bind_method(D_METHOD("environment_set_scene_grading_range", "env", "range", "saturation", "contrast", "gamma", "gain", "offset"), &RenderingServer::environment_set_scene_grading_range);
 	ClassDB::bind_method(D_METHOD("environment_set_adjustment", "env", "enable", "brightness", "contrast", "saturation", "use_1d_color_correction", "color_correction"), &RenderingServer::environment_set_adjustment);
 	ClassDB::bind_method(D_METHOD("environment_set_color_grading", "env", "enable", "color_filter", "hue_shift", "vibrance", "lift", "gamma", "gain"), &RenderingServer::environment_set_color_grading);
 	ClassDB::bind_method(D_METHOD("environment_set_color_grading_shadows_midtones_highlights", "env", "shadows", "midtones", "highlights", "shadows_start", "shadows_end", "highlights_start", "highlights_end"), &RenderingServer::environment_set_color_grading_shadows_midtones_highlights);
@@ -3472,6 +3474,12 @@ void RenderingServer::_bind_methods() {
 
 	BIND_ENUM_CONSTANT(RSE::ENV_TONEMAP_WORKING_SPACE_REC709);
 	BIND_ENUM_CONSTANT(RSE::ENV_TONEMAP_WORKING_SPACE_ACESCG);
+
+	BIND_ENUM_CONSTANT(RSE::ENV_SCENE_GRADING_RANGE_ALL);
+	BIND_ENUM_CONSTANT(RSE::ENV_SCENE_GRADING_RANGE_SHADOWS);
+	BIND_ENUM_CONSTANT(RSE::ENV_SCENE_GRADING_RANGE_MIDTONES);
+	BIND_ENUM_CONSTANT(RSE::ENV_SCENE_GRADING_RANGE_HIGHLIGHTS);
+	BIND_ENUM_CONSTANT(RSE::ENV_SCENE_GRADING_RANGE_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_SSR_ROUGHNESS_QUALITY_DISABLED);
 	BIND_ENUM_CONSTANT(RSE::ENV_SSR_ROUGHNESS_QUALITY_LOW);
@@ -4554,6 +4562,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gpu_driven/quality", PROPERTY_HINT_ENUM, "Frustum,Occlusion,Maximum Culling"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gpu_driven/max_instances_per_draw", PROPERTY_HINT_RANGE, "1024,16777216,1,or_greater"), 262144);
 	GLOBAL_DEF("rendering/virtual_geometry/enabled", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/import_above_triangles", PROPERTY_HINT_RANGE, "0,1000000,1,or_greater"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 1.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/shadow_error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 2.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_clusters_per_instance", PROPERTY_HINT_RANGE, "64,65536,1,or_greater"), 65536);
@@ -4615,6 +4624,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/subsurface_scattering/subsurface_scattering_quality", PROPERTY_HINT_ENUM, "Disabled (Fastest),Low (Fast),Medium (Average),High (Slow)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/subsurface_scattering/subsurface_scattering_scale", PROPERTY_HINT_RANGE, "0.001,1,0.001"), 0.05);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale", PROPERTY_HINT_RANGE, "0.001,1,0.001"), 0.01);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/subsurface_scattering/skin_profile", PROPERTY_HINT_ENUM, "Separable Skin Kernel,Burley Normalized Diffusion"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::VECTOR3, "rendering/environment/subsurface_scattering/skin_mean_free_path", PROPERTY_HINT_NONE, "suffix:mm"), Vector3(3.67, 1.37, 0.68));
 
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/global_shader_variables/buffer_size", PROPERTY_HINT_RANGE, "1024,1048576,1"), 65536);
 

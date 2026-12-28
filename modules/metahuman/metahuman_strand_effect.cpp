@@ -40,6 +40,7 @@
 #include "shaders/metahuman_strand_resolve.glsl.gen.h"
 #include "shaders/metahuman_strand_solid.glsl.gen.h"
 
+#include "servers/rendering/renderer_rd/effects/strand_hair.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_device.h"
@@ -81,8 +82,11 @@ struct GPUInstance {
 	float hair_color[4];
 	float white_color[4];
 	uint32_t guides[4]; // Guide texture row now and before, points a guide, offset of the guide words.
+	uint32_t store[4]; // Where the attribute words start in the geometry buffer, in uvec4s; the fade, as float bits.
 };
-static_assert(sizeof(GPUInstance) == 480);
+static_assert(sizeof(GPUInstance) == 496);
+// The instances are a uniform buffer, at most 64 KiB on the web.
+static_assert(sizeof(GPUInstance) * MetaHumanStrandEffect::MAX_INSTANCES <= 65536);
 
 struct RasterPush {
 	uint32_t instance;
@@ -120,8 +124,16 @@ struct ResolveFrame {
 	float fog_shape[4];
 	float sky_from_view[16];
 	float sky[4];
+	float probes[4];
 };
-static_assert(sizeof(ResolveFrame) == 320);
+static_assert(sizeof(ResolveFrame) == 336);
+
+// The resolve shader's variants: what the frame has besides the environment and the point lights.
+enum ResolveMode {
+	RESOLVE_AREA_LIGHTS = 1,
+	RESOLVE_PROBES = 2,
+	RESOLVE_MODE_MAX = 4,
+};
 
 constexpr uint32_t FLAG_FOG = 1;
 constexpr uint32_t FLAG_DEPTH_FOG = 2;
@@ -149,22 +161,56 @@ void _store_color(float *r_out, const Color &p_srgb, float p_w = 0.0f) {
 
 } // namespace
 
-// Everything on the RenderingDevice; made, used and freed on the render thread.
-struct MetaHumanStrandGPU {
+// The pass's shaders, one version each. The running pass compiles them; the export's shader bake only needs
+// the versions to exist (MetaHumanStrandEffect::set_shaders_for_bake()).
+struct MetaHumanStrandShaders {
 	MetahumanStrandRasterShaderRD raster_shader;
 	MetahumanStrandResolveShaderRD resolve_shader;
+	MetahumanStrandSolidShaderRD solid_shader;
 	RID raster_version;
 	RID resolve_version;
+	RID solid_version;
+
+	MetaHumanStrandShaders() {
+		Vector<String> raster_modes;
+		raster_modes.push_back("\n#define MODE_FRONT\n");
+		raster_modes.push_back("\n#define MODE_NEAR\n");
+		raster_modes.push_back("\n#define MODE_FAR\n");
+		raster_shader.initialize(raster_modes);
+		raster_version = raster_shader.version_create();
+		Vector<String> resolve_modes;
+		resolve_modes.push_back("");
+		resolve_modes.push_back("\n#define MODE_AREA_LIGHTS\n");
+		resolve_modes.push_back("\n#define MODE_PROBES\n");
+		resolve_modes.push_back("\n#define MODE_AREA_LIGHTS\n#define MODE_PROBES\n");
+		resolve_shader.initialize(resolve_modes);
+		resolve_version = resolve_shader.version_create();
+		Vector<String> solid_modes;
+		solid_modes.push_back("");
+		solid_shader.initialize(solid_modes);
+		solid_version = solid_shader.version_create();
+	}
+
+	~MetaHumanStrandShaders() {
+		raster_shader.version_free(raster_version);
+		resolve_shader.version_free(resolve_version);
+		solid_shader.version_free(solid_version);
+	}
+};
+
+// Everything on the RenderingDevice; made, used and freed on the render thread.
+struct MetaHumanStrandGPU {
+	MetaHumanStrandShaders shaders;
 	RID raster_shaders[RASTER_MODE_MAX];
 	RID raster_pipelines[RASTER_MODE_MAX];
-	RID resolve_shader_rid;
-	RID resolve_pipeline;
-	MetahumanStrandSolidShaderRD solid_shader;
-	RID solid_version;
+	// Compiled when a frame first needs them.
+	RID resolve_shaders[RESOLVE_MODE_MAX];
+	RID resolve_pipelines[RESOLVE_MODE_MAX];
 	RID solid_shader_rid;
 	RID solid_pipeline;
 	RID nearest_sampler;
 	RID linear_sampler;
+	RID mipmap_sampler; // For the area light and reflection atlases.
 
 	// The grooms in use, one after another in the point and attribute buffers and the density atlas.
 	struct Groom {
@@ -177,8 +223,8 @@ struct MetaHumanStrandGPU {
 		Vector3 grid_extent;
 	};
 	LocalVector<Groom> grooms;
-	RID points;
-	RID attributes;
+	RID geometry; // See metahuman_strand_inc.glsl.
+	uint32_t attribute_store = 0;
 	RID density_atlas;
 
 	RID instances;
@@ -198,31 +244,13 @@ struct MetaHumanStrandGPU {
 
 	MetaHumanStrandGPU() {
 		RenderingDevice *rd = RD::get_singleton();
-		Vector<String> raster_modes;
-		raster_modes.push_back("\n#define MODE_FRONT\n");
-		raster_modes.push_back("\n#define MODE_NEAR\n");
-		raster_modes.push_back("\n#define MODE_FAR\n");
-		raster_shader.initialize(raster_modes);
-		raster_version = raster_shader.version_create();
 		for (int i = 0; i < RASTER_MODE_MAX; i++) {
-			raster_shaders[i] = raster_shader.version_get_shader(raster_version, i);
+			raster_shaders[i] = shaders.raster_shader.version_get_shader(shaders.raster_version, i);
 			if (raster_shaders[i].is_valid()) {
 				raster_pipelines[i] = rd->compute_pipeline_create(raster_shaders[i]);
 			}
 		}
-		Vector<String> resolve_modes;
-		resolve_modes.push_back("");
-		resolve_shader.initialize(resolve_modes);
-		resolve_version = resolve_shader.version_create();
-		resolve_shader_rid = resolve_shader.version_get_shader(resolve_version, 0);
-		if (resolve_shader_rid.is_valid()) {
-			resolve_pipeline = rd->compute_pipeline_create(resolve_shader_rid);
-		}
-		Vector<String> solid_modes;
-		solid_modes.push_back("");
-		solid_shader.initialize(solid_modes);
-		solid_version = solid_shader.version_create();
-		solid_shader_rid = solid_shader.version_get_shader(solid_version, 0);
+		solid_shader_rid = shaders.solid_shader.version_get_shader(shaders.solid_version, 0);
 		if (solid_shader_rid.is_valid()) {
 			solid_pipeline = rd->compute_pipeline_create(solid_shader_rid);
 		}
@@ -234,12 +262,24 @@ struct MetaHumanStrandGPU {
 		state.repeat_v = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
 		state.repeat_w = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
 		linear_sampler = rd->sampler_create(state);
-		instances = rd->storage_buffer_create(sizeof(GPUInstance) * MetaHumanStrandEffect::MAX_INSTANCES);
+		state.mip_filter = RD::SAMPLER_FILTER_LINEAR;
+		mipmap_sampler = rd->sampler_create(state);
+		instances = rd->uniform_buffer_create(sizeof(GPUInstance) * MetaHumanStrandEffect::MAX_INSTANCES);
 		frame = rd->uniform_buffer_create(sizeof(ResolveFrame));
 	}
 
+	RID resolve_pipeline(int p_mode) {
+		if (resolve_shaders[p_mode].is_null()) {
+			resolve_shaders[p_mode] = shaders.resolve_shader.version_get_shader(shaders.resolve_version, p_mode);
+			if (resolve_shaders[p_mode].is_valid()) {
+				resolve_pipelines[p_mode] = RD::get_singleton()->compute_pipeline_create(resolve_shaders[p_mode]);
+			}
+		}
+		return resolve_pipelines[p_mode];
+	}
+
 	bool is_valid() const {
-		return raster_pipelines[RASTER_FRONT].is_valid() && raster_pipelines[RASTER_NEAR].is_valid() && raster_pipelines[RASTER_FAR].is_valid() && solid_pipeline.is_valid() && resolve_pipeline.is_valid();
+		return raster_pipelines[RASTER_FRONT].is_valid() && raster_pipelines[RASTER_NEAR].is_valid() && raster_pipelines[RASTER_FAR].is_valid() && solid_pipeline.is_valid();
 	}
 
 	void _free(RID &r_rid) {
@@ -250,8 +290,7 @@ struct MetaHumanStrandGPU {
 	}
 
 	~MetaHumanStrandGPU() {
-		_free(points);
-		_free(attributes);
+		_free(geometry);
 		_free(density_atlas);
 		_free(instances);
 		_free(frame);
@@ -263,10 +302,8 @@ struct MetaHumanStrandGPU {
 		_free(surface);
 		_free(nearest_sampler);
 		_free(linear_sampler);
-		// The pipelines go with their shaders.
-		raster_shader.version_free(raster_version);
-		resolve_shader.version_free(resolve_version);
-		solid_shader.version_free(solid_version);
+		_free(mipmap_sampler);
+		// The pipelines go with their shaders, which `shaders` frees.
 	}
 
 	const Groom *find(const Ref<MetaHumanStrandData> &p_data) const {
@@ -435,13 +472,14 @@ struct MetaHumanStrandGPU {
 		}
 
 		RenderingDevice *rd = RD::get_singleton();
-		_free(points);
-		_free(attributes);
+		_free(geometry);
 		_free(density_atlas);
-		points = rd->storage_buffer_create(all_points.size(), all_points);
 		guide_word_offset = all_attributes.size() / 4;
 		all_attributes.append_array(all_guides);
-		attributes = rd->storage_buffer_create(all_attributes.size(), all_attributes);
+		attribute_store = all_points.size() / 16;
+		all_points.append_array(all_attributes);
+		all_points.resize_initialized(Math::division_round_up(all_points.size(), int64_t(16)) * 16);
+		geometry = rd->storage_buffer_create(all_points.size(), all_points);
 		RD::TextureFormat format;
 		format.texture_type = RD::TEXTURE_TYPE_3D;
 		format.format = RD::DATA_FORMAT_R16_SFLOAT;
@@ -492,6 +530,14 @@ float MetaHumanStrandEffect::decimation_share(float p_pixel_size, float p_full_d
 void MetaHumanStrandEffect::set_frame(const Frame &p_frame) {
 	MutexLock lock(mutex);
 	frame = p_frame;
+	if (frame.instances.is_empty()) {
+		statistics.clear();
+	}
+}
+
+bool MetaHumanStrandEffect::has_instances() {
+	MutexLock lock(mutex);
+	return !frame.instances.is_empty();
 }
 
 Dictionary MetaHumanStrandEffect::get_statistics() {
@@ -617,6 +663,8 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 		out.guides[1] = guide_rows[i].y;
 		out.guides[2] = guide_rows[i].z;
 		out.guides[3] = gpu->guide_word_offset;
+		out.store[0] = gpu->attribute_store;
+		memcpy(&out.store[1], &instance.fade, sizeof(float));
 		instances.push_back(out);
 		counts.push_back(count);
 		next_id += count;
@@ -633,9 +681,8 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	const RID depth = p_input.depth;
 
 	LocalVector<RD::Uniform> raster_uniforms;
-	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, gpu->points));
-	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, gpu->attributes));
-	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, gpu->instances));
+	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, gpu->geometry));
+	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, gpu->instances));
 	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, gpu->front));
 	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, gpu->layers));
 	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 5, Vector<RID>({ gpu->nearest_sampler, depth })));
@@ -710,6 +757,7 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	resolve.max_cluster_element_count_div_32 = p_input.cluster_max_elements / 32;
 	resolve.cluster_type_size = resolve.cluster_width * Math::division_round_up(uint32_t(size.y), p_input.cluster_size) * (p_input.cluster_max_elements / 32 + 32);
 	resolve.inv_z_far = 1.0f / p_input.z_far;
+	_store4(resolve.probes, p_input.reflection_atlas_border.x, p_input.reflection_atlas_border.y, p_input.reflection_max_lod, 0.0f);
 	resolve.flags = (p_input.fog_enabled ? FLAG_FOG : 0) | (p_input.depth_fog ? FLAG_DEPTH_FOG : 0) | (p_input.volumetric_fog.is_valid() ? FLAG_VOLUMETRIC_FOG : 0);
 	_store4(resolve.fog_color_density, p_input.fog_color.r, p_input.fog_color.g, p_input.fog_color.b, p_input.fog_density);
 	_store4(resolve.fog_height, p_input.fog_height, p_input.fog_height_density, p_input.fog_depth_begin, p_input.fog_depth_end);
@@ -724,7 +772,7 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	const RID volumetric_fog = p_input.volumetric_fog.is_valid() ? p_input.volumetric_fog : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
 
 	LocalVector<RD::Uniform> resolve_uniforms;
-	for (int i = 0; i < 5; i++) {
+	for (int i = 0; i < 4; i++) {
 		resolve_uniforms.push_back(raster_uniforms[i]);
 	}
 	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_input.omni_lights));
@@ -742,10 +790,26 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 18, Vector<RID>({ gpu->linear_sampler, gpu->sky_texture(p_input) })));
 	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 11, gpu->surface));
 
+	const int resolve_mode = (p_input.area_light_count > 0 ? int(RESOLVE_AREA_LIGHTS) : 0) | (p_input.reflection_probe_count > 0 && p_input.reflection_atlas.is_valid() ? int(RESOLVE_PROBES) : 0);
+	const RID resolve_pipeline = gpu->resolve_pipeline(resolve_mode);
+	if (resolve_pipeline.is_null()) {
+		return false;
+	}
+	if (resolve_mode & RESOLVE_AREA_LIGHTS) {
+		resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 19, p_input.area_lights));
+		resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 20, p_input.area_light_atlas));
+		resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 21, gpu->mipmap_sampler));
+	}
+	if (resolve_mode & RESOLVE_PROBES) {
+		resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 22, p_input.reflections));
+		resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 23, p_input.reflection_atlas));
+		resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 24, gpu->mipmap_sampler));
+	}
+
 	rd->capture_timestamp("MetaHuman strands: resolve");
 	const RD::ComputeListID list = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(list, gpu->resolve_pipeline);
-	rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(gpu->resolve_shader_rid, 0, resolve_uniforms), 0);
+	rd->compute_list_bind_compute_pipeline(list, resolve_pipeline);
+	rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(gpu->resolve_shaders[resolve_mode], 0, resolve_uniforms), 0);
 	rd->compute_list_dispatch_threads(list, size.x, size.y, 1);
 	rd->compute_list_end();
 	rd->capture_timestamp("MetaHuman strands: end");
@@ -757,6 +821,8 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	statistics["instances"] = instances.size();
 	statistics["segments"] = segments;
 	statistics["directional_lights"] = p_input.directional_light_count;
+	statistics["area_lights"] = p_input.area_light_count;
+	statistics["reflection_probes"] = resolve_mode & RESOLVE_PROBES ? p_input.reflection_probe_count : 0;
 	return true;
 }
 
@@ -783,7 +849,10 @@ public:
 		}
 	}
 
-	virtual bool has_hair(RID p_render_target) override { return _find(p_render_target).is_valid(); }
+	virtual bool has_hair(RID p_render_target) override {
+		const Ref<MetaHumanStrandEffect> effect = _find(p_render_target);
+		return effect.is_valid() && effect->has_instances();
+	}
 
 	virtual bool draw(const Input &p_input, Output &r_output) override {
 		const Ref<MetaHumanStrandEffect> effect = _find(p_input.render_target);
@@ -799,6 +868,28 @@ public:
 
 } // namespace
 #endif // RD_ENABLED
+
+#ifdef TOOLS_ENABLED
+void MetaHumanStrandEffect::set_shaders_for_bake(bool p_create) {
+#ifdef RD_ENABLED
+	// The pass's own shaders, and the one that lays its result over the frame: nothing else creates them in an
+	// editor.
+	static MetaHumanStrandShaders *shaders = nullptr;
+	static RendererRD::StrandHairComposite *composite = nullptr;
+	if (p_create) {
+		if (!shaders) {
+			shaders = memnew(MetaHumanStrandShaders);
+			composite = memnew(RendererRD::StrandHairComposite);
+		}
+	} else if (shaders) {
+		memdelete(shaders);
+		memdelete(composite);
+		shaders = nullptr;
+		composite = nullptr;
+	}
+#endif
+}
+#endif // TOOLS_ENABLED
 
 void MetaHumanStrandEffect::attach(RID p_render_target, const Ref<MetaHumanStrandEffect> &p_effect) {
 #ifdef RD_ENABLED
