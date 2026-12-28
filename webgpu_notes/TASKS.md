@@ -18912,6 +18912,50 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 - `texture_get_allocation_size()` answered for views, which were never added. It now answers 0, as Vulkan does.
 
+### 4.623 1036: `lighting_2d` rings at the AO radius (December 2026) *(board task 1036)*
+
+- The Compatibility 2D SDF was packed in RGBA8 and filtered before unpacking (upstream too). Now R16F where half floats are renderable, else four fetches unpacked; also particles touching an SDF (d == 0) no longer vanish. `run_native.sh` refuses a software rasteriser for the full pass. Test: `lighting_2d` (`compatibility_software`, `compatibility_packed`, `particles/`). Worth reporting upstream.
+
+### 4.624 1037: Linear blending in Compatibility as a setting (December 2026) *(board task 1037)*
+
+- `rendering/gl_compatibility/linear_blending` (off, restart) runs the post pass for every 3D viewport, so transparency blends in linear light; one more full screen draw and about 8 bytes a pixel. Off is byte identical. Test: `gl_linear_blend/`.
+
+### 4.625 1038: Compatibility shadow to opacity (December 2026) *(board task 1038)*
+
+- A blended catcher was opaque everywhere (official Godot too): its shadowed lights now all go in the base pass. The "purple floor" was `ALBEDO` read as sRGB, as upstream. Test: `base_pass_shadows`.
+
+### 4.626 1040, 1041: MetaHuman skin scatter radius in metres (December 2026) *(board tasks 1040, 1041)*
+
+- The blur was a share of the screen (a face at 3 m blurred three times as wide as at 1 m). New `sss_world_radius` render mode; MetaHuman skin uses `subsurface_radius`. The vertical pass now uses the projection's height, which changes existing projects slightly on wide windows. Test: `sss_world_radius/`. Library game: drop its `subsurface_strength` override.
+
+### 4.627 1042, 1043, 1058, 1059: MetaHuman eyes, eye shell, mouth and cloth (December 2026) *(board tasks 1042, 1043, 1058, 1059)*
+
+- Clear coat cornea over a matte iris and white with the veins map; the eye shell is a lid shadow, not a mirror film; teeth, gums and tongue have their own roughness from `Teeth_Mask001` (no scatter yet); cloth uses `macro_variation` and rebuilds normal z. Test: `metahuman/verify.gd`.
+
+### 4.628 1044, 1045, 1046: MetaHuman hair model, strand counts and far shell (December 2026) *(board tasks 1044, 1045, 1046)*
+
+- Scalp hair and shell have a hair fibre `light()` (Marschner 2003, Karis 2016 slides), written from the papers after a first port of Unreal's was removed: the old local branch `wwmhhairlook` must not be merged. Defaults 40/20/10% of strands, shell from 6 m and matched in area and brightness. Alpha to coverage was tried and rejected. Existing `.import` files keep old hair options. Test: `hair_check.gd`.
+
+### 4.629 1047, 1048, 1051, 1064: MetaHuman hair simulation cost (December 2026) *(board tasks 1047, 1048, 1051, 1064)*
+
+- The solver runs on worker threads and skips hidden, far, off screen and resting hair (12 copies 58.9 to 1.3 ms a frame); the rest sag is stored at import (adding a copy 450 to 3 ms); a teleport carries the guides. Hair is a frame behind and `cull_off_screen` = false is needed for mirrors. Reimport.
+
+### 4.630 1049, 1050, 1055, 1056: MetaHuman skin specular, wrinkles, transmittance, BC7 (December 2026) *(board tasks 1049, 1050, 1055, 1056)*
+
+- New `SPECULAR_LOBES` built-in (two GGX lobes, Forward+ and Mobile) with Epic's MetaHuman values; wrinkle and blood flow maps apply when the user exports the masks from their own Unreal (`export_wrinkle_masks.py`, `metahuman/materials/wrinkle_masks`); thin parts let light through (and Forward Mobile now compiles a material with both strength and transmittance, upstream too); `high_quality_color` on. Tests: `metahuman/`, `sss_world_radius/`.
+
+### 4.631 1052, 1053: MetaHuman grooms and hair colour (December 2026) *(board tasks 1052, 1053)*
+
+- Beards, moustaches and unknown grooms import; strand colour ramps and `white_amount` apply. The highlight mask has no colour in the export, so it is not used. A real bearded export is still needed.
+
+### 4.632 1054, 1057, 1063: MetaHuman import: shared shaders, unused textures, LODs (December 2026) *(board tasks 1054, 1057, 1063)*
+
+- Shaders are written once to `res://metahuman_shaders/` (edited files are kept); reimports delete textures the new `.import` no longer lists (207 to 86 MB, editor wide); authored LOD meshes get no automatic LODs. Match shaders by path, not `resource_name`.
+
+### 4.633 1060, 1061, 1062: MetaHuman LOD by screen size, hair colliders, material changes (December 2026) *(board tasks 1060, 1061, 1062)*
+
+- `MetaHumanRig.lod_by_screen_size` scales ranges by lens and picture height with 10% hysteresis (overrides hand-set ranges); hair collides with capsules measured from the body; material changes made after the start are picked up (`rebind_materials()`).
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
