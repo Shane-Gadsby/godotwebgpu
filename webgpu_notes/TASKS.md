@@ -8967,6 +8967,14 @@ owner wants them (they are project-wide now); the web export of the importance p
   - 1026: cost of shadowed lights in the Compatibility fog (job 3269); XR path not run (also 1031).
   - 1027: the other `base_pass_shadows` cases' limits were tightened by 1032. 1028: `lighting_2d` WebGPU web run not done with the strict bound.
 
+### 2.96 Left open by the 24 to 29 December 2026 rounds `OPEN`
+
+- Spatial audio (1072, 1168): bus effects do not colour the reverb; early reflections, more bands and three-bend diffraction are not built; only the `nothreads` web export was run.
+- Hair (1119): area lights light ribbons and shell with default shading (needs the light's unclipped form factor); the strand pass was not run in a browser.
+- Sun shadows (1131): the clipmap's cost is task 1172; the map holds one surface, so rays pass under floating casters.
+- HTML UI (1170, 1145): a follow on a recycled `bind:virtual` row stays with the row. The GDExtension does not build against `webgpu-4.8` without the `w979` seams.
+- Ray tracing (1095): find which pair of commands needs the full barrier.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
@@ -10598,6 +10606,9 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 338. **`--rendering-driver vulkan` without `--rendering-method` makes the editor Forward+**, so a CLI export of a Mobile project bakes Forward+ shaders. *(December 2026, task 939)*
 339. **A `gl_compatibility` pixel run under `xvfb-run` is on llvmpipe unless `__GLX_VENDOR_LIBRARY_NAME=nvidia __NV_PRIME_RENDER_OFFLOAD=1` are set.** Check the `Using Device` line before calling a difference order dependent; `lighting_2d` also fails on llvmpipe (`ao_*` rings, up to 94 levels, not investigated). *(December 2026, tasks 942, 1028)*
 340. **A 0.3 clear colour is 76.5 of 255**: Forward+ and Compatibility round it differently, which shifts a mostly empty picture's mean by one level. Use a whole 8-bit value in pixel fixtures. *(December 2026, task 1020)*
+341. **The shadow pancake shears a floor made of two large triangles** (vertices nearer than the shadow camera's near plane are clamped), so a shadow test on it shows nothing of the floor's own depth. Divide fixture floors into about 1 m triangles. *(December 2026, task 1131)*
+342. **Synchronisation validation is silent about descriptor reads and writes by default.** Set `VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1` with `VK_LAYER_VALIDATE_SYNC=1`; it then also reports disjoint writes to one buffer in one compute list as write after write (the MultiMesh instance pass). *(December 2026, task 1095)*
+343. **Closure (CI's web templates) renames message fields that code held as text reads by name**: quote them. A local template is built without Closure, so the fault shows only in CI's or with `use_closure_compiler=yes`. *(December 2026, task 1167)*
 
 ## 4. Archive: completed work
 
@@ -18689,6 +18700,54 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 ### 4.576 1035: MsdfSpecks cases failed with the fallback text server (December 2026) *(board task 1035)*
 
 - Tasks 581 and 589 fixed MSDF specks and hairlines only in `text_server_adv`. Both passes are now in `text_server_fb` too; a change to either copy belongs in both.
+
+### 4.577 1072: Reverb send ignored the bus (December 2026) *(board task 1072)*
+
+- The send is taken per sound before the bus sum, so it now follows the volume, mute and solo of its bus and every bus that one sends to, ramped over a mix block. Bus effects still do not colour the reverb (it would need a second sum and effect chain per bus and zone).
+- Found on the way: soloing a sub-bus silenced it (upstream Godot bug, `AudioServer::_mix_step`, worth a pull request upstream) and the web Sample driver had the send order backwards. 32 sending sounds over 8 buses cost +1.5% per mix block (bq 4211). A project that scaled `reverb_send` by the bus gain itself now scales twice.
+- Also fixed as 1167: with `use_closure_compiler=yes` (every CI template) the web made no HRTF voices, because Closure renamed the unquoted message fields of the worklet, whose code is text.
+- Tests: `tests/servers/test_audio_bus_sends.cpp`, `test_audio_reverb_bus.cpp`, `webgpu_tests/web_audio`. Early reflections and more bands are planned, not built.
+
+### 4.578 1111: glTF iridescence and volume (December 2026) *(board task 1111)*
+
+- `KHR_materials_iridescence` and `KHR_materials_volume` import and export; `StandardMaterial3D` has `iridescence_*`, `refraction_thickness*` and `refraction_attenuation_*`, spatial shaders `IRIDESCENCE`, `IRIDESCENCE_IOR`, `IRIDESCENCE_THICKNESS`. All three renderers. Model: the Khronos specification (Belcour and Barla 2017) and Beer-Lambert.
+- Volume tints only with the Refraction transmission mode; with Alpha Blend the values are kept but not drawn. About 0.1 ms for a screen-filling film on a GTX 1080 (bq 4227). Tests: `[GLTF]` (`test_gltf_iridescence.h`), `webgpu_tests/furnace/`. Look H1107.
+
+### 4.579 1119: MetaHuman hair: dual scattering (December 2026) *(board task 1119)*
+
+- One hair model for ribbons, far shell and strand pass (`modules/metahuman/shaders/metahuman_hair_model_inc.glsl`), with dual scattering after Zinke et al. 2008: the density grid counts the hairs crossed towards each light. No colour at any angle returns more than 0.99 of the light (white hair returned up to 2.9 times before). Reimport for ribbons and shell.
+- Cost after making it cheaper: ribbons +2% to +5% of the frame on a GTX 1080 (bq 4233). Tests: `hair_model_check.gd`, `hair_colour_check.gd` in `webgpu_tests/metahuman`. The strand pass was not run in a browser.
+
+### 4.580 1131: Sun shadows sharp at the contact, softer with distance (December 2026) *(board task 1131)*
+
+- With a `light_angular_distance`, cascades and shadow clipmaps now trace the shadow map as a height field towards points on the sun's disc. It replaces the cascades' PCSS, which was far too sharp (its blocker search found the receiver), and gives the clipmap a penumbra (it had a fixed 3 mm edge). Penumbra width is within a few percent of analytic; skin against ray tracing went from 23 to 0.7 of 255 under the clipmap.
+- Cost on a GTX 1080 (bq 4238): the clipmap pays most, 2.3 to 5.2 ms outdoors at the default quality and 6.8 to 13 ms on a face (board task 1172). Sizeless suns are byte identical. Tests: `webgpu_tests/shadow_penumbra/`, `shadow_clipmap/`, `shadow_clipmap_web/`. Look H1112. See §3 for the pancake trap.
+
+### 4.581 1135: Compatibility recomputes skinned normals (December 2026) *(board task 1135)*
+
+- `ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS` was ignored, so MetaHuman lids shaded black. A second transform feedback pass (`skeleton_normals.glsl`) does the compute shader's maths; `skinned_normals.{h,cpp}` moved to `servers/rendering/storage`. About 0.08 ms per head-sized mesh. Tests: `webgpu_tests/skinned_normals/run.sh` (native and WebGL 2).
+
+### 4.582 1141: Sub-emitter particles lighter in Compatibility (December 2026) *(board task 1141)*
+
+- Not a sub-emitter fault: stock Compatibility adds in sRGB and Forward+ in linear light (three additive 0.2 layers read 178 against 93). `rendering/gl_compatibility/linear_blending` gives Forward+'s result (92). No engine change.
+
+### 4.583 1168: Sound goes round corners and through doorways (December 2026) *(board task 1168)*
+
+- Occlusion now looks for ways round with up to two bends (`servers/audio/audio_diffraction.h`), with Kurze and Anderson's barrier loss (1971), and pans from the edge. `audio/general/3d_diffraction` (on; only where occlusion is on) and `audio/acoustics/diffraction_max_distance` (8 m). Method and limits: `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.10.
+- 25 muffled sounds: 0.13 ms a frame natively, 0.29 ms in a web export (bq 4282, 4283), at most four searches a physics frame. Three or more bends are not found. Look H1113.
+
+### 4.584 1170: Removing an element that follows a Node3D crashed (December 2026) *(board task 1170)*
+
+- `ElementMotions::_step_followers()` updated the page between measuring and writing, so a removed row was written through a null view. It now walks ids over copies, and leaving the page ends the follow at once. Also fixed: element targets held by id only, shader parameters inherited by a later element, and "node is not alive" on `inner_html` around a `bind:for`. Tests: `[HtmlUI][Removal]`.
+
+### 4.585 1145: GDExtension web shader warm-up froze Windows (December 2026) *(board task 1145)*
+
+- Fixed in `godot-htmlui-gdextension` (branch `warmup-1145`, `530569d`, local only, not merged): it warms only the parts the project's CSS uses, one a step. Longest frame on the Windows VM 7.5 s to 0.37 s. `html_ui/web/warm_up_features` overrides the list. The fork's module has no such warm-up.
+
+### 4.586 1095: Ray traced scenes faulted the card (Xid 13 / 109) (December 2026) *(board task 1095)*
+
+- The frame graph gave only the first recorded read of a written buffer or acceleration structure its barrier (fixed, upstream has it too; `webgpu_tests/vulkan_graph_sync/`), and full barriers around the groups that trace rays stop the fault. **Which pair of commands needs them is not known.** 7 faulting and 6 clean runs on an RTX 4080 SUPER.
+- `VK_EXT_device_fault` now enables its feature and names the faulting buffer. Debug aids: `GODOT_RG_FULL_BARRIERS=1`, `GODOT_RG_REORDER=0`, `GODOT_RT_SKIP=skinned,rebuild,shadows,ao,reflections,gi,all`.
 
 ## 5. References: retired docs
 
