@@ -84,8 +84,11 @@ func literal(text: String, name: String) -> String:
 # The shell's shader, put together as the importer does it.
 func shell_material(header: String) -> ShaderMaterial:
 	var text := FileAccess.get_file_as_string(header)
+	var model := FileAccess.get_file_as_string(header.get_base_dir().path_join("../shaders/metahuman_hair_model_inc.glsl"))
+	check(not model.is_empty(), "the hair model is where the importer's build takes it from")
 	var shader := Shader.new()
-	shader.code = "shader_type spatial;\n" + literal(text, "HAIR_SHELL").replace("//HAIR_BSDF", literal(text, "HAIR_BSDF"))
+	var bsdf := literal(text, "HAIR_BSDF").replace("//HAIR_MODEL\n", model)
+	shader.code = "shader_type spatial;\n" + literal(text, "HAIR_SHELL").replace("//HAIR_BSDF", bsdf)
 	# A shader that does not compile casts its shadow with the default material: say so rather than measure that.
 	check(not shader.get_shader_uniform_list().is_empty(), "the hair shell shader compiles")
 	var material := ShaderMaterial.new()
