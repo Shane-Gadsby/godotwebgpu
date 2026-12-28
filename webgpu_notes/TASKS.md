@@ -8976,6 +8976,10 @@ owner wants them (they are project-wide now); the web export of the importance p
 - Ray tracing (1095): find which pair of commands needs the full barrier.
 - Shadows (1126, 1130, 1132): the preset still turns the clipmap off; the clipmap spoiled a sun patch at High before 1130's bias (re-measure `lighting_truth` before turning it on). The cascades' transmittance bias wants a board task.
 - Strand hair (1121): the strand shaders are not baked into web exports; no area lights, reflection probes or XR.
+- Cinematic preset on the web and slow cards (1152, 1160): SDFGI integrate costs 2.4 ms in the racing scene on the web (cause unknown); `lighting_truth` `preset` rows need new ranges.
+- Meshes (1157): a mesh loaded from a file, or first read later, still returns nothing on the first web read.
+- Ray tracing (1146): off screen skinned meshes keep their last pose.
+- 2D native GL (1140): about 9% on changing sprites and text from after 903/943; the 16 vertex limit measured on a GTX 1080 only.
 
 ## 3. Traps and lessons: read before debugging
 
@@ -10613,6 +10617,9 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 343. **Closure (CI's web templates) renames message fields that code held as text reads by name**: quote them. A local template is built without Closure, so the fault shows only in CI's or with `use_closure_compiler=yes`. *(December 2026, task 1167)*
 344. **A shadow clipmap depth bias that is a share of the level's width has nothing to do with the sun or the filter** (a sunlit floor read 0.83 with low biases). Use receiver plane depth bias, and measure the window-edge blend from where the window's centre belongs, not its snapped page. *(December 2026, task 1130)*
 345. **A shader that does not compile casts shadows with the default material, silently.** A test that assembles a shader must check that it compiles. *(December 2026, task 1129)*
+346. **A depth read is typed by the shader's text, not by what is bound.** A colour (R32Float) texture holding depth, bound where a shader samples "depth", reads zero on WebGPU with no error. Run the export with `--verbose` and look for "declares a depth texture". *(December 2026, task 1159)*
+347. **A surface fading below 0.999 moves to the blended list and loses its depth prepass**, so overlapping geometry pays full overdraw while it fades. *(December 2026, task 1151)*
+348. **A distance in import options is not the distance in the scene** for MetaHumans: the rig scales ranges by picture height and field of view. *(December 2026, task 1149)*
 
 ## 4. Archive: completed work
 
@@ -18847,6 +18854,63 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 ### 4.608 1139: MetaHuman iris caustic (December 2026) *(board task 1139)*
 
 - Our own fit of a traced cornea caustic (Snell and Fresnel; mean within 5% to 75 degrees), scaled by `caustic_strength`. It replaced a form written from Unreal's. Test: `eye_check.gd`.
+
+### 4.609 1140: Native OpenGL 2D CPU after polygon runs (December 2026) *(board task 1140)*
+
+- Still canvases are 23% to 78% faster (replay). Changing lines were +34% because a run copies every vertex each frame; natively polygons over 16 vertices join a run only while the canvas is kept for replay (WebGL keeps 256). About 9% on changing sprites and text remains, from commits after 903 and 943. Test: `gl_polygon_runs/native.sh`.
+
+### 4.610 1142: SDFGI occlusion wrong on WebGPU (December 2026) *(board task 1142)*
+
+- Over the converter's budget of storage textures, `flatten_binding_arrays` reduced `dst_occlusion[8]` to its first image (windowless room 9.2 times truth). The WebGPU path now reads them as sampled textures or writes one a dispatch; native SPIR-V unchanged. Other shaders with a small storage image array can hit the same budget. Test: `lighting_truth/run.sh --web`.
+
+### 4.611 1143: Poly Hammer 0.4.0 Delta wrinkle maps (December 2026) *(board task 1143)*
+
+- Not a fault: the importer has blended these as deltas since task 1050 (measured). No change.
+
+### 4.612 1146, 1147: Ray tracing: visibility ranges and no WorldEnvironment (December 2026) *(board tasks 1146, 1147)*
+
+- Ray tracing traced meshes hidden by visibility ranges or parents; ray traced shadows did nothing without a `WorldEnvironment` and printed an error every frame. Both fixed (`webgpu_tests/raytracing/run.sh` `visrange`, `noenv`). Still open: off screen skinned meshes are traced in their last pose; the camera's cull mask is not applied.
+
+### 4.613 1148: Reflection atlas grows with the probes (December 2026) *(board task 1148)*
+
+- Forward+ and Mobile allocated all 64 places at once (3.4 GB at size 1024). The array now starts at one layer and doubles, copying drawn layers: one probe at 256 adds 11 MiB, not 397. Upstream's eviction never picks a slot when full (not changed). Test: `reflection_atlas_growth/`.
+
+### 4.614 1149, 1151: MetaHuman hair no longer cross-fades (December 2026) *(board tasks 1149, 1151)*
+
+- A surface fading below 0.999 moves to the blended list and loses its depth prepass, which made hair three times dearer around 3 m. Strand sets now thin strand by strand (Cook et al. 2007) and the shell cuts in lock by lock, both opaque: 8.44 to 3.57 ms at 3.15 m (bq 3853). Reimport. An import distance is scaled by the rig's screen factor in the scene. Plain opaque meshes pay the same overdraw when fading (1153).
+
+### 4.615 1152, 1157: Web cost of the preset lighting (December 2026) *(board tasks 1152, 1157)*
+
+- The extra web time was the driver clearing the contact shadow R8 texture: a new 2 MB buffer filled one texel at a time, every frame (8 of 9 ms). It keeps up to four buffers now (every web export with contact shadows gained). A mesh built from arrays is now readable on the web in the frame it is made and the next (the racing game's three occlusion colliders were null): meshes loaded from files are not covered. GTX 1080: the raster tier takes the racing scene from 12 to 28 ms (see 1160).
+- 1158: the SDFGI integrate shader has no constant arrays to hoist. To name functions in a web template: `KEEP_NAMES=1 scons ... linkflags=--profiling-funcs`.
+
+### 4.616 1153: Dithered visibility range fade (December 2026) *(board task 1153)*
+
+- `VISIBILITY_RANGE_FADE_SELF_DITHERED` and `..._DEPENDENCIES_DITHERED` keep a fading surface opaque (interleaved gradient noise, Jimenez 2014), so it keeps its depth prepass. Forward+ only (Compatibility blends, Mobile has no fade). Shadows stay whole. Test: `webgpu_tests/visibility_dither/`. Timing job 4064 was not read.
+
+### 4.617 1154: Fuzz corpus replay left 25 objects (December 2026) *(board task 1154)*
+
+- Not a leak: shared user-agent typed values and a scratch style, kept on purpose. The census now accounts for both.
+
+### 4.618 1156: SDFGI bright bands after walking into a room (December 2026) *(board task 1156)*
+
+- With occlusion on, a wall face on a voxel boundary now always fills the upper voxel, the voxelisation box and instance bounds reach half a voxel out, and a walked and a jumped-to view match exactly (1.4% to 1.9% of pixels before). Plain SDFGI keeps the old rounding (mean 3.6 levels apart at 8 times exposure). Test: `lighting_truth` `sdfgi_y75`, which walks as well as jumps.
+
+### 4.619 1159: Screen space effects read depth 0 on the web with MSAA (December 2026) *(board task 1159)*
+
+- The R32Float resolved depth could not bind to a `texture_depth_2d`, so the driver bound a blank texture silently: SSS by radius, SSAO, SSIL, SSR, contact shadows and SDFGI did nothing with MSAA. New `API_TRAIT_DEPTH_SAMPLING_NEEDS_DEPTH_FORMAT`; also MSAA 2x and 8x give 4 samples and the resolve now reads that. Test: `msaa_depth_effects/`.
+
+### 4.620 1160: Lighter lighting tier (December 2026) *(board task 1160)*
+
+- `CinematicPreset.LIGHTING_TIER_LIGHTER`, chosen by the game (never by detection): 4 SDFGI cascades, half resolution GI, no SSR or contact shadows. GTX 1080 racing scene 17 ms against 28 (12 stock). The `preset` and `preset_rt` rows of `lighting_truth` already fail: ranges predate 1128.
+
+### 4.621 1163: Strand hair: web bake, area lights, probes, switch by size (December 2026) *(board task 1163)*
+
+- The export bakes the strand shaders when the setting is on; area lights (approximated) and reflection probes' ambient light strands. `rendering/hair/strand_switch` (default ribbons when far) at `strand_switch_screen_size` 0.03; a crowd of twelve is cheaper with strands at every distance, so set Never there. Tests: `[MetaHuman]`, `strand_check.gd`, `strand_web.mjs`.
+
+### 4.622 1164: WebGPU texture memory fell below zero (December 2026) *(board task 1164)*
+
+- `texture_get_allocation_size()` answered for views, which were never added. It now answers 0, as Vulkan does.
 
 ## 5. References: retired docs
 
