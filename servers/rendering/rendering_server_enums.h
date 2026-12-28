@@ -1113,6 +1113,9 @@ enum VisibilityRangeFadeMode {
 	VISIBILITY_RANGE_FADE_DISABLED,
 	VISIBILITY_RANGE_FADE_SELF,
 	VISIBILITY_RANGE_FADE_DEPENDENCIES,
+	// The same two, drawn with a screen space dither instead of alpha blending (Forward+).
+	VISIBILITY_RANGE_FADE_SELF_DITHERED,
+	VISIBILITY_RANGE_FADE_DEPENDENCIES_DITHERED,
 };
 
 /* BAKE API */

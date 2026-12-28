@@ -141,5 +141,13 @@
 			Will fade-in its visibility dependencies (see [member Node3D.visibility_parent]) when reaching the limits of its own visibility range. This is slower than [constant VISIBILITY_RANGE_FADE_DISABLED], but it can provide smoother transitions. The fading range is determined by [member visibility_range_begin_margin] and [member visibility_range_end_margin].
 			[b]Note:[/b] Supported when using the Forward+ or Compatibility rendering method. When using the Mobile rendering method, this mode acts like [constant VISIBILITY_RANGE_FADE_DISABLED] but with hysteresis disabled.
 		</constant>
+		<constant name="VISIBILITY_RANGE_FADE_SELF_DITHERED" value="3" enum="VisibilityRangeFadeMode">
+			Like [constant VISIBILITY_RANGE_FADE_SELF], but an opaque surface fades by leaving out pixels in a screen space dither pattern instead of being alpha blended. It stays in the opaque passes, so it keeps the depth pre-pass, screen space effects and correct sorting, and costs much less than a blended fade where its triangles overlap on screen. The pattern is visible up close; with temporal antialiasing or FSR 2 it changes every frame and is averaged out.
+			Two objects that fade over the same distances, one out and one in (such as a mesh and its lower level of detail, with the end distance and margin of one equal to the begin distance and margin of the other), use complementary pixels: between them every pixel is drawn once. Shadows are not dithered, a fading object casts its whole shadow, as with the blended fade. Surfaces with a transparent material, and objects whose [member transparency] is not [code]0.0[/code], are blended as usual.
+			[b]Note:[/b] Dithered in the Forward+ rendering method only. The Compatibility rendering method blends, as with [constant VISIBILITY_RANGE_FADE_SELF]. The Mobile rendering method does not fade.
+		</constant>
+		<constant name="VISIBILITY_RANGE_FADE_DEPENDENCIES_DITHERED" value="4" enum="VisibilityRangeFadeMode">
+			Like [constant VISIBILITY_RANGE_FADE_DEPENDENCIES], but the dependencies fade in with a dither pattern, as described for [constant VISIBILITY_RANGE_FADE_SELF_DITHERED].
+		</constant>
 	</constants>
 </class>

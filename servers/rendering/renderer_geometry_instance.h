@@ -52,8 +52,8 @@ public:
 	virtual void set_pivot_data(float p_sorting_offset, bool p_use_aabb_center) = 0;
 	virtual void set_lod_bias(float p_lod_bias) = 0;
 	virtual void set_layer_mask(uint32_t p_layer_mask) = 0;
-	virtual void set_fade_range(bool p_enable_near, float p_near_begin, float p_near_end, bool p_enable_far, float p_far_begin, float p_far_end) = 0;
-	virtual void set_parent_fade_alpha(float p_alpha) = 0;
+	virtual void set_fade_range(bool p_enable_near, float p_near_begin, float p_near_end, bool p_enable_far, float p_far_begin, float p_far_end, bool p_dithered) = 0;
+	virtual void set_parent_fade_alpha(float p_alpha, bool p_dithered) = 0;
 	virtual void set_transparency(float p_transparency) = 0;
 	virtual void set_use_baked_light(bool p_enable) = 0;
 	virtual void set_use_dynamic_gi(bool p_enable) = 0;
@@ -107,6 +107,9 @@ public:
 	float fade_far_end = 0;
 
 	float parent_fade_alpha = 1.0;
+	// Which of the two fades, the instance's own range or its visibility parent's, asked to be dithered.
+	bool fade_dithered = false;
+	bool parent_fade_dithered = false;
 	float force_alpha = 1.0;
 
 	int32_t shader_uniforms_offset = -1;
@@ -141,8 +144,8 @@ public:
 	virtual void set_pivot_data(float p_sorting_offset, bool p_use_aabb_center) override;
 	virtual void set_lod_bias(float p_lod_bias) override;
 	virtual void set_layer_mask(uint32_t p_layer_mask) override;
-	virtual void set_fade_range(bool p_enable_near, float p_near_begin, float p_near_end, bool p_enable_far, float p_far_begin, float p_far_end) override;
-	virtual void set_parent_fade_alpha(float p_alpha) override;
+	virtual void set_fade_range(bool p_enable_near, float p_near_begin, float p_near_end, bool p_enable_far, float p_far_begin, float p_far_end, bool p_dithered) override;
+	virtual void set_parent_fade_alpha(float p_alpha, bool p_dithered) override;
 	virtual void set_transparency(float p_transparency) override;
 	virtual void set_use_baked_light(bool p_enable) override;
 	virtual void set_use_dynamic_gi(bool p_enable) override;

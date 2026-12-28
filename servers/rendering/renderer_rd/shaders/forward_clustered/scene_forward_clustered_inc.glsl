@@ -174,6 +174,11 @@ bool sc_positional_contact_shadows() {
 	return ((sc_packed_1() >> 9) & 1U) != 0;
 }
 
+// The draw fades with a dither (visibility range fade modes ending in DITHERED).
+bool sc_dithered_fade() {
+	return ((sc_packed_1() >> 10) & 1U) != 0;
+}
+
 float sc_luminance_multiplier() {
 	// Not used in clustered renderer but we share some code with the mobile renderer that requires this.
 	return 1.0;
@@ -203,6 +208,7 @@ layout(constant_id = 2) const bool sc_emulate_point_size = false;
 
 layout(set = 0, binding = 2) uniform sampler shadow_sampler;
 
+#define INSTANCE_FLAGS_DITHER_INVERT (1 << 0)
 #define INSTANCE_FLAGS_DYNAMIC (1 << 3)
 #define INSTANCE_FLAGS_NON_UNIFORM_SCALE (1 << 4)
 #define INSTANCE_FLAGS_USE_GI_BUFFERS (1 << 5)
