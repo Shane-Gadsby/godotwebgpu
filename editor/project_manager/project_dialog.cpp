@@ -544,6 +544,13 @@ void ProjectDialog::_nonempty_confirmation_ok_pressed() {
 	ok_pressed();
 }
 
+ProjectSettings::CustomMap ProjectDialog::get_new_project_defaults() {
+	ProjectSettings::CustomMap settings;
+	// Engine default off, so that a project made before the setting looks as it did.
+	settings["rendering/shading/diffuse_energy_preservation"] = true;
+	return settings;
+}
+
 void ProjectDialog::ok_pressed() {
 	// Before we create a project, check that the target folder is empty.
 	// If not, we need to ask the user if they're sure they want to do this.
@@ -599,6 +606,9 @@ void ProjectDialog::ok_pressed() {
 		initial_settings["application/config/features"] = project_features;
 		initial_settings["application/config/name"] = project_name->get_text().strip_edges();
 		initial_settings["application/config/icon"] = "res://icon.svg";
+		for (const KeyValue<String, Variant> &default_setting : get_new_project_defaults()) {
+			initial_settings[default_setting.key] = default_setting.value;
+		}
 #ifndef _3D_DISABLED
 		if (cinematic_check_box->is_pressed()) {
 			// The portable lighting tier: the project may run on other machines, and apply() picks per device.

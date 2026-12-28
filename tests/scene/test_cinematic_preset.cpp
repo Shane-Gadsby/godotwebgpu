@@ -166,6 +166,7 @@ static void check_lighting_tier(bool p_ray_tracing) {
 	}
 	ProjectSettings::get_singleton()->set_setting("rendering/environment/ssao/method", 0);
 	ProjectSettings::get_singleton()->set_setting("rendering/lights_and_shadows/contact_shadow/enabled", p_ray_tracing);
+	ProjectSettings::get_singleton()->set_setting("rendering/global_illumination/gi/use_half_resolution", true);
 	environment->set_sdfgi_read_sky_light(false);
 	sun->set_shadow(false);
 	sun->set_allow_contact_shadows(false);
@@ -200,6 +201,7 @@ static void check_lighting_tier(bool p_ray_tracing) {
 	CHECK(int(GLOBAL_GET("rendering/environment/ssao/method")) == 1); // GTAO.
 	CHECK(bool(GLOBAL_GET("rendering/lights_and_shadows/contact_shadow/enabled")) == !p_ray_tracing);
 	CHECK(int(GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/size")) == 8192);
+	CHECK_FALSE(bool(GLOBAL_GET("rendering/global_illumination/gi/use_half_resolution")));
 
 	// The same values as project settings, every one a setting the engine defines.
 	const Dictionary settings = CinematicPreset::get_project_settings(tier);
@@ -217,8 +219,130 @@ static void check_lighting_tier(bool p_ray_tracing) {
 	CHECK(int(settings["rendering/raytracing/ambient_occlusion/quality"]) == int(rt));
 	CHECK(int(settings["rendering/raytracing/reflections/quality"]) == int(rt));
 	CHECK(int(settings["rendering/raytracing/global_illumination/quality"]) == 0);
+	CHECK_FALSE(bool(settings["rendering/global_illumination/gi/use_half_resolution"]));
 
 	memdelete(viewport);
+}
+
+TEST_CASE("[SceneTree][CinematicPreset] The lighter tier sets every listed property") {
+	LightingSettingsGuard guard;
+	SubViewport *viewport = memnew(SubViewport);
+	Camera3D *camera = memnew(Camera3D);
+	viewport->add_child(camera);
+	DirectionalLight3D *sun = memnew(DirectionalLight3D);
+	viewport->add_child(sun);
+	SceneTree::get_singleton()->get_root()->add_child(viewport);
+	Ref<Environment> environment;
+	environment.instantiate();
+
+	// Every listed property starts at something else: the full tier first, as a game's settings menu would.
+	CinematicPreset::apply(viewport, environment, camera, false, CinematicPreset::LIGHTING_TIER_RAY_TRACING);
+	environment->set_sdfgi_enabled(false);
+	environment->set_sdfgi_use_occlusion(false);
+	environment->set_sdfgi_read_sky_light(false);
+	environment->set_ssao_enabled(false);
+	environment->set_ssr_enabled(true);
+	viewport->set_shadow_clipmap_quality(Viewport::SHADOW_CLIPMAP_QUALITY_LOW);
+	ProjectSettings::get_singleton()->set_setting("rendering/environment/ssao/method", 0);
+	ProjectSettings::get_singleton()->set_setting("rendering/lights_and_shadows/contact_shadow/enabled", true);
+	ProjectSettings::get_singleton()->set_setting("rendering/global_illumination/gi/use_half_resolution", false);
+	sun->set_shadow(false);
+	sun->set_shadow_mode(DirectionalLight3D::SHADOW_ORTHOGONAL);
+	sun->set_param(Light3D::PARAM_SHADOW_SPLIT_1_OFFSET, 0.1);
+
+	CinematicPreset::apply(viewport, environment, camera, false, CinematicPreset::LIGHTING_TIER_LIGHTER);
+
+	CHECK(environment->is_sdfgi_enabled());
+	CHECK(environment->get_sdfgi_min_cell_size() == doctest::Approx(0.1));
+	CHECK(environment->get_sdfgi_cascades() == 4);
+	CHECK(environment->is_sdfgi_using_occlusion());
+	CHECK(environment->is_sdfgi_reading_sky_light());
+	CHECK(environment->is_ssao_enabled());
+	CHECK_FALSE(environment->is_ssr_enabled());
+
+	CHECK(sun->has_shadow());
+	CHECK(sun->get_shadow_mode() == DirectionalLight3D::SHADOW_PARALLEL_4_SPLITS);
+	CHECK(sun->get_param(Light3D::PARAM_SHADOW_SPLIT_1_OFFSET) == doctest::Approx(0.015));
+
+	CHECK(viewport->get_shadow_clipmap_quality() == Viewport::SHADOW_CLIPMAP_QUALITY_OFF);
+	CHECK(viewport->get_positional_shadow_atlas_size() == 4096);
+	CHECK(viewport->get_positional_shadow_atlas_quadrant_subdiv(0) == Viewport::SHADOW_ATLAS_QUADRANT_SUBDIV_4);
+	for (int i = 0; i < Viewport::RAYTRACING_FEATURE_MAX; i++) {
+		CHECK(viewport->get_raytracing_quality(Viewport::RaytracingFeature(i)) == Viewport::RAYTRACING_QUALITY_OFF);
+	}
+	CHECK(int(GLOBAL_GET("rendering/environment/ssao/method")) == 1);
+	CHECK_FALSE(bool(GLOBAL_GET("rendering/lights_and_shadows/contact_shadow/enabled")));
+	CHECK(bool(GLOBAL_GET("rendering/global_illumination/gi/use_half_resolution")));
+
+	const Dictionary settings = CinematicPreset::get_project_settings(CinematicPreset::LIGHTING_TIER_LIGHTER);
+	for (const KeyValue<Variant, Variant> &kv : settings) {
+		CHECK_MESSAGE(ProjectSettings::get_singleton()->has_setting(kv.key), String(kv.key));
+	}
+	// The post processing half is the full preset's.
+	CHECK(int(settings["rendering/scaling_3d/mode"]) == int(Viewport::SCALING_3D_MODE_FSR3));
+	CHECK(environment->is_glow_enabled());
+	CHECK(int(settings["rendering/environment/ssao/method"]) == 1);
+	CHECK_FALSE(bool(settings["rendering/lights_and_shadows/contact_shadow/enabled"]));
+	CHECK(bool(settings["rendering/global_illumination/gi/use_half_resolution"]));
+	CHECK(int(settings["rendering/lights_and_shadows/directional_shadow/size"]) == 4096);
+	CHECK(int(settings["rendering/lights_and_shadows/positional_shadow/atlas_size"]) == 4096);
+	CHECK(int(settings["rendering/lights_and_shadows/positional_shadow/atlas_quadrant_0_subdiv"]) == int(Viewport::SHADOW_ATLAS_QUADRANT_SUBDIV_4));
+	CHECK(int(settings["rendering/raytracing/shadows/quality"]) == 0);
+
+	// And back to the full tier, which gets the reach back.
+	CinematicPreset::apply(viewport, environment, camera, false, CinematicPreset::LIGHTING_TIER_RASTER);
+	CHECK(environment->get_sdfgi_min_cell_size() == doctest::Approx(0.1));
+	CHECK(environment->get_sdfgi_cascades() == 5);
+	CHECK_FALSE(environment->has_meta("_cinematic_preset_sdfgi"));
+	CHECK(environment->is_ssr_enabled());
+	CHECK(viewport->get_positional_shadow_atlas_size() == 8192);
+	CHECK(bool(GLOBAL_GET("rendering/lights_and_shadows/contact_shadow/enabled")));
+	CHECK_FALSE(bool(GLOBAL_GET("rendering/global_illumination/gi/use_half_resolution")));
+
+	memdelete(viewport);
+}
+
+TEST_CASE("[CinematicPreset] The lighter tier's SDFGI has four cascades at most and gives the reach back") {
+	struct Case {
+		float cell_size;
+		int cascades;
+		int lighter_cascades;
+		float full_cell_size;
+		int full_cascades;
+	};
+	const Case cases[] = {
+		{ 0.2, 4, 4, 0.1, 5 }, // A new environment.
+		{ 0.4, 6, 4, 0.1, 8 },
+		{ 1.0, 6, 4, 0.25, 8 },
+		{ 0.05, 4, 3, 0.1, 4 }, // A short reach needs fewer (the full tier never takes a cascade away).
+	};
+	for (const Case &c : cases) {
+		CAPTURE(c.cell_size);
+		CAPTURE(c.cascades);
+		Ref<Environment> environment;
+		environment.instantiate();
+		environment->set_sdfgi_min_cell_size(c.cell_size);
+		environment->set_sdfgi_cascades(c.cascades);
+		// Twice each: the second time changes nothing.
+		for (int i = 0; i < 2; i++) {
+			CinematicPreset::apply_lighting(nullptr, environment, nullptr, CinematicPreset::LIGHTING_TIER_LIGHTER);
+			CHECK(environment->get_sdfgi_min_cell_size() == doctest::Approx(0.1));
+			CHECK(environment->get_sdfgi_cascades() == c.lighter_cascades);
+		}
+		for (int i = 0; i < 2; i++) {
+			CinematicPreset::apply_lighting(nullptr, environment, nullptr, CinematicPreset::LIGHTING_TIER_RASTER);
+			CHECK(environment->get_sdfgi_min_cell_size() == doctest::Approx(c.full_cell_size));
+			CHECK(environment->get_sdfgi_cascades() == c.full_cascades);
+		}
+	}
+	// Cells or cascades the scene set after the lighter tier count, not the record.
+	Ref<Environment> environment;
+	environment.instantiate();
+	CinematicPreset::apply_lighting(nullptr, environment, nullptr, CinematicPreset::LIGHTING_TIER_LIGHTER);
+	environment->set_sdfgi_min_cell_size(0.4);
+	environment->set_sdfgi_cascades(6);
+	CinematicPreset::apply_lighting(nullptr, environment, nullptr, CinematicPreset::LIGHTING_TIER_RASTER);
+	CHECK(environment->get_sdfgi_cascades() == 8);
 }
 
 TEST_CASE("[SceneTree][CinematicPreset] Each lighting tier set every listed property") {
@@ -334,6 +458,7 @@ TEST_CASE("[CinematicPreset] Project settings and default resources") {
 	CHECK(int(settings["rendering/camera/depth_of_field/depth_of_field_bokeh_quality"]) == 3);
 	CHECK(bool(settings["rendering/gpu_driven/enabled"]));
 	CHECK(bool(settings["rendering/lights_and_shadows/multi_bounce_occlusion/enabled"]));
+	CHECK(bool(settings["rendering/shading/diffuse_energy_preservation"]));
 
 	const String dir = TestUtils::get_temp_path("cinematic_preset");
 	DirAccess::make_dir_recursive_absolute(dir);

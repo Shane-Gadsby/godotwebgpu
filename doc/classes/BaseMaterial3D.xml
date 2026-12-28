@@ -808,6 +808,10 @@
 		<constant name="DIFFUSE_TOON" value="3" enum="DiffuseMode">
 			Uses a hard cut for lighting, with smoothing affected by roughness.
 		</constant>
+		<constant name="DIFFUSE_OREN_NAYAR" value="4" enum="DiffuseMode">
+			Rough matte surfaces such as plaster, concrete, dry earth or chalk: the energy preserving Oren-Nayar model (EON, Portsmouth, Kutz and Hill, 2025), driven by [member roughness]. A rough surface looks flatter and brighter toward its edges than with [constant DIFFUSE_BURLEY] or [constant DIFFUSE_LAMBERT], and no light is lost between its microfacets. At a roughness of [code]0[/code] it is the same as [constant DIFFUSE_LAMBERT]. Costs more shader work than either.
+			[b]Note:[/b] With per-vertex shading, direct light is Lambert's. An area light's diffuse part is approximated.
+		</constant>
 		<constant name="SPECULAR_SCHLICK_GGX" value="0" enum="SpecularMode">
 			Default specular blob.
 			[b]Note:[/b] All rendering methods compensate for multiple scattering, so that rough metallic surfaces keep their brightness. The impact is more noticeable on rough metallic surfaces than on smooth, non-metallic surfaces. Forward+ reads a precomputed table for this, while Mobile and Compatibility use an analytic approximation of it, so colored metals and highlights can differ slightly between them.

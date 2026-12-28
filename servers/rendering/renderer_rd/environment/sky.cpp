@@ -282,6 +282,23 @@ void SkyRD::ReflectionData::clear_reflection_data() {
 	coefficient_buffer = RID();
 }
 
+void SkyRD::ReflectionData::change_base_texture(RID p_base_cube, int p_base_layer) {
+	ERR_FAIL_COND(layers.size() != 1);
+
+	LocalVector<ReflectionData::Layer::Mipmap> &mipmaps = layers[0].mipmaps;
+	for (uint32_t j = 0; j < mipmaps.size(); j++) {
+		ReflectionData::Layer::Mipmap &mm = mipmaps[j];
+		mm.view = RD::get_singleton()->texture_create_shared_from_slice(RD::TextureView(), p_base_cube, p_base_layer, j);
+
+		Vector<RID> fbtex;
+		fbtex.push_back(mm.view);
+		mm.framebuffer = RD::get_singleton()->framebuffer_create(fbtex);
+	}
+
+	radiance_base_octmap = RD::get_singleton()->texture_create_shared_from_slice(RD::TextureView(), p_base_cube, p_base_layer, 0);
+	RD::get_singleton()->set_resource_name(radiance_base_octmap, "Radiance Base Octmap");
+}
+
 void SkyRD::ReflectionData::update_reflection_data(int p_size, int p_mipmaps, bool p_use_array, RID p_base_cube, int p_base_layer, bool p_low_quality, int p_roughness_layers, RD::DataFormat p_texture_format, float p_border_size) {
 	//recreate radiance and all data
 

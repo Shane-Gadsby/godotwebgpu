@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MetaHumanFacePresets" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Named expressions and mouth shapes for a [MetaHumanRig].
+	</brief_description>
+	<description>
+		A set of face poses, each a name and the values of some face controls, which [method MetaHumanRig.set_preset] adds on top of the rig's controls.
+		[method create_default] gives the built-in set: the expressions [code]smile[/code], [code]frown[/code], [code]surprise[/code], [code]anger[/code] and [code]sadness[/code], and the mouth shapes of speech [code]viseme_PP[/code], [code]viseme_FF[/code], [code]viseme_TH[/code], [code]viseme_DD[/code], [code]viseme_kk[/code], [code]viseme_CH[/code], [code]viseme_SS[/code], [code]viseme_nn[/code], [code]viseme_RR[/code], [code]viseme_aa[/code], [code]viseme_E[/code], [code]viseme_I[/code], [code]viseme_O[/code] and [code]viseme_U[/code]. The visemes are named as in Oculus Lipsync's set of 15, without its silence.
+		To change one, edit a copy and give it to the rig:
+		[codeblock]
+		var presets := MetaHumanFacePresets.create_default()
+		var all := presets.presets
+		all["wink"] = { "CTRL_expressions.eyeBlinkL": 1.0 }
+		presets.presets = all
+		rig.face_presets = presets
+		rig.set_preset("wink", 1.0)
+		[/codeblock]
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="create_default" qualifiers="static">
+			<return type="MetaHumanFacePresets" />
+			<description>
+				Returns a new copy of the built-in set.
+			</description>
+		</method>
+		<method name="get_preset_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the names of the presets.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="presets" type="Dictionary" setter="set_presets" getter="get_presets" default="{}">
+			Preset name to a [Dictionary] of face control name ([code]CTRL_expressions.*[/code]) to value. A control the rig does not have is skipped. The rig reads the set again when this is assigned; after changing the dictionary in place, call [method Resource.emit_changed].
+		</member>
+	</members>
+</class>

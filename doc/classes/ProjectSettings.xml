@@ -3995,7 +3995,7 @@
 			Startup quality of ray traced shadows in the main viewport: 0 off, 1 low, 2 medium, 3 high, 4 ultra. Change it at run time with [method Viewport.set_raytracing_quality]. Does nothing where [method Viewport.is_raytracing_supported] is [code]false[/code].
 		</member>
 		<member name="rendering/reflections/reflection_atlas/reflection_count" type="int" setter="" getter="" default="64">
-			Number of cubemaps to store in the reflection atlas. The number of [ReflectionProbe]s in a scene will be limited by this amount. A higher number requires more VRAM.
+			Number of cubemaps to store in the reflection atlas. The number of [ReflectionProbe]s in a scene will be limited by this amount. This is an upper limit: the atlas starts with room for one probe and doubles as probes take their places (in the Compatibility renderer each probe takes only its own memory), so video memory follows the number of probes in use. It does not shrink again when probes are removed.
 		</member>
 		<member name="rendering/reflections/reflection_atlas/reflection_size" type="int" setter="" getter="" default="256">
 			Size of cubemap faces for [ReflectionProbe]s. A higher number requires more VRAM and may make reflection probe updating slower.
@@ -4236,6 +4236,11 @@
 		<member name="rendering/shader_compiler/shader_cache/use_zstd_compression" type="bool" setter="" getter="" default="true">
 			Intended to control whether the shader cache is compressed with Zstandard. Shaders are always compressed with Zstandard when this makes them smaller.
 			[b]Note:[/b] This setting is currently not used.
+		</member>
+		<member name="rendering/shading/diffuse_energy_preservation" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a surface's diffuse light (direct and ambient) is reduced by what its specular reflection takes: it is scaled by one minus the specular lobe's directional albedo for the view direction. Without it, non-metals reflect more light than reaches them: a few percent facing the camera and about 20% at the rim of a smooth sphere. Metals are unchanged.
+			The engine's default is [code]false[/code], so that a project made before this setting existed looks as it did. The project manager writes [code]true[/code] into every new project, and [method CinematicPreset.write_project_settings] turns it on.
+			Toon diffuse is unchanged. A material with a [code]light()[/code] function, or with specular disabled, keeps its direct diffuse light; its ambient light is still reduced.
 		</member>
 		<member name="rendering/shading/overrides/force_lambert_over_burley" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], uses faster but lower-quality Lambert material lighting model instead of Burley.

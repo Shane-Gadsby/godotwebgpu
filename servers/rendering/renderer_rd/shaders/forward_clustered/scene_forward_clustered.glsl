@@ -1584,6 +1584,22 @@ void fragment_shader(in SceneData scene_data) {
 
 	float alpha_highp = float(instances.data[instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT) / float(255.0);
 
+	if (sc_dithered_fade()) {
+		// Interleaved gradient noise: J. Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare",
+		// SIGGRAPH 2014. Stable on screen, so two objects fading over the same distances drop complementary pixels. With
+		// a temporal method (the camera is jittered then) it moves every frame, for the method to average.
+		vec2 dither_position = gl_FragCoord.xy;
+		if (scene_data.taa_jitter != vec2(0.0)) {
+			dither_position += 5.588238 * mod(float(scene_data.taa_frame_count), 64.0);
+		}
+		uint dither = uint(255.0 * fract(52.9829189 * fract(dot(dither_position, vec2(0.06711056, 0.00583715)))));
+		uint fade = instances.data[instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT;
+		if (bool(instances.data[instance_index].flags & INSTANCE_FLAGS_DITHER_INVERT) ? dither + fade < 255u : dither >= fade) {
+			discard;
+		}
+		alpha_highp = 1.0;
+	}
+
 #ifdef TANGENT_USED
 	vec3 binormal = binormal_interp;
 	vec3 tangent = tangent_interp;
@@ -2745,6 +2761,25 @@ void fragment_shader(in SceneData scene_data) {
 	f0 = mix(f0, f0_Clear_Coat_To_Surface(f0), clearcoat);
 #endif
 
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON)
+	// Diffuse energy preservation: what the specular lobe reflects is not there for the diffuse one, so both diffuse parts
+	// are scaled by 1 - E_spec. E_spec is the directional albedo of the dielectric's specular lobe for this view, computed as
+	// the reflections are: the split sum's two terms (Karis, "Real Shading in Unreal Engine 4", SIGGRAPH 2013 course), times
+	// the multiple scattering compensation (Filament documentation, "Energy loss in specular reflectance"). Metals have no
+	// diffuse part, so the dielectric's F0 alone is what counts.
+	float diffuse_energy;
+	{
+		float dielectric_f0 = 0.16 * specular * specular;
+#ifdef LIGHT_CLEARCOAT_USED
+		dielectric_f0 = mix(dielectric_f0, f0_Clear_Coat_To_Surface(vec3(dielectric_f0)).x, clearcoat);
+#endif
+		vec2 split_sum = prefiltered_dfg(roughness, clamp(dot(normal, view), 0.0001, 1.0));
+		float f90 = clamp(50.0 * dielectric_f0, 0.0, 1.0);
+		float e_spec = get_energy_compensation(vec3(dielectric_f0), split_sum.y).x * ((f90 - dielectric_f0) * split_sum.x + dielectric_f0 * split_sum.y);
+		diffuse_energy = 1.0 - clamp(e_spec, 0.0, 1.0);
+	}
+#endif
+
 #ifndef AMBIENT_LIGHT_DISABLED
 	{
 #if defined(DIFFUSE_TOON)
@@ -3464,7 +3499,17 @@ void fragment_shader(in SceneData scene_data) {
 
 	{
 		vec3 local_pos = (implementation_data.sdf_to_bounds * vec4(vertex, 1.0)).xyz;
-		ivec3 grid_pos = implementation_data.sdf_offset + ivec3(local_pos * vec3(implementation_data.sdf_size));
+		ivec3 local_voxel = ivec3(local_pos * vec3(implementation_data.sdf_size));
+		if (implementation_data.sdf_stable_voxels) {
+			// A wall often lies exactly on the boundary between two voxels, and float rounding, which changes with the
+			// region being voxelised, then picked the one it filled. A hundredth of a voxel of bias picks the upper one
+			// every time, without moving the wall.
+			local_voxel = ivec3(floor(local_pos * vec3(implementation_data.sdf_size) + 0.01));
+			if (any(lessThan(local_voxel, ivec3(0))) || any(greaterThanEqual(local_voxel, implementation_data.sdf_size))) {
+				discard; // The neighbouring region's voxel.
+			}
+		}
+		ivec3 grid_pos = implementation_data.sdf_offset + local_voxel;
 
 		uint albedo16 = 0x1; //solid flag
 		albedo16 |= clamp(uint(albedo.r * 31.0), 0, 31) << 11;
@@ -3631,6 +3676,19 @@ void fragment_shader(in SceneData scene_data) {
 	// apply metallic
 	diffuse_light *= 1.0 - metallic;
 	ambient_light *= 1.0 - metallic;
+
+#if defined(DIFFUSE_OREN_NAYAR) && !defined(MODE_UNSHADED)
+	// Sky and indirect light by the model's directional albedo rather than Lambert's (the albedo is in it already).
+	ambient_light *= eon_ambient_albedo(albedo.rgb, clamp(dot(normal, view), float(0.0), float(1.0)), roughness);
+#endif
+
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(MODE_UNSHADED)
+	ambient_light *= diffuse_energy;
+// A light() function writes what it wants; without a specular highlight there is nothing to take from.
+#if !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
+	diffuse_light *= diffuse_energy;
+#endif
+#endif
 
 #ifndef FOG_DISABLED
 	//restore fog

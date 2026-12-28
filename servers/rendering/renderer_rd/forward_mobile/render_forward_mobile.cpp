@@ -3868,6 +3868,10 @@ RenderForwardMobile::RenderForwardMobile() {
 		defines += "\n#define USE_VERTEX_LIGHTING\n";
 	}
 
+	if (GLOBAL_GET("rendering/shading/diffuse_energy_preservation")) {
+		defines += "\n#define DIFFUSE_ENERGY_PRESERVATION\n";
+	}
+
 	bool specular_occlusion = GLOBAL_GET("rendering/reflections/specular_occlusion/enabled");
 	if (!specular_occlusion) {
 		defines += "\n#define SPECULAR_OCCLUSION_DISABLED\n";

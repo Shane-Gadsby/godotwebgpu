@@ -102,7 +102,8 @@ webgpu_tests/rd_bake_uv2/run.sh --web
 
 # Asynchronous readbacks (RenderingDevice buffer and texture, texture_2d_get_async, bake_render_uv2_async) with
 # low_processor_mode on and a still screen (board task 975): each calls back within a few iterations and nothing is drawn.
-# Also texture_clear() of storage-only textures to many colors, read back (1152).
+# Also texture_clear() of storage-only textures to many colors, read back (1152), and the texture memory figure across
+# views of a texture, which own none of it (1164).
 # Native Forward+, Mobile and Compatibility on a hidden display, under a minute. --web: a Forward+ web export (as above):
 webgpu_tests/rd_async_readback/run.sh
 webgpu_tests/rd_async_readback/run.sh --web
@@ -254,6 +255,18 @@ webgpu_tests/gl_sky_passes/run.sh <work dir> [webgl template zip]
 # stand-ins (ShaderGLES3::Fallback) or the scene's texture units in drivers/gles3. ~30 s, WebGL 2 template:
 webgpu_tests/gl_area_standin/run.sh <webgl template zip> <work dir> [editor binary]
 
+# The Forward+ and Forward Mobile reflection atlas grows with the probes (board task 1148): texture memory at 1, 3 and 9
+# probes, and each probe's picture unchanged, frame by frame, through every growth. Run after any change to the reflection
+# atlas or probe rendering of renderer_rd. ~30 s, needs a Vulkan card. run_web.mjs does the same in a WebGPU export
+# (--template <web zip>), without the frame by frame look.
+webgpu_tests/reflection_atlas_growth/run.sh
+
+# The dithered visibility range fade of Forward+ (board task 1153): a cross-fade covers every pixel exactly once, a
+# dithered object stays in the opaque passes with its normal buffer and shadow right, and the alpha fade still blends.
+# Run after a change to the visibility range fade in the cull or in the clustered renderer. ~40 s, needs a Vulkan card.
+# run_web.mjs does the same in a WebGPU export (--template <web zip>).
+webgpu_tests/visibility_dither/run.sh
+
 # The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
 # places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
 # rendering of drivers/gles3. ~30 s. OUT=<dir> keeps the pictures. run_web.mjs does the same in a WebGL 2 export, also
@@ -343,6 +356,15 @@ webgpu_tests/gl_screen_texture/run.sh
 # Compatibility draws runs of one mesh as one instanced draw (task 842): each case with a shared mesh and with a copy per instance, pictures
 # equal and draw calls showing which merge (~20 s under Xvfb; after a change to drivers/gles3's draw loop or its scene shader):
 webgpu_tests/gl_draw_runs/run.sh
+
+# Compatibility's scene shader variants natively (task 847): lights, decals and objects move onto each other, pictures of
+# objects nothing touches equal those with no lights, and the programs built and draw calls are those from before 847, which
+# only changed browsers (~20 s under Xvfb; after a change to drivers/gles3's choice of scene shader variant or its draw runs):
+webgpu_tests/gl_light_variants/run.sh
+# In a browser without background shader compile (Firefox; in Chrome with wait_for_shaders) lights, probes and decals are
+# chosen for the view, so a light reaching objects builds no program; with it each object takes its own, as natively (~1 min,
+# card and a WebGL 2 template; BROWSER=firefox for Firefox; after a change to what decides it):
+webgpu_tests/gl_light_variants/web.sh <webgl template zip> <work dir>
 
 # The web Compatibility renderer draws different static meshes' shadows with WEBGL_multi_draw (task 839): with the extension and with it
 # hidden, pictures equal and call counts showing the path (~40 s under Xvfb, card and a WebGL 2 template; after a change to drivers/gles3's
@@ -920,8 +942,9 @@ webgpu_tests/gl_canvas_cpu/run.sh [editor] [work dir]
 
 # The Compatibility renderer draws an unchanged canvas from the batches it recorded before (task 917): a HUD with polygons,
 # meshes, text, textures, materials, a SubViewport, lights and HtmlView is changed one thing at a time, and every picture,
-# the frame right after each change and a settled one, must match the run with GODOT_NO_CANVAS_REPLAY=1. Run after any change
-# to what rasterizer_canvas_gles3.cpp records from an item. GODOT_CANVAS_WORK_LOG=1 prints what each canvas recorded or replayed:
+# the frame right after each change and a settled one, must match the run with GODOT_NO_CANVAS_REPLAY=1. Then the HUD changes
+# every frame and every other frame: it must stop being looked at for a change (task 1161), and be replayed again once still.
+# Run after any change to what rasterizer_canvas_gles3.cpp records from an item, or to when it replays. GODOT_CANVAS_WORK_LOG=1 prints what each canvas recorded or replayed:
 webgpu_tests/gl_canvas_replay/run.sh [editor] [work dir]
 # The same on WebGL 2 (a web export in headed system Chrome on the card; PLAYWRIGHT_DIR, `pb lock gpu` first):
 WEB_TEMPLATE=<webgl web template zip> webgpu_tests/gl_canvas_replay/run.sh [editor] [work dir]
@@ -988,6 +1011,15 @@ webgpu_tests/skinned_normals/run.sh [editor]
 # and Compatibility; lavapipe/llvmpipe, hidden display (~1 min). Run after a change to how a scene shader derives its view
 # vector:
 webgpu_tests/orthographic_view/run.sh [editor] [picture folder]
+
+# White furnace test (task 1101): spheres under a uniform white sky on Forward+, Mobile and Compatibility; with
+# rendering/shading/diffuse_energy_preservation on every row reads 1.00 +/- 0.01 of what it should, without it the
+# uncoated dielectrics read above 1.02 and the metal and black rows are unchanged; lavapipe/llvmpipe, hidden display
+# (~1 min). Run after a change to how a scene shader weighs diffuse against specular light:
+webgpu_tests/furnace/run.sh [editor] [picture folder]
+# The same project exported as WebGPU and WebGL 2 and run in a real-GPU Chrome (~3 min, needs this tree's web
+# templates, named by WEBGPU_TEMPLATE and WEBGL_TEMPLATE):
+OUT=<scratch folder> webgpu_tests/furnace/web.sh [editor]
 
 # MultiMesh and particle draws on the Compatibility renderer (task 848): 1, 50 and 500 of each, still and changing, set up no
 # vertex attribute once drawn; scenes reached by freeing and reallocating instance buffers and meshes draw like fresh ones and
@@ -1076,9 +1108,11 @@ webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
 
 # lighting_truth (tasks 1124, 1125): two rooms (window, doorway, windowless room, props, head-sized spheres) against a path traced picture,
 # brightness and error by region (sunlit floor, sunlit room's shade, windowless room, heads) for no GI, SDFGI, VoxelGI, ray traced GI
-# and CinematicPreset's lighting tiers (preset, preset_rt: room A shade 0.8 to 1.3 of truth, board task 1126)
+# and CinematicPreset's lighting tiers (preset, preset_rt, preset_lighter: room A shade 0.8 to 1.3 of truth, board task 1126)
 # (rtgi rows SKIP without ray queries). Where walls meet in the windowless room has its own region (roomB_junction): probes the
 # surface cannot see leaked in there as bright seams (task 1128). roomB_seam is the 4 cm along those edges, for a line a few pixels
 # wide. Judge every bounce light or sky occlusion change with it. Ranges in expected.json; truth/ is Cycles
 # (truth.py). Takes the gpu lock itself; about three minutes on the 4080. --web: SDFGI and VoxelGI in a real-GPU Chrome export:
 webgpu_tests/lighting_truth/run.sh <editor binary> [out dir]   # VARIANTS=base,rtgi_high for some; --web <editor binary> [out dir]
+# With sdfgi_y75 it also runs the scroll test (task 1156): the windowless room after jumping there, after walking there from room A
+# and for a camera that started there must be the same picture (at most 0.1% of pixels over 16 levels at 8 times exposure).

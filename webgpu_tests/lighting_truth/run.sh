@@ -9,9 +9,9 @@
 #
 # Variants: direct (sun only: the calibration row), base (no GI), sdfgi (defaults), sdfgi_occ (0.1 m cells, occlusion),
 # sdfgi_y75 (sdfgi_occ at the default Y scale), sdfgi_occ_r16 (sdfgi_occ with 16 probe rays),
-# voxelgi, rtgi_low, rtgi_high, rtrefl (ray traced reflections of what is behind the camera, in a mirror), preset and
-# preset_rt (CinematicPreset's lighting half, the tier without and with ray tracing). rtgi_*, rtrefl and preset_rt need
-# hardware ray tracing and SKIP without. Each region's brightness over the truth and its mean
+# voxelgi, rtgi_low, rtgi_high, rtrefl (ray traced reflections of what is behind the camera, in a mirror), preset,
+# preset_rt and preset_lighter (CinematicPreset's lighting half: the tier without and with ray tracing, and the lighter
+# tier). rtgi_*, rtrefl and preset_rt need hardware ray tracing and SKIP without. Each region's brightness over the truth and its mean
 # absolute error must be inside expected.json. Sheets (truth first) are written to <out>/sheets.
 # Takes `pb lock gpu` for the render when pb is on the PATH (PB=/path/to/pb to pick one, PB= for none).
 # Exit 0 all rows in range, 1 a row out of range or a capture that failed.
@@ -25,7 +25,7 @@ B=${1:?usage: run.sh [--web] <godot editor binary> [out dir]}
 B=$(cd "$(dirname "$B")" && pwd)/$(basename "$B")
 OUT=${2:-$(mktemp -d)}
 mkdir -p "$OUT/captures"
-rm -f "$OUT"/captures/*.f32 "$OUT"/captures/*.exr
+rm -f "$OUT"/captures/*.f32 "$OUT"/captures/*.exr "$OUT"/{started,walked}/*.f32 "$OUT"/{started,walked}/*.exr
 
 # The lock is taken outside the XDG override below: pb loses its login under it.
 PB=${PB-$(command -v pb || true)}
@@ -39,7 +39,7 @@ mkdir -p "$XDG/config" "$XDG/data" "$XDG/cache"
 isolated() { XDG_CONFIG_HOME=$XDG/config XDG_DATA_HOME=$XDG/data XDG_CACHE_HOME=$XDG/cache "$@"; }
 
 if [[ $WEB == 1 ]]; then
-	VARIANTS=${VARIANTS:-sdfgi,sdfgi_occ,sdfgi_y75,sdfgi_occ_r16,voxelgi,preset}
+	VARIANTS=${VARIANTS:-sdfgi,sdfgi_occ,sdfgi_y75,sdfgi_occ_r16,voxelgi,preset,preset_lighter}
 	TEMPLATE=$HERE/../../bin/godot.web.template_release.wasm32.nothreads.zip
 	[[ -f "$TEMPLATE" ]] || { echo "SKIP $VARIANTS (web): no $TEMPLATE"; exit 0; }
 	# Exported from a throwaway copy, so another build's baked shaders never come along.
@@ -54,15 +54,36 @@ if [[ $WEB == 1 ]]; then
 	[[ -f "$OUT/export/index.html" ]] || { echo "FAIL: no web export (see $OUT/export.log)"; exit 1; }
 	timeout -k 10 480 xvfb-run -a -s "-screen 0 1920x1080x24" node "$HERE/capture_web.mjs" --dir "$OUT/export" --out "$OUT/captures" --variants "$VARIANTS" >"$OUT/web.log" 2>&1 ||
 		{ echo "FAIL: the web capture (see $OUT/web.log)"; tail -5 "$OUT/web.log"; exit 1; }
+	# The scroll test, as below.
+	STARTED=()
+	if [[ ",$VARIANTS," == *,sdfgi_y75,* ]]; then
+		for how in started walked; do
+			WALK=(); [[ $how == walked ]] && WALK=(--walk)
+			timeout -k 10 480 xvfb-run -a -s "-screen 0 1920x1080x24" node "$HERE/capture_web.mjs" --dir "$OUT/export" --out "$OUT/$how" --variants sdfgi_y75 --cams b_in "${WALK[@]}" >"$OUT/$how.log" 2>&1 ||
+				{ echo "FAIL: the $how capture (see $OUT/$how.log)"; tail -5 "$OUT/$how.log"; exit 1; }
+		done
+		STARTED=(--started "$OUT/started" --walked "$OUT/walked")
+	fi
 	LOG=$OUT/web.log
 	EXPECTED=$HERE/expected_web.json
 else
-	VARIANTS=${VARIANTS:-direct,base,sdfgi,sdfgi_occ,sdfgi_y75,sdfgi_occ_r16,voxelgi,rtgi_low,rtgi_high,rtrefl,preset,preset_rt}
+	VARIANTS=${VARIANTS:-direct,base,sdfgi,sdfgi_occ,sdfgi_y75,sdfgi_occ_r16,voxelgi,rtgi_low,rtgi_high,rtrefl,preset,preset_rt,preset_lighter}
 	WORK=$(mktemp -d)
 	cp -r "$HERE/project/." "$WORK/"
 	rm -rf "$WORK/.godot"
 	isolated timeout 600 "$B" --headless --path "$WORK" --import >"$OUT/import.log" 2>&1
 	isolated timeout 900 nice xvfb-run -a -s "-screen 0 1920x1080x24" "$B" --path "$WORK" --rendering-driver vulkan --resolution 1280x720 --audio-driver Dummy -- "$OUT/captures" "$VARIANTS" a_patch,a_away,b_in >"$OUT/godot.log" 2>&1
+	# The scroll test: b_in again, by a camera that starts there and by one that walks in from room A. Once settled the
+	# pictures have to be the same one, as has the one above, which jumped there.
+	STARTED=()
+	if [[ ",$VARIANTS," == *,sdfgi_y75,* ]]; then
+		for how in started walked; do
+			WALK=(); [[ $how == walked ]] && WALK=(walk)
+			isolated timeout 600 nice xvfb-run -a -s "-screen 0 1920x1080x24" "$B" --path "$WORK" --rendering-driver vulkan --resolution 1280x720 --audio-driver Dummy -- "$OUT/$how" sdfgi_y75 b_in "${WALK[@]}" >"$OUT/$how.log" 2>&1
+			grep -q LIGHTING_TRUTH_DONE "$OUT/$how.log" || { echo "FAIL: the $how capture did not finish (see $OUT/$how.log)"; exit 1; }
+		done
+		STARTED=(--started "$OUT/started" --walked "$OUT/walked")
+	fi
 	rm -rf "$WORK"
 	LOG=$OUT/godot.log
 	EXPECTED=$HERE/expected.json
@@ -74,7 +95,7 @@ if [[ -n "$PB" ]]; then
 	trap - EXIT
 fi
 SKIPPED=$(grep -oE "^SKIP [a-z0-9_]+" "$LOG" | awk '{print $2}' | paste -sd,)
-python3 "$HERE/analyse.py" "$OUT/captures" --expected "$EXPECTED" --sheets "$OUT/sheets" --skipped "$SKIPPED" | tee "$OUT/table.txt"
+python3 "$HERE/analyse.py" "$OUT/captures" --expected "$EXPECTED" --sheets "$OUT/sheets" --skipped "$SKIPPED" "${STARTED[@]}" | tee "$OUT/table.txt"
 status=${PIPESTATUS[0]}
 echo "captures, sheets and logs in $OUT"
 exit "$status"

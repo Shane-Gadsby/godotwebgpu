@@ -96,6 +96,12 @@ const float SHELL_STRANDS_GONE = 1.15f;
 
 // Default LOD switch distances in meters, scaled by the `lods/distance_scale` option. The face
 // changes LOD sooner than the body: its LOD 0 alone is 840 joints and 24 k vertices.
+const int FUZZ_POINTS = 3;
+// Fuzz costs by its triangles whatever its size on screen, so it goes where it stops showing: it fades out from 0.6 to
+// 0.9 m for the 75 degree lens and 1080 lines the distances are for (1.3 to 1.9 m at 40 degrees). There a pixel is over
+// 1 mm and the hairs, 0.07 mm wide and 1.3 mm long, change some hundred pixels of the frame (task 1120).
+const float FUZZ_DISTANCE = 0.75;
+const float FUZZ_FADE = 0.15;
 const float FACE_LOD_DISTANCES[] = { 1.5, 3.0, 5.0, 8.0, 12.0, 18.0, 26.0 };
 const float BODY_LOD_DISTANCES[] = { 3.0, 8.0, 16.0 };
 
@@ -368,6 +374,13 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 		}
 		code += String(MetaHumanShaders::HAIR_STRANDS).replace("//HAIR_BSDF", MetaHumanShaders::HAIR_BSDF);
 		code = "shader_type spatial;\n" + code;
+		if (p_kind == "hair_strands_fuzz") {
+			// The skin's diffuse model. The strands' own wraps light round to the side turned from it, where the skin
+			// is dark: pale specks on a face lit from the side (task 1120).
+			const String wrapped = "diffuse_lambert_wrap";
+			ERR_FAIL_COND_V_MSG(!code.contains(wrapped), Ref<Shader>(), "MetaHuman: HAIR_STRANDS no longer has the diffuse mode fuzz replaces.");
+			code = code.replace(wrapped, "diffuse_burley");
+		}
 		// Fuzz is lit as the skin under it, so hair darkens it as it does that skin: else it sparkles there.
 		if (p_kind == "hair_strands_fuzz" && bool(p_ctx.option("metahuman/hair/skin_occlusion", true))) {
 			const String at_end = "\tSPECULAR = specular;\n";
@@ -376,10 +389,13 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 			const String occlusion = String(MetaHumanShaders::SKIN_HAIR_OCCLUSION_FRAGMENT)
 											 .replace("(NORMAL + TANGENT * bend.x + BINORMAL * bend.y)", "NORMAL")
 											 .replace("//HAIR_GRID_FRAGMENT", String(MetaHumanShaders::HAIR_GRID_FRAGMENT) + "\t\tgrid_point -= normalize(view_to_grid * NORMAL) * 0.002;\n");
-			// And it fades out where the hair hides the skin: a strand left lit over skin gone dark is a speck.
+			// And it fades out where the hair hides the skin: a strand left lit over skin gone dark is a speck. Only
+			// where that skin faces the camera: at the face's outline there is no skin behind the strand to speck, the
+			// hair counted along the normal hangs beside the face, and the light that reaches there is what the fuzz
+			// is for (the scene's shadow maps still take it where hair is in the way, task 1120).
 			const String after_alpha = "* (1.0 - 0.6 * smoothstep(0.7, 1.0, v_t));\n";
 			ERR_FAIL_COND_V_MSG(!code.contains(after_alpha), Ref<Shader>(), "MetaHuman: HAIR_STRANDS no longer has the place the fuzz's fade goes.");
-			code = code.replace(after_alpha, after_alpha + "\tALPHA *= smoothstep(0.9, 1.0, AO / max(root_light, 1e-4));\n");
+			code = code.replace(after_alpha, after_alpha + "\tALPHA *= mix(1.0, smoothstep(0.98, 1.0, AO / max(root_light, 1e-4)), smoothstep(0.05, 0.2, dot(NORMAL, VIEW)));\n");
 			code = code.replace(at_end, at_end + occlusion);
 			code = code.insert(code.find("void fragment() {"), String(MetaHumanShaders::HAIR_GRID) + MetaHumanShaders::SKIN_HAIR_OCCLUSION_UNIFORMS);
 		}
@@ -1533,6 +1549,7 @@ struct GroomRepresentation {
 	bool shell = false;
 	float visible_from = 0.0;
 	float visible_to = 0.0; // 0 is always.
+	float fade_out = 0.0; // Fades out from visible_to - fade_out to visible_to + fade_out, not at a hard edge.
 	bool opaque = false; // Strands only: the hair model, depth-written and shadowed, for scalp hair and beards.
 	float width_scale = 1.0; // Strands only: wider, to keep the mass of the strands left out.
 	float strand_fraction = 1.0;
@@ -1780,6 +1797,10 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 		settings.with_rank = p_rep.thin_keep < 1.0f;
 		settings.volume = p_volume.is_empty() ? nullptr : &p_volume;
 		settings.skin_normals = p_source.kind == MetaHumanHair::GROOM_FUZZ;
+		// The groom gives Ava's fuzz six points a hair, 1.3 mm long at the median. Through three of them it strays
+		// under 0.1 mm from that on 95 hairs in 100 (half a pixel at 0.35 m is 0.12 mm), in 4 triangles instead of 10
+		// (task 1120).
+		settings.kept_points = p_source.kind == MetaHumanHair::GROOM_FUZZ ? FUZZ_POINTS : 0;
 		built = MetaHumanHair::build_strands(p_groom, p_ctx.head_surface, settings, arrays, max_width);
 	}
 	if (!built) {
@@ -1854,6 +1875,10 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 	instance->set_skeleton_path(NodePath(".."));
 	instance->set_visibility_range_begin(p_rep.visible_from * distance_scale);
 	instance->set_visibility_range_end(p_rep.visible_to * distance_scale);
+	if (p_rep.fade_out > 0.0f) {
+		instance->set_visibility_range_end_margin(p_rep.fade_out * distance_scale);
+		instance->set_visibility_range_fade_mode(GeometryInstance3D::VISIBILITY_RANGE_FADE_SELF);
+	}
 	// Representations that thin or appear hand over at hard edges, with no margin, but are in fade mode all
 	// the same: MetaHumanRig gives the meshes that are not a hysteresis, which would move an edge away from
 	// where the thinning has finished.
@@ -1974,7 +1999,8 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 				if (p_ctx.option("metahuman/hair/fuzz", (int)STRANDS_NONE) == STRANDS_ON) {
 					GroomRepresentation strands;
 					strands.strand_fraction = strand_fraction;
-					strands.visible_to = FACE_LOD_DISTANCES[0];
+					strands.visible_to = FUZZ_DISTANCE;
+					strands.fade_out = FUZZ_FADE;
 					add(strands);
 				}
 				break;
