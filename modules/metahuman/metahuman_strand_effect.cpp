@@ -36,6 +36,9 @@
 #include "core/templates/hash_map.h"
 #include "servers/rendering/rendering_server.h"
 
+// Outside RD_ENABLED: pixel_scale() is in builds without a RenderingDevice (the WebGL 2 template) too.
+static constexpr int SLICES = 4;
+
 #ifdef RD_ENABLED
 #include "shaders/metahuman_strand_raster.glsl.gen.h"
 #include "shaders/metahuman_strand_resolve.glsl.gen.h"
@@ -50,7 +53,6 @@
 
 namespace {
 
-constexpr int SLICES = 4;
 // The largest storage buffer binding every WebGPU device has.
 constexpr uint64_t WEB_MAX_BUFFER_BYTES = 128 * 1024 * 1024;
 constexpr uint32_t MAX_SEGMENT_IDS = 1 << 24;
