@@ -25,9 +25,10 @@ if [[ -n "${WEB_TEMPLATE:-}" ]]; then
     WORK="${2:-$(mktemp -d)}"
     rm -rf "$WORK/project" && mkdir -p "$WORK/project"
     cp "$HERE/check.gd" "$HERE/project.godot" "$WORK/project/"
-    # An export has no -s: the same script is the main loop, and a scene nobody opens satisfies the export.
+    # An export has no -s: the same script is the main loop, beside an empty main scene.
     printf 'class_name SkinnedNormalsWeb\nextends "res://check.gd"\n' >"$WORK/project/web_main.gd"
-    sed -i 's|^\[application\]|[application]\nrun/main_loop_type="SkinnedNormalsWeb"|' "$WORK/project/project.godot"
+    printf '[gd_scene format=3]\n\n[node name="Main" type="Node"]\n' >"$WORK/project/main.tscn"
+    sed -i 's|^\[application\]|[application]\nrun/main_loop_type="SkinnedNormalsWeb"\nrun/main_scene="res://main.tscn"|' "$WORK/project/project.godot"
     printf '\n[rendering]\nrenderer/rendering_method.web="gl_compatibility"\n' >>"$WORK/project/project.godot"
     PROJECT_DIR="$WORK/project" RESIZE_POLICY=2 "$HERE/../gl_perf/export.sh" "$WEB_TEMPLATE" "$WORK/export" "$EDITOR" | tail -1 || exit 1
     xvfb-run -a -s "-screen 0 1280x720x24" node "$HERE/web.mjs" --dir "$WORK/export/site" || status=1
