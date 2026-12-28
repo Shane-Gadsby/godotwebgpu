@@ -573,7 +573,27 @@ half sample_omni_pcf_shadow(texture2D shadow, float blur_scale, vec2 coord, vec4
 	return half(avg * (1.0 / float(sc_soft_shadow_samples())));
 }
 
-half sample_directional_soft_shadow(texture2D shadow, vec3 pssm_coord, vec2 tex_scale, float taa_frame_count) {
+// How the depth of the receiver's own plane changes per unit of the shadow map's uv, for a sun's orthographic map
+// (receiver plane depth bias, Isidoro, "Shadow Mapping: GPU-based Tips and Techniques", GDC 2006). p_matrix takes view
+// space to the map's uv and depth; p_normal is the surface's own, not the normal map's.
+vec2 directional_receiver_gradient(mat4 p_matrix, vec3 p_normal, vec3 p_light_dir) {
+	if (dot(p_normal, p_light_dir) < 0.1) {
+		return vec2(0.0); // Nearer to edge on than that (or facing away), the plane says nothing.
+	}
+	vec3 tangent = normalize(cross(p_normal, abs(p_normal.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+	vec3 a = (p_matrix * vec4(tangent, 0.0)).xyz;
+	vec3 b = (p_matrix * vec4(cross(p_normal, tangent), 0.0)).xyz;
+	float det = a.x * b.y - a.y * b.x;
+	if (det == 0.0) {
+		return vec2(0.0);
+	}
+	return vec2(a.z * b.y - a.y * b.z, a.x * b.z - a.z * b.x) / det;
+}
+
+// p_gradient is the receiver's own plane (above). Without it the search, which is as wide as the widest possible
+// penumbra, counts the receiving surface itself as a blocker on the side that rises towards the sun. Those near
+// "blockers" pull the average towards the receiver and leave every penumbra several times too narrow.
+half sample_directional_soft_shadow(texture2D shadow, vec3 pssm_coord, vec2 tex_scale, vec2 p_gradient, float taa_frame_count) {
 	//find blocker
 	float blocker_count = 0.0;
 	float blocker_average = 0.0;
@@ -590,7 +610,8 @@ half sample_directional_soft_shadow(texture2D shadow, vec3 pssm_coord, vec2 tex_
 	for (uint i = 0; i < sc_directional_penumbra_shadow_samples(); i++) {
 		vec2 suv = pssm_coord.xy + (disk_rotation * scene_data_block.data.directional_penumbra_shadow_kernel[i].xy) * tex_scale;
 		float d = textureLod_linear_depth(shadow, suv);
-		if (d > pssm_coord.z) {
+		// Only where the plane rises towards the light: where it falls, what is over the receiver's depth is a blocker.
+		if (d > pssm_coord.z + max(dot(p_gradient, suv - pssm_coord.xy), 0.0)) {
 			blocker_average += d;
 			blocker_count += 1.0;
 		}
@@ -611,7 +632,7 @@ half sample_directional_soft_shadow(texture2D shadow, vec3 pssm_coord, vec2 tex_
 		SPEC_CONSTANT_LOOP_ANNOTATION
 		for (uint i = 0; i < sc_directional_penumbra_shadow_samples(); i++) {
 			vec2 suv = pssm_coord.xy + (disk_rotation * scene_data_block.data.directional_penumbra_shadow_kernel[i].xy) * tex_scale;
-			s += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(suv, pssm_coord.z, 1.0));
+			s += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(suv, pssm_coord.z + max(dot(p_gradient, suv - pssm_coord.xy), 0.0), 1.0));
 		}
 
 		return half(s / float(sc_directional_penumbra_shadow_samples()));
