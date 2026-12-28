@@ -18749,6 +18749,36 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - The frame graph gave only the first recorded read of a written buffer or acceleration structure its barrier (fixed, upstream has it too; `webgpu_tests/vulkan_graph_sync/`), and full barriers around the groups that trace rays stop the fault. **Which pair of commands needs them is not known.** 7 faulting and 6 clean runs on an RTX 4080 SUPER.
 - `VK_EXT_device_fault` now enables its feature and names the faulting buffer. Debug aids: `GODOT_RG_FULL_BARRIERS=1`, `GODOT_RG_REORDER=0`, `GODOT_RT_SKIP=skinned,rebuild,shadows,ao,reflections,gi,all`.
 
+### 4.587 1096: Cinematic preset (December 2026) *(board task 1096)*
+
+- `CinematicPreset` (`scene/main/cinematic_preset.*`), **Project > Tools > Apply Cinematic Preset...** and a "Cinematic look" tick in the new project dialog switch on the finishing effects; existing projects are unchanged. Values come from public sources and our own choice, none from the Unreal research. New `rendering/environment/defaults/default_camera_attributes`.
+- Found on the way: camera motion blur read the velocity clear value on still geometry as motion (a still frame flickered four times as much under FSR 2). Tests: `[CinematicPreset]`, `webgpu_tests/history_scale/`.
+
+### 4.588 1097: Custom tonemapper curve in ACEScg (December 2026) *(board task 1097)*
+
+- `Environment.tonemap_custom_working_space` (Rec. 709 default) with saturation, blue correction, glow and red modifier settings, from the ACES reference and Epic's public docs, so bright coloured lights roll to a pale tint. No gamut expansion (no public formula). Test: `webgpu_tests/tonemap_working_space/`.
+
+### 4.589 1098: Oversized history for FSR 2 and FSR 3 (December 2026) *(board task 1098)*
+
+- `Viewport.scaling_3d_history_scale` / `rendering/scaling_3d/history_scale` (1.0 to 2.0, default 1.0), resolved down by an area average (`effects/history_resolve.*`). FSR 2 at 2.0 halves still-picture flicker; 0.3 dB bar missed by 0.15 to 0.47 dB. FSR 3 loses sharpness with it. Nothing for DLSS, MetalFX or TAA. Test: `webgpu_tests/history_scale/`.
+
+### 4.590 1100: Auto exposure as Unreal meters (December 2026) *(board task 1100)*
+
+- `CameraAttributes`: `METERING_MODE_HISTOGRAM` (Forward+; Mobile and Compatibility meter the whole frame), `auto_exposure_compensation` in stops, `auto_exposure_speed_up`/`_down` in stops a second. Defaults keep the old behaviour. From Unreal's public docs. Test: `webgpu_tests/auto_exposure_histogram/`.
+
+### 4.591 1101: Diffuse energy preservation (December 2026) *(board task 1101)*
+
+- Non-metals added specular on top of full diffuse (a white sphere read up to 1.10 under a white sky). `rendering/shading/diffuse_energy_preservation` scales diffuse by 1 - E_spec; engine default off, written on by new projects and the preset. Test: `webgpu_tests/furnace/` (white furnace, plus a WebGL 2 and WebGPU run).
+
+### 4.592 1103: Sheen for cloth (December 2026) *(board task 1103)*
+
+- `sheen_*` on the standard materials, `SHEEN`, `SHEEN_COLOR`, `SHEEN_ROUGHNESS` in spatial shaders, glTF `KHR_materials_sheen` both ways, all three renderers (Estevez and Kulla 2017, Neubelt 2013). Costs nothing unless written. Not yet on MetaHuman garments. Tests: `furnace/`, `[GLTF]`.
+
+### 4.593 1104: Layered clear coat (December 2026) *(board task 1104)*
+
+- `clearcoat_tint`, `clearcoat_thickness` (0 by default) and a coat normal map, after OpenPBR 1.1; glTF coat normal both ways. Thickness 0 shades as before. Tests: `furnace/`, `[GLTF]`.
+- Forward Mobile weighs the probes' coat reflection by `reflection_accum.a` where `cc_reflection_accum.a` is meant; the two are always equal, so left.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
