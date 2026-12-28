@@ -4642,6 +4642,11 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lightmapping/primitive_meshes/texel_size", PROPERTY_HINT_RANGE, "0.001,100,0.001"), 0.2);
 	GLOBAL_DEF("rendering/lightmapping/lightmap_gi/use_bicubic_filter", true);
 
+	// Ray traced GI and reflections light off screen surfaces from a world space radiance cache (hardware ray tracing only).
+	GLOBAL_DEF("rendering/raytracing/world_radiance_cache", false);
+	// How many of a pixel's off screen hits get a ray for the environment's light in ray traced GI at High.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/raytracing/global_illumination/environment_rays", PROPERTY_HINT_ENUM, "Two Per Pixel (Faster),Every Hit"), 0);
+
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/sdfgi/probe_ray_count", PROPERTY_HINT_ENUM, "4 (Fastest),8,16,32,64,96,128 (Slowest)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/sdfgi/frames_to_converge", PROPERTY_HINT_ENUM, "5 (Less Latency but Lower Quality),10,15,20,25,30 (More Latency but Higher Quality)"), 5);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/sdfgi/frames_to_update_lights", PROPERTY_HINT_ENUM, "1 (Slower),2,4,8,16 (Faster)"), 2);

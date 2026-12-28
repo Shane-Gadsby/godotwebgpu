@@ -1178,8 +1178,9 @@ float shadow_clipmap_trace(uint p_level, vec3 p_q, vec3 p_next_q, float p_blend,
 	// A ray climbs, so it is done once it is over the highest caster: samples far past that find next to nothing, and they
 	// are the ones that miss the texture cache. Twice that far, since a sample is a search for a caster's height and the
 	// ray is then tested at that height: ending at the top narrows the penumbra of the highest casters. The next level's
-	// casters too: its window is twice as wide, so it also covers samples that leave this one's.
-	if (p_up > 0.05) {
+	// casters too: its window is twice as wide, so it also covers samples that leave this one's. The finer trace goes on:
+	// ending here still narrows the highest casters' penumbra a little.
+	if (p_up > 0.05 && !shadow_trace_finer()) {
 		uint wider = min(p_level + 1u, uint(shadow_clipmap.header.x) - 1u);
 		float top = max(shadow_clipmap.levels[p_level].focus.z, shadow_clipmap.levels[wider].focus.z);
 		furthest = clamp((top - p_height) * 2.0 / p_up, SHADOW_TRACE_LEAST_END, furthest);
@@ -1199,8 +1200,8 @@ float shadow_clipmap_trace(uint p_level, vec3 p_q, vec3 p_next_q, float p_blend,
 	bool seen = above > 0.0 || (p_blend > 0.0 && next_above > 0.0);
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0u; i < trace.rays; i++) {
-		if (i == 3u && !seen) {
-			return 1.0; // Three rays found nothing over the receiver anywhere along their way.
+		if (i == SHADOW_TRACE_LEAST_RAYS && !seen) {
+			return 1.0; // The first rays found nothing over the receiver anywhere along their way.
 		}
 		vec2 way = shadow_trace_way(trace, i) * p_size;
 		bool next = fract(share + float(i) * 0.569840) < p_blend;

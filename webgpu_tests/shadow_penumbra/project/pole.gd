@@ -4,7 +4,9 @@ extends Node3D
 # of both edges of the shadow there. The expected width is that of a straight edge under a round light: a disc of
 # radius r = way along the light from the edge to the floor times tan(size) blurs it over 1.37 r. The ray traced
 # shadow of the same light takes size as that same half angle.
-# Args after --: --variant=cascade|clipmap|rt --size=2 --filter=2 [--ground=0] [--shots=dir]
+# --filter=4 and up (Soft High) traces more finely (task 1172), which the penumbra at 3 m shows; --preset=1 takes that
+# quality from the cinematic preset's top tier instead.
+# Args after --: --variant=cascade|clipmap|rt --size=2 --filter=2 [--preset=1] [--ground=0] [--shots=dir]
 
 const ELEVATION := 40.0
 const RADIUS := 0.15 # Of the pole: wide enough to keep an umbra at 3 m under a 2 degree sun.
@@ -61,6 +63,11 @@ func _ready() -> void:
 	var size := arg("size", "2").to_float()
 	get_window().size = Vector2i(1280, 720)
 	RenderingServer.directional_soft_shadow_filter_set_quality(arg("filter", "2").to_int())
+	if arg("preset", "0") == "1":
+		CinematicPreset.apply_viewport(get_viewport(), true)
+		# Only its filter quality is wanted: no upscaler or debanding over the pixels measured.
+		get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+		get_viewport().use_debanding = false
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
@@ -151,4 +158,7 @@ func _ready() -> void:
 			check(width <= maxf(expected * 1.25, texels) and center < 0.1, what + " (or under %.3f m)" % texels)
 		else:
 			check(width >= expected * 0.75 and width <= expected * 1.25, what)
+		# The finer trace keeps the widest penumbra within 5%, the cheaper one is 7% to 12% narrow there.
+		if station == STATIONS[2] and (arg("filter", "2").to_int() >= 4 or arg("preset", "0") == "1"):
+			check(absf(width - expected) <= expected * 0.05, "finer trace, " + what)
 	get_tree().quit(1 if failures else 0)

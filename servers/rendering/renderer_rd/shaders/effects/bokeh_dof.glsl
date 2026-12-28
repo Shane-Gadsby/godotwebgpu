@@ -93,6 +93,27 @@ float get_blur_size(float depth, vec2 uv) {
 	return 0.0;
 }
 
+// A far-blurred pixel partly covered by something in focus keeps the in-focus blur size (bokeh_edge_coverage()).
+float keep_in_focus_edge(float p_size, float p_depth, vec2 p_uv, vec2 p_pixel_size) {
+	if (p_size < 1.0) {
+		return p_size;
+	}
+	float near_depth = p_depth;
+	float far_depth = p_depth;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			float depth = get_depth_at_pos(p_uv + vec2(x, y) * p_pixel_size);
+			near_depth = min(near_depth, depth);
+			far_depth = max(far_depth, depth);
+		}
+	}
+	float near_size = get_blur_size(near_depth, p_uv);
+	if (abs(near_size) >= 1.0 || get_blur_size(far_depth, p_uv) - near_size < 2.0) {
+		return p_size;
+	}
+	return bokeh_edge_coverage(p_depth, near_depth, far_depth) > 0.1 ? near_size : p_size;
+}
+
 #endif
 
 #if defined(MODE_BOKEH_BOX) || defined(MODE_BOKEH_HEXAGONAL)
@@ -181,7 +202,7 @@ void main() {
 	uv += pixel_size * 0.5;
 	//precompute size in alpha channel
 	float depth = get_depth_at_pos(uv);
-	float size = get_blur_size(depth, uv);
+	float size = keep_in_focus_edge(get_blur_size(depth, uv), depth, uv, pixel_size);
 
 	vec4 color = imageLoad(color_image, pos);
 	// Every later pass reads this image, so sanitizing here, once per pixel, covers them all.
@@ -289,6 +310,24 @@ void main() {
 	uv += pixel_size * 0.5;
 	vec4 color = imageLoad(color_image, pos);
 	vec4 bokeh = texture(source_bokeh, uv);
+	if (color.a >= 1.0) {
+		// The bilinear footprint again, without the texels of sharp surfaces (bokeh_upsample_weight()). A pixel
+		// whose whole footprint is such texels stays as it is.
+		ivec2 last = textureSize(source_bokeh, 0) - 1;
+		vec2 at = uv * vec2(last + 1) - 0.5;
+		ivec2 base = ivec2(floor(at));
+		vec2 f = at - vec2(base);
+		vec4 sum = vec4(0.0);
+		float total = 0.0;
+		for (int i = 0; i < 4; i++) {
+			ivec2 offset = ivec2(i & 1, i >> 1);
+			vec4 texel = texelFetch(source_bokeh, clamp(base + offset, ivec2(0), last), 0);
+			float w = mix(1.0 - f.x, f.x, float(offset.x)) * mix(1.0 - f.y, f.y, float(offset.y)) * bokeh_upsample_weight(texel.a, color.a);
+			sum += texel * w;
+			total += w;
+		}
+		bokeh = total > 1e-4 ? sum / total : color;
+	}
 
 	float mix_amount;
 	if (bokeh.a < color.a) {

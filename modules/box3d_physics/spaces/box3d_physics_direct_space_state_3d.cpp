@@ -169,6 +169,11 @@ struct OverlapContext {
 bool _overlap_callback(b3ShapeId p_shape, void *p_context) {
 	OverlapContext &context = *(OverlapContext *)p_context;
 
+	// Box3D keeps a tree per body type and stops only the one it is in, so the next tree still asks after the last result.
+	if (context.count >= context.max) {
+		return false;
+	}
+
 	const Box3DShapeInstance *instance = _get_instance(p_shape);
 	if (instance == nullptr) {
 		return true;
