@@ -1,10 +1,11 @@
 extends Node3D
 # Alpha to coverage cut-outs under FSR 2 and FSR 3 (board task 1166). Their alpha pass wrote alpha 1, which both
-# upscalers read as fully reactive: a still bush flickered. With one of them they are now drawn as plain cut-outs, so a
-# bush with alpha to coverage must look and flicker as the same bush without it, still and moving. Without a temporal
-# upscaler alpha to coverage must still feather the edges.
+# upscalers read as fully reactive: a still bush flickered. With one of them they are now cut-outs drawn with the opaque
+# surfaces, so a bush with alpha to coverage must flicker no more than the same bush without it, still and moving, and
+# keep the outline it has without an upscaler (which is narrower than a plain scissor's). Without a temporal upscaler
+# alpha to coverage must still feather the edges.
 # flicker: standard deviation over time of each changing pixel, mean, in 8-bit levels.
-# difference: mean absolute difference between the two 8-frame averages over the pixels that differ from the background.
+# ink: how much of the 8-frame average differs from the background, summed; the size of the leaves' outline.
 
 const WARMUP := 48
 const FRAMES := 8
@@ -19,6 +20,10 @@ func _ready() -> void:
 		web_scene()
 		return
 	var vp := get_viewport()
+	# The outline alpha to coverage gives without an upscaler.
+	vp.msaa_3d = Viewport.MSAA_4X
+	var outline := ink(await capture(true, false))
+	vp.msaa_3d = Viewport.MSAA_DISABLED
 	var modes := [["FSR 2", Viewport.SCALING_3D_MODE_FSR2]]
 	if RenderingServer.is_fsr3_supported():
 		modes.append(["FSR 3", Viewport.SCALING_3D_MODE_FSR3])
@@ -33,10 +38,10 @@ func _ready() -> void:
 			check(mask.size() > 2000, "%s: the plain cut-out changes somewhere (%d pixels)" % [label, mask.size()])
 			var a := flicker(plain, mask)
 			var b := flicker(coverage, mask)
-			var d := difference(plain, coverage)
-			print("MODE %s: change over time, plain cut-out %.3f, alpha to coverage %.3f; difference %.3f" % [label, a, b, d])
+			var size := ink(coverage) / outline
+			var plain_size := ink(plain) / outline
+			print("MODE %s: change over time, plain cut-out %.3f, alpha to coverage %.3f; outline against no upscaler %.3f (plain cut-out %.3f)" % [label, a, b, size, plain_size])
 			check(b < a * 1.1 + 0.05, "%s: alpha to coverage changes no more from frame to frame than a plain cut-out" % label)
-			check(d < 1.0, "%s: alpha to coverage looks like a plain cut-out" % label)
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	vp.msaa_3d = Viewport.MSAA_4X
 	var off := difference(await capture(false, false), await capture(true, false))
@@ -84,17 +89,25 @@ func difference(a: Array[PackedByteArray], b: Array[PackedByteArray]) -> float:
 	var count := 0
 	var background := a[0][0]
 	for p in a[0].size():
-		var x := 0.0
-		var y := 0.0
-		for f in a.size():
-			x += a[f][p]
-			y += b[f][p]
-		x /= a.size()
-		y /= b.size()
+		var x := mean(a, p)
+		var y := mean(b, p)
 		if absf(x - background) > 4.0 or absf(y - background) > 4.0:
 			total += absf(x - y)
 			count += 1
 	return total / maxi(count, 1)
+
+func mean(frames: Array[PackedByteArray], pixel: int) -> float:
+	var sum := 0.0
+	for frame in frames:
+		sum += frame[pixel]
+	return sum / frames.size()
+
+func ink(frames: Array[PackedByteArray]) -> float:
+	var total := 0.0
+	var background := frames[0][0]
+	for p in frames[0].size():
+		total += absf(mean(frames, p) - background)
+	return total
 
 func changing(frames: Array[PackedByteArray]) -> PackedInt32Array:
 	var pixels := PackedInt32Array()

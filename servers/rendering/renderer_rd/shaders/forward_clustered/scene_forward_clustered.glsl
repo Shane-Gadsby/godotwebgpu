@@ -1938,8 +1938,13 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 	alpha = compute_alpha_antialiasing_edge(alpha, alpha_texture_coordinate, alpha_antialiasing_edge);
 #ifdef TEMPORAL_CUTOUT
-	// What the scissor or hash above kept is whole (see ShaderData::is_temporal_cutout()).
+	// A temporal cut-out (see ShaderData::is_temporal_cutout()) is whole or not there. The cut is three quarters up the
+	// soft edge: alpha to coverage also blends what it covers by its alpha, so what it draws is narrower than halfway,
+	// and this keeps about that outline (measured on leaf and strand cards, board task 1166).
 	if (bool(scene_data.flags & SCENE_DATA_FLAGS_HARD_CUTOUTS)) {
+		if (alpha < 0.75) {
+			discard;
+		}
 		alpha = 1.0;
 	}
 #endif // TEMPORAL_CUTOUT
