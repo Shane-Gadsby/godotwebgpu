@@ -1541,6 +1541,22 @@ void fragment_shader(in SceneData scene_data) {
 
 	float alpha_highp = float(instances.data[instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT) / float(255.0);
 
+	if (sc_dithered_fade()) {
+		// Interleaved gradient noise: J. Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare",
+		// SIGGRAPH 2014. Stable on screen, so two objects fading over the same distances drop complementary pixels. With
+		// a temporal method (the camera is jittered then) it moves every frame, for the method to average.
+		vec2 dither_position = gl_FragCoord.xy;
+		if (scene_data.taa_jitter != vec2(0.0)) {
+			dither_position += 5.588238 * mod(float(scene_data.taa_frame_count), 64.0);
+		}
+		uint dither = uint(255.0 * fract(52.9829189 * fract(dot(dither_position, vec2(0.06711056, 0.00583715)))));
+		uint fade = instances.data[instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT;
+		if (bool(instances.data[instance_index].flags & INSTANCE_FLAGS_DITHER_INVERT) ? dither + fade < 255u : dither >= fade) {
+			discard;
+		}
+		alpha_highp = 1.0;
+	}
+
 #ifdef TANGENT_USED
 	vec3 binormal = binormal_interp;
 	vec3 tangent = tangent_interp;

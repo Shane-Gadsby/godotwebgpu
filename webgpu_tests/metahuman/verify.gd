@@ -144,6 +144,17 @@ func check_hair_thinning(p_skel: Node) -> void:
 					"%s: thinned away (keep %s, by %s, to %.2f) as the shell appears from %.2f (by %s)" % [near.name, keep, end, near.visibility_range_end, shell.visibility_range_begin, appear_end])
 
 
+# Fuzz (task 1120) is built through three points a hair, 4 triangles, and fades out around 0.75 m (at the
+# 75 degree lens the distances are for).
+func check_fuzz(p_skel: Node) -> void:
+	for mi: MeshInstance3D in p_skel.find_children("fuzz*_strands*", "MeshInstance3D", false, false):
+		var vertices: int = mi.mesh.surface_get_array_len(0)
+		var triangles: int = mi.mesh.surface_get_array_index_len(0) / 3
+		check(triangles * 6 == vertices * 4, "%s has two segments a hair (%d vertices, %d triangles)" % [mi.name, vertices, triangles])
+		check(is_equal_approx(mi.visibility_range_end, 0.75) and is_equal_approx(mi.visibility_range_end_margin, 0.15)
+				and mi.visibility_range_fade_mode == GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF,
+				"%s fades out around 0.75 m (%.2f, margin %.2f, mode %d)" % [mi.name, mi.visibility_range_end, mi.visibility_range_end_margin, mi.visibility_range_fade_mode])
+
 func check_recompute_flag(p_skel: Skeleton3D) -> void:
 	var heads := 0
 	var flagged := 0
@@ -189,6 +200,7 @@ func _initialize() -> void:
 	await check_wrinkles(skel, rig)
 	check_recompute_flag(skel)
 	check_hair_thinning(skel)
+	check_fuzz(skel)
 
 	# Bind sanity: the left eye mesh should be centered on the left eye joint at rest.
 	var eye_bone := skel.find_bone("FACIAL_L_Eye")

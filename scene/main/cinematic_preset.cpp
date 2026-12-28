@@ -44,6 +44,14 @@
 // task 1125) and the world radiance cache pass webgpu_tests/lighting_truth: today it is several times too bright indoors.
 static constexpr bool RAY_TRACED_GI = false;
 
+// SDFGI's smallest cell in every tier. The lighter tier has no more than this many cascades, which is what SDFGI's frame
+// time follows, so it reaches 102 m at most: near the camera its bounce light is the full tiers'.
+static constexpr float SDFGI_CELL_SIZE = 0.1f;
+static constexpr int SDFGI_LIGHTER_MAX_CASCADES = 4;
+// Where an Environment keeps the cells and cascades it had before the lighter tier shortened its reach, with the ones
+// the tier set: (cell size, cascades, the tier's cell size, the tier's cascades).
+static const char *SDFGI_REACH_PROPERTY = "metadata/_cinematic_preset_sdfgi";
+
 void CinematicPreset::_apply_tone_curve(const Ref<Environment> &p_environment) {
 	// The Custom curve's defaults are the film curve (slope 0.88, toe 0.55, shoulder 0.26), run in ACEScg with the
 	// other grade properties left at theirs.
@@ -163,18 +171,22 @@ Dictionary CinematicPreset::get_lighting_project_settings(LightingTier p_tier) {
 		return settings;
 	}
 	const bool rt = tier == LIGHTING_TIER_RAY_TRACING;
+	const bool lighter = tier == LIGHTING_TIER_LIGHTER;
+	const int shadow_atlas_size = lighter ? 4096 : 8192; // The lighter tier keeps the engine's sizes.
 	const int rt_quality = int(rt ? Viewport::RAYTRACING_QUALITY_HIGH : Viewport::RAYTRACING_QUALITY_OFF);
 	// Short range: GTAO (also what stands in where ray traced AO cannot run) and screen-space contact shadows.
 	settings["rendering/environment/ssao/method"] = int(RSE::ENV_SSAO_METHOD_GTAO);
-	settings["rendering/lights_and_shadows/contact_shadow/enabled"] = !rt;
+	settings["rendering/lights_and_shadows/contact_shadow/enabled"] = !rt && !lighter;
+	// SDFGI (and VoxelGI) evaluated on a quarter of the pixels in the lighter tier. The full tiers set it back.
+	settings["rendering/global_illumination/gi/use_half_resolution"] = lighter;
 	// Sun shadows: the tuned cascades (get_lighting_sun_properties()), or ray traced with the cascades standing in.
 	// The cached clipmap is off: at high quality it spoils sun patches indoors (0.83 of the path traced truth against
 	// 1.01 with the cascades, board task 1130) and loses the sun's light through thin skin (1132).
 	settings["rendering/lights_and_shadows/directional_shadow/clipmap_quality"] = int(Viewport::SHADOW_CLIPMAP_QUALITY_OFF);
-	settings["rendering/lights_and_shadows/directional_shadow/size"] = 8192;
-	// Lamp shadows: the first quadrant of an 8192 atlas is one 4096 shadow.
-	settings["rendering/lights_and_shadows/positional_shadow/atlas_size"] = 8192;
-	settings["rendering/lights_and_shadows/positional_shadow/atlas_quadrant_0_subdiv"] = int(Viewport::SHADOW_ATLAS_QUADRANT_SUBDIV_1);
+	settings["rendering/lights_and_shadows/directional_shadow/size"] = shadow_atlas_size;
+	// Lamp shadows: the first quadrant of an 8192 atlas is one 4096 shadow. The lighter tier keeps the engine's atlas.
+	settings["rendering/lights_and_shadows/positional_shadow/atlas_size"] = shadow_atlas_size;
+	settings["rendering/lights_and_shadows/positional_shadow/atlas_quadrant_0_subdiv"] = int(lighter ? Viewport::SHADOW_ATLAS_QUADRANT_SUBDIV_4 : Viewport::SHADOW_ATLAS_QUADRANT_SUBDIV_1);
 	settings["rendering/raytracing/shadows/quality"] = rt_quality;
 	settings["rendering/raytracing/ambient_occlusion/quality"] = rt_quality;
 	settings["rendering/raytracing/reflections/quality"] = rt_quality;
@@ -193,25 +205,45 @@ Dictionary CinematicPreset::get_lighting_environment_properties(LightingTier p_t
 	// Bounce light and sky occlusion. These are the preset's values: the engine's defaults are unchanged.
 	properties["sdfgi_enabled"] = !rt_gi;
 	// Smaller cells, the same reach (cell size * 64 * 2^cascades): more cascades, never fewer, up to SDFGI's 8; and
-	// where 8 are not enough, the smallest cells that reach as far with 8.
-	const float reach = p_environment->get_sdfgi_max_distance() * 0.9999f; // Rounding must not add a cascade.
-	float cell_size = 0.1f;
-	int cascades = p_environment->get_sdfgi_cascades();
-	while (cascades < 8 && cell_size * 64.0f * float(1 << cascades) < reach) {
+	// where 8 are not enough, the smallest cells that reach as far with 8. The lighter tier takes as many as reach that
+	// far, up to its own limit.
+	const bool lighter = tier == LIGHTING_TIER_LIGHTER;
+	float had_cell_size = p_environment->get_sdfgi_min_cell_size();
+	int had_cascades = p_environment->get_sdfgi_cascades();
+	// After the lighter tier, the reach to keep is the one from before it, unless the scene changed them since.
+	const Variant kept = p_environment->get(SDFGI_REACH_PROPERTY);
+	if (kept.get_type() == Variant::VECTOR4) {
+		const Vector4 record = kept;
+		if (Math::is_equal_approx(float(record.z), had_cell_size) && int(record.w) == had_cascades) {
+			had_cell_size = record.x;
+			had_cascades = int(record.y);
+		}
+	}
+	// Rounding must not add a cascade.
+	const float reach = had_cell_size * 64.0f * float(1 << had_cascades) * 0.9999f;
+	float cell_size = SDFGI_CELL_SIZE;
+	const int max_cascades = lighter ? SDFGI_LIGHTER_MAX_CASCADES : 8;
+	int cascades = lighter ? 1 : had_cascades;
+	while (cascades < max_cascades && cell_size * 64.0f * float(1 << cascades) < reach) {
 		cascades++;
 	}
-	if (cell_size * 64.0f * float(1 << cascades) < reach) {
-		cell_size = p_environment->get_sdfgi_max_distance() / (64.0f * float(1 << cascades));
+	if (!lighter && cell_size * 64.0f * float(1 << cascades) < reach) {
+		cell_size = reach / 0.9999f / (64.0f * float(1 << cascades));
 	}
 	properties["sdfgi_cascades"] = cascades;
 	properties["sdfgi_min_cell_size"] = cell_size;
+	if (lighter) {
+		properties[SDFGI_REACH_PROPERTY] = Vector4(had_cell_size, had_cascades, cell_size, cascades);
+	} else if (kept.get_type() != Variant::NIL) {
+		properties[SDFGI_REACH_PROPERTY] = Variant(); // Removes it.
+	}
 	properties["sdfgi_use_occlusion"] = true;
 	properties["sdfgi_read_sky_light"] = true;
 	if (rt_gi) {
 		properties["ssil_enabled"] = true; // Ray traced global illumination is drawn through it.
 	}
 	properties["ssao_enabled"] = true;
-	properties["ssr_enabled"] = true;
+	properties["ssr_enabled"] = !lighter;
 	return properties;
 }
 
@@ -280,6 +312,7 @@ void CinematicPreset::apply_lighting(Viewport *p_viewport, const Ref<Environment
 		// Contact shadows are read from the project setting each frame; the rest are set on the server and the viewport.
 		_set_properties(ProjectSettings::get_singleton(), settings);
 		RS *rs = RS::get_singleton();
+		rs->gi_set_use_half_resolution(settings["rendering/global_illumination/gi/use_half_resolution"]);
 		rs->environment_set_ssao_method(RSE::EnvironmentSSAOMethod(int(settings["rendering/environment/ssao/method"])));
 		rs->directional_shadow_atlas_set_size(settings["rendering/lights_and_shadows/directional_shadow/size"], GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/16_bits"));
 		p_viewport->set_shadow_clipmap_quality(Viewport::ShadowClipmapQuality(int(settings["rendering/lights_and_shadows/directional_shadow/clipmap_quality"])));
@@ -356,6 +389,7 @@ void CinematicPreset::_bind_methods() {
 	BIND_ENUM_CONSTANT(LIGHTING_TIER_NONE);
 	BIND_ENUM_CONSTANT(LIGHTING_TIER_RASTER);
 	BIND_ENUM_CONSTANT(LIGHTING_TIER_RAY_TRACING);
+	BIND_ENUM_CONSTANT(LIGHTING_TIER_LIGHTER);
 }
 
 #endif // _3D_DISABLED

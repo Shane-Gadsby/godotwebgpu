@@ -103,6 +103,9 @@ struct StrandSettings {
 	float strand_fraction = 1.0;
 	// The average points per curve after resample_strand() (0 keeps the curves as they are).
 	int max_points = 0;
+	// At most this many of those points a curve, evenly spaced by index with both ends kept (0, or under 2: all
+	// of them). For fuzz: hairs a millimeter or two long, whose bends stay under a pixel.
+	int kept_points = 0;
 	// The hair around the strands: their normals point out of it and their alpha is the light that reaches
 	// them. Without one the normals are arbitrary and the alpha 1.
 	const HairVolume *volume = nullptr;
