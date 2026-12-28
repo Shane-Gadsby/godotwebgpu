@@ -1443,6 +1443,7 @@ void RenderingDeviceGraph::_group_barriers_for_render_commands(RDD::CommandBuffe
 	barrier_group.clear();
 	barrier_group.src_stages = RDD::PIPELINE_STAGE_TOP_OF_PIPE_BIT;
 	barrier_group.dst_stages = RDD::PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+	bool traces_rays = false;
 
 	for (uint32_t i = 0; i < p_sorted_commands_count; i++) {
 		const uint32_t command_index = p_sorted_commands[i].index;
@@ -1452,6 +1453,8 @@ void RenderingDeviceGraph::_group_barriers_for_render_commands(RDD::CommandBuffe
 #if PRINT_COMMAND_RECORDING
 		print_line(vformat("Grouping barriers for #%d", command_index));
 #endif
+
+		traces_rays = traces_rays || command->traces_rays;
 
 		// Merge command's stage bits with the barrier group.
 		barrier_group.src_stages = barrier_group.src_stages | command->previous_stages;
@@ -1493,7 +1496,13 @@ void RenderingDeviceGraph::_group_barriers_for_render_commands(RDD::CommandBuffe
 		}
 	}
 
-	if (p_full_memory_barrier) {
+	// Work that traces rays is fenced off from the groups before and after it. Without this an NVIDIA card faulted (Xid 13
+	// and 109, an invalid read while traversing) in a scene whose barriers name every buffer and structure access; with full
+	// barriers around the tracing groups alone it does not. Which pair of commands needs it is not known (board task 1095).
+	const bool isolate = traces_rays || previous_group_traced_rays;
+	previous_group_traced_rays = traces_rays;
+
+	if (p_full_memory_barrier || isolate) {
 		barrier_group.src_stages = RDD::PIPELINE_STAGE_ALL_COMMANDS_BIT;
 		barrier_group.dst_stages = RDD::PIPELINE_STAGE_ALL_COMMANDS_BIT;
 		barrier_group.memory_barrier.src_access = RDD::BARRIER_ACCESS_MEMORY_READ_BIT | RDD::BARRIER_ACCESS_MEMORY_WRITE_BIT;
@@ -2110,6 +2119,7 @@ void RenderingDeviceGraph::add_raytracing_list_end() {
 	uint32_t command_size = sizeof(RecordedRaytracingListCommand) + instruction_data_size;
 	RecordedRaytracingListCommand *command = static_cast<RecordedRaytracingListCommand *>(_allocate_command(command_size, command_index));
 	command->type = RecordedCommand::TYPE_RAYTRACING_LIST;
+	command->traces_rays = true;
 	command->self_stages = raytracing_instruction_list.stages;
 	command->instruction_data_size = instruction_data_size;
 	memcpy(command->instruction_data(), raytracing_instruction_list.data.ptr(), instruction_data_size);
@@ -2232,6 +2242,9 @@ void RenderingDeviceGraph::add_compute_list_end() {
 		async_command_count++;
 	}
 	command->self_stages = compute_instruction_list.stages;
+	for (const ResourceTracker *tracker : compute_instruction_list.command_trackers) {
+		command->traces_rays = command->traces_rays || tracker->acceleration_structure_driver_id.id != 0;
+	}
 	command->instruction_data_size = instruction_data_size;
 	memcpy(command->instruction_data(), compute_instruction_list.data.ptr(), instruction_data_size);
 	_add_command_to_graph(compute_instruction_list.command_trackers.ptr(), compute_instruction_list.command_tracker_usages.ptr(), compute_instruction_list.command_trackers.size(), command_index, command);
