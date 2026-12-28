@@ -254,7 +254,12 @@ struct GodotTestCaseListener : public doctest::IReporter {
 #ifdef TOOLS_ENABLED
 			if (name.contains("[Editor]")) {
 				Engine::get_singleton()->set_editor_hint(true);
+				// No project is loaded, so EditorPaths writes its project data ".gdignore" into the working folder.
+				const bool had_gdignore = FileAccess::exists(".gdignore");
 				EditorPaths::create();
+				if (!had_gdignore && FileAccess::exists(".gdignore")) {
+					DirAccess::remove_absolute(".gdignore");
+				}
 				EditorSettings::create();
 			}
 #endif // TOOLS_ENABLED
