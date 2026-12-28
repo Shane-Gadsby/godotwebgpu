@@ -269,6 +269,35 @@ TEST_CASE("[AudioDiffraction] Through a doorway, from the side the door is on") 
 	CHECK(level_db(gain, cutoff) > level_db(0.03f, 500.0f) + 12.0f);
 }
 
+// The library game's porch: the double door's leaf stands open beside the listener, the doorway leads into a lobby, and
+// the radio is behind a counter screen that is open above 2.3 m. The way there goes round the leaf and then over the screen.
+TEST_CASE("[AudioDiffraction] Through a doorway and then over a screen") {
+	BoxScene scene;
+	scene.add(Vector3(-2, -0.3f, -10), Vector3(11, 0, 4));
+	scene.add(Vector3(-2, 0, 0.1f), Vector3(3.66f, 3, 0.3f));
+	scene.add(Vector3(5.36f, 0, 0.1f), Vector3(11, 3, 0.3f));
+	scene.add(Vector3(3.66f, 2.6f, 0.1f), Vector3(5.36f, 3, 0.3f));
+	scene.add(Vector3(3.58f, 0, 0.3f), Vector3(3.64f, 2.6f, 1.16f));
+	scene.add(Vector3(-2, 0, -4.4f), Vector3(11, 2.3f, -4.34f));
+	scene.add(Vector3(-2, 5, -10), Vector3(11, 5.3f, 0.1f));
+	scene.add(Vector3(-2.3f, 0, -10), Vector3(-2, 5, 4));
+	scene.add(Vector3(11, 0, -10), Vector3(11.3f, 5, 4));
+	scene.add(Vector3(-2, 0, -10.3f), Vector3(11, 5, -10));
+	const Vector3 listener(3.0f, 1.6f, 1.8f);
+	const Vector3 source(5.85f, 1.1f, -4.63f);
+	REQUIRE_FALSE(scene.visible(listener, source));
+
+	AudioDiffraction::Paths paths;
+	AudioDiffraction::find_paths(scene, listener, source, 8.0f, paths);
+	REQUIRE(paths.count >= 1);
+	MESSAGE("porch: ", paths.paths[0].length, " m round, ", paths.direct_length, " m straight, toward ", paths.paths[0].toward, ", ", paths.rays, " rays");
+	CHECK(paths.paths[0].length < paths.direct_length + 2.5f);
+	CHECK(paths.paths[0].toward.x > 0.1f);
+	float gain, cutoff;
+	AudioDiffraction::combine(paths, 1.0f, 0.04f, 600.0f, gain, cutoff);
+	CHECK(level_db(gain, cutoff) > level_db(0.04f, 600.0f) + 8.0f);
+}
+
 TEST_CASE("[AudioDiffraction] Nothing finds its way out of a sealed room, or into one") {
 	BoxScene scene;
 	scene.add(Vector3(-20, -0.3f, -20), Vector3(20, 0, 20));

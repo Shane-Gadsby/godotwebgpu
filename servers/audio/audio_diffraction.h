@@ -102,6 +102,37 @@ struct Search {
 	Vector3 far_point;
 	int rays = 0;
 
+	// Points the sweeps saw from one end only, a few for each way off the blocker (each twice as far out as the last),
+	// for the ways that bend towards one side at the near end and another at the far end: a doorway to the side, then
+	// over a screen.
+	struct Seen {
+		Vector3 origin;
+		Vector3 direction;
+		float offset = 0.0f;
+		Vector3 point() const { return origin + direction * offset; }
+	};
+	static constexpr int SEEN_PER_DIRECTION = 5;
+	static constexpr int MAX_PAIR_TESTS = 64;
+	Seen near_seen[DIRECTIONS * SEEN_PER_DIRECTION];
+	Seen far_seen[DIRECTIONS * SEEN_PER_DIRECTION];
+	int near_count = 0;
+	int far_count = 0;
+	int near_in_direction = 0;
+	int far_in_direction = 0;
+	float near_last = 0.0f;
+	float far_last = 0.0f;
+
+	void remember(Seen *p_seen, int &r_count, int &r_in_direction, float &r_last, const Vector3 &p_origin, const Vector3 &p_direction, float p_offset) {
+		if (r_in_direction < SEEN_PER_DIRECTION && p_offset >= r_last * 2.0f) {
+			p_seen[r_count++] = { p_origin, p_direction, p_offset };
+			r_in_direction++;
+			r_last = p_offset;
+		}
+	}
+
+	Search(Scene &p_scene, const Vector3 &p_listener, const Vector3 &p_source) :
+			scene(p_scene), listener(p_listener), source(p_source) {}
+
 	bool hit(const Vector3 &p_from, const Vector3 &p_to) {
 		Vector3 position, normal;
 		rays++;
@@ -138,10 +169,14 @@ struct Search {
 		if (sees_a && !hit(a, source)) {
 			return NEAR_EDGE;
 		}
+		if (sees_a) {
+			remember(near_seen, near_count, near_in_direction, near_last, near_point, p_direction, p_offset);
+		}
 		if (!hit(b, source)) {
 			if (!hit(listener, b)) {
 				return FAR_EDGE;
 			}
+			remember(far_seen, far_count, far_in_direction, far_last, far_point, p_direction, p_offset);
 			if (sees_a && !hit(a, b)) {
 				return BOTH_EDGES;
 			}
@@ -160,6 +195,65 @@ struct Search {
 			}
 		}
 		return p_clear;
+	}
+
+	// The shortest way over one of the near points and one of the far ones.
+	void find_across(Paths &r_paths) {
+		bool tried[DIRECTIONS * SEEN_PER_DIRECTION][DIRECTIONS * SEEN_PER_DIRECTION] = {};
+		for (int test = 0; test < MAX_PAIR_TESTS; test++) {
+			float best = Math::INF;
+			int best_near = -1;
+			int best_far = -1;
+			for (int i = 0; i < near_count; i++) {
+				for (int j = 0; j < far_count; j++) {
+					const Vector3 a = near_seen[i].point();
+					const Vector3 b = far_seen[j].point();
+					const float length = listener.distance_to(a) + a.distance_to(b) + b.distance_to(source);
+					if (!tried[i][j] && length < best) {
+						best = length;
+						best_near = i;
+						best_far = j;
+					}
+				}
+			}
+			if (best_near < 0) {
+				return;
+			}
+			tried[best_near][best_far] = true;
+			Seen a = near_seen[best_near];
+			Seen b = far_seen[best_far];
+			if (hit(a.point(), b.point())) {
+				continue;
+			}
+			// Draw each point in towards the straight line while the way stays clear.
+			for (int end = 0; end < 2; end++) {
+				Seen &moving = end == 0 ? b : a;
+				float blocked = 0.0f;
+				float clear_at = moving.offset;
+				for (int i = 0; i < 3; i++) {
+					moving.offset = (blocked + clear_at) * 0.5f;
+					const Vector3 outer = end == 0 ? source : listener;
+					if (!hit(outer, moving.point()) && !hit(a.point(), b.point())) {
+						clear_at = moving.offset;
+					} else {
+						blocked = moving.offset;
+					}
+				}
+				moving.offset = clear_at;
+			}
+			Path path;
+			path.edge_spacing = a.point().distance_to(b.point());
+			path.length = listener.distance_to(a.point()) + path.edge_spacing + b.point().distance_to(source);
+			path.toward = (a.point() - listener).normalized();
+			r_paths.paths[r_paths.count++] = path;
+			return;
+		}
+	}
+
+	float get_reach(const Vector3 &p_from, const Vector3 &p_direction, float p_max_distance) {
+		Vector3 position, normal;
+		rays++;
+		return scene.cast(p_from, p_from + p_direction * p_max_distance, position, normal) ? (float)p_from.distance_to(position) - 0.02f : p_max_distance;
 	}
 
 	void find(float p_max_distance, Paths &r_paths) {
@@ -192,13 +286,11 @@ struct Search {
 		const Vector3 directions[DIRECTIONS] = { side, -side, rise, -rise };
 
 		for (const Vector3 &direction : directions) {
-			// The face ends where something else stands on it (the ceiling, the next wall): no further than that.
-			float reach = p_max_distance;
-			Vector3 position, normal;
-			rays++;
-			if (scene.cast(near_point, near_point + direction * p_max_distance, position, normal)) {
-				reach = near_point.distance_to(position) - 0.02f;
-			}
+			// A face ends where something else stands on it (the ceiling, the next wall): no further than that, from
+			// whichever of the two faces reaches further. (Only a bound: every way is checked segment by segment.)
+			const float reach = MAX(get_reach(near_point, direction, p_max_distance), get_reach(far_point, direction, p_max_distance));
+			near_in_direction = far_in_direction = 0;
+			near_last = far_last = 0.0f;
 			float blocked = 0.0f;
 			float offset = MIN(0.25f, reach);
 			while (offset > blocked) {
@@ -243,13 +335,16 @@ struct Search {
 				break;
 			}
 		}
+		if (r_paths.count == 0) {
+			find_across(r_paths);
+		}
 		r_paths.rays = rays;
 	}
 };
 
 template <class Scene>
 void find_paths(Scene &p_scene, const Vector3 &p_listener, const Vector3 &p_source, float p_max_distance, Paths &r_paths) {
-	Search<Scene> search{ p_scene, p_listener, p_source, Vector3(), Vector3() };
+	Search<Scene> search(p_scene, p_listener, p_source);
 	search.find(p_max_distance, r_paths);
 }
 
