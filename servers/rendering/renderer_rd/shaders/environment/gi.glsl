@@ -208,6 +208,10 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 
 	vec4 diffuse_accum = vec4(0.0);
 	vec3 specular_accum;
+	// The same sums with probes on or inside geometry left out, used where a probe in the open is well seen (below).
+	vec4 diffuse_open = vec4(0.0);
+	vec3 specular_open = vec3(0.0);
+	float open_seen = 0.0;
 
 	ivec3 tex_pos = ivec3(probe_base_pos.xy, int(cascade));
 	tex_pos.x += probe_base_pos.z * sdfgi.probe_axis_size;
@@ -238,6 +242,7 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 
 		// Compute lightprobe occlusion
 
+		float open = 1.0; // 0 for a probe on or inside geometry.
 		if (sdfgi.use_occlusion) {
 			ivec3 occ_indexv = abs((sdfgi.cascades[cascade].probe_world_offset + probe_posi) & ivec3(1, 1, 1)) * ivec3(1, 2, 4);
 			vec4 occ_mask = mix(vec4(0.0), vec4(1.0), equal(ivec4(occ_indexv.x | occ_indexv.y), ivec4(0, 1, 2, 3)));
@@ -251,11 +256,27 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 			occ_pos *= sdfgi.occlusion_renormalize;
 			float occlusion = dot(textureLod(sampler3D(occlusion_texture, linear_sampler), occ_pos, 0.0), occ_mask);
 
+			// Weights this small are mostly filtering between an open voxel and a closed one, and a probe outdoors is bright
+			// enough to show through even a hundredth of its weight: crush them, as DDGI does below 0.2 (Majercik et al.,
+			// "Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields", JCGT 2019).
+			float seen = occlusion;
+			if (occlusion < 0.2) {
+				occlusion *= occlusion * occlusion / (0.2 * 0.2);
+			}
 			// The floor only keeps the weights from all being zero. It has to be tiny: where walls meet, the one probe the
 			// point can see often has a very small trilinear weight, and a 1% floor let the hidden probes outside (some
 			// hundreds of times brighter than a closed room) draw a bright seam. DDGI floors its weight at 1e-6 for the same
 			// reason: Majercik et al., "Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields", JCGT 2019.
 			weight *= max(occlusion, 0.000001);
+			// A probe on or inside a surface sees half through it, yet the occlusion above counts it as visible to the
+			// points beside it: where a wall lies on a row of probes, that drew a white line along the wall's edges. The SDF
+			// at the probe tells such a probe apart (0 inside, one voxel's worth on a face, more in the open), and it is left
+			// out while a probe in the open is well seen. DDGI likewise switches off probes inside geometry (Majercik et
+			// al., "Scaling Probe-Based Real-Time Dynamic Global Illumination for Production", JCGT 2021). Only then: in a
+			// thin room of a coarse cascade the open probes may all be outdoors, and leaving out the others leaks them in.
+			float probe_distance = sdf_cascades_sample(cascade, linear_sampler, probe_pos * sdfgi.probe_to_uvw, 0.0).r * 255.0;
+			open = smoothstep(1.0, 2.0, probe_distance);
+			open_seen = max(open_seen, open * smoothstep(0.1, 0.4, seen));
 		}
 
 		// Compute lightprobe texture position
@@ -267,6 +288,8 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 		diffuse = textureLod(sampler2DArray(lightprobe_texture, linear_sampler), pos_uvw, 0.0).rgb;
 
 		diffuse_accum += vec4(diffuse * weight * sdfgi.cascades[cascade].exposure_normalization, weight);
+		float open_weight = weight * max(open, 0.001); // Never all zero.
+		diffuse_open += vec4(diffuse * open_weight * sdfgi.cascades[cascade].exposure_normalization, open_weight);
 
 		{
 			vec3 specular = vec3(0.0);
@@ -281,18 +304,21 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 			}
 
 			specular_accum += specular * weight * sdfgi.cascades[cascade].exposure_normalization;
+			specular_open += specular * open_weight * sdfgi.cascades[cascade].exposure_normalization;
 		}
 	}
 
 	if (diffuse_accum.a > 0.0) {
 		diffuse_accum.rgb /= diffuse_accum.a;
-	}
-
-	diffuse_light = diffuse_accum.rgb;
-
-	if (diffuse_accum.a > 0.0) {
 		specular_accum /= diffuse_accum.a;
 	}
+	if (diffuse_open.a > 0.0) {
+		diffuse_open.rgb /= diffuse_open.a;
+		specular_open /= diffuse_open.a;
+	}
+
+	diffuse_light = mix(diffuse_accum.rgb, diffuse_open.rgb, open_seen);
+	specular_accum = mix(specular_accum, specular_open, open_seen);
 
 	specular_light = specular_accum;
 }
