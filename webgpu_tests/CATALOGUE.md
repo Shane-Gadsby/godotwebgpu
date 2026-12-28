@@ -260,6 +260,12 @@ webgpu_tests/gl_area_standin/run.sh <webgl template zip> <work dir> [editor bina
 # (--template <web zip>), without the frame by frame look.
 webgpu_tests/reflection_atlas_growth/run.sh
 
+# The dithered visibility range fade of Forward+ (board task 1153): a cross-fade covers every pixel exactly once, a
+# dithered object stays in the opaque passes with its normal buffer and shadow right, and the alpha fade still blends.
+# Run after a change to the visibility range fade in the cull or in the clustered renderer. ~40 s, needs a Vulkan card.
+# run_web.mjs does the same in a WebGPU export (--template <web zip>).
+webgpu_tests/visibility_dither/run.sh
+
 # The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
 # places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
 # rendering of drivers/gles3. ~30 s. OUT=<dir> keeps the pictures. run_web.mjs does the same in a WebGL 2 export, also
@@ -1093,7 +1099,7 @@ webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
 
 # lighting_truth (tasks 1124, 1125): two rooms (window, doorway, windowless room, props, head-sized spheres) against a path traced picture,
 # brightness and error by region (sunlit floor, sunlit room's shade, windowless room, heads) for no GI, SDFGI, VoxelGI, ray traced GI
-# and CinematicPreset's lighting tiers (preset, preset_rt: room A shade 0.8 to 1.3 of truth, board task 1126)
+# and CinematicPreset's lighting tiers (preset, preset_rt, preset_lighter: room A shade 0.8 to 1.3 of truth, board task 1126)
 # (rtgi rows SKIP without ray queries). Where walls meet in the windowless room has its own region (roomB_junction): probes the
 # surface cannot see leaked in there as bright seams (task 1128). roomB_seam is the 4 cm along those edges, for a line a few pixels
 # wide. Judge every bounce light or sky occlusion change with it. Ranges in expected.json; truth/ is Cycles

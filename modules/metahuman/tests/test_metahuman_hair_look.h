@@ -95,6 +95,43 @@ TEST_CASE("[MetaHuman] A curly strand gets more points than a straight one") {
 	CHECK(curl[curl.size() - 1].is_equal_approx(groom.points[127]));
 }
 
+TEST_CASE("[MetaHuman] Fuzz is built through three of each curve's points, its ends among them") {
+	MetaHumanGroom groom;
+	// Six points, as the fuzz groom has.
+	add_curve(groom, 6, [](float t) { return Vector3(0, -0.002 * t, 0.0002 * t * t); });
+	Array skin;
+	skin.resize(Mesh::ARRAY_MAX);
+	skin[Mesh::ARRAY_VERTEX] = PackedVector3Array({ Vector3(0, 0, 0), Vector3(0.2, 0, 0), Vector3(0, 0, 0.1) });
+	skin[Mesh::ARRAY_NORMAL] = PackedVector3Array({ Vector3(0, 1, 0), Vector3(0, 1, 0), Vector3(0, 1, 0) });
+	PackedInt32Array skin_bones;
+	PackedFloat32Array skin_weights;
+	for (int i = 0; i < 24; i++) {
+		skin_bones.push_back(0);
+		skin_weights.push_back(i % 8 == 0 ? 1.0f : 0.0f);
+	}
+	skin[Mesh::ARRAY_BONES] = skin_bones;
+	skin[Mesh::ARRAY_WEIGHTS] = skin_weights;
+	MetaHumanSkinSurface surface;
+	surface.set_from_arrays(skin);
+	REQUIRE_FALSE(surface.is_empty());
+
+	MetaHumanHair::StrandSettings settings;
+	Array all;
+	Array three;
+	float max_width = 0.0f;
+	REQUIRE(MetaHumanHair::build_strands(groom, surface, settings, all, max_width));
+	settings.kept_points = 3;
+	REQUIRE(MetaHumanHair::build_strands(groom, surface, settings, three, max_width));
+	const PackedVector3Array full = all[Mesh::ARRAY_VERTEX];
+	const PackedVector3Array kept = three[Mesh::ARRAY_VERTEX];
+	REQUIRE(full.size() == 12);
+	REQUIRE(kept.size() == 6);
+	CHECK(PackedInt32Array(three[Mesh::ARRAY_INDEX]).size() == 12);
+	CHECK(kept[0] == full[0]);
+	CHECK(kept[2] == full[4]);
+	CHECK(kept[4] == full[10]);
+}
+
 TEST_CASE("[MetaHuman] Strands carry the way out of the hair and the light that reaches them") {
 	// A block of strands running down, 5 cm deep in Z.
 	MetaHumanGroom groom;
