@@ -254,6 +254,12 @@ webgpu_tests/gl_sky_passes/run.sh <work dir> [webgl template zip]
 # stand-ins (ShaderGLES3::Fallback) or the scene's texture units in drivers/gles3. ~30 s, WebGL 2 template:
 webgpu_tests/gl_area_standin/run.sh <webgl template zip> <work dir> [editor binary]
 
+# The Forward+ and Forward Mobile reflection atlas grows with the probes (board task 1148): texture memory at 1, 3 and 9
+# probes, and each probe's picture unchanged, frame by frame, through every growth. Run after any change to the reflection
+# atlas or probe rendering of renderer_rd. ~30 s, needs a Vulkan card. run_web.mjs does the same in a WebGPU export
+# (--template <web zip>), without the frame by frame look.
+webgpu_tests/reflection_atlas_growth/run.sh
+
 # The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
 # places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
 # rendering of drivers/gles3. ~30 s. OUT=<dir> keeps the pictures. run_web.mjs does the same in a WebGL 2 export, also
