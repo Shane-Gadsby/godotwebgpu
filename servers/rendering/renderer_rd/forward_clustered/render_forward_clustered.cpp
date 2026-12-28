@@ -4625,6 +4625,13 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
 	// Indicate pipelines for SDFGI are required.
 	global_pipeline_data_required.use_sdfgi = true;
 
+	Ref<RendererRD::GI::SDFGI> sdfgi = p_render_buffers->get_custom_data(RB_SCOPE_SDFGI);
+	// With occlusion, a wall lying on a voxel boundary has to fill the same voxel however the region was reached, or a
+	// cascade that scrolled there lights differently from one started there (the shader has the rule). Plain SDFGI is left
+	// alone: the same rule makes its walls thinner and it leaks more.
+	const bool stable_voxels = sdfgi->uses_occlusion;
+	scene_state.ubo.sdf_stable_voxels = stable_voxels;
+
 	PassMode pass_mode = PASS_MODE_SDF;
 	_fill_render_list(RENDER_LIST_SECONDARY, &render_data, pass_mode);
 	render_list[RENDER_LIST_SECONDARY].sort_by_key();
@@ -4662,7 +4669,10 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
 		float h_size = half_size[right_axis];
 		float v_size = half_size[up_axis];
 		float d_size = half_size[i] * 2.0;
-		scene_data.cam_projection.set_orthogonal(-h_size, h_size, -v_size, v_size, 0, d_size);
+		// Half a voxel past both faces of the region: a surface on a face must not depend on how the clipping rounds. The
+		// shader drops what belongs to the neighbouring region.
+		float margin = stable_voxels ? p_bounds.size[i] / p_size[i] * 0.5 : 0.0;
+		scene_data.cam_projection.set_orthogonal(-h_size, h_size, -v_size, v_size, -margin, d_size + margin);
 		//print_line("pass: " + itos(i) + " cam hsize: " + rtos(h_size) + " vsize: " + rtos(v_size) + " dsize " + rtos(d_size));
 
 		Transform3D to_bounds;
@@ -5796,6 +5806,13 @@ AABB RenderForwardClustered::sdfgi_get_pending_region_bounds(const Ref<RenderSce
 
 	int c = sdfgi->get_pending_region_data(p_region, from, size, bounds);
 	ERR_FAIL_COND_V(c == -1, AABB());
+	if (sdfgi->uses_occlusion) {
+		// These bounds pick the instances to voxelise. With occlusion, a surface lying on the region's lower face fills the
+		// region's first voxel (see _render_sdfgi()), even when the rest of its instance is outside: take in half a voxel more.
+		Vector3 half_voxel = bounds.size / Vector3(size) * 0.5;
+		bounds.position -= half_voxel;
+		bounds.size += half_voxel * 2.0;
+	}
 	return bounds;
 }
 

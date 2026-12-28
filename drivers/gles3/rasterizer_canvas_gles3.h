@@ -92,6 +92,9 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 	};
 
 	// The bits of a batch's flags which its texture decides.
+	// Sleeping starts at 4 frames and doubles up to 64.
+	static constexpr uint32_t REPLAY_MISSES_BEFORE_SLEEP = 4;
+	static constexpr uint32_t REPLAY_MISSES_MAX = REPLAY_MISSES_BEFORE_SLEEP + 4;
 	static constexpr uint32_t REPLAY_TEXTURE_FLAGS = BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED | BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED | BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED | BATCH_FLAGS_TEXTURE_SRGB | BATCH_FLAGS_EMISSION_SRGB;
 
 	enum {
@@ -399,6 +402,10 @@ public:
 	struct ReplaySlot {
 		uint64_t signature = 0;
 		uint64_t frame = UINT64_MAX; // The last one that drew it.
+		// A canvas that changes all the time stops being looked at for a while (task 1161): see `_render_items()`.
+		uint64_t sleep_until = 0; // The frame it is next looked at again.
+		uint32_t misses = 0; // Times it was found changed since a replay last drew it.
+		bool signature_valid = false; // `signature` is that of the last frame it was drawn in.
 		bool captured = false;
 		bool never = false; // These items draw something that has to be recorded each time.
 		GLuint instance_buffer = 0;
@@ -500,6 +507,7 @@ public:
 			uint32_t batches = 0; // built
 			uint32_t upload_bytes = 0; // instance and polygon run data given to GL
 			uint32_t replayed = 0; // `_render_items()` calls that drew the batches of an earlier frame
+			uint32_t hashed = 0; // items looked at for a change, to decide on replaying
 		} stats;
 
 		// Which of the three map units hold the default texture.

@@ -344,6 +344,15 @@ webgpu_tests/gl_screen_texture/run.sh
 # equal and draw calls showing which merge (~20 s under Xvfb; after a change to drivers/gles3's draw loop or its scene shader):
 webgpu_tests/gl_draw_runs/run.sh
 
+# Compatibility's scene shader variants natively (task 847): lights, decals and objects move onto each other, pictures of
+# objects nothing touches equal those with no lights, and the programs built and draw calls are those from before 847, which
+# only changed browsers (~20 s under Xvfb; after a change to drivers/gles3's choice of scene shader variant or its draw runs):
+webgpu_tests/gl_light_variants/run.sh
+# In a browser without background shader compile (Firefox; in Chrome with wait_for_shaders) lights, probes and decals are
+# chosen for the view, so a light reaching objects builds no program; with it each object takes its own, as natively (~1 min,
+# card and a WebGL 2 template; BROWSER=firefox for Firefox; after a change to what decides it):
+webgpu_tests/gl_light_variants/web.sh <webgl template zip> <work dir>
+
 # The web Compatibility renderer draws different static meshes' shadows with WEBGL_multi_draw (task 839): with the extension and with it
 # hidden, pictures equal and call counts showing the path (~40 s under Xvfb, card and a WebGL 2 template; after a change to drivers/gles3's
 # shadow pass, mesh storage or multi_draw_arena):
@@ -920,8 +929,9 @@ webgpu_tests/gl_canvas_cpu/run.sh [editor] [work dir]
 
 # The Compatibility renderer draws an unchanged canvas from the batches it recorded before (task 917): a HUD with polygons,
 # meshes, text, textures, materials, a SubViewport, lights and HtmlView is changed one thing at a time, and every picture,
-# the frame right after each change and a settled one, must match the run with GODOT_NO_CANVAS_REPLAY=1. Run after any change
-# to what rasterizer_canvas_gles3.cpp records from an item. GODOT_CANVAS_WORK_LOG=1 prints what each canvas recorded or replayed:
+# the frame right after each change and a settled one, must match the run with GODOT_NO_CANVAS_REPLAY=1. Then the HUD changes
+# every frame and every other frame: it must stop being looked at for a change (task 1161), and be replayed again once still.
+# Run after any change to what rasterizer_canvas_gles3.cpp records from an item, or to when it replays. GODOT_CANVAS_WORK_LOG=1 prints what each canvas recorded or replayed:
 webgpu_tests/gl_canvas_replay/run.sh [editor] [work dir]
 # The same on WebGL 2 (a web export in headed system Chrome on the card; PLAYWRIGHT_DIR, `pb lock gpu` first):
 WEB_TEMPLATE=<webgl web template zip> webgpu_tests/gl_canvas_replay/run.sh [editor] [work dir]
@@ -1082,3 +1092,5 @@ webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
 # wide. Judge every bounce light or sky occlusion change with it. Ranges in expected.json; truth/ is Cycles
 # (truth.py). Takes the gpu lock itself; about three minutes on the 4080. --web: SDFGI and VoxelGI in a real-GPU Chrome export:
 webgpu_tests/lighting_truth/run.sh <editor binary> [out dir]   # VARIANTS=base,rtgi_high for some; --web <editor binary> [out dir]
+# With sdfgi_y75 it also runs the scroll test (task 1156): the windowless room after jumping there, after walking there from room A
+# and for a camera that started there must be the same picture (at most 0.1% of pixels over 16 levels at 8 times exposure).
