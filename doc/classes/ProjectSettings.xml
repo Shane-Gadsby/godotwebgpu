@@ -3995,7 +3995,7 @@
 			Startup quality of ray traced shadows in the main viewport: 0 off, 1 low, 2 medium, 3 high, 4 ultra. Change it at run time with [method Viewport.set_raytracing_quality]. Does nothing where [method Viewport.is_raytracing_supported] is [code]false[/code].
 		</member>
 		<member name="rendering/reflections/reflection_atlas/reflection_count" type="int" setter="" getter="" default="64">
-			Number of cubemaps to store in the reflection atlas. The number of [ReflectionProbe]s in a scene will be limited by this amount. A higher number requires more VRAM.
+			Number of cubemaps to store in the reflection atlas. The number of [ReflectionProbe]s in a scene will be limited by this amount. This is an upper limit: the atlas starts with room for one probe and doubles as probes take their places (in the Compatibility renderer each probe takes only its own memory), so video memory follows the number of probes in use. It does not shrink again when probes are removed.
 		</member>
 		<member name="rendering/reflections/reflection_atlas/reflection_size" type="int" setter="" getter="" default="256">
 			Size of cubemap faces for [ReflectionProbe]s. A higher number requires more VRAM and may make reflection probe updating slower.

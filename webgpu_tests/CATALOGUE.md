@@ -254,6 +254,12 @@ webgpu_tests/gl_sky_passes/run.sh <work dir> [webgl template zip]
 # stand-ins (ShaderGLES3::Fallback) or the scene's texture units in drivers/gles3. ~30 s, WebGL 2 template:
 webgpu_tests/gl_area_standin/run.sh <webgl template zip> <work dir> [editor binary]
 
+# The Forward+ and Forward Mobile reflection atlas grows with the probes (board task 1148): texture memory at 1, 3 and 9
+# probes, and each probe's picture unchanged, frame by frame, through every growth. Run after any change to the reflection
+# atlas or probe rendering of renderer_rd. ~30 s, needs a Vulkan card. run_web.mjs does the same in a WebGPU export
+# (--template <web zip>), without the frame by frame look.
+webgpu_tests/reflection_atlas_growth/run.sh
+
 # The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
 # places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
 # rendering of drivers/gles3. ~30 s. OUT=<dir> keeps the pictures. run_web.mjs does the same in a WebGL 2 export, also
@@ -1092,3 +1098,5 @@ webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
 # wide. Judge every bounce light or sky occlusion change with it. Ranges in expected.json; truth/ is Cycles
 # (truth.py). Takes the gpu lock itself; about three minutes on the 4080. --web: SDFGI and VoxelGI in a real-GPU Chrome export:
 webgpu_tests/lighting_truth/run.sh <editor binary> [out dir]   # VARIANTS=base,rtgi_high for some; --web <editor binary> [out dir]
+# With sdfgi_y75 it also runs the scroll test (task 1156): the windowless room after jumping there, after walking there from room A
+# and for a camera that started there must be the same picture (at most 0.1% of pixels over 16 levels at 8 times exposure).
