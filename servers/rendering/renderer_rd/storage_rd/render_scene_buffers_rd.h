@@ -53,6 +53,8 @@
 #define RB_TEX_COLOR_MSAA_SUBSAMPLED SNAME("color_msaa_subsampled")
 #define RB_TEX_DEPTH SNAME("depth")
 #define RB_TEX_DEPTH_MSAA SNAME("depth_msaa")
+// The R32Float target of the compute MSAA resolve, where RB_TEX_DEPTH has to be a depth format instead.
+#define RB_TEX_DEPTH_RESOLVE SNAME("depth_resolve")
 #define RB_TEX_DEPTH_SUBSAMPLED SNAME("depth_subsampled")
 #define RB_TEX_DEPTH_MSAA_SUBSAMPLED SNAME("depth_msaa_subsampled")
 #define RB_TEX_VELOCITY SNAME("velocity")
@@ -321,6 +323,12 @@ public:
 	}
 	RID get_depth_msaa(uint32_t p_layer) {
 		return get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA, p_layer, 0);
+	}
+	// Whether RB_TEX_DEPTH is a depth-format copy of what the MSAA resolve writes to RB_TEX_DEPTH_RESOLVE.
+	bool has_separate_depth_resolve() const { return has_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_RESOLVE); }
+	// Where the compute MSAA depth resolve writes: get_depth_texture(), or the R32Float texture it is copied from.
+	RID get_depth_resolve_target(const uint32_t p_layer) {
+		return has_separate_depth_resolve() ? get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_RESOLVE, p_layer, 0) : get_depth_texture(p_layer);
 	}
 
 	RID get_color_subsampled();

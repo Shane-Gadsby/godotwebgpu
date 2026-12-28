@@ -376,6 +376,10 @@ public:
 	static String get_user_agent_source_for_test(bool p_quirks);
 	static Vector<uint8_t> build_user_agent_snapshot_for_test();
 	static const void *get_shared_user_agent_index_for_test(bool p_quirks);
+	// The user-agent sheet's typed values, which the first large page makes and the shared index keeps.
+	static void prepare_shared_user_agent_values_for_test(bool p_quirks);
+	// Frees this thread's scratch styles, which keep the last value written to each (a style record among them).
+	static void release_thread_scratch_for_test();
 	static void set_user_agent_snapshot_disabled_for_test(bool p_disabled);
 	// The user-agent sheet is indexed once per process and flag (quirks or not) and every view reads that index beside its own, which
 	// holds the author's rules only. Tests: the index this view reads (null when the user-agent sheet is off or not shared, and the

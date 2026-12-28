@@ -169,6 +169,15 @@ TEST_CASE("[MetaHuman] Decimation draws a prefix of the strands, spread over the
 	CHECK(MetaHumanStrandEffect::decimation_share(1.0f, 0.0006f, 0.04f) == doctest::Approx(0.04f));
 }
 
+TEST_CASE("[MetaHuman] A strand's guide word") {
+	// Two guides of 12 bits and the first one's share of 8, as metahuman_strand_inc.glsl unpacks it.
+	const uint32_t word = MetaHumanStrandData::pack_guides(3, 4000, 0.2f);
+	CHECK((word & 0xfffu) == 3u);
+	CHECK(((word >> 12u) & 0xfffu) == 4000u);
+	CHECK((word >> 24u) == 51u);
+	CHECK(MetaHumanStrandData::pack_guides(-1, 5000, 2.0f) == ((0xfffu << 12u) | (255u << 24u)));
+}
+
 TEST_CASE("[SceneTree][MetaHuman] The strand pass stands the ribbons down and puts them back") {
 	Node3D *character = memnew(Node3D);
 	MeshInstance3D *strands = memnew(MeshInstance3D);

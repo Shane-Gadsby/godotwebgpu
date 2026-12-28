@@ -103,12 +103,14 @@ void MetaHumanSkinSurface::get_weights(int p_vertex, int *r_bones, float *r_weig
 
 namespace {
 
+// Knuth's multiplicative hash spreads the kept curves evenly over the scalp.
+uint32_t _curve_order(uint32_t p_curve) {
+	return (p_curve * 2654435761u) % 10000u;
+}
+
+// The sets of a smaller fraction are subsets of those of a larger one, as the thinning needs.
 bool _keep_curve(uint32_t p_curve, float p_fraction) {
-	if (p_fraction >= 1.0) {
-		return true;
-	}
-	// Knuth's multiplicative hash spreads the kept curves evenly over the scalp.
-	return float((p_curve * 2654435761u) % 10000u) < p_fraction * 10000.0f;
+	return p_fraction >= 1.0 || float(_curve_order(p_curve)) < p_fraction * 10000.0f;
 }
 
 // Points of one curve, resampled to at most p_max_points by arc length.
@@ -390,6 +392,7 @@ bool MetaHumanHair::build_strands(const MetaHumanGroom &p_groom, const MetaHuman
 	PackedFloat32Array weights;
 	PackedInt32Array indices;
 	PackedFloat32Array custom0;
+	PackedFloat32Array custom1;
 	const bool guided = p_settings.with_guides && p_groom.sim_curve_a.size() == p_groom.get_curve_count() && p_groom.sim_weight_a.size() == p_groom.get_curve_count();
 
 	r_max_width = 0.0;
@@ -454,6 +457,9 @@ bool MetaHumanHair::build_strands(const MetaHumanGroom &p_groom, const MetaHuman
 				tangents.push_back(1.0);
 				uvs.push_back(Vector2(side, t));
 				uv2s.push_back(Vector2(widths[i] / r_max_width, seed));
+				if (p_settings.with_rank) {
+					custom1.push_back(float(_curve_order(c)) / (10000.0f * CLAMP(p_settings.strand_fraction, 0.0001f, 1.0f)));
+				}
 				colors.push_back(Color(point_colors[i].r, point_colors[i].g, point_colors[i].b, lights[i]));
 				for (int k = 0; k < 8; k++) {
 					bones.push_back(root_bones[k]);
@@ -495,6 +501,9 @@ bool MetaHumanHair::build_strands(const MetaHumanGroom &p_groom, const MetaHuman
 	r_arrays[Mesh::ARRAY_INDEX] = indices;
 	if (guided) {
 		r_arrays[Mesh::ARRAY_CUSTOM0] = custom0;
+	}
+	if (p_settings.with_rank) {
+		r_arrays[Mesh::ARRAY_CUSTOM1] = custom1;
 	}
 	return true;
 }

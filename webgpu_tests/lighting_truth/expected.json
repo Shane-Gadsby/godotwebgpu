@@ -1,0 +1,120 @@
+{
+	"about": "Per variant and camera/region: the allowed brightness as a multiple of the path traced truth (ratio) and the largest mean absolute error as a share of the truth's mean (error).",
+	"variants": {
+		"direct": {
+			"a_patch/sunlit": {"ratio": [0.98, 1.02], "error": 0.03}
+		},
+		"base": {
+			"a_away/roomA_shade": {"ratio": [12.37, 16.74], "error": 16.29},
+			"a_away/roomB": {"ratio": [66.47, 89.93], "error": 92.67},
+			"a_away/head_mid": {"ratio": [7.09, 9.6], "error": 8.84},
+			"a_patch/sunlit": {"ratio": [1.1, 1.49], "error": 0.38},
+			"a_patch/roomA_shade": {"ratio": [7.51, 10.17], "error": 9.44},
+			"a_patch/roomB": {"ratio": [87.42, 118.28], "error": 122.25},
+			"a_patch/head_red": {"ratio": [4.78, 6.47], "error": 5.57},
+			"a_patch/head_mid": {"ratio": [6.68, 9.04], "error": 8.26},
+			"b_in/roomB": {"ratio": [139.64, 188.93], "error": 195.97},
+			"b_in/head_b": {"ratio": [59.75, 80.84], "error": 83.18}
+		},
+		"sdfgi": {
+			"a_away/roomA_shade": {"ratio": [2.42, 3.28], "error": 2.36},
+			"a_away/roomB": {"ratio": [7.69, 10.41], "error": 9.69},
+			"a_away/head_mid": {"ratio": [2.31, 3.13], "error": 2.42},
+			"a_patch/sunlit": {"ratio": [0.85, 1.15], "error": 0.03},
+			"a_patch/roomA_shade": {"ratio": [1.24, 1.68], "error": 1.0},
+			"a_patch/roomB": {"ratio": [15.16, 20.52], "error": 20.24},
+			"a_patch/head_red": {"ratio": [1.25, 1.7], "error": 0.8},
+			"a_patch/head_mid": {"ratio": [1.88, 2.55], "error": 1.7},
+			"b_in/roomB": {"ratio": [25.28, 34.21], "error": 34.52},
+			"b_in/head_b": {"ratio": [11.64, 15.76], "error": 15.29}
+		},
+		"sdfgi_occ": {
+			"a_away/roomA_shade": {"ratio": [0.99, 1.34], "error": 0.46},
+			"a_away/roomB": {"ratio": [0.88, 1.18], "error": 0.72},
+			"a_away/head_mid": {"ratio": [0.89, 1.21], "error": 0.43},
+			"a_patch/sunlit": {"ratio": [0.84, 1.14], "error": 0.04},
+			"a_patch/roomA_shade": {"ratio": [0.81, 1.1], "error": 0.29},
+			"a_patch/roomB": {"ratio": [8.12, 10.99], "error": 10.69},
+			"a_patch/head_red": {"ratio": [0.79, 1.07], "error": 0.23},
+			"a_patch/head_mid": {"ratio": [0.92, 1.24], "error": 0.44},
+			"b_in/roomB": {"ratio": [0.54, 0.72], "error": 1.04},
+			"b_in/roomB_junction": {"ratio": [0.48, 0.66], "error": 0.96},
+			"b_in/roomB_seam": {"ratio": [0.5, 0.8], "error": 1.0},
+			"a_away/roomB_seam": {"ratio": [0.85, 1.2], "error": 0.6},
+			"b_in/head_b": {"ratio": [0.22, 0.3], "error": 0.92}
+		},
+		"sdfgi_y75": {
+			"a_patch/roomB": {"ratio": [1.02, 1.38], "error": 0.62},
+			"a_away/roomB": {"ratio": [0.49, 0.67], "error": 0.53},
+			"b_in/roomB_seam": {"ratio": [0.26, 0.46], "error": 0.9}
+		},
+		"sdfgi_occ_r16": {
+			"b_in/head_b": {"ratio": [0.68, 0.92], "error": 0.65}
+		},
+		"voxelgi": {
+			"a_away/roomA_shade": {"ratio": [8.22, 11.13], "error": 10.43},
+			"a_away/roomB": {"ratio": [43.41, 58.74], "error": 60.11},
+			"a_away/head_mid": {"ratio": [4.89, 6.62], "error": 5.73},
+			"a_patch/sunlit": {"ratio": [1.06, 1.44], "error": 0.33},
+			"a_patch/roomA_shade": {"ratio": [5.13, 6.95], "error": 6.08},
+			"a_patch/roomB": {"ratio": [58.27, 78.84], "error": 81.09},
+			"a_patch/head_red": {"ratio": [3.22, 4.36], "error": 3.38},
+			"a_patch/head_mid": {"ratio": [4.65, 6.3], "error": 5.39},
+			"b_in/roomB": {"ratio": [93.74, 126.83], "error": 131.17},
+			"b_in/head_b": {"ratio": [41.56, 56.24], "error": 57.51}
+		},
+		"rtgi_low": {
+			"a_patch/sunlit": {"ratio": [0.9, 1.15], "error": 0.15},
+			"a_patch/roomA_shade": {"ratio": [0.5, 1.2], "error": 0.6},
+			"a_away/roomA_shade": {"ratio": [0.5, 1.2], "error": 0.6},
+			"a_patch/head_mid": {"ratio": [0.3, 1.3], "error": 0.7},
+			"a_patch/head_red": {"ratio": [0.3, 1.3], "error": 0.7},
+			"a_away/head_mid": {"ratio": [0.3, 1.3], "error": 0.7},
+			"a_patch/roomB": {"ratio": [0.0, 3.0], "error": 2.5},
+			"a_away/roomB": {"ratio": [0.0, 3.0], "error": 2.5},
+			"b_in/roomB": {"ratio": [0.0, 3.0], "error": 2.5},
+			"b_in/head_b": {"ratio": [0.0, 3.0], "error": 2.5}
+		},
+		"rtgi_high": {
+			"a_patch/sunlit": {"ratio": [0.9, 1.15], "error": 0.15},
+			"a_patch/roomA_shade": {"ratio": [0.5, 1.2], "error": 0.6},
+			"a_away/roomA_shade": {"ratio": [0.5, 1.2], "error": 0.6},
+			"a_patch/head_mid": {"ratio": [0.3, 1.3], "error": 0.7},
+			"a_patch/head_red": {"ratio": [0.3, 1.3], "error": 0.7},
+			"a_away/head_mid": {"ratio": [0.3, 1.3], "error": 0.7},
+			"a_patch/roomB": {"ratio": [0.0, 3.0], "error": 2.5},
+			"a_away/roomB": {"ratio": [0.0, 3.0], "error": 2.5},
+			"b_in/roomB": {"ratio": [0.0, 3.0], "error": 2.5},
+			"b_in/head_b": {"ratio": [0.0, 3.0], "error": 2.5}
+		},
+		"rtrefl": {
+			"mirror/roomA_shade": {"ratio": [0.2, 1.3], "error": 0.9},
+			"mirror/roomB": {"ratio": [0.0, 3.0], "error": 2.5},
+			"mirror/head_mid": {"ratio": [0.1, 1.3], "error": 0.9}
+		},
+		"preset": {
+			"a_away/roomA_shade": {"ratio": [0.80, 1.30], "error": 0.44},
+			"a_away/roomB": {"ratio": [0.48, 0.66], "error": 0.58},
+			"a_away/head_mid": {"ratio": [0.75, 1.01], "error": 0.39},
+			"a_patch/sunlit": {"ratio": [0.86, 1.16], "error": 0.03},
+			"a_patch/roomA_shade": {"ratio": [0.80, 1.30], "error": 0.29},
+			"a_patch/roomB": {"ratio": [1.24, 1.68], "error": 1.05},
+			"a_patch/head_red": {"ratio": [0.77, 1.05], "error": 0.21},
+			"a_patch/head_mid": {"ratio": [0.77, 1.03], "error": 0.39},
+			"b_in/roomB": {"ratio": [0.41, 0.55], "error": 0.92},
+			"b_in/head_b": {"ratio": [0.27, 0.37], "error": 0.88}
+		},
+		"preset_rt": {
+			"a_away/roomA_shade": {"ratio": [0.80, 1.30], "error": 0.38},
+			"a_away/roomB": {"ratio": [0.49, 0.67], "error": 0.57},
+			"a_away/head_mid": {"ratio": [0.75, 1.01], "error": 0.39},
+			"a_patch/sunlit": {"ratio": [0.86, 1.16], "error": 0.03},
+			"a_patch/roomA_shade": {"ratio": [0.80, 1.30], "error": 0.25},
+			"a_patch/roomB": {"ratio": [1.14, 1.54], "error": 0.88},
+			"a_patch/head_red": {"ratio": [0.77, 1.05], "error": 0.22},
+			"a_patch/head_mid": {"ratio": [0.77, 1.03], "error": 0.4},
+			"b_in/roomB": {"ratio": [0.42, 0.57], "error": 0.92},
+			"b_in/head_b": {"ratio": [0.27, 0.37], "error": 0.88}
+		}
+	}
+}

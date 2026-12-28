@@ -3490,7 +3490,10 @@ void fragment_shader(in SceneData scene_data) {
 		}
 
 #ifdef NO_IMAGE_ATOMICS
-		imageStore(geom_facing_grid, grid_pos, uvec4(imageLoad(geom_facing_grid, grid_pos).r | facing_bits)); //store facing bits
+		// Two surfaces in one voxel write here at once, so a load, OR and store loses bits, a different set each run.
+		// Each direction gets its own texel instead (the image is six times as wide), which SDFGI's preprocess
+		// shader gathers back into bits (MODE_RESOLVE_FACING).
+		imageStore(geom_facing_grid, ivec3(grid_pos.x * 6 + findMSB(facing_bits), grid_pos.yz), uvec4(1));
 #else
 		imageAtomicOr(geom_facing_grid, grid_pos, facing_bits); //store facing bits
 #endif

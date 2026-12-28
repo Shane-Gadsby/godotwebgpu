@@ -757,6 +757,15 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	mesh->surfaces = (Mesh::Surface **)memrealloc(mesh->surfaces, sizeof(Mesh::Surface *) * (mesh->surface_count + 1));
 	mesh->surfaces[mesh->surface_count] = s;
 	mesh->surface_count++;
+#ifdef WEB_ENABLED
+	if (p_surface.built_from_arrays) {
+		s->kept_arrays = memnew(RenderingServerTypes::SurfaceData(p_surface));
+		s->kept_frame = kept_arrays_frame;
+		if (kept_meshes.is_empty() || kept_meshes[kept_meshes.size() - 1] != p_mesh) {
+			kept_meshes.push_back(p_mesh);
+		}
+	}
+#endif
 
 	for (MeshInstance *mi : mesh->instances) {
 		_mesh_instance_add_surface(mi, mesh, mesh->surface_count - 1);
@@ -879,8 +888,34 @@ void MeshStorage::_skinned_normals_surface_setup(Mesh::Surface *s, const Renderi
 	s->normals_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, skeleton_normals_shader.version_shader, SkeletonShader::UNIFORM_SET_SURFACE);
 }
 
+void MeshStorage::_mesh_surface_drop_kept_arrays(Mesh::Surface *s) const {
+	if (s->kept_arrays) {
+		memdelete(s->kept_arrays);
+		s->kept_arrays = nullptr;
+	}
+}
+
+void MeshStorage::release_kept_mesh_arrays() {
+	kept_arrays_frame++;
+	for (int64_t i = (int64_t)kept_meshes.size() - 1; i >= 0; i--) {
+		Mesh *mesh = mesh_owner.get_or_null(kept_meshes[i]);
+		bool left = false;
+		for (uint32_t j = 0; mesh && j < mesh->surface_count; j++) {
+			Mesh::Surface *s = mesh->surfaces[j];
+			if (s->kept_arrays && kept_arrays_frame - s->kept_frame >= 2) {
+				_mesh_surface_drop_kept_arrays(s);
+			}
+			left = left || s->kept_arrays;
+		}
+		if (!left) {
+			kept_meshes.remove_at_unordered(i);
+		}
+	}
+}
+
 void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 	Mesh::Surface &s = *p_mesh->surfaces[p_surface];
+	_mesh_surface_drop_kept_arrays(&s);
 
 	if (s.vertex_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(s.vertex_buffer); // Clears arrays as dependency automatically, including all versions.
@@ -1252,6 +1287,7 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]);
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
 	mesh->surfaces[p_surface]->geometry_version++;
 }
@@ -1267,6 +1303,7 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]);
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->attribute_buffer, p_offset, data_size, r);
 }
 
@@ -1280,6 +1317,7 @@ void MeshStorage::mesh_surface_update_skin_region(RID p_mesh, int p_surface, int
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]);
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->skin_buffer, p_offset, data_size, r);
 }
 
@@ -1294,6 +1332,7 @@ void RendererRD::MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]);
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->index_buffer, p_offset, data_size, r);
 }
 
@@ -1302,6 +1341,7 @@ RID MeshStorage::mesh_surface_get_vertex_buffer_rd_rid(RID p_mesh, int p_surface
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
 	_mesh_surface_ensure_buffers(mesh->surfaces[p_surface]);
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]); // Who holds the buffer may write it.
 	return mesh->surfaces[p_surface]->vertex_buffer;
 }
 
@@ -1310,6 +1350,7 @@ RID MeshStorage::mesh_surface_get_attribute_buffer_rd_rid(RID p_mesh, int p_surf
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
 	_mesh_surface_ensure_buffers(mesh->surfaces[p_surface]);
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]); // Who holds the buffer may write it.
 	return mesh->surfaces[p_surface]->attribute_buffer;
 }
 
@@ -1317,6 +1358,7 @@ RID MeshStorage::mesh_surface_get_skin_buffer_rd_rid(RID p_mesh, int p_surface) 
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]); // Who holds the buffer may write it.
 	return mesh->surfaces[p_surface]->skin_buffer;
 }
 
@@ -1325,6 +1367,7 @@ RID MeshStorage::mesh_surface_get_index_buffer_rd_rid(RID p_mesh, int p_surface)
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
 	_mesh_surface_ensure_buffers(mesh->surfaces[p_surface]);
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]); // Who holds the buffer may write it.
 	return mesh->surfaces[p_surface]->index_buffer;
 }
 
@@ -1396,6 +1439,16 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 			}
 			sd.lods.push_back(lod);
 		}
+		sd.bone_aabbs = s.bone_aabbs;
+		sd.mesh_to_skeleton_xform = s.mesh_to_skeleton_xform;
+		return sd;
+	}
+	if (s.kept_arrays) {
+		// Built from arrays a frame or two ago: what it was made from, at once.
+		sd = *s.kept_arrays;
+		sd.format = s.format;
+		sd.aabb = s.aabb;
+		sd.material = RID();
 		sd.bone_aabbs = s.bone_aabbs;
 		sd.mesh_to_skeleton_xform = s.mesh_to_skeleton_xform;
 		return sd;

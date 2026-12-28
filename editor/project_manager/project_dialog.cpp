@@ -601,7 +601,8 @@ void ProjectDialog::ok_pressed() {
 		initial_settings["application/config/icon"] = "res://icon.svg";
 #ifndef _3D_DISABLED
 		if (cinematic_check_box->is_pressed()) {
-			const Dictionary preset = CinematicPreset::get_project_settings();
+			// The portable lighting tier: the project may run on other machines, and apply() picks per device.
+			const Dictionary preset = CinematicPreset::get_project_settings(CinematicPreset::LIGHTING_TIER_RASTER);
 			for (const KeyValue<Variant, Variant> &kv : preset) {
 				initial_settings[kv.key] = kv.value;
 			}
@@ -1226,7 +1227,7 @@ ProjectDialog::ProjectDialog() {
 
 	cinematic_check_box = memnew(CheckBox);
 	cinematic_check_box->set_text(TTRC("Cinematic look"));
-	cinematic_check_box->set_tooltip_text(TTRC("Starts the project with the cinematic preset: temporal anti-aliasing, a film tone curve, bloom, auto and local exposure, vignette, motion blur and debanding (CinematicPreset)."));
+	cinematic_check_box->set_tooltip_text(TTRC("Starts the project with the cinematic preset: temporal anti-aliasing, a film tone curve, bloom, auto and local exposure, vignette, motion blur and debanding, and SDFGI bounce light, ambient occlusion, reflections and higher quality shadows (CinematicPreset)."));
 	vb->add_child(cinematic_check_box);
 
 	default_files_container = memnew(HBoxContainer);

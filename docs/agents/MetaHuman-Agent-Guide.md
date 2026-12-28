@@ -139,20 +139,26 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/lods/body_lod_count` | int 1-4 | `4` | Body LODs |
 | `metahuman/lods/distance_scale` | float 0.1-10 | `1.0` | Scales the LOD switch distances |
 | `metahuman/materials/subsurface_scattering` | bool | `true` | Subsurface scattering in the skin material. The radius is in metres (the skin shader's `subsurface_radius`, 0.016, weighted by the Scatter map), the same at every distance whatever the project settings; Forward+ only. The blur is of the light only: the base colour is applied afterwards, so freckles and lip edges stay sharp. Light also comes through thin parts (`transmittance_color`, `transmittance_amount`; the light behind needs shadows). Highlights use two specular lobes (`specular_lobe_roughness`, `specular_lobe_mix`: Unreal's MetaHuman profile). Teeth, gums and tongue scatter too (the teeth shader's `subsurface_radius`, 0.002) |
+| `metahuman/materials/eye_scatter` | bool | `true` | The white of the eye scatters light (the eye shader's `subsurface_radius`, 0.0015) in the skin's mode, so lid skin and white blend at the lid margin; the iris stays sharp. Needs `subsurface_scattering` and Forward+ |
 | `metahuman/materials/skin_detail_size` | float 0.002-0.05 m | `0.012` | Skin one repeat of the pore normal map covers; scaled to each mesh's UV density |
 | `metahuman/materials/wrinkle_masks` | folder | `res://metahuman_wrinkle_masks` | Unreal's ten wrinkle region masks. With them the face's LOD 0 creases and flushes as the rig moves; without them it does not (see "Wrinkle maps") |
 | `metahuman/materials/region_pores` | bool | `true` | With Unreal's pore maps in the `wrinkle_masks` folder, the head shows different pores by region and glossier lips (see "Pores and lips") |
-| `metahuman/hair/scalp` | None, Shell, Strands | Strands | Strands up close in three distance steps, cross-faded to a baked opaque shell; Shell is the shell alone |
+| `metahuman/hair/scalp` | None, Shell, Strands | Strands | Strands up close in up to three distance steps, then a baked opaque shell; Shell is the shell alone |
 | `metahuman/hair/scalp_strand_fraction` | float 0.02-1 | `0.4` | Fraction of scalp strands kept up close (half of it from 1.5 m, a quarter from 3 m) |
 | `metahuman/hair/scalp_strand_points` | int 4-64 | `10` | Average points per scalp strand: curly strands get more, straight ones fewer |
-| `metahuman/hair/scalp_strand_distance` | float 0.5-20 m | `6.0` | Distance beyond which the shell replaces strands. The strands thin out at 1.5 m and 3 m on the way |
+| `metahuman/hair/scalp_strand_distance` | float 0.5-20 m | `6.0` | Distance at which the shell takes over from the strands (it appears lock by lock from 0.9 of it, and the strands are gone by 1.15 of it). Before 1.5 m and 3 m the strands thin, one by one, to half as many of twice the width. Nothing fades, so hair stays in the depth prepass at every distance. All as for a 1080 line view at 75 degrees: a narrower lens or a taller picture pushes them out (`MetaHumanRig.lod_by_screen_size`). A character imported before this needs a Reimport |
 | `metahuman/hair/scalp_strand_coverage` | Solid, Hashed (needs TAA) | Solid | How strand coverage is drawn |
 | `metahuman/hair/dynamic` | bool | `true` | Adds a `MetaHumanHairSimulator` for the scalp hair, unless the export's manifest says Unreal does not simulate that groom |
 | `metahuman/hair/guide_points` | int 4-64 | `16` | Points per simulated guide |
 | `metahuman/hair/strand_pass` | bool | `false` | Also draws the scalp hair strand by strand at its true width in a running Forward+ game (below) |
+| `metahuman/hair/density_shadow` | bool | `true` | The hair shadows itself from each light, from a grid of how much hair is where ([Hair shadows](#hair-shadows)); off, one baked number per strand point |
+| `metahuman/hair/skin_occlusion` | bool | `true` | Skin and eye shells are darker near hair, brows and lashes |
+| `metahuman/hair/skin_occlusion_density` | float 0-10 | `3.0` | How fast that darkening grows with the hair above |
+| `metahuman/hair/skin_occlusion_light` | float 0-1 | `0.7` | How much of it direct light takes too |
+| `metahuman/hair/scalp_mask` | bool | `true` | The head's skin is darker and less glossy where scalp and brow strands grow |
 | `metahuman/hair/eyebrows` | None, Strands | Strands | Eyebrow groom |
 | `metahuman/hair/eyelashes` | DNA Cards, Strands | Strands | The groom, or the DNA's cards |
-| `metahuman/hair/fuzz` | None, Strands | None | Fine facial hair groom: lit as the skin under it, so it shows mostly against the light |
+| `metahuman/hair/fuzz` | None, Strands | None | Fine facial hair groom: lit as the skin under it, so it shows mostly against the light. About 445,000 triangles a character, drawn up to 1.5 m (scaled by lens and picture height) |
 | `metahuman/hair/beard` | None, Strands | Strands | Beards, moustaches and grooms of other names |
 | `metahuman/hair/strand_fraction` | float 0.05-1 | `1.0` | Fraction of eyebrow, eyelash and fuzz strands kept |
 | `metahuman/hair/shell_voxel_size_mm` | float 1-10 | `3.0` | Voxel size of the hair shell |
@@ -169,7 +175,7 @@ mesh by setting its `MeshInstance3D.skeleton` to the character's `Skeleton3D`. A
 reimport keeps its old `Skin`: copy it again.
 
 <!-- check:source -->
-`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/materials/wrinkle_masks` `metahuman/materials/region_pores` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/strand_pass` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/beard` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size` `metahuman/textures/high_quality_color`
+`modules/metahuman/editor/editor_scene_importer_metahuman.cpp` `metahuman/include_body` `metahuman/include_clothing` `metahuman/hide_skin_under_clothing` `metahuman/lods/face_lod_count` `metahuman/lods/body_lod_count` `metahuman/lods/distance_scale` `metahuman/materials/subsurface_scattering` `metahuman/materials/skin_detail_size` `metahuman/materials/wrinkle_masks` `metahuman/materials/region_pores` `metahuman/hair/scalp` `metahuman/hair/scalp_strand_fraction` `metahuman/hair/scalp_strand_points` `metahuman/hair/scalp_strand_distance` `metahuman/hair/scalp_strand_coverage` `metahuman/hair/dynamic` `metahuman/hair/guide_points` `metahuman/hair/strand_pass` `metahuman/hair/density_shadow` `metahuman/hair/skin_occlusion` `metahuman/hair/skin_occlusion_density` `metahuman/hair/skin_occlusion_light` `metahuman/hair/scalp_mask` `metahuman/hair/eyebrows` `metahuman/hair/eyelashes` `metahuman/hair/fuzz` `metahuman/hair/beard` `metahuman/hair/strand_fraction` `metahuman/hair/shell_voxel_size_mm` `metahuman/hair/shell_triangles` `metahuman/textures/configure_import` `metahuman/textures/max_size` `metahuman/textures/high_quality_color` `metahuman/materials/eye_scatter`
 `modules/metahuman/editor/metahuman_clothing_binds.cpp` `metahuman/bind_to_dna`
 
 ## The runtime classes
@@ -181,7 +187,10 @@ reimport keeps its old `Skin`: copy it again.
 | `MetaHumanHairSimulator` (`SkeletonModifier3D`) | Position-based guide simulation at a fixed 60 x `substeps` steps per second. `simulation`, `hair_meshes` (NodePaths of `MeshInstance3D`), `simulating` (false holds the rest shape and follows the head rigidly), `gravity` (0, -9.8, 0; the groom already includes gravity along the head's own down, so only the difference moves hair: upright idle hair is exactly the groom, tilted hair swings toward world down), `wind`, `damping` 0.1, `root_stiffness` 0.6, `tip_stiffness` 0.02, `substeps` 2, `iterations` 3, `simulation_distance` 3.5, `cull_off_screen` true, `teleport_distance` 0.3 and `teleport_angle` 60°, `teleport()`, `reset()` (groomed shape, free), `rebind_materials()`, `get_max_offset()`, `get_mean_offset()` in metres, `get_guide_offsets()` (what the shaders draw, skeleton space). Each hair mesh gets its own material copy, so several characters move independently. |
 | `MetaHumanHairSimulation` (`Resource`) | The guides: `point_count` 16, `rest_points` (guide `g`, point `p` at `g * point_count + p`; point 0 is the root), `root_bones` (four per guide), `root_weights`, `collider_bones`, `collider_offsets`, `collider_radii`, `get_guide_count()`. The importer builds it. |
 
+| `MetaHumanHairShadow` (`SkeletonModifier3D`) | Keeps the hair's density grids on the head. `head_bone`, `hair_density`, `skin_density` (`MetaHumanHairDensity`), `hair_meshes`, `skin_meshes` (NodePaths). The importer adds it; you set nothing |
+
 <!-- check:api -->
+`MetaHumanHairShadow` `head_bone` `hair_density` `skin_density` `hair_meshes` `skin_meshes`
 `MetaHumanRig` `body_dna` `face_dna` `control_mode` `body_lod` `face_lod` `body_lod_distances` `face_lod_distances` `lod_by_screen_size` `set_control` `get_control` `get_control_names` `reset_controls` `get_current_body_lod` `get_current_face_lod` `CONTROL_MODE_EXPRESSIONS` `CONTROL_MODE_FACE_BOARD`
 `MetaHumanDNA` `data` `is_valid` `get_joint_count` `get_joint_name` `get_lod_count` `get_gui_control_names` `get_raw_control_names` `get_animated_map_names` `strip_geometry`
 `MetaHumanHairSimulator` `simulation` `hair_meshes` `simulating` `gravity` `wind` `damping` `root_stiffness` `tip_stiffness` `substeps` `iterations` `simulation_distance` `cull_off_screen` `teleport_distance` `teleport_angle` `reset` `teleport` `rebind_materials` `get_max_offset` `get_mean_offset` `get_guide_offsets` `get_steps_run` `get_uploads`
@@ -189,23 +198,55 @@ reimport keeps its old `Skin`: copy it again.
 `SkeletonModifier3D`
 `EditorSceneFormatImporterMetaHuman`
 
+## Hair shadows
+
+On by default, all from the import options above; reimport to bring an older project up to date. They work in every
+renderer and need no light or shadow settings.
+
+- **On the hair** (`density_shadow`): scalp strands and the shell march a 3 mm grid of the groom and the head towards each
+  light (10 texture reads a light a pixel). `self_shadow_density` (1.0) on the hair's `ShaderMaterial` makes it deeper or
+  lighter. The shadows-only shell still casts the hair's shadow on the skin and the room; strands look shadow maps up
+  `shadow_receive_offset` (0.01 m) outside themselves so it doesn't black them out.
+- **On the skin** (`skin_occlusion`): the same march from the skin along its bent normal, through a grid of every groom
+  without the head. `hair_occlusion_density` and `hair_occlusion_light` are uniforms of the skin and eye shell materials.
+  Fuzz takes it too, three times as dense, and fades out where hair hides the skin, or it would sparkle there.
+- **On the scalp** (`scalp_mask`): a mask of the strand roots in the head's UVs. `scalp_darkening` (0.7), `scalp_tint` and
+  `scalp_brow_share` (0.2, the brows' part of it) on the head's skin material.
+
+The grids are rigid with the head bone, so long hair lying on the shoulders is shadowed as if it moved with the head. A
+material you put on a hair or skin mesh gets the grid by itself if its shader declares `hair_density`,
+`hair_grid_origin` and `hair_grid_extent`.
+
 ## The strand hair pass
 
-Off by default. With `metahuman/hair/strand_pass` on, the importer adds a `MetaHumanStrandHair` node per scalp groom under
-the skeleton, holding a `MetaHumanStrandData` resource (every strand and a density grid, `MetaHumanHairDensity`). In a
-running game under Forward+ with a perspective camera, the node draws the groom with a `MetaHumanStrandEffect` on the
-viewport's camera and leaves the ribbons casting shadows only. In the editor, under Mobile or Compatibility, in XR, or with
-the node hidden, the ribbons draw as before. Nothing has to be added to the scene or to a `Compositor`; compositor effects
-already on the camera or the `WorldEnvironment` keep running.
+Off by default, twice: the import option writes the strands, and the project setting `rendering/hair/strand_pass`
+draws them. With the option on, the importer adds a `MetaHumanStrandHair` node per scalp groom under the skeleton,
+holding a `MetaHumanStrandData` resource (every strand and a density grid, `MetaHumanHairDensity`). In a running game with
+the setting on, under Forward+ with a perspective camera, the node has the renderer draw the groom strand by strand and
+leaves the ribbons casting shadows only. With the setting off, in the editor, under Mobile or Compatibility, in XR, or
+with the node hidden, the ribbons draw as before. Nothing has to be added to the scene.
 
-Limits (phase 1): hair takes no shadows from the scene's shadow maps, writes no depth or motion vectors (depth of field,
-fog and TAA treat hair pixels as what is behind them), is drawn after transparent objects, gets no fog, follows the head
-bone but does not move with `MetaHumanHairSimulator`, and is lit by up to 4 directional lights and the 8 strongest omni and
-spot lights (no area lights). Ambient light under a sky other than a procedural one is a mid grey.
+The strands are drawn after the opaque pass and the sky, before anything transparent, with motion vectors and, where they
+cover more than half a pixel, depth: depth of field, TAA, FSR 2, DLSS and materials that read the screen see them.
 
-Cost, one head on an RTX 4080 at 1080p (whole viewport, pass on against ribbons): at 1 m about 3.3 ms against 1.7; filling
-the screen about 7 ms against 3; twelve characters in one view about 3 ms against 11. Use it for a few near characters, not
-for close-up cutscenes on a tight frame budget.
+Lights: the frame's directional, omni and spot lights with the scene's shadows, ambient light from the environment (sky
+included) and depth, height and volumetric fog. Scalp hair with `metahuman/hair/dynamic` sways with its
+`MetaHumanHairSimulator` (`MetaHumanStrandHair.simulator_path`, set by the importer; grooms imported before need a
+reimport). Limits: no area lights, no reflection probes, perspective cameras and one view only.
+
+Cost on an RTX 4080 SUPER at 1080p, GPU time of the whole viewport:
+
+| View | Strand pass | Ribbons | No hair |
+|---|---|---|---|
+| One head at 3 m | 1.1 ms | 1.7 ms | 0.5 ms |
+| Twelve characters | 4.2 ms | 7.5 ms | 0.9 ms |
+| One head at 1 m | 2.4 ms | 1.7 ms | 0.4 ms |
+| One head at 0.6 m | 3.8 ms | 2.4 ms | 0.5 ms |
+| Head filling the screen | 5.0 ms | 3.1 ms | 0.5 ms |
+
+The strand pass is cheaper while hair is small on screen (crowds, mid distance) and dearer than ribbons for a near head,
+where its thin strands and edges are worth the time. Its shaders are not baked into a web export yet, so they compile
+when the first strand character appears.
 
 ## Costs
 
@@ -227,6 +268,8 @@ for close-up cutscenes on a tight frame budget.
   masks) are still imported by the editor: leave `Maps/` files you do not use out of the export preset's filter.
 - The DNA's head and body meshes are authored LODs, so the importer turns Godot's automatic mesh LODs off for them
   (a per-mesh `generate/lods = Enable` in Advanced Import Settings turns them back on). Clothing keeps automatic LODs.
+- Peach fuzz (`metahuman/hair/fuzz`, off by default) added 0.85 ms of GPU time for one character at 1 m on a GTX 1080
+  (1920x1080, MSAA 2x, fov 40, native Vulkan).
 
 ## What does not work, and traps
 
@@ -254,7 +297,8 @@ for close-up cutscenes on a tight frame budget.
   (`specular` 0). Reimport to bring an older project up to date.
 - **Eyes** (`eye_ball` materials): the iris is refracted under the cornea (`cornea_ior` 1.41, `iris_depth` 2.5 mm), with a
   limbal ring (`limbus_darkness`, `limbus_width`, `limbus_tint`), a dished iris normal (`iris_dish`) and the cornea's caustic
-  from each light (`caustic_strength`, 0 turns it off; it follows `cornea_ior`). The eye shader has its own `light()`: a replacement material gets
+  from each light (`caustic_strength`, 0 turns it off; it follows `cornea_ior`). The white scatters light
+  (`subsurface_radius`, 1.5 mm, fading out over the limbus; import option `metahuman/materials/eye_scatter`). The eye shader has its own `light()`: a replacement material gets
   Godot's lighting and no caustic. The eyeball's vertex colors green and blue hold its axis in tangent space, and
   `uv_per_meter` is measured from the mesh at import, so keep both if you edit the mesh.
 - **Vertex colors hold baked occlusion.** Red is the share of the surroundings a vertex sees: on the face (every head LOD),

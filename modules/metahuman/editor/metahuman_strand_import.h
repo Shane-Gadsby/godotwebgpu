@@ -40,7 +40,8 @@ namespace MetaHumanStrandImport {
 // For the scalp groom at p_groom_path: builds its MetaHumanStrandData (every strand, with the density grid)
 // and adds a MetaHumanStrandHair node under p_skeleton that draws it, taking the colors and widths of the
 // groom's ribbon material and standing in for its ribbon and shell meshes (the children of p_skeleton named
-// after the groom). p_head is the head's LOD 0, its vertices p_head_scale times meters.
-void add(Skeleton3D *p_skeleton, const String &p_groom_path, const Ref<TriangleMesh> &p_head, float p_head_scale);
+// after the groom). p_head is the head's LOD 0, its vertices p_head_scale times meters. p_simulator is the
+// groom's MetaHumanHairSimulator as the strand node will see it, or empty.
+void add(Skeleton3D *p_skeleton, const String &p_groom_path, const Ref<TriangleMesh> &p_head, float p_head_scale, const NodePath &p_simulator);
 
 } // namespace MetaHumanStrandImport

@@ -35,6 +35,9 @@
 		<member name="density" type="MetaHumanHairDensity" setter="set_density" getter="get_density">
 			The density grid used for self shadowing.
 		</member>
+		<member name="guide_bindings" type="PackedInt32Array" setter="set_guide_bindings" getter="get_guide_bindings" default="PackedInt32Array()">
+			One integer a strand, when the groom is simulated: the two [MetaHumanHairSimulator] guides the strand follows (12 bits each) and the first one's share (8 bits).
+		</member>
 		<member name="hair_color" type="Color" setter="set_hair_color" getter="get_hair_color" default="Color(0.15, 0.13, 0.1, 1)">
 			The base color the variation is centered on.
 		</member>
