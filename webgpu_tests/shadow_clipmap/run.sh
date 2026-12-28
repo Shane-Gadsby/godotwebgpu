@@ -95,12 +95,15 @@ do_light() {
 	check "the comparison can tell a turned sun from an unturned one" "$([[ "$control" -gt 500 ]] && echo ok || echo bad)"
 }
 do_floor() {
-	local bad=0 q line
+	local bad=0 q line size
 	for q in ${FLOOR_QUALITIES:-3 4}; do
-		run -- --mode=floor --quality="$q" ${OUT:+--out="$OUT/floor"} | grep -E '^FLOOR' >"$WORK/floor.txt" || true
+		# Without and with a sun of an angular size, which traces the map instead of filtering it.
+		for size in 0 2; do
+		run -- --mode=floor --quality="$q" --size="$size" ${OUT:+--out="$OUT/floor"} | grep -E '^FLOOR' >"$WORK/floor.txt" || true
 		cat "$WORK/floor.txt"
 		# 16 cases a quality; each must keep 99.5% of the floor's brightness with under 0.5% of it darkened.
 		[[ "$(awk -F'[= %]+' '{ for (i = 1; i < NF; i++) { if ($i == "brightness") b = $(i + 1); if ($i == "bad") d = $(i + 1) } if (b >= 0.995 && d <= 0.5) ok++ } END { print ok + 0 }' "$WORK/floor.txt")" == 16 ]] || bad=1
+		done
 	done
 	check "a sunlit floor does not shadow itself" "$([[ $bad == 0 ]] && echo ok || echo bad)"
 }
