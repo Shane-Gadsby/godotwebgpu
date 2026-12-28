@@ -8971,7 +8971,11 @@ The working notes these entries (4.577 to 4.664) were condensed from, with every
 - Sun shadows (1131, 1172): the map holds one surface, so rays pass under floating casters; cheaper than 1172 needs a max height per page.
 - HTML UI (1170, 1145): a follow on a recycled `bind:virtual` row stays with the row. The GDExtension has no idle view sleeping, and blurs band on stock's Compatibility (4.672).
 - Ray tracing (1095): find which pair of commands needs the full barrier.
-- Shadows (1126, 1130, 1132): the preset still turns the clipmap off; the clipmap spoiled a sun patch at High before 1130's bias (re-measure `lighting_truth` before turning it on). The cascades' transmittance bias wants a board task.
+- Shadows (1126, 1130, 1132): the preset still turns the clipmap off; the clipmap spoiled a sun patch at High before 1130's bias (re-measure `lighting_truth` before turning it on).
+- Transmittance (1165): an area light reads about 1.5 mm thin at every thickness, cause unknown (4.678).
+- World radiance cache (1127): card 1182, before it can be on by default (4.679).
+- Ray traced GI and reflections (1125): only one bounce is followed off screen with the cache off; the denoiser takes much of the bounce light (room A shade reads about 1.5 times truth unfiltered, 0.75 filtered).
+- Depth of field against Unreal (1102): cards 1179 (Circle leaves jagged in-focus edges) and 1180 (dotted bokeh, stepped blur), under way on another branch.
 - Strand hair (1121, 1163): no XR, orthographic cameras, VoxelGI, SDFGI or LightmapGI; no reflections from probes and no light or probe cull masks. Area lights are approximated.
 - Cinematic preset on the web and slow cards (1152, 1160): SDFGI integrate costs 2.4 ms in the racing scene on the web (cause unknown); `lighting_truth` `preset` rows need new ranges.
 - Meshes (1157): a mesh loaded from a file, or first read later, still returns nothing on the first web read.
@@ -10637,6 +10641,7 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 359. **Check which web template file a tier picked up, not only that scons calls the flavour you built up to date.** A `dlink_enabled=yes` build leaves `godot.web.template_release.wasm32.nothreads.zip` as old as it was, and most tiers use that one by default: 1172's web pictures showed shadows from before 1131, 1105's first run showed no difference with its options on. `shadow_clipmap_web/run.sh` now compares the template's commit with the editor's and holds native against web within `NW_MAX` (0.008). *(December 2026, task 1177)*
 
 360. **Alpha 1 written to the colour buffer by a transparent-pass surface is a reactive mask to FSR 2 and FSR 3**, which then drop their history there and flicker. A surface there also writes no motion vectors, which the dropped history hides. *(December 2026, task 1166)*
+361. **Box3D's query callbacks run once per body type tree, and returning false ends only that tree.** A full result buffer must be checked again in the next call: with bodies of more than one type overlapping, `intersect_shape()`, `intersect_point()` and `hit_from_inside` rays wrote past their results. Test: `webgpu_tests/box3d_query_limits/`. *(December 2026, task 1173)*
 
 ## 4. Archive: completed work
 
@@ -18864,7 +18869,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 ### 4.606 1132: Light through thin parts with the clipmap (December 2026) *(board task 1132)*
 
 - Transmittance reads the clipmap's own depth (`shadow_clipmap_thickness()`), fading out where texels are coarse (Low none, Medium little). +1.2% on a face (bq 4177). Test: `shadow_clipmap/run.sh slab`.
-- Found, stock behaviour: the cascades take `shadow_transmittance_bias` (about 54 mm at the defaults) off the thickness, so thin parts let no light through.
+- Found, stock behaviour: the cascades take `shadow_transmittance_bias` (about 54 mm at the defaults) off the thickness, so thin parts let no light through (fixed by 1165, 4.678).
 
 ### 4.607 1136: Skinning weights rounded down (December 2026) *(board task 1136)*
 
@@ -19140,6 +19145,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - One trace in the clipmap's blend band, 3 samples a ray instead of 4, rays end at twice the highest caster, an empty moving layer is not read, early way out after 3 rays. 2 degree penumbrae are 4 to 5% further from ray traced, with a little more grain.
 - GPU ms, GTX 1080, 1080p, default quality (bq 4349, card not steady), before 1131 / 1131 / now: outdoors clipmap 0.5 deg 2.34 / 5.16 / 3.65; 2 deg 2.34 / 5.27 / 3.83; face clipmap 6.73 / 13.04 / 8.48; outdoors cascades 2.49 / 3.26 / 2.77; face cascades 6.68 / 7.81 / 7.24. The targets (+1.0 ms clipmap outdoors, +1.5 face) were missed: +1.31 and +1.75. The RTX 4080 SUPER run (bq 4428) was still queued.
 - Going further needs a max-height-per-page structure. Tests: `[ShadowClipmap]` (15), `shadow_penumbra/`, `shadow_clipmap_web/`. On a web template built from the same commit (e1a99010177, RTX 4080 SUPER) native against web is 0.0026 RMSE near and 0.0001 far; the 0.011 and 0.0125 first reported came from a stale template (task 1177, §3 trap 359). Look approved (29 December).
+- Second part (1172b): Soft High and Soft Ultra (`soft_shadow_filter_quality`) trace finer again (`shadow_trace_finer()`: 4 samples a ray, 4 rays, clipmap rays not ended at twice the casters' height), keyed on the sample count, so no new setting. The cheaper trace stays the default (user, H1125). Penumbra 3 m out within 3% of expected, against 7 to 12% narrow. GTX 1080, clipmap, 2 degree sun, no TAA: outdoors 4.56 to 5.85 ms, MetaHuman close up 9.42 to 16.18 ms (bq 4481, card not steady). The cinematic preset's top tier now raises the filter to Soft High, which also widens the cascade filter (radius 2 to 3) and traces 3 rays a frame. Test: `shadow_penumbra/`.
 
 ### 4.672 1174, 979: The HTML UI GDExtension builds again (December 2026) *(board tasks 1174, 979)*
 
@@ -19180,6 +19186,29 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - **Existing MetaHumans need a Reimport.**
 - GTX 1080, 1080p, MSAA 2x, ms (bq 4393), ribbons / Full / Reduced / Full with casters: head at 1 m 6.10 / 15.22 / 10.52 / 13.82; 3 m 4.72 / 6.43 / 4.81 / 6.24; close 10.29 / 50.67 / 39.92 / 48.76. RTX 4080 job 4392 queued. Not run on a phone; `strand_web.mjs` and a WebGL 2 browser run not done. Chrome on an RTX 4080 matches native at 1080p.
 - Seen: with an area light behind the head and no shadows, strand brows are paler than ribbon brows. A second view without the pass gets no sun shadow of the scalp hair.
+
+### 4.678 1165: Light through thin parts: the transmittance bias no longer shortens the thickness (December 2026) *(board task 1165)*
+
+- Cascades, omni and area lights compared the depth of the point the bias had moved, so thickness read short by the bias (about 5 cm): 2 and 5 mm slabs let nothing through and a wrist glowed. Official Godot does the same. Spot lights let no light through at any bias, because the reversed shadow depth was read as if it were not reversed.
+- `shadow_transmittance_point()` moves only the lookup inward and compares the receiver plane's depth; spot depth is `near * far / (near + s * (far - near))`. No setting (user, H1128: take it). A material tuned in official Godot may want a larger transmittance depth.
+- Unchanged, upstream behaviour: an area light lets nothing through unless the material's transmittance boost is above 0. It also reads about 1.5 mm thin (1.75 mm allowance in the test).
+- Test: `webgpu_tests/shadow_clipmap/run.sh <godot> slab` (every light at its default bias). Not run: a web export of a transmittance material, Forward+ parity, the MetaHuman tier.
+
+### 4.679 1125, 1127: Ray traced GI and reflections off screen: sky visibility, a second bounce, a world radiance cache (December 2026) *(board tasks 1125, 1127)*
+
+- `rt_hit_shade()` added unoccluded sky light to every surface shaded from the hit table: a windowless room read 90 times the path traced picture, room A shade 3.45 to 7.16. Each such hit now casts one ray for the environment, and where it meets geometry that surface is shaded once (`rt_hit_bounce()`: direct light and emission, no third surface).
+- At High, two of a pixel's four off screen hits get the further ray (weighted reservoir sampling, Chao 1982; one was too noisy and the denoiser darkened it). `rendering/raytracing/global_illumination/environment_rays` (default 0; 1 = every hit). RTX 4080 SUPER, 1080p, High: about 1.16 ms before, 1.41 now, 1.63 with every hit (by hand).
+- Multiples of truth at High: room A shade 0.85 / 0.70 (every hit 0.87 / 0.75), windowless room about 1.5, mirror in room A shade 0.20.
+- World radiance cache (1127): `rendering/raytracing/world_radiance_cache`, **off by default** (H1129). World space hash grid (Binder 2018, Gautron 2020, SHaRC and GI-1.0 docs), 32 MiB a viewport, at most 32768 cells updated a frame. On: room A shade 1.07 / 1.10, mirror 0.99, but the windowless room 1.93 to 2.17 (cause not found) and results are not repeatable to the pixel (a GPU race for which ray reaches a cell first). Left: card 1182.
+- Debugging: `GODOT_RT_SKIP=skyocclusion` (before 1125), `secondhit`, `worldcache`; `GODOT_RT_TUNE_GI=envrays=N`, `firefly=N`; `GODOT_RT_WORLD_CACHE=0|1|debug` (the debug view was never looked at). Ray queries, so never baked or converted for WebGPU.
+- Tests: `webgpu_tests/lighting_truth/` (`rtgi_*`, `rtrefl`, `rtgi_high_every_hit`, `rtgi_high_cache`, `rtrefl_cache`, a lamp switched off behind the camera) and `webgpu_tests/raytracing/`. Time ray traced passes at full GPU clock only (trap 126; the raytracing tier's `bench` mode now renders into a quarter size window). The racing scene was not timed.
+
+### 4.680 1102: Matched Unreal 5.9 captures: thin detail, depth of field, motion blur (December 2026) *(board task 1102)*
+
+- No engine code. Scripts: `webgpu_notes/work/results/1102/`. Each engine is scored against its own reference, so compare across engines only roughly.
+- Thin detail, flicker on a still camera (8-bit levels), re-measured after 1166 (4.675). Leaves: FSR 2 at history 2.0 0.15, FSR 3 0.22, FSR 2 at 100% 0.42, Unreal TSR 0.30. Fence: 0.65, 1.01, 1.72 against 1.52. Whole picture, before and now: 0.78 to 0.33, 1.43 to 0.54, 1.58 to 1.08. Look H1135 is open (close it, or work on the wake behind moving things).
+- Depth of field against a 128 view lens reference, f/4 PSNR: Godot default 34.30, Circle High 33.57, Unreal 38.32 (cards 1179, 1180). Motion blur: no difference worth a card.
+- Unreal capture traps: save the map before making level sequences (an unsaved one drives nothing); a sky light on a sky dome stays black in the movie render (use a cubemap); hold still 48 frames before saving temporal ones; the movie render queue seems to keep camera jitter on with AA off.
 
 ## 5. References: retired docs
 
