@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # FSR 3's two exposed tuning constants (rendering/scaling_3d/fsr3_reactiveness_scale and
 # fsr3_accumulation_added_per_frame, board task 1099) on native Vulkan Forward+: each cuts the flicker of a still bush of
-# alpha to coverage leaves, and the defaults bring it back.
+# see-through leaves, and the accumulation default (1.0, not AMD's 1/3) flickers less than AMD's value.
 #
 #   webgpu_tests/fsr3_keys/run.sh [<editor>] [<out_dir>]      a real GPU (hold `pb lock gpu`), about 1 minute
 #

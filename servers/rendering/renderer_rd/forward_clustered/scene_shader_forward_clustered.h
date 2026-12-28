@@ -300,6 +300,17 @@ public:
 			return has_alpha || has_read_screen_alpha || no_depth_draw || no_depth_test;
 		}
 
+		// An alpha to coverage cut-out: in the alpha pass only to feather its edges. FSR 2 and FSR 3 jitter edges
+		// smooth themselves, but read the alpha that pass writes as their reactive mask, and need the motion vectors
+		// it cannot write. With one of them the renderer draws such a material as a plain scissor (or hash) instead.
+		_FORCE_INLINE_ bool is_temporal_cutout() const {
+			bool has_read_screen_alpha = uses_screen_texture || uses_depth_texture || uses_normal_texture;
+			bool no_depth_draw = depth_draw == DEPTH_DRAW_DISABLED;
+			bool no_depth_test = depth_test != DEPTH_TEST_ENABLED;
+			bool reads_stencil = stencil_enabled && (stencil_flags & STENCIL_FLAG_READ);
+			return alpha_antialiasing_mode != ALPHA_ANTIALIASING_OFF && uses_alpha_clip && uses_alpha_antialiasing && !uses_depth_prepass_alpha && !has_read_screen_alpha && !no_depth_draw && !no_depth_test && !reads_stencil;
+		}
+
 		_FORCE_INLINE_ bool uses_depth_in_alpha_pass() const {
 			bool no_depth_draw = depth_draw == DEPTH_DRAW_DISABLED;
 			bool no_depth_test = depth_test != DEPTH_TEST_ENABLED;
