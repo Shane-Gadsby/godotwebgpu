@@ -7,6 +7,11 @@
 # black + albedo * (1 - black) +/- 1%, where black is the row of the same kind with no diffuse (its specular alone).
 # With it off, the uncoated dielectric rows must read above 1.02 somewhere, so that the test can fail.
 #
+# The eon_ rows use DIFFUSE_OREN_NAYAR (task 1110). White must read 1.000 as above. Grey is judged at the centre against
+# the model's own directional albedo (Portsmouth, Kutz and Hill, JCGT 2025, equations 12 and 20), which a renderer
+# that ignored the mode would miss by about 0.04. A last picture, lit only from the camera, checks that a rough sphere's
+# rim is brighter against its centre with the model than with Lambert.
+#
 # Prints RESULT lines, one PASS or FAIL per row and "DONE failures=N". After "--", a folder gets a picture.
 extends Node3D
 
@@ -14,10 +19,12 @@ const COLUMNS := 11
 const RADIUS := 0.3
 const SPACING := 0.7
 const GREY := 0.5
+# BaseMaterial3D.DIFFUSE_OREN_NAYAR, by number so that an editor without it runs and fails rather than not parse.
+const EON := 4
 const TOLERANCE := 0.01
 const MEASURES := ["centre", "rim", "mean"]
 
-# Name, metallic, albedo, clear coat, and what the row is judged as.
+# Name, metallic, albedo, clear coat, what the row is judged as and the diffuse mode (Burley unless given).
 var rows := [
 	["metal_white", 1.0, Color(1, 1, 1), false, "white"],
 	["metal_white_coat", 1.0, Color(1, 1, 1), true, "white"],
@@ -29,6 +36,10 @@ var rows := [
 	["grey_coat", 0.0, Color(GREY, GREY, GREY), true, "grey"],
 	["black", 0.0, Color(0, 0, 0), false, "black"],
 	["black_coat", 0.0, Color(0, 0, 0), true, "black"],
+	["eon_white", 0.0, Color(1, 1, 1), false, "white", EON],
+	["eon_white_coat", 0.0, Color(1, 1, 1), true, "white", EON],
+	["eon_grey", 0.0, Color(GREY, GREY, GREY), false, "eon_grey", EON],
+	["eon_grey_coat", 0.0, Color(GREY, GREY, GREY), true, "eon_grey", EON],
 ]
 
 var camera := Camera3D.new()
@@ -80,6 +91,8 @@ func _sphere(r: int, c: int) -> MeshInstance3D:
 		material.clearcoat_enabled = true
 		material.clearcoat = 1.0
 		material.clearcoat_roughness = 0.1
+	if rows[r].size() > 5:
+		material.diffuse_mode = rows[r][5] as BaseMaterial3D.DiffuseMode
 	var mesh := SphereMesh.new()
 	mesh.radius = RADIUS
 	mesh.height = RADIUS * 2.0
@@ -134,6 +147,55 @@ func _check(ok: bool, what: String) -> void:
 		failures += 1
 
 
+# EON's directional albedo divided by the albedo, seen almost along the normal as a sphere's centre is.
+func _eon_factor(albedo: float, roughness: float) -> float:
+	var mu := 0.99
+	var c1 := 0.5 - 2.0 / (3.0 * PI)
+	var m := 1.0 - mu
+	var g := m * (0.0571085289 + m * (0.491881867 + m * (-0.332181442 + m * 0.0714429953)))
+	var single := (1.0 + roughness * g) / (1.0 + c1 * roughness)
+	var average := (1.0 + (2.0 / 3.0 - 28.0 / (15.0 * PI)) * roughness) / (1.0 + c1 * roughness)
+	return single + albedo * average / (1.0 - albedo * (1.0 - average)) * (1.0 - single)
+
+
+# A rough white sphere lit from the camera alone, rim against centre.
+func _limb() -> void:
+	for child in get_children():
+		if child is MeshInstance3D:
+			remove_child(child)
+			child.queue_free()
+	var env: Environment = get_child(0).environment
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	env.background_color = Color.BLACK
+	var light := DirectionalLight3D.new()
+	add_child(light)
+	var ratios := []
+	for i in 2:
+		var sphere := _sphere(0, 0)
+		var material := StandardMaterial3D.new()
+		material.albedo_color = Color(GREY, GREY, GREY)
+		material.metallic_specular = 0.0
+		material.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT if i == 0 else EON as BaseMaterial3D.DiffuseMode
+		sphere.mesh.material = material
+		sphere.position = Vector3(-1.0 + i * 2.0, 0, 0)
+		sphere.scale = Vector3.ONE * 2.0
+		add_child(sphere)
+	camera.size = 4.0
+	for i in 10:
+		await RenderingServer.frame_post_draw
+	var image := await _grab()
+	image.convert(Image.FORMAT_RGBAF)
+	for i in 2:
+		var per_unit := image.get_height() / camera.size
+		var cx := image.get_width() * 0.5 + (-1.0 + i * 2.0) * per_unit
+		var cy := image.get_height() * 0.5
+		var centre := image.get_pixel(int(cx), int(cy)).r
+		var rim := image.get_pixel(int(cx + RADIUS * 2.0 * 0.9 * per_unit), int(cy)).r
+		ratios.append(rim / centre)
+	_check(ratios[1] > ratios[0] * 1.5, "a rough sphere lit from the front: rim over centre %.3f with Oren-Nayar, %.3f with Lambert" % [ratios[1], ratios[0]])
+
+
 func _run() -> void:
 	for i in 30:
 		await RenderingServer.frame_post_draw
@@ -175,6 +237,13 @@ func _run() -> void:
 				var ratio: float = values[name][c][m] / expected
 				low = minf(low, ratio)
 				high = maxf(high, ratio)
+		if kind == "eon_grey":
+			low = INF
+			high = -INF
+			for c in COLUMNS:
+				var expected: float = values[black][c][0] + albedo * _eon_factor(albedo, c / float(COLUMNS - 1)) * (1.0 - values[black][c][0])
+				low = minf(low, values[name][c][0] / expected)
+				high = maxf(high, values[name][c][0] / expected)
 		var span := "%s reads %.3f to %.3f of what it should" % [name, low, high]
 		# Off, only the uncoated dielectric gains light: a coat's matched interface leaves the base almost no specular.
 		if not preserving and row[1] == 0.0 and not row[3]:
@@ -188,6 +257,9 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
 		(await _grab()).save_png(args[0].path_join("furnace.png"))
+		get_viewport().use_hdr_2d = true
+		await RenderingServer.frame_post_draw
+	await _limb()
 	print("DONE failures=%d" % failures)
 	if not OS.has_feature("web"):
 		get_tree().quit(failures)

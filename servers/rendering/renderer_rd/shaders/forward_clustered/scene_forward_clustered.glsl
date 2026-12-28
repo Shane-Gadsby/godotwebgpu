@@ -3618,6 +3618,11 @@ void fragment_shader(in SceneData scene_data) {
 	diffuse_light *= 1.0 - metallic;
 	ambient_light *= 1.0 - metallic;
 
+#if defined(DIFFUSE_OREN_NAYAR) && !defined(MODE_UNSHADED)
+	// Sky and indirect light by the model's directional albedo rather than Lambert's (the albedo is in it already).
+	ambient_light *= eon_ambient_albedo(albedo.rgb, clamp(dot(normal, view), float(0.0), float(1.0)), roughness);
+#endif
+
 #if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(MODE_UNSHADED)
 	ambient_light *= diffuse_energy;
 // A light() function writes what it wants; without a specular highlight there is nothing to take from.

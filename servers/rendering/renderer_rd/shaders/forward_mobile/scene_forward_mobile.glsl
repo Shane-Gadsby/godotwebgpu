@@ -2452,6 +2452,11 @@ void main() {
 	diffuse_light *= half(1.0) - metallic;
 	ambient_light *= half(1.0) - metallic;
 
+#if defined(DIFFUSE_OREN_NAYAR) && !defined(MODE_UNSHADED)
+	// Sky and indirect light by the model's directional albedo rather than Lambert's (the albedo is in it already).
+	ambient_light *= eon_ambient_albedo(albedo.rgb, clamp(dot(normal, view), half(0.0), half(1.0)), roughness);
+#endif
+
 #if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(MODE_UNSHADED)
 	ambient_light *= diffuse_energy;
 // A light() function writes what it wants; without a specular highlight there is nothing to take from.

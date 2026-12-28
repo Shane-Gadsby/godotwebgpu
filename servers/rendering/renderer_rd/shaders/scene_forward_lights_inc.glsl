@@ -112,6 +112,50 @@ hvec3 f0_Clear_Coat_To_Surface(hvec3 f0) {
 	return clamp(f0 * (f0 * (half(0.941892) - half(0.263008) * f0) + half(0.346479)) - half(0.0285998), half(0.0), half(1.0));
 }
 
+#ifdef DIFFUSE_OREN_NAYAR
+// EON, the energy preserving Oren-Nayar model: J. Portsmouth, P. Kutz and S. Hill, "EON: A Practical Energy-Preserving
+// Rough Diffuse BRDF", Journal of Computer Graphics Techniques 14(1), 2025 (http://jcgt.org/published/0014/01/06/).
+// Written from the paper's equations; r is the material's roughness.
+
+// Directional albedo of the single scattering lobe at albedo 1 (equation 12), with G_F from the fit of equation 14.
+// 0.2877934 is 1/2 - 2/(3 pi) of A_F = 1 / (1 + (1/2 - 2/(3 pi)) r) (equation 11).
+half eon_single_albedo(half mu, half r) {
+	half m = half(1.0) - mu;
+	half g_over_pi = m * (half(0.0571085289) + m * (half(0.491881867) + m * (half(-0.332181442) + m * half(0.0714429953))));
+	return (half(1.0) + r * g_over_pi) / (half(1.0) + half(0.2877934) * r);
+}
+
+// Its average over the view angle (equation 15): 0.0724882 is 2/3 - 28/(15 pi).
+half eon_average_albedo(half r) {
+	return (half(1.0) + half(0.0724882) * r) / (half(1.0) + half(0.2877934) * r);
+}
+
+// Albedo of the multiple scattering lobe (equations 18 and 19), divided by the surface's albedo, which the shader
+// multiplies the diffuse light by at the end.
+hvec3 eon_multiple_albedo(hvec3 albedo, half average) {
+	hvec3 rho = clamp(albedo, hvec3(0.0), hvec3(1.0));
+	return rho * average / (hvec3(1.0) - rho * (half(1.0) - average));
+}
+
+// What a uniform sky is reflected by, divided by the albedo: the two lobes' directional albedos (equations 12 and 20).
+// For a white surface it is 1 at every angle.
+hvec3 eon_ambient_albedo(hvec3 albedo, half ndotv, half r) {
+	half single_albedo = eon_single_albedo(ndotv, r);
+	return hvec3(single_albedo) + eon_multiple_albedo(albedo, eon_average_albedo(r)) * (half(1.0) - single_albedo);
+}
+
+// BRDF (equations 10, 11 and 19) times N.L, divided by the albedo.
+hvec3 eon_brdf_NL(hvec3 albedo, half r, half ndotl, half ndotv, half ldotv) {
+	half s = ldotv - ndotl * ndotv;
+	half s_over_t = s > half(0.0) ? s / max(ndotl, ndotv) : s;
+	half single_lobe = (half(1.0) + r * s_over_t) / (half(1.0) + half(0.2877934) * r);
+	half average = eon_average_albedo(r);
+	half missed = max(half(0.0), half(1.0) - eon_single_albedo(ndotl, r)) * max(half(0.0), half(1.0) - eon_single_albedo(ndotv, r));
+	hvec3 multiple_lobe = eon_multiple_albedo(albedo, average) * (missed / max(half(1.0) - average, half(1e-4)));
+	return (hvec3(single_lobe) + multiple_lobe) * (ndotl * half(1.0 / M_PI));
+}
+#endif // DIFFUSE_OREN_NAYAR
+
 // Added to the GGX alpha of the next light_compute() call: an omni or spot light with a specular size (meters) seen from
 // a distance widens its highlight to about that angular size, roughness widening as in Karis 2013 (alpha + size / 2d).
 // GGX's own normalization lowers the peak as the lobe widens, so a near-mirror no longer shows a clipped point.
@@ -257,13 +301,19 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 #endif // LIGHT_CLEARCOAT_USED
 
 		if (metallic < half(1.0)) {
+#if defined(DIFFUSE_OREN_NAYAR)
+			hvec3 diffuse_brdf_NL; // BRDF times N.L for calculating diffuse radiance, per channel
+#else
 			half diffuse_brdf_NL; // BRDF times N.L for calculating diffuse radiance
+#endif
 
 #if defined(DIFFUSE_LAMBERT_WRAP)
 			// Energy conserving lambert wrap shader.
 			// https://web.archive.org/web/20210228210901/http://blog.stevemcauley.com/2011/12/03/energy-conserving-wrapped-diffuse/
 			half op_roughness = half(1.0) + roughness;
 			diffuse_brdf_NL = max(half(0.0), (NdotL + roughness) / (op_roughness * op_roughness)) * half(1.0 / M_PI);
+#elif defined(DIFFUSE_OREN_NAYAR)
+			diffuse_brdf_NL = eon_brdf_NL(albedo, roughness, cNdotL, cNdotV, dot(L, V));
 #elif defined(DIFFUSE_TOON)
 
 			diffuse_brdf_NL = smoothstep(-roughness, max(roughness, half(0.01)), NdotL) * half(1.0 / M_PI);
@@ -1400,7 +1450,12 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		half diffuse_brdf_NL = smoothstep(-roughness, max(roughness, half(0.01)), NdotL) * half(1.0 / M_PI);
 		diffuse_light += diffuse_brdf_NL * isotropic_light_color * color * area * light_attenuation * cc_attenuation;
 #else
+#ifdef DIFFUSE_OREN_NAYAR
+		// An area light's integral is Lambert's: scaled by what the model reflects of light from all around.
+		diffuse_light += half(ltc_diffuse) * hvec3(ltc_diffuse_tex_color) * color * light_attenuation_ltc * cc_attenuation * eon_ambient_albedo(albedo, max(dot(normal, eye_vec), half(1e-4)), roughness);
+#else
 		diffuse_light += half(ltc_diffuse) * hvec3(ltc_diffuse_tex_color) * color * light_attenuation_ltc * cc_attenuation;
+#endif // DIFFUSE_OREN_NAYAR
 #endif // DIFFUSE_TOON
 
 #if defined(LIGHT_BACKLIGHT_USED)

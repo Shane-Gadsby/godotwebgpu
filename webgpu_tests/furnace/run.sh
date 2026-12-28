@@ -5,7 +5,7 @@
 #
 # Forward+, Mobile and Compatibility, with rendering/shading/diffuse_energy_preservation on (every row 1.00 +/- 0.01)
 # and left out of project.godot (the uncoated dielectrics gain light, and metals and the black rows' specular are the
-# same as with it on). The Vulkan methods run on lavapipe and Compatibility on llvmpipe unless VK_ICD_FILENAMES says
+# same as with it on). The eon_ rows and the last check cover DIFFUSE_OREN_NAYAR (task 1110). The Vulkan methods run on lavapipe and Compatibility on llvmpipe unless VK_ICD_FILENAMES says
 # otherwise, so they need no GPU and no lock. web.sh runs the same project in a browser.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
