@@ -26,7 +26,16 @@
 // Changes for Godot: GLSL compute, one shader with five modes (depth prefilter, main pass, denoise, final denoise,
 // depth-aware upsample from half resolution), view-space normals from the normal_roughness buffer instead of normals
 // reconstructed from depth, orthographic projections, and the Environment's SSAO intensity/power/fade applied after
-// the visibility term the way ASSAO applies them. Visibility bent normals are not computed (nothing reads them).
+// the visibility term the way ASSAO applies them.
+//
+// Additions, both off by default (rendering/environment/ssao/bent_normals and .../visibility_bitmask):
+//
+// - BENT_NORMALS: the mean unoccluded direction, beside the visibility (Jimenez et al. 2016, "bent normals"; XeGTAO
+//   computes the same quantity). The two integrals used here are derived at slice_arc() below. The final texture is
+//   then RGBA8: visibility in r, the octahedral view space bent normal in gb, 1 in a.
+// - VISIBILITY_BITMASK: each slice keeps 32 occlusion bits, one per sector of the hemisphere around the projected
+//   normal, instead of two horizon angles, so light passes behind a thin occluder. From Therrien, Levesque and
+//   Gilet, "Screen Space Indirect Lighting with Visibility Bitmask", 2023 (arXiv:2301.11376).
 //
 // View space here is ASSAO's: x right, y up, +z away from the camera (positive linear depth), the same space
 // ssao.glsl's NDC_to_view_space() and load_normal() use. XeGTAO uses the same convention.
@@ -48,6 +57,33 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #define XE_GTAO_PI_HALF (1.5707963267948966192313216916398)
 #define XE_GTAO_DEPTH_MIP_LEVELS 5.0
 
+#ifdef BENT_NORMALS
+// The working textures hold x: visibility, y: packed edges, zw: the bent normal.
+#define AO_WORKING_FORMAT rgba8
+#define AO_FINAL_FORMAT rgba8
+
+// Octahedral unit vector encoding in [0, 1] (Cigolle et al., "A Survey of Efficient Representations for Independent
+// Unit Vectors", JCGT 2014).
+vec2 oct_encode(vec3 p_n) {
+	p_n /= abs(p_n.x) + abs(p_n.y) + abs(p_n.z);
+	if (p_n.z < 0.0) {
+		p_n.xy = (1.0 - abs(p_n.yx)) * vec2(p_n.x >= 0.0 ? 1.0 : -1.0, p_n.y >= 0.0 ? 1.0 : -1.0);
+	}
+	return p_n.xy * 0.5 + 0.5;
+}
+
+vec3 oct_decode(vec2 p_e) {
+	vec2 e = p_e * 2.0 - 1.0;
+	vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+	float t = max(-n.z, 0.0);
+	n.xy += vec2(n.x >= 0.0 ? -t : t, n.y >= 0.0 ? -t : t);
+	return normalize(n);
+}
+#else
+#define AO_WORKING_FORMAT rg8
+#define AO_FINAL_FORMAT r8
+#endif
+
 #if defined(MODE_PREFILTER) || defined(MODE_UPSAMPLE)
 // The hardware depth buffer, full resolution.
 layout(set = 0, binding = 0) uniform sampler2D source_depth;
@@ -67,7 +103,7 @@ layout(r16f, set = 1, binding = 4) uniform restrict writeonly image2D dest_view_
 layout(set = 0, binding = 0) uniform sampler2D src_view_z;
 layout(rgba8, set = 0, binding = 1) uniform restrict readonly image2D source_normal;
 // x: visibility, y: packed depth edges (left, right, top, bottom; 2 bits each) for the denoiser.
-layout(rg8, set = 1, binding = 0) uniform restrict writeonly image2D dest_ao;
+layout(AO_WORKING_FORMAT, set = 1, binding = 0) uniform restrict writeonly image2D dest_ao;
 #endif
 
 #if defined(MODE_DENOISE) || defined(MODE_UPSAMPLE)
@@ -81,9 +117,9 @@ layout(set = 0, binding = 2) uniform sampler2D src_view_z;
 #if (defined(MODE_DENOISE) && defined(FINAL_APPLY)) || defined(MODE_UPSAMPLE)
 // RB_SCOPE_SSAO/RB_FINAL. R8 must match the texture's real format (WebGPU validates it at bind time, see the
 // note at ssao_allocate_buffers()).
-layout(r8, set = 1, binding = 0) uniform restrict writeonly image2D dest_final;
+layout(AO_FINAL_FORMAT, set = 1, binding = 0) uniform restrict writeonly image2D dest_final;
 #elif defined(MODE_DENOISE)
-layout(rg8, set = 1, binding = 0) uniform restrict writeonly image2D dest_ao;
+layout(AO_WORKING_FORMAT, set = 1, binding = 0) uniform restrict writeonly image2D dest_ao;
 #endif
 
 #ifdef MODE_MAIN
@@ -114,7 +150,7 @@ layout(push_constant, std430) uniform Params {
 	int scale; // Full resolution pixels per working pixel (1 or 2).
 
 	float sky_view_z; // Just short of the far plane: anything at or past it (or not finite) is background.
-	float pad0;
+	float thickness; // VISIBILITY_BITMASK: how far behind the depth buffer an occluder reaches, in view units.
 	float pad1;
 	float pad2;
 }
@@ -160,6 +196,11 @@ float load_view_z_full(ivec2 p_pos) {
 vec2 load_ao(ivec2 p_pos, ivec2 p_size) {
 	return texelFetch(src_ao, clamp(p_pos, ivec2(0), p_size - 1), 0).xy;
 }
+#ifdef BENT_NORMALS
+vec3 load_bent_normal(ivec2 p_pos, ivec2 p_size) {
+	return oct_decode(texelFetch(src_ao, clamp(p_pos, ivec2(0), p_size - 1), 0).zw);
+}
+#endif
 #endif
 
 #ifdef MODE_PREFILTER
@@ -318,6 +359,46 @@ vec2 spatio_temporal_noise(uvec2 p_pix_coord, uint p_temporal_index) {
 	return fract(0.5 + float(index) * vec2(0.75487766624669276005, 0.5698402909980532659114));
 }
 
+#if defined(BENT_NORMALS) || defined(VISIBILITY_BITMASK)
+// The integrals over one side of a slice, from the view vector (angle 0) to the angle p_h (negative: the far side),
+// signed like p_h, so the integral over any arc [a, b] is slice_arc(b) - slice_arc(a). p_n is the angle of the
+// projected normal. A direction at angle h is w = cos(h) view + sin(h) across, weighted by cos(h - n) |sin(h)|.
+// x: the visibility (Jimenez et al. 2016, eq. 10). y, z: the integral of w times that weight, across and along the
+// view vector, which summed over the slices and normalized is the bent normal. y and z follow from the product to sum
+// identities: sin^2(h) cos(h - n) = cos(h - n) / 2 - (cos(3h - n) + cos(h + n)) / 4, and
+// cos(h) sin(h) cos(h - n) = (sin(3h - n) + sin(h + n)) / 4.
+vec3 slice_arc(float p_h, float p_n) {
+	float sin_n = sin(p_n);
+	float cos_n = cos(p_n);
+	float visibility = (cos_n + 2.0 * p_h * sin_n - cos(2.0 * p_h - p_n)) / 4.0;
+	float across = (6.0 * sin(p_h - p_n) - sin(3.0 * p_h - p_n) - 3.0 * sin(p_h + p_n) + 8.0 * sin_n) / 12.0;
+	float along = (4.0 * cos_n - cos(3.0 * p_h - p_n) - 3.0 * cos(p_h + p_n)) / 12.0;
+	return sign(p_h) * vec3(visibility, across, along);
+}
+#endif
+
+#ifdef VISIBILITY_BITMASK
+// Sets the sectors a sample covers. The 32 sectors split [n - pi/2, n + pi/2] evenly (Therrien et al. 2023). The
+// sample is taken to reach params.thickness further from the camera than the depth buffer says, so it covers the
+// angles between its front and that back point only, and the sectors beyond stay lit. A sector counts when the
+// occluder covers its centre (the paper rounds the width up instead, which darkens more). p_weight is XeGTAO's
+// distance falloff, applied to the thickness. p_side is -1 on the far side of the slice.
+uint sample_sectors(vec3 p_delta, vec3 p_view_vec, float p_side, float p_n, float p_weight) {
+	vec3 front = p_delta / max(length(p_delta), 1e-6);
+	vec3 back_delta = p_delta - p_view_vec * (params.thickness * p_weight);
+	vec3 back = back_delta / max(length(back_delta), 1e-6);
+	float front_angle = p_side * fast_acos(clamp(dot(front, p_view_vec), -1.0, 1.0));
+	float back_angle = p_side * fast_acos(clamp(dot(back, p_view_vec), -1.0, 1.0));
+	vec2 range = clamp((vec2(min(front_angle, back_angle), max(front_angle, back_angle)) - p_n + XE_GTAO_PI_HALF) / XE_GTAO_PI, 0.0, 1.0);
+	uint first = uint(range.x * 32.0 + 0.5);
+	uint last = uint(range.y * 32.0 + 0.5); // One past the last sector.
+	if (p_weight <= 0.0 || last <= first) {
+		return 0u;
+	}
+	return (0xFFFFFFFFu >> (32u - (last - first))) << first;
+}
+#endif
+
 void main() {
 	ivec2 pix_coord = ivec2(gl_GlobalInvocationID.xy);
 	if (any(greaterThanEqual(pix_coord, params.size))) {
@@ -347,10 +428,13 @@ void main() {
 	// negated comparison is true for NaN).
 	if (!(view_z < params.sky_view_z) || imageLoad(source_normal, full_coord).xyz == vec3(0.0)) {
 		// All edges: the denoiser keeps the background and the geometry from averaging into each other.
-		imageStore(dest_ao, pix_coord, vec4(1.0, pack_edges(vec4(0.0)), 0.0, 0.0));
+		imageStore(dest_ao, pix_coord, vec4(1.0, pack_edges(vec4(0.0)), 0.5, 0.5));
 		return;
 	}
 	vec3 view_space_normal = load_normal(full_coord);
+#ifdef BENT_NORMALS
+	vec3 bent_sum = vec3(0.0);
+#endif
 
 	float effect_radius = params.effect_radius;
 	float falloff_mul = params.falloff_mul;
@@ -394,6 +478,9 @@ void main() {
 			float low_horizon_cos1 = cos(n - XE_GTAO_PI_HALF);
 			float horizon_cos0 = low_horizon_cos0;
 			float horizon_cos1 = low_horizon_cos1;
+#ifdef VISIBILITY_BITMASK
+			uint occluded = 0u;
+#endif
 
 			for (int step_i = 0; step_i < params.steps_per_slice; step_i++) {
 				// R1 sequence (golden ratio) per step, offset by the per pixel noise.
@@ -434,6 +521,10 @@ void main() {
 				float weight0 = clamp(sample_dist0 * falloff_mul + falloff_add, 0.0, 1.0);
 				float weight1 = clamp(sample_dist1 * falloff_mul + falloff_add, 0.0, 1.0);
 
+#ifdef VISIBILITY_BITMASK
+				occluded |= sample_sectors(sample_delta0, view_vec, 1.0, n, weight0);
+				occluded |= sample_sectors(sample_delta1, view_vec, -1.0, n, weight1);
+#else
 				float shc0 = dot(sample_horizon_vec0, view_vec);
 				float shc1 = dot(sample_horizon_vec1, view_vec);
 				shc0 = mix(low_horizon_cos0, shc0, weight0);
@@ -441,11 +532,27 @@ void main() {
 
 				horizon_cos0 = max(horizon_cos0, shc0);
 				horizon_cos1 = max(horizon_cos1, shc1);
+#endif // !VISIBILITY_BITMASK
 			}
 
 			// XeGTAO: a small fudge towards 1 that reduces over-darkening on slopes.
 			projected_normal_vec_length = mix(projected_normal_vec_length, 1.0, 0.05);
 
+#ifdef VISIBILITY_BITMASK
+			// The same integrals as below, over each run of open sectors.
+			vec3 arc = vec3(0.0);
+			uint open_sectors = ~occluded;
+			while (open_sectors != 0u) {
+				int first = findLSB(open_sectors);
+				uint above = ~(open_sectors >> uint(first));
+				int last = above == 0u ? 32 : first + findLSB(above); // One past the run.
+				float from = n - XE_GTAO_PI_HALF + float(first) * (XE_GTAO_PI / 32.0);
+				float to = n - XE_GTAO_PI_HALF + float(last) * (XE_GTAO_PI / 32.0);
+				arc += slice_arc(to, n) - slice_arc(from, n);
+				open_sectors = last >= 32 ? 0u : open_sectors & (0xFFFFFFFFu << uint(last));
+			}
+			visibility += projected_normal_vec_length * arc.x;
+#else
 			float h0 = -fast_acos(horizon_cos1);
 			float h1 = fast_acos(horizon_cos0);
 
@@ -454,6 +561,14 @@ void main() {
 			float iarc1 = (cos_norm + 2.0 * h1 * sin(n) - cos(2.0 * h1 - n)) / 4.0;
 			float local_visibility = projected_normal_vec_length * (iarc0 + iarc1);
 			visibility += local_visibility;
+#ifdef BENT_NORMALS
+			vec3 arc = slice_arc(h1, n) - slice_arc(h0, n);
+#endif
+#endif // !VISIBILITY_BITMASK
+#ifdef BENT_NORMALS
+			vec3 across_vec = ortho_direction_vec / max(length(ortho_direction_vec), 1e-6);
+			bent_sum += (across_vec * arc.y + view_vec * arc.z) * projected_normal_vec_length;
+#endif
 		}
 		visibility /= float(params.slice_count);
 		visibility = pow(max(visibility, 0.0), params.final_value_power);
@@ -466,7 +581,15 @@ void main() {
 	float fade_out = clamp(view_z * params.fade_out_mul + params.fade_out_add, 0.0, 1.0);
 	obscurance *= fade_out;
 
+#ifdef BENT_NORMALS
+	// No slices run (the radius is a pixel or less), or nothing open: the surface normal. Intensity below the default
+	// and the distance fade bring the bent normal back to the surface normal as they do the occlusion.
+	vec3 bent_normal = dot(bent_sum, bent_sum) > 1e-8 ? normalize(bent_sum) : view_space_normal;
+	bent_normal = normalize(mix(view_space_normal, bent_normal, clamp(params.intensity, 0.0, 1.0) * fade_out) + view_space_normal * 1e-4);
+	imageStore(dest_ao, pix_coord, vec4(1.0 - obscurance, pack_edges(edges_lrtb), oct_encode(bent_normal)));
+#else
 	imageStore(dest_ao, pix_coord, vec4(1.0 - obscurance, pack_edges(edges_lrtb), 0.0, 0.0));
+#endif
 }
 
 #endif // MODE_MAIN
@@ -529,11 +652,32 @@ void main() {
 
 	float ao = sum / weight;
 
+#ifdef BENT_NORMALS
+	// The bent normals are averaged as vectors, with the visibility's weights.
+	vec3 bent = load_bent_normal(pix_coord, params.size) * params.blur_beta;
+	bent += load_bent_normal(pix_coord + ivec2(-1, 0), params.size) * edges_c_lrtb.x;
+	bent += load_bent_normal(pix_coord + ivec2(1, 0), params.size) * edges_c_lrtb.y;
+	bent += load_bent_normal(pix_coord + ivec2(0, -1), params.size) * edges_c_lrtb.z;
+	bent += load_bent_normal(pix_coord + ivec2(0, 1), params.size) * edges_c_lrtb.w;
+	bent += load_bent_normal(pix_coord + ivec2(-1, -1), params.size) * weight_tl;
+	bent += load_bent_normal(pix_coord + ivec2(1, -1), params.size) * weight_tr;
+	bent += load_bent_normal(pix_coord + ivec2(-1, 1), params.size) * weight_bl;
+	bent += load_bent_normal(pix_coord + ivec2(1, 1), params.size) * weight_br;
+	vec2 encoded = oct_encode(normalize(bent + vec3(0.0, 0.0, -1e-4)));
+#ifdef FINAL_APPLY
+	// To the scene shader's view space, +z towards the camera.
+	vec3 decoded = oct_decode(encoded);
+	imageStore(dest_final, pix_coord, vec4(ao, oct_encode(vec3(decoded.xy, -decoded.z)), 1.0));
+#else
+	imageStore(dest_ao, pix_coord, vec4(ao, center.y, encoded));
+#endif
+#else
 #ifdef FINAL_APPLY
 	imageStore(dest_final, pix_coord, vec4(ao));
 #else
 	imageStore(dest_ao, pix_coord, vec4(ao, center.y, 0.0, 0.0));
 #endif
+#endif // BENT_NORMALS
 }
 
 #endif // MODE_DENOISE
@@ -554,6 +698,9 @@ void main() {
 
 	float sum = 0.0;
 	float weight_sum = 0.0;
+#ifdef BENT_NORMALS
+	vec3 bent = vec3(0.0);
+#endif
 	for (int y = 0; y < 2; y++) {
 		for (int x = 0; x < 2; x++) {
 			ivec2 tap = clamp(base + ivec2(x, y), ivec2(0), params.src_size - 1);
@@ -564,10 +711,19 @@ void main() {
 			float w = bilinear * depth_weight + 1e-5;
 			sum += load_ao(tap, params.src_size).x * w;
 			weight_sum += w;
+#ifdef BENT_NORMALS
+			bent += load_bent_normal(tap, params.src_size) * w;
+#endif
 		}
 	}
 
+#ifdef BENT_NORMALS
+	bent = normalize(bent + vec3(0.0, 0.0, -1e-6));
+	// To the scene shader's view space, +z towards the camera.
+	imageStore(dest_final, pix_coord, vec4(sum / weight_sum, oct_encode(vec3(bent.xy, -bent.z)), 1.0));
+#else
 	imageStore(dest_final, pix_coord, vec4(sum / weight_sum));
+#endif
 }
 
 #endif // MODE_UPSAMPLE

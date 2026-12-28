@@ -229,6 +229,8 @@ layout(set = 0, binding = 2) uniform sampler shadow_sampler;
 #define SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR (1 << 3)
 #define SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS (1 << 4)
 #define SCREEN_SPACE_EFFECTS_FLAGS_USE_SSS (1 << 5)
+// The ambient occlusion texture also holds the GTAO bent normal, octahedral in gb (effects/gtao.glsl).
+#define SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS (1 << 6)
 
 layout(set = 0, binding = 3, std430) restrict readonly buffer OmniLights {
 	LightData data[];

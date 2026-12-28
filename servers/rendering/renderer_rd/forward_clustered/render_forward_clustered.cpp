@@ -1181,6 +1181,7 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 		uint32_t ss_flags = 0;
 		if (p_opaque_render_buffers) {
 			ss_flags |= environment_get_ssao_enabled(p_render_data->environment) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSAO : 0;
+			ss_flags |= _gtao_bent_normals_active(p_render_data->environment) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS : 0;
 			ss_flags |= environment_get_ssil_enabled(p_render_data->environment) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL : 0;
 			ss_flags |= environment_get_ssr_enabled(p_render_data->environment) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR : 0;
 			ss_flags |= scene_state.contact_shadows_used ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS : 0;
@@ -1953,6 +1954,11 @@ void RenderForwardClustered::_process_ssao(Ref<RenderSceneBuffersRD> p_render_bu
 
 /* GTAO */
 
+// Whether this frame's ambient occlusion texture also holds bent normals: GTAO draws it, and the setting asks.
+bool RenderForwardClustered::_gtao_bent_normals_active(RID p_environment) {
+	return ss_effects && p_environment.is_valid() && environment_get_ssao_enabled(p_environment) && !_raytracing_ao_active() && ss_effects->ssao_get_method() == RSE::ENV_SSAO_METHOD_GTAO && GLOBAL_GET_CACHED(bool, "rendering/environment/ssao/bent_normals");
+}
+
 void RenderForwardClustered::_process_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, float p_taa_frame_count) {
 	ERR_FAIL_NULL(ss_effects);
 	ERR_FAIL_COND(p_render_buffers.is_null());
@@ -1969,6 +1975,9 @@ void RenderForwardClustered::_process_gtao(Ref<RenderSceneBuffersRD> p_render_bu
 	settings.intensity = environment_get_ssao_intensity(p_environment);
 	settings.power = environment_get_ssao_power(p_environment);
 	settings.sharpness = environment_get_ssao_sharpness(p_environment);
+	settings.bent_normals = _gtao_bent_normals_active(p_environment);
+	settings.visibility_bitmask = GLOBAL_GET_CACHED(bool, "rendering/environment/ssao/visibility_bitmask");
+	settings.visibility_bitmask_thickness = GLOBAL_GET_CACHED(float, "rendering/environment/ssao/visibility_bitmask_thickness");
 	settings.full_screen_size = p_render_buffers->get_internal_size();
 
 	ss_effects->gtao_allocate_buffers(p_render_buffers, rb_data->ss_effects_data.gtao, settings);
@@ -2319,6 +2328,17 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		}
 	}
 
+	// The ambient occlusion texture's format follows the bent normals setting: free one of the other format, and run
+	// GTAO ahead of the GI pass, which reads the bent normals.
+	const bool use_bent_normals = p_use_ssao && rb_data.is_valid() && _gtao_bent_normals_active(p_render_data->environment);
+	if (p_use_ssao && rb.is_valid() && rb->has_texture(RB_SCOPE_SSAO, RB_FINAL) && (rb->get_texture_format(RB_SCOPE_SSAO, RB_FINAL).format == RD::DATA_FORMAT_R8G8B8A8_UNORM) != use_bent_normals) {
+		rb->clear_context(RB_SCOPE_SSAO);
+	}
+	if (use_bent_normals) {
+		RD::AsyncComputeScope async_scope;
+		_process_gtao(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->taa_frame_count);
+	}
+
 	// Render GI
 
 	bool render_shadows = p_render_data->directional_shadows.size() || p_render_data->shadows.size() || p_render_data->clipmap_shadows.size();
@@ -2354,7 +2374,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 	if (render_gi) {
 		RD::AsyncComputeScope async_scope;
-		gi.process_gi(rb, p_normal_roughness_slices, p_voxel_gi_buffer_slices, p_render_data->environment, p_render_data->scene_data->view_count, p_render_data->scene_data->view_projection, p_render_data->scene_data->view_eye_offset, p_render_data->scene_data->cam_transform, *p_render_data->voxel_gi_instances);
+		gi.process_gi(rb, p_normal_roughness_slices, p_voxel_gi_buffer_slices, p_render_data->environment, p_render_data->scene_data->view_count, p_render_data->scene_data->view_projection, p_render_data->scene_data->view_eye_offset, p_render_data->scene_data->cam_transform, *p_render_data->voxel_gi_instances, use_bent_normals);
 	}
 
 	if (render_shadows) {
@@ -2384,7 +2404,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			RD::AsyncComputeScope async_scope;
 			_raytracing_process_ao(p_render_data, p_normal_roughness_slices[0]);
 		}
-		if (use_gtao) {
+		if (use_gtao && !use_bent_normals) {
 			RD::AsyncComputeScope async_scope;
 			_process_gtao(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->taa_frame_count);
 		}
@@ -4098,7 +4118,8 @@ void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_re
 	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSAO && rb->has_texture(RB_SCOPE_SSAO, RB_FINAL)) {
 		RID final = rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0);
 		Size2i rtsize = texture_storage->render_target_get_size(render_target);
-		copy_effects->copy_to_fb_rect(final, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, true);
+		// Red only: with GTAO's bent normals the texture's other channels hold them.
+		copy_effects->copy_to_fb_rect(final, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, false, false, false, RID(), false, false, false, false, Rect2(), 1.0, true, true);
 	}
 
 	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSIL && (rb->has_texture(RB_SCOPE_SSIL, RB_FINAL) || (_raytracing_gi_active() && RendererRD::RaytracingEffects::has_final_texture(rb, RendererRD::RaytracingEffects::context_gi())))) {

@@ -17,6 +17,7 @@
 #define FLAG_ALPHA_TO_ONE (1 << 5)
 #define FLAG_LINEAR (1 << 6)
 #define FLAG_NORMAL (1 << 7)
+#define FLAG_RED_ONLY (1 << 9)
 #define FLAG_USE_SRC_SECTION (1 << 8)
 
 #ifdef USE_MULTIVIEW
@@ -71,6 +72,7 @@ void main() {
 #define FLAG_ALPHA_TO_ONE (1 << 5)
 #define FLAG_LINEAR (1 << 6)
 #define FLAG_NORMAL (1 << 7)
+#define FLAG_RED_ONLY (1 << 9)
 
 layout(push_constant, std430) uniform Params {
 	vec4 section;
@@ -172,6 +174,9 @@ void main() {
 
 	if (bool(params.flags & FLAG_FORCE_LUMINANCE)) {
 		color.rgb = vec3(max(max(color.r, color.g), color.b));
+	}
+	if (bool(params.flags & FLAG_RED_ONLY)) {
+		color.rgb = vec3(color.r);
 	}
 	if (bool(params.flags & FLAG_ALPHA_TO_ZERO)) {
 		color.rgb *= color.a;

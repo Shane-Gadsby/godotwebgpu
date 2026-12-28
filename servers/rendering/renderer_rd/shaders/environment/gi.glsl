@@ -124,6 +124,10 @@ scene_data;
 layout(r8ui, set = 0, binding = 19) uniform restrict readonly uimage2D vrs_buffer;
 #endif
 
+// GTAO's ambient occlusion texture, which holds the view space bent normal (octahedral) in gb when
+// params.use_bent_normals is set.
+layout(set = 0, binding = 20) uniform texture2D bent_normal_buffer;
+
 layout(push_constant, std430) uniform Params {
 	uint max_voxel_gi_instances;
 	bool high_quality_vct;
@@ -134,7 +138,7 @@ layout(push_constant, std430) uniform Params {
 
 	float z_near;
 	float z_far;
-	float pad2;
+	uint use_bent_normals;
 	float pad3;
 }
 params;
@@ -199,7 +203,9 @@ vec3 reconstruct_position(ivec2 screen_pos) {
 	}
 }
 
-void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_normal, vec3 cam_specular_normal, float roughness, out vec3 diffuse_light, out vec3 specular_light) {
+// cam_diffuse_normal is where the ambient light is read from: the surface normal, or the bent normal. The probes are
+// weighted and the point is biased by the surface normal either way.
+void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_normal, vec3 cam_diffuse_normal, vec3 cam_specular_normal, float roughness, out vec3 diffuse_light, out vec3 specular_light) {
 	cascade_pos += cam_normal * sdfgi.normal_bias;
 	// A step towards the camera too (cam_pos is relative to it): the normal only lifts a point off its own surface, so a
 	// floor pixel against a wall could land behind the wall by the depth buffer's precision and take the probes outside.
@@ -222,7 +228,7 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 	tex_pos.x += probe_base_pos.z * sdfgi.probe_axis_size;
 	tex_pos.xy = tex_pos.xy * (SDFGI_OCT_SIZE + 2) + ivec2(1);
 
-	vec3 diffuse_posf = (vec3(tex_pos) + vec3(octahedron_encode(cam_normal) * float(SDFGI_OCT_SIZE), 0.0)) * sdfgi.lightprobe_tex_pixel_size;
+	vec3 diffuse_posf = (vec3(tex_pos) + vec3(octahedron_encode(cam_diffuse_normal) * float(SDFGI_OCT_SIZE), 0.0)) * sdfgi.lightprobe_tex_pixel_size;
 
 	vec3 specular_posf = (vec3(tex_pos) + vec3(octahedron_encode(cam_specular_normal) * float(SDFGI_OCT_SIZE), 0.0)) * sdfgi.lightprobe_tex_pixel_size;
 
@@ -328,14 +334,16 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 	specular_light = specular_accum;
 }
 
-void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, out vec4 ambient_light, out vec4 reflection_light) {
+void sdfgi_process(vec3 vertex, vec3 normal, vec3 diffuse_normal, vec3 reflection, float roughness, out vec4 ambient_light, out vec4 reflection_light) {
 	//make vertex orientation the world one, but still align to camera
 	vertex.y *= sdfgi.y_mult;
 	normal.y *= sdfgi.y_mult;
+	diffuse_normal.y *= sdfgi.y_mult;
 	reflection.y *= sdfgi.y_mult;
 
 	//renormalize
 	normal = normalize(normal);
+	diffuse_normal = normalize(diffuse_normal);
 	reflection = normalize(reflection);
 
 	vec3 cam_pos = vertex;
@@ -372,7 +380,7 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
 
 		float blend;
 		vec3 diffuse, specular;
-		sdfvoxel_gi_process(cascade, cascade_pos, cam_pos, cam_normal, reflection, roughness, diffuse, specular);
+		sdfvoxel_gi_process(cascade, cascade_pos, cam_pos, cam_normal, diffuse_normal, reflection, roughness, diffuse, specular);
 
 		{
 			//process blend
@@ -402,7 +410,7 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
 			} else {
 				vec3 diffuse2, specular2;
 				cascade_pos = (cam_pos - sdfgi.cascades[cascade + 1].position) * sdfgi.cascades[cascade + 1].to_probe;
-				sdfvoxel_gi_process(cascade + 1, cascade_pos, cam_pos, cam_normal, reflection, roughness, diffuse2, specular2);
+				sdfvoxel_gi_process(cascade + 1, cascade_pos, cam_pos, cam_normal, diffuse_normal, reflection, roughness, diffuse2, specular2);
 				diffuse = mix(diffuse, diffuse2, blend);
 				specular = mix(specular, specular2, blend);
 			}
@@ -675,7 +683,16 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
 		vec3 reflection = normalize(reflect(-view, normal));
 
 #ifdef USE_SDFGI
-		sdfgi_process(vertex, normal, reflection, roughness, ambient_light, reflection_light);
+		vec3 diffuse_normal = normal;
+		if (params.use_bent_normals != 0u) {
+			// Octahedral decode, as effects/gtao.glsl encodes it.
+			vec2 e = texelFetch(sampler2D(bent_normal_buffer, linear_sampler), pos, 0).gb * 2.0 - 1.0;
+			vec3 bent = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+			float t = max(-bent.z, 0.0);
+			bent.xy += vec2(bent.x >= 0.0 ? -t : t, bent.y >= 0.0 ? -t : t);
+			diffuse_normal = normalize(mat3(scene_data.cam_transform) * normalize(bent));
+		}
+		sdfgi_process(vertex, normal, diffuse_normal, reflection, roughness, ambient_light, reflection_light);
 #endif
 
 #ifdef USE_VOXEL_GI_INSTANCES
