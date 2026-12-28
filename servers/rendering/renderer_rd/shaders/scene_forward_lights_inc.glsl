@@ -42,6 +42,19 @@ half D_GGX(half NoH, half roughness, hvec3 n, hvec3 h) {
 }
 
 #ifdef LIGHT_TRANSMITTANCE_USED
+// Where to read the shadow map for the light through a thin part (subsurface transmittance): the lookup moves inward
+// along the normal by the light's transmittance bias, so that it lands on the object at its outline, and the depth
+// compared is that of the receiver's own plane along the ray to that point (board task 1165; the shadow clipmap does
+// the same in shadow_clipmap_level_thickness()). Taking the moved point's depth instead shortens every thickness by
+// the bias, some 5 cm with a sun's cascades. p_ray is the direction the light travels through that point; all in one
+// space where the surface is at p_vertex with the unit normal p_normal.
+vec3 shadow_transmittance_point(vec3 p_vertex, vec3 p_normal, vec3 p_ray, float p_bias) {
+	float c = dot(p_normal, p_ray);
+	// Kept off zero where the surface is seen edge on by the light.
+	c = (c < 0.0 ? -1.0 : 1.0) * max(abs(c), 0.1);
+	return p_vertex - p_normal * p_bias + p_ray * (p_bias / c);
+}
+
 #ifdef SSS_MODE_SKIN
 hvec3 SSS_skin(half NdotL, half transmittance_depth, half transmittance_z, half transmittance_boost, hvec4 transmittance_color, hvec3 light_color) {
 	half scale = half(8.25) / transmittance_depth;
@@ -1034,7 +1047,10 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		// Omni lights use direction.xy to store to store the offset between the two paraboloid regions
 		vec2 flip_offset = omni_lights.data[idx].direction.xy;
 
-		vec3 local_vert = (omni_lights.data[idx].shadow_matrix * vec4(vertex - normal * omni_lights.data[idx].transmittance_bias, 1.0)).xyz;
+		// In the light's space, where it sits at the origin.
+		vec3 trans_vertex = (omni_lights.data[idx].shadow_matrix * vec4(vertex, 1.0)).xyz;
+		vec3 trans_normal = mat3(omni_lights.data[idx].shadow_matrix) * vec3(normal);
+		vec3 local_vert = shadow_transmittance_point(trans_vertex, trans_normal, normalize(trans_vertex - trans_normal * omni_lights.data[idx].transmittance_bias), omni_lights.data[idx].transmittance_bias);
 
 		float shadow_len = length(local_vert); //need to remember shadow len from here
 		vec3 shadow_sample = normalize(local_vert);
@@ -1303,19 +1319,21 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	transmittance_color.a *= spot_attenuation;
 #ifndef SHADOWS_DISABLED
 	if (spot_lights.data[idx].shadow_opacity > 0.001) {
-		vec4 splane = (spot_lights.data[idx].shadow_matrix * vec4(vertex - vec3(normal) * spot_lights.data[idx].transmittance_bias, 1.0));
+		vec3 trans_ray = normalize(vertex - vec3(normal) * spot_lights.data[idx].transmittance_bias - spot_lights.data[idx].position);
+		vec3 trans_vertex = shadow_transmittance_point(vertex, vec3(normal), trans_ray, spot_lights.data[idx].transmittance_bias);
+		vec4 splane = (spot_lights.data[idx].shadow_matrix * vec4(trans_vertex, 1.0));
 		splane /= splane.w;
 
 		vec3 shadow_uv = vec3(splane.xy * spot_lights.data[idx].atlas_rect.zw + spot_lights.data[idx].atlas_rect.xy, splane.z);
 		float shadow_z = textureLod_linear_depth(shadow_atlas, shadow_uv.xy);
 
-		shadow_z = shadow_z * 2.0 - 1.0;
+		// Reversed depth: 1 at the near plane the shadow was drawn with (RendererSceneCull), 0 at the range.
 		float z_far = 1.0 / spot_lights.data[idx].inv_radius;
-		float z_near = 0.01;
-		shadow_z = 2.0 * z_near * z_far / (z_far + z_near - shadow_z * (z_far - z_near));
+		float z_near = min(0.025, z_far);
+		shadow_z = z_near * z_far / (z_near + shadow_z * (z_far - z_near));
 
 		//distance to light plane
-		float z = dot(spot_dir, -light_rel_vec);
+		float z = dot(spot_dir, trans_vertex - spot_lights.data[idx].position);
 		transmittance_z = half(z - shadow_z);
 	}
 #endif // !SHADOWS_DISABLED
@@ -1675,7 +1693,9 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			vec4 uv_rect = area_lights.data[idx].atlas_rect;
 			uv_rect.xy += texel_size;
 			uv_rect.zw -= texel_size * 2.0;
-			vec3 local_vert = (area_lights.data[idx].shadow_matrix * vec4(vertex - vec3(normal) * area_lights.data[idx].transmittance_bias, 1.0)).xyz;
+			vec3 trans_vertex = (area_lights.data[idx].shadow_matrix * vec4(vertex, 1.0)).xyz;
+			vec3 trans_normal = mat3(area_lights.data[idx].shadow_matrix) * vec3(normal);
+			vec3 local_vert = shadow_transmittance_point(trans_vertex, trans_normal, normalize(trans_vertex - trans_normal * area_lights.data[idx].transmittance_bias), area_lights.data[idx].transmittance_bias);
 
 			float shadow_len = length(local_vert); //need to remember shadow len from here
 			vec3 shadow_sample = normalize(local_vert);

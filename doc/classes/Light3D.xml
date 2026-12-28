@@ -163,7 +163,8 @@
 			If [code]true[/code], reverses the backface culling of the mesh. This can be useful when you have a flat mesh that has a light behind it. If you need to cast a shadow on both sides of the mesh, set the mesh to use double-sided shadows with [constant GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED].
 		</member>
 		<member name="shadow_transmittance_bias" type="float" setter="set_param" getter="get_param" default="0.05">
-			Offsets the point at which the shadow map is read for the transmittance effect of materials (see [member BaseMaterial3D.subsurf_scatter_transmittance_enabled]). The point is moved from the surface toward the inside of the mesh by this amount. Increase this value if the effect shows self-shadowing artifacts. With the cascades of a [DirectionalLight3D] the offset also shortens or lengthens the thickness that is read, by a distance that grows with the cascade's depth range. With shadow clipmaps ([member Viewport.shadow_clipmap_quality]) only the lookup moves, and the thickness is not changed by it.
+			Offsets the point at which the shadow map is read for the transmittance effect of materials (see [member BaseMaterial3D.subsurf_scatter_transmittance_enabled]). The point is moved from the surface toward the inside of the mesh by this amount. Increase this value if the effect shows self-shadowing artifacts. Only the point that is read moves: the thickness that the effect sees is not changed by it. With the cascades of a [DirectionalLight3D] the distance also grows with the cascade's depth range.
+			[b]Note:[/b] Official Godot takes the offset off the thickness instead, by about 5 cm with a [DirectionalLight3D]'s cascades at the default value, so that thin parts let no light through. A material tuned to look right there may need a larger [member BaseMaterial3D.subsurf_scatter_transmittance_depth] here.
 		</member>
 	</members>
 	<constants>
