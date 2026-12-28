@@ -4552,6 +4552,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gpu_driven/quality", PROPERTY_HINT_ENUM, "Frustum,Occlusion,Maximum Culling"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gpu_driven/max_instances_per_draw", PROPERTY_HINT_RANGE, "1024,16777216,1,or_greater"), 262144);
 	GLOBAL_DEF("rendering/virtual_geometry/enabled", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/import_above_triangles", PROPERTY_HINT_RANGE, "0,1000000,1,or_greater"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 1.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/shadow_error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 2.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_clusters_per_instance", PROPERTY_HINT_RANGE, "64,65536,1,or_greater"), 65536);

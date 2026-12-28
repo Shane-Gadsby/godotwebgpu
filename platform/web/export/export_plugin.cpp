@@ -1446,6 +1446,7 @@ static const WebNativeOnlyMarker web_native_only_markers[] = {
 	{ "scaling_3d_mode = 7", WEB_NATIVE_ONLY_FSR3 },
 	{ "fsr3_frame_generation", WEB_NATIVE_ONLY_FSR3_FRAME_GENERATION },
 	{ "\"generate/virtual_geometry\": true", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
+	{ "\"generate/virtual_geometry\": 1", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
 	{ "generate_virtual_geometry", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
 	{ "set_virtual_geometry", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
 	{ "gpu_driven_enabled", WEB_NATIVE_ONLY_GPU_DRIVEN },

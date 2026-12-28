@@ -344,6 +344,9 @@ Dictionary CinematicPreset::get_project_settings(LightingTier p_lighting_tier) {
 	settings["rendering/camera/depth_of_field/depth_of_field_bokeh_quality"] = int(RSE::DOF_BLUR_QUALITY_HIGH);
 	settings["rendering/camera/depth_of_field/depth_of_field_use_jitter"] = true;
 	settings["rendering/gpu_driven/enabled"] = true;
+	// Dense meshes get virtual geometry when they are imported. Every tier has it: it is baked into the content, so a tier
+	// the game picks while it runs cannot change it.
+	settings["rendering/virtual_geometry/import_above_triangles"] = 100000;
 	// Ambient occlusion that does not turn bright surfaces grey.
 	settings["rendering/lights_and_shadows/multi_bounce_occlusion/enabled"] = true;
 	settings.merge(get_lighting_project_settings(p_lighting_tier));

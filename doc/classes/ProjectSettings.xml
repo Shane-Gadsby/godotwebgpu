@@ -4372,6 +4372,11 @@
 		<member name="rendering/virtual_geometry/enabled" type="bool" setter="" getter="" default="true">
 			The starting value of [member Viewport.virtual_geometry_enabled] for new viewports. Only meshes that were built with virtual geometry data are affected.
 		</member>
+		<member name="rendering/virtual_geometry/import_above_triangles" type="int" setter="" getter="" default="0">
+			The 3D scene importer builds virtual geometry for a mesh of at least this many triangles, unless the mesh's [code]generate/virtual_geometry[/code] import option says otherwise. [code]0[/code] turns virtual geometry on by size off. [CinematicPreset] sets [code]100000[/code].
+			It applies to files whose [member ResourceImporterScene.meshes/auto_virtual_geometry] option is on, which is every file first imported since that option exists. A file imported before it keeps the option off until it is ticked and reimported. Changing this setting reimports nothing by itself.
+			Only triangles whose material virtual geometry can draw are counted and built: not transparent or blended materials, materials that move vertices (billboard, grow, fixed size, point size) or custom shaders, and nothing in a [MeshLibrary] import. A mesh used by a [MultiMesh] or by particles cannot be known at import: it gets the data, is drawn as an ordinary mesh, and the data is wasted disk and memory.
+		</member>
 		<member name="rendering/virtual_geometry/error_threshold" type="float" setter="" getter="" default="1.0">
 			The starting value of [member Viewport.virtual_geometry_error_threshold] for new viewports, in pixels.
 		</member>
