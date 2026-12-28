@@ -4048,6 +4048,11 @@
 		<member name="rendering/raytracing/ambient_occlusion/quality" type="int" setter="" getter="" default="0">
 			Startup quality of ray traced ambient occlusion in the main viewport: 0 off, 1 low, 2 medium, 3 high, 4 ultra. Change it at run time with [method Viewport.set_raytracing_quality]. Does nothing where [method Viewport.is_raytracing_supported] is [code]false[/code].
 		</member>
+		<member name="rendering/raytracing/global_illumination/environment_rays" type="int" setter="" getter="" default="0">
+			How many of the surfaces off screen that a pixel's rays find get a further ray for the environment's light (the sky, and the light bounced onto them), in ray traced global illumination at the high quality level. Read every frame. It affects the high level only: low and medium trace one ray per pixel and ultra already does this for every one, and reflections always do.
+			0 (two per pixel) picks two of the pixel's four at random, in proportion to the light they can pass on.
+			1 (every hit) does it for all of them. Rooms come out slightly brighter and closer to a path traced picture (in a test scene, 0.87 and 0.75 of its brightness in the shade against 0.85 and 0.70) with a little less noise, and the pass costs more (about 1.63 ms against 1.41 ms at 1080p on an RTX 4080 SUPER).
+		</member>
 		<member name="rendering/raytracing/global_illumination/quality" type="int" setter="" getter="" default="0">
 			Startup quality of ray traced global illumination in the main viewport: 0 off, 1 low, 2 medium, 3 high, 4 ultra. Change it at run time with [method Viewport.set_raytracing_quality]. Does nothing where [method Viewport.is_raytracing_supported] is [code]false[/code].
 		</member>
@@ -4056,6 +4061,9 @@
 		</member>
 		<member name="rendering/raytracing/shadows/quality" type="int" setter="" getter="" default="0">
 			Startup quality of ray traced shadows in the main viewport: 0 off, 1 low, 2 medium, 3 high, 4 ultra. Change it at run time with [method Viewport.set_raytracing_quality]. Does nothing where [method Viewport.is_raytracing_supported] is [code]false[/code].
+		</member>
+		<member name="rendering/raytracing/world_radiance_cache" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], ray traced global illumination and reflections light the surfaces the camera cannot see from a world space radiance cache: a hash grid over the surfaces rays have hit, which adds one bounce of light with each update, so rooms lit mostly by light that has bounced more than once come out much closer to the truth. Experimental. It takes 32 MiB of video memory for each viewport that uses it, and lighting changes take a little while to show in surfaces off screen. Skinned and blend shaped surfaces and metals are lit without it. Does nothing where [method Viewport.is_raytracing_supported] is [code]false[/code].
 		</member>
 		<member name="rendering/reflections/reflection_atlas/reflection_count" type="int" setter="" getter="" default="64">
 			Number of cubemaps to store in the reflection atlas. The number of [ReflectionProbe]s in a scene will be limited by this amount. This is an upper limit: the atlas starts with room for one probe and doubles as probes take their places (in the Compatibility renderer each probe takes only its own memory), so video memory follows the number of probes in use. It does not shrink again when probes are removed.

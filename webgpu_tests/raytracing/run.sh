@@ -14,7 +14,8 @@
 #   particles  GPUParticles3D.raytracing_enabled: the floor under the cloud is darker with the particles in the ray
 #              traced scene than without (ray traced shadows replace the shadow map, which does have them).
 #   offscreen  A red slab above the top of the picture: the mirror floor reflects it red with off screen hit shading,
-#              and not with GODOT_RT_SKIP=offscreen (the colour before: the sky).
+#              and not with GODOT_RT_SKIP=offscreen (the colour before: the sky). The slab's underside is dark red, lit by the
+#              sunlit floor under it: the second hit of the underside's sky ray. GODOT_RT_SKIP=secondhit leaves it black.
 #   foliage    Alpha scissor leaf cards over a mirror floor: the reflection under them is green with alpha tested
 #              reflection rays and closer to a mirrored raster render (truth) than with GODOT_RT_SKIP=alpharays, where
 #              the rays pass through the cards to the grey wall behind.
@@ -153,11 +154,12 @@ fi
 run offscreen --case offscreen --mode shots
 on=$(metric offscreen on)
 off=$(metric offscreen off)
-echo "offscreen: redness of the floor's lower half: off screen shading off $off, on $on"
-if [ -n "$on" ] && awk -v a="$on" -v b="$off" 'BEGIN { exit !(a > b + 0.03) }'; then
+truth=$(metric offscreen truth)
+echo "offscreen: redness of the floor's lower half: off screen shading off $off, on $on, truth $truth"
+if [ -n "$on" ] && awk -v a="$on" -v b="$off" -v t="$truth" 'BEGIN { d1 = a - t; d2 = b - t; if (d1 < 0) d1 = -d1; if (d2 < 0) d2 = -d2; exit !(a > b + 0.03 && d1 < d2) }'; then
 	echo "PASS the floor reflects the off screen slab"
 else
-	echo "FAIL offscreen: redness $on not above $off + 0.03"
+	echo "FAIL offscreen: redness $on not above $off + 0.03 or not closer to truth $truth"
 	fail=1
 fi
 

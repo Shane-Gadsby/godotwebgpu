@@ -2502,6 +2502,12 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		} else if (p_use_ssr) {
 			_process_ssr(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->view_eye_offset, p_render_data->scene_data->cam_transform);
 		}
+
+		// After every pass that reads it, so what they asked for this frame is there for the next.
+		if (rt.world_cache.is_valid() && rt.active) {
+			RD::AsyncComputeScope async_scope;
+			_raytracing_update_world_cache(p_render_data);
+		}
 	}
 
 	RENDER_TIMESTAMP("Pre Opaque Render");

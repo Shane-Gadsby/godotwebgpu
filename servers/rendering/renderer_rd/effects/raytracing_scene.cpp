@@ -407,6 +407,7 @@ void RaytracingScene::_update_hit_table(ScenarioTLAS &p_scenario, const LocalVec
 			entry.flags |= HIT_FLAG_INDEXED | (blas->vertex_count <= 65536 ? uint32_t(HIT_FLAG_INDEX_16) : 0u);
 		}
 		entry.flags |= blas->compressed ? uint32_t(HIT_FLAG_COMPRESSED) : 0u;
+		entry.flags |= surface.key != 0 ? uint32_t(HIT_FLAG_DEFORMED) : 0u; // Only deformed surfaces name their own structure.
 
 		if (hit_detail && surface.hit_albedo_texture.is_valid() && surface.hit_attribute_buffer.is_valid()) {
 			const uint32_t layer = _texture_detail_layer(surface.hit_albedo_texture);
