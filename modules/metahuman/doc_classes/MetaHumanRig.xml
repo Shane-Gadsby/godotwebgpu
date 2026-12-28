@@ -7,15 +7,39 @@
 		Evaluates a MetaHuman's rigs with RigLogic, Epic's rig evaluator (from OpenRigLogic), and poses its [Skeleton3D] parent, after animation and before skinning.
 		The body rig adds the correctives (RBF, twist and swing helper joints) that the main joints' pose calls for: animate the skeleton's main joints as usual and the helpers follow. The face rig turns face controls into the face joints. Each rig writes only the joints that move at its current LOD, and skips its evaluation when its inputs did not change.
 		Face controls are properties under [code]expressions/[/code] (the raw [code]CTRL_expressions.*[/code] controls, which Unreal's face animation curves, ARKit and Live Link drive) and [code]face_board/[/code] (the face board controls), so animation tracks can key them. [member control_mode] decides which set drives the face.
+		On top of the face controls the rig can turn the eyes to a target ([member look_target]), blink ([method blink], [member auto_blink]) and add named expressions and mouth shapes ([method set_preset]). These never write the controls, so what the game or an animation set comes back unchanged. Each time the face is evaluated its values are built in this order:
+		1. The controls, as the game's code and then the [AnimationPlayer] left them (of two writers to one control, the last one wins). In face board mode, the expressions the face board gives.
+		2. The weighted presets are added. A preset never takes a control above [code]1[/code].
+		3. The gaze replaces the eye look controls by [member look_weight].
+		4. A blink closes the lids the rest of the way and undoes eye widening while it lasts.
+		With no target, no blink and no preset weighted, the face gets exactly its controls.
 		The MetaHuman importer ([code].dna[/code] files) creates this node with both rigs set up.
 	</description>
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="blink">
+			<return type="void" />
+			<description>
+				Closes and opens both eyes once, over [member blink_duration]. The lids close the rest of the way from wherever the controls, an animation or a preset hold them, and go back there. Does nothing while a blink is running.
+			</description>
+		</method>
+		<method name="clear_presets">
+			<return type="void" />
+			<description>
+				Sets every preset's weight back to [code]0[/code].
+			</description>
+		</method>
 		<method name="get_animated_map_weights" qualifiers="const">
 			<return type="PackedFloat32Array" />
 			<description>
 				Returns the face rig's wrinkle and blood flow weights from its last evaluation, in the order of [method MetaHumanDNA.get_animated_map_names]. The rig writes them to the instance uniforms of the face mesh whose skin the importer gave wrinkle maps. Empty before the face rig has run.
+			</description>
+		</method>
+		<method name="get_blink_amount" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how far the running blink has shut the lids, from [code]0[/code] to [code]1[/code].
 			</description>
 		</method>
 		<method name="get_control" qualifiers="const">
@@ -43,6 +67,32 @@
 				Returns the LOD the face rig was last evaluated at, or [code]-1[/code] before its first evaluation.
 			</description>
 		</method>
+		<method name="get_final_control" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="name" type="StringName" />
+			<description>
+				Returns the value the face rig was last evaluated with for the expression control [param name] ([code]CTRL_expressions.jawOpen[/code]): the control with the presets, the gaze and the blink on top. [method get_control] returns the control alone.
+			</description>
+		</method>
+		<method name="get_preset" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="name" type="StringName" />
+			<description>
+				Returns the weight of the preset [param name], [code]0[/code] when it is not applied.
+			</description>
+		</method>
+		<method name="get_preset_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the names of the presets of [member face_presets], or of the built-in set.
+			</description>
+		</method>
+		<method name="is_blinking" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while a blink is running.
+			</description>
+		</method>
 		<method name="reset_controls">
 			<return type="void" />
 			<description>
@@ -57,8 +107,36 @@
 				Sets the face control [param name] to [param value]. Expressions range from [code]0[/code] to [code]1[/code].
 			</description>
 		</method>
+		<method name="set_preset">
+			<return type="void" />
+			<param index="0" name="name" type="StringName" />
+			<param index="1" name="weight" type="float" />
+			<description>
+				Adds the preset [param name] to the face by [param weight], from [code]0[/code] (off) to [code]1[/code]. Any number of presets can be weighted at once. The weights are also the properties [code]preset_weights/&lt;name&gt;[/code], so an [AnimationPlayer] can key them.
+				[codeblock]
+				rig.set_preset("smile", 0.6)
+				rig.set_preset("viseme_aa", 1.0)
+				rig.set_preset("viseme_aa", 0.0)
+				[/codeblock]
+			</description>
+		</method>
 	</methods>
 	<members>
+		<member name="auto_blink" type="bool" setter="set_auto_blink" getter="is_auto_blink" default="false">
+			Blinks by itself, at random intervals between [member auto_blink_interval_min] and [member auto_blink_interval_max]. Not in the editor.
+		</member>
+		<member name="auto_blink_interval_max" type="float" setter="set_auto_blink_interval_max" getter="get_auto_blink_interval_max" default="6.0">
+			The longest time in seconds between two automatic blinks.
+		</member>
+		<member name="auto_blink_interval_min" type="float" setter="set_auto_blink_interval_min" getter="get_auto_blink_interval_min" default="2.0">
+			The shortest time in seconds between two automatic blinks.
+		</member>
+		<member name="blink_duration" type="float" setter="set_blink_duration" getter="get_blink_duration" default="0.15">
+			The length of a blink in seconds. The lids close in the first third, stay shut for a moment and take half of it to open. At least one frame shows them fully shut at any frame rate.
+		</member>
+		<member name="blink_seed" type="int" setter="set_blink_seed" getter="get_blink_seed" default="0">
+			The seed of the automatic blink intervals, for runs that repeat. [code]0[/code] picks a random one, so that characters do not blink together.
+		</member>
 		<member name="body_dna" type="MetaHumanDNA" setter="set_body_dna" getter="get_body_dna">
 			The body rig. Its raw controls are the rotations of driver joints such as [code]upperarm_l[/code], read from the skeleton.
 		</member>
@@ -80,8 +158,23 @@
 		<member name="face_lod_distances" type="PackedFloat32Array" setter="set_face_lod_distances" getter="get_face_lod_distances" default="PackedFloat32Array()">
 			With [member face_lod] at [code]-1[/code], the camera distance below which each LOD is used. The importer matches these to the head meshes' visibility ranges. See also [member lod_by_screen_size].
 		</member>
+		<member name="face_presets" type="MetaHumanFacePresets" setter="set_face_presets" getter="get_face_presets">
+			The presets [method set_preset] takes. Without one, the built-in set of [method MetaHumanFacePresets.create_default].
+		</member>
 		<member name="lod_by_screen_size" type="bool" setter="set_lod_by_screen_size" getter="is_lod_by_screen_size" default="true">
 			Scales the LOD distances by how large things appear: they are meant for a 75 degree vertical lens in a view 1080 pixels high, so a narrower lens or a higher resolution switches LODs further away. The rig rescales the visibility ranges of the meshes under its skeleton (face, body and hair) to match, using the camera of its own viewport. Rig and meshes also switch with 10% of hysteresis, so a character standing on a threshold does not flicker between two LODs.
+		</member>
+		<member name="look_position" type="Vector3" setter="set_look_position" getter="get_look_position" default="Vector3(0, 0, 0)">
+			The global position the eyes look at when [member look_position_enabled] is on and there is no [member look_target].
+		</member>
+		<member name="look_position_enabled" type="bool" setter="set_look_position_enabled" getter="is_look_position_enabled" default="false">
+			Makes the eyes look at [member look_position].
+		</member>
+		<member name="look_target" type="NodePath" setter="set_look_target" getter="get_look_target" default="NodePath(&quot;&quot;)">
+			A [Node3D] the eyes follow. Each eye turns to it from its own center, so the two converge on something near, and the upper lids follow up and down. Near the end of an eye's range the response bends over and stops there; between 100 and 140 degrees off the front of the face the eyes let the target go. The rig turns the eyes only: turn the head with animation.
+		</member>
+		<member name="look_weight" type="float" setter="set_look_weight" getter="get_look_weight" default="1.0">
+			How much of the eye look controls the gaze takes: [code]1[/code] replaces what the game or an animation set, [code]0.5[/code] goes half way, [code]0[/code] turns the gaze off.
 		</member>
 	</members>
 	<constants>
