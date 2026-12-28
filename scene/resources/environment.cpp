@@ -369,6 +369,98 @@ void Environment::_update_tonemap_custom() {
 	RS::get_singleton()->environment_set_tonemap_custom(environment, tonemap_custom_slope, tonemap_custom_toe, tonemap_custom_shoulder, tonemap_custom_black_clip, tonemap_custom_white_clip);
 }
 
+// Scene grading
+
+void Environment::set_scene_grading_enabled(bool p_enabled) {
+	scene_grading_enabled = p_enabled;
+	_update_scene_grading();
+}
+
+bool Environment::is_scene_grading_enabled() const {
+	return scene_grading_enabled;
+}
+
+void Environment::set_scene_grading_shadows_max(float p_shadows_max) {
+	scene_grading_shadows_max = p_shadows_max;
+	_update_scene_grading();
+}
+
+float Environment::get_scene_grading_shadows_max() const {
+	return scene_grading_shadows_max;
+}
+
+void Environment::set_scene_grading_highlights_min(float p_highlights_min) {
+	scene_grading_highlights_min = p_highlights_min;
+	_update_scene_grading();
+}
+
+float Environment::get_scene_grading_highlights_min() const {
+	return scene_grading_highlights_min;
+}
+
+void Environment::set_scene_grading_saturation(SceneGradingRange p_range, const Color &p_saturation) {
+	ERR_FAIL_INDEX(p_range, SCENE_GRADING_RANGE_MAX);
+	scene_grading[p_range].saturation = p_saturation;
+	_update_scene_grading();
+}
+
+Color Environment::get_scene_grading_saturation(SceneGradingRange p_range) const {
+	ERR_FAIL_INDEX_V(p_range, SCENE_GRADING_RANGE_MAX, Color());
+	return scene_grading[p_range].saturation;
+}
+
+void Environment::set_scene_grading_contrast(SceneGradingRange p_range, const Color &p_contrast) {
+	ERR_FAIL_INDEX(p_range, SCENE_GRADING_RANGE_MAX);
+	scene_grading[p_range].contrast = p_contrast;
+	_update_scene_grading();
+}
+
+Color Environment::get_scene_grading_contrast(SceneGradingRange p_range) const {
+	ERR_FAIL_INDEX_V(p_range, SCENE_GRADING_RANGE_MAX, Color());
+	return scene_grading[p_range].contrast;
+}
+
+void Environment::set_scene_grading_gamma(SceneGradingRange p_range, const Color &p_gamma) {
+	ERR_FAIL_INDEX(p_range, SCENE_GRADING_RANGE_MAX);
+	scene_grading[p_range].gamma = p_gamma;
+	_update_scene_grading();
+}
+
+Color Environment::get_scene_grading_gamma(SceneGradingRange p_range) const {
+	ERR_FAIL_INDEX_V(p_range, SCENE_GRADING_RANGE_MAX, Color());
+	return scene_grading[p_range].gamma;
+}
+
+void Environment::set_scene_grading_gain(SceneGradingRange p_range, const Color &p_gain) {
+	ERR_FAIL_INDEX(p_range, SCENE_GRADING_RANGE_MAX);
+	scene_grading[p_range].gain = p_gain;
+	_update_scene_grading();
+}
+
+Color Environment::get_scene_grading_gain(SceneGradingRange p_range) const {
+	ERR_FAIL_INDEX_V(p_range, SCENE_GRADING_RANGE_MAX, Color());
+	return scene_grading[p_range].gain;
+}
+
+void Environment::set_scene_grading_offset(SceneGradingRange p_range, const Vector3 &p_offset) {
+	ERR_FAIL_INDEX(p_range, SCENE_GRADING_RANGE_MAX);
+	scene_grading[p_range].offset = p_offset;
+	_update_scene_grading();
+}
+
+Vector3 Environment::get_scene_grading_offset(SceneGradingRange p_range) const {
+	ERR_FAIL_INDEX_V(p_range, SCENE_GRADING_RANGE_MAX, Vector3());
+	return scene_grading[p_range].offset;
+}
+
+void Environment::_update_scene_grading() {
+	RS::get_singleton()->environment_set_scene_grading(environment, scene_grading_enabled, scene_grading_shadows_max, scene_grading_highlights_min);
+	for (int i = 0; i < SCENE_GRADING_RANGE_MAX; i++) {
+		const SceneGrade &grade = scene_grading[i];
+		RS::get_singleton()->environment_set_scene_grading_range(environment, RSE::EnvironmentSceneGradingRange(i), grade.saturation, grade.contrast, grade.gamma, grade.gain, grade.offset);
+	}
+}
+
 // SSR
 
 void Environment::set_ssr_enabled(bool p_enabled) {
@@ -2490,6 +2582,53 @@ void Environment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "tonemap_custom_reference_glow"), "set_tonemap_custom_reference_glow", "is_tonemap_custom_reference_glow_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "tonemap_custom_red_modifier"), "set_tonemap_custom_red_modifier", "is_tonemap_custom_red_modifier_enabled");
 
+	// Scene grading
+
+	ClassDB::bind_method(D_METHOD("set_scene_grading_enabled", "enabled"), &Environment::set_scene_grading_enabled);
+	ClassDB::bind_method(D_METHOD("is_scene_grading_enabled"), &Environment::is_scene_grading_enabled);
+	ClassDB::bind_method(D_METHOD("set_scene_grading_shadows_max", "shadows_max"), &Environment::set_scene_grading_shadows_max);
+	ClassDB::bind_method(D_METHOD("get_scene_grading_shadows_max"), &Environment::get_scene_grading_shadows_max);
+	ClassDB::bind_method(D_METHOD("set_scene_grading_highlights_min", "highlights_min"), &Environment::set_scene_grading_highlights_min);
+	ClassDB::bind_method(D_METHOD("get_scene_grading_highlights_min"), &Environment::get_scene_grading_highlights_min);
+	ClassDB::bind_method(D_METHOD("set_scene_grading_saturation", "range", "saturation"), &Environment::set_scene_grading_saturation);
+	ClassDB::bind_method(D_METHOD("get_scene_grading_saturation", "range"), &Environment::get_scene_grading_saturation);
+	ClassDB::bind_method(D_METHOD("set_scene_grading_contrast", "range", "contrast"), &Environment::set_scene_grading_contrast);
+	ClassDB::bind_method(D_METHOD("get_scene_grading_contrast", "range"), &Environment::get_scene_grading_contrast);
+	ClassDB::bind_method(D_METHOD("set_scene_grading_gamma", "range", "gamma"), &Environment::set_scene_grading_gamma);
+	ClassDB::bind_method(D_METHOD("get_scene_grading_gamma", "range"), &Environment::get_scene_grading_gamma);
+	ClassDB::bind_method(D_METHOD("set_scene_grading_gain", "range", "gain"), &Environment::set_scene_grading_gain);
+	ClassDB::bind_method(D_METHOD("get_scene_grading_gain", "range"), &Environment::get_scene_grading_gain);
+	ClassDB::bind_method(D_METHOD("set_scene_grading_offset", "range", "offset"), &Environment::set_scene_grading_offset);
+	ClassDB::bind_method(D_METHOD("get_scene_grading_offset", "range"), &Environment::get_scene_grading_offset);
+
+	ADD_GROUP("Scene Grading", "scene_grading_");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "scene_grading_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_scene_grading_enabled", "is_scene_grading_enabled");
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_saturation", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_saturation", "get_scene_grading_saturation", SCENE_GRADING_RANGE_ALL);
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_contrast", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_contrast", "get_scene_grading_contrast", SCENE_GRADING_RANGE_ALL);
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_gamma", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_gamma", "get_scene_grading_gamma", SCENE_GRADING_RANGE_ALL);
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_gain", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_gain", "get_scene_grading_gain", SCENE_GRADING_RANGE_ALL);
+	ADD_PROPERTYI(PropertyInfo(Variant::VECTOR3, "scene_grading_offset", PROPERTY_HINT_RANGE, "-1,1,0.001,or_less,or_greater"), "set_scene_grading_offset", "get_scene_grading_offset", SCENE_GRADING_RANGE_ALL);
+	ADD_SUBGROUP("Shadows", "scene_grading_shadows_");
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_shadows_saturation", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_saturation", "get_scene_grading_saturation", SCENE_GRADING_RANGE_SHADOWS);
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_shadows_contrast", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_contrast", "get_scene_grading_contrast", SCENE_GRADING_RANGE_SHADOWS);
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_shadows_gamma", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_gamma", "get_scene_grading_gamma", SCENE_GRADING_RANGE_SHADOWS);
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_shadows_gain", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_gain", "get_scene_grading_gain", SCENE_GRADING_RANGE_SHADOWS);
+	ADD_PROPERTYI(PropertyInfo(Variant::VECTOR3, "scene_grading_shadows_offset", PROPERTY_HINT_RANGE, "-1,1,0.001,or_less,or_greater"), "set_scene_grading_offset", "get_scene_grading_offset", SCENE_GRADING_RANGE_SHADOWS);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scene_grading_shadows_max", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater"), "set_scene_grading_shadows_max", "get_scene_grading_shadows_max");
+	ADD_SUBGROUP("Midtones", "scene_grading_midtones_");
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_midtones_saturation", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_saturation", "get_scene_grading_saturation", SCENE_GRADING_RANGE_MIDTONES);
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_midtones_contrast", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_contrast", "get_scene_grading_contrast", SCENE_GRADING_RANGE_MIDTONES);
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_midtones_gamma", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_gamma", "get_scene_grading_gamma", SCENE_GRADING_RANGE_MIDTONES);
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_midtones_gain", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_gain", "get_scene_grading_gain", SCENE_GRADING_RANGE_MIDTONES);
+	ADD_PROPERTYI(PropertyInfo(Variant::VECTOR3, "scene_grading_midtones_offset", PROPERTY_HINT_RANGE, "-1,1,0.001,or_less,or_greater"), "set_scene_grading_offset", "get_scene_grading_offset", SCENE_GRADING_RANGE_MIDTONES);
+	ADD_SUBGROUP("Highlights", "scene_grading_highlights_");
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_highlights_saturation", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_saturation", "get_scene_grading_saturation", SCENE_GRADING_RANGE_HIGHLIGHTS);
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_highlights_contrast", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_contrast", "get_scene_grading_contrast", SCENE_GRADING_RANGE_HIGHLIGHTS);
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_highlights_gamma", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_gamma", "get_scene_grading_gamma", SCENE_GRADING_RANGE_HIGHLIGHTS);
+	ADD_PROPERTYI(PropertyInfo(Variant::COLOR, "scene_grading_highlights_gain", PROPERTY_HINT_COLOR_NO_ALPHA), "set_scene_grading_gain", "get_scene_grading_gain", SCENE_GRADING_RANGE_HIGHLIGHTS);
+	ADD_PROPERTYI(PropertyInfo(Variant::VECTOR3, "scene_grading_highlights_offset", PROPERTY_HINT_RANGE, "-1,1,0.001,or_less,or_greater"), "set_scene_grading_offset", "get_scene_grading_offset", SCENE_GRADING_RANGE_HIGHLIGHTS);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scene_grading_highlights_min", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater"), "set_scene_grading_highlights_min", "get_scene_grading_highlights_min");
+
 	// SSR
 
 	ClassDB::bind_method(D_METHOD("set_ssr_enabled", "enabled"), &Environment::set_ssr_enabled);
@@ -3123,6 +3262,12 @@ void Environment::_bind_methods() {
 	BIND_ENUM_CONSTANT(TONEMAP_WORKING_SPACE_REC709);
 	BIND_ENUM_CONSTANT(TONEMAP_WORKING_SPACE_ACESCG);
 
+	BIND_ENUM_CONSTANT(SCENE_GRADING_RANGE_ALL);
+	BIND_ENUM_CONSTANT(SCENE_GRADING_RANGE_SHADOWS);
+	BIND_ENUM_CONSTANT(SCENE_GRADING_RANGE_MIDTONES);
+	BIND_ENUM_CONSTANT(SCENE_GRADING_RANGE_HIGHLIGHTS);
+	BIND_ENUM_CONSTANT(SCENE_GRADING_RANGE_MAX);
+
 	BIND_ENUM_CONSTANT(GLOW_BLEND_MODE_ADDITIVE);
 	BIND_ENUM_CONSTANT(GLOW_BLEND_MODE_SCREEN);
 	BIND_ENUM_CONSTANT(GLOW_BLEND_MODE_SOFTLIGHT);
@@ -3158,6 +3303,7 @@ Environment::Environment() {
 	_update_tonemap();
 	_update_tonemap_custom();
 	_update_tonemap_custom_grade();
+	_update_scene_grading();
 	_update_ssr();
 	_update_ssao();
 	_update_ssil();

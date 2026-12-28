@@ -3699,7 +3699,8 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		bool canvas_tonemapping = environment_get_background(p_environment) == RSE::ENV_BG_CANVAS && environment_get_tone_mapper(p_environment) != RSE::ENV_TONE_MAPPER_LINEAR;
 		// Color grading is applied by the post pass, as the adjustments are.
 		bool use_color_grading = !is_reflection_probe && environment_get_color_grading_enabled(p_environment);
-		if (glow_enabled || use_bcs || canvas_tonemapping || use_color_grading) {
+		const bool use_scene_grading = !is_reflection_probe && environment_is_scene_grading_active(p_environment);
+		if (glow_enabled || use_bcs || canvas_tonemapping || use_color_grading || use_scene_grading) {
 			apply_environment_effects_in_post = true;
 		}
 	}
@@ -3870,6 +3871,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 			memcpy(tonemap_ubo.tonemap_custom, environment_effects.tonemap_custom, sizeof(tonemap_ubo.tonemap_custom));
 			memcpy(tonemap_ubo.tonemap_custom_grade, environment_effects.tonemap_custom_grade, sizeof(tonemap_ubo.tonemap_custom_grade));
 			memcpy(tonemap_ubo.tonemap_custom_sweeteners, environment_effects.tonemap_custom_sweeteners, sizeof(tonemap_ubo.tonemap_custom_sweeteners));
+			memcpy(tonemap_ubo.scene_grading, environment_effects.scene_grading, sizeof(tonemap_ubo.scene_grading));
 		}
 	}
 	if (RSG::camera_attributes->camera_attributes_uses_white_balance(render_data.camera_attributes)) {
@@ -4812,6 +4814,11 @@ void RasterizerSceneGLES3::_render_post_processing(const RenderDataGLES3 *p_rend
 	}
 	if (rb->is_scene_linear()) {
 		bcs_spec_constants |= PostShaderGLES3::SOURCE_LINEAR;
+	}
+
+	// The Environment's scene grade, before the tone curve (render_scene() forced this pass for it).
+	if (p_render_data->environment.is_valid() && get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED && environment_is_scene_grading_active(p_render_data->environment)) {
+		bcs_spec_constants |= PostShaderGLES3::USE_SCENE_GRADING;
 	}
 
 	// The Environment's color grading, before the color correction LUT (render_scene() forced this pass for it).

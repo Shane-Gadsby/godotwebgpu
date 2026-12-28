@@ -2077,6 +2077,29 @@
 				Sets the micro shadows of the environment: whether they are enabled and their [param opacity]. See [member Environment.micro_shadows_enabled].
 			</description>
 		</method>
+		<method name="environment_set_scene_grading">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="enable" type="bool" />
+			<param index="2" name="shadows_max" type="float" />
+			<param index="3" name="highlights_min" type="float" />
+			<description>
+				Sets whether the environment's scene grade is on and the luminances that split it into shadows, midtones and highlights. See [member Environment.scene_grading_enabled].
+			</description>
+		</method>
+		<method name="environment_set_scene_grading_range">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="range" type="int" enum="RenderingServer.EnvironmentSceneGradingRange" />
+			<param index="2" name="saturation" type="Color" />
+			<param index="3" name="contrast" type="Color" />
+			<param index="4" name="gamma" type="Color" />
+			<param index="5" name="gain" type="Color" />
+			<param index="6" name="offset" type="Vector3" />
+			<description>
+				Sets the scene grade of one [param range] of the environment: [param saturation], [param contrast], [param gamma], [param gain] and [param offset]. See [member Environment.scene_grading_enabled].
+			</description>
+		</method>
 		<method name="environment_set_sdfgi">
 			<return type="void" />
 			<param index="0" name="env" type="RID" />
@@ -7609,6 +7632,21 @@
 		</constant>
 		<constant name="ENV_TONEMAP_WORKING_SPACE_ACESCG" value="1" enum="EnvironmentTonemapWorkingSpace">
 			The custom tonemapping curve runs in ACEScg. See [constant Environment.TONEMAP_WORKING_SPACE_ACESCG].
+		</constant>
+		<constant name="ENV_SCENE_GRADING_RANGE_ALL" value="0" enum="EnvironmentSceneGradingRange">
+			The whole image. See [constant Environment.SCENE_GRADING_RANGE_ALL].
+		</constant>
+		<constant name="ENV_SCENE_GRADING_RANGE_SHADOWS" value="1" enum="EnvironmentSceneGradingRange">
+			The shadows. See [constant Environment.SCENE_GRADING_RANGE_SHADOWS].
+		</constant>
+		<constant name="ENV_SCENE_GRADING_RANGE_MIDTONES" value="2" enum="EnvironmentSceneGradingRange">
+			The midtones. See [constant Environment.SCENE_GRADING_RANGE_MIDTONES].
+		</constant>
+		<constant name="ENV_SCENE_GRADING_RANGE_HIGHLIGHTS" value="3" enum="EnvironmentSceneGradingRange">
+			The highlights. See [constant Environment.SCENE_GRADING_RANGE_HIGHLIGHTS].
+		</constant>
+		<constant name="ENV_SCENE_GRADING_RANGE_MAX" value="4" enum="EnvironmentSceneGradingRange">
+			Represents the size of the [enum EnvironmentSceneGradingRange] enum.
 		</constant>
 		<constant name="ENV_SSR_ROUGHNESS_QUALITY_DISABLED" value="0" enum="EnvironmentSSRRoughnessQuality">
 			Lowest quality of roughness filter for screen-space reflections. Rough materials will not have blurrier screen-space reflections compared to smooth (non-rough) materials. This is the fastest option.

@@ -168,6 +168,13 @@ webgpu_tests/gl_exposure/run.sh
 # tonemap shaders or the Custom tonemapper's parameters. Needs a Vulkan card; native, on a hidden display, ~2 min with the
 # editor built:
 webgpu_tests/tonemap_working_space/run.sh
+# Environment's scene grade, the colour grade in scene-linear light before the tone curve (board task 1109): every control,
+# whole image and per range, on a chart against a numpy model, on Forward+, Forward Mobile and Compatibility, once with HDR
+# output; neutral is bit for bit ungraded (and, with BEFORE=<an editor without it>, the same as that build); a control
+# without the grade must fail. web.sh is the chart in WebGPU and WebGL 2 exports. Run after a change to the tonemap
+# shaders, the Compatibility post pass or the scene grade. Native ~30 s with the editor built; web.sh needs the GPU lock:
+webgpu_tests/scene_grading/run.sh
+webgpu_tests/scene_grading/web.sh
 # Histogram auto exposure (CameraAttributes.METERING_MODE_HISTOGRAM, board task 1100): the settled exposure of three HDR
 # frames against the trimmed-mean rule within 0.1 stop, a lamp that darkens Average but not it, and the speeds in stops
 # per second (auto_exposure_speed_up/_down) on Forward+ and Compatibility; an Average control must fail. Run after a
