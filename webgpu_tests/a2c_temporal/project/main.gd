@@ -45,7 +45,7 @@ func _ready() -> void:
 	print("A2C_TEMPORAL OK" if failures == 0 else "A2C_TEMPORAL FAILED")
 	get_tree().quit(1 if failures > 0 else 0)
 
-# For web.sh, which screenshots the canvas: ?mode=<fsr2|fsr3>_<plain|a2c>. "_old" keeps the viewport transparent, where
+# For web.sh, which screenshots the canvas: ?mode=<none|fsr2|fsr3>_<plain|a2c>. "_old" keeps the viewport transparent, where
 # alpha to coverage is drawn as before: the run's own control.
 func web_scene() -> void:
 	var mode := str(JavaScriptBridge.eval("new URLSearchParams(location.search).get('mode') || 'fsr2_a2c'", true))
@@ -53,7 +53,8 @@ func web_scene() -> void:
 	vp.transparent_bg = mode.ends_with("_old")
 	leaf.alpha_antialiasing_mode = BaseMaterial3D.ALPHA_ANTIALIASING_OFF if mode.contains("plain") else BaseMaterial3D.ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE
 	vp.fsr3_quality = Viewport.FSR3_QUALITY_NATIVE_AA
-	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR3 if mode.begins_with("fsr3") else Viewport.SCALING_3D_MODE_FSR2
+	if not mode.begins_with("none"):
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR3 if mode.begins_with("fsr3") else Viewport.SCALING_3D_MODE_FSR2
 	for i in WARMUP * 2:
 		await RenderingServer.frame_post_draw
 	print("READY ", mode, " fsr3 ", RenderingServer.is_fsr3_supported())

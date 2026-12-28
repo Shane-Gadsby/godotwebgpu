@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Alpha to coverage cut-outs under FSR 2 and FSR 3 in a WebGPU export, real-GPU Chrome (board task 1166): no device
-# errors, and a still bush of them flickers as the same bush without alpha to coverage does. A transparent viewport,
+# errors (without an upscaler and MSAA too), and a still bush of them flickers as the same bush without alpha to coverage does. A transparent viewport,
 # drawn as before, is the control.
 #
 #   webgpu_tests/a2c_temporal/web.sh [<scratch_dir>]     the editor and the release nothreads dlink web template, a real GPU
@@ -46,7 +46,8 @@ PRESET
 [[ -f "$OUT/index.wasm" ]] || { echo "no export in $OUT (see $SCRATCH/export.log)"; echo "A2C_TEMPORAL_WEB FAILED"; exit 1; }
 
 failed=0
-for mode in fsr2_plain fsr2_a2c fsr2_a2c_old fsr3_plain fsr3_a2c fsr3_a2c_old; do
+# none_a2c: without MSAA WebGPU used to refuse the material's pipeline, so the run fails on the device errors.
+for mode in none_a2c fsr2_plain fsr2_a2c fsr2_a2c_old fsr3_plain fsr3_a2c fsr3_a2c_old; do
 	node "$HERE/web_check.mjs" --dir "$OUT" --mode $mode --out "$SCRATCH/shots" --shots 10 || failed=1
 done
 python3 - "$SCRATCH/shots" <<'PY' || failed=1
