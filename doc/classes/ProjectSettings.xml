@@ -3772,6 +3772,9 @@
 		<member name="rendering/gpu_driven/quality" type="int" setter="" getter="" default="1">
 			The starting value of [member Viewport.gpu_driven_quality] for new viewports.
 		</member>
+		<member name="rendering/hair/strand_face_hair" type="bool" setter="" getter="" default="true">
+			With [member rendering/hair/strand_pass] on, also draws a MetaHuman's brows, lashes, beard, moustache and peach fuzz with the strand pass, so that they sort against each other and against the scalp hair. Off, they stay ribbons. Characters need a reimport to get their face grooms' strands.
+		</member>
 		<member name="rendering/hair/strand_pass" type="bool" setter="" getter="" default="false">
 			Draws the scalp hair of MetaHumans imported with [code]metahuman/hair/strand_pass[/code] on strand by strand, inside the Forward+ renderer (see [MetaHumanStrandHair]). Off, or under another renderer, their ribbon hair is drawn. An export's shader baker includes the pass's shaders only when this is on.
 		</member>

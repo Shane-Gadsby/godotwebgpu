@@ -36,7 +36,10 @@
 			The density grid used for self shadowing.
 		</member>
 		<member name="guide_bindings" type="PackedInt32Array" setter="set_guide_bindings" getter="get_guide_bindings" default="PackedInt32Array()">
-			One integer a strand, when the groom is simulated: the two [MetaHumanHairSimulator] guides the strand follows (12 bits each) and the first one's share (8 bits).
+			One integer a strand, when the groom is simulated: the two [MetaHumanHairSimulator] guides the strand follows (12 bits each) and the first one's share (8 bits). For a skinned groom (see [member skin_bones]): the strand's cluster.
+		</member>
+		<member name="head_center" type="Vector3" setter="set_head_center" getter="get_head_center" default="Vector3(0, 0, 0)">
+			Where ambient light's outward direction is measured from, in the groom's space. Zero means the centre of the groom's own bounds. The importer sets the head's centre for face grooms.
 		</member>
 		<member name="hair_color" type="Color" setter="set_hair_color" getter="get_hair_color" default="Color(0.15, 0.13, 0.1, 1)">
 			The base color the variation is centered on.
@@ -61,6 +64,15 @@
 		</member>
 		<member name="scatter" type="float" setter="set_scatter" getter="get_scatter" default="0.35">
 			Strength of the ambient and multiply scattered light.
+		</member>
+		<member name="skin_bones" type="PackedInt32Array" setter="set_skin_bones" getter="get_skin_bones" default="PackedInt32Array()">
+			For a face groom: four bone indices a cluster of strands. With [member skin_weights] and [member skin_roots], makes the face's bones move each strand as they move its ribbon, and [member guide_bindings] holds each strand's cluster.
+		</member>
+		<member name="skin_roots" type="PackedVector3Array" setter="set_skin_roots" getter="get_skin_roots" default="PackedVector3Array()">
+			One point a skin cluster, in the groom's space.
+		</member>
+		<member name="skin_weights" type="PackedFloat32Array" setter="set_skin_weights" getter="get_skin_weights" default="PackedFloat32Array()">
+			Four weights a skin cluster, for [member skin_bones].
 		</member>
 		<member name="specular" type="float" setter="set_specular" getter="get_specular" default="0.5">
 			Reserved; matches the ribbon material.

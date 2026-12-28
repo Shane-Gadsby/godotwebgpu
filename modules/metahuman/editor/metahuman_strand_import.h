@@ -31,17 +31,27 @@
 #pragma once
 
 #include "core/math/triangle_mesh.h"
+#include "core/math/vector3.h"
 #include "core/string/ustring.h"
 
+class MetaHumanSkinSurface;
 class Skeleton3D;
 
 namespace MetaHumanStrandImport {
 
-// For the scalp groom at p_groom_path: builds its MetaHumanStrandData (every strand, with the density grid)
+// For a face groom (brows, lashes, beard, moustache, fuzz), which the face's bones move.
+struct FaceGroom {
+	const MetaHumanSkinSurface *surface = nullptr; // Head LOD 0, with its skin weights.
+	Vector3 head_center;
+	float visible_distance = 0.0;
+	float visible_margin = 0.0;
+};
+
+// For the groom at p_groom_path: builds its MetaHumanStrandData (every strand, with the density grid)
 // and adds a MetaHumanStrandHair node under p_skeleton that draws it, taking the colors and widths of the
 // groom's ribbon material and standing in for its ribbon and shell meshes (the children of p_skeleton named
 // after the groom). p_head is the head's LOD 0, its vertices p_head_scale times meters. p_simulator is the
 // groom's MetaHumanHairSimulator as the strand node will see it, or empty.
-void add(Skeleton3D *p_skeleton, const String &p_groom_path, const Ref<TriangleMesh> &p_head, float p_head_scale, const NodePath &p_simulator);
+void add(Skeleton3D *p_skeleton, const String &p_groom_path, const Ref<TriangleMesh> &p_head, float p_head_scale, const NodePath &p_simulator, const FaceGroom *p_face = nullptr);
 
 } // namespace MetaHumanStrandImport

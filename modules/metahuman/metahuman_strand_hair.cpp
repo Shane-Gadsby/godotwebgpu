@@ -69,7 +69,7 @@ enum StrandSwitch {
 
 // The cameras that draw p_hair's world, and the largest share of one's viewport height its head takes. False
 // when there is none, or one of them cannot have the pass (the ribbons are shared, so all must).
-bool _find_views(const MetaHumanStrandHair *p_hair, LocalVector<Viewport *> &r_viewports, float &r_screen_size) {
+bool _find_views(const MetaHumanStrandHair *p_hair, LocalVector<Viewport *> &r_viewports, float &r_screen_size, float &r_distance) {
 	const Ref<World3D> world = p_hair->get_world_3d();
 	if (world.is_null()) {
 		return false;
@@ -80,6 +80,7 @@ bool _find_views(const MetaHumanStrandHair *p_hair, LocalVector<Viewport *> &r_v
 	const float height = HEAD_HEIGHT * transform.basis.get_scale().abs().y;
 	const uint32_t layers = p_hair->get_layer_mask();
 	r_screen_size = 0.0f;
+	r_distance = 1e20f;
 	for (const Camera3D *camera : world->get_cameras()) {
 		if (!camera->is_current() || !(camera->get_cull_mask() & layers)) {
 			continue;
@@ -94,6 +95,7 @@ bool _find_views(const MetaHumanStrandHair *p_hair, LocalVector<Viewport *> &r_v
 		}
 		r_viewports.push_back(viewport);
 		const float distance = MAX(camera->get_global_transform().origin.distance_to(head), 0.05f);
+		r_distance = MIN(r_distance, distance);
 		r_screen_size = MAX(r_screen_size, 0.5f * height * Math::abs(float(camera->get_camera_projection().columns[1][1])) / distance);
 	}
 	return !r_viewports.is_empty();
@@ -113,30 +115,34 @@ class StrandHairManager : public Object {
 	void _update() {
 		RenderingServer *rs = RenderingServer::get_singleton();
 		const bool enabled = GLOBAL_GET_CACHED(bool, "rendering/hair/strand_pass");
+		const bool face_enabled = GLOBAL_GET_CACHED(bool, "rendering/hair/strand_face_hair");
 		// The heads of every viewport that may draw strands, and those it draws now.
 		HashMap<ObjectID, LocalVector<MetaHumanStrandEffect::Instance>> by_viewport;
 		for (MetaHumanStrandHair *hair : hairs) {
 			LocalVector<Viewport *> views;
 			float screen_size = 0.0f;
-			if (!enabled || !hair->is_visible_in_tree() || hair->get_strand_data().is_null() || !hair->get_strand_data()->is_valid() ||
-					!_find_views(hair, views, screen_size)) {
+			float distance = 0.0f;
+			if (!enabled || (hair->is_face_hair() && !face_enabled) || !hair->is_visible_in_tree() || hair->get_strand_data().is_null() || !hair->get_strand_data()->is_valid() ||
+					!_find_views(hair, views, screen_size, distance)) {
 				hair->set_strand_pass_active(false);
 				continue;
 			}
 			hair->update_switch(screen_size, hair->get_process_delta_time());
 
 			MetaHumanStrandEffect::Instance instance;
-			if (hair->is_strand_pass_active()) {
+			const float range = hair->get_range_coverage(distance);
+			const bool drawn = hair->is_strand_pass_active() && range > 0.0f;
+			if (drawn) {
 				instance.data = hair->get_strand_data();
 				instance.transform = hair->get_strand_transform();
 				instance.previous_transform = hair->get_previous_strand_transform(instance.transform);
 				instance.guide_offsets = hair->get_guide_offsets(instance.guide_points, instance.previous_guide_offsets);
-				instance.fade = hair->get_strand_coverage();
+				instance.fade = hair->get_strand_coverage() * range;
 			}
 			for (const Viewport *view : views) {
 				// Kept while the head is drawn with ribbons too, so that switching back costs no set-up.
 				LocalVector<MetaHumanStrandEffect::Instance> &instances = by_viewport[view->get_instance_id()];
-				if (hair->is_strand_pass_active()) {
+				if (drawn) {
 					instances.push_back(instance);
 				}
 			}
@@ -227,6 +233,16 @@ void MetaHumanStrandHair::set_fallback_meshes(const TypedArray<NodePath> &p_mesh
 	_set_ribbons(share);
 }
 
+float MetaHumanStrandHair::get_range_coverage(float p_distance) const {
+	if (visible_distance <= 0.0f) {
+		return 1.0f;
+	}
+	if (visible_margin <= 0.0f) {
+		return p_distance < visible_distance ? 1.0f : 0.0f;
+	}
+	return CLAMP((visible_distance + visible_margin - p_distance) / (2.0f * visible_margin), 0.0f, 1.0f);
+}
+
 void MetaHumanStrandHair::_update_head() {
 	const Skeleton3D *skeleton = ObjectDB::get_instance<Skeleton3D>(skeleton_id);
 	if (!skeleton) {
@@ -234,6 +250,29 @@ void MetaHumanStrandHair::_update_head() {
 	}
 	const int bone = skeleton->find_bone(head_bone);
 	head_offset = bone < 0 ? Transform3D() : skeleton->get_bone_global_pose(bone) * skeleton->get_bone_global_rest(bone).affine_inverse();
+	if (strand_data.is_null() || !strand_data->is_skinned()) {
+		skin_offsets.clear();
+		return;
+	}
+	// The groom follows the head bone as a whole, so a cluster's bones count only for how they differ from it.
+	const Transform3D from_head = head_offset.affine_inverse();
+	if (skin_bone_ids.is_empty()) {
+		HashSet<int> used;
+		for (int id : strand_data->get_skin_bones()) {
+			if (id >= 0 && id < skeleton->get_bone_count() && !used.has(id)) {
+				used.insert(id);
+				skin_bone_ids.push_back(id);
+			}
+		}
+	}
+	LocalVector<Transform3D> poses;
+	poses.resize(skeleton->get_bone_count());
+	for (int id : skin_bone_ids) {
+		if (id < skeleton->get_bone_count()) {
+			poses[id] = from_head * skeleton->get_bone_global_pose(id) * skeleton->get_bone_global_rest(id).affine_inverse();
+		}
+	}
+	skin_offsets = strand_data->get_skin_offsets(poses);
 }
 
 void MetaHumanStrandHair::_connect_skeleton() {
@@ -268,8 +307,12 @@ Transform3D MetaHumanStrandHair::get_previous_strand_transform(const Transform3D
 PackedVector3Array MetaHumanStrandHair::get_guide_offsets(int &r_points, PackedVector3Array &r_previous) {
 	PackedVector3Array offsets;
 	r_points = 0;
+	if (!skin_offsets.is_empty()) {
+		offsets = skin_offsets;
+		r_points = 1;
+	}
 	const MetaHumanHairSimulator *simulator = simulator_path.is_empty() ? nullptr : Object::cast_to<MetaHumanHairSimulator>(get_node_or_null(simulator_path));
-	if (simulator && simulator->get_simulation().is_valid()) {
+	if (r_points == 0 && simulator && simulator->get_simulation().is_valid()) {
 		offsets = simulator->get_guide_offsets();
 		if (!offsets.is_empty()) {
 			r_points = simulator->get_simulation()->get_point_count();
@@ -391,6 +434,12 @@ void MetaHumanStrandHair::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_skeleton_path"), &MetaHumanStrandHair::get_skeleton_path);
 	ClassDB::bind_method(D_METHOD("set_head_bone", "bone"), &MetaHumanStrandHair::set_head_bone);
 	ClassDB::bind_method(D_METHOD("get_head_bone"), &MetaHumanStrandHair::get_head_bone);
+	ClassDB::bind_method(D_METHOD("set_face_hair", "face_hair"), &MetaHumanStrandHair::set_face_hair);
+	ClassDB::bind_method(D_METHOD("is_face_hair"), &MetaHumanStrandHair::is_face_hair);
+	ClassDB::bind_method(D_METHOD("set_visible_distance", "distance"), &MetaHumanStrandHair::set_visible_distance);
+	ClassDB::bind_method(D_METHOD("get_visible_distance"), &MetaHumanStrandHair::get_visible_distance);
+	ClassDB::bind_method(D_METHOD("set_visible_margin", "margin"), &MetaHumanStrandHair::set_visible_margin);
+	ClassDB::bind_method(D_METHOD("get_visible_margin"), &MetaHumanStrandHair::get_visible_margin);
 	ClassDB::bind_method(D_METHOD("set_fallback_meshes", "meshes"), &MetaHumanStrandHair::set_fallback_meshes);
 	ClassDB::bind_method(D_METHOD("get_fallback_meshes"), &MetaHumanStrandHair::get_fallback_meshes);
 	ClassDB::bind_method(D_METHOD("get_strand_transform"), &MetaHumanStrandHair::get_strand_transform);
@@ -403,5 +452,8 @@ void MetaHumanStrandHair::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "skeleton_path", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Skeleton3D"), "set_skeleton_path", "get_skeleton_path");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "head_bone"), "set_head_bone", "get_head_bone");
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "simulator_path", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "MetaHumanHairSimulator"), "set_simulator_path", "get_simulator_path");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "face_hair"), "set_face_hair", "is_face_hair");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "visible_distance", PROPERTY_HINT_RANGE, "0,100,0.01,or_greater,suffix:m"), "set_visible_distance", "get_visible_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "visible_margin", PROPERTY_HINT_RANGE, "0,10,0.01,or_greater,suffix:m"), "set_visible_margin", "get_visible_margin");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "fallback_meshes", PROPERTY_HINT_ARRAY_TYPE, "NodePath"), "set_fallback_meshes", "get_fallback_meshes");
 }

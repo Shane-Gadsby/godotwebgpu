@@ -556,15 +556,15 @@ void main() {
 		vec3 moved_b = vec3(0.0);
 		vec3 before_a = vec3(0.0);
 		vec3 before_b = vec3(0.0);
-		if (inst.guides.z > 1u) {
+		if (inst.guides.z > 0u) {
 			float t_a = float(strand_attribute(inst, j) & 0xfffu) / 4095.0;
 			float t_b = float(strand_attribute(inst, j + 1u) & 0xfffu) / 4095.0;
 			uint word_a = strand_attribute(inst, j + inst.guides.w);
 			uint word_b = strand_attribute(inst, j + 1u + inst.guides.w);
-			moved_a = guide_offset(inst.guides, word_a, t_a, inst.guides.x);
-			moved_b = guide_offset(inst.guides, word_b, t_b, inst.guides.x);
-			before_a = guide_offset(inst.guides, word_a, t_a, inst.guides.y);
-			before_b = guide_offset(inst.guides, word_b, t_b, inst.guides.y);
+			moved_a = guide_offset(inst.guides, word_a, t_a, inst.guides.x, a);
+			moved_b = guide_offset(inst.guides, word_b, t_b, inst.guides.x, b);
+			before_a = guide_offset(inst.guides, word_a, t_a, inst.guides.y, a);
+			before_b = guide_offset(inst.guides, word_b, t_b, inst.guides.y, b);
 			a += moved_a;
 			b += moved_b;
 		}

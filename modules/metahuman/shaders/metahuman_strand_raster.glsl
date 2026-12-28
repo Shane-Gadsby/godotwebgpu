@@ -114,9 +114,9 @@ void main() {
 	uint a1 = strand_attribute(inst, j + 1u);
 	vec4 p0 = strand_point(j);
 	vec4 p1 = strand_point(j + 1u);
-	if (inst.guides.z > 1u) {
-		p0.xyz += guide_offset(inst.guides, strand_attribute(inst, j + inst.guides.w), float(a0 & 0xfffu) / 4095.0, inst.guides.x);
-		p1.xyz += guide_offset(inst.guides, strand_attribute(inst, j + 1u + inst.guides.w), float(a1 & 0xfffu) / 4095.0, inst.guides.x);
+	if (inst.guides.z > 0u) {
+		p0.xyz += guide_offset(inst.guides, strand_attribute(inst, j + inst.guides.w), float(a0 & 0xfffu) / 4095.0, inst.guides.x, p0.xyz);
+		p1.xyz += guide_offset(inst.guides, strand_attribute(inst, j + 1u + inst.guides.w), float(a1 & 0xfffu) / 4095.0, inst.guides.x, p1.xyz);
 	}
 	vec4 c0 = inst.clip_from_object * vec4(p0.xyz, 1.0);
 	vec4 c1 = inst.clip_from_object * vec4(p1.xyz, 1.0);

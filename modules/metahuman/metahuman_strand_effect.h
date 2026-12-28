@@ -49,7 +49,7 @@ class MetaHumanStrandEffect : public RefCounted {
 	GDCLASS(MetaHumanStrandEffect, RefCounted);
 
 public:
-	static constexpr int MAX_INSTANCES = 64;
+	static constexpr int MAX_INSTANCES = 128;
 
 	struct Instance {
 		Ref<MetaHumanStrandData> data;

@@ -49,6 +49,8 @@ namespace {
 
 constexpr int SLICES = 4;
 constexpr uint32_t MAX_SEGMENT_IDS = 1 << 24;
+// Skinned clusters in one row of the guide texture, as metahuman_strand_inc.glsl has it.
+constexpr int SKIN_CLUSTERS_A_ROW = 128;
 constexpr int RASTER_ROW_GROUPS = 1024;
 // Depth behind a pixel's nearest hair where the first three slices end, meters.
 const float SLICE_ENDS[3] = { 0.002f, 0.008f, 0.025f };
@@ -361,15 +363,21 @@ struct MetaHumanStrandGPU {
 		for (const MetaHumanStrandEffect::Instance &instance : p_instances) {
 			const int per_guide = instance.guide_points;
 			const Groom *groom = find(instance.data);
-			int guides = per_guide > 1 && groom && instance.data->get_guide_bindings().size() == instance.data->get_strand_count() ? instance.guide_offsets.size() / per_guide : 0;
-			if (guides > 0 && instance.previous_guide_offsets.size() != instance.guide_offsets.size()) {
-				guides = 0;
+			const bool bound = groom && instance.data->get_guide_bindings().size() == instance.data->get_strand_count() && instance.previous_guide_offsets.size() == instance.guide_offsets.size();
+			// One point a guide: a skinned groom, four vectors a cluster and SKIN_CLUSTERS_A_ROW clusters a row.
+			const bool skinned = per_guide == 1 && instance.data->is_skinned() && instance.guide_offsets.size() == instance.data->get_skin_cluster_count() * 4;
+			int count = 0;
+			if (bound && skinned) {
+				count = Math::division_round_up(instance.data->get_skin_cluster_count(), SKIN_CLUSTERS_A_ROW);
+				width = MAX(width, SKIN_CLUSTERS_A_ROW * 4);
+			} else if (bound && per_guide > 1) {
+				count = instance.guide_offsets.size() / per_guide;
+				if (count > 0) {
+					width = MAX(width, (per_guide + 31) / 32 * 32);
+				}
 			}
-			r_rows.push_back(Vector3i(rows, rows + guides, guides > 0 ? per_guide : 0));
-			rows += guides * 2;
-			if (guides > 0) {
-				width = MAX(width, (per_guide + 31) / 32 * 32);
-			}
+			r_rows.push_back(Vector3i(rows, rows + count, count > 0 ? per_guide : 0));
+			rows += count * 2;
 		}
 		rows = MAX(rows, 1);
 		PackedByteArray texels;
@@ -384,11 +392,16 @@ struct MetaHumanStrandGPU {
 			for (int past = 0; past < 2; past++) {
 				const PackedVector3Array &offsets = past == 0 ? instance.guide_offsets : instance.previous_guide_offsets;
 				const int first_row = past == 0 ? r_rows[n].x : r_rows[n].y;
+				const int a_row = per_guide == 1 ? SKIN_CLUSTERS_A_ROW * 4 : per_guide;
 				for (int i = 0; i < offsets.size() / per_guide * per_guide; i++) {
-					uint16_t *texel = write + (size_t(first_row + i / per_guide) * width + i % per_guide) * 4;
+					uint16_t *texel = write + (size_t(first_row + i / a_row) * width + i % a_row) * 4;
 					texel[0] = Math::make_half_float(offsets[i].x);
 					texel[1] = Math::make_half_float(offsets[i].y);
 					texel[2] = Math::make_half_float(offsets[i].z);
+					// A skinned cluster's root, x, y and z in the alphas of its three columns.
+					if (per_guide == 1 && i % 4 != 0) {
+						texel[3] = Math::make_half_float(instance.data->get_skin_root(i / 4)[i % 4 - 1]);
+					}
 				}
 			}
 		}
@@ -651,7 +664,7 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 		_store4(out.atlas_scale, groom->atlas_scale.x, groom->atlas_scale.y, groom->atlas_scale.z, data->get_scatter());
 		_store4(out.grid_origin, groom->grid_origin.x, groom->grid_origin.y, groom->grid_origin.z, data->get_roughness());
 		_store4(out.grid_extent, groom->grid_extent.x, groom->grid_extent.y, groom->grid_extent.z, data->get_specular());
-		const Vector3 center = data->get_aabb().get_center();
+		const Vector3 center = data->get_head_center() == Vector3() ? data->get_aabb().get_center() : data->get_head_center();
 		_store4(out.head_center, center.x, center.y, center.z, data->get_white_amount());
 		_store_color(out.root_color, data->get_root_color());
 		_store_color(out.tip_color, data->get_tip_color());

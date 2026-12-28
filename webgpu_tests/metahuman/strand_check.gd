@@ -9,7 +9,9 @@ extends SceneTree
 #   - the scene's shadows: a caster in front of a directional or spot light darkens the hair;
 #   - the scene's fog (depth and volumetric) and the sky's ambient light reach the hair;
 #   - an area light lights the strands about as brightly as it lights the ribbons;
-#   - inside a reflection probe the ambient light is the probe's, not the sky's.
+#   - inside a reflection probe the ambient light is the probe's, not the sky's;
+#   - brows, lashes and the other face grooms go through the pass too, cover what their ribbons covered and
+#     follow the face (a blink), and rendering/hair/strand_face_hair turns them back into ribbons.
 # Prints PASS/FAIL lines and DONE. Pictures go to res://strand_shots/.
 
 const SIZE := Vector2i(512, 512)
@@ -115,8 +117,16 @@ func run() -> void:
 	viewport.add_child(light)
 	var character: Node3D = (load("res://MH/head.dna") as PackedScene).instantiate()
 	viewport.add_child(character)
-	var strands := character.find_children("*_strand_pass", "MetaHumanStrandHair", true, false)
-	check(strands.size() == 1, "the imported scene has a strand pass node (%d)" % strands.size())
+	# The face grooms are checked on their own (check_face()); until then they stay ribbons.
+	var face: Array[Node] = []
+	var strands: Array[Node] = []
+	for node in character.find_children("*_strand_pass", "MetaHumanStrandHair", true, false):
+		if node.face_hair:
+			face.append(node)
+			node.visible = false
+		else:
+			strands.append(node)
+	check(strands.size() == 1, "the imported scene has a strand pass node for the scalp (%d)" % strands.size())
 	if strands.is_empty():
 		finish()
 		return
@@ -204,7 +214,118 @@ func run() -> void:
 	await check_area_light(hair, center, solid, grey)
 	await check_probes(camera, center, solid, grey)
 	await check_switch(hair, camera, center, ribbon_nodes, grey)
+	await check_face(character, hair, face, camera, grey)
 	finish()
+
+# Where p_image's pixels unlike p_base are, on average.
+func centroid(p_mask: PackedByteArray) -> Vector2:
+	var sum := Vector2()
+	var count := 0
+	for i in p_mask.size():
+		if p_mask[i]:
+			sum += Vector2(i % SIZE.x, i / SIZE.x)
+			count += 1
+	return sum / maxf(count, 1)
+
+# The face grooms (p_face): their ribbons against their strands, open eyed and in a blink.
+func check_face(character: Node3D, scalp: MetaHumanStrandHair, p_face: Array[Node], camera: Camera3D, grey: Color) -> void:
+	darkness()
+	var sun: DirectionalLight3D = viewport.find_children("*", "DirectionalLight3D", false, false)[0]
+	sun.visible = true
+	sun.shadow_enabled = false
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.5, 0.5, 0.5)
+	var names: Array[String] = []
+	var lashes: MetaHumanStrandHair = null
+	var ribbon_meshes: Array[Node] = []
+	for node: MetaHumanStrandHair in p_face:
+		names.append(String(node.name))
+		if "lash" in String(node.name).to_lower():
+			lashes = node
+		for path in node.fallback_meshes:
+			ribbon_meshes.append(node.get_node(path))
+		var data := node.strand_data
+		check(data.skin_roots.size() > 0 and data.guide_bindings.size() == data.get_strand_count(), "%s is skinned by the face's bones (%d strands, %d clusters)" % [node.name, data.get_strand_count(), data.skin_roots.size()])
+	check(p_face.size() >= 2 and lashes != null, "brows and lashes go through the pass (%s)" % ", ".join(names))
+	if lashes == null:
+		return
+	# The scalp hair out of the way.
+	var scalp_meshes: Array[Node] = []
+	for path in scalp.fallback_meshes:
+		scalp_meshes.append(scalp.get_node(path))
+	scalp.visible = false
+	var scalp_shown := {}
+	for node in scalp_meshes:
+		scalp_shown[node] = node.visible
+		node.visible = false
+	var center: Vector3 = lashes.get_strand_transform() * lashes.strand_data.get_aabb().get_center()
+	sun.look_at_from_position(center + Vector3(0.2, 0.3, 1.0), center)
+	camera.fov = 14
+	camera.cull_mask = 0xFFFFF
+	camera.look_at_from_position(center + Vector3(0, 0, 0.7), center)
+	var rig: MetaHumanRig = character.find_child("MetaHumanRig", true, false)
+
+	var masks := {}
+	for pose in ["open", "blink"]:
+		rig.set_control("CTRL_expressions.eyeBlinkL", 1.0 if pose == "blink" else 0.0)
+		rig.set_control("CTRL_expressions.eyeBlinkR", 1.0 if pose == "blink" else 0.0)
+		for node in p_face:
+			node.visible = false
+		# The pass puts the ribbons back at the next frame.
+		await process_frame
+		await process_frame
+		var shown := {}
+		for node in ribbon_meshes:
+			shown[node] = node.visible
+			node.visible = false
+		var bald := await shot(grey)
+		for node in ribbon_meshes:
+			node.visible = shown[node]
+		var ribbons := await shot(grey)
+		for node in p_face:
+			node.visible = true
+		var strands := await shot(grey)
+		check(lashes.is_strand_pass_active(), "%s: the lashes are drawn by the pass" % pose)
+		ribbons.save_png("res://strand_shots/face_%s_ribbons.png" % pose)
+		strands.save_png("res://strand_shots/face_%s_strands.png" % pose)
+		var ribbon_mask := mask(ribbons, bald)
+		var strand_mask := mask(strands, bald)
+		var near_ribbons := grown(ribbon_mask, 2)
+		var on := 0
+		var count := 0
+		var ribbon_count := 0
+		for i in strand_mask.size():
+			count += strand_mask[i]
+			ribbon_count += ribbon_mask[i]
+			on += strand_mask[i] & near_ribbons[i]
+		check(count > ribbon_count / 5 and on > count * 0.85, "%s: the face strands are where the ribbons were (%d of %d pixels, %d ribbon pixels)" % [pose, on, count, ribbon_count])
+		masks[pose] = [ribbon_mask, strand_mask]
+	# The lids come down, and the lashes with them: as far for the strands as for the ribbons.
+	var ribbon_shift := centroid(masks["blink"][0]) - centroid(masks["open"][0])
+	var strand_shift := centroid(masks["blink"][1]) - centroid(masks["open"][1])
+	check(ribbon_shift.length() > 2.0 and strand_shift.distance_to(ribbon_shift) < ribbon_shift.length() * 0.5, "a blink moves the strands as it moves the ribbons (%s against %s pixels)" % [strand_shift, ribbon_shift])
+	rig.set_control("CTRL_expressions.eyeBlinkL", 0.0)
+	rig.set_control("CTRL_expressions.eyeBlinkR", 0.0)
+
+	ProjectSettings.set_setting("rendering/hair/strand_face_hair", false)
+	await shot(grey)
+	check(not lashes.is_strand_pass_active(), "with rendering/hair/strand_face_hair off the lashes are ribbons")
+	ProjectSettings.set_setting("rendering/hair/strand_face_hair", true)
+	await shot(grey)
+	check(lashes.is_strand_pass_active(), "and back")
+
+	# Everything together, for the eye.
+	scalp.visible = true
+	for node in scalp_meshes:
+		node.visible = scalp_shown[node]
+	camera.fov = 30
+	camera.look_at_from_position(center + Vector3(0.25, 0.0, 0.85), center)
+	(await shot(grey)).save_png("res://strand_shots/face_all_strands.png")
+	for node in p_face:
+		node.visible = false
+	scalp.visible = false
+	(await shot(grey)).save_png("res://strand_shots/face_all_ribbons.png")
+	scalp.visible = true
 
 # The mean of one channel of p_image over p_pixels.
 func mean(p_image: Image, p_pixels: PackedInt32Array, channel: int) -> float:

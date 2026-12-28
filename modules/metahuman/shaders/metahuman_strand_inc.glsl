@@ -30,7 +30,7 @@ struct Instance {
 	uvec4 store;
 };
 
-#define MAX_INSTANCES 64
+#define MAX_INSTANCES 128
 
 #ifdef GEOMETRY_BINDING
 // The grooms' points (position, width), one uvec4 each, and after them their attribute words and guide words,
@@ -67,10 +67,20 @@ vec3 one_guide_offset(uint row, int points, float t) {
 	return mix(a, b, x - float(i));
 }
 
-// What moves the point t along a strand with guide word "word" (two guides of 12 bits, the first one's
-// share in 8), as the ribbons' shader has it. first_row: guides.x, or .y for last frame's.
-vec3 guide_offset(uvec4 guides, uint word, float t, uint first_row) {
+// What moves the point p (rest), t along a strand with guide word "word" (two guides of 12 bits, the first
+// one's share in 8), as the ribbons' shader has it. first_row: guides.x, or .y for last frame's.
+vec3 guide_offset(uvec4 guides, uint word, float t, uint first_row, vec3 p) {
 	int points = int(guides.z);
+	if (points == 1) {
+		// A skinned groom: the word is the strand's cluster, four texels each, 128 clusters a row
+		// (MetaHumanStrandData::get_skin_offsets()), the cluster's root in their alphas.
+		ivec2 at = ivec2(int(word & 127u) * 4, int(first_row + (word >> 7u)));
+		vec4 offset = texelFetch(guide_offsets, at, 0);
+		vec4 x = texelFetch(guide_offsets, at + ivec2(1, 0), 0);
+		vec4 y = texelFetch(guide_offsets, at + ivec2(2, 0), 0);
+		vec4 z = texelFetch(guide_offsets, at + ivec2(3, 0), 0);
+		return offset.xyz + mat3(x.xyz, y.xyz, z.xyz) * (p - vec3(x.w, y.w, z.w));
+	}
 	vec3 a = one_guide_offset(first_row + (word & 0xfffu), points, t);
 	vec3 b = one_guide_offset(first_row + ((word >> 12u) & 0xfffu), points, t);
 	return mix(b, a, float(word >> 24u) / 255.0);
