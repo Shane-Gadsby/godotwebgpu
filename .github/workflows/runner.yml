@@ -204,6 +204,13 @@ jobs:
             "${{ steps.version.outputs.version }}" \
             "artifacts/godot-webgpu-export-templates-${{ steps.version.outputs.version }}.tpz"
 
+      # NVIDIA's licence does not let the fork hand its libraries on: nothing attached to the release may hold them or
+      # have been built with DLSS.
+      - name: Check the release for NVIDIA code
+        run: |
+          shopt -s nullglob
+          python3 misc/scripts/check_no_nvidia.py artifacts/godot-webgpu-*.zip artifacts/godot-webgpu-*.tpz artifacts/editor-plugins/*
+
       - name: Draft release
         uses: softprops/action-gh-release@v3
         with:

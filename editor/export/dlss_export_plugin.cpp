@@ -28,14 +28,13 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#ifdef DLSS_ENABLED
-
 #include "dlss_export_plugin.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
 #include "core/os/os.h"
 #include "editor/export/editor_export_platform.h"
+#include "editor/export/editor_export_preset.h"
 
 // The runtime libraries, in the order they are looked for: the "rel" ones in GODOT_DLSS_PATH/rel and in dlss/rel beside
 // the editor (the SDK's release build, no on-screen indicator, no watermark on generated frames), then whatever sits
@@ -79,42 +78,40 @@ bool DLSSExportPlugin::supports_platform(const Ref<EditorExportPlatform> &p_expo
 	return p_export_platform.is_valid() && p_export_platform->get_os_name() == "Linux";
 }
 
-void DLSSExportPlugin::_get_export_options(const Ref<EditorExportPlatform> &p_export_platform, List<EditorExportPlatform::ExportOption> *r_options) const {
-	// The editor gathers every plugin's options for every platform, supported or not.
-	if (!supports_platform(p_export_platform)) {
-		return;
+String DLSSExportPlugin::get_library_error(const Ref<EditorExportPreset> &p_preset, bool p_debug) {
+	bool release = false;
+	const bool ray_reconstruction = bool(p_preset->get_project_setting("rendering/scaling_3d/dlss_ray_reconstruction"));
+	if (_find_libraries(release, ray_reconstruction).is_empty()) {
+		return TTR("DLSS is on for this preset (dlss/enabled), but NVIDIA's runtime libraries (libnvidia-ngx-dlss.so) were not found beside the editor or in GODOT_DLSS_PATH.");
 	}
-	r_options->push_back(EditorExportPlatform::ExportOption(PropertyInfo(Variant::INT, "dlss/runtime_libraries", PROPERTY_HINT_ENUM, "Automatic,Always,Never"), MODE_AUTOMATIC));
+	// The "dev" libraries draw an indicator and "do not distribute" over the picture, so they never go into a release.
+	if (!release && !p_debug) {
+		return TTR("Only the \"dev\" DLSS libraries were found, which must not be shipped. Put NVIDIA's \"rel\" libraries in a dlss/rel folder beside the editor (or in GODOT_DLSS_PATH/rel).");
+	}
+	return String();
 }
 
 void DLSSExportPlugin::_export_begin(const HashSet<String> &p_features, bool p_debug, const String &p_path, int p_flags) {
-	const int mode = get_option("dlss/runtime_libraries");
-	const bool uses_dlss = _project_uses_dlss();
-	if (mode == MODE_NEVER || (mode == MODE_AUTOMATIC && !uses_dlss)) {
-		return;
-	}
-	const String arch = get_export_preset()->get("binary_format/architecture");
-	if (!arch.is_empty() && arch != "x86_64") {
-		get_export_platform()->add_message(EditorExportPlatform::EXPORT_MESSAGE_WARNING, TTR("DLSS"), vformat(TTR("DLSS runs on x86_64 Linux only; the runtime libraries are not shipped for \"%s\"."), arch));
+	if (!bool(get_option("dlss/enabled"))) {
+		if (_project_uses_dlss()) {
+			get_export_platform()->add_message(EditorExportPlatform::EXPORT_MESSAGE_INFO, TTR("DLSS"), TTR("This project uses DLSS, but \"dlss/enabled\" is off in this preset: no NVIDIA file is exported, and the game falls back to FSR 2 with frame generation off."));
+		}
 		return;
 	}
 
 	bool release = false;
 	// Ray Reconstruction's own model library goes along only for a project that turns it on.
-	const Vector<String> libraries = _find_libraries(release, bool(ProjectSettings::get_singleton()->get_setting("rendering/scaling_3d/dlss_ray_reconstruction", false)));
-	if (libraries.is_empty()) {
-		get_export_platform()->add_message(EditorExportPlatform::EXPORT_MESSAGE_WARNING, TTR("DLSS"), TTR("This project uses DLSS, but NVIDIA's runtime libraries (libnvidia-ngx-dlss.so) were not found beside the editor or in GODOT_DLSS_PATH, so none were exported. Without them the game falls back to FSR 2 and frame generation is off."));
-		return;
-	}
-
+	const Vector<String> libraries = _find_libraries(release, bool(get_export_preset()->get_project_setting("rendering/scaling_3d/dlss_ray_reconstruction")));
+	// The platform has already refused the export when there are none.
 	for (const String &library : libraries) {
 		add_shared_object(library, Vector<String>());
 	}
-	if (!release) {
-		get_export_platform()->add_message(EditorExportPlatform::EXPORT_MESSAGE_WARNING, TTR("DLSS"), TTR("Only the \"dev\" DLSS libraries were found, so those were exported. They draw an indicator on screen and a watermark on generated frames. Put NVIDIA's \"rel\" libraries in a dlss/rel folder beside the editor (or in GODOT_DLSS_PATH/rel) before you ship."));
+	if (libraries.is_empty()) {
+		return;
 	}
-	get_export_platform()->add_message(EditorExportPlatform::EXPORT_MESSAGE_INFO, TTR("DLSS"), vformat(TTR("Exported NVIDIA's DLSS runtime libraries (%d). The export template must be built with dlss=yes, or the game never loads them."), libraries.size()));
-	get_export_platform()->add_message(EditorExportPlatform::EXPORT_MESSAGE_INFO, TTR("DLSS"), TTR("Before a commercial release that uses DLSS, tell NVIDIA (https://developer.nvidia.com/sw-notification) and put NVIDIA's terms in your end user licence agreement: the libraries are under the NVIDIA RTX SDKs licence, which allows them only inside an application that does more than the SDK does."));
+	if (!release) {
+		get_export_platform()->add_message(EditorExportPlatform::EXPORT_MESSAGE_WARNING, TTR("DLSS"), TTR("Only the \"dev\" DLSS libraries were found, so this debug export has those. Do not hand it out."));
+	}
+	get_export_platform()->add_message(EditorExportPlatform::EXPORT_MESSAGE_INFO, TTR("DLSS"), vformat(TTR("Exported NVIDIA's DLSS runtime libraries (%d)."), libraries.size()));
+	get_export_platform()->add_message(EditorExportPlatform::EXPORT_MESSAGE_INFO, TTR("DLSS"), TTR("Before a commercial release that uses DLSS, tell NVIDIA (https://developer.nvidia.com/sw-notification), put NVIDIA's terms in your end user licence agreement and show the NVIDIA attribution: see \"Shipping DLSS in your own game\" in the manual."));
 }
-
-#endif // DLSS_ENABLED

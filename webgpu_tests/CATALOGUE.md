@@ -1140,3 +1140,12 @@ webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
 webgpu_tests/lighting_truth/run.sh <editor binary> [out dir]   # VARIANTS=base,rtgi_high for some; --web <editor binary> [out dir]
 # With sdfgi_y75 it also runs the scroll test (task 1156): the windowless room after jumping there, after walking there from room A
 # and for a camera that started there must be the same picture (at most 0.1% of pixels over 16 levels at 8 times exposure).
+
+## DLSS in your own game, and no NVIDIA code in a release (task 1113)
+
+```bash
+# The Linux export option "dlss/enabled" (off: no NVIDIA file; on: the .dlss template and rel libraries, or a clear error),
+# misc/scripts/check_no_nvidia.py (the release guard) and build-linux.sh --dlss-templates' refusal and .tpz. Stand-in
+# templates and libraries, no GPU, no display, about a minute with the editor built:
+webgpu_tests/dlss_export/run.sh [editor binary]
+```
