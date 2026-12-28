@@ -4172,6 +4172,12 @@ void main() {
 // Nothing happens, so a tree-ssa optimizer will result in no fragment shader :)
 #else // !MODE_RENDER_DEPTH
 
+#ifdef DEPTH_USED
+	// The depth pre-pass wrote this with another program, whose compiler may round the value differently (ANGLE does:
+	// scattered holes). Two steps of the 24 bit buffer towards the camera, so the colour pass still passes its own test.
+	gl_FragDepth += 1.2e-7;
+#endif // DEPTH_USED
+
 #ifdef RENDER_MATERIAL
 
 	albedo_output_buffer.rgb = albedo;

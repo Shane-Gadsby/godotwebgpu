@@ -1478,6 +1478,7 @@ MaterialStorage::MaterialStorage() {
 		actions.usage_defines["POSITION"] = "#define OVERRIDE_POSITION\n";
 		actions.usage_defines["LIGHT_VERTEX"] = "#define LIGHT_VERTEX_USED\n";
 		actions.usage_defines["DECAL_VERTEX"] = "#define DECAL_VERTEX_USED\n";
+		actions.usage_defines["DEPTH"] = "#define DEPTH_USED\n";
 		actions.usage_defines["MAIN_LIGHT_DIRECTION"] = "#define MAIN_LIGHT_DIRECTION_USED\n";
 		actions.usage_defines["MAIN_LIGHT_VISIBILITY"] = "#define MAIN_LIGHT_VISIBILITY_USED\n";
 		actions.usage_defines["Z_CLIP_SCALE"] = "#define Z_CLIP_SCALE_USED\n";
