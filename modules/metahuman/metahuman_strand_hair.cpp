@@ -117,6 +117,7 @@ class StrandHairManager : public Object {
 		const int quality = GLOBAL_GET_CACHED(int, "rendering/hair/strand_quality");
 		const bool enabled = GLOBAL_GET_CACHED(bool, "rendering/hair/strand_pass") && quality != MetaHumanStrandEffect::QUALITY_RIBBONS;
 		const bool face_enabled = GLOBAL_GET_CACHED(bool, "rendering/hair/strand_face_hair");
+		const bool shadows = GLOBAL_GET_CACHED(bool, "rendering/hair/strand_shadows");
 		// The heads of every viewport that may draw strands, and those it draws now.
 		HashMap<ObjectID, LocalVector<MetaHumanStrandEffect::Instance>> by_viewport;
 		for (MetaHumanStrandHair *hair : hairs) {
@@ -133,12 +134,16 @@ class StrandHairManager : public Object {
 			MetaHumanStrandEffect::Instance instance;
 			const float range = hair->get_range_coverage(distance);
 			const bool drawn = hair->is_strand_pass_active() && range > 0.0f;
+			// The casters that stood in for the strands leave the sun to them while they are whole.
+			hair->set_casters_skip_sun(shadows && !hair->is_face_hair() && drawn && hair->get_strand_coverage() >= 1.0f);
 			if (drawn) {
 				instance.data = hair->get_strand_data();
 				instance.transform = hair->get_strand_transform();
 				instance.previous_transform = hair->get_previous_strand_transform(instance.transform);
 				instance.guide_offsets = hair->get_guide_offsets(instance.guide_points, instance.previous_guide_offsets);
 				instance.fade = hair->get_strand_coverage() * range;
+				// Face grooms' ribbons cast no shadow, so there is nothing to take over.
+				instance.casts_shadow = shadows && !hair->is_face_hair();
 			}
 			for (const Viewport *view : views) {
 				// Kept while the head is drawn with ribbons too, so that switching back costs no set-up.
@@ -353,6 +358,9 @@ void MetaHumanStrandHair::update_switch(float p_screen_size, float p_delta) {
 }
 
 void MetaHumanStrandHair::set_strand_pass_active(bool p_active) {
+	if (!p_active) {
+		set_casters_skip_sun(false);
+	}
 	active = p_active;
 	switching = false;
 	fade = p_active ? 1.0f : 0.0f;
@@ -368,6 +376,20 @@ uint32_t MetaHumanStrandHair::get_layer_mask() const {
 		}
 	}
 	return layers ? layers : 1;
+}
+
+void MetaHumanStrandHair::set_casters_skip_sun(bool p_skip) {
+	if (p_skip == casters_skip_sun) {
+		return;
+	}
+	casters_skip_sun = p_skip;
+	RenderingServer *rs = RenderingServer::get_singleton();
+	for (int i = 0; i < fallback_meshes.size(); i++) {
+		const GeometryInstance3D *mesh = Object::cast_to<GeometryInstance3D>(get_node_or_null(fallback_meshes[i]));
+		if (mesh) {
+			rs->instance_geometry_set_skip_directional_shadow(mesh->get_instance(), p_skip);
+		}
+	}
 }
 
 void MetaHumanStrandHair::_set_ribbons(float p_share) {

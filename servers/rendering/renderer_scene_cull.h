@@ -294,6 +294,8 @@ public:
 			FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN = (1 << 22),
 			FLAG_GEOM_PROJECTOR_SOFTSHADOW_DIRTY = (1 << 23),
 			FLAG_IGNORE_ALL_CULLING = (1 << 24),
+			// Left out of the directional light's cascades: its shadow there is drawn otherwise.
+			FLAG_NO_DIRECTIONAL_SHADOW = (1 << 25),
 		};
 
 		uint32_t flags = 0;
@@ -490,6 +492,7 @@ public:
 		uint32_t visibility_dependencies_depth = 0;
 		float transparency = 0.0f;
 		float dither_fade = 1.0f;
+		bool skip_directional_shadow = false;
 		Scenario *scenario = nullptr;
 		SelfList<Instance> scenario_item;
 
@@ -1099,6 +1102,7 @@ public:
 	virtual void instance_set_visible(RID p_instance, bool p_visible);
 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency);
 	virtual void instance_geometry_set_dither_fade(RID p_instance, float p_fade);
+	virtual void instance_geometry_set_skip_directional_shadow(RID p_instance, bool p_skip);
 
 	virtual void instance_teleport(RID p_instance);
 

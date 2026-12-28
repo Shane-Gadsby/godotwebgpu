@@ -39,6 +39,7 @@
 #ifdef RD_ENABLED
 #include "shaders/metahuman_strand_raster.glsl.gen.h"
 #include "shaders/metahuman_strand_resolve.glsl.gen.h"
+#include "shaders/metahuman_strand_shadow.glsl.gen.h"
 #include "shaders/metahuman_strand_solid.glsl.gen.h"
 #include "shaders/metahuman_strand_upsample.glsl.gen.h"
 
@@ -112,6 +113,17 @@ struct UpsamplePush {
 	uint32_t scale;
 	uint32_t pad[3];
 };
+
+struct ShadowPush {
+	float clip_from_world[16];
+	uint32_t instance;
+	uint32_t count;
+	uint32_t row;
+	float texels_per_meter;
+	int32_t size[2];
+	uint32_t pad[2];
+};
+static_assert(sizeof(ShadowPush) == 96);
 
 struct SolidPush {
 	uint32_t pixels;
@@ -187,6 +199,8 @@ struct MetaHumanStrandShaders {
 	RID solid_version;
 	MetahumanStrandUpsampleShaderRD upsample_shader;
 	RID upsample_version;
+	MetahumanStrandShadowShaderRD shadow_shader;
+	RID shadow_version;
 
 	MetaHumanStrandShaders() {
 		Vector<String> raster_modes;
@@ -208,6 +222,8 @@ struct MetaHumanStrandShaders {
 		solid_version = solid_shader.version_create();
 		upsample_shader.initialize(solid_modes);
 		upsample_version = upsample_shader.version_create();
+		shadow_shader.initialize(solid_modes);
+		shadow_version = shadow_shader.version_create();
 	}
 
 	~MetaHumanStrandShaders() {
@@ -215,6 +231,7 @@ struct MetaHumanStrandShaders {
 		resolve_shader.version_free(resolve_version);
 		solid_shader.version_free(solid_version);
 		upsample_shader.version_free(upsample_version);
+		shadow_shader.version_free(shadow_version);
 	}
 };
 
@@ -230,6 +247,15 @@ struct MetaHumanStrandGPU {
 	RID solid_pipeline;
 	RID upsample_shader_rid;
 	RID upsample_pipeline;
+	// Compiled when a light first needs it. The cascades have their own instances and guide texture, as
+	// they hold every head, on screen or not.
+	RID shadow_shader_rid;
+	RID shadow_pipeline;
+	RID shadow_instances;
+	RID shadow_guide_texture;
+	Size2i shadow_guide_size;
+	RID shadow_depths;
+	uint32_t shadow_depth_texels = 0;
 	// The hair brought to the screen's size, when it is drawn smaller.
 	Size2i upsample_size;
 	RID upsampled_color;
@@ -332,6 +358,9 @@ struct MetaHumanStrandGPU {
 		_free(surface);
 		_free(upsampled_color);
 		_free(upsampled_surface);
+		_free(shadow_instances);
+		_free(shadow_guide_texture);
+		_free(shadow_depths);
 		_free(nearest_sampler);
 		_free(linear_sampler);
 		_free(mipmap_sampler);
@@ -386,7 +415,7 @@ struct MetaHumanStrandGPU {
 
 	// The instances' guide offsets in one texture, this frame's rows and then last frame's, and where each
 	// instance's are. Rows are padded to 256 bytes, as WebGPU copies want them.
-	void upload_guides(const LocalVector<MetaHumanStrandEffect::Instance> &p_instances, LocalVector<Vector3i> &r_rows) {
+	void upload_guides(const LocalVector<MetaHumanStrandEffect::Instance> &p_instances, LocalVector<Vector3i> &r_rows, RID &r_texture, Size2i &r_size) {
 		int width = 32;
 		int rows = 0;
 		r_rows.clear();
@@ -436,17 +465,17 @@ struct MetaHumanStrandGPU {
 			}
 		}
 		RenderingDevice *rd = RD::get_singleton();
-		if (guide_texture.is_null() || guide_size != Size2i(width, rows)) {
-			_free(guide_texture);
+		if (r_texture.is_null() || r_size != Size2i(width, rows)) {
+			_free(r_texture);
 			RD::TextureFormat format;
 			format.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 			format.width = width;
 			format.height = rows;
 			format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
-			guide_texture = rd->texture_create(format, RD::TextureView(), Vector<Vector<uint8_t>>({ texels }));
-			guide_size = Size2i(width, rows);
+			r_texture = rd->texture_create(format, RD::TextureView(), Vector<Vector<uint8_t>>({ texels }));
+			r_size = Size2i(width, rows);
 		} else {
-			rd->texture_update(guide_texture, 0, texels);
+			rd->texture_update(r_texture, 0, texels);
 		}
 	}
 
@@ -621,6 +650,123 @@ Dictionary MetaHumanStrandEffect::get_statistics() {
 }
 
 #ifdef RD_ENABLED
+RID MetaHumanStrandEffect::draw_shadow(const Projection &p_clip_from_world, const Size2i &p_size) {
+	RenderingDevice *rd = RD::get_singleton();
+	Frame current;
+	{
+		MutexLock lock(mutex);
+		current = frame;
+	}
+	const Projection &clip = p_clip_from_world;
+	if (p_size.x <= 0 || p_size.y <= 0 || Math::abs(clip.columns[2][3]) > 1e-6) {
+		return RID(); // Orthogonal only.
+	}
+	// Texels to a meter across the cascade.
+	const float texels_per_meter = 0.5f * p_size.x * Vector3(clip.columns[0][0], clip.columns[1][0], clip.columns[2][0]).length();
+	LocalVector<Instance> casters;
+	for (const Instance &instance : current.instances) {
+		if (!instance.casts_shadow || instance.data.is_null() || !instance.data->is_valid()) {
+			continue;
+		}
+		const AABB aabb = instance.data->get_aabb();
+		const Vector3 center = instance.transform.xform(aabb.get_center());
+		const Vector3 scale = instance.transform.basis.get_scale().abs();
+		const float radius = 0.5f * aabb.size.length() * scale[scale.max_axis_index()];
+		const Vector4 at = clip.xform(Vector4(center.x, center.y, center.z, 1.0));
+		const float margin_x = 2.0f * radius * texels_per_meter / p_size.x;
+		const float margin_y = 2.0f * radius * texels_per_meter / p_size.y;
+		// Off the cascade, or a head of under four texels, whose shadow no filter would show.
+		if (Math::abs(at.x) > 1.0f + margin_x || Math::abs(at.y) > 1.0f + margin_y || radius * texels_per_meter < 2.0f) {
+			continue;
+		}
+		casters.push_back(instance);
+		if (casters.size() == MAX_INSTANCES) {
+			break;
+		}
+	}
+	if (casters.is_empty()) {
+		return RID();
+	}
+	if (!gpu) {
+		gpu = memnew(MetaHumanStrandGPU);
+	}
+	if (!gpu->is_valid()) {
+		return RID();
+	}
+	if (gpu->shadow_shader_rid.is_null()) {
+		gpu->shadow_shader_rid = gpu->shaders.shadow_shader.version_get_shader(gpu->shaders.shadow_version, 0);
+		ERR_FAIL_COND_V(gpu->shadow_shader_rid.is_null(), RID());
+		gpu->shadow_pipeline = rd->compute_pipeline_create(gpu->shadow_shader_rid);
+		gpu->shadow_instances = rd->uniform_buffer_create(sizeof(GPUInstance) * MAX_INSTANCES);
+	}
+	// All of the frame's grooms, so that the view's draw, which holds a part of them, rebuilds nothing.
+	gpu->upload(current.instances);
+	LocalVector<Vector3i> guide_rows;
+	gpu->upload_guides(casters, guide_rows, gpu->shadow_guide_texture, gpu->shadow_guide_size);
+	const uint32_t texels = uint32_t(p_size.x) * p_size.y;
+	if (texels > gpu->shadow_depth_texels) {
+		gpu->_free(gpu->shadow_depths);
+		gpu->shadow_depths = rd->storage_buffer_create(texels * 4);
+		gpu->shadow_depth_texels = texels;
+	}
+
+	LocalVector<GPUInstance> instances;
+	LocalVector<uint32_t> counts;
+	uint32_t next_id = 0;
+	for (uint32_t i = 0; i < casters.size(); i++) {
+		const Instance &instance = casters[i];
+		const Ref<MetaHumanStrandData> &data = instance.data;
+		const MetaHumanStrandGPU::Groom *groom = gpu->find(data);
+		ERR_FAIL_NULL_V(groom, RID());
+		float share = 1.0f;
+		const int count = data->get_point_count_for_share(decimation_share(1.0f / texels_per_meter, decimation_pixel_size, decimation_minimum), &share);
+		GPUInstance out = {};
+		_store(Projection(instance.transform), out.view_from_object);
+		out.ids[0] = groom->first_point;
+		out.ids[1] = next_id;
+		out.ids[2] = count;
+		out.ids[3] = groom->point_count;
+		// Fading hair casts a thinner shadow.
+		_store4(out.shape, data->get_width_scale() * instance.fade / share, 1.0f, data->get_root_scale(), data->get_tip_scale());
+		out.guides[0] = guide_rows[i].x;
+		out.guides[1] = guide_rows[i].y;
+		out.guides[2] = guide_rows[i].z;
+		out.guides[3] = gpu->guide_word_offset;
+		out.store[0] = gpu->attribute_store;
+		instances.push_back(out);
+		counts.push_back(count);
+		next_id += count;
+	}
+	rd->buffer_update(gpu->shadow_instances, 0, instances.size() * sizeof(GPUInstance), instances.ptr());
+	rd->buffer_clear(gpu->shadow_depths, 0, texels * 4);
+
+	const LocalVector<RD::Uniform> uniforms = {
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, gpu->geometry),
+		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, gpu->shadow_instances),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, gpu->shadow_depths),
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>({ gpu->nearest_sampler, gpu->shadow_guide_texture })),
+	};
+	ShadowPush push = {};
+	_store(clip, push.clip_from_world);
+	push.row = RASTER_ROW_GROUPS * 64;
+	push.texels_per_meter = texels_per_meter;
+	push.size[0] = p_size.x;
+	push.size[1] = p_size.y;
+	rd->capture_timestamp("MetaHuman strands: shadow");
+	const RD::ComputeListID list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(list, gpu->shadow_pipeline);
+	rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(gpu->shadow_shader_rid, 0, uniforms), 0);
+	for (uint32_t i = 0; i < instances.size(); i++) {
+		push.instance = i;
+		push.count = counts[i];
+		const uint32_t groups = Math::division_round_up(push.count, 64u);
+		rd->compute_list_set_push_constant(list, &push, sizeof(ShadowPush));
+		rd->compute_list_dispatch(list, MIN(groups, uint32_t(RASTER_ROW_GROUPS)), Math::division_round_up(groups, uint32_t(RASTER_ROW_GROUPS)), 1);
+	}
+	rd->compute_list_end();
+	return gpu->shadow_depths;
+}
+
 bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_input, RendererRD::StrandHairSource::Output &r_output) {
 	RenderingDevice *rd = RD::get_singleton();
 	const Size2i screen = p_input.size;
@@ -701,7 +847,7 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	gpu->resize_screen(size);
 
 	LocalVector<Vector3i> guide_rows;
-	gpu->upload_guides(drawn_instances, guide_rows);
+	gpu->upload_guides(drawn_instances, guide_rows, gpu->guide_texture, gpu->guide_size);
 
 	LocalVector<GPUInstance> instances;
 	LocalVector<uint32_t> counts;
@@ -968,6 +1114,11 @@ public:
 	virtual bool draw(const Input &p_input, Output &r_output) override {
 		const Ref<MetaHumanStrandEffect> effect = _find(p_input.render_target);
 		return effect.is_valid() && effect->draw(p_input, r_output);
+	}
+
+	virtual RID draw_shadow(RID p_render_target, const Projection &p_clip_from_world, const Size2i &p_size) override {
+		const Ref<MetaHumanStrandEffect> effect = _find(p_render_target);
+		return effect.is_valid() ? effect->draw_shadow(p_clip_from_world, p_size) : RID();
 	}
 
 	~StrandSource() {

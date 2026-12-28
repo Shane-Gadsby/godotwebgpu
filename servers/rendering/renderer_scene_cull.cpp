@@ -1114,6 +1114,22 @@ void RendererSceneCull::instance_geometry_set_dither_fade(RID p_instance, float 
 	}
 }
 
+void RendererSceneCull::instance_geometry_set_skip_directional_shadow(RID p_instance, bool p_skip) {
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(instance);
+
+	instance->skip_directional_shadow = p_skip;
+
+	if (instance->scenario && instance->array_index >= 0) {
+		InstanceData &idata = instance->scenario->instance_data[instance->array_index];
+		if (p_skip) {
+			idata.flags |= InstanceData::FLAG_NO_DIRECTIONAL_SHADOW;
+		} else {
+			idata.flags &= ~InstanceData::FLAG_NO_DIRECTIONAL_SHADOW;
+		}
+	}
+}
+
 void RendererSceneCull::instance_set_transform(RID p_instance, const Transform3D &p_transform) {
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
@@ -2043,6 +2059,9 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		}
 		if (p_instance->cast_shadows == RSE::SHADOW_CASTING_SETTING_SHADOWS_ONLY) {
 			idata.flags |= InstanceData::FLAG_CAST_SHADOWS_ONLY;
+		}
+		if (p_instance->skip_directional_shadow) {
+			idata.flags |= InstanceData::FLAG_NO_DIRECTIONAL_SHADOW;
 		}
 		if (p_instance->redraw_if_visible) {
 			idata.flags |= InstanceData::FLAG_REDRAW_IF_VISIBLE;
@@ -3537,7 +3556,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 			{
 				// Directional Shadow culling
 				uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
-				if (cull_data.cull->shadow_count > 0 && VIS_CHECK && ((1 << base_type) & RSE::INSTANCE_GEOMETRY_MASK) && idata.flags & InstanceData::FLAG_CAST_SHADOWS && !((base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(idata.base_rid))) {
+				if (cull_data.cull->shadow_count > 0 && VIS_CHECK && ((1 << base_type) & RSE::INSTANCE_GEOMETRY_MASK) && idata.flags & InstanceData::FLAG_CAST_SHADOWS && !(idata.flags & InstanceData::FLAG_NO_DIRECTIONAL_SHADOW) && !((base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(idata.base_rid))) {
 					for (uint32_t j = 0; j < cull_data.cull->shadow_count; j++) {
 						if (!(LAYER_CHECK & cull_data.cull->shadows[j].caster_mask)) {
 							continue;

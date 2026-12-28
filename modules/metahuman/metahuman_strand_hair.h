@@ -67,6 +67,8 @@ class MetaHumanStrandHair : public Node3D {
 	float fade = 0.0;
 	// The share of the ribbons' pixels drawn while they fade; 0 when they only cast shadows.
 	float ribbons = 1.0;
+	// Whether the casters in fallback_meshes are kept out of the directional lights' cascades.
+	bool casters_skip_sun = false;
 	struct Hidden {
 		ObjectID node;
 		bool visible = true;
@@ -127,6 +129,8 @@ public:
 	void update_switch(float p_screen_size, float p_delta);
 	// Changes to the pass (true) or the ribbons at once, without a fade.
 	void set_strand_pass_active(bool p_active);
+	// The strands cast the sun's shadow themselves: the casters that stood in for them leave it to them.
+	void set_casters_skip_sun(bool p_skip);
 	float get_strand_fade() const { return fade; }
 	// The strands' coverage at the current fade.
 	float get_strand_coverage() const { return MIN(1.0f, 2.0f * fade); }

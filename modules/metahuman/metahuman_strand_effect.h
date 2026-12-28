@@ -63,6 +63,8 @@ public:
 		int guide_points = 0;
 		// The hair's coverage, under 1 while the ribbons are fading in or out.
 		float fade = 1.0;
+		// Casts into the directional lights' cascades itself (rendering/hair/strand_shadows, scalp hair).
+		bool casts_shadow = false;
 	};
 
 	// rendering/hair/strand_quality.
@@ -97,6 +99,7 @@ public:
 #ifdef RD_ENABLED
 	// Draws the frame's hair into p_output's textures; on the render thread.
 	bool draw(const RendererRD::StrandHairSource::Input &p_input, RendererRD::StrandHairSource::Output &r_output);
+	RID draw_shadow(const Projection &p_clip_from_world, const Size2i &p_size);
 #endif
 #ifdef TOOLS_ENABLED
 	// Creates, or frees, the pass's shaders, so that an export's shader bake finds them.

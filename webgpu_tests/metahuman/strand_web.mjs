@@ -34,7 +34,7 @@ for (const needed of [editor, template, path.join(source, "MH/head.dna")]) {
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "strand-web-"));
 const out = path.resolve(process.env.OUT ?? work);
 fs.mkdirSync(out, {recursive: true});
-const STRAND_SHADERS = ["MetahumanStrandRasterShaderRD", "MetahumanStrandResolveShaderRD", "MetahumanStrandSolidShaderRD", "MetahumanStrandUpsampleShaderRD", "StrandHairCompositeShaderRD"];
+const STRAND_SHADERS = ["MetahumanStrandRasterShaderRD", "MetahumanStrandResolveShaderRD", "MetahumanStrandSolidShaderRD", "MetahumanStrandUpsampleShaderRD", "MetahumanStrandShadowShaderRD", "StrandHairCompositeShaderRD"];
 
 // A copy of the project with its own editor settings and caches: what one has been exported as before does not
 // reach the next, unless an export is made in the same copy on purpose.

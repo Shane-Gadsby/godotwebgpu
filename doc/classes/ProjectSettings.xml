@@ -3794,6 +3794,9 @@
 		<member name="rendering/hair/strand_quality.web_ios" type="int" setter="" getter="" default="0">
 			Override for [member rendering/hair/strand_quality] in a browser on iOS.
 		</member>
+		<member name="rendering/hair/strand_shadows" type="bool" setter="" getter="" default="true">
+			With the strand pass drawing, the scalp hair's shadow from a [DirectionalLight3D] is drawn into its cascades from the strands themselves, in place of the shadow caster that stands in for the ribbons. Spot, omni and area lights, and a sun with a shadow clipmap, keep that caster.
+		</member>
 		<member name="rendering/hair/strand_switch" type="int" setter="" getter="" default="1">
 			With [member rendering/hair/strand_pass] on, whether a head changes between strands and ribbons by its size on screen:
 			- [b]Never[/b] (0): strands at any size.

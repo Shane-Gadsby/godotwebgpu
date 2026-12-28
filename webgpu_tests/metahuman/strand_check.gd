@@ -215,11 +215,79 @@ func run() -> void:
 	await check_probes(camera, center, solid, grey)
 	await check_switch(hair, camera, center, ribbon_nodes, grey)
 	await check_quality(hair, camera, center, ribbon_nodes, grey)
+	await check_sun_shadow(hair, camera, center, ribbon_nodes)
 	await check_face(character, hair, face, camera, grey)
 	finish()
 
 # rendering/hair/strand_quality: the reduced tier (half resolution, two slices) covers what the full one does
 # and keeps behind an opaque edge in front of the head; the ribbons tier draws ribbons.
+# The sun's shadow of the hair on a wall behind the head: from the strands, or from the casters.
+func check_sun_shadow(hair: MetaHumanStrandHair, camera: Camera3D, center: Vector3, ribbon_nodes: Array[Node]) -> void:
+	darkness()
+	var sun: DirectionalLight3D = viewport.find_children("*", "DirectionalLight3D", false, false)[0]
+	sun.visible = true
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 3.0
+	sun.rotation_degrees = Vector3(-30, 40, 0)
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.3, 0.3, 0.3)
+	camera.fov = 40
+	camera.cull_mask = 0xFFFFF
+	camera.look_at_from_position(center + Vector3(0, 0, 1.0), center)
+	var wall := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.2, 1.2)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.8, 0.0, 0.0)
+	quad.material = material
+	wall.mesh = quad
+	viewport.add_child(wall)
+	wall.global_position = center + Vector3(0, 0, -0.25)
+	var background := Color(0, 0, 1)
+	sun.shadow_enabled = false
+	var lit := await shot(background)
+	lit.save_png("res://strand_shots/sun_lit.png")
+	# Strands also cover parts of wall pixels beside the head: those without width are compared without them.
+	var width: float = hair.strand_data.width_scale
+	hair.strand_data.width_scale = 0.0
+	var lit_thin := await shot(background)
+	hair.strand_data.width_scale = width
+	sun.shadow_enabled = true
+	var on_wall := PackedInt32Array()
+	for y in lit.get_height():
+		for x in lit.get_width():
+			var c := lit.get_pixel(x, y)
+			if c.r > 0.5 and c.g < 0.2 and c.b < 0.2:
+				on_wall.append(y * lit.get_width() + x)
+	# How much of the wall is shaded, in brightness times pixels.
+	var shade := func(base: Image, image: Image) -> float:
+		return (brightness(base, on_wall) - brightness(image, on_wall)) * on_wall.size()
+	var amounts := {}
+	for strands in [false, true]:
+		ProjectSettings.set_setting("rendering/hair/strand_shadows", strands)
+		var image := await shot(background)
+		image.save_png("res://strand_shots/sun_%s.png" % ("strands" if strands else "casters"))
+		amounts[strands] = shade.call(lit, image)
+		# Strands without width cast nothing; the casters do not care.
+		hair.strand_data.width_scale = 0.0
+		var thin := await shot(background)
+		thin.save_png("res://strand_shots/sun_thin_%s.png" % ("strands" if strands else "casters"))
+		amounts["thin " + str(strands)] = shade.call(lit_thin, thin)
+		hair.strand_data.width_scale = width
+	# With neither casting, what is left is the head's and the body's own shadow.
+	var none: float = amounts["thin true"]
+	var by_casters: float = amounts[false] - none
+	var by_strands: float = amounts[true] - none
+	print("strand_check: shade on the wall %s; the hair's: casters %.1f, strands %.1f" % [amounts, by_casters, by_strands])
+	check(by_casters > 200.0 and by_strands > 0.4 * by_casters and by_strands < 1.6 * by_casters, "the strands shade the wall under the sun about as the casters did (%.2f times)" % (by_strands / maxf(by_casters, 0.001)))
+	check(amounts["thin false"] - none > 0.8 * by_casters and amounts["thin false"] - none < 1.2 * by_casters, "strands of no width leave the casters' shadow only with rendering/hair/strand_shadows off (%.0f against %.0f)" % [amounts["thin false"], none])
+	ProjectSettings.set_setting("rendering/hair/strand_shadows", true)
+	wall.queue_free()
+	sun.shadow_enabled = false
+	sun.directional_shadow_max_distance = 100.0
+	await process_frame
+
+
 func check_quality(hair: MetaHumanStrandHair, camera: Camera3D, center: Vector3, ribbon_nodes: Array[Node], grey: Color) -> void:
 	darkness()
 	var sun: DirectionalLight3D = viewport.find_children("*", "DirectionalLight3D", false, false)[0]
