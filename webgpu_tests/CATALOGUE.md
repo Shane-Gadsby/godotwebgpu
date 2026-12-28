@@ -1077,7 +1077,8 @@ modules/html_ui/tests/pixel/texture_filter_run.sh
 # headless and check every API name and default against the engine, in seconds (GUIDES=<dir> or --self-test prove they can fail).
 # doc_xml/run.sh (task 596): fails if godot --doctool would change any tracked class XML; run after any class XML or property change.
 # sss_world_radius/run.sh [editor] (task 1041): Forward+ subsurface scattering with a radius in meters blurs the same millimetres at 0.5, 1 and 2 m, round, and
-# leaves transmittance alone; MetaHuman skin depends on it. Real GPU, hidden display, under a minute.
+# leaves transmittance alone; MetaHuman skin depends on it. Also the Burley skin profile setting (task 1118): shadow edge width, a
+# 1 mm line, and the separable blur against the 2D profile. Real GPU, hidden display, under a minute.
 # msaa_depth_effects/run.sh [<scratch_dir>] (task 1159): every effect that samples the depth buffer (subsurface scattering, SSAO,
 # SSIL, SSR, contact shadows, SDFGI, DOF, DEPTH_TEXTURE) off and on at each MSAA, the web export against native Forward+, and no
 # depth binding given a blank texture. Needs a WebGPU web template and a real GPU, under two minutes. Run after a change to the

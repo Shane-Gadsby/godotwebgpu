@@ -665,15 +665,23 @@ private:
 		float depth_scale;
 		float aspect;
 		uint32_t use_albedo;
-		uint32_t pad;
+		uint32_t use_burley;
 	};
 
+	static constexpr int SSS_MAX_TAPS = 13;
+
 	struct SubSurfaceScattering {
+		// Burley's skin profile as taps: rgb weight, then distance as a share of the material's radius.
+		RID burley_buffer;
+		Vector3 burley_mean_free_path = Vector3(-1, -1, -1);
+		int burley_taps = 0;
 		SubSurfaceScatteringPushConstant push_constant;
 		SubsurfaceScatteringShaderRD shader;
 		RID shader_version;
 		PipelineDeferredRD pipelines[SUBSURFACE_SCATTERING_MODE_MAX];
 	} sss;
+
+	void sss_update_burley_kernel(const Vector3 &p_mean_free_path, int p_taps);
 };
 
 } // namespace RendererRD
