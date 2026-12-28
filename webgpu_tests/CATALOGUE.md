@@ -135,6 +135,11 @@ webgpu_tests/gl_upscale/run.sh
 webgpu_tests/history_scale/run.sh
 webgpu_tests/history_scale/web.sh
 
+# FSR 3's exposed tuning constants (rendering/scaling_3d/fsr3_reactiveness_scale and fsr3_accumulation_added_per_frame,
+# board task 1099): each cuts the flicker of still alpha to coverage leaves, and the defaults bring it back. Native Vulkan
+# Forward+ on the real GPU, ~1 min. Hold the GPU lock:
+webgpu_tests/fsr3_keys/run.sh
+
 # Light projectors (spot and omni), light_specular_size and the rolling shutter's flicker rows in the Compatibility
 # renderer, held against Forward+ (board task 868). Native Vulkan and GL on a hidden display, ~1 min with the editor built;
 # KEEP=<dir> keeps the pictures:
