@@ -668,6 +668,19 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 			resource_tracker->usage = new_resource_usage;
 		}
 
+		// Every read of a buffer or acceleration structure written this frame carries the write in its own barrier. The read
+		// recorded first is not enough: reordering can run a later one in an earlier level, which then has no barrier for
+		// the write at all (a ray traced pass traversing a structure still being built faults the device). Textures need no
+		// such thing: the first reader's layout transition counts as a write, which orders the other readers after it.
+		if (resource_tracker->texture_driver_id.id == 0) {
+			if (write_usage) {
+				search_tracker->write_access = search_tracker->write_access | new_usage_access;
+			} else if (search_tracker->write_command_or_list_index >= 0) {
+				r_command->memory_barrier.src_access = r_command->memory_barrier.src_access | search_tracker->write_access;
+				r_command->memory_barrier.dst_access = r_command->memory_barrier.dst_access | new_usage_access;
+			}
+		}
+
 		bool write_usage_has_partial_coverage = !different_usage && _check_command_partial_coverage(resource_tracker, p_command_index);
 		if (search_tracker->write_command_or_list_index >= 0) {
 			if (search_tracker->write_command_list_enabled) {

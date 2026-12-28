@@ -202,6 +202,8 @@ public:
 		ResourceUsage raytracing_list_usage = RESOURCE_USAGE_NONE;
 		ResourceUsage usage = RESOURCE_USAGE_NONE;
 		BitField<RDD::BarrierAccessBits> usage_access = {};
+		// How this frame's commands wrote to a buffer or acceleration structure, for every later read to make visible.
+		BitField<RDD::BarrierAccessBits> write_access = {};
 		RDD::BufferID buffer_driver_id;
 		RDD::TextureID texture_driver_id;
 		RDD::AccelerationStructureID acceleration_structure_driver_id;
@@ -238,6 +240,7 @@ public:
 				texture_slice_command_index = -1;
 				state_command_index = -1;
 				write_command_list_enabled = false;
+				write_access.clear();
 			}
 		}
 	};

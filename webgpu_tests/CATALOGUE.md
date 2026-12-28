@@ -108,6 +108,12 @@ webgpu_tests/rd_bake_uv2/run.sh --web
 webgpu_tests/rd_async_readback/run.sh
 webgpu_tests/rd_async_readback/run.sh --web
 
+# The frame graph's barriers under Vulkan synchronisation validation (board task 1095): two compute passes read one
+# written buffer, one of them behind a transfer chain, so the graph runs the other first. Run after a change to
+# rendering_device_graph.cpp. Lavapipe (CPU) is enough; needs the Khronos validation layer (VK_LAYER_PATH when it is not
+# installed system wide, otherwise it exits 77, skipped). Seconds with the editor built:
+webgpu_tests/vulkan_graph_sync/run.sh
+
 # Settings the Compatibility renderer ignores warn once and stay quiet at their defaults; is_dof_blur_supported() and
 # is_ssr_supported() (board task 885); CompositorEffects warn once, naming the node (898). Native GL on a hidden display, ~20 s
 # with the editor built:
