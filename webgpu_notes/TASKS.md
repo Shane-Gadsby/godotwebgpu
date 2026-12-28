@@ -8887,10 +8887,7 @@ owner wants them (they are project-wide now); the web export of the importance p
 
 ### 2.95 WebGL 2 overhaul: left open `OPEN` *(board task 830)*
 
-- **940 is held** on branch `w940` (`43101f7dd3e`): 3 programs in flight cut the longest warm-up hold from 93 to 520 ms to
-  about 11 ms but lengthen the warm-up by about 20%; job 3063 decides.
-- **964 is held** on branch `w964` (`0b047a8b4e2`; native view-depth sorted, camera-aligned particles draw the previous
-  camera's alignment) for job 2962: merge the new path only for camera-aligned systems if it reads worse.
+- 940 and 964 are merged (§4: 940, 964); their timing jobs (3063 and its rerun at merge, 2962) were not read.
 - **842's surface pointer precheck is untimed:** it builds and `gl_draw_runs` is 9/9 (bq 2190), but its effect on the CPU
   cost of a scene where nothing merges has not been measured (§4.431).
 - **Timing jobs still to be read** (`bq show <id>`, rows go in the board doc `performance-overview`): 2224 (§4.437), 2247
@@ -8982,6 +8979,10 @@ owner wants them (they are project-wide now); the web export of the importance p
 - 2D native GL (1140): about 9% on changing sprites and text from after 903/943; the 16 vertex limit measured on a GTX 1080 only.
 - MetaHuman (1069 to 1091): teeth shade is fixed, the body has no occlusion, grooms are not occluders; an open mouth's corner still differs a little with 8 weights against 12; fewer guides at middle distance is not built.
 - Contact shadows (1084): choose lamps by screen effect and restrict each pass to its rectangle.
+- Sprites moving in Compatibility (1161): the web gap wants a browser profile with function names.
+- FSR (1099): alpha to coverage writing alpha 1 under a temporal upscaler was filed as its own card; MSAA under FSR 3 needs a velocity resolve that keeps object motion.
+- SDFGI (1128): at Y scale 75%, bright bands after walking in are fixed for occlusion only (1156); room A shade and the doorway at Y 100% miss the card's criteria.
+- Lambda and cycle leaks in the safe mode tests (1137).
 
 ## 3. Traps and lessons: read before debugging
 
@@ -10626,6 +10627,8 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 350. **`pow()` of an interpolated vertex colour of 0 is NaN**, which the subsurface blur spreads into black blocks. Clamp first. *(December 2026, task 1080)*
 351. **A tier that sets a project setting to compare against "off" must also set the `.web` override**, or a web-only default wins. *(December 2026, task 1093)*
 352. **`MetaHumanHairSimulator` copies each hair material into a surface override**, so a test setting a parameter on `mesh.surface_get_material()` changes nothing: use `get_active_material()`. *(December 2026, task 1129)*
+353. **A slowdown with a level instruction count in `GDScriptFunction::call` is not proof of layout**: count the whole bench, subtract an empty script's run and compare per function. A new `mov %fs:0x28` in a hot function means a local's address escaped into a call that is no longer inlined. *(December 2026, task 944)*
+354. **Choosing shader programs per view or losing the per-object sort key splits draw runs**: check draw and program counts, not only the pictures, after changing Compatibility's sort key. *(December 2026, task 847)*
 
 ## 4. Archive: completed work
 
@@ -18402,6 +18405,8 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 ### 4.507 944: The 1.7% that task 926 cost ordinary scripts (December 2026) *(board task 944)*
 
+- **The conclusion below is wrong.** The cause was `Variant::ObjData::unref()` growing too big to inline in the dev_mode editor, which gave every `Variant` assignment a stack frame and protector check. `ObjectRelease::release()` and `ObjData::ref()` are now `_NO_INLINE_` (callgrind: calls 675 to 648 million instructions). Release templates were not affected. Timing jobs 3918 and 3919 were not read.
+
 - No code change. 926 adds nothing to a normal script in the VM (only `Variant::walk()` is shared); Callgrind shows calls +0.5%, loops +0.5%, walks +1.0%, from GCC laying out the interpreter differently. Leaving safe handlers out of the normal loop made editor loops 6% worse. Job 3056 (does it repeat) not read.
 
 ### 4.508 945: Compatibility 2D leftovers: default map binds, instance data from a texture (December 2026) *(board task 945)*
@@ -19021,6 +19026,82 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 ### 4.648 1093: End of round failures (December 2026) *(board task 1093)*
 
 - One engine fault (`GDScriptCache` stayed closed after a second language start, tests only); the rest stale tests and references.
+
+### 4.649 606: Chrome 161 loses the device on software runners (December 2026) *(board task 606)*
+
+- The compositor used lavapipe while WebGPU used SwiftShader. `--use-vulkan=swiftshader` in `SOFTWARE_GPU_ARGS`, Playwright 1.66.1. Proved on this PC with a CPU adapter; CI has not confirmed it (nothing is pushed). Test: `lib/test_launch.mjs`.
+
+### 4.650 665: Investigation: GDScript in HTML UI pages for modding (December 2026) *(board task 665)*
+
+- A page runs no script of its own, and nothing confines a GDScript (13 routes to `OS` and the rest). Recommendation: a declarative mod surface and rules first; scripts, if wanted, as a confined interpreter over the parser's tree (4 to 6 weeks) or a trusted-mod loader (a week). Found two sandbox holes, filed as tasks 777 and 778. The full report is the note in git history.
+
+### 4.651 847: Compatibility lighting variants per view (December 2026) *(board task 847)*
+
+- Choosing programs from what the view holds stopped mid-frame builds but cost up to 35% of the fill time of an unlit floor, so (H1084) it applies only where the browser cannot compile in the background (Firefox, and `wait_for_shaders`): there a light first reaching six materials went from 0.6 to 0.7 s to an ordinary frame. Test: `gl_light_variants/`.
+
+### 4.652 854, 855: WebGL 2 shader warm-up and memory (December 2026) *(board tasks 854, 855)*
+
+- The export list marks the programs of the first 4 frames; the game waits for those only and compiles the rest behind it (`shader_warmup/wait_for_all_shaders` off); warm-up itself stays off by default. `rendering/gl_compatibility/remember_shaders` (on) keeps programs compiled in play and compiles them at the next start (second visit 124 to 0, where the game has time before showing everything). Test: `web_shader_warmup/`.
+
+### 4.653 856: Main viewport drawn straight into the window (December 2026) *(board task 856)*
+
+- `rendering/gl_compatibility/direct_to_screen` (later the web default): no full screen copy and no viewport texture until something needs it. Test: `web_present/auto.sh`.
+
+### 4.654 860: Vertex lit shadowed light summed in linear light (December 2026) *(board task 860)*
+
+- Where the first pass carried one shadowed light apart it was tone mapped and encoded twice (14.86 of 255 off Forward+, now 0.05). Later passes still add encoded values without a post effect. Test: `base_pass_shadows` `0sv`.
+
+### 4.655 909: Particle trails in Compatibility (December 2026) *(board task 909)*
+
+- Ribbon, tube and skinned trail meshes in 2D and 3D, natively and on WebGL 2, up to 256 sections. Also fixed upstream's view depth order with trails in Forward+ and Mobile. Test: `gl_particle_trails/`.
+
+### 4.656 916, 917: Compatibility 2D batches and canvas replay (December 2026) *(board tasks 916, 917)*
+
+- Rects share a batch across up to 8 textures (`rendering/gl_compatibility/max_batch_textures`; 1,000 sprites 10,050 to 66 GL calls), and an unchanged canvas is replayed from its own buffers (`GODOT_NO_CANVAS_REPLAY=1` turns it off; 538,880 bytes a frame to 0 on a HUD). Tests: `gl_rect_batches/`, `gl_canvas_replay/`.
+
+### 4.657 940: WebGL 2 warm-up held the main thread (December 2026) *(board task 940)*
+
+- At most 6 programs in flight (was 16): median longest hold 93 to 30 ms. Single holds of 100 to 250 ms remain. The user chose 6.
+
+### 4.658 964: Native GL view depth order with camera-aligned particles (December 2026) *(board task 964)*
+
+- Native GL now sorts on the CPU and aligns in the copy shader, as the web does, so it no longer draws an earlier or another camera's alignment. Timing job 2962 (a slowdown was seen once in rehearsal) was not read. Test: `gl_particle_order/`.
+
+### 4.659 977: Compatibility placed an attached viewport from the bottom (December 2026) *(board task 977)*
+
+- `viewport_attach_to_screen()` counted the row from the bottom (upstream bug, report text in the note's history, not sent). A game that compensated must stop. Test: `web_present`.
+
+### 4.660 1066: MetaHuman ribbons inside the shadow shell (December 2026) *(board task 1066)*
+
+- Strands look shadow maps up `shadow_receive_offset` (0.01 m) outwards and shadow themselves from the density grid. Test: `hair_shadow_check.gd`.
+
+### 4.661 1070: Ray traced shadows on a MetaHuman (December 2026) *(board task 1070)*
+
+- Hidden LODs and the far shell were traced (fixed by 1146); the library game's shots have not been retaken. Strands cast no traced shadow.
+
+### 4.662 1099: FSR 3.1 tuning keys against flicker (December 2026) *(board task 1099)*
+
+- `rendering/scaling_3d/fsr3_reactiveness_scale` and `fsr3_accumulation_added_per_frame` (AMD's defaults). Their gain is mostly alpha to coverage foliage writing alpha 1, which FSR reads as fully reactive. RCAS causes a fifth of the flicker. The fork turns MSAA off under FSR 3 because the motion vector store pass is overwritten by the MSAA velocity resolve, not because of a limit in AMD's code. Test: `fsr3_keys/`.
+
+### 4.663 1120: MetaHuman peach fuzz (December 2026) *(board task 1120)*
+
+- Still off: on only if one head at 1 m costs under 0.3 ms on the RTX 4080 (job 4058, not read; 0.61 ms on a GTX 1080). Cheaper now (three points a hair, 0.75 m range) and the back lit outline is back. Test: `metahuman/run.sh`.
+
+### 4.664 1124: Lighting truth tier (December 2026) *(board task 1124)*
+
+- `webgpu_tests/lighting_truth/` judges SDFGI, VoxelGI, ray traced GI and reflections against stored path traced pictures, natively and on the web. No Blender is needed to run it.
+
+### 4.665 1128: SDFGI seams, web variance and doorway (December 2026) *(board task 1128)*
+
+- Bright seams where walls meet were a 0.01 floor on probe occlusion weights (now 0.000001, with DDGI's weight crush, probe classification and view bias in `gi.glsl`, +5% GPU). Web run to run spread was a race in voxelisation without image atomics (now one texel a facing bit). The head-sized sphere wants 16 rays: the `probe_ray_count` hint is shifted by one upstream, so the default is 8. HDDAGI (godotengine#119869) was read only: 36 conflicted files.
+
+### 4.666 1137: Small test leftovers (December 2026) *(board task 1137)*
+
+- `html_shader_bake` uses `pb` on the path; safe mode tests leak 20 objects instead of 34 (the rest not traced).
+
+### 4.667 1161: Moving sprites paid for canvas replay (December 2026) *(board task 1161)*
+
+- A canvas part changed four times running is not hashed for 4, 8, up to 64 frames (moving sprites 0.134 to 0.121 ms). The rest of the gap against 26 December is spread over other Compatibility commits, not 916; WebGL 2 moving sprites are still +12.7%. Test: `gl_canvas_replay/`.
 
 ## 5. References: retired docs
 
