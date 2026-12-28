@@ -458,6 +458,7 @@ TEST_CASE("[CinematicPreset] Project settings and default resources") {
 	CHECK(int(settings["rendering/camera/depth_of_field/depth_of_field_bokeh_quality"]) == 3);
 	CHECK(bool(settings["rendering/gpu_driven/enabled"]));
 	CHECK(bool(settings["rendering/lights_and_shadows/multi_bounce_occlusion/enabled"]));
+	CHECK(bool(settings["rendering/shading/diffuse_energy_preservation"]));
 
 	const String dir = TestUtils::get_temp_path("cinematic_preset");
 	DirAccess::make_dir_recursive_absolute(dir);

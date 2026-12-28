@@ -102,7 +102,8 @@ webgpu_tests/rd_bake_uv2/run.sh --web
 
 # Asynchronous readbacks (RenderingDevice buffer and texture, texture_2d_get_async, bake_render_uv2_async) with
 # low_processor_mode on and a still screen (board task 975): each calls back within a few iterations and nothing is drawn.
-# Also texture_clear() of storage-only textures to many colors, read back (1152).
+# Also texture_clear() of storage-only textures to many colors, read back (1152), and the texture memory figure across
+# views of a texture, which own none of it (1164).
 # Native Forward+, Mobile and Compatibility on a hidden display, under a minute. --web: a Forward+ web export (as above):
 webgpu_tests/rd_async_readback/run.sh
 webgpu_tests/rd_async_readback/run.sh --web
@@ -1010,6 +1011,15 @@ webgpu_tests/skinned_normals/run.sh [editor]
 # and Compatibility; lavapipe/llvmpipe, hidden display (~1 min). Run after a change to how a scene shader derives its view
 # vector:
 webgpu_tests/orthographic_view/run.sh [editor] [picture folder]
+
+# White furnace test (task 1101): spheres under a uniform white sky on Forward+, Mobile and Compatibility; with
+# rendering/shading/diffuse_energy_preservation on every row reads 1.00 +/- 0.01 of what it should, without it the
+# uncoated dielectrics read above 1.02 and the metal and black rows are unchanged; lavapipe/llvmpipe, hidden display
+# (~1 min). Run after a change to how a scene shader weighs diffuse against specular light:
+webgpu_tests/furnace/run.sh [editor] [picture folder]
+# The same project exported as WebGPU and WebGL 2 and run in a real-GPU Chrome (~3 min, needs this tree's web
+# templates, named by WEBGPU_TEMPLATE and WEBGL_TEMPLATE):
+OUT=<scratch folder> webgpu_tests/furnace/web.sh [editor]
 
 # MultiMesh and particle draws on the Compatibility renderer (task 848): 1, 50 and 500 of each, still and changing, set up no
 # vertex attribute once drawn; scenes reached by freeing and reallocating instance buffers and meshes draw like fresh ones and

@@ -2083,6 +2083,50 @@ float env_brdf_white(float roughness, float ndotv) {
 	return 1.0 + r * (-1.1454 + ndotv * (1.718 - 0.4043 * ndotv)) + r * r * (0.8478 + ndotv * (-2.5133 + 0.7876 * ndotv));
 }
 
+#ifdef DIFFUSE_OREN_NAYAR
+// EON, the energy preserving Oren-Nayar model: J. Portsmouth, P. Kutz and S. Hill, "EON: A Practical Energy-Preserving
+// Rough Diffuse BRDF", Journal of Computer Graphics Techniques 14(1), 2025 (http://jcgt.org/published/0014/01/06/).
+// Written from the paper's equations; r is the material's roughness.
+
+// Directional albedo of the single scattering lobe at albedo 1 (equation 12), with G_F from the fit of equation 14.
+// 0.2877934 is 1/2 - 2/(3 pi) of A_F = 1 / (1 + (1/2 - 2/(3 pi)) r) (equation 11).
+float eon_single_albedo(float mu, float r) {
+	float m = float(1.0) - mu;
+	float g_over_pi = m * (float(0.0571085289) + m * (float(0.491881867) + m * (float(-0.332181442) + m * float(0.0714429953))));
+	return (float(1.0) + r * g_over_pi) / (float(1.0) + float(0.2877934) * r);
+}
+
+// Its average over the view angle (equation 15): 0.0724882 is 2/3 - 28/(15 pi).
+float eon_average_albedo(float r) {
+	return (float(1.0) + float(0.0724882) * r) / (float(1.0) + float(0.2877934) * r);
+}
+
+// Albedo of the multiple scattering lobe (equations 18 and 19), divided by the surface's albedo, which the shader
+// multiplies the diffuse light by at the end.
+vec3 eon_multiple_albedo(vec3 albedo, float average) {
+	vec3 rho = clamp(albedo, vec3(0.0), vec3(1.0));
+	return rho * average / (vec3(1.0) - rho * (float(1.0) - average));
+}
+
+// What a uniform sky is reflected by, divided by the albedo: the two lobes' directional albedos (equations 12 and 20).
+// For a white surface it is 1 at every angle.
+vec3 eon_ambient_albedo(vec3 albedo, float ndotv, float r) {
+	float single_albedo = eon_single_albedo(ndotv, r);
+	return vec3(single_albedo) + eon_multiple_albedo(albedo, eon_average_albedo(r)) * (float(1.0) - single_albedo);
+}
+
+// BRDF (equations 10, 11 and 19) times N.L, divided by the albedo.
+vec3 eon_brdf_NL(vec3 albedo, float r, float ndotl, float ndotv, float ldotv) {
+	float s = ldotv - ndotl * ndotv;
+	float s_over_t = s > float(0.0) ? s / max(ndotl, ndotv) : s;
+	float single_lobe = (float(1.0) + r * s_over_t) / (float(1.0) + float(0.2877934) * r);
+	float average = eon_average_albedo(r);
+	float missed = max(float(0.0), float(1.0) - eon_single_albedo(ndotl, r)) * max(float(0.0), float(1.0) - eon_single_albedo(ndotv, r));
+	vec3 multiple_lobe = eon_multiple_albedo(albedo, average) * (missed / max(float(1.0) - average, float(1e-4)));
+	return (vec3(single_lobe) + multiple_lobe) * (ndotl * float(1.0 / M_PI));
+}
+#endif // DIFFUSE_OREN_NAYAR
+
 // The compensation of the lights' highlights, set by main(): 1 where Forward+ has none (toon diffuse, ambient light
 // disabled, a lightmap's specular).
 vec3 energy_compensation = vec3(1.0);
@@ -2230,12 +2274,18 @@ void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, bool is_di
 #endif // LIGHT_CLEARCOAT_USED
 
 	if (metallic < 1.0) {
+#if defined(DIFFUSE_OREN_NAYAR)
+		vec3 diffuse_brdf_NL; // BRDF times N.L for calculating diffuse radiance, per channel
+#else
 		float diffuse_brdf_NL; // BRDF times N.L for calculating diffuse radiance
+#endif
 
 #if defined(DIFFUSE_LAMBERT_WRAP)
 		// Energy conserving lambert wrap shader.
 		// https://web.archive.org/web/20210228210901/http://blog.stevemcauley.com/2011/12/03/energy-conserving-wrapped-diffuse/
 		diffuse_brdf_NL = max(0.0, (NdotL + roughness) / ((1.0 + roughness) * (1.0 + roughness))) * (1.0 / M_PI);
+#elif defined(DIFFUSE_OREN_NAYAR)
+		diffuse_brdf_NL = eon_brdf_NL(albedo, roughness, cNdotL, cNdotV, dot(L, V));
 #elif defined(DIFFUSE_TOON)
 		diffuse_brdf_NL = smoothstep(-roughness, max(roughness, 0.01), NdotL) * (1.0 / M_PI);
 #elif defined(DIFFUSE_BURLEY)
@@ -2515,7 +2565,12 @@ void light_process_area(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 		float diffuse_brdf_NL = smoothstep(-roughness, max(roughness, 0.01), NdotL) * (1.0 / M_PI);
 		diffuse_light += diffuse_brdf_NL * light_color * area * light_attenuation * cc_attenuation;
 #else
+#ifdef DIFFUSE_OREN_NAYAR
+		// An area light's integral is Lambert's: scaled by what the model reflects of light from all around.
+		diffuse_light += ltc_diffuse * light_color * light_attenuation_ltc * cc_attenuation * eon_ambient_albedo(albedo, max(dot(normal, eye_vec), 1e-4), roughness);
+#else
 		diffuse_light += ltc_diffuse * light_color * light_attenuation_ltc * cc_attenuation;
+#endif // DIFFUSE_OREN_NAYAR
 #endif // DIFFUSE_TOON
 
 #if defined(LIGHT_BACKLIGHT_USED)
@@ -3272,6 +3327,22 @@ void main() {
 #if !defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING) && defined(SPECULAR_SCHLICK_GGX) && !defined(DIFFUSE_TOON) && !defined(AMBIENT_LIGHT_DISABLED)
 	// An additive pass has no reflections, but its light's highlight is scaled as the base pass's are.
 	energy_compensation = get_energy_compensation(f0, env_brdf_white(roughness, clamp(dot(normal, view), 0.0, 1.0)));
+#endif
+
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(MODE_UNSHADED) && !defined(MODE_RENDER_DEPTH)
+	// Diffuse energy preservation: what the specular lobe reflects is not there for the diffuse one, so both diffuse parts
+	// are scaled by 1 - E_spec. E_spec is the directional albedo of the dielectric's specular lobe for this view, computed as
+	// the reflections are: the split sum's two terms (Karis, "Real Shading in Unreal Engine 4", SIGGRAPH 2013 course), times
+	// the multiple scattering compensation (Filament documentation, "Energy loss in specular reflectance"). Metals have no
+	// diffuse part, so the dielectric's F0 alone is what counts.
+	float diffuse_energy;
+	{
+		float dielectric_f0 = 0.16 * specular * specular;
+		vec2 split_sum = env_brdf_approx(roughness, clamp(dot(normal, view), 0.0, 1.0));
+		float f90 = clamp(50.0 * dielectric_f0, 0.0, 1.0);
+		float e_spec = get_energy_compensation(vec3(dielectric_f0), split_sum.x + split_sum.y).x * (split_sum.x * dielectric_f0 + split_sum.y * f90);
+		diffuse_energy = 1.0 - clamp(e_spec, 0.0, 1.0);
+	}
 #endif
 
 #ifdef BASE_PASS
@@ -4078,6 +4149,19 @@ void main() {
 	diffuse_light *= 1.0 - metallic;
 	ambient_light *= 1.0 - metallic;
 
+#if defined(DIFFUSE_OREN_NAYAR) && !defined(MODE_UNSHADED)
+	// Sky and indirect light by the model's directional albedo rather than Lambert's (the albedo is in it already).
+	ambient_light *= eon_ambient_albedo(albedo.rgb, clamp(dot(normal, view), float(0.0), float(1.0)), roughness);
+#endif
+
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(MODE_UNSHADED)
+	ambient_light *= diffuse_energy;
+// A light() function writes what it wants; without a specular highlight there is nothing to take from.
+#if !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
+	diffuse_light *= diffuse_energy;
+#endif
+#endif
+
 	frag_color = vec4(diffuse_light + specular_light, alpha);
 	frag_color.rgb += emission * scene_data_block.data.emissive_exposure_normalization + ambient_light;
 #endif //!MODE_UNSHADED
@@ -4127,6 +4211,9 @@ void main() {
 	diffuse_light *= ao;
 	specular_light *= ao;
 	diffuse_light *= 1.0 - metallic;
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
+	diffuse_light *= diffuse_energy;
+#endif
 	vec3 additive_light_color = diffuse_light + specular_light;
 
 #ifndef FOG_DISABLED

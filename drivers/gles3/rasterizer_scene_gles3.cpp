@@ -7415,6 +7415,9 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
 		if (config->radiance.encoded) {
 			global_defines += "\n#define RADIANCE_ENCODED\n";
 		}
+		if (GLOBAL_GET("rendering/shading/diffuse_energy_preservation")) {
+			global_defines += "\n#define DIFFUSE_ENERGY_PRESERVATION\n";
+		}
 		material_storage->shaders.scene_shader.initialize(global_defines);
 		material_storage->shaders.scene_shader.shadow_specializations = SceneShaderGLES3::RENDER_SHADOWS;
 	}
