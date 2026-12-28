@@ -102,7 +102,8 @@ layout(push_constant, std430) uniform Params {
 	float aspect;
 	// Set when source_albedo holds the frame's base colour, which sss_world_radius pixels keep out of the blur.
 	bool use_albedo;
-	uint pad;
+	// Skin with a radius in metres takes its taps from burley_kernel instead of skin_kernel.
+	bool use_burley;
 }
 params;
 
@@ -110,6 +111,14 @@ layout(set = 0, binding = 0) uniform sampler2D source_image;
 layout(rgba16f, set = 1, binding = 0) uniform restrict writeonly image2D dest_image;
 layout(set = 2, binding = 0) uniform sampler2D source_depth;
 layout(set = 2, binding = 1) uniform sampler2D source_albedo;
+
+// Burley's profile (SSEffects::sss_update_burley_kernel()): rgb is the weight of a tap, a its distance as a share
+// of the material's radius. Its width shows a grid with fewer taps, so it has 13 at every quality.
+#define BURLEY_TAPS 13
+layout(set = 2, binding = 2, std140) uniform BurleyKernel {
+	vec4 tap[BURLEY_TAPS];
+}
+burley_kernel;
 
 // A material with render_mode sss_world_radius stores its radius in micrometres, so any alpha above this is one.
 // Strengths of other materials stay within it.
@@ -131,10 +140,19 @@ vec3 albedo_at(vec2 p_uv) {
 
 // p_world_radius is the radius in metres of a sss_world_radius pixel, 0 for any other.
 void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, bool p_skin, float p_world_radius, float p_depth) {
+	bool burley = params.use_burley && p_skin && p_world_radius > 0.0;
+	int taps = burley ? BURLEY_TAPS : kernel_size;
 	// Accumulate the other samples:
-	for (int i = 1; i < kernel_size; i++) {
+	for (int i = 1; i < taps; i++) {
+		// A step is a third of the radius. Not a ?: here: kernel may have fewer taps, and both sides of one can be read.
+		float reach;
+		if (burley) {
+			reach = burley_kernel.tap[i].a * 3.0;
+		} else {
+			reach = kernel[i].y;
+		}
 		// Fetch color and depth for current sample:
-		vec2 offset = uv + kernel[i].y * step;
+		vec2 offset = uv + reach * step;
 		vec4 color = texture(source_image, offset);
 
 		if (p_world_radius > 0.0) {
@@ -150,7 +168,9 @@ void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, b
 		}
 
 		vec3 w;
-		if (p_skin) {
+		if (burley) {
+			w = burley_kernel.tap[i].rgb;
+		} else if (p_skin) {
 			//skin
 			w = skin_kernel[i].rgb;
 		} else {
@@ -202,7 +222,9 @@ void main() {
 		vec3 divisor;
 		bool skin = bool(base_color.a < 0.0);
 
-		if (skin) {
+		if (skin && params.use_burley && world_radius > 0.0) {
+			divisor = burley_kernel.tap[0].rgb;
+		} else if (skin) {
 			//skin
 			divisor = skin_kernel[0].rgb;
 		} else {
