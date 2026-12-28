@@ -238,6 +238,89 @@ static AudioReverb::Accumulator estimate(Scene &p_scene, const Vector3 &p_listen
 	return acc;
 }
 
+// The library game's porch (task 1072): a floor and a tin roof 3 m apart, the hall's south wall behind with its double
+// doors (1.7 x 2.6 m), and the other three sides open, which the game makes of colliders that absorb everything.
+struct PorchScene : TwoRoomScene {
+	enum Back { DOORS_OPEN_INTO_HALL,
+		DOORS_SHUT,
+		ALL_WALLED };
+
+	void add_rect(int p_axis, float p_value, const Vector3 &p_min, const Vector3 &p_max, float p_low, float p_high) {
+		Rect rect;
+		rect.axis = p_axis;
+		rect.value = p_value;
+		rect.min = p_min;
+		rect.max = p_max;
+		rect.absorption[0] = p_low;
+		rect.absorption[1] = p_high;
+		rects.push_back(rect);
+	}
+
+	PorchScene(Back p_back) {
+		rects.clear();
+		add_rect(1, 0, Vector3(2, 0, 0.3f), Vector3(7, 0, 2.7f), 0.12f, 0.08f);
+		add_rect(1, 3, Vector3(2, 0, 0.3f), Vector3(7, 0, 2.7f), 0.15f, 0.28f);
+		const float side_low = p_back == ALL_WALLED ? 0.22f : 1.0f;
+		const float side_high = p_back == ALL_WALLED ? 0.11f : 1.0f;
+		add_rect(0, 2, Vector3(0, 0, 0.3f), Vector3(0, 3, 2.7f), side_low, side_high);
+		add_rect(0, 7, Vector3(0, 0, 0.3f), Vector3(0, 3, 2.7f), side_low, side_high);
+		add_rect(2, 2.7f, Vector3(2, 0, 0), Vector3(7, 3, 0), side_low, side_high);
+		if (p_back != DOORS_OPEN_INTO_HALL) {
+			add_rect(2, 0.3f, Vector3(2, 0, 0), Vector3(7, 3, 0), 0.22f, 0.11f);
+			return;
+		}
+		add_rect(2, 0.3f, Vector3(0, 0, 0), Vector3(3.64f, 5, 0), 0.22f, 0.11f);
+		add_rect(2, 0.3f, Vector3(5.36f, 0, 0), Vector3(9, 5, 0), 0.22f, 0.11f);
+		add_rect(2, 0.3f, Vector3(3.64f, 2.6f, 0), Vector3(5.36f, 5, 0), 0.22f, 0.11f);
+		add_rect(1, 0, Vector3(0, 0, -15), Vector3(9, 0, 0.3f), 0.1f, 0.07f);
+		add_rect(1, 5, Vector3(0, 0, -15), Vector3(9, 0, 0.3f), 0.18f, 0.11f);
+		add_rect(0, 0, Vector3(0, 0, -15), Vector3(0, 5, 0.3f), 0.22f, 0.11f);
+		add_rect(0, 9, Vector3(0, 0, -15), Vector3(0, 5, 0.3f), 0.22f, 0.11f);
+		add_rect(2, -15, Vector3(0, 0, 0), Vector3(9, 5, 0), 0.22f, 0.11f);
+	}
+};
+
+// The T20 of an estimate's impulse response: the time its energy takes from -5 to -25 dB of what is still to come, times 3.
+template <class Scene>
+static float get_t20(Scene &p_scene, const Vector3 &p_listener) {
+	const AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_HIGH);
+	AudioReverb::Impulse impulse;
+	AudioReverb::synthesize(estimate(p_scene, p_listener, quality), RATE, quality.max_seconds, 1, impulse);
+	double total = 0.0;
+	for (const float sample : impulse.left) {
+		total += (double)sample * sample;
+	}
+	double left = total;
+	uint32_t from = 0;
+	for (uint32_t i = 0; i < impulse.left.size(); i++) {
+		if (from == 0 && left < total * 0.316) {
+			from = i;
+		}
+		if (left < total * 0.00316) {
+			return (i - from) * 3.0f / RATE;
+		}
+		left -= (double)impulse.left[i] * impulse.left[i];
+	}
+	return -1.0f;
+}
+
+TEST_CASE("[AudioReverb] A porch open on three sides hardly rings, unless its doors open into a hall") {
+	const Vector3 listener(4.5f, 1.6f, 1.6f);
+	PorchScene shut(PorchScene::DOORS_SHUT);
+	PorchScene open(PorchScene::DOORS_OPEN_INTO_HALL);
+	PorchScene walled(PorchScene::ALL_WALLED);
+	const float shut_t20 = get_t20(shut, listener);
+	const float open_t20 = get_t20(open, listener);
+	const float walled_t20 = get_t20(walled, listener);
+	// Eyring with the open sides absorbing everything: 0.161 * 36 / (-68.4 * ln(1 - 0.525)) = 0.11 s.
+	MESSAGE("T20: doors shut ", shut_t20, " s, doors open into the hall ", open_t20, " s, the porch walled in ", walled_t20, " s");
+	CHECK(shut_t20 > 0.0f);
+	CHECK(shut_t20 < 0.22f);
+	CHECK(walled_t20 > 2.0f * shut_t20);
+	// What the library game measured (0.62 s): the hall's tail through the doors.
+	CHECK(open_t20 > 0.6f);
+}
+
 [[maybe_unused]] static double band_energy(const AudioReverb::Accumulator &p_acc, int p_band) {
 	// The estimate's own totals: what the synthesis would put in the impulse response.
 	AudioReverb::Impulse impulse;

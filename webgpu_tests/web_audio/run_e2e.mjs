@@ -146,6 +146,32 @@ async function runWeb(browser, name, isolated) {
 			return original.call(this);
 		};
 	});
+	// main.gd listens to what reaches the output, for what no AudioServer effect can hear (a Sample playback's reverb):
+	// everything connected to a context's destination goes through an analyser.
+	await page.addInitScript(() => {
+		const connect = AudioNode.prototype.connect;
+		AudioNode.prototype.connect = function (target, ...rest) {
+			if (!(target instanceof AudioDestinationNode)) {
+				return connect.call(this, target, ...rest);
+			}
+			const context = this.context;
+			if (!context.godotTap) {
+				const analyser = context.createAnalyser();
+				analyser.fftSize = 32768;
+				connect.call(analyser, target);
+				context.godotTap = analyser;
+				const data = new Float32Array(analyser.fftSize);
+				window.godotAudioTap = {
+					rms() {
+						analyser.getFloatTimeDomainData(data);
+						return Math.sqrt(data.reduce((sum, v) => sum + v * v, 0) / data.length);
+					},
+				};
+			}
+			connect.call(this, context.godotTap, ...rest);
+			return target;
+		};
+	});
 	await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
 	const deadline = Date.now() + 240000;
 	// Web Audio waits for a user gesture; main.gd waits for the audio clock to move.
@@ -187,6 +213,11 @@ function compare(label, native, web) {
 		const pass = w !== undefined && (!isBool || n === w);
 		failed += pass ? 0 : 1;
 		console.log(`${pass ? 'PASS' : 'FAIL'}  [${label}] ${key}: web ${w ?? '(missing)'}, native ${n}`);
+	}
+	// What only the export can check (main.gd fails its verdict when one is false), listed so that a run shows it was made.
+	for (const key of Object.keys(web.results).filter((k) => k.startsWith('reverb_sample') && !(k in native))) {
+		console.log(`${web.results[key] === 'false' ? 'FAIL' : 'PASS'}  [${label}] ${key}: web ${web.results[key]}`);
+		failed += web.results[key] === 'false' ? 1 : 0;
 	}
 	// main.gd turns HRTF on with a 3D Sample player playing: the worklet has its table and has given a voice out
 	// (the pool is 8 and is topped up when one is taken).

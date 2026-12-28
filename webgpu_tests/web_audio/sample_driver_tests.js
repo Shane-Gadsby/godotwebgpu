@@ -501,32 +501,32 @@ async function busOutput(buses, setup) {
 	return out[0][1000];
 }
 
-test('a send to an earlier bus goes to Master, as in AudioServer::_mix_step()', async () => {
+test('a send to a later bus goes to Master, as in AudioServer::_mix_step()', async () => {
 	const got = await busOutput(3, (d) => {
-		d.setBusVolumeDb(1, -6.0206); // 0.5
-		d.setBusVolumeDb(2, 0);
-		d.setBusSend(2, 1); // Bus 2 -> bus 1 is backwards: Master instead.
-		play(d, 1, 1, { bus: 2 });
+		d.setBusVolumeDb(2, -6.0206); // 0.5
+		d.setBusSend(1, 2); // Bus 1 -> bus 2 is backwards: Master instead.
+		play(d, 1, 1, { bus: 1 });
 	});
-	return { pass: near(got, 1, 1e-4), detail: `got ${got.toFixed(4)}, native 1 (bus 1's 0.5 not applied)` };
+	return { pass: near(got, 1, 1e-4), detail: `got ${got.toFixed(4)}, native 1 (bus 2's 0.5 not applied)` };
 });
 
-test('a send to a later bus goes through it', async () => {
+test('a send to an earlier bus goes through it', async () => {
 	const got = await busOutput(3, (d) => {
-		d.setBusVolumeDb(2, -6.0206);
-		d.setBusSend(1, 2);
-		play(d, 1, 1, { bus: 1 });
+		d.setBusVolumeDb(1, -6.0206);
+		d.setBusSend(2, 1);
+		play(d, 1, 1, { bus: 2 });
 	});
 	return { pass: near(got, 0.5, 1e-4), detail: `got ${got.toFixed(4)}, native 0.5` };
 });
 
 test('solo keeps the soloed bus and its send chain, silences others, ignores mute', async () => {
 	const got = await busOutput(4, (d) => {
-		d.setBusSend(1, 2); // 1 -> 2 -> Master
-		d.setBusSolo(1, true);
-		d.setBusMute(1, true); // Ignored while soloing.
+		d.setBusSend(2, 1); // 2 -> 1 -> Master
+		d.setBusSolo(2, true);
+		d.setBusMute(2, true); // Ignored while soloing.
+		d.setBusMute(1, true);
 		d.createStream(2, new Float32Array(RATE).fill(0.25), new Float32Array(RATE).fill(0.25), 'forward', 0, 0);
-		play(d, 1, 1, { bus: 1 }); // 1.0, soloed path
+		play(d, 1, 1, { bus: 2 }); // 1.0, soloed path
 		play(d, 2, 2, { bus: 3 }); // 0.25, not soloed: silent
 	});
 	return { pass: near(got, 1, 1e-4), detail: `got ${got.toFixed(4)}, native 1` };

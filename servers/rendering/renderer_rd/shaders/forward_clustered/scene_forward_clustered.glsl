@@ -1211,6 +1211,103 @@ float shadow_clipmap_sample(vec3 p_vertex, vec3 p_geo_normal, vec3 p_light_dir, 
 	}
 	return 1.0;
 }
+#ifdef LIGHT_TRANSMITTANCE_USED
+// Light through a thin part (subsurface transmittance) needs the thickness between the point and the surface nearest to
+// the light, which the clipmap holds: the stored depth minus the point's own, in metres. Under the dipole and skin
+// profiles of scene_forward_lights_inc.glsl this is what the cascades' path computes, without their bias: it is the
+// lookup that moves inward along the normal (so that it lands on the object at its outline), never the depth compared.
+//
+// Coarse texels cannot tell an ear from the head behind it, so the light through fades out between these two texel
+// sizes (metres). The depth is not the limit: a D32 step is under a millimetre at every level.
+#define SHADOW_CLIPMAP_THICKNESS_FADE_FROM 0.02
+#define SHADOW_CLIPMAP_THICKNESS_FADE_TO 0.04
+
+// The thickness one level sees at p_q (light space, relative to the camera), p_n the geometric normal in light space.
+// y is 0 when the level cannot answer (as for the shadow), z as in shadow_clipmap_level().
+vec3 shadow_clipmap_level_thickness(uint p_level, vec3 p_q, vec3 p_n, float p_none) {
+	ShadowClipmapLevel lv = shadow_clipmap.levels[p_level];
+	float texel = lv.params.x;
+	// The receiver's plane: how its depth towards the light changes per metre along the light's x and y. Kept below a
+	// slope of 10.
+	vec2 slope = -p_n.xy / (p_n.z < 0.0 ? min(p_n.z, -0.1) : max(p_n.z, 0.1));
+	vec2 shift = -p_n.xy * (max(abs(lv.bias.z), texel) * (lv.bias.z < 0.0 ? -1.0 : 1.0));
+	vec3 q = vec3(p_q.xy + shift, p_q.z + dot(slope, shift));
+
+	vec2 rel = q.xy - lv.window.xy;
+	if (max(abs(rel.x), abs(rel.y)) >= lv.window.w) {
+		return vec3(p_none, 0.0, 0.0);
+	}
+	ivec2 page = (ivec2(lv.params.yz) + ivec2((rel * lv.window.z + 0.5) * 32.0)) & 31;
+	uint row = p_level * 32u + uint(page.y);
+	if (((shadow_clipmap.valid[row >> 2u][row & 3u] >> uint(page.x)) & 1u) == 0u) {
+		return vec3(p_none, 0.0, 0.0);
+	}
+	float depth = (lv.camera.z - q.z) * lv.camera.w;
+	if (depth <= 0.0 || depth >= 1.0) {
+		return vec3(p_none, 0.0, 0.0);
+	}
+	vec2 from_focus = abs(q.xy - lv.focus.xy);
+	float edge = smoothstep(0.85, 1.0, max(from_focus.x, from_focus.y) / lv.params.w);
+
+	// The same 2x2 texels as shadow_clipmap_tap(), here read for their depth.
+	float resolution = lv.place.z;
+	float array_resolution = 1.0 / shadow_clipmap.header.y;
+	bool shared_layer = resolution < array_resolution;
+	vec2 uv = fract(q.xy * lv.window.z + lv.camera.xy);
+	vec2 at = (shared_layer ? fract(uv) : uv) * resolution - 0.5;
+	vec2 f = fract(at);
+	vec2 corner = floor(at) + 1.0;
+	if (shared_layer) {
+		corner = clamp(corner, vec2(1.0), vec2(resolution - 1.0)) + vec2(mod(lv.place.w, 2.0), floor(lv.place.w * 0.5)) * resolution;
+	}
+	corner /= array_resolution;
+	vec4 d = textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, lv.place.x), 0);
+	if (lv.place.y >= 0.0) {
+		// Moving and skinned casters: whichever of the two layers is nearer to the light.
+		d = max(d, textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, lv.place.y), 0));
+	}
+
+	// Each texel against the depth the receiver's plane has over it.
+	vec2 gradient = slope * (texel * lv.camera.w);
+	vec4 ref = 1.0 - depth + gradient.x * (vec4(0.0, 1.0, 1.0, 0.0) - f.x) + gradient.y * (vec4(1.0, 1.0, 0.0, 0.0) - f.y);
+	vec4 thickness = (d - ref) / lv.camera.w;
+	// A texel that holds nothing as near to the light as the receiver missed the object (its outline, or nothing drawn
+	// there): it says nothing about the thickness and is left out.
+	vec4 weight = vec4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y)) * vec4(greaterThan(thickness, vec4(-0.001 - texel)));
+	float total = dot(weight, vec4(1.0));
+	float result = total > 0.0001 ? min(dot(max(thickness, vec4(0.0)), weight) / total, p_none) : p_none;
+	return vec3(mix(result, p_none, smoothstep(SHADOW_CLIPMAP_THICKNESS_FADE_FROM, SHADOW_CLIPMAP_THICKNESS_FADE_TO, texel)), 1.0, edge);
+}
+
+// The thickness at a point from the level that answers for it, blended into the next one where the shadow is (see
+// shadow_clipmap_sample(), whose choice of level this repeats). p_none, the material's transmittance depth, lets no
+// light through.
+float shadow_clipmap_thickness(vec3 p_vertex, vec3 p_geo_normal, float p_none) {
+	uint count = uint(shadow_clipmap.header.x);
+	vec3 q = vec3(dot(shadow_clipmap.view_to_light[0].xyz, p_vertex), dot(shadow_clipmap.view_to_light[1].xyz, p_vertex), dot(shadow_clipmap.view_to_light[2].xyz, p_vertex));
+	vec3 n = vec3(dot(shadow_clipmap.view_to_light[0].xyz, p_geo_normal), dot(shadow_clipmap.view_to_light[1].xyz, p_geo_normal), dot(shadow_clipmap.view_to_light[2].xyz, p_geo_normal));
+	float lens_dist = length(p_vertex) * shadow_clipmap.header2.y;
+	uint near_count = uint(shadow_clipmap.header2.w);
+	uint exponent = uint(clamp(ceil(log2(max(lens_dist / shadow_clipmap.header.z, 1.0))), 0.0, 31.0));
+	uint skipped = near_count > 0u ? 4u - near_count : 0u;
+	uint first = min(exponent < near_count ? exponent : max(exponent, near_count + skipped) - skipped, count - 1u);
+	for (uint l = first; l < count; l++) {
+		vec3 r = shadow_clipmap_level_thickness(l, q, n, p_none);
+		if (r.y > 0.0) {
+			float thickness = r.x;
+			float blend = shadow_clipmap.header2.x > 0.5 ? 0.0 : max(smoothstep(0.8, 1.0, lens_dist / shadow_clipmap.levels[l].params.w), r.z);
+			if (blend > 0.0 && l + 1u < count) {
+				vec3 next = shadow_clipmap_level_thickness(l + 1u, q, n, p_none);
+				if (next.y > 0.0) {
+					thickness = mix(thickness, next.x, blend);
+				}
+			}
+			return thickness;
+		}
+	}
+	return p_none;
+}
+#endif // LIGHT_TRANSMITTANCE_USED
 #endif // SHADOW_CLIPMAP_ENABLED && !SHADOWS_DISABLED
 
 #endif //!defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
@@ -1568,6 +1665,14 @@ void fragment_shader(in SceneData scene_data) {
 	float rim_tint = 0.0;
 	float clearcoat = 0.0;
 	float clearcoat_roughness = 0.0;
+#ifdef CLEARCOAT_NORMAL_MAP_USED
+	vec3 clearcoat_normal_map = vec3(0.5, 0.5, 1.0);
+	float clearcoat_normal_map_depth = 1.0;
+#endif
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	vec3 clearcoat_tint = vec3(1.0);
+	float clearcoat_thickness = 1.0;
+#endif
 #ifdef LIGHT_SHEEN_USED
 	float sheen = 0.0;
 	vec3 sheen_color = vec3(1.0);
@@ -1705,6 +1810,9 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 #endif
 
+#ifdef LIGHT_CLEARCOAT_NORMAL_USED
+	vec3 clearcoat_normal = normalize(normal_highp);
+#endif
 	{
 #CODE : FRAGMENT
 	}
@@ -1740,6 +1848,12 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef NORMAL_USED
 	vec3 geo_normal = normalize(normal);
 #endif // NORMAL_USED
+
+#ifdef LIGHT_CLEARCOAT_NORMAL_USED
+	clearcoat_normal = normalize(clearcoat_normal);
+#elif defined(LIGHT_CLEARCOAT_USED) && defined(NORMAL_USED)
+	vec3 clearcoat_normal = geo_normal;
+#endif
 
 #ifndef USE_SHADOW_TO_OPACITY
 
@@ -1845,6 +1959,14 @@ void fragment_shader(in SceneData scene_data) {
 #elif defined(NORMAL_USED)
 	normal = geo_normal;
 #endif // NORMAL_MAP_USED
+
+#ifdef CLEARCOAT_NORMAL_MAP_USED
+	{
+		vec3 cc_map = vec3(clearcoat_normal_map.xy * 2.0 - 1.0, 0.0);
+		cc_map.z = sqrt(max(0.0, 1.0 - dot(cc_map.xy, cc_map.xy)));
+		clearcoat_normal = normalize(mix(clearcoat_normal, tangent * cc_map.x + binormal * cc_map.y + clearcoat_normal * cc_map.z, clearcoat_normal_map_depth));
+	}
+#endif // CLEARCOAT_NORMAL_MAP_USED
 
 #ifdef BENT_NORMAL_MAP_USED
 	bent_normal_map.xy = bent_normal_map.xy * 2.0 - 1.0;
@@ -2114,6 +2236,17 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 indirect_specular_light = vec3(0.0, 0.0, 0.0);
 	vec3 diffuse_light = vec3(0.0, 0.0, 0.0);
 	vec3 ambient_light = vec3(0.0, 0.0, 0.0);
+#if defined(LIGHT_CLEARCOAT_LAYER_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	cc_layer_absorption = pow(max(vec3(clearcoat_tint), vec3(1e-4)), vec3(max(clearcoat_thickness, 0.0)));
+	{
+		// A rough coat blurs what is under it: OpenPBR's roughening, r' = (r^4 + 2 r_coat^4)^(1/4). r_coat^4 is the
+		// coat's GGX alpha squared, and its alpha here is the one its own lobe uses.
+		float coat_alpha = mix(0.001, 0.1, clearcoat_roughness);
+		float r2 = roughness * roughness;
+		float widened = sqrt(sqrt(min(1.0, r2 * r2 + 2.0 * coat_alpha * coat_alpha)));
+		roughness = mix(roughness, widened, clearcoat);
+	}
+#endif // LIGHT_CLEARCOAT_LAYER_USED
 #if defined(LIGHT_SHEEN_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 	sheen_setup(sheen, sheen_color, sheen_roughness, clamp(dot(normal, view), 0.0, 1.0));
 #endif
@@ -2210,8 +2343,8 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 cc_ref_vec = vec3(0.0);
 
 	if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_REFLECTION_CUBEMAP)) {
-		cc_ref_vec = reflect(-view, geo_normal);
-		cc_ref_vec = mix(cc_ref_vec, geo_normal, mix(0.001, 0.1, clearcoat_roughness));
+		cc_ref_vec = reflect(-view, clearcoat_normal);
+		cc_ref_vec = mix(cc_ref_vec, clearcoat_normal, mix(0.001, 0.1, clearcoat_roughness));
 
 		vec3 cc_radiance_ref_vec = scene_data.radiance_inverse_xform * cc_ref_vec;
 		float roughness_lod = sqrt(mix(0.001, 0.1, clearcoat_roughness)) * MAX_ROUGHNESS_LOD;
@@ -2362,7 +2495,7 @@ void fragment_shader(in SceneData scene_data) {
 								rim, rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-								clearcoat, clearcoat_roughness, geo_normal,
+								clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 								binormal,
@@ -2812,15 +2945,24 @@ void fragment_shader(in SceneData scene_data) {
 		indirect_specular_light *= energy_compensation * ((f90 - f0) * envBRDF.x + f0 * envBRDF.y);
 
 #ifdef LIGHT_CLEARCOAT_USED
-		float geo_NdotV = max(dot(geo_normal, view), 0.0001); // We want to use geometric normal, not normal_map
+		float geo_NdotV = max(dot(clearcoat_normal, view), 0.0001); // We want to use geometric normal, not normal_map
 		// The clearcoat layer assumes an IOR of 1.5 (4% reflectance).
 		// Attenuate underlying diffuse/specular by clearcoat fresnel (ONLY fresnel, hence we don't just invert the BRDF below).
 		float NdotV5 = SchlickFresnel(geo_NdotV);
 		float F = mix(0.04, 1.0, NdotV5) * clearcoat;
 		float cc_attenuation = 1.0 - F;
 
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+		{
+			// In and out: the reflection goes in along the mirror of the view, sky light from all around.
+			float cc_path = cc_layer_path(geo_NdotV);
+			ambient_light *= cc_attenuation * CC_LAYER_DIFFUSE_ENTRY(clearcoat) * cc_layer_tint(cc_path + CC_LAYER_DIFFUSE_PATH, clearcoat);
+			indirect_specular_light *= cc_attenuation * cc_attenuation * cc_layer_tint(2.0 * cc_path, clearcoat);
+		}
+#else
 		ambient_light *= cc_attenuation;
 		indirect_specular_light *= cc_attenuation;
+#endif // LIGHT_CLEARCOAT_LAYER_USED
 #ifdef LIGHT_SHEEN_USED
 		sheen_coat_attenuation = cc_attenuation; // The coat lies over the sheen too.
 #endif
@@ -3179,11 +3321,11 @@ void fragment_shader(in SceneData scene_data) {
 			float transmittance_z = transmittance_depth;
 #ifndef SHADOWS_DISABLED
 #ifdef SHADOW_CLIPMAP_ENABLED
-			// The clipmap holds no depth the thickness could be read from.
-			if (directional_lights.data[i].shadow_opacity > 0.001 && (directional_lights.data[i].rt_shadow & 2u) == 0u) {
-#else
-			if (directional_lights.data[i].shadow_opacity > 0.001) {
+			if (directional_lights.data[i].shadow_opacity > 0.001 && (directional_lights.data[i].rt_shadow & 2u) != 0u) {
+				transmittance_z = shadow_clipmap_thickness(vertex, geo_normal, transmittance_depth);
+			} else
 #endif
+					if (directional_lights.data[i].shadow_opacity > 0.001) {
 				float depth_z = -vertex.z;
 
 				if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
@@ -3285,7 +3427,7 @@ void fragment_shader(in SceneData scene_data) {
 					rim, rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-					clearcoat, clearcoat_roughness, geo_normal,
+					clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 					binormal,
@@ -3351,7 +3493,7 @@ void fragment_shader(in SceneData scene_data) {
 						rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-						clearcoat, clearcoat_roughness, geo_normal,
+						clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 						binormal, tangent, anisotropy,
@@ -3414,7 +3556,7 @@ void fragment_shader(in SceneData scene_data) {
 						rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-						clearcoat, clearcoat_roughness, geo_normal,
+						clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 						binormal, tangent, anisotropy,
@@ -3477,7 +3619,7 @@ void fragment_shader(in SceneData scene_data) {
 						rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-						clearcoat, clearcoat_roughness, geo_normal,
+						clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif
 #ifdef LIGHT_ANISOTROPY_USED
 						binormal, tangent, anisotropy,

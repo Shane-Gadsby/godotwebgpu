@@ -30,6 +30,7 @@
 
 #include "fsr3.h"
 
+#include "core/config/project_settings.h"
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/shader_rd.h"
 #include "servers/rendering/renderer_rd/shaders/effects/fsr3/fsr3_accumulate_pass.glsl.gen.h"
@@ -1217,6 +1218,12 @@ bool FSR3Effect::upscale(const Parameters &p_params) {
 	} else if (test_switch == "nojitter") {
 		dispatch.jitterOffset = { 0.0f, 0.0f };
 	}
+	// Two of FSR 3.1's tuning constants (ffx_fsr3upscaler.h, FfxFsr3UpscalerConfigureKey), from the project settings.
+	// The defaults are the SDK's own.
+	float reactiveness_scale = GLOBAL_GET_CACHED(float, "rendering/scaling_3d/fsr3_reactiveness_scale");
+	float accumulation_added = GLOBAL_GET_CACHED(float, "rendering/scaling_3d/fsr3_accumulation_added_per_frame");
+	ffxFsr3UpscalerSetConstant(&context->fsr_context, FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FREACTIVENESSSCALE, &reactiveness_scale);
+	ffxFsr3UpscalerSetConstant(&context->fsr_context, FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FACCUMULATIONADDEDPERFRAME, &accumulation_added);
 	const FfxErrorCode result = ffxFsr3UpscalerContextDispatch(&context->fsr_context, &dispatch);
 	ERR_FAIL_COND_V_MSG(result != FFX_OK, false, vformat("FSR 3: the dispatch failed (error %d).", (int)result));
 	return true;

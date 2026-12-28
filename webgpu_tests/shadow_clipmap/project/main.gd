@@ -16,6 +16,9 @@ extends Node3D
 #   light  the sun turns --degrees: --role=A turns it after a warm up, --role=B starts turned; same comparison.
 #   near   how many near levels stay in use (High and Ultra): from 40 m up, where no pixel is near enough to use one, and
 #          from 0.6 m looking down, where both are; with --msaa=1 from a multisampled depth buffer.
+#   slab   a thin slab with the sun behind it: the light that comes through it (subsurface transmittance), and the
+#          thickness read back from that light, for slabs of 2 to 20 mm seen from 0.35, 1 and 3 m, the slab standing
+#          still, moving and skinned (both are drawn into the dynamic layer).
 #   cmp    compares two pictures (--a, --b): mean absolute luma difference and pixels differing by more than 0.03.
 
 const SUN_ELEVATION := 35.0
@@ -50,6 +53,10 @@ func _ready() -> void:
 		get_viewport().set("shadow_clipmap_quality", quality)
 	if str(arg("mode", "edge")) == "floor":
 		await _run_floor()
+		get_tree().quit()
+		return
+	if str(arg("mode", "edge")) == "slab":
+		await _run_slab()
 		get_tree().quit()
 		return
 	_build()
@@ -625,3 +632,127 @@ func _run_near() -> void:
 		var info: Dictionary = RenderingServer.viewport_get_shadow_clipmap_info(get_viewport().get_viewport_rid())
 		active.append(info.get("near_levels_active", -1))
 	print("NEAR far=%d close=%d far_again=%d" % active)
+
+
+# A slab between the sun and the camera: what reaches the camera came through it. The sun is 15 degrees off the slab's
+# normal, so the light's way through it is thickness / cos(15). The shader's falloff is exp(-(8.25 * way / depth)^2)
+# (scene_forward_lights_inc.glsl, SSS()), turned round here to read the thickness the renderer used.
+const SLAB_TILT := 15.0
+const SLAB_SHADER := """
+shader_type spatial;
+render_mode specular_disabled;
+uniform float depth = 0.1;
+void fragment() {
+	ALBEDO = vec3(1.0);
+	ROUGHNESS = 1.0;
+	SSS_STRENGTH = 1.0;
+	SSS_TRANSMITTANCE_COLOR = vec4(1.0);
+	SSS_TRANSMITTANCE_DEPTH = depth;
+}
+"""
+
+
+func _skinned_box(size: Vector3) -> Array:
+	var box := BoxMesh.new()
+	box.size = size
+	var arrays := box.get_mesh_arrays()
+	var bones := PackedInt32Array()
+	var weights := PackedFloat32Array()
+	for i in (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
+		bones.append_array([0, 0, 0, 0])
+		weights.append_array([1.0, 0.0, 0.0, 0.0])
+	arrays[Mesh.ARRAY_BONES] = bones
+	arrays[Mesh.ARRAY_WEIGHTS] = weights
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var skeleton := Skeleton3D.new()
+	skeleton.add_bone("root")
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	skeleton.add_child(instance)
+	instance.skeleton = instance.get_path_to(skeleton)
+	var skin := Skin.new()
+	skin.add_bind(0, Transform3D())
+	instance.skin = skin
+	return [skeleton, instance]
+
+
+func _run_slab() -> void:
+	RenderingServer.sub_surface_scattering_set_quality(RenderingServer.SUB_SURFACE_SCATTERING_QUALITY_DISABLED)
+	get_viewport().use_hdr_2d = true # The picture read back is linear and not cut to 8 bits.
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0, 0, 0)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	sun = DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = arg("maxdist", 100.0)
+	# Zero, so the cascades read the true thickness to be compared with: they take the bias off the depth they compare
+	# (0.05, the default, is some 50 mm at this maximum distance). The clipmap only moves its lookup by it.
+	sun.shadow_transmittance_bias = arg("tbias", 0.0)
+	add_child(sun)
+	var tilt := deg_to_rad(SLAB_TILT)
+	sun.look_at_from_position(Vector3.ZERO, Vector3(sin(tilt), 0, cos(tilt)), Vector3.UP)
+	cam = Camera3D.new()
+	cam.near = 0.05
+	add_child(cam)
+	cam.current = true
+	var shader := Shader.new()
+	shader.code = SLAB_SHADER
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+
+	for kind in str(arg("kinds", "static,moving,skinned")).split(","):
+		for thickness_mm: float in [2.0, 5.0, 10.0, 20.0]:
+			if kind != "static" and thickness_mm != 5.0:
+				continue
+			var t := thickness_mm * 0.001
+			var size := Vector3(0.08, 0.08, t)
+			var holder: Node3D
+			var instance: MeshInstance3D
+			var skeleton: Skeleton3D = null
+			if kind == "skinned":
+				var parts := _skinned_box(size)
+				skeleton = parts[0]
+				holder = parts[0]
+				instance = parts[1]
+			else:
+				var bm := BoxMesh.new()
+				bm.size = size
+				instance = MeshInstance3D.new()
+				instance.mesh = bm
+				holder = instance
+			instance.material_override = mat
+			add_child(holder)
+			for dist: float in [0.35, 1.0, 3.0]:
+				cam.position = Vector3(0, 0, dist)
+				# The fixed depth is the card's comparison of brightness, twelve times the thickness reads it back well.
+				for depth: float in [0.1, t * 12.0]:
+					mat.set_shader_parameter("depth", depth)
+					for i in int(arg("warmup", 60)):
+						var shift := 0.004 * sin(float(i) * 0.7)
+						if kind == "moving":
+							instance.position.x = shift
+						elif kind == "skinned":
+							skeleton.set_bone_pose_position(0, Vector3(shift, 0, 0))
+						await get_tree().process_frame
+					await RenderingServer.frame_post_draw
+					var img := get_viewport().get_texture().get_image()
+					# On the web a readback arrives some frames after it is asked for, and is empty until then.
+					while img == null or img.is_empty():
+						await get_tree().process_frame
+						img = get_viewport().get_texture().get_image()
+					var value := 0.0
+					for y in range(-1, 2):
+						for x in range(-1, 2):
+							value += img.get_pixel(img.get_width() / 2 + x, img.get_height() / 2 + y).r
+					value /= 9.0
+					var through := value / cos(tilt)
+					var read_mm := depth / 8.25 * sqrt(-log(clampf(through, 1e-6, 1.0))) * 1000.0
+					print("SLAB quality=%d kind=%s thickness=%.0f distance=%.2f depth=%.3f value=%.4f read_mm=%.2f true_mm=%.2f" % [int(arg("quality", 0)), kind, thickness_mm, dist, depth, value, read_mm, thickness_mm / cos(tilt)])
+			holder.queue_free()
+	_print_info()

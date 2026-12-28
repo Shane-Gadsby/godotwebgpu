@@ -435,6 +435,11 @@ TEST_CASE("[SceneTree][Node] GLTF clear coat, specular, anisotropy and transmiss
 	coat->set_clearcoat(0.7f);
 	coat->set_clearcoat_roughness(0.25f);
 	coat->set_texture(BaseMaterial3D::TEXTURE_CLEARCOAT, coat_texture);
+	Ref<Image> coat_normal = Image::create_empty(4, 4, false, Image::FORMAT_RGB8);
+	coat_normal->fill(Color::from_rgba8(180, 100, 255));
+	coat->set_feature(BaseMaterial3D::FEATURE_CLEARCOAT_NORMAL_MAPPING, true);
+	coat->set_clearcoat_normal_scale(0.6f);
+	coat->set_texture(BaseMaterial3D::TEXTURE_CLEARCOAT_NORMAL, ImageTexture::create_from_image(coat_normal));
 	add_mesh("coat", coat);
 
 	Ref<StandardMaterial3D> specular_low = make_material("specular_low_mat");
@@ -476,6 +481,12 @@ TEST_CASE("[SceneTree][Node] GLTF clear coat, specular, anisotropy and transmiss
 	REQUIRE(coat_texture_back.is_valid());
 	CHECK(texel(coat_texture_back, 1, 2, 0) == 60);
 	CHECK(texel(coat_texture_back, 1, 2, 1) == 120);
+	CHECK(coat_back->get_feature(BaseMaterial3D::FEATURE_CLEARCOAT_NORMAL_MAPPING));
+	CHECK(coat_back->get_clearcoat_normal_scale() == doctest::Approx(0.6f));
+	Ref<Texture2D> coat_normal_back = coat_back->get_texture(BaseMaterial3D::TEXTURE_CLEARCOAT_NORMAL);
+	REQUIRE(coat_normal_back.is_valid());
+	CHECK(texel(coat_normal_back, 1, 2, 0) == 180);
+	CHECK(texel(coat_normal_back, 1, 2, 1) == 100);
 
 	CHECK(material_of(loaded, "specular_low")->get_specular() == doctest::Approx(0.3f).epsilon(0.001));
 	CHECK(material_of(loaded, "specular_high")->get_specular() == doctest::Approx(0.8f).epsilon(0.001));
