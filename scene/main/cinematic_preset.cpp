@@ -346,6 +346,9 @@ Dictionary CinematicPreset::get_project_settings(LightingTier p_lighting_tier) {
 	settings["rendering/gpu_driven/enabled"] = true;
 	// Diffuse light gives up what the specular reflection takes.
 	settings["rendering/shading/diffuse_energy_preservation"] = true;
+	// Dense meshes get virtual geometry when they are imported. Every tier has it: it is baked into the content, so a tier
+	// the game picks while it runs cannot change it.
+	settings["rendering/virtual_geometry/import_above_triangles"] = 100000;
 	// Ambient occlusion that does not turn bright surfaces grey.
 	settings["rendering/lights_and_shadows/multi_bounce_occlusion/enabled"] = true;
 	settings.merge(get_lighting_project_settings(p_lighting_tier));

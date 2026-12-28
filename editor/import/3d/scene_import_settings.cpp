@@ -795,6 +795,7 @@ void SceneImportSettingsDialog::open_settings(const String &p_path, const String
 					defaults[E] = value;
 				}
 			}
+			_resource_importer_scene->handle_compatibility_options(defaults);
 		}
 	}
 

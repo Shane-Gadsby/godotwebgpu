@@ -274,6 +274,11 @@ webgpu_tests/reflection_atlas_growth/run.sh
 # run_web.mjs does the same in a WebGPU export (--template <web zip>).
 webgpu_tests/visibility_dither/run.sh
 
+# Virtual geometry turned on at import by triangle count (task 1107): real headless imports, an older .import file, the
+# per mesh option, the web export's size. Run after any change to the scene importer's mesh options or that export.
+# BEFORE=<editor without the change> also compares the imports with the setting at 0. ~1 min, no GPU.
+webgpu_tests/virtual_geometry/import_default.sh
+
 # The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
 # places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
 # rendering of drivers/gles3. ~30 s. OUT=<dir> keeps the pictures. run_web.mjs does the same in a WebGL 2 export, also
