@@ -2,7 +2,9 @@ extends Node3D
 # GTAO's bent normals and visibility bitmask (card 1134), on the GPU.
 # A floor meets a wall under a sky that is red towards +X (away from the wall) and blue towards -X. A thin rod stands in
 # front of a second wall, further along. Prints PASS or FAIL a check and GTAO_TEST_DONE <failures>.
-# With "-- <dir>" the pictures are saved there as EXR.
+# With "-- <dir> bench <off|bent|bitmask|both>" (and --gpu-profile) it times GTAO at 1920x1080 and the default quality
+# instead, and prints BENCH {"gtao_ms": ..., "frame_ms": ...}.
+# With "-- <dir>" the pictures are saved there as EXR. In a web export (run.sh --web) the same checks run in the page.
 
 const RED_SKY := """
 shader_type sky;
@@ -67,7 +69,41 @@ func _ready() -> void:
 	add_child(cam)
 	cam.make_current()
 	get_viewport().use_hdr_2d = true
-	run.call_deferred()
+	if args.size() > 2 and args[1] == "bench":
+		bench.call_deferred(args[2])
+	else:
+		run.call_deferred()
+
+# Rendered at 1080p into a quarter size window, so copying the picture to a hidden display does not let the card clock down.
+func bench(arm: String) -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var window := get_tree().root
+	window.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+	window.content_scale_size = Vector2i(1920, 1080)
+	window.size = Vector2i(480, 270)
+	RenderingServer.environment_set_ssao_method(RenderingServer.ENV_SSAO_METHOD_GTAO)
+	ProjectSettings.set_setting("rendering/environment/ssao/bent_normals", arm == "bent" or arm == "both")
+	ProjectSettings.set_setting("rendering/environment/ssao/visibility_bitmask", arm == "bitmask" or arm == "both")
+	RenderingServer.viewport_set_measure_render_time(window.get_viewport_rid(), true)
+	corner_view()
+	for i in 200:
+		await get_tree().process_frame
+	var rd := RenderingServer.get_rendering_device()
+	var gtao_ms := 0.0
+	var frame_ms := 0.0
+	var frames := 0
+	for i in 1200:
+		await RenderingServer.frame_post_draw
+		for k in rd.get_captured_timestamps_count() - 1:
+			if rd.get_captured_timestamp_name(k) == "Process GTAO":
+				gtao_ms += (rd.get_captured_timestamp_gpu_time(k + 1) - rd.get_captured_timestamp_gpu_time(k)) / 1000000.0
+				frame_ms += RenderingServer.viewport_get_measured_render_time_gpu(window.get_viewport_rid())
+				frames += 1
+	if frames == 0:
+		print("FAILED no GTAO pass was timed (run with --gpu-profile)")
+	else:
+		print("BENCH ", JSON.stringify({"gtao_ms": gtao_ms / frames, "frame_ms": frame_ms / frames, "frames": frames, "adapter": RenderingServer.get_video_adapter_name()}))
+	get_tree().quit(0 if frames else 1)
 
 func setup(bent: bool, bitmask: bool, half: bool) -> void:
 	ProjectSettings.set_setting("rendering/environment/ssao/bent_normals", bent)
@@ -78,7 +114,12 @@ func shot(name: String, frames := 20) -> Image:
 	for i in frames:
 		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
-	var img := get_viewport().get_texture().get_image()
+	var img: Image
+	if OS.has_feature("web"):
+		# A synchronous readback has nothing to give on the web.
+		img = await RenderingServer.texture_2d_get_awaitable(get_viewport().get_texture().get_rid())
+	else:
+		img = get_viewport().get_texture().get_image()
 	if outdir != "":
 		img.save_exr(outdir.path_join(name + ".exr"))
 	return img
@@ -173,4 +214,7 @@ func run() -> void:
 	var gi_again := await shot("sdfgi_off_again", 60)
 	check("SDFGI without bent normals again", absf(red_share(at(gi_again, corner)) - red_share(at(gi_off, corner))) < 0.01, "red share %.3f" % red_share(at(gi_again, corner)))
 	print("GTAO_TEST_DONE ", failures)
-	get_tree().quit(1 if failures else 0)
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.gtaoTestDone = true")
+	else:
+		get_tree().quit(1 if failures else 0)

@@ -1143,8 +1143,9 @@ webgpu_tests/lighting_truth/run.sh <editor binary> [out dir]   # VARIANTS=base,r
 
 # GTAO's bent normals and visibility bitmask (task 1134): a corner under a two colour sky takes its light from the open
 # side, SDFGI ambient follows, a thin rod lets light behind it with the bitmask, bent normals leave the occlusion alone,
-# and switching everything off again gives the same picture. Real GPU, takes the gpu lock itself, about a minute:
-webgpu_tests/gtao_bent_normals/run.sh <editor binary> [out dir]
+# and switching everything off again gives the same picture. Real GPU, takes the gpu lock itself, about a minute
+# (--web: the same checks in a web export with bin/'s release dlink template, in real-GPU Chrome):
+webgpu_tests/gtao_bent_normals/run.sh [--web] <editor binary> [out dir]
 
 ## DLSS in your own game, and no NVIDIA code in a release (task 1113)
 
