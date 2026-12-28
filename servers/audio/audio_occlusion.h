@@ -69,6 +69,13 @@ constexpr int COEFFICIENT_STEP = 1;
 // Gain is kept in steps of 1/GAIN_STEPS, the cutoff in steps of 1/CUTOFF_STEPS_PER_OCTAVE octave.
 constexpr float GAIN_STEPS = 128.0f;
 constexpr float CUTOFF_STEPS_PER_OCTAVE = 16.0f;
+// The third band: a low shelf at this frequency, for materials (and ways round) that let the bass through more, or
+// less, than the middle. So the bands are: below LOW_SHELF_HZ, from there to the cutoff, and above the cutoff.
+constexpr float LOW_SHELF_HZ = 500.0f;
+// The most the band below LOW_SHELF_HZ may be louder (or quieter) than the rest, as an amplitude ratio, and the steps
+// the ratio is kept in.
+constexpr float MAX_LOW_GAIN = 16.0f;
+constexpr float LOW_GAIN_STEPS_PER_OCTAVE = 8.0f;
 // The lowest cutoff a material or the tracer produces.
 constexpr float MIN_CUTOFF_HZ = 40.0f;
 
@@ -80,23 +87,30 @@ float get_open_cutoff(float p_mix_rate);
 // Rounding of a result, so that a value that has settled stops changing.
 float quantize_gain(float p_gain);
 float quantize_cutoff(float p_cutoff_hz);
+float quantize_low_gain(float p_low_gain);
 
 // Rays and what they crossed, combined into one gain and cutoff.
 //
-// A ray through colliders multiplies their transmissions and adds up their 1/cutoff^2 (cascaded low-pass filters of
+// A ray through colliders multiplies their transmissions (the middle's and the bass's apart) and adds up their 1/cutoff^2 (cascaded low-pass filters of
 // the same order cut at 1 / sqrt(sum of 1/cutoff^2)). The rays of a source average both numbers, so a source that is
 // half behind a corner is half as quiet and its highs half as cut.
 struct RayAccumulator {
 	float gain_sum = 0.0f;
 	float inverse_square_sum = 0.0f;
+	float low_gain_sum = 0.0f;
 	int rays = 0;
 
-	_FORCE_INLINE_ void add_ray(float p_gain, float p_inverse_square) {
+	// p_low_gain is what the ray keeps of the bass; below 0, the same as of everything else.
+	_FORCE_INLINE_ void add_ray(float p_gain, float p_inverse_square, float p_low_gain = -1.0f) {
 		gain_sum += p_gain;
+		low_gain_sum += p_low_gain < 0.0f ? p_gain : p_low_gain;
 		inverse_square_sum += p_inverse_square;
 		rays++;
 	}
-	float get_gain() const { return rays > 0 ? gain_sum / rays : 1.0f; }
+	// The gain of the middle band, not so far below the bass that the shelf cannot make up the difference.
+	float get_gain() const { return rays > 0 ? MAX(gain_sum, low_gain_sum / MAX_LOW_GAIN) / rays : 1.0f; }
+	// The bass relative to get_gain(), as an amplitude ratio: 1 when every ray keeps both alike.
+	float get_low_gain() const;
 	// OPEN_CUTOFF_HZ (not the mix rate's) for rays that crossed nothing.
 	float get_cutoff() const;
 };
@@ -115,12 +129,14 @@ struct Smoother {
 
 	float gain = 1.0f;
 	float cutoff_octaves = 0.0f;
+	float low_gain_octaves = 0.0f;
 	bool started = false;
 
 	// p_elapsed is the time since the last update, in seconds. The first update takes the target as it is.
-	void update(float p_target_gain, float p_target_cutoff_hz, float p_elapsed);
+	void update(float p_target_gain, float p_target_cutoff_hz, float p_elapsed, float p_target_low_gain = 1.0f);
 	float get_gain() const { return quantize_gain(gain); }
 	float get_cutoff() const { return quantize_cutoff(Math::pow(2.0f, cutoff_octaves)); }
+	float get_low_gain() const { return quantize_low_gain(Math::pow(2.0f, low_gain_octaves)); }
 };
 
 // A biquad low-pass with a Butterworth response (Q = 1/sqrt(2)), the same one BiquadFilterNode makes.
@@ -128,10 +144,14 @@ struct BiquadCoefficients {
 	double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0; // Normalised by a0.
 };
 BiquadCoefficients get_lowpass_coefficients(float p_cutoff_hz, float p_mix_rate);
+// A low shelf of slope 1 at p_frequency_hz, p_gain_db below it: the "lowshelf" BiquadFilterNode.
+BiquadCoefficients get_low_shelf_coefficients(float p_frequency_hz, float p_gain_db, float p_mix_rate);
+// The power that shelf (its analogue prototype) lets through at p_hz, for p_low_gain below it as an amplitude ratio.
+float get_low_shelf_power(float p_hz, float p_low_gain);
 
 } // namespace AudioOcclusion
 
-// The filter and gain AudioServer applies to a playing 3D sound, one per playback. A target of (gain 1, cutoff 0)
+// The filter, the low shelf and the gain AudioServer applies to a playing 3D sound, one per playback. A target of (gain 1, cutoff 0)
 // means "not occluded": a sound that never took part costs nothing. Any other cutoff means the sound takes part, so a
 // sound that is merely unoccluded sends the open cutoff, and one that stops taking part (the feature is switched off)
 // settles back to the open cutoff and gain 1 and keeps filtering until it ends: a Butterworth at 20 kHz does not
@@ -150,10 +170,18 @@ class AudioOcclusionFilter {
 	double gain = 1.0;
 	double cutoff_hz = 0.0;
 	bool active = false;
+	// The low shelf, ahead of the low-pass. It is only run once a sound has asked for a bass that differs from the rest,
+	// and then stays (at 0 dB it changes nothing), as the web's node does.
+	double shelf_x1[2] = {};
+	double shelf_x2[2] = {};
+	double shelf_y1[2] = {};
+	double shelf_y2[2] = {};
+	double shelf_db = 0.0;
+	bool shelf_active = false;
 
 public:
 	// Filters and scales p_frames of p_buffer in place. A bypassed filter costs nothing.
-	void process(AudioFrame *p_buffer, int p_frames, float p_target_gain, float p_target_cutoff_hz, float p_mix_rate);
+	void process(AudioFrame *p_buffer, int p_frames, float p_target_gain, float p_target_cutoff_hz, float p_mix_rate, float p_target_low_gain = 1.0f);
 
 	bool is_active() const { return active; }
 	float get_current_gain() const { return (float)gain; }

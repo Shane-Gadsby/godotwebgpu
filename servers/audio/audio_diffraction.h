@@ -77,13 +77,13 @@ float get_path_attenuation_db(const Path &p_path, float p_direct_length, float p
 // never more than the unobstructed sound.
 void get_band_energies(const Paths &p_paths, float r_energy[BANDS]);
 
-// The gain and low-pass cutoff (the two numbers occlusion applies) nearest to what comes through the wall
-// (p_gain, p_cutoff_hz) with p_share of the ways round added. Nothing added gives back p_gain and p_cutoff_hz.
-void combine(const Paths &p_paths, float p_share, float p_gain, float p_cutoff_hz, float &r_gain, float &r_cutoff_hz);
+// The gain, low-pass cutoff and low shelf (the three numbers occlusion applies) nearest to what comes through the wall
+// (p_gain, p_cutoff_hz, r_low_gain) with p_share of the ways round added. Nothing added gives back the wall's own.
+void combine(const Paths &p_paths, float p_share, float p_gain, float p_cutoff_hz, float &r_gain, float &r_cutoff_hz, float &r_low_gain);
 
 // The way the sound seems to come from less the way it is (a world vector, listener to sound): the unit vectors to the
 // edges and to the source, weighted by what arrives along each.
-Vector3 get_bend(const Paths &p_paths, float p_share, float p_gain, float p_cutoff_hz, const Vector3 &p_to_source);
+Vector3 get_bend(const Paths &p_paths, float p_share, float p_gain, float p_cutoff_hz, const Vector3 &p_to_source, float p_low_gain = 1.0f);
 
 // The offsets from the straight line that are tried, out to p_max_distance.
 _FORCE_INLINE_ float get_next_offset(float p_offset, float p_max_distance) {

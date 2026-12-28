@@ -15,8 +15,8 @@ function parseOcclusionReference(bytes) {
 	let offset = 12;
 	const steps = [];
 	for (let b = 0; b < blocks; b++) {
-		steps.push([view.getFloat32(offset, true), view.getFloat32(offset + 4, true)]);
-		offset += 8;
+		steps.push([view.getFloat32(offset, true), view.getFloat32(offset + 4, true), view.getFloat32(offset + 8, true)]);
+		offset += 12;
 	}
 	const total = blocks * frames;
 	const read = () => {
@@ -59,8 +59,8 @@ async function renderOcclusionReference(mapStep = (s) => s, withHighshelf = fals
 			}
 			// Every change is scheduled before the render starts, at the time of its block.
 			for (let b = 0; b < ref.blocks; b++) {
-				const [gain, cutoff] = mapStep(ref.steps[b]);
-				playback.setOcclusion(gain, cutoff, (b * ref.frames) / RATE);
+				const [gain, cutoff, lowGain] = mapStep(ref.steps[b]);
+				playback.setOcclusion(gain, cutoff, (b * ref.frames) / RATE, lowGain);
 			}
 		},
 	});
@@ -105,16 +105,18 @@ test('occlusion: the filter and gain match the native filter sample for sample, 
 
 test('occlusion: the comparison can fail (a different cutoff, a different gain, and a playback with no occlusion all differ)', async () => {
 	const expected = OCC_REF.output;
-	const cutoffOff = await renderOcclusionReference(([g, c]) => [g, c > 0 ? c * 1.3 : c]);
-	const gainOff = await renderOcclusionReference(([g, c]) => [c > 0 ? g * 0.8 : g, c]);
-	const untouched = await renderOcclusionReference(() => [1, 0]);
+	const cutoffOff = await renderOcclusionReference(([g, c, l]) => [g, c > 0 ? c * 1.3 : c, l]);
+	const gainOff = await renderOcclusionReference(([g, c, l]) => [c > 0 ? g * 0.8 : g, c, l]);
+	const shelfOff = await renderOcclusionReference(([g, c]) => [g, c, 1]);
+	const untouched = await renderOcclusionReference(() => [1, 0, 1]);
 	const cutoffDifference = occlusionDifference(cutoffOff, expected);
 	const gainDifference = occlusionDifference(gainOff, expected);
 	const untouchedDifference = occlusionDifference(untouched, expected);
-	const pass = cutoffDifference > 0.01 && gainDifference > 0.01 && untouchedDifference > 0.1;
+	const shelfDifference = occlusionDifference(shelfOff, expected);
+	const pass = cutoffDifference > 0.01 && gainDifference > 0.01 && untouchedDifference > 0.1 && shelfDifference > 0.01;
 	return {
 		pass,
-		detail: `cutoff x1.3 ${cutoffDifference.toFixed(3)}, gain x0.8 ${gainDifference.toFixed(3)}, no occlusion ${untouchedDifference.toFixed(3)} (must exceed 0.01, 0.01, 0.1; a match is under 0.001)`,
+		detail: `cutoff x1.3 ${cutoffDifference.toFixed(3)}, gain x0.8 ${gainDifference.toFixed(3)}, no occlusion ${untouchedDifference.toFixed(3)}, no low shelf ${shelfDifference.toFixed(3)} (must exceed 0.01, 0.01, 0.1, 0.01; a match is under 0.001)`,
 	};
 });
 

@@ -43,11 +43,16 @@ class AcousticMaterial : public Resource {
 	float cutoff_frequency = 1500.0f;
 	float absorption = 0.2f;
 	float high_frequency_absorption = 0.3f;
+	// Below 0: the same as transmission and as absorption (what a resource saved before these were added has).
+	float low_frequency_transmission = SAME;
+	float mid_frequency_absorption = SAME;
 
 protected:
 	static void _bind_methods();
 
 public:
+	static constexpr float SAME = -1.0f;
+
 	// Defaults that a sound heard through a closed wall of a building would roughly have.
 	static constexpr float DEFAULT_TRANSMISSION = 0.3f;
 	static constexpr float DEFAULT_CUTOFF_FREQUENCY = 1500.0f;
@@ -62,6 +67,14 @@ public:
 	float get_absorption() const;
 	void set_high_frequency_absorption(float p_absorption);
 	float get_high_frequency_absorption() const;
+	void set_low_frequency_transmission(float p_transmission);
+	float get_low_frequency_transmission() const;
+	void set_mid_frequency_absorption(float p_absorption);
+	float get_mid_frequency_absorption() const;
+
+	// The values used, the ones left to follow filled in.
+	float get_effective_low_transmission() const { return low_frequency_transmission < 0.0f ? transmission : low_frequency_transmission; }
+	float get_effective_mid_absorption() const { return mid_frequency_absorption < 0.0f ? absorption : mid_frequency_absorption; }
 
 	AcousticMaterial() {}
 };

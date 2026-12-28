@@ -442,6 +442,12 @@
 		<member name="audio/acoustics/diffraction_max_distance" type="float" setter="" getter="" default="8.0">
 			How far, in meters, the search for a way round goes from the straight line between a sound and the listener, along the face of whatever is between them (see [member audio/general/3d_diffraction]). A doorway or the end of a wall further off than this is not found. A larger distance casts more rays for a sound that has no way round within it. [code]0[/code] looks for none. It is read every physics frame, so [method ProjectSettings.set_setting] changes it at run time.
 		</member>
+		<member name="audio/acoustics/early_reflections_max_sounds" type="int" setter="" getter="" default="16">
+			The most sounds that get early reflections at once, the ones nearest the listener (see [member audio/general/3d_early_reflections]). It is read at each update, so [method ProjectSettings.set_setting] changes it at run time.
+		</member>
+		<member name="audio/acoustics/early_reflections_max_sounds.web" type="int" setter="" getter="" default="8">
+			Web override for [member audio/acoustics/early_reflections_max_sounds].
+		</member>
 		<member name="audio/acoustics/layer_materials/layer_1" type="String" setter="" getter="" default="&quot;&quot;">
 			A path to the [AcousticMaterial] that colliders on 3D physics layer 1 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
 		</member>
@@ -584,6 +590,9 @@
 		</member>
 		<member name="audio/general/3d_diffraction" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], a 3D sound that occlusion finds something in the way of also gets to the listener round it. See [member AudioServer.diffraction_enabled], which changes it at run time. It does nothing while [member audio/general/3d_occlusion] is off.
+		</member>
+		<member name="audio/general/3d_early_reflections" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], 3D sounds are heard with their first echoes off the surfaces round the listener. The default for [member AudioServer.early_reflections_enabled].
 		</member>
 		<member name="audio/general/3d_hrtf" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], [AudioStreamPlayer3D] nodes are panned with HRTF (head-related transfer function) filters instead of the stereo pan when the game starts, which places sounds around the head, above and behind as well as left and right. It is meant for headphones and only applies to stereo output. This is the starting value of [member AudioServer.hrtf_enabled], which a game can change at any time, for instance from an options menu (see [method AudioServer.is_hrtf_supported]).
