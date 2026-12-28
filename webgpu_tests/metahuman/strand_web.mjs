@@ -34,7 +34,7 @@ for (const needed of [editor, template, path.join(source, "MH/head.dna")]) {
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "strand-web-"));
 const out = path.resolve(process.env.OUT ?? work);
 fs.mkdirSync(out, {recursive: true});
-const STRAND_SHADERS = ["MetahumanStrandRasterShaderRD", "MetahumanStrandResolveShaderRD", "MetahumanStrandSolidShaderRD", "StrandHairCompositeShaderRD"];
+const STRAND_SHADERS = ["MetahumanStrandRasterShaderRD", "MetahumanStrandResolveShaderRD", "MetahumanStrandSolidShaderRD", "MetahumanStrandUpsampleShaderRD", "StrandHairCompositeShaderRD"];
 
 // A copy of the project with its own editor settings and caches: what one has been exported as before does not
 // reach the next, unless an export is made in the same copy on purpose.
@@ -66,7 +66,9 @@ func _ready() -> void:
 	add_child(light)
 	var character: Node3D = (load("res://MH/head.dna") as PackedScene).instantiate()
 	add_child(character)
-	hair = character.find_children("*_strand_pass", "MetaHumanStrandHair", true, false)[0]
+	for node in character.find_children("*_strand_pass", "MetaHumanStrandHair", true, false):
+		if not node.face_hair:
+			hair = node
 	center = hair.get_strand_transform() * hair.strand_data.get_aabb().get_center()
 	var camera := Camera3D.new()
 	camera.fov = 30

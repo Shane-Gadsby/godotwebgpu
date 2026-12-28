@@ -33,6 +33,7 @@
 #include "metahuman_strand_data.h"
 
 #include "core/math/projection.h"
+#include "core/math/vector2i.h"
 #include "core/object/ref_counted.h"
 #include "core/os/mutex.h"
 
@@ -64,8 +65,16 @@ public:
 		float fade = 1.0;
 	};
 
+	// rendering/hair/strand_quality.
+	enum Quality {
+		QUALITY_RIBBONS, // The pass does not run.
+		QUALITY_REDUCED, // Half resolution, two depth slices, no far run.
+		QUALITY_FULL,
+	};
+
 	struct Frame {
 		LocalVector<Instance> instances;
+		int quality = QUALITY_FULL;
 	};
 
 private:
@@ -105,6 +114,10 @@ public:
 
 	// The share of strands to draw where a pixel covers p_pixel_size meters.
 	static float decimation_share(float p_pixel_size, float p_full_detail_pixel_size, float p_minimum);
+	// The size the hair is drawn at.
+	static Size2i hair_size(const Size2i &p_size, int p_pixel_scale) {
+		return Size2i((p_size.x + p_pixel_scale - 1) / p_pixel_scale, (p_size.y + p_pixel_scale - 1) / p_pixel_scale);
+	}
 
 	MetaHumanStrandEffect();
 	~MetaHumanStrandEffect();

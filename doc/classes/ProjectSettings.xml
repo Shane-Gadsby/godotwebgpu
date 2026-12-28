@@ -3778,6 +3778,21 @@
 		<member name="rendering/hair/strand_pass" type="bool" setter="" getter="" default="false">
 			Draws the scalp hair of MetaHumans imported with [code]metahuman/hair/strand_pass[/code] on strand by strand, inside the Forward+ renderer (see [MetaHumanStrandHair]). Off, or under another renderer, their ribbon hair is drawn. An export's shader baker includes the pass's shaders only when this is on.
 		</member>
+		<member name="rendering/hair/strand_quality" type="int" setter="" getter="" default="2">
+			The quality tier of the strand pass ([member rendering/hair/strand_pass]):
+			- [b]Ribbons[/b] (0): the pass does not run and MetaHuman hair stays ribbons.
+			- [b]Reduced[/b] (1): the hair is drawn at half the screen's resolution, with two depth slices, and brought back with an upsample that keeps it behind the scene's edges. Fewer strands are drawn far off.
+			- [b]Full[/b] (2): every strand, at the screen's resolution, in four depth slices.
+			Phones default to Ribbons ([code].mobile[/code], [code].web_android[/code] and [code].web_ios[/code] overrides).		</member>
+		<member name="rendering/hair/strand_quality.mobile" type="int" setter="" getter="" default="0">
+			Override for [member rendering/hair/strand_quality] on mobile devices.
+		</member>
+		<member name="rendering/hair/strand_quality.web_android" type="int" setter="" getter="" default="0">
+			Override for [member rendering/hair/strand_quality] in a browser on Android.
+		</member>
+		<member name="rendering/hair/strand_quality.web_ios" type="int" setter="" getter="" default="0">
+			Override for [member rendering/hair/strand_quality] in a browser on iOS.
+		</member>
 		<member name="rendering/hair/strand_switch" type="int" setter="" getter="" default="1">
 			With [member rendering/hair/strand_pass] on, whether a head changes between strands and ribbons by its size on screen:
 			- [b]Never[/b] (0): strands at any size.

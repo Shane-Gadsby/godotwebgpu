@@ -80,6 +80,12 @@ void initialize_metahuman_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(MetaHumanStrandHair);
 		// The strand hair pass in Forward+, for the characters imported with metahuman/hair/strand_pass.
 		GLOBAL_DEF_BASIC("rendering/hair/strand_pass", false);
+		// The quality tier: ribbons, strands at half resolution with two depth slices, or every strand. Phones
+		// stay on ribbons unless a project says otherwise.
+		GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "rendering/hair/strand_quality", PROPERTY_HINT_ENUM, "Ribbons,Reduced,Full"), 2);
+		GLOBAL_DEF("rendering/hair/strand_quality.mobile", 0);
+		GLOBAL_DEF("rendering/hair/strand_quality.web_android", 0);
+		GLOBAL_DEF("rendering/hair/strand_quality.web_ios", 0);
 		// Brows, lashes, beard, moustache and peach fuzz through the pass too, not as ribbons.
 		GLOBAL_DEF("rendering/hair/strand_face_hair", true);
 		// Where strands give way to ribbons, or ribbons to strands, by the head's size on screen.
@@ -95,7 +101,7 @@ void initialize_metahuman_module(ModuleInitializationLevel p_level) {
 		ShaderBakerExportPlugin::RunTimeShaders strands;
 		strands.is_wanted = _bake_strand_shaders;
 		strands.set_created = MetaHumanStrandEffect::set_shaders_for_bake;
-		strands.names = { "MetahumanStrandRasterShaderRD", "MetahumanStrandResolveShaderRD", "MetahumanStrandSolidShaderRD", "StrandHairCompositeShaderRD" };
+		strands.names = { "MetahumanStrandRasterShaderRD", "MetahumanStrandResolveShaderRD", "MetahumanStrandSolidShaderRD", "MetahumanStrandUpsampleShaderRD", "StrandHairCompositeShaderRD" };
 		ShaderBakerExportPlugin::add_run_time_shaders(strands);
 #endif
 	}

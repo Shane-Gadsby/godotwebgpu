@@ -81,8 +81,8 @@ layout(set = 0, binding = 9, std140) uniform Frame {
 	vec4 fog_height; // Height, height density, depth fog begin and end.
 	vec4 fog_shape; // Depth fog curve, sun scatter, volumetric fog's inverse length and detail spread.
 	mat4 sky_from_view;
-	vec4 sky; // Radiance energy, octahedral border.
-	vec4 probes; // Reflection atlas: octahedral border (offset, scale), roughest mipmap.
+	vec4 sky; // Radiance energy, octahedral border; the screen's size in hair pixels.
+	vec4 probes; // Reflection atlas: octahedral border (offset, scale), roughest mipmap; screen pixels to a hair pixel.
 }
 params;
 layout(set = 0, binding = 10, rgba16f) uniform restrict writeonly image2D color_image;
@@ -512,7 +512,8 @@ void main() {
 		imageStore(color_image, pix, vec4(0.0));
 		return;
 	}
-	vec2 ndc = vec2((float(pix.x) + 0.5) / float(params.size.x) * 2.0 - 1.0, 1.0 - (float(pix.y) + 0.5) / float(params.size.y) * 2.0);
+	vec2 screen_uv = (vec2(pix) + 0.5) / params.sky.zw;
+	vec2 ndc = vec2(screen_uv.x * 2.0 - 1.0, 1.0 - screen_uv.y * 2.0);
 	vec4 unprojected = params.view_from_clip * vec4(ndc, 0.5, 1.0);
 	// The camera is the origin.
 	vec3 ray = normalize(unprojected.xyz / unprojected.w);
@@ -526,7 +527,7 @@ void main() {
 	bool surface_found = false;
 	float fade = 1.0;
 	vec3 surface_pos = vec3(0.0);
-	uvec2 cluster_pos = uvec2(pix) >> params.cluster_shift;
+	uvec2 cluster_pos = uvec2(min(screen_uv, vec2(0.9999)) * params.sky.zw * params.probes.w) >> params.cluster_shift;
 	uint cluster_offset = (params.cluster_width * cluster_pos.y + cluster_pos.x) * (params.max_cluster_element_count_div_32 + 32u);
 	for (int k = 0; k < SLICES; k++) {
 		uint base = (pixel * uint(SLICES) + uint(k)) * 2u;
@@ -644,7 +645,7 @@ void main() {
 	// Fog at the frontmost hair, for all of the pixel's hair.
 	float alpha = 1.0 - transmittance;
 	if (surface_found) {
-		vec4 fog = fog_at(surface_pos, (vec2(pix) + 0.5) / vec2(params.size));
+		vec4 fog = fog_at(surface_pos, screen_uv);
 		sum = sum * fog.a + fog.rgb * alpha;
 	}
 	imageStore(color_image, pix, vec4(sum, alpha) * fade);

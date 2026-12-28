@@ -114,7 +114,8 @@ class StrandHairManager : public Object {
 
 	void _update() {
 		RenderingServer *rs = RenderingServer::get_singleton();
-		const bool enabled = GLOBAL_GET_CACHED(bool, "rendering/hair/strand_pass");
+		const int quality = GLOBAL_GET_CACHED(int, "rendering/hair/strand_quality");
+		const bool enabled = GLOBAL_GET_CACHED(bool, "rendering/hair/strand_pass") && quality != MetaHumanStrandEffect::QUALITY_RIBBONS;
 		const bool face_enabled = GLOBAL_GET_CACHED(bool, "rendering/hair/strand_face_hair");
 		// The heads of every viewport that may draw strands, and those it draws now.
 		HashMap<ObjectID, LocalVector<MetaHumanStrandEffect::Instance>> by_viewport;
@@ -171,6 +172,7 @@ class StrandHairManager : public Object {
 
 			MetaHumanStrandEffect::Frame frame;
 			frame.instances = E.value;
+			frame.quality = quality;
 			state.effect->set_frame(frame);
 		}
 		// After every viewport has read them: what this frame drew is next frame's past.

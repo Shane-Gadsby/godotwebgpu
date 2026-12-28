@@ -14,7 +14,7 @@ OUT="$(mktemp -d)"
 trap 'rm -r "$OUT"' EXIT
 
 failures=0
-for variant in raster:MODE_FRONT raster:MODE_NEAR raster:MODE_FAR solid: resolve: resolve:MODE_AREA_LIGHTS resolve:MODE_PROBES resolve:MODE_AREA_LIGHTS+MODE_PROBES; do
+for variant in raster:MODE_FRONT raster:MODE_NEAR raster:MODE_FAR solid: upsample: resolve: resolve:MODE_AREA_LIGHTS resolve:MODE_PROBES resolve:MODE_AREA_LIGHTS+MODE_PROBES; do
     name="${variant%:*}"
     define="${variant#*:}"
     source="$SHADERS/metahuman_strand_$name.glsl"

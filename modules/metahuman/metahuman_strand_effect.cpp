@@ -39,6 +39,7 @@
 #include "shaders/metahuman_strand_raster.glsl.gen.h"
 #include "shaders/metahuman_strand_resolve.glsl.gen.h"
 #include "shaders/metahuman_strand_solid.glsl.gen.h"
+#include "shaders/metahuman_strand_upsample.glsl.gen.h"
 
 #include "servers/rendering/renderer_rd/effects/strand_hair.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
@@ -98,6 +99,15 @@ struct RasterPush {
 	int32_t size[2];
 	float depth_ab[2];
 	float slices[4];
+	uint32_t pixel_scale;
+	uint32_t pad[3];
+};
+
+struct UpsamplePush {
+	int32_t size[2];
+	int32_t hair_size[2];
+	uint32_t scale;
+	uint32_t pad[3];
 };
 
 struct SolidPush {
@@ -172,6 +182,8 @@ struct MetaHumanStrandShaders {
 	RID raster_version;
 	RID resolve_version;
 	RID solid_version;
+	MetahumanStrandUpsampleShaderRD upsample_shader;
+	RID upsample_version;
 
 	MetaHumanStrandShaders() {
 		Vector<String> raster_modes;
@@ -191,12 +203,15 @@ struct MetaHumanStrandShaders {
 		solid_modes.push_back("");
 		solid_shader.initialize(solid_modes);
 		solid_version = solid_shader.version_create();
+		upsample_shader.initialize(solid_modes);
+		upsample_version = upsample_shader.version_create();
 	}
 
 	~MetaHumanStrandShaders() {
 		raster_shader.version_free(raster_version);
 		resolve_shader.version_free(resolve_version);
 		solid_shader.version_free(solid_version);
+		upsample_shader.version_free(upsample_version);
 	}
 };
 
@@ -210,6 +225,12 @@ struct MetaHumanStrandGPU {
 	RID resolve_pipelines[RESOLVE_MODE_MAX];
 	RID solid_shader_rid;
 	RID solid_pipeline;
+	RID upsample_shader_rid;
+	RID upsample_pipeline;
+	// The hair brought to the screen's size, when it is drawn smaller.
+	Size2i upsample_size;
+	RID upsampled_color;
+	RID upsampled_surface;
 	RID nearest_sampler;
 	RID linear_sampler;
 	RID mipmap_sampler; // For the area light and reflection atlases.
@@ -256,6 +277,10 @@ struct MetaHumanStrandGPU {
 		if (solid_shader_rid.is_valid()) {
 			solid_pipeline = rd->compute_pipeline_create(solid_shader_rid);
 		}
+		upsample_shader_rid = shaders.upsample_shader.version_get_shader(shaders.upsample_version, 0);
+		if (upsample_shader_rid.is_valid()) {
+			upsample_pipeline = rd->compute_pipeline_create(upsample_shader_rid);
+		}
 		RD::SamplerState state;
 		nearest_sampler = rd->sampler_create(state);
 		state.mag_filter = RD::SAMPLER_FILTER_LINEAR;
@@ -281,7 +306,7 @@ struct MetaHumanStrandGPU {
 	}
 
 	bool is_valid() const {
-		return raster_pipelines[RASTER_FRONT].is_valid() && raster_pipelines[RASTER_NEAR].is_valid() && raster_pipelines[RASTER_FAR].is_valid() && solid_pipeline.is_valid();
+		return raster_pipelines[RASTER_FRONT].is_valid() && raster_pipelines[RASTER_NEAR].is_valid() && raster_pipelines[RASTER_FAR].is_valid() && solid_pipeline.is_valid() && upsample_pipeline.is_valid();
 	}
 
 	void _free(RID &r_rid) {
@@ -302,6 +327,8 @@ struct MetaHumanStrandGPU {
 		_free(solid);
 		_free(color);
 		_free(surface);
+		_free(upsampled_color);
+		_free(upsampled_surface);
 		_free(nearest_sampler);
 		_free(linear_sampler);
 		_free(mipmap_sampler);
@@ -525,6 +552,26 @@ struct MetaHumanStrandGPU {
 		layers = RD::get_singleton()->storage_buffer_create(p_size.x * p_size.y * 4 * SLICES * 2);
 		solid = RD::get_singleton()->storage_buffer_create((p_size.x * p_size.y + 31) / 32 * 4);
 	}
+
+	void resize_upsampled(const Size2i &p_size) {
+		if (p_size == upsample_size) {
+			return;
+		}
+		_free(upsampled_color);
+		_free(upsampled_surface);
+		upsample_size = p_size;
+		if (p_size == Size2i()) {
+			return;
+		}
+		RD::TextureFormat format;
+		format.width = p_size.x;
+		format.height = p_size.y;
+		format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+		format.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+		upsampled_color = RD::get_singleton()->texture_create(format, RD::TextureView());
+		format.format = RD::DATA_FORMAT_R32G32B32A32_SFLOAT;
+		upsampled_surface = RD::get_singleton()->texture_create(format, RD::TextureView());
+	}
 };
 
 namespace {
@@ -561,8 +608,8 @@ Dictionary MetaHumanStrandEffect::get_statistics() {
 #ifdef RD_ENABLED
 bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_input, RendererRD::StrandHairSource::Output &r_output) {
 	RenderingDevice *rd = RD::get_singleton();
-	const Size2i size = p_input.size;
-	if (size.x <= 0 || size.y <= 0) {
+	const Size2i screen = p_input.size;
+	if (screen.x <= 0 || screen.y <= 0) {
 		return false;
 	}
 	Frame current;
@@ -583,7 +630,13 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	}
 	const Transform3D camera = p_input.camera;
 	const Projection clip_from_world = projection * Projection(camera.affine_inverse());
-	const float pixels_per_meter = projection.columns[1][1] * 0.5f * size.y;
+	const bool reduced = current.quality == QUALITY_REDUCED;
+	const int scale = reduced ? 2 : 1;
+	// Everything below up to the upsample is drawn at this size.
+	const Size2i size = hair_size(screen, scale);
+	// Hair pixels: the decimation and the widths see them, so a half resolution tier draws half the strands at
+	// the distance where full detail starts to thin.
+	const float pixels_per_meter = projection.columns[1][1] * 0.5f * screen.y / scale;
 
 	// Heads on screen, nearest first.
 	struct Visible {
@@ -713,9 +766,16 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	push.slices[1] = SLICE_ENDS[1];
 	push.slices[2] = SLICE_ENDS[2];
 	push.slices[3] = MINIMUM_COVERAGE;
+	push.pixel_scale = scale;
+	if (reduced) {
+		// Two slices: a front one, and everything behind it in the second.
+		push.slices[0] = SLICE_ENDS[2] * 0.4f;
+		push.slices[1] = 1000.0f;
+		push.slices[2] = 1000.0f;
+	}
 
 	static const char *mode_names[RASTER_MODE_MAX] = { "MetaHuman strands: front", "MetaHuman strands: near", "MetaHuman strands: far" };
-	for (int mode = 0; mode < RASTER_MODE_MAX; mode++) {
+	for (int mode = 0; mode < (reduced ? int(RASTER_FAR) : int(RASTER_MODE_MAX)); mode++) {
 		rd->capture_timestamp(mode_names[mode]);
 		if (mode == RASTER_FAR) {
 			// Every word is written, so nothing to clear.
@@ -758,7 +818,7 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	_store(Projection(camera), resolve.world_from_view);
 	_store4(resolve.ambient, p_input.ambient_color.r, p_input.ambient_color.g, p_input.ambient_color.b, p_input.sky_radiance.is_valid() ? p_input.ambient_sky_mix : 0.0f);
 	_store(Projection(Transform3D(p_input.sky_from_view)), resolve.sky_from_view);
-	_store4(resolve.sky, p_input.ambient_sky_energy, p_input.sky_radiance_border, 0.0f, 0.0f);
+	_store4(resolve.sky, p_input.ambient_sky_energy, p_input.sky_radiance_border, float(screen.x) / scale, float(screen.y) / scale);
 	resolve.size[0] = size.x;
 	resolve.size[1] = size.y;
 	resolve.instance_count = instances.size();
@@ -766,11 +826,12 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	resolve.depth_ab[0] = push.depth_ab[0];
 	resolve.depth_ab[1] = push.depth_ab[1];
 	resolve.cluster_shift = Math::get_shift_from_power_of_2(p_input.cluster_size);
-	resolve.cluster_width = Math::division_round_up(uint32_t(size.x), p_input.cluster_size);
+	// The clusters are the screen's.
+	resolve.cluster_width = Math::division_round_up(uint32_t(screen.x), p_input.cluster_size);
 	resolve.max_cluster_element_count_div_32 = p_input.cluster_max_elements / 32;
-	resolve.cluster_type_size = resolve.cluster_width * Math::division_round_up(uint32_t(size.y), p_input.cluster_size) * (p_input.cluster_max_elements / 32 + 32);
+	resolve.cluster_type_size = resolve.cluster_width * Math::division_round_up(uint32_t(screen.y), p_input.cluster_size) * (p_input.cluster_max_elements / 32 + 32);
 	resolve.inv_z_far = 1.0f / p_input.z_far;
-	_store4(resolve.probes, p_input.reflection_atlas_border.x, p_input.reflection_atlas_border.y, p_input.reflection_max_lod, 0.0f);
+	_store4(resolve.probes, p_input.reflection_atlas_border.x, p_input.reflection_atlas_border.y, p_input.reflection_max_lod, float(scale));
 	resolve.flags = (p_input.fog_enabled ? FLAG_FOG : 0) | (p_input.depth_fog ? FLAG_DEPTH_FOG : 0) | (p_input.volumetric_fog.is_valid() ? FLAG_VOLUMETRIC_FOG : 0);
 	_store4(resolve.fog_color_density, p_input.fog_color.r, p_input.fog_color.g, p_input.fog_color.b, p_input.fog_density);
 	_store4(resolve.fog_height, p_input.fog_height, p_input.fog_height_density, p_input.fog_depth_begin, p_input.fog_depth_end);
@@ -825,13 +886,35 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(gpu->resolve_shaders[resolve_mode], 0, resolve_uniforms), 0);
 	rd->compute_list_dispatch_threads(list, size.x, size.y, 1);
 	rd->compute_list_end();
-	rd->capture_timestamp("MetaHuman strands: end");
 
 	r_output.color = gpu->color;
 	r_output.surface = gpu->surface;
+	gpu->resize_upsampled(scale > 1 ? screen : Size2i());
+	if (scale > 1) {
+		rd->capture_timestamp("MetaHuman strands: upsample");
+		const LocalVector<RD::Uniform> upsample_uniforms = {
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ gpu->nearest_sampler, gpu->color })),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ gpu->nearest_sampler, gpu->surface })),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ gpu->nearest_sampler, depth })),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 3, gpu->upsampled_color),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, gpu->upsampled_surface),
+		};
+		const UpsamplePush upsample_push = { { screen.x, screen.y }, { size.x, size.y }, uint32_t(scale), {} };
+		const RD::ComputeListID upsample_list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(upsample_list, gpu->upsample_pipeline);
+		rd->compute_list_bind_uniform_set(upsample_list, UniformSetCacheRD::get_singleton()->get_cache_vec(gpu->upsample_shader_rid, 0, upsample_uniforms), 0);
+		rd->compute_list_set_push_constant(upsample_list, &upsample_push, sizeof(UpsamplePush));
+		rd->compute_list_dispatch_threads(upsample_list, screen.x, screen.y, 1);
+		rd->compute_list_end();
+		r_output.color = gpu->upsampled_color;
+		r_output.surface = gpu->upsampled_surface;
+	}
+	rd->capture_timestamp("MetaHuman strands: end");
 
 	MutexLock lock(mutex);
 	statistics["instances"] = instances.size();
+	statistics["pixel_scale"] = scale;
+	statistics["slices"] = reduced ? 2 : 4;
 	statistics["segments"] = segments;
 	statistics["directional_lights"] = p_input.directional_light_count;
 	statistics["area_lights"] = p_input.area_light_count;

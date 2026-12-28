@@ -214,8 +214,91 @@ func run() -> void:
 	await check_area_light(hair, center, solid, grey)
 	await check_probes(camera, center, solid, grey)
 	await check_switch(hair, camera, center, ribbon_nodes, grey)
+	await check_quality(hair, camera, center, ribbon_nodes, grey)
 	await check_face(character, hair, face, camera, grey)
 	finish()
+
+# rendering/hair/strand_quality: the reduced tier (half resolution, two slices) covers what the full one does
+# and keeps behind an opaque edge in front of the head; the ribbons tier draws ribbons.
+func check_quality(hair: MetaHumanStrandHair, camera: Camera3D, center: Vector3, ribbon_nodes: Array[Node], grey: Color) -> void:
+	darkness()
+	var sun: DirectionalLight3D = viewport.find_children("*", "DirectionalLight3D", false, false)[0]
+	sun.visible = true
+	sun.shadow_enabled = false
+	sun.rotation_degrees = Vector3(-30, 30, 0)
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.5, 0.5, 0.5)
+	camera.fov = 30
+	camera.cull_mask = 0xFFFFF
+	camera.look_at_from_position(center + Vector3(0.45, 0.05, 0.85), center + Vector3(0, -0.02, 0))
+	hair.visible = false
+	await process_frame
+	await process_frame
+	var shown := {}
+	for node in ribbon_nodes:
+		shown[node] = node.visible
+		node.visible = false
+	var bald := await shot(grey)
+	# An opaque wall in front of the right half of the picture, nearer than the head.
+	var wall := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.4, 0.8)
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = Color(0, 0.6, 0)
+	quad.material = material
+	wall.mesh = quad
+	viewport.add_child(wall)
+	var towards := camera.global_position - center
+	wall.global_transform = Transform3D(camera.global_basis, center + towards * 0.5 + camera.global_basis.x * 0.2)
+	var walled_bald := await shot(grey)
+	wall.visible = false
+	for node in ribbon_nodes:
+		node.visible = shown[node]
+	hair.visible = true
+	var full := await shot(grey)
+	ProjectSettings.set_setting("rendering/hair/strand_quality", 1)
+	var reduced := await shot(grey)
+	check(hair.is_strand_pass_active(), "the reduced tier draws strands")
+	reduced.save_png("res://strand_shots/reduced.png")
+	full.save_png("res://strand_shots/full.png")
+	var full_mask := mask(full, bald)
+	var reduced_mask := mask(reduced, bald)
+	var near_reduced := grown(reduced_mask, 3)
+	var near_full := grown(full_mask, 3)
+	var full_count := 0
+	var reduced_count := 0
+	var covered := 0
+	var within := 0
+	var differ := 0
+	for i in full_mask.size():
+		full_count += full_mask[i]
+		reduced_count += reduced_mask[i]
+		covered += full_mask[i] & near_reduced[i]
+		within += reduced_mask[i] & near_full[i]
+		differ += full_mask[i] ^ reduced_mask[i]
+	check(covered > full_count * 0.95 and within > reduced_count * 0.95 and differ > 0, "the reduced tier covers what the full one does, more coarsely (%d and %d pixels of %d and %d; %d differ)" % [covered, within, full_count, reduced_count, differ])
+	wall.visible = true
+	var walled := await shot(grey)
+	walled.save_png("res://strand_shots/reduced_walled.png")
+	# Where the wall is, it is all that shows.
+	var over_wall := 0
+	var wall_pixels := 0
+	var data := walled.get_data().to_float32_array()
+	var empty := walled_bald.get_data().to_float32_array()
+	for i in SIZE.x * SIZE.y:
+		if empty[i * 3 + 1] > 0.25 and empty[i * 3] < 0.05 and empty[i * 3 + 2] < 0.05:
+			wall_pixels += 1
+			if absf(data[i * 3 + 1] - empty[i * 3 + 1]) > HAIR or data[i * 3] > 0.05:
+				over_wall += 1
+	check(wall_pixels > 5000 and over_wall == 0, "the reduced tier's hair stays behind the wall in front of the head (%d of %d wall pixels touched)" % [over_wall, wall_pixels])
+	wall.queue_free()
+	ProjectSettings.set_setting("rendering/hair/strand_quality", 0)
+	await shot(grey)
+	check(not hair.is_strand_pass_active(), "the ribbons tier draws ribbons")
+	ProjectSettings.set_setting("rendering/hair/strand_quality", 2)
+	await shot(grey)
+	check(hair.is_strand_pass_active(), "and the full tier strands again")
 
 # Where p_image's pixels unlike p_base are, on average.
 func centroid(p_mask: PackedByteArray) -> Vector2:
