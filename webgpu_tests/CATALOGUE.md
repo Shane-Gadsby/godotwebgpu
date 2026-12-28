@@ -1076,7 +1076,7 @@ webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
 
 # lighting_truth (tasks 1124, 1125): two rooms (window, doorway, windowless room, props, head-sized spheres) against a path traced picture,
 # brightness and error by region (sunlit floor, sunlit room's shade, windowless room, heads) for no GI, SDFGI, VoxelGI, ray traced GI
-# and CinematicPreset's lighting tiers (preset, preset_rt: room A shade 0.8 to 1.3 of truth, board task 1126)
+# and CinematicPreset's lighting tiers (preset, preset_rt, preset_lighter: room A shade 0.8 to 1.3 of truth, board task 1126)
 # (rtgi rows SKIP without ray queries). Where walls meet in the windowless room has its own region (roomB_junction): probes the
 # surface cannot see leaked in there as bright seams (task 1128). roomB_seam is the 4 cm along those edges, for a line a few pixels
 # wide. Judge every bounce light or sky occlusion change with it. Ranges in expected.json; truth/ is Cycles
