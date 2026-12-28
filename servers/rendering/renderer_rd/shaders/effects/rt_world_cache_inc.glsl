@@ -50,12 +50,18 @@ uint rt_cache_hash(uvec4 p_key, uint p_seed) {
 	return rt_pcg(p_key.x + rt_pcg(p_key.y + rt_pcg(p_key.z + rt_pcg(p_key.w + rt_pcg(p_seed)))));
 }
 
+// The side of the cells at p_position, which doubles with each doubling of its distance to the camera.
+float rt_cache_cell_size(vec3 p_position, out uint r_level) {
+	float distance = length(p_position - rt_scene.camera_world.xyz);
+	r_level = uint(clamp(ceil(log2(max(distance, 0.001) / RT_CACHE_BASE_DISTANCE)), 0.0, 15.0));
+	return RT_CACHE_BASE_CELL * float(1u << r_level);
+}
+
 // The slot of the cell holding the surface at p_position facing p_normal, taking a free or long forgotten one where it has
 // none yet and p_insert is true. RT_CACHE_NONE: not there, and no room.
 uint rt_cache_find(vec3 p_position, vec3 p_normal, bool p_insert) {
-	float distance = length(p_position - rt_scene.camera_world.xyz);
-	uint level = uint(clamp(ceil(log2(max(distance, 0.001) / RT_CACHE_BASE_DISTANCE)), 0.0, 15.0));
-	float size = RT_CACHE_BASE_CELL * float(1u << level);
+	uint level;
+	float size = rt_cache_cell_size(p_position, level);
 	// Stepped off the surface, so a face lying on a cell boundary does not flicker between two cells.
 	ivec3 cell = ivec3(floor((p_position + p_normal * (size * 0.25)) / size));
 	// The face of the cube the normal points through: the two sides of a thin wall never share a cell.
@@ -126,6 +132,18 @@ bool rt_cache_request(vec3 p_position, vec3 p_normal, vec3 p_albedo, vec3 p_emis
 	}
 	if (rt_cache.data[slot].count == 0u) {
 		return false;
+	}
+	// Read from a random point up to half a cell away along the surface, where that has a value: over the pixels and frames
+	// the cells blend into each other in place of showing their squares (the jitter of Binder et al.). Only the read moves:
+	// the cell asked for and the point left in it stay the hit's own, which is on the surface for certain.
+	uint level;
+	float size = rt_cache_cell_size(p_position, level);
+	uint seed = rt_pcg(floatBitsToUint(p_position.x) + rt_pcg(floatBitsToUint(p_position.y) + rt_pcg(floatBitsToUint(p_position.z) + rt_pcg(frame))));
+	vec2 jitter = vec2(float(seed & 0xFFFFu), float(seed >> 16u)) * (1.0 / 65536.0) - 0.5;
+	mat3 basis = rt_basis(p_normal);
+	uint near = rt_cache_find(p_position + (basis[0] * jitter.x + basis[1] * jitter.y) * size, p_normal, false);
+	if (near != RT_CACHE_NONE && rt_cache.data[near].count != 0u) {
+		slot = near;
 	}
 	r_direct = rt_cache.data[slot].direct;
 	r_indirect = rt_cache.data[slot].indirect;

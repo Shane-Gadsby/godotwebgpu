@@ -1207,7 +1207,7 @@ void RenderForwardClustered::_raytracing_update_world_cache(RenderDataRD *p_rend
 	if (p_render_data->environment.is_valid()) {
 		max_distance = MAX(max_distance, environment_get_ssil_radius(p_render_data->environment) * 4.0f);
 	}
-	rt.effects->update_world_cache(max_distance, cache.fast_frames > 0 ? 4 : 32);
+	rt.effects->update_world_cache(max_distance, cache.fast_frames > 0 ? 4 : 128);
 	cache.fast_frames = cache.fast_frames > 0 ? cache.fast_frames - 1 : 0;
 
 	RD::get_singleton()->draw_command_end_label();
