@@ -46,6 +46,29 @@ params;
 #define BOKEH_LONGITUDINAL_CA (1u << 11u)
 #define BOKEH_PHYSICAL_SIZE (1u << 12u)
 
+// The silhouettes of things in focus against a blurred background (board task 1179). MSAA averages the samples' depths, so a partly covered pixel on such a silhouette has a blur size between
+// the object's and the background's: blurring it by that would throw away its anti-aliasing. The
+// blur size pass gives it the object's size instead. In 1 / distance (what the depth buffer holds, up to a scale), the
+// averaged depth is linear in coverage, so this is the share of the pixel the near surface covers.
+float bokeh_edge_coverage(float p_depth, float p_near_depth, float p_far_depth) {
+	float d = params.orthogonal ? -p_depth : 1.0 / p_depth;
+	float near_d = params.orthogonal ? -p_near_depth : 1.0 / p_near_depth;
+	float far_d = params.orthogonal ? -p_far_depth : 1.0 / p_far_depth;
+	return (d - far_d) / max(near_d - far_d, 1e-9);
+}
+
+// The half-size blur is upsampled bilinearly into the full-size pixels. A half-size texel in focus (or blurred much less
+// than the pixel, and not in front of it) holds that sharp surface's color, not light that reaches the pixel, so it
+// would bleed around the silhouette in half-size blocks. This weighs such texels down.
+float bokeh_upsample_weight(float p_texel_size, float p_pixel_size) {
+	if (p_pixel_size <= 0.0) {
+		return 1.0;
+	}
+	// A texel blurred in front of the focus spreads over the pixel. One under a pixel is sharp, whichever its sign (a
+	// surface a fraction of a millimeter in front of the focus has a tiny negative blur size).
+	return clamp(p_texel_size < 0.0 ? -p_texel_size : p_texel_size / p_pixel_size, 0.0, 1.0);
+}
+
 // The box and hexagon gathers with CameraAttributesPhysical.dof_physical_blur_size (BOKEH_PHYSICAL_SIZE). Upstream's
 // gather adds the pixel's own color for every sample outside the blur and divides by all 2 * steps + 1 samples, so it
 // is a box of the blur's width only when the blur fills the gather's reach; the physical blur's reach is fixed (32
