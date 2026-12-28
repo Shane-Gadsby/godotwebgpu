@@ -742,6 +742,10 @@ func _run_slab() -> void:
 						await get_tree().process_frame
 					await RenderingServer.frame_post_draw
 					var img := get_viewport().get_texture().get_image()
+					# On the web a readback arrives some frames after it is asked for, and is empty until then.
+					while img == null or img.is_empty():
+						await get_tree().process_frame
+						img = get_viewport().get_texture().get_image()
 					var value := 0.0
 					for y in range(-1, 2):
 						for x in range(-1, 2):
