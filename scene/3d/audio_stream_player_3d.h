@@ -32,6 +32,7 @@
 
 #include "core/templates/fixed_vector.h"
 #include "scene/3d/node_3d.h"
+#include "servers/audio/audio_reflections.h"
 #include "servers/audio/audio_server_constants.h"
 #include "servers/audio/audio_server_enums.h"
 
@@ -134,6 +135,13 @@ private:
 	float occlusion_gain = 1.0f;
 	float occlusion_cutoff_hz = 0.0f;
 	float occlusion_low_gain = 1.0f;
+	// Early reflections: the echoes the tracer last found, for which listener, and whether the server has any taps.
+	bool use_early_reflections = true;
+	AudioReflections::Slots reflection_slots;
+	ObjectID reflection_listener;
+	AudioReflections::Taps reflection_taps;
+	bool reflections_sent = false;
+	void _apply_reflections(const Ref<AudioStreamPlayback> &p_playback);
 	// Diffraction: how far round the sound comes to the listener named (AudioDiffraction::get_bend()); zero: straight.
 	Vector3 diffraction_bend;
 	ObjectID diffraction_listener;
@@ -249,6 +257,11 @@ public:
 	float get_occlusion_gain() const;
 	float get_occlusion_cutoff_frequency() const;
 	float get_occlusion_low_frequency_gain() const;
+	void set_use_early_reflections(bool p_enable);
+	bool is_using_early_reflections() const;
+	TypedArray<Dictionary> get_early_reflections() const;
+	bool get_reflection_query(AudioOcclusionQuery &r_query) const;
+	void set_reflection_result(const AudioReflections::Slots &p_slots, ObjectID p_listener);
 	Vector3 get_diffraction_direction() const;
 	void set_use_reverb(bool p_enable);
 	bool is_using_reverb() const;

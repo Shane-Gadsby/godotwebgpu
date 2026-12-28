@@ -124,6 +124,12 @@
 				Returns the name of the current audio driver. The default usually depends on the operating system, but may be overridden via the [code]--audio-driver[/code] [url=$DOCS_URL/tutorials/editor/command_line_tutorial.html]command line argument[/url]. [code]--headless[/code] also automatically sets the audio driver to [code]Dummy[/code]. See also [member ProjectSettings.audio/driver/driver].
 			</description>
 		</method>
+		<method name="get_early_reflection_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what the early reflection tracer did in its last update, as a [Dictionary] with the keys [code]"sounds"[/code] (how many sounds it looked for echoes of), [code]"taps"[/code] (how many echoes it found for them), [code]"rays"[/code] and [code]"usec"[/code] (how long the update took, in microseconds). All are [code]0[/code] before the first update.
+			</description>
+		</method>
 		<method name="get_input_buffer_length_frames" experimental="">
 			<return type="int" />
 			<description>
@@ -248,6 +254,18 @@
 			<param index="0" name="bus_idx" type="int" />
 			<description>
 				If [code]true[/code], the bus at index [param bus_idx] is in solo mode.
+			</description>
+		</method>
+		<method name="is_early_reflections_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if early reflections are enabled and supported.
+			</description>
+		</method>
+		<method name="is_early_reflections_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the audio driver can play early reflections.
 			</description>
 		</method>
 		<method name="is_hrtf_active" qualifiers="const">
@@ -454,6 +472,11 @@
 			If [code]true[/code], a sound that occlusion finds something in the way of also gets to the listener round it: over a shelf, past the end of a wall, through a doorway. It has no effect while occlusion is not active (see [member occlusion_enabled]), and costs nothing for a sound in plain sight. Set the default for new runs of the game with [member ProjectSettings.audio/general/3d_diffraction].
 			The engine looks for points to each side of, above and below whatever is in the way that see both the listener and the sound, over one edge or two, no further than [member ProjectSettings.audio/acoustics/diffraction_max_distance] from the straight line. Each way found loses more the longer it is than the straight line and the higher the frequency (the barrier formula of Maekawa, Kurze and Anderson), and what arrives by it is added to what comes through the wall, as one level and one low-pass cutoff. The sound is panned from the edge it comes round, as far as that edge carries it (see [method AudioStreamPlayer3D.get_diffraction_direction]). Ways are looked for 10 times a second while the listener or the sound moves, twice a second while both stand still, for at most four sounds a physics frame, and changes are smoothed over time.
 			[b]Note:[/b] Every collider that sound is blocked by (see [member ProjectSettings.audio/acoustics/collision_mask]) stops a way round, whatever its material lets through. A way with more than two bends, such as through two doorways that are not in line and then over a screen, is not found.
+		</member>
+		<member name="early_reflections_enabled" type="bool" setter="set_early_reflections_enabled" getter="is_early_reflections_enabled" default="false">
+			If [code]true[/code], each [AudioStreamPlayer3D] is also heard as its first echoes off the surfaces round the listener: up to six, each delayed by the longer way it went, quieter by what the surface absorbed, and panned from the direction it arrives from (see [method AudioStreamPlayer3D.get_early_reflections]). Set the default for new runs of the game with [member ProjectSettings.audio/general/3d_early_reflections].
+			The echoes are image sources (Allen and Berkeley, Borish): the sound mirrored in a surface, kept when the point it bounces at is on the surface and both legs of the way are clear. Only one bounce is followed, and only echoes that arrive within 100 ms of the sound itself. The surfaces are those that 48 rays from the listener find, so a small one can be missed. They are looked for 15 times a second, for the [member ProjectSettings.audio/acoustics/early_reflections_max_sounds] sounds nearest the listener. The echoes go to the sound's bus, and are not changed by occlusion, which is about the straight line.
+			[b]Note:[/b] For [constant AudioServer.PLAYBACK_TYPE_STREAM] playback, echoes still on their way are cut off when the stream ends.
 		</member>
 		<member name="hrtf_enabled" type="bool" setter="set_hrtf_enabled" getter="is_hrtf_enabled" default="false">
 			If [code]true[/code], [AudioStreamPlayer3D] nodes are panned with HRTF filters instead of the stereo pan, as long as the output is stereo (see [method is_hrtf_active]). Set the default for new runs of the game with [member ProjectSettings.audio/general/3d_hrtf]. A node can opt out with [member AudioStreamPlayer3D.use_hrtf]. Switching it on or off while sounds play crossfades over one mixing block (about 10 ms).

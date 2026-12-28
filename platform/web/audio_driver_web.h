@@ -71,6 +71,8 @@ private:
 		float occlusion_gain = 1.0;
 		float occlusion_cutoff_hz = 0.0;
 		float occlusion_low_gain = 1.0;
+		AudioReflections::Taps reflections;
+		int reflection_bus = 0;
 		float reverb_send = 0.0;
 		int reverb_zone = 0;
 		float reverb_listener_send = 0.0;
@@ -145,6 +147,7 @@ public:
 	virtual void set_sample_hrtf_quality(AuSE::HRTFQuality p_quality) override;
 	virtual void set_sample_playback_hrtf(const Ref<AudioSamplePlayback> &p_playback, bool p_enabled, const Vector3 &p_direction) override;
 	virtual void set_sample_playback_occlusion(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_cutoff_hz, float p_low_gain) override;
+	virtual void set_sample_playback_reflections(const Ref<AudioSamplePlayback> &p_playback, const AudioReflections::Taps &p_taps, int p_bus) override;
 	virtual bool is_reverb_supported() const override;
 	virtual void set_sample_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse, int p_zone) override;
 	virtual void set_sample_reverb_level(float p_level) override;

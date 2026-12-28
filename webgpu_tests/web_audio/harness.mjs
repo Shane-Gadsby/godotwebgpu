@@ -98,6 +98,16 @@ export async function openPage(chromePath, browserName = 'chrome') {
 		window.OCC_BYTES = bytes;
 	}, readFileSync(join(here, 'occlusion_reference.bin')).toString('base64'));
 	await page.addScriptTag({ content: readFileSync(join(here, 'occlusion_tests.js'), 'utf8') + '\nvar OCC_REF = parseOcclusionReference(OCC_BYTES);\n' });
+	// Early reflections: the native delay line's run (reflections_reference.bin).
+	await page.evaluate((b64) => {
+		const bin = atob(b64);
+		const bytes = new Uint8Array(bin.length);
+		for (let i = 0; i < bin.length; i++) {
+			bytes[i] = bin.charCodeAt(i);
+		}
+		window.REFL_BYTES = bytes;
+	}, readFileSync(join(here, 'reflections_reference.bin')).toString('base64'));
+	await page.addScriptTag({ content: readFileSync(join(here, 'reflections_tests.js'), 'utf8') + '\nvar REFL_REF = parseReflectionsReference(REFL_BYTES);\n' });
 
 	// Reverb: the native send and convolver's run (reverb_reference.bin).
 	await page.evaluate((b64) => {

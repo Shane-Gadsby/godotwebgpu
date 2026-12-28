@@ -246,6 +246,23 @@ void AudioServer::_mix_step() {
 			}
 		}
 
+		// Early reflections: echoes of the sound as it is before occlusion (which is the straight line's alone), into the
+		// sound's bus.
+		if (playback->reflection_line) {
+			const AudioReflections::Taps silent;
+			const AudioReflections::Taps &target = fading_out ? silent : playback->reflection_taps;
+			AudioFrame *outputs[AudioReflections::CHANNEL_PAIRS] = {};
+			int outputs_count = 0;
+			if (!target.is_silent() || playback->reflection_line->is_sounding()) {
+				const int bus_idx = thread_find_bus_index(playback->reflection_bus);
+				outputs_count = MIN(channel_count, AudioReflections::CHANNEL_PAIRS);
+				for (int c = 0; c < outputs_count; c++) {
+					outputs[c] = thread_get_channel_mix_buffer(bus_idx, c);
+				}
+			}
+			playback->reflection_line->process(buf, buffer_size, target, outputs_count, outputs);
+		}
+
 		// Dynamic occlusion: the gain and low-pass the tracer measured for this sound. A sound that takes no part
 		// (cutoff 0) costs nothing, until it has once, and then keeps its settled filter.
 		{
@@ -613,6 +630,9 @@ void AudioServer::_delete_stream_playback_list_node(AudioStreamPlaybackListNode 
 	playback_list.erase(p_playback_node, [](AudioStreamPlaybackListNode *p) {
 		delete p->prev_bus_details;
 		delete p->bus_details.load();
+		if (p->reflection_line) {
+			memdelete(p->reflection_line);
+		}
 		p->stream_playback.unref();
 		delete p;
 	});
@@ -1419,6 +1439,57 @@ void AudioServer::set_playback_occlusion(Ref<AudioStreamPlayback> p_playback, fl
 	playback_node->occlusion_low_gain.set(low_gain);
 }
 
+bool AudioServer::is_early_reflections_supported() const {
+	return AudioDriver::get_singleton() && AudioDriver::get_singleton()->is_early_reflections_supported();
+}
+
+void AudioServer::set_playback_reflections(Ref<AudioStreamPlayback> p_playback, const AudioReflections::Taps &p_taps, const StringName &p_bus) {
+	ERR_FAIL_COND(p_playback.is_null());
+
+	// Samples.
+	if (p_playback->get_is_sample() && p_playback->get_sample_playback().is_valid()) {
+		AudioDriver::get_singleton()->set_sample_playback_reflections(p_playback->get_sample_playback(), p_taps, MAX(get_bus_index(p_bus), 0));
+		return;
+	}
+
+	AudioStreamPlaybackListNode *playback_node = _find_playback_list_node(p_playback);
+	if (!playback_node || (!playback_node->reflection_line && p_taps.is_silent())) {
+		return;
+	}
+	if (playback_node->reflection_line && playback_node->reflection_bus == p_bus && playback_node->reflection_taps == p_taps) {
+		return;
+	}
+	AudioReflectionDelayLine *line = nullptr;
+	if (!playback_node->reflection_line) {
+		// Allocated here, not on the mixer thread.
+		line = memnew(AudioReflectionDelayLine);
+		line->init(get_mix_rate());
+	}
+	lock();
+	if (line) {
+		playback_node->reflection_line = line;
+	}
+	playback_node->reflection_taps = p_taps;
+	playback_node->reflection_bus = p_bus;
+	unlock();
+}
+
+void AudioServer::set_early_reflection_stats(int p_sounds, int p_taps, int p_rays, uint64_t p_usec) {
+	reflection_stats_sounds = p_sounds;
+	reflection_stats_taps = p_taps;
+	reflection_stats_rays = p_rays;
+	reflection_stats_usec = p_usec;
+}
+
+Dictionary AudioServer::get_early_reflection_stats() const {
+	Dictionary stats;
+	stats["sounds"] = reflection_stats_sounds;
+	stats["taps"] = reflection_stats_taps;
+	stats["rays"] = reflection_stats_rays;
+	stats["usec"] = reflection_stats_usec;
+	return stats;
+}
+
 void AudioServer::set_occlusion_enabled(bool p_enabled) {
 	if (p_enabled) {
 		occlusion_enabled.set();
@@ -1860,6 +1931,7 @@ void AudioServer::init() {
 	occlusion_quality.set((int)GLOBAL_DEF(PropertyInfo(Variant::INT, "audio/general/3d_occlusion_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), (int)AuSE::OCCLUSION_QUALITY_MEDIUM));
 	set_occlusion_enabled(GLOBAL_DEF("audio/general/3d_occlusion", false));
 	set_diffraction_enabled(GLOBAL_DEF("audio/general/3d_diffraction", true));
+	set_early_reflections_enabled(GLOBAL_DEF("audio/general/3d_early_reflections", false));
 	reverb_quality.set((int)GLOBAL_DEF(PropertyInfo(Variant::INT, "audio/general/3d_reverb_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), (int)AuSE::REVERB_QUALITY_MEDIUM));
 	set_reverb_bus(GLOBAL_DEF(PropertyInfo(Variant::STRING_NAME, "audio/general/3d_reverb_bus"), "Master"));
 	set_reverb_level_db(GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "audio/general/3d_reverb_level_db", PROPERTY_HINT_RANGE, "-60,12,0.1,suffix:dB"), 0.0f));
@@ -2544,6 +2616,11 @@ void AudioServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_occlusion_quality", "quality"), &AudioServer::set_occlusion_quality);
 	ClassDB::bind_method(D_METHOD("get_occlusion_quality"), &AudioServer::get_occlusion_quality);
 	ClassDB::bind_method(D_METHOD("is_occlusion_supported"), &AudioServer::is_occlusion_supported);
+	ClassDB::bind_method(D_METHOD("set_early_reflections_enabled", "enabled"), &AudioServer::set_early_reflections_enabled);
+	ClassDB::bind_method(D_METHOD("is_early_reflections_enabled"), &AudioServer::is_early_reflections_enabled);
+	ClassDB::bind_method(D_METHOD("is_early_reflections_supported"), &AudioServer::is_early_reflections_supported);
+	ClassDB::bind_method(D_METHOD("is_early_reflections_active"), &AudioServer::is_early_reflections_active);
+	ClassDB::bind_method(D_METHOD("get_early_reflection_stats"), &AudioServer::get_early_reflection_stats);
 	ClassDB::bind_method(D_METHOD("set_diffraction_enabled", "enabled"), &AudioServer::set_diffraction_enabled);
 	ClassDB::bind_method(D_METHOD("is_diffraction_enabled"), &AudioServer::is_diffraction_enabled);
 	ClassDB::bind_method(D_METHOD("is_occlusion_active"), &AudioServer::is_occlusion_active);
@@ -2582,6 +2659,7 @@ void AudioServer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "hrtf_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), "set_hrtf_quality", "get_hrtf_quality");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "occlusion_enabled"), "set_occlusion_enabled", "is_occlusion_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "diffraction_enabled"), "set_diffraction_enabled", "is_diffraction_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "early_reflections_enabled"), "set_early_reflections_enabled", "is_early_reflections_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "occlusion_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), "set_occlusion_quality", "get_occlusion_quality");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "occlusion_default_material", PROPERTY_HINT_RESOURCE_TYPE, "AcousticMaterial"), "set_occlusion_default_material", "get_occlusion_default_material");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "reverb_enabled"), "set_reverb_enabled", "is_reverb_enabled");

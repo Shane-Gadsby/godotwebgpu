@@ -487,6 +487,9 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	const OCCLUSION_OPEN_CUTOFF_HZ = 20000;
 	const OCCLUSION_MIN_CUTOFF_HZ = 40;
 	const OCCLUSION_LOW_SHELF_HZ = 500;
+	// Early reflections (servers/audio/audio_reflections.h): the longest delay of a tap and how fast a delay follows.
+	const REFLECTION_MAX_DELAY = 0.1;
+	const REFLECTION_DELAY_TIME_CONSTANT = 0.05;
 	/** @type {number} */
 	const outputChannels = Math.min(ctx.destination.channelCount, VOLUME_CHANNELS);
 
@@ -528,6 +531,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	 *   setHighshelf: function(number, number): void,
 	 *   setHrtf: function(boolean, number, number, number, number=): void,
 	 *   setOcclusion: function(number, number, number=, number=): void,
+	 *   setReflections: function(number, !Float32Array, !Float32Array, number=): void,
 	 *   setReverbSend: function(number, number=, number=, number=, number=): void,
 	 *   refreshReverbSend: function(): void,
 	 *   refreshHrtf: function(number=): void,
@@ -1303,6 +1307,10 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				}
 				active = false;
 			},
+			/** Makes the first volumes fade in instead of applying at once. */
+			fadeInFromSilence() {
+				active = true;
+			},
 			/** @param {!AudioNode} newFrom */
 			reconnect(newFrom) {
 				newFrom.connect(splitter);
@@ -1357,6 +1365,12 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		/** @type {?GodotBus} */
 		let reverbSource = null;
 		let reverbBusGain = 1;
+		// Early reflections: a mono mix of the fader (before occlusion, which is the straight line's alone), and for
+		// each tap a delay and a mixer into the sound's bus, made when the engine first asks for one.
+		/** @type {?GainNode} */
+		let reflectionInput = null;
+		/** @type {!Array<?{delay: !DelayNode, spread: !GainNode, mixer: !Object, bus: !GodotBus, audible: boolean}>} */
+		const reflections = [];
 		/** @type {!AudioNode} What the highshelf filter or the mixers listen to. */
 		let head = fader;
 		/** @type {!AudioNode} */
@@ -1489,6 +1503,14 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			}
 			if (filter) {
 				filter.disconnect();
+			}
+			if (reflectionInput) {
+				reflectionInput.disconnect();
+				reflections.forEach((state) => {
+					state.delay.disconnect();
+					state.spread.disconnect();
+					state.mixer.clear();
+				});
 			}
 			mixers.forEach((mixer) => mixer.clear());
 			mixers.clear();
@@ -1648,6 +1670,12 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			filter.frequency.setTargetAtTime(cutoffHz, now, RAMP_TIME_CONSTANT);
 			filter.gain.setTargetAtTime(db, now, RAMP_TIME_CONSTANT);
 		}
+		/** Puts the reflections' input back on the fader, whose connections occlusion redoes. */
+		function connectReflections() {
+			if (reflectionInput) {
+				fader.connect(reflectionInput);
+			}
+		}
 		/**
 		 * Dynamic occlusion: the gain and low-pass cutoff the engine's tracer measured (AudioOcclusionFilter does the
 		 * same for Stream playback). Both approach the new values over about a mix block, like the volumes. A cutoff
@@ -1676,6 +1704,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				fader.disconnect();
 				fader.connect(occlusionShelf);
 				occlusionShelf.connect(occlusionFilter);
+				connectReflections();
 			};
 			if (!occlusionFilter) {
 				if (!wants) {
@@ -1694,6 +1723,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				} else {
 					fader.disconnect();
 					fader.connect(occlusionFilter);
+					connectReflections();
 				}
 				occlusionFilter.connect(occlusionGain);
 				head = occlusionGain;
@@ -1714,6 +1744,70 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			}
 			occlusionFilter.frequency.setTargetAtTime(targetCutoff, now, RAMP_TIME_CONSTANT);
 			occlusionGain.gain.setTargetAtTime(targetGain, now, RAMP_TIME_CONSTANT);
+		}
+		/**
+		 * The early reflections of this sound, as AudioReflectionDelayLine mixes them for Stream playback: a delay and a
+		 * volume on each channel of the bus for each tap. A tap that was silent starts at its delay and fades in; one that
+		 * was heard moves to its delay (a little Doppler).
+		 * @param {number} busIndex
+		 * @param {!Float32Array} delays Seconds, one per tap. Not kept.
+		 * @param {!Float32Array} volumes VOLUME_CHANNELS per tap. Not kept.
+		 * @param {number=} when Context time the change counts from, now by default (tests schedule ahead).
+		 */
+		function setReflections(busIndex, delays, volumes, when) {
+			const bus = getBus(busIndex);
+			if (retired || !bus) {
+				return;
+			}
+			const now = when ?? ctx.currentTime;
+			for (let tap = 0; tap < delays.length; tap++) {
+				let audible = false;
+				for (let ch = 0; ch < outputChannels; ch++) {
+					audible ||= volumes[tap * VOLUME_CHANNELS + ch] !== 0;
+				}
+				let state = reflections[tap];
+				if (!state && !audible) {
+					continue;
+				}
+				const seconds = Math.min(Math.max(delays[tap], 0), REFLECTION_MAX_DELAY);
+				if (!state) {
+					if (!reflectionInput) {
+						reflectionInput = ctx.createGain();
+						reflectionInput.channelCount = 1;
+						reflectionInput.channelCountMode = 'explicit';
+						reflectionInput.channelInterpretation = 'speakers';
+						connectReflections();
+					}
+					const delay = ctx.createDelay(REFLECTION_MAX_DELAY);
+					delay.delayTime.value = seconds;
+					const spread = ctx.createGain();
+					spread.channelCount = 2;
+					spread.channelCountMode = 'explicit';
+					spread.channelInterpretation = 'speakers';
+					reflectionInput.connect(delay);
+					delay.connect(spread);
+					const mixer = createMixer(bus, spread);
+					mixer.fadeInFromSilence();
+					state = { delay, spread, mixer, bus, audible: false };
+					reflections[tap] = state;
+				} else if (state.bus !== bus) {
+					state.mixer.clear();
+					state.spread.disconnect();
+					state.mixer = createMixer(bus, state.spread);
+					state.mixer.fadeInFromSilence();
+					state.bus = bus;
+				}
+				if (audible) {
+					if (state.audible) {
+						state.delay.delayTime.setTargetAtTime(seconds, now, REFLECTION_DELAY_TIME_CONSTANT);
+					} else {
+						state.delay.delayTime.cancelScheduledValues(now);
+						state.delay.delayTime.setValueAtTime(seconds, now);
+					}
+				}
+				state.mixer.setVolume(volumes, tap * VOLUME_CHANNELS);
+				state.audible = audible;
+			}
 		}
 		/**
 		 * @param {number} z A reverb zone.
@@ -1863,6 +1957,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			setPitchScale,
 			setHighshelf,
 			setOcclusion,
+			setReflections,
 			setReverbSend,
 			refreshReverbSend,
 			setHrtf,
@@ -2320,6 +2415,21 @@ const _GodotAudioSampleDriver = {
 		const playback = GodotAudio.sample_driver.getPlayback(p_id);
 		if (playback) {
 			playback.setHighshelf(p_gain, p_cutoff_hz);
+		}
+	},
+
+	godot_audio_sample_set_reflections__proxy: 'sync',
+	godot_audio_sample_set_reflections__sig: 'viiiii',
+	godot_audio_sample_set_reflections: function (p_id, p_bus, p_delays, p_volumes, p_taps) {
+		if (!GodotAudio.sample_driver) {
+			return;
+		}
+		const playback = GodotAudio.sample_driver.getPlayback(p_id);
+		if (playback) {
+			const VOLUME_CHANNELS = 8;
+			const delays = GodotRuntime.heapSub(HEAPF32, p_delays, p_taps); // Not kept.
+			const volumes = GodotRuntime.heapSub(HEAPF32, p_volumes, p_taps * VOLUME_CHANNELS); // Not kept.
+			playback.setReflections(p_bus, delays, volumes);
 		}
 	},
 

@@ -245,6 +245,7 @@
 #include "scene/3d/atmosphere_time_of_day.h"
 #include "scene/3d/audio_listener_3d.h"
 #include "scene/3d/audio_occlusion_tracer.h"
+#include "scene/3d/audio_reflection_tracer.h"
 #include "scene/3d/audio_reverb_tracer.h"
 #include "scene/3d/audio_stream_player_3d.h"
 #include "scene/3d/bone_attachment_3d.h"
@@ -953,6 +954,7 @@ void register_scene_types() {
 #ifndef PHYSICS_3D_DISABLED
 	AudioOcclusionTracer::create();
 	AudioReverbTracer::create();
+	AudioReflectionTracer::create();
 #endif
 	GDREGISTER_VIRTUAL_CLASS(PrimitiveMesh);
 	GDREGISTER_CLASS(BoxMesh);
@@ -1421,6 +1423,7 @@ void unregister_scene_types() {
 
 #if !defined(_3D_DISABLED) && !defined(PHYSICS_3D_DISABLED)
 	AudioReverbTracer::destroy();
+	AudioReflectionTracer::destroy();
 	AudioOcclusionTracer::destroy();
 #endif
 

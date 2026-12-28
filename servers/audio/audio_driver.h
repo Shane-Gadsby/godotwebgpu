@@ -33,6 +33,7 @@
 #include "core/math/vector3.h"
 #include "core/templates/vector.h"
 #include "core/variant/variant.h"
+#include "servers/audio/audio_reflections.h"
 #include "servers/audio/audio_server_enums.h"
 
 struct AudioFrame;
@@ -157,6 +158,10 @@ public:
 	// of 0 takes the playback out of occlusion.
 	virtual bool is_occlusion_supported() const { return true; }
 	virtual void set_sample_playback_occlusion(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_cutoff_hz, float p_low_gain) {}
+
+	// Early reflections of Sample playbacks: the taps AudioReflectionDelayLine would mix, to the bus of index p_bus.
+	virtual bool is_early_reflections_supported() const { return true; }
+	virtual void set_sample_playback_reflections(const Ref<AudioSamplePlayback> &p_playback, const AudioReflections::Taps &p_taps, int p_bus) {}
 
 	// Path-traced reverb of Sample playbacks (the web's): a send per playback into the convolver of its zone, which the driver
 	// gives that zone's impulse response (the same AudioServer's convolvers run for Stream playback), mixed into the reverb

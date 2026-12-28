@@ -455,6 +455,32 @@ listener (bq jobs 4282 and 4283, GTX 1080 machine).
   porch); reflections (§3.8 has the reverb, §3.11 the early reflections); a way whose face points stick out further than
   the straight line's two faces; a doorway narrower than the step between offsets (0.75 m at most).
 
+### 3.11 Early reflections (built, task 1169)
+
+First-order image sources: a sound mirrored in a surface is where its echo off that surface seems to come from
+(J. B. Allen and D. A. Berkeley, "Image method for efficiently simulating small-room acoustics", JASA 65, 1979, 943-950,
+for a box; J. Borish, "Extension of the image model to arbitrary polyhedra", JASA 75, 1984, 1827-1836, for any
+surfaces). Borish's two tests make an image count: the point the echo bounces at lies on the surface, and both legs are
+clear. Each is one physics ray.
+
+- **Surfaces** are planes found by 48 rays from the listener (at most 24, shared by all its sounds). A sound also tries
+  the planes it already has echoes on, so one the probe misses for a moment is kept.
+- **Taps**: the six loudest, at most 100 ms after the direct sound. A tap keeps its surface; one that loses it is silent
+  for an update before another takes it, so a delay never jumps while it can be heard.
+- **Level**, next to the sound itself: `sqrt(1 - absorption)` of the middle band, times direct distance over path
+  length. Each tap is one level: no filter per tap.
+- **Direction**: the image, panned by volume (also when the sound itself goes through HRTF, a choice made for cost).
+- **Delay line**: the sound's mono mix before occlusion (after HRTF), a read position per tap that follows the delay
+  with a 50 ms time constant (a little Doppler). `AudioReflectionDelayLine` natively; DelayNodes in the web Sample
+  driver, held together by `webgpu_tests/web_audio/reflections_reference.bin`.
+- **Cost**: at 15 Hz, 48 probe rays and up to about 2 rays per plane per sound, on the main thread between physics
+  steps. A six-wall room with one sound is 60 rays and about 10 us natively. Sounds beyond
+  `audio/acoustics/early_reflections_max_sounds` (16, web 8, nearest first) get none.
+- **Off by default** (`audio/general/3d_early_reflections`), like occlusion and reverb.
+- **Limits**: one bounce only; no diffraction of an echo; small surfaces can be missed by the probe; the traced
+  reverb's impulse response also holds early energy, so with both on the first 100 ms are counted twice; a Stream
+  sound's echoes stop when the stream does.
+
 ## 4. The two halves of each feature
 
 | feature | native (`AudioServer`) | web (`GodotSampleDriver`) |
