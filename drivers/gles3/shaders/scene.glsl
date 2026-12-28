@@ -2155,6 +2155,73 @@ vec3 cc_layer_tint(float paths, float amount) {
 #define CC_LAYER_DIFFUSE_ENTRY(m_amount) (float(1.0) - float(0.086) * (m_amount))
 #endif // LIGHT_CLEARCOAT_LAYER_USED
 
+#ifdef LIGHT_IRIDESCENCE_USED
+// Thin film iridescence: the Fresnel term of glTF's KHR_materials_iridescence specification, which approximates L. Belcour and
+// P. Barla, "A Practical Extension to Microfacet Theory for the Modeling of Varying Iridescence", 2017. The interference is
+// integrated over the spectrum analytically and the result is in linear Rec. 709. Thickness is in nanometres.
+vec3 iridescence_sensitivity(float opd, vec3 shift) {
+	float phase = 2.0 * M_PI * opd * 1.0e-9;
+	const vec3 val = vec3(5.4856e-13, 4.4201e-13, 5.2481e-13);
+	const vec3 pos = vec3(1.6810e+06, 1.7953e+06, 2.2084e+06);
+	const vec3 var = vec3(4.3278e+09, 9.3046e+09, 6.6121e+09);
+	vec3 xyz = val * sqrt(2.0 * M_PI * var) * cos(pos * phase + shift) * exp(-phase * phase * var);
+	xyz.x += 9.7470e-14 * sqrt(2.0 * M_PI * 4.5282e+09) * cos(2.2399e+06 * phase + shift.x) * exp(-4.5282e+09 * phase * phase);
+	xyz /= 1.0685e-7;
+	const mat3 xyz_to_rec709 = mat3(
+			3.2404542, -0.9692660, 0.0556434,
+			-1.5371385, 1.8760108, -0.2040259,
+			-0.4985314, 0.0415560, 1.0572252);
+	return xyz_to_rec709 * xyz;
+}
+
+// A film of the given index in air over a base that reflects base_f0 head on, seen at cos_theta.
+vec3 iridescence_thin_film(float film_ior, float thickness, vec3 base_f0, float cos_theta) {
+	float cos2_sq = 1.0 - (1.0 - cos_theta * cos_theta) / (film_ior * film_ior);
+	if (cos2_sq < 0.0) {
+		return vec3(1.0); // Total internal reflection.
+	}
+	float cos2 = sqrt(cos2_sq);
+
+	float r0 = (film_ior - 1.0) / (film_ior + 1.0);
+	float r12 = mix(r0 * r0, 1.0, pow(1.0 - cos_theta, 5.0));
+	float t121 = 1.0 - r12;
+
+	vec3 sqrt_f0 = sqrt(clamp(base_f0, vec3(0.0), vec3(0.999)) + 0.0001);
+	vec3 base_ior = (1.0 + sqrt_f0) / (1.0 - sqrt_f0);
+	vec3 r1 = (base_ior - film_ior) / (base_ior + film_ior);
+	vec3 r23 = mix(r1 * r1, vec3(1.0), pow(1.0 - cos2, 5.0));
+
+	// Base phases: pi where the ray meets a lower index, 0 elsewhere. Air is never denser than the film.
+	vec3 phi = vec3(M_PI) + mix(vec3(0.0), vec3(M_PI), lessThan(base_ior, vec3(film_ior)));
+	float opd = 2.0 * film_ior * thickness * cos2;
+
+	vec3 r123_sq = clamp(r12 * r23, 1e-5, 0.9999);
+	vec3 r123 = sqrt(r123_sq);
+	vec3 rs = t121 * t121 * r23 / (1.0 - r123_sq);
+
+	vec3 result = r12 + rs; // The term without interference.
+	vec3 cm = rs - t121;
+	for (int m = 1; m <= 2; m++) {
+		cm *= r123;
+		result += cm * 2.0 * iridescence_sensitivity(float(m) * opd, float(m) * phi);
+	}
+	return clamp(result, vec3(0.0), vec3(1.0));
+}
+
+// Set by iridescence_setup() before any light is computed; see scene_forward_lights_inc.glsl.
+vec3 iridescence_fresnel = vec3(0.0);
+float iridescence_amount = 0.0;
+
+void iridescence_setup(float amount, float film_ior, float thickness, vec3 f0, float NdotV) {
+	iridescence_amount = thickness > 0.0 ? clamp(amount, 0.0, 1.0) : 0.0;
+	iridescence_fresnel = iridescence_thin_film(max(film_ior, 1.0), thickness, f0, clamp(NdotV, 1e-4, 1.0));
+}
+
+float iridescence_base_scale() {
+	return 1.0 - iridescence_amount * max(iridescence_fresnel.r, max(iridescence_fresnel.g, iridescence_fresnel.b));
+}
+#endif // LIGHT_IRIDESCENCE_USED
+
 #ifdef LIGHT_SHEEN_USED
 // The sheen lobe of glTF's KHR_materials_sheen specification: the "Charlie" distribution of A. Conty Estevez and C. Kulla,
 // "Production Friendly Microfacet Sheen BRDF", 2017, with the visibility term of D. Neubelt and M. Pettineo, "Crafting a
@@ -2461,6 +2528,9 @@ void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, bool is_di
 	// https://google.github.io/filament/Filament.html#lighting/occlusion/specularocclusion
 	float f90 = clamp(50.0 * f0.g, 0.0, 1.0);
 	vec3 F = f0 + (f90 - f0) * cLdotH5;
+#ifdef LIGHT_IRIDESCENCE_USED
+	F = mix(F, iridescence_fresnel, iridescence_amount);
+#endif
 
 	vec3 specular_brdf_NL = energy_compensation * cNdotL * D * F * G;
 
@@ -2615,6 +2685,9 @@ void light_process_area(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 
 	float f90 = clamp(dot(f0, vec3(50.0 * 0.33)), metallic, 1.0);
 	vec3 fresnel_color = f0 * max(ltc_fresnel.x, 0.0) + (f90 - f0) * max(ltc_fresnel.y, 0.0);
+#ifdef LIGHT_IRIDESCENCE_USED
+	fresnel_color = mix(fresnel_color, iridescence_fresnel * max(ltc_fresnel.x, 0.0), iridescence_amount);
+#endif
 
 	float light_length = max(0.0, dist);
 	float light_attenuation_raw = get_omni_spot_attenuation(light_length, area_lights[idx].inv_radius, area_lights[idx].attenuation);
@@ -3129,6 +3202,11 @@ void main() {
 	vec3 sheen_color = vec3(1.0);
 	float sheen_roughness = 0.5;
 #endif
+#ifdef LIGHT_IRIDESCENCE_USED
+	float iridescence = 0.0;
+	float iridescence_ior = 1.3;
+	float iridescence_thickness = 400.0;
+#endif
 	float anisotropy = 0.0;
 	vec2 anisotropy_flow = vec2(1.0, 0.0);
 #ifdef PREMUL_ALPHA_USED
@@ -3481,9 +3559,17 @@ void main() {
 	vec3 diffuse_light = vec3(0.0, 0.0, 0.0);
 	vec3 ambient_light = vec3(0.0, 0.0, 0.0);
 
+#if defined(LIGHT_IRIDESCENCE_USED) && !defined(MODE_UNSHADED) && !defined(MODE_RENDER_DEPTH)
+	iridescence_setup(iridescence, iridescence_ior, iridescence_thickness, f0, dot(normal, view));
+#endif
+
 #if !defined(BASE_PASS) && !defined(USE_VERTEX_LIGHTING) && defined(SPECULAR_SCHLICK_GGX) && !defined(DIFFUSE_TOON) && !defined(AMBIENT_LIGHT_DISABLED)
 	// An additive pass has no reflections, but its light's highlight is scaled as the base pass's are.
+#ifdef LIGHT_IRIDESCENCE_USED
+	energy_compensation = get_energy_compensation(mix(f0, iridescence_fresnel, iridescence_amount), env_brdf_white(roughness, clamp(dot(normal, view), 0.0, 1.0)));
+#else
 	energy_compensation = get_energy_compensation(f0, env_brdf_white(roughness, clamp(dot(normal, view), 0.0, 1.0)));
+#endif
 #endif
 
 #if defined(LIGHT_CLEARCOAT_LAYER_USED) && !defined(MODE_UNSHADED) && !defined(MODE_RENDER_DEPTH)
@@ -3521,6 +3607,9 @@ void main() {
 		float f90 = clamp(50.0 * dielectric_f0, 0.0, 1.0);
 		float e_spec = get_energy_compensation(vec3(dielectric_f0), split_sum.x + split_sum.y).x * (split_sum.x * dielectric_f0 + split_sum.y * f90);
 		diffuse_energy = 1.0 - clamp(e_spec, 0.0, 1.0);
+#ifdef LIGHT_IRIDESCENCE_USED
+		diffuse_energy = mix(diffuse_energy, 1.0, iridescence_amount); // iridescence_base_scale() takes its place.
+#endif
 	}
 #endif
 
@@ -3874,8 +3963,15 @@ void main() {
 		// but after environment, GI, and reflection probes are added
 		float ndotv = clamp(dot(normal, view), 0.0, 1.0);
 		vec2 env = env_brdf_approx(roughness, ndotv);
+#ifdef LIGHT_IRIDESCENCE_USED
+		// The film's term stands for both F0 and F90, so the split sum's total is what reflects it.
+		vec3 irid_ms_f0 = mix(f0, iridescence_fresnel, iridescence_amount);
+		specular_light *= get_energy_compensation(irid_ms_f0, env.x + env.y) * mix(env.x * f0 + env.y * clamp(50.0 * f0.g, metallic, 1.0), iridescence_fresnel * (env.x + env.y), iridescence_amount);
+		energy_compensation = get_energy_compensation(irid_ms_f0, env_brdf_white(roughness, ndotv));
+#else
 		specular_light *= get_energy_compensation(f0, env.x + env.y) * (env.x * f0 + env.y * clamp(50.0 * f0.g, metallic, 1.0));
 		energy_compensation = get_energy_compensation(f0, env_brdf_white(roughness, ndotv));
+#endif
 #ifdef LIGHT_CLEARCOAT_LAYER_USED
 		{
 			// What is under the coat is seen in and out through it, and the coat's reflection lies over it.
@@ -3896,7 +3992,11 @@ void main() {
 #endif // !AMBIENT_LIGHT_DISABLED
 	specular_light += lightmap_specular_light;
 #ifdef USE_VERTEX_LIGHTING
+#ifdef LIGHT_IRIDESCENCE_USED
+	specular_light += specular_light_interp * mix(f0, iridescence_fresnel, iridescence_amount);
+#else
 	specular_light += specular_light_interp * f0;
+#endif
 	diffuse_light += diffuse_light_interp;
 #else
 
@@ -4075,7 +4175,11 @@ void main() {
 
 #ifdef USE_VERTEX_LIGHTING
 	diffuse_light = additive_diffuse_light_interp;
+#ifdef LIGHT_IRIDESCENCE_USED
+	specular_light = additive_specular_light_interp * mix(f0, iridescence_fresnel, iridescence_amount);
+#else
 	specular_light = additive_specular_light_interp * f0;
+#endif
 #endif // USE_VERTEX_LIGHTING
 #endif // USE_ADDITIVE_LIGHTING
 
@@ -4415,6 +4519,10 @@ void main() {
 	diffuse_light *= diffuse_energy;
 #endif
 #endif
+#ifdef LIGHT_IRIDESCENCE_USED
+	diffuse_light *= iridescence_base_scale();
+	ambient_light *= iridescence_base_scale();
+#endif
 #ifdef LIGHT_SHEEN_USED
 	sheen_layer(ao, diffuse_light, ambient_light, specular_light);
 #endif
@@ -4470,6 +4578,9 @@ void main() {
 	diffuse_light *= 1.0 - metallic;
 #if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
 	diffuse_light *= diffuse_energy;
+#endif
+#ifdef LIGHT_IRIDESCENCE_USED
+	diffuse_light *= iridescence_base_scale();
 #endif
 #ifdef LIGHT_SHEEN_USED
 	{

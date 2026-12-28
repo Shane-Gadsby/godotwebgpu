@@ -1382,6 +1382,9 @@ MaterialStorage::MaterialStorage() {
 		actions.renames["SHEEN"] = "sheen";
 		actions.renames["SHEEN_COLOR"] = "sheen_color";
 		actions.renames["SHEEN_ROUGHNESS"] = "sheen_roughness";
+		actions.renames["IRIDESCENCE"] = "iridescence";
+		actions.renames["IRIDESCENCE_IOR"] = "iridescence_ior";
+		actions.renames["IRIDESCENCE_THICKNESS"] = "iridescence_thickness";
 		actions.renames["ANISOTROPY"] = "anisotropy";
 		actions.renames["ANISOTROPY_FLOW"] = "anisotropy_flow";
 		actions.renames["SPECULAR_LOBES"] = "specular_lobes";
@@ -1448,6 +1451,9 @@ MaterialStorage::MaterialStorage() {
 		actions.usage_defines["SHEEN"] = "#define LIGHT_SHEEN_USED\n";
 		actions.usage_defines["SHEEN_COLOR"] = "@SHEEN";
 		actions.usage_defines["SHEEN_ROUGHNESS"] = "@SHEEN";
+		actions.usage_defines["IRIDESCENCE"] = "#define LIGHT_IRIDESCENCE_USED\n";
+		actions.usage_defines["IRIDESCENCE_IOR"] = "@IRIDESCENCE";
+		actions.usage_defines["IRIDESCENCE_THICKNESS"] = "@IRIDESCENCE";
 		actions.usage_defines["ANISOTROPY"] = "#define LIGHT_ANISOTROPY_USED\n";
 		actions.usage_defines["ANISOTROPY_FLOW"] = "@ANISOTROPY";
 		actions.usage_defines["AO"] = "#define AO_USED\n";
