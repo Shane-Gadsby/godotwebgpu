@@ -416,10 +416,12 @@ void fragment() {
 }
 
 void light() {
-	float n_dot_l = max(dot(NORMAL, LIGHT), 0.0);
-	float n_dot_v = max(dot(NORMAL, VIEW), 1e-4);
+	// Clamped to 1 as well: the dot of two unit vectors can round a hair over it, the pow(1.0 - x, 5.0) below is
+	// then NaN, and the scatter pass spreads that one pixel into a black rectangle (task 1176).
+	float n_dot_l = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);
+	float n_dot_v = clamp(dot(NORMAL, VIEW), 1e-4, 1.0);
 	float coat = mix(occluded_cornea, 1.0, v_eye.y);
-	float iris_n_l = max(dot(v_iris_normal, LIGHT), 0.0);
+	float iris_n_l = clamp(dot(v_iris_normal, LIGHT), 0.0, 1.0);
 	// The caustic (see above). Below c = 0.25 the division stops, so it stays bounded at grazing light.
 	float c = max(dot(v_eye_axis, LIGHT), 0.0);
 	float u = dot(v_iris_point, LIGHT);
@@ -428,7 +430,7 @@ void light() {
 	float coat_alpha = mix(0.001, 0.1, cornea_roughness);
 	if (LIGHT_IS_AREA) {
 		// The cornea mirrors the light as a disc of its solid angle: light() is not given its corners.
-		float coat_n_v = max(dot(v_cornea_normal, VIEW), 0.0);
+		float coat_n_v = clamp(dot(v_cornea_normal, VIEW), 0.0, 1.0);
 		float coat_fresnel = mix(0.04, 1.0, pow(1.0 - coat_n_v, 5.0)) * coat;
 		float radius = sqrt(LIGHT_AREA_DIFFUSE_MULTIPLIER.g / max(n_dot_l, 0.1));
 		float off = acos(clamp(dot(reflect(-VIEW, v_cornea_normal), LIGHT), -1.0, 1.0));
