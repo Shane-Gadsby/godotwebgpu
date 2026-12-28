@@ -156,8 +156,11 @@ public:
 		float tonemap_custom_grade[4] = {}; // Saturation before and after the curve, blue correction, unused.
 		float tonemap_custom_sweeteners[4] = {}; // ACEScg working space, reference glow, red modifier (0 or 1).
 		float reserved[10][4] = {};
+		// The scene grade (scene_grading_inc.glsl): for shadows, midtones and highlights in turn, saturation, contrast,
+		// power (1 / gamma), gain and offset; [0][3] is the shadows max, [1][3] the highlights min.
+		float scene_grading[15][4] = {};
 	};
-	static_assert(sizeof(EnvironmentEffectsUBO) == 256, "EnvironmentEffectsUBO must match environment_effects_inc.glsl.");
+	static_assert(sizeof(EnvironmentEffectsUBO) == 496, "EnvironmentEffectsUBO must match environment_effects_inc.glsl.");
 
 private:
 	static RendererEnvironmentStorage *singleton;
@@ -313,6 +316,19 @@ private:
 		float adjustments_saturation = 1.0f;
 		bool use_1d_color_correction = false;
 		RID color_correction;
+
+		/* Scene grading */
+		struct SceneGradingRange {
+			Color saturation = Color(1, 1, 1);
+			Color contrast = Color(1, 1, 1);
+			Color gamma = Color(1, 1, 1);
+			Color gain = Color(1, 1, 1);
+			Vector3 offset;
+		};
+		bool scene_grading_enabled = false;
+		float scene_grading_shadows_max = 0.09;
+		float scene_grading_highlights_min = 0.5;
+		SceneGradingRange scene_grading[RSE::ENV_SCENE_GRADING_RANGE_MAX];
 
 		/* Color grading */
 		RendererColorGrading::Params color_grading;
@@ -538,6 +554,12 @@ public:
 	float environment_get_adjustments_saturation(RID p_env) const;
 	bool environment_get_use_1d_color_correction(RID p_env) const;
 	RID environment_get_color_correction(RID p_env) const;
+
+	/* Scene grading */
+	void environment_set_scene_grading(RID p_env, bool p_enable, float p_shadows_max, float p_highlights_min);
+	void environment_set_scene_grading_range(RID p_env, RSE::EnvironmentSceneGradingRange p_range, const Color &p_saturation, const Color &p_contrast, const Color &p_gamma, const Color &p_gain, const Vector3 &p_offset);
+	// True when scene grading is on and some setting is not neutral: the renderers leave it out of the frame otherwise.
+	bool environment_is_scene_grading_active(RID p_env) const;
 
 	/* Color grading */
 	void environment_set_color_grading(RID p_env, bool p_enable, const Color &p_color_filter, float p_hue_shift, float p_vibrance, const Color &p_lift, const Color &p_gamma, const Color &p_gain);

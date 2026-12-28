@@ -92,6 +92,9 @@ layout(set = 0, binding = 6) uniform SAMPLER_FORMAT source_glare;
 #include "environment_effects_inc.glsl"
 #include "tonemap_custom_inc.glsl"
 
+// After tonemap_custom_inc.glsl, whose AP1 matrices it uses.
+#include "scene_grading_inc.glsl"
+
 #ifndef SUBPASS
 #ifdef USE_MULTIVIEW
 #define CAMERA_LENS_FETCH(m_uv) textureLod(source_color, vec3(m_uv, ViewIndex), 0.0)
@@ -122,6 +125,7 @@ layout(constant_id = 17) const bool glow_mode_mix = false;
 layout(constant_id = 18) const bool use_white_balance = false;
 layout(constant_id = 19) const bool tonemapper_custom = false;
 layout(constant_id = 20) const bool tonemapper_custom_acescg = false;
+layout(constant_id = 21) const bool use_scene_grading = false;
 
 #include "camera_grain_inc.glsl"
 
@@ -335,7 +339,10 @@ vec3 apply_tonemapping(vec3 color) { // inputs are LINEAR
 
 	// Ensure color values passed to tonemappers are positive.
 	// They can be negative in the case of negative lights, which leads to undesired behavior.
-	color = max(vec3(0.0), color);
+	// A scene graded in ACEScg is left as it is: what is outside Rec. 709 is not negative in ACEScg, where that curve runs.
+	if (!(use_scene_grading && tonemapper_custom_acescg)) {
+		color = max(vec3(0.0), color);
+	}
 
 	if (tonemapper_reinhard) {
 		return tonemap_reinhard(color);
@@ -907,6 +914,11 @@ void main() {
 #endif
 	}
 
+	// The Environment's scene grade, on the finished scene-linear picture.
+	if (use_scene_grading) {
+		color.rgb = scene_grading_apply(color.rgb, tonemapper_custom_acescg, environment_effects.scene_grading);
+	}
+
 	// Tonemap to lower dynamic range.
 
 	color.rgb = apply_camera_tonemapping(color.rgb, CAMERA_LUT_PARAMS);
@@ -924,6 +936,9 @@ void main() {
 		}
 		if (use_white_balance) {
 			glow = apply_white_balance(glow, vec3(params.white_balance[0], params.white_balance[1], params.white_balance[2]));
+		}
+		if (use_scene_grading) {
+			glow = scene_grading_apply(glow, tonemapper_custom_acescg, environment_effects.scene_grading);
 		}
 		glow = apply_camera_tonemapping(glow, CAMERA_LUT_PARAMS);
 		color.rgb = apply_glow(color.rgb, glow, params.white);

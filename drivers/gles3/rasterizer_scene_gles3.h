@@ -568,6 +568,7 @@ private:
 			float tonemap_custom[3][4] = {};
 			float tonemap_custom_grade[4] = {};
 			float tonemap_custom_sweeteners[4] = {};
+			float scene_grading[15][4] = {}; // The Environment's scene grade (scene_grading_inc.glsl).
 		};
 		static_assert(sizeof(TonemapUBO) % 16 == 0, "Tonemap UBO size must be a multiple of 16 bytes");
 
