@@ -11,7 +11,7 @@ extends SceneTree
 const SIZE := Vector2i(640, 800)
 const BLOND := Color(0.6, 0.4, 0.2) # Linear.
 const THROUGH := "vec3 through = 0.7 * pow("
-const LIT := "SPECULAR_LIGHT += lit * LIGHT_COLOR * ATTENUATION * hair_light;"
+const LIT := "SPECULAR_LIGHT += lit * arriving * ATTENUATION * hair_light;"
 # White where the light reaches a fibre through 4 to 10 hairs: deep in the hair, but not cut off from the light.
 const DEEP := "SPECULAR_LIGHT += vec3(step(4.0, crossed) * step(crossed, 10.0));"
 

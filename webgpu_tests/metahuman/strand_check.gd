@@ -733,6 +733,37 @@ func check_area_light(hair: MetaHumanStrandHair, center: Vector3, solid: PackedI
 	light.shadow_enabled = true
 	var equal := small / maxf(from_omni, 1e-5)
 	check(from_omni > 0.01 and equal > 0.85 and equal < 1.15, "a small area light lights the strands as an omni light does (%.4f against %.4f, %.2f times)" % [small, from_omni, equal])
+	# The same for the ribbons, whose light() takes the area light's vector: from the front, and from behind the
+	# head, where a light clipped by the ribbons' normals would give nothing.
+	hair.visible = false
+	for from in [Vector3(0.4, 0.5, 0.7), Vector3(-0.3, 0.6, -0.7)]:
+		var side := "front" if from.z > 0.0 else "back"
+		light.look_at_from_position(center + from, center)
+		light.area_size = Vector2(0.02, 0.02)
+		light.visible = true
+		var area_image := await shot(grey)
+		var lamp := OmniLight3D.new()
+		lamp.omni_range = light.area_range
+		lamp.omni_attenuation = light.area_attenuation
+		lamp.light_energy = light.light_energy
+		viewport.add_child(lamp)
+		lamp.global_position = light.global_position
+		light.visible = false
+		var lamp_image := await shot(grey)
+		lamp.visible = false
+		var unlit := brightness(await shot(grey), solid)
+		lamp.queue_free()
+		area_image.save_png("res://strand_shots/ribbons_small_area_%s.png" % side)
+		lamp_image.save_png("res://strand_shots/ribbons_omni_%s.png" % side)
+		var by_area := brightness(area_image, solid) - unlit
+		var by_lamp := brightness(lamp_image, solid) - unlit
+		var share := by_area / maxf(by_lamp, 1e-5)
+		check(by_lamp > 0.001 and share > 0.85 and share < 1.15, "a small area light in %s lights the ribbons as an omni light does (%.4f against %.4f, %.2f times)" % [side, by_area, by_lamp, share])
+	light.look_at_from_position(center + Vector3(0.4, 0.5, 0.7), center)
+	hair.visible = true
+	light.visible = true
+	light.area_size = Vector2(0.6, 0.6)
+	light.shadow_enabled = true
 	# A caster between it and the head, as for the other lights.
 	var lit := await shot(grey)
 	var caster := MeshInstance3D.new()

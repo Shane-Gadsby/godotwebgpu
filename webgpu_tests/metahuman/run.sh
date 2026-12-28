@@ -69,7 +69,7 @@ fi
 
 cp "$HERE/verify.gd" "$HERE/shot.gd" "$HERE/bench.gd" "$HERE/nan_check.gd" "$HERE/nan_probe.gd" \
     "$HERE/cloth_check.gd" "$HERE/normals_check.gd" "$HERE/eye_check.gd" "$HERE/hair_check.gd" "$HERE/strand_shadow_check.gd" "$HERE/hair_shadow_check.gd" \
-    "$HERE/hair_model_check.gd" "$HERE/hair_colour_check.gd" "$PROJECT/"
+    "$HERE/hair_model_check.gd" "$HERE/hair_colour_check.gd" "$HERE/area_vector_check.gd" "$PROJECT/"
 sed -i 's#res://Ava/#res://MH/#g' "$PROJECT"/*.gd
 cat > "$PROJECT/project.godot" <<'PROJECT_GODOT'
 config_version=5
@@ -169,6 +169,16 @@ echo "== hair"
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a \
     "$EDITOR" --path "$PROJECT" --rendering-driver vulkan -s hair_check.gd 2>&1 | grep -E "^(PASS|FAIL|DONE)" | tee "$WORK/hair.log"
 grep -q "DONE failures=0" "$WORK/hair.log"
+
+echo "== area light vector"
+# The LIGHT_AREA_VECTOR built-in the hair's light() takes area lights by, in each rendering method.
+for method in forward_plus mobile gl_compatibility; do
+    driver=vulkan
+    [ "$method" = gl_compatibility ] && driver=opengl3
+    VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a \
+        "$EDITOR" --path "$PROJECT" --rendering-method "$method" --rendering-driver "$driver" -s area_vector_check.gd 2>&1 | grep -E "^(PASS|FAIL|DONE)" | tee "$WORK/area_vector.log"
+    grep -q "DONE failures=0" "$WORK/area_vector.log"
+done
 
 echo "== hair shadows"
 # Hair on itself and on the skin, and the scalp mask (hair_shadow_check.gd).
