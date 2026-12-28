@@ -5298,7 +5298,7 @@ void RasterizerSceneGLES3::_build_draw_runs(const RenderListParameters *p_params
 	} else {
 		// Not by the lights: those move. By the color pass's material in every pass, so that the depth pre-pass picks the
 		// same elements as the color pass.
-		for (uint32_t j = p_from_element + 1; j < p_to_element; j++) {
+		for (uint32_t j = p_from_element + 1; _chooses_variants_per_view() && j < p_to_element; j++) {
 			const GeometryInstanceSurface *a = p_params->elements[j - 1];
 			const GeometryInstanceSurface *b = p_params->elements[j];
 			if (a->surface == b->surface && a->material == b->material && a->shader == b->shader && _can_start_draw_run<p_pass_mode>(a, p_render_data) && _can_start_draw_run<p_pass_mode>(b, p_render_data)) {
@@ -5409,10 +5409,12 @@ void RasterizerSceneGLES3::_plan_base_pass_shadows(const GeometryInstanceGLES3 *
 	if (inst->uses_lightmap) {
 		used |= (1 << 4) | (1 << 5);
 	}
-	// Probes, area lights and decals are in the program when the view holds any: see _get_color_specialization().
-	const uint32_t view_probes = p_render_data->reflection_probe.is_valid() ? 0 : p_render_data->reflection_probes->size();
+	// What of probes, area lights and decals the program samples: see _get_color_specialization().
+	const bool per_view = _chooses_variants_per_view();
+	const uint32_t view_probes = per_view && !p_render_data->reflection_probe.is_valid() ? p_render_data->reflection_probes->size() : 0;
 	const int probe_textures = MIN(MAX(view_probes, uint32_t(inst->reflection_probe_rid_cache.size())), 2u);
-	const bool samples_decals = GLES3::TextureStorage::get_singleton()->get_visible_decal_count() > 0;
+	const bool samples_area = per_view ? p_render_data->area_light_count > 0 : !inst->area_light_gl_cache.is_empty();
+	const bool samples_decals = per_view ? GLES3::TextureStorage::get_singleton()->get_visible_decal_count() > 0 : inst->decals_count > 0;
 	if (probe_textures > 0) {
 		used |= (1 << 8) | (1 << 9);
 	}
@@ -5439,7 +5441,7 @@ void RasterizerSceneGLES3::_plan_base_pass_shadows(const GeometryInstanceGLES3 *
 	units_left -= scene_state.color_pass_specialization & SceneShaderGLES3::USE_VOLUMETRIC_FOG ? 1 : 0;
 	units_left -= inst->uses_lightmap ? 2 : 0;
 	units_left -= probe_textures;
-	units_left -= p_render_data->area_light_count == 0 ? 0 : 2;
+	units_left -= samples_area ? 2 : 0;
 	units_left -= samples_decals || scene_state.using_light_projectors ? 1 : 0;
 	units_left -= p_render_data->directional_shadow_count > 0 ? 1 : 0;
 
@@ -5492,19 +5494,20 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 			spec_constants |= SceneShaderGLES3::DISABLE_LIGHTMAP;
 			spec_constants |= SceneShaderGLES3::DISABLE_REFLECTION_PROBE;
 		} else {
-			// Lights, probes and decals are chosen by what the view holds, never by what touches this object: an object that
-			// nothing touches loops over a count of zero. So a light moving onto an object builds no program.
+			// Per view, lights, probes and decals are chosen by what the view holds, never by what touches this object: an
+			// object that nothing touches loops over a count of zero. So a light moving onto an object builds no program.
 			// An unshaded material has no lighting code, so it takes one program whatever the view holds.
-			const bool unshaded = shader->unshaded;
-			if (unshaded || !scene_state.base_pass_has_omni) {
+			const bool per_view = _chooses_variants_per_view();
+			const bool unshaded = per_view && shader->unshaded;
+			if (unshaded || (per_view ? !scene_state.base_pass_has_omni : inst->omni_light_gl_cache.is_empty())) {
 				spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_OMNI;
 			}
 
-			if (unshaded || !scene_state.base_pass_has_spot) {
+			if (unshaded || (per_view ? !scene_state.base_pass_has_spot : inst->spot_light_gl_cache.is_empty())) {
 				spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_SPOT;
 			}
 
-			if (unshaded || p_render_data->area_light_count == 0) {
+			if (unshaded || (per_view ? p_render_data->area_light_count == 0 : inst->area_light_gl_cache.is_empty())) {
 				spec_constants |= SceneShaderGLES3::DISABLE_LIGHT_AREA;
 			}
 
@@ -5513,7 +5516,7 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 			}
 
 			// No probes while a probe itself is being rendered. An object can use a probe the view culled, hence its own list.
-			const uint32_t view_probes = p_render_data->reflection_probe.is_valid() ? 0 : p_render_data->reflection_probes->size();
+			const uint32_t view_probes = per_view && !p_render_data->reflection_probe.is_valid() ? p_render_data->reflection_probes->size() : 0;
 			if (unshaded || (view_probes == 0 && inst->reflection_probe_rid_cache.is_empty())) {
 				spec_constants |= SceneShaderGLES3::DISABLE_REFLECTION_PROBE;
 			} else if ((view_probes > 1 || inst->reflection_probe_rid_cache.size() > 1) && GLES3::Config::get_singleton()->max_reflection_probes_per_object <= 2) {
@@ -5637,7 +5640,7 @@ uint64_t RasterizerSceneGLES3::_get_color_specialization(uint64_t p_base, const 
 	}
 
 	// Decals apply in all color passes.
-	if (GLES3::TextureStorage::get_singleton()->get_visible_decal_count() > 0) {
+	if (_chooses_variants_per_view() ? GLES3::TextureStorage::get_singleton()->get_visible_decal_count() > 0 : inst->decals_count > 0) {
 		spec_constants |= SceneShaderGLES3::USE_DECALS;
 
 		if (decals_filter == RSE::DECAL_FILTER_NEAREST_MIPMAPS || decals_filter == RSE::DECAL_FILTER_LINEAR_MIPMAPS || decals_filter == RSE::DECAL_FILTER_NEAREST_MIPMAPS_ANISOTROPIC || decals_filter == RSE::DECAL_FILTER_LINEAR_MIPMAPS_ANISOTROPIC) {
@@ -6483,7 +6486,7 @@ void RasterizerSceneGLES3::_render_list_template(RenderListParameters *p_params,
 							glBindTexture(GL_TEXTURE_2D_ARRAY, GLES3::LightStorage::get_singleton()->reflection_atlas_get_array(p_render_data->reflection_atlas));
 						}
 					}
-				} else if (has_probe_code) {
+				} else if (has_probe_code && _chooses_variants_per_view()) {
 					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES3::REFPROBE_COUNT, uint32_t(inst->reflection_probe_rid_cache.size()), shader->version, instance_variant, spec_constants);
 				}
 				if (has_probe_code && config->max_reflection_probes_per_object <= 2 && inst->reflection_probe_rid_cache.size() > 0 && (sent_probes[0] != inst->reflection_probe_rid_cache[0] || sent_probes[1] != (inst->reflection_probe_rid_cache.size() > 1 ? inst->reflection_probe_rid_cache[1] : RID()))) {
@@ -7394,6 +7397,9 @@ RasterizerSceneGLES3::RasterizerSceneGLES3() {
 		global_defines += "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(MAX_DIRECTIONAL_LIGHTS) + "\n";
 		global_defines += "\n#define MAX_FORWARD_LIGHTS " + itos(config->max_lights_per_object) + "u\n";
 		scene_state.object_data.resize((OBJECT_DATA_HEADER_ROWS + (3 * config->max_lights_per_object + 3) / 4) * 4);
+		if (_chooses_variants_per_view()) {
+			global_defines += "\n#define VARIANTS_PER_VIEW\n";
+		}
 		global_defines += "\n#define MAX_DECALS " + itos(config->max_decals) + "\n";
 		if (config->max_reflection_probes_per_object > 2) {
 			global_defines += "\n#define REFLECTION_PROBE_ARRAY\n";

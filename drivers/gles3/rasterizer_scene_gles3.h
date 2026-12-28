@@ -171,6 +171,12 @@ class RasterizerCanvasGLES3;
 
 class RasterizerSceneGLES3 : public RendererSceneRender {
 private:
+	// Where a program cannot be left compiling in the background (ShaderGLES3::compile_ahead is false: no
+	// KHR_parallel_shader_compile, as in Firefox, wait_for_shaders, or a native driver), a program built when a light first
+	// reaches an object stalls the frame: lights, probes and decals are then chosen by what the view holds. Elsewhere
+	// each object takes the program for what touches it, and a stand-in draws it while that compiles.
+	static _FORCE_INLINE_ bool _chooses_variants_per_view() { return !ShaderGLES3::compile_ahead; }
+
 	static RasterizerSceneGLES3 *singleton;
 	RSE::ViewportDebugDraw debug_draw = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
 	uint64_t scene_pass = 0;
@@ -837,6 +843,10 @@ private:
 
 		struct SortByKey {
 			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurface *A, const GeometryInstanceSurface *B) const {
+				if (!_chooses_variants_per_view()) {
+					// The object picks the program: the program key is above the mesh, so that programs change less often.
+					return (A->sort.sort_key2 == B->sort.sort_key2) ? (A->sort.sort_key1 < B->sort.sort_key1) : (A->sort.sort_key2 < B->sort.sort_key2);
+				}
 				// The program key comes last: objects with the same mesh and material stay next to each other, where
 				// _build_draw_runs() looks for them, and among them those lit alike.
 				const uint64_t mask = ~(uint64_t(0xF) << 48); // sort.program_key.
@@ -1025,7 +1035,7 @@ private:
 	LocalVector<DrawRun> draw_runs;
 	// Set when draw_runs already holds the runs of the list about to be drawn, for _build_draw_runs() to use once.
 	bool draw_runs_found = false;
-	// Per element being drawn: whether it has a neighbour it could merge with. Such an element takes the instanced
+	// Per element being drawn, with variants chosen per view: whether it has a neighbour it could merge with. Such an element takes the instanced
 	// program even when it is drawn alone, so that a light moving onto part of a run needs no other program.
 	LocalVector<bool> draw_run_candidates;
 	LocalVector<float> draw_run_transforms;

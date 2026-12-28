@@ -343,10 +343,14 @@ webgpu_tests/gl_screen_texture/run.sh
 # equal and draw calls showing which merge (~20 s under Xvfb; after a change to drivers/gles3's draw loop or its scene shader):
 webgpu_tests/gl_draw_runs/run.sh
 
-# Compatibility chooses lighting variants per view (task 847): lights, decals and objects move onto each other and no program is
-# built; pictures of objects nothing touches equal those with no lights (~20 s under Xvfb; after a change to drivers/gles3's choice
-# of scene shader variant or its draw runs). The warm-up fixture's MOVING_LIGHT=1 export shows what a light appearing late costs:
+# Compatibility chooses lighting variants per view where a program cannot be left compiling in the background (task 847;
+# every native driver, and browsers without KHR_parallel_shader_compile such as Firefox): lights, decals and objects move onto
+# each other and no program is built; pictures of objects nothing touches equal those with no lights (~20 s under Xvfb; after a
+# change to drivers/gles3's choice of scene shader variant or its draw runs):
 webgpu_tests/gl_light_variants/run.sh
+# The choice itself, in Chrome: with the extension objects take their own programs, with wait_for_shaders the view's (~1 min,
+# card and a WebGL 2 template; after a change to what decides it):
+webgpu_tests/gl_light_variants/web.sh <webgl template zip> <work dir>
 
 # The web Compatibility renderer draws different static meshes' shadows with WEBGL_multi_draw (task 839): with the extension and with it
 # hidden, pictures equal and call counts showing the path (~40 s under Xvfb, card and a WebGL 2 template; after a change to drivers/gles3's
