@@ -54,6 +54,7 @@ namespace HtmlUI {
 
 LocalVector<ElementMotions::Follower> ElementMotions::followers;
 LocalVector<ObjectID> ElementMotions::touched;
+uint64_t ElementMotions::last_id = 0;
 
 static String _px(const Vector2 &p_value) {
 	return vformat("%spx %spx", String::num(p_value.x, 3), String::num(p_value.y, 3));
@@ -80,7 +81,9 @@ bool ElementMotions::_locate(Object *p_object, Vector2 &r_position, Window **r_w
 		return false;
 	}
 	const Rect2 rect = get_visual_rect(view, element->get_node());
-	if (rect == Rect2()) {
+	// (Bringing the page up to date for the rectangle may have taken the element, or the view, away.)
+	view = element->is_valid() ? element->get_view() : nullptr;
+	if (rect == Rect2() || !view) {
 		return false; // display: none
 	}
 	r_position = get_view_to_window(view).xform(rect.get_center());
@@ -95,11 +98,18 @@ bool ElementMotions::_locate_rect(Object *p_object, Rect2 &r_rect) {
 		return false;
 	}
 	const Rect2 rect = get_visual_rect(view, element->get_node());
+	view = element->is_valid() ? element->get_view() : nullptr;
+	if (!view) {
+		return false;
+	}
 	r_rect = get_view_to_window(view).xform(rect);
 	return rect != Rect2();
 }
 
 void ElementMotions::touch(HtmlView *p_view) {
+	if (!p_view) {
+		return;
+	}
 	const ObjectID id = p_view->get_instance_id();
 	if (!touched.has(id)) {
 		touched.push_back(id);
@@ -108,12 +118,15 @@ void ElementMotions::touch(HtmlView *p_view) {
 
 void ElementMotions::_flush() {
 	_step_followers();
-	for (const ObjectID &id : touched) {
+	// Taken out first: updating a page runs scripts, which may call follow() and come back here.
+	LocalVector<ObjectID> due;
+	due = touched;
+	touched.clear();
+	for (const ObjectID &id : due) {
 		if (HtmlView *view = ObjectDB::get_instance<HtmlView>(id)) {
 			view->update_now();
 		}
 	}
-	touched.clear();
 }
 
 bool ElementMotions::prefers_reduced_motion(const HtmlView *p_view) {
@@ -178,7 +191,7 @@ public:
 		for (int i = 0; i < 4; i++) {
 			element->set_style(PROPERTIES[i], before[i]);
 		}
-		ElementMotions::touch(element->get_view());
+		ElementMotions::touch(element->get_view()); // (nullptr when it went meanwhile)
 	}
 	ElementBody(const Ref<HtmlElement> &p_element) {
 		element = p_element;
@@ -267,7 +280,31 @@ public:
 void ElementMotions::follow(const Follower &p_follower) {
 	stop_following(p_follower.element.ptr());
 	followers.push_back(p_follower);
+	followers[followers.size() - 1].id = ++last_id;
 	_flush(); // In its place from the first frame.
+}
+
+int ElementMotions::_find(uint64_t p_id) {
+	for (uint32_t i = 0; i < followers.size(); i++) {
+		if (followers[i].id == p_id) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void ElementMotions::element_removed(const HtmlView *p_view, NodeId p_node) {
+	for (uint32_t i = 0; i < followers.size();) {
+		Follower &f = followers[i];
+		if (f.element->get_view() == p_view && f.element->get_node() == p_node) {
+			followers.remove_at(i);
+			continue;
+		}
+		if (f.target_element.is_valid() && f.target_element->get_view() == p_view && f.target_element->get_node() == p_node) {
+			f.target_left = true; // said at the next step: not from inside the removal
+		}
+		i++;
+	}
 }
 
 bool ElementMotions::stop_following(const HtmlElement *p_element) {
@@ -294,7 +331,7 @@ void ElementMotions::_step_followers() {
 		return;
 	}
 	struct Placed {
-		uint32_t index;
+		uint64_t id;
 		Vector2 place;
 		real_t scale = 1;
 		real_t angle = 0;
@@ -304,19 +341,31 @@ void ElementMotions::_step_followers() {
 	LocalVector<Ref<HtmlElement>> ended;
 
 	// Measure all first, then write: a page is laid out once however many follow.
-	for (uint32_t i = 0; i < followers.size();) {
-		Follower &f = followers[i];
-		HtmlView *view = f.element->is_valid() ? f.element->get_view() : nullptr;
+	// Asking a page where something is brings it up to date, and that runs bindings, components and handlers: they may remove
+	// an element that follows (or one measured before), or call follow() and stop_following(). So the list is walked by id over a
+	// copy of each follower, and everything is looked up again after such a question.
+	LocalVector<uint64_t> ids;
+	ids.reserve(followers.size());
+	for (const Follower &follower : followers) {
+		ids.push_back(follower.id);
+	}
+	for (const uint64_t id : ids) {
+		int index = _find(id);
+		if (index < 0) {
+			continue;
+		}
+		const Follower f = followers[index];
+		HtmlView *view = f.element->get_view();
 		Object *target = ObjectDB::get_instance(f.target);
-		if (!view || !target) {
+		if (!view || !target || f.target_left) {
 			if (view) {
 				ended.push_back(f.element);
 			}
-			followers.remove_at(i);
+			followers.remove_at(index);
 			continue;
 		}
 		Placed p;
-		p.index = i++;
+		p.id = id;
 		const ::Node *node = Object::cast_to<::Node>(target);
 		const CanvasItem *item = Object::cast_to<CanvasItem>(target);
 		if (!view->is_inside_tree() || (node && !node->is_inside_tree()) || (item && !item->is_visible_in_tree())) {
@@ -377,6 +426,10 @@ void ElementMotions::_step_followers() {
 		{
 			found = CanvasItemMotion::get_window_position(target, view, at);
 		}
+		view = f.element->get_view(); // (an element as the target was asked where it is)
+		if (!view) {
+			continue;
+		}
 		if (!found || p.state == 2) {
 			p.state = 2;
 			placed.push_back(p);
@@ -385,6 +438,10 @@ void ElementMotions::_step_followers() {
 
 		at = get_view_to_window(view).affine_inverse().xform(at) + f.offset;
 		const Rect2 box = view->get_node_rect(f.element->get_node(), true);
+		view = f.element->get_view();
+		if (!view || _find(id) < 0) {
+			continue; // The page, now up to date, no longer has it, or a script let go.
+		}
 		if (box == Rect2() && f.state != 2) {
 			continue; // The page itself does not show it.
 		}
@@ -412,43 +469,58 @@ void ElementMotions::_step_followers() {
 	}
 
 	for (const Placed &p : placed) {
-		Follower &f = followers[p.index];
-		HtmlView *view = f.element->get_view();
-		bool wrote = false;
-		if (p.state != f.state) {
-			static const char *states[] = { "shown", "edge", "hidden" };
-			f.element->set_attribute("data-follow", states[p.state]);
-			f.element->set_style("visibility", p.state == 2 ? "hidden" : "");
-			f.state = p.state;
-			wrote = true;
+		const int index = _find(p.id);
+		if (index < 0) {
+			continue;
 		}
+		Follower &f = followers[index];
+		const Ref<HtmlElement> element = f.element;
+		if (!element->is_valid()) {
+			followers.remove_at(index);
+			continue;
+		}
+		// What is to be written is worked out and remembered first: writing an attribute may run a script, after which `f` and the
+		// element are not to be trusted.
+		const bool state_changed = p.state != f.state;
+		bool move = false, resize = false, turn = false;
+		f.state = p.state;
 		if (p.state != 2) {
-			if (!p.place.is_equal_approx(f.place)) {
-				f.element->set_style("translate", _px(p.place));
-				f.place = p.place;
-				wrote = true;
-			}
-			if (!Math::is_equal_approx(p.scale, f.scale)) {
-				f.element->set_style("scale", String::num(p.scale, 4));
-				f.scale = p.scale;
-				wrote = true;
-			}
-			if (p.state == 1 && !Math::is_equal_approx(p.angle, f.angle)) {
-				f.element->set_style("--follow-angle", String::num(p.angle, 2) + "deg");
-				f.angle = p.angle;
-				wrote = true;
-			}
+			move = !p.place.is_equal_approx(f.place);
+			resize = !Math::is_equal_approx(p.scale, f.scale);
+			turn = p.state == 1 && !Math::is_equal_approx(p.angle, f.angle);
+			f.place = move ? p.place : f.place;
+			f.scale = resize ? p.scale : f.scale;
+			f.angle = turn ? p.angle : f.angle;
 		}
-		if (wrote) {
-			touch(view);
+		if (state_changed) {
+			static const char *states[] = { "shown", "edge", "hidden" };
+			element->set_attribute("data-follow", states[p.state]);
+			if (!element->is_valid() || _find(p.id) < 0) {
+				continue;
+			}
+			element->set_style("visibility", p.state == 2 ? "hidden" : "");
+		}
+		if (move) {
+			element->set_style("translate", _px(p.place));
+		}
+		if (resize) {
+			element->set_style("scale", String::num(p.scale, 4));
+		}
+		if (turn) {
+			element->set_style("--follow-angle", String::num(p.angle, 2) + "deg");
+		}
+		if (state_changed || move || resize || turn) {
+			touch(element->get_view());
 		}
 	}
 	for (const Ref<HtmlElement> &element : ended) {
 		if (element->is_valid()) {
 			element->set_style("visibility", "hidden");
 			element->set_attribute("data-follow", "hidden");
-			touch(element->get_view());
-			element->get_view()->_fire("followend", element->get_node(), true, false);
+		}
+		if (HtmlView *view = element->get_view()) {
+			touch(view);
+			view->_fire("followend", element->get_node(), true, false);
 		}
 	}
 }
@@ -514,6 +586,7 @@ void HtmlElement::follow(Object *p_target, const Dictionary &p_options) {
 	ElementMotions::Follower f;
 	f.element = Ref<HtmlElement>(this);
 	f.target = p_target->get_instance_id();
+	f.target_element = Ref<HtmlElement>(Object::cast_to<HtmlElement>(p_target));
 	const Variant offset = p_options.get("offset", Vector2());
 	if (offset.get_type() == Variant::VECTOR3 || offset.get_type() == Variant::VECTOR3I) {
 		f.offset_3d = offset;

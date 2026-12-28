@@ -148,7 +148,8 @@
 				[codeblock lang=text]
 				.tag[data-follow="edge"] .arrow { rotate: var(--follow-angle); }
 				[/codeblock]
-				When the target is freed the element hides, stops following, and a [code]followend[/code] event is dispatched to it.
+				When the target is freed, or a target element leaves the page, the element hides, stops following, and a [code]followend[/code] event is dispatched to it.
+				An element that leaves the page ([method remove], [member inner_html], a row or part that [code]bind:for[/code] or [code]bind:if[/code] drops) stops following by itself: there is nothing to undo first, and putting a removed element back does not start it again.
 			</description>
 		</method>
 		<method name="get_animations" qualifiers="const">

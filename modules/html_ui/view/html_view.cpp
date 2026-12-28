@@ -66,6 +66,8 @@
 #include "servers/display/display_server.h"
 #include "servers/text/text_server.h"
 
+#include "modules/html_ui/view/html_motion.h"
+
 // Not under AddressSanitizer and ThreadSanitizer: their allocators answer mallinfo2() with zeros, so the method says -1 (not available) there.
 #if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33)) && !defined(ASAN_ENABLED) && !defined(TSAN_ENABLED)
 #include <malloc.h>
@@ -3607,6 +3609,7 @@ void HtmlView::detach_element(NodeId p_node) {
 			rare->drag_drop.node_removed(*this, n);
 		}
 		pointers.node_removed(*this, n);
+		ElementMotions::element_removed(this, n); // follow()
 		if (dom.get(n).tag == style_tag || dom.get(n).tag == link_tag) {
 			sheets_dirty.note_removed();
 		}

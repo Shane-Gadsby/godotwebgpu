@@ -1337,7 +1337,8 @@ tag.follow(player, {"offset": Vector2(0, -40)}) # position: absolute; left: 0; t
 
 All but `follow()` are on every `Node2D` and `Control` too. The first two return a handle: `await coin.translate_to(...).finished`. Times are in **milliseconds** (`{"duration": 500}`, or a string
 such as `"0.5s"`), as in `animate()`, on a `Node2D` or `Control` too. `count`, `stagger`, `spread` and `on_land` send several. `follow()` sets `data-follow="shown|edge|hidden"`
-and `--follow-angle` for the CSS, and fires `followend` when the node is freed.
+and `--follow-angle` for the CSS, and fires `followend` when the node (or a target element) goes. An element that leaves the page (`remove()`, `inner_html`, a row or part
+`bind:for` or `bind:if` drops) stops following by itself: no `stop_following()` first, and putting it back does not start it again.
 
 **Game feel outside the page.** Also one call each: `FloatingText.pop("+$5", element_or_node)`, `get_tree().transition_to_scene(path, {"effect": "circle"})`
 and `Spotlight.start([{"target": element, "text": "Drag this", "until": some_signal}], {"id": "first_day"})` (first-time help with the rest dark).
