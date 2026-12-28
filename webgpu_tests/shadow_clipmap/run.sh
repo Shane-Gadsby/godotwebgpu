@@ -9,7 +9,7 @@
 #   run.sh [godot binary] light     the sun turns 4 degrees against a sun that started there: identical once settled
 #   run.sh [godot binary] floor     a floor with nothing over it keeps its brightness under the sun's shadow (no acne)
 #   run.sh [godot binary] near      near levels nothing on screen can use are not drawn (and are again when something can)
-#   run.sh [godot binary] slab    light through a thin slab (subsurface transmittance): the clipmap reads the thickness, as
+#   run.sh [godot binary] slab    light through a thin slab (subsurface transmittance): every light reads the thickness, as
 #                                   bright as the cascades make a 5 mm slab (within 10%), moving and skinned ones too
 #   run.sh [godot binary] climb     the edge measurement while the camera climbs 180 m/s
 #   run.sh [godot binary] fill      frames until every page of a cold start is drawn, and the worst frame on the way
@@ -119,22 +119,27 @@ do_near() {
 	check "the near level check fails with the skip switched off" "$([[ "$line" == "NEAR far=2 close=2 far_again=2" ]] && echo ok || echo bad)"
 }
 do_slab() {
-	local q bad=0
+	local q l bad=0
 	: >"$WORK/slab.txt"
 	for q in 0 3 4; do
 		run -- --mode=slab --quality="$q" | grep -E '^SLAB' >>"$WORK/slab.txt" || true
 	done
+	for l in omni spot area; do
+		run -- --mode=slab --light="$l" --kinds=static | grep -E '^SLAB' >>"$WORK/slab.txt" || true
+	done
 	cat "$WORK/slab.txt"
+	# Every light at its default transmittance bias.
 	# A 5 mm slab at the fixed depth of 0.1 m: each clipmap case within 10% of the cascades' brightness.
 	# Every case: the thickness read back within 1.25 mm (the 16 m and farther levels span 12 km of depth, so a D32 step there is some 0.7 mm), or 10%, of the true way through the slab.
 	awk '{ for (i = 2; i <= NF; i++) { split($i, a, "="); v[a[1]] = a[2] }
 		key = v["kind"] " " v["thickness"] " " v["distance"]
-		if (v["depth"] == "0.100" && v["thickness"] == "5") {
+		if (v["depth"] == "0.100" && v["thickness"] == "5" && v["light"] == "sun") {
 			if (v["quality"] == 0) casc[key] = v["value"]; else { n++; r = v["value"] / casc[key]; if (r < 0.9 || r > 1.1) { bad++; print "brightness off: quality " v["quality"] " " key " ratio " r } } }
-		if (v["depth"] != "0.100" && v["quality"] != 0) { m++; d = v["read_mm"] - v["true_mm"]; if (d < 0) d = -d
-			if (d > 1.25 && d > 0.1 * v["true_mm"]) { bad++; print "thickness off: quality " v["quality"] " " key " read " v["read_mm"] " true " v["true_mm"] } } }
-		END { print "slab cases: " n " brightness, " m " thickness"; exit !(bad == 0 && n == 18 && m == 36) }' "$WORK/slab.txt" || bad=1
-	check "a slab lit from behind lets the light through with the clipmap, at its true thickness" "$([[ $bad == 0 ]] && echo ok || echo bad)"
+		if (v["depth"] != "0.100") { m++; d = v["read_mm"] - v["true_mm"]; if (d < 0) d = -d
+			# An area light reads some 1.5 mm thin throughout (its shadow map, not the transmittance bias).
+			if (d > (v["light"] == "area" ? 1.75 : 1.25) && d > 0.1 * v["true_mm"]) { bad++; print "thickness off: " v["light"] " quality " v["quality"] " " key " read " v["read_mm"] " true " v["true_mm"] } } }
+		END { print "slab cases: " n " brightness, " m " thickness"; exit !(bad == 0 && n == 18 && m == 90) }' "$WORK/slab.txt" || bad=1
+	check "a slab lit from behind lets the light through (cascades, clipmap, omni, spot, area), at its true thickness" "$([[ $bad == 0 ]] && echo ok || echo bad)"
 }
 do_climb() {
 	for q in 0 2; do

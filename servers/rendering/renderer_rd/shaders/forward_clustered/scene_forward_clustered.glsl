@@ -1364,8 +1364,8 @@ float shadow_clipmap_sample(vec3 p_vertex, vec3 p_geo_normal, vec3 p_light_dir, 
 #ifdef LIGHT_TRANSMITTANCE_USED
 // Light through a thin part (subsurface transmittance) needs the thickness between the point and the surface nearest to
 // the light, which the clipmap holds: the stored depth minus the point's own, in metres. Under the dipole and skin
-// profiles of scene_forward_lights_inc.glsl this is what the cascades' path computes, without their bias: it is the
-// lookup that moves inward along the normal (so that it lands on the object at its outline), never the depth compared.
+// profiles of scene_forward_lights_inc.glsl this is what the cascades' path computes: the lookup moves inward along the
+// normal (so that it lands on the object at its outline), the depth compared stays the receiver plane's.
 //
 // Coarse texels cannot tell an ear from the head behind it, so the light through fades out between these two texel
 // sizes (metres). The depth is not the limit: a D32 step is under a millimetre at every level.
@@ -3518,7 +3518,7 @@ void fragment_shader(in SceneData scene_data) {
 				float depth_z = -vertex.z;
 
 				if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
-					vec4 trans_vertex = vec4(vertex - geo_normal * directional_lights.data[i].shadow_transmittance_bias.x, 1.0);
+					vec4 trans_vertex = vec4(shadow_transmittance_point(vertex, geo_normal, -directional_lights.data[i].direction, directional_lights.data[i].shadow_transmittance_bias.x), 1.0);
 					vec4 trans_coord = directional_lights.data[i].shadow_matrix1 * trans_vertex;
 					trans_coord /= trans_coord.w;
 
@@ -3528,7 +3528,7 @@ void fragment_shader(in SceneData scene_data) {
 
 					transmittance_z = z - shadow_z;
 				} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y) {
-					vec4 trans_vertex = vec4(vertex - geo_normal * directional_lights.data[i].shadow_transmittance_bias.y, 1.0);
+					vec4 trans_vertex = vec4(shadow_transmittance_point(vertex, geo_normal, -directional_lights.data[i].direction, directional_lights.data[i].shadow_transmittance_bias.y), 1.0);
 					vec4 trans_coord = directional_lights.data[i].shadow_matrix2 * trans_vertex;
 					trans_coord /= trans_coord.w;
 
@@ -3538,7 +3538,7 @@ void fragment_shader(in SceneData scene_data) {
 
 					transmittance_z = z - shadow_z;
 				} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z) {
-					vec4 trans_vertex = vec4(vertex - geo_normal * directional_lights.data[i].shadow_transmittance_bias.z, 1.0);
+					vec4 trans_vertex = vec4(shadow_transmittance_point(vertex, geo_normal, -directional_lights.data[i].direction, directional_lights.data[i].shadow_transmittance_bias.z), 1.0);
 					vec4 trans_coord = directional_lights.data[i].shadow_matrix3 * trans_vertex;
 					trans_coord /= trans_coord.w;
 
@@ -3548,7 +3548,7 @@ void fragment_shader(in SceneData scene_data) {
 
 					transmittance_z = z - shadow_z;
 				} else {
-					vec4 trans_vertex = vec4(vertex - geo_normal * directional_lights.data[i].shadow_transmittance_bias.w, 1.0);
+					vec4 trans_vertex = vec4(shadow_transmittance_point(vertex, geo_normal, -directional_lights.data[i].direction, directional_lights.data[i].shadow_transmittance_bias.w), 1.0);
 					vec4 trans_coord = directional_lights.data[i].shadow_matrix4 * trans_vertex;
 					trans_coord /= trans_coord.w;
 
