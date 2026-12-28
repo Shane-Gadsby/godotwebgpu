@@ -68,7 +68,8 @@ if [[ -n "${MH_WRINKLE_MASKS:-}" ]]; then
 fi
 
 cp "$HERE/verify.gd" "$HERE/shot.gd" "$HERE/bench.gd" "$HERE/nan_check.gd" "$HERE/nan_probe.gd" \
-    "$HERE/cloth_check.gd" "$HERE/normals_check.gd" "$HERE/eye_check.gd" "$HERE/hair_check.gd" "$HERE/strand_shadow_check.gd" "$HERE/hair_shadow_check.gd" "$PROJECT/"
+    "$HERE/cloth_check.gd" "$HERE/normals_check.gd" "$HERE/eye_check.gd" "$HERE/hair_check.gd" "$HERE/strand_shadow_check.gd" "$HERE/hair_shadow_check.gd" \
+    "$HERE/hair_model_check.gd" "$HERE/hair_colour_check.gd" "$PROJECT/"
 sed -i 's#res://Ava/#res://MH/#g' "$PROJECT"/*.gd
 cat > "$PROJECT/project.godot" <<'PROJECT_GODOT'
 config_version=5
@@ -174,6 +175,17 @@ echo "== hair shadows"
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a \
     "$EDITOR" --path "$PROJECT" --rendering-driver vulkan -s hair_shadow_check.gd 2>&1 | grep -E "^(PASS|FAIL|DONE)" | tee "$WORK/hair_shadow.log"
 grep -q "DONE failures=0" "$WORK/hair_shadow.log"
+
+echo "== hair colour"
+# The light scattered in light hair, against the same shader without it (hair_colour_check.gd), and the hair model
+# giving back no more light than it receives (hair_model_check.gd).
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a \
+    "$EDITOR" --path "$PROJECT" --rendering-driver vulkan -s hair_model_check.gd -- \
+    "$REPO/modules/metahuman/shaders/metahuman_hair_model_inc.glsl" 2>&1 | grep -E "^(PASS|FAIL|DONE)" | tee "$WORK/hair_model.log"
+grep -q "DONE failures=0" "$WORK/hair_model.log"
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a \
+    "$EDITOR" --path "$PROJECT" --rendering-driver vulkan -s hair_colour_check.gd 2>&1 | grep -E "^(PASS|FAIL|DONE)" | tee "$WORK/hair_colour.log"
+grep -q "DONE failures=0" "$WORK/hair_colour.log"
 
 echo "== strand shadows"
 # Brows, lashes and fuzz behind a shadow caster, and how little fuzz changes the face (strand_shadow_check.gd).

@@ -255,6 +255,13 @@ renderer and need no light or shadow settings.
   light (10 texture reads a light a pixel). `self_shadow_density` (1.0) on the hair's `ShaderMaterial` makes it deeper or
   lighter. The shadows-only shell still casts the hair's shadow on the skin and the room; strands look shadow maps up
   `shadow_receive_offset` (0.01 m) outside themselves so it doesn't black them out.
+- **Light scattered in the hair**: the same count drives dual scattering (Zinke et al. 2008): what comes through the hairs
+  in front keeps each one's colour, and the hairs behind send some back, so blond, red and grey hair get depth of colour
+  and glow when lit from behind. `scatter` (0.35) on the hair's material scales the light sent back. With less than one
+  hair in the way the older stand-in term is used. Ribbons, shell and strand pass share one model
+  (`modules/metahuman/shaders/metahuman_hair_model_inc.glsl`), which never gives back more light than it receives. Reimport
+  the character to get it (the strand pass changes with the engine alone). Area lights still light ribbons and shell with
+  the engine's default shading, not the hair model.
 - **On the skin** (`skin_occlusion`): the same march from the skin along its bent normal, through a grid of every groom
   without the head. `hair_occlusion_density` and `hair_occlusion_light` are uniforms of the skin and eye shell materials.
   Fuzz takes it too, three times as dense, and where its skin faces the camera it fades out under hair, or it would
@@ -374,7 +381,7 @@ baker, so none compiles in the running game. With the setting off the export hol
   reads as white and gets no bend. A replacement material should read them. The skin shader's `occlusion_power` (1.0),
   `occlusion_floor` (0.2) and `occlusion_light_affect` (0.1) tune the face's.
 - **Hair shaders** share one source with `#define` variants; scalp strands and the shell are lit by a `light()` function
-  (after Marschner et al. 2003 and Karis 2016), so `ALBEDO` there is only for ambient light. They branch on `IN_SHADOW_PASS` and
+  (after Marschner et al. 2003, Karis 2016 and Zinke et al. 2008), so `ALBEDO` there is only for ambient light. They branch on `IN_SHADOW_PASS` and
   `abs(PROJECTION_MATRIX[1][1])` (the projection may flip Y), and clamp `v_coverage` before `pow()`: lash tips have width 0
   and interpolate to -1e-9, which was NaN on NVIDIA and, spread by the bokeh DOF, a black hexagon over the face.
 - **Old `.import` files keep the old hair options.** Delete the `metahuman/hair/*` lines (or set them in the Import dock)

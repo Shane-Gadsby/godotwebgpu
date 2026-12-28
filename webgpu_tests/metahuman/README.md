@@ -19,6 +19,12 @@ on its groomed shape, moves it on a head turn and brings it to rest.
 with the head turned; a tight shadow bias changes the hair by under 5%; the forehead under the hairline is at least 25%
 darker for the hair above it and a cheek away from hair is unchanged; the scalp mask's dense part is under 40% of bare skin.
 
+`hair_colour_check.gd` (always run): lit from behind, blond hair with 4 to 10 hairs towards the light is over 3 times
+as bright as with the light through other hairs taken out, and fuller in colour; black hair changes by under 2%.
+`hair_model_check.gd` (always run, needs no export) integrates the shared hair model
+(`modules/metahuman/shaders/metahuman_hair_model_inc.glsl`) over the sphere: no colour, angle or depth gives back more
+light than arrives.
+
 `strand_check.gd` (always run, on a copy imported with the strand pass on) compares the strand hair pass with the
 ribbons, and checks its shadows, fog and ambient light, area lights (as bright as an omni light in a small one's place)
 and reflection probes (their ambient light inside, the sky's outside), and the switch between strands and ribbons by size. `strand_web.mjs --project work/strands` (not run by
