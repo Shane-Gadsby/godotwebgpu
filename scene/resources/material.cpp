@@ -578,6 +578,9 @@ void BaseMaterial3D::init_shaders() {
 	shader_names->heightmap_scale = "heightmap_scale";
 	shader_names->subsurface_scattering_strength = "subsurface_scattering_strength";
 	shader_names->backlight = "backlight";
+	shader_names->sheen = "sheen";
+	shader_names->sheen_color = "sheen_color";
+	shader_names->sheen_roughness = "sheen_roughness";
 	shader_names->refraction = "refraction";
 	shader_names->point_size = "point_size";
 	shader_names->uv1_scale = "uv1_scale";
@@ -622,6 +625,7 @@ void BaseMaterial3D::init_shaders() {
 	shader_names->texture_names[TEXTURE_EMISSION] = "texture_emission";
 	shader_names->texture_names[TEXTURE_NORMAL] = "texture_normal";
 	shader_names->texture_names[TEXTURE_BENT_NORMAL] = "texture_bent_normal";
+	shader_names->texture_names[TEXTURE_SHEEN] = "texture_sheen";
 	shader_names->texture_names[TEXTURE_RIM] = "texture_rim";
 	shader_names->texture_names[TEXTURE_CLEARCOAT] = "texture_clearcoat";
 	shader_names->texture_names[TEXTURE_FLOWMAP] = "texture_flowmap";
@@ -1114,6 +1118,15 @@ uniform sampler2D texture_rim : hint_default_white, %s;
 uniform float clearcoat : hint_range(0.0, 1.0, 0.01);
 uniform float clearcoat_roughness : hint_range(0.0, 1.0, 0.01);
 uniform sampler2D texture_clearcoat : hint_default_white, %s;
+)",
+				texfilter_str);
+	}
+	if (features[FEATURE_SHEEN]) {
+		code += vformat(R"(
+uniform float sheen : hint_range(0.0, 1.0, 0.01);
+uniform vec4 sheen_color : source_color;
+uniform float sheen_roughness : hint_range(0.0, 1.0, 0.01);
+uniform sampler2D texture_sheen : source_color, hint_default_white, %s;
 )",
 				texfilter_str);
 	}
@@ -1944,6 +1957,21 @@ void fragment() {)";
 )";
 	}
 
+	if (features[FEATURE_SHEEN]) {
+		code += R"(
+	// Sheen: Enabled
+)";
+		if (flags[FLAG_UV1_USE_TRIPLANAR]) {
+			code += "	vec4 sheen_tex = triplanar_texture(texture_sheen, uv1_power_normal, uv1_triplanar_pos);\n";
+		} else {
+			code += "	vec4 sheen_tex = texture(texture_sheen, base_uv);\n";
+		}
+		code += R"(	SHEEN = sheen;
+	SHEEN_COLOR = sheen_color.rgb * sheen_tex.rgb;
+	SHEEN_ROUGHNESS = sheen_roughness * sheen_tex.a;
+)";
+	}
+
 	if (features[FEATURE_ANISOTROPY]) {
 		code += R"(
 	// Anisotropy: Enabled
@@ -2382,6 +2410,33 @@ float BaseMaterial3D::get_transmittance_boost() const {
 	return transmittance_boost;
 }
 
+void BaseMaterial3D::set_sheen(float p_sheen) {
+	sheen = p_sheen;
+	_material_set_param(shader_names->sheen, p_sheen);
+}
+
+float BaseMaterial3D::get_sheen() const {
+	return sheen;
+}
+
+void BaseMaterial3D::set_sheen_color(const Color &p_color) {
+	sheen_color = p_color;
+	_material_set_param(shader_names->sheen_color, p_color);
+}
+
+Color BaseMaterial3D::get_sheen_color() const {
+	return sheen_color;
+}
+
+void BaseMaterial3D::set_sheen_roughness(float p_roughness) {
+	sheen_roughness = p_roughness;
+	_material_set_param(shader_names->sheen_roughness, p_roughness);
+}
+
+float BaseMaterial3D::get_sheen_roughness() const {
+	return sheen_roughness;
+}
+
 void BaseMaterial3D::set_backlight(const Color &p_backlight) {
 	backlight = p_backlight;
 	_material_set_param(shader_names->backlight, backlight);
@@ -2797,6 +2852,10 @@ void BaseMaterial3D::_validate_property(PropertyInfo &p_property) const {
 		}
 
 		if (p_property.name.begins_with("clearcoat")) {
+			p_property.usage = PROPERTY_USAGE_NONE;
+		}
+
+		if (p_property.name.begins_with("sheen")) {
 			p_property.usage = PROPERTY_USAGE_NONE;
 		}
 
@@ -3483,6 +3542,15 @@ void BaseMaterial3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_transmittance_boost", "boost"), &BaseMaterial3D::set_transmittance_boost);
 	ClassDB::bind_method(D_METHOD("get_transmittance_boost"), &BaseMaterial3D::get_transmittance_boost);
 
+	ClassDB::bind_method(D_METHOD("set_sheen", "sheen"), &BaseMaterial3D::set_sheen);
+	ClassDB::bind_method(D_METHOD("get_sheen"), &BaseMaterial3D::get_sheen);
+
+	ClassDB::bind_method(D_METHOD("set_sheen_color", "color"), &BaseMaterial3D::set_sheen_color);
+	ClassDB::bind_method(D_METHOD("get_sheen_color"), &BaseMaterial3D::get_sheen_color);
+
+	ClassDB::bind_method(D_METHOD("set_sheen_roughness", "roughness"), &BaseMaterial3D::set_sheen_roughness);
+	ClassDB::bind_method(D_METHOD("get_sheen_roughness"), &BaseMaterial3D::get_sheen_roughness);
+
 	ClassDB::bind_method(D_METHOD("set_backlight", "backlight"), &BaseMaterial3D::set_backlight);
 	ClassDB::bind_method(D_METHOD("get_backlight"), &BaseMaterial3D::get_backlight);
 
@@ -3724,6 +3792,13 @@ void BaseMaterial3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "clearcoat_roughness", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_clearcoat_roughness", "get_clearcoat_roughness");
 	ADD_PROPERTYI(PropertyInfo(Variant::OBJECT, "clearcoat_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_texture", "get_texture", TEXTURE_CLEARCOAT);
 
+	ADD_GROUP("Sheen", "sheen_");
+	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "sheen_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_feature", "get_feature", FEATURE_SHEEN);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sheen", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_sheen", "get_sheen");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "sheen_color", PROPERTY_HINT_COLOR_NO_ALPHA), "set_sheen_color", "get_sheen_color");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sheen_roughness", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_sheen_roughness", "get_sheen_roughness");
+	ADD_PROPERTYI(PropertyInfo(Variant::OBJECT, "sheen_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_texture", "get_texture", TEXTURE_SHEEN);
+
 	ADD_GROUP("Anisotropy", "anisotropy_");
 	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "anisotropy_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_feature", "get_feature", FEATURE_ANISOTROPY);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "anisotropy", PROPERTY_HINT_RANGE, "-1,1,0.01"), "set_anisotropy", "get_anisotropy");
@@ -3853,6 +3928,7 @@ void BaseMaterial3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(TEXTURE_EMISSION);
 	BIND_ENUM_CONSTANT(TEXTURE_NORMAL);
 	BIND_ENUM_CONSTANT(TEXTURE_BENT_NORMAL);
+	BIND_ENUM_CONSTANT(TEXTURE_SHEEN);
 	BIND_ENUM_CONSTANT(TEXTURE_RIM);
 	BIND_ENUM_CONSTANT(TEXTURE_CLEARCOAT);
 	BIND_ENUM_CONSTANT(TEXTURE_FLOWMAP);
@@ -3905,6 +3981,7 @@ void BaseMaterial3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(FEATURE_DETAIL);
 	BIND_ENUM_CONSTANT(FEATURE_BENT_NORMAL_MAPPING);
 	BIND_ENUM_CONSTANT(FEATURE_PARTICLES_ANIMATION);
+	BIND_ENUM_CONSTANT(FEATURE_SHEEN);
 	BIND_ENUM_CONSTANT(FEATURE_MAX);
 
 	BIND_ENUM_CONSTANT(BLEND_MODE_MIX);
@@ -4018,6 +4095,9 @@ BaseMaterial3D::BaseMaterial3D(bool p_orm) :
 	set_rim_tint(0.5);
 	set_clearcoat(1);
 	set_clearcoat_roughness(0.5);
+	set_sheen(1.0);
+	set_sheen_color(Color(1, 1, 1));
+	set_sheen_roughness(0.5);
 	set_anisotropy(0);
 	set_heightmap_scale(5.0);
 	set_subsurface_scattering_strength(0);

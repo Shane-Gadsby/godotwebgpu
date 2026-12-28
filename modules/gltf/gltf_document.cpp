@@ -7040,6 +7040,7 @@ HashSet<String> GLTFDocument::get_supported_gltf_extensions_hashset() {
 	supported_extensions.insert("KHR_materials_emissive_strength");
 	supported_extensions.insert("KHR_materials_ior");
 	supported_extensions.insert("KHR_materials_pbrSpecularGlossiness");
+	supported_extensions.insert("KHR_materials_sheen");
 	supported_extensions.insert("KHR_materials_specular");
 	supported_extensions.insert("KHR_materials_transmission");
 	supported_extensions.insert("KHR_materials_unlit");
