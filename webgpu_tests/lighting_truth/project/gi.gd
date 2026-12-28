@@ -4,8 +4,9 @@ extends Node
 #
 # Native: args after --: <outdir> <variants,csv> <cams,csv>. Saves <variant>_<cam>.f32 (raw RGB float32, top row first,
 # the window's size) and the same picture as EXR.
-# Bench: args after --: <outdir> bench. Ray traced GI at High (the window's size, run it at 1920x1080 with --gpu-profile)
-# from the two room A cameras: prints BENCH {"gi_ms": the ray traced passes' GPU time, "frame_ms": the whole frame's}.
+# Bench: args after --: <outdir> bench. Ray traced GI at High (LIGHTING_TRUTH_BENCH=rtgi_low for another quality) at the
+# window's starting size (run it at 1920x1080 with --gpu-profile), shown in a window a quarter of it, from the two room A
+# cameras: prints BENCH {"gi_ms": the ray traced passes' GPU time, "frame_ms": the whole frame's}.
 # GODOT_RT_SKIP=skyocclusion in the environment gives the arm without the off screen hits' sky rays.
 # Web: the variants come from the page's query (?variants=a,b&cams=c,d), and each picture is downloaded from the page as
 # <variant>_<cam>.f32 (at half size) with window.lightingTruthDone set at the end.
@@ -239,17 +240,24 @@ func query(p_name: String, p_default: String) -> String:
 
 func bench(cams: Dictionary) -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	# 1080p rendered into a small window: copying a 1080p picture to a hidden display takes about 70 ms, the card clocks
+	# down while it waits, and pass times then come out several times too high.
+	var size := root.size
+	root.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+	root.content_scale_size = size
+	root.size = size / 4
 	var viewport := root.get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(viewport, true)
 	var rd := RenderingServer.get_rendering_device()
-	variant("rtgi_high")
+	var quality := OS.get_environment("LIGHTING_TRUTH_BENCH")
+	variant(quality if quality else "rtgi_high")
 	var pass_ms := 0.0
 	var frame_ms := 0.0
 	var frames := 0
 	for cn: String in ["a_patch", "a_away"]:
 		cam.look_at_from_position(v3(cams[cn].eye), v3(cams[cn].at), Vector3.UP)
 		await settle(120)
-		for i in 300:
+		for i in 600:
 			await RenderingServer.frame_post_draw
 			var found := 0.0
 			for k in rd.get_captured_timestamps_count() - 1:
@@ -262,7 +270,7 @@ func bench(cams: Dictionary) -> void:
 	if frames == 0:
 		print("FAILED no ray traced pass was timed (run with --gpu-profile on a ray tracing GPU)")
 	else:
-		print("BENCH ", JSON.stringify({"gi_ms": pass_ms / frames, "frame_ms": frame_ms / frames, "frames": frames, "size": [root.size.x, root.size.y]}))
+		print("BENCH ", JSON.stringify({"gi_ms": pass_ms / frames, "frame_ms": frame_ms / frames, "frames": frames, "size": [root.get_texture().get_width(), root.get_texture().get_height()]}))
 	get_tree().quit()
 
 func run() -> void:
