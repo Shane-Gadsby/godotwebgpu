@@ -14,7 +14,11 @@
 # 3. real-GPU Chrome runs both with no WebGPU validation error, reports is_shadow_clipmap_supported() and the largest
 #    fragment stage texture count; the clipmap's memory is read back from the engine
 # 4. native vs web stills (near, far), written as scratch/shots/<mode>_native_left_web_right.png, with pixel numbers; the
-#    web picture must be closer to native than to the web's own cascades (the control), and must differ from the cascades
+#    web picture must be within NW_MAX (RMSE, default 0.008) of native, closer to native than to the web's own cascades
+#    (the control), and must differ from the cascades
+# The web template must be built from the editor's sources: a different commit that changes engine code between the two
+# fails the run (task 1177: a day-old template drew a sized sun's clipmap shadows hard, while the fresh one had been
+# built in another flavour)
 # 5. VIDEO=1 also records ~8 s H.264 videos of the camera flying down the road, native and web
 # Takes the GPU: hold `pb lock gpu` first. Prints SHADOW_CLIPMAP_WEB OK / SHADOW_CLIPMAP_WEB FAILED as its last line.
 set -uo pipefail
@@ -28,6 +32,8 @@ SCRATCH="${1:-$(mktemp -d)}"
 mkdir -p "$SCRATCH"
 SCRATCH="$(cd "$SCRATCH" && pwd)"
 Q="${Q:-2}"
+# How far the web picture may be from native. A matching template gives 0.0001 to 0.005; a stale one gave 0.011.
+NW_MAX="${NW_MAX:-0.008}"
 # The sun's angular size in degrees; above 0 the maps are traced (task 1131).
 SIZE="${SIZE:-0}"
 [[ -x "$EDITOR" ]] || { echo "no editor at $EDITOR"; exit 1; }
@@ -97,6 +103,15 @@ for v in clipmap noclipmap; do
 	echo "== $v (web)"; echo "$out"
 	grep -q "^errors 0" <<<"$out" || fail "$v: errors in Chrome"
 done
+# Both banners end in the commit they were built from: "... custom_build.<hash>".
+editor_hash="$("$EDITOR" --version | sed -nE 's/.*\.([0-9a-f]{9}).*/\1/p')"
+template_hash="$(sed -nE 's/^Godot Engine v.*custom_build\.([0-9a-f]{9}).*/\1/p' <<<"$out" | head -1)"
+echo "BUILD editor $editor_hash, web template $template_hash"
+if [[ -z "$editor_hash" || -z "$template_hash" ]]; then
+	fail "no build commit for the editor or the web template"
+elif [[ "$editor_hash" != "$template_hash" ]] && ! git -C "$REPO" diff --quiet "$template_hash" "$editor_hash" -- core scene servers drivers modules platform/web; then
+	fail "the web template ($template_hash) is not built from the editor's engine sources ($editor_hash): rebuild it ($TEMPLATE)"
+fi
 out="$(node "$HERE/web_check.mjs" --dir "$SCRATCH/export_clipmap" --query "?mode=near&q=$Q&size=$SIZE" --wait FROZEN 2>&1)"
 grep -q "SHADOWCLIPMAP supported=true quality=$Q setting=8" <<<"$out" || fail "the clipmap export does not report supported=true quality=$Q setting=8"
 out="$(node "$HERE/web_check.mjs" --dir "$SCRATCH/export_noclipmap" --query "?mode=near" --wait FROZEN 2>&1)"
@@ -129,6 +144,7 @@ for m in near far; do
 		cmp_nw="$(rmse "$nf" "$wf")"
 		cmp_wc="$(rmse "$wf" "$SCRATCH/shots/web_${m}_cascades.png")"
 		echo "PIXELS $m: native vs web clipmap $cmp_nw, web clipmap vs web cascades $cmp_wc (RMSE as a fraction of full scale)"
+		lt "$cmp_nw" "$NW_MAX" || fail "$m: the web picture is $cmp_nw from native, over $NW_MAX"
 		lt "$cmp_nw" "$cmp_wc" || fail "$m: the web clipmap picture is no closer to native than to the web's cascades"
 	else
 		fail "$m: a picture is missing ($nf, $wf)"

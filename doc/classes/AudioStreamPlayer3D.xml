@@ -19,6 +19,12 @@
 				Returns the direction, as a unit vector in global space from the listener, that the sound is heard from while it comes round something to the listener: between the edges it bends at and the straight line, weighted by what arrives along each. The sound is panned from there. [constant Vector3.ZERO] while it comes straight. See [member AudioServer.diffraction_enabled].
 			</description>
 		</method>
+		<method name="get_early_reflections" qualifiers="const">
+			<return type="Dictionary[]" />
+			<description>
+				Returns the echoes of this sound as last found, as an array of [Dictionary] with the keys [code]"position"[/code] (the point on a surface it bounces at), [code]"image"[/code] (where it seems to come from: the sound mirrored in the surface), [code]"delay"[/code] (seconds after the sound itself) and [code]"gain"[/code] (its amplitude next to the sound itself). Empty while the sound does not play or early reflections are not active. See [member AudioServer.early_reflections_enabled].
+			</description>
+		</method>
 		<method name="get_occlusion_cutoff_frequency" qualifiers="const">
 			<return type="float" />
 			<description>
@@ -29,6 +35,12 @@
 			<return type="float" />
 			<description>
 				Returns the gain, from [code]0.0[/code] to [code]1.0[/code], that dynamic occlusion last measured for this sound ([code]1.0[/code] when nothing blocks it, or when occlusion is not active for it). See [member AudioServer.occlusion_enabled].
+			</description>
+		</method>
+		<method name="get_occlusion_low_frequency_gain" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how much louder (above [code]1.0[/code]) or quieter dynamic occlusion leaves this sound's bass, below about 500 Hz, than the rest of it, as a factor on top of [method get_occlusion_gain]. It is [code]1.0[/code] when nothing treats the bass differently: see [member AcousticMaterial.low_frequency_transmission].
 			</description>
 		</method>
 		<method name="get_playback_position">
@@ -155,6 +167,9 @@
 		</member>
 		<member name="unit_size" type="float" setter="set_unit_size" getter="get_unit_size" default="10.0">
 			The factor for the attenuation effect. Higher values make the sound audible over a larger distance.
+		</member>
+		<member name="use_early_reflections" type="bool" setter="set_use_early_reflections" getter="is_using_early_reflections" default="true">
+			If [code]true[/code], this sound is heard with its early reflections while [member AudioServer.early_reflections_enabled] is on. Set it to [code]false[/code] for sounds that have no place in a room, such as ambience.
 		</member>
 		<member name="use_hrtf" type="bool" setter="set_use_hrtf" getter="is_using_hrtf" default="true">
 			If [code]true[/code], this node is panned with HRTF filters while [member AudioServer.hrtf_enabled] is on and the output is stereo. Set it to [code]false[/code] for sounds that should keep the plain stereo pan, such as ambience that is not meant to have a place in the world. Does nothing while HRTF is off.

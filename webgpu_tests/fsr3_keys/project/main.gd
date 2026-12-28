@@ -1,6 +1,7 @@
 extends Node3D
-# rendering/scaling_3d/fsr3_reactiveness_scale and fsr3_accumulation_added_per_frame, on a still bush of alpha to coverage
-# leaves. They draw in the alpha pass, so FSR 3 reads them as fully reactive and they flicker; both settings act on that.
+# rendering/scaling_3d/fsr3_reactiveness_scale and fsr3_accumulation_added_per_frame, on a still bush of see-through
+# leaves. They draw in the alpha pass, so FSR 3 reads them as reactive and they flicker; both settings act on that. The
+# accumulation default (1.0) is not AMD's (1/3, set here explicitly for the old behaviour).
 # flicker: how much a pixel changes from frame to frame with nothing moving, mean over the changing pixels of the default
 # run, in 8-bit levels.
 
@@ -8,6 +9,7 @@ const WARMUP := 48
 const FRAMES := 8
 const REACTIVENESS := "rendering/scaling_3d/fsr3_reactiveness_scale"
 const ACCUMULATION := "rendering/scaling_3d/fsr3_accumulation_added_per_frame"
+const AMD_ACCUMULATION := 1.0 / 3.0
 
 var failures := 0
 
@@ -21,18 +23,19 @@ func _ready() -> void:
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR3
 	vp.fsr3_quality = Viewport.FSR3_QUALITY_NATIVE_AA
 	check(is_equal_approx(ProjectSettings.get_setting(REACTIVENESS, -1.0), 1.0), "reactiveness scale defaults to the SDK's 1.0")
-	check(is_equal_approx(ProjectSettings.get_setting(ACCUMULATION, -1.0), 1.0 / 3.0), "accumulation per frame defaults to the SDK's 1/3")
-	var stock := await capture(1.0, 1.0 / 3.0)
+	var default_accumulation: float = ProjectSettings.get_setting(ACCUMULATION, -1.0)
+	check(is_equal_approx(default_accumulation, 1.0), "accumulation per frame defaults to 1.0")
+	var stock := await capture(1.0, AMD_ACCUMULATION)
 	var mask := changing(stock)
 	check(mask.size() > 2000, "the default flickers somewhere (%d pixels)" % mask.size())
 	var base := flicker(stock, mask)
-	var unreactive := flicker(await capture(0.0, 1.0 / 3.0), mask)
-	var accumulating := flicker(await capture(1.0, 1.0), mask)
-	var again := flicker(await capture(1.0, 1.0 / 3.0), mask)
-	print("MODE flicker default %.3f, reactiveness 0 %.3f, accumulation 1 %.3f, default again %.3f" % [base, unreactive, accumulating, again])
+	var unreactive := flicker(await capture(0.0, AMD_ACCUMULATION), mask)
+	var accumulating := flicker(await capture(1.0, default_accumulation), mask)
+	var again := flicker(await capture(1.0, AMD_ACCUMULATION), mask)
+	print("MODE flicker AMD's values %.3f, reactiveness 0 %.3f, default accumulation %.3f, AMD's again %.3f" % [base, unreactive, accumulating, again])
 	check(unreactive < base * 0.75, "reactiveness scale 0 cuts the flicker by a quarter or more")
-	check(accumulating < base * 0.9, "accumulation 1 per frame cuts the flicker by a tenth or more")
-	check(absf(again - base) < base * 0.1, "putting the defaults back brings the flicker back")
+	check(accumulating < base * 0.9, "the default accumulation cuts the flicker by a tenth or more")
+	check(absf(again - base) < base * 0.1, "putting AMD's values back brings the flicker back")
 	print("FSR3_KEYS OK" if failures == 0 else "FSR3_KEYS FAILED")
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -112,8 +115,8 @@ func build() -> void:
 	camera.current = true
 	var leaf := StandardMaterial3D.new()
 	leaf.albedo_texture = leaf_texture()
-	leaf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	leaf.alpha_antialiasing_mode = BaseMaterial3D.ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE
+	leaf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	leaf.albedo_color = Color(1, 1, 1, 0.7)
 	leaf.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.09, 0.09)

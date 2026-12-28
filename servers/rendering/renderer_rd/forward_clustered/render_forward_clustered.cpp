@@ -1181,6 +1181,7 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 		uint32_t ss_flags = 0;
 		if (p_opaque_render_buffers) {
 			ss_flags |= environment_get_ssao_enabled(p_render_data->environment) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSAO : 0;
+			ss_flags |= _gtao_bent_normals_active(p_render_data->environment) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS : 0;
 			ss_flags |= environment_get_ssil_enabled(p_render_data->environment) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL : 0;
 			ss_flags |= environment_get_ssr_enabled(p_render_data->environment) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR : 0;
 			ss_flags |= scene_state.contact_shadows_used ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS : 0;
@@ -1646,7 +1647,9 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 					rl->add_element(surf);
 				}
 
-				if (force_alpha || (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA)) {
+				const bool temporal_cutout = p_render_data->scene_data->hard_cutouts && (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_TEMPORAL_CUTOUT);
+
+				if (force_alpha || ((surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) && !temporal_cutout)) {
 					surf->color_pass_inclusion_mask = COLOR_PASS_FLAG_TRANSPARENT;
 					render_list[RENDER_LIST_ALPHA].add_element(surf);
 					if (uses_gi) {
@@ -1953,6 +1956,11 @@ void RenderForwardClustered::_process_ssao(Ref<RenderSceneBuffersRD> p_render_bu
 
 /* GTAO */
 
+// Whether this frame's ambient occlusion texture also holds bent normals: GTAO draws it, and the setting asks.
+bool RenderForwardClustered::_gtao_bent_normals_active(RID p_environment) {
+	return ss_effects && p_environment.is_valid() && environment_get_ssao_enabled(p_environment) && !_raytracing_ao_active() && ss_effects->ssao_get_method() == RSE::ENV_SSAO_METHOD_GTAO && GLOBAL_GET_CACHED(bool, "rendering/environment/ssao/bent_normals");
+}
+
 void RenderForwardClustered::_process_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, float p_taa_frame_count) {
 	ERR_FAIL_NULL(ss_effects);
 	ERR_FAIL_COND(p_render_buffers.is_null());
@@ -1969,6 +1977,9 @@ void RenderForwardClustered::_process_gtao(Ref<RenderSceneBuffersRD> p_render_bu
 	settings.intensity = environment_get_ssao_intensity(p_environment);
 	settings.power = environment_get_ssao_power(p_environment);
 	settings.sharpness = environment_get_ssao_sharpness(p_environment);
+	settings.bent_normals = _gtao_bent_normals_active(p_environment);
+	settings.visibility_bitmask = GLOBAL_GET_CACHED(bool, "rendering/environment/ssao/visibility_bitmask");
+	settings.visibility_bitmask_thickness = GLOBAL_GET_CACHED(float, "rendering/environment/ssao/visibility_bitmask_thickness");
 	settings.full_screen_size = p_render_buffers->get_internal_size();
 
 	ss_effects->gtao_allocate_buffers(p_render_buffers, rb_data->ss_effects_data.gtao, settings);
@@ -2243,6 +2254,57 @@ void RenderForwardClustered::_select_positional_contact_shadows(RenderDataRD *p_
 	}
 }
 
+Rect2i RenderForwardClustered::_directional_shadow_rect(RID p_light_instance, RID p_light, int p_pass) const {
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	Rect2i atlas_rect = light_storage->light_instance_get_directional_rect(p_light_instance);
+
+	if (light_storage->light_directional_get_shadow_mode(p_light) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS) {
+		atlas_rect.size.width /= 2;
+		atlas_rect.size.height /= 2;
+
+		if (p_pass == 1) {
+			atlas_rect.position.x += atlas_rect.size.width;
+		} else if (p_pass == 2) {
+			atlas_rect.position.y += atlas_rect.size.height;
+		} else if (p_pass == 3) {
+			atlas_rect.position += atlas_rect.size;
+		}
+	} else if (light_storage->light_directional_get_shadow_mode(p_light) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS) {
+		atlas_rect.size.height /= 2;
+
+		if (p_pass == 0) {
+		} else {
+			atlas_rect.position.y += atlas_rect.size.height;
+		}
+	}
+	return atlas_rect;
+}
+
+void RenderForwardClustered::_render_strand_hair_shadows(const RenderDataRD *p_render_data) {
+	RendererRD::StrandHairSource *strand_hair = RendererRD::StrandHairSource::get_singleton();
+	const Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	if (strand_hair == nullptr || rb.is_null() || p_render_data->reflection_probe.is_valid() || rb->get_view_count() != 1 || !strand_hair->has_hair(rb->get_render_target())) {
+		return;
+	}
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
+		const RenderShadowData &shadow = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
+		const Rect2i rect = _directional_shadow_rect(shadow.light, light_storage->light_instance_get_base_light(shadow.light), shadow.pass);
+		// As _render_shadow_pass() draws the cascade.
+		Projection correction;
+		correction.set_depth_correction(false);
+		const Projection clip_from_world = correction * light_storage->light_instance_get_shadow_camera(shadow.light, shadow.pass) * Projection(light_storage->light_instance_get_shadow_transform(shadow.light, shadow.pass).affine_inverse());
+		const RID depths = strand_hair->draw_shadow(rb->get_render_target(), clip_from_world, rect.size);
+		if (depths.is_null()) {
+			continue;
+		}
+		if (strand_hair_composite == nullptr) {
+			strand_hair_composite = memnew(RendererRD::StrandHairComposite);
+		}
+		strand_hair_composite->composite_shadow(depths, light_storage->direction_shadow_get_fb(), rect);
+	}
+}
+
 void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices) {
 	// Render shadows while GI is rendering, due to how barriers are handled, this should happen at the same time
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
@@ -2319,6 +2381,17 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		}
 	}
 
+	// The ambient occlusion texture's format follows the bent normals setting: free one of the other format, and run
+	// GTAO ahead of the GI pass, which reads the bent normals.
+	const bool use_bent_normals = p_use_ssao && rb_data.is_valid() && _gtao_bent_normals_active(p_render_data->environment);
+	if (p_use_ssao && rb.is_valid() && rb->has_texture(RB_SCOPE_SSAO, RB_FINAL) && (rb->get_texture_format(RB_SCOPE_SSAO, RB_FINAL).format == RD::DATA_FORMAT_R8G8B8A8_UNORM) != use_bent_normals) {
+		rb->clear_context(RB_SCOPE_SSAO);
+	}
+	if (use_bent_normals) {
+		RD::AsyncComputeScope async_scope;
+		_process_gtao(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->taa_frame_count);
+	}
+
 	// Render GI
 
 	bool render_shadows = p_render_data->directional_shadows.size() || p_render_data->shadows.size() || p_render_data->clipmap_shadows.size();
@@ -2354,11 +2427,13 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 	if (render_gi) {
 		RD::AsyncComputeScope async_scope;
-		gi.process_gi(rb, p_normal_roughness_slices, p_voxel_gi_buffer_slices, p_render_data->environment, p_render_data->scene_data->view_count, p_render_data->scene_data->view_projection, p_render_data->scene_data->view_eye_offset, p_render_data->scene_data->cam_transform, *p_render_data->voxel_gi_instances);
+		gi.process_gi(rb, p_normal_roughness_slices, p_voxel_gi_buffer_slices, p_render_data->environment, p_render_data->scene_data->view_count, p_render_data->scene_data->view_projection, p_render_data->scene_data->view_eye_offset, p_render_data->scene_data->cam_transform, *p_render_data->voxel_gi_instances, use_bent_normals);
 	}
 
 	if (render_shadows) {
 		_render_shadow_end();
+		// Strand hair casts from its own strands into the cascades just drawn.
+		_render_strand_hair_shadows(p_render_data);
 	}
 	_virtual_geometry_shadow_info(p_render_data->render_info);
 
@@ -2384,7 +2459,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			RD::AsyncComputeScope async_scope;
 			_raytracing_process_ao(p_render_data, p_normal_roughness_slices[0]);
 		}
-		if (use_gtao) {
+		if (use_gtao && !use_bent_normals) {
 			RD::AsyncComputeScope async_scope;
 			_process_gtao(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->taa_frame_count);
 		}
@@ -2907,6 +2982,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	p_render_data->scene_data->calculate_motion_vectors = motion_vectors_required;
 	p_render_data->scene_data->directional_light_count = 0;
 	p_render_data->scene_data->opaque_prepass_threshold = 0.99f;
+	// FSR 2 and FSR 3 read the alpha the alpha pass leaves as their reactive mask: alpha to coverage cut-outs are drawn
+	// as plain cut-outs with the opaque surfaces instead. A transparent viewport is left as it was.
+	const bool using_temporal_cutouts = rb_data.is_valid() && !is_reflection_probe && !p_render_data->transparent_bg && (scale_type == SCALE_FSR2 || scale_type == SCALE_FSR3);
+	p_render_data->scene_data->hard_cutouts = using_temporal_cutouts;
 
 	Size2i screen_size;
 	RID color_framebuffer;
@@ -3735,6 +3814,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	RD::get_singleton()->draw_command_begin_label("Render 3D Transparent Pass");
 
+	// What is left in the transparent pass keeps its own alpha, a fading cut-out included.
+	p_render_data->scene_data->hard_cutouts = false;
+
 	uint32_t transparent_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, false);
 
 	rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_ALPHA, p_render_data, is_multiview, radiance_texture, samplers, transparent_pass_uniform_buffer_index, true);
@@ -4104,7 +4186,8 @@ void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_re
 	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSAO && rb->has_texture(RB_SCOPE_SSAO, RB_FINAL)) {
 		RID final = rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0);
 		Size2i rtsize = texture_storage->render_target_get_size(render_target);
-		copy_effects->copy_to_fb_rect(final, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, true);
+		// Red only: with GTAO's bent normals the texture's other channels hold them.
+		copy_effects->copy_to_fb_rect(final, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2(Vector2(), rtsize), false, false, false, false, RID(), false, false, false, false, Rect2(), 1.0, true, true);
 	}
 
 	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSIL && (rb->has_texture(RB_SCOPE_SSIL, RB_FINAL) || (_raytracing_gi_active() && RendererRD::RaytracingEffects::has_final_texture(rb, RendererRD::RaytracingEffects::context_gi())))) {
@@ -4163,27 +4246,7 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 		light_projection = light_storage->light_instance_get_shadow_camera(p_light, p_pass);
 		light_transform = light_storage->light_instance_get_shadow_transform(p_light, p_pass);
 
-		atlas_rect = light_storage->light_instance_get_directional_rect(p_light);
-
-		if (light_storage->light_directional_get_shadow_mode(base) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS) {
-			atlas_rect.size.width /= 2;
-			atlas_rect.size.height /= 2;
-
-			if (p_pass == 1) {
-				atlas_rect.position.x += atlas_rect.size.width;
-			} else if (p_pass == 2) {
-				atlas_rect.position.y += atlas_rect.size.height;
-			} else if (p_pass == 3) {
-				atlas_rect.position += atlas_rect.size;
-			}
-		} else if (light_storage->light_directional_get_shadow_mode(base) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS) {
-			atlas_rect.size.height /= 2;
-
-			if (p_pass == 0) {
-			} else {
-				atlas_rect.position.y += atlas_rect.size.height;
-			}
-		}
+		atlas_rect = _directional_shadow_rect(p_light, base, p_pass);
 
 		float directional_shadow_size = light_storage->directional_shadow_get_size();
 		Rect2 atlas_rect_norm = atlas_rect;
@@ -5986,6 +6049,9 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 			flags |= GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH;
 			flags |= GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW;
 		}
+		if (p_material->shader_data->is_temporal_cutout()) {
+			flags |= GeometryInstanceSurfaceDataCache::FLAG_TEMPORAL_CUTOUT;
+		}
 	} else {
 		flags |= GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE;
 		flags |= GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH;
@@ -6520,7 +6586,8 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 	const uint32_t alpha_iterations = p_surface.uses_transparent ? 2 : 1;
 	for (uint32_t multiview = 0; multiview < multiview_iterations; multiview++) {
 		for (uint32_t lightmap = 0; lightmap < lightmap_iterations; lightmap++) {
-			for (uint32_t alpha = p_surface.uses_opaque ? 0 : 1; alpha < alpha_iterations; alpha++) {
+			const bool opaque = p_surface.uses_opaque || (p_surface.uses_temporal_cutout && p_global.use_motion_vectors);
+			for (uint32_t alpha = opaque ? 0 : 1; alpha < alpha_iterations; alpha++) {
 				// Generate all the possible variants used during the color pass.
 				pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_COLOR_PASS;
 				pipeline_key.color_pass_flags = 0;
@@ -6688,6 +6755,7 @@ void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 	surface.instanced = p_surface_cache->owner->mesh_instance.is_valid();
 	surface.uses_opaque = !uses_alpha_pass;
 	surface.uses_transparent = uses_alpha_pass || uses_fade;
+	surface.uses_temporal_cutout = (p_surface_cache->flags & GeometryInstanceSurfaceDataCache::FLAG_TEMPORAL_CUTOUT) != 0;
 	surface.uses_depth = (p_surface_cache->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE | GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW)) != 0;
 	surface.can_use_lightmap = p_surface_cache->owner->lightmap_instance.is_valid() || p_surface_cache->owner->lightmap_sh;
 	_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
@@ -6878,6 +6946,7 @@ void RenderForwardClustered::mesh_generate_pipelines(RID p_mesh, bool p_backgrou
 		surface.instanced = mesh_storage->mesh_needs_instance(p_mesh, true);
 		surface.uses_opaque = !material->shader_data->uses_alpha_pass();
 		surface.uses_transparent = material->shader_data->uses_alpha_pass();
+		surface.uses_temporal_cutout = material->shader_data->is_temporal_cutout();
 		surface.uses_depth = surface.uses_opaque || (surface.uses_transparent && material->shader_data->uses_depth_in_alpha_pass());
 		surface.can_use_lightmap = mesh_storage->mesh_surface_get_format(mesh_surface) & RSE::ARRAY_FORMAT_TEX_UV2;
 		_mesh_compile_pipelines_for_surface(surface, global_pipeline_data_required, RSE::PIPELINE_SOURCE_MESH, &pipeline_pairs);

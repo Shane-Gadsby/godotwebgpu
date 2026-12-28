@@ -106,6 +106,13 @@ private:
 	PackedInt32Array root_bindings; // Per strand: head LOD 0 triangle, then two unorm16 barycentrics.
 	PackedInt32Array guide_bindings; // Per strand, for MetaHumanHairSimulator's guides (pack_guides()).
 	Ref<MetaHumanHairDensity> density;
+	// Face grooms: skinned by the head's bones, a strand rigidly, as its ribbons are. Strands with the same
+	// weights share a cluster; guide_bindings then holds each strand's cluster.
+	PackedInt32Array skin_bones; // 4 a cluster.
+	PackedFloat32Array skin_weights; // 4 a cluster.
+	PackedVector3Array skin_roots; // One a cluster, in the groom's space.
+	// Where ambient light's "outwards" is from; zero for the groom's own centre.
+	Vector3 head_center;
 	AABB aabb;
 
 	// Colors are kept in sRGB, as the inspector edits them; the strand pass converts them.
@@ -139,6 +146,23 @@ public:
 	PackedInt32Array get_root_bindings() const { return root_bindings; }
 	void set_guide_bindings(const PackedInt32Array &p_bindings) { guide_bindings = p_bindings; }
 	PackedInt32Array get_guide_bindings() const { return guide_bindings; }
+	void set_skin_bones(const PackedInt32Array &p_bones) { skin_bones = p_bones; }
+	PackedInt32Array get_skin_bones() const { return skin_bones; }
+	void set_skin_weights(const PackedFloat32Array &p_weights) { skin_weights = p_weights; }
+	PackedFloat32Array get_skin_weights() const { return skin_weights; }
+	void set_skin_roots(const PackedVector3Array &p_roots) { skin_roots = p_roots; }
+	PackedVector3Array get_skin_roots() const { return skin_roots; }
+	int get_skin_cluster_count() const { return skin_roots.size(); }
+	bool is_skinned() const { return !skin_roots.is_empty() && skin_bones.size() == skin_roots.size() * 4 && skin_weights.size() == skin_bones.size(); }
+	// What the strand shaders move a skinned cluster by, four vectors a cluster: the root's offset and the
+	// columns of the basis less the identity, so that all are small and fit half floats. A point p moves by
+	// offset + D * (p - r), r being get_skin_root(). p_bones: each bone's pose against its rest, by bone index.
+	PackedVector3Array get_skin_offsets(const LocalVector<Transform3D> &p_bones) const;
+	// The cluster's root as the shaders read it, rounded to half floats.
+	Vector3 get_skin_root(int p_cluster) const;
+	void set_head_center(const Vector3 &p_center) { head_center = p_center; }
+	Vector3 get_head_center() const { return head_center; }
+
 	void set_density(const Ref<MetaHumanHairDensity> &p_density) { density = p_density; }
 	Ref<MetaHumanHairDensity> get_density() const { return density; }
 

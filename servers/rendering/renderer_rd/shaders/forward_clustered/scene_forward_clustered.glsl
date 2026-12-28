@@ -1164,31 +1164,57 @@ float shadow_clipmap_ray_tap(uint p_level, vec2 p_q, float p_height, vec2 p_slop
 }
 
 // p_q is the biased receiver in light space, p_slope its plane's rise towards the light per metre along x and y, and
-// p_size the tangent of the sun's angular size (scaled by the light's shadow_blur, as for the cascades).
-float shadow_clipmap_trace(uint p_level, vec3 p_q, vec2 p_slope, float p_size) {
+// p_size the tangent of the sun's angular size (scaled by the light's shadow_blur, as for the cascades). Where two
+// levels blend, p_next_q is the receiver biased for the next one and p_blend its share: each ray is traced in one of
+// the two, picked in that share, so the band costs no second trace.
+// The shortest a ray is cut to, in meters: under a caster a few centimeters up, the search still has to look around.
+#define SHADOW_TRACE_LEAST_END 4.0
+
+// p_height is the receiver's height over the camera in the world, p_up how far up in the world a ray climbs per metre of
+// t at the least.
+float shadow_clipmap_trace(uint p_level, vec3 p_q, vec3 p_next_q, float p_blend, vec2 p_slope, float p_size, float p_height, float p_up) {
 	ShadowTrace trace = shadow_trace_setup(sc_directional_soft_shadow_samples(), scene_data_block.data.taa_frame_count);
 	float furthest = clamp(SHADOW_TRACE_WIDEST / p_size, 8.0, 200.0);
+	// A ray climbs, so it is done once it is over the highest caster: samples far past that find next to nothing, and they
+	// are the ones that miss the texture cache. Twice that far, since a sample is a search for a caster's height and the
+	// ray is then tested at that height: ending at the top narrows the penumbra of the highest casters. The next level's
+	// casters too: its window is twice as wide, so it also covers samples that leave this one's.
+	if (p_up > 0.05) {
+		uint wider = min(p_level + 1u, uint(shadow_clipmap.header.x) - 1u);
+		float top = max(shadow_clipmap.levels[p_level].focus.z, shadow_clipmap.levels[wider].focus.z);
+		furthest = clamp((top - p_height) * 2.0 / p_up, SHADOW_TRACE_LEAST_END, furthest);
+	}
 
-	// Straight up from the receiver: what touches it, shared by every ray.
+	// Straight up from the receiver: what touches it, shared by every ray of a level.
 	float above = shadow_clipmap_height(p_level, p_q.xy) - p_q.z;
+	float next_above = above;
+	// Where the rays' shares of the next level start, turned with the rays so that neighbors differ.
+	float share = 0.0;
+	if (p_blend > 0.0) {
+		next_above = shadow_clipmap_height(p_level + 1u, p_next_q.xy) - p_next_q.z;
+		share = fract(trace.turn * (0.5 / M_PI) * 7.0);
+	}
 
 	float lit = 0.0;
-	bool seen = above > 0.0;
+	bool seen = above > 0.0 || (p_blend > 0.0 && next_above > 0.0);
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0u; i < trace.rays; i++) {
-		if (i == 4u && !seen) {
-			return 1.0; // Four rays found nothing over the receiver anywhere along their way.
+		if (i == 3u && !seen) {
+			return 1.0; // Three rays found nothing over the receiver anywhere along their way.
 		}
 		vec2 way = shadow_trace_way(trace, i) * p_size;
+		bool next = fract(share + float(i) * 0.569840) < p_blend;
+		uint level = next ? p_level + 1u : p_level;
+		vec3 from = next ? p_next_q : p_q;
 		float ray = 1.0;
 		float tried = 0.0; // The height last looked up, not to read the same again.
 		SPEC_CONSTANT_LOOP_ANNOTATION
 		for (int k = -1; k < SHADOW_TRACE_STEPS; k++) {
-			float over = above;
+			float over = next ? next_above : above;
 			float plane = 0.0; // What of the height over the receiver is the receiver's own plane, where it rises.
 			if (k >= 0) {
 				vec2 off = way * shadow_trace_distance(trace, i, k, furthest);
-				over = shadow_clipmap_height(p_level, p_q.xy + off) - p_q.z;
+				over = shadow_clipmap_height(level, from.xy + off) - from.z;
 				plane = max(dot(p_slope, off), 0.0);
 			}
 			if (over <= plane || abs(over - tried) <= 0.05 * over) {
@@ -1197,7 +1223,7 @@ float shadow_clipmap_trace(uint p_level, vec3 p_q, vec2 p_slope, float p_size) {
 			seen = true;
 			tried = over;
 			// A tenth under, so that a surface that slopes a little (and the depth's own steps) still counts.
-			ray = min(ray, shadow_clipmap_ray_tap(p_level, p_q.xy + way * over, p_q.z + over * 0.9, p_slope));
+			ray = min(ray, shadow_clipmap_ray_tap(level, from.xy + way * over, from.z + over * 0.9, p_slope));
 			if (ray <= 0.0) {
 				break;
 			}
@@ -1211,7 +1237,9 @@ float shadow_clipmap_trace(uint p_level, vec3 p_q, vec2 p_slope, float p_size) {
 // its page was not drawn yet). p_light_dir points at the light, all vectors in view space. p_slope is the receiver
 // plane's change of depth towards the light per metre along the light's x and y. z of the result is how far the point is
 // into the band at the window's edge where the next level takes over.
-vec3 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, vec3 p_light_dir, vec2 p_slope, float p_soft_scale, float p_size) {
+// With a sized sun nothing is looked up here: y says whether the level can answer and r_q is where the trace starts.
+vec3 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, vec3 p_light_dir, vec2 p_slope, float p_soft_scale, float p_size, out vec3 r_q) {
+	r_q = vec3(0.0);
 	ShadowClipmapLevel lv = shadow_clipmap.levels[p_level];
 
 	float bias_scale = max(p_soft_scale, 1.0);
@@ -1258,7 +1286,8 @@ vec3 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, 
 	float array_resolution = 1.0 / shadow_clipmap.header.y;
 	float resolution = lv.place.z;
 	if (sc_use_directional_soft_shadows() && p_size > 0.0 && sc_directional_soft_shadow_samples() > 0) {
-		return vec3(shadow_clipmap_trace(p_level, q, p_slope, p_size), 1.0, edge);
+		r_q = q;
+		return vec3(1.0, 1.0, edge);
 	}
 	// Depth towards the light per texel, as a change of the reference.
 	vec2 gradient = p_slope * (lv.params.x * lv.camera.w);
@@ -1309,15 +1338,23 @@ float shadow_clipmap_sample(vec3 p_vertex, vec3 p_geo_normal, vec3 p_light_dir, 
 	uint skipped = near_count > 0u ? 4u - near_count : 0u;
 	uint first = min(exponent < near_count ? exponent : max(exponent, near_count + skipped) - skipped, count - 1u);
 	for (uint l = first; l < count; l++) {
-		vec3 r = shadow_clipmap_level(l, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale, p_size);
+		vec3 q;
+		vec3 r = shadow_clipmap_level(l, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale, p_size, q);
 		if (r.y > 0.0) {
 			float shadow = r.x;
 			float blend = shadow_clipmap.header2.x > 0.5 ? 0.0 : max(smoothstep(0.8, 1.0, lens_dist / shadow_clipmap.levels[l].params.w), r.z);
+			vec3 next_q = q;
+			float share = 0.0; // Of the next level.
 			if (blend > 0.0 && l + 1u < count) {
-				vec3 next = shadow_clipmap_level(l + 1u, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale, p_size);
+				vec3 next = shadow_clipmap_level(l + 1u, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale, p_size, next_q);
 				if (next.y > 0.0) {
+					share = blend;
 					shadow = mix(shadow, next.x, blend);
 				}
+			}
+			if (sc_use_directional_soft_shadows() && p_size > 0.0 && sc_directional_soft_shadow_samples() > 0) {
+				vec3 world_up = scene_data_block.data.inv_view_matrix[1].xyz;
+				return shadow_clipmap_trace(l, q, next_q, share, slope, p_size, dot(world_up, p_vertex), dot(world_up, p_light_dir) - p_size);
 			}
 			return shadow;
 		}
@@ -1746,6 +1783,41 @@ vec3 encode24(vec3 v) {
 }
 #endif // MODE_RENDER_NORMAL_ROUGHNESS
 
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && !defined(SPECULAR_OCCLUSION_DISABLED)
+// How much of the specular cone lies inside the visibility cone around the bent normal, cosine weighted:
+// https://blog.selfshadow.com/publications/s2016-shading-course/activision/s2016_pbs_activision_occlusion.pdf
+// The visibility cone's aperture follows from the ambient occlusion (p_ao = 1 is the whole hemisphere).
+float cone_specular_occlusion(float p_ao, float p_roughness, vec3 p_bent_normal, vec3 p_reflect_dir) {
+	float cos_a_v = sqrt(max(1.0 - p_ao, 0.0));
+	float limited_roughness = max(p_roughness, 0.01); // Avoid artifacts at really low roughness.
+	float cos_a_s = exp2((-log(10.0) / log(2.0)) * limited_roughness * limited_roughness);
+	float cos_b = clamp(dot(p_bent_normal, p_reflect_dir), -1.0, 1.0);
+
+	// Intersection between the spherical caps of the visibility and specular cone.
+	// Based on Christopher Oat and Pedro V. Sander's "Ambient aperture lighting":
+	// https://advances.realtimerendering.com/s2006/Chapter8-Ambient_Aperture_Lighting.pdf
+	float r1 = acos(cos_a_v);
+	float r2 = acos(cos_a_s);
+	float d = acos(cos_b);
+	float area = 0.0;
+
+	if (d <= max(r1, r2) - min(r1, r2)) {
+		// One cap is enclosed in the other.
+		area = M_TAU - M_TAU * max(cos_a_v, cos_a_s);
+	} else if (d >= r1 + r2) {
+		// No intersection.
+		area = 0.0;
+	} else {
+		float delta = abs(r1 - r2);
+		float x = 1.0 - clamp((d - delta) / (r1 + r2 - delta), 0.0, 1.0);
+		area = smoothstep(0.0, 1.0, x);
+		area *= M_TAU - M_TAU * max(cos_a_v, cos_a_s);
+	}
+
+	return area / (M_TAU * (1.0 - cos_a_s));
+}
+#endif
+
 void fragment_shader(in SceneData scene_data) {
 	uint instance_index = sc_multimesh() ? draw_call.instance_index : instance_index_interp;
 
@@ -2076,6 +2148,17 @@ void fragment_shader(in SceneData scene_data) {
 	alpha_antialiasing_edge = clamp(alpha_scissor_threshold + alpha_antialiasing_edge, 0.0, 1.0);
 #endif
 	alpha = compute_alpha_antialiasing_edge(alpha, alpha_texture_coordinate, alpha_antialiasing_edge);
+#ifdef TEMPORAL_CUTOUT
+	// A temporal cut-out (see ShaderData::is_temporal_cutout()) is whole or not there. The cut is three quarters up the
+	// soft edge: alpha to coverage also blends what it covers by its alpha, so what it draws is narrower than halfway,
+	// and this keeps about that outline (measured on leaf and strand cards, board task 1166).
+	if (bool(scene_data.flags & SCENE_DATA_FLAGS_HARD_CUTOUTS)) {
+		if (alpha < 0.75) {
+			discard;
+		}
+		alpha = 1.0;
+	}
+#endif // TEMPORAL_CUTOUT
 #endif // ALPHA_ANTIALIASING_EDGE_USED
 
 #ifdef MODE_RENDER_DEPTH
@@ -2418,6 +2501,23 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 indirect_normal = normal;
 #endif
 
+	// Where the sky ambient is read from. With GTAO's bent normals (opaque surfaces only, whose depth they were made
+	// from) it leans towards the open side; a material's own bent normal map is kept on top.
+	vec3 ambient_normal = indirect_normal;
+	bool use_screen_bent_normal = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS);
+	if (use_screen_bent_normal) {
+#ifdef USE_MULTIVIEW
+		vec2 bent_encoded = textureLod(sampler2DArray(ao_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, ViewIndex), 0.0).gb * 2.0 - 1.0;
+#else
+		vec2 bent_encoded = textureLod(sampler2D(ao_buffer, SAMPLER_LINEAR_CLAMP), screen_uv, 0.0).gb * 2.0 - 1.0;
+#endif
+		// Octahedral decode, as effects/gtao.glsl encodes it.
+		vec3 screen_bent_normal = vec3(bent_encoded, 1.0 - abs(bent_encoded.x) - abs(bent_encoded.y));
+		float unfold = max(-screen_bent_normal.z, 0.0);
+		screen_bent_normal.xy += vec2(screen_bent_normal.x >= 0.0 ? -unfold : unfold, screen_bent_normal.y >= 0.0 ? -unfold : unfold);
+		ambient_normal = normalize(indirect_normal + normalize(screen_bent_normal) - normal);
+	}
+
 	if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_REFLECTION_CUBEMAP)) {
 #ifdef LIGHT_ANISOTROPY_USED
 		// https://google.github.io/filament/Filament.html#lighting/imagebasedlights/anisotropy
@@ -2471,7 +2571,7 @@ void fragment_shader(in SceneData scene_data) {
 		ambient_light = scene_data.ambient_light_color_energy.rgb;
 
 		if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_AMBIENT_CUBEMAP)) {
-			vec3 ambient_dir = scene_data.radiance_inverse_xform * indirect_normal;
+			vec3 ambient_dir = scene_data.radiance_inverse_xform * ambient_normal;
 #ifdef USE_RADIANCE_OCTMAP_ARRAY
 			float ambient_lod = vec3_to_oct_lod(dFdx(ambient_dir), dFdy(ambient_dir), scene_data_block.data.radiance_pixel_size);
 			vec2 ambient_uv = vec3_to_oct_with_border(ambient_dir, vec2(scene_data_block.data.radiance_border_size, 1.0 - scene_data_block.data.radiance_border_size * 2.0));
@@ -2953,36 +3053,7 @@ void fragment_shader(in SceneData scene_data) {
 #endif // MULTI_BOUNCE_OCCLUSION_ENABLED
 #ifndef SPECULAR_OCCLUSION_DISABLED
 #ifdef BENT_NORMAL_MAP_USED
-		// Apply cone to cone intersection with cosine weighted assumption:
-		// https://blog.selfshadow.com/publications/s2016-shading-course/activision/s2016_pbs_activision_occlusion.pdf
-		float cos_a_v = sqrt(1.0 - ao);
-		float limited_roughness = max(roughness, 0.01); // Avoid artifacts at really low roughness.
-		float cos_a_s = exp2((-log(10.0) / log(2.0)) * limited_roughness * limited_roughness);
-		float cos_b = dot(bent_normal_vector, reflect(-view, normal));
-
-		// Intersection between the spherical caps of the visibility and specular cone.
-		// Based on Christopher Oat and Pedro V. Sander's "Ambient aperture lighting":
-		// https://advances.realtimerendering.com/s2006/Chapter8-Ambient_Aperture_Lighting.pdf
-		float r1 = acos(cos_a_v);
-		float r2 = acos(cos_a_s);
-		float d = acos(cos_b);
-		float area = 0.0;
-
-		if (d <= max(r1, r2) - min(r1, r2)) {
-			// One cap is enclosed in the other.
-			area = M_TAU - M_TAU * max(cos_a_v, cos_a_s);
-		} else if (d >= r1 + r2) {
-			// No intersection.
-			area = 0.0;
-		} else {
-			float delta = abs(r1 - r2);
-			float x = 1.0 - clamp((d - delta) / (r1 + r2 - delta), 0.0, 1.0);
-			area = smoothstep(0.0, 1.0, x);
-			area *= M_TAU - M_TAU * max(cos_a_v, cos_a_s);
-		}
-
-		float specular_occlusion = area / (M_TAU * (1.0 - cos_a_s));
-		indirect_specular_light *= specular_occlusion;
+		indirect_specular_light *= cone_specular_occlusion(ao, roughness, use_screen_bent_normal ? ambient_normal : bent_normal_vector, reflect(-view, normal));
 #else // BENT_NORMAL_MAP_USED
 		float specular_occlusion = (ambient_light.r * 0.3 + ambient_light.g * 0.59 + ambient_light.b * 0.11) * 2.0; // Luminance of ambient light.
 		specular_occlusion = min(specular_occlusion * 4.0, 1.0); // This multiplication preserves speculars on bright areas.
@@ -2992,6 +3063,13 @@ void fragment_shader(in SceneData scene_data) {
 		// Low enough for occlusion, high enough for reaction to lights and shadows.
 		specular_occlusion = max(min(reflective_f * specular_occlusion * 10.0, 1.0), specular_occlusion);
 		indirect_specular_light *= specular_occlusion;
+
+		if (use_screen_bent_normal) {
+			// Relative to the same cone with nothing in the way, so an unoccluded surface keeps its reflection.
+			vec3 specular_dir = reflect(-view, normal);
+			float open = cone_specular_occlusion(1.0, roughness, normal, specular_dir);
+			indirect_specular_light *= min(cone_specular_occlusion(ao, roughness, ambient_normal, specular_dir) / max(open, 1e-4), 1.0);
+		}
 #endif // BENT_NORMAL_MAP_USED
 #endif // SPECULAR_OCCLUSION_DISABLED
 #ifdef LIGHT_SHEEN_USED

@@ -142,9 +142,15 @@ webgpu_tests/history_scale/run.sh
 webgpu_tests/history_scale/web.sh
 
 # FSR 3's exposed tuning constants (rendering/scaling_3d/fsr3_reactiveness_scale and fsr3_accumulation_added_per_frame,
-# board task 1099): each cuts the flicker of still alpha to coverage leaves, and the defaults bring it back. Native Vulkan
-# Forward+ on the real GPU, ~1 min. Hold the GPU lock:
+# board task 1099) on a still bush of see-through leaves: reactiveness 0 cuts its flicker, and the accumulation default
+# (1.0) flickers less than AMD's 1/3. Native Vulkan Forward+ on the real GPU, ~1 min. Hold the GPU lock:
 webgpu_tests/fsr3_keys/run.sh
+
+# Alpha to coverage cut-outs under FSR 2 and FSR 3 (board task 1166): a bush of them looks and flickers as the same bush
+# without alpha to coverage, still and moving, and keeps its feathered edges without an upscaler. run.sh is native Vulkan
+# Forward+; web.sh is the same scene in a WebGPU export (dlink nothreads template). ~2 min each, hold the GPU lock:
+webgpu_tests/a2c_temporal/run.sh
+webgpu_tests/a2c_temporal/web.sh
 
 # Light projectors (spot and omni), light_specular_size and the rolling shutter's flicker rows in the Compatibility
 # renderer, held against Forward+ (board task 868). Native Vulkan and GL on a hidden display, ~1 min with the editor built;
@@ -354,6 +360,11 @@ modules/html_ui/tests/gallery/editor_dock/run.sh
 # A page a script changes every frame looks like the same page made in its last state, pixel for pixel, on Vulkan Forward+ and OpenGL
 # (windowed under Xvfb, ~1 min; after any change to html_ui's painter, incremental layout or inline styles):
 modules/html_ui/tests/live_pixels/run.sh
+
+# The stock Godot version (godot-htmlui-gdextension, task 1174): its whole file list compiles against this module, and stock 4.8 loads the
+# library and lays out a page (headless, no GPU; minutes the first time, seconds after; needs that repository beside this one, or GDEXT).
+# After any change to modules/html_ui's runtime sources (css, dom, style, layout, paint, theme, view):
+modules/html_ui/tests/gdextension_port/run.sh
 
 # A transparent HtmlView3D over a plain sky (task 770), windowed under Xvfb, ~20 s a renderer, all three by default: the empty part of the panel is the
 # sky, the mipmapped copy shows the page as the viewport's own texture does, and a redraw writes over what the copy held (after any change to
@@ -1151,6 +1162,12 @@ webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
 webgpu_tests/lighting_truth/run.sh <editor binary> [out dir]   # VARIANTS=base,rtgi_high for some; --web <editor binary> [out dir]
 # With sdfgi_y75 it also runs the scroll test (task 1156): the windowless room after jumping there, after walking there from room A
 # and for a camera that started there must be the same picture (at most 0.1% of pixels over 16 levels at 8 times exposure).
+
+# GTAO's bent normals and visibility bitmask (task 1134): a corner under a two colour sky takes its light from the open
+# side, SDFGI ambient follows, a thin rod lets light behind it with the bitmask, bent normals leave the occlusion alone,
+# and switching everything off again gives the same picture. Real GPU, takes the gpu lock itself, about a minute
+# (--web: the same checks in a web export with bin/'s release dlink template, in real-GPU Chrome):
+webgpu_tests/gtao_bent_normals/run.sh [--web] <editor binary> [out dir]
 
 ## DLSS in your own game, and no NVIDIA code in a release (task 1113)
 

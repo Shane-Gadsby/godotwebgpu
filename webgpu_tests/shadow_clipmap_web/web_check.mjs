@@ -93,7 +93,7 @@ if (PNG) await page.screenshot({ path: PNG });
 const pipes = await page.evaluate(() => window.__pipes).catch(() => []);
 const gpuErrors = await page.evaluate(() => window.__gpuErrors).catch(() => []);
 const maxFrag = pipes.reduce((m, p) => Math.max(m, p.fragTex || 0), 0);
-console.log(lines.filter((l) => /SHADOWCLIPMAP|CLIPMAP_INFO|FROZEN/.test(l)).join('\n'));
+console.log(lines.filter((l) => /^Godot Engine v|SHADOWCLIPMAP|CLIPMAP_INFO|FROZEN/.test(l)).join('\n'));
 console.log(`max fragment sampled textures ${maxFrag} of ${ad.maxSampledTexturesPerShaderStage} in ${pipes.length} render pipelines`);
 for (const e of errors) console.log('CONSOLE ERROR: ' + e);
 for (const e of gpuErrors) console.log('GPU ERROR: ' + e);

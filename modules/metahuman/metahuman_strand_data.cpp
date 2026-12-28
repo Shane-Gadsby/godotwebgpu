@@ -345,6 +345,46 @@ int MetaHumanStrandData::get_strand_count() const {
 	return strand_ends.size();
 }
 
+Vector3 MetaHumanStrandData::get_skin_root(int p_cluster) const {
+	ERR_FAIL_INDEX_V(p_cluster, skin_roots.size(), Vector3());
+	const Vector3 root = skin_roots[p_cluster];
+	return Vector3(Math::half_to_float(Math::make_half_float(root.x)), Math::half_to_float(Math::make_half_float(root.y)), Math::half_to_float(Math::make_half_float(root.z)));
+}
+
+PackedVector3Array MetaHumanStrandData::get_skin_offsets(const LocalVector<Transform3D> &p_bones) const {
+	ERR_FAIL_COND_V(!is_skinned(), PackedVector3Array());
+	PackedVector3Array offsets;
+	offsets.resize(skin_roots.size() * 4);
+	Vector3 *write = offsets.ptrw();
+	const int32_t *bones = skin_bones.ptr();
+	const float *weights = skin_weights.ptr();
+	for (int c = 0; c < skin_roots.size(); c++) {
+		// Linear blend skinning, as the meshes have it: the weighted sum of the bones' transforms, less the identity.
+		Vector3 columns[3];
+		Vector3 origin;
+		for (int k = 0; k < 4; k++) {
+			const float weight = weights[c * 4 + k];
+			const int bone = bones[c * 4 + k];
+			if (weight <= 0.0f || bone < 0 || bone >= int(p_bones.size())) {
+				continue;
+			}
+			const Transform3D &pose = p_bones[bone];
+			for (int axis = 0; axis < 3; axis++) {
+				Vector3 identity;
+				identity[axis] = 1.0;
+				columns[axis] += (pose.basis.get_column(axis) - identity) * weight;
+			}
+			origin += pose.origin * weight;
+		}
+		const Vector3 root = get_skin_root(c);
+		write[c * 4] = origin + columns[0] * root.x + columns[1] * root.y + columns[2] * root.z;
+		for (int axis = 0; axis < 3; axis++) {
+			write[c * 4 + 1 + axis] = columns[axis];
+		}
+	}
+	return offsets;
+}
+
 int MetaHumanStrandData::get_point_count_for_share(float p_share, float *r_share) const {
 	_update_strands();
 	const int64_t strands = strand_ends.size();
@@ -371,6 +411,14 @@ void MetaHumanStrandData::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_root_bindings"), &MetaHumanStrandData::get_root_bindings);
 	ClassDB::bind_method(D_METHOD("set_guide_bindings", "bindings"), &MetaHumanStrandData::set_guide_bindings);
 	ClassDB::bind_method(D_METHOD("get_guide_bindings"), &MetaHumanStrandData::get_guide_bindings);
+	ClassDB::bind_method(D_METHOD("set_skin_bones", "bones"), &MetaHumanStrandData::set_skin_bones);
+	ClassDB::bind_method(D_METHOD("get_skin_bones"), &MetaHumanStrandData::get_skin_bones);
+	ClassDB::bind_method(D_METHOD("set_skin_weights", "weights"), &MetaHumanStrandData::set_skin_weights);
+	ClassDB::bind_method(D_METHOD("get_skin_weights"), &MetaHumanStrandData::get_skin_weights);
+	ClassDB::bind_method(D_METHOD("set_skin_roots", "roots"), &MetaHumanStrandData::set_skin_roots);
+	ClassDB::bind_method(D_METHOD("get_skin_roots"), &MetaHumanStrandData::get_skin_roots);
+	ClassDB::bind_method(D_METHOD("set_head_center", "center"), &MetaHumanStrandData::set_head_center);
+	ClassDB::bind_method(D_METHOD("get_head_center"), &MetaHumanStrandData::get_head_center);
 	ClassDB::bind_method(D_METHOD("set_density", "density"), &MetaHumanStrandData::set_density);
 	ClassDB::bind_method(D_METHOD("get_density"), &MetaHumanStrandData::get_density);
 	ClassDB::bind_method(D_METHOD("get_point_count"), &MetaHumanStrandData::get_point_count);
@@ -382,6 +430,10 @@ void MetaHumanStrandData::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "root_bindings", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_root_bindings", "get_root_bindings");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "guide_bindings", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_guide_bindings", "get_guide_bindings");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "density", PROPERTY_HINT_RESOURCE_TYPE, "MetaHumanHairDensity"), "set_density", "get_density");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "skin_bones", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_skin_bones", "get_skin_bones");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "skin_weights", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_skin_weights", "get_skin_weights");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_VECTOR3_ARRAY, "skin_roots", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_skin_roots", "get_skin_roots");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "head_center", PROPERTY_HINT_NONE, "suffix:m"), "set_head_center", "get_head_center");
 
 #define BIND_PARAMETER(m_type, m_name, m_hint, m_hint_string) \
 	ClassDB::bind_method(D_METHOD("set_" #m_name, "value"), &MetaHumanStrandData::set_##m_name); \

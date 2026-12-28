@@ -177,7 +177,8 @@ float RoomProbe::decay_rate(int p_band) const {
 float RoomProbe::difference(const RoomProbe &p_other) const {
 	float sum = 0.0f;
 	for (int b = 0; b < BANDS; b++) {
-		sum += Math::abs(Math::log(decay_rate(b) / p_other.decay_rate(b)));
+		// Weighed as two bands' worth, so that the size's share below does not depend on how many bands there are.
+		sum += (2.0f / BANDS) * Math::abs(Math::log(decay_rate(b) / p_other.decay_rate(b)));
 	}
 	return sum + 0.5f * Math::abs(Math::log(MAX(mean_distance, 0.05f) / MAX(p_other.mean_distance, 0.05f)));
 }
@@ -271,7 +272,7 @@ void Synthesizer::begin(const Accumulator &p_acc, int p_mix_rate, float p_max_se
 	for (int i = 0; i < bins; i++) {
 		double sum = 0.0;
 		for (int k = MAX(0, i - 1); k <= MIN(bins - 1, i + 1); k++) {
-			sum += total[0][k] + total[1][k];
+			sum += total[0][k] + total[1][k] + total[2][k];
 		}
 		smooth[i] = sum / 3.0;
 		peak = MAX(peak, smooth[i]);
@@ -296,7 +297,9 @@ void Synthesizer::begin(const Accumulator &p_acc, int p_mix_rate, float p_max_se
 
 void Synthesizer::_begin_channel() {
 	position = 0;
-	x1 = x2 = y1 = y2 = 0.0;
+	for (int f = 0; f < BANDS - 1; f++) {
+		crossovers[f] = Crossover();
+	}
 	random = PathRandom(seed * 2u + (uint32_t)channel + 7u);
 }
 
@@ -304,9 +307,22 @@ bool Synthesizer::step(int p_frames) {
 	if (done) {
 		return true;
 	}
-	// The low band is a Butterworth low-pass of the noise and the high band the rest of it, so that equal energy in both
-	// bands is white.
-	const AudioOcclusion::BiquadCoefficients c = AudioOcclusion::get_lowpass_coefficients(BAND_SPLIT_HZ, (float)rate);
+	// The bands are cut from one noise by Linkwitz-Riley crossovers of the fourth order (S. Linkwitz, "Active crossover
+	// networks for noncoincident drivers", JAES 24, 1976): 24 dB an octave, so a band that dies quickly is not filled in by
+	// its neighbours, and the two sides of a crossover add up to the noise's level, so equal energy in every band is white.
+	double low_b[BANDS - 1][3], high_b[BANDS - 1][3], a[BANDS - 1][2];
+	for (int f = 0; f < BANDS - 1; f++) {
+		const AudioOcclusion::BiquadCoefficients c = AudioOcclusion::get_lowpass_coefficients(BAND_SPLIT_HZ[f], (float)rate);
+		low_b[f][0] = c.b0;
+		low_b[f][1] = c.b1;
+		low_b[f][2] = c.b2;
+		// The Butterworth high-pass with the same poles: unity at the Nyquist frequency, a double zero at 0 Hz.
+		high_b[f][0] = (1.0 - c.a1 + c.a2) * 0.25;
+		high_b[f][1] = -2.0 * high_b[f][0];
+		high_b[f][2] = high_b[f][0];
+		a[f][0] = c.a1;
+		a[f][1] = c.a2;
+	}
 	const double samples_per_bin = (double)rate * BIN_SECONDS;
 	const int fade_frames = MAX(1, frames / 10);
 	LocalVector<float> &out = channel == 0 ? impulse->left : impulse->right;
@@ -323,13 +339,16 @@ bool Synthesizer::step(int p_frames) {
 			amplitude[b] = std::sqrt(MAX(density, 0.0));
 		}
 		const double x = ((double)random.next_float() * 2.0 - 1.0) * 1.7320508075688772;
-		const double low = c.b0 * x + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2;
-		x2 = x1;
-		x1 = x;
-		y2 = y1;
-		y1 = low;
-		const double high = x - low;
-		double sample = amplitude[0] * low + amplitude[1] * high;
+		// Each crossover splits what the one below it left.
+		double rest = x;
+		double sample = 0.0;
+		for (int f = 0; f < BANDS - 1; f++) {
+			Crossover &split = crossovers[f];
+			const double low = split.low[1].process(low_b[f], a[f], split.low[0].process(low_b[f], a[f], rest));
+			rest = split.high[1].process(high_b[f], a[f], split.high[0].process(high_b[f], a[f], rest));
+			sample += amplitude[f] * low;
+		}
+		sample += amplitude[BANDS - 1] * rest;
 		if (n >= frames - fade_frames) {
 			const double u = (double)(frames - n) / fade_frames;
 			sample *= 0.5 - 0.5 * std::cos(Math::PI * u);

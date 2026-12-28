@@ -59,6 +59,25 @@ static void _init_safe_mode_language() {
 	}
 }
 
+// Inner classes of a script, at every depth.
+static void _collect_subclasses(const Ref<GDScript> &p_script, Vector<Ref<GDScript>> &r_classes) {
+	for (const KeyValue<StringName, Ref<GDScript>> &E : p_script->get_subclasses()) {
+		r_classes.push_back(E.value);
+		_collect_subclasses(E.value, r_classes);
+	}
+}
+
+// Releases a script a test is done with. A script that names itself or its inner classes (`Child.new()` in `Child`) is a
+// reference cycle, and clearing the outer script leaves the inner ones to hold themselves.
+static void _clear_script(const Ref<GDScript> &p_script) {
+	Vector<Ref<GDScript>> classes;
+	_collect_subclasses(p_script, classes);
+	p_script->clear();
+	for (const Ref<GDScript> &inner : classes) {
+		inner->clear();
+	}
+}
+
 struct SafeRun {
 	Ref<GDScript> script;
 	Error error = OK;
@@ -97,10 +116,17 @@ struct SafeRun {
 	~SafeRun() {
 		// Deferred calls and deferred connections still queued hold the instance, and would run cleared functions.
 		MessageQueue::get_singleton()->flush();
+		// A lambda connected to one of the instance's own signals keeps the instance: a cycle nothing else breaks.
+		if (instance.is_valid()) {
+			List<Object::Connection> connections;
+			instance->get_all_signal_connections(&connections);
+			for (const Object::Connection &c : connections) {
+				c.signal.get_object()->disconnect(c.signal.get_name(), c.callable);
+			}
+		}
 		instance.unref();
 		if (script.is_valid()) {
-			// A script that names itself or its inner classes (`Child.new()` in `Child`) is a reference cycle.
-			script->clear();
+			_clear_script(script);
 		}
 	}
 
@@ -129,6 +155,11 @@ static void _check_escape(const String &p_body, const Variant &p_arg = Variant()
 		REQUIRE_MESSAGE(normal.error == OK, "The escape must compile without safe mode.");
 		const Variant got = normal.run(p_arg);
 		CHECK_MESSAGE(got.booleanize(), "The escape must work without safe mode, or the test proves nothing.");
+		// `Object.new()` returned by the escape is nobody's to free but ours.
+		Object *made = got.get_type() == Variant::OBJECT ? got.get_validated_object() : nullptr;
+		if (made && made->get_class_name() == SNAME("Object")) {
+			memdelete(made);
+		}
 	}
 	{
 		SafeRun safe(source, true);
@@ -361,6 +392,7 @@ TEST_CASE("[Modules][GDScript][SafeMode] A handed in object gives only what its 
 		CHECK(got[0] == "hello mod");
 		CHECK(got[1] == "hello again");
 		CHECK(got[2] == Array{ 7 });
+		grants->revoke_all(); // The connected lambda keeps the script's instance.
 	}
 	{
 		// Without the grant, the same calls do nothing.
@@ -816,7 +848,8 @@ TEST_CASE("[Modules][GDScript][SafeMode] Endless loops and recursion end with an
 		"var i = 0\nwhile i < 1:\n\ti = i * 1",
 		"for i in 1000000000000:\n\tpass",
 		"var a = [1]\nfor x in a:\n\ta.append(x)",
-		"var f = []\nf.append(func(): f[0].call())\nf[0].call()\nwhile true:\n\tpass",
+		// Held in a static, not a local the lambda captures: that would be an array holding itself, which nothing frees.
+		"keep.append(func(): keep[0].call())\nkeep[0].call()\nwhile true:\n\tpass",
 		// Task 805p: where loop turns and calls are what is counted, these are the ways to spend time without a turn.
 		"while true:\n\tcontinue",
 		"for i in 1000000000000:\n\tcontinue",
@@ -824,17 +857,17 @@ TEST_CASE("[Modules][GDScript][SafeMode] Endless loops and recursion end with an
 		"for i: int in 1000000000000:\n\tif i > 5:\n\t\tcontinue",
 		"fib(60)",
 		"fib_typed(60)",
-		"var f = [null]\nf[0] = func(n): return 1 if n < 2 else f[0].call(n - 1) + f[0].call(n - 2)\nf[0].call(60)",
+		"keep.append(func(n): return 1 if n < 2 else keep[0].call(n - 1) + keep[0].call(n - 2))\nkeep[0].call(60)",
 		"for x in forever():\n\tpass",
 		"return range(1000).map(func(_x): \n\twhile true:\n\t\tpass)",
 		"run()\nrun()",
 	};
 	for (const char *body : bodies) {
-		const String source = _safe_body(body, false) + "func fine():\n\treturn 5\n"
-														"func fib(n):\n\treturn 1 if n < 2 else fib(n - 1) + fib(n - 2)\n"
-														"func fib_typed(n: int) -> int:\n\tif n < 2:\n\t\treturn 1\n\treturn fib_typed(n - 1) + fib_typed(n - 2)\n"
-														"class Forever:\n\tfunc _iter_init(_i):\n\t\treturn true\n\tfunc _iter_next(_i):\n\t\treturn true\n\tfunc _iter_get(_i):\n\t\treturn 1\n"
-														"func forever():\n\treturn Forever.new()\n";
+		const String source = _safe_body(body, false, "static var keep = []\n") + "func fine():\n\treturn 5\n"
+																				  "func fib(n):\n\treturn 1 if n < 2 else fib(n - 1) + fib(n - 2)\n"
+																				  "func fib_typed(n: int) -> int:\n\tif n < 2:\n\t\treturn 1\n\treturn fib_typed(n - 1) + fib_typed(n - 2)\n"
+																				  "class Forever:\n\tfunc _iter_init(_i):\n\t\treturn true\n\tfunc _iter_next(_i):\n\t\treturn true\n\tfunc _iter_get(_i):\n\t\treturn 1\n"
+																				  "func forever():\n\treturn Forever.new()\n";
 		CAPTURE(source);
 		SafeRun safe(source, true, 100000);
 		REQUIRE(safe.error == OK);
@@ -1931,6 +1964,7 @@ static String _shared_array(const String &p_name, int p_levels) {
 }
 
 TEST_CASE("[Modules][GDScript][SafeMode] One engine operation on containers that hold each other is cut short") {
+	_init_safe_mode_language(); // The scripts here are made by hand: without it the case fails when run on its own.
 	const String build = _shared_array("a", 23) + _shared_array("b", 23);
 	const char *const operations[] = {
 		"return str(a)",

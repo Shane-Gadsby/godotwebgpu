@@ -70,59 +70,75 @@ static float lowpass_power(float p_hz, float p_cutoff_hz) {
 	return 1.0f / (1.0f + ratio * ratio * ratio * ratio);
 }
 
-static void get_total_energies(const Paths &p_paths, float p_share, float p_gain, float p_cutoff_hz, float r_energy[BANDS]) {
+// What the occlusion chain (low shelf, low-pass and gain, squared) lets through of one band.
+static float wall_power(float p_hz, float p_gain, float p_cutoff_hz, float p_low_gain) {
+	const float shelf = p_low_gain == 1.0f ? 1.0f : AudioOcclusion::get_low_shelf_power(p_hz, p_low_gain);
+	return p_gain * p_gain * shelf * lowpass_power(p_hz, p_cutoff_hz);
+}
+
+static void get_total_energies(const Paths &p_paths, float p_share, float p_gain, float p_cutoff_hz, float p_low_gain, float r_energy[BANDS]) {
 	float diffracted[BANDS];
 	get_band_energies(p_paths, diffracted);
 	for (int band = 0; band < BANDS; band++) {
-		r_energy[band] = MIN(1.0f, p_gain * p_gain * lowpass_power(BAND_HZ[band], p_cutoff_hz) + p_share * diffracted[band]);
+		r_energy[band] = MIN(1.0f, wall_power(BAND_HZ[band], p_gain, p_cutoff_hz, p_low_gain) + p_share * diffracted[band]);
 	}
 }
 
-void combine(const Paths &p_paths, float p_share, float p_gain, float p_cutoff_hz, float &r_gain, float &r_cutoff_hz) {
+void combine(const Paths &p_paths, float p_share, float p_gain, float p_cutoff_hz, float &r_gain, float &r_cutoff_hz, float &r_low_gain) {
+	const float wall_low_gain = r_low_gain;
 	r_gain = p_gain;
 	r_cutoff_hz = p_cutoff_hz;
 	if (p_paths.count == 0 || p_share <= 0.0f) {
 		return;
 	}
 	float energy[BANDS];
-	get_total_energies(p_paths, p_share, p_gain, p_cutoff_hz, energy);
+	get_total_energies(p_paths, p_share, p_gain, p_cutoff_hz, wall_low_gain, energy);
 
-	// The cutoff whose response has the nearest shape (least squares in dB over the bands, the level left free), from
-	// a quarter octave grid and the wall's own, so that a way round that adds nothing changes nothing. Then the gain
-	// that keeps the summed energy: pink noise comes out as loud as the two together.
+	// The cutoff and shelf whose response has the nearest shape (least squares in dB over the bands, the level left
+	// free), from a quarter octave grid of cutoffs, a few shelves and the wall's own, so that a way round that adds
+	// nothing changes nothing. A way round bends the bass more than the treble, which the shelf is there for. Then the
+	// gain that keeps the summed energy: pink noise comes out as loud as the two together.
+	const float low_gains[] = { wall_low_gain, 1.0f, 1.4142135f, 2.0f, 2.828427f, 4.0f };
 	float best_error = Math::INF;
-	for (int step = -1; step <= 36; step++) {
-		const float cutoff = step < 0 ? p_cutoff_hz : MIN(AudioOcclusion::OPEN_CUTOFF_HZ, AudioOcclusion::MIN_CUTOFF_HZ * Math::pow(2.0f, step * 0.25f));
-		float difference[BANDS];
-		float mean = 0.0f;
-		float wanted = 0.0f;
-		float given = 0.0f;
+	for (const float low_gain : low_gains) {
+		float shelf[BANDS];
 		for (int band = 0; band < BANDS; band++) {
-			const float response = lowpass_power(BAND_HZ[band], cutoff);
-			difference[band] = Math::log(MAX(energy[band], 1e-12f) / MAX(response, 1e-12f));
-			mean += difference[band] / BANDS;
-			wanted += energy[band];
-			given += response;
+			shelf[band] = low_gain == 1.0f ? 1.0f : AudioOcclusion::get_low_shelf_power(BAND_HZ[band], low_gain);
 		}
-		float error = 0.0f;
-		for (int band = 0; band < BANDS; band++) {
-			error += (difference[band] - mean) * (difference[band] - mean);
-		}
-		if (error < best_error - 1e-6f) {
-			best_error = error;
-			r_cutoff_hz = cutoff;
-			r_gain = MIN(1.0f, Math::sqrt(wanted / given));
+		for (int step = -1; step <= 36; step++) {
+			const float cutoff = step < 0 ? p_cutoff_hz : MIN(AudioOcclusion::OPEN_CUTOFF_HZ, AudioOcclusion::MIN_CUTOFF_HZ * Math::pow(2.0f, step * 0.25f));
+			float difference[BANDS];
+			float mean = 0.0f;
+			float wanted = 0.0f;
+			float given = 0.0f;
+			for (int band = 0; band < BANDS; band++) {
+				const float response = shelf[band] * lowpass_power(BAND_HZ[band], cutoff);
+				difference[band] = Math::log(MAX(energy[band], 1e-12f) / MAX(response, 1e-12f));
+				mean += difference[band] / BANDS;
+				wanted += energy[band];
+				given += response;
+			}
+			float error = 0.0f;
+			for (int band = 0; band < BANDS; band++) {
+				error += (difference[band] - mean) * (difference[band] - mean);
+			}
+			if (error < best_error - 1e-6f) {
+				best_error = error;
+				r_cutoff_hz = cutoff;
+				r_low_gain = low_gain;
+				r_gain = MIN(1.0f, Math::sqrt(wanted / given));
+			}
 		}
 	}
 }
 
-Vector3 get_bend(const Paths &p_paths, float p_share, float p_gain, float p_cutoff_hz, const Vector3 &p_to_source) {
+Vector3 get_bend(const Paths &p_paths, float p_share, float p_gain, float p_cutoff_hz, const Vector3 &p_to_source, float p_low_gain) {
 	if (p_paths.count == 0 || p_share <= 0.0f) {
 		return Vector3();
 	}
 	float through = 0.0f;
 	for (int band = 0; band < BANDS; band++) {
-		through += p_gain * p_gain * lowpass_power(BAND_HZ[band], p_cutoff_hz);
+		through += wall_power(BAND_HZ[band], p_gain, p_cutoff_hz, p_low_gain);
 	}
 	const Vector3 direct = p_to_source.normalized();
 	Vector3 sum = direct * through;

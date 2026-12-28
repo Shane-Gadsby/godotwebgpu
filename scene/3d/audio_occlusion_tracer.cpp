@@ -106,7 +106,7 @@ AudioOcclusionTracer::AudioOcclusionTracer() {
 }
 
 AudioOcclusionTracer::~AudioOcclusionTracer() {
-	if (connected && SceneTree::get_singleton()) {
+	if (SceneTree::get_singleton() && SceneTree::get_singleton()->is_connected(SNAME("physics_frame"), callable_mp(this, &AudioOcclusionTracer::_update))) {
 		SceneTree::get_singleton()->disconnect(SNAME("physics_frame"), callable_mp(this, &AudioOcclusionTracer::_update));
 	}
 	singleton = nullptr;
@@ -122,9 +122,9 @@ void AudioOcclusionTracer::register_player(AudioStreamPlayer3D *p_player) {
 	source.player = p_player;
 	sources.push_back(source);
 	SceneTree *tree = SceneTree::get_singleton();
-	if (!connected && tree) {
+	// Asked of the tree, not remembered: the unit tests make a new SceneTree for every case.
+	if (tree && !tree->is_connected(SNAME("physics_frame"), callable_mp(this, &AudioOcclusionTracer::_update))) {
 		tree->connect(SNAME("physics_frame"), callable_mp(this, &AudioOcclusionTracer::_update));
-		connected = true;
 	}
 }
 
@@ -137,45 +137,43 @@ void AudioOcclusionTracer::unregister_player(AudioStreamPlayer3D *p_player) {
 	}
 }
 
+AudioOcclusionTracer::Material AudioOcclusionTracer::_make_material(const Ref<AcousticMaterial> &p_material) {
+	Material material;
+	if (p_material.is_valid()) {
+		material.transmission = p_material->get_transmission();
+		material.low_transmission = p_material->get_effective_low_transmission();
+		material.inverse_square = AudioOcclusion::inverse_square_of_cutoff(p_material->get_cutoff_frequency());
+		material.absorption[0] = p_material->get_absorption();
+		material.absorption[1] = p_material->get_effective_mid_absorption();
+		material.absorption[2] = p_material->get_high_frequency_absorption();
+		material.set = true;
+	}
+	return material;
+}
+
 void AudioOcclusionTracer::set_surface_material(ObjectID p_collider_id, const Ref<AcousticMaterial> &p_material) {
 	if (p_material.is_null()) {
 		surfaces.erase(p_collider_id);
 		return;
 	}
-	Material material;
-	material.transmission = p_material->get_transmission();
-	material.inverse_square = AudioOcclusion::inverse_square_of_cutoff(p_material->get_cutoff_frequency());
-	material.absorption[0] = p_material->get_absorption();
-	material.absorption[1] = p_material->get_high_frequency_absorption();
-	material.set = true;
-	surfaces[p_collider_id] = material;
+	surfaces[p_collider_id] = _make_material(p_material);
 }
 
 void AudioOcclusionTracer::_update_material_table() {
 	AudioServer *audio = AudioServer::get_singleton();
 	table_version = audio->get_occlusion_materials_version();
 
-	auto make = [](const Ref<AcousticMaterial> &p_material) {
-		Material material;
-		if (p_material.is_valid()) {
-			material.transmission = p_material->get_transmission();
-			material.inverse_square = AudioOcclusion::inverse_square_of_cutoff(p_material->get_cutoff_frequency());
-			material.absorption[0] = p_material->get_absorption();
-			material.absorption[1] = p_material->get_high_frequency_absorption();
-			material.set = true;
-		}
-		return material;
-	};
 	Material fallback;
 	fallback.transmission = AcousticMaterial::DEFAULT_TRANSMISSION;
+	fallback.low_transmission = AcousticMaterial::DEFAULT_TRANSMISSION;
 	fallback.inverse_square = AudioOcclusion::inverse_square_of_cutoff(AcousticMaterial::DEFAULT_CUTOFF_FREQUENCY);
 	fallback.set = true;
-	default_material = make(audio->get_occlusion_default_material());
+	default_material = _make_material(audio->get_occlusion_default_material());
 	if (!default_material.set) {
 		default_material = fallback;
 	}
 	for (int layer = 0; layer < 32; layer++) {
-		layer_materials[layer] = make(audio->get_occlusion_layer_material(layer + 1));
+		layer_materials[layer] = _make_material(audio->get_occlusion_layer_material(layer + 1));
 	}
 }
 
@@ -203,8 +201,9 @@ AudioOcclusionTracer::Material AudioOcclusionTracer::get_material_for(ObjectID p
 	return default_material;
 }
 
-void AudioOcclusionTracer::trace_ray(PhysicsDirectSpaceState3D *p_space, PS3DT::RayParameters &p_params, int p_max_hits, float &r_gain, float &r_inverse_square, int &r_hits) const {
+void AudioOcclusionTracer::trace_ray(PhysicsDirectSpaceState3D *p_space, PS3DT::RayParameters &p_params, int p_max_hits, float &r_gain, float &r_low_gain, float &r_inverse_square, int &r_hits) const {
 	r_gain = 1.0f;
+	r_low_gain = 1.0f;
 	r_inverse_square = 0.0f;
 	r_hits = 0;
 	const Vector3 direction = (p_params.to - p_params.from).normalized();
@@ -222,6 +221,7 @@ void AudioOcclusionTracer::trace_ray(PhysicsDirectSpaceState3D *p_space, PS3DT::
 		if (!(leaving && result.rid == last_counted)) {
 			const Material material = get_material_for(result.collider_id);
 			r_gain *= material.transmission;
+			r_low_gain *= material.low_transmission;
 			r_inverse_square += material.inverse_square;
 			last_counted = result.rid;
 			counted++;
@@ -266,10 +266,10 @@ void AudioOcclusionTracer::_trace_job(uint32_t p_index) {
 		}
 		job.params.from = job.from;
 		job.params.to = target;
-		float gain, inverse_square;
+		float gain, low_gain, inverse_square;
 		int hits = 0;
-		trace_ray(job.space, job.params, job.max_hits, gain, inverse_square, hits);
-		job.accumulator.add_ray(gain, inverse_square);
+		trace_ray(job.space, job.params, job.max_hits, gain, low_gain, inverse_square, hits);
+		job.accumulator.add_ray(gain, inverse_square, low_gain);
 		job.hit_count += hits;
 		job.blocked_rays += hits > 0 ? 1 : 0;
 	}
@@ -426,6 +426,7 @@ void AudioOcclusionTracer::_update() {
 		source.has_result = true;
 		float gain = job.accumulator.get_gain();
 		float cutoff = job.accumulator.get_cutoff();
+		float low_gain = job.accumulator.get_low_gain();
 		const float share = job.accumulator.rays > 0 ? job.blocked_rays / (float)job.accumulator.rays : 0.0f;
 		source.blocked = share > 0.0f;
 		if (!source.blocked || search_distance <= 0.0f) {
@@ -439,12 +440,12 @@ void AudioOcclusionTracer::_update() {
 			search_rays += job.paths.rays;
 			searches++;
 		}
-		const Vector3 bend = AudioDiffraction::get_bend(source.paths, share, gain, cutoff, job.to - job.from);
-		AudioDiffraction::combine(source.paths, share, gain, cutoff, gain, cutoff);
-		source.smoother.update(gain, cutoff, (float)elapsed);
+		const Vector3 bend = AudioDiffraction::get_bend(source.paths, share, gain, cutoff, job.to - job.from, low_gain);
+		AudioDiffraction::combine(source.paths, share, gain, cutoff, gain, cutoff, low_gain);
+		source.smoother.update(gain, cutoff, (float)elapsed, low_gain);
 		// The direction moves over time too, so that a way round that appears or vanishes does not jump the sound.
 		source.bend = elapsed > 0.0 ? source.bend.lerp(bend, 1.0f - Math::exp(-(float)elapsed / BEND_TIME)) : bend;
-		source.player->set_occlusion_result(source.smoother.get_gain(), source.smoother.get_cutoff(), source.bend.snappedf(BEND_STEP), job.listener_id);
+		source.player->set_occlusion_result(source.smoother.get_gain(), source.smoother.get_cutoff(), source.smoother.get_low_gain(), source.bend.snappedf(BEND_STEP), job.listener_id);
 	}
 
 	int rays = search_rays;

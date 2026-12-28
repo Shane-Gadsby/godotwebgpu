@@ -405,6 +405,8 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 	vec3 area_specular = vec3(1.0);
 	vec3 area_diffuse_tex_color = vec3(1.0);
 	vec3 area_specular_tex_color = vec3(1.0);
+	vec3 area_vector = vec3(0.0);
+	vec3 area_color = vec3(1.0);
 
 #CODE : LIGHT
 
@@ -718,7 +720,7 @@ vec2 directional_receiver_gradient(mat4 p_matrix, vec3 p_normal, vec3 p_light_di
 // The map's first surface is all there is to know: what lies behind it is not stored. A ray that passes under a floating
 // caster is let through by the second read (nothing is there at its height); a caster thinner than the gaps between the
 // samples' rays can be missed.
-#define SHADOW_TRACE_STEPS 4
+#define SHADOW_TRACE_STEPS 3
 #define SHADOW_TRACE_NEAREST 0.05 // Meters up the light where the first sample along a ray is.
 #define SHADOW_TRACE_WIDEST 1.5 // The radius in meters a penumbra can grow to.
 
@@ -774,8 +776,8 @@ half sample_directional_soft_shadow(texture2D shadow, mat4 p_matrix, vec3 p_coor
 	bool seen = above > 0.0;
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0u; i < trace.rays; i++) {
-		if (i == 4u && !seen) {
-			return half(1.0); // Four rays found nothing over the receiver anywhere along their way.
+		if (i == 3u && !seen) {
+			return half(1.0); // Three rays found nothing over the receiver anywhere along their way.
 		}
 		vec2 way = shadow_trace_way(trace, i) * p_size;
 		vec2 rate = across_x * way.x + across_y * way.y; // uv per meter up the ray.
@@ -1625,6 +1627,17 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	bool is_area = true;
 	vec3 area_diffuse = ltc_diffuse * ltc_diffuse_tex_color;
 	vec3 area_specular = ltc_specular * vec3(fresnel_color) * ltc_specular_tex_color;
+	// The rectangle's vector irradiance over the whole sphere, which the normal does not clip (a fiber is lit from
+	// behind too): Lambert's formula with Hill's edge integral, as in ltc_evaluate(). The compiler drops it when
+	// the shader does not read it.
+	vec3 area_n0 = normalize(points[0]);
+	vec3 area_n1 = normalize(points[1]);
+	vec3 area_n2 = normalize(points[2]);
+	vec3 area_n3 = normalize(points[3]);
+	vec3 area_vector = (integrate_edge_hill(area_n0, area_n1) + integrate_edge_hill(area_n1, area_n2) + integrate_edge_hill(area_n2, area_n3) + integrate_edge_hill(area_n3, area_n0)) / (2.0 * M_PI);
+	area_vector *= dot(area_vector, light_highp) < 0.0 ? -1.0 : 1.0;
+	area_vector *= min(1.0, 1.0 / max(length(area_vector), 1e-6));
+	vec3 area_color = area_lights.data[idx].projector_rect != vec4(0.0) ? fetch_ltc_filtered_texture_with_form_factor(area_lights.data[idx].projector_rect, points, max_mipmap, area_light_atlas, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP) : vec3(1.0);
 
 #CODE : LIGHT
 

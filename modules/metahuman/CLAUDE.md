@@ -37,6 +37,9 @@ Rules that cost time:
 - Head LOD vertex colors: occlusion in R, tangent space bent normal XY in GB, A 0 (`_bake_skin_occlusion`, checked against
   Unreal's `T_MH_BentNormal_AO`: correlation 0.94). Interpolated 0 comes out a hair negative, so clamp before `pow()`: the NaN
   spreads through the scatter blur as black blocks.
+- Clamp a dot product of unit vectors to 1 as well as to 0 before `pow(1.0 - x, ...)`: it can round over 1, the `pow()` of
+  the negative is NaN, and in the diffuse light the scatter pass spreads one pixel into a black rectangle (the eye under
+  an area light, task 1176). `eye_check.gd` forces the rounding with normals a little over unit length.
 - Skinning only turns normals with the bones, and the face moves by joint translation: an unfolding lid ends up with
   normals pointing inwards (a dark red band, task 1087). Head meshes carry `ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS` (a second
   pass after skinning, task 1091, compute or in Compatibility transform feedback, 1135; it replaced 1087's corrective blend shapes). It was not the 8-influence cut: 0.11 mm

@@ -246,6 +246,43 @@ TEST_CASE("[ShadowClipmap] The data for the shader says where the camera is and 
 	}
 }
 
+TEST_CASE("[ShadowClipmap] The shader is told how high the casters reach and which moving layers hold nothing") {
+	Fixture f;
+	f.fill();
+	ShadowClipmap::GPUData data;
+	f.map.fill_gpu_data(data);
+	// Nothing drawn: no moving layer to read, and no caster to trace up to.
+	CHECK(data.levels[0].place[1] == -1.0f);
+	CHECK(data.levels[0].focus[2] < -1e19f);
+
+	// A wide floor and a mast on a moving caster: the top is the highest of the two in the world, however far the floor
+	// reaches along the light.
+	const AABB floor_box(Vector3(0, -1, -400), Vector3(200, 1, 200));
+	const AABB mast(Vector3(99, 0, -301), Vector3(1, 12, 1));
+	LocalVector<AABB> moved;
+	moved.push_back(mast);
+	f.update(f.none, moved);
+	ShadowClipmap::Pass dynamic_pass;
+	bool found = false;
+	for (const ShadowClipmap::Pass &pass : f.passes) {
+		if (pass.dynamic && pass.level == 0) {
+			dynamic_pass = pass;
+			found = true;
+		}
+	}
+	REQUIRE(found);
+	ShadowClipmap::Pass static_pass = dynamic_pass;
+	static_pass.dynamic = false;
+	f.map.add_caster(static_pass, floor_box);
+	f.map.fill_gpu_data(data);
+	CHECK(data.levels[0].place[1] == -1.0f);
+	CHECK(data.levels[0].focus[2] == doctest::Approx(0.0 - f.params.camera_position.y));
+	f.map.add_caster(dynamic_pass, mast);
+	f.map.fill_gpu_data(data);
+	CHECK(data.levels[0].place[1] >= 0.0f);
+	CHECK(data.levels[0].focus[2] == doctest::Approx(12.0 - f.params.camera_position.y));
+}
+
 TEST_CASE("[ShadowClipmap] High and Ultra add near levels of 1 and 2 m, the finest about a millimeter a texel") {
 	for (RSE::ViewportShadowClipmapQuality quality : { RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH, RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_ULTRA }) {
 		Fixture f;

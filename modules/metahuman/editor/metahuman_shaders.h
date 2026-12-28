@@ -416,10 +416,12 @@ void fragment() {
 }
 
 void light() {
-	float n_dot_l = max(dot(NORMAL, LIGHT), 0.0);
-	float n_dot_v = max(dot(NORMAL, VIEW), 1e-4);
+	// Clamped to 1 as well: the dot of two unit vectors can round a hair over it, the pow(1.0 - x, 5.0) below is
+	// then NaN, and the scatter pass spreads that one pixel into a black rectangle (task 1176).
+	float n_dot_l = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);
+	float n_dot_v = clamp(dot(NORMAL, VIEW), 1e-4, 1.0);
 	float coat = mix(occluded_cornea, 1.0, v_eye.y);
-	float iris_n_l = max(dot(v_iris_normal, LIGHT), 0.0);
+	float iris_n_l = clamp(dot(v_iris_normal, LIGHT), 0.0, 1.0);
 	// The caustic (see above). Below c = 0.25 the division stops, so it stays bounded at grazing light.
 	float c = max(dot(v_eye_axis, LIGHT), 0.0);
 	float u = dot(v_iris_point, LIGHT);
@@ -428,7 +430,7 @@ void light() {
 	float coat_alpha = mix(0.001, 0.1, cornea_roughness);
 	if (LIGHT_IS_AREA) {
 		// The cornea mirrors the light as a disc of its solid angle: light() is not given its corners.
-		float coat_n_v = max(dot(v_cornea_normal, VIEW), 0.0);
+		float coat_n_v = clamp(dot(v_cornea_normal, VIEW), 0.0, 1.0);
 		float coat_fresnel = mix(0.04, 1.0, pow(1.0 - coat_n_v, 5.0)) * coat;
 		float radius = sqrt(LIGHT_AREA_DIFFUSE_MULTIPLIER.g / max(n_dot_l, 0.1));
 		float off = acos(clamp(dot(reflect(-VIEW, v_cornea_normal), LIGHT), -1.0, 1.0));
@@ -705,21 +707,33 @@ float hair_count_towards_light(vec3 light, float enough) {
 
 void light() {
 	vec3 color = max(hair_base, vec3(1e-5));
+	// An area light is one direction with a size, as for the strands (metahuman_strand_resolve.glsl): its vector
+	// irradiance, not clipped by any normal, gives the direction, its length the light that arrives (PI makes it
+	// a point light's, whose LIGHT_COLOR holds PI) and how much the light's size widens the highlight.
+	vec3 toward = LIGHT;
+	vec3 arriving = LIGHT_COLOR;
+	float light_variance = 0.0;
+	if (LIGHT_IS_AREA) {
+		float amount = length(LIGHT_AREA_VECTOR);
+		toward = LIGHT_AREA_VECTOR / max(amount, 1e-6);
+		arriving = PI * LIGHT_COLOR * LIGHT_AREA_COLOR * amount;
+		light_variance = 0.25 * amount;
+	}
 #ifdef HAIR_DENSITY_SHADOW
-	float crossed = self_shadow_density * hair_count_towards_light(LIGHT, hair_count_enough(color));
+	float crossed = self_shadow_density * hair_count_towards_light(toward, hair_count_enough(color));
 #else
 	float crossed = 0.0;
 #endif
 	float r_scale = clamp(SPECULAR_AMOUNT, 0.0, 1.0) * specular * 0.8;
 	vec3 direct_tt;
-	vec3 lit = hair_scattering(hair_tangent, LIGHT, VIEW, color, roughness, r_scale, scatter, crossed, 0.0, direct_tt);
+	vec3 lit = hair_scattering(hair_tangent, toward, VIEW, color, roughness, r_scale, scatter, crossed, light_variance, direct_tt);
 #ifndef HAIR_DENSITY_SHADOW
 	// Our own stand-in for the groom shadowing itself: a light behind the head reaches the strands
 	// facing away from it only through the hair. TT is that light, so it is left alone.
-	float facing = mix(0.2, 1.0, smoothstep(-0.6, 0.6, dot(hair_outward, LIGHT)));
+	float facing = mix(0.2, 1.0, smoothstep(-0.6, 0.6, dot(hair_outward, toward)));
 	lit = (lit - direct_tt) * facing + direct_tt;
 #endif
-	SPECULAR_LIGHT += lit * LIGHT_COLOR * ATTENUATION * hair_light;
+	SPECULAR_LIGHT += lit * arriving * ATTENUATION * hair_light;
 }
 )";
 

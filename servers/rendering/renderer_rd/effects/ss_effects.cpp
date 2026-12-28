@@ -288,6 +288,12 @@ SSEffects::SSEffects() {
 		gtao_modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_DENOISE\n", false)); // GTAO_DENOISE
 		gtao_modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_DENOISE\n#define FINAL_APPLY\n", false)); // GTAO_DENOISE_FINAL
 		gtao_modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_UPSAMPLE\n", false)); // GTAO_UPSAMPLE
+		gtao_modes.push_back(ShaderRD::VariantDefine(1, "\n#define MODE_MAIN\n#define BENT_NORMALS\n", false)); // GTAO_MAIN_BENT
+		gtao_modes.push_back(ShaderRD::VariantDefine(1, "\n#define MODE_MAIN\n#define VISIBILITY_BITMASK\n", false)); // GTAO_MAIN_BITMASK
+		gtao_modes.push_back(ShaderRD::VariantDefine(1, "\n#define MODE_MAIN\n#define BENT_NORMALS\n#define VISIBILITY_BITMASK\n", false)); // GTAO_MAIN_BENT_BITMASK
+		gtao_modes.push_back(ShaderRD::VariantDefine(1, "\n#define MODE_DENOISE\n#define BENT_NORMALS\n", false)); // GTAO_DENOISE_BENT
+		gtao_modes.push_back(ShaderRD::VariantDefine(1, "\n#define MODE_DENOISE\n#define FINAL_APPLY\n#define BENT_NORMALS\n", false)); // GTAO_DENOISE_FINAL_BENT
+		gtao_modes.push_back(ShaderRD::VariantDefine(1, "\n#define MODE_UPSAMPLE\n#define BENT_NORMALS\n", false)); // GTAO_UPSAMPLE_BENT
 
 		gtao.shader.initialize(gtao_modes);
 		gtao.shader_version = gtao.shader.version_create();
@@ -1563,9 +1569,10 @@ void SSEffects::gtao_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers
 		working_size = Size2i((working_size.x + 1) / 2, (working_size.y + 1) / 2);
 	}
 
-	if (p_gtao_buffers.half_size != ssao_half_size || p_gtao_buffers.working_size != working_size) {
+	if (p_gtao_buffers.half_size != ssao_half_size || p_gtao_buffers.working_size != working_size || p_gtao_buffers.bent_normals != p_settings.bent_normals) {
 		p_render_buffers->clear_context(RB_SCOPE_GTAO);
 	}
+	p_gtao_buffers.bent_normals = p_settings.bent_normals;
 	p_gtao_buffers.half_size = ssao_half_size;
 	p_gtao_buffers.working_size = working_size;
 	p_gtao_buffers.mipmaps = GTAO_DEPTH_MIPS;
@@ -1577,10 +1584,12 @@ void SSEffects::gtao_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers
 	Size2i view_z_size = Size2i((working_size.x + 15) & ~15, (working_size.y + 15) & ~15);
 	// R16F as the ASSAO/SSIL linear depth (RB_SCOPE_SSDS): a storage format the WebGPU driver already handles.
 	p_render_buffers->create_texture(RB_SCOPE_GTAO, RB_LINEAR_DEPTH, RD::DATA_FORMAT_R16_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, view_z_size, view_count, GTAO_DEPTH_MIPS);
-	p_render_buffers->create_texture(RB_SCOPE_GTAO, RB_DEINTERLEAVED, RD::DATA_FORMAT_R8G8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, working_size, view_count);
-	p_render_buffers->create_texture(RB_SCOPE_GTAO, RB_DEINTERLEAVED_PONG, RD::DATA_FORMAT_R8G8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, working_size, view_count);
-	// Created exactly as ssao_allocate_buffers() creates it: whichever method ran last, the texture is the same.
-	p_render_buffers->create_texture(RB_SCOPE_SSAO, RB_FINAL, RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1);
+	const RD::DataFormat working_format = p_settings.bent_normals ? RD::DATA_FORMAT_R8G8B8A8_UNORM : RD::DATA_FORMAT_R8G8_UNORM;
+	p_render_buffers->create_texture(RB_SCOPE_GTAO, RB_DEINTERLEAVED, working_format, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, working_size, view_count);
+	p_render_buffers->create_texture(RB_SCOPE_GTAO, RB_DEINTERLEAVED_PONG, working_format, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, working_size, view_count);
+	// Without bent normals, created exactly as ssao_allocate_buffers() creates it: whichever method ran last, the
+	// texture is the same. The caller frees one of the other format.
+	p_render_buffers->create_texture(RB_SCOPE_SSAO, RB_FINAL, p_settings.bent_normals ? RD::DATA_FORMAT_R8G8B8A8_UNORM : RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1);
 }
 
 void SSEffects::_ensure_gtao() {
@@ -1589,13 +1598,25 @@ void SSEffects::_ensure_gtao() {
 	}
 	gtao.ready = true;
 	gtao.shader.enable_group(0);
-	for (int i = 0; i < GTAO_MAX; i++) {
+	for (int i = 0; i < GTAO_MAIN_BENT; i++) {
+		gtao.pipelines[i].create_compute_pipeline(gtao.shader.version_get_shader(gtao.shader_version, i));
+	}
+}
+
+void SSEffects::_ensure_gtao_extras() {
+	_ensure_gtao();
+	if (gtao.extras_ready) {
+		return;
+	}
+	gtao.extras_ready = true;
+	gtao.shader.enable_group(1);
+	for (int i = GTAO_MAIN_BENT; i < GTAO_MAX; i++) {
 		gtao.pipelines[i].create_compute_pipeline(gtao.shader.version_get_shader(gtao.shader_version, i));
 	}
 }
 
 void SSEffects::enable_on_demand_shaders() {
-	_ensure_gtao();
+	_ensure_gtao_extras();
 }
 
 void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORenderBuffers &p_gtao_buffers, uint32_t p_view, RID p_normal_buffer, const Projection &p_projection, const SSAOSettings &p_settings, float p_taa_frame_count) {
@@ -1604,6 +1625,14 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 	_ensure_gtao();
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	ERR_FAIL_NULL(material_storage);
+
+	if (p_settings.bent_normals || p_settings.visibility_bitmask) {
+		_ensure_gtao_extras();
+	}
+	const GTAOMode main_mode = p_settings.visibility_bitmask ? (p_settings.bent_normals ? GTAO_MAIN_BENT_BITMASK : GTAO_MAIN_BITMASK) : (p_settings.bent_normals ? GTAO_MAIN_BENT : GTAO_MAIN);
+	const GTAOMode denoise_mode = p_settings.bent_normals ? GTAO_DENOISE_BENT : GTAO_DENOISE;
+	const GTAOMode final_mode = p_settings.bent_normals ? GTAO_DENOISE_FINAL_BENT : GTAO_DENOISE_FINAL;
+	const GTAOMode upsample_mode = p_settings.bent_normals ? GTAO_UPSAMPLE_BENT : GTAO_UPSAMPLE;
 
 	const Size2i full_size = p_settings.full_screen_size;
 	const Size2i working_size = p_gtao_buffers.working_size;
@@ -1657,7 +1686,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 	const float effect_radius = p_settings.radius * GTAO_RADIUS_MULTIPLIER;
 
 	RID shader_prefilter = gtao.shader.version_get_shader(gtao.shader_version, GTAO_PREFILTER);
-	RID shader_main = gtao.shader.version_get_shader(gtao.shader_version, GTAO_MAIN);
+	RID shader_main = gtao.shader.version_get_shader(gtao.shader_version, main_mode);
 	RID nearest_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
 	RID depth_texture = p_render_buffers->get_depth_texture(p_view);
@@ -1756,12 +1785,13 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 		// 1% short of the far plane: the R16F view depth (1/1024 relative precision) rounds the background's distance
 		// either way.
 		main_push.sky_view_z = p_projection.get_z_far() * 0.99f;
+		main_push.thickness = MAX(p_settings.visibility_bitmask_thickness, 0.0f);
 
 		RD::Uniform u_view_z(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, view_z_all_mips }));
 		RD::Uniform u_normal(RD::UNIFORM_TYPE_IMAGE, 1, p_normal_buffer);
 		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, ao_working);
 
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[GTAO_MAIN].get_rid());
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[main_mode].get_rid());
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader_main, 0, u_view_z, u_normal), 0);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader_main, 1, u_dest), 1);
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &main_push, sizeof(GTAOMainPushConstant));
@@ -1784,7 +1814,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 		const int working_passes = p_gtao_buffers.half_size ? blur_passes : MAX(blur_passes - 1, 0);
 		RID src = ao_working;
 		RID dst = ao_pong;
-		RID shader_denoise = gtao.shader.version_get_shader(gtao.shader_version, GTAO_DENOISE);
+		RID shader_denoise = gtao.shader.version_get_shader(gtao.shader_version, denoise_mode);
 		for (int i = 0; i < working_passes; i++) {
 			const bool last = i == blur_passes - 1;
 			// XeGTAO: intermediate passes blur 5x harder than the last one.
@@ -1792,7 +1822,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 
 			RD::Uniform u_src(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, src }));
 			RD::Uniform u_dst(RD::UNIFORM_TYPE_IMAGE, 0, dst);
-			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[GTAO_DENOISE].get_rid());
+			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[denoise_mode].get_rid());
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader_denoise, 0, u_src), 0);
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader_denoise, 1, u_dst), 1);
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GTAOPushConstant));
@@ -1804,10 +1834,10 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 		if (!p_gtao_buffers.half_size) {
 			// XeGTAO's "no denoise" setting is a huge center weight.
 			push_constant.blur_beta = blur_passes > 0 ? GTAO_DENOISE_BLUR_BETA : 1e4f;
-			RID shader_final = gtao.shader.version_get_shader(gtao.shader_version, GTAO_DENOISE_FINAL);
+			RID shader_final = gtao.shader.version_get_shader(gtao.shader_version, final_mode);
 			RD::Uniform u_src(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, src }));
 			RD::Uniform u_dst(RD::UNIFORM_TYPE_IMAGE, 0, ao_final);
-			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[GTAO_DENOISE_FINAL].get_rid());
+			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[final_mode].get_rid());
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader_final, 0, u_src), 0);
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader_final, 1, u_dst), 1);
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GTAOPushConstant));
@@ -1822,12 +1852,12 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 			push_constant.src_size[0] = working_size.x;
 			push_constant.src_size[1] = working_size.y;
 
-			RID shader_upsample = gtao.shader.version_get_shader(gtao.shader_version, GTAO_UPSAMPLE);
+			RID shader_upsample = gtao.shader.version_get_shader(gtao.shader_version, upsample_mode);
 			RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, depth_texture }));
 			RD::Uniform u_src(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, src }));
 			RD::Uniform u_view_z(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ nearest_sampler, view_z_mip0 }));
 			RD::Uniform u_dst(RD::UNIFORM_TYPE_IMAGE, 0, ao_final);
-			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[GTAO_UPSAMPLE].get_rid());
+			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[upsample_mode].get_rid());
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader_upsample, 0, u_depth, u_src, u_view_z), 0);
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader_upsample, 1, u_dst), 1);
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GTAOPushConstant));

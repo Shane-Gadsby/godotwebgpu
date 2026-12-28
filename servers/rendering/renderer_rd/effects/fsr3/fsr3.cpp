@@ -1219,7 +1219,7 @@ bool FSR3Effect::upscale(const Parameters &p_params) {
 		dispatch.jitterOffset = { 0.0f, 0.0f };
 	}
 	// Two of FSR 3.1's tuning constants (ffx_fsr3upscaler.h, FfxFsr3UpscalerConfigureKey), from the project settings.
-	// The defaults are the SDK's own.
+	// The reactiveness default is the SDK's own, the accumulation one is not (see rendering_server.cpp).
 	float reactiveness_scale = GLOBAL_GET_CACHED(float, "rendering/scaling_3d/fsr3_reactiveness_scale");
 	float accumulation_added = GLOBAL_GET_CACHED(float, "rendering/scaling_3d/fsr3_accumulation_added_per_frame");
 	ffxFsr3UpscalerSetConstant(&context->fsr_context, FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FREACTIVENESSSCALE, &reactiveness_scale);

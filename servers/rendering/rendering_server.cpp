@@ -4530,6 +4530,11 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/ssao/fadeout_to", PROPERTY_HINT_RANGE, "64,65536,0.1,or_greater"), 300.0);
 	// GTAO: which algorithm fills the ambient occlusion texture. ASSAO (index 0) stays the default.
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ssao/method", PROPERTY_HINT_ENUM, "ASSAO,GTAO"), 0);
+	// GTAO only: the mean open direction for sky and SDFGI ambient and specular occlusion, and the horizon search
+	// that lets light pass behind thin occluders. Both off by default.
+	GLOBAL_DEF("rendering/environment/ssao/bent_normals", false);
+	GLOBAL_DEF("rendering/environment/ssao/visibility_bitmask", false);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/ssao/visibility_bitmask_thickness", PROPERTY_HINT_RANGE, "0.01,4,0.01,or_greater,suffix:m"), 0.25);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ssil/quality", PROPERTY_HINT_ENUM, "Very Low (Fast),Low (Fast),Medium (Average),High (Slow),Ultra (Custom)"), 2);
 	GLOBAL_DEF("rendering/environment/ssil/half_size", true);
@@ -4599,9 +4604,10 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr_sharpness", PROPERTY_HINT_RANGE, "0,2,0.01"), 0.2f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/dlss_quality", PROPERTY_HINT_ENUM, "DLAA:0,Quality:1,Balanced:2,Performance:3,Ultra Performance:4"), RSE::VIEWPORT_DLSS_QUALITY_QUALITY);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/fsr3_quality", PROPERTY_HINT_ENUM, "Native AA:0,Quality:1,Balanced:2,Performance:3,Ultra Performance:4"), RSE::VIEWPORT_FSR3_QUALITY_QUALITY);
-	// Read by the FSR 3 effect on every dispatch. The defaults are the SDK's.
+	// Read by the FSR 3 effect on every dispatch. The reactiveness default is the SDK's (1.0). The accumulation one is not:
+	// the SDK adds 1/3, this engine 1.0, which flickers less at pixels the upscaler does not trust.
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr3_reactiveness_scale", PROPERTY_HINT_RANGE, "0.0,2.0,0.01,or_greater"), 1.0f);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr3_accumulation_added_per_frame", PROPERTY_HINT_RANGE, "0.0,1.0,0.001"), 1.0f / 3.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr3_accumulation_added_per_frame", PROPERTY_HINT_RANGE, "0.0,1.0,0.001"), 1.0f);
 	GLOBAL_DEF("rendering/scaling_3d/dlss_ray_reconstruction", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/dlss_frame_generation", PROPERTY_HINT_ENUM, "Disabled:0,2x:1"), RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/fsr3_frame_generation", PROPERTY_HINT_ENUM, "Disabled:0,2x:1"), RSE::VIEWPORT_FSR3_FRAME_GENERATION_DISABLED);

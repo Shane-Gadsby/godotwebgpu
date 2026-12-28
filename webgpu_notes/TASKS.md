@@ -3629,14 +3629,11 @@ sharpening to tune: the SDK dropped it (`NVSDK_NGX_DLSS_Feature_Flags_DoSharpeni
 set (K is the default for DLAA, Balanced and Quality). Still open: HDR output, XR (falls back to FSR 2), Windows
 (`dlss_sdk_path` and its libs are not wired, Linux x86_64 only), auto exposure from the engine's own value.
 
-**Shipping the libraries.** `DLSSExportPlugin` (`editor/export/dlss_export_plugin.*`, built only with `dlss=yes`)
-adds the `rel` libraries (`libnvidia-ngx-dlss.so.*`, and `libnvidia-ngx-dlssg.so.*` for Frame Generation) beside a Linux
-x86_64 export when the project uses DLSS (`rendering/scaling_3d/mode` is DLSS or frame generation is on; the export option
-`dlss/runtime_libraries` is Automatic, Always or Never). They come from `GODOT_DLSS_PATH/rel` or `dlss/rel` beside the
-editor (SCons copies them there; `build-linux.sh` installs them beside the app editor), else from the `dev` ones beside
-the editor, with a warning that those draw an indicator and a watermark. The export log says the template must be built
-with `dlss=yes`, and what NVIDIA asks: tell them before a commercial release (https://developer.nvidia.com/sw-notification)
-and carry their terms into your end user licence agreement. Not run end to end here (no export template was built).
+**Shipping the libraries.** `DLSSExportPlugin` (`editor/export/dlss_export_plugin.*`, in every editor, holding nothing of
+NVIDIA's) adds the `rel` libraries beside a Linux x86_64 export whose preset has `dlss/enabled` on; templates come from
+`build-linux.sh --dlss-templates` (4.670). They come from `GODOT_DLSS_PATH/rel` or `dlss/rel` beside the editor. Run end to
+end on an RTX 4080 SUPER. NVIDIA asks to be told before a commercial release
+(https://developer.nvidia.com/sw-notification) and that their terms go into your end user licence agreement.
 
 **Ray Reconstruction (built 2026-12-07, board task 106).** `NVSDK_NGX_Feature_RayReconstruction` takes the Super Resolution
 pass's place and the hardware ray tracing effects' own denoiser's (§2.71). Native Linux Vulkan, Forward+, `dlss=yes`,
@@ -8971,8 +8968,8 @@ The working notes these entries (4.577 to 4.664) were condensed from, with every
 
 - Spatial audio (1072, 1168): bus effects do not colour the reverb; early reflections, more bands and three-bend diffraction are not built; only the `nothreads` web export was run.
 - Hair (1119): area lights light ribbons and shell with default shading (needs the light's unclipped form factor); the strand pass was not run in a browser.
-- Sun shadows (1131): the clipmap's cost is task 1172; the map holds one surface, so rays pass under floating casters.
-- HTML UI (1170, 1145): a follow on a recycled `bind:virtual` row stays with the row. The GDExtension does not build against `webgpu-4.8` without the `w979` seams.
+- Sun shadows (1131, 1172): the map holds one surface, so rays pass under floating casters; cheaper than 1172 needs a max height per page.
+- HTML UI (1170, 1145): a follow on a recycled `bind:virtual` row stays with the row. The GDExtension has no idle view sleeping, and blurs band on stock's Compatibility (4.672).
 - Ray tracing (1095): find which pair of commands needs the full barrier.
 - Shadows (1126, 1130, 1132): the preset still turns the clipmap off; the clipmap spoiled a sun patch at High before 1130's bias (re-measure `lighting_truth` before turning it on). The cascades' transmittance bias wants a board task.
 - Strand hair (1121, 1163): no XR, orthographic cameras, VoxelGI, SDFGI or LightmapGI; no reflections from probes and no light or probe cull masks. Area lights are approximated.
@@ -8982,10 +8979,10 @@ The working notes these entries (4.577 to 4.664) were condensed from, with every
 - 2D native GL (1140): about 9% on changing sprites and text from after 903/943; the 16 vertex limit measured on a GTX 1080 only.
 - MetaHuman (1069 to 1091): teeth shade is fixed, the body has no occlusion, grooms are not occluders; an open mouth's corner still differs a little with 8 weights against 12; fewer guides at middle distance is not built.
 - Contact shadows (1084): choose lamps by screen effect and restrict each pass to its rectangle.
-- Sprites moving in Compatibility (1161): the web gap wants a browser profile with function names.
+- Sprites moving in Compatibility (1161): native is about +7.7% (not split); other `srgb_to_linear()` ternaries may cost the same on the web.
 - FSR (1099): alpha to coverage writing alpha 1 under a temporal upscaler was filed as its own card; MSAA under FSR 3 needs a velocity resolve that keeps object motion.
 - SDFGI (1128): at Y scale 75%, bright bands after walking in are fixed for occlusion only (1156); room A shade and the doorway at Y 100% miss the card's criteria.
-- Lambda and cycle leaks in the safe mode tests (1137).
+- Parallax (1105): timing on the RTX 4080 (job 4340) and on the web.
 
 ## 3. Traps and lessons: read before debugging
 
@@ -10632,6 +10629,12 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 352. **`MetaHumanHairSimulator` copies each hair material into a surface override**, so a test setting a parameter on `mesh.surface_get_material()` changes nothing: use `get_active_material()`. *(December 2026, task 1129)*
 353. **A slowdown with a level instruction count in `GDScriptFunction::call` is not proof of layout**: count the whole bench, subtract an empty script's run and compare per function. A new `mov %fs:0x28` in a hot function means a local's address escaped into a call that is no longer inlined. *(December 2026, task 944)*
 354. **Choosing shader programs per view or losing the per-object sort key splits draw runs**: check draw and program counts, not only the pictures, after changing Compatibility's sort key. *(December 2026, task 847)*
+
+355. **godot-cpp keeps one set of generated headers, sized for 32 or 64 bits, and does not remake them for the other.** Web libraries built after Linux ones crashed with `memory access out of bounds` at the first `HtmlView`. Regenerating during the SCons run is too late, as `tools/patch_cpp_headers.py` copies them while the `SConstruct` is read. *(December 2026, task 1174)*
+356. **Clang for WebAssembly may evaluate both sides of `flag ? expensive(x) : x`** and `select` the result (three `powf` a rect). A native build does not show it: profile the web build with `--profiling-funcs`, and put the costly side in a `_NO_INLINE_` function. *(December 2026, task 1161)*
+357. **A shader that writes `DEPTH` must give the same value in the depth pre-pass and the colour pass.** Forward+ drew the pre-pass with the default material, and ANGLE rounds a written depth differently between the two programs. *(December 2026, task 1105)*
+358. **A `dot()` of two unit vectors can round above 1**, and `pow(1.0 - that, 5.0)` is then NaN, which a screen-space blur turns into a black block. Clamp on both sides. *(December 2026, task 1176)*
+359. **Check which web template file a tier picked up, not only that scons calls the flavour you built up to date.** A `dlink_enabled=yes` build leaves `godot.web.template_release.wasm32.nothreads.zip` as old as it was, and most tiers use that one by default: 1172's web pictures showed shadows from before 1131, 1105's first run showed no difference with its options on. `shadow_clipmap_web/run.sh` now compares the template's commit with the editor's and holds native against web within `NW_MAX` (0.008). *(December 2026, task 1177)*
 
 ## 4. Archive: completed work
 
@@ -18746,7 +18749,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 ### 4.580 1131: Sun shadows sharp at the contact, softer with distance (December 2026) *(board task 1131)*
 
 - With a `light_angular_distance`, cascades and shadow clipmaps now trace the shadow map as a height field towards points on the sun's disc. It replaces the cascades' PCSS, which was far too sharp (its blocker search found the receiver), and gives the clipmap a penumbra (it had a fixed 3 mm edge). Penumbra width is within a few percent of analytic; skin against ray tracing went from 23 to 0.7 of 255 under the clipmap.
-- Cost on a GTX 1080 (bq 4238): the clipmap pays most, 2.3 to 5.2 ms outdoors at the default quality and 6.8 to 13 ms on a face (board task 1172). Sizeless suns are byte identical. Tests: `webgpu_tests/shadow_penumbra/`, `shadow_clipmap/`, `shadow_clipmap_web/`. Look H1112. See §3 for the pancake trap.
+- Cost: see 4.671 (1172 made it cheaper; the 1131 figures no longer apply). Sizeless suns are byte identical. Tests: `webgpu_tests/shadow_penumbra/`, `shadow_clipmap/`, `shadow_clipmap_web/`. Look H1112. See §3 for the pancake trap.
 
 ### 4.581 1135: Compatibility recomputes skinned normals (December 2026) *(board task 1135)*
 
@@ -19100,11 +19103,52 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 ### 4.666 1137: Small test leftovers (December 2026) *(board task 1137)*
 
-- `html_shader_bake` uses `pb` on the path; safe mode tests leak 20 objects instead of 34 (the rest not traced).
+- `webgpu_tests/html_shader_bake/run.sh`: `PB` defaults to `pb` on the path, and `pb proc browser-gpu --files` runs outside the test's temporary `XDG_CONFIG_HOME`.
+- `[Modules][GDScript]` leaks nothing at exit now (61 cases, 2,617 assertions; 24 to 34 objects before). All held by the tests: self-naming inner classes, lambdas on the script's own signals, an unfreed `Object.new()`, lambdas in an array they captured. To list leaks, make `ObjectDB::cleanup()` print without `--verbose` for one build (`--test` ignores it).
+- An `[Editor]` test with no project loaded left an empty `.gdignore` in the working folder; `tests/test_main.cpp` removes it.
 
 ### 4.667 1161: Moving sprites paid for canvas replay (December 2026) *(board task 1161)*
 
-- A canvas part changed four times running is not hashed for 4, 8, up to 64 frames (moving sprites 0.134 to 0.121 ms). The rest of the gap against 26 December is spread over other Compatibility commits, not 916; WebGL 2 moving sprites are still +12.7%. Test: `gl_canvas_replay/`.
+- A canvas part changed four times running is not hashed for 4, 8, up to 64 frames (native moving sprites 0.134 to 0.121 ms on an RTX 4080, hand runs). A canvas that stops after a long run is replayed up to 65 frames later. `GODOT_CANVAS_WORK_LOG=1` has a `hashed=` field. Test: `gl_canvas_replay/`.
+- WebGL 2's remaining gap was three `powf` calls a rect: Clang for WebAssembly ran `linear_colors ? color.srgb_to_linear() : color` unconditionally (`_canvas_color()`, from 920). The decode is now a `_NO_INLINE_` function (§3 trap 356). 1,000 moving sprites on a GTX 1080 (bq 4423): 0.2725 ms before 917, 0.33 broken (+18.3%), 0.28 fixed (+1.3%); still sprites keep -36%.
+- Native moving sprites are still about +7.7% against 26 December (GTX 1080, bq 4244), spread over the Compatibility commits of 26 and 27 December and not split further.
+
+### 4.668 1105: Parallax occlusion with depth offset and self shadow (December 2026) *(board task 1105)*
+
+- New `BaseMaterial3D` options, all off (the shader text is then unchanged): `heightmap_refine_steps` (0 to 16), `heightmap_depth_offset` (writes `DEPTH`, decals follow), `heightmap_self_shadow` and `heightmap_self_shadow_steps` (16; first directional light only), `heightmap_clip_edges`. New spatial built-ins: `MAIN_LIGHT_DIRECTION`, `MAIN_LIGHT_VISIBILITY`, `DECAL_VERTEX`. Shadow maps keep the flat mesh.
+- Any shader writing `DEPTH` is fixed twice: Forward+'s pre-pass used the default material, so a pushed-back surface vanished (now the material's own shader, GREATER_OR_EQUAL); WebGL 2 showed holes (247 pixels), and the Compatibility colour pass now adds 1.2e-7 (§3 trap 357). Such a shader meant to sit exactly on a surface now sits that much in front.
+- GPU ms for a 1080p parallax plane, GTX 1080, Forward+, native (job 4339): none at 8/16/32 layers 1.16 / 1.27 / 1.43; self shadow 1.51 / 1.62 / 1.79; 5 refine steps at 8, 1.30; all three at 16, 2.05. The RTX 4080 run (job 4340) was still queued, and web export timing was not done.
+- Tests: `tests/scene/test_material_parallax.cpp`, the `parallax_relief` arm of `webgpu_tests/forward_plus` (needs a `dlink` template built with this change; RTX 4080). Look open.
+
+### 4.669 1108: Displacement from a height map at import (December 2026) *(board task 1108)*
+
+- Advanced Import Settings, per mesh: `generate/displacement/height_map`, `scale` (0.05 m), `mid_level` (0.5), `edge_length_mm` (5), `max_triangles` (5,000,000). The mesh is subdivided and displaced before LODs, shadow mesh and virtual geometry (`editor/import/3d/mesh_displacement.cpp`); virtual geometry under Default even with the threshold at 0.
+- A 2 m square, GTX 1080 machine (bq 4365): import 6.8 s at 5 mm against 26.8 s at 2 mm, peak memory 977 against 1,996 MB. 640,048 against 4,002,790 triangles, `.vgpages` 41.2 against 258.9 MB.
+- Limits: virtual geometry is native Vulkan only, so the web and Mobile draw a dense mesh with LODs; skinned and blend-shaped meshes and surfaces without UVs are skipped; collision and lightmap unwrap keep the base mesh; reimport after changing the height map.
+- Tests: `[MeshDisplacement]` (8 cases), `webgpu_tests/virtual_geometry/displacement.sh`. Look open.
+
+### 4.670 1113, 1073: DLSS in one's own exports (December 2026) *(board tasks 1113, 1073)*
+
+- No export template had DLSS, so `is_dlss_supported()` was false in every exported game. `build-linux.sh --dlss-templates` (off by default, refused without the SDK) builds `linux_{debug,release}.x86_64.dlss`, kept out of the `.tpz`; a later run without the flag removes them. The preset option `dlss/enabled` (off) replaces `dlss/runtime_libraries`; on, the export fails without the template or the "rel" libraries (`GODOT_DLSS_PATH`, else `dlss/rel`).
+- For your own games only: never public templates or releases. `misc/scripts/check_no_nvidia.py` enforces it in the release workflow, `release_preflight.sh` and on the `.tpz`.
+- Another project must rebuild with `--dlss-templates` and turn `dlss/enabled` on in its preset. Proven on an RTX 4080 SUPER export under Xvfb; `webgpu_tests/dlss_export/run.sh` (28 checks, no GPU). Left: one full `--dlss-templates` run at the install, and Windows (card 1175).
+
+### 4.671 1172: Cheaper contact hardening sun shadows (December 2026) *(board task 1172)*
+
+- One trace in the clipmap's blend band, 3 samples a ray instead of 4, rays end at twice the highest caster, an empty moving layer is not read, early way out after 3 rays. 2 degree penumbrae are 4 to 5% further from ray traced, with a little more grain.
+- GPU ms, GTX 1080, 1080p, default quality (bq 4349, card not steady), before 1131 / 1131 / now: outdoors clipmap 0.5 deg 2.34 / 5.16 / 3.65; 2 deg 2.34 / 5.27 / 3.83; face clipmap 6.73 / 13.04 / 8.48; outdoors cascades 2.49 / 3.26 / 2.77; face cascades 6.68 / 7.81 / 7.24. The targets (+1.0 ms clipmap outdoors, +1.5 face) were missed: +1.31 and +1.75. The RTX 4080 SUPER run (bq 4428) was still queued.
+- Going further needs a max-height-per-page structure. Tests: `[ShadowClipmap]` (15), `shadow_penumbra/`, `shadow_clipmap_web/`. On a web template built from the same commit (e1a99010177, RTX 4080 SUPER) native against web is 0.0026 RMSE near and 0.0001 far; the 0.011 and 0.0125 first reported came from a stale template (task 1177, §3 trap 359). Look open.
+
+### 4.672 1174, 979: The HTML UI GDExtension builds again (December 2026) *(board tasks 1174, 979)*
+
+- `godot-htmlui-gdextension` (local only) rewrites `modules/html_ui` for stock 4.8; the module's `HTML_UI_GDEXTENSION` seams are now merged, and its `SConstruct` makes godot-cpp's headers for the word size (§3 trap 355).
+- `modules/html_ui/tests/gdextension_port/run.sh` catches the next break. `[HtmlUI]` 3,275 pass; stock against fork on Forward+ 298 of 312 (the rest text); 11 of 17 stock behaviour tests (6 need parts the extension lacks). All four web libraries load in a stock web export (Chrome, WebGL 2, RTX 4080); Windows cross-compiled only, not run.
+- Left: idle view sleeping (no `add_idle_callback` for extensions); gl_compatibility blurs band on stock.
+
+### 4.673 1176: Black rectangle on a MetaHuman eye (December 2026) *(board task 1176)*
+
+- The eye shader raised `1.0 - dot(normal, VIEW)` to a power; a dot rounding above 1 gave NaN, which subsurface scattering spread into a rectangle (area light branch; the sun and lamp Burley terms had the same hazard). All four dots are clamped. **Existing MetaHumans need a Reimport.**
+- Seen on lavapipe, not at the same view on an RTX 4080. `eye_check.gd` `check_finite` (166,216 non-finite pixels before, 0 after). The engine's `NORMAL` terms cannot be forced by the check. Look open.
 
 ## 5. References: retired docs
 

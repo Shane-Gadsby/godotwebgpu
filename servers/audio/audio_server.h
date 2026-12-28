@@ -39,6 +39,7 @@
 #include "servers/audio/audio_frame.h"
 #include "servers/audio/audio_hrtf.h"
 #include "servers/audio/audio_occlusion.h"
+#include "servers/audio/audio_reflections.h"
 #include "servers/audio/audio_reverb.h"
 #include "servers/audio/audio_server_constants.h"
 #include "servers/audio/audio_server_enums.h"
@@ -161,7 +162,13 @@ private:
 		// Dynamic occlusion: the gain and low-pass cutoff the tracer last measured (cutoff 0: this sound takes no part).
 		SafeNumeric<float> occlusion_gain{ 1.0f };
 		SafeNumeric<float> occlusion_cutoff_hz{ 0.0f };
+		SafeNumeric<float> occlusion_low_gain{ 1.0f };
 		AudioOcclusionFilter occlusion_filter;
+		// Early reflections: this sound's delay line (made when it first has an echo), its taps as the tracer and the
+		// player last had them, and the bus they go to. The last two change under the audio lock.
+		AudioReflectionDelayLine *reflection_line = nullptr;
+		AudioReflections::Taps reflection_taps;
+		StringName reflection_bus;
 		// Path-traced reverb: how much of this sound goes to the reverb (0: none), and the send's gain as it settles.
 		SafeNumeric<float> reverb_send{ 0.0f };
 		// The zone it sends to (0 is the listener's room); the other zones' sends settle to 0.
@@ -242,6 +249,11 @@ private:
 	SafeFlag occlusion_enabled;
 	SafeNumeric<int> occlusion_quality;
 	bool diffraction_enabled = true;
+	bool early_reflections_enabled = false;
+	int reflection_stats_sounds = 0;
+	int reflection_stats_taps = 0;
+	int reflection_stats_rays = 0;
+	uint64_t reflection_stats_usec = 0;
 	// The acoustic material of each physics layer, and of a layer with none. Main thread only; the tracer reads the
 	// version to know when to take a copy.
 	Ref<AcousticMaterial> occlusion_layer_materials[32];
@@ -398,13 +410,22 @@ public:
 
 	// Dynamic occlusion: p_gain and p_cutoff_hz are what the tracer measured for the sound (see AudioOcclusion). A
 	// cutoff of 0 takes the sound out of occlusion.
-	void set_playback_occlusion(Ref<AudioStreamPlayback> p_playback, float p_gain, float p_cutoff_hz);
+	void set_playback_occlusion(Ref<AudioStreamPlayback> p_playback, float p_gain, float p_cutoff_hz, float p_low_gain = 1.0f);
 	void set_occlusion_enabled(bool p_enabled);
 	bool is_occlusion_enabled() const;
 	void set_occlusion_quality(AuSE::OcclusionQuality p_quality);
 	AuSE::OcclusionQuality get_occlusion_quality() const;
 	bool is_occlusion_supported() const;
 	// Sound round corners (AudioDiffraction), part of occlusion.
+	// Early reflections (servers/audio/audio_reflections.h).
+	void set_early_reflections_enabled(bool p_enabled) { early_reflections_enabled = p_enabled; }
+	bool is_early_reflections_enabled() const { return early_reflections_enabled; }
+	bool is_early_reflections_supported() const;
+	bool is_early_reflections_active() const { return early_reflections_enabled && is_early_reflections_supported(); }
+	void set_playback_reflections(Ref<AudioStreamPlayback> p_playback, const AudioReflections::Taps &p_taps, const StringName &p_bus);
+	void set_early_reflection_stats(int p_sounds, int p_taps, int p_rays, uint64_t p_usec);
+	Dictionary get_early_reflection_stats() const;
+
 	void set_diffraction_enabled(bool p_enabled) { diffraction_enabled = p_enabled; }
 	bool is_diffraction_enabled() const { return diffraction_enabled; }
 	// Occlusion works on 3D sounds when it is enabled and supported.

@@ -39,9 +39,11 @@
 #include "core/templates/pair.h"
 #include "scene/resources/texture.h"
 #include "servers/rendering/rendering_server.h"
+#ifndef HTML_UI_GDEXTENSION
 #include "servers/rendering/shader_language.h"
 #include "servers/rendering/shader_preprocessor.h"
 #include "servers/rendering/shader_types.h"
+#endif
 
 namespace HtmlUI {
 
@@ -79,6 +81,81 @@ void warn(const ResourceGate *p_gate, const String &p_key, const String &p_messa
 		WARN_PRINT(p_message);
 	}
 }
+
+#ifdef HTML_UI_GDEXTENSION
+
+// The extension cannot reach the engine's shader compiler front end, so the uniforms are read from the property list the engine
+// makes of them. It does not say why a shader did not compile (the engine's own error does), and a shader with an #include is
+// taken to use TIME, as the included code is not seen.
+bool reflect(const Ref<Shader> &p_shader, CssShader &r_out, String &r_error) {
+	r_out.uniforms.clear();
+	r_out.wants_pointer = false;
+	if (p_shader->get_mode() != Shader::MODE_CANVAS_ITEM) {
+		r_error = "it is not `shader_type canvas_item;`";
+		return false;
+	}
+	const String code = p_shader->get_code();
+	r_out.uses_time = code.contains("#include");
+	for (int at = code.find("TIME"); !r_out.uses_time && at >= 0; at = code.find("TIME", at + 4)) {
+		const bool before = at > 0 && (is_ascii_alphanumeric_char(code[at - 1]) || code[at - 1] == '_');
+		const bool after = at + 4 < code.length() && (is_ascii_alphanumeric_char(code[at + 4]) || code[at + 4] == '_');
+		r_out.uses_time = !before && !after;
+	}
+	const Array uniforms = p_shader->get_shader_uniform_list(false);
+	for (int i = 0; i < uniforms.size(); i++) {
+		const Dictionary info = uniforms[i];
+		const int hint = info["hint"];
+		CssShaderUniform u;
+		u.name = info["name"];
+		u.color = false;
+		switch ((int)info["type"]) {
+			case Variant::FLOAT:
+				u.kind = CssShaderUniform::FLOAT;
+				break;
+			case Variant::INT:
+				u.kind = hint == PROPERTY_HINT_FLAGS ? CssShaderUniform::UNSUPPORTED : CssShaderUniform::INT; // flags: a bvec
+				break;
+			case Variant::BOOL:
+				u.kind = CssShaderUniform::BOOL;
+				break;
+			case Variant::VECTOR2:
+				u.kind = CssShaderUniform::VEC2;
+				break;
+			case Variant::VECTOR3:
+				u.kind = CssShaderUniform::VEC3;
+				break;
+			case Variant::VECTOR4:
+				u.kind = CssShaderUniform::VEC4;
+				break;
+			case Variant::COLOR: // source_color
+				u.kind = hint == PROPERTY_HINT_COLOR_NO_ALPHA ? CssShaderUniform::VEC3 : CssShaderUniform::VEC4;
+				u.color = true;
+				break;
+			case Variant::VECTOR2I:
+				u.kind = CssShaderUniform::IVEC2;
+				break;
+			case Variant::VECTOR3I:
+				u.kind = CssShaderUniform::IVEC3;
+				break;
+			case Variant::VECTOR4I:
+				u.kind = CssShaderUniform::IVEC4;
+				break;
+			case Variant::OBJECT:
+				u.kind = String(info["hint_string"]) == "Texture2D" ? CssShaderUniform::TEXTURE : CssShaderUniform::UNSUPPORTED;
+				break;
+			default:
+				u.kind = CssShaderUniform::UNSUPPORTED;
+				break;
+		}
+		if (u.name == StringName("html_pointer") || u.name == StringName("html_hover")) {
+			r_out.wants_pointer = true;
+		}
+		r_out.uniforms.push_back(u);
+	}
+	return true;
+}
+
+#else
 
 ShaderLanguage::DataType global_uniform_type(const StringName &p_name) {
 	return (ShaderLanguage::DataType)RenderingServer::global_shader_uniform_type_get_shader_datatype(RenderingServer::get_singleton()->global_shader_parameter_get_type(p_name));
@@ -183,6 +260,8 @@ bool reflect(const Ref<Shader> &p_shader, CssShader &r_out, String &r_error) {
 	}
 	return true;
 }
+
+#endif // HTML_UI_GDEXTENSION
 
 bool allowed(const String &p_path, const ResourceGate *p_gate) {
 	if (!p_gate) {

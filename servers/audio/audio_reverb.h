@@ -55,12 +55,12 @@
 namespace AudioReverb {
 
 constexpr float SPEED_OF_SOUND = 343.0f;
-// Low band: below BAND_SPLIT_HZ. High band: the rest.
-constexpr int BANDS = 2;
-constexpr float BAND_SPLIT_HZ = 2000.0f;
-// Energy lost to the air, per metre of path (energy, not amplitude), for each band. The high band stands for about
-// 5 kHz, where the air takes roughly 0.04 dB a metre.
-constexpr float AIR_ABSORPTION[BANDS] = { 0.0004f, 0.009f };
+// Low band: below BAND_SPLIT_HZ[0]. Middle band: from there to BAND_SPLIT_HZ[1]. High band: the rest.
+constexpr int BANDS = 3;
+constexpr float BAND_SPLIT_HZ[BANDS - 1] = { 500.0f, 2000.0f };
+// Energy lost to the air, per metre of path (energy, not amplitude), for each band. The middle band stands for about
+// 1 kHz and the high one for about 5 kHz, where the air takes roughly 0.04 dB a metre (ISO 9613-1, 20 C, 50% humidity).
+constexpr float AIR_ABSORPTION[BANDS] = { 0.0004f, 0.001f, 0.009f };
 // The histogram's resolution.
 constexpr float BIN_SECONDS = 0.004f;
 // The block the convolver works in, as AudioServer mixes (and the web driver's RAMP_TIME).
@@ -118,7 +118,7 @@ QualitySettings get_quality_settings(AuSE::ReverbQuality p_quality);
 struct Hit {
 	Vector3 position;
 	Vector3 normal;
-	float absorption[BANDS] = { 0.2f, 0.3f };
+	float absorption[BANDS] = { 0.2f, 0.2f, 0.3f };
 };
 
 // The room probe (design 3.9, "doorways" and "sharing"): a few rays from a point, cheap next to a trace.
@@ -303,7 +303,7 @@ Vector3 get_cosine_direction(const Vector3 &p_normal, PathRandom &r_random);
 template <class Scene>
 void trace_path(Scene &p_scene, const PathSettings &p_settings, int p_index, int p_count, Accumulator &r_acc) {
 	const float energy0 = 1.0f / (float)p_count;
-	float energy[BANDS] = { energy0, energy0 };
+	float energy[BANDS] = { energy0, energy0, energy0 };
 	Vector3 position = p_settings.listener;
 	Vector3 direction = get_path_direction(p_index, p_count);
 	PathRandom random((uint32_t)p_index + 1u);
@@ -352,7 +352,7 @@ void trace_path(Scene &p_scene, const PathSettings &p_settings, int p_index, int
 		const float r = to_listener.length();
 		if (r > 1e-3f) {
 			const float cosine = normal.dot(to_listener) / r;
-			if (cosine > 0.02f && (after_surface[0] + after_surface[1]) > 1e-9f) {
+			if (cosine > 0.02f && (after_surface[0] + after_surface[1] + after_surface[2]) > 1e-9f) {
 				r_acc.rays++;
 				if (p_scene.visible(start, p_settings.listener)) {
 					const float effective = MAX(r, MIN_LISTENER_DISTANCE);
@@ -381,7 +381,7 @@ void trace_path(Scene &p_scene, const PathSettings &p_settings, int p_index, int
 		for (int b = 0; b < BANDS; b++) {
 			energy[b] = after_surface[b];
 		}
-		if (travelled >= max_distance || (energy[0] + energy[1]) < energy0 * 1e-5f) {
+		if (travelled >= max_distance || (energy[0] + energy[1] + energy[2]) < energy0 * 1.5e-5f) {
 			break;
 		}
 		alive = bounce == p_settings.bounces - 1;
@@ -432,7 +432,22 @@ class Synthesizer {
 	uint32_t seed = 0;
 	int channel = 0;
 	int position = 0;
-	double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+	// The crossovers' filters: Linkwitz-Riley of the fourth order (a Butterworth biquad twice), so each has two states.
+	struct BiquadState {
+		double z1 = 0, z2 = 0;
+		_FORCE_INLINE_ double process(const double *p_b, const double *p_a, double p_x) {
+			// Transposed direct form II.
+			const double y = p_b[0] * p_x + z1;
+			z1 = p_b[1] * p_x - p_a[0] * y + z2;
+			z2 = p_b[2] * p_x - p_a[1] * y;
+			return y;
+		}
+	};
+	struct Crossover {
+		BiquadState low[2];
+		BiquadState high[2];
+	};
+	Crossover crossovers[BANDS - 1];
 	PathRandom random{ 0 };
 	bool done = true;
 

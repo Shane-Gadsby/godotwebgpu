@@ -117,6 +117,10 @@ public:
 	// Whether draw() has anything to do for this render target: asked before anything is set up.
 	virtual bool has_hair(RID p_render_target) = 0;
 	virtual bool draw(const Input &p_input, Output &r_output) = 0;
+	// The hair's nearest depth in one cascade of a directional light's shadow map, seen with p_clip_from_world
+	// (as the map is drawn: reverse Z, Y down) over p_size texels: a storage buffer of one float a texel, row by
+	// row, 0 where there is none. Invalid when there is nothing to draw.
+	virtual RID draw_shadow(RID p_render_target, const Projection &p_clip_from_world, const Size2i &p_size) { return RID(); }
 	virtual ~StrandHairSource() {}
 };
 
@@ -127,6 +131,7 @@ class StrandHairComposite {
 		MODE_COLOR,
 		MODE_VELOCITY,
 		MODE_DEPTH,
+		MODE_SHADOW,
 		MODE_MAX
 	};
 
@@ -137,6 +142,8 @@ class StrandHairComposite {
 public:
 	// p_velocity may be invalid: nothing then needs motion vectors.
 	void composite(const StrandHairSource::Output &p_hair, RID p_color, RID p_depth, RID p_velocity);
+	// Writes a StrandHairSource::draw_shadow() buffer into p_rect of a shadow map's framebuffer, where nearer.
+	void composite_shadow(RID p_depths, RID p_framebuffer, const Rect2i &p_rect);
 
 	StrandHairComposite();
 	~StrandHairComposite();

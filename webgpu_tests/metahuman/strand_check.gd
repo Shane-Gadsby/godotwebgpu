@@ -9,7 +9,9 @@ extends SceneTree
 #   - the scene's shadows: a caster in front of a directional or spot light darkens the hair;
 #   - the scene's fog (depth and volumetric) and the sky's ambient light reach the hair;
 #   - an area light lights the strands about as brightly as it lights the ribbons;
-#   - inside a reflection probe the ambient light is the probe's, not the sky's.
+#   - inside a reflection probe the ambient light is the probe's, not the sky's;
+#   - brows, lashes and the other face grooms go through the pass too, cover what their ribbons covered and
+#     follow the face (a blink), and rendering/hair/strand_face_hair turns them back into ribbons.
 # Prints PASS/FAIL lines and DONE. Pictures go to res://strand_shots/.
 
 const SIZE := Vector2i(512, 512)
@@ -115,8 +117,16 @@ func run() -> void:
 	viewport.add_child(light)
 	var character: Node3D = (load("res://MH/head.dna") as PackedScene).instantiate()
 	viewport.add_child(character)
-	var strands := character.find_children("*_strand_pass", "MetaHumanStrandHair", true, false)
-	check(strands.size() == 1, "the imported scene has a strand pass node (%d)" % strands.size())
+	# The face grooms are checked on their own (check_face()); until then they stay ribbons.
+	var face: Array[Node] = []
+	var strands: Array[Node] = []
+	for node in character.find_children("*_strand_pass", "MetaHumanStrandHair", true, false):
+		if node.face_hair:
+			face.append(node)
+			node.visible = false
+		else:
+			strands.append(node)
+	check(strands.size() == 1, "the imported scene has a strand pass node for the scalp (%d)" % strands.size())
 	if strands.is_empty():
 		finish()
 		return
@@ -204,7 +214,301 @@ func run() -> void:
 	await check_area_light(hair, center, solid, grey)
 	await check_probes(camera, center, solid, grey)
 	await check_switch(hair, camera, center, ribbon_nodes, grey)
+	await check_quality(hair, camera, center, ribbon_nodes, grey)
+	await check_sun_shadow(hair, camera, center, ribbon_nodes)
+	await check_face(character, hair, face, camera, grey)
+	await check_crowd(camera, center, grey)
 	finish()
+
+# rendering/hair/strand_quality: the reduced tier (half resolution, two slices) covers what the full one does
+# and keeps behind an opaque edge in front of the head; the ribbons tier draws ribbons.
+# The sun's shadow of the hair on a wall behind the head: from the strands, or from the casters.
+func check_sun_shadow(hair: MetaHumanStrandHair, camera: Camera3D, center: Vector3, ribbon_nodes: Array[Node]) -> void:
+	darkness()
+	var sun: DirectionalLight3D = viewport.find_children("*", "DirectionalLight3D", false, false)[0]
+	sun.visible = true
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 3.0
+	sun.rotation_degrees = Vector3(-30, 40, 0)
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.3, 0.3, 0.3)
+	camera.fov = 40
+	camera.cull_mask = 0xFFFFF
+	camera.look_at_from_position(center + Vector3(0, 0, 1.0), center)
+	var wall := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.2, 1.2)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.8, 0.0, 0.0)
+	quad.material = material
+	wall.mesh = quad
+	viewport.add_child(wall)
+	wall.global_position = center + Vector3(0, 0, -0.25)
+	var background := Color(0, 0, 1)
+	sun.shadow_enabled = false
+	var lit := await shot(background)
+	lit.save_png("res://strand_shots/sun_lit.png")
+	# Strands also cover parts of wall pixels beside the head: those without width are compared without them.
+	var width: float = hair.strand_data.width_scale
+	hair.strand_data.width_scale = 0.0
+	var lit_thin := await shot(background)
+	hair.strand_data.width_scale = width
+	sun.shadow_enabled = true
+	var on_wall := PackedInt32Array()
+	for y in lit.get_height():
+		for x in lit.get_width():
+			var c := lit.get_pixel(x, y)
+			if c.r > 0.5 and c.g < 0.2 and c.b < 0.2:
+				on_wall.append(y * lit.get_width() + x)
+	# How much of the wall is shaded, in brightness times pixels.
+	var shade := func(base: Image, image: Image) -> float:
+		return (brightness(base, on_wall) - brightness(image, on_wall)) * on_wall.size()
+	var amounts := {}
+	for strands in [false, true]:
+		ProjectSettings.set_setting("rendering/hair/strand_shadows", strands)
+		var image := await shot(background)
+		image.save_png("res://strand_shots/sun_%s.png" % ("strands" if strands else "casters"))
+		amounts[strands] = shade.call(lit, image)
+		# Strands without width cast nothing; the casters do not care.
+		hair.strand_data.width_scale = 0.0
+		var thin := await shot(background)
+		thin.save_png("res://strand_shots/sun_thin_%s.png" % ("strands" if strands else "casters"))
+		amounts["thin " + str(strands)] = shade.call(lit_thin, thin)
+		hair.strand_data.width_scale = width
+	# With neither casting, what is left is the head's and the body's own shadow.
+	var none: float = amounts["thin true"]
+	var by_casters: float = amounts[false] - none
+	var by_strands: float = amounts[true] - none
+	print("strand_check: shade on the wall %s; the hair's: casters %.1f, strands %.1f" % [amounts, by_casters, by_strands])
+	check(by_casters > 200.0 and by_strands > 0.4 * by_casters and by_strands < 1.6 * by_casters, "the strands shade the wall under the sun about as the casters did (%.2f times)" % (by_strands / maxf(by_casters, 0.001)))
+	check(amounts["thin false"] - none > 0.8 * by_casters and amounts["thin false"] - none < 1.2 * by_casters, "strands of no width leave the casters' shadow only with rendering/hair/strand_shadows off (%.0f against %.0f)" % [amounts["thin false"], none])
+	ProjectSettings.set_setting("rendering/hair/strand_shadows", true)
+	wall.queue_free()
+	sun.shadow_enabled = false
+	sun.directional_shadow_max_distance = 100.0
+	await process_frame
+
+
+func check_quality(hair: MetaHumanStrandHair, camera: Camera3D, center: Vector3, ribbon_nodes: Array[Node], grey: Color) -> void:
+	darkness()
+	var sun: DirectionalLight3D = viewport.find_children("*", "DirectionalLight3D", false, false)[0]
+	sun.visible = true
+	sun.shadow_enabled = false
+	sun.rotation_degrees = Vector3(-30, 30, 0)
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.5, 0.5, 0.5)
+	camera.fov = 30
+	camera.cull_mask = 0xFFFFF
+	camera.look_at_from_position(center + Vector3(0.45, 0.05, 0.85), center + Vector3(0, -0.02, 0))
+	hair.visible = false
+	await process_frame
+	await process_frame
+	var shown := {}
+	for node in ribbon_nodes:
+		shown[node] = node.visible
+		node.visible = false
+	var bald := await shot(grey)
+	# An opaque wall in front of the right half of the picture, nearer than the head.
+	var wall := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.4, 0.8)
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = Color(0, 0.6, 0)
+	quad.material = material
+	wall.mesh = quad
+	viewport.add_child(wall)
+	var towards := camera.global_position - center
+	wall.global_transform = Transform3D(camera.global_basis, center + towards * 0.5 + camera.global_basis.x * 0.2)
+	var walled_bald := await shot(grey)
+	wall.visible = false
+	for node in ribbon_nodes:
+		node.visible = shown[node]
+	hair.visible = true
+	var full := await shot(grey)
+	ProjectSettings.set_setting("rendering/hair/strand_quality", 1)
+	var reduced := await shot(grey)
+	check(hair.is_strand_pass_active(), "the reduced tier draws strands")
+	reduced.save_png("res://strand_shots/reduced.png")
+	full.save_png("res://strand_shots/full.png")
+	var full_mask := mask(full, bald)
+	var reduced_mask := mask(reduced, bald)
+	var near_reduced := grown(reduced_mask, 3)
+	var near_full := grown(full_mask, 3)
+	var full_count := 0
+	var reduced_count := 0
+	var covered := 0
+	var within := 0
+	var differ := 0
+	for i in full_mask.size():
+		full_count += full_mask[i]
+		reduced_count += reduced_mask[i]
+		covered += full_mask[i] & near_reduced[i]
+		within += reduced_mask[i] & near_full[i]
+		differ += full_mask[i] ^ reduced_mask[i]
+	check(covered > full_count * 0.95 and within > reduced_count * 0.95 and differ > 0, "the reduced tier covers what the full one does, more coarsely (%d and %d pixels of %d and %d; %d differ)" % [covered, within, full_count, reduced_count, differ])
+	wall.visible = true
+	var walled := await shot(grey)
+	walled.save_png("res://strand_shots/reduced_walled.png")
+	# Where the wall is, it is all that shows.
+	var over_wall := 0
+	var wall_pixels := 0
+	var data := walled.get_data().to_float32_array()
+	var empty := walled_bald.get_data().to_float32_array()
+	for i in SIZE.x * SIZE.y:
+		if empty[i * 3 + 1] > 0.25 and empty[i * 3] < 0.05 and empty[i * 3 + 2] < 0.05:
+			wall_pixels += 1
+			if absf(data[i * 3 + 1] - empty[i * 3 + 1]) > HAIR or data[i * 3] > 0.05:
+				over_wall += 1
+	check(wall_pixels > 5000 and over_wall == 0, "the reduced tier's hair stays behind the wall in front of the head (%d of %d wall pixels touched)" % [over_wall, wall_pixels])
+	wall.queue_free()
+	ProjectSettings.set_setting("rendering/hair/strand_quality", 0)
+	await shot(grey)
+	check(not hair.is_strand_pass_active(), "the ribbons tier draws ribbons")
+	ProjectSettings.set_setting("rendering/hair/strand_quality", 2)
+	await shot(grey)
+	check(hair.is_strand_pass_active(), "and the full tier strands again")
+
+# Where p_image's pixels unlike p_base are, on average.
+func centroid(p_mask: PackedByteArray) -> Vector2:
+	var sum := Vector2()
+	var count := 0
+	for i in p_mask.size():
+		if p_mask[i]:
+			sum += Vector2(i % SIZE.x, i / SIZE.x)
+			count += 1
+	return sum / maxf(count, 1)
+
+# The face grooms (p_face): their ribbons against their strands, open eyed and in a blink.
+# Twelve heads hold more guide rows than a texture may have (8192): all the hair must still be drawn.
+func check_crowd(camera: Camera3D, center: Vector3, grey: Color) -> void:
+	darkness()
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.8, 0.8, 0.8)
+	camera.fov = 30
+	camera.look_at_from_position(center + Vector3(0, 0, 0.9), center)
+	var alone := await shot(grey)
+	var dark := PackedInt32Array()
+	for y in alone.get_height():
+		for x in alone.get_width():
+			if alone.get_pixel(x, y).get_luminance() < 0.05:
+				dark.append(y * alone.get_width() + x)
+	var others: Array[Node3D] = []
+	for i in 11:
+		var other: Node3D = (load("res://MH/head.dna") as PackedScene).instantiate()
+		viewport.add_child(other)
+		other.position = Vector3(-1.0 + 0.4 * (i % 6), 0, -1.5 - 1.0 * (i / 6))
+		others.append(other)
+	for i in 30:
+		await process_frame
+	var crowd := await shot(grey)
+	crowd.save_png("res://strand_shots/crowd.png")
+	var kept := 0
+	for i in dark:
+		kept += int(crowd.get_pixel(i % crowd.get_width(), i / crowd.get_width()).get_luminance() < 0.1)
+	check(dark.size() > 2000 and kept > 0.95 * dark.size(), "with eleven more heads behind, the near head keeps its hair (%d of %d dark pixels)" % [kept, dark.size()])
+	for other in others:
+		other.queue_free()
+	await process_frame
+
+func check_face(character: Node3D, scalp: MetaHumanStrandHair, p_face: Array[Node], camera: Camera3D, grey: Color) -> void:
+	darkness()
+	var sun: DirectionalLight3D = viewport.find_children("*", "DirectionalLight3D", false, false)[0]
+	sun.visible = true
+	sun.shadow_enabled = false
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.5, 0.5, 0.5)
+	var names: Array[String] = []
+	var lashes: MetaHumanStrandHair = null
+	var ribbon_meshes: Array[Node] = []
+	for node: MetaHumanStrandHair in p_face:
+		names.append(String(node.name))
+		if "lash" in String(node.name).to_lower():
+			lashes = node
+		for path in node.fallback_meshes:
+			ribbon_meshes.append(node.get_node(path))
+		var data := node.strand_data
+		check(data.skin_roots.size() > 0 and data.guide_bindings.size() == data.get_strand_count(), "%s is skinned by the face's bones (%d strands, %d clusters)" % [node.name, data.get_strand_count(), data.skin_roots.size()])
+	check(p_face.size() >= 2 and lashes != null, "brows and lashes go through the pass (%s)" % ", ".join(names))
+	if lashes == null:
+		return
+	# The scalp hair out of the way.
+	var scalp_meshes: Array[Node] = []
+	for path in scalp.fallback_meshes:
+		scalp_meshes.append(scalp.get_node(path))
+	scalp.visible = false
+	var scalp_shown := {}
+	for node in scalp_meshes:
+		scalp_shown[node] = node.visible
+		node.visible = false
+	var center: Vector3 = lashes.get_strand_transform() * lashes.strand_data.get_aabb().get_center()
+	sun.look_at_from_position(center + Vector3(0.2, 0.3, 1.0), center)
+	camera.fov = 14
+	camera.cull_mask = 0xFFFFF
+	camera.look_at_from_position(center + Vector3(0, 0, 0.7), center)
+	var rig: MetaHumanRig = character.find_child("MetaHumanRig", true, false)
+
+	var masks := {}
+	for pose in ["open", "blink"]:
+		rig.set_control("CTRL_expressions.eyeBlinkL", 1.0 if pose == "blink" else 0.0)
+		rig.set_control("CTRL_expressions.eyeBlinkR", 1.0 if pose == "blink" else 0.0)
+		for node in p_face:
+			node.visible = false
+		# The pass puts the ribbons back at the next frame.
+		await process_frame
+		await process_frame
+		var shown := {}
+		for node in ribbon_meshes:
+			shown[node] = node.visible
+			node.visible = false
+		var bald := await shot(grey)
+		for node in ribbon_meshes:
+			node.visible = shown[node]
+		var ribbons := await shot(grey)
+		for node in p_face:
+			node.visible = true
+		var strands := await shot(grey)
+		check(lashes.is_strand_pass_active(), "%s: the lashes are drawn by the pass" % pose)
+		ribbons.save_png("res://strand_shots/face_%s_ribbons.png" % pose)
+		strands.save_png("res://strand_shots/face_%s_strands.png" % pose)
+		var ribbon_mask := mask(ribbons, bald)
+		var strand_mask := mask(strands, bald)
+		var near_ribbons := grown(ribbon_mask, 2)
+		var on := 0
+		var count := 0
+		var ribbon_count := 0
+		for i in strand_mask.size():
+			count += strand_mask[i]
+			ribbon_count += ribbon_mask[i]
+			on += strand_mask[i] & near_ribbons[i]
+		check(count > ribbon_count / 5 and on > count * 0.85, "%s: the face strands are where the ribbons were (%d of %d pixels, %d ribbon pixels)" % [pose, on, count, ribbon_count])
+		masks[pose] = [ribbon_mask, strand_mask]
+	# The lids come down, and the lashes with them: as far for the strands as for the ribbons.
+	var ribbon_shift := centroid(masks["blink"][0]) - centroid(masks["open"][0])
+	var strand_shift := centroid(masks["blink"][1]) - centroid(masks["open"][1])
+	check(ribbon_shift.length() > 2.0 and strand_shift.distance_to(ribbon_shift) < ribbon_shift.length() * 0.5, "a blink moves the strands as it moves the ribbons (%s against %s pixels)" % [strand_shift, ribbon_shift])
+	rig.set_control("CTRL_expressions.eyeBlinkL", 0.0)
+	rig.set_control("CTRL_expressions.eyeBlinkR", 0.0)
+
+	ProjectSettings.set_setting("rendering/hair/strand_face_hair", false)
+	await shot(grey)
+	check(not lashes.is_strand_pass_active(), "with rendering/hair/strand_face_hair off the lashes are ribbons")
+	ProjectSettings.set_setting("rendering/hair/strand_face_hair", true)
+	await shot(grey)
+	check(lashes.is_strand_pass_active(), "and back")
+
+	# Everything together, for the eye.
+	scalp.visible = true
+	for node in scalp_meshes:
+		node.visible = scalp_shown[node]
+	camera.fov = 30
+	camera.look_at_from_position(center + Vector3(0.25, 0.0, 0.85), center)
+	(await shot(grey)).save_png("res://strand_shots/face_all_strands.png")
+	for node in p_face:
+		node.visible = false
+	scalp.visible = false
+	(await shot(grey)).save_png("res://strand_shots/face_all_ribbons.png")
+	scalp.visible = true
 
 # The mean of one channel of p_image over p_pixels.
 func mean(p_image: Image, p_pixels: PackedInt32Array, channel: int) -> float:
@@ -461,6 +765,37 @@ func check_area_light(hair: MetaHumanStrandHair, center: Vector3, solid: PackedI
 	light.shadow_enabled = true
 	var equal := small / maxf(from_omni, 1e-5)
 	check(from_omni > 0.01 and equal > 0.85 and equal < 1.15, "a small area light lights the strands as an omni light does (%.4f against %.4f, %.2f times)" % [small, from_omni, equal])
+	# The same for the ribbons, whose light() takes the area light's vector: from the front, and from behind the
+	# head, where a light clipped by the ribbons' normals would give nothing.
+	hair.visible = false
+	for from in [Vector3(0.4, 0.5, 0.7), Vector3(-0.3, 0.6, -0.7)]:
+		var side := "front" if from.z > 0.0 else "back"
+		light.look_at_from_position(center + from, center)
+		light.area_size = Vector2(0.02, 0.02)
+		light.visible = true
+		var area_image := await shot(grey)
+		var lamp := OmniLight3D.new()
+		lamp.omni_range = light.area_range
+		lamp.omni_attenuation = light.area_attenuation
+		lamp.light_energy = light.light_energy
+		viewport.add_child(lamp)
+		lamp.global_position = light.global_position
+		light.visible = false
+		var lamp_image := await shot(grey)
+		lamp.visible = false
+		var unlit := brightness(await shot(grey), solid)
+		lamp.queue_free()
+		area_image.save_png("res://strand_shots/ribbons_small_area_%s.png" % side)
+		lamp_image.save_png("res://strand_shots/ribbons_omni_%s.png" % side)
+		var by_area := brightness(area_image, solid) - unlit
+		var by_lamp := brightness(lamp_image, solid) - unlit
+		var share := by_area / maxf(by_lamp, 1e-5)
+		check(by_lamp > 0.001 and share > 0.85 and share < 1.15, "a small area light in %s lights the ribbons as an omni light does (%.4f against %.4f, %.2f times)" % [side, by_area, by_lamp, share])
+	light.look_at_from_position(center + Vector3(0.4, 0.5, 0.7), center)
+	hair.visible = true
+	light.visible = true
+	light.area_size = Vector2(0.6, 0.6)
+	light.shadow_enabled = true
 	# A caster between it and the head, as for the other lights.
 	var lit := await shot(grey)
 	var caster := MeshInstance3D.new()

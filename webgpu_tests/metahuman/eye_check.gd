@@ -183,6 +183,32 @@ func check_scatter(material: ShaderMaterial, radius_m: float) -> void:
 	check(spread >= 4 and spread >= hard + 2, "the white scatters light: the lid's shadow edge is soft (%d px against %d)" % [spread, hard])
 	card.free()
 
+# The eye's light() where a dot product of unit vectors rounds over 1 (task 1176): pow() of a negative is NaN, and
+# the scatter pass spread one such pixel into a black rectangle. The rounding is forced, by normals a little over
+# unit length, and the scene colour must still hold no NaN: an area light seen by the cornea, and a sun behind the
+# camera seen by the iris.
+func check_finite(material: ShaderMaterial) -> void:
+	var code := material.shader.code
+	var forced := code.replace("v_cornea_normal = NORMAL;", "v_cornea_normal = VIEW * 1.001;")
+	forced = forced.replace("v_iris_normal = normalize(", "v_iris_normal = VIEW * 1.001 + 0.0 * normalize(")
+	check(forced.count("VIEW * 1.001") == 2, "the eye shader has the two normals the check forces")
+	var over := material.duplicate() as ShaderMaterial
+	over.shader = Shader.new()
+	over.shader.code = forced
+	var probe: CompositorEffect = load("res://nan_probe.gd").new()
+	var compositor := Compositor.new()
+	compositor.compositor_effects = [probe]
+	camera.compositor = compositor
+	var area := AreaLight3D.new()
+	area.area_size = Vector2(0.3, 0.3)
+	area.area_range = 3.0
+	for new_light: Light3D in [area, DirectionalLight3D.new()]:
+		var what := "an area light" if new_light is AreaLight3D else "a sun"
+		set_light(new_light, Vector3(0, 0, 0.4))
+		await render(over)
+		check(probe.count == 0, "no NaN from the eye's light() under %s, with its normals over unit length (%d pixels)" % [what, probe.count])
+	camera.compositor = null
+
 func _run() -> void:
 	var scene: Node = (load("res://MH/head.dna") as PackedScene).instantiate()
 	var eye: MeshInstance3D = scene.find_child("eyeLeft_lod0", true, false)
@@ -287,6 +313,7 @@ func _run() -> void:
 	check(ours > theirs * 0.7 and ours < theirs * 1.4, "an area light still has its catch light (%.2f of built-in)" % (ours / maxf(theirs, 0.001)))
 
 	area.light_energy = 0.0
+	await check_finite(material)
 	await check_scatter(material, radius_m)
 
 	scene.free()

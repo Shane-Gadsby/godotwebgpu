@@ -372,6 +372,7 @@ private:
 		SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR = (1 << 3),
 		SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS = (1 << 4),
 		SCREEN_SPACE_EFFECTS_FLAGS_USE_SSS = (1 << 5),
+		SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS = (1 << 6),
 	};
 
 	void _setup_weather_ubo();
@@ -653,6 +654,7 @@ private:
 			FLAG_USES_PARTICLE_TRAILS = 65536,
 			FLAG_USES_MOTION_VECTOR = 131072,
 			FLAG_USES_STENCIL = 262144,
+			FLAG_TEMPORAL_CUTOUT = 524288, // Drawn with the opaque surfaces while FSR 2 or FSR 3 upscales.
 		};
 
 		union SortKey {
@@ -786,6 +788,7 @@ private:
 		bool instanced = false;
 		bool uses_opaque = false;
 		bool uses_transparent = false;
+		bool uses_temporal_cutout = false; // Also needs the opaque pipelines while a motion pass is in use.
 		bool uses_depth = false;
 		bool can_use_lightmap = false;
 	};
@@ -1007,6 +1010,7 @@ private:
 
 	/* Render Scene */
 	void _process_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections);
+	bool _gtao_bent_normals_active(RID p_environment);
 	void _process_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, float p_taa_frame_count); // GTAO
 	void _process_ssil(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, const Transform3D &p_transform);
 	void _process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform);
@@ -1014,6 +1018,9 @@ private:
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
 	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices);
 	// The lights, shadow maps and fog the strand hair is shaded with.
+	// Where a directional shadow's cascade goes in the atlas.
+	Rect2i _directional_shadow_rect(RID p_light_instance, RID p_light, int p_pass) const;
+	void _render_strand_hair_shadows(const RenderDataRD *p_render_data);
 	void _setup_strand_hair_input(const RenderDataRD *p_render_data, RendererRD::StrandHairSource::Input &r_input);
 	void _resolve_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_view, int p_samples);
 	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, bool p_sss_albedo);

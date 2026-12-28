@@ -10241,7 +10241,9 @@ RDD::PipelineID RenderingDeviceDriverWebGPU::render_pipeline_create(
 	multisample.count = _clamp_sample_count(p_multisample_state.sample_count);
 	// WebGPU has one 32-bit mask, which covers every sample count it supports.
 	multisample.mask = p_multisample_state.sample_mask.is_empty() ? 0xFFFFFFFFu : p_multisample_state.sample_mask[0];
-	multisample.alphaToCoverageEnabled = p_multisample_state.enable_alpha_to_coverage;
+	// WebGPU refuses alpha to coverage with one sample (the pipeline is invalid, and the whole frame with it), where a
+	// material asks for it in a viewport without MSAA. The blend still feathers its edges there.
+	multisample.alphaToCoverageEnabled = p_multisample_state.enable_alpha_to_coverage && multisample.count > 1;
 
 	// --- Depth/stencil helpers ---
 	auto map_compare = [](CompareOperator op) -> WGPUCompareFunction {

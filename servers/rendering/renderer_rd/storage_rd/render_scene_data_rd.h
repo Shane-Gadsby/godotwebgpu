@@ -74,6 +74,7 @@ public:
 	uint32_t directional_light_count = 0;
 	float dual_paraboloid_side = 0.0;
 	float opaque_prepass_threshold = 0.0;
+	bool hard_cutouts = false; // Alpha to coverage cut-outs are plain cut-outs (FSR 2 and FSR 3).
 	bool material_uv2_mode = false;
 	float emissive_exposure_normalization = 0.0;
 	bool shadow_pass = false;
@@ -114,6 +115,7 @@ private:
 		SCENE_DATA_FLAGS_USE_UV2_MATERIAL = 1 << 6,
 		SCENE_DATA_FLAGS_USE_PANCAKE_SHADOWS = 1 << 7,
 		SCENE_DATA_FLAGS_IN_SHADOW_PASS = 1 << 8, // Only used by Forward+ renderer.
+		SCENE_DATA_FLAGS_HARD_CUTOUTS = 1 << 9, // Only used by Forward+ renderer.
 		SCENE_DATA_FLAGS_MAX
 	};
 

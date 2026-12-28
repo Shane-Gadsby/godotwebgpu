@@ -442,6 +442,12 @@
 		<member name="audio/acoustics/diffraction_max_distance" type="float" setter="" getter="" default="8.0">
 			How far, in meters, the search for a way round goes from the straight line between a sound and the listener, along the face of whatever is between them (see [member audio/general/3d_diffraction]). A doorway or the end of a wall further off than this is not found. A larger distance casts more rays for a sound that has no way round within it. [code]0[/code] looks for none. It is read every physics frame, so [method ProjectSettings.set_setting] changes it at run time.
 		</member>
+		<member name="audio/acoustics/early_reflections_max_sounds" type="int" setter="" getter="" default="16">
+			The most sounds that get early reflections at once, the ones nearest the listener (see [member audio/general/3d_early_reflections]). It is read at each update, so [method ProjectSettings.set_setting] changes it at run time.
+		</member>
+		<member name="audio/acoustics/early_reflections_max_sounds.web" type="int" setter="" getter="" default="8">
+			Web override for [member audio/acoustics/early_reflections_max_sounds].
+		</member>
 		<member name="audio/acoustics/layer_materials/layer_1" type="String" setter="" getter="" default="&quot;&quot;">
 			A path to the [AcousticMaterial] that colliders on 3D physics layer 1 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
 		</member>
@@ -584,6 +590,9 @@
 		</member>
 		<member name="audio/general/3d_diffraction" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], a 3D sound that occlusion finds something in the way of also gets to the listener round it. See [member AudioServer.diffraction_enabled], which changes it at run time. It does nothing while [member audio/general/3d_occlusion] is off.
+		</member>
+		<member name="audio/general/3d_early_reflections" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], 3D sounds are heard with their first echoes off the surfaces round the listener. The default for [member AudioServer.early_reflections_enabled].
 		</member>
 		<member name="audio/general/3d_hrtf" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], [AudioStreamPlayer3D] nodes are panned with HRTF (head-related transfer function) filters instead of the stereo pan when the game starts, which places sounds around the head, above and behind as well as left and right. It is meant for headphones and only applies to stereo output. This is the starting value of [member AudioServer.hrtf_enabled], which a game can change at any time, for instance from an options menu (see [method AudioServer.is_hrtf_supported]).
@@ -3543,6 +3552,9 @@
 			Quality target to use when [member rendering/environment/ssao/quality] is set to [code]Ultra[/code]. A value of [code]0.0[/code] provides a quality and speed similar to [code]Medium[/code] while a value of [code]1.0[/code] provides much higher quality than any of the other settings at the cost of performance.
 			In the Compatibility renderer it chooses [code]Ultra[/code]'s number of samples, from 8 to 20.
 		</member>
+		<member name="rendering/environment/ssao/bent_normals" type="bool" setter="" getter="" default="false" keywords="gtao, ambient occlusion, specular occlusion">
+			If [code]true[/code] and [member rendering/environment/ssao/method] is GTAO, the ambient occlusion pass also finds the bent normal, the average direction of what is not occluded. Sky ambient light and SDFGI's ambient light are then read along it instead of the surface normal, so a crease takes its light from its open side, and reflections are occluded by the cone around it. It applies to opaque surfaces on the Forward+ renderer while [member Environment.ssao_enabled] is on, and has no effect on ambient light from lightmaps, VoxelGI or reflection probes. The ambient occlusion texture takes four bytes a pixel instead of one. Ray traced ambient occlusion has no bent normals.
+		</member>
 		<member name="rendering/environment/ssao/blur_passes" type="int" setter="" getter="" default="2">
 			Number of blur passes to use when computing screen-space ambient occlusion. A higher number will result in a smoother look, but will be slower to compute and will have less high-frequency detail.
 			In the Compatibility renderer each pass blurs in one direction, alternating horizontal and vertical.
@@ -3566,6 +3578,12 @@
 		<member name="rendering/environment/ssao/quality" type="int" setter="" getter="" default="2">
 			Sets the quality of the screen-space ambient occlusion effect. Higher values take more samples and so will result in better quality, at the cost of performance. Setting to [code]Ultra[/code] will use the [member rendering/environment/ssao/adaptive_target] setting.
 			In the Compatibility renderer it chooses the number of depth samples of each pixel: 4, 6, 8 or 12 for [code]Very Low[/code] to [code]High[/code] (see [member rendering/environment/ssao/adaptive_target] for [code]Ultra[/code]).
+		</member>
+		<member name="rendering/environment/ssao/visibility_bitmask" type="bool" setter="" getter="" default="false" keywords="gtao, ambient occlusion, thin">
+			If [code]true[/code] and [member rendering/environment/ssao/method] is GTAO, each slice records which parts of the hemisphere are blocked instead of only the highest horizon, so light passes behind thin objects and they darken what is behind them less. Every surface in the depth buffer is taken to be [member rendering/environment/ssao/visibility_bitmask_thickness] thick. If [code]false[/code], the cheaper horizon search is used, which treats everything as reaching back without end.
+		</member>
+		<member name="rendering/environment/ssao/visibility_bitmask_thickness" type="float" setter="" getter="" default="0.25">
+			How far behind its visible surface an occluder reaches, in meters, for [member rendering/environment/ssao/visibility_bitmask]. Smaller values let more light past thin objects, but also lighten the corners formed by thick walls.
 		</member>
 		<member name="rendering/environment/ssil/adaptive_target" type="float" setter="" getter="" default="0.5">
 			Quality target to use when [member rendering/environment/ssil/quality] is set to [code]Ultra[/code]. A value of [code]0.0[/code] provides a quality and speed similar to [code]Medium[/code] while a value of [code]1.0[/code] provides much higher quality than any of the other settings at the cost of performance. When using the adaptive target, the performance cost scales with the complexity of the scene.
@@ -3778,8 +3796,30 @@
 		<member name="rendering/gpu_driven/quality" type="int" setter="" getter="" default="1">
 			The starting value of [member Viewport.gpu_driven_quality] for new viewports.
 		</member>
+		<member name="rendering/hair/strand_face_hair" type="bool" setter="" getter="" default="true">
+			With [member rendering/hair/strand_pass] on, also draws a MetaHuman's brows, lashes, beard, moustache and peach fuzz with the strand pass, so that they sort against each other and against the scalp hair. Off, they stay ribbons. Characters need a reimport to get their face grooms' strands.
+		</member>
 		<member name="rendering/hair/strand_pass" type="bool" setter="" getter="" default="false">
 			Draws the scalp hair of MetaHumans imported with [code]metahuman/hair/strand_pass[/code] on strand by strand, inside the Forward+ renderer (see [MetaHumanStrandHair]). Off, or under another renderer, their ribbon hair is drawn. An export's shader baker includes the pass's shaders only when this is on.
+		</member>
+		<member name="rendering/hair/strand_quality" type="int" setter="" getter="" default="2">
+			The quality tier of the strand pass ([member rendering/hair/strand_pass]):
+			- [b]Ribbons[/b] (0): the pass does not run and MetaHuman hair stays ribbons.
+			- [b]Reduced[/b] (1): the hair is drawn at half the screen's resolution, with two depth slices, and brought back with an upsample that keeps it behind the scene's edges. Fewer strands are drawn far off.
+			- [b]Full[/b] (2): every strand, at the screen's resolution, in four depth slices.
+			Phones default to Ribbons ([code].mobile[/code], [code].web_android[/code] and [code].web_ios[/code] overrides). On the web, a screen too large for the pass's per pixel buffer within WebGPU's 128 MiB (above about 1440p) is drawn at a lower hair resolution in any tier.
+		</member>
+		<member name="rendering/hair/strand_quality.mobile" type="int" setter="" getter="" default="0">
+			Override for [member rendering/hair/strand_quality] on mobile devices.
+		</member>
+		<member name="rendering/hair/strand_quality.web_android" type="int" setter="" getter="" default="0">
+			Override for [member rendering/hair/strand_quality] in a browser on Android.
+		</member>
+		<member name="rendering/hair/strand_quality.web_ios" type="int" setter="" getter="" default="0">
+			Override for [member rendering/hair/strand_quality] in a browser on iOS.
+		</member>
+		<member name="rendering/hair/strand_shadows" type="bool" setter="" getter="" default="true">
+			With the strand pass drawing, the scalp hair's shadow from a [DirectionalLight3D] is drawn into its cascades from the strands themselves, in place of the shadow caster that stands in for the ribbons. Spot, omni and area lights, and a sun with a shadow clipmap, keep that caster.
 		</member>
 		<member name="rendering/hair/strand_switch" type="int" setter="" getter="" default="1">
 			With [member rendering/hair/strand_pass] on, whether a head changes between strands and ribbons by its size on screen:
@@ -4217,8 +4257,8 @@
 		<member name="rendering/scaling_3d/dynamic_target_fps" type="float" setter="" getter="" default="60.0">
 			The frame rate dynamic 3D resolution tries to hold for the root viewport. See [member Viewport.scaling_3d_dynamic_target_fps].
 		</member>
-		<member name="rendering/scaling_3d/fsr3_accumulation_added_per_frame" type="float" setter="" getter="" default="0.33333334">
-			How much history FSR 3.1 builds up each frame at pixels it does not trust: those just uncovered, and those marked reactive, which in Godot are the ones drawn in the transparent pass (including materials with alpha antialiasing). Raising it towards [code]1.0[/code] makes such detail flicker less with a still camera (by about a third on a scene with much alpha to coverage foliage). Lowering it makes thin detail flicker more. This is FSR 3.1's own [code]fAccumulationAddedPerFrame[/code], and the default is AMD's. Used by all viewports that render with FSR 3.
+		<member name="rendering/scaling_3d/fsr3_accumulation_added_per_frame" type="float" setter="" getter="" default="1.0">
+			How much history FSR 3.1 builds up each frame at pixels it does not trust: those just uncovered, and those marked reactive, which in Godot are the ones drawn in the transparent pass (alpha to coverage cut-outs are not, see [member BaseMaterial3D.alpha_antialiasing_mode]). Raising it towards [code]1.0[/code] makes such detail flicker less with a still camera. Lowering it makes thin detail flicker more. This is FSR 3.1's own [code]fAccumulationAddedPerFrame[/code]. The default differs from AMD's, which is [code]0.333[/code]; set that to get FSR 3.1 as AMD ships it. Used by all viewports that render with FSR 3.
 		</member>
 		<member name="rendering/scaling_3d/fsr3_frame_generation" type="int" setter="" getter="" default="0">
 			Whether the root viewport uses FSR 3 frame generation: [code]0[/code] is off, [code]1[/code] generates one frame between every two rendered ones (2x). See [member Viewport.fsr3_frame_generation] for what it needs and costs.
@@ -4227,7 +4267,7 @@
 			The FSR 3 quality level of the root viewport, used when [member rendering/scaling_3d/mode] is FSR 3.1. [code]0[/code] is Native AA, [code]1[/code] Quality, [code]2[/code] Balanced, [code]3[/code] Performance and [code]4[/code] Ultra Performance. See [member Viewport.fsr3_quality].
 		</member>
 		<member name="rendering/scaling_3d/fsr3_reactiveness_scale" type="float" setter="" getter="" default="1.0">
-			Scales the reactive mask FSR 3.1 reads, which says how much of a pixel's history to drop. In Godot the mask is the alpha of what the transparent pass drew, including materials with alpha antialiasing such as alpha to coverage foliage. Lowering it (try [code]0.5[/code]) makes such surfaces flicker much less with a still camera, at the risk of trails behind moving transparent objects and particles. Opaque surfaces are not affected directly. This is FSR 3.1's own [code]fReactivenessScale[/code], and the default is AMD's. Used by all viewports that render with FSR 3.
+			Scales the reactive mask FSR 3.1 reads, which says how much of a pixel's history to drop. In Godot the mask is the alpha of what the transparent pass drew (alpha to coverage cut-outs are not drawn there, see [member BaseMaterial3D.alpha_antialiasing_mode]). Lowering it (try [code]0.5[/code]) makes such surfaces flicker much less with a still camera, at the risk of trails behind moving transparent objects and particles. Opaque surfaces are not affected directly. This is FSR 3.1's own [code]fReactivenessScale[/code], and the default is AMD's. Used by all viewports that render with FSR 3.
 		</member>
 		<member name="rendering/scaling_3d/fsr_sharpness" type="float" setter="" getter="" default="0.2">
 			Determines how sharp the upscaled image will be when using the FSR upscaling mode. Sharpness halves with every whole number. Values go from 0.0 (sharpest) to 2.0. Values above 2.0 won't make a visible difference.

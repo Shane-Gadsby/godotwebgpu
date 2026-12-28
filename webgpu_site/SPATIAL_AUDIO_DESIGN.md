@@ -213,6 +213,12 @@ What it is: a wall between a 3D sound and the listener makes the sound quieter a
   whatever it is made of, so thick and thin walls differ only through their materials); an `Area3D` reverb send is
   occluded with the dry sound, though it carries the room more than the line to the source.
 
+**Three bands (task 1169).** A material's \`low_frequency_transmission\` adds a band below 500 Hz: a low shelf (RBJ, slope 1,
+the same filter as Web Audio's \`lowshelf\`) at its ratio to \`transmission\`, ahead of the low-pass, held within a factor of
+16. So the bands are: below 500 Hz, from there to the cut-off, and above it. It is -1 (the same as \`transmission\`) unless
+set, and then no shelf runs and no node is made. Diffraction's fit (§3.10) chooses the shelf along with the cut-off, since
+a way round bends the bass more than the treble.
+
 ### 3.8 Path-traced reverb (built)
 
 What it is: a 3D sound gets the reverb of the room the listener is in, found by tracing the colliders, so a tiled bathroom,
@@ -315,6 +321,12 @@ a hall and open ground sound different without anyone setting reverb zones. Swit
   after every change to the buses (an index moves when a bus is added, removed or moved, a name can start or stop matching
   one), and the convolvers' output follows it. Bus effects do not reach a Sample playback's reverb in a web export, as they
   do not reach anything else a Sample playback plays.
+
+**Three bands (task 1169).** The estimate keeps energy below 500 Hz, from 500 Hz to 2 kHz, and above, with a
+\`mid_frequency_absorption\` of its own (-1: the same as \`absorption\`, which is what an older resource gives). The impulse
+response cuts one noise with fourth-order Linkwitz-Riley crossovers (24 dB an octave, level across the join): the second-order
+subtraction used for two bands let a slow high band fill a quickly dying middle one. Synthesis costs about twice as much
+(2 s stereo: 2.0 ms to 4.1 ms, native -O2), spread over frames as before.
 
 ### 3.9 Per-room reverb (built)
 
@@ -440,8 +452,34 @@ listener (bq jobs 4282 and 4283, GTX 1080 machine).
   the listener moves, twice a second while both stand still, and four sounds a physics frame, the longest waiting first.
   A search casts 100 to 250 rays.
 - **Not covered.** Three or more bends (the library game's radio behind a glass counter and its head rail, heard from the
-  porch); reflections (§3.8 has the reverb, early reflections are task 1169); a way whose face points stick out further than
+  porch); reflections (§3.8 has the reverb, §3.11 the early reflections); a way whose face points stick out further than
   the straight line's two faces; a doorway narrower than the step between offsets (0.75 m at most).
+
+### 3.11 Early reflections (built, task 1169)
+
+First-order image sources: a sound mirrored in a surface is where its echo off that surface seems to come from
+(J. B. Allen and D. A. Berkeley, "Image method for efficiently simulating small-room acoustics", JASA 65, 1979, 943-950,
+for a box; J. Borish, "Extension of the image model to arbitrary polyhedra", JASA 75, 1984, 1827-1836, for any
+surfaces). Borish's two tests make an image count: the point the echo bounces at lies on the surface, and both legs are
+clear. Each is one physics ray.
+
+- **Surfaces** are planes found by 48 rays from the listener (at most 24, shared by all its sounds). A sound also tries
+  the planes it already has echoes on, so one the probe misses for a moment is kept.
+- **Taps**: the six loudest, at most 100 ms after the direct sound. A tap keeps its surface; one that loses it is silent
+  for an update before another takes it, so a delay never jumps while it can be heard.
+- **Level**, next to the sound itself: `sqrt(1 - absorption)` of the middle band, times direct distance over path
+  length. Each tap is one level: no filter per tap.
+- **Direction**: the image, panned by volume (also when the sound itself goes through HRTF, a choice made for cost).
+- **Delay line**: the sound's mono mix before occlusion (after HRTF), a read position per tap that follows the delay
+  with a 50 ms time constant (a little Doppler). `AudioReflectionDelayLine` natively; DelayNodes in the web Sample
+  driver, held together by `webgpu_tests/web_audio/reflections_reference.bin`.
+- **Cost**: at 15 Hz, 48 probe rays and up to about 2 rays per plane per sound, on the main thread between physics
+  steps. A six-wall room with one sound is 60 rays and about 10 us natively. Sounds beyond
+  `audio/acoustics/early_reflections_max_sounds` (16, web 8, nearest first) get none.
+- **Off by default** (`audio/general/3d_early_reflections`), like occlusion and reverb.
+- **Limits**: one bounce only; no diffraction of an echo; small surfaces can be missed by the probe; the traced
+  reverb's impulse response also holds early energy, so with both on the first 100 ms are counted twice; a Stream
+  sound's echoes stop when the stream does.
 
 ## 4. The two halves of each feature
 

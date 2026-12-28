@@ -77,6 +77,7 @@
 		</member>
 		<member name="alpha_antialiasing_mode" type="int" setter="set_alpha_antialiasing" getter="get_alpha_antialiasing" enum="BaseMaterial3D.AlphaAntiAliasing">
 			The type of alpha antialiasing to apply. Coverage from alpha needs [member Viewport.msaa_3d]; without it, the soft edge is only blended.
+			While FSR 2 or FSR 3 upscales a viewport with an opaque background (Forward+ only), a material using Alpha Scissor or Alpha Hash is drawn as a plain cut-out instead: the upscaler smooths its edges over time, the surface gets motion vectors, and it is not treated as see-through, which made it flicker with a still camera. The same applies to a shader that writes both [code]ALPHA_ANTIALIASING_EDGE[/code] and [code]ALPHA_SCISSOR_THRESHOLD[/code] or [code]ALPHA_HASH_SCALE[/code], unless it reads the screen, depth or normal-roughness texture, or changes the depth test or depth drawing.
 		</member>
 		<member name="alpha_hash_scale" type="float" setter="set_alpha_hash_scale" getter="get_alpha_hash_scale">
 			The hashing scale for Alpha Hash. Recommended values between [code]0[/code] and [code]2[/code].

@@ -626,6 +626,13 @@ void ShadowClipmap::update(const FrameParams &p_params, RSE::ViewportShadowClipm
 	stat_passes = r_passes.size();
 }
 
+void ShadowClipmap::add_caster(const Pass &p_pass, const AABB &p_aabb) {
+	Level &lv = levels[p_pass.level];
+	// World up and not towards the light: a wide flat floor reaches a long way along a low sun, but no height.
+	lv.caster_top = MAX(lv.caster_top, double(p_aabb.position.y) + double(p_aabb.size.y));
+	lv.has_dynamic = lv.has_dynamic || p_pass.dynamic;
+}
+
 void ShadowClipmap::fill_gpu_data(GPUData &r_data) const {
 	memset(&r_data, 0, sizeof(GPUData));
 	if (!have_basis || level_count == 0) {
@@ -683,8 +690,11 @@ void ShadowClipmap::fill_gpu_data(GPUData &r_data) const {
 		const Vector2 focus = _focus(l);
 		g.focus[0] = focus.x;
 		g.focus[1] = focus.y;
+		// The highest point of the level's casters, relative to the camera: a soft shadow's trace goes no higher.
+		g.focus[2] = float(lv.caster_top - double(camera_position.y));
 		g.place[0] = float(_layer_of(settings, l));
-		g.place[1] = l < MIN(get_dynamic_levels(settings), level_count) ? float(_layer_of(settings, level_count - 1) + 1 + _layer_of(settings, l)) : -1.0f;
+		// A dynamic layer nothing was ever drawn into is not worth reading.
+		g.place[1] = lv.has_dynamic && l < MIN(get_dynamic_levels(settings), level_count) ? float(_layer_of(settings, level_count - 1) + 1 + _layer_of(settings, l)) : -1.0f;
 		g.place[2] = float(_level_resolution(l));
 		g.place[3] = l < settings.near_levels && _near_shares_a_layer(settings) ? float(l % 4) : 0.0f;
 		for (uint32_t i = 0; i < VALID_WORDS; i++) {

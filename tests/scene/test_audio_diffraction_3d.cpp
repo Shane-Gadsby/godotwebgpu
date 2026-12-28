@@ -142,7 +142,7 @@ TEST_CASE("[SceneTree][AudioDiffraction] A sound out of sight through a doorway 
 	}
 	const Vector3 heard = player->get_diffraction_direction();
 	MESSAGE(PhysicsServer3D::get_singleton()->get_class(), ": wall ", wall_gain, " at ", wall_cutoff, " Hz, with the doorway ", player->get_occlusion_gain(), " at ", player->get_occlusion_cutoff_frequency(), " Hz, heard from ", heard, ", up to ", rays, " rays in a frame");
-	CHECK(player->get_occlusion_gain() + 0.01f * player->get_occlusion_cutoff_frequency() / wall_cutoff > wall_gain);
+	CHECK(player->get_occlusion_gain() * player->get_occlusion_low_frequency_gain() + 0.01f * player->get_occlusion_cutoff_frequency() / wall_cutoff > wall_gain);
 	CHECK(player->get_occlusion_cutoff_frequency() > wall_cutoff);
 	// The door is to the right, the sound itself to the left. Through this wall much still arrives, so it is heard from
 	// between the two; through a solid one, from the door.
@@ -156,7 +156,16 @@ TEST_CASE("[SceneTree][AudioDiffraction] A sound out of sight through a doorway 
 	run(2.0);
 	MESSAGE("through a solid wall: ", player->get_occlusion_gain(), " at ", player->get_occlusion_cutoff_frequency(), " Hz, heard from ", player->get_diffraction_direction());
 	CHECK(player->get_diffraction_direction().x > 0.5f);
-	CHECK(player->get_occlusion_gain() > solid->get_transmission() * 2);
+	CHECK(player->get_occlusion_gain() * player->get_occlusion_low_frequency_gain() > solid->get_transmission() * 2);
+
+	// A wall the bass gets through: the player is told of the third band, in the engine and out of it again.
+	AudioServer::get_singleton()->set_diffraction_enabled(false);
+	solid->set_low_frequency_transmission(0.3f);
+	AudioServer::get_singleton()->set_occlusion_default_material(solid);
+	run(2.0);
+	CHECK(player->get_occlusion_low_frequency_gain() > 4.0f);
+	CHECK(player->get_occlusion_gain() * player->get_occlusion_low_frequency_gain() == doctest::Approx(0.3f).epsilon(0.1));
+	AudioServer::get_singleton()->set_diffraction_enabled(true);
 
 	// Walking into sight of the sound, through the doorway: it is heard straight again, and nothing is searched.
 	camera->set_position(Vector3(2.0f, 1.6f, -3));

@@ -169,6 +169,21 @@ TEST_CASE("[MetaHuman] Decimation draws a prefix of the strands, spread over the
 	CHECK(MetaHumanStrandEffect::decimation_share(1.0f, 0.0006f, 0.04f) == doctest::Approx(0.04f));
 }
 
+TEST_CASE("[MetaHuman] The hair's resolution by tier and by the largest buffer") {
+	const Size2i hd(1920, 1080);
+	const Size2i uhd(3840, 2160);
+	const uint64_t web = 128 * 1024 * 1024;
+	CHECK(MetaHumanStrandEffect::pixel_scale(hd, MetaHumanStrandEffect::QUALITY_FULL, 0) == 1);
+	CHECK(MetaHumanStrandEffect::pixel_scale(uhd, MetaHumanStrandEffect::QUALITY_FULL, 0) == 1);
+	CHECK(MetaHumanStrandEffect::pixel_scale(hd, MetaHumanStrandEffect::QUALITY_REDUCED, 0) == 2);
+	// 32 bytes a pixel: 66 MB at 1080p, 118 MB at 1440p, 265 MB at 4K.
+	CHECK(MetaHumanStrandEffect::pixel_scale(hd, MetaHumanStrandEffect::QUALITY_FULL, web) == 1);
+	CHECK(MetaHumanStrandEffect::pixel_scale(Size2i(2560, 1440), MetaHumanStrandEffect::QUALITY_FULL, web) == 1);
+	CHECK(MetaHumanStrandEffect::pixel_scale(uhd, MetaHumanStrandEffect::QUALITY_FULL, web) == 2);
+	CHECK(MetaHumanStrandEffect::pixel_scale(Size2i(7680, 4320), MetaHumanStrandEffect::QUALITY_REDUCED, web) == 3);
+	CHECK(MetaHumanStrandEffect::hair_size(Size2i(1921, 1080), 2) == Size2i(961, 540));
+}
+
 TEST_CASE("[MetaHuman] A strand's guide word") {
 	// Two guides of 12 bits and the first one's share of 8, as metahuman_strand_inc.glsl unpacks it.
 	const uint32_t word = MetaHumanStrandData::pack_guides(3, 4000, 0.2f);
@@ -176,6 +191,51 @@ TEST_CASE("[MetaHuman] A strand's guide word") {
 	CHECK(((word >> 12u) & 0xfffu) == 4000u);
 	CHECK((word >> 24u) == 51u);
 	CHECK(MetaHumanStrandData::pack_guides(-1, 5000, 2.0f) == ((0xfffu << 12u) | (255u << 24u)));
+}
+
+TEST_CASE("[MetaHuman] A skinned cluster's offsets move a point as linear blend skinning does") {
+	Ref<MetaHumanStrandData> data;
+	data.instantiate();
+	// One cluster: a quarter on bone 1, three quarters on bone 3.
+	data->set_skin_bones({ 1, 3, 0, 0 });
+	data->set_skin_weights({ 0.25f, 0.75f, 0.0f, 0.0f });
+	data->set_skin_roots({ Vector3(0.031f, 1.6123f, 0.0917f) });
+	CHECK(data->is_skinned());
+
+	LocalVector<Transform3D> bones;
+	bones.resize(4);
+	bones[1] = Transform3D(Basis(Vector3(1, 0, 0), 0.3f), Vector3(0.001f, -0.4f, 0.5f));
+	bones[3] = Transform3D(Basis(Vector3(0, 1, 0), -0.2f), Vector3(0.3f, 0.002f, 0.01f));
+	const PackedVector3Array offsets = data->get_skin_offsets(bones);
+	REQUIRE(offsets.size() == 4);
+
+	// As metahuman_strand_inc.glsl applies them.
+	const Vector3 root = data->get_skin_root(0);
+	const Vector3 point(0.036f, 1.615f, 0.1f);
+	const Vector3 d = point - root;
+	const Vector3 moved = point + offsets[0] + offsets[1] * d.x + offsets[2] * d.y + offsets[3] * d.z;
+	const Vector3 expected = bones[1].xform(point) * 0.25f + bones[3].xform(point) * 0.75f;
+	CHECK(moved.distance_to(expected) < 1e-5f);
+	// The stored vectors stay small where the point moves little, so half floats hold them.
+	bones[1] = Transform3D();
+	bones[3] = Transform3D();
+	for (const Vector3 &v : data->get_skin_offsets(bones)) {
+		CHECK(v.length() < 1e-6f);
+	}
+}
+
+TEST_CASE("[SceneTree][MetaHuman] A face groom's strands end where its ribbons do") {
+	MetaHumanStrandHair *hair = memnew(MetaHumanStrandHair);
+	CHECK(hair->get_range_coverage(100.0f) == 1.0f);
+	hair->set_visible_distance(5.0f);
+	CHECK(hair->get_range_coverage(4.9f) == 1.0f);
+	CHECK(hair->get_range_coverage(5.1f) == 0.0f);
+	hair->set_visible_distance(0.75f);
+	hair->set_visible_margin(0.15f);
+	CHECK(hair->get_range_coverage(0.55f) == 1.0f);
+	CHECK(hair->get_range_coverage(0.75f) == doctest::Approx(0.5f));
+	CHECK(hair->get_range_coverage(0.95f) == 0.0f);
+	memdelete(hair);
 }
 
 TEST_CASE("[SceneTree][MetaHuman] The strand pass stands the ribbons down and puts them back") {

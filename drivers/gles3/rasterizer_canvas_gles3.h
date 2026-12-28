@@ -538,8 +538,16 @@ public:
 	} state;
 
 	// A color as the current render target takes it: HDR 2D blends in linear light.
+	// The decode is out of line on purpose. Written inline, Clang for WebAssembly ran its three `powf` calls for every
+	// color and picked the result afterwards, so every rect of an ordinary (not HDR 2D) canvas paid for them (task 1161).
+	static _NO_INLINE_ Color _decode_canvas_color(const Color &p_color) {
+		return p_color.srgb_to_linear();
+	}
 	_FORCE_INLINE_ Color _canvas_color(const Color &p_color) const {
-		return state.linear_colors ? p_color.srgb_to_linear() : p_color;
+		if (unlikely(state.linear_colors)) {
+			return _decode_canvas_color(p_color);
+		}
+		return p_color;
 	}
 
 	LocalVector<Item *> items; // The items gathered for `_render_items()`; grows up to `MAX_RENDER_ITEMS`.

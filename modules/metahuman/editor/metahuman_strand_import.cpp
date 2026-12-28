@@ -33,6 +33,7 @@
 #include "../metahuman_strand_data.h"
 #include "../metahuman_strand_hair.h"
 #include "metahuman_groom.h"
+#include "metahuman_hair.h"
 
 #include "core/math/geometry_3d.h"
 #include "core/templates/hash_map.h"
@@ -50,6 +51,10 @@ constexpr float DEFAULT_WIDTH = 0.0001f;
 // How far the reduced strand may stray from the groom's curve, and its longest segment, meters.
 constexpr float REDUCE_TOLERANCE = 0.00025f;
 constexpr float REDUCE_MAX_SEGMENT = 0.02f;
+// The same for face grooms, whose curls are smaller: fuzz is 1.3 mm long.
+constexpr float FACE_REDUCE_TOLERANCE = 0.00008f;
+// Steps of skin weight in which face strands are told apart.
+constexpr int SKIN_WEIGHT_STEPS = 64;
 
 // Finds the point of the head nearest a strand root.
 class HeadBinding {
@@ -130,7 +135,65 @@ public:
 	}
 };
 
-Ref<MetaHumanStrandData> _build(const MetaHumanGroom &p_groom, const Ref<TriangleMesh> &p_head, float p_head_scale) {
+// Gives each strand the four strongest weights of the head vertex nearest its root, as its ribbon has them,
+// in clusters of strands with the same ones (MetaHumanStrandData::get_skin_offsets()).
+void _bind_skin(const MetaHumanSkinSurface &p_surface, const LocalVector<Vector3> &p_roots, const Ref<MetaHumanStrandData> &p_data) {
+	HashMap<String, int> clusters;
+	HashMap<int, int> by_vertex;
+	PackedInt32Array bones;
+	PackedFloat32Array weights;
+	PackedVector3Array roots;
+	PackedInt32Array bindings;
+	for (const Vector3 &root : p_roots) {
+		const int vertex = p_surface.nearest(root);
+		const int *known = by_vertex.getptr(vertex);
+		if (known) {
+			bindings.push_back(*known);
+			continue;
+		}
+		int bones8[8];
+		float weights8[8];
+		p_surface.get_weights(vertex, bones8, weights8);
+		int order[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+		for (int i = 1; i < 8; i++) {
+			for (int j = i; j > 0 && weights8[order[j]] > weights8[order[j - 1]]; j--) {
+				SWAP(order[j], order[j - 1]);
+			}
+		}
+		float total = 0.0f;
+		for (int k = 0; k < 4; k++) {
+			total += weights8[order[k]];
+		}
+		int cluster_bones[4];
+		float cluster_weights[4];
+		String key;
+		for (int k = 0; k < 4; k++) {
+			const int step = total > 0.0f ? int(Math::round(weights8[order[k]] / total * SKIN_WEIGHT_STEPS)) : (k == 0 ? SKIN_WEIGHT_STEPS : 0);
+			cluster_bones[k] = step > 0 ? bones8[order[k]] : 0;
+			cluster_weights[k] = float(step) / SKIN_WEIGHT_STEPS;
+			key += itos(cluster_bones[k]) + ":" + itos(step) + " ";
+		}
+		const int *found = clusters.getptr(key);
+		const int cluster = found ? *found : roots.size();
+		if (!found) {
+			clusters[key] = cluster;
+			// The first strand's root stands for the cluster; any point would do.
+			roots.push_back(root);
+			for (int k = 0; k < 4; k++) {
+				bones.push_back(cluster_bones[k]);
+				weights.push_back(cluster_weights[k]);
+			}
+		}
+		by_vertex[vertex] = cluster;
+		bindings.push_back(cluster);
+	}
+	p_data->set_skin_bones(bones);
+	p_data->set_skin_weights(weights);
+	p_data->set_skin_roots(roots);
+	p_data->set_guide_bindings(bindings);
+}
+
+Ref<MetaHumanStrandData> _build(const MetaHumanGroom &p_groom, const Ref<TriangleMesh> &p_head, float p_head_scale, const MetaHumanStrandImport::FaceGroom *p_face) {
 	LocalVector<uint32_t> curves;
 	LocalVector<Vector3> roots;
 	for (uint32_t c = 0; c < p_groom.get_curve_count(); c++) {
@@ -152,7 +215,9 @@ Ref<MetaHumanStrandData> _build(const MetaHumanGroom &p_groom, const Ref<Triangl
 	PackedInt32Array bindings;
 	bindings.resize(curves.size() * 2);
 	// The simulation guides each strand follows, as the ribbons have them.
-	const bool guided = p_groom.sim_curve_a.size() == p_groom.get_curve_count() && p_groom.sim_weight_a.size() == p_groom.get_curve_count();
+	const bool guided = !p_face && p_groom.sim_curve_a.size() == p_groom.get_curve_count() && p_groom.sim_weight_a.size() == p_groom.get_curve_count();
+	// The roots in the strands' order.
+	LocalVector<Vector3> ordered_roots;
 	PackedInt32Array guides;
 	int32_t *bound = bindings.ptrw();
 	LocalVector<int> kept;
@@ -174,7 +239,8 @@ Ref<MetaHumanStrandData> _build(const MetaHumanGroom &p_groom, const Ref<Triangl
 		hash *= 0x846ca68bu;
 		hash ^= hash >> 16;
 		const float seed = float(hash & 1023u) / 1023.0f;
-		MetaHumanStrandData::reduce_strand(&p_groom.points[first], size, REDUCE_TOLERANCE, REDUCE_MAX_SEGMENT, kept);
+		ordered_roots.push_back(p_groom.points[first]);
+		MetaHumanStrandData::reduce_strand(&p_groom.points[first], size, p_face ? FACE_REDUCE_TOLERANCE : REDUCE_TOLERANCE, REDUCE_MAX_SEGMENT, kept);
 		for (uint32_t k = 0; k < kept.size(); k++) {
 			const int i = kept[k];
 			const Vector3 p = p_groom.points[first + i];
@@ -208,7 +274,13 @@ Ref<MetaHumanStrandData> _build(const MetaHumanGroom &p_groom, const Ref<Triangl
 	data->set_attributes(attributes);
 	data->set_root_bindings(bindings);
 	data->set_guide_bindings(guides);
-	data->set_density(MetaHumanHairDensity::build(points, attributes, p_head, p_head_scale, DENSITY_VOXEL));
+	if (p_face) {
+		_bind_skin(*p_face->surface, ordered_roots, data);
+		data->set_head_center(p_face->head_center);
+	}
+	// A face groom lies within a voxel of the skin, which a solid head in the grid would blacken: the head's
+	// shadow there is the shadow maps' alone.
+	data->set_density(MetaHumanHairDensity::build(points, attributes, p_face ? Ref<TriangleMesh>() : p_head, p_head_scale, DENSITY_VOXEL));
 	return data;
 }
 
@@ -258,7 +330,8 @@ void _copy_material(const Ref<ShaderMaterial> &p_material, const Ref<MetaHumanSt
 
 } // namespace
 
-void MetaHumanStrandImport::add(Skeleton3D *p_skeleton, const String &p_groom_path, const Ref<TriangleMesh> &p_head, float p_head_scale, const NodePath &p_simulator) {
+void MetaHumanStrandImport::add(Skeleton3D *p_skeleton, const String &p_groom_path, const Ref<TriangleMesh> &p_head, float p_head_scale, const NodePath &p_simulator, const FaceGroom *p_face) {
+	ERR_FAIL_COND(p_face && (!p_face->surface || p_face->surface->is_empty()));
 	ERR_FAIL_NULL(p_skeleton);
 	ERR_FAIL_COND_MSG(p_head.is_null(), "MetaHuman: no head LOD 0 to bind the strand hair to.");
 	const String basename = p_groom_path.get_file().get_basename();
@@ -282,13 +355,21 @@ void MetaHumanStrandImport::add(Skeleton3D *p_skeleton, const String &p_groom_pa
 		}
 	}
 
+	// A face groom the import options leave out has no ribbons to replace.
+	if (p_face && meshes.is_empty()) {
+		return;
+	}
 	MetaHumanGroom groom;
 	if (MetaHumanGroom::load(p_groom_path, groom) != OK) {
 		return;
 	}
-	const Ref<MetaHumanStrandData> data = _build(groom, p_head, p_head_scale);
+	const Ref<MetaHumanStrandData> data = _build(groom, p_head, p_head_scale, p_face);
 	ERR_FAIL_COND_MSG(data.is_null(), vformat("MetaHuman: groom '%s' has no strands for the strand pass.", p_groom_path));
 	data->set_name(basename);
+	if (p_face) {
+		// What the blended ribbons' shader defaults to; a dense beard's material says otherwise below.
+		data->set_root_darkening(1.0);
+	}
 	if (material.is_valid()) {
 		_copy_material(material, data);
 	}
@@ -298,6 +379,11 @@ void MetaHumanStrandImport::add(Skeleton3D *p_skeleton, const String &p_groom_pa
 	hair->set_strand_data(data);
 	hair->set_fallback_meshes(meshes);
 	hair->set_simulator_path(p_simulator);
+	if (p_face) {
+		hair->set_face_hair(true);
+		hair->set_visible_distance(p_face->visible_distance);
+		hair->set_visible_margin(p_face->visible_margin);
+	}
 	p_skeleton->add_child(hair, true);
 	hair->set_owner(p_skeleton->get_owner());
 	print_verbose(vformat("MetaHuman: groom '%s': %d strands, %d points for the strand pass.", p_groom_path, data->get_strand_count(), data->get_point_count()));

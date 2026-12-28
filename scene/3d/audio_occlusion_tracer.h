@@ -79,9 +79,10 @@ class AudioOcclusionTracer : public Object {
 public:
 	struct Material {
 		float transmission = 1.0f;
+		float low_transmission = 1.0f;
 		float inverse_square = 0.0f; // 1 / cutoff^2.
-		// What a reflection keeps out: the low and the high band (AudioReverb).
-		float absorption[2] = { AcousticMaterial::DEFAULT_ABSORPTION, AcousticMaterial::DEFAULT_HIGH_FREQUENCY_ABSORPTION };
+		// What a reflection keeps out: the low, middle and high band (AudioReverb).
+		float absorption[3] = { AcousticMaterial::DEFAULT_ABSORPTION, AcousticMaterial::DEFAULT_ABSORPTION, AcousticMaterial::DEFAULT_HIGH_FREQUENCY_ABSORPTION };
 		bool set = false;
 	};
 
@@ -131,8 +132,8 @@ private:
 	uint32_t table_version = 0;
 	double time = 0.0;
 	uint32_t next_phase = 0;
-	bool connected = false;
 
+	static Material _make_material(const Ref<AcousticMaterial> &p_material);
 	void _update_material_table();
 	void _trace_job(uint32_t p_index);
 	static void _trace_job_native(void *p_self, uint32_t p_index);
@@ -150,9 +151,9 @@ public:
 	// A collider's material, from an AcousticSurface3D child; a null material takes the override away.
 	void set_surface_material(ObjectID p_collider_id, const Ref<AcousticMaterial> &p_material);
 
-	// One ray (the one place a ray is walked, also for tests): the gain and 1/cutoff^2 the colliders from
+	// One ray (the one place a ray is walked, also for tests): the gains (middle and bass) and 1/cutoff^2 the colliders from
 	// p_params.from to p_params.to cost, up to p_max_hits of them. p_params.from moves along the ray as it goes.
-	void trace_ray(PhysicsDirectSpaceState3D *p_space, PS3DT::RayParameters &p_params, int p_max_hits, float &r_gain, float &r_inverse_square, int &r_hits) const;
+	void trace_ray(PhysicsDirectSpaceState3D *p_space, PS3DT::RayParameters &p_params, int p_max_hits, float &r_gain, float &r_low_gain, float &r_inverse_square, int &r_hits) const;
 	// The material table as the tracer took it, for tests.
 	void refresh_material_table() { _update_material_table(); }
 	// For the reverb tracer, which uses the same materials: retakes the table when it has changed, and looks up the
