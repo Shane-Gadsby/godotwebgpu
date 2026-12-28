@@ -19,8 +19,9 @@
 //     multiple scattering as a forward part, from the number of hairs the light has crossed, and a local
 //     backscattering part.
 // The hair count towards a light comes from a march through the groom's density grid, which also holds the
-// head. The scene's lights are the renderer's: the directional lights, and the omni and spot lights of the
-// pixel's cluster, as volumetric_fog_process.glsl walks them. Their shadow maps tell about everything outside
+// head. The scene's lights are the renderer's: the directional lights, and the omni, spot and area lights of
+// the pixel's cluster, as volumetric_fog_process.glsl walks them; ambient light is the environment's, or that
+// of the reflection probes around. Their shadow maps tell about everything outside
 // the grid's box: the lookup starts where the way to the light leaves it, so the groom does not shadow itself
 // twice (the ribbons it replaces are in the shadow maps). Fog is scene_forward_clustered.glsl's.
 
@@ -29,6 +30,8 @@
 #include "../../../servers/rendering/renderer_rd/shaders/cluster_data_inc.glsl"
 #include "../../../servers/rendering/renderer_rd/shaders/light_data_inc.glsl"
 #define GUIDE_BINDING 17
+#define GEOMETRY_BINDING 0
+#define INSTANCES_BINDING 2
 #include "../../../servers/rendering/renderer_rd/shaders/oct_inc.glsl"
 #include "metahuman_strand_inc.glsl"
 
@@ -47,18 +50,6 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #define FLAG_DEPTH_FOG 2u
 #define FLAG_VOLUMETRIC_FOG 4u
 
-layout(set = 0, binding = 0, std430) restrict readonly buffer Points {
-	vec4 data[];
-}
-points;
-layout(set = 0, binding = 1, std430) restrict readonly buffer Attributes {
-	uint data[];
-}
-attributes;
-layout(set = 0, binding = 2, std430) restrict readonly buffer Instances {
-	Instance data[];
-}
-instances;
 layout(set = 0, binding = 3, std430) restrict readonly buffer Front {
 	uint data[];
 }
@@ -103,6 +94,7 @@ layout(set = 0, binding = 9, std140) uniform Frame {
 	vec4 fog_shape; // Depth fog curve, sun scatter, volumetric fog's inverse length and detail spread.
 	mat4 sky_from_view;
 	vec4 sky; // Radiance energy, octahedral border.
+	vec4 probes; // Reflection atlas: octahedral border (offset, scale), roughest mipmap.
 }
 params;
 layout(set = 0, binding = 10, rgba16f) uniform restrict writeonly image2D color_image;
@@ -114,6 +106,25 @@ layout(set = 0, binding = 14) uniform texture2D directional_shadow_depth_atlas;
 layout(set = 0, binding = 15) uniform sampler depth_sampler;
 layout(set = 0, binding = 16) uniform sampler3D volumetric_fog;
 layout(set = 0, binding = 18) uniform sampler2D sky_radiance; // The roughest level.
+// The variants with area lights and reflection probes bind more; a frame without them runs without.
+#ifdef MODE_AREA_LIGHTS
+layout(set = 0, binding = 19, std430) restrict readonly buffer AreaLights {
+	LightData data[];
+}
+area_lights;
+layout(set = 0, binding = 20) uniform texture2D area_light_atlas;
+layout(set = 0, binding = 21) uniform sampler area_light_sampler;
+#include "../../../servers/rendering/renderer_rd/shaders/area_lights_inc.glsl"
+#endif
+#ifdef MODE_PROBES
+layout(set = 0, binding = 22, std430) restrict readonly buffer Reflections {
+	ReflectionData data[];
+}
+reflections;
+// The frame's, as the atlas grows with the probes in use.
+layout(set = 0, binding = 23) uniform texture2DArray reflection_atlas;
+layout(set = 0, binding = 24) uniform sampler probe_sampler;
+#endif
 
 // Hairs crossed from obj_pos towards obj_dir, at most max_distance away.
 float hair_count(Instance inst, vec3 obj_pos, vec3 obj_dir, float max_distance, float jitter) {
@@ -145,8 +156,8 @@ float fresnel(float cosine) {
 }
 
 // What one light from direction l adds, towards v, for a strand along u (root to tip) with n hairs between
-// it and the light.
-vec3 hair_light(vec3 u, vec3 l, vec3 v, vec3 color, float roughness, float scatter, float n) {
+// it and the light. light_variance is how much a light with a size spreads the longitudinal lobes.
+vec3 hair_light(vec3 u, vec3 l, vec3 v, vec3 color, float roughness, float scatter, float n, float light_variance) {
 	float sin_i = clamp(dot(u, l), -1.0, 1.0);
 	float sin_r = clamp(dot(u, v), -1.0, 1.0);
 	float theta_i = asin(sin_i);
@@ -174,6 +185,8 @@ vec3 hair_light(vec3 u, vec3 l, vec3 v, vec3 color, float roughness, float scatt
 	// Longitudinal shifts and widths (Marschner, table 1).
 	float shift = radians(-7.5);
 	float width = radians(mix(5.0, 10.0, clamp(roughness, 0.0, 1.0)));
+	// Gaussians convolve by adding their variances (d'Eon et al. 2011, on M_p).
+	width = sqrt(width * width + light_variance);
 	// Marschner's equations 1 and 8: the lobes over cos^2 theta_d, under the light's cos theta_i.
 	float projected = cos(theta_i) / (cos_d * cos_d);
 
@@ -304,7 +317,7 @@ float spot_shadow(LightData light, vec3 view_pos) {
 }
 
 // Ambient light from view_dir, as the scene's surfaces take it from their normal.
-vec3 ambient_light(vec3 view_dir) {
+vec3 environment_ambient_light(vec3 view_dir) {
 	if (params.ambient.a <= 0.0) {
 		return params.ambient.rgb;
 	}
@@ -324,10 +337,10 @@ struct Strand {
 	float jitter;
 };
 
-vec3 light_strand(Instance inst, mat3 object_from_view, Strand strand, vec3 l, float max_distance, vec3 energy) {
+vec3 light_strand(Instance inst, mat3 object_from_view, Strand strand, vec3 l, float max_distance, vec3 energy, float light_variance) {
 	vec3 obj_light = normalize(object_from_view * l);
 	float n = hair_count(inst, strand.obj_pos, obj_light, max_distance, strand.jitter);
-	return hair_light(strand.tangent, l, strand.to_camera, strand.color, inst.grid_origin.w, inst.atlas_scale.w, n) * energy * mix(1.0, strand.root_light, 1.0 - exp(-n));
+	return hair_light(strand.tangent, l, strand.to_camera, strand.color, inst.grid_origin.w, inst.atlas_scale.w, n, light_variance) * energy * mix(1.0, strand.root_light, 1.0 - exp(-n));
 }
 
 // Where the shadow maps are read for a strand sample: out of the groom's box, short of the light.
@@ -352,6 +365,56 @@ uint cluster_get_range_clip_mask(uint i, uint z_min, uint z_max) {
 	return bitfieldInsert(uint(0), uint(0xFFFFFFFF), local_min, mask_width);
 }
 
+#ifdef MODE_PROBES
+// The environment's ambient light replaced by that of the reflection probes around view_pos, as
+// reflection_process() and the end of its loop in scene_forward_clustered.glsl do for surfaces.
+vec3 ambient_light(vec3 view_pos, vec3 view_dir, uint cluster_offset, uint cluster_z) {
+	vec3 environment = environment_ambient_light(view_dir);
+	uint offset = cluster_offset + params.cluster_type_size * 4u;
+	uint item_min;
+	uint item_max;
+	uint item_from;
+	uint item_to;
+	cluster_get_item_range(offset + params.max_cluster_element_count_div_32 + cluster_z, item_min, item_max, item_from, item_to);
+	vec4 sum = vec4(0.0);
+	for (uint i = item_from; i < item_to && sum.a < 1.0; i++) {
+		uint mask = cluster_buffer.data[offset + i] & cluster_get_range_clip_mask(i, item_min, item_max);
+		while (mask != 0u && sum.a < 1.0) {
+			uint bit = uint(findMSB(mask));
+			mask &= ~(1u << bit);
+			uint index = 32u * i + bit;
+			uint mode = reflections.data[index].ambient_mode;
+			if (mode == REFLECTION_AMBIENT_DISABLED) {
+				continue;
+			}
+			vec3 box_extents = reflections.data[index].box_extents;
+			vec3 local_pos = (reflections.data[index].local_matrix * vec4(view_pos, 1.0)).xyz;
+			if (any(greaterThan(abs(local_pos), box_extents))) {
+				continue;
+			}
+			float blend = 1.0;
+			if (reflections.data[index].blend_distance != 0.0) {
+				vec3 axis_blend_distance = min(vec3(reflections.data[index].blend_distance), box_extents);
+				vec3 blend_axes = clamp(1.0 - (abs(local_pos) - box_extents + axis_blend_distance) / axis_blend_distance, vec3(0.0), vec3(1.0));
+				blend = pow(blend_axes.x * blend_axes.y * blend_axes.z, 2.0);
+			}
+			float amount = max(0.0, blend - sum.a) * reflections.data[index].intensity;
+			vec3 color = reflections.data[index].ambient;
+			if (mode == REFLECTION_AMBIENT_ENVIRONMENT) {
+				vec3 local_dir = (reflections.data[index].local_matrix * vec4(view_dir, 0.0)).xyz;
+				vec2 uv = vec3_to_oct_with_border(local_dir, params.probes.xy);
+				color = textureLod(sampler2DArray(reflection_atlas, probe_sampler), vec3(uv, reflections.data[index].index), params.probes.z).rgb * reflections.data[index].exposure_normalization;
+			}
+			sum += vec4(color * amount, amount);
+		}
+	}
+	if (sum.a < 1.0) {
+		sum.rgb += environment * (1.0 - sum.a);
+	}
+	return sum.a > 0.0 ? sum.rgb : environment;
+}
+#endif
+
 vec3 light_local(Instance inst, mat3 object_from_view, Strand strand, LightData light, bool is_spot) {
 	vec3 relative = light.position - strand.view_pos;
 	float distance = max(length(relative), 1e-4);
@@ -371,8 +434,97 @@ vec3 light_local(Instance inst, mat3 object_from_view, Strand strand, LightData 
 		vec3 from = shadow_start(inst, object_from_view, strand, l, distance);
 		energy *= is_spot ? spot_shadow(light, from) : omni_shadow(light, from);
 	}
-	return light_strand(inst, object_from_view, strand, l, distance, energy);
+	return light_strand(inst, object_from_view, strand, l, distance, energy, 0.0);
 }
+
+#ifdef MODE_AREA_LIGHTS
+// An area light's shadow: one paraboloid, as scene_forward_lights_inc.glsl lays it out.
+float area_shadow(LightData light, vec3 view_pos) {
+	vec3 local = (light.shadow_matrix * vec4(view_pos, 1.0)).xyz;
+	float len = max(length(local), 1e-6);
+	vec3 sample_dir = local / len;
+	vec2 uv = light.atlas_rect.xy + (sample_dir.xy / (1.0 + abs(sample_dir.z)) * 0.5 + 0.5) * light.atlas_rect.zw;
+	float inv_center_range = light.cone_attenuation;
+	float reference = 1.0 - (len - light.shadow_bias) * inv_center_range;
+	return mix(1.0 - light.shadow_opacity, 1.0, shadow_lit(shadow_depth_atlas, uv, reference, 1.0 / inv_center_range));
+}
+
+// An area light as one direction and a size: the rectangle's vector irradiance (Lambert's formula, as
+// Heitz et al., "Real-Time Polygonal-Light Shading with Linearly Transformed Cosines", SIGGRAPH 2016, sum it
+// with Hill's approximation) gives the direction, and its length stands for both the light that arrives
+// (that of a surface facing it, so strands and surfaces agree) and the light's solid angle, which widens the
+// hair's longitudinal lobes: a disc of angular radius a has a form factor of sin^2 a, and spreads a lobe by a
+// variance of a^2 / 4.
+vec3 light_area(Instance inst, mat3 object_from_view, Strand strand, LightData light) {
+	vec3 relative = strand.view_pos - light.position;
+	vec3 width = vec3(light.area_width);
+	vec3 height = vec3(light.area_height);
+	float width_squared = dot(width, width);
+	float height_squared = dot(height, height);
+	// Behind the light, or no area.
+	if (dot(light.direction, relative) <= 0.0 || width_squared < 1e-7 || height_squared < 1e-7) {
+		return vec3(0.0);
+	}
+	// The distance to the nearest point of the rectangle, for the light's range.
+	vec2 half_size = vec2(sqrt(width_squared), sqrt(height_squared)) * 0.5;
+	vec2 across = vec2(dot(relative, width), dot(relative, height)) / (2.0 * half_size);
+	vec2 beside = across - clamp(across, -half_size, half_size);
+	float depth = dot(relative, light.direction);
+	float distance = max(sqrt(dot(beside, beside) + depth * depth), 1e-4);
+	if (distance * light.inv_radius >= 1.0) {
+		return vec3(0.0);
+	}
+	vec3 corners[4];
+	corners[0] = -relative - 0.5 * width - 0.5 * height;
+	corners[1] = -relative + 0.5 * width - 0.5 * height;
+	corners[2] = -relative + 0.5 * width + 0.5 * height;
+	corners[3] = -relative - 0.5 * width + 0.5 * height;
+	vec3 n0 = normalize(corners[0]);
+	vec3 n1 = normalize(corners[1]);
+	vec3 n2 = normalize(corners[2]);
+	vec3 n3 = normalize(corners[3]);
+	vec3 form = (integrate_edge_hill(n0, n1) + integrate_edge_hill(n1, n2) + integrate_edge_hill(n2, n3) + integrate_edge_hill(n3, n0)) / (2.0 * PI);
+	float amount = length(form);
+	if (amount < 1e-6) {
+		return vec3(0.0);
+	}
+	vec3 l = form / (dot(form, relative) > 0.0 ? -amount : amount);
+	// The engine's area lights: the solid angle already falls with the square of the distance. PI makes it the
+	// energy of a point light that would light a surface facing it the same (a point light's color holds PI, and
+	// the engine divides it out again in the diffuse term, which an area light's does not go through).
+	vec3 energy = PI * light.color * omni_attenuation(distance, light.inv_radius, light.attenuation) * distance * distance * min(amount, 1.0);
+	if (light.projector_rect != vec4(0.0)) {
+		energy *= fetch_ltc_filtered_texture_with_form_factor(light.projector_rect, corners, light.cone_angle, area_light_atlas, area_light_sampler);
+	}
+	if (max(energy.r, max(energy.g, energy.b)) <= 1e-4) {
+		return vec3(0.0);
+	}
+	float to_center = length(relative);
+	if (light.shadow_opacity > 0.001) {
+		energy *= area_shadow(light, shadow_start(inst, object_from_view, strand, l, to_center));
+	}
+	return light_strand(inst, object_from_view, strand, l, to_center, energy, 0.25 * min(amount, 1.0));
+}
+
+vec3 area_light_cluster(Instance inst, mat3 object_from_view, Strand strand, uint cluster_offset, uint cluster_z) {
+	uint offset = cluster_offset + params.cluster_type_size * 2u;
+	uint item_min;
+	uint item_max;
+	uint item_from;
+	uint item_to;
+	cluster_get_item_range(offset + params.max_cluster_element_count_div_32 + cluster_z, item_min, item_max, item_from, item_to);
+	vec3 sum = vec3(0.0);
+	for (uint i = item_from; i < item_to; i++) {
+		uint mask = cluster_buffer.data[offset + i] & cluster_get_range_clip_mask(i, item_min, item_max);
+		while (mask != 0u) {
+			uint bit = uint(findMSB(mask));
+			mask &= ~(1u << bit);
+			sum += light_area(inst, object_from_view, strand, area_lights.data[32u * i + bit]);
+		}
+	}
+	return sum;
+}
+#endif
 
 vec3 light_cluster(Instance inst, mat3 object_from_view, Strand strand, uint cluster_offset, uint cluster_z, bool is_spot) {
 	uint offset = cluster_offset + (is_spot ? params.cluster_type_size : 0u);
@@ -457,6 +609,7 @@ void main() {
 	vec2 motion = vec2(0.0);
 	float nearness = uintBitsToFloat(front.data[pixel]);
 	bool surface_found = false;
+	float fade = 1.0;
 	vec3 surface_pos = vec3(0.0);
 	uvec2 cluster_pos = uvec2(pix) >> params.cluster_shift;
 	uint cluster_offset = (params.cluster_width * cluster_pos.y + cluster_pos.x) * (params.max_cluster_element_count_div_32 + 32u);
@@ -481,18 +634,18 @@ void main() {
 		}
 		Instance inst = instances.data[low];
 		uint j = inst.ids.x + (id - inst.ids.y);
-		vec3 a = points.data[j].xyz;
-		vec3 b = points.data[j + 1u].xyz;
+		vec3 a = strand_point(j).xyz;
+		vec3 b = strand_point(j + 1u).xyz;
 		// Where the simulation has moved the segment, and where it had it last frame.
 		vec3 moved_a = vec3(0.0);
 		vec3 moved_b = vec3(0.0);
 		vec3 before_a = vec3(0.0);
 		vec3 before_b = vec3(0.0);
 		if (inst.guides.z > 1u) {
-			float t_a = float(attributes.data[j] & 0xfffu) / 4095.0;
-			float t_b = float(attributes.data[j + 1u] & 0xfffu) / 4095.0;
-			uint word_a = attributes.data[j + inst.guides.w];
-			uint word_b = attributes.data[j + 1u + inst.guides.w];
+			float t_a = float(strand_attribute(inst, j) & 0xfffu) / 4095.0;
+			float t_b = float(strand_attribute(inst, j + 1u) & 0xfffu) / 4095.0;
+			uint word_a = strand_attribute(inst, j + inst.guides.w);
+			uint word_b = strand_attribute(inst, j + 1u + inst.guides.w);
 			moved_a = guide_offset(inst.guides, word_a, t_a, inst.guides.x);
 			moved_b = guide_offset(inst.guides, word_b, t_b, inst.guides.x);
 			before_a = guide_offset(inst.guides, word_a, t_a, inst.guides.y);
@@ -513,6 +666,9 @@ void main() {
 		if (!surface_found) {
 			surface_found = true;
 			surface_pos = view_pos;
+			// All of the pixel's hair fades with the head the frontmost of it belongs to: fading each sample on its
+			// own would leave dense hair solid until the end.
+			fade = uintBitsToFloat(inst.store.y);
 			vec4 now = inst.motion_from_object * vec4(obj_pos, 1.0);
 			vec4 before = inst.previous_motion_from_object * vec4(obj_pos + mix(before_a - moved_a, before_b - moved_b, s), 1.0);
 			motion = (before.xy / before.w - now.xy / now.w) * vec2(0.5, -0.5);
@@ -520,8 +676,8 @@ void main() {
 				nearness = 1.0 / (inst.clip_from_object * vec4(obj_pos, 1.0)).w;
 			}
 		}
-		uint a0 = attributes.data[j];
-		float t = mix(float(a0 & 0xfffu), float(attributes.data[j + 1u] & 0xfffu), s) / 4095.0;
+		uint a0 = strand_attribute(inst, j);
+		float t = mix(float(a0 & 0xfffu), float(strand_attribute(inst, j + 1u) & 0xfffu), s) / 4095.0;
 		float seed = float((a0 >> 12u) & 1023u) / 1023.0;
 
 		vec3 color = mix(inst.root_color.rgb, inst.tip_color.rgb, t) + mix(inst.variation_a.rgb, inst.variation_b.rgb, seed) - inst.hair_color.rgb;
@@ -540,7 +696,14 @@ void main() {
 		vec3 outward = obj_pos - inst.head_center.xyz;
 		outward = dot(outward, outward) > 1e-10 ? normalize(outward) : vec3(0.0, 1.0, 0.0);
 		float occlusion = exp(-0.25 * hair_count(inst, obj_pos, outward, 1.0, jitter));
-		vec3 lit = sqrt(color) * scatter * ambient_light(normalize(mat3(inst.view_from_object) * outward)) * occlusion * root_light;
+		vec3 view_outward = normalize(mat3(inst.view_from_object) * outward);
+		uint cluster_z = uint(clamp(-view_pos.z * params.inv_z_far * 32.0, 0.0, 31.0));
+#ifdef MODE_PROBES
+		vec3 ambient = ambient_light(view_pos, view_outward, cluster_offset, cluster_z);
+#else
+		vec3 ambient = environment_ambient_light(view_outward);
+#endif
+		vec3 lit = sqrt(color) * scatter * ambient * occlusion * root_light;
 
 		for (uint l = 0u; l < params.directional_light_count; l++) {
 			vec3 to_light = directional_lights.data[l].direction;
@@ -548,11 +711,13 @@ void main() {
 			if (directional_lights.data[l].shadow_opacity > 0.001) {
 				energy *= directional_shadow(l, shadow_start(inst, object_from_view, strand, to_light, 1000.0));
 			}
-			lit += light_strand(inst, object_from_view, strand, to_light, 1.0, energy);
+			lit += light_strand(inst, object_from_view, strand, to_light, 1.0, energy, 0.0);
 		}
-		uint cluster_z = uint(clamp(-view_pos.z * params.inv_z_far * 32.0, 0.0, 31.0));
 		lit += light_cluster(inst, object_from_view, strand, cluster_offset, cluster_z, false);
 		lit += light_cluster(inst, object_from_view, strand, cluster_offset, cluster_z, true);
+#ifdef MODE_AREA_LIGHTS
+		lit += area_light_cluster(inst, object_from_view, strand, cluster_offset, cluster_z);
+#endif
 
 		sum += transmittance * alpha * lit;
 		transmittance *= 1.0 - alpha;
@@ -567,6 +732,6 @@ void main() {
 		vec4 fog = fog_at(surface_pos, (vec2(pix) + 0.5) / vec2(params.size));
 		sum = sum * fog.a + fog.rgb * alpha;
 	}
-	imageStore(color_image, pix, vec4(sum, alpha));
+	imageStore(color_image, pix, vec4(sum, alpha) * fade);
 	imageStore(surface_image, pix, vec4(motion, nearness * params.depth_ab.y - params.depth_ab.x, 0.0));
 }

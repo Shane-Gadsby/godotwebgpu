@@ -52,6 +52,13 @@ class MetaHumanStrandHair : public Node3D {
 	ObjectID skeleton_id;
 	Transform3D head_offset;
 	bool active = false;
+	// The switch by size: whether the head is small on screen, and how far the strands are faded in (0: ribbons).
+	bool small = false;
+	// Whether update_switch() has chosen since the pass last stopped: the first choice has nothing to keep to or fade from.
+	bool switching = false;
+	float fade = 0.0;
+	// The share of the ribbons' pixels drawn while they fade; 0 when they only cast shadows.
+	float ribbons = 1.0;
 	struct Hidden {
 		ObjectID node;
 		bool visible = true;
@@ -62,10 +69,12 @@ class MetaHumanStrandHair : public Node3D {
 	Transform3D previous_transform;
 	uint64_t previous_frame = 0;
 	PackedVector3Array previous_guides;
+	uint64_t previous_guides_frame = 0;
 
 	void _update_head();
 	void _connect_skeleton();
 	void _disconnect_skeleton();
+	void _set_ribbons(float p_share);
 
 protected:
 	void _notification(int p_what);
@@ -90,9 +99,19 @@ public:
 	// How far the simulator's guides have moved their hair, in the groom's space, r_points a guide; empty
 	// without a simulator. r_previous is what get_guide_offsets() gave the frame before.
 	PackedVector3Array get_guide_offsets(int &r_points, PackedVector3Array &r_previous);
-	// Whether the strand pass draws this groom now (the ribbons are then shadow casters only).
+	// Whether the strand pass draws this groom now. The ribbons are then shadow casters only, except while one
+	// fades into the other.
 	bool is_strand_pass_active() const { return active; }
+	// Picks strands or ribbons for a head p_screen_size of the viewport's height, and fades towards the choice.
+	// p_delta is the time since the last call, for the fade.
+	void update_switch(float p_screen_size, float p_delta);
+	// Changes to the pass (true) or the ribbons at once, without a fade.
 	void set_strand_pass_active(bool p_active);
+	float get_strand_fade() const { return fade; }
+	// The strands' coverage at the current fade.
+	float get_strand_coverage() const { return MIN(1.0f, 2.0f * fade); }
+	// The layers the ribbons are on.
+	uint32_t get_layer_mask() const;
 
 	// Whether this renderer can run the strand pass at all.
 	static bool is_supported();

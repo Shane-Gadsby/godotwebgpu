@@ -217,4 +217,71 @@ TEST_CASE("[SceneTree][MetaHuman] The strand pass stands the ribbons down and pu
 	memdelete(character);
 }
 
+TEST_CASE("[SceneTree][MetaHuman] The strand pass switches with the head's size on screen") {
+	Node3D *character = memnew(Node3D);
+	MeshInstance3D *ribbons = memnew(MeshInstance3D);
+	ribbons->set_name("ribbons");
+	character->add_child(ribbons);
+	MetaHumanStrandHair *hair = memnew(MetaHumanStrandHair);
+	TypedArray<NodePath> meshes;
+	meshes.push_back(NodePath("../ribbons"));
+	hair->set_fallback_meshes(meshes);
+	character->add_child(hair);
+	SceneTree::get_singleton()->get_root()->add_child(character);
+
+	ProjectSettings *settings = ProjectSettings::get_singleton();
+	const Variant mode_before = settings->get_setting("rendering/hair/strand_switch");
+	const Variant size_before = settings->get_setting("rendering/hair/strand_switch_screen_size");
+	settings->set_setting("rendering/hair/strand_switch_screen_size", 0.1);
+	const float near = 0.5f;
+	const float far = 0.01f;
+	// Long enough for any fade to end.
+	const float long_time = 10.0f;
+
+	// Never (0), ribbons when far (1), strands when far (2): strands near, then far.
+	const bool expected[3][2] = { { true, true }, { true, false }, { false, true } };
+	for (int mode = 0; mode < 3; mode++) {
+		settings->set_setting("rendering/hair/strand_switch", mode);
+		for (int side = 0; side < 2; side++) {
+			hair->set_strand_pass_active(false);
+			hair->update_switch(side ? far : near, 0.0f);
+			CHECK_MESSAGE(hair->is_strand_pass_active() == expected[mode][side], "Mode ", mode, ", side ", side, ", at once.");
+			CHECK(ribbons->is_visible() == true);
+			CHECK((ribbons->get_cast_shadows_setting() == GeometryInstance3D::SHADOW_CASTING_SETTING_SHADOWS_ONLY) == expected[mode][side]);
+		}
+	}
+
+	// Either side of the limit, within the band, the choice stays as it was.
+	settings->set_setting("rendering/hair/strand_switch", 1);
+	hair->set_strand_pass_active(false);
+	hair->update_switch(0.2f, 0.0f);
+	for (int i = 0; i < 20; i++) {
+		hair->update_switch(i % 2 ? 0.095f : 0.105f, long_time);
+		CHECK(hair->is_strand_pass_active());
+	}
+	hair->update_switch(0.08f, long_time);
+	CHECK_FALSE(hair->is_strand_pass_active());
+	for (int i = 0; i < 20; i++) {
+		hair->update_switch(i % 2 ? 0.095f : 0.105f, long_time);
+		CHECK_FALSE(hair->is_strand_pass_active());
+	}
+	hair->update_switch(0.12f, long_time);
+	CHECK(hair->is_strand_pass_active());
+
+	// The change takes its time: the ribbons come in under strands still solid, then the strands go.
+	hair->update_switch(far, 0.1f);
+	CHECK(hair->get_strand_coverage() == doctest::Approx(1.0f));
+	CHECK(hair->get_strand_fade() == doctest::Approx(0.8f));
+	CHECK(ribbons->get_cast_shadows_setting() == GeometryInstance3D::SHADOW_CASTING_SETTING_ON);
+	hair->update_switch(far, 0.3f);
+	CHECK(hair->get_strand_coverage() == doctest::Approx(0.4f));
+	CHECK(hair->is_strand_pass_active());
+	hair->update_switch(far, 0.3f);
+	CHECK_FALSE(hair->is_strand_pass_active());
+
+	settings->set_setting("rendering/hair/strand_switch", mode_before);
+	settings->set_setting("rendering/hair/strand_switch_screen_size", size_before);
+	memdelete(character);
+}
+
 } // namespace TestMetaHumanStrands

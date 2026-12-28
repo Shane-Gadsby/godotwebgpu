@@ -15,6 +15,8 @@
 // change (card 1121).
 
 #define GUIDE_BINDING 7
+#define GEOMETRY_BINDING 0
+#define INSTANCES_BINDING 2
 #include "metahuman_strand_inc.glsl"
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
@@ -31,18 +33,6 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define COVERAGE_WEIGHT 1.0
 #endif
 
-layout(set = 0, binding = 0, std430) restrict readonly buffer Points {
-	vec4 data[]; // Position, width.
-}
-points;
-layout(set = 0, binding = 1, std430) restrict readonly buffer Attributes {
-	uint data[];
-}
-attributes;
-layout(set = 0, binding = 2, std430) restrict readonly buffer Instances {
-	Instance data[];
-}
-instances;
 // Written by the front run alone. The other runs declare it read only, which lets the card cache it: that took a
 // sixth off the far run.
 layout(set = 0, binding = 3, std430) restrict
@@ -117,16 +107,16 @@ void main() {
 	}
 	Instance inst = instances.data[params.instance];
 	uint j = inst.ids.x + local_index;
-	uint a0 = attributes.data[j];
+	uint a0 = strand_attribute(inst, j);
 	if ((a0 & 0x80000000u) != 0u) {
 		return; // The last point of its strand.
 	}
-	uint a1 = attributes.data[j + 1u];
-	vec4 p0 = points.data[j];
-	vec4 p1 = points.data[j + 1u];
+	uint a1 = strand_attribute(inst, j + 1u);
+	vec4 p0 = strand_point(j);
+	vec4 p1 = strand_point(j + 1u);
 	if (inst.guides.z > 1u) {
-		p0.xyz += guide_offset(inst.guides, attributes.data[j + inst.guides.w], float(a0 & 0xfffu) / 4095.0, inst.guides.x);
-		p1.xyz += guide_offset(inst.guides, attributes.data[j + 1u + inst.guides.w], float(a1 & 0xfffu) / 4095.0, inst.guides.x);
+		p0.xyz += guide_offset(inst.guides, strand_attribute(inst, j + inst.guides.w), float(a0 & 0xfffu) / 4095.0, inst.guides.x);
+		p1.xyz += guide_offset(inst.guides, strand_attribute(inst, j + 1u + inst.guides.w), float(a1 & 0xfffu) / 4095.0, inst.guides.x);
 	}
 	vec4 c0 = inst.clip_from_object * vec4(p0.xyz, 1.0);
 	vec4 c1 = inst.clip_from_object * vec4(p1.xyz, 1.0);

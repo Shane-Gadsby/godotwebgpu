@@ -60,6 +60,8 @@ public:
 		PackedVector3Array guide_offsets;
 		PackedVector3Array previous_guide_offsets;
 		int guide_points = 0;
+		// The hair's coverage, under 1 while the ribbons are fading in or out.
+		float fade = 1.0;
 	};
 
 	struct Frame {
@@ -82,9 +84,14 @@ protected:
 
 public:
 	void set_frame(const Frame &p_frame);
+	bool has_instances();
 #ifdef RD_ENABLED
 	// Draws the frame's hair into p_output's textures; on the render thread.
 	bool draw(const RendererRD::StrandHairSource::Input &p_input, RendererRD::StrandHairSource::Output &r_output);
+#endif
+#ifdef TOOLS_ENABLED
+	// Creates, or frees, the pass's shaders, so that an export's shader bake finds them.
+	static void set_shaders_for_bake(bool p_create);
 #endif
 	// Makes p_effect what the renderer draws for the render target, or, when null, stops drawing there.
 	static void attach(RID p_render_target, const Ref<MetaHumanStrandEffect> &p_effect);
