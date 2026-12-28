@@ -131,6 +131,13 @@ struct CullCache {
 	}
 };
 
+// What HtmlElement.set_shader_parameter() set on one element. A node's slot is given to another element once its own is destroyed, so the
+// generation says whose these are (as HtmlElementDraw does for on_draw()).
+struct ScriptShaderParams {
+	uint32_t node_generation = 0;
+	HashMap<StringName, Variant> values;
+};
+
 // Everything build_display_list() needs besides the layout tree: the DOM (image sources, focus state, slots) and the base
 // path relative `src`/`url()` values resolve against. Both optional: without a DOM, only boxes and text are painted.
 struct DisplayListContext {
@@ -139,7 +146,7 @@ struct DisplayListContext {
 	Vector2 viewport_size;
 	const class FormControls *forms = nullptr; // forms: paints native form controls (view/form_controls.cpp)
 	TextRenderingSettings text_rendering; // which text draws from MSDF glyphs (paint/text_rendering.h)
-	const HashMap<NodeId, HashMap<StringName, Variant>> *script_shader_params = nullptr; // HtmlElement.set_shader_parameter values, over the CSS ones
+	const HashMap<NodeId, ScriptShaderParams> *script_shader_params = nullptr; // HtmlElement.set_shader_parameter values, over the CSS ones
 	ScrollbarSource *scrollbars = nullptr; // how scrollbars look; without it every scroll container gets the plain overlay thumbs
 	const HashSet<NodeId> *font_size_animating = nullptr; // elements whose font-size is being animated (StyleEngine::get_font_size_animating())
 	const class ResourceGate *gate = nullptr; // which paths and image sizes the page may use (dom/html_limits.h); null: anything

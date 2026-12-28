@@ -1250,6 +1250,21 @@ void main() {
 	vec3 light_vertex = vertex;
 #endif //LIGHT_VERTEX_USED
 
+#ifdef DECAL_VERTEX_USED
+	vec3 decal_vertex = vertex;
+#endif // DECAL_VERTEX_USED
+#ifdef MAIN_LIGHT_VISIBILITY_USED
+	float main_light_visibility = 1.0;
+#endif // MAIN_LIGHT_VISIBILITY_USED
+#ifdef MAIN_LIGHT_DIRECTION_USED
+	vec3 main_light_direction = vec3(0.0);
+#ifndef MODE_RENDER_DEPTH
+	if (scene_data_block.data.directional_light_count > 0) {
+		main_light_direction = directional_lights.data[0].direction;
+	}
+#endif // !MODE_RENDER_DEPTH
+#endif // MAIN_LIGHT_DIRECTION_USED
+
 	mat3 model_normal_matrix;
 	if (bool(instances.data[batch_instance_index].flags & INSTANCE_FLAGS_NON_UNIFORM_SCALE)) {
 		model_normal_matrix = transpose(inverse(mat3(read_model_matrix)));
@@ -1568,7 +1583,11 @@ void main() {
 			break;
 		}
 
+#ifdef DECAL_VERTEX_USED
+		vec3 uv_local = (decals.data[decal_index].xform * vec4(decal_vertex, 1.0)).xyz;
+#else
 		vec3 uv_local = (decals.data[decal_index].xform * vec4(vertex, 1.0)).xyz;
+#endif // DECAL_VERTEX_USED
 		if (any(lessThan(uv_local, vec3(0.0, -1.0, 0.0))) || any(greaterThan(uv_local, vec3(1.0)))) {
 			continue; //out of decal
 		}
@@ -2361,6 +2380,12 @@ void main() {
 			shadow = mix(half(1.0), shadows[i], half(directional_lights.data[i].shadow_opacity));
 #endif
 			blur_shadow(shadow);
+
+#ifdef MAIN_LIGHT_VISIBILITY_USED
+			if (i == 0) {
+				shadow *= half(main_light_visibility);
+			}
+#endif // MAIN_LIGHT_VISIBILITY_USED
 
 			if (scene_data.micro_shadow_opacity > 0.0) {
 				shadow *= half(micro_shadow(micro_shadow_ao, dot(vec3(normal), directional_lights.data[i].direction), scene_data.micro_shadow_opacity));

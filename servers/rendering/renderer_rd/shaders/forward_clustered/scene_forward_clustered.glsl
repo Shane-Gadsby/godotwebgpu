@@ -1939,6 +1939,21 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 light_vertex = vertex;
 #endif //LIGHT_VERTEX_USED
 
+#ifdef DECAL_VERTEX_USED
+	vec3 decal_vertex = vertex;
+#endif // DECAL_VERTEX_USED
+#ifdef MAIN_LIGHT_VISIBILITY_USED
+	float main_light_visibility = 1.0;
+#endif // MAIN_LIGHT_VISIBILITY_USED
+#ifdef MAIN_LIGHT_DIRECTION_USED
+	vec3 main_light_direction = vec3(0.0);
+#ifndef MODE_RENDER_DEPTH
+	if (scene_data_block.data.directional_light_count > 0) {
+		main_light_direction = directional_lights.data[0].direction;
+	}
+#endif // !MODE_RENDER_DEPTH
+#endif // MAIN_LIGHT_DIRECTION_USED
+
 	mat3 model_normal_matrix;
 	if (bool(instances.data[instance_index].flags & INSTANCE_FLAGS_NON_UNIFORM_SCALE)) {
 		model_normal_matrix = transpose(inverse(mat3(read_model_matrix)));
@@ -1971,6 +1986,12 @@ void fragment_shader(in SceneData scene_data) {
 	{
 #CODE : FRAGMENT
 	}
+
+#if defined(DEPTH_USED) && !defined(MODE_RENDER_DEPTH)
+	// The depth pre-pass and this pass compile DEPTH separately, so the two can differ in the last bits, which shows as
+	// speckles. Bring this one a hair closer (reversed depth: larger) so it passes the test against the pre-pass.
+	gl_FragDepth += abs(gl_FragDepth) * 1e-6;
+#endif
 
 #if defined(SPECULAR_LOBES_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && !defined(USE_VERTEX_LIGHTING)
 	light_specular_lobes = hvec3(specular_lobes);
@@ -2272,7 +2293,11 @@ void fragment_shader(in SceneData scene_data) {
 					continue; //not masked
 				}
 
+#ifdef DECAL_VERTEX_USED
+				vec3 uv_local = (decals.data[decal_index].xform * vec4(decal_vertex, 1.0)).xyz;
+#else
 				vec3 uv_local = (decals.data[decal_index].xform * vec4(vertex, 1.0)).xyz;
+#endif // DECAL_VERTEX_USED
 				if (any(lessThan(uv_local, vec3(0.0, -1.0, 0.0))) || any(greaterThan(uv_local, vec3(1.0)))) {
 					continue; //out of decal
 				}
@@ -3547,6 +3572,12 @@ void fragment_shader(in SceneData scene_data) {
 
 			shadow = mix(1.0, shadow, directional_lights.data[i].shadow_opacity);
 #endif
+
+#ifdef MAIN_LIGHT_VISIBILITY_USED
+			if (i == 0) {
+				shadow *= main_light_visibility;
+			}
+#endif // MAIN_LIGHT_VISIBILITY_USED
 
 			blur_shadow(shadow);
 

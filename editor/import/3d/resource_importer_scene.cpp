@@ -34,13 +34,16 @@
 #include "core/error/error_macros.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/image_loader.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
+#include "core/io/resource_uid.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
 #include "core/os/thread.h"
 #include "editor/editor_interface.h"
 #include "editor/editor_node.h"
+#include "editor/import/3d/mesh_displacement.h"
 #include "editor/import/3d/scene_import_settings.h"
 #include "editor/settings/editor_settings.h"
 #include "scene/3d/importer_mesh_instance_3d.h"
@@ -2373,6 +2376,11 @@ void ResourceImporterScene::get_internal_import_options(InternalImportCategory p
 			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "generate/lightmap_uv", PROPERTY_HINT_ENUM, "Default,Enable,Disable"), 0));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "generate/lods", PROPERTY_HINT_ENUM, "Default,Enable,Disable"), 0));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "generate/virtual_geometry", PROPERTY_HINT_ENUM, "Default,Enable,Disable"), VIRTUAL_GEOMETRY_DEFAULT));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::STRING, "generate/displacement/height_map", PROPERTY_HINT_FILE, "*.png,*.exr,*.hdr,*.jpg,*.jpeg,*.tga,*.webp,*.res,*.tres", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_UPDATE_ALL_IF_MODIFIED), ""));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::FLOAT, "generate/displacement/scale", PROPERTY_HINT_RANGE, "-1,1,0.001,or_less,or_greater,suffix:m"), 0.05));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::FLOAT, "generate/displacement/mid_level", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::FLOAT, "generate/displacement/edge_length_mm", PROPERTY_HINT_RANGE, "1,100,0.1,or_less,or_greater,suffix:mm"), 5.0));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "generate/displacement/max_triangles", PROPERTY_HINT_RANGE, "10000,20000000,1000,or_greater"), 5000000));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::FLOAT, "lods/normal_merge_angle", PROPERTY_HINT_RANGE, "0,180,1,degrees"), 20.0f));
 		} break;
 		case INTERNAL_IMPORT_CATEGORY_MATERIAL: {
@@ -2529,6 +2537,9 @@ bool ResourceImporterScene::get_internal_option_visibility(InternalImportCategor
 		case INTERNAL_IMPORT_CATEGORY_MESH: {
 			if (p_option == "save_to_file/path") {
 				return p_options["save_to_file/enabled"];
+			}
+			if (p_option.begins_with("generate/displacement/") && p_option != "generate/displacement/height_map") {
+				return p_options.has("generate/displacement/height_map") && !String(p_options["generate/displacement/height_map"]).is_empty();
 			}
 		} break;
 		case INTERNAL_IMPORT_CATEGORY_MATERIAL: {
@@ -2878,6 +2889,48 @@ int64_t ResourceImporterScene::estimate_virtual_geometry_bytes(int64_t p_triangl
 	return p_page_file ? p_triangles * 42 + p_vertices * 40 : p_triangles * 11;
 }
 
+bool ResourceImporterScene::displace_mesh(const Ref<ImporterMesh> &p_mesh, const Dictionary &p_settings) {
+	const String path = ResourceUID::ensure_path(p_settings.get("generate/displacement/height_map", ""));
+	if (path.is_empty()) {
+		return false;
+	}
+
+	MeshDisplacement::Settings settings;
+	// The source file when it is an image: its own values, not those of the compressed texture imported from it.
+	if (ImageLoader::recognize(path.get_extension()).is_valid()) {
+		settings.height_map.instantiate();
+		if (ImageLoader::load_image(path, settings.height_map) != OK) {
+			settings.height_map.unref();
+		}
+	} else {
+		const Ref<Texture2D> texture = ResourceLoader::load(path, "Texture2D");
+		if (texture.is_valid()) {
+			settings.height_map = texture->get_image();
+		}
+	}
+	if (settings.height_map.is_valid() && settings.height_map->is_compressed()) {
+		settings.height_map->decompress();
+	}
+	settings.scale = p_settings.get("generate/displacement/scale", settings.scale);
+	settings.mid_level = p_settings.get("generate/displacement/mid_level", settings.mid_level);
+	settings.edge_length = float(p_settings.get("generate/displacement/edge_length_mm", 5.0)) * 0.001f;
+	settings.max_triangles = p_settings.get("generate/displacement/max_triangles", settings.max_triangles);
+
+	MeshDisplacement::Result result;
+	String why;
+	if (MeshDisplacement::displace(p_mesh, settings, result, why) != OK) {
+		WARN_PRINT(vformat("Mesh '%s' is not displaced by '%s': %s.", p_mesh->get_name(), path, why));
+		return false;
+	}
+	const String size = String::humanize_size(estimate_virtual_geometry_bytes(result.triangles, result.vertices, GLOBAL_GET("rendering/virtual_geometry/page_files")));
+	if (result.capped) {
+		WARN_PRINT(vformat("Displacement of mesh '%s': edges of %.2f mm would make %d triangles, over the limit of %d. Edges of %.2f mm were used: %d triangles, about %s of virtual geometry on disk.", p_mesh->get_name(), settings.edge_length * 1000.0f, result.wanted_triangles, settings.max_triangles, result.edge_length * 1000.0f, result.triangles, size));
+	} else {
+		print_verbose(vformat("Displacement of mesh '%s': %d triangles, about %s of virtual geometry on disk.", p_mesh->get_name(), result.triangles, size));
+	}
+	return true;
+}
+
 static void _collect_imported_meshes(Node *p_node, LocalVector<Ref<Mesh>> &r_meshes) {
 	if (MeshInstance3D *mi = Object::cast_to<MeshInstance3D>(p_node)) {
 		const Ref<Mesh> mesh = mi->get_mesh();
@@ -2934,7 +2987,9 @@ String ResourceImporterScene::get_virtual_geometry_summary(const Ref<Resource> &
 		const String id = array_mesh->get_meta("import_id", array_mesh->get_name());
 		const Dictionary settings = mesh_data.get(id, Dictionary());
 		const int mode = settings.get("generate/virtual_geometry", VIRTUAL_GEOMETRY_DEFAULT);
-		if (mode == VIRTUAL_GEOMETRY_DISABLE || (mode == VIRTUAL_GEOMETRY_DEFAULT && above <= 0)) {
+		// A displaced mesh gets it unless disabled, whatever the threshold.
+		const int64_t mesh_above = String(settings.get("generate/displacement/height_map", "")).is_empty() ? above : 1;
+		if (mode == VIRTUAL_GEOMETRY_DISABLE || (mode == VIRTUAL_GEOMETRY_DEFAULT && mesh_above <= 0)) {
 			continue;
 		}
 		int64_t triangles = 0;
@@ -2955,7 +3010,7 @@ String ResourceImporterScene::get_virtual_geometry_summary(const Ref<Resource> &
 				mesh_bytes += estimate_virtual_geometry_bytes(surface_triangles, vertex_count, page_files && !deformed);
 			}
 		}
-		if (triangles > 0 && (mode == VIRTUAL_GEOMETRY_ENABLE || triangles >= above)) {
+		if (triangles > 0 && (mode == VIRTUAL_GEOMETRY_ENABLE || triangles >= mesh_above)) {
 			count++;
 			total_triangles += triangles;
 			bytes += mesh_bytes;
@@ -2992,6 +3047,7 @@ Node *ResourceImporterScene::_generate_meshes(Node *p_node, const Dictionary &p_
 				bool create_shadow_meshes = p_create_shadow_meshes;
 				bool bake_lightmaps = p_light_bake_mode == LIGHT_BAKE_STATIC_LIGHTMAPS;
 				String save_to_file;
+				Dictionary displacement_settings;
 
 				String mesh_id = importer_mesh->get_meta("import_id", importer_mesh->get_name());
 
@@ -3036,6 +3092,7 @@ Node *ResourceImporterScene::_generate_meshes(Node *p_node, const Dictionary &p_
 					}
 
 					virtual_geometry = mesh_settings.get("generate/virtual_geometry", VIRTUAL_GEOMETRY_DEFAULT);
+					displacement_settings = mesh_settings;
 
 					if (mesh_settings.has("lods/normal_merge_angle")) {
 						merge_angle = mesh_settings["lods/normal_merge_angle"];
@@ -3088,12 +3145,19 @@ Node *ResourceImporterScene::_generate_meshes(Node *p_node, const Dictionary &p_
 					}
 				}
 
+				// After the lightmap unwrap (which is of the base mesh, and is carried through), before everything that
+				// indexes the vertices.
+				int64_t virtual_geometry_above = p_virtual_geometry_above;
+				if (displacement_settings.has("generate/displacement/height_map") && displace_mesh(importer_mesh, displacement_settings)) {
+					virtual_geometry_above = 1;
+				}
+
 				if (generate_lods) {
 					Array skin_pose_transform_array = _get_skinned_pose_transforms(src_mesh_node);
 					importer_mesh->generate_lods(merge_angle, skin_pose_transform_array);
 				}
 
-				set_mesh_virtual_geometry(importer_mesh, virtual_geometry, p_virtual_geometry_above);
+				set_mesh_virtual_geometry(importer_mesh, virtual_geometry, virtual_geometry_above);
 
 				if (create_shadow_meshes) {
 					importer_mesh->create_shadow_mesh();

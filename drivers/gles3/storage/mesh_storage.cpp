@@ -37,6 +37,7 @@
 #include "drivers/gles3/storage/utilities.h"
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server.h"
+#include "servers/rendering/storage/skinned_normals.h"
 
 using namespace GLES3;
 
@@ -63,6 +64,13 @@ MeshStorage::~MeshStorage() {
 	skeleton_shader.shader.version_free(skeleton_shader.shader_version);
 	if (blend_weight_texture != 0) {
 		glDeleteTextures(1, &blend_weight_texture);
+	}
+	if (posed_texture != 0) {
+		glDeleteTextures(1, &posed_texture);
+	}
+	if (skeleton_normals_shader != nullptr) {
+		skeleton_normals_shader->shader.version_free(skeleton_normals_shader->shader_version);
+		memdelete(skeleton_normals_shader);
 	}
 }
 
@@ -382,6 +390,9 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	if (mesh->blend_shape_count > 0) {
 		_mesh_surface_create_blend_shape_texture(s, new_surface.blend_shape_data, mesh->blend_shape_count);
 	}
+	if ((s->format & RSE::ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS) && (mesh->blend_shape_count > 0 || (s->format & RSE::ARRAY_FORMAT_BONES))) {
+		_skinned_normals_surface_setup(s, new_surface);
+	}
 
 	if (mesh->surface_count == 0) {
 		mesh->aabb = new_surface.aabb;
@@ -474,6 +485,11 @@ void MeshStorage::_mesh_surface_clear(Mesh *mesh, int p_surface) {
 			}
 		}
 		memdelete_arr(s.lods);
+	}
+
+	if (s.normals_texture != 0) {
+		GLES3::Utilities::get_singleton()->texture_free_data(s.normals_texture);
+		s.normals_texture = 0;
 	}
 
 	if (s.blend_shape_texture != 0) {
@@ -1425,6 +1441,114 @@ void MeshStorage::_bind_blend_weight_texture() {
 	blend_weight_data.resize(texels * 4);
 }
 
+void MeshStorage::_skinned_normals_surface_setup(Mesh::Surface *p_surface, const RenderingServerTypes::SurfaceData &p_data) {
+	const uint64_t unsupported = RSE::ARRAY_FLAG_USE_2D_VERTICES | RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
+	if (p_surface->primitive != RSE::PRIMITIVE_TRIANGLES || !(p_surface->format & RSE::ARRAY_FORMAT_NORMAL) || (p_surface->format & unsupported) || p_surface->vertex_count == 0 || p_surface->vertex_buffer == 0) {
+		return;
+	}
+
+	const SkinnedNormals::Data data = SkinnedNormals::build(p_data.vertex_data, p_data.index_data, p_surface->vertex_count);
+	if (data.words.is_empty()) {
+		return;
+	}
+
+	uint32_t width, height;
+	_get_blend_shape_texture_size(data.words.size(), width, height);
+	const uint32_t max_size = GLES3::Config::get_singleton()->max_texture_size;
+	ERR_FAIL_COND_MSG(width > max_size || height > max_size, "Too many triangles to recompute the normals of a skinned mesh surface.");
+
+	LocalVector<uint32_t> words;
+	words.resize_initialized(width * height);
+	memcpy(words.ptr(), data.words.ptr(), data.words.size() * sizeof(uint32_t));
+	glGenTextures(1, &p_surface->normals_texture);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, p_surface->normals_texture);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_R32UI, width, height, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, words.ptr());
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	GLES3::Utilities::get_singleton()->texture_allocated_data(p_surface->normals_texture, words.size() * sizeof(uint32_t), "Mesh skinned normals texture");
+	p_surface->normals_packed_neighbors = data.packed_neighbors;
+
+	if (skeleton_normals_shader == nullptr) {
+		skeleton_normals_shader = memnew(SkeletonNormalsShader);
+		skeleton_normals_shader->shader.initialize();
+		skeleton_normals_shader->shader_version = skeleton_normals_shader->shader.version_create();
+	}
+}
+
+// Writes the surface's vertex buffer again with its normals and tangents turned as far as its triangles turned. Called
+// inside update_mesh_instances(), right after the pass that placed the vertices, with its output still in place.
+void MeshStorage::_skinned_normals_update(const MeshInstance *p_mi, uint32_t p_surface, const Skeleton *p_sk, bool p_use_skeleton) {
+	const MeshInstance::Surface &instance = p_mi->surfaces[p_surface];
+	Mesh::Surface *surface = p_mi->mesh->surfaces[p_surface];
+	const GLuint buffer = instance.vertex_buffers[instance.current_vertex_buffer];
+
+	const SkeletonNormalsShaderGLES3::ShaderVariant variant = SkeletonNormalsShaderGLES3::MODE_DEFAULT;
+	uint64_t specialization = 0;
+	if (instance.format_cache & RSE::ARRAY_FORMAT_TANGENT) {
+		specialization |= SkeletonNormalsShaderGLES3::USE_TANGENT;
+	}
+	if (p_use_skeleton) {
+		specialization |= SkeletonNormalsShaderGLES3::USE_SKELETON;
+		if (instance.format_cache & RSE::ARRAY_FLAG_USE_8_BONE_WEIGHTS) {
+			specialization |= SkeletonNormalsShaderGLES3::USE_EIGHT_WEIGHTS;
+		}
+	}
+	SkeletonNormalsShaderGLES3 &shader = skeleton_normals_shader->shader;
+	const RID version = skeleton_normals_shader->shader_version;
+	if (!shader.version_bind_shader(version, variant, specialization)) {
+		return;
+	}
+
+	// A buffer cannot be read and written by one pass, so it is copied to a texture first. A vertex's words (4 or 5)
+	// never straddle two rows.
+	const uint32_t words = surface->vertex_count * (instance.vertex_stride_cache / sizeof(uint32_t));
+	const uint32_t width = MIN(GLES3::Config::get_singleton()->max_texture_size, 4096) / 20 * 20;
+	const uint32_t height = (words + width - 1) / width;
+	glActiveTexture(GL_TEXTURE1);
+	if (posed_texture == 0) {
+		glGenTextures(1, &posed_texture);
+		glBindTexture(GL_TEXTURE_2D, posed_texture);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+	} else {
+		glBindTexture(GL_TEXTURE_2D, posed_texture);
+	}
+	if (width != posed_texture_width || height > posed_texture_height) {
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_R32UI, width, height, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
+		posed_texture_width = width;
+		posed_texture_height = height;
+	}
+	glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
+	glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer);
+	const uint32_t full_rows = words / width;
+	if (full_rows) {
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, full_rows, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
+	}
+	if (words % width) {
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, full_rows, words % width, 1, GL_RED_INTEGER, GL_UNSIGNED_INT, CAST_INT_TO_UCHAR_PTR(full_rows * width * sizeof(uint32_t)));
+	}
+	glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+	glActiveTexture(GL_TEXTURE2);
+	glBindTexture(GL_TEXTURE_2D, surface->normals_texture);
+	glActiveTexture(GL_TEXTURE0);
+
+	shader.version_set_uniform(SkeletonNormalsShaderGLES3::PACKED_NEIGHBORS, surface->normals_packed_neighbors, version, variant, specialization);
+	if (p_use_skeleton) {
+		// The first pass left the skeleton's texture bound.
+		shader.version_set_uniform(SkeletonNormalsShaderGLES3::SKELETON_TEXEL_OFFSET, uint32_t(MAX(p_sk->atlas_offset, 0)), version, variant, specialization);
+	}
+
+	glBindVertexArray(_skeleton_vertex_array(surface));
+	glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, buffer);
+	glBeginTransformFeedback(GL_POINTS);
+	glDrawArrays(GL_POINTS, 0, surface->vertex_count);
+	glEndTransformFeedback();
+}
+
 void MeshStorage::update_mesh_instances() {
 	if (dirty_mesh_instance_arrays.first() == nullptr) {
 		return; //nothing to do
@@ -1557,6 +1681,10 @@ void MeshStorage::update_mesh_instances() {
 			glBeginTransformFeedback(GL_POINTS);
 			glDrawArrays(GL_POINTS, 0, surface->vertex_count);
 			glEndTransformFeedback();
+
+			if (surface->normals_texture != 0) {
+				_skinned_normals_update(mi, i, sk, can_use_skeleton);
+			}
 		}
 		mi->dirty = false;
 		if (sk) {

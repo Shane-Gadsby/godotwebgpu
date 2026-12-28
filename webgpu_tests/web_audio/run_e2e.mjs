@@ -161,7 +161,21 @@ async function runWeb(browser, name, isolated) {
 				connect.call(analyser, target);
 				context.godotTap = analyser;
 				const data = new Float32Array(analyser.fftSize);
+				// Left and right apart, for what is panned.
+				const splitter = context.createChannelSplitter(2);
+				const ears = [context.createAnalyser(), context.createAnalyser()];
+				connect.call(analyser, splitter);
+				ears.forEach((ear, i) => {
+					ear.fftSize = 32768;
+					connect.call(splitter, ear, i);
+				});
 				window.godotAudioTap = {
+					ears() {
+						return ears.map((ear) => {
+							ear.getFloatTimeDomainData(data);
+							return Math.sqrt(data.reduce((sum, v) => sum + v * v, 0) / data.length);
+						}).join(' ');
+					},
 					rms() {
 						analyser.getFloatTimeDomainData(data);
 						return Math.sqrt(data.reduce((sum, v) => sum + v * v, 0) / data.length);
@@ -173,7 +187,7 @@ async function runWeb(browser, name, isolated) {
 		};
 	});
 	await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
-	const deadline = Date.now() + 240000;
+	const deadline = Date.now() + 360000;
 	// Web Audio waits for a user gesture; main.gd waits for the audio clock to move.
 	await page.waitForSelector('#canvas');
 	await page.waitForTimeout(2000);
@@ -215,7 +229,7 @@ function compare(label, native, web) {
 		console.log(`${pass ? 'PASS' : 'FAIL'}  [${label}] ${key}: web ${w ?? '(missing)'}, native ${n}`);
 	}
 	// What only the export can check (main.gd fails its verdict when one is false), listed so that a run shows it was made.
-	for (const key of Object.keys(web.results).filter((k) => k.startsWith('reverb_sample') && !(k in native))) {
+	for (const key of Object.keys(web.results).filter((k) => (k.startsWith('reverb_sample') || k.startsWith('diffraction_')) && !(k in native))) {
 		console.log(`${web.results[key] === 'false' ? 'FAIL' : 'PASS'}  [${label}] ${key}: web ${web.results[key]}`);
 		failed += web.results[key] === 'false' ? 1 : 0;
 	}

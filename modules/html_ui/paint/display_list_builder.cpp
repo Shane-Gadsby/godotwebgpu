@@ -1697,8 +1697,9 @@ class Builder {
 		// HtmlElement.set_shader_parameter reaches the element's shader() backgrounds too, over what shader() gave.
 		Vector<ShaderParam> over = p_layer.shader_args;
 		if (ctx.script_shader_params && bg_node != INVALID_NODE) {
-			if (const HashMap<StringName, Variant> *script = ctx.script_shader_params->getptr(bg_node)) {
-				for (const KeyValue<StringName, Variant> &kv : *script) {
+			const ScriptShaderParams *script = ctx.script_shader_params->getptr(bg_node);
+			if (script && dom && dom->is_alive(bg_node, script->node_generation)) {
+				for (const KeyValue<StringName, Variant> &kv : script->values) {
 					ShaderParam sp;
 					sp.name = kv.key;
 					sp.value = kv.value;
@@ -4199,8 +4200,9 @@ class Builder {
 			}
 		}
 		if (ctx.script_shader_params && p_box.node != INVALID_NODE) {
-			if (const HashMap<StringName, Variant> *script = ctx.script_shader_params->getptr(p_box.node)) {
-				for (const KeyValue<StringName, Variant> &kv : *script) {
+			const ScriptShaderParams *script = ctx.script_shader_params->getptr(p_box.node);
+			if (script && dom && dom->is_alive(p_box.node, script->node_generation)) {
+				for (const KeyValue<StringName, Variant> &kv : script->values) {
 					ShaderParam sp;
 					sp.name = kv.key;
 					sp.value = kv.value;

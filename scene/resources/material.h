@@ -393,6 +393,10 @@ private:
 		// booleans
 		uint64_t invalid_key : 1;
 		uint64_t deep_parallax : 1;
+		uint64_t heightmap_depth_offset : 1;
+		uint64_t heightmap_self_shadow : 1;
+		uint64_t heightmap_refine : 1;
+		uint64_t heightmap_clip_edges : 1;
 		uint64_t grow : 1;
 		uint64_t proximity_fade : 1;
 		uint64_t orm : 1;
@@ -446,6 +450,12 @@ private:
 		mk.specular_mode = specular_mode;
 		mk.billboard_mode = billboard_mode;
 		mk.deep_parallax = deep_parallax;
+		if (features[FEATURE_HEIGHT_MAPPING]) {
+			mk.heightmap_depth_offset = heightmap_depth_offset;
+			mk.heightmap_self_shadow = heightmap_self_shadow;
+			mk.heightmap_refine = deep_parallax && heightmap_refine_steps > 0;
+			mk.heightmap_clip_edges = heightmap_clip_edges;
+		}
 		mk.grow = grow_enabled;
 		mk.proximity_fade = proximity_fade_enabled;
 		mk.distance_fade = distance_fade;
@@ -519,6 +529,8 @@ private:
 		StringName heightmap_min_layers;
 		StringName heightmap_max_layers;
 		StringName heightmap_flip;
+		StringName heightmap_self_shadow_steps;
+		StringName heightmap_refine_steps;
 		StringName uv1_blend_sharpness;
 		StringName uv2_blend_sharpness;
 		StringName grow;
@@ -626,6 +638,11 @@ private:
 	int deep_parallax_max_layers = 0;
 	bool heightmap_parallax_flip_tangent = false;
 	bool heightmap_parallax_flip_binormal = false;
+	bool heightmap_depth_offset = false;
+	bool heightmap_self_shadow = false;
+	int heightmap_self_shadow_steps = 0;
+	int heightmap_refine_steps = 0;
+	bool heightmap_clip_edges = false;
 
 	bool proximity_fade_enabled = false;
 	float proximity_fade_distance = 0.0f;
@@ -771,6 +788,21 @@ public:
 
 	void set_heightmap_deep_parallax_flip_binormal(bool p_flip);
 	bool get_heightmap_deep_parallax_flip_binormal() const;
+
+	void set_heightmap_depth_offset(bool p_enable);
+	bool is_heightmap_depth_offset_enabled() const;
+
+	void set_heightmap_self_shadow(bool p_enable);
+	bool is_heightmap_self_shadow_enabled() const;
+
+	void set_heightmap_self_shadow_steps(int p_steps);
+	int get_heightmap_self_shadow_steps() const;
+
+	void set_heightmap_refine_steps(int p_steps);
+	int get_heightmap_refine_steps() const;
+
+	void set_heightmap_clip_edges(bool p_enable);
+	bool is_heightmap_clip_edges_enabled() const;
 
 	void set_subsurface_scattering_strength(float p_subsurface_scattering_strength);
 	float get_subsurface_scattering_strength() const;

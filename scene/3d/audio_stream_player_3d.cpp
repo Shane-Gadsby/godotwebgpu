@@ -482,6 +482,16 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 
 		float dist = local_pos.length();
 
+		// Where the sound is heard from: round the edge it comes by, when it is behind something (only the direction;
+		// the distance attenuation is that of the straight line).
+		Vector3 pan_pos = local_pos;
+		if (diffraction_bend != Vector3() && diffraction_listener == listener_node->get_instance_id()) {
+			const Vector3 heard = (global_pos - listener_node->get_global_transform().origin).normalized() + diffraction_bend;
+			if (heard.length_squared() > 1e-6f) {
+				pan_pos = listener_node->get_global_transform().orthonormalized().basis.xform_inv(heard.normalized()) * dist;
+			}
+		}
+
 #ifndef PHYSICS_3D_DISABLED
 		Vector3 area_sound_pos;
 		Vector3 listener_area_pos;
@@ -539,15 +549,15 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 			listener_volume_vector[0] = AudioFrame(1, 1);
 			if (multiplier > hrtf_loudest) {
 				hrtf_loudest = multiplier;
-				hrtf_direction_local = local_pos;
+				hrtf_direction_local = pan_pos;
 			}
 		} else if (AudioServer::get_singleton()->get_speaker_mode() == AuSE::SPEAKER_MODE_STEREO) {
-			listener_volume_vector[0] = _calc_output_vol_stereo(local_pos, cached_global_panning_strength * panning_strength);
+			listener_volume_vector[0] = _calc_output_vol_stereo(pan_pos, cached_global_panning_strength * panning_strength);
 		} else {
 			// Bake in a constant factor here to allow the project setting defaults for 2d and 3d to be normalized to 1.0.
 			float tightness = cached_global_panning_strength * 2.0f;
 			tightness *= panning_strength;
-			_calc_output_vol(local_pos.normalized(), tightness, listener_volume_vector);
+			_calc_output_vol(pan_pos.normalized(), tightness, listener_volume_vector);
 		}
 
 		for (AudioFrame &frame : listener_volume_vector) {
@@ -978,10 +988,20 @@ float AudioStreamPlayer3D::get_occlusion_cutoff_frequency() const {
 	return occlusion_cutoff_hz > 0.0f ? occlusion_cutoff_hz : AudioOcclusion::OPEN_CUTOFF_HZ;
 }
 
-void AudioStreamPlayer3D::set_occlusion_result(float p_gain, float p_cutoff_hz) {
-	if (occlusion_gain == p_gain && occlusion_cutoff_hz == p_cutoff_hz) {
+Vector3 AudioStreamPlayer3D::get_diffraction_direction() const {
+	const Node3D *listener = ObjectDB::get_instance<Node3D>(diffraction_listener);
+	if (diffraction_bend == Vector3() || !listener || !is_inside_tree()) {
+		return Vector3();
+	}
+	return ((get_global_transform().origin - listener->get_global_transform().origin).normalized() + diffraction_bend).normalized();
+}
+
+void AudioStreamPlayer3D::set_occlusion_result(float p_gain, float p_cutoff_hz, const Vector3 &p_bend, ObjectID p_listener) {
+	if (occlusion_gain == p_gain && occlusion_cutoff_hz == p_cutoff_hz && diffraction_bend == p_bend && diffraction_listener == p_listener) {
 		return;
 	}
+	diffraction_bend = p_bend;
+	diffraction_listener = p_listener;
 	occlusion_gain = p_gain;
 	occlusion_cutoff_hz = p_cutoff_hz;
 	force_update_panning = true;
@@ -1172,6 +1192,7 @@ void AudioStreamPlayer3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_using_occlusion"), &AudioStreamPlayer3D::is_using_occlusion);
 	ClassDB::bind_method(D_METHOD("get_occlusion_gain"), &AudioStreamPlayer3D::get_occlusion_gain);
 	ClassDB::bind_method(D_METHOD("get_occlusion_cutoff_frequency"), &AudioStreamPlayer3D::get_occlusion_cutoff_frequency);
+	ClassDB::bind_method(D_METHOD("get_diffraction_direction"), &AudioStreamPlayer3D::get_diffraction_direction);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "stream", PROPERTY_HINT_RESOURCE_TYPE, AudioStream::get_class_static()), "set_stream", "get_stream");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "attenuation_model", PROPERTY_HINT_ENUM, "Inverse,Inverse Square,Logarithmic,Disabled"), "set_attenuation_model", "get_attenuation_model");

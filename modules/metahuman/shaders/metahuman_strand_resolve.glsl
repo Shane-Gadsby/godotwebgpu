@@ -8,16 +8,7 @@
 // into the hair's color (premultiplied, alpha = 1 - exp(-coverage)) and its surface (motion vector and depth),
 // which the renderer composites over the scene.
 //
-// The hair model is written from the published papers:
-//   Marschner et al., "Light Scattering from Human Hair Fibers", SIGGRAPH 2003: the factored R, TT and TRT
-//     lobes, their longitudinal shifts and widths (table 1) and equations 1 and 8.
-//   d'Eon et al., "An Energy-Conserving Hair Reflectance Model", EGSR 2011: background on the lobes'
-//     attenuations per scattering event (A_p); M_p here stays a plain Gaussian.
-//   Karis, "Physically Based Hair Shading in Unreal", SIGGRAPH 2016 course notes: the closed form
-//     azimuthal terms.
-//   Zinke et al., "Dual Scattering Approximation for Fast Multiple Scattering in Hair", SIGGRAPH 2008:
-//     multiple scattering as a forward part, from the number of hairs the light has crossed, and a local
-//     backscattering part.
+// The hair model is metahuman_hair_model_inc.glsl, the same one the ribbons and the shell use.
 // The hair count towards a light comes from a march through the groom's density grid, which also holds the
 // head. The scene's lights are the renderer's: the directional lights, and the omni, spot and area lights of
 // the pixel's cluster, as volumetric_fog_process.glsl walks them; ambient light is the environment's, or that
@@ -41,9 +32,6 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #define MARCH_STEPS 10
 #define MARCH_FIRST_STEP 0.004
 #define MARCH_GROWTH 1.3
-// Zinke's forward and backward scattering density factors.
-#define DENSITY_FORWARD 0.7
-#define DENSITY_BACKWARD 0.7
 // How fast a shadow map's shadow comes in behind its caster, per meter: hair shadows are sharper than fog's.
 #define SHADOW_FADE 200.0
 #define FLAG_FOG 1u
@@ -143,83 +131,7 @@ float hair_count(Instance inst, vec3 obj_pos, vec3 obj_dir, float max_distance, 
 	return count;
 }
 
-float gaussian(float x, float width) {
-	float u = x / width;
-	return exp(-0.5 * u * u) / (width * sqrt(2.0 * PI));
-}
-
-// Schlick's Fresnel for an index of refraction of 1.55.
-float fresnel(float cosine) {
-	const float f0 = 0.04652;
-	float m = 1.0 - clamp(cosine, 0.0, 1.0);
-	return f0 + (1.0 - f0) * m * m * m * m * m;
-}
-
-// What one light from direction l adds, towards v, for a strand along u (root to tip) with n hairs between
-// it and the light. light_variance is how much a light with a size spreads the longitudinal lobes.
-vec3 hair_light(vec3 u, vec3 l, vec3 v, vec3 color, float roughness, float scatter, float n, float light_variance) {
-	float sin_i = clamp(dot(u, l), -1.0, 1.0);
-	float sin_r = clamp(dot(u, v), -1.0, 1.0);
-	float theta_i = asin(sin_i);
-	float theta_r = asin(sin_r);
-	float theta_h = 0.5 * (theta_i + theta_r);
-	float cos_d = max(cos(0.5 * (theta_r - theta_i)), 0.1);
-	// The relative azimuth, from both directions projected on the normal plane.
-	vec3 across_i = l - sin_i * u;
-	vec3 across_r = v - sin_r * u;
-	float cos_phi = clamp(dot(across_i, across_r) / sqrt(max(dot(across_i, across_i) * dot(across_r, across_r), 1e-6)), -1.0, 1.0);
-	float cos_half_phi = sqrt(0.5 + 0.5 * cos_phi);
-
-	// Azimuthal terms (Karis).
-	float n_r = 0.25 * cos_half_phi * fresnel(sqrt(clamp(0.5 + 0.5 * dot(l, v), 0.0, 1.0)));
-	float eta_prime = 1.19 / cos_d + 0.36 * cos_d;
-	float a = 1.0 / eta_prime;
-	float h_tt = (1.0 + a * (0.6 - 0.8 * cos_phi)) * cos_half_phi;
-	float f_tt = fresnel(cos_d * sqrt(clamp(1.0 - h_tt * h_tt, 0.0, 1.0)));
-	vec3 t_tt = pow(color, vec3(sqrt(clamp(1.0 - h_tt * h_tt * a * a, 0.0, 1.0)) / (2.0 * cos_d)));
-	vec3 n_tt = (1.0 - f_tt) * (1.0 - f_tt) * exp(-3.65 * cos_phi - 3.98) * t_tt;
-	const float h_trt = 0.8660254;
-	float f_trt = fresnel(cos_d * sqrt(1.0 - h_trt * h_trt));
-	vec3 n_trt = (1.0 - f_trt) * (1.0 - f_trt) * f_trt * exp(17.0 * cos_phi - 16.78) * pow(color, vec3(0.8 / cos_d));
-
-	// Longitudinal shifts and widths (Marschner, table 1).
-	float shift = radians(-7.5);
-	float width = radians(mix(5.0, 10.0, clamp(roughness, 0.0, 1.0)));
-	// Gaussians convolve by adding their variances (d'Eon et al. 2011, on M_p).
-	width = sqrt(width * width + light_variance);
-	// Marschner's equations 1 and 8: the lobes over cos^2 theta_d, under the light's cos theta_i.
-	float projected = cos(theta_i) / (cos_d * cos_d);
-
-	// Dual scattering (Zinke): the average attenuation of one forward (TT) and one backward (R and TRT)
-	// scattering event, at this difference angle.
-	float f_d = fresnel(cos_d);
-	vec3 forward_attenuation = min((1.0 - f_d) * (1.0 - f_d) * pow(color, vec3(0.5 / cos_d)), vec3(0.98));
-	vec3 backward_attenuation = vec3(f_d) + (1.0 - f_d) * (1.0 - f_d) * f_d * pow(color, vec3(1.6 / cos_d));
-
-	float unshadowed = exp(-n);
-	vec3 single_direct = (gaussian(theta_h - shift, width) * n_r + gaussian(theta_h + 0.5 * shift, 0.5 * width) * n_tt + gaussian(theta_h + 1.5 * shift, 2.0 * width) * n_trt) * projected;
-	// Light that came through n hairs keeps the average attenuation of each and spreads by their widths.
-	vec3 through = vec3(0.0);
-	vec3 scattered = vec3(0.0);
-	if (n > 0.01) {
-		through = DENSITY_FORWARD * pow(forward_attenuation, vec3(n));
-		float spread = n * 0.25 * width * width;
-		scattered = (gaussian(theta_h - shift, sqrt(width * width + spread)) * n_r +
-							gaussian(theta_h + 0.5 * shift, sqrt(0.25 * width * width + spread)) * n_tt +
-							gaussian(theta_h + 1.5 * shift, sqrt(4.0 * width * width + spread)) * n_trt) *
-				projected;
-	}
-	vec3 direct = unshadowed * single_direct + (1.0 - unshadowed) * through * scattered;
-
-	// Local backscattering: one or three backward events among the neighbours (Zinke, A_b).
-	vec3 f2 = forward_attenuation * forward_attenuation;
-	vec3 rest = max(vec3(1.0) - f2, vec3(0.05));
-	vec3 backscatter = backward_attenuation * f2 / rest + backward_attenuation * backward_attenuation * backward_attenuation * f2 / (rest * rest * rest);
-	vec3 multiple = DENSITY_BACKWARD * backscatter * (2.0 / PI) * gaussian(theta_h, 2.0 * width) * projected *
-			(unshadowed + (1.0 - unshadowed) * through) * (scatter / 0.35);
-
-	return max(direct + multiple, vec3(0.0));
-}
+#include "metahuman_hair_model_inc.glsl"
 
 float omni_attenuation(float distance, float inv_range, float decay) {
 	// The curve the engine's own lights use.
@@ -333,14 +245,17 @@ struct Strand {
 	vec3 tangent;
 	vec3 to_camera;
 	vec3 color;
-	float root_light;
+	float specular;
 	float jitter;
 };
 
-vec3 light_strand(Instance inst, mat3 object_from_view, Strand strand, vec3 l, float max_distance, vec3 energy, float light_variance) {
+// specular_amount is the light's.
+vec3 light_strand(Instance inst, mat3 object_from_view, Strand strand, vec3 l, float max_distance, vec3 energy, float specular_amount, float light_variance) {
 	vec3 obj_light = normalize(object_from_view * l);
 	float n = hair_count(inst, strand.obj_pos, obj_light, max_distance, strand.jitter);
-	return hair_light(strand.tangent, l, strand.to_camera, strand.color, inst.grid_origin.w, inst.atlas_scale.w, n, light_variance) * energy * mix(1.0, strand.root_light, 1.0 - exp(-n));
+	float r_scale = clamp(specular_amount, 0.0, 1.0) * strand.specular * 0.8;
+	vec3 direct_tt;
+	return hair_scattering(strand.tangent, l, strand.to_camera, strand.color, inst.grid_origin.w, r_scale, inst.atlas_scale.w, n, light_variance, direct_tt) * energy;
 }
 
 // Where the shadow maps are read for a strand sample: out of the groom's box, short of the light.
@@ -434,7 +349,7 @@ vec3 light_local(Instance inst, mat3 object_from_view, Strand strand, LightData 
 		vec3 from = shadow_start(inst, object_from_view, strand, l, distance);
 		energy *= is_spot ? spot_shadow(light, from) : omni_shadow(light, from);
 	}
-	return light_strand(inst, object_from_view, strand, l, distance, energy, 0.0);
+	return light_strand(inst, object_from_view, strand, l, distance, energy, light.specular_amount, 0.0);
 }
 
 #ifdef MODE_AREA_LIGHTS
@@ -503,7 +418,7 @@ vec3 light_area(Instance inst, mat3 object_from_view, Strand strand, LightData l
 	if (light.shadow_opacity > 0.001) {
 		energy *= area_shadow(light, shadow_start(inst, object_from_view, strand, l, to_center));
 	}
-	return light_strand(inst, object_from_view, strand, l, to_center, energy, 0.25 * min(amount, 1.0));
+	return light_strand(inst, object_from_view, strand, l, to_center, energy, light.specular_amount, 0.25 * min(amount, 1.0));
 }
 
 vec3 area_light_cluster(Instance inst, mat3 object_from_view, Strand strand, uint cluster_offset, uint cluster_z) {
@@ -690,7 +605,7 @@ void main() {
 		vec3 tangent = length_squared > 1e-14 ? segment * inversesqrt(length_squared) : vec3(0.0, -1.0, 0.0);
 		mat3 object_from_view = transpose(mat3(inst.view_from_object));
 		float scatter = inst.atlas_scale.w;
-		Strand strand = Strand(view_pos, obj_pos, tangent, -ray, color, root_light, jitter);
+		Strand strand = Strand(view_pos, obj_pos, tangent, -ray, color, inst.grid_extent.w, jitter);
 
 		// Ambient light, dimmed by the hair between the point and the outside of the head.
 		vec3 outward = obj_pos - inst.head_center.xyz;
@@ -711,7 +626,7 @@ void main() {
 			if (directional_lights.data[l].shadow_opacity > 0.001) {
 				energy *= directional_shadow(l, shadow_start(inst, object_from_view, strand, to_light, 1000.0));
 			}
-			lit += light_strand(inst, object_from_view, strand, to_light, 1.0, energy, 0.0);
+			lit += light_strand(inst, object_from_view, strand, to_light, 1.0, energy, directional_lights.data[l].specular, 0.0);
 		}
 		lit += light_cluster(inst, object_from_view, strand, cluster_offset, cluster_z, false);
 		lit += light_cluster(inst, object_from_view, strand, cluster_offset, cluster_z, true);

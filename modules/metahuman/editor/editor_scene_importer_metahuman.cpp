@@ -35,6 +35,7 @@
 #include "../metahuman_hair_simulator.h"
 #include "../metahuman_rig.h"
 #include "../metahuman_riglogic.h"
+#include "../shaders/metahuman_hair_model.gen.h"
 #include "metahuman_clothing_binds.h"
 #include "metahuman_groom.h"
 #include "metahuman_hair.h"
@@ -298,6 +299,13 @@ Ref<Texture2D> _texture(Context &p_ctx, const String &p_relative_path, TextureKi
 	return texture;
 }
 
+// HAIR_BSDF with the hair model in its place.
+String _hair_bsdf() {
+	const String code = MetaHumanShaders::HAIR_BSDF;
+	ERR_FAIL_COND_V_MSG(!code.contains("//HAIR_MODEL\n"), code, "MetaHuman: HAIR_BSDF no longer has the place the hair model goes.");
+	return code.replace("//HAIR_MODEL\n", MetaHumanShaders::HAIR_MODEL);
+}
+
 Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 	if (const Ref<Shader> *existing = p_ctx.shaders.getptr(p_kind)) {
 		return *existing;
@@ -372,7 +380,7 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 				code += "#define HAIR_HASHED\n";
 			}
 		}
-		code += String(MetaHumanShaders::HAIR_STRANDS).replace("//HAIR_BSDF", MetaHumanShaders::HAIR_BSDF);
+		code += String(MetaHumanShaders::HAIR_STRANDS).replace("//HAIR_BSDF", _hair_bsdf());
 		code = "shader_type spatial;\n" + code;
 		if (p_kind == "hair_strands_fuzz") {
 			// The skin's diffuse model. The strands' own wraps light round to the side turned from it, where the skin
@@ -400,7 +408,7 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 			code = code.insert(code.find("void fragment() {"), String(MetaHumanShaders::HAIR_GRID) + MetaHumanShaders::SKIN_HAIR_OCCLUSION_UNIFORMS);
 		}
 	} else if (p_kind == "hair_shell") {
-		code = "shader_type spatial;\n" + String(MetaHumanShaders::HAIR_SHELL).replace("//HAIR_BSDF", MetaHumanShaders::HAIR_BSDF);
+		code = "shader_type spatial;\n" + String(MetaHumanShaders::HAIR_SHELL).replace("//HAIR_BSDF", _hair_bsdf());
 	}
 	// The hair model's shaders (the scalp's strands and the shell) march the groom's density grid towards each light.
 	if (code.contains("float hair_count_towards_light") && bool(p_ctx.option("metahuman/hair/density_shadow", true)) &&

@@ -122,8 +122,8 @@ bool EditorExportPlatformPC::has_valid_export_configuration(const Ref<EditorExpo
 
 	// Look for export templates (first official, and if defined custom templates).
 	String arch = p_preset->get("binary_format/architecture");
-	String dtemplate_path = find_export_template(get_template_file_name("debug", arch), &err);
-	String rtemplate_path = find_export_template(get_template_file_name("release", arch), &err);
+	String dtemplate_path = find_export_template(get_preset_template_file_name(p_preset, "debug", arch), &err);
+	String rtemplate_path = find_export_template(get_preset_template_file_name(p_preset, "release", arch), &err);
 	bool dvalid = dtemplate_path != "";
 	bool rvalid = rtemplate_path != "";
 
@@ -313,7 +313,7 @@ Error EditorExportPlatformPC::prepare_template(const Ref<EditorExportPreset> &p_
 	template_path = template_path.strip_edges();
 
 	if (template_path.is_empty()) {
-		template_path = find_export_template(get_template_file_name(p_debug ? "debug" : "release", p_preset->get("binary_format/architecture")));
+		template_path = find_export_template(get_preset_template_file_name(p_preset, p_debug ? "debug" : "release", p_preset->get("binary_format/architecture")));
 	}
 
 	if (!template_path.is_empty() && !FileAccess::exists(template_path)) {

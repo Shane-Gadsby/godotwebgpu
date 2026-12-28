@@ -43,6 +43,8 @@
 #include "core/object/script_language.h"
 #include "scene/main/node.h"
 
+#include "modules/html_ui/view/html_motion.h"
+
 using namespace HtmlUI;
 
 static const char *const ACTION_ACCEPT_NAME = "ui_accept";
@@ -2459,6 +2461,7 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 			rare->drag_drop.node_removed(*this, n);
 		}
 		pointers.node_removed(*this, n);
+		ElementMotions::element_removed(this, n); // follow()
 		scroll_positions.erase(n);
 		scroller.node_removed(n);
 		if (dom.get(n).tag == style_tag || dom.get(n).tag == link_tag) {
