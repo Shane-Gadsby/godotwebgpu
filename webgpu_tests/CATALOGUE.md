@@ -284,6 +284,11 @@ webgpu_tests/visibility_dither/run.sh
 # BEFORE=<editor without the change> also compares the imports with the setting at 0. ~1 min, no GPU.
 webgpu_tests/virtual_geometry/import_default.sh
 
+# Build-time displacement of an imported mesh (task 1108): a 2 m square of cobbles imported displaced and flat, then drawn on
+# Forward+: virtual geometry, an uneven edge against the sky and cast shadows. Run after a change to
+# editor/import/3d/mesh_displacement.cpp. ~30 s, needs a Vulkan card. A second argument keeps the pictures.
+webgpu_tests/virtual_geometry/displacement.sh
+
 # The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
 # places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
 # rendering of drivers/gles3. ~30 s. OUT=<dir> keeps the pictures. run_web.mjs does the same in a WebGL 2 export, also
