@@ -11,7 +11,15 @@
 			CinematicPreset.apply(get_viewport(), $WorldEnvironment.environment, $Camera3D)
 		[/gdscript]
 		[/codeblocks]
-		[b]Lighting.[/b] The preset also switches on bounce light (SDFGI with small cells and occlusion), ambient occlusion, reflections and better sun and lamp shadows. These are the preset's values: the engine's defaults are unchanged. They come in the tiers of [enum LightingTier], picked from the device by [method get_lighting_tier]. Call [method apply] at run time to get the tier of the player's machine. On the web and on GPUs without ray tracing, the sun uses four cascades split for a near subject; with hardware ray tracing, shadows, ambient occlusion and reflections are ray traced. Ray traced global illumination is not used by either yet: SDFGI gives the bounce light.
+		[b]Lighting.[/b] The preset also switches on bounce light (SDFGI with small cells and occlusion), ambient occlusion, reflections and better sun and lamp shadows. These are the preset's values: the engine's defaults are unchanged. They come in the tiers of [enum LightingTier]. [method get_lighting_tier] picks one from the device: call [method apply] at run time to get the tier of the player's machine. On the web and on GPUs without ray tracing, the sun uses four cascades split for a near subject; with hardware ray tracing, shadows, ambient occlusion and reflections are ray traced. Ray traced global illumination is not used by either yet: SDFGI gives the bounce light.
+		[b]Slower graphics cards.[/b] The full lighting costs a lot of GPU time: on a GeForce GTX 1080 at 1920×1080 it takes a racing game's scene from 12 to 28 milliseconds. [constant LIGHTING_TIER_LIGHTER] takes it to 17 milliseconds, and near the camera its bounce light is the same as the full lighting's. The preset never picks it: offer it in your game's settings menu and pass it to [method apply].
+		[codeblocks]
+		[gdscript]
+		func set_lighter_graphics(lighter):
+			var tier = CinematicPreset.LIGHTING_TIER_LIGHTER if lighter else CinematicPreset.LIGHTING_TIER_AUTO
+			CinematicPreset.apply(get_viewport(), $WorldEnvironment.environment, $Camera3D, false, tier)
+		[/gdscript]
+		[/codeblocks]
 		There are also two post-processing tiers, chosen by you. The standard one is the default. The top tier, for high-end desktop GPUs, uses FSR 2 with [member Viewport.scaling_3d_history_scale] at [code]2.0[/code]. The preset does not choose the tier from the GPU: offer it in your game's settings menu.
 		[b]Note:[/b] Forward+ is assumed. On the Mobile and Compatibility renderers, the temporal upscalers are not available and several effects are ignored.
 	</description>
@@ -53,8 +61,8 @@
 			<param index="3" name="tier" type="int" enum="CinematicPreset.LightingTier" default="0" />
 			<description>
 				The lighting half of the preset. Any of [param viewport], [param environment] and [param sun] can be [code]null[/code] to leave it alone.
-				On [param environment]: SDFGI with [member Environment.sdfgi_min_cell_size] [code]0.1[/code] and as many [member Environment.sdfgi_cascades] as it takes to reach as far as the environment did before (never fewer than it had; a new environment gets 5). Where 8 cascades are not enough, the cell size is the smallest that reaches as far with 8. Also [member Environment.sdfgi_use_occlusion] and [member Environment.sdfgi_read_sky_light] on, SSAO and SSR. If there is a [param sun] and no sky of the scene's own (no [member Environment.sky], and [member Environment.background_mode] is Clear Color or Sky), the physical atmosphere becomes the sky ([member Environment.atmosphere_enabled]) and the ambient light comes from it. This needs [method RenderingServer.is_atmosphere_supported].
-				On [param viewport], and for the whole renderer: GTAO, the positional shadow atlas at 8192 with its first quadrant undivided, and the directional shadow atlas at 8192. [member Viewport.shadow_clipmap_quality] is turned off in both tiers. In [constant LIGHTING_TIER_RASTER]: screen-space contact shadows. In [constant LIGHTING_TIER_RAY_TRACING]: ray traced shadows, ambient occlusion and reflections at high quality, with contact shadows off. The matching project settings are set in memory, not saved (see [method write_project_settings]).
+				[constant LIGHTING_TIER_LIGHTER] differs from the other tiers as listed under that constant. On [param environment]: SDFGI with [member Environment.sdfgi_min_cell_size] [code]0.1[/code] and as many [member Environment.sdfgi_cascades] as it takes to reach as far as the environment did before (never fewer than it had; a new environment gets 5). Where 8 cascades are not enough, the cell size is the smallest that reaches as far with 8. Also [member Environment.sdfgi_use_occlusion] and [member Environment.sdfgi_read_sky_light] on, SSAO and SSR. If there is a [param sun] and no sky of the scene's own (no [member Environment.sky], and [member Environment.background_mode] is Clear Color or Sky), the physical atmosphere becomes the sky ([member Environment.atmosphere_enabled]) and the ambient light comes from it. This needs [method RenderingServer.is_atmosphere_supported].
+				On [param viewport], and for the whole renderer: GTAO, the positional shadow atlas at 8192 with its first quadrant undivided, and the directional shadow atlas at 8192. [member Viewport.shadow_clipmap_quality] is turned off in every tier. Half resolution global illumination ([method RenderingServer.gi_set_use_half_resolution]) is off, except in the lighter tier. In [constant LIGHTING_TIER_RASTER]: screen-space contact shadows. In [constant LIGHTING_TIER_RAY_TRACING]: ray traced shadows, ambient occlusion and reflections at high quality, with contact shadows off. The matching project settings are set in memory, not saved (see [method write_project_settings]).
 				On [param sun]: shadows on, contact shadows allowed, and four cascades split at [code]0.015[/code], [code]0.06[/code] and [code]0.25[/code], which are what is used where ray traced shadows do not run. Lamps are not changed.
 				[b]Note:[/b] The bigger shadow atlases take more video memory, about 128 MB each.
 				[b]Note:[/b] A web export compiles the atmosphere's haze into the scene shader when a scene, resource or script in the project uses it; a call to [method apply] or [method apply_lighting] counts.
@@ -78,7 +86,7 @@
 			<return type="Dictionary" />
 			<param index="0" name="lighting_tier" type="int" enum="CinematicPreset.LightingTier" default="0" />
 			<description>
-				Returns the project settings [method write_project_settings] writes, by name: debanding, anisotropic filtering, FSR 3 at native resolution, circular depth of field at high quality with jitter, GPU-driven rendering and multi-bounce ambient occlusion, then the settings of the lighting tier: the SSAO method, contact shadows, the shadow clipmap (off), the shadow atlas sizes and the ray tracing qualities.
+				Returns the project settings [method write_project_settings] writes, by name: debanding, anisotropic filtering, FSR 3 at native resolution, circular depth of field at high quality with jitter, GPU-driven rendering and multi-bounce ambient occlusion, then the settings of the lighting tier: the SSAO method, contact shadows, half resolution global illumination, the shadow clipmap (off), the shadow atlas sizes and the ray tracing qualities.
 			</description>
 		</method>
 		<method name="write_project_settings" qualifiers="static">
@@ -91,7 +99,7 @@
 	</methods>
 	<constants>
 		<constant name="LIGHTING_TIER_AUTO" value="0" enum="LightingTier">
-			The tier [method get_lighting_tier] returns.
+			The tier [method get_lighting_tier] returns. It is never [constant LIGHTING_TIER_LIGHTER].
 		</constant>
 		<constant name="LIGHTING_TIER_NONE" value="1" enum="LightingTier">
 			No lighting changes. This is the tier of the Mobile and Compatibility renderers.
@@ -101,6 +109,15 @@
 		</constant>
 		<constant name="LIGHTING_TIER_RAY_TRACING" value="3" enum="LightingTier">
 			For GPUs with hardware ray tracing.
+		</constant>
+		<constant name="LIGHTING_TIER_LIGHTER" value="4" enum="LightingTier">
+			For slower graphics cards, chosen by the game. It is [constant LIGHTING_TIER_RASTER] with these differences (ray tracing stays off even where the GPU has it):
+			- SDFGI has at most 4 cascades of the same 0.1 m cells, which make a box 102 m across around the camera. Outside it there is no bounce light or sky occlusion. The environment remembers the reach it had, in its metadata, so that applying another tier gives it back.
+			- SDFGI is evaluated on a quarter of the pixels ([member ProjectSettings.rendering/global_illumination/gi/use_half_resolution]).
+			- Screen-space reflections are switched off ([member Environment.ssr_enabled]).
+			- Screen-space contact shadows are switched off.
+			- The shadow atlases keep the engine's size of 4096, the positional one with its first quadrant divided in four.
+			The post-processing half of the preset is the same as in the other tiers.
 		</constant>
 	</constants>
 </class>

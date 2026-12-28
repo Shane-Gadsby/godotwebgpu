@@ -56,12 +56,14 @@ protected:
 	static void _bind_methods();
 
 public:
-	// The lighting half's tiers, picked from the device (get_lighting_tier()), not from apply()'s top_tier.
+	// The lighting half's tiers, picked from the device (get_lighting_tier()), not from apply()'s top_tier. The lighter
+	// one is never picked: the game asks for it.
 	enum LightingTier {
 		LIGHTING_TIER_AUTO,
 		LIGHTING_TIER_NONE, // Mobile and Compatibility renderers: the lighting half changes nothing.
 		LIGHTING_TIER_RASTER, // The web, and desktop GPUs without ray queries.
 		LIGHTING_TIER_RAY_TRACING,
+		LIGHTING_TIER_LIGHTER, // Slower GPUs: bounce light in a cheaper form, no screen-space reflections or contact shadows.
 	};
 
 	static void apply(Viewport *p_viewport, const Ref<Environment> &p_environment, Camera3D *p_camera, bool p_top_tier = false, LightingTier p_lighting_tier = LIGHTING_TIER_AUTO);
