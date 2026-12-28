@@ -3309,6 +3309,24 @@ void main() {
 	vec3 light_vertex = vertex;
 #endif //LIGHT_VERTEX_USED
 
+#ifdef DECAL_VERTEX_USED
+	vec3 decal_vertex = vertex;
+#endif // DECAL_VERTEX_USED
+#ifdef MAIN_LIGHT_VISIBILITY_USED
+	float main_light_visibility = 1.0;
+#endif // MAIN_LIGHT_VISIBILITY_USED
+#ifdef MAIN_LIGHT_DIRECTION_USED
+	vec3 main_light_direction = vec3(0.0);
+#if !defined(MODE_RENDER_DEPTH) && (!defined(DISABLE_LIGHT_DIRECTIONAL) || (!defined(ADDITIVE_OMNI) && !defined(ADDITIVE_SPOT)) || defined(USE_SUN_SCATTER))
+	// Shadowed lights are stored from the end of the array.
+	if (scene_data_block.data.directional_shadow_count > uint(0)) {
+		main_light_direction = directional_lights[MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS - 1].direction;
+	} else if (scene_data_block.data.directional_light_count > uint(0)) {
+		main_light_direction = directional_lights[0].direction;
+	}
+#endif
+#endif // MAIN_LIGHT_DIRECTION_USED
+
 	highp mat3 model_normal_matrix;
 	if (bool(model_flags & uint(FLAGS_NON_UNIFORM_SCALE))) {
 		model_normal_matrix = transpose(inverse(mat3(model_matrix)));
@@ -3459,7 +3477,11 @@ void main() {
 			break;
 		}
 
+#ifdef DECAL_VERTEX_USED
+		vec3 uv_local = (decal_data_block.data[decal_index].xform * vec4(decal_vertex, 1.0)).xyz;
+#else
 		vec3 uv_local = (decal_data_block.data[decal_index].xform * vec4(vertex, 1.0)).xyz;
+#endif // DECAL_VERTEX_USED
 		if (any(lessThan(uv_local, vec3(0.0, -1.0, 0.0))) || any(greaterThan(uv_local, vec3(1.0)))) {
 			continue; //out of decal
 		}
@@ -4025,6 +4047,11 @@ void main() {
 		if (scene_data_block.data.micro_shadow_opacity > 0.0) {
 			micro_shadow_attenuation = micro_shadow(micro_shadow_ao, dot(normal, normalize(directional_lights[i].direction)), scene_data_block.data.micro_shadow_opacity);
 		}
+#ifdef MAIN_LIGHT_VISIBILITY_USED
+		if (i == uint(0) && scene_data_block.data.directional_shadow_count == uint(0)) {
+			micro_shadow_attenuation *= main_light_visibility;
+		}
+#endif // MAIN_LIGHT_VISIBILITY_USED
 		light_compute(normal, normalize(directional_lights[i].direction), normalize(view), directional_lights[i].size, directional_lights[i].color * directional_lights[i].energy, true, micro_shadow_attenuation, f0, roughness, metallic, directional_lights[i].specular, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
@@ -4338,6 +4365,11 @@ void main() {
 	vec3 diffuse_before_sun = diffuse_light;
 	vec3 specular_before_sun = specular_light;
 #endif
+#ifdef MAIN_LIGHT_VISIBILITY_USED
+	if (directional_shadow_index == uint(MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS - 1)) {
+		directional_shadow *= main_light_visibility;
+	}
+#endif // MAIN_LIGHT_VISIBILITY_USED
 	if (bool(directional_lights[directional_shadow_index].mask & layer_mask)) {
 		light_compute(normal, normalize(directional_lights[directional_shadow_index].direction), normalize(view), directional_lights[directional_shadow_index].size, directional_lights[directional_shadow_index].color * directional_lights[directional_shadow_index].energy, true, directional_shadow, f0, roughness, metallic, directional_lights[directional_shadow_index].specular, albedo, alpha, screen_uv,
 #ifdef LIGHT_BACKLIGHT_USED

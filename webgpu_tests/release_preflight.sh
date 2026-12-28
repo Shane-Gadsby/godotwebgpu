@@ -90,6 +90,9 @@ worker() {
 		return 1
 	fi
 
+	# Nothing a release could be made of may hold NVIDIA's code (misc/scripts/check_no_nvidia.py).
+	step no-nvidia python3 -I misc/scripts/check_no_nvidia.py "$bin" || true
+
 	case "$name" in
 		release | double | no3d | minimal)
 			# CI: `<bin> --version; <bin> --help; <bin> --headless --test`. Fonts: Arimo and Cousine are installed here already.

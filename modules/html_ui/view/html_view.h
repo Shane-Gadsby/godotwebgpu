@@ -390,7 +390,7 @@ private:
 	int _find_go(int p_index); // makes a match current: revealed, scrolled to, highlighted
 	bool _find_reveal(int p_index); // opens what hides the match's text (beforematch, <details>, content-visibility: auto); true when something changed
 	// HtmlElement.set_shader_parameter: uniforms of an element's -godot-material set from script; they win over the CSS ones.
-	HashMap<HtmlUI::NodeId, HashMap<StringName, Variant>> script_shader_params;
+	HashMap<HtmlUI::NodeId, HtmlUI::ScriptShaderParams> script_shader_params;
 	// HtmlElement.on_draw: what a script draws inside an element (paint/element_draw.h), by element. An entry whose element is gone is not drawn.
 	HashMap<HtmlUI::NodeId, Ref<HtmlElementDraw>> element_draws;
 	bool update_queued = false;

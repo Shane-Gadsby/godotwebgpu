@@ -606,6 +606,8 @@ void BaseMaterial3D::init_shaders() {
 	shader_names->heightmap_min_layers = "heightmap_min_layers";
 	shader_names->heightmap_max_layers = "heightmap_max_layers";
 	shader_names->heightmap_flip = "heightmap_flip";
+	shader_names->heightmap_self_shadow_steps = "heightmap_self_shadow_steps";
+	shader_names->heightmap_refine_steps = "heightmap_refine_steps";
 
 	shader_names->grow = "grow";
 
@@ -1233,6 +1235,12 @@ uniform int heightmap_max_layers : hint_range(1, 64);
 uniform vec2 heightmap_flip;
 )",
 				texfilter_height_str);
+		if (heightmap_self_shadow) {
+			code += "uniform int heightmap_self_shadow_steps : hint_range(1, 64);\n";
+		}
+		if (deep_parallax && heightmap_refine_steps > 0) {
+			code += "uniform int heightmap_refine_steps : hint_range(0, 16);\n";
+		}
 	}
 	if (flags[FLAG_UV1_USE_TRIPLANAR]) {
 		code += "varying vec3 uv1_triplanar_pos;\n";
@@ -1608,6 +1616,16 @@ void fragment() {)";
 		vec3 view_dir = normalize(normalize(-VERTEX + EYE_OFFSET) * mat3(TANGENT * heightmap_flip.x, -BINORMAL * heightmap_flip.y, NORMAL));
 )";
 
+		// Everything below the options is only written when one of them is on, so the shader of a material that uses
+		// none of them is the same text as before.
+		const bool height_refine = deep_parallax && heightmap_refine_steps > 0;
+		if (heightmap_depth_offset || heightmap_self_shadow || height_refine) {
+			// Taken here, in uniform control flow: the marches below sample with these.
+			code += R"(		vec2 height_uv_dx = dFdx(base_uv);
+		vec2 height_uv_dy = dFdy(base_uv);
+)";
+		}
+
 		if (deep_parallax) {
 			// Multiply the heightmap scale by 0.01 to improve heightmap scale usability.
 			code += R"(
@@ -1648,8 +1666,41 @@ void fragment() {)";
 			}
 			code += R"(
 		float weight = after_depth / (after_depth - before_depth);
-		ofs = mix(ofs, prev_ofs, weight);
 )";
+			if (height_refine) {
+				// Relief mapping's binary search between the last two layers, then the same secant step.
+				code += R"(
+		// Height Refinement: Enabled
+		float low_depth = current_depth - layer_depth;
+		float low_diff = before_depth;
+		float high_depth = current_depth;
+		float high_diff = after_depth;
+		for (int i = 0; i < heightmap_refine_steps; i++) {
+			float mid_depth = (low_depth + high_depth) * 0.5;
+)";
+				if (flags[FLAG_INVERT_HEIGHTMAP]) {
+					code += "			float mid_surface = textureGrad(texture_heightmap, base_uv - p * mid_depth, height_uv_dx, height_uv_dy).r;\n";
+				} else {
+					code += "			float mid_surface = 1.0 - textureGrad(texture_heightmap, base_uv - p * mid_depth, height_uv_dx, height_uv_dy).r;\n";
+				}
+				code += R"(			if (mid_surface > mid_depth) {
+				low_depth = mid_depth;
+				low_diff = mid_surface - mid_depth;
+			} else {
+				high_depth = mid_depth;
+				high_diff = mid_surface - mid_depth;
+			}
+		}
+		weight = low_diff - high_diff > 0.0 ? high_diff / (high_diff - low_diff) : 0.0;
+		float height_hit = mix(high_depth, low_depth, weight);
+		ofs = base_uv - p * height_hit;
+)";
+			} else {
+				code += "		ofs = mix(ofs, prev_ofs, weight);\n";
+				if (heightmap_depth_offset || heightmap_self_shadow) {
+					code += "		float height_hit = current_depth - weight * layer_depth;\n";
+				}
+			}
 
 		} else {
 			if (flags[FLAG_INVERT_HEIGHTMAP]) {
@@ -1661,6 +1712,74 @@ void fragment() {)";
 			// This reduces the impression of depth, but avoids visible warping in the distance.
 			// Multiply the heightmap scale by 0.01 to improve heightmap scale usability.
 			code += "		vec2 ofs = base_uv - view_dir.xy * depth * heightmap_scale * 0.01;\n";
+			if (heightmap_depth_offset || heightmap_self_shadow) {
+				code += "		float height_hit = depth;\n";
+			}
+		}
+
+		if (heightmap_clip_edges) {
+			code += R"(
+		// Height Clip Edges: Enabled
+		if (any(lessThan(ofs, vec2(0.0))) || any(greaterThan(ofs, vec2(1.0)))) {
+			discard;
+		}
+)";
+		}
+
+		if (heightmap_self_shadow && shading_mode != SHADING_MODE_UNSHADED) {
+			// Soft shadow from a march through the height field towards the light, as in Tatarchuk, "Practical Parallax
+			// Occlusion Mapping", SIGGRAPH 2006.
+			code += R"(
+		// Height Self Shadow: Enabled
+		vec3 light_dir = MAIN_LIGHT_DIRECTION * mat3(TANGENT * heightmap_flip.x, -BINORMAL * heightmap_flip.y, NORMAL);
+		if (light_dir.z > 0.0) {
+			light_dir = normalize(light_dir);
+			vec2 reach = light_dir.xy / max(light_dir.z, 0.05) * height_hit * heightmap_scale * 0.01;
+			float occlusion = 0.0;
+			for (int i = 1; i <= heightmap_self_shadow_steps; i++) {
+				float travelled = float(i) / float(heightmap_self_shadow_steps);
+)";
+			if (flags[FLAG_INVERT_HEIGHTMAP]) {
+				code += "				float blocker = textureGrad(texture_heightmap, ofs + reach * travelled, height_uv_dx, height_uv_dy).r;\n";
+			} else {
+				code += "				float blocker = 1.0 - textureGrad(texture_heightmap, ofs + reach * travelled, height_uv_dx, height_uv_dy).r;\n";
+			}
+			code += R"(				occlusion = max(occlusion, (height_hit * (1.0 - travelled) - blocker) * (1.0 - travelled));
+			}
+			MAIN_LIGHT_VISIBILITY = 1.0 - clamp(occlusion * 10.0, 0.0, 1.0);
+		}
+)";
+		}
+
+		if (heightmap_depth_offset) {
+			// UV units to view space units from the screen derivatives (the cotangent frame of Schueler, "Normal Mapping
+			// Without Precomputed Tangents"). The point moves back along the view ray, so it stays under its pixel.
+			code += R"(
+		// Height Depth Offset: Enabled
+		float uv_det = height_uv_dx.x * height_uv_dy.y - height_uv_dx.y * height_uv_dy.x;
+		vec3 dp_du = dFdx(VERTEX) * height_uv_dy.y - dFdy(VERTEX) * height_uv_dx.y;
+		vec3 dp_dv = dFdy(VERTEX) * height_uv_dx.x - dFdx(VERTEX) * height_uv_dy.x;
+		float world_per_uv = abs(uv_det) > 1e-20 ? (length(dp_du) + length(dp_dv)) * 0.5 / abs(uv_det) : 0.0;
+		float ray_length = height_hit * heightmap_scale * 0.01 * world_per_uv;
+		vec3 displaced = VERTEX - VIEW * ray_length;
+
+		if (IN_SHADOW_PASS) {
+			DEPTH = FRAGCOORD.z;
+		} else {
+			vec4 displaced_clip = PROJECTION_MATRIX * vec4(displaced, 1.0);
+			DEPTH = displaced_clip.z / displaced_clip.w;
+			if (OUTPUT_IS_SRGB) {
+				DEPTH = DEPTH * 0.5 + 0.5;
+			}
+		}
+		// Decals are projected on the displaced point. Shadow maps hold the flat mesh, so lighting uses the point
+		// where the ray from the displaced point to the main light leaves the surface: it takes the same shadows.
+		DECAL_VERTEX = displaced;
+		float light_facing = dot(MAIN_LIGHT_DIRECTION, NORMAL);
+		if (light_facing > 0.2) {
+			LIGHT_VERTEX = displaced + MAIN_LIGHT_DIRECTION * (max(dot(VERTEX - displaced, NORMAL), 0.0) / light_facing);
+		}
+)";
 		}
 
 		code += "		base_uv = ofs;\n";
@@ -2954,6 +3073,14 @@ void BaseMaterial3D::_validate_property(PropertyInfo &p_property) const {
 		p_property.usage = PROPERTY_USAGE_NONE;
 	}
 
+	if (p_property.name == "heightmap_self_shadow_steps" && !heightmap_self_shadow) {
+		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
+	}
+
+	if (p_property.name == "heightmap_refine_steps" && !deep_parallax) {
+		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
+	}
+
 	if ((p_property.name == "heightmap_min_layers" || p_property.name == "heightmap_max_layers") && !deep_parallax) {
 		p_property.usage = PROPERTY_USAGE_NONE;
 	}
@@ -3170,6 +3297,53 @@ void BaseMaterial3D::set_heightmap_deep_parallax(bool p_enable) {
 
 bool BaseMaterial3D::is_heightmap_deep_parallax_enabled() const {
 	return deep_parallax;
+}
+
+void BaseMaterial3D::set_heightmap_depth_offset(bool p_enable) {
+	heightmap_depth_offset = p_enable;
+	_queue_shader_change();
+}
+
+bool BaseMaterial3D::is_heightmap_depth_offset_enabled() const {
+	return heightmap_depth_offset;
+}
+
+void BaseMaterial3D::set_heightmap_self_shadow(bool p_enable) {
+	heightmap_self_shadow = p_enable;
+	_queue_shader_change();
+	notify_property_list_changed();
+}
+
+bool BaseMaterial3D::is_heightmap_self_shadow_enabled() const {
+	return heightmap_self_shadow;
+}
+
+void BaseMaterial3D::set_heightmap_self_shadow_steps(int p_steps) {
+	heightmap_self_shadow_steps = p_steps;
+	_material_set_param(shader_names->heightmap_self_shadow_steps, p_steps);
+}
+
+int BaseMaterial3D::get_heightmap_self_shadow_steps() const {
+	return heightmap_self_shadow_steps;
+}
+
+void BaseMaterial3D::set_heightmap_refine_steps(int p_steps) {
+	heightmap_refine_steps = p_steps;
+	_material_set_param(shader_names->heightmap_refine_steps, p_steps);
+	_queue_shader_change();
+}
+
+int BaseMaterial3D::get_heightmap_refine_steps() const {
+	return heightmap_refine_steps;
+}
+
+void BaseMaterial3D::set_heightmap_clip_edges(bool p_enable) {
+	heightmap_clip_edges = p_enable;
+	_queue_shader_change();
+}
+
+bool BaseMaterial3D::is_heightmap_clip_edges_enabled() const {
+	return heightmap_clip_edges;
 }
 
 void BaseMaterial3D::set_heightmap_deep_parallax_min_layers(int p_layer) {
@@ -3848,6 +4022,17 @@ void BaseMaterial3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_heightmap_deep_parallax_max_layers", "layer"), &BaseMaterial3D::set_heightmap_deep_parallax_max_layers);
 	ClassDB::bind_method(D_METHOD("get_heightmap_deep_parallax_max_layers"), &BaseMaterial3D::get_heightmap_deep_parallax_max_layers);
 
+	ClassDB::bind_method(D_METHOD("set_heightmap_depth_offset", "enable"), &BaseMaterial3D::set_heightmap_depth_offset);
+	ClassDB::bind_method(D_METHOD("is_heightmap_depth_offset_enabled"), &BaseMaterial3D::is_heightmap_depth_offset_enabled);
+	ClassDB::bind_method(D_METHOD("set_heightmap_self_shadow", "enable"), &BaseMaterial3D::set_heightmap_self_shadow);
+	ClassDB::bind_method(D_METHOD("is_heightmap_self_shadow_enabled"), &BaseMaterial3D::is_heightmap_self_shadow_enabled);
+	ClassDB::bind_method(D_METHOD("set_heightmap_self_shadow_steps", "steps"), &BaseMaterial3D::set_heightmap_self_shadow_steps);
+	ClassDB::bind_method(D_METHOD("get_heightmap_self_shadow_steps"), &BaseMaterial3D::get_heightmap_self_shadow_steps);
+	ClassDB::bind_method(D_METHOD("set_heightmap_refine_steps", "steps"), &BaseMaterial3D::set_heightmap_refine_steps);
+	ClassDB::bind_method(D_METHOD("get_heightmap_refine_steps"), &BaseMaterial3D::get_heightmap_refine_steps);
+	ClassDB::bind_method(D_METHOD("set_heightmap_clip_edges", "enable"), &BaseMaterial3D::set_heightmap_clip_edges);
+	ClassDB::bind_method(D_METHOD("is_heightmap_clip_edges_enabled"), &BaseMaterial3D::is_heightmap_clip_edges_enabled);
+
 	ClassDB::bind_method(D_METHOD("set_heightmap_deep_parallax_flip_tangent", "flip"), &BaseMaterial3D::set_heightmap_deep_parallax_flip_tangent);
 	ClassDB::bind_method(D_METHOD("get_heightmap_deep_parallax_flip_tangent"), &BaseMaterial3D::get_heightmap_deep_parallax_flip_tangent);
 
@@ -4044,6 +4229,11 @@ void BaseMaterial3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "heightmap_deep_parallax"), "set_heightmap_deep_parallax", "is_heightmap_deep_parallax_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "heightmap_min_layers", PROPERTY_HINT_RANGE, "1,64,1"), "set_heightmap_deep_parallax_min_layers", "get_heightmap_deep_parallax_min_layers");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "heightmap_max_layers", PROPERTY_HINT_RANGE, "1,64,1"), "set_heightmap_deep_parallax_max_layers", "get_heightmap_deep_parallax_max_layers");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "heightmap_refine_steps", PROPERTY_HINT_RANGE, "0,16,1"), "set_heightmap_refine_steps", "get_heightmap_refine_steps");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "heightmap_depth_offset"), "set_heightmap_depth_offset", "is_heightmap_depth_offset_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "heightmap_self_shadow"), "set_heightmap_self_shadow", "is_heightmap_self_shadow_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "heightmap_self_shadow_steps", PROPERTY_HINT_RANGE, "1,64,1"), "set_heightmap_self_shadow_steps", "get_heightmap_self_shadow_steps");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "heightmap_clip_edges"), "set_heightmap_clip_edges", "is_heightmap_clip_edges_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "heightmap_flip_tangent"), "set_heightmap_deep_parallax_flip_tangent", "get_heightmap_deep_parallax_flip_tangent");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "heightmap_flip_binormal"), "set_heightmap_deep_parallax_flip_binormal", "get_heightmap_deep_parallax_flip_binormal");
 	ADD_PROPERTYI(PropertyInfo(Variant::OBJECT, "heightmap_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_texture", "get_texture", TEXTURE_HEIGHTMAP);
@@ -4390,6 +4580,8 @@ BaseMaterial3D::BaseMaterial3D(bool p_orm) :
 
 	set_heightmap_deep_parallax_min_layers(8);
 	set_heightmap_deep_parallax_max_layers(32);
+	set_heightmap_self_shadow_steps(16);
+	set_heightmap_refine_steps(0);
 	set_heightmap_deep_parallax_flip_tangent(false); //also sets binormal
 
 	set_z_clip_scale(1.0);

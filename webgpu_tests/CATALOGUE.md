@@ -108,6 +108,12 @@ webgpu_tests/rd_bake_uv2/run.sh --web
 webgpu_tests/rd_async_readback/run.sh
 webgpu_tests/rd_async_readback/run.sh --web
 
+# The frame graph's barriers under Vulkan synchronisation validation (board task 1095): two compute passes read one
+# written buffer, one of them behind a transfer chain, so the graph runs the other first. Run after a change to
+# rendering_device_graph.cpp. Lavapipe (CPU) is enough; needs the Khronos validation layer (VK_LAYER_PATH when it is not
+# installed system wide, otherwise it exits 77, skipped). Seconds with the editor built:
+webgpu_tests/vulkan_graph_sync/run.sh
+
 # Settings the Compatibility renderer ignores warn once and stay quiet at their defaults; is_dof_blur_supported() and
 # is_ssr_supported() (board task 885); CompositorEffects warn once, naming the node (898). Native GL on a hidden display, ~20 s
 # with the editor built:
@@ -283,6 +289,11 @@ webgpu_tests/visibility_dither/run.sh
 # per mesh option, the web export's size. Run after any change to the scene importer's mesh options or that export.
 # BEFORE=<editor without the change> also compares the imports with the setting at 0. ~1 min, no GPU.
 webgpu_tests/virtual_geometry/import_default.sh
+
+# Build-time displacement of an imported mesh (task 1108): a 2 m square of cobbles imported displaced and flat, then drawn on
+# Forward+: virtual geometry, an uneven edge against the sky and cast shadows. Run after a change to
+# editor/import/3d/mesh_displacement.cpp. ~30 s, needs a Vulkan card. A second argument keeps the pictures.
+webgpu_tests/virtual_geometry/displacement.sh
 
 # The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
 # places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
@@ -1140,3 +1151,12 @@ webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
 webgpu_tests/lighting_truth/run.sh <editor binary> [out dir]   # VARIANTS=base,rtgi_high for some; --web <editor binary> [out dir]
 # With sdfgi_y75 it also runs the scroll test (task 1156): the windowless room after jumping there, after walking there from room A
 # and for a camera that started there must be the same picture (at most 0.1% of pixels over 16 levels at 8 times exposure).
+
+## DLSS in your own game, and no NVIDIA code in a release (task 1113)
+
+```bash
+# The Linux export option "dlss/enabled" (off: no NVIDIA file; on: the .dlss template and rel libraries, or a clear error),
+# misc/scripts/check_no_nvidia.py (the release guard) and build-linux.sh --dlss-templates' refusal and .tpz. Stand-in
+# templates and libraries, no GPU, no display, about a minute with the editor built:
+webgpu_tests/dlss_export/run.sh [editor binary]
+```

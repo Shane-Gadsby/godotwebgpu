@@ -9997,12 +9997,10 @@ EditorNode::EditorNode() {
 
 	EditorExport::get_singleton()->add_export_plugin(texture_format_export_plugin);
 
-#ifdef DLSS_ENABLED
 	Ref<DLSSExportPlugin> dlss_export_plugin;
 	dlss_export_plugin.instantiate();
 
 	EditorExport::get_singleton()->add_export_plugin(dlss_export_plugin);
-#endif
 
 #ifdef RD_ENABLED
 	Ref<ShaderBakerExportPlugin> shader_baker_export_plugin;

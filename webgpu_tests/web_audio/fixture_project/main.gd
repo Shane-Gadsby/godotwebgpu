@@ -633,6 +633,9 @@ func _occlusion() -> void:
 
 	AudioServer.occlusion_enabled = true
 	_check("occlusion_enabled", AudioServer.occlusion_enabled)
+	# These checks are of what comes through the wall alone; _diffraction() has what gets round it.
+	_check("diffraction_on_by_default", AudioServer.diffraction_enabled)
+	AudioServer.diffraction_enabled = false
 	_check("occlusion_active", AudioServer.is_occlusion_active())
 	for quality in [AudioServer.OCCLUSION_QUALITY_HIGH, AudioServer.OCCLUSION_QUALITY_LOW, AudioServer.OCCLUSION_QUALITY_MEDIUM]:
 		AudioServer.occlusion_quality = quality
@@ -721,6 +724,98 @@ func _occlusion() -> void:
 	_check("occlusion_switched_off_hears_everything", player.get_occlusion_gain() == 1.0)
 	player.queue_free()
 	camera.queue_free()
+
+
+# Diffraction: a sound to the left in a hall, heard from a porch through a doorway to the right. The search is the engine's
+# C++ on both platforms; what it finds is applied as occlusion's gain and low-pass and as the direction the sound is panned
+# from, which must reach the output of a Stream playback and, on the web, of a Sample playback alike.
+func _diffraction() -> void:
+	var camera := Camera3D.new()
+	add_child(camera)
+	camera.position = Vector3(0, 1.6, 0)
+	camera.make_current()
+	var walls := []
+	for box: Array in [
+			[Vector3(-8, -0.3, -8), Vector3(8, 0, 4)],
+			[Vector3(-8, 0, -1.3), Vector3(1.4, 3, -1)],
+			[Vector3(2.6, 0, -1.3), Vector3(8, 3, -1)],
+			[Vector3(1.4, 2.1, -1.3), Vector3(2.6, 3, -1)],
+			[Vector3(-8, 3, -8), Vector3(8, 3.3, 4)],
+			[Vector3(-8.3, 0, -8), Vector3(-7.9, 3, 4)],
+			[Vector3(7.9, 0, -8), Vector3(8.3, 3, 4)]]:
+		var body := StaticBody3D.new()
+		var shape := CollisionShape3D.new()
+		shape.shape = BoxShape3D.new()
+		shape.shape.size = box[1] - box[0]
+		body.add_child(shape)
+		body.position = (box[0] + box[1]) * 0.5
+		add_child(body)
+		walls.push_back(body)
+	var solid := AcousticMaterial.new()
+	solid.transmission = 0.03
+	solid.cutoff_frequency = 500.0
+	AudioServer.occlusion_default_material = solid
+	AudioServer.occlusion_enabled = true
+
+	var types := [AudioServer.PLAYBACK_TYPE_STREAM]
+	if OS.has_feature("web"):
+		types.push_back(AudioServer.PLAYBACK_TYPE_SAMPLE)
+	var gains := []
+	for type: int in types:
+		var kind := "sample" if type == AudioServer.PLAYBACK_TYPE_SAMPLE else "stream"
+		var player := AudioStreamPlayer3D.new()
+		player.stream = _wav(0.4, AudioStreamWAV.LOOP_FORWARD, 0.0, 0.4)
+		player.max_distance = 0.0
+		player.unit_size = 10.0
+		player.attenuation_filter_db = 0.0
+		player.playback_type = type
+		player.bus = &"Master" if type == AudioServer.PLAYBACK_TYPE_SAMPLE else &"Capture"
+		add_child(player)
+		player.position = Vector3(-1, 1.2, -4)
+		AudioServer.diffraction_enabled = false
+		player.play()
+		var off := await _ear_levels(type)
+		_check("diffraction_off_is_the_wall_alone_" + kind, player.get_diffraction_direction() == Vector3() and absf(player.get_occlusion_gain() - 0.03) < 0.01)
+		AudioServer.diffraction_enabled = true
+		var on := await _ear_levels(type)
+		_log("diffraction_%s_ears" % kind, "off %f %f on %f %f" % [off.x, off.y, on.x, on.y])
+		_check("diffraction_louder_" + kind, on.length() > off.length() * 2.0)
+		_check("diffraction_from_the_door_" + kind, player.get_diffraction_direction().x > 0.5 and on.y > on.x and off.x > off.y)
+		gains.push_back(on.length() / maxf(off.length(), 1e-9))
+		player.queue_free()
+		await _physics_frames(10)
+	if gains.size() > 1:
+		_log("diffraction_rise", "stream %f sample %f" % [gains[0], gains[1]])
+		_check("diffraction_sample_matches_stream", absf(gains[1] / gains[0] - 1.0) < 0.2)
+
+	for body: Node in walls:
+		body.queue_free()
+	AudioServer.occlusion_default_material = null
+	AudioServer.occlusion_enabled = false
+	camera.queue_free()
+
+
+# The level in the left and the right ear once a change has settled, over three loops of the 0.4 s sound.
+func _ear_levels(type: int) -> Vector2:
+	await get_tree().create_timer(1.0).timeout
+	var sum := Vector2.ZERO
+	if type == AudioServer.PLAYBACK_TYPE_SAMPLE:
+		for i in 3:
+			var both: PackedStringArray = str(JavaScriptBridge.eval("window.godotAudioTap.ears()")).split(" ")
+			sum += Vector2(pow(both[0].to_float(), 2), pow(both[1].to_float(), 2))
+			await get_tree().create_timer(0.75).timeout
+		return Vector2(sqrt(sum.x / 3.0), sqrt(sum.y / 3.0))
+	var capture := AudioServer.get_bus_effect(AudioServer.get_bus_index(&"Capture"), 0) as AudioEffectCapture
+	capture.clear_buffer()
+	var wanted := int(1.2 * AudioServer.get_mix_rate())
+	var count := 0
+	var deadline := Time.get_ticks_msec() + 20000
+	while count < wanted and Time.get_ticks_msec() < deadline:
+		await get_tree().physics_frame
+		for f in capture.get_buffer(capture.get_frames_available()):
+			sum += f * f
+			count += 1
+	return Vector2(sqrt(sum.x / maxf(count, 1)), sqrt(sum.y / maxf(count, 1)))
 
 
 # Path-traced reverb: a looping 3D sound in a closed room, then in the open. The tracer and the estimate are the engine's C++
@@ -1260,6 +1355,7 @@ func _ready() -> void:
 		await _spatial_and_polyphonic()
 		await _hrtf()
 		await _occlusion()
+		await _diffraction()
 		await _reverb()
 		await _reverb_rooms()
 		await _stream_playback()
