@@ -3274,6 +3274,22 @@ void main() {
 	energy_compensation = get_energy_compensation(f0, env_brdf_white(roughness, clamp(dot(normal, view), 0.0, 1.0)));
 #endif
 
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(MODE_UNSHADED) && !defined(MODE_RENDER_DEPTH)
+	// Diffuse energy preservation: what the specular lobe reflects is not there for the diffuse one, so both diffuse parts
+	// are scaled by 1 - E_spec. E_spec is the directional albedo of the dielectric's specular lobe for this view, computed as
+	// the reflections are: the split sum's two terms (Karis, "Real Shading in Unreal Engine 4", SIGGRAPH 2013 course), times
+	// the multiple scattering compensation (Filament documentation, "Energy loss in specular reflectance"). Metals have no
+	// diffuse part, so the dielectric's F0 alone is what counts.
+	float diffuse_energy;
+	{
+		float dielectric_f0 = 0.16 * specular * specular;
+		vec2 split_sum = env_brdf_approx(roughness, clamp(dot(normal, view), 0.0, 1.0));
+		float f90 = clamp(50.0 * dielectric_f0, 0.0, 1.0);
+		float e_spec = get_energy_compensation(vec3(dielectric_f0), split_sum.x + split_sum.y).x * (split_sum.x * dielectric_f0 + split_sum.y * f90);
+		diffuse_energy = 1.0 - clamp(e_spec, 0.0, 1.0);
+	}
+#endif
+
 #ifdef BASE_PASS
 	/////////////////////// LIGHTING //////////////////////////////
 
@@ -4078,6 +4094,14 @@ void main() {
 	diffuse_light *= 1.0 - metallic;
 	ambient_light *= 1.0 - metallic;
 
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(MODE_UNSHADED)
+	ambient_light *= diffuse_energy;
+// A light() function writes what it wants; without a specular highlight there is nothing to take from.
+#if !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
+	diffuse_light *= diffuse_energy;
+#endif
+#endif
+
 	frag_color = vec4(diffuse_light + specular_light, alpha);
 	frag_color.rgb += emission * scene_data_block.data.emissive_exposure_normalization + ambient_light;
 #endif //!MODE_UNSHADED
@@ -4127,6 +4151,9 @@ void main() {
 	diffuse_light *= ao;
 	specular_light *= ao;
 	diffuse_light *= 1.0 - metallic;
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
+	diffuse_light *= diffuse_energy;
+#endif
 	vec3 additive_light_color = diffuse_light + specular_light;
 
 #ifndef FOG_DISABLED

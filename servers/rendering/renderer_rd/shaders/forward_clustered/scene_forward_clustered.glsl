@@ -2702,6 +2702,25 @@ void fragment_shader(in SceneData scene_data) {
 	f0 = mix(f0, f0_Clear_Coat_To_Surface(f0), clearcoat);
 #endif
 
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON)
+	// Diffuse energy preservation: what the specular lobe reflects is not there for the diffuse one, so both diffuse parts
+	// are scaled by 1 - E_spec. E_spec is the directional albedo of the dielectric's specular lobe for this view, computed as
+	// the reflections are: the split sum's two terms (Karis, "Real Shading in Unreal Engine 4", SIGGRAPH 2013 course), times
+	// the multiple scattering compensation (Filament documentation, "Energy loss in specular reflectance"). Metals have no
+	// diffuse part, so the dielectric's F0 alone is what counts.
+	float diffuse_energy;
+	{
+		float dielectric_f0 = 0.16 * specular * specular;
+#ifdef LIGHT_CLEARCOAT_USED
+		dielectric_f0 = mix(dielectric_f0, f0_Clear_Coat_To_Surface(vec3(dielectric_f0)).x, clearcoat);
+#endif
+		vec2 split_sum = prefiltered_dfg(roughness, clamp(dot(normal, view), 0.0001, 1.0));
+		float f90 = clamp(50.0 * dielectric_f0, 0.0, 1.0);
+		float e_spec = get_energy_compensation(vec3(dielectric_f0), split_sum.y).x * ((f90 - dielectric_f0) * split_sum.x + dielectric_f0 * split_sum.y);
+		diffuse_energy = 1.0 - clamp(e_spec, 0.0, 1.0);
+	}
+#endif
+
 #ifndef AMBIENT_LIGHT_DISABLED
 	{
 #if defined(DIFFUSE_TOON)
@@ -3598,6 +3617,14 @@ void fragment_shader(in SceneData scene_data) {
 	// apply metallic
 	diffuse_light *= 1.0 - metallic;
 	ambient_light *= 1.0 - metallic;
+
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(MODE_UNSHADED)
+	ambient_light *= diffuse_energy;
+// A light() function writes what it wants; without a specular highlight there is nothing to take from.
+#if !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
+	diffuse_light *= diffuse_energy;
+#endif
+#endif
 
 #ifndef FOG_DISABLED
 	//restore fog

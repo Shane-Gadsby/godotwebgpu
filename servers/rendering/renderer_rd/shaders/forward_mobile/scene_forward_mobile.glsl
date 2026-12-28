@@ -1980,6 +1980,31 @@ void main() {
 	f0 = mix(f0, f0_Clear_Coat_To_Surface(f0), clearcoat);
 #endif
 
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON)
+	// Diffuse energy preservation: what the specular lobe reflects is not there for the diffuse one, so both diffuse parts
+	// are scaled by 1 - E_spec. E_spec is the directional albedo of the dielectric's specular lobe for this view, computed as
+	// the reflections are: the split sum's two terms (Karis, "Real Shading in Unreal Engine 4", SIGGRAPH 2013 course), times
+	// the multiple scattering compensation (Filament documentation, "Energy loss in specular reflectance"). Metals have no
+	// diffuse part, so the dielectric's F0 alone is what counts.
+	half diffuse_energy;
+	{
+		half dielectric_f0 = half(0.16) * specular * specular;
+#ifdef LIGHT_CLEARCOAT_USED
+		dielectric_f0 = mix(dielectric_f0, f0_Clear_Coat_To_Surface(hvec3(dielectric_f0)).x, clearcoat);
+#endif
+		// Environment BRDF approximation (Lazarov 2013), as the reflections below.
+		const hvec4 c0 = hvec4(-1.0, -0.0275, -0.572, 0.022);
+		const hvec4 c1 = hvec4(1.0, 0.0425, 1.04, -0.04);
+		hvec4 r = roughness * c0 + c1;
+		half ndotv = clamp(dot(normal, view), half(0.0), half(1.0));
+		half a004 = min(r.x * r.x, exp2(half(-9.28) * ndotv)) * r.x + r.y;
+		hvec2 env = hvec2(-1.04, 1.04) * a004 + r.zw;
+		half f90 = clamp(half(50.0) * dielectric_f0, half(0.0), half(1.0));
+		half e_spec = (half(1.0) + dielectric_f0 * (half(1.0) / (env.x + env.y) - half(1.0))) * (env.x * dielectric_f0 + env.y * f90);
+		diffuse_energy = half(1.0) - clamp(e_spec, half(0.0), half(1.0));
+	}
+#endif
+
 #ifndef AMBIENT_LIGHT_DISABLED
 	{
 #if defined(DIFFUSE_TOON)
@@ -2426,6 +2451,14 @@ void main() {
 	// apply metallic
 	diffuse_light *= half(1.0) - metallic;
 	ambient_light *= half(1.0) - metallic;
+
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(MODE_UNSHADED)
+	ambient_light *= diffuse_energy;
+// A light() function writes what it wants; without a specular highlight there is nothing to take from.
+#if !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
+	diffuse_light *= diffuse_energy;
+#endif
+#endif
 
 #ifdef MODE_MULTIPLE_RENDER_TARGETS
 

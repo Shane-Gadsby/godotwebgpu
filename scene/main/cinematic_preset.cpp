@@ -311,6 +311,8 @@ Dictionary CinematicPreset::get_project_settings(LightingTier p_lighting_tier) {
 	settings["rendering/camera/depth_of_field/depth_of_field_bokeh_quality"] = int(RSE::DOF_BLUR_QUALITY_HIGH);
 	settings["rendering/camera/depth_of_field/depth_of_field_use_jitter"] = true;
 	settings["rendering/gpu_driven/enabled"] = true;
+	// Diffuse light gives up what the specular reflection takes.
+	settings["rendering/shading/diffuse_energy_preservation"] = true;
 	// Ambient occlusion that does not turn bright surfaces grey.
 	settings["rendering/lights_and_shadows/multi_bounce_occlusion/enabled"] = true;
 	settings.merge(get_lighting_project_settings(p_lighting_tier));

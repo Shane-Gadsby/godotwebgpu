@@ -1005,6 +1005,15 @@ webgpu_tests/skinned_normals/run.sh [editor]
 # vector:
 webgpu_tests/orthographic_view/run.sh [editor] [picture folder]
 
+# White furnace test (task 1101): spheres under a uniform white sky on Forward+, Mobile and Compatibility; with
+# rendering/shading/diffuse_energy_preservation on every row reads 1.00 +/- 0.01 of what it should, without it the
+# uncoated dielectrics read above 1.02 and the metal and black rows are unchanged; lavapipe/llvmpipe, hidden display
+# (~1 min). Run after a change to how a scene shader weighs diffuse against specular light:
+webgpu_tests/furnace/run.sh [editor] [picture folder]
+# The same project exported as WebGPU and WebGL 2 and run in a real-GPU Chrome (~3 min, needs this tree's web
+# templates, named by WEBGPU_TEMPLATE and WEBGL_TEMPLATE):
+OUT=<scratch folder> webgpu_tests/furnace/web.sh [editor]
+
 # MultiMesh and particle draws on the Compatibility renderer (task 848): 1, 50 and 500 of each, still and changing, set up no
 # vertex attribute once drawn; scenes reached by freeing and reallocating instance buffers and meshes draw like fresh ones and
 # leave no more vertex arrays alive; real-GPU Chrome and native GL, hidden display (~2 min). Run after any change to instance

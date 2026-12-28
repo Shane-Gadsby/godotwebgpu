@@ -78,7 +78,7 @@
 			<return type="Dictionary" />
 			<param index="0" name="lighting_tier" type="int" enum="CinematicPreset.LightingTier" default="0" />
 			<description>
-				Returns the project settings [method write_project_settings] writes, by name: debanding, anisotropic filtering, FSR 3 at native resolution, circular depth of field at high quality with jitter, GPU-driven rendering and multi-bounce ambient occlusion, then the settings of the lighting tier: the SSAO method, contact shadows, the shadow clipmap (off), the shadow atlas sizes and the ray tracing qualities.
+				Returns the project settings [method write_project_settings] writes, by name: debanding, anisotropic filtering, FSR 3 at native resolution, circular depth of field at high quality with jitter, GPU-driven rendering, diffuse energy preservation and multi-bounce ambient occlusion, then the settings of the lighting tier: the SSAO method, contact shadows, the shadow clipmap (off), the shadow atlas sizes and the ray tracing qualities.
 			</description>
 		</method>
 		<method name="write_project_settings" qualifiers="static">
