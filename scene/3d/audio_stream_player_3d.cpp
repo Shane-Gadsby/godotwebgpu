@@ -316,7 +316,8 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 			if (setplayback.is_valid() && setplay.get() >= 0) {
 				internal->active.set();
 				HashMap<StringName, Vector<AudioFrame>> bus_map;
-				bus_map[_get_actual_bus()] = volume_vector;
+				reverb_source_bus = _get_actual_bus();
+				bus_map[reverb_source_bus] = volume_vector;
 				AudioServer::get_singleton()->start_playback_stream(setplayback, bus_map, setplay.get(), actual_pitch_scale, linear_attenuation, attenuation_filter_cutoff_hz);
 				AudioServer::get_singleton()->set_playback_hrtf(setplayback, hrtf_applied, hrtf_direction);
 				_apply_occlusion(setplayback);
@@ -605,6 +606,12 @@ Vector<AudioFrame> AudioStreamPlayer3D::_update_panning() {
 	// reverb_send scales it: 1 is the sound at its own volume, 0.5 half of that in amplitude.
 	reverb_send_gain = (has_any_listener_in_range && use_reverb && AudioServer::get_singleton()->is_reverb_active()) ? Math::db_to_linear(internal->volume_db) * reverb_range * reverb_send : 0.0f;
 	reverb_coupling = reverb_coupling_max;
+	reverb_source_bus = internal->bus;
+#ifndef PHYSICS_3D_DISABLED
+	if (area && area->is_overriding_audio_bus()) {
+		reverb_source_bus = area->get_audio_bus_name();
+	}
+#endif // PHYSICS_3D_DISABLED
 	for (Ref<AudioStreamPlayback> &playback : internal->stream_playbacks) {
 		_apply_reverb(playback);
 	}
@@ -906,7 +913,7 @@ float AudioStreamPlayer3D::_get_reverb_listener_send() const {
 }
 
 void AudioStreamPlayer3D::_apply_reverb(const Ref<AudioStreamPlayback> &p_playback) {
-	AudioServer::get_singleton()->set_playback_reverb_send(p_playback, AudioReverb::quantize_send(_get_reverb_own_send()), reverb_zone, AudioReverb::quantize_send(_get_reverb_listener_send()));
+	AudioServer::get_singleton()->set_playback_reverb_send(p_playback, AudioReverb::quantize_send(_get_reverb_own_send()), reverb_zone, AudioReverb::quantize_send(_get_reverb_listener_send()), reverb_source_bus);
 }
 
 void AudioStreamPlayer3D::set_use_reverb(bool p_enable) {

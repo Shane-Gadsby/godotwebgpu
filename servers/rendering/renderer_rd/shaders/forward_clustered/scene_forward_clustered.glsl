@@ -1778,10 +1778,23 @@ void fragment_shader(in SceneData scene_data) {
 	float rim_tint = 0.0;
 	float clearcoat = 0.0;
 	float clearcoat_roughness = 0.0;
+#ifdef CLEARCOAT_NORMAL_MAP_USED
+	vec3 clearcoat_normal_map = vec3(0.5, 0.5, 1.0);
+	float clearcoat_normal_map_depth = 1.0;
+#endif
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	vec3 clearcoat_tint = vec3(1.0);
+	float clearcoat_thickness = 1.0;
+#endif
 #ifdef LIGHT_SHEEN_USED
 	float sheen = 0.0;
 	vec3 sheen_color = vec3(1.0);
 	float sheen_roughness = 0.5;
+#endif
+#ifdef LIGHT_IRIDESCENCE_USED
+	float iridescence = 0.0;
+	float iridescence_ior = 1.3;
+	float iridescence_thickness = 400.0;
 #endif
 	float anisotropy = 0.0;
 	vec2 anisotropy_flow = vec2(1.0, 0.0);
@@ -1915,6 +1928,9 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 #endif
 
+#ifdef LIGHT_CLEARCOAT_NORMAL_USED
+	vec3 clearcoat_normal = normalize(normal_highp);
+#endif
 	{
 #CODE : FRAGMENT
 	}
@@ -1950,6 +1966,12 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef NORMAL_USED
 	vec3 geo_normal = normalize(normal);
 #endif // NORMAL_USED
+
+#ifdef LIGHT_CLEARCOAT_NORMAL_USED
+	clearcoat_normal = normalize(clearcoat_normal);
+#elif defined(LIGHT_CLEARCOAT_USED) && defined(NORMAL_USED)
+	vec3 clearcoat_normal = geo_normal;
+#endif
 
 #ifndef USE_SHADOW_TO_OPACITY
 
@@ -2055,6 +2077,14 @@ void fragment_shader(in SceneData scene_data) {
 #elif defined(NORMAL_USED)
 	normal = geo_normal;
 #endif // NORMAL_MAP_USED
+
+#ifdef CLEARCOAT_NORMAL_MAP_USED
+	{
+		vec3 cc_map = vec3(clearcoat_normal_map.xy * 2.0 - 1.0, 0.0);
+		cc_map.z = sqrt(max(0.0, 1.0 - dot(cc_map.xy, cc_map.xy)));
+		clearcoat_normal = normalize(mix(clearcoat_normal, tangent * cc_map.x + binormal * cc_map.y + clearcoat_normal * cc_map.z, clearcoat_normal_map_depth));
+	}
+#endif // CLEARCOAT_NORMAL_MAP_USED
 
 #ifdef BENT_NORMAL_MAP_USED
 	bent_normal_map.xy = bent_normal_map.xy * 2.0 - 1.0;
@@ -2324,8 +2354,28 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 indirect_specular_light = vec3(0.0, 0.0, 0.0);
 	vec3 diffuse_light = vec3(0.0, 0.0, 0.0);
 	vec3 ambient_light = vec3(0.0, 0.0, 0.0);
+#if defined(LIGHT_CLEARCOAT_LAYER_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	cc_layer_absorption = pow(max(vec3(clearcoat_tint), vec3(1e-4)), vec3(max(clearcoat_thickness, 0.0)));
+	{
+		// A rough coat blurs what is under it: OpenPBR's roughening, r' = (r^4 + 2 r_coat^4)^(1/4). r_coat^4 is the
+		// coat's GGX alpha squared, and its alpha here is the one its own lobe uses.
+		float coat_alpha = mix(0.001, 0.1, clearcoat_roughness);
+		float r2 = roughness * roughness;
+		float widened = sqrt(sqrt(min(1.0, r2 * r2 + 2.0 * coat_alpha * coat_alpha)));
+		roughness = mix(roughness, widened, clearcoat);
+	}
+#endif // LIGHT_CLEARCOAT_LAYER_USED
 #if defined(LIGHT_SHEEN_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 	sheen_setup(sheen, sheen_color, sheen_roughness, clamp(dot(normal, view), 0.0, 1.0));
+#endif
+#if defined(LIGHT_IRIDESCENCE_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	{
+		vec3 irid_f0 = F0(metallic, specular, albedo);
+#ifdef LIGHT_CLEARCOAT_USED
+		irid_f0 = mix(irid_f0, f0_Clear_Coat_To_Surface(irid_f0), clearcoat);
+#endif
+		iridescence_setup(iridescence, iridescence_ior, iridescence_thickness, vec3(irid_f0), float(dot(normal, view)));
+	}
 #endif
 
 #ifndef MODE_UNSHADED
@@ -2420,8 +2470,8 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 cc_ref_vec = vec3(0.0);
 
 	if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_REFLECTION_CUBEMAP)) {
-		cc_ref_vec = reflect(-view, geo_normal);
-		cc_ref_vec = mix(cc_ref_vec, geo_normal, mix(0.001, 0.1, clearcoat_roughness));
+		cc_ref_vec = reflect(-view, clearcoat_normal);
+		cc_ref_vec = mix(cc_ref_vec, clearcoat_normal, mix(0.001, 0.1, clearcoat_roughness));
 
 		vec3 cc_radiance_ref_vec = scene_data.radiance_inverse_xform * cc_ref_vec;
 		float roughness_lod = sqrt(mix(0.001, 0.1, clearcoat_roughness)) * MAX_ROUGHNESS_LOD;
@@ -2572,7 +2622,7 @@ void fragment_shader(in SceneData scene_data) {
 								rim, rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-								clearcoat, clearcoat_roughness, geo_normal,
+								clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 								binormal,
@@ -3002,6 +3052,9 @@ void fragment_shader(in SceneData scene_data) {
 		float f90 = clamp(50.0 * dielectric_f0, 0.0, 1.0);
 		float e_spec = get_energy_compensation(vec3(dielectric_f0), split_sum.y).x * ((f90 - dielectric_f0) * split_sum.x + dielectric_f0 * split_sum.y);
 		diffuse_energy = 1.0 - clamp(e_spec, 0.0, 1.0);
+#ifdef LIGHT_IRIDESCENCE_USED
+		diffuse_energy = mix(diffuse_energy, 1.0, iridescence_amount); // iridescence_base_scale() takes its place.
+#endif
 	}
 #endif
 
@@ -3015,22 +3068,40 @@ void fragment_shader(in SceneData scene_data) {
 		float NdotV = clamp(dot(normal, view), 0.0001, 1.0);
 		vec2 envBRDF = prefiltered_dfg(roughness, NdotV);
 		// Multiscattering
+#ifdef LIGHT_IRIDESCENCE_USED
+		energy_compensation = get_energy_compensation(mix(f0, iridescence_fresnel, iridescence_amount), envBRDF.y);
+#else
 		energy_compensation = get_energy_compensation(f0, envBRDF.y);
+#endif
 
 		// cheap luminance approximation
 		float f90 = clamp(50.0 * f0.g, metallic, 1.0);
+#ifdef LIGHT_IRIDESCENCE_USED
+		// The film's term stands for both F0 and F90, so the split sum's total is what reflects it.
+		indirect_specular_light *= energy_compensation * mix((f90 - f0) * envBRDF.x + f0 * envBRDF.y, iridescence_fresnel * envBRDF.y, iridescence_amount);
+#else
 		indirect_specular_light *= energy_compensation * ((f90 - f0) * envBRDF.x + f0 * envBRDF.y);
+#endif
 
 #ifdef LIGHT_CLEARCOAT_USED
-		float geo_NdotV = max(dot(geo_normal, view), 0.0001); // We want to use geometric normal, not normal_map
+		float geo_NdotV = max(dot(clearcoat_normal, view), 0.0001); // We want to use geometric normal, not normal_map
 		// The clearcoat layer assumes an IOR of 1.5 (4% reflectance).
 		// Attenuate underlying diffuse/specular by clearcoat fresnel (ONLY fresnel, hence we don't just invert the BRDF below).
 		float NdotV5 = SchlickFresnel(geo_NdotV);
 		float F = mix(0.04, 1.0, NdotV5) * clearcoat;
 		float cc_attenuation = 1.0 - F;
 
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+		{
+			// In and out: the reflection goes in along the mirror of the view, sky light from all around.
+			float cc_path = cc_layer_path(geo_NdotV);
+			ambient_light *= cc_attenuation * CC_LAYER_DIFFUSE_ENTRY(clearcoat) * cc_layer_tint(cc_path + CC_LAYER_DIFFUSE_PATH, clearcoat);
+			indirect_specular_light *= cc_attenuation * cc_attenuation * cc_layer_tint(2.0 * cc_path, clearcoat);
+		}
+#else
 		ambient_light *= cc_attenuation;
 		indirect_specular_light *= cc_attenuation;
+#endif // LIGHT_CLEARCOAT_LAYER_USED
 #ifdef LIGHT_SHEEN_USED
 		sheen_coat_attenuation = cc_attenuation; // The coat lies over the sheen too.
 #endif
@@ -3054,7 +3125,11 @@ void fragment_shader(in SceneData scene_data) {
 
 #ifdef USE_VERTEX_LIGHTING
 	diffuse_light += diffuse_light_interp.rgb;
+#ifdef LIGHT_IRIDESCENCE_USED
+	direct_specular_light += specular_light_interp.rgb * mix(f0, iridescence_fresnel, iridescence_amount);
+#else
 	direct_specular_light += specular_light_interp.rgb * f0;
+#endif
 #endif
 
 	{ // Directional light.
@@ -3479,7 +3554,7 @@ void fragment_shader(in SceneData scene_data) {
 					rim, rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-					clearcoat, clearcoat_roughness, geo_normal,
+					clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 					binormal,
@@ -3545,7 +3620,7 @@ void fragment_shader(in SceneData scene_data) {
 						rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-						clearcoat, clearcoat_roughness, geo_normal,
+						clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 						binormal, tangent, anisotropy,
@@ -3608,7 +3683,7 @@ void fragment_shader(in SceneData scene_data) {
 						rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-						clearcoat, clearcoat_roughness, geo_normal,
+						clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 						binormal, tangent, anisotropy,
@@ -3671,7 +3746,7 @@ void fragment_shader(in SceneData scene_data) {
 						rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-						clearcoat, clearcoat_roughness, geo_normal,
+						clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif
 #ifdef LIGHT_ANISOTROPY_USED
 						binormal, tangent, anisotropy,
@@ -3903,6 +3978,11 @@ void fragment_shader(in SceneData scene_data) {
 #if !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
 	diffuse_light *= diffuse_energy;
 #endif
+#endif
+
+#if defined(LIGHT_IRIDESCENCE_USED) && !defined(MODE_UNSHADED)
+	diffuse_light *= iridescence_base_scale();
+	ambient_light *= iridescence_base_scale();
 #endif
 
 #if defined(LIGHT_SHEEN_USED) && !defined(MODE_UNSHADED)
