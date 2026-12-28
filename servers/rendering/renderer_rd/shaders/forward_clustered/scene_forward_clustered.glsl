@@ -1211,6 +1211,103 @@ float shadow_clipmap_sample(vec3 p_vertex, vec3 p_geo_normal, vec3 p_light_dir, 
 	}
 	return 1.0;
 }
+#ifdef LIGHT_TRANSMITTANCE_USED
+// Light through a thin part (subsurface transmittance) needs the thickness between the point and the surface nearest to
+// the light, which the clipmap holds: the stored depth minus the point's own, in metres. Under the dipole and skin
+// profiles of scene_forward_lights_inc.glsl this is what the cascades' path computes, without their bias: it is the
+// lookup that moves inward along the normal (so that it lands on the object at its outline), never the depth compared.
+//
+// Coarse texels cannot tell an ear from the head behind it, so the light through fades out between these two texel
+// sizes (metres). The depth is not the limit: a D32 step is under a millimetre at every level.
+#define SHADOW_CLIPMAP_THICKNESS_FADE_FROM 0.02
+#define SHADOW_CLIPMAP_THICKNESS_FADE_TO 0.04
+
+// The thickness one level sees at p_q (light space, relative to the camera), p_n the geometric normal in light space.
+// y is 0 when the level cannot answer (as for the shadow), z as in shadow_clipmap_level().
+vec3 shadow_clipmap_level_thickness(uint p_level, vec3 p_q, vec3 p_n, float p_none) {
+	ShadowClipmapLevel lv = shadow_clipmap.levels[p_level];
+	float texel = lv.params.x;
+	// The receiver's plane: how its depth towards the light changes per metre along the light's x and y. Kept below a
+	// slope of 10.
+	vec2 slope = -p_n.xy / (p_n.z < 0.0 ? min(p_n.z, -0.1) : max(p_n.z, 0.1));
+	vec2 shift = -p_n.xy * (max(abs(lv.bias.z), texel) * (lv.bias.z < 0.0 ? -1.0 : 1.0));
+	vec3 q = vec3(p_q.xy + shift, p_q.z + dot(slope, shift));
+
+	vec2 rel = q.xy - lv.window.xy;
+	if (max(abs(rel.x), abs(rel.y)) >= lv.window.w) {
+		return vec3(p_none, 0.0, 0.0);
+	}
+	ivec2 page = (ivec2(lv.params.yz) + ivec2((rel * lv.window.z + 0.5) * 32.0)) & 31;
+	uint row = p_level * 32u + uint(page.y);
+	if (((shadow_clipmap.valid[row >> 2u][row & 3u] >> uint(page.x)) & 1u) == 0u) {
+		return vec3(p_none, 0.0, 0.0);
+	}
+	float depth = (lv.camera.z - q.z) * lv.camera.w;
+	if (depth <= 0.0 || depth >= 1.0) {
+		return vec3(p_none, 0.0, 0.0);
+	}
+	vec2 from_focus = abs(q.xy - lv.focus.xy);
+	float edge = smoothstep(0.85, 1.0, max(from_focus.x, from_focus.y) / lv.params.w);
+
+	// The same 2x2 texels as shadow_clipmap_tap(), here read for their depth.
+	float resolution = lv.place.z;
+	float array_resolution = 1.0 / shadow_clipmap.header.y;
+	bool shared_layer = resolution < array_resolution;
+	vec2 uv = fract(q.xy * lv.window.z + lv.camera.xy);
+	vec2 at = (shared_layer ? fract(uv) : uv) * resolution - 0.5;
+	vec2 f = fract(at);
+	vec2 corner = floor(at) + 1.0;
+	if (shared_layer) {
+		corner = clamp(corner, vec2(1.0), vec2(resolution - 1.0)) + vec2(mod(lv.place.w, 2.0), floor(lv.place.w * 0.5)) * resolution;
+	}
+	corner /= array_resolution;
+	vec4 d = textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, lv.place.x), 0);
+	if (lv.place.y >= 0.0) {
+		// Moving and skinned casters: whichever of the two layers is nearer to the light.
+		d = max(d, textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, lv.place.y), 0));
+	}
+
+	// Each texel against the depth the receiver's plane has over it.
+	vec2 gradient = slope * (texel * lv.camera.w);
+	vec4 ref = 1.0 - depth + gradient.x * (vec4(0.0, 1.0, 1.0, 0.0) - f.x) + gradient.y * (vec4(1.0, 1.0, 0.0, 0.0) - f.y);
+	vec4 thickness = (d - ref) / lv.camera.w;
+	// A texel that holds nothing as near to the light as the receiver missed the object (its outline, or nothing drawn
+	// there): it says nothing about the thickness and is left out.
+	vec4 weight = vec4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y)) * vec4(greaterThan(thickness, vec4(-0.001 - texel)));
+	float total = dot(weight, vec4(1.0));
+	float result = total > 0.0001 ? min(dot(max(thickness, vec4(0.0)), weight) / total, p_none) : p_none;
+	return vec3(mix(result, p_none, smoothstep(SHADOW_CLIPMAP_THICKNESS_FADE_FROM, SHADOW_CLIPMAP_THICKNESS_FADE_TO, texel)), 1.0, edge);
+}
+
+// The thickness at a point from the level that answers for it, blended into the next one where the shadow is (see
+// shadow_clipmap_sample(), whose choice of level this repeats). p_none, the material's transmittance depth, lets no
+// light through.
+float shadow_clipmap_thickness(vec3 p_vertex, vec3 p_geo_normal, float p_none) {
+	uint count = uint(shadow_clipmap.header.x);
+	vec3 q = vec3(dot(shadow_clipmap.view_to_light[0].xyz, p_vertex), dot(shadow_clipmap.view_to_light[1].xyz, p_vertex), dot(shadow_clipmap.view_to_light[2].xyz, p_vertex));
+	vec3 n = vec3(dot(shadow_clipmap.view_to_light[0].xyz, p_geo_normal), dot(shadow_clipmap.view_to_light[1].xyz, p_geo_normal), dot(shadow_clipmap.view_to_light[2].xyz, p_geo_normal));
+	float lens_dist = length(p_vertex) * shadow_clipmap.header2.y;
+	uint near_count = uint(shadow_clipmap.header2.w);
+	uint exponent = uint(clamp(ceil(log2(max(lens_dist / shadow_clipmap.header.z, 1.0))), 0.0, 31.0));
+	uint skipped = near_count > 0u ? 4u - near_count : 0u;
+	uint first = min(exponent < near_count ? exponent : max(exponent, near_count + skipped) - skipped, count - 1u);
+	for (uint l = first; l < count; l++) {
+		vec3 r = shadow_clipmap_level_thickness(l, q, n, p_none);
+		if (r.y > 0.0) {
+			float thickness = r.x;
+			float blend = shadow_clipmap.header2.x > 0.5 ? 0.0 : max(smoothstep(0.8, 1.0, lens_dist / shadow_clipmap.levels[l].params.w), r.z);
+			if (blend > 0.0 && l + 1u < count) {
+				vec3 next = shadow_clipmap_level_thickness(l + 1u, q, n, p_none);
+				if (next.y > 0.0) {
+					thickness = mix(thickness, next.x, blend);
+				}
+			}
+			return thickness;
+		}
+	}
+	return p_none;
+}
+#endif // LIGHT_TRANSMITTANCE_USED
 #endif // SHADOW_CLIPMAP_ENABLED && !SHADOWS_DISABLED
 
 #endif //!defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
@@ -3158,11 +3255,11 @@ void fragment_shader(in SceneData scene_data) {
 			float transmittance_z = transmittance_depth;
 #ifndef SHADOWS_DISABLED
 #ifdef SHADOW_CLIPMAP_ENABLED
-			// The clipmap holds no depth the thickness could be read from.
-			if (directional_lights.data[i].shadow_opacity > 0.001 && (directional_lights.data[i].rt_shadow & 2u) == 0u) {
-#else
-			if (directional_lights.data[i].shadow_opacity > 0.001) {
+			if (directional_lights.data[i].shadow_opacity > 0.001 && (directional_lights.data[i].rt_shadow & 2u) != 0u) {
+				transmittance_z = shadow_clipmap_thickness(vertex, geo_normal, transmittance_depth);
+			} else
 #endif
+					if (directional_lights.data[i].shadow_opacity > 0.001) {
 				float depth_z = -vertex.z;
 
 				if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
