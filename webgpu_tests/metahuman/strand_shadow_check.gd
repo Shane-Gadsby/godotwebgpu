@@ -183,6 +183,31 @@ func _fuzz_check() -> void:
 		check(mean_change < (0.002 if light == "lit" else 0.001), "fuzz hardly changes the %s skin: %.5f" % [light, mean_change])
 		check(specks <= skin / 20000, "fuzz leaves no specks on the %s skin: %d" % [light, specks])
 	board.visible = false
+	await _side_check()
+
+# Lit from the side, the half of the chin turned from the light is as dark with fuzz as without: the fuzz is lit
+# by the skin's diffuse model, not one that wraps light round to the far side (task 1120: pale specks there).
+func _side_check() -> void:
+	key.rotation_degrees = Vector3(-10, 100, 0)
+	key.light_energy = 3.0
+	env.ambient_light_energy = 0.35
+	cam.look_at_from_position(Vector3(0.03, 1.54, 0.4), Vector3(0.03, 1.54, 0.05))
+	_show([])
+	var bare := await _frame("side_bare")
+	_show(["fuzz"])
+	var fuzz := await _frame("side_fuzz")
+	var shaded := 0
+	var pale := 0
+	for y in SIZE:
+		for x in SIZE:
+			var before := bare.get_pixel(x, y).get_luminance()
+			if before < 0.004 or before > 0.2:
+				continue
+			shaded += 1
+			if fuzz.get_pixel(x, y).get_luminance() - before > 0.03:
+				pale += 1
+	print("INFO side: %d shaded pixels, fuzz turns %d pale" % [shaded, pale])
+	check(shaded > 10000 and pale < shaded / 60, "fuzz leaves the skin turned from a side light dark: %d pale of %d" % [pale, shaded])
 
 # Lit from behind at 0.35 m, the fuzz shows past the cheek's outline (task 1120): the three pixels outside the
 # bare head's outline are brighter than the background with it, and are the background without it.

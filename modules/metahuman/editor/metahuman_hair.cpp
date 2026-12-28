@@ -415,6 +415,18 @@ bool MetaHumanHair::build_strands(const MetaHumanGroom &p_groom, const MetaHuman
 			continue;
 		}
 		resample_strand(p_groom, c, p_settings.max_points, points, widths, point_colors);
+		const uint32_t kept = p_settings.kept_points;
+		if (p_settings.kept_points >= 2 && points.size() > kept) {
+			for (uint32_t i = 1; i < kept; i++) {
+				const uint32_t from = i * (points.size() - 1) / (kept - 1);
+				points[i] = points[from];
+				widths[i] = widths[from];
+				point_colors[i] = point_colors[from];
+			}
+			points.resize(kept);
+			widths.resize(kept);
+			point_colors.resize(kept);
+		}
 		outwards.resize(points.size());
 		lights.resize(points.size());
 		const int root = p_surface.nearest(points[0]);

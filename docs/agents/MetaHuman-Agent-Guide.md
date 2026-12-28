@@ -158,7 +158,7 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/hair/scalp_mask` | bool | `true` | The head's skin is darker and less glossy where scalp and brow strands grow |
 | `metahuman/hair/eyebrows` | None, Strands | Strands | Eyebrow groom |
 | `metahuman/hair/eyelashes` | DNA Cards, Strands | Strands | The groom, or the DNA's cards |
-| `metahuman/hair/fuzz` | None, Strands | None | Fine facial hair groom: lit as the skin under it, so it shows mostly against the light. About 445,000 triangles a character, drawn up to 1.5 m (scaled by lens and picture height) |
+| `metahuman/hair/fuzz` | None, Strands | None | Fine facial hair groom: lit as the skin under it, so it shows mostly against the light. About 178,000 triangles a character, faded out from 0.6 to 0.9 m (for a 75 degree lens at 1080 lines: 1.3 to 1.9 m at 40 degrees) |
 | `metahuman/hair/beard` | None, Strands | Strands | Beards, moustaches and grooms of other names |
 | `metahuman/hair/strand_fraction` | float 0.05-1 | `1.0` | Fraction of eyebrow, eyelash and fuzz strands kept |
 | `metahuman/hair/shell_voxel_size_mm` | float 1-10 | `3.0` | Voxel size of the hair shell |
@@ -209,7 +209,8 @@ renderer and need no light or shadow settings.
   `shadow_receive_offset` (0.01 m) outside themselves so it doesn't black them out.
 - **On the skin** (`skin_occlusion`): the same march from the skin along its bent normal, through a grid of every groom
   without the head. `hair_occlusion_density` and `hair_occlusion_light` are uniforms of the skin and eye shell materials.
-  Fuzz takes it too, three times as dense, and fades out where hair hides the skin, or it would sparkle there.
+  Fuzz takes it too, three times as dense, and where its skin faces the camera it fades out under hair, or it would
+  sparkle there; at the face's outline it stays, so a light from behind catches it.
 - **On the scalp** (`scalp_mask`): a mask of the strand roots in the head's UVs. `scalp_darkening` (0.7), `scalp_tint` and
   `scalp_brow_share` (0.2, the brows' part of it) on the head's skin material.
 
@@ -268,8 +269,8 @@ when the first strand character appears.
   masks) are still imported by the editor: leave `Maps/` files you do not use out of the export preset's filter.
 - The DNA's head and body meshes are authored LODs, so the importer turns Godot's automatic mesh LODs off for them
   (a per-mesh `generate/lods = Enable` in Advanced Import Settings turns them back on). Clothing keeps automatic LODs.
-- Peach fuzz (`metahuman/hair/fuzz`, off by default) added 0.85 ms of GPU time for one character at 1 m on a GTX 1080
-  (1920x1080, MSAA 2x, fov 40, native Vulkan).
+- Peach fuzz (`metahuman/hair/fuzz`, off by default) has a GPU cost of its own while it is in range: see
+  `webgpu_notes/pending/1120.md` for the measured figures (1920x1080, MSAA 2x, fov 40, native Vulkan).
 
 ## What does not work, and traps
 
