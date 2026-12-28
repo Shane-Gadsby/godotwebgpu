@@ -87,6 +87,18 @@
 			"b_in/roomB": {"ratio": [1.32, 1.79], "error": 0.85},
 			"b_in/head_b": {"ratio": [1.2, 1.63], "error": 0.52}
 		},
+		"rtgi_high_every_hit": {
+			"a_away/roomA_shade": {"ratio": [0.73, 0.87], "error": 0.33},
+			"a_away/roomB": {"ratio": [1.31, 1.78], "error": 0.7},
+			"a_away/head_mid": {"ratio": [0.65, 0.88], "error": 0.32},
+			"a_patch/sunlit": {"ratio": [0.84, 1.14], "error": 0.04},
+			"a_patch/roomA_shade": {"ratio": [0.74, 1.01], "error": 0.19},
+			"a_patch/roomB": {"ratio": [1.31, 1.78], "error": 0.71},
+			"a_patch/head_red": {"ratio": [0.71, 0.97], "error": 0.22},
+			"a_patch/head_mid": {"ratio": [0.71, 0.97], "error": 0.22},
+			"b_in/roomB": {"ratio": [1.32, 1.79], "error": 0.85},
+			"b_in/head_b": {"ratio": [1.2, 1.63], "error": 0.52}
+		},
 		"rtrefl": {
 			"mirror/roomA_shade": {"ratio": [0.17, 0.23], "error": 0.99},
 			"mirror/roomB": {"ratio": [0.14, 0.2], "error": 1.03},

@@ -97,6 +97,7 @@ const PRESET_PROJECT_SETTINGS := ["rendering/lights_and_shadows/contact_shadow/e
 
 func reset() -> void:
 	ProjectSettings.set_setting("rendering/raytracing/world_radiance_cache", false)
+	ProjectSettings.set_setting("rendering/raytracing/global_illumination/environment_rays", 0)
 	for setting: String in PRESET_PROJECT_SETTINGS:
 		ProjectSettings.set_setting(setting, false)
 	root.shadow_clipmap_quality = Viewport.SHADOW_CLIPMAP_QUALITY_OFF
@@ -238,6 +239,10 @@ func variant(n: String) -> int:
 			return 300
 		"rtgi_low":
 			rt(Viewport.RAYTRACING_QUALITY_LOW, false)
+			return 300
+		"rtgi_high_every_hit":
+			ProjectSettings.set_setting("rendering/raytracing/global_illumination/environment_rays", 1)
+			rt(Viewport.RAYTRACING_QUALITY_HIGH, false)
 			return 300
 		"rtgi_high_cache":
 			ProjectSettings.set_setting("rendering/raytracing/world_radiance_cache", true)

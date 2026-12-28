@@ -10,6 +10,7 @@
 # Variants: direct (sun only: the calibration row), base (no GI), sdfgi (defaults), sdfgi_occ (0.1 m cells, occlusion),
 # sdfgi_y75 (sdfgi_occ at the default Y scale), sdfgi_occ_r16 (sdfgi_occ with 16 probe rays),
 # voxelgi, rtgi_low, rtgi_high, rtrefl (ray traced reflections of what is behind the camera, in a mirror), preset,
+# rtgi_high_every_hit (project setting rendering/raytracing/global_illumination/environment_rays),
 # rtgi_high_cache and rtrefl_cache (the same with the world radiance cache), preset,
 # preset_rt and preset_lighter (CinematicPreset's lighting half: the tier without and with ray tracing, and the lighter
 # tier). rtgi_*, rtrefl and preset_rt need hardware ray tracing and SKIP without. Each region's brightness over the truth and its mean
@@ -68,7 +69,7 @@ if [[ $WEB == 1 ]]; then
 	LOG=$OUT/web.log
 	EXPECTED=$HERE/expected_web.json
 else
-	VARIANTS=${VARIANTS:-direct,base,sdfgi,sdfgi_occ,sdfgi_y75,sdfgi_occ_r16,voxelgi,rtgi_low,rtgi_high,rtrefl,rtgi_high_cache,rtrefl_cache,preset,preset_rt,preset_lighter}
+	VARIANTS=${VARIANTS:-direct,base,sdfgi,sdfgi_occ,sdfgi_y75,sdfgi_occ_r16,voxelgi,rtgi_low,rtgi_high,rtgi_high_every_hit,rtrefl,rtgi_high_cache,rtrefl_cache,preset,preset_rt,preset_lighter}
 	WORK=$(mktemp -d)
 	cp -r "$HERE/project/." "$WORK/"
 	rm -rf "$WORK/.godot"

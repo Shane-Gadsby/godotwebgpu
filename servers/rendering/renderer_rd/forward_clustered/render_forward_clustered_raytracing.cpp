@@ -1366,8 +1366,9 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 		case RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH: {
 			settings.samples = 4;
 			// Two of a pixel's off screen hits fetch the environment's light, one for each pair of samples (rt_gi.glsl): a
-			// ray from all four made the pass dearer, and one for all four lets the denoiser lose some of that light.
-			settings.environment_rays = 2;
+			// ray from all four made the pass dearer, and one for all four lets the denoiser lose some of that light. The
+			// project setting asks for every hit (0) instead.
+			settings.environment_rays = int(GLOBAL_GET_CACHED(int, "rendering/raytracing/global_illumination/environment_rays")) == 1 ? 0 : 2;
 			denoise_settings.atrous_iterations = 4;
 			denoise_settings.max_history = 32.0;
 		} break;
