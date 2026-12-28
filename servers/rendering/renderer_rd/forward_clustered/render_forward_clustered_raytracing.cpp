@@ -336,6 +336,11 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 		return;
 	}
 	const bool instanced = is_multimesh || is_particles;
+	// Debugging aid: GODOT_RT_SKIP=skinned leaves skinned and blend shaped instances out.
+	static const bool skip_skinned = OS::get_singleton()->get_environment("GODOT_RT_SKIP").split(",").has("skinned");
+	if (skip_skinned && !instanced && geometry_instance->mesh_instance.is_valid()) {
+		return;
+	}
 
 	uint64_t seen_surfaces = 0;
 	LocalVector<void *> seen_particle_surfaces;
