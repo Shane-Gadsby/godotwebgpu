@@ -865,6 +865,11 @@ bool ImporterMesh::get_virtual_geometry() const {
 	return virtual_geometry;
 }
 
+void ImporterMesh::skip_surface_virtual_geometry(int p_surface) {
+	ERR_FAIL_INDEX(p_surface, surfaces.size());
+	surfaces.write[p_surface].skip_virtual_geometry = true;
+}
+
 Ref<ArrayMesh> ImporterMesh::get_mesh(const Ref<ArrayMesh> &p_base) {
 	ERR_FAIL_COND_V(surfaces.is_empty(), Ref<ArrayMesh>());
 
@@ -907,7 +912,7 @@ Ref<ArrayMesh> ImporterMesh::get_mesh(const Ref<ArrayMesh> &p_base) {
 			// Virtualized geometry is built from the very arrays the surface was made from, so the clusters index its vertices.
 			// Skinned and blend-shaped surfaces too: their clusters index the bind pose's vertices, which the renderer deforms as it
 			// does without them (TASKS.md 2.72, phase 3g).
-			if (virtual_geometry && ArrayMesh::build_virtual_geometry_func && surfaces[i].primitive == Mesh::PRIMITIVE_TRIANGLES && surfaces[i].arrays.size() == Mesh::ARRAY_MAX) {
+			if (virtual_geometry && !surfaces[i].skip_virtual_geometry && ArrayMesh::build_virtual_geometry_func && surfaces[i].primitive == Mesh::PRIMITIVE_TRIANGLES && surfaces[i].arrays.size() == Mesh::ARRAY_MAX) {
 				Vector<uint8_t> data = ArrayMesh::build_virtual_geometry_from_arrays(surfaces[i].arrays);
 				if (!data.is_empty()) {
 					RS::get_singleton()->mesh_surface_set_virtual_geometry(mesh->get_rid(), mesh->get_surface_count() - 1, data);

@@ -274,6 +274,11 @@ webgpu_tests/reflection_atlas_growth/run.sh
 # run_web.mjs does the same in a WebGPU export (--template <web zip>).
 webgpu_tests/visibility_dither/run.sh
 
+# Virtual geometry turned on at import by triangle count (task 1107): real headless imports, an older .import file, the
+# per mesh option, the web export's size. Run after any change to the scene importer's mesh options or that export.
+# BEFORE=<editor without the change> also compares the imports with the setting at 0. ~1 min, no GPU.
+webgpu_tests/virtual_geometry/import_default.sh
+
 # The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
 # places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
 # rendering of drivers/gles3. ~30 s. OUT=<dir> keeps the pictures. run_web.mjs does the same in a WebGL 2 export, also
@@ -1024,6 +1029,9 @@ webgpu_tests/orthographic_view/run.sh [editor] [picture folder]
 # uncoated dielectrics read above 1.02 and the metal and black rows are unchanged; lavapipe/llvmpipe, hidden display
 # (~1 min). Run after a change to how a scene shader weighs diffuse against specular light:
 webgpu_tests/furnace/run.sh [editor] [picture folder]
+# The sheen rows and the sheen lobe check (task 1103) are part of it. After a change to sheen_directional_albedo() in the
+# scene shaders, check the fit against the integral (needs numpy, ~30 s):
+python3 webgpu_tests/furnace/sheen_albedo_fit.py
 # The same project exported as WebGPU and WebGL 2 and run in a real-GPU Chrome (~3 min, needs this tree's web
 # templates, named by WEBGPU_TEMPLATE and WEBGL_TEMPLATE):
 OUT=<scratch folder> webgpu_tests/furnace/web.sh [editor]

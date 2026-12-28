@@ -703,6 +703,9 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.renames["RIM_TINT"] = "rim_tint_highp";
 		actions.renames["CLEARCOAT"] = "clearcoat_highp";
 		actions.renames["CLEARCOAT_ROUGHNESS"] = "clearcoat_roughness_highp";
+		actions.renames["SHEEN"] = "sheen_highp";
+		actions.renames["SHEEN_COLOR"] = "sheen_color_highp";
+		actions.renames["SHEEN_ROUGHNESS"] = "sheen_roughness_highp";
 		actions.renames["ANISOTROPY"] = "anisotropy_highp";
 		actions.renames["ANISOTROPY_FLOW"] = "anisotropy_flow_highp";
 		actions.renames["SPECULAR_LOBES"] = "specular_lobes";
@@ -761,6 +764,9 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.usage_defines["RIM_TINT"] = "@RIM";
 		actions.usage_defines["CLEARCOAT"] = "#define LIGHT_CLEARCOAT_USED\n";
 		actions.usage_defines["CLEARCOAT_ROUGHNESS"] = "@CLEARCOAT";
+		actions.usage_defines["SHEEN"] = "#define LIGHT_SHEEN_USED\n";
+		actions.usage_defines["SHEEN_COLOR"] = "@SHEEN";
+		actions.usage_defines["SHEEN_ROUGHNESS"] = "@SHEEN";
 		actions.usage_defines["ANISOTROPY"] = "#define LIGHT_ANISOTROPY_USED\n";
 		actions.usage_defines["ANISOTROPY_FLOW"] = "@ANISOTROPY";
 		actions.usage_defines["AO"] = "#define AO_USED\n";

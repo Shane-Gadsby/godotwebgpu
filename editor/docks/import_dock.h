@@ -49,6 +49,8 @@ class ImportDock : public EditorDock {
 	OptionButton *import_as = nullptr;
 	MenuButton *preset = nullptr;
 	EditorInspector *import_opts = nullptr;
+	Label *virtual_geometry_info = nullptr;
+	Ref<Resource> virtual_geometry_source;
 
 	ConfirmationDialog *reimport_confirm = nullptr;
 	Label *cleanup_warning = nullptr;
@@ -69,6 +71,7 @@ class ImportDock : public EditorDock {
 	void _importer_selected(int i_idx);
 	void _update_options(const String &p_path, const Ref<ConfigFile> &p_config = Ref<ConfigFile>());
 	void _update_preset_menu();
+	void _update_virtual_geometry_info();
 	void _add_keep_import_option(const String &p_importer_name);
 
 	void _property_edited(const StringName &p_prop);

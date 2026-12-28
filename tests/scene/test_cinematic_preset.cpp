@@ -457,6 +457,11 @@ TEST_CASE("[CinematicPreset] Project settings and default resources") {
 	CHECK(int(settings["rendering/camera/depth_of_field/depth_of_field_bokeh_shape"]) == 2);
 	CHECK(int(settings["rendering/camera/depth_of_field/depth_of_field_bokeh_quality"]) == 3);
 	CHECK(bool(settings["rendering/gpu_driven/enabled"]));
+	// The importer's threshold is in every tier: content is baked with it.
+	for (CinematicPreset::LightingTier tier : { CinematicPreset::LIGHTING_TIER_NONE, CinematicPreset::LIGHTING_TIER_RASTER, CinematicPreset::LIGHTING_TIER_LIGHTER }) {
+		const Dictionary tier_settings = CinematicPreset::get_project_settings(tier);
+		CHECK(int(tier_settings.get("rendering/virtual_geometry/import_above_triangles", 0)) == 100000);
+	}
 	CHECK(bool(settings["rendering/lights_and_shadows/multi_bounce_occlusion/enabled"]));
 	CHECK(bool(settings["rendering/shading/diffuse_energy_preservation"]));
 

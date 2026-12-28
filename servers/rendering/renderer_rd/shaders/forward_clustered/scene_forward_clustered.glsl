@@ -1079,25 +1079,40 @@ layout(location = 2) out vec2 motion_vector;
 // Not with shadows_disabled: quick_hash() and every caller are left out then.
 // One bilinear shadow comparison against a level's torus: the 2x2 texels around the point, each compared the way the
 // cascades' sampler does (the point nearer to the light than what the map holds is lit), weighted like a bilinear fetch.
-float shadow_clipmap_tap(uint p_level, uint p_dynamic_layer, vec2 p_uv, float p_ref, float p_resolution) {
-	vec2 texel = p_uv * p_resolution - 0.5;
+// p_gradient is how the reference depth changes per texel across the receiver's own plane: each of the four texels is
+// compared at the depth the receiver has over that texel (receiver plane depth bias, Isidoro, "Shadow Mapping:
+// GPU-based Tips and Techniques", GDC 2006), so a surface never shadows itself however wide the filter or low the sun.
+float shadow_clipmap_tap(vec4 p_place, vec2 p_uv, float p_ref, vec2 p_gradient, float p_array_resolution) {
+	float resolution = p_place.z;
+	bool shared_layer = resolution < p_array_resolution;
+	// A level that shares its layer is a torus inside its quadrant: wrapped by hand, and the 2x2 gather is kept inside
+	// (at the torus seam that is a texel off).
+	vec2 texel = (shared_layer ? fract(p_uv) : p_uv) * resolution - 0.5;
 	vec2 f = fract(texel);
-	vec2 corner = (floor(texel) + 1.0) / p_resolution;
-	vec4 d = textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, float(p_level)), 0);
-	if (p_dynamic_layer != 0xFFFFFFFFu) {
-		// The moving casters of the level: whichever is nearer to the light, the cached or the moving one, shadows.
-		d = max(d, textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, float(p_dynamic_layer)), 0));
+	vec2 corner = floor(texel) + 1.0;
+	if (shared_layer) {
+		corner = clamp(corner, vec2(1.0), vec2(resolution - 1.0)) + vec2(mod(p_place.w, 2.0), floor(p_place.w * 0.5)) * resolution;
 	}
-	vec4 lit = vec4(greaterThan(vec4(p_ref), d)); // x: (0,1), y: (1,1), z: (1,0), w: (0,0).
+	corner /= p_array_resolution;
+	vec4 d = textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, p_place.x), 0);
+	if (p_place.y >= 0.0) {
+		// The moving casters of the level: whichever is nearer to the light, the cached or the moving one, shadows.
+		d = max(d, textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, p_place.y), 0));
+	}
+	vec4 ref = p_ref + p_gradient.x * (vec4(0.0, 1.0, 1.0, 0.0) - f.x) + p_gradient.y * (vec4(1.0, 1.0, 0.0, 0.0) - f.y);
+	vec4 lit = vec4(greaterThan(ref, d)); // x: (0,1), y: (1,1), z: (1,0), w: (0,0).
 	return mix(mix(lit.w, lit.z, f.x), mix(lit.x, lit.y, f.x), f.y);
 }
 
 // The shadow of one level at a point, or valid = 0 when the level cannot answer (the point is outside its window, or
-// its page was not drawn yet). p_light_dir points at the light, all vectors in view space.
-vec2 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, vec3 p_light_dir, float p_soft_scale) {
+// its page was not drawn yet). p_light_dir points at the light, all vectors in view space. p_slope is the receiver
+// plane's change of depth towards the light per metre along the light's x and y. z of the result is how far the point is
+// into the band at the window's edge where the next level takes over.
+vec3 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, vec3 p_light_dir, vec2 p_slope, float p_soft_scale) {
 	ShadowClipmapLevel lv = shadow_clipmap.levels[p_level];
 
-	vec3 v = p_vertex + p_light_dir * lv.bias.x;
+	float depth_bias = lv.bias.x * (p_level < uint(shadow_clipmap.header2.w) ? max(p_soft_scale, 1.0) : 1.0);
+	vec3 v = p_vertex + p_light_dir * depth_bias;
 	vec3 normal_bias = p_base_normal_bias * lv.bias.y;
 	normal_bias -= p_light_dir * dot(p_light_dir, normal_bias);
 	v += normal_bias;
@@ -1105,27 +1120,38 @@ vec2 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, 
 	vec3 q = vec3(dot(shadow_clipmap.view_to_light[0].xyz, v), dot(shadow_clipmap.view_to_light[1].xyz, v), dot(shadow_clipmap.view_to_light[2].xyz, v));
 	vec2 rel = q.xy - lv.window.xy;
 	if (max(abs(rel.x), abs(rel.y)) >= lv.window.w) {
-		return vec2(1.0, 0.0);
+		return vec3(1.0, 0.0, 0.0);
 	}
-	// The near levels have a second layer for what moves, after the levels' own.
-	uint dynamic_layer = p_level < uint(shadow_clipmap.header.w) ? uint(shadow_clipmap.header.x) + p_level : 0xFFFFFFFFu;
-
 	// Has the page under the point been drawn?
 	ivec2 page = (ivec2(lv.params.yz) + ivec2((rel * lv.window.z + 0.5) * 32.0)) & 31;
 	uint row = p_level * 32u + uint(page.y);
 	uint word = shadow_clipmap.valid[row >> 2u][row & 3u];
 	if (((word >> uint(page.x)) & 1u) == 0u) {
-		return vec2(1.0, 0.0);
+		return vec3(1.0, 0.0, 0.0);
 	}
 
 	vec2 uv = fract(q.xy * lv.window.z + lv.camera.xy);
+	float depth = (lv.camera.z - q.z) * lv.camera.w;
+	if (depth <= 0.0 || depth >= 1.0) {
+		// Outside the level's depth range (a near level asked for a far point by a narrow lens).
+		return vec3(1.0, 0.0, 0.0);
+	}
+	// A window placed ahead of the camera, or a finer one taken for a narrow lens, can end before the distance says so:
+	// the next level takes over towards its edge. Measured from where the center belongs, not from the page it is
+	// snapped to, so the band does not jump as the camera moves. Inside params.w of it is always inside the window.
+	vec2 from_focus = abs(q.xy - lv.focus.xy);
+	float edge = smoothstep(0.85, 1.0, max(from_focus.x, from_focus.y) / lv.params.w);
+
 	// Reversed depth, like the other shadow maps: 1 at the near plane. Clamped, so what is nearer than the near plane
 	// is lit and what is beyond the far plane takes what the clear left there.
-	float ref = 1.0 - clamp((lv.camera.z - q.z) * lv.camera.w, 0.0001, 0.9999);
-	float resolution = 1.0 / shadow_clipmap.header.y;
+	float ref = 1.0 - clamp(depth, 0.0001, 0.9999);
+	float array_resolution = 1.0 / shadow_clipmap.header.y;
+	float resolution = lv.place.z;
+	// Depth towards the light per texel, as a change of the reference.
+	vec2 gradient = p_slope * (lv.params.x * lv.camera.w);
 
 	if (sc_directional_soft_shadow_samples() == 0) {
-		return vec2(shadow_clipmap_tap(p_level, dynamic_layer, uv, ref, resolution), 1.0);
+		return vec3(shadow_clipmap_tap(lv.place, uv, ref, gradient, array_resolution), 1.0, edge);
 	}
 
 	mat2 disk_rotation;
@@ -1135,13 +1161,14 @@ vec2 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, 
 		float cr = cos(r);
 		disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
 	}
-	float radius = shadow_clipmap.header.y * p_soft_scale;
+	float radius = p_soft_scale / resolution;
 	float avg = 0.0;
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0; i < sc_directional_soft_shadow_samples(); i++) {
-		avg += shadow_clipmap_tap(p_level, dynamic_layer, uv + radius * (disk_rotation * scene_data_block.data.directional_soft_shadow_kernel[i].xy), ref, resolution);
+		vec2 offset = radius * (disk_rotation * scene_data_block.data.directional_soft_shadow_kernel[i].xy);
+		avg += shadow_clipmap_tap(lv.place, uv + offset, ref + dot(gradient, offset * resolution), gradient, array_resolution);
 	}
-	return vec2(avg * (1.0 / float(sc_directional_soft_shadow_samples())), 1.0);
+	return vec3(avg * (1.0 / float(sc_directional_soft_shadow_samples())), 1.0, edge);
 }
 
 // The directional light's shadow from the clipmap: the finest level that holds the point, blended into the next one
@@ -1151,14 +1178,30 @@ float shadow_clipmap_sample(vec3 p_vertex, vec3 p_geo_normal, vec3 p_light_dir, 
 	float dist = length(p_vertex);
 	vec3 base_normal_bias = p_geo_normal * (1.0 - max(0.0, dot(p_light_dir, -p_geo_normal)));
 
-	uint first = uint(clamp(ceil(log2(max(dist / shadow_clipmap.header.z, 1.0))), 0.0, float(count - 1u)));
+	vec2 slope = vec2(0.0);
+	{
+		vec3 n = vec3(dot(shadow_clipmap.view_to_light[0].xyz, p_geo_normal), dot(shadow_clipmap.view_to_light[1].xyz, p_geo_normal), dot(shadow_clipmap.view_to_light[2].xyz, p_geo_normal));
+		if (n.z > 0.0) {
+			// Kept below a slope of 10: nearer to edge on than that, the plane says nothing.
+			slope = -n.xy / max(n.z, 0.1) * shadow_clipmap.header2.z;
+		}
+	}
+
+	// A narrow lens counts the distance as shorter.
+	float lens_dist = dist * shadow_clipmap.header2.y;
+	// Level l reaches header.z * 2^e(l): the near levels (header2.w of them) double, and the first far one reaches 16
+	// times as far as level 0 (ShadowClipmap::NEAR_SPAN).
+	uint near_count = uint(shadow_clipmap.header2.w);
+	uint exponent = uint(clamp(ceil(log2(max(lens_dist / shadow_clipmap.header.z, 1.0))), 0.0, 31.0));
+	uint skipped = near_count > 0u ? 4u - near_count : 0u;
+	uint first = min(exponent < near_count ? exponent : max(exponent, near_count + skipped) - skipped, count - 1u);
 	for (uint l = first; l < count; l++) {
-		vec2 r = shadow_clipmap_level(l, p_vertex, base_normal_bias, p_light_dir, p_soft_scale);
+		vec3 r = shadow_clipmap_level(l, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale);
 		if (r.y > 0.0) {
 			float shadow = r.x;
-			float blend = shadow_clipmap.header2.x > 0.5 ? 0.0 : smoothstep(0.8, 1.0, dist / shadow_clipmap.levels[l].params.w);
+			float blend = shadow_clipmap.header2.x > 0.5 ? 0.0 : max(smoothstep(0.8, 1.0, lens_dist / shadow_clipmap.levels[l].params.w), r.z);
 			if (blend > 0.0 && l + 1u < count) {
-				vec2 next = shadow_clipmap_level(l + 1u, p_vertex, base_normal_bias, p_light_dir, p_soft_scale);
+				vec3 next = shadow_clipmap_level(l + 1u, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale);
 				if (next.y > 0.0) {
 					shadow = mix(shadow, next.x, blend);
 				}
@@ -1525,6 +1568,11 @@ void fragment_shader(in SceneData scene_data) {
 	float rim_tint = 0.0;
 	float clearcoat = 0.0;
 	float clearcoat_roughness = 0.0;
+#ifdef LIGHT_SHEEN_USED
+	float sheen = 0.0;
+	vec3 sheen_color = vec3(1.0);
+	float sheen_roughness = 0.5;
+#endif
 	float anisotropy = 0.0;
 	vec2 anisotropy_flow = vec2(1.0, 0.0);
 	vec3 energy_compensation = vec3(1.0);
@@ -2066,6 +2114,10 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 indirect_specular_light = vec3(0.0, 0.0, 0.0);
 	vec3 diffuse_light = vec3(0.0, 0.0, 0.0);
 	vec3 ambient_light = vec3(0.0, 0.0, 0.0);
+#if defined(LIGHT_SHEEN_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	sheen_setup(sheen, sheen_color, sheen_roughness, clamp(dot(normal, view), 0.0, 1.0));
+#endif
+
 #ifndef MODE_UNSHADED
 	// Used in regular draw pass and when drawing SDFs for SDFGI and materials for VoxelGI.
 	emission *= scene_data.emissive_exposure_normalization;
@@ -2657,6 +2709,9 @@ void fragment_shader(in SceneData scene_data) {
 		indirect_specular_light *= specular_occlusion;
 #endif // BENT_NORMAL_MAP_USED
 #endif // SPECULAR_OCCLUSION_DISABLED
+#ifdef LIGHT_SHEEN_USED
+		sheen_irradiance = ambient_light;
+#endif
 		ambient_light *= albedo.rgb;
 
 		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL)) {
@@ -2667,6 +2722,9 @@ void fragment_shader(in SceneData scene_data) {
 #endif // USE_MULTIVIEW
 			ambient_light *= 1.0 - ssil.a;
 			ambient_light += ssil.rgb * albedo.rgb;
+#ifdef LIGHT_SHEEN_USED
+			sheen_irradiance = sheen_irradiance * (1.0 - ssil.a) + ssil.rgb;
+#endif
 		}
 
 		//process ssr
@@ -2763,10 +2821,16 @@ void fragment_shader(in SceneData scene_data) {
 
 		ambient_light *= cc_attenuation;
 		indirect_specular_light *= cc_attenuation;
+#ifdef LIGHT_SHEEN_USED
+		sheen_coat_attenuation = cc_attenuation; // The coat lies over the sheen too.
+#endif
 
 		// Clearcoat Layer
 		// We don't need DFG for clearcoat, so we can use the fresnel directly.
 		indirect_specular_light += cc_specular_light * F;
+#ifdef LIGHT_SHEEN_USED
+		sheen_coat_ambient = cc_specular_light * F;
+#endif
 #endif
 
 #endif // DIFFUSE_TOON
@@ -3645,6 +3709,10 @@ void fragment_shader(in SceneData scene_data) {
 #if !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
 	diffuse_light *= diffuse_energy;
 #endif
+#endif
+
+#if defined(LIGHT_SHEEN_USED) && !defined(MODE_UNSHADED)
+	sheen_layer(ao, diffuse_light, ambient_light, direct_specular_light, indirect_specular_light);
 #endif
 
 #ifndef FOG_DISABLED

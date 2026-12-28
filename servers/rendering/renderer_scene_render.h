@@ -480,6 +480,8 @@ public:
 	virtual uint64_t shadow_clipmap_prepare(const Ref<RenderSceneBuffers> &p_render_buffers, uint32_t p_resolution, uint32_t p_levels) { return 0; }
 	// Hands over the frame's data for the render_scene() call that follows (the passes come in its render shadows).
 	// Consumed by that one call.
+	// Bit per near level: whether pixels of a recent frame were within its reach (all bits when that is not known).
+	virtual uint32_t shadow_clipmap_get_near_wanted(const Ref<RenderSceneBuffers> &p_render_buffers) { return 0xFFFFFFFF; }
 	virtual void shadow_clipmap_set_frame(const Ref<RenderSceneBuffers> &p_render_buffers, const void *p_gpu_data, RID p_light, float p_max_distance) {}
 
 	virtual void set_scene_pass(uint64_t p_pass) = 0;

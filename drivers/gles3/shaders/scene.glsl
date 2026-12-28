@@ -2127,6 +2127,49 @@ vec3 eon_brdf_NL(vec3 albedo, float r, float ndotl, float ndotv, float ldotv) {
 }
 #endif // DIFFUSE_OREN_NAYAR
 
+#ifdef LIGHT_SHEEN_USED
+// The sheen lobe of glTF's KHR_materials_sheen specification: the "Charlie" distribution of A. Conty Estevez and C. Kulla,
+// "Production Friendly Microfacet Sheen BRDF", 2017, with the visibility term of D. Neubelt and M. Pettineo, "Crafting a
+// Next-Gen Material Pipeline for The Order: 1886", 2013 (the specification's cheaper option). Already multiplied by N.L.
+float sheen_brdf_NL(float alpha, float NdotH, float NdotL, float NdotV) {
+	float inv_alpha = 1.0 / alpha;
+	float sin2h = max(1.0 - NdotH * NdotH, 1e-6);
+	float D = (2.0 + inv_alpha) * pow(sin2h, 0.5 * inv_alpha) / (2.0 * M_PI);
+	return D * NdotL / (4.0 * max(NdotL + NdotV - NdotL * NdotV, 1e-4));
+}
+
+// Directional albedo of that lobe at colour 1 (what it reflects of light from all around towards a view at cosine mu),
+// r being SHEEN_ROUGHNESS. A fit to the numerical integral; webgpu_tests/furnace/sheen_albedo_fit.py checks it.
+float sheen_directional_albedo(float mu, float r) {
+	float x = 1.0 / r;
+	float a = -1.78380783 + r * (-1.09741658 + r * (1.38023980 + r * -0.68191584)) + x * 0.04463719;
+	float b = 3.77433203 + r * (-2.79205384 + r * 1.54103569) + x * (-0.46531075 + x * -0.02144501);
+	float c = -0.86357606 + r * (0.80775946 + r * -0.67934890) + x * (-1.42364231 + x * -0.02311779);
+	float d = -0.01040746 + r * (-0.31207890 + r * 0.15664922);
+	float e = 0.16450760 + x * 0.33878529;
+	// The last term is the margin that keeps the fit from reading below the integral.
+	return exp(a + mu * (b + mu * (c + mu * e))) / (mu + abs(d) + 0.02) + 0.01;
+}
+
+// Set by main() before any light is computed; see scene_forward_lights_inc.glsl.
+vec3 sheen_reflectance = vec3(0.0); // SHEEN * SHEEN_COLOR.
+float sheen_alpha = 0.25;
+float sheen_view_albedo = 0.0; // The lobe's directional albedo for this view, at most 1.
+float sheen_norm = 1.0; // Brings the lobe back to 1 where it would reflect more than it receives.
+vec3 sheen_light = vec3(0.0);
+vec3 sheen_irradiance = vec3(0.0);
+// The clear coat's own highlights, which lie over the sheen and so are not dimmed by it.
+vec3 sheen_coat_light = vec3(0.0);
+
+// Layers the sheen over the finished base: the base keeps what the sheen does not reflect.
+void sheen_layer(float ao, inout vec3 diffuse_light, inout vec3 ambient_light, inout vec3 specular_light) {
+	float base = 1.0 - max(sheen_reflectance.r, max(sheen_reflectance.g, sheen_reflectance.b)) * sheen_view_albedo;
+	diffuse_light *= base;
+	ambient_light = ambient_light * base + sheen_irradiance * sheen_reflectance * sheen_view_albedo;
+	specular_light = (specular_light - sheen_coat_light * ao) * base + (sheen_light + sheen_coat_light) * ao;
+}
+#endif // LIGHT_SHEEN_USED
+
 // The compensation of the lights' highlights, set by main(): 1 where Forward+ has none (toon diffuse, ambient light
 // disabled, a lightmap's specular).
 vec3 energy_compensation = vec3(1.0);
@@ -2246,7 +2289,7 @@ void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, bool is_di
 
 	float cc_attenuation = 1.0;
 
-#if defined(DIFFUSE_BURLEY) || defined(SPECULAR_SCHLICK_GGX) || defined(LIGHT_CLEARCOAT_USED)
+#if defined(DIFFUSE_BURLEY) || defined(SPECULAR_SCHLICK_GGX) || defined(LIGHT_CLEARCOAT_USED) || defined(LIGHT_SHEEN_USED)
 	vec3 H = normalize(V + L);
 #endif
 
@@ -2271,7 +2314,18 @@ void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, bool is_di
 	float clearcoat_specular_brdf_NL = Dr * Gr * Fr * ccNdotL;
 
 	specular_light += clearcoat_specular_brdf_NL * light_color * attenuation * specular_amount;
+#ifdef LIGHT_SHEEN_USED
+	sheen_coat_light += clearcoat_specular_brdf_NL * light_color * attenuation * specular_amount;
+#endif
 #endif // LIGHT_CLEARCOAT_USED
+
+#ifdef LIGHT_SHEEN_USED
+	{
+		float sheen_NdotH = clamp(A + dot(N, H), 0.0, 1.0);
+		float sheen_brdf = sheen_brdf_NL(sheen_alpha, sheen_NdotH, cNdotL, cNdotV) * sheen_norm;
+		sheen_light += sheen_reflectance * sheen_brdf * light_color * attenuation * cc_attenuation * specular_amount;
+	}
+#endif // LIGHT_SHEEN_USED
 
 	if (metallic < 1.0) {
 #if defined(DIFFUSE_OREN_NAYAR)
@@ -2555,7 +2609,15 @@ void light_process_area(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 	float Fr = (0.04 * max(cc_fresnel.x, 0.0) + (1.0 - 0.04) * max(cc_fresnel.y, 0.0)) * clearcoat;
 	cc_attenuation = 1.0 - Fr;
 	specular_light += cc_specular_ltc * Fr * light_color * light_attenuation_ltc * specular_amount;
+#ifdef LIGHT_SHEEN_USED
+	sheen_coat_light += cc_specular_ltc * Fr * light_color * light_attenuation_ltc * specular_amount;
+#endif
 #endif // LIGHT_CLEARCOAT_USED
+
+#ifdef LIGHT_SHEEN_USED
+	// No transformed cosine table for this lobe: the area's irradiance, as for ambient light.
+	sheen_light += sheen_reflectance * sheen_view_albedo * ltc_diffuse * light_color * light_attenuation_ltc * cc_attenuation * specular_amount;
+#endif // LIGHT_SHEEN_USED
 
 	if (metallic < 1.0) {
 #if defined(DIFFUSE_TOON)
@@ -2989,6 +3051,11 @@ void main() {
 	float rim_tint = 0.0;
 	float clearcoat = 0.0;
 	float clearcoat_roughness = 0.0;
+#ifdef LIGHT_SHEEN_USED
+	float sheen = 0.0;
+	vec3 sheen_color = vec3(1.0);
+	float sheen_roughness = 0.5;
+#endif
 	float anisotropy = 0.0;
 	vec2 anisotropy_flow = vec2(1.0, 0.0);
 #ifdef PREMUL_ALPHA_USED
@@ -3329,6 +3396,17 @@ void main() {
 	energy_compensation = get_energy_compensation(f0, env_brdf_white(roughness, clamp(dot(normal, view), 0.0, 1.0)));
 #endif
 
+#if defined(LIGHT_SHEEN_USED) && !defined(MODE_UNSHADED) && !defined(MODE_RENDER_DEPTH)
+	{
+		sheen_reflectance = clamp(srgb_to_linear(sheen_color) * sheen, vec3(0.0), vec3(1.0));
+		float r = clamp(sheen_roughness, 0.07, 1.0);
+		sheen_alpha = r * r;
+		float sheen_e = sheen_directional_albedo(clamp(dot(normal, view), 1e-4, 1.0), r);
+		sheen_norm = min(1.0, 1.0 / sheen_e);
+		sheen_view_albedo = min(sheen_e, 1.0);
+	}
+#endif
+
 #if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(MODE_UNSHADED) && !defined(MODE_RENDER_DEPTH)
 	// Diffuse energy preservation: what the specular lobe reflects is not there for the diffuse one, so both diffuse parts
 	// are scaled by 1 - E_spec. E_spec is the directional albedo of the dielectric's specular lobe for this view, computed as
@@ -3618,6 +3696,9 @@ void main() {
 	specular_light *= specular_occlusion;
 #endif // BENT_NORMAL_MAP_USED
 #endif // !SPECULAR_OCCLUSION_DISABLED
+#ifdef LIGHT_SHEEN_USED
+	sheen_irradiance = ambient_light;
+#endif
 	ambient_light *= albedo.rgb;
 
 #endif // !AMBIENT_LIGHT_DISABLED
@@ -4161,6 +4242,9 @@ void main() {
 	diffuse_light *= diffuse_energy;
 #endif
 #endif
+#ifdef LIGHT_SHEEN_USED
+	sheen_layer(ao, diffuse_light, ambient_light, specular_light);
+#endif
 
 	frag_color = vec4(diffuse_light + specular_light, alpha);
 	frag_color.rgb += emission * scene_data_block.data.emissive_exposure_normalization + ambient_light;
@@ -4213,6 +4297,13 @@ void main() {
 	diffuse_light *= 1.0 - metallic;
 #if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
 	diffuse_light *= diffuse_energy;
+#endif
+#ifdef LIGHT_SHEEN_USED
+	{
+		vec3 no_ambient = vec3(0.0); // The base pass has the ambient light.
+		sheen_irradiance = vec3(0.0);
+		sheen_layer(ao, diffuse_light, no_ambient, specular_light);
+	}
 #endif
 	vec3 additive_light_color = diffuse_light + specular_light;
 

@@ -1140,6 +1140,11 @@ void main() {
 	float rim_tint_highp = 0.0;
 	float clearcoat_highp = 0.0;
 	float clearcoat_roughness_highp = 0.0;
+#ifdef LIGHT_SHEEN_USED
+	float sheen_highp = 0.0;
+	vec3 sheen_color_highp = vec3(1.0);
+	float sheen_roughness_highp = 0.5;
+#endif
 	float anisotropy_highp = 0.0;
 	vec2 anisotropy_flow_highp = vec2(1.0, 0.0);
 #ifdef PREMUL_ALPHA_USED
@@ -1281,6 +1286,11 @@ void main() {
 	half rim_tint = half(rim_tint_highp);
 	half clearcoat = half(clearcoat_highp);
 	half clearcoat_roughness = half(clearcoat_roughness_highp);
+#ifdef LIGHT_SHEEN_USED
+	half sheen = half(sheen_highp);
+	hvec3 sheen_color = hvec3(sheen_color_highp);
+	half sheen_roughness = half(sheen_roughness_highp);
+#endif
 	half anisotropy = half(anisotropy_highp);
 	hvec2 anisotropy_flow = hvec2(anisotropy_flow_highp);
 	half ao = half(ao_highp);
@@ -1604,6 +1614,10 @@ void main() {
 	hvec3 direct_specular_light = hvec3(0.0);
 	hvec3 diffuse_light = hvec3(0.0);
 	hvec3 ambient_light = hvec3(0.0);
+
+#if defined(LIGHT_SHEEN_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	sheen_setup(sheen, sheen_color, sheen_roughness, clamp(dot(normal, view), half(0.0), half(1.0)));
+#endif
 
 #ifndef MODE_UNSHADED
 	// Used in regular draw pass and when drawing SDFs for SDFGI and materials for VoxelGI.
@@ -1956,6 +1970,9 @@ void main() {
 	indirect_specular_light *= specular_occlusion;
 #endif // BENT_NORMAL_MAP_USED
 #endif // USE_SPECULAR_OCCLUSION
+#ifdef LIGHT_SHEEN_USED
+	sheen_irradiance = ambient_light;
+#endif
 	ambient_light *= albedo.rgb;
 
 #endif // !AMBIENT_LIGHT_DISABLED
@@ -2044,9 +2061,15 @@ void main() {
 
 		ambient_light *= cc_attenuation;
 		indirect_specular_light *= cc_attenuation;
+#ifdef LIGHT_SHEEN_USED
+		sheen_coat_attenuation = cc_attenuation; // The coat lies over the sheen too.
+#endif
 
 		// We don't need a BRDF approximation for clearcoat, so we can use the fresnel directly.
 		indirect_specular_light += cc_specular_light * F;
+#ifdef LIGHT_SHEEN_USED
+		sheen_coat_ambient = cc_specular_light * F;
+#endif
 #endif
 
 #endif // DIFFUSE_TOON
@@ -2463,6 +2486,10 @@ void main() {
 #if !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
 	diffuse_light *= diffuse_energy;
 #endif
+#endif
+
+#if defined(LIGHT_SHEEN_USED) && !defined(MODE_UNSHADED)
+	sheen_layer(ao, diffuse_light, ambient_light, direct_specular_light, indirect_specular_light);
 #endif
 
 #ifdef MODE_MULTIPLE_RENDER_TARGETS
