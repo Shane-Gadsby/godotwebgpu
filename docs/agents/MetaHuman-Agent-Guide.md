@@ -198,6 +198,54 @@ reimport keeps its old `Skin`: copy it again.
 `SkeletonModifier3D`
 `EditorSceneFormatImporterMetaHuman`
 
+## Gaze, blinks and expressions
+
+`MetaHumanRig` turns the eyes to a target, blinks and adds named poses itself. Do not compute the eye look controls or time
+blinks in game code. None of it writes the controls, so it mixes with an `AnimationPlayer`; the face is built in this order:
+
+1. The controls, as your code and then animation left them.
+2. Weighted presets are added (never above 1).
+3. The gaze replaces the `eyeLook*` controls by `look_weight`.
+4. A blink closes the lids the rest of the way, then gives them back.
+
+```gdscript res://run/metahuman_face.gd
+extends SceneTree
+
+func _initialize() -> void:
+	var rig := MetaHumanRig.new()
+	rig.look_target = NodePath("../Camera")  # Any Node3D. Or look_position with look_position_enabled.
+	rig.auto_blink = true
+	rig.blink_seed = 3  # 0 (the default) is random.
+	rig.blink()
+	rig.set_preset("smile", 0.6)
+	rig.set_preset("viseme_aa", 1.0)
+	rig.set_preset("viseme_aa", 0.0)
+	var failures := 0
+	if not is_equal_approx(rig.get_preset("smile"), 0.6) or not rig.get_preset_names().has("viseme_PP"):
+		failures += 1
+		printerr("FAIL presets")
+	if not is_equal_approx(rig.blink_duration, 0.15) or rig.look_weight != 1.0:
+		failures += 1
+		printerr("FAIL defaults")
+	rig.clear_presets()
+	rig.free()
+	quit(failures)
+```
+
+- Built-in presets: `smile`, `frown`, `surprise`, `anger`, `sadness` and 14 visemes `viseme_PP` FF TH DD kk CH SS nn RR aa E I O U
+  (Oculus Lipsync's names). Key them in an `AnimationPlayer` as `preset_weights/<name>`. For your own, edit
+  `MetaHumanFacePresets.create_default()` and assign it to `face_presets`.
+- The upper lids already follow the eyes: the DNA's eye look controls move them. Do not add lid controls for gaze. A target far
+  below nearly closes the eyes as seen from in front.
+- The rig turns eyes only. Turn the head yourself for targets more than about 30 degrees off.
+- `get_control()` is the control alone; `get_final_control(name)` is what the face was evaluated with.
+- CPU per character at head LOD 0 (desktop, editor build): about 20 µs a frame while nothing changes, gaze on a still target
+  the same; about 80 µs while the target moves and 170 µs in a frame of a blink (RigLogic evaluates again, as for any control).
+
+<!-- check:api -->
+`MetaHumanRig` `look_target` `look_position` `look_position_enabled` `look_weight` `blink` `is_blinking` `get_blink_amount` `blink_duration` `auto_blink` `auto_blink_interval_min` `auto_blink_interval_max` `blink_seed` `face_presets` `set_preset` `get_preset` `get_preset_names` `clear_presets` `get_final_control`
+`MetaHumanFacePresets` `presets` `get_preset_names` `create_default`
+
 ## Hair shadows
 
 On by default, all from the import options above; reimport to bring an older project up to date. They work in every
