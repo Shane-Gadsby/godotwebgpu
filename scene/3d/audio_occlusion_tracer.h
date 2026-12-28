@@ -39,6 +39,7 @@
 #include "core/templates/rid.h"
 #include "scene/main/node.h"
 #include "servers/audio/acoustic_material.h"
+#include "servers/audio/audio_diffraction.h"
 #include "servers/audio/audio_occlusion.h"
 #include "servers/audio/audio_server.h"
 #include "servers/physics_3d/physics_server_3d_types.h"
@@ -91,6 +92,13 @@ private:
 		double next_update_time = 0.0;
 		double last_update_time = 0.0;
 		bool has_result = false;
+		// Diffraction: the ways round last found, while the sound is behind something, and when they were looked for.
+		AudioDiffraction::Paths paths;
+		bool blocked = false;
+		double last_search_time = -1.0; // Below 0: not since the sound went behind something.
+		Vector3 searched_listener;
+		Vector3 searched_source;
+		Vector3 bend; // See AudioDiffraction::get_bend(), smoothed.
 	};
 
 	struct Job {
@@ -102,15 +110,21 @@ private:
 		int max_hits = 4;
 		// Its exclude set is the colliders of the two ends; a ray never adds to it.
 		PS3DT::RayParameters params;
+		ObjectID listener_id;
+		bool search = false; // Look for ways round, if the rays find something in the way.
+		float search_distance = 0.0f;
 		// Results.
 		AudioOcclusion::RayAccumulator accumulator;
 		int hit_count = 0;
+		int blocked_rays = 0;
+		AudioDiffraction::Paths paths;
 	};
 
 	static AudioOcclusionTracer *singleton;
 
 	LocalVector<Source> sources;
 	LocalVector<Job> jobs;
+	LocalVector<uint32_t> search_candidates; // Job indices, scratch.
 	HashMap<ObjectID, Material> surfaces;
 	Material layer_materials[32];
 	Material default_material;

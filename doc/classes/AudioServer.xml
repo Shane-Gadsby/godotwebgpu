@@ -174,7 +174,7 @@
 		<method name="get_occlusion_stats" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				Returns what the occlusion tracer did in its last update, as a [Dictionary] with the keys [code]"sources"[/code] (how many sounds it traced), [code]"rays"[/code] (how many rays that took) and [code]"usec"[/code] (how long the update took, in microseconds, including waiting for the worker threads). All are [code]0[/code] before the first update and while occlusion is not active. Updates come once per physics frame and only trace the sounds that are due at the rate of [member occlusion_quality], so read it over several frames.
+				Returns what the occlusion tracer did in its last update, as a [Dictionary] with the keys [code]"sources"[/code] (how many sounds it traced), [code]"rays"[/code] (how many rays that took), [code]"searches"[/code] (for how many of them it looked for a way round, see [member diffraction_enabled]) and [code]"usec"[/code] (how long the update took, in microseconds, including waiting for the worker threads). All are [code]0[/code] before the first update and while occlusion is not active. Updates come once per physics frame and only trace the sounds that are due at the rate of [member occlusion_quality], so read it over several frames.
 			</description>
 		</method>
 		<method name="get_output_device_list">
@@ -449,6 +449,11 @@
 	<members>
 		<member name="bus_count" type="int" setter="set_bus_count" getter="get_bus_count" default="1">
 			Number of available audio buses.
+		</member>
+		<member name="diffraction_enabled" type="bool" setter="set_diffraction_enabled" getter="is_diffraction_enabled" default="true">
+			If [code]true[/code], a sound that occlusion finds something in the way of also gets to the listener round it: over a shelf, past the end of a wall, through a doorway. It has no effect while occlusion is not active (see [member occlusion_enabled]), and costs nothing for a sound in plain sight. Set the default for new runs of the game with [member ProjectSettings.audio/general/3d_diffraction].
+			The engine looks for points to each side of, above and below whatever is in the way that see both the listener and the sound, over one edge or two, no further than [member ProjectSettings.audio/acoustics/diffraction_max_distance] from the straight line. Each way found loses more the longer it is than the straight line and the higher the frequency (the barrier formula of Maekawa, Kurze and Anderson), and what arrives by it is added to what comes through the wall, as one level and one low-pass cutoff. The sound is panned from the edge it comes round, as far as that edge carries it (see [method AudioStreamPlayer3D.get_diffraction_direction]). Ways are looked for 10 times a second while the listener or the sound moves, twice a second while both stand still, for at most four sounds a physics frame, and changes are smoothed over time.
+			[b]Note:[/b] Every collider that sound is blocked by (see [member ProjectSettings.audio/acoustics/collision_mask]) stops a way round, whatever its material lets through. A way with more than two bends, such as through two doorways that are not in line and then over a screen, is not found.
 		</member>
 		<member name="hrtf_enabled" type="bool" setter="set_hrtf_enabled" getter="is_hrtf_enabled" default="false">
 			If [code]true[/code], [AudioStreamPlayer3D] nodes are panned with HRTF filters instead of the stereo pan, as long as the output is stereo (see [method is_hrtf_active]). Set the default for new runs of the game with [member ProjectSettings.audio/general/3d_hrtf]. A node can opt out with [member AudioStreamPlayer3D.use_hrtf]. Switching it on or off while sounds play crossfades over one mixing block (about 10 ms).
