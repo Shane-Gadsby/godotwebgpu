@@ -16,7 +16,7 @@
 		<method name="get_diffraction_direction" qualifiers="const">
 			<return type="Vector3" />
 			<description>
-				Returns the direction, as a unit vector in global space from the listener, that the sound is heard from while it comes round something to the listener: between the edges it bends at and the straight line, weighted by what arrives along each. The sound is panned from there. [code]Vector3.ZERO[/code] while it comes straight. See [member AudioServer.diffraction_enabled].
+				Returns the direction, as a unit vector in global space from the listener, that the sound is heard from while it comes round something to the listener: between the edges it bends at and the straight line, weighted by what arrives along each. The sound is panned from there. [constant Vector3.ZERO] while it comes straight. See [member AudioServer.diffraction_enabled].
 			</description>
 		</method>
 		<method name="get_occlusion_cutoff_frequency" qualifiers="const">
