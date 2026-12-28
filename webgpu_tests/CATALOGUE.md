@@ -1092,3 +1092,5 @@ webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
 # wide. Judge every bounce light or sky occlusion change with it. Ranges in expected.json; truth/ is Cycles
 # (truth.py). Takes the gpu lock itself; about three minutes on the 4080. --web: SDFGI and VoxelGI in a real-GPU Chrome export:
 webgpu_tests/lighting_truth/run.sh <editor binary> [out dir]   # VARIANTS=base,rtgi_high for some; --web <editor binary> [out dir]
+# With sdfgi_y75 it also runs the scroll test (task 1156): the windowless room after jumping there, after walking there from room A
+# and for a camera that started there must be the same picture (at most 0.1% of pixels over 16 levels at 8 times exposure).

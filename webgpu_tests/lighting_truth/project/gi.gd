@@ -2,9 +2,10 @@ extends Node
 # The lighting truth tier's scene (webgpu_tests/lighting_truth): two rooms, a window, a doorway, props and head-sized
 # spheres from scene.json, rendered with one bounce light method per variant and camera and saved linear.
 #
-# Native: args after --: <outdir> <variants,csv> <cams,csv>. Saves <variant>_<cam>.f32 (raw RGB float32, top row first,
+# Native: args after --: <outdir> <variants,csv> <cams,csv> [walk]. With walk, each camera is reached on foot from room A,
+# through the doorway, a step a frame, instead of jumping there (the scroll test). Saves <variant>_<cam>.f32 (raw RGB float32, top row first,
 # the window's size) and the same picture as EXR.
-# Web: the variants come from the page's query (?variants=a,b&cams=c,d), and each picture is downloaded from the page as
+# Web: the variants come from the page's query (?variants=a,b&cams=c,d&walk=1), and each picture is downloaded from the page as
 # <variant>_<cam>.f32 (at half size) with window.lightingTruthDone set at the end.
 
 var S: Dictionary
@@ -256,6 +257,19 @@ func settle(n: int) -> void:
 func _ready() -> void:
 	run.call_deferred()
 
+# From room A through the doorway to the camera, a step a frame, so that SDFGI scrolls there in thin slabs as it does in
+# a game.
+func walk_to(c: Dictionary, from: Dictionary, frames: int) -> void:
+	var eyes := [v3(from.eye), Vector3(-1.4, 1.6, 0.0), v3(c.eye)]
+	var ats := [v3(from.at), Vector3(-7.2, 1.2, -0.1), v3(c.at)]
+	cam.look_at_from_position(eyes[0], ats[0], Vector3.UP)
+	await settle(frames)
+	for leg in 2:
+		for i in 90:
+			var t := (i + 1) / 90.0
+			cam.look_at_from_position(eyes[leg].lerp(eyes[leg + 1], t), ats[leg].lerp(ats[leg + 1], t), Vector3.UP)
+			await settle(1)
+
 # The picture as the window holds it: scene-referred linear RGB float.
 func capture() -> Image:
 	await RenderingServer.frame_post_draw
@@ -273,7 +287,9 @@ func run() -> void:
 	var web := OS.has_feature("web")
 	var variants: String
 	var camera_names: String
+	var walk := false
 	if web:
+		walk = query("walk", "0") == "1"
 		variants = query("variants", "sdfgi,sdfgi_occ,sdfgi_y75,sdfgi_occ_r16,voxelgi")
 		camera_names = query("cams", "a_patch,a_away,b_in")
 	else:
@@ -281,6 +297,7 @@ func run() -> void:
 		outdir = args[0]
 		variants = args[1]
 		camera_names = args[2]
+		walk = args.size() > 3 and args[3] == "walk"
 		DirAccess.make_dir_recursive_absolute(outdir)
 	S = JSON.parse_string(FileAccess.get_file_as_string("res://scene.json"))
 	root.use_hdr_2d = true
@@ -302,7 +319,10 @@ func run() -> void:
 		# The mirror has its own camera.
 		for cn: String in (PackedStringArray(["mirror"]) if vn == "rtrefl" else camera_names.split(",")):
 			var c: Dictionary = S.mirror if cn == "mirror" else cams[cn]
-			cam.look_at_from_position(v3(c.eye), v3(c.at), Vector3.UP)
+			if walk:
+				await walk_to(c, cams.a_patch, frames)
+			else:
+				cam.look_at_from_position(v3(c.eye), v3(c.at), Vector3.UP)
 			await settle(frames)
 			var img: Image = await capture()
 			if img == null or img.is_empty():

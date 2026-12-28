@@ -27,6 +27,8 @@ REGIONS = ["sunlit", "roomA_shade", "roomB", "roomB_junction", "roomB_seam", "he
 JUNCTION = 0.12
 # The edges themselves: a line a few pixels wide along them, which the wider region averages away (metres).
 SEAM = 0.04
+# Pixels the scroll test lets differ by over 16 levels.
+STARTED_MOST = 0.001
 
 
 def norm(v):
@@ -170,6 +172,10 @@ def main():
     parser.add_argument("captures")
     parser.add_argument("--expected")
     parser.add_argument("--sheets", help="directory for side by side pictures, one a camera, at one exposure")
+    parser.add_argument(
+        "--started", help="captures by a camera that started in place: each must match the one that moved there"
+    )
+    parser.add_argument("--walked", help="captures by a camera that went there a step a frame, checked like the others")
     parser.add_argument("--skipped", default="", help="variants the capture could not render, comma separated")
     args = parser.parse_args()
 
@@ -235,6 +241,21 @@ def main():
                 note += "  FAIL"
                 failures += 1
         print(f"{variant:<12} {row:<22} {ratio:>10.2f} {mae * 100:>7.0f}%  {note}")
+    started = sorted(glob.glob(os.path.join(args.started, "*.f32"))) if args.started else []
+    for path in started:
+        name = os.path.basename(path)
+        for how, directory in (("jumped", args.captures), ("walked", args.walked)):
+            moved = os.path.join(directory or "", name)
+            if not directory or not os.path.exists(moved):
+                continue
+            # As the dark room is looked at: 8 times exposure, in display levels.
+            a, b = (np.clip(luminance(load_capture(p)) * 8, 0, 1) ** (1 / 2.2) * 255 for p in (moved, path))
+            differs = float((np.abs(a - b) > 16).mean())
+            note = f"{how} there and started there differ in at most {STARTED_MOST * 100:.1f}% of pixels"
+            if differs > STARTED_MOST:
+                note += "  FAIL"
+                failures += 1
+            print(f"{name[:-4] + ', ' + how:<35} {differs * 100:>7.2f}%  {note}")
     for variant, limits in expected.items():
         if variant in skipped:
             print(f"SKIP {variant}: not rendered on this machine")
