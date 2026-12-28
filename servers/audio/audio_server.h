@@ -416,9 +416,9 @@ public:
 	Dictionary get_occlusion_stats() const;
 
 	// Path-traced reverb: p_send is how much of the sound goes to the reverb (about its volume, 0 for none), and p_zone
+	// the zone it goes to (0 is the listener's room, the others are rooms the tracer found sounds in).
 	// p_bus is the bus the sound plays on: its volume, mute and solo, and those of the buses it sends to, scale the send,
 	// up to the first bus the reverb itself goes through (whose own apply to the wet signal there). Effects do not.
-	// the zone it goes to (0 is the listener's room, the others are rooms the tracer found sounds in).
 	void set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, float p_send, int p_zone = 0, float p_listener_send = 0.0f, const StringName &p_bus = StringName());
 	void set_reverb_enabled(bool p_enabled);
 	bool is_reverb_enabled() const;

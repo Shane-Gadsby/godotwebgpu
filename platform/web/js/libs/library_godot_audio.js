@@ -560,7 +560,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	let hrtfLoader = null;
 	let hrtfReady = false;
 	let hrtfMessageId = 0;
-	/** @type {?{taps: number, interpolate: boolean}} */
+	/** @type {?Object} What the worklet was last told: `taps` and `interpolate`, named in quotes (sendToHrtfLoader()). */
 	let hrtfQuality = null;
 	/** @type {!Map<number, function(): void>} */
 	const hrtfAcks = new Map();
@@ -580,14 +580,16 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			&& typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function';
 	}
 	/**
-	 * Sends a message to the worklet's table holder and resolves when it has taken it.
+	 * Sends a message to the worklet's table holder and resolves when it has taken it. The worklet's code is text, which
+	 * Closure does not rename: every field of a message to or from it is named in quotes.
 	 * @param {!Object} message
 	 * @return {!Promise<void>}
 	 */
 	function sendToHrtfLoader(message) {
 		return new Promise((resolve) => {
-			message.id = ++hrtfMessageId;
-			hrtfAcks.set(message.id, resolve);
+			const id = ++hrtfMessageId;
+			message['id'] = id;
+			hrtfAcks.set(id, resolve);
 			hrtfLoader.port.postMessage(message);
 		});
 	}
@@ -599,9 +601,10 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				URL.revokeObjectURL(url);
 				hrtfLoader = new AudioWorkletNode(ctx, 'godot-hrtf-table', { numberOfInputs: 0, numberOfOutputs: 1 });
 				hrtfLoader.port.onmessage = (event) => {
-					const resolve = hrtfAcks.get(event.data.ack);
+					const ack = event.data['ack'];
+					const resolve = hrtfAcks.get(ack);
 					if (resolve) {
-						hrtfAcks.delete(event.data.ack);
+						hrtfAcks.delete(ack);
 						resolve();
 					}
 				};
@@ -620,7 +623,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			channelInterpretation: 'speakers',
 		});
 		node.port.onmessage = (event) => {
-			if (event.data.ready) {
+			if (event.data['ready']) {
 				hrtfPoolReady.add(node);
 				if (hrtfPoolWaiter) {
 					hrtfPoolWaiter();
@@ -649,7 +652,17 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		}
 		return loadHrtfModule().then(() => {
 			const quality = hrtfQuality;
-			return sendToHrtfLoader({ table }).then(() => (quality ? sendToHrtfLoader({ quality }) : undefined));
+			const message = {
+				'table': {
+					'rate': table.rate,
+					'taps': table.taps,
+					'ringStep': table.ringStep,
+					'ringAzimuths': table.ringAzimuths,
+					'filters': table.filters,
+					'delays': table.delays,
+				},
+			};
+			return sendToHrtfLoader(message).then(() => (quality ? sendToHrtfLoader({ 'quality': quality }) : undefined));
 		}).then(() => new Promise((resolve) => {
 			hrtfPoolWaiter = resolve;
 			refillHrtfPool();
@@ -668,11 +681,11 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	 * @return {!Promise<void>}
 	 */
 	function setHrtfQuality(taps, interpolate) {
-		hrtfQuality = { taps, interpolate };
+		hrtfQuality = { 'taps': taps, 'interpolate': interpolate };
 		if (!hrtfLoader) {
 			return Promise.resolve(); // Sent along with the table.
 		}
-		return sendToHrtfLoader({ quality: hrtfQuality });
+		return sendToHrtfLoader({ 'quality': hrtfQuality });
 	}
 	/** @return {?AudioWorkletNode} A voice whose processor exists, or null. */
 	function takeHrtfVoice() {
@@ -1459,7 +1472,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			source.disconnect();
 			if (hrtfNode) {
 				hrtfNode.disconnect();
-				hrtfNode.port.postMessage({ stop: true });
+				hrtfNode.port.postMessage({ 'stop': true });
 				hrtfNode = null;
 			}
 			fader.disconnect();
@@ -1886,7 +1899,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			reverbTimer = 0;
 		}
 		hrtfPool.splice(0).forEach((node) => {
-			node.port.postMessage({ stop: true });
+			node.port.postMessage({ 'stop': true });
 		});
 		hrtfPoolReady.clear();
 		playbacks.forEach((p) => p.retire(false));
