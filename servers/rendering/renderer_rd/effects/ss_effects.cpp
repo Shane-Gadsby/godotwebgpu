@@ -2333,20 +2333,19 @@ static double _burley_strip(double p_x, double p_d) {
 	return sum / STEPS;
 }
 
-void SSEffects::sss_update_burley_kernel(const Vector3 &p_mean_free_path, int p_taps) {
-	if (sss.burley_mean_free_path == p_mean_free_path && sss.burley_taps == p_taps) {
+void SSEffects::sss_update_burley_kernel(const Vector3 &p_mean_free_path) {
+	if (sss.burley_mean_free_path == p_mean_free_path) {
 		return;
 	}
 	sss.burley_mean_free_path = p_mean_free_path;
-	sss.burley_taps = p_taps;
 
 	// The profile's d = mean free path / s, with s = 3.5 + 100 (A - 0.33)^4 for a diffuse mean free path measured on the
 	// surface (Christensen and Burley 2015) and A the diffuse reflectance of the skin sample the default comes from:
 	// (0.44, 0.22, 0.13), "skin1" of Jensen et al., "A Practical Model for Subsurface Light Transport", SIGGRAPH 2001.
 	const double s[3] = { 3.515, 3.515, 3.66 };
-	// A material radius of this many millimetres takes the mean free path as it is; any other scales it. 25 mm gives
-	// a MetaHuman face (about 10 mm) the shadow edge width the separable skin kernel gave it.
-	const double REFERENCE_RADIUS_MM = 25.0;
+	// A material radius of this many millimetres takes the mean free path as it is; any other scales it. It is the
+	// radius of a MetaHuman face, so skin there scatters as far as it was measured to.
+	const double REFERENCE_RADIUS_MM = 10.4;
 	double d[3];
 	for (int c = 0; c < 3; c++) {
 		d[c] = MAX(double(p_mean_free_path[c]), 0.001) / s[c] / REFERENCE_RADIUS_MM;
@@ -2355,16 +2354,16 @@ void SSEffects::sss_update_burley_kernel(const Vector3 &p_mean_free_path, int p_
 	const double reach = 12.0 * MAX(d[0], MAX(d[1], d[2]));
 
 	// Bins widen with distance. Each tap sits where half of red's share of its bin lies on either side: at the middle of
-	// the bin, a falling profile would be read too far out, which softens shadow edges, badly so with few taps.
+	// the bin, a falling profile would be read too far out, which softens shadow edges.
 	const int red = d[0] >= MAX(d[1], d[2]) ? 0 : (d[1] >= d[2] ? 1 : 2);
 	float data[SSS_MAX_TAPS * 4] = {};
-	double edge = reach * Math::pow(0.5 / (p_taps - 0.5), 1.5);
+	double edge = reach * Math::pow(0.5 / (SSS_MAX_TAPS - 0.5), 1.5);
 	for (int c = 0; c < 3; c++) {
 		data[c] = _burley_strip(edge, d[c]);
 	}
-	for (int i = 1; i < p_taps; i++) {
-		const bool last = i == p_taps - 1;
-		const double next = reach * Math::pow((i + 0.5) / (p_taps - 0.5), 1.5);
+	for (int i = 1; i < SSS_MAX_TAPS; i++) {
+		const bool last = i == SSS_MAX_TAPS - 1;
+		const double next = reach * Math::pow((i + 0.5) / (SSS_MAX_TAPS - 0.5), 1.5);
 		for (int c = 0; c < 3; c++) {
 			const double far_share = last ? 1.0 : _burley_strip(next, d[c]);
 			// Half for each side.
@@ -2409,8 +2408,7 @@ void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffer
 	const bool use_burley = int(GLOBAL_GET_CACHED(int, "rendering/environment/subsurface_scattering/skin_profile")) == 1;
 	if (use_burley) {
 		// Before the compute list: a buffer can't be updated inside one.
-		static const int taps[SUBSURFACE_SCATTERING_MODE_MAX] = { 6, 9, 13 };
-		sss_update_burley_kernel(GLOBAL_GET_CACHED(Vector3, "rendering/environment/subsurface_scattering/skin_mean_free_path"), taps[sss_quality - 1]);
+		sss_update_burley_kernel(GLOBAL_GET_CACHED(Vector3, "rendering/environment/subsurface_scattering/skin_mean_free_path"));
 	}
 
 	{ //scale color and depth to half

@@ -113,9 +113,10 @@ layout(set = 2, binding = 0) uniform sampler2D source_depth;
 layout(set = 2, binding = 1) uniform sampler2D source_albedo;
 
 // Burley's profile (SSEffects::sss_update_burley_kernel()): rgb is the weight of a tap, a its distance as a share
-// of the material's radius.
+// of the material's radius. Its width shows a grid with fewer taps, so it has 13 at every quality.
+#define BURLEY_TAPS 13
 layout(set = 2, binding = 2, std140) uniform BurleyKernel {
-	vec4 tap[13];
+	vec4 tap[BURLEY_TAPS];
 }
 burley_kernel;
 
@@ -140,11 +141,18 @@ vec3 albedo_at(vec2 p_uv) {
 // p_world_radius is the radius in metres of a sss_world_radius pixel, 0 for any other.
 void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, bool p_skin, float p_world_radius, float p_depth) {
 	bool burley = params.use_burley && p_skin && p_world_radius > 0.0;
+	int taps = burley ? BURLEY_TAPS : kernel_size;
 	// Accumulate the other samples:
-	for (int i = 1; i < kernel_size; i++) {
+	for (int i = 1; i < taps; i++) {
+		// A step is a third of the radius. Not a ?: here: kernel may have fewer taps, and both sides of one can be read.
+		float reach;
+		if (burley) {
+			reach = burley_kernel.tap[i].a * 3.0;
+		} else {
+			reach = kernel[i].y;
+		}
 		// Fetch color and depth for current sample:
-		// A step is a third of the radius.
-		vec2 offset = uv + (burley ? burley_kernel.tap[i].a * 3.0 : kernel[i].y) * step;
+		vec2 offset = uv + reach * step;
 		vec4 color = texture(source_image, offset);
 
 		if (p_world_radius > 0.0) {

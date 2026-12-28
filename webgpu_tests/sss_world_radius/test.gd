@@ -248,9 +248,24 @@ func crossing_mm(p_img: Image, p_share: float, p_channel: int) -> float:
 		x += 0.05
 	return 0.0
 
+# How wide a shadow edge the profile of length d gives, 10 to 90 %: where the share within x of a line is 0.8.
+func burley_edge_mm(d: float) -> float:
+	var low := 0.0
+	var high := 40.0 * d
+	for step in 40:
+		var mid := (low + high) * 0.5
+		var share := 0.0
+		for i in 64:
+			share += burley_cdf(mid / cos((i + 0.5) / 64.0 * PI * 0.5), d) / 64.0
+		if share < 0.8:
+			low = mid
+		else:
+			high = mid
+	return low * 2.0
+
 # Burley's profile beside the separable skin kernel (task 1118): a shadow edge, a 1 mm line and a 2 mm square of
-# shade on a lit plane, scattered over a face's radius. The same edge width, and the separable form held against
-# the 2D profile at the square, where separating is not exact.
+# shade on a lit plane, scattered over a face's radius. The edge is as wide as measured skin makes it, the quality
+# makes no difference, and the separable form is held against the 2D profile at the square, where separating is not exact.
 func check_burley(p_plane: MeshInstance3D) -> void:
 	p_plane.mesh = QuadMesh.new()
 	p_plane.mesh.size = Vector2(1, 1)
@@ -282,6 +297,7 @@ void fragment() {
 	if not ProjectSettings.has_setting(BURLEY_PROFILE):
 		check(false, "the project has the skin profile setting")
 		return
+	var low_quality: PackedByteArray
 	for quality: int in [RenderingServer.SUB_SURFACE_SCATTERING_QUALITY_LOW, RenderingServer.SUB_SURFACE_SCATTERING_QUALITY_HIGH]:
 		RenderingServer.sub_surface_scattering_set_quality(quality)
 		mat.set_shader_parameter("strength", BURLEY_RADIUS_MM / 1000.0)
@@ -301,15 +317,19 @@ void fragment() {
 			contrasts.append(contrast)
 		for profile in 2:
 			print("  quality %d %s: shadow edge 10-90 %.2f %.2f %.2f mm, 1 mm line contrast %.3f %.3f %.3f (r g b)" % ([quality, "burley" if profile else "kernel"] + widths[profile] + contrasts[profile]))
-		check(absf(widths[1][0] - widths[0][0]) < widths[0][0] * 0.3, "Burley's red shadow edge is as wide as the skin kernel's at the default mean free path (%.2f, %.2f mm)" % [widths[1][0], widths[0][0]])
+		var measured := burley_edge_mm(mfp.x / albedo_s[0])
+		check(absf(widths[1][0] - measured) < measured * 0.15, "Burley's red shadow edge is as wide as measured skin's (%.2f, %.2f mm)" % [widths[1][0], measured])
+		if low_quality.is_empty():
+			low_quality = images[1].get_data()
+		else:
+			check(images[1].get_data() == low_quality, "Burley's profile looks the same at every quality")
 		check(images[0].get_data() != images[1].get_data(), "the skin profile setting changes the blur")
-		# Task 1118 asked for 1.5 times the line contrast at this width: the measured numbers above say the kernel
-		# already keeps as much or more, so that is reported and not checked.
+		# The line contrast is reported and not checked: at an equal width the kernel keeps as much or more (task 1118).
 		# The square against the 2D profile convolved with it.
 		var worst := [0.0, 0.0, 0.0]
 		var kernel_worst := [0.0, 0.0, 0.0]
 		for c in 3:
-			var d: float = mfp[c] / albedo_s[c] / 25.0 * BURLEY_RADIUS_MM
+			var d: float = mfp[c] / albedo_s[c]
 			var points := burley_points(d)
 			var light := at_mm(images[1], 15.0, c)
 			var kernel_light := at_mm(images[0], 15.0, c)
