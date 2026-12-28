@@ -1577,6 +1577,32 @@ page of them and of the kit passes `--html-check` at 1280x720 and 390x844.
 | `:first-child`, `:nth-child()` or `li:first-child` is one off on a `bind:for` list | The `<template>` stays in its parent as the first child. Use `:nth-of-type()` / `:first-of-type`, or stripe with `bind:class.odd="index % 2 == 1"` |
 | `--html-check` says a page has contrast and target errors that the game does not | The page links no style sheet (the game sets `stylesheets` from script). Link the sheets in the page |
 
+### On stock Godot (the GDExtension)
+
+`godot-htmlui-gdextension` builds this module for stock Godot 4.8. Pages are written the same way. Where stock's renderer differs:
+
+- A back buffer copy has alpha 1 everywhere. So a `mix-blend-mode` or `backdrop-filter` inside an isolated or transparent context (one
+  drawn into a viewport of its own: `isolation`, a blend or 3D context, or a view with `-godot-material`) reads a second viewport that
+  draws the context up to it: the pictures match, at the cost of one more viewport and a second draw of what is behind, for each such
+  element. Inside an `opacity` group or a rounded clip within that context it still reads black where nothing is drawn.
+- A backdrop or blend copies the whole render target, not the element's rectangle.
+- On Compatibility (the web export) stock gives an opaque viewport 2 bits of alpha in its back buffer, which bands every blur. So
+  the extension makes the viewport of an `HtmlView` transparent (`get_viewport().transparent_bg` reads `true`) and draws the
+  project's clear colour back as a canvas below every layer. It looks the same. It does not do this for a viewport with an active
+  `Camera3D` (a transparent viewport draws no sky), a `SubViewport` that does not clear every frame, or a clear colour with
+  alpha: there blurs still band. Turn it off with `html_ui/rendering/transparent_viewport_in_compatibility`.
+- On Compatibility a blur in a target under 1024 px wide can show a faint grid at large radii (stock makes fewer mip levels than
+  the fork for small targets).
+- Text is placed with advances rounded to 1/64 px a glyph (the fork's exact advances are not in stock), so an exact-fit line or a
+  button can be 1 px narrower and glyphs sit up to a fraction of a pixel apart.
+- On Linux, stock picks a different system font than the fork for a character no font of the page has (a fontconfig query bug
+  stock has and the fork fixed). The extension has no built-in non-Latin fallback faces, as an exported game of the fork has none;
+  name a font in `html_ui/text/fallback_fonts_by_language` where it matters.
+- A view with nothing to do stays on the process list (no `html_ui/performance/idle_views_sleep` setting): with many views on
+  screen, each costs a little every frame.
+- CSS shaders (`shader()`, `url(*.gdshader)`, `-godot-material`, `-godot-effect`) work. A shader that does not compile is reported by
+  the engine's own error, not by the view, and one with an `#include` is redrawn every frame as if it used `TIME` (all renderers).
+
 ## 11. Keeping this file true
 
 Any change to `modules/html_ui` that a page or script author could notice (an API, attribute, CSS property or value, a default, an input or

@@ -185,6 +185,16 @@ private:
 		bool is_group = false; // a canvas group: a clip's mask, a filter, a material, a mask or a faded layer (what is in it is not drawn in the world's space)
 		LocalVector<Node *> children;
 		LocalVector<Node *> chain; // VIEWPORT with stages: the viewports of every step but the last (each with the group of its step in it)
+#ifdef HTML_UI_GDEXTENSION
+		bool reads_backdrop = false; // its extra_item's shader reads what is behind it (backdrop-filter, a blend)
+		bool reads_mipmaps = false; // ... with mip levels (a blur)
+		int layer = 1; // the visibility layer its items have: see _refresh_captures()
+		RID capture; // the viewport that draws what is behind it, the item that puts that picture into its group, and that item's material
+		RID capture_item;
+		RID capture_material;
+		Vector2i capture_size;
+		RID mip_item; // Compatibility: a blurring filter group's first child, which makes the engine bind the mip levels
+#endif
 	};
 
 	// One node of the new tree, before it is matched against the old one.
@@ -399,7 +409,11 @@ private:
 	void _send_ambient(const Ambient &p_amb, RID p_material) const;
 	void _refresh_ambients();
 	void _release_ambient(Node *p_node);
+#ifdef HTML_UI_GDEXTENSION
+	bool copy_rects = false; // stock Godot's RenderingDevice renderer reads the rectangle of a copy as untransformed pixels: copy the whole target
+#else
 	bool copy_rects = _env_on("GODOT_HTML_UI_COPY_RECT"); // _record_backdrop(), _apply_viewport(): a backdrop copy is the element's rectangle, not the whole render target
+#endif
 	// What the painter has seen change, by op (_track_ops()): the runs are cut around ops that changed lately so that one changing text
 	// does not record its neighbours again. The key is the op's box, type, fragment and place among the ops of the same three.
 	struct OpTrack {
@@ -516,6 +530,17 @@ private:
 	void _plan_run(const Spec &p_spec, LocalVector<int32_t> &r_order, int &r_batches, int &r_batches_paint_order) const;
 	bool _plan_key(const PaintOp &p_op, uint64_t &r_key, Rect2 &r_ink, bool &r_bounded) const;
 	void _set_copy_rect(Node *p_node, const Rect2 &p_rect, float p_reach);
+#ifdef HTML_UI_GDEXTENSION
+	// Stock Godot's RenderingDevice renderers give a back buffer copy an alpha of 1 everywhere. Where the target is one of the painter's
+	// transparent viewports, a backdrop-filter or blend reads instead a canvas group of its own, filled with the picture of a second
+	// viewport that draws the same canvas up to it.
+	bool has_backdrop_readers = false;
+	void _refresh_captures();
+	void _capture_walk(Node *p_node, Node *p_context, int p_layer, int &r_readers, bool p_in_group);
+	void _capture_setup(Node *p_node, Node *p_context);
+	void _capture_release(Node *p_node);
+	void _set_mip_reader(Node *p_node, bool p_wanted);
+#endif
 
 	int _alloc_range(int p_count);
 	void _free_range(int p_start, int p_count);
