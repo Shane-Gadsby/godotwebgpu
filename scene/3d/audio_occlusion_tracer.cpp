@@ -106,7 +106,7 @@ AudioOcclusionTracer::AudioOcclusionTracer() {
 }
 
 AudioOcclusionTracer::~AudioOcclusionTracer() {
-	if (connected && SceneTree::get_singleton()) {
+	if (SceneTree::get_singleton() && SceneTree::get_singleton()->is_connected(SNAME("physics_frame"), callable_mp(this, &AudioOcclusionTracer::_update))) {
 		SceneTree::get_singleton()->disconnect(SNAME("physics_frame"), callable_mp(this, &AudioOcclusionTracer::_update));
 	}
 	singleton = nullptr;
@@ -122,9 +122,9 @@ void AudioOcclusionTracer::register_player(AudioStreamPlayer3D *p_player) {
 	source.player = p_player;
 	sources.push_back(source);
 	SceneTree *tree = SceneTree::get_singleton();
-	if (!connected && tree) {
+	// Asked of the tree, not remembered: the unit tests make a new SceneTree for every case.
+	if (tree && !tree->is_connected(SNAME("physics_frame"), callable_mp(this, &AudioOcclusionTracer::_update))) {
 		tree->connect(SNAME("physics_frame"), callable_mp(this, &AudioOcclusionTracer::_update));
-		connected = true;
 	}
 }
 
