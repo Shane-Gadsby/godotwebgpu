@@ -64,8 +64,26 @@ layout(push_constant, std430) uniform Params {
 	ivec2 size;
 	vec2 depth_ab; // Scene depth d to 1 / w: (d + a) / b.
 	vec4 slices; // Depth behind the front where each slice ends, meters; w: least coverage drawn.
+	uint pixel_scale; // Screen pixels to a hair pixel, along each axis.
+	uint pad[3];
 }
 params;
+
+// The scene depth behind hair pixel pix: of the screen pixels it covers, the farthest (reverse depth: the
+// least), so that hair seen through any of them is drawn. The upsample then keeps it off the others.
+float depth_behind(ivec2 pix) {
+	if (params.pixel_scale == 1u) {
+		return texelFetch(scene_depth, pix, 0).r;
+	}
+	ivec2 last = textureSize(scene_depth, 0) - 1;
+	float depth = 1.0;
+	for (uint y = 0u; y < params.pixel_scale; y++) {
+		for (uint x = 0u; x < params.pixel_scale; x++) {
+			depth = min(depth, texelFetch(scene_depth, min(pix * int(params.pixel_scale) + ivec2(x, y), last), 0).r);
+		}
+	}
+	return depth;
+}
 
 uint hash(uint x) {
 	x ^= x >> 16;
@@ -114,9 +132,9 @@ void main() {
 	uint a1 = strand_attribute(inst, j + 1u);
 	vec4 p0 = strand_point(j);
 	vec4 p1 = strand_point(j + 1u);
-	if (inst.guides.z > 1u) {
-		p0.xyz += guide_offset(inst.guides, strand_attribute(inst, j + inst.guides.w), float(a0 & 0xfffu) / 4095.0, inst.guides.x);
-		p1.xyz += guide_offset(inst.guides, strand_attribute(inst, j + 1u + inst.guides.w), float(a1 & 0xfffu) / 4095.0, inst.guides.x);
+	if (inst.guides.z > 0u) {
+		p0.xyz += guide_offset(inst.guides, strand_attribute(inst, j + inst.guides.w), float(a0 & 0xfffu) / 4095.0, inst.guides.x, p0.xyz);
+		p1.xyz += guide_offset(inst.guides, strand_attribute(inst, j + 1u + inst.guides.w), float(a1 & 0xfffu) / 4095.0, inst.guides.x, p1.xyz);
 	}
 	vec4 c0 = inst.clip_from_object * vec4(p0.xyz, 1.0);
 	vec4 c1 = inst.clip_from_object * vec4(p1.xyz, 1.0);
@@ -134,7 +152,8 @@ void main() {
 	if (max(n0.x, n1.x) < -1.0 || min(n0.x, n1.x) > 1.0 || max(n0.y, n1.y) < -1.0 || min(n0.y, n1.y) > 1.0) {
 		return;
 	}
-	vec2 viewport = vec2(params.size);
+	// The screen in hair pixels, not quite params.size where the screen's size does not divide.
+	vec2 viewport = vec2(textureSize(scene_depth, 0)) / float(params.pixel_scale);
 	vec2 s0 = vec2(n0.x * 0.5 + 0.5, 0.5 - n0.y * 0.5) * viewport;
 	vec2 s1 = vec2(n1.x * 0.5 + 0.5, 0.5 - n1.y * 0.5) * viewport;
 	// Nearness, 1 / w: linear across the screen.
@@ -188,7 +207,7 @@ void main() {
 			}
 			uint pixel = uint(pix.y * params.size.x + pix.x);
 			// Behind the opaque scene (reverse depth: nearer is larger).
-			if (q <= (texelFetch(scene_depth, pix, 0).r + params.depth_ab.x) / params.depth_ab.y) {
+			if (q <= (depth_behind(pix) + params.depth_ab.x) / params.depth_ab.y) {
 				continue;
 			}
 #ifdef MODE_FRONT
@@ -216,6 +235,10 @@ void main() {
 			atomicAdd(layers.data[base], fixed_coverage);
 			float from = k == 0 ? 0.0 : (k == 1 ? ends.x : (k == 2 ? ends.y : ends.z));
 			float to = k == 0 ? ends.x : (k == 1 ? ends.y : (k == 2 ? ends.z : ends.z * 4.0));
+			// The reduced tier's second slice has no far end: order its segments over the first stretch of it.
+			if (ends.y > 100.0) {
+				to = min(to, from + 0.08);
+			}
 			uint nearness = uint(255.0 * (1.0 - clamp((behind - from) / (to - from), 0.0, 1.0)));
 			atomicMax(layers.data[base + 1u], (nearness << 24) | (id & 0xffffffu));
 #endif

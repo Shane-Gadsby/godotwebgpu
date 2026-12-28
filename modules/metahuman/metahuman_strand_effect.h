@@ -33,6 +33,7 @@
 #include "metahuman_strand_data.h"
 
 #include "core/math/projection.h"
+#include "core/math/vector2i.h"
 #include "core/object/ref_counted.h"
 #include "core/os/mutex.h"
 
@@ -49,7 +50,7 @@ class MetaHumanStrandEffect : public RefCounted {
 	GDCLASS(MetaHumanStrandEffect, RefCounted);
 
 public:
-	static constexpr int MAX_INSTANCES = 64;
+	static constexpr int MAX_INSTANCES = 128;
 
 	struct Instance {
 		Ref<MetaHumanStrandData> data;
@@ -62,10 +63,20 @@ public:
 		int guide_points = 0;
 		// The hair's coverage, under 1 while the ribbons are fading in or out.
 		float fade = 1.0;
+		// Casts into the directional lights' cascades itself (rendering/hair/strand_shadows, scalp hair).
+		bool casts_shadow = false;
+	};
+
+	// rendering/hair/strand_quality.
+	enum Quality {
+		QUALITY_RIBBONS, // The pass does not run.
+		QUALITY_REDUCED, // Half resolution, two depth slices, no far run.
+		QUALITY_FULL,
 	};
 
 	struct Frame {
 		LocalVector<Instance> instances;
+		int quality = QUALITY_FULL;
 	};
 
 private:
@@ -88,6 +99,7 @@ public:
 #ifdef RD_ENABLED
 	// Draws the frame's hair into p_output's textures; on the render thread.
 	bool draw(const RendererRD::StrandHairSource::Input &p_input, RendererRD::StrandHairSource::Output &r_output);
+	RID draw_shadow(const Projection &p_clip_from_world, const Size2i &p_size);
 #endif
 #ifdef TOOLS_ENABLED
 	// Creates, or frees, the pass's shaders, so that an export's shader bake finds them.
@@ -105,6 +117,13 @@ public:
 
 	// The share of strands to draw where a pixel covers p_pixel_size meters.
 	static float decimation_share(float p_pixel_size, float p_full_detail_pixel_size, float p_minimum);
+	// Screen pixels to a hair pixel, along each axis: 2 for the reduced tier, and more while the slice buffer
+	// for a screen of p_size would be over p_max_buffer_bytes (0: no limit).
+	static int pixel_scale(const Size2i &p_size, int p_quality, uint64_t p_max_buffer_bytes);
+	// The size the hair is drawn at.
+	static Size2i hair_size(const Size2i &p_size, int p_pixel_scale) {
+		return Size2i((p_size.x + p_pixel_scale - 1) / p_pixel_scale, (p_size.y + p_pixel_scale - 1) / p_pixel_scale);
+	}
 
 	MetaHumanStrandEffect();
 	~MetaHumanStrandEffect();

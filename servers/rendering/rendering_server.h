@@ -949,6 +949,9 @@ public:
 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency) = 0;
 	// Not exposed to scripts: see RenderGeometryInstance::set_dither_fade().
 	virtual void instance_geometry_set_dither_fade(RID p_instance, float p_fade) = 0;
+	// Not exposed to scripts: keeps the instance out of the directional light's cascades (not the shadow
+	// clipmap), for hair whose shadow there is drawn from its strands.
+	virtual void instance_geometry_set_skip_directional_shadow(RID p_instance, bool p_skip) = 0;
 
 	virtual void instance_geometry_set_shader_parameter(RID p_instance, const StringName &, const Variant &p_value) = 0;
 	virtual Variant instance_geometry_get_shader_parameter(RID p_instance, const StringName &) const = 0;

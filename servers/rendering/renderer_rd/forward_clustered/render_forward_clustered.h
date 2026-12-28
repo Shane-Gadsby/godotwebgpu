@@ -1016,6 +1016,9 @@ private:
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
 	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices);
 	// The lights, shadow maps and fog the strand hair is shaded with.
+	// Where a directional shadow's cascade goes in the atlas.
+	Rect2i _directional_shadow_rect(RID p_light_instance, RID p_light, int p_pass) const;
+	void _render_strand_hair_shadows(const RenderDataRD *p_render_data);
 	void _setup_strand_hair_input(const RenderDataRD *p_render_data, RendererRD::StrandHairSource::Input &r_input);
 	void _resolve_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_view, int p_samples);
 	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, bool p_sss_albedo);

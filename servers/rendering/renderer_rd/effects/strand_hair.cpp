@@ -41,6 +41,7 @@ StrandHairComposite::StrandHairComposite() {
 	modes.push_back("\n#define MODE_COLOR\n");
 	modes.push_back("\n#define MODE_VELOCITY\n");
 	modes.push_back("\n#define MODE_DEPTH\n");
+	modes.push_back("\n#define MODE_SHADOW\n");
 	shader.initialize(modes);
 	shader_version = shader.version_create();
 
@@ -61,6 +62,7 @@ StrandHairComposite::StrandHairComposite() {
 
 	pipelines[MODE_COLOR].setup(shader.version_get_shader(shader_version, MODE_COLOR), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), over, 0);
 	pipelines[MODE_VELOCITY].setup(shader.version_get_shader(shader_version, MODE_VELOCITY), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), RD::PipelineColorBlendState::create_disabled(), 0);
+	pipelines[MODE_SHADOW].setup(shader.version_get_shader(shader_version, MODE_SHADOW), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), write_depth, RD::PipelineColorBlendState(), 0);
 	pipelines[MODE_DEPTH].setup(shader.version_get_shader(shader_version, MODE_DEPTH), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), write_depth, RD::PipelineColorBlendState(), 0);
 }
 
@@ -77,7 +79,7 @@ void StrandHairComposite::composite(const StrandHairSource::Output &p_hair, RID 
 	const RD::Uniform u_color(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, p_hair.color }));
 	const RD::Uniform u_surface(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ sampler, p_hair.surface }));
 
-	const RID targets[MODE_MAX] = { p_color, p_velocity, p_depth };
+	const RID targets[MODE_MAX] = { p_color, p_velocity, p_depth, RID() };
 
 	RD::get_singleton()->draw_command_begin_label("Composite Strand Hair");
 	for (int mode = 0; mode < MODE_MAX; mode++) {
@@ -92,5 +94,20 @@ void StrandHairComposite::composite(const StrandHairSource::Output &p_hair, RID 
 		RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
 		RD::get_singleton()->draw_list_end();
 	}
+	RD::get_singleton()->draw_command_end_label();
+}
+
+void StrandHairComposite::composite_shadow(RID p_depths, RID p_framebuffer, const Rect2i &p_rect) {
+	const RID shader_rid = shader.version_get_shader(shader_version, MODE_SHADOW);
+	const RD::Uniform u_depths(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_depths);
+	const int32_t region[4] = { p_rect.position.x, p_rect.position.y, p_rect.size.x, p_rect.size.y };
+
+	RD::get_singleton()->draw_command_begin_label("Strand Hair Shadow");
+	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 1.0f, 0, p_rect);
+	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, pipelines[MODE_SHADOW].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(p_framebuffer)));
+	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, UniformSetCacheRD::get_singleton()->get_cache(shader_rid, 0, u_depths), 0);
+	RD::get_singleton()->draw_list_set_push_constant(draw_list, region, sizeof(region));
+	RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
+	RD::get_singleton()->draw_list_end();
 	RD::get_singleton()->draw_command_end_label();
 }

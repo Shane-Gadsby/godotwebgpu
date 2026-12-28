@@ -47,6 +47,14 @@ class MetaHumanStrandHair : public Node3D {
 	StringName head_bone = "head";
 	NodePath simulator_path;
 	TypedArray<NodePath> fallback_meshes;
+	// A groom of the face (brows, lashes, beard, fuzz): under rendering/hair/strand_face_hair.
+	bool face_hair = false;
+	// Strands are gone past this distance, fading over the margin either side; 0 is no limit.
+	float visible_distance = 0.0;
+	float visible_margin = 0.0;
+	// A skinned groom: its bones, and its clusters' offsets as of the last skeleton update.
+	LocalVector<int> skin_bone_ids;
+	PackedVector3Array skin_offsets;
 
 	// The head bone's pose against its rest, as skinning applies it: the groom is in the skeleton's space.
 	ObjectID skeleton_id;
@@ -59,6 +67,8 @@ class MetaHumanStrandHair : public Node3D {
 	float fade = 0.0;
 	// The share of the ribbons' pixels drawn while they fade; 0 when they only cast shadows.
 	float ribbons = 1.0;
+	// Whether the casters in fallback_meshes are kept out of the directional lights' cascades.
+	bool casters_skip_sun = false;
 	struct Hidden {
 		ObjectID node;
 		bool visible = true;
@@ -81,7 +91,11 @@ protected:
 	static void _bind_methods();
 
 public:
-	void set_strand_data(const Ref<MetaHumanStrandData> &p_data) { strand_data = p_data; }
+	void set_strand_data(const Ref<MetaHumanStrandData> &p_data) {
+		strand_data = p_data;
+		skin_bone_ids.clear();
+		skin_offsets.clear();
+	}
 	Ref<MetaHumanStrandData> get_strand_data() const { return strand_data; }
 	void set_skeleton_path(const NodePath &p_path);
 	NodePath get_skeleton_path() const { return skeleton_path; }
@@ -89,6 +103,14 @@ public:
 	StringName get_head_bone() const { return head_bone; }
 	void set_simulator_path(const NodePath &p_path) { simulator_path = p_path; }
 	NodePath get_simulator_path() const { return simulator_path; }
+	void set_face_hair(bool p_face) { face_hair = p_face; }
+	bool is_face_hair() const { return face_hair; }
+	void set_visible_distance(float p_distance) { visible_distance = p_distance; }
+	float get_visible_distance() const { return visible_distance; }
+	void set_visible_margin(float p_margin) { visible_margin = p_margin; }
+	float get_visible_margin() const { return visible_margin; }
+	// The coverage visible_distance and visible_margin leave at p_distance from the camera.
+	float get_range_coverage(float p_distance) const;
 	void set_fallback_meshes(const TypedArray<NodePath> &p_meshes);
 	TypedArray<NodePath> get_fallback_meshes() const { return fallback_meshes; }
 
@@ -107,6 +129,8 @@ public:
 	void update_switch(float p_screen_size, float p_delta);
 	// Changes to the pass (true) or the ribbons at once, without a fade.
 	void set_strand_pass_active(bool p_active);
+	// The strands cast the sun's shadow themselves: the casters that stood in for them leave it to them.
+	void set_casters_skip_sun(bool p_skip);
 	float get_strand_fade() const { return fade; }
 	// The strands' coverage at the current fade.
 	float get_strand_coverage() const { return MIN(1.0f, 2.0f * fade); }

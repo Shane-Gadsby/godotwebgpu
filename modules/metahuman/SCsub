@@ -78,6 +78,8 @@ if "RD_GLSL" in env["BUILDERS"]:
     strand_include = "shaders/metahuman_strand_inc.glsl"
     for name in ["shaders/metahuman_strand_" + stage + ".glsl" for stage in ["raster", "resolve", "solid"]]:
         env.Depends(env_metahuman.RD_GLSL(name), strand_include)
+    env_metahuman.RD_GLSL("shaders/metahuman_strand_upsample.glsl")
+    env.Depends(env_metahuman.RD_GLSL("shaders/metahuman_strand_shadow.glsl"), strand_include)
     env.Depends("shaders/metahuman_strand_resolve.glsl.gen.h", "shaders/metahuman_hair_model_inc.glsl")
 
 env_metahuman.add_source_files(module_obj, "*.cpp")

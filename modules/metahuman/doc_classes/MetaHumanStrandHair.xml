@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="MetaHumanStrandHair" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		Draws a MetaHuman's scalp hair with the strand hair pass.
+		Draws a MetaHuman groom with the strand hair pass.
 	</brief_description>
 	<description>
-		Added to the skeleton of a character imported with [code]metahuman/hair/strand_pass[/code] on. In a running game with [member ProjectSettings.rendering/hair/strand_pass] on, under the Forward+ renderer with a perspective camera, it draws [member strand_data] with a [MetaHumanStrandEffect] and makes the ribbon meshes in [member fallback_meshes] shadow casters only. Otherwise (the setting off, the editor, the other renderers, XR, a camera of this world that is not perspective, or with this node hidden) the ribbons draw as before. [member ProjectSettings.rendering/hair/strand_switch] also chooses between the two by the head's size on screen; while it changes over, the ribbons fade with a screen space dither and the strands by their coverage. The strands are drawn in every viewport that shows the same [World3D]. The groom follows the head bone, and the guides of the [MetaHumanHairSimulator] in [member simulator_path].
+		Added to the skeleton of a character imported with [code]metahuman/hair/strand_pass[/code] on. In a running game with [member ProjectSettings.rendering/hair/strand_pass] on, under the Forward+ renderer with a perspective camera, it draws [member strand_data] with a [MetaHumanStrandEffect] and makes the ribbon meshes in [member fallback_meshes] shadow casters only. Otherwise (the setting off, the editor, the other renderers, XR, a camera of this world that is not perspective, or with this node hidden) the ribbons draw as before. [member ProjectSettings.rendering/hair/strand_switch] also chooses between the two by the head's size on screen; while it changes over, the ribbons fade with a screen space dither and the strands by their coverage. The strands are drawn in every viewport that shows the same [World3D]. A scalp groom follows the head bone, and the guides of the [MetaHumanHairSimulator] in [member simulator_path]. A face groom ([member face_hair]) is moved by the face's bones too, strand by strand, as its ribbons are.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -29,6 +29,9 @@
 		</method>
 	</methods>
 	<members>
+		<member name="face_hair" type="bool" setter="set_face_hair" getter="is_face_hair" default="false">
+			A groom of the face (brows, lashes, beard, moustache or peach fuzz). Off with [member ProjectSettings.rendering/hair/strand_face_hair].
+		</member>
 		<member name="fallback_meshes" type="NodePath[]" setter="set_fallback_meshes" getter="get_fallback_meshes" default="[]">
 			The ribbon and shell meshes this groom replaces, relative to this node. While the pass is active, those that cast shadows cast shadows only, and the others are hidden.
 		</member>
@@ -43,6 +46,12 @@
 		</member>
 		<member name="strand_data" type="MetaHumanStrandData" setter="set_strand_data" getter="get_strand_data">
 			The strands to draw.
+		</member>
+		<member name="visible_distance" type="float" setter="set_visible_distance" getter="get_visible_distance" default="0.0">
+			The distance from the camera past which the strands are not drawn, as the ribbons' visibility range; [code]0[/code] is no limit.
+		</member>
+		<member name="visible_margin" type="float" setter="set_visible_margin" getter="get_visible_margin" default="0.0">
+			The strands fade out from [member visible_distance] less this to [member visible_distance] plus this.
 		</member>
 	</members>
 </class>

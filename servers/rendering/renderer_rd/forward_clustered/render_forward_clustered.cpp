@@ -2252,6 +2252,57 @@ void RenderForwardClustered::_select_positional_contact_shadows(RenderDataRD *p_
 	}
 }
 
+Rect2i RenderForwardClustered::_directional_shadow_rect(RID p_light_instance, RID p_light, int p_pass) const {
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	Rect2i atlas_rect = light_storage->light_instance_get_directional_rect(p_light_instance);
+
+	if (light_storage->light_directional_get_shadow_mode(p_light) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS) {
+		atlas_rect.size.width /= 2;
+		atlas_rect.size.height /= 2;
+
+		if (p_pass == 1) {
+			atlas_rect.position.x += atlas_rect.size.width;
+		} else if (p_pass == 2) {
+			atlas_rect.position.y += atlas_rect.size.height;
+		} else if (p_pass == 3) {
+			atlas_rect.position += atlas_rect.size;
+		}
+	} else if (light_storage->light_directional_get_shadow_mode(p_light) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS) {
+		atlas_rect.size.height /= 2;
+
+		if (p_pass == 0) {
+		} else {
+			atlas_rect.position.y += atlas_rect.size.height;
+		}
+	}
+	return atlas_rect;
+}
+
+void RenderForwardClustered::_render_strand_hair_shadows(const RenderDataRD *p_render_data) {
+	RendererRD::StrandHairSource *strand_hair = RendererRD::StrandHairSource::get_singleton();
+	const Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	if (strand_hair == nullptr || rb.is_null() || p_render_data->reflection_probe.is_valid() || rb->get_view_count() != 1 || !strand_hair->has_hair(rb->get_render_target())) {
+		return;
+	}
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
+		const RenderShadowData &shadow = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
+		const Rect2i rect = _directional_shadow_rect(shadow.light, light_storage->light_instance_get_base_light(shadow.light), shadow.pass);
+		// As _render_shadow_pass() draws the cascade.
+		Projection correction;
+		correction.set_depth_correction(false);
+		const Projection clip_from_world = correction * light_storage->light_instance_get_shadow_camera(shadow.light, shadow.pass) * Projection(light_storage->light_instance_get_shadow_transform(shadow.light, shadow.pass).affine_inverse());
+		const RID depths = strand_hair->draw_shadow(rb->get_render_target(), clip_from_world, rect.size);
+		if (depths.is_null()) {
+			continue;
+		}
+		if (strand_hair_composite == nullptr) {
+			strand_hair_composite = memnew(RendererRD::StrandHairComposite);
+		}
+		strand_hair_composite->composite_shadow(depths, light_storage->direction_shadow_get_fb(), rect);
+	}
+}
+
 void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices) {
 	// Render shadows while GI is rendering, due to how barriers are handled, this should happen at the same time
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
@@ -2379,6 +2430,8 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 	if (render_shadows) {
 		_render_shadow_end();
+		// Strand hair casts from its own strands into the cascades just drawn.
+		_render_strand_hair_shadows(p_render_data);
 	}
 	_virtual_geometry_shadow_info(p_render_data->render_info);
 
@@ -4178,27 +4231,7 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 		light_projection = light_storage->light_instance_get_shadow_camera(p_light, p_pass);
 		light_transform = light_storage->light_instance_get_shadow_transform(p_light, p_pass);
 
-		atlas_rect = light_storage->light_instance_get_directional_rect(p_light);
-
-		if (light_storage->light_directional_get_shadow_mode(base) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS) {
-			atlas_rect.size.width /= 2;
-			atlas_rect.size.height /= 2;
-
-			if (p_pass == 1) {
-				atlas_rect.position.x += atlas_rect.size.width;
-			} else if (p_pass == 2) {
-				atlas_rect.position.y += atlas_rect.size.height;
-			} else if (p_pass == 3) {
-				atlas_rect.position += atlas_rect.size;
-			}
-		} else if (light_storage->light_directional_get_shadow_mode(base) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS) {
-			atlas_rect.size.height /= 2;
-
-			if (p_pass == 0) {
-			} else {
-				atlas_rect.position.y += atlas_rect.size.height;
-			}
-		}
+		atlas_rect = _directional_shadow_rect(p_light, base, p_pass);
 
 		float directional_shadow_size = light_storage->directional_shadow_get_size();
 		Rect2 atlas_rect_norm = atlas_rect;

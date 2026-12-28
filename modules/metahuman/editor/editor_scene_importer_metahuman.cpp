@@ -2516,10 +2516,30 @@ Node *EditorSceneFormatImporterMetaHuman::import_scene(const String &p_path, uin
 	if (want_face) {
 		_add_grooms(ctx, grooms);
 		_add_hair_shadows(ctx, grooms);
-		// Real strands for the scalp, over the ribbons made above (opt-in).
+		// Real strands, over the ribbons made above (opt-in).
 		if (ctx.option("metahuman/hair/strand_pass", false)) {
+			MetaHumanStrandImport::FaceGroom face;
+			face.surface = &ctx.head_surface;
+			const PackedVector3Array head_vertices = ctx.head_arrays.is_empty() ? PackedVector3Array() : PackedVector3Array(ctx.head_arrays[Mesh::ARRAY_VERTEX]);
+			AABB head_bounds;
+			for (int i = 0; i < head_vertices.size(); i++) {
+				if (i == 0) {
+					head_bounds.position = head_vertices[i];
+				} else {
+					head_bounds.expand_to(head_vertices[i]);
+				}
+			}
+			face.head_center = head_bounds.get_center();
+			const float distance_scale = ctx.option("metahuman/lods/distance_scale", 1.0f);
 			for (const GroomSource &source : grooms) {
-				if (source.kind == MetaHumanHair::GROOM_SCALP) {
+				if (source.kind != MetaHumanHair::GROOM_SCALP) {
+					const bool fuzz = source.kind == MetaHumanHair::GROOM_FUZZ;
+					face.visible_distance = (fuzz ? FUZZ_DISTANCE : FACE_LOD_DISTANCES[3]) * distance_scale;
+					face.visible_margin = fuzz ? FUZZ_FADE * distance_scale : 0.0f;
+					if (!ctx.head_surface.is_empty() && !ctx.head_occluder.is_null()) {
+						MetaHumanStrandImport::add(ctx.skeleton, source.path, ctx.head_occluder, OCCLUDER_SCALE, NodePath(), &face);
+					}
+				} else {
 					// The groom's simulator, if _add_grooms() made one: it joins the skeleton later.
 					const String simulator_name = source.path.get_file().get_basename().capitalize().replace(" ", "") + "Simulator";
 					NodePath simulator;
