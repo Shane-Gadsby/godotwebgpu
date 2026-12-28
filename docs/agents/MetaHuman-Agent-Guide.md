@@ -343,7 +343,7 @@ baker, so none compiles in the running game. With the setting off the export hol
 - The DNA's head and body meshes are authored LODs, so the importer turns Godot's automatic mesh LODs off for them
   (a per-mesh `generate/lods = Enable` in Advanced Import Settings turns them back on). Clothing keeps automatic LODs.
 - Peach fuzz (`metahuman/hair/fuzz`, off by default) has a GPU cost of its own while it is in range: see
-  `webgpu_notes/pending/1120.md` for the measured figures (1920x1080, MSAA 2x, fov 40, native Vulkan).
+  `webgpu_notes/TASKS.md` §4.663 for the measured figures (1920x1080, MSAA 2x, fov 40, native Vulkan).
 
 ## What does not work, and traps
 

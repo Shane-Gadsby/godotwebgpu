@@ -487,7 +487,7 @@ on that date; anything with no dated note is untouched since it was first writte
 | 2.43 | Audit swizzled texture views: WebGPU drops the swizzle silently (new, 2026-10-25) | DONE 2026-10-28 → §4.73 | `texture_storage.cpp`'s image-format swizzles, any other `texture_create_shared()` with a swizzle |
 | 2.44 | `run_spec_ops.sh`'s `op_FConvert_f32` probe is invalid SPIR-V (new, 2026-10-25) | DONE 2026-10-28 → §4.72 | probe dropped |
 | 2.45 | Occlusion culling on the web: the raycast module in web templates (new, 2026-10-26) | **DONE 2026-10-26 → §4.38**. On by default, Web export option `rendering/occlusion_culling` | upstream the nothreads culler fix (§3 trap 69) |
-| 2.46 | MetaHuman skin follow-ups after the pore fix (new, 2026-10-26) | OPEN: the pore scale itself is fixed (§2.33) | cloth shader reads RG normals' blue as z (§3 trap 72); lips get pores (no region masks exported); the WebGPU after-capture of the skin hung twice; the user's look `look-skin-pores` |
+| 2.46 | MetaHuman skin follow-ups after the pore fix (new, 2026-10-26) | OPEN: the pore scale itself is fixed (§2.33) | cloth blue as z fixed (1059), lip pores by region (1081); the WebGPU after-capture of the skin hung twice; the user's look `look-skin-pores` |
 | 2.47 | Editor update check: blind spot and two pending user questions (new, 2026-10-26) | OPEN. The check itself is done (§4.45) | answers to `update-newer-rule` and `update-repo` on the hand-offs page; a build from a branch committed after a release it lacks is not told |
 | 2.48 | Survey: post-processing effects Godot lacks (new, 2026-10-28, user request) | SURVEYED (task 41). Waiting on the `pp-*` answers | gap list against Unreal / Unity HDRP / Blender, excluding the camera batch (work tasks 33–38); ranked with effort and web cost, for the user to pick from |
 | 2.49 | Web loading screen: progress bar toggle and colours (new, 2026-10-28, user request) | **DONE 2026-10-28 → §4.56** |
@@ -2088,7 +2088,7 @@ Options when this is picked up:
 `webgpu_tests/web_audio/` is where any of these would be tested: `run_tests.mjs` for DSP against native ports,
 `run_e2e.mjs` and the `audio_parity` smoketest scene for the engine.
 
-### 2.33 MetaHuman importer: DNA rig, clothing, hair `DONE 2026-10-20`. Rig, clothing, strands, shell, simulation; open: an M1 run, wrinkle masks
+### 2.33 MetaHuman importer: DNA rig, clothing, hair `DONE 2026-10-20`. Rig, clothing, strands, shell, simulation; open: an M1 run (wrinkle maps done in 1050, later work in §4 from 1040 on)
 
 Import an Epic MetaHuman DCC-style export as a rigged Godot scene (body and face rig, clothing, hair) with hair either
 dynamic or baked to a mesh. **Target: 90 fps or better on an M1 MacBook and a mid-range laptop, in a WebGPU export.**
@@ -2615,7 +2615,7 @@ once (needs the GPU), then drop the probe or list it as expected. Effort <0.5 se
 
 ### 2.46 MetaHuman skin follow-ups after the pore fix `OPEN` *(from §2.33, work task 25)*
 
-Task 25 (merged `fd53d6d657`) fixed the pore scale (§2.33's 2026-10-26 bullet). Left open:
+Task 25 (merged `fd53d6d657`) fixed the pore scale (§2.33's 2026-10-26 bullet). The first two items below are since done (tasks 1059 and 1081). Left open:
 
 - **The cloth shader reads blue as z** (§3 trap 72): `modules/metahuman/editor/metahuman_shaders.h`'s cloth fragment
   takes `texture(normal_map, UV).rgb * 2.0 - 1.0` and the same for `micro_normal_map`, so z is -1 on RG-imported
@@ -8162,7 +8162,7 @@ is the camera's far plane), so a game raises it from the default 100 m.
   horizon on their own), and Forward Mobile or Compatibility draw today's cascades. With the clipmap on and no volumetric fog the
   light's cascades are not drawn at all (that is where the saving comes from); with volumetric fog on they are, because the fog reads them.
 - **Limits, decided.** One directional light per viewport (the first that casts shadows). Soft shadows from the light's angular size use
-  PCF with the quality's radius. Transmittance (subsurface depth) reads no shadow map when the clipmap answers. A sun that turns more
+  PCF with the quality's radius. Transmittance (subsurface depth) takes its thickness from the clipmap's own depth (§4, task 1132). A sun that turns more
   than 0.1 degrees draws everything again (progressively): a time of day on a fast clock should stay with the cascades. Memory is
   R squared times 4 bytes a layer, levels plus 5 or 6 (see Cost). Moving casters shadow within 600 m only. The first use of a D32 shadow framebuffer compiles its pipelines (a one-off hitch on first
   enable, like any new framebuffer format).
@@ -8887,10 +8887,7 @@ owner wants them (they are project-wide now); the web export of the importance p
 
 ### 2.95 WebGL 2 overhaul: left open `OPEN` *(board task 830)*
 
-- **940 is held** on branch `w940` (`43101f7dd3e`): 3 programs in flight cut the longest warm-up hold from 93 to 520 ms to
-  about 11 ms but lengthen the warm-up by about 20%; job 3063 decides.
-- **964 is held** on branch `w964` (`0b047a8b4e2`; native view-depth sorted, camera-aligned particles draw the previous
-  camera's alignment) for job 2962: merge the new path only for camera-aligned systems if it reads worse.
+- 940 and 964 are merged (§4: 940, 964); their timing jobs (3063 and its rerun at merge, 2962) were not read.
 - **842's surface pointer precheck is untimed:** it builds and `gl_draw_runs` is 9/9 (bq 2190), but its effect on the CPU
   cost of a scene where nothing merges has not been measured (§4.431).
 - **Timing jobs still to be read** (`bq show <id>`, rows go in the board doc `performance-overview`): 2224 (§4.437), 2247
@@ -8966,6 +8963,29 @@ owner wants them (they are project-wide now); the web export of the importance p
   - 1023, 1033: matrices in arrays or structs passed as `out`/`inout` and texture blit shaders are not wrapped; the NVIDIA report is the user's to send.
   - 1026: cost of shadowed lights in the Compatibility fog (job 3269); XR path not run (also 1031).
   - 1027: the other `base_pass_shadows` cases' limits were tightened by 1032. 1028: `lighting_2d` WebGPU web run not done with the strict bound.
+
+### 2.96 Left open by the 24 to 29 December 2026 rounds `OPEN`
+
+The working notes these entries (4.577 to 4.664) were condensed from, with every table and test figure, are in the history:
+`git show e78b4b9c6b9:webgpu_notes/pending/<task>.md`.
+
+- Spatial audio (1072, 1168): bus effects do not colour the reverb; early reflections, more bands and three-bend diffraction are not built; only the `nothreads` web export was run.
+- Hair (1119): area lights light ribbons and shell with default shading (needs the light's unclipped form factor); the strand pass was not run in a browser.
+- Sun shadows (1131): the clipmap's cost is task 1172; the map holds one surface, so rays pass under floating casters.
+- HTML UI (1170, 1145): a follow on a recycled `bind:virtual` row stays with the row. The GDExtension does not build against `webgpu-4.8` without the `w979` seams.
+- Ray tracing (1095): find which pair of commands needs the full barrier.
+- Shadows (1126, 1130, 1132): the preset still turns the clipmap off; the clipmap spoiled a sun patch at High before 1130's bias (re-measure `lighting_truth` before turning it on). The cascades' transmittance bias wants a board task.
+- Strand hair (1121, 1163): no XR, orthographic cameras, VoxelGI, SDFGI or LightmapGI; no reflections from probes and no light or probe cull masks. Area lights are approximated.
+- Cinematic preset on the web and slow cards (1152, 1160): SDFGI integrate costs 2.4 ms in the racing scene on the web (cause unknown); `lighting_truth` `preset` rows need new ranges.
+- Meshes (1157): a mesh loaded from a file, or first read later, still returns nothing on the first web read.
+- Ray tracing (1146): off screen skinned meshes keep their last pose.
+- 2D native GL (1140): about 9% on changing sprites and text from after 903/943; the 16 vertex limit measured on a GTX 1080 only.
+- MetaHuman (1069 to 1091): teeth shade is fixed, the body has no occlusion, grooms are not occluders; an open mouth's corner still differs a little with 8 weights against 12; fewer guides at middle distance is not built.
+- Contact shadows (1084): choose lamps by screen effect and restrict each pass to its rectangle.
+- Sprites moving in Compatibility (1161): the web gap wants a browser profile with function names.
+- FSR (1099): alpha to coverage writing alpha 1 under a temporal upscaler was filed as its own card; MSAA under FSR 3 needs a velocity resolve that keeps object motion.
+- SDFGI (1128): at Y scale 75%, bright bands after walking in are fixed for occlusion only (1156); room A shade and the doorway at Y 100% miss the card's criteria.
+- Lambda and cycle leaks in the safe mode tests (1137).
 
 ## 3. Traps and lessons: read before debugging
 
@@ -10598,6 +10618,20 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 338. **`--rendering-driver vulkan` without `--rendering-method` makes the editor Forward+**, so a CLI export of a Mobile project bakes Forward+ shaders. *(December 2026, task 939)*
 339. **A `gl_compatibility` pixel run under `xvfb-run` is on llvmpipe unless `__GLX_VENDOR_LIBRARY_NAME=nvidia __NV_PRIME_RENDER_OFFLOAD=1` are set.** Check the `Using Device` line before calling a difference order dependent; `lighting_2d` also fails on llvmpipe (`ao_*` rings, up to 94 levels, not investigated). *(December 2026, tasks 942, 1028)*
 340. **A 0.3 clear colour is 76.5 of 255**: Forward+ and Compatibility round it differently, which shifts a mostly empty picture's mean by one level. Use a whole 8-bit value in pixel fixtures. *(December 2026, task 1020)*
+341. **The shadow pancake shears a floor made of two large triangles** (vertices nearer than the shadow camera's near plane are clamped), so a shadow test on it shows nothing of the floor's own depth. Divide fixture floors into about 1 m triangles. *(December 2026, task 1131)*
+342. **Synchronisation validation is silent about descriptor reads and writes by default.** Set `VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1` with `VK_LAYER_VALIDATE_SYNC=1`; it then also reports disjoint writes to one buffer in one compute list as write after write (the MultiMesh instance pass). *(December 2026, task 1095)*
+343. **Closure (CI's web templates) renames message fields that code held as text reads by name**: quote them. A local template is built without Closure, so the fault shows only in CI's or with `use_closure_compiler=yes`. *(December 2026, task 1167)*
+344. **A shadow clipmap depth bias that is a share of the level's width has nothing to do with the sun or the filter** (a sunlit floor read 0.83 with low biases). Use receiver plane depth bias, and measure the window-edge blend from where the window's centre belongs, not its snapped page. *(December 2026, task 1130)*
+345. **A shader that does not compile casts shadows with the default material, silently.** A test that assembles a shader must check that it compiles. *(December 2026, task 1129)*
+346. **A depth read is typed by the shader's text, not by what is bound.** A colour (R32Float) texture holding depth, bound where a shader samples "depth", reads zero on WebGPU with no error. Run the export with `--verbose` and look for "declares a depth texture". *(December 2026, task 1159)*
+347. **A surface fading below 0.999 moves to the blended list and loses its depth prepass**, so overlapping geometry pays full overdraw while it fades. *(December 2026, task 1151)*
+348. **A distance in import options is not the distance in the scene** for MetaHumans: the rig scales ranges by picture height and field of view. *(December 2026, task 1149)*
+349. **`TriangleMesh::intersect_ray()` takes a triangle of a few millimetres, in metres, as parallel to every ray** (`is_zero_approx` on the determinant). Bake in millimetres. *(December 2026, task 1079)*
+350. **`pow()` of an interpolated vertex colour of 0 is NaN**, which the subsurface blur spreads into black blocks. Clamp first. *(December 2026, task 1080)*
+351. **A tier that sets a project setting to compare against "off" must also set the `.web` override**, or a web-only default wins. *(December 2026, task 1093)*
+352. **`MetaHumanHairSimulator` copies each hair material into a surface override**, so a test setting a parameter on `mesh.surface_get_material()` changes nothing: use `get_active_material()`. *(December 2026, task 1129)*
+353. **A slowdown with a level instruction count in `GDScriptFunction::call` is not proof of layout**: count the whole bench, subtract an empty script's run and compare per function. A new `mov %fs:0x28` in a hot function means a local's address escaped into a call that is no longer inlined. *(December 2026, task 944)*
+354. **Choosing shader programs per view or losing the per-object sort key splits draw runs**: check draw and program counts, not only the pictures, after changing Compatibility's sort key. *(December 2026, task 847)*
 
 ## 4. Archive: completed work
 
@@ -18374,6 +18408,8 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 ### 4.507 944: The 1.7% that task 926 cost ordinary scripts (December 2026) *(board task 944)*
 
+- **The conclusion below is wrong.** The cause was `Variant::ObjData::unref()` growing too big to inline in the dev_mode editor, which gave every `Variant` assignment a stack frame and protector check. `ObjectRelease::release()` and `ObjData::ref()` are now `_NO_INLINE_` (callgrind: calls 675 to 648 million instructions). Release templates were not affected. Timing jobs 3918 and 3919 were not read.
+
 - No code change. 926 adds nothing to a normal script in the VM (only `Variant::walk()` is shared); Callgrind shows calls +0.5%, loops +0.5%, walks +1.0%, from GCC laying out the interpreter differently. Leaving safe handlers out of the normal loop made editor loops 6% worse. Job 3056 (does it repeat) not read.
 
 ### 4.508 945: Compatibility 2D leftovers: default map binds, instance data from a texture (December 2026) *(board task 945)*
@@ -18689,6 +18725,386 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 ### 4.576 1035: MsdfSpecks cases failed with the fallback text server (December 2026) *(board task 1035)*
 
 - Tasks 581 and 589 fixed MSDF specks and hairlines only in `text_server_adv`. Both passes are now in `text_server_fb` too; a change to either copy belongs in both.
+
+### 4.577 1072: Reverb send ignored the bus (December 2026) *(board task 1072)*
+
+- The send is taken per sound before the bus sum, so it now follows the volume, mute and solo of its bus and every bus that one sends to, ramped over a mix block. Bus effects still do not colour the reverb (it would need a second sum and effect chain per bus and zone).
+- Found on the way: soloing a sub-bus silenced it (upstream Godot bug, `AudioServer::_mix_step`, worth a pull request upstream) and the web Sample driver had the send order backwards. 32 sending sounds over 8 buses cost +1.5% per mix block (bq 4211). A project that scaled `reverb_send` by the bus gain itself now scales twice: the library game must drop `Acoustics.busGain()` (`scripts/audio/acoustics.gdb`) and its two uses (`scripts/audio/hall_sound.gdb` and `scripts/sound.gdb`).
+- Also fixed as 1167: with `use_closure_compiler=yes` (every CI template) the web made no HRTF voices, because Closure renamed the unquoted message fields of the worklet, whose code is text.
+- Tests: `tests/servers/test_audio_bus_sends.cpp`, `test_audio_reverb_bus.cpp`, `webgpu_tests/web_audio`. Early reflections and more bands are planned, not built.
+
+### 4.578 1111: glTF iridescence and volume (December 2026) *(board task 1111)*
+
+- `KHR_materials_iridescence` and `KHR_materials_volume` import and export; `StandardMaterial3D` has `iridescence_*`, `refraction_thickness*` and `refraction_attenuation_*`, spatial shaders `IRIDESCENCE`, `IRIDESCENCE_IOR`, `IRIDESCENCE_THICKNESS`. All three renderers. Model: the Khronos specification (Belcour and Barla 2017) and Beer-Lambert.
+- Volume tints only with the Refraction transmission mode; with Alpha Blend the values are kept but not drawn. About 0.1 ms for a screen-filling film on a GTX 1080 (bq 4227). Tests: `[GLTF]` (`test_gltf_iridescence.h`), `webgpu_tests/furnace/`. Look H1107.
+
+### 4.579 1119: MetaHuman hair: dual scattering (December 2026) *(board task 1119)*
+
+- One hair model for ribbons, far shell and strand pass (`modules/metahuman/shaders/metahuman_hair_model_inc.glsl`), with dual scattering after Zinke et al. 2008: the density grid counts the hairs crossed towards each light. No colour at any angle returns more than 0.99 of the light (white hair returned up to 2.9 times before). Reimport for ribbons and shell.
+- Cost after making it cheaper: ribbons +2% to +5% of the frame on a GTX 1080 (bq 4233). Tests: `hair_model_check.gd`, `hair_colour_check.gd` in `webgpu_tests/metahuman`. The strand pass was not run in a browser.
+
+### 4.580 1131: Sun shadows sharp at the contact, softer with distance (December 2026) *(board task 1131)*
+
+- With a `light_angular_distance`, cascades and shadow clipmaps now trace the shadow map as a height field towards points on the sun's disc. It replaces the cascades' PCSS, which was far too sharp (its blocker search found the receiver), and gives the clipmap a penumbra (it had a fixed 3 mm edge). Penumbra width is within a few percent of analytic; skin against ray tracing went from 23 to 0.7 of 255 under the clipmap.
+- Cost on a GTX 1080 (bq 4238): the clipmap pays most, 2.3 to 5.2 ms outdoors at the default quality and 6.8 to 13 ms on a face (board task 1172). Sizeless suns are byte identical. Tests: `webgpu_tests/shadow_penumbra/`, `shadow_clipmap/`, `shadow_clipmap_web/`. Look H1112. See §3 for the pancake trap.
+
+### 4.581 1135: Compatibility recomputes skinned normals (December 2026) *(board task 1135)*
+
+- `ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS` was ignored, so MetaHuman lids shaded black. A second transform feedback pass (`skeleton_normals.glsl`) does the compute shader's maths; `skinned_normals.{h,cpp}` moved to `servers/rendering/storage`. About 0.08 ms per head-sized mesh. Tests: `webgpu_tests/skinned_normals/run.sh` (native and WebGL 2).
+
+### 4.582 1141: Sub-emitter particles lighter in Compatibility (December 2026) *(board task 1141)*
+
+- Not a sub-emitter fault: stock Compatibility adds in sRGB and Forward+ in linear light (three additive 0.2 layers read 178 against 93). `rendering/gl_compatibility/linear_blending` gives Forward+'s result (92). No engine change.
+
+### 4.583 1168: Sound goes round corners and through doorways (December 2026) *(board task 1168)*
+
+- Occlusion now looks for ways round with up to two bends (`servers/audio/audio_diffraction.h`), with Kurze and Anderson's barrier loss (1971), and pans from the edge. `audio/general/3d_diffraction` (on; only where occlusion is on) and `audio/acoustics/diffraction_max_distance` (8 m). Method and limits: `webgpu_site/SPATIAL_AUDIO_DESIGN.md` §3.10.
+- 25 muffled sounds: 0.13 ms a frame natively, 0.29 ms in a web export (bq 4282, 4283), at most four searches a physics frame. Three or more bends are not found. Look H1113.
+
+### 4.584 1170: Removing an element that follows a Node3D crashed (December 2026) *(board task 1170)*
+
+- `ElementMotions::_step_followers()` updated the page between measuring and writing, so a removed row was written through a null view. It now walks ids over copies, and leaving the page ends the follow at once. Also fixed: element targets held by id only, shader parameters inherited by a later element, and "node is not alive" on `inner_html` around a `bind:for`. Tests: `[HtmlUI][Removal]`.
+
+### 4.585 1145: GDExtension web shader warm-up froze Windows (December 2026) *(board task 1145)*
+
+- Fixed in `godot-htmlui-gdextension` (branch `warmup-1145`, `530569d`, local only, not merged): it warms only the parts the project's CSS uses, one a step. Longest frame on the Windows VM 7.5 s to 0.37 s. `html_ui/web/warm_up_features` overrides the list. The fork's module has no such warm-up.
+
+### 4.586 1095: Ray traced scenes faulted the card (Xid 13 / 109) (December 2026) *(board task 1095)*
+
+- The frame graph gave only the first recorded read of a written buffer or acceleration structure its barrier (fixed, upstream has it too; `webgpu_tests/vulkan_graph_sync/`), and full barriers around the groups that trace rays stop the fault. **Which pair of commands needs them is not known.** 7 faulting and 6 clean runs on an RTX 4080 SUPER.
+- `VK_EXT_device_fault` now enables its feature and names the faulting buffer. Debug aids: `GODOT_RG_FULL_BARRIERS=1`, `GODOT_RG_REORDER=0`, `GODOT_RT_SKIP=skinned,rebuild,shadows,ao,reflections,gi,all`.
+
+### 4.587 1096: Cinematic preset (December 2026) *(board task 1096)*
+
+- `CinematicPreset` (`scene/main/cinematic_preset.*`), **Project > Tools > Apply Cinematic Preset...** and a "Cinematic look" tick in the new project dialog switch on the finishing effects; existing projects are unchanged. Values come from public sources and our own choice, none from the Unreal research. New `rendering/environment/defaults/default_camera_attributes`.
+- Found on the way: camera motion blur read the velocity clear value on still geometry as motion (a still frame flickered four times as much under FSR 2). Tests: `[CinematicPreset]`, `webgpu_tests/history_scale/`.
+
+### 4.588 1097: Custom tonemapper curve in ACEScg (December 2026) *(board task 1097)*
+
+- `Environment.tonemap_custom_working_space` (Rec. 709 default) with saturation, blue correction, glow and red modifier settings, from the ACES reference and Epic's public docs, so bright coloured lights roll to a pale tint. No gamut expansion (no public formula). Test: `webgpu_tests/tonemap_working_space/`.
+
+### 4.589 1098: Oversized history for FSR 2 and FSR 3 (December 2026) *(board task 1098)*
+
+- `Viewport.scaling_3d_history_scale` / `rendering/scaling_3d/history_scale` (1.0 to 2.0, default 1.0), resolved down by an area average (`effects/history_resolve.*`). FSR 2 at 2.0 halves still-picture flicker; 0.3 dB bar missed by 0.15 to 0.47 dB. FSR 3 loses sharpness with it. Nothing for DLSS, MetalFX or TAA. Test: `webgpu_tests/history_scale/`.
+
+### 4.590 1100: Auto exposure as Unreal meters (December 2026) *(board task 1100)*
+
+- `CameraAttributes`: `METERING_MODE_HISTOGRAM` (Forward+; Mobile and Compatibility meter the whole frame), `auto_exposure_compensation` in stops, `auto_exposure_speed_up`/`_down` in stops a second. Defaults keep the old behaviour. From Unreal's public docs. Test: `webgpu_tests/auto_exposure_histogram/`.
+
+### 4.591 1101: Diffuse energy preservation (December 2026) *(board task 1101)*
+
+- Non-metals added specular on top of full diffuse (a white sphere read up to 1.10 under a white sky). `rendering/shading/diffuse_energy_preservation` scales diffuse by 1 - E_spec; engine default off, written on by new projects and the preset. Test: `webgpu_tests/furnace/` (white furnace, plus a WebGL 2 and WebGPU run).
+
+### 4.592 1103: Sheen for cloth (December 2026) *(board task 1103)*
+
+- `sheen_*` on the standard materials, `SHEEN`, `SHEEN_COLOR`, `SHEEN_ROUGHNESS` in spatial shaders, glTF `KHR_materials_sheen` both ways, all three renderers (Estevez and Kulla 2017, Neubelt 2013). Costs nothing unless written. Not yet on MetaHuman garments. Tests: `furnace/`, `[GLTF]`.
+
+### 4.593 1104: Layered clear coat (December 2026) *(board task 1104)*
+
+- `clearcoat_tint`, `clearcoat_thickness` (0 by default) and a coat normal map, after OpenPBR 1.1; glTF coat normal both ways. Thickness 0 shades as before. Tests: `furnace/`, `[GLTF]`.
+- Forward Mobile weighs the probes' coat reflection by `reflection_accum.a` where `cc_reflection_accum.a` is meant; the two are always equal, so left.
+
+### 4.594 1107: Virtual geometry by triangle count (December 2026) *(board task 1107)*
+
+- `rendering/virtual_geometry/import_above_triangles` (0, never; the preset writes 100000), file option `meshes/auto_virtual_geometry` (only files first imported now), per mesh `generate/virtual_geometry` Default/Enable/Disable, and a disk estimate in the Import dock (within 14%). A web export with virtual geometry no longer carries 2.4 times the mesh data. Tests: `[VirtualGeometry*`, `virtual_geometry/import_default.sh`.
+
+### 4.595 1109: Scene grading before the tone curve (December 2026) *(board task 1109)*
+
+- `Environment.scene_grading_*` grades scene-linear light (ACEScg with the ACEScg curve, else Rec. 709) for the whole image and by shadows, midtones and highlights; all three renderers; compiled out while neutral; 0.07 ms on a GTX 1080 (bq 4090). Test: `webgpu_tests/scene_grading/`.
+- Found, not changed: a Compatibility HDR 2D frame reads back too high above 1.0 (16 reads 18.4).
+
+### 4.596 1110: EON rough diffuse (December 2026) *(board task 1110)*
+
+- `DIFFUSE_OREN_NAYAR` / `diffuse_oren_nayar` (Portsmouth, Kutz and Hill 2025), all renderers; per-vertex direct light stays Lambert. Test: `furnace/` eon rows.
+
+### 4.597 1112: Orthographic cameras shaded with a perspective view vector (December 2026) *(board task 1112)*
+
+- Fresnel, highlights, reflections and rim leaned away from the screen centre (upstream too). All three renderers now use the view axis under an orthographic projection; volumetric fog's phase does not yet. Test: `webgpu_tests/orthographic_view/`.
+
+### 4.598 1114, 1138: MetaHuman scalp mask and hair occlusion on skin (December 2026) *(board tasks 1114, 1138)*
+
+- `metahuman/hair/scalp_mask` darkens scalp and brow skin from the strand roots (brows get a fifth); `skin_occlusion` (with density and light share) darkens skin near hair from a second density grid. Both on. Fuzz took the same occlusion or it sparkled. +0.35 ms at 1 m on a GTX 1080 (bq 3827).
+
+### 4.599 1115: Hair shadows itself per light (December 2026) *(board task 1115)*
+
+- `metahuman/hair/density_shadow` (on) marches a 3 mm density grid towards each light (Lokovic and Veach 2000). +0.57 ms at 1 m, +1.5 ms filling the screen (GTX 1080). No spare varying is left in the strand and shell shaders (28 of 28 on the web).
+- Next: the forehead's hard shadow edge is likely the shadows-only shell (check with the shell hidden first).
+
+### 4.600 1116, 1121: Strand hair (December 2026) *(board tasks 1116, 1121)*
+
+- `metahuman/hair/strand_pass` (import) plus `rendering/hair/strand_pass` (project, off): every scalp strand at true width, two compute shaders, inside Forward+ before transparents with clustered lights, shadows, fog, motion vectors and sway. Forward+ fogs per surface, so anything composited after the opaque pass applies fog itself; the resolve is at WebGPU's 8 storage buffers.
+- RTX 4080: cheaper than ribbons at 3 m and for twelve heads (0.6 against 1.2 ms, 3.3 against 6.5), dearer close up (4.4 against 2.5 filling the screen). Tests: `strand_check.gd`, `strand_wgsl.sh`.
+
+### 4.601 1117: MetaHuman eye white scatters (December 2026) *(board task 1117)*
+
+- `metahuman/materials/eye_scatter` (on): the eyeball joins the skin scatter pass at 1.5 mm (chosen by eye), so the lid margin mixes. Reimport. The change is small at normal distance. Test: `eye_check.gd`.
+
+### 4.602 1118: Burley skin profile as an option (December 2026) *(board task 1118)*
+
+- The separable kernel stays the default (it is already sharper in the middle than Burley's profile, so the card's premise did not hold). `rendering/environment/subsurface_scattering/skin_profile` = Burley with `skin_mean_free_path` (3.67, 1.37, 0.68 mm, Jensen et al. 2001) for `sss_mode_skin` with `sss_world_radius`; 13 taps. +1.0 ms filling the screen at Low quality. Test: `webgpu_tests/sss_world_radius/`.
+
+### 4.603 1126: Lighting tiers in the cinematic preset (December 2026) *(board task 1126)*
+
+- `CinematicPreset` picks a raster or ray tracing lighting tier by device (Mobile and Compatibility change nothing). Room shade went from 9 to 15 times the path traced truth to 0.94 to 0.99. The raster tier uses tuned cascades with the shadow clipmap off; ray traced GI is behind `RAY_TRACED_GI` (off). Timing jobs 3813 to 3817 were not read. Tests: `[CinematicPreset]`, `lighting_truth` `preset` rows.
+- Found: GTAO at default radius draws smudges; SDFGI Y scale 100% was left out.
+
+### 4.604 1129: False shadow on a face under soft sun shadows (December 2026) *(board task 1129)*
+
+- The importer's shadows-only hair shell lay on the skin; it is now drawn 3 cm further from the light in shadow passes (reimport). Also fixed: the sun's PCSS penumbra used the lamp formula (upstream too, report not filed); since replaced by 1131's trace. `MetaHumanHairSimulator` copies hair materials into overrides: tests must use `get_active_material()`. Test: `shadow_penumbra/`.
+
+### 4.605 1130: Near levels for the shadow clipmap (December 2026) *(board task 1130)*
+
+- High and Ultra have 1 and 2 m levels ahead of the camera, a lens-aware level choice and receiver plane depth bias; a near level is only drawn while something on screen wants it. Skin error against the reference 3.56 to 0.34 of 255. Memory High 252 to 319 MB. Face +5.7%, racing game no change (GTX 1080, bq 4053/4054; the 3% target is missed on the face).
+
+### 4.606 1132: Light through thin parts with the clipmap (December 2026) *(board task 1132)*
+
+- Transmittance reads the clipmap's own depth (`shadow_clipmap_thickness()`), fading out where texels are coarse (Low none, Medium little). +1.2% on a face (bq 4177). Test: `shadow_clipmap/run.sh slab`.
+- Found, stock behaviour: the cascades take `shadow_transmittance_bias` (about 54 mm at the defaults) off the thickness, so thin parts let no light through.
+
+### 4.607 1136: Skinning weights rounded down (December 2026) *(board task 1136)*
+
+- 16-bit bone weights were truncated, pulling vertices up to 0.2 mm to the origin; now largest remainder, and Compatibility's attributes are `highp`. Imported meshes need a reimport. Test: `[SceneTree][ArrayMesh]`.
+
+### 4.608 1139: MetaHuman iris caustic (December 2026) *(board task 1139)*
+
+- Our own fit of a traced cornea caustic (Snell and Fresnel; mean within 5% to 75 degrees), scaled by `caustic_strength`. It replaced a form written from Unreal's. Test: `eye_check.gd`.
+
+### 4.609 1140: Native OpenGL 2D CPU after polygon runs (December 2026) *(board task 1140)*
+
+- Still canvases are 23% to 78% faster (replay). Changing lines were +34% because a run copies every vertex each frame; natively polygons over 16 vertices join a run only while the canvas is kept for replay (WebGL keeps 256). About 9% on changing sprites and text remains, from commits after 903 and 943. Test: `gl_polygon_runs/native.sh`.
+
+### 4.610 1142: SDFGI occlusion wrong on WebGPU (December 2026) *(board task 1142)*
+
+- Over the converter's budget of storage textures, `flatten_binding_arrays` reduced `dst_occlusion[8]` to its first image (windowless room 9.2 times truth). The WebGPU path now reads them as sampled textures or writes one a dispatch; native SPIR-V unchanged. Other shaders with a small storage image array can hit the same budget. Test: `lighting_truth/run.sh --web`.
+
+### 4.611 1143: Poly Hammer 0.4.0 Delta wrinkle maps (December 2026) *(board task 1143)*
+
+- Not a fault: the importer has blended these as deltas since task 1050 (measured). No change.
+
+### 4.612 1146, 1147: Ray tracing: visibility ranges and no WorldEnvironment (December 2026) *(board tasks 1146, 1147)*
+
+- Ray tracing traced meshes hidden by visibility ranges or parents; ray traced shadows did nothing without a `WorldEnvironment` and printed an error every frame. Both fixed (`webgpu_tests/raytracing/run.sh` `visrange`, `noenv`). Still open: off screen skinned meshes are traced in their last pose; the camera's cull mask is not applied.
+
+### 4.613 1148: Reflection atlas grows with the probes (December 2026) *(board task 1148)*
+
+- Forward+ and Mobile allocated all 64 places at once (3.4 GB at size 1024). The array now starts at one layer and doubles, copying drawn layers: one probe at 256 adds 11 MiB, not 397. Upstream's eviction never picks a slot when full (not changed). Test: `reflection_atlas_growth/`.
+
+### 4.614 1149, 1151: MetaHuman hair no longer cross-fades (December 2026) *(board tasks 1149, 1151)*
+
+- A surface fading below 0.999 moves to the blended list and loses its depth prepass, which made hair three times dearer around 3 m. Strand sets now thin strand by strand (Cook et al. 2007) and the shell cuts in lock by lock, both opaque: 8.44 to 3.57 ms at 3.15 m (bq 3853). Reimport. An import distance is scaled by the rig's screen factor in the scene. Plain opaque meshes pay the same overdraw when fading (1153).
+
+### 4.615 1152, 1157: Web cost of the preset lighting (December 2026) *(board tasks 1152, 1157)*
+
+- The extra web time was the driver clearing the contact shadow R8 texture: a new 2 MB buffer filled one texel at a time, every frame (8 of 9 ms). It keeps up to four buffers now (every web export with contact shadows gained). A mesh built from arrays is now readable on the web in the frame it is made and the next (the racing game's three occlusion colliders were null): meshes loaded from files are not covered. GTX 1080: the raster tier takes the racing scene from 12 to 28 ms (see 1160).
+- 1158: the SDFGI integrate shader has no constant arrays to hoist. To name functions in a web template: `KEEP_NAMES=1 scons ... linkflags=--profiling-funcs`.
+
+### 4.616 1153: Dithered visibility range fade (December 2026) *(board task 1153)*
+
+- `VISIBILITY_RANGE_FADE_SELF_DITHERED` and `..._DEPENDENCIES_DITHERED` keep a fading surface opaque (interleaved gradient noise, Jimenez 2014), so it keeps its depth prepass. Forward+ only (Compatibility blends, Mobile has no fade). Shadows stay whole. Test: `webgpu_tests/visibility_dither/`. Timing job 4064 was not read.
+
+### 4.617 1154: Fuzz corpus replay left 25 objects (December 2026) *(board task 1154)*
+
+- Not a leak: shared user-agent typed values and a scratch style, kept on purpose. The census now accounts for both.
+
+### 4.618 1156: SDFGI bright bands after walking into a room (December 2026) *(board task 1156)*
+
+- With occlusion on, a wall face on a voxel boundary now always fills the upper voxel, the voxelisation box and instance bounds reach half a voxel out, and a walked and a jumped-to view match exactly (1.4% to 1.9% of pixels before). Plain SDFGI keeps the old rounding (mean 3.6 levels apart at 8 times exposure). Test: `lighting_truth` `sdfgi_y75`, which walks as well as jumps.
+
+### 4.619 1159: Screen space effects read depth 0 on the web with MSAA (December 2026) *(board task 1159)*
+
+- The R32Float resolved depth could not bind to a `texture_depth_2d`, so the driver bound a blank texture silently: SSS by radius, SSAO, SSIL, SSR, contact shadows and SDFGI did nothing with MSAA. New `API_TRAIT_DEPTH_SAMPLING_NEEDS_DEPTH_FORMAT`; also MSAA 2x and 8x give 4 samples and the resolve now reads that. Test: `msaa_depth_effects/`.
+
+### 4.620 1160: Lighter lighting tier (December 2026) *(board task 1160)*
+
+- `CinematicPreset.LIGHTING_TIER_LIGHTER`, chosen by the game (never by detection): 4 SDFGI cascades, half resolution GI, no SSR or contact shadows. GTX 1080 racing scene 17 ms against 28 (12 stock). The `preset` and `preset_rt` rows of `lighting_truth` already fail: ranges predate 1128.
+
+### 4.621 1163: Strand hair: web bake, area lights, probes, switch by size (December 2026) *(board task 1163)*
+
+- The export bakes the strand shaders when the setting is on; area lights (approximated) and reflection probes' ambient light strands. `rendering/hair/strand_switch` (default ribbons when far) at `strand_switch_screen_size` 0.03; a crowd of twelve is cheaper with strands at every distance, so set Never there. Tests: `[MetaHuman]`, `strand_check.gd`, `strand_web.mjs`.
+
+### 4.622 1164: WebGPU texture memory fell below zero (December 2026) *(board task 1164)*
+
+- `texture_get_allocation_size()` answered for views, which were never added. It now answers 0, as Vulkan does.
+
+### 4.623 1036: `lighting_2d` rings at the AO radius (December 2026) *(board task 1036)*
+
+- The Compatibility 2D SDF was packed in RGBA8 and filtered before unpacking (upstream too). Now R16F where half floats are renderable, else four fetches unpacked; also particles touching an SDF (d == 0) no longer vanish. `run_native.sh` refuses a software rasteriser for the full pass. Test: `lighting_2d` (`compatibility_software`, `compatibility_packed`, `particles/`). Worth reporting upstream.
+
+### 4.624 1037: Linear blending in Compatibility as a setting (December 2026) *(board task 1037)*
+
+- `rendering/gl_compatibility/linear_blending` (off, restart) runs the post pass for every 3D viewport, so transparency blends in linear light; one more full screen draw and about 8 bytes a pixel. Off is byte identical. Test: `gl_linear_blend/`.
+
+### 4.625 1038: Compatibility shadow to opacity (December 2026) *(board task 1038)*
+
+- A blended catcher was opaque everywhere (official Godot too): its shadowed lights now all go in the base pass. The "purple floor" was `ALBEDO` read as sRGB, as upstream. Test: `base_pass_shadows`.
+
+### 4.626 1040, 1041: MetaHuman skin scatter radius in metres (December 2026) *(board tasks 1040, 1041)*
+
+- The blur was a share of the screen (a face at 3 m blurred three times as wide as at 1 m). New `sss_world_radius` render mode; MetaHuman skin uses `subsurface_radius`. The vertical pass now uses the projection's height, which changes existing projects slightly on wide windows. Test: `sss_world_radius/`. Library game: drop its `subsurface_strength` override.
+
+### 4.627 1042, 1043, 1058, 1059: MetaHuman eyes, eye shell, mouth and cloth (December 2026) *(board tasks 1042, 1043, 1058, 1059)*
+
+- Clear coat cornea over a matte iris and white with the veins map; the eye shell is a lid shadow, not a mirror film; teeth, gums and tongue have their own roughness from `Teeth_Mask001` (no scatter yet); cloth uses `macro_variation` and rebuilds normal z. Test: `metahuman/verify.gd`.
+
+### 4.628 1044, 1045, 1046: MetaHuman hair model, strand counts and far shell (December 2026) *(board tasks 1044, 1045, 1046)*
+
+- Scalp hair and shell have a hair fibre `light()` (Marschner 2003, Karis 2016 slides), written from the papers after a first port of Unreal's was removed: the old local branch `wwmhhairlook` must not be merged. Defaults 40/20/10% of strands, shell from 6 m and matched in area and brightness. Alpha to coverage was tried and rejected. Existing `.import` files keep old hair options. Test: `hair_check.gd`.
+
+### 4.629 1047, 1048, 1051, 1064: MetaHuman hair simulation cost (December 2026) *(board tasks 1047, 1048, 1051, 1064)*
+
+- The solver runs on worker threads and skips hidden, far, off screen and resting hair (12 copies 58.9 to 1.3 ms a frame); the rest sag is stored at import (adding a copy 450 to 3 ms); a teleport carries the guides. Hair is a frame behind and `cull_off_screen` = false is needed for mirrors. Reimport.
+
+### 4.630 1049, 1050, 1055, 1056: MetaHuman skin specular, wrinkles, transmittance, BC7 (December 2026) *(board tasks 1049, 1050, 1055, 1056)*
+
+- New `SPECULAR_LOBES` built-in (two GGX lobes, Forward+ and Mobile) with Epic's MetaHuman values; wrinkle and blood flow maps apply when the user exports the masks from their own Unreal (`export_wrinkle_masks.py`, `metahuman/materials/wrinkle_masks`); thin parts let light through (and Forward Mobile now compiles a material with both strength and transmittance, upstream too); `high_quality_color` on. Tests: `metahuman/`, `sss_world_radius/`.
+
+### 4.631 1052, 1053: MetaHuman grooms and hair colour (December 2026) *(board tasks 1052, 1053)*
+
+- Beards, moustaches and unknown grooms import; strand colour ramps and `white_amount` apply. The highlight mask has no colour in the export, so it is not used. A real bearded export is still needed.
+
+### 4.632 1054, 1057, 1063: MetaHuman import: shared shaders, unused textures, LODs (December 2026) *(board tasks 1054, 1057, 1063)*
+
+- Shaders are written once to `res://metahuman_shaders/` (edited files are kept); reimports delete textures the new `.import` no longer lists (207 to 86 MB, editor wide); authored LOD meshes get no automatic LODs. Match shaders by path, not `resource_name`.
+
+### 4.633 1060, 1061, 1062: MetaHuman LOD by screen size, hair colliders, material changes (December 2026) *(board tasks 1060, 1061, 1062)*
+
+- `MetaHumanRig.lod_by_screen_size` scales ranges by lens and picture height with 10% hysteresis (overrides hand-set ranges); hair collides with capsules measured from the body; material changes made after the start are picked up (`rebind_materials()`).
+
+### 4.634 1065, 1069, 1078, 1079, 1080, 1082: MetaHuman shadows, occlusion and brow coverage (December 2026) *(board tasks 1065, 1069, 1078, 1079, 1080, 1082)*
+
+- Brows, lashes and fuzz take shadows (white sparks behind the head came from unshadowed lash strands); teeth and gums scatter and skin no longer blurs into other world radius pixels; brows were solid black bars at 3 m (width floor 1 pixel, coverage 0.6); eyes, tear line, skin and teeth have occlusion baked per vertex at import (against Unreal's map: correlation 0.94). The hard line across the iris is the test sky's horizon. Reimport.
+
+### 4.635 1068: Gaze, blink and face presets (December 2026) *(board task 1068)*
+
+- `MetaHumanRig.look_target`, `blink()`/`auto_blink` and `set_preset()` (`MetaHumanFacePresets`), layered on RigLogic's raw controls at evaluation. Test: `test_metahuman_rig_face.h` on a hand-written DNA.
+
+### 4.636 1071: Alpha hash grain under TAA, FSR and DLSS (December 2026) *(board task 1071)*
+
+- The hash threshold now moves with the jitter phase (grain 0.329 to 0.140 under TAA); unjittered pictures are byte identical. It changes every alpha hash material under a temporal method. Test: `webgpu_tests/alpha_hash/`.
+
+### 4.637 1074: Virtual geometry holes on alpha antialiased meshes (December 2026) *(board task 1074)*
+
+- Not skinning: the prepass drew coarse clusters and the alpha pass the whole mesh. Surfaces in the alpha pass now draw normally. Test: `virtual_geometry/run.sh` `ONLY=alpha`.
+
+### 4.638 1075: Editor segfault on exit after an export (DLSS builds) (December 2026) *(board task 1075)*
+
+- NGX is one per process but was started for every `RenderingDevice`; a local one's shutdown stopped it. Only the device that started it stops it now. No test (needs `dlss=yes` and NVIDIA).
+
+### 4.639 1076, 1148: Reflection atlas memory (December 2026) *(board tasks 1076, 1148)*
+
+- A slot's views and filtering texture are made when a probe takes it; 1148 then grew the array itself on demand.
+
+### 4.640 1081, 1090: MetaHuman pores by region and cloth (December 2026) *(board tasks 1081, 1090)*
+
+- With Unreal's pore maps (from `export_wrinkle_masks.py`, run by the user) the face has region pores (`region_pores`). Cloth matches Unreal's albedo (the manifest colour had been written to a `source_color` uniform, halving it), tiles the knit, adds the grazing lift and reads roughness and specular from the maps: clothing error 0.21 to 0.014.
+
+### 4.641 1083: MetaHuman iris refraction and limbus (December 2026) *(board task 1083)*
+
+- The iris is refracted and dished, with a dark limbal ring and the eye's own `light()`; a `light()` area light is a disc, not the rectangle. Test: `eye_check.gd`.
+
+### 4.642 1084: Contact shadows for omni, spot and area lights (December 2026) *(board task 1084)*
+
+- `rendering/lights_and_shadows/contact_shadow/max_positional_lights` (0 to 16, default 0), after godotengine/godot#126848 (closed on policy; expect a conflict if it lands). A resolve and a soften pass remove dither and comb ends; `shadow_contact_shadows_blur` now defaults to 2 for every light, the sun included. A lamp costs about 1.2 ms on a GTX 1080, and the sun's contact shadows 0.78 ms more than before. Forward+ only. Test: `contact_shadow_cost/`.
+
+### 4.643 1085: Skin scatter no longer blurs the base colour (December 2026) *(board task 1085)*
+
+- For `sss_world_radius` materials only, through an extra `sss_albedo` attachment; `render_pipeline_create()` now allows an attachment without an output when its write mask is off. Plain SSS materials are as in official Godot. Test: `sss_world_radius/` freckle check.
+
+### 4.644 1086, 1087, 1091: MetaHuman hair tilt, eyelids and recomputed normals (December 2026) *(board tasks 1086, 1087, 1091)*
+
+- Hair was drawn as simulated position minus a stored sag, which stretched segments to 2.9 times: gravity is now taken as part of the groom. New `Mesh.ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS` (all renderers after 1135) recomputes normals and tangents after skinning, replacing 1087's corrective blend shapes; head skin weights are fitted over every face control. Tests: `skinned_normals/`, `metahuman/normals_check.gd`.
+
+### 4.645 1088: Weather, sky and streaming from the library game (December 2026) *(board task 1088)*
+
+- New `WeatherExclusion3D` (rain and wetness stay out of a box, 32 a world), `Environment.atmosphere_overcast`, `rendering/textures/streaming/import_3d_textures_as_streamed` and `BaseMaterial3D.disable_wetness`. Tests: `weather_shelter/`, `texture_stream_setting/`. No editor gizmo for the box.
+
+### 4.646 1089: HTML UI: line height scaling, arrow keys, key caps, viewport size (December 2026) *(board task 1089)*
+
+- `text_scale` multiplies fixed line heights; arrow keys walk and scroll panels; punctuation keys have caps; `ViewportTexture.get_size()` of a stretched window applied the stretch twice (upstream godotengine/godot#110922). Test: `[Library1089]`.
+
+### 4.647 1092: First read of the root viewport black on the web (December 2026) *(board task 1092)*
+
+- With Direct To Screen, an asynchronous read now tells the renderer first, and any read of a viewport's texture ends Direct To Screen for it. Test: `web_first_read/`.
+
+### 4.648 1093: End of round failures (December 2026) *(board task 1093)*
+
+- One engine fault (`GDScriptCache` stayed closed after a second language start, tests only); the rest stale tests and references.
+
+### 4.649 606: Chrome 161 loses the device on software runners (December 2026) *(board task 606)*
+
+- The compositor used lavapipe while WebGPU used SwiftShader. `--use-vulkan=swiftshader` in `SOFTWARE_GPU_ARGS`, Playwright 1.66.1. Proved on this PC with a CPU adapter; CI has not confirmed it (nothing is pushed). Test: `lib/test_launch.mjs`.
+
+### 4.650 665: Investigation: GDScript in HTML UI pages for modding (December 2026) *(board task 665)*
+
+- A page runs no script of its own, and nothing confines a GDScript (13 routes to `OS` and the rest). Recommendation: a declarative mod surface and rules first; scripts, if wanted, as a confined interpreter over the parser's tree (4 to 6 weeks) or a trusted-mod loader (a week). Found two sandbox holes (tasks 777 and 778, since fixed). The full report is the note in git history.
+
+### 4.651 847: Compatibility lighting variants per view (December 2026) *(board task 847)*
+
+- Choosing programs from what the view holds stopped mid-frame builds but cost up to 35% of the fill time of an unlit floor, so (H1084) it applies only where the browser cannot compile in the background (Firefox, and `wait_for_shaders`): there a light first reaching six materials went from 0.6 to 0.7 s to an ordinary frame. Test: `gl_light_variants/`.
+
+### 4.652 854, 855: WebGL 2 shader warm-up and memory (December 2026) *(board tasks 854, 855)*
+
+- The export list marks the programs of the first 4 frames; the game waits for those only and compiles the rest behind it (`shader_warmup/wait_for_all_shaders` off); warm-up itself stays off by default. `rendering/gl_compatibility/remember_shaders` (on) keeps programs compiled in play and compiles them at the next start (second visit 124 to 0, where the game has time before showing everything). Test: `web_shader_warmup/`.
+
+### 4.653 856: Main viewport drawn straight into the window (December 2026) *(board task 856)*
+
+- `rendering/gl_compatibility/direct_to_screen` (later the web default): no full screen copy and no viewport texture until something needs it. Test: `web_present/auto.sh`.
+
+### 4.654 860: Vertex lit shadowed light summed in linear light (December 2026) *(board task 860)*
+
+- Where the first pass carried one shadowed light apart it was tone mapped and encoded twice (14.86 of 255 off Forward+, now 0.05). Later passes still add encoded values without a post effect. Test: `base_pass_shadows` `0sv`.
+
+### 4.655 909: Particle trails in Compatibility (December 2026) *(board task 909)*
+
+- Ribbon, tube and skinned trail meshes in 2D and 3D, natively and on WebGL 2, up to 256 sections. Also fixed upstream's view depth order with trails in Forward+ and Mobile. Test: `gl_particle_trails/`.
+
+### 4.656 916, 917: Compatibility 2D batches and canvas replay (December 2026) *(board tasks 916, 917)*
+
+- Rects share a batch across up to 8 textures (`rendering/gl_compatibility/max_batch_textures`; 1,000 sprites 10,050 to 66 GL calls), and an unchanged canvas is replayed from its own buffers (`GODOT_NO_CANVAS_REPLAY=1` turns it off; 538,880 bytes a frame to 0 on a HUD). Tests: `gl_rect_batches/`, `gl_canvas_replay/`.
+
+### 4.657 940: WebGL 2 warm-up held the main thread (December 2026) *(board task 940)*
+
+- At most 6 programs in flight (was 16): median longest hold 93 to 30 ms. Single holds of 100 to 250 ms remain. The user chose 6.
+
+### 4.658 964: Native GL view depth order with camera-aligned particles (December 2026) *(board task 964)*
+
+- Native GL now sorts on the CPU and aligns in the copy shader, as the web does, so it no longer draws an earlier or another camera's alignment. Timing job 2962 (a slowdown was seen once in rehearsal) was not read. Test: `gl_particle_order/`.
+
+### 4.659 977: Compatibility placed an attached viewport from the bottom (December 2026) *(board task 977)*
+
+- `viewport_attach_to_screen()` counted the row from the bottom (upstream bug, report text in the note's history, not sent). A game that compensated must stop. Test: `web_present`.
+
+### 4.660 1066: MetaHuman ribbons inside the shadow shell (December 2026) *(board task 1066)*
+
+- Strands look shadow maps up `shadow_receive_offset` (0.01 m) outwards and shadow themselves from the density grid. Test: `hair_shadow_check.gd`.
+
+### 4.661 1070: Ray traced shadows on a MetaHuman (December 2026) *(board task 1070)*
+
+- Hidden LODs and the far shell were traced (fixed by 1146); the library game's shots have not been retaken. Strands cast no traced shadow.
+
+### 4.662 1099: FSR 3.1 tuning keys against flicker (December 2026) *(board task 1099)*
+
+- `rendering/scaling_3d/fsr3_reactiveness_scale` and `fsr3_accumulation_added_per_frame` (AMD's defaults). Their gain is mostly alpha to coverage foliage writing alpha 1, which FSR reads as fully reactive. RCAS causes a fifth of the flicker. The fork turns MSAA off under FSR 3 because the motion vector store pass is overwritten by the MSAA velocity resolve, not because of a limit in AMD's code. Test: `fsr3_keys/`.
+
+### 4.663 1120: MetaHuman peach fuzz (December 2026) *(board task 1120)*
+
+- Still off: on only if one head at 1 m costs under 0.3 ms on the RTX 4080 (job 4058, not read; 0.61 ms on a GTX 1080). Cheaper now (three points a hair, 0.75 m range) and the back lit outline is back. Test: `metahuman/run.sh`.
+
+### 4.664 1124: Lighting truth tier (December 2026) *(board task 1124)*
+
+- `webgpu_tests/lighting_truth/` judges SDFGI, VoxelGI, ray traced GI and reflections against stored path traced pictures, natively and on the web. No Blender is needed to run it.
+
+### 4.665 1128: SDFGI seams, web variance and doorway (December 2026) *(board task 1128)*
+
+- Bright seams where walls meet were a 0.01 floor on probe occlusion weights (now 0.000001, with DDGI's weight crush, probe classification and view bias in `gi.glsl`, +5% GPU). Web run to run spread was a race in voxelisation without image atomics (now one texel a facing bit). The head-sized sphere wants 16 rays: the `probe_ray_count` hint is shifted by one upstream, so the default is 8. HDDAGI (godotengine#119869) was read only: 36 conflicted files.
+
+### 4.666 1137: Small test leftovers (December 2026) *(board task 1137)*
+
+- `html_shader_bake` uses `pb` on the path; safe mode tests leak 20 objects instead of 34 (the rest not traced).
+
+### 4.667 1161: Moving sprites paid for canvas replay (December 2026) *(board task 1161)*
+
+- A canvas part changed four times running is not hashed for 4, 8, up to 64 frames (moving sprites 0.134 to 0.121 ms). The rest of the gap against 26 December is spread over other Compatibility commits, not 916; WebGL 2 moving sprites are still +12.7%. Test: `gl_canvas_replay/`.
 
 ## 5. References: retired docs
 
