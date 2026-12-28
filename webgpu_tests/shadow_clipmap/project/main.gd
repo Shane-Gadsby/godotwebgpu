@@ -643,7 +643,10 @@ const SLAB_SHADER := """
 shader_type spatial;
 render_mode specular_disabled;
 uniform float depth = 0.1;
+// An area light's light through takes its (never negative) facing term off the boost: with none, nothing comes through.
+uniform float boost = 0.0;
 void fragment() {
+	SSS_TRANSMITTANCE_BOOST = boost;
 	ALBEDO = vec3(1.0);
 	ROUGHNESS = 1.0;
 	SSS_STRENGTH = 1.0;
@@ -678,6 +681,21 @@ func _skinned_box(size: Vector3) -> Array:
 	return [skeleton, instance]
 
 
+# The mean of the middle 3x3 pixels of the next picture.
+func _slab_value() -> float:
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	# On the web a readback arrives some frames after it is asked for, and is empty until then.
+	while img == null or img.is_empty():
+		await get_tree().process_frame
+		img = get_viewport().get_texture().get_image()
+	var value := 0.0
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			value += img.get_pixel(img.get_width() / 2 + x, img.get_height() / 2 + y).r
+	return value / 9.0
+
+
 func _run_slab() -> void:
 	RenderingServer.sub_surface_scattering_set_quality(RenderingServer.SUB_SURFACE_SCATTERING_QUALITY_DISABLED)
 	get_viewport().use_hdr_2d = true # The picture read back is linear and not cut to 8 bits.
@@ -689,15 +707,35 @@ func _run_slab() -> void:
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
-	sun = DirectionalLight3D.new()
-	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = arg("maxdist", 100.0)
-	# Zero, so the cascades read the true thickness to be compared with: they take the bias off the depth they compare
-	# (0.05, the default, is some 50 mm at this maximum distance). The clipmap only moves its lookup by it.
-	sun.shadow_transmittance_bias = arg("tbias", 0.0)
-	add_child(sun)
+	# "sun" (cascades or clipmap), or "omni", "spot" or "area" a metre behind the slab on the same line.
+	var light_kind := str(arg("light", "sun"))
 	var tilt := deg_to_rad(SLAB_TILT)
-	sun.look_at_from_position(Vector3.ZERO, Vector3(sin(tilt), 0, cos(tilt)), Vector3.UP)
+	var travel := Vector3(sin(tilt), 0, cos(tilt))
+	var light: Light3D
+	match light_kind:
+		"omni":
+			light = OmniLight3D.new()
+			light.omni_range = 5.0
+		"spot":
+			light = SpotLight3D.new()
+			light.spot_range = 5.0
+			light.spot_angle = 30.0
+		"area":
+			light = AreaLight3D.new()
+			light.area_size = Vector2(0.05, 0.05)
+			light.area_range = 5.0
+		_:
+			sun = DirectionalLight3D.new()
+			sun.directional_shadow_max_distance = arg("maxdist", 100.0)
+			light = sun
+	light.shadow_enabled = true
+	# The light's own default: the bias moves the lookup, never the thickness (board task 1165).
+	light.shadow_transmittance_bias = arg("tbias", light.shadow_transmittance_bias)
+	add_child(light)
+	if light_kind == "sun":
+		light.look_at_from_position(Vector3.ZERO, travel, Vector3.UP)
+	else:
+		light.look_at_from_position(-travel, Vector3.ZERO, Vector3.UP)
 	cam = Camera3D.new()
 	cam.near = 0.05
 	add_child(cam)
@@ -706,6 +744,8 @@ func _run_slab() -> void:
 	shader.code = SLAB_SHADER
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
+	if light_kind == "area":
+		mat.set_shader_parameter("boost", 1.0)
 
 	for kind in str(arg("kinds", "static,moving,skinned")).split(","):
 		for thickness_mm: float in [2.0, 5.0, 10.0, 20.0]:
@@ -733,6 +773,13 @@ func _run_slab() -> void:
 				cam.position = Vector3(0, 0, dist)
 				# The fixed depth is the card's comparison of brightness, twelve times the thickness reads it back well.
 				for depth: float in [0.1, t * 12.0]:
+					# A positional light's brightness depends on its falloff: it is read again with a depth that dims nothing.
+					var reference := cos(tilt)
+					if light_kind != "sun":
+						mat.set_shader_parameter("depth", 1000.0)
+						for i in int(arg("warmup", 60)):
+							await get_tree().process_frame
+						reference = await _slab_value()
 					mat.set_shader_parameter("depth", depth)
 					for i in int(arg("warmup", 60)):
 						var shift := 0.004 * sin(float(i) * 0.7)
@@ -741,19 +788,9 @@ func _run_slab() -> void:
 						elif kind == "skinned":
 							skeleton.set_bone_pose_position(0, Vector3(shift, 0, 0))
 						await get_tree().process_frame
-					await RenderingServer.frame_post_draw
-					var img := get_viewport().get_texture().get_image()
-					# On the web a readback arrives some frames after it is asked for, and is empty until then.
-					while img == null or img.is_empty():
-						await get_tree().process_frame
-						img = get_viewport().get_texture().get_image()
-					var value := 0.0
-					for y in range(-1, 2):
-						for x in range(-1, 2):
-							value += img.get_pixel(img.get_width() / 2 + x, img.get_height() / 2 + y).r
-					value /= 9.0
-					var through := value / cos(tilt)
+					var value: float = await _slab_value()
+					var through := value / maxf(reference, 1e-6)
 					var read_mm := depth / 8.25 * sqrt(-log(clampf(through, 1e-6, 1.0))) * 1000.0
-					print("SLAB quality=%d kind=%s thickness=%.0f distance=%.2f depth=%.3f value=%.4f read_mm=%.2f true_mm=%.2f" % [int(arg("quality", 0)), kind, thickness_mm, dist, depth, value, read_mm, thickness_mm / cos(tilt)])
+					print("SLAB light=%s quality=%d kind=%s thickness=%.0f distance=%.2f depth=%.3f value=%.4f read_mm=%.2f true_mm=%.2f" % [light_kind, int(arg("quality", 0)), kind, thickness_mm, dist, depth, value, read_mm, thickness_mm / cos(tilt)])
 			holder.queue_free()
 	_print_info()

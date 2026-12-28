@@ -462,7 +462,10 @@ func _get_drag_data(_at_position: Vector2) -> Variant:
 
 Opt in per project or per run; all of it is off by default and free while off. Settings `audio/general/3d_hrtf` (false),
 `3d_hrtf_quality` (1), `3d_occlusion` (false), `3d_occlusion_quality` (1), `3d_reverb` (false), `3d_reverb_quality` (1),
-`3d_reverb_bus` (`Master`), `3d_reverb_level_db` (0.0), `3d_reverb_per_room` (true). At run time the same names are properties of
+`3d_reverb_bus` (`Master`), `3d_reverb_level_db` (0.0), `3d_reverb_per_room` (true), `3d_early_reflections` (false; first
+echoes, one bounce, nearest `audio/acoustics/early_reflections_max_sounds` sounds: 16, web 8; `early_reflections_enabled`,
+`use_early_reflections` per player). `AcousticMaterial` has three bands: `low_frequency_transmission` and
+`mid_frequency_absorption`, -1 by default for "same as the other". At run time the same names are properties of
 `AudioServer`: `hrtf_enabled`, `hrtf_quality`, `occlusion_enabled`, `occlusion_quality` (`OCCLUSION_QUALITY_LOW` one ray 15 times a
 second, `MEDIUM` five rays 30 times a second, `HIGH` nine rays 60 times a second), `occlusion_default_material`,
 `reverb_enabled`, `reverb_quality`, `reverb_bus`, `reverb_level_db`, `reverb_per_room`. Ask `is_hrtf_supported()`,
