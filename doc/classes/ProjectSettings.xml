@@ -3579,6 +3579,13 @@
 		<member name="rendering/environment/ssil/quality" type="int" setter="" getter="" default="2">
 			Sets the quality of the screen-space indirect lighting effect. Higher values take more samples and so will result in better quality, at the cost of performance. Setting to [code]Ultra[/code] will use the [member rendering/environment/ssil/adaptive_target] setting.
 		</member>
+		<member name="rendering/environment/subsurface_scattering/skin_mean_free_path" type="Vector3" setter="" getter="" default="Vector3(3.67, 1.37, 0.68)">
+			How far light travels in skin before it comes out again (the diffuse mean free path), in millimeters, for red, green and blue. Only used when [member rendering/environment/subsurface_scattering/skin_profile] is [code]Burley Normalized Diffusion[/code]. A material whose radius is 10.4 mm, as on an imported MetaHuman's face, scatters over these distances; a smaller or larger radius scales them in proportion.
+			The default comes from measured human skin (Jensen et al., "A Practical Model for Subsurface Light Transport", 2001, sample "skin1").
+		</member>
+		<member name="rendering/environment/subsurface_scattering/skin_profile" type="int" setter="" getter="" default="0">
+			The shape of the blur for materials with both [code]render_mode sss_mode_skin[/code] and [code]sss_world_radius[/code] (Forward+ only). [code]Separable Skin Kernel[/code] is the same kernel Godot uses for skin. [code]Burley Normalized Diffusion[/code] follows Christensen and Burley's 2015 reflectance profile with a mean free path per color (see [member rendering/environment/subsurface_scattering/skin_mean_free_path]): at the default values light spreads as far as measured on human skin. Shadow edges are about twice as soft and redder, and fine shading such as pores and creases is softer too. It takes the most samples at every [member rendering/environment/subsurface_scattering/subsurface_scattering_quality], so it costs more than the default. Materials without [code]sss_world_radius[/code] look the same with either.
+		</member>
 		<member name="rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale" type="float" setter="" getter="" default="0.01">
 			Scales the depth over which the subsurface scattering effect is applied. A high value may allow light to scatter into a part of the mesh or another mesh that is close in screen space but far in depth. See also [member rendering/environment/subsurface_scattering/subsurface_scattering_scale].
 			Spatial shaders with [code]render_mode sss_world_radius;[/code] ignore this setting and the scale: their [code]SSS_STRENGTH[/code] is the scattering radius in meters.
@@ -4246,6 +4253,11 @@
 		<member name="rendering/shader_compiler/shader_cache/use_zstd_compression" type="bool" setter="" getter="" default="true">
 			Intended to control whether the shader cache is compressed with Zstandard. Shaders are always compressed with Zstandard when this makes them smaller.
 			[b]Note:[/b] This setting is currently not used.
+		</member>
+		<member name="rendering/shading/diffuse_energy_preservation" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a surface's diffuse light (direct and ambient) is reduced by what its specular reflection takes: it is scaled by one minus the specular lobe's directional albedo for the view direction. Without it, non-metals reflect more light than reaches them: a few percent facing the camera and about 20% at the rim of a smooth sphere. Metals are unchanged.
+			The engine's default is [code]false[/code], so that a project made before this setting existed looks as it did. The project manager writes [code]true[/code] into every new project, and [method CinematicPreset.write_project_settings] turns it on.
+			Toon diffuse is unchanged. A material with a [code]light()[/code] function, or with specular disabled, keeps its direct diffuse light; its ambient light is still reduced.
 		</member>
 		<member name="rendering/shading/overrides/force_lambert_over_burley" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], uses faster but lower-quality Lambert material lighting model instead of Burley.

@@ -1333,6 +1333,8 @@ public:
 	PASS2(environment_set_tonemap_agx_contrast, RID, float)
 	PASS6(environment_set_tonemap_custom, RID, float, float, float, float, float)
 	PASS7(environment_set_tonemap_custom_grade, RID, RSE::EnvironmentTonemapWorkingSpace, float, float, float, bool, bool)
+	PASS4(environment_set_scene_grading, RID, bool, float, float)
+	PASS7(environment_set_scene_grading_range, RID, RSE::EnvironmentSceneGradingRange, const Color &, const Color &, const Color &, const Color &, const Vector3 &)
 	PASS1RC(RSE::EnvironmentToneMapper, environment_get_tone_mapper, RID)
 	PASS1RC(float, environment_get_exposure, RID)
 	PASS3RC(float, environment_get_white, RID, bool, float)

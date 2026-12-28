@@ -11,4 +11,4 @@ env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24" timeout 300 "$EDI
     --rendering-driver vulkan --resolution 1920x1080 -s test.gd >"$LOG" 2>&1 || true
 grep -E "^(adapter|PASS|FAIL|DONE|  [,a-z]|ERROR|SHADER ERROR)" "$LOG" || cat "$LOG"
 rm -rf "$HERE/.godot"
-grep -q "DONE failures=0" "$LOG" && ! grep -q "^ERROR.*shader\|SHADER ERROR\|at: compile_stages\|at: _compile_variant" "$LOG"
+grep -q "DONE failures=0" "$LOG" && ! grep -q "^ERROR.*shader\|SCRIPT ERROR\|SHADER ERROR\|at: compile_stages\|at: _compile_variant" "$LOG"

@@ -1056,6 +1056,8 @@ public:
 	FUNC2(environment_set_tonemap_agx_contrast, RID, float)
 	FUNC6(environment_set_tonemap_custom, RID, float, float, float, float, float)
 	FUNC7(environment_set_tonemap_custom_grade, RID, RSE::EnvironmentTonemapWorkingSpace, float, float, float, bool, bool)
+	FUNC4(environment_set_scene_grading, RID, bool, float, float)
+	FUNC7(environment_set_scene_grading_range, RID, RSE::EnvironmentSceneGradingRange, const Color &, const Color &, const Color &, const Color &, const Vector3 &)
 
 	FUNC7(environment_set_adjustment, RID, bool, float, float, float, bool, RID)
 

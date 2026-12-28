@@ -7075,6 +7075,10 @@ RenderForwardClustered::RenderForwardClustered() {
 			}
 		}
 
+		if (GLOBAL_GET("rendering/shading/diffuse_energy_preservation")) {
+			defines += "\n#define DIFFUSE_ENERGY_PRESERVATION\n";
+		}
+
 		bool multi_bounce_occlusion = GLOBAL_GET("rendering/lights_and_shadows/multi_bounce_occlusion/enabled");
 		if (multi_bounce_occlusion) {
 			defines += "\n#define MULTI_BOUNCE_OCCLUSION_ENABLED\n";

@@ -102,7 +102,8 @@ webgpu_tests/rd_bake_uv2/run.sh --web
 
 # Asynchronous readbacks (RenderingDevice buffer and texture, texture_2d_get_async, bake_render_uv2_async) with
 # low_processor_mode on and a still screen (board task 975): each calls back within a few iterations and nothing is drawn.
-# Also texture_clear() of storage-only textures to many colors, read back (1152).
+# Also texture_clear() of storage-only textures to many colors, read back (1152), and the texture memory figure across
+# views of a texture, which own none of it (1164).
 # Native Forward+, Mobile and Compatibility on a hidden display, under a minute. --web: a Forward+ web export (as above):
 webgpu_tests/rd_async_readback/run.sh
 webgpu_tests/rd_async_readback/run.sh --web
@@ -168,6 +169,13 @@ webgpu_tests/gl_exposure/run.sh
 # tonemap shaders or the Custom tonemapper's parameters. Needs a Vulkan card; native, on a hidden display, ~2 min with the
 # editor built:
 webgpu_tests/tonemap_working_space/run.sh
+# Environment's scene grade, the colour grade in scene-linear light before the tone curve (board task 1109): every control,
+# whole image and per range, on a chart against a numpy model, on Forward+, Forward Mobile and Compatibility, once with HDR
+# output; neutral is bit for bit ungraded (and, with BEFORE=<an editor without it>, the same as that build); a control
+# without the grade must fail. web.sh is the chart in WebGPU and WebGL 2 exports. Run after a change to the tonemap
+# shaders, the Compatibility post pass or the scene grade. Native ~30 s with the editor built; web.sh needs the GPU lock:
+webgpu_tests/scene_grading/run.sh
+webgpu_tests/scene_grading/web.sh
 # Histogram auto exposure (CameraAttributes.METERING_MODE_HISTOGRAM, board task 1100): the settled exposure of three HDR
 # frames against the trimmed-mean rule within 0.1 stop, a lamp that darkens Average but not it, and the speeds in stops
 # per second (auto_exposure_speed_up/_down) on Forward+ and Compatibility; an Average control must fail. Run after a
@@ -1011,6 +1019,15 @@ webgpu_tests/skinned_normals/run.sh [editor]
 # vector:
 webgpu_tests/orthographic_view/run.sh [editor] [picture folder]
 
+# White furnace test (task 1101): spheres under a uniform white sky on Forward+, Mobile and Compatibility; with
+# rendering/shading/diffuse_energy_preservation on every row reads 1.00 +/- 0.01 of what it should, without it the
+# uncoated dielectrics read above 1.02 and the metal and black rows are unchanged; lavapipe/llvmpipe, hidden display
+# (~1 min). Run after a change to how a scene shader weighs diffuse against specular light:
+webgpu_tests/furnace/run.sh [editor] [picture folder]
+# The same project exported as WebGPU and WebGL 2 and run in a real-GPU Chrome (~3 min, needs this tree's web
+# templates, named by WEBGPU_TEMPLATE and WEBGL_TEMPLATE):
+OUT=<scratch folder> webgpu_tests/furnace/web.sh [editor]
+
 # MultiMesh and particle draws on the Compatibility renderer (task 848): 1, 50 and 500 of each, still and changing, set up no
 # vertex attribute once drawn; scenes reached by freeing and reallocating instance buffers and meshes draw like fresh ones and
 # leave no more vertex arrays alive; real-GPU Chrome and native GL, hidden display (~2 min). Run after any change to instance
@@ -1083,7 +1100,8 @@ modules/html_ui/tests/pixel/texture_filter_run.sh
 # headless and check every API name and default against the engine, in seconds (GUIDES=<dir> or --self-test prove they can fail).
 # doc_xml/run.sh (task 596): fails if godot --doctool would change any tracked class XML; run after any class XML or property change.
 # sss_world_radius/run.sh [editor] (task 1041): Forward+ subsurface scattering with a radius in meters blurs the same millimetres at 0.5, 1 and 2 m, round, and
-# leaves transmittance alone; MetaHuman skin depends on it. Real GPU, hidden display, under a minute.
+# leaves transmittance alone; MetaHuman skin depends on it. Also the Burley skin profile setting (task 1118): shadow edge width, a
+# 1 mm line, and the separable blur against the 2D profile. Real GPU, hidden display, under a minute.
 # msaa_depth_effects/run.sh [<scratch_dir>] (task 1159): every effect that samples the depth buffer (subsurface scattering, SSAO,
 # SSIL, SSR, contact shadows, SDFGI, DOF, DEPTH_TEXTURE) off and on at each MSAA, the web export against native Forward+, and no
 # depth binding given a blank texture. Needs a WebGPU web template and a real GPU, under two minutes. Run after a change to the

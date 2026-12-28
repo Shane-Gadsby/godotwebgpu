@@ -2919,6 +2919,11 @@ void RenderingDeviceDriverWebGPU::texture_free(TextureID p_texture) {
 uint64_t RenderingDeviceDriverWebGPU::texture_get_allocation_size(TextureID p_texture) {
 	WGTexture *tex = (WGTexture *)(p_texture.id);
 	ERR_FAIL_NULL_V(tex, 0);
+	// A shared or sliced view owns no memory (handle is null): RenderingDevice adds this figure to its texture memory
+	// only for textures it creates, and takes it away for every one it frees, so a view must answer 0.
+	if (tex->handle == nullptr) {
+		return 0;
+	}
 	// Use Godot's format-aware helper (handles compressed block sizes, mipmaps,
 	// and per-format bpp). Fall back to a conservative bpp=4 estimate when the
 	// rd_format wasn't stored (shared/sliced views, etc.).

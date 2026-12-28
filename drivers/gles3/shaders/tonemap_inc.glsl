@@ -16,6 +16,7 @@ layout(std140) uniform TonemapData { //ubo:0
 	vec4 tonemap_custom[3]; // The Custom tonemapper's curve (tonemap_custom_inc.glsl), with TONEMAPPER_CUSTOM.
 	vec4 tonemap_custom_grade; // Its ACEScg grade: saturation before and after, blue correction, unused.
 	vec4 tonemap_custom_sweeteners; // ACEScg working space, reference glow, red modifier (0 or 1).
+	vec4 scene_grading[15]; // The Environment's scene grade (scene_grading_inc.glsl), read with USE_SCENE_GRADING.
 };
 
 // A von Kries adaptation in Bradford cone space. The CPU computes the three cone gains
@@ -192,6 +193,9 @@ vec3 tonemap_agx(vec3 color) {
 #define TONEMAPPER_CUSTOM 5
 
 #include "tonemap_custom_inc.glsl"
+#ifdef USE_SCENE_GRADING
+#include "scene_grading_inc.glsl"
+#endif
 
 vec3 apply_tonemapping(vec3 color) { // inputs are LINEAR
 	if (tonemapper == TONEMAPPER_LINEAR) {
@@ -200,7 +204,14 @@ vec3 apply_tonemapping(vec3 color) { // inputs are LINEAR
 
 	// Ensure color values passed to tonemappers are positive.
 	// They can be negative in the case of negative lights, which leads to undesired behavior.
+#ifdef USE_SCENE_GRADING
+	// A scene graded in ACEScg is left as it is: what is outside Rec. 709 is not negative in ACEScg, where that curve runs.
+	if (!(tonemapper == TONEMAPPER_CUSTOM && tonemap_custom_sweeteners.x > 0.5)) {
+		color = max(vec3(0.0), color);
+	}
+#else
 	color = max(vec3(0.0), color);
+#endif
 
 	if (tonemapper == TONEMAPPER_REINHARD) {
 		return tonemap_reinhard(color);
