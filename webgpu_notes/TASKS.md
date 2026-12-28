@@ -487,7 +487,7 @@ on that date; anything with no dated note is untouched since it was first writte
 | 2.43 | Audit swizzled texture views: WebGPU drops the swizzle silently (new, 2026-10-25) | DONE 2026-10-28 → §4.73 | `texture_storage.cpp`'s image-format swizzles, any other `texture_create_shared()` with a swizzle |
 | 2.44 | `run_spec_ops.sh`'s `op_FConvert_f32` probe is invalid SPIR-V (new, 2026-10-25) | DONE 2026-10-28 → §4.72 | probe dropped |
 | 2.45 | Occlusion culling on the web: the raycast module in web templates (new, 2026-10-26) | **DONE 2026-10-26 → §4.38**. On by default, Web export option `rendering/occlusion_culling` | upstream the nothreads culler fix (§3 trap 69) |
-| 2.46 | MetaHuman skin follow-ups after the pore fix (new, 2026-10-26) | OPEN: the pore scale itself is fixed (§2.33) | cloth shader reads RG normals' blue as z (§3 trap 72); lips get pores (no region masks exported); the WebGPU after-capture of the skin hung twice; the user's look `look-skin-pores` |
+| 2.46 | MetaHuman skin follow-ups after the pore fix (new, 2026-10-26) | OPEN: the pore scale itself is fixed (§2.33) | cloth blue as z fixed (1059), lip pores by region (1081); the WebGPU after-capture of the skin hung twice; the user's look `look-skin-pores` |
 | 2.47 | Editor update check: blind spot and two pending user questions (new, 2026-10-26) | OPEN. The check itself is done (§4.45) | answers to `update-newer-rule` and `update-repo` on the hand-offs page; a build from a branch committed after a release it lacks is not told |
 | 2.48 | Survey: post-processing effects Godot lacks (new, 2026-10-28, user request) | SURVEYED (task 41). Waiting on the `pp-*` answers | gap list against Unreal / Unity HDRP / Blender, excluding the camera batch (work tasks 33–38); ranked with effort and web cost, for the user to pick from |
 | 2.49 | Web loading screen: progress bar toggle and colours (new, 2026-10-28, user request) | **DONE 2026-10-28 → §4.56** |
@@ -2088,7 +2088,7 @@ Options when this is picked up:
 `webgpu_tests/web_audio/` is where any of these would be tested: `run_tests.mjs` for DSP against native ports,
 `run_e2e.mjs` and the `audio_parity` smoketest scene for the engine.
 
-### 2.33 MetaHuman importer: DNA rig, clothing, hair `DONE 2026-10-20`. Rig, clothing, strands, shell, simulation; open: an M1 run, wrinkle masks
+### 2.33 MetaHuman importer: DNA rig, clothing, hair `DONE 2026-10-20`. Rig, clothing, strands, shell, simulation; open: an M1 run (wrinkle maps done in 1050, later work in §4 from 1040 on)
 
 Import an Epic MetaHuman DCC-style export as a rigged Godot scene (body and face rig, clothing, hair) with hair either
 dynamic or baked to a mesh. **Target: 90 fps or better on an M1 MacBook and a mid-range laptop, in a WebGPU export.**
@@ -2615,7 +2615,7 @@ once (needs the GPU), then drop the probe or list it as expected. Effort <0.5 se
 
 ### 2.46 MetaHuman skin follow-ups after the pore fix `OPEN` *(from §2.33, work task 25)*
 
-Task 25 (merged `fd53d6d657`) fixed the pore scale (§2.33's 2026-10-26 bullet). Left open:
+Task 25 (merged `fd53d6d657`) fixed the pore scale (§2.33's 2026-10-26 bullet). The first two items below are since done (tasks 1059 and 1081). Left open:
 
 - **The cloth shader reads blue as z** (§3 trap 72): `modules/metahuman/editor/metahuman_shaders.h`'s cloth fragment
   takes `texture(normal_map, UV).rgb * 2.0 - 1.0` and the same for `micro_normal_map`, so z is -1 on RG-imported
@@ -8162,7 +8162,7 @@ is the camera's far plane), so a game raises it from the default 100 m.
   horizon on their own), and Forward Mobile or Compatibility draw today's cascades. With the clipmap on and no volumetric fog the
   light's cascades are not drawn at all (that is where the saving comes from); with volumetric fog on they are, because the fog reads them.
 - **Limits, decided.** One directional light per viewport (the first that casts shadows). Soft shadows from the light's angular size use
-  PCF with the quality's radius. Transmittance (subsurface depth) reads no shadow map when the clipmap answers. A sun that turns more
+  PCF with the quality's radius. Transmittance (subsurface depth) takes its thickness from the clipmap's own depth (§4, task 1132). A sun that turns more
   than 0.1 degrees draws everything again (progressively): a time of day on a fast clock should stay with the cascades. Memory is
   R squared times 4 bytes a layer, levels plus 5 or 6 (see Cost). Moving casters shadow within 600 m only. The first use of a D32 shadow framebuffer compiles its pipelines (a one-off hitch on first
   enable, like any new framebuffer format).
@@ -19033,7 +19033,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 ### 4.650 665: Investigation: GDScript in HTML UI pages for modding (December 2026) *(board task 665)*
 
-- A page runs no script of its own, and nothing confines a GDScript (13 routes to `OS` and the rest). Recommendation: a declarative mod surface and rules first; scripts, if wanted, as a confined interpreter over the parser's tree (4 to 6 weeks) or a trusted-mod loader (a week). Found two sandbox holes, filed as tasks 777 and 778. The full report is the note in git history.
+- A page runs no script of its own, and nothing confines a GDScript (13 routes to `OS` and the rest). Recommendation: a declarative mod surface and rules first; scripts, if wanted, as a confined interpreter over the parser's tree (4 to 6 weeks) or a trusted-mod loader (a week). Found two sandbox holes (tasks 777 and 778, since fixed). The full report is the note in git history.
 
 ### 4.651 847: Compatibility lighting variants per view (December 2026) *(board task 847)*
 
