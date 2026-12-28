@@ -1664,8 +1664,11 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 				// them has already started a new batch above, which has no instances yet.
 				const PolygonBuffers *polygon_buffer = polygon_buffers.polygons.getptr(polygon->polygon.polygon_id);
 				const GLES3::CanvasMaterialData *polygon_material = state.canvas_instance_batches[state.current_batch_index].material_data;
-				// A run numbers its vertices through, so a shader that reads VERTEX_ID gets one draw a polygon.
+				// A run numbers its vertices through, so a shader that reads VERTEX_ID gets one draw a polygon. A run of a canvas
+				// that is being kept is uploaded once; else it is uploaded again every frame, which pays only up to a size
+				// that depends on what a draw call costs (see the constructor).
 				const bool may_run = polygon_buffer && !polygon_buffer->run_vertices.is_empty() &&
+						(state.replay_capture || polygon_buffer->run_vertices.size() <= data.polygon_run_upload_max_vertices * POLYGON_RUN_SOURCE_FLOATS) &&
 						(polygon->primitive == RSE::PRIMITIVE_TRIANGLES || polygon->primitive == RSE::PRIMITIVE_TRIANGLE_STRIP) &&
 						!(polygon_material && polygon_material->shader_data->valid && polygon_material->shader_data->uses_vertex_id);
 
@@ -4139,6 +4142,14 @@ RasterizerCanvasGLES3::RasterizerCanvasGLES3() {
 
 	// Reserve 3 Uniform Buffers for instance data Frame N, N+1 and N+2
 	data.max_instances_per_buffer = uint32_t(GLOBAL_GET("rendering/gl_compatibility/item_buffer_size"));
+	// The largest polygon whose vertices are worth uploading each frame to save its draw call. A WebGL call crosses into
+	// JavaScript and the browser checks it, so there it is worth it for every polygon that is copied at all. A native
+	// driver draws a polygon from its own static buffer for less than it takes to copy a large one (task 1140).
+#ifdef WEB_ENABLED
+	data.polygon_run_upload_max_vertices = POLYGON_RUN_MAX_VERTICES;
+#else
+	data.polygon_run_upload_max_vertices = POLYGON_RUN_NATIVE_UPLOAD_MAX_VERTICES;
+#endif
 	// Textures to a batch (board task 916). A program samples up to 7 of the renderer's own besides (both light atlases,
 	// three default maps, the tiled light lists and GI), within the device's budget. Not with the instance texture prototype,
 	// whose draws say where they start by a uniform.
