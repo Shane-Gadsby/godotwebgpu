@@ -303,6 +303,22 @@ class RenderingDeviceDriverWebGPU : public RenderingDeviceDriver {
 	WGPUBuffer clear_zero_buffer = nullptr;
 	uint64_t clear_zero_buffer_size = 0;
 
+	// The same for non-zero colors: buffers holding one texel value repeated, kept
+	// between clears. Screen-space contact shadows clear a screen-sized texture
+	// every frame, and filling a new buffer each time cost 8 ms a frame at 1080p.
+	// A few slots, reused in turn, so a game clearing to many colors stays bounded.
+	struct ClearPattern {
+		WGPUBuffer buffer = nullptr;
+		uint64_t size = 0;
+		uint32_t bpp = 0;
+		uint8_t texel[16] = {};
+	};
+	static constexpr int CLEAR_PATTERN_COUNT = 4;
+	ClearPattern clear_patterns[CLEAR_PATTERN_COUNT];
+	int clear_pattern_next = 0;
+
+	WGPUBuffer _get_clear_pattern_buffer(const uint8_t *p_texel, uint32_t p_bpp, uint64_t p_size);
+
 	// --- Dummy Samplers for BGL Rebinding ---
 	// When a bind group must be re-created with a different BGL (e.g., because
 	// the original BGL has a Comparison sampler but the target has Filtering),
