@@ -1712,11 +1712,22 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			transmittance_z = half((depth - shadow_z) / inv_center_range);
 		}
 #endif
+		// The facing term is that of the direction the light comes from, -1 from straight behind, as the other lights'
+		// NdotL. ltc_diffuse is clipped at the surface's horizon, so it is 0 there and never negative, and nothing came
+		// through without a transmittance boost. The direction is the rectangle's vector irradiance over the whole
+		// sphere (Lambert's formula with Hill's edge integral, as in ltc_evaluate()), turned towards the light.
+		vec3 trans_n0 = normalize(points[0]);
+		vec3 trans_n1 = normalize(points[1]);
+		vec3 trans_n2 = normalize(points[2]);
+		vec3 trans_n3 = normalize(points[3]);
+		vec3 trans_to_light = integrate_edge_hill(trans_n0, trans_n1) + integrate_edge_hill(trans_n1, trans_n2) + integrate_edge_hill(trans_n2, trans_n3) + integrate_edge_hill(trans_n3, trans_n0);
+		trans_to_light *= dot(trans_to_light, points[0] + points[2]) < 0.0 ? -1.0 : 1.0;
+		half trans_NdotL = half(dot(vec3(normal), trans_to_light / max(length(trans_to_light), 1e-6)));
 		// transmission can't use ltc_diffuse_tex_color, because for backface pixels texture would have to be sampled for opposite normal direction.
 #ifdef SSS_MODE_SKIN
-		diffuse_light += SSS_skin(half(ltc_diffuse), transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, color * isotropic_light_color * area);
+		diffuse_light += SSS_skin(trans_NdotL, transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, color * isotropic_light_color * area);
 #else
-		diffuse_light += SSS(half(ltc_diffuse), transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, color * isotropic_light_color * area);
+		diffuse_light += SSS(trans_NdotL, transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, color * isotropic_light_color * area);
 #endif
 	}
 #endif //LIGHT_TRANSMITTANCE_USED
