@@ -2444,6 +2444,14 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	}
 }
 
+void RenderForwardClustered::_resolve_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_view, int p_samples) {
+	if (p_render_buffers->has_separate_depth_resolve()) {
+		resolve_effects->resolve_depth_to_depth(p_render_buffers->get_depth_msaa(p_view), p_render_buffers->get_depth_texture(p_view), p_samples);
+	} else {
+		resolve_effects->resolve_depth(p_render_buffers->get_depth_msaa(p_view), p_render_buffers->get_depth_texture(p_view), p_render_buffers->get_internal_size(), p_samples);
+	}
+}
+
 void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, bool p_sss_albedo) {
 	ERR_FAIL_COND(p_render_buffers.is_null());
 
@@ -2665,20 +2673,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	_raytracing_begin(p_render_data, is_reflection_probe);
 
-	// Clamped against the driver's real API-level sample-count cap (e.g. WebGPU only
-	// ever accepts 1 or 4, never 2x/8x -- see API_TRAIT_MAX_SUPPORTED_TEXTURE_SAMPLES's
-	// doc comment) so this always matches the *actual* sample count of the bound MSAA
-	// texture the values below drive iteration over (Resolve::resolve_depth()/
-	// resolve_gi()'s per-sample texelFetch average) -- not just what
-	// texture_create()'s own silent clamp already ensures on the texture object
-	// itself. See webgpu_notes/TASKS.md Task 24 round 5.
-	const uint32_t max_supported_samples = RD::get_singleton()->get_max_supported_texture_samples();
-	const int texture_multisamples[RSE::VIEWPORT_MSAA_MAX] = {
-		(int)MIN(1u, max_supported_samples),
-		(int)MIN(2u, max_supported_samples),
-		(int)MIN(4u, max_supported_samples),
-		(int)MIN(8u, max_supported_samples),
-	};
+	// The samples the MSAA textures really have: a driver may give more than was asked for (WebGPU has 4x for 2x) or
+	// fewer (4x for 8x), and the resolve shaders loop over them.
+	const int msaa_samples = 1 << int(rb->get_texture_samples());
 
 	//first of all, make a new render pass
 	//fill up ubo
@@ -3302,11 +3299,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			RD::get_singleton()->draw_command_begin_label("Resolve Depth Pre-Pass (MSAA)");
 			if (depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS || depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI) {
 				for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-					resolve_effects->resolve_gi(rb->get_depth_msaa(v), rb_data->get_normal_roughness_msaa(v), using_voxelgi ? rb_data->get_voxelgi_msaa(v) : RID(), rb->get_depth_texture(v), rb_data->get_normal_roughness(v), using_voxelgi ? rb_data->get_voxelgi(v) : RID(), rb->get_internal_size(), texture_multisamples[msaa]);
+					resolve_effects->resolve_gi(rb->get_depth_msaa(v), rb_data->get_normal_roughness_msaa(v), using_voxelgi ? rb_data->get_voxelgi_msaa(v) : RID(), rb->get_depth_resolve_target(v), rb_data->get_normal_roughness(v), using_voxelgi ? rb_data->get_voxelgi(v) : RID(), rb->get_internal_size(), msaa_samples);
+					if (rb->has_separate_depth_resolve()) {
+						resolve_effects->copy_to_depth(rb->get_depth_resolve_target(v), rb->get_depth_texture(v));
+					}
 				}
 			} else if (finish_depth) {
 				for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-					resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
+					_resolve_depth(rb, v, msaa_samples);
 				}
 			}
 			RD::get_singleton()->draw_command_end_label();
@@ -3446,7 +3446,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		if (ce_post_opaque_resolved_depth) {
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-				resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
+				_resolve_depth(rb, v, msaa_samples);
 			}
 		}
 
@@ -3521,7 +3521,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		if (scene_state.used_depth_texture || scene_state.used_normal_texture || using_separate_specular || ce_needs_normal_roughness || ce_pre_transparent_resolved_depth) {
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-				resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
+				_resolve_depth(rb, v, msaa_samples);
 			}
 		}
 	}
@@ -3539,7 +3539,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (clouds_data->active) {
 			if (use_msaa) {
 				RENDER_TIMESTAMP("Resolve Depth (Clouds)");
-				resolve_effects->resolve_depth(rb->get_depth_msaa(0), rb->get_depth_texture(0), rb->get_internal_size(), texture_multisamples[msaa]);
+				_resolve_depth(rb, 0, msaa_samples);
 			}
 			clouds->compose(p_render_data, use_msaa ? rb->get_color_msaa(0) : rb->get_internal_texture(0), use_msaa ? rb->get_texture_samples() : RD::TEXTURE_SAMPLES_1, rb->get_depth_texture(0));
 		}
@@ -3575,7 +3575,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	if (strand_hair != nullptr && rb_data.is_valid() && !is_reflection_probe && rb->get_view_count() == 1 && strand_hair->has_hair(rb->get_render_target())) {
 		RENDER_TIMESTAMP("Strand Hair");
 		if (use_msaa) {
-			resolve_effects->resolve_depth(rb->get_depth_msaa(0), rb->get_depth_texture(0), rb->get_internal_size(), texture_multisamples[msaa]);
+			_resolve_depth(rb, 0, msaa_samples);
 		}
 		const RenderSceneDataRD *scene_data = p_render_data->scene_data;
 		RendererRD::StrandHairSource::Input input;
@@ -3603,7 +3603,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					RD::get_singleton()->texture_resolve_multisample(rb->get_color_msaa(0), rb->get_internal_texture(0));
 				}
 				if (scene_state.used_depth_texture || ce_pre_transparent_resolved_depth) {
-					resolve_effects->resolve_depth(rb->get_depth_msaa(0), rb->get_depth_texture(0), rb->get_internal_size(), texture_multisamples[msaa]);
+					_resolve_depth(rb, 0, msaa_samples);
 				}
 			}
 		}
@@ -3651,7 +3651,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 			if (ce_pre_transparent_resolved_depth) {
 				for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-					resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
+					_resolve_depth(rb, v, msaa_samples);
 				}
 			}
 		}
@@ -3702,7 +3702,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (resolve_transparent_depth) {
 			RENDER_TIMESTAMP("Resolve Depth");
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-				resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
+				_resolve_depth(rb, v, msaa_samples);
 			}
 		}
 		if (resolve_velocity_buffer) {
