@@ -1019,10 +1019,12 @@ webgpu_tests/gl_buffers/run.sh <webgl template zip> <work dir> [editor]
 webgpu_tests/gl_skinning/run.sh <webgl template zip> <work dir> [editor]
 
 # Normals recomputed after skinning (ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS, task 1091): bent meshes (4 and 8 weights, a blend
-# shape, a UV-split seam, over 65536 vertices) rendered by Forward+ and Mobile match a static mesh with worked-out normals and
-# tangents, and without the flag they do not; lavapipe, hidden display (~1 min). Run after a change to the skinning passes
-# (skeleton*.glsl, skinned_normals.cpp, MeshStorage::update_mesh_instances):
+# shape, a UV-split seam, over 65536 vertices) rendered by Forward+, Mobile and Compatibility match a static mesh with worked-out
+# normals and tangents, and without the flag they do not; lavapipe and llvmpipe, hidden display (~1 min). With WEB_TEMPLATE
+# naming a WebGL 2 template, also in that export in headed system Chrome on the card (`pb lock gpu` first). Run after a
+# change to the skinning passes (skeleton*.glsl, skinned_normals.cpp, either MeshStorage::update_mesh_instances):
 webgpu_tests/skinned_normals/run.sh [editor]
+WEB_TEMPLATE=<webgl template zip> webgpu_tests/skinned_normals/run.sh [editor] [work dir]
 
 # Orthographic cameras shade along their own axis (task 1112): five identical spheres in a row shade alike on Forward+, Mobile
 # and Compatibility; lavapipe/llvmpipe, hidden display (~1 min). Run after a change to how a scene shader derives its view

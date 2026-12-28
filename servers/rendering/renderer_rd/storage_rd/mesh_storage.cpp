@@ -33,11 +33,11 @@
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/gpu_driven/gpu_driven_rd.h"
-#include "servers/rendering/renderer_rd/storage_rd/skinned_normals.h"
 #include "servers/rendering/renderer_rd/virtual_geometry/virtual_geometry_rd.h"
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_types.h"
+#include "servers/rendering/storage/skinned_normals.h"
 #include "servers/rendering/virtual_geometry_data.h"
 
 using namespace RendererRD;
