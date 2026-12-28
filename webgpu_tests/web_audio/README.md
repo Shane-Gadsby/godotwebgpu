@@ -23,7 +23,7 @@ Loads `library_godot_audio.js` straight from the tree into a Chrome page and ren
 | Volume changes ramp over a mix block; a new bus starts at full volume; stop, pause and a dropped bus fade over a block | `AudioServer::_mix_step()` / `_mix_step_for_channel()` |
 | Positions through loops, pitch changes and pause | `AudioStreamPlaybackWAV::get_playback_position()` |
 | 3D attenuation high shelf, at and above the cutoff (within 1 dB; Web Audio's shelf slope is fixed) | `AudioFilterSW` `HIGHSHELF` |
-| Sends (to an earlier bus goes to Master), solo chains (mute ignored), mute, `move_bus`, `add_bus` | `AudioServer::_mix_step()`, `move_bus()`, `add_bus()` |
+| Sends (to a later bus goes to Master), solo chains (mute ignored), mute, `move_bus`, `add_bus` | `AudioServer::_mix_step()`, `move_bus()`, `add_bus()` |
 
 ## `run_e2e.mjs`: the engine, native against web (needs the editor and web templates)
 

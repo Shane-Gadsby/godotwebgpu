@@ -146,6 +146,8 @@ private:
 	// sound as it arrives there (its distance attenuation, the nearest listener's).
 	float reverb_aperture = 1.0f;
 	float reverb_coupling = 0.0f;
+	// The bus the sound plays on (the player's, or an Area3D's override), whose volume, mute and solo scale the send.
+	StringName reverb_source_bus;
 	float _get_reverb_own_send() const;
 	float _get_reverb_listener_send() const;
 	void _apply_reverb(const Ref<AudioStreamPlayback> &p_playback);

@@ -290,12 +290,12 @@ test('reverb: the reverb bus takes the wet signal through its volume, mute and s
 		d.setReverbBus(1);
 	}, 2);
 	const halfDifference = reverbDifference(half, reverbScaled(0.5), 0, reverbEnd());
-	// Through a chain: bus 2 to bus 1 to Master, each at half.
+	// A send that goes backwards: bus 1 to bus 2, both at half, so only bus 1's half applies.
 	const chain = await renderReverbReference((r) => r, (d) => {
 		d.setBusVolumeDb(1, -6.0206);
 		d.setBusVolumeDb(2, -6.0206);
-		d.setBusSend(2, 1); // 2 -> 1 is backwards: AudioServer sends it to Master instead.
-		d.setReverbBus(2);
+		d.setBusSend(1, 2); // 1 -> 2 is backwards: AudioServer sends it to Master instead.
+		d.setReverbBus(1);
 	}, 3);
 	const backwardsDifference = reverbDifference(chain, reverbScaled(0.5), 0, reverbEnd());
 	const muted = await renderReverbReference((r) => r, (d) => {
@@ -309,7 +309,7 @@ test('reverb: the reverb bus takes the wet signal through its volume, mute and s
 	}, 2);
 	const masterDifference = reverbDifference(master, REVERB_REF.output, 0, reverbEnd());
 	const pass = halfDifference < 5e-4 && backwardsDifference < 5e-4 && mutedPeak < 1e-6 && masterDifference < 5e-4;
-	return { pass, detail: `through bus 1 at half: ${halfDifference.toExponential(2)} from half the native output; through bus 2 (its send goes backwards, so to Master) at half: ${backwardsDifference.toExponential(2)}; a muted bus peaks at ${mutedPeak.toExponential(2)}; reverb on Master with bus 1 at half: ${masterDifference.toExponential(2)} from the native output; limit 5e-4` };
+	return { pass, detail: `through bus 1 at half: ${halfDifference.toExponential(2)} from half the native output; through bus 1 (its send goes backwards, so to Master) at half: ${backwardsDifference.toExponential(2)}; a muted bus peaks at ${mutedPeak.toExponential(2)}; reverb on Master with bus 1 at half: ${masterDifference.toExponential(2)} from the native output; limit 5e-4` };
 });
 
 test('reverb: the reverb bus follows the buses when they are added or removed, and falls back to Master when it is gone', async () => {
@@ -613,4 +613,94 @@ test('reverb zones: a sound that moves to another zone leaves the first room\'s 
 	const secondLate = peakIn(1.24, 1.27);
 	const pass = first > 0.3 && secondNow > 0.3 && secondLate < 0.01;
 	return { pass, detail: `the first click comes back at 0.35 s from zone 0 (${first.toFixed(2)}), the second at once from zone 1 (${secondNow.toFixed(2)}) and not 0.25 s late (${secondLate.toFixed(3)})` };
+});
+
+/**
+ * The send follows the sound's bus, as AudioServer::_update_reverb_bus_gains(): a 200 Hz tone that only sends (nothing to
+ * its bus) through an impulse response of one sample, so the output is the send. Bus 1 is "Group", bus 2 sends to it and
+ * is where the sound plays, bus 3 sends to Master.
+ * @param {function(!Object, function(number, function())): void} change Called with the driver and `at`.
+ * @return {!Promise<!Float32Array>} The left channel.
+ */
+async function renderBusSend(change) {
+	const frames = RATE * 2;
+	const tone = Float32Array.from({ length: RATE }, (_, i) => 0.25 * Math.sin((2 * Math.PI * 200 * i) / RATE));
+	const { out } = await render({
+		frames,
+		buses: 4,
+		async setup(d, at) {
+			d.setBusSend(2, 1);
+			d.createStream(1, tone, tone, 'forward', 0, RATE);
+			play(d, 1, 1, { bus: 2, vol: volumes(0, 0) });
+			d.setReverbImpulse(RATE, Float32Array.of(1), Float32Array.of(1), 0);
+			change(d, at);
+			d.getPlayback(1).setReverbSend(1, undefined, 0, 0, 2);
+		},
+	});
+	return out[0];
+}
+
+/** The peak once the impulse response has faded in (0.5 s). */
+function settledPeak(samples, from = 1.5, to = 2) {
+	let peak = 0;
+	for (let i = Math.round(from * RATE); i < Math.round(to * RATE); i++) {
+		peak = Math.max(peak, Math.abs(samples[i]));
+	}
+	return peak;
+}
+
+test('reverb: the send follows the volume, mute and solo of the sound bus and the buses it sends to', async () => {
+	const cases = [
+		['open', () => {}, 1],
+		['its bus at half', (d) => d.setBusVolumeDb(2, -6.0206), 0.5],
+		['both at half', (d) => {
+			d.setBusVolumeDb(2, -6.0206);
+			d.setBusVolumeDb(1, -6.0206);
+		}, 0.25],
+		['its bus muted', (d) => d.setBusMute(2, true), 0],
+		['the bus it sends to muted', (d) => d.setBusMute(1, true), 0],
+		['its bus at volume zero', (d) => d.setBusVolumeDb(2, -200), 0],
+		['another bus soloed', (d) => d.setBusSolo(3, true), 0],
+		['its bus soloed and muted', (d) => {
+			d.setBusSolo(2, true);
+			d.setBusMute(2, true);
+		}, 1],
+		['Master at half, once', (d) => d.setBusVolumeDb(0, -6.0206), 0.5],
+		['a bus it shares with the reverb bus, once', (d) => {
+			d.setReverbBus(3);
+			d.setBusSend(3, 1);
+			d.setBusVolumeDb(1, -6.0206);
+		}, 0.5],
+		['the reverb bus, once', (d) => {
+			d.setReverbBus(3);
+			d.setBusVolumeDb(3, -6.0206);
+		}, 0.5],
+	];
+	const wrong = [];
+	for (const [name, change, factor] of cases) {
+		const peak = settledPeak(await renderBusSend(change));
+		if (!near(peak, 0.25 * factor, 0.005)) {
+			wrong.push(`${name}: ${peak.toFixed(4)} where ${(0.25 * factor).toFixed(4)} was due`);
+		}
+	}
+	return { pass: wrong.length === 0, detail: wrong.length === 0 ? `${cases.length} bus states, each at its level` : wrong.join('; ') };
+});
+
+test('reverb: a bus muted and unmuted mid-sound ramps the send, without a click', async () => {
+	const at = (seconds) => Math.round((seconds * RATE) / QUANTUM);
+	const samples = await renderBusSend((d, schedule) => {
+		d.setBusMute(2, true);
+		schedule(at(1.0), () => d.setBusMute(2, false));
+		schedule(at(1.5), () => d.setBusMute(2, true));
+	});
+	let worst = 0;
+	for (let i = 1; i < samples.length; i++) {
+		worst = Math.max(worst, Math.abs(samples[i] - samples[i - 1]));
+	}
+	const tone = 0.25 * 2 * Math.sin((Math.PI * 200) / RATE); // The tone's own steepest step.
+	const before = settledPeak(samples, 0.8, 0.99);
+	const open = settledPeak(samples, 1.2, 1.49);
+	const after = settledPeak(samples, 1.7, 2);
+	const pass = worst <= tone * 1.05 && before < 1e-6 && near(open, 0.25, 0.005) && after < 1e-6;
+	return { pass, detail: `muted ${before.toExponential(1)}, open ${open.toFixed(4)}, muted again ${after.toExponential(1)}; largest step ${worst.toExponential(2)} against the tone's ${tone.toExponential(2)}` };
 });

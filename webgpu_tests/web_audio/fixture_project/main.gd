@@ -276,10 +276,10 @@ func _bus_layout() -> void:
 	# Where a reverb test's sound plays, so that the Capture bus hears only the reverb sent to it (_reverb_send_and_bus()).
 	layout.set("bus/5/name", "Dry")
 	layout.set("bus/5/send", "Master")
-	layout.set("bus/5/volume_db", -80.0)
+	layout.set("bus/5/volume_db", 0.0)
 	AudioServer.set_bus_layout(layout)
 	_check("bus_count", AudioServer.bus_count == 6)
-	_check("sfx_sends_to_later_bus", AudioServer.get_bus_send(AudioServer.get_bus_index(&"Sfx")) == &"Group")
+	_check("sfx_keeps_its_send_to_a_later_bus", AudioServer.get_bus_send(AudioServer.get_bus_index(&"Sfx")) == &"Group")
 
 
 func _sample_playback() -> void:
@@ -1091,6 +1091,22 @@ func _reverb_send_and_bus(room_player: AudioStreamPlayer3D) -> void:
 	await _physics_frames(30)
 	var back := await _capture_rms(capture)
 	_check("reverb_bus_back", back > half * 0.5)
+	# The send follows the sound's bus (task 1072): its volume and mute take the sound out of the reverb too. This is
+	# Stream playback, AudioServer's mixer, natively and in an export.
+	sound.reverb_send = 1.0
+	var dry := AudioServer.get_bus_index(&"Dry")
+	AudioServer.set_bus_volume_db(dry, linear_to_db(0.5))
+	await _physics_frames(60)
+	var bus_half := await _capture_rms(capture)
+	AudioServer.set_bus_volume_db(dry, 0.0)
+	AudioServer.set_bus_mute(dry, true)
+	await _physics_frames(60)
+	var bus_muted := await _capture_rms(capture)
+	AudioServer.set_bus_mute(dry, false)
+	_log("reverb_capture_rms_bus_half", snappedf(bus_half, 0.00001))
+	_log("reverb_capture_rms_bus_muted", snappedf(bus_muted, 0.00001))
+	_check("reverb_send_follows_the_bus_volume", bus_half > full * 0.4 and bus_half < full * 0.6)
+	_check("reverb_send_follows_the_bus_mute", bus_muted < full * 0.02)
 	# Moving the bus keeps the reverb on it (an index moves, the name stays).
 	AudioServer.add_bus(1)
 	await _physics_frames(30)
@@ -1099,8 +1115,51 @@ func _reverb_send_and_bus(room_player: AudioStreamPlayer3D) -> void:
 	AudioServer.remove_bus(1)
 	AudioServer.reverb_bus = &"Master"
 	sound.queue_free()
+	await _physics_frames(10)
+	if OS.has_feature("web") and JavaScriptBridge.eval("typeof window.godotAudioTap") == "object":
+		await _reverb_sample_follows_bus()
 	room_player.play()
 	await _physics_frames(5)
+
+
+# The same for a Sample playback in an export, where the browser plays it and no AudioEffectCapture can hear it:
+# run_e2e.mjs taps what reaches the page's output. The sound is far away for its size (unit_size), so nearly all that is
+# heard is the reverb, which has no distance attenuation.
+func _reverb_sample_follows_bus() -> void:
+	var sound := AudioStreamPlayer3D.new()
+	sound.stream = _wav(0.4, AudioStreamWAV.LOOP_FORWARD, 0.0, 0.4)
+	sound.max_distance = 0.0
+	sound.unit_size = 0.01
+	sound.bus = &"Dry"
+	sound.playback_type = AudioServer.PLAYBACK_TYPE_SAMPLE
+	add_child(sound)
+	sound.position = Vector3(0, 1.4, -3)
+	sound.play()
+	var dry := AudioServer.get_bus_index(&"Dry")
+	var full := await _tap_rms()
+	AudioServer.set_bus_volume_db(dry, linear_to_db(0.5))
+	var half := await _tap_rms()
+	AudioServer.set_bus_volume_db(dry, 0.0)
+	AudioServer.set_bus_mute(dry, true)
+	var muted := await _tap_rms()
+	AudioServer.set_bus_mute(dry, false)
+	var back := await _tap_rms()
+	sound.queue_free()
+	_log("reverb_sample_tap_rms", "%f half %f muted %f back %f" % [full, half, muted, back])
+	_check("reverb_sample_heard", full > 0.002)
+	_check("reverb_sample_follows_the_bus_volume", half > full * 0.4 and half < full * 0.6)
+	_check("reverb_sample_follows_the_bus_mute", muted < full * 0.02 and back > full * 0.8)
+
+
+# The level on the page's output once the reverb's tail has followed the last change: three windows of 0.7 s.
+func _tap_rms() -> float:
+	await get_tree().create_timer(1.5).timeout
+	var sum := 0.0
+	for i in 3:
+		var rms: float = JavaScriptBridge.eval("window.godotAudioTap.rms()")
+		sum += rms * rms
+		await get_tree().create_timer(0.75).timeout
+	return sqrt(sum / 3.0)
 
 
 # The level of what AudioEffectCapture hears over three loops of the 0.4 s sound (the loop has a click in it, so a window of
