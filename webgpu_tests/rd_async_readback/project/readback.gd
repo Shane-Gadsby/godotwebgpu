@@ -45,6 +45,7 @@ func _run() -> void:
 			rd.texture_get_data_async(texture, 0, func(data: PackedByteArray) -> void: done.call(data == bytes)))
 	if rd:
 		await _clear_cases(rd)
+		await _memory_cases(rd)
 	await _mesh_cases()
 	await _case("texture_2d_get_async", func(done: Callable) -> void:
 		RenderingServer.texture_2d_get_async(texture_2d.get_rid(), func(image: Image) -> void:
@@ -82,6 +83,65 @@ func _clear_cases(rd: RenderingDevice) -> void:
 				rd.texture_clear(texture, color, 0, 1, 0, 1)
 				rd.texture_get_data_async(texture, 0, func(data: PackedByteArray) -> void: done.call(data == wanted)))
 		rd.free_rid(texture)
+
+
+# The texture memory figure counts what owns memory (board task 1164): a view of a texture, or of a slice of one, adds
+# nothing and takes nothing away when freed. A view in another format may hold a copy of its own, which is counted when
+# it is made and again when it goes.
+func _memory_cases(rd: RenderingDevice) -> void:
+	var was_low := OS.low_processor_usage_mode
+	OS.low_processor_usage_mode = false
+	var format := RDTextureFormat.new()
+	format.width = 256
+	format.height = 256
+	format.array_layers = 2
+	format.texture_type = RenderingDevice.TEXTURE_TYPE_2D_ARRAY
+	format.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
+	format.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT
+	format.add_shareable_format(RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM)
+	format.add_shareable_format(RenderingDevice.DATA_FORMAT_R32_UINT)
+	var other := RDTextureView.new()
+	other.format_override = RenderingDevice.DATA_FORMAT_R32_UINT
+
+	var empty: int = await _texture_memory(rd)
+	var texture := rd.texture_create(format, RDTextureView.new())
+	var owned: int = await _texture_memory(rd)
+	_expect("texture memory: a 256x256x2 RGBA8 texture adds its pixels (%d bytes)" % (owned - empty), owned - empty >= 524288)
+
+	for case: Array in [["a view", func() -> RID: return rd.texture_create_shared(RDTextureView.new(), texture)],
+			["a view of a slice", func() -> RID: return rd.texture_create_shared_from_slice(RDTextureView.new(), texture, 1, 0)]]:
+		var views: Array[RID] = []
+		for i in 4:
+			views.append(case[1].call())
+		var held: int = await _texture_memory(rd)
+		for view in views:
+			rd.free_rid(view)
+		var after: int = await _texture_memory(rd)
+		_expect("texture memory: %s adds nothing (%d) and takes nothing when freed (%d)" % [case[0], held - owned, after - owned], held == owned and after == owned)
+
+	var reinterpreted := rd.texture_create_shared(other, texture)
+	var with_copy: int = await _texture_memory(rd)
+	rd.free_rid(reinterpreted)
+	var without: int = await _texture_memory(rd)
+	_expect("texture memory: a view in another format gives back what it took (%d, then %d)" % [with_copy - owned, without - owned], with_copy >= owned and without == owned)
+
+	rd.free_rid(texture)
+	var end: int = await _texture_memory(rd)
+	_expect("texture memory: back where it started once all are freed (%d)" % (end - empty), end == empty)
+	OS.low_processor_usage_mode = was_low
+
+
+# Freed textures go a few frames later.
+func _texture_memory(rd: RenderingDevice) -> int:
+	for i in 8:
+		await RenderingServer.frame_post_draw
+	return rd.get_memory_usage(RenderingDevice.MEMORY_TEXTURES)
+
+
+func _expect(what: String, ok: bool) -> void:
+	print("%s %s" % ["ok" if ok else "FAIL", what])
+	if not ok:
+		failures += 1
 
 
 # A mesh built at run time gives its arrays and its collision shape at once (board task 1157). On the web they are
