@@ -863,6 +863,10 @@ webgpu_tests/gl_polygons/run.sh <webgl template zip> <work dir> [editor]
 # copy); real-GPU Chrome, hidden display, under the gpu lock (~1 min). Run after a change to the canvas renderer's polygon
 # draws or canvas.glsl's draw data:
 webgpu_tests/gl_polygon_runs/run.sh <webgl template zip> <work dir> [editor]
+# Native OpenGL (task 1140): there a polygon of more than 16 vertices joins a run only on a canvas kept from an earlier
+# frame, since uploading it every frame costs more than its draw call. Counts the draws of small and large polygons, still
+# and moving, and compares the pictures of runs and single polygons; editor only, hidden display (~30 s):
+webgpu_tests/gl_polygon_runs/native.sh [editor] [work dir]
 
 # 2D rect batches in the Compatibility renderer (task 900): a batch sets its 8 instance attribute pointers and draws, without
 # a vertex array bind, enable or divisor, and rects in shared batches draw the same pixels as rects each in a batch of its
