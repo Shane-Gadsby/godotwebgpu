@@ -625,13 +625,6 @@ void fragment() {
 }
 )";
 
-// A hair fibre shading model (R, TT, TRT and multiple scattering), written from the published papers:
-//   Marschner et al., "Light Scattering from Human Hair Fibers", SIGGRAPH 2003 (the factored model,
-//     its equations and the lobe shifts and widths of table 1),
-//   d'Eon et al., "An Energy-Conserving Hair Reflectance Model", EGSR 2011 (background; we use a plain
-//     Gaussian for M_p),
-//   Karis, "Physically Based Hair Shading in Unreal", SIGGRAPH 2016 course notes (the closed form
-//     azimuthal terms and the multiple scattering approximation).
 // Reading a groom's density grid (MetaHumanHairDensity): fibre area per unit volume (1/m), so its integral along
 // a ray is the number of hairs the ray crosses. The grid is in the skeleton's rest space and rigid with the
 // head; MetaHumanHairShadow gives each mesh the matrix that takes a posed point back there. Takes the place
@@ -674,8 +667,10 @@ inline constexpr const char *HAIR_GRID_FRAGMENT = R"(	mat3 grid_to_model = inver
 )";
 
 // The strand and shell shaders take it where they say //HAIR_BSDF.
-// Strands cast no shadow (cost), so the light lost inside the hair comes from two baked terms: hair_light,
-// how deep the point lies under the outer hair, and hair_outward, which turns it away from lights behind.
+// The model itself is shaders/metahuman_hair_model_inc.glsl, which takes the place of //HAIR_MODEL.
+// Strands cast no shadow (cost): the hair's own shadow and the light scattered in it come from the hairs
+// crossed towards each light, or without the density grid from two baked terms: hair_light, how deep the point
+// lies under the outer hair, and hair_outward, which turns it away from lights behind.
 inline constexpr const char *HAIR_BSDF = R"(
 uniform float roughness : hint_range(0.0, 1.0) = 0.4;
 // Strength of the first highlight and of the ambient reflection, set by eye: the groom shadows itself far
@@ -700,93 +695,31 @@ varying vec3 hair_grid_x;
 varying vec3 hair_grid_y;
 
 // Hairs between this fragment and the light.
-float hair_count_towards_light(vec3 light) {
+float hair_count_towards_light(vec3 light, float enough) {
 	vec3 in_grid = mat3(hair_grid_x, hair_grid_y, cross(hair_grid_x, hair_grid_y) * inversesqrt(dot(hair_grid_x, hair_grid_x))) * light;
-	return hairs_crossed(hair_grid_point, normalize(in_grid), 8.0 / max(self_shadow_density, 0.01));
+	return hairs_crossed(hair_grid_point, normalize(in_grid), enough / max(self_shadow_density, 0.01));
 }
 #endif
 
-// Marschner's M_p: a normalised Gaussian of the half angle about the lobe's shift.
-float longitudinal(float theta_h, float shift, float width) {
-	float x = (theta_h - shift) / width;
-	return exp(-0.5 * x * x) / (width * sqrt(2.0 * PI));
-}
-
-// Schlick's Fresnel for an index of refraction of 1.55.
-float fresnel(float cosine) {
-	const float f0 = 0.04652;
-	float m = 1.0 - clamp(cosine, 0.0, 1.0);
-	return f0 + (1.0 - f0) * m * m * m * m * m;
-}
+//HAIR_MODEL
 
 void light() {
-	vec3 u = hair_tangent;
-	float sin_i = clamp(dot(u, LIGHT), -1.0, 1.0);
-	float sin_r = clamp(dot(u, VIEW), -1.0, 1.0);
-	float theta_i = asin(sin_i);
-	float theta_r = asin(sin_r);
-	float theta_h = 0.5 * (theta_i + theta_r);
-	float cos_d = max(cos(0.5 * (theta_r - theta_i)), 0.1);
-	// The relative azimuth, from both directions projected on the normal plane.
-	vec3 across_i = LIGHT - sin_i * u;
-	vec3 across_r = VIEW - sin_r * u;
-	float cos_phi = clamp(dot(across_i, across_r) / sqrt(max(dot(across_i, across_i) * dot(across_r, across_r), 1e-6)), -1.0, 1.0);
-	float cos_half_phi = sqrt(0.5 + 0.5 * cos_phi);
-
-	// Marschner table 1: R shifts 5 to 10 degrees to the root and is 5 to 10 wide; TT shifts by minus
-	// half of that and is half as wide; TRT by minus three halves and is twice as wide.
-	float shift = radians(-7.5);
-	float width = radians(mix(5.0, 10.0, clamp(roughness, 0.0, 1.0)));
-	float m_r = longitudinal(theta_h, shift, width);
-	float m_tt = longitudinal(theta_h, -0.5 * shift, 0.5 * width);
-	float m_trt = longitudinal(theta_h, -1.5 * shift, 2.0 * width);
-
 	vec3 color = max(hair_base, vec3(1e-5));
-
-	// R (Karis, slide 20).
-	float n_r = 0.25 * cos_half_phi * fresnel(sqrt(clamp(0.5 + 0.5 * dot(LIGHT, VIEW), 0.0, 1.0)));
-
-	// TT (Karis, slides 25 to 29).
-	float eta_prime = 1.19 / cos_d + 0.36 * cos_d;
-	float a = 1.0 / eta_prime;
-	float h_tt = (1.0 + a * (0.6 - 0.8 * cos_phi)) * cos_half_phi;
-	float f_tt = fresnel(cos_d * sqrt(clamp(1.0 - h_tt * h_tt, 0.0, 1.0)));
-	vec3 t_tt = pow(color, vec3(sqrt(clamp(1.0 - h_tt * h_tt * a * a, 0.0, 1.0)) / (2.0 * cos_d)));
-	vec3 n_tt = (1.0 - f_tt) * (1.0 - f_tt) * exp(-3.65 * cos_phi - 3.98) * t_tt;
-
-	// TRT (Karis, slide 32).
-	const float h_trt = 0.8660254;
-	float f_trt = fresnel(cos_d * sqrt(1.0 - h_trt * h_trt));
-	vec3 n_trt = (1.0 - f_trt) * (1.0 - f_trt) * f_trt * exp(17.0 * cos_phi - 16.78) * pow(color, vec3(0.8 / cos_d));
-
-	// Marschner's equations 1 and 8: the lobes over cos^2 theta_d, under the light's cos theta_i.
-	float projected = cos(theta_i) / (cos_d * cos_d);
-	vec3 r = vec3(m_r * n_r * projected * clamp(SPECULAR_AMOUNT, 0.0, 1.0) * specular * 0.8);
-	vec3 tt = m_tt * n_tt * projected;
-	vec3 trt = m_trt * n_trt * projected;
-
 #ifdef HAIR_DENSITY_SHADOW
-	float shadow = exp(-self_shadow_density * hair_count_towards_light(LIGHT));
+	float crossed = self_shadow_density * hair_count_towards_light(LIGHT, hair_count_enough(color));
 #else
-	float shadow = hair_light;
+	float crossed = 0.0;
 #endif
-	// Multiple scattering (Karis, slide 39): a normal made up from the view and the strand, and the
-	// colour saturating as less light gets through.
-	vec3 n = VIEW - u * sin_r;
-	n *= inversesqrt(max(dot(n, n), 1e-8));
-	float luma = max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 1e-5);
-	vec3 multiple = sqrt(color) * max(dot(n, LIGHT) + 1.0, 0.0) / (4.0 * PI) *
-			pow(color / luma, vec3(1.0 - clamp(shadow, 0.0, 0.999))) * scatter;
-
-#ifdef HAIR_DENSITY_SHADOW
-	// The grid holds the groom and the head, so it says what each light loses on the way, TT included.
-	SPECULAR_LIGHT += (r + trt + multiple + tt) * LIGHT_COLOR * ATTENUATION * shadow * hair_light;
-#else
+	float r_scale = clamp(SPECULAR_AMOUNT, 0.0, 1.0) * specular * 0.8;
+	vec3 direct_tt;
+	vec3 lit = hair_scattering(hair_tangent, LIGHT, VIEW, color, roughness, r_scale, scatter, crossed, 0.0, direct_tt);
+#ifndef HAIR_DENSITY_SHADOW
 	// Our own stand-in for the groom shadowing itself: a light behind the head reaches the strands
 	// facing away from it only through the hair. TT is that light, so it is left alone.
 	float facing = mix(0.2, 1.0, smoothstep(-0.6, 0.6, dot(hair_outward, LIGHT)));
-	SPECULAR_LIGHT += ((r + trt + multiple) * facing + tt) * LIGHT_COLOR * ATTENUATION * hair_light;
+	lit = (lit - direct_tt) * facing + direct_tt;
 #endif
+	SPECULAR_LIGHT += lit * LIGHT_COLOR * ATTENUATION * hair_light;
 }
 )";
 
