@@ -290,12 +290,12 @@ test('reverb: the reverb bus takes the wet signal through its volume, mute and s
 		d.setReverbBus(1);
 	}, 2);
 	const halfDifference = reverbDifference(half, reverbScaled(0.5), 0, reverbEnd());
-	// Through a chain: bus 2 to bus 1 to Master, each at half.
+	// A send that goes backwards: bus 1 to bus 2, both at half, so only bus 1's half applies.
 	const chain = await renderReverbReference((r) => r, (d) => {
 		d.setBusVolumeDb(1, -6.0206);
 		d.setBusVolumeDb(2, -6.0206);
-		d.setBusSend(2, 1); // 2 -> 1 is backwards: AudioServer sends it to Master instead.
-		d.setReverbBus(2);
+		d.setBusSend(1, 2); // 1 -> 2 is backwards: AudioServer sends it to Master instead.
+		d.setReverbBus(1);
 	}, 3);
 	const backwardsDifference = reverbDifference(chain, reverbScaled(0.5), 0, reverbEnd());
 	const muted = await renderReverbReference((r) => r, (d) => {
@@ -309,7 +309,7 @@ test('reverb: the reverb bus takes the wet signal through its volume, mute and s
 	}, 2);
 	const masterDifference = reverbDifference(master, REVERB_REF.output, 0, reverbEnd());
 	const pass = halfDifference < 5e-4 && backwardsDifference < 5e-4 && mutedPeak < 1e-6 && masterDifference < 5e-4;
-	return { pass, detail: `through bus 1 at half: ${halfDifference.toExponential(2)} from half the native output; through bus 2 (its send goes backwards, so to Master) at half: ${backwardsDifference.toExponential(2)}; a muted bus peaks at ${mutedPeak.toExponential(2)}; reverb on Master with bus 1 at half: ${masterDifference.toExponential(2)} from the native output; limit 5e-4` };
+	return { pass, detail: `through bus 1 at half: ${halfDifference.toExponential(2)} from half the native output; through bus 1 (its send goes backwards, so to Master) at half: ${backwardsDifference.toExponential(2)}; a muted bus peaks at ${mutedPeak.toExponential(2)}; reverb on Master with bus 1 at half: ${masterDifference.toExponential(2)} from the native output; limit 5e-4` };
 });
 
 test('reverb: the reverb bus follows the buses when they are added or removed, and falls back to Master when it is gone', async () => {

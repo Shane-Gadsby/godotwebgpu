@@ -37,7 +37,7 @@
  *
  * - Volumes ramp across one mix block when they change, a playback added to a bus starts at full volume, and a
  *   playback removed from a bus, stopped or paused fades out over one block, as AudioServer does.
- * - Buses follow AudioServer's routing rules: a send to a bus that does not exist or is not after the sender goes
+ * - Buses follow AudioServer's routing rules: a send to a bus that does not exist or is not before the sender goes
  *   to Master, and solo keeps the soloed buses and their send chains audible while ignoring mute.
  * - Loops use the source's native loop points. Ping-pong and backward loops are unrolled into the buffer, so they
  *   play like AudioStreamPlaybackWAV does.
@@ -725,7 +725,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 
 	/**
 	 * Applies AudioServer::_mix_step()'s routing rules to the bus graph. A bus sends to Master when its target does
-	 * not exist or is not after it. While any bus is soloed, the soloed buses and every bus down their send chains
+	 * not exist or is not before it (AudioServer mixes the buses from the last to the first). While any bus is soloed, the soloed buses and every bus down their send chains
 	 * play and all others are silent, whether muted or not; otherwise the muted buses are silent.
 	 */
 	function updateRouting() {
@@ -733,7 +733,8 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			const bus = buses[i];
 			let target = null;
 			if (i > 0) {
-				target = bus.send !== null && buses.indexOf(bus.send) > i ? bus.send : buses[0];
+				const send = bus.send === null ? -1 : buses.indexOf(bus.send);
+				target = send >= 0 && send < i ? bus.send : buses[0];
 			}
 			if (bus.target !== target) {
 				if (bus.target !== undefined) {

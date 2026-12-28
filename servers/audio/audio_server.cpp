@@ -133,9 +133,13 @@ void AudioServer::_driver_process(int p_frames, int32_t *p_buffer) {
 void AudioServer::_mix_step() {
 	bool solo_mode = false;
 
+	// Indices first: the solo chain below looks up the buses a bus sends to.
+	for (int i = 0; i < buses.size(); i++) {
+		buses[i]->index_cache = i; //might be moved around by editor, so..
+	}
+
 	for (int i = 0; i < buses.size(); i++) {
 		Bus *bus = buses[i];
-		bus->index_cache = i; //might be moved around by editor, so..
 		for (int k = 0; k < bus->channels.size(); k++) {
 			bus->channels.write[k].used = false;
 		}
@@ -152,7 +156,7 @@ void AudioServer::_mix_step() {
 					} else {
 						int prev_index_cache = bus->index_cache;
 						bus = bus_map[bus->send];
-						if (prev_index_cache >= bus->index_cache) { //invalid, send to master
+						if (bus->index_cache >= prev_index_cache) { //invalid, send to master
 							bus = buses[0];
 						}
 					}

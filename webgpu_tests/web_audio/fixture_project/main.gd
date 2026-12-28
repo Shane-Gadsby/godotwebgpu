@@ -279,7 +279,7 @@ func _bus_layout() -> void:
 	layout.set("bus/5/volume_db", -80.0)
 	AudioServer.set_bus_layout(layout)
 	_check("bus_count", AudioServer.bus_count == 6)
-	_check("sfx_sends_to_later_bus", AudioServer.get_bus_send(AudioServer.get_bus_index(&"Sfx")) == &"Group")
+	_check("sfx_keeps_its_send_to_a_later_bus", AudioServer.get_bus_send(AudioServer.get_bus_index(&"Sfx")) == &"Group")
 
 
 func _sample_playback() -> void:
