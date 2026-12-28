@@ -96,6 +96,7 @@ func build() -> void:
 const PRESET_PROJECT_SETTINGS := ["rendering/lights_and_shadows/contact_shadow/enabled"]
 
 func reset() -> void:
+	ProjectSettings.set_setting("rendering/raytracing/world_radiance_cache", false)
 	for setting: String in PRESET_PROJECT_SETTINGS:
 		ProjectSettings.set_setting(setting, false)
 	root.shadow_clipmap_quality = Viewport.SHADOW_CLIPMAP_QUALITY_OFF
@@ -238,6 +239,18 @@ func variant(n: String) -> int:
 		"rtgi_low":
 			rt(Viewport.RAYTRACING_QUALITY_LOW, false)
 			return 300
+		"rtgi_high_cache":
+			ProjectSettings.set_setting("rendering/raytracing/world_radiance_cache", true)
+			rt(Viewport.RAYTRACING_QUALITY_HIGH, false)
+			return 300
+		"rtgi_low_cache":
+			ProjectSettings.set_setting("rendering/raytracing/world_radiance_cache", true)
+			rt(Viewport.RAYTRACING_QUALITY_LOW, false)
+			return 300
+		"rtrefl_cache":
+			var frames := variant("rtrefl")
+			ProjectSettings.set_setting("rendering/raytracing/world_radiance_cache", true)
+			return frames
 		"rtgi_medium":
 			rt(Viewport.RAYTRACING_QUALITY_MEDIUM, false)
 			return 300
@@ -323,6 +336,38 @@ func bench(cams: Dictionary) -> void:
 		print("BENCH ", JSON.stringify({"gi_ms": pass_ms / frames, "frame_ms": frame_ms / frames, "frames": frames, "size": [root.get_texture().get_width(), root.get_texture().get_height()]}))
 	get_tree().quit()
 
+# A switched off lamp: the sun is off and a lamp behind the camera lights room A, so what the picture gets from it comes
+# off surfaces the camera cannot all see. With the world radiance cache on, prints LAMP {the picture's mean luminance with
+# the lamp on, a second after switching it off, and long after}: the light has to be gone within that second.
+func lamp(cams: Dictionary) -> void:
+	variant("rtgi_high_cache")
+	sun.visible = false
+	var omni := OmniLight3D.new()
+	omni.omni_range = 8.0
+	omni.light_energy = 6.0
+	omni.shadow_enabled = true
+	world.add_child(omni)
+	var c: Dictionary = cams.a_away
+	cam.look_at_from_position(v3(c.eye), v3(c.at), Vector3.UP)
+	omni.position = v3(c.eye) - (v3(c.at) - v3(c.eye)).normalized() * 0.6 + Vector3(0.0, 0.6, 0.0)
+	await settle(300)
+	var on := mean_luminance(await capture())
+	omni.visible = false
+	await settle(60)
+	var second := mean_luminance(await capture())
+	await settle(600)
+	var settled := mean_luminance(await capture())
+	print("LAMP ", JSON.stringify({"on": on, "after_1s": second, "settled": settled}))
+	get_tree().quit()
+
+func mean_luminance(p_image: Image) -> float:
+	p_image.convert(Image.FORMAT_RGBF)
+	var data := p_image.get_data().to_float32_array()
+	var sum := 0.0
+	for i in range(0, data.size(), 3):
+		sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+	return sum / (data.size() / 3)
+
 func run() -> void:
 	root = get_tree().root
 	var web := OS.has_feature("web")
@@ -352,6 +397,9 @@ func run() -> void:
 	if variants == "bench":
 		await bench(cams)
 		return
+	if variants == "lamp":
+		await lamp(cams)
+		return
 	for vn in variants.split(","):
 		if (vn.begins_with("rt") or vn.ends_with("_rt")) and not RenderingServer.is_raytracing_supported():
 			print("SKIP ", vn, " no hardware ray tracing")
@@ -361,7 +409,7 @@ func run() -> void:
 			print("SKIP ", vn, " the engine could not bake it")
 			continue
 		# The mirror has its own camera.
-		for cn: String in (PackedStringArray(["mirror"]) if vn == "rtrefl" else camera_names.split(",")):
+		for cn: String in (PackedStringArray(["mirror"]) if vn.begins_with("rtrefl") else camera_names.split(",")):
 			var c: Dictionary = S.mirror if cn == "mirror" else cams[cn]
 			if walk:
 				await walk_to(c, cams.a_patch, frames)

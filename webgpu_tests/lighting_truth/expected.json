@@ -92,6 +92,23 @@
 			"mirror/roomB": {"ratio": [0.14, 0.2], "error": 1.03},
 			"mirror/head_mid": {"ratio": [0.2, 0.28], "error": 0.94}
 		},
+		"rtgi_high_cache": {
+			"a_away/roomA_shade": {"ratio": [0.85, 1.15], "error": 0.20},
+			"a_away/roomB": {"ratio": [1.76, 2.32], "error": 1.06},
+			"a_away/head_mid": {"ratio": [0.80, 1.20], "error": 0.20},
+			"a_patch/sunlit": {"ratio": [0.87, 1.15], "error": 0.04},
+			"a_patch/roomA_shade": {"ratio": [0.85, 1.15], "error": 0.20},
+			"a_patch/roomB": {"ratio": [1.87, 2.47], "error": 1.19},
+			"a_patch/head_red": {"ratio": [0.80, 1.20], "error": 0.20},
+			"a_patch/head_mid": {"ratio": [0.80, 1.20], "error": 0.20},
+			"b_in/roomB": {"ratio": [1.85, 2.45], "error": 1.18},
+			"b_in/head_b": {"ratio": [1.58, 2.09], "error": 0.86}
+		},
+		"rtrefl_cache": {
+			"mirror/roomA_shade": {"ratio": [0.86, 1.14], "error": 0.16},
+			"mirror/roomB": {"ratio": [0.97, 1.29], "error": 0.28},
+			"mirror/head_mid": {"ratio": [0.80, 1.06], "error": 0.15}
+		},
 		"preset": {
 			"a_away/roomA_shade": {"ratio": [0.80, 1.30], "error": 0.44},
 			"a_away/roomB": {"ratio": [0.48, 0.66], "error": 0.58},

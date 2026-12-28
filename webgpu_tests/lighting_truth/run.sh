@@ -10,6 +10,7 @@
 # Variants: direct (sun only: the calibration row), base (no GI), sdfgi (defaults), sdfgi_occ (0.1 m cells, occlusion),
 # sdfgi_y75 (sdfgi_occ at the default Y scale), sdfgi_occ_r16 (sdfgi_occ with 16 probe rays),
 # voxelgi, rtgi_low, rtgi_high, rtrefl (ray traced reflections of what is behind the camera, in a mirror), preset,
+# rtgi_high_cache and rtrefl_cache (the same with the world radiance cache), preset,
 # preset_rt and preset_lighter (CinematicPreset's lighting half: the tier without and with ray tracing, and the lighter
 # tier). rtgi_*, rtrefl and preset_rt need hardware ray tracing and SKIP without. Each region's brightness over the truth and its mean
 # absolute error must be inside expected.json. Sheets (truth first) are written to <out>/sheets.
@@ -67,7 +68,7 @@ if [[ $WEB == 1 ]]; then
 	LOG=$OUT/web.log
 	EXPECTED=$HERE/expected_web.json
 else
-	VARIANTS=${VARIANTS:-direct,base,sdfgi,sdfgi_occ,sdfgi_y75,sdfgi_occ_r16,voxelgi,rtgi_low,rtgi_high,rtrefl,preset,preset_rt,preset_lighter}
+	VARIANTS=${VARIANTS:-direct,base,sdfgi,sdfgi_occ,sdfgi_y75,sdfgi_occ_r16,voxelgi,rtgi_low,rtgi_high,rtrefl,rtgi_high_cache,rtrefl_cache,preset,preset_rt,preset_lighter}
 	WORK=$(mktemp -d)
 	cp -r "$HERE/project/." "$WORK/"
 	rm -rf "$WORK/.godot"
@@ -84,6 +85,22 @@ else
 		done
 		STARTED=(--started "$OUT/started" --walked "$OUT/walked")
 	fi
+	# The switched off lamp (gi.gd's lamp()): with the world radiance cache the room has to follow within a second.
+	LAMP=0
+	if [[ ",$VARIANTS," == *,rtgi_high_cache,* ]]; then
+		isolated timeout 600 nice xvfb-run -a -s "-screen 0 1920x1080x24" "$B" --path "$WORK" --rendering-driver vulkan --resolution 1280x720 --audio-driver Dummy --fixed-fps 60 -- "$OUT/lamp" lamp >"$OUT/lamp.log" 2>&1
+		grep -q '^SKIP' "$OUT/godot.log" || python3 - "$OUT/lamp.log" <<'PY' || LAMP=1
+import json, sys
+lines = [l for l in open(sys.argv[1]) if l.startswith("LAMP ")]
+if not lines:
+    sys.exit("FAIL lamp: no result (see %s)" % sys.argv[1])
+r = json.loads(lines[0][5:])
+left = (r["after_1s"] - r["settled"]) / max(r["on"] - r["settled"], 1e-9)
+ok = r["on"] > 2.0 * r["settled"] and left <= 0.1
+print("%s lamp: on %.4f, a second after off %.4f, settled %.4f: %.1f%% of its light left (allowed 10%%)" % ("OK" if ok else "FAIL", r["on"], r["after_1s"], r["settled"], 100 * left))
+sys.exit(0 if ok else 1)
+PY
+	fi
 	rm -rf "$WORK"
 	LOG=$OUT/godot.log
 	EXPECTED=$HERE/expected.json
@@ -97,5 +114,6 @@ fi
 SKIPPED=$(grep -oE "^SKIP [a-z0-9_]+" "$LOG" | awk '{print $2}' | paste -sd,)
 python3 "$HERE/analyse.py" "$OUT/captures" --expected "$EXPECTED" --sheets "$OUT/sheets" --skipped "$SKIPPED" "${STARTED[@]}" | tee "$OUT/table.txt"
 status=${PIPESTATUS[0]}
+[[ ${LAMP:-0} == 0 ]] || status=1
 echo "captures, sheets and logs in $OUT"
 exit "$status"
