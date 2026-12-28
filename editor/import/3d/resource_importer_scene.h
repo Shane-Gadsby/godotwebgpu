@@ -245,9 +245,9 @@ public:
 	// The triangles of a surface that virtual geometry draws, for the import threshold. 0 if it cannot draw the surface as
 	// the file says, and then r_why says why.
 	static int64_t get_virtual_geometry_surface_triangles(Mesh::PrimitiveType p_primitive, int64_t p_vertex_count, int64_t p_index_count, const Ref<Material> &p_material, String *r_why = nullptr);
-	// Turns virtual geometry on or off for one mesh from its option and the import threshold (0: never by size).
 	// The "generate/displacement/*" options of a mesh. False when there is no height map or it could not be used.
 	static bool displace_mesh(const Ref<ImporterMesh> &p_mesh, const Dictionary &p_settings);
+	// Turns virtual geometry on or off for one mesh from its option and the import threshold (0: never by size).
 	static bool set_mesh_virtual_geometry(const Ref<ImporterMesh> &p_mesh, int p_mode, int64_t p_above_triangles);
 	// What the import dock says about virtual geometry before a reimport: how many of the imported meshes get it with these
 	// options and about how much disk that takes. Empty when none would.
