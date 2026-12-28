@@ -201,6 +201,11 @@ vec3 reconstruct_position(ivec2 screen_pos) {
 
 void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_normal, vec3 cam_specular_normal, float roughness, out vec3 diffuse_light, out vec3 specular_light) {
 	cascade_pos += cam_normal * sdfgi.normal_bias;
+	// A step towards the camera too (cam_pos is relative to it): the normal only lifts a point off its own surface, so a
+	// floor pixel against a wall could land behind the wall by the depth buffer's precision and take the probes outside.
+	// DDGI calls this the view bias (Majercik et al., "Scaling Probe-Based Real-Time Dynamic Global Illumination for
+	// Production", JCGT 2021).
+	cascade_pos -= normalize(cam_pos) * 0.05;
 
 	vec3 base_pos = floor(cascade_pos);
 	//cascade_pos += mix(vec3(0.0),vec3(0.01),lessThan(abs(cascade_pos-base_pos),vec3(0.01))) * cam_normal;
