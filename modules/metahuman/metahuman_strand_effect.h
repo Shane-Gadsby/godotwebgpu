@@ -114,6 +114,9 @@ public:
 
 	// The share of strands to draw where a pixel covers p_pixel_size meters.
 	static float decimation_share(float p_pixel_size, float p_full_detail_pixel_size, float p_minimum);
+	// Screen pixels to a hair pixel, along each axis: 2 for the reduced tier, and more while the slice buffer
+	// for a screen of p_size would be over p_max_buffer_bytes (0: no limit).
+	static int pixel_scale(const Size2i &p_size, int p_quality, uint64_t p_max_buffer_bytes);
 	// The size the hair is drawn at.
 	static Size2i hair_size(const Size2i &p_size, int p_pixel_scale) {
 		return Size2i((p_size.x + p_pixel_scale - 1) / p_pixel_scale, (p_size.y + p_pixel_scale - 1) / p_pixel_scale);

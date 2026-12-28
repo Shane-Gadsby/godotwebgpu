@@ -169,6 +169,21 @@ TEST_CASE("[MetaHuman] Decimation draws a prefix of the strands, spread over the
 	CHECK(MetaHumanStrandEffect::decimation_share(1.0f, 0.0006f, 0.04f) == doctest::Approx(0.04f));
 }
 
+TEST_CASE("[MetaHuman] The hair's resolution by tier and by the largest buffer") {
+	const Size2i hd(1920, 1080);
+	const Size2i uhd(3840, 2160);
+	const uint64_t web = 128 * 1024 * 1024;
+	CHECK(MetaHumanStrandEffect::pixel_scale(hd, MetaHumanStrandEffect::QUALITY_FULL, 0) == 1);
+	CHECK(MetaHumanStrandEffect::pixel_scale(uhd, MetaHumanStrandEffect::QUALITY_FULL, 0) == 1);
+	CHECK(MetaHumanStrandEffect::pixel_scale(hd, MetaHumanStrandEffect::QUALITY_REDUCED, 0) == 2);
+	// 32 bytes a pixel: 66 MB at 1080p, 118 MB at 1440p, 265 MB at 4K.
+	CHECK(MetaHumanStrandEffect::pixel_scale(hd, MetaHumanStrandEffect::QUALITY_FULL, web) == 1);
+	CHECK(MetaHumanStrandEffect::pixel_scale(Size2i(2560, 1440), MetaHumanStrandEffect::QUALITY_FULL, web) == 1);
+	CHECK(MetaHumanStrandEffect::pixel_scale(uhd, MetaHumanStrandEffect::QUALITY_FULL, web) == 2);
+	CHECK(MetaHumanStrandEffect::pixel_scale(Size2i(7680, 4320), MetaHumanStrandEffect::QUALITY_REDUCED, web) == 3);
+	CHECK(MetaHumanStrandEffect::hair_size(Size2i(1921, 1080), 2) == Size2i(961, 540));
+}
+
 TEST_CASE("[MetaHuman] A strand's guide word") {
 	// Two guides of 12 bits and the first one's share of 8, as metahuman_strand_inc.glsl unpacks it.
 	const uint32_t word = MetaHumanStrandData::pack_guides(3, 4000, 0.2f);

@@ -32,6 +32,7 @@
 
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 #include "core/templates/hash_map.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -49,6 +50,8 @@
 namespace {
 
 constexpr int SLICES = 4;
+// The largest storage buffer binding every WebGPU device has.
+constexpr uint64_t WEB_MAX_BUFFER_BYTES = 128 * 1024 * 1024;
 constexpr uint32_t MAX_SEGMENT_IDS = 1 << 24;
 // Skinned clusters in one row of the guide texture, as metahuman_strand_inc.glsl has it.
 constexpr int SKIN_CLUSTERS_A_ROW = 128;
@@ -587,6 +590,18 @@ float MetaHumanStrandEffect::decimation_share(float p_pixel_size, float p_full_d
 	return CLAMP(p_full_detail_pixel_size / MAX(p_pixel_size, 1e-9f), p_minimum, 1.0f);
 }
 
+int MetaHumanStrandEffect::pixel_scale(const Size2i &p_size, int p_quality, uint64_t p_max_buffer_bytes) {
+	int scale = p_quality == QUALITY_REDUCED ? 2 : 1;
+	while (p_max_buffer_bytes > 0 && scale < 8) {
+		const Size2i size = hair_size(p_size, scale);
+		if (uint64_t(size.x) * size.y * SLICES * 2 * 4 <= p_max_buffer_bytes) {
+			break;
+		}
+		scale++;
+	}
+	return scale;
+}
+
 void MetaHumanStrandEffect::set_frame(const Frame &p_frame) {
 	MutexLock lock(mutex);
 	frame = p_frame;
@@ -631,7 +646,7 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	const Transform3D camera = p_input.camera;
 	const Projection clip_from_world = projection * Projection(camera.affine_inverse());
 	const bool reduced = current.quality == QUALITY_REDUCED;
-	const int scale = reduced ? 2 : 1;
+	const int scale = pixel_scale(screen, current.quality, OS::get_singleton()->has_feature("web") ? WEB_MAX_BUFFER_BYTES : 0);
 	// Everything below up to the upsample is drawn at this size.
 	const Size2i size = hair_size(screen, scale);
 	// Hair pixels: the decimation and the widths see them, so a half resolution tier draws half the strands at
