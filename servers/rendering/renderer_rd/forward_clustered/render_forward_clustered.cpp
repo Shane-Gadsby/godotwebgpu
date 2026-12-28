@@ -2060,6 +2060,19 @@ void RenderForwardClustered::_setup_strand_hair_input(const RenderDataRD *p_rend
 	}
 	r_input.directional_shadow_depth = light_storage->directional_shadow_get_texture();
 
+	r_input.area_lights = light_storage->get_area_light_buffer();
+	if (current_cluster_builder != nullptr) {
+		r_input.area_light_count = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_AREA_LIGHT);
+		r_input.reflection_probe_count = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_REFLECTION_PROBE);
+	}
+	r_input.area_light_atlas = RendererRD::TextureStorage::get_singleton()->area_light_atlas_get_texture();
+	r_input.reflections = light_storage->get_reflection_probe_buffer();
+	if (p_render_data->reflection_atlas.is_valid()) {
+		r_input.reflection_atlas = light_storage->reflection_atlas_get_texture(p_render_data->reflection_atlas);
+	}
+	r_input.reflection_max_lod = get_roughness_layers() - 1;
+	r_input.reflection_atlas_border = p_render_data->scene_data->reflection_atlas_border_size;
+
 	const RID environment = p_render_data->environment;
 	const Color clear_color = RSG::texture_storage->get_default_clear_color();
 	if (environment.is_null()) {

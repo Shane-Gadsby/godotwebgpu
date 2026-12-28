@@ -7,7 +7,9 @@ extends SceneTree
 #   - no trail behind a moving head under TAA;
 #   - strands that sway with MetaHumanHairSimulator's guides, where the groom has them;
 #   - the scene's shadows: a caster in front of a directional or spot light darkens the hair;
-#   - the scene's fog (depth and volumetric) and the sky's ambient light reach the hair.
+#   - the scene's fog (depth and volumetric) and the sky's ambient light reach the hair;
+#   - an area light lights the strands about as brightly as it lights the ribbons;
+#   - inside a reflection probe the ambient light is the probe's, not the sky's.
 # Prints PASS/FAIL lines and DONE. Pictures go to res://strand_shots/.
 
 const SIZE := Vector2i(512, 512)
@@ -199,6 +201,8 @@ func run() -> void:
 	await check_simulation(hair, grey)
 	await check_shadows(center, solid, grey)
 	await check_environment(solid, grey)
+	await check_area_light(hair, center, solid, grey)
+	await check_probes(camera, center, solid, grey)
 	finish()
 
 # The mean of one channel of p_image over p_pixels.
@@ -391,6 +395,139 @@ func check_shadows(center: Vector3, solid: PackedInt32Array, grey: Color) -> voi
 		var before := mean(lit, solid, 1)
 		var after := mean(shaded, solid, 1)
 		check(before > 0.02 and after < before * 0.6, "a caster in front of the %s light darkens the hair (%.3f to %.3f)" % [name, before, after])
+
+func brightness(p_image: Image, p_pixels: PackedInt32Array) -> float:
+	return (mean(p_image, p_pixels, 0) + mean(p_image, p_pixels, 1) + mean(p_image, p_pixels, 2)) / 3.0
+
+# Nothing lights the scene: no lights, fog or ambient light.
+func darkness() -> void:
+	for light in viewport.find_children("*", "Light3D", false, false):
+		light.visible = false
+	environment.fog_enabled = false
+	environment.volumetric_fog_enabled = false
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color.BLACK
+
+func check_area_light(hair: MetaHumanStrandHair, center: Vector3, solid: PackedInt32Array, grey: Color) -> void:
+	darkness()
+	var light := AreaLight3D.new()
+	light.area_size = Vector2(0.6, 0.6)
+	light.area_range = 4.0
+	light.light_energy = 4.0
+	viewport.add_child(light)
+	light.look_at_from_position(center + Vector3(0.4, 0.5, 0.7), center)
+	# For comparison: the same picture lit by a directional light from the same side.
+	var sun: DirectionalLight3D = viewport.find_children("*", "DirectionalLight3D", false, false)[0]
+	sun.look_at_from_position(center + Vector3(0.4, 0.5, 0.7), center)
+	sun.shadow_enabled = false
+	sun.visible = true
+	light.visible = false
+	var sun_strands := await shot(grey)
+	hair.visible = false
+	var sun_ribbons := await shot(grey)
+	hair.visible = true
+	print("strand_check: under a directional light the strands are %.2f times the ribbons" % [brightness(sun_strands, solid) / maxf(brightness(sun_ribbons, solid), 1e-5)])
+	sun.visible = false
+	light.visible = true
+	for shadowed in [false, true]:
+		light.shadow_enabled = shadowed
+		var strand_image := await shot(grey)
+		hair.visible = false
+		var ribbon_image := await shot(grey)
+		hair.visible = true
+		var name := "area_shadowed" if shadowed else "area"
+		strand_image.save_png("res://strand_shots/%s_strands.png" % name)
+		ribbon_image.save_png("res://strand_shots/%s_ribbons.png" % name)
+		var strand_light := brightness(strand_image, solid)
+		var ribbon_light := brightness(ribbon_image, solid)
+		var ratio := strand_light / maxf(ribbon_light, 1e-5)
+		check(ribbon_light > 0.01 and ratio > 0.5 and ratio < 3.0, "an%s area light lights the strands about as it does the ribbons (%.4f against %.4f, %.2f times)" % [" (shadowed)" if shadowed else "", strand_light, ribbon_light, ratio])
+	# A small area light is a point light: an omni light of the same energy in its place lights the same.
+	light.shadow_enabled = false
+	light.area_size = Vector2(0.02, 0.02)
+	var small := brightness(await shot(grey), solid)
+	var omni := OmniLight3D.new()
+	omni.omni_range = light.area_range
+	omni.omni_attenuation = light.area_attenuation
+	omni.light_energy = light.light_energy
+	viewport.add_child(omni)
+	omni.global_position = light.global_position
+	light.visible = false
+	var from_omni := brightness(await shot(grey), solid)
+	omni.queue_free()
+	light.visible = true
+	light.area_size = Vector2(0.6, 0.6)
+	light.shadow_enabled = true
+	var equal := small / maxf(from_omni, 1e-5)
+	check(from_omni > 0.01 and equal > 0.85 and equal < 1.15, "a small area light lights the strands as an omni light does (%.4f against %.4f, %.2f times)" % [small, from_omni, equal])
+	# A caster between it and the head, as for the other lights.
+	var lit := await shot(grey)
+	var caster := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(1.2, 0.02, 1.2)
+	# An area light's shadow map is a paraboloid: large triangles would bend away from their place in it.
+	box.subdivide_width = 32
+	box.subdivide_depth = 32
+	caster.mesh = box
+	caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	viewport.add_child(caster)
+	caster.look_at_from_position(center + Vector3(0.4, 0.5, 0.7).normalized() * 0.4, center)
+	caster.rotate_object_local(Vector3.RIGHT, PI / 2)
+	var shaded := await shot(grey)
+	caster.queue_free()
+	shaded.save_png("res://strand_shots/area_shaded.png")
+	check(brightness(shaded, solid) < brightness(lit, solid) * 0.6, "a caster in front of the area light darkens the hair (%.4f to %.4f)" % [brightness(lit, solid), brightness(shaded, solid)])
+	light.queue_free()
+
+func check_probes(camera: Camera3D, center: Vector3, solid: PackedInt32Array, grey: Color) -> void:
+	darkness()
+	# A green sky outdoors.
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	environment.ambient_light_sky_contribution = 1.0
+	var probe := ReflectionProbe.new()
+	probe.size = Vector3(4, 4, 4)
+	probe.blend_distance = 0.0
+	probe.interior = true
+	probe.ambient_mode = ReflectionProbe.AMBIENT_COLOR
+	probe.ambient_color = Color(1, 0, 0)
+	viewport.add_child(probe)
+	for mode in [ReflectionProbe.AMBIENT_COLOR, ReflectionProbe.AMBIENT_ENVIRONMENT]:
+		var room: MeshInstance3D = null
+		if mode == ReflectionProbe.AMBIENT_ENVIRONMENT:
+			# Red walls that the probe captures and the camera does not see.
+			room = MeshInstance3D.new()
+			var walls := BoxMesh.new()
+			walls.size = Vector3(3, 3, 3)
+			var material := StandardMaterial3D.new()
+			material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			material.cull_mode = BaseMaterial3D.CULL_DISABLED
+			material.albedo_color = Color(1, 0, 0)
+			walls.material = material
+			room.mesh = walls
+			room.layers = 2
+			viewport.add_child(room)
+			room.global_position = center
+			camera.cull_mask = 0xFFFFF & ~2
+		probe.ambient_mode = mode
+		var images: Array[Image] = []
+		for inside in [false, true]:
+			# Outside: the head is beside the probe's box.
+			probe.global_position = center + (Vector3.ZERO if inside else Vector3(10, 0, 0))
+			if room:
+				room.global_position = probe.global_position
+			# Six faces, then the roughness mipmaps.
+			for i in 30:
+				await process_frame
+			images.push_back(await shot(grey))
+		var name := "color" if mode == ReflectionProbe.AMBIENT_COLOR else "captured"
+		images[0].save_png("res://strand_shots/probe_%s_outside.png" % name)
+		images[1].save_png("res://strand_shots/probe_%s_inside.png" % name)
+		var outside := mean(images[0], solid, 0) - mean(images[0], solid, 1)
+		var within := mean(images[1], solid, 0) - mean(images[1], solid, 1)
+		check(outside < -0.005 and within > 0.005, "hair in a probe (%s ambient) takes its red light, outside it the green sky's (red over green %.4f inside, %.4f outside)" % [name, within, outside])
+		if room:
+			room.queue_free()
+	probe.queue_free()
 
 func finish() -> void:
 	print("DONE failures=%d" % failures)

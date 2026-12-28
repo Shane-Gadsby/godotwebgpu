@@ -14,14 +14,14 @@ OUT="$(mktemp -d)"
 trap 'rm -r "$OUT"' EXIT
 
 failures=0
-for variant in raster:MODE_FRONT raster:MODE_NEAR raster:MODE_FAR solid: resolve:; do
+for variant in raster:MODE_FRONT raster:MODE_NEAR raster:MODE_FAR solid: resolve: resolve:MODE_AREA_LIGHTS resolve:MODE_PROBES resolve:MODE_AREA_LIGHTS+MODE_PROBES; do
     name="${variant%:*}"
     define="${variant#*:}"
     source="$SHADERS/metahuman_strand_$name.glsl"
     # What ShaderRD does: drop the stage line, put the variant's define in, inline the include.
     awk -v define="$define" -v dir="$SHADERS/" '
         /^#\[compute\]/ { next }
-        /^#VERSION_DEFINES/ { if (define != "") print "#define " define; next }
+        /^#VERSION_DEFINES/ { n = split(define, defines, "+"); for (i = 1; i <= n; i++) print "#define " defines[i]; next }
         /^#include "/ { split($0, part, "\""); path = dir part[2]; while ((getline line < path) > 0) print line; close(path); next }
         { print }' "$source" | sed '/./,$!d' >"$OUT/shader.comp"
     if glslangValidator -V --target-env vulkan1.1 "$OUT/shader.comp" -o "$OUT/shader.spv" >"$OUT/log" 2>&1 &&

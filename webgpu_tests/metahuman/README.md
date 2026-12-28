@@ -19,6 +19,12 @@ on its groomed shape, moves it on a head turn and brings it to rest.
 with the head turned; a tight shadow bias changes the hair by under 5%; the forehead under the hairline is at least 25%
 darker for the hair above it and a cheek away from hair is unchanged; the scalp mask's dense part is under 40% of bare skin.
 
+`strand_check.gd` (always run, on a copy imported with the strand pass on) compares the strand hair pass with the
+ribbons, and checks its shadows, fog and ambient light, area lights (as bright as an omni light in a small one's place)
+and reflection probes (their ambient light inside, the sky's outside). `strand_web.mjs --project work/strands` (not run by
+`run.sh`: it needs a dlink web template and a real card, under `xvfb-run`) exports that project with the pass on and off,
+and checks that the game compiles no strand shader and that the export without holds none.
+
 `strand_shadow_check.gd` (always run) checks that brows, lashes and fuzz take shadows and that fuzz hardly changes the
 face, and that lit from behind at 0.35 m the fuzz shows past the cheek's outline (task 1120).
 

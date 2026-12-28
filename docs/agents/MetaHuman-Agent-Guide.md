@@ -230,10 +230,14 @@ with the node hidden, the ribbons draw as before. Nothing has to be added to the
 The strands are drawn after the opaque pass and the sky, before anything transparent, with motion vectors and, where they
 cover more than half a pixel, depth: depth of field, TAA, FSR 2, DLSS and materials that read the screen see them.
 
-Lights: the frame's directional, omni and spot lights with the scene's shadows, ambient light from the environment (sky
-included) and depth, height and volumetric fog. Scalp hair with `metahuman/hair/dynamic` sways with its
+Lights: the frame's directional, omni, spot and area lights with the scene's shadows (an area light's texture tints it),
+ambient light from the environment (sky included) or from the reflection probes around the hair, and depth, height and
+volumetric fog. A probe's ambient mode counts, so hair indoors is not lit by the outdoor sky. An area light is taken as
+one direction with a size: its highlight is round whatever the light's shape (a tube does not stretch it), and the
+hair's own shadow is as sharp as a small light's. Scalp hair with `metahuman/hair/dynamic` sways with its
 `MetaHumanHairSimulator` (`MetaHumanStrandHair.simulator_path`, set by the importer; grooms imported before need a
-reimport). Limits: no area lights, no reflection probes, perspective cameras and one view only.
+reimport). Limits: no sharp reflections from probes (their ambient light only), no light cull masks or probe layer
+masks, no SDFGI or VoxelGI, perspective cameras and one view only.
 
 Cost on an RTX 4080 SUPER at 1080p, GPU time of the whole viewport:
 
@@ -246,8 +250,10 @@ Cost on an RTX 4080 SUPER at 1080p, GPU time of the whole viewport:
 | Head filling the screen | 5.0 ms | 3.1 ms | 0.5 ms |
 
 The strand pass is cheaper while hair is small on screen (crowds, mid distance) and dearer than ribbons for a near head,
-where its thin strands and edges are worth the time. Its shaders are not baked into a web export yet, so they compile
-when the first strand character appears.
+where its thin strands and edges are worth the time.
+
+A web export with `rendering/hair/strand_pass` on (and the Forward+ renderer) bakes the pass's shaders with the shader
+baker, so none compiles in the running game. With the setting off the export holds none of them.
 
 ## Costs
 

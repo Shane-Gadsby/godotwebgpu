@@ -101,6 +101,15 @@ bool ShaderBakerExportPlugin::_initialize_cache_directory() {
 	return true;
 }
 
+LocalVector<ShaderBakerExportPlugin::RunTimeShaders> &ShaderBakerExportPlugin::_get_run_time_shaders() {
+	static LocalVector<RunTimeShaders> run_time_shaders;
+	return run_time_shaders;
+}
+
+void ShaderBakerExportPlugin::add_run_time_shaders(const RunTimeShaders &p_shaders) {
+	_get_run_time_shaders().push_back(p_shaders);
+}
+
 bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportPlatform> &p_platform, const Vector<String> &p_features) {
 	if (!_is_active(p_features)) {
 		return false;
@@ -159,6 +168,20 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
 	renderer_features.set_flag(RenderingShaderLibrary::FEATURE_FP32_BIT);
 
 	RendererSceneRenderRD::get_singleton()->enable_features(renderer_features);
+
+	// Before the target's capability answers go in: creating a shader may compile it for the editor's device.
+	unwanted_shader_names.clear();
+	LocalVector<void (*)(bool)> created_shaders;
+	for (const RunTimeShaders &shaders : _get_run_time_shaders()) {
+		if (shaders.is_wanted(get_export_preset())) {
+			shaders.set_created(true);
+			created_shaders.push_back(shaders.set_created);
+		} else {
+			for (const String &name : shaders.names) {
+				unwanted_shader_names.insert(name);
+			}
+		}
+	}
 
 	// Answer capability queries as the export target's device would, for the rest
 	// of the bake. Engine code builds its GLSL defines and picks its shader groups
@@ -273,6 +296,11 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
 			}
 		}
 		sweeping_versions = false;
+	}
+
+	// The bake's tasks have the sources they need.
+	for (void (*set_created)(bool) : created_shaders) {
+		set_created(false);
 	}
 
 	return true;
@@ -400,7 +428,7 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
 				// Only add if it wasn't already added, and not if this export pruned
 				// its group: a previous export may have baked it.
 				const String cache_group_dir = cache_list_line.get_slice("/", 1);
-				if (!shader_paths_processed.has(cache_list_line) && !pruned_group_dirs.has(cache_group_dir)) {
+				if (!shader_paths_processed.has(cache_list_line) && !pruned_group_dirs.has(cache_group_dir) && !unwanted_shader_names.has(cache_list_line.get_slice("/", 0))) {
 					PackedByteArray cache_file_bytes = FileAccess::get_file_as_bytes(shader_cache_export_path.path_join(cache_list_line));
 					if (!cache_file_bytes.is_empty()) {
 						ship_file(shader_cache_user_dir.path_join(cache_list_line), cache_file_bytes, deferred_group_dirs.has(cache_group_dir));

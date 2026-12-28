@@ -86,6 +86,10 @@ public:
 	// Draws the frame's hair into p_output's textures; on the render thread.
 	bool draw(const RendererRD::StrandHairSource::Input &p_input, RendererRD::StrandHairSource::Output &r_output);
 #endif
+#ifdef TOOLS_ENABLED
+	// Creates, or frees, the pass's shaders, so that an export's shader bake finds them.
+	static void set_shaders_for_bake(bool p_create);
+#endif
 	// Makes p_effect what the renderer draws for the render target, or, when null, stops drawing there.
 	static void attach(RID p_render_target, const Ref<MetaHumanStrandEffect> &p_effect);
 

@@ -45,6 +45,14 @@
 #include "editor/editor_node.h"
 #include "editor/editor_scene_importer_metahuman.h"
 #include "editor/metahuman_clothing_binds.h"
+#ifdef RD_ENABLED
+#include "editor/export/shader_baker/shader_baker_export_plugin.h"
+
+// Whether a game exported with p_preset draws strand hair, so its shaders have to be in the bake.
+static bool _bake_strand_shaders(const Ref<EditorExportPreset> &p_preset) {
+	return bool(p_preset->get_project_setting("rendering/hair/strand_pass")) && String(p_preset->get_project_setting("rendering/renderer/rendering_method")) == "forward_plus";
+}
+#endif
 
 static void _editor_init() {
 	Ref<EditorSceneFormatImporterMetaHuman> importer;
@@ -76,6 +84,13 @@ void initialize_metahuman_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
 		GDREGISTER_CLASS(EditorSceneFormatImporterMetaHuman);
 		EditorNode::add_init_callback(_editor_init);
+#ifdef RD_ENABLED
+		ShaderBakerExportPlugin::RunTimeShaders strands;
+		strands.is_wanted = _bake_strand_shaders;
+		strands.set_created = MetaHumanStrandEffect::set_shaders_for_bake;
+		strands.names = { "MetahumanStrandRasterShaderRD", "MetahumanStrandResolveShaderRD", "MetahumanStrandSolidShaderRD", "StrandHairCompositeShaderRD" };
+		ShaderBakerExportPlugin::add_run_time_shaders(strands);
+#endif
 	}
 #endif // TOOLS_ENABLED
 }

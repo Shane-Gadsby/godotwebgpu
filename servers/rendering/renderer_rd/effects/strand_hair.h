@@ -69,6 +69,16 @@ public:
 		uint32_t directional_light_count = 0;
 		RID shadow_atlas_depth; // Invalid without one.
 		RID directional_shadow_depth;
+		// The frame's area lights and reflection probes, clustered like the lights above; the counts are those in
+		// view. A light's texture is in the area light atlas.
+		RID area_lights;
+		uint32_t area_light_count = 0;
+		RID area_light_atlas;
+		RID reflections;
+		uint32_t reflection_probe_count = 0;
+		RID reflection_atlas; // Invalid without one. It grows: never kept between frames.
+		float reflection_max_lod = 0.0;
+		Vector2 reflection_atlas_border; // Octahedral border: offset and scale.
 
 		// Fog, as the scene shaders apply it.
 		bool fog_enabled = false;
