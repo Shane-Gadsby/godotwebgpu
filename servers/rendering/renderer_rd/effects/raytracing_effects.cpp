@@ -174,6 +174,22 @@ RaytracingEffects::RaytracingEffects() {
 		guides_pipeline = rd->compute_pipeline_create(guides_shader.version_get_shader(guides_shader_version, 0));
 	}
 
+	{
+		Vector<ShaderRD::VariantDefine> modes;
+		modes.push_back(ShaderRD::VariantDefine(0, "\n", false));
+		modes.push_back(ShaderRD::VariantDefine(0, "\n#define USE_RADIANCE_OCTMAP_ARRAY\n", false));
+		PipelineCompileLog::Scope log_scope("rt_world_cache_shader");
+		world_cache_shader.initialize(modes);
+		world_cache_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
+		world_cache_shader.enable_group(0);
+		world_cache_shader_version = world_cache_shader.version_create();
+		for (int i = 0; i < 2; i++) {
+			world_cache_pipelines[i] = rd->compute_pipeline_create(world_cache_shader.version_get_shader(world_cache_shader_version, i));
+		}
+	}
+	no_cache_cells = rd->storage_buffer_create(RaytracingWorldCache::CELL_SIZE);
+	no_cache_list = rd->storage_buffer_create(RaytracingWorldCache::HEADER_SIZE + 16);
+
 	scene_ubo = rd->uniform_buffer_create(sizeof(SceneDataUBO));
 	hit_lighting_ubo = rd->uniform_buffer_create(sizeof(HitLightingUBO));
 	nearest_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -187,6 +203,9 @@ RaytracingEffects::~RaytracingEffects() {
 	ao_shader.version_free(ao_shader_version);
 	reflections_shader.version_free(reflections_shader_version);
 	gi_shader.version_free(gi_shader_version);
+	world_cache_shader.version_free(world_cache_shader_version);
+	rd->free_rid(no_cache_cells);
+	rd->free_rid(no_cache_list);
 	if (scene_ubo.is_valid()) {
 		rd->free_rid(scene_ubo);
 	}
@@ -269,7 +288,9 @@ void RaytracingEffects::set_hit_shading(const HitShading &p_hit_shading) {
 	}
 	ubo.misc[0] = hit_shading.emission_scale;
 	// GODOT_RT_SKIP=specular and hitdetail leave off screen hits without highlights and reflections, or with their
-	// textures' average colour, as before: the controls for the tests, read every frame like offscreen.
+	// textures' average colour, skyocclusion with the environment's light as if nothing stood over them, and secondhit
+	// without the light bounced onto them by what does, as before: the controls for the tests, read every frame like
+	// offscreen.
 	const Vector<String> skips = OS::get_singleton()->get_environment("GODOT_RT_SKIP").split(",");
 	if (skips.has("specular")) {
 		hit_shading.specular = false;
@@ -282,10 +303,18 @@ void RaytracingEffects::set_hit_shading(const HitShading &p_hit_shading) {
 	ubo.reflection[2] = hit_shading.reflection_color.b;
 	ubo.reflection[3] = float(hit_shading.reflection == HitShading::REFLECTION_SKY && hit_shading.sky.is_null() ? HitShading::REFLECTION_NONE : hit_shading.reflection);
 	ubo.counts[0] = MIN(hit_shading.light_count, HitShading::MAX_LIGHTS);
-	// RT_HIT_ENABLED, RT_HIT_SPECULAR and RT_HIT_DETAIL in rt_hit_inc.glsl.
-	ubo.counts[1] = hit_shading.enabled ? (1u | (hit_shading.specular ? 2u : 0u) | (hit_shading.detail ? 4u : 0u)) : 0u;
+	// RT_HIT_ENABLED, RT_HIT_SPECULAR, RT_HIT_DETAIL, RT_HIT_SKY_OCCLUSION and RT_HIT_SECOND in rt_hit_inc.glsl.
+	ubo.counts[1] = hit_shading.enabled ? (1u | (hit_shading.specular ? 2u : 0u) | (hit_shading.detail ? 4u : 0u) | (skips.has("skyocclusion") ? 0u : 8u) | (skips.has("secondhit") ? 0u : 16u)) : 0u;
 	ubo.counts[2] = MIN(hit_shading.positional_count, HitShading::MAX_POSITIONAL);
 	ubo.counts[3] = hit_shading.shadows;
+	// RT_HIT_CACHE, RT_HIT_CACHE_SHARP and RT_HIT_CACHE_DEBUG. GODOT_RT_SKIP=worldcache reads nothing from the cache, as
+	// without the setting: the control for the tests.
+	if (hit_shading.enabled && hit_shading.cache != nullptr && !skips.has("worldcache")) {
+		ubo.counts[1] |= 32u | (hit_shading.cache_sharp ? 64u : 0u) | (hit_shading.cache_debug ? 128u : 0u);
+	}
+	ubo.cache[0] = frame_params.frame;
+	ubo.cache[1] = hit_shading.cache != nullptr ? RaytracingWorldCache::CELLS - 1 : 0;
+	ubo.cache[2] = hit_shading.cache != nullptr ? RaytracingWorldCache::UPDATES : 0;
 	for (uint32_t i = 0; i < ubo.counts[0]; i++) {
 		const HitShading::Light &light = hit_shading.lights[i];
 		ubo.lights[i][0] = light.direction.x;
@@ -344,7 +373,10 @@ RID RaytracingEffects::_hit_set(RID p_shader) {
 		detail_sampler = sampler;
 	}
 	RD::Uniform u_detail(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, Vector<RID>({ detail_sampler, detail }));
-	return uniform_set_cache->get_cache(p_shader, 1, u_table, u_textures, u_lighting, u_sky, u_detail);
+	const RaytracingWorldCache *cache = hit_shading.cache;
+	RD::Uniform u_cells(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, cache != nullptr ? cache->cells : no_cache_cells);
+	RD::Uniform u_list(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, cache != nullptr ? cache->list : no_cache_list);
+	return uniform_set_cache->get_cache(p_shader, 1, u_table, u_textures, u_lighting, u_sky, u_detail, u_cells, u_list);
 }
 
 bool RaytracingEffects::has_denoiser_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context) const {
@@ -555,6 +587,77 @@ void RaytracingEffects::trace_reflections(Ref<RenderSceneBuffersRD> p_render_buf
 	RD::get_singleton()->compute_list_end();
 }
 
+bool RaytracingWorldCache::allocate() {
+	if (cells.is_valid()) {
+		return true;
+	}
+	RD *rd = RD::get_singleton();
+	const uint32_t list_size = HEADER_SIZE + UPDATES * sizeof(uint32_t);
+	cells = rd->storage_buffer_create(CELLS * CELL_SIZE);
+	list = rd->storage_buffer_create(list_size);
+	work = rd->storage_buffer_create(list_size);
+	args = rd->storage_buffer_create(HEADER_SIZE, Vector<uint8_t>(), RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	if (cells.is_null() || list.is_null() || work.is_null() || args.is_null()) {
+		free_data();
+		return false;
+	}
+	rd->set_resource_name(cells, "RT world radiance cache");
+	rd->buffer_clear(cells, 0, CELLS * CELL_SIZE);
+	const uint32_t header[4] = { 0, 1, 1, 0 };
+	rd->buffer_update(list, 0, sizeof(header), header);
+	return true;
+}
+
+void RaytracingWorldCache::free_data() {
+	for (RID *buffer : { &cells, &list, &work, &args }) {
+		if (buffer->is_valid()) {
+			RD::get_singleton()->free_rid(*buffer);
+			*buffer = RID();
+		}
+	}
+}
+
+void RaytracingEffects::update_world_cache(float p_max_distance, uint32_t p_max_count) {
+	if (_skip_stage("trace") || hit_shading.cache == nullptr || !hit_shading.enabled) {
+		return;
+	}
+	ERR_FAIL_COND(frame_params.tlas.is_null());
+	RD *rd = RD::get_singleton();
+	const RaytracingWorldCache &cache = *hit_shading.cache;
+
+	// The list is taken aside and started again, since this update's own rays ask for cells too.
+	rd->buffer_copy(cache.list, cache.work, 0, 0, RaytracingWorldCache::HEADER_SIZE + RaytracingWorldCache::UPDATES * sizeof(uint32_t));
+	rd->buffer_copy(cache.list, cache.args, 0, 0, RaytracingWorldCache::HEADER_SIZE);
+	const uint32_t header[4] = { 0, 1, 1, 0 };
+	rd->buffer_update(cache.list, 0, sizeof(header), header);
+
+	const int variant = hit_shading.sky_array ? 1 : 0;
+	RID shader = world_cache_shader.version_get_shader(world_cache_shader_version, variant);
+
+	WorldCachePushConstant push_constant = {};
+	push_constant.max_distance = p_max_distance;
+	push_constant.bias = 0.02f;
+	push_constant.rays = 4;
+	push_constant.max_count = MAX(p_max_count, 1u);
+	push_constant.alpha_test = (frame_params.alpha != nullptr && frame_params.visible_alpha && !_alpha_rays_skipped()) ? 1 : 0;
+
+	RD::Uniform u_scene(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, scene_ubo);
+	RD::Uniform u_tlas(RD::UNIFORM_TYPE_ACCELERATION_STRUCTURE, 1, frame_params.tlas);
+	RD::Uniform u_work(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, cache.work);
+
+	// The list binds the acceleration structure, so the frame graph puts its barriers around tracing work round it.
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, world_cache_pipelines[variant]);
+	rd->compute_list_bind_uniform_set(compute_list, _hit_set(shader), 1);
+	if (frame_params.alpha != nullptr) {
+		rd->compute_list_bind_uniform_set(compute_list, frame_params.alpha->get_uniform_set(shader, 2), 2);
+	}
+	rd->compute_list_bind_uniform_set(compute_list, UniformSetCacheRD::get_singleton()->get_cache(shader, 0, u_scene, u_tlas, u_work), 0);
+	rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
+	rd->compute_list_dispatch_indirect(compute_list, cache.args, 0);
+	rd->compute_list_end();
+}
+
 void RaytracingEffects::trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, RID p_last_frame, const GISettings &p_settings) {
 	if (_skip_stage("trace")) {
 		return;
@@ -578,6 +681,7 @@ void RaytracingEffects::trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID
 	push_constant.interleave = trace_interleave(p_settings.interleave);
 	push_constant.closest_hit = p_settings.closest_hit ? 1 : 0;
 	push_constant.alpha_test = (frame_params.alpha != nullptr && frame_params.visible_alpha && !_alpha_rays_skipped()) ? 1 : 0;
+	push_constant.environment_rays = p_settings.environment_rays == 0 ? push_constant.samples : p_settings.environment_rays;
 
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	RID linear_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);

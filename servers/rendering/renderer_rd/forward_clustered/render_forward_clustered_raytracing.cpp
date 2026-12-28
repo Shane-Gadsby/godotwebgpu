@@ -524,6 +524,7 @@ static bool _raytracing_hit_detail(RSE::ViewportRaytracingQuality p_quality);
 void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool p_is_reflection_probe) {
 	rt.active = false;
 	rt.tlas = RID();
+	rt.world_cache.unref();
 	if (!rt.pending) {
 		return;
 	}
@@ -645,6 +646,24 @@ void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool
 	params.size = rb->get_internal_size();
 	params.frame = uint32_t(frame);
 	rt.effects->begin_frame(params);
+
+	// The world space radiance cache. Off by default; GODOT_RT_WORLD_CACHE=1, 0 or debug overrides the setting (read every
+	// frame, so a test can switch it).
+	const String cache_debug = OS::get_singleton()->get_environment("GODOT_RT_WORLD_CACHE");
+	const bool wants_cache = cache_debug.is_empty() ? bool(GLOBAL_GET_CACHED(bool, "rendering/raytracing/world_radiance_cache")) : cache_debug != "0";
+	const bool has_reader = rt.quality[RSE::VIEWPORT_RAYTRACING_REFLECTIONS] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF || rt.quality[RSE::VIEWPORT_RAYTRACING_GLOBAL_ILLUMINATION] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF;
+	const StringName cache_name = SNAME("rt_world_cache");
+	if (wants_cache && has_reader) {
+		if (!rb->has_custom_data(cache_name)) {
+			Ref<RendererRD::RaytracingWorldCache> cache;
+			cache.instantiate();
+			rb->set_custom_data(cache_name, cache);
+		}
+		rt.world_cache = rb->get_custom_data(cache_name);
+		if (rt.world_cache.is_valid() && !rt.world_cache->allocate()) {
+			rt.world_cache.unref();
+		}
+	}
 
 	rt.active = true;
 }
@@ -877,6 +896,8 @@ static void _raytracing_tune(const char *p_env, uint32_t &r_samples, uint32_t &r
 			r_denoise.skip_rough_above = MAX(value.to_float(), 0.0f);
 		} else if (key == "clamp") {
 			r_denoise.clamp_history = value.to_int() != 0;
+		} else if (key == "firefly") {
+			r_denoise.firefly = MAX(value.to_float(), 0.0f);
 		}
 	}
 }
@@ -986,9 +1007,12 @@ void RenderForwardClustered::_raytracing_process_ao(RenderDataRD *p_render_data,
 // nearest and brightest HitShading::MAX_POSITIONAL of them. p_shadows: which shadow rays a hit casts (HitShading::SHADOWS_*);
 // p_detail: whether hits read their albedo texture at their UV rather than its average. The environment's reflection (sky
 // or colour) is worked out as the scene shader's indirect specular light, for the hits' highlights.
-void RenderForwardClustered::_raytracing_hit_shading(RenderDataRD *p_render_data, uint32_t p_shadows, bool p_detail) {
+void RenderForwardClustered::_raytracing_hit_shading(RenderDataRD *p_render_data, uint32_t p_shadows, bool p_detail, bool p_cache_sharp) {
 	RendererRD::RaytracingEffects::HitShading hit;
 	hit.enabled = true;
+	hit.cache = rt.world_cache.ptr();
+	hit.cache_sharp = p_cache_sharp;
+	hit.cache_debug = OS::get_singleton()->get_environment("GODOT_RT_WORLD_CACHE") == "debug";
 	hit.shadows = p_shadows;
 	hit.table = rt.scene->get_hit_table(rt.pending_scenario);
 	hit.textures = rt.scene->get_texture_averages();
@@ -1143,7 +1167,50 @@ void RenderForwardClustered::_raytracing_hit_shading(RenderDataRD *p_render_data
 			light.shadow_mask = RendererRD::RaytracingScene::fold_layer_mask(light_storage->light_get_shadow_caster_mask(base)) & RendererRD::RaytracingScene::MASK_LAYER_BITS;
 		}
 	}
+	if (hit.cache != nullptr) {
+		// The lighting, coarsely (a light that only moves a little does not restart the cache's averages): positions to
+		// 10 cm, colours to 1/32. Positional lights are summed, so their order, which follows the camera, does not count.
+		const auto mix = [](uint32_t p_hash, float p_value, float p_scale) {
+			return hash_murmur3_one_32(uint32_t(int32_t(Math::round(p_value * p_scale))), p_hash);
+		};
+		uint32_t hash = mix(mix(mix(HASH_MURMUR3_SEED, hit.sky_energy, 32.0f), hit.ambient.r + hit.ambient.g + hit.ambient.b, 32.0f), float(hit.light_count), 1.0f);
+		for (uint32_t i = 0; i < hit.light_count; i++) {
+			const RendererRD::RaytracingEffects::HitShading::Light &light = hit.lights[i];
+			hash = mix(mix(mix(hash, light.direction.x, 32.0f), light.direction.y, 32.0f), light.direction.z, 32.0f);
+			hash = mix(mix(mix(hash, light.color.r, 32.0f), light.color.g, 32.0f), light.color.b, 32.0f);
+		}
+		uint32_t positional = 0;
+		for (uint32_t i = 0; i < hit.positional_count; i++) {
+			const RendererRD::RaytracingEffects::HitShading::Positional &light = hit.positional[i];
+			uint32_t one = mix(mix(mix(HASH_MURMUR3_SEED, light.position.x, 10.0f), light.position.y, 10.0f), light.position.z, 10.0f);
+			one = mix(mix(mix(one, light.color.r, 32.0f), light.color.g, 32.0f), light.color.b, 32.0f);
+			positional += hash_fmix32(one);
+		}
+		rt.hit_light_hash = hash_murmur3_one_32(positional, hash);
+	}
 	rt.effects->set_hit_shading(hit);
+}
+
+void RenderForwardClustered::_raytracing_update_world_cache(RenderDataRD *p_render_data) {
+	RENDER_TIMESTAMP("Ray Traced Radiance Cache");
+	RD::get_singleton()->draw_command_begin_label("Ray Traced Radiance Cache");
+
+	RendererRD::RaytracingWorldCache &cache = **rt.world_cache;
+	// Every light casts its shadow ray here, and nothing reads a highlight or a texture.
+	_raytracing_hit_shading(p_render_data, RendererRD::RaytracingEffects::HitShading::SHADOWS_DIRECTIONAL | RendererRD::RaytracingEffects::HitShading::SHADOWS_POSITIONAL, false);
+	if (cache.light_hash != rt.hit_light_hash) {
+		cache.light_hash = rt.hit_light_hash;
+		cache.fast_frames = 30;
+	}
+	// As far as the longer of the two passes' rays, and at least a large room: a ray that stops short counts as sky.
+	float max_distance = 100.0f;
+	if (p_render_data->environment.is_valid()) {
+		max_distance = MAX(max_distance, environment_get_ssil_radius(p_render_data->environment) * 4.0f);
+	}
+	rt.effects->update_world_cache(max_distance, cache.fast_frames > 0 ? 4 : 128);
+	cache.fast_frames = cache.fast_frames > 0 ? cache.fast_frames - 1 : 0;
+
+	RD::get_singleton()->draw_command_end_label();
 }
 
 // Which shadow rays an off screen hit casts (HitShading::SHADOWS_*) at p_quality. The directional lights' rays stay at every
@@ -1252,7 +1319,7 @@ void RenderForwardClustered::_raytracing_process_reflections(RenderDataRD *p_ren
 	}
 
 	RID depth = rb->get_depth_texture(0);
-	_raytracing_hit_shading(p_render_data, _raytracing_hit_shadows(quality), _raytracing_hit_detail(quality));
+	_raytracing_hit_shading(p_render_data, _raytracing_hit_shadows(quality), _raytracing_hit_detail(quality), true);
 	rt.effects->trace_reflections(rb, depth, p_normal_roughness, last_frame, settings);
 	RENDER_TIMESTAMP("Ray Traced Reflections Denoise");
 	const RID final_texture = RendererRD::RaytracingEffects::get_final_texture(rb, RendererRD::RaytracingEffects::context_reflections());
@@ -1298,6 +1365,10 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 		} break;
 		case RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH: {
 			settings.samples = 4;
+			// Two of a pixel's off screen hits fetch the environment's light, one for each pair of samples (rt_gi.glsl): a
+			// ray from all four made the pass dearer, and one for all four lets the denoiser lose some of that light. The
+			// project setting asks for every hit (0) instead.
+			settings.environment_rays = int(GLOBAL_GET_CACHED(int, "rendering/raytracing/global_illumination/environment_rays")) == 1 ? 0 : 2;
 			denoise_settings.atrous_iterations = 4;
 			denoise_settings.max_history = 32.0;
 		} break;
@@ -1319,6 +1390,12 @@ void RenderForwardClustered::_raytracing_process_gi(RenderDataRD *p_render_data,
 	denoise_settings.normal_power = 16.0;
 	denoise_settings.firefly = 2.0;
 	_raytracing_tune("GODOT_RT_TUNE_GI", settings.samples, settings.interleave, denoise_settings);
+	// GODOT_RT_TUNE_GI's envrays=N: how many of a pixel's off screen hits fetch the environment's light (0: all).
+	for (const String &pair : OS::get_singleton()->get_environment("GODOT_RT_TUNE_GI").split(",", false)) {
+		if (pair.get_slicec('=', 0) == "envrays") {
+			settings.environment_rays = MAX(pair.get_slicec('=', 1).to_int(), 0);
+		}
+	}
 
 	rt.effects->allocate_denoiser_buffers(rb, RendererRD::RaytracingEffects::context_gi(), 1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
 	const bool rr_passthrough = rt.ray_reconstruction && !_raytracing_tune_flag("GODOT_RT_TUNE_GI", "rrfilter");

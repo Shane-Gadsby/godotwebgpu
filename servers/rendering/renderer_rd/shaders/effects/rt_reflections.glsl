@@ -135,7 +135,7 @@ void main() {
 		float weight;
 		if (edge_fade < 1.0 && rt_hit_shading_enabled()) {
 			// Off screen, behind something nearer, or no last frame yet: the surface's own colour, lit as rt_hit_inc.glsl does.
-			vec3 shaded = rt_hit_shade(rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(ray_query, true), rayQueryGetIntersectionPrimitiveIndexEXT(ray_query, true), rayQueryGetIntersectionBarycentricsEXT(ray_query, true), rayQueryGetIntersectionObjectToWorldEXT(ray_query, true), hit_world, reflected, scaled_bias + t * 0.001, cone_start + t * cone_spread, shared_visibility);
+			vec3 shaded = rt_hit_shade(rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(ray_query, true), rayQueryGetIntersectionPrimitiveIndexEXT(ray_query, true), rayQueryGetIntersectionBarycentricsEXT(ray_query, true), rayQueryGetIntersectionObjectToWorldEXT(ray_query, true), hit_world, reflected, scaled_bias + t * 0.001, cone_start + t * cone_spread, rt_random2(pixel, params.frame, s + 8u), params.max_distance, params.alpha_test != 0u ? 0xC0u : 0x80u, shared_visibility);
 			hit_color = mix(shaded, screen_color, edge_fade);
 			weight = 1.0;
 		} else {
