@@ -125,7 +125,6 @@ class AudioReverbTracer : public Object {
 	static AudioReverbTracer *singleton;
 
 	LocalVector<AudioStreamPlayer3D *> players;
-	bool connected = false;
 	double time = 0.0;
 	double next_update_time = 0.0;
 	Phase phase = PHASE_IDLE;

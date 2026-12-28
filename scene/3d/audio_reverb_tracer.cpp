@@ -75,7 +75,7 @@ AudioReverbTracer::AudioReverbTracer() {
 }
 
 AudioReverbTracer::~AudioReverbTracer() {
-	if (connected && SceneTree::get_singleton()) {
+	if (SceneTree::get_singleton() && SceneTree::get_singleton()->is_connected(SNAME("physics_frame"), callable_mp(this, &AudioReverbTracer::_update))) {
 		SceneTree::get_singleton()->disconnect(SNAME("physics_frame"), callable_mp(this, &AudioReverbTracer::_update));
 	}
 	singleton = nullptr;
@@ -87,9 +87,9 @@ void AudioReverbTracer::register_player(AudioStreamPlayer3D *p_player) {
 	}
 	players.push_back(p_player);
 	SceneTree *tree = SceneTree::get_singleton();
-	if (!connected && tree) {
+	// Asked of the tree, not remembered: the unit tests make a new SceneTree for every case.
+	if (tree && !tree->is_connected(SNAME("physics_frame"), callable_mp(this, &AudioReverbTracer::_update))) {
 		tree->connect(SNAME("physics_frame"), callable_mp(this, &AudioReverbTracer::_update));
-		connected = true;
 	}
 }
 

@@ -131,7 +131,6 @@ private:
 	uint32_t table_version = 0;
 	double time = 0.0;
 	uint32_t next_phase = 0;
-	bool connected = false;
 
 	void _update_material_table();
 	void _trace_job(uint32_t p_index);
