@@ -24,10 +24,13 @@ mkdir -p "$OUT/webgpu" "$OUT/webgl" "$OUT/xdg"
 cp -r "$HERE/project" "$P"
 printf '\n[rendering]\n\nshading/diffuse_energy_preservation=true\n' >> "$P/project.godot"
 preset() { # <index> <name> <variant/renderer> <template>
-    printf '[preset.%s]\nname="%s"\nplatform="Web"\nrunnable=true\nexport_filter="all_resources"\nexport_path=""\n\n' "$1" "$2"
+    printf '[preset.%s]\nname="%s"\nplatform="Web"\nrunnable=true\nexport_filter="all_resources"\nexport_path=""\ninclude_filter=""\nexclude_filter=""\n\n' "$1" "$2"
     printf '[preset.%s.options]\n' "$1"
     printf 'custom_template/release="%s"\ncustom_template/webgl_release="%s"\n' "$4" "$WEBGL_ZIP"
-    printf 'variant/renderer=%s\nvariant/thread_support=false\nshader_baker/enabled=true\n\n' "$3"
+    printf 'variant/renderer=%s\nvariant/thread_support=false\nshader_baker/enabled=true\n' "$3"
+    # A dlink template is exported with extension support.
+    [[ "$4" == *.dlink.* ]] && printf 'variant/extensions_support=true\n'
+    printf '\n'
 }
 {
     preset 0 webgpu 0 "$WEBGPU_ZIP"

@@ -182,10 +182,14 @@ func _limb() -> void:
 		sphere.scale = Vector3.ONE * 2.0
 		add_child(sphere)
 	camera.size = 4.0
-	for i in 10:
-		await RenderingServer.frame_post_draw
-	var image := await _grab()
-	image.convert(Image.FORMAT_RGBAF)
+	# On the web a readback may still hold the frame before: wait for one with the black background and the spheres.
+	var image: Image
+	for i in 600:
+		image = await _grab()
+		image.convert(Image.FORMAT_RGBAF)
+		var u := image.get_height() / camera.size
+		if image.get_pixel(2, 2).r < 0.01 and image.get_pixel(int(image.get_width() * 0.5 - u), image.get_height() >> 1).r > 0.01:
+			break
 	for i in 2:
 		var per_unit := image.get_height() / camera.size
 		var cx := image.get_width() * 0.5 + (-1.0 + i * 2.0) * per_unit
@@ -206,6 +210,8 @@ func _run() -> void:
 		return
 	image.convert(Image.FORMAT_RGBAF)
 	print("ADAPTER %s, %s, preservation %s, format %d" % [RenderingServer.get_video_adapter_name(), RenderingServer.get_current_rendering_method(), preserving, get_viewport().get_texture().get_image().get_format()])
+	# WebGL 2 reads the picture back in 8 bits, too coarse for a grey row to 1%.
+	var grey_tolerance := 0.04 if OS.has_feature("web") and RenderingServer.get_current_rendering_method() == "gl_compatibility" else TOLERANCE
 	var values := {}
 	for r in rows.size():
 		var name: String = rows[r][0]
@@ -249,7 +255,8 @@ func _run() -> void:
 		if not preserving and row[1] == 0.0 and not row[3]:
 			_check(high > 1.02, span + ", above 1.02 with the setting off")
 		elif preserving or row[1] == 1.0:
-			_check(absf(low - 1.0) <= TOLERANCE and absf(high - 1.0) <= TOLERANCE, span)
+			var tolerance: float = TOLERANCE if kind == "white" else grey_tolerance
+			_check(absf(low - 1.0) <= tolerance and absf(high - 1.0) <= tolerance, span)
 
 	var args := OS.get_cmdline_user_args()
 	if args.size() > 0:
