@@ -213,6 +213,12 @@ What it is: a wall between a 3D sound and the listener makes the sound quieter a
   whatever it is made of, so thick and thin walls differ only through their materials); an `Area3D` reverb send is
   occluded with the dry sound, though it carries the room more than the line to the source.
 
+**Three bands (task 1169).** A material's \`low_frequency_transmission\` adds a band below 500 Hz: a low shelf (RBJ, slope 1,
+the same filter as Web Audio's \`lowshelf\`) at its ratio to \`transmission\`, ahead of the low-pass, held within a factor of
+16. So the bands are: below 500 Hz, from there to the cut-off, and above it. It is -1 (the same as \`transmission\`) unless
+set, and then no shelf runs and no node is made. Diffraction's fit (§3.10) chooses the shelf along with the cut-off, since
+a way round bends the bass more than the treble.
+
 ### 3.8 Path-traced reverb (built)
 
 What it is: a 3D sound gets the reverb of the room the listener is in, found by tracing the colliders, so a tiled bathroom,
@@ -315,6 +321,12 @@ a hall and open ground sound different without anyone setting reverb zones. Swit
   after every change to the buses (an index moves when a bus is added, removed or moved, a name can start or stop matching
   one), and the convolvers' output follows it. Bus effects do not reach a Sample playback's reverb in a web export, as they
   do not reach anything else a Sample playback plays.
+
+**Three bands (task 1169).** The estimate keeps energy below 500 Hz, from 500 Hz to 2 kHz, and above, with a
+\`mid_frequency_absorption\` of its own (-1: the same as \`absorption\`, which is what an older resource gives). The impulse
+response cuts one noise with fourth-order Linkwitz-Riley crossovers (24 dB an octave, level across the join): the second-order
+subtraction used for two bands let a slow high band fill a quickly dying middle one. Synthesis costs about twice as much
+(2 s stereo: 2.0 ms to 4.1 ms, native -O2), spread over frames as before.
 
 ### 3.9 Per-room reverb (built)
 
@@ -440,7 +452,7 @@ listener (bq jobs 4282 and 4283, GTX 1080 machine).
   the listener moves, twice a second while both stand still, and four sounds a physics frame, the longest waiting first.
   A search casts 100 to 250 rays.
 - **Not covered.** Three or more bends (the library game's radio behind a glass counter and its head rail, heard from the
-  porch); reflections (§3.8 has the reverb, early reflections are task 1169); a way whose face points stick out further than
+  porch); reflections (§3.8 has the reverb, §3.11 the early reflections); a way whose face points stick out further than
   the straight line's two faces; a doorway narrower than the step between offsets (0.75 m at most).
 
 ## 4. The two halves of each feature

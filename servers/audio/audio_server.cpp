@@ -251,7 +251,7 @@ void AudioServer::_mix_step() {
 		{
 			const float occlusion_cutoff = playback->occlusion_cutoff_hz.get();
 			if (occlusion_cutoff > 0.0f || playback->occlusion_filter.is_active()) {
-				playback->occlusion_filter.process(buf, buffer_size, playback->occlusion_gain.get(), occlusion_cutoff, get_mix_rate());
+				playback->occlusion_filter.process(buf, buffer_size, playback->occlusion_gain.get(), occlusion_cutoff, get_mix_rate(), playback->occlusion_low_gain.get());
 			}
 		}
 
@@ -1396,15 +1396,16 @@ void AudioServer::set_playback_hrtf(Ref<AudioStreamPlayback> p_playback, bool p_
 	}
 }
 
-void AudioServer::set_playback_occlusion(Ref<AudioStreamPlayback> p_playback, float p_gain, float p_cutoff_hz) {
+void AudioServer::set_playback_occlusion(Ref<AudioStreamPlayback> p_playback, float p_gain, float p_cutoff_hz, float p_low_gain) {
 	ERR_FAIL_COND(p_playback.is_null());
 	// A sound that takes no part in occlusion is not attenuated either.
 	const float cutoff_hz = p_cutoff_hz > 0.0f ? p_cutoff_hz : 0.0f;
 	const float gain = cutoff_hz > 0.0f ? CLAMP(p_gain, 0.0f, 1.0f) : 1.0f;
+	const float low_gain = cutoff_hz > 0.0f ? CLAMP(p_low_gain, 1.0f / AudioOcclusion::MAX_LOW_GAIN, AudioOcclusion::MAX_LOW_GAIN) : 1.0f;
 
 	// Samples.
 	if (p_playback->get_is_sample() && p_playback->get_sample_playback().is_valid()) {
-		AudioDriver::get_singleton()->set_sample_playback_occlusion(p_playback->get_sample_playback(), gain, cutoff_hz);
+		AudioDriver::get_singleton()->set_sample_playback_occlusion(p_playback->get_sample_playback(), gain, cutoff_hz, low_gain);
 		return;
 	}
 
@@ -1415,6 +1416,7 @@ void AudioServer::set_playback_occlusion(Ref<AudioStreamPlayback> p_playback, fl
 
 	playback_node->occlusion_gain.set(gain);
 	playback_node->occlusion_cutoff_hz.set(cutoff_hz);
+	playback_node->occlusion_low_gain.set(low_gain);
 }
 
 void AudioServer::set_occlusion_enabled(bool p_enabled) {

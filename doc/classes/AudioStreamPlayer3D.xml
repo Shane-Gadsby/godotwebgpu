@@ -31,6 +31,12 @@
 				Returns the gain, from [code]0.0[/code] to [code]1.0[/code], that dynamic occlusion last measured for this sound ([code]1.0[/code] when nothing blocks it, or when occlusion is not active for it). See [member AudioServer.occlusion_enabled].
 			</description>
 		</method>
+		<method name="get_occlusion_low_frequency_gain" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how much louder (above [code]1.0[/code]) or quieter dynamic occlusion leaves this sound's bass, below about 500 Hz, than the rest of it, as a factor on top of [method get_occlusion_gain]. It is [code]1.0[/code] when nothing treats the bass differently: see [member AcousticMaterial.low_frequency_transmission].
+			</description>
+		</method>
 		<method name="get_playback_position">
 			<return type="float" />
 			<description>

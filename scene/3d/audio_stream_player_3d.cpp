@@ -295,6 +295,7 @@ void AudioStreamPlayer3D::_notification(int p_what) {
 			reverb_coupling = 0.0f;
 			occlusion_gain = 1.0f;
 			occlusion_cutoff_hz = 0.0f;
+			occlusion_low_gain = 1.0f;
 			AudioServer::get_singleton()->remove_listener_changed_callback(_listener_changed_cb, this);
 		} break;
 
@@ -909,7 +910,7 @@ void AudioStreamPlayer3D::set_panning_strength(float p_panning_strength) {
 void AudioStreamPlayer3D::_apply_occlusion(const Ref<AudioStreamPlayback> &p_playback) {
 	// A sound that takes no part sends a cutoff of 0; the tracer's first result for it is what starts it.
 	const bool taking_part = use_occlusion && AudioServer::get_singleton()->is_occlusion_active() && occlusion_cutoff_hz > 0.0f;
-	AudioServer::get_singleton()->set_playback_occlusion(p_playback, taking_part ? occlusion_gain : 1.0f, taking_part ? occlusion_cutoff_hz : 0.0f);
+	AudioServer::get_singleton()->set_playback_occlusion(p_playback, taking_part ? occlusion_gain : 1.0f, taking_part ? occlusion_cutoff_hz : 0.0f, taking_part ? occlusion_low_gain : 1.0f);
 }
 
 float AudioStreamPlayer3D::_get_reverb_own_send() const {
@@ -988,6 +989,10 @@ float AudioStreamPlayer3D::get_occlusion_cutoff_frequency() const {
 	return occlusion_cutoff_hz > 0.0f ? occlusion_cutoff_hz : AudioOcclusion::OPEN_CUTOFF_HZ;
 }
 
+float AudioStreamPlayer3D::get_occlusion_low_frequency_gain() const {
+	return occlusion_cutoff_hz > 0.0f ? occlusion_low_gain : 1.0f;
+}
+
 Vector3 AudioStreamPlayer3D::get_diffraction_direction() const {
 	const Node3D *listener = ObjectDB::get_instance<Node3D>(diffraction_listener);
 	if (diffraction_bend == Vector3() || !listener || !is_inside_tree()) {
@@ -996,14 +1001,15 @@ Vector3 AudioStreamPlayer3D::get_diffraction_direction() const {
 	return ((get_global_transform().origin - listener->get_global_transform().origin).normalized() + diffraction_bend).normalized();
 }
 
-void AudioStreamPlayer3D::set_occlusion_result(float p_gain, float p_cutoff_hz, const Vector3 &p_bend, ObjectID p_listener) {
-	if (occlusion_gain == p_gain && occlusion_cutoff_hz == p_cutoff_hz && diffraction_bend == p_bend && diffraction_listener == p_listener) {
+void AudioStreamPlayer3D::set_occlusion_result(float p_gain, float p_cutoff_hz, float p_low_gain, const Vector3 &p_bend, ObjectID p_listener) {
+	if (occlusion_gain == p_gain && occlusion_cutoff_hz == p_cutoff_hz && occlusion_low_gain == p_low_gain && diffraction_bend == p_bend && diffraction_listener == p_listener) {
 		return;
 	}
 	diffraction_bend = p_bend;
 	diffraction_listener = p_listener;
 	occlusion_gain = p_gain;
 	occlusion_cutoff_hz = p_cutoff_hz;
+	occlusion_low_gain = p_low_gain;
 	force_update_panning = true;
 }
 
@@ -1192,6 +1198,7 @@ void AudioStreamPlayer3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_using_occlusion"), &AudioStreamPlayer3D::is_using_occlusion);
 	ClassDB::bind_method(D_METHOD("get_occlusion_gain"), &AudioStreamPlayer3D::get_occlusion_gain);
 	ClassDB::bind_method(D_METHOD("get_occlusion_cutoff_frequency"), &AudioStreamPlayer3D::get_occlusion_cutoff_frequency);
+	ClassDB::bind_method(D_METHOD("get_occlusion_low_frequency_gain"), &AudioStreamPlayer3D::get_occlusion_low_frequency_gain);
 	ClassDB::bind_method(D_METHOD("get_diffraction_direction"), &AudioStreamPlayer3D::get_diffraction_direction);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "stream", PROPERTY_HINT_RESOURCE_TYPE, AudioStream::get_class_static()), "set_stream", "get_stream");

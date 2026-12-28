@@ -112,8 +112,9 @@ bool AudioReverbTracer::PhysicsScene::cast(const Vector3 &p_from, const Vector3 
 	r_hit.position = result.position;
 	r_hit.normal = result.normal;
 	const AudioOcclusionTracer::Material material = materials->get_material_for(result.collider_id);
-	r_hit.absorption[0] = material.absorption[0];
-	r_hit.absorption[1] = material.absorption[1];
+	for (int b = 0; b < AudioReverb::BANDS; b++) {
+		r_hit.absorption[b] = material.absorption[b];
+	}
 	return true;
 }
 

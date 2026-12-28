@@ -133,6 +133,7 @@ private:
 	bool use_occlusion = true;
 	float occlusion_gain = 1.0f;
 	float occlusion_cutoff_hz = 0.0f;
+	float occlusion_low_gain = 1.0f;
 	// Diffraction: how far round the sound comes to the listener named (AudioDiffraction::get_bend()); zero: straight.
 	Vector3 diffraction_bend;
 	ObjectID diffraction_listener;
@@ -247,6 +248,7 @@ public:
 	bool is_using_occlusion() const;
 	float get_occlusion_gain() const;
 	float get_occlusion_cutoff_frequency() const;
+	float get_occlusion_low_frequency_gain() const;
 	Vector3 get_diffraction_direction() const;
 	void set_use_reverb(bool p_enable);
 	bool is_using_reverb() const;
@@ -270,7 +272,7 @@ public:
 	bool get_reverb_source_position(Vector3 &r_position) const;
 	bool _get_trace_query(AudioOcclusionQuery &r_query, bool p_for_occlusion) const;
 #endif
-	void set_occlusion_result(float p_gain, float p_cutoff_hz, const Vector3 &p_bend = Vector3(), ObjectID p_listener = ObjectID());
+	void set_occlusion_result(float p_gain, float p_cutoff_hz, float p_low_gain = 1.0f, const Vector3 &p_bend = Vector3(), ObjectID p_listener = ObjectID());
 
 	bool has_stream_playback();
 	Ref<AudioStreamPlayback> get_stream_playback();

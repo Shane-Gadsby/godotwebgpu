@@ -29,10 +29,12 @@
 /**************************************************************************/
 
 #include "tests/test_macros.h"
+#include "tests/test_utils.h"
 
 TEST_FORCE_LINK(test_audio_occlusion)
 
 #include "core/io/file_access.h"
+#include "core/io/resource_loader.h"
 #include "core/os/os.h"
 #include "servers/audio/acoustic_material.h"
 #include "servers/audio/audio_occlusion.h"
@@ -90,6 +92,7 @@ struct Scenario {
 	struct Step {
 		float gain;
 		float cutoff;
+		float low_gain;
 	};
 	Step steps[BLOCKS];
 };
@@ -98,15 +101,15 @@ static Scenario make_scenario() {
 	Scenario s;
 	for (int b = 0; b < Scenario::BLOCKS; b++) {
 		if (b < 2) {
-			s.steps[b] = { 0.5f, 3000.0f };
+			s.steps[b] = { 0.5f, 3000.0f, 1.0f };
 		} else if (b < 8) {
-			s.steps[b] = { 0.2f, 800.0f };
+			s.steps[b] = { 0.2f, 800.0f, 3.0f };
 		} else if (b < 14) {
-			s.steps[b] = { 0.9f, 6000.0f };
+			s.steps[b] = { 0.9f, 6000.0f, 1.0f };
 		} else if (b < 18) {
-			s.steps[b] = { 1.0f, 0.0f }; // Takes no part: settles back to open.
+			s.steps[b] = { 1.0f, 0.0f, 1.0f }; // Takes no part: settles back to open.
 		} else {
-			s.steps[b] = { 0.6f, 1500.0f };
+			s.steps[b] = { 0.6f, 1500.0f, 0.5f };
 		}
 	}
 	return s;
@@ -253,6 +256,69 @@ TEST_SUITE("[AudioOcclusion]") {
 		}
 	}
 
+	TEST_CASE("[AudioOcclusion] The low shelf lets the bass through more than the rest") {
+		// The level of a tone after the filter at settled parameters.
+		auto level = [](float p_hz, float p_low_gain) {
+			LocalVector<AudioFrame> tone;
+			tone.resize(8 * BLOCK);
+			for (int i = 0; i < 8 * BLOCK; i++) {
+				const float v = 0.25f * Math::sin((float)Math::TAU * p_hz * i / RATE);
+				tone[i] = AudioFrame(v, v);
+			}
+			AudioOcclusionFilter filter;
+			filter.process(tone.ptr(), tone.size(), 0.5f, 8000.0f, RATE, p_low_gain);
+			float peak = 0.0f;
+			for (int i = 4 * BLOCK; i < 8 * BLOCK; i++) {
+				peak = MAX(peak, Math::abs(tone[i].left));
+			}
+			return peak;
+		};
+		CHECK(level(60.0f, 3.0f) == doctest::Approx(3.0f * level(60.0f, 1.0f)).epsilon(0.05));
+		CHECK(level(6000.0f, 3.0f) == doctest::Approx(level(6000.0f, 1.0f)).epsilon(0.05));
+		CHECK(level(60.0f, 0.25f) == doctest::Approx(0.25f * level(60.0f, 1.0f)).epsilon(0.05));
+		// The response the diffraction fit assumes is the filter's.
+		for (float hz : { 125.0f, 500.0f, 2000.0f }) {
+			CHECK(Math::sqrt(AudioOcclusion::get_low_shelf_power(hz, 3.0f)) == doctest::Approx(level(hz, 3.0f) / level(hz, 1.0f)).epsilon(0.05));
+		}
+		CHECK(AudioOcclusion::get_low_shelf_power(125.0f, 1.0f) == doctest::Approx(1.0f));
+		CHECK(AudioOcclusion::quantize_low_gain(1.0f) == 1.0f);
+
+		AudioOcclusion::RayAccumulator rays;
+		rays.add_ray(0.3f, 0.0f);
+		rays.add_ray(1.0f, 0.0f);
+		CHECK(rays.get_low_gain() == 1.0f);
+		AudioOcclusion::RayAccumulator bass;
+		bass.add_ray(0.2f, 0.0f, 0.6f);
+		bass.add_ray(1.0f, 0.0f, 1.0f);
+		CHECK(bass.get_gain() == doctest::Approx(0.6f));
+		CHECK(bass.get_low_gain() == doctest::Approx(0.8f / 0.6f));
+		// Nothing but bass gets through: the middle is held where the shelf can still reach the bass.
+		AudioOcclusion::RayAccumulator only_bass;
+		only_bass.add_ray(0.0f, 0.0f, 0.5f);
+		CHECK(only_bass.get_gain() * only_bass.get_low_gain() == doctest::Approx(0.5f));
+	}
+
+	TEST_CASE("[AudioOcclusion] A material saved with two bands has the third follow") {
+		// A resource as the engine saved it before the third band.
+		const String path = TestUtils::get_temp_path("old_acoustic_material.tres");
+		{
+			Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+			REQUIRE(f.is_valid());
+			f->store_string("[gd_resource type=\"AcousticMaterial\" format=3]\n\n[resource]\ntransmission = 0.1\ncutoff_frequency = 800.0\nabsorption = 0.03\nhigh_frequency_absorption = 0.05\n");
+		}
+		const Ref<AcousticMaterial> old = ResourceLoader::load(path, "AcousticMaterial", ResourceFormatLoader::CACHE_MODE_IGNORE);
+		REQUIRE(old.is_valid());
+		CHECK(old->get_low_frequency_transmission() < 0.0f);
+		CHECK(old->get_mid_frequency_absorption() < 0.0f);
+		CHECK(old->get_effective_low_transmission() == doctest::Approx(0.1f));
+		CHECK(old->get_effective_mid_absorption() == doctest::Approx(0.03f));
+		CHECK(old->get_high_frequency_absorption() == doctest::Approx(0.05f));
+		old->set_low_frequency_transmission(0.7f);
+		old->set_mid_frequency_absorption(0.6f);
+		CHECK(old->get_effective_low_transmission() == doctest::Approx(0.7f));
+		CHECK(old->get_effective_mid_absorption() == doctest::Approx(0.6f));
+	}
+
 	TEST_CASE("[AudioOcclusion] The reference run for the web driver") {
 		const Scenario scenario = make_scenario();
 		constexpr int TOTAL = Scenario::BLOCKS * BLOCK;
@@ -266,7 +332,7 @@ TEST_SUITE("[AudioOcclusion]") {
 		}
 		AudioOcclusionFilter filter;
 		for (int b = 0; b < Scenario::BLOCKS; b++) {
-			filter.process(out.ptr() + b * BLOCK, BLOCK, scenario.steps[b].gain, scenario.steps[b].cutoff, RATE);
+			filter.process(out.ptr() + b * BLOCK, BLOCK, scenario.steps[b].gain, scenario.steps[b].cutoff, RATE, scenario.steps[b].low_gain);
 		}
 		// webgpu_tests/web_audio/occlusion_reference.sh writes (GODOT_OCCLUSION_REFERENCE_WRITE=1) or checks the stored run.
 		const String path = OS::get_singleton()->get_environment("GODOT_OCCLUSION_REFERENCE");
@@ -278,8 +344,8 @@ TEST_SUITE("[AudioOcclusion]") {
 				const int32_t header[3] = { RATE, Scenario::BLOCKS, BLOCK };
 				f->store_buffer((const uint8_t *)(header), sizeof(int32_t) * (3));
 				for (int b = 0; b < Scenario::BLOCKS; b++) {
-					const float step[2] = { scenario.steps[b].gain, scenario.steps[b].cutoff };
-					f->store_buffer((const uint8_t *)(step), sizeof(float) * (2));
+					const float step[3] = { scenario.steps[b].gain, scenario.steps[b].cutoff, scenario.steps[b].low_gain };
+					f->store_buffer((const uint8_t *)(step), sizeof(float) * (3));
 				}
 				f->store_buffer((const uint8_t *)(in.ptr()), sizeof(AudioFrame) * (TOTAL));
 				f->store_buffer((const uint8_t *)(out.ptr()), sizeof(AudioFrame) * (TOTAL));
@@ -290,7 +356,7 @@ TEST_SUITE("[AudioOcclusion]") {
 				int32_t header[3] = {};
 				REQUIRE(f->get_buffer((uint8_t *)(header), sizeof(int32_t) * (3)) == sizeof(int32_t) * (uint64_t)(3));
 				REQUIRE(header[1] == Scenario::BLOCKS);
-				f->seek(sizeof(int32_t) * 3 + sizeof(float) * 2 * Scenario::BLOCKS + sizeof(AudioFrame) * TOTAL);
+				f->seek(sizeof(int32_t) * 3 + sizeof(float) * 3 * Scenario::BLOCKS + sizeof(AudioFrame) * TOTAL);
 				LocalVector<AudioFrame> stored;
 				stored.resize(TOTAL);
 				REQUIRE(f->get_buffer((uint8_t *)(stored.ptr()), sizeof(AudioFrame) * (TOTAL)) == sizeof(AudioFrame) * (uint64_t)(TOTAL));

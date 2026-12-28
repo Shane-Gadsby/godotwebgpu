@@ -161,6 +161,7 @@ private:
 		// Dynamic occlusion: the gain and low-pass cutoff the tracer last measured (cutoff 0: this sound takes no part).
 		SafeNumeric<float> occlusion_gain{ 1.0f };
 		SafeNumeric<float> occlusion_cutoff_hz{ 0.0f };
+		SafeNumeric<float> occlusion_low_gain{ 1.0f };
 		AudioOcclusionFilter occlusion_filter;
 		// Path-traced reverb: how much of this sound goes to the reverb (0: none), and the send's gain as it settles.
 		SafeNumeric<float> reverb_send{ 0.0f };
@@ -398,7 +399,7 @@ public:
 
 	// Dynamic occlusion: p_gain and p_cutoff_hz are what the tracer measured for the sound (see AudioOcclusion). A
 	// cutoff of 0 takes the sound out of occlusion.
-	void set_playback_occlusion(Ref<AudioStreamPlayback> p_playback, float p_gain, float p_cutoff_hz);
+	void set_playback_occlusion(Ref<AudioStreamPlayback> p_playback, float p_gain, float p_cutoff_hz, float p_low_gain = 1.0f);
 	void set_occlusion_enabled(bool p_enabled);
 	bool is_occlusion_enabled() const;
 	void set_occlusion_quality(AuSE::OcclusionQuality p_quality);

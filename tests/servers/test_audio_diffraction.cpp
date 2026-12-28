@@ -104,11 +104,12 @@ static constexpr float WALL_GAIN = 0.3f;
 static constexpr float WALL_CUTOFF = 1500.0f;
 
 // The level, in dB, of pink noise through a gain and the occlusion low-pass.
-static float level_db(float p_gain, float p_cutoff) {
+static float level_db(float p_gain, float p_cutoff, float p_low_gain = 1.0f) {
 	float energy = 0.0f;
 	for (int band = 0; band < AudioDiffraction::BANDS; band++) {
 		const float ratio = AudioDiffraction::BAND_HZ[band] / p_cutoff;
-		energy += p_gain * p_gain / (1.0f + ratio * ratio * ratio * ratio);
+		const float shelf = p_low_gain == 1.0f ? 1.0f : AudioOcclusion::get_low_shelf_power(AudioDiffraction::BAND_HZ[band], p_low_gain);
+		energy += shelf * p_gain * p_gain / (1.0f + ratio * ratio * ratio * ratio);
 	}
 	return 10.0f * Math::log(energy / AudioDiffraction::BANDS) / (float)Math::log(10.0);
 }
@@ -145,7 +146,8 @@ TEST_CASE("[AudioDiffraction] Nothing to add leaves what comes through the wall 
 	AudioDiffraction::Paths none;
 	float gain = 0.0f;
 	float cutoff = 0.0f;
-	AudioDiffraction::combine(none, 1.0f, 0.2734f, 1234.5f, gain, cutoff);
+	float gain_low = 1.0f;
+	AudioDiffraction::combine(none, 1.0f, 0.2734f, 1234.5f, gain, cutoff, gain_low);
 	CHECK(gain == 0.2734f);
 	CHECK(cutoff == 1234.5f);
 	CHECK(AudioDiffraction::get_bend(none, 1.0f, 0.3f, 1500.0f, Vector3(1, 0, 0)) == Vector3());
@@ -155,7 +157,8 @@ TEST_CASE("[AudioDiffraction] Nothing to add leaves what comes through the wall 
 	faint.count = 1;
 	faint.direct_length = 1.0f;
 	faint.paths[0].length = 1000.0f;
-	AudioDiffraction::combine(faint, 1.0f, WALL_GAIN, WALL_CUTOFF, gain, cutoff);
+	gain_low = 1.0f;
+	AudioDiffraction::combine(faint, 1.0f, WALL_GAIN, WALL_CUTOFF, gain, cutoff, gain_low);
 	CHECK(gain == doctest::Approx(WALL_GAIN).epsilon(0.001));
 	CHECK(cutoff == WALL_CUTOFF);
 }
@@ -182,9 +185,10 @@ TEST_CASE("[AudioDiffraction] Over one range of shelves") {
 	CHECK(shortest == doctest::Approx(exact).epsilon(0.05));
 
 	float gain, cutoff;
-	AudioDiffraction::combine(paths, 1.0f, WALL_GAIN, WALL_CUTOFF, gain, cutoff);
+	float gain_low = 1.0f;
+	AudioDiffraction::combine(paths, 1.0f, WALL_GAIN, WALL_CUTOFF, gain, cutoff, gain_low);
 	const float before = level_db(WALL_GAIN, WALL_CUTOFF);
-	const float after = level_db(gain, cutoff);
+	const float after = level_db(gain, cutoff, gain_low);
 	// What the formula gives for the exact path, with the wall's share: pink noise, band by band.
 	AudioDiffraction::Paths over;
 	over.count = paths.count;
@@ -205,9 +209,10 @@ TEST_CASE("[AudioDiffraction] Over one range of shelves") {
 	// that carries little.
 	CHECK(after > before + 0.7f);
 	float quiet_gain, quiet_cutoff;
-	AudioDiffraction::combine(paths, 1.0f, 0.05f, 600.0f, quiet_gain, quiet_cutoff);
-	MESSAGE("behind a solid screen: ", level_db(0.05f, 600.0f), " dB through, ", level_db(quiet_gain, quiet_cutoff), " dB with the way over");
-	CHECK(level_db(quiet_gain, quiet_cutoff) > level_db(0.05f, 600.0f) + 10.0f);
+	float quiet_gain_low = 1.0f;
+	AudioDiffraction::combine(paths, 1.0f, 0.05f, 600.0f, quiet_gain, quiet_cutoff, quiet_gain_low);
+	MESSAGE("behind a solid screen: ", level_db(0.05f, 600.0f), " dB through, ", level_db(quiet_gain, quiet_cutoff, quiet_gain_low), " dB with the way over");
+	CHECK(level_db(quiet_gain, quiet_cutoff, quiet_gain_low) > level_db(0.05f, 600.0f) + 10.0f);
 	CHECK(after == doctest::Approx(wanted_db).epsilon(0.1));
 	CHECK(after < 0.0f);
 }
@@ -231,10 +236,11 @@ TEST_CASE("[AudioDiffraction] Over three ranges of shelves, by two edges") {
 		}
 	}
 	float gain, cutoff;
-	AudioDiffraction::combine(paths, 1.0f, WALL_GAIN * WALL_GAIN * WALL_GAIN, WALL_CUTOFF / Math::sqrt(3.0f), gain, cutoff);
-	MESSAGE("three ranges: ", level_db(WALL_GAIN * WALL_GAIN * WALL_GAIN, WALL_CUTOFF / Math::sqrt(3.0f)), " dB through them, ", level_db(gain, cutoff), " dB with the way over");
+	float gain_low = 1.0f;
+	AudioDiffraction::combine(paths, 1.0f, WALL_GAIN * WALL_GAIN * WALL_GAIN, WALL_CUTOFF / Math::sqrt(3.0f), gain, cutoff, gain_low);
+	MESSAGE("three ranges: ", level_db(WALL_GAIN * WALL_GAIN * WALL_GAIN, WALL_CUTOFF / Math::sqrt(3.0f)), " dB through them, ", level_db(gain, cutoff, gain_low), " dB with the way over");
 	CHECK(found);
-	CHECK(level_db(gain, cutoff) > level_db(WALL_GAIN * WALL_GAIN * WALL_GAIN, WALL_CUTOFF / Math::sqrt(3.0f)) + 10.0f);
+	CHECK(level_db(gain, cutoff, gain_low) > level_db(WALL_GAIN * WALL_GAIN * WALL_GAIN, WALL_CUTOFF / Math::sqrt(3.0f)) + 10.0f);
 }
 
 // A porch and a hall with a 1.2 m doorway in the wall between, 2 m to the listener's right.
@@ -265,8 +271,9 @@ TEST_CASE("[AudioDiffraction] Through a doorway, from the side the door is on") 
 	const Vector3 heard = ((source - listener).normalized() + bend).normalized();
 	CHECK(heard.x > 0.5f);
 	float gain, cutoff;
-	AudioDiffraction::combine(paths, 1.0f, 0.03f, 500.0f, gain, cutoff);
-	CHECK(level_db(gain, cutoff) > level_db(0.03f, 500.0f) + 12.0f);
+	float gain_low = 1.0f;
+	AudioDiffraction::combine(paths, 1.0f, 0.03f, 500.0f, gain, cutoff, gain_low);
+	CHECK(level_db(gain, cutoff, gain_low) > level_db(0.03f, 500.0f) + 12.0f);
 }
 
 // The library game's porch: the double door's leaf stands open beside the listener, the doorway leads into a lobby, and
@@ -294,8 +301,9 @@ TEST_CASE("[AudioDiffraction] Through a doorway and then over a screen") {
 	CHECK(paths.paths[0].length < paths.direct_length + 2.5f);
 	CHECK(paths.paths[0].toward.x > 0.1f);
 	float gain, cutoff;
-	AudioDiffraction::combine(paths, 1.0f, 0.04f, 600.0f, gain, cutoff);
-	CHECK(level_db(gain, cutoff) > level_db(0.04f, 600.0f) + 8.0f);
+	float gain_low = 1.0f;
+	AudioDiffraction::combine(paths, 1.0f, 0.04f, 600.0f, gain, cutoff, gain_low);
+	CHECK(level_db(gain, cutoff, gain_low) > level_db(0.04f, 600.0f) + 8.0f);
 }
 
 TEST_CASE("[AudioDiffraction] Nothing finds its way out of a sealed room, or into one") {
@@ -342,13 +350,14 @@ TEST_CASE("[AudioDiffraction] The level moves smoothly as the listener walks beh
 		float gain = blocked ? 0.05f : 1.0f;
 		float cutoff = blocked ? 600.0f : AudioOcclusion::OPEN_CUTOFF_HZ;
 		without.update(gain, cutoff, 0.1f);
+		float gain_low = 1.0f;
 		if (blocked) {
 			AudioDiffraction::Paths paths;
 			AudioDiffraction::find_paths(scene, listener, source, 8.0f, paths);
-			AudioDiffraction::combine(paths, 1.0f, gain, cutoff, gain, cutoff);
+			AudioDiffraction::combine(paths, 1.0f, gain, cutoff, gain, cutoff, gain_low);
 		}
-		smoother.update(gain, cutoff, 0.1f);
-		const float level = level_db(smoother.get_gain(), smoother.get_cutoff());
+		smoother.update(gain, cutoff, 0.1f, gain_low);
+		const float level = level_db(smoother.get_gain(), smoother.get_cutoff(), smoother.get_low_gain());
 		const float level_without = level_db(without.get_gain(), without.get_cutoff());
 		if (step > 0) {
 			worst_step = MAX(worst_step, Math::abs(level - last));

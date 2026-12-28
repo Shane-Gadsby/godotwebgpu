@@ -486,6 +486,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	// 0.45 of the mix rate, and no cutoff goes below 40 Hz.
 	const OCCLUSION_OPEN_CUTOFF_HZ = 20000;
 	const OCCLUSION_MIN_CUTOFF_HZ = 40;
+	const OCCLUSION_LOW_SHELF_HZ = 500;
 	/** @type {number} */
 	const outputChannels = Math.min(ctx.destination.channelCount, VOLUME_CHANNELS);
 
@@ -526,7 +527,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	 *   setPitchScale: function(number): void,
 	 *   setHighshelf: function(number, number): void,
 	 *   setHrtf: function(boolean, number, number, number, number=): void,
-	 *   setOcclusion: function(number, number, number=): void,
+	 *   setOcclusion: function(number, number, number=, number=): void,
 	 *   setReverbSend: function(number, number=, number=, number=, number=): void,
 	 *   refreshReverbSend: function(): void,
 	 *   refreshHrtf: function(number=): void,
@@ -1345,6 +1346,8 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		let occlusionFilter = null;
 		/** @type {?GainNode} */
 		let occlusionGain = null;
+		// The low shelf ahead of the low-pass, made when the bass is first asked to differ from the rest.
+		let occlusionShelf = null;
 		// Path-traced reverb: a mono send of what the highshelf filter or the mixers would listen to (before the 3D
 		// attenuation filter and the volumes), made when the engine first asks for one.
 		/** @type {!Array<?GainNode>} One per reverb zone (0 is the listener's room), made when the engine first sends to it. */
@@ -1480,6 +1483,9 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			if (occlusionFilter) {
 				occlusionFilter.disconnect();
 				occlusionGain.disconnect();
+				if (occlusionShelf) {
+					occlusionShelf.disconnect();
+				}
 			}
 			if (filter) {
 				filter.disconnect();
@@ -1649,8 +1655,9 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		 * @param {number} gain Linear.
 		 * @param {number} cutoffHz
 		 * @param {number=} when Context time the change counts from, now by default (tests schedule ahead).
+		 * @param {number=} lowGain What the band below 500 Hz keeps relative to the rest, 1 by default.
 		 */
-		function setOcclusion(gain, cutoffHz, when) {
+		function setOcclusion(gain, cutoffHz, when, lowGain = 1) {
 			if (retired) {
 				return;
 			}
@@ -1659,6 +1666,17 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			const targetCutoff = wants ? Math.min(Math.max(cutoffHz, OCCLUSION_MIN_CUTOFF_HZ), open) : open;
 			const targetGain = wants ? gain : 1;
 			const now = when ?? ctx.currentTime;
+			// A BiquadFilterNode's gain is in dB, and approaches its target in dB, as the native shelf does.
+			const shelfDb = wants && lowGain !== 1 ? 20 * Math.log10(lowGain) : 0;
+			const makeShelf = (db) => {
+				occlusionShelf = ctx.createBiquadFilter();
+				occlusionShelf.type = 'lowshelf';
+				occlusionShelf.frequency.value = OCCLUSION_LOW_SHELF_HZ;
+				occlusionShelf.gain.value = db;
+				fader.disconnect();
+				fader.connect(occlusionShelf);
+				occlusionShelf.connect(occlusionFilter);
+			};
 			if (!occlusionFilter) {
 				if (!wants) {
 					return;
@@ -1671,8 +1689,12 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				occlusionFilter.frequency.value = targetCutoff;
 				occlusionGain = ctx.createGain();
 				occlusionGain.gain.value = targetGain;
-				fader.disconnect();
-				fader.connect(occlusionFilter);
+				if (shelfDb !== 0) {
+					makeShelf(shelfDb);
+				} else {
+					fader.disconnect();
+					fader.connect(occlusionFilter);
+				}
 				occlusionFilter.connect(occlusionGain);
 				head = occlusionGain;
 				reverbSends.forEach((node) => node && occlusionGain.connect(node));
@@ -1683,6 +1705,12 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 					tail = occlusionGain;
 				}
 				return;
+			}
+			if (!occlusionShelf && shelfDb !== 0) {
+				makeShelf(0);
+			}
+			if (occlusionShelf) {
+				occlusionShelf.gain.setTargetAtTime(shelfDb, now, RAMP_TIME_CONSTANT);
 			}
 			occlusionFilter.frequency.setTargetAtTime(targetCutoff, now, RAMP_TIME_CONSTANT);
 			occlusionGain.gain.setTargetAtTime(targetGain, now, RAMP_TIME_CONSTANT);
@@ -2296,14 +2324,14 @@ const _GodotAudioSampleDriver = {
 	},
 
 	godot_audio_sample_set_occlusion__proxy: 'sync',
-	godot_audio_sample_set_occlusion__sig: 'viff',
-	godot_audio_sample_set_occlusion: function (p_id, p_gain, p_cutoff_hz) {
+	godot_audio_sample_set_occlusion__sig: 'vifff',
+	godot_audio_sample_set_occlusion: function (p_id, p_gain, p_cutoff_hz, p_low_gain) {
 		if (!GodotAudio.sample_driver) {
 			return;
 		}
 		const playback = GodotAudio.sample_driver.getPlayback(p_id);
 		if (playback) {
-			playback.setOcclusion(p_gain, p_cutoff_hz);
+			playback.setOcclusion(p_gain, p_cutoff_hz, undefined, p_low_gain);
 		}
 	},
 
