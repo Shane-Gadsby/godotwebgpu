@@ -1029,6 +1029,9 @@ webgpu_tests/orthographic_view/run.sh [editor] [picture folder]
 # uncoated dielectrics read above 1.02 and the metal and black rows are unchanged; lavapipe/llvmpipe, hidden display
 # (~1 min). Run after a change to how a scene shader weighs diffuse against specular light:
 webgpu_tests/furnace/run.sh [editor] [picture folder]
+# The sheen rows and the sheen lobe check (task 1103) are part of it. After a change to sheen_directional_albedo() in the
+# scene shaders, check the fit against the integral (needs numpy, ~30 s):
+python3 webgpu_tests/furnace/sheen_albedo_fit.py
 # The same project exported as WebGPU and WebGL 2 and run in a real-GPU Chrome (~3 min, needs this tree's web
 # templates, named by WEBGPU_TEMPLATE and WEBGL_TEMPLATE):
 OUT=<scratch folder> webgpu_tests/furnace/web.sh [editor]

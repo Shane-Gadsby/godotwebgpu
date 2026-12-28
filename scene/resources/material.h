@@ -164,6 +164,7 @@ public:
 		TEXTURE_DETAIL_NORMAL,
 		TEXTURE_ORM,
 		TEXTURE_BENT_NORMAL,
+		TEXTURE_SHEEN,
 		TEXTURE_MAX
 	};
 
@@ -221,6 +222,7 @@ public:
 		FEATURE_DETAIL,
 		FEATURE_BENT_NORMAL_MAPPING,
 		FEATURE_PARTICLES_ANIMATION,
+		FEATURE_SHEEN,
 		FEATURE_MAX
 	};
 
@@ -483,6 +485,9 @@ private:
 		StringName transmittance_depth;
 		StringName transmittance_boost;
 		StringName backlight;
+		StringName sheen;
+		StringName sheen_color;
+		StringName sheen_roughness;
 		StringName refraction;
 		StringName point_size;
 		StringName uv1_scale;
@@ -558,6 +563,9 @@ private:
 	float transmittance_boost = 0.0f;
 
 	Color backlight;
+	float sheen = 0.0f;
+	Color sheen_color;
+	float sheen_roughness = 0.0f;
 	float refraction = 0.0f;
 	float point_size = 0.0f;
 	float alpha_scissor_threshold = 0.0f;
@@ -719,6 +727,15 @@ public:
 
 	void set_backlight(const Color &p_backlight);
 	Color get_backlight() const;
+
+	void set_sheen(float p_sheen);
+	float get_sheen() const;
+
+	void set_sheen_color(const Color &p_color);
+	Color get_sheen_color() const;
+
+	void set_sheen_roughness(float p_roughness);
+	float get_sheen_roughness() const;
 
 	void set_refraction(float p_refraction);
 	float get_refraction() const;
