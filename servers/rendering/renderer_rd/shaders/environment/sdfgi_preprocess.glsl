@@ -198,6 +198,12 @@ layout(r16ui, set = 0, binding = 2) uniform restrict readonly uimage3D src_occlu
 
 #endif
 
+#ifdef MODE_RESOLVE_FACING
+// One texel per direction, as the SDF render writes without image atomics, to one bit per direction.
+layout(r32ui, set = 0, binding = 1) uniform restrict readonly uimage3D src_facing_texels;
+layout(r32ui, set = 0, binding = 2) uniform restrict writeonly uimage3D dst_facing;
+#endif
+
 layout(push_constant, std430) uniform Params {
 	ivec3 scroll;
 
@@ -214,6 +220,19 @@ layout(push_constant, std430) uniform Params {
 params;
 
 void main() {
+#ifdef MODE_RESOLVE_FACING
+
+	ivec3 facing_pos = ivec3(gl_GlobalInvocationID.xyz);
+	uint facing = 0;
+	for (int i = 0; i < 6; i++) {
+		if (imageLoad(src_facing_texels, ivec3(facing_pos.x * 6 + i, facing_pos.yz)).r != 0) {
+			facing |= 1u << i;
+		}
+	}
+	imageStore(dst_facing, facing_pos, uvec4(facing));
+
+#endif
+
 #ifdef MODE_SCROLL
 
 	// Pixel being shaded

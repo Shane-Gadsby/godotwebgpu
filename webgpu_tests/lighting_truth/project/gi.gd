@@ -122,6 +122,8 @@ func reset() -> void:
 	root.raytracing_shadows = Viewport.RAYTRACING_QUALITY_OFF
 	root.raytracing_reflections = Viewport.RAYTRACING_QUALITY_OFF
 	env.ssr_enabled = false
+	# The project setting's default (8 rays a probe a frame).
+	RenderingServer.environment_set_sdfgi_ray_count(RenderingServer.ENV_SDFGI_RAY_COUNT_8)
 	if mirror:
 		world.remove_child(mirror)
 		mirror.queue_free()
@@ -169,6 +171,15 @@ func variant(n: String) -> int:
 			env.sdfgi_bounce_feedback = 0.5
 			env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_100_PERCENT
 			return 600
+		"sdfgi_y75", "sdfgi_occ_r16":
+			# sdfgi_occ with one thing changed: the engine's default Y scale (75%), whose probe layers fall better for the
+			# far view of the windowless room, or twice the probe rays, which the head in that room needs (board task 1128).
+			var frames := variant("sdfgi_occ")
+			if n == "sdfgi_y75":
+				env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
+			else:
+				RenderingServer.environment_set_sdfgi_ray_count(RenderingServer.ENV_SDFGI_RAY_COUNT_16)
+			return frames
 		"sdfgi_occ02", "sdfgi_fine_noocc":
 			env.sdfgi_enabled = true
 			env.sdfgi_cascades = 4
@@ -263,7 +274,7 @@ func run() -> void:
 	var variants: String
 	var camera_names: String
 	if web:
-		variants = query("variants", "sdfgi,sdfgi_occ,voxelgi")
+		variants = query("variants", "sdfgi,sdfgi_occ,sdfgi_y75,sdfgi_occ_r16,voxelgi")
 		camera_names = query("cams", "a_patch,a_away,b_in")
 	else:
 		var args := OS.get_cmdline_user_args()

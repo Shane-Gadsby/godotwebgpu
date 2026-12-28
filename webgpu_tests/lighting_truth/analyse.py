@@ -22,7 +22,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCENE = json.load(open(os.path.join(HERE, "project", "scene.json")))
 FULL_W, FULL_H = SCENE["res"]
 W, H = FULL_W // 2, FULL_H // 2
-REGIONS = ["sunlit", "roomA_shade", "roomB", "head_red", "head_mid", "head_b"]
+REGIONS = ["sunlit", "roomA_shade", "roomB", "roomB_junction", "roomB_seam", "head_red", "head_mid", "head_b"]
+# How near a second surface makes a point one where two surfaces meet (metres).
+JUNCTION = 0.12
+# The edges themselves: a line a few pixels wide along them, which the wider region averages away (metres).
+SEAM = 0.04
 
 
 def norm(v):
@@ -98,6 +102,16 @@ def regions(cam):
         "roomA_shade": keep & ~sunlit & (p[..., 0] > -3.1),
         "roomB": keep & ~sunlit & (p[..., 0] <= -3.1),
     }
+    # Where walls, floor and ceiling meet in the windowless room: a second box within JUNCTION of the point. This is where
+    # probes the surface cannot see leak in (the bright seams of board task 1128). The boxes there are axis aligned.
+    near = np.zeros(ids.shape, bool)
+    seam = np.zeros(ids.shape, bool)
+    for i, b in enumerate(SCENE["boxes"]):
+        gap = np.linalg.norm(np.maximum(np.abs(p - np.array(b["center"])) - np.array(b["size"]) / 2, 0), axis=-1)
+        near |= (gap < JUNCTION) & (ids != i)
+        seam |= (gap < SEAM) & (ids != i)
+    out["roomB_junction"] = hit & near & ~sunlit & (p[..., 0] <= -3.1)
+    out["roomB_seam"] = hit & seam & ~sunlit & (p[..., 0] <= -3.1)
     for j, s in enumerate(SCENE["spheres"]):
         if s["name"].startswith("head"):
             out[s["name"]] = keep & ~sunlit & (ids == len(SCENE["boxes"]) + j)

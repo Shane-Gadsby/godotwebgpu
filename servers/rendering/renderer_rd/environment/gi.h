@@ -278,6 +278,7 @@ private:
 			PRE_PROCESS_JUMP_FLOOD_UPSCALE,
 			PRE_PROCESS_OCCLUSION,
 			PRE_PROCESS_STORE,
+			PRE_PROCESS_RESOLVE_FACING,
 			PRE_PROCESS_MAX
 		};
 
@@ -641,6 +642,9 @@ public:
 		RID render_emission_aniso;
 		RID render_occlusion[8];
 		RID render_geom_facing;
+		// Without image atomics the SDF render writes one texel per facing direction here instead.
+		RID render_geom_facing_texels;
+		RID resolve_facing_uniform_set;
 
 		RID render_sdf[2];
 		RID render_sdf_half[2];
