@@ -262,8 +262,16 @@
 		<member name="grow_amount" type="float" setter="set_grow" getter="get_grow" default="0.0">
 			Grows object vertices in the direction of their normals. Only effective if [member grow] is [code]true[/code].
 		</member>
+		<member name="heightmap_clip_edges" type="bool" setter="set_heightmap_clip_edges" getter="is_heightmap_clip_edges_enabled" default="false">
+			If [code]true[/code], pixels whose view ray leaves the UV range 0 to 1 through the height field are discarded, which gives a patch of relief a ragged silhouette. Only for textures which do not tile. Like any discard, it costs the early depth test.
+		</member>
 		<member name="heightmap_deep_parallax" type="bool" setter="set_heightmap_deep_parallax" getter="is_heightmap_deep_parallax_enabled" default="false">
 			If [code]true[/code], uses parallax occlusion mapping to represent depth in the material instead of simple offset mapping (see [member heightmap_enabled]). This results in a more convincing depth effect, but is much more expensive on the GPU. Only enable this on materials where it makes a significant visual difference.
+		</member>
+		<member name="heightmap_depth_offset" type="bool" setter="set_heightmap_depth_offset" getter="is_heightmap_depth_offset_enabled" default="false">
+			If [code]true[/code], the depth buffer is written with the point found in the height field, instead of the flat surface, and decals are projected onto that point. Screen-space effects, intersections with other meshes and depth-based effects then follow the relief. Shadows cast by other objects are looked up where the ray from that point to the main directional light leaves the surface, so they bend with the relief without the surface shadowing itself. Shadows cast [i]by[/i] the mesh keep its flat shape.
+			The world size of the relief is worked out on screen from [member heightmap_scale] and how densely the texture is mapped.
+			[b]Performance:[/b] A material which writes depth cannot be rejected by the early depth test, so hidden pixels of it are shaded as well.
 		</member>
 		<member name="heightmap_enabled" type="bool" setter="set_feature" getter="get_feature" default="false">
 			If [code]true[/code], height mapping is enabled (also called "parallax mapping" or "depth mapping"). See also [member normal_enabled]. Height mapping is a demanding feature on the GPU, so it should only be used on materials where it makes a significant visual difference.
@@ -287,9 +295,19 @@
 			The number of layers to use for parallax occlusion mapping when the camera is far away from the material. Higher values result in a more convincing depth effect, especially in materials that have steep height changes. Higher values have a significant cost on the GPU, so it should only be increased on materials where it makes a significant visual difference.
 			[b]Note:[/b] Only effective if [member heightmap_deep_parallax] is [code]true[/code].
 		</member>
+		<member name="heightmap_refine_steps" type="int" setter="set_heightmap_refine_steps" getter="get_heightmap_refine_steps" default="0">
+			The number of binary search steps made after the layers of [member heightmap_deep_parallax], to find where the view ray meets the height field more exactly. [code]4[/code] or [code]5[/code] removes the visible layering at low [member heightmap_min_layers] and [member heightmap_max_layers], at one texture read a step. [code]0[/code] disables it. Has no effect without [member heightmap_deep_parallax].
+		</member>
 		<member name="heightmap_scale" type="float" setter="set_heightmap_scale" getter="get_heightmap_scale" default="5.0">
 			The heightmap scale to use for the parallax effect (see [member heightmap_enabled]). The default value is tuned so that the highest point (value = 255) appears to be 5 cm higher than the lowest point (value = 0). Higher values result in a deeper appearance, but may result in artifacts appearing when looking at the material from oblique angles, especially when the camera moves. Negative values can be used to invert the parallax effect, but this is different from inverting the texture using [member heightmap_flip_texture] as the material will also appear to be "closer" to the camera. In most cases, [member heightmap_scale] should be kept to a positive value.
 			[b]Note:[/b] If the height map effect looks strange regardless of this value, try adjusting [member heightmap_flip_binormal] and [member heightmap_flip_tangent]. See also [member heightmap_texture] for recommendations on authoring heightmap textures, as the way the heightmap texture is authored affects how [member heightmap_scale] behaves.
+		</member>
+		<member name="heightmap_self_shadow" type="bool" setter="set_heightmap_self_shadow" getter="is_heightmap_self_shadow_enabled" default="false">
+			If [code]true[/code], the height field casts soft shadows on itself from the main directional light (the first one, which a scene with a single sun always uses). Positional lights and further directional lights are not affected, and neither are unshaded or per-vertex shaded materials. Expects a positive [member heightmap_scale].
+			[b]Performance:[/b] Costs up to [member heightmap_self_shadow_steps] texture reads per pixel.
+		</member>
+		<member name="heightmap_self_shadow_steps" type="int" setter="set_heightmap_self_shadow_steps" getter="get_heightmap_self_shadow_steps" default="16">
+			The number of samples taken towards the light by [member heightmap_self_shadow]. More samples catch thinner features and give smoother shadow edges at a higher cost.
 		</member>
 		<member name="heightmap_texture" type="Texture2D" setter="set_texture" getter="get_texture">
 			The texture to use as a height map. See also [member heightmap_enabled].
