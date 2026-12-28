@@ -574,6 +574,9 @@ void BaseMaterial3D::init_shaders() {
 	shader_names->rim_tint = "rim_tint";
 	shader_names->clearcoat = "clearcoat";
 	shader_names->clearcoat_roughness = "clearcoat_roughness";
+	shader_names->clearcoat_tint = "clearcoat_tint";
+	shader_names->clearcoat_thickness = "clearcoat_thickness";
+	shader_names->clearcoat_normal_scale = "clearcoat_normal_scale";
 	shader_names->anisotropy = "anisotropy_ratio";
 	shader_names->heightmap_scale = "heightmap_scale";
 	shader_names->subsurface_scattering_strength = "subsurface_scattering_strength";
@@ -628,6 +631,7 @@ void BaseMaterial3D::init_shaders() {
 	shader_names->texture_names[TEXTURE_SHEEN] = "texture_sheen";
 	shader_names->texture_names[TEXTURE_RIM] = "texture_rim";
 	shader_names->texture_names[TEXTURE_CLEARCOAT] = "texture_clearcoat";
+	shader_names->texture_names[TEXTURE_CLEARCOAT_NORMAL] = "texture_clearcoat_normal";
 	shader_names->texture_names[TEXTURE_FLOWMAP] = "texture_flowmap";
 	shader_names->texture_names[TEXTURE_AMBIENT_OCCLUSION] = "texture_ambient_occlusion";
 	shader_names->texture_names[TEXTURE_HEIGHTMAP] = "texture_heightmap";
@@ -1120,6 +1124,17 @@ uniform float clearcoat_roughness : hint_range(0.0, 1.0, 0.01);
 uniform sampler2D texture_clearcoat : hint_default_white, %s;
 )",
 				texfilter_str);
+		if (clearcoat_thickness > 0.0f) {
+			code += "uniform vec4 clearcoat_tint : source_color;\n";
+			code += "uniform float clearcoat_thickness : hint_range(0.0, 4.0, 0.01);\n";
+		}
+		if (features[FEATURE_CLEARCOAT_NORMAL_MAPPING]) {
+			code += vformat(R"(
+uniform sampler2D texture_clearcoat_normal : hint_normal, %s;
+uniform float clearcoat_normal_scale : hint_range(-16.0, 16.0);
+)",
+					texfilter_str);
+		}
 	}
 	if (features[FEATURE_SHEEN]) {
 		code += vformat(R"(
@@ -1955,6 +1970,18 @@ void fragment() {)";
 		code += R"(	CLEARCOAT = clearcoat * clearcoat_tex.x;
 	CLEARCOAT_ROUGHNESS = clearcoat_roughness * clearcoat_tex.y;
 )";
+		if (clearcoat_thickness > 0.0f) {
+			code += "	CLEARCOAT_TINT = clearcoat_tint.rgb;\n";
+			code += "	CLEARCOAT_THICKNESS = clearcoat_thickness;\n";
+		}
+		if (features[FEATURE_CLEARCOAT_NORMAL_MAPPING]) {
+			if (flags[FLAG_UV1_USE_TRIPLANAR]) {
+				code += "	CLEARCOAT_NORMAL_MAP = triplanar_texture(texture_clearcoat_normal, uv1_power_normal, uv1_triplanar_pos).rgb;\n";
+			} else {
+				code += "	CLEARCOAT_NORMAL_MAP = texture(texture_clearcoat_normal, base_uv).rgb;\n";
+			}
+			code += "	CLEARCOAT_NORMAL_MAP_DEPTH = clearcoat_normal_scale;\n";
+		}
 	}
 
 	if (features[FEATURE_SHEEN]) {
@@ -2354,6 +2381,35 @@ void BaseMaterial3D::set_clearcoat_roughness(float p_clearcoat_roughness) {
 
 float BaseMaterial3D::get_clearcoat_roughness() const {
 	return clearcoat_roughness;
+}
+
+void BaseMaterial3D::set_clearcoat_tint(const Color &p_tint) {
+	clearcoat_tint = p_tint;
+	_material_set_param(shader_names->clearcoat_tint, p_tint);
+}
+
+Color BaseMaterial3D::get_clearcoat_tint() const {
+	return clearcoat_tint;
+}
+
+void BaseMaterial3D::set_clearcoat_thickness(float p_thickness) {
+	clearcoat_thickness = p_thickness;
+	_material_set_param(shader_names->clearcoat_thickness, p_thickness);
+	// Above zero the coat is a layer with its own shader code.
+	_queue_shader_change();
+}
+
+float BaseMaterial3D::get_clearcoat_thickness() const {
+	return clearcoat_thickness;
+}
+
+void BaseMaterial3D::set_clearcoat_normal_scale(float p_scale) {
+	clearcoat_normal_scale = p_scale;
+	_material_set_param(shader_names->clearcoat_normal_scale, p_scale);
+}
+
+float BaseMaterial3D::get_clearcoat_normal_scale() const {
+	return clearcoat_normal_scale;
 }
 
 void BaseMaterial3D::set_anisotropy(float p_anisotropy) {
@@ -3524,6 +3580,15 @@ void BaseMaterial3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_clearcoat_roughness", "clearcoat_roughness"), &BaseMaterial3D::set_clearcoat_roughness);
 	ClassDB::bind_method(D_METHOD("get_clearcoat_roughness"), &BaseMaterial3D::get_clearcoat_roughness);
 
+	ClassDB::bind_method(D_METHOD("set_clearcoat_tint", "clearcoat_tint"), &BaseMaterial3D::set_clearcoat_tint);
+	ClassDB::bind_method(D_METHOD("get_clearcoat_tint"), &BaseMaterial3D::get_clearcoat_tint);
+
+	ClassDB::bind_method(D_METHOD("set_clearcoat_thickness", "clearcoat_thickness"), &BaseMaterial3D::set_clearcoat_thickness);
+	ClassDB::bind_method(D_METHOD("get_clearcoat_thickness"), &BaseMaterial3D::get_clearcoat_thickness);
+
+	ClassDB::bind_method(D_METHOD("set_clearcoat_normal_scale", "clearcoat_normal_scale"), &BaseMaterial3D::set_clearcoat_normal_scale);
+	ClassDB::bind_method(D_METHOD("get_clearcoat_normal_scale"), &BaseMaterial3D::get_clearcoat_normal_scale);
+
 	ClassDB::bind_method(D_METHOD("set_anisotropy", "anisotropy"), &BaseMaterial3D::set_anisotropy);
 	ClassDB::bind_method(D_METHOD("get_anisotropy"), &BaseMaterial3D::get_anisotropy);
 
@@ -3791,6 +3856,12 @@ void BaseMaterial3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "clearcoat", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_clearcoat", "get_clearcoat");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "clearcoat_roughness", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_clearcoat_roughness", "get_clearcoat_roughness");
 	ADD_PROPERTYI(PropertyInfo(Variant::OBJECT, "clearcoat_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_texture", "get_texture", TEXTURE_CLEARCOAT);
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "clearcoat_tint", PROPERTY_HINT_COLOR_NO_ALPHA), "set_clearcoat_tint", "get_clearcoat_tint");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "clearcoat_thickness", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_clearcoat_thickness", "get_clearcoat_thickness");
+	ADD_SUBGROUP("Normal Map", "clearcoat_normal_");
+	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "clearcoat_normal_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_feature", "get_feature", FEATURE_CLEARCOAT_NORMAL_MAPPING);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "clearcoat_normal_scale", PROPERTY_HINT_RANGE, "-16,16,0.01"), "set_clearcoat_normal_scale", "get_clearcoat_normal_scale");
+	ADD_PROPERTYI(PropertyInfo(Variant::OBJECT, "clearcoat_normal_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_texture", "get_texture", TEXTURE_CLEARCOAT_NORMAL);
 
 	ADD_GROUP("Sheen", "sheen_");
 	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "sheen_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_feature", "get_feature", FEATURE_SHEEN);
@@ -3929,6 +4000,7 @@ void BaseMaterial3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(TEXTURE_NORMAL);
 	BIND_ENUM_CONSTANT(TEXTURE_BENT_NORMAL);
 	BIND_ENUM_CONSTANT(TEXTURE_SHEEN);
+	BIND_ENUM_CONSTANT(TEXTURE_CLEARCOAT_NORMAL);
 	BIND_ENUM_CONSTANT(TEXTURE_RIM);
 	BIND_ENUM_CONSTANT(TEXTURE_CLEARCOAT);
 	BIND_ENUM_CONSTANT(TEXTURE_FLOWMAP);
@@ -3982,6 +4054,7 @@ void BaseMaterial3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(FEATURE_BENT_NORMAL_MAPPING);
 	BIND_ENUM_CONSTANT(FEATURE_PARTICLES_ANIMATION);
 	BIND_ENUM_CONSTANT(FEATURE_SHEEN);
+	BIND_ENUM_CONSTANT(FEATURE_CLEARCOAT_NORMAL_MAPPING);
 	BIND_ENUM_CONSTANT(FEATURE_MAX);
 
 	BIND_ENUM_CONSTANT(BLEND_MODE_MIX);
@@ -4095,6 +4168,9 @@ BaseMaterial3D::BaseMaterial3D(bool p_orm) :
 	set_rim_tint(0.5);
 	set_clearcoat(1);
 	set_clearcoat_roughness(0.5);
+	set_clearcoat_tint(Color(1, 1, 1));
+	set_clearcoat_thickness(0.0);
+	set_clearcoat_normal_scale(1.0);
 	set_sheen(1.0);
 	set_sheen_color(Color(1, 1, 1));
 	set_sheen_roughness(0.5);

@@ -153,6 +153,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	actions.usage_flag_pointers["BINORMAL"] = &uses_tangent;
 	actions.usage_flag_pointers["ANISOTROPY"] = &uses_tangent;
 	actions.usage_flag_pointers["ANISOTROPY_FLOW"] = &uses_tangent;
+	actions.usage_flag_pointers["CLEARCOAT_NORMAL_MAP"] = &uses_tangent;
 
 	actions.write_flag_pointers["MODELVIEW_MATRIX"] = &writes_modelview_or_projection;
 	actions.write_flag_pointers["PROJECTION_MATRIX"] = &writes_modelview_or_projection;
@@ -880,6 +881,11 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.renames["RIM_TINT"] = "rim_tint";
 		actions.renames["CLEARCOAT"] = "clearcoat";
 		actions.renames["CLEARCOAT_ROUGHNESS"] = "clearcoat_roughness";
+		actions.renames["CLEARCOAT_NORMAL"] = "clearcoat_normal";
+		actions.renames["CLEARCOAT_NORMAL_MAP"] = "clearcoat_normal_map";
+		actions.renames["CLEARCOAT_NORMAL_MAP_DEPTH"] = "clearcoat_normal_map_depth";
+		actions.renames["CLEARCOAT_TINT"] = "clearcoat_tint";
+		actions.renames["CLEARCOAT_THICKNESS"] = "clearcoat_thickness";
 		actions.renames["SHEEN"] = "sheen";
 		actions.renames["SHEEN_COLOR"] = "sheen_color";
 		actions.renames["SHEEN_ROUGHNESS"] = "sheen_roughness";
@@ -941,6 +947,11 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.usage_defines["RIM_TINT"] = "@RIM";
 		actions.usage_defines["CLEARCOAT"] = "#define LIGHT_CLEARCOAT_USED\n";
 		actions.usage_defines["CLEARCOAT_ROUGHNESS"] = "@CLEARCOAT";
+		actions.usage_defines["CLEARCOAT_NORMAL"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_NORMAL_USED\n";
+		actions.usage_defines["CLEARCOAT_NORMAL_MAP"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_NORMAL_USED\n#define TANGENT_USED\n#define CLEARCOAT_NORMAL_MAP_USED\n";
+		actions.usage_defines["CLEARCOAT_NORMAL_MAP_DEPTH"] = "@CLEARCOAT_NORMAL_MAP";
+		actions.usage_defines["CLEARCOAT_TINT"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_LAYER_USED\n";
+		actions.usage_defines["CLEARCOAT_THICKNESS"] = "@CLEARCOAT_TINT";
 		actions.usage_defines["SHEEN"] = "#define LIGHT_SHEEN_USED\n";
 		actions.usage_defines["SHEEN_COLOR"] = "@SHEEN";
 		actions.usage_defines["SHEEN_ROUGHNESS"] = "@SHEEN";

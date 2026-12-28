@@ -181,6 +181,34 @@ float light_flicker_row_time(vec2 p_screen_uv) {
 	return scene_data_block.data.flicker_timing.x + scene_data_block.data.flicker_timing.z * (p_screen_uv.y - 0.5);
 }
 
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+// Clear coat as a layer over the base (task 1104): tint, thickness, and Fresnel on the way in and on the way out. After
+// the coat of OpenPBR (Academy Software Foundation, "OpenPBR Surface" specification 1.1) and of Autodesk Standard
+// Surface: Beer-Lambert along both refracted paths, the tint being what a round trip at normal incidence keeps at a
+// thickness of 1. Total internal reflection under the coat is left out.
+hvec3 cc_layer_absorption = hvec3(1.0); // tint ^ thickness.
+
+// One over the cosine of the ray inside the coat (Snell's law, IOR 1.5).
+half cc_layer_path(half mu) {
+	return inversesqrt(half(1.0) - (half(1.0) - mu * mu) / half(2.25));
+}
+
+// What passes the coat's surface once (Schlick's Fresnel, F0 0.04).
+half cc_layer_entry(half mu, half amount) {
+	return half(1.0) - mix(half(0.04), half(1.0), SchlickFresnel(mu)) * amount;
+}
+
+// What the coat's colour leaves of light that crossed it along paths of this total length, in coat thicknesses times 2.
+hvec3 cc_layer_tint(half paths, half amount) {
+	return mix(hvec3(1.0), pow(cc_layer_absorption, hvec3(half(0.5) * paths)), amount);
+}
+
+// The mean of cc_layer_path() and of cc_layer_entry() for light from all around: 1.146, and 1 - 0.086 * amount (the
+// hemisphere's cosine weighted averages).
+#define CC_LAYER_DIFFUSE_PATH half(1.146)
+#define CC_LAYER_DIFFUSE_ENTRY(m_amount) (half(1.0) - half(0.086) * (m_amount))
+#endif // LIGHT_CLEARCOAT_LAYER_USED
+
 #ifdef LIGHT_SHEEN_USED
 // The sheen lobe of glTF's KHR_materials_sheen specification: the "Charlie" distribution of A. Conty Estevez and C. Kulla,
 // "Production Friendly Microfacet Sheen BRDF", 2017, with the visibility term of D. Neubelt and M. Pettineo, "Crafting a
@@ -334,7 +362,11 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 	diffuse_light += rim_light * rim * mix(hvec3(1.0), albedo, rim_tint) * light_color;
 #endif
 
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	hvec3 cc_attenuation = hvec3(1.0); // What the base gets and gives through the coat.
+#else
 	half cc_attenuation = half(1.0);
+#endif
 
 	// We skip checking on attenuation on directional lights to avoid a branch that is not as beneficial for directional lights as the other ones.
 	if (is_directional || attenuation > HALF_FLT_MIN) {
@@ -353,7 +385,17 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 		half Dr = D_GGX(ccNdotH, half(mix(half(0.001), half(0.1), clearcoat_roughness)), vertex_normal, H);
 		half Gr = V_Kelemen(cLdotH);
 		half Fr = mix(half(0.04), half(1.0), cLdotH5) * clearcoat;
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+		{
+			// The base's light goes in through the coat and comes out again. abs(): a backlight comes in from behind.
+			half cc_in = clamp(abs(dot(vertex_normal, L)), half(1e-4), half(1.0));
+			half cc_out = clamp(dot(vertex_normal, V), half(1e-4), half(1.0));
+			cc_attenuation = cc_layer_entry(cc_in, clearcoat) * cc_layer_entry(cc_out, clearcoat) *
+					cc_layer_tint(cc_layer_path(cc_in) + cc_layer_path(cc_out), clearcoat);
+		}
+#else
 		cc_attenuation = half(1.0) - Fr;
+#endif
 		half clearcoat_specular_brdf_NL = Dr * Gr * Fr * ccNdotL;
 		specular_light += clearcoat_specular_brdf_NL * light_color * attenuation * specular_amount;
 #ifdef LIGHT_SHEEN_USED
@@ -1447,7 +1489,11 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #else
 	half specular_amount = half(area_lights.data[idx].specular_amount);
 	half area = a_len * b_len;
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	hvec3 cc_attenuation = hvec3(1.0); // What the base gets and gives through the coat.
+#else
 	half cc_attenuation = half(1.0);
+#endif
 
 #if defined(LIGHT_TRANSMITTANCE_USED) || defined(LIGHT_BACKLIGHT_USED) || defined(LIGHT_RIM_USED) || defined(DIFFUSE_TOON)
 	hvec3 isotropic_light_color = hvec3(1.0); // independent of normal
@@ -1506,7 +1552,16 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	vec2 cc_fresnel;
 	ltc_evaluate_specular(vec3(vertex_normal), vec3(eye_vec), sqrt(mix(0.001, 0.1, float(clearcoat_roughness))), points, area_lights.data[idx].projector_rect, max_mipmap, area_light_atlas, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP, SAMPLER_LINEAR_CLAMP, ltc_lut1, ltc_lut2, cc_specular_ltc, cc_fresnel, cc_specular_tex_color);
 	half Fr = (half(0.04) * max(half(cc_fresnel.x), half(0.0)) + half(1.0 - 0.04) * max(half(cc_fresnel.y), half(0.0))) * clearcoat;
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	{
+		// No path per direction for an area: the way out is the view's, the way in that of light from all around.
+		half cc_out = clamp(dot(vertex_normal, eye_vec), half(1e-4), half(1.0));
+		cc_attenuation = cc_layer_entry(cc_out, clearcoat) * CC_LAYER_DIFFUSE_ENTRY(clearcoat) *
+				cc_layer_tint(cc_layer_path(cc_out) + CC_LAYER_DIFFUSE_PATH, clearcoat);
+	}
+#else
 	cc_attenuation = half(1.0) - Fr;
+#endif
 	specular_light += half(cc_specular_ltc) * hvec3(cc_specular_tex_color) * Fr * color * light_attenuation_ltc * specular_amount;
 #ifdef LIGHT_SHEEN_USED
 	sheen_coat_light += half(cc_specular_ltc) * hvec3(cc_specular_tex_color) * Fr * color * light_attenuation_ltc * specular_amount;

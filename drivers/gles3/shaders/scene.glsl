@@ -2127,6 +2127,34 @@ vec3 eon_brdf_NL(vec3 albedo, float r, float ndotl, float ndotv, float ldotv) {
 }
 #endif // DIFFUSE_OREN_NAYAR
 
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+// Clear coat as a layer over the base (task 1104): tint, thickness, and Fresnel on the way in and on the way out. After
+// the coat of OpenPBR (Academy Software Foundation, "OpenPBR Surface" specification 1.1) and of Autodesk Standard
+// Surface: Beer-Lambert along both refracted paths, the tint being what a round trip at normal incidence keeps at a
+// thickness of 1. Total internal reflection under the coat is left out.
+vec3 cc_layer_absorption = vec3(1.0); // tint ^ thickness.
+
+// One over the cosine of the ray inside the coat (Snell's law, IOR 1.5).
+float cc_layer_path(float mu) {
+	return inversesqrt(float(1.0) - (float(1.0) - mu * mu) / float(2.25));
+}
+
+// What passes the coat's surface once (Schlick's Fresnel, F0 0.04).
+float cc_layer_entry(float mu, float amount) {
+	return float(1.0) - (0.04 + 0.96 * pow(clamp(1.0 - mu, 0.0, 1.0), 5.0)) * amount;
+}
+
+// What the coat's colour leaves of light that crossed it along paths of this total length, in coat thicknesses times 2.
+vec3 cc_layer_tint(float paths, float amount) {
+	return mix(vec3(1.0), pow(cc_layer_absorption, vec3(float(0.5) * paths)), amount);
+}
+
+// The mean of cc_layer_path() and of cc_layer_entry() for light from all around: 1.146, and 1 - 0.086 * amount (the
+// hemisphere's cosine weighted averages).
+#define CC_LAYER_DIFFUSE_PATH float(1.146)
+#define CC_LAYER_DIFFUSE_ENTRY(m_amount) (float(1.0) - float(0.086) * (m_amount))
+#endif // LIGHT_CLEARCOAT_LAYER_USED
+
 #ifdef LIGHT_SHEEN_USED
 // The sheen lobe of glTF's KHR_materials_sheen specification: the "Charlie" distribution of A. Conty Estevez and C. Kulla,
 // "Production Friendly Microfacet Sheen BRDF", 2017, with the visibility term of D. Neubelt and M. Pettineo, "Crafting a
@@ -2160,13 +2188,23 @@ vec3 sheen_light = vec3(0.0);
 vec3 sheen_irradiance = vec3(0.0);
 // The clear coat's own highlights, which lie over the sheen and so are not dimmed by it.
 vec3 sheen_coat_light = vec3(0.0);
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+float sheen_coat_attenuation = 1.0;
+vec3 sheen_coat_ambient = vec3(0.0);
+#endif
 
 // Layers the sheen over the finished base: the base keeps what the sheen does not reflect.
 void sheen_layer(float ao, inout vec3 diffuse_light, inout vec3 ambient_light, inout vec3 specular_light) {
 	float base = 1.0 - max(sheen_reflectance.r, max(sheen_reflectance.g, sheen_reflectance.b)) * sheen_view_albedo;
 	diffuse_light *= base;
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	// The coat lies over the sheen too, and its own reflection is not dimmed by it.
+	ambient_light = ambient_light * base + sheen_irradiance * sheen_reflectance * sheen_view_albedo * sheen_coat_attenuation;
+	specular_light = (specular_light - sheen_coat_light * ao - sheen_coat_ambient) * base + (sheen_light + sheen_coat_light) * ao + sheen_coat_ambient;
+#else
 	ambient_light = ambient_light * base + sheen_irradiance * sheen_reflectance * sheen_view_albedo;
 	specular_light = (specular_light - sheen_coat_light * ao) * base + (sheen_light + sheen_coat_light) * ao;
+#endif
 }
 #endif // LIGHT_SHEEN_USED
 
@@ -2287,7 +2325,11 @@ void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, bool is_di
 	float NdotV = dot(N, V);
 	float cNdotV = max(NdotV, 1e-4);
 
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	vec3 cc_attenuation = vec3(1.0); // What the base gets and gives through the coat.
+#else
 	float cc_attenuation = 1.0;
+#endif
 
 #if defined(DIFFUSE_BURLEY) || defined(SPECULAR_SCHLICK_GGX) || defined(LIGHT_CLEARCOAT_USED) || defined(LIGHT_SHEEN_USED)
 	vec3 H = normalize(V + L);
@@ -2310,7 +2352,17 @@ void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, bool is_di
 	float Dr = D_GGX(ccNdotH, mix(0.001, 0.1, clearcoat_roughness));
 	float Gr = V_Kelemen(cLdotH);
 	float Fr = mix(0.04, 1.0, cLdotH5) * clearcoat;
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	{
+		// The base's light goes in through the coat and comes out again. abs(): a backlight comes in from behind.
+		float cc_in = clamp(abs(dot(vertex_normal, L)), 1e-4, 1.0);
+		float cc_out = clamp(dot(vertex_normal, V), 1e-4, 1.0);
+		cc_attenuation = cc_layer_entry(cc_in, clearcoat) * cc_layer_entry(cc_out, clearcoat) *
+				cc_layer_tint(cc_layer_path(cc_in) + cc_layer_path(cc_out), clearcoat);
+	}
+#else
 	cc_attenuation = 1.0 - Fr;
+#endif
 	float clearcoat_specular_brdf_NL = Dr * Gr * Fr * ccNdotL;
 
 	specular_light += clearcoat_specular_brdf_NL * light_color * attenuation * specular_amount;
@@ -2596,7 +2648,11 @@ void light_process_area(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 
 #else
 	float area = a_len * b_len;
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	vec3 cc_attenuation = vec3(1.0); // What the base gets and gives through the coat.
+#else
 	float cc_attenuation = 1.0;
+#endif
 
 #if defined(LIGHT_BACKLIGHT_USED) || defined(LIGHT_RIM_USED) || defined(DIFFUSE_TOON) || defined(SPECULAR_TOON)
 	float solid_angle = quad_solid_angle(points);
@@ -2607,7 +2663,16 @@ void light_process_area(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 	vec2 cc_fresnel = vec2(0.0);
 	ltc_evaluate_specular(vertex_normal, eye_vec, sqrt(mix(0.001, 0.1, float(clearcoat_roughness))), points, ltc_lut1, ltc_lut2, cc_specular_ltc, cc_fresnel);
 	float Fr = (0.04 * max(cc_fresnel.x, 0.0) + (1.0 - 0.04) * max(cc_fresnel.y, 0.0)) * clearcoat;
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	{
+		// No path per direction for an area: the way out is the view's, the way in that of light from all around.
+		float cc_out = clamp(dot(vertex_normal, eye_vec), 1e-4, 1.0);
+		cc_attenuation = cc_layer_entry(cc_out, clearcoat) * CC_LAYER_DIFFUSE_ENTRY(clearcoat) *
+				cc_layer_tint(cc_layer_path(cc_out) + CC_LAYER_DIFFUSE_PATH, clearcoat);
+	}
+#else
 	cc_attenuation = 1.0 - Fr;
+#endif
 	specular_light += cc_specular_ltc * Fr * light_color * light_attenuation_ltc * specular_amount;
 #ifdef LIGHT_SHEEN_USED
 	sheen_coat_light += cc_specular_ltc * Fr * light_color * light_attenuation_ltc * specular_amount;
@@ -3051,6 +3116,14 @@ void main() {
 	float rim_tint = 0.0;
 	float clearcoat = 0.0;
 	float clearcoat_roughness = 0.0;
+#ifdef CLEARCOAT_NORMAL_MAP_USED
+	vec3 clearcoat_normal_map = vec3(0.5, 0.5, 1.0);
+	float clearcoat_normal_map_depth = 1.0;
+#endif
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	vec3 clearcoat_tint = vec3(1.0);
+	float clearcoat_thickness = 1.0;
+#endif
 #ifdef LIGHT_SHEEN_USED
 	float sheen = 0.0;
 	vec3 sheen_color = vec3(1.0);
@@ -3154,6 +3227,9 @@ void main() {
 		model_normal_matrix = mat3(model_matrix);
 	}
 
+#ifdef LIGHT_CLEARCOAT_NORMAL_USED
+	vec3 clearcoat_normal = normalize(normal);
+#endif
 	{
 #CODE : FRAGMENT
 	}
@@ -3173,6 +3249,12 @@ void main() {
 #ifdef NORMAL_USED
 	vec3 geo_normal = normalize(normal);
 #endif // NORMAL_USED
+
+#ifdef LIGHT_CLEARCOAT_NORMAL_USED
+	clearcoat_normal = normalize(clearcoat_normal);
+#elif defined(LIGHT_CLEARCOAT_USED) && defined(NORMAL_USED)
+	vec3 clearcoat_normal = geo_normal;
+#endif
 
 #ifndef USE_SHADOW_TO_OPACITY
 
@@ -3249,6 +3331,14 @@ void main() {
 #elif defined(NORMAL_USED)
 	normal = geo_normal;
 #endif // NORMAL_MAP_USED
+
+#ifdef CLEARCOAT_NORMAL_MAP_USED
+	{
+		vec3 cc_map = vec3(clearcoat_normal_map.xy * 2.0 - 1.0, 0.0);
+		cc_map.z = sqrt(max(0.0, 1.0 - dot(cc_map.xy, cc_map.xy)));
+		clearcoat_normal = normalize(mix(clearcoat_normal, tangent * cc_map.x + binormal * cc_map.y + clearcoat_normal * cc_map.z, clearcoat_normal_map_depth));
+	}
+#endif // CLEARCOAT_NORMAL_MAP_USED
 
 #ifdef LIGHT_ANISOTROPY_USED
 
@@ -3396,6 +3486,17 @@ void main() {
 	energy_compensation = get_energy_compensation(f0, env_brdf_white(roughness, clamp(dot(normal, view), 0.0, 1.0)));
 #endif
 
+#if defined(LIGHT_CLEARCOAT_LAYER_USED) && !defined(MODE_UNSHADED) && !defined(MODE_RENDER_DEPTH)
+	cc_layer_absorption = pow(max(srgb_to_linear(clearcoat_tint), vec3(1e-4)), vec3(max(clearcoat_thickness, 0.0)));
+	{
+		// A rough coat blurs what is under it: OpenPBR's roughening, r' = (r^4 + 2 r_coat^4)^(1/4), as Forward+.
+		float coat_alpha = mix(0.001, 0.1, clearcoat_roughness);
+		float r2 = roughness * roughness;
+		float widened = sqrt(sqrt(min(1.0, r2 * r2 + 2.0 * coat_alpha * coat_alpha)));
+		roughness = mix(roughness, widened, clearcoat);
+	}
+#endif // LIGHT_CLEARCOAT_LAYER_USED
+
 #if defined(LIGHT_SHEEN_USED) && !defined(MODE_UNSHADED) && !defined(MODE_RENDER_DEPTH)
 	{
 		sheen_reflectance = clamp(srgb_to_linear(sheen_color) * sheen, vec3(0.0), vec3(1.0));
@@ -3517,6 +3618,63 @@ void main() {
 		}
 	}
 #endif // DISABLE_REFLECTION_PROBE
+
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	// The coat's own reflection, sky and probes. A coat without the layer properties has none in this renderer.
+	vec3 cc_specular_light = vec3(0.0);
+	{
+		float coat_alpha = mix(0.001, 0.1, clearcoat_roughness);
+		vec3 cc_ref_vec = normalize(mix(reflect(-view, clearcoat_normal), clearcoat_normal, coat_alpha));
+#ifdef USE_RADIANCE_MAP
+		if (scene_data_block.data.use_reflection_cubemap) {
+			cc_specular_light = radiance_decode(textureLod(radiance_map, mat3(scene_data_block.data.radiance_inverse_xform) * cc_ref_vec, sqrt(coat_alpha) * SKY_ROUGHNESS_MAX_LOD).rgb);
+			cc_specular_light *= scene_data_block.data.IBL_exposure_normalization * scene_data_block.data.ambient_light_color_energy.a;
+		}
+#endif // USE_RADIANCE_MAP
+		if (scene_data_block.data.use_reflection_color) {
+			cc_specular_light = scene_data_block.data.reflection_color.rgb * scene_data_block.data.ambient_light_color_energy.a;
+		}
+#ifndef DISABLE_REFLECTION_PROBE
+		vec4 cc_reflection_accum = vec4(0.0);
+		vec4 cc_unused_ambient = vec4(0.0, 0.0, 0.0, 1.0);
+#ifdef REFLECTION_PROBE_ARRAY
+		for (uint i = 0u; i < refprobe_slots.z && cc_reflection_accum.a < 1.0; i++) {
+			uint slot = (refprobe_slots[i >> 2u] >> ((i & 3u) * 8u)) & 0xFFu;
+			reflection_process(float(slot), cc_ref_vec, clearcoat_normal, vertex_interp, reflection_probes[slot].local_matrix,
+					reflection_probes[slot].box_project_pad.x > 0.5, reflection_probes[slot].box_extents_intensity.xyz, reflection_probes[slot].box_offset_blend_distance.xyz,
+					reflection_probes[slot].box_extents_intensity.w, reflection_probes[slot].box_offset_blend_distance.w, int(reflection_probes[slot].ambient_color_mode.w), vec4(reflection_probes[slot].ambient_color_mode.rgb, 1.0),
+					coat_alpha, cc_reflection_accum, cc_unused_ambient);
+		}
+#else
+#ifdef VARIANTS_PER_VIEW
+		if (refprobe_count > 0u) {
+#endif
+			reflection_process(refprobe1_texture, cc_ref_vec, clearcoat_normal, vertex_interp, refprobe1_local_matrix,
+					refprobe1_use_box_project, refprobe1_box_extents, refprobe1_box_offset,
+					refprobe1_intensity, refprobe1_blend_distance, refprobe1_ambient_mode, refprobe1_ambient_color,
+					coat_alpha, cc_reflection_accum, cc_unused_ambient);
+#ifdef VARIANTS_PER_VIEW
+		}
+#endif
+#ifdef SECOND_REFLECTION_PROBE
+#ifdef VARIANTS_PER_VIEW
+		if (refprobe_count > 1u) {
+#endif
+			reflection_process(refprobe2_texture, cc_ref_vec, clearcoat_normal, vertex_interp, refprobe2_local_matrix,
+					refprobe2_use_box_project, refprobe2_box_extents, refprobe2_box_offset,
+					refprobe2_intensity, refprobe2_blend_distance, refprobe2_ambient_mode, refprobe2_ambient_color,
+					coat_alpha, cc_reflection_accum, cc_unused_ambient);
+#ifdef VARIANTS_PER_VIEW
+		}
+#endif
+#endif // SECOND_REFLECTION_PROBE
+#endif // REFLECTION_PROBE_ARRAY
+		if (cc_reflection_accum.a > 0.0) {
+			cc_specular_light = cc_reflection_accum.rgb + cc_specular_light * max(0.0, 1.0 - cc_reflection_accum.a);
+		}
+#endif // DISABLE_REFLECTION_PROBE
+	}
+#endif // LIGHT_CLEARCOAT_LAYER_USED
 
 #if defined(CUSTOM_RADIANCE_USED)
 	specular_light = mix(specular_light, custom_radiance.rgb, custom_radiance.a);
@@ -3718,6 +3876,21 @@ void main() {
 		vec2 env = env_brdf_approx(roughness, ndotv);
 		specular_light *= get_energy_compensation(f0, env.x + env.y) * (env.x * f0 + env.y * clamp(50.0 * f0.g, metallic, 1.0));
 		energy_compensation = get_energy_compensation(f0, env_brdf_white(roughness, ndotv));
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+		{
+			// What is under the coat is seen in and out through it, and the coat's reflection lies over it.
+			float cc_ndotv = clamp(dot(clearcoat_normal, view), 1e-4, 1.0);
+			float cc_entry = cc_layer_entry(cc_ndotv, clearcoat);
+			float cc_path = cc_layer_path(cc_ndotv);
+			ambient_light *= cc_entry * CC_LAYER_DIFFUSE_ENTRY(clearcoat) * cc_layer_tint(cc_path + CC_LAYER_DIFFUSE_PATH, clearcoat);
+			specular_light *= cc_entry * cc_entry * cc_layer_tint(2.0 * cc_path, clearcoat);
+			specular_light += cc_specular_light * (1.0 - cc_entry);
+#ifdef LIGHT_SHEEN_USED
+			sheen_coat_attenuation = cc_entry;
+			sheen_coat_ambient = cc_specular_light * (1.0 - cc_entry);
+#endif
+		}
+#endif // LIGHT_CLEARCOAT_LAYER_USED
 #endif
 	}
 #endif // !AMBIENT_LIGHT_DISABLED
@@ -3749,7 +3922,7 @@ void main() {
 				rim, rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+				clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal,
@@ -3775,7 +3948,7 @@ void main() {
 				rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+				clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal, tangent, anisotropy,
@@ -3799,7 +3972,7 @@ void main() {
 				rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+				clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal, tangent, anisotropy,
@@ -3823,7 +3996,7 @@ void main() {
 				rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+				clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal, tangent, anisotropy,
@@ -4059,7 +4232,7 @@ void main() {
 				rim, rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+				clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal,
@@ -4102,7 +4275,7 @@ void main() {
 			rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-			clearcoat, clearcoat_roughness, geo_normal,
+			clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 			binormal, tangent, anisotropy,
@@ -4133,7 +4306,7 @@ void main() {
 			rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-			clearcoat, clearcoat_roughness, geo_normal,
+			clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_RIM_USED
 #ifdef LIGHT_ANISOTROPY_USED
 			binormal, tangent, anisotropy,
@@ -4167,7 +4340,7 @@ void main() {
 				rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+				clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal, tangent, anisotropy,
@@ -4193,7 +4366,7 @@ void main() {
 				rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+				clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal, tangent, anisotropy,

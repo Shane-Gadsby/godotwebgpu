@@ -147,11 +147,26 @@
 			If [code]true[/code], clearcoat rendering is enabled. Adds a secondary transparent pass to the lighting calculation resulting in an added specular blob. This makes materials appear as if they have a clear layer on them that can be either glossy or rough.
 			[b]Note:[/b] Clearcoat rendering is not visible if the material's [member shading_mode] is [constant SHADING_MODE_UNSHADED].
 		</member>
+		<member name="clearcoat_normal_enabled" type="bool" setter="set_feature" getter="get_feature" default="false">
+			If [code]true[/code], the clear coat has a normal map of its own, [member clearcoat_normal_texture]. Otherwise the coat follows the mesh's normals and ignores [member normal_texture], as a smooth lacquer over a rough surface does.
+		</member>
+		<member name="clearcoat_normal_scale" type="float" setter="set_clearcoat_normal_scale" getter="get_clearcoat_normal_scale" default="1.0">
+			Strength of [member clearcoat_normal_texture].
+		</member>
+		<member name="clearcoat_normal_texture" type="Texture2D" setter="set_texture" getter="get_texture">
+			Normal map of the clear coat alone, for orange peel on paint, the waves of brushed lacquer or a film of water. Read as [member normal_texture] is.
+		</member>
 		<member name="clearcoat_roughness" type="float" setter="set_clearcoat_roughness" getter="get_clearcoat_roughness" default="0.5">
 			Sets the roughness of the clearcoat pass. A higher value results in a rougher clearcoat while a lower value results in a smoother clearcoat.
 		</member>
 		<member name="clearcoat_texture" type="Texture2D" setter="set_texture" getter="get_texture">
 			Texture that defines the strength of the clearcoat effect and the glossiness of the clearcoat. Strength is specified in the red channel while glossiness is specified in the green channel.
+		</member>
+		<member name="clearcoat_thickness" type="float" setter="set_clearcoat_thickness" getter="get_clearcoat_thickness" default="0.0">
+			Above [code]0[/code] the clear coat is a layer over the rest of the material: what is under it is seen through [member clearcoat_tint] (deeper colour at grazing angles, as the path through the coat is longer), dimmed by the coat's reflection both on the way in and on the way out, and blurred by a rough coat. [code]1[/code] is the thickness at which a surface seen head on takes exactly the tint. [code]0[/code] is the plain clear coat: a second highlight over the material.
+		</member>
+		<member name="clearcoat_tint" type="Color" setter="set_clearcoat_tint" getter="get_clearcoat_tint" default="Color(1, 1, 1, 1)">
+			Colour of the clear coat. Only has an effect while [member clearcoat_thickness] is above [code]0[/code].
 		</member>
 		<member name="cull_mode" type="int" setter="set_cull_mode" getter="get_cull_mode" enum="BaseMaterial3D.CullMode" default="0">
 			Determines which side of the triangle to cull depending on whether the triangle faces towards or away from the camera.
@@ -536,7 +551,10 @@
 			Texture specifying per-pixel bent normal vector.
 		</constant>
 		<constant name="TEXTURE_SHEEN" value="19" enum="TextureParam">
-			Texture multiplying the sheen's color (RGB) and roughness (alpha).
+			Texture multiplying the sheen's colour (RGB) and roughness (alpha).
+		</constant>
+		<constant name="TEXTURE_CLEARCOAT_NORMAL" value="20" enum="TextureParam">
+			Texture specifying the clear coat's normal map.
 		</constant>
 		<constant name="TEXTURE_RIM" value="5" enum="TextureParam">
 			Texture specifying per-pixel rim value.
@@ -577,7 +595,7 @@
 		<constant name="TEXTURE_ORM" value="17" enum="TextureParam">
 			Texture holding ambient occlusion, roughness, and metallic.
 		</constant>
-		<constant name="TEXTURE_MAX" value="20" enum="TextureParam">
+		<constant name="TEXTURE_MAX" value="21" enum="TextureParam">
 			Represents the size of the [enum TextureParam] enum.
 		</constant>
 		<constant name="TEXTURE_FILTER_NEAREST" value="0" enum="TextureFilter">
@@ -683,7 +701,10 @@
 		<constant name="FEATURE_SHEEN" value="14" enum="Feature">
 			Constant for setting [member sheen_enabled].
 		</constant>
-		<constant name="FEATURE_MAX" value="15" enum="Feature">
+		<constant name="FEATURE_CLEARCOAT_NORMAL_MAPPING" value="15" enum="Feature">
+			Constant for setting [member clearcoat_normal_enabled].
+		</constant>
+		<constant name="FEATURE_MAX" value="16" enum="Feature">
 			Represents the size of the [enum Feature] enum.
 		</constant>
 		<constant name="BLEND_MODE_MIX" value="0" enum="BlendMode">
