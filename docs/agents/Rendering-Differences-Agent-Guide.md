@@ -37,7 +37,7 @@ dynamic resolution, spatial audio, and performance. Keep to what you can act on.
 | Capability | Ask | Forward+ native (Vulkan) | Forward+ web (WebGPU) | Mobile | Compatibility |
 | --- | --- | --- | --- | --- | --- |
 | Hardware ray tracing | `RenderingServer.is_raytracing_supported()`, `Viewport.is_raytracing_supported()` | RTX-class GPUs with ray queries | no | no | no |
-| DLSS | `RenderingServer.is_dlss_supported()` | only in a build you make with NVIDIA's SDK | no (FSR 2 used) | no | no |
+| DLSS | `RenderingServer.is_dlss_supported()` | only in builds you make with NVIDIA's SDK (exports: below) | no (FSR 2 used) | no | no |
 | FSR 3 upscaling, frame generation | `is_fsr3_supported()`, `is_fsr3_frame_generation_supported()` | yes (frame generation on Vulkan) | no (FSR 2 used) | no | no |
 | Virtual geometry | `is_virtual_geometry_supported()` | Vulkan, with multi-draw-indirect count | no (full-detail meshes) | no | no |
 | GPU-driven culling | `is_gpu_driven_supported()` | yes | no (CPU culling) | no | no |
@@ -163,6 +163,10 @@ antialiasing (Native AA, DLAA).
 - The quality level fixes the render resolution, so `Viewport.scaling_3d_scale` does not apply while FSR 3 or DLSS is in use.
   `Viewport.fsr_sharpness` (0.2) sets sharpening. Quality enums: `Viewport.FSR3_QUALITY_NATIVE_AA`, `_QUALITY`, `_BALANCED`,
   `_PERFORMANCE`, `_ULTRA_PERFORMANCE`; `Viewport.DLSS_QUALITY_DLAA`, `_QUALITY`, `_BALANCED`, `_PERFORMANCE`, `_ULTRA_PERFORMANCE`.
+- **Shipping DLSS in your own game** (Linux x86_64 only): `install_dlss.py --accept-nvidia-license`, then
+  `./build-linux.sh --dlss-templates`, then the Linux export preset's `dlss/enabled` (off by default). On, the export uses the
+  `linux_<release|debug>.x86_64.dlss` template and copies NVIDIA's libraries, and fails if either is missing. Off, no NVIDIA
+  file is exported. NVIDIA's licence applies to the game (notify them before a commercial release, attribution, EULA terms).
 - DLSS Ray Reconstruction (`Viewport.dlss_ray_reconstruction`) replaces the denoiser of the hardware ray traced effects.
 - **On the web** a viewport that asks for FSR 3 or DLSS renders with FSR 2 at the same quality's resolution, and frame generation
   does nothing. In Mobile and Compatibility such a viewport renders with bilinear scaling.
