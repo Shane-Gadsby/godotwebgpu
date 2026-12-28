@@ -30,13 +30,92 @@
 
 #include "shadow_clipmap_rd.h"
 
+#include "core/io/marshalls.h"
+#include "core/object/callable_mp.h"
+#include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/scene_feature_textures.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_device.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 namespace RendererRD {
 
 namespace {
 uint64_t next_generation = 1;
+// An answer older than this many frames says nothing (the pre-pass did not run, or readbacks stopped).
+constexpr uint64_t WANTED_STALE_FRAMES = 16;
+} // namespace
+
+ShadowClipmapRD::ShadowClipmapRD() {
+	Vector<String> modes;
+	modes.push_back("\n");
+	modes.push_back("\n#define USE_MSAA\n");
+	wanted_shader.initialize(modes);
+	wanted_shader_version = wanted_shader.version_create();
+	for (int i = 0; i < 2; i++) {
+		wanted_pipelines[i] = RD::get_singleton()->compute_pipeline_create(wanted_shader.version_get_shader(wanted_shader_version, i));
+	}
+}
+
+ShadowClipmapRD::~ShadowClipmapRD() {
+	wanted_shader.version_free(wanted_shader_version);
+}
+
+void ShadowClipmapRD::find_wanted_levels(RenderBuffersShadowClipmap *p_data, RID p_depth, bool p_msaa, const Size2i &p_size, const Projection &p_projection) {
+	const uint32_t near_count = uint32_t(p_data->frame_data.header2[3]);
+	if (near_count == 0 || p_data->wanted_pending) {
+		return;
+	}
+	RD *rd = RD::get_singleton();
+	if (p_data->wanted_buffer.is_null()) {
+		p_data->wanted_buffer = rd->storage_buffer_create(sizeof(uint32_t));
+		rd->set_resource_name(p_data->wanted_buffer, "Shadow clipmap wanted levels");
+	}
+	const uint32_t zero = 0;
+	rd->buffer_update(p_data->wanted_buffer, 0, sizeof(uint32_t), &zero);
+
+	const int mode = p_msaa ? 1 : 0;
+	const RID shader = wanted_shader.version_get_shader(wanted_shader_version, mode);
+	RID sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, p_depth }));
+	RD::Uniform u_wanted(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_data->wanted_buffer);
+
+	WantedPushConstant push = {};
+	const Projection inverse = p_projection.inverse();
+	for (int i = 0; i < 16; i++) {
+		push.inv_projection[i] = float(inverse.columns[i / 4][i % 4]);
+	}
+	push.size[0] = p_size.x;
+	push.size[1] = p_size.y;
+	push.inner_radius = p_data->frame_data.header[2];
+	push.lens = p_data->frame_data.header2[1];
+	push.near_count = near_count;
+
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, wanted_pipelines[mode]);
+	rd->compute_list_bind_uniform_set(compute_list, UniformSetCacheRD::get_singleton()->get_cache(shader, 0, u_depth, u_wanted), 0);
+	rd->compute_list_set_push_constant(compute_list, &push, sizeof(WantedPushConstant));
+	rd->compute_list_dispatch_threads(compute_list, (p_size.x + 7) / 8, (p_size.y + 7) / 8, 1);
+	rd->compute_list_end();
+
+	p_data->wanted_pending = rd->buffer_get_data_async(p_data->wanted_buffer, callable_mp(p_data, &RenderBuffersShadowClipmap::_wanted_done)) == OK;
+}
+
+void ShadowClipmapRD::RenderBuffersShadowClipmap::_wanted_done(const Vector<uint8_t> &p_data) {
+	wanted_pending = false;
+	if (p_data.size() < int(sizeof(uint32_t))) {
+		return;
+	}
+	wanted = decode_uint32(p_data.ptr());
+	wanted_frame = RSG::rasterizer->get_frame_number();
+}
+
+uint32_t ShadowClipmapRD::RenderBuffersShadowClipmap::get_near_wanted(uint64_t p_frame) const {
+	if (wanted_frame == 0 || p_frame > wanted_frame + WANTED_STALE_FRAMES) {
+		return 0xFFFFFFFF;
+	}
+	return wanted;
 }
 
 bool ShadowClipmapRD::device_supported() {
@@ -101,6 +180,12 @@ void ShadowClipmapRD::RenderBuffersShadowClipmap::free_textures() {
 		rd->free_rid(ubo);
 		ubo = RID();
 	}
+	if (wanted_buffer.is_valid()) {
+		rd->free_rid(wanted_buffer);
+		wanted_buffer = RID();
+	}
+	wanted_frame = 0;
+	wanted_pending = false;
 	resolution = 0;
 	levels = 0;
 }

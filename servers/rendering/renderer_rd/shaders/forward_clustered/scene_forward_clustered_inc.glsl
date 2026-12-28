@@ -594,14 +594,16 @@ struct ShadowClipmapLevel {
 	vec4 camera; // Camera in the level's torus uv (x, y), near plane minus camera z, 1 / depth range.
 	vec4 params; // Texel size, physical page of the window's first page (x, y), nominal radius.
 	vec4 bias; // Depth bias, normal bias (metres), transmittance bias, texel size.
+	vec4 place; // Layer, dynamic layer (or -1), texels per axis, quadrant of a shared near layer.
+	vec4 focus; // Where the window wants its center, minus the camera (light x, y).
 };
 
 layout(set = 1, binding = 47, std140) uniform ShadowClipmapData {
 	vec4 view_to_light[3]; // The light's x, y and z axes in view space.
 	vec4 header; // Level count, 1 / resolution, nominal radius of level 0.
 	vec4 header2;
-	ShadowClipmapLevel levels[12];
-	uvec4 valid[96]; // 32 words (rows of pages) per level.
+	ShadowClipmapLevel levels[16];
+	uvec4 valid[128]; // 32 words (rows of pages) per level.
 }
 shadow_clipmap;
 #endif
