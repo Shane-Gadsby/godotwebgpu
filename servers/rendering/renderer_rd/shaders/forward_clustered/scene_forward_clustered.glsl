@@ -1746,6 +1746,41 @@ vec3 encode24(vec3 v) {
 }
 #endif // MODE_RENDER_NORMAL_ROUGHNESS
 
+#if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && !defined(SPECULAR_OCCLUSION_DISABLED)
+// How much of the specular cone lies inside the visibility cone around the bent normal, cosine weighted:
+// https://blog.selfshadow.com/publications/s2016-shading-course/activision/s2016_pbs_activision_occlusion.pdf
+// The visibility cone's aperture follows from the ambient occlusion (p_ao = 1 is the whole hemisphere).
+float cone_specular_occlusion(float p_ao, float p_roughness, vec3 p_bent_normal, vec3 p_reflect_dir) {
+	float cos_a_v = sqrt(max(1.0 - p_ao, 0.0));
+	float limited_roughness = max(p_roughness, 0.01); // Avoid artifacts at really low roughness.
+	float cos_a_s = exp2((-log(10.0) / log(2.0)) * limited_roughness * limited_roughness);
+	float cos_b = clamp(dot(p_bent_normal, p_reflect_dir), -1.0, 1.0);
+
+	// Intersection between the spherical caps of the visibility and specular cone.
+	// Based on Christopher Oat and Pedro V. Sander's "Ambient aperture lighting":
+	// https://advances.realtimerendering.com/s2006/Chapter8-Ambient_Aperture_Lighting.pdf
+	float r1 = acos(cos_a_v);
+	float r2 = acos(cos_a_s);
+	float d = acos(cos_b);
+	float area = 0.0;
+
+	if (d <= max(r1, r2) - min(r1, r2)) {
+		// One cap is enclosed in the other.
+		area = M_TAU - M_TAU * max(cos_a_v, cos_a_s);
+	} else if (d >= r1 + r2) {
+		// No intersection.
+		area = 0.0;
+	} else {
+		float delta = abs(r1 - r2);
+		float x = 1.0 - clamp((d - delta) / (r1 + r2 - delta), 0.0, 1.0);
+		area = smoothstep(0.0, 1.0, x);
+		area *= M_TAU - M_TAU * max(cos_a_v, cos_a_s);
+	}
+
+	return area / (M_TAU * (1.0 - cos_a_s));
+}
+#endif
+
 void fragment_shader(in SceneData scene_data) {
 	uint instance_index = sc_multimesh() ? draw_call.instance_index : instance_index_interp;
 
@@ -2393,6 +2428,23 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 indirect_normal = normal;
 #endif
 
+	// Where the sky ambient is read from. With GTAO's bent normals (opaque surfaces only, whose depth they were made
+	// from) it leans towards the open side; a material's own bent normal map is kept on top.
+	vec3 ambient_normal = indirect_normal;
+	bool use_screen_bent_normal = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS);
+	if (use_screen_bent_normal) {
+#ifdef USE_MULTIVIEW
+		vec2 bent_encoded = textureLod(sampler2DArray(ao_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, ViewIndex), 0.0).gb * 2.0 - 1.0;
+#else
+		vec2 bent_encoded = textureLod(sampler2D(ao_buffer, SAMPLER_LINEAR_CLAMP), screen_uv, 0.0).gb * 2.0 - 1.0;
+#endif
+		// Octahedral decode, as effects/gtao.glsl encodes it.
+		vec3 screen_bent_normal = vec3(bent_encoded, 1.0 - abs(bent_encoded.x) - abs(bent_encoded.y));
+		float unfold = max(-screen_bent_normal.z, 0.0);
+		screen_bent_normal.xy += vec2(screen_bent_normal.x >= 0.0 ? -unfold : unfold, screen_bent_normal.y >= 0.0 ? -unfold : unfold);
+		ambient_normal = normalize(indirect_normal + normalize(screen_bent_normal) - normal);
+	}
+
 	if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_REFLECTION_CUBEMAP)) {
 #ifdef LIGHT_ANISOTROPY_USED
 		// https://google.github.io/filament/Filament.html#lighting/imagebasedlights/anisotropy
@@ -2446,7 +2498,7 @@ void fragment_shader(in SceneData scene_data) {
 		ambient_light = scene_data.ambient_light_color_energy.rgb;
 
 		if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_AMBIENT_CUBEMAP)) {
-			vec3 ambient_dir = scene_data.radiance_inverse_xform * indirect_normal;
+			vec3 ambient_dir = scene_data.radiance_inverse_xform * ambient_normal;
 #ifdef USE_RADIANCE_OCTMAP_ARRAY
 			float ambient_lod = vec3_to_oct_lod(dFdx(ambient_dir), dFdy(ambient_dir), scene_data_block.data.radiance_pixel_size);
 			vec2 ambient_uv = vec3_to_oct_with_border(ambient_dir, vec2(scene_data_block.data.radiance_border_size, 1.0 - scene_data_block.data.radiance_border_size * 2.0));
@@ -2928,36 +2980,7 @@ void fragment_shader(in SceneData scene_data) {
 #endif // MULTI_BOUNCE_OCCLUSION_ENABLED
 #ifndef SPECULAR_OCCLUSION_DISABLED
 #ifdef BENT_NORMAL_MAP_USED
-		// Apply cone to cone intersection with cosine weighted assumption:
-		// https://blog.selfshadow.com/publications/s2016-shading-course/activision/s2016_pbs_activision_occlusion.pdf
-		float cos_a_v = sqrt(1.0 - ao);
-		float limited_roughness = max(roughness, 0.01); // Avoid artifacts at really low roughness.
-		float cos_a_s = exp2((-log(10.0) / log(2.0)) * limited_roughness * limited_roughness);
-		float cos_b = dot(bent_normal_vector, reflect(-view, normal));
-
-		// Intersection between the spherical caps of the visibility and specular cone.
-		// Based on Christopher Oat and Pedro V. Sander's "Ambient aperture lighting":
-		// https://advances.realtimerendering.com/s2006/Chapter8-Ambient_Aperture_Lighting.pdf
-		float r1 = acos(cos_a_v);
-		float r2 = acos(cos_a_s);
-		float d = acos(cos_b);
-		float area = 0.0;
-
-		if (d <= max(r1, r2) - min(r1, r2)) {
-			// One cap is enclosed in the other.
-			area = M_TAU - M_TAU * max(cos_a_v, cos_a_s);
-		} else if (d >= r1 + r2) {
-			// No intersection.
-			area = 0.0;
-		} else {
-			float delta = abs(r1 - r2);
-			float x = 1.0 - clamp((d - delta) / (r1 + r2 - delta), 0.0, 1.0);
-			area = smoothstep(0.0, 1.0, x);
-			area *= M_TAU - M_TAU * max(cos_a_v, cos_a_s);
-		}
-
-		float specular_occlusion = area / (M_TAU * (1.0 - cos_a_s));
-		indirect_specular_light *= specular_occlusion;
+		indirect_specular_light *= cone_specular_occlusion(ao, roughness, use_screen_bent_normal ? ambient_normal : bent_normal_vector, reflect(-view, normal));
 #else // BENT_NORMAL_MAP_USED
 		float specular_occlusion = (ambient_light.r * 0.3 + ambient_light.g * 0.59 + ambient_light.b * 0.11) * 2.0; // Luminance of ambient light.
 		specular_occlusion = min(specular_occlusion * 4.0, 1.0); // This multiplication preserves speculars on bright areas.
@@ -2967,6 +2990,13 @@ void fragment_shader(in SceneData scene_data) {
 		// Low enough for occlusion, high enough for reaction to lights and shadows.
 		specular_occlusion = max(min(reflective_f * specular_occlusion * 10.0, 1.0), specular_occlusion);
 		indirect_specular_light *= specular_occlusion;
+
+		if (use_screen_bent_normal) {
+			// Relative to the same cone with nothing in the way, so an unoccluded surface keeps its reflection.
+			vec3 specular_dir = reflect(-view, normal);
+			float open = cone_specular_occlusion(1.0, roughness, normal, specular_dir);
+			indirect_specular_light *= min(cone_specular_occlusion(ao, roughness, ambient_normal, specular_dir) / max(open, 1e-4), 1.0);
+		}
 #endif // BENT_NORMAL_MAP_USED
 #endif // SPECULAR_OCCLUSION_DISABLED
 #ifdef LIGHT_SHEEN_USED

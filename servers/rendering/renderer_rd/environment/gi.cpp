@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/math/geometry_3d.h"
+#include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -4098,7 +4099,7 @@ void GI::RenderBuffersGI::free_data() {
 	}
 }
 
-void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices, RID p_environment, uint32_t p_view_count, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_cam_transform, const PagedArray<RID> &p_voxel_gi_instances) {
+void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices, RID p_environment, uint32_t p_view_count, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_cam_transform, const PagedArray<RID> &p_voxel_gi_instances, bool p_use_bent_normals) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 
@@ -4179,6 +4180,9 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 	push_constant.orthogonal = p_projections[0].is_orthogonal();
 	push_constant.z_near = p_projections[0].get_z_near();
 	push_constant.z_far = p_projections[0].get_z_far();
+	// The structure's padding is not zeroed anywhere else, and the shader reads this one.
+	push_constant.use_bent_normals = p_use_bent_normals;
+	push_constant.pad3 = 0;
 
 	// these are only used if we have 1 view, else we use the projections in our scene data
 	push_constant.proj_info[0] = -2.0f / (internal_size.x * p_projections[0].columns[0][0]);
@@ -4219,8 +4223,16 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 	for (uint32_t v = 0; v < p_view_count; v++) {
 		push_constant.view_index = v;
 
+		// The ambient occlusion texture that holds the GTAO bent normals (scene_forward_clustered reads the same one).
+		RID bent_normals = p_use_bent_normals ? p_render_buffers->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, v, 0) : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+		if (rbgi->uniform_set_bent_normals[v] != bent_normals && rbgi->uniform_set[v].is_valid() && RD::get_singleton()->uniform_set_is_valid(rbgi->uniform_set[v])) {
+			RD::get_singleton()->free_rid(rbgi->uniform_set[v]);
+			rbgi->uniform_set[v] = RID();
+		}
+
 		// setup our uniform set
 		if (rbgi->uniform_set[v].is_null() || !RD::get_singleton()->uniform_set_is_valid(rbgi->uniform_set[v])) {
+			rbgi->uniform_set_bent_normals[v] = bent_normals;
 			Vector<RD::Uniform> uniforms;
 			{
 				RID sdf_ids[SDFGI::MAX_CASCADES];
@@ -4359,6 +4371,13 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 				u.binding = 19;
 				RID buffer = has_vrs_texture ? p_render_buffers->get_texture_slice(RB_SCOPE_VRS, RB_TEXTURE, v, 0) : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_VRS);
 				u.append_id(buffer);
+				uniforms.push_back(u);
+			}
+			{
+				RD::Uniform u;
+				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+				u.binding = 20;
+				u.append_id(bent_normals);
 				uniforms.push_back(u);
 			}
 

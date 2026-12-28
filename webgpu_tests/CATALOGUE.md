@@ -1141,6 +1141,11 @@ webgpu_tests/lighting_truth/run.sh <editor binary> [out dir]   # VARIANTS=base,r
 # With sdfgi_y75 it also runs the scroll test (task 1156): the windowless room after jumping there, after walking there from room A
 # and for a camera that started there must be the same picture (at most 0.1% of pixels over 16 levels at 8 times exposure).
 
+# GTAO's bent normals and visibility bitmask (task 1134): a corner under a two colour sky takes its light from the open
+# side, SDFGI ambient follows, a thin rod lets light behind it with the bitmask, bent normals leave the occlusion alone,
+# and switching everything off again gives the same picture. Real GPU, takes the gpu lock itself, about a minute:
+webgpu_tests/gtao_bent_normals/run.sh <editor binary> [out dir]
+
 ## DLSS in your own game, and no NVIDIA code in a release (task 1113)
 
 ```bash
