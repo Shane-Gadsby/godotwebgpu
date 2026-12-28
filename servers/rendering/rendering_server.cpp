@@ -1434,6 +1434,8 @@ Error RenderingServer::mesh_create_surface_data_from_arrays(RenderingServerTypes
 	surface_data.lods = lods;
 	surface_data.uv_scale = uv_scale;
 
+	surface_data.built_from_arrays = true;
+
 	return OK;
 }
 

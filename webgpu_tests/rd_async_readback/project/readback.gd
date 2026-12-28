@@ -45,6 +45,7 @@ func _run() -> void:
 			rd.texture_get_data_async(texture, 0, func(data: PackedByteArray) -> void: done.call(data == bytes)))
 	if rd:
 		await _clear_cases(rd)
+	await _mesh_cases()
 	await _case("texture_2d_get_async", func(done: Callable) -> void:
 		RenderingServer.texture_2d_get_async(texture_2d.get_rid(), func(image: Image) -> void:
 			done.call(image != null and image.get_data() == bytes)))
@@ -81,6 +82,51 @@ func _clear_cases(rd: RenderingDevice) -> void:
 				rd.texture_clear(texture, color, 0, 1, 0, 1)
 				rd.texture_get_data_async(texture, 0, func(data: PackedByteArray) -> void: done.call(data == wanted)))
 		rd.free_rid(texture)
+
+
+# A mesh built at run time gives its arrays and its collision shape at once (board task 1157). On the web they are
+# read back from the GPU, so for the first frames the engine answers from the arrays the mesh was made from, and lets
+# them go after that.
+func _mesh_cases() -> void:
+	var vertices := PackedVector3Array([Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(1, 0, 1)])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 2, 1, 3])
+	var from_arrays := ArrayMesh.new()
+	from_arrays.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	from_arrays.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in [0, 1, 2, 2, 1, 3]:
+		tool.add_vertex(vertices[i])
+	var committed := tool.commit()
+	var old := ArrayMesh.new()
+	old.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+
+	for target: Array in [["ArrayMesh", from_arrays, 4], ["SurfaceTool", committed, 2]]:
+		var shape: ConcavePolygonShape3D = (target[1] as ArrayMesh).create_trimesh_shape()
+		_check("create_trimesh_shape at once, %s" % target[0], shape != null and shape.get_faces().size() == target[2] * 3)
+	var got := from_arrays.surface_get_arrays(1)
+	_check("surface_get_arrays at once", not got.is_empty() and got[Mesh.ARRAY_VERTEX] == vertices and got[Mesh.ARRAY_INDEX] == arrays[Mesh.ARRAY_INDEX])
+	# A changed surface is read from the GPU again, never answered from what it was made from.
+	var moved := PackedVector3Array([Vector3(0, 5, 0)]).to_byte_array()
+	from_arrays.surface_update_vertex_region(0, 0, moved)
+	got = from_arrays.surface_get_arrays(0)
+	_check("surface_get_arrays after an update", got.is_empty() or got[Mesh.ARRAY_VERTEX][0] == Vector3(0, 5, 0))
+
+	if OS.has_feature("web"):
+		for i in 4:
+			RenderingServer.force_draw()
+			await get_tree().process_frame
+		# Let go: the first read of an old mesh is a read back from the GPU, which has not arrived yet.
+		_check("arrays are let go after the first frames", old.surface_get_arrays(0).is_empty())
+
+
+func _check(case: String, ok: bool) -> void:
+	print("%s %s" % ["ok" if ok else "FAIL", case])
+	if not ok:
+		failures += 1
 
 
 func _still(iterations: int) -> int:
