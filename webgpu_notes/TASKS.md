@@ -8968,7 +8968,7 @@ The working notes these entries (4.577 to 4.664) were condensed from, with every
 
 - Spatial audio (1072, 1168): bus effects do not colour the reverb; early reflections, more bands and three-bend diffraction are not built; only the `nothreads` web export was run.
 - Hair (1119): area lights light ribbons and shell with default shading (needs the light's unclipped form factor); the strand pass was not run in a browser.
-- Sun shadows (1131, 1172): the map holds one surface, so rays pass under floating casters; cheaper than 1172 needs a max height per page; native and web differ on thin far shadows (4.671).
+- Sun shadows (1131, 1172): the map holds one surface, so rays pass under floating casters; cheaper than 1172 needs a max height per page.
 - HTML UI (1170, 1145): a follow on a recycled `bind:virtual` row stays with the row. The GDExtension has no idle view sleeping, and blurs band on stock's Compatibility (4.672).
 - Ray tracing (1095): find which pair of commands needs the full barrier.
 - Shadows (1126, 1130, 1132): the preset still turns the clipmap off; the clipmap spoiled a sun patch at High before 1130's bias (re-measure `lighting_truth` before turning it on). The cascades' transmittance bias wants a board task.
@@ -10634,6 +10634,7 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 356. **Clang for WebAssembly may evaluate both sides of `flag ? expensive(x) : x`** and `select` the result (three `powf` a rect). A native build does not show it: profile the web build with `--profiling-funcs`, and put the costly side in a `_NO_INLINE_` function. *(December 2026, task 1161)*
 357. **A shader that writes `DEPTH` must give the same value in the depth pre-pass and the colour pass.** Forward+ drew the pre-pass with the default material, and ANGLE rounds a written depth differently between the two programs. *(December 2026, task 1105)*
 358. **A `dot()` of two unit vectors can round above 1**, and `pow(1.0 - that, 5.0)` is then NaN, which a screen-space blur turns into a black block. Clamp on both sides. *(December 2026, task 1176)*
+359. **Check which web template file a tier picked up, not only that scons calls the flavour you built up to date.** A `dlink_enabled=yes` build leaves `godot.web.template_release.wasm32.nothreads.zip` as old as it was, and most tiers use that one by default: 1172's web pictures showed shadows from before 1131, 1105's first run showed no difference with its options on. `shadow_clipmap_web/run.sh` now compares the template's commit with the editor's and holds native against web within `NW_MAX` (0.008). *(December 2026, task 1177)*
 
 ## 4. Archive: completed work
 
@@ -19136,7 +19137,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 - One trace in the clipmap's blend band, 3 samples a ray instead of 4, rays end at twice the highest caster, an empty moving layer is not read, early way out after 3 rays. 2 degree penumbrae are 4 to 5% further from ray traced, with a little more grain.
 - GPU ms, GTX 1080, 1080p, default quality (bq 4349, card not steady), before 1131 / 1131 / now: outdoors clipmap 0.5 deg 2.34 / 5.16 / 3.65; 2 deg 2.34 / 5.27 / 3.83; face clipmap 6.73 / 13.04 / 8.48; outdoors cascades 2.49 / 3.26 / 2.77; face cascades 6.68 / 7.81 / 7.24. The targets (+1.0 ms clipmap outdoors, +1.5 face) were missed: +1.31 and +1.75. The RTX 4080 SUPER run (bq 4428) was still queued.
-- Going further needs a max-height-per-page structure. Tests: `[ShadowClipmap]` (15), `shadow_penumbra/`, `shadow_clipmap_web/`. Native against web RMSE rose from 0.005 to 0.011 to 0.0125 with the merge of webgpu-4.8, not with this card: thin far shadows under a low sun want a look. Look open.
+- Going further needs a max-height-per-page structure. Tests: `[ShadowClipmap]` (15), `shadow_penumbra/`, `shadow_clipmap_web/`. On a web template built from the same commit (e1a99010177, RTX 4080 SUPER) native against web is 0.0026 RMSE near and 0.0001 far; the 0.011 and 0.0125 first reported came from a stale template (task 1177, §3 trap 359). Look open.
 
 ### 4.672 1174, 979: The HTML UI GDExtension builds again (December 2026) *(board tasks 1174, 979)*
 
