@@ -82,7 +82,7 @@ struct GPUInstance {
 	float hair_color[4];
 	float white_color[4];
 	uint32_t guides[4]; // Guide texture row now and before, points a guide, offset of the guide words.
-	uint32_t store[4]; // Where the attribute words start in the geometry buffer, in uvec4s.
+	uint32_t store[4]; // Where the attribute words start in the geometry buffer, in uvec4s; the fade, as float bits.
 };
 static_assert(sizeof(GPUInstance) == 496);
 // The instances are a uniform buffer, at most 64 KiB on the web.
@@ -530,6 +530,14 @@ float MetaHumanStrandEffect::decimation_share(float p_pixel_size, float p_full_d
 void MetaHumanStrandEffect::set_frame(const Frame &p_frame) {
 	MutexLock lock(mutex);
 	frame = p_frame;
+	if (frame.instances.is_empty()) {
+		statistics.clear();
+	}
+}
+
+bool MetaHumanStrandEffect::has_instances() {
+	MutexLock lock(mutex);
+	return !frame.instances.is_empty();
 }
 
 Dictionary MetaHumanStrandEffect::get_statistics() {
@@ -656,6 +664,7 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 		out.guides[2] = guide_rows[i].z;
 		out.guides[3] = gpu->guide_word_offset;
 		out.store[0] = gpu->attribute_store;
+		memcpy(&out.store[1], &instance.fade, sizeof(float));
 		instances.push_back(out);
 		counts.push_back(count);
 		next_id += count;
@@ -840,7 +849,10 @@ public:
 		}
 	}
 
-	virtual bool has_hair(RID p_render_target) override { return _find(p_render_target).is_valid(); }
+	virtual bool has_hair(RID p_render_target) override {
+		const Ref<MetaHumanStrandEffect> effect = _find(p_render_target);
+		return effect.is_valid() && effect->has_instances();
+	}
 
 	virtual bool draw(const Input &p_input, Output &r_output) override {
 		const Ref<MetaHumanStrandEffect> effect = _find(p_input.render_target);

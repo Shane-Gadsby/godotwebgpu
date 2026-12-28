@@ -1456,18 +1456,18 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 		// Dithered when every fade that is in progress asked for it. GeometryInstance3D.transparency always blends.
 		bool fade_is_dithered = false;
-		if (inst->force_alpha >= FADE_ALPHA_PASS_THRESHOLD && (fade_alpha < 1.0f || inst->parent_fade_alpha < 1.0f)) {
+		if (inst->force_alpha >= FADE_ALPHA_PASS_THRESHOLD && (fade_alpha < 1.0f || inst->parent_fade_alpha < 1.0f || inst->dither_fade < 1.0f)) {
 			fade_is_dithered = (fade_alpha >= 1.0f || inst->fade_dithered) && (inst->parent_fade_alpha >= 1.0f || inst->parent_fade_dithered);
 		}
 
-		fade_alpha *= inst->force_alpha * inst->parent_fade_alpha;
+		fade_alpha *= inst->force_alpha * inst->parent_fade_alpha * inst->dither_fade;
 
 		uint32_t fade_byte = uint32_t(fade_alpha * 255.0);
 		flags &= ~INSTANCE_DATA_FLAG_DITHER_INVERT;
 		if (fade_is_dithered && fade_from_near) {
 			// The shader keeps a dithered pixel whose noise, 0 to 254, is under the byte, or for a fade-in at least 255
 			// minus the byte. Rounding the byte up here makes the two halves of a cross-fade meet exactly.
-			if (inst->force_alpha * inst->parent_fade_alpha < 1.0f) {
+			if (inst->force_alpha * inst->parent_fade_alpha * inst->dither_fade < 1.0f) {
 				near_complement = 1.0f - fade_alpha;
 			}
 			fade_byte = 255 - uint32_t(near_complement * 255.0);
@@ -6643,7 +6643,7 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 
 void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global) {
 	bool uses_alpha_pass = (p_surface_cache->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) != 0;
-	float multiplied_fade_alpha = p_surface_cache->owner->force_alpha * p_surface_cache->owner->parent_fade_alpha;
+	float multiplied_fade_alpha = p_surface_cache->owner->force_alpha * p_surface_cache->owner->parent_fade_alpha * p_surface_cache->owner->dither_fade;
 	bool uses_fade = (multiplied_fade_alpha < FADE_ALPHA_PASS_THRESHOLD) || p_surface_cache->owner->fade_near || p_surface_cache->owner->fade_far;
 	SurfacePipelineData surface;
 	surface.mesh_surface = p_surface_cache->surface;

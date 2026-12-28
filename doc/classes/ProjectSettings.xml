@@ -3768,6 +3768,16 @@
 		<member name="rendering/hair/strand_pass" type="bool" setter="" getter="" default="false">
 			Draws the scalp hair of MetaHumans imported with [code]metahuman/hair/strand_pass[/code] on strand by strand, inside the Forward+ renderer (see [MetaHumanStrandHair]). Off, or under another renderer, their ribbon hair is drawn. An export's shader baker includes the pass's shaders only when this is on.
 		</member>
+		<member name="rendering/hair/strand_switch" type="int" setter="" getter="" default="1">
+			With [member rendering/hair/strand_pass] on, whether a head changes between strands and ribbons by its size on screen:
+			- [b]Never[/b] (0): strands at any size.
+			- [b]Ribbons When Far[/b] (1): strands close up, ribbons once the head is smaller than [member rendering/hair/strand_switch_screen_size].
+			- [b]Strands When Far[/b] (2): the other way round, which costs less where heads are large on screen and shows ribbons where hair is looked at most.
+			The change takes half a second, and the size must pass the limit by a tenth before it happens, so a head at the limit does not flip back and forth. With several viewports on the same world (a split screen), the largest the head is on any of them decides for all, and each of them draws it the same way. Has no effect with the strand pass off.
+		</member>
+		<member name="rendering/hair/strand_switch_screen_size" type="float" setter="" getter="" default="0.03">
+			The size at which [member rendering/hair/strand_switch] changes: a head's height, taken as 25 cm times the character's scale, as a share of the viewport's height, so it holds at any resolution and field of view. At the default the change is about 5 m away with a 75 degree field of view, 18 m with a 25 degree lens. For one character, ribbons cost less than strands from a share of about 0.1 down; for a crowd of far heads strands stay cheaper, and [b]Never[/b] is the better choice.
+		</member>
 		<member name="rendering/lightmapping/bake_performance/max_rays_per_pass" type="int" setter="" getter="" default="4">
 			The maximum number of rays that can be thrown per pass when baking lightmaps with [LightmapGI]. Depending on the scene, adjusting this value may result in higher GPU utilization when baking lightmaps, leading to faster bake times.
 			[b]Note:[/b] Using a value that is too high for your system can cause crashes due to the GPU being unresponsive for long periods of time, and the graphics driver being reset by the OS.

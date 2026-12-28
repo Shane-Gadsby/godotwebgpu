@@ -203,6 +203,7 @@ func run() -> void:
 	await check_environment(solid, grey)
 	await check_area_light(hair, center, solid, grey)
 	await check_probes(camera, center, solid, grey)
+	await check_switch(hair, camera, center, ribbon_nodes, grey)
 	finish()
 
 # The mean of one channel of p_image over p_pixels.
@@ -528,6 +529,158 @@ func check_probes(camera: Camera3D, center: Vector3, solid: PackedInt32Array, gr
 		if room:
 			room.queue_free()
 	probe.queue_free()
+
+# Until the switch has chosen and its fade is over: by frames, as slow ones move the fade less than their time.
+func settle(hair: MetaHumanStrandHair) -> void:
+	for i in 3:
+		await process_frame
+	for i in 300:
+		if hair.get_strand_fade() == 0.0 or hair.get_strand_fade() == 1.0:
+			break
+		await process_frame
+	await process_frame
+
+# Ribbons as the scene has them: drawn, and casting what they did.
+func ribbons_restored(nodes: Array[Node], casts: Array) -> bool:
+	for i in nodes.size():
+		if not nodes[i].visible or nodes[i].cast_shadow != casts[i]:
+			return false
+	return true
+
+# The share of p_pixels that show the background: what the hair does not cover.
+func uncovered(p_image: Image, p_base: Image, p_pixels: PackedInt32Array) -> float:
+	var shown := mask(p_image, p_base)
+	var count := 0
+	for i in p_pixels:
+		count += 1 - shown[i]
+	return float(count) / maxf(p_pixels.size(), 1)
+
+# The difference between two pictures over p_pixels, averaged.
+func difference(a: Image, b: Image, p_pixels: PackedInt32Array) -> float:
+	var x := a.get_data().to_float32_array()
+	var y := b.get_data().to_float32_array()
+	var sum := 0.0
+	for i in p_pixels:
+		sum += absf(x[i * 3 + 1] - y[i * 3 + 1])
+	return sum / maxf(p_pixels.size(), 1)
+
+# Strands up close and ribbons far off, or the other way round, or never: rendering/hair/strand_switch.
+func check_switch(hair: MetaHumanStrandHair, camera: Camera3D, center: Vector3, nodes: Array[Node], grey: Color) -> void:
+	var near := camera.transform
+	var far := near
+	far.origin = center + (near.origin - center) * 4.0
+	var casts := []
+	hair.visible = false
+	await process_frame
+	await process_frame
+	for node in nodes:
+		casts.append(node.cast_shadow)
+	check(ribbons_restored(nodes, casts), "a hidden strand node leaves the ribbons alone")
+	hair.visible = true
+	# Between the head's size at the near and at the far camera.
+	ProjectSettings.set_setting("rendering/hair/strand_switch_screen_size", 0.2)
+	for mode in 3:
+		ProjectSettings.set_setting("rendering/hair/strand_switch", mode)
+		var got := []
+		for at in [near, far, near]:
+			camera.transform = at
+			await settle(hair)
+			got.append(hair.is_strand_pass_active())
+			if not hair.is_strand_pass_active() and not ribbons_restored(nodes, casts):
+				got.append("ribbons not restored")
+		var want: Array = [[true, true, true], [true, false, true], [false, true, false]][mode]
+		check(got == want, "switch mode %d draws strands near, far and near again as %s (got %s)" % [mode, want, got])
+
+	# The change itself, from strands to ribbons, held at steps of the fade.
+	ProjectSettings.set_setting("rendering/hair/strand_switch", 1)
+	camera.transform = near
+	await settle(hair)
+	Engine.time_scale = 0.0
+	camera.transform = far
+	# The pass puts the ribbons back as they were when its node is hidden: take them away after that.
+	hair.visible = false
+	await process_frame
+	await process_frame
+	for node in nodes:
+		node.visible = false
+	var bald := await shot(grey)
+	for node in nodes:
+		node.visible = true
+	hair.visible = true
+	# A node shown again starts at its choice: at the near camera, strands, then moved away with the fade held.
+	camera.transform = near
+	await process_frame
+	await process_frame
+	camera.transform = far
+	var steps: Array[Image] = [await shot(grey)]
+	var fades := [hair.get_strand_fade()]
+	for level in [0.85, 0.7, 0.55, 0.45, 0.3, 0.15, 0.0]:
+		for i in 600:
+			if hair.get_strand_fade() <= level:
+				break
+			Engine.time_scale = 0.02
+			await process_frame
+			Engine.time_scale = 0.0
+		steps.append(await shot(grey))
+		fades.append(hair.get_strand_fade())
+	Engine.time_scale = 1.0
+	var covered_by := mask(steps[0], bald)
+	var both := mask(steps[-1], bald)
+	var hair_pixels := PackedInt32Array()
+	for i in covered_by.size():
+		if covered_by[i] and both[i]:
+			hair_pixels.append(i)
+	var total := 0.0
+	var largest := 0.0
+	var holes := []
+	for i in steps.size():
+		steps[i].save_png("res://strand_shots/switch_%d.png" % i)
+		holes.append(uncovered(steps[i], bald, hair_pixels))
+		if i:
+			var step := difference(steps[i - 1], steps[i], hair_pixels)
+			total += step
+			largest = maxf(largest, step)
+	print("strand_check: switch fades %s, uncovered %s" % [fades, holes])
+	check(fades[0] == 1.0 and fades[-1] == 0.0 and largest < 0.4 * total, "the change to ribbons is spread over the fade (largest step %.4f of %.4f in all)" % [largest, total])
+	check(holes.max() < maxf(holes[0], holes[-1]) + 0.05, "the head does not show through while it changes (%.3f at most; %.3f with strands, %.3f with ribbons)" % [holes.max(), holes[0], holes[-1]])
+
+	# A second view of the same world, close up: it decides, as the largest head on any screen does.
+	camera.transform = far
+	await settle(hair)
+	var second := SubViewport.new()
+	second.size = SIZE
+	second.world_3d = viewport.find_world_3d()
+	second.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(second)
+	var close := Camera3D.new()
+	close.fov = camera.fov
+	close.near = 0.05
+	second.add_child(close)
+	close.transform = near
+	close.make_current()
+	await settle(hair)
+	var both_active := hair.is_strand_pass_active()
+	var drawn := second.get_texture().get_image()
+	drawn.convert(Image.FORMAT_RGBF)
+	drawn.save_png("res://strand_shots/switch_second.png")
+	var main_drawn := await shot(grey)
+	second.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	await settle(hair)
+	check(both_active and not hair.is_strand_pass_active(), "a second view close to the head keeps the strands, and no longer once it stops drawing (%s, %s)" % [both_active, hair.is_strand_pass_active()])
+	check(uncovered(main_drawn, bald, hair_pixels) < holes[-1] + 0.1, "the far view has the hair too while the close one decides (%.3f uncovered)" % uncovered(main_drawn, bald, hair_pixels))
+	second.queue_free()
+
+	# Strands off: the ribbons as the scene has them, near and far.
+	ProjectSettings.set_setting("rendering/hair/strand_pass", false)
+	var off := []
+	for at in [near, far]:
+		camera.transform = at
+		await settle(hair)
+		off.append(not hair.is_strand_pass_active() and ribbons_restored(nodes, casts))
+	check(off == [true, true], "with strand hair off the ribbons are untouched at any distance (%s)" % [off])
+	ProjectSettings.set_setting("rendering/hair/strand_pass", true)
+	camera.transform = near
+	await settle(hair)
 
 func finish() -> void:
 	print("DONE failures=%d" % failures)

@@ -21,7 +21,7 @@ darker for the hair above it and a cheek away from hair is unchanged; the scalp 
 
 `strand_check.gd` (always run, on a copy imported with the strand pass on) compares the strand hair pass with the
 ribbons, and checks its shadows, fog and ambient light, area lights (as bright as an omni light in a small one's place)
-and reflection probes (their ambient light inside, the sky's outside). `strand_web.mjs --project work/strands` (not run by
+and reflection probes (their ambient light inside, the sky's outside), and the switch between strands and ribbons by size. `strand_web.mjs --project work/strands` (not run by
 `run.sh`: it needs a dlink web template and a real card, under `xvfb-run`) exports that project with the pass on and off,
 and checks that the game compiles no strand shader and that the export without holds none.
 

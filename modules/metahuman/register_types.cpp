@@ -80,6 +80,9 @@ void initialize_metahuman_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(MetaHumanStrandHair);
 		// The strand hair pass in Forward+, for the characters imported with metahuman/hair/strand_pass.
 		GLOBAL_DEF_BASIC("rendering/hair/strand_pass", false);
+		// Where strands give way to ribbons, or ribbons to strands, by the head's size on screen.
+		GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "rendering/hair/strand_switch", PROPERTY_HINT_ENUM, "Never,Ribbons When Far,Strands When Far"), 1);
+		GLOBAL_DEF_BASIC(PropertyInfo(Variant::FLOAT, "rendering/hair/strand_switch_screen_size", PROPERTY_HINT_RANGE, "0.005,1,0.001"), 0.03);
 	}
 
 #ifdef TOOLS_ENABLED

@@ -26,7 +26,7 @@ struct Instance {
 	// Simulation: first row of the guide texture this frame and last, points a guide (0: none), and where the
 	// groom's guide words are after its attributes.
 	uvec4 guides;
-	// x: where the attribute words start in the geometry buffer, in uvec4s.
+	// x: where the attribute words start in the geometry buffer, in uvec4s. y: the hair's fade, as float bits.
 	uvec4 store;
 };
 

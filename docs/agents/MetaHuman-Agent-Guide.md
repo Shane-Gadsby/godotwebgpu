@@ -285,7 +285,19 @@ one direction with a size: its highlight is round whatever the light's shape (a 
 hair's own shadow is as sharp as a small light's. Scalp hair with `metahuman/hair/dynamic` sways with its
 `MetaHumanHairSimulator` (`MetaHumanStrandHair.simulator_path`, set by the importer; grooms imported before need a
 reimport). Limits: no sharp reflections from probes (their ambient light only), no light cull masks or probe layer
-masks, no SDFGI or VoxelGI, perspective cameras and one view only.
+masks, no SDFGI or VoxelGI, perspective cameras only and no XR.
+
+**Switching by size.** `rendering/hair/strand_switch` (Never 0, Ribbons When Far 1, the default, Strands When Far 2) and
+`rendering/hair/strand_switch_screen_size` (default 0.03: a head, 25 cm times its scale, as a share of the viewport's
+height; about 5 m at a 75 degree field of view). The choice has a band of a tenth either side of the limit, and the change
+takes 0.5 s: the ribbons dither in under solid strands, then the strands fade, so the head never shows through. Shadows
+are the ribbons' throughout and the simulation does not notice. Every viewport showing the same `World3D` draws the same
+choice, decided by the largest the head is on any of them. Read `MetaHumanStrandHair.get_strand_fade()` (1 strands,
+0 ribbons). For crowds of far heads set Never: strands are the cheaper there.
+
+Whole viewport GPU time on a GTX 1080 at 1080p, 25 degree lens (strands / ribbons): one head at 5 m 5.8 / 5.3 ms, at 8 m
+5.5 / 3.8, at 12 m 5.4 / 3.0, at 20 m 5.2 / 3.0; twelve heads at 5 m 12.3 / 26.0, at 8 m 9.7 / 17.4, at 12 m 8.1 / 9.1,
+at 20 m 7.3 / 8.5.
 
 Cost on an RTX 4080 SUPER at 1080p, GPU time of the whole viewport:
 

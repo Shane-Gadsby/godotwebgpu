@@ -609,6 +609,7 @@ void main() {
 	vec2 motion = vec2(0.0);
 	float nearness = uintBitsToFloat(front.data[pixel]);
 	bool surface_found = false;
+	float fade = 1.0;
 	vec3 surface_pos = vec3(0.0);
 	uvec2 cluster_pos = uvec2(pix) >> params.cluster_shift;
 	uint cluster_offset = (params.cluster_width * cluster_pos.y + cluster_pos.x) * (params.max_cluster_element_count_div_32 + 32u);
@@ -665,6 +666,9 @@ void main() {
 		if (!surface_found) {
 			surface_found = true;
 			surface_pos = view_pos;
+			// All of the pixel's hair fades with the head the frontmost of it belongs to: fading each sample on its
+			// own would leave dense hair solid until the end.
+			fade = uintBitsToFloat(inst.store.y);
 			vec4 now = inst.motion_from_object * vec4(obj_pos, 1.0);
 			vec4 before = inst.previous_motion_from_object * vec4(obj_pos + mix(before_a - moved_a, before_b - moved_b, s), 1.0);
 			motion = (before.xy / before.w - now.xy / now.w) * vec2(0.5, -0.5);
@@ -728,6 +732,6 @@ void main() {
 		vec4 fog = fog_at(surface_pos, (vec2(pix) + 0.5) / vec2(params.size));
 		sum = sum * fog.a + fog.rgb * alpha;
 	}
-	imageStore(color_image, pix, vec4(sum, alpha));
+	imageStore(color_image, pix, vec4(sum, alpha) * fade);
 	imageStore(surface_image, pix, vec4(motion, nearness * params.depth_ab.y - params.depth_ab.x, 0.0));
 }
