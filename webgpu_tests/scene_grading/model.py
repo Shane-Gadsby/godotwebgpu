@@ -267,18 +267,36 @@ def compat_readback(v):
     return np.where(v > 1, d, v)
 
 
-def report(data, got_frames, peak, png, compat=False):
+def r11g11b10(colours):
+    """What Compatibility's R11F_G11F_B10F frame keeps of a linear colour: 6, 6 and 5 mantissa bits, cut short."""
+    c = np.array(colours, float)
+    exponent = np.floor(np.log2(np.maximum(c, 2.0**-14)))
+    step = 2.0 ** (exponent - np.array([6, 6, 5]))
+    return (np.floor(c / step) * step).tolist()
+
+
+def report(data, got_frames, peak, png, compat=False, webgl=False):
+    # 8 bit screenshot steps allowed; WebGL 2's packed float frame adds a step to the dark blues.
+    steps = 3.0 if webgl else 2.0
     failures = 0
     colours = data["colours"]
     for case, img in zip(data["cases"], got_frames):
         got = patches(img, data["columns"], len(data["colours"]))
-        expected = model(case, data["defaults"], colours, peak)
+        source = colours
+        # A graded frame goes through Compatibility's post pass, from a R11F_G11F_B10F frame.
+        if (
+            webgl
+            and case["settings"].get("scene_grading_enabled")
+            and case["name"] not in ("neutral", "disabled_keeps_values")
+        ):
+            source = r11g11b10(colours) if not case["name"].endswith("_ungraded") else colours
+        expected = model(case, data["defaults"], source, peak)
         if compat:
             expected = compat_readback(expected)
         if png:
-            # An 8 bit screenshot of the canvas: clipped and sRGB encoded, 2 steps of tolerance.
+            # An 8 bit screenshot of the canvas: clipped and sRGB encoded.
             expected = srgb(np.clip(expected, 0, 1)) * 255
-            error = np.abs(got - expected) - 2.0
+            error = np.abs(got - expected) - steps
             shown = np.abs(got - expected).max()
         else:
             # A half float frame: 0.003 plus 1%.
@@ -317,7 +335,7 @@ def main():
             np.asarray(Image.open(f"{sys.argv[3]}/case_{i}.png").convert("RGB"), float)
             for i in range(len(data["cases"]))
         ]
-        failures = report(data, frames, 1.0, True)
+        failures = report(data, frames, 1.0, True, webgl="--webgl" in sys.argv)
         names = [c["name"] for c in data["cases"]]
         same = np.array_equal(frames[names.index("off")], frames[names.index("neutral")])
         print("SG %s neutral is bit for bit off" % ("PASS" if same else "FAIL"))

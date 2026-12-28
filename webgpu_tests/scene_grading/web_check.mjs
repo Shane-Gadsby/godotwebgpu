@@ -56,6 +56,12 @@ if (!adapter || isSoftwareAdapter(adapter) || adapter.maxSampledTexturesPerShade
 	console.log('FAIL adapter is not the real card: ' + JSON.stringify(adapter));
 	await finish(2);
 }
+// Warm up: the first frames can be on screen before the renderer has drawn anything (its shaders are still compiling).
+await page.evaluate(() => {
+	window.sgCase = 1;
+});
+await page.waitForFunction(() => window.sgShown === 1, null, { timeout: 90000 }).catch(() => {});
+await new Promise((r) => setTimeout(r, 3000));
 let shown = 0;
 for (let i = 0; i < CASES; i++) {
 	await page.evaluate((n) => {

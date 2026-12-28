@@ -55,7 +55,7 @@ PRESET
 	[[ -f "$OUT/index.wasm" ]] || { echo "no export in $OUT (see $SCRATCH/export_$renderer.log)"; status=1; continue; }
 	echo "== $renderer"
 	node "$HERE/web_check.mjs" --dir "$OUT" --renderer $renderer --cases "$PROJECT/cases.json" --out "$SCRATCH/shots_$renderer" || { status=1; continue; }
-	python3 "$HERE/model.py" check-png "$PROJECT/cases.json" "$SCRATCH/shots_$renderer" | grep -E "FAIL|checked|bit for bit"
+	python3 "$HERE/model.py" check-png "$PROJECT/cases.json" "$SCRATCH/shots_$renderer" $([[ $renderer == webgl ]] && echo --webgl) | grep -E "FAIL|checked|bit for bit"
 	[[ ${PIPESTATUS[0]} == 0 ]] || status=1
 done
 if [[ $status == 0 ]]; then echo "SCENE_GRADING_WEB OK"; else echo "SCENE_GRADING_WEB FAILED"; exit 1; fi
