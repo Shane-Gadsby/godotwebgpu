@@ -31,6 +31,7 @@
 #pragma once
 
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
+#include "servers/rendering/renderer_rd/shaders/effects/depth_write.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/resolve.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/resolve_raster.glsl.gen.h"
 
@@ -67,12 +68,31 @@ private:
 		PipelineCacheRD pipeline;
 	} resolve_raster;
 
+	enum DepthWriteMode {
+		DEPTH_WRITE_AVERAGE_SAMPLES,
+		DEPTH_WRITE_COPY,
+		DEPTH_WRITE_MAX
+	};
+
+	// Writes a depth-format texture, where effects cannot sample an R32Float one (API_TRAIT_DEPTH_SAMPLING_NEEDS_DEPTH_FORMAT).
+	struct DepthWriteShader {
+		DepthWriteShaderRD shader;
+		RID shader_version;
+		PipelineCacheRD pipelines[DEPTH_WRITE_MAX];
+	} depth_write;
+	bool writes_depth = false;
+
+	void _write_depth(DepthWriteMode p_mode, RID p_source, RID p_dest_depth, int p_samples);
+
 public:
 	Resolve(bool p_prefer_raster_effects);
 	~Resolve();
 
 	void resolve_gi(RID p_source_depth, RID p_source_normal_roughness, RID p_source_voxel_gi, RID p_dest_depth, RID p_dest_normal_roughness, RID p_dest_voxel_gi, Vector2i p_screen_size, int p_samples);
 	void resolve_depth(RID p_source_depth, RID p_dest_depth, Vector2i p_screen_size, int p_samples);
+	// The MSAA depth buffer averaged straight into a depth-format texture, and an R32Float resolve copied into one.
+	void resolve_depth_to_depth(RID p_source_depth, RID p_dest_depth, int p_samples);
+	void copy_to_depth(RID p_source, RID p_dest_depth);
 	void resolve_depth_raster(RID p_source_rd_texture, RID p_dest_framebuffer, int p_samples);
 };
 

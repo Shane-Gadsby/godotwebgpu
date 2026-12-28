@@ -220,7 +220,13 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 	// (it means we cannot sample from it, we cannot copy from/to it) to save VRAM (and maybe performance too).
 
 	// Create our depth buffer.
-	create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH, get_depth_format(resolve_target, false, can_be_storage), get_depth_usage_bits(resolve_target, false, can_be_storage));
+	if (resolve_target && can_be_storage && RD::get_singleton()->depth_sampling_needs_depth_format()) {
+		// Effects sample a depth format as they do without MSAA; the compute resolve keeps its R32Float target beside it.
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH, get_depth_format(false, false, can_be_storage), get_depth_usage_bits(false, false, can_be_storage));
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_RESOLVE, get_depth_format(true, false, true), get_depth_usage_bits(true, false, true));
+	} else {
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH, get_depth_format(resolve_target, false, can_be_storage), get_depth_usage_bits(resolve_target, false, can_be_storage));
+	}
 
 	// Create our MSAA buffers.
 	if (msaa_3d == RSE::VIEWPORT_MSAA_DISABLED) {

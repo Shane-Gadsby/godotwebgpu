@@ -6193,6 +6193,10 @@ WGPUTextureView RenderingDeviceDriverWebGPU::_sampled_texture_view(WGUniformSet 
 		// the identical case and full explanation in the
 		// UNIFORM_TYPE_SAMPLER_WITH_TEXTURE branch below, and
 		// webgpu_notes/TASKS.md Task 24.
+		// A 4x4 one is a placeholder for a texture that does not exist, which reads nothing either way.
+		if (p_tex->width > 4 || p_tex->height > 4) {
+			print_verbose(vformat("WebGPU: '%s' set %d binding %d: a %dx%d colour texture is bound where the shader declares a depth texture; it reads a blank fallback instead.", p_shader->name, p_set, p_glsl_binding, p_tex->width, p_tex->height));
+		}
 		view = fallback_depth_texture_view;
 	} else if (p_expected_sample == WGPUTextureSampleType_Float &&
 			!float32_filterable_supported &&
@@ -6519,6 +6523,10 @@ RDD::UniformSetID RenderingDeviceDriverWebGPU::uniform_set_create(VectorView<Bou
 							// them apart at compile time). Substitute a real depth fallback
 							// rather than let Dawn reject binding a Float-format view to a
 							// Depth-sampleType slot. See webgpu_notes/TASKS.md Task 24.
+							// A 4x4 one is a placeholder for a texture that does not exist, which reads nothing either way.
+							if (tex->width > 4 || tex->height > 4) {
+								print_verbose(vformat("WebGPU: '%s' set %d binding %d: a %dx%d colour texture is bound where the shader declares a depth texture; it reads a blank fallback instead.", shader->name, p_set_index, uniform.binding, tex->width, tex->height));
+							}
 							te.textureView = fallback_depth_texture_view;
 						} else if (!float32_filterable_supported &&
 								_is_float32_format(tex->format) &&
@@ -11728,6 +11736,10 @@ uint64_t RenderingDeviceDriverWebGPU::api_trait_get(ApiTrait p_trait) {
 			return 1;
 		// buffer_get_data() returns nothing until the mapAsync readback has arrived (TASKS §4.96).
 		case API_TRAIT_BUFFER_READBACK_ASYNC:
+			return 1;
+		// wgsl_text_scan::reclassify_single_component_depth_textures() makes a depth read texture_depth_2d, which no
+		// R32Float texture can be bound to: the driver bound a blank one, and every effect read depth 0 under MSAA.
+		case API_TRAIT_DEPTH_SAMPLING_NEEDS_DEPTH_FORMAT:
 			return 1;
 		// See the trait's own doc comment in rendering_device_driver.h: WebGPU object
 		// handles live in a per-thread JS lookup table, so pipeline creation must run

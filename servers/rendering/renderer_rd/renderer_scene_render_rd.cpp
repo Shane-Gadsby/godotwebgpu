@@ -458,18 +458,8 @@ void RendererSceneRenderRD::_render_buffers_copy_depth_texture(const RenderDataR
 		} else {
 			RID depth_back_fb = FramebufferCacheRD::get_singleton()->get_cache(depth_back_texture);
 			if (p_use_msaa) {
-				// See API_TRAIT_MAX_SUPPORTED_TEXTURE_SAMPLES's doc comment
-				// (rendering_device_driver.h) and the identical clamp in
-				// render_forward_clustered.cpp -- webgpu_notes/TASKS.md Task 24 round 5.
-				const uint32_t max_supported_samples = RD::get_singleton()->get_max_supported_texture_samples();
-				const int texture_multisamples[RSE::VIEWPORT_MSAA_MAX] = {
-					(int)MIN(1u, max_supported_samples),
-					(int)MIN(2u, max_supported_samples),
-					(int)MIN(4u, max_supported_samples),
-					(int)MIN(8u, max_supported_samples),
-				};
-
-				resolve_effects->resolve_depth_raster(rb->get_depth_msaa(v), depth_back_fb, texture_multisamples[rb->get_msaa_3d()]);
+				// The samples the texture really has, which may not be what the viewport asks for.
+				resolve_effects->resolve_depth_raster(rb->get_depth_msaa(v), depth_back_fb, 1 << int(rb->get_texture_samples()));
 			} else {
 				copy_effects->copy_to_fb_rect(depth_texture, depth_back_fb, Rect2i(0, 0, size.x, size.y));
 			}
@@ -757,7 +747,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			// texture with real depth values), not a native depth-format texture, and the
 			// compute shader needs a genuinely different WGSL type to read it correctly on
 			// WebGPU. See webgpu_notes/TASKS.md Task 24 round 4.
-			bool msaa_resolved_depth = rb->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
+			bool msaa_resolved_depth = rb->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED && !rb->has_separate_depth_resolve();
 			for (uint32_t i = 0; i < rb->get_view_count(); i++) {
 				buffers.base_texture = use_upscaled_texture ? rb->get_upscaled_texture(i) : rb->get_internal_texture(i);
 				buffers.depth_texture = rb->get_depth_texture(i);
