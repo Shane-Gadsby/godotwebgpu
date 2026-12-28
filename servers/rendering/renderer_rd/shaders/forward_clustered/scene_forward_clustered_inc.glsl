@@ -361,7 +361,7 @@ struct ImplementationData {
 	mat4 sdf_to_bounds;
 
 	ivec3 sdf_offset;
-	uint pad2;
+	bool sdf_stable_voxels;
 
 	ivec3 sdf_size;
 	bool gi_upscale_for_msaa;

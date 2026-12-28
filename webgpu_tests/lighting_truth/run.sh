@@ -25,7 +25,7 @@ B=${1:?usage: run.sh [--web] <godot editor binary> [out dir]}
 B=$(cd "$(dirname "$B")" && pwd)/$(basename "$B")
 OUT=${2:-$(mktemp -d)}
 mkdir -p "$OUT/captures"
-rm -f "$OUT"/captures/*.f32 "$OUT"/captures/*.exr
+rm -f "$OUT"/captures/*.f32 "$OUT"/captures/*.exr "$OUT"/{started,walked}/*.f32 "$OUT"/{started,walked}/*.exr
 
 # The lock is taken outside the XDG override below: pb loses its login under it.
 PB=${PB-$(command -v pb || true)}
@@ -54,6 +54,16 @@ if [[ $WEB == 1 ]]; then
 	[[ -f "$OUT/export/index.html" ]] || { echo "FAIL: no web export (see $OUT/export.log)"; exit 1; }
 	timeout -k 10 480 xvfb-run -a -s "-screen 0 1920x1080x24" node "$HERE/capture_web.mjs" --dir "$OUT/export" --out "$OUT/captures" --variants "$VARIANTS" >"$OUT/web.log" 2>&1 ||
 		{ echo "FAIL: the web capture (see $OUT/web.log)"; tail -5 "$OUT/web.log"; exit 1; }
+	# The scroll test, as below.
+	STARTED=()
+	if [[ ",$VARIANTS," == *,sdfgi_y75,* ]]; then
+		for how in started walked; do
+			WALK=(); [[ $how == walked ]] && WALK=(--walk)
+			timeout -k 10 480 xvfb-run -a -s "-screen 0 1920x1080x24" node "$HERE/capture_web.mjs" --dir "$OUT/export" --out "$OUT/$how" --variants sdfgi_y75 --cams b_in "${WALK[@]}" >"$OUT/$how.log" 2>&1 ||
+				{ echo "FAIL: the $how capture (see $OUT/$how.log)"; tail -5 "$OUT/$how.log"; exit 1; }
+		done
+		STARTED=(--started "$OUT/started" --walked "$OUT/walked")
+	fi
 	LOG=$OUT/web.log
 	EXPECTED=$HERE/expected_web.json
 else
@@ -63,6 +73,17 @@ else
 	rm -rf "$WORK/.godot"
 	isolated timeout 600 "$B" --headless --path "$WORK" --import >"$OUT/import.log" 2>&1
 	isolated timeout 900 nice xvfb-run -a -s "-screen 0 1920x1080x24" "$B" --path "$WORK" --rendering-driver vulkan --resolution 1280x720 --audio-driver Dummy -- "$OUT/captures" "$VARIANTS" a_patch,a_away,b_in >"$OUT/godot.log" 2>&1
+	# The scroll test: b_in again, by a camera that starts there and by one that walks in from room A. Once settled the
+	# pictures have to be the same one, as has the one above, which jumped there.
+	STARTED=()
+	if [[ ",$VARIANTS," == *,sdfgi_y75,* ]]; then
+		for how in started walked; do
+			WALK=(); [[ $how == walked ]] && WALK=(walk)
+			isolated timeout 600 nice xvfb-run -a -s "-screen 0 1920x1080x24" "$B" --path "$WORK" --rendering-driver vulkan --resolution 1280x720 --audio-driver Dummy -- "$OUT/$how" sdfgi_y75 b_in "${WALK[@]}" >"$OUT/$how.log" 2>&1
+			grep -q LIGHTING_TRUTH_DONE "$OUT/$how.log" || { echo "FAIL: the $how capture did not finish (see $OUT/$how.log)"; exit 1; }
+		done
+		STARTED=(--started "$OUT/started" --walked "$OUT/walked")
+	fi
 	rm -rf "$WORK"
 	LOG=$OUT/godot.log
 	EXPECTED=$HERE/expected.json
@@ -74,7 +95,7 @@ if [[ -n "$PB" ]]; then
 	trap - EXIT
 fi
 SKIPPED=$(grep -oE "^SKIP [a-z0-9_]+" "$LOG" | awk '{print $2}' | paste -sd,)
-python3 "$HERE/analyse.py" "$OUT/captures" --expected "$EXPECTED" --sheets "$OUT/sheets" --skipped "$SKIPPED" | tee "$OUT/table.txt"
+python3 "$HERE/analyse.py" "$OUT/captures" --expected "$EXPECTED" --sheets "$OUT/sheets" --skipped "$SKIPPED" "${STARTED[@]}" | tee "$OUT/table.txt"
 status=${PIPESTATUS[0]}
 echo "captures, sheets and logs in $OUT"
 exit "$status"

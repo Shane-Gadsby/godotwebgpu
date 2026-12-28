@@ -3421,7 +3421,17 @@ void fragment_shader(in SceneData scene_data) {
 
 	{
 		vec3 local_pos = (implementation_data.sdf_to_bounds * vec4(vertex, 1.0)).xyz;
-		ivec3 grid_pos = implementation_data.sdf_offset + ivec3(local_pos * vec3(implementation_data.sdf_size));
+		ivec3 local_voxel = ivec3(local_pos * vec3(implementation_data.sdf_size));
+		if (implementation_data.sdf_stable_voxels) {
+			// A wall often lies exactly on the boundary between two voxels, and float rounding, which changes with the
+			// region being voxelised, then picked the one it filled. A hundredth of a voxel of bias picks the upper one
+			// every time, without moving the wall.
+			local_voxel = ivec3(floor(local_pos * vec3(implementation_data.sdf_size) + 0.01));
+			if (any(lessThan(local_voxel, ivec3(0))) || any(greaterThanEqual(local_voxel, implementation_data.sdf_size))) {
+				discard; // The neighbouring region's voxel.
+			}
+		}
+		ivec3 grid_pos = implementation_data.sdf_offset + local_voxel;
 
 		uint albedo16 = 0x1; //solid flag
 		albedo16 |= clamp(uint(albedo.r * 31.0), 0, 31) << 11;
