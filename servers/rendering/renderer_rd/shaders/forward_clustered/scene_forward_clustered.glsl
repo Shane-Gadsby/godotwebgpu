@@ -1189,7 +1189,12 @@ float shadow_clipmap_sample(vec3 p_vertex, vec3 p_geo_normal, vec3 p_light_dir, 
 
 	// A narrow lens counts the distance as shorter.
 	float lens_dist = dist * shadow_clipmap.header2.y;
-	uint first = uint(clamp(ceil(log2(max(lens_dist / shadow_clipmap.header.z, 1.0))), 0.0, float(count - 1u)));
+	// Level l reaches header.z * 2^e(l): the near levels (header2.w of them) double, and the first far one reaches 16
+	// times as far as level 0 (ShadowClipmap::NEAR_SPAN).
+	uint near_count = uint(shadow_clipmap.header2.w);
+	uint exponent = uint(clamp(ceil(log2(max(lens_dist / shadow_clipmap.header.z, 1.0))), 0.0, 31.0));
+	uint skipped = near_count > 0u ? 4u - near_count : 0u;
+	uint first = min(exponent < near_count ? exponent : max(exponent, near_count + skipped) - skipped, count - 1u);
 	for (uint l = first; l < count; l++) {
 		vec3 r = shadow_clipmap_level(l, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale);
 		if (r.y > 0.0) {

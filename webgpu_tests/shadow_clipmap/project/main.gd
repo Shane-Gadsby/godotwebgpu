@@ -14,6 +14,8 @@ extends Node3D
 #   dyn    a box that moves across pages and stops: --role=A moves it, --role=B puts it where A has it from the start;
 #          the pictures are saved (--out) and compared by mode=cmp: a cache that is right shows no ghost, none missing.
 #   light  the sun turns --degrees: --role=A turns it after a warm up, --role=B starts turned; same comparison.
+#   near   how many near levels stay in use (High and Ultra): from 40 m up, where no pixel is near enough to use one, and
+#          from 0.6 m looking down, where both are; with --msaa=1 from a multisampled depth buffer.
 #   cmp    compares two pictures (--a, --b): mean absolute luma difference and pixels differing by more than 0.03.
 
 const SUN_ELEVATION := 35.0
@@ -67,6 +69,8 @@ func _ready() -> void:
 			await _run_light()
 		"cmp":
 			_run_cmp()
+		"near":
+			await _run_near()
 		_:
 			await _run_info()
 	get_tree().quit()
@@ -606,3 +610,18 @@ func _run_floor() -> void:
 				if args.has("out"):
 					DirAccess.make_dir_recursive_absolute(args["out"])
 					img.save_png(str(args["out"]).path_join("floor_q%d_e%d_%s_%s.png" % [arg("quality", 0), int(elevation), view, set_name]))
+
+
+func _run_near() -> void:
+	if int(arg("msaa", 0)) == 1:
+		get_viewport().msaa_3d = Viewport.MSAA_4X
+	var active := []
+	for view: Array in [[40.0, -20.0], [0.6, -60.0], [40.0, -20.0]]:
+		cam.position = Vector3(20, view[0], 0)
+		cam.rotation_degrees = Vector3(view[1], 0, 0)
+		# The answer is read back a few frames late, and an unwanted level is held for half a second.
+		for i in 90:
+			await get_tree().process_frame
+		var info: Dictionary = RenderingServer.viewport_get_shadow_clipmap_info(get_viewport().get_viewport_rid())
+		active.append(info.get("near_levels_active", -1))
+	print("NEAR far=%d close=%d far_again=%d" % active)

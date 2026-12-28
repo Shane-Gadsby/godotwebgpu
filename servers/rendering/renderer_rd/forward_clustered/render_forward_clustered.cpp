@@ -3349,6 +3349,17 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 		}
 	}
+	// The shadow clipmap draws its near levels only where this frame's depth says pixels can use them.
+	if (depth_pre_pass && shadow_clipmap_effect != nullptr && rb_data.is_valid()) {
+		Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(rb, false);
+		if (clipmap.is_valid() && clipmap->used_frame == RSG::rasterizer->get_frame_number()) {
+			Projection correction;
+			correction.set_depth_correction(true);
+			RENDER_TIMESTAMP("Shadow Clipmap Wanted Levels");
+			shadow_clipmap_effect->find_wanted_levels(clipmap.ptr(), use_msaa ? rb->get_depth_msaa(0) : rb->get_depth_texture(0), use_msaa, rb->get_internal_size(), correction * p_render_data->scene_data->cam_projection);
+		}
+	}
+
 	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssr, using_sscs, using_sdfgi || using_voxelgi, normal_roughness_views, voxel_gi_views);
 
 	// Known only now: _pre_opaque_render() fills the light buffers. The depth pre-pass above does no lighting.
@@ -4279,6 +4290,16 @@ void RenderForwardClustered::shadow_clipmap_set_frame(const Ref<RenderSceneBuffe
 	clipmap->light = p_light;
 	clipmap->max_distance = p_max_distance;
 	clipmap->active = true;
+	clipmap->used_frame = RSG::rasterizer->get_frame_number();
+}
+
+uint32_t RenderForwardClustered::shadow_clipmap_get_near_wanted(const Ref<RenderSceneBuffers> &p_render_buffers) {
+	Ref<RenderSceneBuffersRD> rb = p_render_buffers;
+	if (rb.is_null()) {
+		return 0xFFFFFFFF;
+	}
+	Ref<RendererRD::ShadowClipmapRD::RenderBuffersShadowClipmap> clipmap = RendererRD::ShadowClipmapRD::get_data(rb, false);
+	return clipmap.is_null() ? 0xFFFFFFFF : clipmap->get_near_wanted(RSG::rasterizer->get_frame_number());
 }
 
 void RenderForwardClustered::_render_shadow_begin() {
@@ -7144,6 +7165,9 @@ RenderForwardClustered::RenderForwardClustered() {
 	fsr2_effect = memnew(RendererRD::FSR2Effect);
 	history_resolve = memnew(RendererRD::HistoryResolve);
 	ss_effects = memnew(RendererRD::SSEffects);
+	if (RendererRD::ShadowClipmapRD::scene_supported()) {
+		shadow_clipmap_effect = memnew(RendererRD::ShadowClipmapRD);
+	}
 #if defined(METAL_MFXTEMPORAL_ENABLED) || defined(DLSS_ENABLED)
 	// Dense motion vectors for the vendor temporal upscalers (MetalFX, DLSS).
 	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
@@ -7154,6 +7178,10 @@ RenderForwardClustered::RenderForwardClustered() {
 }
 
 RenderForwardClustered::~RenderForwardClustered() {
+	if (shadow_clipmap_effect != nullptr) {
+		memdelete(shadow_clipmap_effect);
+		shadow_clipmap_effect = nullptr;
+	}
 	if (shadow_clipmap_dummy_ubo.is_valid()) {
 		RD::get_singleton()->free_rid(shadow_clipmap_dummy_ubo);
 	}

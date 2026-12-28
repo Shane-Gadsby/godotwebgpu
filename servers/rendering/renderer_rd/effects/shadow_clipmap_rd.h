@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "servers/rendering/renderer_rd/shaders/effects/shadow_clipmap_wanted.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_buffer_custom_data_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/shadow_clipmap.h"
@@ -69,6 +70,16 @@ public:
 		ShadowClipmap::GPUData frame_data = {};
 		RID light; // The light instance the clipmap shadows.
 		float max_distance = 0.0;
+		uint64_t used_frame = 0; // The last frame the scene cull handed it data.
+
+		// Which near levels the depth pre-pass found a use for, read back a few frames late.
+		RID wanted_buffer;
+		uint32_t wanted = 0;
+		uint64_t wanted_frame = 0; // The frame the answer arrived; 0 before the first.
+		bool wanted_pending = false;
+		void _wanted_done(const Vector<uint8_t> &p_data);
+		// Bit per near level; all of them when there is no recent answer.
+		uint32_t get_near_wanted(uint64_t p_frame) const;
 
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override {}
 		virtual void free_data() override;
@@ -80,6 +91,27 @@ public:
 	};
 
 	static Ref<RenderBuffersShadowClipmap> get_data(const Ref<RenderSceneBuffersRD> &p_render_buffers, bool p_create);
+
+	// Marks the near levels the depth buffer's pixels can use, and asks for the answer. p_depth is the pre-pass depth
+	// (multisampled with p_msaa), p_projection the one it was drawn with, depth correction included.
+	void find_wanted_levels(RenderBuffersShadowClipmap *p_data, RID p_depth, bool p_msaa, const Size2i &p_size, const Projection &p_projection);
+
+	ShadowClipmapRD();
+	~ShadowClipmapRD();
+
+private:
+	struct WantedPushConstant {
+		float inv_projection[16];
+		int32_t size[2];
+		float inner_radius;
+		float lens;
+		uint32_t near_count;
+		uint32_t pad[3];
+	};
+
+	ShadowClipmapWantedShaderRD wanted_shader;
+	RID wanted_shader_version;
+	RID wanted_pipelines[2]; // Single sample and multisample depth.
 };
 
 } // namespace RendererRD

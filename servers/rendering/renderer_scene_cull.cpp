@@ -5107,6 +5107,7 @@ void RendererSceneCull::_shadow_clipmap_update(Scenario *p_scenario, RID p_viewp
 	params.camera_basis = p_camera_data->main_transform.basis.orthonormalized();
 	params.light_basis = p_light->transform.basis;
 	params.max_distance = p_max_distance;
+	params.near_wanted = scene_render->shadow_clipmap_get_near_wanted(p_render_buffers);
 	params.pancake_size = RSG::light_storage->light_get_param(p_light->base, RSE::LIGHT_PARAM_SHADOW_PANCAKE_SIZE);
 	params.tan_half_fov = p_camera_data->is_orthogonal ? 0.0f : float(1.0 / Math::abs(p_camera_data->main_projection.columns[1][1]));
 	params.bias = RSG::light_storage->light_get_param(p_light->base, RSE::LIGHT_PARAM_SHADOW_BIAS);

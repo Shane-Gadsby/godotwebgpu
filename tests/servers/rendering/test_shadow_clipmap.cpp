@@ -246,7 +246,7 @@ TEST_CASE("[ShadowClipmap] The data for the shader says where the camera is and 
 	}
 }
 
-TEST_CASE("[ShadowClipmap] High and Ultra add four near levels, the finest about a millimeter a texel") {
+TEST_CASE("[ShadowClipmap] High and Ultra add near levels of 1 and 2 m, the finest about a millimeter a texel") {
 	for (RSE::ViewportShadowClipmapQuality quality : { RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH, RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_ULTRA }) {
 		Fixture f;
 		f.quality = quality;
@@ -254,11 +254,13 @@ TEST_CASE("[ShadowClipmap] High and Ultra add four near levels, the finest about
 		const Dictionary info = f.map.get_info();
 		const Array radii = info["radii"];
 		const Array texels = info["texel_sizes"];
-		CHECK(int(info["near_levels"]) == 4);
+		CHECK(int(info["near_levels"]) == 2);
 		CHECK(double(radii[0]) == doctest::Approx(1.0));
 		CHECK(double(texels[0]) < 0.0012);
 		// The old first level is where it was: 16 m.
-		CHECK(double(radii[4]) == doctest::Approx(16.0));
+		CHECK(double(radii[1]) == doctest::Approx(2.0));
+		CHECK(double(radii[2]) == doctest::Approx(16.0));
+		CHECK(double(radii[3]) == doctest::Approx(32.0));
 		CHECK(int(info["pages_invalid"]) == 0);
 	}
 	for (RSE::ViewportShadowClipmapQuality quality : { RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_LOW, RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_MEDIUM }) {
@@ -268,35 +270,35 @@ TEST_CASE("[ShadowClipmap] High and Ultra add four near levels, the finest about
 	}
 }
 
-TEST_CASE("[ShadowClipmap] Ultra's near levels are the four quadrants of one layer, static and moving") {
+TEST_CASE("[ShadowClipmap] Ultra's near levels are quadrants of one layer, static and moving") {
 	Fixture f;
 	f.quality = RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_ULTRA;
 	const ShadowClipmap::Settings settings = ShadowClipmap::get_settings(f.quality);
 	const uint32_t levels = ShadowClipmap::get_level_count_for(settings, f.params.max_distance);
 	const uint32_t dynamic = MIN(ShadowClipmap::get_dynamic_levels(settings), levels);
-	// One layer for the four, one per far level, and the same again for the dynamic ones.
-	CHECK(ShadowClipmap::get_layer_count(settings, levels) == 1 + (levels - 4) + 1 + (dynamic - 4));
+	// One layer for the two, one per far level, and the same again for the dynamic ones.
+	CHECK(ShadowClipmap::get_layer_count(settings, levels) == 1 + (levels - 2) + 1 + (dynamic - 2));
 	// High's near levels are as large as its others: a layer each.
 	const ShadowClipmap::Settings high = ShadowClipmap::get_settings(RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH);
 	CHECK(ShadowClipmap::get_layer_count(high, levels) == levels + dynamic);
 
 	LocalVector<AABB> moving;
 	moving.push_back(AABB(f.params.camera_position - Vector3(0.5, 0.5, 0.5), Vector3(1, 1, 1)));
-	bool seen[2][4] = {};
+	bool seen[2][2] = {};
 	// The cold start draws two levels whole a frame.
 	for (int i = 0; i < 40; i++) {
 		f.update(f.none, moving);
 		for (const ShadowClipmap::Pass &pass : f.passes) {
-			if (pass.level >= 4) {
+			if (pass.level >= 2) {
 				continue;
 			}
-			CHECK(pass.layer == (pass.dynamic ? 1 + (levels - 4) : 0));
+			CHECK(pass.layer == (pass.dynamic ? 1 + (levels - 2) : 0));
 			const Rect2i quadrant(Point2i(pass.level % 2, pass.level / 2) * 2048, Size2i(2048, 2048));
 			CHECK(quadrant.encloses(pass.texels));
 			seen[pass.dynamic ? 1 : 0][pass.level] = true;
 		}
 	}
-	for (int l = 0; l < 4; l++) {
+	for (int l = 0; l < 2; l++) {
 		CHECK(seen[0][l]);
 		CHECK(seen[1][l]);
 	}
@@ -312,10 +314,10 @@ TEST_CASE("[ShadowClipmap] A near level is centered ahead of the camera, a far o
 	const Vector3 forward = -f.params.camera_basis.get_column(2);
 	const Basis &light = f.map.get_basis();
 	const Array radii = f.map.get_info()["radii"];
-	for (int l = 0; l < 5; l++) {
+	for (int l = 0; l < 3; l++) {
 		// The window snaps to pages, a page being a fourteenth of the reach or so.
 		const double page = double(radii[l]) / ShadowClipmap::NOMINAL_PAGES;
-		const double ahead = l < 4 ? 0.6 * double(radii[l]) : 0.0;
+		const double ahead = l < 2 ? 0.6 * double(radii[l]) : 0.0;
 		CHECK(Math::abs(data.levels[l].window[0] - ahead * double(light.get_column(0).dot(forward))) <= page);
 		CHECK(Math::abs(data.levels[l].window[1] - ahead * double(light.get_column(1).dot(forward))) <= page);
 	}
@@ -349,10 +351,46 @@ TEST_CASE("[ShadowClipmap] A near level's depth bias is a cascade's, a far level
 	ShadowClipmap::GPUData data;
 	f.map.fill_gpu_data(data);
 	const Array radii = f.map.get_info()["radii"];
-	for (int l = 0; l < 4; l++) {
+	for (int l = 0; l < 2; l++) {
 		CHECK(data.levels[l].bias[0] == doctest::Approx(0.001 * (20.0 + 2.0 * double(radii[l]))));
 	}
-	CHECK(data.levels[4].bias[0] == doctest::Approx(0.001 * f.map.get_texel_size(4) * 2048.0));
+	CHECK(data.levels[2].bias[0] == doctest::Approx(0.001 * f.map.get_texel_size(2) * 2048.0));
+}
+
+TEST_CASE("[ShadowClipmap] A near level no pixel wants is not drawn, and is drawn whole when one does") {
+	Fixture f;
+	f.quality = RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH;
+	f.fill();
+	// Nothing within 2 m: both near levels are let go after a moment.
+	f.params.near_wanted = 0;
+	for (uint32_t i = 0; i <= ShadowClipmap::NEAR_HOLD_FRAMES; i++) {
+		f.update(f.none, f.none);
+	}
+	CHECK(int(f.map.get_info()["near_levels_active"]) == 0);
+	LocalVector<AABB> moving;
+	moving.push_back(AABB(f.params.camera_position - Vector3(0.5, 0.5, 0.5), Vector3(1, 1, 1)));
+	// Fast enough to scroll every near page out of its window each frame.
+	f.params.camera_position += Vector3(30, 0, -20);
+	f.update(moving, moving);
+	for (const ShadowClipmap::Pass &pass : f.passes) {
+		CHECK(pass.level >= 2);
+	}
+	ShadowClipmap::GPUData data;
+	f.map.fill_gpu_data(data);
+	for (int l = 0; l < 2; l++) {
+		CHECK(data.levels[l].window[3] == 0.0f); // The shader finds nothing inside it.
+	}
+	CHECK(data.levels[2].window[3] > 0.0f);
+
+	// One of them wanted again: all its pages are drawn that frame, the other stays asleep.
+	f.params.near_wanted = 2;
+	f.update(f.none, f.none);
+	CHECK(int(f.map.get_info()["near_levels_active"]) == 1);
+	f.map.fill_gpu_data(data);
+	CHECK(data.levels[0].window[3] == 0.0f);
+	for (uint32_t w = 0; w < ShadowClipmap::VALID_WORDS; w++) {
+		CHECK(data.valid[ShadowClipmap::VALID_WORDS + w] == 0xFFFFFFFFu);
+	}
 }
 
 } // namespace TestShadowClipmap

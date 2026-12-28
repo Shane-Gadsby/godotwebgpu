@@ -67,15 +67,23 @@ class ShadowClipmap {
 public:
 	// Switches to break things on purpose, from the environment variable GODOT_SHADOW_CLIPMAP_DEBUG (a list of words),
 	// so a test can show that what it checks can fail: "no_invalidate" stops casters from dirtying the pages they
-	// cross, "no_blend" takes away the blend between levels.
+	// cross, "no_blend" takes away the blend between levels, "no_receiver_plane" the receiver plane depth bias,
+	// "no_near_skip" keeps drawing near levels no pixel wants.
 	enum DebugFlags {
 		DEBUG_NO_INVALIDATE = 1,
 		DEBUG_NO_BLEND = 2,
 		DEBUG_NO_RECEIVER_PLANE = 4,
+		DEBUG_NO_NEAR_SKIP = 8,
 	};
 	static uint32_t get_debug_flags();
 
-	static constexpr uint32_t NEAR_LEVELS = 4; // Finer levels High and Ultra add, a shared layer's quadrants.
+	// Finer levels High and Ultra add in front of their first far one, quadrants of one shared layer at Ultra. They
+	// double from level 0 (1 m, 2 m) and the first far level still reaches 2 ^ NEAR_SPAN times as far as level 0 (16 m).
+	// Four of them (1 to 8 m) cost 8 to 15 % of the frame on a GTX 1080 (board task 1130).
+	static constexpr uint32_t NEAR_LEVELS = 2;
+	static constexpr uint32_t NEAR_SPAN = 4;
+	// Frames a near level that no pixel wants is still kept up to date before it is let go.
+	static constexpr uint32_t NEAR_HOLD_FRAMES = 30;
 	static constexpr uint32_t NEAR_RESOLUTION = 2048; // Texels per axis of a near level at most.
 	static constexpr uint32_t PAGES = 32; // Per axis, in every level.
 	static constexpr uint32_t MAX_LEVELS = 16;
@@ -133,12 +141,15 @@ public:
 		float normal_bias = 2.0; // The light's shadow_normal_bias.
 		float transmittance_bias = 0.05;
 		float pancake_size = 20.0; // The light's shadow_pancake_size.
+		uint32_t near_wanted = 0xFFFFFFFF; // Bit per near level: pixels of a recent frame fell within its reach.
 		float tan_half_fov = 0.0; // Of the vertical field of view; 0 for an orthogonal camera.
 	};
 
 private:
 	struct Level {
 		bool initialised = false;
+		bool asleep = false; // A near level nothing wants: not drawn, and the shader passes it by.
+		uint32_t unwanted_frames = 0;
 		int64_t page_x = 0, page_y = 0; // Absolute page index of the window's lower left page.
 		double z_center = 0;
 		uint32_t valid[VALID_WORDS] = {};
@@ -171,6 +182,8 @@ private:
 	// The near levels are NEAR_RESOLUTION texels. Where the others are finer, four of them share one layer, a quadrant
 	// each, so that they cost one layer and not four.
 	_FORCE_INLINE_ uint32_t _level_resolution(uint32_t p_level) const { return p_level < settings.near_levels ? MIN(settings.resolution, NEAR_RESOLUTION) : settings.resolution; }
+	// The level's reach is inner_radius * 2 ^ this.
+	static _FORCE_INLINE_ uint32_t _exponent(const Settings &p_settings, uint32_t p_level) { return p_level < p_settings.near_levels || p_settings.near_levels == 0 ? p_level : p_level + NEAR_SPAN - p_settings.near_levels; }
 	_FORCE_INLINE_ uint32_t _page_texels(uint32_t p_level) const { return _level_resolution(p_level) / PAGES; }
 	static bool _near_shares_a_layer(const Settings &p_settings) { return p_settings.near_levels > 0 && p_settings.resolution > NEAR_RESOLUTION; }
 	static uint32_t _layer_of(const Settings &p_settings, uint32_t p_level);
