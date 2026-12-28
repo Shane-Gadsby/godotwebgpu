@@ -262,10 +262,29 @@ a hall and open ground sound different without anyone setting reverb zones. Swit
   who stands still costs the trace and nothing else, and the browser never re-prepares a convolver for the same room. A
   new estimate starts every `1 / update_hz` seconds from where the listener is then.
 - **The send.** Each playing 3D sound makes a mono mix of its signal (0.5 (L + R)) after HRTF and occlusion and before the
-  3D distance filter and the volumes. It is scaled by `volume_db` times the node's `reverb_send` and nothing else, with no distance attenuation (a diffuse field does
+  3D distance filter and the volumes. It is scaled by `volume_db` times the node's `reverb_send` and by the sound's bus
+  chain (below), with no distance attenuation (a diffuse field does
   not depend on distance, so a far sound in a hall is mostly hall), faded out towards `max_distance`, and quantised to 1/128
   so a settled send stops changing. Behind a wall it sends less, through the occlusion gain and low-pass. The sum is convolved
   and added to the reverb bus before its effects. A sound that is not in range of a listener sends nothing.
+- **The sound's bus (board task 1072).** The send is taken per sound, before any bus, so the bus's volume, mute and solo
+  were at first left out (the sum of the sends goes to the reverb bus, whose own controls then act on the whole wet
+  signal); a muted or turned-down effects bus therefore kept ringing, and a game had to multiply `reverb_send` by its
+  bus chain itself. Now both halves scale each send by the sound's bus (the player's, or an `Area3D` override): the
+  volume times 0 for a mute (or, while any bus is soloed, for not being soloed) of that bus and of each bus it sends
+  to, **up to the first bus the reverb bus itself goes through**, whose volume and mute already act on the wet signal
+  there (with the reverb on `Master`, Master's volume counts once). The gain goes into the send's per-sample settling,
+  so a change ramps over about a block, and a tail already ringing is left to die away: nothing is cut. A sound that
+  starts on a muted bus rises from 0 when unmuted. Code: `AudioServer::_update_reverb_bus_gains()` (once a mix block,
+  one pass over the buses) and `getReverbBusGain()` in the web driver (when a bus changes).
+- **Bus effects do not colour the reverb.** A sound's bus effects run on the bus's sum, after the point where the sends
+  are taken, and the send cannot be tapped after them because the sum has lost each sound's `reverb_send`, zone and
+  distance-free level. Doing it takes, for every bus with effects that 3D sounds play on, a second sum (the sends, per
+  zone) run through a second set of effect instances, then down the chain into the zone mixes: a whole second run of
+  those effects for each such bus and zone (not per sound), plus their memory. Effects that listen or record
+  (`AudioEffectCapture`, `Record`, `SpectrumAnalyzer`, a side-chained `Compressor`) must not be duplicated, and time
+  effects (delay, chorus, reverb) would be heard twice over. The web's Sample playback runs no bus effects at all, so it
+  could not match. Not built.
 - **Native (`AudioReverbConvolver`).** Uniform partitioned FFT convolution: blocks of 512, FFT size 1024, the left and right
   ears packed into one transform in each direction, the input's spectrum kept for as many blocks as the response has
   partitions, silence skipped once the history is empty. It only gets impulse responses (and their spectra, taken off the

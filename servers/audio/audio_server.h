@@ -94,6 +94,9 @@ private:
 		bool bypass = false;
 
 		bool soloed = false;
+		// What the bus lets through to the path-traced reverb (mute, solo and volume down its send chain); see
+		// _update_reverb_bus_gains().
+		float reverb_gain = 1.0f;
 
 		// Each channel is a stereo pair.
 		struct Channel {
@@ -166,6 +169,8 @@ private:
 		// In a zone of its own: what it also sends to zone 0, the listener's room (what came through the wall or the door).
 		SafeNumeric<float> reverb_listener_send{ 0.0f };
 		AudioReverbZoneSend reverb_send_state;
+		// The bus the sound plays on, whose volume, mute and solo scale the send. Empty is Master.
+		StringName reverb_source_bus;
 		AudioFilterSW::Processor filter_process[8];
 		// Updating this ref after the list node is created breaks consistency guarantees, don't do it!
 		Ref<AudioStreamPlayback> stream_playback;
@@ -305,6 +310,9 @@ public:
 	AudioFrame *thread_get_channel_mix_buffer(int p_bus, int p_buffer);
 	int thread_get_mix_buffer_size() const;
 	int thread_find_bus_index(const StringName &p_name);
+	// The bus p_bus sends to (p_bus must not be Master): Master when the target does not exist or does not come before it.
+	int _get_bus_send_index(int p_bus) const;
+	void _update_reverb_bus_gains(bool p_solo_mode);
 
 #ifdef DEBUG_ENABLED
 	void set_debug_mute(bool p_mute);
@@ -408,8 +416,10 @@ public:
 	Dictionary get_occlusion_stats() const;
 
 	// Path-traced reverb: p_send is how much of the sound goes to the reverb (about its volume, 0 for none), and p_zone
+	// p_bus is the bus the sound plays on: its volume, mute and solo, and those of the buses it sends to, scale the send,
+	// up to the first bus the reverb itself goes through (whose own apply to the wet signal there). Effects do not.
 	// the zone it goes to (0 is the listener's room, the others are rooms the tracer found sounds in).
-	void set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, float p_send, int p_zone = 0, float p_listener_send = 0.0f);
+	void set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, float p_send, int p_zone = 0, float p_listener_send = 0.0f, const StringName &p_bus = StringName());
 	void set_reverb_enabled(bool p_enabled);
 	bool is_reverb_enabled() const;
 	void set_reverb_per_room(bool p_enabled);
