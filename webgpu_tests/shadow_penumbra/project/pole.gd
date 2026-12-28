@@ -11,6 +11,8 @@ const RADIUS := 0.15 # Of the pole: wide enough to keep an umbra at 3 m under a 
 const HALF_WIDTH := 0.4 # Meters of floor the camera covers to each side.
 const CAMERA_HEIGHT := 1.2
 const STATIONS := [0.25, 1.0, 3.0] # From the pole's axis, the first 0.1 m from its foot.
+const CASCADE_TEXEL := 0.006 # Meters, the first cascade's here (100 m of shadow, 4 splits of a 4096 atlas).
+const CLIPMAP_TEXEL := 0.0012 # The finest near level's.
 
 var args := {}
 var camera: Camera3D
@@ -140,7 +142,13 @@ func _ready() -> void:
 			center += smooth[x]
 		center /= 40.0
 		print("POLE variant=%s size=%.1f station=%.2f expected=%.4f measured=%.4f lit=%.3f center=%.3f" % [variant, size, station, expected, width, lit, center])
-		# The floor's own plane counted as a blocker halved the penumbra (task 1131).
-		if variant == "cascade" and size >= 2.0 and station >= 3.0:
-			check(absf(width - expected) <= expected * 0.25, "%s, sun %.1f deg, %.2f m from the axis: penumbra %.4f m, should be %.4f m" % [variant, size, station, width, expected])
+		if variant == "rt":
+			continue
+		var what := "%s, sun %.1f deg, %.2f m from the axis: penumbra %.4f m, should be %.4f m" % [variant, size, station, width, expected]
+		if station == STATIONS[0]:
+			# At the contact the map's texels set the limit: under two of them is as sharp as it can be.
+			var texels := 2.0 * (CASCADE_TEXEL if variant == "cascade" else CLIPMAP_TEXEL)
+			check(width <= maxf(expected * 1.25, texels) and center < 0.1, what + " (or under %.3f m)" % texels)
+		else:
+			check(width >= expected * 0.75 and width <= expected * 1.25, what)
 	get_tree().quit(1 if failures else 0)

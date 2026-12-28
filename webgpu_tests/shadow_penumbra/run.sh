@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Soft sun shadows: penumbra widths and the MetaHuman hair shell (task 1129), and the penumbra of a pole's shadow 3 m along
-# it with the cascades (task 1131, project/pole.gd).
+# Soft sun shadows: penumbra widths and the MetaHuman hair shell (task 1129), and the penumbra of a pole's shadow from
+# the contact to 3 m, with the cascades and the shadow clipmap (task 1131, project/pole.gd).
 # Native Forward+ under Xvfb on the real GPU, a few seconds. Usage: webgpu_tests/shadow_penumbra/run.sh [editor binary] [metahuman_shaders.h]
 set -eu
 dir="$(cd "$(dirname "$0")" && pwd)"
@@ -16,8 +16,8 @@ run() {
 }
 fail=0
 run -- "${2:-$root/modules/metahuman/editor/metahuman_shaders.h}" || fail=1
-for variant in cascade; do
-	for size in 2; do
+for variant in cascade clipmap; do
+	for size in 0.5 2; do
 		run res://pole.tscn -- --variant="$variant" --size="$size" | grep -E '^(PASS|FAIL|POLE|RESULT)|SCRIPT ERROR'
 		[ "${PIPESTATUS[0]}" = 0 ] || fail=1
 	done

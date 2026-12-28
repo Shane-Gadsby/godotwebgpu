@@ -590,57 +590,107 @@ vec2 directional_receiver_gradient(mat4 p_matrix, vec3 p_normal, vec3 p_light_di
 	return vec2(a.z * b.y - a.y * b.z, a.x * b.z - a.z * b.x) / det;
 }
 
-// p_gradient is the receiver's own plane (above). Without it the search, which is as wide as the widest possible
-// penumbra, counts the receiving surface itself as a blocker on the side that rises towards the sun. Those near
-// "blockers" pull the average towards the receiver and leave every penumbra several times too narrow.
-half sample_directional_soft_shadow(texture2D shadow, vec3 pssm_coord, vec2 tex_scale, vec2 p_gradient, float taa_frame_count) {
-	//find blocker
-	float blocker_count = 0.0;
-	float blocker_average = 0.0;
+// Contact hardening (the sun has an angular size): the shadow map is traced as a height field towards points on the
+// sun's disc. Seen from the light, a ray from the receiver towards one of them climbs one metre for every metre of t
+// while it moves tan(size) * d metres sideways (d: the point on the unit disc), so it moves along the map very slowly.
+// A sample of the map along that way that lies over the receiver gives a height h. If that surface is what the ray meets,
+// it meets it at t = h, so the map is read once more exactly there, with an ordinary shadow comparison. This is the
+// iteration of relief and parallax mapping (Policarpo, Oliveira and Comba, "Real-Time Relief Mapping on Arbitrary
+// Polygonal Surfaces", I3D 2005; Premecz, "Iterative Parallax Mapping with Slope Information", CESCG 2006) applied to
+// an area light: exact for a surface facing the sun, and close for a sloped one because the way along the map is so
+// slow. Each ray keeps its own occluder distance, so the penumbra is not an average over several casters, as with the
+// percentage-closer soft shadows (Fernando 2005) this replaces.
+//
+// The map's first surface is all there is to know: what lies behind it is not stored. A ray that passes under a floating
+// caster is let through by the second read (nothing is there at its height); a caster thinner than the gaps between the
+// samples' rays can be missed.
+#define SHADOW_TRACE_STEPS 4
+#define SHADOW_TRACE_NEAREST 0.05 // Meters up the light where the first sample along a ray is.
+#define SHADOW_TRACE_WIDEST 1.5 // The radius in meters a penumbra can grow to.
 
-	mat2 disk_rotation;
-	{
-		float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
-		float sr = sin(r);
-		float cr = cos(r);
-		disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
-	}
+struct ShadowTrace {
+	uint rays;
+	float turn;
+	float shift;
+};
 
+// With a temporal filter a few rays average out over frames; without one there have to be enough in this frame, and the
+// pattern is the soft shadow filters' own: one disc of points, turned from pixel to pixel.
+ShadowTrace shadow_trace_setup(uint p_quality_samples, float p_taa_frame_count) {
+	bool temporal = any(notEqual(scene_data_block.data.taa_jitter, vec2(0.0)));
+	ShadowTrace trace;
+	trace.rays = temporal ? (p_quality_samples <= 4u ? 1u : (p_quality_samples <= 8u ? 2u : (p_quality_samples <= 16u ? 3u : 4u))) : clamp(p_quality_samples * 2u, 4u, 16u);
+	vec2 seed = gl_FragCoord.xy + vec2(p_taa_frame_count * 5.588238);
+	trace.turn = quick_hash(seed) * 2.0 * M_PI;
+	trace.shift = temporal ? quick_hash(seed.yx + vec2(47.0, 17.0)) : 0.5;
+	return trace;
+}
+
+// The point of the unit disc ray p_ray aims at. Golden ratio steps: any run of rays is spread over the disc.
+vec2 shadow_trace_way(ShadowTrace p_trace, uint p_ray) {
+	float angle = p_trace.turn + float(p_ray) * 2.399963;
+	return vec2(cos(angle), sin(angle)) * sqrt(fract(p_trace.shift + float(p_ray) * 0.618034));
+}
+
+// How far up the light sample p_step of ray p_ray is, between SHADOW_TRACE_NEAREST and p_furthest, more of them near.
+float shadow_trace_distance(ShadowTrace p_trace, uint p_ray, int p_step, float p_furthest) {
+	float along = (float(p_step) + fract(p_trace.shift + float(p_ray) * 0.754878)) / float(SHADOW_TRACE_STEPS);
+	return SHADOW_TRACE_NEAREST * pow(p_furthest / SHADOW_TRACE_NEAREST, along);
+}
+
+// The trace in a cascade. p_coord is the biased receiver in the map (uv and reversed depth), p_size the tangent of the
+// sun's angular size (scaled by the light's shadow_blur), p_normal the surface's own.
+half sample_directional_soft_shadow(texture2D shadow, mat4 p_matrix, vec3 p_coord, vec3 p_normal, vec3 p_light_dir, float p_size, float taa_frame_count) {
+	vec3 side = normalize(cross(p_light_dir, abs(p_light_dir.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+	// uv and depth per meter across the light (two axes) and towards it.
+	vec2 across_x = (p_matrix * vec4(side, 0.0)).xy;
+	vec2 across_y = (p_matrix * vec4(cross(p_light_dir, side), 0.0)).xy;
+	float up = max((p_matrix * vec4(p_light_dir, 0.0)).z, 0.000001);
+	vec2 gradient = directional_receiver_gradient(p_matrix, p_normal, p_light_dir);
+
+	ShadowTrace trace = shadow_trace_setup(sc_directional_soft_shadow_samples(), taa_frame_count);
+	// Nothing is nearer to the light than the near plane (casters beyond it are flattened onto it).
+	float furthest = clamp(SHADOW_TRACE_WIDEST / p_size, 8.0, 200.0);
+	furthest = max(min(furthest, (1.0 - p_coord.z) / up), SHADOW_TRACE_NEAREST * 2.0);
+
+	// Straight up from the receiver: what touches it, shared by every ray.
+	float above = textureLod_linear_depth(shadow, p_coord.xy) - p_coord.z;
+
+	float lit = 0.0;
+	bool seen = above > 0.0;
 	SPEC_CONSTANT_LOOP_ANNOTATION
-	for (uint i = 0; i < sc_directional_penumbra_shadow_samples(); i++) {
-		vec2 suv = pssm_coord.xy + (disk_rotation * scene_data_block.data.directional_penumbra_shadow_kernel[i].xy) * tex_scale;
-		float d = textureLod_linear_depth(shadow, suv);
-		// Only where the plane rises towards the light: where it falls, what is over the receiver's depth is a blocker.
-		if (d > pssm_coord.z + max(dot(p_gradient, suv - pssm_coord.xy), 0.0)) {
-			blocker_average += d;
-			blocker_count += 1.0;
+	for (uint i = 0u; i < trace.rays; i++) {
+		if (i == 4u && !seen) {
+			return half(1.0); // Four rays found nothing over the receiver anywhere along their way.
 		}
-	}
-
-	if (blocker_count > 0.0) {
-		//blockers found, do soft shadow
-		blocker_average /= blocker_count;
-		// The sun's rays are parallel, so the penumbra grows with the blocker's distance from the receiver alone.
-		// tex_scale is the receiver's distance from the near plane times the light's size (depth is 1 at that plane),
-		// hence the division by the receiver's distance. Dividing by the blocker's, as for a lamp, tied the penumbra
-		// to the shadow distance and pancake size, and blew it up for casters flattened onto the near plane.
-		float penumbra = (blocker_average - pssm_coord.z) / max(1.0 - pssm_coord.z, 0.00001);
-		tex_scale *= penumbra;
-
-		float s = 0.0;
-
+		vec2 way = shadow_trace_way(trace, i) * p_size;
+		vec2 rate = across_x * way.x + across_y * way.y; // uv per meter up the ray.
+		float ray = 1.0;
+		float tried = 0.0; // The height last looked up, not to read the same again.
 		SPEC_CONSTANT_LOOP_ANNOTATION
-		for (uint i = 0; i < sc_directional_penumbra_shadow_samples(); i++) {
-			vec2 suv = pssm_coord.xy + (disk_rotation * scene_data_block.data.directional_penumbra_shadow_kernel[i].xy) * tex_scale;
-			s += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(suv, pssm_coord.z + max(dot(p_gradient, suv - pssm_coord.xy), 0.0), 1.0));
+		for (int k = -1; k < SHADOW_TRACE_STEPS; k++) {
+			float over = above;
+			float plane = 0.0; // What of the depth over the receiver is the receiver's own plane, where it rises.
+			if (k >= 0) {
+				vec2 off = rate * shadow_trace_distance(trace, i, k, furthest);
+				over = textureLod_linear_depth(shadow, p_coord.xy + off) - p_coord.z;
+				plane = max(dot(gradient, off), 0.0);
+			}
+			if (over <= plane || abs(over - tried) <= 0.05 * over) {
+				continue;
+			}
+			seen = true;
+			tried = over;
+			float t = over / up;
+			// A tenth under, so that a surface that slopes a little (and the depth's own steps) still counts.
+			ray = min(ray, textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(p_coord.xy + rate * t, p_coord.z + over * 0.9, 1.0)));
+			if (ray <= 0.0) {
+				break;
+			}
 		}
-
-		return half(s / float(sc_directional_penumbra_shadow_samples()));
-
-	} else {
-		//no blockers found, so no shadow
-		return half(1.0);
+		lit += ray;
 	}
+	return half(lit / float(trace.rays));
 }
 
 #endif // SHADOWS_DISABLED

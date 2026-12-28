@@ -1104,14 +1104,124 @@ float shadow_clipmap_tap(vec4 p_place, vec2 p_uv, float p_ref, vec2 p_gradient, 
 	return mix(mix(lit.w, lit.z, f.x), mix(lit.x, lit.y, f.x), f.y);
 }
 
+// Contact hardening for the clipmap (the sun has an angular size): the trace of scene_forward_lights_inc.glsl, on
+// light space positions, since a ray's samples may land in different levels.
+
+// The finest level from p_level on that holds a light space position (camera relative), or -1.
+int shadow_clipmap_level_at(uint p_level, vec2 p_q) {
+	uint count = uint(shadow_clipmap.header.x);
+	for (uint l = p_level; l < count; l++) {
+		vec2 rel = p_q - shadow_clipmap.levels[l].window.xy;
+		if (max(abs(rel.x), abs(rel.y)) >= shadow_clipmap.levels[l].window.w) {
+			continue;
+		}
+		ivec2 page = (ivec2(shadow_clipmap.levels[l].params.yz) + ivec2((rel * shadow_clipmap.levels[l].window.z + 0.5) * 32.0)) & 31;
+		uint row = l * 32u + uint(page.y);
+		if (((shadow_clipmap.valid[row >> 2u][row & 3u] >> uint(page.x)) & 1u) != 0u) {
+			return int(l);
+		}
+	}
+	return -1;
+}
+
+// Light space height (camera relative) of the nearest surface to the light around a position, or a very low one. A
+// sample outside the level's window, or on a page not drawn yet, is answered by the next coarser level.
+float shadow_clipmap_height(uint p_level, vec2 p_q) {
+	int l = shadow_clipmap_level_at(p_level, p_q);
+	if (l < 0) {
+		return -1e20;
+	}
+	ShadowClipmapLevel lv = shadow_clipmap.levels[l];
+	float resolution = lv.place.z;
+	float array_resolution = 1.0 / shadow_clipmap.header.y;
+	bool shared_layer = resolution < array_resolution;
+	vec2 uv = fract(p_q * lv.window.z + lv.camera.xy);
+	vec2 corner = floor((shared_layer ? fract(uv) : uv) * resolution - 0.5) + 1.0;
+	if (shared_layer) {
+		corner = clamp(corner, vec2(1.0), vec2(resolution - 1.0)) + vec2(mod(lv.place.w, 2.0), floor(lv.place.w * 0.5)) * resolution;
+	}
+	corner /= array_resolution;
+	vec4 d = textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, lv.place.x), 0);
+	if (lv.place.y >= 0.0) {
+		d = max(d, textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, lv.place.y), 0));
+	}
+	float nearest = max(max(d.x, d.y), max(d.z, d.w));
+	// Reversed depth: 0 is what the clear left.
+	return nearest > 0.0 ? lv.camera.z - (1.0 - nearest) / lv.camera.w : -1e20;
+}
+
+// Whether the map still holds a surface where the ray is at p_height: 1 lit, 0 shadowed, with the bilinear edge of an
+// ordinary shadow lookup (and at p_t near 0 that lookup exactly, receiver plane and all).
+float shadow_clipmap_ray_tap(uint p_level, vec2 p_q, float p_height, vec2 p_slope) {
+	int l = shadow_clipmap_level_at(p_level, p_q);
+	if (l < 0) {
+		return 1.0;
+	}
+	ShadowClipmapLevel lv = shadow_clipmap.levels[l];
+	float ref = 1.0 - clamp((lv.camera.z - p_height) * lv.camera.w, 0.0001, 0.9999);
+	vec2 uv = fract(p_q * lv.window.z + lv.camera.xy);
+	return shadow_clipmap_tap(lv.place, uv, ref, p_slope * (lv.params.x * lv.camera.w), 1.0 / shadow_clipmap.header.y);
+}
+
+// p_q is the biased receiver in light space, p_slope its plane's rise towards the light per metre along x and y, and
+// p_size the tangent of the sun's angular size (scaled by the light's shadow_blur, as for the cascades).
+float shadow_clipmap_trace(uint p_level, vec3 p_q, vec2 p_slope, float p_size) {
+	ShadowTrace trace = shadow_trace_setup(sc_directional_soft_shadow_samples(), scene_data_block.data.taa_frame_count);
+	float furthest = clamp(SHADOW_TRACE_WIDEST / p_size, 8.0, 200.0);
+
+	// Straight up from the receiver: what touches it, shared by every ray.
+	float above = shadow_clipmap_height(p_level, p_q.xy) - p_q.z;
+
+	float lit = 0.0;
+	bool seen = above > 0.0;
+	SPEC_CONSTANT_LOOP_ANNOTATION
+	for (uint i = 0u; i < trace.rays; i++) {
+		if (i == 4u && !seen) {
+			return 1.0; // Four rays found nothing over the receiver anywhere along their way.
+		}
+		vec2 way = shadow_trace_way(trace, i) * p_size;
+		float ray = 1.0;
+		float tried = 0.0; // The height last looked up, not to read the same again.
+		SPEC_CONSTANT_LOOP_ANNOTATION
+		for (int k = -1; k < SHADOW_TRACE_STEPS; k++) {
+			float over = above;
+			float plane = 0.0; // What of the height over the receiver is the receiver's own plane, where it rises.
+			if (k >= 0) {
+				vec2 off = way * shadow_trace_distance(trace, i, k, furthest);
+				over = shadow_clipmap_height(p_level, p_q.xy + off) - p_q.z;
+				plane = max(dot(p_slope, off), 0.0);
+			}
+			if (over <= plane || abs(over - tried) <= 0.05 * over) {
+				continue;
+			}
+			seen = true;
+			tried = over;
+			// A tenth under, so that a surface that slopes a little (and the depth's own steps) still counts.
+			ray = min(ray, shadow_clipmap_ray_tap(p_level, p_q.xy + way * over, p_q.z + over * 0.9, p_slope));
+			if (ray <= 0.0) {
+				break;
+			}
+		}
+		lit += ray;
+	}
+	return lit / float(trace.rays);
+}
+
 // The shadow of one level at a point, or valid = 0 when the level cannot answer (the point is outside its window, or
 // its page was not drawn yet). p_light_dir points at the light, all vectors in view space. p_slope is the receiver
 // plane's change of depth towards the light per metre along the light's x and y. z of the result is how far the point is
 // into the band at the window's edge where the next level takes over.
-vec3 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, vec3 p_light_dir, vec2 p_slope, float p_soft_scale) {
+vec3 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, vec3 p_light_dir, vec2 p_slope, float p_soft_scale, float p_size) {
 	ShadowClipmapLevel lv = shadow_clipmap.levels[p_level];
 
-	float depth_bias = lv.bias.x * (p_level < uint(shadow_clipmap.header2.w) ? max(p_soft_scale, 1.0) : 1.0);
+	float bias_scale = max(p_soft_scale, 1.0);
+	if (sc_use_directional_soft_shadows() && p_size > 0.0) {
+		// A sized sun's soft_shadow_scale is the light's shadow_blur alone. The bias stays what a sun without a size has at
+		// this quality (the filter radius of RendererSceneRenderRD::directional_soft_shadow_filter_set_quality()).
+		uint quality = sc_directional_soft_shadow_samples();
+		bias_scale = max(p_soft_scale * (quality <= 1u ? 1.5 : (quality <= 8u ? 2.0 : (quality <= 16u ? 3.0 : 4.0))), 1.0);
+	}
+	float depth_bias = lv.bias.x * (p_level < uint(shadow_clipmap.header2.w) ? bias_scale : 1.0);
 	vec3 v = p_vertex + p_light_dir * depth_bias;
 	vec3 normal_bias = p_base_normal_bias * lv.bias.y;
 	normal_bias -= p_light_dir * dot(p_light_dir, normal_bias);
@@ -1147,6 +1257,9 @@ vec3 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, 
 	float ref = 1.0 - clamp(depth, 0.0001, 0.9999);
 	float array_resolution = 1.0 / shadow_clipmap.header.y;
 	float resolution = lv.place.z;
+	if (sc_use_directional_soft_shadows() && p_size > 0.0 && sc_directional_soft_shadow_samples() > 0) {
+		return vec3(shadow_clipmap_trace(p_level, q, p_slope, p_size), 1.0, edge);
+	}
 	// Depth towards the light per texel, as a change of the reference.
 	vec2 gradient = p_slope * (lv.params.x * lv.camera.w);
 
@@ -1173,7 +1286,7 @@ vec3 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, 
 
 // The directional light's shadow from the clipmap: the finest level that holds the point, blended into the next one
 // across the last fifth of its radius so levels never meet in a seam. 1.0 is lit.
-float shadow_clipmap_sample(vec3 p_vertex, vec3 p_geo_normal, vec3 p_light_dir, float p_soft_scale) {
+float shadow_clipmap_sample(vec3 p_vertex, vec3 p_geo_normal, vec3 p_light_dir, float p_soft_scale, float p_size) {
 	uint count = uint(shadow_clipmap.header.x);
 	float dist = length(p_vertex);
 	vec3 base_normal_bias = p_geo_normal * (1.0 - max(0.0, dot(p_light_dir, -p_geo_normal)));
@@ -1196,12 +1309,12 @@ float shadow_clipmap_sample(vec3 p_vertex, vec3 p_geo_normal, vec3 p_light_dir, 
 	uint skipped = near_count > 0u ? 4u - near_count : 0u;
 	uint first = min(exponent < near_count ? exponent : max(exponent, near_count + skipped) - skipped, count - 1u);
 	for (uint l = first; l < count; l++) {
-		vec3 r = shadow_clipmap_level(l, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale);
+		vec3 r = shadow_clipmap_level(l, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale, p_size);
 		if (r.y > 0.0) {
 			float shadow = r.x;
 			float blend = shadow_clipmap.header2.x > 0.5 ? 0.0 : max(smoothstep(0.8, 1.0, lens_dist / shadow_clipmap.levels[l].params.w), r.z);
 			if (blend > 0.0 && l + 1u < count) {
-				vec3 next = shadow_clipmap_level(l + 1u, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale);
+				vec3 next = shadow_clipmap_level(l + 1u, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale, p_size);
 				if (next.y > 0.0) {
 					shadow = mix(shadow, next.x, blend);
 				}
@@ -3009,7 +3122,7 @@ void fragment_shader(in SceneData scene_data) {
 
 #ifdef SHADOW_CLIPMAP_ENABLED
 					if ((directional_lights.data[i].rt_shadow & 2u) != 0u) {
-						shadow = shadow_clipmap_sample(vertex, geo_normal, light_dir, directional_lights.data[i].soft_shadow_scale);
+						shadow = shadow_clipmap_sample(vertex, geo_normal, light_dir, directional_lights.data[i].soft_shadow_scale, directional_lights.data[i].softshadow_angle * directional_lights.data[i].soft_shadow_scale);
 					} else
 #endif
 						//version with soft shadows, more expensive
@@ -3025,11 +3138,7 @@ void fragment_shader(in SceneData scene_data) {
 								vec4 pssm_coord = (directional_lights.data[i].shadow_matrix1 * v);
 								pssm_coord /= pssm_coord.w;
 
-								float range_pos = dot(directional_lights.data[i].direction, v.xyz);
-								float range_begin = directional_lights.data[i].shadow_range_begin.x;
-								float test_radius = (range_pos - range_begin) * directional_lights.data[i].softshadow_angle;
-								vec2 tex_scale = directional_lights.data[i].uv_scale1 * test_radius;
-								shadow = sample_directional_soft_shadow(directional_shadow_atlas, pssm_coord.xyz, tex_scale * directional_lights.data[i].soft_shadow_scale, directional_receiver_gradient(directional_lights.data[i].shadow_matrix1, geo_normal, light_dir), scene_data.taa_frame_count);
+								shadow = sample_directional_soft_shadow(directional_shadow_atlas, directional_lights.data[i].shadow_matrix1, pssm_coord.xyz, geo_normal, light_dir, directional_lights.data[i].softshadow_angle * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
 								blend_count++;
 							}
 
@@ -3041,11 +3150,7 @@ void fragment_shader(in SceneData scene_data) {
 								vec4 pssm_coord = (directional_lights.data[i].shadow_matrix2 * v);
 								pssm_coord /= pssm_coord.w;
 
-								float range_pos = dot(directional_lights.data[i].direction, v.xyz);
-								float range_begin = directional_lights.data[i].shadow_range_begin.y;
-								float test_radius = (range_pos - range_begin) * directional_lights.data[i].softshadow_angle;
-								vec2 tex_scale = directional_lights.data[i].uv_scale2 * test_radius;
-								float s = sample_directional_soft_shadow(directional_shadow_atlas, pssm_coord.xyz, tex_scale * directional_lights.data[i].soft_shadow_scale, directional_receiver_gradient(directional_lights.data[i].shadow_matrix2, geo_normal, light_dir), scene_data.taa_frame_count);
+								float s = sample_directional_soft_shadow(directional_shadow_atlas, directional_lights.data[i].shadow_matrix2, pssm_coord.xyz, geo_normal, light_dir, directional_lights.data[i].softshadow_angle * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
 
 								if (blend_count == 0) {
 									shadow = s;
@@ -3066,11 +3171,7 @@ void fragment_shader(in SceneData scene_data) {
 								vec4 pssm_coord = (directional_lights.data[i].shadow_matrix3 * v);
 								pssm_coord /= pssm_coord.w;
 
-								float range_pos = dot(directional_lights.data[i].direction, v.xyz);
-								float range_begin = directional_lights.data[i].shadow_range_begin.z;
-								float test_radius = (range_pos - range_begin) * directional_lights.data[i].softshadow_angle;
-								vec2 tex_scale = directional_lights.data[i].uv_scale3 * test_radius;
-								float s = sample_directional_soft_shadow(directional_shadow_atlas, pssm_coord.xyz, tex_scale * directional_lights.data[i].soft_shadow_scale, directional_receiver_gradient(directional_lights.data[i].shadow_matrix3, geo_normal, light_dir), scene_data.taa_frame_count);
+								float s = sample_directional_soft_shadow(directional_shadow_atlas, directional_lights.data[i].shadow_matrix3, pssm_coord.xyz, geo_normal, light_dir, directional_lights.data[i].softshadow_angle * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
 
 								if (blend_count == 0) {
 									shadow = s;
@@ -3091,11 +3192,7 @@ void fragment_shader(in SceneData scene_data) {
 								vec4 pssm_coord = (directional_lights.data[i].shadow_matrix4 * v);
 								pssm_coord /= pssm_coord.w;
 
-								float range_pos = dot(directional_lights.data[i].direction, v.xyz);
-								float range_begin = directional_lights.data[i].shadow_range_begin.w;
-								float test_radius = (range_pos - range_begin) * directional_lights.data[i].softshadow_angle;
-								vec2 tex_scale = directional_lights.data[i].uv_scale4 * test_radius;
-								float s = sample_directional_soft_shadow(directional_shadow_atlas, pssm_coord.xyz, tex_scale * directional_lights.data[i].soft_shadow_scale, directional_receiver_gradient(directional_lights.data[i].shadow_matrix4, geo_normal, light_dir), scene_data.taa_frame_count);
+								float s = sample_directional_soft_shadow(directional_shadow_atlas, directional_lights.data[i].shadow_matrix4, pssm_coord.xyz, geo_normal, light_dir, directional_lights.data[i].softshadow_angle * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
 
 								if (blend_count == 0) {
 									shadow = s;

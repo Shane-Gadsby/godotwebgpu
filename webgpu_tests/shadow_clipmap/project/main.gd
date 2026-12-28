@@ -562,6 +562,7 @@ func _run_floor() -> void:
 	sun = DirectionalLight3D.new()
 	sun.light_energy = 1.0
 	sun.directional_shadow_max_distance = arg("maxdist", 30.0)
+	sun.light_angular_distance = arg("size", 0.0) # A sized sun traces the map (task 1131).
 	add_child(sun)
 	var white := StandardMaterial3D.new()
 	white.albedo_color = Color(0.8, 0.8, 0.8)
