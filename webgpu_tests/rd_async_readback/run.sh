@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Asynchronous readbacks in low processor mode with a still screen (board task 975): buffer_get_data_async(),
 # texture_get_data_async(), texture_2d_get_async() and bake_render_uv2_async() must call back within a few main loop
-# iterations, and nothing may be drawn. Opens windows on a hidden display; needs a real GPU. Under a minute each.
+# iterations, and nothing may be drawn. Also texture_clear() of storage-only textures to many colors, read back (1152). Opens windows on a hidden display; needs a real GPU. Under a minute each.
 #
 #   run.sh [path to the editor binary]          Forward+, Forward Mobile and Compatibility, natively
 #   run.sh --web [path to the editor binary]    Forward+ in a web export, system Chrome on the real GPU

@@ -1,7 +1,7 @@
 // The web half of the lighting truth tier: serves an export of project/, runs it in real-GPU Chrome and saves the linear
 // float pictures the page downloads (<variant>_<camera>.f32), as the native run writes them.
 //
-//   xvfb-run -a -s "-screen 0 1920x1080x24" node capture_web.mjs --dir <export dir> --out <dir> [--variants sdfgi,voxelgi]
+//   xvfb-run -a -s "-screen 0 1920x1080x24" node capture_web.mjs --dir <export dir> --out <dir> [--variants sdfgi,voxelgi] [--cams b_in] [--walk]
 //
 // Hold the GPU lock for the run (run.sh does).
 import { createServer } from 'http';
@@ -12,7 +12,9 @@ import { launchBrowser, assertRealAdapter } from '../lib/launch.mjs';
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i !== -1 ? process.argv[i + 1] : d; };
 const DIR = resolve(arg('dir'));
 const OUT = resolve(arg('out'));
-const VARIANTS = arg('variants', 'sdfgi,sdfgi_occ,voxelgi');
+const VARIANTS = arg('variants', 'sdfgi,sdfgi_occ,sdfgi_y75,sdfgi_occ_r16,voxelgi');
+const CAMS = arg('cams', 'a_patch,a_away,b_in');
+const WALK = process.argv.includes('--walk') ? '&walk=1' : '';
 mkdirSync(OUT, { recursive: true });
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.pck': 'application/octet-stream', '.png': 'image/png' };
@@ -48,7 +50,7 @@ page.on('crash', () => crashed(new Error('the page crashed (out of memory?)')));
 
 await page.goto(base, { waitUntil: 'load' });
 console.log('adapter', JSON.stringify(await assertRealAdapter(page, { minSampledTextures: 48, label: 'lighting_truth' })));
-await page.goto(`${base}index.html?variants=${VARIANTS}`, { waitUntil: 'load' });
+await page.goto(`${base}index.html?variants=${VARIANTS}&cams=${CAMS}${WALK}`, { waitUntil: 'load' });
 await Promise.race([page.waitForFunction(() => window.lightingTruthDone === true, null, { timeout: 420000, polling: 500 }), crash]);
 await page.waitForTimeout(2000);
 await Promise.all(saves);

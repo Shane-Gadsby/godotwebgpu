@@ -71,6 +71,7 @@ public:
 		float max_luminance = 0.0;
 		float adjust = 0.0;
 		bool set = false; // Start over without adaptation, as Luminance::luminance_reduction()'s p_set.
+		Vector2 stops = Vector2(-1.0, -1.0); // As luminance_reduction()'s p_stops.
 	};
 
 	struct WhiteBalanceSettings {
@@ -130,7 +131,8 @@ private:
 
 		float min_temperature;
 		float max_temperature;
-		float pad[2];
+		float up_stops;
+		float down_stops;
 	};
 	static_assert(sizeof(PushConstant) == 80, "Must match the push constant of camera_metering.glsl.");
 
@@ -138,6 +140,7 @@ private:
 		FLAG_SET = 1,
 		FLAG_USE_AUTO_EXPOSURE = 2,
 		FLAG_LOG_AVERAGE = 4, // Weighted log-average instead of the weighted mean (the percentile is unaffected).
+		FLAG_TRIMMED_MEAN = 8, // Histogram of luminance, and the mean between two percentiles of it.
 	};
 
 	CameraMeteringShaderRD shader;

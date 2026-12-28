@@ -144,17 +144,23 @@ public:
 	// The EnvironmentEffects uniform buffer (environment_effects_inc.glsl): Environment parameters the tonemap pass reads
 	// that do not fit its push constant. std140, 256 bytes; each group of parameters owns a header word, whose bits say
 	// which of its features run, and a region. The renderers bind an all-zero buffer when nothing in it is used.
-	// - header[0], tonemap_custom[3]: the Custom tonemapper's curve (ENVIRONMENT_EFFECTS_TONEMAP_*).
-	// - header[1..3], reserved[12]: free, for later Environment post parameters (an HDR grading mode, for example).
+	// - header[0], tonemap_custom[3], tonemap_custom_grade, tonemap_custom_sweeteners: the Custom tonemapper's curve and its
+	//   ACEScg grade (ENVIRONMENT_EFFECTS_TONEMAP_*).
+	// - header[1..3], reserved[10]: free, for later Environment post parameters (an HDR grading mode, for example).
 	enum {
 		ENVIRONMENT_EFFECTS_TONEMAP_CUSTOM = 1 << 0,
 	};
 	struct EnvironmentEffectsUBO {
 		uint32_t header[4] = {};
 		float tonemap_custom[3][4] = {};
-		float reserved[12][4] = {};
+		float tonemap_custom_grade[4] = {}; // Saturation before and after the curve, blue correction, unused.
+		float tonemap_custom_sweeteners[4] = {}; // ACEScg working space, reference glow, red modifier (0 or 1).
+		float reserved[10][4] = {};
+		// The scene grade (scene_grading_inc.glsl): for shadows, midtones and highlights in turn, saturation, contrast,
+		// power (1 / gamma), gain and offset; [0][3] is the shadows max, [1][3] the highlights min.
+		float scene_grading[15][4] = {};
 	};
-	static_assert(sizeof(EnvironmentEffectsUBO) == 256, "EnvironmentEffectsUBO must match environment_effects_inc.glsl.");
+	static_assert(sizeof(EnvironmentEffectsUBO) == 496, "EnvironmentEffectsUBO must match environment_effects_inc.glsl.");
 
 private:
 	static RendererEnvironmentStorage *singleton;
@@ -197,6 +203,13 @@ private:
 		float tonemap_custom_shoulder = 0.26;
 		float tonemap_custom_black_clip = 0.0;
 		float tonemap_custom_white_clip = 0.04;
+		// The Custom curve's working space and, in ACEScg, its grade (see tonemap_custom_inc.glsl).
+		RSE::EnvironmentTonemapWorkingSpace tonemap_custom_working_space = RSE::ENV_TONEMAP_WORKING_SPACE_REC709;
+		float tonemap_custom_pre_saturation = 0.96;
+		float tonemap_custom_post_saturation = 0.93;
+		float tonemap_custom_blue_correction = 1.0;
+		bool tonemap_custom_reference_glow = true;
+		bool tonemap_custom_red_modifier = true;
 
 		// Fog
 		bool fog_enabled = false;
@@ -304,6 +317,19 @@ private:
 		bool use_1d_color_correction = false;
 		RID color_correction;
 
+		/* Scene grading */
+		struct SceneGradingRange {
+			Color saturation = Color(1, 1, 1);
+			Color contrast = Color(1, 1, 1);
+			Color gamma = Color(1, 1, 1);
+			Color gain = Color(1, 1, 1);
+			Vector3 offset;
+		};
+		bool scene_grading_enabled = false;
+		float scene_grading_shadows_max = 0.09;
+		float scene_grading_highlights_min = 0.5;
+		SceneGradingRange scene_grading[RSE::ENV_SCENE_GRADING_RANGE_MAX];
+
 		/* Color grading */
 		RendererColorGrading::Params color_grading;
 		// Bumped by every color grading setter, so a renderer rebakes its LUT only when something changed.
@@ -373,6 +399,8 @@ public:
 	};
 	static TonemapCustomCurve tonemap_custom_compute_curve(float p_slope, float p_toe, float p_shoulder, float p_black_clip, float p_white_clip);
 	void environment_set_tonemap_custom(RID p_env, float p_slope, float p_toe, float p_shoulder, float p_black_clip, float p_white_clip);
+	void environment_set_tonemap_custom_grade(RID p_env, RSE::EnvironmentTonemapWorkingSpace p_working_space, float p_pre_saturation, float p_post_saturation, float p_blue_correction, bool p_reference_glow, bool p_red_modifier);
+	RSE::EnvironmentTonemapWorkingSpace environment_get_tonemap_custom_working_space(RID p_env) const;
 	float environment_get_tonemap_custom_slope(RID p_env) const;
 	float environment_get_tonemap_custom_toe(RID p_env) const;
 	float environment_get_tonemap_custom_shoulder(RID p_env) const;
@@ -526,6 +554,12 @@ public:
 	float environment_get_adjustments_saturation(RID p_env) const;
 	bool environment_get_use_1d_color_correction(RID p_env) const;
 	RID environment_get_color_correction(RID p_env) const;
+
+	/* Scene grading */
+	void environment_set_scene_grading(RID p_env, bool p_enable, float p_shadows_max, float p_highlights_min);
+	void environment_set_scene_grading_range(RID p_env, RSE::EnvironmentSceneGradingRange p_range, const Color &p_saturation, const Color &p_contrast, const Color &p_gamma, const Color &p_gain, const Vector3 &p_offset);
+	// True when scene grading is on and some setting is not neutral: the renderers leave it out of the frame otherwise.
+	bool environment_is_scene_grading_active(RID p_env) const;
 
 	/* Color grading */
 	void environment_set_color_grading(RID p_env, bool p_enable, const Color &p_color_filter, float p_hue_shift, float p_vibrance, const Color &p_lift, const Color &p_gamma, const Color &p_gain);

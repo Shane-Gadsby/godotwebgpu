@@ -2101,6 +2101,8 @@ public:
 		return supports_streaming_pacing();
 #endif
 	}
+	// See API_TRAIT_DEPTH_SAMPLING_NEEDS_DEPTH_FORMAT.
+	bool depth_sampling_needs_depth_format() const { return driver->api_trait_get(RDD::API_TRAIT_DEPTH_SAMPLING_NEEDS_DEPTH_FORMAT); }
 	bool has_pending_resources_for_processing() const { return frames_pending_resources_for_processing != 0u; }
 
 private:

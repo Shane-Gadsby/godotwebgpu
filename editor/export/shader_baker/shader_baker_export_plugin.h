@@ -142,6 +142,23 @@ public:
 class ShaderBakerExportPlugin : public EditorExportPlugin {
 	GDSOFTCLASS(ShaderBakerExportPlugin, EditorExportPlugin);
 
+public:
+	// Shaders that only a running game creates, so that the editor holds no version of them to bake. Their owner
+	// registers them here.
+	struct RunTimeShaders {
+		// Whether a game exported with this preset will create them.
+		bool (*is_wanted)(const Ref<EditorExportPreset> &p_preset) = nullptr;
+		// Creates their versions (embedded), for the bake to find, or frees them again.
+		void (*set_created)(bool p_create) = nullptr;
+		// The ShaderRD names: an export that does not want them ships no earlier bake of theirs either.
+		Vector<String> names;
+	};
+	static void add_run_time_shaders(const RunTimeShaders &p_shaders);
+
+private:
+	static LocalVector<RunTimeShaders> &_get_run_time_shaders();
+	HashSet<String> unwanted_shader_names;
+
 protected:
 	struct WorkItem {
 		String cache_path;

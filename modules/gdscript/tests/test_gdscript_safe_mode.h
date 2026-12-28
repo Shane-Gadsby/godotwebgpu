@@ -35,6 +35,7 @@
 
 #include "core/core_globals.h"
 #include "core/io/file_access.h"
+#include "core/object/message_queue.h"
 #include "core/os/os.h"
 #include "core/os/thread.h"
 #include "scene/main/node.h"
@@ -90,6 +91,16 @@ struct SafeRun {
 		if (error == OK) {
 			instance.instantiate();
 			instance->set_script(script);
+		}
+	}
+
+	~SafeRun() {
+		// Deferred calls and deferred connections still queued hold the instance, and would run cleared functions.
+		MessageQueue::get_singleton()->flush();
+		instance.unref();
+		if (script.is_valid()) {
+			// A script that names itself or its inner classes (`Child.new()` in `Child`) is a reference cycle.
+			script->clear();
 		}
 	}
 
@@ -198,7 +209,7 @@ TEST_CASE("[Modules][GDScript][SafeMode] Engine names, other files and other bas
 	}
 	_check_escape("return JavaScriptBridge.get_class()");
 	_check_escape("return ResourceLoader.exists(\"res://x\") or true");
-	_check_escape("return Node.new().get_class()");
+	_check_escape("var n = Node.new()\nvar c = n.get_class()\nn.free()\nreturn c");
 	_check_escape("return str_to_var(\"Object(Resource,\\\"resource_name\\\":\\\"x\\\")\")");
 	_check_escape("var o = RefCounted.new()\nreturn bytes_to_var_with_objects(var_to_bytes_with_objects(o))");
 	_check_escape("var o = RefCounted.new()\nreturn var_to_str(o)");
@@ -220,7 +231,7 @@ TEST_CASE("[Modules][GDScript][SafeMode] Engine names, other files and other bas
 
 	_check_escape("return 1", Variant(), nullptr, "class_name SafeModeNamed\n");
 	_check_escape("return 1", Variant(), nullptr, vformat("const P = preload(\"%s\")\n", probe));
-	_check_escape("return A.new()", Variant(), nullptr, "class A extends Node:\n\tpass\n");
+	_check_escape("var a = A.new()\na.free()\nreturn true", Variant(), nullptr, "class A extends Node:\n\tpass\n");
 	_check_escape("return A.new().hello()", Variant(), nullptr, vformat("class A extends \"%s\":\n\tpass\n", probe));
 	{
 		const String source = vformat("extends \"%s\"\nfunc run():\n\treturn hello()\n", probe);

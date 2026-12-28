@@ -37,7 +37,7 @@
  *
  * - Volumes ramp across one mix block when they change, a playback added to a bus starts at full volume, and a
  *   playback removed from a bus, stopped or paused fades out over one block, as AudioServer does.
- * - Buses follow AudioServer's routing rules: a send to a bus that does not exist or is not after the sender goes
+ * - Buses follow AudioServer's routing rules: a send to a bus that does not exist or is not before the sender goes
  *   to Master, and solo keeps the soloed buses and their send chains audible while ignoring mute.
  * - Loops use the source's native loop points. Ping-pong and backward loops are unrolled into the buffer, so they
  *   play like AudioStreamPlaybackWAV does.
@@ -527,7 +527,8 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	 *   setHighshelf: function(number, number): void,
 	 *   setHrtf: function(boolean, number, number, number, number=): void,
 	 *   setOcclusion: function(number, number, number=): void,
-	 *   setReverbSend: function(number, number=, number=, number=): void,
+	 *   setReverbSend: function(number, number=, number=, number=, number=): void,
+	 *   refreshReverbSend: function(): void,
 	 *   refreshHrtf: function(number=): void,
 	 *   retryHrtf: function(): void,
 	 *   getPlaybackPosition: function(): number,
@@ -537,6 +538,8 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 
 	/** @type {!Array<!GodotBus>} */
 	const buses = [];
+	/** @type {?GodotBus} The bus the reverb goes to, null for Master. */
+	let reverbBus = null;
 	/** @type {!Map<number, !GodotStream>} */
 	const streams = new Map();
 	/** @type {!Map<number, !GodotPlayback>} */
@@ -557,7 +560,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	let hrtfLoader = null;
 	let hrtfReady = false;
 	let hrtfMessageId = 0;
-	/** @type {?{taps: number, interpolate: boolean}} */
+	/** @type {?Object} What the worklet was last told: `taps` and `interpolate`, named in quotes (sendToHrtfLoader()). */
 	let hrtfQuality = null;
 	/** @type {!Map<number, function(): void>} */
 	const hrtfAcks = new Map();
@@ -577,14 +580,16 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			&& typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function';
 	}
 	/**
-	 * Sends a message to the worklet's table holder and resolves when it has taken it.
+	 * Sends a message to the worklet's table holder and resolves when it has taken it. The worklet's code is text, which
+	 * Closure does not rename: every field of a message to or from it is named in quotes.
 	 * @param {!Object} message
 	 * @return {!Promise<void>}
 	 */
 	function sendToHrtfLoader(message) {
 		return new Promise((resolve) => {
-			message.id = ++hrtfMessageId;
-			hrtfAcks.set(message.id, resolve);
+			const id = ++hrtfMessageId;
+			message['id'] = id;
+			hrtfAcks.set(id, resolve);
 			hrtfLoader.port.postMessage(message);
 		});
 	}
@@ -596,9 +601,10 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				URL.revokeObjectURL(url);
 				hrtfLoader = new AudioWorkletNode(ctx, 'godot-hrtf-table', { numberOfInputs: 0, numberOfOutputs: 1 });
 				hrtfLoader.port.onmessage = (event) => {
-					const resolve = hrtfAcks.get(event.data.ack);
+					const ack = event.data['ack'];
+					const resolve = hrtfAcks.get(ack);
 					if (resolve) {
-						hrtfAcks.delete(event.data.ack);
+						hrtfAcks.delete(ack);
 						resolve();
 					}
 				};
@@ -617,7 +623,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			channelInterpretation: 'speakers',
 		});
 		node.port.onmessage = (event) => {
-			if (event.data.ready) {
+			if (event.data['ready']) {
 				hrtfPoolReady.add(node);
 				if (hrtfPoolWaiter) {
 					hrtfPoolWaiter();
@@ -646,7 +652,17 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		}
 		return loadHrtfModule().then(() => {
 			const quality = hrtfQuality;
-			return sendToHrtfLoader({ table }).then(() => (quality ? sendToHrtfLoader({ quality }) : undefined));
+			const message = {
+				'table': {
+					'rate': table.rate,
+					'taps': table.taps,
+					'ringStep': table.ringStep,
+					'ringAzimuths': table.ringAzimuths,
+					'filters': table.filters,
+					'delays': table.delays,
+				},
+			};
+			return sendToHrtfLoader(message).then(() => (quality ? sendToHrtfLoader({ 'quality': quality }) : undefined));
 		}).then(() => new Promise((resolve) => {
 			hrtfPoolWaiter = resolve;
 			refillHrtfPool();
@@ -665,11 +681,11 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	 * @return {!Promise<void>}
 	 */
 	function setHrtfQuality(taps, interpolate) {
-		hrtfQuality = { taps, interpolate };
+		hrtfQuality = { 'taps': taps, 'interpolate': interpolate };
 		if (!hrtfLoader) {
 			return Promise.resolve(); // Sent along with the table.
 		}
-		return sendToHrtfLoader({ quality: hrtfQuality });
+		return sendToHrtfLoader({ 'quality': hrtfQuality });
 	}
 	/** @return {?AudioWorkletNode} A voice whose processor exists, or null. */
 	function takeHrtfVoice() {
@@ -707,6 +723,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			target: undefined, // The bus the output is connected to, null for the destination, undefined for nothing.
 			mute: false,
 			solo: false,
+			volume: 1,
 			outputGain: 1,
 		};
 	}
@@ -724,8 +741,30 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	}
 
 	/**
+	 * What a bus lets through to the path-traced reverb, as AudioServer::_update_reverb_bus_gains(): the volume, mute and
+	 * solo of the bus and of the buses it sends to, up to the first one the reverb itself goes through (its own apply to
+	 * the wet signal there).
+	 * @param {?GodotBus} from The sound's bus; Master when null or removed.
+	 * @return {number}
+	 */
+	function getReverbBusGain(from) {
+		/** @type {!Set<!GodotBus>} */
+		const wet = new Set();
+		for (let b = reverbBus && buses.includes(reverbBus) ? reverbBus : buses[0]; b; b = b.target) {
+			wet.add(b);
+		}
+		let gain = 1;
+		for (let b = from && buses.includes(from) ? from : buses[0]; b && !wet.has(b); b = b.target) {
+			gain *= b.outputGain * b.volume;
+		}
+		return gain;
+	}
+	function refreshReverbSends() {
+		playbacks.forEach((playback) => playback.refreshReverbSend());
+	}
+	/**
 	 * Applies AudioServer::_mix_step()'s routing rules to the bus graph. A bus sends to Master when its target does
-	 * not exist or is not after it. While any bus is soloed, the soloed buses and every bus down their send chains
+	 * not exist or is not before it (AudioServer mixes the buses from the last to the first). While any bus is soloed, the soloed buses and every bus down their send chains
 	 * play and all others are silent, whether muted or not; otherwise the muted buses are silent.
 	 */
 	function updateRouting() {
@@ -733,7 +772,8 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			const bus = buses[i];
 			let target = null;
 			if (i > 0) {
-				target = bus.send !== null && buses.indexOf(bus.send) > i ? bus.send : buses[0];
+				const send = bus.send === null ? -1 : buses.indexOf(bus.send);
+				target = send >= 0 && send < i ? bus.send : buses[0];
 			}
 			if (bus.target !== target) {
 				if (bus.target !== undefined) {
@@ -763,6 +803,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				bus.output.gain.value = gain;
 			}
 		}
+		refreshReverbSends();
 	}
 
 	/** @param {number} count */
@@ -834,6 +875,8 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		const linear = dbToLinear(db);
 		if (bus && !Number.isNaN(linear)) {
 			bus.input.gain.value = linear; // AudioServer applies bus volumes per block, without a ramp.
+			bus.volume = linear;
+			refreshReverbSends();
 		}
 	}
 	/**
@@ -1053,8 +1096,6 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	/** @type {?GainNode} */
 	let reverbOutput = null;
 	let reverbLevel = 1;
-	/** @type {?GodotBus} The bus the reverb goes to, null for Master. */
-	let reverbBus = null;
 	let reverbTimer = 0;
 
 	/** Connects the reverb's output to its bus's input, Master's when the bus is gone (as the engine's mixer does). */
@@ -1099,6 +1140,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	function setReverbBus(index) {
 		reverbBus = index > 0 ? getBus(index) : null;
 		connectReverbOutput();
+		refreshReverbSends();
 	}
 	/**
 	 * @param {!ReverbZone} state
@@ -1307,6 +1349,11 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		// attenuation filter and the volumes), made when the engine first asks for one.
 		/** @type {!Array<?GainNode>} One per reverb zone (0 is the listener's room), made when the engine first sends to it. */
 		const reverbSends = [];
+		// What the engine last asked for, and what the sound's bus lets through of it.
+		const reverbWanted = { send: 0, zone: 0, listenerSend: 0 };
+		/** @type {?GodotBus} */
+		let reverbSource = null;
+		let reverbBusGain = 1;
 		/** @type {!AudioNode} What the highshelf filter or the mixers listen to. */
 		let head = fader;
 		/** @type {!AudioNode} */
@@ -1425,7 +1472,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			source.disconnect();
 			if (hrtfNode) {
 				hrtfNode.disconnect();
-				hrtfNode.port.postMessage({ stop: true });
+				hrtfNode.port.postMessage({ 'stop': true });
 				hrtfNode = null;
 			}
 			fader.disconnect();
@@ -1641,36 +1688,48 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			occlusionGain.gain.setTargetAtTime(targetGain, now, RAMP_TIME_CONSTANT);
 		}
 		/**
+		 * @param {number} z A reverb zone.
+		 * @return {number} What the engine asked that zone to get, before the bus.
+		 */
+		function reverbTarget(z) {
+			if (z === reverbWanted.zone) {
+				return reverbWanted.send;
+			}
+			return z === 0 && reverbWanted.zone !== 0 ? reverbWanted.listenerSend : 0;
+		}
+		/**
 		 * The reverb send: how much of this sound goes to the reverb of a zone. It follows the value over about a mix
 		 * block, as AudioReverbSend does for Stream playback; the zones it is not in settle to 0 (a sound that moves to
 		 * another room fades out of the old one's convolver as it fades into the new one's, as AudioReverbZoneSend does).
 		 * A sound in a zone of its own also sends listenerSend to zone 0, the listener's room: what came through the wall
 		 * or the door rings there too (AudioReverbZoneSend::get_target()).
+		 * The sound's bus scales the sends (getReverbBusGain()); a change to the buses reaches them by refreshReverbSend().
 		 * @param {number} send Linear; 0 for none.
 		 * @param {number=} when Context time the change counts from, now by default (tests schedule ahead).
 		 * @param {number=} zone The reverb zone, 0 (the listener's room) by default.
 		 * @param {number=} listenerSend Linear, what goes to zone 0 when the zone is another; 0 by default.
+		 * @param {number=} bus The index of the bus the sound plays on, 0 (Master) by default.
 		 */
-		function setReverbSend(send, when, zone = 0, listenerSend = 0) {
+		function setReverbSend(send, when, zone = 0, listenerSend = 0, bus = 0) {
 			if (retired) {
 				return;
 			}
+			reverbWanted.send = send;
+			reverbWanted.zone = zone;
+			reverbWanted.listenerSend = listenerSend;
+			reverbSource = getBus(bus);
+			reverbBusGain = getReverbBusGain(reverbSource);
 			const at = when ?? ctx.currentTime;
-			const targetOf = (z) => {
-				if (z === zone) {
-					return send;
-				}
-				return z === 0 && zone !== 0 ? listenerSend : 0;
-			};
 			const zones = Math.max(reverbSends.length, zone + 1);
 			for (let z = 0; z < zones; z++) {
-				const target = targetOf(z);
+				const wanted = reverbTarget(z);
+				const target = wanted * reverbBusGain;
 				const existing = reverbSends[z];
 				if (existing) {
 					existing.gain.setTargetAtTime(target, at, RAMP_TIME_CONSTANT);
 					continue;
 				}
-				if (!(target > 0)) {
+				if (!(wanted > 0)) {
 					continue;
 				}
 				const zoneState = ensureReverbZone(z);
@@ -1690,6 +1749,19 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				node.connect(zoneState.input);
 				reverbSends[z] = node;
 			}
+		}
+		/** The buses changed: the sends follow what this sound's bus now lets through, over about a mix block. */
+		function refreshReverbSend() {
+			if (retired || reverbSends.length === 0) {
+				return;
+			}
+			const gain = getReverbBusGain(reverbSource);
+			if (gain === reverbBusGain) {
+				return;
+			}
+			reverbBusGain = gain;
+			const now = ctx.currentTime;
+			reverbSends.forEach((node, z) => node?.gain.setTargetAtTime(reverbTarget(z) * gain, now, RAMP_TIME_CONSTANT));
 		}
 		/** @param {number=} when Context time the change counts from, now by default (tests schedule ahead). */
 		function refreshHrtf(when) {
@@ -1764,6 +1836,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			setHighshelf,
 			setOcclusion,
 			setReverbSend,
+			refreshReverbSend,
 			setHrtf,
 			refreshHrtf,
 			retryHrtf,
@@ -1826,7 +1899,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			reverbTimer = 0;
 		}
 		hrtfPool.splice(0).forEach((node) => {
-			node.port.postMessage({ stop: true });
+			node.port.postMessage({ 'stop': true });
 		});
 		hrtfPoolReady.clear();
 		playbacks.forEach((p) => p.retire(false));
@@ -2235,14 +2308,14 @@ const _GodotAudioSampleDriver = {
 	},
 
 	godot_audio_sample_set_reverb_send__proxy: 'sync',
-	godot_audio_sample_set_reverb_send__sig: 'vifif',
-	godot_audio_sample_set_reverb_send: function (p_id, p_send, p_zone, p_listener_send) {
+	godot_audio_sample_set_reverb_send__sig: 'vififi',
+	godot_audio_sample_set_reverb_send: function (p_id, p_send, p_zone, p_listener_send, p_bus) {
 		if (!GodotAudio.sample_driver) {
 			return;
 		}
 		const playback = GodotAudio.sample_driver.getPlayback(p_id);
 		if (playback) {
-			playback.setReverbSend(p_send, undefined, p_zone, p_listener_send);
+			playback.setReverbSend(p_send, undefined, p_zone, p_listener_send, p_bus);
 		}
 	},
 

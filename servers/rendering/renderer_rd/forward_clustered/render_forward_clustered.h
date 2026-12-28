@@ -35,6 +35,7 @@
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
 #include "servers/rendering/renderer_rd/effects/fsr2.h"
 #include "servers/rendering/renderer_rd/effects/fsr3/fsr3.h"
+#include "servers/rendering/renderer_rd/effects/history_resolve.h"
 #ifdef DLSS_ENABLED
 #include "drivers/vulkan/dlss_vulkan.h"
 #endif
@@ -43,6 +44,7 @@
 #include "servers/rendering/renderer_rd/effects/raytracing_scene.h"
 #include "servers/rendering/renderer_rd/effects/shadow_clipmap_rd.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
+#include "servers/rendering/renderer_rd/effects/strand_hair.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
 #include "servers/rendering/renderer_rd/environment/atmosphere.h"
 #include "servers/rendering/renderer_rd/environment/clouds.h"
@@ -341,6 +343,7 @@ private:
 
 	// When changing any of these enums, remember to change the corresponding enums in the shader files as well.
 	enum {
+		INSTANCE_DATA_FLAG_DITHER_INVERT = 1 << 0, // A dithered fade that keeps the pixels a fading-out one drops.
 		INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT = 1 << 2,
 		INSTANCE_DATA_FLAGS_DYNAMIC = 1 << 3,
 		INSTANCE_DATA_FLAGS_NON_UNIFORM_SCALE = 1 << 4,
@@ -389,7 +392,7 @@ private:
 			float sdf_to_bounds[16];
 
 			int32_t sdf_offset[3];
-			uint32_t pad2;
+			uint32_t sdf_stable_voxels;
 
 			int32_t sdf_size[3];
 			uint32_t gi_upscale_for_msaa;
@@ -554,7 +557,7 @@ private:
 
 		bool used_screen_texture = false;
 		bool used_normal_texture = false;
-		// The contact shadow setting is on and a shadowed directional light allows them (_contact_shadows_wanted()).
+		// The contact shadow setting is on and some light will draw them (_contact_shadows_wanted(), _select_positional_contact_shadows()).
 		bool contact_shadows_used = false;
 		bool used_depth_texture = false;
 		bool used_sss = false;
@@ -602,6 +605,7 @@ private:
 
 				// This value is not part of the sort key as there are no more available bits.
 				uint32_t uses_lightmap_specular : 1;
+				uint32_t uses_dithered_fade : 1; // Not in the sort key either.
 			};
 			uint32_t value;
 		};
@@ -684,6 +688,7 @@ private:
 		uint32_t flags = 0;
 		uint32_t surface_index = 0;
 		bool uses_lightmap_specular = false;
+		bool uses_dithered_fade = false; // Set while the render list is filled.
 		uint32_t color_pass_inclusion_mask = 0;
 
 		void *surface = nullptr;
@@ -968,12 +973,15 @@ private:
 	RendererRD::FSR2Effect *fsr2_effect = nullptr;
 	// Made the first time a viewport asks for FSR 3, so its shaders compile only for a game that uses it.
 	RendererRD::FSR3Effect *fsr3_effect = nullptr;
+	RendererRD::HistoryResolve *history_resolve = nullptr;
 	RendererRD::SSEffects *ss_effects = nullptr;
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	RendererRD::MFXTemporalEffect *mfx_temporal_effect = nullptr;
 #endif
 	RendererRD::MotionVectorsStore *motion_vectors_store = nullptr;
+	// Made the first time a frame has strand hair.
+	RendererRD::StrandHairComposite *strand_hair_composite = nullptr;
 
 	/* Cluster builder */
 
@@ -1002,9 +1010,12 @@ private:
 	void _process_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, float p_taa_frame_count); // GTAO
 	void _process_ssil(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, const Transform3D &p_transform);
 	void _process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform);
-	void _process_sscs(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection *p_projections, const Transform3D &p_transform, const LocalVector<int> &p_contact_shadows, const RenderShadowData *p_render_shadows, float p_taa_frame_count);
+	void _process_sscs(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection *p_projections, const Transform3D &p_transform, const LocalVector<int> &p_contact_shadows, const LocalVector<RID> &p_positional_contact_shadows, const RenderShadowData *p_render_shadows, float p_taa_frame_count);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
 	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices);
+	// The lights, shadow maps and fog the strand hair is shaded with.
+	void _setup_strand_hair_input(const RenderDataRD *p_render_data, RendererRD::StrandHairSource::Input &r_input);
+	void _resolve_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_view, int p_samples);
 	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, bool p_sss_albedo);
 
 	/* Hardware ray tracing (native Vulkan ray queries), all in render_forward_clustered_raytracing.cpp. */
@@ -1034,6 +1045,7 @@ private:
 	void _raytracing_ensure_created();
 	void _raytracing_collect_surfaces(const RaytracingInstance &p_instance, LocalVector<RendererRD::RaytracingScene::Surface> &r_surfaces);
 	bool _contact_shadows_wanted(const RenderDataRD *p_render_data) const;
+	void _select_positional_contact_shadows(RenderDataRD *p_render_data) const;
 	bool _raytracing_shadows_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_SHADOWS] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
 	void _raytracing_process_shadows(RenderDataRD *p_render_data, const LocalVector<int> &p_directional_shadows);
 	void _raytracing_process_ao(RenderDataRD *p_render_data, RID p_normal_roughness);
@@ -1092,9 +1104,11 @@ public:
 
 	// Cached directional shadow clipmaps (webgpu_notes/TASKS.md 2.89).
 	RID shadow_clipmap_dummy_ubo; // What the scene shader's clipmap binding reads while there is no clipmap.
+	RendererRD::ShadowClipmapRD *shadow_clipmap_effect = nullptr;
 	RID shadow_clipmap_dummy_depth; // The depth array the same binding holds then, on a device that types bindings by texture (WebGPU).
 	virtual bool shadow_clipmap_is_supported() const override;
 	virtual uint64_t shadow_clipmap_prepare(const Ref<RenderSceneBuffers> &p_render_buffers, uint32_t p_resolution, uint32_t p_levels) override;
+	virtual uint32_t shadow_clipmap_get_near_wanted(const Ref<RenderSceneBuffers> &p_render_buffers) override;
 	virtual void shadow_clipmap_set_frame(const Ref<RenderSceneBuffers> &p_render_buffers, const void *p_gpu_data, RID p_light, float p_max_distance) override;
 	virtual bool atmosphere_is_supported() const override { return atmosphere != nullptr; }
 	virtual bool volumetric_clouds_is_supported() const override { return clouds != nullptr && atmosphere != nullptr; }

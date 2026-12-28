@@ -90,7 +90,7 @@
 			The guides to simulate.
 		</member>
 		<member name="simulation_distance" type="float" setter="set_simulation_distance" getter="get_simulation_distance" default="3.5">
-			Camera distance, in meters, beyond which the hair is not simulated. [code]0[/code] simulates at any distance. The MetaHuman importer sets it half a meter past [code]metahuman/hair/scalp_strand_distance[/code].
+			Camera distance, in meters, beyond which the hair is not simulated. [code]0[/code] simulates at any distance. The MetaHuman importer sets it past [code]metahuman/hair/scalp_strand_distance[/code], where the last strands go: half a meter, or 17% for a long distance.
 		</member>
 		<member name="substeps" type="int" setter="set_substeps" getter="get_substeps" default="2">
 			Solver steps per 1/60 s.

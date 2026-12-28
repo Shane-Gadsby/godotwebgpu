@@ -30,6 +30,8 @@ var raw_texture: RID
 var raw_item: RID
 var mesh_shape: Polygon2D
 var group_child: ColorRect
+var pair_first: CanvasTexture
+var pair_second: ImageTexture
 var extra: Array[Node] = []
 
 
@@ -135,6 +137,23 @@ func _build() -> void:
 	shader_rect = _color_rect(hud, Vector2(190, 110), Vector2(50, 40), Color.WHITE)
 	shader_rect.material = _shader("uniform vec4 tint : source_color = vec4(1.0, 0.0, 0.0, 1.0);\nvoid fragment() { COLOR = tint; }")
 
+	# Two textures side by side in one batch (task 916), the second one and the first one's filter changed behind their RIDs
+	# with nothing redrawn: a replay has to check every texture of a batch.
+	var fine := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+	for y in 128:
+		for x in 128:
+			fine.set_pixel(x, y, Color.WHITE if (x + y) % 2 == 0 else Color.DARK_RED)
+	fine.generate_mipmaps()
+	pair_first = CanvasTexture.new()
+	pair_first.diffuse_texture = ImageTexture.create_from_image(fine)
+	pair_second = ImageTexture.create_from_image(_image(32, Color.TEAL, Color.GOLD))
+	var pair := Node2D.new()
+	pair.position = Vector2(480, 100)
+	pair.draw.connect(func() -> void:
+		pair.draw_texture_rect(pair_first, Rect2(0, 0, 21, 21), false)
+		pair.draw_texture_rect_region(pair_second, Rect2(24, 0, 32, 32), Rect2(0, 0, 24, 24)))
+	hud.add_child(pair)
+
 	sub = SubViewport.new()
 	sub.size = Vector2i(64, 64)
 	sub.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -205,6 +224,9 @@ func _steps() -> Array:
 		["canvas_texture_diffuse", func() -> void: canvas_texture.diffuse_texture = ImageTexture.create_from_image(_image(16, Color.WHITE, Color.RED))],
 		["texture_replace", func() -> void:
 			RenderingServer.texture_replace(raw_texture, RenderingServer.texture_2d_create(_image(64, Color.ORANGE, Color.PURPLE)))],
+		["pair_update", func() -> void: pair_second.update(_image(32, Color.NAVY_BLUE, Color.PINK))],
+		["pair_resize", func() -> void: pair_second.set_image(_image(64, Color.NAVY_BLUE, Color.PINK))],
+		["pair_filter", func() -> void: pair_first.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS],
 		["group_grow", func() -> void: group_child.position += Vector2(20, 25)],
 		["group_shrink", func() -> void: group_child.position -= Vector2(15, 20)],
 		["mesh_move", func() -> void: mesh_shape.position.x += 20],
@@ -241,6 +263,29 @@ func _steps() -> Array:
 			drawn.get_meta("state").sliced = false
 			drawn.queue_redraw()],
 	]
+
+
+# A HUD that changes all the time stops being looked at for a while (task 1161): every frame, then every other frame,
+# where each recording would be kept and never drawn again. run.sh counts, between the PHASE lines, how often it was looked
+# at, and checks that it is replayed again once it stays still.
+func _restless(p_number: int) -> void:
+	var at := label.position
+	for every in [1, 2]:
+		print("PHASE restless%d" % every)
+		for i in 120:
+			if i % every == 0:
+				label.position = at + Vector2((i / every) % 2 * 4, 0) # Back and forth.
+			await get_tree().process_frame
+		await _save("%02d_restless%d" % [p_number, every])
+	print("PHASE stopped")
+	label.position = at + Vector2(6, 6)
+	await _save("%02d_stopped_first" % p_number)
+	for i in 90:
+		await get_tree().process_frame
+	print("PHASE still")
+	for i in 30:
+		await get_tree().process_frame
+	await _save("%02d_stopped_settled" % p_number)
 
 
 func _save(p_name: String) -> void:
@@ -294,6 +339,7 @@ func _ready() -> void:
 			await get_tree().process_frame
 		await _save("%02d_%s_settled" % [number, step[0]])
 		number += 1
+	await _restless(number)
 	print("DONE")
 	RenderingServer.free_rid(raw_item)
 	RenderingServer.free_rid(raw_texture)

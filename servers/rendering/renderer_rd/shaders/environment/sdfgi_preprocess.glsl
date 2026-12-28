@@ -4,6 +4,15 @@
 
 #VERSION_DEFINES
 
+// SDFGI_NATIVE_STORAGE_FORMAT (WebGPU) also keeps every mode here within its budget
+// of storage images per stage (4, or 8 for a shader that already uses more than 4).
+// Over that, the WebGPU converter collapses an image array to element 0. So the
+// store pass reads its array as sampled textures, and the passes that write one
+// image per occlusion index bind one image per dispatch.
+#if defined(SDFGI_NATIVE_STORAGE_FORMAT) && defined(MODE_STORE)
+#extension GL_EXT_samplerless_texture_functions : require
+#endif
+
 #ifdef MODE_JUMPFLOOD_OPTIMIZED
 #define GROUP_SIZE 8
 
@@ -54,7 +63,14 @@ uvec4 group_load(ivec3 p_pos) {
 #ifdef MODE_OCCLUSION
 
 layout(r16ui, set = 0, binding = 1) uniform restrict readonly uimage3D src_color;
+#ifdef SDFGI_NATIVE_STORAGE_FORMAT
+// The one image of params.occlusion_index.
+layout(r8, set = 0, binding = 2) uniform restrict image3D dst_occlusion;
+#define OCCLUSION_IMAGE dst_occlusion
+#else
 layout(r8, set = 0, binding = 2) uniform restrict image3D dst_occlusion[8];
+#define OCCLUSION_IMAGE dst_occlusion[params.occlusion_index]
+#endif
 layout(r32ui, set = 0, binding = 3) uniform restrict readonly uimage3D src_facing;
 
 const uvec2 group_size_offset[11] = uvec2[](uvec2(1, 0), uvec2(3, 1), uvec2(6, 4), uvec2(10, 10), uvec2(15, 20), uvec2(21, 35), uvec2(28, 56), uvec2(36, 84), uvec2(42, 120), uvec2(46, 162), uvec2(48, 208));
@@ -84,7 +100,11 @@ uint get_facing(ivec3 p_pos) {
 
 layout(rgba8ui, set = 0, binding = 1) uniform restrict readonly uimage3D src_positions;
 layout(r16ui, set = 0, binding = 2) uniform restrict readonly uimage3D src_albedo;
+#ifdef SDFGI_NATIVE_STORAGE_FORMAT
+layout(set = 0, binding = 3) uniform texture3D src_occlusion[8];
+#else
 layout(r8, set = 0, binding = 3) uniform restrict readonly image3D src_occlusion[8];
+#endif
 layout(r32ui, set = 0, binding = 4) uniform restrict readonly uimage3D src_light;
 layout(r32ui, set = 0, binding = 5) uniform restrict readonly uimage3D src_light_aniso;
 layout(r32ui, set = 0, binding = 6) uniform restrict readonly uimage3D src_facing;
@@ -162,7 +182,12 @@ src_process_voxels;
 
 #ifdef MODE_SCROLL_OCCLUSION
 
+#ifdef SDFGI_NATIVE_STORAGE_FORMAT
+// The one image of params.occlusion_index.
+layout(r8, set = 0, binding = 1) uniform restrict writeonly image3D dst_occlusion;
+#else
 layout(r8, set = 0, binding = 1) uniform restrict image3D dst_occlusion[8];
+#endif
 // See gi.cpp's shareable_formats_supported comment (Task 9.5 Round 21): the same
 // cascade.occlusion_data/occlusion_texture MODE_STORE writes, read back here for scrolling.
 #ifdef SDFGI_NATIVE_STORAGE_FORMAT
@@ -171,6 +196,12 @@ layout(rgba8, set = 0, binding = 2) uniform restrict readonly image3D src_occlus
 layout(r16ui, set = 0, binding = 2) uniform restrict readonly uimage3D src_occlusion;
 #endif
 
+#endif
+
+#ifdef MODE_RESOLVE_FACING
+// One texel per direction, as the SDF render writes without image atomics, to one bit per direction.
+layout(r32ui, set = 0, binding = 1) uniform restrict readonly uimage3D src_facing_texels;
+layout(r32ui, set = 0, binding = 2) uniform restrict writeonly uimage3D dst_facing;
 #endif
 
 layout(push_constant, std430) uniform Params {
@@ -189,6 +220,19 @@ layout(push_constant, std430) uniform Params {
 params;
 
 void main() {
+#ifdef MODE_RESOLVE_FACING
+
+	ivec3 facing_pos = ivec3(gl_GlobalInvocationID.xyz);
+	uint facing = 0;
+	for (int i = 0; i < 6; i++) {
+		if (imageLoad(src_facing_texels, ivec3(facing_pos.x * 6 + i, facing_pos.yz)).r != 0) {
+			facing |= 1u << i;
+		}
+	}
+	imageStore(dst_facing, facing_pos, uvec4(facing));
+
+#endif
+
 #ifdef MODE_SCROLL
 
 	// Pixel being shaded
@@ -235,9 +279,7 @@ void main() {
 	vec4 occ_b = imageLoad(src_occlusion, read_pos);
 	float occ_vals[8] = float[](occ_a.r, occ_a.g, occ_a.b, occ_a.a, occ_b.r, occ_b.g, occ_b.b, occ_b.a);
 
-	for (uint i = 0; i < 8; i++) {
-		imageStore(dst_occlusion[i], write_pos, vec4(occ_vals[i]));
-	}
+	imageStore(dst_occlusion, write_pos, vec4(occ_vals[params.occlusion_index]));
 #else
 	uint occlusion = imageLoad(src_occlusion, read_pos).r;
 	read_pos.x += params.grid_size;
@@ -638,7 +680,7 @@ void main() {
 							uint facing_x = get_facing(read_x - region_offset);
 							if (facing_x == 0) {
 								if (all(greaterThanEqual(read_x, ivec3(0))) && all(lessThan(read_x, ivec3(params.grid_size)))) {
-									occ += imageLoad(dst_occlusion[params.occlusion_index], read_x).r;
+									occ += imageLoad(OCCLUSION_IMAGE, read_x).r;
 									avg += 1.0;
 								}
 							} else {
@@ -650,7 +692,7 @@ void main() {
 							uint facing_y = get_facing(read_y - region_offset);
 							if (facing_y == 0) {
 								if (all(greaterThanEqual(read_y, ivec3(0))) && all(lessThan(read_y, ivec3(params.grid_size)))) {
-									occ += imageLoad(dst_occlusion[params.occlusion_index], read_y).r;
+									occ += imageLoad(OCCLUSION_IMAGE, read_y).r;
 									avg += 1.0;
 								}
 							} else {
@@ -662,7 +704,7 @@ void main() {
 							uint facing_z = get_facing(read_z - region_offset);
 							if (facing_z == 0) {
 								if (all(greaterThanEqual(read_z, ivec3(0))) && all(lessThan(read_z, ivec3(params.grid_size)))) {
-									occ += imageLoad(dst_occlusion[params.occlusion_index], read_z).r;
+									occ += imageLoad(OCCLUSION_IMAGE, read_z).r;
 									avg += 1.0;
 								}
 							} else {
@@ -676,7 +718,7 @@ void main() {
 							}
 						}
 
-						imageStore(dst_occlusion[params.occlusion_index], offset, vec4(occ));
+						imageStore(OCCLUSION_IMAGE, offset, vec4(occ));
 					}
 				}
 			}
@@ -729,7 +771,7 @@ void main() {
 						if (f == 0) {
 							read_offset += region_offset;
 							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
-								occ += imageLoad(dst_occlusion[params.occlusion_index], read_offset).r;
+								occ += imageLoad(OCCLUSION_IMAGE, read_offset).r;
 								avg += 1.0;
 							}
 						}
@@ -741,7 +783,7 @@ void main() {
 						if (f == 0) {
 							read_offset += region_offset;
 							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
-								occ += imageLoad(dst_occlusion[params.occlusion_index], read_offset).r;
+								occ += imageLoad(OCCLUSION_IMAGE, read_offset).r;
 								avg += 1.0;
 							}
 						}
@@ -753,7 +795,7 @@ void main() {
 						if (f == 0) {
 							read_offset += region_offset;
 							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
-								occ += imageLoad(dst_occlusion[params.occlusion_index], read_offset).r;
+								occ += imageLoad(OCCLUSION_IMAGE, read_offset).r;
 								avg += 1.0;
 							}
 						}
@@ -767,7 +809,7 @@ void main() {
 						if (f == 0) {
 							read_offset += region_offset;
 							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
-								occ += imageLoad(dst_occlusion[params.occlusion_index], read_offset).r;
+								occ += imageLoad(OCCLUSION_IMAGE, read_offset).r;
 								avg += 1.0;
 							}
 						}
@@ -779,7 +821,7 @@ void main() {
 						if (f == 0) {
 							read_offset += region_offset;
 							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
-								occ += imageLoad(dst_occlusion[params.occlusion_index], read_offset).r;
+								occ += imageLoad(OCCLUSION_IMAGE, read_offset).r;
 								avg += 1.0;
 							}
 						}
@@ -791,7 +833,7 @@ void main() {
 						if (f == 0) {
 							read_offset += region_offset;
 							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
-								occ += imageLoad(dst_occlusion[params.occlusion_index], read_offset).r;
+								occ += imageLoad(OCCLUSION_IMAGE, read_offset).r;
 								avg += 1.0;
 							}
 						}
@@ -805,7 +847,7 @@ void main() {
 						if (f == 0) {
 							read_offset += region_offset;
 							if (all(greaterThanEqual(read_offset, ivec3(0))) && all(lessThan(read_offset, ivec3(params.grid_size)))) {
-								occ += imageLoad(dst_occlusion[params.occlusion_index], read_offset).r;
+								occ += imageLoad(OCCLUSION_IMAGE, read_offset).r;
 								avg += 1.0;
 							}
 						}
@@ -815,7 +857,7 @@ void main() {
 						occ /= avg;
 					}
 
-					imageStore(dst_occlusion[params.occlusion_index], offset, vec4(occ));
+					imageStore(OCCLUSION_IMAGE, offset, vec4(occ));
 				}
 			}
 		}
@@ -949,9 +991,9 @@ void main() {
 				}
 
 				if (occlude_total > 0.0) {
-					float occ = imageLoad(dst_occlusion[params.occlusion_index], offset).r;
+					float occ = imageLoad(OCCLUSION_IMAGE, offset).r;
 					occ *= visible / occlude_total;
-					imageStore(dst_occlusion[params.occlusion_index], offset, vec4(occ));
+					imageStore(OCCLUSION_IMAGE, offset, vec4(occ));
 				}
 			}
 		}
@@ -966,8 +1008,8 @@ void main() {
 		offset += region * OCCLUSION_SIZE * 2; //offset by region
 		offset += params.probe_offset * OCCLUSION_SIZE; // offset by probe offset
 		if (all(greaterThanEqual(offset,ivec3(0))) && all(lessThan(offset,ivec3(params.grid_size)))) {
-			imageStore(dst_occlusion[params.occlusion_index],offset,vec4( occlusion_data[ to_linear(local_offset) ]  ));
-			//imageStore(dst_occlusion[params.occlusion_index],offset,vec4( occlusion_solid[ to_linear(local_offset) ] ));
+			imageStore(OCCLUSION_IMAGE,offset,vec4( occlusion_data[ to_linear(local_offset) ]  ));
+			//imageStore(OCCLUSION_IMAGE,offset,vec4( occlusion_solid[ to_linear(local_offset) ] ));
 		}
 	}
 */
@@ -1002,7 +1044,11 @@ void main() {
 	uint occlusion = 0;
 	const uint occlusion_shift[8] = uint[](12, 8, 4, 0, 28, 24, 20, 16);
 	for (int i = 0; i < 8; i++) {
+#ifdef SDFGI_NATIVE_STORAGE_FORMAT
+		float occ = texelFetch(src_occlusion[i], pos, 0).r;
+#else
 		float occ = imageLoad(src_occlusion[i], pos).r;
+#endif
 		occ_vals[i] = occ;
 		occlusion |= uint(clamp(occ * 15.0, 0.0, 15.0)) << occlusion_shift[i];
 	}

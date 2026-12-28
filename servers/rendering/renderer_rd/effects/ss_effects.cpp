@@ -375,14 +375,27 @@ SSEffects::SSEffects() {
 			sscs_modes.push_back("\n#define READ_COUNT 2\n");
 			sscs_modes.push_back("\n#define READ_COUNT 3\n");
 			sscs_modes.push_back("\n#define READ_COUNT 4\n");
+			sscs_modes.push_back("\n#define READ_COUNT 2\n#define WRITE_OCCLUDER_DISTANCE\n");
+			sscs_modes.push_back("\n#define READ_COUNT 3\n#define WRITE_OCCLUDER_DISTANCE\n");
+			sscs_modes.push_back("\n#define READ_COUNT 4\n#define WRITE_OCCLUDER_DISTANCE\n");
 			sscs.sscs_shader.initialize(sscs_modes);
 			sscs.sscs_shader_version = sscs.sscs_shader.version_create();
 
-			for (uint32_t i = 0; i < SCREEN_SPACE_CONTACT_SHADOWS_MAX; i++) {
+			for (uint32_t i = 0; i < SCREEN_SPACE_CONTACT_SHADOWS_MAX * 2; i++) {
 				sscs.sscs_pipelines[i].create_compute_pipeline(sscs.sscs_shader.version_get_shader(sscs.sscs_shader_version, i));
 			}
 
 			sscs.border_sampler = border_sampler;
+		}
+		{
+			Vector<String> filter_modes;
+			filter_modes.push_back("\n");
+			filter_modes.push_back("\n#define SOFTEN\n");
+			sscs.filter_shader.initialize(filter_modes);
+			sscs.filter_shader_version = sscs.filter_shader.version_create();
+			for (int i = 0; i < 2; i++) {
+				sscs.filter_pipelines[i].create_compute_pipeline(sscs.filter_shader.version_get_shader(sscs.filter_shader_version, i));
+			}
 		}
 	}
 
@@ -404,6 +417,8 @@ SSEffects::SSEffects() {
 		for (int i = 0; i < SUBSURFACE_SCATTERING_MODE_MAX; i++) {
 			sss.pipelines[i].create_compute_pipeline(sss.shader.version_get_shader(sss.shader_version, i));
 		}
+
+		sss.burley_buffer = RD::get_singleton()->uniform_buffer_create(SSS_MAX_TAPS * 4 * sizeof(float));
 	}
 }
 
@@ -517,10 +532,14 @@ SSEffects::~SSEffects() {
 	}
 
 	{
-		for (int i = 0; i < SCREEN_SPACE_CONTACT_SHADOWS_MAX; i++) {
+		for (int i = 0; i < SCREEN_SPACE_CONTACT_SHADOWS_MAX * 2; i++) {
 			sscs.sscs_pipelines[i].free();
 		}
 		sscs.sscs_shader.version_free(sscs.sscs_shader_version);
+		for (int i = 0; i < 2; i++) {
+			sscs.filter_pipelines[i].free();
+		}
+		sscs.filter_shader.version_free(sscs.filter_shader_version);
 
 		RD::get_singleton()->free_rid(sscs.border_sampler);
 	}
@@ -581,6 +600,7 @@ SSEffects::~SSEffects() {
 		}
 
 		sss.shader.version_free(sss.shader_version);
+		RD::get_singleton()->free_rid(sss.burley_buffer);
 	}
 
 	singleton = nullptr;
@@ -2157,7 +2177,7 @@ void SSEffects::sscs_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers
 	}
 }
 
-void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_buffers, SSCSRenderBuffers &p_sscs_buffers, const SSCSSettings &p_settings, const Projection *p_projections, Vector3 p_light_direction, uint32_t p_light_index, float p_blur, float p_taa_frame_count) {
+void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_buffers, SSCSRenderBuffers &p_sscs_buffers, const SSCSSettings &p_settings, const Projection *p_projections, const Vector4 &p_light, uint32_t p_light_index, float p_blur, float p_taa_frame_count) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
@@ -2166,7 +2186,6 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 	RD::get_singleton()->draw_command_begin_label("SSCS Main");
 
 	uint32_t view_count = p_render_buffers->get_view_count();
-	RID sscs_shader = sscs.sscs_shader.version_get_shader(sscs.sscs_shader_version, 0);
 
 	Projection correction;
 	correction.set_depth_correction(true);
@@ -2174,13 +2193,18 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 	for (uint32_t v = 0; v < view_count; v++) {
 		// Calculate light coordinate in screen space
 		Projection projection = correction * p_projections[v];
-		Vector4 projected_light = projection.xform(Vector4(p_light_direction.x, p_light_direction.y, p_light_direction.z, 0));
+		// p_light is in view space: the direction towards a directional light (w = 0), or a light's position (w = 1).
+		Vector4 projected_light = projection.xform(p_light);
+		const Vector2 pixel_direction(projected_light.x * p_sscs_buffers.size.width * 0.5, projected_light.y * p_sscs_buffers.size.height * 0.5);
+		const real_t major_axis_length = MAX(Math::abs(pixel_direction.x), Math::abs(pixel_direction.y));
 
 		const int wave_size = 64;
 		Vector4 light;
 		Vector2i bound_start;
 		Vector2i bound_end;
-		if (Math::abs(projected_light.w) > 1e-6) {
+		// A lamp level with the camera projects almost to infinity, where pixel coordinates lose precision: use parallel rays.
+		const real_t max_pixel_offset = 1 << 20;
+		if (Math::abs(projected_light.w) > 1e-6 && major_axis_length <= max_pixel_offset * Math::abs(projected_light.w)) {
 			// Need precise XY pixel coordinates of the light
 			light = Vector4(
 					(projected_light.x / projected_light.w * 0.5f + 0.5f) * p_sscs_buffers.size.width,
@@ -2195,12 +2219,10 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 					Math::ceil((p_sscs_buffers.size.height - light.y) / wave_size) + 2);
 		} else {
 			// Light rays are (or nearly) parallel lines in screen space. This is a special case and requires special handling in the SSCS shader as well.
-			light = Vector4(
-					projected_light.x * p_sscs_buffers.size.width * 0.5,
-					projected_light.y * p_sscs_buffers.size.height * 0.5,
-					projected_light.z,
-					0);
-			light = light / MAX(Math::abs(light.x), Math::abs(light.y));
+			if (major_axis_length == 0.0) {
+				continue; // The light is at the camera: no ray direction, the layer stays lit.
+			}
+			light = Vector4(pixel_direction.x, pixel_direction.y, projected_light.z, 0) / major_axis_length;
 
 			bound_start = Vector2i(
 					light.x > 0 && light.x < Math::abs(light.y) ? -1 : 0,
@@ -2212,8 +2234,14 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 
 		Size2i bound_size = bound_end - bound_start;
 
+		// With blur the ray march is noisy: it then writes a scratch texture, which the filter
+		// resolves into a second one and then softens, by occluder distance, into the light's layer.
+		const bool filtered = p_blur > 0.0f;
+
 		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, sscs.sscs_pipelines[p_settings.quality].get_rid());
+		const int mode = p_settings.quality + (filtered ? SCREEN_SPACE_CONTACT_SHADOWS_MAX : 0);
+		RID mode_shader = sscs.sscs_shader.version_get_shader(sscs.sscs_shader_version, mode);
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, sscs.sscs_pipelines[mode].get_rid());
 
 		ScreenSpaceContactShadowsPushConstant push_constant;
 		push_constant.screen_size[0] = p_sscs_buffers.size.width;
@@ -2233,13 +2261,43 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 		RID sscs_texture = p_render_buffers->get_texture_slice(RB_SCOPE_SSCS, RB_SSCS, layer, 0);
 
 		RD::Uniform u_depth_buffer(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>{ sscs.border_sampler, depth_buffer });
-		RD::Uniform u_sscs(RD::UNIFORM_TYPE_IMAGE, 1, sscs_texture);
+		RID raw_texture;
+		if (filtered) {
+			raw_texture = p_render_buffers->create_texture(RB_SCOPE_SSCS, RB_SSCS_RAW, RD::DATA_FORMAT_R8G8B8A8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, p_sscs_buffers.size, 1);
+		}
+		RD::Uniform u_sscs(RD::UNIFORM_TYPE_IMAGE, 1, filtered ? raw_texture : sscs_texture);
 
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(sscs_shader, 0, u_depth_buffer, u_sscs), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 0, u_depth_buffer, u_sscs), 0);
 
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 		RD::get_singleton()->compute_list_dispatch(compute_list, wave_size, bound_size.x, bound_size.y);
 		RD::get_singleton()->compute_list_end();
+
+		if (filtered) {
+			RID resolved_texture = p_render_buffers->create_texture(RB_SCOPE_SSCS, RB_SSCS_RESOLVED, RD::DATA_FORMAT_R8G8B8A8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, p_sscs_buffers.size, 1);
+
+			ScreenSpaceContactShadowsFilterPushConstant filter_push_constant;
+			filter_push_constant.screen_size[0] = p_sscs_buffers.size.width;
+			filter_push_constant.screen_size[1] = p_sscs_buffers.size.height;
+			filter_push_constant.surface_thickness = p_settings.surface_thickness;
+			filter_push_constant.blur = p_blur;
+
+			const RID inputs[2] = { raw_texture, resolved_texture };
+			const RID outputs[2] = { resolved_texture, sscs_texture };
+			for (int pass = 0; pass < 2; pass++) {
+				RID filter_shader = sscs.filter_shader.version_get_shader(sscs.filter_shader_version, pass);
+				RD::Uniform u_filter_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>{ sscs.border_sampler, depth_buffer });
+				RD::Uniform u_input(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>{ sscs.border_sampler, inputs[pass] });
+				RD::Uniform u_output(RD::UNIFORM_TYPE_IMAGE, 2, outputs[pass]);
+
+				RD::ComputeListID filter_list = RD::get_singleton()->compute_list_begin();
+				RD::get_singleton()->compute_list_bind_compute_pipeline(filter_list, sscs.filter_pipelines[pass].get_rid());
+				RD::get_singleton()->compute_list_bind_uniform_set(filter_list, uniform_set_cache->get_cache(filter_shader, 0, u_filter_depth, u_input, u_output), 0);
+				RD::get_singleton()->compute_list_set_push_constant(filter_list, &filter_push_constant, sizeof(filter_push_constant));
+				RD::get_singleton()->compute_list_dispatch_threads(filter_list, p_sscs_buffers.size.width, p_sscs_buffers.size.height, 1);
+				RD::get_singleton()->compute_list_end();
+			}
+		}
 	}
 
 	RD::get_singleton()->draw_command_end_label();
@@ -2258,6 +2316,74 @@ RSE::SubSurfaceScatteringQuality SSEffects::sss_get_quality() const {
 void SSEffects::sss_set_scale(float p_scale, float p_depth_scale) {
 	sss_scale = p_scale;
 	sss_depth_scale = p_depth_scale;
+}
+
+// The share of Burley's normalised diffusion profile that lies within p_x of a straight line, on both sides.
+// The profile and its cumulative 1 - e^(-r/d) / 4 - 3 e^(-r/(3d)) / 4 are from Christensen and Burley, "Approximate
+// Reflectance Profiles for Efficient Subsurface Scattering" (Pixar technical memo 15-04, 2015). The strip is the
+// disc's cumulative averaged over the direction. A separable blur with this as its line spread is exact on a straight
+// shadow edge or line.
+static double _burley_strip(double p_x, double p_d) {
+	const int STEPS = 64;
+	double sum = 0.0;
+	for (int i = 0; i < STEPS; i++) {
+		const double r = p_x / Math::cos((i + 0.5) / STEPS * (Math::PI * 0.5));
+		sum += 1.0 - 0.25 * Math::exp(-r / p_d) - 0.75 * Math::exp(-r / (3.0 * p_d));
+	}
+	return sum / STEPS;
+}
+
+void SSEffects::sss_update_burley_kernel(const Vector3 &p_mean_free_path) {
+	if (sss.burley_mean_free_path == p_mean_free_path) {
+		return;
+	}
+	sss.burley_mean_free_path = p_mean_free_path;
+
+	// The profile's d = mean free path / s, with s = 3.5 + 100 (A - 0.33)^4 for a diffuse mean free path measured on the
+	// surface (Christensen and Burley 2015) and A the diffuse reflectance of the skin sample the default comes from:
+	// (0.44, 0.22, 0.13), "skin1" of Jensen et al., "A Practical Model for Subsurface Light Transport", SIGGRAPH 2001.
+	const double s[3] = { 3.515, 3.515, 3.66 };
+	// A material radius of this many millimetres takes the mean free path as it is; any other scales it. It is the
+	// radius of a MetaHuman face, so skin there scatters as far as it was measured to.
+	const double REFERENCE_RADIUS_MM = 10.4;
+	double d[3];
+	for (int c = 0; c < 3; c++) {
+		d[c] = MAX(double(p_mean_free_path[c]), 0.001) / s[c] / REFERENCE_RADIUS_MM;
+	}
+	// Twelve d of the widest channel holds all but a percent of it; the last tap takes the rest.
+	const double reach = 12.0 * MAX(d[0], MAX(d[1], d[2]));
+
+	// Bins widen with distance. Each tap sits where half of red's share of its bin lies on either side: at the middle of
+	// the bin, a falling profile would be read too far out, which softens shadow edges.
+	const int red = d[0] >= MAX(d[1], d[2]) ? 0 : (d[1] >= d[2] ? 1 : 2);
+	float data[SSS_MAX_TAPS * 4] = {};
+	double edge = reach * Math::pow(0.5 / (SSS_MAX_TAPS - 0.5), 1.5);
+	for (int c = 0; c < 3; c++) {
+		data[c] = _burley_strip(edge, d[c]);
+	}
+	for (int i = 1; i < SSS_MAX_TAPS; i++) {
+		const bool last = i == SSS_MAX_TAPS - 1;
+		const double next = reach * Math::pow((i + 0.5) / (SSS_MAX_TAPS - 0.5), 1.5);
+		for (int c = 0; c < 3; c++) {
+			const double far_share = last ? 1.0 : _burley_strip(next, d[c]);
+			// Half for each side.
+			data[i * 4 + c] = (far_share - _burley_strip(edge, d[c])) * 0.5;
+		}
+		const double middle = (_burley_strip(edge, d[red]) + (last ? 1.0 : _burley_strip(next, d[red]))) * 0.5;
+		double low = edge;
+		double high = reach * 3.0;
+		for (int step = 0; step < 30; step++) {
+			const double mid = (low + high) * 0.5;
+			if (_burley_strip(mid, d[red]) < middle) {
+				low = mid;
+			} else {
+				high = mid;
+			}
+		}
+		data[i * 4 + 3] = low;
+		edge = next;
+	}
+	RD::get_singleton()->buffer_update(sss.burley_buffer, 0, sizeof(data), data);
 }
 
 void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, RID p_albedo, const Projection &p_camera, const Size2i &p_screen_size) {
@@ -2279,6 +2405,12 @@ void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffer
 	p.normal /= p.d;
 	float unit_size = p.normal.x;
 
+	const bool use_burley = int(GLOBAL_GET_CACHED(int, "rendering/environment/subsurface_scattering/skin_profile")) == 1;
+	if (use_burley) {
+		// Before the compute list: a buffer can't be updated inside one.
+		sss_update_burley_kernel(GLOBAL_GET_CACHED(Vector3, "rendering/environment/subsurface_scattering/skin_mean_free_path"));
+	}
+
 	{ //scale color and depth to half
 		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 
@@ -2295,7 +2427,7 @@ void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffer
 
 		// Without a base colour texture (no sss_world_radius material) the shader reads white.
 		sss.push_constant.use_albedo = p_albedo.is_valid();
-		sss.push_constant.pad = 0;
+		sss.push_constant.use_burley = use_burley;
 		RID albedo = p_albedo.is_valid() ? p_albedo : RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 
 		RID shader = sss.shader.version_get_shader(sss.shader_version, sss_quality - 1);
@@ -2307,12 +2439,13 @@ void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffer
 		RD::Uniform u_intermediate(RD::UNIFORM_TYPE_IMAGE, 0, Vector<RID>({ intermediate }));
 		RD::Uniform u_depth_with_sampler(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, p_depth }));
 		RD::Uniform u_albedo_with_sampler(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ default_sampler, albedo }));
+		RD::Uniform u_burley(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, sss.burley_buffer);
 
 		// horizontal
 
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_diffuse_with_sampler), 0);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_intermediate), 1);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 2, u_depth_with_sampler, u_albedo_with_sampler), 2);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 2, u_depth_with_sampler, u_albedo_with_sampler, u_burley), 2);
 
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &sss.push_constant, sizeof(SubSurfaceScatteringPushConstant));
 
@@ -2324,7 +2457,7 @@ void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffer
 
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_intermediate_with_sampler), 0);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_diffuse), 1);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 2, u_depth_with_sampler, u_albedo_with_sampler), 2);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 2, u_depth_with_sampler, u_albedo_with_sampler, u_burley), 2);
 
 		sss.push_constant.vertical = true;
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &sss.push_constant, sizeof(SubSurfaceScatteringPushConstant));

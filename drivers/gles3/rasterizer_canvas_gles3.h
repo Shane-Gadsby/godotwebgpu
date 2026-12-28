@@ -76,6 +76,7 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 		TILED_TEXTURE_UNIT = 11, // Counted down from Config::renderer_texture_unit_end, as `texunit:-11` in canvas.glsl.
 		TILED_TEXTURE_WIDTH = 256, // Texels.
 		TILED_RENDERER_UNITS = 7, // What a tiled program samples of the renderer's: colour, both atlases, three maps and the lists.
+		BATCH_TEXTURE_SLOTS = 8, // `color_texture` and `color_texture_1` to `_7` in canvas.glsl (board task 916).
 	};
 
 	enum {
@@ -91,6 +92,9 @@ class RasterizerCanvasGLES3 : public RendererCanvasRender {
 	};
 
 	// The bits of a batch's flags which its texture decides.
+	// Sleeping starts at 4 frames and doubles up to 64.
+	static constexpr uint32_t REPLAY_MISSES_BEFORE_SLEEP = 4;
+	static constexpr uint32_t REPLAY_MISSES_MAX = REPLAY_MISSES_BEFORE_SLEEP + 4;
 	static constexpr uint32_t REPLAY_TEXTURE_FLAGS = BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED | BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED | BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED | BATCH_FLAGS_TEXTURE_SRGB | BATCH_FLAGS_EMISSION_SRGB;
 
 	enum {
@@ -264,6 +268,7 @@ public:
 		POLYGON_RUN_MAX = 32, // Polygons in a run: the length of the uniform arrays in canvas.glsl.
 		POLYGON_RUN_MAX_VERTICES = 256, // A larger polygon is not copied and draws on its own.
 		POLYGON_RUN_MAX_INDICES = 768,
+		POLYGON_RUN_NATIVE_UPLOAD_MAX_VERTICES = 16, // Natively, a larger polygon only joins a run that is kept.
 		POLYGON_RUN_SOURCE_FLOATS = 8,
 		POLYGON_RUN_FLOATS = POLYGON_RUN_SOURCE_FLOATS + 1, // And the polygon's place in the run.
 	};
@@ -322,6 +327,8 @@ public:
 		uint32_t max_lights_per_render = 256;
 		uint32_t max_lights_per_item = 16;
 		uint32_t max_instances_per_buffer = 16384; // The most one instance buffer grows to (`item_buffer_size`).
+		uint32_t polygon_run_upload_max_vertices = 0; // Of a polygon in a run that is uploaded every frame.
+		uint32_t batch_texture_slots = 1; // Textures a rect batch may hold.
 	} data;
 
 	struct Batch {
@@ -363,6 +370,13 @@ public:
 		Size2 texpixel_size;
 
 		bool lights_disabled = false;
+
+		// Rects of more than one texture (board task 916): `texture_count` of them in `State::batch_textures` from
+		// `textures_start`, the first being `tex`, and each instance's slot in `State::batch_slots` from `slots_start`.
+		// 0 for a batch of `tex` alone.
+		uint32_t texture_count = 0;
+		uint32_t textures_start = 0;
+		uint32_t slots_start = 0;
 	};
 
 	struct InstanceBuffer {
@@ -382,11 +396,16 @@ public:
 		uint32_t specular_shininess = 0;
 		float emission_energy = 1.0;
 		Size2 texpixel_size;
+		bool shared = false; // One of a batch of several (task 916).
 	};
 
 	struct ReplaySlot {
 		uint64_t signature = 0;
 		uint64_t frame = UINT64_MAX; // The last one that drew it.
+		// A canvas that changes all the time stops being looked at for a while (task 1161): see `_render_items()`.
+		uint64_t sleep_until = 0; // The frame it is next looked at again.
+		uint32_t misses = 0; // Times it was found changed since a replay last drew it.
+		bool signature_valid = false; // `signature` is that of the last frame it was drawn in.
 		bool captured = false;
 		bool never = false; // These items draw something that has to be recorded each time.
 		GLuint instance_buffer = 0;
@@ -395,6 +414,9 @@ public:
 		LocalVector<Batch> batches;
 		LocalVector<InstanceData> polygon_draw_data;
 		LocalVector<InstanceData> mesh_draw_data;
+		LocalVector<RID> batch_textures; // As `State`'s, for the batches of several textures.
+		LocalVector<Size2> batch_texpixel_sizes;
+		LocalVector<uint8_t> batch_slots;
 		LocalVector<ReplayTexture> textures;
 	};
 
@@ -415,6 +437,11 @@ public:
 		LocalVector<InstanceData> polygon_draw_data;
 		LocalVector<InstanceData> mesh_draw_data; // The same for mesh batches (not multimeshes or particles).
 		LocalVector<const Item::CommandPolygon *> polygon_commands; // One for each of `polygon_draw_data`.
+		// The batches of several textures (`Batch::texture_count`): their textures, the pixel size of each, and the slot of
+		// every instance.
+		LocalVector<RID> batch_textures;
+		LocalVector<Size2> batch_texpixel_sizes;
+		LocalVector<uint8_t> batch_slots;
 		LocalVector<float> polygon_run_vertices;
 		LocalVector<uint32_t> polygon_run_indices;
 		uint32_t current_data_buffer_index = 0;
@@ -480,6 +507,7 @@ public:
 			uint32_t batches = 0; // built
 			uint32_t upload_bytes = 0; // instance and polygon run data given to GL
 			uint32_t replayed = 0; // `_render_items()` calls that drew the batches of an earlier frame
+			uint32_t hashed = 0; // items looked at for a change, to decide on replaying
 		} stats;
 
 		// Which of the three map units hold the default texture.
@@ -565,6 +593,11 @@ public:
 	void _bind_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat);
 	void _prepare_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat, uint32_t &r_index, Size2 &r_texpixel_size);
 	void _resolve_canvas_texture(RID p_texture, Batch &r_batch);
+	bool _can_keep_sharing(RID p_texture) const;
+	bool _can_share_batch(RID p_texture, const Batch &p_batch, Size2 &r_texpixel_size);
+	int _join_batch_texture(Batch &r_batch, RID p_texture);
+	void _bind_batch_texture(uint32_t p_slot, RID p_texture, RSE::CanvasItemTextureFilter p_filter, RSE::CanvasItemTextureRepeat p_repeat);
+	void _draw_texture_runs(const Batch &p_batch, RenderingServerTypes::RenderInfo *r_render_info);
 	uint64_t _replay_signature(int p_item_count, const Transform2D &p_canvas_transform_inverse, bool p_to_backbuffer) const;
 	bool _replay_textures_current(const ReplaySlot &p_slot);
 	void _replay_release(ReplaySlot &p_slot);
@@ -592,7 +625,7 @@ public:
 
 	void _render_items(RID p_to_render_target, int p_item_count, const Transform2D &p_canvas_transform_inverse, Light *p_lights, bool &r_sdf_used, bool p_to_backbuffer = false, RenderingServerTypes::RenderInfo *r_render_info = nullptr, bool p_backbuffer_has_mipmaps = false);
 	void _record_item_commands(const Item *p_item, RID p_render_target, const Transform2D &p_canvas_transform_inverse, Item *&current_clip, GLES3::CanvasShaderData::BlendMode p_blend_mode, Light *p_lights, uint32_t &r_index, bool &r_break_batch, bool &r_sdf_used, const Point2 &p_repeat_offset);
-	void _render_batch(Light *p_lights, uint32_t p_index, int p_polygon_data_f, int p_polygon_data_u, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
+	void _render_batch(Light *p_lights, uint32_t p_index, int p_polygon_data_f, int p_polygon_data_u, bool p_split_textures, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	bool _bind_material(GLES3::CanvasMaterialData *p_material_data, CanvasShaderGLES3::ShaderVariant p_variant, uint64_t p_specialization);
 	void _upload_instance_texture(uint32_t p_count);
 	void _upload_tiled_lights(const Light *p_lights, const Size2i &p_target_size);

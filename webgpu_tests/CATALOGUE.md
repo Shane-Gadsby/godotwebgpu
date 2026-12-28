@@ -50,6 +50,9 @@ OUT=<scratch folder> webgpu_tests/web_renderer_modes/run.sh [--skip-export] [--o
 # KHR_parallel_shader_compile; needs the editor and the WebGL release template):
 OUT=<scratch> webgpu_tests/web_shader_warmup/run.sh
 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants on,on_extra --runs 1 --expect-parallel
+# No step of the warm-up holds the main thread for long (task 940). The holds vary from run to run, so the worst of five is
+# judged; needs the card and an idle machine:
+OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants on,on_extra --runs 5 --max-hold 300
 # What building a program costs in WebGL calls (task 857: one status query, no comments in the source, shader objects let
 # go, one program for materials that differ only in render state). Counts only, not for timing:
 STATE_VARIANTS=1 OUT=<exports> webgpu_tests/web_shader_warmup/export.sh && cd webgpu_tests/web_shader_warmup && xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs --dir <exports> --variants off,on,on_extra --runs 1 --expect-cheap-builds
@@ -99,9 +102,17 @@ webgpu_tests/rd_bake_uv2/run.sh --web
 
 # Asynchronous readbacks (RenderingDevice buffer and texture, texture_2d_get_async, bake_render_uv2_async) with
 # low_processor_mode on and a still screen (board task 975): each calls back within a few iterations and nothing is drawn.
+# Also texture_clear() of storage-only textures to many colors, read back (1152), and the texture memory figure across
+# views of a texture, which own none of it (1164).
 # Native Forward+, Mobile and Compatibility on a hidden display, under a minute. --web: a Forward+ web export (as above):
 webgpu_tests/rd_async_readback/run.sh
 webgpu_tests/rd_async_readback/run.sh --web
+
+# The frame graph's barriers under Vulkan synchronisation validation (board task 1095): two compute passes read one
+# written buffer, one of them behind a transfer chain, so the graph runs the other first. Run after a change to
+# rendering_device_graph.cpp. Lavapipe (CPU) is enough; needs the Khronos validation layer (VK_LAYER_PATH when it is not
+# installed system wide, otherwise it exits 77, skipped). Seconds with the editor built:
+webgpu_tests/vulkan_graph_sync/run.sh
 
 # Settings the Compatibility renderer ignores warn once and stay quiet at their defaults; is_dof_blur_supported() and
 # is_ssr_supported() (board task 885); CompositorEffects warn once, naming the node (898). Native GL on a hidden display, ~20 s
@@ -122,6 +133,18 @@ webgpu_tests/gl_antialiasing/run.sh
 # 0.5 and 0.77 3D resolution, the sharpness steps, FXAA, and no change at full resolution or with bilinear. Native GL
 # and Vulkan on a hidden display, ~1 min; web/ counts its cost with gl_antialiasing/count.mjs in a WebGL 2 export.
 webgpu_tests/gl_upscale/run.sh
+
+# Oversized temporal upscaler history (Viewport.scaling_3d_history_scale, FSR 2 and 3) and CinematicPreset (board tasks
+# 1098, 1096): flicker and PSNR at history 1.0, 1.5 and 2.0 on detail thinner than a pixel, and the preset's two tiers.
+# Native Vulkan Forward+ on the real GPU, ~1 min; web.sh is the same scene in a WebGPU export (dlink nothreads template).
+# Hold the GPU lock:
+webgpu_tests/history_scale/run.sh
+webgpu_tests/history_scale/web.sh
+
+# FSR 3's exposed tuning constants (rendering/scaling_3d/fsr3_reactiveness_scale and fsr3_accumulation_added_per_frame,
+# board task 1099): each cuts the flicker of still alpha to coverage leaves, and the defaults bring it back. Native Vulkan
+# Forward+ on the real GPU, ~1 min. Hold the GPU lock:
+webgpu_tests/fsr3_keys/run.sh
 
 # Light projectors (spot and omni), light_specular_size and the rolling shutter's flicker rows in the Compatibility
 # renderer, held against Forward+ (board task 868). Native Vulkan and GL on a hidden display, ~1 min with the editor built;
@@ -151,6 +174,24 @@ webgpu_tests/gl_linear_blend/run.sh [editor binary] [webgl template zip]
 # lightmap capture code of a renderer. Needs a Vulkan card; native, on a hidden display, ~1 min with the editor built.
 # OUT=<dir> keeps the pictures:
 webgpu_tests/gl_exposure/run.sh
+# The Custom tonemapper's ACEScg working space (Environment.tonemap_custom_working_space, board task 1097): a ramp of
+# saturated and neutral HDR colours against a model of the chain (mean dE under 0.3, worst under 1.0) on Forward+, Forward
+# Mobile, Compatibility and with HDR output, and a control left at Rec. 709 that must fail. Run after a change to the
+# tonemap shaders or the Custom tonemapper's parameters. Needs a Vulkan card; native, on a hidden display, ~2 min with the
+# editor built:
+webgpu_tests/tonemap_working_space/run.sh
+# Environment's scene grade, the colour grade in scene-linear light before the tone curve (board task 1109): every control,
+# whole image and per range, on a chart against a numpy model, on Forward+, Forward Mobile and Compatibility, once with HDR
+# output; neutral is bit for bit ungraded (and, with BEFORE=<an editor without it>, the same as that build); a control
+# without the grade must fail. web.sh is the chart in WebGPU and WebGL 2 exports. Run after a change to the tonemap
+# shaders, the Compatibility post pass or the scene grade. Native ~30 s with the editor built; web.sh needs the GPU lock:
+webgpu_tests/scene_grading/run.sh
+webgpu_tests/scene_grading/web.sh
+# Histogram auto exposure (CameraAttributes.METERING_MODE_HISTOGRAM, board task 1100): the settled exposure of three HDR
+# frames against the trimmed-mean rule within 0.1 stop, a lamp that darkens Average but not it, and the speeds in stops
+# per second (auto_exposure_speed_up/_down) on Forward+ and Compatibility; an Average control must fail. Run after a
+# change to auto exposure's metering or adaptation. Needs a Vulkan card; native, on a hidden display, ~1 min:
+webgpu_tests/auto_exposure_histogram/run.sh
 # CameraAttributes auto exposure in the Compatibility renderer adapts as Forward+ does: frames after a cut from a bright
 # wall to a dark one and back, with tonemap exposure, log-average metering, limits, glow, a scaled multisampled viewport and
 # auto exposure off (task 915). Run after a change to drivers/gles3's auto exposure, post or glow code, or to Forward+'s
@@ -231,6 +272,28 @@ webgpu_tests/gl_sky_passes/run.sh <work dir> [webgl template zip]
 # with area light code stands in, so no shadow cube map may take its table units (board task 982). Run after a change to the
 # stand-ins (ShaderGLES3::Fallback) or the scene's texture units in drivers/gles3. ~30 s, WebGL 2 template:
 webgpu_tests/gl_area_standin/run.sh <webgl template zip> <work dir> [editor binary]
+
+# The Forward+ and Forward Mobile reflection atlas grows with the probes (board task 1148): texture memory at 1, 3 and 9
+# probes, and each probe's picture unchanged, frame by frame, through every growth. Run after any change to the reflection
+# atlas or probe rendering of renderer_rd. ~30 s, needs a Vulkan card. run_web.mjs does the same in a WebGPU export
+# (--template <web zip>), without the frame by frame look.
+webgpu_tests/reflection_atlas_growth/run.sh
+
+# The dithered visibility range fade of Forward+ (board task 1153): a cross-fade covers every pixel exactly once, a
+# dithered object stays in the opaque passes with its normal buffer and shadow right, and the alpha fade still blends.
+# Run after a change to the visibility range fade in the cull or in the clustered renderer. ~40 s, needs a Vulkan card.
+# run_web.mjs does the same in a WebGPU export (--template <web zip>).
+webgpu_tests/visibility_dither/run.sh
+
+# Virtual geometry turned on at import by triangle count (task 1107): real headless imports, an older .import file, the
+# per mesh option, the web export's size. Run after any change to the scene importer's mesh options or that export.
+# BEFORE=<editor without the change> also compares the imports with the setting at 0. ~1 min, no GPU.
+webgpu_tests/virtual_geometry/import_default.sh
+
+# Build-time displacement of an imported mesh (task 1108): a 2 m square of cobbles imported displaced and flat, then drawn on
+# Forward+: virtual geometry, an uneven edge against the sky and cast shadows. Run after a change to
+# editor/import/3d/mesh_displacement.cpp. ~30 s, needs a Vulkan card. A second argument keeps the pictures.
+webgpu_tests/virtual_geometry/displacement.sh
 
 # The reflection atlas of the Compatibility renderer takes texture memory for the probes there are, not for all its 64
 # places, and probes that capture every frame reflect (task 886). Run after any change to the reflection atlas or probe
@@ -321,6 +384,15 @@ webgpu_tests/gl_screen_texture/run.sh
 # Compatibility draws runs of one mesh as one instanced draw (task 842): each case with a shared mesh and with a copy per instance, pictures
 # equal and draw calls showing which merge (~20 s under Xvfb; after a change to drivers/gles3's draw loop or its scene shader):
 webgpu_tests/gl_draw_runs/run.sh
+
+# Compatibility's scene shader variants natively (task 847): lights, decals and objects move onto each other, pictures of
+# objects nothing touches equal those with no lights, and the programs built and draw calls are those from before 847, which
+# only changed browsers (~20 s under Xvfb; after a change to drivers/gles3's choice of scene shader variant or its draw runs):
+webgpu_tests/gl_light_variants/run.sh
+# In a browser without background shader compile (Firefox; in Chrome with wait_for_shaders) lights, probes and decals are
+# chosen for the view, so a light reaching objects builds no program; with it each object takes its own, as natively (~1 min,
+# card and a WebGL 2 template; BROWSER=firefox for Firefox; after a change to what decides it):
+webgpu_tests/gl_light_variants/web.sh <webgl template zip> <work dir>
 
 # The web Compatibility renderer draws different static meshes' shadows with WEBGL_multi_draw (task 839): with the extension and with it
 # hidden, pictures equal and call counts showing the path (~40 s under Xvfb, card and a WebGL 2 template; after a change to drivers/gles3's
@@ -461,6 +533,11 @@ webgpu_tests/lighting_2d/run_all.sh [--web] [editor binary]
 # Forward+ and Mobile canvas light selection (task 949): 500 items under 64 lights, plain and tiled, must test far fewer
 # lights than every item against every light (native, under Xvfb, ~20 s). The same project's `sweep` argument is the CPU bench:
 webgpu_tests/canvas_light_grid/run.sh [editor binary]
+
+# Soft sun shadows (PCSS) at a short shadow distance (task 1129): the penumbra of casters 1, 15 and 30 m up at 5 and 100 m against
+# height x sun size, and the MetaHuman importer's shadows-only hair shell 4 cm over a surface against no shell (8-bit steps).
+# Native Forward+ under Xvfb, a few seconds; run after a change to sample_directional_soft_shadow() or the HAIR_SHELL shader:
+webgpu_tests/shadow_penumbra/run.sh [editor binary] [metahuman_shaders.h]
 
 # Eight small Compatibility (OpenGL 3 / WebGL 2) bugs (task 907), one case each: PREMUL_ALPHA_FACTOR, a triangle array with bones, 2D blend
 # shapes, unshaded debug draw with two reflection probes, a compressed Texture3D, the RGBA16 half-float fallback, a compressed Texture2DArray and
@@ -630,8 +707,10 @@ node gpu_time.mjs --dir <export> --uncapped [--passes]
 # (no hosting or launching; written for the Web Audio AudioParam writes, --fn takes any names; usage in its header):
 node tests/web_audio_profiling.mjs --tab <url-or-title-substring> --fn setVolume,_syncPlaybackRate
 
-# The contact shadow project setting runs no pre-pass until a shadowed sun allows contact shadows (native Vulkan Forward+,
-# windowed under Xvfb, ~30 s, TASKS.md 4.126):
+# The contact shadow project setting runs no pre-pass until a shadowed light will draw them (native Vulkan Forward+,
+# windowed under Xvfb, ~30 s, TASKS.md 4.126), and omni, spot and area lights' contact shadows darken the floor beside a
+# box that casts no shadow map shadow, up to max_positional_lights of them, nearest first; blur leaves no dither and the
+# end of the ray no hard step, the edge softens away from the caster, and lamps show and save the settings (task 1084):
 webgpu_tests/contact_shadow_cost/run.sh
 
 # ShaderRD survives one variant failing to compile (a DEV_ENABLED hook fails it; TAA enables a group mid-run), native
@@ -840,12 +919,17 @@ webgpu_tests/gl_polygons/run.sh <webgl template zip> <work dir> [editor]
 # copy); real-GPU Chrome, hidden display, under the gpu lock (~1 min). Run after a change to the canvas renderer's polygon
 # draws or canvas.glsl's draw data:
 webgpu_tests/gl_polygon_runs/run.sh <webgl template zip> <work dir> [editor]
+# Native OpenGL (task 1140): there a polygon of more than 16 vertices joins a run only on a canvas kept from an earlier
+# frame, since uploading it every frame costs more than its draw call. Counts the draws of small and large polygons, still
+# and moving, and compares the pictures of runs and single polygons; editor only, hidden display (~30 s):
+webgpu_tests/gl_polygon_runs/native.sh [editor] [work dir]
 
 # 2D rect batches in the Compatibility renderer (task 900): a batch sets its 8 instance attribute pointers and draws, without
 # a vertex array bind, enable or divisor, and rects in shared batches draw the same pixels as rects each in a batch of its
 # own (nine-patches, primitives, meshes, multimesh, lights, clipping, more rects than one instance buffer); real-GPU Chrome,
 # hidden display, under the gpu lock (~1 min). Then native: the normal, specular and emission maps stay bound across materials
-# (task 945). Run after a change to the canvas renderer's batches, instance attributes or material and map binds:
+# (task 945). Rects of different textures share a batch of up to 8 (task 916), with the pictures of an export with
+# max_batch_textures=1. Run after a change to the canvas renderer's batches, instance attributes or material and map binds:
 webgpu_tests/gl_rect_batches/run.sh <webgl template zip> <work dir> [editor]
 
 # What a canvas item costs by its state in the Compatibility renderer (tasks 951, 952): a Polygon2D (a mesh command) costs at
@@ -886,8 +970,9 @@ webgpu_tests/gl_canvas_cpu/run.sh [editor] [work dir]
 
 # The Compatibility renderer draws an unchanged canvas from the batches it recorded before (task 917): a HUD with polygons,
 # meshes, text, textures, materials, a SubViewport, lights and HtmlView is changed one thing at a time, and every picture,
-# the frame right after each change and a settled one, must match the run with GODOT_NO_CANVAS_REPLAY=1. Run after any change
-# to what rasterizer_canvas_gles3.cpp records from an item. GODOT_CANVAS_WORK_LOG=1 prints what each canvas recorded or replayed:
+# the frame right after each change and a settled one, must match the run with GODOT_NO_CANVAS_REPLAY=1. Then the HUD changes
+# every frame and every other frame: it must stop being looked at for a change (task 1161), and be replayed again once still.
+# Run after any change to what rasterizer_canvas_gles3.cpp records from an item, or to when it replays. GODOT_CANVAS_WORK_LOG=1 prints what each canvas recorded or replayed:
 webgpu_tests/gl_canvas_replay/run.sh [editor] [work dir]
 # The same on WebGL 2 (a web export in headed system Chrome on the card; PLAYWRIGHT_DIR, `pb lock gpu` first):
 WEB_TEMPLATE=<webgl web template zip> webgpu_tests/gl_canvas_replay/run.sh [editor] [work dir]
@@ -945,10 +1030,30 @@ webgpu_tests/gl_buffers/run.sh <webgl template zip> <work dir> [editor]
 webgpu_tests/gl_skinning/run.sh <webgl template zip> <work dir> [editor]
 
 # Normals recomputed after skinning (ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS, task 1091): bent meshes (4 and 8 weights, a blend
-# shape, a UV-split seam, over 65536 vertices) rendered by Forward+ and Mobile match a static mesh with worked-out normals and
-# tangents, and without the flag they do not; lavapipe, hidden display (~1 min). Run after a change to the skinning passes
-# (skeleton*.glsl, skinned_normals.cpp, MeshStorage::update_mesh_instances):
+# shape, a UV-split seam, over 65536 vertices) rendered by Forward+, Mobile and Compatibility match a static mesh with worked-out
+# normals and tangents, and without the flag they do not; lavapipe and llvmpipe, hidden display (~1 min). With WEB_TEMPLATE
+# naming a WebGL 2 template, also in that export in headed system Chrome on the card (`pb lock gpu` first). Run after a
+# change to the skinning passes (skeleton*.glsl, skinned_normals.cpp, either MeshStorage::update_mesh_instances):
 webgpu_tests/skinned_normals/run.sh [editor]
+WEB_TEMPLATE=<webgl template zip> webgpu_tests/skinned_normals/run.sh [editor] [work dir]
+
+# Orthographic cameras shade along their own axis (task 1112): five identical spheres in a row shade alike on Forward+, Mobile
+# and Compatibility; lavapipe/llvmpipe, hidden display (~1 min). Run after a change to how a scene shader derives its view
+# vector:
+webgpu_tests/orthographic_view/run.sh [editor] [picture folder]
+
+# White furnace test (task 1101): spheres under a uniform white sky on Forward+, Mobile and Compatibility; with
+# rendering/shading/diffuse_energy_preservation on every row reads 1.00 +/- 0.01 of what it should, without it the
+# uncoated dielectrics read above 1.02 and the metal and black rows are unchanged; lavapipe/llvmpipe, hidden display
+# (~1 min). Run after a change to how a scene shader weighs diffuse against specular light:
+webgpu_tests/furnace/run.sh [editor] [picture folder]
+# The sheen rows and lobe check (1103), the layered coat rows and fixtures (1104) and the iridescence rows, film colours
+# against the glTF formula and tinted glass by thickness (1111) are part of it. After a change to sheen_directional_albedo() in the
+# scene shaders, check the fit against the integral (needs numpy, ~30 s):
+python3 webgpu_tests/furnace/sheen_albedo_fit.py
+# The same project exported as WebGPU and WebGL 2 and run in a real-GPU Chrome (~3 min, needs this tree's web
+# templates, named by WEBGPU_TEMPLATE and WEBGL_TEMPLATE):
+OUT=<scratch folder> webgpu_tests/furnace/web.sh [editor]
 
 # MultiMesh and particle draws on the Compatibility renderer (task 848): 1, 50 and 500 of each, still and changing, set up no
 # vertex attribute once drawn; scenes reached by freeing and reallocating instance buffers and meshes draw like fresh ones and
@@ -964,7 +1069,8 @@ webgpu_tests/gl_instance_uploads/run.sh <webgl template zip> <work dir> [editor]
 
 # Particle draw order and camera alignment on the Compatibility renderer (task 877): view depth order reads positions back
 # once a frame for all systems, nothing the GPU is still writing and no console warning (1 and 200 systems), and still particles (2D, rotated emitter, userdata,
-# camera-aligned, two cameras) draw as native Forward+ does, also on the first frame after a camera jump; real-GPU Chrome, hidden
+# camera-aligned, two cameras) draw as native Forward+ does, in WebGL 2 and native Compatibility, also on the first frame after
+# a camera jump and while the camera turns every frame (task 964); real-GPU Chrome, hidden
 # display (~2 min). Run after any change to particles_storage.cpp's draw side or particles_copy.glsl:
 webgpu_tests/gl_particle_order/run.sh <webgl template zip> <work dir> [editor]
 
@@ -1021,10 +1127,36 @@ modules/html_ui/tests/pixel/texture_filter_run.sh
 # headless and check every API name and default against the engine, in seconds (GUIDES=<dir> or --self-test prove they can fail).
 # doc_xml/run.sh (task 596): fails if godot --doctool would change any tracked class XML; run after any class XML or property change.
 # sss_world_radius/run.sh [editor] (task 1041): Forward+ subsurface scattering with a radius in meters blurs the same millimetres at 0.5, 1 and 2 m, round, and
-# leaves transmittance alone; MetaHuman skin depends on it. Real GPU, hidden display, under a minute.
+# leaves transmittance alone; MetaHuman skin depends on it. Also the Burley skin profile setting (task 1118): shadow edge width, a
+# 1 mm line, and the separable blur against the 2D profile. Real GPU, hidden display, under a minute.
+# msaa_depth_effects/run.sh [<scratch_dir>] (task 1159): every effect that samples the depth buffer (subsurface scattering, SSAO,
+# SSIL, SSR, contact shadows, SDFGI, DOF, DEPTH_TEXTURE) off and on at each MSAA, the web export against native Forward+, and no
+# depth binding given a blank texture. Needs a WebGPU web template and a real GPU, under two minutes. Run after a change to the
+# depth buffer, the MSAA resolve, or how the driver types depth bindings.
+
+# Alpha hash under temporal antialiasing (task 1071): a half covering quad on native Forward+. No temporal method: two frames identical.
+# TAA: under half the grain of the raw hash, which needs a threshold that moves each frame. Any Vulkan device, the CPU one too (seconds).
+# Run after any change to the alpha hash in scene_forward_aa_inc.glsl:
+webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
+# webgpu_tests/raytracing/run.sh also checks (tasks 1147, 1146, 1095): ray traced shadows leave out what visibility ranges and parents
+# hide, work without a WorldEnvironment, and an animated alpha tested mesh keeps one alpha entry.
 
 # lighting_truth (tasks 1124, 1125): two rooms (window, doorway, windowless room, props, head-sized spheres) against a path traced picture,
-# brightness and error by region (sunlit floor, sunlit room's shade, windowless room, heads) for no GI, SDFGI, VoxelGI and ray traced GI
-# (rtgi rows SKIP without ray queries). Judge every bounce light or sky occlusion change with it. Ranges in expected.json; truth/ is Cycles
+# brightness and error by region (sunlit floor, sunlit room's shade, windowless room, heads) for no GI, SDFGI, VoxelGI, ray traced GI
+# and CinematicPreset's lighting tiers (preset, preset_rt, preset_lighter: room A shade 0.8 to 1.3 of truth, board task 1126)
+# (rtgi rows SKIP without ray queries). Where walls meet in the windowless room has its own region (roomB_junction): probes the
+# surface cannot see leaked in there as bright seams (task 1128). roomB_seam is the 4 cm along those edges, for a line a few pixels
+# wide. Judge every bounce light or sky occlusion change with it. Ranges in expected.json; truth/ is Cycles
 # (truth.py). Takes the gpu lock itself; about three minutes on the 4080. --web: SDFGI and VoxelGI in a real-GPU Chrome export:
 webgpu_tests/lighting_truth/run.sh <editor binary> [out dir]   # VARIANTS=base,rtgi_high for some; --web <editor binary> [out dir]
+# With sdfgi_y75 it also runs the scroll test (task 1156): the windowless room after jumping there, after walking there from room A
+# and for a camera that started there must be the same picture (at most 0.1% of pixels over 16 levels at 8 times exposure).
+
+## DLSS in your own game, and no NVIDIA code in a release (task 1113)
+
+```bash
+# The Linux export option "dlss/enabled" (off: no NVIDIA file; on: the .dlss template and rel libraries, or a clear error),
+# misc/scripts/check_no_nvidia.py (the release guard) and build-linux.sh --dlss-templates' refusal and .tpz. Stand-in
+# templates and libraries, no GPU, no display, about a minute with the editor built:
+webgpu_tests/dlss_export/run.sh [editor binary]
+```

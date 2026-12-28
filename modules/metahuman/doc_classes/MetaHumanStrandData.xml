@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MetaHumanStrandData" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A groom's strands for the strand hair pass.
+	</brief_description>
+	<description>
+		Every strand of a groom, 16 bytes of position and width and 4 bytes of attributes a point, written by the MetaHuman importer when [code]metahuman/hair/strand_pass[/code] is on. Strands are stored in the order that distance decimation keeps them in. [MetaHumanStrandHair] draws it. Colors are sRGB, as the inspector shows them.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_aabb" qualifiers="const">
+			<return type="AABB" />
+			<description>
+				The bounds of the points, in the groom's space.
+			</description>
+		</method>
+		<method name="get_point_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Points in all strands.
+			</description>
+		</method>
+		<method name="get_strand_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Strands in the groom.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="attributes" type="PackedInt32Array" setter="set_attributes" getter="get_attributes" default="PackedInt32Array()">
+			One integer a point: position along the strand (12 bits), a per strand random number (10 bits), and bit 31 on a strand's last point.
+		</member>
+		<member name="density" type="MetaHumanHairDensity" setter="set_density" getter="get_density">
+			The density grid used for self shadowing.
+		</member>
+		<member name="guide_bindings" type="PackedInt32Array" setter="set_guide_bindings" getter="get_guide_bindings" default="PackedInt32Array()">
+			One integer a strand, when the groom is simulated: the two [MetaHumanHairSimulator] guides the strand follows (12 bits each) and the first one's share (8 bits).
+		</member>
+		<member name="hair_color" type="Color" setter="set_hair_color" getter="get_hair_color" default="Color(0.15, 0.13, 0.1, 1)">
+			The base color the variation is centered on.
+		</member>
+		<member name="points" type="PackedFloat32Array" setter="set_points" getter="get_points" default="PackedFloat32Array()">
+			Position and width (meters) of each point, four floats a point.
+		</member>
+		<member name="root_bindings" type="PackedInt32Array" setter="set_root_bindings" getter="get_root_bindings" default="PackedInt32Array()">
+			Two integers a strand: the triangle of the head's LOD 0 nearest the root, and two 16 bit barycentrics on it. Not used yet; hair follows the head bone.
+		</member>
+		<member name="root_color" type="Color" setter="set_root_color" getter="get_root_color" default="Color(0.15, 0.13, 0.1, 1)">
+			Color at the roots.
+		</member>
+		<member name="root_darkening" type="float" setter="set_root_darkening" getter="get_root_darkening" default="0.5">
+			Ambient and scattered light left at the roots.
+		</member>
+		<member name="root_scale" type="float" setter="set_root_scale" getter="get_root_scale" default="1.0">
+			Width scale at the roots.
+		</member>
+		<member name="roughness" type="float" setter="set_roughness" getter="get_roughness" default="0.4">
+			Widens the highlights.
+		</member>
+		<member name="scatter" type="float" setter="set_scatter" getter="get_scatter" default="0.35">
+			Strength of the ambient and multiply scattered light.
+		</member>
+		<member name="specular" type="float" setter="set_specular" getter="get_specular" default="0.5">
+			Reserved; matches the ribbon material.
+		</member>
+		<member name="tip_color" type="Color" setter="set_tip_color" getter="get_tip_color" default="Color(0.15, 0.13, 0.1, 1)">
+			Color at the tips.
+		</member>
+		<member name="tip_scale" type="float" setter="set_tip_scale" getter="get_tip_scale" default="1.0">
+			Width scale at the tips.
+		</member>
+		<member name="variation_a" type="Color" setter="set_variation_a" getter="get_variation_a" default="Color(0.15, 0.13, 0.1, 1)">
+			One end of the per strand color variation.
+		</member>
+		<member name="variation_b" type="Color" setter="set_variation_b" getter="get_variation_b" default="Color(0.15, 0.13, 0.1, 1)">
+			The other end of the per strand color variation.
+		</member>
+		<member name="white_amount" type="float" setter="set_white_amount" getter="get_white_amount" default="0.0">
+			Share of the strands drawn in [member white_color].
+		</member>
+		<member name="white_color" type="Color" setter="set_white_color" getter="get_white_color" default="Color(0.74, 0.72, 0.7, 1)">
+			Color of greyed strands.
+		</member>
+		<member name="width_scale" type="float" setter="set_width_scale" getter="get_width_scale" default="1.0">
+			Width scale of every strand.
+		</member>
+	</members>
+</class>

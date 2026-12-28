@@ -68,9 +68,10 @@
 			The phase of the pulse, in degrees. Lights on different phases of a three-phase supply are 120 degrees apart, so their flicker partly cancels.
 		</member>
 		<member name="light_angular_distance" type="float" setter="set_param" getter="get_param" default="0.0" keywords="pcss">
-			The light's angular size in degrees. Increasing this will make shadows softer at greater distances (also called percentage-closer soft shadows, or PCSS). Only available for [DirectionalLight3D]s. For reference, the Sun from the Earth is approximately [code]0.5[/code]. Increasing this value above [code]0.0[/code] for lights with shadows enabled will have a noticeable performance cost due to PCSS.
+			The light's angular size in degrees. Increasing this will make shadows softer at greater distances: sharp where the caster touches, and wider the farther the caster is from the surface it shadows. Only available for [DirectionalLight3D]s. For reference, the Sun from the Earth is approximately [code]0.5[/code]. Increasing this value above [code]0.0[/code] for lights with shadows enabled has a noticeable performance cost. The cascades and the shadow clipmap (see [member Viewport.shadow_clipmap_quality]) both trace their shadow maps towards points on the light's disc; [member shadow_blur] scales the size.
+			[member ProjectSettings.rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality] sets how many rays are traced: without TAA, FSR 2 or DLSS twice the filter's sample count, between 4 and 16, which can look grainy at low settings; with one of them 1 to 4 rays, which average out over frames. With the [b]Hard[/b] setting the shadow clipmap ignores the angular size.
 			[b]Note:[/b] [member light_angular_distance] is not affected by [member Node3D.scale] (the light's scale or its parent's scale).
-			[b]Note:[/b] PCSS for directional lights is only supported in the Forward+ rendering method, not Mobile or Compatibility.
+			[b]Note:[/b] Shadows that soften with distance are only supported in the Forward+ rendering method, not Mobile or Compatibility.
 		</member>
 		<member name="light_bake_mode" type="int" setter="set_bake_mode" getter="get_bake_mode" enum="Light3D.BakeMode" default="2" keywords="global_illumination_mode, gi_mode">
 			The light's bake mode. This will affect the global illumination techniques that have an effect on the light's rendering.
@@ -144,10 +145,10 @@
 			The light will only cast shadows using objects in the selected layers.
 		</member>
 		<member name="shadow_contact_shadows_allow" type="bool" setter="set_allow_contact_shadows" getter="get_allow_contact_shadows" default="true">
-			Enables screen-space contact shadows for this light. Only used when [member ProjectSettings.rendering/lights_and_shadows/contact_shadow/enabled] is enabled.
+			Enables screen-space contact shadows for this light. Only used when [member ProjectSettings.rendering/lights_and_shadows/contact_shadow/enabled] is enabled and the light has shadows. Omni, spot and area lights also need [member ProjectSettings.rendering/lights_and_shadows/contact_shadow/max_positional_lights] above [code]0[/code].
 		</member>
-		<member name="shadow_contact_shadows_blur" type="float" setter="set_param" getter="get_param" default="1.0">
-			Blurs the edges of the contact shadow. [code]0.0[/code] produces sharp shadows; higher values increase the noise magnitude. Only used when [member shadow_contact_shadows_allow] is enabled.
+		<member name="shadow_contact_shadows_blur" type="float" setter="set_param" getter="get_param" default="2.0">
+			Softens the contact shadow. [code]0.0[/code] produces sharp shadows. Above it, the shadow's edge widens with the distance from what casts it, staying sharp where the two touch, and higher values widen it faster and jitter the start of each ray further. Two filter passes do this, so it does not need temporal antialiasing. Very high values also lighten the shadow. Only used when [member shadow_contact_shadows_allow] is enabled.
 		</member>
 		<member name="shadow_enabled" type="bool" setter="set_shadow" getter="has_shadow" default="false">
 			If [code]true[/code], the light will cast real-time shadows. This has a significant performance cost. Only enable shadow rendering when it makes a noticeable difference in the scene's appearance, and consider using [member distance_fade_enabled] to hide the light when far away from the [Camera3D].
@@ -162,7 +163,7 @@
 			If [code]true[/code], reverses the backface culling of the mesh. This can be useful when you have a flat mesh that has a light behind it. If you need to cast a shadow on both sides of the mesh, set the mesh to use double-sided shadows with [constant GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED].
 		</member>
 		<member name="shadow_transmittance_bias" type="float" setter="set_param" getter="get_param" default="0.05">
-			Offsets the point at which the shadow map is read for the transmittance effect of materials (see [member BaseMaterial3D.subsurf_scatter_transmittance_enabled]). The point is moved from the surface toward the inside of the mesh by this amount. Increase this value if the effect shows self-shadowing artifacts.
+			Offsets the point at which the shadow map is read for the transmittance effect of materials (see [member BaseMaterial3D.subsurf_scatter_transmittance_enabled]). The point is moved from the surface toward the inside of the mesh by this amount. Increase this value if the effect shows self-shadowing artifacts. With the cascades of a [DirectionalLight3D] the offset also shortens or lengthens the thickness that is read, by a distance that grows with the cascade's depth range. With shadow clipmaps ([member Viewport.shadow_clipmap_quality]) only the lookup moves, and the thickness is not changed by it.
 		</member>
 	</members>
 	<constants>

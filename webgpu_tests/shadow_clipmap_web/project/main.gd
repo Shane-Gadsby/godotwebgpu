@@ -101,6 +101,7 @@ func _build_scene() -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 3500.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.light_angular_distance = float(args.get("size", "0")) # A sized sun traces the map (task 1131).
 	add_child(sun)
 	var vp := get_viewport()
 	vp.shadow_clipmap_quality = int(args.get("q", "2")) #C

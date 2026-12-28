@@ -161,6 +161,7 @@ GDSCRIPT_BRACES="yes"
 WEB_RAYCAST="yes"
 RELEASE_LTO="yes"
 USE_DLSS="auto"
+DLSS_TEMPLATES=0
 USE_CCACHE="${USE_CCACHE:-yes}"
 LINKER="${LINKER:-auto}"
 # Leaves one core for the OS.
@@ -201,6 +202,14 @@ once, "Ready to export"), then the Linux templates and the rest of the web matri
                             skipped automatically when already up to date).
   --skip-web                Editor + native templates only.
   --skip-native-templates   Skip the Linux export templates (editor + web only).
+  --no-dlss                 Build the editor without NVIDIA DLSS even when its
+                            SDK was fetched.
+  --dlss-templates          Also build Linux x86_64 export templates with DLSS
+                            (linux_{debug,release}.x86_64.dlss, beside the
+                            ordinary ones) for your own games: an export preset
+                            uses them when "dlss/enabled" is on. Needs the SDK
+                            (misc/scripts/install_dlss.py). Never in the .tpz or
+                            a release.
   --skip-wgsl-cli           Don't rebuild bin/wgsl_convert_cli (--skip-tint-cli,
                             its name before the Tint removal, still works).
   --no-gdscript-braces      Build the standard editor and templates, without
@@ -255,6 +264,10 @@ while [[ $# -gt 0 ]]; do
 			;;
 		--no-dlss)
 			USE_DLSS="no"
+			shift
+			;;
+		--dlss-templates)
+			DLSS_TEMPLATES=1
 			shift
 			;;
 		--skip-web)
@@ -348,6 +361,18 @@ while [[ $# -gt 0 ]]; do
 			;;
 	esac
 done
+
+if [[ "$DLSS_TEMPLATES" -eq 1 ]]; then
+	dlss_refusal=""
+	[[ ! -f bin/build_deps/dlss/version ]] && dlss_refusal="needs NVIDIA's SDK: read its licence, then run 'python3 misc/scripts/install_dlss.py --accept-nvidia-license'"
+	[[ "$USE_DLSS" == "no" ]] && dlss_refusal="cannot be used with --no-dlss"
+	[[ "$SKIP_NATIVE_TEMPLATES" -eq 1 || "$PLUGINS_ONLY" -eq 1 ]] && dlss_refusal="builds Linux templates, which this run skips"
+	[[ "$(uname -m)" != "x86_64" ]] && dlss_refusal="is for x86_64 only"
+	if [[ -n "$dlss_refusal" ]]; then
+		echo "--dlss-templates $dlss_refusal." >&2
+		exit 1
+	fi
+fi
 
 if [[ "$PLUGINS_ONLY" -eq 1 && ( "$SKIP_EDITOR_PLUGINS" -eq 1 || "$GDSCRIPT_BRACES" == "no" ) ]]; then
 	echo "--plugins-only builds nothing together with --skip-editor-plugins or --no-gdscript-braces." >&2
@@ -600,6 +625,8 @@ package_tpz() {
 		[[ -d "$d" ]] || continue
 		for f in "$d"/*; do
 			[[ -f "$f" ]] || continue
+			# DLSS templates are this machine's only (--dlss-templates): the package is something that gets handed on.
+			[[ "$f" == *.dlss ]] && continue
 			cp "$f" "$staging/templates/"
 			found=1
 		done
@@ -616,6 +643,10 @@ package_tpz() {
 	rm -f "$tpz"
 	(cd "$staging" && zip -rq "$tpz" templates)
 	rm -rf "$staging"
+	if ! python3 misc/scripts/check_no_nvidia.py "$tpz"; then
+		rm -f "$tpz"
+		die "The export template package held something of NVIDIA's, so it was deleted."
+	fi
 	ok "Export template package -> $tpz"
 
 	local templates_out_dir="$TPZ_COPY_DIR"
@@ -1113,11 +1144,11 @@ fi
 
 if [[ "$SKIP_NATIVE_TEMPLATES" -eq 0 ]]; then
 	step "Building Linux export template (debug)..."
-	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_debug accesskit="$ACCESSKIT_ENABLED" \
+	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_debug accesskit="$ACCESSKIT_ENABLED" dlss=no \
 		gdscript_braces="$GDSCRIPT_BRACES" "${NATIVE_LINKER_ARGS[@]}" "${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
 
 	step "Building Linux export template (release${RELEASE_LTO_ARGS:+, LTO})..."
-	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_release accesskit="$ACCESSKIT_ENABLED" \
+	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_release accesskit="$ACCESSKIT_ENABLED" dlss=no \
 		gdscript_braces="$GDSCRIPT_BRACES" "${RELEASE_LTO_ARGS[@]}" "${NATIVE_LINKER_ARGS[@]}" "${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
 
 	dest="$OUT_DIR/templates"
@@ -1131,6 +1162,27 @@ if [[ "$SKIP_NATIVE_TEMPLATES" -eq 0 ]]; then
 	cp --reflink=auto "$dbg" "$dest/linux_debug.$EDITOR_ARCH"
 	cp --reflink=auto "$rel" "$dest/linux_release.$EDITOR_ARCH"
 	ok "Linux templates -> $dest"
+
+	if [[ "$DLSS_TEMPLATES" -eq 1 ]]; then
+		# Built beside the ordinary ones under a suffix of their own (objects and binaries), so neither build undoes
+		# the other and an ordinary template can never pick up a DLSS object.
+		for target in template_debug template_release; do
+			lto_args=()
+			[[ "$target" == "template_release" ]] && lto_args=("${RELEASE_LTO_ARGS[@]}")
+			step "Building Linux DLSS export template (${target#template_})..."
+			env PATH="$NATIVE_PATH" scons platform=linuxbsd target="$target" accesskit="$ACCESSKIT_ENABLED" dlss=yes \
+				extra_suffix=dlss gdscript_braces="$GDSCRIPT_BRACES" "${lto_args[@]}" "${NATIVE_LINKER_ARGS[@]}" \
+				"${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
+			bin_path="bin/godot.linuxbsd.$target.$EDITOR_ARCH.dlss"
+			[[ -f "$bin_path" ]] || die "DLSS template build succeeded but $bin_path wasn't found."
+			cp --reflink=auto "$bin_path" "$dest/linux_${target#template_}.$EDITOR_ARCH.dlss"
+		done
+		ok "Linux DLSS templates -> $dest (your own games only: never hand these on)"
+	elif compgen -G "$dest/linux_*.dlss" > /dev/null; then
+		# Left from an earlier --dlss-templates run, they would no longer match this editor's shader bake.
+		rm -f "$dest"/linux_debug."$EDITOR_ARCH".dlss "$dest"/linux_release."$EDITOR_ARCH".dlss
+		warn "Removed the DLSS export templates of an earlier build; --dlss-templates builds them again."
+	fi
 else
 	warn "Skipping the Linux export templates (--skip-native-templates)."
 fi

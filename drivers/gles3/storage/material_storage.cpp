@@ -1374,6 +1374,17 @@ MaterialStorage::MaterialStorage() {
 		actions.renames["RIM_TINT"] = "rim_tint";
 		actions.renames["CLEARCOAT"] = "clearcoat";
 		actions.renames["CLEARCOAT_ROUGHNESS"] = "clearcoat_roughness";
+		actions.renames["CLEARCOAT_NORMAL"] = "clearcoat_normal";
+		actions.renames["CLEARCOAT_NORMAL_MAP"] = "clearcoat_normal_map";
+		actions.renames["CLEARCOAT_NORMAL_MAP_DEPTH"] = "clearcoat_normal_map_depth";
+		actions.renames["CLEARCOAT_TINT"] = "clearcoat_tint";
+		actions.renames["CLEARCOAT_THICKNESS"] = "clearcoat_thickness";
+		actions.renames["SHEEN"] = "sheen";
+		actions.renames["SHEEN_COLOR"] = "sheen_color";
+		actions.renames["SHEEN_ROUGHNESS"] = "sheen_roughness";
+		actions.renames["IRIDESCENCE"] = "iridescence";
+		actions.renames["IRIDESCENCE_IOR"] = "iridescence_ior";
+		actions.renames["IRIDESCENCE_THICKNESS"] = "iridescence_thickness";
 		actions.renames["ANISOTROPY"] = "anisotropy";
 		actions.renames["ANISOTROPY_FLOW"] = "anisotropy_flow";
 		actions.renames["SPECULAR_LOBES"] = "specular_lobes";
@@ -1399,6 +1410,9 @@ MaterialStorage::MaterialStorage() {
 		actions.renames["CUSTOM2"] = "custom2_attrib";
 		actions.renames["CUSTOM3"] = "custom3_attrib";
 		actions.renames["LIGHT_VERTEX"] = "light_vertex";
+		actions.renames["DECAL_VERTEX"] = "decal_vertex";
+		actions.renames["MAIN_LIGHT_DIRECTION"] = "main_light_direction";
+		actions.renames["MAIN_LIGHT_VISIBILITY"] = "main_light_visibility";
 
 		actions.renames["NODE_POSITION_WORLD"] = "model_matrix[3].xyz";
 		actions.renames["CAMERA_POSITION_WORLD"] = "scene_data_block.data.inv_view_matrix[3].xyz";
@@ -1432,6 +1446,17 @@ MaterialStorage::MaterialStorage() {
 		actions.usage_defines["RIM_TINT"] = "@RIM";
 		actions.usage_defines["CLEARCOAT"] = "#define LIGHT_CLEARCOAT_USED\n";
 		actions.usage_defines["CLEARCOAT_ROUGHNESS"] = "@CLEARCOAT";
+		actions.usage_defines["CLEARCOAT_NORMAL"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_NORMAL_USED\n";
+		actions.usage_defines["CLEARCOAT_NORMAL_MAP"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_NORMAL_USED\n#define TANGENT_USED\n#define CLEARCOAT_NORMAL_MAP_USED\n";
+		actions.usage_defines["CLEARCOAT_NORMAL_MAP_DEPTH"] = "@CLEARCOAT_NORMAL_MAP";
+		actions.usage_defines["CLEARCOAT_TINT"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_LAYER_USED\n";
+		actions.usage_defines["CLEARCOAT_THICKNESS"] = "@CLEARCOAT_TINT";
+		actions.usage_defines["SHEEN"] = "#define LIGHT_SHEEN_USED\n";
+		actions.usage_defines["SHEEN_COLOR"] = "@SHEEN";
+		actions.usage_defines["SHEEN_ROUGHNESS"] = "@SHEEN";
+		actions.usage_defines["IRIDESCENCE"] = "#define LIGHT_IRIDESCENCE_USED\n";
+		actions.usage_defines["IRIDESCENCE_IOR"] = "@IRIDESCENCE";
+		actions.usage_defines["IRIDESCENCE_THICKNESS"] = "@IRIDESCENCE";
 		actions.usage_defines["ANISOTROPY"] = "#define LIGHT_ANISOTROPY_USED\n";
 		actions.usage_defines["ANISOTROPY_FLOW"] = "@ANISOTROPY";
 		actions.usage_defines["AO"] = "#define AO_USED\n";
@@ -1452,6 +1477,9 @@ MaterialStorage::MaterialStorage() {
 		actions.usage_defines["INSTANCE_CUSTOM"] = "#define ENABLE_INSTANCE_CUSTOM\n";
 		actions.usage_defines["POSITION"] = "#define OVERRIDE_POSITION\n";
 		actions.usage_defines["LIGHT_VERTEX"] = "#define LIGHT_VERTEX_USED\n";
+		actions.usage_defines["DECAL_VERTEX"] = "#define DECAL_VERTEX_USED\n";
+		actions.usage_defines["MAIN_LIGHT_DIRECTION"] = "#define MAIN_LIGHT_DIRECTION_USED\n";
+		actions.usage_defines["MAIN_LIGHT_VISIBILITY"] = "#define MAIN_LIGHT_VISIBILITY_USED\n";
 		actions.usage_defines["Z_CLIP_SCALE"] = "#define Z_CLIP_SCALE_USED\n";
 		actions.usage_defines["LIGHT_AREA_DIFFUSE_MULTIPLIER"] = "#define AREA_LIGHT_CODE_USED\n";
 		actions.usage_defines["LIGHT_AREA_SPECULAR_MULTIPLIER"] = "@LIGHT_AREA_DIFFUSE_MULTIPLIER";
@@ -1489,6 +1517,7 @@ MaterialStorage::MaterialStorage() {
 
 		actions.render_mode_defines["diffuse_lambert_wrap"] = "#define DIFFUSE_LAMBERT_WRAP\n";
 		actions.render_mode_defines["diffuse_toon"] = "#define DIFFUSE_TOON\n";
+		actions.render_mode_defines["diffuse_oren_nayar"] = "#define DIFFUSE_OREN_NAYAR\n";
 
 		actions.render_mode_defines["sss_mode_skin"] = "#define SSS_MODE_SKIN\n";
 
@@ -3442,6 +3471,7 @@ void SceneShaderData::set_code(const String &p_code) {
 	actions.usage_flag_pointers["BINORMAL"] = &uses_tangent;
 	actions.usage_flag_pointers["ANISOTROPY"] = &uses_tangent;
 	actions.usage_flag_pointers["ANISOTROPY_FLOW"] = &uses_tangent;
+	actions.usage_flag_pointers["CLEARCOAT_NORMAL_MAP"] = &uses_tangent;
 	actions.usage_flag_pointers["COLOR"] = &uses_color;
 	actions.usage_flag_pointers["UV"] = &uses_uv;
 	actions.usage_flag_pointers["UV2"] = &uses_uv2;

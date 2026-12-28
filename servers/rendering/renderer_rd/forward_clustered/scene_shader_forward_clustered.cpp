@@ -85,6 +85,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	uses_transmittance = false;
 	uses_time = false;
 	writes_modelview_or_projection = false;
+	writes_depth = false;
 	uses_world_coordinates = false;
 	uses_particle_trails = false;
 	uses_z_clip_scale = false;
@@ -153,9 +154,11 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	actions.usage_flag_pointers["BINORMAL"] = &uses_tangent;
 	actions.usage_flag_pointers["ANISOTROPY"] = &uses_tangent;
 	actions.usage_flag_pointers["ANISOTROPY_FLOW"] = &uses_tangent;
+	actions.usage_flag_pointers["CLEARCOAT_NORMAL_MAP"] = &uses_tangent;
 
 	actions.write_flag_pointers["MODELVIEW_MATRIX"] = &writes_modelview_or_projection;
 	actions.write_flag_pointers["PROJECTION_MATRIX"] = &writes_modelview_or_projection;
+	actions.write_flag_pointers["DEPTH"] = &writes_depth;
 	actions.write_flag_pointers["VERTEX"] = &uses_vertex;
 	actions.write_flag_pointers["POSITION"] = &uses_position;
 	actions.write_flag_pointers["TANGENT"] = &writes_tangent;
@@ -470,6 +473,11 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 				// In addition we can use COMPARE_OP_EQUAL instead of COMPARE_OP_LESS_OR_EQUAL.
 				// This way we can use the early depth test to discard transparent fragments before the fragment shader even starts.
 				depth_stencil_state.depth_compare_operator = RD::COMPARE_OP_EQUAL;
+				if (writes_depth && depth_test == DEPTH_TEST_ENABLED) {
+					// DEPTH is computed again here and need not match the pre-pass to the last bit: the shader
+					// brings it a hair closer and this test keeps the fragment.
+					depth_stencil_state.depth_compare_operator = RD::COMPARE_OP_GREATER_OR_EQUAL;
+				}
 				depth_stencil_state.enable_depth_write = false;
 			}
 		}
@@ -880,6 +888,17 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.renames["RIM_TINT"] = "rim_tint";
 		actions.renames["CLEARCOAT"] = "clearcoat";
 		actions.renames["CLEARCOAT_ROUGHNESS"] = "clearcoat_roughness";
+		actions.renames["CLEARCOAT_NORMAL"] = "clearcoat_normal";
+		actions.renames["CLEARCOAT_NORMAL_MAP"] = "clearcoat_normal_map";
+		actions.renames["CLEARCOAT_NORMAL_MAP_DEPTH"] = "clearcoat_normal_map_depth";
+		actions.renames["CLEARCOAT_TINT"] = "clearcoat_tint";
+		actions.renames["CLEARCOAT_THICKNESS"] = "clearcoat_thickness";
+		actions.renames["SHEEN"] = "sheen";
+		actions.renames["SHEEN_COLOR"] = "sheen_color";
+		actions.renames["SHEEN_ROUGHNESS"] = "sheen_roughness";
+		actions.renames["IRIDESCENCE"] = "iridescence";
+		actions.renames["IRIDESCENCE_IOR"] = "iridescence_ior";
+		actions.renames["IRIDESCENCE_THICKNESS"] = "iridescence_thickness";
 		actions.renames["ANISOTROPY"] = "anisotropy";
 		actions.renames["ANISOTROPY_FLOW"] = "anisotropy_flow";
 		actions.renames["SPECULAR_LOBES"] = "specular_lobes";
@@ -905,6 +924,9 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.renames["CUSTOM2"] = "custom2_attrib";
 		actions.renames["CUSTOM3"] = "custom3_attrib";
 		actions.renames["LIGHT_VERTEX"] = "light_vertex";
+		actions.renames["DECAL_VERTEX"] = "decal_vertex";
+		actions.renames["MAIN_LIGHT_DIRECTION"] = "main_light_direction";
+		actions.renames["MAIN_LIGHT_VISIBILITY"] = "main_light_visibility";
 
 		actions.renames["NODE_POSITION_WORLD"] = "read_model_matrix[3].xyz";
 		actions.renames["CAMERA_POSITION_WORLD"] = "inv_view_matrix[3].xyz";
@@ -938,6 +960,17 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.usage_defines["RIM_TINT"] = "@RIM";
 		actions.usage_defines["CLEARCOAT"] = "#define LIGHT_CLEARCOAT_USED\n";
 		actions.usage_defines["CLEARCOAT_ROUGHNESS"] = "@CLEARCOAT";
+		actions.usage_defines["CLEARCOAT_NORMAL"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_NORMAL_USED\n";
+		actions.usage_defines["CLEARCOAT_NORMAL_MAP"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_NORMAL_USED\n#define TANGENT_USED\n#define CLEARCOAT_NORMAL_MAP_USED\n";
+		actions.usage_defines["CLEARCOAT_NORMAL_MAP_DEPTH"] = "@CLEARCOAT_NORMAL_MAP";
+		actions.usage_defines["CLEARCOAT_TINT"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_LAYER_USED\n";
+		actions.usage_defines["CLEARCOAT_THICKNESS"] = "@CLEARCOAT_TINT";
+		actions.usage_defines["SHEEN"] = "#define LIGHT_SHEEN_USED\n";
+		actions.usage_defines["SHEEN_COLOR"] = "@SHEEN";
+		actions.usage_defines["SHEEN_ROUGHNESS"] = "@SHEEN";
+		actions.usage_defines["IRIDESCENCE"] = "#define LIGHT_IRIDESCENCE_USED\n";
+		actions.usage_defines["IRIDESCENCE_IOR"] = "@IRIDESCENCE";
+		actions.usage_defines["IRIDESCENCE_THICKNESS"] = "@IRIDESCENCE";
 		actions.usage_defines["ANISOTROPY"] = "#define LIGHT_ANISOTROPY_USED\n";
 		actions.usage_defines["ANISOTROPY_FLOW"] = "@ANISOTROPY";
 		actions.usage_defines["AO"] = "#define AO_USED\n";
@@ -957,6 +990,9 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.usage_defines["INSTANCE_CUSTOM"] = "#define ENABLE_INSTANCE_CUSTOM\n";
 		actions.usage_defines["POSITION"] = "#define OVERRIDE_POSITION\n";
 		actions.usage_defines["LIGHT_VERTEX"] = "#define LIGHT_VERTEX_USED\n";
+		actions.usage_defines["DECAL_VERTEX"] = "#define DECAL_VERTEX_USED\n";
+		actions.usage_defines["MAIN_LIGHT_DIRECTION"] = "#define MAIN_LIGHT_DIRECTION_USED\n";
+		actions.usage_defines["MAIN_LIGHT_VISIBILITY"] = "#define MAIN_LIGHT_VISIBILITY_USED\n";
 		actions.usage_defines["Z_CLIP_SCALE"] = "#define Z_CLIP_SCALE_USED\n";
 		actions.usage_defines["LIGHT_AREA_DIFFUSE_MULTIPLIER"] = "#define AREA_LIGHT_CODE_USED\n";
 		actions.usage_defines["LIGHT_AREA_SPECULAR_MULTIPLIER"] = "@LIGHT_AREA_DIFFUSE_MULTIPLIER";
@@ -1010,6 +1046,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 
 		actions.render_mode_defines["diffuse_lambert_wrap"] = "#define DIFFUSE_LAMBERT_WRAP\n";
 		actions.render_mode_defines["diffuse_toon"] = "#define DIFFUSE_TOON\n";
+		actions.render_mode_defines["diffuse_oren_nayar"] = "#define DIFFUSE_OREN_NAYAR\n";
 
 		actions.render_mode_defines["sss_mode_skin"] = "#define SSS_MODE_SKIN\n";
 		actions.render_mode_defines["sss_world_radius"] = "#define SSS_MODE_WORLD_RADIUS\n";

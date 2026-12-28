@@ -144,6 +144,7 @@
 #include "editor/script/find_in_files.h"
 #include "editor/script/script_text_editor.h"
 #include "editor/script/text_editor.h"
+#include "editor/settings/cinematic_preset_dialog.h"
 #include "editor/settings/editor_build_profile.h"
 #include "editor/settings/editor_command_palette.h"
 #include "editor/settings/editor_feature_profile.h"
@@ -3341,6 +3342,13 @@ void EditorNode::save_default_environment() {
 		_find_and_save_edited_subresources(fallback.ptr(), processed, 0);
 		save_resource_in_path(fallback, fallback->get_path());
 	}
+
+	Ref<CameraAttributes> attributes = get_tree()->get_root()->get_world_3d()->get_fallback_camera_attributes();
+	if (attributes.is_valid() && attributes->get_path().is_resource_file()) {
+		HashMap<Ref<Resource>, bool> processed;
+		_find_and_save_edited_subresources(attributes.ptr(), processed, 0);
+		save_resource_in_path(attributes, attributes->get_path());
+	}
 }
 
 void EditorNode::hide_unused_editors(const Object *p_editing_owner) {
@@ -4450,6 +4458,9 @@ void EditorNode::_tool_menu_option(int p_idx) {
 		} break;
 		case TOOLS_CLEAR_PROJECT_CACHE: {
 			clear_cache_dialog->popup_centered();
+		} break;
+		case TOOLS_CINEMATIC_PRESET: {
+			cinematic_preset_dialog->popup_dialog();
 		} break;
 		case TOOLS_CUSTOM: {
 			if (tool_menu->get_item_submenu(p_idx) == "") {
@@ -8516,6 +8527,7 @@ void EditorNode::_build_project_menu(bool p_dark_mode) {
 		tool_menu->add_shortcut(ED_GET_SHORTCUT("editor/engine_compilation_configuration_editor"), TOOLS_BUILD_PROFILE_MANAGER);
 		tool_menu->add_shortcut(ED_GET_SHORTCUT("editor/upgrade_project"), TOOLS_PROJECT_UPGRADE);
 		tool_menu->add_shortcut(ED_GET_SHORTCUT("editor/clear_project_cache"), TOOLS_CLEAR_PROJECT_CACHE);
+		tool_menu->add_shortcut(ED_GET_SHORTCUT("editor/apply_cinematic_preset"), TOOLS_CINEMATIC_PRESET);
 	}
 	project_menu->add_submenu_node_item(TTRC("Tools"), tool_menu);
 
@@ -9430,6 +9442,9 @@ EditorNode::EditorNode() {
 	warning->add_button(TTRC("Copy Text"), true, "copy");
 	warning->connect("custom_action", callable_mp(this, &EditorNode::_copy_warning));
 
+	cinematic_preset_dialog = memnew(CinematicPresetDialog);
+	gui_base->add_child(cinematic_preset_dialog);
+
 	clear_cache_dialog = memnew(ConfirmationDialog);
 	clear_cache_dialog->set_autowrap(true);
 	clear_cache_dialog->set_text(TTRC("Clear all caches for the current project, including the cache for imported assets, exported assets, shaders, UIDs, scripts, and scene groups. New caches will be built upon restarting or exporting the project.\n\nNote that clearing the cache is almost always a workaround for a bug. If you can consistently reproduce the invalid cache or unexpected behavior that is solved by clearing the cache, please report this bug (\"Help > Report a Bug\") with reproduction steps."));
@@ -9482,6 +9497,7 @@ EditorNode::EditorNode() {
 	ED_SHORTCUT_AND_COMMAND("editor/engine_compilation_configuration_editor", TTRC("Engine Compilation Configuration Editor..."));
 	ED_SHORTCUT_AND_COMMAND("editor/upgrade_project", TTRC("Upgrade Project Files..."));
 	ED_SHORTCUT_AND_COMMAND("editor/clear_project_cache", TTRC("Clear Project Cache..."));
+	ED_SHORTCUT_AND_COMMAND("editor/apply_cinematic_preset", TTRC("Apply Cinematic Preset..."));
 
 #ifdef WEB_ENABLED
 	ED_SHORTCUT_AND_COMMAND("editor/download_project_source", TTRC("Download Project"));
@@ -9981,12 +9997,10 @@ EditorNode::EditorNode() {
 
 	EditorExport::get_singleton()->add_export_plugin(texture_format_export_plugin);
 
-#ifdef DLSS_ENABLED
 	Ref<DLSSExportPlugin> dlss_export_plugin;
 	dlss_export_plugin.instantiate();
 
 	EditorExport::get_singleton()->add_export_plugin(dlss_export_plugin);
-#endif
 
 #ifdef RD_ENABLED
 	Ref<ShaderBakerExportPlugin> shader_baker_export_plugin;

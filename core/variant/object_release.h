@@ -77,8 +77,10 @@ class ObjectRelease {
 
 public:
 	// p_data's reference count must have reached zero.
+	// Kept out of line on purpose: freeing costs far more than a call, while inlined here it made
+	// `Variant::ObjData::unref()` too big to inline into its callers (see `ObjData::ref()`).
 	template <typename T>
-	static _FORCE_INLINE_ void release(T *p_data) {
+	static _NO_INLINE_ void release(T *p_data) {
 		// Read the thread-local once: freeing p_data leaves it as it found it.
 		const uint32_t d = depth;
 		if (unlikely(d >= MAX_DEPTH)) {

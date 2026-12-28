@@ -994,6 +994,12 @@ RenderingDeviceDriverWebGPU::~RenderingDeviceDriverWebGPU() {
 		clear_zero_buffer = nullptr;
 		clear_zero_buffer_size = 0;
 	}
+	for (ClearPattern &pattern : clear_patterns) {
+		if (pattern.buffer) {
+			wgpuBufferRelease(pattern.buffer);
+		}
+		pattern = ClearPattern();
+	}
 	if (aliasing_stub_buffer) {
 		wgpuBufferRelease(aliasing_stub_buffer);
 		aliasing_stub_buffer = nullptr;
@@ -2913,6 +2919,11 @@ void RenderingDeviceDriverWebGPU::texture_free(TextureID p_texture) {
 uint64_t RenderingDeviceDriverWebGPU::texture_get_allocation_size(TextureID p_texture) {
 	WGTexture *tex = (WGTexture *)(p_texture.id);
 	ERR_FAIL_NULL_V(tex, 0);
+	// A shared or sliced view owns no memory (handle is null): RenderingDevice adds this figure to its texture memory
+	// only for textures it creates, and takes it away for every one it frees, so a view must answer 0.
+	if (tex->handle == nullptr) {
+		return 0;
+	}
 	// Use Godot's format-aware helper (handles compressed block sizes, mipmaps,
 	// and per-format bpp). Fall back to a conservative bpp=4 estimate when the
 	// rd_format wasn't stored (shared/sliced views, etc.).
@@ -6187,6 +6198,10 @@ WGPUTextureView RenderingDeviceDriverWebGPU::_sampled_texture_view(WGUniformSet 
 		// the identical case and full explanation in the
 		// UNIFORM_TYPE_SAMPLER_WITH_TEXTURE branch below, and
 		// webgpu_notes/TASKS.md Task 24.
+		// A 4x4 one is a placeholder for a texture that does not exist, which reads nothing either way.
+		if (p_tex->width > 4 || p_tex->height > 4) {
+			print_verbose(vformat("WebGPU: '%s' set %d binding %d: a %dx%d colour texture is bound where the shader declares a depth texture; it reads a blank fallback instead.", p_shader->name, p_set, p_glsl_binding, p_tex->width, p_tex->height));
+		}
 		view = fallback_depth_texture_view;
 	} else if (p_expected_sample == WGPUTextureSampleType_Float &&
 			!float32_filterable_supported &&
@@ -6513,6 +6528,10 @@ RDD::UniformSetID RenderingDeviceDriverWebGPU::uniform_set_create(VectorView<Bou
 							// them apart at compile time). Substitute a real depth fallback
 							// rather than let Dawn reject binding a Float-format view to a
 							// Depth-sampleType slot. See webgpu_notes/TASKS.md Task 24.
+							// A 4x4 one is a placeholder for a texture that does not exist, which reads nothing either way.
+							if (tex->width > 4 || tex->height > 4) {
+								print_verbose(vformat("WebGPU: '%s' set %d binding %d: a %dx%d colour texture is bound where the shader declares a depth texture; it reads a blank fallback instead.", shader->name, p_set_index, uniform.binding, tex->width, tex->height));
+							}
 							te.textureView = fallback_depth_texture_view;
 						} else if (!float32_filterable_supported &&
 								_is_float32_format(tex->format) &&
@@ -7757,6 +7776,45 @@ static void _encode_clear_texel(WGPUTextureFormat p_format, const Color &p_color
 	}
 }
 
+WGPUBuffer RenderingDeviceDriverWebGPU::_get_clear_pattern_buffer(const uint8_t *p_texel, uint32_t p_bpp, uint64_t p_size) {
+	for (const ClearPattern &pattern : clear_patterns) {
+		if (pattern.buffer && pattern.bpp == p_bpp && pattern.size >= p_size && memcmp(pattern.texel, p_texel, p_bpp) == 0) {
+			return pattern.buffer;
+		}
+	}
+
+	WGPUBufferDescriptor desc = {};
+	desc.size = p_size;
+	desc.usage = WGPUBufferUsage_CopySrc;
+	desc.mappedAtCreation = true;
+	WGPUBuffer buffer = wgpuDeviceCreateBuffer(device, &desc);
+	uint8_t *ptr = (uint8_t *)wgpuBufferGetMappedRange(buffer, 0, p_size);
+	if (!ptr) {
+		wgpuBufferRelease(buffer);
+		ERR_FAIL_V_MSG(nullptr, "Cannot clear texture: failed to map the clear pattern buffer.");
+	}
+	// The texel over the whole buffer, row padding included: texel sizes divide
+	// the 256-byte row alignment, so any texture width reads it in step. Each
+	// copy doubles what is filled.
+	memcpy(ptr, p_texel, p_bpp);
+	for (uint64_t filled = p_bpp; filled < p_size; filled *= 2) {
+		memcpy(ptr + filled, ptr, MIN(filled, p_size - filled));
+	}
+	wgpuBufferUnmap(buffer);
+
+	// The command encoder holds its own reference to a buffer it still copies from.
+	ClearPattern &slot = clear_patterns[clear_pattern_next];
+	clear_pattern_next = (clear_pattern_next + 1) % CLEAR_PATTERN_COUNT;
+	if (slot.buffer) {
+		wgpuBufferRelease(slot.buffer);
+	}
+	slot.buffer = buffer;
+	slot.size = p_size;
+	slot.bpp = p_bpp;
+	memcpy(slot.texel, p_texel, p_bpp);
+	return buffer;
+}
+
 void RenderingDeviceDriverWebGPU::command_clear_color_texture(CommandBufferID p_cmd_buffer, TextureID p_texture, TextureLayout p_texture_layout, const Color &p_color, const TextureSubresourceRange &p_subresources) {
 	WGCommandBuffer *cmd = (WGCommandBuffer *)(p_cmd_buffer.id);
 	WGTexture *tex = (WGTexture *)(p_texture.id);
@@ -7851,19 +7909,9 @@ void RenderingDeviceDriverWebGPU::command_clear_color_texture(CommandBufferID p_
 			src = clear_zero_buffer;
 			wgpuBufferAddRef(src);
 		} else {
-			WGPUBufferDescriptor desc = {};
-			desc.size = slice_size;
-			desc.usage = WGPUBufferUsage_CopySrc;
-			desc.mappedAtCreation = true;
-			src = wgpuDeviceCreateBuffer(device, &desc);
-			uint8_t *ptr = (uint8_t *)wgpuBufferGetMappedRange(src, 0, slice_size);
-			ERR_FAIL_NULL_MSG(ptr, "Cannot clear texture: failed to map the clear pattern buffer.");
-			for (uint32_t y = 0; y < h0; y++) {
-				for (uint32_t x = 0; x < w0; x++) {
-					memcpy(ptr + (uint64_t)y * row_pitch0 + x * bpp, texel, bpp);
-				}
-			}
-			wgpuBufferUnmap(src);
+			src = _get_clear_pattern_buffer(texel, bpp, slice_size);
+			ERR_FAIL_NULL(src);
+			wgpuBufferAddRef(src);
 		}
 
 		for (uint32_t mip = p_subresources.base_mipmap; mip < p_subresources.base_mipmap + p_subresources.mipmap_count; mip++) {
@@ -11693,6 +11741,10 @@ uint64_t RenderingDeviceDriverWebGPU::api_trait_get(ApiTrait p_trait) {
 			return 1;
 		// buffer_get_data() returns nothing until the mapAsync readback has arrived (TASKS §4.96).
 		case API_TRAIT_BUFFER_READBACK_ASYNC:
+			return 1;
+		// wgsl_text_scan::reclassify_single_component_depth_textures() makes a depth read texture_depth_2d, which no
+		// R32Float texture can be bound to: the driver bound a blank one, and every effect read depth 0 under MSAA.
+		case API_TRAIT_DEPTH_SAMPLING_NEEDS_DEPTH_FORMAT:
 			return 1;
 		// See the trait's own doc comment in rendering_device_driver.h: WebGPU object
 		// handles live in a per-thread JS lookup table, so pipeline creation must run

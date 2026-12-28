@@ -141,6 +141,9 @@ public:
 		// Runs on the async compute queue (only compute lists recorded under an AsyncComputeScope, and only when the
 		// frame is split across two queues). See webgpu_notes/TASKS.md section 2.86.
 		bool async_queue = false;
+		// Traces rays (a compute list that reads an acceleration structure, or a raytracing list): see
+		// _group_barriers_for_render_commands().
+		bool traces_rays = false;
 		BitField<RDD::PipelineStageBits> previous_stages = {};
 		BitField<RDD::PipelineStageBits> next_stages = {};
 		BitField<RDD::PipelineStageBits> self_stages = {};
@@ -202,6 +205,8 @@ public:
 		ResourceUsage raytracing_list_usage = RESOURCE_USAGE_NONE;
 		ResourceUsage usage = RESOURCE_USAGE_NONE;
 		BitField<RDD::BarrierAccessBits> usage_access = {};
+		// How this frame's commands wrote to a buffer or acceleration structure, for every later read to make visible.
+		BitField<RDD::BarrierAccessBits> write_access = {};
 		RDD::BufferID buffer_driver_id;
 		RDD::TextureID texture_driver_id;
 		RDD::AccelerationStructureID acceleration_structure_driver_id;
@@ -238,6 +243,7 @@ public:
 				texture_slice_command_index = -1;
 				state_command_index = -1;
 				write_command_list_enabled = false;
+				write_access.clear();
 			}
 		}
 	};
@@ -884,6 +890,8 @@ private:
 	ComputeInstructionList compute_instruction_list;
 	RaytracingInstructionList raytracing_instruction_list;
 	uint32_t command_count = 0;
+	// The barrier group before this one held commands that trace rays.
+	bool previous_group_traced_rays = false;
 	uint32_t command_label_count = 0;
 	LocalVector<RecordedCommandListNode> command_list_nodes;
 	LocalVector<RecordedSliceListNode> read_slice_list_nodes;
@@ -950,7 +958,7 @@ public:
 	void finalize();
 	void begin();
 	void add_blas_build(RDD::AccelerationStructureID p_blas, RDD::BufferID p_scratch_buffer, ResourceTracker *p_dst_tracker, VectorView<ResourceTracker *> p_src_trackers);
-	void add_tlas_build(RDD::AccelerationStructureID p_tlas, RDD::BufferID p_scratch_buffer, RDD::BufferID p_instance_buffer, uint32_t p_instance_offset, uint32_t p_instance_count, ResourceTracker *p_dst_tracker, VectorView<ResourceTracker *> p_src_trackers);
+	void add_tlas_build(RDD::AccelerationStructureID p_tlas, RDD::BufferID p_scratch_buffer, RDD::BufferID p_instance_buffer, uint32_t p_instance_offset, uint32_t p_instance_count, ResourceTracker *p_dst_tracker, VectorView<ResourceTracker *> p_src_trackers, ResourceTracker *p_instance_buffer_tracker = nullptr);
 	void add_buffer_clear(RDD::BufferID p_dst, ResourceTracker *p_dst_tracker, uint32_t p_offset, uint32_t p_size);
 	void add_buffer_copy(RDD::BufferID p_src, ResourceTracker *p_src_tracker, RDD::BufferID p_dst, ResourceTracker *p_dst_tracker, RDD::BufferCopyRegion p_region);
 	void add_buffer_get_data(RDD::BufferID p_src, ResourceTracker *p_src_tracker, RDD::BufferID p_dst, RDD::BufferCopyRegion p_region);

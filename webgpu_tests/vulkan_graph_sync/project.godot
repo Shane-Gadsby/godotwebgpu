@@ -1,0 +1,5 @@
+config_version=5
+
+[application]
+config/name="vulkan_graph_sync"
+run/main_scene="res://main.tscn"

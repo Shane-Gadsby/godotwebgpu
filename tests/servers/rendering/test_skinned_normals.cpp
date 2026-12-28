@@ -34,7 +34,7 @@ TEST_FORCE_LINK(test_skinned_normals)
 
 #include "core/math/vector2.h"
 #include "core/math/vector3.h"
-#include "servers/rendering/renderer_rd/storage_rd/skinned_normals.h"
+#include "servers/rendering/storage/skinned_normals.h"
 
 namespace TestSkinnedNormals {
 

@@ -276,10 +276,10 @@ func _bus_layout() -> void:
 	# Where a reverb test's sound plays, so that the Capture bus hears only the reverb sent to it (_reverb_send_and_bus()).
 	layout.set("bus/5/name", "Dry")
 	layout.set("bus/5/send", "Master")
-	layout.set("bus/5/volume_db", -80.0)
+	layout.set("bus/5/volume_db", 0.0)
 	AudioServer.set_bus_layout(layout)
 	_check("bus_count", AudioServer.bus_count == 6)
-	_check("sfx_sends_to_later_bus", AudioServer.get_bus_send(AudioServer.get_bus_index(&"Sfx")) == &"Group")
+	_check("sfx_keeps_its_send_to_a_later_bus", AudioServer.get_bus_send(AudioServer.get_bus_index(&"Sfx")) == &"Group")
 
 
 func _sample_playback() -> void:
@@ -633,6 +633,9 @@ func _occlusion() -> void:
 
 	AudioServer.occlusion_enabled = true
 	_check("occlusion_enabled", AudioServer.occlusion_enabled)
+	# These checks are of what comes through the wall alone; _diffraction() has what gets round it.
+	_check("diffraction_on_by_default", AudioServer.diffraction_enabled)
+	AudioServer.diffraction_enabled = false
 	_check("occlusion_active", AudioServer.is_occlusion_active())
 	for quality in [AudioServer.OCCLUSION_QUALITY_HIGH, AudioServer.OCCLUSION_QUALITY_LOW, AudioServer.OCCLUSION_QUALITY_MEDIUM]:
 		AudioServer.occlusion_quality = quality
@@ -721,6 +724,98 @@ func _occlusion() -> void:
 	_check("occlusion_switched_off_hears_everything", player.get_occlusion_gain() == 1.0)
 	player.queue_free()
 	camera.queue_free()
+
+
+# Diffraction: a sound to the left in a hall, heard from a porch through a doorway to the right. The search is the engine's
+# C++ on both platforms; what it finds is applied as occlusion's gain and low-pass and as the direction the sound is panned
+# from, which must reach the output of a Stream playback and, on the web, of a Sample playback alike.
+func _diffraction() -> void:
+	var camera := Camera3D.new()
+	add_child(camera)
+	camera.position = Vector3(0, 1.6, 0)
+	camera.make_current()
+	var walls := []
+	for box: Array in [
+			[Vector3(-8, -0.3, -8), Vector3(8, 0, 4)],
+			[Vector3(-8, 0, -1.3), Vector3(1.4, 3, -1)],
+			[Vector3(2.6, 0, -1.3), Vector3(8, 3, -1)],
+			[Vector3(1.4, 2.1, -1.3), Vector3(2.6, 3, -1)],
+			[Vector3(-8, 3, -8), Vector3(8, 3.3, 4)],
+			[Vector3(-8.3, 0, -8), Vector3(-7.9, 3, 4)],
+			[Vector3(7.9, 0, -8), Vector3(8.3, 3, 4)]]:
+		var body := StaticBody3D.new()
+		var shape := CollisionShape3D.new()
+		shape.shape = BoxShape3D.new()
+		shape.shape.size = box[1] - box[0]
+		body.add_child(shape)
+		body.position = (box[0] + box[1]) * 0.5
+		add_child(body)
+		walls.push_back(body)
+	var solid := AcousticMaterial.new()
+	solid.transmission = 0.03
+	solid.cutoff_frequency = 500.0
+	AudioServer.occlusion_default_material = solid
+	AudioServer.occlusion_enabled = true
+
+	var types := [AudioServer.PLAYBACK_TYPE_STREAM]
+	if OS.has_feature("web"):
+		types.push_back(AudioServer.PLAYBACK_TYPE_SAMPLE)
+	var gains := []
+	for type: int in types:
+		var kind := "sample" if type == AudioServer.PLAYBACK_TYPE_SAMPLE else "stream"
+		var player := AudioStreamPlayer3D.new()
+		player.stream = _wav(0.4, AudioStreamWAV.LOOP_FORWARD, 0.0, 0.4)
+		player.max_distance = 0.0
+		player.unit_size = 10.0
+		player.attenuation_filter_db = 0.0
+		player.playback_type = type
+		player.bus = &"Master" if type == AudioServer.PLAYBACK_TYPE_SAMPLE else &"Capture"
+		add_child(player)
+		player.position = Vector3(-1, 1.2, -4)
+		AudioServer.diffraction_enabled = false
+		player.play()
+		var off := await _ear_levels(type)
+		_check("diffraction_off_is_the_wall_alone_" + kind, player.get_diffraction_direction() == Vector3() and absf(player.get_occlusion_gain() - 0.03) < 0.01)
+		AudioServer.diffraction_enabled = true
+		var on := await _ear_levels(type)
+		_log("diffraction_%s_ears" % kind, "off %f %f on %f %f" % [off.x, off.y, on.x, on.y])
+		_check("diffraction_louder_" + kind, on.length() > off.length() * 2.0)
+		_check("diffraction_from_the_door_" + kind, player.get_diffraction_direction().x > 0.5 and on.y > on.x and off.x > off.y)
+		gains.push_back(on.length() / maxf(off.length(), 1e-9))
+		player.queue_free()
+		await _physics_frames(10)
+	if gains.size() > 1:
+		_log("diffraction_rise", "stream %f sample %f" % [gains[0], gains[1]])
+		_check("diffraction_sample_matches_stream", absf(gains[1] / gains[0] - 1.0) < 0.2)
+
+	for body: Node in walls:
+		body.queue_free()
+	AudioServer.occlusion_default_material = null
+	AudioServer.occlusion_enabled = false
+	camera.queue_free()
+
+
+# The level in the left and the right ear once a change has settled, over three loops of the 0.4 s sound.
+func _ear_levels(type: int) -> Vector2:
+	await get_tree().create_timer(1.0).timeout
+	var sum := Vector2.ZERO
+	if type == AudioServer.PLAYBACK_TYPE_SAMPLE:
+		for i in 3:
+			var both: PackedStringArray = str(JavaScriptBridge.eval("window.godotAudioTap.ears()")).split(" ")
+			sum += Vector2(pow(both[0].to_float(), 2), pow(both[1].to_float(), 2))
+			await get_tree().create_timer(0.75).timeout
+		return Vector2(sqrt(sum.x / 3.0), sqrt(sum.y / 3.0))
+	var capture := AudioServer.get_bus_effect(AudioServer.get_bus_index(&"Capture"), 0) as AudioEffectCapture
+	capture.clear_buffer()
+	var wanted := int(1.2 * AudioServer.get_mix_rate())
+	var count := 0
+	var deadline := Time.get_ticks_msec() + 20000
+	while count < wanted and Time.get_ticks_msec() < deadline:
+		await get_tree().physics_frame
+		for f in capture.get_buffer(capture.get_frames_available()):
+			sum += f * f
+			count += 1
+	return Vector2(sqrt(sum.x / maxf(count, 1)), sqrt(sum.y / maxf(count, 1)))
 
 
 # Path-traced reverb: a looping 3D sound in a closed room, then in the open. The tracer and the estimate are the engine's C++
@@ -1091,6 +1186,22 @@ func _reverb_send_and_bus(room_player: AudioStreamPlayer3D) -> void:
 	await _physics_frames(30)
 	var back := await _capture_rms(capture)
 	_check("reverb_bus_back", back > half * 0.5)
+	# The send follows the sound's bus (task 1072): its volume and mute take the sound out of the reverb too. This is
+	# Stream playback, AudioServer's mixer, natively and in an export.
+	sound.reverb_send = 1.0
+	var dry := AudioServer.get_bus_index(&"Dry")
+	AudioServer.set_bus_volume_db(dry, linear_to_db(0.5))
+	await _physics_frames(60)
+	var bus_half := await _capture_rms(capture)
+	AudioServer.set_bus_volume_db(dry, 0.0)
+	AudioServer.set_bus_mute(dry, true)
+	await _physics_frames(60)
+	var bus_muted := await _capture_rms(capture)
+	AudioServer.set_bus_mute(dry, false)
+	_log("reverb_capture_rms_bus_half", snappedf(bus_half, 0.00001))
+	_log("reverb_capture_rms_bus_muted", snappedf(bus_muted, 0.00001))
+	_check("reverb_send_follows_the_bus_volume", bus_half > full * 0.4 and bus_half < full * 0.6)
+	_check("reverb_send_follows_the_bus_mute", bus_muted < full * 0.02)
 	# Moving the bus keeps the reverb on it (an index moves, the name stays).
 	AudioServer.add_bus(1)
 	await _physics_frames(30)
@@ -1099,8 +1210,51 @@ func _reverb_send_and_bus(room_player: AudioStreamPlayer3D) -> void:
 	AudioServer.remove_bus(1)
 	AudioServer.reverb_bus = &"Master"
 	sound.queue_free()
+	await _physics_frames(10)
+	if OS.has_feature("web") and JavaScriptBridge.eval("typeof window.godotAudioTap") == "object":
+		await _reverb_sample_follows_bus()
 	room_player.play()
 	await _physics_frames(5)
+
+
+# The same for a Sample playback in an export, where the browser plays it and no AudioEffectCapture can hear it:
+# run_e2e.mjs taps what reaches the page's output. The sound is far away for its size (unit_size), so nearly all that is
+# heard is the reverb, which has no distance attenuation.
+func _reverb_sample_follows_bus() -> void:
+	var sound := AudioStreamPlayer3D.new()
+	sound.stream = _wav(0.4, AudioStreamWAV.LOOP_FORWARD, 0.0, 0.4)
+	sound.max_distance = 0.0
+	sound.unit_size = 0.01
+	sound.bus = &"Dry"
+	sound.playback_type = AudioServer.PLAYBACK_TYPE_SAMPLE
+	add_child(sound)
+	sound.position = Vector3(0, 1.4, -3)
+	sound.play()
+	var dry := AudioServer.get_bus_index(&"Dry")
+	var full := await _tap_rms()
+	AudioServer.set_bus_volume_db(dry, linear_to_db(0.5))
+	var half := await _tap_rms()
+	AudioServer.set_bus_volume_db(dry, 0.0)
+	AudioServer.set_bus_mute(dry, true)
+	var muted := await _tap_rms()
+	AudioServer.set_bus_mute(dry, false)
+	var back := await _tap_rms()
+	sound.queue_free()
+	_log("reverb_sample_tap_rms", "%f half %f muted %f back %f" % [full, half, muted, back])
+	_check("reverb_sample_heard", full > 0.002)
+	_check("reverb_sample_follows_the_bus_volume", half > full * 0.4 and half < full * 0.6)
+	_check("reverb_sample_follows_the_bus_mute", muted < full * 0.02 and back > full * 0.8)
+
+
+# The level on the page's output once the reverb's tail has followed the last change: three windows of 0.7 s.
+func _tap_rms() -> float:
+	await get_tree().create_timer(1.5).timeout
+	var sum := 0.0
+	for i in 3:
+		var rms: float = JavaScriptBridge.eval("window.godotAudioTap.rms()")
+		sum += rms * rms
+		await get_tree().create_timer(0.75).timeout
+	return sqrt(sum / 3.0)
 
 
 # The level of what AudioEffectCapture hears over three loops of the 0.4 s sound (the loop has a click in it, so a window of
@@ -1201,6 +1355,7 @@ func _ready() -> void:
 		await _spatial_and_polyphonic()
 		await _hrtf()
 		await _occlusion()
+		await _diffraction()
 		await _reverb()
 		await _reverb_rooms()
 		await _stream_playback()

@@ -79,13 +79,13 @@ void main() {
 	ivec2 depth_size = textureSize(depth_buffer, 0);
 	float depth = texelFetch(depth_buffer, clamp(ivec2(uv * vec2(depth_size)), ivec2(0), depth_size - 1), 0).r;
 
-	vec2 velocity; // Previous UV - current UV.
-	if (depth <= 0.0) {
-		// Reverse Z: nothing was drawn here. The sky writes no motion vectors, but it moves when the camera turns.
+	ivec2 velocity_size = textureSize(velocity_texture, 0);
+	vec2 velocity = texelFetch(velocity_texture, clamp(ivec2(uv * vec2(velocity_size)), ivec2(0), velocity_size - 1), 0).xy; // Previous UV - current UV.
+	// Reverse Z: nothing was drawn where the depth is zero, and the sky writes no motion vectors, but it moves when the
+	// camera turns. (-1, -1) is the velocity buffer's clear value: still geometry, which writes none either, unless the
+	// motion vector store pass has filled it (FSR 3, DLSS, MetalFX). Both move as the camera does.
+	if (depth <= 0.0 || all(lessThanEqual(velocity, vec2(-1.0)))) {
 		velocity = derive_motion_vector(uv, depth, params.reprojection);
-	} else {
-		ivec2 velocity_size = textureSize(velocity_texture, 0);
-		velocity = texelFetch(velocity_texture, clamp(ivec2(uv * vec2(velocity_size)), ivec2(0), velocity_size - 1), 0).xy;
 	}
 
 	// Stored as the direction of motion over the last frame, in output pixels.

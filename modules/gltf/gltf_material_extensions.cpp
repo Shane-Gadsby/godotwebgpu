@@ -29,8 +29,10 @@
 /**************************************************************************/
 
 // glTF material extensions that map onto StandardMaterial3D features:
-// KHR_materials_clearcoat, KHR_materials_specular, KHR_materials_ior,
-// KHR_materials_anisotropy and KHR_materials_transmission (approximated).
+// KHR_materials_clearcoat, KHR_materials_sheen, KHR_materials_iridescence,
+// KHR_materials_specular, KHR_materials_ior, KHR_materials_anisotropy,
+// KHR_materials_transmission (approximated) and KHR_materials_volume (the
+// attenuation, on the refraction).
 // Both directions live here: _parse_material_extensions() for import and
 // _serialize_material_extensions() for export.
 
@@ -150,6 +152,7 @@ Ref<Image> GLTFDocument::_get_texture_source_image(Ref<GLTFState> p_state, GLTFT
 
 // Godot reads one texture for the clear coat: R is the amount, G the roughness
 // (the same layout as glTF, whose two textures are R and G of separate images).
+// The iridescence's amount (R) and thickness (G) are packed the same way.
 Ref<Texture2D> GLTFDocument::_pack_clearcoat_texture(Ref<GLTFState> p_state, GLTFTextureIndex p_coat_texture, GLTFTextureIndex p_roughness_texture, const String &p_name) {
 	Ref<Image> coat_image;
 	Ref<Image> roughness_image;
@@ -189,6 +192,55 @@ Ref<Texture2D> GLTFDocument::_pack_clearcoat_texture(Ref<GLTFState> p_state, GLT
 		dst[i * 4 + 1] = roughness_src ? roughness_src[i * 4 + 1] : 255;
 		dst[i * 4 + 2] = 0;
 		dst[i * 4 + 3] = 255;
+	}
+	Ref<Image> result = Image::create_from_data(width, height, false, Image::FORMAT_RGBA8, packed);
+	result->generate_mipmaps();
+	Ref<ImageTexture> texture = ImageTexture::create_from_image(result);
+	texture->set_name(p_name);
+	return texture;
+}
+
+// Godot reads one texture for the sheen: RGB the colour (sRGB) and A the
+// roughness, which is where glTF's two textures hold them.
+Ref<Texture2D> GLTFDocument::_pack_sheen_texture(Ref<GLTFState> p_state, GLTFTextureIndex p_color_texture, GLTFTextureIndex p_roughness_texture, const String &p_name) {
+	Ref<Image> color_image;
+	Ref<Image> roughness_image;
+	if (p_color_texture != -1) {
+		color_image = _get_texture_source_image(p_state, p_color_texture);
+	}
+	if (p_roughness_texture != -1) {
+		roughness_image = _get_texture_source_image(p_state, p_roughness_texture);
+	}
+	if (color_image.is_null() && roughness_image.is_null()) {
+		return Ref<Texture2D>();
+	}
+	int width = 0;
+	int height = 0;
+	for (const Ref<Image> &image : { color_image, roughness_image }) {
+		if (image.is_valid() && image->get_width() * image->get_height() > width * height) {
+			width = image->get_width();
+			height = image->get_height();
+		}
+	}
+	for (Ref<Image> *image : { &color_image, &roughness_image }) {
+		if (image->is_valid() && ((*image)->get_width() != width || (*image)->get_height() != height)) {
+			(*image)->resize(width, height, Image::INTERPOLATE_LANCZOS);
+		}
+	}
+
+	Vector<uint8_t> packed;
+	packed.resize(width * height * 4);
+	uint8_t *dst = packed.ptrw();
+	const Vector<uint8_t> color_data = color_image.is_valid() ? color_image->get_data() : Vector<uint8_t>();
+	const Vector<uint8_t> roughness_data = roughness_image.is_valid() ? roughness_image->get_data() : Vector<uint8_t>();
+	const uint8_t *color_src = color_data.ptr();
+	const uint8_t *roughness_src = roughness_data.ptr();
+	for (int i = 0; i < width * height; i++) {
+		// A missing texture is white: it leaves its factor alone.
+		for (int c = 0; c < 3; c++) {
+			dst[i * 4 + c] = color_src ? color_src[i * 4 + c] : 255;
+		}
+		dst[i * 4 + 3] = roughness_src ? roughness_src[i * 4 + 3] : 255;
 	}
 	Ref<Image> result = Image::create_from_data(width, height, false, Image::FORMAT_RGBA8, packed);
 	result->generate_mipmaps();
@@ -299,8 +351,140 @@ void GLTFDocument::_parse_material_extensions(Ref<GLTFState> p_state, const Dict
 					}
 				}
 			}
-			if (coat.has("clearcoatNormalTexture")) {
-				WARN_VERBOSE(vformat("glTF: Material '%s' has a clear coat normal texture. Godot's clear coat has no normal map of its own, so the base normal is used for it.", material_name));
+			const GLTFTextureIndex normal_texture = _texture_info_index(coat, "clearcoatNormalTexture");
+			if (normal_texture != -1) {
+				check_texcoord(coat, "clearcoatNormalTexture", "clear coat normal");
+				const Dictionary normal_info = coat["clearcoatNormalTexture"];
+				p_material->set_feature(BaseMaterial3D::FEATURE_CLEARCOAT_NORMAL_MAPPING, true);
+				p_material->set_clearcoat_normal_scale(normal_info.get("scale", 1.0f));
+				p_material->set_texture(BaseMaterial3D::TEXTURE_CLEARCOAT_NORMAL, _get_texture(p_state, normal_texture, TEXTURE_TYPE_NORMAL));
+			}
+		}
+	}
+
+	// KHR_materials_sheen. The colour factor is linear; a black one switches the
+	// whole layer off.
+	if (extensions.has("KHR_materials_sheen")) {
+		const Dictionary sheen = extensions["KHR_materials_sheen"];
+		Color color(0, 0, 0);
+		if (sheen.has("sheenColorFactor")) {
+			const Array factor = sheen["sheenColorFactor"];
+			if (factor.size() == 3) {
+				color = Color(factor[0], factor[1], factor[2]);
+			}
+		}
+		if (color.r > 0.0f || color.g > 0.0f || color.b > 0.0f) {
+			p_material->set_feature(BaseMaterial3D::FEATURE_SHEEN, true);
+			p_material->set_sheen(1.0f);
+			p_material->set_sheen_color(color.linear_to_srgb());
+			p_material->set_sheen_roughness(sheen.get("sheenRoughnessFactor", 0.0f));
+
+			const GLTFTextureIndex color_texture = _texture_info_index(sheen, "sheenColorTexture");
+			const GLTFTextureIndex roughness_texture = _texture_info_index(sheen, "sheenRoughnessTexture");
+			if (color_texture != -1) {
+				check_texcoord(sheen, "sheenColorTexture", "sheen colour");
+			}
+			if (roughness_texture != -1) {
+				check_texcoord(sheen, "sheenRoughnessTexture", "sheen roughness");
+			}
+			if (color_texture != -1 || roughness_texture != -1) {
+				const bool shared = color_texture != -1 && roughness_texture != -1 &&
+						(color_texture == roughness_texture ||
+								p_state->textures[color_texture]->get_src_image() == p_state->textures[roughness_texture]->get_src_image());
+				if (shared) {
+					// The same image holds the colour in RGB and the roughness in A: Godot's own layout.
+					p_material->set_texture(BaseMaterial3D::TEXTURE_SHEEN, _get_texture(p_state, color_texture, TEXTURE_TYPE_GENERIC));
+				} else {
+					const String key = vformat("sheen:%d:%d", color_texture, roughness_texture);
+					Ref<Texture2D> packed;
+					if (r_packed_textures.has(key)) {
+						packed = r_packed_textures[key];
+					} else {
+						packed = _pack_sheen_texture(p_state, color_texture, roughness_texture, material_name + "_sheen");
+						r_packed_textures[key] = packed;
+					}
+					if (packed.is_valid()) {
+						p_material->set_texture(BaseMaterial3D::TEXTURE_SHEEN, packed);
+					} else {
+						WARN_PRINT(vformat("glTF: Couldn't read the sheen textures of material '%s'. The sheen will use its factors only.", material_name));
+					}
+				}
+			}
+		}
+	}
+
+	// KHR_materials_iridescence.
+	if (extensions.has("KHR_materials_iridescence")) {
+		const Dictionary iridescence = extensions["KHR_materials_iridescence"];
+		const float factor = iridescence.get("iridescenceFactor", 0.0f);
+		if (factor > 0.0f) {
+			p_material->set_feature(BaseMaterial3D::FEATURE_IRIDESCENCE, true);
+			p_material->set_iridescence(factor);
+			p_material->set_iridescence_ior(iridescence.get("iridescenceIor", 1.3f));
+			p_material->set_iridescence_thickness_min(iridescence.get("iridescenceThicknessMinimum", 100.0f));
+			p_material->set_iridescence_thickness_max(iridescence.get("iridescenceThicknessMaximum", 400.0f));
+
+			const GLTFTextureIndex amount_texture = _texture_info_index(iridescence, "iridescenceTexture");
+			const GLTFTextureIndex thickness_texture = _texture_info_index(iridescence, "iridescenceThicknessTexture");
+			if (amount_texture != -1) {
+				check_texcoord(iridescence, "iridescenceTexture", "iridescence");
+			}
+			if (thickness_texture != -1) {
+				check_texcoord(iridescence, "iridescenceThicknessTexture", "iridescence thickness");
+			}
+			if (amount_texture != -1 || thickness_texture != -1) {
+				const bool shared = amount_texture != -1 && thickness_texture != -1 &&
+						(amount_texture == thickness_texture ||
+								p_state->textures[amount_texture]->get_src_image() == p_state->textures[thickness_texture]->get_src_image());
+				if (shared) {
+					p_material->set_texture(BaseMaterial3D::TEXTURE_IRIDESCENCE, _get_texture(p_state, amount_texture, TEXTURE_TYPE_GENERIC));
+				} else {
+					const String key = vformat("iridescence:%d:%d", amount_texture, thickness_texture);
+					Ref<Texture2D> packed;
+					if (r_packed_textures.has(key)) {
+						packed = r_packed_textures[key];
+					} else {
+						packed = _pack_clearcoat_texture(p_state, amount_texture, thickness_texture, material_name + "_iridescence");
+						r_packed_textures[key] = packed;
+					}
+					if (packed.is_valid()) {
+						p_material->set_texture(BaseMaterial3D::TEXTURE_IRIDESCENCE, packed);
+					} else {
+						WARN_PRINT(vformat("glTF: Couldn't read the iridescence textures of material '%s'. The iridescence will use its factors only.", material_name));
+					}
+				}
+			}
+		}
+	}
+
+	// KHR_materials_volume. The values are kept whatever the transmission mode,
+	// so that an export writes them back; only the refraction draws them.
+	if (extensions.has("KHR_materials_volume")) {
+		const Dictionary volume = extensions["KHR_materials_volume"];
+		const float thickness = volume.get("thicknessFactor", 0.0f);
+		if (thickness > 0.0f) {
+			p_material->set_refraction_thickness(thickness);
+			// Without a distance, light is never absorbed.
+			p_material->set_refraction_attenuation_distance(volume.get("attenuationDistance", INFINITY));
+			Color color(1, 1, 1);
+			if (volume.has("attenuationColor")) {
+				const Array factor = volume["attenuationColor"];
+				if (factor.size() == 3) {
+					color = Color(factor[0], factor[1], factor[2]);
+				}
+			}
+			p_material->set_refraction_attenuation_color(color.linear_to_srgb());
+			const GLTFTextureIndex thickness_texture = _texture_info_index(volume, "thicknessTexture");
+			if (thickness_texture != -1) {
+				check_texcoord(volume, "thicknessTexture", "volume thickness");
+				p_material->set_texture(BaseMaterial3D::TEXTURE_REFRACTION_THICKNESS, _get_texture(p_state, thickness_texture, TEXTURE_TYPE_GENERIC));
+			}
+			if (extensions.has("KHR_materials_transmission") && _transmission_mode == TRANSMISSION_MODE_REFRACTION) {
+				r_unsupported_counts["the bending of light by the thickness of KHR_materials_volume (refraction_scale stays a screen offset)"] += 1;
+			} else if (extensions.has("KHR_materials_transmission")) {
+				r_unsupported_counts["the attenuation of KHR_materials_volume (only the Refraction transmission mode draws it)"] += 1;
+			} else {
+				r_unsupported_counts["KHR_materials_volume without KHR_materials_transmission (kept, but nothing shows it)"] += 1;
 			}
 		}
 	}
@@ -414,7 +598,7 @@ void GLTFDocument::_parse_material_extensions(Ref<GLTFState> p_state, const Dict
 	for (const Variant &key : extensions.keys()) {
 		const String extension_name = key;
 		if (extension_name.begins_with("KHR_materials_") &&
-				extension_name != "KHR_materials_clearcoat" && extension_name != "KHR_materials_ior" && extension_name != "KHR_materials_specular" &&
+				extension_name != "KHR_materials_clearcoat" && extension_name != "KHR_materials_sheen" && extension_name != "KHR_materials_iridescence" && extension_name != "KHR_materials_volume" && extension_name != "KHR_materials_ior" && extension_name != "KHR_materials_specular" &&
 				extension_name != "KHR_materials_anisotropy" && extension_name != "KHR_materials_transmission" &&
 				extension_name != "KHR_materials_emissive_strength" && extension_name != "KHR_materials_unlit" && extension_name != "KHR_materials_pbrSpecularGlossiness") {
 			r_unsupported_counts[extension_name + " (no Godot equivalent)"] += 1;
@@ -484,8 +668,100 @@ void GLTFDocument::_serialize_material_extensions(Ref<GLTFState> p_state, Ref<Ba
 				coat["clearcoatRoughnessTexture"] = info.duplicate();
 			}
 		}
+		const Ref<Texture2D> normal_texture = p_material->get_texture(BaseMaterial3D::TEXTURE_CLEARCOAT_NORMAL);
+		if (with_textures && p_material->get_feature(BaseMaterial3D::FEATURE_CLEARCOAT_NORMAL_MAPPING) && normal_texture.is_valid() && normal_texture->get_image().is_valid()) {
+			Ref<Image> image = normal_texture->get_image()->duplicate();
+			if (!image->is_compressed() || image->decompress() == OK) {
+				// An RG compressed normal map has no blue: glTF wants all three.
+				image->clear_mipmaps();
+				image->convert(Image::FORMAT_RGBA8);
+				for (int y = 0; y < image->get_height(); y++) {
+					for (int x = 0; x < image->get_width(); x++) {
+						Color c = image->get_pixel(x, y);
+						const Vector2 xy = Vector2(c.r, c.g) * 2.0f - Vector2(1.0f, 1.0f);
+						c.b = Math::sqrt(MAX(0.0f, 1.0f - xy.dot(xy))) * 0.5f + 0.5f;
+						image->set_pixel(x, y, c);
+					}
+				}
+				Ref<ImageTexture> full = ImageTexture::create_from_image(image);
+				_name_extension_texture(full, normal_texture->get_path(), p_mat_name, "_clearcoat_normal");
+				const GLTFTextureIndex index = _set_texture(p_state, full, filter, repeats);
+				if (index != -1) {
+					Dictionary info;
+					info["index"] = index;
+					info["scale"] = p_material->get_clearcoat_normal_scale();
+					coat["clearcoatNormalTexture"] = info;
+				}
+			}
+		}
 		r_extensions["KHR_materials_clearcoat"] = coat;
 		p_state->add_used_extension("KHR_materials_clearcoat");
+	}
+
+	const Color sheen_color = p_material->get_sheen_color().srgb_to_linear() * p_material->get_sheen();
+	if (p_material->get_feature(BaseMaterial3D::FEATURE_SHEEN) && (sheen_color.r > 0.0f || sheen_color.g > 0.0f || sheen_color.b > 0.0f)) {
+		Dictionary sheen;
+		sheen["sheenColorFactor"] = Array({ MIN(sheen_color.r, 1.0f), MIN(sheen_color.g, 1.0f), MIN(sheen_color.b, 1.0f) });
+		sheen["sheenRoughnessFactor"] = p_material->get_sheen_roughness();
+		const Ref<Texture2D> texture = p_material->get_texture(BaseMaterial3D::TEXTURE_SHEEN);
+		if (with_textures && texture.is_valid() && texture->get_image().is_valid()) {
+			_name_extension_texture(texture, texture->get_path(), p_mat_name, "_sheen");
+			const GLTFTextureIndex index = _set_texture(p_state, texture, filter, repeats);
+			if (index != -1) {
+				// RGB is the colour and A the roughness in both Godot and glTF.
+				Dictionary info;
+				info["index"] = index;
+				sheen["sheenColorTexture"] = info;
+				sheen["sheenRoughnessTexture"] = info.duplicate();
+			}
+		}
+		r_extensions["KHR_materials_sheen"] = sheen;
+		p_state->add_used_extension("KHR_materials_sheen");
+	}
+
+	if (p_material->get_feature(BaseMaterial3D::FEATURE_IRIDESCENCE) && p_material->get_iridescence() > 0.0f) {
+		Dictionary iridescence;
+		iridescence["iridescenceFactor"] = p_material->get_iridescence();
+		iridescence["iridescenceIor"] = p_material->get_iridescence_ior();
+		iridescence["iridescenceThicknessMinimum"] = p_material->get_iridescence_thickness_min();
+		iridescence["iridescenceThicknessMaximum"] = p_material->get_iridescence_thickness_max();
+		const Ref<Texture2D> texture = p_material->get_texture(BaseMaterial3D::TEXTURE_IRIDESCENCE);
+		if (with_textures && texture.is_valid() && texture->get_image().is_valid()) {
+			_name_extension_texture(texture, texture->get_path(), p_mat_name, "_iridescence");
+			const GLTFTextureIndex index = _set_texture(p_state, texture, filter, repeats);
+			if (index != -1) {
+				// R is the amount and G the thickness in both Godot and glTF.
+				Dictionary info;
+				info["index"] = index;
+				iridescence["iridescenceTexture"] = info;
+				iridescence["iridescenceThicknessTexture"] = info.duplicate();
+			}
+		}
+		r_extensions["KHR_materials_iridescence"] = iridescence;
+		p_state->add_used_extension("KHR_materials_iridescence");
+	}
+
+	if (p_material->get_refraction_thickness() > 0.0f) {
+		Dictionary volume;
+		volume["thicknessFactor"] = p_material->get_refraction_thickness();
+		const float distance = p_material->get_refraction_attenuation_distance();
+		if (Math::is_finite(distance) && distance > 0.0f) {
+			volume["attenuationDistance"] = distance;
+		}
+		const Color color = p_material->get_refraction_attenuation_color().srgb_to_linear();
+		volume["attenuationColor"] = Array({ MIN(color.r, 1.0f), MIN(color.g, 1.0f), MIN(color.b, 1.0f) });
+		const Ref<Texture2D> texture = p_material->get_texture(BaseMaterial3D::TEXTURE_REFRACTION_THICKNESS);
+		if (with_textures && texture.is_valid() && texture->get_image().is_valid()) {
+			_name_extension_texture(texture, texture->get_path(), p_mat_name, "_thickness");
+			const GLTFTextureIndex index = _set_texture(p_state, texture, filter, repeats);
+			if (index != -1) {
+				Dictionary info;
+				info["index"] = index;
+				volume["thicknessTexture"] = info;
+			}
+		}
+		r_extensions["KHR_materials_volume"] = volume;
+		p_state->add_used_extension("KHR_materials_volume");
 	}
 
 	const float metallic_specular = p_material->get_specular();

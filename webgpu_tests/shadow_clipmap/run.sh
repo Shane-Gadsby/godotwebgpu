@@ -7,11 +7,15 @@
 #                                   the pictures must be identical. Then again with GODOT_SHADOW_CLIPMAP_DEBUG=no_invalidate,
 #                                   which must make them differ (the check can fail)
 #   run.sh [godot binary] light     the sun turns 4 degrees against a sun that started there: identical once settled
+#   run.sh [godot binary] floor     a floor with nothing over it keeps its brightness under the sun's shadow (no acne)
+#   run.sh [godot binary] near      near levels nothing on screen can use are not drawn (and are again when something can)
+#   run.sh [godot binary] slab    light through a thin slab (subsurface transmittance): the clipmap reads the thickness, as
+#                                   bright as the cascades make a 5 mm slab (within 10%), moving and skinned ones too
 #   run.sh [godot binary] climb     the edge measurement while the camera climbs 180 m/s
 #   run.sh [godot binary] fill      frames until every page of a cold start is drawn, and the worst frame on the way
 #   run.sh [godot binary] bench     GPU time p10/p50/p90 flying at 250 m/s (QUALITIES="0 2 3", INTERLEAVE=3 rounds)
 #   run.sh [godot binary] shots     stills into $OUT
-#   run.sh [godot binary] all       edge, dyn, light, climb and fill, and exits 1 if a check fails
+#   run.sh [godot binary] all       edge, dyn, light, floor, near, slab, climb and fill, and exits 1 if a check fails
 #
 # The scene is project/main.gd: a flat ground, a thin wall along z and a sun travelling along -x, so the wall's shadow
 # has a straight far edge at a known x. The camera looks along -z 3 degrees down from 2 m, so each row of the picture
@@ -90,6 +94,48 @@ do_light() {
 	echo "differing pixels, settled against a sun that never turned: $control"
 	check "the comparison can tell a turned sun from an unturned one" "$([[ "$control" -gt 500 ]] && echo ok || echo bad)"
 }
+do_floor() {
+	local bad=0 q line size
+	for q in ${FLOOR_QUALITIES:-3 4}; do
+		# Without and with a sun of an angular size, which traces the map instead of filtering it.
+		for size in 0 2; do
+		run -- --mode=floor --quality="$q" --size="$size" ${OUT:+--out="$OUT/floor"} | grep -E '^FLOOR' >"$WORK/floor.txt" || true
+		cat "$WORK/floor.txt"
+		# 16 cases a quality; each must keep 99.5% of the floor's brightness with under 0.5% of it darkened.
+		[[ "$(awk -F'[= %]+' '{ for (i = 1; i < NF; i++) { if ($i == "brightness") b = $(i + 1); if ($i == "bad") d = $(i + 1) } if (b >= 0.995 && d <= 0.5) ok++ } END { print ok + 0 }' "$WORK/floor.txt")" == 16 ]] || bad=1
+		done
+	done
+	check "a sunlit floor does not shadow itself" "$([[ $bad == 0 ]] && echo ok || echo bad)"
+}
+do_near() {
+	local msaa line
+	for msaa in 0 1; do
+		line="$(run -- --mode=near --quality=3 --msaa="$msaa" | grep -E '^NEAR' || true)"
+		echo "msaa $msaa: $line"
+		check "near levels are let go where no pixel can use them, and come back (msaa $msaa)" "$([[ "$line" == "NEAR far=0 close=2 far_again=0" ]] && echo ok || echo bad)"
+	done
+	line="$(GODOT_SHADOW_CLIPMAP_DEBUG=no_near_skip run -- --mode=near --quality=3 | grep -E '^NEAR' || true)"
+	echo "without the skip: $line"
+	check "the near level check fails with the skip switched off" "$([[ "$line" == "NEAR far=2 close=2 far_again=2" ]] && echo ok || echo bad)"
+}
+do_slab() {
+	local q bad=0
+	: >"$WORK/slab.txt"
+	for q in 0 3 4; do
+		run -- --mode=slab --quality="$q" | grep -E '^SLAB' >>"$WORK/slab.txt" || true
+	done
+	cat "$WORK/slab.txt"
+	# A 5 mm slab at the fixed depth of 0.1 m: each clipmap case within 10% of the cascades' brightness.
+	# Every case: the thickness read back within 1.25 mm (the 16 m and farther levels span 12 km of depth, so a D32 step there is some 0.7 mm), or 10%, of the true way through the slab.
+	awk '{ for (i = 2; i <= NF; i++) { split($i, a, "="); v[a[1]] = a[2] }
+		key = v["kind"] " " v["thickness"] " " v["distance"]
+		if (v["depth"] == "0.100" && v["thickness"] == "5") {
+			if (v["quality"] == 0) casc[key] = v["value"]; else { n++; r = v["value"] / casc[key]; if (r < 0.9 || r > 1.1) { bad++; print "brightness off: quality " v["quality"] " " key " ratio " r } } }
+		if (v["depth"] != "0.100" && v["quality"] != 0) { m++; d = v["read_mm"] - v["true_mm"]; if (d < 0) d = -d
+			if (d > 1.25 && d > 0.1 * v["true_mm"]) { bad++; print "thickness off: quality " v["quality"] " " key " read " v["read_mm"] " true " v["true_mm"] } } }
+		END { print "slab cases: " n " brightness, " m " thickness"; exit !(bad == 0 && n == 18 && m == 36) }' "$WORK/slab.txt" || bad=1
+	check "a slab lit from behind lets the light through with the clipmap, at its true thickness" "$([[ $bad == 0 ]] && echo ok || echo bad)"
+}
 do_climb() {
 	for q in 0 2; do
 		run -- --mode=climb --quality="$q" --climb=1.5 --maxdist="${MAXDIST:-4000}" | grep -E '^CLIMB' || true
@@ -106,12 +152,18 @@ case "$MODE" in
 edge) do_edge ;;
 dyn) do_dyn ;;
 light) do_light ;;
+floor) do_floor ;;
+near) do_near ;;
+slab) do_slab ;;
 climb) do_climb ;;
 fill) do_fill ;;
 all)
 	do_edge
 	do_dyn
 	do_light
+	do_floor
+	do_near
+	do_slab
 	do_climb
 	do_fill
 	;;

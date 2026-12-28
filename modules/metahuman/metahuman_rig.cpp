@@ -33,18 +33,38 @@
 #include "metahuman_riglogic.h"
 
 #include "core/config/engine.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/skeleton_3d.h"
 #include "scene/3d/visual_instance_3d.h"
 #include "scene/main/viewport.h"
+#include "scene/resources/material.h"
 #include "servers/rendering/rendering_server.h"
 
 namespace {
 
 const String EXPRESSIONS_PREFIX = "expressions/";
 const String FACE_BOARD_PREFIX = "face_board/";
+const String PRESET_PREFIX = "preset_weights/";
+
+const char *EYE_JOINTS[] = { "FACIAL_L_Eye", "FACIAL_R_Eye" };
+const char *EYE_LOOKS[] = { "eyeLookUp", "eyeLookDown", "eyeLookLeft", "eyeLookRight" };
+const char *EYE_SIDES[] = { "L", "R" };
+
+// Past this share of an eye's range the response bends over, and only approaches the end.
+constexpr float GAZE_KNEE = 0.85f;
+// Off the front of the face, the eyes let go of a target between these angles.
+const float GAZE_FADE_BEGIN = Math::deg_to_rad(100.0f);
+const float GAZE_FADE_END = Math::deg_to_rad(140.0f);
+
+float _soft_limit(float p_share) {
+	if (p_share <= GAZE_KNEE) {
+		return MAX(p_share, 0.0f);
+	}
+	return GAZE_KNEE + (1.0f - GAZE_KNEE) * Math::tanh((p_share - GAZE_KNEE) / (1.0f - GAZE_KNEE));
+}
 
 // A raw control the rig reads from the skeleton: `<joint>.qx` .. `.qw`, the joint's rotation
 // relative to its neutral. Returns the component (0-3), or -1 for a user control.
@@ -93,6 +113,9 @@ void MetaHumanRig::_bind_rig(Rig &r_rig, Skeleton3D *p_skeleton, bool p_face) {
 	r_rig.lod_passed.clear();
 	// The mesh offsets depend on the bones.
 	lod_child_count = -1;
+	if (p_face) {
+		gaze.calibrated = false;
+	}
 	if (!r_rig.instance) {
 		return;
 	}
@@ -174,6 +197,10 @@ void MetaHumanRig::_rebuild_control_names() {
 	face_board_names.clear();
 	expression_values.clear();
 	face_board_values.clear();
+	gaze.calibrated = false;
+	preset_sums.clear();
+	preset_sums_dirty = true;
+	layered_controls.clear();
 	if (face.dna.is_null() || !face.dna->is_valid()) {
 		notify_property_list_changed();
 		return;
@@ -307,6 +334,35 @@ void MetaHumanRig::_apply_lod_ranges() {
 	lod_ranges_dirty = false;
 }
 
+// The thinning strand sets measure their own distance in the vertex shader: give them what the ranges above
+// are made with, and how far the head has carried the point they measure to.
+void MetaHumanRig::_update_thinning(Skeleton3D *p_skeleton) {
+	const int bone = face.lod_reference_bone;
+	const Transform3D moved = bone >= 0 ? p_skeleton->get_bone_global_pose(bone) * p_skeleton->get_bone_global_rest(bone).affine_inverse() : Transform3D();
+	for (const ObjectID &id : lod_meshes) {
+		MeshInstance3D *mesh = ObjectDB::get_instance<MeshInstance3D>(id);
+		if (!mesh || mesh->get_mesh().is_null() || mesh->get_mesh()->get_surface_count() == 0) {
+			continue;
+		}
+		const Ref<ShaderMaterial> material = mesh->get_active_material(0);
+		if (material.is_null()) {
+			continue;
+		}
+		const Variant center = material->get_shader_parameter("thin_center");
+		if (center.get_type() != Variant::VECTOR3) {
+			continue;
+		}
+		const Vector3 shift = moved.xform(Vector3(center)) - Vector3(center);
+		const Vector4 view(shift.x, shift.y, shift.z, lod_screen_factor);
+		const Variant current = mesh->get_instance_shader_parameter("thin_view");
+		const Vector4 last = current.get_type() == Variant::VECTOR4 ? Vector4(current) : Vector4(0, 0, 0, 1);
+		// A change of a few millimeters is not worth telling the renderer.
+		if (Vector3(view.x - last.x, view.y - last.y, view.z - last.z).length_squared() > 0.000025f || !Math::is_equal_approx(view.w, last.w)) {
+			mesh->set_instance_shader_parameter("thin_view", view);
+		}
+	}
+}
+
 void MetaHumanRig::_update_lods(Skeleton3D *p_skeleton) {
 	const Camera3D *camera = is_inside_tree() && get_viewport() ? get_viewport()->get_camera_3d() : nullptr;
 	if (!camera) {
@@ -326,6 +382,9 @@ void MetaHumanRig::_update_lods(Skeleton3D *p_skeleton) {
 	// The editor's camera must not end up in the saved ranges.
 	if (lod_ranges_dirty && !Engine::get_singleton()->is_editor_hint()) {
 		_apply_lod_ranges();
+	}
+	if (!Engine::get_singleton()->is_editor_hint()) {
+		_update_thinning(p_skeleton);
 	}
 }
 
@@ -426,6 +485,244 @@ PackedFloat32Array MetaHumanRig::get_animated_map_weights() const {
 	return weights;
 }
 
+Ref<MetaHumanFacePresets> MetaHumanRig::_get_presets_in_use() const {
+	if (face_presets.is_valid()) {
+		return face_presets;
+	}
+	if (default_presets.is_null()) {
+		default_presets = MetaHumanFacePresets::create_default();
+	}
+	return default_presets;
+}
+
+void MetaHumanRig::_presets_changed() {
+	preset_sums_dirty = true;
+	_controls_changed();
+}
+
+void MetaHumanRig::_rebuild_preset_sums() {
+	preset_sums_dirty = false;
+	preset_sums.clear();
+	if (preset_weights.is_empty()) {
+		return;
+	}
+	const Dictionary presets = _get_presets_in_use()->get_presets();
+	HashMap<int, float> sums;
+	for (const KeyValue<StringName, float> &E : preset_weights) {
+		const Dictionary controls = presets.get(E.key, Dictionary());
+		for (const Variant &control : controls.get_key_list()) {
+			// A rig without the control goes without it.
+			if (const int *index = expression_controls.getptr(control)) {
+				sums[*index] += E.value * float(controls[control]);
+			}
+		}
+	}
+	for (const KeyValue<int, float> &E : sums) {
+		preset_sums.push_back(Pair<int, float>(E.key, E.value));
+	}
+}
+
+// Reads from the face DNA which way and how far each eye look control turns its eye joint, on a rig
+// instance of its own so that the face's is left alone.
+void MetaHumanRig::_calibrate_gaze(Skeleton3D *p_skeleton) {
+	gaze = Gaze();
+	gaze.calibrated = true;
+	for (int eye = 0; eye < EYE_MAX; eye++) {
+		for (int look = 0; look < EYE_LOOK_MAX; look++) {
+			const int *index = expression_controls.getptr(vformat("CTRL_expressions.%s%s", EYE_LOOKS[look], EYE_SIDES[eye]));
+			gaze.control[eye][look] = index ? *index : -1;
+		}
+		gaze.eye_bone[eye] = p_skeleton->find_bone(EYE_JOINTS[eye]);
+		if (gaze.eye_bone[eye] >= 0) {
+			gaze.eye_rest[eye] = p_skeleton->get_bone_global_rest(gaze.eye_bone[eye]).origin;
+		}
+	}
+	if (!face.instance) {
+		return;
+	}
+	const Vector<MetaHumanDNA::Joint> &joints = face.dna->get_joints();
+	const rl4::RigLogic *rl = face.dna->get_riglogic();
+	rl4::RigInstance *instance = rl4::RigInstance::create(face.dna->get_riglogic());
+	instance->setLOD(0);
+	rl4::ArrayView<float> raw = instance->getRawControlValues();
+
+	for (int eye = 0; eye < EYE_MAX; eye++) {
+		int joint = -1;
+		for (int i = 0; i < joints.size(); i++) {
+			if (joints[i].name == EYE_JOINTS[eye]) {
+				joint = i;
+				break;
+			}
+		}
+		if (joint < 0 || gaze.eye_bone[eye] < 0) {
+			continue;
+		}
+		Quaternion parent_rest;
+		for (int i = joints[joint].parent; i >= 0; i = joints[i].parent) {
+			parent_rest = joints[i].rotation * parent_rest;
+		}
+		for (int look = 0; look < EYE_LOOK_MAX; look++) {
+			const int control = gaze.control[eye][look];
+			if (control < 0 || control >= (int)raw.size()) {
+				continue;
+			}
+			for (float &value : raw) {
+				value = 0.0f;
+			}
+			raw[control] = 1.0f;
+			rl->calculate(instance);
+			const float *d = instance->getJointOutputs().data() + joint * MetaHumanRigLogic::JOINT_ATTRIBUTE_COUNT;
+			// The turn from neutral, in skeleton space.
+			const Quaternion turn = parent_rest * joints[joint].rotation * Quaternion(d[3], d[4], d[5], d[6]).normalized() * joints[joint].rotation.inverse() * parent_rest.inverse();
+			const Vector3 forward = turn.xform(Vector3(0, 0, 1));
+			const float angle = look < EYE_LOOK_LEFT ? Math::asin(CLAMP(forward.y, -1.0f, 1.0f)) : Math::atan2(forward.x, forward.z);
+			const float sign = (look == EYE_LOOK_DOWN || look == EYE_LOOK_RIGHT) ? -1.0f : 1.0f;
+			gaze.range[eye][look] = MAX(angle * sign, 0.0f);
+		}
+	}
+	rl4::RigInstance::destroy(instance);
+}
+
+bool MetaHumanRig::_get_look_point(Vector3 &r_point) const {
+	if (look_weight <= 0.0f) {
+		return false;
+	}
+	if (!look_target.is_empty()) {
+		const Node3D *target = Object::cast_to<Node3D>(get_node_or_null(look_target));
+		if (target && target->is_inside_tree()) {
+			r_point = target->get_global_position();
+			return true;
+		}
+	}
+	if (look_position_enabled) {
+		r_point = look_position;
+		return true;
+	}
+	return false;
+}
+
+float MetaHumanRig::blink_curve(float p_time, float p_duration) {
+	if (p_duration <= 0.0f || p_time <= 0.0f || p_time >= p_duration) {
+		return 0.0f;
+	}
+	// Shares of the whole: the lid drops in a third, rests shut for a moment and takes half to come back up.
+	const float t = p_time / p_duration;
+	const float closed_from = 1.0f / 3.0f;
+	const float closed_to = 0.47f;
+	if (t < closed_from) {
+		const float x = t / closed_from;
+		return x * x * (3.0f - 2.0f * x);
+	}
+	if (t <= closed_to) {
+		return 1.0f;
+	}
+	const float x = (t - closed_to) / (1.0f - closed_to);
+	return (1.0f - x) * (1.0f - x);
+}
+
+void MetaHumanRig::_advance_blink(double p_delta) {
+	if (blink_time < 0.0f) {
+		// The editor would blink the saved scene forever.
+		if (!auto_blink || Engine::get_singleton()->is_editor_hint()) {
+			return;
+		}
+		if (auto_blink_wait < 0.0f) {
+			auto_blink_wait = blink_random.random(auto_blink_interval_min, MAX(auto_blink_interval_min, auto_blink_interval_max));
+		}
+		auto_blink_wait -= p_delta;
+		if (auto_blink_wait > 0.0f) {
+			return;
+		}
+		auto_blink_wait = -1.0f;
+		blink_time = 0.0f;
+	}
+	const float closed = blink_duration * 0.4f;
+	const bool before = blink_time < blink_duration / 3.0f;
+	blink_time += p_delta;
+	// A long frame must not step over the closed eyes.
+	if (before && blink_time > closed) {
+		blink_time = closed;
+	}
+	if (blink_time >= blink_duration) {
+		blink_time = -1.0f;
+		blink_amount = 0.0f;
+		return;
+	}
+	blink_amount = blink_curve(blink_time, blink_duration);
+}
+
+// Presets, then gaze, then blink, on the raw controls as the game's and the animation's values left them.
+void MetaHumanRig::_apply_face_layers(Skeleton3D *p_skeleton) {
+	rl4::ArrayView<float> raw = face.instance->getRawControlValues();
+	const auto write = [&](int p_control, float p_value) {
+		if (p_control >= 0 && p_control < (int)raw.size() && raw[p_control] != p_value) {
+			raw[p_control] = p_value;
+			layered_controls.push_back(p_control);
+		}
+	};
+	const auto read = [&](int p_control) {
+		return p_control >= 0 && p_control < (int)raw.size() ? raw[p_control] : 0.0f;
+	};
+
+	if (preset_sums_dirty) {
+		_rebuild_preset_sums();
+	}
+	for (const Pair<int, float> &sum : preset_sums) {
+		const float value = read(sum.first);
+		write(sum.first, MAX(value, MIN(value + sum.second, 1.0f)));
+	}
+
+	Vector3 point;
+	if (_get_look_point(point)) {
+		if (!gaze.calibrated) {
+			_calibrate_gaze(p_skeleton);
+		}
+		const int head = face.lod_reference_bone;
+		const Transform3D moved = head >= 0 ? p_skeleton->get_bone_global_pose(head) * p_skeleton->get_bone_global_rest(head).affine_inverse() : Transform3D();
+		const Vector3 target = (p_skeleton->get_global_transform() * moved).affine_inverse().xform(point);
+		for (int eye = 0; eye < EYE_MAX; eye++) {
+			if (gaze.eye_bone[eye] < 0) {
+				continue;
+			}
+			// From each eye's own center, so that the two converge on something near.
+			const Vector3 to = target - gaze.eye_rest[eye];
+			if (to.length_squared() < 1e-6f) {
+				continue;
+			}
+			const float yaw = Math::atan2(to.x, to.z);
+			const float pitch = Math::atan2(to.y, Math::sqrt(to.x * to.x + to.z * to.z));
+			const float off = Math::acos(CLAMP(float(to.z / to.length()), -1.0f, 1.0f));
+			const float weight = look_weight * (1.0f - Math::smoothstep(GAZE_FADE_BEGIN, GAZE_FADE_END, off));
+			if (weight <= 0.0f) {
+				continue;
+			}
+			const float angles[EYE_LOOK_MAX] = { pitch, -pitch, yaw, -yaw };
+			for (int look = 0; look < EYE_LOOK_MAX; look++) {
+				const float range = gaze.range[eye][look];
+				if (range <= 0.0f) {
+					continue;
+				}
+				const float wanted = _soft_limit(angles[look] / range);
+				const int control = gaze.control[eye][look];
+				write(control, Math::lerp(read(control), wanted, weight));
+			}
+		}
+	}
+
+	if (blink_amount > 0.0f) {
+		for (const char *side : EYE_SIDES) {
+			// The lids close the rest of the way, from wherever they are.
+			if (const int *index = expression_controls.getptr(vformat("CTRL_expressions.eyeBlink%s", side))) {
+				const float value = read(*index);
+				write(*index, value + blink_amount * MAX(1.0f - value, 0.0f));
+			}
+			if (const int *index = expression_controls.getptr(vformat("CTRL_expressions.eyeWiden%s", side))) {
+				write(*index, read(*index) * (1.0f - blink_amount));
+			}
+		}
+	}
+}
+
 void MetaHumanRig::_evaluate_rig(Rig &r_rig, Skeleton3D *p_skeleton, bool p_face) {
 	if (!r_rig.instance) {
 		return;
@@ -439,6 +736,10 @@ void MetaHumanRig::_evaluate_rig(Rig &r_rig, Skeleton3D *p_skeleton, bool p_face
 	rl4::ArrayView<float> raw = instance->getRawControlValues();
 	if (p_face) {
 		if (control_mode == CONTROL_MODE_FACE_BOARD) {
+			// The mapping need not write every raw control a layer did.
+			for (int index : layered_controls) {
+				raw[index] = 0.0f;
+			}
 			rl4::ArrayView<float> gui = instance->getGUIControlValues();
 			const uint32_t count = MIN((uint32_t)gui.size(), face_board_values.size());
 			for (uint32_t i = 0; i < count; i++) {
@@ -451,6 +752,8 @@ void MetaHumanRig::_evaluate_rig(Rig &r_rig, Skeleton3D *p_skeleton, bool p_face
 				raw[i] = expression_values[i];
 			}
 		}
+		layered_controls.clear();
+		_apply_face_layers(p_skeleton);
 	}
 	for (const Driver &driver : r_rig.drivers) {
 		Quaternion q;
@@ -517,6 +820,7 @@ void MetaHumanRig::_process_modification(double p_delta) {
 		}
 	}
 	_update_lods(skeleton);
+	_advance_blink(p_delta);
 	// Body first: the face reads the neck and head the body's animation posed.
 	_evaluate_rig(body, skeleton, false);
 	_evaluate_rig(face, skeleton, true);
@@ -652,8 +956,177 @@ void MetaHumanRig::reset_controls() {
 	_controls_changed();
 }
 
+float MetaHumanRig::get_final_control(const StringName &p_name) const {
+	const int *index = expression_controls.getptr(p_name);
+	ERR_FAIL_NULL_V_MSG(index, 0.0, vformat("MetaHuman: no expression control named '%s'.", p_name));
+	if (!face.instance) {
+		return expression_values[*index];
+	}
+	const rl4::ConstArrayView<float> raw = face.instance->getRawControlValues();
+	return *index < (int)raw.size() ? raw[*index] : 0.0f;
+}
+
+void MetaHumanRig::set_look_target(const NodePath &p_path) {
+	look_target = p_path;
+	_controls_changed();
+}
+
+NodePath MetaHumanRig::get_look_target() const {
+	return look_target;
+}
+
+void MetaHumanRig::set_look_position(const Vector3 &p_position) {
+	look_position = p_position;
+	_controls_changed();
+}
+
+Vector3 MetaHumanRig::get_look_position() const {
+	return look_position;
+}
+
+void MetaHumanRig::set_look_position_enabled(bool p_enabled) {
+	look_position_enabled = p_enabled;
+	_controls_changed();
+}
+
+bool MetaHumanRig::is_look_position_enabled() const {
+	return look_position_enabled;
+}
+
+void MetaHumanRig::set_look_weight(float p_weight) {
+	look_weight = CLAMP(p_weight, 0.0f, 1.0f);
+	_controls_changed();
+}
+
+float MetaHumanRig::get_look_weight() const {
+	return look_weight;
+}
+
+void MetaHumanRig::blink() {
+	if (blink_time < 0.0f) {
+		blink_time = 0.0f;
+	}
+}
+
+bool MetaHumanRig::is_blinking() const {
+	return blink_time >= 0.0f;
+}
+
+float MetaHumanRig::get_blink_amount() const {
+	return blink_amount;
+}
+
+void MetaHumanRig::set_blink_duration(float p_seconds) {
+	blink_duration = MAX(p_seconds, 0.01f);
+}
+
+float MetaHumanRig::get_blink_duration() const {
+	return blink_duration;
+}
+
+void MetaHumanRig::set_auto_blink(bool p_enabled) {
+	if (p_enabled == auto_blink) {
+		return;
+	}
+	auto_blink = p_enabled;
+	auto_blink_wait = -1.0f;
+	if (auto_blink) {
+		set_blink_seed(blink_seed);
+	}
+}
+
+bool MetaHumanRig::is_auto_blink() const {
+	return auto_blink;
+}
+
+void MetaHumanRig::set_auto_blink_interval_min(float p_seconds) {
+	auto_blink_interval_min = MAX(p_seconds, 0.0f);
+	auto_blink_wait = -1.0f;
+}
+
+float MetaHumanRig::get_auto_blink_interval_min() const {
+	return auto_blink_interval_min;
+}
+
+void MetaHumanRig::set_auto_blink_interval_max(float p_seconds) {
+	auto_blink_interval_max = MAX(p_seconds, 0.0f);
+	auto_blink_wait = -1.0f;
+}
+
+float MetaHumanRig::get_auto_blink_interval_max() const {
+	return auto_blink_interval_max;
+}
+
+void MetaHumanRig::set_blink_seed(int p_seed) {
+	blink_seed = p_seed;
+	auto_blink_wait = -1.0f;
+	if (blink_seed != 0) {
+		blink_random.seed(blink_seed);
+	} else {
+		blink_random.randomize();
+	}
+}
+
+int MetaHumanRig::get_blink_seed() const {
+	return blink_seed;
+}
+
+void MetaHumanRig::set_face_presets(const Ref<MetaHumanFacePresets> &p_presets) {
+	const Callable changed = callable_mp(this, &MetaHumanRig::_presets_changed);
+	if (face_presets.is_valid() && face_presets->is_connected(CoreStringName(changed), changed)) {
+		face_presets->disconnect_changed(changed);
+	}
+	face_presets = p_presets;
+	if (face_presets.is_valid()) {
+		face_presets->connect_changed(changed);
+	}
+	notify_property_list_changed();
+	_presets_changed();
+}
+
+Ref<MetaHumanFacePresets> MetaHumanRig::get_face_presets() const {
+	return face_presets;
+}
+
+PackedStringArray MetaHumanRig::get_preset_names() const {
+	return _get_presets_in_use()->get_preset_names();
+}
+
+void MetaHumanRig::set_preset(const StringName &p_name, float p_weight) {
+	const float weight = CLAMP(p_weight, 0.0f, 1.0f);
+	if (weight > 0.0f) {
+		ERR_FAIL_COND_MSG(!_get_presets_in_use()->get_presets().has(p_name), vformat("MetaHuman: no face preset named '%s'.", p_name));
+		preset_weights[p_name] = weight;
+	} else {
+		preset_weights.erase(p_name);
+	}
+	_presets_changed();
+}
+
+float MetaHumanRig::get_preset(const StringName &p_name) const {
+	const float *weight = preset_weights.getptr(p_name);
+	return weight ? *weight : 0.0f;
+}
+
+void MetaHumanRig::clear_presets() {
+	preset_weights.clear();
+	_presets_changed();
+}
+
 bool MetaHumanRig::_set(const StringName &p_name, const Variant &p_value) {
 	const String name = p_name;
+	if (name.begins_with(PRESET_PREFIX)) {
+		const StringName preset = name.substr(PRESET_PREFIX.length());
+		// Loading a scene sets the weights before or after the presets they name: keep the name either way.
+		const float weight = CLAMP(float(p_value), 0.0f, 1.0f);
+		if (weight > 0.0f) {
+			preset_weights[preset] = weight;
+		} else {
+			preset_weights.erase(preset);
+		}
+		_presets_changed();
+		return true;
+	}
 	if (name.begins_with(EXPRESSIONS_PREFIX)) {
 		if (const int *index = expression_controls.getptr(StringName(name.substr(EXPRESSIONS_PREFIX.length())))) {
 			expression_values[*index] = p_value;
@@ -672,6 +1145,10 @@ bool MetaHumanRig::_set(const StringName &p_name, const Variant &p_value) {
 
 bool MetaHumanRig::_get(const StringName &p_name, Variant &r_ret) const {
 	const String name = p_name;
+	if (name.begins_with(PRESET_PREFIX)) {
+		r_ret = get_preset(name.substr(PRESET_PREFIX.length()));
+		return true;
+	}
 	if (name.begins_with(EXPRESSIONS_PREFIX)) {
 		if (const int *index = expression_controls.getptr(StringName(name.substr(EXPRESSIONS_PREFIX.length())))) {
 			r_ret = expression_values[*index];
@@ -697,11 +1174,18 @@ void MetaHumanRig::_get_property_list(List<PropertyInfo> *p_list) const {
 	for (const StringName &name : face_board_names) {
 		p_list->push_back(PropertyInfo(Variant::FLOAT, FACE_BOARD_PREFIX + String(name), PROPERTY_HINT_RANGE, "-1,1,0.001", face_board_usage));
 	}
+	if (!expression_names.is_empty()) {
+		for (const String &name : get_preset_names()) {
+			// Saved only when weighted, so a scene that uses none stays as it was.
+			const uint32_t usage = preset_weights.has(name) ? PROPERTY_USAGE_DEFAULT : PROPERTY_USAGE_EDITOR;
+			p_list->push_back(PropertyInfo(Variant::FLOAT, PRESET_PREFIX + name, PROPERTY_HINT_RANGE, "0,1,0.001", usage));
+		}
+	}
 }
 
 bool MetaHumanRig::_property_can_revert(const StringName &p_name) const {
 	const String name = p_name;
-	return name.begins_with(EXPRESSIONS_PREFIX) || name.begins_with(FACE_BOARD_PREFIX);
+	return name.begins_with(EXPRESSIONS_PREFIX) || name.begins_with(FACE_BOARD_PREFIX) || name.begins_with(PRESET_PREFIX);
 }
 
 bool MetaHumanRig::_property_get_revert(const StringName &p_name, Variant &r_property) const {
@@ -746,6 +1230,47 @@ void MetaHumanRig::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "body_dna", PROPERTY_HINT_RESOURCE_TYPE, MetaHumanDNA::get_class_static()), "set_body_dna", "get_body_dna");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "face_dna", PROPERTY_HINT_RESOURCE_TYPE, MetaHumanDNA::get_class_static()), "set_face_dna", "get_face_dna");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "control_mode", PROPERTY_HINT_ENUM, "Expressions,Face Board"), "set_control_mode", "get_control_mode");
+	ClassDB::bind_method(D_METHOD("get_final_control", "name"), &MetaHumanRig::get_final_control);
+	ClassDB::bind_method(D_METHOD("set_look_target", "path"), &MetaHumanRig::set_look_target);
+	ClassDB::bind_method(D_METHOD("get_look_target"), &MetaHumanRig::get_look_target);
+	ClassDB::bind_method(D_METHOD("set_look_position", "position"), &MetaHumanRig::set_look_position);
+	ClassDB::bind_method(D_METHOD("get_look_position"), &MetaHumanRig::get_look_position);
+	ClassDB::bind_method(D_METHOD("set_look_position_enabled", "enabled"), &MetaHumanRig::set_look_position_enabled);
+	ClassDB::bind_method(D_METHOD("is_look_position_enabled"), &MetaHumanRig::is_look_position_enabled);
+	ClassDB::bind_method(D_METHOD("set_look_weight", "weight"), &MetaHumanRig::set_look_weight);
+	ClassDB::bind_method(D_METHOD("get_look_weight"), &MetaHumanRig::get_look_weight);
+	ClassDB::bind_method(D_METHOD("blink"), &MetaHumanRig::blink);
+	ClassDB::bind_method(D_METHOD("is_blinking"), &MetaHumanRig::is_blinking);
+	ClassDB::bind_method(D_METHOD("get_blink_amount"), &MetaHumanRig::get_blink_amount);
+	ClassDB::bind_method(D_METHOD("set_blink_duration", "seconds"), &MetaHumanRig::set_blink_duration);
+	ClassDB::bind_method(D_METHOD("get_blink_duration"), &MetaHumanRig::get_blink_duration);
+	ClassDB::bind_method(D_METHOD("set_auto_blink", "enabled"), &MetaHumanRig::set_auto_blink);
+	ClassDB::bind_method(D_METHOD("is_auto_blink"), &MetaHumanRig::is_auto_blink);
+	ClassDB::bind_method(D_METHOD("set_auto_blink_interval_min", "seconds"), &MetaHumanRig::set_auto_blink_interval_min);
+	ClassDB::bind_method(D_METHOD("get_auto_blink_interval_min"), &MetaHumanRig::get_auto_blink_interval_min);
+	ClassDB::bind_method(D_METHOD("set_auto_blink_interval_max", "seconds"), &MetaHumanRig::set_auto_blink_interval_max);
+	ClassDB::bind_method(D_METHOD("get_auto_blink_interval_max"), &MetaHumanRig::get_auto_blink_interval_max);
+	ClassDB::bind_method(D_METHOD("set_blink_seed", "seed"), &MetaHumanRig::set_blink_seed);
+	ClassDB::bind_method(D_METHOD("get_blink_seed"), &MetaHumanRig::get_blink_seed);
+	ClassDB::bind_method(D_METHOD("set_face_presets", "presets"), &MetaHumanRig::set_face_presets);
+	ClassDB::bind_method(D_METHOD("get_face_presets"), &MetaHumanRig::get_face_presets);
+	ClassDB::bind_method(D_METHOD("get_preset_names"), &MetaHumanRig::get_preset_names);
+	ClassDB::bind_method(D_METHOD("set_preset", "name", "weight"), &MetaHumanRig::set_preset);
+	ClassDB::bind_method(D_METHOD("get_preset", "name"), &MetaHumanRig::get_preset);
+	ClassDB::bind_method(D_METHOD("clear_presets"), &MetaHumanRig::clear_presets);
+
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "face_presets", PROPERTY_HINT_RESOURCE_TYPE, MetaHumanFacePresets::get_class_static()), "set_face_presets", "get_face_presets");
+	ADD_GROUP("Gaze", "look_");
+	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "look_target", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Node3D"), "set_look_target", "get_look_target");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "look_position_enabled"), "set_look_position_enabled", "is_look_position_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "look_position", PROPERTY_HINT_NONE, "suffix:m"), "set_look_position", "get_look_position");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "look_weight", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_look_weight", "get_look_weight");
+	ADD_GROUP("Blink", "");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "blink_duration", PROPERTY_HINT_RANGE, "0.05,1,0.001,suffix:s"), "set_blink_duration", "get_blink_duration");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_blink"), "set_auto_blink", "is_auto_blink");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_blink_interval_min", PROPERTY_HINT_RANGE, "0,20,0.1,or_greater,suffix:s"), "set_auto_blink_interval_min", "get_auto_blink_interval_min");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_blink_interval_max", PROPERTY_HINT_RANGE, "0,20,0.1,or_greater,suffix:s"), "set_auto_blink_interval_max", "get_auto_blink_interval_max");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "blink_seed"), "set_blink_seed", "get_blink_seed");
 	ADD_GROUP("LOD", "");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lod_by_screen_size"), "set_lod_by_screen_size", "is_lod_by_screen_size");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "body_lod", PROPERTY_HINT_RANGE, "-1,7,1"), "set_body_lod", "get_body_lod");

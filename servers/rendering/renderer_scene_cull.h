@@ -489,6 +489,7 @@ public:
 		HashSet<Instance *> visibility_dependencies;
 		uint32_t visibility_dependencies_depth = 0;
 		float transparency = 0.0f;
+		float dither_fade = 1.0f;
 		Scenario *scenario = nullptr;
 		SelfList<Instance> scenario_item;
 
@@ -1097,6 +1098,7 @@ public:
 	virtual void instance_set_surface_override_material(RID p_instance, int p_surface, RID p_material);
 	virtual void instance_set_visible(RID p_instance, bool p_visible);
 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency);
+	virtual void instance_geometry_set_dither_fade(RID p_instance, float p_fade);
 
 	virtual void instance_teleport(RID p_instance);
 
@@ -1216,13 +1218,14 @@ public:
 	void _scene_cull_threaded(uint32_t p_thread, CullData *cull_data);
 	void _scene_cull(CullData &cull_data, InstanceCullResult &cull_result, uint64_t p_from, uint64_t p_to);
 	static void _scene_particles_set_view_axis(RID p_particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
-	_FORCE_INLINE_ bool _visibility_parent_check(const CullData &p_cull_data, const InstanceData &p_instance_data);
+	_FORCE_INLINE_ bool _visibility_parent_check(const Scenario *p_scenario, const InstanceData &p_instance_data);
 
 	bool _render_reflection_probe_step(Instance *p_instance, int p_step);
 
 	LocalVector<RendererSceneRender::RaytracingInstance> raytracing_instances_scratch;
 	LocalVector<RID> raytracing_lights_scratch;
-	void _gather_raytracing_instances(Scenario *p_scenario);
+	bool _raytracing_hidden_by_visibility_range(Scenario *p_scenario, const Instance *p_instance, const Vector3 &p_camera_position, uint64_t p_viewport_mask);
+	void _gather_raytracing_instances(Scenario *p_scenario, const Vector3 &p_camera_position, uint64_t p_viewport_mask);
 	virtual bool is_pipeline_precompile_supported() const { return scene_render != nullptr && scene_render->is_pipeline_precompile_supported(); }
 	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) {
 		if (scene_render != nullptr) {
@@ -1329,6 +1332,9 @@ public:
 	PASS4(environment_set_tonemap, RID, RSE::EnvironmentToneMapper, float, float)
 	PASS2(environment_set_tonemap_agx_contrast, RID, float)
 	PASS6(environment_set_tonemap_custom, RID, float, float, float, float, float)
+	PASS7(environment_set_tonemap_custom_grade, RID, RSE::EnvironmentTonemapWorkingSpace, float, float, float, bool, bool)
+	PASS4(environment_set_scene_grading, RID, bool, float, float)
+	PASS7(environment_set_scene_grading_range, RID, RSE::EnvironmentSceneGradingRange, const Color &, const Color &, const Color &, const Color &, const Vector3 &)
 	PASS1RC(RSE::EnvironmentToneMapper, environment_get_tone_mapper, RID)
 	PASS1RC(float, environment_get_exposure, RID)
 	PASS3RC(float, environment_get_white, RID, bool, float)

@@ -439,6 +439,9 @@
 		<member name="audio/acoustics/default_material" type="String" setter="" getter="" default="&quot;&quot;">
 			A path to an [AcousticMaterial] resource that colliders use when their physics layer has no entry in the table and they have no [AcousticSurface3D]. Empty uses a built-in material (transmission [code]0.3[/code], cutoff [code]1500[/code] Hz). See [member AudioServer.occlusion_default_material].
 		</member>
+		<member name="audio/acoustics/diffraction_max_distance" type="float" setter="" getter="" default="8.0">
+			How far, in meters, the search for a way round goes from the straight line between a sound and the listener, along the face of whatever is between them (see [member audio/general/3d_diffraction]). A doorway or the end of a wall further off than this is not found. A larger distance casts more rays for a sound that has no way round within it. [code]0[/code] looks for none. It is read every physics frame, so [method ProjectSettings.set_setting] changes it at run time.
+		</member>
 		<member name="audio/acoustics/layer_materials/layer_1" type="String" setter="" getter="" default="&quot;&quot;">
 			A path to the [AcousticMaterial] that colliders on 3D physics layer 1 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
 		</member>
@@ -578,6 +581,9 @@
 		<member name="audio/general/2d_panning_strength" type="float" setter="" getter="" default="0.5">
 			The base strength of the panning effect for all [AudioStreamPlayer2D] nodes. The panning strength can be further scaled on each Node using [member AudioStreamPlayer2D.panning_strength]. A value of [code]0.0[/code] disables stereo panning entirely, leaving only volume attenuation in place. A value of [code]1.0[/code] completely mutes one of the channels if the sound is located exactly to the left (or right) of the listener.
 			The default value of [code]0.5[/code] is tuned for headphones which means that the opposite side channel goes no lower than 50% of the volume of the nearside channel. You may find that you can set this value higher for speakers to have the same effect since both ears can hear from each speaker.
+		</member>
+		<member name="audio/general/3d_diffraction" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], a 3D sound that occlusion finds something in the way of also gets to the listener round it. See [member AudioServer.diffraction_enabled], which changes it at run time. It does nothing while [member audio/general/3d_occlusion] is off.
 		</member>
 		<member name="audio/general/3d_hrtf" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], [AudioStreamPlayer3D] nodes are panned with HRTF (head-related transfer function) filters instead of the stereo pan when the game starts, which places sounds around the head, above and behind as well as left and right. It is meant for headphones and only applies to stereo output. This is the starting value of [member AudioServer.hrtf_enabled], which a game can change at any time, for instance from an options menu (see [method AudioServer.is_hrtf_supported]).
@@ -3508,6 +3514,9 @@
 		<member name="rendering/environment/atmosphere/quality" type="int" setter="" getter="" default="1">
 			The quality of the physically based atmosphere ([member Environment.atmosphere_enabled]): the resolution and step count of the sky-view texture and the aerial perspective volume. 0 is Low, 1 Medium, 2 High, 3 Ultra; see [enum RenderingServer.EnvironmentAtmosphereQuality]. Change it at run time with [method RenderingServer.environment_set_atmosphere_quality].
 		</member>
+		<member name="rendering/environment/defaults/default_camera_attributes" type="String" setter="" getter="" default="&quot;&quot;">
+			[CameraAttributes] used when neither the [Camera3D] nor a [WorldEnvironment] sets its own: exposure, local exposure, vignetting, motion blur and depth of field for every scene in the project. Loaded into [member World3D.fallback_camera_attributes] of the root viewport's world. The new project dialog's [b]Cinematic look[/b] sets it (see [CinematicPreset]).
+		</member>
 		<member name="rendering/environment/defaults/default_clear_color" type="Color" setter="" getter="" default="Color(0.3, 0.3, 0.3, 1)">
 			Default background clear color. Overridable per [Viewport] using its [Environment]. See [member Environment.background_mode] and [member Environment.background_color] in particular. To change this default color programmatically, use [method RenderingServer.set_default_clear_color].
 		</member>
@@ -3575,6 +3584,13 @@
 		</member>
 		<member name="rendering/environment/ssil/quality" type="int" setter="" getter="" default="2">
 			Sets the quality of the screen-space indirect lighting effect. Higher values take more samples and so will result in better quality, at the cost of performance. Setting to [code]Ultra[/code] will use the [member rendering/environment/ssil/adaptive_target] setting.
+		</member>
+		<member name="rendering/environment/subsurface_scattering/skin_mean_free_path" type="Vector3" setter="" getter="" default="Vector3(3.67, 1.37, 0.68)">
+			How far light travels in skin before it comes out again (the diffuse mean free path), in millimeters, for red, green and blue. Only used when [member rendering/environment/subsurface_scattering/skin_profile] is [code]Burley Normalized Diffusion[/code]. A material whose radius is 10.4 mm, as on an imported MetaHuman's face, scatters over these distances; a smaller or larger radius scales them in proportion.
+			The default comes from measured human skin (Jensen et al., "A Practical Model for Subsurface Light Transport", 2001, sample "skin1").
+		</member>
+		<member name="rendering/environment/subsurface_scattering/skin_profile" type="int" setter="" getter="" default="0">
+			The shape of the blur for materials with both [code]render_mode sss_mode_skin[/code] and [code]sss_world_radius[/code] (Forward+ only). [code]Separable Skin Kernel[/code] is the same kernel Godot uses for skin. [code]Burley Normalized Diffusion[/code] follows Christensen and Burley's 2015 reflectance profile with a mean free path per color (see [member rendering/environment/subsurface_scattering/skin_mean_free_path]): at the default values light spreads as far as measured on human skin. Shadow edges are about twice as soft and redder, and fine shading such as pores and creases is softer too. It takes the most samples at every [member rendering/environment/subsurface_scattering/subsurface_scattering_quality], so it costs more than the default. Materials without [code]sss_world_radius[/code] look the same with either.
 		</member>
 		<member name="rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale" type="float" setter="" getter="" default="0.01">
 			Scales the depth over which the subsurface scattering effect is applied. A high value may allow light to scatter into a part of the mesh or another mesh that is close in screen space but far in depth. See also [member rendering/environment/subsurface_scattering/subsurface_scattering_scale].
@@ -3690,6 +3706,10 @@
 			If [code]true[/code], the Compatibility renderer draws the 3D scene in linear light and tonemaps it in a post-processing pass even when no post effect is on, so transparent and additive surfaces blend as they do in the Forward+ and Mobile renderers (a 50% opaque white surface over black comes out as [code]188[/code] of 255 instead of [code]127[/code]). Scenes with a post effect such as glow or adjustments already do this.
 			This costs one full-screen pass and a second color and depth buffer for every viewport drawing 3D, each frame, which matters most on phones and on WebGL 2. It does nothing on a device with no floating-point color buffers, nor to reflection probes, camera feed backgrounds and debug draw views.
 		</member>
+		<member name="rendering/gl_compatibility/max_batch_textures" type="int" setter="" getter="" default="8">
+			The most textures the 2D rectangles of one draw call can use in the Compatibility renderer (sprites, [TextureRect]s, [ColorRect]s and font glyphs). Rectangles that differ only in their texture are then drawn together, which costs less CPU and more work per pixel. [code]1[/code] ends a draw call at every change of texture.
+			Only rectangles without a material and without a normal, specular or emission map share a draw call this way, under the Nearest and Linear texture filters (not the mipmap ones). MSDF and subpixel (LCD) text do not.
+		</member>
 		<member name="rendering/gl_compatibility/nvidia_disable_threaded_optimization" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], disables the threaded optimization feature from the NVIDIA drivers, which are known to cause stuttering in most OpenGL applications.
 			[b]Note:[/b] This setting only works on Windows, as threaded optimization is disabled by default on other platforms.
@@ -3703,6 +3723,10 @@
 		<member name="rendering/gl_compatibility/reflection_probes/max_per_object" type="int" setter="" getter="" default="2">
 			How many [ReflectionProbe]s the Compatibility renderer blends on one object. At [code]2[/code], each probe is a cube map, and an object takes the two that add the most at its center: a large floor or wall spanning more rooms than that shows the sky where the others should be.
 			Above [code]2[/code], the probes are kept as octahedral maps in one texture array and each object blends up to this many, as the Forward+ and Mobile renderers do. A probe takes about as much memory as before, but the array grows by doubling, so up to twice that may be allocated. Each probe over a pixel costs one more texture read, and [member rendering/reflections/reflection_atlas/reflection_count] is limited to [code]128[/code].
+		</member>
+		<member name="rendering/gl_compatibility/remember_shaders" type="bool" setter="" getter="" default="true">
+			Only affects Compatibility exports for the web, in a browser that compiles shaders in parallel ([code]KHR_parallel_shader_compile[/code]). If [code]true[/code], the game writes down the shader programs it had to compile while it ran, and the next start on the same device compiles them a few at a time behind the game, so they are ready when they are needed again. It adds to what the export's [code]shader_warmup/compile_shaders_while_loading[/code] lists, and works without it. The game does not wait for them before it starts.
+			The list is kept in [code]user://gl_shader_memory.bin[/code], holds at most 256 programs in 512 KiB (the oldest go first), and is discarded when the engine build, the GPU or the content of the project's packs changes. Nothing is remembered where [code]user://[/code] is not kept between visits, such as in some private windows. Delete the file to forget the list.
 		</member>
 		<member name="rendering/gl_compatibility/skip_unchanged_frames" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the Compatibility renderer does not draw or present a frame whose picture would be the same as the last one: nothing was changed through the [RenderingServer], no visible shader uses [code]TIME[/code] and no particles are active. The last picture stays on screen, and the main loop keeps running every frame. It is enabled by default on the web. Unlike [member application/run/low_processor_mode], it does not add a sleep between frames. It has no effect in the editor or with other rendering methods.
@@ -3738,7 +3762,7 @@
 			[b]Note:[/b] This property is only read when the project starts. To control SDFGI light update speed at runtime, call [method RenderingServer.environment_set_sdfgi_frames_to_update_light] instead.
 		</member>
 		<member name="rendering/global_illumination/sdfgi/probe_ray_count" type="int" setter="" getter="" default="1">
-			The number of rays to throw per frame when computing signed distance field global illumination. Higher values lead to a less noisy result, at the cost of performance. See also [member rendering/global_illumination/sdfgi/frames_to_converge] and [member rendering/global_illumination/sdfgi/frames_to_update_lights].
+			The number of rays to throw per frame when computing signed distance field global illumination. Higher values lead to a less noisy result, at the cost of performance. The values are those of [enum RenderingServer.EnvironmentSDFGIRayCount], so the default of [code]1[/code] is 8 rays. See also [member rendering/global_illumination/sdfgi/frames_to_converge] and [member rendering/global_illumination/sdfgi/frames_to_update_lights].
 			[b]Note:[/b] This property is only read when the project starts. To control SDFGI quality at runtime, call [method RenderingServer.environment_set_sdfgi_ray_count] instead.
 		</member>
 		<member name="rendering/global_illumination/voxel_gi/quality" type="int" setter="" getter="" default="0">
@@ -3753,6 +3777,19 @@
 		</member>
 		<member name="rendering/gpu_driven/quality" type="int" setter="" getter="" default="1">
 			The starting value of [member Viewport.gpu_driven_quality] for new viewports.
+		</member>
+		<member name="rendering/hair/strand_pass" type="bool" setter="" getter="" default="false">
+			Draws the scalp hair of MetaHumans imported with [code]metahuman/hair/strand_pass[/code] on strand by strand, inside the Forward+ renderer (see [MetaHumanStrandHair]). Off, or under another renderer, their ribbon hair is drawn. An export's shader baker includes the pass's shaders only when this is on.
+		</member>
+		<member name="rendering/hair/strand_switch" type="int" setter="" getter="" default="1">
+			With [member rendering/hair/strand_pass] on, whether a head changes between strands and ribbons by its size on screen:
+			- [b]Never[/b] (0): strands at any size.
+			- [b]Ribbons When Far[/b] (1): strands close up, ribbons once the head is smaller than [member rendering/hair/strand_switch_screen_size].
+			- [b]Strands When Far[/b] (2): the other way round, which costs less where heads are large on screen and shows ribbons where hair is looked at most.
+			The change takes half a second, and the size must pass the limit by a tenth before it happens, so a head at the limit does not flip back and forth. With several viewports on the same world (a split screen), the largest the head is on any of them decides for all, and each of them draws it the same way. Has no effect with the strand pass off.
+		</member>
+		<member name="rendering/hair/strand_switch_screen_size" type="float" setter="" getter="" default="0.03">
+			The size at which [member rendering/hair/strand_switch] changes: a head's height, taken as 25 cm times the character's scale, as a share of the viewport's height, so it holds at any resolution and field of view. At the default the change is about 5 m away with a 75 degree field of view, 18 m with a 25 degree lens. For one character, ribbons cost less than strands from a share of about 0.1 down; for a crowd of far heads strands stay cheaper, and [b]Never[/b] is the better choice.
 		</member>
 		<member name="rendering/lightmapping/bake_performance/max_rays_per_pass" type="int" setter="" getter="" default="4">
 			The maximum number of rays that can be thrown per pass when baking lightmaps with [LightmapGI]. Depending on the scene, adjusting this value may result in higher GPU utilization when baking lightmaps, leading to faster bake times.
@@ -3818,10 +3855,14 @@
 			If [code]true[/code], screen-space contact shadows are enabled. These catch small-scale shadows that shadow maps miss, such as foliage, crevices, and the contact points where objects meet surfaces. Contact shadows are also cast by objects that have their [member GeometryInstance3D.cast_shadow] property set to [constant GeometryInstance3D.SHADOW_CASTING_SETTING_OFF], which can be useful for performance reasons.
 			[b]Note:[/b] Only objects visible on screen can cast screen-space contact shadows. Objects outside the viewport, occluded by other geometry, or using the [member GeometryInstance3D.cast_shadow] property set to [constant GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY] will not contribute.
 			[b]Note:[/b] Screen-space contact shadows are only supported in the Forward+ renderer, not Mobile or Compatibility.
-			[b]Note:[/b] Screen-space contact shadows only affect [DirectionalLight3D] nodes that have shadows enabled. The [DirectionalLight3D] node must also have [member Light3D.shadow_contact_shadows_allow] set to [code]true[/code].
+			[b]Note:[/b] Screen-space contact shadows affect [DirectionalLight3D] nodes, and up to [member rendering/lights_and_shadows/contact_shadow/max_positional_lights] [OmniLight3D], [SpotLight3D] and [AreaLight3D] nodes. The light must have shadows enabled and [member Light3D.shadow_contact_shadows_allow] set to [code]true[/code].
+		</member>
+		<member name="rendering/lights_and_shadows/contact_shadow/max_positional_lights" type="int" setter="" getter="" default="0">
+			The most [OmniLight3D], [SpotLight3D] and [AreaLight3D] nodes that cast screen-space contact shadows at once, when [member rendering/lights_and_shadows/contact_shadow/enabled] is [code]true[/code]. Of the lights in view that have shadows enabled and [member Light3D.shadow_contact_shadows_allow] set, the ones nearest the camera are chosen. [code]0[/code] (default) keeps contact shadows to directional lights.
+			Each chosen light costs one screen-sized compute pass and one byte of video memory per rendered pixel. Turn off [member Light3D.shadow_contact_shadows_allow] on lights that don't need it to leave the places for those that do. As the camera moves, the contact shadow can pass from one light to another. An [AreaLight3D]'s contact shadow is cast from its center.
 		</member>
 		<member name="rendering/lights_and_shadows/contact_shadow/shadow_length" type="int" setter="" getter="" default="1">
-			Controls the maximum distance contact shadows can be cast from their caster. Higher settings sample further along the shadow ray, at a moderate performance cost. Note that the effective maximum distance depends on the distance between the camera and object, as well as the 3D rendering resolution (determined by the viewport resolution multiplied by [member rendering/scaling_3d/scale]).
+			Controls the maximum distance contact shadows can be cast from their caster. Higher settings sample further along the shadow ray, at a moderate performance cost. The shadow fades out over the second half of that distance. Note that the effective maximum distance depends on the distance between the camera and object, as well as the 3D rendering resolution (determined by the viewport resolution multiplied by [member rendering/scaling_3d/scale]).
 		</member>
 		<member name="rendering/lights_and_shadows/contact_shadow/surface_thickness" type="float" setter="" getter="" default="0.01">
 			The assumed depth thickness of surfaces, as a fraction of the depth range. A larger value widens the depth interval in which an occluder is considered to block light, which can fill in gaps in thin geometry but may also cause shadows to bleed through surfaces if set too high.
@@ -3977,7 +4018,7 @@
 			Startup quality of ray traced shadows in the main viewport: 0 off, 1 low, 2 medium, 3 high, 4 ultra. Change it at run time with [method Viewport.set_raytracing_quality]. Does nothing where [method Viewport.is_raytracing_supported] is [code]false[/code].
 		</member>
 		<member name="rendering/reflections/reflection_atlas/reflection_count" type="int" setter="" getter="" default="64">
-			Number of cubemaps to store in the reflection atlas. The number of [ReflectionProbe]s in a scene will be limited by this amount. A higher number requires more VRAM.
+			Number of cubemaps to store in the reflection atlas. The number of [ReflectionProbe]s in a scene will be limited by this amount. This is an upper limit: the atlas starts with room for one probe and doubles as probes take their places (in the Compatibility renderer each probe takes only its own memory), so video memory follows the number of probes in use. It does not shrink again when probes are removed.
 		</member>
 		<member name="rendering/reflections/reflection_atlas/reflection_size" type="int" setter="" getter="" default="256">
 			Size of cubemap faces for [ReflectionProbe]s. A higher number requires more VRAM and may make reflection probe updating slower.
@@ -4173,15 +4214,24 @@
 		<member name="rendering/scaling_3d/dynamic_target_fps" type="float" setter="" getter="" default="60.0">
 			The frame rate dynamic 3D resolution tries to hold for the root viewport. See [member Viewport.scaling_3d_dynamic_target_fps].
 		</member>
+		<member name="rendering/scaling_3d/fsr3_accumulation_added_per_frame" type="float" setter="" getter="" default="0.33333334">
+			How much history FSR 3.1 builds up each frame at pixels it does not trust: those just uncovered, and those marked reactive, which in Godot are the ones drawn in the transparent pass (including materials with alpha antialiasing). Raising it towards [code]1.0[/code] makes such detail flicker less with a still camera (by about a third on a scene with much alpha to coverage foliage). Lowering it makes thin detail flicker more. This is FSR 3.1's own [code]fAccumulationAddedPerFrame[/code], and the default is AMD's. Used by all viewports that render with FSR 3.
+		</member>
 		<member name="rendering/scaling_3d/fsr3_frame_generation" type="int" setter="" getter="" default="0">
 			Whether the root viewport uses FSR 3 frame generation: [code]0[/code] is off, [code]1[/code] generates one frame between every two rendered ones (2x). See [member Viewport.fsr3_frame_generation] for what it needs and costs.
 		</member>
 		<member name="rendering/scaling_3d/fsr3_quality" type="int" setter="" getter="" default="1">
 			The FSR 3 quality level of the root viewport, used when [member rendering/scaling_3d/mode] is FSR 3.1. [code]0[/code] is Native AA, [code]1[/code] Quality, [code]2[/code] Balanced, [code]3[/code] Performance and [code]4[/code] Ultra Performance. See [member Viewport.fsr3_quality].
 		</member>
+		<member name="rendering/scaling_3d/fsr3_reactiveness_scale" type="float" setter="" getter="" default="1.0">
+			Scales the reactive mask FSR 3.1 reads, which says how much of a pixel's history to drop. In Godot the mask is the alpha of what the transparent pass drew, including materials with alpha antialiasing such as alpha to coverage foliage. Lowering it (try [code]0.5[/code]) makes such surfaces flicker much less with a still camera, at the risk of trails behind moving transparent objects and particles. Opaque surfaces are not affected directly. This is FSR 3.1's own [code]fReactivenessScale[/code], and the default is AMD's. Used by all viewports that render with FSR 3.
+		</member>
 		<member name="rendering/scaling_3d/fsr_sharpness" type="float" setter="" getter="" default="0.2">
 			Determines how sharp the upscaled image will be when using the FSR upscaling mode. Sharpness halves with every whole number. Values go from 0.0 (sharpest) to 2.0. Values above 2.0 won't make a visible difference.
 			[b]Note:[/b] The Compatibility renderer does not run FSR. With an FSR, MetalFX or DLSS scaling mode and a scale below [code]1.0[/code], it upscales with bilinear filtering and sharpens the result by this much. See [member Viewport.fsr_sharpness].
+		</member>
+		<member name="rendering/scaling_3d/history_scale" type="float" setter="" getter="" default="1.0">
+			The size of the temporal upscaler's history over the root viewport's size, per axis, from [code]1.0[/code] to [code]2.0[/code]. Used by FSR 2 and FSR 3. As a guide, FSR 2 at 1920×1080 on a GeForce GTX 1080 took 4.0 ms at [code]1.0[/code], 5.4 ms at [code]1.5[/code] and 7.1 ms at [code]2.0[/code]. See [member Viewport.scaling_3d_history_scale].
 		</member>
 		<member name="rendering/scaling_3d/mode" type="int" setter="" getter="" default="0">
 			Sets the scaling 3D mode. See [enum Viewport.Scaling3DMode] for every mode, including FSR 2.2, FSR 3.1 and DLSS. Bilinear scaling renders at different resolution to either undersample or supersample the viewport. FidelityFX Super Resolution 1.0, abbreviated to FSR, is an upscaling technology that produces high quality images at fast framerates by using a spatially-aware upscaling algorithm. FSR is slightly more expensive than bilinear, but it produces significantly higher image quality. On particularly low-end GPUs, the added cost of FSR may not be worth it (compared to using bilinear scaling with a slightly higher resolution scale to match performance).
@@ -4215,6 +4265,11 @@
 		<member name="rendering/shader_compiler/shader_cache/use_zstd_compression" type="bool" setter="" getter="" default="true">
 			Intended to control whether the shader cache is compressed with Zstandard. Shaders are always compressed with Zstandard when this makes them smaller.
 			[b]Note:[/b] This setting is currently not used.
+		</member>
+		<member name="rendering/shading/diffuse_energy_preservation" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a surface's diffuse light (direct and ambient) is reduced by what its specular reflection takes: it is scaled by one minus the specular lobe's directional albedo for the view direction. Without it, non-metals reflect more light than reaches them: a few percent facing the camera and about 20% at the rim of a smooth sphere. Metals are unchanged.
+			The engine's default is [code]false[/code], so that a project made before this setting existed looks as it did. The project manager writes [code]true[/code] into every new project, and [method CinematicPreset.write_project_settings] turns it on.
+			Toon diffuse is unchanged. A material with a [code]light()[/code] function, or with specular disabled, keeps its direct diffuse light; its ambient light is still reduced.
 		</member>
 		<member name="rendering/shading/overrides/force_lambert_over_burley" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], uses faster but lower-quality Lambert material lighting model instead of Burley.
@@ -4353,6 +4408,11 @@
 		</member>
 		<member name="rendering/virtual_geometry/error_threshold" type="float" setter="" getter="" default="1.0">
 			The starting value of [member Viewport.virtual_geometry_error_threshold] for new viewports, in pixels.
+		</member>
+		<member name="rendering/virtual_geometry/import_above_triangles" type="int" setter="" getter="" default="0">
+			The 3D scene importer builds virtual geometry for a mesh of at least this many triangles, unless the mesh's [code]generate/virtual_geometry[/code] import option says otherwise. [code]0[/code] turns virtual geometry on by size off. [CinematicPreset] sets [code]100000[/code].
+			It applies to files whose [member ResourceImporterScene.meshes/auto_virtual_geometry] option is on, which is every file first imported since that option exists. A file imported before it keeps the option off until it is ticked and reimported. Changing this setting reimports nothing by itself.
+			Only triangles whose material virtual geometry can draw are counted and built: not transparent or blended materials, materials that move vertices (billboard, grow, fixed size, point size) or custom shaders, and nothing in a [MeshLibrary] import. A mesh used by a [MultiMesh] or by particles cannot be known at import: it gets the data, is drawn as an ordinary mesh, and the data is wasted disk and memory.
 		</member>
 		<member name="rendering/virtual_geometry/max_clusters_per_instance" type="int" setter="" getter="" default="65536">
 			The most clusters one instance of a virtual geometry mesh can draw in a frame (about 100 to 200 triangles each). An indirect draw needs a buffer region of known size, so every instance gets a region of its own: it starts at an estimate from the instance's size on screen (at most 8192 clusters, or as many as the mesh has at its finest level, if fewer) and grows or shrinks to what the GPU counted the instance needing a few frames before, up to this ceiling, at 20 bytes a cluster. Clusters that do not fit while a region grows are not drawn, for a frame or two. An instance that needs more than the ceiling is drawn coarser than [member Viewport.virtual_geometry_error_threshold] asks, by as much as it takes to fit, and a warning names this setting once. Read when the project starts.

@@ -870,16 +870,25 @@ static bool is_cache_class(const StringName &p_class) {
 	return false;
 }
 
-// The built-in sheets (standard and quirks) and their indexes are shared by every view and engine, built on first use and kept until
-// StyleEngine::release_shared_sheets() (the module's teardown, and a test of the snapshot). They hold objects of their own (the
-// tooltip's clamp(..., anchor(...), calc(...)) is three CalcNodes), so the first run after they were released would count them as
+// The built-in sheets (standard and quirks), their indexes and the indexes' typed values are shared by every view and engine, built on
+// first use (the values by the first page of 256 elements or more) and kept until StyleEngine::release_shared_sheets() (the module's
+// teardown, and a test of the snapshot). They hold objects of their own (style records, and the tooltip's
+// clamp(..., anchor(...), calc(...)), which is three CalcNodes), so the first run to build them would count them as
 // left behind, and whether it did depended on which test had run before it: a replay run alone failed, a full run passed. Build
 // them before the census, so a run is judged by what it leaves and not by when it happened to start.
 static void build_shared_sheets() {
 	for (int quirks = 0; quirks < 2; quirks++) {
 		(void)StyleEngine::get_user_agent_sheet_for_test(quirks != 0);
-		(void)StyleEngine::get_shared_user_agent_index_for_test(quirks != 0);
+		StyleEngine::prepare_shared_user_agent_values_for_test(quirks != 0);
 	}
+}
+
+// The style engine's scratch styles keep the last value written to each, a style record among them, until the next one replaces it:
+// the first run to write a record would be counted as leaving it behind. They are freed before each census. A record that anything
+// else still holds stays alive and is counted.
+static HashMap<StringName, int> census_without_scratch() {
+	StyleEngine::release_thread_scratch_for_test();
+	return class_census();
 }
 
 // Runs one input through one target. Returns how many objects of the module's own kinds (and any other not in a cache) the run
@@ -894,7 +903,7 @@ static int64_t run_target(Target p_target, const uint8_t *p_data, size_t p_size)
 		text_violations = 0;
 	}
 	build_shared_sheets();
-	const HashMap<StringName, int> census_before = class_census();
+	const HashMap<StringName, int> census_before = census_without_scratch();
 	const Input in = split_input(p_data, p_size);
 	switch (p_target) {
 		case TARGET_HTML:
@@ -915,7 +924,7 @@ static int64_t run_target(Target p_target, const uint8_t *p_data, size_t p_size)
 		default:
 			break;
 	}
-	const HashMap<StringName, int> after = class_census();
+	const HashMap<StringName, int> after = census_without_scratch();
 	// The text tools count what they got wrong (a range outside the text, edits that overlap) like an object left behind.
 	int64_t left = p_target == TARGET_TEXT ? text_violations : 0;
 	text_violations = 0;
@@ -1026,6 +1035,29 @@ TEST_CASE("[HtmlUI][Fuzz] the shared user-agent sheets built by the first run af
 	const String quirks_page = "<table><tr><td>x</td></tr></table>"; // no doctype: quirks mode
 	const CharString quirks_utf8 = quirks_page.utf8();
 	CHECK(run_target(TARGET_LAYOUT, (const uint8_t *)quirks_utf8.get_data(), quirks_utf8.length()) == 0);
+}
+
+TEST_CASE("[HtmlUI][Fuzz] what a first run keeps for later ones is not a leak: typed values, scratch styles") {
+	// Each of these was counted against whichever input met it first, so the replay failed when run alone (task 1154). Released
+	// first, so the result does not depend on which test ran before.
+	Quiet quiet;
+	String large; // 256 elements and more: the values of the sheets are typed ahead and kept with their indexes
+	for (int i = 0; i < 300; i++) {
+		large += "<div class=a></div>";
+	}
+	const String grid_sheet = ".a{display:grid;grid-template-columns:repeat(400,1fr);width:calc(10px + 2px)}";
+	const String inputs[] = {
+		large + String::chr(0x1F) + grid_sheet, // quirks mode (no doctype)
+		"<!doctype html>" + large + String::chr(0x1F) + grid_sheet,
+		"<div class=a></div>" + String::chr(0x1F) + grid_sheet, // a small page: only the scratch styles keep a record
+	};
+	for (const String &input : inputs) {
+		const CharString utf8 = input.utf8();
+		for (int t = 0; t < TARGET_COUNT; t++) {
+			StyleEngine::release_shared_sheets();
+			CHECK_MESSAGE(run_target((Target)t, (const uint8_t *)utf8.get_data(), utf8.length()) == 0, target_names[t]);
+		}
+	}
 }
 
 TEST_CASE("[HtmlUI][Fuzz] replay the seed corpus (made from the parity fixtures by tests/fuzz/make_seeds.py) when it is there") {

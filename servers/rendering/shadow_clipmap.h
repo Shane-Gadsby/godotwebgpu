@@ -33,6 +33,7 @@
 #include "core/math/aabb.h"
 #include "core/math/basis.h"
 #include "core/math/rect2i.h"
+#include "core/math/vector2.h"
 #include "core/math/vector3.h"
 #include "core/templates/local_vector.h"
 #include "core/variant/dictionary.h"
@@ -42,7 +43,11 @@
 //
 // A clipmap is a stack of orthographic shadow maps seen from the light, every level twice as wide as the one before
 // and all of them centred on the camera: level 0 is the sharp one under the cockpit, the last one reaches the
-// horizon. Each level is a square of texels that is addressed like a torus: a point's texel is its light space
+// horizon (nested levels scrolled as a torus: Losasso and Hoppe, "Geometry Clipmaps", SIGGRAPH 2004; Asirvatham and
+// Hoppe, GPU Gems 2, chapter 2). High and Ultra put near levels in front of that first one, centered ahead of the
+// camera where the picture is (the aim of Lauritzen et al., "Sample Distribution Shadow Maps", I3D 2011, without
+// reading the depth buffer back), and count distances by the lens: a pixel at distance d covers
+// 2 d tan(fov / 2) / height, so the level a point needs goes by d tan(fov / 2). Each level is a square of texels that is addressed like a torus: a point's texel is its light space
 // position divided by the texel size, modulo the resolution, so when the camera moves only the strips that scroll
 // into view are drawn and the rest of the map stays exactly where it was. The map is cut into 32 x 32 pages; a page
 // is rendered again when the window scrolls over it, when something that casts shadows moves through it, or when the
@@ -62,15 +67,26 @@ class ShadowClipmap {
 public:
 	// Switches to break things on purpose, from the environment variable GODOT_SHADOW_CLIPMAP_DEBUG (a list of words),
 	// so a test can show that what it checks can fail: "no_invalidate" stops casters from dirtying the pages they
-	// cross, "no_blend" takes away the blend between levels.
+	// cross, "no_blend" takes away the blend between levels, "no_receiver_plane" the receiver plane depth bias,
+	// "no_near_skip" keeps drawing near levels no pixel wants.
 	enum DebugFlags {
 		DEBUG_NO_INVALIDATE = 1,
 		DEBUG_NO_BLEND = 2,
+		DEBUG_NO_RECEIVER_PLANE = 4,
+		DEBUG_NO_NEAR_SKIP = 8,
 	};
 	static uint32_t get_debug_flags();
 
+	// Finer levels High and Ultra add in front of their first far one, quadrants of one shared layer at Ultra. They
+	// double from level 0 (1 m, 2 m) and the first far level still reaches 2 ^ NEAR_SPAN times as far as level 0 (16 m).
+	// Four of them (1 to 8 m) cost 8 to 15 % of the frame on a GTX 1080 (board task 1130).
+	static constexpr uint32_t NEAR_LEVELS = 2;
+	static constexpr uint32_t NEAR_SPAN = 4;
+	// Frames a near level that no pixel wants is still kept up to date before it is let go.
+	static constexpr uint32_t NEAR_HOLD_FRAMES = 30;
+	static constexpr uint32_t NEAR_RESOLUTION = 2048; // Texels per axis of a near level at most.
 	static constexpr uint32_t PAGES = 32; // Per axis, in every level.
-	static constexpr uint32_t MAX_LEVELS = 12;
+	static constexpr uint32_t MAX_LEVELS = 16;
 	static constexpr uint32_t VALID_WORDS = PAGES * PAGES / 32; // 32 bit words of the validity bitmap, per level.
 	// A level covers PAGES pages; the camera may sit up to one page off its centre, PCF reaches half a page, so a
 	// point is safe from the level's edge when it is within WINDOW_VALID_PAGES of the centre, and the level answers
@@ -81,6 +97,9 @@ public:
 	struct Settings {
 		uint32_t resolution = 2048; // Texels per axis of every level.
 		float inner_radius = 32.0; // The distance (metres) level 0 answers for.
+		uint32_t near_levels = 0; // Levels finer than the quality's first far one, counted in front of it.
+		float ahead = 0.0; // How far a near level's centre lies ahead of the camera, in radii.
+		bool zoom = false; // A narrow lens takes finer levels.
 		uint32_t pages_per_frame = 32; // Pages that may be redrawn per frame beyond the ones that cannot wait.
 	};
 	static Settings get_settings(RSE::ViewportShadowClipmapQuality p_quality);
@@ -102,6 +121,8 @@ public:
 		float camera[4]; // Camera in the level's torus uv (x, y), near plane minus camera z, 1 / depth range.
 		float params[4]; // Texel size, physical page of the window's first page (x, y), nominal radius.
 		float bias[4]; // Depth bias, normal bias (both metres), transmittance bias, texel size again for the PCF.
+		float place[4]; // Layer, the dynamic layer (or -1), texels per axis, quadrant of a shared near layer.
+		float focus[4]; // Where the window wants its center, minus the camera (light x, y): unlike it, not snapped to pages.
 	};
 	struct GPUData {
 		float view_to_light[3][4]; // Rows: the light's x, y, z axes in view space.
@@ -119,11 +140,16 @@ public:
 		float bias = 0.1; // The light's shadow_bias.
 		float normal_bias = 2.0; // The light's shadow_normal_bias.
 		float transmittance_bias = 0.05;
+		float pancake_size = 20.0; // The light's shadow_pancake_size.
+		uint32_t near_wanted = 0xFFFFFFFF; // Bit per near level: pixels of a recent frame fell within its reach.
+		float tan_half_fov = 0.0; // Of the vertical field of view; 0 for an orthogonal camera.
 	};
 
 private:
 	struct Level {
 		bool initialised = false;
+		bool asleep = false; // A near level nothing wants: not drawn, and the shader passes it by.
+		uint32_t unwanted_frames = 0;
 		int64_t page_x = 0, page_y = 0; // Absolute page index of the window's lower left page.
 		double z_center = 0;
 		uint32_t valid[VALID_WORDS] = {};
@@ -153,10 +179,18 @@ private:
 	uint32_t stat_strip_pages = 0;
 	uint32_t stat_budget_pages = 0;
 
-	_FORCE_INLINE_ uint32_t _page_texels() const { return settings.resolution / PAGES; }
+	// The near levels are NEAR_RESOLUTION texels. Where the others are finer, four of them share one layer, a quadrant
+	// each, so that they cost one layer and not four.
+	_FORCE_INLINE_ uint32_t _level_resolution(uint32_t p_level) const { return p_level < settings.near_levels ? MIN(settings.resolution, NEAR_RESOLUTION) : settings.resolution; }
+	// The level's reach is inner_radius * 2 ^ this.
+	static _FORCE_INLINE_ uint32_t _exponent(const Settings &p_settings, uint32_t p_level) { return p_level < p_settings.near_levels || p_settings.near_levels == 0 ? p_level : p_level + NEAR_SPAN - p_settings.near_levels; }
+	_FORCE_INLINE_ uint32_t _page_texels(uint32_t p_level) const { return _level_resolution(p_level) / PAGES; }
+	static bool _near_shares_a_layer(const Settings &p_settings) { return p_settings.near_levels > 0 && p_settings.resolution > NEAR_RESOLUTION; }
+	static uint32_t _layer_of(const Settings &p_settings, uint32_t p_level);
 	double _texel_size(uint32_t p_level) const;
-	_FORCE_INLINE_ double _page_size(uint32_t p_level) const { return _texel_size(p_level) * _page_texels(); }
+	_FORCE_INLINE_ double _page_size(uint32_t p_level) const { return _texel_size(p_level) * _page_texels(p_level); }
 	double _z_half_range(uint32_t p_level) const;
+	Vector2 _focus(uint32_t p_level) const; // Light space offset from the camera of where a level's center belongs.
 
 	void _reset_all();
 	void _invalidate_level(uint32_t p_level, bool p_must);
@@ -180,10 +214,11 @@ public:
 	// Moving and animated casters are drawn in this many of the nearest levels (the ones within DYNAMIC_RANGE metres),
 	// and left out of the others: a ship that is a few texels across does not shadow anything a kilometre out.
 	static constexpr double DYNAMIC_RANGE = 600.0;
-	static constexpr uint32_t SWAYING_LEVELS = 2;
+	static constexpr uint32_t SWAYING_LEVELS = 2; // Beyond the near ones.
+	static uint32_t get_swaying_levels(const Settings &p_settings) { return SWAYING_LEVELS + p_settings.near_levels; }
 	static uint32_t get_dynamic_levels(const Settings &p_settings);
-	// Layers of the depth array: one per level, then one per dynamic level.
-	static uint32_t get_layer_count(const Settings &p_settings, uint32_t p_levels) { return p_levels + MIN(get_dynamic_levels(p_settings), p_levels); }
+	// Layers of the depth array: those of the levels, then those of the dynamic levels, in the same order.
+	static uint32_t get_layer_count(const Settings &p_settings, uint32_t p_levels);
 	double get_texel_size(uint32_t p_level) const { return _texel_size(p_level); }
 
 	// Forgets everything drawn (the next update starts the cache over).

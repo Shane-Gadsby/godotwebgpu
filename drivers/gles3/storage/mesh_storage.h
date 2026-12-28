@@ -37,6 +37,7 @@
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "drivers/gles3/shaders/skeleton.glsl.gen.h"
+#include "drivers/gles3/shaders/skeleton_normals.glsl.gen.h"
 #include "drivers/gles3/storage/multi_draw_arena.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/rendering_server_enums.h"
@@ -123,6 +124,10 @@ struct Mesh {
 		uint32_t blend_shape_texture_block = 0;
 		// The source vertices and any skin weights as the skeleton shader reads them, built on first use.
 		GLuint skeleton_vertex_array = 0;
+		// ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS: the triangles around each vertex (R32UI, see SkinnedNormals), made with
+		// the surface and read by skeleton_normals.glsl.
+		GLuint normals_texture = 0;
+		bool normals_packed_neighbors = false;
 
 		RID material;
 
@@ -287,6 +292,18 @@ private:
 	LocalVector<float> blend_weight_data;
 	GLuint blend_weight_texture = 0;
 	void _bind_blend_weight_texture();
+	// The second skinning pass, for surfaces with ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS. All made on first use.
+	struct SkeletonNormalsShader {
+		SkeletonNormalsShaderGLES3 shader;
+		RID shader_version;
+	};
+	SkeletonNormalsShader *skeleton_normals_shader = nullptr;
+	// A copy of the vertex buffer being given its normals, a word a texel.
+	GLuint posed_texture = 0;
+	uint32_t posed_texture_width = 0;
+	uint32_t posed_texture_height = 0;
+	void _skinned_normals_surface_setup(Mesh::Surface *p_surface, const RenderingServerTypes::SurfaceData &p_data);
+	void _skinned_normals_update(const MeshInstance *p_mi, uint32_t p_surface, const Skeleton *p_sk, bool p_use_skeleton);
 	void _mesh_surface_create_blend_shape_texture(Mesh::Surface *p_surface, const Vector<uint8_t> &p_data, uint32_t p_shape_count);
 	Vector<uint8_t> _mesh_surface_get_blend_shape_data(const Mesh::Surface &p_surface, uint32_t p_shape_count) const;
 	SelfList<MeshInstance>::List dirty_mesh_instance_arrays;

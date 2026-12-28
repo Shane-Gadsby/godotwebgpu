@@ -153,6 +153,10 @@ public:
 	float environment_get_tonemap_agx_contrast(RID p_env) const;
 	RendererEnvironmentStorage::TonemapParameters environment_get_tonemap_parameters(RID p_env, bool p_limit_agx_white, float p_output_max_value) const;
 	void environment_set_tonemap_custom(RID p_env, float p_slope, float p_toe, float p_shoulder, float p_black_clip, float p_white_clip);
+	void environment_set_tonemap_custom_grade(RID p_env, RSE::EnvironmentTonemapWorkingSpace p_working_space, float p_pre_saturation, float p_post_saturation, float p_blue_correction, bool p_reference_glow, bool p_red_modifier);
+	void environment_set_scene_grading(RID p_env, bool p_enable, float p_shadows_max, float p_highlights_min);
+	void environment_set_scene_grading_range(RID p_env, RSE::EnvironmentSceneGradingRange p_range, const Color &p_saturation, const Color &p_contrast, const Color &p_gamma, const Color &p_gain, const Vector3 &p_offset);
+	bool environment_is_scene_grading_active(RID p_env) const;
 	bool environment_fill_effects_buffer(RID p_env, RendererEnvironmentStorage::EnvironmentEffectsUBO &r_ubo) const;
 
 	// Fog
@@ -476,6 +480,8 @@ public:
 	virtual uint64_t shadow_clipmap_prepare(const Ref<RenderSceneBuffers> &p_render_buffers, uint32_t p_resolution, uint32_t p_levels) { return 0; }
 	// Hands over the frame's data for the render_scene() call that follows (the passes come in its render shadows).
 	// Consumed by that one call.
+	// Bit per near level: whether pixels of a recent frame were within its reach (all bits when that is not known).
+	virtual uint32_t shadow_clipmap_get_near_wanted(const Ref<RenderSceneBuffers> &p_render_buffers) { return 0xFFFFFFFF; }
 	virtual void shadow_clipmap_set_frame(const Ref<RenderSceneBuffers> &p_render_buffers, const void *p_gpu_data, RID p_light, float p_max_distance) {}
 
 	virtual void set_scene_pass(uint64_t p_pass) = 0;

@@ -22,7 +22,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCENE = json.load(open(os.path.join(HERE, "project", "scene.json")))
 FULL_W, FULL_H = SCENE["res"]
 W, H = FULL_W // 2, FULL_H // 2
-REGIONS = ["sunlit", "roomA_shade", "roomB", "head_red", "head_mid", "head_b"]
+REGIONS = ["sunlit", "roomA_shade", "roomB", "roomB_junction", "roomB_seam", "head_red", "head_mid", "head_b"]
+# How near a second surface makes a point one where two surfaces meet (metres).
+JUNCTION = 0.12
+# The edges themselves: a line a few pixels wide along them, which the wider region averages away (metres).
+SEAM = 0.04
+# Pixels the scroll test lets differ by over 16 levels.
+STARTED_MOST = 0.001
 
 
 def norm(v):
@@ -98,6 +104,16 @@ def regions(cam):
         "roomA_shade": keep & ~sunlit & (p[..., 0] > -3.1),
         "roomB": keep & ~sunlit & (p[..., 0] <= -3.1),
     }
+    # Where walls, floor and ceiling meet in the windowless room: a second box within JUNCTION of the point. This is where
+    # probes the surface cannot see leak in (the bright seams of board task 1128). The boxes there are axis aligned.
+    near = np.zeros(ids.shape, bool)
+    seam = np.zeros(ids.shape, bool)
+    for i, b in enumerate(SCENE["boxes"]):
+        gap = np.linalg.norm(np.maximum(np.abs(p - np.array(b["center"])) - np.array(b["size"]) / 2, 0), axis=-1)
+        near |= (gap < JUNCTION) & (ids != i)
+        seam |= (gap < SEAM) & (ids != i)
+    out["roomB_junction"] = hit & near & ~sunlit & (p[..., 0] <= -3.1)
+    out["roomB_seam"] = hit & seam & ~sunlit & (p[..., 0] <= -3.1)
     for j, s in enumerate(SCENE["spheres"]):
         if s["name"].startswith("head"):
             out[s["name"]] = keep & ~sunlit & (ids == len(SCENE["boxes"]) + j)
@@ -156,6 +172,10 @@ def main():
     parser.add_argument("captures")
     parser.add_argument("--expected")
     parser.add_argument("--sheets", help="directory for side by side pictures, one a camera, at one exposure")
+    parser.add_argument(
+        "--started", help="captures by a camera that started in place: each must match the one that moved there"
+    )
+    parser.add_argument("--walked", help="captures by a camera that went there a step a frame, checked like the others")
     parser.add_argument("--skipped", default="", help="variants the capture could not render, comma separated")
     args = parser.parse_args()
 
@@ -221,6 +241,21 @@ def main():
                 note += "  FAIL"
                 failures += 1
         print(f"{variant:<12} {row:<22} {ratio:>10.2f} {mae * 100:>7.0f}%  {note}")
+    started = sorted(glob.glob(os.path.join(args.started, "*.f32"))) if args.started else []
+    for path in started:
+        name = os.path.basename(path)
+        for how, directory in (("jumped", args.captures), ("walked", args.walked)):
+            moved = os.path.join(directory or "", name)
+            if not directory or not os.path.exists(moved):
+                continue
+            # As the dark room is looked at: 8 times exposure, in display levels.
+            a, b = (np.clip(luminance(load_capture(p)) * 8, 0, 1) ** (1 / 2.2) * 255 for p in (moved, path))
+            differs = float((np.abs(a - b) > 16).mean())
+            note = f"{how} there and started there differ in at most {STARTED_MOST * 100:.1f}% of pixels"
+            if differs > STARTED_MOST:
+                note += "  FAIL"
+                failures += 1
+            print(f"{name[:-4] + ', ' + how:<35} {differs * 100:>7.2f}%  {note}")
     for variant, limits in expected.items():
         if variant in skipped:
             print(f"SKIP {variant}: not rendered on this machine")

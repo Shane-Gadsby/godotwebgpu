@@ -171,6 +171,19 @@ class RasterizerCanvasGLES3;
 
 class RasterizerSceneGLES3 : public RendererSceneRender {
 private:
+	// In a browser where a program cannot be left compiling in the background (ShaderGLES3::compile_ahead is false: no
+	// KHR_parallel_shader_compile, as in Firefox, or wait_for_shaders), a program built when a light first reaches an object
+	// stalls the frame: lights, probes and decals are then chosen by what the view holds. Elsewhere, native drivers
+	// included, each object takes the program for what touches it (where programs compile in the background, a stand-in
+	// draws it meanwhile). Choosing by view runs the lighting code on every pixel, which only the browser stall pays for.
+	static _FORCE_INLINE_ bool _chooses_variants_per_view() {
+#ifdef WEB_ENABLED
+		return !ShaderGLES3::compile_ahead;
+#else
+		return false;
+#endif
+	}
+
 	static RasterizerSceneGLES3 *singleton;
 	RSE::ViewportDebugDraw debug_draw = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
 	uint64_t scene_pass = 0;
@@ -301,7 +314,8 @@ private:
 
 				uint64_t material_id_hi : 16;
 				uint64_t shader_id : 32;
-				// What of the object picks the color program: see _get_program_key(). Zero without a depth pre-pass.
+				// What touches the object: see _get_program_key(). Zero without a depth pre-pass.
+				// SortByKey compares it last.
 				uint64_t program_key : 4;
 				uint64_t depth_layer : 4;
 				uint64_t priority : 8;
@@ -552,6 +566,9 @@ private:
 			int32_t pad6 = 0;
 			// The Custom tonemapper's curve (RendererEnvironmentStorage::tonemap_custom_compute_curve()).
 			float tonemap_custom[3][4] = {};
+			float tonemap_custom_grade[4] = {};
+			float tonemap_custom_sweeteners[4] = {};
+			float scene_grading[15][4] = {}; // The Environment's scene grade (scene_grading_inc.glsl).
 		};
 		static_assert(sizeof(TonemapUBO) % 16 == 0, "Tonemap UBO size must be a multiple of 16 bytes");
 
@@ -780,6 +797,9 @@ private:
 		uint32_t omni_light_count = 0;
 		uint32_t spot_light_count = 0;
 		uint32_t area_light_count = 0;
+		// Whether the view being drawn has omni and spot lights that the base pass loops over (area lights always are).
+		bool base_pass_has_omni = false;
+		bool base_pass_has_spot = false;
 		RSE::ShadowQuality positional_shadow_quality = RSE::ShadowQuality::SHADOW_QUALITY_SOFT_LOW;
 
 		DirectionalLightData *directional_lights = nullptr;
@@ -831,7 +851,19 @@ private:
 
 		struct SortByKey {
 			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurface *A, const GeometryInstanceSurface *B) const {
-				return (A->sort.sort_key2 == B->sort.sort_key2) ? (A->sort.sort_key1 < B->sort.sort_key1) : (A->sort.sort_key2 < B->sort.sort_key2);
+				if (!_chooses_variants_per_view()) {
+					// The object picks the program: the program key is above the mesh, so that programs change less often.
+					return (A->sort.sort_key2 == B->sort.sort_key2) ? (A->sort.sort_key1 < B->sort.sort_key1) : (A->sort.sort_key2 < B->sort.sort_key2);
+				}
+				// The program key comes last: objects with the same mesh and material stay next to each other, where
+				// _build_draw_runs() looks for them, and among them those lit alike.
+				const uint64_t mask = ~(uint64_t(0xF) << 48); // sort.program_key.
+				const uint64_t a2 = A->sort.sort_key2 & mask;
+				const uint64_t b2 = B->sort.sort_key2 & mask;
+				if (a2 != b2) {
+					return a2 < b2;
+				}
+				return (A->sort.sort_key1 == B->sort.sort_key1) ? (A->sort.program_key < B->sort.program_key) : (A->sort.sort_key1 < B->sort.sort_key1);
 			}
 		};
 
@@ -1011,6 +1043,9 @@ private:
 	LocalVector<DrawRun> draw_runs;
 	// Set when draw_runs already holds the runs of the list about to be drawn, for _build_draw_runs() to use once.
 	bool draw_runs_found = false;
+	// Per element being drawn, with variants chosen per view: whether it has a neighbour it could merge with. Such an element takes the instanced
+	// program even when it is drawn alone, so that a light moving onto part of a run needs no other program.
+	LocalVector<bool> draw_run_candidates;
 	LocalVector<float> draw_run_transforms;
 	GLuint draw_run_buffer = 0;
 

@@ -159,7 +159,7 @@ if (!flag('counts-only')) {
 	const percent = (v) => `${(v * 100).toFixed(2)}%`;
 	// Every frame must equal Forward+'s, the first one after the camera jumped included: the order is sorted anew from
 	// positions, which no camera changes.
-	for (const name of ['depth', 'reverse', 'reverse2d', 'align', 'cams']) {
+	for (const name of ['depth', 'reverse', 'reverse2d', 'align', 'cams', 'turning']) {
 		const { page } = await open(`mode=shot&case=${name}`);
 		const pictures = await page.evaluate(() => window.__shots);
 		await page.close();
@@ -181,12 +181,6 @@ if (!flag('counts-only')) {
 		const d = existsSync(path) && diff(decodePng(readFileSync(path)), decodePng(readFileSync(`${arg('reference')}/${file}`)));
 		// llvmpipe differs in a few quads from the card, the same with the old draw code.
 		const text = `native Compatibility ${file}: ${d ? `${(d.off * 100).toFixed(2)}% of pixels differ` : 'no picture'}`;
-		// Native GL keeps the old view depth sort, which draws the frame before's records: a system that is also camera
-		// aligned lags there, so these two show the other camera's or the earlier alignment. Only printed.
-		if (d && ['cams_a.png', 'cams_snap.png'].includes(file)) {
-			console.log(`INFO ${text}`);
-			continue;
-		}
 		check(d && d.off < d.drawn * 0.04, text);
 	}
 }

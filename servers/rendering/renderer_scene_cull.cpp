@@ -849,6 +849,7 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 				geom->geometry_instance->set_pivot_data(instance->sorting_offset, instance->use_aabb_center);
 				geom->geometry_instance->set_lod_bias(instance->lod_bias);
 				geom->geometry_instance->set_transparency(instance->transparency);
+				geom->geometry_instance->set_dither_fade(instance->dither_fade);
 				geom->geometry_instance->set_use_baked_light(instance->baked_light);
 				geom->geometry_instance->set_use_dynamic_gi(instance->dynamic_gi);
 				geom->geometry_instance->set_use_lightmap(RID(), instance->lightmap_uv_scale, instance->lightmap_slice_index);
@@ -1097,6 +1098,19 @@ void RendererSceneCull::instance_geometry_set_transparency(RID p_instance, float
 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
 		ERR_FAIL_NULL(geom->geometry_instance);
 		geom->geometry_instance->set_transparency(p_transparency);
+	}
+}
+
+void RendererSceneCull::instance_geometry_set_dither_fade(RID p_instance, float p_fade) {
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(instance);
+
+	instance->dither_fade = p_fade;
+
+	if ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK && instance->base_data) {
+		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
+		ERR_FAIL_NULL(geom->geometry_instance);
+		geom->geometry_instance->set_dither_fade(p_fade);
 	}
 }
 
@@ -1604,16 +1618,17 @@ void RendererSceneCull::_update_instance_visibility_dependencies(Instance *p_ins
 		idata.visibility_index = p_instance->visibility_index;
 
 		if (is_geometry_instance) {
-			if (has_visibility_range && p_instance->visibility_range_fade_mode == RSE::VISIBILITY_RANGE_FADE_SELF) {
+			const bool dithered = p_instance->visibility_range_fade_mode == RSE::VISIBILITY_RANGE_FADE_SELF_DITHERED;
+			if (has_visibility_range && (dithered || p_instance->visibility_range_fade_mode == RSE::VISIBILITY_RANGE_FADE_SELF)) {
 				bool begin_enabled = p_instance->visibility_range_begin > 0.0f;
 				float begin_min = p_instance->visibility_range_begin - p_instance->visibility_range_begin_margin;
 				float begin_max = p_instance->visibility_range_begin + p_instance->visibility_range_begin_margin;
 				bool end_enabled = p_instance->visibility_range_end > 0.0f;
 				float end_min = p_instance->visibility_range_end - p_instance->visibility_range_end_margin;
 				float end_max = p_instance->visibility_range_end + p_instance->visibility_range_end_margin;
-				idata.instance_geometry->set_fade_range(begin_enabled, begin_min, begin_max, end_enabled, end_min, end_max);
+				idata.instance_geometry->set_fade_range(begin_enabled, begin_min, begin_max, end_enabled, end_min, end_max, dithered);
 			} else {
-				idata.instance_geometry->set_fade_range(false, 0.0f, 0.0f, false, 0.0f, 0.0f);
+				idata.instance_geometry->set_fade_range(false, 0.0f, 0.0f, false, 0.0f, 0.0f, false);
 			}
 		}
 
@@ -1628,7 +1643,7 @@ void RendererSceneCull::_update_instance_visibility_dependencies(Instance *p_ins
 		} else {
 			idata.parent_array_index = -1;
 			if (is_geometry_instance) {
-				idata.instance_geometry->set_parent_fade_alpha(1.0f);
+				idata.instance_geometry->set_parent_fade_alpha(1.0f, false);
 			}
 		}
 	}
@@ -2192,7 +2207,7 @@ void RendererSceneCull::_unpair_instance(Instance *p_instance) {
 		if (dep_instance->array_index != -1) {
 			dep_instance->scenario->instance_data[dep_instance->array_index].parent_array_index = -1;
 			if ((1 << dep_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
-				dep_instance->scenario->instance_data[dep_instance->array_index].instance_geometry->set_parent_fade_alpha(1.0f);
+				dep_instance->scenario->instance_data[dep_instance->array_index].instance_geometry->set_parent_fade_alpha(1.0f, false);
 			}
 		}
 	}
@@ -3136,12 +3151,12 @@ int RendererSceneCull::_visibility_range_check(InstanceVisibilityData &r_vis_dat
 			if (fade_mode != RSE::VISIBILITY_RANGE_FADE_DISABLED) {
 				r_vis_data.children_fade_alpha = 1.0f;
 				if (r_vis_data.range_end > 0.0f && dist > r_vis_data.range_end - end_offset) {
-					if (fade_mode == RSE::VISIBILITY_RANGE_FADE_DEPENDENCIES) {
+					if (fade_mode == RSE::VISIBILITY_RANGE_FADE_DEPENDENCIES || fade_mode == RSE::VISIBILITY_RANGE_FADE_DEPENDENCIES_DITHERED) {
 						r_vis_data.children_fade_alpha = MIN(1.0f, (dist - (r_vis_data.range_end - end_offset)) / (2.0f * r_vis_data.range_end_margin));
 					}
 					return 2;
 				} else if (r_vis_data.range_begin > 0.0f && dist < r_vis_data.range_begin - begin_offset) {
-					if (fade_mode == RSE::VISIBILITY_RANGE_FADE_DEPENDENCIES) {
+					if (fade_mode == RSE::VISIBILITY_RANGE_FADE_DEPENDENCIES || fade_mode == RSE::VISIBILITY_RANGE_FADE_DEPENDENCIES_DITHERED) {
 						r_vis_data.children_fade_alpha = MIN(1.0f, 1.0 - (dist - (r_vis_data.range_begin + begin_offset)) / (2.0f * r_vis_data.range_begin_margin));
 					}
 					return 2;
@@ -3152,11 +3167,11 @@ int RendererSceneCull::_visibility_range_check(InstanceVisibilityData &r_vis_dat
 	}
 }
 
-bool RendererSceneCull::_visibility_parent_check(const CullData &p_cull_data, const InstanceData &p_instance_data) {
+bool RendererSceneCull::_visibility_parent_check(const Scenario *p_scenario, const InstanceData &p_instance_data) {
 	if (p_instance_data.parent_array_index == -1) {
 		return true;
 	}
-	const uint32_t &parent_flags = p_cull_data.scenario->instance_data[p_instance_data.parent_array_index].flags;
+	const uint32_t &parent_flags = p_scenario->instance_data[p_instance_data.parent_array_index].flags;
 	return ((parent_flags & InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK) == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) || (parent_flags & InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
 }
 
@@ -3202,7 +3217,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 #define LAYER_CHECK (cull_data.visible_layers & idata.layer_mask)
 #define IN_FRUSTUM(f) (cull_data.scenario->instance_aabbs[i].in_frustum(f))
 #define VIS_RANGE_CHECK ((idata.visibility_index == -1) || _visibility_range_check<false>(cull_data.scenario->instance_visibility[idata.visibility_index], cull_data.cam_transform.origin, cull_data.visibility_viewport_mask) == 0)
-#define VIS_PARENT_CHECK (_visibility_parent_check(cull_data, idata))
+#define VIS_PARENT_CHECK (_visibility_parent_check(cull_data.scenario, idata))
 #define VIS_CHECK (visibility_check < 0 ? (visibility_check = (visibility_flags != InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK || (VIS_RANGE_CHECK && VIS_PARENT_CHECK))) : visibility_check)
 #define OCCLUSION_CULLED (cull_data.occlusion_buffer != nullptr && (cull_data.scenario->instance_data[i].flags & InstanceData::FLAG_IGNORE_OCCLUSION_CULLING) == 0 && cull_data.occlusion_buffer->is_occluded(cull_data.scenario->instance_aabbs[i].bounds, cull_data.cam_transform.origin, inv_cam_transform, *cull_data.camera_matrix, z_near, is_orthogonal, cull_data.scenario->instance_data[i].occlusion_timeout))
 
@@ -3288,12 +3303,14 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 
 					if (idata.parent_array_index != -1) {
 						float fade = 1.0f;
+						bool dithered = false;
 						const uint32_t &parent_flags = cull_data.scenario->instance_data[idata.parent_array_index].flags;
 						if (parent_flags & InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN) {
 							const int32_t &parent_idx = cull_data.scenario->instance_data[idata.parent_array_index].visibility_index;
 							fade = cull_data.scenario->instance_visibility[parent_idx].children_fade_alpha;
+							dithered = cull_data.scenario->instance_visibility[parent_idx].fade_mode == RSE::VISIBILITY_RANGE_FADE_DEPENDENCIES_DITHERED;
 						}
-						idata.instance_geometry->set_parent_fade_alpha(fade);
+						idata.instance_geometry->set_parent_fade_alpha(fade, dithered);
 					}
 
 					if (geometry_instance_pair_mask & (1 << RSE::INSTANCE_LIGHT) && (idata.flags & InstanceData::FLAG_GEOM_LIGHTING_DIRTY)) {
@@ -4030,7 +4047,8 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	}
 
 	if (p_viewport.is_valid() && p_reflection_probe.is_null() && scene_render->raytracing_wants_scene(p_viewport)) {
-		_gather_raytracing_instances(scenario);
+		const uint64_t viewport_mask = scenario->viewport_visibility_masks.has(p_viewport) ? scenario->viewport_visibility_masks[p_viewport] : 0;
+		_gather_raytracing_instances(scenario, camera_position, viewport_mask);
 		scene_render->raytracing_set_scene(p_scenario, p_viewport, raytracing_instances_scratch.ptr(), raytracing_instances_scratch.size(), raytracing_lights_scratch.ptr(), raytracing_lights_scratch.size());
 	}
 
@@ -4111,9 +4129,33 @@ void RendererSceneCull::render_empty_scene(const Ref<RenderSceneBuffers> &p_rend
 #endif
 }
 
+// The test _scene_cull() makes of a mesh's visibility range and visibility parents, for meshes it did not look at too. What
+// they hide must not be hit by a ray: a hidden level of detail or far stand-in would shade the mesh it stands in for.
+bool RendererSceneCull::_raytracing_hidden_by_visibility_range(Scenario *p_scenario, const Instance *p_instance, const Vector3 &p_camera_position, uint64_t p_viewport_mask) {
+	if (p_instance->array_index < 0) {
+		return false;
+	}
+	const InstanceData &idata = p_scenario->instance_data[p_instance->array_index];
+	if (idata.flags & InstanceData::FLAG_IGNORE_ALL_CULLING) {
+		return false;
+	}
+	const uint32_t flags = idata.flags & (InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE | InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN | InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
+	if (flags == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE || flags == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN) {
+		return true; // Decided by _visibility_cull(), which ran for this camera.
+	}
+	if (flags != InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK) {
+		return false;
+	}
+	if (idata.visibility_index != -1 && _visibility_range_check<false>(p_scenario->instance_visibility[idata.visibility_index], p_camera_position, p_viewport_mask) != 0) {
+		return true;
+	}
+	return !_visibility_parent_check(p_scenario, idata);
+}
+
 // Every mesh of the scenario, not only the ones the camera sees: a ray tracing shadow caster or reflected object is often off screen.
-// Particle systems too; the renderer keeps only those that opted in (GPUParticles3D.raytracing_enabled).
-void RendererSceneCull::_gather_raytracing_instances(Scenario *p_scenario) {
+// Meshes the camera's visibility ranges hide are left out. Particle systems too; the renderer keeps only those that opted in
+// (GPUParticles3D.raytracing_enabled).
+void RendererSceneCull::_gather_raytracing_instances(Scenario *p_scenario, const Vector3 &p_camera_position, uint64_t p_viewport_mask) {
 	raytracing_instances_scratch.clear();
 	raytracing_lights_scratch.clear();
 	for (SelfList<Instance> *E = p_scenario->instances.first(); E; E = E->next()) {
@@ -4129,7 +4171,7 @@ void RendererSceneCull::_gather_raytracing_instances(Scenario *p_scenario) {
 			continue;
 		}
 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
-		if (geom->geometry_instance == nullptr) {
+		if (geom->geometry_instance == nullptr || _raytracing_hidden_by_visibility_range(p_scenario, instance, p_camera_position, p_viewport_mask)) {
 			continue;
 		}
 		RendererSceneRender::RaytracingInstance rt_instance;
@@ -5082,6 +5124,9 @@ void RendererSceneCull::_shadow_clipmap_update(Scenario *p_scenario, RID p_viewp
 	params.camera_basis = p_camera_data->main_transform.basis.orthonormalized();
 	params.light_basis = p_light->transform.basis;
 	params.max_distance = p_max_distance;
+	params.near_wanted = scene_render->shadow_clipmap_get_near_wanted(p_render_buffers);
+	params.pancake_size = RSG::light_storage->light_get_param(p_light->base, RSE::LIGHT_PARAM_SHADOW_PANCAKE_SIZE);
+	params.tan_half_fov = p_camera_data->is_orthogonal ? 0.0f : float(1.0 / Math::abs(p_camera_data->main_projection.columns[1][1]));
 	params.bias = RSG::light_storage->light_get_param(p_light->base, RSE::LIGHT_PARAM_SHADOW_BIAS);
 	params.normal_bias = RSG::light_storage->light_get_param(p_light->base, RSE::LIGHT_PARAM_SHADOW_NORMAL_BIAS);
 	params.transmittance_bias = RSG::light_storage->light_get_param(p_light->base, RSE::LIGHT_PARAM_TRANSMITTANCE_BIAS);
@@ -5133,7 +5178,8 @@ void RendererSceneCull::_shadow_clipmap_update(Scenario *p_scenario, RID p_viewp
 		RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
 		shadow_data.light = light->instance;
 		shadow_data.pass = 0;
-		shadow_data.clipmap_level = int(pass.level);
+		// Which detail meshes take goes by how much coarser than the old first level this one is: the near ones count as it.
+		shadow_data.clipmap_level = MAX(0, int(pass.level) - int(state.map.get_settings().near_levels));
 		shadow_data.clipmap_layer = int(pass.layer);
 		shadow_data.clipmap_rect = pass.texels;
 		Projection ortho;
@@ -5156,7 +5202,7 @@ void RendererSceneCull::_shadow_clipmap_update(Scenario *p_scenario, RID p_viewp
 			const InstanceGeometryData *caster = static_cast<InstanceGeometryData *>(instance->base_data);
 			// Which layer a caster belongs to: the dynamic one if it moves or animates (and the level has one), the
 			// static one otherwise; a swaying caster is dynamic in the nearest levels only.
-			const bool dynamic_caster = !far_level && (caster->shadow_clipmap_mover || caster->shadow_clipmap_animated || (caster->shadow_clipmap_swaying && pass.level < ShadowClipmap::SWAYING_LEVELS));
+			const bool dynamic_caster = !far_level && (caster->shadow_clipmap_mover || caster->shadow_clipmap_animated || (caster->shadow_clipmap_swaying && pass.level < ShadowClipmap::get_swaying_levels(state.map.get_settings())));
 			if (pass.dynamic != dynamic_caster) {
 				continue;
 			}

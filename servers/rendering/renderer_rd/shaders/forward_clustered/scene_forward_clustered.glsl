@@ -541,10 +541,10 @@ void vertex_shader(vec3 vertex_input,
 	specular_light_interp = vec4(0.0);
 
 #ifdef USE_MULTIVIEW
-	vec3 view = -normalize(vertex_interp - eye_offset);
+	vec3 view = scene_view_vector(projection_matrix, vertex_interp, eye_offset);
 	vec2 clip_pos = clamp((combined_projected.xy / combined_projected.w) * 0.5 + 0.5, 0.0, 1.0);
 #else
-	vec3 view = -normalize(vertex_interp);
+	vec3 view = scene_view_vector(projection_matrix, vertex_interp, vec3(0.0));
 	vec2 clip_pos = clamp((gl_Position.xy / gl_Position.w) * 0.5 + 0.5, 0.0, 1.0);
 #endif
 
@@ -1079,25 +1079,150 @@ layout(location = 2) out vec2 motion_vector;
 // Not with shadows_disabled: quick_hash() and every caller are left out then.
 // One bilinear shadow comparison against a level's torus: the 2x2 texels around the point, each compared the way the
 // cascades' sampler does (the point nearer to the light than what the map holds is lit), weighted like a bilinear fetch.
-float shadow_clipmap_tap(uint p_level, uint p_dynamic_layer, vec2 p_uv, float p_ref, float p_resolution) {
-	vec2 texel = p_uv * p_resolution - 0.5;
+// p_gradient is how the reference depth changes per texel across the receiver's own plane: each of the four texels is
+// compared at the depth the receiver has over that texel (receiver plane depth bias, Isidoro, "Shadow Mapping:
+// GPU-based Tips and Techniques", GDC 2006), so a surface never shadows itself however wide the filter or low the sun.
+float shadow_clipmap_tap(vec4 p_place, vec2 p_uv, float p_ref, vec2 p_gradient, float p_array_resolution) {
+	float resolution = p_place.z;
+	bool shared_layer = resolution < p_array_resolution;
+	// A level that shares its layer is a torus inside its quadrant: wrapped by hand, and the 2x2 gather is kept inside
+	// (at the torus seam that is a texel off).
+	vec2 texel = (shared_layer ? fract(p_uv) : p_uv) * resolution - 0.5;
 	vec2 f = fract(texel);
-	vec2 corner = (floor(texel) + 1.0) / p_resolution;
-	vec4 d = textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, float(p_level)), 0);
-	if (p_dynamic_layer != 0xFFFFFFFFu) {
-		// The moving casters of the level: whichever is nearer to the light, the cached or the moving one, shadows.
-		d = max(d, textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, float(p_dynamic_layer)), 0));
+	vec2 corner = floor(texel) + 1.0;
+	if (shared_layer) {
+		corner = clamp(corner, vec2(1.0), vec2(resolution - 1.0)) + vec2(mod(p_place.w, 2.0), floor(p_place.w * 0.5)) * resolution;
 	}
-	vec4 lit = vec4(greaterThan(vec4(p_ref), d)); // x: (0,1), y: (1,1), z: (1,0), w: (0,0).
+	corner /= p_array_resolution;
+	vec4 d = textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, p_place.x), 0);
+	if (p_place.y >= 0.0) {
+		// The moving casters of the level: whichever is nearer to the light, the cached or the moving one, shadows.
+		d = max(d, textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, p_place.y), 0));
+	}
+	vec4 ref = p_ref + p_gradient.x * (vec4(0.0, 1.0, 1.0, 0.0) - f.x) + p_gradient.y * (vec4(1.0, 1.0, 0.0, 0.0) - f.y);
+	vec4 lit = vec4(greaterThan(ref, d)); // x: (0,1), y: (1,1), z: (1,0), w: (0,0).
 	return mix(mix(lit.w, lit.z, f.x), mix(lit.x, lit.y, f.x), f.y);
 }
 
+// Contact hardening for the clipmap (the sun has an angular size): the trace of scene_forward_lights_inc.glsl, on
+// light space positions, since a ray's samples may land in different levels.
+
+// The finest level from p_level on that holds a light space position (camera relative), or -1.
+int shadow_clipmap_level_at(uint p_level, vec2 p_q) {
+	uint count = uint(shadow_clipmap.header.x);
+	for (uint l = p_level; l < count; l++) {
+		vec2 rel = p_q - shadow_clipmap.levels[l].window.xy;
+		if (max(abs(rel.x), abs(rel.y)) >= shadow_clipmap.levels[l].window.w) {
+			continue;
+		}
+		ivec2 page = (ivec2(shadow_clipmap.levels[l].params.yz) + ivec2((rel * shadow_clipmap.levels[l].window.z + 0.5) * 32.0)) & 31;
+		uint row = l * 32u + uint(page.y);
+		if (((shadow_clipmap.valid[row >> 2u][row & 3u] >> uint(page.x)) & 1u) != 0u) {
+			return int(l);
+		}
+	}
+	return -1;
+}
+
+// Light space height (camera relative) of the nearest surface to the light around a position, or a very low one. A
+// sample outside the level's window, or on a page not drawn yet, is answered by the next coarser level.
+float shadow_clipmap_height(uint p_level, vec2 p_q) {
+	int l = shadow_clipmap_level_at(p_level, p_q);
+	if (l < 0) {
+		return -1e20;
+	}
+	ShadowClipmapLevel lv = shadow_clipmap.levels[l];
+	float resolution = lv.place.z;
+	float array_resolution = 1.0 / shadow_clipmap.header.y;
+	bool shared_layer = resolution < array_resolution;
+	vec2 uv = fract(p_q * lv.window.z + lv.camera.xy);
+	vec2 corner = floor((shared_layer ? fract(uv) : uv) * resolution - 0.5) + 1.0;
+	if (shared_layer) {
+		corner = clamp(corner, vec2(1.0), vec2(resolution - 1.0)) + vec2(mod(lv.place.w, 2.0), floor(lv.place.w * 0.5)) * resolution;
+	}
+	corner /= array_resolution;
+	vec4 d = textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, lv.place.x), 0);
+	if (lv.place.y >= 0.0) {
+		d = max(d, textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, lv.place.y), 0));
+	}
+	float nearest = max(max(d.x, d.y), max(d.z, d.w));
+	// Reversed depth: 0 is what the clear left.
+	return nearest > 0.0 ? lv.camera.z - (1.0 - nearest) / lv.camera.w : -1e20;
+}
+
+// Whether the map still holds a surface where the ray is at p_height: 1 lit, 0 shadowed, with the bilinear edge of an
+// ordinary shadow lookup (and at p_t near 0 that lookup exactly, receiver plane and all).
+float shadow_clipmap_ray_tap(uint p_level, vec2 p_q, float p_height, vec2 p_slope) {
+	int l = shadow_clipmap_level_at(p_level, p_q);
+	if (l < 0) {
+		return 1.0;
+	}
+	ShadowClipmapLevel lv = shadow_clipmap.levels[l];
+	float ref = 1.0 - clamp((lv.camera.z - p_height) * lv.camera.w, 0.0001, 0.9999);
+	vec2 uv = fract(p_q * lv.window.z + lv.camera.xy);
+	return shadow_clipmap_tap(lv.place, uv, ref, p_slope * (lv.params.x * lv.camera.w), 1.0 / shadow_clipmap.header.y);
+}
+
+// p_q is the biased receiver in light space, p_slope its plane's rise towards the light per metre along x and y, and
+// p_size the tangent of the sun's angular size (scaled by the light's shadow_blur, as for the cascades).
+float shadow_clipmap_trace(uint p_level, vec3 p_q, vec2 p_slope, float p_size) {
+	ShadowTrace trace = shadow_trace_setup(sc_directional_soft_shadow_samples(), scene_data_block.data.taa_frame_count);
+	float furthest = clamp(SHADOW_TRACE_WIDEST / p_size, 8.0, 200.0);
+
+	// Straight up from the receiver: what touches it, shared by every ray.
+	float above = shadow_clipmap_height(p_level, p_q.xy) - p_q.z;
+
+	float lit = 0.0;
+	bool seen = above > 0.0;
+	SPEC_CONSTANT_LOOP_ANNOTATION
+	for (uint i = 0u; i < trace.rays; i++) {
+		if (i == 4u && !seen) {
+			return 1.0; // Four rays found nothing over the receiver anywhere along their way.
+		}
+		vec2 way = shadow_trace_way(trace, i) * p_size;
+		float ray = 1.0;
+		float tried = 0.0; // The height last looked up, not to read the same again.
+		SPEC_CONSTANT_LOOP_ANNOTATION
+		for (int k = -1; k < SHADOW_TRACE_STEPS; k++) {
+			float over = above;
+			float plane = 0.0; // What of the height over the receiver is the receiver's own plane, where it rises.
+			if (k >= 0) {
+				vec2 off = way * shadow_trace_distance(trace, i, k, furthest);
+				over = shadow_clipmap_height(p_level, p_q.xy + off) - p_q.z;
+				plane = max(dot(p_slope, off), 0.0);
+			}
+			if (over <= plane || abs(over - tried) <= 0.05 * over) {
+				continue;
+			}
+			seen = true;
+			tried = over;
+			// A tenth under, so that a surface that slopes a little (and the depth's own steps) still counts.
+			ray = min(ray, shadow_clipmap_ray_tap(p_level, p_q.xy + way * over, p_q.z + over * 0.9, p_slope));
+			if (ray <= 0.0) {
+				break;
+			}
+		}
+		lit += ray;
+	}
+	return lit / float(trace.rays);
+}
+
 // The shadow of one level at a point, or valid = 0 when the level cannot answer (the point is outside its window, or
-// its page was not drawn yet). p_light_dir points at the light, all vectors in view space.
-vec2 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, vec3 p_light_dir, float p_soft_scale) {
+// its page was not drawn yet). p_light_dir points at the light, all vectors in view space. p_slope is the receiver
+// plane's change of depth towards the light per metre along the light's x and y. z of the result is how far the point is
+// into the band at the window's edge where the next level takes over.
+vec3 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, vec3 p_light_dir, vec2 p_slope, float p_soft_scale, float p_size) {
 	ShadowClipmapLevel lv = shadow_clipmap.levels[p_level];
 
-	vec3 v = p_vertex + p_light_dir * lv.bias.x;
+	float bias_scale = max(p_soft_scale, 1.0);
+	if (sc_use_directional_soft_shadows() && p_size > 0.0) {
+		// A sized sun's soft_shadow_scale is the light's shadow_blur alone. The bias stays what a sun without a size has at
+		// this quality (the filter radius of RendererSceneRenderRD::directional_soft_shadow_filter_set_quality()).
+		uint quality = sc_directional_soft_shadow_samples();
+		bias_scale = max(p_soft_scale * (quality <= 1u ? 1.5 : (quality <= 8u ? 2.0 : (quality <= 16u ? 3.0 : 4.0))), 1.0);
+	}
+	float depth_bias = lv.bias.x * (p_level < uint(shadow_clipmap.header2.w) ? bias_scale : 1.0);
+	vec3 v = p_vertex + p_light_dir * depth_bias;
 	vec3 normal_bias = p_base_normal_bias * lv.bias.y;
 	normal_bias -= p_light_dir * dot(p_light_dir, normal_bias);
 	v += normal_bias;
@@ -1105,27 +1230,41 @@ vec2 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, 
 	vec3 q = vec3(dot(shadow_clipmap.view_to_light[0].xyz, v), dot(shadow_clipmap.view_to_light[1].xyz, v), dot(shadow_clipmap.view_to_light[2].xyz, v));
 	vec2 rel = q.xy - lv.window.xy;
 	if (max(abs(rel.x), abs(rel.y)) >= lv.window.w) {
-		return vec2(1.0, 0.0);
+		return vec3(1.0, 0.0, 0.0);
 	}
-	// The near levels have a second layer for what moves, after the levels' own.
-	uint dynamic_layer = p_level < uint(shadow_clipmap.header.w) ? uint(shadow_clipmap.header.x) + p_level : 0xFFFFFFFFu;
-
 	// Has the page under the point been drawn?
 	ivec2 page = (ivec2(lv.params.yz) + ivec2((rel * lv.window.z + 0.5) * 32.0)) & 31;
 	uint row = p_level * 32u + uint(page.y);
 	uint word = shadow_clipmap.valid[row >> 2u][row & 3u];
 	if (((word >> uint(page.x)) & 1u) == 0u) {
-		return vec2(1.0, 0.0);
+		return vec3(1.0, 0.0, 0.0);
 	}
 
 	vec2 uv = fract(q.xy * lv.window.z + lv.camera.xy);
+	float depth = (lv.camera.z - q.z) * lv.camera.w;
+	if (depth <= 0.0 || depth >= 1.0) {
+		// Outside the level's depth range (a near level asked for a far point by a narrow lens).
+		return vec3(1.0, 0.0, 0.0);
+	}
+	// A window placed ahead of the camera, or a finer one taken for a narrow lens, can end before the distance says so:
+	// the next level takes over towards its edge. Measured from where the center belongs, not from the page it is
+	// snapped to, so the band does not jump as the camera moves. Inside params.w of it is always inside the window.
+	vec2 from_focus = abs(q.xy - lv.focus.xy);
+	float edge = smoothstep(0.85, 1.0, max(from_focus.x, from_focus.y) / lv.params.w);
+
 	// Reversed depth, like the other shadow maps: 1 at the near plane. Clamped, so what is nearer than the near plane
 	// is lit and what is beyond the far plane takes what the clear left there.
-	float ref = 1.0 - clamp((lv.camera.z - q.z) * lv.camera.w, 0.0001, 0.9999);
-	float resolution = 1.0 / shadow_clipmap.header.y;
+	float ref = 1.0 - clamp(depth, 0.0001, 0.9999);
+	float array_resolution = 1.0 / shadow_clipmap.header.y;
+	float resolution = lv.place.z;
+	if (sc_use_directional_soft_shadows() && p_size > 0.0 && sc_directional_soft_shadow_samples() > 0) {
+		return vec3(shadow_clipmap_trace(p_level, q, p_slope, p_size), 1.0, edge);
+	}
+	// Depth towards the light per texel, as a change of the reference.
+	vec2 gradient = p_slope * (lv.params.x * lv.camera.w);
 
 	if (sc_directional_soft_shadow_samples() == 0) {
-		return vec2(shadow_clipmap_tap(p_level, dynamic_layer, uv, ref, resolution), 1.0);
+		return vec3(shadow_clipmap_tap(lv.place, uv, ref, gradient, array_resolution), 1.0, edge);
 	}
 
 	mat2 disk_rotation;
@@ -1135,30 +1274,47 @@ vec2 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, 
 		float cr = cos(r);
 		disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
 	}
-	float radius = shadow_clipmap.header.y * p_soft_scale;
+	float radius = p_soft_scale / resolution;
 	float avg = 0.0;
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0; i < sc_directional_soft_shadow_samples(); i++) {
-		avg += shadow_clipmap_tap(p_level, dynamic_layer, uv + radius * (disk_rotation * scene_data_block.data.directional_soft_shadow_kernel[i].xy), ref, resolution);
+		vec2 offset = radius * (disk_rotation * scene_data_block.data.directional_soft_shadow_kernel[i].xy);
+		avg += shadow_clipmap_tap(lv.place, uv + offset, ref + dot(gradient, offset * resolution), gradient, array_resolution);
 	}
-	return vec2(avg * (1.0 / float(sc_directional_soft_shadow_samples())), 1.0);
+	return vec3(avg * (1.0 / float(sc_directional_soft_shadow_samples())), 1.0, edge);
 }
 
 // The directional light's shadow from the clipmap: the finest level that holds the point, blended into the next one
 // across the last fifth of its radius so levels never meet in a seam. 1.0 is lit.
-float shadow_clipmap_sample(vec3 p_vertex, vec3 p_geo_normal, vec3 p_light_dir, float p_soft_scale) {
+float shadow_clipmap_sample(vec3 p_vertex, vec3 p_geo_normal, vec3 p_light_dir, float p_soft_scale, float p_size) {
 	uint count = uint(shadow_clipmap.header.x);
 	float dist = length(p_vertex);
 	vec3 base_normal_bias = p_geo_normal * (1.0 - max(0.0, dot(p_light_dir, -p_geo_normal)));
 
-	uint first = uint(clamp(ceil(log2(max(dist / shadow_clipmap.header.z, 1.0))), 0.0, float(count - 1u)));
+	vec2 slope = vec2(0.0);
+	{
+		vec3 n = vec3(dot(shadow_clipmap.view_to_light[0].xyz, p_geo_normal), dot(shadow_clipmap.view_to_light[1].xyz, p_geo_normal), dot(shadow_clipmap.view_to_light[2].xyz, p_geo_normal));
+		if (n.z > 0.0) {
+			// Kept below a slope of 10: nearer to edge on than that, the plane says nothing.
+			slope = -n.xy / max(n.z, 0.1) * shadow_clipmap.header2.z;
+		}
+	}
+
+	// A narrow lens counts the distance as shorter.
+	float lens_dist = dist * shadow_clipmap.header2.y;
+	// Level l reaches header.z * 2^e(l): the near levels (header2.w of them) double, and the first far one reaches 16
+	// times as far as level 0 (ShadowClipmap::NEAR_SPAN).
+	uint near_count = uint(shadow_clipmap.header2.w);
+	uint exponent = uint(clamp(ceil(log2(max(lens_dist / shadow_clipmap.header.z, 1.0))), 0.0, 31.0));
+	uint skipped = near_count > 0u ? 4u - near_count : 0u;
+	uint first = min(exponent < near_count ? exponent : max(exponent, near_count + skipped) - skipped, count - 1u);
 	for (uint l = first; l < count; l++) {
-		vec2 r = shadow_clipmap_level(l, p_vertex, base_normal_bias, p_light_dir, p_soft_scale);
+		vec3 r = shadow_clipmap_level(l, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale, p_size);
 		if (r.y > 0.0) {
 			float shadow = r.x;
-			float blend = shadow_clipmap.header2.x > 0.5 ? 0.0 : smoothstep(0.8, 1.0, dist / shadow_clipmap.levels[l].params.w);
+			float blend = shadow_clipmap.header2.x > 0.5 ? 0.0 : max(smoothstep(0.8, 1.0, lens_dist / shadow_clipmap.levels[l].params.w), r.z);
 			if (blend > 0.0 && l + 1u < count) {
-				vec2 next = shadow_clipmap_level(l + 1u, p_vertex, base_normal_bias, p_light_dir, p_soft_scale);
+				vec3 next = shadow_clipmap_level(l + 1u, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale, p_size);
 				if (next.y > 0.0) {
 					shadow = mix(shadow, next.x, blend);
 				}
@@ -1168,6 +1324,103 @@ float shadow_clipmap_sample(vec3 p_vertex, vec3 p_geo_normal, vec3 p_light_dir, 
 	}
 	return 1.0;
 }
+#ifdef LIGHT_TRANSMITTANCE_USED
+// Light through a thin part (subsurface transmittance) needs the thickness between the point and the surface nearest to
+// the light, which the clipmap holds: the stored depth minus the point's own, in metres. Under the dipole and skin
+// profiles of scene_forward_lights_inc.glsl this is what the cascades' path computes, without their bias: it is the
+// lookup that moves inward along the normal (so that it lands on the object at its outline), never the depth compared.
+//
+// Coarse texels cannot tell an ear from the head behind it, so the light through fades out between these two texel
+// sizes (metres). The depth is not the limit: a D32 step is under a millimetre at every level.
+#define SHADOW_CLIPMAP_THICKNESS_FADE_FROM 0.02
+#define SHADOW_CLIPMAP_THICKNESS_FADE_TO 0.04
+
+// The thickness one level sees at p_q (light space, relative to the camera), p_n the geometric normal in light space.
+// y is 0 when the level cannot answer (as for the shadow), z as in shadow_clipmap_level().
+vec3 shadow_clipmap_level_thickness(uint p_level, vec3 p_q, vec3 p_n, float p_none) {
+	ShadowClipmapLevel lv = shadow_clipmap.levels[p_level];
+	float texel = lv.params.x;
+	// The receiver's plane: how its depth towards the light changes per metre along the light's x and y. Kept below a
+	// slope of 10.
+	vec2 slope = -p_n.xy / (p_n.z < 0.0 ? min(p_n.z, -0.1) : max(p_n.z, 0.1));
+	vec2 shift = -p_n.xy * (max(abs(lv.bias.z), texel) * (lv.bias.z < 0.0 ? -1.0 : 1.0));
+	vec3 q = vec3(p_q.xy + shift, p_q.z + dot(slope, shift));
+
+	vec2 rel = q.xy - lv.window.xy;
+	if (max(abs(rel.x), abs(rel.y)) >= lv.window.w) {
+		return vec3(p_none, 0.0, 0.0);
+	}
+	ivec2 page = (ivec2(lv.params.yz) + ivec2((rel * lv.window.z + 0.5) * 32.0)) & 31;
+	uint row = p_level * 32u + uint(page.y);
+	if (((shadow_clipmap.valid[row >> 2u][row & 3u] >> uint(page.x)) & 1u) == 0u) {
+		return vec3(p_none, 0.0, 0.0);
+	}
+	float depth = (lv.camera.z - q.z) * lv.camera.w;
+	if (depth <= 0.0 || depth >= 1.0) {
+		return vec3(p_none, 0.0, 0.0);
+	}
+	vec2 from_focus = abs(q.xy - lv.focus.xy);
+	float edge = smoothstep(0.85, 1.0, max(from_focus.x, from_focus.y) / lv.params.w);
+
+	// The same 2x2 texels as shadow_clipmap_tap(), here read for their depth.
+	float resolution = lv.place.z;
+	float array_resolution = 1.0 / shadow_clipmap.header.y;
+	bool shared_layer = resolution < array_resolution;
+	vec2 uv = fract(q.xy * lv.window.z + lv.camera.xy);
+	vec2 at = (shared_layer ? fract(uv) : uv) * resolution - 0.5;
+	vec2 f = fract(at);
+	vec2 corner = floor(at) + 1.0;
+	if (shared_layer) {
+		corner = clamp(corner, vec2(1.0), vec2(resolution - 1.0)) + vec2(mod(lv.place.w, 2.0), floor(lv.place.w * 0.5)) * resolution;
+	}
+	corner /= array_resolution;
+	vec4 d = textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, lv.place.x), 0);
+	if (lv.place.y >= 0.0) {
+		// Moving and skinned casters: whichever of the two layers is nearer to the light.
+		d = max(d, textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, lv.place.y), 0));
+	}
+
+	// Each texel against the depth the receiver's plane has over it.
+	vec2 gradient = slope * (texel * lv.camera.w);
+	vec4 ref = 1.0 - depth + gradient.x * (vec4(0.0, 1.0, 1.0, 0.0) - f.x) + gradient.y * (vec4(1.0, 1.0, 0.0, 0.0) - f.y);
+	vec4 thickness = (d - ref) / lv.camera.w;
+	// A texel that holds nothing as near to the light as the receiver missed the object (its outline, or nothing drawn
+	// there): it says nothing about the thickness and is left out.
+	vec4 weight = vec4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y)) * vec4(greaterThan(thickness, vec4(-0.001 - texel)));
+	float total = dot(weight, vec4(1.0));
+	float result = total > 0.0001 ? min(dot(max(thickness, vec4(0.0)), weight) / total, p_none) : p_none;
+	return vec3(mix(result, p_none, smoothstep(SHADOW_CLIPMAP_THICKNESS_FADE_FROM, SHADOW_CLIPMAP_THICKNESS_FADE_TO, texel)), 1.0, edge);
+}
+
+// The thickness at a point from the level that answers for it, blended into the next one where the shadow is (see
+// shadow_clipmap_sample(), whose choice of level this repeats). p_none, the material's transmittance depth, lets no
+// light through.
+float shadow_clipmap_thickness(vec3 p_vertex, vec3 p_geo_normal, float p_none) {
+	uint count = uint(shadow_clipmap.header.x);
+	vec3 q = vec3(dot(shadow_clipmap.view_to_light[0].xyz, p_vertex), dot(shadow_clipmap.view_to_light[1].xyz, p_vertex), dot(shadow_clipmap.view_to_light[2].xyz, p_vertex));
+	vec3 n = vec3(dot(shadow_clipmap.view_to_light[0].xyz, p_geo_normal), dot(shadow_clipmap.view_to_light[1].xyz, p_geo_normal), dot(shadow_clipmap.view_to_light[2].xyz, p_geo_normal));
+	float lens_dist = length(p_vertex) * shadow_clipmap.header2.y;
+	uint near_count = uint(shadow_clipmap.header2.w);
+	uint exponent = uint(clamp(ceil(log2(max(lens_dist / shadow_clipmap.header.z, 1.0))), 0.0, 31.0));
+	uint skipped = near_count > 0u ? 4u - near_count : 0u;
+	uint first = min(exponent < near_count ? exponent : max(exponent, near_count + skipped) - skipped, count - 1u);
+	for (uint l = first; l < count; l++) {
+		vec3 r = shadow_clipmap_level_thickness(l, q, n, p_none);
+		if (r.y > 0.0) {
+			float thickness = r.x;
+			float blend = shadow_clipmap.header2.x > 0.5 ? 0.0 : max(smoothstep(0.8, 1.0, lens_dist / shadow_clipmap.levels[l].params.w), r.z);
+			if (blend > 0.0 && l + 1u < count) {
+				vec3 next = shadow_clipmap_level_thickness(l + 1u, q, n, p_none);
+				if (next.y > 0.0) {
+					thickness = mix(thickness, next.x, blend);
+				}
+			}
+			return thickness;
+		}
+	}
+	return p_none;
+}
+#endif // LIGHT_TRANSMITTANCE_USED
 #endif // SHADOW_CLIPMAP_ENABLED && !SHADOWS_DISABLED
 
 #endif //!defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
@@ -1414,7 +1667,7 @@ vec4 fog_process(vec3 vertex) {
 	if (scene_data_block.data.fog_sun_scatter > 0.001) {
 		vec4 sun_scatter = vec4(0.0);
 		float sun_total = 0.0;
-		vec3 view = normalize(vertex);
+		vec3 view = -scene_view_vector(scene_data_block.data, vertex);
 
 		for (uint i = 0; i < scene_data_block.data.directional_light_count; i++) {
 			vec3 light_color = directional_lights.data[i].color * directional_lights.data[i].energy;
@@ -1503,14 +1756,14 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 vertex = vertex_interp;
 #ifdef USE_MULTIVIEW
 	vec3 eye_offset = scene_data.eye_offset[ViewIndex].xyz;
-	vec3 view_highp = -normalize(vertex_interp - eye_offset);
+	vec3 view_highp = scene_view_vector(projection_matrix, vertex_interp, eye_offset);
 
 	// UV in our combined frustum space is used for certain screen uv processes where it's
 	// overkill to render separate left and right eye views
 	vec2 combined_uv = (combined_projected.xy / combined_projected.w) * 0.5 + 0.5;
 #else
 	vec3 eye_offset = vec3(0.0, 0.0, 0.0);
-	vec3 view_highp = -normalize(vertex_interp);
+	vec3 view_highp = scene_view_vector(projection_matrix, vertex_interp, vec3(0.0));
 #endif
 	vec3 albedo_highp = vec3(1.0);
 	vec3 backlight = vec3(0.0);
@@ -1525,6 +1778,24 @@ void fragment_shader(in SceneData scene_data) {
 	float rim_tint = 0.0;
 	float clearcoat = 0.0;
 	float clearcoat_roughness = 0.0;
+#ifdef CLEARCOAT_NORMAL_MAP_USED
+	vec3 clearcoat_normal_map = vec3(0.5, 0.5, 1.0);
+	float clearcoat_normal_map_depth = 1.0;
+#endif
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	vec3 clearcoat_tint = vec3(1.0);
+	float clearcoat_thickness = 1.0;
+#endif
+#ifdef LIGHT_SHEEN_USED
+	float sheen = 0.0;
+	vec3 sheen_color = vec3(1.0);
+	float sheen_roughness = 0.5;
+#endif
+#ifdef LIGHT_IRIDESCENCE_USED
+	float iridescence = 0.0;
+	float iridescence_ior = 1.3;
+	float iridescence_thickness = 400.0;
+#endif
 	float anisotropy = 0.0;
 	vec2 anisotropy_flow = vec2(1.0, 0.0);
 	vec3 energy_compensation = vec3(1.0);
@@ -1540,6 +1811,22 @@ void fragment_shader(in SceneData scene_data) {
 	float ao_light_affect = 0.0;
 
 	float alpha_highp = float(instances.data[instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT) / float(255.0);
+
+	if (sc_dithered_fade()) {
+		// Interleaved gradient noise: J. Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare",
+		// SIGGRAPH 2014. Stable on screen, so two objects fading over the same distances drop complementary pixels. With
+		// a temporal method (the camera is jittered then) it moves every frame, for the method to average.
+		vec2 dither_position = gl_FragCoord.xy;
+		if (scene_data.taa_jitter != vec2(0.0)) {
+			dither_position += 5.588238 * mod(float(scene_data.taa_frame_count), 64.0);
+		}
+		uint dither = uint(255.0 * fract(52.9829189 * fract(dot(dither_position, vec2(0.06711056, 0.00583715)))));
+		uint fade = instances.data[instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT;
+		if (bool(instances.data[instance_index].flags & INSTANCE_FLAGS_DITHER_INVERT) ? dither + fade < 255u : dither >= fade) {
+			discard;
+		}
+		alpha_highp = 1.0;
+	}
 
 #ifdef TANGENT_USED
 	vec3 binormal = binormal_interp;
@@ -1615,6 +1902,21 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 light_vertex = vertex;
 #endif //LIGHT_VERTEX_USED
 
+#ifdef DECAL_VERTEX_USED
+	vec3 decal_vertex = vertex;
+#endif // DECAL_VERTEX_USED
+#ifdef MAIN_LIGHT_VISIBILITY_USED
+	float main_light_visibility = 1.0;
+#endif // MAIN_LIGHT_VISIBILITY_USED
+#ifdef MAIN_LIGHT_DIRECTION_USED
+	vec3 main_light_direction = vec3(0.0);
+#ifndef MODE_RENDER_DEPTH
+	if (scene_data_block.data.directional_light_count > 0) {
+		main_light_direction = directional_lights.data[0].direction;
+	}
+#endif // !MODE_RENDER_DEPTH
+#endif // MAIN_LIGHT_DIRECTION_USED
+
 	mat3 model_normal_matrix;
 	if (bool(instances.data[instance_index].flags & INSTANCE_FLAGS_NON_UNIFORM_SCALE)) {
 		model_normal_matrix = transpose(inverse(mat3(read_model_matrix)));
@@ -1641,9 +1943,18 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 #endif
 
+#ifdef LIGHT_CLEARCOAT_NORMAL_USED
+	vec3 clearcoat_normal = normalize(normal_highp);
+#endif
 	{
 #CODE : FRAGMENT
 	}
+
+#if defined(DEPTH_USED) && !defined(MODE_RENDER_DEPTH)
+	// The depth pre-pass and this pass compile DEPTH separately, so the two can differ in the last bits, which shows as
+	// speckles. Bring this one a hair closer (reversed depth: larger) so it passes the test against the pre-pass.
+	gl_FragDepth += abs(gl_FragDepth) * 1e-6;
+#endif
 
 #if defined(SPECULAR_LOBES_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && !defined(USE_VERTEX_LIGHTING)
 	light_specular_lobes = hvec3(specular_lobes);
@@ -1665,9 +1976,9 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef LIGHT_VERTEX_USED
 	vertex = light_vertex;
 #ifdef USE_MULTIVIEW
-	vec3 view = -normalize(vertex - eye_offset);
+	vec3 view = scene_view_vector(projection_matrix, vertex, eye_offset);
 #else
-	vec3 view = -normalize(vertex);
+	vec3 view = scene_view_vector(projection_matrix, vertex, vec3(0.0));
 #endif //USE_MULTIVIEW
 #else
 	vec3 view = view_highp;
@@ -1676,6 +1987,12 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef NORMAL_USED
 	vec3 geo_normal = normalize(normal);
 #endif // NORMAL_USED
+
+#ifdef LIGHT_CLEARCOAT_NORMAL_USED
+	clearcoat_normal = normalize(clearcoat_normal);
+#elif defined(LIGHT_CLEARCOAT_USED) && defined(NORMAL_USED)
+	vec3 clearcoat_normal = geo_normal;
+#endif
 
 #ifndef USE_SHADOW_TO_OPACITY
 
@@ -1736,13 +2053,13 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef ALPHA_HASH_USED
 	vec3 object_pos = (inverse(read_model_matrix) * inv_view_matrix * vec4(vertex, 1.0)).xyz;
 #ifdef MODE_RENDER_MATERIAL
-	if (alpha < compute_alpha_hash_threshold(object_pos, alpha_hash_scale)) {
+	if (alpha < compute_alpha_hash_threshold(object_pos, alpha_hash_scale, scene_data.taa_jitter, scene_data.taa_frame_count)) {
 		alpha = 0.0;
 	} else {
 		alpha = 1.0;
 	}
 #else
-	if (alpha < compute_alpha_hash_threshold(object_pos, alpha_hash_scale)) {
+	if (alpha < compute_alpha_hash_threshold(object_pos, alpha_hash_scale, scene_data.taa_jitter, scene_data.taa_frame_count)) {
 		discard;
 	}
 #endif // MODE_RENDER_MATERIAL
@@ -1781,6 +2098,14 @@ void fragment_shader(in SceneData scene_data) {
 #elif defined(NORMAL_USED)
 	normal = geo_normal;
 #endif // NORMAL_MAP_USED
+
+#ifdef CLEARCOAT_NORMAL_MAP_USED
+	{
+		vec3 cc_map = vec3(clearcoat_normal_map.xy * 2.0 - 1.0, 0.0);
+		cc_map.z = sqrt(max(0.0, 1.0 - dot(cc_map.xy, cc_map.xy)));
+		clearcoat_normal = normalize(mix(clearcoat_normal, tangent * cc_map.x + binormal * cc_map.y + clearcoat_normal * cc_map.z, clearcoat_normal_map_depth));
+	}
+#endif // CLEARCOAT_NORMAL_MAP_USED
 
 #ifdef BENT_NORMAL_MAP_USED
 	bent_normal_map.xy = bent_normal_map.xy * 2.0 - 1.0;
@@ -1931,7 +2256,11 @@ void fragment_shader(in SceneData scene_data) {
 					continue; //not masked
 				}
 
+#ifdef DECAL_VERTEX_USED
+				vec3 uv_local = (decals.data[decal_index].xform * vec4(decal_vertex, 1.0)).xyz;
+#else
 				vec3 uv_local = (decals.data[decal_index].xform * vec4(vertex, 1.0)).xyz;
+#endif // DECAL_VERTEX_USED
 				if (any(lessThan(uv_local, vec3(0.0, -1.0, 0.0))) || any(greaterThan(uv_local, vec3(1.0)))) {
 					continue; //out of decal
 				}
@@ -2050,6 +2379,30 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 indirect_specular_light = vec3(0.0, 0.0, 0.0);
 	vec3 diffuse_light = vec3(0.0, 0.0, 0.0);
 	vec3 ambient_light = vec3(0.0, 0.0, 0.0);
+#if defined(LIGHT_CLEARCOAT_LAYER_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	cc_layer_absorption = pow(max(vec3(clearcoat_tint), vec3(1e-4)), vec3(max(clearcoat_thickness, 0.0)));
+	{
+		// A rough coat blurs what is under it: OpenPBR's roughening, r' = (r^4 + 2 r_coat^4)^(1/4). r_coat^4 is the
+		// coat's GGX alpha squared, and its alpha here is the one its own lobe uses.
+		float coat_alpha = mix(0.001, 0.1, clearcoat_roughness);
+		float r2 = roughness * roughness;
+		float widened = sqrt(sqrt(min(1.0, r2 * r2 + 2.0 * coat_alpha * coat_alpha)));
+		roughness = mix(roughness, widened, clearcoat);
+	}
+#endif // LIGHT_CLEARCOAT_LAYER_USED
+#if defined(LIGHT_SHEEN_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	sheen_setup(sheen, sheen_color, sheen_roughness, clamp(dot(normal, view), 0.0, 1.0));
+#endif
+#if defined(LIGHT_IRIDESCENCE_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	{
+		vec3 irid_f0 = F0(metallic, specular, albedo);
+#ifdef LIGHT_CLEARCOAT_USED
+		irid_f0 = mix(irid_f0, f0_Clear_Coat_To_Surface(irid_f0), clearcoat);
+#endif
+		iridescence_setup(iridescence, iridescence_ior, iridescence_thickness, vec3(irid_f0), float(dot(normal, view)));
+	}
+#endif
+
 #ifndef MODE_UNSHADED
 	// Used in regular draw pass and when drawing SDFs for SDFGI and materials for VoxelGI.
 	emission *= scene_data.emissive_exposure_normalization;
@@ -2142,8 +2495,8 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 cc_ref_vec = vec3(0.0);
 
 	if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_REFLECTION_CUBEMAP)) {
-		cc_ref_vec = reflect(-view, geo_normal);
-		cc_ref_vec = mix(cc_ref_vec, geo_normal, mix(0.001, 0.1, clearcoat_roughness));
+		cc_ref_vec = reflect(-view, clearcoat_normal);
+		cc_ref_vec = mix(cc_ref_vec, clearcoat_normal, mix(0.001, 0.1, clearcoat_roughness));
 
 		vec3 cc_radiance_ref_vec = scene_data.radiance_inverse_xform * cc_ref_vec;
 		float roughness_lod = sqrt(mix(0.001, 0.1, clearcoat_roughness)) * MAX_ROUGHNESS_LOD;
@@ -2294,7 +2647,7 @@ void fragment_shader(in SceneData scene_data) {
 								rim, rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-								clearcoat, clearcoat_roughness, geo_normal,
+								clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 								binormal,
@@ -2641,6 +2994,9 @@ void fragment_shader(in SceneData scene_data) {
 		indirect_specular_light *= specular_occlusion;
 #endif // BENT_NORMAL_MAP_USED
 #endif // SPECULAR_OCCLUSION_DISABLED
+#ifdef LIGHT_SHEEN_USED
+		sheen_irradiance = ambient_light;
+#endif
 		ambient_light *= albedo.rgb;
 
 		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL)) {
@@ -2651,6 +3007,9 @@ void fragment_shader(in SceneData scene_data) {
 #endif // USE_MULTIVIEW
 			ambient_light *= 1.0 - ssil.a;
 			ambient_light += ssil.rgb * albedo.rgb;
+#ifdef LIGHT_SHEEN_USED
+			sheen_irradiance = sheen_irradiance * (1.0 - ssil.a) + ssil.rgb;
+#endif
 		}
 
 		//process ssr
@@ -2702,6 +3061,28 @@ void fragment_shader(in SceneData scene_data) {
 	f0 = mix(f0, f0_Clear_Coat_To_Surface(f0), clearcoat);
 #endif
 
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON)
+	// Diffuse energy preservation: what the specular lobe reflects is not there for the diffuse one, so both diffuse parts
+	// are scaled by 1 - E_spec. E_spec is the directional albedo of the dielectric's specular lobe for this view, computed as
+	// the reflections are: the split sum's two terms (Karis, "Real Shading in Unreal Engine 4", SIGGRAPH 2013 course), times
+	// the multiple scattering compensation (Filament documentation, "Energy loss in specular reflectance"). Metals have no
+	// diffuse part, so the dielectric's F0 alone is what counts.
+	float diffuse_energy;
+	{
+		float dielectric_f0 = 0.16 * specular * specular;
+#ifdef LIGHT_CLEARCOAT_USED
+		dielectric_f0 = mix(dielectric_f0, f0_Clear_Coat_To_Surface(vec3(dielectric_f0)).x, clearcoat);
+#endif
+		vec2 split_sum = prefiltered_dfg(roughness, clamp(dot(normal, view), 0.0001, 1.0));
+		float f90 = clamp(50.0 * dielectric_f0, 0.0, 1.0);
+		float e_spec = get_energy_compensation(vec3(dielectric_f0), split_sum.y).x * ((f90 - dielectric_f0) * split_sum.x + dielectric_f0 * split_sum.y);
+		diffuse_energy = 1.0 - clamp(e_spec, 0.0, 1.0);
+#ifdef LIGHT_IRIDESCENCE_USED
+		diffuse_energy = mix(diffuse_energy, 1.0, iridescence_amount); // iridescence_base_scale() takes its place.
+#endif
+	}
+#endif
+
 #ifndef AMBIENT_LIGHT_DISABLED
 	{
 #if defined(DIFFUSE_TOON)
@@ -2712,26 +3093,50 @@ void fragment_shader(in SceneData scene_data) {
 		float NdotV = clamp(dot(normal, view), 0.0001, 1.0);
 		vec2 envBRDF = prefiltered_dfg(roughness, NdotV);
 		// Multiscattering
+#ifdef LIGHT_IRIDESCENCE_USED
+		energy_compensation = get_energy_compensation(mix(f0, iridescence_fresnel, iridescence_amount), envBRDF.y);
+#else
 		energy_compensation = get_energy_compensation(f0, envBRDF.y);
+#endif
 
 		// cheap luminance approximation
 		float f90 = clamp(50.0 * f0.g, metallic, 1.0);
+#ifdef LIGHT_IRIDESCENCE_USED
+		// The film's term stands for both F0 and F90, so the split sum's total is what reflects it.
+		indirect_specular_light *= energy_compensation * mix((f90 - f0) * envBRDF.x + f0 * envBRDF.y, iridescence_fresnel * envBRDF.y, iridescence_amount);
+#else
 		indirect_specular_light *= energy_compensation * ((f90 - f0) * envBRDF.x + f0 * envBRDF.y);
+#endif
 
 #ifdef LIGHT_CLEARCOAT_USED
-		float geo_NdotV = max(dot(geo_normal, view), 0.0001); // We want to use geometric normal, not normal_map
+		float geo_NdotV = max(dot(clearcoat_normal, view), 0.0001); // We want to use geometric normal, not normal_map
 		// The clearcoat layer assumes an IOR of 1.5 (4% reflectance).
 		// Attenuate underlying diffuse/specular by clearcoat fresnel (ONLY fresnel, hence we don't just invert the BRDF below).
 		float NdotV5 = SchlickFresnel(geo_NdotV);
 		float F = mix(0.04, 1.0, NdotV5) * clearcoat;
 		float cc_attenuation = 1.0 - F;
 
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+		{
+			// In and out: the reflection goes in along the mirror of the view, sky light from all around.
+			float cc_path = cc_layer_path(geo_NdotV);
+			ambient_light *= cc_attenuation * CC_LAYER_DIFFUSE_ENTRY(clearcoat) * cc_layer_tint(cc_path + CC_LAYER_DIFFUSE_PATH, clearcoat);
+			indirect_specular_light *= cc_attenuation * cc_attenuation * cc_layer_tint(2.0 * cc_path, clearcoat);
+		}
+#else
 		ambient_light *= cc_attenuation;
 		indirect_specular_light *= cc_attenuation;
+#endif // LIGHT_CLEARCOAT_LAYER_USED
+#ifdef LIGHT_SHEEN_USED
+		sheen_coat_attenuation = cc_attenuation; // The coat lies over the sheen too.
+#endif
 
 		// Clearcoat Layer
 		// We don't need DFG for clearcoat, so we can use the fresnel directly.
 		indirect_specular_light += cc_specular_light * F;
+#ifdef LIGHT_SHEEN_USED
+		sheen_coat_ambient = cc_specular_light * F;
+#endif
 #endif
 
 #endif // DIFFUSE_TOON
@@ -2745,7 +3150,11 @@ void fragment_shader(in SceneData scene_data) {
 
 #ifdef USE_VERTEX_LIGHTING
 	diffuse_light += diffuse_light_interp.rgb;
+#ifdef LIGHT_IRIDESCENCE_USED
+	direct_specular_light += specular_light_interp.rgb * mix(f0, iridescence_fresnel, iridescence_amount);
+#else
 	direct_specular_light += specular_light_interp.rgb * f0;
+#endif
 #endif
 
 	{ // Directional light.
@@ -2813,7 +3222,7 @@ void fragment_shader(in SceneData scene_data) {
 
 #ifdef SHADOW_CLIPMAP_ENABLED
 					if ((directional_lights.data[i].rt_shadow & 2u) != 0u) {
-						shadow = shadow_clipmap_sample(vertex, geo_normal, light_dir, directional_lights.data[i].soft_shadow_scale);
+						shadow = shadow_clipmap_sample(vertex, geo_normal, light_dir, directional_lights.data[i].soft_shadow_scale, directional_lights.data[i].softshadow_angle * directional_lights.data[i].soft_shadow_scale);
 					} else
 #endif
 						//version with soft shadows, more expensive
@@ -2829,11 +3238,7 @@ void fragment_shader(in SceneData scene_data) {
 								vec4 pssm_coord = (directional_lights.data[i].shadow_matrix1 * v);
 								pssm_coord /= pssm_coord.w;
 
-								float range_pos = dot(directional_lights.data[i].direction, v.xyz);
-								float range_begin = directional_lights.data[i].shadow_range_begin.x;
-								float test_radius = (range_pos - range_begin) * directional_lights.data[i].softshadow_angle;
-								vec2 tex_scale = directional_lights.data[i].uv_scale1 * test_radius;
-								shadow = sample_directional_soft_shadow(directional_shadow_atlas, pssm_coord.xyz, tex_scale * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
+								shadow = sample_directional_soft_shadow(directional_shadow_atlas, directional_lights.data[i].shadow_matrix1, pssm_coord.xyz, geo_normal, light_dir, directional_lights.data[i].softshadow_angle * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
 								blend_count++;
 							}
 
@@ -2845,11 +3250,7 @@ void fragment_shader(in SceneData scene_data) {
 								vec4 pssm_coord = (directional_lights.data[i].shadow_matrix2 * v);
 								pssm_coord /= pssm_coord.w;
 
-								float range_pos = dot(directional_lights.data[i].direction, v.xyz);
-								float range_begin = directional_lights.data[i].shadow_range_begin.y;
-								float test_radius = (range_pos - range_begin) * directional_lights.data[i].softshadow_angle;
-								vec2 tex_scale = directional_lights.data[i].uv_scale2 * test_radius;
-								float s = sample_directional_soft_shadow(directional_shadow_atlas, pssm_coord.xyz, tex_scale * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
+								float s = sample_directional_soft_shadow(directional_shadow_atlas, directional_lights.data[i].shadow_matrix2, pssm_coord.xyz, geo_normal, light_dir, directional_lights.data[i].softshadow_angle * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
 
 								if (blend_count == 0) {
 									shadow = s;
@@ -2870,11 +3271,7 @@ void fragment_shader(in SceneData scene_data) {
 								vec4 pssm_coord = (directional_lights.data[i].shadow_matrix3 * v);
 								pssm_coord /= pssm_coord.w;
 
-								float range_pos = dot(directional_lights.data[i].direction, v.xyz);
-								float range_begin = directional_lights.data[i].shadow_range_begin.z;
-								float test_radius = (range_pos - range_begin) * directional_lights.data[i].softshadow_angle;
-								vec2 tex_scale = directional_lights.data[i].uv_scale3 * test_radius;
-								float s = sample_directional_soft_shadow(directional_shadow_atlas, pssm_coord.xyz, tex_scale * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
+								float s = sample_directional_soft_shadow(directional_shadow_atlas, directional_lights.data[i].shadow_matrix3, pssm_coord.xyz, geo_normal, light_dir, directional_lights.data[i].softshadow_angle * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
 
 								if (blend_count == 0) {
 									shadow = s;
@@ -2895,11 +3292,7 @@ void fragment_shader(in SceneData scene_data) {
 								vec4 pssm_coord = (directional_lights.data[i].shadow_matrix4 * v);
 								pssm_coord /= pssm_coord.w;
 
-								float range_pos = dot(directional_lights.data[i].direction, v.xyz);
-								float range_begin = directional_lights.data[i].shadow_range_begin.w;
-								float test_radius = (range_pos - range_begin) * directional_lights.data[i].softshadow_angle;
-								vec2 tex_scale = directional_lights.data[i].uv_scale4 * test_radius;
-								float s = sample_directional_soft_shadow(directional_shadow_atlas, pssm_coord.xyz, tex_scale * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
+								float s = sample_directional_soft_shadow(directional_shadow_atlas, directional_lights.data[i].shadow_matrix4, pssm_coord.xyz, geo_normal, light_dir, directional_lights.data[i].softshadow_angle * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
 
 								if (blend_count == 0) {
 									shadow = s;
@@ -3080,11 +3473,11 @@ void fragment_shader(in SceneData scene_data) {
 			float transmittance_z = transmittance_depth;
 #ifndef SHADOWS_DISABLED
 #ifdef SHADOW_CLIPMAP_ENABLED
-			// The clipmap holds no depth the thickness could be read from.
-			if (directional_lights.data[i].shadow_opacity > 0.001 && (directional_lights.data[i].rt_shadow & 2u) == 0u) {
-#else
-			if (directional_lights.data[i].shadow_opacity > 0.001) {
+			if (directional_lights.data[i].shadow_opacity > 0.001 && (directional_lights.data[i].rt_shadow & 2u) != 0u) {
+				transmittance_z = shadow_clipmap_thickness(vertex, geo_normal, transmittance_depth);
+			} else
 #endif
+					if (directional_lights.data[i].shadow_opacity > 0.001) {
 				float depth_z = -vertex.z;
 
 				if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
@@ -3143,6 +3536,12 @@ void fragment_shader(in SceneData scene_data) {
 			shadow = mix(1.0, shadow, directional_lights.data[i].shadow_opacity);
 #endif
 
+#ifdef MAIN_LIGHT_VISIBILITY_USED
+			if (i == 0) {
+				shadow *= main_light_visibility;
+			}
+#endif // MAIN_LIGHT_VISIBILITY_USED
+
 			blur_shadow(shadow);
 
 			if (scene_data.micro_shadow_opacity > 0.0) {
@@ -3186,7 +3585,7 @@ void fragment_shader(in SceneData scene_data) {
 					rim, rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-					clearcoat, clearcoat_roughness, geo_normal,
+					clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 					binormal,
@@ -3252,7 +3651,7 @@ void fragment_shader(in SceneData scene_data) {
 						rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-						clearcoat, clearcoat_roughness, geo_normal,
+						clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 						binormal, tangent, anisotropy,
@@ -3315,7 +3714,7 @@ void fragment_shader(in SceneData scene_data) {
 						rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-						clearcoat, clearcoat_roughness, geo_normal,
+						clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 						binormal, tangent, anisotropy,
@@ -3378,7 +3777,7 @@ void fragment_shader(in SceneData scene_data) {
 						rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-						clearcoat, clearcoat_roughness, geo_normal,
+						clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif
 #ifdef LIGHT_ANISOTROPY_USED
 						binormal, tangent, anisotropy,
@@ -3421,7 +3820,17 @@ void fragment_shader(in SceneData scene_data) {
 
 	{
 		vec3 local_pos = (implementation_data.sdf_to_bounds * vec4(vertex, 1.0)).xyz;
-		ivec3 grid_pos = implementation_data.sdf_offset + ivec3(local_pos * vec3(implementation_data.sdf_size));
+		ivec3 local_voxel = ivec3(local_pos * vec3(implementation_data.sdf_size));
+		if (implementation_data.sdf_stable_voxels) {
+			// A wall often lies exactly on the boundary between two voxels, and float rounding, which changes with the
+			// region being voxelised, then picked the one it filled. A hundredth of a voxel of bias picks the upper one
+			// every time, without moving the wall.
+			local_voxel = ivec3(floor(local_pos * vec3(implementation_data.sdf_size) + 0.01));
+			if (any(lessThan(local_voxel, ivec3(0))) || any(greaterThanEqual(local_voxel, implementation_data.sdf_size))) {
+				discard; // The neighbouring region's voxel.
+			}
+		}
+		ivec3 grid_pos = implementation_data.sdf_offset + local_voxel;
 
 		uint albedo16 = 0x1; //solid flag
 		albedo16 |= clamp(uint(albedo.r * 31.0), 0, 31) << 11;
@@ -3452,7 +3861,10 @@ void fragment_shader(in SceneData scene_data) {
 		}
 
 #ifdef NO_IMAGE_ATOMICS
-		imageStore(geom_facing_grid, grid_pos, uvec4(imageLoad(geom_facing_grid, grid_pos).r | facing_bits)); //store facing bits
+		// Two surfaces in one voxel write here at once, so a load, OR and store loses bits, a different set each run.
+		// Each direction gets its own texel instead (the image is six times as wide), which SDFGI's preprocess
+		// shader gathers back into bits (MODE_RESOLVE_FACING).
+		imageStore(geom_facing_grid, ivec3(grid_pos.x * 6 + findMSB(facing_bits), grid_pos.yz), uvec4(1));
 #else
 		imageAtomicOr(geom_facing_grid, grid_pos, facing_bits); //store facing bits
 #endif
@@ -3585,6 +3997,28 @@ void fragment_shader(in SceneData scene_data) {
 	// apply metallic
 	diffuse_light *= 1.0 - metallic;
 	ambient_light *= 1.0 - metallic;
+
+#if defined(DIFFUSE_OREN_NAYAR) && !defined(MODE_UNSHADED)
+	// Sky and indirect light by the model's directional albedo rather than Lambert's (the albedo is in it already).
+	ambient_light *= eon_ambient_albedo(albedo.rgb, clamp(dot(normal, view), float(0.0), float(1.0)), roughness);
+#endif
+
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(MODE_UNSHADED)
+	ambient_light *= diffuse_energy;
+// A light() function writes what it wants; without a specular highlight there is nothing to take from.
+#if !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
+	diffuse_light *= diffuse_energy;
+#endif
+#endif
+
+#if defined(LIGHT_IRIDESCENCE_USED) && !defined(MODE_UNSHADED)
+	diffuse_light *= iridescence_base_scale();
+	ambient_light *= iridescence_base_scale();
+#endif
+
+#if defined(LIGHT_SHEEN_USED) && !defined(MODE_UNSHADED)
+	sheen_layer(ao, diffuse_light, ambient_light, direct_specular_light, indirect_specular_light);
+#endif
 
 #ifndef FOG_DISABLED
 	//restore fog

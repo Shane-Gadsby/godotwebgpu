@@ -458,18 +458,8 @@ void RendererSceneRenderRD::_render_buffers_copy_depth_texture(const RenderDataR
 		} else {
 			RID depth_back_fb = FramebufferCacheRD::get_singleton()->get_cache(depth_back_texture);
 			if (p_use_msaa) {
-				// See API_TRAIT_MAX_SUPPORTED_TEXTURE_SAMPLES's doc comment
-				// (rendering_device_driver.h) and the identical clamp in
-				// render_forward_clustered.cpp -- webgpu_notes/TASKS.md Task 24 round 5.
-				const uint32_t max_supported_samples = RD::get_singleton()->get_max_supported_texture_samples();
-				const int texture_multisamples[RSE::VIEWPORT_MSAA_MAX] = {
-					(int)MIN(1u, max_supported_samples),
-					(int)MIN(2u, max_supported_samples),
-					(int)MIN(4u, max_supported_samples),
-					(int)MIN(8u, max_supported_samples),
-				};
-
-				resolve_effects->resolve_depth_raster(rb->get_depth_msaa(v), depth_back_fb, texture_multisamples[rb->get_msaa_3d()]);
+				// The samples the texture really has, which may not be what the viewport asks for.
+				resolve_effects->resolve_depth_raster(rb->get_depth_msaa(v), depth_back_fb, 1 << int(rb->get_texture_samples()));
 			} else {
 				copy_effects->copy_to_fb_rect(depth_texture, depth_back_fb, Rect2i(0, 0, size.x, size.y));
 			}
@@ -757,7 +747,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			// texture with real depth values), not a native depth-format texture, and the
 			// compute shader needs a genuinely different WGSL type to read it correctly on
 			// WebGPU. See webgpu_notes/TASKS.md Task 24 round 4.
-			bool msaa_resolved_depth = rb->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
+			bool msaa_resolved_depth = rb->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED && !rb->has_separate_depth_resolve();
 			for (uint32_t i = 0; i < rb->get_view_count(); i++) {
 				buffers.base_texture = use_upscaled_texture ? rb->get_upscaled_texture(i) : rb->get_internal_texture(i);
 				buffers.depth_texture = rb->get_depth_texture(i);
@@ -846,6 +836,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		rb->set_auto_exposure_version(auto_exposure_version);
 
 		double step = RSG::camera_attributes->camera_attributes_get_auto_exposure_adjust_speed(p_render_data->camera_attributes) * time_step;
+		const Vector2 stops = RSG::camera_attributes->camera_attributes_get_auto_exposure_stop_steps(p_render_data->camera_attributes, time_step);
 		float auto_exposure_min_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_min_sensitivity(p_render_data->camera_attributes);
 		float auto_exposure_max_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_max_sensitivity(p_render_data->camera_attributes);
 		// Metering modes other than Average are compute reductions of their own (CameraMetering), writing the same
@@ -861,9 +852,10 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			metering_settings.max_luminance = auto_exposure_max_sensitivity;
 			metering_settings.adjust = step;
 			metering_settings.set = set_immediate;
+			metering_settings.stops = stops;
 			camera_metering->meter_exposure(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, camera_metering->get_buffers(rb), metering_settings);
 		} else {
-			luminance->luminance_reduction(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate, metering.log_average);
+			luminance->luminance_reduction(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate, metering.log_average, stops);
 		}
 
 		// Swap final reduce with prev luminance.
@@ -1096,6 +1088,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			float max_value = using_hdr ? p_render_data->window_output_max_value : 1.0;
 
 			tonemap.tonemap_mode = environment_get_tone_mapper(p_render_data->environment);
+			tonemap.tonemap_custom_acescg = RendererEnvironmentStorage::get_singleton()->environment_get_tonemap_custom_working_space(p_render_data->environment) == RSE::ENV_TONEMAP_WORKING_SPACE_ACESCG;
 			RendererEnvironmentStorage::TonemapParameters params = environment_get_tonemap_parameters(p_render_data->environment, limit_agx_white, max_value);
 			tonemap.tonemapper_params[0] = params.tonemapper_params[0];
 			tonemap.tonemapper_params[1] = params.tonemapper_params[1];
@@ -1126,6 +1119,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		}
 		if (can_use_effects && p_render_data->environment.is_valid()) {
 			_setup_color_grading(tonemap, p_render_data->environment, true);
+			tonemap.use_scene_grading = environment_is_scene_grading_active(p_render_data->environment);
 		}
 
 		tonemap.luminance_multiplier = rb->get_luminance_multiplier();
@@ -1355,6 +1349,7 @@ void RendererSceneRenderRD::_post_process_subpass(RID p_source_texture, RID p_fr
 		float max_value = using_hdr ? p_render_data->window_output_max_value : 1.0;
 
 		tonemap.tonemap_mode = environment_get_tone_mapper(p_render_data->environment);
+		tonemap.tonemap_custom_acescg = RendererEnvironmentStorage::get_singleton()->environment_get_tonemap_custom_working_space(p_render_data->environment) == RSE::ENV_TONEMAP_WORKING_SPACE_ACESCG;
 		RendererEnvironmentStorage::TonemapParameters params = environment_get_tonemap_parameters(p_render_data->environment, limit_agx_white, max_value);
 		tonemap.tonemapper_params[0] = params.tonemapper_params[0];
 		tonemap.tonemapper_params[1] = params.tonemapper_params[1];
@@ -1404,6 +1399,7 @@ void RendererSceneRenderRD::_post_process_subpass(RID p_source_texture, RID p_fr
 	if (can_use_effects && p_render_data->environment.is_valid()) {
 		// Inside the render pass: _update_color_grading() made the LUT before it began.
 		_setup_color_grading(tonemap, p_render_data->environment, false);
+		tonemap.use_scene_grading = environment_is_scene_grading_active(p_render_data->environment);
 	}
 
 	tonemap.texture_size = Vector2i(target_size.x, target_size.y);

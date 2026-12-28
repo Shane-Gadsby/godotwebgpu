@@ -300,8 +300,17 @@ void HtmlElement::set_text_content(const String &p_text) {
 			return;
 		}
 	}
+	// As in set_inner_html(): dropping one child's bindings may destroy others.
+	LocalVector<NodeId> children;
+	LocalVector<uint32_t> generations;
 	for (NodeId c = view->dom.public_first_child(node); c != INVALID_NODE; c = view->dom.public_next_sibling(c)) {
-		view->notify_subtree_removed(c);
+		children.push_back(c);
+		generations.push_back(view->dom.get(c).generation);
+	}
+	for (uint32_t i = 0; i < children.size(); i++) {
+		if (view->dom.is_alive(children[i], generations[i])) {
+			view->notify_subtree_removed(children[i]);
+		}
 	}
 	view->dom.set_text_content(node, p_text);
 	view->note_node_changed(node);
@@ -318,12 +327,13 @@ void HtmlElement::set_inner_html(const String &p_html) {
 	const Error err = html_parse_fragment(p_html, view->dom, node, fresh);
 	ERR_FAIL_COND_MSG(err != OK, "Could not parse the HTML fragment.");
 	mark_mod_markup(*view, fresh);
-	NodeId c = view->dom.public_first_child(node);
-	while (c != INVALID_NODE) {
-		const NodeId next = view->dom.public_next_sibling(c);
+	// The first child is asked for again each time: dropping the template of a bind:for takes its rows, the next siblings, with it.
+	for (NodeId c = view->dom.public_first_child(node); c != INVALID_NODE; c = view->dom.public_first_child(node)) {
+		const uint32_t child_generation = view->dom.get(c).generation;
 		view->notify_subtree_removed(c);
-		view->dom.destroy_subtree(c);
-		c = next;
+		if (view->dom.is_alive(c, child_generation)) {
+			view->dom.destroy_subtree(c);
+		}
 	}
 	for (const NodeId n : fresh) {
 		view->dom.append_child(node, n);
@@ -548,7 +558,13 @@ bool HtmlElement::set_style_typed(const StringName &p_property, const Variant &p
 // A uniform of the element's -godot-material set from script. It wins over -godot-shader-params; a null value takes it back.
 void HtmlElement::set_shader_parameter(const String &p_name, const Variant &p_value) {
 	ELEMENT_VIEW_QUIET();
-	HashMap<StringName, Variant> &params = view->script_shader_params[node];
+	const uint32_t slot_generation = view->dom.get(node).generation;
+	ScriptShaderParams &held = view->script_shader_params[node];
+	if (held.node_generation != slot_generation) {
+		held.values.clear(); // the element that had this node's place before
+		held.node_generation = slot_generation;
+	}
+	HashMap<StringName, Variant> &params = held.values;
 	if (p_value.get_type() == Variant::NIL) {
 		params.erase(StringName(p_name));
 	} else {
@@ -602,8 +618,8 @@ void HtmlElement::queue_draw() {
 
 Variant HtmlElement::get_shader_parameter(const String &p_name) const {
 	ELEMENT_VIEW(Variant());
-	const HashMap<StringName, Variant> *params = view->script_shader_params.getptr(node);
-	const Variant *v = params ? params->getptr(StringName(p_name)) : nullptr;
+	const ScriptShaderParams *params = view->script_shader_params.getptr(node);
+	const Variant *v = params && params->node_generation == view->dom.get(node).generation ? params->values.getptr(StringName(p_name)) : nullptr;
 	return v ? *v : Variant();
 }
 

@@ -793,10 +793,12 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) 
 
 	// WebGL 2 cannot take precompiled shaders, so nothing can be baked; the browser compiles each program the first time
 	// something is drawn with it. With this on, the export lists the programs the game uses and the build compiles them
-	// before its first frame (drivers/gles3/shader_warmup_gles3.h, webgpu_notes/TASKS.md, board task 382). Off by
-	// default: loading takes longer and every compiled program stays in the GPU's memory.
+	// while it loads (drivers/gles3/shader_warmup_gles3.h, webgpu_notes/TASKS.md, board task 382). It waits for those of
+	// its first frames and compiles the rest behind itself, so a long list does not hold the first scene. Off by default:
+	// loading takes longer and every compiled program stays in the GPU's memory.
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_warmup/compile_shaders_while_loading"), false));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_warmup/record_scenes"), true));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_warmup/wait_for_all_shaders"), false));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::ARRAY, "shader_warmup/extra_lists", PROPERTY_HINT_ARRAY_TYPE, itos(Variant::STRING) + "/" + itos(PROPERTY_HINT_GLOBAL_FILE) + ":*.glshaders"), Array()));
 }
 
@@ -1444,6 +1446,7 @@ static const WebNativeOnlyMarker web_native_only_markers[] = {
 	{ "scaling_3d_mode = 7", WEB_NATIVE_ONLY_FSR3 },
 	{ "fsr3_frame_generation", WEB_NATIVE_ONLY_FSR3_FRAME_GENERATION },
 	{ "\"generate/virtual_geometry\": true", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
+	{ "\"generate/virtual_geometry\": 1", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
 	{ "generate_virtual_geometry", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
 	{ "set_virtual_geometry", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
 	{ "gpu_driven_enabled", WEB_NATIVE_ONLY_GPU_DRIVEN },

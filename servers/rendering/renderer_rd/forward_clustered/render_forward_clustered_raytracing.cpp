@@ -336,6 +336,11 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 		return;
 	}
 	const bool instanced = is_multimesh || is_particles;
+	// Debugging aid: GODOT_RT_SKIP=skinned leaves skinned and blend shaped instances out.
+	static const bool skip_skinned = OS::get_singleton()->get_environment("GODOT_RT_SKIP").split(",").has("skinned");
+	if (skip_skinned && !instanced && geometry_instance->mesh_instance.is_valid()) {
+		return;
+	}
 
 	uint64_t seen_surfaces = 0;
 	LocalVector<void *> seen_particle_surfaces;
@@ -471,7 +476,9 @@ void RenderForwardClustered::_raytracing_collect_surfaces(const RaytracingInstan
 				continue;
 			}
 			request.vertex_buffer = mesh_storage->mesh_surface_get_vertex_buffer_rd_rid(mesh, surface_index);
-			request.version = surface.version;
+			// The mesh's own version, not surface.version, which moves every time a skinned or blend shaped instance is
+			// deformed: the entry holds indices and attributes, which deforming does not change.
+			request.version = mesh_storage->mesh_surface_get_geometry_version(sd->surface);
 			request.index_buffer = surface.index_buffer;
 			request.index_count = surface.index_count;
 			request.indices_16 = surface.vertex_count <= 65536;
@@ -522,6 +529,12 @@ void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool
 	}
 	rt.pending = false;
 
+	// Debugging aid: GODOT_RT_SKIP=all renders as if no viewport had asked for ray tracing, the control for a fault hunt.
+	static const bool skip_all = OS::get_singleton()->get_environment("GODOT_RT_SKIP").split(",").has("all");
+	if (skip_all) {
+		return;
+	}
+
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 	if (p_is_reflection_probe || rb.is_null() || !rb->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED)) {
 		return;
@@ -535,6 +548,12 @@ void RenderForwardClustered::_raytracing_begin(RenderDataRD *p_render_data, bool
 
 	for (int i = 0; i < RSE::VIEWPORT_RAYTRACING_FEATURE_MAX; i++) {
 		rt.quality[i] = RSG::viewport->viewport_get_raytracing_quality(rt.pending_viewport, RSE::ViewportRaytracingFeature(i));
+		// Debugging aid: GODOT_RT_SKIP=shadows, ao, reflections or gi turns one ray traced effect off whatever the viewport asks.
+		static const char *feature_names[RSE::VIEWPORT_RAYTRACING_FEATURE_MAX] = { "shadows", "ao", "reflections", "gi" };
+		static const Vector<String> skip = OS::get_singleton()->get_environment("GODOT_RT_SKIP").split(",");
+		if (skip.has(feature_names[i])) {
+			rt.quality[i] = RSE::VIEWPORT_RAYTRACING_QUALITY_OFF;
+		}
 	}
 
 	// The surface caches are what says which shader, so which meshes are solid, and they are rebuilt lazily.

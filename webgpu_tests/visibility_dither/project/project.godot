@@ -1,0 +1,16 @@
+; Fixture for run.sh and run_web.mjs: the dithered visibility range fade (task 1153).
+config_version=5
+
+[application]
+
+config/name="visibility_dither"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=512
+window/size/viewport_height=512
+
+[rendering]
+
+textures/vram_compression/import_etc2_astc=true

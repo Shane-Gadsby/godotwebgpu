@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/config/project_settings.h"
 #include "scene/gui/dialogs.h"
 
 class Button;
@@ -99,6 +100,7 @@ private:
 	OptionButton *vcs_metadata_selection = nullptr;
 
 	CheckBox *edit_check_box = nullptr;
+	CheckBox *cinematic_check_box = nullptr;
 
 	EditorFileDialog *fdialog_project = nullptr;
 	EditorFileDialog *fdialog_install = nullptr;
@@ -162,6 +164,9 @@ public:
 
 	void ask_for_path_and_show();
 	void show_dialog(bool p_reset_name = true, bool p_is_confirmed = true);
+
+	// What every project.godot the dialog creates holds beside its name and renderer.
+	static ProjectSettings::CustomMap get_new_project_defaults();
 
 	ProjectDialog();
 };

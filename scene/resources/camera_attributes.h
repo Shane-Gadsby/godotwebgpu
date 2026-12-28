@@ -60,6 +60,7 @@ public:
 		METERING_MODE_CENTER_WEIGHTED,
 		METERING_MODE_SPOT,
 		METERING_MODE_HIGHLIGHT_WEIGHTED,
+		METERING_MODE_HISTOGRAM,
 	};
 
 private:
@@ -78,6 +79,12 @@ protected:
 	float auto_exposure_max = 64.0;
 	float auto_exposure_speed = 0.5;
 	float auto_exposure_scale = 0.4;
+	float auto_exposure_compensation = 0.0; // In stops, on top of auto_exposure_scale.
+	float auto_exposure_speed_up = 0.0; // In stops per second; 0 follows auto_exposure_speed.
+	float auto_exposure_speed_down = 0.0;
+	// auto_exposure_scale with the compensation applied, which is what the RenderingServer gets.
+	float _get_compensated_exposure_scale() const;
+	void _update_auto_exposure_speeds();
 	virtual void _update_auto_exposure() {}
 
 	float white_balance_temperature = 6500.0; // In Kelvin.
@@ -149,6 +156,8 @@ protected:
 	Vector2 auto_exposure_metering_spot_point = Vector2(0.5, 0.5);
 	float auto_exposure_metering_highlight_percentile = 99.0;
 	bool auto_exposure_metering_log_average = false;
+	float auto_exposure_metering_low_percentile = 10.0;
+	float auto_exposure_metering_high_percentile = 90.0;
 	void _update_auto_exposure_metering();
 	bool white_balance_auto = false;
 	float white_balance_auto_speed = 1.0;
@@ -210,6 +219,16 @@ public:
 	float get_auto_exposure_speed() const;
 	void set_auto_exposure_scale(float p_auto_exposure_scale);
 	float get_auto_exposure_scale() const;
+	void set_auto_exposure_compensation(float p_compensation);
+	float get_auto_exposure_compensation() const;
+	void set_auto_exposure_speed_up(float p_speed_up);
+	float get_auto_exposure_speed_up() const;
+	void set_auto_exposure_speed_down(float p_speed_down);
+	float get_auto_exposure_speed_down() const;
+	void set_auto_exposure_metering_low_percentile(float p_metering_low_percentile);
+	float get_auto_exposure_metering_low_percentile() const;
+	void set_auto_exposure_metering_high_percentile(float p_metering_high_percentile);
+	float get_auto_exposure_metering_high_percentile() const;
 
 	void set_white_balance_temperature(float p_temperature);
 	float get_white_balance_temperature() const;

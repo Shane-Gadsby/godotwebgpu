@@ -36,11 +36,11 @@ layout(location = 2) in highp vec2 in_tangent;
 #ifdef USE_EIGHT_WEIGHTS
 layout(location = 10) in highp uvec4 in_bone_attrib;
 layout(location = 11) in highp uvec4 in_bone_attrib2;
-layout(location = 12) in mediump vec4 in_weight_attrib;
-layout(location = 13) in mediump vec4 in_weight_attrib2;
+layout(location = 12) in highp vec4 in_weight_attrib;
+layout(location = 13) in highp vec4 in_weight_attrib2;
 #else
 layout(location = 10) in highp uvec4 in_bone_attrib;
-layout(location = 11) in mediump vec4 in_weight_attrib;
+layout(location = 11) in highp vec4 in_weight_attrib;
 #endif
 
 uniform highp sampler2D skeleton_texture; // texunit:0

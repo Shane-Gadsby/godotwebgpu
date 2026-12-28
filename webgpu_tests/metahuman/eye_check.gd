@@ -97,6 +97,92 @@ func set_light(new_light: Light3D, at: Vector3) -> void:
 	viewport.add_child(light)
 	light.look_at_from_position(center + at, center, Vector3.UP)
 
+# The column around x, row by row: the light with the card there over the light without it, so that the sclera's
+# own colour and shading cancel.
+func edge_profile(shadowed: Image, open: Image, x: int) -> Array:
+	var rows := []
+	for y in range(SIZE / 2 - 40, SIZE / 2 + 41):
+		var sum := 0.0
+		for dx in range(-8, 9):
+			sum += shadowed.get_pixel(x + dx, y).srgb_to_linear().get_luminance() / maxf(open.get_pixel(x + dx, y).srgb_to_linear().get_luminance(), 0.001)
+		rows.append(sum / 17.0)
+	return rows
+
+# The rows where the light goes from 5% to 95% of the way across the shadow's edge.
+func edge_width(rows: Array) -> int:
+	# Above the edge is in shadow (the first rows), below it lit (the last).
+	var low: float = rows.slice(0, 10).reduce(func(a, b): return a + b) / 10.0
+	var high: float = rows.slice(-10).reduce(func(a, b): return a + b) / 10.0
+	var width := 0
+	for value: float in rows:
+		if value > low + 0.05 * (high - low) and value < high - 0.05 * (high - low):
+			width += 1
+	return width
+
+# The spread of the iris's texels: the deviation over the mean, between 0.3 and 0.7 of its radius.
+func iris_contrast(image: Image) -> float:
+	var values := []
+	var reach := int(iris_px * 0.7) + 1
+	for y in range(SIZE / 2 - reach, SIZE / 2 + reach):
+		for x in range(SIZE / 2 - reach, SIZE / 2 + reach):
+			var r := Vector2(x + 0.5, y + 0.5).distance_to(Vector2(SIZE, SIZE) * 0.5) / iris_px
+			if r > 0.3 and r < 0.7:
+				values.append(image.get_pixel(x, y).srgb_to_linear().get_luminance())
+	var mean: float = values.reduce(func(a, b): return a + b) / values.size()
+	var variance: float = values.reduce(func(a, b): return a + (b - mean) * (b - mean), 0.0) / values.size()
+	return sqrt(variance) / mean
+
+# The white scatters light and the iris does not (task 1117): a hard shadow edge across the white, seen at 0.5 m,
+# spreads over more pixels than without scattering, and the iris keeps its contrast.
+func check_scatter(material: ShaderMaterial, radius_m: float) -> void:
+	if RenderingServer.get_current_rendering_method() != "forward_plus":
+		print("SKIP eye scattering: needs Forward+")
+		return
+	var still := material.duplicate() as ShaderMaterial
+	still.set_shader_parameter("subsurface_radius", 0.0)
+
+	var sun := DirectionalLight3D.new()
+	sun.light_specular = 0.0
+	sun.light_energy = 2.0
+	set_light(sun, Vector3(0, 0, 0.3))
+	var front := await render(material)
+	var sharp := iris_contrast(await render(still))
+	var soft := iris_contrast(front)
+	print("INFO iris contrast %.4f, without scattering %.4f" % [soft, sharp])
+	check(absf(soft / sharp - 1.0) < 0.05, "the iris stays sharp (%.3f of its contrast)" % (soft / sharp))
+
+	# A card above the eye that only casts a shadow, its lower edge level with the eye's middle.
+	RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_HARD)
+	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 0.6
+	sun.shadow_bias = 0.02
+	sun.shadow_normal_bias = 0.2
+	var card := MeshInstance3D.new()
+	card.mesh = QuadMesh.new()
+	card.mesh.size = Vector2(0.05, 0.03)
+	card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	viewport.add_child(card)
+	card.position = center + Vector3(0, 0.015, 0.02)
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.fov = rad_to_deg(2.0 * atan(0.5 * VIEW_M / 0.5))
+	camera.look_at_from_position(center + Vector3(0, 0, 0.5), center, Vector3.UP)
+	# The white, 1.6 iris radii to the side.
+	var x := int(SIZE * 0.5 + 1.6 * radius_m / VIEW_M * SIZE)
+	var widths := []
+	for tried: ShaderMaterial in [material, still]:
+		card.visible = false
+		var open := await render(tried)
+		card.visible = true
+		var rows := edge_profile(await render(tried), open, x)
+		print("INFO edge profile ", rows.slice(30, 51).map(func(v): return snappedf(v, 0.01)))
+		widths.append(edge_width(rows))
+	var spread: int = widths[0]
+	var hard: int = widths[1]
+	print("INFO shadow edge on the white, 5%% to 95%%: %d px, without scattering %d px (%.3f mm a pixel)" % [spread, hard, VIEW_M * 1000.0 / SIZE])
+	check(spread >= 4 and spread >= hard + 2, "the white scatters light: the lid's shadow edge is soft (%d px against %d)" % [spread, hard])
+	card.free()
+
 func _run() -> void:
 	var scene: Node = (load("res://MH/head.dna") as PackedScene).instantiate()
 	var eye: MeshInstance3D = scene.find_child("eyeLeft_lod0", true, false)
@@ -199,6 +285,9 @@ func _run() -> void:
 	var theirs := peak(await render(plain))
 	print("INFO area light catch light: %.3f, built-in %.3f" % [ours, theirs])
 	check(ours > theirs * 0.7 and ours < theirs * 1.4, "an area light still has its catch light (%.2f of built-in)" % (ours / maxf(theirs, 0.001)))
+
+	area.light_energy = 0.0
+	await check_scatter(material, radius_m)
 
 	scene.free()
 	print("DONE failures=%d" % failures)

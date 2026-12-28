@@ -1,0 +1,16 @@
+; Fixture for run.sh and run_web.mjs: the Forward+ and Mobile reflection atlas growing with the probes (task 1148).
+config_version=5
+
+[application]
+
+config/name="reflection_atlas_growth"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=512
+window/size/viewport_height=512
+
+[rendering]
+
+textures/vram_compression/import_etc2_astc=true

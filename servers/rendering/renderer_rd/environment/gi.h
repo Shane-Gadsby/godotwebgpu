@@ -278,6 +278,7 @@ private:
 			PRE_PROCESS_JUMP_FLOOD_UPSCALE,
 			PRE_PROCESS_OCCLUSION,
 			PRE_PROCESS_STORE,
+			PRE_PROCESS_RESOLVE_FACING,
 			PRE_PROCESS_MAX
 		};
 
@@ -623,7 +624,7 @@ public:
 			RID sdf_direct_light_static_uniform_set;
 			RID sdf_direct_light_dynamic_uniform_set;
 			RID scroll_uniform_set;
-			RID scroll_occlusion_uniform_set;
+			RID scroll_occlusion_uniform_sets[8]; // Only the first is used where one set binds all 8 images.
 			RID integrate_uniform_set;
 			RID lights_buffer;
 
@@ -641,6 +642,9 @@ public:
 		RID render_emission_aniso;
 		RID render_occlusion[8];
 		RID render_geom_facing;
+		// Without image atomics the SDF render writes one texel per facing direction here instead.
+		RID render_geom_facing_texels;
+		RID resolve_facing_uniform_set;
 
 		RID render_sdf[2];
 		RID render_sdf_half[2];
@@ -652,7 +656,7 @@ public:
 		RID jump_flood_half_uniform_set[2];
 		RID sdf_upscale_uniform_set;
 		int upscale_jfa_uniform_set_index;
-		RID occlusion_uniform_set;
+		RID occlusion_uniform_sets[8]; // Only the first is used where one set binds all 8 images.
 
 		uint32_t cascade_size = 128;
 

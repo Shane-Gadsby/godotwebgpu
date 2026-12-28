@@ -443,6 +443,23 @@ void RendererEnvironmentStorage::environment_set_tonemap_custom(RID p_env, float
 	env->tonemap_custom_white_clip = p_white_clip;
 }
 
+void RendererEnvironmentStorage::environment_set_tonemap_custom_grade(RID p_env, RSE::EnvironmentTonemapWorkingSpace p_working_space, float p_pre_saturation, float p_post_saturation, float p_blue_correction, bool p_reference_glow, bool p_red_modifier) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->tonemap_custom_working_space = p_working_space;
+	env->tonemap_custom_pre_saturation = p_pre_saturation;
+	env->tonemap_custom_post_saturation = p_post_saturation;
+	env->tonemap_custom_blue_correction = p_blue_correction;
+	env->tonemap_custom_reference_glow = p_reference_glow;
+	env->tonemap_custom_red_modifier = p_red_modifier;
+}
+
+RSE::EnvironmentTonemapWorkingSpace RendererEnvironmentStorage::environment_get_tonemap_custom_working_space(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, RSE::ENV_TONEMAP_WORKING_SPACE_REC709);
+	return env->tonemap_custom_working_space;
+}
+
 float RendererEnvironmentStorage::environment_get_tonemap_custom_slope(RID p_env) const {
 	Environment *env = environment_owner.get_or_null(p_env);
 	ERR_FAIL_NULL_V(env, 0.88);
@@ -484,9 +501,73 @@ bool RendererEnvironmentStorage::environment_fill_effects_buffer(RID p_env, Envi
 		const TonemapCustomCurve curve = tonemap_custom_compute_curve(env->tonemap_custom_slope, env->tonemap_custom_toe, env->tonemap_custom_shoulder, env->tonemap_custom_black_clip, env->tonemap_custom_white_clip);
 		r_ubo.header[0] |= ENVIRONMENT_EFFECTS_TONEMAP_CUSTOM;
 		memcpy(r_ubo.tonemap_custom, curve.params, sizeof(r_ubo.tonemap_custom));
+		r_ubo.tonemap_custom_grade[0] = env->tonemap_custom_pre_saturation;
+		r_ubo.tonemap_custom_grade[1] = env->tonemap_custom_post_saturation;
+		r_ubo.tonemap_custom_grade[2] = env->tonemap_custom_blue_correction;
+		r_ubo.tonemap_custom_grade[3] = 0.0f;
+		r_ubo.tonemap_custom_sweeteners[0] = env->tonemap_custom_working_space == RSE::ENV_TONEMAP_WORKING_SPACE_ACESCG ? 1.0f : 0.0f;
+		r_ubo.tonemap_custom_sweeteners[1] = env->tonemap_custom_reference_glow ? 1.0f : 0.0f;
+		r_ubo.tonemap_custom_sweeteners[2] = env->tonemap_custom_red_modifier ? 1.0f : 0.0f;
+		used = true;
+	}
+	if (environment_is_scene_grading_active(p_env)) {
+		const Environment::SceneGradingRange &all = env->scene_grading[RSE::ENV_SCENE_GRADING_RANGE_ALL];
+		for (int range = 0; range < 3; range++) {
+			// A range's settings act on top of the whole image's: the factors multiply, the offsets add.
+			const Environment::SceneGradingRange &part = env->scene_grading[RSE::ENV_SCENE_GRADING_RANGE_SHADOWS + range];
+			float (*out)[4] = &r_ubo.scene_grading[range * 5];
+			for (int i = 0; i < 3; i++) {
+				out[0][i] = MAX(all.saturation[i] * part.saturation[i], 0.0f);
+				out[1][i] = MAX(all.contrast[i] * part.contrast[i], 0.0f);
+				out[2][i] = 1.0f / MAX(all.gamma[i] * part.gamma[i], 0.01f);
+				out[3][i] = all.gain[i] * part.gain[i];
+				out[4][i] = all.offset[i] + part.offset[i];
+			}
+		}
+		r_ubo.scene_grading[0][3] = env->scene_grading_shadows_max;
+		r_ubo.scene_grading[1][3] = env->scene_grading_highlights_min;
 		used = true;
 	}
 	return used;
+}
+
+// Scene grading
+
+void RendererEnvironmentStorage::environment_set_scene_grading(RID p_env, bool p_enable, float p_shadows_max, float p_highlights_min) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->scene_grading_enabled = p_enable;
+	env->scene_grading_shadows_max = p_shadows_max;
+	env->scene_grading_highlights_min = p_highlights_min;
+}
+
+void RendererEnvironmentStorage::environment_set_scene_grading_range(RID p_env, RSE::EnvironmentSceneGradingRange p_range, const Color &p_saturation, const Color &p_contrast, const Color &p_gamma, const Color &p_gain, const Vector3 &p_offset) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	ERR_FAIL_INDEX(p_range, RSE::ENV_SCENE_GRADING_RANGE_MAX);
+	Environment::SceneGradingRange &range = env->scene_grading[p_range];
+	range.saturation = p_saturation;
+	range.contrast = p_contrast;
+	range.gamma = p_gamma;
+	range.gain = p_gain;
+	range.offset = p_offset;
+}
+
+bool RendererEnvironmentStorage::environment_is_scene_grading_active(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	if (!env || !env->scene_grading_enabled) {
+		return false;
+	}
+	const Environment::SceneGradingRange neutral;
+	for (const Environment::SceneGradingRange &range : env->scene_grading) {
+		for (int i = 0; i < 3; i++) {
+			// Alpha is not read.
+			if (range.saturation[i] != neutral.saturation[i] || range.contrast[i] != neutral.contrast[i] || range.gamma[i] != neutral.gamma[i] || range.gain[i] != neutral.gain[i] || range.offset[i] != neutral.offset[i]) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 // Fog

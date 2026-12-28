@@ -1,0 +1,22 @@
+; Engine configuration file.
+config_version=5
+
+[application]
+
+config/name="Auto exposure histogram"
+config/description="Histogram auto exposure and adaptation speeds in stops; see run.sh."
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.8")
+
+[display]
+
+window/size/viewport_width=200
+window/size/viewport_height=200
+window/stretch/mode="disabled"
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+anti_aliasing/quality/msaa_3d=0
+anti_aliasing/quality/screen_space_aa=0
+anti_aliasing/quality/use_taa=false

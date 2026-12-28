@@ -134,6 +134,8 @@ public:
 				uint32_t use_lightmap_specular : 1;
 				uint32_t material_feedback : 1;
 				uint32_t light_extras : 1; // LightStorage::get_positional_light_extras_used(): specular size, flicker per row.
+				uint32_t positional_contact_shadows : 1; // RenderDataRD::positional_contact_shadows is not empty.
+				uint32_t dithered_fade : 1; // A visibility range fade that discards instead of blending.
 			};
 		};
 
@@ -274,6 +276,7 @@ public:
 		bool uses_vertex_time = false;
 		bool uses_fragment_time = false;
 		bool writes_modelview_or_projection = false;
+		bool writes_depth = false;
 		bool uses_world_coordinates = false;
 		bool uses_screen_texture_mipmaps = false;
 		bool uses_z_clip_scale = false;

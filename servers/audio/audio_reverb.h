@@ -533,6 +533,11 @@ public:
 	// Adds the mono mix of p_buffer, times the settling gain, to r_mix.
 	void process(const AudioFrame *p_buffer, int p_frames, float p_target_gain, float *r_mix);
 	bool is_active() const { return started && gain > 1e-9; }
+	// The sound plays but its bus lets nothing through: when it does, the send rises from 0 instead of jumping in.
+	void hold_silent() {
+		started = true;
+		gain = 0.0;
+	}
 	void reset() {
 		gain = 0.0;
 		started = false;
@@ -555,11 +560,14 @@ public:
 	}
 	// p_get_mix(zone) returns the zone's mono mix (made ready to add to); it is only asked for zones this sound sends to.
 	template <class GetMix>
-	void process(const AudioFrame *p_buffer, int p_frames, float p_send, int p_zone, float p_listener_send, GetMix p_get_mix) {
+	void process(const AudioFrame *p_buffer, int p_frames, float p_send, int p_zone, float p_listener_send, GetMix p_get_mix, float p_bus_gain = 1.0f) {
 		for (int z = 0; z < AudioReverb::MAX_ZONES; z++) {
-			const float target = get_target(z, p_send, p_zone, p_listener_send);
+			const float wanted = get_target(z, p_send, p_zone, p_listener_send);
+			const float target = wanted * p_bus_gain;
 			if (target > 0.0f || states[z].is_active()) {
 				states[z].process(p_buffer, p_frames, target, p_get_mix(z));
+			} else if (wanted > 0.0f) {
+				states[z].hold_silent();
 			}
 		}
 	}

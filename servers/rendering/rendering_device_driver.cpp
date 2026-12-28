@@ -71,6 +71,7 @@ uint64_t RenderingDeviceDriver::api_trait_get(ApiTrait p_trait) {
 		case API_TRAIT_REQUIRES_SYNCHRONOUS_PIPELINE_COMPILATION:
 		case API_TRAIT_RELEASE_SHADER_BYTECODE_AFTER_LOAD:
 		case API_TRAIT_BUFFER_READBACK_ASYNC:
+		case API_TRAIT_DEPTH_SAMPLING_NEEDS_DEPTH_FORMAT:
 			// Optional WebGPU-only traits: 0/false is the correct default for every
 			// other backend, which should not have to override api_trait_get() just
 			// to opt out of these.

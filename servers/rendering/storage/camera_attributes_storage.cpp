@@ -1282,6 +1282,14 @@ void RendererCameraAttributes::_fill_effects_glare(const CameraAttributes *p_att
 // The default auto_exposure_scale: highlight metering reports percentile * this, so the default scale exposes the
 // percentile at 1.0.
 static constexpr float AUTO_EXPOSURE_HIGHLIGHT_KEY = 0.4f;
+// Histogram mode, from public sources. Unreal Engine's documentation, "Auto Exposure in Unreal Engine": the metered
+// value is an average taken from a luminance histogram between a Low and a High Percent, exposed as 18% middle gray,
+// with a compensation in stops and a speed up and down. Its public Python API reference (CameraExposureSettings, 5.0)
+// lists 10 and 90 as the percentages. Neither names the kind of average: it is this engine's own (Rec. 709 luminance,
+// arithmetic unless log-average metering is on). No engine source was read.
+// Histogram metering puts the trimmed mean at 18% gray with the default auto_exposure_scale of 0.4: the tonemapper
+// multiplies by scale / (mean * key). auto_exposure_scale and the compensation in stops move it from there.
+static constexpr float AUTO_EXPOSURE_HISTOGRAM_KEY = 0.4f / 0.18f;
 // Nikon's center-weighted circle: 12 mm across a 24 mm frame height, with 75% of the weight.
 static constexpr float AUTO_EXPOSURE_CENTER_DIAMETER = 0.5f;
 static constexpr float AUTO_EXPOSURE_CENTER_WEIGHT = 0.75f;
@@ -1293,6 +1301,27 @@ void RendererCameraAttributes::camera_attributes_set_auto_exposure_metering(RID 
 	cam_attributes->auto_exposure_metering_spot_size = CLAMP(p_spot_size, 0.01f, 100.0f);
 	cam_attributes->auto_exposure_metering_spot_point = p_spot_point.clamp(Vector2(), Vector2(1.0, 1.0));
 	cam_attributes->auto_exposure_metering_highlight_percentile = CLAMP(p_highlight_percentile, 1.0f, 100.0f);
+}
+
+void RendererCameraAttributes::camera_attributes_set_auto_exposure_metering_percentiles(RID p_camera_attributes, float p_low, float p_high) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL(cam_attributes);
+	cam_attributes->auto_exposure_metering_low_percentile = CLAMP(p_low, 0.0f, 99.0f);
+	cam_attributes->auto_exposure_metering_high_percentile = CLAMP(p_high, cam_attributes->auto_exposure_metering_low_percentile + 1.0f, 100.0f);
+}
+
+void RendererCameraAttributes::camera_attributes_set_auto_exposure_speed_stops(RID p_camera_attributes, float p_up, float p_down) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL(cam_attributes);
+	cam_attributes->auto_exposure_speed_stops = Vector2(MAX(p_up, 0.0f), MAX(p_down, 0.0f));
+}
+
+Vector2 RendererCameraAttributes::camera_attributes_get_auto_exposure_stop_steps(RID p_camera_attributes, double p_time_step) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL_V(cam_attributes, Vector2(-1.0, -1.0));
+	const Vector2 speed = cam_attributes->auto_exposure_speed_stops;
+	const float step = float(MAX(p_time_step, 0.0));
+	return Vector2(speed.x > 0.0 ? speed.x * step : -1.0f, speed.y > 0.0 ? speed.y * step : -1.0f);
 }
 
 void RendererCameraAttributes::camera_attributes_set_auto_exposure_metering_log_average(RID p_camera_attributes, bool p_enable) {
@@ -1311,6 +1340,11 @@ RendererCameraAttributes::AutoExposureMetering RendererCameraAttributes::camera_
 	metering.mode = cam_attributes->auto_exposure_metering_mode;
 	metering.highlight_percentile = cam_attributes->auto_exposure_metering_highlight_percentile / 100.0f;
 	metering.highlight_key = AUTO_EXPOSURE_HIGHLIGHT_KEY;
+	metering.low_percentile = cam_attributes->auto_exposure_metering_low_percentile / 100.0f;
+	metering.high_percentile = cam_attributes->auto_exposure_metering_high_percentile / 100.0f;
+	if (metering.mode == RSE::CAMERA_ATTRIBUTES_METERING_HISTOGRAM) {
+		metering.highlight_key = AUTO_EXPOSURE_HISTOGRAM_KEY;
+	}
 	metering.log_average = cam_attributes->auto_exposure_metering_log_average;
 	switch (metering.mode) {
 		case RSE::CAMERA_ATTRIBUTES_METERING_CENTER_WEIGHTED: {

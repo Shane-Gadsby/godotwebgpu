@@ -211,7 +211,7 @@ class ResourceImporterScene : public ResourceImporter {
 	static Error _check_resource_save_paths(ResourceUID::ID p_source_id, const String &p_hash_suffix, const Dictionary &p_data);
 	Array _get_skinned_pose_transforms(ImporterMeshInstance3D *p_src_mesh_node);
 	void _replace_owner(Node *p_node, Node *p_scene, Node *p_new_owner);
-	Node *_generate_meshes(Node *p_node, const Dictionary &p_mesh_data, bool p_generate_lods, bool p_create_shadow_meshes, LightBakeMode p_light_bake_mode, float p_lightmap_texel_size, const Vector<uint8_t> &p_src_lightmap_cache, Vector<Vector<uint8_t>> &r_lightmap_caches);
+	Node *_generate_meshes(Node *p_node, const Dictionary &p_mesh_data, bool p_generate_lods, bool p_create_shadow_meshes, int64_t p_virtual_geometry_above, LightBakeMode p_light_bake_mode, float p_lightmap_texel_size, const Vector<uint8_t> &p_src_lightmap_cache, Vector<Vector<uint8_t>> &r_lightmap_caches);
 	void _add_shapes(Node *p_node, const Vector<Ref<Shape3D>> &p_shapes);
 	void _copy_meta(Object *p_src_object, Object *p_dst_object);
 	Node *_replace_node_with_type_and_script(Node *p_node, String p_node_type, Ref<Script> p_script);
@@ -235,6 +235,24 @@ class ResourceImporterScene : public ResourceImporter {
 
 public:
 	static const String material_extension[3];
+
+	// The per mesh "generate/virtual_geometry" option. It was a bool: a stored false is Default, a stored true Enable.
+	enum VirtualGeometryMode {
+		VIRTUAL_GEOMETRY_DEFAULT,
+		VIRTUAL_GEOMETRY_ENABLE,
+		VIRTUAL_GEOMETRY_DISABLE,
+	};
+	// The triangles of a surface that virtual geometry draws, for the import threshold. 0 if it cannot draw the surface as
+	// the file says, and then r_why says why.
+	static int64_t get_virtual_geometry_surface_triangles(Mesh::PrimitiveType p_primitive, int64_t p_vertex_count, int64_t p_index_count, const Ref<Material> &p_material, String *r_why = nullptr);
+	// The "generate/displacement/*" options of a mesh. False when there is no height map or it could not be used.
+	static bool displace_mesh(const Ref<ImporterMesh> &p_mesh, const Dictionary &p_settings);
+	// Turns virtual geometry on or off for one mesh from its option and the import threshold (0: never by size).
+	static bool set_mesh_virtual_geometry(const Ref<ImporterMesh> &p_mesh, int p_mode, int64_t p_above_triangles);
+	// What the import dock says about virtual geometry before a reimport: how many of the imported meshes get it with these
+	// options and about how much disk that takes. Empty when none would.
+	static String get_virtual_geometry_summary(const Ref<Resource> &p_imported, const String &p_scene_import_type, const HashMap<StringName, Variant> &p_options);
+	static int64_t estimate_virtual_geometry_bytes(int64_t p_triangles, int64_t p_vertices, bool p_page_file);
 
 	static void add_post_importer_plugin(const Ref<EditorScenePostImportPlugin> &p_plugin, bool p_first_priority = false);
 	static void remove_post_importer_plugin(const Ref<EditorScenePostImportPlugin> &p_plugin);

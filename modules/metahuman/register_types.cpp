@@ -31,15 +31,29 @@
 #include "register_types.h"
 
 #include "metahuman_dna.h"
+#include "metahuman_face_presets.h"
+#include "metahuman_hair_shadow.h"
 #include "metahuman_hair_simulator.h"
 #include "metahuman_rig.h"
+#include "metahuman_strand_data.h"
+#include "metahuman_strand_effect.h"
+#include "metahuman_strand_hair.h"
 
+#include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 
 #ifdef TOOLS_ENABLED
 #include "editor/editor_node.h"
 #include "editor/editor_scene_importer_metahuman.h"
 #include "editor/metahuman_clothing_binds.h"
+#ifdef RD_ENABLED
+#include "editor/export/shader_baker/shader_baker_export_plugin.h"
+
+// Whether a game exported with p_preset draws strand hair, so its shaders have to be in the bake.
+static bool _bake_strand_shaders(const Ref<EditorExportPreset> &p_preset) {
+	return bool(p_preset->get_project_setting("rendering/hair/strand_pass")) && String(p_preset->get_project_setting("rendering/renderer/rendering_method")) == "forward_plus";
+}
+#endif
 
 static void _editor_init() {
 	Ref<EditorSceneFormatImporterMetaHuman> importer;
@@ -55,18 +69,39 @@ static void _editor_init() {
 void initialize_metahuman_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		GDREGISTER_CLASS(MetaHumanDNA);
+		GDREGISTER_CLASS(MetaHumanFacePresets);
 		GDREGISTER_CLASS(MetaHumanRig);
 		GDREGISTER_CLASS(MetaHumanHairSimulation);
 		GDREGISTER_CLASS(MetaHumanHairSimulator);
+		GDREGISTER_CLASS(MetaHumanHairDensity);
+		GDREGISTER_CLASS(MetaHumanHairShadow);
+		GDREGISTER_CLASS(MetaHumanStrandData);
+		GDREGISTER_CLASS(MetaHumanStrandEffect);
+		GDREGISTER_CLASS(MetaHumanStrandHair);
+		// The strand hair pass in Forward+, for the characters imported with metahuman/hair/strand_pass.
+		GLOBAL_DEF_BASIC("rendering/hair/strand_pass", false);
+		// Where strands give way to ribbons, or ribbons to strands, by the head's size on screen.
+		GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "rendering/hair/strand_switch", PROPERTY_HINT_ENUM, "Never,Ribbons When Far,Strands When Far"), 1);
+		GLOBAL_DEF_BASIC(PropertyInfo(Variant::FLOAT, "rendering/hair/strand_switch_screen_size", PROPERTY_HINT_RANGE, "0.005,1,0.001"), 0.03);
 	}
 
 #ifdef TOOLS_ENABLED
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
 		GDREGISTER_CLASS(EditorSceneFormatImporterMetaHuman);
 		EditorNode::add_init_callback(_editor_init);
+#ifdef RD_ENABLED
+		ShaderBakerExportPlugin::RunTimeShaders strands;
+		strands.is_wanted = _bake_strand_shaders;
+		strands.set_created = MetaHumanStrandEffect::set_shaders_for_bake;
+		strands.names = { "MetahumanStrandRasterShaderRD", "MetahumanStrandResolveShaderRD", "MetahumanStrandSolidShaderRD", "StrandHairCompositeShaderRD" };
+		ShaderBakerExportPlugin::add_run_time_shaders(strands);
+#endif
 	}
 #endif // TOOLS_ENABLED
 }
 
 void uninitialize_metahuman_module(ModuleInitializationLevel p_level) {
+	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		MetaHumanStrandHair::cleanup();
+	}
 }

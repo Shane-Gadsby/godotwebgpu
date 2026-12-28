@@ -680,11 +680,6 @@ Error RenderingDevice::tlas_build_from_buffer(RID p_tlas, RID p_instance_buffer,
 	thread_local LocalVector<RDG::ResourceTracker *> draw_trackers;
 	draw_trackers.clear();
 
-	// The instance records, written by the GPU, are read by the build, which the buffer's own tracker orders after the shader.
-	if (instance_buffer->draw_tracker != nullptr) {
-		draw_trackers.push_back(instance_buffer->draw_tracker);
-	}
-
 	for (const RID &blas_id : p_blases) {
 		AccelerationStructure *blas = acceleration_structure_owner.get_or_null(blas_id);
 		ERR_FAIL_NULL_V(blas, ERR_INVALID_PARAMETER);
@@ -701,7 +696,8 @@ Error RenderingDevice::tlas_build_from_buffer(RID p_tlas, RID p_instance_buffer,
 		}
 	}
 
-	draw_graph.add_tlas_build(tlas->driver_id, tlas->scratch_buffer, instance_buffer->driver_id, 0, p_instance_count, tlas->draw_tracker, draw_trackers);
+	// The instance records, written by the GPU, are read by the build, which the buffer's own tracker orders after the shader.
+	draw_graph.add_tlas_build(tlas->driver_id, tlas->scratch_buffer, instance_buffer->driver_id, 0, p_instance_count, tlas->draw_tracker, draw_trackers, instance_buffer->draw_tracker);
 
 	tlas->invalidated = false;
 

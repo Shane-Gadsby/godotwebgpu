@@ -59,9 +59,18 @@ var _frame := 0
 var _rig: Node = null
 var _label := ""
 
+var _main_first := false
+
 func _initialize() -> void:
 	_collect("res://")
 	print("[shader record] ", _jobs.size(), " resources to play")
+	# The main scene first, as it is authored: the programs bound in the first frames are those the game waits for.
+	var main_scene := str(ProjectSettings.get_setting("application/run/main_scene", ""))
+	if main_scene.begins_with("uid://"):
+		main_scene = ResourceUID.uid_to_path(main_scene)
+	if main_scene != "" and ResourceLoader.exists(main_scene):
+		_jobs.push_front(main_scene)
+		_main_first = true
 
 func _collect(dir_path: String) -> void:
 	var dir := DirAccess.open(dir_path)
@@ -111,7 +120,7 @@ func _build(path: String) -> Node:
 		var inst: Node = res.instantiate()
 		if inst == null:
 			return null
-		_prepare(inst)
+		_prepare(inst, not (_main_first and _index == 1))
 		rig.add_child(inst)
 		return rig
 	if res is Material:
@@ -152,18 +161,17 @@ func _sun() -> Node:
 
 # A project's scripts decide what a game does; none of that runs here. What the scenes declare is what is drawn,
 # and what a game would show later (hidden nodes) is shown.
-func _prepare(node: Node) -> void:
+func _prepare(node: Node, show_all: bool) -> void:
 	node.set_script(null)
-	if node is CanvasItem:
-		node.visible = true
-	elif node is Node3D:
-		node.visible = true
-	if node is GPUParticles3D or node is GPUParticles2D or node is CPUParticles3D or node is CPUParticles2D:
-		node.emitting = true
+	if show_all:
+		if node is CanvasItem or node is Node3D:
+			node.visible = true
+		if node is GPUParticles3D or node is GPUParticles2D or node is CPUParticles3D or node is CPUParticles2D:
+			node.emitting = true
 	if node is AudioStreamPlayer or node is AudioStreamPlayer2D or node is AudioStreamPlayer3D:
 		node.autoplay = false
 	for child in node.get_children():
-		_prepare(child)
+		_prepare(child, show_all)
 
 # A scene without a camera gets one that sees all of it.
 func _frame_camera(rig: Node) -> void:
@@ -304,14 +312,14 @@ void WebShaderWarmupExportPlugin::_export_begin(const HashSet<String> &p_feature
 		lists.push_back(bytes);
 	}
 
-	PackedByteArray merged = ShaderWarmupGLES3::merge_lists(lists);
+	PackedByteArray merged = ShaderWarmupGLES3::merge_lists(lists, preset->get("shader_warmup/wait_for_all_shaders"));
 	const int count = ShaderWarmupGLES3::count_programs(merged);
 	if (merged.is_empty()) {
 		platform->add_message(EditorExportPlatform::EXPORT_MESSAGE_WARNING, TTR("Compile Shaders While Loading"), TTR("No shader programs were recorded, so nothing is compiled while the game loads."));
 		return;
 	}
 	add_file(ShaderWarmupGLES3::get_pack_path(), merged, false);
-	platform->add_message(EditorExportPlatform::EXPORT_MESSAGE_INFO, TTR("Compile Shaders While Loading"), vformat(TTR("The game compiles %d recorded shader programs before it starts."), count));
+	platform->add_message(EditorExportPlatform::EXPORT_MESSAGE_INFO, TTR("Compile Shaders While Loading"), vformat(TTR("The game compiles %d recorded shader programs while it loads, %d of them before it starts."), count, ShaderWarmupGLES3::count_start_programs(merged)));
 	if (count > PROGRAM_WARNING_COUNT) {
 		platform->add_message(EditorExportPlatform::EXPORT_MESSAGE_WARNING, TTR("Compile Shaders While Loading"), vformat(TTR("The list holds %d shader programs, more than %d. Each stays in the GPU's memory once compiled, and loading takes longer the more there are. Consider dropping extra lists, or splitting the game's shaders."), count, PROGRAM_WARNING_COUNT));
 	}

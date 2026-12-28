@@ -1,5 +1,9 @@
 # Scenes picked by the page's query (or `-- key=value` on the command line):
-#   sprites n=<N> [group=<G>]  N sprites in 4 textures, the texture changing every G sprites (default 1: each its own batch).
+#   sprites n=<N> [group=<G>] [mip]  N sprites in 4 textures, the texture changing every G sprites (default 1). They share
+#                              batches (task 916); with `mip` their filter has mipmaps, which keeps each in a batch of its own.
+#   mix                        see `_build_mix()`.
+#   sprites ... move          the sprites move every frame, so that the canvas is recorded and not replayed (task 917).
+#   fill=<N>                   N large overlapping sprites, 8 textures in turn: the cost per pixel of picking a texture.
 #   text                       60 labels.
 #   panels                     300 rounded StyleBoxFlat panels (polygons).
 #   ui                         150 panels with a label each: polygon and rect batches in turn.
@@ -19,6 +23,7 @@ var textures: Array[ImageTexture] = []
 var keep: Array[Resource] = []
 var shot := ""
 var measure := false
+var move := false
 var cpu_ms: Array[float] = []
 var gpu_ms: Array[float] = []
 var frame_usec := 0
@@ -35,12 +40,17 @@ func _ready() -> void:
 	shot = query.get("shot", "")
 
 	measure = query.has("measure")
+	move = query.has("move")
 	if measure:
 		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 
 	for i in 4:
 		textures.push_back(_make_texture(Color.from_hsv(i * 0.23, 0.7, 0.9), Color.from_hsv(i * 0.23 + 0.5, 0.6, 0.7)))
-	if query.has("cases"):
+	if query.has("fill"):
+		_build_fill(int(query["fill"]))
+	elif query.has("mix"):
+		_build_mix()
+	elif query.has("cases"):
 		split = query.has("split")
 		_build_cases()
 	elif query.has("mats"):
@@ -52,7 +62,7 @@ func _ready() -> void:
 	elif query.has("ui"):
 		_build_panels(150, true)
 	else:
-		_build_sprites(int(query.get("n", "100")), int(query.get("group", "1")))
+		_build_sprites(int(query.get("n", "100")), int(query.get("group", "1")), query.has("mip"))
 
 
 func _make_texture(a: Color, b: Color) -> ImageTexture:
@@ -63,11 +73,24 @@ func _make_texture(a: Color, b: Color) -> ImageTexture:
 	return ImageTexture.create_from_image(image)
 
 
-func _build_sprites(n: int, group: int) -> void:
+func _build_sprites(n: int, group: int, mip: bool) -> void:
 	for i in n:
 		var sprite := Sprite2D.new()
 		sprite.texture = textures[(i / group) % 4]
+		if mip:
+			sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		sprite.position = Vector2(10 + (i % 40) * 15, 10 + (i / 40 % 27) * 13)
+		add_child(sprite)
+
+
+func _build_fill(n: int) -> void:
+	for i in 4:
+		textures.push_back(_make_texture(Color.from_hsv(0.1 + i * 0.23, 0.5, 0.8, 0.5), Color.from_hsv(i * 0.19, 0.9, 0.6, 0.5)))
+	for i in n:
+		var sprite := Sprite2D.new()
+		sprite.texture = textures[i % 8]
+		sprite.scale = Vector2(10, 10)
+		sprite.position = Vector2(80 + (i % 7) * 80, 80 + (i / 7 % 3) * 100)
 		add_child(sprite)
 
 
@@ -285,6 +308,8 @@ func _white(i: int) -> Texture2D:
 
 func _process(_delta: float) -> void:
 	frames += 1
+	if move:
+		position.x = float(frames % 2)
 	if measure and frames > 120:
 		var rid := get_viewport().get_viewport_rid()
 		if frames == 121:
@@ -308,3 +333,91 @@ func _mean(values: Array[float]) -> float:
 	values.sort()
 	var middle := values.slice(values.size() / 10, values.size() * 9 / 10)
 	return middle.reduce(func(sum, v): return sum + v, 0.0) / maxi(middle.size(), 1)
+
+
+# Rects that alternate textures, sharing batches (task 916): eleven textures of different sizes (more than a batch holds),
+# regions, flips, transposes, tiling, ninepatches, untextured rects, a CanvasTexture without maps and one with, mipmap and
+# nearest filters, glyphs, MSDF glyphs, a material, a light and a clip. Compared with a build whose batches end at every
+# change of texture (`max_batch_textures=1`): the pictures must be identical.
+func _build_mix() -> void:
+	var list: Array[Texture2D] = []
+	for i in 9:
+		var image := Image.create(12 + i * 3, 16 + (i % 3) * 5, false, Image.FORMAT_RGBA8)
+		for y in image.get_height():
+			for x in image.get_width():
+				image.set_pixel(x, y, Color.from_hsv(fmod(i * 0.11 + ((x / 3 + y / 3) % 2) * 0.4, 1.0), 0.7, 0.9, 1.0 if (x + y) % 7 else 0.4))
+		image.generate_mipmaps()
+		list.push_back(ImageTexture.create_from_image(image))
+	var plain := CanvasTexture.new()
+	plain.diffuse_texture = list[2]
+	var mapped := CanvasTexture.new()
+	mapped.diffuse_texture = list[3]
+	mapped.normal_texture = list[4]
+	list.push_back(plain)
+	list.push_back(mapped)
+	keep.append_array(list)
+
+	var light := PointLight2D.new()
+	light.texture = textures[0]
+	light.texture_scale = 12.0
+	light.position = Vector2(320, 120)
+	light.height = 30.0
+	add_child(light)
+
+	var font := FontVariation.new()
+	font.base_font = ThemeDB.fallback_font
+	var msdf := SystemFont.new()
+	msdf.multichannel_signed_distance_field = true
+	keep.append_array([font, msdf])
+
+	var tinted := ShaderMaterial.new()
+	var shader := Shader.new()
+	shader.code = "shader_type canvas_item;\nvoid fragment() {\n\tCOLOR = texture(TEXTURE, UV).brga;\n}\n"
+	tinted.shader = shader
+
+	for row in 8:
+		var item := Node2D.new()
+		item.position = Vector2(6, 6 + row * 43)
+		add_child(item)
+		if row == 2:
+			item.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		elif row == 3:
+			item.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		elif row == 4:
+			item.material = tinted
+		var clip := row == 5
+		if clip:
+			var box := Control.new()
+			box.clip_contents = true
+			box.size = Vector2(300, 30)
+			box.position = item.position
+			add_child(box)
+			remove_child(item)
+			box.add_child(item)
+			item.position = Vector2.ZERO
+		item.draw.connect(_draw_mix_row.bind(item, row, list, font, msdf))
+
+
+func _draw_mix_row(item: Node2D, row: int, list: Array[Texture2D], font: Font, msdf: Font) -> void:
+	var ci := item.get_canvas_item()
+	for i in 24:
+		var texture: Texture2D = list[(i * (row + 1)) % list.size()] if row != 1 else list[i % 3]
+		var at := Rect2(i * 26.3, (i % 3) * 2.5, 23.7, 27.1)
+		var color := Color(1.0 - (i % 5) * 0.1, 0.9, 1.0 - (i % 3) * 0.2, 0.85)
+		match i % 8:
+			0:
+				texture.draw_rect(ci, at, false, color)
+			1:
+				texture.draw_rect_region(ci, at, Rect2(2.5, 3, 7, 9), color)
+			2:
+				texture.draw_rect_region(ci, Rect2(at.position, -at.size), Rect2(0, 0, 9, 9), color)
+			3:
+				texture.draw_rect(ci, at, false, color, true)
+			4:
+				texture.draw_rect(ci, at, true, color)
+			5:
+				item.draw_rect(at, color)
+			6:
+				RenderingServer.canvas_item_add_nine_patch(ci, at, Rect2(Vector2.ZERO, texture.get_size()), texture.get_rid(), Vector2(4, 4), Vector2(4, 4))
+			7:
+				item.draw_string(font if i % 16 == 7 else msdf, at.position + Vector2(0, 20), "Ag", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, color)

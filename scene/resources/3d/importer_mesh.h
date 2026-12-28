@@ -62,6 +62,7 @@ class ImporterMesh : public Resource {
 		Ref<Material> material;
 		String name;
 		uint64_t flags = 0;
+		bool skip_virtual_geometry = false; // Virtual geometry cannot draw it: no data is built for it.
 
 		struct LODComparator {
 			_FORCE_INLINE_ bool operator()(const LOD &l, const LOD &r) const {
@@ -134,6 +135,7 @@ public:
 
 	void set_virtual_geometry(bool p_enabled);
 	bool get_virtual_geometry() const;
+	void skip_surface_virtual_geometry(int p_surface);
 
 	void set_lightmap_size_hint(const Size2i &p_size);
 	Size2i get_lightmap_size_hint() const;

@@ -143,7 +143,9 @@ private:
 		TONEMAP_MOBILE_FLAG_GLOW_MODE_MIX = (1 << 17),
 		TONEMAP_MOBILE_FLAG_USE_WHITE_BALANCE = (1 << 18),
 		TONEMAP_MOBILE_FLAG_TONEMAPPER_CUSTOM = (1 << 19),
-		TONEMAP_MOBILE_ADRENO_BUG = (1 << 20), // Needs to be last so we force the pipeline cache to specify specializations for all variants.
+		TONEMAP_MOBILE_FLAG_TONEMAPPER_CUSTOM_ACESCG = (1 << 20),
+		TONEMAP_MOBILE_FLAG_SCENE_GRADING = (1 << 21),
+		TONEMAP_MOBILE_ADRENO_BUG = (1 << 22), // Needs to be last so we force the pipeline cache to specify specializations for all variants.
 	};
 
 	struct TonemapPushConstant {
@@ -258,6 +260,8 @@ public:
 
 		RID camera_effects_buffer; // The CameraEffects uniform buffer; the default all-zero one when invalid.
 		RID environment_effects_buffer; // The EnvironmentEffects uniform buffer; the default all-zero one when invalid.
+		bool tonemap_custom_acescg = false; // The Custom tonemapper's working space, which the mobile shader compiles out otherwise.
+		bool use_scene_grading = false; // The Environment's scene grade (in the environment effects buffer); compiled out otherwise.
 		RID glare_texture; // The glare chain (whole mip chain) when glare is on; a black texture when invalid.
 		RID auto_white_balance_texture; // CameraMetering's state (gains in texel 0); read when the buffer says so.
 		RID local_exposure_grid; // CameraLocalExposure's bilateral grid (3D); read when the buffer says so.

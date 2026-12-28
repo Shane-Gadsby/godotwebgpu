@@ -198,6 +198,168 @@ void fragment() {
 		check(ratios[3] > ratios[0] + 0.2, "control: a plain strength blurs the base colour, as before (%.3f)" % ratios[3])
 	root.msaa_3d = Viewport.MSAA_DISABLED
 
+const BURLEY_RADIUS_MM := 10.4 # A MetaHuman face: the 0.016 m radius times a Scatter map of 0.65.
+const BURLEY_PROFILE := "rendering/environment/subsurface_scattering/skin_profile"
+
+# The share of Burley's profile (length d) within r: Christensen and Burley 2015.
+func burley_cdf(r: float, d: float) -> float:
+	return 1.0 - 0.25 * exp(-r / d) - 0.75 * exp(-r / (3.0 * d))
+
+# Points that each stand for the same share of the 2D profile.
+func burley_points(d: float) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for i in 256:
+		var share := (i + 0.5) / 256.0
+		var low := 0.0
+		var high := 40.0 * d
+		for step in 40:
+			var mid := (low + high) * 0.5
+			if burley_cdf(mid, d) < share:
+				low = mid
+			else:
+				high = mid
+		for j in 64:
+			points.push_back(Vector2.from_angle((j + 0.5 + (i % 2) * 0.5) / 64.0 * TAU) * low)
+	return points
+
+func rows_px_per_mm(p_img: Image) -> float:
+	return p_img.get_height() / (2.0 * cam.position.z * tan(deg_to_rad(FOV * 0.5))) / 1000.0
+
+# Linear values of one channel along the middle row, at p_mm right of the centre.
+func at_mm(p_img: Image, p_mm: float, p_channel: int, p_up_mm := 0.0) -> float:
+	var x := p_img.get_width() * 0.5 + p_mm * rows_px_per_mm(p_img) - 0.5
+	var y := int(p_img.get_height() * 0.5 - p_up_mm * rows_px_per_mm(p_img))
+	var a: float = p_img.get_pixel(int(floor(x)), y).srgb_to_linear()[p_channel]
+	var b: float = p_img.get_pixel(int(floor(x)) + 1, y).srgb_to_linear()[p_channel]
+	return lerpf(a, b, x - floor(x))
+
+# Where the row crosses p_share of the way from the shade to the light, around the edge 30 mm left of the centre.
+func crossing_mm(p_img: Image, p_share: float, p_channel: int) -> float:
+	var shade := at_mm(p_img, -55.0, p_channel)
+	var light := at_mm(p_img, -15.0, p_channel)
+	var level := lerpf(shade, light, p_share)
+	var x := -42.0
+	var last := at_mm(p_img, x, p_channel)
+	while x < -18.0:
+		var next := at_mm(p_img, x + 0.05, p_channel)
+		if last < level and next >= level:
+			return x + 0.05 * (level - last) / maxf(next - last, 0.00001)
+		last = next
+		x += 0.05
+	return 0.0
+
+# How wide a shadow edge the profile of length d gives, 10 to 90 %: where the share within x of a line is 0.8.
+func burley_edge_mm(d: float) -> float:
+	var low := 0.0
+	var high := 40.0 * d
+	for step in 40:
+		var mid := (low + high) * 0.5
+		var share := 0.0
+		for i in 64:
+			share += burley_cdf(mid / cos((i + 0.5) / 64.0 * PI * 0.5), d) / 64.0
+		if share < 0.8:
+			low = mid
+		else:
+			high = mid
+	return low * 2.0
+
+# Burley's profile beside the separable skin kernel (task 1118): a shadow edge, a 1 mm line and a 2 mm square of
+# shade on a lit plane, scattered over a face's radius. The edge is as wide as measured skin makes it, the quality
+# makes no difference, and the separable form is held against the 2D profile at the square, where separating is not exact.
+func check_burley(p_plane: MeshInstance3D) -> void:
+	p_plane.mesh = QuadMesh.new()
+	p_plane.mesh.size = Vector2(1, 1)
+	cam.position = Vector3(0, 0, 0.25)
+	sun.rotation = Vector3.ZERO
+	sun.shadow_enabled = false
+	var shader := Shader.new()
+	shader.code = """shader_type spatial;
+render_mode sss_mode_skin, sss_world_radius, diffuse_lambert, specular_disabled, ambient_light_disabled;
+uniform float strength;
+varying vec2 at;
+void vertex() {
+	at = VERTEX.xy * 1000.0;
+}
+void fragment() {
+	ALBEDO = vec3(0.5);
+	bool shade = at.x < -30.0 || abs(at.x) < 0.5 || max(abs(at.x - 30.0), abs(at.y)) < 1.0;
+	AO = shade ? 0.0 : 1.0;
+	AO_LIGHT_AFFECT = 1.0;
+	ROUGHNESS = 1.0;
+	SSS_STRENGTH = strength;
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	p_plane.material_override = mat
+	var mfp: Vector3 = ProjectSettings.get_setting("rendering/environment/subsurface_scattering/skin_mean_free_path")
+	var albedo_s := [3.515, 3.515, 3.66]
+	if not ProjectSettings.has_setting(BURLEY_PROFILE):
+		check(false, "the project has the skin profile setting")
+		return
+	var low_quality: PackedByteArray
+	for quality: int in [RenderingServer.SUB_SURFACE_SCATTERING_QUALITY_LOW, RenderingServer.SUB_SURFACE_SCATTERING_QUALITY_HIGH]:
+		RenderingServer.sub_surface_scattering_set_quality(quality)
+		mat.set_shader_parameter("strength", BURLEY_RADIUS_MM / 1000.0)
+		var widths := []
+		var contrasts := []
+		var images := []
+		for profile in 2:
+			ProjectSettings.set_setting(BURLEY_PROFILE, profile)
+			var img := await shoot()
+			images.append(img)
+			var width := []
+			var contrast := []
+			for c in 3:
+				width.append(crossing_mm(img, 0.9, c) - crossing_mm(img, 0.1, c))
+				contrast.append(1.0 - at_mm(img, 0.0, c) / at_mm(img, 15.0, c))
+			widths.append(width)
+			contrasts.append(contrast)
+		for profile in 2:
+			print("  quality %d %s: shadow edge 10-90 %.2f %.2f %.2f mm, 1 mm line contrast %.3f %.3f %.3f (r g b)" % ([quality, "burley" if profile else "kernel"] + widths[profile] + contrasts[profile]))
+		var measured := burley_edge_mm(mfp.x / albedo_s[0])
+		check(absf(widths[1][0] - measured) < measured * 0.15, "Burley's red shadow edge is as wide as measured skin's (%.2f, %.2f mm)" % [widths[1][0], measured])
+		if low_quality.is_empty():
+			low_quality = images[1].get_data()
+		else:
+			check(images[1].get_data() == low_quality, "Burley's profile looks the same at every quality")
+		check(images[0].get_data() != images[1].get_data(), "the skin profile setting changes the blur")
+		# The line contrast is reported and not checked: at an equal width the kernel keeps as much or more (task 1118).
+		# The square against the 2D profile convolved with it.
+		var worst := [0.0, 0.0, 0.0]
+		var kernel_worst := [0.0, 0.0, 0.0]
+		for c in 3:
+			var d: float = mfp[c] / albedo_s[c]
+			var points := burley_points(d)
+			var light := at_mm(images[1], 15.0, c)
+			var kernel_light := at_mm(images[0], 15.0, c)
+			for offset: Vector2 in [Vector2(0, 0), Vector2(0.5, 0), Vector2(1, 0), Vector2(1.5, 0), Vector2(3, 0), Vector2(1, 1), Vector2(2, 2), Vector2(3, 3)]:
+				var inside := 0
+				for point in points:
+					var from := offset + point
+					if maxf(absf(from.x), absf(from.y)) < 1.0:
+						inside += 1
+				var reference := float(inside) / points.size()
+				var rendered := 1.0 - at_mm(images[1], 30.0 + offset.x, c, offset.y) / light
+				worst[c] = maxf(worst[c], absf(rendered - reference))
+				kernel_worst[c] = maxf(kernel_worst[c], absf(1.0 - at_mm(images[0], 30.0 + offset.x, c, offset.y) / kernel_light - reference))
+		print("  quality %d burley, separable against the 2D profile at a 2 mm square: worst difference %.3f %.3f %.3f of the light (r g b)" % ([quality] + worst))
+		print("  quality %d skin kernel against the same 2D profile: %.3f %.3f %.3f" % ([quality] + kernel_worst))
+		check(worst.max() < 0.2 and worst[0] < kernel_worst[0], "the separable Burley blur is near the 2D profile, in red nearer than the skin kernel (%.3f, %.3f)" % [worst[0], kernel_worst[0]])
+		# Materials without a radius in metres take no notice of the setting.
+		var share_shader := Shader.new()
+		share_shader.code = shader.code.replace("sss_world_radius, ", "")
+		mat.shader = share_shader
+		mat.set_shader_parameter("strength", 0.3)
+		var plain := []
+		for profile in 2:
+			ProjectSettings.set_setting(BURLEY_PROFILE, profile)
+			plain.append((await shoot()).get_data())
+		check(plain[0] == plain[1], "a plain strength looks the same with either skin profile")
+		mat.shader = shader
+	ProjectSettings.set_setting(BURLEY_PROFILE, 0)
+	RenderingServer.sub_surface_scattering_set_quality(RenderingServer.SUB_SURFACE_SCATTERING_QUALITY_LOW)
+
 func _initialize() -> void:
 	run.call_deferred()
 
@@ -266,6 +428,7 @@ void fragment() {
 	await check_modes(plane)
 	await check_lobes(plane)
 	await check_freckles(plane)
+	await check_burley(plane)
 
 	print("DONE failures=", failures)
 	quit(failures)

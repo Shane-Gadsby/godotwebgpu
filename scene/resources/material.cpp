@@ -574,11 +574,24 @@ void BaseMaterial3D::init_shaders() {
 	shader_names->rim_tint = "rim_tint";
 	shader_names->clearcoat = "clearcoat";
 	shader_names->clearcoat_roughness = "clearcoat_roughness";
+	shader_names->clearcoat_tint = "clearcoat_tint";
+	shader_names->clearcoat_thickness = "clearcoat_thickness";
+	shader_names->clearcoat_normal_scale = "clearcoat_normal_scale";
 	shader_names->anisotropy = "anisotropy_ratio";
 	shader_names->heightmap_scale = "heightmap_scale";
 	shader_names->subsurface_scattering_strength = "subsurface_scattering_strength";
 	shader_names->backlight = "backlight";
+	shader_names->sheen = "sheen";
+	shader_names->sheen_color = "sheen_color";
+	shader_names->sheen_roughness = "sheen_roughness";
 	shader_names->refraction = "refraction";
+	shader_names->iridescence = "iridescence";
+	shader_names->iridescence_ior = "iridescence_ior";
+	shader_names->iridescence_thickness_min = "iridescence_thickness_min";
+	shader_names->iridescence_thickness_max = "iridescence_thickness_max";
+	shader_names->refraction_thickness = "refraction_thickness";
+	shader_names->refraction_attenuation_color = "refraction_attenuation_color";
+	shader_names->refraction_attenuation_distance = "refraction_attenuation_distance";
 	shader_names->point_size = "point_size";
 	shader_names->uv1_scale = "uv1_scale";
 	shader_names->uv1_offset = "uv1_offset";
@@ -593,6 +606,8 @@ void BaseMaterial3D::init_shaders() {
 	shader_names->heightmap_min_layers = "heightmap_min_layers";
 	shader_names->heightmap_max_layers = "heightmap_max_layers";
 	shader_names->heightmap_flip = "heightmap_flip";
+	shader_names->heightmap_self_shadow_steps = "heightmap_self_shadow_steps";
+	shader_names->heightmap_refine_steps = "heightmap_refine_steps";
 
 	shader_names->grow = "grow";
 
@@ -622,8 +637,10 @@ void BaseMaterial3D::init_shaders() {
 	shader_names->texture_names[TEXTURE_EMISSION] = "texture_emission";
 	shader_names->texture_names[TEXTURE_NORMAL] = "texture_normal";
 	shader_names->texture_names[TEXTURE_BENT_NORMAL] = "texture_bent_normal";
+	shader_names->texture_names[TEXTURE_SHEEN] = "texture_sheen";
 	shader_names->texture_names[TEXTURE_RIM] = "texture_rim";
 	shader_names->texture_names[TEXTURE_CLEARCOAT] = "texture_clearcoat";
+	shader_names->texture_names[TEXTURE_CLEARCOAT_NORMAL] = "texture_clearcoat_normal";
 	shader_names->texture_names[TEXTURE_FLOWMAP] = "texture_flowmap";
 	shader_names->texture_names[TEXTURE_AMBIENT_OCCLUSION] = "texture_ambient_occlusion";
 	shader_names->texture_names[TEXTURE_HEIGHTMAP] = "texture_heightmap";
@@ -631,6 +648,8 @@ void BaseMaterial3D::init_shaders() {
 	shader_names->texture_names[TEXTURE_SUBSURFACE_TRANSMITTANCE] = "texture_subsurface_transmittance";
 	shader_names->texture_names[TEXTURE_BACKLIGHT] = "texture_backlight";
 	shader_names->texture_names[TEXTURE_REFRACTION] = "texture_refraction";
+	shader_names->texture_names[TEXTURE_IRIDESCENCE] = "texture_iridescence";
+	shader_names->texture_names[TEXTURE_REFRACTION_THICKNESS] = "texture_refraction_thickness";
 	shader_names->texture_names[TEXTURE_DETAIL_MASK] = "texture_detail_mask";
 	shader_names->texture_names[TEXTURE_DETAIL_ALBEDO] = "texture_detail_albedo";
 	shader_names->texture_names[TEXTURE_DETAIL_NORMAL] = "texture_detail_normal";
@@ -826,6 +845,9 @@ void BaseMaterial3D::_update_shader() {
 			break;
 		case DIFFUSE_TOON:
 			code += ", diffuse_toon";
+			break;
+		case DIFFUSE_OREN_NAYAR:
+			code += ", diffuse_oren_nayar";
 			break;
 		case DIFFUSE_MAX:
 			break; // Internal value, skip.
@@ -1075,6 +1097,25 @@ uniform float refraction : hint_range(-1.0, 1.0, 0.001);
 uniform vec4 refraction_texture_channel;
 )",
 				texfilter_str);
+		if (refraction_thickness > 0.0f) {
+			code += vformat(R"(
+uniform float refraction_thickness : hint_range(0.0, 16.0, 0.001);
+uniform vec4 refraction_attenuation_color : source_color;
+uniform float refraction_attenuation_distance : hint_range(0.001, 100.0, 0.001);
+uniform sampler2D texture_refraction_thickness : hint_default_white, %s;
+)",
+					texfilter_str);
+		}
+	}
+	if (features[FEATURE_IRIDESCENCE]) {
+		code += vformat(R"(
+uniform float iridescence : hint_range(0.0, 1.0, 0.01);
+uniform float iridescence_ior : hint_range(1.0, 3.0, 0.01);
+uniform float iridescence_thickness_min : hint_range(0.0, 2000.0, 1.0);
+uniform float iridescence_thickness_max : hint_range(0.0, 2000.0, 1.0);
+uniform sampler2D texture_iridescence : hint_default_white, %s;
+)",
+				texfilter_str);
 	}
 
 	if (features[FEATURE_REFRACTION]) {
@@ -1111,6 +1152,26 @@ uniform sampler2D texture_rim : hint_default_white, %s;
 uniform float clearcoat : hint_range(0.0, 1.0, 0.01);
 uniform float clearcoat_roughness : hint_range(0.0, 1.0, 0.01);
 uniform sampler2D texture_clearcoat : hint_default_white, %s;
+)",
+				texfilter_str);
+		if (clearcoat_thickness > 0.0f) {
+			code += "uniform vec4 clearcoat_tint : source_color;\n";
+			code += "uniform float clearcoat_thickness : hint_range(0.0, 4.0, 0.01);\n";
+		}
+		if (features[FEATURE_CLEARCOAT_NORMAL_MAPPING]) {
+			code += vformat(R"(
+uniform sampler2D texture_clearcoat_normal : hint_normal, %s;
+uniform float clearcoat_normal_scale : hint_range(-16.0, 16.0);
+)",
+					texfilter_str);
+		}
+	}
+	if (features[FEATURE_SHEEN]) {
+		code += vformat(R"(
+uniform float sheen : hint_range(0.0, 1.0, 0.01);
+uniform vec4 sheen_color : source_color;
+uniform float sheen_roughness : hint_range(0.0, 1.0, 0.01);
+uniform sampler2D texture_sheen : source_color, hint_default_white, %s;
 )",
 				texfilter_str);
 	}
@@ -1174,6 +1235,12 @@ uniform int heightmap_max_layers : hint_range(1, 64);
 uniform vec2 heightmap_flip;
 )",
 				texfilter_height_str);
+		if (heightmap_self_shadow) {
+			code += "uniform int heightmap_self_shadow_steps : hint_range(1, 64);\n";
+		}
+		if (deep_parallax && heightmap_refine_steps > 0) {
+			code += "uniform int heightmap_refine_steps : hint_range(0, 16);\n";
+		}
 	}
 	if (flags[FLAG_UV1_USE_TRIPLANAR]) {
 		code += "varying vec3 uv1_triplanar_pos;\n";
@@ -1549,6 +1616,16 @@ void fragment() {)";
 		vec3 view_dir = normalize(normalize(-VERTEX + EYE_OFFSET) * mat3(TANGENT * heightmap_flip.x, -BINORMAL * heightmap_flip.y, NORMAL));
 )";
 
+		// Everything below the options is only written when one of them is on, so the shader of a material that uses
+		// none of them is the same text as before.
+		const bool height_refine = deep_parallax && heightmap_refine_steps > 0;
+		if (heightmap_depth_offset || heightmap_self_shadow || height_refine) {
+			// Taken here, in uniform control flow: the marches below sample with these.
+			code += R"(		vec2 height_uv_dx = dFdx(base_uv);
+		vec2 height_uv_dy = dFdy(base_uv);
+)";
+		}
+
 		if (deep_parallax) {
 			// Multiply the heightmap scale by 0.01 to improve heightmap scale usability.
 			code += R"(
@@ -1589,8 +1666,41 @@ void fragment() {)";
 			}
 			code += R"(
 		float weight = after_depth / (after_depth - before_depth);
-		ofs = mix(ofs, prev_ofs, weight);
 )";
+			if (height_refine) {
+				// Relief mapping's binary search between the last two layers, then the same secant step.
+				code += R"(
+		// Height Refinement: Enabled
+		float low_depth = current_depth - layer_depth;
+		float low_diff = before_depth;
+		float high_depth = current_depth;
+		float high_diff = after_depth;
+		for (int i = 0; i < heightmap_refine_steps; i++) {
+			float mid_depth = (low_depth + high_depth) * 0.5;
+)";
+				if (flags[FLAG_INVERT_HEIGHTMAP]) {
+					code += "			float mid_surface = textureGrad(texture_heightmap, base_uv - p * mid_depth, height_uv_dx, height_uv_dy).r;\n";
+				} else {
+					code += "			float mid_surface = 1.0 - textureGrad(texture_heightmap, base_uv - p * mid_depth, height_uv_dx, height_uv_dy).r;\n";
+				}
+				code += R"(			if (mid_surface > mid_depth) {
+				low_depth = mid_depth;
+				low_diff = mid_surface - mid_depth;
+			} else {
+				high_depth = mid_depth;
+				high_diff = mid_surface - mid_depth;
+			}
+		}
+		weight = low_diff - high_diff > 0.0 ? high_diff / (high_diff - low_diff) : 0.0;
+		float height_hit = mix(high_depth, low_depth, weight);
+		ofs = base_uv - p * height_hit;
+)";
+			} else {
+				code += "		ofs = mix(ofs, prev_ofs, weight);\n";
+				if (heightmap_depth_offset || heightmap_self_shadow) {
+					code += "		float height_hit = current_depth - weight * layer_depth;\n";
+				}
+			}
 
 		} else {
 			if (flags[FLAG_INVERT_HEIGHTMAP]) {
@@ -1602,6 +1712,74 @@ void fragment() {)";
 			// This reduces the impression of depth, but avoids visible warping in the distance.
 			// Multiply the heightmap scale by 0.01 to improve heightmap scale usability.
 			code += "		vec2 ofs = base_uv - view_dir.xy * depth * heightmap_scale * 0.01;\n";
+			if (heightmap_depth_offset || heightmap_self_shadow) {
+				code += "		float height_hit = depth;\n";
+			}
+		}
+
+		if (heightmap_clip_edges) {
+			code += R"(
+		// Height Clip Edges: Enabled
+		if (any(lessThan(ofs, vec2(0.0))) || any(greaterThan(ofs, vec2(1.0)))) {
+			discard;
+		}
+)";
+		}
+
+		if (heightmap_self_shadow && shading_mode != SHADING_MODE_UNSHADED) {
+			// Soft shadow from a march through the height field towards the light, as in Tatarchuk, "Practical Parallax
+			// Occlusion Mapping", SIGGRAPH 2006.
+			code += R"(
+		// Height Self Shadow: Enabled
+		vec3 light_dir = MAIN_LIGHT_DIRECTION * mat3(TANGENT * heightmap_flip.x, -BINORMAL * heightmap_flip.y, NORMAL);
+		if (light_dir.z > 0.0) {
+			light_dir = normalize(light_dir);
+			vec2 reach = light_dir.xy / max(light_dir.z, 0.05) * height_hit * heightmap_scale * 0.01;
+			float occlusion = 0.0;
+			for (int i = 1; i <= heightmap_self_shadow_steps; i++) {
+				float travelled = float(i) / float(heightmap_self_shadow_steps);
+)";
+			if (flags[FLAG_INVERT_HEIGHTMAP]) {
+				code += "				float blocker = textureGrad(texture_heightmap, ofs + reach * travelled, height_uv_dx, height_uv_dy).r;\n";
+			} else {
+				code += "				float blocker = 1.0 - textureGrad(texture_heightmap, ofs + reach * travelled, height_uv_dx, height_uv_dy).r;\n";
+			}
+			code += R"(				occlusion = max(occlusion, (height_hit * (1.0 - travelled) - blocker) * (1.0 - travelled));
+			}
+			MAIN_LIGHT_VISIBILITY = 1.0 - clamp(occlusion * 10.0, 0.0, 1.0);
+		}
+)";
+		}
+
+		if (heightmap_depth_offset) {
+			// UV units to view space units from the screen derivatives (the cotangent frame of Schueler, "Normal Mapping
+			// Without Precomputed Tangents"). The point moves back along the view ray, so it stays under its pixel.
+			code += R"(
+		// Height Depth Offset: Enabled
+		float uv_det = height_uv_dx.x * height_uv_dy.y - height_uv_dx.y * height_uv_dy.x;
+		vec3 dp_du = dFdx(VERTEX) * height_uv_dy.y - dFdy(VERTEX) * height_uv_dx.y;
+		vec3 dp_dv = dFdy(VERTEX) * height_uv_dx.x - dFdx(VERTEX) * height_uv_dy.x;
+		float world_per_uv = abs(uv_det) > 1e-20 ? (length(dp_du) + length(dp_dv)) * 0.5 / abs(uv_det) : 0.0;
+		float ray_length = height_hit * heightmap_scale * 0.01 * world_per_uv;
+		vec3 displaced = VERTEX - VIEW * ray_length;
+
+		if (IN_SHADOW_PASS) {
+			DEPTH = FRAGCOORD.z;
+		} else {
+			vec4 displaced_clip = PROJECTION_MATRIX * vec4(displaced, 1.0);
+			DEPTH = displaced_clip.z / displaced_clip.w;
+			if (OUTPUT_IS_SRGB) {
+				DEPTH = DEPTH * 0.5 + 0.5;
+			}
+		}
+		// Decals are projected on the displaced point. Shadow maps hold the flat mesh, so lighting uses the point
+		// where the ray from the displaced point to the main light leaves the surface: it takes the same shadows.
+		DECAL_VERTEX = displaced;
+		float light_facing = dot(MAIN_LIGHT_DIRECTION, NORMAL);
+		if (light_facing > 0.2) {
+			LIGHT_VERTEX = displaced + MAIN_LIGHT_DIRECTION * (max(dot(VERTEX - displaced, NORMAL), 0.0) / light_facing);
+		}
+)";
 		}
 
 		code += "		base_uv = ofs;\n";
@@ -1846,7 +2024,22 @@ void fragment() {)";
 		refraction_color *= max(refraction_color * (refraction_color * 0.305306011 + 0.682171111) + 0.012522878,
 				max(refraction_color * 0.63 + 0.039, vec3(0.081)));
 	}
-	EMISSION += refraction_color * ref_amount * EXPOSURE;
+)";
+		if (refraction_thickness > 0.0f) {
+			const String thickness_tex = flags[FLAG_UV1_USE_TRIPLANAR] ? "triplanar_texture(texture_refraction_thickness, uv1_power_normal, uv1_triplanar_pos)" : "texture(texture_refraction_thickness, base_uv)";
+			code += R"(
+	// Volume: Beer-Lambert over the thickness, which is in the mesh's units, while the distance is in the world's.
+	vec3 volume_color = refraction_attenuation_color.rgb;
+	if (OUTPUT_IS_SRGB) {
+		volume_color = volume_color * (volume_color * (volume_color * 0.305306011 + 0.682171111) + 0.012522878);
+	}
+	float volume_scale = (length(MODEL_MATRIX[0].xyz) + length(MODEL_MATRIX[1].xyz) + length(MODEL_MATRIX[2].xyz)) / 3.0;
+	float volume_path = refraction_thickness * volume_scale * )" +
+					thickness_tex + R"(.g;
+	refraction_color *= pow(max(volume_color, vec3(0.0001)), vec3(volume_path / max(refraction_attenuation_distance, 0.0001)));
+)";
+		}
+		code += R"(	EMISSION += refraction_color * ref_amount * EXPOSURE;
 	ALBEDO *= 1.0 - ref_amount;
 	// Force transparency on the material (required for refraction).
 	ALPHA = 1.0;
@@ -1938,6 +2131,48 @@ void fragment() {)";
 		}
 		code += R"(	CLEARCOAT = clearcoat * clearcoat_tex.x;
 	CLEARCOAT_ROUGHNESS = clearcoat_roughness * clearcoat_tex.y;
+)";
+		if (clearcoat_thickness > 0.0f) {
+			code += "	CLEARCOAT_TINT = clearcoat_tint.rgb;\n";
+			code += "	CLEARCOAT_THICKNESS = clearcoat_thickness;\n";
+		}
+		if (features[FEATURE_CLEARCOAT_NORMAL_MAPPING]) {
+			if (flags[FLAG_UV1_USE_TRIPLANAR]) {
+				code += "	CLEARCOAT_NORMAL_MAP = triplanar_texture(texture_clearcoat_normal, uv1_power_normal, uv1_triplanar_pos).rgb;\n";
+			} else {
+				code += "	CLEARCOAT_NORMAL_MAP = texture(texture_clearcoat_normal, base_uv).rgb;\n";
+			}
+			code += "	CLEARCOAT_NORMAL_MAP_DEPTH = clearcoat_normal_scale;\n";
+		}
+	}
+
+	if (features[FEATURE_SHEEN]) {
+		code += R"(
+	// Sheen: Enabled
+)";
+		if (flags[FLAG_UV1_USE_TRIPLANAR]) {
+			code += "	vec4 sheen_tex = triplanar_texture(texture_sheen, uv1_power_normal, uv1_triplanar_pos);\n";
+		} else {
+			code += "	vec4 sheen_tex = texture(texture_sheen, base_uv);\n";
+		}
+		code += R"(	SHEEN = sheen;
+	SHEEN_COLOR = sheen_color.rgb * sheen_tex.rgb;
+	SHEEN_ROUGHNESS = sheen_roughness * sheen_tex.a;
+)";
+	}
+
+	if (features[FEATURE_IRIDESCENCE]) {
+		code += R"(
+	// Iridescence: Enabled
+)";
+		if (flags[FLAG_UV1_USE_TRIPLANAR]) {
+			code += "	vec4 iridescence_tex = triplanar_texture(texture_iridescence, uv1_power_normal, uv1_triplanar_pos);\n";
+		} else {
+			code += "	vec4 iridescence_tex = texture(texture_iridescence, base_uv);\n";
+		}
+		code += R"(	IRIDESCENCE = iridescence * iridescence_tex.r;
+	IRIDESCENCE_IOR = iridescence_ior;
+	IRIDESCENCE_THICKNESS = mix(iridescence_thickness_min, iridescence_thickness_max, iridescence_tex.g);
 )";
 	}
 
@@ -2325,6 +2560,100 @@ float BaseMaterial3D::get_clearcoat_roughness() const {
 	return clearcoat_roughness;
 }
 
+void BaseMaterial3D::set_clearcoat_tint(const Color &p_tint) {
+	clearcoat_tint = p_tint;
+	_material_set_param(shader_names->clearcoat_tint, p_tint);
+}
+
+Color BaseMaterial3D::get_clearcoat_tint() const {
+	return clearcoat_tint;
+}
+
+void BaseMaterial3D::set_clearcoat_thickness(float p_thickness) {
+	clearcoat_thickness = p_thickness;
+	_material_set_param(shader_names->clearcoat_thickness, p_thickness);
+	// Above zero the coat is a layer with its own shader code.
+	_queue_shader_change();
+}
+
+float BaseMaterial3D::get_clearcoat_thickness() const {
+	return clearcoat_thickness;
+}
+
+void BaseMaterial3D::set_iridescence(float p_value) {
+	iridescence = p_value;
+	_material_set_param(shader_names->iridescence, p_value);
+}
+
+float BaseMaterial3D::get_iridescence() const {
+	return iridescence;
+}
+
+void BaseMaterial3D::set_iridescence_ior(float p_value) {
+	iridescence_ior = p_value;
+	_material_set_param(shader_names->iridescence_ior, p_value);
+}
+
+float BaseMaterial3D::get_iridescence_ior() const {
+	return iridescence_ior;
+}
+
+void BaseMaterial3D::set_iridescence_thickness_min(float p_value) {
+	iridescence_thickness_min = p_value;
+	_material_set_param(shader_names->iridescence_thickness_min, p_value);
+}
+
+float BaseMaterial3D::get_iridescence_thickness_min() const {
+	return iridescence_thickness_min;
+}
+
+void BaseMaterial3D::set_iridescence_thickness_max(float p_value) {
+	iridescence_thickness_max = p_value;
+	_material_set_param(shader_names->iridescence_thickness_max, p_value);
+}
+
+float BaseMaterial3D::get_iridescence_thickness_max() const {
+	return iridescence_thickness_max;
+}
+
+void BaseMaterial3D::set_refraction_thickness(float p_value) {
+	refraction_thickness = p_value;
+	_material_set_param(shader_names->refraction_thickness, p_value);
+	// Above zero the refraction has its own shader code.
+	_queue_shader_change();
+}
+
+float BaseMaterial3D::get_refraction_thickness() const {
+	return refraction_thickness;
+}
+
+void BaseMaterial3D::set_refraction_attenuation_color(const Color &p_color) {
+	refraction_attenuation_color = p_color;
+	_material_set_param(shader_names->refraction_attenuation_color, p_color);
+}
+
+Color BaseMaterial3D::get_refraction_attenuation_color() const {
+	return refraction_attenuation_color;
+}
+
+void BaseMaterial3D::set_refraction_attenuation_distance(float p_value) {
+	refraction_attenuation_distance = p_value;
+	_material_set_param(shader_names->refraction_attenuation_distance, p_value);
+}
+
+float BaseMaterial3D::get_refraction_attenuation_distance() const {
+	return refraction_attenuation_distance;
+}
+
+void BaseMaterial3D::set_clearcoat_normal_scale(float p_scale) {
+	clearcoat_normal_scale = p_scale;
+	_material_set_param(shader_names->clearcoat_normal_scale, p_scale);
+}
+
+float BaseMaterial3D::get_clearcoat_normal_scale() const {
+	return clearcoat_normal_scale;
+}
+
 void BaseMaterial3D::set_anisotropy(float p_anisotropy) {
 	anisotropy = p_anisotropy;
 	_material_set_param(shader_names->anisotropy, p_anisotropy);
@@ -2377,6 +2706,33 @@ void BaseMaterial3D::set_transmittance_boost(float p_boost) {
 
 float BaseMaterial3D::get_transmittance_boost() const {
 	return transmittance_boost;
+}
+
+void BaseMaterial3D::set_sheen(float p_sheen) {
+	sheen = p_sheen;
+	_material_set_param(shader_names->sheen, p_sheen);
+}
+
+float BaseMaterial3D::get_sheen() const {
+	return sheen;
+}
+
+void BaseMaterial3D::set_sheen_color(const Color &p_color) {
+	sheen_color = p_color;
+	_material_set_param(shader_names->sheen_color, p_color);
+}
+
+Color BaseMaterial3D::get_sheen_color() const {
+	return sheen_color;
+}
+
+void BaseMaterial3D::set_sheen_roughness(float p_roughness) {
+	sheen_roughness = p_roughness;
+	_material_set_param(shader_names->sheen_roughness, p_roughness);
+}
+
+float BaseMaterial3D::get_sheen_roughness() const {
+	return sheen_roughness;
 }
 
 void BaseMaterial3D::set_backlight(const Color &p_backlight) {
@@ -2717,6 +3073,14 @@ void BaseMaterial3D::_validate_property(PropertyInfo &p_property) const {
 		p_property.usage = PROPERTY_USAGE_NONE;
 	}
 
+	if (p_property.name == "heightmap_self_shadow_steps" && !heightmap_self_shadow) {
+		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
+	}
+
+	if (p_property.name == "heightmap_refine_steps" && !deep_parallax) {
+		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
+	}
+
 	if ((p_property.name == "heightmap_min_layers" || p_property.name == "heightmap_max_layers") && !deep_parallax) {
 		p_property.usage = PROPERTY_USAGE_NONE;
 	}
@@ -2794,6 +3158,14 @@ void BaseMaterial3D::_validate_property(PropertyInfo &p_property) const {
 		}
 
 		if (p_property.name.begins_with("clearcoat")) {
+			p_property.usage = PROPERTY_USAGE_NONE;
+		}
+
+		if (p_property.name.begins_with("sheen")) {
+			p_property.usage = PROPERTY_USAGE_NONE;
+		}
+
+		if (p_property.name.begins_with("iridescence")) {
 			p_property.usage = PROPERTY_USAGE_NONE;
 		}
 
@@ -2925,6 +3297,53 @@ void BaseMaterial3D::set_heightmap_deep_parallax(bool p_enable) {
 
 bool BaseMaterial3D::is_heightmap_deep_parallax_enabled() const {
 	return deep_parallax;
+}
+
+void BaseMaterial3D::set_heightmap_depth_offset(bool p_enable) {
+	heightmap_depth_offset = p_enable;
+	_queue_shader_change();
+}
+
+bool BaseMaterial3D::is_heightmap_depth_offset_enabled() const {
+	return heightmap_depth_offset;
+}
+
+void BaseMaterial3D::set_heightmap_self_shadow(bool p_enable) {
+	heightmap_self_shadow = p_enable;
+	_queue_shader_change();
+	notify_property_list_changed();
+}
+
+bool BaseMaterial3D::is_heightmap_self_shadow_enabled() const {
+	return heightmap_self_shadow;
+}
+
+void BaseMaterial3D::set_heightmap_self_shadow_steps(int p_steps) {
+	heightmap_self_shadow_steps = p_steps;
+	_material_set_param(shader_names->heightmap_self_shadow_steps, p_steps);
+}
+
+int BaseMaterial3D::get_heightmap_self_shadow_steps() const {
+	return heightmap_self_shadow_steps;
+}
+
+void BaseMaterial3D::set_heightmap_refine_steps(int p_steps) {
+	heightmap_refine_steps = p_steps;
+	_material_set_param(shader_names->heightmap_refine_steps, p_steps);
+	_queue_shader_change();
+}
+
+int BaseMaterial3D::get_heightmap_refine_steps() const {
+	return heightmap_refine_steps;
+}
+
+void BaseMaterial3D::set_heightmap_clip_edges(bool p_enable) {
+	heightmap_clip_edges = p_enable;
+	_queue_shader_change();
+}
+
+bool BaseMaterial3D::is_heightmap_clip_edges_enabled() const {
+	return heightmap_clip_edges;
 }
 
 void BaseMaterial3D::set_heightmap_deep_parallax_min_layers(int p_layer) {
@@ -3462,6 +3881,15 @@ void BaseMaterial3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_clearcoat_roughness", "clearcoat_roughness"), &BaseMaterial3D::set_clearcoat_roughness);
 	ClassDB::bind_method(D_METHOD("get_clearcoat_roughness"), &BaseMaterial3D::get_clearcoat_roughness);
 
+	ClassDB::bind_method(D_METHOD("set_clearcoat_tint", "clearcoat_tint"), &BaseMaterial3D::set_clearcoat_tint);
+	ClassDB::bind_method(D_METHOD("get_clearcoat_tint"), &BaseMaterial3D::get_clearcoat_tint);
+
+	ClassDB::bind_method(D_METHOD("set_clearcoat_thickness", "clearcoat_thickness"), &BaseMaterial3D::set_clearcoat_thickness);
+	ClassDB::bind_method(D_METHOD("get_clearcoat_thickness"), &BaseMaterial3D::get_clearcoat_thickness);
+
+	ClassDB::bind_method(D_METHOD("set_clearcoat_normal_scale", "clearcoat_normal_scale"), &BaseMaterial3D::set_clearcoat_normal_scale);
+	ClassDB::bind_method(D_METHOD("get_clearcoat_normal_scale"), &BaseMaterial3D::get_clearcoat_normal_scale);
+
 	ClassDB::bind_method(D_METHOD("set_anisotropy", "anisotropy"), &BaseMaterial3D::set_anisotropy);
 	ClassDB::bind_method(D_METHOD("get_anisotropy"), &BaseMaterial3D::get_anisotropy);
 
@@ -3480,11 +3908,41 @@ void BaseMaterial3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_transmittance_boost", "boost"), &BaseMaterial3D::set_transmittance_boost);
 	ClassDB::bind_method(D_METHOD("get_transmittance_boost"), &BaseMaterial3D::get_transmittance_boost);
 
+	ClassDB::bind_method(D_METHOD("set_sheen", "sheen"), &BaseMaterial3D::set_sheen);
+	ClassDB::bind_method(D_METHOD("get_sheen"), &BaseMaterial3D::get_sheen);
+
+	ClassDB::bind_method(D_METHOD("set_sheen_color", "color"), &BaseMaterial3D::set_sheen_color);
+	ClassDB::bind_method(D_METHOD("get_sheen_color"), &BaseMaterial3D::get_sheen_color);
+
+	ClassDB::bind_method(D_METHOD("set_sheen_roughness", "roughness"), &BaseMaterial3D::set_sheen_roughness);
+	ClassDB::bind_method(D_METHOD("get_sheen_roughness"), &BaseMaterial3D::get_sheen_roughness);
+
 	ClassDB::bind_method(D_METHOD("set_backlight", "backlight"), &BaseMaterial3D::set_backlight);
 	ClassDB::bind_method(D_METHOD("get_backlight"), &BaseMaterial3D::get_backlight);
 
 	ClassDB::bind_method(D_METHOD("set_refraction", "refraction"), &BaseMaterial3D::set_refraction);
 	ClassDB::bind_method(D_METHOD("get_refraction"), &BaseMaterial3D::get_refraction);
+
+	ClassDB::bind_method(D_METHOD("set_iridescence", "value"), &BaseMaterial3D::set_iridescence);
+	ClassDB::bind_method(D_METHOD("get_iridescence"), &BaseMaterial3D::get_iridescence);
+
+	ClassDB::bind_method(D_METHOD("set_iridescence_ior", "value"), &BaseMaterial3D::set_iridescence_ior);
+	ClassDB::bind_method(D_METHOD("get_iridescence_ior"), &BaseMaterial3D::get_iridescence_ior);
+
+	ClassDB::bind_method(D_METHOD("set_iridescence_thickness_min", "value"), &BaseMaterial3D::set_iridescence_thickness_min);
+	ClassDB::bind_method(D_METHOD("get_iridescence_thickness_min"), &BaseMaterial3D::get_iridescence_thickness_min);
+
+	ClassDB::bind_method(D_METHOD("set_iridescence_thickness_max", "value"), &BaseMaterial3D::set_iridescence_thickness_max);
+	ClassDB::bind_method(D_METHOD("get_iridescence_thickness_max"), &BaseMaterial3D::get_iridescence_thickness_max);
+
+	ClassDB::bind_method(D_METHOD("set_refraction_thickness", "value"), &BaseMaterial3D::set_refraction_thickness);
+	ClassDB::bind_method(D_METHOD("get_refraction_thickness"), &BaseMaterial3D::get_refraction_thickness);
+
+	ClassDB::bind_method(D_METHOD("set_refraction_attenuation_color", "color"), &BaseMaterial3D::set_refraction_attenuation_color);
+	ClassDB::bind_method(D_METHOD("get_refraction_attenuation_color"), &BaseMaterial3D::get_refraction_attenuation_color);
+
+	ClassDB::bind_method(D_METHOD("set_refraction_attenuation_distance", "value"), &BaseMaterial3D::set_refraction_attenuation_distance);
+	ClassDB::bind_method(D_METHOD("get_refraction_attenuation_distance"), &BaseMaterial3D::get_refraction_attenuation_distance);
 
 	ClassDB::bind_method(D_METHOD("set_point_size", "point_size"), &BaseMaterial3D::set_point_size);
 	ClassDB::bind_method(D_METHOD("get_point_size"), &BaseMaterial3D::get_point_size);
@@ -3563,6 +4021,17 @@ void BaseMaterial3D::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_heightmap_deep_parallax_max_layers", "layer"), &BaseMaterial3D::set_heightmap_deep_parallax_max_layers);
 	ClassDB::bind_method(D_METHOD("get_heightmap_deep_parallax_max_layers"), &BaseMaterial3D::get_heightmap_deep_parallax_max_layers);
+
+	ClassDB::bind_method(D_METHOD("set_heightmap_depth_offset", "enable"), &BaseMaterial3D::set_heightmap_depth_offset);
+	ClassDB::bind_method(D_METHOD("is_heightmap_depth_offset_enabled"), &BaseMaterial3D::is_heightmap_depth_offset_enabled);
+	ClassDB::bind_method(D_METHOD("set_heightmap_self_shadow", "enable"), &BaseMaterial3D::set_heightmap_self_shadow);
+	ClassDB::bind_method(D_METHOD("is_heightmap_self_shadow_enabled"), &BaseMaterial3D::is_heightmap_self_shadow_enabled);
+	ClassDB::bind_method(D_METHOD("set_heightmap_self_shadow_steps", "steps"), &BaseMaterial3D::set_heightmap_self_shadow_steps);
+	ClassDB::bind_method(D_METHOD("get_heightmap_self_shadow_steps"), &BaseMaterial3D::get_heightmap_self_shadow_steps);
+	ClassDB::bind_method(D_METHOD("set_heightmap_refine_steps", "steps"), &BaseMaterial3D::set_heightmap_refine_steps);
+	ClassDB::bind_method(D_METHOD("get_heightmap_refine_steps"), &BaseMaterial3D::get_heightmap_refine_steps);
+	ClassDB::bind_method(D_METHOD("set_heightmap_clip_edges", "enable"), &BaseMaterial3D::set_heightmap_clip_edges);
+	ClassDB::bind_method(D_METHOD("is_heightmap_clip_edges_enabled"), &BaseMaterial3D::is_heightmap_clip_edges_enabled);
 
 	ClassDB::bind_method(D_METHOD("set_heightmap_deep_parallax_flip_tangent", "flip"), &BaseMaterial3D::set_heightmap_deep_parallax_flip_tangent);
 	ClassDB::bind_method(D_METHOD("get_heightmap_deep_parallax_flip_tangent"), &BaseMaterial3D::get_heightmap_deep_parallax_flip_tangent);
@@ -3659,7 +4128,7 @@ void BaseMaterial3D::_bind_methods() {
 
 	ADD_GROUP("Shading", "");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "shading_mode", PROPERTY_HINT_ENUM, "Unshaded,Per-Pixel,Per-Vertex"), "set_shading_mode", "get_shading_mode");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "diffuse_mode", PROPERTY_HINT_ENUM, "Burley,Lambert,Lambert Wrap,Toon"), "set_diffuse_mode", "get_diffuse_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "diffuse_mode", PROPERTY_HINT_ENUM, "Burley,Lambert,Lambert Wrap,Toon,Oren-Nayar"), "set_diffuse_mode", "get_diffuse_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "specular_mode", PROPERTY_HINT_ENUM, "SchlickGGX,Toon,Disabled"), "set_specular_mode", "get_specular_mode");
 	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "disable_ambient_light"), "set_flag", "get_flag", FLAG_DISABLE_AMBIENT_LIGHT);
 	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "disable_fog"), "set_flag", "get_flag", FLAG_DISABLE_FOG);
@@ -3720,6 +4189,27 @@ void BaseMaterial3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "clearcoat", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_clearcoat", "get_clearcoat");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "clearcoat_roughness", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_clearcoat_roughness", "get_clearcoat_roughness");
 	ADD_PROPERTYI(PropertyInfo(Variant::OBJECT, "clearcoat_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_texture", "get_texture", TEXTURE_CLEARCOAT);
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "clearcoat_tint", PROPERTY_HINT_COLOR_NO_ALPHA), "set_clearcoat_tint", "get_clearcoat_tint");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "clearcoat_thickness", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_clearcoat_thickness", "get_clearcoat_thickness");
+	ADD_SUBGROUP("Normal Map", "clearcoat_normal_");
+	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "clearcoat_normal_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_feature", "get_feature", FEATURE_CLEARCOAT_NORMAL_MAPPING);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "clearcoat_normal_scale", PROPERTY_HINT_RANGE, "-16,16,0.01"), "set_clearcoat_normal_scale", "get_clearcoat_normal_scale");
+	ADD_PROPERTYI(PropertyInfo(Variant::OBJECT, "clearcoat_normal_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_texture", "get_texture", TEXTURE_CLEARCOAT_NORMAL);
+
+	ADD_GROUP("Sheen", "sheen_");
+	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "sheen_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_feature", "get_feature", FEATURE_SHEEN);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sheen", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_sheen", "get_sheen");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "sheen_color", PROPERTY_HINT_COLOR_NO_ALPHA), "set_sheen_color", "get_sheen_color");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sheen_roughness", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_sheen_roughness", "get_sheen_roughness");
+	ADD_PROPERTYI(PropertyInfo(Variant::OBJECT, "sheen_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_texture", "get_texture", TEXTURE_SHEEN);
+
+	ADD_GROUP("Iridescence", "iridescence_");
+	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "iridescence_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_feature", "get_feature", FEATURE_IRIDESCENCE);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "iridescence", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_iridescence", "get_iridescence");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "iridescence_ior", PROPERTY_HINT_RANGE, "1,3,0.01"), "set_iridescence_ior", "get_iridescence_ior");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "iridescence_thickness_min", PROPERTY_HINT_RANGE, "0,1200,1,or_greater,suffix:nm"), "set_iridescence_thickness_min", "get_iridescence_thickness_min");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "iridescence_thickness_max", PROPERTY_HINT_RANGE, "0,1200,1,or_greater,suffix:nm"), "set_iridescence_thickness_max", "get_iridescence_thickness_max");
+	ADD_PROPERTYI(PropertyInfo(Variant::OBJECT, "iridescence_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_texture", "get_texture", TEXTURE_IRIDESCENCE);
 
 	ADD_GROUP("Anisotropy", "anisotropy_");
 	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "anisotropy_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_feature", "get_feature", FEATURE_ANISOTROPY);
@@ -3739,6 +4229,11 @@ void BaseMaterial3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "heightmap_deep_parallax"), "set_heightmap_deep_parallax", "is_heightmap_deep_parallax_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "heightmap_min_layers", PROPERTY_HINT_RANGE, "1,64,1"), "set_heightmap_deep_parallax_min_layers", "get_heightmap_deep_parallax_min_layers");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "heightmap_max_layers", PROPERTY_HINT_RANGE, "1,64,1"), "set_heightmap_deep_parallax_max_layers", "get_heightmap_deep_parallax_max_layers");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "heightmap_refine_steps", PROPERTY_HINT_RANGE, "0,16,1"), "set_heightmap_refine_steps", "get_heightmap_refine_steps");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "heightmap_depth_offset"), "set_heightmap_depth_offset", "is_heightmap_depth_offset_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "heightmap_self_shadow"), "set_heightmap_self_shadow", "is_heightmap_self_shadow_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "heightmap_self_shadow_steps", PROPERTY_HINT_RANGE, "1,64,1"), "set_heightmap_self_shadow_steps", "get_heightmap_self_shadow_steps");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "heightmap_clip_edges"), "set_heightmap_clip_edges", "is_heightmap_clip_edges_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "heightmap_flip_tangent"), "set_heightmap_deep_parallax_flip_tangent", "get_heightmap_deep_parallax_flip_tangent");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "heightmap_flip_binormal"), "set_heightmap_deep_parallax_flip_binormal", "get_heightmap_deep_parallax_flip_binormal");
 	ADD_PROPERTYI(PropertyInfo(Variant::OBJECT, "heightmap_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_texture", "get_texture", TEXTURE_HEIGHTMAP);
@@ -3767,6 +4262,10 @@ void BaseMaterial3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "refraction_scale", PROPERTY_HINT_RANGE, "-1,1,0.01"), "set_refraction", "get_refraction");
 	ADD_PROPERTYI(PropertyInfo(Variant::OBJECT, "refraction_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_texture", "get_texture", TEXTURE_REFRACTION);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "refraction_texture_channel", PROPERTY_HINT_ENUM, "Red,Green,Blue,Alpha,Gray"), "set_refraction_texture_channel", "get_refraction_texture_channel");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "refraction_thickness", PROPERTY_HINT_RANGE, "0,4,0.001,or_greater,suffix:m"), "set_refraction_thickness", "get_refraction_thickness");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "refraction_attenuation_color", PROPERTY_HINT_COLOR_NO_ALPHA), "set_refraction_attenuation_color", "get_refraction_attenuation_color");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "refraction_attenuation_distance", PROPERTY_HINT_RANGE, "0.001,4,0.001,or_greater,suffix:m"), "set_refraction_attenuation_distance", "get_refraction_attenuation_distance");
+	ADD_PROPERTYI(PropertyInfo(Variant::OBJECT, "refraction_thickness_texture", PROPERTY_HINT_RESOURCE_TYPE, Texture2D::get_class_static()), "set_texture", "get_texture", TEXTURE_REFRACTION_THICKNESS);
 
 	ADD_GROUP("Detail", "detail_");
 	ADD_PROPERTYI(PropertyInfo(Variant::BOOL, "detail_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_feature", "get_feature", FEATURE_DETAIL);
@@ -3850,6 +4349,10 @@ void BaseMaterial3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(TEXTURE_EMISSION);
 	BIND_ENUM_CONSTANT(TEXTURE_NORMAL);
 	BIND_ENUM_CONSTANT(TEXTURE_BENT_NORMAL);
+	BIND_ENUM_CONSTANT(TEXTURE_SHEEN);
+	BIND_ENUM_CONSTANT(TEXTURE_CLEARCOAT_NORMAL);
+	BIND_ENUM_CONSTANT(TEXTURE_IRIDESCENCE);
+	BIND_ENUM_CONSTANT(TEXTURE_REFRACTION_THICKNESS);
 	BIND_ENUM_CONSTANT(TEXTURE_RIM);
 	BIND_ENUM_CONSTANT(TEXTURE_CLEARCOAT);
 	BIND_ENUM_CONSTANT(TEXTURE_FLOWMAP);
@@ -3902,6 +4405,9 @@ void BaseMaterial3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(FEATURE_DETAIL);
 	BIND_ENUM_CONSTANT(FEATURE_BENT_NORMAL_MAPPING);
 	BIND_ENUM_CONSTANT(FEATURE_PARTICLES_ANIMATION);
+	BIND_ENUM_CONSTANT(FEATURE_SHEEN);
+	BIND_ENUM_CONSTANT(FEATURE_CLEARCOAT_NORMAL_MAPPING);
+	BIND_ENUM_CONSTANT(FEATURE_IRIDESCENCE);
 	BIND_ENUM_CONSTANT(FEATURE_MAX);
 
 	BIND_ENUM_CONSTANT(BLEND_MODE_MIX);
@@ -3957,6 +4463,7 @@ void BaseMaterial3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(DIFFUSE_LAMBERT);
 	BIND_ENUM_CONSTANT(DIFFUSE_LAMBERT_WRAP);
 	BIND_ENUM_CONSTANT(DIFFUSE_TOON);
+	BIND_ENUM_CONSTANT(DIFFUSE_OREN_NAYAR);
 
 	BIND_ENUM_CONSTANT(SPECULAR_SCHLICK_GGX);
 	BIND_ENUM_CONSTANT(SPECULAR_TOON);
@@ -4014,6 +4521,19 @@ BaseMaterial3D::BaseMaterial3D(bool p_orm) :
 	set_rim_tint(0.5);
 	set_clearcoat(1);
 	set_clearcoat_roughness(0.5);
+	set_clearcoat_tint(Color(1, 1, 1));
+	set_clearcoat_thickness(0.0);
+	set_clearcoat_normal_scale(1.0);
+	set_sheen(1.0);
+	set_sheen_color(Color(1, 1, 1));
+	set_sheen_roughness(0.5);
+	set_iridescence(1.0);
+	set_iridescence_ior(1.3);
+	set_iridescence_thickness_min(100.0);
+	set_iridescence_thickness_max(400.0);
+	set_refraction_thickness(0.0);
+	set_refraction_attenuation_color(Color(1, 1, 1));
+	set_refraction_attenuation_distance(1.0);
 	set_anisotropy(0);
 	set_heightmap_scale(5.0);
 	set_subsurface_scattering_strength(0);
@@ -4060,6 +4580,8 @@ BaseMaterial3D::BaseMaterial3D(bool p_orm) :
 
 	set_heightmap_deep_parallax_min_layers(8);
 	set_heightmap_deep_parallax_max_layers(32);
+	set_heightmap_self_shadow_steps(16);
+	set_heightmap_refine_steps(0);
 	set_heightmap_deep_parallax_flip_tangent(false); //also sets binormal
 
 	set_z_clip_scale(1.0);

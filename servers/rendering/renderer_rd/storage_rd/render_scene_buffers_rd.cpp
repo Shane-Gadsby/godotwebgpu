@@ -173,6 +173,7 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 
 	target_size = p_config->get_target_size();
 	internal_size = p_config->get_internal_size();
+	history_size = p_config->get_history_size();
 	max_internal_size = p_config->get_max_internal_size();
 	view_count = p_config->get_view_count();
 
@@ -219,7 +220,13 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 	// (it means we cannot sample from it, we cannot copy from/to it) to save VRAM (and maybe performance too).
 
 	// Create our depth buffer.
-	create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH, get_depth_format(resolve_target, false, can_be_storage), get_depth_usage_bits(resolve_target, false, can_be_storage));
+	if (resolve_target && can_be_storage && RD::get_singleton()->depth_sampling_needs_depth_format()) {
+		// Effects sample a depth format as they do without MSAA; the compute resolve keeps its R32Float target beside it.
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH, get_depth_format(false, false, can_be_storage), get_depth_usage_bits(false, false, can_be_storage));
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_RESOLVE, get_depth_format(true, false, true), get_depth_usage_bits(true, false, true));
+	} else {
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH, get_depth_format(resolve_target, false, can_be_storage), get_depth_usage_bits(resolve_target, false, can_be_storage));
+	}
 
 	// Create our MSAA buffers.
 	if (msaa_3d == RSE::VIEWPORT_MSAA_DISABLED) {
@@ -299,6 +306,7 @@ void RenderSceneBuffersRD::configure_for_reflections(const Size2i p_reflection_s
 
 	target_size = p_reflection_size;
 	internal_size = p_reflection_size;
+	history_size = p_reflection_size;
 	render_target = RID();
 	scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_OFF;
 	fsr_sharpness = 0.0;
@@ -804,6 +812,9 @@ void RenderSceneBuffersRD::ensure_upscaled() {
 		uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | (can_be_storage ? RD::TEXTURE_USAGE_STORAGE_BIT : 0) | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
 		usage_bits |= RD::TEXTURE_USAGE_INPUT_ATTACHMENT_BIT;
 		create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_UPSCALED, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, target_size);
+		if (has_oversized_history()) {
+			create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_OVERSIZED, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, history_size);
+		}
 	}
 }
 

@@ -169,6 +169,16 @@ bool sc_light_extras() {
 	return ((sc_packed_1() >> 8) & 1U) != 0;
 }
 
+// Some omni, spot or area light has a contact shadow layer this frame. A constant for the same reason.
+bool sc_positional_contact_shadows() {
+	return ((sc_packed_1() >> 9) & 1U) != 0;
+}
+
+// The draw fades with a dither (visibility range fade modes ending in DITHERED).
+bool sc_dithered_fade() {
+	return ((sc_packed_1() >> 10) & 1U) != 0;
+}
+
 float sc_luminance_multiplier() {
 	// Not used in clustered renderer but we share some code with the mobile renderer that requires this.
 	return 1.0;
@@ -198,6 +208,7 @@ layout(constant_id = 2) const bool sc_emulate_point_size = false;
 
 layout(set = 0, binding = 2) uniform sampler shadow_sampler;
 
+#define INSTANCE_FLAGS_DITHER_INVERT (1 << 0)
 #define INSTANCE_FLAGS_DYNAMIC (1 << 3)
 #define INSTANCE_FLAGS_NON_UNIFORM_SCALE (1 << 4)
 #define INSTANCE_FLAGS_USE_GI_BUFFERS (1 << 5)
@@ -356,7 +367,7 @@ struct ImplementationData {
 	mat4 sdf_to_bounds;
 
 	ivec3 sdf_offset;
-	uint pad2;
+	bool sdf_stable_voxels;
 
 	ivec3 sdf_size;
 	bool gi_upscale_for_msaa;
@@ -583,14 +594,16 @@ struct ShadowClipmapLevel {
 	vec4 camera; // Camera in the level's torus uv (x, y), near plane minus camera z, 1 / depth range.
 	vec4 params; // Texel size, physical page of the window's first page (x, y), nominal radius.
 	vec4 bias; // Depth bias, normal bias (metres), transmittance bias, texel size.
+	vec4 place; // Layer, dynamic layer (or -1), texels per axis, quadrant of a shared near layer.
+	vec4 focus; // Where the window wants its center, minus the camera (light x, y).
 };
 
 layout(set = 1, binding = 47, std140) uniform ShadowClipmapData {
 	vec4 view_to_light[3]; // The light's x, y and z axes in view space.
 	vec4 header; // Level count, 1 / resolution, nominal radius of level 0.
 	vec4 header2;
-	ShadowClipmapLevel levels[12];
-	uvec4 valid[96]; // 32 words (rows of pages) per level.
+	ShadowClipmapLevel levels[16];
+	uvec4 valid[128]; // 32 words (rows of pages) per level.
 }
 shadow_clipmap;
 #endif

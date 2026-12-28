@@ -2,13 +2,14 @@ extends Node
 # The lighting truth tier's scene (webgpu_tests/lighting_truth): two rooms, a window, a doorway, props and head-sized
 # spheres from scene.json, rendered with one bounce light method per variant and camera and saved linear.
 #
-# Native: args after --: <outdir> <variants,csv> <cams,csv>. Saves <variant>_<cam>.f32 (raw RGB float32, top row first,
+# Native: args after --: <outdir> <variants,csv> <cams,csv> [walk]. With walk, each camera is reached on foot from room A,
+# through the doorway, a step a frame, instead of jumping there (the scroll test). Saves <variant>_<cam>.f32 (raw RGB float32, top row first,
 # the window's size) and the same picture as EXR.
 # Bench: args after --: <outdir> bench. Ray traced GI at High (LIGHTING_TRUTH_BENCH=rtgi_low for another quality) at the
 # window's starting size (run it at 1920x1080 with --gpu-profile), shown in a window a quarter of it, from the two room A
 # cameras: prints BENCH {"gi_ms": the ray traced passes' GPU time, "frame_ms": the whole frame's}.
 # GODOT_RT_SKIP=skyocclusion in the environment gives the arm without the off screen hits' sky rays.
-# Web: the variants come from the page's query (?variants=a,b&cams=c,d), and each picture is downloaded from the page as
+# Web: the variants come from the page's query (?variants=a,b&cams=c,d&walk=1), and each picture is downloaded from the page as
 # <variant>_<cam>.f32 (at half size) with window.lightingTruthDone set at the end.
 
 var S: Dictionary
@@ -91,7 +92,27 @@ func build() -> void:
 	world.add_child(cam)
 	cam.make_current()
 
+# What the preset variants change that the other variants assume: put back before each variant.
+const PRESET_PROJECT_SETTINGS := ["rendering/lights_and_shadows/contact_shadow/enabled"]
+
 func reset() -> void:
+	for setting: String in PRESET_PROJECT_SETTINGS:
+		ProjectSettings.set_setting(setting, false)
+	root.shadow_clipmap_quality = Viewport.SHADOW_CLIPMAP_QUALITY_OFF
+	RenderingServer.gi_set_use_half_resolution(false)
+	env.sdfgi_cascades = 4
+	root.positional_shadow_atlas_size = 4096
+	root.set_positional_shadow_atlas_quadrant_subdiv(0, Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_4)
+	RenderingServer.environment_set_ssao_method(RenderingServer.ENV_SSAO_METHOD_ASSAO)
+	RenderingServer.directional_shadow_atlas_set_size(4096, true)
+	sun.directional_shadow_split_1 = 0.1
+	sun.directional_shadow_split_2 = 0.2
+	sun.directional_shadow_split_3 = 0.5
+	sun.shadow_enabled = true
+	env.sdfgi_read_sky_light = true
+	env.sdfgi_min_cell_size = 0.2
+	env.sdfgi_use_occlusion = false
+	env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
 	env.ssao_enabled = false
 	env.ssil_enabled = false
 	env.sdfgi_enabled = false
@@ -108,6 +129,8 @@ func reset() -> void:
 	root.raytracing_shadows = Viewport.RAYTRACING_QUALITY_OFF
 	root.raytracing_reflections = Viewport.RAYTRACING_QUALITY_OFF
 	env.ssr_enabled = false
+	# The project setting's default (8 rays a probe a frame).
+	RenderingServer.environment_set_sdfgi_ray_count(RenderingServer.ENV_SDFGI_RAY_COUNT_8)
 	if mirror:
 		world.remove_child(mirror)
 		mirror.queue_free()
@@ -132,6 +155,11 @@ func variant(n: String) -> int:
 		"skyonly":  # calibration: unoccluded sky ambient, no sun
 			sun.visible = false
 			return 20
+		"preset", "preset_rt", "preset_lighter":
+			# The lighting half of CinematicPreset alone (the truth is scene referred: no tone curve, bloom or exposure).
+			var tier: CinematicPreset.LightingTier = {"preset": CinematicPreset.LIGHTING_TIER_RASTER, "preset_rt": CinematicPreset.LIGHTING_TIER_RAY_TRACING, "preset_lighter": CinematicPreset.LIGHTING_TIER_LIGHTER}[n]
+			CinematicPreset.apply_lighting(root, env, sun, tier)
+			return 600
 		"base":
 			return 20
 		"ssao":
@@ -150,6 +178,15 @@ func variant(n: String) -> int:
 			env.sdfgi_bounce_feedback = 0.5
 			env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_100_PERCENT
 			return 600
+		"sdfgi_y75", "sdfgi_occ_r16":
+			# sdfgi_occ with one thing changed: the engine's default Y scale (75%), whose probe layers fall better for the
+			# far view of the windowless room, or twice the probe rays, which the head in that room needs (board task 1128).
+			var frames := variant("sdfgi_occ")
+			if n == "sdfgi_y75":
+				env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
+			else:
+				RenderingServer.environment_set_sdfgi_ray_count(RenderingServer.ENV_SDFGI_RAY_COUNT_16)
+			return frames
 		"sdfgi_occ02", "sdfgi_fine_noocc":
 			env.sdfgi_enabled = true
 			env.sdfgi_cascades = 4
@@ -226,6 +263,19 @@ func settle(n: int) -> void:
 func _ready() -> void:
 	run.call_deferred()
 
+# From room A through the doorway to the camera, a step a frame, so that SDFGI scrolls there in thin slabs as it does in
+# a game.
+func walk_to(c: Dictionary, from: Dictionary, frames: int) -> void:
+	var eyes := [v3(from.eye), Vector3(-1.4, 1.6, 0.0), v3(c.eye)]
+	var ats := [v3(from.at), Vector3(-7.2, 1.2, -0.1), v3(c.at)]
+	cam.look_at_from_position(eyes[0], ats[0], Vector3.UP)
+	await settle(frames)
+	for leg in 2:
+		for i in 90:
+			var t := (i + 1) / 90.0
+			cam.look_at_from_position(eyes[leg].lerp(eyes[leg + 1], t), ats[leg].lerp(ats[leg + 1], t), Vector3.UP)
+			await settle(1)
+
 # The picture as the window holds it: scene-referred linear RGB float.
 func capture() -> Image:
 	await RenderingServer.frame_post_draw
@@ -278,14 +328,17 @@ func run() -> void:
 	var web := OS.has_feature("web")
 	var variants: String
 	var camera_names: String
+	var walk := false
 	if web:
-		variants = query("variants", "sdfgi,sdfgi_occ,voxelgi")
+		walk = query("walk", "0") == "1"
+		variants = query("variants", "sdfgi,sdfgi_occ,sdfgi_y75,sdfgi_occ_r16,voxelgi")
 		camera_names = query("cams", "a_patch,a_away,b_in")
 	else:
 		var args := OS.get_cmdline_user_args()
 		outdir = args[0]
 		variants = args[1]
 		camera_names = args[2] if args.size() > 2 else ""
+		walk = args.size() > 3 and args[3] == "walk"
 		DirAccess.make_dir_recursive_absolute(outdir)
 	S = JSON.parse_string(FileAccess.get_file_as_string("res://scene.json"))
 	root.use_hdr_2d = true
@@ -300,7 +353,7 @@ func run() -> void:
 		await bench(cams)
 		return
 	for vn in variants.split(","):
-		if vn.begins_with("rt") and not RenderingServer.is_raytracing_supported():
+		if (vn.begins_with("rt") or vn.ends_with("_rt")) and not RenderingServer.is_raytracing_supported():
 			print("SKIP ", vn, " no hardware ray tracing")
 			continue
 		var frames := variant(vn)
@@ -310,7 +363,10 @@ func run() -> void:
 		# The mirror has its own camera.
 		for cn: String in (PackedStringArray(["mirror"]) if vn == "rtrefl" else camera_names.split(",")):
 			var c: Dictionary = S.mirror if cn == "mirror" else cams[cn]
-			cam.look_at_from_position(v3(c.eye), v3(c.at), Vector3.UP)
+			if walk:
+				await walk_to(c, cams.a_patch, frames)
+			else:
+				cam.look_at_from_position(v3(c.eye), v3(c.at), Vector3.UP)
 			await settle(frames)
 			var img: Image = await capture()
 			if img == null or img.is_empty():

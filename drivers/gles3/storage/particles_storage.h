@@ -61,16 +61,6 @@ private:
 		float custom[2];
 	};
 
-#ifndef WEB_ENABLED
-	// Native view depth order: the instance records themselves are sorted, in a mapped buffer.
-	struct ParticlesViewSort {
-		Vector3 z_dir;
-		bool operator()(const ParticleInstanceData3D &p_a, const ParticleInstanceData3D &p_b) const {
-			return z_dir.dot(Vector3(p_a.xform[3], p_a.xform[7], p_a.xform[11])) < z_dir.dot(Vector3(p_b.xform[3], p_b.xform[7], p_b.xform[11]));
-		}
-	};
-
-#endif // !WEB_ENABLED
 	// A particle's depth along the view axis. Sorting these leaves the particles themselves where they are.
 	struct ParticleSortKey {
 		float depth;
@@ -258,15 +248,16 @@ private:
 		bool source_stale = true; // The process buffer has moved on since it was copied.
 
 #ifndef WEB_ENABLED
-		// Native view depth order. Mapping a buffer costs little on desktop GL, so it sorts a copy of the instance data there:
-		// each update copies what was last written into `last_frame_buffer`, and the one before is sorted and drawn.
+		// Native view depth order. Mapping a buffer costs little on desktop GL, so the positions come from copies of the
+		// process buffer: each update copies the newest into `last_frame_buffer`, and the one before is read.
 		GLuint last_frame_buffer = 0;
 		bool last_frame_buffer_filled = false;
-		GLuint sort_buffer = 0; // Two frames old.
+		GLuint sort_buffer = 0; // Two updates old.
 		bool sort_buffer_filled = false;
-
+		bool history_read = false; // `sort_positions` already holds what is in `sort_buffer`.
 #endif // !WEB_ENABLED
-	   // View depth order on the web. The positions come back a frame or more later, see `PositionReadback`.
+
+		// View depth order. The positions are a frame or more old: on the web see `PositionReadback`.
 		LocalVector<float> sort_positions; // The newest that arrived, three a particle.
 		uint64_t sort_positions_version = 0;
 		GLuint sort_index_buffer = 0; // The order to draw in, from `sort_positions` and `sorted_axis`.
@@ -364,7 +355,7 @@ private:
 	void _particles_poll_positions();
 #else
 	void _particles_copy_history(Particles *particles);
-	void _particles_sort_history(Particles *particles, const Vector3 &p_axis);
+	void _particles_read_history(Particles *particles);
 #endif // WEB_ENABLED
 	void _particles_sort_by_depth(Particles *particles, const Vector3 &p_axis);
 
@@ -541,11 +532,6 @@ public:
 	_FORCE_INLINE_ GLuint particles_get_gl_buffer(RID p_particles) {
 		Particles *particles = particles_owner.get_or_null(p_particles);
 
-#ifndef WEB_ENABLED
-		if (particles->draw_order == RSE::PARTICLES_DRAW_ORDER_VIEW_DEPTH && particles->sort_buffer_filled && particles->trail_size <= 1) {
-			return particles->sort_buffer;
-		}
-#endif // !WEB_ENABLED
 		return particles->instance_buffer;
 	}
 

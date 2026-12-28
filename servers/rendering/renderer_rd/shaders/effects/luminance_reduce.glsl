@@ -4,6 +4,7 @@
 
 #VERSION_DEFINES
 
+#include "auto_exposure_adapt_inc.glsl"
 #include "finite_inc.glsl"
 
 #define BLOCK_SIZE 8
@@ -47,7 +48,8 @@ layout(push_constant, std430) uniform Params {
 	float exposure_adjust;
 	float inv_pixel_count; // 1 / the frame's pixel count on the last level, which turns the sum into the mean; 0 before it.
 	uint flags;
-	float pad;
+	float up_stops;
+	float down_stops;
 }
 params;
 
@@ -98,7 +100,7 @@ void main() {
 		pos /= ivec2(BLOCK_SIZE);
 #ifdef WRITE_LUMINANCE
 		float prev_lum = texelFetch(prev_luminance, ivec2(0, 0), 0).r; //1 pixel previous exposure
-		avg = clamp(prev_lum + (avg - prev_lum) * params.exposure_adjust, params.min_luminance, params.max_luminance);
+		avg = clamp(auto_exposure_adapt(prev_lum, avg, params.exposure_adjust, params.up_stops, params.down_stops), params.min_luminance, params.max_luminance);
 #endif
 		imageStore(dest_luminance, pos, vec4(avg));
 	}
