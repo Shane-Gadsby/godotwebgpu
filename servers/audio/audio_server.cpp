@@ -1450,7 +1450,8 @@ bool AudioServer::is_occlusion_active() const {
 	return occlusion_enabled.is_set() && is_occlusion_supported();
 }
 
-void AudioServer::set_occlusion_stats(int p_sources, int p_rays, uint64_t p_usec) {
+void AudioServer::set_occlusion_stats(int p_sources, int p_rays, uint64_t p_usec, int p_searches) {
+	occlusion_stats_searches = p_searches;
 	occlusion_stats_sources = p_sources;
 	occlusion_stats_rays = p_rays;
 	occlusion_stats_usec = p_usec;
@@ -1461,6 +1462,7 @@ Dictionary AudioServer::get_occlusion_stats() const {
 	stats["sources"] = occlusion_stats_sources;
 	stats["rays"] = occlusion_stats_rays;
 	stats["usec"] = occlusion_stats_usec;
+	stats["searches"] = occlusion_stats_searches;
 	return stats;
 }
 
@@ -1855,6 +1857,7 @@ void AudioServer::init() {
 
 	occlusion_quality.set((int)GLOBAL_DEF(PropertyInfo(Variant::INT, "audio/general/3d_occlusion_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), (int)AuSE::OCCLUSION_QUALITY_MEDIUM));
 	set_occlusion_enabled(GLOBAL_DEF("audio/general/3d_occlusion", false));
+	set_diffraction_enabled(GLOBAL_DEF("audio/general/3d_diffraction", true));
 	reverb_quality.set((int)GLOBAL_DEF(PropertyInfo(Variant::INT, "audio/general/3d_reverb_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), (int)AuSE::REVERB_QUALITY_MEDIUM));
 	set_reverb_bus(GLOBAL_DEF(PropertyInfo(Variant::STRING_NAME, "audio/general/3d_reverb_bus"), "Master"));
 	set_reverb_level_db(GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "audio/general/3d_reverb_level_db", PROPERTY_HINT_RANGE, "-60,12,0.1,suffix:dB"), 0.0f));
@@ -2539,6 +2542,8 @@ void AudioServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_occlusion_quality", "quality"), &AudioServer::set_occlusion_quality);
 	ClassDB::bind_method(D_METHOD("get_occlusion_quality"), &AudioServer::get_occlusion_quality);
 	ClassDB::bind_method(D_METHOD("is_occlusion_supported"), &AudioServer::is_occlusion_supported);
+	ClassDB::bind_method(D_METHOD("set_diffraction_enabled", "enabled"), &AudioServer::set_diffraction_enabled);
+	ClassDB::bind_method(D_METHOD("is_diffraction_enabled"), &AudioServer::is_diffraction_enabled);
 	ClassDB::bind_method(D_METHOD("is_occlusion_active"), &AudioServer::is_occlusion_active);
 	ClassDB::bind_method(D_METHOD("set_occlusion_layer_material", "layer_number", "material"), &AudioServer::set_occlusion_layer_material);
 	ClassDB::bind_method(D_METHOD("get_occlusion_layer_material", "layer_number"), &AudioServer::get_occlusion_layer_material);
@@ -2574,6 +2579,7 @@ void AudioServer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "hrtf_enabled"), "set_hrtf_enabled", "is_hrtf_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "hrtf_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), "set_hrtf_quality", "get_hrtf_quality");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "occlusion_enabled"), "set_occlusion_enabled", "is_occlusion_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "diffraction_enabled"), "set_diffraction_enabled", "is_diffraction_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "occlusion_quality", PROPERTY_HINT_ENUM, "Low,Medium,High"), "set_occlusion_quality", "get_occlusion_quality");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "occlusion_default_material", PROPERTY_HINT_RESOURCE_TYPE, "AcousticMaterial"), "set_occlusion_default_material", "get_occlusion_default_material");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "reverb_enabled"), "set_reverb_enabled", "is_reverb_enabled");

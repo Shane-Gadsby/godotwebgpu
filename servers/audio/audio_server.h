@@ -241,6 +241,7 @@ private:
 
 	SafeFlag occlusion_enabled;
 	SafeNumeric<int> occlusion_quality;
+	bool diffraction_enabled = true;
 	// The acoustic material of each physics layer, and of a layer with none. Main thread only; the tracer reads the
 	// version to know when to take a copy.
 	Ref<AcousticMaterial> occlusion_layer_materials[32];
@@ -250,6 +251,7 @@ private:
 	int occlusion_stats_sources = 0;
 	int occlusion_stats_rays = 0;
 	uint64_t occlusion_stats_usec = 0;
+	int occlusion_stats_searches = 0;
 
 	// Path-traced reverb (design: SPATIAL_AUDIO_DESIGN.md 3.8, 3.9). The sends of the Stream playbacks are mixed into
 	// reverb_mix, one per zone, convolved with the impulse response the tracer made for that zone, and added to the reverb bus
@@ -402,6 +404,9 @@ public:
 	void set_occlusion_quality(AuSE::OcclusionQuality p_quality);
 	AuSE::OcclusionQuality get_occlusion_quality() const;
 	bool is_occlusion_supported() const;
+	// Sound round corners (AudioDiffraction), part of occlusion.
+	void set_diffraction_enabled(bool p_enabled) { diffraction_enabled = p_enabled; }
+	bool is_diffraction_enabled() const { return diffraction_enabled; }
 	// Occlusion works on 3D sounds when it is enabled and supported.
 	bool is_occlusion_active() const;
 	// Layers are numbered from 1, as in the physics layer properties.
@@ -412,7 +417,7 @@ public:
 	// Changes whenever a material is set or edited.
 	uint32_t get_occlusion_materials_version() const { return occlusion_materials_version; }
 	// What the tracer did in its last update (it calls set_occlusion_stats(); see AudioOcclusionTracer).
-	void set_occlusion_stats(int p_sources, int p_rays, uint64_t p_usec);
+	void set_occlusion_stats(int p_sources, int p_rays, uint64_t p_usec, int p_searches = 0);
 	Dictionary get_occlusion_stats() const;
 
 	// Path-traced reverb: p_send is how much of the sound goes to the reverb (about its volume, 0 for none), and p_zone
