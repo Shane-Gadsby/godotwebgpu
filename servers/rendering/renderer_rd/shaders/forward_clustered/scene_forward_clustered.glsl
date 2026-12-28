@@ -1665,6 +1665,11 @@ void fragment_shader(in SceneData scene_data) {
 	float rim_tint = 0.0;
 	float clearcoat = 0.0;
 	float clearcoat_roughness = 0.0;
+#ifdef LIGHT_SHEEN_USED
+	float sheen = 0.0;
+	vec3 sheen_color = vec3(1.0);
+	float sheen_roughness = 0.5;
+#endif
 	float anisotropy = 0.0;
 	vec2 anisotropy_flow = vec2(1.0, 0.0);
 	vec3 energy_compensation = vec3(1.0);
@@ -2206,6 +2211,10 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 indirect_specular_light = vec3(0.0, 0.0, 0.0);
 	vec3 diffuse_light = vec3(0.0, 0.0, 0.0);
 	vec3 ambient_light = vec3(0.0, 0.0, 0.0);
+#if defined(LIGHT_SHEEN_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	sheen_setup(sheen, sheen_color, sheen_roughness, clamp(dot(normal, view), 0.0, 1.0));
+#endif
+
 #ifndef MODE_UNSHADED
 	// Used in regular draw pass and when drawing SDFs for SDFGI and materials for VoxelGI.
 	emission *= scene_data.emissive_exposure_normalization;
@@ -2797,6 +2806,9 @@ void fragment_shader(in SceneData scene_data) {
 		indirect_specular_light *= specular_occlusion;
 #endif // BENT_NORMAL_MAP_USED
 #endif // SPECULAR_OCCLUSION_DISABLED
+#ifdef LIGHT_SHEEN_USED
+		sheen_irradiance = ambient_light;
+#endif
 		ambient_light *= albedo.rgb;
 
 		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL)) {
@@ -2807,6 +2819,9 @@ void fragment_shader(in SceneData scene_data) {
 #endif // USE_MULTIVIEW
 			ambient_light *= 1.0 - ssil.a;
 			ambient_light += ssil.rgb * albedo.rgb;
+#ifdef LIGHT_SHEEN_USED
+			sheen_irradiance = sheen_irradiance * (1.0 - ssil.a) + ssil.rgb;
+#endif
 		}
 
 		//process ssr
@@ -2903,10 +2918,16 @@ void fragment_shader(in SceneData scene_data) {
 
 		ambient_light *= cc_attenuation;
 		indirect_specular_light *= cc_attenuation;
+#ifdef LIGHT_SHEEN_USED
+		sheen_coat_attenuation = cc_attenuation; // The coat lies over the sheen too.
+#endif
 
 		// Clearcoat Layer
 		// We don't need DFG for clearcoat, so we can use the fresnel directly.
 		indirect_specular_light += cc_specular_light * F;
+#ifdef LIGHT_SHEEN_USED
+		sheen_coat_ambient = cc_specular_light * F;
+#endif
 #endif
 
 #endif // DIFFUSE_TOON
@@ -3785,6 +3806,10 @@ void fragment_shader(in SceneData scene_data) {
 #if !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
 	diffuse_light *= diffuse_energy;
 #endif
+#endif
+
+#if defined(LIGHT_SHEEN_USED) && !defined(MODE_UNSHADED)
+	sheen_layer(ao, diffuse_light, ambient_light, direct_specular_light, indirect_specular_light);
 #endif
 
 #ifndef FOG_DISABLED

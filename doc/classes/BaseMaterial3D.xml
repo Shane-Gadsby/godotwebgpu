@@ -384,6 +384,22 @@
 		<member name="shadow_to_opacity" type="bool" setter="set_flag" getter="get_flag" default="false">
 			If [code]true[/code], enables the "shadow to opacity" render mode where lighting modifies the alpha so shadowed areas are opaque and non-shadowed areas are transparent. Useful for overlaying shadows onto a camera feed in AR.
 		</member>
+		<member name="sheen" type="float" setter="set_sheen" getter="get_sheen" default="1.0">
+			How much of the sheen lobe there is, multiplying [member sheen_color]. At [code]0[/code] the material looks as it does with [member sheen_enabled] off.
+		</member>
+		<member name="sheen_color" type="Color" setter="set_sheen_color" getter="get_sheen_color" default="Color(1, 1, 1, 1)">
+			The color the sheen reflects, multiplied by the color of [member sheen_texture]. White is the strongest; dark fabrics usually want a color close to the cloth's, a little lighter.
+		</member>
+		<member name="sheen_enabled" type="bool" setter="set_feature" getter="get_feature" default="false">
+			If [code]true[/code], adds a sheen lobe for cloth, velvet, moss and dust: fine fibres standing off the surface, which give it a soft bright edge that a highlight from [member roughness] cannot. The layers below are dimmed by what the sheen reflects, so the material never reflects more light than reaches it. The lobe is that of glTF's [code]KHR_materials_sheen[/code] extension (the "Charlie" distribution of Estevez and Kulla, with Neubelt's visibility term). Under [constant SHADING_MODE_PER_VERTEX] only ambient light reaches the sheen.
+			[b]Note:[/b] Sheen is part of a light's specular reflection, so [member Light3D.light_specular] scales it. Unlike [member rim_enabled], which is an artistic effect, it is a reflection model.
+		</member>
+		<member name="sheen_roughness" type="float" setter="set_sheen_roughness" getter="get_sheen_roughness" default="0.5">
+			How far the fibres lean away from the surface normal, multiplied by the alpha of [member sheen_texture]. Low values keep the sheen to the grazing edges, high values spread it over the surface. Values below [code]0.07[/code] render as [code]0.07[/code].
+		</member>
+		<member name="sheen_texture" type="Texture2D" setter="set_texture" getter="get_texture">
+			Texture multiplying [member sheen_color] (RGB, sRGB) and [member sheen_roughness] (alpha), the layout glTF's sheen textures use.
+		</member>
 		<member name="specular_mode" type="int" setter="set_specular_mode" getter="get_specular_mode" enum="BaseMaterial3D.SpecularMode" default="0">
 			The method for rendering the specular blob.
 			[b]Note:[/b] [member specular_mode] only applies to the specular blob. It does not affect specular reflections from the sky, screen-space reflections, [VoxelGI], SDFGI or [ReflectionProbe]s. To disable reflections from these sources as well, set [member metallic_specular] to [code]0.0[/code] instead.
@@ -519,6 +535,9 @@
 		<constant name="TEXTURE_BENT_NORMAL" value="18" enum="TextureParam">
 			Texture specifying per-pixel bent normal vector.
 		</constant>
+		<constant name="TEXTURE_SHEEN" value="19" enum="TextureParam">
+			Texture multiplying the sheen's color (RGB) and roughness (alpha).
+		</constant>
 		<constant name="TEXTURE_RIM" value="5" enum="TextureParam">
 			Texture specifying per-pixel rim value.
 		</constant>
@@ -558,7 +577,7 @@
 		<constant name="TEXTURE_ORM" value="17" enum="TextureParam">
 			Texture holding ambient occlusion, roughness, and metallic.
 		</constant>
-		<constant name="TEXTURE_MAX" value="19" enum="TextureParam">
+		<constant name="TEXTURE_MAX" value="20" enum="TextureParam">
 			Represents the size of the [enum TextureParam] enum.
 		</constant>
 		<constant name="TEXTURE_FILTER_NEAREST" value="0" enum="TextureFilter">
@@ -661,7 +680,10 @@
 		<constant name="FEATURE_PARTICLES_ANIMATION" value="13" enum="Feature">
 			Constant for setting [member particles_anim_enabled].
 		</constant>
-		<constant name="FEATURE_MAX" value="14" enum="Feature">
+		<constant name="FEATURE_SHEEN" value="14" enum="Feature">
+			Constant for setting [member sheen_enabled].
+		</constant>
+		<constant name="FEATURE_MAX" value="15" enum="Feature">
 			Represents the size of the [enum Feature] enum.
 		</constant>
 		<constant name="BLEND_MODE_MIX" value="0" enum="BlendMode">

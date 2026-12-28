@@ -3773,7 +3773,17 @@
 			The starting value of [member Viewport.gpu_driven_quality] for new viewports.
 		</member>
 		<member name="rendering/hair/strand_pass" type="bool" setter="" getter="" default="false">
-			Draws the scalp hair of MetaHumans imported with [code]metahuman/hair/strand_pass[/code] on strand by strand, inside the Forward+ renderer (see [MetaHumanStrandHair]). Off, or under another renderer, their ribbon hair is drawn.
+			Draws the scalp hair of MetaHumans imported with [code]metahuman/hair/strand_pass[/code] on strand by strand, inside the Forward+ renderer (see [MetaHumanStrandHair]). Off, or under another renderer, their ribbon hair is drawn. An export's shader baker includes the pass's shaders only when this is on.
+		</member>
+		<member name="rendering/hair/strand_switch" type="int" setter="" getter="" default="1">
+			With [member rendering/hair/strand_pass] on, whether a head changes between strands and ribbons by its size on screen:
+			- [b]Never[/b] (0): strands at any size.
+			- [b]Ribbons When Far[/b] (1): strands close up, ribbons once the head is smaller than [member rendering/hair/strand_switch_screen_size].
+			- [b]Strands When Far[/b] (2): the other way round, which costs less where heads are large on screen and shows ribbons where hair is looked at most.
+			The change takes half a second, and the size must pass the limit by a tenth before it happens, so a head at the limit does not flip back and forth. With several viewports on the same world (a split screen), the largest the head is on any of them decides for all, and each of them draws it the same way. Has no effect with the strand pass off.
+		</member>
+		<member name="rendering/hair/strand_switch_screen_size" type="float" setter="" getter="" default="0.03">
+			The size at which [member rendering/hair/strand_switch] changes: a head's height, taken as 25 cm times the character's scale, as a share of the viewport's height, so it holds at any resolution and field of view. At the default the change is about 5 m away with a 75 degree field of view, 18 m with a 25 degree lens. For one character, ribbons cost less than strands from a share of about 0.1 down; for a crowd of far heads strands stay cheaper, and [b]Never[/b] is the better choice.
 		</member>
 		<member name="rendering/lightmapping/bake_performance/max_rays_per_pass" type="int" setter="" getter="" default="4">
 			The maximum number of rays that can be thrown per pass when baking lightmaps with [LightmapGI]. Depending on the scene, adjusting this value may result in higher GPU utilization when baking lightmaps, leading to faster bake times.
@@ -4384,13 +4394,13 @@
 		<member name="rendering/virtual_geometry/enabled" type="bool" setter="" getter="" default="true">
 			The starting value of [member Viewport.virtual_geometry_enabled] for new viewports. Only meshes that were built with virtual geometry data are affected.
 		</member>
+		<member name="rendering/virtual_geometry/error_threshold" type="float" setter="" getter="" default="1.0">
+			The starting value of [member Viewport.virtual_geometry_error_threshold] for new viewports, in pixels.
+		</member>
 		<member name="rendering/virtual_geometry/import_above_triangles" type="int" setter="" getter="" default="0">
 			The 3D scene importer builds virtual geometry for a mesh of at least this many triangles, unless the mesh's [code]generate/virtual_geometry[/code] import option says otherwise. [code]0[/code] turns virtual geometry on by size off. [CinematicPreset] sets [code]100000[/code].
 			It applies to files whose [member ResourceImporterScene.meshes/auto_virtual_geometry] option is on, which is every file first imported since that option exists. A file imported before it keeps the option off until it is ticked and reimported. Changing this setting reimports nothing by itself.
 			Only triangles whose material virtual geometry can draw are counted and built: not transparent or blended materials, materials that move vertices (billboard, grow, fixed size, point size) or custom shaders, and nothing in a [MeshLibrary] import. A mesh used by a [MultiMesh] or by particles cannot be known at import: it gets the data, is drawn as an ordinary mesh, and the data is wasted disk and memory.
-		</member>
-		<member name="rendering/virtual_geometry/error_threshold" type="float" setter="" getter="" default="1.0">
-			The starting value of [member Viewport.virtual_geometry_error_threshold] for new viewports, in pixels.
 		</member>
 		<member name="rendering/virtual_geometry/max_clusters_per_instance" type="int" setter="" getter="" default="65536">
 			The most clusters one instance of a virtual geometry mesh can draw in a frame (about 100 to 200 triangles each). An indirect draw needs a buffer region of known size, so every instance gets a region of its own: it starts at an estimate from the instance's size on screen (at most 8192 clusters, or as many as the mesh has at its finest level, if fewer) and grows or shrinks to what the GPU counted the instance needing a few frames before, up to this ceiling, at 20 bytes a cluster. Clusters that do not fit while a region grows are not drawn, for a frame or two. An instance that needs more than the ceiling is drawn coarser than [member Viewport.virtual_geometry_error_threshold] asks, by as much as it takes to fit, and a warning names this setting once. Read when the project starts.

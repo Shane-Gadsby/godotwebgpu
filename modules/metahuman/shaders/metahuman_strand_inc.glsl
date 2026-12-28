@@ -26,7 +26,34 @@ struct Instance {
 	// Simulation: first row of the guide texture this frame and last, points a guide (0: none), and where the
 	// groom's guide words are after its attributes.
 	uvec4 guides;
+	// x: where the attribute words start in the geometry buffer, in uvec4s. y: the hair's fade, as float bits.
+	uvec4 store;
 };
+
+#define MAX_INSTANCES 64
+
+#ifdef GEOMETRY_BINDING
+// The grooms' points (position, width), one uvec4 each, and after them their attribute words and guide words,
+// four to a uvec4: in one buffer, as WebGPU allows a compute shader 8 storage buffers.
+layout(set = 0, binding = GEOMETRY_BINDING, std430) restrict readonly buffer Geometry {
+	uvec4 data[];
+}
+geometry;
+
+vec4 strand_point(uint i) {
+	return uintBitsToFloat(geometry.data[i]);
+}
+
+uint strand_attribute(Instance inst, uint i) {
+	return geometry.data[inst.store.x + (i >> 2u)][i & 3u];
+}
+
+// A uniform buffer, for the same reason.
+layout(set = 0, binding = INSTANCES_BINDING, std140) uniform Instances {
+	Instance data[MAX_INSTANCES];
+}
+instances;
+#endif
 
 #ifdef GUIDE_BINDING
 // Per guide (row) and point, how far MetaHumanHairSimulator has moved it, in the groom's space.

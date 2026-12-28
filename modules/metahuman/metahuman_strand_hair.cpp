@@ -45,6 +45,7 @@
 #include "scene/3d/visual_instance_3d.h"
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"
+#include "scene/resources/3d/world_3d.h"
 #include "servers/rendering/rendering_server.h"
 
 #ifdef RD_ENABLED
@@ -52,6 +53,51 @@
 #endif
 
 namespace {
+
+// A head's height, meters: what the switch by size measures, whatever the groom's length.
+constexpr float HEAD_HEIGHT = 0.25f;
+// The band round the switch size where the choice stays as it is, a share of the size.
+constexpr float SWITCH_HYSTERESIS = 0.1f;
+// How long strands and ribbons take to change over, seconds.
+constexpr float SWITCH_FADE_SECONDS = 0.5f;
+
+enum StrandSwitch {
+	STRAND_SWITCH_NEVER,
+	STRAND_SWITCH_RIBBONS_WHEN_FAR,
+	STRAND_SWITCH_STRANDS_WHEN_FAR,
+};
+
+// The cameras that draw p_hair's world, and the largest share of one's viewport height its head takes. False
+// when there is none, or one of them cannot have the pass (the ribbons are shared, so all must).
+bool _find_views(const MetaHumanStrandHair *p_hair, LocalVector<Viewport *> &r_viewports, float &r_screen_size) {
+	const Ref<World3D> world = p_hair->get_world_3d();
+	if (world.is_null()) {
+		return false;
+	}
+	const Transform3D transform = p_hair->get_strand_transform();
+	const Vector3 center = p_hair->get_strand_data()->get_aabb().get_center();
+	const Vector3 head = transform.xform(center);
+	const float height = HEAD_HEIGHT * transform.basis.get_scale().abs().y;
+	const uint32_t layers = p_hair->get_layer_mask();
+	r_screen_size = 0.0f;
+	for (const Camera3D *camera : world->get_cameras()) {
+		if (!camera->is_current() || !(camera->get_cull_mask() & layers)) {
+			continue;
+		}
+		Viewport *viewport = camera->get_viewport();
+		const SubViewport *sub = Object::cast_to<SubViewport>(viewport);
+		if (sub && sub->get_update_mode() == SubViewport::UPDATE_DISABLED) {
+			continue;
+		}
+		if (camera->get_projection() != Camera3D::PROJECTION_PERSPECTIVE || viewport->is_using_xr()) {
+			return false;
+		}
+		r_viewports.push_back(viewport);
+		const float distance = MAX(camera->get_global_transform().origin.distance_to(head), 0.05f);
+		r_screen_size = MAX(r_screen_size, 0.5f * height * Math::abs(float(camera->get_camera_projection().columns[1][1])) / distance);
+	}
+	return !r_viewports.is_empty();
+}
 
 // Gathers, once a frame, what each viewport's effect needs: its heads; and
 // hands the effect to the renderer for the viewport's render target.
@@ -67,15 +113,32 @@ class StrandHairManager : public Object {
 	void _update() {
 		RenderingServer *rs = RenderingServer::get_singleton();
 		const bool enabled = GLOBAL_GET_CACHED(bool, "rendering/hair/strand_pass");
-		HashMap<ObjectID, LocalVector<MetaHumanStrandHair *>> by_viewport;
+		// The heads of every viewport that may draw strands, and those it draws now.
+		HashMap<ObjectID, LocalVector<MetaHumanStrandEffect::Instance>> by_viewport;
 		for (MetaHumanStrandHair *hair : hairs) {
-			Viewport *viewport = hair->get_viewport();
-			Camera3D *camera = viewport ? viewport->get_camera_3d() : nullptr;
-			const bool active = enabled && camera && camera->get_projection() == Camera3D::PROJECTION_PERSPECTIVE && !viewport->is_using_xr() &&
-					hair->is_visible_in_tree() && hair->get_strand_data().is_valid() && hair->get_strand_data()->is_valid();
-			hair->set_strand_pass_active(active);
-			if (active) {
-				by_viewport[viewport->get_instance_id()].push_back(hair);
+			LocalVector<Viewport *> views;
+			float screen_size = 0.0f;
+			if (!enabled || !hair->is_visible_in_tree() || hair->get_strand_data().is_null() || !hair->get_strand_data()->is_valid() ||
+					!_find_views(hair, views, screen_size)) {
+				hair->set_strand_pass_active(false);
+				continue;
+			}
+			hair->update_switch(screen_size, hair->get_process_delta_time());
+
+			MetaHumanStrandEffect::Instance instance;
+			if (hair->is_strand_pass_active()) {
+				instance.data = hair->get_strand_data();
+				instance.transform = hair->get_strand_transform();
+				instance.previous_transform = hair->get_previous_strand_transform(instance.transform);
+				instance.guide_offsets = hair->get_guide_offsets(instance.guide_points, instance.previous_guide_offsets);
+				instance.fade = hair->get_strand_coverage();
+			}
+			for (const Viewport *view : views) {
+				// Kept while the head is drawn with ribbons too, so that switching back costs no set-up.
+				LocalVector<MetaHumanStrandEffect::Instance> &instances = by_viewport[view->get_instance_id()];
+				if (hair->is_strand_pass_active()) {
+					instances.push_back(instance);
+				}
 			}
 		}
 
@@ -91,7 +154,7 @@ class StrandHairManager : public Object {
 			viewports.erase(id);
 		}
 
-		for (const KeyValue<ObjectID, LocalVector<MetaHumanStrandHair *>> &E : by_viewport) {
+		for (const KeyValue<ObjectID, LocalVector<MetaHumanStrandEffect::Instance>> &E : by_viewport) {
 			Viewport *viewport = ObjectDB::get_instance<Viewport>(E.key);
 			ViewportState &state = viewports[E.key];
 			if (state.effect.is_null()) {
@@ -101,14 +164,7 @@ class StrandHairManager : public Object {
 			}
 
 			MetaHumanStrandEffect::Frame frame;
-			for (MetaHumanStrandHair *hair : E.value) {
-				MetaHumanStrandEffect::Instance instance;
-				instance.data = hair->get_strand_data();
-				instance.transform = hair->get_strand_transform();
-				instance.previous_transform = hair->get_previous_strand_transform(instance.transform);
-				instance.guide_offsets = hair->get_guide_offsets(instance.guide_points, instance.previous_guide_offsets);
-				frame.instances.push_back(instance);
-			}
+			frame.instances = E.value;
 			state.effect->set_frame(frame);
 		}
 		// After every viewport has read them: what this frame drew is next frame's past.
@@ -165,10 +221,10 @@ void MetaHumanStrandHair::set_skeleton_path(const NodePath &p_path) {
 }
 
 void MetaHumanStrandHair::set_fallback_meshes(const TypedArray<NodePath> &p_meshes) {
-	const bool was_active = active;
-	set_strand_pass_active(false);
+	const float share = ribbons;
+	_set_ribbons(1.0f);
 	fallback_meshes = p_meshes;
-	set_strand_pass_active(was_active);
+	_set_ribbons(share);
 }
 
 void MetaHumanStrandHair::_update_head() {
@@ -225,8 +281,9 @@ PackedVector3Array MetaHumanStrandHair::get_guide_offsets(int &r_points, PackedV
 			}
 		}
 	}
-	r_previous = previous_frame == Engine::get_singleton()->get_frames_drawn() && previous_guides.size() == offsets.size() ? previous_guides : offsets;
+	r_previous = previous_guides_frame == Engine::get_singleton()->get_frames_drawn() && previous_guides.size() == offsets.size() ? previous_guides : offsets;
 	previous_guides = offsets;
+	previous_guides_frame = Engine::get_singleton()->get_frames_drawn() + 1;
 	return offsets;
 }
 
@@ -235,12 +292,45 @@ void MetaHumanStrandHair::remember_strand_transform() {
 	previous_frame = Engine::get_singleton()->get_frames_drawn() + 1;
 }
 
+void MetaHumanStrandHair::update_switch(float p_screen_size, float p_delta) {
+	const int mode = GLOBAL_GET_CACHED(int, "rendering/hair/strand_switch");
+	const float limit = GLOBAL_GET_CACHED(float, "rendering/hair/strand_switch_screen_size");
+	const bool first = !switching;
+	switching = true;
+	const float band = first ? 0.0f : (small ? SWITCH_HYSTERESIS : -SWITCH_HYSTERESIS);
+	small = p_screen_size < limit * (1.0f + band);
+	const float target = mode == STRAND_SWITCH_NEVER || (mode == STRAND_SWITCH_STRANDS_WHEN_FAR) == small ? 1.0f : 0.0f;
+	fade = first ? target : Math::move_toward(fade, target, p_delta / SWITCH_FADE_SECONDS);
+	active = fade > 0.0f;
+	// The ribbons come in over the first half of the way out, under strands still solid, and the strands go over
+	// the second half: the head is never seen through.
+	_set_ribbons(MIN(1.0f, 2.0f * (1.0f - fade)));
+}
+
 void MetaHumanStrandHair::set_strand_pass_active(bool p_active) {
-	if (p_active == active) {
+	active = p_active;
+	switching = false;
+	fade = p_active ? 1.0f : 0.0f;
+	_set_ribbons(p_active ? 0.0f : 1.0f);
+}
+
+uint32_t MetaHumanStrandHair::get_layer_mask() const {
+	uint32_t layers = 0;
+	for (int i = 0; i < fallback_meshes.size(); i++) {
+		const VisualInstance3D *mesh = Object::cast_to<VisualInstance3D>(get_node_or_null(fallback_meshes[i]));
+		if (mesh) {
+			layers |= mesh->get_layer_mask();
+		}
+	}
+	return layers ? layers : 1;
+}
+
+void MetaHumanStrandHair::_set_ribbons(float p_share) {
+	if (p_share == ribbons) {
 		return;
 	}
-	active = p_active;
-	if (!active) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (ribbons == 0.0f) {
 		for (const Hidden &h : hidden) {
 			GeometryInstance3D *mesh = ObjectDB::get_instance<GeometryInstance3D>(h.node);
 			if (mesh) {
@@ -249,11 +339,15 @@ void MetaHumanStrandHair::set_strand_pass_active(bool p_active) {
 			}
 		}
 		hidden.clear();
-		return;
 	}
+	ribbons = p_share;
 	for (int i = 0; i < fallback_meshes.size(); i++) {
 		GeometryInstance3D *mesh = Object::cast_to<GeometryInstance3D>(get_node_or_null(fallback_meshes[i]));
 		if (!mesh) {
+			continue;
+		}
+		rs->instance_geometry_set_dither_fade(mesh->get_instance(), ribbons > 0.0f ? ribbons : 1.0f);
+		if (ribbons > 0.0f) {
 			continue;
 		}
 		const GeometryInstance3D::ShadowCastingSetting cast = mesh->get_cast_shadows_setting();
@@ -301,6 +395,7 @@ void MetaHumanStrandHair::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_fallback_meshes"), &MetaHumanStrandHair::get_fallback_meshes);
 	ClassDB::bind_method(D_METHOD("get_strand_transform"), &MetaHumanStrandHair::get_strand_transform);
 	ClassDB::bind_method(D_METHOD("is_strand_pass_active"), &MetaHumanStrandHair::is_strand_pass_active);
+	ClassDB::bind_method(D_METHOD("get_strand_fade"), &MetaHumanStrandHair::get_strand_fade);
 	ClassDB::bind_method(D_METHOD("set_simulator_path", "path"), &MetaHumanStrandHair::set_simulator_path);
 	ClassDB::bind_method(D_METHOD("get_simulator_path"), &MetaHumanStrandHair::get_simulator_path);
 

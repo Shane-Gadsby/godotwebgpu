@@ -12,6 +12,11 @@
 # that ignored the mode would miss by about 0.04. A last picture, lit only from the camera, checks that a rough sphere's
 # rim is brighter against its centre with the model than with Lambert.
 #
+# The sheen_ rows (task 1103) have SHEEN_ROUGHNESS running across a base of roughness 1: a white sheen over white must
+# read 1.000, one over black (alone and under a coat) no more than 1.000, and visibly something. A last check lights a
+# sheen sphere with a directional light alone and compares pixels with the lobe's formula (the specification of glTF's
+# KHR_materials_sheen) at three sheen roughnesses.
+#
 # Prints RESULT lines, one PASS or FAIL per row and "DONE failures=N". After "--", a folder gets a picture.
 extends Node3D
 
@@ -40,6 +45,11 @@ var rows := [
 	["eon_white_coat", 0.0, Color(1, 1, 1), true, "white", EON],
 	["eon_grey", 0.0, Color(GREY, GREY, GREY), false, "eon_grey", EON],
 	["eon_grey_coat", 0.0, Color(GREY, GREY, GREY), true, "eon_grey", EON],
+	["sheen_white", 0.0, Color(1, 1, 1), false, "sheen_white", null, Color(1, 1, 1)],
+	["sheen_white_coat", 0.0, Color(1, 1, 1), true, "sheen_white", null, Color(1, 1, 1)],
+	["sheen_gold", 1.0, Color(1.0, 0.71, 0.29), false, "sheen_white", null, Color(1, 1, 1)],
+	["sheen_black", 0.0, Color(0, 0, 0), false, "sheen_black", null, Color(1, 1, 1)],
+	["sheen_black_coat", 0.0, Color(0, 0, 0), true, "sheen_black", null, Color(1, 1, 1)],
 ]
 
 var camera := Camera3D.new()
@@ -91,8 +101,14 @@ func _sphere(r: int, c: int) -> MeshInstance3D:
 		material.clearcoat_enabled = true
 		material.clearcoat = 1.0
 		material.clearcoat_roughness = 0.1
-	if rows[r].size() > 5:
+	if rows[r].size() > 5 and rows[r][5] != null:
 		material.diffuse_mode = rows[r][5] as BaseMaterial3D.DiffuseMode
+	if rows[r].size() > 6:
+		material.roughness = 1.0
+		# By name, so that an editor without sheen runs and fails rather than not parse.
+		material.set("sheen_enabled", true)
+		material.set("sheen_color", rows[r][6])
+		material.set("sheen_roughness", c / float(COLUMNS - 1))
 	var mesh := SphereMesh.new()
 	mesh.radius = RADIUS
 	mesh.height = RADIUS * 2.0
@@ -200,6 +216,90 @@ func _limb() -> void:
 	_check(ratios[1] > ratios[0] * 1.5, "a rough sphere lit from the front: rim over centre %.3f with Oren-Nayar, %.3f with Lambert" % [ratios[1], ratios[0]])
 
 
+func _check_sheen_row(columns: Array, name: String, kind: String, preserving: bool) -> void:
+	var low := INF
+	var high := -INF
+	for c in COLUMNS:
+		for m in 3:
+			low = minf(low, columns[c][m])
+			high = maxf(high, columns[c][m])
+	var span := "%s reads %.3f to %.3f" % [name, low, high]
+	var tolerance := TOLERANCE if not OS.has_feature("web") or RenderingServer.get_current_rendering_method() != "gl_compatibility" else 0.02
+	if kind == "sheen_black":
+		# The lobe alone: never more than arrives, and there.
+		_check(high <= 1.0 + tolerance and high > 0.2, span + ", at most 1 and more than 0.2 somewhere")
+	elif preserving or name == "sheen_gold":
+		# Gold's red channel (read for gold rows) is a white metal's.
+		_check(absf(low - 1.0) <= tolerance and absf(high - 1.0) <= tolerance, span + " of 1")
+
+
+# The sheen lobe for a view along +Z: D of Estevez and Kulla, V of Neubelt and Pettineo, times N.L, times pi as the
+# renderer's light colours are.
+func _lobe(n: Vector3, l: Vector3, roughness: float) -> float:
+	var v := Vector3(0, 0, 1)
+	var h := (l + v).normalized()
+	var alpha := roughness * roughness
+	var ndl := maxf(n.dot(l), 0.0)
+	var ndv := n.dot(v)
+	var sin2h := maxf(1.0 - n.dot(h) * n.dot(h), 1e-6)
+	var d := (2.0 + 1.0 / alpha) * pow(sin2h, 0.5 / alpha) / (2.0 * PI)
+	return PI * d * ndl / (4.0 * maxf(ndl + ndv - ndl * ndv, 1e-4))
+
+
+# Black spheres with a sheen, lit by one directional light and nothing else, against the formula.
+func _sheen_lobe() -> void:
+	for child in get_children():
+		if child is MeshInstance3D or child is DirectionalLight3D:
+			remove_child(child)
+			child.queue_free()
+	var light := DirectionalLight3D.new()
+	# From the right and in front, so that the sheen's bright side is on screen.
+	light.rotation = Vector3(0, deg_to_rad(60.0), 0)
+	add_child(light)
+	var to_light: Vector3 = light.global_transform.basis.z
+	var roughnesses := [0.3, 0.5, 0.8]
+	for i in 3:
+		var sphere := _sphere(0, 0)
+		var material := StandardMaterial3D.new()
+		material.albedo_color = Color.BLACK
+		material.metallic_specular = 0.0
+		material.set("sheen_enabled", true)
+		material.set("sheen_color", Color(1, 1, 1))
+		material.set("sheen_roughness", roughnesses[i])
+		sphere.mesh.material = material
+		sphere.mesh.radial_segments = 256
+		sphere.mesh.rings = 128
+		sphere.position = Vector3(-2.4 + i * 2.4, 0, 0)
+		sphere.scale = Vector3.ONE * 3.5
+		add_child(sphere)
+	camera.size = 4.5
+	var image: Image
+	for i in 30:
+		image = await _grab()
+	image.convert(Image.FORMAT_RGBAF)
+	var per_unit := image.get_height() / camera.size
+	var radius: float = RADIUS * 3.5
+	for i in 3:
+		var centre_x := -2.4 + i * 2.4
+		var worst := 1.0
+		var got := []
+		for at: Vector2 in [Vector2(0.3, 0.0), Vector2(0.6, 0.0), Vector2(0.8, 0.0), Vector2(0.9, 0.0), Vector2(0.5, 0.5)]:
+			var x := int(image.get_width() * 0.5 + (centre_x + at.x * radius) * per_unit)
+			var y := int(image.get_height() * 0.5 - at.y * radius * per_unit)
+			# The normal at the pixel's centre.
+			var nx := ((x + 0.5 - image.get_width() * 0.5) / per_unit - centre_x) / radius
+			var ny := -((y + 0.5 - image.get_height() * 0.5) / per_unit) / radius
+			var n := Vector3(nx, ny, sqrt(1.0 - nx * nx - ny * ny))
+			var expected := _lobe(n, to_light, roughnesses[i])
+			var value := image.get_pixel(x, y).r
+			got.append("%.4f/%.4f" % [value, expected])
+			# Where the lobe is faint, judged by the difference.
+			var ratio := value / expected if expected > 0.05 else 1.0 + value - expected
+			if absf(ratio - 1.0) > absf(worst - 1.0):
+				worst = ratio
+		_check(absf(worst - 1.0) <= 0.03, "sheen lobe at roughness %.1f: worst %.3f of the formula (%s)" % [roughnesses[i], worst, ", ".join(got)])
+
+
 func _run() -> void:
 	for i in 30:
 		await RenderingServer.frame_post_draw
@@ -217,7 +317,7 @@ func _run() -> void:
 		var name: String = rows[r][0]
 		values[name] = []
 		for c in COLUMNS:
-			values[name].append(_measure(image, _position(r, c), name.begins_with("gold")))
+			values[name].append(_measure(image, _position(r, c), name.contains("gold")))
 		for m in 3:
 			var line := "RESULT %-17s %-6s " % [name, MEASURES[m]]
 			for c in COLUMNS:
@@ -231,6 +331,9 @@ func _run() -> void:
 		var name: String = row[0]
 		var kind: String = row[4]
 		if kind == "black":
+			continue
+		if kind.begins_with("sheen"):
+			_check_sheen_row(values[name], name, kind, preserving)
 			continue
 		var black := "black_coat" if row[3] else "black"
 		var low := INF
@@ -267,6 +370,7 @@ func _run() -> void:
 		get_viewport().use_hdr_2d = true
 		await RenderingServer.frame_post_draw
 	await _limb()
+	await _sheen_lobe()
 	print("DONE failures=%d" % failures)
 	if not OS.has_feature("web"):
 		get_tree().quit(failures)
