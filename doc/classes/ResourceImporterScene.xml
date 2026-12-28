@@ -57,15 +57,15 @@
 		<member name="mesh_library/use_node_names_as_mesh_names" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the mesh names will be set to the names of the nodes in the 3D model file. If [code]false[/code], the mesh names will be set to the names of the meshes in the 3D model file. Enabling this is a common work-around when the author of the 3D model file did not properly set the mesh names in Blender or other 3D modeling apps. For example, a file may have a node named "Turret" with a mesh named "Cube.002", so enabling this option will set the mesh name to "Turret" instead of "Cube_002".
 		</member>
+		<member name="meshes/auto_virtual_geometry" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the meshes of this file with at least [member ProjectSettings.rendering/virtual_geometry/import_above_triangles] triangles are imported with virtual geometry. This does nothing while that setting is [code]0[/code]. A file imported before this option existed has it off until it is ticked. A mesh's own [code]generate/virtual_geometry[/code] option (Default, Enable or Disable, in the Advanced Import Settings) takes precedence.
+		</member>
 		<member name="meshes/create_shadow_meshes" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], enables the generation of shadow meshes on import. This optimizes shadow rendering without reducing quality by welding vertices together when possible. This in turn reduces the memory bandwidth required to render shadows. Shadow mesh generation currently doesn't support using a lower detail level than the source mesh (but shadow rendering will make use of LODs when relevant).
 		</member>
 		<member name="meshes/ensure_tangents" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], generate vertex tangents using [url=http://www.mikktspace.com/]Mikktspace[/url] if the input meshes don't have tangent data. When possible, it's recommended to let the 3D modeling software generate tangents on export instead of relying on this option. Tangents are required for correct display of normal and height maps, along with any material/shader features that require tangents.
 			If you don't need material features that require tangents, disabling this can reduce output file size and speed up importing if the source 3D file doesn't contain tangents.
-		</member>
-		<member name="meshes/auto_virtual_geometry" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], the meshes of this file with at least [member ProjectSettings.rendering/virtual_geometry/import_above_triangles] triangles are imported with virtual geometry. This does nothing while that setting is [code]0[/code]. A file imported before this option existed has it off until it is ticked. A mesh's own [code]generate/virtual_geometry[/code] option (Default, Enable or Disable, in the Advanced Import Settings) takes precedence.
 		</member>
 		<member name="meshes/force_disable_compression" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], mesh compression will not be used. Consider enabling if you notice blocky artifacts in your mesh normals or UVs, or if you have meshes that are larger than a few thousand meters in each direction.
