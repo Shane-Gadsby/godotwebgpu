@@ -303,6 +303,13 @@ a hall and open ground sound different without anyone setting reverb zones. Swit
   reflections that depend on the source's position; no diffraction through an open door beyond what
   the paths that escape cost the decay; surround output gets the reverb in
   the front pair; two bands only.
+- **A half-open porch (board task 1072).** The library game's porch (floor, roof, one wall, three sides of colliders that
+  absorb everything) measured a T20-based RT60 of 0.62 s low and 0.70 s high, and an early decay of about 7 s. The
+  estimator is right: rebuilt as the unit test "A porch open on three sides hardly rings..." it gives 0.15 s with the
+  doors shut (Sabine 0.16 s, Eyring 0.11 s, openings absorbing fully; 0.55 s walled in), and 0.85 s with its double doors
+  open into the hall, as the game has them: the tail is the hall's, heard through the doors. The 7 s was the measuring
+  script, not the engine: it cut the recording into bands with a brick-wall FFT filter, whose ringing starts the decay
+  curve 0.23 s before the sound; from the sound's onset the same recording's early decay is 0.12 s.
 - **The reverb bus.** `AudioServer.reverb_bus` (project setting `audio/general/3d_reverb_bus`, `Master` by default) names the
   bus the wet signal is added to, so a game can put effects, a volume or a mute on the reverb alone. The mixer looks the
   name up at every block and uses Master for a name no bus has. The web driver is told the bus's index and gets it again
