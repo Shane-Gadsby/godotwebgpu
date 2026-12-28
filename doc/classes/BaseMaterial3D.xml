@@ -296,6 +296,24 @@
 			For best results, the texture should be normalized (with [member heightmap_scale] reduced to compensate). In [url=https://gimp.org]GIMP[/url], this can be done using [b]Colors &gt; Auto &gt; Equalize[/b]. If the texture only uses a small part of its available range, the parallax effect may look strange, especially when the camera moves.
 			[b]Note:[/b] To reduce memory usage and improve loading times, you may be able to use a lower-resolution heightmap texture as most heightmaps are only comprised of low-frequency data.
 		</member>
+		<member name="iridescence" type="float" setter="set_iridescence" getter="get_iridescence" default="1.0">
+			The strength of the thin film, multiplied by the red channel of [member iridescence_texture].
+		</member>
+		<member name="iridescence_enabled" type="bool" setter="set_feature" getter="get_feature" default="false">
+			If [code]true[/code], a thin film lies over the surface, as on soap bubbles, oil, beetle shells and coated lenses. The color of its reflections changes with the viewing angle. It replaces the Fresnel term of direct lights and of reflections from the sky, reflection probes and screen-space or ray-traced reflections, and dims the diffuse part by what it reflects. The model is that of the glTF [code]KHR_materials_iridescence[/code] specification, after Belcour and Barla (2017).
+		</member>
+		<member name="iridescence_ior" type="float" setter="set_iridescence_ior" getter="get_iridescence_ior" default="1.3">
+			The index of refraction of the thin film. The further it is from the index of the surface under it, the stronger the colors.
+		</member>
+		<member name="iridescence_texture" type="Texture2D" setter="set_texture" getter="get_texture">
+			Texture whose red channel multiplies [member iridescence] and whose green channel chooses the film's thickness, from [member iridescence_thickness_min] at 0 to [member iridescence_thickness_max] at 1.
+		</member>
+		<member name="iridescence_thickness_max" type="float" setter="set_iridescence_thickness_max" getter="get_iridescence_thickness_max" default="400.0">
+			The film's thickness in nanometers where the green channel of [member iridescence_texture] is 1, which is everywhere without a texture.
+		</member>
+		<member name="iridescence_thickness_min" type="float" setter="set_iridescence_thickness_min" getter="get_iridescence_thickness_min" default="100.0">
+			The film's thickness in nanometers where the green channel of [member iridescence_texture] is 0. It may be larger than [member iridescence_thickness_max].
+		</member>
 		<member name="metallic" type="float" setter="set_metallic" getter="get_metallic" default="0.0">
 			A high value makes the material appear more like a metal. Non-metals use their albedo as the diffuse color and add diffuse to the specular reflection. With non-metals, the reflection appears on top of the albedo color. Metals use their albedo as a multiplier to the specular reflection and set the diffuse color to black resulting in a tinted reflection. Materials work better when fully metal or fully non-metal, values between [code]0[/code] and [code]1[/code] should only be used for blending between metal and non-metal sections. To alter the amount of reflection use [member roughness].
 		</member>
@@ -358,6 +376,12 @@
 		<member name="proximity_fade_enabled" type="bool" setter="set_proximity_fade_enabled" getter="is_proximity_fade_enabled" default="false">
 			If [code]true[/code], the proximity fade effect is enabled. The proximity fade effect fades out each pixel based on its distance to another object.
 		</member>
+		<member name="refraction_attenuation_color" type="Color" setter="set_refraction_attenuation_color" getter="get_refraction_attenuation_color" default="Color(1, 1, 1, 1)">
+			The color white light has after traveling [member refraction_attenuation_distance] inside the material (Beer-Lambert law). Only used with [member refraction_enabled] and a [member refraction_thickness] above 0.
+		</member>
+		<member name="refraction_attenuation_distance" type="float" setter="set_refraction_attenuation_distance" getter="get_refraction_attenuation_distance" default="1.0">
+			The distance in world units over which light takes on [member refraction_attenuation_color]. Use infinity for no absorption.
+		</member>
 		<member name="refraction_enabled" type="bool" setter="set_feature" getter="get_feature" default="false">
 			If [code]true[/code], the refraction effect is enabled. Distorts transparency based on light from behind the object.
 			[b]Note:[/b] Refraction is implemented using the screen texture. Only opaque materials will appear in the refraction, since transparent materials do not appear in the screen texture.
@@ -370,6 +394,12 @@
 		</member>
 		<member name="refraction_texture_channel" type="int" setter="set_refraction_texture_channel" getter="get_refraction_texture_channel" enum="BaseMaterial3D.TextureChannel" default="0">
 			Specifies the channel of the [member refraction_texture] in which the refraction information is stored. This is useful when you store the information for multiple effects in a single texture. For example if you stored refraction in the red channel, roughness in the blue, and ambient occlusion in the green you could reduce the number of textures you use.
+		</member>
+		<member name="refraction_thickness" type="float" setter="set_refraction_thickness" getter="get_refraction_thickness" default="0.0">
+			The thickness of the volume under the surface, in the mesh's own units, so it grows with the node's scale. Above 0, what is seen through a refracting material is tinted by [member refraction_attenuation_color] according to the thickness. It does not change how far the light bends (see [member refraction_scale]).
+		</member>
+		<member name="refraction_thickness_texture" type="Texture2D" setter="set_texture" getter="get_texture">
+			Texture whose green channel multiplies [member refraction_thickness].
 		</member>
 		<member name="rim" type="float" setter="set_rim" getter="get_rim" default="1.0">
 			Sets the strength of the rim lighting effect.
@@ -556,6 +586,12 @@
 		<constant name="TEXTURE_CLEARCOAT_NORMAL" value="20" enum="TextureParam">
 			Texture specifying the clear coat's normal map.
 		</constant>
+		<constant name="TEXTURE_IRIDESCENCE" value="21" enum="TextureParam">
+			Texture specifying the thin film's amount (red channel) and thickness (green channel).
+		</constant>
+		<constant name="TEXTURE_REFRACTION_THICKNESS" value="22" enum="TextureParam">
+			Texture specifying the thickness of the refracting volume (green channel).
+		</constant>
 		<constant name="TEXTURE_RIM" value="5" enum="TextureParam">
 			Texture specifying per-pixel rim value.
 		</constant>
@@ -595,7 +631,7 @@
 		<constant name="TEXTURE_ORM" value="17" enum="TextureParam">
 			Texture holding ambient occlusion, roughness, and metallic.
 		</constant>
-		<constant name="TEXTURE_MAX" value="21" enum="TextureParam">
+		<constant name="TEXTURE_MAX" value="23" enum="TextureParam">
 			Represents the size of the [enum TextureParam] enum.
 		</constant>
 		<constant name="TEXTURE_FILTER_NEAREST" value="0" enum="TextureFilter">
@@ -704,7 +740,10 @@
 		<constant name="FEATURE_CLEARCOAT_NORMAL_MAPPING" value="15" enum="Feature">
 			Constant for setting [member clearcoat_normal_enabled].
 		</constant>
-		<constant name="FEATURE_MAX" value="16" enum="Feature">
+		<constant name="FEATURE_IRIDESCENCE" value="16" enum="Feature">
+			Constant for setting [member iridescence_enabled].
+		</constant>
+		<constant name="FEATURE_MAX" value="17" enum="Feature">
 			Represents the size of the [enum Feature] enum.
 		</constant>
 		<constant name="BLEND_MODE_MIX" value="0" enum="BlendMode">

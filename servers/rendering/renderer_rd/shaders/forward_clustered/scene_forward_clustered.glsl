@@ -1678,6 +1678,11 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 sheen_color = vec3(1.0);
 	float sheen_roughness = 0.5;
 #endif
+#ifdef LIGHT_IRIDESCENCE_USED
+	float iridescence = 0.0;
+	float iridescence_ior = 1.3;
+	float iridescence_thickness = 400.0;
+#endif
 	float anisotropy = 0.0;
 	vec2 anisotropy_flow = vec2(1.0, 0.0);
 	vec3 energy_compensation = vec3(1.0);
@@ -2249,6 +2254,15 @@ void fragment_shader(in SceneData scene_data) {
 #endif // LIGHT_CLEARCOAT_LAYER_USED
 #if defined(LIGHT_SHEEN_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 	sheen_setup(sheen, sheen_color, sheen_roughness, clamp(dot(normal, view), 0.0, 1.0));
+#endif
+#if defined(LIGHT_IRIDESCENCE_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	{
+		vec3 irid_f0 = F0(metallic, specular, albedo);
+#ifdef LIGHT_CLEARCOAT_USED
+		irid_f0 = mix(irid_f0, f0_Clear_Coat_To_Surface(irid_f0), clearcoat);
+#endif
+		iridescence_setup(iridescence, iridescence_ior, iridescence_thickness, vec3(irid_f0), float(dot(normal, view)));
+	}
 #endif
 
 #ifndef MODE_UNSHADED
@@ -2925,6 +2939,9 @@ void fragment_shader(in SceneData scene_data) {
 		float f90 = clamp(50.0 * dielectric_f0, 0.0, 1.0);
 		float e_spec = get_energy_compensation(vec3(dielectric_f0), split_sum.y).x * ((f90 - dielectric_f0) * split_sum.x + dielectric_f0 * split_sum.y);
 		diffuse_energy = 1.0 - clamp(e_spec, 0.0, 1.0);
+#ifdef LIGHT_IRIDESCENCE_USED
+		diffuse_energy = mix(diffuse_energy, 1.0, iridescence_amount); // iridescence_base_scale() takes its place.
+#endif
 	}
 #endif
 
@@ -2938,11 +2955,20 @@ void fragment_shader(in SceneData scene_data) {
 		float NdotV = clamp(dot(normal, view), 0.0001, 1.0);
 		vec2 envBRDF = prefiltered_dfg(roughness, NdotV);
 		// Multiscattering
+#ifdef LIGHT_IRIDESCENCE_USED
+		energy_compensation = get_energy_compensation(mix(f0, iridescence_fresnel, iridescence_amount), envBRDF.y);
+#else
 		energy_compensation = get_energy_compensation(f0, envBRDF.y);
+#endif
 
 		// cheap luminance approximation
 		float f90 = clamp(50.0 * f0.g, metallic, 1.0);
+#ifdef LIGHT_IRIDESCENCE_USED
+		// The film's term stands for both F0 and F90, so the split sum's total is what reflects it.
+		indirect_specular_light *= energy_compensation * mix((f90 - f0) * envBRDF.x + f0 * envBRDF.y, iridescence_fresnel * envBRDF.y, iridescence_amount);
+#else
 		indirect_specular_light *= energy_compensation * ((f90 - f0) * envBRDF.x + f0 * envBRDF.y);
+#endif
 
 #ifdef LIGHT_CLEARCOAT_USED
 		float geo_NdotV = max(dot(clearcoat_normal, view), 0.0001); // We want to use geometric normal, not normal_map
@@ -2986,7 +3012,11 @@ void fragment_shader(in SceneData scene_data) {
 
 #ifdef USE_VERTEX_LIGHTING
 	diffuse_light += diffuse_light_interp.rgb;
+#ifdef LIGHT_IRIDESCENCE_USED
+	direct_specular_light += specular_light_interp.rgb * mix(f0, iridescence_fresnel, iridescence_amount);
+#else
 	direct_specular_light += specular_light_interp.rgb * f0;
+#endif
 #endif
 
 	{ // Directional light.
@@ -3851,6 +3881,11 @@ void fragment_shader(in SceneData scene_data) {
 #if !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
 	diffuse_light *= diffuse_energy;
 #endif
+#endif
+
+#if defined(LIGHT_IRIDESCENCE_USED) && !defined(MODE_UNSHADED)
+	diffuse_light *= iridescence_base_scale();
+	ambient_light *= iridescence_base_scale();
 #endif
 
 #if defined(LIGHT_SHEEN_USED) && !defined(MODE_UNSHADED)

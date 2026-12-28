@@ -29,8 +29,10 @@
 /**************************************************************************/
 
 // glTF material extensions that map onto StandardMaterial3D features:
-// KHR_materials_clearcoat, KHR_materials_sheen, KHR_materials_specular,
-// KHR_materials_ior, KHR_materials_anisotropy and KHR_materials_transmission (approximated).
+// KHR_materials_clearcoat, KHR_materials_sheen, KHR_materials_iridescence,
+// KHR_materials_specular, KHR_materials_ior, KHR_materials_anisotropy,
+// KHR_materials_transmission (approximated) and KHR_materials_volume (the
+// attenuation, on the refraction).
 // Both directions live here: _parse_material_extensions() for import and
 // _serialize_material_extensions() for export.
 
@@ -150,6 +152,7 @@ Ref<Image> GLTFDocument::_get_texture_source_image(Ref<GLTFState> p_state, GLTFT
 
 // Godot reads one texture for the clear coat: R is the amount, G the roughness
 // (the same layout as glTF, whose two textures are R and G of separate images).
+// The iridescence's amount (R) and thickness (G) are packed the same way.
 Ref<Texture2D> GLTFDocument::_pack_clearcoat_texture(Ref<GLTFState> p_state, GLTFTextureIndex p_coat_texture, GLTFTextureIndex p_roughness_texture, const String &p_name) {
 	Ref<Image> coat_image;
 	Ref<Image> roughness_image;
@@ -410,6 +413,82 @@ void GLTFDocument::_parse_material_extensions(Ref<GLTFState> p_state, const Dict
 		}
 	}
 
+	// KHR_materials_iridescence.
+	if (extensions.has("KHR_materials_iridescence")) {
+		const Dictionary iridescence = extensions["KHR_materials_iridescence"];
+		const float factor = iridescence.get("iridescenceFactor", 0.0f);
+		if (factor > 0.0f) {
+			p_material->set_feature(BaseMaterial3D::FEATURE_IRIDESCENCE, true);
+			p_material->set_iridescence(factor);
+			p_material->set_iridescence_ior(iridescence.get("iridescenceIor", 1.3f));
+			p_material->set_iridescence_thickness_min(iridescence.get("iridescenceThicknessMinimum", 100.0f));
+			p_material->set_iridescence_thickness_max(iridescence.get("iridescenceThicknessMaximum", 400.0f));
+
+			const GLTFTextureIndex amount_texture = _texture_info_index(iridescence, "iridescenceTexture");
+			const GLTFTextureIndex thickness_texture = _texture_info_index(iridescence, "iridescenceThicknessTexture");
+			if (amount_texture != -1) {
+				check_texcoord(iridescence, "iridescenceTexture", "iridescence");
+			}
+			if (thickness_texture != -1) {
+				check_texcoord(iridescence, "iridescenceThicknessTexture", "iridescence thickness");
+			}
+			if (amount_texture != -1 || thickness_texture != -1) {
+				const bool shared = amount_texture != -1 && thickness_texture != -1 &&
+						(amount_texture == thickness_texture ||
+								p_state->textures[amount_texture]->get_src_image() == p_state->textures[thickness_texture]->get_src_image());
+				if (shared) {
+					p_material->set_texture(BaseMaterial3D::TEXTURE_IRIDESCENCE, _get_texture(p_state, amount_texture, TEXTURE_TYPE_GENERIC));
+				} else {
+					const String key = vformat("iridescence:%d:%d", amount_texture, thickness_texture);
+					Ref<Texture2D> packed;
+					if (r_packed_textures.has(key)) {
+						packed = r_packed_textures[key];
+					} else {
+						packed = _pack_clearcoat_texture(p_state, amount_texture, thickness_texture, material_name + "_iridescence");
+						r_packed_textures[key] = packed;
+					}
+					if (packed.is_valid()) {
+						p_material->set_texture(BaseMaterial3D::TEXTURE_IRIDESCENCE, packed);
+					} else {
+						WARN_PRINT(vformat("glTF: Couldn't read the iridescence textures of material '%s'. The iridescence will use its factors only.", material_name));
+					}
+				}
+			}
+		}
+	}
+
+	// KHR_materials_volume. The values are kept whatever the transmission mode,
+	// so that an export writes them back; only the refraction draws them.
+	if (extensions.has("KHR_materials_volume")) {
+		const Dictionary volume = extensions["KHR_materials_volume"];
+		const float thickness = volume.get("thicknessFactor", 0.0f);
+		if (thickness > 0.0f) {
+			p_material->set_refraction_thickness(thickness);
+			// Without a distance, light is never absorbed.
+			p_material->set_refraction_attenuation_distance(volume.get("attenuationDistance", INFINITY));
+			Color color(1, 1, 1);
+			if (volume.has("attenuationColor")) {
+				const Array factor = volume["attenuationColor"];
+				if (factor.size() == 3) {
+					color = Color(factor[0], factor[1], factor[2]);
+				}
+			}
+			p_material->set_refraction_attenuation_color(color.linear_to_srgb());
+			const GLTFTextureIndex thickness_texture = _texture_info_index(volume, "thicknessTexture");
+			if (thickness_texture != -1) {
+				check_texcoord(volume, "thicknessTexture", "volume thickness");
+				p_material->set_texture(BaseMaterial3D::TEXTURE_REFRACTION_THICKNESS, _get_texture(p_state, thickness_texture, TEXTURE_TYPE_GENERIC));
+			}
+			if (extensions.has("KHR_materials_transmission") && _transmission_mode == TRANSMISSION_MODE_REFRACTION) {
+				r_unsupported_counts["the bending of light by the thickness of KHR_materials_volume (refraction_scale stays a screen offset)"] += 1;
+			} else if (extensions.has("KHR_materials_transmission")) {
+				r_unsupported_counts["the attenuation of KHR_materials_volume (only the Refraction transmission mode draws it)"] += 1;
+			} else {
+				r_unsupported_counts["KHR_materials_volume without KHR_materials_transmission (kept, but nothing shows it)"] += 1;
+			}
+		}
+	}
+
 	// KHR_materials_ior and KHR_materials_specular: both set the F0 of the
 	// dielectric, which Godot has as metallic_specular.
 	if (extensions.has("KHR_materials_ior") || extensions.has("KHR_materials_specular")) {
@@ -519,7 +598,7 @@ void GLTFDocument::_parse_material_extensions(Ref<GLTFState> p_state, const Dict
 	for (const Variant &key : extensions.keys()) {
 		const String extension_name = key;
 		if (extension_name.begins_with("KHR_materials_") &&
-				extension_name != "KHR_materials_clearcoat" && extension_name != "KHR_materials_sheen" && extension_name != "KHR_materials_ior" && extension_name != "KHR_materials_specular" &&
+				extension_name != "KHR_materials_clearcoat" && extension_name != "KHR_materials_sheen" && extension_name != "KHR_materials_iridescence" && extension_name != "KHR_materials_volume" && extension_name != "KHR_materials_ior" && extension_name != "KHR_materials_specular" &&
 				extension_name != "KHR_materials_anisotropy" && extension_name != "KHR_materials_transmission" &&
 				extension_name != "KHR_materials_emissive_strength" && extension_name != "KHR_materials_unlit" && extension_name != "KHR_materials_pbrSpecularGlossiness") {
 			r_unsupported_counts[extension_name + " (no Godot equivalent)"] += 1;
@@ -638,6 +717,51 @@ void GLTFDocument::_serialize_material_extensions(Ref<GLTFState> p_state, Ref<Ba
 		}
 		r_extensions["KHR_materials_sheen"] = sheen;
 		p_state->add_used_extension("KHR_materials_sheen");
+	}
+
+	if (p_material->get_feature(BaseMaterial3D::FEATURE_IRIDESCENCE) && p_material->get_iridescence() > 0.0f) {
+		Dictionary iridescence;
+		iridescence["iridescenceFactor"] = p_material->get_iridescence();
+		iridescence["iridescenceIor"] = p_material->get_iridescence_ior();
+		iridescence["iridescenceThicknessMinimum"] = p_material->get_iridescence_thickness_min();
+		iridescence["iridescenceThicknessMaximum"] = p_material->get_iridescence_thickness_max();
+		const Ref<Texture2D> texture = p_material->get_texture(BaseMaterial3D::TEXTURE_IRIDESCENCE);
+		if (with_textures && texture.is_valid() && texture->get_image().is_valid()) {
+			_name_extension_texture(texture, texture->get_path(), p_mat_name, "_iridescence");
+			const GLTFTextureIndex index = _set_texture(p_state, texture, filter, repeats);
+			if (index != -1) {
+				// R is the amount and G the thickness in both Godot and glTF.
+				Dictionary info;
+				info["index"] = index;
+				iridescence["iridescenceTexture"] = info;
+				iridescence["iridescenceThicknessTexture"] = info.duplicate();
+			}
+		}
+		r_extensions["KHR_materials_iridescence"] = iridescence;
+		p_state->add_used_extension("KHR_materials_iridescence");
+	}
+
+	if (p_material->get_refraction_thickness() > 0.0f) {
+		Dictionary volume;
+		volume["thicknessFactor"] = p_material->get_refraction_thickness();
+		const float distance = p_material->get_refraction_attenuation_distance();
+		if (Math::is_finite(distance) && distance > 0.0f) {
+			volume["attenuationDistance"] = distance;
+		}
+		const Color color = p_material->get_refraction_attenuation_color().srgb_to_linear();
+		volume["attenuationColor"] = Array({ MIN(color.r, 1.0f), MIN(color.g, 1.0f), MIN(color.b, 1.0f) });
+		const Ref<Texture2D> texture = p_material->get_texture(BaseMaterial3D::TEXTURE_REFRACTION_THICKNESS);
+		if (with_textures && texture.is_valid() && texture->get_image().is_valid()) {
+			_name_extension_texture(texture, texture->get_path(), p_mat_name, "_thickness");
+			const GLTFTextureIndex index = _set_texture(p_state, texture, filter, repeats);
+			if (index != -1) {
+				Dictionary info;
+				info["index"] = index;
+				volume["thicknessTexture"] = info;
+			}
+		}
+		r_extensions["KHR_materials_volume"] = volume;
+		p_state->add_used_extension("KHR_materials_volume");
 	}
 
 	const float metallic_specular = p_material->get_specular();

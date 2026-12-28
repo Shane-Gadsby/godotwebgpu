@@ -1153,6 +1153,11 @@ void main() {
 	vec3 sheen_color_highp = vec3(1.0);
 	float sheen_roughness_highp = 0.5;
 #endif
+#ifdef LIGHT_IRIDESCENCE_USED
+	float iridescence_highp = 0.0;
+	float iridescence_ior_highp = 1.3;
+	float iridescence_thickness_highp = 400.0;
+#endif
 	float anisotropy_highp = 0.0;
 	vec2 anisotropy_flow_highp = vec2(1.0, 0.0);
 #ifdef PREMUL_ALPHA_USED
@@ -1665,6 +1670,15 @@ void main() {
 #if defined(LIGHT_SHEEN_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 	sheen_setup(sheen, sheen_color, sheen_roughness, clamp(dot(normal, view), half(0.0), half(1.0)));
 #endif
+#if defined(LIGHT_IRIDESCENCE_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	{
+		hvec3 irid_f0 = F0(metallic, specular, albedo);
+#ifdef LIGHT_CLEARCOAT_USED
+		irid_f0 = mix(irid_f0, f0_Clear_Coat_To_Surface(irid_f0), clearcoat);
+#endif
+		iridescence_setup(iridescence_highp, iridescence_ior_highp, iridescence_thickness_highp, vec3(irid_f0), float(dot(normal, view)));
+	}
+#endif
 
 #ifndef MODE_UNSHADED
 	// Used in regular draw pass and when drawing SDFs for SDFGI and materials for VoxelGI.
@@ -2066,6 +2080,9 @@ void main() {
 		half f90 = clamp(half(50.0) * dielectric_f0, half(0.0), half(1.0));
 		half e_spec = (half(1.0) + dielectric_f0 * (half(1.0) / (env.x + env.y) - half(1.0))) * (env.x * dielectric_f0 + env.y * f90);
 		diffuse_energy = half(1.0) - clamp(e_spec, half(0.0), half(1.0));
+#ifdef LIGHT_IRIDESCENCE_USED
+		diffuse_energy = mix(diffuse_energy, half(1.0), iridescence_amount); // iridescence_base_scale() takes its place.
+#endif
 	}
 #endif
 
@@ -2091,12 +2108,21 @@ void main() {
 		// alone (p_ess) as read from its DFG table. Here that is the sum of the same approximation, so that white metal
 		// cancels exactly.
 		// https://google.github.io/filament/Filament.html#listing_energycompensationimpl
+#ifdef LIGHT_IRIDESCENCE_USED
+		// The film's term stands for both F0 and F90, so the split sum's total is what reflects it.
+		indirect_specular_light *= (half(1.0) + mix(f0, iridescence_fresnel, iridescence_amount) * (half(1.0) / (env.x + env.y) - half(1.0))) * mix(env.x * f0 + env.y * clamp(half(50.0) * f0.g, metallic, half(1.0)), iridescence_fresnel * (env.x + env.y), iridescence_amount);
+#else
 		indirect_specular_light *= (half(1.0) + f0 * (half(1.0) / (env.x + env.y) - half(1.0))) * (env.x * f0 + env.y * clamp(half(50.0) * f0.g, metallic, half(1.0)));
+#endif
 
 		// A light's highlight: the sum above is up to 0.14 from the integral, so p_ess is a closer fit of Forward+'s table
 		// (within 9% for N.V of 0.3 and more), as the Compatibility renderer.
 		half p_ess = half(1.0) + roughness * (half(-1.1454) + ndotv * (half(1.718) - half(0.4043) * ndotv)) + roughness * roughness * (half(0.8478) + ndotv * (half(-2.5133) + half(0.7876) * ndotv));
+#ifdef LIGHT_IRIDESCENCE_USED
+		energy_compensation = half(1.0) + mix(f0, iridescence_fresnel, iridescence_amount) * (half(1.0) / p_ess - half(1.0));
+#else
 		energy_compensation = half(1.0) + f0 * (half(1.0) / p_ess - half(1.0));
+#endif
 
 #ifdef LIGHT_CLEARCOAT_USED
 		half geo_NdotV = max(dot(clearcoat_normal, view), half(0.0001)); // We want to use geometric normal, not normal_map
@@ -2138,7 +2164,11 @@ void main() {
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 #ifdef USE_VERTEX_LIGHTING
 	diffuse_light += hvec3(diffuse_light_interp.rgb);
+#ifdef LIGHT_IRIDESCENCE_USED
+	direct_specular_light += hvec3(specular_light_interp.rgb) * mix(f0, iridescence_fresnel, iridescence_amount);
+#else
 	direct_specular_light += hvec3(specular_light_interp.rgb) * f0;
+#endif
 #endif
 
 	uint directional_lights_count = sc_directional_lights(scene_data.directional_light_count);
@@ -2542,6 +2572,11 @@ void main() {
 #if !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
 	diffuse_light *= diffuse_energy;
 #endif
+#endif
+
+#if defined(LIGHT_IRIDESCENCE_USED) && !defined(MODE_UNSHADED)
+	diffuse_light *= iridescence_base_scale();
+	ambient_light *= iridescence_base_scale();
 #endif
 
 #if defined(LIGHT_SHEEN_USED) && !defined(MODE_UNSHADED)

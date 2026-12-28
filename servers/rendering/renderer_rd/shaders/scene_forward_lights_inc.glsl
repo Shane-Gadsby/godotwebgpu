@@ -209,6 +209,75 @@ hvec3 cc_layer_tint(half paths, half amount) {
 #define CC_LAYER_DIFFUSE_ENTRY(m_amount) (half(1.0) - half(0.086) * (m_amount))
 #endif // LIGHT_CLEARCOAT_LAYER_USED
 
+#ifdef LIGHT_IRIDESCENCE_USED
+// Thin film iridescence: the Fresnel term of glTF's KHR_materials_iridescence specification, which approximates L. Belcour and
+// P. Barla, "A Practical Extension to Microfacet Theory for the Modeling of Varying Iridescence", 2017. The interference is
+// integrated over the spectrum analytically and the result is in linear Rec. 709. Thickness is in nanometres.
+vec3 iridescence_sensitivity(float opd, vec3 shift) {
+	float phase = 2.0 * M_PI * opd * 1.0e-9;
+	const vec3 val = vec3(5.4856e-13, 4.4201e-13, 5.2481e-13);
+	const vec3 pos = vec3(1.6810e+06, 1.7953e+06, 2.2084e+06);
+	const vec3 var = vec3(4.3278e+09, 9.3046e+09, 6.6121e+09);
+	vec3 xyz = val * sqrt(2.0 * M_PI * var) * cos(pos * phase + shift) * exp(-phase * phase * var);
+	xyz.x += 9.7470e-14 * sqrt(2.0 * M_PI * 4.5282e+09) * cos(2.2399e+06 * phase + shift.x) * exp(-4.5282e+09 * phase * phase);
+	xyz /= 1.0685e-7;
+	const mat3 xyz_to_rec709 = mat3(
+			3.2404542, -0.9692660, 0.0556434,
+			-1.5371385, 1.8760108, -0.2040259,
+			-0.4985314, 0.0415560, 1.0572252);
+	return xyz_to_rec709 * xyz;
+}
+
+// A film of the given index in air over a base that reflects base_f0 head on, seen at cos_theta.
+vec3 iridescence_thin_film(float film_ior, float thickness, vec3 base_f0, float cos_theta) {
+	float cos2_sq = 1.0 - (1.0 - cos_theta * cos_theta) / (film_ior * film_ior);
+	if (cos2_sq < 0.0) {
+		return vec3(1.0); // Total internal reflection.
+	}
+	float cos2 = sqrt(cos2_sq);
+
+	float r0 = (film_ior - 1.0) / (film_ior + 1.0);
+	float r12 = mix(r0 * r0, 1.0, pow(1.0 - cos_theta, 5.0));
+	float t121 = 1.0 - r12;
+
+	vec3 sqrt_f0 = sqrt(clamp(base_f0, vec3(0.0), vec3(0.999)) + 0.0001);
+	vec3 base_ior = (1.0 + sqrt_f0) / (1.0 - sqrt_f0);
+	vec3 r1 = (base_ior - film_ior) / (base_ior + film_ior);
+	vec3 r23 = mix(r1 * r1, vec3(1.0), pow(1.0 - cos2, 5.0));
+
+	// Base phases: pi where the ray meets a lower index, 0 elsewhere. Air is never denser than the film.
+	vec3 phi = vec3(M_PI) + mix(vec3(0.0), vec3(M_PI), lessThan(base_ior, vec3(film_ior)));
+	float opd = 2.0 * film_ior * thickness * cos2;
+
+	vec3 r123_sq = clamp(r12 * r23, 1e-5, 0.9999);
+	vec3 r123 = sqrt(r123_sq);
+	vec3 rs = t121 * t121 * r23 / (1.0 - r123_sq);
+
+	vec3 result = r12 + rs; // The term without interference.
+	vec3 cm = rs - t121;
+	for (int m = 1; m <= 2; m++) {
+		cm *= r123;
+		result += cm * 2.0 * iridescence_sensitivity(float(m) * opd, float(m) * phi);
+	}
+	return clamp(result, vec3(0.0), vec3(1.0));
+}
+
+// Set by iridescence_setup() before any light is computed. The film's Fresnel term is evaluated once, at the view angle, and
+// stands for the Fresnel term of the direct lights and of everything reflected (sky, probes, screen space and traced).
+hvec3 iridescence_fresnel = hvec3(0.0);
+half iridescence_amount = half(0.0);
+
+void iridescence_setup(float amount, float film_ior, float thickness, vec3 f0, float NdotV) {
+	iridescence_amount = half(thickness > 0.0 ? clamp(amount, 0.0, 1.0) : 0.0);
+	iridescence_fresnel = hvec3(iridescence_thin_film(max(film_ior, 1.0), thickness, f0, clamp(NdotV, 1e-4, 1.0)));
+}
+
+// The diffuse parts keep what the film does not reflect (the specification's rgb_mix()).
+half iridescence_base_scale() {
+	return half(1.0) - iridescence_amount * max(iridescence_fresnel.r, max(iridescence_fresnel.g, iridescence_fresnel.b));
+}
+#endif // LIGHT_IRIDESCENCE_USED
+
 #ifdef LIGHT_SHEEN_USED
 // The sheen lobe of glTF's KHR_materials_sheen specification: the "Charlie" distribution of A. Conty Estevez and C. Kulla,
 // "Production Friendly Microfacet Sheen BRDF", 2017, with the visibility term of D. Neubelt and M. Pettineo, "Crafting a
@@ -497,6 +566,9 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 		// https://google.github.io/filament/Filament.html#lighting/occlusion/specularocclusion
 		half f90 = clamp(dot(f0, hvec3(50.0 * 0.33)), metallic, half(1.0));
 		hvec3 F = f0 + (f90 - f0) * cLdotH5;
+#ifdef LIGHT_IRIDESCENCE_USED
+		F = mix(F, iridescence_fresnel, iridescence_amount);
+#endif
 		hvec3 specular_brdf_NL = energy_compensation * cNdotL * D * F * G;
 		specular_light += specular_brdf_NL * light_color * attenuation * cc_attenuation * specular_amount;
 #endif
@@ -1429,6 +1501,9 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	ltc_evaluate_specular(vec3(normal), vec3(eye_vec), roughness, points, area_lights.data[idx].projector_rect, max_mipmap, area_light_atlas, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP, SAMPLER_LINEAR_CLAMP, ltc_lut1, ltc_lut2, ltc_specular, ltc_fresnel, ltc_specular_tex_color);
 	half f90 = clamp(dot(f0, hvec3(50.0 * 0.33)), metallic, half(1.0));
 	fresnel_color = f0 * max(half(ltc_fresnel.x), half(0.0)) + (f90 - f0) * max(half(ltc_fresnel.y), half(0.0));
+#ifdef LIGHT_IRIDESCENCE_USED
+	fresnel_color = mix(fresnel_color, iridescence_fresnel * max(half(ltc_fresnel.x), half(0.0)), iridescence_amount);
+#endif
 #endif
 
 #if defined(LIGHT_CODE_USED) && defined(AREA_LIGHT_CODE_USED)
