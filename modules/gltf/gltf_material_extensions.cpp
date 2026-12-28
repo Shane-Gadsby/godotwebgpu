@@ -348,8 +348,13 @@ void GLTFDocument::_parse_material_extensions(Ref<GLTFState> p_state, const Dict
 					}
 				}
 			}
-			if (coat.has("clearcoatNormalTexture")) {
-				WARN_VERBOSE(vformat("glTF: Material '%s' has a clear coat normal texture. Godot's clear coat has no normal map of its own, so the base normal is used for it.", material_name));
+			const GLTFTextureIndex normal_texture = _texture_info_index(coat, "clearcoatNormalTexture");
+			if (normal_texture != -1) {
+				check_texcoord(coat, "clearcoatNormalTexture", "clear coat normal");
+				const Dictionary normal_info = coat["clearcoatNormalTexture"];
+				p_material->set_feature(BaseMaterial3D::FEATURE_CLEARCOAT_NORMAL_MAPPING, true);
+				p_material->set_clearcoat_normal_scale(normal_info.get("scale", 1.0f));
+				p_material->set_texture(BaseMaterial3D::TEXTURE_CLEARCOAT_NORMAL, _get_texture(p_state, normal_texture, TEXTURE_TYPE_NORMAL));
 			}
 		}
 	}
@@ -582,6 +587,32 @@ void GLTFDocument::_serialize_material_extensions(Ref<GLTFState> p_state, Ref<Ba
 				info["index"] = index;
 				coat["clearcoatTexture"] = info;
 				coat["clearcoatRoughnessTexture"] = info.duplicate();
+			}
+		}
+		const Ref<Texture2D> normal_texture = p_material->get_texture(BaseMaterial3D::TEXTURE_CLEARCOAT_NORMAL);
+		if (with_textures && p_material->get_feature(BaseMaterial3D::FEATURE_CLEARCOAT_NORMAL_MAPPING) && normal_texture.is_valid() && normal_texture->get_image().is_valid()) {
+			Ref<Image> image = normal_texture->get_image()->duplicate();
+			if (!image->is_compressed() || image->decompress() == OK) {
+				// An RG compressed normal map has no blue: glTF wants all three.
+				image->clear_mipmaps();
+				image->convert(Image::FORMAT_RGBA8);
+				for (int y = 0; y < image->get_height(); y++) {
+					for (int x = 0; x < image->get_width(); x++) {
+						Color c = image->get_pixel(x, y);
+						const Vector2 xy = Vector2(c.r, c.g) * 2.0f - Vector2(1.0f, 1.0f);
+						c.b = Math::sqrt(MAX(0.0f, 1.0f - xy.dot(xy))) * 0.5f + 0.5f;
+						image->set_pixel(x, y, c);
+					}
+				}
+				Ref<ImageTexture> full = ImageTexture::create_from_image(image);
+				_name_extension_texture(full, normal_texture->get_path(), p_mat_name, "_clearcoat_normal");
+				const GLTFTextureIndex index = _set_texture(p_state, full, filter, repeats);
+				if (index != -1) {
+					Dictionary info;
+					info["index"] = index;
+					info["scale"] = p_material->get_clearcoat_normal_scale();
+					coat["clearcoatNormalTexture"] = info;
+				}
 			}
 		}
 		r_extensions["KHR_materials_clearcoat"] = coat;

@@ -1140,6 +1140,14 @@ void main() {
 	float rim_tint_highp = 0.0;
 	float clearcoat_highp = 0.0;
 	float clearcoat_roughness_highp = 0.0;
+#ifdef CLEARCOAT_NORMAL_MAP_USED
+	vec3 clearcoat_normal_map_highp = vec3(0.5, 0.5, 1.0);
+	float clearcoat_normal_map_depth_highp = 1.0;
+#endif
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	vec3 clearcoat_tint_highp = vec3(1.0);
+	float clearcoat_thickness_highp = 1.0;
+#endif
 #ifdef LIGHT_SHEEN_USED
 	float sheen_highp = 0.0;
 	vec3 sheen_color_highp = vec3(1.0);
@@ -1263,6 +1271,9 @@ void main() {
 #endif
 #endif
 
+#ifdef LIGHT_CLEARCOAT_NORMAL_USED
+	vec3 clearcoat_normal_highp = normalize(normal_highp);
+#endif
 	{
 #CODE : FRAGMENT
 	}
@@ -1286,6 +1297,17 @@ void main() {
 	half rim_tint = half(rim_tint_highp);
 	half clearcoat = half(clearcoat_highp);
 	half clearcoat_roughness = half(clearcoat_roughness_highp);
+#ifdef LIGHT_CLEARCOAT_NORMAL_USED
+	hvec3 clearcoat_normal = hvec3(clearcoat_normal_highp);
+#endif
+#ifdef CLEARCOAT_NORMAL_MAP_USED
+	hvec3 clearcoat_normal_map = hvec3(clearcoat_normal_map_highp);
+	half clearcoat_normal_map_depth = half(clearcoat_normal_map_depth_highp);
+#endif
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	hvec3 clearcoat_tint = hvec3(clearcoat_tint_highp);
+	half clearcoat_thickness = half(clearcoat_thickness_highp);
+#endif
 #ifdef LIGHT_SHEEN_USED
 	half sheen = half(sheen_highp);
 	hvec3 sheen_color = hvec3(sheen_color_highp);
@@ -1349,6 +1371,12 @@ void main() {
 #ifdef NORMAL_USED
 	hvec3 geo_normal = normalize(normal);
 #endif // NORMAL_USED
+
+#ifdef LIGHT_CLEARCOAT_NORMAL_USED
+	clearcoat_normal = normalize(clearcoat_normal);
+#elif defined(LIGHT_CLEARCOAT_USED) && defined(NORMAL_USED)
+	hvec3 clearcoat_normal = geo_normal;
+#endif
 
 // With a radius in metres (sss_world_radius) the strength is a length, not an amount: it leaves transmittance alone.
 #if defined(LIGHT_TRANSMITTANCE_USED) && !defined(SSS_MODE_WORLD_RADIUS)
@@ -1459,6 +1487,14 @@ void main() {
 #elif defined(NORMAL_USED)
 	normal = geo_normal;
 #endif // NORMAL_MAP_USED
+
+#ifdef CLEARCOAT_NORMAL_MAP_USED
+	{
+		hvec3 cc_map = hvec3(clearcoat_normal_map.xy * half(2.0) - half(1.0), half(0.0));
+		cc_map.z = sqrt(max(half(0.0), half(1.0) - dot(cc_map.xy, cc_map.xy)));
+		clearcoat_normal = normalize(mix(clearcoat_normal, tangent * cc_map.x + binormal * cc_map.y + clearcoat_normal * cc_map.z, clearcoat_normal_map_depth));
+	}
+#endif // CLEARCOAT_NORMAL_MAP_USED
 
 #ifdef BENT_NORMAL_MAP_USED
 	bent_normal_map.xy = bent_normal_map.xy * half(2.0) - half(1.0);
@@ -1615,6 +1651,17 @@ void main() {
 	hvec3 diffuse_light = hvec3(0.0);
 	hvec3 ambient_light = hvec3(0.0);
 
+#if defined(LIGHT_CLEARCOAT_LAYER_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	cc_layer_absorption = pow(max(hvec3(clearcoat_tint), hvec3(half(1e-4))), hvec3(max(clearcoat_thickness, half(0.0))));
+	{
+		// A rough coat blurs what is under it: OpenPBR's roughening, r' = (r^4 + 2 r_coat^4)^(1/4). r_coat^4 is the
+		// coat's GGX alpha squared, and its alpha here is the one its own lobe uses.
+		half coat_alpha = mix(half(0.001), half(0.1), clearcoat_roughness);
+		half r2 = roughness * roughness;
+		half widened = sqrt(sqrt(min(half(1.0), r2 * r2 + half(2.0) * coat_alpha * coat_alpha)));
+		roughness = mix(roughness, widened, clearcoat);
+	}
+#endif // LIGHT_CLEARCOAT_LAYER_USED
 #if defined(LIGHT_SHEEN_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 	sheen_setup(sheen, sheen_color, sheen_roughness, clamp(dot(normal, view), half(0.0), half(1.0)));
 #endif
@@ -1706,8 +1753,8 @@ void main() {
 	hvec3 cc_ref_vec = hvec3(0.0);
 
 	if (sc_scene_use_reflection_cubemap()) {
-		cc_ref_vec = reflect(-view, geo_normal);
-		cc_ref_vec = mix(cc_ref_vec, geo_normal, mix(half(0.001), half(0.1), clearcoat_roughness));
+		cc_ref_vec = reflect(-view, clearcoat_normal);
+		cc_ref_vec = mix(cc_ref_vec, clearcoat_normal, mix(half(0.001), half(0.1), clearcoat_roughness));
 
 		hvec3 cc_radiance_ref_vec = hvec3(scene_data.radiance_inverse_xform * vec3(cc_ref_vec));
 		float roughness_lod = sqrt(mix(0.001, 0.1, float(clearcoat_roughness))) * MAX_ROUGHNESS_LOD;
@@ -1848,7 +1895,7 @@ void main() {
 								rim, rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-								clearcoat, clearcoat_roughness, geo_normal,
+								clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif
 #ifdef LIGHT_ANISOTROPY_USED
 								binormal, tangent, anisotropy,
@@ -2052,15 +2099,24 @@ void main() {
 		energy_compensation = half(1.0) + f0 * (half(1.0) / p_ess - half(1.0));
 
 #ifdef LIGHT_CLEARCOAT_USED
-		half geo_NdotV = max(dot(geo_normal, view), half(0.0001)); // We want to use geometric normal, not normal_map
+		half geo_NdotV = max(dot(clearcoat_normal, view), half(0.0001)); // We want to use geometric normal, not normal_map
 		// The clearcoat layer assumes an IOR of 1.5 (4% reflectance).
 		// Attenuate underlying diffuse/specular by clearcoat fresnel (ONLY fresnel, hence we don't just invert the BRDF below).
 		half NdotV5 = SchlickFresnel(geo_NdotV);
 		half F = mix(half(0.04), half(1.0), NdotV5) * clearcoat;
 		half cc_attenuation = half(1.0) - F;
 
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+		{
+			// In and out: the reflection goes in along the mirror of the view, sky light from all around.
+			half cc_path = cc_layer_path(geo_NdotV);
+			ambient_light *= cc_attenuation * CC_LAYER_DIFFUSE_ENTRY(clearcoat) * cc_layer_tint(cc_path + CC_LAYER_DIFFUSE_PATH, clearcoat);
+			indirect_specular_light *= cc_attenuation * cc_attenuation * cc_layer_tint(half(2.0) * cc_path, clearcoat);
+		}
+#else
 		ambient_light *= cc_attenuation;
 		indirect_specular_light *= cc_attenuation;
+#endif // LIGHT_CLEARCOAT_LAYER_USED
 #ifdef LIGHT_SHEEN_USED
 		sheen_coat_attenuation = cc_attenuation; // The coat lies over the sheen too.
 #endif
@@ -2316,7 +2372,7 @@ void main() {
 					rim, rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-					clearcoat, clearcoat_roughness, geo_normal,
+					clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 					binormal, tangent, anisotropy,
@@ -2350,7 +2406,7 @@ void main() {
 				rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+				clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal, tangent, anisotropy,
@@ -2380,7 +2436,7 @@ void main() {
 				rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+				clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal, tangent, anisotropy,
@@ -2410,7 +2466,7 @@ void main() {
 				rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+				clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal, tangent, anisotropy,
