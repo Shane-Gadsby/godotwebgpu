@@ -20,7 +20,7 @@
 			CinematicPreset.apply(get_viewport(), $WorldEnvironment.environment, $Camera3D, false, tier)
 		[/gdscript]
 		[/codeblocks]
-		There are also two post-processing tiers, chosen by you. The standard one is the default. The top tier, for high-end desktop GPUs, uses FSR 2 with [member Viewport.scaling_3d_history_scale] at [code]2.0[/code]. The preset does not choose the tier from the GPU: offer it in your game's settings menu.
+		There are also two post-processing tiers, chosen by you. The standard one is the default. The top tier, for high-end desktop GPUs, uses FSR 2 with [member Viewport.scaling_3d_history_scale] at [code]2.0[/code] and the Soft High filter for the sun's shadows (see [method apply_viewport]). The preset does not choose the tier from the GPU: offer it in your game's settings menu.
 		[b]Note:[/b] Forward+ is assumed. On the Mobile and Compatibility renderers, the temporal upscalers are not available and several effects are ignored.
 	</description>
 	<tutorials>
@@ -74,6 +74,7 @@
 			<param index="1" name="top_tier" type="bool" default="false" />
 			<description>
 				Switches on debanding and 16x anisotropic filtering, turns MSAA and TAA off, sets the 3D scale to [code]1.0[/code] and picks temporal anti-aliasing at the window's resolution: DLAA (only in builds made with DLSS), else FSR 3 at native resolution, else FSR 2 (the web). With [param top_tier] it takes FSR 2 rather than FSR 3, which gains more from an oversized history, and sets the history scale to [code]2.0[/code] (DLAA ignores it); without, the history scale is [code]1.0[/code].
+				[param top_tier] also raises the directional shadows' filter quality to [constant RenderingServer.SHADOW_QUALITY_SOFT_HIGH], for the whole renderer (a project that sets Soft Ultra keeps it). A sun with a [member Light3D.light_angular_distance] then gets the finer shadow trace, and the sun's shadow filter takes more samples and is wider (see [member ProjectSettings.rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality]). A later call without [param top_tier] gives the project's setting back. [constant LIGHTING_TIER_LIGHTER] and the standard tier leave the quality alone.
 			</description>
 		</method>
 		<method name="get_lighting_tier" qualifiers="static">
