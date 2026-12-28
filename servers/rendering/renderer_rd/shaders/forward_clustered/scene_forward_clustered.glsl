@@ -1937,6 +1937,12 @@ void fragment_shader(in SceneData scene_data) {
 	alpha_antialiasing_edge = clamp(alpha_scissor_threshold + alpha_antialiasing_edge, 0.0, 1.0);
 #endif
 	alpha = compute_alpha_antialiasing_edge(alpha, alpha_texture_coordinate, alpha_antialiasing_edge);
+#ifdef TEMPORAL_CUTOUT
+	// What the scissor or hash above kept is whole (see ShaderData::is_temporal_cutout()).
+	if (bool(scene_data.flags & SCENE_DATA_FLAGS_HARD_CUTOUTS)) {
+		alpha = 1.0;
+	}
+#endif // TEMPORAL_CUTOUT
 #endif // ALPHA_ANTIALIASING_EDGE_USED
 
 #ifdef MODE_RENDER_DEPTH

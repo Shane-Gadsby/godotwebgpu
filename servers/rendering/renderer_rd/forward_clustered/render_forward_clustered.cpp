@@ -1644,7 +1644,9 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 					rl->add_element(surf);
 				}
 
-				if (force_alpha || (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA)) {
+				const bool temporal_cutout = p_render_data->scene_data->hard_cutouts && (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_TEMPORAL_CUTOUT);
+
+				if (force_alpha || ((surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) && !temporal_cutout)) {
 					surf->color_pass_inclusion_mask = COLOR_PASS_FLAG_TRANSPARENT;
 					render_list[RENDER_LIST_ALPHA].add_element(surf);
 					if (uses_gi) {
@@ -2899,6 +2901,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	p_render_data->scene_data->calculate_motion_vectors = motion_vectors_required;
 	p_render_data->scene_data->directional_light_count = 0;
 	p_render_data->scene_data->opaque_prepass_threshold = 0.99f;
+	// FSR 2 and FSR 3 read the alpha the alpha pass leaves as their reactive mask: alpha to coverage cut-outs are drawn
+	// as plain cut-outs with the opaque surfaces instead. A transparent viewport is left as it was.
+	const bool using_temporal_cutouts = rb_data.is_valid() && !is_reflection_probe && !p_render_data->transparent_bg && (scale_type == SCALE_FSR2 || scale_type == SCALE_FSR3);
+	p_render_data->scene_data->hard_cutouts = using_temporal_cutouts;
 
 	Size2i screen_size;
 	RID color_framebuffer;
@@ -3726,6 +3732,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	RENDER_TIMESTAMP("Render 3D Transparent Pass");
 
 	RD::get_singleton()->draw_command_begin_label("Render 3D Transparent Pass");
+
+	// What is left in the transparent pass keeps its own alpha, a fading cut-out included.
+	p_render_data->scene_data->hard_cutouts = false;
 
 	uint32_t transparent_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, false);
 
@@ -5978,6 +5987,9 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 			flags |= GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH;
 			flags |= GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW;
 		}
+		if (p_material->shader_data->is_temporal_cutout()) {
+			flags |= GeometryInstanceSurfaceDataCache::FLAG_TEMPORAL_CUTOUT;
+		}
 	} else {
 		flags |= GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE;
 		flags |= GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH;
@@ -6512,7 +6524,8 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 	const uint32_t alpha_iterations = p_surface.uses_transparent ? 2 : 1;
 	for (uint32_t multiview = 0; multiview < multiview_iterations; multiview++) {
 		for (uint32_t lightmap = 0; lightmap < lightmap_iterations; lightmap++) {
-			for (uint32_t alpha = p_surface.uses_opaque ? 0 : 1; alpha < alpha_iterations; alpha++) {
+			const bool opaque = p_surface.uses_opaque || (p_surface.uses_temporal_cutout && p_global.use_motion_vectors);
+			for (uint32_t alpha = opaque ? 0 : 1; alpha < alpha_iterations; alpha++) {
 				// Generate all the possible variants used during the color pass.
 				pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_COLOR_PASS;
 				pipeline_key.color_pass_flags = 0;
@@ -6674,6 +6687,7 @@ void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 	surface.instanced = p_surface_cache->owner->mesh_instance.is_valid();
 	surface.uses_opaque = !uses_alpha_pass;
 	surface.uses_transparent = uses_alpha_pass || uses_fade;
+	surface.uses_temporal_cutout = (p_surface_cache->flags & GeometryInstanceSurfaceDataCache::FLAG_TEMPORAL_CUTOUT) != 0;
 	surface.uses_depth = (p_surface_cache->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE | GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW)) != 0;
 	surface.can_use_lightmap = p_surface_cache->owner->lightmap_instance.is_valid() || p_surface_cache->owner->lightmap_sh;
 	_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
@@ -6864,6 +6878,7 @@ void RenderForwardClustered::mesh_generate_pipelines(RID p_mesh, bool p_backgrou
 		surface.instanced = mesh_storage->mesh_needs_instance(p_mesh, true);
 		surface.uses_opaque = !material->shader_data->uses_alpha_pass();
 		surface.uses_transparent = material->shader_data->uses_alpha_pass();
+		surface.uses_temporal_cutout = material->shader_data->is_temporal_cutout();
 		surface.uses_depth = surface.uses_opaque || (surface.uses_transparent && material->shader_data->uses_depth_in_alpha_pass());
 		surface.can_use_lightmap = mesh_storage->mesh_surface_get_format(mesh_surface) & RSE::ARRAY_FORMAT_TEX_UV2;
 		_mesh_compile_pipelines_for_surface(surface, global_pipeline_data_required, RSE::PIPELINE_SOURCE_MESH, &pipeline_pairs);

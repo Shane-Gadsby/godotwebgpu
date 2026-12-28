@@ -653,6 +653,7 @@ private:
 			FLAG_USES_PARTICLE_TRAILS = 65536,
 			FLAG_USES_MOTION_VECTOR = 131072,
 			FLAG_USES_STENCIL = 262144,
+			FLAG_TEMPORAL_CUTOUT = 524288, // Drawn with the opaque surfaces while FSR 2 or FSR 3 upscales.
 		};
 
 		union SortKey {
@@ -786,6 +787,7 @@ private:
 		bool instanced = false;
 		bool uses_opaque = false;
 		bool uses_transparent = false;
+		bool uses_temporal_cutout = false; // Also needs the opaque pipelines while a motion pass is in use.
 		bool uses_depth = false;
 		bool can_use_lightmap = false;
 	};

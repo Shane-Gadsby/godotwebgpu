@@ -136,9 +136,15 @@ webgpu_tests/history_scale/run.sh
 webgpu_tests/history_scale/web.sh
 
 # FSR 3's exposed tuning constants (rendering/scaling_3d/fsr3_reactiveness_scale and fsr3_accumulation_added_per_frame,
-# board task 1099): each cuts the flicker of still alpha to coverage leaves, and the defaults bring it back. Native Vulkan
-# Forward+ on the real GPU, ~1 min. Hold the GPU lock:
+# board task 1099) on a still bush of see-through leaves: reactiveness 0 cuts its flicker, and the accumulation default
+# (1.0) flickers less than AMD's 1/3. Native Vulkan Forward+ on the real GPU, ~1 min. Hold the GPU lock:
 webgpu_tests/fsr3_keys/run.sh
+
+# Alpha to coverage cut-outs under FSR 2 and FSR 3 (board task 1166): a bush of them looks and flickers as the same bush
+# without alpha to coverage, still and moving, and keeps its feathered edges without an upscaler. run.sh is native Vulkan
+# Forward+; web.sh is the same scene in a WebGPU export (dlink nothreads template). ~2 min each, hold the GPU lock:
+webgpu_tests/a2c_temporal/run.sh
+webgpu_tests/a2c_temporal/web.sh
 
 # Light projectors (spot and omni), light_specular_size and the rolling shutter's flicker rows in the Compatibility
 # renderer, held against Forward+ (board task 868). Native Vulkan and GL on a hidden display, ~1 min with the editor built;
