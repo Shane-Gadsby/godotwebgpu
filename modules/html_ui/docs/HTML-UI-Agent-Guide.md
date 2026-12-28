@@ -1598,6 +1598,8 @@ page of them and of the kit passes `--html-check` at 1280x720 and 390x844.
 - On Linux, stock picks a different system font than the fork for a character no font of the page has (a fontconfig query bug
   stock has and the fork fixed). The extension has no built-in non-Latin fallback faces, as an exported game of the fork has none;
   name a font in `html_ui/text/fallback_fonts_by_language` where it matters.
+- A view with nothing to do stays on the process list (no `html_ui/performance/idle_views_sleep` setting): with many views on
+  screen, each costs a little every frame.
 - CSS shaders (`shader()`, `url(*.gdshader)`, `-godot-material`, `-godot-effect`) work. A shader that does not compile is reported by
   the engine's own error, not by the view, and one with an `#include` is redrawn every frame as if it used `TIME` (all renderers).
 
