@@ -31,6 +31,7 @@
 #include "register_types.h"
 
 #include "metahuman_dna.h"
+#include "metahuman_face_presets.h"
 #include "metahuman_hair_shadow.h"
 #include "metahuman_hair_simulator.h"
 #include "metahuman_rig.h"
@@ -68,6 +69,7 @@ static void _editor_init() {
 void initialize_metahuman_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		GDREGISTER_CLASS(MetaHumanDNA);
+		GDREGISTER_CLASS(MetaHumanFacePresets);
 		GDREGISTER_CLASS(MetaHumanRig);
 		GDREGISTER_CLASS(MetaHumanHairSimulation);
 		GDREGISTER_CLASS(MetaHumanHairSimulator);

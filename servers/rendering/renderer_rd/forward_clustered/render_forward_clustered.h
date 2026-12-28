@@ -343,6 +343,7 @@ private:
 
 	// When changing any of these enums, remember to change the corresponding enums in the shader files as well.
 	enum {
+		INSTANCE_DATA_FLAG_DITHER_INVERT = 1 << 0, // A dithered fade that keeps the pixels a fading-out one drops.
 		INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT = 1 << 2,
 		INSTANCE_DATA_FLAGS_DYNAMIC = 1 << 3,
 		INSTANCE_DATA_FLAGS_NON_UNIFORM_SCALE = 1 << 4,
@@ -604,6 +605,7 @@ private:
 
 				// This value is not part of the sort key as there are no more available bits.
 				uint32_t uses_lightmap_specular : 1;
+				uint32_t uses_dithered_fade : 1; // Not in the sort key either.
 			};
 			uint32_t value;
 		};
@@ -686,6 +688,7 @@ private:
 		uint32_t flags = 0;
 		uint32_t surface_index = 0;
 		bool uses_lightmap_specular = false;
+		bool uses_dithered_fade = false; // Set while the render list is filled.
 		uint32_t color_pass_inclusion_mask = 0;
 
 		void *surface = nullptr;

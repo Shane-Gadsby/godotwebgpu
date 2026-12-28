@@ -34,15 +34,20 @@
 
 class CheckBox;
 class Label;
+class OptionButton;
 
-// Project > Tools > Apply Cinematic Preset: lists what will change, writes the project settings and, when the edited
+// Project > Tools > Apply Cinematic Preset: offers the full or the lighter lighting, lists what will change, writes the project settings and, when the edited
 // scene has a WorldEnvironment or a camera, can apply the preset to them with undo.
 class CinematicPresetDialog : public ConfirmationDialog {
 	GDCLASS(CinematicPresetDialog, ConfirmationDialog);
 
 	Label *changes = nullptr;
 	CheckBox *apply_to_scene = nullptr;
+	OptionButton *lighting = nullptr;
 
+	// The tier the drop-down stands for, on this machine.
+	int _get_lighting_tier() const;
+	void _update_changes();
 	void _apply_to_scene(Node *p_root);
 	void ok_pressed() override;
 

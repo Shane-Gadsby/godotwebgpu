@@ -93,7 +93,8 @@ void RenderGeometryInstanceBase::set_layer_mask(uint32_t p_layer_mask) {
 	layer_mask = p_layer_mask;
 }
 
-void RenderGeometryInstanceBase::set_fade_range(bool p_enable_near, float p_near_begin, float p_near_end, bool p_enable_far, float p_far_begin, float p_far_end) {
+void RenderGeometryInstanceBase::set_fade_range(bool p_enable_near, float p_near_begin, float p_near_end, bool p_enable_far, float p_far_begin, float p_far_end, bool p_dithered) {
+	fade_dithered = p_dithered;
 	fade_near = p_enable_near;
 	fade_near_begin = p_near_begin;
 	fade_near_end = p_near_end;
@@ -102,7 +103,8 @@ void RenderGeometryInstanceBase::set_fade_range(bool p_enable_near, float p_near
 	fade_far_end = p_far_end;
 }
 
-void RenderGeometryInstanceBase::set_parent_fade_alpha(float p_alpha) {
+void RenderGeometryInstanceBase::set_parent_fade_alpha(float p_alpha, bool p_dithered) {
+	parent_fade_dithered = p_dithered;
 	parent_fade_alpha = p_alpha;
 }
 
