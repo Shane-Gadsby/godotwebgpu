@@ -7,7 +7,8 @@
 #                                   the pictures must be identical. Then again with GODOT_SHADOW_CLIPMAP_DEBUG=no_invalidate,
 #                                   which must make them differ (the check can fail)
 #   run.sh [godot binary] light     the sun turns 4 degrees against a sun that started there: identical once settled
-#   run.sh [godot binary] floor     a floor with nothing over it keeps its brightness under the sun's shadow (no acne)
+#   run.sh [godot binary] floor     a floor with nothing over it keeps its brightness under shadows (no acne): the sun's,
+#                                   and those of omni and area lights standing just over it
 #   run.sh [godot binary] near      near levels nothing on screen can use are not drawn (and are again when something can)
 #   run.sh [godot binary] slab    light through a thin slab (subsurface transmittance): every light reads the thickness, as
 #                                   bright as the cascades make a 5 mm slab (within 10%), moving and skinned ones too
@@ -106,6 +107,16 @@ do_floor() {
 		done
 	done
 	check "a sunlit floor does not shadow itself" "$([[ $bad == 0 ]] && echo ok || echo bad)"
+	# A light just over the floor, hard and soft: the omni and area lights' maps.
+	local l
+	bad=0
+	for l in area omni_dp omni; do
+		run -- --mode=floor --light="$l" | grep -E '^FLOOR' >"$WORK/floor.txt" || true
+		cat "$WORK/floor.txt"
+		# 12 cases a light, the same bounds as the sun's.
+		[[ "$(awk -F'[= %]+' '{ for (i = 1; i < NF; i++) { if ($i == "brightness") b = $(i + 1); if ($i == "bad") d = $(i + 1) } if (b >= 0.995 && d <= 0.5) ok++ } END { print ok + 0 }' "$WORK/floor.txt")" == 12 ]] || bad=1
+	done
+	check "a floor under a low omni or area light does not shadow itself" "$([[ $bad == 0 ]] && echo ok || echo bad)"
 }
 do_near() {
 	local msaa line
@@ -122,10 +133,10 @@ do_slab() {
 	local q l bad=0
 	: >"$WORK/slab.txt"
 	for q in 0 3 4; do
-		run -- --mode=slab --quality="$q" | grep -E '^SLAB' >>"$WORK/slab.txt" || true
+		run -- --mode=slab --quality="$q" --warmup="${SLAB_WARMUP:-60}" | grep -E '^SLAB' >>"$WORK/slab.txt" || true
 	done
-	for l in omni spot area; do
-		run -- --mode=slab --light="$l" --kinds=static | grep -E '^SLAB' >>"$WORK/slab.txt" || true
+	for l in omni omni_dp spot area; do
+		run -- --mode=slab --light="$l" --kinds=static --warmup="${SLAB_WARMUP:-60}" | grep -E '^SLAB' >>"$WORK/slab.txt" || true
 	done
 	cat "$WORK/slab.txt"
 	# Every light at its default transmittance bias.
@@ -136,10 +147,9 @@ do_slab() {
 		if (v["depth"] == "0.100" && v["thickness"] == "5" && v["light"] == "sun") {
 			if (v["quality"] == 0) casc[key] = v["value"]; else { n++; r = v["value"] / casc[key]; if (r < 0.9 || r > 1.1) { bad++; print "brightness off: quality " v["quality"] " " key " ratio " r } } }
 		if (v["depth"] != "0.100") { m++; d = v["read_mm"] - v["true_mm"]; if (d < 0) d = -d
-			# An area light reads some 1.5 mm thin throughout (its shadow map, not the transmittance bias).
-			if (d > (v["light"] == "area" ? 1.75 : 1.25) && d > 0.1 * v["true_mm"]) { bad++; print "thickness off: " v["light"] " quality " v["quality"] " " key " read " v["read_mm"] " true " v["true_mm"] } } }
-		END { print "slab cases: " n " brightness, " m " thickness"; exit !(bad == 0 && n == 18 && m == 90) }' "$WORK/slab.txt" || bad=1
-	check "a slab lit from behind lets the light through (cascades, clipmap, omni, spot, area), at its true thickness" "$([[ $bad == 0 ]] && echo ok || echo bad)"
+			if (d > 1.25 && d > 0.1 * v["true_mm"]) { bad++; print "thickness off: " v["light"] " quality " v["quality"] " " key " read " v["read_mm"] " true " v["true_mm"] } } }
+		END { print "slab cases: " n " brightness, " m " thickness"; exit !(bad == 0 && n == 18 && m == 102) }' "$WORK/slab.txt" || bad=1
+	check "a slab lit from behind lets the light through (cascades, clipmap, omni cube and dual paraboloid, spot, area), at its true thickness" "$([[ $bad == 0 ]] && echo ok || echo bad)"
 }
 do_climb() {
 	for q in 0 2; do

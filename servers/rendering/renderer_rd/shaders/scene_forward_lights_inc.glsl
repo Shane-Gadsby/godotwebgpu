@@ -857,6 +857,22 @@ half positional_contact_shadow(half p_shadow, uint p_sscs_index, half p_shadow_o
 }
 #endif // !USING_MOBILE_RENDERER
 
+// Receiver plane depth for the soft shadow samples of the paraboloid maps (Isidoro, "Shadow Mapping: GPU-based Tips
+// and Techniques", GDC 2006): a sample off the centre ray sees the receiver itself at another distance, so comparing
+// it with the centre's distance makes a surface that the light grazes shadow itself. The sample's ray is met with the
+// receiver's plane (from the screen derivatives of the position, so normal maps do not tilt it). The distance is only
+// ever moved towards the light, which is where self-shadowing comes from, so no sample sees more occluders than
+// without it. There is no limit on how far: with a light just over a floor the plane falls away by many times the
+// sample's offset, and a limit of ten times it brought the stripes back.
+float receiver_plane_distance(vec3 p_plane, vec3 p_receiver, float p_distance, vec3 p_dir) {
+	float facing = dot(p_plane, p_dir);
+	float height = dot(p_plane, p_receiver);
+	if (facing * height <= 0.0) {
+		return p_distance; // The ray runs along the plane or away from it.
+	}
+	return min(height / facing, p_distance);
+}
+
 void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3 vertex_ddx, vec3 vertex_ddy, hvec3 f0, half roughness, half metallic, float taa_frame_count, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 		hvec3 backlight,
@@ -938,6 +954,9 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			vec3 bitangent = normalize(cross(tangent, basis_normal));
 			float z_norm = 1.0 - shadow_len * omni_lights.data[idx].inv_radius;
 
+			// The receiver's plane, in the shadow's space.
+			vec3 receiver_plane = mat3(omni_lights.data[idx].shadow_matrix) * cross(vertex_ddx, vertex_ddy);
+
 			tangent *= omni_lights.data[idx].soft_shadow_size * omni_lights.data[idx].soft_shadow_scale;
 			bitangent *= omni_lights.data[idx].soft_shadow_size * omni_lights.data[idx].soft_shadow_scale;
 
@@ -945,9 +964,11 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			for (uint i = 0; i < sc_penumbra_shadow_samples(); i++) {
 				vec2 disk = disk_rotation * scene_data_block.data.penumbra_shadow_kernel[i].xy;
 
-				vec3 pos = local_vert + tangent * disk.x + bitangent * disk.y;
-
-				pos = normalize(pos);
+				vec3 offset = tangent * disk.x + bitangent * disk.y;
+				vec3 pos = normalize(local_vert + offset);
+				float receiver = receiver_plane_distance(receiver_plane, local_vert, shadow_len, pos);
+				// The bias the filter below has too: without it the receiver counts as its own blocker.
+				float receiver_z = 1.0 - (receiver - omni_lights.data[idx].shadow_bias) * omni_lights.data[idx].inv_radius;
 
 				vec4 uv_rect = base_uv_rect;
 
@@ -962,7 +983,7 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 				pos.xy = uv_rect.xy + pos.xy * uv_rect.zw;
 
 				float d = textureLod_linear_depth(shadow_atlas, pos.xy);
-				if (d > z_norm) {
+				if (d > receiver_z) {
 					blocker_average += d;
 					blocker_count += 1.0;
 				}
@@ -975,16 +996,15 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 				tangent *= penumbra;
 				bitangent *= penumbra;
 
-				z_norm += omni_lights.data[idx].inv_radius * omni_lights.data[idx].shadow_bias;
-
 				shadow = half(0.0);
 
 				SPEC_CONSTANT_LOOP_ANNOTATION
 				for (uint i = 0; i < sc_penumbra_shadow_samples(); i++) {
 					vec2 disk = disk_rotation * scene_data_block.data.penumbra_shadow_kernel[i].xy;
-					vec3 pos = local_vert + tangent * disk.x + bitangent * disk.y;
-
-					pos = normalize(pos);
+					vec3 offset = tangent * disk.x + bitangent * disk.y;
+					vec3 pos = normalize(local_vert + offset);
+					float receiver = receiver_plane_distance(receiver_plane, local_vert, shadow_len, pos);
+					float receiver_z = 1.0 - (receiver - omni_lights.data[idx].shadow_bias) * omni_lights.data[idx].inv_radius;
 					pos = normalize(pos + normal_bias);
 
 					vec4 uv_rect = base_uv_rect;
@@ -998,7 +1018,7 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 					pos.xy = pos.xy * 0.5 + 0.5;
 					pos.xy = uv_rect.xy + pos.xy * uv_rect.zw;
-					shadow += half(textureProj(sampler2DShadow(shadow_atlas, shadow_sampler), vec4(pos.xy, z_norm, 1.0)));
+					shadow += half(textureProj(sampler2DShadow(shadow_atlas, shadow_sampler), vec4(pos.xy, receiver_z, 1.0)));
 				}
 
 				shadow /= half(sc_penumbra_shadow_samples());
@@ -1494,6 +1514,9 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			vec3 bitangent = normalize(cross(tangent, basis_normal));
 			float z_norm = 1.0 - shadow_len * inv_center_range;
 
+			// The receiver's plane, in the shadow's space.
+			vec3 receiver_plane = mat3(area_lights.data[idx].shadow_matrix) * cross(vertex_ddx, vertex_ddy);
+
 			tangent *= area_lights.data[idx].soft_shadow_size * area_lights.data[idx].soft_shadow_scale;
 			bitangent *= area_lights.data[idx].soft_shadow_size * area_lights.data[idx].soft_shadow_scale;
 
@@ -1501,9 +1524,11 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			for (uint i = 0; i < sc_penumbra_shadow_samples(); i++) {
 				vec2 disk = disk_rotation * scene_data_block.data.penumbra_shadow_kernel[i].xy;
 
-				vec3 pos = local_vert + tangent * disk.x + bitangent * disk.y;
-
-				pos = normalize(pos);
+				vec3 offset = tangent * disk.x + bitangent * disk.y;
+				vec3 pos = normalize(local_vert + offset);
+				float receiver = receiver_plane_distance(receiver_plane, local_vert, shadow_len, pos);
+				// The bias the filter below has too: without it the receiver counts as its own blocker.
+				float receiver_z = 1.0 - (receiver - area_lights.data[idx].shadow_bias) * inv_center_range;
 
 				vec4 uv_rect = base_uv_rect;
 
@@ -1514,7 +1539,7 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 				pos.xy = uv_rect.xy + pos.xy * uv_rect.zw;
 
 				float d = textureLod_linear_depth(shadow_atlas, pos.xy);
-				if (d > z_norm) {
+				if (d > receiver_z) {
 					blocker_average += d;
 					blocker_count += 1.0;
 				}
@@ -1527,16 +1552,15 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 				tangent *= penumbra;
 				bitangent *= penumbra;
 
-				z_norm += inv_center_range * area_lights.data[idx].shadow_bias;
-
 				shadow = half(0.0);
 
 				SPEC_CONSTANT_LOOP_ANNOTATION
 				for (uint i = 0; i < sc_penumbra_shadow_samples(); i++) {
 					vec2 disk = disk_rotation * scene_data_block.data.penumbra_shadow_kernel[i].xy;
-					vec3 pos = local_vert + tangent * disk.x + bitangent * disk.y;
-
-					pos = normalize(pos);
+					vec3 offset = tangent * disk.x + bitangent * disk.y;
+					vec3 pos = normalize(local_vert + offset);
+					float receiver = receiver_plane_distance(receiver_plane, local_vert, shadow_len, pos);
+					float receiver_z = 1.0 - (receiver - area_lights.data[idx].shadow_bias) * inv_center_range;
 					pos = normalize(pos + normal_bias);
 
 					vec4 uv_rect = base_uv_rect;
@@ -1546,7 +1570,7 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 					pos.xy = pos.xy * 0.5 + 0.5;
 					pos.xy = uv_rect.xy + pos.xy * uv_rect.zw;
-					shadow += half(textureProj(sampler2DShadow(shadow_atlas, shadow_sampler), vec4(pos.xy, z_norm, 1.0)));
+					shadow += half(textureProj(sampler2DShadow(shadow_atlas, shadow_sampler), vec4(pos.xy, receiver_z, 1.0)));
 				}
 
 				shadow /= half(sc_penumbra_shadow_samples());
