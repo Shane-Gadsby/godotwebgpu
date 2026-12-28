@@ -34,9 +34,15 @@
 
 #include "core/config/project_settings.h"
 #include "core/io/resource_saver.h"
+#include "core/os/os.h"
 #include "scene/3d/camera_3d.h"
+#include "scene/3d/light_3d.h"
 #include "scene/main/viewport.h"
 #include "servers/rendering/rendering_server.h"
+
+// Ray traced global illumination takes SDFGI's place in the ray tracing tier. Off until its sky occlusion fix (board
+// task 1125) and the world radiance cache pass webgpu_tests/lighting_truth: today it is several times too bright indoors.
+static constexpr bool RAY_TRACED_GI = false;
 
 void CinematicPreset::_apply_tone_curve(const Ref<Environment> &p_environment) {
 	// The Custom curve's defaults are the film curve (slope 0.88, toe 0.55, shoulder 0.26), run in ACEScg with the
@@ -116,7 +122,7 @@ void CinematicPreset::apply_viewport(Viewport *p_viewport, bool p_top_tier) {
 	p_viewport->set_scaling_3d_history_scale(p_top_tier ? 2.0 : 1.0);
 }
 
-void CinematicPreset::apply(Viewport *p_viewport, const Ref<Environment> &p_environment, Camera3D *p_camera, bool p_top_tier) {
+void CinematicPreset::apply(Viewport *p_viewport, const Ref<Environment> &p_environment, Camera3D *p_camera, bool p_top_tier, LightingTier p_lighting_tier) {
 	if (p_viewport) {
 		apply_viewport(p_viewport, p_top_tier);
 	}
@@ -133,15 +139,167 @@ void CinematicPreset::apply(Viewport *p_viewport, const Ref<Environment> &p_envi
 		}
 		apply_camera_attributes(attributes);
 	}
-	_apply_lighting(p_viewport, p_environment, p_camera, p_top_tier);
+	Node *root = p_viewport;
+	if (!root && p_camera) {
+		root = p_camera;
+		while (root->get_parent() && !Object::cast_to<Viewport>(root)) {
+			root = root->get_parent();
+		}
+	}
+	apply_lighting(p_viewport, p_environment, root ? find_sun(root) : nullptr, p_lighting_tier);
 }
 
-void CinematicPreset::_apply_lighting(Viewport *p_viewport, const Ref<Environment> &p_environment, Camera3D *p_camera, bool p_top_tier) {
-	// The preset's lighting half (bounce light, shadows and ambient occlusion per tier, with the SDFGI values that are
-	// the preset's only, engine defaults unchanged) belongs here: board task 1126.
+CinematicPreset::LightingTier CinematicPreset::get_lighting_tier() {
+	if (OS::get_singleton()->get_current_rendering_method() != "forward_plus") {
+		return LIGHTING_TIER_NONE;
+	}
+	return RS::get_singleton()->is_raytracing_supported() ? LIGHTING_TIER_RAY_TRACING : LIGHTING_TIER_RASTER;
 }
 
-Dictionary CinematicPreset::get_project_settings() {
+Dictionary CinematicPreset::get_lighting_project_settings(LightingTier p_tier) {
+	const LightingTier tier = p_tier == LIGHTING_TIER_AUTO ? get_lighting_tier() : p_tier;
+	Dictionary settings;
+	if (tier == LIGHTING_TIER_NONE) {
+		return settings;
+	}
+	const bool rt = tier == LIGHTING_TIER_RAY_TRACING;
+	const int rt_quality = int(rt ? Viewport::RAYTRACING_QUALITY_HIGH : Viewport::RAYTRACING_QUALITY_OFF);
+	// Short range: GTAO (also what stands in where ray traced AO cannot run) and screen-space contact shadows.
+	settings["rendering/environment/ssao/method"] = int(RSE::ENV_SSAO_METHOD_GTAO);
+	settings["rendering/lights_and_shadows/contact_shadow/enabled"] = !rt;
+	// Sun shadows: the tuned cascades (get_lighting_sun_properties()), or ray traced with the cascades standing in.
+	// The cached clipmap is off: at high quality it spoils sun patches indoors (0.83 of the path traced truth against
+	// 1.01 with the cascades, board task 1130) and loses the sun's light through thin skin (1132).
+	settings["rendering/lights_and_shadows/directional_shadow/clipmap_quality"] = int(Viewport::SHADOW_CLIPMAP_QUALITY_OFF);
+	settings["rendering/lights_and_shadows/directional_shadow/size"] = 8192;
+	// Lamp shadows: the first quadrant of an 8192 atlas is one 4096 shadow.
+	settings["rendering/lights_and_shadows/positional_shadow/atlas_size"] = 8192;
+	settings["rendering/lights_and_shadows/positional_shadow/atlas_quadrant_0_subdiv"] = int(Viewport::SHADOW_ATLAS_QUADRANT_SUBDIV_1);
+	settings["rendering/raytracing/shadows/quality"] = rt_quality;
+	settings["rendering/raytracing/ambient_occlusion/quality"] = rt_quality;
+	settings["rendering/raytracing/reflections/quality"] = rt_quality;
+	settings["rendering/raytracing/global_illumination/quality"] = RAY_TRACED_GI ? rt_quality : int(Viewport::RAYTRACING_QUALITY_OFF);
+	return settings;
+}
+
+Dictionary CinematicPreset::get_lighting_environment_properties(LightingTier p_tier, const Ref<Environment> &p_environment) {
+	ERR_FAIL_COND_V(p_environment.is_null(), Dictionary());
+	const LightingTier tier = p_tier == LIGHTING_TIER_AUTO ? get_lighting_tier() : p_tier;
+	Dictionary properties;
+	if (tier == LIGHTING_TIER_NONE) {
+		return properties;
+	}
+	const bool rt_gi = RAY_TRACED_GI && tier == LIGHTING_TIER_RAY_TRACING;
+	// Bounce light and sky occlusion. These are the preset's values: the engine's defaults are unchanged.
+	properties["sdfgi_enabled"] = !rt_gi;
+	// Smaller cells, the same reach (cell size * 64 * 2^cascades): more cascades, never fewer, up to SDFGI's 8; and
+	// where 8 are not enough, the smallest cells that reach as far with 8.
+	const float reach = p_environment->get_sdfgi_max_distance() * 0.9999f; // Rounding must not add a cascade.
+	float cell_size = 0.1f;
+	int cascades = p_environment->get_sdfgi_cascades();
+	while (cascades < 8 && cell_size * 64.0f * float(1 << cascades) < reach) {
+		cascades++;
+	}
+	if (cell_size * 64.0f * float(1 << cascades) < reach) {
+		cell_size = p_environment->get_sdfgi_max_distance() / (64.0f * float(1 << cascades));
+	}
+	properties["sdfgi_cascades"] = cascades;
+	properties["sdfgi_min_cell_size"] = cell_size;
+	properties["sdfgi_use_occlusion"] = true;
+	properties["sdfgi_read_sky_light"] = true;
+	if (rt_gi) {
+		properties["ssil_enabled"] = true; // Ray traced global illumination is drawn through it.
+	}
+	properties["ssao_enabled"] = true;
+	properties["ssr_enabled"] = true;
+	return properties;
+}
+
+Dictionary CinematicPreset::get_lighting_sun_properties(LightingTier p_tier) {
+	const LightingTier tier = p_tier == LIGHTING_TIER_AUTO ? get_lighting_tier() : p_tier;
+	Dictionary properties;
+	if (tier == LIGHTING_TIER_NONE) {
+		return properties;
+	}
+	properties["shadow_enabled"] = true;
+	properties["shadow_contact_shadows_allow"] = true;
+	// Cascades tuned for a near subject, used wherever ray traced shadows do not run.
+	properties["directional_shadow_mode"] = int(DirectionalLight3D::SHADOW_PARALLEL_4_SPLITS);
+	properties["directional_shadow_split_1"] = 0.015;
+	properties["directional_shadow_split_2"] = 0.06;
+	properties["directional_shadow_split_3"] = 0.25;
+	return properties;
+}
+
+void CinematicPreset::apply_sky(const Ref<Environment> &p_environment, const DirectionalLight3D *p_sun, bool p_atmosphere_supported) {
+	ERR_FAIL_COND(p_environment.is_null());
+	if (!p_atmosphere_supported || !p_sun || p_sun->get_sky_mode() == DirectionalLight3D::SKY_MODE_LIGHT_ONLY) {
+		return;
+	}
+	// A Sky resource, a background color, a canvas or a camera feed is a sky of the scene's own.
+	const Environment::BGMode background = p_environment->get_background();
+	if (p_environment->get_sky().is_valid() || (background != Environment::BG_CLEAR_COLOR && background != Environment::BG_SKY)) {
+		return;
+	}
+	p_environment->set_background(Environment::BG_SKY);
+	p_environment->set_atmosphere_enabled(true);
+	p_environment->set_ambient_source(Environment::AMBIENT_SOURCE_SKY);
+}
+
+DirectionalLight3D *CinematicPreset::find_sun(Node *p_root) {
+	ERR_FAIL_NULL_V(p_root, nullptr);
+	DirectionalLight3D *sun = Object::cast_to<DirectionalLight3D>(p_root);
+	if (sun && (!sun->is_visible() || sun->get_sky_mode() == DirectionalLight3D::SKY_MODE_SKY_ONLY)) {
+		sun = nullptr;
+	}
+	for (int i = 0; i < p_root->get_child_count(); i++) {
+		if (Object::cast_to<Viewport>(p_root->get_child(i))) {
+			continue;
+		}
+		DirectionalLight3D *found = find_sun(p_root->get_child(i));
+		if (found && (!sun || found->get_param(Light3D::PARAM_ENERGY) > sun->get_param(Light3D::PARAM_ENERGY))) {
+			sun = found;
+		}
+	}
+	return sun;
+}
+
+static void _set_properties(Object *p_object, const Dictionary &p_properties) {
+	for (const KeyValue<Variant, Variant> &kv : p_properties) {
+		p_object->set(kv.key, kv.value);
+	}
+}
+
+void CinematicPreset::apply_lighting(Viewport *p_viewport, const Ref<Environment> &p_environment, DirectionalLight3D *p_sun, LightingTier p_tier) {
+	const LightingTier tier = p_tier == LIGHTING_TIER_AUTO ? get_lighting_tier() : p_tier;
+	if (tier == LIGHTING_TIER_NONE) {
+		return;
+	}
+	if (p_viewport) {
+		const Dictionary settings = get_lighting_project_settings(tier);
+		// Contact shadows are read from the project setting each frame; the rest are set on the server and the viewport.
+		_set_properties(ProjectSettings::get_singleton(), settings);
+		RS *rs = RS::get_singleton();
+		rs->environment_set_ssao_method(RSE::EnvironmentSSAOMethod(int(settings["rendering/environment/ssao/method"])));
+		rs->directional_shadow_atlas_set_size(settings["rendering/lights_and_shadows/directional_shadow/size"], GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/16_bits"));
+		p_viewport->set_shadow_clipmap_quality(Viewport::ShadowClipmapQuality(int(settings["rendering/lights_and_shadows/directional_shadow/clipmap_quality"])));
+		p_viewport->set_positional_shadow_atlas_size(settings["rendering/lights_and_shadows/positional_shadow/atlas_size"]);
+		p_viewport->set_positional_shadow_atlas_quadrant_subdiv(0, Viewport::PositionalShadowAtlasQuadrantSubdiv(int(settings["rendering/lights_and_shadows/positional_shadow/atlas_quadrant_0_subdiv"])));
+		p_viewport->set_raytracing_quality(Viewport::RAYTRACING_SHADOWS, Viewport::RaytracingQuality(int(settings["rendering/raytracing/shadows/quality"])));
+		p_viewport->set_raytracing_quality(Viewport::RAYTRACING_AMBIENT_OCCLUSION, Viewport::RaytracingQuality(int(settings["rendering/raytracing/ambient_occlusion/quality"])));
+		p_viewport->set_raytracing_quality(Viewport::RAYTRACING_REFLECTIONS, Viewport::RaytracingQuality(int(settings["rendering/raytracing/reflections/quality"])));
+		p_viewport->set_raytracing_quality(Viewport::RAYTRACING_GLOBAL_ILLUMINATION, Viewport::RaytracingQuality(int(settings["rendering/raytracing/global_illumination/quality"])));
+	}
+	if (p_environment.is_valid()) {
+		_set_properties(p_environment.ptr(), get_lighting_environment_properties(tier, p_environment));
+		apply_sky(p_environment, p_sun, RS::get_singleton()->is_atmosphere_supported());
+	}
+	if (p_sun) {
+		_set_properties(p_sun, get_lighting_sun_properties(tier));
+	}
+}
+
+Dictionary CinematicPreset::get_project_settings(LightingTier p_lighting_tier) {
 	Dictionary settings;
 	settings["rendering/anti_aliasing/quality/use_debanding"] = true;
 	settings["rendering/textures/default_filters/anisotropic_filtering_level"] = int(Viewport::ANISOTROPY_16X);
@@ -155,11 +313,12 @@ Dictionary CinematicPreset::get_project_settings() {
 	settings["rendering/gpu_driven/enabled"] = true;
 	// Ambient occlusion that does not turn bright surfaces grey.
 	settings["rendering/lights_and_shadows/multi_bounce_occlusion/enabled"] = true;
+	settings.merge(get_lighting_project_settings(p_lighting_tier));
 	return settings;
 }
 
-Error CinematicPreset::write_project_settings() {
-	const Dictionary settings = get_project_settings();
+Error CinematicPreset::write_project_settings(LightingTier p_lighting_tier) {
+	const Dictionary settings = get_project_settings(p_lighting_tier);
 	for (const KeyValue<Variant, Variant> &kv : settings) {
 		ProjectSettings::get_singleton()->set_setting(kv.key, kv.value);
 	}
@@ -170,6 +329,8 @@ Error CinematicPreset::save_default_resources(const String &p_dir) {
 	Ref<Environment> environment;
 	environment.instantiate();
 	apply_environment(environment);
+	// New projects get the portable tier's bounce light, ambient occlusion and reflections. No sky: it takes a sun.
+	_set_properties(environment.ptr(), get_lighting_environment_properties(LIGHTING_TIER_RASTER, environment));
 	Error err = ResourceSaver::save(environment, p_dir.path_join("default_environment.tres"));
 	ERR_FAIL_COND_V(err != OK, err);
 
@@ -180,12 +341,19 @@ Error CinematicPreset::save_default_resources(const String &p_dir) {
 }
 
 void CinematicPreset::_bind_methods() {
-	ClassDB::bind_static_method("CinematicPreset", D_METHOD("apply", "viewport", "environment", "camera", "top_tier"), &CinematicPreset::apply, DEFVAL(false));
+	ClassDB::bind_static_method("CinematicPreset", D_METHOD("apply", "viewport", "environment", "camera", "top_tier", "lighting_tier"), &CinematicPreset::apply, DEFVAL(false), DEFVAL(LIGHTING_TIER_AUTO));
+	ClassDB::bind_static_method("CinematicPreset", D_METHOD("get_lighting_tier"), &CinematicPreset::get_lighting_tier);
+	ClassDB::bind_static_method("CinematicPreset", D_METHOD("apply_lighting", "viewport", "environment", "sun", "tier"), &CinematicPreset::apply_lighting, DEFVAL(LIGHTING_TIER_AUTO));
 	ClassDB::bind_static_method("CinematicPreset", D_METHOD("apply_viewport", "viewport", "top_tier"), &CinematicPreset::apply_viewport, DEFVAL(false));
 	ClassDB::bind_static_method("CinematicPreset", D_METHOD("apply_environment", "environment"), &CinematicPreset::apply_environment);
 	ClassDB::bind_static_method("CinematicPreset", D_METHOD("apply_camera_attributes", "attributes", "auto_exposure", "motion_blur"), &CinematicPreset::apply_camera_attributes, DEFVAL(true), DEFVAL(true));
-	ClassDB::bind_static_method("CinematicPreset", D_METHOD("get_project_settings"), &CinematicPreset::get_project_settings);
-	ClassDB::bind_static_method("CinematicPreset", D_METHOD("write_project_settings"), &CinematicPreset::write_project_settings);
+	ClassDB::bind_static_method("CinematicPreset", D_METHOD("get_project_settings", "lighting_tier"), &CinematicPreset::get_project_settings, DEFVAL(LIGHTING_TIER_AUTO));
+	ClassDB::bind_static_method("CinematicPreset", D_METHOD("write_project_settings", "lighting_tier"), &CinematicPreset::write_project_settings, DEFVAL(LIGHTING_TIER_AUTO));
+
+	BIND_ENUM_CONSTANT(LIGHTING_TIER_AUTO);
+	BIND_ENUM_CONSTANT(LIGHTING_TIER_NONE);
+	BIND_ENUM_CONSTANT(LIGHTING_TIER_RASTER);
+	BIND_ENUM_CONSTANT(LIGHTING_TIER_RAY_TRACING);
 }
 
 #endif // _3D_DISABLED

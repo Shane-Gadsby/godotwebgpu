@@ -192,6 +192,11 @@ private:
 				SafeFlag buffers_made;
 			};
 			Deferred *deferred = nullptr;
+
+			// Web: what a surface built from arrays at run time was made from, until the second frame after (shared
+			// with the caller, not copied). mesh_get_surface() answers from it, where a read back would be empty.
+			RenderingServerTypes::SurfaceData *kept_arrays = nullptr;
+			uint64_t kept_frame = 0;
 		};
 
 		uint32_t blend_shape_count = 0;
@@ -276,6 +281,9 @@ private:
 		}
 	}
 	void _mesh_surface_clear(Mesh *p_mesh, int p_surface);
+	void _mesh_surface_drop_kept_arrays(Mesh::Surface *s) const;
+	LocalVector<RID> kept_meshes; // Meshes with a surface that has kept_arrays.
+	uint64_t kept_arrays_frame = 0;
 
 	void _mesh_instance_clear(MeshInstance *mi);
 	void _mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint32_t p_surface);
@@ -912,6 +920,9 @@ public:
 	virtual void mesh_instance_check_for_update(RID p_mesh_instance) override;
 	virtual void mesh_instance_set_canvas_item_transform(RID p_mesh_instance, const Transform2D &p_transform) override;
 	virtual void update_mesh_instances() override;
+
+	// Once a frame: lets go of the arrays kept for surfaces built two frames ago.
+	void release_kept_mesh_arrays();
 
 	/* MULTIMESH API */
 

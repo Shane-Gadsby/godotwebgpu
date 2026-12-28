@@ -214,6 +214,10 @@ uint32_t MetaHumanStrandData::pack_attribute(float p_t, float p_seed, bool p_end
 	return t | (seed << ATTRIBUTE_SEED_SHIFT) | (p_end ? ATTRIBUTE_END : 0u);
 }
 
+uint32_t MetaHumanStrandData::pack_guides(int p_a, int p_b, float p_weight_a) {
+	return uint32_t(CLAMP(p_a, 0, 0xfff)) | (uint32_t(CLAMP(p_b, 0, 0xfff)) << 12) | (uint32_t(CLAMP(p_weight_a, 0.0f, 1.0f) * 255.0f + 0.5f) << 24);
+}
+
 void MetaHumanStrandData::reduce_strand(const Vector3 *p_points, int p_count, float p_tolerance, float p_max_length, LocalVector<int> &r_kept) {
 	r_kept.clear();
 	if (p_count <= 0) {
@@ -365,6 +369,8 @@ void MetaHumanStrandData::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_attributes"), &MetaHumanStrandData::get_attributes);
 	ClassDB::bind_method(D_METHOD("set_root_bindings", "bindings"), &MetaHumanStrandData::set_root_bindings);
 	ClassDB::bind_method(D_METHOD("get_root_bindings"), &MetaHumanStrandData::get_root_bindings);
+	ClassDB::bind_method(D_METHOD("set_guide_bindings", "bindings"), &MetaHumanStrandData::set_guide_bindings);
+	ClassDB::bind_method(D_METHOD("get_guide_bindings"), &MetaHumanStrandData::get_guide_bindings);
 	ClassDB::bind_method(D_METHOD("set_density", "density"), &MetaHumanStrandData::set_density);
 	ClassDB::bind_method(D_METHOD("get_density"), &MetaHumanStrandData::get_density);
 	ClassDB::bind_method(D_METHOD("get_point_count"), &MetaHumanStrandData::get_point_count);
@@ -374,6 +380,7 @@ void MetaHumanStrandData::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "points", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_points", "get_points");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "attributes", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_attributes", "get_attributes");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "root_bindings", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_root_bindings", "get_root_bindings");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_INT32_ARRAY, "guide_bindings", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_guide_bindings", "get_guide_bindings");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "density", PROPERTY_HINT_RESOURCE_TYPE, "MetaHumanHairDensity"), "set_density", "get_density");
 
 #define BIND_PARAMETER(m_type, m_name, m_hint, m_hint_string) \

@@ -3749,7 +3749,7 @@
 			[b]Note:[/b] This property is only read when the project starts. To control SDFGI light update speed at runtime, call [method RenderingServer.environment_set_sdfgi_frames_to_update_light] instead.
 		</member>
 		<member name="rendering/global_illumination/sdfgi/probe_ray_count" type="int" setter="" getter="" default="1">
-			The number of rays to throw per frame when computing signed distance field global illumination. Higher values lead to a less noisy result, at the cost of performance. See also [member rendering/global_illumination/sdfgi/frames_to_converge] and [member rendering/global_illumination/sdfgi/frames_to_update_lights].
+			The number of rays to throw per frame when computing signed distance field global illumination. Higher values lead to a less noisy result, at the cost of performance. The values are those of [enum RenderingServer.EnvironmentSDFGIRayCount], so the default of [code]1[/code] is 8 rays. See also [member rendering/global_illumination/sdfgi/frames_to_converge] and [member rendering/global_illumination/sdfgi/frames_to_update_lights].
 			[b]Note:[/b] This property is only read when the project starts. To control SDFGI quality at runtime, call [method RenderingServer.environment_set_sdfgi_ray_count] instead.
 		</member>
 		<member name="rendering/global_illumination/voxel_gi/quality" type="int" setter="" getter="" default="0">
@@ -3764,6 +3764,9 @@
 		</member>
 		<member name="rendering/gpu_driven/quality" type="int" setter="" getter="" default="1">
 			The starting value of [member Viewport.gpu_driven_quality] for new viewports.
+		</member>
+		<member name="rendering/hair/strand_pass" type="bool" setter="" getter="" default="false">
+			Draws the scalp hair of MetaHumans imported with [code]metahuman/hair/strand_pass[/code] on strand by strand, inside the Forward+ renderer (see [MetaHumanStrandHair]). Off, or under another renderer, their ribbon hair is drawn.
 		</member>
 		<member name="rendering/lightmapping/bake_performance/max_rays_per_pass" type="int" setter="" getter="" default="4">
 			The maximum number of rays that can be thrown per pass when baking lightmaps with [LightmapGI]. Depending on the scene, adjusting this value may result in higher GPU utilization when baking lightmaps, leading to faster bake times.

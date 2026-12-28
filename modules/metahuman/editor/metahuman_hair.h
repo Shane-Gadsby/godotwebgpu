@@ -112,6 +112,10 @@ struct StrandSettings {
 	// Writes CUSTOM0 = (guide a, guide b, weight of a, position along the curve) from the groom's guide
 	// interpolation, for MetaHumanHairSimulator's offsets.
 	bool with_guides = false;
+	// Writes CUSTOM1.x = the curve's place in the random order the curves are left out in, 0 to 1 over the
+	// kept ones: the curves under f are exactly the set that strand_fraction * f keeps (the strand thinning
+	// in HAIR_STRANDS).
+	bool with_rank = false;
 };
 
 // Builds camera-facing ribbons, two vertices per curve point: VERTEX the curve point, TANGENT its

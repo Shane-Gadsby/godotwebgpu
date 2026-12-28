@@ -102,6 +102,7 @@ webgpu_tests/rd_bake_uv2/run.sh --web
 
 # Asynchronous readbacks (RenderingDevice buffer and texture, texture_2d_get_async, bake_render_uv2_async) with
 # low_processor_mode on and a still screen (board task 975): each calls back within a few iterations and nothing is drawn.
+# Also texture_clear() of storage-only textures to many colors, read back (1152).
 # Native Forward+, Mobile and Compatibility on a hidden display, under a minute. --web: a Forward+ web export (as above):
 webgpu_tests/rd_async_readback/run.sh
 webgpu_tests/rd_async_readback/run.sh --web
@@ -492,6 +493,11 @@ webgpu_tests/lighting_2d/run_all.sh [--web] [editor binary]
 # lights than every item against every light (native, under Xvfb, ~20 s). The same project's `sweep` argument is the CPU bench:
 webgpu_tests/canvas_light_grid/run.sh [editor binary]
 
+# Soft sun shadows (PCSS) at a short shadow distance (task 1129): the penumbra of casters 1, 15 and 30 m up at 5 and 100 m against
+# height x sun size, and the MetaHuman importer's shadows-only hair shell 4 cm over a surface against no shell (8-bit steps).
+# Native Forward+ under Xvfb, a few seconds; run after a change to sample_directional_soft_shadow() or the HAIR_SHELL shader:
+webgpu_tests/shadow_penumbra/run.sh [editor binary] [metahuman_shaders.h]
+
 # Eight small Compatibility (OpenGL 3 / WebGL 2) bugs (task 907), one case each: PREMUL_ALPHA_FACTOR, a triangle array with bones, 2D blend
 # shapes, unshaded debug draw with two reflection probes, a compressed Texture3D, the RGBA16 half-float fallback, a compressed Texture2DArray and
 # a screen texture outside a BackBufferCopy rectangle. Run after a change to drivers/gles3 textures, canvas or the scene draw loop. The web run
@@ -872,6 +878,10 @@ webgpu_tests/gl_polygons/run.sh <webgl template zip> <work dir> [editor]
 # copy); real-GPU Chrome, hidden display, under the gpu lock (~1 min). Run after a change to the canvas renderer's polygon
 # draws or canvas.glsl's draw data:
 webgpu_tests/gl_polygon_runs/run.sh <webgl template zip> <work dir> [editor]
+# Native OpenGL (task 1140): there a polygon of more than 16 vertices joins a run only on a canvas kept from an earlier
+# frame, since uploading it every frame costs more than its draw call. Counts the draws of small and large polygons, still
+# and moving, and compares the pictures of runs and single polygons; editor only, hidden display (~30 s):
+webgpu_tests/gl_polygon_runs/native.sh [editor] [work dir]
 
 # 2D rect batches in the Compatibility renderer (task 900): a batch sets its 8 instance attribute pointers and draws, without
 # a vertex array bind, enable or divisor, and rects in shared batches draw the same pixels as rects each in a batch of its
@@ -1061,6 +1071,10 @@ modules/html_ui/tests/pixel/texture_filter_run.sh
 # doc_xml/run.sh (task 596): fails if godot --doctool would change any tracked class XML; run after any class XML or property change.
 # sss_world_radius/run.sh [editor] (task 1041): Forward+ subsurface scattering with a radius in meters blurs the same millimetres at 0.5, 1 and 2 m, round, and
 # leaves transmittance alone; MetaHuman skin depends on it. Real GPU, hidden display, under a minute.
+# msaa_depth_effects/run.sh [<scratch_dir>] (task 1159): every effect that samples the depth buffer (subsurface scattering, SSAO,
+# SSIL, SSR, contact shadows, SDFGI, DOF, DEPTH_TEXTURE) off and on at each MSAA, the web export against native Forward+, and no
+# depth binding given a blank texture. Needs a WebGPU web template and a real GPU, under two minutes. Run after a change to the
+# depth buffer, the MSAA resolve, or how the driver types depth bindings.
 
 # Alpha hash under temporal antialiasing (task 1071): a half covering quad on native Forward+. No temporal method: two frames identical.
 # TAA: under half the grain of the raw hash, which needs a threshold that moves each frame. Any Vulkan device, the CPU one too (seconds).
@@ -1068,3 +1082,12 @@ modules/html_ui/tests/pixel/texture_filter_run.sh
 webgpu_tests/alpha_hash/run.sh <editor binary> [out dir]
 # webgpu_tests/raytracing/run.sh also checks (tasks 1147, 1146, 1095): ray traced shadows leave out what visibility ranges and parents
 # hide, work without a WorldEnvironment, and an animated alpha tested mesh keeps one alpha entry.
+
+# lighting_truth (tasks 1124, 1125): two rooms (window, doorway, windowless room, props, head-sized spheres) against a path traced picture,
+# brightness and error by region (sunlit floor, sunlit room's shade, windowless room, heads) for no GI, SDFGI, VoxelGI, ray traced GI
+# and CinematicPreset's lighting tiers (preset, preset_rt: room A shade 0.8 to 1.3 of truth, board task 1126)
+# (rtgi rows SKIP without ray queries). Where walls meet in the windowless room has its own region (roomB_junction): probes the
+# surface cannot see leaked in there as bright seams (task 1128). roomB_seam is the 4 cm along those edges, for a line a few pixels
+# wide. Judge every bounce light or sky occlusion change with it. Ranges in expected.json; truth/ is Cycles
+# (truth.py). Takes the gpu lock itself; about three minutes on the 4080. --web: SDFGI and VoxelGI in a real-GPU Chrome export:
+webgpu_tests/lighting_truth/run.sh <editor binary> [out dir]   # VARIANTS=base,rtgi_high for some; --web <editor binary> [out dir]

@@ -83,6 +83,7 @@ func run() -> void:
 		await _light_check(kind)
 	if groups.has("fuzz"):
 		await _fuzz_check()
+		await _outline_check()
 	print("DONE failures=%d" % failures)
 	quit(1 if failures > 0 else 0)
 
@@ -182,3 +183,39 @@ func _fuzz_check() -> void:
 		check(mean_change < (0.002 if light == "lit" else 0.001), "fuzz hardly changes the %s skin: %.5f" % [light, mean_change])
 		check(specks <= skin / 20000, "fuzz leaves no specks on the %s skin: %d" % [light, specks])
 	board.visible = false
+
+# Lit from behind at 0.35 m, the fuzz shows past the cheek's outline (task 1120): the three pixels outside the
+# bare head's outline are brighter than the background with it, and are the background without it.
+func _outline_check() -> void:
+	board.visible = false
+	for other: GeometryInstance3D in ava.find_children("hair_*", "MeshInstance3D", true, false):
+		other.visible = false
+	key.rotation_degrees = Vector3(-10, -150, 0)
+	key.light_energy = 4.0
+	env.ambient_light_energy = 0.3
+	cam.look_at_from_position(Vector3(-0.055, 1.57, 0.39), Vector3(-0.055, 1.57, 0.04))
+	# The head's outline, against a colour no skin has.
+	env.background_color = Color.GREEN
+	_show([])
+	var keyed := await _frame("outline_key")
+	var green := keyed.get_pixel(2, SIZE / 2)
+	var band := PackedInt32Array()
+	for y in range(SIZE * 3 / 10, SIZE * 7 / 10):
+		for x in range(SIZE):
+			if not keyed.get_pixel(x, y).is_equal_approx(green):
+				# The first pixel of the head from the left: the three before it are outside.
+				if x >= 3:
+					band.append_array([y * SIZE + x - 1, y * SIZE + x - 2, y * SIZE + x - 3])
+				break
+	env.background_color = Color(0.1, 0.11, 0.13)
+	var above := []
+	for shown in [[], ["fuzz"]]:
+		_show(shown)
+		var frame := await _frame("outline_" + ("fuzz" if shown else "bare"))
+		var background := frame.get_pixel(2, SIZE / 2).srgb_to_linear().get_luminance()
+		var sum := 0.0
+		for p in band:
+			sum += frame.get_pixel(p % SIZE, p / SIZE).srgb_to_linear().get_luminance()
+		above.append(sum / maxi(band.size(), 1) / background - 1.0)
+	print("INFO outline: %d pixels, above the background by %.4f without fuzz, %.4f with it" % [band.size(), above[0], above[1]])
+	check(band.size() > SIZE / 2 and above[1] >= 0.02 and above[0] < 0.005, "fuzz lit from behind shows past the cheek's outline (%.3f against %.3f)" % [above[1], above[0]])

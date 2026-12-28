@@ -1152,6 +1152,15 @@ const void *StyleEngine::get_shared_user_agent_index_for_test(bool p_quirks) {
 	return Impl::shared_ua_index(p_quirks);
 }
 
+void StyleEngine::prepare_shared_user_agent_values_for_test(bool p_quirks) {
+	Impl::shared_ua_index(p_quirks);
+	Impl::prepare_ua_values(p_quirks);
+}
+
+void StyleEngine::release_thread_scratch_for_test() {
+	style_scratch_release();
+}
+
 void StyleEngine::set_user_agent_snapshot_disabled_for_test(bool p_disabled) {
 	MutexLock lock(ua_sheet_mutex);
 	ua_snapshot_disabled = p_disabled;

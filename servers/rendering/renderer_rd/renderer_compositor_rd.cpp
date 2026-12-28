@@ -156,6 +156,8 @@ void RendererCompositorRD::begin_frame(double frame_step) {
 	double time_roll_over = GLOBAL_GET_CACHED(double, "rendering/limits/time/time_rollover_secs");
 	time = Math::fmod(time, time_roll_over);
 
+	mesh_storage->release_kept_mesh_arrays();
+
 	canvas->set_time(time);
 	scene->set_time(time, frame_step);
 }

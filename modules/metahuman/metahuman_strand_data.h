@@ -91,6 +91,8 @@ public:
 	static constexpr int DECIMATION_CLASSES = 64;
 
 	static uint32_t pack_attribute(float p_t, float p_seed, bool p_end);
+	// Two simulation guides (12 bits each) and the first one's share (8 bits).
+	static uint32_t pack_guides(int p_a, int p_b, float p_weight_a);
 	// The points of a strand worth keeping: its ends, and enough in between that the kept segments stay
 	// within p_tolerance of the curve and no longer than p_max_length (Douglas and Peucker's reduction).
 	// Grooms carry several times the points their shapes need, and every point costs the raster pass.
@@ -102,6 +104,7 @@ private:
 	PackedFloat32Array points; // x, y, z, width per point.
 	PackedInt32Array attributes;
 	PackedInt32Array root_bindings; // Per strand: head LOD 0 triangle, then two unorm16 barycentrics.
+	PackedInt32Array guide_bindings; // Per strand, for MetaHumanHairSimulator's guides (pack_guides()).
 	Ref<MetaHumanHairDensity> density;
 	AABB aabb;
 
@@ -134,6 +137,8 @@ public:
 	PackedInt32Array get_attributes() const { return attributes; }
 	void set_root_bindings(const PackedInt32Array &p_bindings) { root_bindings = p_bindings; }
 	PackedInt32Array get_root_bindings() const { return root_bindings; }
+	void set_guide_bindings(const PackedInt32Array &p_bindings) { guide_bindings = p_bindings; }
+	PackedInt32Array get_guide_bindings() const { return guide_bindings; }
 	void set_density(const Ref<MetaHumanHairDensity> &p_density) { density = p_density; }
 	Ref<MetaHumanHairDensity> get_density() const { return density; }
 

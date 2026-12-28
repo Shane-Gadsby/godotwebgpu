@@ -2045,6 +2045,80 @@ void RenderForwardClustered::_process_sscs(Ref<RenderSceneBuffersRD> p_render_bu
 	}
 }
 
+void RenderForwardClustered::_setup_strand_hair_input(const RenderDataRD *p_render_data, RendererRD::StrandHairSource::Input &r_input) {
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	r_input.cluster_buffer = p_render_data->cluster_buffer;
+	r_input.cluster_size = p_render_data->cluster_size;
+	r_input.cluster_max_elements = p_render_data->cluster_max_elements;
+	r_input.z_far = p_render_data->scene_data->z_far;
+	r_input.omni_lights = light_storage->get_omni_light_buffer();
+	r_input.spot_lights = light_storage->get_spot_light_buffer();
+	r_input.directional_lights = light_storage->get_directional_light_buffer();
+	r_input.directional_light_count = p_render_data->directional_light_count;
+	if (p_render_data->shadow_atlas.is_valid()) {
+		r_input.shadow_atlas_depth = light_storage->shadow_atlas_get_texture(p_render_data->shadow_atlas);
+	}
+	r_input.directional_shadow_depth = light_storage->directional_shadow_get_texture();
+
+	const RID environment = p_render_data->environment;
+	const Color clear_color = RSG::texture_storage->get_default_clear_color();
+	if (environment.is_null()) {
+		r_input.ambient_color = clear_color.srgb_to_linear();
+		return;
+	}
+
+	// Ambient light, by RenderSceneDataRD::update_ubo()'s rules.
+	const RSE::EnvironmentBG background = environment_get_background(environment);
+	const RSE::EnvironmentAmbientSource source = environment_get_ambient_source(environment);
+	const float background_energy = environment_get_bg_energy_multiplier(environment);
+	if (source == RSE::ENV_AMBIENT_SOURCE_BG && (background == RSE::ENV_BG_CLEAR_COLOR || background == RSE::ENV_BG_COLOR)) {
+		const Color color = (background == RSE::ENV_BG_CLEAR_COLOR ? clear_color : environment_get_bg_color(environment)).srgb_to_linear();
+		r_input.ambient_color = color * background_energy;
+	} else {
+		const bool from_sky = (source == RSE::ENV_AMBIENT_SOURCE_BG && background == RSE::ENV_BG_SKY) || source == RSE::ENV_AMBIENT_SOURCE_SKY;
+		const RID sky_rid = environment_get_sky(environment);
+		if (from_sky || source == RSE::ENV_AMBIENT_SOURCE_COLOR) {
+			r_input.ambient_color = environment_get_ambient_light(environment).srgb_to_linear() * environment_get_ambient_light_energy(environment);
+		} else {
+			r_input.ambient_color = Color(0, 0, 0);
+		}
+		if (from_sky && sky_rid.is_valid()) {
+			r_input.sky_radiance = sky.sky_get_radiance_texture_rd(sky_rid);
+			r_input.ambient_sky_mix = environment_get_ambient_sky_contribution(environment);
+			r_input.sky_radiance_array = sky.sky_use_octmap_array;
+			r_input.sky_radiance_roughest = get_roughness_layers() - 1;
+			r_input.sky_radiance_border = sky.sky_get_uv_border_size(sky_rid);
+			r_input.sky_from_view = environment_get_sky_orientation(environment).inverse() * p_render_data->scene_data->cam_transform.basis;
+			float exposure = 1.0;
+			if (p_render_data->camera_attributes.is_valid()) {
+				exposure = RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
+			}
+			const float baked_exposure = sky.sky_get_baked_exposure(sky_rid);
+			r_input.ambient_sky_energy = background_energy * (baked_exposure > 0.0 ? exposure * environment_get_bg_intensity(environment) / baked_exposure : 1.0);
+		}
+	}
+
+	r_input.fog_enabled = environment_get_fog_enabled(environment);
+	r_input.depth_fog = environment_get_fog_mode(environment) == RSE::EnvironmentFogMode::ENV_FOG_MODE_DEPTH;
+	r_input.fog_color = environment_get_fog_light_color(environment).srgb_to_linear() * environment_get_fog_light_energy(environment);
+	r_input.fog_density = environment_get_fog_density(environment);
+	r_input.fog_height = environment_get_fog_height(environment);
+	r_input.fog_height_density = environment_get_fog_height_density(environment);
+	const float depth_end = environment_get_fog_depth_end(environment);
+	r_input.fog_depth_end = depth_end > 0.0 ? depth_end : r_input.z_far;
+	r_input.fog_depth_begin = MIN(environment_get_fog_depth_begin(environment), r_input.fog_depth_end - 0.001);
+	r_input.fog_depth_curve = environment_get_fog_depth_curve(environment);
+	r_input.fog_sun_scatter = environment_get_fog_sun_scatter(environment);
+
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	if (environment_get_volumetric_fog_enabled(environment) && rb->has_custom_data(RB_SCOPE_FOG)) {
+		Ref<RendererRD::Fog::VolumetricFog> volumetric_fog = rb->get_custom_data(RB_SCOPE_FOG);
+		r_input.volumetric_fog = volumetric_fog->fog_map;
+		r_input.volumetric_fog_inv_length = volumetric_fog->length > 0.0 ? 1.0 / volumetric_fog->length : 1.0;
+		r_input.volumetric_fog_detail_spread = volumetric_fog->spread > 0.0 ? 1.0 / volumetric_fog->spread : 1.0;
+	}
+}
+
 void RenderForwardClustered::_copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr) {
 	ERR_FAIL_NULL(ss_effects);
 	ERR_FAIL_COND(p_render_buffers.is_null());
@@ -2370,6 +2444,14 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	}
 }
 
+void RenderForwardClustered::_resolve_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_view, int p_samples) {
+	if (p_render_buffers->has_separate_depth_resolve()) {
+		resolve_effects->resolve_depth_to_depth(p_render_buffers->get_depth_msaa(p_view), p_render_buffers->get_depth_texture(p_view), p_samples);
+	} else {
+		resolve_effects->resolve_depth(p_render_buffers->get_depth_msaa(p_view), p_render_buffers->get_depth_texture(p_view), p_render_buffers->get_internal_size(), p_samples);
+	}
+}
+
 void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, bool p_sss_albedo) {
 	ERR_FAIL_COND(p_render_buffers.is_null());
 
@@ -2591,20 +2673,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	_raytracing_begin(p_render_data, is_reflection_probe);
 
-	// Clamped against the driver's real API-level sample-count cap (e.g. WebGPU only
-	// ever accepts 1 or 4, never 2x/8x -- see API_TRAIT_MAX_SUPPORTED_TEXTURE_SAMPLES's
-	// doc comment) so this always matches the *actual* sample count of the bound MSAA
-	// texture the values below drive iteration over (Resolve::resolve_depth()/
-	// resolve_gi()'s per-sample texelFetch average) -- not just what
-	// texture_create()'s own silent clamp already ensures on the texture object
-	// itself. See webgpu_notes/TASKS.md Task 24 round 5.
-	const uint32_t max_supported_samples = RD::get_singleton()->get_max_supported_texture_samples();
-	const int texture_multisamples[RSE::VIEWPORT_MSAA_MAX] = {
-		(int)MIN(1u, max_supported_samples),
-		(int)MIN(2u, max_supported_samples),
-		(int)MIN(4u, max_supported_samples),
-		(int)MIN(8u, max_supported_samples),
-	};
+	// The samples the MSAA textures really have: a driver may give more than was asked for (WebGPU has 4x for 2x) or
+	// fewer (4x for 8x), and the resolve shaders loop over them.
+	const int msaa_samples = 1 << int(rb->get_texture_samples());
 
 	//first of all, make a new render pass
 	//fill up ubo
@@ -3228,11 +3299,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			RD::get_singleton()->draw_command_begin_label("Resolve Depth Pre-Pass (MSAA)");
 			if (depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS || depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI) {
 				for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-					resolve_effects->resolve_gi(rb->get_depth_msaa(v), rb_data->get_normal_roughness_msaa(v), using_voxelgi ? rb_data->get_voxelgi_msaa(v) : RID(), rb->get_depth_texture(v), rb_data->get_normal_roughness(v), using_voxelgi ? rb_data->get_voxelgi(v) : RID(), rb->get_internal_size(), texture_multisamples[msaa]);
+					resolve_effects->resolve_gi(rb->get_depth_msaa(v), rb_data->get_normal_roughness_msaa(v), using_voxelgi ? rb_data->get_voxelgi_msaa(v) : RID(), rb->get_depth_resolve_target(v), rb_data->get_normal_roughness(v), using_voxelgi ? rb_data->get_voxelgi(v) : RID(), rb->get_internal_size(), msaa_samples);
+					if (rb->has_separate_depth_resolve()) {
+						resolve_effects->copy_to_depth(rb->get_depth_resolve_target(v), rb->get_depth_texture(v));
+					}
 				}
 			} else if (finish_depth) {
 				for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-					resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
+					_resolve_depth(rb, v, msaa_samples);
 				}
 			}
 			RD::get_singleton()->draw_command_end_label();
@@ -3372,7 +3446,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		if (ce_post_opaque_resolved_depth) {
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-				resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
+				_resolve_depth(rb, v, msaa_samples);
 			}
 		}
 
@@ -3447,7 +3521,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		if (scene_state.used_depth_texture || scene_state.used_normal_texture || using_separate_specular || ce_needs_normal_roughness || ce_pre_transparent_resolved_depth) {
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-				resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
+				_resolve_depth(rb, v, msaa_samples);
 			}
 		}
 	}
@@ -3465,7 +3539,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (clouds_data->active) {
 			if (use_msaa) {
 				RENDER_TIMESTAMP("Resolve Depth (Clouds)");
-				resolve_effects->resolve_depth(rb->get_depth_msaa(0), rb->get_depth_texture(0), rb->get_internal_size(), texture_multisamples[msaa]);
+				_resolve_depth(rb, 0, msaa_samples);
 			}
 			clouds->compose(p_render_data, use_msaa ? rb->get_color_msaa(0) : rb->get_internal_texture(0), use_msaa ? rb->get_texture_samples() : RD::TEXTURE_SAMPLES_1, rb->get_depth_texture(0));
 		}
@@ -3494,6 +3568,45 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		blank_clear_color.push_back(Color(0.0, 0.0, 0.0));
 		RD::get_singleton()->draw_list_begin(rb_data->get_specular_only_fb(), RD::DRAW_CLEAR_ALL, blank_clear_color);
 		RD::get_singleton()->draw_list_end();
+	}
+
+	// Strand hair, over the opaque scene and before the screen and depth copies and anything transparent.
+	RendererRD::StrandHairSource *strand_hair = RendererRD::StrandHairSource::get_singleton();
+	if (strand_hair != nullptr && rb_data.is_valid() && !is_reflection_probe && rb->get_view_count() == 1 && strand_hair->has_hair(rb->get_render_target())) {
+		RENDER_TIMESTAMP("Strand Hair");
+		if (use_msaa) {
+			_resolve_depth(rb, 0, msaa_samples);
+		}
+		const RenderSceneDataRD *scene_data = p_render_data->scene_data;
+		RendererRD::StrandHairSource::Input input;
+		input.render_target = rb->get_render_target();
+		input.depth = rb->get_depth_texture(0);
+		input.size = rb->get_internal_size();
+		input.projection = scene_data->get_cam_projection();
+		input.view_projection_unjittered = scene_data->cam_projection * Projection(scene_data->cam_transform.affine_inverse());
+		input.previous_view_projection_unjittered = scene_data->prev_cam_projection * Projection(scene_data->prev_cam_transform.affine_inverse());
+		input.camera = scene_data->cam_transform;
+		_setup_strand_hair_input(p_render_data, input);
+		RendererRD::StrandHairSource::Output hair;
+		if (strand_hair->draw(input, hair)) {
+			if (strand_hair_composite == nullptr) {
+				strand_hair_composite = memnew(RendererRD::StrandHairComposite);
+			}
+			const bool needs_velocity = (using_taa || using_upscaling || using_shutter_motion || using_fsr3_frame_generation || ce_needs_motion_vectors) && rb->has_velocity_buffer(use_msaa);
+			strand_hair_composite->composite(hair,
+					use_msaa ? rb->get_color_msaa(0) : rb->get_internal_texture(0),
+					use_msaa ? rb->get_depth_msaa(0) : rb->get_depth_texture(0),
+					needs_velocity ? rb->get_velocity_buffer(use_msaa, 0) : RID());
+			// The copies and effects before the transparent pass read the resolved buffers.
+			if (use_msaa) {
+				if (scene_state.used_screen_texture || ce_pre_transparent_resolved_color) {
+					RD::get_singleton()->texture_resolve_multisample(rb->get_color_msaa(0), rb->get_internal_texture(0));
+				}
+				if (scene_state.used_depth_texture || ce_pre_transparent_resolved_depth) {
+					_resolve_depth(rb, 0, msaa_samples);
+				}
+			}
+		}
 	}
 
 	if (rb_data.is_valid() && using_upscaling) {
@@ -3538,7 +3651,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 			if (ce_pre_transparent_resolved_depth) {
 				for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-					resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
+					_resolve_depth(rb, v, msaa_samples);
 				}
 			}
 		}
@@ -3589,7 +3702,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (resolve_transparent_depth) {
 			RENDER_TIMESTAMP("Resolve Depth");
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-				resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
+				_resolve_depth(rb, v, msaa_samples);
 			}
 		}
 		if (resolve_velocity_buffer) {
@@ -7109,6 +7222,10 @@ RenderForwardClustered::~RenderForwardClustered() {
 	}
 #endif
 	// Made with MetalFX or DLSS, or the first time FSR 3 needs dense motion vectors.
+	if (strand_hair_composite) {
+		memdelete(strand_hair_composite);
+		strand_hair_composite = nullptr;
+	}
 	if (motion_vectors_store) {
 		memdelete(motion_vectors_store);
 		motion_vectors_store = nullptr;

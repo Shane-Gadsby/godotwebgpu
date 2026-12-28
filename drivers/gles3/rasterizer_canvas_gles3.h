@@ -265,6 +265,7 @@ public:
 		POLYGON_RUN_MAX = 32, // Polygons in a run: the length of the uniform arrays in canvas.glsl.
 		POLYGON_RUN_MAX_VERTICES = 256, // A larger polygon is not copied and draws on its own.
 		POLYGON_RUN_MAX_INDICES = 768,
+		POLYGON_RUN_NATIVE_UPLOAD_MAX_VERTICES = 16, // Natively, a larger polygon only joins a run that is kept.
 		POLYGON_RUN_SOURCE_FLOATS = 8,
 		POLYGON_RUN_FLOATS = POLYGON_RUN_SOURCE_FLOATS + 1, // And the polygon's place in the run.
 	};
@@ -323,6 +324,7 @@ public:
 		uint32_t max_lights_per_render = 256;
 		uint32_t max_lights_per_item = 16;
 		uint32_t max_instances_per_buffer = 16384; // The most one instance buffer grows to (`item_buffer_size`).
+		uint32_t polygon_run_upload_max_vertices = 0; // Of a polygon in a run that is uploaded every frame.
 		uint32_t batch_texture_slots = 1; // Textures a rect batch may hold.
 	} data;
 

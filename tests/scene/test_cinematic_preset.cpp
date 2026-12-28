@@ -38,11 +38,13 @@ TEST_FORCE_LINK(test_cinematic_preset)
 #include "core/io/dir_access.h"
 #include "core/io/resource_loader.h"
 #include "scene/3d/camera_3d.h"
+#include "scene/3d/light_3d.h"
 #include "scene/main/cinematic_preset.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"
 #include "scene/resources/3d/world_3d.h"
+#include "scene/resources/sky.h"
 #include "tests/test_utils.h"
 
 namespace TestCinematicPreset {
@@ -58,8 +60,9 @@ TEST_CASE("[SceneTree][CinematicPreset] apply() sets every listed property, in t
 	viewport->set_msaa_3d(Viewport::MSAA_4X);
 	viewport->set_use_taa(true);
 	viewport->set_scaling_3d_scale(0.5);
-	CinematicPreset::apply(viewport, environment, camera);
+	CinematicPreset::apply(viewport, environment, camera, false, CinematicPreset::LIGHTING_TIER_NONE);
 
+	CHECK_FALSE(environment->is_sdfgi_enabled());
 	CHECK(viewport->is_using_debanding());
 	CHECK(viewport->get_anisotropic_filtering_level() == Viewport::ANISOTROPY_16X);
 	CHECK(viewport->get_msaa_3d() == Viewport::MSAA_DISABLED);
@@ -103,11 +106,11 @@ TEST_CASE("[SceneTree][CinematicPreset] apply() sets every listed property, in t
 	CHECK(attributes->get_frame_rate() == doctest::Approx(30.0));
 
 	// The top tier adds the oversized history, and the standard tier takes it off again. Existing attributes stay.
-	CinematicPreset::apply(viewport, environment, camera, true);
+	CinematicPreset::apply(viewport, environment, camera, true, CinematicPreset::LIGHTING_TIER_NONE);
 	CHECK(viewport->get_scaling_3d_mode() == Viewport::SCALING_3D_MODE_FSR2);
 	CHECK(viewport->get_scaling_3d_history_scale() == doctest::Approx(2.0));
 	CHECK(camera->get_attributes() == attributes);
-	CinematicPreset::apply(viewport, environment, camera);
+	CinematicPreset::apply(viewport, environment, camera, false, CinematicPreset::LIGHTING_TIER_NONE);
 	CHECK(viewport->get_scaling_3d_history_scale() == doctest::Approx(1.0));
 
 	CinematicPreset::apply_camera_attributes(attributes, false, false);
@@ -126,8 +129,200 @@ TEST_CASE("[CinematicPreset] Nothing is changed unless the preset is asked for")
 	CHECK_FALSE(bool(GLOBAL_GET("rendering/anti_aliasing/quality/use_debanding")));
 }
 
+// apply_lighting() also writes project settings (they are global): this puts them back.
+struct LightingSettingsGuard {
+	Dictionary saved;
+	LightingSettingsGuard() {
+		const Dictionary settings = CinematicPreset::get_lighting_project_settings(CinematicPreset::LIGHTING_TIER_RASTER);
+		for (const KeyValue<Variant, Variant> &kv : settings) {
+			saved[kv.key] = GLOBAL_GET(kv.key);
+		}
+	}
+	~LightingSettingsGuard() {
+		for (const KeyValue<Variant, Variant> &kv : saved) {
+			ProjectSettings::get_singleton()->set_setting(kv.key, kv.value);
+		}
+	}
+};
+
+static void check_lighting_tier(bool p_ray_tracing) {
+	LightingSettingsGuard guard;
+	const CinematicPreset::LightingTier tier = p_ray_tracing ? CinematicPreset::LIGHTING_TIER_RAY_TRACING : CinematicPreset::LIGHTING_TIER_RASTER;
+	const Viewport::RaytracingQuality rt = p_ray_tracing ? Viewport::RAYTRACING_QUALITY_HIGH : Viewport::RAYTRACING_QUALITY_OFF;
+
+	SubViewport *viewport = memnew(SubViewport);
+	DirectionalLight3D *sun = memnew(DirectionalLight3D);
+	viewport->add_child(sun);
+	SceneTree::get_singleton()->get_root()->add_child(viewport);
+	Ref<Environment> environment;
+	environment.instantiate();
+
+	// Every listed property starts at something else.
+	viewport->set_shadow_clipmap_quality(Viewport::SHADOW_CLIPMAP_QUALITY_LOW);
+	viewport->set_positional_shadow_atlas_size(1024);
+	viewport->set_positional_shadow_atlas_quadrant_subdiv(0, Viewport::SHADOW_ATLAS_QUADRANT_SUBDIV_16);
+	for (int i = 0; i < Viewport::RAYTRACING_FEATURE_MAX; i++) {
+		viewport->set_raytracing_quality(Viewport::RaytracingFeature(i), Viewport::RAYTRACING_QUALITY_LOW);
+	}
+	ProjectSettings::get_singleton()->set_setting("rendering/environment/ssao/method", 0);
+	ProjectSettings::get_singleton()->set_setting("rendering/lights_and_shadows/contact_shadow/enabled", p_ray_tracing);
+	environment->set_sdfgi_read_sky_light(false);
+	sun->set_shadow(false);
+	sun->set_allow_contact_shadows(false);
+	sun->set_shadow_mode(DirectionalLight3D::SHADOW_ORTHOGONAL);
+
+	CinematicPreset::apply_lighting(viewport, environment, sun, tier);
+
+	CHECK(environment->is_sdfgi_enabled());
+	CHECK(environment->get_sdfgi_min_cell_size() == doctest::Approx(0.1));
+	CHECK(environment->get_sdfgi_cascades() == 5);
+	CHECK(environment->is_sdfgi_using_occlusion());
+	CHECK(environment->is_sdfgi_reading_sky_light());
+	CHECK(environment->is_ssao_enabled());
+	CHECK(environment->is_ssr_enabled());
+
+	CHECK(sun->has_shadow());
+	CHECK(sun->get_allow_contact_shadows());
+	CHECK(sun->get_shadow_mode() == DirectionalLight3D::SHADOW_PARALLEL_4_SPLITS);
+	CHECK(sun->get_param(Light3D::PARAM_SHADOW_SPLIT_1_OFFSET) == doctest::Approx(0.015));
+	CHECK(sun->get_param(Light3D::PARAM_SHADOW_SPLIT_2_OFFSET) == doctest::Approx(0.06));
+	CHECK(sun->get_param(Light3D::PARAM_SHADOW_SPLIT_3_OFFSET) == doctest::Approx(0.25));
+
+	CHECK(viewport->get_shadow_clipmap_quality() == Viewport::SHADOW_CLIPMAP_QUALITY_OFF);
+	CHECK(viewport->get_positional_shadow_atlas_size() == 8192);
+	CHECK(viewport->get_positional_shadow_atlas_quadrant_subdiv(0) == Viewport::SHADOW_ATLAS_QUADRANT_SUBDIV_1);
+	CHECK(viewport->get_raytracing_quality(Viewport::RAYTRACING_SHADOWS) == rt);
+	CHECK(viewport->get_raytracing_quality(Viewport::RAYTRACING_AMBIENT_OCCLUSION) == rt);
+	CHECK(viewport->get_raytracing_quality(Viewport::RAYTRACING_REFLECTIONS) == rt);
+	// Ray traced GI stays out until it passes the lighting truth tier.
+	CHECK(viewport->get_raytracing_quality(Viewport::RAYTRACING_GLOBAL_ILLUMINATION) == Viewport::RAYTRACING_QUALITY_OFF);
+
+	CHECK(int(GLOBAL_GET("rendering/environment/ssao/method")) == 1); // GTAO.
+	CHECK(bool(GLOBAL_GET("rendering/lights_and_shadows/contact_shadow/enabled")) == !p_ray_tracing);
+	CHECK(int(GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/size")) == 8192);
+
+	// The same values as project settings, every one a setting the engine defines.
+	const Dictionary settings = CinematicPreset::get_project_settings(tier);
+	for (const KeyValue<Variant, Variant> &kv : settings) {
+		CHECK_MESSAGE(ProjectSettings::get_singleton()->has_setting(kv.key), String(kv.key));
+	}
+	CHECK(int(settings["rendering/scaling_3d/mode"]) == int(Viewport::SCALING_3D_MODE_FSR3));
+	CHECK(int(settings["rendering/environment/ssao/method"]) == 1);
+	CHECK(bool(settings["rendering/lights_and_shadows/contact_shadow/enabled"]) == !p_ray_tracing);
+	CHECK(int(settings["rendering/lights_and_shadows/directional_shadow/clipmap_quality"]) == 0);
+	CHECK(int(settings["rendering/lights_and_shadows/directional_shadow/size"]) == 8192);
+	CHECK(int(settings["rendering/lights_and_shadows/positional_shadow/atlas_size"]) == 8192);
+	CHECK(int(settings["rendering/lights_and_shadows/positional_shadow/atlas_quadrant_0_subdiv"]) == 1);
+	CHECK(int(settings["rendering/raytracing/shadows/quality"]) == int(rt));
+	CHECK(int(settings["rendering/raytracing/ambient_occlusion/quality"]) == int(rt));
+	CHECK(int(settings["rendering/raytracing/reflections/quality"]) == int(rt));
+	CHECK(int(settings["rendering/raytracing/global_illumination/quality"]) == 0);
+
+	memdelete(viewport);
+}
+
+TEST_CASE("[SceneTree][CinematicPreset] Each lighting tier set every listed property") {
+	SUBCASE("Without ray tracing") {
+		check_lighting_tier(false);
+	}
+	SUBCASE("With ray tracing") {
+		check_lighting_tier(true);
+	}
+}
+
+TEST_CASE("[CinematicPreset] SDFGI's smaller cells keep the environment's reach") {
+	struct Case {
+		float cell_size;
+		int cascades;
+		float wanted_cell_size;
+		int wanted_cascades;
+	};
+	const Case cases[] = {
+		{ 0.2, 4, 0.1, 5 }, // A new environment.
+		{ 0.4, 6, 0.1, 8 },
+		{ 1.0, 6, 0.25, 8 }, // Out of reach of 0.1 m cells: 4096 m with 8 cascades.
+		{ 0.2, 7, 0.1, 8 },
+		{ 0.05, 6, 0.1, 6 }, // Cascades are never taken away.
+	};
+	for (const Case &c : cases) {
+		CAPTURE(c.cell_size);
+		CAPTURE(c.cascades);
+		Ref<Environment> environment;
+		environment.instantiate();
+		environment->set_sdfgi_min_cell_size(c.cell_size);
+		environment->set_sdfgi_cascades(c.cascades);
+		const float reach = environment->get_sdfgi_max_distance();
+		// Twice: the second time changes nothing.
+		for (int i = 0; i < 2; i++) {
+			CinematicPreset::apply_lighting(nullptr, environment, nullptr, CinematicPreset::LIGHTING_TIER_RASTER);
+			CHECK(environment->get_sdfgi_min_cell_size() == doctest::Approx(c.wanted_cell_size));
+			CHECK(environment->get_sdfgi_cascades() == c.wanted_cascades);
+			CHECK(environment->get_sdfgi_max_distance() >= reach * 0.999f);
+		}
+	}
+}
+
+TEST_CASE("[SceneTree][CinematicPreset] No lighting tier, apply() finding the sun, and the sky") {
+	LightingSettingsGuard guard;
+	SubViewport *viewport = memnew(SubViewport);
+	Node3D *holder = memnew(Node3D);
+	viewport->add_child(holder);
+	DirectionalLight3D *moon = memnew(DirectionalLight3D);
+	moon->set_param(Light3D::PARAM_ENERGY, 0.1);
+	holder->add_child(moon);
+	DirectionalLight3D *sun = memnew(DirectionalLight3D);
+	holder->add_child(sun);
+	Camera3D *camera = memnew(Camera3D);
+	viewport->add_child(camera);
+	// Another viewport's light is another world's.
+	SubViewport *inner = memnew(SubViewport);
+	viewport->add_child(inner);
+	DirectionalLight3D *other = memnew(DirectionalLight3D);
+	other->set_param(Light3D::PARAM_ENERGY, 9.0);
+	inner->add_child(other);
+	SceneTree::get_singleton()->get_root()->add_child(viewport);
+	CHECK(CinematicPreset::find_sun(viewport) == sun);
+
+	Ref<Environment> environment;
+	environment.instantiate();
+	CinematicPreset::apply_lighting(viewport, environment, sun, CinematicPreset::LIGHTING_TIER_NONE);
+	CHECK_FALSE(environment->is_sdfgi_enabled());
+	CHECK_FALSE(sun->has_shadow());
+	CHECK(CinematicPreset::get_lighting_project_settings(CinematicPreset::LIGHTING_TIER_NONE).is_empty());
+
+	CinematicPreset::apply(viewport, environment, camera, false, CinematicPreset::LIGHTING_TIER_RASTER);
+	CHECK(environment->is_sdfgi_enabled());
+	CHECK(sun->has_shadow());
+	CHECK_FALSE(moon->has_shadow());
+	CHECK_FALSE(other->has_shadow());
+
+	// The sky: only for a scene with a sun and no sky of its own, on a renderer with the atmosphere.
+	environment.instantiate();
+	CinematicPreset::apply_sky(environment, sun, false);
+	CinematicPreset::apply_sky(environment, nullptr, true);
+	CHECK(environment->get_background() == Environment::BG_CLEAR_COLOR);
+	CHECK_FALSE(environment->is_atmosphere_enabled());
+	environment->set_background(Environment::BG_COLOR);
+	CinematicPreset::apply_sky(environment, sun, true);
+	CHECK(environment->get_background() == Environment::BG_COLOR);
+	CHECK_FALSE(environment->is_atmosphere_enabled());
+	environment->set_background(Environment::BG_CLEAR_COLOR);
+	Ref<Sky> sky;
+	sky.instantiate();
+	environment->set_sky(sky);
+	CinematicPreset::apply_sky(environment, sun, true);
+	CHECK_FALSE(environment->is_atmosphere_enabled());
+	environment->set_sky(Ref<Sky>());
+	CinematicPreset::apply_sky(environment, sun, true);
+	CHECK(environment->get_background() == Environment::BG_SKY);
+	CHECK(environment->is_atmosphere_enabled());
+	CHECK(environment->get_ambient_source() == Environment::AMBIENT_SOURCE_SKY);
+
+	memdelete(viewport);
+}
+
 TEST_CASE("[CinematicPreset] Project settings and default resources") {
-	const Dictionary settings = CinematicPreset::get_project_settings();
+	const Dictionary settings = CinematicPreset::get_project_settings(CinematicPreset::LIGHTING_TIER_NONE);
 	for (const KeyValue<Variant, Variant> &kv : settings) {
 		// Every name is a setting the engine defines.
 		CHECK_MESSAGE(ProjectSettings::get_singleton()->has_setting(kv.key), String(kv.key));
@@ -147,6 +342,11 @@ TEST_CASE("[CinematicPreset] Project settings and default resources") {
 	REQUIRE(environment.is_valid());
 	CHECK(environment->get_tonemapper() == Environment::TONE_MAPPER_CUSTOM);
 	CHECK(environment->is_glow_enabled());
+	CHECK(environment->is_sdfgi_enabled());
+	CHECK(environment->get_sdfgi_min_cell_size() == doctest::Approx(0.1));
+	CHECK(environment->get_sdfgi_cascades() == 5);
+	CHECK(environment->is_ssr_enabled());
+	CHECK_FALSE(environment->is_atmosphere_enabled());
 	Ref<CameraAttributes> attributes = ResourceLoader::load(dir.path_join("default_camera_attributes.tres"), "", ResourceFormatLoader::CACHE_MODE_IGNORE);
 	REQUIRE(attributes.is_valid());
 	CHECK(attributes->is_vignetting_enabled());

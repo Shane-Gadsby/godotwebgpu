@@ -1100,7 +1100,11 @@ bool Variant::is_null() const {
 	}
 }
 
-void Variant::ObjData::ref(const ObjData &p_from) {
+// Kept out of line so that what it needs (a local copy, the reference counting) stays out of `Variant::reference()` and
+// `Variant::operator=()`, which run for every assignment, of an int too. When an `unref()` that was not inlined took the
+// address of that copy there, each assignment paid for a stack frame and a stack protector check, and scripts were
+// several percent slower.
+_NO_INLINE_ void Variant::ObjData::ref(const ObjData &p_from) {
 	// Mirrors Ref::ref in refcounted.h
 	if (p_from.id == id) {
 		return;

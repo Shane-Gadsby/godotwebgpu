@@ -4,6 +4,9 @@
 #   cases [split]                        runs of polygons in the states that matter. With `split` an empty rect follows every
 #                                        polygon, so that each is drawn on its own: the two pictures must be identical.
 #   shot=<path>                          (native) save the picture and quit.
+#   sides=<N>                            vertices of each of the `n` polygons (default 6).
+#   move                                 the nodes move every frame, so no draw list is kept from an earlier one.
+#   draws                                (native) print the canvas draw calls of a frame and quit.
 extends Node2D
 
 var split := false
@@ -11,6 +14,9 @@ var textures: Array[ImageTexture] = []
 var canvas_texture: CanvasTexture
 var frames := 0
 var shot := ""
+var move := false
+var draws := false
+var sides := 6
 
 
 func _ready() -> void:
@@ -22,6 +28,9 @@ func _ready() -> void:
 		var kv := a.split("=")
 		query[kv[0]] = kv[1] if kv.size() > 1 else "1"
 	shot = query.get("shot", "")
+	move = query.has("move")
+	draws = query.has("draws")
+	sides = int(query.get("sides", "6"))
 
 	textures = [_make_texture(Color(0.9, 0.6, 0.2), Color(0.2, 0.4, 0.9)), _make_texture(Color(0.3, 0.9, 0.3), Color(0.8, 0.2, 0.7))]
 	if query.has("cases"):
@@ -72,7 +81,7 @@ func _build_count(n: int, mode: String) -> void:
 			line.joint_mode = Line2D.LINE_JOINT_ROUND
 			add_child(line)
 			continue
-		var shape := _shape(Vector2.ZERO, 5.0, 6)
+		var shape := _shape(Vector2.ZERO, 5.0, sides)
 		if mode == "polygon2d":
 			# Polygon2D draws a mesh, not a polygon command, so it is not part of any run.
 			var polygon := Polygon2D.new()
@@ -83,7 +92,7 @@ func _build_count(n: int, mode: String) -> void:
 			polygon.texture = textures[0]
 			add_child(polygon)
 			continue
-		var colors := _rainbow(6, i) if mode == "vcol" else PackedColorArray([Color(0.8, 0.7, 0.4)])
+		var colors := _rainbow(sides, i) if mode == "vcol" else PackedColorArray([Color(0.8, 0.7, 0.4)])
 		_polygon(_item(at), shape, colors, _uvs(shape), textures[i % 2 if mode == "mixed" else 0])
 
 
@@ -221,7 +230,12 @@ func _build_cases() -> void:
 
 func _process(_delta: float) -> void:
 	frames += 1
-	if frames == 30:
+	if move:
+		position.x = frames % 2
+	if draws and frames == 30:
+		print("[GLPOLYGONRUNS] draws=%d" % RenderingServer.viewport_get_render_info(get_viewport().get_viewport_rid(), RenderingServer.VIEWPORT_RENDER_INFO_TYPE_CANVAS, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME))
+		get_tree().quit()
+	elif frames == 30:
 		if shot != "":
 			get_viewport().get_texture().get_image().save_png(shot)
 			get_tree().quit()
