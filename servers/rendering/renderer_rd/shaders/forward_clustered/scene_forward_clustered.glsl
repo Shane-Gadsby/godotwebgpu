@@ -1164,31 +1164,57 @@ float shadow_clipmap_ray_tap(uint p_level, vec2 p_q, float p_height, vec2 p_slop
 }
 
 // p_q is the biased receiver in light space, p_slope its plane's rise towards the light per metre along x and y, and
-// p_size the tangent of the sun's angular size (scaled by the light's shadow_blur, as for the cascades).
-float shadow_clipmap_trace(uint p_level, vec3 p_q, vec2 p_slope, float p_size) {
+// p_size the tangent of the sun's angular size (scaled by the light's shadow_blur, as for the cascades). Where two
+// levels blend, p_next_q is the receiver biased for the next one and p_blend its share: each ray is traced in one of
+// the two, picked in that share, so the band costs no second trace.
+// The shortest a ray is cut to, in meters: under a caster a few centimeters up, the search still has to look around.
+#define SHADOW_TRACE_LEAST_END 4.0
+
+// p_height is the receiver's height over the camera in the world, p_up how far up in the world a ray climbs per metre of
+// t at the least.
+float shadow_clipmap_trace(uint p_level, vec3 p_q, vec3 p_next_q, float p_blend, vec2 p_slope, float p_size, float p_height, float p_up) {
 	ShadowTrace trace = shadow_trace_setup(sc_directional_soft_shadow_samples(), scene_data_block.data.taa_frame_count);
 	float furthest = clamp(SHADOW_TRACE_WIDEST / p_size, 8.0, 200.0);
+	// A ray climbs, so it is done once it is over the highest caster: samples far past that find next to nothing, and they
+	// are the ones that miss the texture cache. Twice that far, since a sample is a search for a caster's height and the
+	// ray is then tested at that height: ending at the top narrows the penumbra of the highest casters. The next level's
+	// casters too: its window is twice as wide, so it also covers samples that leave this one's.
+	if (p_up > 0.05) {
+		uint wider = min(p_level + 1u, uint(shadow_clipmap.header.x) - 1u);
+		float top = max(shadow_clipmap.levels[p_level].focus.z, shadow_clipmap.levels[wider].focus.z);
+		furthest = clamp((top - p_height) * 2.0 / p_up, SHADOW_TRACE_LEAST_END, furthest);
+	}
 
-	// Straight up from the receiver: what touches it, shared by every ray.
+	// Straight up from the receiver: what touches it, shared by every ray of a level.
 	float above = shadow_clipmap_height(p_level, p_q.xy) - p_q.z;
+	float next_above = above;
+	// Where the rays' shares of the next level start, turned with the rays so that neighbors differ.
+	float share = 0.0;
+	if (p_blend > 0.0) {
+		next_above = shadow_clipmap_height(p_level + 1u, p_next_q.xy) - p_next_q.z;
+		share = fract(trace.turn * (0.5 / M_PI) * 7.0);
+	}
 
 	float lit = 0.0;
-	bool seen = above > 0.0;
+	bool seen = above > 0.0 || (p_blend > 0.0 && next_above > 0.0);
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0u; i < trace.rays; i++) {
-		if (i == 4u && !seen) {
-			return 1.0; // Four rays found nothing over the receiver anywhere along their way.
+		if (i == 3u && !seen) {
+			return 1.0; // Three rays found nothing over the receiver anywhere along their way.
 		}
 		vec2 way = shadow_trace_way(trace, i) * p_size;
+		bool next = fract(share + float(i) * 0.569840) < p_blend;
+		uint level = next ? p_level + 1u : p_level;
+		vec3 from = next ? p_next_q : p_q;
 		float ray = 1.0;
 		float tried = 0.0; // The height last looked up, not to read the same again.
 		SPEC_CONSTANT_LOOP_ANNOTATION
 		for (int k = -1; k < SHADOW_TRACE_STEPS; k++) {
-			float over = above;
+			float over = next ? next_above : above;
 			float plane = 0.0; // What of the height over the receiver is the receiver's own plane, where it rises.
 			if (k >= 0) {
 				vec2 off = way * shadow_trace_distance(trace, i, k, furthest);
-				over = shadow_clipmap_height(p_level, p_q.xy + off) - p_q.z;
+				over = shadow_clipmap_height(level, from.xy + off) - from.z;
 				plane = max(dot(p_slope, off), 0.0);
 			}
 			if (over <= plane || abs(over - tried) <= 0.05 * over) {
@@ -1197,7 +1223,7 @@ float shadow_clipmap_trace(uint p_level, vec3 p_q, vec2 p_slope, float p_size) {
 			seen = true;
 			tried = over;
 			// A tenth under, so that a surface that slopes a little (and the depth's own steps) still counts.
-			ray = min(ray, shadow_clipmap_ray_tap(p_level, p_q.xy + way * over, p_q.z + over * 0.9, p_slope));
+			ray = min(ray, shadow_clipmap_ray_tap(level, from.xy + way * over, from.z + over * 0.9, p_slope));
 			if (ray <= 0.0) {
 				break;
 			}
@@ -1211,7 +1237,9 @@ float shadow_clipmap_trace(uint p_level, vec3 p_q, vec2 p_slope, float p_size) {
 // its page was not drawn yet). p_light_dir points at the light, all vectors in view space. p_slope is the receiver
 // plane's change of depth towards the light per metre along the light's x and y. z of the result is how far the point is
 // into the band at the window's edge where the next level takes over.
-vec3 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, vec3 p_light_dir, vec2 p_slope, float p_soft_scale, float p_size) {
+// With a sized sun nothing is looked up here: y says whether the level can answer and r_q is where the trace starts.
+vec3 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, vec3 p_light_dir, vec2 p_slope, float p_soft_scale, float p_size, out vec3 r_q) {
+	r_q = vec3(0.0);
 	ShadowClipmapLevel lv = shadow_clipmap.levels[p_level];
 
 	float bias_scale = max(p_soft_scale, 1.0);
@@ -1258,7 +1286,8 @@ vec3 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, 
 	float array_resolution = 1.0 / shadow_clipmap.header.y;
 	float resolution = lv.place.z;
 	if (sc_use_directional_soft_shadows() && p_size > 0.0 && sc_directional_soft_shadow_samples() > 0) {
-		return vec3(shadow_clipmap_trace(p_level, q, p_slope, p_size), 1.0, edge);
+		r_q = q;
+		return vec3(1.0, 1.0, edge);
 	}
 	// Depth towards the light per texel, as a change of the reference.
 	vec2 gradient = p_slope * (lv.params.x * lv.camera.w);
@@ -1309,15 +1338,23 @@ float shadow_clipmap_sample(vec3 p_vertex, vec3 p_geo_normal, vec3 p_light_dir, 
 	uint skipped = near_count > 0u ? 4u - near_count : 0u;
 	uint first = min(exponent < near_count ? exponent : max(exponent, near_count + skipped) - skipped, count - 1u);
 	for (uint l = first; l < count; l++) {
-		vec3 r = shadow_clipmap_level(l, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale, p_size);
+		vec3 q;
+		vec3 r = shadow_clipmap_level(l, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale, p_size, q);
 		if (r.y > 0.0) {
 			float shadow = r.x;
 			float blend = shadow_clipmap.header2.x > 0.5 ? 0.0 : max(smoothstep(0.8, 1.0, lens_dist / shadow_clipmap.levels[l].params.w), r.z);
+			vec3 next_q = q;
+			float share = 0.0; // Of the next level.
 			if (blend > 0.0 && l + 1u < count) {
-				vec3 next = shadow_clipmap_level(l + 1u, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale, p_size);
+				vec3 next = shadow_clipmap_level(l + 1u, p_vertex, base_normal_bias, p_light_dir, slope, p_soft_scale, p_size, next_q);
 				if (next.y > 0.0) {
+					share = blend;
 					shadow = mix(shadow, next.x, blend);
 				}
+			}
+			if (sc_use_directional_soft_shadows() && p_size > 0.0 && sc_directional_soft_shadow_samples() > 0) {
+				vec3 world_up = scene_data_block.data.inv_view_matrix[1].xyz;
+				return shadow_clipmap_trace(l, q, next_q, share, slope, p_size, dot(world_up, p_vertex), dot(world_up, p_light_dir) - p_size);
 			}
 			return shadow;
 		}

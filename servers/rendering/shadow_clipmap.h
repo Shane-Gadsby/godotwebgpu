@@ -122,7 +122,7 @@ public:
 		float params[4]; // Texel size, physical page of the window's first page (x, y), nominal radius.
 		float bias[4]; // Depth bias, normal bias (both metres), transmittance bias, texel size again for the PCF.
 		float place[4]; // Layer, the dynamic layer (or -1), texels per axis, quadrant of a shared near layer.
-		float focus[4]; // Where the window wants its center, minus the camera (light x, y): unlike it, not snapped to pages.
+		float focus[4]; // Where the window wants its center, minus the camera (light x, y): unlike it, not snapped to pages. Highest caster (y).
 	};
 	struct GPUData {
 		float view_to_light[3][4]; // Rows: the light's x, y, z axes in view space.
@@ -155,6 +155,9 @@ private:
 		uint32_t valid[VALID_WORDS] = {};
 		uint32_t dyn_dirty[VALID_WORDS] = {}; // Pages whose dynamic layer has to be cleared and drawn again.
 		uint32_t must[VALID_WORDS] = {}; // Invalid pages that have to be drawn this frame, not when there is budget.
+		// Of everything drawn into the level since it started over: its highest point (world y), and whether the dynamic layer ever got a caster. Both only grow, so they hold for every page that is valid.
+		double caster_top = -1e20;
+		bool has_dynamic = false;
 	};
 
 	Settings settings;
@@ -220,6 +223,8 @@ public:
 	// Layers of the depth array: those of the levels, then those of the dynamic levels, in the same order.
 	static uint32_t get_layer_count(const Settings &p_settings, uint32_t p_levels);
 	double get_texel_size(uint32_t p_level) const { return _texel_size(p_level); }
+	// A caster with these world bounds is drawn by a pass of this level.
+	void add_caster(const Pass &p_pass, const AABB &p_aabb);
 
 	// Forgets everything drawn (the next update starts the cache over).
 	void reset() {
