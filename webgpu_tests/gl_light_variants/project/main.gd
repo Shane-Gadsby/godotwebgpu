@@ -1,4 +1,5 @@
-# Lights, probes and decals moving onto objects must not build programs (task 847): 200 objects, 8 omni lights, a spot
+# Lights, probes and decals moving onto objects must not build programs where they cannot compile in the background (in a
+# browser; natively the counts must be those from before, task 847): 200 objects, 8 omni lights, a spot
 # and an area light, two reflection probes and decals. Phases:
 #   none   all of them hidden;
 #   away   all in view, touching no object: the picture must equal "none" (the loops with nothing in them);
@@ -209,6 +210,14 @@ func _differing(a: Image, b: Image) -> int:
 
 var failures := 0
 
+# Natively (and in a browser that compiles in the background) each object takes its own program, as before task 847, so
+# the programs built and the draw calls must be those of webgpu-4.8 at b3c2f82ea60. On the web this project waits for
+# shaders, where the view's lights pick the program.
+var per_view := OS.has_feature("web")
+const NATIVE_BUILT := { "before": 12, "on": 23, "sweep": 20, "back": 0, "all": 55 }
+const NATIVE_DRAWS := { "none": 4, "away": 4, "on": 100, "back": 4, "order": 2 }
+var drawn := {}
+
 
 func _check(ok: bool, what: String) -> void:
 	print("%s %s" % ["ok  " if ok else "FAIL", what])
@@ -219,6 +228,11 @@ func _draws() -> int:
 	await _frames(5)
 	await RenderingServer.frame_post_draw
 	return get_viewport().get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)
+
+
+func _built(phase: String, count: int, what: String) -> void:
+	var expected: int = 0 if per_view else NATIVE_BUILT[phase]
+	_check(count == expected, "%s built %d programs (%d)" % [what, count, expected])
 
 
 func _check_order() -> void:
@@ -242,6 +256,7 @@ func _check_order() -> void:
 	lamp.omni_range = 4.5
 	add_child(lamp)
 	var rows := await _draws() - empty
+	drawn.order = rows
 	_check(rows > 0 and rows <= 4, "two rows of one mesh, one lit, draw in %d calls (at most 2 per pass, 4)" % rows)
 
 
@@ -249,9 +264,11 @@ func _run() -> void:
 	_place(false)
 	_show(false)
 	await _frames(20)
+	drawn.none = await _draws()
 	var none := await _picture("none")
 	_show(true)
 	await _frames(40)
+	drawn.away = await _draws()
 	var away := await _picture("away")
 	var warm := _compiled()
 	print("programs built before anything touched an object: %d" % warm)
@@ -259,9 +276,10 @@ func _run() -> void:
 	_place(true)
 	_move_objects(true)
 	await _frames(20)
+	drawn.on = await _draws()
 	var on := await _picture("on")
 	var after_on := _compiled()
-	_check(after_on == warm, "moving onto objects built %d programs (0)" % (after_on - warm))
+	_built("on", after_on - warm, "moving onto objects")
 
 	for step in 120:
 		for i in OMNIS:
@@ -269,13 +287,14 @@ func _run() -> void:
 			lights[i].position = Vector3(cos(angle) * (3.0 + i), 1.2, sin(angle * 1.3) * 5.0)
 		await get_tree().process_frame
 	var after_sweep := _compiled()
-	_check(after_sweep == after_on, "the sweep built %d programs (0)" % (after_sweep - after_on))
+	_built("sweep", after_sweep - after_on, "the sweep")
 
 	_place(false)
 	_move_objects(false)
 	await _frames(20)
+	drawn.back = await _draws()
 	var back := await _picture("back")
-	_check(_compiled() == after_sweep, "moving off again built %d programs (0)" % (_compiled() - after_sweep))
+	_built("back", _compiled() - after_sweep, "moving off again")
 
 	var changed := _differing(away, on)
 	_check(changed > 2000, "the lights, decals and probe show when on the objects: %d pixels (>2000)" % changed)
@@ -284,7 +303,12 @@ func _run() -> void:
 	var left_over := _differing(none, back)
 	_check(left_over == 0, "after moving off: %d pixels differ from none (0)" % left_over)
 	await _check_order()
-	print("programs built in all: %d" % _compiled())
+	print("programs built in all: %d, before anything touched an object: %d; draw calls: %s" % [_compiled(), warm, drawn])
+	if not per_view:
+		_check(warm == NATIVE_BUILT.before, "before anything touched an object: %d programs (%d)" % [warm, NATIVE_BUILT.before])
+		_check(_compiled() == NATIVE_BUILT.all, "programs built in all: %d (%d)" % [_compiled(), NATIVE_BUILT.all])
+		for phase in NATIVE_DRAWS:
+			_check(drawn[phase] == NATIVE_DRAWS[phase], "%s: %d draw calls (%d)" % [phase, drawn[phase], NATIVE_DRAWS[phase]])
 	print("RESULT: %d failed" % failures)
 	get_tree().quit(1 if failures else 0)
 

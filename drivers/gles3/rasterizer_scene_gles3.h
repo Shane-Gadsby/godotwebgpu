@@ -171,11 +171,18 @@ class RasterizerCanvasGLES3;
 
 class RasterizerSceneGLES3 : public RendererSceneRender {
 private:
-	// Where a program cannot be left compiling in the background (ShaderGLES3::compile_ahead is false: no
-	// KHR_parallel_shader_compile, as in Firefox, wait_for_shaders, or a native driver), a program built when a light first
-	// reaches an object stalls the frame: lights, probes and decals are then chosen by what the view holds. Elsewhere
-	// each object takes the program for what touches it, and a stand-in draws it while that compiles.
-	static _FORCE_INLINE_ bool _chooses_variants_per_view() { return !ShaderGLES3::compile_ahead; }
+	// In a browser where a program cannot be left compiling in the background (ShaderGLES3::compile_ahead is false: no
+	// KHR_parallel_shader_compile, as in Firefox, or wait_for_shaders), a program built when a light first reaches an object
+	// stalls the frame: lights, probes and decals are then chosen by what the view holds. Elsewhere, native drivers
+	// included, each object takes the program for what touches it (where programs compile in the background, a stand-in
+	// draws it meanwhile). Choosing by view runs the lighting code on every pixel, which only the browser stall pays for.
+	static _FORCE_INLINE_ bool _chooses_variants_per_view() {
+#ifdef WEB_ENABLED
+		return !ShaderGLES3::compile_ahead;
+#else
+		return false;
+#endif
+	}
 
 	static RasterizerSceneGLES3 *singleton;
 	RSE::ViewportDebugDraw debug_draw = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
