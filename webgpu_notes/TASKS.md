@@ -8974,6 +8974,8 @@ owner wants them (they are project-wide now); the web export of the importance p
 - Sun shadows (1131): the clipmap's cost is task 1172; the map holds one surface, so rays pass under floating casters.
 - HTML UI (1170, 1145): a follow on a recycled `bind:virtual` row stays with the row. The GDExtension does not build against `webgpu-4.8` without the `w979` seams.
 - Ray tracing (1095): find which pair of commands needs the full barrier.
+- Shadows (1126, 1130, 1132): the preset still turns the clipmap off; the clipmap spoiled a sun patch at High before 1130's bias (re-measure `lighting_truth` before turning it on). The cascades' transmittance bias wants a board task.
+- Strand hair (1121): the strand shaders are not baked into web exports; no area lights, reflection probes or XR.
 
 ## 3. Traps and lessons: read before debugging
 
@@ -10609,6 +10611,8 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 341. **The shadow pancake shears a floor made of two large triangles** (vertices nearer than the shadow camera's near plane are clamped), so a shadow test on it shows nothing of the floor's own depth. Divide fixture floors into about 1 m triangles. *(December 2026, task 1131)*
 342. **Synchronisation validation is silent about descriptor reads and writes by default.** Set `VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1` with `VK_LAYER_VALIDATE_SYNC=1`; it then also reports disjoint writes to one buffer in one compute list as write after write (the MultiMesh instance pass). *(December 2026, task 1095)*
 343. **Closure (CI's web templates) renames message fields that code held as text reads by name**: quote them. A local template is built without Closure, so the fault shows only in CI's or with `use_closure_compiler=yes`. *(December 2026, task 1167)*
+344. **A shadow clipmap depth bias that is a share of the level's width has nothing to do with the sun or the filter** (a sunlit floor read 0.83 with low biases). Use receiver plane depth bias, and measure the window-edge blend from where the window's centre belongs, not its snapped page. *(December 2026, task 1130)*
+345. **A shader that does not compile casts shadows with the default material, silently.** A test that assembles a shader must check that it compiles. *(December 2026, task 1129)*
 
 ## 4. Archive: completed work
 
@@ -18778,6 +18782,71 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 - `clearcoat_tint`, `clearcoat_thickness` (0 by default) and a coat normal map, after OpenPBR 1.1; glTF coat normal both ways. Thickness 0 shades as before. Tests: `furnace/`, `[GLTF]`.
 - Forward Mobile weighs the probes' coat reflection by `reflection_accum.a` where `cc_reflection_accum.a` is meant; the two are always equal, so left.
+
+### 4.594 1107: Virtual geometry by triangle count (December 2026) *(board task 1107)*
+
+- `rendering/virtual_geometry/import_above_triangles` (0, never; the preset writes 100000), file option `meshes/auto_virtual_geometry` (only files first imported now), per mesh `generate/virtual_geometry` Default/Enable/Disable, and a disk estimate in the Import dock (within 14%). A web export with virtual geometry no longer carries 2.4 times the mesh data. Tests: `[VirtualGeometry*`, `virtual_geometry/import_default.sh`.
+
+### 4.595 1109: Scene grading before the tone curve (December 2026) *(board task 1109)*
+
+- `Environment.scene_grading_*` grades scene-linear light (ACEScg with the ACEScg curve, else Rec. 709) for the whole image and by shadows, midtones and highlights; all three renderers; compiled out while neutral; 0.07 ms on a GTX 1080 (bq 4090). Test: `webgpu_tests/scene_grading/`.
+- Found, not changed: a Compatibility HDR 2D frame reads back too high above 1.0 (16 reads 18.4).
+
+### 4.596 1110: EON rough diffuse (December 2026) *(board task 1110)*
+
+- `DIFFUSE_OREN_NAYAR` / `diffuse_oren_nayar` (Portsmouth, Kutz and Hill 2025), all renderers; per-vertex direct light stays Lambert. Test: `furnace/` eon rows.
+
+### 4.597 1112: Orthographic cameras shaded with a perspective view vector (December 2026) *(board task 1112)*
+
+- Fresnel, highlights, reflections and rim leaned away from the screen centre (upstream too). All three renderers now use the view axis under an orthographic projection; volumetric fog's phase does not yet. Test: `webgpu_tests/orthographic_view/`.
+
+### 4.598 1114, 1138: MetaHuman scalp mask and hair occlusion on skin (December 2026) *(board tasks 1114, 1138)*
+
+- `metahuman/hair/scalp_mask` darkens scalp and brow skin from the strand roots (brows get a fifth); `skin_occlusion` (with density and light share) darkens skin near hair from a second density grid. Both on. Fuzz took the same occlusion or it sparkled. +0.35 ms at 1 m on a GTX 1080 (bq 3827).
+
+### 4.599 1115: Hair shadows itself per light (December 2026) *(board task 1115)*
+
+- `metahuman/hair/density_shadow` (on) marches a 3 mm density grid towards each light (Lokovic and Veach 2000). +0.57 ms at 1 m, +1.5 ms filling the screen (GTX 1080). No spare varying is left in the strand and shell shaders (28 of 28 on the web).
+- Next: the forehead's hard shadow edge is likely the shadows-only shell (check with the shell hidden first).
+
+### 4.600 1116, 1121: Strand hair (December 2026) *(board tasks 1116, 1121)*
+
+- `metahuman/hair/strand_pass` (import) plus `rendering/hair/strand_pass` (project, off): every scalp strand at true width, two compute shaders, inside Forward+ before transparents with clustered lights, shadows, fog, motion vectors and sway. Forward+ fogs per surface, so anything composited after the opaque pass applies fog itself; the resolve is at WebGPU's 8 storage buffers.
+- RTX 4080: cheaper than ribbons at 3 m and for twelve heads (0.6 against 1.2 ms, 3.3 against 6.5), dearer close up (4.4 against 2.5 filling the screen). Tests: `strand_check.gd`, `strand_wgsl.sh`.
+
+### 4.601 1117: MetaHuman eye white scatters (December 2026) *(board task 1117)*
+
+- `metahuman/materials/eye_scatter` (on): the eyeball joins the skin scatter pass at 1.5 mm (chosen by eye), so the lid margin mixes. Reimport. The change is small at normal distance. Test: `eye_check.gd`.
+
+### 4.602 1118: Burley skin profile as an option (December 2026) *(board task 1118)*
+
+- The separable kernel stays the default (it is already sharper in the middle than Burley's profile, so the card's premise did not hold). `rendering/environment/subsurface_scattering/skin_profile` = Burley with `skin_mean_free_path` (3.67, 1.37, 0.68 mm, Jensen et al. 2001) for `sss_mode_skin` with `sss_world_radius`; 13 taps. +1.0 ms filling the screen at Low quality. Test: `webgpu_tests/sss_world_radius/`.
+
+### 4.603 1126: Lighting tiers in the cinematic preset (December 2026) *(board task 1126)*
+
+- `CinematicPreset` picks a raster or ray tracing lighting tier by device (Mobile and Compatibility change nothing). Room shade went from 9 to 15 times the path traced truth to 0.94 to 0.99. The raster tier uses tuned cascades with the shadow clipmap off; ray traced GI is behind `RAY_TRACED_GI` (off). Timing jobs 3813 to 3817 were not read. Tests: `[CinematicPreset]`, `lighting_truth` `preset` rows.
+- Found: GTAO at default radius draws smudges; SDFGI Y scale 100% was left out.
+
+### 4.604 1129: False shadow on a face under soft sun shadows (December 2026) *(board task 1129)*
+
+- The importer's shadows-only hair shell lay on the skin; it is now drawn 3 cm further from the light in shadow passes (reimport). Also fixed: the sun's PCSS penumbra used the lamp formula (upstream too, report not filed); since replaced by 1131's trace. `MetaHumanHairSimulator` copies hair materials into overrides: tests must use `get_active_material()`. Test: `shadow_penumbra/`.
+
+### 4.605 1130: Near levels for the shadow clipmap (December 2026) *(board task 1130)*
+
+- High and Ultra have 1 and 2 m levels ahead of the camera, a lens-aware level choice and receiver plane depth bias; a near level is only drawn while something on screen wants it. Skin error against the reference 3.56 to 0.34 of 255. Memory High 252 to 319 MB. Face +5.7%, racing game no change (GTX 1080, bq 4053/4054; the 3% target is missed on the face).
+
+### 4.606 1132: Light through thin parts with the clipmap (December 2026) *(board task 1132)*
+
+- Transmittance reads the clipmap's own depth (`shadow_clipmap_thickness()`), fading out where texels are coarse (Low none, Medium little). +1.2% on a face (bq 4177). Test: `shadow_clipmap/run.sh slab`.
+- Found, stock behaviour: the cascades take `shadow_transmittance_bias` (about 54 mm at the defaults) off the thickness, so thin parts let no light through.
+
+### 4.607 1136: Skinning weights rounded down (December 2026) *(board task 1136)*
+
+- 16-bit bone weights were truncated, pulling vertices up to 0.2 mm to the origin; now largest remainder, and Compatibility's attributes are `highp`. Imported meshes need a reimport. Test: `[SceneTree][ArrayMesh]`.
+
+### 4.608 1139: MetaHuman iris caustic (December 2026) *(board task 1139)*
+
+- Our own fit of a traced cornea caustic (Snell and Fresnel; mean within 5% to 75 degrees), scaled by `caustic_strength`. It replaced a form written from Unreal's. Test: `eye_check.gd`.
 
 ## 5. References: retired docs
 
