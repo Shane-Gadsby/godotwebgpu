@@ -411,6 +411,21 @@ func check_crowd(camera: Camera3D, center: Vector3, grey: Color) -> void:
 		other.queue_free()
 	await process_frame
 
+# The widest strand is at least the groom asset's Hair Width, which an export's manifest carries in centimetres.
+func check_hair_width(groom: String, data: MetaHumanStrandData) -> void:
+	var manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://MH/CharacterAssemblyManifest.json"))
+	if not manifest is Dictionary:
+		return
+	for component: Dictionary in manifest.get("components", []):
+		var asked: float = component.get("groom", {}).get("width", 0.0) * 0.01
+		if component.get("name", "") != groom or asked <= 0.0:
+			continue
+		var points := data.points
+		var widest := 0.0
+		for i in points.size() / 4:
+			widest = maxf(widest, points[i * 4 + 3])
+		check(widest > asked * 0.99, "%s's widest strand is the groom's Hair Width (%.0f um of %.0f)" % [groom, widest * 1e6, asked * 1e6])
+
 func check_face(character: Node3D, scalp: MetaHumanStrandHair, p_face: Array[Node], camera: Camera3D, grey: Color) -> void:
 	darkness()
 	var sun: DirectionalLight3D = viewport.find_children("*", "DirectionalLight3D", false, false)[0]
@@ -429,6 +444,7 @@ func check_face(character: Node3D, scalp: MetaHumanStrandHair, p_face: Array[Nod
 			ribbon_meshes.append(node.get_node(path))
 		var data := node.strand_data
 		check(data.skin_roots.size() > 0 and data.guide_bindings.size() == data.get_strand_count(), "%s is skinned by the face's bones (%d strands, %d clusters)" % [node.name, data.get_strand_count(), data.skin_roots.size()])
+		check_hair_width(String(node.name).trim_suffix("_strand_pass"), data)
 	check(p_face.size() >= 2 and lashes != null, "brows and lashes go through the pass (%s)" % ", ".join(names))
 	if lashes == null:
 		return

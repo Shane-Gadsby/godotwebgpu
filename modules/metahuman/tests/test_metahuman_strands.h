@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "../editor/metahuman_groom.h"
 #include "../metahuman_strand_data.h"
 #include "../metahuman_strand_effect.h"
 #include "../metahuman_strand_hair.h"
@@ -59,6 +60,21 @@ inline void make_block(PackedFloat32Array &r_points, PackedInt32Array &r_attribu
 			}
 		}
 	}
+}
+
+TEST_CASE("[MetaHuman] A groom asset's Hair Width widens the groom to it, keeping the taper") {
+	MetaHumanGroom groom;
+	groom.widths.push_back(0.00002f);
+	groom.widths.push_back(0.00006f);
+	groom.widths.push_back(0.0f);
+	groom.widen_to(0.0001f);
+	CHECK(groom.widths[1] == doctest::Approx(0.0001f));
+	CHECK(groom.widths[0] == doctest::Approx(0.0001f / 3.0f));
+	CHECK(groom.widths[2] == 0.0f);
+	// Narrower than the file, or none in the manifest: the file's widths stand.
+	groom.widen_to(0.00007f);
+	groom.widen_to(0.0f);
+	CHECK(groom.widths[1] == doctest::Approx(0.0001f));
 }
 
 TEST_CASE("[MetaHuman] The density grid counts the hairs a ray crosses, and the head is solid") {

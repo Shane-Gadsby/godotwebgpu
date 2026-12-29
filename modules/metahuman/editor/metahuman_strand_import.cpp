@@ -330,7 +330,7 @@ void _copy_material(const Ref<ShaderMaterial> &p_material, const Ref<MetaHumanSt
 
 } // namespace
 
-void MetaHumanStrandImport::add(Skeleton3D *p_skeleton, const String &p_groom_path, const Ref<TriangleMesh> &p_head, float p_head_scale, const NodePath &p_simulator, const FaceGroom *p_face) {
+void MetaHumanStrandImport::add(Skeleton3D *p_skeleton, const String &p_groom_path, float p_hair_width, const Ref<TriangleMesh> &p_head, float p_head_scale, const NodePath &p_simulator, const FaceGroom *p_face) {
 	ERR_FAIL_COND(p_face && (!p_face->surface || p_face->surface->is_empty()));
 	ERR_FAIL_NULL(p_skeleton);
 	ERR_FAIL_COND_MSG(p_head.is_null(), "MetaHuman: no head LOD 0 to bind the strand hair to.");
@@ -363,6 +363,7 @@ void MetaHumanStrandImport::add(Skeleton3D *p_skeleton, const String &p_groom_pa
 	if (MetaHumanGroom::load(p_groom_path, groom) != OK) {
 		return;
 	}
+	groom.widen_to(p_hair_width);
 	const Ref<MetaHumanStrandData> data = _build(groom, p_head, p_head_scale, p_face);
 	ERR_FAIL_COND_MSG(data.is_null(), vformat("MetaHuman: groom '%s' has no strands for the strand pass.", p_groom_path));
 	data->set_name(basename);

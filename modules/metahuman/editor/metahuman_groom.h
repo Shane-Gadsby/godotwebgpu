@@ -64,5 +64,14 @@ struct MetaHumanGroom {
 	// mesh this way, 0.59 mm with x mirrored (webgpu_notes/TASKS.md §2.33).
 	static Vector3 to_godot(const float *p_file_xyz) { return Vector3(p_file_xyz[0], p_file_xyz[2], p_file_xyz[1]) * 0.01; }
 
+	// Scales the widths so that the widest point is p_width meters wide, if it is narrower. Unreal's groom asset
+	// has a Hair Width that "corresponds to the width of the largest strand with the default value coming from
+	// the imported groom" (Epic, "Groom Asset Editor User Guide"), and an export's manifest carries it: Ava's
+	// brows are 100 um in it and 60 um at most in the file, and drawn at the file's widths they came out pale.
+	// A narrower Hair Width is left alone: following it would thin Ava's scalp hair and lashes by a third.
+	// For the strand pass, which draws true coverage: the ribbons make their own up (coverage_exponent), and
+	// widened as well they turned the brows into solid bars at 3 m again (task 1078, hair_check.gd).
+	void widen_to(float p_width);
+
 	static Error load(const String &p_path, MetaHumanGroom &r_groom);
 };
