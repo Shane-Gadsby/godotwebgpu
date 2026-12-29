@@ -1196,11 +1196,10 @@ void fragment() {
 }
 
 void SceneShaderForwardClustered::set_default_specialization(const ShaderSpecialization &p_specialization) {
+	// Pipelines are not thrown away here. Their keys carry the specialization constants, so one made with the old values
+	// is simply never asked for again, and the ubershaders take theirs as push constants and stay valid. Clearing made
+	// this call wait for every background compile (seconds on a first run) and the next frame build its ubershaders again.
 	default_specialization = p_specialization;
-
-	for (ShaderData &shader_data : shader_list) {
-		shader_data.pipeline_hash_map.clear_pipelines();
-	}
 }
 
 void SceneShaderForwardClustered::enable_multiview_shader_group() {

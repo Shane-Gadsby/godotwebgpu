@@ -38,6 +38,10 @@ cd webgpu_tests/web_audio && node run_tests.mjs && ./export.sh && node run_e2e.m
 # debug-only "no data yet" warnings (export.sh debug|release first for the web half):
 webgpu_tests/async_readback/run_native.sh && cd webgpu_tests/async_readback && node run_web.mjs --browser chrome
 
+# A quality setting changed at run time (soft shadow filter) rebuilds no ubershader and does not wait for the pipelines
+# compiling in the background (RenderingDevice renderers; native Vulkan, needs the editor build and a card, ~1 min):
+webgpu_tests/pipeline_stutter/quality_change.sh
+
 # The Web export's renderer option (WebGPU, WebGL 2, fallback) end to end: exports a fixture in each mode from this tree's
 # editor and templates and runs them in real-GPU Chrome on Xvfb (WebGPU unavailable via navigator.gpu deleted, a null adapter,
 # a failing device, a software adapter, forced either way, onChooseRenderer, a GPU-process crash that reloads into WebGL 2,

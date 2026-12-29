@@ -518,6 +518,31 @@ month, day, hour, north_angle)` returns `sun_direction`, `moon_direction`, `sun_
 `moon_illumination`, `stars_basis`, `local_sidereal_time`. `AtmospherePreset` (`load_preset(PRESET_EARTH | PRESET_MARS_DUST |
 PRESET_ALIEN_GREEN)`, `apply_to(environment)`) holds a planet's air; only Forward+ draws the atmosphere (see the rendering guide).
 
+## Knowing when a scene's pipelines are ready
+
+On Forward+ with Vulkan, Metal or Direct3D 12, loading a mesh starts its pipelines compiling on worker threads, which takes
+seconds on a machine that has never run the game. A frame that draws something whose pipeline is not ready waits for it. Keep
+the loading screen up until the count of compilations still running is zero:
+
+```gdscript
+# Under the loading screen: add the scene, let it draw twice, then wait.
+add_child(level)
+var quiet := 0
+var frames := 0
+while quiet < 3:
+	await get_tree().process_frame
+	frames += 1
+	var pending := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING)
+	quiet = quiet + 1 if frames > 2 and pending == 0 else 0
+```
+
+- Loading the scene does not draw it: what the camera has not seen yet may still need a pipeline the first time it does.
+- The count covers material and canvas pipelines only. Effects switched on by a setting, particle shaders and shaders that
+  were not baked into the export are not in it. For features a setting turns on later, call
+  `RenderingServer.precompile_pipelines(features)` (`is_pipeline_precompile_supported()` says whether it does anything).
+- Time the machine (an automatic quality choice, a benchmark) only after the count is zero.
+- On the web and on the Compatibility renderer the count stays at zero.
+
 ## Smaller additions
 
 - `Geometry2D.is_point_in_polygon(point, polygon)`.
@@ -557,6 +582,7 @@ PRESET_ALIEN_GREEN)`, `apply_to(environment)`) holds a planet's air; only Forwar
 `Control` `align_in_parent` `get_aligned_position` `layout_aspect` `layout_aspect_ratio` `layout_aspect_alignment`
 `Sprite2D` `pointer_pixel_perfect`
 `AnimatedSprite2D` `pointer_pixel_perfect`
+`RenderingServer` `get_rendering_info` `RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING` `precompile_pipelines` `is_pipeline_precompile_supported`
 `AudioServer` `hrtf_enabled` `hrtf_quality` `occlusion_enabled` `occlusion_quality` `occlusion_default_material` `reverb_enabled` `reverb_quality` `reverb_bus` `reverb_level_db` `reverb_per_room` `is_hrtf_supported` `is_hrtf_active` `is_occlusion_supported` `is_occlusion_active` `is_reverb_supported` `is_reverb_active` `get_occlusion_stats` `get_reverb_stats` `set_occlusion_layer_material` `get_occlusion_layer_material` `OCCLUSION_QUALITY_LOW` `OCCLUSION_QUALITY_MEDIUM` `OCCLUSION_QUALITY_HIGH` `REVERB_QUALITY_LOW` `REVERB_QUALITY_MEDIUM` `REVERB_QUALITY_HIGH`
 `AudioStreamPlayer3D` `use_hrtf`
 `AcousticMaterial` `transmission` `cutoff_frequency` `absorption` `high_frequency_absorption`
