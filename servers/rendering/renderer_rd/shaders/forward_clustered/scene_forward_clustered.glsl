@@ -1082,7 +1082,9 @@ layout(location = 2) out vec2 motion_vector;
 // p_gradient is how the reference depth changes per texel across the receiver's own plane: each of the four texels is
 // compared at the depth the receiver has over that texel (receiver plane depth bias, Isidoro, "Shadow Mapping:
 // GPU-based Tips and Techniques", GDC 2006), so a surface never shadows itself however wide the filter or low the sun.
-float shadow_clipmap_tap(vec4 p_place, vec2 p_uv, float p_ref, vec2 p_gradient, float p_array_resolution) {
+// p_floor under p_ref allows for the slope of what casts, down to p_floor (shadow_trace_reference()); over p_ref, as
+// the callers that are not a trace pass it (1.0), it does nothing.
+float shadow_clipmap_tap(vec4 p_place, vec2 p_uv, float p_floor, float p_ref, vec2 p_gradient, float p_array_resolution) {
 	float resolution = p_place.z;
 	bool shared_layer = resolution < p_array_resolution;
 	// A level that shares its layer is a torus inside its quadrant: wrapped by hand, and the 2x2 gather is kept inside
@@ -1099,7 +1101,14 @@ float shadow_clipmap_tap(vec4 p_place, vec2 p_uv, float p_ref, vec2 p_gradient, 
 		// The moving casters of the level: whichever is nearer to the light, the cached or the moving one, shadows.
 		d = max(d, textureGather(sampler2DArray(shadow_clipmap_depth_texture, SAMPLER_NEAREST_REPEAT), vec3(corner, p_place.y), 0));
 	}
-	vec4 ref = p_ref + p_gradient.x * (vec4(0.0, 1.0, 1.0, 0.0) - f.x) + p_gradient.y * (vec4(1.0, 1.0, 0.0, 0.0) - f.y);
+	vec4 rise = p_gradient.x * (vec4(0.0, 1.0, 1.0, 0.0) - f.x) + p_gradient.y * (vec4(1.0, 1.0, 0.0, 0.0) - f.y);
+	vec4 ref = p_ref + rise;
+	if (p_floor < p_ref) {
+		// A trace's look at a caster p_ref up. The receiver's plane (at p_floor) still keeps the receiver from shadowing
+		// itself, but where it rises it does not lift the look over what casts, which is not part of that plane: seen at
+		// a slant it would rise by more than the whole way up to a thin caster.
+		ref = max(p_floor + rise, shadow_trace_reference(d, p_floor, p_ref) + min(rise, vec4(0.0)));
+	}
 	vec4 lit = vec4(greaterThan(ref, d)); // x: (0,1), y: (1,1), z: (1,0), w: (0,0).
 	return mix(mix(lit.w, lit.z, f.x), mix(lit.x, lit.y, f.x), f.y);
 }
@@ -1152,15 +1161,16 @@ float shadow_clipmap_height(uint p_level, vec2 p_q) {
 
 // Whether the map still holds a surface where the ray is at p_height: 1 lit, 0 shadowed, with the bilinear edge of an
 // ordinary shadow lookup (and at p_t near 0 that lookup exactly, receiver plane and all).
-float shadow_clipmap_ray_tap(uint p_level, vec2 p_q, float p_height, vec2 p_slope) {
+float shadow_clipmap_ray_tap(uint p_level, vec2 p_q, float p_receiver, float p_height, vec2 p_slope) {
 	int l = shadow_clipmap_level_at(p_level, p_q);
 	if (l < 0) {
 		return 1.0;
 	}
 	ShadowClipmapLevel lv = shadow_clipmap.levels[l];
 	float ref = 1.0 - clamp((lv.camera.z - p_height) * lv.camera.w, 0.0001, 0.9999);
+	float receiver = 1.0 - clamp((lv.camera.z - p_receiver) * lv.camera.w, 0.0001, 0.9999);
 	vec2 uv = fract(p_q * lv.window.z + lv.camera.xy);
-	return shadow_clipmap_tap(lv.place, uv, ref, p_slope * (lv.params.x * lv.camera.w), 1.0 / shadow_clipmap.header.y);
+	return shadow_clipmap_tap(lv.place, uv, receiver, ref, p_slope * (lv.params.x * lv.camera.w), 1.0 / shadow_clipmap.header.y);
 }
 
 // p_q is the biased receiver in light space, p_slope its plane's rise towards the light per metre along x and y, and
@@ -1223,8 +1233,8 @@ float shadow_clipmap_trace(uint p_level, vec3 p_q, vec3 p_next_q, float p_blend,
 			}
 			seen = true;
 			tried = over;
-			// A tenth under, so that a surface that slopes a little (and the depth's own steps) still counts.
-			ray = min(ray, shadow_clipmap_ray_tap(level, from.xy + way * over, from.z + over * 0.9, p_slope));
+			// A tenth under, so that the depth's own steps still count; the tap allows for the caster's slope.
+			ray = min(ray, shadow_clipmap_ray_tap(level, from.xy + way * over, from.z, from.z + over * 0.9, p_slope));
 			if (ray <= 0.0) {
 				break;
 			}
@@ -1294,7 +1304,7 @@ vec3 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, 
 	vec2 gradient = p_slope * (lv.params.x * lv.camera.w);
 
 	if (sc_directional_soft_shadow_samples() == 0) {
-		return vec3(shadow_clipmap_tap(lv.place, uv, ref, gradient, array_resolution), 1.0, edge);
+		return vec3(shadow_clipmap_tap(lv.place, uv, 1.0, ref, gradient, array_resolution), 1.0, edge);
 	}
 
 	mat2 disk_rotation;
@@ -1309,7 +1319,7 @@ vec3 shadow_clipmap_level(uint p_level, vec3 p_vertex, vec3 p_base_normal_bias, 
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0; i < sc_directional_soft_shadow_samples(); i++) {
 		vec2 offset = radius * (disk_rotation * scene_data_block.data.directional_soft_shadow_kernel[i].xy);
-		avg += shadow_clipmap_tap(lv.place, uv + offset, ref + dot(gradient, offset * resolution), gradient, array_resolution);
+		avg += shadow_clipmap_tap(lv.place, uv + offset, 1.0, ref + dot(gradient, offset * resolution), gradient, array_resolution);
 	}
 	return vec3(avg * (1.0 / float(sc_directional_soft_shadow_samples())), 1.0, edge);
 }

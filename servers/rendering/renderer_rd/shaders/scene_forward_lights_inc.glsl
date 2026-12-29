@@ -719,6 +719,18 @@ vec2 directional_receiver_gradient(mat4 p_matrix, vec3 p_normal, vec3 p_light_di
 	return vec2(a.z * b.y - a.y * b.z, a.x * b.z - a.z * b.x) / det;
 }
 
+// A ray's test against the map allows for what the caster's own surface changes across a texel, which the 2x2 texels
+// around the point say: their spread, of those that are over the receiver (the ones that are not are past the caster's
+// edge). Without it a sun low over a thin caster, a roof seen at a slant, leaks through: a tenth of the little way up to
+// it is less than the depth changes from one texel to the next. Depths are reversed, more is nearer to the light; no
+// reference ends below the receiver's own, which is what a sun without a size compares with.
+float shadow_trace_reference(vec4 p_depths, float p_receiver, float p_ref) {
+	float nearest = max(max(p_depths.x, p_depths.y), max(p_depths.z, p_depths.w));
+	vec4 over = mix(vec4(nearest), p_depths, greaterThan(p_depths, vec4(p_receiver)));
+	float spread = max(nearest - min(min(over.x, over.y), min(over.z, over.w)), 0.0);
+	return max(p_ref - spread, p_receiver);
+}
+
 // Contact hardening (the sun has an angular size): the shadow map is traced as a height field towards points on the
 // sun's disc. Seen from the light, a ray from the receiver towards one of them climbs one metre for every metre of t
 // while it moves tan(size) * d metres sideways (d: the point on the unit disc), so it moves along the map very slowly.
@@ -775,6 +787,17 @@ float shadow_trace_distance(ShadowTrace p_trace, uint p_ray, int p_step, float p
 	return SHADOW_TRACE_NEAREST * pow(p_furthest / SHADOW_TRACE_NEAREST, along);
 }
 
+// One ray's test in a cascade, 0 or 1 from the texel under p_uv as the shadow sampler compares (nearest), with
+// shadow_trace_reference() over the same fetch.
+float shadow_trace_tap(texture2D p_shadow, vec2 p_uv, float p_receiver, float p_ref) {
+	vec2 size = vec2(textureSize(sampler2D(p_shadow, SAMPLER_NEAREST_CLAMP), 0));
+	vec2 second = step(vec2(0.5), fract(p_uv * size - 0.5));
+	// Components: x = (u0, v1), y = (u1, v1), z = (u1, v0), w = (u0, v0).
+	vec4 g = textureGather(sampler2D(p_shadow, SAMPLER_NEAREST_CLAMP), p_uv, 0);
+	float depth = mix(mix(g.w, g.z, second.x), mix(g.x, g.y, second.x), second.y);
+	return shadow_trace_reference(g, p_receiver, p_ref) > depth ? 1.0 : 0.0;
+}
+
 // The trace in a cascade. p_coord is the biased receiver in the map (uv and reversed depth), p_size the tangent of the
 // sun's angular size (scaled by the light's shadow_blur), p_normal the surface's own.
 half sample_directional_soft_shadow(texture2D shadow, mat4 p_matrix, vec3 p_coord, vec3 p_normal, vec3 p_light_dir, float p_size, float taa_frame_count) {
@@ -819,8 +842,8 @@ half sample_directional_soft_shadow(texture2D shadow, mat4 p_matrix, vec3 p_coor
 			seen = true;
 			tried = over;
 			float t = over / up;
-			// A tenth under, so that a surface that slopes a little (and the depth's own steps) still counts.
-			ray = min(ray, textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(p_coord.xy + rate * t, p_coord.z + over * 0.9, 1.0)));
+			// A tenth under, so that the depth's own steps still count; shadow_trace_tap() allows for the caster's slope.
+			ray = min(ray, shadow_trace_tap(shadow, p_coord.xy + rate * t, p_coord.z, p_coord.z + over * 0.9));
 			if (ray <= 0.0) {
 				break;
 			}
