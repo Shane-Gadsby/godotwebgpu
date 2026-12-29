@@ -31,12 +31,15 @@
 #pragma once
 
 #include "tests/test_macros.h"
+#include "tests/test_utils.h"
 
 #ifndef _3D_DISABLED
 
 #include "../metahuman_rig.h"
 #include "metahuman_test_dna.h"
 
+#include "core/io/resource_loader.h"
+#include "core/io/resource_saver.h"
 #include "scene/3d/skeleton_3d.h"
 #include "scene/animation/animation_player.h"
 #include "scene/main/scene_tree.h"
@@ -106,6 +109,19 @@ struct FaceScene {
 		memdelete(root);
 	}
 };
+
+TEST_CASE("[MetaHuman][SceneTree] A DNA is read while its resource loads, not when the first rig needs it") {
+	Ref<MetaHumanDNA> dna;
+	dna.instantiate();
+	dna->set_data(metahuman_make_test_dna());
+	CHECK(dna->is_loaded());
+
+	const String path = TestUtils::get_temp_path("metahuman_dna_load.res");
+	REQUIRE(ResourceSaver::save(dna, path) == OK);
+	const Ref<MetaHumanDNA> loaded = ResourceLoader::load(path, "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	REQUIRE(loaded.is_valid());
+	CHECK(loaded->is_loaded());
+}
 
 TEST_CASE("[MetaHuman][SceneTree] The eyes turn to a gaze target, each from its own center") {
 	FaceScene scene;

@@ -88,6 +88,8 @@ public:
 	PackedByteArray get_data() const;
 
 	bool is_valid() const;
+	// Whether the rig has been read; unlike the getters, never reads it.
+	bool is_loaded() const { return riglogic != nullptr; }
 	rl4::RigLogic *get_riglogic() const;
 	const dna::BinaryStreamReader *get_reader() const;
 

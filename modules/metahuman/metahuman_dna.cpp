@@ -154,6 +154,9 @@ void MetaHumanDNA::_load() const {
 void MetaHumanDNA::set_data(const PackedByteArray &p_data) {
 	_clear();
 	data = p_data;
+	// Read here, not on first use: a resource's data is set while it loads, so a threaded load reads it off the main
+	// thread, and instancing the first copy of a character does not stall the frame (1199).
+	_load();
 	emit_changed();
 }
 

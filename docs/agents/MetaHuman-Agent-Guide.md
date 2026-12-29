@@ -183,7 +183,7 @@ reimport keeps its old `Skin`: copy it again.
 | Class | Purpose and key API |
 |---|---|
 | `MetaHumanRig` (`SkeletonModifier3D`) | Evaluates both rigs with RigLogic after animation. `body_dna`, `face_dna` (`MetaHumanDNA`), `control_mode` (`CONTROL_MODE_EXPRESSIONS` = 0 raw `expressions/*`, `CONTROL_MODE_FACE_BOARD` = 1 `face_board/*`), `set_control(name, value)` (expressions 0 to 1), `get_control(name)`, `get_control_names()`, `reset_controls()`, `body_lod` / `face_lod` (-1 = by camera distance, else fixed), `body_lod_distances`, `face_lod_distances`, `lod_by_screen_size` (default true: the distances are for a 75 degree lens at 1080 lines; the rig rescales the meshes' visibility ranges for other lenses and resolutions, with 10% hysteresis, using its own viewport's camera), `get_current_body_lod()`, `get_current_face_lod()`. Face controls are also properties (`expressions/CTRL_expressions.*`, `face_board/*`) that animation tracks can key. Names of driver inputs such as `head.qx` are not in `get_control_names()`: the rig reads them from the skeleton. |
-| `MetaHumanDNA` (`Resource`) | The rig data without geometry. `data` (bytes from `strip_geometry()`), `is_valid()`, `get_joint_count()`, `get_joint_name(i)`, `get_lod_count()`, `get_gui_control_names()`, `get_raw_control_names()`, `get_animated_map_names()` (wrinkle and blood flow channels, in the order of `MetaHumanRig.get_animated_map_weights()`), static `strip_geometry(full_dna)`. RigLogic compiles on first use and every rig using the resource shares it. |
+| `MetaHumanDNA` (`Resource`) | The rig data without geometry. `data` (bytes from `strip_geometry()`), `is_valid()`, `get_joint_count()`, `get_joint_name(i)`, `get_lod_count()`, `get_gui_control_names()`, `get_raw_control_names()`, `get_animated_map_names()` (wrinkle and blood flow channels, in the order of `MetaHumanRig.get_animated_map_weights()`), static `strip_geometry(full_dna)`. RigLogic compiles when `data` is set, so while the resource loads (off the main thread with `ResourceLoader.load_threaded_request`), and every rig using the resource shares it. |
 | `MetaHumanHairSimulator` (`SkeletonModifier3D`) | Position-based guide simulation at a fixed 60 x `substeps` steps per second. `simulation`, `hair_meshes` (NodePaths of `MeshInstance3D`), `simulating` (false holds the rest shape and follows the head rigidly), `gravity` (0, -9.8, 0; the groom already includes gravity along the head's own down, so only the difference moves hair: upright idle hair is exactly the groom, tilted hair swings toward world down), `wind`, `damping` 0.1, `root_stiffness` 0.6, `tip_stiffness` 0.02, `substeps` 2, `iterations` 3, `simulation_distance` 3.5, `cull_off_screen` true, `teleport_distance` 0.3 and `teleport_angle` 60°, `teleport()`, `reset()` (groomed shape, free), `rebind_materials()`, `get_max_offset()`, `get_mean_offset()` in metres, `get_guide_offsets()` (what the shaders draw, skeleton space). Each hair mesh gets its own material copy, so several characters move independently. |
 | `MetaHumanHairSimulation` (`Resource`) | The guides: `point_count` 16, `rest_points` (guide `g`, point `p` at `g * point_count + p`; point 0 is the root), `root_bones` (four per guide), `root_weights`, `collider_bones`, `collider_offsets`, `collider_radii`, `get_guide_count()`. The importer builds it. |
 
@@ -351,6 +351,13 @@ baker, so none compiles in the running game. With the setting off the export hol
   (a per-mesh `generate/lods = Enable` in Advanced Import Settings turns them back on). Clothing keeps automatic LODs.
 - Peach fuzz (`metahuman/hair/fuzz`, off by default) has a GPU cost of its own while it is in range: see
   `webgpu_notes/TASKS.md` §4.663 for the measured figures (1920x1080, MSAA 2x, fov 40, native Vulkan).
+
+## The first frame a character is drawn
+
+Its strand pass hair is copied to the card that frame, with the strands of every other head already drawn (about 40 MB a
+head; 150 ms or more for the second head on a desktop card). The copy is made again after every strand set has been hidden,
+freed or left without a view, so warming it needs each character drawn once (behind a loading screen) and at least one
+strand haired character left visible from then on. `RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING` does not show this.
 
 ## Hidden characters
 
