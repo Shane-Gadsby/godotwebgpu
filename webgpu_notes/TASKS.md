@@ -8983,7 +8983,7 @@ The working notes these entries (4.577 to 4.664) were condensed from, with every
 - 2D native GL (1140): about 9% on changing sprites and text from after 903/943; the 16 vertex limit measured on a GTX 1080 only.
 - MetaHuman (1069 to 1091): teeth shade is fixed, the body has no occlusion, grooms are not occluders; an open mouth's corner still differs a little with 8 weights against 12; fewer guides at middle distance is not built.
 - Contact shadows (1084): choose lamps by screen effect and restrict each pass to its rectangle.
-- Sprites moving in Compatibility (1161): native is about +7.7% (not split); other `srgb_to_linear()` ternaries may cost the same on the web.
+- Compatibility on the web (1161): other `srgb_to_linear()` ternaries may cost what the fixed one did.
 - FSR (1099, 1166): the FSR 2 wake at history 2.0 stays (4.675); MSAA under FSR 3 needs a velocity resolve that keeps object motion.
 - SDFGI (1128): at Y scale 75%, bright bands after walking in are fixed for occlusion only (1156); room A shade and the doorway at Y 100% miss the card's criteria.
 - Parallax (1105): timing on the RTX 4080 (job 4340) and on the web.
@@ -19118,7 +19118,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 - A canvas part changed four times running is not hashed for 4, 8, up to 64 frames (native moving sprites 0.134 to 0.121 ms on an RTX 4080, hand runs). A canvas that stops after a long run is replayed up to 65 frames later. `GODOT_CANVAS_WORK_LOG=1` has a `hashed=` field. Test: `gl_canvas_replay/`.
 - WebGL 2's remaining gap was three `powf` calls a rect: Clang for WebAssembly ran `linear_colors ? color.srgb_to_linear() : color` unconditionally (`_canvas_color()`, from 920). The decode is now a `_NO_INLINE_` function (§3 trap 356). 1,000 moving sprites on a GTX 1080 (bq 4423): 0.2725 ms before 917, 0.33 broken (+18.3%), 0.28 fixed (+1.3%); still sprites keep -36%.
-- Native moving sprites are still about +7.7% against 26 December (GTX 1080, bq 4244), spread over the Compatibility commits of 26 and 27 December and not split further.
+- Native moving sprites were still about +7.7% against 26 December (GTX 1080, bq 4244): fixed, 4.687.
 
 ### 4.668 1105: Parallax occlusion with depth offset and self shadow (December 2026) *(board task 1105)*
 
@@ -19256,6 +19256,12 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - 1189: with no root element the style, layout and paint flags were never cleared, so a view with no page updated every frame. They count only when there is a page now, and stay set for the next one loaded. 100 empty views, headless on CHI: 87 to 91 us a frame before, 9 to 10 us after. Tests: `[HtmlUI][Idle]`.
 - 1178 (`godot-htmlui-gdextension`, 6c025a0): on stock Godot 100 idle views cost 0.04 ms a frame (job 4534), under the 0.1 ms limit, so the extension keeps them on the process list. Six behaviour tests stock Godot cannot pass are expected failures, with the lines they fail with. No abort in 100 imports. The Windows DLLs load and draw in the Windows 11 VM.
 - The extension's `SConstruct` builds from `../wt-2` unless given `engine=`: a pool slot, whatever that holds. Pass the main tree.
+
+### 4.687 1161: Moving sprites in native Compatibility are back to level (December 2026) *(board task 1161, after 4.667)*
+
+- Counted with callgrind on 1,000 moving sprites: 1,284,608 engine instructions a frame before 917, 1,409,281 on webgpu-4.8, 1,222,782 now, with the same 91 GL calls. It was no single commit: each 2D feature since had added a few checks per rect.
+- `rasterizer_canvas_gles3.cpp`: no positional lights on the canvas skips light selection and all that follows it, a rect looks its batch up once, and the instance is zeroed with one 72 byte `memset` (GCC made about 90 instructions of the loop).
+- Render CPU, GTX 1080 (job 4578, 40 pairs): moving 0.186 ms before 917, 0.203 on webgpu-4.8, 0.189 now (+1.4%, -0.4 to +3.3%). Still sprites keep their -22%. WebGL 2 was not timed: clang had already merged the loop there, and the rest only removes work.
 
 ## 5. References: retired docs
 
