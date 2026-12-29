@@ -19302,6 +19302,15 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - Tried and dropped: loading cached shaders and compiling needed pipelines on the calling thread (first frame 9.17 to 9.84 s, the wait moved elsewhere).
 - Tests: `webgpu_tests/pipeline_stutter/quality_change.sh`, `sub_threads_load.sh`. No web run.
 
+### 4.693 1197: Hidden MetaHumans evaluate no rig and send no bones (December 2026) *(board task 1197)*
+
+- A hidden MetaHuman still ran its rig, composed and uploaded its 1,185 bone skin every frame, and the renderer recomputed its bounds from the bones. `Skeleton3D` now skips a skin while every `MeshInstance3D` using it is hidden, and `MetaHumanRig` does not evaluate then. **Any skinned mesh gains, not only MetaHumans.**
+- Twelve hidden with bones turned by a script, GTX 1080 (bq 4648): 9.97 to 4.04 ms a frame. Twelve visible: no clear difference (49 ms, of which render CPU 25). What is left when hidden is posing the bones.
+- Showing a mesh runs the update from the main message queue, before the draw. Node's own deferred queue is emptied only in the tree's process step, too late for a mesh shown by a timer or tween.
+- Off screen is not hidden: unchanged. `SkinReference.get_skeleton()` from outside keeps that skin uploading for good. A mesh hidden on its node but shown through `RenderingServer` directly keeps an old pose.
+- **Trap:** GPU times taken on a hidden Xvfb display are not to be trusted without the clock: the idle card drops it and timestamps grow (225 MHz read 16.4 ms). Log `nvidia-smi --query-gpu=clocks.sm` beside them.
+- Tests: `[Skeleton3D]`, `[MetaHuman]` (`test_metahuman_rig_hidden.h`). Not tested: spring bones on a mesh shown from a timer, Compatibility, a web export.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
