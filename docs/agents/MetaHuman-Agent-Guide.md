@@ -352,6 +352,16 @@ baker, so none compiles in the running game. With the setting off the export hol
 - Peach fuzz (`metahuman/hair/fuzz`, off by default) has a GPU cost of its own while it is in range: see
   `webgpu_notes/TASKS.md` §4.663 for the measured figures (1920x1080, MSAA 2x, fov 40, native Vulkan).
 
+## Hidden characters
+
+While every mesh under a character's skeleton is hidden (`visible`, its own or an ancestor's), `MetaHumanRig` does not
+evaluate and the skeleton sends no bones to the renderer, so a game need not switch `MetaHumanRig.active` off. Showing a
+mesh poses and uploads the character before that frame is drawn. A character off screen, or with shadows-only meshes,
+still moves. Face and helper joints (and anything attached to them) keep their last pose while hidden; main bones posed
+by animation or script are up to date. Posing a hidden character still costs the script or `AnimationPlayer` itself and the
+skeleton's bone transforms: stop animations you do not need. Calling `get_skin_reference().get_skeleton()` keeps that
+skin uploading for good.
+
 ## What does not work, and traps
 
 - **Expression shading.** The face is moved by joints only, and a skinned normal only turns with its bones, so the head

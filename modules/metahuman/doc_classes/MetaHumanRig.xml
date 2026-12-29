@@ -14,6 +14,7 @@
 		4. A blink closes the lids the rest of the way and undoes eye widening while it lasts.
 		With no target, no blink and no preset weighted, the face gets exactly its controls.
 		The MetaHuman importer ([code].dna[/code] files) creates this node with both rigs set up.
+		While every mesh skinned to the skeleton is hidden ([member Node3D.visible], its own or an ancestor's), the rigs are not evaluated, and the face and helper joints keep their last pose. Blink timing carries on. Showing a mesh poses the character before it is drawn. A character that is only off screen, or only casts a shadow, is evaluated as usual.
 	</description>
 	<tutorials>
 	</tutorials>

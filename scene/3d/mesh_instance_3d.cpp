@@ -198,10 +198,17 @@ void MeshInstance3D::_resolve_skeleton_path() {
 		}
 	}
 
+	if (skin_ref.is_valid() && skin_ref != new_skin_reference) {
+		skin_ref->remove_mesh_user(get_instance_id());
+	}
 	skin_ref = new_skin_reference;
 
 	if (skin_ref.is_valid()) {
-		RenderingServer::get_singleton()->instance_attach_skeleton(get_instance(), skin_ref->get_skeleton());
+		skin_ref->add_mesh_user(get_instance_id());
+		if (is_inside_tree() && is_visible_in_tree()) {
+			skin_ref->mesh_user_shown();
+		}
+		RenderingServer::get_singleton()->instance_attach_skeleton(get_instance(), skin_ref->get_skeleton_for_mesh_user());
 	} else {
 		RenderingServer::get_singleton()->instance_attach_skeleton(get_instance(), RID());
 	}
@@ -359,6 +366,11 @@ void MeshInstance3D::_notification(int p_what) {
 			}
 #endif
 			_resolve_skeleton_path();
+		} break;
+		case NOTIFICATION_VISIBILITY_CHANGED: {
+			if (skin_ref.is_valid() && is_visible_in_tree()) {
+				skin_ref->mesh_user_shown();
+			}
 		} break;
 		case NOTIFICATION_TRANSLATION_CHANGED: {
 			if (mesh.is_valid()) {
@@ -715,7 +727,9 @@ Ref<ArrayMesh> MeshInstance3D::bake_mesh_from_current_skeleton_pose(Ref<ArrayMes
 
 	ERR_FAIL_COND_V_MSG(skin_ref.is_null(), Ref<ArrayMesh>(), "The source mesh must have a valid skin.");
 	ERR_FAIL_COND_V_MSG(skin_internal.is_null(), Ref<ArrayMesh>(), "The source mesh must have a valid skin.");
-	RID skeleton = skin_ref->get_skeleton();
+	// A hidden mesh may have an older pose on the server.
+	skin_ref->update_now();
+	RID skeleton = skin_ref->get_skeleton_for_mesh_user();
 	ERR_FAIL_COND_V_MSG(!skeleton.is_valid(), Ref<ArrayMesh>(), "The source mesh must have its skin registered with a valid skeleton.");
 
 	const int bone_count = RenderingServer::get_singleton()->skeleton_get_bone_count(skeleton);

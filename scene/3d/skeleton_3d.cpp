@@ -52,7 +52,84 @@ void SkinReference::_bind_methods() {
 }
 
 RID SkinReference::get_skeleton() const {
+	if (!external_user) {
+		external_user = true;
+		const_cast<SkinReference *>(this)->update_now();
+	}
 	return skeleton;
+}
+
+bool SkinReference::_is_in_use() {
+	if (external_user || keep_updated) {
+		return true;
+	}
+	bool has_user = false;
+	for (uint32_t i = 0; i < mesh_users.size();) {
+		const Node3D *mesh = ObjectDB::get_instance<Node3D>(mesh_users[i]);
+		if (!mesh) {
+			mesh_users.remove_at_unordered(i);
+			continue;
+		}
+		if (mesh->is_inside_tree() && mesh->is_visible_in_tree()) {
+			return true;
+		}
+		has_user = true;
+		i++;
+	}
+	// A skin registered by hand, with no mesh to ask, is always kept up to date.
+	return !has_user;
+}
+
+void SkinReference::add_mesh_user(ObjectID p_mesh) {
+	if (!mesh_users.has(p_mesh)) {
+		mesh_users.push_back(p_mesh);
+	}
+}
+
+void SkinReference::remove_mesh_user(ObjectID p_mesh) {
+	mesh_users.erase(p_mesh);
+}
+
+void SkinReference::mesh_user_shown() {
+	if (!stale || !skeleton_node) {
+		return;
+	}
+	// Not Node's own deferred queue: that one is emptied only during the tree's process step, and a mesh shown by a
+	// timer, a tween or a deferred call would be drawn once with the old pose.
+	callable_mp(skeleton_node, &Skeleton3D::_update_shown).call_deferred();
+}
+
+void SkinReference::update_now() {
+	if (!stale || !skeleton_node || !skeleton_node->is_inside_tree() || skeleton_node->updating) {
+		return;
+	}
+	keep_updated = true;
+	skeleton_node->update_flags |= Skeleton3D::UPDATE_FLAG_POSE | Skeleton3D::UPDATE_FLAG_MODIFIER;
+	skeleton_node->_notification(Skeleton3D::NOTIFICATION_UPDATE_SKELETON);
+	keep_updated = false;
+}
+
+// Updates now if a skin was passed over and is seen again. The modifiers run too: one may have rested meanwhile.
+void Skeleton3D::_update_shown() {
+	if (!is_inside_tree() || updating) {
+		return;
+	}
+	for (SkinReference *E : skin_bindings) {
+		if (E->stale && E->_is_in_use()) {
+			update_flags |= UPDATE_FLAG_POSE | UPDATE_FLAG_MODIFIER;
+			_notification(NOTIFICATION_UPDATE_SKELETON);
+			return;
+		}
+	}
+}
+
+bool Skeleton3D::is_skin_in_use() const {
+	for (SkinReference *E : skin_bindings) {
+		if (E->_is_in_use()) {
+			return true;
+		}
+	}
+	return skin_bindings.is_empty();
 }
 
 Ref<Skin> SkinReference::get_skin() const {
@@ -378,6 +455,13 @@ void Skeleton3D::_notification(int p_what) {
 				}
 			}
 
+			// Remember which skins nobody sees, so that showing one brings it up to date.
+			for (SkinReference *E : skin_bindings) {
+				if (!E->_is_in_use()) {
+					E->stale = true;
+				}
+			}
+
 			// Abort if pose is not changed.
 			if (!(update_flags & UPDATE_FLAG_POSE)) {
 				updating = false;
@@ -393,6 +477,13 @@ void Skeleton3D::_notification(int p_what) {
 				const Skin *skin = E->skin.operator->();
 				RID skeleton = E->skeleton;
 				uint32_t bind_count = skin->get_bind_count();
+
+				// Nothing sees the pose: leave the server the one it has. It always gets the first one of a skin.
+				if (E->bind_count == bind_count && E->skeleton_version == version && !E->_is_in_use()) {
+					continue;
+				}
+				E->stale = false;
+				E->upload_count++;
 
 				if (E->bind_count != bind_count) {
 					RS::get_singleton()->skeleton_allocate_data(skeleton, bind_count);
