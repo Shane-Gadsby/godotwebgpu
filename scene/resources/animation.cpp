@@ -4917,6 +4917,7 @@ struct AnimationCompressionTimeState {
 	//used for rollback
 	int32_t key_index = 0;
 	int32_t validated_packet_count = 0;
+	uint32_t validated_last_packet_count = 0; // Keys in the last validated packet, which a later key may still grow.
 	int32_t validated_key_index = -1;
 	bool needs_start_frame = false;
 };
@@ -5012,6 +5013,7 @@ struct AnimationCompressionBufferBitsRead {
 
 void Animation::compress(uint32_t p_page_size, uint32_t p_fps, float p_split_tolerance) {
 	ERR_FAIL_COND_MSG(compression.enabled, "This animation is already compressed");
+	ERR_FAIL_COND_MSG(p_fps == 0, "Cannot compress with 0 frames per second");
 
 	p_split_tolerance = CLAMP(p_split_tolerance, 1.1, 8.0);
 	compression.pages.clear();
@@ -5031,6 +5033,8 @@ void Animation::compress(uint32_t p_page_size, uint32_t p_fps, float p_split_tol
 		if (track_get_key_count(i) == 0) {
 			continue; //do not compress, no keys
 		}
+		// Keys are stored as frame numbers from 0 up, so a key before frame 0 can't be represented.
+		ERR_FAIL_COND_MSG(Math::fast_ftoi(track_get_key_time(i, 0) * p_fps) < 0, vformat("Cannot compress: track %d has a key at a negative time", i));
 		base_page_size += track_header_size; //pointer to beginning of each track timeline and amount of time keys
 		base_page_size += time_packet_size; //for end of track time marker
 		base_page_size += (type == TYPE_BLEND_SHAPE) ? 4 : 8; // at least the end of track packet (at much 8 bytes). This could be less, but have to be pessimistic.
@@ -5103,6 +5107,8 @@ void Animation::compress(uint32_t p_page_size, uint32_t p_fps, float p_split_tol
 	data_tracks.resize(tracks_to_compress.size());
 	time_tracks.resize(tracks_to_compress.size());
 
+	// A page must hold at least one frame of every track: on top of base_page_size (headers and the closing
+	// keys), a time packet and a first key each.
 	uint32_t needed_min_page_size = base_page_size;
 	for (uint32_t i = 0; i < data_tracks.size(); i++) {
 		data_tracks[i].split_tolerance = p_split_tolerance;
@@ -5111,12 +5117,14 @@ void Animation::compress(uint32_t p_page_size, uint32_t p_fps, float p_split_tol
 		} else {
 			data_tracks[i].components = 3;
 		}
-		needed_min_page_size += data_tracks[i].data.size() + data_tracks[i].get_temp_packet_size();
+		needed_min_page_size += time_packet_size + (data_tracks[i].components == 1 ? 4 : 8);
 	}
-	for (uint32_t i = 0; i < time_tracks.size(); i++) {
-		needed_min_page_size += time_tracks[i].packets.size() * 4; // time packet is 32 bits
+	// A page only just large enough would hold a frame or two, so leave room for more when growing.
+	const uint32_t page_growth = 4;
+	if (p_page_size < needed_min_page_size) {
+		print_verbose(vformat("Animation compression: page size raised from %d to %d bytes to fit %d tracks.", p_page_size, needed_min_page_size * page_growth, tracks_to_compress.size()));
+		p_page_size = needed_min_page_size * page_growth;
 	}
-	ERR_FAIL_COND_MSG(p_page_size < needed_min_page_size, "Cannot compress with the given page size");
 
 	while (true) {
 		// Begin by finding the keyframe in all tracks with the time closest to the current time
@@ -5169,6 +5177,7 @@ void Animation::compress(uint32_t p_page_size, uint32_t p_fps, float p_split_tol
 			// Any case where the current frame advanced, either because nothing was found or because something was found greater than the current one.
 			print_animc("\tAdvance Condition.");
 			bool rollback = false;
+			bool track_too_large = false;
 
 			// The frame has advanced, time to validate the previous frame
 			uint32_t current_page_size = base_page_size;
@@ -5177,6 +5186,7 @@ void Animation::compress(uint32_t p_page_size, uint32_t p_fps, float p_split_tol
 				track_size += state.get_temp_packet_size(); // Add the temporary data
 				if (track_size > Compression::MAX_DATA_TRACK_SIZE) {
 					rollback = true; //track to large, time track can't point to keys any longer, because key offset is 12 bits
+					track_too_large = true;
 					break;
 				}
 				current_page_size += track_size;
@@ -5187,6 +5197,18 @@ void Animation::compress(uint32_t p_page_size, uint32_t p_fps, float p_split_tol
 
 			if (!rollback && current_page_size > p_page_size) {
 				rollback = true;
+			}
+
+			// Rolling back the first frame of a page would leave nothing in it, and the next page no better off.
+			if (rollback && current_frame == base_page_frame) {
+				if (track_too_large) {
+					compression.pages.clear();
+					ERR_FAIL_MSG("Cannot compress: a track has too many keys within one frame. Use a higher fps.");
+				}
+				// One frame can still outgrow the check above, when tracks have several keys in it.
+				print_verbose(vformat("Animation compression: page size raised from %d to %d bytes to fit one frame.", p_page_size, current_page_size * page_growth));
+				p_page_size = current_page_size * page_growth;
+				rollback = false;
 			}
 
 			print_animc("\tCurrent Page Size: " + itos(current_page_size) + "/" + itos(p_page_size) + " Rollback? " + String(rollback ? "YES!" : "no"));
@@ -5200,6 +5222,11 @@ void Animation::compress(uint32_t p_page_size, uint32_t p_fps, float p_split_tol
 				for (AnimationCompressionTimeState &state : time_tracks) {
 					state.key_index = state.validated_key_index; //rollback key
 					state.packets.resize(state.validated_packet_count);
+					// Keys rolled back from the last packet must not be counted in it, or the decoder reads
+					// past its data. Its 4 bit count field also wraps past 16, losing the whole packet.
+					if (!state.packets.is_empty()) {
+						state.packets[state.packets.size() - 1].count = state.validated_last_packet_count;
+					}
 				}
 
 			} else {
@@ -5210,6 +5237,7 @@ void Animation::compress(uint32_t p_page_size, uint32_t p_fps, float p_split_tol
 				for (AnimationCompressionTimeState &state : time_tracks) {
 					state.validated_key_index = state.key_index;
 					state.validated_packet_count = state.packets.size();
+					state.validated_last_packet_count = state.packets.is_empty() ? 0 : state.packets[state.packets.size() - 1].count;
 				}
 
 				// Accept this frame as the frame being processed (as long as it exists)
@@ -5223,11 +5251,13 @@ void Animation::compress(uint32_t p_page_size, uint32_t p_fps, float p_split_tol
 				// Commit the page if had to rollback or if no track was found
 				print_animc("\tCommiting page...");
 
-				// The end frame for the page depends entirely on whether its valid or
-				// no more keys were found.
-				// If not valid, then the end frame is the current frame (as this means the current frame is being rolled back
-				// If valid, then the end frame is the next invalid one (in case more frames exist), or the current frame in case no more frames exist.
-				uint32_t page_end_frame = (rollback || best_frame == FRAME_MAX) ? current_frame : best_invalid_frame;
+				// The page ends at the current frame: the last one validated, or the one being rolled back.
+				uint32_t page_end_frame = current_frame;
+				if (!rollback && best_invalid_frame != FRAME_MAX && current_frame == base_page_frame) {
+					// The next key is further off than one page can address, and ending the page here would
+					// not advance. End it as far on as a page reaches instead.
+					page_end_frame = MIN(best_invalid_frame, base_page_frame + max_frames_per_page - 1);
+				}
 
 				print_animc("\tEnd Frame: " + itos(page_end_frame) + ", " + rtos(page_end_frame * frame_len) + "s");
 
