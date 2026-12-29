@@ -10642,6 +10642,8 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 
 360. **Alpha 1 written to the colour buffer by a transparent-pass surface is a reactive mask to FSR 2 and FSR 3**, which then drop their history there and flicker. A surface there also writes no motion vectors, which the dropped history hides. *(December 2026, task 1166)*
 361. **Box3D's query callbacks run once per body type tree, and returning false ends only that tree.** A full result buffer must be checked again in the next call: with bodies of more than one type overlapping, `intersect_shape()`, `intersect_point()` and `hit_from_inside` rays wrote past their results. Test: `webgpu_tests/box3d_query_limits/`. *(December 2026, task 1173)*
+180. **A `WorkerThreadPool` wait from a pool thread runs other tasks on top of the waiting one, and only one caller can wait on a task id** (2026-12-30, task 1200). Do not use a task id where several threads may need the result, or where someone must know whether it still runs before freeing what it uses. For pipelines use `PipelineCompilation`; a low priority task that blocks where the pool cannot see it calls `step_aside()`.
+181. **Toggle the environment of the viewport under test** (2026-12-30, tasks 1194, 1203): a probe that took the first `WorldEnvironment` it found had the inspect screen's `SubViewport`, and ruled SSAO and SSIL out wrongly. Use `find_world_3d().environment`.
 
 ## 4. Archive: completed work
 
@@ -19363,6 +19365,28 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - Sun slabs, native Vulkan: 18 of 18 thickness cases read nothing before, 0 after, worst error 0.13 mm. Forward+ differs by at most 1 of 255. The user, H1151: looks right.
 - Test: `METHOD=mobile webgpu_tests/shadow_clipmap/run.sh <editor> slab`.
 - Left: cost not timed (one more shadow map read per sun per pixel, transmittance materials only); the baked WGSL was not compiled in a browser. Both renderers leave a thin unlit strip (about 9 mm) on an edge of a flat thin box under a tilted sun.
+
+### 4.701 1200: Threaded loads with sub threads no longer crash in pipeline waits (December 2026) *(board task 1200)*
+
+- Both crashes were one fault: the main thread ran a queued `shader_free` while a loader thread waited for that mesh's pipelines in `mesh_generate_pipelines` through raw `ShaderData` pointers. `std::system_error`: a wait on the destroyed map's mutex. Segfault in the NVIDIA compiler: the waiter had taken the task id, so `clear_pipelines()` did not wait for that compile. Upstream has both.
+- A pipeline compile is now a `PipelineCompilation` (`renderer_rd/pipeline_compilation.h`): a thread that needs one makes it itself or blocks, and runs no other pool task meanwhile. `clear_pipelines()` drops those not started and waits for those being made.
+- Without nested waits only 7 loads ran at once and a sub threaded load took about 30% longer, so a waiting load steps aside (`WorkerThreadPool::step_aside()` / `step_back()`).
+- Game menu loads: 2 crashes in 88 before, 0 in 320 after. 100 materials with sub threads: 21.3 to 24.3 s before, 21.5 to 24.5 after (by hand, busy machine).
+- Left: `mesh_generate_pipelines` still reads `ShaderData` without a lock while it asks for pipelines (milliseconds, older code). A pool with every thread blocked while a `ShaderRD` task waits to run would deadlock; never seen. About 0.6% of headless sub threaded loads fail or hang, before and after: a card of its own. Not run in a browser (the web build compiles; nothing is queued there).
+- Tests: `[PipelineCompilation]`, `[WorkerThreadPool]`, `webgpu_tests/pipeline_stutter/free_while_loading.sh`.
+
+### 4.702 1201: Holding pipeline prefetches back does not help the first 3D frame (December 2026) *(board task 1201, open)*
+
+- Tried: background prefetches limited to the threads minus two, so that one is free for what a frame waits for. Media server, job 4698, 5 pairs, library game, cold: first 3D frame 33.2 s before, 34.5 held back (+4.0%, 95% +2.6 to +5.4), 36.4 with half the threads (+10.0%). The last background pipeline was done at the same time. Not committed.
+- Sampled, the main thread waits in that frame for `ShaderRD` group tasks (`version_is_valid` from `mesh_generate_pipelines`, `_compile_version_end` from `get_vertex_input_mask`), the particles' `PipelineDeferredRD` task and its own pipelines. Look there next.
+- 19 misses of the baked cache in a cold start: 11 `SceneForwardClusteredShaderRD` (two group hashes), 6 `CanvasShaderRD`, camera exposure, blit. They look like shaders built at run time (`HtmlView3D`'s page, `Trail3D`), which the exporter never sees; not confirmed one by one.
+
+### 4.703 1203: Alpha to coverage cut-outs get the screen space effects in the alpha pass (December 2026) *(board task 1203)*
+
+- The alpha pass had `ss_effects_flags = 0`, so an alpha to coverage cut-out (MSAA, TAA, no anti-aliasing, DLSS) read no SSAO, SSIL, reflections or contact shadows, though the depth pre-pass draws it. FSR 2 and 3 draw it opaque, so its look changed with the anti-aliasing. It now gets them (`SCREEN_SPACE_EFFECTS_FLAGS_CUTOUTS_ONLY`); blended and fading surfaces still read none. Upstream has the same fault (source read, not run).
+- The library game's patron, legs, 0 to 255: MSAA 2x 75.6 to 63.8, TAA 75.5 to 63.9, FSR 3 63.0 to 63.2. The user, H1152: looks right.
+- Not tested: reflections, contact shadows and ray traced effects on these cut-outs, DLSS, the web. Not timed.
+- Test: `webgpu_tests/screen_effects_alpha_pass/run.sh` (6 failures without the fix).
 
 ## 5. References: retired docs
 
