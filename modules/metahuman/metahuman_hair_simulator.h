@@ -136,10 +136,15 @@ public:
 		LocalVector<MetaHumanHairCapsule> colliders;
 		float margin = 0.0;
 		int steps = 0;
-		bool simulating = true;
 		bool restore = false; // Put the points back in their groomed shape.
 		bool carry = false; // The character jumped: move the points with it.
 		Transform3D carry_transform;
+		// Worked out from the above, and kept.
+		LocalVector<int> order; // The guides, those lying together next to each other.
+		LocalVector<float> rest_distances; // Of each point from each collider, as groomed.
+		LocalVector<Vector3> rest_colliders; // The ends those were measured against.
+		LocalVector<real_t> scratch;
+		LocalVector<int> near_colliders;
 		// State.
 		LocalVector<Vector3> positions; // World space.
 		LocalVector<Vector3> previous;
@@ -180,6 +185,8 @@ private:
 	bool teleport_pending = false;
 	bool dirty = true; // Something changed that a resting simulation has to see.
 	bool unseen = false;
+	bool holding_groom = false; // Not simulating: the offsets are zero already.
+	uint64_t runs_submitted = 0;
 	int still_runs = 0;
 	float accumulated = 0.0;
 	uint64_t steps_run = 0;
@@ -202,11 +209,11 @@ private:
 	LocalVector<Binding> bindings;
 	PackedByteArray uploaded;
 
-	static void _run_job(void *p_job);
 	void _initialize(Skeleton3D *p_skeleton);
 	void _finish_task();
 	void _collect();
 	void _upload(const PackedByteArray &p_texels);
+	void _hold_groom();
 	bool _is_seen(const Vector3 &p_center, float p_radius) const;
 	void _update_materials();
 	void _bind_slot(MeshInstance3D *p_mesh, int p_surface);
@@ -219,6 +226,13 @@ protected:
 	virtual void _process_modification(double p_delta) override;
 
 public:
+	// The worker's work on a Job, and what a Job needs before its first run (its rest shape, point
+	// and guide count set). Public so that the tests can hold the solver against a plain one.
+	static void run_job(void *p_job);
+	static void prepare_job(Job &r_job);
+	// Runs handed to the worker so far.
+	uint64_t get_runs_submitted() const { return runs_submitted; }
+
 	virtual bool has_process() const override { return true; }
 
 	void set_simulation(const Ref<MetaHumanHairSimulation> &p_simulation);

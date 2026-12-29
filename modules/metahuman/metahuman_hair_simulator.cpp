@@ -40,6 +40,16 @@
 #include "scene/main/viewport.h"
 #include "scene/resources/material.h"
 
+#if !defined(REAL_T_IS_DOUBLE)
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#include <arm_neon.h>
+#elif defined(__wasm_simd128__)
+#include <wasm_simd128.h>
+#endif
+#endif
+
 // The solver ---------------------------------------------------------------------------------------
 
 namespace {
@@ -54,69 +64,499 @@ _FORCE_INLINE_ Vector3 _closest_on_segment(const Vector3 &p_point, const Vector3
 	return p_a + axis * CLAMP((float)(p_point - p_a).dot(axis) / length_squared, 0.0f, 1.0f);
 }
 
-// p_accelerations is one per guide: what moves it away from its groomed shape.
-void _step(const MetaHumanHairSolverSettings &p_settings, const LocalVector<Vector3> &p_accelerations, int p_point_count,
-		const LocalVector<Vector3> &p_targets, const LocalVector<float> &p_segment_lengths, const Vector3 *p_rest, float p_scale,
-		const LocalVector<MetaHumanHairCapsule> &p_colliders, float p_margin, LocalVector<Vector3> &r_positions, LocalVector<Vector3> &r_previous) {
-	const float step = p_settings.get_step();
-	const int total = r_positions.size();
-	const int guide_count = total / p_point_count;
-	const float keep = 1.0f - CLAMP(p_settings.damping, 0.0f, 1.0f);
-	for (int i = 0; i < total; i++) {
-		if (i % p_point_count == 0) {
-			r_positions[i] = p_targets[i];
-			r_previous[i] = p_targets[i];
-			continue;
-		}
-		const Vector3 velocity = (r_positions[i] - r_previous[i]) * keep;
-		r_previous[i] = r_positions[i];
-		r_positions[i] += velocity + p_accelerations[i / p_point_count] * step * step;
+// Four numbers worked on at once: one lane per guide. The points of a guide depend on each other
+// (each segment moves the point the next one starts at), guides do not, so four of them go through
+// the solver side by side. Every operation here is the IEEE one of the scalar code, in the same
+// order, so the result is the same.
+#if !defined(REAL_T_IS_DOUBLE) && (defined(__SSE2__) || defined(_M_X64))
+
+typedef __m128 Lanes;
+typedef __m128 Mask;
+_FORCE_INLINE_ Lanes lanes_load(const real_t *p_from) {
+	return _mm_loadu_ps(p_from);
+}
+_FORCE_INLINE_ void lanes_store(real_t *p_to, Lanes p_value) {
+	_mm_storeu_ps(p_to, p_value);
+}
+_FORCE_INLINE_ Lanes lanes_all(real_t p_value) {
+	return _mm_set1_ps(p_value);
+}
+_FORCE_INLINE_ Lanes lanes_add(Lanes a, Lanes b) {
+	return _mm_add_ps(a, b);
+}
+_FORCE_INLINE_ Lanes lanes_sub(Lanes a, Lanes b) {
+	return _mm_sub_ps(a, b);
+}
+_FORCE_INLINE_ Lanes lanes_mul(Lanes a, Lanes b) {
+	return _mm_mul_ps(a, b);
+}
+_FORCE_INLINE_ Lanes lanes_div(Lanes a, Lanes b) {
+	return _mm_div_ps(a, b);
+}
+_FORCE_INLINE_ Lanes lanes_sqrt(Lanes a) {
+	return _mm_sqrt_ps(a);
+}
+_FORCE_INLINE_ Lanes lanes_min(Lanes a, Lanes b) {
+	return _mm_min_ps(a, b);
+}
+_FORCE_INLINE_ Lanes lanes_max(Lanes a, Lanes b) {
+	return _mm_max_ps(a, b);
+}
+_FORCE_INLINE_ Mask lanes_greater(Lanes a, Lanes b) {
+	return _mm_cmpgt_ps(a, b);
+}
+_FORCE_INLINE_ Mask lanes_both(Mask a, Mask b) {
+	return _mm_and_ps(a, b);
+}
+_FORCE_INLINE_ bool lanes_any(Mask a) {
+	return _mm_movemask_ps(a) != 0;
+}
+_FORCE_INLINE_ Lanes lanes_select(Mask p_mask, Lanes a, Lanes b) {
+	return _mm_or_ps(_mm_and_ps(p_mask, a), _mm_andnot_ps(p_mask, b));
+}
+
+#elif !defined(REAL_T_IS_DOUBLE) && (defined(__aarch64__) || defined(_M_ARM64))
+
+typedef float32x4_t Lanes;
+typedef uint32x4_t Mask;
+_FORCE_INLINE_ Lanes lanes_load(const real_t *p_from) {
+	return vld1q_f32(p_from);
+}
+_FORCE_INLINE_ void lanes_store(real_t *p_to, Lanes p_value) {
+	vst1q_f32(p_to, p_value);
+}
+_FORCE_INLINE_ Lanes lanes_all(real_t p_value) {
+	return vdupq_n_f32(p_value);
+}
+_FORCE_INLINE_ Lanes lanes_add(Lanes a, Lanes b) {
+	return vaddq_f32(a, b);
+}
+_FORCE_INLINE_ Lanes lanes_sub(Lanes a, Lanes b) {
+	return vsubq_f32(a, b);
+}
+_FORCE_INLINE_ Lanes lanes_mul(Lanes a, Lanes b) {
+	return vmulq_f32(a, b);
+}
+_FORCE_INLINE_ Lanes lanes_div(Lanes a, Lanes b) {
+	return vdivq_f32(a, b);
+}
+_FORCE_INLINE_ Lanes lanes_sqrt(Lanes a) {
+	return vsqrtq_f32(a);
+}
+_FORCE_INLINE_ Lanes lanes_min(Lanes a, Lanes b) {
+	return vminq_f32(a, b);
+}
+_FORCE_INLINE_ Lanes lanes_max(Lanes a, Lanes b) {
+	return vmaxq_f32(a, b);
+}
+_FORCE_INLINE_ Mask lanes_greater(Lanes a, Lanes b) {
+	return vcgtq_f32(a, b);
+}
+_FORCE_INLINE_ Mask lanes_both(Mask a, Mask b) {
+	return vandq_u32(a, b);
+}
+_FORCE_INLINE_ bool lanes_any(Mask a) {
+	return vmaxvq_u32(a) != 0;
+}
+_FORCE_INLINE_ Lanes lanes_select(Mask p_mask, Lanes a, Lanes b) {
+	return vbslq_f32(p_mask, a, b);
+}
+
+#elif !defined(REAL_T_IS_DOUBLE) && defined(__wasm_simd128__)
+
+typedef v128_t Lanes;
+typedef v128_t Mask;
+_FORCE_INLINE_ Lanes lanes_load(const real_t *p_from) {
+	return wasm_v128_load(p_from);
+}
+_FORCE_INLINE_ void lanes_store(real_t *p_to, Lanes p_value) {
+	wasm_v128_store(p_to, p_value);
+}
+_FORCE_INLINE_ Lanes lanes_all(real_t p_value) {
+	return wasm_f32x4_splat(p_value);
+}
+_FORCE_INLINE_ Lanes lanes_add(Lanes a, Lanes b) {
+	return wasm_f32x4_add(a, b);
+}
+_FORCE_INLINE_ Lanes lanes_sub(Lanes a, Lanes b) {
+	return wasm_f32x4_sub(a, b);
+}
+_FORCE_INLINE_ Lanes lanes_mul(Lanes a, Lanes b) {
+	return wasm_f32x4_mul(a, b);
+}
+_FORCE_INLINE_ Lanes lanes_div(Lanes a, Lanes b) {
+	return wasm_f32x4_div(a, b);
+}
+_FORCE_INLINE_ Lanes lanes_sqrt(Lanes a) {
+	return wasm_f32x4_sqrt(a);
+}
+_FORCE_INLINE_ Lanes lanes_min(Lanes a, Lanes b) {
+	return wasm_f32x4_pmin(a, b);
+}
+_FORCE_INLINE_ Lanes lanes_max(Lanes a, Lanes b) {
+	return wasm_f32x4_pmax(a, b);
+}
+_FORCE_INLINE_ Mask lanes_greater(Lanes a, Lanes b) {
+	return wasm_f32x4_gt(a, b);
+}
+_FORCE_INLINE_ Mask lanes_both(Mask a, Mask b) {
+	return wasm_v128_and(a, b);
+}
+_FORCE_INLINE_ bool lanes_any(Mask a) {
+	return wasm_v128_any_true(a);
+}
+_FORCE_INLINE_ Lanes lanes_select(Mask p_mask, Lanes a, Lanes b) {
+	return wasm_v128_bitselect(a, b, p_mask);
+}
+
+#else
+
+struct Lanes {
+	real_t v[4];
+};
+struct Mask {
+	bool v[4];
+};
+#define LANES_OP(m_name, m_type, m_expression) \
+	_FORCE_INLINE_ m_type m_name(Lanes a, Lanes b) { \
+		m_type r; \
+		for (int i = 0; i < 4; i++) { \
+			r.v[i] = m_expression; \
+		} \
+		return r; \
 	}
-	for (int it = 0; it < p_settings.iterations; it++) {
-		for (int g = 0; g < guide_count; g++) {
-			const int base = g * p_point_count;
-			for (int p = 1; p < p_point_count; p++) {
-				Vector3 &a = r_positions[base + p - 1];
-				Vector3 &b = r_positions[base + p];
-				// Keep the segment's rest length; the root end stays put.
-				const Vector3 d = b - a;
-				const float length = d.length();
-				if (length > 1e-7f) {
-					const Vector3 correction = d * ((length - p_segment_lengths[base + p] * p_scale) / length);
-					if (p == 1) {
-						b -= correction;
-					} else {
-						a += correction * 0.5f;
-						b -= correction * 0.5f;
-					}
+LANES_OP(lanes_add, Lanes, a.v[i] + b.v[i])
+LANES_OP(lanes_sub, Lanes, a.v[i] - b.v[i])
+LANES_OP(lanes_mul, Lanes, a.v[i] * b.v[i])
+LANES_OP(lanes_div, Lanes, a.v[i] / b.v[i])
+LANES_OP(lanes_min, Lanes, MIN(a.v[i], b.v[i]))
+LANES_OP(lanes_max, Lanes, MAX(a.v[i], b.v[i]))
+LANES_OP(lanes_greater, Mask, a.v[i] > b.v[i])
+#undef LANES_OP
+_FORCE_INLINE_ Lanes lanes_load(const real_t *p_from) {
+	return Lanes{ { p_from[0], p_from[1], p_from[2], p_from[3] } };
+}
+_FORCE_INLINE_ void lanes_store(real_t *p_to, Lanes p_value) {
+	for (int i = 0; i < 4; i++) {
+		p_to[i] = p_value.v[i];
+	}
+}
+_FORCE_INLINE_ Lanes lanes_all(real_t p_value) {
+	return Lanes{ { p_value, p_value, p_value, p_value } };
+}
+_FORCE_INLINE_ Lanes lanes_sqrt(Lanes a) {
+	return Lanes{ { Math::sqrt(a.v[0]), Math::sqrt(a.v[1]), Math::sqrt(a.v[2]), Math::sqrt(a.v[3]) } };
+}
+_FORCE_INLINE_ Mask lanes_both(Mask a, Mask b) {
+	return Mask{ { a.v[0] && b.v[0], a.v[1] && b.v[1], a.v[2] && b.v[2], a.v[3] && b.v[3] } };
+}
+_FORCE_INLINE_ bool lanes_any(Mask a) {
+	return a.v[0] || a.v[1] || a.v[2] || a.v[3];
+}
+_FORCE_INLINE_ Lanes lanes_select(Mask p_mask, Lanes a, Lanes b) {
+	Lanes r;
+	for (int i = 0; i < 4; i++) {
+		r.v[i] = p_mask.v[i] ? a.v[i] : b.v[i];
+	}
+	return r;
+}
+
+#endif
+
+struct Lanes3 {
+	Lanes x, y, z;
+};
+_FORCE_INLINE_ Lanes3 lanes_load3(const real_t *p_from, int p_point) {
+	const real_t *at = p_from + p_point * 12;
+	return Lanes3{ lanes_load(at), lanes_load(at + 4), lanes_load(at + 8) };
+}
+_FORCE_INLINE_ void lanes_store3(real_t *p_to, int p_point, const Lanes3 &p_value) {
+	real_t *at = p_to + p_point * 12;
+	lanes_store(at, p_value.x);
+	lanes_store(at + 4, p_value.y);
+	lanes_store(at + 8, p_value.z);
+}
+_FORCE_INLINE_ Lanes3 lanes_add3(const Lanes3 &a, const Lanes3 &b) {
+	return Lanes3{ lanes_add(a.x, b.x), lanes_add(a.y, b.y), lanes_add(a.z, b.z) };
+}
+_FORCE_INLINE_ Lanes3 lanes_sub3(const Lanes3 &a, const Lanes3 &b) {
+	return Lanes3{ lanes_sub(a.x, b.x), lanes_sub(a.y, b.y), lanes_sub(a.z, b.z) };
+}
+_FORCE_INLINE_ Lanes3 lanes_scale3(const Lanes3 &a, Lanes b) {
+	return Lanes3{ lanes_mul(a.x, b), lanes_mul(a.y, b), lanes_mul(a.z, b) };
+}
+_FORCE_INLINE_ Lanes lanes_dot3(const Lanes3 &a, const Lanes3 &b) {
+	return lanes_add(lanes_add(lanes_mul(a.x, b.x), lanes_mul(a.y, b.y)), lanes_mul(a.z, b.z));
+}
+_FORCE_INLINE_ Lanes3 lanes_all3(const Vector3 &p_value) {
+	return Lanes3{ lanes_all(p_value.x), lanes_all(p_value.y), lanes_all(p_value.z) };
+}
+
+// The first point of a guide that collides: the root part lies on the scalp, inside the skull's
+// sphere; colliding it would fight the shape constraint every iteration and never settle.
+int _first_colliding(int p_point_count) {
+	int p = 1;
+	while (p < p_point_count && float(p) / (p_point_count - 1) < 0.2f) {
+		p++;
+	}
+	return p;
+}
+
+// The bounds of a capsule, its ends and radius alike.
+struct CapsuleBounds {
+	Vector3 low;
+	Vector3 high;
+};
+
+// Runs j.steps steps for the guides of one block: p_guides, four of them (the same one more than
+// once when fewer are left). What a step reads is copied into r_scratch, one lane per guide.
+void _solve_block(MetaHumanHairSimulator::Job &j, const int p_guides[4], float p_scale, const real_t *p_stiffness,
+		const CapsuleBounds *p_bounds, real_t *r_scratch) {
+	const int point_count = j.point_count;
+	const int capsules = j.colliders.size();
+	real_t *positions = r_scratch;
+	real_t *previous = positions + point_count * 12;
+	real_t *targets = previous + point_count * 12;
+	real_t *lengths = targets + point_count * 12; // 4 per point.
+	real_t *limits = lengths + point_count * 4; // 4 per point and capsule.
+
+	for (int lane = 0; lane < 4; lane++) {
+		const int base = p_guides[lane] * point_count;
+		for (int p = 0; p < point_count; p++) {
+			const int at = p * 12 + lane;
+			for (int axis = 0; axis < 3; axis++) {
+				positions[at + axis * 4] = j.positions[base + p][axis];
+				previous[at + axis * 4] = j.previous[base + p][axis];
+				targets[at + axis * 4] = j.targets[base + p][axis];
+			}
+			lengths[p * 4 + lane] = j.segment_lengths[base + p] * p_scale;
+			for (int c = 0; c < capsules; c++) {
+				// Never push a point farther out than it was groomed: a collider fitted a little
+				// large (or one that covers hair lying under a collar) leaves the style alone.
+				const float radius = (j.colliders[c].radius + j.margin) * p_scale;
+				limits[(c * point_count + p) * 4 + lane] = MIN(radius, j.rest_distances[(base + p) * capsules + c] * p_scale);
+			}
+		}
+	}
+
+	const float step = j.settings.get_step();
+	const Lanes keep = lanes_all(1.0f - CLAMP(j.settings.damping, 0.0f, 1.0f));
+	Vector3 pull_of[4];
+	for (int lane = 0; lane < 4; lane++) {
+		pull_of[lane] = j.accelerations[p_guides[lane]] * step * step;
+	}
+	Lanes3 pull;
+	{
+		real_t values[12];
+		for (int lane = 0; lane < 4; lane++) {
+			values[lane] = pull_of[lane].x;
+			values[4 + lane] = pull_of[lane].y;
+			values[8 + lane] = pull_of[lane].z;
+		}
+		pull = lanes_load3(values, 0);
+	}
+	const int first_colliding = _first_colliding(point_count);
+	const Lanes half = lanes_all(0.5f);
+	const Lanes one = lanes_all(1.0f);
+	const Lanes zero = lanes_all(0.0f);
+	const Lanes tiny_length = lanes_all(1e-7f);
+	const Lanes tiny_distance = lanes_all(1e-12f);
+	LocalVector<int> &reachable = j.near_colliders;
+
+	for (int s = 0; s < j.steps; s++) {
+		// The roots follow the skin, everything else carries on and falls.
+		const Lanes3 root = lanes_load3(targets, 0);
+		lanes_store3(positions, 0, root);
+		lanes_store3(previous, 0, root);
+		for (int p = 1; p < point_count; p++) {
+			const Lanes3 position = lanes_load3(positions, p);
+			const Lanes3 velocity = lanes_scale3(lanes_sub3(position, lanes_load3(previous, p)), keep);
+			lanes_store3(previous, p, position);
+			lanes_store3(positions, p, lanes_add3(position, lanes_add3(velocity, pull)));
+		}
+
+		// The colliders these guides can reach this step.
+		reachable.clear();
+		if (capsules > 0 && first_colliding < point_count) {
+			Lanes3 low = lanes_load3(positions, first_colliding);
+			Lanes3 high = low;
+			for (int p = first_colliding; p < point_count; p++) {
+				for (const real_t *from : { (const real_t *)positions, (const real_t *)targets }) {
+					const Lanes3 at = lanes_load3(from, p);
+					low = Lanes3{ lanes_min(low.x, at.x), lanes_min(low.y, at.y), lanes_min(low.z, at.z) };
+					high = Lanes3{ lanes_max(high.x, at.x), lanes_max(high.y, at.y), lanes_max(high.z, at.z) };
 				}
-				// Pull toward the groomed shape: stiff near the root, loose at the tip.
-				const float t = float(p) / (p_point_count - 1);
-				const float stiffness = Math::lerp(p_settings.root_stiffness, p_settings.tip_stiffness, Math::sqrt(t));
-				b += (p_targets[base + p] - b) * (stiffness / p_settings.iterations);
-				// The root part lies on the scalp, inside the skull's sphere; colliding it would fight
-				// the shape constraint every iteration and never settle.
-				if (t < 0.2f) {
-					continue;
+			}
+			real_t lows[12];
+			real_t highs[12];
+			lanes_store3(lows, 0, low);
+			lanes_store3(highs, 0, high);
+			// What the constraints can move a point by within the step, on top.
+			const float reach = 0.05f * p_scale;
+			for (int c = 0; c < capsules; c++) {
+				bool overlaps = true;
+				for (int axis = 0; axis < 3 && overlaps; axis++) {
+					const real_t *l = lows + axis * 4;
+					const real_t *h = highs + axis * 4;
+					overlaps = MIN(MIN(l[0], l[1]), MIN(l[2], l[3])) - reach <= p_bounds[c].high[axis] &&
+							MAX(MAX(h[0], h[1]), MAX(h[2], h[3])) + reach >= p_bounds[c].low[axis];
 				}
-				for (const MetaHumanHairCapsule &collider : p_colliders) {
-					const Vector3 center = _closest_on_segment(b, collider.a, collider.b);
-					const Vector3 offset = b - center;
-					const float distance_squared = offset.length_squared();
-					float radius = (collider.radius + p_margin) * p_scale;
-					if (distance_squared >= radius * radius || distance_squared <= 1e-12f) {
-						continue;
-					}
-					// Never push a point farther out than it was groomed: a collider fitted a little
-					// large (or one that covers hair lying under a collar) leaves the style alone.
-					const Vector3 rest = p_rest[base + p];
-					radius = MIN(radius, (float)rest.distance_to(_closest_on_segment(rest, collider.rest_a, collider.rest_b)) * p_scale);
-					if (distance_squared < radius * radius) {
-						b = center + offset * (radius / Math::sqrt(distance_squared));
-					}
+				if (overlaps) {
+					reachable.push_back(c);
 				}
 			}
 		}
+
+		for (int it = 0; it < j.settings.iterations; it++) {
+			Lanes3 a = lanes_load3(positions, 0);
+			for (int p = 1; p < point_count; p++) {
+				Lanes3 b = lanes_load3(positions, p);
+				// Keep the segment's rest length; the root end stays put.
+				const Lanes3 d = lanes_sub3(b, a);
+				const Lanes length = lanes_sqrt(lanes_dot3(d, d));
+				const Lanes factor = lanes_select(lanes_greater(length, tiny_length), lanes_div(lanes_sub(length, lanes_load(lengths + p * 4)), length), zero);
+				const Lanes3 correction = lanes_scale3(d, factor);
+				if (p == 1) {
+					b = lanes_sub3(b, correction);
+				} else {
+					a = lanes_add3(a, lanes_scale3(correction, half));
+					b = lanes_sub3(b, lanes_scale3(correction, half));
+				}
+				lanes_store3(positions, p - 1, a);
+				// Pull toward the groomed shape: stiff near the root, loose at the tip.
+				b = lanes_add3(b, lanes_scale3(lanes_sub3(lanes_load3(targets, p), b), lanes_all(p_stiffness[p])));
+				if (p >= first_colliding) {
+					for (const int c : reachable) {
+						const MetaHumanHairCapsule &collider = j.colliders[c];
+						Lanes3 center = lanes_all3(collider.a);
+						const Vector3 axis = collider.b - collider.a;
+						const float axis_squared = axis.length_squared();
+						if (axis_squared >= 1e-10f) {
+							const Lanes along = lanes_max(lanes_min(lanes_div(lanes_dot3(lanes_sub3(b, center), lanes_all3(axis)), lanes_all(axis_squared)), one), zero);
+							center = lanes_add3(center, lanes_scale3(lanes_all3(axis), along));
+						}
+						const Lanes3 offset = lanes_sub3(b, center);
+						const Lanes distance_squared = lanes_dot3(offset, offset);
+						const Lanes radius = lanes_load(limits + (c * point_count + p) * 4);
+						const Mask inside = lanes_both(lanes_greater(lanes_mul(radius, radius), distance_squared), lanes_greater(distance_squared, tiny_distance));
+						if (!lanes_any(inside)) {
+							continue;
+						}
+						const Lanes3 pushed = lanes_add3(center, lanes_scale3(offset, lanes_div(radius, lanes_sqrt(distance_squared))));
+						b = Lanes3{ lanes_select(inside, pushed.x, b.x), lanes_select(inside, pushed.y, b.y), lanes_select(inside, pushed.z, b.z) };
+					}
+				}
+				a = b;
+				lanes_store3(positions, p, b);
+			}
+		}
+	}
+
+	for (int lane = 0; lane < 4; lane++) {
+		const int base = p_guides[lane] * point_count;
+		for (int p = 0; p < point_count; p++) {
+			const int at = p * 12 + lane;
+			j.positions[base + p] = Vector3(positions[at], positions[at + 4], positions[at + 8]);
+			j.previous[base + p] = Vector3(previous[at], previous[at + 4], previous[at + 8]);
+		}
+	}
+}
+
+// The distance of every guide point from every collider as groomed: what a collider may push a
+// point out to at the most. Worked out again only when the colliders' rest shapes change.
+void _update_rest_distances(MetaHumanHairSimulator::Job &j) {
+	const int capsules = j.colliders.size();
+	const uint32_t total = j.point_count * j.guide_count;
+	bool current = j.rest_distances.size() == total * capsules && j.rest_colliders.size() == (uint32_t)capsules * 2;
+	for (int c = 0; c < capsules && current; c++) {
+		current = j.rest_colliders[c * 2] == j.colliders[c].rest_a && j.rest_colliders[c * 2 + 1] == j.colliders[c].rest_b;
+	}
+	if (current) {
+		return;
+	}
+	j.rest_colliders.resize(capsules * 2);
+	for (int c = 0; c < capsules; c++) {
+		j.rest_colliders[c * 2] = j.colliders[c].rest_a;
+		j.rest_colliders[c * 2 + 1] = j.colliders[c].rest_b;
+	}
+	const Vector3 *rest = j.rest.ptr();
+	j.rest_distances.resize(total * capsules);
+	for (uint32_t i = 0; i < total; i++) {
+		for (int c = 0; c < capsules; c++) {
+			j.rest_distances[i * capsules + c] = (float)rest[i].distance_to(_closest_on_segment(rest[i], j.colliders[c].rest_a, j.colliders[c].rest_b));
+		}
+	}
+}
+
+// Guides whose roots lie together go through a block together, so that a block's bounds are small
+// and miss most colliders. Guides do not touch each other, so their order changes no result.
+struct GuideOrder {
+	uint32_t code;
+	int guide;
+	bool operator<(const GuideOrder &p_other) const { return code == p_other.code ? guide < p_other.guide : code < p_other.code; }
+};
+
+void _order_guides(const PackedVector3Array &p_rest, int p_point_count, LocalVector<int> &r_order) {
+	const int guide_count = p_rest.size() / p_point_count;
+	AABB bounds;
+	for (int g = 0; g < guide_count; g++) {
+		if (g == 0) {
+			bounds.position = p_rest[0];
+		} else {
+			bounds.expand_to(p_rest[g * p_point_count]);
+		}
+	}
+	const real_t cell = MAX(bounds.get_longest_axis_size(), (real_t)1e-6) / 1023;
+	LocalVector<GuideOrder> sorted;
+	sorted.resize(guide_count);
+	for (int g = 0; g < guide_count; g++) {
+		const Vector3 at = (p_rest[g * p_point_count] - bounds.position) / cell;
+		uint32_t code = 0;
+		for (int bit = 9; bit >= 0; bit--) {
+			for (int axis = 0; axis < 3; axis++) {
+				code = (code << 1) | ((uint32_t(at[axis]) >> bit) & 1);
+			}
+		}
+		sorted[g] = GuideOrder{ code, g };
+	}
+	sorted.sort();
+	r_order.resize(guide_count);
+	for (int g = 0; g < guide_count; g++) {
+		r_order[g] = sorted[g].guide;
+	}
+}
+
+// Steps every guide.
+void _solve(MetaHumanHairSimulator::Job &j, float p_scale) {
+	if (j.steps <= 0) {
+		return;
+	}
+	const int point_count = j.point_count;
+	const int capsules = j.colliders.size();
+	_update_rest_distances(j);
+
+	LocalVector<real_t> stiffness;
+	stiffness.resize(point_count);
+	for (int p = 1; p < point_count; p++) {
+		const float t = float(p) / (point_count - 1);
+		stiffness[p] = Math::lerp(j.settings.root_stiffness, j.settings.tip_stiffness, Math::sqrt(t)) / j.settings.iterations;
+	}
+	LocalVector<CapsuleBounds> bounds;
+	bounds.resize(capsules);
+	for (int c = 0; c < capsules; c++) {
+		const MetaHumanHairCapsule &collider = j.colliders[c];
+		const Vector3 radius = Vector3(1, 1, 1) * ((collider.radius + j.margin) * p_scale);
+		bounds[c].low = collider.a.min(collider.b) - radius;
+		bounds[c].high = collider.a.max(collider.b) + radius;
+	}
+	j.scratch.resize(point_count * (40 + 4 * capsules));
+
+	for (int first = 0; first < j.guide_count; first += 4) {
+		int guides[4];
+		for (int lane = 0; lane < 4; lane++) {
+			guides[lane] = j.order[MIN(first + lane, j.guide_count - 1)];
+		}
+		_solve_block(j, guides, p_scale, stiffness.ptr(), bounds.ptr(), j.scratch.ptr());
 	}
 }
 
@@ -271,7 +711,7 @@ void MetaHumanHairSimulation::_bind_methods() {
 
 // Simulator ------------------------------------------------------------------------------------------
 
-void MetaHumanHairSimulator::_run_job(void *p_job) {
+void MetaHumanHairSimulator::run_job(void *p_job) {
 	Job &j = *static_cast<Job *>(p_job);
 	const int point_count = j.point_count;
 	const int total = point_count * j.guide_count;
@@ -329,20 +769,11 @@ void MetaHumanHairSimulator::_run_job(void *p_job) {
 		}
 	}
 
+	const float scale = Math::pow(Math::abs((float)j.skeleton_global.basis.determinant()), 1.0f / 3.0f);
+	_solve(j, scale);
 	float movement_squared = 0.0;
-	if (j.simulating) {
-		const float scale = Math::pow(Math::abs((float)j.skeleton_global.basis.determinant()), 1.0f / 3.0f);
-		for (int s = 0; s < j.steps; s++) {
-			_step(j.settings, j.accelerations, point_count, j.targets, j.segment_lengths, rest, scale, j.colliders, j.margin, j.positions, j.previous);
-		}
-		for (int i = 0; i < total; i++) {
-			movement_squared = MAX(movement_squared, (float)j.positions[i].distance_squared_to(j.previous[i]));
-		}
-	} else {
-		for (int i = 0; i < total; i++) {
-			j.positions[i] = j.targets[i];
-			j.previous[i] = j.positions[i];
-		}
+	for (int i = 0; i < total; i++) {
+		movement_squared = MAX(movement_squared, (float)j.positions[i].distance_squared_to(j.previous[i]));
 	}
 	// 10 micrometres a step: a millimetre a second.
 	j.still = movement_squared < 1e-10f;
@@ -375,6 +806,13 @@ void MetaHumanHairSimulator::_run_job(void *p_job) {
 	j.offsets = bytes;
 }
 
+void MetaHumanHairSimulator::prepare_job(Job &r_job) {
+	_segment_lengths(r_job.rest, r_job.point_count, r_job.segment_lengths);
+	_order_guides(r_job.rest, r_job.point_count, r_job.order);
+	r_job.rest_distances.clear();
+	r_job.rest_colliders.clear();
+}
+
 void MetaHumanHairSimulator::_initialize(Skeleton3D *p_skeleton) {
 	const int point_count = simulation->get_point_count();
 	const int guide_count = simulation->get_guide_count();
@@ -388,7 +826,7 @@ void MetaHumanHairSimulator::_initialize(Skeleton3D *p_skeleton) {
 	job.guide_count = guide_count;
 	job.rest = rest;
 	job.rest.resize(point_count * guide_count);
-	_segment_lengths(job.rest, point_count, job.segment_lengths);
+	prepare_job(job);
 	job.root_bones.resize(guide_count * 4);
 	job.root_weights.resize(guide_count * 4);
 
@@ -450,11 +888,11 @@ void MetaHumanHairSimulator::_finish_task() {
 	if (task != WorkerThreadPool::INVALID_TASK_ID) {
 		WorkerThreadPool::get_singleton()->wait_for_task_completion(task);
 		task = WorkerThreadPool::INVALID_TASK_ID;
-		steps_run += job.simulating ? job.steps : 0;
+		steps_run += job.steps;
 		// A run with no steps (a frame shorter than one) says nothing about whether the hair rests.
 		if (!job.still || job.offsets_changed) {
 			still_runs = 0;
-		} else if (job.steps > 0 || !job.simulating) {
+		} else if (job.steps > 0) {
 			still_runs++;
 		}
 	}
@@ -610,14 +1048,27 @@ void MetaHumanHairSimulator::_process_modification(double p_delta) {
 	// A run still going is left alone: the frame never waits for the hair.
 	const bool busy = task != WorkerThreadPool::INVALID_TASK_ID && !WorkerThreadPool::get_singleton()->is_task_completed(task);
 	const float fixed_step = settings.get_step();
-	if (simulating) {
+	if (!simulating) {
+		// The groomed shape is the offsets at zero: nothing to work out until it is switched on again.
+		accumulated = 0.0;
+		if (!busy) {
+			_finish_task();
+			if (!initialized) {
+				_initialize(skeleton);
+			}
+			if (!holding_groom) {
+				_hold_groom();
+			}
+		}
+		return;
+	}
+	holding_groom = false;
+	{
 		// A fixed step: the solver's rest sag depends on the step size (gravity enters as step²), so a
 		// varying one would drift from the groomed shape and behave differently per frame rate. At most
 		// one sixtieth of a second is caught up a frame: what a slow frame or a hitch owes beyond that
 		// is dropped, so that the hair never makes the next frame slower.
 		accumulated = MIN(accumulated + (float)p_delta, fixed_step * settings.substeps);
-	} else {
-		accumulated = 0.0;
 	}
 	if (busy) {
 		return;
@@ -642,10 +1093,7 @@ void MetaHumanHairSimulator::_process_modification(double p_delta) {
 		if (!unseen) {
 			// Shown again, it starts from the groomed shape.
 			unseen = true;
-			job.offsets.fill(0);
-			job.max_offset = 0.0;
-			job.mean_offset = 0.0;
-			_upload(job.offsets);
+			_hold_groom();
 		}
 		restore_pending = true;
 		accumulated = 0.0;
@@ -694,9 +1142,9 @@ void MetaHumanHairSimulator::_process_modification(double p_delta) {
 	for (uint32_t i = 0; i < colliders.size() && !moved; i++) {
 		moved = !colliders[i].a.is_equal_approx(submitted_colliders[i].a) || !colliders[i].b.is_equal_approx(submitted_colliders[i].b) || colliders[i].radius != submitted_colliders[i].radius;
 	}
-	const int steps = simulating ? int(accumulated / fixed_step + 1e-4f) : 0;
+	const int steps = int(accumulated / fixed_step + 1e-4f);
 	// Nothing moved and the hair has come to rest: there is nothing to work out.
-	if (!moved && (still_runs >= 5 || (steps == 0 && !simulating))) {
+	if (!moved && still_runs >= 5) {
 		accumulated = 0.0;
 		return;
 	}
@@ -710,7 +1158,6 @@ void MetaHumanHairSimulator::_process_modification(double p_delta) {
 	job.skeleton_global = skeleton_global;
 	job.margin = simulation->get_collision_margin();
 	job.steps = steps;
-	job.simulating = simulating;
 	job.restore = restore_pending;
 	job.carry = carry;
 	if (carry) {
@@ -725,27 +1172,35 @@ void MetaHumanHairSimulator::_process_modification(double p_delta) {
 	restore_pending = false;
 	teleport_pending = false;
 	dirty = false;
-	task = WorkerThreadPool::get_singleton()->add_native_task(&MetaHumanHairSimulator::_run_job, &job, true, "MetaHuman hair");
+	runs_submitted++;
+	task = WorkerThreadPool::get_singleton()->add_native_task(&MetaHumanHairSimulator::run_job, &job, true, "MetaHuman hair");
 }
 
-void MetaHumanHairSimulator::_reset_state() {
-	_finish_task();
-	initialized = false;
-	unseen = false;
-	dirty = true;
-}
-
-void MetaHumanHairSimulator::reset() {
-	_finish_task();
-	restore_pending = true;
-	accumulated = 0.0;
-	// The groomed shape now, not after the next run.
+// Draws the hair as groomed: the offsets at zero.
+void MetaHumanHairSimulator::_hold_groom() {
 	job.offsets.fill(0);
 	job.max_offset = 0.0;
 	job.mean_offset = 0.0;
 	if (uploaded != job.offsets) {
 		_upload(job.offsets);
 	}
+	holding_groom = true;
+	restore_pending = true;
+}
+
+void MetaHumanHairSimulator::_reset_state() {
+	_finish_task();
+	initialized = false;
+	holding_groom = false;
+	unseen = false;
+	dirty = true;
+}
+
+void MetaHumanHairSimulator::reset() {
+	_finish_task();
+	accumulated = 0.0;
+	// The groomed shape now, not after the next run.
+	_hold_groom();
 }
 
 void MetaHumanHairSimulator::teleport() {
