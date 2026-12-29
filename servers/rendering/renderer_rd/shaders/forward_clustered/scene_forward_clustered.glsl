@@ -128,8 +128,13 @@ float global_time;
 
 #ifdef MODE_DUAL_PARABOLOID
 
-// xyz: the view space position, for the fragment's distance. w: the side of the paraboloid's plane, to clip by.
+#ifdef DUAL_PARABOLOID_EXACT_DISTANCES
+// xyz: the view space position, for the fragment's distance. w: dp_clip.
 layout(location = 9) out vec4 dp_position_clip;
+#define dp_clip dp_position_clip.w
+#else
+layout(location = 9) out float dp_clip;
+#endif
 
 #endif
 
@@ -507,7 +512,10 @@ void vertex_shader(vec3 vertex_input,
 
 	vertex_interp.z *= scene_data.dual_paraboloid_side;
 
-	dp_position_clip = vec4(vertex_interp, vertex_interp.z); //this attempts to avoid noise caused by objects sent to the other parabolloid side due to bias
+	dp_clip = vertex_interp.z; //this attempts to avoid noise caused by objects sent to the other parabolloid side due to bias
+#ifdef DUAL_PARABOLOID_EXACT_DISTANCES
+	dp_position_clip.xyz = vertex_interp;
+#endif
 
 	//for dual paraboloid shadow mapping, this is the fastest but least correct way, as it curves straight edges
 
@@ -938,16 +946,23 @@ layout(location = 8) in vec4 prev_screen_position;
 #endif
 
 // The vertex shader's depth is the distance at the vertices, and linear between them. The true distance is not: inside
-// a large triangle it is shorter, so the map held the surface farther from the light than it is, which cut 1.5 mm off
-// the thickness light through thin parts read behind an 8 cm box. Each fragment writes its ray's own distance, unless
-// the material places the vertex or writes the depth itself.
-#if defined(MODE_DUAL_PARABOLOID) && !defined(DEPTH_USED) && !defined(OVERRIDE_POSITION)
+// a large triangle it is shorter, so the map holds the surface farther from the light than it is, which cuts 1.5 mm off
+// the thickness light through thin parts reads behind an 8 cm box. With DUAL_PARABOLOID_EXACT_DISTANCES (the project
+// setting rendering/lights_and_shadows/positional_shadow/exact_paraboloid_distances) each fragment writes its ray's own
+// distance, unless the material places the vertex or writes the depth itself. A define, not a branch: a shader that can
+// write the depth loses early depth rejection even when it does not.
+#if defined(MODE_DUAL_PARABOLOID) && defined(DUAL_PARABOLOID_EXACT_DISTANCES) && !defined(DEPTH_USED) && !defined(OVERRIDE_POSITION)
 #define DUAL_PARABOLOID_DEPTH
 #endif
 
 #ifdef MODE_DUAL_PARABOLOID
 
+#ifdef DUAL_PARABOLOID_EXACT_DISTANCES
 layout(location = 9) in vec4 dp_position_clip;
+#define dp_clip dp_position_clip.w
+#else
+layout(location = 9) in float dp_clip;
+#endif
 
 #endif
 
@@ -4199,7 +4214,7 @@ void main() {
 #endif
 #ifdef MODE_DUAL_PARABOLOID
 
-	if (dp_position_clip.w > 0.0) {
+	if (dp_clip > 0.0) {
 		discard;
 	}
 #ifdef DUAL_PARABOLOID_DEPTH

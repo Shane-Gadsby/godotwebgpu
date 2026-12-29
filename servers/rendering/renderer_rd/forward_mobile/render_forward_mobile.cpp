@@ -3867,6 +3867,9 @@ RenderForwardMobile::RenderForwardMobile() {
 	if (force_vertex_shading) {
 		defines += "\n#define USE_VERTEX_LIGHTING\n";
 	}
+	if (GLOBAL_GET("rendering/lights_and_shadows/positional_shadow/exact_paraboloid_distances")) {
+		defines += "\n#define DUAL_PARABOLOID_EXACT_DISTANCES\n";
+	}
 
 	if (GLOBAL_GET("rendering/shading/diffuse_energy_preservation")) {
 		defines += "\n#define DIFFUSE_ENERGY_PRESERVATION\n";

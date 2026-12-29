@@ -256,8 +256,8 @@ GENERAL_DEFINES_NONE = ""
 #   MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS / MAX_LIGHTMAP_TEXTURES / MAX_LIGHTMAPS / MATERIAL_UNIFORM_SET
 #                           MAX_DIRECTIONAL_LIGHTS and MAX_LIGHTMAPS are both 8,
 #                           MATERIAL_UNIFORM_SET is 3 (render_forward_clustered.h)
-# USE_VERTEX_LIGHTING and SPECULAR_OCCLUSION_DISABLED are omitted: both come from
-# non-default project settings (force_vertex_shading off, specular_occlusion on).
+# USE_VERTEX_LIGHTING, SPECULAR_OCCLUSION_DISABLED and DUAL_PARABOLOID_EXACT_DISTANCES are omitted: all come from
+# non-default project settings (force_vertex_shading off, specular_occlusion on, exact_paraboloid_distances off).
 # A project that changes any of these produces different SPIR-V and simply misses
 # this table, exactly as it does today for every shader listed here.
 GENERAL_DEFINES_FORWARD_CLUSTERED = (
