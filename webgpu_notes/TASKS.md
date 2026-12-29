@@ -19311,6 +19311,14 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - **Trap:** GPU times taken on a hidden Xvfb display are not to be trusted without the clock: the idle card drops it and timestamps grow (225 MHz read 16.4 ms). Log `nvidia-smi --query-gpu=clocks.sm` beside them.
 - Tests: `[Skeleton3D]`, `[MetaHuman]` (`test_metahuman_rig_hidden.h`). Not tested: spring bones on a mesh shown from a timer, Compatibility, a web export.
 
+### 4.694 1199: The first copy of a MetaHuman, first part (December 2026) *(board task 1199, open)*
+
+- The first copy of each character stalls a frame (210 to 290 ms here, ordinary frames 45 to 65). Pipelines are not the cause: the second character's first frame compiles none.
+- **Fixed:** `MetaHumanDNA` parsed its file and built RigLogic on first use, on the main thread. It does so when `data` is set, so while the resource loads: `instantiate` 29 to 41 ms before, 1.3 to 1.6 after.
+- **Open, with 1196 (same file):** `MetaHumanStrandGPU::upload()` drops and rebuilds every head's groom buffers (about 40 MB a head) when one groom is new: about 150 to 160 ms of the second character's frame. The buffers go when no strand set is drawn, so adding and freeing a copy warms nothing.
+- Also in the first frame, once a run: the strand pass's compute pipelines and the first MetaHuman material variants.
+- Read from the code, not seen: `draw()` and `draw_shadow()` pass `upload()` different sets of heads, and could rebuild each other's buffers every frame.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
