@@ -131,11 +131,11 @@ uint32_t LightGrid::gather(const Rect2 &p_rect, const RendererCanvasRender::Ligh
 		return count;
 	}
 
-	uint64_t near[MASK_WORDS] = {};
+	uint64_t near_mask[MASK_WORDS] = {};
 	for (int y = y_from; y <= y_to; y++) {
 		for (int x = x_from; x <= x_to; x++) {
 			for (uint32_t w = 0; w < words; w++) {
-				near[w] |= cells[y * COLUMNS + x][w];
+				near_mask[w] |= cells[y * COLUMNS + x][w];
 			}
 		}
 	}
@@ -143,7 +143,7 @@ uint32_t LightGrid::gather(const Rect2 &p_rect, const RendererCanvasRender::Ligh
 	uint32_t found = 0;
 	for (uint32_t w = 0; w < words; w++) {
 		uint32_t i = w * 64;
-		for (uint64_t bits = near[w]; bits; bits >>= 1, i++) {
+		for (uint64_t bits = near_mask[w]; bits; bits >>= 1, i++) {
 			if (bits & 1) {
 				r_lights[found++] = lights[i];
 			}
@@ -158,11 +158,11 @@ static _FORCE_INLINE_ bool _light_reaches(const RendererCanvasRender::Item *p_it
 
 bool item_has_light(const RendererCanvasRender::Item *p_item, const RendererCanvasRender::Light *p_lights, LightGrid *p_grid) {
 	if (p_grid && p_grid->is_active()) {
-		const RendererCanvasRender::Light *near[LightGrid::MAX_LIGHTS];
-		const uint32_t near_count = p_grid->gather(p_item->global_rect_cache, near);
+		const RendererCanvasRender::Light *near_lights[LightGrid::MAX_LIGHTS];
+		const uint32_t near_count = p_grid->gather(p_item->global_rect_cache, near_lights);
 		for (uint32_t i = 0; i < near_count; i++) {
 			p_grid->tests++;
-			if (_light_reaches(p_item, near[i])) {
+			if (_light_reaches(p_item, near_lights[i])) {
 				return true;
 			}
 		}
@@ -213,11 +213,11 @@ uint32_t select_item_lights(const RendererCanvasRender::Item *p_item, RendererCa
 		}
 	};
 	if (p_grid && p_grid->is_active()) {
-		const Light *near[LightGrid::MAX_LIGHTS];
-		const uint32_t near_count = p_grid->gather(p_item->global_rect_cache, near);
+		const Light *near_lights[LightGrid::MAX_LIGHTS];
+		const uint32_t near_count = p_grid->gather(p_item->global_rect_cache, near_lights);
 		p_grid->tests += near_count;
 		for (uint32_t i = 0; i < near_count; i++) {
-			test(near[i]);
+			test(near_lights[i]);
 		}
 	} else {
 		for (const Light *light = p_lights; light; light = light->next_ptr) {

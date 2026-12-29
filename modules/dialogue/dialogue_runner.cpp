@@ -924,7 +924,7 @@ void DialogueRunner::_run() {
 	}
 	running = true;
 	const uint64_t gen = generation;
-	Pending pending = P_NONE;
+	Pending pending = PENDING_NONE;
 	int steps = 0;
 	while (true) {
 		if (gen != generation) {
@@ -934,14 +934,14 @@ void DialogueRunner::_run() {
 		if (++steps > 200000) {
 			_report("This conversation ran for 200,000 steps without stopping to show anything. Is there a jump loop?", main_res, nullptr);
 			finish_reason = "error";
-			pending = P_FINISH;
+			pending = PENDING_FINISH;
 			break;
 		}
 		if (frames.is_empty()) {
 			if (finish_reason.is_empty()) {
 				finish_reason = "end";
 			}
-			pending = P_FINISH;
+			pending = PENDING_FINISH;
 			break;
 		}
 		const int fi = frames.size() - 1;
@@ -961,7 +961,7 @@ void DialogueRunner::_run() {
 			}
 			_present_line(f.res, picked);
 			state = STATE_LINE;
-			pending = P_LINE;
+			pending = PENDING_LINE;
 			break;
 		}
 		if (f.pc >= (int)block.size()) {
@@ -981,13 +981,13 @@ void DialogueRunner::_run() {
 				}
 				_present_line(f.res, s);
 				state = STATE_LINE;
-				pending = P_LINE;
+				pending = PENDING_LINE;
 				paused = true;
 			} break;
 			case ST_CHOICES: {
 				if (_present_choices(f.res, s)) {
 					state = STATE_CHOICES;
-					pending = P_CHOICES;
+					pending = PENDING_CHOICES;
 					paused = true;
 				}
 			} break;
@@ -1015,7 +1015,7 @@ void DialogueRunner::_run() {
 					_start_waiting(result);
 					if (wait_holder.get_type() != Variant::NIL) {
 						state = STATE_WAITING;
-						pending = P_WAIT;
+						pending = PENDING_WAIT;
 						paused = true;
 					}
 				}
@@ -1040,7 +1040,7 @@ void DialogueRunner::_run() {
 				}
 				if (ended) {
 					frames.clear();
-					pending = P_FINISH;
+					pending = PENDING_FINISH;
 					paused = true;
 				}
 			} break;
@@ -1053,19 +1053,19 @@ void DialogueRunner::_run() {
 	}
 	running = false;
 	switch (pending) {
-		case P_LINE: {
+		case PENDING_LINE: {
 			_start_voice();
 			_changed();
 			emit_signal(SNAME("line_started"), line);
 		} break;
-		case P_CHOICES: {
+		case PENDING_CHOICES: {
 			_changed();
 			emit_signal(SNAME("choices_presented"), choices_array);
 		} break;
-		case P_WAIT: {
+		case PENDING_WAIT: {
 			_changed();
 		} break;
-		case P_FINISH: {
+		case PENDING_FINISH: {
 			_finish(finish_reason.is_empty() ? String("end") : finish_reason);
 		} break;
 		default:
