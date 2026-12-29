@@ -1935,6 +1935,19 @@ void fragment_shader(in SceneData scene_data) {
 		alpha_highp = 1.0;
 	}
 
+	// Screen space effects are made from the depth pre-pass, so only a surface that is in it may read them. In the alpha
+	// pass that is an alpha to coverage cut-out that is not fading out; blended surfaces read none.
+	uint ss_effects_flags = implementation_data.ss_effects_flags;
+	if (bool(ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_CUTOUTS_ONLY)) {
+#if defined(ALPHA_TO_COVERAGE_USED) && defined(ALPHA_ANTIALIASING_EDGE_USED) && (defined(ALPHA_SCISSOR_USED) || defined(ALPHA_HASH_USED)) && !defined(USE_OPAQUE_PREPASS) && !defined(DEPTH_DRAW_NEVER_USED) && !defined(DEPTH_TEST_DISABLED_USED) && !defined(DEPTH_TEST_INVERTED_USED)
+		if (alpha_highp < 1.0) {
+			ss_effects_flags = 0;
+		}
+#else
+		ss_effects_flags = 0;
+#endif
+	}
+
 #ifdef TANGENT_USED
 	vec3 binormal = binormal_interp;
 	vec3 tangent = tangent_interp;
@@ -2539,7 +2552,7 @@ void fragment_shader(in SceneData scene_data) {
 	// Where the sky ambient is read from. With GTAO's bent normals (opaque surfaces only, whose depth they were made
 	// from) it leans towards the open side; a material's own bent normal map is kept on top.
 	vec3 ambient_normal = indirect_normal;
-	bool use_screen_bent_normal = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS);
+	bool use_screen_bent_normal = bool(ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS);
 	if (use_screen_bent_normal) {
 #ifdef USE_MULTIVIEW
 		vec2 bent_encoded = textureLod(sampler2DArray(ao_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, ViewIndex), 0.0).gb * 2.0 - 1.0;
@@ -2956,7 +2969,7 @@ void fragment_shader(in SceneData scene_data) {
 	}
 #endif // !USE_LIGHTMAP
 
-	if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSAO)) {
+	if (bool(ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSAO)) {
 #ifdef USE_MULTIVIEW
 		float ssao = texture(sampler2DArray(ao_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, ViewIndex)).r;
 #else
@@ -3111,7 +3124,7 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 		ambient_light *= albedo.rgb;
 
-		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL)) {
+		if (bool(ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL)) {
 #ifdef USE_MULTIVIEW
 			vec4 ssil = textureLod(sampler2DArray(ssil_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, ViewIndex), 0.0);
 #else
@@ -3125,8 +3138,8 @@ void fragment_shader(in SceneData scene_data) {
 		}
 
 		//process ssr
-		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR)) {
-			bool resolve_ssr = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR);
+		if (bool(ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR)) {
+			bool resolve_ssr = bool(ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR);
 
 			float ssr_mip_level = 0.0;
 			if (resolve_ssr) {
@@ -3514,7 +3527,7 @@ void fragment_shader(in SceneData scene_data) {
 #undef BIAS_FUNC
 
 					//process sscs
-					if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS) && directional_lights.data[i].sscs_index != 0xFFFFFFFF) {
+					if (bool(ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS) && directional_lights.data[i].sscs_index != 0xFFFFFFFF) {
 #ifdef USE_MULTIVIEW
 						float sscs_layer = float(directional_lights.data[i].sscs_index * 2u + uint(ViewIndex));
 #else

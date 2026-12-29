@@ -1066,7 +1066,7 @@ void RenderForwardClustered::_setup_weather_ubo() {
 	}
 }
 
-uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render_data, bool p_no_fog, const Size2i &p_screen_size, const Size2 &p_viewport_size, const Color &p_default_bg_color, bool p_opaque_render_buffers, bool p_apply_alpha_multiplier, bool p_pancake_shadows) {
+uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render_data, bool p_no_fog, const Size2i &p_screen_size, const Size2 &p_viewport_size, const Color &p_default_bg_color, bool p_opaque_render_buffers, bool p_apply_alpha_multiplier, bool p_pancake_shadows, bool p_cutout_screen_effects) {
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 
 	Ref<RenderSceneBuffersRD> rd = p_render_data->render_buffers;
@@ -1179,7 +1179,9 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 		scene_state.ubo.ssao_ao_affect = environment_get_ssao_ao_channel_affect(p_render_data->environment);
 		scene_state.ubo.ssao_light_affect = environment_get_ssao_direct_light_affect(p_render_data->environment);
 		uint32_t ss_flags = 0;
-		if (p_opaque_render_buffers) {
+		// The alpha pass gets them too, for the alpha to coverage cut-outs only (they are in the depth pre-pass the
+		// effects are made from): CUTOUTS_ONLY has every other material ignore them.
+		if (p_opaque_render_buffers || p_cutout_screen_effects) {
 			ss_flags |= environment_get_ssao_enabled(p_render_data->environment) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSAO : 0;
 			ss_flags |= _gtao_bent_normals_active(p_render_data->environment) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS : 0;
 			ss_flags |= environment_get_ssil_enabled(p_render_data->environment) ? SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL : 0;
@@ -1194,14 +1196,17 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 				}
 			}
 		}
+		if (p_cutout_screen_effects && ss_flags != 0) {
+			ss_flags |= SCREEN_SPACE_EFFECTS_FLAGS_CUTOUTS_ONLY;
+		}
 		scene_state.ubo.ss_effects_flags = ss_flags;
 	} else {
 		scene_state.ubo.ss_effects_flags = 0;
 	}
 
-	if (p_opaque_render_buffers && p_render_data->reflection_probe.is_null() && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && _raytracing_shadows_active()) {
+	if ((p_opaque_render_buffers || p_cutout_screen_effects) && p_render_data->reflection_probe.is_null() && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && _raytracing_shadows_active()) {
 		// Works without an Environment, unlike the screen space effects above.
-		scene_state.ubo.ss_effects_flags |= SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS;
+		scene_state.ubo.ss_effects_flags |= SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS | (p_cutout_screen_effects ? SCREEN_SPACE_EFFECTS_FLAGS_CUTOUTS_ONLY : 0);
 	}
 
 	if (p_opaque_render_buffers && scene_state.sss_pass_runs) {
@@ -3817,7 +3822,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	// What is left in the transparent pass keeps its own alpha, a fading cut-out included.
 	p_render_data->scene_data->hard_cutouts = false;
 
-	uint32_t transparent_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, false);
+	uint32_t transparent_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, false, false, false, true);
 
 	rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_ALPHA, p_render_data, is_multiview, radiance_texture, samplers, transparent_pass_uniform_buffer_index, true);
 

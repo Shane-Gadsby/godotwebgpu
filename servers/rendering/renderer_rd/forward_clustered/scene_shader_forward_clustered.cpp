@@ -1043,6 +1043,9 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.render_mode_defines["depth_draw_never"] = "#define DEPTH_DRAW_NEVER_USED\n";
 		actions.render_mode_defines["depth_draw_always"] = "#define DEPTH_DRAW_ALWAYS_USED\n";
 		actions.render_mode_defines["depth_test_disabled"] = "#define DEPTH_TEST_DISABLED_USED\n";
+		actions.render_mode_defines["depth_test_inverted"] = "#define DEPTH_TEST_INVERTED_USED\n";
+		actions.render_mode_defines["alpha_to_coverage"] = "#define ALPHA_TO_COVERAGE_USED\n";
+		actions.render_mode_defines["alpha_to_coverage_and_one"] = "#define ALPHA_TO_COVERAGE_USED\n";
 		actions.stencil_mode_defines["write"] = "#define STENCIL_WRITE_USED\n";
 		actions.stencil_mode_defines["write_depth_fail"] = "#define STENCIL_WRITE_USED\n";
 
