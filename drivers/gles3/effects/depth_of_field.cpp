@@ -285,6 +285,7 @@ void DepthOfField::process(const Parameters &p_params, Buffers &r_buffers) {
 			shader.version_set_uniform(DepthOfFieldShaderGLES3::UV_OFFSET, -0.25f / half_size.x, -0.25f / half_size.y, shader_version, gather_mode, base_spec);
 			shader.version_set_uniform(DepthOfFieldShaderGLES3::REACH_SIZE, blur_size, shader_version, gather_mode, base_spec);
 			shader.version_set_uniform(DepthOfFieldShaderGLES3::RADIUS_STEP, quality_scale[quality], shader_version, gather_mode, base_spec);
+			shader.version_set_uniform(DepthOfFieldShaderGLES3::PHYSICAL_SIZE, sized_gather ? 1.0f : 0.0f, shader_version, gather_mode, base_spec);
 			if (aperture) {
 				shader.version_set_uniform(DepthOfFieldShaderGLES3::APERTURE_FLAGS, shape.custom ? 1.0f : 0.0f, shape.custom && shape.cats_eye_offset > 0.0f ? 1.0f : 0.0f, shader_version, gather_mode, base_spec);
 				shader.version_set_uniform(DepthOfFieldShaderGLES3::BLADE_COUNT, float(shape.blade_count), shader_version, gather_mode, base_spec);

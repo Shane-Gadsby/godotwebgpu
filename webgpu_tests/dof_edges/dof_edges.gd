@@ -276,7 +276,10 @@ func _measure_energy() -> void:
 	quad.size = Vector2(0.03, 0.03)
 	point.mesh = quad
 	var shader := Shader.new()
-	shader.code = "shader_type spatial;\nrender_mode unshaded;\nvoid fragment() { ALBEDO = vec3(40.0); }\n"
+	# Compatibility decodes the frame's light with an approximation of sRGB that reads values above 1 too high, a bright
+	# sharp point more than the faint light spread from it, so it is measured with a point within range.
+	var level := 0.9 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 40.0
+	shader.code = "shader_type spatial;\nrender_mode unshaded;\nvoid fragment() { ALBEDO = vec3(%f); }\n" % level
 	var material := ShaderMaterial.new()
 	material.shader = shader
 	point.material_override = material
@@ -288,11 +291,9 @@ func _measure_energy() -> void:
 	cam.attributes = attrs
 	var kept := _light(await _capture()) / maxf(sharp, 1e-6)
 	var ok := kept >= 0.85 and kept <= 1.1
-	# Compatibility's gather still averages the samples alike (board task 1191).
-	var known := not ok and RenderingServer.get_current_rendering_method() == "gl_compatibility"
-	if not ok and not known:
+	if not ok:
 		failures += 1
-	print("DOFEDGE %s point_light kept=%.3f (0.85 to 1.1)" % ["PASS" if ok else ("KNOWN" if known else "FAIL"), kept])
+	print("DOFEDGE %s point_light kept=%.3f (0.85 to 1.1)" % ["PASS" if ok else "FAIL", kept])
 	point.queue_free()
 
 	var ground := MeshInstance3D.new()

@@ -696,7 +696,7 @@ webgpu_tests/dof_nan/run.sh
 # or xvfb-run, and a real card). On Forward+ it also checks that the bokeh of a physically sized blur at the default
 # shape and quality is round and solid (1180), with the hexagon as the control. Everywhere: the blur of a bright object in
 # front of the focus spreads into the sharp pixels of the tiles beside it (1184), and a small bright point keeps its light
-# (1185; Compatibility does not yet and prints KNOWN, 1191):
+# (1185, and 1191 for Compatibility):
 webgpu_tests/dof_edges/run.sh
 
 # The project manager's update check against this fork's GitHub releases (an engine unit test: needs an editor
