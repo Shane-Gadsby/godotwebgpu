@@ -8975,7 +8975,7 @@ The working notes these entries (4.577 to 4.664) were condensed from, with every
 - Transmittance (1181): an area light, and an omni light in Dual Paraboloid mode, reads up to about 1.5 mm thin (4.678). Branch `w1181` (98118ee9d92) fixes it but stripes floors; not merged.
 - World radiance cache (1127): card 1182, before it can be on by default (4.679).
 - Ray traced GI and reflections (1125): only one bounce is followed off screen with the cache off; the denoiser takes much of the bounce light (room A shade reads about 1.5 times truth unfiltered, 0.75 filtered).
-- Depth of field (1180): cheaper round bokeh is card 1184, grey bright points 1185, Compatibility's edges 1183 (4.682).
+- Depth of field (1180): cheaper round bokeh is card 1184, grey bright points 1185 (4.682).
 - Strand hair (1121, 1163): no XR, orthographic cameras, VoxelGI, SDFGI or LightmapGI; no reflections from probes and no light or probe cull masks. Area lights are approximated.
 - Cinematic preset on the web and slow cards (1152, 1160): SDFGI integrate costs 2.4 ms in the racing scene on the web (cause unknown); `lighting_truth` `preset` rows need new ranges.
 - Meshes (1157): a mesh loaded from a file, or first read later, still returns nothing on the first web read.
@@ -19225,6 +19225,20 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - Against the 128 view lens reference, PSNR / mean error: f/1.4 29.59 / 2.87 to 28.83 / 2.16, f/4 34.14 / 1.54 to 33.57 / 1.10. Small bright points are greyer than the lens with every shape (1185). Compatibility still changes edges in focus (1183).
 - `wgsl_precompile.py` lists engine variants by hand: a variant added to a `ShaderRD` and not there is converted at export or at run time, and converter smoke does not notice (the module count stays the same). `fill` and the older resolved depth variant were missing.
 - Test: `webgpu_tests/dof_edges/` (also measures how round a bright point is, with the hexagon as control), `dof_nan/`, `converter_smoke/`.
+
+### 4.683 1183: Compatibility depth of field leaves the edges of things in focus alone (December 2026) *(board task 1183)*
+
+- The two faults of 1179 (4.681), in `drivers/gles3`. With MSAA a partly covered pixel on an in-focus silhouette had the background's depth, so it was blurred. The half-size gathers carried the object's colour into the background in blocks (up to 134 of 255 levels).
+- The upsample leaves out half-size texels of sharp surfaces (`upsample_weight()`). OpenGL ES 3.0 and WebGL 2 cannot read multisampled depth and the blit does not average, so the edge coverage comes from the colour: how far a pixel lies from its blurred neighbour towards its in-focus one. Only with MSAA, only on silhouettes.
+- Known limit: over a detailed background, a ring of at most one pixel beside a silhouette can stay sharp.
+- `webgpu_tests/dof_edges/run.sh` runs Compatibility too: RTX 4080, native and WebGL 2, the old build fails 22 of 24 cases, the new one passes all. User, H1139: looks right. Timing: queue job 4521.
+
+### 4.684 1186, 1187: `Animation.compress()` keeps every key, and no longer crashes or hangs (December 2026) *(board tasks 1186, 1187)*
+
+- Encoder faults, in upstream Godot too. When a full page rolled a frame back, the last time packet still counted the rolled back key; a count of 17 wrapped its 4 bit field to 1 and the packet was lost. Any arguments, any track type: up to 55.5 degrees out on the library game's 24 clips, now 0.08, same size. Frame rate and split tolerance only move the page ends.
+- The page size check ran before any key was counted, so 250 position tracks at 8192 bytes crashed. A page now grows when a frame does not fit. Gaps over 65535 frames no longer loop for ever. Negative key times, 0 fps and thousands of keys of one track in one frame are errors that leave the clip as it was.
+- The format and the decoder are unchanged. Clips that compressed before come out byte for byte the same, apart from those the first fault damaged: these need compressing (or reimporting) again.
+- Both commits (104fc6631cd, 956c107a97e) apply to `upstream/master`; nothing was sent. Seen by reading only: a packet whose keys all fall in one frame may store a wrong frame delta width.
 
 ## 5. References: retired docs
 
