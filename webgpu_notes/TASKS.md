@@ -19339,6 +19339,15 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - Left: on that person the alpha pass reads 10 to 18% brighter than the opaque pass, also with the VoxelGI hidden (carded). DLSS and DLAA were not run after the fix (same path as MSAA).
 - Test: `webgpu_tests/voxel_gi_alpha_pass/run.sh` (36 failures with the old editor).
 
+### 4.698 1198: MetaHuman hair simulation, the same result for less work (December 2026) *(board task 1198)*
+
+- The solver went one point of one guide at a time and tested all five capsules against each. It takes four guides side by side (SSE, NEON, wasm SIMD, plain C++ in double builds), measures the groomed distances from the capsules once, and leaves out capsules a block of guides cannot reach. Bit for bit the old offsets over 600 frames of two real heads (x86_64).
+- `simulating = false` still ran the worker whenever the character moved; it hands nothing over now.
+- Worker ms a frame, headless, 60 fps: 1 head 4.2 to 1.2, 4 heads 19.3 to 5.5, 12 heads 67 to 23 or 24, 12 with `simulating = false` 3.5 to 0.002.
+- The NEON and MSVC builds have not been compiled, and no web export was run.
+- Open: the importer's `simulation_distance` (7.04 m = 6 x 1.15 x 1.02, where the last strands go) is plain metres while the strand distances scale with screen size, so on a 4K view or a long lens strands are still drawn when the simulation stops.
+- Tests: `[MetaHuman] Hair solver`, `test_metahuman_hair.h`.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
