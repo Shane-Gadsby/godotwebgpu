@@ -54,13 +54,18 @@ BokehDOF::BokehDOF(bool p_prefer_raster_effects) {
 	// See BOKEH_GEN_BLUR_SIZE_RESOLVED_DEPTH's doc comment (bokeh_dof.h) for why this
 	// needs to be a real second variant rather than a parameter.
 	bokeh_modes.push_back("\n#define MODE_GEN_BLUR_SIZE\n#define DEPTH_IS_STORAGE_FORMAT\n");
+	bokeh_modes.push_back("\n#define MODE_FILL_BOKEH\n");
 	if (prefer_raster_effects) {
 		bokeh.raster_shader.initialize(bokeh_modes);
+		bokeh.raster_shader.set_variant_enabled(BOKEH_FILL, false);
 
 		bokeh.shader_version = bokeh.raster_shader.version_create();
 
-		const int att_count[BOKEH_MAX] = { 1, 2, 1, 2, 1, 2, 1, 1 };
+		const int att_count[BOKEH_MAX] = { 1, 2, 1, 2, 1, 2, 1, 1, 1 };
 		for (int i = 0; i < BOKEH_MAX; i++) {
+			if (i == BOKEH_FILL) {
+				continue;
+			}
 			RD::PipelineColorBlendState blend_state = (i == BOKEH_COMPOSITE) ? RD::PipelineColorBlendState::create_blend(att_count[i]) : RD::PipelineColorBlendState::create_disabled(att_count[i]);
 			bokeh.raster_pipelines[i].setup(bokeh.raster_shader.version_get_shader(bokeh.shader_version, i), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), blend_state, 0);
 		}
@@ -216,16 +221,24 @@ void BokehDOF::bokeh_dof_compute(const BokehBuffers &p_buffers, RID p_camera_att
 
 	bokeh.push_constant.blur_scale = 0.5;
 
+	// A lens draws round bokeh: with a physically-sized blur and the project's shape and quality both left at their
+	// defaults (Hexagon, Low), the circle gathers at that quality, with its gaps filled. A project that chose either
+	// keeps it.
+	const bool round_bokeh = sized_gather && bokeh_shape == RSE::DOF_BOKEH_HEXAGON && blur_quality == RSE::DOF_BLUR_QUALITY_LOW && GLOBAL_GET_CACHED(bool, "rendering/camera/depth_of_field/depth_of_field_physical_round_bokeh");
+
 	// The aperture's shape (CameraAttributes): a custom shape needs the circular gather; tilt-shift makes every pixel's
 	// focus distance its own, so both sides run.
-	if (_setup_bokeh_shape(p_camera_attributes, p_buffers.base_texture_size, p_cam_projection, p_cam_orthogonal)) {
+	if (_setup_bokeh_shape(p_camera_attributes, p_buffers.base_texture_size, p_cam_projection, p_cam_orthogonal) || round_bokeh) {
 		bokeh_shape = RSE::DOF_BOKEH_CIRCLE;
 	}
 	_setup_longitudinal_ca(p_camera_attributes);
 	if (sized_gather) {
 		bokeh.push_constant.shape_flags |= BOKEH_PHYSICAL_SIZE;
 		if (bokeh_shape == RSE::DOF_BOKEH_CIRCLE && dof_near_size < 0.0 && dof_far_size < 0.0) {
-			bokeh.push_constant.blur_size = _physical_circle_reach(p_buffers.base_texture_size, physical_reach);
+			const float circle_reach = _physical_circle_reach(p_buffers.base_texture_size, physical_reach);
+			// The round default reaches as far as the lens blurs the distance (up to the setting, as the hexagon it
+			// replaces did), so no lens loses blur size by it; a long, wide-open lens pays for the larger circle.
+			bokeh.push_constant.blur_size = round_bokeh ? CLAMP(bokeh_size, circle_reach, physical_reach) : circle_reach;
 		}
 	}
 	if (bokeh.push_constant.shape_flags & BOKEH_SHAPE_TILT) {
@@ -353,6 +366,12 @@ void BokehDOF::bokeh_dof_compute(const BokehBuffers &p_buffers, RID p_camera_att
 
 		bokeh.push_constant.steps = 0;
 		bokeh.push_constant.blur_scale = quality_scale[blur_quality];
+		if (round_bokeh) {
+			// The round default takes Medium's samples (Low's leave small blurs in lumps). Past the circle's usual
+			// reach they spread with it, so that the cost grows with the reach, not with its square.
+			const float circle_reach = _physical_circle_reach(p_buffers.base_texture_size, physical_reach);
+			bokeh.push_constant.blur_scale = quality_scale[RSE::DOF_BLUR_QUALITY_MEDIUM] * MAX(1.0f, bokeh.push_constant.blur_size / circle_reach);
+		}
 
 		//circle always runs in half size, otherwise too expensive
 
@@ -370,6 +389,20 @@ void BokehDOF::bokeh_dof_compute(const BokehBuffers &p_buffers, RID p_camera_att
 
 		//circle is just one pass, then upscale
 
+		if (round_bokeh) {
+			// A small tent over the gathered image smooths what is left of the gaps between the samples, for far less
+			// than the High quality's twice as many.
+			shader = bokeh.compute_shader.version_get_shader(bokeh.shader_version, BOKEH_FILL);
+			ERR_FAIL_COND(shader.is_null());
+
+			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, bokeh.compute_pipelines[BOKEH_FILL].get_rid());
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_half_image1), 0);
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_half_texture0), 1);
+			RD::get_singleton()->compute_list_set_push_constant(compute_list, &bokeh.push_constant, sizeof(BokehPushConstant));
+			RD::get_singleton()->compute_list_dispatch_threads(compute_list, bokeh.push_constant.size[0], bokeh.push_constant.size[1], 1);
+			RD::get_singleton()->compute_list_add_barrier(compute_list);
+		}
+
 		// upscale
 
 		shader = bokeh.compute_shader.version_get_shader(bokeh.shader_version, BOKEH_COMPOSITE);
@@ -378,7 +411,7 @@ void BokehDOF::bokeh_dof_compute(const BokehBuffers &p_buffers, RID p_camera_att
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, bokeh.compute_pipelines[BOKEH_COMPOSITE].get_rid());
 
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_base_image), 0);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_half_texture0), 1);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, round_bokeh ? u_half_texture1 : u_half_texture0), 1);
 
 		bokeh.push_constant.size[0] = p_buffers.base_texture_size.x;
 		bokeh.push_constant.size[1] = p_buffers.base_texture_size.y;
