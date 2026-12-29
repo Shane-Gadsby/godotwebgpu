@@ -540,8 +540,12 @@ M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_circular_comp.wgs
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_circular_comp.wgsl --keep-rw 0,60,154,271,286,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_composite_comp.wgsl 0,60,134,154,158,271,286,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_composite_comp.wgsl --keep-rw 0,60,134,154,158,271,286,456
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_fill_comp.wgsl 0,60,154,271,286,456
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_fill_comp.wgsl --keep-rw 0,60,154,271,286,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_gen_blur_comp.wgsl 0,6,60,134,154,158,271,287,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_gen_blur_comp.wgsl --keep-rw 0,6,60,134,154,158,271,287,456
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_gen_blur_resolved_depth_comp.wgsl 0,60,134,154,158,271,286,456
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_gen_blur_resolved_depth_comp.wgsl --keep-rw 0,60,134,154,158,271,286,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_hex_weight_comp.wgsl 0,60,154,271,286,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_hex_weight_comp.wgsl --keep-rw 0,60,154,271,286,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_box_frag.wgsl 0,37,60,149,158,271,286,456

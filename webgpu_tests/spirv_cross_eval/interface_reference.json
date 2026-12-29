@@ -1,4 +1,4 @@
-{"source": "webgpu-4.8 at 2c592949c68",
+{"source": "webgpu-4.8 with depth of field's fill and resolved depth variants (1180)",
  "modules": {
   "servers_rendering_renderer_rd_shaders_blit.glsl_default_frag.wgsl": {"bindings": [[0, 0, "sampler"], [0, 1, "texture_2d"], [3, 120, "<storage,read>"]], "overrides": []},
   "servers_rendering_renderer_rd_shaders_blit.glsl_default_vert.wgsl": {"bindings": [[3, 120, "<storage,read>"]], "overrides": []},
@@ -38,7 +38,9 @@
   "servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_box_weight_comp.wgsl": {"bindings": [[0, 0, "texture_storage_2d<rgba16float,write>"], [1, 0, "sampler"], [1, 1, "texture_2d"], [3, 120, "<storage,read>"]], "overrides": []},
   "servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_circular_comp.wgsl": {"bindings": [[0, 0, "texture_storage_2d<rgba16float,write>"], [1, 0, "sampler"], [1, 1, "texture_2d"], [3, 120, "<storage,read>"]], "overrides": []},
   "servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_composite_comp.wgsl": {"bindings": [[0, 0, "texture_storage_2d<rgba16float,read_write>"], [1, 0, "sampler"], [1, 1, "texture_2d"], [3, 120, "<storage,read>"]], "overrides": []},
+  "servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_fill_comp.wgsl": {"bindings": [[0, 0, "texture_storage_2d<rgba16float,write>"], [1, 0, "sampler"], [1, 1, "texture_2d"], [3, 120, "<storage,read>"]], "overrides": []},
   "servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_gen_blur_comp.wgsl": {"bindings": [[0, 0, "texture_storage_2d<rgba16float,read_write>"], [1, 0, "sampler"], [1, 1, "texture_2d"], [3, 120, "<storage,read>"]], "overrides": []},
+  "servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_gen_blur_resolved_depth_comp.wgsl": {"bindings": [[0, 0, "texture_storage_2d<rgba16float,read_write>"], [1, 0, "sampler"], [1, 1, "texture_2d"], [3, 120, "<storage,read>"]], "overrides": []},
   "servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_hex_weight_comp.wgsl": {"bindings": [[0, 0, "texture_storage_2d<rgba16float,write>"], [1, 0, "sampler"], [1, 1, "texture_2d"], [3, 120, "<storage,read>"]], "overrides": []},
   "servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_box_frag.wgsl": {"bindings": [[0, 0, "sampler"], [0, 1, "texture_2d"], [1, 0, "sampler"], [1, 1, "texture_2d"], [3, 120, "<storage,read>"]], "overrides": []},
   "servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_box_vert.wgsl": {"bindings": [], "overrides": []},

@@ -8975,7 +8975,7 @@ The working notes these entries (4.577 to 4.664) were condensed from, with every
 - Transmittance (1181): an area light, and an omni light in Dual Paraboloid mode, reads up to about 1.5 mm thin (4.678). Branch `w1181` (98118ee9d92) fixes it but stripes floors; not merged.
 - World radiance cache (1127): card 1182, before it can be on by default (4.679).
 - Ray traced GI and reflections (1125): only one bounce is followed off screen with the cache off; the denoiser takes much of the bounce light (room A shade reads about 1.5 times truth unfiltered, 0.75 filtered).
-- Depth of field against Unreal (1102): card 1180 (dotted bokeh, stepped blur at the default quality), under way on another branch.
+- Depth of field (1180): cheaper round bokeh is card 1184, grey bright points 1185, Compatibility's edges 1183 (4.682).
 - Strand hair (1121, 1163): no XR, orthographic cameras, VoxelGI, SDFGI or LightmapGI; no reflections from probes and no light or probe cull masks. Area lights are approximated.
 - Cinematic preset on the web and slow cards (1152, 1160): SDFGI integrate costs 2.4 ms in the racing scene on the web (cause unknown); `lighting_truth` `preset` rows need new ranges.
 - Meshes (1157): a mesh loaded from a file, or first read later, still returns nothing on the first web read.
@@ -19217,6 +19217,14 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - Now `bokeh_edge_coverage()` gives such a pixel the in-focus blur size and `bokeh_upsample_weight()` leaves sharp texels out of the upsample. No setting; pictures change at silhouettes only (everywhere in focus on Mobile), towards the picture without depth of field.
 - Left: a faint fringe beside the silhouette (at most 28 of 255). Not looked at in a running web export.
 - Test: `webgpu_tests/dof_edges/run.sh` (36 cases, 32 failed before), with `dof_nan/`.
+
+### 4.682 1180: Round bokeh for cameras with a physical blur size (December 2026) *(board task 1180)*
+
+- At the project defaults (Hexagon, Low) a `CameraAttributesPhysical` with `dof_physical_blur_size` drew bright points as dotted hexagons and blurred in steps. On Forward+ it now takes the circular gather with Medium's samples and a 3x3 tent (`BOKEH_FILL`; Jimenez, SIGGRAPH 2014). `rendering/camera/depth_of_field/depth_of_field_physical_round_bokeh`, **on** (user, H1138: keep it on, knowing the cost). A project's own shape or quality wins; Practical cameras, physical blur size off (the default), Mobile, Compatibility and the cinematic preset do not change.
+- GTX 1080, 1080p, the depth of field passes (bq 4496): 50 mm f/1.4 1.09 to 5.49 ms, 85 mm f/1.4 1.09 to 10.37 ms. RTX 4080 job 4497 queued. Cutting it (a tile maximum of the blur size) is card 1184.
+- Against the 128 view lens reference, PSNR / mean error: f/1.4 29.59 / 2.87 to 28.83 / 2.16, f/4 34.14 / 1.54 to 33.57 / 1.10. Small bright points are greyer than the lens with every shape (1185). Compatibility still changes edges in focus (1183).
+- `wgsl_precompile.py` lists engine variants by hand: a variant added to a `ShaderRD` and not there is converted at export or at run time, and converter smoke does not notice (the module count stays the same). `fill` and the older resolved depth variant were missing.
+- Test: `webgpu_tests/dof_edges/` (also measures how round a bright point is, with the hexagon as control), `dof_nan/`, `converter_smoke/`.
 
 ## 5. References: retired docs
 

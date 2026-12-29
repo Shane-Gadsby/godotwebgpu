@@ -555,6 +555,8 @@ SHADER_REGISTRY = [
         ("hex_weight", "\n#define MODE_BOKEH_HEXAGONAL\n#define OUTPUT_WEIGHT\n", [COMP]),
         ("circular", "\n#define MODE_BOKEH_CIRCULAR\n#define OUTPUT_WEIGHT\n", [COMP]),
         ("composite", "\n#define MODE_COMPOSITE_BOKEH\n", [COMP]),
+        ("gen_blur_resolved_depth", "\n#define MODE_GEN_BLUR_SIZE\n#define DEPTH_IS_STORAGE_FORMAT\n", [COMP]),
+        ("fill", "\n#define MODE_FILL_BOKEH\n", [COMP]),
     ]),
 
     ("servers/rendering/renderer_rd/shaders/effects/bokeh_dof_raster.glsl",
