@@ -8973,9 +8973,9 @@ The working notes these entries (4.577 to 4.664) were condensed from, with every
 - Ray tracing (1095): find which pair of commands needs the full barrier.
 - Shadows (1126, 1130, 1132): the preset still turns the clipmap off; the clipmap spoiled a sun patch at High before 1130's bias (re-measure `lighting_truth` before turning it on).
 - Transmittance (1181): an area light, and an omni light in Dual Paraboloid mode, reads up to about 1.5 mm thin (4.678). Branch `w1181` (98118ee9d92) fixes it but stripes floors; not merged.
-- World radiance cache (1127): card 1182, before it can be on by default (4.679).
+- World radiance cache (1127): fixed in 1182 (4.690) and off by default by the user's choice (H1142). Its cost has no numbers yet (jobs 4464, 4584).
 - Ray traced GI and reflections (1125): only one bounce is followed off screen with the cache off; the denoiser takes much of the bounce light (room A shade reads about 1.5 times truth unfiltered, 0.75 filtered).
-- Depth of field (1180): cheaper round bokeh is card 1184, grey bright points 1185, Compatibility's edges 1183 (4.682).
+- Depth of field (1180): cheaper round bokeh is card 1184, grey bright points 1185 (4.682).
 - Strand hair (1121, 1163): no XR, orthographic cameras, VoxelGI, SDFGI or LightmapGI; no reflections from probes and no light or probe cull masks. Area lights are approximated.
 - Cinematic preset on the web and slow cards (1152, 1160): SDFGI integrate costs 2.4 ms in the racing scene on the web (cause unknown); `lighting_truth` `preset` rows need new ranges.
 - Meshes (1157): a mesh loaded from a file, or first read later, still returns nothing on the first web read.
@@ -8983,7 +8983,7 @@ The working notes these entries (4.577 to 4.664) were condensed from, with every
 - 2D native GL (1140): about 9% on changing sprites and text from after 903/943; the 16 vertex limit measured on a GTX 1080 only.
 - MetaHuman (1069 to 1091): teeth shade is fixed, the body has no occlusion, grooms are not occluders; an open mouth's corner still differs a little with 8 weights against 12; fewer guides at middle distance is not built.
 - Contact shadows (1084): choose lamps by screen effect and restrict each pass to its rectangle.
-- Sprites moving in Compatibility (1161): native is about +7.7% (not split); other `srgb_to_linear()` ternaries may cost the same on the web.
+- Compatibility on the web (1161): other `srgb_to_linear()` ternaries may cost what the fixed one did.
 - FSR (1099, 1166): the FSR 2 wake at history 2.0 stays (4.675); MSAA under FSR 3 needs a velocity resolve that keeps object motion.
 - SDFGI (1128): at Y scale 75%, bright bands after walking in are fixed for occlusion only (1156); room A shade and the doorway at Y 100% miss the card's criteria.
 - Parallax (1105): timing on the RTX 4080 (job 4340) and on the web.
@@ -19118,7 +19118,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 - A canvas part changed four times running is not hashed for 4, 8, up to 64 frames (native moving sprites 0.134 to 0.121 ms on an RTX 4080, hand runs). A canvas that stops after a long run is replayed up to 65 frames later. `GODOT_CANVAS_WORK_LOG=1` has a `hashed=` field. Test: `gl_canvas_replay/`.
 - WebGL 2's remaining gap was three `powf` calls a rect: Clang for WebAssembly ran `linear_colors ? color.srgb_to_linear() : color` unconditionally (`_canvas_color()`, from 920). The decode is now a `_NO_INLINE_` function (§3 trap 356). 1,000 moving sprites on a GTX 1080 (bq 4423): 0.2725 ms before 917, 0.33 broken (+18.3%), 0.28 fixed (+1.3%); still sprites keep -36%.
-- Native moving sprites are still about +7.7% against 26 December (GTX 1080, bq 4244), spread over the Compatibility commits of 26 and 27 December and not split further.
+- Native moving sprites were still about +7.7% against 26 December (GTX 1080, bq 4244): fixed, 4.687.
 
 ### 4.668 1105: Parallax occlusion with depth offset and self shadow (December 2026) *(board task 1105)*
 
@@ -19138,7 +19138,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 - No export template had DLSS, so `is_dlss_supported()` was false in every exported game. `build-linux.sh --dlss-templates` (off by default, refused without the SDK) builds `linux_{debug,release}.x86_64.dlss`, kept out of the `.tpz`; a later run without the flag removes them. The preset option `dlss/enabled` (off) replaces `dlss/runtime_libraries`; on, the export fails without the template or the "rel" libraries (`GODOT_DLSS_PATH`, else `dlss/rel`).
 - For your own games only: never public templates or releases. `misc/scripts/check_no_nvidia.py` enforces it in the release workflow, `release_preflight.sh` and on the `.tpz`.
-- Another project must rebuild with `--dlss-templates` and turn `dlss/enabled` on in its preset. Proven on an RTX 4080 SUPER export under Xvfb; `webgpu_tests/dlss_export/run.sh` (28 checks, no GPU). Left: one full `--dlss-templates` run at the install, and Windows (card 1175).
+- Another project must rebuild with `--dlss-templates` and turn `dlss/enabled` on in its preset. Proven on an RTX 4080 SUPER export under Xvfb; `webgpu_tests/dlss_export/run.sh` (28 checks, no GPU). The full `--dlss-templates` run was the install of 29 December. Windows: 4.685.
 
 ### 4.671 1172: Cheaper contact hardening sun shadows (December 2026) *(board task 1172)*
 
@@ -19200,7 +19200,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - `rt_hit_shade()` added unoccluded sky light to every surface shaded from the hit table: a windowless room read 90 times the path traced picture, room A shade 3.45 to 7.16. Each such hit now casts one ray for the environment, and where it meets geometry that surface is shaded once (`rt_hit_bounce()`: direct light and emission, no third surface).
 - At High, two of a pixel's four off screen hits get the further ray (weighted reservoir sampling, Chao 1982; one was too noisy and the denoiser darkened it). `rendering/raytracing/global_illumination/environment_rays` (default 0; 1 = every hit). RTX 4080 SUPER, 1080p, High: about 1.16 ms before, 1.41 now, 1.63 with every hit (by hand).
 - Multiples of truth at High: room A shade 0.85 / 0.70 (every hit 0.87 / 0.75), windowless room about 1.5, mirror in room A shade 0.20.
-- World radiance cache (1127): `rendering/raytracing/world_radiance_cache`, **off by default** (H1129). World space hash grid (Binder 2018, Gautron 2020, SHaRC and GI-1.0 docs), 32 MiB a viewport, at most 32768 cells updated a frame. On: room A shade 1.07 / 1.10, mirror 0.99, but the windowless room 1.93 to 2.17 (cause not found) and results are not repeatable to the pixel (a GPU race for which ray reaches a cell first). Left: card 1182.
+- World radiance cache (1127): `rendering/raytracing/world_radiance_cache`, **off by default** (H1129). World space hash grid (Binder 2018, Gautron 2020, SHaRC and GI-1.0 docs), 32 MiB a viewport, at most 32768 cells updated a frame. On: room A shade 1.07 / 1.10, mirror 0.99, but the windowless room 1.93 to 2.17 and results were not repeatable to the pixel (a GPU race for which ray reaches a cell first): both fixed in 1182 (4.690).
 - Debugging: `GODOT_RT_SKIP=skyocclusion` (before 1125), `secondhit`, `worldcache`; `GODOT_RT_TUNE_GI=envrays=N`, `firefly=N`; `GODOT_RT_WORLD_CACHE=0|1|debug` (the debug view was never looked at). Ray queries, so never baked or converted for WebGPU.
 - Tests: `webgpu_tests/lighting_truth/` (`rtgi_*`, `rtrefl`, `rtgi_high_every_hit`, `rtgi_high_cache`, `rtrefl_cache`, a lamp switched off behind the camera) and `webgpu_tests/raytracing/`. Time ray traced passes at full GPU clock only (trap 126; the raytracing tier's `bench` mode now renders into a quarter size window). The racing scene was not timed.
 
@@ -19221,10 +19221,70 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 ### 4.682 1180: Round bokeh for cameras with a physical blur size (December 2026) *(board task 1180)*
 
 - At the project defaults (Hexagon, Low) a `CameraAttributesPhysical` with `dof_physical_blur_size` drew bright points as dotted hexagons and blurred in steps. On Forward+ it now takes the circular gather with Medium's samples and a 3x3 tent (`BOKEH_FILL`; Jimenez, SIGGRAPH 2014). `rendering/camera/depth_of_field/depth_of_field_physical_round_bokeh`, **on** (user, H1138: keep it on, knowing the cost). A project's own shape or quality wins; Practical cameras, physical blur size off (the default), Mobile, Compatibility and the cinematic preset do not change.
-- GTX 1080, 1080p, the depth of field passes (bq 4496): 50 mm f/1.4 1.09 to 5.49 ms, 85 mm f/1.4 1.09 to 10.37 ms. RTX 4080 job 4497 queued. Cutting it (a tile maximum of the blur size) is card 1184.
-- Against the 128 view lens reference, PSNR / mean error: f/1.4 29.59 / 2.87 to 28.83 / 2.16, f/4 34.14 / 1.54 to 33.57 / 1.10. Small bright points are greyer than the lens with every shape (1185). Compatibility still changes edges in focus (1183).
+- GTX 1080, 1080p, the depth of field passes (bq 4496): 50 mm f/1.4 1.09 to 5.49 ms, 85 mm f/1.4 1.09 to 10.37 ms. RTX 4080 job 4497 queued. Cut by 1184 (4.688).
+- Against the 128 view lens reference, PSNR / mean error: f/1.4 29.59 / 2.87 to 28.83 / 2.16, f/4 34.14 / 1.54 to 33.57 / 1.10. Small bright points were greyer than the lens (1185, 4.688) and Compatibility changed edges in focus (1183, 4.683): both fixed.
 - `wgsl_precompile.py` lists engine variants by hand: a variant added to a `ShaderRD` and not there is converted at export or at run time, and converter smoke does not notice (the module count stays the same). `fill` and the older resolved depth variant were missing.
 - Test: `webgpu_tests/dof_edges/` (also measures how round a bright point is, with the hexagon as control), `dof_nan/`, `converter_smoke/`.
+
+### 4.683 1183: Compatibility depth of field leaves the edges of things in focus alone (December 2026) *(board task 1183)*
+
+- The two faults of 1179 (4.681), in `drivers/gles3`. With MSAA a partly covered pixel on an in-focus silhouette had the background's depth, so it was blurred. The half-size gathers carried the object's colour into the background in blocks (up to 134 of 255 levels).
+- The upsample leaves out half-size texels of sharp surfaces (`upsample_weight()`). OpenGL ES 3.0 and WebGL 2 cannot read multisampled depth and the blit does not average, so the edge coverage comes from the colour: how far a pixel lies from its blurred neighbour towards its in-focus one. Only with MSAA, only on silhouettes.
+- Known limit: over a detailed background, a ring of at most one pixel beside a silhouette can stay sharp.
+- `webgpu_tests/dof_edges/run.sh` runs Compatibility too: RTX 4080, native and WebGL 2, the old build fails 22 of 24 cases, the new one passes all. User, H1139: looks right (on the first version; the cheaper pass gives the same test numbers).
+- Cost on a GTX 1080 at 1080p, most of the frame blurred, whole viewport: 0.754 to 0.822 ms with MSAA 4x (+9%), 0.576 to 0.587 ms without (+2%, job 4539). The first version read all eight neighbours and cost +41% and +7% (job 4527). WebGL 2 kept its frame rate; its GPU cost was not measured.
+
+### 4.684 1186, 1187: `Animation.compress()` keeps every key, and no longer crashes or hangs (December 2026) *(board tasks 1186, 1187)*
+
+- Encoder faults, in upstream Godot too. When a full page rolled a frame back, the last time packet still counted the rolled back key; a count of 17 wrapped its 4 bit field to 1 and the packet was lost. Any arguments, any track type: up to 55.5 degrees out on the library game's 24 clips, now 0.08, same size. Frame rate and split tolerance only move the page ends.
+- The page size check ran before any key was counted, so 250 position tracks at 8192 bytes crashed. A page now grows when a frame does not fit. Gaps over 65535 frames no longer loop for ever. Negative key times, 0 fps and thousands of keys of one track in one frame are errors that leave the clip as it was.
+- The format and the decoder are unchanged. Clips that compressed before come out byte for byte the same, apart from those the first fault damaged: these need compressing (or reimporting) again.
+- Both commits (104fc6631cd, 956c107a97e) apply to `upstream/master`; nothing was sent. Seen by reading only: a packet whose keys all fall in one frame may store a wrong frame delta width.
+
+### 4.685 1175: DLSS in your own exported Windows games (December 2026) *(board task 1175)*
+
+- The Windows preset has `dlss/enabled` (off), as Linux has: it takes `windows_{debug,release}_x86_64.dlss.exe`, copies NVIDIA's DLLs and licence text beside the game, never re-signs them, and says what is missing. Both exporters share the checks (`editor/export/dlss_export_plugin.*`). The Linux export ships the licence text now too.
+- SDK: `misc/scripts/install_dlss.py --platform linux|windows|all` (default: the host), pinned by SHA-256. Templates: `build-linux.sh --dlss-windows-templates` here, `build-windows.ps1 -DlssTemplates` on Windows. Never in the `.tpz`; `check_no_nvidia.py` knows every name.
+- NVIDIA's static library is MSVC's, which MinGW cannot link. `lld-link` turns it into `godot_dlss_ngx.dll` (30 plain C functions, no source of ours) against the MSVC CRT in `dlss_msvc_sysroot` (here `applications/xwin-msvc/sdk`). `dlss_vulkan.cpp` therefore reads NGX parameters only through the C functions: the two compilers lay C++ vtables out differently. A whole clang-cl build was rejected, because SCons' MSVC support does not run on Linux.
+- Really run: a MinGW release template, exported from Linux, under GE-Proton10-34 on the RTX 4080: `dlss=true rr=true`, and the dev DLL's watermark is drawn over the game. Plain Wine and the Windows 11 VM without an RTX card fall back to FSR 2. Under Xvfb, Proton needs a display mode with a refresh rate (DXVK divides by zero otherwise).
+- Not proven: real Windows with an RTX card, the MSVC build and `build-windows.ps1` (parsed only), frame generation on Windows (its DLL was not in the export).
+- The MinGW Windows build did not compile before this: Windows headers define `pascal`, `near` and `P_WAIT` as macros, against names in `html_view_input.cpp`, `canvas_lighting_2d.cpp` and `dialogue_runner`. No regular build here covers Windows, so this shows only when somebody builds it: avoid `near`, `far`, `small`, `pascal` and `P_*` as names in shared code.
+- Tests: `webgpu_tests/dlss_export/run.sh` (96 checks, no GPU).
+
+### 4.686 1178, 1189: HTML UI views with no page sleep, and the GDExtension's idle cost (December 2026) *(board tasks 1178, 1189)*
+
+- 1189: with no root element the style, layout and paint flags were never cleared, so a view with no page updated every frame. They count only when there is a page now, and stay set for the next one loaded. 100 empty views, headless on CHI: 87 to 91 us a frame before, 9 to 10 us after. Tests: `[HtmlUI][Idle]`.
+- 1178 (`godot-htmlui-gdextension`, 6c025a0): on stock Godot 100 idle views cost 0.04 ms a frame (job 4534), under the 0.1 ms limit, so the extension keeps them on the process list. Six behaviour tests stock Godot cannot pass are expected failures, with the lines they fail with. No abort in 100 imports. The Windows DLLs load and draw in the Windows 11 VM.
+- The extension's `SConstruct` builds from `../wt-2` unless given `engine=`: a pool slot, whatever that holds. Pass the main tree.
+
+### 4.687 1161: Moving sprites in native Compatibility are back to level (December 2026) *(board task 1161, after 4.667)*
+
+- Counted with callgrind on 1,000 moving sprites: 1,284,608 engine instructions a frame before 917, 1,409,281 on webgpu-4.8, 1,222,782 now, with the same 91 GL calls. It was no single commit: each 2D feature since had added a few checks per rect.
+- `rasterizer_canvas_gles3.cpp`: no positional lights on the canvas skips light selection and all that follows it, a rect looks its batch up once, and the instance is zeroed with one 72 byte `memset` (GCC made about 90 instructions of the loop).
+- Render CPU, GTX 1080 (job 4578, 40 pairs): moving 0.186 ms before 917, 0.203 on webgpu-4.8, 0.189 now (+1.4%, -0.4 to +3.3%). Still sprites keep their -22%. WebGL 2 was not timed: clang had already merged the loop there, and the rest only removes work.
+
+### 4.688 1184, 1185: Round depth of field costs less and lamps keep their light (December 2026) *(board tasks 1184, 1185)*
+
+- 1184: two small passes before the circle gather (compute and raster) find the largest blur of each 16 pixel tile and of the tiles that reach it (Jimenez, SIGGRAPH 2014), and each pixel's gather stops there. The picture is the same: under 0.1 of an 8 bit level native, at most 1 of 255 on the web. Two RGBA16F textures, one texel a tile, come with the blur textures.
+- GTX 1080, 1080p, f/1.4 (bq 4572, with 1185 in "after"): 50 mm 5.49 to 2.99 ms, 85 mm 10.19 to 8.79 ms, Hexagon 1.11. With a long lens nearly the whole frame has the full blur, so there is little to skip; less needs fewer samples, which changes the picture.
+- 1185: the gather averaged its samples alike over the largest disc, so a lamp before the sky kept 74% of its light. A sample behind the focus now weighs (pixel disc / own disc) squared, at most 4 (`bokeh_spread_weight()`), except across the silhouette of something in focus (`bokeh_spread_mixed()`). Kept light 0.74 to 0.99; lamp cores 223 to 241 against 244 in the lens reference. Physically sized blur only. User, H1141: keep it.
+- Still open: the Hexagon drops a quarter of a point's light by construction (1190); Compatibility keeps 40% with the Circle shape (1191, found at the merge: 1183 had added that renderer to the test).
+- Test: `webgpu_tests/dof_edges/`, `near_spread`, `point_light` and `flat_floor`.
+
+### 4.689 1188: A low sun with a size no longer leaks through thin roofs (December 2026) *(board task 1188)*
+
+- The shadow trace (1131, 1172) looks each ray up again a tenth under what it met. Under a thin roof seen at a slant that is less than the roof's depth changes across one texel, so the rafters were lit in dashed stripes. The clipmap also added the receiver plane's rise, which lifted the look over the roof.
+- The look now allows for the spread of the 2x2 depths over the receiver (`shadow_trace_reference()`), never below the receiver's own depth. Mobile has no trace and was never affected.
+- 12 cm roof, sun at 5 to 35 degrees: 15,000 to 25,000 wrongly lit pixels to 0, cascades and clipmap. 2 cm still leaks 800 (3,600 for a sun without a size: bias).
+- GTX 1080 (bq 4586): cascades with a sized sun +2.9 to +4.6% (about 0.1 ms), clipmap within 1.1%, a face with the clipmap at the top tier -4.2%. Two cheaper cascade taps were tried and dropped: comparing first and gathering only when lit cost more (bq 4589), the other still leaked 1,100 to 2,800 pixels.
+- User, H1143: looks right. Test: `roof.tscn` in `webgpu_tests/shadow_penumbra/`.
+
+### 4.690 1182: Ray traced GI without the sky leak, and a repeatable radiance cache (December 2026) *(board task 1182)*
+
+- The windowless room was twice too bright because of the ray traced denoiser, not the cache: alpha (how much of the pixel the trace covers) stalled up to 0.008 short of 1 in RGBA16F, and the scene shader adds sky ambient times what is left. Every alpha write now lands on a 1/2048 step itself (`rt_store_alpha()`), dithered. **It changes ray traced GI and reflections with the cache off too.**
+- Multiples of the path traced picture, High, cache on: windowless room 2.10 to 0.92, sunlit shade 1.07 / 1.10 to 0.95 / 0.94. Cache off (the default): windowless 1.51 to 0.33, sunlit shade 0.85 / 0.70 to 0.72 / 0.52: the leak had been covering for the missing bounces. User, H1142, knowing that: merge, and keep the cache off by default.
+- The cache: `atomicMax` picks each frame's point under a mask, results go to a buffer and a second dispatch applies them, so two runs give the same bytes (unless a probe run or the 131,072 long list fills). Cells over the 32,768 an update works out take turns; before, those past the limit could starve. R2 ray directions: mirror mottling 2.31 to 1.80% (1.07% for the wall seen directly). About 37 MiB a viewport.
+- Test: `webgpu_tests/lighting_truth/` (ranges rewritten; the old editor fails 12 of the new rows).
 
 ## 5. References: retired docs
 

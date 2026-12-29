@@ -4544,6 +4544,7 @@ void RasterizerSceneGLES3::_render_dof(const RenderDataGLES3 *p_render_data, GLu
 	params.orthogonal = p_render_data->cam_orthogonal;
 	params.luminance_multiplier = p_render_data->luminance_multiplier;
 	params.source_linear = rb->is_scene_linear();
+	params.msaa = rb->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
 	depth_of_field->process(params, rb->dof_buffers);
 }
 

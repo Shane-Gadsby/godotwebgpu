@@ -1007,6 +1007,7 @@ private:
 	void _frame(double p_delta);
 	// Task 922: whether _frame() would do anything this frame. A view with nothing changed and nothing timed skips it (_skip_frame()).
 	bool _needs_frame() const;
+	bool _page_work_pending() const; // style, layout or paint is asked for, and there is a page to do it to
 	static void _refresh_images_once();
 	void _skip_frame(double p_delta);
 	uint64_t frames_worked = 0; // frames the view ran in the tree (tests: an idle view adds none)

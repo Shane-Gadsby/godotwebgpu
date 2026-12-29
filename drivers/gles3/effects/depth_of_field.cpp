@@ -259,6 +259,7 @@ void DepthOfField::process(const Parameters &p_params, Buffers &r_buffers) {
 		shader.version_set_uniform(DepthOfFieldShaderGLES3::FAR_BLUR, far_enabled ? 1.0f : 0.0f, far_begin, far_begin + far_transition, bokeh_size, shader_version, coc_mode, coc_spec);
 		shader.version_set_uniform(DepthOfFieldShaderGLES3::PHYSICAL_MODEL, physical_near ? 1.0f : 0.0f, physical_far ? 1.0f : 0.0f, shader_version, coc_mode, coc_spec);
 		shader.version_set_uniform(DepthOfFieldShaderGLES3::BLUR_SIZE, blur_size, shader_version, coc_mode, coc_spec);
+		shader.version_set_uniform(DepthOfFieldShaderGLES3::MSAA_EDGES, p_params.msaa ? 1.0f : 0.0f, shader_version, coc_mode, coc_spec);
 		if (aperture) {
 			// NDC x = (P00 x + P20 z) / -z, so x / -z = (NDC x + P20) / P00 (columns[c][r]); the same for y.
 			const float p00 = p_params.view_projection.columns[0][0];

@@ -9,6 +9,8 @@ extends Node
 # window's starting size (run it at 1920x1080 with --gpu-profile), shown in a window a quarter of it, from the two room A
 # cameras: prints BENCH {"gi_ms": the ray traced passes' GPU time, "frame_ms": the whole frame's}.
 # GODOT_RT_SKIP=skyocclusion in the environment gives the arm without the off screen hits' sky rays.
+# LIGHTING_TRUTH_MOVE=1 keeps the camera and the crate moving, for the cost in a moving scene (with the world radiance cache,
+# new cells all the time).
 # Web: the variants come from the page's query (?variants=a,b&cams=c,d&walk=1), and each picture is downloaded from the page as
 # <variant>_<cam>.f32 (at half size) with window.lightingTruthDone set at the end.
 
@@ -322,10 +324,19 @@ func bench(cams: Dictionary) -> void:
 	var pass_ms := 0.0
 	var frame_ms := 0.0
 	var frames := 0
+	var move := OS.get_environment("LIGHTING_TRUTH_MOVE") == "1"
+	var crate: Node3D = world.get_node("crate")
+	var crate_start := crate.position
 	for cn: String in ["a_patch", "a_away"]:
 		cam.look_at_from_position(v3(cams[cn].eye), v3(cams[cn].at), Vector3.UP)
 		await settle(120)
 		for i in 600:
+			if move:
+				# Ten seconds at 60 frames: a walk across the room and back, turning, with the crate sliding.
+				var swing := sin(i * TAU / 600.0)
+				var eye := v3(cams[cn].eye) + Vector3(-1.5, 0.0, -0.5) * absf(swing)
+				cam.look_at_from_position(eye, v3(cams[cn].at) + Vector3(0.0, 0.0, 1.5) * swing, Vector3.UP)
+				crate.position = crate_start + Vector3(0.0, 0.0, 0.8) * swing
 			await RenderingServer.frame_post_draw
 			var found := 0.0
 			for k in rd.get_captured_timestamps_count() - 1:

@@ -160,6 +160,96 @@ float bokeh_tilt_focus_distance(vec2 p_uv, float p_focus_distance, out float r_s
 	return focus;
 }
 
+// The circle gather reaches only as far as the blur around it needs (board task 1184): a tile maximum of the blur size,
+// dilated to the tiles whose blur can spread into each tile (Jimenez, "Next Generation Post Processing in Call of Duty:
+// Advanced Warfare", SIGGRAPH 2014). The samples left out are all ones the gather would reject, and a rejected sample
+// does not change its mean, so the picture is the same. A tile holds the largest blur size (r) and the largest near
+// (negative) blur size (g), in pixels.
+#define BOKEH_TILE_SIZE 16
+
+// How far a blur of p_blur_size can reach: red and blue (longitudinal chromatic aberration) and a custom aperture
+// narrower across than upright (an anamorphic squeeze under 1) reach past it.
+float bokeh_tile_reach(float p_blur_size) {
+	if ((params.shape_flags & BOKEH_LONGITUDINAL_CA) != 0u) {
+		vec2 ca = unpackHalf2x16(params.longitudinal_ca);
+		p_blur_size = p_blur_size * (1.0 + abs(ca.y)) + abs(ca.x);
+	}
+	if ((params.shape_flags & BOKEH_SHAPE_CUSTOM) != 0u) {
+		p_blur_size *= max(1.0, 1.0 / unpackHalf2x16(params.squeeze_focal_length).x);
+	}
+	return p_blur_size;
+}
+
+// The largest blur sizes of one tile of the blur size image.
+vec2 bokeh_tile_max(sampler2D p_blur_sizes, int p_channel, ivec2 p_tile) {
+	ivec2 from = p_tile * BOKEH_TILE_SIZE;
+	ivec2 to = min(from + BOKEH_TILE_SIZE, textureSize(p_blur_sizes, 0));
+	vec2 largest = vec2(0.0);
+	for (int y = from.y; y < to.y; y++) {
+		for (int x = from.x; x < to.x; x++) {
+			float size = texelFetch(p_blur_sizes, ivec2(x, y), 0)[p_channel];
+			largest = max(largest, vec2(abs(size), -size));
+		}
+	}
+	return largest;
+}
+
+// The maxima of the tiles around p_tile whose blur reaches it (within the gather's own reach, params.blur_size).
+vec2 bokeh_tile_dilate(sampler2D p_tiles, ivec2 p_tile, ivec2 p_tile_count) {
+	float reach = bokeh_gather_reach(params.blur_size);
+	// 2 pixels: a sample reads the texels around it, so it can see a tile it does not land in.
+	int tiles = int(ceil((reach + 2.0) / float(BOKEH_TILE_SIZE)));
+	vec2 largest = vec2(0.0);
+	for (int y = max(p_tile.y - tiles, 0); y <= min(p_tile.y + tiles, p_tile_count.y - 1); y++) {
+		for (int x = max(p_tile.x - tiles, 0); x <= min(p_tile.x + tiles, p_tile_count.x - 1); x++) {
+			vec2 other = texelFetch(p_tiles, ivec2(x, y), 0).rg;
+			float gap = length(vec2(max(abs(ivec2(x, y) - p_tile) - 1, ivec2(0)) * BOKEH_TILE_SIZE));
+			if (gap <= min(bokeh_tile_reach(other.r), reach) + 2.0) {
+				largest.r = max(largest.r, other.r);
+			}
+			if (gap <= min(bokeh_tile_reach(other.g), reach) + 2.0) {
+				largest.g = max(largest.g, other.g);
+			}
+		}
+	}
+	return largest;
+}
+
+// How far the circle gather of a pixel with blur size p_blur_size, at p_uv, has to go. A sample counts only where its
+// blur size passes its distance less half a pixel, and a farther sample's counts as at most twice the pixel's own.
+float bokeh_tile_gather_reach(sampler2D p_tiles, vec2 p_uv, ivec2 p_full_size, float p_blur_size) {
+	ivec2 tile = clamp(ivec2(p_uv * vec2(p_full_size)), ivec2(0), p_full_size - 1) / BOKEH_TILE_SIZE;
+	vec2 largest = texelFetch(p_tiles, tile, 0).rg;
+	float needed = largest.r;
+	if ((params.shape_flags & BOKEH_LONGITUDINAL_CA) == 0u) {
+		needed = min(needed, max(2.0 * abs(p_blur_size), largest.g));
+	}
+	return min(bokeh_gather_reach(params.blur_size), bokeh_tile_reach(needed) + 0.55);
+}
+
+// Where the light of a small bright point goes (board task 1185): a lens spreads it over the point's own blur disc, so a
+// sample counts for its share of that disc. A gather averages its accepted samples alike, over the largest disc that
+// reaches the pixel, so a point blurred less than what surrounds it (a lamp before a farther background or the sky) lost
+// light by the ratio of the two discs' areas. This weighs a sample behind the focus by the pixel's disc area over its own
+// (bounded, so a sample almost in focus cannot take over). Samples blurred like the pixel weigh 1, so evenly blurred
+// areas are unchanged, and a flat color keeps its value whatever the weights, as the gather divides by their sum. Only
+// for physically-sized blur behind the focus: elsewhere the weight is 1.
+float bokeh_spread_weight(float p_pixel_size, float p_sample_size) {
+	if ((params.shape_flags & BOKEH_PHYSICAL_SIZE) == 0u || p_pixel_size < 1.0 || p_sample_size <= 0.0) {
+		return 1.0;
+	}
+	float reach = bokeh_gather_reach(params.blur_size);
+	float ratio = min(p_pixel_size, reach) / clamp(p_sample_size, 0.5, reach);
+	return clamp(ratio * ratio, 0.25, 4.0);
+}
+
+// Whether a sample that would count for more than 1 reads across the silhouette of something in focus (or in front of
+// it): one of the four texels around it is not blurred behind the focus. Its blur size is then a mix that is no disc of
+// its own, and weighing by it would carry the object's color into the background.
+bool bokeh_spread_mixed(vec4 p_texel_sizes) {
+	return any(lessThan(p_texel_sizes, vec4(1.0)));
+}
+
 //used to work around downsampling filter
 #define DEPTH_GAP 0.0
 

@@ -106,7 +106,7 @@ layout(set = 1, binding = 2, std140) uniform RTHitLighting {
 	vec4 misc; // x: what emission is scaled by (the camera's emissive exposure normalisation).
 	vec4 reflection; // rgb: the environment's reflection colour (a == 2), a: 0 no reflection, 1 the sky's, 2 a colour.
 	uvec4 counts; // x: directional lights, y: RT_HIT_ENABLED and the rest, z: omni and spot lights, w: RT_HIT_SHADOWS_*.
-	uvec4 cache; // x: the frame, y: the cache's slot mask, z: how many cells an update takes at most.
+	uvec4 cache; // x: the frame, y: the cache's slot mask, z: the list's length at most, w: cells an update works out, about.
 	RTHitLight lights[RT_HIT_MAX_LIGHTS];
 	RTHitPositional positional[RT_HIT_MAX_POSITIONAL];
 }
@@ -428,7 +428,7 @@ vec3 rt_hit_cached_radiance(uint p_entry, uint p_primitive, mat4x3 p_object_to_w
 		vec3 emission = entry.emission.rgb * rt_hit_lighting.misc.x;
 		vec3 direct;
 		vec3 indirect;
-		if (rt_cache_request(p_hit_world, n, albedo, emission, direct, indirect)) {
+		if (rt_cache_request(p_hit_world, n, direct, indirect)) {
 			return albedo * (direct + indirect) + emission;
 		}
 	}
@@ -533,7 +533,7 @@ vec3 rt_hit_shade_direct(uint p_entry, uint p_primitive, vec2 p_barycentric, mat
 		vec3 emission = entry.emission.rgb * rt_hit_lighting.misc.x;
 		vec3 cached_direct;
 		vec3 indirect;
-		if (rt_cache_request(p_hit_world, n, entry.albedo.rgb * rt_hit_textures.data[entry.info.y].rgb * (1.0 - metallic), emission, cached_direct, indirect)) {
+		if (rt_cache_request(p_hit_world, n, cached_direct, indirect)) {
 			if ((options & RT_HIT_CACHE_SHARP) == 0u) {
 				r_env = RTHitEnvironment(vec3(0.0), vec3(0.0), 0.0, vec3(0.0), vec3(0.0));
 				return albedo * (1.0 - metallic) * (cached_direct + indirect) + emission;

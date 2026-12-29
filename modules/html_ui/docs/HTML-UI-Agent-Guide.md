@@ -1065,7 +1065,8 @@ If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_m
 overruns; `is_update_suspended()` tells you.
 
 **An idle view costs next to nothing.** A view with nothing changed and nothing timed runs no per-frame work (before 25 December it was
-about 1 us a view a frame natively and 3.5 us on the web), so many small views are fine. These keep a view working every frame, so keep
+about 1 us a view a frame natively and 3.5 us on the web), so many small views are fine. A view that has been
+given no page yet is as cheap (before 29 December it updated every frame). These keep a view working every frame, so keep
 them to the views that need them: a focused element or a modal dialog, a running CSS or Lottie animation or a video, `bind_poll` (and, in a
 debug build, any binding, for the unnotified-change warning), text effects and typewriters, `<godot-input>` prompts, a virtual cursor or player focus, an HDR 2D
 viewport, and a screen reader.

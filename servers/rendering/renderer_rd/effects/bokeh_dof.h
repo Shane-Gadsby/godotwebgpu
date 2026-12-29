@@ -105,6 +105,9 @@ private:
 	// PHYSICAL_CIRCLE_MAX_BLUR_PERCENT of p_size's height (the circle's cost grows with the square of its reach).
 	static float _physical_circle_reach(const Size2i &p_size, float p_reach);
 
+	// The number of tiles that cover p_size (BOKEH_TILE_SIZE in bokeh_dof_inc.glsl).
+	static Size2i _tile_count(const Size2i &p_size);
+
 	// Fills the push constant's shape fields from the camera attributes; returns whether the bokeh has a custom
 	// shape, which only the circular gather can draw.
 	bool _setup_bokeh_shape(RID p_camera_attributes, const Size2i &p_size, const Projection &p_projection, bool p_orthogonal);
@@ -130,6 +133,9 @@ private:
 		BOKEH_GEN_BLUR_SIZE_RESOLVED_DEPTH,
 		// Fills the gaps between the circle gather's samples with a small tent of the gathered image. Compute only.
 		BOKEH_FILL,
+		// The tile maximum of the blur sizes and its dilation, which shorten the circle gather (bokeh_dof_inc.glsl).
+		BOKEH_TILE_MAX,
+		BOKEH_TILE_DILATE,
 		BOKEH_MAX
 	};
 
@@ -152,6 +158,7 @@ public:
 		RID depth_texture;
 		RID secondary_texture;
 		RID half_texture[2];
+		RID tile_texture[2]; // RGBA16F, one texel per BOKEH_TILE_SIZE (16) pixels square; circle gather only.
 
 		// raster only
 		RID base_fb;

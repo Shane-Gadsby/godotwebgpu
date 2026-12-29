@@ -112,6 +112,8 @@ uniform highp vec4 far_blur;
 // x: the physically-based model for the near side, y: for the far side.
 uniform vec2 physical_model;
 uniform float blur_size;
+// 1 where the frame was drawn with MSAA (keep_in_focus_edge()).
+uniform float msaa_edges;
 
 #ifdef USE_APERTURE
 // Tilt-shift. The view ray through a pixel: scale in xy, offset in zw. The plane of focus: its normal in xy, the focal
@@ -161,22 +163,98 @@ float get_blur_size(float depth) {
 	return 0.0;
 }
 
-void main() {
-	ivec2 texel = ivec2(gl_FragCoord.xy);
+highp float fetch_depth(ivec2 p_texel) {
 #ifdef USE_MULTIVIEW
-	highp float depth = texelFetch(depth_buffer, ivec3(texel, int(view)), 0).r;
-	vec3 color = texelFetch(source_color, ivec3(texel, int(view)), 0).rgb;
+	return texelFetch(depth_buffer, ivec3(p_texel, int(view)), 0).r;
 #else
-	highp float depth = texelFetch(depth_buffer, texel, 0).r;
-	vec3 color = texelFetch(source_color, texel, 0).rgb;
+	return texelFetch(depth_buffer, p_texel, 0).r;
 #endif
-	highp vec4 position = inv_projection * vec4(vec3(uv_interp, depth) * 2.0 - 1.0, 1.0);
-	color = from_source(color);
+}
+
+// The distance from the camera of what was drawn at p_uv, from its depth buffer value.
+float view_distance(vec2 p_uv, highp float p_depth) {
+	highp vec4 position = inv_projection * vec4(vec3(p_uv, p_depth) * 2.0 - 1.0, 1.0);
+	return -position.z / position.w;
+}
+
+// The frame's color at p_texel in linear light.
+vec3 fetch_color(ivec2 p_texel) {
+#ifdef USE_MULTIVIEW
+	vec3 color = from_source(texelFetch(source_color, ivec3(p_texel, int(view)), 0).rgb);
+#else
+	vec3 color = from_source(texelFetch(source_color, p_texel, 0).rgb);
+#endif
 	// The gathers weight samples with mix(), and NaN * 0 is still NaN: one bad pixel would blank all around it.
 	if (any(isnan(color)) || any(isinf(color))) {
-		color = vec3(0.0);
+		return vec3(0.0);
 	}
-	frag_color = to_buffer(vec4(color, get_blur_size(-position.z / position.w)));
+	return color;
+}
+
+// The silhouettes of things in focus against a blurred background, with MSAA (board tasks 1179 and 1183). A partly
+// covered pixel there has the anti-aliased color but one sample's depth: often the background's, and blurring it by
+// that would throw the anti-aliasing away. OpenGL does not average depth samples (bokeh_dof.glsl reads the coverage from
+// their average), so the coverage comes from the color: how far the pixel is from the background beside it towards the
+// in-focus surface beside it. A covered pixel takes that surface's blur size.
+float keep_in_focus_edge(float p_size, ivec2 p_texel, vec3 p_color) {
+	ivec2 last = textureSize(depth_buffer, 0).xy - 1;
+	// The four diagonal neighbors are enough: whichever way a straight edge runs, one of them is inside the object. This
+	// runs for every blurred pixel of the frame, so it reads no more than it has to.
+	ivec2 at[4];
+	highp float depth[4];
+	// The two ends of the depth buffer's values there: which is the near one depends on the projection.
+	highp float low_depth = 1.0;
+	highp float high_depth = 0.0;
+	for (int i = 0; i < 4; i++) {
+		at[i] = clamp(p_texel + ivec2(i & 1, i >> 1) * 2 - 1, ivec2(0), last);
+		depth[i] = fetch_depth(at[i]);
+		low_depth = min(low_depth, depth[i]);
+		high_depth = max(high_depth, depth[i]);
+	}
+	float low_distance = view_distance(uv_interp, low_depth);
+	float high_distance = view_distance(uv_interp, high_depth);
+	float near_size = get_blur_size(min(low_distance, high_distance));
+	if (abs(near_size) >= 1.0 || p_size - near_size < 2.0) {
+		return p_size;
+	}
+
+	// The mean color of the in-focus neighbors, and the blurred neighbor that differs most from it: the background, not
+	// another partly covered pixel.
+	vec3 colors[4];
+	bool blurred[4];
+	vec3 near_color = vec3(0.0);
+	float near_count = 0.0;
+	for (int i = 0; i < 4; i++) {
+		colors[i] = fetch_color(at[i]);
+		blurred[i] = abs(get_blur_size(view_distance(uv_interp, depth[i]))) >= 1.0;
+		if (!blurred[i]) {
+			near_color += colors[i];
+			near_count += 1.0;
+		}
+	}
+	near_color /= max(near_count, 1.0);
+	vec3 axis = vec3(0.0);
+	float length_squared = 0.0;
+	for (int i = 0; i < 4; i++) {
+		vec3 difference = near_color - colors[i];
+		float d = dot(difference, difference);
+		if (blurred[i] && d > length_squared) {
+			length_squared = d;
+			axis = difference;
+		}
+	}
+	float coverage = dot(p_color - (near_color - axis), axis) / max(length_squared, 1e-9);
+	return coverage > 0.05 ? near_size : p_size;
+}
+
+void main() {
+	ivec2 texel = ivec2(gl_FragCoord.xy);
+	vec3 color = fetch_color(texel);
+	float size = get_blur_size(view_distance(uv_interp, fetch_depth(texel)));
+	if (msaa_edges > 0.5 && size >= 1.0) {
+		size = keep_in_focus_edge(size, texel, color);
+	}
+	frag_color = to_buffer(vec4(color, size));
 }
 
 #else // !MODE_COC
@@ -411,9 +489,39 @@ float blend_amount(float p_full, float p_half) {
 	return clamp(p_half < p_full ? max(abs(p_full), abs(p_half)) : abs(p_full), 0.0, 1.0);
 }
 
+// bokeh_upsample_weight() in bokeh_dof_inc.glsl: the half-size blur is upsampled bilinearly into the full-size pixels. A
+// half-size texel in focus (or blurred much less than the pixel, and not in front of it) holds that sharp surface's
+// color, not light that reaches the pixel, so it would bleed around the silhouette in half-size blocks.
+float upsample_weight(float p_texel_size, float p_pixel_size) {
+	// A texel blurred in front of the focus spreads over the pixel. One under a pixel is sharp, whichever its sign.
+	return clamp(p_texel_size < 0.0 ? -p_texel_size : p_texel_size / p_pixel_size, 0.0, 1.0);
+}
+
 void main() {
 	highp vec4 color = from_buffer(texelFetch(source_buffer, ivec2(gl_FragCoord.xy), 0));
 	highp vec4 bokeh = from_buffer(textureLod(bokeh_buffer, uv_interp, 0.0));
+	// A sharp texel among the four lowers their filtered blur size: by a sixteenth or more, the smallest bilinear weight
+	// here. Where it is not lowered (nearly all of a blurred background) the filtered fetch is the answer already.
+	if (color.a >= 1.0 && bokeh.a < color.a * 0.95) {
+		// The bilinear footprint again, without the texels of sharp surfaces (upsample_weight()).
+		ivec2 last = textureSize(bokeh_buffer, 0) - 1;
+		vec2 at = uv_interp * vec2(last + 1) - 0.5;
+		ivec2 base = ivec2(floor(at));
+		vec2 f = at - vec2(base);
+		highp vec4 sum = vec4(0.0);
+		float total = 0.0;
+		for (int i = 0; i < 4; i++) {
+			ivec2 offset = ivec2(i & 1, i >> 1);
+			highp vec4 value = from_buffer(texelFetch(bokeh_buffer, clamp(base + offset, ivec2(0), last), 0));
+			float w = mix(1.0 - f.x, f.x, float(offset.x)) * mix(1.0 - f.y, f.y, float(offset.y)) * upsample_weight(value.a, color.a);
+			sum += value * w;
+			total += w;
+		}
+		if (total <= 1e-4) {
+			discard; // Only sharp surfaces around it: the frame keeps its pixel.
+		}
+		bokeh = sum / total;
+	}
 
 	float mix_amount = blend_amount(color.a, bokeh.a);
 #ifdef USE_APERTURE

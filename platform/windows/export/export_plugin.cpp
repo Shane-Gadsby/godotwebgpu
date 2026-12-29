@@ -41,6 +41,7 @@
 #include "core/os/os.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
+#include "editor/export/dlss_export_plugin.h"
 #include "editor/export/editor_export.h"
 #include "editor/file_system/editor_paths.h"
 #include "editor/settings/editor_settings.h"
@@ -185,7 +186,7 @@ Error EditorExportPlatformWindows::_process_icon(const Ref<EditorExportPreset> &
 }
 
 Error EditorExportPlatformWindows::sign_shared_object(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path) {
-	if (p_preset->get("codesign/enable")) {
+	if (p_preset->get("codesign/enable") && !DLSSExportPlugin::is_nvidia_file(p_path.get_file())) {
 		return _code_sign(p_preset, p_path);
 	} else {
 		return OK;
@@ -210,13 +211,34 @@ Error EditorExportPlatformWindows::export_project(const Ref<EditorExportPreset> 
 
 	String template_path = p_debug ? custom_debug : custom_release;
 	template_path = template_path.strip_edges();
+	const bool custom_template = !template_path.is_empty();
+	const String template_file_name = get_preset_template_file_name(p_preset, p_debug ? "debug" : "release", arch);
 	if (template_path.is_empty()) {
-		template_path = find_export_template(get_template_file_name(p_debug ? "debug" : "release", arch));
+		template_path = find_export_template(template_file_name);
 	} else {
 		String exe_arch = _get_exe_arch(template_path);
 		if (arch != exe_arch) {
 			add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(TTR("Mismatching custom export template executable architecture: found \"%s\", expected \"%s\"."), exe_arch, arch));
 			return ERR_CANT_CREATE;
+		}
+	}
+
+	// DLSS (the dlss/enabled option) fails here rather than exporting a game that quietly has no DLSS.
+	const bool dlss = bool(p_preset->get("dlss/enabled"));
+	bool dlss_shim = false;
+	if (dlss) {
+		const String error = DLSSExportPlugin::get_preset_error(p_preset, p_debug, get_os_name(), template_file_name, !template_path.is_empty());
+		if (!error.is_empty()) {
+			add_message(EXPORT_MESSAGE_ERROR, TTR("DLSS"), error);
+			return ERR_UNAVAILABLE;
+		}
+		if (custom_template) {
+			add_message(EXPORT_MESSAGE_INFO, TTR("DLSS"), vformat(TTR("Using the custom export template \"%s\". It must be built with dlss=yes, or the game never loads DLSS."), template_path));
+		}
+		dlss_shim = DLSSExportPlugin::template_needs_shim(template_path);
+		if (dlss_shim && !FileAccess::exists(template_path.get_base_dir().path_join(DLSSExportPlugin::get_shim_file_name()))) {
+			add_message(EXPORT_MESSAGE_ERROR, TTR("DLSS"), vformat(TTR("The export template loads \"%s\", which is not beside it: the game would not start. Build the template again with its DLL."), DLSSExportPlugin::get_shim_file_name()));
+			return ERR_FILE_NOT_FOUND;
 		}
 	}
 
@@ -268,6 +290,14 @@ Error EditorExportPlatformWindows::export_project(const Ref<EditorExportPreset> 
 	}
 	if (da->file_exists(template_path.get_base_dir().path_join("accesskit." + arch + ".dll"))) {
 		da->copy(template_path.get_base_dir().path_join("accesskit." + arch + ".dll"), path.get_base_dir().path_join("accesskit." + arch + ".dll"), get_chmod_flags());
+	}
+
+	if (dlss_shim) {
+		const String shim = DLSSExportPlugin::get_shim_file_name();
+		if (da->copy(template_path.get_base_dir().path_join(shim), path.get_base_dir().path_join(shim), get_chmod_flags()) != OK) {
+			add_message(EXPORT_MESSAGE_ERROR, TTR("DLSS"), vformat(TTR("Failed to copy \"%s\" beside the game."), shim));
+			return ERR_CANT_CREATE;
+		}
 	}
 
 	int export_d3d12 = p_preset->get("application/export_d3d12");
@@ -375,6 +405,15 @@ String EditorExportPlatformWindows::get_template_file_name(const String &p_targe
 	return "windows_" + p_target + "_" + p_arch + ".exe";
 }
 
+String EditorExportPlatformWindows::get_preset_template_file_name(const Ref<EditorExportPreset> &p_preset, const String &p_target, const String &p_arch) const {
+	// The templates `build-linux.sh --dlss-windows-templates` and `build-windows.ps1 -DlssTemplates` install beside the
+	// ordinary ones.
+	if (p_arch == "x86_64" && bool(p_preset->get("dlss/enabled"))) {
+		return "windows_" + p_target + "_" + p_arch + ".dlss.exe";
+	}
+	return get_template_file_name(p_target, p_arch);
+}
+
 List<String> EditorExportPlatformWindows::get_binary_extensions(const Ref<EditorExportPreset> &p_preset) const {
 	List<String> list;
 	list.push_back("exe");
@@ -460,6 +499,8 @@ void EditorExportPlatformWindows::get_export_options(List<ExportOption> *r_optio
 	EditorExportPlatformPC::get_export_options(r_options);
 
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "binary_format/architecture", PROPERTY_HINT_ENUM, "x86_64,x86_32,arm64"), "x86_64"));
+
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "dlss/enabled"), false));
 
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "codesign/enable"), false, true));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "codesign/identity_type", PROPERTY_HINT_ENUM, "Select automatically,Use PKCS12 file (specify *.PFX/*.P12 file),Use certificate store (specify SHA-1 hash)", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SECRET), 0));
@@ -736,6 +777,16 @@ bool EditorExportPlatformWindows::has_valid_export_configuration(const Ref<Edito
 		String exe_arch = _get_exe_arch(custom_release);
 		if (arch != exe_arch) {
 			err += vformat(TTR("Mismatching custom release export template executable architecture: found \"%s\", expected \"%s\"."), exe_arch, arch) + "\n";
+		}
+	}
+
+	if (bool(p_preset->get("dlss/enabled"))) {
+		const String file_name = get_preset_template_file_name(p_preset, p_debug ? "debug" : "release", arch);
+		const bool has_template = !(p_debug ? custom_debug : custom_release).is_empty() || !find_export_template(file_name).is_empty();
+		const String error = DLSSExportPlugin::get_preset_error(p_preset, p_debug, get_os_name(), file_name, has_template);
+		if (!error.is_empty()) {
+			err += error + "\n";
+			valid = false;
 		}
 	}
 

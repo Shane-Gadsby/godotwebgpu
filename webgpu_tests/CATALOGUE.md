@@ -546,7 +546,7 @@ webgpu_tests/lighting_2d/run_all.sh [--web] [editor binary]
 webgpu_tests/canvas_light_grid/run.sh [editor binary]
 
 # Soft sun shadows (PCSS) at a short shadow distance (task 1129): the penumbra of casters 1, 15 and 30 m up at 5 and 100 m against
-# height x sun size, and the MetaHuman importer's shadows-only hair shell 4 cm over a surface against no shell (8-bit steps).
+# height x sun size, and the MetaHuman importer's shadows-only hair shell 4 cm over a surface against no shell (8-bit steps). Also a thin roof under a low sun (project/roof.gd, task 1188): nothing under it may be lit, cascades and clipmap.
 # Native Forward+ under Xvfb, a few seconds; run after a change to sample_directional_soft_shadow() or the HAIR_SHELL shader:
 webgpu_tests/shadow_penumbra/run.sh [editor binary] [metahuman_shaders.h]
 
@@ -691,9 +691,12 @@ webgpu_tests/web_mobile_bake/run.sh
 webgpu_tests/dof_nan/run.sh
 
 # Depth of field must leave the silhouette of an in-focus object as it is (board task 1179): a disc at the focus
-# distance before a flat background, on and off, every bokeh shape and quality, with and without MSAA, on Forward+ and
-# Mobile (needs a display or xvfb-run, and a real card). On Forward+ it also checks that the bokeh of a physically sized
-# blur at the default shape and quality is round and solid (1180), with the hexagon as the control:
+# distance before a flat background, on and off, every bokeh shape and quality, with and without MSAA, on Forward+,
+# Mobile and Compatibility (1183; METHODS=gl_compatibility narrows it, GL_CARD=0 runs it on llvmpipe) (needs a display
+# or xvfb-run, and a real card). On Forward+ it also checks that the bokeh of a physically sized blur at the default
+# shape and quality is round and solid (1180), with the hexagon as the control. Everywhere: the blur of a bright object in
+# front of the focus spreads into the sharp pixels of the tiles beside it (1184), and a small bright point keeps its light
+# (1185; Compatibility does not yet and prints KNOWN, 1191):
 webgpu_tests/dof_edges/run.sh
 
 # The project manager's update check against this fork's GitHub releases (an engine unit test: needs an editor
@@ -1181,8 +1184,9 @@ webgpu_tests/gtao_bent_normals/run.sh [--web] <editor binary> [out dir]
 ## DLSS in your own game, and no NVIDIA code in a release (task 1113)
 
 ```bash
-# The Linux export option "dlss/enabled" (off: no NVIDIA file; on: the .dlss template and rel libraries, or a clear error),
-# misc/scripts/check_no_nvidia.py (the release guard) and build-linux.sh --dlss-templates' refusal and .tpz. Stand-in
-# templates and libraries, no GPU, no display, about a minute with the editor built:
+# The Linux and Windows export option "dlss/enabled" (off: no NVIDIA file; on: the .dlss template, rel libraries and licence
+# text, or a clear error), misc/scripts/check_no_nvidia.py (the release guard, one check per file name),
+# install_dlss.py --platform and build-linux.sh's DLSS template switches (refusals and .tpz). Stand-in templates and
+# libraries, no GPU, no display, about a minute with the editor built:
 webgpu_tests/dlss_export/run.sh [editor binary]
 ```

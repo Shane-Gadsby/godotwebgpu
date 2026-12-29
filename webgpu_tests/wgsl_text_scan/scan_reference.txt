@@ -536,8 +536,8 @@ M servers_rendering_renderer_rd_shaders_effects_blur_raster.glsl_set_color_vert.
 M servers_rendering_renderer_rd_shaders_effects_blur_raster.glsl_set_color_vert.wgsl --keep-rw 0
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_box_weight_comp.wgsl 0,60,154,271,286,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_box_weight_comp.wgsl --keep-rw 0,60,154,271,286,456
-M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_circular_comp.wgsl 0,60,154,271,286,456
-M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_circular_comp.wgsl --keep-rw 0,60,154,271,286,456
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_circular_comp.wgsl 0,60,154,271,286,413,421,456
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_circular_comp.wgsl --keep-rw 0,60,154,271,286,413,421,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_composite_comp.wgsl 0,60,134,154,158,271,286,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_composite_comp.wgsl --keep-rw 0,60,134,154,158,271,286,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_fill_comp.wgsl 0,60,154,271,286,456
@@ -548,12 +548,16 @@ M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_gen_blur_resolved
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_gen_blur_resolved_depth_comp.wgsl --keep-rw 0,60,134,154,158,271,286,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_hex_weight_comp.wgsl 0,60,154,271,286,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_hex_weight_comp.wgsl --keep-rw 0,60,154,271,286,456
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_tile_dilate_comp.wgsl 0,154,271,286,456
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_tile_dilate_comp.wgsl --keep-rw 0,154,271,286,456
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_tile_max_comp.wgsl 0,154,271,286,456
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof.glsl_tile_max_comp.wgsl --keep-rw 0,154,271,286,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_box_frag.wgsl 0,37,60,149,158,271,286,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_box_frag.wgsl --keep-rw 0,37,60,149,158,271,286,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_box_vert.wgsl 0
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_box_vert.wgsl --keep-rw 0
-M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_circular_frag.wgsl 0,37,60,149,158,271,286,456
-M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_circular_frag.wgsl --keep-rw 0,37,60,149,158,271,286,456
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_circular_frag.wgsl 0,37,60,149,158,271,286,413,421,456
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_circular_frag.wgsl --keep-rw 0,37,60,149,158,271,286,413,421,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_circular_vert.wgsl 0
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_circular_vert.wgsl --keep-rw 0
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_composite_frag.wgsl 0,37,60,111,149,158,271,286,413,421,456
@@ -568,6 +572,14 @@ M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_hex_frag.w
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_hex_frag.wgsl --keep-rw 0,37,60,149,158,271,286,456
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_hex_vert.wgsl 0
 M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_hex_vert.wgsl --keep-rw 0
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_tile_dilate_frag.wgsl 0,149,158,456
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_tile_dilate_frag.wgsl --keep-rw 0,149,158,456
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_tile_dilate_vert.wgsl 0
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_tile_dilate_vert.wgsl --keep-rw 0
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_tile_max_frag.wgsl 0,149,158
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_tile_max_frag.wgsl --keep-rw 0,149,158
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_tile_max_vert.wgsl 0
+M servers_rendering_renderer_rd_shaders_effects_bokeh_dof_raster.glsl_tile_max_vert.wgsl --keep-rw 0
 M servers_rendering_renderer_rd_shaders_effects_camera_finish.glsl_default_frag.wgsl 0,37,54,149,158,181,241,252,456
 M servers_rendering_renderer_rd_shaders_effects_camera_finish.glsl_default_frag.wgsl --keep-rw 0,37,54,149,158,181,241,252,456
 M servers_rendering_renderer_rd_shaders_effects_camera_finish.glsl_default_vert.wgsl 0

@@ -1243,6 +1243,7 @@ HtmlInputDevice::Family HtmlView::_prompt_family() const {
 void HtmlView::_sync_device() {
 	const NodeId root = _root_element();
 	if (root == INVALID_NODE) {
+		device_serial_seen = HtmlInputDevice::get_serial(); // no page to tell: _needs_frame() would ask again every frame
 		return;
 	}
 	const uint32_t serial = HtmlInputDevice::get_serial();

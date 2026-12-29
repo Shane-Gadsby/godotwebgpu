@@ -35,10 +35,13 @@
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/resources/canvas_item_material.h"
+#include "scene/resources/theme.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/dom/html_fixed_work.h"
+#include "modules/html_ui/view/html_document.h"
 #include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_input_glyphs.h"
 #include "modules/html_ui/view/html_view.h"
 
 // Task 922: a view with nothing changed and nothing timed does no per-frame work (it was about 1 us a view a frame natively and 3.5 us on the
@@ -334,6 +337,146 @@ TEST_CASE("[HtmlUI][Idle][SceneTree] a sleeping view that is paused, removed or 
 	CHECK_FALSE(sleeping(view));
 	CHECK(worked_in(view, 30) == 0); // awake, and still with nothing to do
 	ProjectSettings::get_singleton()->set_setting("html_ui/performance/idle_views_sleep", true);
+	memdelete(view);
+}
+
+// Task 1189: a view that was never given a page has nothing to style, lay out or paint, so it sleeps like any idle view.
+
+static uint64_t updates_of(const HtmlView *p_view) {
+	return p_view->get_paint_stats().get("updates", 0);
+}
+
+static HtmlView *make_empty_view() {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(200, 100));
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	frames(20);
+	return view;
+}
+
+static void check_still_asleep(HtmlView *p_view) {
+	frames(20);
+	CHECK(sleeping(p_view));
+	const uint64_t updates = updates_of(p_view);
+	CHECK(worked_in(p_view, 30) == 0);
+	CHECK(updates_of(p_view) == updates);
+}
+
+// The page a woken view was given is styled, laid out and drawn: nothing it missed while it had none is lost.
+static void check_page(HtmlView *p_view, const Size2 &p_size) {
+	REQUIRE(p_view->get_element_by_id("a").is_valid());
+	CHECK(p_view->get_element_by_id("a")->get_bounding_rect().size == p_size);
+	CHECK((int)p_view->get_paint_stats().get("items", 0) > 0);
+}
+
+static const char *const PAGE_1189 = "<style>body { margin: 0 } #a { height: 10px; background: red }</style><div id=\"a\"></div>";
+
+TEST_CASE("[HtmlUI][Idle][SceneTree] a view with no page stops updating and leaves the process list (task 1189)") {
+	HtmlView *view = make_empty_view();
+	CHECK(updates_of(view) <= 2);
+	check_still_asleep(view);
+
+	// The player switching device is told to every view: one with no page takes it in and goes back to sleep.
+	const HtmlInputDevice::Device device = HtmlInputDevice::get_device();
+	HtmlInputDevice::set_device(device == HtmlInputDevice::DEVICE_GAMEPAD ? HtmlInputDevice::DEVICE_KEYBOARD : HtmlInputDevice::DEVICE_GAMEPAD);
+	check_still_asleep(view);
+	HtmlInputDevice::set_device(device);
+	check_still_asleep(view);
+
+	// Held awake by focus, it still updates nothing.
+	view->set_focus_mode(Control::FOCUS_ALL);
+	view->grab_focus();
+	frames(2);
+	const uint64_t updates = updates_of(view);
+	frames(30);
+	CHECK(updates_of(view) == updates);
+	view->release_focus();
+	check_still_asleep(view);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Idle][SceneTree] a sleeping view with no page wakes when it is given one (task 1189)") {
+	// load_html_string().
+	HtmlView *view = make_empty_view();
+	REQUIRE(sleeping(view));
+	view->load_html_string(PAGE_1189);
+	CHECK(worked_in(view, 1) == 1);
+	check_page(view, Size2(200, 10));
+	check_still_asleep(view);
+
+	// The page taken away again, and another given.
+	view->load_html_string("");
+	CHECK(worked_in(view, 1) == 1);
+	CHECK((int)view->get_paint_stats().get("items", 0) == 0);
+	check_still_asleep(view);
+	view->load_html_string(PAGE_1189);
+	CHECK(worked_in(view, 1) == 1);
+	check_page(view, Size2(200, 10));
+	memdelete(view);
+
+	// A document, then an edit of its source (hot reload), from an empty one too.
+	view = make_empty_view();
+	Ref<HtmlDocument> document;
+	document.instantiate();
+	view->set_document(document);
+	check_still_asleep(view);
+	document->set_source(PAGE_1189);
+	CHECK(worked_in(view, 1) == 1);
+	check_page(view, Size2(200, 10));
+	memdelete(view);
+
+	view = make_empty_view();
+	view->set_document(document);
+	CHECK(worked_in(view, 1) == 1);
+	check_page(view, Size2(200, 10));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Idle][SceneTree] what reaches a view with no page is in the page it is given, and it sleeps in between (task 1189)") {
+	HtmlView *view = make_empty_view();
+
+	// Properties set by a script.
+	Dictionary model;
+	model["n"] = 7;
+	view->set_model(model);
+	check_still_asleep(view);
+	view->set_bind_poll(true);
+	check_still_asleep(view);
+	view->add_stylesheet_string("#a { height: 30px !important }");
+	check_still_asleep(view);
+
+	// Size, theme, canvas state, DPI, translation.
+	view->set_size(Size2(300, 120));
+	check_still_asleep(view);
+	Ref<Theme> theme;
+	theme.instantiate();
+	view->set_theme(theme);
+	check_still_asleep(view);
+	Ref<CanvasItemMaterial> material;
+	material.instantiate();
+	view->set_material(material);
+	check_still_asleep(view);
+	view->notification(Control::NOTIFICATION_WM_DPI_CHANGE);
+	check_still_asleep(view);
+	view->notification(Node::NOTIFICATION_TRANSLATION_CHANGED);
+	check_still_asleep(view);
+
+	// Hidden and shown, paused, removed and added again.
+	view->hide();
+	check_still_asleep(view);
+	view->show();
+	check_still_asleep(view);
+	view->set_process_mode(Node::PROCESS_MODE_DISABLED);
+	view->set_process_mode(Node::PROCESS_MODE_INHERIT);
+	check_still_asleep(view);
+	SceneTree::get_singleton()->get_root()->remove_child(view);
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	check_still_asleep(view);
+
+	view->load_html_string("<style>body { margin: 0 } #a { height: 10px; background: red }</style><div id=\"a\">{{ n }}</div>");
+	CHECK(worked_in(view, 1) == 1);
+	check_page(view, Size2(300, 30));
+	CHECK(view->get_element_by_id("a")->get_text_content() == "7");
 	memdelete(view);
 }
 

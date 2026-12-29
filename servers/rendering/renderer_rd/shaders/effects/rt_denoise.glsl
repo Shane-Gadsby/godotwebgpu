@@ -27,6 +27,24 @@ float rt_ao_curve(vec4 p_signal, float p_power, float p_intensity) {
 	return 1.0 - clamp((1.0 - visibility) * p_intensity, 0.0, 0.98) * p_signal.b;
 }
 
+// Alpha (how much of the pixel the traced result covers) has to reach 1 exactly where the rays say so: the scene shader
+// adds the ambient light times what is left, and in a room with no sky 0.5% of that is as much as all its bounce light.
+// Just under 1 an RGBA16F holds steps of 1/2048, and the hardware may round a write towards zero: a sum of weights that
+// comes to 0.9999999 is stored as 0.9995, and a history blended by 1/32 a frame stops moving 0.008 short of 1, since each
+// step is lost in the rounding. So every write puts alpha on those steps itself. p_offset in [0, 1) says which way:
+// random each frame in the history, which keeps its average right, and fixed for each pixel (rt_alpha_dither()) in the
+// spatial passes, so a slow gradient of alpha is fine grain and not bands.
+vec4 rt_store_alpha(vec4 p_signal, float p_offset) {
+	p_signal.a = min(floor(p_signal.a * 2048.0 + p_offset) / 2048.0, 1.0);
+	return p_signal;
+}
+
+// Interleaved gradient noise (Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare", SIGGRAPH
+// 2014), in [0.01, 0.99] so that an alpha of 1 short by a rounding of the arithmetic still stores as 1.
+float rt_alpha_dither(ivec2 p_pixel) {
+	return 0.01 + 0.98 * fract(52.9829189 * fract(dot(vec2(p_pixel), vec2(0.06711056, 0.00583715))));
+}
+
 #ifdef MODE_TEMPORAL
 
 layout(set = 1, binding = 0) uniform sampler2D noisy_signal;
@@ -87,6 +105,9 @@ void main() {
 	vec3 world_pos = (rt_scene.view_to_world * vec4(view_pos, 1.0)).xyz;
 	float linear_depth = rt_view_depth(view_pos);
 
+	float dither = float(rt_pcg(uint(pixel.x) + rt_pcg(uint(pixel.y) + rt_pcg(uint(rt_scene.camera_world.w))))) * (1.0 / 4294967296.0);
+	dither = 0.01 + 0.98 * dither;
+
 	vec4 history = vec4(0.0);
 	float history_count = 0.0;
 	float history_weight = 0.0;
@@ -126,7 +147,7 @@ void main() {
 
 		if (!rt_pixel_traced(pixel, uint(rt_scene.camera_world.w), params.interleave)) {
 			// Not traced this frame: the reprojected history stands in.
-			imageStore(output_signal, pixel, history);
+			imageStore(output_signal, pixel, rt_store_alpha(history, dither));
 			imageStore(output_depth, pixel, vec4(linear_depth, history_count, 0.0, 0.0));
 			return;
 		}
@@ -154,7 +175,7 @@ void main() {
 		result = current;
 	}
 
-	imageStore(output_signal, pixel, result);
+	imageStore(output_signal, pixel, rt_store_alpha(result, dither));
 	imageStore(output_depth, pixel, vec4(linear_depth, count, 0.0, 0.0));
 }
 
@@ -261,7 +282,7 @@ void main() {
 #ifdef MODE_ATROUS_R8
 	result.r = rt_ao_curve(result, params.ao_power, params.ao_intensity);
 #endif
-	imageStore(output_signal, pixel, result);
+	imageStore(output_signal, pixel, rt_store_alpha(result, rt_alpha_dither(pixel)));
 }
 
 #endif // MODE_ATROUS
@@ -332,7 +353,7 @@ void main() {
 		sum += texelFetch(input_signal, p, 0) * w;
 		weight_sum += w;
 	}
-	imageStore(output_signal, half_pixel, sum / weight_sum);
+	imageStore(output_signal, half_pixel, rt_store_alpha(sum / weight_sum, rt_alpha_dither(half_pixel)));
 	imageStore(output_depth, half_pixel, vec4(anchor_depth_count, 0.0, 0.0));
 }
 
@@ -415,7 +436,7 @@ void main() {
 #ifdef MODE_UPSAMPLE_R8
 	result.r = rt_ao_curve(result, params.ao_power, params.ao_intensity);
 #endif
-	imageStore(output_signal, pixel, result);
+	imageStore(output_signal, pixel, rt_store_alpha(result, rt_alpha_dither(pixel)));
 }
 
 #endif // MODE_UPSAMPLE

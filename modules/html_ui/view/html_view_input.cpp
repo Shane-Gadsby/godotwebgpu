@@ -356,11 +356,11 @@ Object *HtmlView::_find_on_target(NodeId p_node, const StringName &p_method, boo
 	// the name as written, the PascalCase form of it is looked for too (task 642). The name as written always wins.
 	const String written = String(p_method);
 	if (!written.is_empty() && is_ascii_lower_case(written[0])) {
-		const StringName pascal = StringName(written.to_pascal_case());
-		if (pascal != p_method) {
-			if (Object *found = _find_on_target_exact(p_node, pascal, r_via_model)) {
+		const StringName pascal_name = StringName(written.to_pascal_case());
+		if (pascal_name != p_method) {
+			if (Object *found = _find_on_target_exact(p_node, pascal_name, r_via_model)) {
 				if (r_resolved) {
-					*r_resolved = pascal;
+					*r_resolved = pascal_name;
 				}
 				return found;
 			}
