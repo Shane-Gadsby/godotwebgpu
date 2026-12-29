@@ -1001,11 +1001,8 @@ void fragment() {
 }
 
 void SceneShaderForwardMobile::set_default_specialization(const ShaderSpecialization &p_specialization) {
+	// Pipelines are not thrown away: their keys carry the specialization constants (see SceneShaderForwardClustered).
 	default_specialization = p_specialization;
-
-	for (ShaderData &shader_data : shader_list) {
-		shader_data.pipeline_hash_map.clear_pipelines();
-	}
 }
 
 uint32_t SceneShaderForwardMobile::get_pipeline_compilations(RSE::PipelineSource p_source) {

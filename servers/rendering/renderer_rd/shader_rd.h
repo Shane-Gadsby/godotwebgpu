@@ -115,6 +115,7 @@ private:
 
 	void _initialize_version(Version *p_version);
 	void _clear_version(Version *p_version);
+	static bool _must_compile_on_this_thread();
 	void _compile_version_start(Version *p_version, int p_group);
 	void _compile_version_end(Version *p_version, int p_group);
 	void _compile_version_finish(Version *p_version, int p_group);
