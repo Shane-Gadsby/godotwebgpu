@@ -39,6 +39,7 @@
 #include "core/os/os.h"
 #include "core/string/string_builder.h"
 #include "core/version.h"
+#include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_shader_container.h"
 #include "servers/rendering/shader_include_db.h"
 #include "servers/rendering/shader_toolchain.h"
@@ -904,11 +905,11 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 	// _compile_version_start() already gives the compile path: on a backend whose
 	// object handles are thread-local (WebGPU -- every WGPU* handle lives in a
 	// per-thread JS lookup table, so a cross-thread create hard-aborts inside
-	// emdawnwebgpu; see API_TRAIT_REQUIRES_SYNCHRONOUS_PIPELINE_COMPILATION and
-	// webgpu_notes/TASKS.md Task 12) the variants have to be created on the
+	// emdawnwebgpu; see webgpu_notes/TASKS.md Task 12), and on a pool thread
+	// (_must_compile_on_this_thread()), the variants are created on the
 	// calling thread. Load them inline and run the same finish work
 	// _compile_version_end() would have, since there is nothing to wait for.
-	if (RD::get_singleton()->requires_synchronous_pipeline_compilation()) {
+	if (_must_compile_on_this_thread()) {
 		for (uint32_t i = 0; i < variant_count; i++) {
 			_load_variant_from_cache(i, compile_data);
 		}
@@ -952,6 +953,20 @@ void ShaderRD::_allocate_placeholders(Version *p_version, int p_group) {
 	}
 }
 
+// Whether a group's variants are made on the calling thread instead of as a group task.
+bool ShaderRD::_must_compile_on_this_thread() {
+	// Some backends (currently WebGPU) require shader and pipeline creation to happen on whichever thread owns the
+	// device, see API_TRAIT_REQUIRES_SYNCHRONOUS_PIPELINE_COMPILATION in rendering_device_driver.h.
+	// A thread of the worker pool must not wait for a group task either: the wait runs nothing else meanwhile, so when
+	// every thread does it (a threaded load with sub-threads, one thread for each mesh) none is left to run the groups,
+	// and the threads hold shader version mutexes the main thread needs.
+	if (RD::get_singleton()->requires_synchronous_pipeline_compilation()) {
+		return true;
+	}
+	// The separate render thread is a task of the pool too, and keeps compiling in parallel: it is only one thread.
+	return WorkerThreadPool::get_singleton()->get_thread_index() >= 0 && !RenderingServer::get_singleton()->is_on_render_thread();
+}
+
 // Try to compile all variants for a given group.
 // Will skip variants that are disabled.
 void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
@@ -974,14 +989,12 @@ void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
 	compile_data.version = p_version;
 	compile_data.group = p_group;
 
-	// Some backends (currently WebGPU) require shader/pipeline creation to happen on
-	// whichever thread owns the device rather than an arbitrary WorkerThreadPool
-	// background thread -- see API_TRAIT_REQUIRES_SYNCHRONOUS_PIPELINE_COMPILATION's
-	// doc comment in rendering_device_driver.h for why. Compile every variant directly
-	// on the calling thread instead of dispatching a group task in that case, then run
-	// the same post-compile validation/cache-write work _compile_version_end() would
-	// have run after waiting on that task -- there's nothing left to wait for.
-	if (RD::get_singleton()->requires_synchronous_pipeline_compilation()) {
+	p_version->group_loaded_from_cache.write[p_group] = false;
+
+	// Compile every variant directly on the calling thread where it must be (_must_compile_on_this_thread()), then run
+	// the same post-compile validation/cache-write work _compile_version_end() would have run after waiting on the group
+	// task -- there's nothing left to wait for.
+	if (_must_compile_on_this_thread()) {
 		for (uint32_t i = 0; i < group_to_variant_map[p_group].size(); i++) {
 			_compile_variant(i, compile_data);
 		}
@@ -992,7 +1005,6 @@ void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
 
 	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &ShaderRD::_compile_variant, compile_data, group_to_variant_map[p_group].size(), -1, true, SNAME("ShaderCompilation"));
 	p_version->group_compilation_tasks.write[p_group] = group_task;
-	p_version->group_loaded_from_cache.write[p_group] = false;
 }
 
 void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
