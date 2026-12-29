@@ -128,6 +128,8 @@ private:
 		// bokeh_dof_compute()'s new p_msaa_resolved_depth based on whether MSAA 3D is
 		// active for the viewport being blurred. See Task 24 round 4.
 		BOKEH_GEN_BLUR_SIZE_RESOLVED_DEPTH,
+		// Fills the gaps between the circle gather's samples with a small tent of the gathered image. Compute only.
+		BOKEH_FILL,
 		BOKEH_MAX
 	};
 

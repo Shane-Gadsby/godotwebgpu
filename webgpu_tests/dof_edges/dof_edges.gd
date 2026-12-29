@@ -10,6 +10,10 @@ extends Node3D
 ##
 ##   godot --path . [--rendering-method mobile] --resolution 640x360 -- --out=<dir>
 ##
+## Also, on Forward+, the bokeh of a physically-sized blur at the project's default shape and quality is round and
+## solid (board task 1180): a bright point's blur is measured for holes and for corners, with the setting on (must pass)
+## and off (the hexagon, which must not: the control).
+##
 ## Prints "DOFEDGE <PASS|FAIL> <case> changed=<n> halo=<levels>" per case and "DOFEDGE DONE failures=<n>". Needs a real
 ## renderer (not --headless).
 
@@ -90,7 +94,8 @@ func _frames(n: int) -> void:
 
 func _capture() -> Image:
 	await _frames(4)
-	return get_viewport().get_texture().get_image()
+	# Awaited, so the test reads real pixels on the web too, where get_image() cannot wait for the GPU.
+	return await get_viewport().get_texture().get_image_awaitable()
 
 
 func _measure(mode: String) -> void:
@@ -123,6 +128,81 @@ func _levels(a: Color, b: Color) -> int:
 	return roundi(255.0 * maxf(absf(a.r - b.r), maxf(absf(a.g - b.g), absf(a.b - b.b))))
 
 
+# The blurred image of a bright point: the share of the disc that is lit, and how far its rim strays from a circle
+# (the standard deviation of the way from its centroid to its rim over 72 directions, as a share of the mean). A lens
+# gives 1 and 0; a hexagon's corners give about 0.06; gaps between samples leave holes.
+func _bokeh_shape(img: Image) -> Vector2:
+	var middle := Vector2i(img.get_width(), img.get_height()) / 2
+	var peak := 0.0
+	for y in range(middle.y - 40, middle.y + 40):
+		for x in range(middle.x - 40, middle.x + 40):
+			peak = maxf(peak, img.get_pixel(x, y).r)
+	var threshold := peak * 0.5
+	var lit: Array[Vector2] = []
+	var center := Vector2.ZERO
+	for y in range(middle.y - 60, middle.y + 60):
+		for x in range(middle.x - 60, middle.x + 60):
+			if img.get_pixel(x, y).r > threshold:
+				lit.append(Vector2(x + 0.5, y + 0.5))
+				center += lit[-1]
+	center /= maxi(lit.size(), 1)
+	var reaches: Array[float] = []
+	var mean := 0.0
+	for i in 72:
+		var direction := Vector2.from_angle(TAU * i / 72.0)
+		var last := 0.0
+		for step in 120:
+			if img.get_pixelv(Vector2i(center + direction * (step * 0.5))).r > threshold:
+				last = step * 0.5
+		reaches.append(last)
+		mean += last / 72.0
+	var variance := 0.0
+	for r in reaches:
+		variance += (r - mean) * (r - mean) / 72.0
+	var inside := 0
+	var filled := 0
+	for y in range(middle.y - 60, middle.y + 60):
+		for x in range(middle.x - 60, middle.x + 60):
+			if Vector2(x + 0.5, y + 0.5).distance_to(center) < mean * 0.8:
+				inside += 1
+				filled += 1 if img.get_pixel(x, y).r > threshold else 0
+	return Vector2(float(filled) / maxi(inside, 1), sqrt(variance) / maxf(mean, 1.0))
+
+
+func _measure_round() -> void:
+	for child in get_children():
+		if child is MeshInstance3D:
+			child.visible = false
+	var point := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.08, 0.08)
+	point.mesh = quad
+	var shader := Shader.new()
+	shader.code = "shader_type spatial;\nrender_mode unshaded;\nvoid fragment() { ALBEDO = vec3(12.0); }\n"
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	point.material_override = material
+	point.position = Vector3(0, 0, -10)
+	add_child(point)
+	attrs.frustum_focal_length = 85.0
+	cam.attributes = attrs
+	get_viewport().msaa_3d = Viewport.MSAA_4X
+	# The project's defaults, which this project does not override.
+	RenderingServer.camera_attributes_set_dof_blur_bokeh_shape(RenderingServer.DOF_BOKEH_HEXAGON)
+	RenderingServer.camera_attributes_set_dof_blur_quality(RenderingServer.DOF_BLUR_QUALITY_LOW, false)
+	for on in [true, false]:
+		ProjectSettings.set_setting("rendering/camera/depth_of_field/depth_of_field_physical_round_bokeh", on)
+		var img := await _capture()
+		var shape := _bokeh_shape(img)
+		var round_and_solid := shape.x >= 0.97 and shape.y <= 0.04
+		var ok: bool = round_and_solid == on
+		if not ok:
+			failures += 1
+		print("DOFEDGE %s bokeh_%s solid=%.2f off_circle=%.3f" % ["PASS" if ok else "FAIL", "round" if on else "off_control", shape.x, shape.y])
+		if not out_dir.is_empty():
+			img.save_png("%s/bokeh_%s.png" % [out_dir, "round" if on else "off"])
+
+
 func _run() -> void:
 	await _frames(8)
 	var shapes := {"box": RenderingServer.DOF_BOKEH_BOX, "hexagon": RenderingServer.DOF_BOKEH_HEXAGON, "circle": RenderingServer.DOF_BOKEH_CIRCLE}
@@ -134,5 +214,7 @@ func _run() -> void:
 				RenderingServer.camera_attributes_set_dof_blur_bokeh_shape(shapes[shape])
 				RenderingServer.camera_attributes_set_dof_blur_quality(qualities[quality], false)
 				await _measure("%s_%s_%s" % [shape, quality, "msaa4" if msaa == Viewport.MSAA_4X else "noaa"])
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		await _measure_round()
 	print("DOFEDGE DONE failures=%d" % failures)
 	get_tree().quit(1 if failures > 0 else 0)

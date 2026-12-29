@@ -34,6 +34,11 @@ layout(set = 1, binding = 0) uniform sampler2D color_texture;
 layout(rgba16f, set = 0, binding = 0) uniform restrict writeonly image2D bokeh_image;
 #endif
 
+#ifdef MODE_FILL_BOKEH
+layout(rgba16f, set = 0, binding = 0) uniform restrict writeonly image2D filled_image;
+layout(set = 1, binding = 0) uniform sampler2D source_bokeh;
+#endif
+
 #ifdef MODE_COMPOSITE_BOKEH
 layout(rgba16f, set = 0, binding = 0) uniform restrict image2D color_image;
 layout(set = 1, binding = 0) uniform sampler2D source_bokeh;
@@ -303,6 +308,31 @@ void main() {
 	color /= accum;
 
 	imageStore(bokeh_image, pos, color);
+#endif
+
+#ifdef MODE_FILL_BOKEH
+
+	// A 3x3 tent over the circle gather's image (the fill step of single-pass bokeh, Jimenez, "Next Generation Post
+	// Processing in Call of Duty: Advanced Warfare", SIGGRAPH 2014), which closes the gaps between its samples. Sharp
+	// texels stay as they are and are left out of their blurred neighbors (bokeh_upsample_weight()).
+	uv += pixel_size * 0.5;
+	vec4 center = textureLod(source_bokeh, uv, 0.0);
+	vec4 sum = center;
+	float total = 1.0;
+	if (abs(center.a) >= 1.0) {
+		for (int y = -1; y <= 1; y++) {
+			for (int x = -1; x <= 1; x++) {
+				if (x == 0 && y == 0) {
+					continue;
+				}
+				vec4 texel = textureLod(source_bokeh, uv + vec2(x, y) * pixel_size, 0.0);
+				float w = (x == 0 ? 1.0 : 0.5) * (y == 0 ? 1.0 : 0.5) * bokeh_upsample_weight(texel.a, center.a);
+				sum += texel * w;
+				total += w;
+			}
+		}
+	}
+	imageStore(filled_image, pos, vec4(sum.rgb / total, center.a));
 #endif
 
 #ifdef MODE_COMPOSITE_BOKEH
