@@ -62,7 +62,7 @@ class MetaHumanHairShadow : public SkeletonModifier3D {
 	// may give a mesh a material of its own.
 	HashSet<RID> mapped;
 	bool maps_dirty = true;
-	bool transform_dirty = false;
+	bool transform_dirty = true; // Not sent yet: the meshes start without the grids.
 
 	void _apply_maps();
 	void _set_mesh_parameter(const StringName &p_name, const Variant &p_value) const;
