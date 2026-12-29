@@ -8972,10 +8972,10 @@ The working notes these entries (4.577 to 4.664) were condensed from, with every
 - HTML UI (1170, 1145): a follow on a recycled `bind:virtual` row stays with the row. The GDExtension has no idle view sleeping, and blurs band on stock's Compatibility (4.672).
 - Ray tracing (1095): find which pair of commands needs the full barrier.
 - Shadows (1126, 1130, 1132): the preset still turns the clipmap off; the clipmap spoiled a sun patch at High before 1130's bias (re-measure `lighting_truth` before turning it on).
-- Transmittance (1165): an area light reads about 1.5 mm thin at every thickness, cause unknown (4.678).
+- Transmittance (1181): an area light, and an omni light in Dual Paraboloid mode, reads up to about 1.5 mm thin (4.678). Branch `w1181` (98118ee9d92) fixes it but stripes floors; not merged.
 - World radiance cache (1127): card 1182, before it can be on by default (4.679).
 - Ray traced GI and reflections (1125): only one bounce is followed off screen with the cache off; the denoiser takes much of the bounce light (room A shade reads about 1.5 times truth unfiltered, 0.75 filtered).
-- Depth of field against Unreal (1102): cards 1179 (Circle leaves jagged in-focus edges) and 1180 (dotted bokeh, stepped blur), under way on another branch.
+- Depth of field against Unreal (1102): card 1180 (dotted bokeh, stepped blur at the default quality), under way on another branch.
 - Strand hair (1121, 1163): no XR, orthographic cameras, VoxelGI, SDFGI or LightmapGI; no reflections from probes and no light or probe cull masks. Area lights are approximated.
 - Cinematic preset on the web and slow cards (1152, 1160): SDFGI integrate costs 2.4 ms in the racing scene on the web (cause unknown); `lighting_truth` `preset` rows need new ranges.
 - Meshes (1157): a mesh loaded from a file, or first read later, still returns nothing on the first web read.
@@ -19191,7 +19191,8 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 - Cascades, omni and area lights compared the depth of the point the bias had moved, so thickness read short by the bias (about 5 cm): 2 and 5 mm slabs let nothing through and a wrist glowed. Official Godot does the same. Spot lights let no light through at any bias, because the reversed shadow depth was read as if it were not reversed.
 - `shadow_transmittance_point()` moves only the lookup inward and compares the receiver plane's depth; spot depth is `near * far / (near + s * (far - near))`. No setting (user, H1128: take it). A material tuned in official Godot may want a larger transmittance depth.
-- Unchanged, upstream behaviour: an area light lets nothing through unless the material's transmittance boost is above 0. It also reads about 1.5 mm thin (1.75 mm allowance in the test).
+- An area light let nothing through unless the material's transmittance boost was above 0 (upstream fault): it passed `ltc_diffuse`, never negative, as NdotL. 1181 takes the cosine to the rectangle's vector irradiance instead (user, H1137: keep it).
+- Left (1181): the paraboloid shadow map interpolates distance between vertices, so surfaces are stored too far away and an area light reads about 1.5 mm thin (1.75 mm allowance in the test). Writing the true distance per pixel measures right, but stripes floors under low soft area lights and draws a dotted curve on walls.
 - Test: `webgpu_tests/shadow_clipmap/run.sh <godot> slab` (every light at its default bias). Not run: a web export of a transmittance material, Forward+ parity, the MetaHuman tier.
 
 ### 4.679 1125, 1127: Ray traced GI and reflections off screen: sky visibility, a second bounce, a world radiance cache (December 2026) *(board tasks 1125, 1127)*
@@ -19206,9 +19207,16 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 ### 4.680 1102: Matched Unreal 5.9 captures: thin detail, depth of field, motion blur (December 2026) *(board task 1102)*
 
 - No engine code. Scripts: `webgpu_notes/work/results/1102/`. Each engine is scored against its own reference, so compare across engines only roughly.
-- Thin detail, flicker on a still camera (8-bit levels), re-measured after 1166 (4.675). Leaves: FSR 2 at history 2.0 0.15, FSR 3 0.22, FSR 2 at 100% 0.42, Unreal TSR 0.30. Fence: 0.65, 1.01, 1.72 against 1.52. Whole picture, before and now: 0.78 to 0.33, 1.43 to 0.54, 1.58 to 1.08. Look H1135 is open (close it, or work on the wake behind moving things).
+- Thin detail, flicker on a still camera (8-bit levels), re-measured after 1166 (4.675). Leaves: FSR 2 at history 2.0 0.15, FSR 3 0.22, FSR 2 at 100% 0.42, Unreal TSR 0.30. Fence: 0.65, 1.01, 1.72 against 1.52. Whole picture, before and now: 0.78 to 0.33, 1.43 to 0.54, 1.58 to 1.08. Closed by the user (H1135); the wake behind moving things at history 2.0 stays.
 - Depth of field against a 128 view lens reference, f/4 PSNR: Godot default 34.30, Circle High 33.57, Unreal 38.32 (cards 1179, 1180). Motion blur: no difference worth a card.
 - Unreal capture traps: save the map before making level sequences (an unsaved one drives nothing); a sky light on a sky dome stays black in the movie render (use a cubemap); hold still 48 frames before saving temporal ones; the movie render queue seems to keep camera jitter on with AA off.
+
+### 4.681 1179: Depth of field leaves the edges of things in focus alone (December 2026) *(board task 1179)*
+
+- With MSAA, a disc exactly in focus lost its anti-aliased edge in every shape and quality: averaged depth gave a partly covered pixel a blur size between the disc's and the background's. The half-size gathers also carried the disc's colour into the background in blocks (up to 136 levels), and Forward Mobile read half a pixel off and compared blur sizes the wrong way round.
+- Now `bokeh_edge_coverage()` gives such a pixel the in-focus blur size and `bokeh_upsample_weight()` leaves sharp texels out of the upsample. No setting; pictures change at silhouettes only (everywhere in focus on Mobile), towards the picture without depth of field.
+- Left: a faint fringe beside the silhouette (at most 28 of 255). Not looked at in a running web export.
+- Test: `webgpu_tests/dof_edges/run.sh` (36 cases, 32 failed before), with `dof_nan/`.
 
 ## 5. References: retired docs
 
