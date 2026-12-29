@@ -546,7 +546,7 @@ webgpu_tests/lighting_2d/run_all.sh [--web] [editor binary]
 webgpu_tests/canvas_light_grid/run.sh [editor binary]
 
 # Soft sun shadows (PCSS) at a short shadow distance (task 1129): the penumbra of casters 1, 15 and 30 m up at 5 and 100 m against
-# height x sun size, and the MetaHuman importer's shadows-only hair shell 4 cm over a surface against no shell (8-bit steps).
+# height x sun size, and the MetaHuman importer's shadows-only hair shell 4 cm over a surface against no shell (8-bit steps). Also a thin roof under a low sun (project/roof.gd, task 1188): nothing under it may be lit, cascades and clipmap.
 # Native Forward+ under Xvfb, a few seconds; run after a change to sample_directional_soft_shadow() or the HAIR_SHELL shader:
 webgpu_tests/shadow_penumbra/run.sh [editor binary] [metahuman_shaders.h]
 
