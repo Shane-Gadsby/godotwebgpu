@@ -67,6 +67,7 @@ public:
 		Projection view_projection; // The camera's own, without the depth correction.
 		bool orthogonal = false;
 		bool flip_y = true; // The buffer's rows run from the top of the image down.
+		bool msaa = false; // The two above were resolved from MSAA samples.
 		bool source_linear = false; // False: sRGB-encoded scene light times the luminance multiplier.
 		float luminance_multiplier = 1.0;
 	};
