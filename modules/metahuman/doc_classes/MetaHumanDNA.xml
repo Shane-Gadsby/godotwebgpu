@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		The behavior layers of a MetaHuman DNA file: definitions, controls, joint behavior and correctives, without the geometry (the importer bakes that into meshes). [MetaHumanRig] evaluates it.
-		RigLogic compiles the rig the first time it is needed and every [MetaHumanRig] using this resource shares that.
+		RigLogic compiles the rig when [code]data[/code] is set, so it happens while the resource loads (on the loading thread with [method ResourceLoader.load_threaded_request]), and every [MetaHumanRig] using this resource shares the result.
 	</description>
 	<tutorials>
 	</tutorials>
