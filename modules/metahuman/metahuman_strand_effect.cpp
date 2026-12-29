@@ -625,16 +625,21 @@ struct MetaHumanStrandGPU {
 				const PackedVector3Array &offsets = past == 0 ? instance.guide_offsets : instance.previous_guide_offsets;
 				const int first_row = past == 0 ? r_rows[n].x : r_rows[n].y;
 				const int a_row = per_guide == 1 ? width : per_guide;
-				for (int i = 0; i < offsets.size() / per_guide * per_guide; i++) {
+				// A row's texels lie together, so where they are is found once a row.
+				const Vector3 *from = offsets.ptr();
+				const int total = offsets.size() / per_guide * per_guide;
+				for (int i = 0; i < total; i += a_row) {
 					const int row = first_row + i / a_row;
-					const int column = (row / GUIDE_TEXTURE_SIZE) * width + i % a_row;
-					uint16_t *texel = write + (size_t(row % GUIDE_TEXTURE_SIZE) * size.x + column) * 4;
-					texel[0] = Math::make_half_float(offsets[i].x);
-					texel[1] = Math::make_half_float(offsets[i].y);
-					texel[2] = Math::make_half_float(offsets[i].z);
-					// A skinned cluster's root, x, y and z in the alphas of its three columns.
-					if (per_guide == 1 && i % 4 != 0) {
-						texel[3] = Math::make_half_float(instance.data->get_skin_root(i / 4)[i % 4 - 1]);
+					uint16_t *texel = write + (size_t(row % GUIDE_TEXTURE_SIZE) * size.x + (row / GUIDE_TEXTURE_SIZE) * width) * 4;
+					const int end = MIN(i + a_row, total);
+					for (int j = i; j < end; j++, texel += 4) {
+						texel[0] = Math::make_half_float(from[j].x);
+						texel[1] = Math::make_half_float(from[j].y);
+						texel[2] = Math::make_half_float(from[j].z);
+						// A skinned cluster's root, x, y and z in the alphas of its three columns.
+						if (per_guide == 1 && j % 4 != 0) {
+							texel[3] = Math::make_half_float(instance.data->get_skin_root(j / 4)[j % 4 - 1]);
+						}
 					}
 				}
 			}
