@@ -198,55 +198,52 @@ vec3 fetch_color(ivec2 p_texel) {
 // in-focus surface beside it. A covered pixel takes that surface's blur size.
 float keep_in_focus_edge(float p_size, ivec2 p_texel, vec3 p_color) {
 	ivec2 last = textureSize(depth_buffer, 0).xy - 1;
-	// The two ends of the depth buffer's values around the pixel: which is the near one depends on the projection.
+	// The four diagonal neighbors are enough: whichever way a straight edge runs, one of them is inside the object. This
+	// runs for every blurred pixel of the frame, so it reads no more than it has to.
+	ivec2 at[4];
+	highp float depth[4];
+	// The two ends of the depth buffer's values there: which is the near one depends on the projection.
 	highp float low_depth = 1.0;
 	highp float high_depth = 0.0;
-	for (int y = -1; y <= 1; y++) {
-		for (int x = -1; x <= 1; x++) {
-			highp float depth = fetch_depth(clamp(p_texel + ivec2(x, y), ivec2(0), last));
-			low_depth = min(low_depth, depth);
-			high_depth = max(high_depth, depth);
-		}
+	for (int i = 0; i < 4; i++) {
+		at[i] = clamp(p_texel + ivec2(i & 1, i >> 1) * 2 - 1, ivec2(0), last);
+		depth[i] = fetch_depth(at[i]);
+		low_depth = min(low_depth, depth[i]);
+		high_depth = max(high_depth, depth[i]);
 	}
 	float low_distance = view_distance(uv_interp, low_depth);
 	float high_distance = view_distance(uv_interp, high_depth);
 	float near_size = get_blur_size(min(low_distance, high_distance));
-	if (abs(near_size) >= 1.0 || get_blur_size(max(low_distance, high_distance)) - near_size < 2.0) {
+	if (abs(near_size) >= 1.0 || p_size - near_size < 2.0) {
 		return p_size;
 	}
 
-	// The in-focus neighbor and the blurred one that differ most from each other.
-	vec3 near_colors[8];
-	vec3 far_colors[8];
-	int near_count = 0;
-	int far_count = 0;
-	for (int i = 0; i < 9; i++) {
-		if (i == 4) {
-			continue;
-		}
-		ivec2 at = clamp(p_texel + ivec2(i % 3, i / 3) - 1, ivec2(0), last);
-		float size = get_blur_size(view_distance(uv_interp, fetch_depth(at)));
-		if (abs(size) < 1.0) {
-			near_colors[near_count++] = fetch_color(at);
-		} else {
-			far_colors[far_count++] = fetch_color(at);
+	// The mean color of the in-focus neighbors, and the blurred neighbor that differs most from it: the background, not
+	// another partly covered pixel.
+	vec3 colors[4];
+	bool blurred[4];
+	vec3 near_color = vec3(0.0);
+	float near_count = 0.0;
+	for (int i = 0; i < 4; i++) {
+		colors[i] = fetch_color(at[i]);
+		blurred[i] = abs(get_blur_size(view_distance(uv_interp, depth[i]))) >= 1.0;
+		if (!blurred[i]) {
+			near_color += colors[i];
+			near_count += 1.0;
 		}
 	}
+	near_color /= max(near_count, 1.0);
 	vec3 axis = vec3(0.0);
-	vec3 background = vec3(0.0);
 	float length_squared = 0.0;
-	for (int i = 0; i < near_count; i++) {
-		for (int j = 0; j < far_count; j++) {
-			vec3 difference = near_colors[i] - far_colors[j];
-			float d = dot(difference, difference);
-			if (d > length_squared) {
-				length_squared = d;
-				axis = difference;
-				background = far_colors[j];
-			}
+	for (int i = 0; i < 4; i++) {
+		vec3 difference = near_color - colors[i];
+		float d = dot(difference, difference);
+		if (blurred[i] && d > length_squared) {
+			length_squared = d;
+			axis = difference;
 		}
 	}
-	float coverage = dot(p_color - background, axis) / max(length_squared, 1e-9);
+	float coverage = dot(p_color - (near_color - axis), axis) / max(length_squared, 1e-9);
 	return coverage > 0.05 ? near_size : p_size;
 }
 
@@ -503,7 +500,9 @@ float upsample_weight(float p_texel_size, float p_pixel_size) {
 void main() {
 	highp vec4 color = from_buffer(texelFetch(source_buffer, ivec2(gl_FragCoord.xy), 0));
 	highp vec4 bokeh = from_buffer(textureLod(bokeh_buffer, uv_interp, 0.0));
-	if (color.a >= 1.0) {
+	// A sharp texel among the four lowers their filtered blur size: by a sixteenth or more, the smallest bilinear weight
+	// here. Where it is not lowered (nearly all of a blurred background) the filtered fetch is the answer already.
+	if (color.a >= 1.0 && bokeh.a < color.a * 0.95) {
 		// The bilinear footprint again, without the texels of sharp surfaces (upsample_weight()).
 		ivec2 last = textureSize(bokeh_buffer, 0) - 1;
 		vec2 at = uv_interp * vec2(last + 1) - 0.5;
