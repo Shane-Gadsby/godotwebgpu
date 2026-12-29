@@ -19293,6 +19293,15 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - GTX 1080, whole frame: stripe fix alone +1.0% with 400 moving boxes (bq 4559); with the exact distances +4.7%, and +75.6% for twenty stacked sheets (bq 4544, clock not steady). Not timed again after it became a setting.
 - Tests: `webgpu_tests/shadow_clipmap/run.sh <godot> floor` and `slab`, both with the setting off and on; `METHOD=mobile` runs them under Forward Mobile. A web export with the setting on bakes its own shader groups; it was not loaded in a browser.
 
+### 4.692 1192: Quality changes keep their pipelines, and threaded loads with sub threads no longer hang (December 2026) *(board task 1192)*
+
+- A quality setting changed at run time (soft shadow filter, decal or projector filter, bicubic lightmaps, legacy fog) called `set_default_specialization()`, which cleared every material's pipelines: it waited for every compile in flight, then built the ubershaders again. The keys carry the specialisation constants, so nothing is cleared now. Old specialised pipelines stay until their material goes. Upstream has the same code.
+- Packaged library game, cold: the quality measurement's frame 7.7 to 7.9 s before, 0.94 to 0.96 s after; the measurement ends at 12.0 s instead of 19.3 s. **The first 3D frame is hardly better: 9.6 to 9.8 s before, 9.3 s after** (card below).
+- `load_threaded_request` with sub threads deadlocked the pool: every pool thread waited for a `ShaderRD` group task and none was left to run it. `ShaderRD` now works on the calling thread when that is a pool thread (`_must_compile_on_this_thread()`). 9 of 9 loads hung before; 0 of 154 after, but 3 of those crashed.
+- **Left, carded:** the crashes (older waits in `PipelineHashMapRD::wait_for_pipeline`, nested four deep), one first in, first out pool queue for about 340 background compiles with everything the main thread waits for behind them, and 11 `SceneForwardClustered` versions that miss the baked cache.
+- Tried and dropped: loading cached shaders and compiling needed pipelines on the calling thread (first frame 9.17 to 9.84 s, the wait moved elsewhere).
+- Tests: `webgpu_tests/pipeline_stutter/quality_change.sh`, `sub_threads_load.sh`. No web run.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
