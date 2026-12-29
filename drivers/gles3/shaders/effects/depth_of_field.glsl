@@ -269,11 +269,28 @@ highp vec4 fetch_buffer(vec2 p_uv) {
 
 #if defined(MODE_BOX) || defined(MODE_HEXAGON) || defined(MODE_CIRCLE)
 
+// bokeh_spread_mixed() in bokeh_dof_inc.glsl: whether one of the four texels around p_uv is not blurred behind the
+// focus. GLSL ES 3.00 has no textureGather(), so they are fetched one by one.
+bool spread_mixed(highp sampler2D p_buffer, vec2 p_uv) {
+	ivec2 last = textureSize(p_buffer, 0) - 1;
+	ivec2 base = ivec2(floor(p_uv * vec2(last + 1) - 0.5));
+	for (int i = 0; i < 4; i++) {
+		ivec2 texel = clamp(base + ivec2(i & 1, i >> 1), ivec2(0), last);
+		if (from_buffer(texelFetch(p_buffer, texel, 0)).a < 1.0) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // Of the gather's steps: a full-resolution pixel for the circle, a pixel of the target for box and hexagon.
 uniform vec2 pixel_size;
 // Where the first sample is, from the target pixel's centre.
 uniform vec2 uv_offset;
 uniform float reach_size;
+// CameraAttributesPhysical.dof_physical_blur_size (see bokeh_physical_size_resolve() and bokeh_spread_weight() in
+// bokeh_dof_inc.glsl).
+uniform float physical_size;
 
 float gather_reach() {
 #ifdef USE_APERTURE
@@ -291,8 +308,6 @@ float gather_reach() {
 uniform int blur_steps;
 // The blur sizes are in full-resolution pixels; a half-size gather that converts them scales by 0.5.
 uniform float limit_scale;
-// CameraAttributesPhysical.dof_physical_blur_size (see bokeh_physical_size_resolve() in bokeh_dof_inc.glsl).
-uniform float physical_size;
 // x: the jitter's seed, y: enabled.
 uniform vec2 jitter;
 
@@ -433,6 +448,17 @@ float shape_extent_at(vec2 p_dir, vec2 p_source_uv, bool p_near) {
 }
 #endif // USE_APERTURE
 
+// bokeh_spread_weight() in bokeh_dof_inc.glsl: a small bright point blurred less than what surrounds it keeps its light
+// (board tasks 1185 and 1191).
+float spread_weight(float p_pixel_size, float p_sample_size) {
+	if (physical_size < 0.5 || p_pixel_size < 1.0 || p_sample_size <= 0.0) {
+		return 1.0;
+	}
+	float reach = gather_reach();
+	float ratio = min(p_pixel_size, reach) / clamp(p_sample_size, 0.5, reach);
+	return clamp(ratio * ratio, 0.25, 4.0);
+}
+
 void main() {
 	const float golden_angle = 2.39996323;
 	vec2 uv = uv_interp + uv_offset;
@@ -443,6 +469,8 @@ void main() {
 	float initial_blur_rb = blur_red_blue(initial_blur);
 #endif
 	float accum = 1.0;
+	// The colors are a mean weighted by spread_weight(); the blur size in alpha is a plain mean.
+	vec3 weight_sum = vec3(1.0);
 	float radius = radius_step;
 	float reach = gather_reach();
 
@@ -461,23 +489,36 @@ void main() {
 			shape_extent = shape_extent_at(-vec2(cos(ang), sin(ang)), suv, sample_color.a < 0.0);
 			sample_size *= shape_extent;
 		}
+#endif
 		float m = smoothstep(radius - 0.5, radius + 0.5, sample_size);
+		float spread = spread_weight(initial_blur, sample_color.a);
+		if (spread > 1.02 && m > 0.0 && spread_mixed(source_buffer, suv)) {
+			spread = 1.0;
+		}
+#ifdef USE_APERTURE
+		// Red and blue have their own circles of confusion (longitudinal chromatic aberration).
 		float sample_rb = blur_red_blue(sample_color.a);
 		float sample_size_rb = abs(sample_rb);
 		if (sample_rb > initial_blur_rb) {
 			sample_size_rb = clamp(sample_size_rb, 0.0, abs(initial_blur_rb) * 2.0);
 		}
 		float m_rb = smoothstep(radius - 0.5, radius + 0.5, sample_size_rb * shape_extent);
-		color += mix(color / accum, sample_color, vec4(m_rb, m, m_rb, m));
+		vec3 mask = vec3(m_rb, m, m_rb);
+		vec3 weight = mix(vec3(1.0), vec3(spread), mask);
+		color.rgb += weight * mix(color.rgb / weight_sum, sample_color.rgb, mask);
 #else
-		float m = smoothstep(radius - 0.5, radius + 0.5, sample_size);
-		color += mix(color / accum, sample_color, m);
+		float weight = mix(1.0, spread, m);
+		color.rgb += weight * mix(color.rgb / weight_sum, sample_color.rgb, m);
 #endif
+		color.a += mix(color.a / accum, sample_color.a, m);
+		weight_sum += weight;
 		accum += 1.0;
 		radius += radius_step / radius;
 	}
 
-	frag_color = to_output(color / accum);
+	color.rgb /= weight_sum;
+	color.a /= accum;
+	frag_color = to_output(color);
 }
 #endif // MODE_CIRCLE
 
