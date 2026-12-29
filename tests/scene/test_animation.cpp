@@ -309,91 +309,191 @@ TEST_CASE("[Animation] Create Bezier track") {
 	ERR_PRINT_ON;
 }
 
-TEST_CASE("[Animation] Compressing into several pages keeps every track close to its keys") {
-	// Noisy captured-style motion at 60 keys a second. Enough tracks and keys that pages fill up
-	// with time keys at every possible size, which is what a rolled back page end depends on.
-	const int tracks_per_type = 8;
-	const int key_count = 480;
+// Noisy captured-style motion at 60 keys a second, one track for each entry of p_types.
+static Ref<Animation> make_captured_clip(const LocalVector<Animation::TrackType> &p_types, int p_key_count, double p_noise = 0.01, double p_speed_step = 0.37) {
 	const double key_step = 1.0 / 60.0;
-
-	Ref<Animation> source = memnew(Animation);
-	source->set_length((key_count - 1) * key_step);
+	Ref<Animation> animation = memnew(Animation);
+	animation->set_length((p_key_count - 1) * key_step);
 	RandomPCG rng(1186);
-	for (int i = 0; i < tracks_per_type * 4; i++) {
-		const Animation::TrackType type = i % 4 == 0 ? Animation::TYPE_ROTATION_3D : (i % 4 == 1 ? Animation::TYPE_POSITION_3D : (i % 4 == 2 ? Animation::TYPE_SCALE_3D : Animation::TYPE_BLEND_SHAPE));
-		source->add_track(type);
-		source->track_set_path(i, NodePath("Node" + itos(i)));
-		const double speed = 1.0 + 0.37 * i;
-		for (int k = 0; k < key_count; k++) {
+	for (int i = 0; i < (int)p_types.size(); i++) {
+		animation->add_track(p_types[i]);
+		animation->track_set_path(i, NodePath("Node" + itos(i)));
+		const double speed = 1.0 + p_speed_step * i;
+		for (int k = 0; k < p_key_count; k++) {
 			const double time = k * key_step;
-			const double value = Math::sin(time * speed) + rng.randf() * 0.01 * (i % 7 + 1);
-			switch (type) {
+			const double value = Math::sin(time * speed) + rng.randf() * p_noise * (i % 7 + 1);
+			switch (p_types[i]) {
 				case Animation::TYPE_ROTATION_3D: {
-					source->rotation_track_insert_key(i, time, Quaternion(Vector3(1, 2, 3).normalized(), value));
+					animation->rotation_track_insert_key(i, time, Quaternion(Vector3(1, 2, 3).normalized(), value));
 				} break;
 				case Animation::TYPE_POSITION_3D: {
-					source->position_track_insert_key(i, time, Vector3(value, value * 0.5, -value));
+					animation->position_track_insert_key(i, time, Vector3(value, value * 0.5, -value));
 				} break;
 				case Animation::TYPE_SCALE_3D: {
-					source->scale_track_insert_key(i, time, Vector3(value, value * 0.5, -value) + Vector3(3, 3, 3));
+					animation->scale_track_insert_key(i, time, Vector3(value, value * 0.5, -value) + Vector3(3, 3, 3));
 				} break;
 				default: {
-					source->blend_shape_track_insert_key(i, time, value);
+					animation->blend_shape_track_insert_key(i, time, value);
 				} break;
 			}
 		}
 	}
+	return animation;
+}
+
+// Compares every track at every key time of make_captured_clip().
+static void check_compressed_close(const Ref<Animation> &p_source, const Ref<Animation> &p_compressed, int p_key_count, double p_tolerance) {
+	double rotation_error = 0.0;
+	double position_error = 0.0;
+	double scale_error = 0.0;
+	double blend_error = 0.0;
+	for (int i = 0; i < p_source->get_track_count(); i++) {
+		REQUIRE(p_compressed->track_is_compressed(i));
+		for (int k = 0; k < p_key_count; k++) {
+			const double time = k / 60.0;
+			switch (p_source->track_get_type(i)) {
+				case Animation::TYPE_ROTATION_3D: {
+					Quaternion expected, got;
+					p_source->try_rotation_track_interpolate(i, time, &expected);
+					p_compressed->try_rotation_track_interpolate(i, time, &got);
+					rotation_error = MAX(rotation_error, (double)expected.angle_to(got));
+				} break;
+				case Animation::TYPE_POSITION_3D: {
+					Vector3 expected, got;
+					p_source->try_position_track_interpolate(i, time, &expected);
+					p_compressed->try_position_track_interpolate(i, time, &got);
+					position_error = MAX(position_error, (double)expected.distance_to(got));
+				} break;
+				case Animation::TYPE_SCALE_3D: {
+					Vector3 expected, got;
+					p_source->try_scale_track_interpolate(i, time, &expected);
+					p_compressed->try_scale_track_interpolate(i, time, &got);
+					scale_error = MAX(scale_error, (double)expected.distance_to(got));
+				} break;
+				default: {
+					float expected = 0.0;
+					float got = 0.0;
+					p_source->try_blend_shape_track_interpolate(i, time, &expected);
+					p_compressed->try_blend_shape_track_interpolate(i, time, &got);
+					blend_error = MAX(blend_error, (double)Math::abs(expected - got));
+				} break;
+			}
+		}
+	}
+	CHECK(rotation_error < p_tolerance);
+	CHECK(position_error < p_tolerance);
+	CHECK(scale_error < p_tolerance);
+	CHECK(blend_error < p_tolerance);
+}
+
+TEST_CASE("[Animation] Compressing into several pages keeps every track close to its keys") {
+	// Enough tracks and keys that pages fill up with time keys at every possible size, which is what a
+	// rolled back page end depends on.
+	const int key_count = 480;
+	LocalVector<Animation::TrackType> types;
+	for (int i = 0; i < 8; i++) {
+		types.push_back(Animation::TYPE_ROTATION_3D);
+		types.push_back(Animation::TYPE_POSITION_3D);
+		types.push_back(Animation::TYPE_SCALE_3D);
+		types.push_back(Animation::TYPE_BLEND_SHAPE);
+	}
+	const Ref<Animation> source = make_captured_clip(types, key_count);
 
 	for (const uint32_t fps : { 60, 120 }) {
 		for (const uint32_t page_size : { 4096, 8192 }) {
 			Ref<Animation> compressed = source->duplicate();
 			compressed->compress(page_size, fps);
-
-			double rotation_error = 0.0;
-			double position_error = 0.0;
-			double scale_error = 0.0;
-			double blend_error = 0.0;
-			for (int i = 0; i < source->get_track_count(); i++) {
-				for (int k = 0; k < key_count; k++) {
-					const double time = k * key_step;
-					switch (source->track_get_type(i)) {
-						case Animation::TYPE_ROTATION_3D: {
-							Quaternion expected, got;
-							source->try_rotation_track_interpolate(i, time, &expected);
-							compressed->try_rotation_track_interpolate(i, time, &got);
-							rotation_error = MAX(rotation_error, (double)expected.angle_to(got));
-						} break;
-						case Animation::TYPE_POSITION_3D: {
-							Vector3 expected, got;
-							source->try_position_track_interpolate(i, time, &expected);
-							compressed->try_position_track_interpolate(i, time, &got);
-							position_error = MAX(position_error, (double)expected.distance_to(got));
-						} break;
-						case Animation::TYPE_SCALE_3D: {
-							Vector3 expected, got;
-							source->try_scale_track_interpolate(i, time, &expected);
-							compressed->try_scale_track_interpolate(i, time, &got);
-							scale_error = MAX(scale_error, (double)expected.distance_to(got));
-						} break;
-						default: {
-							float expected = 0.0;
-							float got = 0.0;
-							source->try_blend_shape_track_interpolate(i, time, &expected);
-							compressed->try_blend_shape_track_interpolate(i, time, &got);
-							blend_error = MAX(blend_error, (double)Math::abs(expected - got));
-						} break;
-					}
-				}
-			}
 			CAPTURE(fps);
 			CAPTURE(page_size);
 			// The 16 bit quantisation allows about 0.002 here.
-			CHECK(rotation_error < 0.005);
-			CHECK(position_error < 0.005);
-			CHECK(scale_error < 0.005);
-			CHECK(blend_error < 0.005);
+			check_compressed_close(source, compressed, key_count, 0.005);
 		}
 	}
+}
+
+TEST_CASE("[Animation] Compressing more tracks than the page size holds raises the page size") {
+	const int key_count = 30;
+	LocalVector<Animation::TrackType> types;
+
+	SUBCASE("250 position tracks, default arguments") {
+		for (int i = 0; i < 250; i++) {
+			types.push_back(Animation::TYPE_POSITION_3D);
+		}
+		const Ref<Animation> source = make_captured_clip(types, key_count, 0.01, 0.01);
+		Ref<Animation> compressed = source->duplicate();
+		compressed->compress();
+		check_compressed_close(source, compressed, key_count, 0.005);
+	}
+
+	SUBCASE("80 bones with position, rotation and scale tracks, default arguments") {
+		for (int i = 0; i < 80; i++) {
+			types.push_back(Animation::TYPE_POSITION_3D);
+			types.push_back(Animation::TYPE_ROTATION_3D);
+			types.push_back(Animation::TYPE_SCALE_3D);
+		}
+		const Ref<Animation> source = make_captured_clip(types, key_count, 0.01, 0.01);
+		Ref<Animation> compressed = source->duplicate();
+		compressed->compress();
+		check_compressed_close(source, compressed, key_count, 0.005);
+	}
+
+	SUBCASE("Several keys a frame, so that one frame outgrows a page that holds one key a track") {
+		for (int i = 0; i < 113; i++) {
+			types.push_back(Animation::TYPE_ROTATION_3D);
+		}
+		const Ref<Animation> source = make_captured_clip(types, key_count, 0.0, 0.01);
+		Ref<Animation> compressed = source->duplicate();
+		compressed->compress(4096, 30);
+		// Half the frame rate of the keys, so some move by up to half a frame.
+		check_compressed_close(source, compressed, key_count, 0.05);
+	}
+}
+
+TEST_CASE("[Animation] Compressing keys further apart than a page can address") {
+	Ref<Animation> animation = memnew(Animation);
+	animation->set_length(2000.0);
+	animation->add_track(Animation::TYPE_POSITION_3D);
+	animation->position_track_insert_key(0, 600.0, Vector3(0, 0, 0));
+	animation->position_track_insert_key(0, 2000.0, Vector3(14, 28, -14));
+	animation->compress();
+	REQUIRE(animation->track_is_compressed(0));
+
+	for (const double time : { 0.0, 600.0, 1300.0, 2000.0 }) {
+		Vector3 position;
+		animation->try_position_track_interpolate(0, time, &position);
+		CAPTURE(time);
+		CHECK(position.distance_to(Vector3(1, 2, -1) * (MAX(time - 600.0, 0.0) / 100.0)) < 0.01);
+	}
+}
+
+TEST_CASE("[Animation] Compression that can't be done leaves the animation as it was") {
+	Ref<Animation> animation = memnew(Animation);
+	animation->add_track(Animation::TYPE_POSITION_3D);
+	uint32_t fps = 120;
+
+	SUBCASE("More keys of one track within a frame than a page can address") {
+		RandomPCG rng(1187);
+		for (int k = 0; k < 6000; k++) {
+			animation->position_track_insert_key(0, k * 0.00005, Vector3(rng.randf(), rng.randf(), rng.randf()));
+		}
+		fps = 1;
+	}
+	SUBCASE("A key before frame 0") {
+		animation->position_track_insert_key(0, -0.5, Vector3(0, 0, 0));
+		animation->position_track_insert_key(0, 0.5, Vector3(1, 1, 1));
+	}
+	SUBCASE("0 frames a second") {
+		animation->position_track_insert_key(0, 0.0, Vector3(1, 1, 1));
+		fps = 0;
+	}
+
+	const int key_count = animation->track_get_key_count(0);
+	ERR_PRINT_OFF;
+	animation->compress(8192, fps);
+	ERR_PRINT_ON;
+	CHECK_FALSE(animation->track_is_compressed(0));
+	CHECK(animation->track_get_key_count(0) == key_count);
+	CHECK(animation->track_get_interpolation_type(0) == Animation::INTERPOLATION_LINEAR);
 }
 
 } // namespace TestAnimation
