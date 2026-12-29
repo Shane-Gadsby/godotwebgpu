@@ -108,7 +108,7 @@ public:
 
 	struct Output {
 		RID color; // RGBA16F: the hair's light times its coverage, and the coverage.
-		RID surface; // RGBA32F: motion vector (uv, to the previous frame), depth of the nearest hair.
+		RID surface; // RGBA32F: motion vector (uv, to the previous frame), depth of the nearest hair, depth to write.
 	};
 
 	static StrandHairSource *get_singleton() { return singleton; }

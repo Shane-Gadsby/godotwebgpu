@@ -62,6 +62,18 @@ func peak(image: Image) -> float:
 			best = maxf(best, image.get_pixel(x, y).get_luminance())
 	return best
 
+# Pixels over a quarter of the catch light's peak by those over three quarters, the catch light being what
+# p_with has over p_without.
+func catch_spread(p_with: Image, p_without: Image) -> float:
+	var values: Array[float] = []
+	for y in SIZE:
+		for x in SIZE:
+			values.append(p_with.get_pixel(x, y).srgb_to_linear().get_luminance() - p_without.get_pixel(x, y).srgb_to_linear().get_luminance())
+	var best: float = values.max()
+	var wide := values.filter(func(v: float) -> bool: return v > best * 0.25).size()
+	var core := values.filter(func(v: float) -> bool: return v > best * 0.75).size()
+	return float(wide) / maxf(core, 1.0)
+
 func without_light_function(material: ShaderMaterial) -> ShaderMaterial:
 	var code := material.shader.code
 	var at := code.find("void light()")
@@ -311,6 +323,13 @@ func _run() -> void:
 	var theirs := peak(await render(plain))
 	print("INFO area light catch light: %.3f, built-in %.3f" % [ours, theirs])
 	check(ours > theirs * 0.7 and ours < theirs * 1.4, "an area light still has its catch light (%.2f of built-in)" % (ours / maxf(theirs, 0.001)))
+	# The catch light alone, and its edge: a crisp disc has as many pixels over a quarter of its peak as over three.
+	var glint := await render(material)
+	area.light_specular = 0.0
+	var dull := await render(material)
+	area.light_specular = 1.0
+	var spread := catch_spread(glint, dull)
+	check(spread > 1.8, "an area light's catch light has a soft edge (over a quarter of the peak / over three quarters: %.2f)" % spread)
 
 	area.light_energy = 0.0
 	await check_finite(material)

@@ -916,6 +916,7 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 		out.guides[3] = gpu->guide_word_offset;
 		out.store[0] = gpu->attribute_store;
 		memcpy(&out.store[1], &instance.fade, sizeof(float));
+		out.store[2] = instance.face_hair ? 1 : 0;
 		instances.push_back(out);
 		counts.push_back(count);
 		next_id += count;

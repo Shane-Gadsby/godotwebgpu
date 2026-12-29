@@ -65,6 +65,8 @@ public:
 		float fade = 1.0;
 		// Casts into the directional lights' cascades itself (rendering/hair/strand_shadows, scalp hair).
 		bool casts_shadow = false;
+		// Brows, lashes, beard or fuzz, which lie on the skin: their depth is written set back (see the resolve shader).
+		bool face_hair = false;
 	};
 
 	// rendering/hair/strand_quality.

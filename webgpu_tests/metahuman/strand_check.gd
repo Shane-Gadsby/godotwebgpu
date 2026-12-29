@@ -499,6 +499,8 @@ func check_face(character: Node3D, scalp: MetaHumanStrandHair, p_face: Array[Nod
 			on += strand_mask[i] & near_ribbons[i]
 		check(count > ribbon_count / 5 and on > count * 0.85, "%s: the face strands are where the ribbons were (%d of %d pixels, %d ribbon pixels)" % [pose, on, count, ribbon_count])
 		masks[pose] = [ribbon_mask, strand_mask]
+		if pose == "open":
+			await check_lid_layers(camera, center, p_face, strand_mask)
 	# The lids come down, and the lashes with them: as far for the strands as for the ribbons.
 	var ribbon_shift := centroid(masks["blink"][0]) - centroid(masks["open"][0])
 	var strand_shift := centroid(masks["blink"][1]) - centroid(masks["open"][1])
@@ -547,6 +549,38 @@ func green_quad(at: Vector3, towards: Vector3, side: float, alpha: float) -> Mes
 	viewport.add_child(quad)
 	quad.look_at_from_position(at, towards, Vector3.UP, true)
 	return quad
+
+# Transparent layers lie between the lashes and what they sit on (the eye's lid shadow and tear line), and are drawn
+# after the hair: one in front of the surface must cover the lashes too. With the lashes' own depth written it failed
+# behind them, and the unshaded eye showed through as bright specks. A green one stands a little behind the lashes.
+func check_lid_layers(camera: Camera3D, center: Vector3, p_face: Array[Node], strand_mask: PackedByteArray) -> void:
+	var from := camera.global_position
+	# Wide enough that most of their pixels are more than half covered, which is where the pass writes depth.
+	var widths := {}
+	for node: MetaHumanStrandHair in p_face:
+		widths[node] = node.strand_data.width_scale
+		node.strand_data.width_scale = widths[node] * 12.0
+	var quad := green_quad(center + (center - from).normalized() * 0.004, from, 0.2, 1.0)
+	var strands := await shot(Color.BLACK)
+	for node in p_face:
+		node.visible = false
+	var bald := await shot(Color.BLACK)
+	for node in p_face:
+		node.visible = true
+	quad.queue_free()
+	for node: MetaHumanStrandHair in p_face:
+		node.strand_data.width_scale = widths[node]
+	strands.save_png("res://strand_shots/lid_layers.png")
+	var a := strands.get_data().to_float32_array()
+	var b := bald.get_data().to_float32_array()
+	var over := 0
+	var missed := 0
+	for i in strand_mask.size():
+		if strand_mask[i] and b[i * 3 + 1] > 0.8 and b[i * 3] < 0.1:
+			over += 1
+			if a[i * 3 + 1] < b[i * 3 + 1] - 0.1:
+				missed += 1
+	check(over > 100 and missed < over / 50, "a transparent layer behind the lashes covers them too (%d of %d pixels not covered)" % [missed, over])
 
 func check_order(camera: Camera3D, center: Vector3, solid: PackedInt32Array, clear: PackedInt32Array, grey: Color) -> void:
 	var from := camera.global_position

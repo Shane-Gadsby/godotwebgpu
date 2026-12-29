@@ -37,7 +37,7 @@ void main() {
 	vec2 f = at - vec2(base);
 	float depth = texelFetch(scene_depth, pix, 0).r;
 	vec4 color = vec4(0.0);
-	vec3 surface = vec3(0.0);
+	vec4 surface = vec4(0.0);
 	float most = 0.0;
 	for (int i = 0; i < 4; i++) {
 		ivec2 offset = ivec2(i & 1, i >> 1);
@@ -46,7 +46,7 @@ void main() {
 		if (hair.a <= 0.0) {
 			continue;
 		}
-		vec3 at_hair = texelFetch(hair_surface, from, 0).xyz;
+		vec4 at_hair = texelFetch(hair_surface, from, 0);
 		// Reverse depth: nearer is larger.
 		if (at_hair.z < depth) {
 			continue;
@@ -59,5 +59,5 @@ void main() {
 		}
 	}
 	imageStore(color_image, pix, color);
-	imageStore(surface_image, pix, vec4(surface, 0.0));
+	imageStore(surface_image, pix, surface);
 }
