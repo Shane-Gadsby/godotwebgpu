@@ -19231,7 +19231,8 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - The two faults of 1179 (4.681), in `drivers/gles3`. With MSAA a partly covered pixel on an in-focus silhouette had the background's depth, so it was blurred. The half-size gathers carried the object's colour into the background in blocks (up to 134 of 255 levels).
 - The upsample leaves out half-size texels of sharp surfaces (`upsample_weight()`). OpenGL ES 3.0 and WebGL 2 cannot read multisampled depth and the blit does not average, so the edge coverage comes from the colour: how far a pixel lies from its blurred neighbour towards its in-focus one. Only with MSAA, only on silhouettes.
 - Known limit: over a detailed background, a ring of at most one pixel beside a silhouette can stay sharp.
-- `webgpu_tests/dof_edges/run.sh` runs Compatibility too: RTX 4080, native and WebGL 2, the old build fails 22 of 24 cases, the new one passes all. User, H1139: looks right. Timing: queue job 4521.
+- `webgpu_tests/dof_edges/run.sh` runs Compatibility too: RTX 4080, native and WebGL 2, the old build fails 22 of 24 cases, the new one passes all. User, H1139: looks right (on the first version; the cheaper pass gives the same test numbers).
+- Cost on a GTX 1080 at 1080p, most of the frame blurred, whole viewport: 0.754 to 0.822 ms with MSAA 4x (+9%), 0.576 to 0.587 ms without (+2%, job 4539). The first version read all eight neighbours and cost +41% and +7% (job 4527). WebGL 2 kept its frame rate; its GPU cost was not measured.
 
 ### 4.684 1186, 1187: `Animation.compress()` keeps every key, and no longer crashes or hangs (December 2026) *(board tasks 1186, 1187)*
 
