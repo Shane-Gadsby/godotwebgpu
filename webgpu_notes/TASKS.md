@@ -8973,7 +8973,7 @@ The working notes these entries (4.577 to 4.664) were condensed from, with every
 - Ray tracing (1095): find which pair of commands needs the full barrier.
 - Shadows (1126, 1130, 1132): the preset still turns the clipmap off; the clipmap spoiled a sun patch at High before 1130's bias (re-measure `lighting_truth` before turning it on).
 - Transmittance (1181): an area light, and an omni light in Dual Paraboloid mode, reads up to about 1.5 mm thin (4.678). Branch `w1181` (98118ee9d92) fixes it but stripes floors; not merged.
-- World radiance cache (1127): card 1182, before it can be on by default (4.679).
+- World radiance cache (1127): fixed in 1182 (4.690) and off by default by the user's choice (H1142). Its cost has no numbers yet (jobs 4464, 4584).
 - Ray traced GI and reflections (1125): only one bounce is followed off screen with the cache off; the denoiser takes much of the bounce light (room A shade reads about 1.5 times truth unfiltered, 0.75 filtered).
 - Depth of field (1180): cheaper round bokeh is card 1184, grey bright points 1185 (4.682).
 - Strand hair (1121, 1163): no XR, orthographic cameras, VoxelGI, SDFGI or LightmapGI; no reflections from probes and no light or probe cull masks. Area lights are approximated.
@@ -19200,7 +19200,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - `rt_hit_shade()` added unoccluded sky light to every surface shaded from the hit table: a windowless room read 90 times the path traced picture, room A shade 3.45 to 7.16. Each such hit now casts one ray for the environment, and where it meets geometry that surface is shaded once (`rt_hit_bounce()`: direct light and emission, no third surface).
 - At High, two of a pixel's four off screen hits get the further ray (weighted reservoir sampling, Chao 1982; one was too noisy and the denoiser darkened it). `rendering/raytracing/global_illumination/environment_rays` (default 0; 1 = every hit). RTX 4080 SUPER, 1080p, High: about 1.16 ms before, 1.41 now, 1.63 with every hit (by hand).
 - Multiples of truth at High: room A shade 0.85 / 0.70 (every hit 0.87 / 0.75), windowless room about 1.5, mirror in room A shade 0.20.
-- World radiance cache (1127): `rendering/raytracing/world_radiance_cache`, **off by default** (H1129). World space hash grid (Binder 2018, Gautron 2020, SHaRC and GI-1.0 docs), 32 MiB a viewport, at most 32768 cells updated a frame. On: room A shade 1.07 / 1.10, mirror 0.99, but the windowless room 1.93 to 2.17 (cause not found) and results are not repeatable to the pixel (a GPU race for which ray reaches a cell first). Left: card 1182.
+- World radiance cache (1127): `rendering/raytracing/world_radiance_cache`, **off by default** (H1129). World space hash grid (Binder 2018, Gautron 2020, SHaRC and GI-1.0 docs), 32 MiB a viewport, at most 32768 cells updated a frame. On: room A shade 1.07 / 1.10, mirror 0.99, but the windowless room 1.93 to 2.17 and results were not repeatable to the pixel (a GPU race for which ray reaches a cell first): both fixed in 1182 (4.690).
 - Debugging: `GODOT_RT_SKIP=skyocclusion` (before 1125), `secondhit`, `worldcache`; `GODOT_RT_TUNE_GI=envrays=N`, `firefly=N`; `GODOT_RT_WORLD_CACHE=0|1|debug` (the debug view was never looked at). Ray queries, so never baked or converted for WebGPU.
 - Tests: `webgpu_tests/lighting_truth/` (`rtgi_*`, `rtrefl`, `rtgi_high_every_hit`, `rtgi_high_cache`, `rtrefl_cache`, a lamp switched off behind the camera) and `webgpu_tests/raytracing/`. Time ray traced passes at full GPU clock only (trap 126; the raytracing tier's `bench` mode now renders into a quarter size window). The racing scene was not timed.
 
@@ -19270,6 +19270,21 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - 1185: the gather averaged its samples alike over the largest disc, so a lamp before the sky kept 74% of its light. A sample behind the focus now weighs (pixel disc / own disc) squared, at most 4 (`bokeh_spread_weight()`), except across the silhouette of something in focus (`bokeh_spread_mixed()`). Kept light 0.74 to 0.99; lamp cores 223 to 241 against 244 in the lens reference. Physically sized blur only. User, H1141: keep it.
 - Still open: the Hexagon drops a quarter of a point's light by construction (1190); Compatibility keeps 40% with the Circle shape (1191, found at the merge: 1183 had added that renderer to the test).
 - Test: `webgpu_tests/dof_edges/`, `near_spread`, `point_light` and `flat_floor`.
+
+### 4.689 1188: A low sun with a size no longer leaks through thin roofs (December 2026) *(board task 1188)*
+
+- The shadow trace (1131, 1172) looks each ray up again a tenth under what it met. Under a thin roof seen at a slant that is less than the roof's depth changes across one texel, so the rafters were lit in dashed stripes. The clipmap also added the receiver plane's rise, which lifted the look over the roof.
+- The look now allows for the spread of the 2x2 depths over the receiver (`shadow_trace_reference()`), never below the receiver's own depth. Mobile has no trace and was never affected.
+- 12 cm roof, sun at 5 to 35 degrees: 15,000 to 25,000 wrongly lit pixels to 0, cascades and clipmap. 2 cm still leaks 800 (3,600 for a sun without a size: bias).
+- GTX 1080 (bq 4586): cascades with a sized sun +2.9 to +4.6% (about 0.1 ms), clipmap within 1.1%, a face with the clipmap at the top tier -4.2%. Two cheaper cascade taps were tried and dropped: comparing first and gathering only when lit cost more (bq 4589), the other still leaked 1,100 to 2,800 pixels.
+- User, H1143: looks right. Test: `roof.tscn` in `webgpu_tests/shadow_penumbra/`.
+
+### 4.690 1182: Ray traced GI without the sky leak, and a repeatable radiance cache (December 2026) *(board task 1182)*
+
+- The windowless room was twice too bright because of the ray traced denoiser, not the cache: alpha (how much of the pixel the trace covers) stalled up to 0.008 short of 1 in RGBA16F, and the scene shader adds sky ambient times what is left. Every alpha write now lands on a 1/2048 step itself (`rt_store_alpha()`), dithered. **It changes ray traced GI and reflections with the cache off too.**
+- Multiples of the path traced picture, High, cache on: windowless room 2.10 to 0.92, sunlit shade 1.07 / 1.10 to 0.95 / 0.94. Cache off (the default): windowless 1.51 to 0.33, sunlit shade 0.85 / 0.70 to 0.72 / 0.52: the leak had been covering for the missing bounces. User, H1142, knowing that: merge, and keep the cache off by default.
+- The cache: `atomicMax` picks each frame's point under a mask, results go to a buffer and a second dispatch applies them, so two runs give the same bytes (unless a probe run or the 131,072 long list fills). Cells over the 32,768 an update works out take turns; before, those past the limit could starve. R2 ray directions: mirror mottling 2.31 to 1.80% (1.07% for the wall seen directly). About 37 MiB a viewport.
+- Test: `webgpu_tests/lighting_truth/` (ranges rewritten; the old editor fails 12 of the new rows).
 
 ## 5. References: retired docs
 
