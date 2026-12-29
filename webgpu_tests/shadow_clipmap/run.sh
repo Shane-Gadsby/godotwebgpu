@@ -44,9 +44,9 @@ mkdir -p "$OUT"
 [[ "$GODOT" == /* ]] || GODOT="$PWD/$GODOT"
 fail=0
 if [[ "${METHOD:-}" == mobile ]]; then
-	CLIPMAPS="" SLAB_BRIGHTNESS=0 SLAB_THICKNESS=90 KNOWN_LIGHT=sun
+	CLIPMAPS="" SLAB_BRIGHTNESS=0 SLAB_THICKNESS=90
 else
-	CLIPMAPS="3 4" SLAB_BRIGHTNESS=18 SLAB_THICKNESS=126 KNOWN_LIGHT=""
+	CLIPMAPS="3 4" SLAB_BRIGHTNESS=18 SLAB_THICKNESS=126
 fi
 
 # exact <true|false>: the project setting of the exact paraboloid distances, for the runs that follow (area lights and
@@ -162,16 +162,14 @@ do_slab() {
 	# A 5 mm slab at the fixed depth of 0.1 m: each clipmap case within 10% of the cascades' brightness.
 	# Every case: the thickness read back within 1.25 mm (the 16 m and farther levels span 12 km of depth, so a D32 step there is some 0.7 mm), or 10%, of the true way through the slab.
 	# Without the exact distances an area or Dual Paraboloid omni light's map reads some 1.5 mm thin throughout: 1.75 mm.
-	awk -v brightness="$SLAB_BRIGHTNESS" -v thickness="$SLAB_THICKNESS" -v known_light="$KNOWN_LIGHT" '{ delete v; for (i = 2; i <= NF; i++) { split($i, a, "="); v[a[1]] = a[2] }
+	awk -v brightness="$SLAB_BRIGHTNESS" -v thickness="$SLAB_THICKNESS" '{ delete v; for (i = 2; i <= NF; i++) { split($i, a, "="); v[a[1]] = a[2] }
 		key = v["kind"] " " v["thickness"] " " v["distance"]
 		if (v["depth"] == "0.100" && v["thickness"] == "5" && v["light"] == "sun") {
 			if (v["quality"] == 0) casc[key] = v["value"]; else { n++; r = v["value"] / casc[key]; if (r < 0.9 || r > 1.1) { bad++; print "brightness off: quality " v["quality"] " " key " ratio " r } } }
 		if (v["depth"] != "0.100") { m++; d = v["read_mm"] - v["true_mm"]; if (d < 0) d = -d
 			limit = v["exact"] == "false" && (v["light"] == "area" || v["light"] == "omni_dp") ? 1.75 : 1.25
-			if (d > limit && d > 0.1 * v["true_mm"] && v["light"] == known_light) known++
-			else if (d > limit && d > 0.1 * v["true_mm"]) { bad++; print "thickness off: " v["light"] " exact " v["exact"] " quality " v["quality"] " " key " read " v["read_mm"] " true " v["true_mm"] } } }
-		END { if (known) print "KNOWN " known " " known_light " cases off: Forward Mobile passes no sun light through the slab"
-			print "slab cases: " n + 0 " brightness, " m + 0 " thickness"; exit !(bad == 0 && n == brightness && m == thickness) }' "$WORK/slab.txt" || bad=1
+			if (d > limit && d > 0.1 * v["true_mm"]) { bad++; print "thickness off: " v["light"] " exact " v["exact"] " quality " v["quality"] " " key " read " v["read_mm"] " true " v["true_mm"] } } }
+		END { print "slab cases: " n + 0 " brightness, " m + 0 " thickness"; exit !(bad == 0 && n == brightness && m == thickness) }' "$WORK/slab.txt" || bad=1
 	check "a slab lit from behind lets the light through (cascades, clipmap, omni cube and dual paraboloid, spot, area; the exact distances off and on), at its true thickness" "$([[ $bad == 0 ]] && echo ok || echo bad)"
 }
 do_climb() {

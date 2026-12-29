@@ -55,6 +55,40 @@ vec3 shadow_transmittance_point(vec3 p_vertex, vec3 p_normal, vec3 p_ray, float 
 	return p_vertex - p_normal * p_bias + p_ray * (p_bias / c);
 }
 
+// How far the sun's light travelled through the part to reach p_vertex (view space, unit normal p_normal), read from
+// the cascade that holds it. Forward+ and Forward Mobile both call this.
+float directional_shadow_thickness(uint p_light, vec3 p_vertex, vec3 p_normal) {
+	float depth_z = -p_vertex.z;
+	mat4 shadow_matrix;
+	float bias;
+	float z_range;
+
+	if (depth_z < directional_lights.data[p_light].shadow_split_offsets.x) {
+		shadow_matrix = directional_lights.data[p_light].shadow_matrix1;
+		bias = directional_lights.data[p_light].shadow_transmittance_bias.x;
+		z_range = directional_lights.data[p_light].shadow_z_range.x;
+	} else if (depth_z < directional_lights.data[p_light].shadow_split_offsets.y) {
+		shadow_matrix = directional_lights.data[p_light].shadow_matrix2;
+		bias = directional_lights.data[p_light].shadow_transmittance_bias.y;
+		z_range = directional_lights.data[p_light].shadow_z_range.y;
+	} else if (depth_z < directional_lights.data[p_light].shadow_split_offsets.z) {
+		shadow_matrix = directional_lights.data[p_light].shadow_matrix3;
+		bias = directional_lights.data[p_light].shadow_transmittance_bias.z;
+		z_range = directional_lights.data[p_light].shadow_z_range.z;
+	} else {
+		shadow_matrix = directional_lights.data[p_light].shadow_matrix4;
+		bias = directional_lights.data[p_light].shadow_transmittance_bias.w;
+		z_range = directional_lights.data[p_light].shadow_z_range.w;
+	}
+
+	vec4 trans_coord = shadow_matrix * vec4(shadow_transmittance_point(p_vertex, p_normal, -directional_lights.data[p_light].direction, bias), 1.0);
+	trans_coord /= trans_coord.w;
+
+	float shadow_z = textureLod_linear_depth(directional_shadow_atlas, trans_coord.xy);
+
+	return (trans_coord.z - shadow_z) * z_range;
+}
+
 #ifdef SSS_MODE_SKIN
 hvec3 SSS_skin(half NdotL, half transmittance_depth, half transmittance_z, half transmittance_boost, hvec4 transmittance_color, hvec3 light_color) {
 	half scale = half(8.25) / transmittance_depth;
