@@ -3967,6 +3967,11 @@
 		<member name="rendering/lights_and_shadows/positional_shadow/atlas_size.mobile" type="int" setter="" getter="" default="2048">
 			Lower-end override for [member rendering/lights_and_shadows/positional_shadow/atlas_size] on mobile devices, due to performance concerns or driver support.
 		</member>
+		<member name="rendering/lights_and_shadows/positional_shadow/exact_paraboloid_distances" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], each pixel of an [AreaLight3D]'s shadow map, and of an [OmniLight3D]'s in [constant OmniLight3D.SHADOW_DUAL_PARABOLOID] mode, holds its own distance to the light. Otherwise the distance is interpolated between the vertices, which puts surfaces slightly too far away: light through thin parts ([member BaseMaterial3D.subsurf_scatter_transmittance_enabled]) then reads them about 1.5 mm too thin under these lights (measured behind an 8 cm box at 1 m). Other lights are not affected.
+			These shadow passes then lose early depth rejection. GPU time of the whole frame on a GeForce GTX 1080, with such shadows redrawn every frame: 4.7% more with 400 moving boxes, and 76% more in the worst case of twenty sheets stacked over one another.
+			Forward+ and Mobile only: the Compatibility renderer ignores it. Materials that write depth or the vertex position themselves keep the interpolated distance. Changing this setting requires a restart, and a new export, to take effect.
+		</member>
 		<member name="rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality" type="int" setter="" getter="" default="2">
 			Quality setting for shadows cast by [OmniLight3D]s and [SpotLight3D]s. Higher quality settings use more samples when reading from shadow maps and are thus slower. Low quality settings may result in shadows looking grainy.
 			[b]Note:[/b] The [b]Soft Very Low[/b] option will automatically multiply all [i]constant[/i] shadow blur by [code]0.75[/code] to reduce the amount of noticeable noise. This automatic blur change only affects the constant blur factor defined in [member Light3D.shadow_blur], not the variable blur performed by [DirectionalLight3D]'s [member Light3D.light_angular_distance].

@@ -7163,6 +7163,9 @@ RenderForwardClustered::RenderForwardClustered() {
 		if (force_vertex_shading) {
 			defines += "\n#define USE_VERTEX_LIGHTING\n";
 		}
+		if (GLOBAL_GET("rendering/lights_and_shadows/positional_shadow/exact_paraboloid_distances")) {
+			defines += "\n#define DUAL_PARABOLOID_EXACT_DISTANCES\n";
+		}
 
 		{
 			// Mesa NVK on NVIDIA GPUs before Volta (Kepler, Maxwell, Pascal; the Switch's Tegra X1 is a GM20B): its compiler

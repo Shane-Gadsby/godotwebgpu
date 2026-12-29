@@ -550,6 +550,14 @@ webgpu_tests/canvas_light_grid/run.sh [editor binary]
 # Native Forward+ under Xvfb, a few seconds; run after a change to sample_directional_soft_shadow() or the HAIR_SHELL shader:
 webgpu_tests/shadow_penumbra/run.sh [editor binary] [metahuman_shaders.h]
 
+# Shadow clipmaps and the positional lights' shadow maps, native Vulkan under Xvfb on the real card (the run.sh header lists
+# every mode; `all` runs the checks). `floor`: no floor shadows itself under the sun or under low omni and area lights;
+# `slab`: light through a thin slab reads its thickness under every light. Both run the area and Dual Paraboloid omni
+# cases with rendering/lights_and_shadows/positional_shadow/exact_paraboloid_distances off and on; METHOD=mobile runs them
+# under Forward Mobile. Run after a change to the clipmaps, the scene shaders' positional shadow lookups or the
+# paraboloid shadow passes:
+webgpu_tests/shadow_clipmap/run.sh <editor binary> floor|slab|all
+
 # Eight small Compatibility (OpenGL 3 / WebGL 2) bugs (task 907), one case each: PREMUL_ALPHA_FACTOR, a triangle array with bones, 2D blend
 # shapes, unshaded debug draw with two reflection probes, a compressed Texture3D, the RGBA16 half-float fallback, a compressed Texture2DArray and
 # a screen texture outside a BackBufferCopy rectangle. Run after a change to drivers/gles3 textures, canvas or the scene draw loop. The web run

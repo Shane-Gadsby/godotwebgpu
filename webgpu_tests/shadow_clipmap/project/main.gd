@@ -52,7 +52,10 @@ func _ready() -> void:
 			return
 		get_viewport().set("shadow_clipmap_quality", quality)
 	if str(arg("mode", "edge")) == "floor":
-		await _run_floor()
+		if args.has("light"):
+			await _run_floor_positional()
+		else:
+			await _run_floor()
 		get_tree().quit()
 		return
 	if str(arg("mode", "edge")) == "slab":
@@ -620,6 +623,77 @@ func _run_floor() -> void:
 					img.save_png(str(args["out"]).path_join("floor_q%d_e%d_%s_%s.png" % [arg("quality", 0), int(elevation), view, set_name]))
 
 
+# The same for a light that stands just over the floor: "area", "omni_dp" (two paraboloids) or "omni" (a cube, read
+# as paraboloids). Soft shadows of a grazing light are where a map's depth and the floor's own slope disagree.
+func _run_floor_positional() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.0, 0.0, 0.0)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	var white := StandardMaterial3D.new()
+	white.albedo_color = Color(0.8, 0.8, 0.8)
+	white.roughness = 1.0
+	white.metallic_specular = 0.0
+	var slab := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(16, 0.2, 16)
+	box.material = white
+	slab.mesh = box
+	slab.position.y = -0.1
+	add_child(slab)
+	cam = Camera3D.new()
+	cam.fov = 45.0
+	add_child(cam)
+	cam.make_current()
+	cam.look_at_from_position(Vector3(1.0, 4.6, 5.2), Vector3(0, 0, -0.6), Vector3.UP)
+	var light_kind := str(arg("light", "area"))
+	var light: Light3D
+	if light_kind == "area":
+		light = AreaLight3D.new()
+		light.area_size = Vector2(0.4, 0.3)
+		light.area_range = 12.0
+	else:
+		light = OmniLight3D.new()
+		light.omni_range = 12.0
+		light.omni_shadow_mode = OmniLight3D.SHADOW_DUAL_PARABOLOID if light_kind == "omni_dp" else OmniLight3D.SHADOW_CUBE
+	light.light_energy = 3.0
+	add_child(light)
+	for height: float in [0.1, 0.25, 0.5, 1.2]:
+		light.look_at_from_position(Vector3(4.0, height, 2.0), Vector3(-1, 0, -1), Vector3.UP)
+		for size: float in [0.0, 0.3, 1.0]:
+			light.light_size = size
+			light.shadow_enabled = false
+			for i in int(arg("warmup", 40)):
+				await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			var plain := get_viewport().get_texture().get_image()
+			light.shadow_enabled = true
+			for i in int(arg("warmup", 40)):
+				await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			var img := get_viewport().get_texture().get_image()
+			var sum_plain := 0.0
+			var sum := 0.0
+			var bad := 0
+			var total := 0
+			for y in range(0, img.get_height(), 2):
+				for x in range(0, img.get_width(), 2):
+					var a := plain.get_pixel(x, y).srgb_to_linear().get_luminance()
+					if a < 0.02:
+						continue # Unlit.
+					var b := img.get_pixel(x, y).srgb_to_linear().get_luminance()
+					total += 1
+					sum_plain += a
+					sum += b
+					if b < a * 0.95:
+						bad += 1
+			print("FLOOR light=%s height=%.2f size=%.1f brightness=%.4f bad=%.3f%% pixels=%d" % [light_kind, height, size, sum / maxf(sum_plain, 1e-6), 100.0 * bad / maxf(total, 1), total])
+
+
 func _run_near() -> void:
 	if int(arg("msaa", 0)) == 1:
 		get_viewport().msaa_3d = Viewport.MSAA_4X
@@ -710,9 +784,12 @@ func _run_slab() -> void:
 	var travel := Vector3(sin(tilt), 0, cos(tilt))
 	var light: Light3D
 	match light_kind:
-		"omni":
+		"omni", "omni_dp":
 			light = OmniLight3D.new()
 			light.omni_range = 5.0
+			# Drawn straight into the two paraboloids, as an area light's one map is (the default draws a cube first).
+			if light_kind == "omni_dp":
+				light.omni_shadow_mode = OmniLight3D.SHADOW_DUAL_PARABOLOID
 		"spot":
 			light = SpotLight3D.new()
 			light.spot_range = 5.0
@@ -747,7 +824,8 @@ func _run_slab() -> void:
 			if kind != "static" and thickness_mm != 5.0:
 				continue
 			var t := thickness_mm * 0.001
-			var size := Vector3(0.08, 0.08, t)
+			var side: float = arg("side", 0.08)
+			var size := Vector3(side, side, t)
 			var holder: Node3D
 			var instance: MeshInstance3D
 			var skeleton: Skeleton3D = null

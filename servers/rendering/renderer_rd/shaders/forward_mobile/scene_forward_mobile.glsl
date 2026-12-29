@@ -134,7 +134,13 @@ layout(set = MATERIAL_UNIFORM_SET, binding = 0, std140) uniform MaterialUniforms
 
 #ifdef MODE_DUAL_PARABOLOID
 
+#ifdef DUAL_PARABOLOID_EXACT_DISTANCES
+// xyz: the view space position, for the fragment's distance. w: dp_clip.
+layout(location = 9) out vec4 dp_position_clip;
+#define dp_clip dp_position_clip.w
+#else
 layout(location = 9) out float dp_clip;
+#endif
 
 #endif
 
@@ -627,6 +633,9 @@ void vertex_shader(in vec3 vertex,
 	vertex_interp.z *= dual_paraboloid_side;
 
 	dp_clip = vertex_interp.z; //this attempts to avoid noise caused by objects sent to the other parabolloid side due to bias
+#ifdef DUAL_PARABOLOID_EXACT_DISTANCES
+	dp_position_clip.xyz = vertex_interp;
+#endif
 
 	//for dual paraboloid shadow mapping, this is the fastest but least correct way, as it curves straight edges
 
@@ -920,9 +929,24 @@ layout(location = 7) in vec4 diffuse_light_interp;
 layout(location = 8) in vec4 specular_light_interp;
 #endif
 
+// The vertex shader's depth is the distance at the vertices, and linear between them. The true distance is not: inside
+// a large triangle it is shorter, so the map holds the surface farther from the light than it is, which cuts 1.5 mm off
+// the thickness light through thin parts reads behind an 8 cm box. With DUAL_PARABOLOID_EXACT_DISTANCES (the project
+// setting rendering/lights_and_shadows/positional_shadow/exact_paraboloid_distances) each fragment writes its ray's own
+// distance, unless the material places the vertex or writes the depth itself. A define, not a branch: a shader that can
+// write the depth loses early depth rejection even when it does not.
+#if defined(MODE_DUAL_PARABOLOID) && defined(DUAL_PARABOLOID_EXACT_DISTANCES) && !defined(DEPTH_USED) && !defined(OVERRIDE_POSITION)
+#define DUAL_PARABOLOID_DEPTH
+#endif
+
 #ifdef MODE_DUAL_PARABOLOID
 
+#ifdef DUAL_PARABOLOID_EXACT_DISTANCES
+layout(location = 9) in vec4 dp_position_clip;
+#define dp_clip dp_position_clip.w
+#else
 layout(location = 9) in float dp_clip;
+#endif
 
 #endif
 
@@ -1116,6 +1140,20 @@ void main() {
 	if (dp_clip > 0.0) {
 		discard;
 	}
+#ifdef DUAL_PARABOLOID_DEPTH
+	// The distance along this texel's own ray to the triangle's plane. The ray is the paraboloid undone on the
+	// interpolated xy; the interpolated position lies on the plane, but not on the ray.
+	float dp_r2 = dot(vertex_interp.xy, vertex_interp.xy);
+	vec3 dp_ray = vec3(2.0 * vertex_interp.xy, dp_r2 - 1.0) / (dp_r2 + 1.0);
+	vec3 dp_plane = cross(dFdx(dp_position_clip.xyz), dFdy(dp_position_clip.xyz));
+	float dp_facing = dot(dp_plane, dp_ray);
+	float dp_distance = abs(dp_facing) > 1e-4 * length(dp_plane) ? dot(dp_plane, dp_position_clip.xyz) / dp_facing : 0.0; // Edge on.
+	// Triangle edges are straight in the map and curved in truth, so a texel on an edge can lie outside the triangle,
+	// where its plane can pass nearer than anything there is. Never nearer than the interpolated position.
+	dp_distance = max(dp_distance, length(dp_position_clip.xyz));
+	// Reversed depth, as the vertex shader's.
+	gl_FragDepth = 1.0 - min(dp_distance / scene_data_block.data.z_far, 1.0);
+#endif
 #endif
 
 	//lay out everything, whatever is unused is optimized away anyway
