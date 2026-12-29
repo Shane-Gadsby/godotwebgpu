@@ -2411,7 +2411,15 @@ void main() {
 				continue; // Statically baked light and object uses lightmap, skip.
 			}
 
-			// We're not doing light transmittence
+#ifdef LIGHT_TRANSMITTANCE_USED
+			// Without a shadow map to read, as deep as the material says, so next to nothing comes through.
+			half transmittance_z = transmittance_depth;
+#ifndef SHADOWS_DISABLED
+			if (directional_lights.data[i].shadow_opacity > 0.001) {
+				transmittance_z = half(directional_shadow_thickness(i, vertex, vec3(geo_normal)));
+			}
+#endif // !SHADOWS_DISABLED
+#endif // LIGHT_TRANSMITTANCE_USED
 
 			half shadow = half(1.0);
 #ifndef SHADOWS_DISABLED
@@ -2454,12 +2462,10 @@ void main() {
 					backlight,
 #endif
 #ifdef LIGHT_TRANSMITTANCE_USED
-					// No thickness from the shadow map for directional lights here: as deep as the material says, so
-					// next to nothing comes through.
 					transmittance_color,
 					transmittance_depth,
 					transmittance_boost,
-					transmittance_depth,
+					transmittance_z,
 #endif
 #ifdef LIGHT_RIM_USED
 					rim, rim_tint,

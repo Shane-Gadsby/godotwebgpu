@@ -3590,49 +3590,7 @@ void fragment_shader(in SceneData scene_data) {
 			} else
 #endif
 					if (directional_lights.data[i].shadow_opacity > 0.001) {
-				float depth_z = -vertex.z;
-
-				if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
-					vec4 trans_vertex = vec4(shadow_transmittance_point(vertex, geo_normal, -directional_lights.data[i].direction, directional_lights.data[i].shadow_transmittance_bias.x), 1.0);
-					vec4 trans_coord = directional_lights.data[i].shadow_matrix1 * trans_vertex;
-					trans_coord /= trans_coord.w;
-
-					float shadow_z = textureLod_linear_depth(directional_shadow_atlas, trans_coord.xy);
-					shadow_z *= directional_lights.data[i].shadow_z_range.x;
-					float z = trans_coord.z * directional_lights.data[i].shadow_z_range.x;
-
-					transmittance_z = z - shadow_z;
-				} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y) {
-					vec4 trans_vertex = vec4(shadow_transmittance_point(vertex, geo_normal, -directional_lights.data[i].direction, directional_lights.data[i].shadow_transmittance_bias.y), 1.0);
-					vec4 trans_coord = directional_lights.data[i].shadow_matrix2 * trans_vertex;
-					trans_coord /= trans_coord.w;
-
-					float shadow_z = textureLod_linear_depth(directional_shadow_atlas, trans_coord.xy);
-					shadow_z *= directional_lights.data[i].shadow_z_range.y;
-					float z = trans_coord.z * directional_lights.data[i].shadow_z_range.y;
-
-					transmittance_z = z - shadow_z;
-				} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z) {
-					vec4 trans_vertex = vec4(shadow_transmittance_point(vertex, geo_normal, -directional_lights.data[i].direction, directional_lights.data[i].shadow_transmittance_bias.z), 1.0);
-					vec4 trans_coord = directional_lights.data[i].shadow_matrix3 * trans_vertex;
-					trans_coord /= trans_coord.w;
-
-					float shadow_z = textureLod_linear_depth(directional_shadow_atlas, trans_coord.xy);
-					shadow_z *= directional_lights.data[i].shadow_z_range.z;
-					float z = trans_coord.z * directional_lights.data[i].shadow_z_range.z;
-
-					transmittance_z = z - shadow_z;
-				} else {
-					vec4 trans_vertex = vec4(shadow_transmittance_point(vertex, geo_normal, -directional_lights.data[i].direction, directional_lights.data[i].shadow_transmittance_bias.w), 1.0);
-					vec4 trans_coord = directional_lights.data[i].shadow_matrix4 * trans_vertex;
-					trans_coord /= trans_coord.w;
-
-					float shadow_z = textureLod_linear_depth(directional_shadow_atlas, trans_coord.xy);
-					shadow_z *= directional_lights.data[i].shadow_z_range.w;
-					float z = trans_coord.z * directional_lights.data[i].shadow_z_range.w;
-
-					transmittance_z = z - shadow_z;
-				}
+				transmittance_z = directional_shadow_thickness(i, vertex, geo_normal);
 			}
 #endif // !SHADOWS_DISABLED
 #endif // LIGHT_TRANSMITTANCE_USED
