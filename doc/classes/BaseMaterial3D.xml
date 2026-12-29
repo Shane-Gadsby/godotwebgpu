@@ -500,7 +500,8 @@
 			Texture used to control the subsurface scattering strength. Stored in the red texture channel. Multiplied by [member subsurf_scatter_strength].
 		</member>
 		<member name="subsurf_scatter_transmittance_boost" type="float" setter="set_transmittance_boost" getter="get_transmittance_boost" default="0.0">
-			The intensity of the subsurface scattering transmittance effect.
+			The intensity of the subsurface scattering transmittance effect. The light that comes through is scaled by this value minus the cosine of the angle between the surface's normal and the direction to the light, clamped to [code]0.0[/code] to [code]1.0[/code]: at [code]0.0[/code] only a surface that faces away from the light receives any.
+			[b]Note:[/b] In official Godot, an [AreaLight3D] lets light through only if this value is above [code]0.0[/code]. Here it behaves like the other lights, so a material raised above [code]0.0[/code] for area lights in official Godot looks brighter.
 		</member>
 		<member name="subsurf_scatter_transmittance_color" type="Color" setter="set_transmittance_color" getter="get_transmittance_color" default="Color(1, 1, 1, 1)">
 			The color to multiply the subsurface scattering transmittance effect with. Ignored if [member subsurf_scatter_skin_mode] is [code]true[/code].

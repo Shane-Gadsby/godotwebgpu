@@ -643,10 +643,7 @@ const SLAB_SHADER := """
 shader_type spatial;
 render_mode specular_disabled;
 uniform float depth = 0.1;
-// An area light's light through takes its (never negative) facing term off the boost: with none, nothing comes through.
-uniform float boost = 0.0;
 void fragment() {
-	SSS_TRANSMITTANCE_BOOST = boost;
 	ALBEDO = vec3(1.0);
 	ROUGHNESS = 1.0;
 	SSS_STRENGTH = 1.0;
@@ -744,8 +741,6 @@ func _run_slab() -> void:
 	shader.code = SLAB_SHADER
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
-	if light_kind == "area":
-		mat.set_shader_parameter("boost", 1.0)
 
 	for kind in str(arg("kinds", "static,moving,skinned")).split(","):
 		for thickness_mm: float in [2.0, 5.0, 10.0, 20.0]:
