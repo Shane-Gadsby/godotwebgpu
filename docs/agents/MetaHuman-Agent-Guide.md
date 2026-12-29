@@ -282,7 +282,9 @@ beard, moustache and fuzz get one each (`rendering/hair/strand_face_hair`, on; r
 brows and lashes look paler than the ribbons, which make their coverage up. The importer widens a groom to the
 manifest's Hair Width, the widest strand in Unreal, when the file's strands are narrower, which Ava's brows are). `rendering/hair/strand_quality` is Ribbons (0, default on phones), Reduced
 (1: half resolution, half the strands) or Full (2, default). `rendering/hair/strand_shadows` (on) draws the sun's shadow of
-the scalp hair from the strands; other lights and shadow clipmaps keep the ribbon caster. GTX 1080, 1080p, MSAA 2x, whole
+the scalp hair from the strands; other lights and shadow clipmaps keep the ribbon caster. It is cheap even for a crowd
+(twelve heads, four cascades, 1080p, RTX 4080 SUPER: 0.3 ms of card time and about 0.1 ms of render CPU), so it is not the
+thing to turn off for speed. GTX 1080, 1080p, MSAA 2x, whole
 frame, ribbons / Reduced / Full: head at 1 m 6.1 / 10.5 / 15.2 ms, at 3 m 4.7 / 4.8 / 6.4, close up 10.3 / 39.9 / 50.7
 (the newer figures; the tables below were measured before the face hair joined). Web screens too large for WebGPU's 128 MiB
 binding draw the hair at a lower resolution. Not run on a phone. In a running game with
