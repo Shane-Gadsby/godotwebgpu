@@ -44,6 +44,15 @@ layout(rgba16f, set = 0, binding = 0) uniform restrict image2D color_image;
 layout(set = 1, binding = 0) uniform sampler2D source_bokeh;
 #endif
 
+#if defined(MODE_TILE_MAX) || defined(MODE_TILE_DILATE)
+layout(rgba16f, set = 0, binding = 0) uniform restrict writeonly image2D tile_image;
+layout(set = 1, binding = 0) uniform sampler2D source_tiles;
+#endif
+
+#ifdef MODE_BOKEH_CIRCULAR
+layout(set = 2, binding = 0) uniform sampler2D tile_reach_texture;
+#endif
+
 // based on https://www.shadertoy.com/view/Xd3GDl
 
 #include "bokeh_dof_inc.glsl"
@@ -272,7 +281,7 @@ void main() {
 	float initial_blur_rb = bokeh_blur_red_blue(initial_blur);
 	float accum = 1.0;
 	float radius = params.blur_scale;
-	float reach = bokeh_gather_reach(params.blur_size);
+	float reach = bokeh_tile_gather_reach(tile_reach_texture, uv, textureSize(color_texture, 0), initial_blur);
 
 	for (float ang = 0.0; radius < reach; ang += GOLDEN_ANGLE) {
 		vec2 suv = uv + vec2(cos(ang), sin(ang)) * pixel_size * radius;
@@ -308,6 +317,19 @@ void main() {
 	color /= accum;
 
 	imageStore(bokeh_image, pos, color);
+#endif
+
+#ifdef MODE_TILE_MAX
+	// params.size is the number of tiles; the blur sizes are in the scene color's alpha.
+	if (all(lessThan(pos, params.size))) {
+		imageStore(tile_image, pos, vec4(bokeh_tile_max(source_tiles, 3, pos), 0.0, 0.0));
+	}
+#endif
+
+#ifdef MODE_TILE_DILATE
+	if (all(lessThan(pos, params.size))) {
+		imageStore(tile_image, pos, vec4(bokeh_tile_dilate(source_tiles, pos, params.size), 0.0, 0.0));
+	}
 #endif
 
 #ifdef MODE_FILL_BOKEH

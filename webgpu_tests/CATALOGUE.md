@@ -693,7 +693,8 @@ webgpu_tests/dof_nan/run.sh
 # Depth of field must leave the silhouette of an in-focus object as it is (board task 1179): a disc at the focus
 # distance before a flat background, on and off, every bokeh shape and quality, with and without MSAA, on Forward+ and
 # Mobile (needs a display or xvfb-run, and a real card). On Forward+ it also checks that the bokeh of a physically sized
-# blur at the default shape and quality is round and solid (1180), with the hexagon as the control:
+# blur at the default shape and quality is round and solid (1180), with the hexagon as the control, and that the blur of
+# a bright object in front of the focus spreads into the sharp pixels of the tiles beside it (1184):
 webgpu_tests/dof_edges/run.sh
 
 # The project manager's update check against this fork's GitHub releases (an engine unit test: needs an editor

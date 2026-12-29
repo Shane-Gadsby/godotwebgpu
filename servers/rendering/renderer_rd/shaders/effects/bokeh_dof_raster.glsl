@@ -45,6 +45,10 @@ layout(location = 0) in vec2 uv_interp;
 layout(location = 0) out float weight;
 
 layout(set = 0, binding = 0) uniform sampler2D source_depth;
+#elif defined(MODE_TILE_MAX) || defined(MODE_TILE_DILATE)
+layout(location = 0) out vec4 frag_color;
+
+layout(set = 0, binding = 0) uniform sampler2D source_tiles;
 #else
 layout(location = 0) out vec4 frag_color;
 #ifdef OUTPUT_WEIGHT
@@ -55,6 +59,9 @@ layout(set = 0, binding = 0) uniform sampler2D source_color;
 layout(set = 1, binding = 0) uniform sampler2D source_weight;
 #ifdef MODE_COMPOSITE_BOKEH
 layout(set = 2, binding = 0) uniform sampler2D original_weight;
+#endif
+#ifdef MODE_BOKEH_CIRCULAR
+layout(set = 2, binding = 0) uniform sampler2D tile_reach_texture;
 #endif
 #endif
 
@@ -284,7 +291,7 @@ void main() {
 	float accum = 1.0;
 
 	float radius = params.blur_scale;
-	float reach = bokeh_gather_reach(params.blur_size);
+	float reach = bokeh_tile_gather_reach(tile_reach_texture, uv, textureSize(source_color, 0), color.a);
 	for (float ang = 0.0; radius < reach; ang += GOLDEN_ANGLE) {
 		vec2 uv_adj = uv + vec2(cos(ang), sin(ang)) * pixel_size * radius;
 
@@ -329,6 +336,15 @@ void main() {
 	weight = color_accum.a;
 #endif
 
+#endif
+
+#ifdef MODE_TILE_MAX
+	// The blur sizes are in the weight texture; a fragment is a tile.
+	frag_color = vec4(bokeh_tile_max(source_tiles, 0, ivec2(gl_FragCoord.xy)), 0.0, 0.0);
+#endif
+
+#ifdef MODE_TILE_DILATE
+	frag_color = vec4(bokeh_tile_dilate(source_tiles, ivec2(gl_FragCoord.xy), params.size), 0.0, 0.0);
 #endif
 
 #ifdef MODE_COMPOSITE_BOKEH

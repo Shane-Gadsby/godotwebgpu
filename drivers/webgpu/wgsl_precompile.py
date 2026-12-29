@@ -557,6 +557,8 @@ SHADER_REGISTRY = [
         ("composite", "\n#define MODE_COMPOSITE_BOKEH\n", [COMP]),
         ("gen_blur_resolved_depth", "\n#define MODE_GEN_BLUR_SIZE\n#define DEPTH_IS_STORAGE_FORMAT\n", [COMP]),
         ("fill", "\n#define MODE_FILL_BOKEH\n", [COMP]),
+        ("tile_max", "\n#define MODE_TILE_MAX\n", [COMP]),
+        ("tile_dilate", "\n#define MODE_TILE_DILATE\n", [COMP]),
     ]),
 
     ("servers/rendering/renderer_rd/shaders/effects/bokeh_dof_raster.glsl",
@@ -566,6 +568,8 @@ SHADER_REGISTRY = [
         ("hex", "\n#define MODE_BOKEH_HEXAGONAL\n#define OUTPUT_WEIGHT\n", [VERT, FRAG]),
         ("circular", "\n#define MODE_BOKEH_CIRCULAR\n#define OUTPUT_WEIGHT\n", [VERT, FRAG]),
         ("composite", "\n#define MODE_COMPOSITE_BOKEH\n", [VERT, FRAG]),
+        ("tile_max", "\n#define MODE_TILE_MAX\n", [VERT, FRAG]),
+        ("tile_dilate", "\n#define MODE_TILE_DILATE\n", [VERT, FRAG]),
     ]),
 
     # ── Sort ────────────────────────────────────────────────────────

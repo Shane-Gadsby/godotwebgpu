@@ -203,6 +203,62 @@ func _measure_round() -> void:
 			img.save_png("%s/bokeh_%s.png" % [out_dir, "round" if on else "off"])
 
 
+# A small bright object in front of the focus, its blur spreading over a background in focus: the gather must reach as far
+# into the sharp pixels as into the object's own surroundings. The circle gather only goes as far as the blur sizes in
+# the tiles (16 pixels square) around a pixel need (board task 1184), so the object sits just inside one tile's corner,
+# and the blur has to show in the tiles next to it.
+func _measure_spread() -> void:
+	for child in get_children():
+		if child is MeshInstance3D:
+			child.visible = false
+	var size := get_viewport().get_visible_rect().size
+	# 2 pixels into the tile that starts right of and below the middle.
+	var at := Vector2((int(size.x) / 32) * 16 + 2, (int(size.y) / 32) * 16 + 2)
+	var wall := MeshInstance3D.new()
+	var back := QuadMesh.new()
+	back.size = Vector2(4, 3)
+	wall.mesh = back
+	wall.material_override = _flat(Color(0.05, 0.05, 0.05))
+	wall.position = Vector3(0, 0, -2)
+	add_child(wall)
+	var point := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	attrs.frustum_focal_length = 85.0
+	cam.attributes = attrs
+	await _frames(2)
+	# The size of a pixel 0.7 m away.
+	var pixel := 2.0 * 0.7 / (size.y * cam.get_camera_projection().y.y)
+	quad.size = Vector2.ONE * pixel * 4.0
+	point.mesh = quad
+	var shader := Shader.new()
+	shader.code = "shader_type spatial;\nrender_mode unshaded;\nvoid fragment() { ALBEDO = vec3(40.0); }\n"
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	point.material_override = material
+	point.position = Vector3((at.x - size.x * 0.5) * pixel, -(at.y - size.y * 0.5) * pixel, -0.7)
+	add_child(point)
+	RenderingServer.camera_attributes_set_dof_blur_bokeh_shape(RenderingServer.DOF_BOKEH_CIRCLE)
+	RenderingServer.camera_attributes_set_dof_blur_quality(RenderingServer.DOF_BLUR_QUALITY_MEDIUM, false)
+	var img := await _capture()
+	var base := img.get_pixel(8, 8).r
+	# How far the light reaches from the object's middle: left, right, up and down.
+	var reach: Array[int] = []
+	for direction: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+		var last := 0
+		for step in 60:
+			if img.get_pixelv(Vector2i(at) + direction * step).r > base + 0.04:
+				last = step
+		reach.append(last)
+	var ok: bool = reach.min() >= 7 and reach.min() >= reach.max() * 0.7
+	if not ok:
+		failures += 1
+	print("DOFEDGE %s near_spread left=%d right=%d up=%d down=%d" % ["PASS" if ok else "FAIL", reach[0], reach[1], reach[2], reach[3]])
+	if not out_dir.is_empty():
+		img.save_png("%s/near_spread.png" % out_dir)
+	wall.queue_free()
+	point.queue_free()
+
+
 func _run() -> void:
 	await _frames(8)
 	var shapes := {"box": RenderingServer.DOF_BOKEH_BOX, "hexagon": RenderingServer.DOF_BOKEH_HEXAGON, "circle": RenderingServer.DOF_BOKEH_CIRCLE}
@@ -214,6 +270,8 @@ func _run() -> void:
 				RenderingServer.camera_attributes_set_dof_blur_bokeh_shape(shapes[shape])
 				RenderingServer.camera_attributes_set_dof_blur_quality(qualities[quality], false)
 				await _measure("%s_%s_%s" % [shape, quality, "msaa4" if msaa == Viewport.MSAA_4X else "noaa"])
+	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+	await _measure_spread()
 	if RenderingServer.get_current_rendering_method() == "forward_plus":
 		await _measure_round()
 	print("DOFEDGE DONE failures=%d" % failures)
