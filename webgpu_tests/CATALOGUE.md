@@ -46,6 +46,10 @@ webgpu_tests/pipeline_stutter/quality_change.sh
 # pool (ShaderRD from pool threads; native Vulkan, needs the editor build and a card, ~4 min):
 webgpu_tests/pipeline_stutter/sub_threads_load.sh
 
+# A material and its shader freed while a thread waits for that mesh's pipelines do not crash (native Vulkan, needs the
+# editor build and a card, under a minute). The waiting itself has doctests: *[PipelineCompilation]*.
+webgpu_tests/pipeline_stutter/free_while_loading.sh
+
 # The Web export's renderer option (WebGPU, WebGL 2, fallback) end to end: exports a fixture in each mode from this tree's
 # editor and templates and runs them in real-GPU Chrome on Xvfb (WebGPU unavailable via navigator.gpu deleted, a null adapter,
 # a failing device, a software adapter, forced either way, onChooseRenderer, a GPU-process crash that reloads into WebGL 2,

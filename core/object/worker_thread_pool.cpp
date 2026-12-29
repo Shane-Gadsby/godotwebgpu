@@ -168,7 +168,8 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 		if (low_priority) {
 			low_priority_threads_used--;
 
-			if (_try_promote_low_priority_task()) {
+			// More than the maximum can be in use after a step_back().
+			if (low_priority_threads_used < max_low_priority_threads && _try_promote_low_priority_task()) {
 				if (prev_task) { // Otherwise, this thread will catch it.
 					_notify_threads(&curr_thread, 1, 0);
 				}
@@ -750,6 +751,34 @@ void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group) {
 	}
 
 	groups.erase(p_group);
+#endif
+}
+
+bool WorkerThreadPool::step_aside() {
+#ifdef THREADS_ENABLED
+	const int index = get_thread_index();
+	if (index < 0) {
+		return false;
+	}
+	MutexLock lock(task_mutex);
+	ThreadData &thread = threads[index];
+	if (!thread.current_task || !thread.current_task->low_priority) {
+		return false;
+	}
+	low_priority_threads_used--;
+	if (_try_promote_low_priority_task()) {
+		_notify_threads(&thread, 1, 0);
+	}
+	return true;
+#else
+	return false;
+#endif
+}
+
+void WorkerThreadPool::step_back() {
+#ifdef THREADS_ENABLED
+	MutexLock lock(task_mutex);
+	low_priority_threads_used++;
 #endif
 }
 
