@@ -99,6 +99,59 @@ env.Depends(prog, "godot.manifest")
 if env.msvc:
     env.Depends(prog, "godot.natvis")
 
+if env["dlss"]:
+    import glob
+
+    sdk_libs = os.path.join(env["dlss_sdk_path"], "lib", "windows")
+    if not env.msvc:
+        # NVIDIA's static library is MSVC's and MinGW cannot link it, so lld-link makes a DLL of it, exporting the
+        # plain C functions the Vulkan driver calls (never the C++ methods of NVSDK_NGX_Parameter, whose vtable MinGW
+        # lays out differently). No source file: the DLL is NVIDIA's code and the MSVC C runtime, nothing else.
+        exports = ["VULKAN_" + name for name in (
+            "AllocateParameters", "CreateFeature", "CreateFeature1", "DestroyParameters", "EvaluateFeature",
+            "EvaluateFeature_C", "GetCapabilityParameters", "GetFeatureDeviceExtensionRequirements",
+            "GetFeatureInstanceExtensionRequirements", "GetFeatureRequirements", "GetParameters",
+            "GetScratchBufferSize", "Init", "Init_with_ProjectID", "ReleaseFeature", "RequiredExtensions",
+            "Shutdown", "Shutdown1",
+        )]  # fmt: skip
+        exports += [
+            f"Parameter_{access}{kind}"
+            for access in ("Set", "Get")
+            for kind in ("D", "F", "I", "UI", "ULL", "VoidPointer")
+        ]
+        sysroot = env["dlss_msvc_sysroot"]
+        lib_dirs = [
+            os.path.join(sysroot, "crt", "lib", "x86_64"),
+            os.path.join(sysroot, "sdk", "lib", "um", "x86_64"),
+            os.path.join(sysroot, "sdk", "lib", "ucrt", "x86_64"),
+        ]
+        import detect
+
+        command = [detect.get_dlss_shim_linker(), "/nologo", "/dll", "/machine:x64", "/Brepro"]
+        command += ["/out:${TARGETS[0]}", "/implib:${TARGETS[1]}"]
+        command += ["/export:NVSDK_NGX_" + name for name in exports]
+        command += [f'"/libpath:{path}"' for path in lib_dirs]
+        command += ["$SOURCE", "kernel32.lib", "advapi32.lib", "user32.lib", "version.lib", "shell32.lib"]
+        shim = env.Command(
+            ["#bin/godot_dlss_ngx.dll", "#bin/obj/platform/windows/godot_dlss_ngx.lib"],
+            os.path.join(sdk_libs, "x64", "nvsdk_ngx_s.lib"),
+            " ".join(command),
+        )
+        env.Append(LIBS=[shim[1]])
+        env.Depends(prog, shim)
+    else:
+        # As on Linux: NGX loads its model from a DLL beside the executable (export the "rel" one with a game).
+        flavour = "rel" if env["target"] == "template_release" else "dev"
+        for dlss_dll in glob.glob(os.path.join(sdk_libs, flavour, "nvngx_dlss*.dll")):
+            env.Depends(prog, env.Command("#bin/" + os.path.basename(dlss_dll), dlss_dll, Copy("$TARGET", "$SOURCE")))
+
+        if env.editor_build:
+            for dlss_dll in glob.glob(os.path.join(sdk_libs, "rel", "nvngx_dlss*.dll")):
+                copy = env.Command("#bin/dlss/rel/" + os.path.basename(dlss_dll), dlss_dll, Copy("$TARGET", "$SOURCE"))
+                env.Depends(prog, copy)
+            licence = os.path.join(env["dlss_sdk_path"], "LICENSE.txt")
+            env.Depends(prog, env.Command("#bin/dlss/NVIDIA-DLSS-LICENSE.txt", licence, Copy("$TARGET", "$SOURCE")))
+
 # Build console wrapper app.
 if env["windows_subsystem"] == "gui":
     if env.editor_build:

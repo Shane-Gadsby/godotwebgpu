@@ -53,6 +53,12 @@
 #include "nvsdk_ngx_helpers_dlssg_vk.h"
 #include "nvsdk_ngx_vk.h"
 
+#ifdef WINDOWS_ENABLED
+#define DLSS_LIBRARY_NAME(m_model) "nvngx_" m_model ".dll"
+#else
+#define DLSS_LIBRARY_NAME(m_model) "libnvidia-ngx-" m_model ".so"
+#endif
+
 namespace DLSSVulkan {
 
 // What NGX does with a DLSS feature, kept for as long as a viewport uses DLSS.
@@ -139,6 +145,25 @@ struct CommonInfo {
 };
 CommonInfo *common = nullptr;
 
+// NGX's paths are wchar_t: UTF-16 on Windows, UTF-32 (the String's own characters) elsewhere.
+Vector<wchar_t> wide_string(const String &p_string) {
+#ifdef WINDOWS_ENABLED
+	const Char16String units = p_string.utf16();
+	const int length = units.length();
+	const char16_t *source = units.get_data();
+#else
+	const int length = p_string.length();
+	const char32_t *source = p_string.get_data();
+#endif
+	Vector<wchar_t> wide;
+	wide.resize(length + 1);
+	for (int i = 0; i < length; i++) {
+		wide.write[i] = source[i];
+	}
+	wide.write[length] = 0;
+	return wide;
+}
+
 void fill_common_info() {
 	if (common) {
 		return;
@@ -147,14 +172,7 @@ void fill_common_info() {
 	common->paths = library_search_paths();
 	common->wide_paths.resize(common->paths.size());
 	for (int i = 0; i < common->paths.size(); i++) {
-		const String &p = common->paths[i];
-		Vector<wchar_t> wide;
-		wide.resize(p.length() + 1);
-		for (int c = 0; c < p.length(); c++) {
-			wide.write[c] = p[c];
-		}
-		wide.write[p.length()] = 0;
-		common->wide_paths.write[i] = wide;
+		common->wide_paths.write[i] = wide_string(common->paths[i]);
 	}
 	for (int i = 0; i < common->wide_paths.size(); i++) {
 		common->pointers.push_back(common->wide_paths[i].ptr());
@@ -167,11 +185,7 @@ void fill_common_info() {
 
 	const String cache_dir = OS::get_singleton()->get_cache_path().path_join("godot").path_join("dlss");
 	DirAccess::make_dir_recursive_absolute(cache_dir);
-	common->data_path.resize(cache_dir.length() + 1);
-	for (int c = 0; c < cache_dir.length(); c++) {
-		common->data_path.write[c] = cache_dir[c];
-	}
-	common->data_path.write[cache_dir.length()] = 0;
+	common->data_path = wide_string(cache_dir);
 	common->project = project_id().utf8();
 }
 
@@ -290,7 +304,7 @@ bool ensure_feature(Context *p_context, VkCommandBuffer p_cmd) {
 
 		NVSDK_NGX_Result rr = NGX_VULKAN_CREATE_DLSSD_EXT1(p_context->device, p_cmd, 1, 1, &p_context->handle, p_context->ngx_params, &create);
 		if (NVSDK_NGX_FAILED(rr)) {
-			ERR_PRINT_ONCE(vformat("DLSS: could not create the Ray Reconstruction feature (0x%x). Is libnvidia-ngx-dlssd.so next to the executable (or in GODOT_DLSS_PATH)?", (uint32_t)rr));
+			ERR_PRINT_ONCE(vformat("DLSS: could not create the Ray Reconstruction feature (0x%x). Is " DLSS_LIBRARY_NAME("dlssd") " next to the executable (or in GODOT_DLSS_PATH)?", (uint32_t)rr));
 			p_context->handle = nullptr;
 			p_context->failed = true;
 			return false;
@@ -318,7 +332,7 @@ bool ensure_feature(Context *p_context, VkCommandBuffer p_cmd) {
 
 	NVSDK_NGX_Result r = NGX_VULKAN_CREATE_DLSS_EXT1(p_context->device, p_cmd, 1, 1, &p_context->handle, p_context->ngx_params, &create);
 	if (NVSDK_NGX_FAILED(r)) {
-		ERR_PRINT_ONCE(vformat("DLSS: could not create the feature (0x%x). Is libnvidia-ngx-dlss.so next to the executable (or in GODOT_DLSS_PATH)?", (uint32_t)r));
+		ERR_PRINT_ONCE(vformat("DLSS: could not create the feature (0x%x). Is " DLSS_LIBRARY_NAME("dlss") " next to the executable (or in GODOT_DLSS_PATH)?", (uint32_t)r));
 		p_context->handle = nullptr;
 		p_context->failed = true;
 		return false;
@@ -483,14 +497,15 @@ void initialize(VkInstance p_instance, VkPhysicalDevice p_physical_device, VkDev
 	int rr_init_result = 0;
 	int fg_init_result = 0;
 	unsigned int fg_multi_max = 0;
-	caps->Get(NVSDK_NGX_Parameter_FrameGeneration_Available, &fg_ok);
-	caps->Get(NVSDK_NGX_Parameter_FrameGeneration_FeatureInitResult, &fg_init_result);
-	caps->Get(NVSDK_NGX_DLSSG_Parameter_MultiFrameCountMax, &fg_multi_max);
-	caps->Get(NVSDK_NGX_Parameter_SuperSamplingDenoising_Available, &rr_ok);
-	caps->Get(NVSDK_NGX_Parameter_SuperSamplingDenoising_FeatureInitResult, &rr_init_result);
-	caps->Get(NVSDK_NGX_Parameter_SuperSampling_Available, &available);
-	caps->Get(NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &needs_driver);
-	caps->Get(NVSDK_NGX_Parameter_SuperSampling_FeatureInitResult, &init_result);
+	// NGX's C functions, never caps->Get(): a MinGW build calls into a DLL that MSVC laid out (platform/windows/SCsub).
+	NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_FrameGeneration_Available, &fg_ok);
+	NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_FrameGeneration_FeatureInitResult, &fg_init_result);
+	NVSDK_NGX_Parameter_GetUI(caps, NVSDK_NGX_DLSSG_Parameter_MultiFrameCountMax, &fg_multi_max);
+	NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_SuperSamplingDenoising_Available, &rr_ok);
+	NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_SuperSamplingDenoising_FeatureInitResult, &rr_init_result);
+	NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_SuperSampling_Available, &available);
+	NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &needs_driver);
+	NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_SuperSampling_FeatureInitResult, &init_result);
 	NVSDK_NGX_VULKAN_DestroyParameters(caps);
 
 	dlss_available = available != 0;
@@ -506,7 +521,7 @@ void initialize(VkInstance p_instance, VkPhysicalDevice p_physical_device, VkDev
 	if (fg_available) {
 		print_verbose(vformat("DLSS: Frame Generation is available on this GPU (multi frame count max %d).", (int)fg_multi_max));
 	} else {
-		print_verbose(vformat("DLSS: Frame Generation is not available here (feature init result 0x%x). Is libnvidia-ngx-dlssg.so next to the executable, or in GODOT_DLSS_PATH?", (uint32_t)fg_init_result));
+		print_verbose(vformat("DLSS: Frame Generation is not available here (feature init result 0x%x). Is " DLSS_LIBRARY_NAME("dlssg") " next to the executable, or in GODOT_DLSS_PATH?", (uint32_t)fg_init_result));
 	}
 	if (dlss_available) {
 		print_verbose("DLSS: Super Resolution is available on this GPU.");

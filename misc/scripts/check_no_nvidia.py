@@ -4,8 +4,9 @@
 NVIDIA's licence does not let this fork hand its libraries on, and DLSS is only for people's own games
 (webgpu_notes/TASKS.md 2.70). Give it the files a release is made of: archives (zip, tpz, tar, nested as deep as
 they go), folders or binaries. It fails on:
-  - a file named after one of NVIDIA's libraries (libnvidia-ngx*, nvsdk_ngx*, nvngx*, _nvngx*);
-  - a DLSS export template by name (linux_release.x86_64.dlss and the like);
+  - a file named after one of NVIDIA's libraries (libnvidia-ngx*, nvsdk_ngx*, nvngx*, _nvngx*), the DLL a MinGW build
+    wraps NVIDIA's static library in (godot_dlss_ngx.*) or the licence text a DLSS export ships (NVIDIA-DLSS-LICENSE.txt);
+  - a DLSS export template by name (linux_release.x86_64.dlss, windows_release_x86_64.dlss.exe and the like);
   - an executable or library holding the string "NVSDK_NGX", which every dlss=yes binary does (NGX's loader and the
     driver's own error messages) and no other one;
   - nothing to look at, so that a wrong path cannot pass.
@@ -20,8 +21,10 @@ import sys
 import tarfile
 import zipfile
 
-NVIDIA_NAME = re.compile(r"^(libnvidia-ngx|libnvsdk_ngx|nvsdk_ngx|_?nvngx)", re.IGNORECASE)
-DLSS_TEMPLATE_NAME = re.compile(r"^(godot\.)?linux(bsd)?[._].*\.dlss$", re.IGNORECASE)
+NVIDIA_NAME = re.compile(
+    r"^(libnvidia-ngx|libnvsdk_ngx|nvsdk_ngx|_?nvngx|(lib)?godot_dlss_ngx|nvidia-dlss-license)", re.IGNORECASE
+)
+DLSS_TEMPLATE_NAME = re.compile(r"^(godot\.)?(linux(bsd)?|windows)[._].*\.dlss([._]console)?(\.exe)?$", re.IGNORECASE)
 MARKER = b"NVSDK_NGX"
 # ELF, PE, static library, Mach-O (thin and universal), WebAssembly.
 BINARY_MAGIC = (

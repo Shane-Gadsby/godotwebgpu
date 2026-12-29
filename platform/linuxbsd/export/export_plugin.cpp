@@ -84,20 +84,15 @@ Error EditorExportPlatformLinuxBSD::export_project(const Ref<EditorExportPreset>
 
 	// DLSS (the dlss/enabled option) fails here rather than exporting a game that quietly has no DLSS.
 	if (bool(p_preset->get("dlss/enabled"))) {
-		if (arch != "x86_64") {
-			add_message(EXPORT_MESSAGE_ERROR, TTR("DLSS"), vformat(TTR("DLSS runs on x86_64 Linux only. Turn off \"dlss/enabled\" to export for \"%s\"."), arch));
+		const String file_name = get_preset_template_file_name(p_preset, p_debug ? "debug" : "release", arch);
+		const bool has_template = !template_path.is_empty() || !find_export_template(file_name).is_empty();
+		const String error = DLSSExportPlugin::get_preset_error(p_preset, p_debug, get_os_name(), file_name, has_template);
+		if (!error.is_empty()) {
+			add_message(EXPORT_MESSAGE_ERROR, TTR("DLSS"), error);
 			return ERR_UNAVAILABLE;
 		}
 		if (!template_path.is_empty()) {
 			add_message(EXPORT_MESSAGE_INFO, TTR("DLSS"), vformat(TTR("Using the custom export template \"%s\". It must be built with dlss=yes, or the game never loads DLSS."), template_path));
-		} else if (find_export_template(get_preset_template_file_name(p_preset, p_debug ? "debug" : "release", arch)).is_empty()) {
-			add_message(EXPORT_MESSAGE_ERROR, TTR("DLSS"), _get_dlss_template_message(get_preset_template_file_name(p_preset, p_debug ? "debug" : "release", arch)));
-			return ERR_FILE_NOT_FOUND;
-		}
-		const String library_error = DLSSExportPlugin::get_library_error(p_preset, p_debug);
-		if (!library_error.is_empty()) {
-			add_message(EXPORT_MESSAGE_ERROR, TTR("DLSS"), library_error);
-			return ERR_FILE_NOT_FOUND;
 		}
 	}
 
@@ -185,10 +180,6 @@ String EditorExportPlatformLinuxBSD::get_preset_template_file_name(const Ref<Edi
 		return file_name + ".dlss";
 	}
 	return file_name;
-}
-
-String EditorExportPlatformLinuxBSD::_get_dlss_template_message(const String &p_template_file_name) {
-	return vformat(TTR("DLSS is on for this preset (dlss/enabled), but the DLSS export template \"%s\" is not installed. Build and install it with `build-linux.sh --dlss-templates`, or turn \"dlss/enabled\" off."), p_template_file_name);
 }
 
 List<String> EditorExportPlatformLinuxBSD::get_binary_extensions(const Ref<EditorExportPreset> &p_preset) const {
@@ -291,21 +282,12 @@ bool EditorExportPlatformLinuxBSD::has_valid_export_configuration(const Ref<Edit
 	}
 
 	if (bool(p_preset->get("dlss/enabled"))) {
-		if (arch != "x86_64") {
-			err += vformat(TTR("DLSS runs on x86_64 Linux only. Turn off \"dlss/enabled\" to export for \"%s\"."), arch) + "\n";
+		const String file_name = get_preset_template_file_name(p_preset, p_debug ? "debug" : "release", arch);
+		const bool has_template = !(p_debug ? custom_debug : custom_release).is_empty() || !find_export_template(file_name).is_empty();
+		const String error = DLSSExportPlugin::get_preset_error(p_preset, p_debug, get_os_name(), file_name, has_template);
+		if (!error.is_empty()) {
+			err += error + "\n";
 			valid = false;
-		} else {
-			const String target = p_debug ? "debug" : "release";
-			const String file_name = get_preset_template_file_name(p_preset, target, arch);
-			if ((p_debug ? custom_debug : custom_release).is_empty() && find_export_template(file_name).is_empty()) {
-				err += _get_dlss_template_message(file_name) + "\n";
-				valid = false;
-			}
-			const String library_error = DLSSExportPlugin::get_library_error(p_preset, p_debug);
-			if (!library_error.is_empty()) {
-				err += library_error + "\n";
-				valid = false;
-			}
 		}
 	}
 

@@ -213,7 +213,7 @@ opts.Add(BoolVariable("webgpu", "Enable the WebGPU rendering driver on supported
 opts.Add(
     BoolVariable(
         "dlss",
-        "Build NVIDIA DLSS Super Resolution (NGX) into the Vulkan driver (Linux x86_64; needs the SDK from misc/scripts/install_dlss.py)",
+        "Build NVIDIA DLSS Super Resolution (NGX) into the Vulkan driver (Linux and Windows x86_64; needs the SDK from misc/scripts/install_dlss.py)",
         False,
     )
 )

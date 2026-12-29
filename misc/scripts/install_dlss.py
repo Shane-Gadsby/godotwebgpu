@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch NVIDIA's NGX / DLSS SDK for `scons dlss=yes` (Linux x86_64).
+"""Fetch NVIDIA's NGX / DLSS SDK for `scons dlss=yes` (Linux and Windows x86_64).
 
 The SDK is NVIDIA's, under the NVIDIA RTX SDKs licence (LICENSE.txt in NVIDIA's DLSS repository). That licence does
 not let this repository carry its headers or libraries, nor a build with them be handed on under the fork's own
@@ -7,7 +7,10 @@ terms, so nothing of it is committed: each person who builds with DLSS downloads
 repository, and accepts the licence by passing --accept-nvidia-license (or setting DLSS_ACCEPT_NVIDIA_LICENSE=1).
 Every file is checked against the SHA-256 pinned below. See webgpu_notes/TASKS.md 2.70 for the licence reading.
 
-Usage: python misc/scripts/install_dlss.py --accept-nvidia-license [--force] [--with-rr] [--with-fg]
+Usage: python misc/scripts/install_dlss.py --accept-nvidia-license [--force] [--with-rr] [--with-fg] [--platform P]
+  --platform linux|windows|all chooses whose libraries are fetched; the default is this machine's. A Linux machine
+  that exports or cross-builds Windows games wants "windows" as well. Each platform is recorded apart (version,
+  version_windows), so fetching one leaves the other as it is.
   --with-rr / --with-fg also fetch the Ray Reconstruction / Frame Generation runtime libraries (Viewport.dlss_ray_reconstruction
   and Viewport.dlss_frame_generation need them).
 """
@@ -64,31 +67,68 @@ FILES = {
     "lib/Linux_x86_64/rel/libnvidia-ngx-dlssd.so.310.9.16": "a5d59de18841f15779039dda567a15dd723ba737915f489271fdb5f109fbfb96",
     "lib/Linux_x86_64/dev/libnvidia-ngx-dlssg.so.310.9.16": "87dc6779cf2cd808562eb3456f0f8c2bb4300ad8733b629be2c2c416b957f4e3",
     "lib/Linux_x86_64/rel/libnvidia-ngx-dlssg.so.310.9.16": "574839cae01c835de4d5845c36ca9cf75361f8160bd52397142c36a24e29e6f7",
+    # The Windows static libraries are MSVC's: _s for the static C runtime (/MT, the engine's default), _d for /MD.
+    "lib/Windows_x86_64/x64/nvsdk_ngx_d.lib": "bc43df9ec032004fde681d3e3afd01cde239e03a0125b822e88674c84287f99c",
+    "lib/Windows_x86_64/x64/nvsdk_ngx_s.lib": "7b9a5239c1145af5f645ab472aa066f9ea79db36ac819562312aae69d65f3765",
+    "lib/Windows_x86_64/dev/nvngx_dlss.dll": "90f2f70d4d48978e0314900e85ef2e74dc79113c0a4e6b9841a1e50a1bf2b940",
+    "lib/Windows_x86_64/rel/nvngx_dlss.dll": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
+    "lib/Windows_x86_64/dev/nvngx_dlssd.dll": "c81bbf920c5cc710ca07b304ba1994ab5f8b003892c8f1d07e411850480f2120",
+    "lib/Windows_x86_64/rel/nvngx_dlssd.dll": "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee",
+    "lib/Windows_x86_64/dev/nvngx_dlssg.dll": "b49508de88b4c590a84f56128871d784cb87aaa2d32a0258f7786fffaf837fdc",
+    "lib/Windows_x86_64/rel/nvngx_dlssg.dll": "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7",
 }
 
 args = sys.argv[1:]
 
-# What the engine needs: the Vulkan headers, the loader library and the Super Resolution model.
-WANTED = [
-    "include/",
-    "lib/Linux_x86_64/libnvsdk_ngx.a",
-    "lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.",
-    "lib/Linux_x86_64/dev/libnvidia-ngx-dlss.so.",
-]
-if "--with-rr" in args:
-    WANTED += ["lib/Linux_x86_64/rel/libnvidia-ngx-dlssd.so.", "lib/Linux_x86_64/dev/libnvidia-ngx-dlssd.so."]
-if "--with-fg" in args:
-    WANTED += ["lib/Linux_x86_64/rel/libnvidia-ngx-dlssg.so.", "lib/Linux_x86_64/dev/libnvidia-ngx-dlssg.so."]
+PLATFORMS = ("linux", "windows")
+platforms = ["windows" if os.name == "nt" or sys.platform == "msys" else "linux"]
+if "--platform" in args:
+    index = args.index("--platform") + 1
+    chosen = args[index] if index < len(args) else ""
+    if chosen not in PLATFORMS + ("all",):
+        raise SystemExit('--platform takes "linux", "windows" or "all".')
+    platforms = list(PLATFORMS) if chosen == "all" else [chosen]
+
+# What the engine needs: the Vulkan headers, the loader library and the Super Resolution model; Ray Reconstruction
+# (dlssd) and Frame Generation (dlssg) only when asked for. Repository path prefix -> where it goes under dlss/.
+models = ["dlss"] + (["dlssd"] if "--with-rr" in args else []) + (["dlssg"] if "--with-fg" in args else [])
+WANTED = {"linux": {"include/": "include/"}, "windows": {"include/": "include/"}}
+WANTED["linux"]["lib/Linux_x86_64/libnvsdk_ngx.a"] = "lib/libnvsdk_ngx.a"
+WANTED["windows"]["lib/Windows_x86_64/x64/"] = "lib/windows/x64/"
+for flavour in ("rel", "dev"):
+    for model in models:
+        WANTED["linux"][f"lib/Linux_x86_64/{flavour}/libnvidia-ngx-{model}.so."] = (
+            f"lib/{flavour}/libnvidia-ngx-{model}.so."
+        )
+        WANTED["windows"][f"lib/Windows_x86_64/{flavour}/nvngx_{model}.dll"] = (
+            f"lib/windows/{flavour}/nvngx_{model}.dll"
+        )
 
 dlss_folder = os.path.join(deps_folder, "dlss")
-version_file = os.path.join(dlss_folder, "version")
+# "version" is the Linux install's, as it was before there was a Windows one.
+version_files = {
+    "linux": os.path.join(dlss_folder, "version"),
+    "windows": os.path.join(dlss_folder, "version_windows"),
+}
 want_version = DLSS_TAG + (" rr" if "--with-rr" in args else "") + (" fg" if "--with-fg" in args else "")
 
-if "--force" not in args and os.path.isfile(version_file):
-    with open(version_file) as f:
-        if f.read().strip() == want_version:
-            print(f"NVIDIA DLSS SDK {want_version} is already installed in {dlss_folder} (--force to reinstall).\n")
-            sys.exit(0)
+
+def installed(platform: str) -> bool:
+    if not os.path.isfile(version_files[platform]):
+        return False
+    with open(version_files[platform]) as f:
+        return f.read().strip() == want_version
+
+
+if "--force" not in args:
+    for platform in [p for p in platforms if installed(p)]:
+        print(
+            f"NVIDIA DLSS SDK {want_version} for {platform} is already installed in {dlss_folder} (--force to reinstall)."
+        )
+        platforms.remove(platform)
+    if not platforms:
+        print()
+        sys.exit(0)
 
 if "--accept-nvidia-license" not in args and os.getenv("DLSS_ACCEPT_NVIDIA_LICENSE") != "1":
     print(
@@ -118,23 +158,23 @@ def write(rel_path: str, data: bytes) -> None:
         f.write(data)
 
 
-if os.path.isfile(version_file):
-    os.remove(version_file)  # Written last, so it only exists once an install completed.
+for platform in platforms:
+    if os.path.isfile(version_files[platform]):
+        os.remove(version_files[platform])  # Written last, so it only exists once an install completed.
 os.makedirs(dlss_folder, exist_ok=True)
 
 write("LICENSE.txt", fetch("LICENSE.txt", LICENSE_SHA256))
-for path, digest in FILES.items():
-    if not any(path.startswith(w) for w in WANTED):
-        continue
-    if path.endswith("libnvsdk_ngx.a"):
-        write("lib/libnvsdk_ngx.a", fetch(path, digest))
-    elif path.startswith("lib/"):
-        # lib/Linux_x86_64/<rel|dev>/libnvidia-ngx-*.so.<version> -> lib/<rel|dev>/...
-        write(path.replace("lib/Linux_x86_64/", "lib/", 1), fetch(path, digest))
-    else:
-        write(path, fetch(path, digest))
+targets: dict[str, str] = {}
+for platform in platforms:
+    for path in FILES:
+        for prefix, target in WANTED[platform].items():
+            if path.startswith(prefix):
+                targets[path] = target + path[len(prefix) :]
+for path, target in targets.items():
+    write(target, fetch(path, FILES[path]))
 
-with open(version_file, "w") as f:
-    f.write(want_version)
+for platform in platforms:
+    with open(version_files[platform], "w") as f:
+        f.write(want_version)
 
-print(f"NVIDIA DLSS SDK {want_version} installed in {dlss_folder}.\n")
+print(f"NVIDIA DLSS SDK {want_version} for {' and '.join(platforms)} installed in {dlss_folder}.\n")

@@ -39,6 +39,15 @@
     grows about 3%), but a slow link. Debug
     templates and the editor never use it.
 
+.PARAMETER DlssTemplates
+    Also build Windows x86_64 export templates with NVIDIA DLSS (windows_{debug,release}_x86_64.dlss.exe, beside the
+    ordinary ones) for your own games: an export preset uses them when "dlss/enabled" is on. Needs NVIDIA's SDK:
+    read its licence, then run `python misc\scripts\install_dlss.py --accept-nvidia-license`. Never in the .tpz or
+    a release. The same switch as `build-linux.sh --dlss-templates`.
+
+.PARAMETER NoDlss
+    Build the editor without NVIDIA DLSS even when its SDK was fetched.
+
 .PARAMETER Jobs
     Parallel build jobs for scons (-j). Defaults to the logical processor count.
 
@@ -66,6 +75,8 @@ param(
     [switch]$SkipWeb,
     [switch]$SkipWebGL,
     [switch]$NoLto,
+    [switch]$DlssTemplates,
+    [switch]$NoDlss,
     [int]$Jobs = 0,
     [string]$SconsVersion = "4.10.1",
     [string]$EmsdkDir = (Join-Path $HOME "emsdk"),
@@ -75,6 +86,15 @@ param(
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $RepoRoot
+
+# NVIDIA DLSS: where misc/scripts/install_dlss.py puts the SDK (never part of the repository).
+$dlssSdk = if ($env:LOCALAPPDATA -and -not $env:MSYSTEM) { Join-Path $env:LOCALAPPDATA "Godot\build_deps\dlss" } else { Join-Path $RepoRoot "bin\build_deps\dlss" }
+$dlssInstalled = Test-Path (Join-Path $dlssSdk "version_windows")
+if ($DlssTemplates -and ($NoDlss -or -not $dlssInstalled)) {
+    Write-Host "-DlssTemplates needs NVIDIA's SDK (and no -NoDlss): read its licence, then run 'python misc\scripts\install_dlss.py --accept-nvidia-license'." -ForegroundColor Red
+    exit 1
+}
+$dlssArg = if ($dlssInstalled -and -not $NoDlss) { "dlss=yes" } else { "dlss=no" }
 
 # Added to every template_release scons call (never to a debug template or the editor). platform/web/detect.py turns
 # production=yes into ThinLTO; platform/windows/detect.py leaves MSVC's LTO off under it ("doesn't help"), so ask for it.
@@ -296,7 +316,8 @@ function New-TpzPackage {
     foreach ($sub in @("templates")) {
         $srcDir = Join-Path $OutDir $sub
         if (Test-Path $srcDir) {
-            Get-ChildItem -Path $srcDir -File | ForEach-Object {
+            # DLSS templates are this machine's only (-DlssTemplates): the package is something that gets handed on.
+            Get-ChildItem -Path $srcDir -File | Where-Object { $_.Name -notmatch '\.dlss(_console)?\.exe$' -and $_.Name -notmatch '^godot_dlss_ngx' } | ForEach-Object {
                 Copy-Item $_.FullName (Join-Path $templatesDir $_.Name) -Force
                 $found = $true
             }
@@ -317,6 +338,11 @@ function New-TpzPackage {
     Compress-Archive -Path $templatesDir -DestinationPath $zipTemp
     Move-Item $zipTemp $tpz
     Remove-Item $staging -Recurse -Force
+    python -I (Join-Path $RepoRoot "misc\scripts\check_no_nvidia.py") $tpz
+    if ($LASTEXITCODE -ne 0) {
+        Remove-Item $tpz -Force
+        Write-ErrAndExit "The export template package held something of NVIDIA's, so it was deleted."
+    }
     Write-Ok "Export template package -> $tpz"
 }
 
@@ -369,9 +395,17 @@ function Find-GitBash {
 # shader capture toolbar toggle), which needs wgsl_convert_cli.exe next to the
 # editor executable.
 Write-Step "Building editor (platform=windows, dev_build=yes, webgpu=yes)..."
-Invoke-Native scons platform=windows target=editor dev_build=yes webgpu=yes `
+Invoke-Native scons platform=windows target=editor dev_build=yes webgpu=yes $dlssArg `
     d3d12=$d3d12Enabled accesskit=$accesskitEnabled angle=$angleEnabled -j $Jobs
 Copy-BuiltExe -Pattern "godot.windows.editor.dev.x86_64*.exe" -Dest (Join-Path $OutDir "editor_windows")
+if ($dlssArg -eq "dlss=yes") {
+    # NGX loads its model from beside the editor; the "rel" libraries and NVIDIA's licence are what an export ships.
+    $editorDir = Join-Path $OutDir "editor_windows"
+    New-Item -ItemType Directory -Force -Path (Join-Path $editorDir "dlss\rel") | Out-Null
+    Copy-Item (Join-Path $RepoRoot "bin\nvngx_dlss*.dll") $editorDir -Force
+    Copy-Item (Join-Path $RepoRoot "bin\dlss\rel\nvngx_dlss*.dll") (Join-Path $editorDir "dlss\rel") -Force
+    Copy-Item (Join-Path $RepoRoot "bin\dlss\NVIDIA-DLSS-LICENSE.txt") (Join-Path $editorDir "dlss") -Force
+}
 Write-Ok "Editor -> $OutDir\editor_windows"
 
 Write-Step "Building wgsl_convert_cli (WebGPU shader baker helper)..."
@@ -502,6 +536,27 @@ Copy-BuiltExe -Pattern "godot.windows.template_release.x86_64.exe" -Dest (Join-P
 Copy-BuiltExe -Pattern "godot.windows.template_release.x86_64.console.exe" -Dest (Join-Path $OutDir "templates") `
     -Rename @{ "godot.windows.template_release.x86_64.console.exe" = "windows_release_x86_64_console.exe" }
 Write-Ok "Templates -> $OutDir\templates"
+
+$templatesDest = Join-Path $OutDir "templates"
+if ($DlssTemplates) {
+    # Built beside the ordinary ones under a suffix of their own, so neither build undoes the other and an ordinary
+    # template never picks up a DLSS object.
+    foreach ($target in @("template_debug", "template_release")) {
+        $label = $target -replace "template_", ""
+        Write-Step "Building DLSS export template ($label)..."
+        $ltoArgs = if ($target -eq "template_release") { $WindowsReleaseLtoArgs } else { @() }
+        Invoke-Native scons platform=windows target=$target dlss=yes extra_suffix=dlss `
+            d3d12=$d3d12Enabled accesskit=$accesskitEnabled angle=$angleEnabled @ltoArgs -j $Jobs
+        $exe = "godot.windows.$target.x86_64.dlss.exe"
+        $console = "godot.windows.$target.x86_64.dlss.console.exe"
+        Copy-BuiltExe -Pattern $exe -Dest $templatesDest -Rename @{ $exe = "windows_${label}_x86_64.dlss.exe" }
+        Copy-BuiltExe -Pattern $console -Dest $templatesDest -Rename @{ $console = "windows_${label}_x86_64.dlss_console.exe" }
+    }
+    Write-Ok "DLSS templates -> $templatesDest (your own games only: never hand these on)"
+} else {
+    # An earlier run's DLSS templates no longer match this editor's shader bake.
+    Get-ChildItem -Path $templatesDest -Filter "windows_*.dlss*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force
+}
 
 if (-not $SkipWeb) {
     $env:Path = $webPath

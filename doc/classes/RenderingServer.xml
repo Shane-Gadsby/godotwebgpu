@@ -2969,7 +2969,7 @@
 		<method name="is_dlss_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] if NVIDIA DLSS Super Resolution can run: this engine build includes it (compiled with [code]dlss=yes[/code]), the Forward+ renderer is on the Vulkan driver, NVIDIA's DLSS library was found next to the executable (or in the folder named by the [code]GODOT_DLSS_PATH[/code] environment variable), and the GPU and driver offer it. Use it to hide the DLSS option in a graphics menu. When it returns [code]false[/code], [constant VIEWPORT_SCALING_3D_MODE_DLSS] renders with FSR 2 in Forward+, and with bilinear scaling in Mobile and Compatibility.
+				Returns [code]true[/code] if NVIDIA DLSS Super Resolution can run (Linux and Windows x86_64): this engine build includes it (compiled with [code]dlss=yes[/code]), the Forward+ renderer is on the Vulkan driver, NVIDIA's DLSS library was found next to the executable (or in the folder named by the [code]GODOT_DLSS_PATH[/code] environment variable), and the GPU and driver offer it. Use it to hide the DLSS option in a graphics menu. When it returns [code]false[/code], [constant VIEWPORT_SCALING_3D_MODE_DLSS] renders with FSR 2 in Forward+, and with bilinear scaling in Mobile and Compatibility.
 			</description>
 		</method>
 		<method name="is_dof_blur_supported" qualifiers="const">

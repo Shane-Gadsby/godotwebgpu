@@ -1181,8 +1181,9 @@ webgpu_tests/gtao_bent_normals/run.sh [--web] <editor binary> [out dir]
 ## DLSS in your own game, and no NVIDIA code in a release (task 1113)
 
 ```bash
-# The Linux export option "dlss/enabled" (off: no NVIDIA file; on: the .dlss template and rel libraries, or a clear error),
-# misc/scripts/check_no_nvidia.py (the release guard) and build-linux.sh --dlss-templates' refusal and .tpz. Stand-in
-# templates and libraries, no GPU, no display, about a minute with the editor built:
+# The Linux and Windows export option "dlss/enabled" (off: no NVIDIA file; on: the .dlss template, rel libraries and licence
+# text, or a clear error), misc/scripts/check_no_nvidia.py (the release guard, one check per file name),
+# install_dlss.py --platform and build-linux.sh's DLSS template switches (refusals and .tpz). Stand-in templates and
+# libraries, no GPU, no display, about a minute with the editor built:
 webgpu_tests/dlss_export/run.sh [editor binary]
 ```

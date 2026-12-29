@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -208,6 +209,17 @@ def get_opts():
         ("msvc_version", "MSVC version to use. Handled automatically by SCons if omitted.", ""),
         ("mssdk_version", "Windows SDK version to use. Handled automatically by SCons if omitted.", ""),
         BoolVariable("use_mingw", "Use the Mingw compiler, even if MSVC is installed.", False),
+        # NVIDIA DLSS (dlss=yes).
+        (
+            "dlss_sdk_path",
+            "Path to the NVIDIA DLSS (NGX) SDK installed by misc/scripts/install_dlss.py",
+            os.path.join(deps_folder, "dlss"),
+        ),
+        (
+            "dlss_msvc_sysroot",
+            "MinGW builds with dlss=yes: an MSVC CRT and Windows SDK laid out by `xwin splat` (crt/ and sdk/)",
+            os.getenv("DLSS_MSVC_SYSROOT", ""),
+        ),
         BoolVariable("use_llvm", "Use the LLVM compiler", False),
         BoolVariable("use_static_cpp", "Link MinGW/MSVC C++ runtime libraries statically", True),
         BoolVariable("use_asan", "Use address sanitizer (ASAN)", False),
@@ -1000,6 +1012,73 @@ def configure(env: "SConsEnvironment"):
         configure_msvc(env)
     else:
         configure_mingw(env)
+
+    if env["dlss"]:
+        configure_dlss(env)
+
+
+def configure_dlss(env: "SConsEnvironment"):
+    """NVIDIA DLSS (NGX) on the Vulkan driver, for one's own builds only (webgpu_notes/TASKS.md 2.70).
+
+    Unlike Linux this stops the build rather than leaving DLSS out: whoever asked for a DLSS template must not get one
+    that silently has none. NVIDIA's static library is MSVC's, so an MSVC or clang-cl build links it, and a MinGW one
+    links a DLL made from it (platform/windows/SCsub).
+    """
+
+    def fail(message):
+        print_error(f"dlss=yes {message}")
+        sys.exit(255)
+
+    if env["arch"] != "x86_64" or not env["vulkan"]:
+        fail("needs the Vulkan driver (vulkan=yes) and arch=x86_64.")
+    sdk = env["dlss_sdk_path"]
+    if not os.path.isfile(os.path.join(sdk, "version_windows")):
+        script = os.path.join("misc", "scripts", "install_dlss.py")
+        fail(
+            f"needs NVIDIA's DLSS SDK for Windows, which is not installed in {sdk}.\n"
+            f"Run `python {script} --accept-nvidia-license --platform windows`, or build with dlss=no."
+        )
+    if env.msvc:
+        if env["debug_crt"]:
+            fail("does not support debug_crt=yes: NVIDIA's release C runtime libraries are the ones fetched.")
+        env.Append(LIBPATH=[os.path.join(sdk, "lib", "windows", "x64")])
+        env.Append(LINKFLAGS=["nvsdk_ngx_s.lib" if env["use_static_cpp"] else "nvsdk_ngx_d.lib"])
+    else:
+        sysroot = env["dlss_msvc_sysroot"]
+        if not get_dlss_shim_linker():
+            fail(
+                "with MinGW needs LLVM's lld-link to wrap NVIDIA's MSVC library in a DLL. Install it, or build with "
+                "MSVC (build-windows.ps1 -DlssTemplates)."
+            )
+        if not sysroot or not all(os.path.isdir(path) for path in get_dlss_sysroot_libs(sysroot)):
+            fail(
+                "with MinGW needs dlss_msvc_sysroot (or DLSS_MSVC_SYSROOT): an MSVC CRT and Windows SDK laid out by "
+                "`xwin splat`, which NVIDIA's library links against. Or build with MSVC (build-windows.ps1 "
+                "-DlssTemplates)."
+            )
+
+    # The SDK's headers as system headers, so that -Werror never trips on NVIDIA's code.
+    include = os.path.abspath(os.path.join(sdk, "include"))
+    project_root = str(methods.base_folder) + os.sep
+    if include.startswith(project_root):
+        include = include[len(project_root) :]
+    env.Append(CPPDEFINES=["DLSS_ENABLED"])
+    # The renderer includes the Vulkan driver's header, which wants vulkan/vulkan.h: Windows has no system copy.
+    env.Append(CPPPATH=["#thirdparty/vulkan", "#thirdparty/vulkan/include"])
+    if env.msvc:
+        env.Append(CCFLAGS=["/external:I" + include, "/external:W0"])
+    else:
+        env.Append(CCFLAGS=["-isystem", include])
+
+
+def get_dlss_shim_linker():
+    return shutil.which("lld-link") or next(
+        (shutil.which(f"lld-link-{v}") for v in range(30, 13, -1) if shutil.which(f"lld-link-{v}")), None
+    )
+
+
+def get_dlss_sysroot_libs(sysroot):
+    return [os.path.join(sysroot, *path) for path in (("crt", "lib"), ("sdk", "lib", "um"), ("sdk", "lib", "ucrt"))]
 
 
 def check_d3d12_installed(env, suffix):
