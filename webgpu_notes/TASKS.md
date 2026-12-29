@@ -19251,6 +19251,12 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - The MinGW Windows build did not compile before this: Windows headers define `pascal`, `near` and `P_WAIT` as macros, against names in `html_view_input.cpp`, `canvas_lighting_2d.cpp` and `dialogue_runner`. No regular build here covers Windows, so this shows only when somebody builds it: avoid `near`, `far`, `small`, `pascal` and `P_*` as names in shared code.
 - Tests: `webgpu_tests/dlss_export/run.sh` (96 checks, no GPU).
 
+### 4.686 1178, 1189: HTML UI views with no page sleep, and the GDExtension's idle cost (December 2026) *(board tasks 1178, 1189)*
+
+- 1189: with no root element the style, layout and paint flags were never cleared, so a view with no page updated every frame. They count only when there is a page now, and stay set for the next one loaded. 100 empty views, headless on CHI: 87 to 91 us a frame before, 9 to 10 us after. Tests: `[HtmlUI][Idle]`.
+- 1178 (`godot-htmlui-gdextension`, 6c025a0): on stock Godot 100 idle views cost 0.04 ms a frame (job 4534), under the 0.1 ms limit, so the extension keeps them on the process list. Six behaviour tests stock Godot cannot pass are expected failures, with the lines they fail with. No abort in 100 imports. The Windows DLLs load and draw in the Windows 11 VM.
+- The extension's `SConstruct` builds from `../wt-2` unless given `engine=`: a pool slot, whatever that holds. Pass the main tree.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
