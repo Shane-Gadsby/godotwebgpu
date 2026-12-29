@@ -203,6 +203,8 @@ TEST_CASE("[SceneTree][MetaHuman] Hair simulation: nothing is stepped for hair n
 	};
 	CHECK(steps_of() >= 6);
 
+	// (The level of detail is off: far off, hair is stepped half as often.)
+	character.hair->set_lod_distance(0.0);
 	camera->set_position(Vector3(0, 1.7, 10.0));
 	CHECK(steps_of() == 0);
 	CHECK(character.hair->get_max_offset() == 0.0);
@@ -285,6 +287,41 @@ TEST_CASE("[SceneTree][MetaHuman] Hair simulation: a material the game puts on t
 	bound = character.mesh->get_material_override();
 	CHECK(bound != restyled);
 	CHECK(int(bound->get_meta("look", 0)) == 5);
+}
+
+// Past lod_distance, as the camera sees it, a quarter of the guides are stepped half as often.
+TEST_CASE("[SceneTree][MetaHuman] Hair simulation: less is worked out for hair far off") {
+	Character character(make_simulation());
+	Camera3D *camera = memnew(Camera3D);
+	SceneTree::get_singleton()->get_root()->add_child(camera);
+	camera->set_position(Vector3(0, 1.7, 1.0));
+	camera->make_current();
+	character.hair->set_simulation_distance(0.0);
+	// Screen distances go with the view's size: take it out of the test.
+	const float view = 1080.0f / camera->get_viewport()->get_camera_rect_size().height;
+
+	float angle = 0.0;
+	const auto steps_of = [&]() {
+		const uint64_t before = character.hair->get_steps_run();
+		for (int i = 0; i < 4; i++) {
+			angle += 0.05;
+			character.skeleton->set_bone_pose_rotation(0, Quaternion(Vector3(0, 1, 0), angle));
+			character.run(1);
+		}
+		return character.hair->get_steps_run() - before;
+	};
+	character.hair->set_lod_distance(3.0 * view);
+	CHECK(steps_of() >= 6);
+	camera->set_position(Vector3(0, 1.7, 6.0));
+	steps_of();
+	const uint64_t far_off = steps_of();
+	CHECK(far_off >= 3);
+	CHECK(far_off <= 4);
+	character.hair->set_lod_distance(0.0);
+	steps_of();
+	CHECK(steps_of() >= 6);
+
+	memdelete(camera);
 }
 
 // Hair that is not simulated is the groomed shape, which needs no work each frame.

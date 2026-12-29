@@ -205,4 +205,104 @@ TEST_CASE("[MetaHuman] Hair solver: four guides at a time give the plain solver'
 	}
 }
 
+// The offsets as the meshes get them, one per guide point, in skeleton space.
+inline LocalVector<Vector3> drawn(const MetaHumanHairSimulator::Job &j) {
+	const int width = ((j.point_count + 31) / 32) * 32;
+	const uint16_t *texels = reinterpret_cast<const uint16_t *>(j.offsets.ptr());
+	LocalVector<Vector3> offsets;
+	for (int g = 0; g < j.guide_count; g++) {
+		for (int p = 0; p < j.point_count; p++) {
+			const uint16_t *texel = texels + (g * width + p) * 4;
+			offsets.push_back(Vector3(Math::half_to_float(texel[0]), Math::half_to_float(texel[1]), Math::half_to_float(texel[2])));
+		}
+	}
+	return offsets;
+}
+
+// The far level of detail as MetaHumanHairSimulator sets it up: one step of 1/60 s for two of 1/120 s.
+inline void reduce(MetaHumanHairSimulator::Job &j, bool p_compensated) {
+	j.settings.substeps = 1;
+	j.steps = 1;
+	j.step_ratio = p_compensated ? 2.0f : 1.0f;
+}
+
+// The mean distance between the guide points of two runs of the same motion, full detail and reduced.
+inline float reduced_error(bool p_compensated) {
+	MetaHumanHairSimulator::Job full;
+	MetaHumanHairSimulator::Job far_off;
+	make_job(full, 61, 16);
+	make_job(far_off, 61, 16);
+	reduce(far_off, p_compensated);
+	double error = 0.0;
+	for (int frame = 0; frame < 420; frame++) {
+		full.skin[0] = far_off.skin[0] = head_pose(frame);
+		MetaHumanHairSimulator::run_job(&full);
+		MetaHumanHairSimulator::run_job(&far_off);
+		for (uint32_t i = 0; i < full.positions.size(); i++) {
+			error += full.positions[i].distance_to(far_off.positions[i]);
+		}
+	}
+	return error / (420 * full.positions.size());
+}
+
+TEST_CASE("[MetaHuman] Hair solver: half the steps swing much as all of them do") {
+	const float compensated = reduced_error(true);
+	const float plain = reduced_error(false);
+	INFO("compensated ", compensated, " m, not compensated ", plain, " m");
+	CHECK(compensated < 0.006f);
+	CHECK(compensated < plain * 0.5f);
+}
+
+// The largest change of any drawn offset from one frame to the next while the level changes, on a
+// head held tilted with its hair at rest, so that nothing but the level can move it.
+inline float level_change_jump(float p_blend_per_frame) {
+	MetaHumanHairSimulator::Job job;
+	make_job(job, 61, 16);
+	job.skin[0] = head_pose(0);
+	job.skin[0].basis = Basis(Vector3(0, 0, 1), 0.7) * job.skin[0].basis;
+	for (int frame = 0; frame < 400; frame++) {
+		MetaHumanHairSimulator::run_job(&job);
+	}
+	LocalVector<Vector3> before = drawn(job);
+	float jump = 0.0;
+	float follow = 0.0;
+	// Out to the far level and back.
+	for (int frame = 0; frame < 240; frame++) {
+		follow = Math::move_toward(follow, frame < 120 ? 1.0f : 0.0f, p_blend_per_frame);
+		if (frame == 0) {
+			reduce(job, true);
+		} else if (frame == 120) {
+			job.settings.substeps = 2;
+			job.steps = 2;
+			job.step_ratio = 1.0;
+		}
+		job.follow = follow;
+		MetaHumanHairSimulator::run_job(&job);
+		const LocalVector<Vector3> now = drawn(job);
+		for (uint32_t i = 0; i < now.size(); i++) {
+			jump = MAX(jump, (float)now[i].distance_to(before[i]));
+		}
+		before = now;
+		if (frame == 119) {
+			// At the far level the followers are drawn as their leaders are.
+			int own = 0;
+			for (const int g : job.followers) {
+				own += !now[g * 16 + 15].is_equal_approx(now[job.leader_of[g] * 16 + 15]);
+			}
+			CHECK(job.leaders.size() == 16);
+			CHECK(own == 0);
+		}
+	}
+	return jump;
+}
+
+TEST_CASE("[MetaHuman] Hair solver: a change of level of detail does not pop") {
+	// Half a second, as the simulator blends, against all at once.
+	const float blended = level_change_jump(1.0f / 30.0f);
+	const float at_once = level_change_jump(1.0f);
+	INFO("blended ", blended, " m a frame, at once ", at_once, " m");
+	CHECK(at_once > 0.004f);
+	CHECK(blended < at_once * 0.25f);
+}
+
 } // namespace TestMetaHumanHairSolver
