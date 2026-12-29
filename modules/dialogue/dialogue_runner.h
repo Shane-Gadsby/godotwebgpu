@@ -111,11 +111,11 @@ private:
 	};
 
 	enum Pending {
-		P_NONE,
-		P_LINE,
-		P_CHOICES,
-		P_WAIT,
-		P_FINISH,
+		PENDING_NONE,
+		PENDING_LINE,
+		PENDING_CHOICES,
+		PENDING_WAIT,
+		PENDING_FINISH,
 	};
 
 	State state = STATE_IDLE;

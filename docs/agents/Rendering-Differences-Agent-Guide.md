@@ -163,7 +163,7 @@ antialiasing (Native AA, DLAA).
 | | FSR 2.2 | FSR 3.1 | DLSS |
 | --- | --- | --- | --- |
 | GPU | any that runs Forward+ | any with 32-bit image atomics | NVIDIA RTX |
-| Drivers | Vulkan, D3D12, Metal, WebGPU | Vulkan, D3D12, Metal | Vulkan on x86_64 Linux |
+| Drivers | Vulkan, D3D12, Metal, WebGPU | Vulkan, D3D12, Metal | Vulkan on x86_64 Linux and Windows |
 | In released builds | yes | yes | **no** (NVIDIA's license: you add it when compiling the editor) |
 | Frame generation | no | yes, on Vulkan: `Viewport.fsr3_frame_generation` | yes, RTX 40 and newer: `Viewport.dlss_frame_generation` |
 | Selected by | `Viewport.SCALING_3D_MODE_FSR2` | `Viewport.SCALING_3D_MODE_FSR3`, quality `Viewport.fsr3_quality` | `Viewport.SCALING_3D_MODE_DLSS`, quality `Viewport.dlss_quality` |
@@ -171,10 +171,13 @@ antialiasing (Native AA, DLAA).
 - The quality level fixes the render resolution, so `Viewport.scaling_3d_scale` does not apply while FSR 3 or DLSS is in use.
   `Viewport.fsr_sharpness` (0.2) sets sharpening. Quality enums: `Viewport.FSR3_QUALITY_NATIVE_AA`, `_QUALITY`, `_BALANCED`,
   `_PERFORMANCE`, `_ULTRA_PERFORMANCE`; `Viewport.DLSS_QUALITY_DLAA`, `_QUALITY`, `_BALANCED`, `_PERFORMANCE`, `_ULTRA_PERFORMANCE`.
-- **Shipping DLSS in your own game** (Linux x86_64 only): `install_dlss.py --accept-nvidia-license`, then
-  `./build-linux.sh --dlss-templates`, then the Linux export preset's `dlss/enabled` (off by default). On, the export uses the
-  `linux_<release|debug>.x86_64.dlss` template and copies NVIDIA's libraries, and fails if either is missing. Off, no NVIDIA
-  file is exported. NVIDIA's licence applies to the game (notify them before a commercial release, attribution, EULA terms).
+- **Shipping DLSS in your own game** (Linux and Windows x86_64): `install_dlss.py --accept-nvidia-license` (add
+  `--platform windows` on Linux for Windows games), build the DLSS templates (`./build-linux.sh --dlss-templates` for Linux,
+  `--dlss-windows-templates` for Windows cross-built from Linux, `build-windows.ps1 -DlssTemplates` on Windows), then turn
+  on the export preset's `dlss/enabled` (off by default). On, the export uses the `linux_<release|debug>.x86_64.dlss` or
+  `windows_<release|debug>_x86_64.dlss.exe` template and copies NVIDIA's libraries and licence text, and fails if any is
+  missing. Off, no NVIDIA file is exported. DLSS runs on the Vulkan driver only, so a Windows project must not ask for
+  Direct3D 12. NVIDIA's licence applies to the game (notify them before a commercial release, attribution, EULA terms).
 - DLSS Ray Reconstruction (`Viewport.dlss_ray_reconstruction`) replaces the denoiser of the hardware ray traced effects.
 - **On the web** a viewport that asks for FSR 3 or DLSS renders with FSR 2 at the same quality's resolution, and frame generation
   does nothing. In Mobile and Compatibility such a viewport renders with bilinear scaling.
