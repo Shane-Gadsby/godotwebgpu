@@ -19311,13 +19311,15 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - **Trap:** GPU times taken on a hidden Xvfb display are not to be trusted without the clock: the idle card drops it and timestamps grow (225 MHz read 16.4 ms). Log `nvidia-smi --query-gpu=clocks.sm` beside them.
 - Tests: `[Skeleton3D]`, `[MetaHuman]` (`test_metahuman_rig_hidden.h`). Not tested: spring bones on a mesh shown from a timer, Compatibility, a web export.
 
-### 4.694 1199: The first copy of a MetaHuman, first part (December 2026) *(board task 1199, open)*
+### 4.694 1199: The first copy of a MetaHuman (December 2026) *(board task 1199)*
 
 - The first copy of each character stalls a frame (210 to 290 ms here, ordinary frames 45 to 65). Pipelines are not the cause: the second character's first frame compiles none.
 - **Fixed:** `MetaHumanDNA` parsed its file and built RigLogic on first use, on the main thread. It does so when `data` is set, so while the resource loads: `instantiate` 29 to 41 ms before, 1.3 to 1.6 after.
-- **Open, with 1196 (same file):** `MetaHumanStrandGPU::upload()` drops and rebuilds every head's groom buffers (about 40 MB a head) when one groom is new: about 150 to 160 ms of the second character's frame. The buffers go when no strand set is drawn, so adding and freeing a copy warms nothing.
+- **Fixed, second part:** `upload()` rebuilt every head's groom buffers (about 40 MB a head) when one groom was new, and each viewport's buffers went when it drew no strands. `MetaHumanStrandCache` holds shaders, pipelines and grooms for all viewports while a strand hair is in the tree; a new groom is written beside the others (`metahuman_strand_ranges.h`), and goes when nothing else holds its resource. Worst frame, by hand, clock not checked: second character 171 to 28 ms, showing all hidden heads again 119 to 17, adding again after freeing all 76 to 100 before, 21 and 22 after.
+- **Left:** the first strand character of a run still stalls, 210 ms before, 138 and 176 after: that frame also compiles pipelines (13 surface, 8 specialisation). Not profiled again.
+- To warm a character: draw it once behind a loading screen, keep its scene loaded, keep one strand haired node in the tree (hidden will do).
+- Test: `webgpu_tests/metahuman/strand_cache.sh` (real card).
 - Also in the first frame, once a run: the strand pass's compute pipelines and the first MetaHuman material variants.
-- Read from the code, not seen: `draw()` and `draw_shadow()` pass `upload()` different sets of heads, and could rebuild each other's buffers every frame.
 
 ### 4.695 1190 and 1191: Small bright points under the Hexagon and in Compatibility (December 2026) *(board tasks 1190, 1191)*
 
@@ -19348,6 +19350,12 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - The NEON and MSVC builds have not been compiled, and no web export was run.
 - Open: the importer's `simulation_distance` (7.04 m = 6 x 1.15 x 1.02, where the last strands go) is plain metres while the strand distances scale with screen size, so on a 4K view or a long lens strands are still drawn when the simulation stops.
 - Tests: `[MetaHuman] Hair solver`, `test_metahuman_hair.h`.
+
+### 4.699 1196: The strand hair's sun shadow for a crowd (December 2026) *(board task 1196)*
+
+- Each directional cascade, then the view, converted and uploaded every head's guide points again (10 MB, about 3 ms of render CPU each time). They are built once a frame now and read by all. Pictures are byte for byte the same.
+- Twelve heads, 1080p, RTX 4080 SUPER held at 2790 MHz by a constant load, by hand: frame 43 to 45 ms before, 28 to 29 after; render CPU 16 to 17 before, 2.9 to 3.0 after. The shadow alone: render CPU about 12 to 0.1 ms, card 1.9 to 0.3. The library game's 6 ms of card time was an idle card's clock.
+- Left: 2.3 ms of render CPU a frame converting guides, with or without a sun (unchanged heads are not skipped). Clipmaps, omni and spot lights keep the ribbon caster. No web build or run.
 
 ## 5. References: retired docs
 
