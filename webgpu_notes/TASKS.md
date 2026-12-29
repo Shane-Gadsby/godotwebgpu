@@ -19268,7 +19268,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - 1184: two small passes before the circle gather (compute and raster) find the largest blur of each 16 pixel tile and of the tiles that reach it (Jimenez, SIGGRAPH 2014), and each pixel's gather stops there. The picture is the same: under 0.1 of an 8 bit level native, at most 1 of 255 on the web. Two RGBA16F textures, one texel a tile, come with the blur textures.
 - GTX 1080, 1080p, f/1.4 (bq 4572, with 1185 in "after"): 50 mm 5.49 to 2.99 ms, 85 mm 10.19 to 8.79 ms, Hexagon 1.11. With a long lens nearly the whole frame has the full blur, so there is little to skip; less needs fewer samples, which changes the picture.
 - 1185: the gather averaged its samples alike over the largest disc, so a lamp before the sky kept 74% of its light. A sample behind the focus now weighs (pixel disc / own disc) squared, at most 4 (`bokeh_spread_weight()`), except across the silhouette of something in focus (`bokeh_spread_mixed()`). Kept light 0.74 to 0.99; lamp cores 223 to 241 against 244 in the lens reference. Physically sized blur only. User, H1141: keep it.
-- Still open: the Hexagon drops a quarter of a point's light by construction (1190); Compatibility keeps 40% with the Circle shape (1191, found at the merge: 1183 had added that renderer to the test).
+- The Hexagon drops a quarter of a point's light by construction and stays that way (1190, user, H1148; 4.695). Compatibility's Circle keeps the light since 1191 (4.695).
 - Test: `webgpu_tests/dof_edges/`, `near_spread`, `point_light` and `flat_floor`.
 
 ### 4.689 1188: A low sun with a size no longer leaks through thin roofs (December 2026) *(board task 1188)*
@@ -19318,6 +19318,26 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - **Open, with 1196 (same file):** `MetaHumanStrandGPU::upload()` drops and rebuilds every head's groom buffers (about 40 MB a head) when one groom is new: about 150 to 160 ms of the second character's frame. The buffers go when no strand set is drawn, so adding and freeing a copy warms nothing.
 - Also in the first frame, once a run: the strand pass's compute pipelines and the first MetaHuman material variants.
 - Read from the code, not seen: `draw()` and `draw_shadow()` pass `upload()` different sets of heads, and could rebuild each other's buffers every frame.
+
+### 4.695 1190 and 1191: Small bright points under the Hexagon and in Compatibility (December 2026) *(board tasks 1190, 1191)*
+
+- 1191: Compatibility's Circle still averaged its samples alike, so a point before a farther sky kept 0.540 of its light; with `bokeh_spread_weight()` ported it keeps 0.975. GPU time +0.3 to +1.3% (GTX 1080, bq 4630). User, H1149: looks right. Compatibility decodes values above 1 too high (`srgb_inc.glsl`), so `dof_edges` measures it with a point at 0.9.
+- 1190, **not merged** (branch `ww1190`, 233260b9215; user, H1148: keep the old Hexagon): three one-sided rhombi (McIntosh et al. 2012) keep about 0.9 to 1.0 of the light for no more GPU time, but a small lamp before something that blurs more comes out lopsided, with a tail and a notch, in all three renderers. `dof_edges` did not catch it: it checks the outline before black only. A mirrored set of gathers was not tried.
+- Not carded: Compatibility's Box keeps 0.75 of a point's light before the sky.
+
+### 4.696 1193: MetaHuman brows, lid specks and catch lights (December 2026) *(board task 1193)*
+
+- **Existing MetaHumans need a Reimport.**
+- Pale brows: the importer ignored the groom's Hair Width in the manifest (brows 100 um, the file's widest strand 60). The strand pass now widens a groom to it and never thins one; the ribbons are left alone, as widened ones turn solid at 3 m. Still a little paler than the ribbons.
+- Bright specks along the lid: lashes wrote their own depth, so the eye's transparent occlusion shell failed its depth test behind them. Face hair now writes its depth 2 cm behind itself. The flat patch was the area lights' hard-edged catch light; its edge is soft now, with the same total light (softness by eye). User, H1145 and H1146: both look right.
+- Black hair warm at dusk: the first surface reflection, which takes the light's colour and no melanin. Unchanged (user, H1147: leave it). The blocky traced shadow did not reproduce with the sun at 105, 130 and 155 degrees.
+- Tests: `[MetaHuman]`, `strand_check.gd`, `eye_check.gd`. No web run; Reduced strand quality has no speck check.
+
+### 4.697 1194: Cut-outs just outside a VoxelGI were black, except under FSR 2 and 3 (December 2026) *(board task 1194)*
+
+- FSR 3 was right. The scene shader's own VoxelGI path (alpha pass) assigned the accumulated light even when no probe reached the pixel, so ambient and reflection became black. FSR 2 and 3 draw alpha to coverage cut-outs with the opaque surfaces (1166) and kept the ambient. It now applies only where a probe contributed. Upstream has the same code. User, H1144: looks right.
+- Left: on that person the alpha pass reads 10 to 18% brighter than the opaque pass, also with the VoxelGI hidden (carded). DLSS and DLAA were not run after the fix (same path as MSAA).
+- Test: `webgpu_tests/voxel_gi_alpha_pass/run.sh` (36 failures with the old editor).
 
 ## 5. References: retired docs
 
