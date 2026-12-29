@@ -1363,14 +1363,16 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 	uint16_t light_count = 0;
 	uint16_t shadow_mask = 0;
 
-	{
+	// Set again below for an item that a light reaches: without positional lights none of that runs.
+	state.item_tiled = false;
+	state.item_contact_shadows = false;
+	if (p_lights) {
 		// The lights this item answers to: the first 15 that reach it, or the 15 that matter most when more do (task 538).
 		uint8_t light_index[CanvasLighting2D::MAX_ITEM_LIGHTS];
 		uint32_t candidates = 0;
 		light_count = CanvasLighting2D::select_item_lights(p_item, p_lights, state.lighting_2d.settings.light_selection, data.max_lights_per_item - 1, light_index, shadow_mask, candidates, &state.light_grid);
 		// More lights reach the item than it can hold: with tiled lights it takes them from the screen tiles instead, unless its
 		// material leaves no texture unit for the lists (or lets no light touch it).
-		state.item_tiled = false;
 		if (candidates > light_count) {
 			const GLES3::CanvasMaterialData *material_data = state.canvas_instance_batches[state.current_batch_index].material_data;
 			const bool can_tile = !material_data || !material_data->shader_data->valid ||
@@ -1396,7 +1398,6 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 			lights[2] = uint32_t(p_item->z_final);
 			base_flags |= INSTANCE_FLAGS_TILED;
 		}
-		lights[3] |= state.lighting_2d.directional_exclude_bits(p_item);
 		base_flags |= light_count << INSTANCE_FLAGS_LIGHT_COUNT_SHIFT;
 		base_flags |= shadow_mask << INSTANCE_FLAGS_SHADOW_MASKED_SHIFT;
 
@@ -1408,6 +1409,7 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 			}
 		}
 	}
+	lights[3] |= state.lighting_2d.directional_exclude_bits(p_item);
 
 	// 2D global illumination (board task 919).
 	if (state.gi_capture_pass) {
@@ -1446,16 +1448,10 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 			_update_transform_2d_to_mat2x3(base_transform * draw_transform, state.instance_data_array[r_index].world);
 		}
 
-		// Zero out most fields.
-		for (int i = 0; i < 4; i++) {
-			state.instance_data_array[r_index].modulation[i] = 0.0;
-			state.instance_data_array[r_index].ninepatch_margins[i] = 0.0;
-			state.instance_data_array[r_index].src_rect[i] = 0.0;
-			state.instance_data_array[r_index].dst_rect[i] = 0.0;
-			state.instance_data_array[r_index].lights[i] = uint32_t(0);
-		}
-		state.instance_data_array[r_index].color_texture_pixel_size[0] = 0.0;
-		state.instance_data_array[r_index].color_texture_pixel_size[1] = 0.0;
+		// Zero the texture pixel size, modulation, margins and rects (`lights` is written whole below). As one block: a
+		// float at a time was about a sixth of the instructions of a rect (task 1161).
+		static_assert(offsetof(InstanceData, pad) - offsetof(InstanceData, color_texture_pixel_size) == 72);
+		memset(reinterpret_cast<uint8_t *>(&state.instance_data_array[r_index]) + offsetof(InstanceData, color_texture_pixel_size), 0, offsetof(InstanceData, pad) - offsetof(InstanceData, color_texture_pixel_size));
 
 		state.instance_data_array[r_index].lights[0] = lights[0];
 		state.instance_data_array[r_index].lights[1] = lights[1];
@@ -1499,34 +1495,34 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 				// shader reads the first one.
 				int slot = 0;
 				bool joined = false;
-				{
-					Batch &batch = state.canvas_instance_batches[state.current_batch_index];
-					if (rect->texture != batch.tex && batch.command_type == Item::Command::TYPE_RECT && batch.instance_count > 0 && !batch.material_data && !(rect->flags & (CANVAS_RECT_MSDF | CANVAS_RECT_LCD))) {
-						slot = _join_batch_texture(batch, rect->texture);
-						joined = slot >= 0;
-						slot = MAX(slot, 0);
-					}
+				// Looked up once, and again only after `_new_batch()`, which can move the batches.
+				Batch *batch = &state.canvas_instance_batches[state.current_batch_index];
+				if (rect->texture != batch->tex && batch->command_type == Item::Command::TYPE_RECT && batch->instance_count > 0 && !batch->material_data && !(rect->flags & (CANVAS_RECT_MSDF | CANVAS_RECT_LCD))) {
+					slot = _join_batch_texture(*batch, rect->texture);
+					joined = slot >= 0;
+					slot = MAX(slot, 0);
 				}
 
-				if (!joined && (rect->texture != state.canvas_instance_batches[state.current_batch_index].tex || state.canvas_instance_batches[state.current_batch_index].command_type != Item::Command::TYPE_RECT)) {
+				if (!joined && (rect->texture != batch->tex || batch->command_type != Item::Command::TYPE_RECT)) {
 					_new_batch(r_batch_broken);
-					state.canvas_instance_batches[state.current_batch_index].tex = rect->texture;
-					state.canvas_instance_batches[state.current_batch_index].command_type = Item::Command::TYPE_RECT;
-					state.canvas_instance_batches[state.current_batch_index].command = c;
-					state.canvas_instance_batches[state.current_batch_index].specialization &= specialization_command_mask;
-					state.canvas_instance_batches[state.current_batch_index].flags = 0;
-					state.canvas_instance_batches[state.current_batch_index].texture_prepared = false; // The flags it set are gone.
+					batch = &state.canvas_instance_batches[state.current_batch_index];
+					batch->tex = rect->texture;
+					batch->command_type = Item::Command::TYPE_RECT;
+					batch->command = c;
+					batch->specialization &= specialization_command_mask;
+					batch->flags = 0;
+					batch->texture_prepared = false; // The flags it set are gone.
 				}
 
-				if (state.canvas_instance_batches[state.current_batch_index].texture_count > 0) {
-					texpixel_size = state.batch_texpixel_sizes[state.canvas_instance_batches[state.current_batch_index].textures_start + slot];
+				if (batch->texture_count > 0) {
+					texpixel_size = state.batch_texpixel_sizes[batch->textures_start + slot];
 					state.instance_data_array[r_index].color_texture_pixel_size[0] = texpixel_size.x;
 					state.instance_data_array[r_index].color_texture_pixel_size[1] = texpixel_size.y;
 					state.batch_slots.push_back(slot);
 				} else {
-					_prepare_canvas_texture(rect->texture, state.canvas_instance_batches[state.current_batch_index].filter, state.canvas_instance_batches[state.current_batch_index].repeat, r_index, texpixel_size);
+					_prepare_canvas_texture(rect->texture, batch->filter, batch->repeat, r_index, texpixel_size);
 				}
-				if (!state.canvas_instance_batches[state.current_batch_index].material_data) {
+				if (!batch->material_data) {
 					state.instance_data_array[r_index].instance_uniforms_ofs = slot; // For `USE_MULTI_TEXTURE`.
 				}
 
@@ -2371,11 +2367,11 @@ void RasterizerCanvasGLES3::_add_to_batch(uint32_t &r_index, bool &r_batch_broke
 	Batch &batch = state.canvas_instance_batches[state.current_batch_index];
 	// The contact-hardening shadow code is compiled only into the programs that run it: those of the batches such a light
 	// shadows (board tasks 590, 905). The program has the other filters too, so the batch needs no break for it.
-	if (state.item_contact_shadows && !(batch.specialization & CanvasShaderGLES3::DISABLE_LIGHTING) && !(batch.material_data && batch.material_data->shader_data->unshaded)) {
+	if (unlikely(state.item_contact_shadows) && !(batch.specialization & CanvasShaderGLES3::DISABLE_LIGHTING) && !(batch.material_data && batch.material_data->shader_data->unshaded)) {
 		batch.specialization |= CanvasShaderGLES3::USE_CONTACT_SHADOWS;
 	}
 	// Likewise the tiled loop: the program also has the per-item one, so the batch needs no break for it.
-	if (state.item_tiled && !(batch.specialization & CanvasShaderGLES3::DISABLE_LIGHTING)) {
+	if (unlikely(state.item_tiled) && !(batch.specialization & CanvasShaderGLES3::DISABLE_LIGHTING)) {
 		batch.specialization |= CanvasShaderGLES3::USE_TILED_LIGHTS;
 	}
 	batch.instance_count++;
