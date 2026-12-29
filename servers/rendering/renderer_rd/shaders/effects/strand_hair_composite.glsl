@@ -35,7 +35,8 @@ layout(push_constant, std430) uniform Params {
 params;
 #else
 layout(set = 0, binding = 0) uniform sampler2D hair_color; // Premultiplied; a is the coverage.
-layout(set = 0, binding = 1) uniform sampler2D hair_surface; // Motion vector, depth of the nearest hair.
+// Motion vector, depth of the nearest hair, depth to write for it (face hair writes a little behind itself).
+layout(set = 0, binding = 1) uniform sampler2D hair_surface;
 #endif
 
 #ifdef MODE_COLOR
@@ -77,6 +78,6 @@ void main() {
 	if (hair.a <= DEPTH_COVERAGE) {
 		discard;
 	}
-	gl_FragDepth = texelFetch(hair_surface, pixel, 0).z;
+	gl_FragDepth = texelFetch(hair_surface, pixel, 0).w;
 #endif
 }

@@ -259,6 +259,20 @@ uint64_t _find_curves(Archive &p_archive, uint64_t p_object, int p_depth) {
 
 } // namespace
 
+void MetaHumanGroom::widen_to(float p_width) {
+	float widest = 0.0f;
+	for (float w : widths) {
+		widest = MAX(widest, w);
+	}
+	if (widest <= 0.0f || p_width <= widest) {
+		return;
+	}
+	const float scale = p_width / widest;
+	for (float &w : widths) {
+		w *= scale;
+	}
+}
+
 Error MetaHumanGroom::load(const String &p_path, MetaHumanGroom &r_groom) {
 	Archive archive;
 	Error err = archive.ogawa.open(p_path);

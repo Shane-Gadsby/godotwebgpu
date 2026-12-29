@@ -144,6 +144,7 @@ class StrandHairManager : public Object {
 				instance.fade = hair->get_strand_coverage() * range;
 				// Face grooms' ribbons cast no shadow, so there is nothing to take over.
 				instance.casts_shadow = shadows && !hair->is_face_hair();
+				instance.face_hair = hair->is_face_hair();
 			}
 			for (const Viewport *view : views) {
 				// Kept while the head is drawn with ribbons too, so that switching back costs no set-up.

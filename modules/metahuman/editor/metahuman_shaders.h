@@ -346,6 +346,8 @@ uniform float uv_per_meter = 27.5;
 // How much the iris normal leans to the pupil at the iris's edge.
 uniform float iris_dish : hint_range(0.0, 1.0) = 0.25;
 uniform float caustic_strength : hint_range(0.0, 2.0) = 1.0;
+// How soft the edge of an area light's catch light is, as a share of its radius (chosen by eye).
+#define AREA_CATCH_SOFTNESS 0.7
 // The openness (COLOR.r) from which reflections fade in, and at which they are whole.
 uniform float open_start : hint_range(0.0, 1.0) = 0.1;
 uniform float open_end : hint_range(0.0, 1.0) = 0.65;
@@ -434,8 +436,12 @@ void light() {
 		float coat_fresnel = mix(0.04, 1.0, pow(1.0 - coat_n_v, 5.0)) * coat;
 		float radius = sqrt(LIGHT_AREA_DIFFUSE_MULTIPLIER.g / max(n_dot_l, 0.1));
 		float off = acos(clamp(dot(reflect(-VIEW, v_cornea_normal), LIGHT), -1.0, 1.0));
-		float edge = 2.0 * coat_alpha;
-		SPECULAR_LIGHT += (1.0 - smoothstep(radius - edge, radius + edge, off)) * coat_fresnel * LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT;
+		// The light's true outline is not to be had, and a crisp disc for a window read as a flat patch stuck on the
+		// iris: its edge is soft over most of its radius. The share below keeps the disc's light (the area under a
+		// smoothstep edge of half width e is pi (r^2 + e^2 / 5)).
+		float edge = max(2.0 * coat_alpha, AREA_CATCH_SOFTNESS * radius);
+		float kept = radius * radius / max(radius * radius + edge * edge * 0.2, 1e-8);
+		SPECULAR_LIGHT += (1.0 - smoothstep(radius - edge, radius + edge, off)) * kept * coat_fresnel * LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT;
 		SPECULAR_LIGHT += LIGHT_AREA_SPECULAR_MULTIPLIER * LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT * (1.0 - coat_fresnel);
 		DIFFUSE_LIGHT += LIGHT_AREA_DIFFUSE_MULTIPLIER * LIGHT_COLOR * ATTENUATION * (1.0 - coat_fresnel) * mix(1.0, caustic, v_eye.x);
 	} else {

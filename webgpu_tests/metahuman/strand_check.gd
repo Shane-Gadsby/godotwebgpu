@@ -411,6 +411,21 @@ func check_crowd(camera: Camera3D, center: Vector3, grey: Color) -> void:
 		other.queue_free()
 	await process_frame
 
+# The widest strand is at least the groom asset's Hair Width, which an export's manifest carries in centimetres.
+func check_hair_width(groom: String, data: MetaHumanStrandData) -> void:
+	var manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://MH/CharacterAssemblyManifest.json"))
+	if not manifest is Dictionary:
+		return
+	for component: Dictionary in manifest.get("components", []):
+		var asked: float = component.get("groom", {}).get("width", 0.0) * 0.01
+		if component.get("name", "") != groom or asked <= 0.0:
+			continue
+		var points := data.points
+		var widest := 0.0
+		for i in points.size() / 4:
+			widest = maxf(widest, points[i * 4 + 3])
+		check(widest > asked * 0.99, "%s's widest strand is the groom's Hair Width (%.0f um of %.0f)" % [groom, widest * 1e6, asked * 1e6])
+
 func check_face(character: Node3D, scalp: MetaHumanStrandHair, p_face: Array[Node], camera: Camera3D, grey: Color) -> void:
 	darkness()
 	var sun: DirectionalLight3D = viewport.find_children("*", "DirectionalLight3D", false, false)[0]
@@ -429,6 +444,7 @@ func check_face(character: Node3D, scalp: MetaHumanStrandHair, p_face: Array[Nod
 			ribbon_meshes.append(node.get_node(path))
 		var data := node.strand_data
 		check(data.skin_roots.size() > 0 and data.guide_bindings.size() == data.get_strand_count(), "%s is skinned by the face's bones (%d strands, %d clusters)" % [node.name, data.get_strand_count(), data.skin_roots.size()])
+		check_hair_width(String(node.name).trim_suffix("_strand_pass"), data)
 	check(p_face.size() >= 2 and lashes != null, "brows and lashes go through the pass (%s)" % ", ".join(names))
 	if lashes == null:
 		return
@@ -483,6 +499,8 @@ func check_face(character: Node3D, scalp: MetaHumanStrandHair, p_face: Array[Nod
 			on += strand_mask[i] & near_ribbons[i]
 		check(count > ribbon_count / 5 and on > count * 0.85, "%s: the face strands are where the ribbons were (%d of %d pixels, %d ribbon pixels)" % [pose, on, count, ribbon_count])
 		masks[pose] = [ribbon_mask, strand_mask]
+		if pose == "open":
+			await check_lid_layers(camera, center, p_face, strand_mask)
 	# The lids come down, and the lashes with them: as far for the strands as for the ribbons.
 	var ribbon_shift := centroid(masks["blink"][0]) - centroid(masks["open"][0])
 	var strand_shift := centroid(masks["blink"][1]) - centroid(masks["open"][1])
@@ -531,6 +549,38 @@ func green_quad(at: Vector3, towards: Vector3, side: float, alpha: float) -> Mes
 	viewport.add_child(quad)
 	quad.look_at_from_position(at, towards, Vector3.UP, true)
 	return quad
+
+# Transparent layers lie between the lashes and what they sit on (the eye's lid shadow and tear line), and are drawn
+# after the hair: one in front of the surface must cover the lashes too. With the lashes' own depth written it failed
+# behind them, and the unshaded eye showed through as bright specks. A green one stands a little behind the lashes.
+func check_lid_layers(camera: Camera3D, center: Vector3, p_face: Array[Node], strand_mask: PackedByteArray) -> void:
+	var from := camera.global_position
+	# Wide enough that most of their pixels are more than half covered, which is where the pass writes depth.
+	var widths := {}
+	for node: MetaHumanStrandHair in p_face:
+		widths[node] = node.strand_data.width_scale
+		node.strand_data.width_scale = widths[node] * 12.0
+	var quad := green_quad(center + (center - from).normalized() * 0.004, from, 0.2, 1.0)
+	var strands := await shot(Color.BLACK)
+	for node in p_face:
+		node.visible = false
+	var bald := await shot(Color.BLACK)
+	for node in p_face:
+		node.visible = true
+	quad.queue_free()
+	for node: MetaHumanStrandHair in p_face:
+		node.strand_data.width_scale = widths[node]
+	strands.save_png("res://strand_shots/lid_layers.png")
+	var a := strands.get_data().to_float32_array()
+	var b := bald.get_data().to_float32_array()
+	var over := 0
+	var missed := 0
+	for i in strand_mask.size():
+		if strand_mask[i] and b[i * 3 + 1] > 0.8 and b[i * 3] < 0.1:
+			over += 1
+			if a[i * 3 + 1] < b[i * 3 + 1] - 0.1:
+				missed += 1
+	check(over > 100 and missed < over / 50, "a transparent layer behind the lashes covers them too (%d of %d pixels not covered)" % [missed, over])
 
 func check_order(camera: Camera3D, center: Vector3, solid: PackedInt32Array, clear: PackedInt32Array, grey: Color) -> void:
 	var from := camera.global_position

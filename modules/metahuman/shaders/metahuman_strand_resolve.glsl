@@ -37,6 +37,11 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #define FLAG_FOG 1u
 #define FLAG_DEPTH_FOG 2u
 #define FLAG_VOLUMETRIC_FOG 4u
+// How far behind themselves brows and lashes write their depth, meters. What lies between is the skin and the eye
+// they sit on, and transparent layers there (the eye's lid shadow, the tear line) are drawn after the hair: at the
+// hair's own depth they failed their depth test behind every lash that covered most of a pixel, and the unshaded eye
+// showed through it as a lace of bright specks along the lid. Over anything farther, the depth is all but the hair's.
+#define FACE_DEPTH_SETBACK 0.02
 
 layout(set = 0, binding = 3, std430) restrict readonly buffer Front {
 	uint data[];
@@ -525,6 +530,7 @@ void main() {
 	vec2 motion = vec2(0.0);
 	float nearness = uintBitsToFloat(front.data[pixel]);
 	bool surface_found = false;
+	bool face_surface = false;
 	float fade = 1.0;
 	vec3 surface_pos = vec3(0.0);
 	uvec2 cluster_pos = uvec2(min(screen_uv, vec2(0.9999)) * params.sky.zw * params.probes.w) >> params.cluster_shift;
@@ -585,6 +591,7 @@ void main() {
 			// All of the pixel's hair fades with the head the frontmost of it belongs to: fading each sample on its
 			// own would leave dense hair solid until the end.
 			fade = uintBitsToFloat(inst.store.y);
+			face_surface = inst.store.z != 0u;
 			vec4 now = inst.motion_from_object * vec4(obj_pos, 1.0);
 			vec4 before = inst.previous_motion_from_object * vec4(obj_pos + mix(before_a - moved_a, before_b - moved_b, s), 1.0);
 			motion = (before.xy / before.w - now.xy / now.w) * vec2(0.5, -0.5);
@@ -649,5 +656,7 @@ void main() {
 		sum = sum * fog.a + fog.rgb * alpha;
 	}
 	imageStore(color_image, pix, vec4(sum, alpha) * fade);
-	imageStore(surface_image, pix, vec4(motion, nearness * params.depth_ab.y - params.depth_ab.x, 0.0));
+	// z: the hair's depth; w: the depth the composite writes.
+	float written = face_surface && nearness > 0.0 ? nearness / (1.0 + nearness * FACE_DEPTH_SETBACK) : nearness;
+	imageStore(surface_image, pix, vec4(motion, nearness * params.depth_ab.y - params.depth_ab.x, written * params.depth_ab.y - params.depth_ab.x));
 }

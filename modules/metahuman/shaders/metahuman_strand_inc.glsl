@@ -27,6 +27,7 @@ struct Instance {
 	// groom's guide words are after its attributes.
 	uvec4 guides;
 	// x: where the attribute words start in the geometry buffer, in uvec4s. y: the hair's fade, as float bits.
+	// z: 1 for a face groom.
 	uvec4 store;
 };
 

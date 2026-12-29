@@ -1387,6 +1387,8 @@ struct GroomSource {
 	// far its strands keep from the body.
 	bool simulate = true;
 	float collision_radius = 0.0; // Meters.
+	// The widest strand's width in the groom asset, meters; 0 when the manifest has none.
+	float get_hair_width() const { return float(settings.get("width", 0.0)) * 0.01f; }
 };
 
 // The grooms of the export: from the manifest's alembic components, else Grooms/*.abc by file name.
@@ -2537,7 +2539,7 @@ Node *EditorSceneFormatImporterMetaHuman::import_scene(const String &p_path, uin
 					face.visible_distance = (fuzz ? FUZZ_DISTANCE : FACE_LOD_DISTANCES[3]) * distance_scale;
 					face.visible_margin = fuzz ? FUZZ_FADE * distance_scale : 0.0f;
 					if (!ctx.head_surface.is_empty() && !ctx.head_occluder.is_null()) {
-						MetaHumanStrandImport::add(ctx.skeleton, source.path, ctx.head_occluder, OCCLUDER_SCALE, NodePath(), &face);
+						MetaHumanStrandImport::add(ctx.skeleton, source.path, source.get_hair_width(), ctx.head_occluder, OCCLUDER_SCALE, NodePath(), &face);
 					}
 				} else {
 					// The groom's simulator, if _add_grooms() made one: it joins the skeleton later.
@@ -2548,7 +2550,7 @@ Node *EditorSceneFormatImporterMetaHuman::import_scene(const String &p_path, uin
 							simulator = NodePath("../" + simulator_name);
 						}
 					}
-					MetaHumanStrandImport::add(ctx.skeleton, source.path, ctx.head_occluder, OCCLUDER_SCALE, simulator);
+					MetaHumanStrandImport::add(ctx.skeleton, source.path, source.get_hair_width(), ctx.head_occluder, OCCLUDER_SCALE, simulator);
 				}
 			}
 		}
