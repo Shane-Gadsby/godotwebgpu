@@ -251,6 +251,10 @@ func _initialize() -> void:
 On by default, all from the import options above; reimport to bring an older project up to date. They work in every
 renderer and need no light or shadow settings.
 
+The grids are kept on the head by the `HairShadow` node. While it is inactive, out of the tree or freed, hair and skin are
+shaded as if there were no grid (hair by its baked occlusion, skin with no darkening from the hair), and switching it on
+brings the grids back. You do not need to switch it off to hide a character. Reimport a character imported before this.
+
 - **On the hair** (`density_shadow`): scalp strands and the shell march a 3 mm grid of the groom and the head towards each
   light (10 texture reads a light a pixel). `self_shadow_density` (1.0) on the hair's `ShaderMaterial` makes it deeper or
   lighter. The shadows-only shell still casts the hair's shadow on the skin and the room; strands look shadow maps up

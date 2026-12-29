@@ -236,7 +236,7 @@ uniform float hair_occlusion_light : hint_range(0.0, 1.0) = 0.7;
 inline constexpr const char *SKIN_HAIR_OCCLUSION_FRAGMENT = R"(	{
 		//HAIR_GRID_FRAGMENT
 		vec3 up = normalize(view_to_grid * (NORMAL + TANGENT * bend.x + BINORMAL * bend.y));
-		float unhidden = exp(-hair_occlusion_density * hairs_crossed(grid_point, up, 8.0 / max(hair_occlusion_density, 0.01)));
+		float unhidden = hair_head_followed > 0.5 ? exp(-hair_occlusion_density * hairs_crossed(grid_point, up, 8.0 / max(hair_occlusion_density, 0.01))) : 1.0;
 		// AO and AO_LIGHT_AFFECT hold both this and the baked occlusion: direct light keeps the product of
 		// what it kept of each.
 		float direct = mix(1.0, AO, AO_LIGHT_AFFECT) * mix(1.0, unhidden, hair_occlusion_light);
@@ -249,7 +249,7 @@ inline constexpr const char *SKIN_HAIR_OCCLUSION_FRAGMENT = R"(	{
 inline constexpr const char *EYE_HAIR_OCCLUSION_FRAGMENT = R"(	{
 		//HAIR_GRID_FRAGMENT
 		vec3 up = normalize(view_to_grid * NORMAL);
-		float unhidden = exp(-hair_occlusion_density * hairs_crossed(grid_point, up, 8.0 / max(hair_occlusion_density, 0.01)));
+		float unhidden = hair_head_followed > 0.5 ? exp(-hair_occlusion_density * hairs_crossed(grid_point, up, 8.0 / max(hair_occlusion_density, 0.01))) : 1.0;
 		ALPHA = 1.0 - (1.0 - ALPHA) * mix(1.0, unhidden, hair_occlusion_light);
 	}
 )";
@@ -644,6 +644,8 @@ uniform vec3 hair_grid_extent;
 instance uniform vec4 hair_head_x = vec4(1.0, 0.0, 0.0, 0.0);
 instance uniform vec4 hair_head_y = vec4(0.0, 1.0, 0.0, 0.0);
 instance uniform vec4 hair_head_z = vec4(0.0, 0.0, 1.0, 0.0);
+// 1 while MetaHumanHairShadow keeps the rows above on the head. Without it the grid is left unread.
+instance uniform float hair_head_followed = 0.0;
 
 // Hairs crossed from a point (relative to the grid's corner) along a direction: ten steps from 3 mm out, the
 // first 4 mm long and each 1.3 times the one before (17 cm in all), stopping once there are `enough`.
@@ -726,19 +728,22 @@ void light() {
 		light_variance = 0.25 * amount;
 	}
 #ifdef HAIR_DENSITY_SHADOW
-	float crossed = self_shadow_density * hair_count_towards_light(toward, hair_count_enough(color));
+	// No column: fragment() found no grid on the head.
+	bool grid = dot(hair_grid_x, hair_grid_x) > 0.0;
+	float crossed = grid ? self_shadow_density * hair_count_towards_light(toward, hair_count_enough(color)) : 0.0;
 #else
+	const bool grid = false;
 	float crossed = 0.0;
 #endif
 	float r_scale = clamp(SPECULAR_AMOUNT, 0.0, 1.0) * specular * 0.8;
 	vec3 direct_tt;
 	vec3 lit = hair_scattering(hair_tangent, toward, VIEW, color, roughness, r_scale, scatter, crossed, light_variance, direct_tt);
-#ifndef HAIR_DENSITY_SHADOW
 	// Our own stand-in for the groom shadowing itself: a light behind the head reaches the strands
 	// facing away from it only through the hair. TT is that light, so it is left alone.
-	float facing = mix(0.2, 1.0, smoothstep(-0.6, 0.6, dot(hair_outward, toward)));
-	lit = (lit - direct_tt) * facing + direct_tt;
-#endif
+	if (!grid) {
+		float facing = mix(0.2, 1.0, smoothstep(-0.6, 0.6, dot(hair_outward, toward)));
+		lit = (lit - direct_tt) * facing + direct_tt;
+	}
 	SPECULAR_LIGHT += lit * arriving * ATTENUATION * hair_light;
 }
 )";
@@ -925,10 +930,13 @@ void fragment() {
 #ifdef HAIR_DENSITY_SHADOW
 	//HAIR_GRID_FRAGMENT
 	hair_grid_point = grid_point;
-	hair_grid_x = view_to_grid[0];
+	hair_grid_x = vec3(0.0); // No grid: light() takes the baked terms.
 	hair_grid_y = view_to_grid[1];
-	hair_light = 1.0;
-	LIGHT_VERTEX = VERTEX + hair_outward * shadow_receive_offset;
+	if (hair_head_followed > 0.5) {
+		hair_grid_x = view_to_grid[0];
+		hair_light = 1.0;
+		LIGHT_VERTEX = VERTEX + hair_outward * shadow_receive_offset;
+	}
 #endif
 #else
 	if (surface_light > 0.0) {
@@ -1075,9 +1083,12 @@ void fragment() {
 	//HAIR_GRID_FRAGMENT
 	// The shell lies a little inside the hair's outline: count from just outside it.
 	hair_grid_point = grid_point + view_to_grid * outward * 0.006;
-	hair_grid_x = view_to_grid[0];
+	hair_grid_x = vec3(0.0);
 	hair_grid_y = view_to_grid[1];
-	hair_light = shell_direct_light * (0.85 + 0.3 * coarse);
+	if (hair_head_followed > 0.5) {
+		hair_grid_x = view_to_grid[0];
+		hair_light = shell_direct_light * (0.85 + 0.3 * coarse);
+	}
 #endif
 	// A surface gathers into one patch what thousands of strands spread out.
 	ROUGHNESS = max(roughness, 0.55);
