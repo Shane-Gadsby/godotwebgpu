@@ -38,6 +38,10 @@ static BinaryMutex compilation_mutex;
 static ConditionVariable compilation_done;
 // The pool keeps a task until someone waits for it.
 static LocalVector<WorkerThreadPool::TaskID> compilation_task_ids;
+// How many of them there are before the completed ones are looked for again: twice those left the last time, so
+// that thousands of queued compilations are not gone through for each new one.
+static const uint32_t MIN_TASK_IDS_TO_SWEEP = 64;
+static uint32_t task_ids_to_sweep = MIN_TASK_IDS_TO_SWEEP;
 
 void PipelineCompilation::_task(Ref<PipelineCompilation> p_self) {
 	_run_if_queued();
@@ -79,13 +83,16 @@ void PipelineCompilation::submit(const Ref<PipelineCompilation> &p_compilation, 
 	LocalVector<WorkerThreadPool::TaskID> finished_ids;
 	{
 		MutexLock lock(compilation_mutex);
-		for (uint32_t i = 0; i < compilation_task_ids.size();) {
-			if (WorkerThreadPool::get_singleton()->is_task_completed(compilation_task_ids[i])) {
-				finished_ids.push_back(compilation_task_ids[i]);
-				compilation_task_ids.remove_at_unordered(i);
-			} else {
-				i++;
+		if (compilation_task_ids.size() >= task_ids_to_sweep) {
+			for (uint32_t i = 0; i < compilation_task_ids.size();) {
+				if (WorkerThreadPool::get_singleton()->is_task_completed(compilation_task_ids[i])) {
+					finished_ids.push_back(compilation_task_ids[i]);
+					compilation_task_ids.remove_at_unordered(i);
+				} else {
+					i++;
+				}
 			}
+			task_ids_to_sweep = MAX(MIN_TASK_IDS_TO_SWEEP, compilation_task_ids.size() * 2);
 		}
 	}
 	// Returns at once for a completed task.
