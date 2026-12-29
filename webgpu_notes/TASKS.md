@@ -19138,7 +19138,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 
 - No export template had DLSS, so `is_dlss_supported()` was false in every exported game. `build-linux.sh --dlss-templates` (off by default, refused without the SDK) builds `linux_{debug,release}.x86_64.dlss`, kept out of the `.tpz`; a later run without the flag removes them. The preset option `dlss/enabled` (off) replaces `dlss/runtime_libraries`; on, the export fails without the template or the "rel" libraries (`GODOT_DLSS_PATH`, else `dlss/rel`).
 - For your own games only: never public templates or releases. `misc/scripts/check_no_nvidia.py` enforces it in the release workflow, `release_preflight.sh` and on the `.tpz`.
-- Another project must rebuild with `--dlss-templates` and turn `dlss/enabled` on in its preset. Proven on an RTX 4080 SUPER export under Xvfb; `webgpu_tests/dlss_export/run.sh` (28 checks, no GPU). Left: one full `--dlss-templates` run at the install, and Windows (card 1175).
+- Another project must rebuild with `--dlss-templates` and turn `dlss/enabled` on in its preset. Proven on an RTX 4080 SUPER export under Xvfb; `webgpu_tests/dlss_export/run.sh` (28 checks, no GPU). The full `--dlss-templates` run was the install of 29 December. Windows: 4.685.
 
 ### 4.671 1172: Cheaper contact hardening sun shadows (December 2026) *(board task 1172)*
 
@@ -19240,6 +19240,16 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - The page size check ran before any key was counted, so 250 position tracks at 8192 bytes crashed. A page now grows when a frame does not fit. Gaps over 65535 frames no longer loop for ever. Negative key times, 0 fps and thousands of keys of one track in one frame are errors that leave the clip as it was.
 - The format and the decoder are unchanged. Clips that compressed before come out byte for byte the same, apart from those the first fault damaged: these need compressing (or reimporting) again.
 - Both commits (104fc6631cd, 956c107a97e) apply to `upstream/master`; nothing was sent. Seen by reading only: a packet whose keys all fall in one frame may store a wrong frame delta width.
+
+### 4.685 1175: DLSS in your own exported Windows games (December 2026) *(board task 1175)*
+
+- The Windows preset has `dlss/enabled` (off), as Linux has: it takes `windows_{debug,release}_x86_64.dlss.exe`, copies NVIDIA's DLLs and licence text beside the game, never re-signs them, and says what is missing. Both exporters share the checks (`editor/export/dlss_export_plugin.*`). The Linux export ships the licence text now too.
+- SDK: `misc/scripts/install_dlss.py --platform linux|windows|all` (default: the host), pinned by SHA-256. Templates: `build-linux.sh --dlss-windows-templates` here, `build-windows.ps1 -DlssTemplates` on Windows. Never in the `.tpz`; `check_no_nvidia.py` knows every name.
+- NVIDIA's static library is MSVC's, which MinGW cannot link. `lld-link` turns it into `godot_dlss_ngx.dll` (30 plain C functions, no source of ours) against the MSVC CRT in `dlss_msvc_sysroot` (here `applications/xwin-msvc/sdk`). `dlss_vulkan.cpp` therefore reads NGX parameters only through the C functions: the two compilers lay C++ vtables out differently. A whole clang-cl build was rejected, because SCons' MSVC support does not run on Linux.
+- Really run: a MinGW release template, exported from Linux, under GE-Proton10-34 on the RTX 4080: `dlss=true rr=true`, and the dev DLL's watermark is drawn over the game. Plain Wine and the Windows 11 VM without an RTX card fall back to FSR 2. Under Xvfb, Proton needs a display mode with a refresh rate (DXVK divides by zero otherwise).
+- Not proven: real Windows with an RTX card, the MSVC build and `build-windows.ps1` (parsed only), frame generation on Windows (its DLL was not in the export).
+- The MinGW Windows build did not compile before this: Windows headers define `pascal`, `near` and `P_WAIT` as macros, against names in `html_view_input.cpp`, `canvas_lighting_2d.cpp` and `dialogue_runner`. No regular build here covers Windows, so this shows only when somebody builds it: avoid `near`, `far`, `small`, `pascal` and `P_*` as names in shared code.
+- Tests: `webgpu_tests/dlss_export/run.sh` (96 checks, no GPU).
 
 ## 5. References: retired docs
 
