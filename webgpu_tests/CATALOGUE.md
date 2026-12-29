@@ -146,6 +146,11 @@ webgpu_tests/history_scale/web.sh
 # (1.0) flickers less than AMD's 1/3. Native Vulkan Forward+ on the real GPU, ~1 min. Hold the GPU lock:
 webgpu_tests/fsr3_keys/run.sh
 
+# A VoxelGI looks the same to the alpha pass (cut-outs, alpha blending) as to the opaque pass, inside its volume and in
+# front of it, still and moving, at a fixed and at auto exposure (board task 1194: a character in a doorway outside the
+# volume went black in the alpha pass, and lit under FSR 2 and 3). Native Vulkan Forward+, under 1 minute, hold the GPU lock:
+webgpu_tests/voxel_gi_alpha_pass/run.sh
+
 # Alpha to coverage cut-outs under FSR 2 and FSR 3 (board task 1166): a bush of them looks and flickers as the same bush
 # without alpha to coverage, still and moving, and keeps its feathered edges without an upscaler. run.sh is native Vulkan
 # Forward+; web.sh is the same scene in a WebGPU export (dlink nothreads template). ~2 min each, hold the GPU lock:
