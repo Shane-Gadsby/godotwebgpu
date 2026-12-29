@@ -32,6 +32,7 @@
 
 TEST_FORCE_LINK(test_animation)
 
+#include "core/math/random_pcg.h"
 #include "scene/resources/animation.h"
 
 namespace TestAnimation {
@@ -306,6 +307,93 @@ TEST_CASE("[Animation] Create Bezier track") {
 	CHECK(animation->try_scale_track_interpolate(0, 0.0, nullptr) == ERR_INVALID_PARAMETER);
 	CHECK(animation->try_blend_shape_track_interpolate(0, 0.0, nullptr) == ERR_INVALID_PARAMETER);
 	ERR_PRINT_ON;
+}
+
+TEST_CASE("[Animation] Compressing into several pages keeps every track close to its keys") {
+	// Noisy captured-style motion at 60 keys a second. Enough tracks and keys that pages fill up
+	// with time keys at every possible size, which is what a rolled back page end depends on.
+	const int tracks_per_type = 8;
+	const int key_count = 480;
+	const double key_step = 1.0 / 60.0;
+
+	Ref<Animation> source = memnew(Animation);
+	source->set_length((key_count - 1) * key_step);
+	RandomPCG rng(1186);
+	for (int i = 0; i < tracks_per_type * 4; i++) {
+		const Animation::TrackType type = i % 4 == 0 ? Animation::TYPE_ROTATION_3D : (i % 4 == 1 ? Animation::TYPE_POSITION_3D : (i % 4 == 2 ? Animation::TYPE_SCALE_3D : Animation::TYPE_BLEND_SHAPE));
+		source->add_track(type);
+		source->track_set_path(i, NodePath("Node" + itos(i)));
+		const double speed = 1.0 + 0.37 * i;
+		for (int k = 0; k < key_count; k++) {
+			const double time = k * key_step;
+			const double value = Math::sin(time * speed) + rng.randf() * 0.01 * (i % 7 + 1);
+			switch (type) {
+				case Animation::TYPE_ROTATION_3D: {
+					source->rotation_track_insert_key(i, time, Quaternion(Vector3(1, 2, 3).normalized(), value));
+				} break;
+				case Animation::TYPE_POSITION_3D: {
+					source->position_track_insert_key(i, time, Vector3(value, value * 0.5, -value));
+				} break;
+				case Animation::TYPE_SCALE_3D: {
+					source->scale_track_insert_key(i, time, Vector3(value, value * 0.5, -value) + Vector3(3, 3, 3));
+				} break;
+				default: {
+					source->blend_shape_track_insert_key(i, time, value);
+				} break;
+			}
+		}
+	}
+
+	for (const uint32_t fps : { 60, 120 }) {
+		for (const uint32_t page_size : { 4096, 8192 }) {
+			Ref<Animation> compressed = source->duplicate();
+			compressed->compress(page_size, fps);
+
+			double rotation_error = 0.0;
+			double position_error = 0.0;
+			double scale_error = 0.0;
+			double blend_error = 0.0;
+			for (int i = 0; i < source->get_track_count(); i++) {
+				for (int k = 0; k < key_count; k++) {
+					const double time = k * key_step;
+					switch (source->track_get_type(i)) {
+						case Animation::TYPE_ROTATION_3D: {
+							Quaternion expected, got;
+							source->try_rotation_track_interpolate(i, time, &expected);
+							compressed->try_rotation_track_interpolate(i, time, &got);
+							rotation_error = MAX(rotation_error, (double)expected.angle_to(got));
+						} break;
+						case Animation::TYPE_POSITION_3D: {
+							Vector3 expected, got;
+							source->try_position_track_interpolate(i, time, &expected);
+							compressed->try_position_track_interpolate(i, time, &got);
+							position_error = MAX(position_error, (double)expected.distance_to(got));
+						} break;
+						case Animation::TYPE_SCALE_3D: {
+							Vector3 expected, got;
+							source->try_scale_track_interpolate(i, time, &expected);
+							compressed->try_scale_track_interpolate(i, time, &got);
+							scale_error = MAX(scale_error, (double)expected.distance_to(got));
+						} break;
+						default: {
+							float expected = 0.0;
+							float got = 0.0;
+							source->try_blend_shape_track_interpolate(i, time, &expected);
+							compressed->try_blend_shape_track_interpolate(i, time, &got);
+							blend_error = MAX(blend_error, (double)Math::abs(expected - got));
+						} break;
+					}
+				}
+			}
+			CAPTURE(fps);
+			CAPTURE(page_size);
+			// The 16 bit quantisation allows about 0.002 here.
+			CHECK(rotation_error < 0.005);
+			CHECK(position_error < 0.005);
+			CHECK(scale_error < 0.005);
+			CHECK(blend_error < 0.005);
+		}
+	}
 }
 
 } // namespace TestAnimation

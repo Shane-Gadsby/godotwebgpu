@@ -4917,6 +4917,7 @@ struct AnimationCompressionTimeState {
 	//used for rollback
 	int32_t key_index = 0;
 	int32_t validated_packet_count = 0;
+	uint32_t validated_last_packet_count = 0; // Keys in the last validated packet, which a later key may still grow.
 	int32_t validated_key_index = -1;
 	bool needs_start_frame = false;
 };
@@ -5200,6 +5201,11 @@ void Animation::compress(uint32_t p_page_size, uint32_t p_fps, float p_split_tol
 				for (AnimationCompressionTimeState &state : time_tracks) {
 					state.key_index = state.validated_key_index; //rollback key
 					state.packets.resize(state.validated_packet_count);
+					// Keys rolled back from the last packet must not be counted in it, or the decoder reads
+					// past its data. Its 4 bit count field also wraps past 16, losing the whole packet.
+					if (!state.packets.is_empty()) {
+						state.packets[state.packets.size() - 1].count = state.validated_last_packet_count;
+					}
 				}
 
 			} else {
@@ -5210,6 +5216,7 @@ void Animation::compress(uint32_t p_page_size, uint32_t p_fps, float p_split_tol
 				for (AnimationCompressionTimeState &state : time_tracks) {
 					state.validated_key_index = state.key_index;
 					state.validated_packet_count = state.packets.size();
+					state.validated_last_packet_count = state.packets.is_empty() ? 0 : state.packets[state.packets.size() - 1].count;
 				}
 
 				// Accept this frame as the frame being processed (as long as it exists)
