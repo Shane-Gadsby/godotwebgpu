@@ -3,6 +3,8 @@ extends SceneTree
 # The hair's shadows, on itself and on the skin:
 # - lit from one side, the strands on the far side are dark (the density grid marched towards the light), and the
 #   same with the head turned and the light turned with it (the grid stays on the head);
+# - with MetaHumanHairShadow off, the head turned, the picture is that of the shaders without the grid, and on again
+#   it is as before;
 # - the scene's shadow bias doesn't black the strands out, though they lie inside their own shadow caster;
 # - the skin under the hairline is darker for the hair above it, a cheek away from any hair is not;
 # - the scalp under the roots is darker than without the mask, the cheek is not;
@@ -101,6 +103,40 @@ func _set_skin(parameter: StringName, value: Variant) -> void:
 		m.set_shader_parameter(parameter, value)
 
 
+# Mean difference of two pictures' bytes.
+func _difference(a: Image, b: Image) -> float:
+	var x := a.get_data()
+	var y := b.get_data()
+	var sum := 0
+	for i in x.size():
+		sum += absi(x[i] - y[i])
+	return float(sum) / x.size()
+
+
+# The hair as the importer makes it with metahuman/hair/density_shadow off, and the skin with no hair above it.
+func _without_grid() -> Image:
+	var made := {}
+	var overridden: Array = []
+	for mi: MeshInstance3D in _meshes():
+		for s in mi.mesh.get_surface_count():
+			var m := mi.get_active_material(s) as ShaderMaterial
+			if m and m.shader.code.contains("#define HAIR_DENSITY_SHADOW"):
+				if not made.has(m.shader):
+					var plain := Shader.new()
+					plain.code = m.shader.code.replace("#define HAIR_DENSITY_SHADOW\n", "")
+					made[m.shader] = plain
+				var copy := m.duplicate() as ShaderMaterial
+				copy.shader = made[m.shader]
+				overridden.append([mi, s, mi.get_surface_override_material(s)])
+				mi.set_surface_override_material(s, copy)
+	_set_skin(&"hair_occlusion_density", 0.0)
+	var image := await _shot("without_grid")
+	_set_skin(&"hair_occlusion_density", null)
+	for entry: Array in overridden:
+		entry[0].set_surface_override_material(entry[1], entry[2])
+	return image
+
+
 func run() -> void:
 	vp = SubViewport.new()
 	vp.size = SIZE
@@ -170,8 +206,21 @@ func run() -> void:
 	key.look_at_from_position(Vector3.ZERO, turn * Vector3(-1, -0.2, -0.3).normalized())
 	await _shot()
 	var turned_mask := await _hair_mask()
-	var turned := _mean(await _shot("turned"), turned_mask)
+	var turned_image := await _shot("turned")
+	var turned := _mean(turned_image, turned_mask)
 	_report(absf(turned - whole) < 0.05 * whole, "with the head turned 50 degrees and the light with it, the hair is %.4f against %.4f (within 5%%)" % [turned, whole])
+
+	# Switched off, the grid would stay where the head was.
+	var shadow: SkeletonModifier3D = ava.find_children("*", "MetaHumanHairShadow", true, false)[0]
+	shadow.active = false
+	var off := await _shot("turned_off")
+	var plain_off := await _without_grid()
+	var to_plain := _difference(off, plain_off)
+	var to_on := _difference(off, turned_image)
+	_report(to_plain < 0.02 and to_on > 0.2, "with the hair shadow node off, the picture is %.3f from the one without the grid (under 0.02) and %.3f from the one with it (over 0.2)" % [to_plain, to_on])
+	shadow.active = true
+	var back := _difference(await _shot("turned_again"), turned_image)
+	_report(back < 0.02, "switched on again, the picture is %.3f from what it was (under 0.02)" % back)
 	skeleton.set_bone_pose_rotation(head, skeleton.get_bone_rest(head).basis.get_rotation_quaternion())
 	cam.look_at_from_position(CENTER + Vector3(0, 0, 1.5), CENTER)
 
