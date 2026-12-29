@@ -259,6 +259,75 @@ func _measure_spread() -> void:
 	point.queue_free()
 
 
+# The light of a small bright point blurred less than what is behind it: a lens spreads it over its own disc and loses
+# none. The gather averaged it over the background's larger disc, and most of it went missing (board task 1185). The
+# control: a flat gray floor running away from the camera, blurred more the farther it goes, keeps its color.
+func _measure_energy() -> void:
+	for child in get_children():
+		if child is MeshInstance3D:
+			child.visible = false
+	var view := get_viewport()
+	view.use_hdr_2d = true
+	attrs.frustum_focal_length = 50.0
+	RenderingServer.camera_attributes_set_dof_blur_bokeh_shape(RenderingServer.DOF_BOKEH_CIRCLE)
+	RenderingServer.camera_attributes_set_dof_blur_quality(RenderingServer.DOF_BLUR_QUALITY_MEDIUM, false)
+	var point := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.03, 0.03)
+	point.mesh = quad
+	var shader := Shader.new()
+	shader.code = "shader_type spatial;\nrender_mode unshaded;\nvoid fragment() { ALBEDO = vec3(40.0); }\n"
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	point.material_override = material
+	# 5 m away, before the sky, which blurs twice as far.
+	point.position = Vector3(0, 0, -5)
+	add_child(point)
+	cam.attributes = null
+	var sharp := _light(await _capture())
+	cam.attributes = attrs
+	var kept := _light(await _capture()) / maxf(sharp, 1e-6)
+	var ok := kept >= 0.85 and kept <= 1.1
+	if not ok:
+		failures += 1
+	print("DOFEDGE %s point_light kept=%.3f (0.85 to 1.1)" % ["PASS" if ok else "FAIL", kept])
+	point.queue_free()
+
+	var ground := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(80, 80)
+	ground.mesh = plane
+	ground.material_override = _flat(Color(0.5, 0.5, 0.5))
+	ground.position = Vector3(0, -0.5, -40)
+	add_child(ground)
+	cam.attributes = null
+	var off := await _capture()
+	cam.attributes = attrs
+	var on := await _capture()
+	# The rows of the floor well below the horizon: flat gray, sharp or blurred.
+	var worst := 0.0
+	for y in range(off.get_height() * 3 / 4, off.get_height()):
+		for x in off.get_width():
+			worst = maxf(worst, absf(on.get_pixel(x, y).r - off.get_pixel(x, y).r))
+	ok = worst < 0.002
+	if not ok:
+		failures += 1
+	print("DOFEDGE %s flat_floor worst=%.4f (max 0.002)" % ["PASS" if ok else "FAIL", worst])
+	ground.queue_free()
+	view.use_hdr_2d = false
+
+
+# The linear light above the background in the middle of the picture.
+func _light(img: Image) -> float:
+	var middle := Vector2i(img.get_width(), img.get_height()) / 2
+	var background := img.get_pixel(8, 8).r
+	var sum := 0.0
+	for y in range(middle.y - 30, middle.y + 30):
+		for x in range(middle.x - 30, middle.x + 30):
+			sum += img.get_pixel(x, y).r - background
+	return sum
+
+
 func _run() -> void:
 	await _frames(8)
 	var shapes := {"box": RenderingServer.DOF_BOKEH_BOX, "hexagon": RenderingServer.DOF_BOKEH_HEXAGON, "circle": RenderingServer.DOF_BOKEH_CIRCLE}
@@ -272,6 +341,7 @@ func _run() -> void:
 				await _measure("%s_%s_%s" % [shape, quality, "msaa4" if msaa == Viewport.MSAA_4X else "noaa"])
 	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	await _measure_spread()
+	await _measure_energy()
 	if RenderingServer.get_current_rendering_method() == "forward_plus":
 		await _measure_round()
 	print("DOFEDGE DONE failures=%d" % failures)

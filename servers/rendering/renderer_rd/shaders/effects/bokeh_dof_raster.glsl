@@ -289,6 +289,8 @@ void main() {
 	vec4 color_accum = color;
 	float color_rb = bokeh_blur_red_blue(color.a);
 	float accum = 1.0;
+	// The colors are a mean weighted by bokeh_spread_weight(); the blur size in alpha is a plain mean.
+	vec3 weight_sum = vec3(1.0);
 
 	float radius = params.blur_scale;
 	float reach = bokeh_tile_gather_reach(tile_reach_texture, uv, textureSize(source_color, 0), color.a);
@@ -311,6 +313,10 @@ void main() {
 			limit *= shape_extent;
 		}
 		float m = smoothstep(radius - 0.5, radius + 0.5, limit);
+		float spread = bokeh_spread_weight(color.a, sample_color.a);
+		if (spread > 1.02 && m > 0.0 && bokeh_spread_mixed(textureGather(source_weight, uv_adj, 0))) {
+			spread = 1.0;
+		}
 		if ((params.shape_flags & BOKEH_LONGITUDINAL_CA) != 0u) {
 			// Red and blue have their own circles of confusion (longitudinal chromatic aberration).
 			float sample_rb = bokeh_blur_red_blue(sample_color.a);
@@ -319,16 +325,24 @@ void main() {
 				limit_rb = clamp(limit_rb, 0.0, abs(color_rb) * 2.0);
 			}
 			float m_rb = smoothstep(radius - 0.5, radius + 0.5, (limit_rb - DEPTH_GAP) * shape_extent);
-			color_accum += mix(color_accum / accum, sample_color, vec4(m_rb, m, m_rb, m));
+			vec3 mask = vec3(m_rb, m, m_rb);
+			vec3 weight = mix(vec3(1.0), vec3(spread), mask);
+			color_accum.rgb += weight * mix(color_accum.rgb / weight_sum, sample_color.rgb, mask);
+			color_accum.a += mix(color_accum.a / accum, sample_color.a, m);
+			weight_sum += weight;
 		} else {
-			color_accum += mix(color_accum / accum, sample_color, m);
+			float weight = mix(1.0, spread, m);
+			color_accum.rgb += weight * mix(color_accum.rgb / weight_sum, sample_color.rgb, m);
+			color_accum.a += mix(color_accum.a / accum, sample_color.a, m);
+			weight_sum += weight;
 		}
 		accum += 1.0;
 
 		radius += params.blur_scale / radius;
 	}
 
-	color_accum = color_accum / accum;
+	color_accum.rgb /= weight_sum;
+	color_accum.a /= accum;
 
 	frag_color.rgb = color_accum.rgb;
 	frag_color.a = alpha; // attempt to retain this in case we have a transparent background, ignored if half_size

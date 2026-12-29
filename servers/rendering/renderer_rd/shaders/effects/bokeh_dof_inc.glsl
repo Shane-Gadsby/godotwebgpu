@@ -227,6 +227,29 @@ float bokeh_tile_gather_reach(sampler2D p_tiles, vec2 p_uv, ivec2 p_full_size, f
 	return min(bokeh_gather_reach(params.blur_size), bokeh_tile_reach(needed) + 0.55);
 }
 
+// Where the light of a small bright point goes (board task 1185): a lens spreads it over the point's own blur disc, so a
+// sample counts for its share of that disc. A gather averages its accepted samples alike, over the largest disc that
+// reaches the pixel, so a point blurred less than what surrounds it (a lamp before a farther background or the sky) lost
+// light by the ratio of the two discs' areas. This weighs a sample behind the focus by the pixel's disc area over its own
+// (bounded, so a sample almost in focus cannot take over). Samples blurred like the pixel weigh 1, so evenly blurred
+// areas are unchanged, and a flat color keeps its value whatever the weights, as the gather divides by their sum. Only
+// for physically-sized blur behind the focus: elsewhere the weight is 1.
+float bokeh_spread_weight(float p_pixel_size, float p_sample_size) {
+	if ((params.shape_flags & BOKEH_PHYSICAL_SIZE) == 0u || p_pixel_size < 1.0 || p_sample_size <= 0.0) {
+		return 1.0;
+	}
+	float reach = bokeh_gather_reach(params.blur_size);
+	float ratio = min(p_pixel_size, reach) / clamp(p_sample_size, 0.5, reach);
+	return clamp(ratio * ratio, 0.25, 4.0);
+}
+
+// Whether a sample that would count for more than 1 reads across the silhouette of something in focus (or in front of
+// it): one of the four texels around it is not blurred behind the focus. Its blur size is then a mix that is no disc of
+// its own, and weighing by it would carry the object's color into the background.
+bool bokeh_spread_mixed(vec4 p_texel_sizes) {
+	return any(lessThan(p_texel_sizes, vec4(1.0)));
+}
+
 //used to work around downsampling filter
 #define DEPTH_GAP 0.0
 
