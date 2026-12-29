@@ -19357,6 +19357,13 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - Twelve heads, 1080p, RTX 4080 SUPER held at 2790 MHz by a constant load, by hand: frame 43 to 45 ms before, 28 to 29 after; render CPU 16 to 17 before, 2.9 to 3.0 after. The shadow alone: render CPU about 12 to 0.1 ms, card 1.9 to 0.3. The library game's 6 ms of card time was an idle card's clock.
 - Left: 2.3 ms of render CPU a frame converting guides, with or without a sun (unchanged heads are not skipped). Clipmaps, omni and spot lights keep the ribbon caster. No web build or run.
 
+### 4.700 1195: The sun through thin parts on Forward Mobile (December 2026) *(board task 1195)*
+
+- Forward Mobile never read the sun's shadow map for transmittance: it passed the material's depth as the thickness, so nothing came through. Forward+'s cascade code is now `directional_shadow_thickness()` in `scene_forward_lights_inc.glsl`, called by both. Official Godot (source read, not run) passes no sun transmittance on Mobile.
+- Sun slabs, native Vulkan: 18 of 18 thickness cases read nothing before, 0 after, worst error 0.13 mm. Forward+ differs by at most 1 of 255. The user, H1151: looks right.
+- Test: `METHOD=mobile webgpu_tests/shadow_clipmap/run.sh <editor> slab`.
+- Left: cost not timed (one more shadow map read per sun per pixel, transmittance materials only); the baked WGSL was not compiled in a browser. Both renderers leave a thin unlit strip (about 9 mm) on an edge of a flat thin box under a tilted sun.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
