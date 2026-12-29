@@ -287,6 +287,39 @@ TEST_CASE("[SceneTree][MetaHuman] Hair simulation: a material the game puts on t
 	CHECK(int(bound->get_meta("look", 0)) == 5);
 }
 
+// Hair that is not simulated is the groomed shape, which needs no work each frame.
+TEST_CASE("[SceneTree][MetaHuman] Hair simulation: switched off, no work is handed to the worker") {
+	Character character(make_simulation());
+	character.run(2);
+	character.hair->set_wind(Vector3(0, -30, 0));
+	character.run(60);
+	REQUIRE(character.hair->get_max_offset() > 0.005);
+
+	character.hair->set_simulating(false);
+	character.run(1);
+	CHECK(character.hair->get_max_offset() == 0.0);
+	const PackedVector3Array offsets = character.hair->get_guide_offsets();
+	REQUIRE(offsets.size() == GUIDES * POINTS);
+	for (const Vector3 &offset : offsets) {
+		CHECK(offset == Vector3());
+	}
+	const uint64_t runs = character.hair->get_runs_submitted();
+	const uint64_t uploads = character.hair->get_uploads();
+	for (int i = 0; i < 20; i++) {
+		character.skeleton->set_bone_pose_rotation(0, Quaternion(Vector3(1, 0, 0), 0.03 * i));
+		character.run(1);
+	}
+	CHECK(character.hair->get_runs_submitted() == runs);
+	CHECK(character.hair->get_uploads() == uploads);
+
+	// On again, it starts from the groomed shape and is stepped.
+	const uint64_t steps = character.hair->get_steps_run();
+	character.hair->set_simulating(true);
+	character.run(60);
+	CHECK(character.hair->get_steps_run() > steps);
+	CHECK(character.hair->get_max_offset() > 0.005);
+}
+
 // How far the hair gets under a wind that presses it downwards, with the given collider under it.
 inline float windblown_offset(bool p_collider, float p_radius) {
 	Ref<MetaHumanHairSimulation> simulation = make_simulation();
