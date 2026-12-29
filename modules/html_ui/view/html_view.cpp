@@ -1046,7 +1046,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 		localization_seen = localization.get_signature();
 	}
 	bindings.flush(*this); // binding: all model-to-DOM writes happen here, before style, so a frame runs style and layout once
-	if (!update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && !paint_soft && scrolled_boxes.is_empty() && !style_full && (!p_force || _is_settled(p_measure_only))) {
+	if (!update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !_page_work_pending() && (!p_force || _is_settled(p_measure_only))) {
 		return;
 	}
 	// The hit memo is keyed on the pointer, the content, the layouts, the styles and the document's scroll, so a pass that has none of those
@@ -1570,12 +1570,18 @@ void HtmlView::_refresh_images_once() {
 	}
 }
 
+bool HtmlView::_page_work_pending() const {
+	// These are cleared by the style, layout and paint of a page, so with no root element (no page loaded) they stay set, and wait for
+	// one: they are no reason to work. Loading a page, or taking the last one away, is seen by the DOM version and the queued update.
+	return (layout_forced || paint_forced || paint_soft || style_full || !scrolled_boxes.is_empty()) && _root_element() != INVALID_NODE;
+}
+
 // Every condition here is something _frame() would act on. A new per-frame job of a view belongs in this list, or it does not run in a
 // view that is otherwise idle. All of it is reads of the view's own state: nothing is walked.
 bool HtmlView::_needs_frame() const {
 	const bool hidden = is_inside_tree() && !is_visible_in_tree();
 	// Something changed and an update is due (a hidden view's waits for it to be shown).
-	if (!hidden && (update_queued || update_serial == 0 || dom.get_version() != seen_version || sheets_dirty || layout_forced || paint_forced || paint_soft || !scrolled_boxes.is_empty() || style_full || (timelines_dirty && style_engine.has_timeline_animations()))) {
+	if (!hidden && (update_queued || update_serial == 0 || dom.get_version() != seen_version || sheets_dirty || _page_work_pending() || (timelines_dirty && style_engine.has_timeline_animations()))) {
 		return true;
 	}
 	// Clocks and timers.
