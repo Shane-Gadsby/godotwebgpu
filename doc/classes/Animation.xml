@@ -262,6 +262,8 @@
 			<description>
 				Compress the animation and all its tracks in-place. This will make [method track_is_compressed] return [code]true[/code] once called on this [Animation]. Compressed tracks require less memory to be played, and are designed to be used for complex 3D animations (such as cutscenes) imported from external 3D software. Compression is lossy, but the difference is usually not noticeable in real world conditions.
 				[b]Note:[/b] Compressed tracks have various limitations (such as not being editable from the editor), so only use compressed animations if you actually need them.
+				The compressed data is split into pages of about [param page_size] bytes. A page has to hold at least one frame of every track, so for animations with many tracks a larger page size is used instead.
+				[param fps] is the rate key times are rounded to. Compression fails with an error, leaving the animation unchanged, if [param fps] is [code]0[/code], if a key has a negative time, or if one track has thousands of keys within the same frame.
 			</description>
 		</method>
 		<method name="copy_track">
