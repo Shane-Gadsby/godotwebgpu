@@ -7,6 +7,7 @@
 		[Skeleton3D] provides an interface for managing a hierarchy of bones, including pose, rest and animation (see [Animation]). It can also use ragdoll physics.
 		The overall transform of a bone with respect to the skeleton is determined by bone pose. Bone rest defines the initial transform of the bone pose.
 		Note that "global pose" below refers to the overall transform of the bone with respect to skeleton, so it is not the actual global/world transform of the bone.
+		While every [MeshInstance3D] using a [Skin] of this skeleton is hidden, the bone transforms of that skin are not sent to the [RenderingServer]; they are sent when one is shown. Poses, [signal skeleton_updated] and bone attachments behave as usual. See also [method SkinReference.get_skeleton].
 	</description>
 	<tutorials>
 		<link title="Third Person Shooter (TPS) Demo">https://store.godotengine.org/asset/godot-foundation/third-person-shooter-demo/</link>

@@ -819,6 +819,15 @@ void MetaHumanRig::_process_modification(double p_delta) {
 			_bind_rig(*rig, skeleton, rig == &face);
 		}
 	}
+	// With every mesh hidden there is nothing to pose. Showing one runs this again before it is drawn.
+	if (!skeleton->is_skin_in_use()) {
+		_advance_blink(p_delta);
+		if (bind_wrinkles) {
+			_bind_wrinkles(skeleton);
+			_update_wrinkles(true);
+		}
+		return;
+	}
 	_update_lods(skeleton);
 	_advance_blink(p_delta);
 	// Body first: the face reads the neck and head the body's animation posed.

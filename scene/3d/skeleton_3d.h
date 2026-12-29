@@ -50,6 +50,16 @@ class SkinReference : public RefCounted {
 	Vector<uint32_t> skin_bone_indices;
 	uint32_t *skin_bone_indices_ptrs = nullptr;
 
+	// The meshes skinned through this reference. While all of them are hidden, the bones are not sent to the server.
+	LocalVector<ObjectID> mesh_users;
+	// Somebody else was given the skeleton RID, so what it draws with it is unknown.
+	mutable bool external_user = false;
+	bool keep_updated = false; // For the length of one forced update.
+	bool stale = false; // The server has an older pose than the skeleton.
+	uint64_t upload_count = 0;
+
+	bool _is_in_use();
+
 protected:
 	static void _bind_methods();
 
@@ -59,6 +69,16 @@ public:
 
 	RID get_skeleton() const;
 	Ref<Skin> get_skin() const;
+
+	void add_mesh_user(ObjectID p_mesh);
+	void remove_mesh_user(ObjectID p_mesh);
+	// Call when a mesh user becomes visible: a skipped pose is sent before the next frame is drawn.
+	void mesh_user_shown();
+	// The skeleton RID, for a mesh user, which reports its visibility and so does not count as an outside one.
+	RID get_skeleton_for_mesh_user() const { return skeleton; }
+	// Sends a skipped pose now.
+	void update_now();
+	uint64_t get_upload_count() const { return upload_count; }
 	~SkinReference();
 };
 
@@ -94,6 +114,7 @@ private:
 	};
 
 	void _update_deferred(UpdateFlag p_update_flag = UPDATE_FLAG_POSE);
+	void _update_shown();
 	uint8_t update_flags = UPDATE_FLAG_NONE;
 	bool updating = false; // Is updating now?
 	double update_delta = 0.0;
@@ -309,6 +330,8 @@ public:
 	void force_update_bone_children_transforms(int bone_idx);
 	void _force_update_bone_children_transforms(int bone_idx) const;
 	void force_update_deferred();
+	// Whether anything that may be seen is skinned by this skeleton: false when it has skinned meshes and all are hidden.
+	bool is_skin_in_use() const;
 
 	void set_modifier_callback_mode_process(ModifierCallbackModeProcess p_mode);
 	ModifierCallbackModeProcess get_modifier_callback_mode_process() const;
