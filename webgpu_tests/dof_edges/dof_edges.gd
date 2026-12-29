@@ -3,7 +3,7 @@ extends Node3D
 ## 1179). The background is one flat colour, so blurring it changes nothing: every pixel depth of field changes is a
 ## fault. Before the fix the anti-aliased edge pixels were blurred by their averaged depth, the Circle shape (and the
 ## other half-size gathers) upsampled the object's own colour into the background in half-size blocks, and Forward
-## Mobile read half a pixel off and blurred the object itself.
+## Mobile read half a pixel off and blurred the object itself. Compatibility had the same kind of faults (1183).
 ##
 ## Two things are counted. The object's own pixels, edges included, must not change. The background may carry a faint
 ## fringe from the gathers, which read between pixels: it must stay under MAX_HALO.
@@ -207,6 +207,10 @@ func _run() -> void:
 	await _frames(8)
 	var shapes := {"box": RenderingServer.DOF_BOKEH_BOX, "hexagon": RenderingServer.DOF_BOKEH_HEXAGON, "circle": RenderingServer.DOF_BOKEH_CIRCLE}
 	var qualities := {"low": RenderingServer.DOF_BLUR_QUALITY_LOW, "medium": RenderingServer.DOF_BLUR_QUALITY_MEDIUM, "high": RenderingServer.DOF_BLUR_QUALITY_HIGH}
+	# Compatibility gathers Very Low with its own sample count (box and hexagon at half size, as Low and Medium).
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		qualities["very_low"] = RenderingServer.DOF_BLUR_QUALITY_VERY_LOW
+	print("DOFEDGE adapter=%s" % RenderingServer.get_video_adapter_name())
 	for msaa in [Viewport.MSAA_4X, Viewport.MSAA_DISABLED]:
 		get_viewport().msaa_3d = msaa
 		for shape: String in shapes:

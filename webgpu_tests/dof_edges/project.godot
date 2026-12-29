@@ -17,6 +17,9 @@ window/stretch/mode="disabled"
 [rendering]
 
 renderer/rendering_method="forward_plus"
+; Compatibility draws a frame with depth of field in linear light, which resolves MSAA in linear light too, as the other
+; renderers do. The picture without it has to be drawn the same way, or every anti-aliased pixel differs.
+gl_compatibility/linear_blending=true
 anti_aliasing/quality/msaa_3d=0
 anti_aliasing/quality/screen_space_aa=0
 anti_aliasing/quality/use_taa=false
