@@ -44,6 +44,15 @@ layout(rgba16f, set = 0, binding = 0) uniform restrict image2D color_image;
 layout(set = 1, binding = 0) uniform sampler2D source_bokeh;
 #endif
 
+#if defined(MODE_TILE_MAX) || defined(MODE_TILE_DILATE)
+layout(rgba16f, set = 0, binding = 0) uniform restrict writeonly image2D tile_image;
+layout(set = 1, binding = 0) uniform sampler2D source_tiles;
+#endif
+
+#ifdef MODE_BOKEH_CIRCULAR
+layout(set = 2, binding = 0) uniform sampler2D tile_reach_texture;
+#endif
+
 // based on https://www.shadertoy.com/view/Xd3GDl
 
 #include "bokeh_dof_inc.glsl"
@@ -271,8 +280,10 @@ void main() {
 	float initial_blur = color.a;
 	float initial_blur_rb = bokeh_blur_red_blue(initial_blur);
 	float accum = 1.0;
+	// The colors are a mean weighted by bokeh_spread_weight(); the blur size in alpha is a plain mean.
+	vec3 weight_sum = vec3(1.0);
 	float radius = params.blur_scale;
-	float reach = bokeh_gather_reach(params.blur_size);
+	float reach = bokeh_tile_gather_reach(tile_reach_texture, uv, textureSize(color_texture, 0), initial_blur);
 
 	for (float ang = 0.0; radius < reach; ang += GOLDEN_ANGLE) {
 		vec2 suv = uv + vec2(cos(ang), sin(ang)) * pixel_size * radius;
@@ -289,6 +300,10 @@ void main() {
 			sample_size *= shape_extent;
 		}
 		float m = smoothstep(radius - 0.5, radius + 0.5, sample_size);
+		float spread = bokeh_spread_weight(initial_blur, sample_color.a);
+		if (spread > 1.02 && m > 0.0 && bokeh_spread_mixed(textureGather(color_texture, suv, 3))) {
+			spread = 1.0;
+		}
 		if ((params.shape_flags & BOKEH_LONGITUDINAL_CA) != 0u) {
 			// Red and blue have their own circles of confusion (longitudinal chromatic aberration).
 			float sample_rb = bokeh_blur_red_blue(sample_color.a);
@@ -297,17 +312,38 @@ void main() {
 				sample_size_rb = clamp(sample_size_rb, 0.0, abs(initial_blur_rb) * 2.0);
 			}
 			float m_rb = smoothstep(radius - 0.5, radius + 0.5, sample_size_rb * shape_extent);
-			color += mix(color / accum, sample_color, vec4(m_rb, m, m_rb, m));
+			vec3 mask = vec3(m_rb, m, m_rb);
+			vec3 weight = mix(vec3(1.0), vec3(spread), mask);
+			color.rgb += weight * mix(color.rgb / weight_sum, sample_color.rgb, mask);
+			color.a += mix(color.a / accum, sample_color.a, m);
+			weight_sum += weight;
 		} else {
-			color += mix(color / accum, sample_color, m);
+			float weight = mix(1.0, spread, m);
+			color.rgb += weight * mix(color.rgb / weight_sum, sample_color.rgb, m);
+			color.a += mix(color.a / accum, sample_color.a, m);
+			weight_sum += weight;
 		}
 		accum += 1.0;
 		radius += params.blur_scale / radius;
 	}
 
-	color /= accum;
+	color.rgb /= weight_sum;
+	color.a /= accum;
 
 	imageStore(bokeh_image, pos, color);
+#endif
+
+#ifdef MODE_TILE_MAX
+	// params.size is the number of tiles; the blur sizes are in the scene color's alpha.
+	if (all(lessThan(pos, params.size))) {
+		imageStore(tile_image, pos, vec4(bokeh_tile_max(source_tiles, 3, pos), 0.0, 0.0));
+	}
+#endif
+
+#ifdef MODE_TILE_DILATE
+	if (all(lessThan(pos, params.size))) {
+		imageStore(tile_image, pos, vec4(bokeh_tile_dilate(source_tiles, pos, params.size), 0.0, 0.0));
+	}
 #endif
 
 #ifdef MODE_FILL_BOKEH

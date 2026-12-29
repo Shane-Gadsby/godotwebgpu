@@ -19221,8 +19221,8 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 ### 4.682 1180: Round bokeh for cameras with a physical blur size (December 2026) *(board task 1180)*
 
 - At the project defaults (Hexagon, Low) a `CameraAttributesPhysical` with `dof_physical_blur_size` drew bright points as dotted hexagons and blurred in steps. On Forward+ it now takes the circular gather with Medium's samples and a 3x3 tent (`BOKEH_FILL`; Jimenez, SIGGRAPH 2014). `rendering/camera/depth_of_field/depth_of_field_physical_round_bokeh`, **on** (user, H1138: keep it on, knowing the cost). A project's own shape or quality wins; Practical cameras, physical blur size off (the default), Mobile, Compatibility and the cinematic preset do not change.
-- GTX 1080, 1080p, the depth of field passes (bq 4496): 50 mm f/1.4 1.09 to 5.49 ms, 85 mm f/1.4 1.09 to 10.37 ms. RTX 4080 job 4497 queued. Cutting it (a tile maximum of the blur size) is card 1184.
-- Against the 128 view lens reference, PSNR / mean error: f/1.4 29.59 / 2.87 to 28.83 / 2.16, f/4 34.14 / 1.54 to 33.57 / 1.10. Small bright points are greyer than the lens with every shape (1185). Compatibility still changes edges in focus (1183).
+- GTX 1080, 1080p, the depth of field passes (bq 4496): 50 mm f/1.4 1.09 to 5.49 ms, 85 mm f/1.4 1.09 to 10.37 ms. RTX 4080 job 4497 queued. Cut by 1184 (4.688).
+- Against the 128 view lens reference, PSNR / mean error: f/1.4 29.59 / 2.87 to 28.83 / 2.16, f/4 34.14 / 1.54 to 33.57 / 1.10. Small bright points were greyer than the lens (1185, 4.688) and Compatibility changed edges in focus (1183, 4.683): both fixed.
 - `wgsl_precompile.py` lists engine variants by hand: a variant added to a `ShaderRD` and not there is converted at export or at run time, and converter smoke does not notice (the module count stays the same). `fill` and the older resolved depth variant were missing.
 - Test: `webgpu_tests/dof_edges/` (also measures how round a bright point is, with the hexagon as control), `dof_nan/`, `converter_smoke/`.
 
@@ -19262,6 +19262,14 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - Counted with callgrind on 1,000 moving sprites: 1,284,608 engine instructions a frame before 917, 1,409,281 on webgpu-4.8, 1,222,782 now, with the same 91 GL calls. It was no single commit: each 2D feature since had added a few checks per rect.
 - `rasterizer_canvas_gles3.cpp`: no positional lights on the canvas skips light selection and all that follows it, a rect looks its batch up once, and the instance is zeroed with one 72 byte `memset` (GCC made about 90 instructions of the loop).
 - Render CPU, GTX 1080 (job 4578, 40 pairs): moving 0.186 ms before 917, 0.203 on webgpu-4.8, 0.189 now (+1.4%, -0.4 to +3.3%). Still sprites keep their -22%. WebGL 2 was not timed: clang had already merged the loop there, and the rest only removes work.
+
+### 4.688 1184, 1185: Round depth of field costs less and lamps keep their light (December 2026) *(board tasks 1184, 1185)*
+
+- 1184: two small passes before the circle gather (compute and raster) find the largest blur of each 16 pixel tile and of the tiles that reach it (Jimenez, SIGGRAPH 2014), and each pixel's gather stops there. The picture is the same: under 0.1 of an 8 bit level native, at most 1 of 255 on the web. Two RGBA16F textures, one texel a tile, come with the blur textures.
+- GTX 1080, 1080p, f/1.4 (bq 4572, with 1185 in "after"): 50 mm 5.49 to 2.99 ms, 85 mm 10.19 to 8.79 ms, Hexagon 1.11. With a long lens nearly the whole frame has the full blur, so there is little to skip; less needs fewer samples, which changes the picture.
+- 1185: the gather averaged its samples alike over the largest disc, so a lamp before the sky kept 74% of its light. A sample behind the focus now weighs (pixel disc / own disc) squared, at most 4 (`bokeh_spread_weight()`), except across the silhouette of something in focus (`bokeh_spread_mixed()`). Kept light 0.74 to 0.99; lamp cores 223 to 241 against 244 in the lens reference. Physically sized blur only. User, H1141: keep it.
+- Still open: the Hexagon drops a quarter of a point's light by construction (1190); Compatibility keeps 40% with the Circle shape (1191, found at the merge: 1183 had added that renderer to the test).
+- Test: `webgpu_tests/dof_edges/`, `near_spread`, `point_light` and `flat_floor`.
 
 ## 5. References: retired docs
 

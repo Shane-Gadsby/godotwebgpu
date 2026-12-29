@@ -740,6 +740,8 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		buffers.secondary_texture = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, 0, 0);
 		buffers.half_texture[0] = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, 0, 0);
 		buffers.half_texture[1] = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, 0, 1);
+		buffers.tile_texture[0] = rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BOKEH_TILE_0);
+		buffers.tile_texture[1] = rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BOKEH_TILE_1);
 
 		if (can_use_storage) {
 			// See BOKEH_GEN_BLUR_SIZE_RESOLVED_DEPTH's doc comment (bokeh_dof.h): when MSAA

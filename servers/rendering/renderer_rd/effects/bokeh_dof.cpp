@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
+#include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
@@ -55,13 +56,15 @@ BokehDOF::BokehDOF(bool p_prefer_raster_effects) {
 	// needs to be a real second variant rather than a parameter.
 	bokeh_modes.push_back("\n#define MODE_GEN_BLUR_SIZE\n#define DEPTH_IS_STORAGE_FORMAT\n");
 	bokeh_modes.push_back("\n#define MODE_FILL_BOKEH\n");
+	bokeh_modes.push_back("\n#define MODE_TILE_MAX\n");
+	bokeh_modes.push_back("\n#define MODE_TILE_DILATE\n");
 	if (prefer_raster_effects) {
 		bokeh.raster_shader.initialize(bokeh_modes);
 		bokeh.raster_shader.set_variant_enabled(BOKEH_FILL, false);
 
 		bokeh.shader_version = bokeh.raster_shader.version_create();
 
-		const int att_count[BOKEH_MAX] = { 1, 2, 1, 2, 1, 2, 1, 1, 1 };
+		const int att_count[BOKEH_MAX] = { 1, 2, 1, 2, 1, 2, 1, 1, 1, 1, 1 };
 		for (int i = 0; i < BOKEH_MAX; i++) {
 			if (i == BOKEH_FILL) {
 				continue;
@@ -97,6 +100,11 @@ BokehDOF::~BokehDOF() {
 	} else {
 		bokeh.compute_shader.version_free(bokeh.shader_version);
 	}
+}
+
+Size2i BokehDOF::_tile_count(const Size2i &p_size) {
+	const int tile_size = 16; // BOKEH_TILE_SIZE (bokeh_dof_inc.glsl).
+	return Size2i((p_size.width + tile_size - 1) / tile_size, (p_size.height + tile_size - 1) / tile_size);
 }
 
 static uint32_t _pack_half2(float p_a, float p_b) {
@@ -356,12 +364,6 @@ void BokehDOF::bokeh_dof_compute(const BokehBuffers &p_buffers, RID p_camera_att
 	} else {
 		//circle
 
-		shader = bokeh.compute_shader.version_get_shader(bokeh.shader_version, BOKEH_GEN_BOKEH_CIRCULAR);
-		ERR_FAIL_COND(shader.is_null());
-
-		//second pass
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, bokeh.compute_pipelines[BOKEH_GEN_BOKEH_CIRCULAR].get_rid());
-
 		static const float quality_scale[4] = { 8.0, 4.0, 1.0, 0.5 };
 
 		bokeh.push_constant.steps = 0;
@@ -373,10 +375,37 @@ void BokehDOF::bokeh_dof_compute(const BokehBuffers &p_buffers, RID p_camera_att
 			bokeh.push_constant.blur_scale = quality_scale[RSE::DOF_BLUR_QUALITY_MEDIUM] * MAX(1.0f, bokeh.push_constant.blur_size / circle_reach);
 		}
 
+		// How far each tile's gather has to reach (board task 1184).
+		const Size2i tiles = _tile_count(p_buffers.base_texture_size);
+		bokeh.push_constant.size[0] = tiles.x;
+		bokeh.push_constant.size[1] = tiles.y;
+		for (int pass = 0; pass < 2; pass++) {
+			const BokehMode tile_mode = pass == 0 ? BOKEH_TILE_MAX : BOKEH_TILE_DILATE;
+			shader = bokeh.compute_shader.version_get_shader(bokeh.shader_version, tile_mode);
+			ERR_FAIL_COND(shader.is_null());
+
+			RD::Uniform u_tile_image(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers.tile_texture[pass]);
+			RD::Uniform u_tile_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, pass == 0 ? p_buffers.base_texture : p_buffers.tile_texture[0] }));
+			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, bokeh.compute_pipelines[tile_mode].get_rid());
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_tile_image), 0);
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_tile_source), 1);
+			RD::get_singleton()->compute_list_set_push_constant(compute_list, &bokeh.push_constant, sizeof(BokehPushConstant));
+			RD::get_singleton()->compute_list_dispatch_threads(compute_list, tiles.x, tiles.y, 1);
+			RD::get_singleton()->compute_list_add_barrier(compute_list);
+		}
+
 		//circle always runs in half size, otherwise too expensive
 
+		shader = bokeh.compute_shader.version_get_shader(bokeh.shader_version, BOKEH_GEN_BOKEH_CIRCULAR);
+		ERR_FAIL_COND(shader.is_null());
+
+		//second pass
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, bokeh.compute_pipelines[BOKEH_GEN_BOKEH_CIRCULAR].get_rid());
+
+		RD::Uniform u_tile_reach(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, p_buffers.tile_texture[1] }));
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_half_image0), 0);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_base_texture), 1);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 2, u_tile_reach), 2);
 
 		bokeh.push_constant.size[0] = p_buffers.base_texture_size.x >> 1;
 		bokeh.push_constant.size[1] = p_buffers.base_texture_size.y >> 1;
@@ -615,6 +644,25 @@ void BokehDOF::bokeh_dof_raster(const BokehBuffers &p_buffers, RID p_camera_attr
 			// circular is a single pass approach
 			BokehMode mode = BOKEH_GEN_BOKEH_CIRCULAR;
 
+			// How far each tile's gather has to reach (board task 1184).
+			const Size2i tiles = _tile_count(p_buffers.base_texture_size);
+			bokeh.push_constant.size[0] = tiles.x;
+			bokeh.push_constant.size[1] = tiles.y;
+			for (int pass = 0; pass < 2; pass++) {
+				const BokehMode tile_mode = pass == 0 ? BOKEH_TILE_MAX : BOKEH_TILE_DILATE;
+				RID tile_shader = bokeh.raster_shader.version_get_shader(bokeh.shader_version, tile_mode);
+				ERR_FAIL_COND(tile_shader.is_null());
+
+				RID tile_fb = FramebufferCacheRD::get_singleton()->get_cache(p_buffers.tile_texture[pass]);
+				RD::Uniform u_tile_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, pass == 0 ? p_buffers.weight_texture[0] : p_buffers.tile_texture[0] }));
+				RD::DrawListID tile_list = RD::get_singleton()->draw_list_begin(tile_fb);
+				RD::get_singleton()->draw_list_bind_render_pipeline(tile_list, bokeh.raster_pipelines[tile_mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(tile_fb)));
+				RD::get_singleton()->draw_list_bind_uniform_set(tile_list, uniform_set_cache->get_cache(tile_shader, 0, u_tile_source), 0);
+				RD::get_singleton()->draw_list_set_push_constant(tile_list, &bokeh.push_constant, sizeof(BokehPushConstant));
+				RD::get_singleton()->draw_list_draw(tile_list, false, 1u, 3u);
+				RD::get_singleton()->draw_list_end();
+			}
+
 			RID shader = bokeh.raster_shader.version_get_shader(bokeh.shader_version, mode);
 			ERR_FAIL_COND(shader.is_null());
 
@@ -636,6 +684,8 @@ void BokehDOF::bokeh_dof_raster(const BokehBuffers &p_buffers, RID p_camera_attr
 			RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, bokeh.raster_pipelines[mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(framebuffer)));
 			RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_base_texture), 0);
 			RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 1, u_weight_texture0), 1);
+			RD::Uniform u_tile_reach(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, p_buffers.tile_texture[1] }));
+			RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 2, u_tile_reach), 2);
 
 			RD::get_singleton()->draw_list_set_push_constant(draw_list, &bokeh.push_constant, sizeof(BokehPushConstant));
 
