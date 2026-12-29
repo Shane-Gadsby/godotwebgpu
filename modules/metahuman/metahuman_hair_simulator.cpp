@@ -340,7 +340,11 @@ void _solve_block(MetaHumanHairSimulator::Job &j, const int p_guides[4], float p
 	}
 
 	const float step = j.settings.get_step();
-	const Lanes keep = lanes_all(1.0f - CLAMP(j.settings.damping, 0.0f, 1.0f));
+	float kept = 1.0f - CLAMP(j.settings.damping, 0.0f, 1.0f);
+	if (j.step_ratio != 1.0f) {
+		kept = Math::pow(kept, j.step_ratio);
+	}
+	const Lanes keep = lanes_all(kept);
 	Vector3 pull_of[4];
 	for (int lane = 0; lane < 4; lane++) {
 		pull_of[lane] = j.accelerations[p_guides[lane]] * step * step;
@@ -526,8 +530,55 @@ void _order_guides(const PackedVector3Array &p_rest, int p_point_count, LocalVec
 	}
 }
 
-// Steps every guide.
-void _solve(MetaHumanHairSimulator::Job &j, float p_scale) {
+// How strongly a point is pulled to its groomed shape, per iteration. A step p_ratio times as long as
+// the settings' has to pull p_ratio squared times as far for the hair to swing at the same rate (the
+// pull per step stands for a spring's (frequency x step)^2), here over all its iterations together.
+float _iteration_pull(float p_stiffness, int p_iterations, float p_ratio) {
+	const float pull = p_stiffness / p_iterations;
+	if (p_ratio == 1.0f) {
+		return pull;
+	}
+	const float left_per_step = Math::pow(CLAMP(1.0f - pull, 0.0f, 1.0f), (float)p_iterations);
+	return 1.0f - Math::pow(left_per_step, p_ratio * p_ratio / p_iterations);
+}
+
+// The guides that are still simulated far off, and for each of the others the one of those it takes
+// its movement from: the one most like it at the root, the middle and the tip.
+void _choose_leaders(MetaHumanHairSimulator::Job &j) {
+	if (j.leader_of.size() == (uint32_t)j.guide_count) {
+		return;
+	}
+	const Vector3 *rest = j.rest.ptr();
+	const int count = j.point_count;
+	j.leaders.clear();
+	j.followers.clear();
+	j.leader_of.resize(j.guide_count);
+	// Spread evenly over the head: every so many in the order that keeps neighbors together.
+	for (int i = 0; i < j.guide_count; i++) {
+		if (i % MetaHumanHairSimulator::LOD_GUIDE_STRIDE == 0) {
+			j.leaders.push_back(j.order[i]);
+			j.leader_of[j.order[i]] = j.order[i];
+		} else {
+			j.followers.push_back(j.order[i]);
+		}
+	}
+	for (const int g : j.followers) {
+		float best = INFINITY;
+		for (const int leader : j.leaders) {
+			float apart = 0.0f;
+			for (const int p : { 0, count / 2, count - 1 }) {
+				apart += rest[g * count + p].distance_squared_to(rest[leader * count + p]);
+			}
+			if (apart < best) {
+				best = apart;
+				j.leader_of[g] = leader;
+			}
+		}
+	}
+}
+
+// Steps the guides given.
+void _solve(MetaHumanHairSimulator::Job &j, float p_scale, const LocalVector<int> &p_guides) {
 	if (j.steps <= 0) {
 		return;
 	}
@@ -539,7 +590,7 @@ void _solve(MetaHumanHairSimulator::Job &j, float p_scale) {
 	stiffness.resize(point_count);
 	for (int p = 1; p < point_count; p++) {
 		const float t = float(p) / (point_count - 1);
-		stiffness[p] = Math::lerp(j.settings.root_stiffness, j.settings.tip_stiffness, Math::sqrt(t)) / j.settings.iterations;
+		stiffness[p] = _iteration_pull(Math::lerp(j.settings.root_stiffness, j.settings.tip_stiffness, Math::sqrt(t)), j.settings.iterations, j.step_ratio);
 	}
 	LocalVector<CapsuleBounds> bounds;
 	bounds.resize(capsules);
@@ -551,10 +602,11 @@ void _solve(MetaHumanHairSimulator::Job &j, float p_scale) {
 	}
 	j.scratch.resize(point_count * (40 + 4 * capsules));
 
-	for (int first = 0; first < j.guide_count; first += 4) {
+	const int count = p_guides.size();
+	for (int first = 0; first < count; first += 4) {
 		int guides[4];
 		for (int lane = 0; lane < 4; lane++) {
-			guides[lane] = j.order[MIN(first + lane, j.guide_count - 1)];
+			guides[lane] = p_guides[MIN(first + lane, count - 1)];
 		}
 		_solve_block(j, guides, p_scale, stiffness.ptr(), bounds.ptr(), j.scratch.ptr());
 	}
@@ -717,10 +769,18 @@ void MetaHumanHairSimulator::run_job(void *p_job) {
 	const int total = point_count * j.guide_count;
 	const Vector3 *rest = j.rest.ptr();
 
+	// Far off, only the leaders are stepped and the others take their movement (j.follow 1). In
+	// between, all are stepped and the followers are drawn part of the way to their leaders.
+	const bool leaders_only = j.follow >= 1.0f;
+	if (j.follow > 0.0f) {
+		_choose_leaders(j);
+	}
+	const LocalVector<int> &stepped = leaders_only ? j.leaders : j.order;
+
 	// Where skinning alone puts each guide: its root binding's blend of bone transforms.
 	j.guide_transforms.resize(j.guide_count);
 	j.targets.resize(total);
-	for (int g = 0; g < j.guide_count; g++) {
+	for (const int g : stepped) {
 		Transform3D blend;
 		blend.basis = Basis(Vector3(), Vector3(), Vector3());
 		float total_weight = 0.0;
@@ -750,7 +810,7 @@ void MetaHumanHairSimulator::run_job(void *p_job) {
 	// moves it. At rest that is nothing; tilted, the hair swings toward the world's down.
 	const real_t gravity = j.settings.gravity.length();
 	j.accelerations.resize(j.guide_count);
-	for (int g = 0; g < j.guide_count; g++) {
+	for (const int g : stepped) {
 		const Vector3 groomed_down = j.guide_transforms[g].basis.xform(Vector3(0, -1, 0)).normalized();
 		j.accelerations[g] = j.settings.gravity - groomed_down * gravity + j.wind;
 	}
@@ -758,22 +818,48 @@ void MetaHumanHairSimulator::run_job(void *p_job) {
 	if (j.restore || j.positions.size() != (uint32_t)total) {
 		j.positions.resize(total);
 		j.previous.resize(total);
-		for (int i = 0; i < total; i++) {
-			j.positions[i] = j.targets[i];
-			j.previous[i] = j.positions[i];
+		for (const int g : stepped) {
+			for (int i = g * point_count; i < (g + 1) * point_count; i++) {
+				j.positions[i] = j.targets[i];
+				j.previous[i] = j.positions[i];
+			}
 		}
-	} else if (j.carry) {
-		for (int i = 0; i < total; i++) {
-			j.positions[i] = j.carry_transform.xform(j.positions[i]);
-			j.previous[i] = j.carry_transform.xform(j.previous[i]);
+	} else {
+		if (j.carry) {
+			for (int i = 0; i < total; i++) {
+				j.positions[i] = j.carry_transform.xform(j.positions[i]);
+				j.previous[i] = j.carry_transform.xform(j.previous[i]);
+			}
+		}
+		// The speed is kept in the last step's movement: a step of another length moves farther or less.
+		if (j.step_ratio != j.state_ratio) {
+			const float longer = j.step_ratio / j.state_ratio;
+			for (int i = 0; i < total; i++) {
+				j.previous[i] = j.positions[i] - (j.positions[i] - j.previous[i]) * longer;
+			}
+		}
+		// Followers about to be stepped again start where their leaders have taken them.
+		if (!leaders_only && j.followers_stale) {
+			for (const int g : j.followers) {
+				const int from = j.leader_of[g] * point_count;
+				for (int p = 0; p < point_count; p++) {
+					const int i = g * point_count + p;
+					j.positions[i] = j.targets[i] + (j.positions[from + p] - j.targets[from + p]);
+					j.previous[i] = j.targets[i] + (j.previous[from + p] - j.targets[from + p]);
+				}
+			}
 		}
 	}
+	j.state_ratio = j.step_ratio;
+	j.followers_stale = leaders_only;
 
 	const float scale = Math::pow(Math::abs((float)j.skeleton_global.basis.determinant()), 1.0f / 3.0f);
-	_solve(j, scale);
+	_solve(j, scale, stepped);
 	float movement_squared = 0.0;
-	for (int i = 0; i < total; i++) {
-		movement_squared = MAX(movement_squared, (float)j.positions[i].distance_squared_to(j.previous[i]));
+	for (const int g : stepped) {
+		for (int i = g * point_count; i < (g + 1) * point_count; i++) {
+			movement_squared = MAX(movement_squared, (float)j.positions[i].distance_squared_to(j.previous[i]));
+		}
 	}
 	// 10 micrometres a step: a millimetre a second.
 	j.still = movement_squared < 1e-10f;
@@ -785,20 +871,45 @@ void MetaHumanHairSimulator::run_job(void *p_job) {
 	const Basis to_skeleton = j.skeleton_global.basis.inverse();
 	float max_offset = 0.0;
 	float sum = 0.0;
-	for (int i = 0; i < total; i++) {
-		const int texel = (i / point_count) * width + i % point_count;
-		// The offset in skeleton space: that is the space the meshes' VERTEX is in.
-		const Vector3 offset = to_skeleton.xform(j.positions[i] - j.targets[i]);
-		const float length = offset.length();
+	// The offset in skeleton space: that is the space the meshes' VERTEX is in.
+	const auto offset_of = [&](int p_point) { return to_skeleton.xform(j.positions[p_point] - j.targets[p_point]); };
+	const auto write = [&](int p_guide, int p_point, const Vector3 &p_offset) {
+		const float length = p_offset.length();
 		max_offset = MAX(max_offset, length);
 		sum += length;
 		// Below a tenth of a millimetre is rounding, and would upload the texture for nothing.
 		if (length < 1e-4f) {
-			continue;
+			return;
 		}
-		texels[texel * 4] = Math::make_half_float(offset.x);
-		texels[texel * 4 + 1] = Math::make_half_float(offset.y);
-		texels[texel * 4 + 2] = Math::make_half_float(offset.z);
+		uint16_t *texel = texels + (p_guide * width + p_point) * 4;
+		texel[0] = Math::make_half_float(p_offset.x);
+		texel[1] = Math::make_half_float(p_offset.y);
+		texel[2] = Math::make_half_float(p_offset.z);
+	};
+	if (leaders_only) {
+		// A follower's row is its leader's.
+		LocalVector<float> row_sum;
+		row_sum.resize(j.guide_count);
+		for (const int g : j.leaders) {
+			const float before = sum;
+			for (int p = 0; p < point_count; p++) {
+				write(g, p, offset_of(g * point_count + p));
+			}
+			row_sum[g] = sum - before;
+		}
+		for (const int g : j.followers) {
+			const int leader = j.leader_of[g];
+			memcpy(texels + g * width * 4, texels + leader * width * 4, width * 8);
+			sum += row_sum[leader];
+		}
+	} else {
+		for (int g = 0; g < j.guide_count; g++) {
+			const int leader = j.follow > 0.0f ? j.leader_of[g] : g;
+			for (int p = 0; p < point_count; p++) {
+				const Vector3 own = offset_of(g * point_count + p);
+				write(g, p, leader == g ? own : own.lerp(offset_of(leader * point_count + p), j.follow));
+			}
+		}
 	}
 	j.max_offset = max_offset;
 	j.mean_offset = total > 0 ? sum / total : 0.0f;
@@ -811,6 +922,8 @@ void MetaHumanHairSimulator::prepare_job(Job &r_job) {
 	_order_guides(r_job.rest, r_job.point_count, r_job.order);
 	r_job.rest_distances.clear();
 	r_job.rest_colliders.clear();
+	r_job.leader_of.clear();
+	r_job.followers_stale = false;
 }
 
 void MetaHumanHairSimulator::_initialize(Skeleton3D *p_skeleton) {
@@ -914,6 +1027,26 @@ void MetaHumanHairSimulator::_upload(const PackedByteArray &p_texels) {
 	offset_image->set_data(offset_image->get_width(), offset_image->get_height(), false, Image::FORMAT_RGBAH, p_texels);
 	offset_texture->update(offset_image);
 	uploads++;
+}
+
+// How far the camera's view makes the hair look: its distance through a 75 degree lens in a view
+// 1080 pixels high, as MetaHumanRig measures its levels of detail. 0 with no camera to go by.
+float MetaHumanHairSimulator::_screen_distance(const Vector3 &p_center) const {
+	// The editor looks through its own cameras, not the scene's.
+	if (Engine::get_singleton()->is_editor_hint() || !is_inside_tree()) {
+		return 0.0f;
+	}
+	const Camera3D *camera = get_viewport()->get_camera_3d();
+	if (!camera) {
+		return 0.0f;
+	}
+	const float distance = camera->get_global_transform().origin.distance_to(p_center);
+	const float height = get_viewport()->get_camera_rect_size().height;
+	if (camera->get_projection() != Camera3D::PROJECTION_PERSPECTIVE || height < 1.0f) {
+		return distance;
+	}
+	const float focal = Math::abs((float)camera->get_camera_projection().columns[1][1]);
+	return focal > 0.0f ? distance / focal / Math::tan(Math::deg_to_rad(37.5f)) * (1080.0f / height) : distance;
 }
 
 bool MetaHumanHairSimulator::_is_seen(const Vector3 &p_center, float p_radius) const {
@@ -1047,7 +1180,10 @@ void MetaHumanHairSimulator::_process_modification(double p_delta) {
 	_update_materials();
 	// A run still going is left alone: the frame never waits for the hair.
 	const bool busy = task != WorkerThreadPool::INVALID_TASK_ID && !WorkerThreadPool::get_singleton()->is_task_completed(task);
-	const float fixed_step = settings.get_step();
+	// The level of detail is decided on what the last update saw.
+	const int full_substeps = MAX(settings.substeps, 1);
+	const int substeps = reduced ? MAX(full_substeps / 2, 1) : full_substeps;
+	const float fixed_step = 1.0f / (60.0f * substeps);
 	if (!simulating) {
 		// The groomed shape is the offsets at zero: nothing to work out until it is switched on again.
 		accumulated = 0.0;
@@ -1068,7 +1204,8 @@ void MetaHumanHairSimulator::_process_modification(double p_delta) {
 		// varying one would drift from the groomed shape and behave differently per frame rate. At most
 		// one sixtieth of a second is caught up a frame: what a slow frame or a hitch owes beyond that
 		// is dropped, so that the hair never makes the next frame slower.
-		accumulated = MIN(accumulated + (float)p_delta, fixed_step * settings.substeps);
+		accumulated = MIN(accumulated + (float)p_delta, fixed_step * substeps);
+		blend = Math::move_toward(blend, reduced ? 1.0f : 0.0f, (float)p_delta / LOD_BLEND_TIME);
 	}
 	if (busy) {
 		return;
@@ -1100,6 +1237,14 @@ void MetaHumanHairSimulator::_process_modification(double p_delta) {
 		return;
 	}
 	unseen = false;
+
+	// The level of detail, with a margin so that standing at the limit does not flicker between the two.
+	const float screen_distance = lod_distance > 0.0f ? _screen_distance(center.origin) : 0.0f;
+	reduced = lod_distance > 0.0f && screen_distance > lod_distance * (reduced ? 0.95f : 1.05f);
+	if (restore_pending) {
+		// Nothing to blend from in hair that starts from its groomed shape.
+		blend = reduced ? 1.0f : 0.0f;
+	}
 
 	// A jump no movement makes in one frame: carry the hair instead of dragging it across.
 	bool carry = false;
@@ -1134,7 +1279,7 @@ void MetaHumanHairSimulator::_process_modification(double p_delta) {
 		}
 	}
 
-	bool moved = dirty || restore_pending || carry || !skeleton_global.is_equal_approx(submitted_skeleton) ||
+	bool moved = dirty || restore_pending || carry || blend != job.follow || !skeleton_global.is_equal_approx(submitted_skeleton) ||
 			skin.size() != submitted_skin.size() || colliders.size() != submitted_colliders.size();
 	for (uint32_t i = 0; i < skin.size() && !moved; i++) {
 		moved = !skin[i].is_equal_approx(submitted_skin[i]);
@@ -1142,7 +1287,14 @@ void MetaHumanHairSimulator::_process_modification(double p_delta) {
 	for (uint32_t i = 0; i < colliders.size() && !moved; i++) {
 		moved = !colliders[i].a.is_equal_approx(submitted_colliders[i].a) || !colliders[i].b.is_equal_approx(submitted_colliders[i].b) || colliders[i].radius != submitted_colliders[i].radius;
 	}
-	const int steps = int(accumulated / fixed_step + 1e-4f);
+	// The level may just have changed: the step is the new one's from here on.
+	const int substeps_now = reduced ? MAX(full_substeps / 2, 1) : full_substeps;
+	const float step_now = 1.0f / (60.0f * substeps_now);
+	const int steps = MIN(int(accumulated / step_now + 1e-4f), substeps_now);
+	// Far off, a frame too short for a step keeps the hair as it was drawn.
+	if (reduced && steps == 0 && !restore_pending && !carry && blend == job.follow) {
+		return;
+	}
 	// Nothing moved and the hair has come to rest: there is nothing to work out.
 	if (!moved && still_runs >= 5) {
 		accumulated = 0.0;
@@ -1151,9 +1303,12 @@ void MetaHumanHairSimulator::_process_modification(double p_delta) {
 	if (moved) {
 		still_runs = 0;
 	}
-	accumulated = MAX(accumulated - steps * fixed_step, 0.0f);
+	accumulated = CLAMP(accumulated - steps * step_now, 0.0f, step_now * substeps_now);
 
 	job.settings = settings;
+	job.settings.substeps = substeps_now;
+	job.step_ratio = float(full_substeps) / substeps_now;
+	job.follow = blend;
 	job.wind = wind;
 	job.skeleton_global = skeleton_global;
 	job.margin = simulation->get_collision_margin();
@@ -1190,6 +1345,8 @@ void MetaHumanHairSimulator::_hold_groom() {
 
 void MetaHumanHairSimulator::_reset_state() {
 	_finish_task();
+	reduced = false;
+	blend = 0.0f;
 	initialized = false;
 	holding_groom = false;
 	unseen = false;
@@ -1330,6 +1487,15 @@ float MetaHumanHairSimulator::get_simulation_distance() const {
 	return simulation_distance;
 }
 
+void MetaHumanHairSimulator::set_lod_distance(float p_distance) {
+	lod_distance = MAX(p_distance, 0.0f);
+	dirty = true;
+}
+
+float MetaHumanHairSimulator::get_lod_distance() const {
+	return lod_distance;
+}
+
 void MetaHumanHairSimulator::set_cull_off_screen(bool p_cull) {
 	cull_off_screen = p_cull;
 }
@@ -1397,6 +1563,8 @@ void MetaHumanHairSimulator::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_iterations"), &MetaHumanHairSimulator::get_iterations);
 	ClassDB::bind_method(D_METHOD("set_simulation_distance", "distance"), &MetaHumanHairSimulator::set_simulation_distance);
 	ClassDB::bind_method(D_METHOD("get_simulation_distance"), &MetaHumanHairSimulator::get_simulation_distance);
+	ClassDB::bind_method(D_METHOD("set_lod_distance", "distance"), &MetaHumanHairSimulator::set_lod_distance);
+	ClassDB::bind_method(D_METHOD("get_lod_distance"), &MetaHumanHairSimulator::get_lod_distance);
 	ClassDB::bind_method(D_METHOD("set_cull_off_screen", "cull"), &MetaHumanHairSimulator::set_cull_off_screen);
 	ClassDB::bind_method(D_METHOD("is_culling_off_screen"), &MetaHumanHairSimulator::is_culling_off_screen);
 	ClassDB::bind_method(D_METHOD("set_teleport_distance", "distance"), &MetaHumanHairSimulator::set_teleport_distance);
@@ -1423,6 +1591,7 @@ void MetaHumanHairSimulator::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "substeps", PROPERTY_HINT_RANGE, "1,16,1"), "set_substeps", "get_substeps");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "iterations", PROPERTY_HINT_RANGE, "1,16,1"), "set_iterations", "get_iterations");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "simulation_distance", PROPERTY_HINT_RANGE, "0,50,0.1,or_greater,suffix:m"), "set_simulation_distance", "get_simulation_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lod_distance", PROPERTY_HINT_RANGE, "0,20,0.1,or_greater,suffix:m"), "set_lod_distance", "get_lod_distance");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "cull_off_screen"), "set_cull_off_screen", "is_culling_off_screen");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "teleport_distance", PROPERTY_HINT_RANGE, "0,10,0.01,or_greater,suffix:m"), "set_teleport_distance", "get_teleport_distance");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "teleport_angle", PROPERTY_HINT_RANGE, "0,180,0.1,radians_as_degrees"), "set_teleport_angle", "get_teleport_angle");

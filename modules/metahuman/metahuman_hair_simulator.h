@@ -119,6 +119,9 @@ class MetaHumanHairSimulator : public SkeletonModifier3D {
 	GDCLASS(MetaHumanHairSimulator, SkeletonModifier3D);
 
 public:
+	static constexpr int LOD_GUIDE_STRIDE = 4; // One guide in this many is simulated far off.
+	static constexpr float LOD_BLEND_TIME = 0.5; // Seconds a change of level takes.
+
 	// Everything the worker reads and writes. The main thread touches it only with no task running.
 	struct Job {
 		// Fixed for a simulation.
@@ -136,6 +139,8 @@ public:
 		LocalVector<MetaHumanHairCapsule> colliders;
 		float margin = 0.0;
 		int steps = 0;
+		float follow = 0.0; // 0 all guides are simulated, 1 only the leaders, between them a blend.
+		float step_ratio = 1.0; // How much longer than the node's own the steps are.
 		bool restore = false; // Put the points back in their groomed shape.
 		bool carry = false; // The character jumped: move the points with it.
 		Transform3D carry_transform;
@@ -145,6 +150,11 @@ public:
 		LocalVector<Vector3> rest_colliders; // The ends those were measured against.
 		LocalVector<real_t> scratch;
 		LocalVector<int> near_colliders;
+		LocalVector<int> leaders; // The guides still simulated far off, chosen when first needed.
+		LocalVector<int> followers;
+		LocalVector<int> leader_of; // One per guide.
+		bool followers_stale = false; // The followers' points were left behind.
+		float state_ratio = 1.0; // The step_ratio the points were last moved with.
 		// State.
 		LocalVector<Vector3> positions; // World space.
 		LocalVector<Vector3> previous;
@@ -174,6 +184,9 @@ private:
 	MetaHumanHairSolverSettings settings;
 	Vector3 wind;
 	float simulation_distance = 3.5;
+	float lod_distance = 2.5;
+	bool reduced = false;
+	float blend = 0.0; // Toward the reduced level.
 	bool cull_off_screen = true;
 	float teleport_distance = 0.3;
 	float teleport_angle = Math::deg_to_rad(60.0f);
@@ -214,6 +227,7 @@ private:
 	void _collect();
 	void _upload(const PackedByteArray &p_texels);
 	void _hold_groom();
+	float _screen_distance(const Vector3 &p_center) const;
 	bool _is_seen(const Vector3 &p_center, float p_radius) const;
 	void _update_materials();
 	void _bind_slot(MeshInstance3D *p_mesh, int p_surface);
@@ -257,6 +271,8 @@ public:
 	int get_iterations() const;
 	void set_simulation_distance(float p_distance);
 	float get_simulation_distance() const;
+	void set_lod_distance(float p_distance);
+	float get_lod_distance() const;
 	void set_cull_off_screen(bool p_cull);
 	bool is_culling_off_screen() const;
 	void set_teleport_distance(float p_distance);
