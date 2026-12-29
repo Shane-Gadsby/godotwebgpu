@@ -19388,6 +19388,12 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - Not tested: reflections, contact shadows and ray traced effects on these cut-outs, DLSS, the web. Not timed.
 - Test: `webgpu_tests/screen_effects_alpha_pass/run.sh` (6 failures without the fix).
 
+### 4.704 1202: MetaHuman hair with its MetaHumanHairShadow off (December 2026) *(board task 1202)*
+
+- `MetaHumanHairShadow` sent `hair_head_x/y/z` only while it processed, so with the node off or freed ribbons, shell, skin and eye shell read the grids where the head had been: pale hair and dark blotches on the face. An instance uniform, `hair_head_followed` (default 0), is 1 only while the node keeps the grid on the head; at 0 the shaders take the no-grid path, byte for byte. Node on: byte for byte the same as before.
+- Existing imports need a Reimport. Only dark hair was tried; the baked fallback on light hair may still look pale. Not run on the web.
+- Tests: `[MetaHuman]` "a mesh is told while its grid is not kept on the head", `webgpu_tests/metahuman/hair_shadow_check.gd`.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
